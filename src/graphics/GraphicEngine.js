@@ -934,6 +934,10 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
+  Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
+    useLite: rockSize <= 256,
+    anisotropy: aniso,
+  });
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
   });

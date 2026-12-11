@@ -398,6 +398,15 @@ onMounted(async () => {
         ormh: new URL('../../../../assets/textures/oilrig_s1_ormh-lite.webp', import.meta.url).href,
       },
     }),
+    texMod.hydratePhotogrammetryCanyonTextures(textures, materials, {
+      useLite: false,
+      anisotropy: 8,
+      urls: {
+        albedo: new URL('../../../../assets/textures/rock_s2_albedo.webp', import.meta.url).href,
+        normal: new URL('../../../../assets/textures/rock_s2_normal.webp', import.meta.url).href,
+        ormh: new URL('../../../../assets/textures/rock_s2_ormh-lite.webp', import.meta.url).href,
+      },
+    }),
   ]);
   texNameByInstance = new Map(
     Object.entries(textures)

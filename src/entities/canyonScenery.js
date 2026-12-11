@@ -9,7 +9,6 @@ import {
   addPart,
   addGroup,
   addMerged,
-  addM,
   sym2,
   perturbGeo,
   makeScenerySlot,
@@ -17,40 +16,86 @@ import {
   attachLodApi,
   box,
   cyl,
-  ico,
+  sph,
   oct,
 } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
 const RX_NEG = [-Math.PI / 2, 0, 0];
-const perturbRock = (geo, amp = 0.16, freqY = 0.52) =>
-  perturbGeo(geo, (pos, i, vx, vy, vz) => {
-    const crag = 1 + Math.sin(vy * freqY + vx * 0.72 + vz * 0.61) * amp;
-    pos.setXYZ(i, vx * crag, vy, vz * crag);
+const smoothstep01 = (e0, e1, x) => {
+  const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-5, e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+function sculptCanyonMesa(rTop, rBot, h, radSegs, hSegs, seed, terraceFreq = 3.6, driftMul = 1) {
+  const halfH = h * 0.5;
+  return perturbGeo(cyl(rTop, rBot, h, radSegs, hSegs), (pos, i, vx, vy, vz) => {
+    const t = Math.max(0, Math.min(1, (vy + halfH) / h));
+    const ang = Math.atan2(vz, vx);
+    const facet =
+      Math.sin(ang * 3 + seed) * 0.14 +
+      Math.cos(ang * 5 - seed * 1.4 + t * 1.2) * 0.08 +
+      Math.sin(ang * 7 + seed * 0.6) * 0.04;
+    const strataPhase = t * terraceFreq + Math.sin(ang * 2 + seed) * 0.18;
+    const stepFrac = strataPhase - Math.floor(strataPhase);
+    const ledge = (smoothstep01(0.15, 0.45, stepFrac) - 0.5) * 0.16;
+    const talus = (1 - smoothstep01(0.0, 0.18, t)) * 0.14;
+    const shoulder = smoothstep01(0.82, 1.0, t);
+    const capTaper = shoulder * shoulder * 0.22;
+    const scale = 1 + talus - capTaper + (facet + ledge) * (1 - t * 0.28);
+    const driftX = Math.sin(seed * 1.1 + t * 1.6) * rBot * 0.09 * t * driftMul;
+    const driftZ = Math.cos(seed * 0.9 + t * 1.4) * rBot * 0.08 * t * driftMul;
+    pos.setXYZ(i, vx * scale + driftX, vy, vz * scale + driftZ);
   });
+}
+
+function paintCanyonRockColors(geo, maxH, seed = 0) {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const [vx, vy, vz] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    const ny = norm ? norm.getY(i) : 0;
+    const hN = Math.max(0, Math.min(1, vy / Math.max(1, maxH)));
+    const wet = Math.max(0, Math.min(1, 1 - vy / 2.4));
+    const strata = Math.sin(vy * 0.72 + Math.sin(vx * 0.18 + vz * 0.16 + seed) * 0.8);
+    const band = strata > 0.25 ? 0.08 : strata < -0.35 ? -0.1 : 0;
+    const ledge = Math.max(0, Math.min(1, (ny - 0.45) * 1.8));
+    let r = 0.94 + hN * 0.06 + band + ledge * 0.08;
+    let g = 0.74 + hN * 0.09 + band * 0.8 + ledge * 0.12;
+    let b = 0.62 + hN * 0.08 + band * 0.6 + ledge * 0.12;
+    if (wet > 0) {
+      r *= 1 - wet * 0.34;
+      g *= 1 - wet * 0.38;
+      b *= 1 - wet * 0.4;
+    }
+    const o = i * 3;
+    col[o] = Math.min(1, Math.max(0.25, r));
+    col[o + 1] = Math.min(1, Math.max(0.2, g));
+    col[o + 2] = Math.min(1, Math.max(0.18, b));
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+
+function finalizeCanyonRockGeo(rawGeo, maxH, uvTile, seed) {
+  rawGeo.computeVertexNormals();
+  const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+  if (geo !== rawGeo) rawGeo.dispose();
+  applyMetricBoxUvs(geo, uvTile, 0.04);
+  paintCanyonRockColors(geo, maxH, seed);
+  return geo;
+}
 
 const bakeCanyonAO = (g, radius, strength, hemiWeight, groundHeight, groundStrength, extra) =>
   bakeGroupVertexAO(g, { radius, strength, hemiWeight, groundY: 0, groundHeight, groundStrength, ...extra });
 
-/** Stepped Arizona sandstone canyon wall flanking the river corridor. */
+/** Stepped Arizona sandstone canyon wall flanking the river corridor (single manifold mesa). */
 export function createCanyonCliff(m, variant = 0) {
-  const [g, h, w, s] = [
-    new THREE.Group(),
-    24 + (variant % 3) * 6,
-    11 + (variant % 2) * 3,
-    variant % 2 === 0 ? 1 : -1,
-  ];
-  addPart(g, perturbRock(cyl(w * 0.56, w * 0.78, h * 0.36, 7, 3), 0.12, 0.58), m.canyonCliffMat, [
-    s * 1.4,
-    h * 0.62,
-    0,
-  ]);
-  addM(
-    g,
-    m.canyonMesaMat,
-    [perturbRock(cyl(w * 0.72, w * 1.18, h * 0.48, 8, 3), 0.14, 0.45), [0, h * 0.24, 0]],
-    [perturbRock(cyl(w * 0.42, w * 0.52, h * 0.22, 6, 2), 0.08, 0.7), [s * 1.8, h * 0.88, 0]]
-  );
+  const [g, h, w, seed] = [new THREE.Group(), 24 + (variant % 3) * 6, 11 + (variant % 2) * 3, 0.7 + variant * 1.9];
+  const raw = sculptCanyonMesa(w * 0.44, w * 1.04, h + 1.0, 16, 10, seed, 3.8);
+  raw.translate(0, h * 0.48, 0);
+  addPart(g, finalizeCanyonRockGeo(raw, h, 5.5, seed), m.canyonRockMat);
   addPart(g, createRadialCollarGeometry(w * 0.94, w * 1.76, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'canyoncliff', height: h };
   freezeStaticMatrices(g);
@@ -58,11 +103,12 @@ export function createCanyonCliff(m, variant = 0) {
   return g;
 }
 
-/** Tall desert rock spire / butte rising out of the river (Star Fox canyon style). */
+/** Tall desert rock spire / butte rising out of the river (single manifold sandstone spire). */
 export function createDesertButte(m, tall = true) {
-  const [g, h, w] = [new THREE.Group(), tall ? 23 : 13, tall ? 4.2 : 5.4];
-  addPart(g, perturbRock(cyl(w * 0.32, w * 1.15, h, 7, 4), 0.18, 0.55), m.canyonCliffMat, [0, h * 0.48, 0]);
-  addPart(g, perturbRock(cyl(w * 0.9, w * 1.42, 3.2, 7, 2), 0.15, 0.9), m.canyonMesaMat, [0, 1.4, 0]);
+  const [g, h, w, seed] = [new THREE.Group(), tall ? 23 : 13, tall ? 4.2 : 5.4, tall ? 1.4 : 3.1];
+  const raw = sculptCanyonMesa(w * 0.3, w * 0.98, h + 0.8, 16, 9, seed, tall ? 4.2 : 2.8, 0);
+  raw.translate(0, h * 0.48, 0);
+  addPart(g, finalizeCanyonRockGeo(raw, h, 4.8, seed), m.canyonRockMat);
   addPart(g, createRadialCollarGeometry(w * 1.08, w * 2.18, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'butte', radius: w * 0.95, height: h };
   freezeStaticMatrices(g);
@@ -101,10 +147,16 @@ export function createCanyonBridge(m) {
   return g;
 }
 
-/** Low rocky river sandbar / boulder islet. */
+/** Low rocky river sandbar / boulder islet (indexed smooth-shaded manifold river rock). */
 export function createRiverBoulder(m) {
   const g = new THREE.Group();
-  addPart(g, perturbRock(ico(2.6, 1), 0.22, 1.1), m.canyonMesaMat, [0, 0.8, 0], null, [1.4, 0.65, 1.2]);
+  const raw = perturbGeo(sph(2.6, 16, 10), (pos, i, vx, vy, vz) => {
+    const crag = 1 + Math.sin(vy * 1.3 + vx * 0.65 + vz * 0.58) * 0.13 + Math.cos(vx * 1.2 - vz * 1.05) * 0.07;
+    const capFlat = smoothstep01(0.65, 2.55, vy);
+    const ySmooth = vy - capFlat * (vy - 1.15) * 0.52;
+    pos.setXYZ(i, vx * crag * 1.4, ySmooth * 0.65 + 0.8, vz * crag * 1.2);
+  });
+  addPart(g, finalizeCanyonRockGeo(raw, 2.5, 3.8, 2.3), m.canyonRockMat);
   addPart(g, createRadialCollarGeometry(2.6, 5.8, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'boulder' };
   freezeStaticMatrices(g);
