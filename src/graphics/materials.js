@@ -393,7 +393,7 @@ function createJungleMistMat() {
   return mat;
 }
 
-const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.35 };
+const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.62 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
@@ -402,7 +402,7 @@ const PBR_EXTRAS = {
     normalScale: [1.35, 1.35],
     pomScaleMult: 2.2,
     detailNormal: true,
-    envMapIntensity: 0.35,
+    envMapIntensity: 0.65,
   },
   canyonCliffMat: MATTE_ORGANIC_EXTRA,
   canyonMesaMat: MATTE_ORGANIC_EXTRA,

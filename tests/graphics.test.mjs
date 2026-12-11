@@ -491,14 +491,10 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   scene.fog = new THREE.Fog(0x98a6be, 95, 320);
   const renderer = makeMockRenderer();
   const textures = buildTextures();
-  const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome } = createEnvironment(
-    scene,
-    renderer,
-    textures,
-    {
+  const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome, getActivePmremBiome, disposePmrem } =
+    createEnvironment(scene, renderer, textures, {
       ibl: 0.62,
-    }
-  );
+    });
 
   assert.ok(skyUniforms.uCloudTex.value instanceof THREE.DataTexture);
   assert.ok(skyUniforms.uHorizonTex.value instanceof THREE.DataTexture);
@@ -547,7 +543,12 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.ok(oceanShader.fragmentShader.includes('evalWaterPlanarReflection'));
   assert.ok(oceanShader.fragmentShader.includes('ggx'));
 
+  assert.equal(getActivePmremBiome(), 1);
+  const envTexS1 = scene.environment;
   updateBiome(1.0, 0.0, 0);
+  assert.equal(getActivePmremBiome(), 2);
+  assert.notEqual(scene.environment, envTexS1, 'S2 biome switch must re-bake PMREM environment');
+  assert.equal(skyUniforms.uSunDiscScale.value, 1.0, 'PMREM re-bake must restore uSunDiscScale');
   assert.equal(skyUniforms.uBiomeMix.value, 1.0);
   assert.equal(oceanUniforms.uBiomeMix.value, 1.0);
   assert.equal(vistaRings[0].visible, false);
@@ -561,6 +562,8 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].material.transparent, true);
 
   updateBiome(0.0, 1.0, 14.0);
+  assert.equal(getActivePmremBiome(), 3);
+  disposePmrem();
   assert.equal(vistaRings[0].visible, false);
   assert.equal(vistaRings[1].visible, false);
   assert.equal(vistaRings[2].visible, true);
