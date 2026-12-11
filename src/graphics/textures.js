@@ -240,6 +240,7 @@ function buildArmorMaps(sz) {
 }
 
 function buildRockMaps(sz, fbm6_3) {
+  const fbm6 = fbm6_3?.length === sz * sz ? fbm6_3 : buildTileFbm2DField(sz, 6, 3);
   const fbm10_4 = buildTileFbm2DField(sz, 10, 4);
   const inv = 1 / sz;
   const b = buildSurfaceBundle(
@@ -249,7 +250,7 @@ function buildRockMaps(sz, fbm6_3) {
         const vp = y * inv * Math.PI * 16;
         for (let x = 0; x < sz; x++) {
           const i = y * sz + x;
-          const h = clamp(0.38 * (Math.sin(vp + fbm6_3[i] * 3.5) * 0.5 + 0.5) + 0.62 * fbm10_4[i], 0, 1);
+          const h = clamp(0.38 * (Math.sin(vp + fbm6[i] * 3.5) * 0.5 + 0.5) + 0.62 * fbm10_4[i], 0, 1);
           hF[i] = h;
           rF[i] = clamp(0.78 + (1 - h) * 0.2, 0.72, 0.98);
           putRgba(d, i * 4, Math.round(72 + h * 68), Math.round(78 + h * 64), Math.round(86 + h * 58));
@@ -389,7 +390,7 @@ function buildFoliageMaps(sz, fbm6_3) {
           const lB = Math.abs(Math.sin((u + v) * Math.PI * 18) * Math.cos((u - v) * Math.PI * 18));
           const h = clamp(0.45 * m + 0.35 * lA + 0.2 * lB, 0, 1);
           hF[i] = h;
-          rF[i] = clamp(0.74 + (1 - h) * 0.24, 0.68, 0.96);
+          rF[i] = clamp(0.86 + (1 - h) * 0.12, 0.84, 0.98);
           putRgba(d, i * 4, u8(132 + h * 92 + lB * 28), u8(158 + h * 88 + m * 20), u8(118 + h * 76));
         }
       }
