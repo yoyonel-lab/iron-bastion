@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 390" width="1080" height="390" font-family="Inter, system-ui, -apple-system, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrWarn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,1 L9,5 L0,9 z" fill="#f59e0b"/>
+    </marker>
+  </defs>
+
+  <rect width="1080" height="390" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <text x="24" y="34" fill="#f8fafc" font-size="16" font-weight="700">Pipeline PBR &amp; Éclairage d’un Fragment de Décor (MeshStandardMaterial + onBeforeCompile)</text>
+  <text x="24" y="54" fill="#94a3b8" font-size="12">Chaîne réelle exécutée en HIGH / ULTRA (src/graphics/textures.js → materials.js → environment.js → GraphicEngine.js)</text>
+
+  <!-- Stage 1: Inputs -->
+  <rect x="24" y="76" width="210" height="218" rx="10" fill="#111c33" stroke="#334155" stroke-width="1.2"/>
+  <text x="38" y="99" fill="#38bdf8" font-size="12" font-weight="700">1. MAPS PROCÉDURALES</text>
+  <text x="38" y="116" fill="#cbd5e1" font-size="11">buildTextures({ size: 256 })</text>
+
+  <rect x="38" y="128" width="182" height="34" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="48" y="143" fill="#f8fafc" font-size="11" font-weight="600">Albedo (sRGB)</text>
+  <text x="48" y="156" fill="#94a3b8" font-size="10">rock · armor · foliage · bark</text>
+
+  <rect x="38" y="168" width="182" height="34" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="48" y="183" fill="#f8fafc" font-size="11" font-weight="600">NormalMap (Sobel)</text>
+  <text x="48" y="196" fill="#f59e0b" font-size="10">⚠ bark réutilise rockNormalMap</text>
+
+  <rect x="38" y="208" width="182" height="44" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="48" y="223" fill="#f8fafc" font-size="11" font-weight="600">ORMH Pack RGBA8</text>
+  <text x="48" y="236" fill="#94a3b8" font-size="10">R=AO · G=Rough · B=255 · A=H</text>
+  <text x="48" y="248" fill="#f59e0b" font-size="10">⚠ 256² fixe même en ULTRA</text>
+
+  <rect x="38" y="258" width="182" height="24" rx="6" fill="#172554" stroke="#3b82f6"/>
+  <text x="48" y="274" fill="#bfdbfe" font-size="10">Vertex AO (aAoOcc Uint8)</text>
+
+  <!-- Arrow 1->2 -->
+  <line x1="234" y1="185" x2="262" y2="185" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Stage 2: Surface Modifiers -->
+  <rect x="266" y="76" width="225" height="218" rx="10" fill="#111c33" stroke="#334155" stroke-width="1.2"/>
+  <text x="280" y="99" fill="#38bdf8" font-size="12" font-weight="700">2. SURFACE &amp; MICRO-RELIEF</text>
+  <text x="280" y="116" fill="#cbd5e1" font-size="11">materials.js (onBeforeCompile)</text>
+
+  <rect x="280" y="128" width="197" height="44" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.5"/>
+  <text x="290" y="143" fill="#f8fafc" font-size="11" font-weight="600">POM Relief (6 steps)</text>
+  <text x="290" y="156" fill="#94a3b8" font-size="10">uParallaxScale = 0.016 sur ORMH.A</text>
+  <text x="290" y="167" fill="#94a3b8" font-size="10">Fade 55 m → 145 m (cotangent TBN)</text>
+
+  <rect x="280" y="179" width="197" height="44" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="290" y="194" fill="#f8fafc" font-size="11" font-weight="600">Waterline Wetness</text>
+  <text x="290" y="207" fill="#94a3b8" font-size="10">y &lt; 1.75 m : albedo × 0.56</text>
+  <text x="290" y="218" fill="#94a3b8" font-size="10">roughness → min(rough, 0.22)</text>
+
+  <rect x="280" y="230" width="197" height="44" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="290" y="245" fill="#f8fafc" font-size="11" font-weight="600">Specular AA (Toksvig-like)</text>
+  <text x="290" y="258" fill="#94a3b8" font-size="9.5">var = max(‖dFdx(N)‖², ‖dFdy(N)‖²) × 0.35</text>
+  <text x="290" y="269" fill="#94a3b8" font-size="10">rough = sqrt(rough² + min(var, 0.18))</text>
+
+  <!-- Arrow 2->3 -->
+  <line x1="491" y1="185" x2="519" y2="185" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Stage 3: Lighting Direct + Indirect -->
+  <rect x="523" y="76" width="286" height="218" rx="10" fill="#111c33" stroke="#334155" stroke-width="1.2"/>
+  <text x="537" y="99" fill="#38bdf8" font-size="12" font-weight="700">3. ÉCLAIRAGE DIRECT + INDIRECT</text>
+  <text x="537" y="116" fill="#cbd5e1" font-size="11">BRDF GGX + Static Shadows + GI + PMREM</text>
+
+  <rect x="537" y="128" width="258" height="46" rx="6" fill="#1e293b" stroke="#fbbf24" stroke-opacity="0.6"/>
+  <text x="547" y="143" fill="#fde68a" font-size="11" font-weight="600">Direct : Sun DirectionalLight (2.4)</text>
+  <text x="547" y="156" fill="#cbd5e1" font-size="9.5">× evalStaticShadowFactor (PCFSoft + statique)</text>
+  <text x="547" y="168" fill="#94a3b8" font-size="10">directDiffuse × shadow × mix(1, AO, 0.34)</text>
+
+  <rect x="537" y="181" width="258" height="50" rx="6" fill="#1e293b" stroke="#34d399" stroke-opacity="0.6"/>
+  <text x="547" y="196" fill="#a7f3d0" font-size="11" font-weight="600">Indirect Diffuse : Hemi (0.55) + GI IBGI v2</text>
+  <text x="547" y="209" fill="#cbd5e1" font-size="10">mix(hemi, evalPrecomputedGi × albedo) × AO</text>
+  <text x="547" y="221" fill="#94a3b8" font-size="10">Frag GI (S1/S2 roches) · Vertex GI (S3 végétation)</text>
+
+  <rect x="537" y="238" width="258" height="46" rx="6" fill="#1e293b" stroke="#f59e0b" stroke-opacity="0.7"/>
+  <text x="547" y="253" fill="#fcd34d" font-size="11" font-weight="600">Indirect Specular : IBL PMREM (0.62 / 0.65)</text>
+  <text x="547" y="266" fill="#f59e0b" font-size="10">⚠ Baké 1× au boot en S1 (mer bleue, sans soleil)</text>
+  <text x="547" y="278" fill="#94a3b8" font-size="9.5">× computeSpecularOcclusion(N·V, AO, r) × [0.52..1]</text>
+
+  <!-- Arrow 3->4 -->
+  <line x1="809" y1="185" x2="837" y2="185" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Stage 4: Output -->
+  <rect x="841" y="76" width="215" height="218" rx="10" fill="#111c33" stroke="#334155" stroke-width="1.2"/>
+  <text x="855" y="99" fill="#38bdf8" font-size="12" font-weight="700">4. SORTIE &amp; POST-FX</text>
+  <text x="855" y="116" fill="#cbd5e1" font-size="11">GraphicEngine.js + postfx.js</text>
+
+  <rect x="855" y="128" width="187" height="38" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="865" y="143" fill="#f8fafc" font-size="11" font-weight="600">Horizon Dissolve (IGN)</text>
+  <text x="865" y="157" fill="#94a3b8" font-size="10">Dither discard 240 m → 306 m</text>
+
+  <rect x="855" y="173" width="187" height="38" rx="6" fill="#1e293b" stroke="#475569"/>
+  <text x="865" y="188" fill="#f8fafc" font-size="11" font-weight="600">Fog Linéaire Biome</text>
+  <text x="865" y="202" fill="#94a3b8" font-size="10">near 95 m → far 315 m</text>
+
+  <rect x="855" y="218" width="187" height="64" rx="6" fill="#172554" stroke="#38bdf8"/>
+  <text x="865" y="234" fill="#f8fafc" font-size="11" font-weight="600">AgX ToneMapping + Bloom</text>
+  <text x="865" y="248" fill="#bfdbfe" font-size="10">exposure = 1.0 · SRGBColorSpace</text>
+  <text x="865" y="261" fill="#94a3b8" font-size="10">HIGH : FXAA + Kawase/Unreal</text>
+  <text x="865" y="273" fill="#94a3b8" font-size="10">ULTRA : MSAA 4× + Unreal Bloom</text>
+
+  <!-- Bottom warning bar -->
+  <rect x="24" y="310" width="1032" height="60" rx="8" fill="#1c1917" stroke="#f59e0b" stroke-width="1"/>
+  <text x="40" y="331" fill="#fbbf24" font-size="12" font-weight="700">Points de blocage visuels en HIGH / ULTRA (audit factuel)</text>
+  <text x="40" y="350" fill="#e2e8f0" font-size="11">1) Textures plafonnées à 256² même en ULTRA  ·  2) UV [0..1] étirés sur 15–180 m (zéro triplanar)  ·  3) Générateur rock gris monochrome</text>
+  <text x="40" y="363" fill="#e2e8f0" font-size="11">4) Réutilisations croisées (bark→rockNormal, earth/grass→foliage, bridge→armor)  ·  5) IBL PMREM S1 unique  ·  6) Emissive plat S3 + cyl 7 côtés</text>
+</svg>
