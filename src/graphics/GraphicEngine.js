@@ -940,6 +940,7 @@ export function createGraphicEngine(cfg) {
   });
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
+    onPmremBake: (tex) => tex && gpuManager.tagResource(tex, { owner: 'environment', scope: 'global' }),
   });
   env.sunLight.castShadow = shadowsOn;
 

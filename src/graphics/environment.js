@@ -282,6 +282,11 @@ if(uCloudDebug>0.5&&uCloudDebug<1.5)gl_FragColor.rgb*=0.35;else if(uCloudDebug>1
 #include <dithering_fragment>`;
 
 const PMREM_BIOME_GROUND = Object.freeze({ 1: 0x1c425c, 2: 0x7a482c, 3: 0x1e4020 });
+const resolvePmremBiome = (cur, canyonMix, jungleMix) => {
+  if (jungleMix >= (cur === 3 ? 0.45 : 0.55)) return 3;
+  if (canyonMix >= (cur === 2 ? 0.45 : 0.55)) return 2;
+  return 1;
+};
 
 function bakePmremEnvironment(
   scene,
@@ -334,7 +339,7 @@ export function createEnvironment(
   textures,
   settings,
   gpuProfile = null,
-  { deferBiomeStrips = false } = {}
+  { deferBiomeStrips = false, onPmremBake = null } = {}
 ) {
   const isMobile = settings?.preset === 'MOBILE';
   const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
@@ -462,7 +467,7 @@ export function createEnvironment(
 
   function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
     if (canyonMix > 0 || jungleMix > 0) hydrateHorizonStrips();
-    const targetPmremBiome = jungleMix >= 0.5 ? 3 : canyonMix >= 0.5 ? 2 : 1;
+    const targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix);
     if (targetPmremBiome !== activePmremBiome) {
       activePmremBiome = targetPmremBiome;
       activeEnvRT = bakePmremEnvironment(
@@ -475,6 +480,7 @@ export function createEnvironment(
         targetPmremBiome,
         activeEnvRT
       );
+      onPmremBake?.(activeEnvRT?.texture, targetPmremBiome);
     }
     skyUniforms.uBiomeMix.value = oceanUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = jungleMix;
