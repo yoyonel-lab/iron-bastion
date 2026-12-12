@@ -95,8 +95,8 @@ uniform sampler2D uReliefHeightMap;uniform float uParallaxScale,uReliefScaleMult
 #ifdef USE_RELIEF
 varying float vReliefFade;varying vec3 vReliefSunView;
 mat3 buildCotangentFrame(vec3 N,vec3 p,vec2 uv){vec3 dp1=dFdx(p),dp2=dFdy(p),dp2p=cross(dp2,N),dp1p=cross(N,dp1);vec2 du1=dFdx(uv),du2=dFdy(uv);vec3 T=dp2p*du1.x+dp1p*du2.x,B=dp2p*du1.y+dp1p*du2.y;float im=inversesqrt(max(dot(T,T),dot(B,B))+1e-6);return mat3(T*im,B*im,N);}
-vec3 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001)return vec3(baseUv,0.0);vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/max(abs(vt.z),0.28)*(effScale*distFade),dUv=maxOff/10.0,cUv=baseUv;float ld=0.1,cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a,pH=cH;for(int i=0;i<10;i++){if(cL>=cH)break;pH=cH;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a;cL+=ld;}float aD=cH-cL,bD=pH-(cL-ld),w=clamp(aD/(aD-bD+1e-5),0.0,1.0);return vec3(mix(cUv,cUv-dUv,w),mix(cH,pH,w));}
-float traceReliefShadow(vec2 rUv,float startDepth,mat3 TBN,vec3 Lview,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001||startDepth<=0.02)return 1.0;vec3 lt=vec3(dot(TBN[0],Lview),dot(TBN[1],Lview),dot(TBN[2],Lview));if(lt.z<=0.05)return 1.0;vec2 stepUv=(lt.xy/max(lt.z,0.32))*(effScale*distFade)*0.25*startDepth;float occ=0.0;for(int i=1;i<=4;i++){float fi=float(i)*0.25;float sH=1.0-textureLod(uReliefHeightMap,rUv+stepUv*float(i),0.0).a;float diff=(startDepth-fi*startDepth)-sH;if(diff>0.015)occ=max(occ,diff*(1.25-fi*0.6)*3.2);}return mix(1.0,clamp(1.0-occ,0.42,1.0),distFade);}
+vec3 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001)return vec3(baseUv,0.0);vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/max(abs(vt.z),0.28)*(effScale*distFade),dUv=maxOff/10.0,cUv=baseUv;float ld=0.1,cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r,pH=cH;for(int i=0;i<10;i++){if(cL>=cH)break;pH=cH;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r;cL+=ld;}float aD=cH-cL,bD=pH-(cL-ld),w=clamp(aD/(aD-bD+1e-5),0.0,1.0);return vec3(mix(cUv,cUv-dUv,w),mix(cH,pH,w));}
+float traceReliefShadow(vec2 rUv,float startDepth,mat3 TBN,vec3 Lview,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001||startDepth<=0.02)return 1.0;vec3 lt=vec3(dot(TBN[0],Lview),dot(TBN[1],Lview),dot(TBN[2],Lview));if(lt.z<=0.05)return 1.0;vec2 stepUv=(lt.xy/max(lt.z,0.32))*(effScale*distFade)*0.25*startDepth;float occ=0.0;for(int i=1;i<=4;i++){float fi=float(i)*0.25;float sH=1.0-textureLod(uReliefHeightMap,rUv+stepUv*float(i),0.0).r;float diff=(startDepth-fi*startDepth)-sH;if(diff>0.015)occ=max(occ,diff*(1.25-fi*0.6)*3.2);}return mix(1.0,clamp(1.0-occ,0.42,1.0),distFade);}
 #endif`;
 
 const RELIEF_MAP_FRAG = `#ifdef USE_RELIEF
@@ -333,7 +333,7 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
 }
 
 const NULL_TEX_KEYS =
-  'rockMap rockNormalMap rockHeightMap rockOrmhMap armorMap armorNormalMap armorHeightMap armorOrmhMap armorRoughMap oceanNormalMap oceanFoamMap foliageMap foliageNormalMap foliageHeightMap foliageOrmhMap barkMap barkOrmhMap boaScaleMap boaScaleNormalMap boaScaleHeightMap boaScaleOrmhMap'.split(
+  'rockMap rockNormalMap rockHeightMap rockOrmhMap armorMap armorNormalMap armorHeightMap armorOrmhMap armorRoughMap oceanNormalMap oceanFoamMap foliageMap foliageNormalMap foliageHeightMap foliageOrmhMap barkMap barkHeightMap barkOrmhMap boaScaleMap boaScaleNormalMap boaScaleHeightMap boaScaleOrmhMap'.split(
     ' '
   );
 export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k) => [k, null]));
@@ -452,11 +452,11 @@ export function createMaterialLibrary(t = createNullTextures(), reliefScaleUnifo
     armor: mkTexSet(t.armorMap, t.armorNormalMap, armO, armR, t.armorHeightMap),
     armorPainted: mkTexSet(null, t.armorNormalMap, armO, armR, t.armorHeightMap),
     armorNoRough: mkTexSet(t.armorMap, t.armorNormalMap, armO, undefined, t.armorHeightMap),
-    foliage: mkTexSet(folM, folN, folO, folO, folO),
+    foliage: mkTexSet(folM, folN, folO, folO, t.foliageHeightMap || t.rockHeightMap || null),
     foliageNoRough: mkTexSet(folM, folN, folO),
-    bark: mkTexSet(brkM, t.rockNormalMap, brkO, brkO, brkO),
+    bark: mkTexSet(brkM, t.rockNormalMap, brkO, brkO, t.barkHeightMap || t.rockHeightMap || null),
     barkNoRough: mkTexSet(brkM, t.rockNormalMap, brkO),
-    boa: mkTexSet(boaM, boaN, boaO, boaO, boaO),
+    boa: mkTexSet(boaM, boaN, boaO, boaO, t.boaScaleHeightMap || t.armorHeightMap || null),
   };
   const foamTex = t.oceanFoamMap || t.oceanNormalMap || t.rockMap;
   const mkCollar = (foamColor, shallowColor, surgeSpeed, currentStretch, shallowStrength, opacity) =>
@@ -539,11 +539,11 @@ export function rebindSector3MaterialTextures(mats, t) {
     t.foliageNormalMap,
     fO,
     fO,
-    fO
+    t.foliageHeightMap
   );
   bindGroup(['jungleEarthMat', 'jungleGrassMat'], t.foliageMap, t.foliageNormalMap, fO);
-  bindGroup(['jungleTrunkMat', 'jungleSnagMat'], t.barkMap, null, bO, bO, bO);
+  bindGroup(['jungleTrunkMat', 'jungleSnagMat'], t.barkMap, null, bO, bO, t.barkHeightMap);
   bindGroup(['woodPlankMat', 'thatchRoofMat'], t.barkMap, null, bO);
-  bindGroup(['boaArmorMat', 'boaSaddleMat'], t.boaScaleMap, t.boaScaleNormalMap, boaO, boaO, boaO);
+  bindGroup(['boaArmorMat', 'boaSaddleMat'], t.boaScaleMap, t.boaScaleNormalMap, boaO, boaO, t.boaScaleHeightMap);
   return true;
 }

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { clamp, buildTileFbm2DField } from '../core/math.js';
-import { computeHeightFieldAO, packOrmhTexture, buildRadialContactAoTexture } from './aoTextures.js';
+import {
+  computeHeightFieldAO,
+  packOrmhTexture,
+  packHeightR8Texture,
+  extractHeightR8FromTexture,
+  buildRadialContactAoTexture,
+} from './aoTextures.js';
 
 const u8 = (v) => clamp(Math.round(v), 0, 255);
 const mkAoOpts = (innerRadius, outerRadius, strength, minAo, bias) =>
@@ -111,7 +117,8 @@ function buildSurfaceBundle(sz, fillFn, repeat, sobel, sobelRepeat, aoOpts) {
     sz,
     repeat !== 1 ? { repeat } : undefined
   );
-  return { map: makeDataTex(data, sz, { srgb: true, flipY: true, repeat }), normalMap, ormhMap };
+  const heightMap = packHeightR8Texture(hF, sz, repeat !== 1 ? { repeat } : undefined);
+  return { map: makeDataTex(data, sz, { srgb: true, flipY: true, repeat }), normalMap, ormhMap, heightMap };
 }
 
 function evalWhitePanelH(sx, sy) {
@@ -235,7 +242,7 @@ function buildArmorMaps(sz) {
     armorOrmhMap: b.ormhMap,
     armorRoughMap: b.ormhMap,
     armorNormalMap: b.normalMap,
-    armorHeightMap: b.ormhMap,
+    armorHeightMap: b.heightMap,
   };
 }
 
@@ -262,7 +269,7 @@ function buildRockMaps(sz, fbm6_3) {
     1,
     mkAoOpts(2, 6, 4.2, 0.16)
   );
-  return { rockMap: b.map, rockNormalMap: b.normalMap, rockOrmhMap: b.ormhMap, rockHeightMap: b.ormhMap };
+  return { rockMap: b.map, rockNormalMap: b.normalMap, rockOrmhMap: b.ormhMap, rockHeightMap: b.heightMap };
 }
 
 function buildOceanNormalMap(sz) {
@@ -404,7 +411,7 @@ function buildFoliageMaps(sz, fbm6_3) {
     foliageMap: b.map,
     foliageNormalMap: b.normalMap,
     foliageOrmhMap: b.ormhMap,
-    foliageHeightMap: b.ormhMap,
+    foliageHeightMap: b.heightMap,
   };
 }
 
@@ -430,7 +437,7 @@ function buildBarkMaps(sz) {
     1,
     mkAoOpts(2, 5, 2.9, 0.3)
   );
-  return { barkMap: b.map, barkOrmhMap: b.ormhMap };
+  return { barkMap: b.map, barkOrmhMap: b.ormhMap, barkHeightMap: b.heightMap };
 }
 
 function buildBoaScaleMaps(sz, fbm6_2) {
@@ -468,7 +475,7 @@ function buildBoaScaleMaps(sz, fbm6_2) {
     boaScaleMap: b.map,
     boaScaleNormalMap: b.normalMap,
     boaScaleOrmhMap: b.ormhMap,
-    boaScaleHeightMap: b.ormhMap,
+    boaScaleHeightMap: b.heightMap,
   };
 }
 
@@ -582,7 +589,12 @@ async function hydratePbrTriple(
     aoMapIntensity: aoIntensity,
   });
   mat.color.setHex(0xffffff);
-  if (mat.userData?.reliefHeightUniform) mat.userData.reliefHeightUniform.value = ormh;
+  const heightSlot = texKeys[3] || null;
+  if (mat.userData?.reliefHeightUniform || heightSlot) {
+    const heightR8 = extractHeightR8FromTexture(ormh);
+    if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
+    if (textures && heightSlot && heightR8) textures[heightSlot] = heightR8;
+  }
   mat.needsUpdate = true;
   if (textures) {
     textures[texKeys[0]] = albedo;
@@ -599,7 +611,7 @@ export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
     {
       matKey: 'reliefRockMat',
       prefix: 'rock_s1',
-      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap'],
+      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap'],
       aoIntensity: 0.72,
       label: 'rock',
     },
@@ -613,7 +625,7 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
     {
       matKey: 'oilRigMat',
       prefix: 'oilrig_s1',
-      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap'],
+      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap', 'oilRigS1HeightMap'],
       aoIntensity: 0.65,
       label: 'oilrig',
     },
@@ -630,7 +642,10 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
       aoMapIntensity: 0.72,
     });
     bridgeStone.color.setHex(0xffffff);
-    if (bridgeStone.userData?.reliefHeightUniform) bridgeStone.userData.reliefHeightUniform.value = src.aoMap;
+    if (bridgeStone.userData?.reliefHeightUniform) {
+      const bridgeHeightR8 = textures?.oilRigS1HeightMap || extractHeightR8FromTexture(src.aoMap);
+      if (bridgeHeightR8) bridgeStone.userData.reliefHeightUniform.value = bridgeHeightR8;
+    }
     bridgeStone.needsUpdate = true;
   }
   return ok;
@@ -643,7 +658,7 @@ export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =
     {
       matKey: 'canyonRockMat',
       prefix: 'rock_s2',
-      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap'],
+      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap', 'rockS2HeightMap'],
       aoIntensity: 0.78,
       label: 'canyon',
     },

@@ -8,29 +8,135 @@ const _slotMat4 = new THREE.Matrix4();
 const _worldMat4 = new THREE.Matrix4();
 
 function flushBatch(batch, stats) {
-  for (const { inst } of batch.parts) {
-    inst.visible = inst.count > 0;
-    if (inst.count <= 0) continue;
-    inst.instanceMatrix.clearUpdateRanges?.();
-    inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
-    inst.instanceMatrix.needsUpdate = true;
+  const dirty = batch.dirty;
+  for (let i = 0; i < batch.parts.length; i++) {
+    const part = batch.parts[i];
+    const inst = part.inst;
+    const count = inst.count;
+    inst.visible = count > 0;
+    const changed = dirty || part.prevCount !== count;
+    part.prevCount = count;
+    if (count <= 0) continue;
+    if (changed) {
+      inst.instanceMatrix.clearUpdateRanges?.();
+      inst.instanceMatrix.addUpdateRange?.(0, count * 16);
+      inst.instanceMatrix.needsUpdate = true;
+    }
     stats.drawCalls++;
+  }
+  batch.dirty = false;
+}
+
+function bakeSlotBaseMats(mesh, ov, parts, baseMats) {
+  mesh.updateMatrix();
+  _slotMat4.copy(mesh.matrix);
+  const se = _slotMat4.elements;
+  se[12] = se[13] = se[14] = 0;
+  for (let i = 0; i < parts.length; i++) {
+    _worldMat4.multiplyMatrices(_slotMat4, ov?.[i] || parts[i].localMat);
+    const we = _worldMat4.elements;
+    const off = i * 16;
+    for (let k = 0; k < 16; k++) baseMats[off + k] = we[k];
   }
 }
 
+function writePartMatrix(dst, outOff, base, baseOff, px, py, pz) {
+  for (let k = 0; k < 12; k++) dst[outOff + k] = base[baseOff + k];
+  dst[outOff + 12] = base[baseOff + 12] + px;
+  dst[outOff + 13] = base[baseOff + 13] + py;
+  dst[outOff + 14] = base[baseOff + 14] + pz;
+  dst[outOff + 15] = base[baseOff + 15];
+}
+
+function updateSlotCache(batch, slot) {
+  const m = slot.mesh;
+  const p = m.position;
+  const q = m.quaternion;
+  const sc = m.scale;
+  const ov = slot.partMats || null;
+  const partsLen = batch.parts.length;
+  let c = slot._lodMatCache;
+  const rsDirty =
+    !c ||
+    c.qx !== q.x ||
+    c.qy !== q.y ||
+    c.qz !== q.z ||
+    c.qw !== q.w ||
+    c.sx !== sc.x ||
+    c.sy !== sc.y ||
+    c.sz !== sc.z ||
+    c.ovRef !== ov ||
+    c.partsLen !== partsLen;
+  if (rsDirty) {
+    if (ov && ov.length !== partsLen) {
+      console.warn(`[sceneryLod] partMats length mismatch (${ov.length} !== ${partsLen}) on ${slot.kind}`);
+    }
+    if (!c || c.partsLen !== partsLen) {
+      c = slot._lodMatCache = {
+        px: 0,
+        py: 0,
+        pz: 0,
+        qx: 0,
+        qy: 0,
+        qz: 0,
+        qw: 1,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+        ovRef: null,
+        lastIdx: -1,
+        partsLen,
+        baseMats: new Float64Array(partsLen * 16),
+      };
+    }
+    bakeSlotBaseMats(m, ov, batch.parts, c.baseMats);
+    c.qx = q.x;
+    c.qy = q.y;
+    c.qz = q.z;
+    c.qw = q.w;
+    c.sx = sc.x;
+    c.sy = sc.y;
+    c.sz = sc.z;
+    c.px = p.x;
+    c.py = p.y;
+    c.pz = p.z;
+    c.ovRef = ov;
+    c.partsLen = partsLen;
+    return true;
+  }
+  if (c.px !== p.x || c.py !== p.y || c.pz !== p.z) {
+    const me = m.matrix.elements;
+    me[12] = p.x;
+    me[13] = p.y;
+    me[14] = p.z;
+    c.px = p.x;
+    c.py = p.y;
+    c.pz = p.z;
+    return true;
+  }
+  return false;
+}
+
 function pushSlotMatrices(batch, slot) {
-  slot.mesh.updateMatrix();
-  _slotMat4.copy(slot.mesh.matrix);
-  const ov = slot.partMats;
-  if (ov && ov.length !== batch.parts.length) {
-    console.warn(`[sceneryLod] partMats length mismatch (${ov.length} !== ${batch.parts.length}) on ${slot.kind}`);
+  const parts = batch.parts;
+  const partsLen = parts.length;
+  if (partsLen === 0) return;
+  const slotDirty = updateSlotCache(batch, slot);
+  const c = slot._lodMatCache;
+  const p = slot.mesh.position;
+  const idx = parts[0].inst.count;
+  if (idx >= batch.capacity) return;
+  if (slotDirty || c.lastIdx !== idx || batch.prevSlots[idx] !== slot) {
+    const outOff = idx * 16;
+    const base = c.baseMats;
+    for (let i = 0; i < partsLen; i++) {
+      writePartMatrix(parts[i].inst.instanceMatrix.array, outOff, base, i * 16, p.x, p.y, p.z);
+    }
+    batch.prevSlots[idx] = slot;
+    batch.dirty = true;
   }
-  for (let i = 0; i < batch.parts.length; i++) {
-    const part = batch.parts[i];
-    if (part.inst.count >= batch.capacity) continue;
-    _worldMat4.multiplyMatrices(_slotMat4, ov?.[i] || part.localMat);
-    part.inst.setMatrixAt(part.inst.count++, _worldMat4);
-  }
+  for (let i = 0; i < partsLen; i++) parts[i].inst.count++;
+  c.lastIdx = idx;
 }
 
 function classifyHeroSlot(slot, phase, scrolling, thirdCam) {
@@ -54,7 +160,8 @@ function isInstancedActive(slot, phase, scrolling, thirdCam) {
 }
 
 function syncBatch(batch, phase, scrolling, thirdCam, stats) {
-  for (const part of batch.parts) part.inst.count = 0;
+  batch.dirty = false;
+  for (let i = 0; i < batch.parts.length; i++) batch.parts[i].inst.count = 0;
   const isHero = batch.mode === 'heroHorizon';
   for (const slot of batch.slots) {
     if (isHero) {
@@ -88,9 +195,17 @@ export function createSceneryLodSystem(worldPropsGroup) {
       inst.frustumCulled = false;
       worldPropsGroup.add(inst);
       instancedMeshes.push(inst);
-      parts.push({ inst, localMat: child.matrixWorld.clone() });
+      parts.push({ inst, localMat: child.matrixWorld.clone(), prevCount: 0 });
     });
-    const batch = { mode, templateGroup, capacity, parts, slots: [] };
+    const batch = {
+      mode,
+      templateGroup,
+      capacity,
+      parts,
+      slots: [],
+      prevSlots: new Array(capacity).fill(null),
+      dirty: false,
+    };
     batches.push(batch);
     return batch;
   }

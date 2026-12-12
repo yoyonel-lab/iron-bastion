@@ -90,6 +90,14 @@ function collectMatTex(mat, owner, seen, out, byOwner) {
   for (const k in mat) trackTex(mat[k], `${mat.name || mat.type}.${k}`, owner, seen, out, byOwner);
   if (mat.uniforms)
     for (const k in mat.uniforms) trackTex(mat.uniforms[k]?.value, `uniform.${k}`, owner, seen, out, byOwner);
+  trackTex(
+    mat.userData?.reliefHeightUniform?.value,
+    `${mat.name || mat.type}.reliefHeightMap`,
+    owner,
+    seen,
+    out,
+    byOwner
+  );
 }
 
 function auditBasicAttrWaste(scene, ws) {
