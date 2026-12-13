@@ -413,8 +413,10 @@ async function main() {
       c.s1Combat.shadows.lastBakeMode !== 'arena-oneshot' ||
       c.s1Combat.shadows.bossShadowActive ||
       c.s2RevealMid.shadows.lastBakeMode !== 'periodic-355m' ||
+      c.s2RevealMid.shadows.lastBakeDrawCalls <= 0 ||
       c.s2CombatSettled.shadows.lastBakeMode !== 'arena-oneshot' ||
       c.s3RevealMid.shadows.lastBakeMode !== 'periodic-355m' ||
+      c.s3RevealMid.shadows.lastBakeDrawCalls <= 0 ||
       c.s3CombatSettled.shadows.lastBakeMode !== 'arena-oneshot' ||
       c.stepBackParity.zBack !== c.s2RevealMid.bossZ ||
       c.leakAudit.texDelta > 0 ||
