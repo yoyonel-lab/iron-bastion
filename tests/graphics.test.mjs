@@ -27,7 +27,7 @@ import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { SUN_OPTICS_SPEC, createEnvironment } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
-import { createPostFX } from '../src/graphics/postfx.js';
+import { createPostFX, resolveZoomOutScale } from '../src/graphics/postfx.js';
 
 createDomMock();
 
@@ -257,6 +257,76 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
 
   assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 265 });
   assert.deepEqual(sizeCalls.at(-1), { w: 588, h: 265, updateStyle: false });
+
+  // Zoom-out invariant (Track J2): 90% browser page zoom on HiDPI (inner 1005x452, screen 904x407, dpr 2.70)
+  // must keep numeric dprCap pixel budget aligned with 100% zoom, while leaving native/1x/multi-monitor untouched.
+  assert.equal(resolveZoomOutScale(null), 1);
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 1,
+      innerWidth: 1280,
+      innerHeight: 720,
+      screen: { width: 800, height: 600 },
+    }),
+    1
+  );
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 3,
+      innerWidth: 904,
+      innerHeight: 406,
+      screen: { width: 904, height: 407 },
+    }),
+    1
+  );
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 2,
+      innerWidth: 3200,
+      innerHeight: 900,
+      screen: { width: 1920, height: 1080 },
+    }),
+    1
+  );
+  const z90 = resolveZoomOutScale({
+    devicePixelRatio: 2.698958,
+    innerWidth: 1005,
+    innerHeight: 452,
+    screen: { width: 904, height: 407 },
+  });
+  assert.ok(Math.abs(z90 - 904 / 1005) < 1e-6);
+  // Orientation-agnostic (portrait screen metadata with landscape inner viewport)
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 2.698958,
+      innerWidth: 1005,
+      innerHeight: 452,
+      screen: { width: 407, height: 904 },
+    }),
+    z90
+  );
+  const prevWinMetrics = {
+    iw: globalThis.window.innerWidth,
+    ih: globalThis.window.innerHeight,
+    dpr: globalThis.window.devicePixelRatio,
+    screen: globalThis.window.screen,
+  };
+  Object.assign(globalThis.window, {
+    innerWidth: 1005,
+    innerHeight: 452,
+    devicePixelRatio: 2.698958,
+    screen: { width: 904, height: 407 },
+  });
+  postfx.resizeRenderer();
+  assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 264 });
+  Object.assign(globalThis.window, {
+    innerWidth: prevWinMetrics.iw,
+    innerHeight: prevWinMetrics.ih,
+    devicePixelRatio: prevWinMetrics.dpr,
+    screen: prevWinMetrics.screen,
+  });
+  postfx.resizeRenderer();
+  assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 265 });
 
   postfx.render();
   postfx.pollGpuQueries();
