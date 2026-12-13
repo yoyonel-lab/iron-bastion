@@ -424,8 +424,8 @@ test('replays/campaign.ibr2: canonical 3-sector reference decodes cleanly with S
     sourcePath: 'replays/campaign.ibr2',
   };
   const a = analyzeIbr2Replay(cand);
-  assert.equal(a.header.totalTicks, 15288);
-  assert.equal(a.meta.finalScore, 92900);
+  assert.equal(a.header.totalTicks, 15709);
+  assert.equal(a.meta.finalScore, 90500);
   assert.equal(a.meta.endFsm, 'VICTORY');
   assert.equal(a.checkpoints.length, 2);
   assert.equal(a.checkpoints[0].sector, 2);

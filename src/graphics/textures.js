@@ -550,17 +550,19 @@ function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = {}) {
   });
 }
 
-export async function hydratePhotogrammetryRockTextures(
+async function hydratePbrTriple(
   textures,
   materials,
+  { matKey, prefix, texKeys, aoIntensity, label },
   { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null } = {}
 ) {
-  if ((!loader && typeof Image === 'undefined') || !materials?.reliefRockMat) return false;
+  const mat = materials?.[matKey];
+  if ((!loader && typeof Image === 'undefined') || !mat) return false;
   const sfx = useLite ? '-lite' : '';
   const mapUrls = urls || {
-    albedo: `${baseUrl}rock_s1_albedo${sfx}.webp`,
-    normal: `${baseUrl}rock_s1_normal${sfx}.webp`,
-    ormh: `${baseUrl}rock_s1_ormh-lite.webp`,
+    albedo: `${baseUrl}${prefix}_albedo${sfx}.webp`,
+    normal: `${baseUrl}${prefix}_normal${sfx}.webp`,
+    ormh: `${baseUrl}${prefix}_ormh-lite.webp`,
   };
   const texLoader = loader || new THREE.TextureLoader();
   const [albedo, normal, ormh] = await Promise.all([
@@ -569,61 +571,65 @@ export async function hydratePhotogrammetryRockTextures(
     loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
   ]);
   if (!albedo || !normal || !ormh) {
-    console.warn('[textures] Photogrammetry rock PBR hydration failed; keeping procedural fallback', mapUrls);
+    console.warn('[textures] Photogrammetry PBR hydration failed; keeping procedural fallback', label, mapUrls);
     return false;
   }
-  const mat = materials.reliefRockMat;
-  mat.map = albedo;
-  mat.normalMap = normal;
-  mat.aoMap = ormh;
-  mat.roughnessMap = ormh;
+  Object.assign(mat, {
+    map: albedo,
+    normalMap: normal,
+    aoMap: ormh,
+    roughnessMap: ormh,
+    aoMapIntensity: aoIntensity,
+  });
   mat.color.setHex(0xffffff);
-  mat.aoMapIntensity = 0.72;
   if (mat.userData?.reliefHeightUniform) mat.userData.reliefHeightUniform.value = ormh;
   mat.needsUpdate = true;
   if (textures) {
-    textures.rockS1AlbedoMap = albedo;
-    textures.rockS1NormalMap = normal;
-    textures.rockS1OrmhMap = ormh;
+    textures[texKeys[0]] = albedo;
+    textures[texKeys[1]] = normal;
+    textures[texKeys[2]] = ormh;
   }
   return true;
 }
 
-export async function hydratePhotogrammetryOilRigTextures(
-  textures,
-  materials,
-  { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null } = {}
-) {
-  if ((!loader && typeof Image === 'undefined') || !materials?.oilRigMat) return false;
-  const sfx = useLite ? '-lite' : '';
-  const mapUrls = urls || {
-    albedo: `${baseUrl}oilrig_s1_albedo${sfx}.webp`,
-    normal: `${baseUrl}oilrig_s1_normal${sfx}.webp`,
-    ormh: `${baseUrl}oilrig_s1_ormh-lite.webp`,
-  };
-  const texLoader = loader || new THREE.TextureLoader();
-  const [albedo, normal, ormh] = await Promise.all([
-    loadWebpTexture(texLoader, mapUrls.albedo, { srgb: true, anisotropy }),
-    loadWebpTexture(texLoader, mapUrls.normal, { srgb: false, anisotropy }),
-    loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
-  ]);
-  if (!albedo || !normal || !ormh) {
-    console.warn('[textures] Photogrammetry oilrig PBR hydration failed; keeping procedural fallback', mapUrls);
-    return false;
-  }
-  const mat = materials.oilRigMat;
-  mat.map = albedo;
-  mat.normalMap = normal;
-  mat.aoMap = ormh;
-  mat.roughnessMap = ormh;
-  mat.aoMapIntensity = 0.65;
-  mat.color.setHex(0xffffff);
-  if (mat.userData?.reliefHeightUniform) mat.userData.reliefHeightUniform.value = ormh;
-  mat.needsUpdate = true;
-  if (textures) {
-    textures.oilRigS1AlbedoMap = albedo;
-    textures.oilRigS1NormalMap = normal;
-    textures.oilRigS1OrmhMap = ormh;
-  }
-  return true;
-}
+export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
+  hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'reliefRockMat',
+      prefix: 'rock_s1',
+      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap'],
+      aoIntensity: 0.72,
+      label: 'rock',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryOilRigTextures = (textures, materials, opts) =>
+  hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'oilRigMat',
+      prefix: 'oilrig_s1',
+      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap'],
+      aoIntensity: 0.65,
+      label: 'oilrig',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
+  hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'canyonRockMat',
+      prefix: 'rock_s2',
+      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap'],
+      aoIntensity: 0.78,
+      label: 'canyon',
+    },
+    opts
+  );

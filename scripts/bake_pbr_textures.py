@@ -38,6 +38,17 @@ TEXTURE_SETS = [
         "quality_normal": 92,
         "quality_ormh": 88,
     },
+    {
+        "out_prefix": "rock_s2",
+        "polyhaven_id": "cliff_side",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 162,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
 ]
 
 
@@ -110,6 +121,18 @@ def normalize_albedo(
     return out
 
 
+def load_displacement_u8(path: Path) -> Image.Image:
+    """Convert 16-bit (I;16) or 8-bit displacement PNGs to normalized full-range 8-bit L."""
+    im = Image.open(path)
+    src = im if im.mode.startswith("I") else im.convert("L")
+    lo, hi = src.getextrema()
+    span = max(1, hi - lo)
+    scale = 248.0 / span
+    offset = 4.0 - lo * scale
+    out = src.point(lambda p: p * scale + offset)
+    return out.convert("L") if out.mode != "L" else out
+
+
 def pack_set(spec: dict) -> None:
     ph_id = spec["polyhaven_id"]
     prefix = spec["out_prefix"]
@@ -124,7 +147,7 @@ def pack_set(spec: dict) -> None:
     )
     norm = Image.open(paths["nor_gl"]).convert("RGB")
     arm = Image.open(paths["arm"]).convert("RGB")
-    disp = Image.open(paths["disp"]).convert("L")
+    disp = load_displacement_u8(paths["disp"])
 
     ao_ch, rough_ch, _ = arm.split()
     metal_full = Image.new("L", arm.size, 255)
@@ -144,12 +167,19 @@ def pack_set(spec: dict) -> None:
             quality=spec["quality_normal"],
             method=6,
         )
+    ormh_path = OUT_ROOT / f"{prefix}_ormh-lite.webp"
     ormh.resize((spec["lo_size"], spec["lo_size"]), resample).save(
-        OUT_ROOT / f"{prefix}_ormh-lite.webp",
+        ormh_path,
         format="WEBP",
         quality=spec["quality_ormh"],
         method=6,
     )
+    with Image.open(ormh_path) as chk:
+        if chk.mode != "RGBA":
+            raise RuntimeError(f"{ormh_path.name} missing alpha height channel (mode={chk.mode})")
+        lo, hi = chk.split()[3].getextrema()
+        if hi - lo < 64:
+            raise RuntimeError(f"{ormh_path.name} height channel collapsed ({lo}..{hi})")
 
     sizes = [f"{p.name}={p.stat().st_size / 1024:.1f}KB" for p in sorted(OUT_ROOT.glob(f"{prefix}_*.webp"))]
     print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { createOffshoreOilRig, OILRIG_LAYOUTS } from '../src/entities/scenery.js';
+import { createCanyonCliff, createDesertButte, createRiverBoulder } from '../src/entities/canyonScenery.js';
 
 function checkSupportConnectivity(moduleBounds, maxSupportGap, violations) {
   for (const [name, { support, box }] of Object.entries(moduleBounds)) {
@@ -138,4 +139,28 @@ test('auditModuleBounds catches injected intersection, floating module, and copl
     v.some((s) => s.startsWith('z-fighting:cabin<->zFightBox')),
     `expected z-fighting, got ${v}`
   );
+});
+
+test('S2 Canyon rocks (cliff/butte/boulder) are single-mesh smooth manifold sandstone using canyonRockMat', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const cases = [
+    ['cliff-v0', createCanyonCliff(mats, 0), 'canyoncliff'],
+    ['cliff-v1', createCanyonCliff(mats, 1), 'canyoncliff'],
+    ['cliff-v2', createCanyonCliff(mats, 2), 'canyoncliff'],
+    ['butte-tall', createDesertButte(mats, true), 'butte'],
+    ['butte-short', createDesertButte(mats, false), 'butte'],
+    ['boulder', createRiverBoulder(mats), 'boulder'],
+  ];
+  for (const [label, group, expectedType] of cases) {
+    assert.equal(group.userData.type, expectedType, `${label} userData.type`);
+    const opaqueMeshes = group.children.filter((c) => c.isMesh && !c.material?.transparent);
+    assert.equal(opaqueMeshes.length, 1, `${label} must be a single manifold rock mesh (zero interior meshes)`);
+    const mesh = opaqueMeshes[0];
+    assert.equal(mesh.material, mats.canyonRockMat, `${label} must use canyonRockMat`);
+    const { position, normal, uv, color } = mesh.geometry.attributes;
+    assert.ok(position && normal && uv && color, `${label} must expose position/normal/uv/color`);
+    for (let i = 0; i < position.array.length; i++) {
+      assert.ok(Number.isFinite(position.array[i]), `${label} finite position[${i}]`);
+    }
+  }
 });
