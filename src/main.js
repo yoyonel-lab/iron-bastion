@@ -1042,7 +1042,12 @@ function wireUiAndControls(b) {
   const gamepad = (refs.gamepad = createGamepadController({
     ...inputBase,
     onActivityChange: ({ active, family, hasInput }) => {
-      if (hasInput) touch.setGamepadOverride(true);
+      if (hasInput) {
+        touch.setGamepadOverride(true);
+        uiShell.setGamepadNav?.(true);
+      } else if (!active) {
+        uiShell.setGamepadNav?.(false);
+      }
       uiShell.syncGamepadProfile(family);
       photoOverlay.syncHint({ isGamepad: active, gamepadFamily: family });
     },

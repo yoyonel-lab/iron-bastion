@@ -662,7 +662,36 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   assert.equal(modal.handleKeydown({ code: 'ArrowDown', preventDefault: () => {} }), true);
   assert.equal(modal.handleKeydown({ code: 'Tab', shiftKey: true, preventDefault: () => {} }), true);
 
-  // Escape closes modal & restores focus to triggerBtn
+  // Gamepad navigation: Down into rows, Right across row actions, A activates Play/Download/Delete, B closes
+  closeBtn.focus();
+  assert.equal(modal.navigateGamepad(0, 1), true);
+  const firstRowBtns = listEl.children[0].querySelectorAll('button');
+  assert.equal(doc.activeElement, firstRowBtns[0], 'Moving down from header lands on first row PLAY');
+  assert.equal(modal.navigateGamepad(0, 1), true);
+  const secondRowBtns = listEl.children[1].querySelectorAll('button');
+  assert.equal(doc.activeElement, secondRowBtns[0]);
+  assert.equal(modal.activateGamepad(), true);
+  assert.equal(played.at(-1), 'abcdef0123456789abcdef02');
+  assert.equal(modal.navigateGamepad(1, 0), true);
+  assert.equal(doc.activeElement, secondRowBtns[1], 'Right moves from PLAY to Download');
+  assert.equal(modal.activateGamepad(), true);
+  assert.equal(downloaded.at(-1), 'abcdef0123456789abcdef02');
+  assert.equal(modal.navigateGamepad(1, 0), true);
+  assert.equal(doc.activeElement, secondRowBtns[2], 'Right moves from Download to Delete');
+  assert.equal(modal.activateGamepad(), true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(deleted.at(-1), 'abcdef0123456789abcdef02');
+  assert.equal(doc.activeElement, listEl.children[0].querySelectorAll('button')[0], 'Focus recovers after delete');
+  assert.equal(modal.backGamepad(), true);
+  assert.equal(modal.isOpen(), false);
+  assert.equal(doc.activeElement, triggerBtn);
+  assert.equal(modal.navigateGamepad(0, 1), false);
+  assert.equal(modal.activateGamepad(), false);
+
+  // Reopen & verify Escape closes modal & restores focus to triggerBtn
+  triggerBtn.focus();
+  modal.open();
+  await new Promise((r) => setTimeout(r, 10));
   assert.equal(modal.handleKeydown({ code: 'Escape', preventDefault: () => {} }), true);
   assert.equal(modal.isOpen(), false);
   assert.equal(doc.activeElement, triggerBtn);

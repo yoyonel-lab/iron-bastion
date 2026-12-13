@@ -72,6 +72,15 @@
   --ui-blur: 10px;
   --hud-text-shadow: 0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72);
 
+  /* Focus & selection SSOT tokens (shared by keyboard :focus-visible & body.gamepad-nav :focus) */
+  --focus-ring-color: var(--cyan2);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-glow: 0 0 14px rgba(56, 214, 255, 0.45);
+  --focus-inset-ring: inset 0 0 0 2px var(--cyan2), inset 0 0 18px rgba(56, 214, 255, 0.34);
+  --focus-inset-ring-bright: inset 0 0 0 2.5px #ffffff, inset 0 0 16px rgba(255, 255, 255, 0.42);
+  --focus-surface-bg: rgba(18, 42, 66, 0.88);
+
   /* Component dynamic state defaults */
   --slider-pct: 50%;
   --touch-scale: 1;

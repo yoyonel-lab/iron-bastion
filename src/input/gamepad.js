@@ -314,25 +314,37 @@ export function createGamepadController({
     if (rising(PAD.A)) ui?.activateReplayGamepad?.();
   }
 
+  function handleReplaysModalGamepad(dx, dy) {
+    if (dx !== 0 || dy !== 0) ui?.navigateReplaysGamepad?.(dx, dy);
+    if (rising(PAD.B) || rising(PAD.START)) return ui?.backReplaysGamepad?.() || ui?.closeReplaysModal?.();
+    if (rising(PAD.A)) ui?.activateReplaysGamepad?.();
+  }
+
   function handleEndGamepad(dx, dy, curState) {
     if (state.endScreenGuardTimer > 0) return;
     if (dx !== 0 || dy !== 0) ui?.cycleFocus?.('end', dx + dy >= 0 ? 1 : -1);
     if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end')) dispatchEndPrimary(curState);
   }
 
+  function resolveMenuMode(curState) {
+    if (ui?.isReplaysModalOpen?.()) return 'replays';
+    if (ui?.isPauseOpen?.() || ui?.isSettingsOpen?.()) return 'pause';
+    if (curState !== GAME_STATE.PAUSED_PHOTO && ui?.isReplayBarOpen?.()) return 'replay';
+    if (state.attractMode || curState === GAME_STATE.TITLE) return 'title';
+    if (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY) return 'end';
+    return null;
+  }
+
   function dispatchMenuMode(pad, curState, dt) {
-    const isPause = Boolean(ui?.isPauseOpen?.() || ui?.isSettingsOpen?.());
-    const isReplay = !isPause && curState !== GAME_STATE.PAUSED_PHOTO && Boolean(ui?.isReplayBarOpen?.());
-    const isTitle = !isPause && !isReplay && (state.attractMode || curState === GAME_STATE.TITLE);
-    const isEnd =
-      !isPause && !isReplay && !isTitle && (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY);
-    if (!isPause && !isReplay && !isTitle && !isEnd) return false;
+    const mode = resolveMenuMode(curState);
+    if (!mode) return false;
     resetFlightOutputs();
     const raw = readMenuRawDir(pad);
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
-    if (isPause) handlePauseGamepad(dir.x, dir.y);
-    else if (isReplay) handleReplayGamepad(dir.x, dir.y, curState);
-    else if (isTitle) handleTitleGamepad(dir.x, dir.y);
+    if (mode === 'replays') handleReplaysModalGamepad(dir.x, dir.y);
+    else if (mode === 'pause') handlePauseGamepad(dir.x, dir.y);
+    else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);
+    else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
     else handleEndGamepad(dir.x, dir.y, curState);
     return true;
   }

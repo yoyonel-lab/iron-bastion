@@ -772,11 +772,37 @@ test('replayBar & replaySettingsMenu gamepad navigation: scrub feedback, deck cu
   assert.equal(bar.togglePlayPause(), true);
   assert.equal(restarts, 1);
 
-  // Exit callback & uiShell delegation
+  // Exit callback & uiShell delegation (all replay gamepad delegates + gamepad-nav focus ring class)
   const bus = createCommandBus();
+  const docPtrListeners = [];
+  doc.addEventListener = (type, fn) => {
+    if (type === 'pointerdown') docPtrListeners.push(fn);
+  };
   const ui = createUiShell({ commandBus: bus, doc });
   ui.attachReplayBar(bar);
   assert.equal(ui.isReplayBarOpen(), true);
+  assert.equal(ui.isReplaySettingsOpen(), false);
+  assert.equal(ui.toggleReplayPlayPause(), true);
+  assert.equal(ui.jumpReplaySector(1), true);
+  assert.equal(ui.scrubReplayGamepad(1), true);
+  assert.equal(
+    doc.body.classList.contains('gamepad-nav'),
+    true,
+    'Gamepad navigation enables visible focus ring class'
+  );
+  for (const fn of docPtrListeners) fn();
+  assert.equal(
+    doc.body.classList.contains('gamepad-nav'),
+    false,
+    'Mouse/touch pointerdown clears gamepad-nav class'
+  );
+  assert.equal(ui.toggleReplaySettings('speed'), true);
+  assert.equal(doc.body.classList.contains('gamepad-nav'), true);
+  assert.equal(ui.isReplaySettingsOpen(), true);
+  assert.equal(ui.navigateReplayGamepad(1, 0), true);
+  assert.equal(ui.activateReplayGamepad(), true);
+  assert.equal(ui.backReplayGamepad(), true);
+  assert.equal(ui.backReplayGamepad(), true);
   assert.equal(ui.exitReplay(), true);
   assert.equal(exits, 1);
   bar.dispose();

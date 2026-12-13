@@ -257,9 +257,16 @@ export function createReplayHistoryModal({
         emptyEl?.classList.add('is-hidden');
         const handleDelete = onDeleteReplay
           ? async (r) => {
+              const prevRows = [...(listEl.children || [])];
+              const rowIdx = prevRows.findIndex((el) => el.dataset?.replayId === String(r.id));
               sound?.playUiClick(640);
               await onDeleteReplay(r);
               await refresh({ skipAutoSync: true });
+              if (!open) return;
+              const nextRows = [...(listEl.children || [])];
+              const targetRow = nextRows[Math.min(Math.max(0, rowIdx), nextRows.length - 1)];
+              const nextBtn = targetRow?.querySelectorAll?.('button')?.[0] || closeBtn;
+              nextBtn?.focus?.();
             }
           : null;
         listEl.replaceChildren(
@@ -300,6 +307,67 @@ export function createReplayHistoryModal({
     return true;
   }
 
+  const isVisibleBtn = (b) =>
+    Boolean(b && !b.disabled && !b.classList?.contains?.('is-hidden') && b.style?.display !== 'none');
+
+  function getModalRows() {
+    const rows = [];
+    const head = [refreshBtn, importBtn, closeBtn].filter(isVisibleBtn);
+    if (head.length) rows.push(head);
+    for (const rowEl of listEl?.children || []) {
+      const btns = [...(rowEl.querySelectorAll?.('button') || [])].filter(isVisibleBtn);
+      if (btns.length) rows.push(btns);
+    }
+    return rows;
+  }
+
+  function locateInRows(rows, active) {
+    for (let r = 0; r < rows.length; r++) {
+      const c = rows[r].indexOf(active);
+      if (c !== -1) return { r, c };
+    }
+    return null;
+  }
+
+  function focusModalBtn(el, playClick = false) {
+    if (!el) return false;
+    el.focus?.();
+    el.scrollIntoView?.({ block: 'nearest' });
+    if (playClick) sound?.playUiClick?.(660);
+    return true;
+  }
+
+  function stepModalGrid(dx, dy, playClick = false) {
+    const rows = getModalRows();
+    if (!rows.length) return false;
+    const pos = locateInRows(rows, doc?.activeElement || null);
+    if (!pos) return focusModalBtn(rows[rows.length > 1 ? 1 : 0][0], playClick);
+    if (dx !== 0) {
+      const row = rows[pos.r];
+      return focusModalBtn(row[(pos.c + (dx > 0 ? 1 : -1) + row.length) % row.length], playClick);
+    }
+    if (dy === 0) return false;
+    const nextR = (pos.r + (dy > 0 ? 1 : -1) + rows.length) % rows.length;
+    const nextRow = rows[nextR];
+    const col = pos.r === 0 && nextR > 0 ? 0 : Math.min(pos.c, nextRow.length - 1);
+    return focusModalBtn(nextRow[col], playClick);
+  }
+
+  function navigateGamepad(dx, dy) {
+    return open ? stepModalGrid(dx, dy, true) : false;
+  }
+
+  function activateGamepad() {
+    if (!open) return false;
+    const rows = getModalRows();
+    const flat = rows.flat();
+    const active = doc?.activeElement || null;
+    if (!active || !flat.includes(active)) return focusModalBtn(rows[rows.length > 1 ? 1 : 0]?.[0], true);
+    active.click?.();
+    if (open && isVisibleBtn(active) && overlay?.contains?.(active)) active.focus?.();
+    return true;
+  }
+
   function handleEscape() {
     if (!open) return false;
     sound?.playUiClick(620);
@@ -331,5 +399,15 @@ export function createReplayHistoryModal({
     if (e.target === overlay || e.target?.classList?.contains('my-rep-backdrop')) handleEscape();
   });
 
-  return { open: openModal, close: closeModal, refresh, isOpen: () => open, handleEscape, handleKeydown };
+  return {
+    open: openModal,
+    close: closeModal,
+    refresh,
+    isOpen: () => open,
+    handleEscape,
+    handleKeydown,
+    navigateGamepad,
+    activateGamepad,
+    backGamepad: handleEscape,
+  };
 }
