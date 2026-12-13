@@ -27,7 +27,7 @@ export function checkAllReplays() {
   const results = [];
   for (const f of files) {
     const data = readIbr2FileSync(path.join(REPLAY_DIR, f));
-    const { actual, audit } = verifyReplayHeadless(data);
+    const { actual, audit, transitionAudit, flagScan, metaCheck } = verifyReplayHeadless(data);
     const exp = data.expected || {};
     const parityOk =
       actual.score === exp.score &&
@@ -43,7 +43,22 @@ export function checkAllReplays() {
       actual.enemiesKilled === actual.enemiesSpawned &&
       actual.ringsCollected === actual.ringsSpawned &&
       actual.deaths === 0;
-    results.push({ file: f, ok: audit.ok && parityOk && pct100, auditOk: audit.ok, parityOk, pct100, actual });
+    const transitionsOk =
+      Boolean(transitionAudit?.ok) &&
+      flagScan.skipTicks === 0 &&
+      flagScan.debugJumpTicks === 0 &&
+      Boolean(metaCheck?.ok);
+    results.push({
+      file: f,
+      ok: audit.ok && parityOk && pct100 && transitionsOk,
+      auditOk: audit.ok,
+      parityOk,
+      pct100,
+      transitionsOk,
+      transitionAudit,
+      flagScan,
+      actual,
+    });
   }
   return { ok: results.every((r) => r.ok), results };
 }
@@ -52,8 +67,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const report = checkAllReplays();
   for (const r of report.results) {
     const a = r.actual;
+    const ta = r.transitionAudit;
     console.log(
-      `${r.ok ? 'PASS' : 'FAIL'} ${r.file}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} bombs=${a.bombsUsed} deaths=${a.deaths}`
+      `${r.ok ? 'PASS' : 'FAIL'} ${r.file}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} bombs=${a.bombsUsed} deaths=${a.deaths} transitions=${r.transitionsOk ? 'OK' : 'FAIL'}(${ta?.masksHex || 'n/a'},n=${ta?.transitionCount ?? 0})`
     );
   }
   if (!report.ok) process.exit(1);

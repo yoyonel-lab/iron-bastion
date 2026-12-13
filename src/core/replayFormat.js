@@ -398,3 +398,21 @@ export function randomHex(byteLen, cryptoObj = globalThis.crypto) {
 export function generateRunId(cryptoObj = globalThis.crypto) {
   return `run_${Date.now().toString(36)}_${randomHex(8, cryptoObj)}`.slice(0, 48);
 }
+
+/**
+ * Pure static binary tick-flag scanner counting transition skip, debug jump, and retry ticks.
+ * Matches server-side PHP `ib_scan_ibr2_lifecycle_flags()` bit-for-bit.
+ */
+export function scanReplayLifecycleFlags(flagsCol, totalTicks = flagsCol?.length ?? 0) {
+  const n = Math.min(totalTicks | 0, flagsCol?.length ?? 0);
+  let skipTicks = 0;
+  let debugJumpTicks = 0;
+  let retryTicks = 0;
+  for (let i = 0; i < n; i++) {
+    const f = flagsCol[i] | 0;
+    if ((f & LIVE_FLAG.SKIP_TRANSITION) !== 0) skipTicks++;
+    if ((f & LIVE_FLAG.BOSS_DEBUG_JUMP) !== 0) debugJumpTicks++;
+    if ((f & LIVE_FLAG.RETRY_SECTOR) !== 0) retryTicks++;
+  }
+  return { skipTicks, debugJumpTicks, retryTicks };
+}

@@ -175,6 +175,8 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
 
   // Test Level 1 -> Level 2 transition after Boss defeat
   sim.startMission(true);
+  assert.equal(state.fsm.current, 'BOSS_APPROACH');
+  sim.skipTransition();
   assert.equal(state.level, 1);
   assert.equal(state.phase, 2);
   boss.subPhase = 'B';

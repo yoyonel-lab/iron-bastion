@@ -203,6 +203,8 @@ test('Phase 1 wave director, homing missile, barrel roll deflect, and rig collis
 test('enterPhase2Boss, Nova Bomb, Sub-phase A -> B -> Victory', () => {
   const { sim, state, boss } = makeDeps();
   sim.startMission(true);
+  assert.equal(state.fsm.current, 'BOSS_APPROACH');
+  sim.skipTransition();
   assert.equal(state.phase, 2);
   assert.equal(boss.root.visible, true);
   assert.equal(boss.subPhase, 'A');

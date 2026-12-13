@@ -801,6 +801,24 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
   ]) {
     assert.ok(replayCols.includes(col), `Expected migration 007 replays.${col} column`);
   }
+  for (const col of [
+    'run_mode',
+    'transition_valid',
+    'transition_masks',
+    'skipped_ticks',
+    'debug_jump_ticks',
+    'transition_anomalies',
+  ]) {
+    assert.ok(replayCols.includes(col), `Expected migration 009 replays.${col} column`);
+  }
+  for (const col of [
+    'transition_masks',
+    'transition_anomalies',
+    'skipped_transitions',
+    'last_transition_anomaly',
+  ]) {
+    assert.ok(cols.includes(col), `Expected migration 009 sessions.${col} column`);
+  }
   const rateCols = db
     .prepare('PRAGMA table_info(rate_limit)')
     .all()

@@ -173,6 +173,10 @@ export function createDebugApi(c) {
     { playReplayCut: (u, o) => replay?.playReplayCut?.(u, o) ?? null, stopReplay: () => replay?.stopReplay?.() },
     { getReplayStatus: () => replay?.getStatus?.() ?? null, getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS },
     {
+      getTransitionAudit: () => sim.getTransitionAudit?.() ?? null,
+      getTransitionLedger: () => sim.getTransitionLedger?.() ?? null,
+    },
+    {
       seekReplayToTick: (t, o) =>
         isRecRep() ? replayRecorder.seekToTick(t, o) : (replay?.seekToTick?.(t, o) ?? null),
     },

@@ -775,9 +775,9 @@ test('Space key with F6 Shadow Inspector open toggles Play/Pause and never trigg
   for (const fn of winListeners) fn({ code: 'Space', repeat: false, preventDefault() {} });
   assert.equal(skipped, 0);
 
-  // With F6 closed, Space skips BOSS_APPROACH normally
+  // With F6 closed, Policy 1A keeps Space locked against skipping BOSS_APPROACH
   inspectorOpen = false;
   keys.clear();
   for (const fn of winListeners) fn({ code: 'Space', repeat: false, preventDefault() {} });
-  assert.equal(skipped, 1);
+  assert.equal(skipped, 0);
 });

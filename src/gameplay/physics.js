@@ -145,6 +145,7 @@ export function createSimulation(cfg) {
     startEnemyAgony: combat.startEnemyAgony,
     detonateEnemy: combat.detonateEnemy,
     triggerBossVictory: missionApi.triggerBossVictory,
+    onBossSubPhase: (subPhase) => fsm.recordBossSubPhase(subPhase),
   });
   combat.bindCollisionHooks({ ...collisions, triggerBossVictory: missionApi.triggerBossVictory });
   const cameraRig = createCameraRig({
@@ -262,6 +263,9 @@ export function createSimulation(cfg) {
     enterPhase2Boss: missionApi.enterPhase2Boss,
     startBossReveal: missionApi.startBossReveal,
     skipTransition: () => directorApi.skip(),
+    getTransitionAudit: () => fsm.getTransitionAudit(),
+    getTransitionLedger: () => fsm.getLedger(),
+    setStrictTransitions: (enabled) => fsm.setStrictTransitions(enabled),
     spawnHomingBolt: combat.spawnHomingBolt,
     releaseHomingLock: combat.releaseHomingLock,
     triggerBarrelRoll: cameraRig.triggerBarrelRoll,

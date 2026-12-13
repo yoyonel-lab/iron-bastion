@@ -266,6 +266,10 @@ export default withMermaid(
               text: 'ADR-0017 · Partitions BGM Standard MIDI (.mid)',
               link: '/adr/0017-standard-midi-bgm-assets-and-smf-parser',
             },
+            {
+              text: 'ADR-0018 · Verrous Transitions S1–S3 & Audit',
+              link: '/adr/0018-transition-lifecycle-guards-and-audit',
+            },
           ],
         },
         {

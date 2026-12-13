@@ -604,8 +604,8 @@ PHP
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT|OFFWEB=$OFFWEB_OUT"
   `;
   const out = execDocker(buildNonRootExecArgs(containerName, ['bash', '-lc', migScript]));
-  assert.match(out, /V4=8/, `Expected v4->v8 auto-migration, got: ${out}`);
-  assert.match(out, /V1=8:2:LegacyGPU:1:0/, `Expected v1->v8 + auto_vacuum=2, got: ${out}`);
+  assert.match(out, /V4=9/, `Expected v4->v9 auto-migration, got: ${out}`);
+  assert.match(out, /V1=9:2:LegacyGPU:1:0/, `Expected v1->v9 + auto_vacuum=2, got: ${out}`);
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
   assert.match(out, /VAC=SHRUNK/, `Expected incremental_vacuum shrink, got: ${out}`);
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);
@@ -615,7 +615,7 @@ PHP
     `Expected off-webroot releases data dir resolution + PHP 8.3 json_validate, got: ${out}`
   );
   console.log(
-    '✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum, off-webroot, json_validate & fail-closed PASS'
+    '✔ Migrations (v1->v9, v4->v9, rollback), incremental_vacuum, off-webroot, json_validate & fail-closed PASS'
   );
 }
 

@@ -22,7 +22,13 @@ import {
   validateHumanReplay,
   formatReplaySummary,
 } from '../../src/core/replay.js';
-import { SIM_COMPAT_VERSION, decodeReplayBinary, encodeReplayBinary } from '../../src/core/replayFormat.js';
+import {
+  SIM_COMPAT_VERSION,
+  decodeReplayBinary,
+  encodeReplayBinary,
+  scanReplayLifecycleFlags,
+} from '../../src/core/replayFormat.js';
+import { verifyTransitionMetaConsistency } from '../../src/core/transitionContract.js';
 import { TRACE_SCHEMA, compressDecisionTrace, encodeDecisionTraceBinary } from '../../src/core/analysisTrace.js';
 import { SoundEngine } from '../../src/audio/SoundEngine.js';
 import { createAudioEngine } from '../../src/audio/AudioEngine.js';
@@ -292,7 +298,7 @@ function runPilotAttempt(spec, seed, cfg) {
 /** Replays a decoded `IBR2` (or legacy v1) payload from scratch in a clean headless engine. */
 export function verifyReplayHeadless(replayData) {
   const g = createHeadlessGame({ seed: replayData.seed });
-  g.sim.startMission({ startLevel: replayData.startLevel });
+  g.sim.startMission({ startLevel: replayData.startLevel, jumpToBoss: Boolean(replayData.jumpToBoss) });
   const player = replayData.format === 'IBR2' ? createIbr2Player(replayData) : createReplayPlayer(replayData);
 
   for (let tick = 0; tick < replayData.totalTicks; tick++) {
@@ -302,13 +308,17 @@ export function verifyReplayHeadless(replayData) {
     g.scene.updateMatrixWorld(true);
   }
   const audit = validateHumanReplay(replayData);
+  const transitionAudit = g.sim.getTransitionAudit();
+  const flagScan = scanReplayLifecycleFlags(replayData.flags || [], replayData.totalTicks);
+  const metaCheck = verifyTransitionMetaConsistency(transitionAudit, replayData.meta?.transitionAudit);
   const actual = {
     score: g.state.score,
     shield: Math.round(g.state.shield),
     fsm: g.state.fsm.current,
+    level: g.state.level,
     ...g.state.runStats,
   };
-  return { actual, audit };
+  return { actual, audit, transitionAudit, flagScan, metaCheck };
 }
 
 function buildIbr2Payload(spec, seed, strategyName, frames) {

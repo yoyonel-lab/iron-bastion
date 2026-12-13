@@ -1,7 +1,6 @@
 import { computeStick } from './steer.js';
 import { clamp } from '../core/math.js';
 import { isTouchPreferred } from '../core/device.js';
-import { getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import {
@@ -22,7 +21,6 @@ export const STICK_RADIUS_PX = 56;
 export const SWIPE_MIN_PX = 56;
 export const SWIPE_MAX_MS = 600;
 const SWIPE_AXIS_RATIO = 1.5;
-const TAP_SKIP_MAX_PX = 24;
 
 /** Touch controller: floating virtual joystick, action buttons, lateral-swipe roll & Photo bar. */
 export function createTouchControls({
@@ -99,13 +97,6 @@ export function createTouchControls({
   steerZone.addEventListener('pointerup', onStickUp);
   steerZone.addEventListener('pointercancel', onStickUp);
 
-  function trySkipTransition() {
-    if (!getStateCaps(state.fsm.current).canSkipTransition) return false;
-    if (tickInputQueue) tickInputQueue.queueSkipTransition();
-    else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
-    return true;
-  }
-
   actionZone.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     if (swipe.id !== null) return;
@@ -129,12 +120,6 @@ export function createTouchControls({
   });
   const onSwipeUp = (e) => {
     if (e.pointerId !== swipe.id) return;
-    if (
-      !swipe.done &&
-      e.type === 'pointerup' &&
-      Math.hypot((e.clientX ?? swipe.x) - swipe.x, (e.clientY ?? swipe.y) - swipe.y) <= TAP_SKIP_MAX_PX
-    )
-      trySkipTransition();
     swipe.id = null;
   };
   actionZone.addEventListener('pointerup', onSwipeUp);
@@ -206,10 +191,7 @@ export function createTouchControls({
   );
   bindHold(
     'touch-btn-boost',
-    () => {
-      trySkipTransition();
-      setVirtualKey(keys, 'Space', true);
-    },
+    () => setVirtualKey(keys, 'Space', true),
     () => setVirtualKey(keys, 'Space', false)
   );
   bindHold(

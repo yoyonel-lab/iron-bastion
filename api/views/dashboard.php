@@ -205,7 +205,7 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
                 </td>
                 <td class="num mono"><?= $s['boot_menu_ms'] !== null ? number_format((float) $s['boot_menu_ms'], 0) . 'ms' : '—' ?><br><span class="mut">w2:<?= $s['boot_wave2_ms'] !== null ? number_format((float) $s['boot_wave2_ms'], 0) . 'ms' : '—' ?></span></td>
                 <td class="num mono"><?= number_format((float) $s['playing_sec'], 0) ?>s <span class="mut">(<?= (int) $s['runs_started'] ?>r)</span><br><span class="mut">S<?= (int) $s['max_level'] ?>P<?= (int) $s['max_phase'] ?> &middot; <?= number_format((int) $s['best_score']) ?></span></td>
-                <td><span class="chip <?= $outcomeChip($outcome) ?>"><?= ib_h($outcome) ?></span><br><span class="mut"><?= ib_h($s['inputs_csv'] ?: '—') ?></span></td>
+                <td><span class="chip <?= $outcomeChip($outcome) ?>"><?= ib_h($outcome) ?></span><?php if ((int) ($s['transition_anomalies'] ?? 0) > 0): ?> <span class="chip chip-warn" title="Transition anomalies: <?= (int) $s['transition_anomalies'] ?> (<?= ib_h((string) ($s['last_transition_anomaly'] ?? '')) ?>) · masks: <?= ib_h((string) ($s['transition_masks'] ?? '')) ?>">FSM ⚠</span><?php endif; ?><br><span class="mut"><?= ib_h($s['inputs_csv'] ?: '—') ?></span></td>
                 <td class="num mono"><?= $errCount > 0 ? '<span class="val-err">' . $errCount . '</span>' : '<span class="mut">0</span>' ?></td>
                 <td class="num"><wa-button size="s" variant="neutral" appearance="plain" data-toggle-detail="<?= ib_h($detailRowId) ?>" aria-expanded="false" aria-controls="<?= ib_h($detailRowId) ?>">JSON</wa-button></td>
               </tr>
@@ -296,8 +296,10 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
                     <?php if (!empty($r['session_id'])): ?><br><a class="commit-link mut" href="?<?= ib_h(http_build_query(['days' => (string) $days, 'q' => $r['session_id'], 'tab' => 'sessions'])) ?>#sessions" title="Open linked telemetry session"><?= ib_h(substr((string) $r['session_id'], 0, 16)) ?></a><?php endif; ?>
                   </td>
                   <td>
-                    <span class="chip"><?= ib_h(ib_replay_sector_label((int) $r['sector_id'])) ?></span><br>
+                    <span class="chip"><?= ib_h(ib_replay_sector_label((int) $r['sector_id'])) ?></span>
+                    <?php if (!empty($r['run_mode']) && $r['run_mode'] !== 'campaign'): ?><span class="chip chip-subtle"><?= ib_h($r['run_mode']) ?></span><?php endif; ?><br>
                     <span class="chip <?= $outcomeChip($rOut) ?>"><?= ib_h($rOut) ?></span>
+                    <?php if (isset($r['transition_valid']) && !$r['transition_valid']): ?><span class="chip chip-warn" data-transition-invalid="1" title="Transition anomalies: <?= (int) ($r['transition_anomalies'] ?? 0) ?> · skips: <?= (int) ($r['skipped_ticks'] ?? 0) ?> · debugJumps: <?= (int) ($r['debug_jump_ticks'] ?? 0) ?>">FSM ⚠</span><?php elseif (!empty($r['transition_masks'])): ?><span class="chip chip-ok" title="S1-S2-S3 masks: <?= ib_h($r['transition_masks']) ?>">FSM OK</span><?php endif; ?>
                     <?php if (!empty($r['player_deleted_at'])): ?><span class="chip chip-mut" data-player-hidden="1" title="Soft-deleted by player at <?= ib_h($r['player_deleted_at']) ?> (preserved on server)">HIDDEN</span><?php endif; ?>
                   </td>
                   <td class="num mono"><strong class="primary-txt"><?= number_format((int) $r['score']) ?></strong><br><span class="mut">seed <?= ib_h(dechex((int) $r['seed'])) ?></span></td>

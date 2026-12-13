@@ -1,4 +1,5 @@
 import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/settings.js';
+import { hasExplicitDebugFlag } from '../core/debugGate.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
@@ -298,8 +299,9 @@ function triggerBankKey(dir, ctx) {
 }
 
 function triggerNovaKey(e, ctx, bindings) {
-  const { sim, tickInputQueue: q } = ctx;
+  const { sim, tickInputQueue: q, win } = ctx;
   if (e.shiftKey && (e.code === 'KeyB' || e.code === (bindings.nova || DEFAULT_KEY_BINDINGS.nova))) {
+    if (!hasExplicitDebugFlag(win?.location)) return;
     if (q) q.queueBossDebugJump();
     else sim.enterPhase2Boss();
     return;
@@ -325,19 +327,10 @@ function dispatchCombatKey(e, ctx, isFreshPress, bindings) {
 }
 
 function handleCombatKey(e, ctx, isFreshPress = true) {
-  const { state, sim, ui, commandBus, tickInputQueue } = ctx;
+  const { state, ui, commandBus } = ctx;
   const caps = getStateCaps(state.fsm.current);
   if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
   const bindings = ctx.getBindings();
-  const boostCode = bindings.boost || DEFAULT_KEY_BINDINGS.boost;
-  if (
-    caps.canSkipTransition &&
-    (e.code === boostCode || (e.code === 'Space' && !isCodeClaimedByBindings(bindings, 'Space')))
-  ) {
-    if (tickInputQueue) tickInputQueue.queueSkipTransition();
-    else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
-    return;
-  }
   if (e.code === (bindings.comms || DEFAULT_KEY_BINDINGS.comms) && isFreshPress)
     return dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
   dispatchCombatKey(e, ctx, isFreshPress, bindings);
@@ -431,7 +424,7 @@ export function bindInputHandlers({
   win = globalThis.window,
 }) {
   const getBindings = () => settings?.keyBindings || state?.keyBindings || DEFAULT_KEY_BINDINGS;
-  const ctx = { state, kin, sound, sim, ui, commandBus, haptics, tickInputQueue, getBindings };
+  const ctx = { state, kin, sound, sim, ui, commandBus, haptics, tickInputQueue, getBindings, win };
 
   win.addEventListener('keydown', (e) => {
     const wasDown = keys.has(e.code);
