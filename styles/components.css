@@ -326,10 +326,24 @@ body.gamepad-nav .d1-slider:has(input:focus) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.chip.crit, .bar i.low) {
+  :is(.chip.crit, .chip.crit.is-pulsing, .bar i.low, .bar i.low.is-pulsing) {
     animation: none !important;
   }
   :is(.btn, .toggle::after) {
     transition-duration: 0.01ms !important;
+  }
+  .btn:hover {
+    transform: none;
+  }
+}
+body.reduce-motion {
+  & :is(.chip.crit, .chip.crit.is-pulsing, .bar i.low, .bar i.low.is-pulsing) {
+    animation: none !important;
+  }
+  & :is(.btn, .toggle::after) {
+    transition-duration: 0.01ms !important;
+  }
+  & .btn:hover {
+    transform: none;
   }
 }

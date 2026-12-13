@@ -12,6 +12,7 @@ import {
   resolveBloomMode,
   shouldUseFastBloom,
   resolveSunMode,
+  prefersReducedMotion,
 } from '../src/core/settings.js';
 
 test('PRESETS and loadSettings / saveSettings round-trip', () => {
@@ -241,4 +242,37 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   assert.equal(customMigrated.hudStyle, 'CUSTOM');
   assert.equal(customMigrated.hudBgOpacity, 0.4);
   assert.equal(customMigrated.replayBgOpacity, 0.35);
+});
+
+test('T4: reduceMotion pre-checks from prefers-reduced-motion media query and persists explicit user choice', () => {
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  const rmWin = {
+    matchMedia: (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' }),
+  };
+  const normWin = { matchMedia: () => ({ matches: false }) };
+
+  assert.equal(defaultSettings.reduceMotion, false);
+  assert.equal(prefersReducedMotion(rmWin), true);
+  assert.equal(prefersReducedMotion(normWin), false);
+  assert.equal(prefersReducedMotion(null), false);
+
+  // First launch pre-checks reduceMotion if OS requests it
+  assert.equal(loadSettings(rmWin).reduceMotion, true);
+  assert.equal(loadSettings(normWin).reduceMotion, false);
+
+  // Explicit false overrides OS preference across reloads
+  saveSettings({ ...defaultSettings, reduceMotion: false });
+  assert.equal(loadSettings(rmWin).reduceMotion, false);
+
+  // Explicit true persists even when OS does not request reduced motion
+  saveSettings({ ...defaultSettings, reduceMotion: true });
+  assert.equal(loadSettings(normWin).reduceMotion, true);
+
+  // Legacy saved settings without reduceMotion inherit OS preference
+  saveSettings({ preset: 'HIGH', uiThemeVersion: UI_THEME_VERSION });
+  assert.equal(loadSettings(rmWin).reduceMotion, true);
 });

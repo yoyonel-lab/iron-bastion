@@ -3595,19 +3595,54 @@ body.gamepad-nav .my-rep-del-btn:focus {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :is(.bf-scanlines, .sect-scanlines, .rep-scanlines, .pause-scanlines, .brief-preview-scan) {
+    display: none !important;
+  }
   :is(#score-val.is-absorb-a, #score-val.is-absorb-b),
   :is(.score-box.is-absorb-a, .score-box.is-absorb-b, .core-chip.is-pulsing),
   .sect-banner .shimmer i,
   .rotate-icon {
     animation: none !important;
   }
-  :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip),
-  :is(#hud, #crit-vignette, #damage-vignette),
-  :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition) {
+  .sect-banner .shimmer i {
+    width: 100%;
+    transform: none !important;
+    opacity: 0.45;
+  }
+  :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip, .d1-slider .knob, .livery-btn),
+  :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
+  :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
+  :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
+  :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
     transition-duration: 0.01ms !important;
   }
-  :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
-  :is(#pause-screen.pause-overlay, #end-screen.rep-overlay) {
-    transition-duration: 0.01ms;
+  :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
+    transform: none !important;
+  }
+}
+body.reduce-motion {
+  & :is(.bf-scanlines, .sect-scanlines, .rep-scanlines, .pause-scanlines, .brief-preview-scan) {
+    display: none !important;
+  }
+  & :is(#score-val.is-absorb-a, #score-val.is-absorb-b),
+  & :is(.score-box.is-absorb-a, .score-box.is-absorb-b, .core-chip.is-pulsing),
+  & .sect-banner .shimmer i,
+  & .rotate-icon {
+    animation: none !important;
+  }
+  & .sect-banner .shimmer i {
+    width: 100%;
+    transform: none !important;
+    opacity: 0.45;
+  }
+  & :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip, .d1-slider .knob, .livery-btn),
+  & :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
+  & :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
+  & :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
+  & :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
+    transition-duration: 0.01ms !important;
+  }
+  & :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
+    transform: none !important;
   }
 }

@@ -157,6 +157,7 @@ const TAB_SCHEMAS = {
     'sl|ui-modal-opacity|MENU & MODAL OPACITY|0.35,1,0.05,0.78,78%|Pause, briefing & mission report panel transparency',
     'sl|replay-opacity|REPLAY PLAYER BACKGROUND|0,0.95,0.05,0.25,25%|Replay bar opacity — translucent by default to keep scene visible on mobile',
     'tog|GLASS BLUR|Glass Blur|data-setting-bool=uiBlur;data-theme-custom=1|Frosted backdrop blur on HUD & menus — off saves mobile GPU',
+    'tog|REDUCE MOTION|Reduce Motion|id=tog-reduce-motion;data-setting-bool=reduceMotion|Disables scanlines, shimmer, decorative pulses & non-essential transitions',
     'tog|FPS COUNTER|FPS Counter|data-setting-bool=showFps|Live frame rate & frame time badge in top-right HUD',
     'tog|ANONYMOUS PERF TELEMETRY|Anonymous Performance Telemetry|data-setting-bool=telemetry|FPS & GPU model only — zero cookies or personal data',
     'tog|CLOUD REPLAY HISTORY|Cloud Replay History|data-setting-bool=replayCloud|Auto-archive .ibr2 runs for My Replays — opaque local token, zero IP stored',
@@ -477,6 +478,7 @@ function syncUiThemeVars(settings) {
     for (const [k, v] of props) rs.setProperty(k, v);
   }
   document.body?.classList?.toggle('show-fps', settings.showFps !== false);
+  document.body?.classList?.toggle('reduce-motion', Boolean(settings.reduceMotion));
 }
 
 function syncD1Sliders() {

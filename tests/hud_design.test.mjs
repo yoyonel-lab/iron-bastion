@@ -903,6 +903,25 @@ test('A4: index.html splash and all CSS stylesheets enforce @media (prefers-redu
       /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
       `${rel} must declare @media (prefers-reduced-motion: reduce)`
     );
+    assert.match(css, /body\.reduce-motion/, `${rel} must mirror reduced motion on body.reduce-motion`);
     assert.match(css, /animation:\s*none\s*!important/, `${rel} must disable animations under reduced motion`);
   }
+  const mainCss = fs.readFileSync(path.resolve('styles/main.css'), 'utf8');
+  assert.match(
+    mainCss,
+    /\.bf-scanlines[\s\S]*\.sect-scanlines[\s\S]*\.pause-scanlines[\s\S]*display:\s*none\s*!important/,
+    'main.css must hide decorative scanlines under reduced motion'
+  );
+});
+
+test('T4: scorePopFlight honors runtime body.reduce-motion class without recreating controller', () => {
+  const { makeEl } = createDomMock();
+  const pop = makeEl('span');
+  const win = { innerWidth: 1280, innerHeight: 720, document, matchMedia: () => ({ matches: false }) };
+  const flight = createScorePopFlight({ popPool: [pop], win });
+  document.body.classList.add('reduce-motion');
+  flight.enqueue(500, 0, 0, 0, false);
+  flight.step(SCORE_POP_REDUCED_SEC + 0.05, null);
+  assert.equal(flight.getActiveCount(), 0);
+  document.body.classList.remove('reduce-motion');
 });

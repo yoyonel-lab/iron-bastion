@@ -20,7 +20,9 @@ export const SETTING_DOMAINS = Object.freeze({
     'preset volMaster volSfx volBgm volComms sfxSubGain sfxReverbMix sfxDelayMix audioSpatial audioDucking bgmOrchestral audioMaxVoices'
   ),
   controls: keySet('touchScale touchOpacity touchLeftHanded haptics autoFire'),
-  ui: keySet('hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur showFps telemetry replayCloud'),
+  ui: keySet(
+    'hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur reduceMotion showFps telemetry replayCloud'
+  ),
   ship: Object.freeze(new Set(SHIP_KEYS)),
 });
 
