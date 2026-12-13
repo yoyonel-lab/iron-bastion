@@ -248,7 +248,13 @@ export function createPauseMenuController({
       ? closeModal()
       : openModal(canPauseCurrentState() ? 'pause' : 'settings');
 
+  function clearLastModified() {
+    lastModifiedControl = null;
+    lastModifiedTab = null;
+  }
+
   function confirmAbort() {
+    clearLastModified();
     closeModal({ restoreFocus: false });
     onAbortMission();
   }
@@ -284,6 +290,7 @@ export function createPauseMenuController({
       tab.addEventListener('click', () => selectTab(tab.dataset.tab));
     elBtnResume.addEventListener('click', () => closeModal());
     elBtnRestart.addEventListener('click', () => {
+      clearLastModified();
       closeModal({ restoreFocus: false });
       onRestartSector();
     });
