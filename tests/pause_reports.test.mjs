@@ -1103,6 +1103,7 @@ test('mountSettingsDom populates all 6 settings tab slots with exact IDs and zer
     'sfx-pill',
     'set-aud-voices',
     'set-ship-primary',
+    'hex-ship-primary',
     'set-hud-opacity',
     'btn-dbg-gi',
     'set-aa-debug',
@@ -1378,4 +1379,67 @@ test('T6 (#90): pauseMenu restores focus to last modified setting, reopens close
   assert.equal(menu.togglePause(true), true);
   assert.equal(togFocused, 1);
   document.querySelectorAll = origQsa;
+});
+
+test('T7 (#91): Arwing ship hex inputs validate via normalizeHexColor, switch to CUSTOM, and fallback safely', () => {
+  const { makeEl, presetBtns } = createDomMock();
+  const colorInp = attachAttrs(document.getElementById('set-ship-primary'));
+  colorInp.id = 'set-ship-primary';
+  colorInp.dataset.shipColor = 'shipPrimary';
+  colorInp.value = '#eef3fa';
+  const valSpan = attachAttrs(document.getElementById('val-ship-primary'));
+  const hexInp = attachAttrs(document.getElementById('hex-ship-primary'));
+  hexInp.dataset.shipHex = 'shipPrimary';
+  hexInp.setAttribute('aria-label', 'PRIMARY HULL hex color');
+  hexInp.value = '#EEF3FA';
+  const wolfBtn = attachAttrs(makeEl('button'));
+  wolfBtn.dataset.livery = 'STAR_WOLF';
+  wolfBtn.textContent = 'Star Wolf';
+
+  document.querySelectorAll = (sel) => {
+    if (sel === '.preset-btn') return presetBtns;
+    if (sel === 'input[data-ship-color]') return [colorInp];
+    if (sel === 'input[data-ship-hex]') return [hexInp];
+    if (sel === '.livery-btn[data-livery]') return [wolfBtn];
+    return [];
+  };
+
+  const settings = { ...defaultSettings };
+  const store = createSettingsStore(settings);
+  initSettingsAndProfiler({ settingsStore: store });
+
+  // 1. Typing valid hex updates store, switches to CUSTOM, syncs color picker & badge
+  document.activeElement = hexInp;
+  hexInp.value = '#ff00aa';
+  hexInp.dispatchEvent({ type: 'input', target: hexInp });
+  assert.equal(settings.shipLivery, 'CUSTOM');
+  assert.equal(settings.shipPrimary, '#ff00aa');
+  assert.equal(colorInp.value, '#ff00aa');
+  assert.equal(valSpan.textContent, '#FF00AA');
+  assert.equal(hexInp.getAttribute('aria-invalid'), 'false');
+
+  // 2. Pasting bare 6-digit hex without '#' works too
+  hexInp.value = '00cc88';
+  hexInp.dispatchEvent({ type: 'input', target: hexInp });
+  assert.equal(settings.shipPrimary, '#00cc88');
+  assert.equal(colorInp.value, '#00cc88');
+
+  // 3. Invalid input marks aria-invalid without corrupting store, and blur restores fallback visibly
+  hexInp.value = 'not-a-hex';
+  hexInp.dispatchEvent({ type: 'input', target: hexInp });
+  assert.equal(settings.shipPrimary, '#00cc88');
+  assert.equal(hexInp.getAttribute('aria-invalid'), 'true');
+  assert.equal(hexInp.classList.contains('is-invalid'), true);
+
+  document.activeElement = document.body;
+  hexInp.dispatchEvent({ type: 'blur', target: hexInp });
+  assert.equal(hexInp.value, '#00CC88');
+  assert.equal(hexInp.getAttribute('aria-invalid'), 'false');
+  assert.equal(hexInp.classList.contains('is-invalid'), false);
+
+  // 4. Applying a livery preset syncs both color picker and hex text field
+  wolfBtn.click();
+  assert.equal(settings.shipLivery, 'STAR_WOLF');
+  assert.equal(colorInp.value, '#3e4756');
+  assert.equal(hexInp.value, '#3E4756');
 });

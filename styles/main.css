@@ -37,7 +37,7 @@
 :is(.dev-btn, .bf-chip-btn, .mission-card, .bf-boss-chip, .bf-replay-chip, .replay-menu-row),
 :is(.replay-sub-hdr, .replay-step-btn, .replay-fine-slider, .replay-pill, .close-mini, .pause-tab),
 :is(.gpu-auto-btn, .d1-select, .adv-summary, .pause-fs-chip, .touch-btn, .touch-pill, .ship-cam-btn),
-:is(.livery-btn, .color-chip) {
+.livery-btn {
   cursor: pointer;
 }
 :is(.sector-chip, .hud-top-right, .sect-score, .bf-shell, .bf-left, .brief-preview-meta, .ctl-panel),
@@ -2643,7 +2643,7 @@ body.analysis-open #comms-box {
   flex-shrink: 0;
 }
 .color-meta {
-  gap: 1px;
+  gap: 3px;
 }
 .color-lbl {
   font-size: 8px;
@@ -2653,6 +2653,31 @@ body.analysis-open #comms-box {
 }
 .color-hex {
   color: #f1f5f9;
+}
+.color-hex-input {
+  width: 100%;
+  min-width: 0;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(148, 184, 216, 0.24);
+  background: rgba(6, 12, 22, 0.65);
+  color: #f1f5f9;
+  font-family: var(--fm);
+  text-transform: uppercase;
+  cursor: text;
+}
+.color-hex-input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 0;
+  border-color: var(--cyan);
+}
+.color-hex-input.is-invalid {
+  border-color: var(--red, #ff3b5c);
+  background: rgba(255, 59, 92, 0.16);
+  color: #fecdd3;
+}
+.color-hex-input.is-invalid:focus-visible {
+  outline-color: var(--red, #ff3b5c);
 }
 .my-rep-count {
   min-width: 18px;

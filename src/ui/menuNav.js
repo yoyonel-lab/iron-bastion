@@ -10,6 +10,7 @@ export const START_NAV_ROWS = Object.freeze([
 
 export const START_ALL_IDS = Object.freeze(START_NAV_ROWS.flat());
 const ARROW_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
 const GROUP_SEL = '.seg, .p-ctrl-inline, .debug-btn-row, .pause-foot';
 
 function isVisibleControl(el) {
@@ -130,6 +131,11 @@ const isRangeOrSelect = (el) => {
   return tag === 'SELECT' || (tag === 'INPUT' && el.type === 'range');
 };
 
+const isTextInput = (el) => {
+  const tag = el?.tagName?.toUpperCase?.();
+  return tag === 'INPUT' && TEXT_INPUT_TYPES.has(String(el.type || 'text').toLowerCase());
+};
+
 function handleDialogHorizontal(e, active, controls, cycleTab, sound) {
   const dir = e.code === 'ArrowRight' ? 1 : -1;
   if (active?.classList?.contains?.('pause-tab')) {
@@ -138,7 +144,7 @@ function handleDialogHorizontal(e, active, controls, cycleTab, sound) {
     sound?.playUiClick?.(820);
     return true;
   }
-  if (isRangeOrSelect(active)) return false;
+  if (isRangeOrSelect(active) || isTextInput(active)) return false;
   const group = active?.closest?.(GROUP_SEL);
   if (!group) return false;
   const siblings = controls.filter((el) => el.closest?.(GROUP_SEL) === group);
@@ -177,6 +183,7 @@ function handleDialogTabTrap(e, active, controls, sound) {
 }
 
 function resolveTabCycleDir(code, active, isAbortConfirming) {
+  if (isTextInput(active)) return 0;
   if (code === 'PageDown' || code === 'BracketRight' || (code === 'KeyE' && !isRangeOrSelect(active))) return 1;
   if (
     code === 'PageUp' ||
@@ -202,7 +209,7 @@ export function navigateDialogKey(e, { container, doc, cycleTab, isAbortConfirmi
   if (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
     return handleDialogHorizontal(e, active, controls, cycleTab, sound);
   if (e.code === 'ArrowUp' || e.code === 'ArrowDown') return handleDialogVertical(e, active, controls, sound);
-  if ((e.code === 'Home' || e.code === 'End') && !isRangeOrSelect(active)) {
+  if ((e.code === 'Home' || e.code === 'End') && !isRangeOrSelect(active) && !isTextInput(active)) {
     e.preventDefault();
     focusControl(e.code === 'Home' ? controls[0] : controls.at(-1), sound);
     return true;

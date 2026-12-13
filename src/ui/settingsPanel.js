@@ -1,4 +1,4 @@
-import { ARWING_LIVERIES } from '../core/arwingLiveries.js';
+import { ARWING_LIVERIES, normalizeHexColor } from '../core/arwingLiveries.js';
 import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '../core/settings.js';
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
@@ -334,6 +334,13 @@ function renderLiveries(doc) {
   );
 }
 
+function parseShipHexInput(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return normalizeHexColor(trimmed.startsWith('#') ? trimmed : `#${trimmed}`, null);
+}
+
 function renderShipColors(doc) {
   const cGrid = mk(doc, 'div', 'color-grid');
   for (const s of [
@@ -345,19 +352,41 @@ function renderShipColors(doc) {
   ]) {
     const [slug, key, lbl, hex] = s.split('|');
     const id = `set-ship-${slug}`;
-    const chip = mk(doc, 'label', 'color-chip', '', { for: id });
+    const hexId = `hex-ship-${slug}`;
+    const upper = hex.toUpperCase();
+    const chip = mk(doc, 'div', 'color-chip');
     const meta = mk(doc, 'span', 'color-meta');
     meta.append(
-      mk(doc, 'span', 'color-lbl', lbl),
-      mk(doc, 'span', 'color-hex mono', hex.toUpperCase(), { id: `val-ship-${slug}` })
+      mk(doc, 'label', 'color-lbl', lbl, { for: hexId }),
+      mk(doc, 'input', 'color-hex color-hex-input mono', '', {
+        id: hexId,
+        type: 'text',
+        'data-ship-hex': key,
+        value: upper,
+        maxlength: '7',
+        spellcheck: 'false',
+        autocomplete: 'off',
+        'aria-label': `${lbl} hex color`,
+        'aria-invalid': 'false',
+      }),
+      mk(doc, 'span', 'sr-control', upper, { id: `val-ship-${slug}`, 'aria-hidden': 'true' })
     );
-    chip.append(mk(doc, 'input', '', '', { id, type: 'color', 'data-ship-color': key, value: hex }), meta);
+    chip.append(
+      mk(doc, 'input', '', '', {
+        id,
+        type: 'color',
+        'data-ship-color': key,
+        value: hex,
+        'aria-label': `${lbl} color picker`,
+      }),
+      meta
+    );
     cGrid.appendChild(chip);
   }
   return mkRow(
     doc,
     'CUSTOM PAINT & CANOPY',
-    'Pick any custom hue — switches livery to Custom automatically',
+    'Pick or type #RRGGBB — switches livery to Custom automatically',
     cGrid,
     {
       cls: 'p-row-col',
@@ -467,6 +496,14 @@ function syncD1Sliders() {
 const parseSettingValue = (raw, type) =>
   type === 'int' ? Number.parseInt(raw, 10) : type === 'bool' ? raw === 'true' : raw;
 
+function syncShipHexField(inp, upper) {
+  const hexEl = inp.id ? document.getElementById(inp.id.replace('set-', 'hex-')) : null;
+  if (!hexEl || document.activeElement === hexEl) return;
+  if (hexEl.value !== upper) hexEl.value = upper;
+  hexEl.classList?.remove?.('is-invalid');
+  hexEl.setAttribute?.('aria-invalid', 'false');
+}
+
 function syncShipColorControls(settings) {
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
     const hex = settings[inp.dataset.shipColor];
@@ -475,6 +512,7 @@ function syncShipColorControls(settings) {
     const upper = hex.toUpperCase();
     const valEl = inp.id ? document.getElementById(inp.id.replace('set-', 'val-')) : null;
     if (valEl) valEl.textContent = upper;
+    syncShipHexField(inp, upper);
   }
 }
 
@@ -521,6 +559,7 @@ function bindShipControls(settingsStore, say) {
       say(inp.getAttribute?.('aria-label') || key, String(e.target.value).toUpperCase());
     });
   }
+  bindShipHexInputs(settingsStore, say);
 }
 
 function bindDeclarativeControls(settingsStore, announcer) {
@@ -575,6 +614,42 @@ function bindDeclarativeControls(settingsStore, announcer) {
     blurActiveControl();
   });
   bindShipControls(settingsStore, say);
+}
+
+function bindShipHexInputs(settingsStore, say) {
+  for (const inp of document.querySelectorAll('input[data-ship-hex]')) {
+    const key = inp.dataset.shipHex;
+    const label = inp.getAttribute?.('aria-label') || key;
+    const setInvalid = (bad) => {
+      inp.classList?.toggle?.('is-invalid', bad);
+      inp.setAttribute?.('aria-invalid', String(bad));
+    };
+    const restoreFallback = () => {
+      const fallback = normalizeHexColor(settingsStore.get()[key], ARWING_LIVERIES.CORNERIA[key]) || '#eef3fa';
+      inp.value = fallback.toUpperCase();
+      setInvalid(false);
+      return fallback.toUpperCase();
+    };
+    inp.addEventListener('input', () => {
+      const parsed = parseShipHexInput(inp.value);
+      if (!parsed) return setInvalid(true);
+      setInvalid(false);
+      settingsStore.patch({ [key]: parsed }, { markShipCustom: true });
+      say(label, parsed.toUpperCase());
+    });
+    const commitOrFallback = () => {
+      const parsed = parseShipHexInput(inp.value);
+      if (parsed) {
+        inp.value = parsed.toUpperCase();
+        setInvalid(false);
+        return;
+      }
+      const restored = restoreFallback();
+      say(label, `Invalid hex, restored ${restored}`);
+    };
+    inp.addEventListener('change', commitOrFallback);
+    inp.addEventListener('blur', commitOrFallback);
+  }
 }
 
 function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {

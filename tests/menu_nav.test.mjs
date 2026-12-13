@@ -422,3 +422,48 @@ test('createStartScreenController exposes 2D gamepad navigation & activation inc
   assert.equal(settingsToggled, 1);
   assert.equal(ctrl.navigateGamepad(0, 0), null);
 });
+
+test('T7 (#91): navigateDialogKey does not hijack text inputs on KeyE, KeyQ, Arrows, Home, or End', () => {
+  const doc = { activeElement: null, body: { classList: { contains: () => false } } };
+  const mkEl = (id, tag, type = '') => {
+    const el = {
+      id,
+      tagName: tag.toUpperCase(),
+      type,
+      classList: { contains: () => false },
+      closest: () => null,
+      getAttribute: () => null,
+      focus() {
+        doc.activeElement = this;
+      },
+      scrollIntoView() {},
+    };
+    return el;
+  };
+  const hexInput = mkEl('hex-ship-primary', 'input', 'text');
+  const nextBtn = mkEl('btn-pause-resume', 'button');
+  const container = { querySelectorAll: () => [hexInput, nextBtn] };
+  let tabCycles = 0;
+  const cycleTab = () => tabCycles++;
+  const mkEv = (code) => ({
+    code,
+    shiftKey: false,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+  });
+
+  hexInput.focus();
+  for (const code of ['KeyE', 'KeyQ', 'BracketLeft', 'BracketRight', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+    const ev = mkEv(code);
+    assert.equal(navigateDialogKey(ev, { container, doc, cycleTab }), false, `should not hijack ${code}`);
+    assert.equal(ev.prevented, false);
+  }
+  assert.equal(tabCycles, 0);
+
+  // ArrowDown still navigates vertically out of text input to next row
+  const downEv = mkEv('ArrowDown');
+  assert.equal(navigateDialogKey(downEv, { container, doc, cycleTab }), true);
+  assert.equal(doc.activeElement, nextBtn);
+});
