@@ -27,6 +27,7 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import {
+  createLazyControlsTestStage,
   createLazyReplayCloud,
   createLazyReplaySessionActions,
   createLazyReplaysModal,
@@ -57,6 +58,7 @@ import { createSectorBannerController } from './ui/sectorBanner.js';
 import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
 import { initSettingsAndProfiler, mountSettingsDom } from './ui/settingsPanel.js';
+import { createControlsShowcaseModal } from './ui/controlsShowcaseModal.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
@@ -1096,6 +1098,22 @@ function wireUiAndControls(b) {
     { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
   );
   uiShell.attachReplaysModal(buildReplaysModal(b, replayMenuActions));
+  const controlsShowcase = createControlsShowcaseModal({
+    sound: audio,
+    getSettings: () => ({ ...settingsStore.get(), mouseAim: Boolean(state.mouseAim) }),
+    isTouchEnabled: touch.isEnabled,
+    isGamepadActive: gamepad.isActive,
+    getGamepadFamily: gamepad.getFamily,
+    getGamepadGeneric: gamepad.isGenericAdapter,
+    onOpenRemap: () => commandBus.dispatch(CMD.UI_OPEN_CONTROLS_REMAP),
+  });
+  const controlsTestStage = createLazyControlsTestStage(() => ({
+    ...controlsShowcase.getTestStageElements(),
+    getSettings: () => settingsStore.get(),
+  }));
+  controlsShowcase.attachTestStage(controlsTestStage);
+  settingsStore.subscribe('ship', (cfg) => controlsTestStage.syncLivery(cfg));
+  uiShell.attachControlsShowcase(controlsShowcase);
   const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
   refs.appController = createAppController(
     Object.assign(appCfg, { replayActions: replayMenuActions, clearTransientInputs: clearInputs })
@@ -1173,6 +1191,7 @@ async function boot() {
     if (refs.state) refs.state.keyBindings = cfg.keyBindings;
     refs.touch.applySettings();
     refs.uiShell?.syncKeyBindings?.(cfg.keyBindings);
+    refs.uiShell?.syncControlsSettings?.(cfg);
   });
   syncBootGpuProfile(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
   applyUrlGraphicOverrides(urlParams, settings, gfx);

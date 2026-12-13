@@ -153,6 +153,8 @@
     <link rel="modulepreload" href="./src/ui/reticleOverlay.js" />
     <link rel="modulepreload" href="./src/ui/scorePopFlight.js" />
     <link rel="modulepreload" href="./src/ui/sectorBanner.js" />
+    <link rel="modulepreload" href="./src/ui/controlsDiagrams.js" />
+    <link rel="modulepreload" href="./src/ui/controlsShowcaseModal.js" />
     <link rel="modulepreload" href="./src/ui/settingsPanel.js" />
     <link rel="modulepreload" href="./src/ui/startScreen.js" />
     <link rel="modulepreload" href="./src/ui/statusStrings.js" />
@@ -855,6 +857,17 @@
                 <span class="v"><kbd>BLUETOOTH PAD</kbd></span>
               </div>
             </div>
+            <div class="ctl-panel-foot">
+              <button
+                id="bf-controls-showcase"
+                type="button"
+                class="chip cy bf-chip-btn bf-controls-showcase-btn"
+                title="Open interactive Keyboard, Gamepad &amp; Touch visual schematics"
+              >
+                CONTROLS GUIDE <kbd id="bf-controls-showcase-key" class="is-hidden" aria-hidden="true"></kbd
+                ><span class="mono" aria-hidden="true">&#8599;</span>
+              </button>
+            </div>
           </aside>
         </div>
       </div>
@@ -1342,6 +1355,139 @@
             <div id="my-replays-empty" class="my-rep-empty is-hidden"></div>
             <div id="my-replays-list" class="my-rep-list" role="list" aria-label="Recorded mission replays"></div>
           </div>
+        </section>
+      </div>
+    </div>
+
+    <div
+      id="controls-showcase-modal"
+      class="overlay cs-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cs-modal-title"
+      aria-hidden="true"
+    >
+      <div class="cs-backdrop" aria-hidden="true"></div>
+      <div class="cs-wrap">
+        <section class="cs-card cut strong" aria-label="Interactive Controls Showcase">
+          <header class="cs-head">
+            <div class="cs-title-group">
+              <span class="eyebrow">ARWING MK-IV // FLIGHT CONTROLS SCHEMATIC</span>
+              <h2 id="cs-modal-title">CONTROLS GUIDE</h2>
+            </div>
+            <div class="cs-head-actions">
+              <span id="cs-mode-chip" class="chip cy mono">QWERTY &middot; KEYBOARD</span>
+              <button id="btn-showcase-close" type="button" class="btn ghost my-rep-close-btn">
+                CLOSE <kbd>ESC</kbd>
+              </button>
+            </div>
+          </header>
+
+          <div class="cs-tabs" role="tablist" aria-label="Control Device Category">
+            <button
+              id="cs-tab-keyboard"
+              type="button"
+              class="cs-tab on"
+              role="tab"
+              aria-selected="true"
+              aria-controls="cs-panel-keyboard"
+              data-cs-tab="keyboard"
+            >
+              <kbd>1</kbd> CLAVIER / SOURIS
+            </button>
+            <button
+              id="cs-tab-gamepad"
+              type="button"
+              class="cs-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="cs-panel-gamepad"
+              data-cs-tab="gamepad"
+              tabindex="-1"
+            >
+              <kbd>2</kbd> MANETTE
+            </button>
+            <button
+              id="cs-tab-touch"
+              type="button"
+              class="cs-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="cs-panel-touch"
+              data-cs-tab="touch"
+              tabindex="-1"
+            >
+              <kbd>3</kbd> TACTILE
+            </button>
+          </div>
+
+          <div id="cs-test-wrap" class="cs-flight-deck" aria-label="Live 3D Arwing Controls Test Sandbox">
+            <canvas
+              id="cs-test-canvas"
+              width="680"
+              height="164"
+              aria-label="Interactive 3D Arwing Test Stage"
+            ></canvas>
+            <div class="cs-deck-bar">
+              <span class="chip cy mono cs-live-badge"><i class="dot" aria-hidden="true"></i> LIVE TEST</span>
+              <span id="cs-test-hud" class="cs-test-hud mono" aria-live="polite"
+                >LIVE TEST READY &middot; PRESS FLIGHT CONTROLS OR CLICK ANY MANEUVER</span
+              >
+              <button
+                id="btn-showcase-cam"
+                type="button"
+                class="chip bf-chip-btn cs-cam-btn"
+                title="Switch 3D test camera (Chase / Hero) [P / SHARE]"
+              >
+                CAM: CHASE
+              </button>
+            </div>
+          </div>
+
+          <div id="cs-focus-callout" class="cs-callout mono" role="status" aria-live="polite">
+            LIVE TEST ACTIVE &mdash; FLY WITH KEYBOARD, MOUSE, GAMEPAD OR TOUCH &middot; CLICK MANEUVER TO DEMO
+          </div>
+
+          <div class="cs-body">
+            <div id="cs-panel-keyboard" class="cs-panel" role="tabpanel" aria-labelledby="cs-tab-keyboard">
+              <div id="cs-stage-keyboard" class="cs-stage"></div>
+              <div
+                id="cs-grid-keyboard"
+                class="cs-grid"
+                role="group"
+                aria-label="Keyboard and Mouse Maneuvers"
+              ></div>
+            </div>
+
+            <div id="cs-panel-gamepad" class="cs-panel is-hidden" role="tabpanel" aria-labelledby="cs-tab-gamepad">
+              <div id="cs-stage-gamepad" class="cs-stage"></div>
+              <div id="cs-gamepad-adapter-hint" class="bf-adapter-hint is-hidden" role="status">
+                Generic USB adapter detected &middot; Xbox glyphs shown &middot; L2/R2 may be binary &amp; rumble
+                unavailable
+              </div>
+              <div id="cs-grid-gamepad" class="cs-grid" role="group" aria-label="Gamepad Maneuvers"></div>
+              <div id="cs-pad-compat" class="cs-pad-compat"></div>
+            </div>
+
+            <div id="cs-panel-touch" class="cs-panel is-hidden" role="tabpanel" aria-labelledby="cs-tab-touch">
+              <div id="cs-stage-touch" class="cs-stage"></div>
+              <div id="cs-grid-touch" class="cs-grid" role="group" aria-label="Touch Controls Maneuvers"></div>
+            </div>
+          </div>
+
+          <footer class="cs-foot">
+            <span class="cs-foot-hint mono"
+              >LIVE FLIGHT: WASD / MOUSE / PAD / TOUCH &middot; 1/2/3: TABS &middot; ESC / START: CLOSE</span
+            >
+            <button
+              id="btn-showcase-remap"
+              type="button"
+              class="chip cy bf-chip-btn"
+              title="Open Settings on the Controls tab to remap keys &amp; deadzone"
+            >
+              REMAP KEYS &rarr;
+            </button>
+          </footer>
         </section>
       </div>
     </div>

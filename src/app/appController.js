@@ -8,6 +8,7 @@ export function createAppController(cfg) {
 
   function returnToMissionSelect() {
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+    uiShell?.closeControlsShowcase?.({ restoreFocus: false });
     uiShell?.closeReplaysModal?.({ restoreFocus: false });
     uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
     replayActions?.cleanupOnTitleReturn?.();
@@ -128,6 +129,14 @@ export function createAppController(cfg) {
     [CMD.REPLAY_EXIT, () => replayActions?.exitReplay?.()],
     [CMD.REPLAY_OPEN_HISTORY, () => uiShell?.openReplaysModal?.()],
     [CMD.REPLAY_PLAY_CLOUD, (p) => replayActions?.playCloudReplay?.(p)],
+    [CMD.UI_OPEN_CONTROLS_SHOWCASE, (opts) => uiShell?.openControlsShowcase?.(opts)],
+    [
+      CMD.UI_OPEN_CONTROLS_REMAP,
+      () => {
+        uiShell?.closeControlsShowcase?.({ restoreFocus: false });
+        return Boolean(uiShell?.pauseMenu?.openSettingsTab?.('controls', 'btn-remap-steerUp'));
+      },
+    ],
   ];
   for (const [cmd, fn] of bindings) commandBus.handle(cmd, fn);
 

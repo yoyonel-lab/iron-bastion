@@ -4003,7 +4003,14 @@ body.gamepad-nav .my-rep-del-btn:focus {
   :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
   :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
   :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
-  :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
+  :is(
+    #pause-screen.pause-overlay,
+    #end-screen.rep-overlay,
+    .replay-settings-popover,
+    .my-rep-overlay,
+    .cs-overlay
+  ),
+  :is(.cs-tab, .cs-maneuver-row, .cs-stage svg [data-action]) {
     transition-duration: 0.01ms !important;
   }
   :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
@@ -4029,7 +4036,15 @@ body.reduce-motion {
   & :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
   & :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
   & :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
-  & :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
+  &
+    :is(
+      #pause-screen.pause-overlay,
+      #end-screen.rep-overlay,
+      .replay-settings-popover,
+      .my-rep-overlay,
+      .cs-overlay
+    ),
+  & :is(.cs-tab, .cs-maneuver-row, .cs-stage svg [data-action]) {
     transition-duration: 0.01ms !important;
   }
   & :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
@@ -4049,6 +4064,7 @@ body.reduce-motion {
   #settings-drawer.pause-card,
   #replay-playback-bar,
   .my-rep-card,
+  .cs-card,
   .bf-shell,
   .rep-card,
   .sect-banner
@@ -4065,18 +4081,49 @@ body.reduce-motion {
 .my-rep-card {
   max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
 }
+.cs-card {
+  width: min(880px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  height: min(780px, calc((100dvh - 32px) / var(--ui-scale, 1)));
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
+}
 #replay-playback-bar {
   max-width: calc((100vw - 24px) / var(--ui-scale, 1));
 }
 
 @media (forced-colors: active) {
-  :is(#settings-drawer.pause-card, .rep-card, .my-rep-card, .sect-banner, .ctl-panel, #replay-playback-bar) {
+  :is(
+    #settings-drawer.pause-card,
+    .rep-card,
+    .my-rep-card,
+    .cs-card,
+    .sect-banner,
+    .ctl-panel,
+    #replay-playback-bar
+  ) {
     border: 2px solid CanvasText;
   }
-  :is(.pause-tab, .livery-btn, .ship-cam-btn, .d1-select, .color-hex-input, .mission-card, .my-rep-row) {
+  :is(
+    .pause-tab,
+    .cs-tab,
+    .cs-maneuver-row,
+    .livery-btn,
+    .ship-cam-btn,
+    .d1-select,
+    .color-hex-input,
+    .mission-card,
+    .my-rep-row
+  ) {
     border: 1px solid ButtonText;
   }
-  :is(.pause-tab.on, .livery-btn.on, .ship-cam-btn.on, .mission-card.selected, .mission-card.on) {
+  :is(
+    .pause-tab.on,
+    .cs-tab.on,
+    .cs-maneuver-row.is-hl,
+    .livery-btn.on,
+    .ship-cam-btn.on,
+    .mission-card.selected,
+    .mission-card.on
+  ) {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
@@ -4088,5 +4135,394 @@ body.reduce-motion {
   :is(.d1-slider .fill, .d1-slider .knob) {
     forced-color-adjust: none;
     background: Highlight;
+  }
+}
+
+/* ── Controls Showcase Modal (Issue #84 — Star Wing CAD Schematic) ── */
+.ctl-panel-foot {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: stretch;
+}
+.bf-controls-showcase-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  letter-spacing: 0.1em;
+}
+.cs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 98;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.cs-overlay.active {
+  display: flex;
+}
+.cs-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--ui-backdrop-bg);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
+}
+body.touch-mode .cs-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.cs-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+.cs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px 14px;
+  --cut: 14px;
+  background: rgba(8, 17, 30, var(--ui-modal-alpha, 0.88));
+  border: 1px solid var(--line2);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
+}
+.cs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.cs-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cs-title-group h2 {
+  margin: 0;
+  font: 700 20px/1.1 var(--fd);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  text-shadow: var(--hud-text-shadow);
+}
+.cs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cs-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.cs-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  font: 700 11px/1 var(--fd);
+  letter-spacing: 0.1em;
+  color: var(--mut);
+  background: rgba(9, 19, 34, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    color 0.14s ease-out,
+    border-color 0.14s ease-out,
+    background-color 0.14s ease-out;
+}
+.cs-tab:hover {
+  color: var(--ink);
+  border-color: var(--line2);
+}
+.cs-tab.on {
+  color: var(--ink);
+  background: rgba(20, 62, 88, 0.68);
+  border-color: var(--cyan2);
+  box-shadow: inset 0 -2px 0 var(--cyan2);
+}
+.cs-callout {
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--cyan2);
+  background: rgba(6, 16, 28, 0.78);
+  border: 1px solid rgba(56, 214, 255, 0.28);
+  border-left: 3px solid var(--cyan2);
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-flight-deck {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 196px;
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 62%, rgba(18, 48, 82, 0.85), rgba(4, 10, 20, 0.96));
+  cursor: crosshair;
+}
+#cs-test-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cs-deck-bar {
+  position: absolute;
+  inset: 8px 10px auto 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.cs-live-badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  padding: 3px 8px;
+}
+.cs-test-hud {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-cam-btn {
+  flex: 0 0 auto;
+  pointer-events: auto;
+  font-size: 10px;
+  padding: 3px 8px;
+}
+.cs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+}
+.cs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cs-stage {
+  flex: 0 0 auto;
+  width: 100%;
+  aspect-ratio: 680 / 212;
+  max-height: 224px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cs-stage .pad-diagram-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 224px;
+  margin-bottom: 0;
+}
+.cs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.cs-maneuver-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--ink);
+  background: rgba(8, 18, 32, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease-out,
+    background-color 0.12s ease-out,
+    box-shadow 0.12s ease-out;
+}
+:is(.cs-maneuver-row:hover, .cs-maneuver-row:focus-visible, .cs-maneuver-row.is-hl) {
+  border-color: var(--cyan2);
+  background: rgba(16, 48, 72, 0.72);
+  box-shadow: inset 3px 0 0 var(--cyan2);
+}
+.cs-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cs-row-title {
+  font: 700 11px/1.1 var(--fd);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+.cs-row-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.cs-row-detail {
+  font: 500 11px/1.25 var(--fb);
+  color: var(--mut);
+}
+.cs-pad-compat {
+  margin-top: 2px;
+}
+.cs-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cs-foot-hint {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--mut);
+}
+
+/* CAD Keyboard & Touch Blueprint primitives + Star Wing bidirectional highlight */
+.cad-key {
+  fill: rgba(16, 31, 52, 0.96);
+  stroke: rgba(185, 201, 219, 0.55);
+  stroke-width: 1.2;
+}
+.cad-key-cy {
+  fill: rgba(14, 48, 70, 0.96);
+  stroke: var(--cyan2);
+}
+.cad-key-amber {
+  fill: rgba(54, 34, 14, 0.96);
+  stroke: var(--amber);
+}
+.cad-key-dim {
+  fill: rgba(12, 24, 42, 0.9);
+  stroke: rgba(140, 200, 255, 0.35);
+}
+.cad-key-txt {
+  fill: var(--ink);
+  font: 700 9px/1 var(--fm);
+  pointer-events: none;
+}
+.cad-board-tag {
+  fill: var(--cyan2);
+  font: 700 9px/1 var(--fm);
+  letter-spacing: 0.08em;
+  opacity: 0.85;
+}
+.cad-mouse-btn {
+  stroke-width: 1.3;
+  cursor: pointer;
+}
+.cad-mouse-grp.is-mouse-aim .pad-body {
+  stroke: var(--cyan2);
+}
+.cs-stage svg [data-action] {
+  cursor: pointer;
+  transition:
+    filter 0.12s ease-out,
+    stroke 0.12s ease-out,
+    fill 0.12s ease-out;
+}
+.cs-stage svg [data-action].is-hl {
+  filter: drop-shadow(0 0 6px rgba(56, 214, 255, 0.88));
+}
+.cs-stage svg :is(rect, path, circle)[data-action].is-hl,
+.cs-stage
+  svg
+  g[data-action].is-hl
+  :is(.cad-key, .pad-trig, .pad-bumper, .pad-face, .pad-stick, .pad-meta, .pad-well) {
+  stroke: #7ef2ff;
+  stroke-width: 2;
+  fill: rgba(56, 214, 255, 0.32);
+}
+.cs-stage svg g[data-action].is-hl .pad-leader {
+  stroke: #7ef2ff;
+  stroke-width: 1.8;
+}
+.cs-stage svg g[data-action].is-hl .pad-k {
+  fill: #7ef2ff;
+}
+
+@media (max-width: 720px) {
+  .cs-overlay {
+    padding: 8px;
+  }
+  .cs-card {
+    padding: 12px 14px 10px;
+    gap: 8px;
+  }
+  .cs-grid {
+    grid-template-columns: 1fr;
+  }
+  .cs-foot-hint {
+    display: none;
+  }
+}
+@media (max-height: 540px) {
+  .cs-overlay {
+    padding: 6px;
+  }
+  .cs-card {
+    padding: 10px 14px 8px;
+    gap: 6px;
+    height: calc((100dvh - 12px) / var(--ui-scale, 1));
+    max-height: calc((100dvh - 12px) / var(--ui-scale, 1));
+  }
+  .cs-head {
+    padding-bottom: 6px;
+  }
+  .cs-title-group h2 {
+    font-size: 16px;
+  }
+  .cs-tab {
+    padding: 6px 8px;
+    font-size: 10px;
+  }
+  .cs-stage,
+  .cs-stage .pad-diagram-svg {
+    max-height: 140px;
+  }
+  .cs-flight-deck {
+    height: 112px;
+  }
+  .cs-maneuver-row {
+    padding: 6px 8px;
+  }
+  .cs-foot {
+    padding-top: 6px;
   }
 }
