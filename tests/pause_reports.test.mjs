@@ -1270,3 +1270,112 @@ test('T3 (#87): createLiveAnnouncer throttles <= 1/200ms and settings/replay exp
   assert.equal(spdSlider.getAttribute('aria-valuetext'), '1.50x');
   assert.equal(repLive.textContent, 'Playback speed: 1.50x');
 });
+
+test('T6 (#90): pauseMenu restores focus to last modified setting, reopens closed <details>, keeps first-open default', () => {
+  const { makeEl } = createDomMock();
+  const tabEls = PAUSE_TABS.map((t) => {
+    const el = attachAttrs(makeEl('button'));
+    el.dataset.tab = t;
+    el.classList.add('pause-tab');
+    return el;
+  });
+  const origQsa = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '.pause-tab' ? tabEls : origQsa(sel));
+  document.querySelector = (sel) => tabEls.find((t) => sel.includes(t.dataset.tab)) || null;
+  for (const id of [
+    'pause-screen',
+    'settings-drawer',
+    'pause-title',
+    'pause-mission-chip',
+    'pause-esc-hint',
+    'btn-pause-resume',
+    'btn-pause-restart',
+    'btn-pause-abort',
+    'btn-pause-abort-cancel',
+    'btn-pause-fullscreen',
+    'sys-debug-hint',
+    ...PAUSE_TABS.map((t) => `pause-tab-${t}`),
+  ]) {
+    attachAttrs(document.getElementById(id));
+  }
+
+  const { state } = createGameState();
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const menu = createPauseMenuController({ state, doc: document, win: window });
+
+  // 1. Very first opening focuses Resume (unchanged behavior)
+  let resumeFocused = 0;
+  const btnResume = document.getElementById('btn-pause-resume');
+  btnResume.focus = () => {
+    resumeFocused++;
+    document.activeElement = btnResume;
+  };
+  btnResume.blur = () => {
+    document.activeElement = document.body;
+  };
+  document.activeElement = document.body;
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(resumeFocused, 1);
+
+  // 2. Simulate modifying "Wave Whitecaps" slider inside <details class="adv-details">
+  const detailsEl = { open: true };
+  const panelEl = { id: 'pause-tab-graphics' };
+  let foamFocused = 0;
+  let foamScrolled = 0;
+  const foamSlider = attachAttrs(makeEl('input'));
+  foamSlider.id = 'set-water-swell-foam';
+  foamSlider.type = 'range';
+  foamSlider.closest = (sel) => {
+    if (sel === 'details') return detailsEl;
+    if (sel === '.pause-tabpanel') return panelEl;
+    if (sel === 'input, select, button') return foamSlider;
+    return null;
+  };
+  foamSlider.focus = () => {
+    foamFocused++;
+    document.activeElement = foamSlider;
+  };
+  foamSlider.scrollIntoView = () => foamScrolled++;
+
+  document.getElementById('settings-drawer').dispatchEvent({ type: 'input', target: foamSlider });
+
+  // Close details, exit pause, reopen pause -> details reopens & focus restores to foam slider
+  detailsEl.open = false;
+  menu.closeModal();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(detailsEl.open, true);
+  assert.equal(foamFocused, 1);
+  assert.equal(foamScrolled, 1);
+  assert.equal(document.activeElement, foamSlider);
+
+  // 3. Gamepad LB/RB tab cycling works; reopening on a different tab falls back to Resume
+  assert.equal(menu.cycleTab(1), 'controls');
+  menu.closeModal();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(resumeFocused, 2);
+
+  // 4. Switching back to graphics tab & reopening restores foam slider again
+  menu.selectTab('graphics');
+  menu.closeModal();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(foamFocused, 2);
+
+  // 5. Clicking a setting toggle button updates lastModifiedControl
+  let togFocused = 0;
+  const fxaaBtn = attachAttrs(makeEl('button'));
+  fxaaBtn.id = 'tog-fxaa';
+  fxaaBtn.closest = (sel) => {
+    if (sel === '.pause-tabpanel') return panelEl;
+    if (sel === 'input, select, button') return fxaaBtn;
+    return null;
+  };
+  fxaaBtn.focus = () => {
+    togFocused++;
+    document.activeElement = fxaaBtn;
+  };
+  document.getElementById('settings-drawer').dispatchEvent({ type: 'click', target: fxaaBtn });
+  menu.closeModal();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(togFocused, 1);
+  document.querySelectorAll = origQsa;
+});

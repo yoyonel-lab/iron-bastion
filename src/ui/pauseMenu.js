@@ -35,6 +35,8 @@ export function createPauseMenuController({
     abortConfirm = false;
   let debugUnlocked = new URLSearchParams(win?.location?.search || '').get('debug') === '1';
   let returnFocusEl = null;
+  let lastModifiedControl = null;
+  let lastModifiedTab = null;
   let isAzerty = isAzertyLocale(win?.navigator);
   detectAzertyLayout(win?.navigator, (az) => {
     isAzerty = az;
@@ -143,6 +145,45 @@ export function createPauseMenuController({
     syncLegacySessionFlags(state, { userPaused: paused });
   }
 
+  function resolveTrackedSettingControl(target, eventType) {
+    if (!open || mode !== 'pause' || !target) return null;
+    const el = target.closest?.('input, select, button') || target;
+    const tag = el?.tagName?.toUpperCase?.();
+    if (eventType === 'click' ? tag !== 'BUTTON' : tag !== 'INPUT' && tag !== 'SELECT') return null;
+    if (
+      el.classList?.contains?.('pause-tab') ||
+      el.classList?.contains?.('ship-cam-btn') ||
+      el === elBtnResume ||
+      el === elBtnRestart ||
+      el === elBtnAbort ||
+      el === elBtnAbortCancel ||
+      el === elBtnFs ||
+      el.closest?.('.pause-foot, .pause-head, .pause-tabs')
+    )
+      return null;
+    return el;
+  }
+
+  function recordModifiedControl(e) {
+    const el = resolveTrackedSettingControl(e?.target, e?.type);
+    if (!el) return;
+    lastModifiedControl = el;
+    const panelId = el.closest?.('.pause-tabpanel')?.id || '';
+    const tab = panelId.startsWith('pause-tab-') ? panelId.slice('pause-tab-'.length) : activeTab;
+    lastModifiedTab = PAUSE_TABS.includes(tab) ? tab : activeTab;
+  }
+
+  function resolveRestorableFocus() {
+    if (mode !== 'pause' || !lastModifiedControl || lastModifiedTab !== activeTab) return null;
+    const el = lastModifiedControl;
+    if (el.isConnected === false || el.disabled) return null;
+    if (!debugUnlocked && el.closest?.('.debug-only')) return null;
+    const details = el.closest?.('details');
+    if (details && details.open === false) details.open = true;
+    if (el.classList?.contains?.('is-hidden') || el.closest?.('.is-hidden')) return null;
+    return el;
+  }
+
   function openModal(nextMode) {
     const wasOpen = open;
     mode = nextMode;
@@ -165,7 +206,13 @@ export function createPauseMenuController({
     elOverlay.setAttribute('aria-hidden', 'false');
     elCard.classList.add('open');
     doc.body.classList.toggle('game-paused', mode === 'pause');
-    elBtnResume.focus();
+    const restoreEl = resolveRestorableFocus();
+    if (restoreEl) {
+      restoreEl.focus?.();
+      restoreEl.scrollIntoView?.({ block: 'nearest' });
+    } else {
+      elBtnResume.focus();
+    }
     return true;
   }
 
@@ -250,6 +297,7 @@ export function createPauseMenuController({
     elOverlay.addEventListener('click', (e) => {
       if (e.target === elOverlay) closeModal();
     });
+    for (const evt of ['input', 'change', 'click']) elCard.addEventListener(evt, recordModifiedControl);
   }
 
   function backGamepad() {
