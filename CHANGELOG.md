@@ -2,6 +2,13 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.16.0] - 2026-12-13
+
+### Features
+
+- **a11y,replay**: add Home/End and intra-row Left/Right keyboard nav in My Replays (#93) (`0ee96a6`)
+- **gamepad,ui**: navigate My Replays modal with gamepad & unify SSOT focus ring (#86) (`9526c32`)
+- **gamepad,replay**: pilot replay bar & settings popover with gamepad (#85) (`199233f`)
 ## [0.15.0] - 2026-12-13
 
 ### Features
