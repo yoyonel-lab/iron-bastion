@@ -208,6 +208,8 @@ export function createUiShell({
     isProfilerOpen: () => Boolean(settingsPanel?.isProfilerOpen?.()),
     isSettingsOpen: () => Boolean(settingsPanel?.isSettingsOpen?.()),
     isPauseOpen: () => Boolean(boundPauseMenu?.isOpen?.()),
+    isReplayBarOpen: () => Boolean(boundReplayBar && !boundReplayBar.isDisposed?.()),
+    isReplaySettingsOpen: () => Boolean(boundReplayBar?.isSettingsOpen?.()),
     isReplaysModalOpen: () => Boolean(boundReplaysModal?.isOpen?.()),
     isGamePaused: () => Boolean(boundPauseMenu?.isPaused?.()),
     isModalOpen: () =>
@@ -240,6 +242,17 @@ export function createUiShell({
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
     backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
+    toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
+    jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),
+    scrubReplayGamepad: (dir) => Boolean(boundReplayBar?.scrubStep?.(dir)),
+    toggleReplaySettings: (view = 'speed') => Boolean(boundReplayBar?.toggleSettingsGamepad?.(view)),
+    exitReplay: () =>
+      boundReplayBar?.exit
+        ? Boolean(boundReplayBar.exit())
+        : Boolean(commandBus && (commandBus.dispatch(CMD.REPLAY_EXIT), true)),
+    navigateReplayGamepad: (dx, dy) => Boolean(boundReplayBar?.navigateGamepad?.(dx, dy)),
+    activateReplayGamepad: () => Boolean(boundReplayBar?.activateGamepad?.()),
+    backReplayGamepad: () => Boolean(boundReplayBar?.backGamepad?.()),
     dismissComms: () => Boolean(comms?.dismissComms?.()),
   };
 }

@@ -103,7 +103,7 @@ function createFinePane(
   });
 
   for (const c of [hdr, readout, row, pillsRow]) pane.appendChild(c);
-  return { pane, readout, slider, btns };
+  return { pane, hdr, readout, dec, slider, inc, btns, step, getVal, clampFn, onChange };
 }
 
 function makeMainRow(doc, { id, label, valId, onClick }) {
@@ -208,6 +208,26 @@ export function createReplaySettingsMenu({
 
   for (const p of [mainPane, speedPane.pane, opacityPane.pane]) popover.appendChild(p);
 
+  const focusSafe = (el) => {
+    if (!el) return null;
+    el.focus?.();
+    el.scrollIntoView?.({ block: 'nearest' });
+    return el;
+  };
+  const getActiveFinePane = () => (view === 'speed' ? speedPane : view === 'opacity' ? opacityPane : null);
+  const getPaneRows = () => {
+    const p = getActiveFinePane();
+    return p ? [[p.hdr], [p.dec, p.slider, p.inc], p.btns] : [[speedRow.btn], [opacityRow.btn]];
+  };
+  const defaultControlFor = (v, prevView = '') =>
+    v === 'speed'
+      ? speedPane.slider
+      : v === 'opacity'
+        ? opacityPane.slider
+        : prevView === 'opacity'
+          ? opacityRow.btn
+          : speedRow.btn;
+
   function syncVisibility() {
     popover.classList?.toggle?.('is-hidden', !open);
     mainPane.classList?.toggle?.('is-hidden', view !== 'main');
@@ -219,10 +239,11 @@ export function createReplaySettingsMenu({
     syncVisibility();
     sync();
   }
-  function openMenu(nextView = 'main') {
+  function openMenu(nextView = 'main', { focus = false } = {}) {
     const prev = open;
     open = true;
     setView(nextView);
+    if (focus) focusSafe(defaultControlFor(view));
     if (!prev) onOpenChange(true);
   }
   function closeMenu() {
@@ -243,6 +264,60 @@ export function createReplaySettingsMenu({
     if (view !== 'main') setView('main');
     else closeMenu();
     return true;
+  }
+  function locateInRows(rows, active) {
+    for (let r = 0; r < rows.length; r++) {
+      const c = rows[r].indexOf(active);
+      if (c !== -1) return { r, c };
+    }
+    return null;
+  }
+  function pickVerticalTarget(nextRow, col, pane) {
+    if (pane && nextRow.includes(pane.slider)) return pane.slider;
+    if (pane && nextRow === pane.btns) return nextRow.find((b) => b.classList?.contains?.('on')) || nextRow[0];
+    return nextRow[Math.min(col, nextRow.length - 1)];
+  }
+  function stepPopoverHorizontal(rows, pos, dx) {
+    if (view === 'main') return dx > 0 ? activateGamepad() : false;
+    const row = rows[pos.r];
+    if (row.length <= 1) return false;
+    focusSafe(row[(pos.c + (dx > 0 ? 1 : -1) + row.length) % row.length]);
+    return true;
+  }
+  function navigateGamepad(dx, dy) {
+    if (!open) return false;
+    const active = doc?.activeElement || null;
+    const pane = getActiveFinePane();
+    if (pane && active === pane.slider && dx !== 0) {
+      pane.onChange(pane.clampFn(pane.getVal() + (dx > 0 ? pane.step : -pane.step)));
+      return true;
+    }
+    const rows = getPaneRows();
+    const pos = locateInRows(rows, active);
+    if (!pos) return Boolean(focusSafe(defaultControlFor(view)));
+    if (dx !== 0) return stepPopoverHorizontal(rows, pos, dx);
+    if (dy === 0) return false;
+    const nextRow = rows[(pos.r + (dy > 0 ? 1 : -1) + rows.length) % rows.length];
+    focusSafe(pickVerticalTarget(nextRow, pos.c, pane));
+    return true;
+  }
+  function activateGamepad() {
+    if (!open) return false;
+    const active = doc?.activeElement || null;
+    const flat = getPaneRows().flat();
+    if (!active || !flat.includes(active)) return Boolean(focusSafe(defaultControlFor(view)));
+    if (active.tagName?.toUpperCase?.() === 'INPUT') return true;
+    const prevView = view;
+    active.click?.();
+    if (open) focusSafe(view === prevView ? active : defaultControlFor(view, prevView));
+    return true;
+  }
+  function backGamepad() {
+    if (!open) return false;
+    const prevView = view;
+    const res = handleEscape();
+    if (open) focusSafe(defaultControlFor(view, prevView));
+    return res;
   }
   function sync() {
     const spd = clampReplaySpeed(getSpeed());
@@ -280,6 +355,10 @@ export function createReplaySettingsMenu({
     toggle: toggleMenu,
     setView,
     handleEscape,
+    navigateGamepad,
+    activateGamepad,
+    backGamepad,
+    focusDefault: () => focusSafe(defaultControlFor(view)),
     sync,
   };
 }

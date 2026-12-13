@@ -444,3 +444,131 @@ test('disconnect, multi-pad fallback, and missing pad release all gamepad state 
   assert.equal(t.ctl.isActive(), false);
   assert.equal(t.ctl.poll(), false);
 });
+
+test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adapter) without weapon leak', () => {
+  const bus = createCommandBus();
+  const log = [];
+  let replayOpen = true;
+  let settingsOpen = false;
+  bus.handle(CMD.REPLAY_EXIT, () => {
+    log.push('exit');
+    replayOpen = false;
+  });
+  bus.handle(CMD.PHOTO_TOGGLE, () => log.push('photo'));
+
+  const ui = {
+    isReplayBarOpen: () => replayOpen,
+    isReplaySettingsOpen: () => settingsOpen,
+    toggleReplayPlayPause: () => (log.push('play_pause'), true),
+    jumpReplaySector: (d) => (log.push(`sector:${d}`), true),
+    toggleReplaySettings: (v) => {
+      settingsOpen = !settingsOpen;
+      log.push(`settings:${v}:${settingsOpen}`);
+      return settingsOpen;
+    },
+    navigateReplayGamepad: (dx, dy) => (log.push(`nav:${dx},${dy}`), true),
+    activateReplayGamepad: () => (log.push('act'), true),
+    backReplayGamepad: () => {
+      log.push('back');
+      settingsOpen = false;
+      return true;
+    },
+    exitReplay: () => (log.push('exit_fb'), true),
+  };
+
+  // Native DS4 / DualSense path
+  const t = setup({
+    ui,
+    commandBus: bus,
+    padId: 'Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)',
+  });
+  t.connect();
+  assert.equal(t.ctl.getFamily(), 'playstation');
+
+  // START & B toggle play/pause; LB/RB jump sectors; D-pad/stick auto-repeats scrub/nav; A activates without firing
+  t.press(PAD.START, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.START, false);
+  t.press(PAD.B, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.B, false);
+  t.press(PAD.LB, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.LB, false);
+  t.press(PAD.RB, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.RB, false);
+  t.press(PAD.A, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.A, false);
+  assert.equal(t.state.fireHeld, false);
+
+  // Stick right triggers auto-repeat scrub (0.36s initial threshold)
+  t.pad().axes[0] = 0.9;
+  t.ctl.poll(0.016);
+  t.ctl.poll(0.2);
+  t.ctl.poll(0.2);
+  t.pad().axes[0] = 0;
+  t.ctl.poll(0.016);
+
+  // Y opens settings popover -> D-pad/A navigate inside -> B unwinds -> Y closes
+  t.press(PAD.Y, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.Y, false);
+  t.press(PAD.RIGHT, true);
+  t.press(PAD.A, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.RIGHT, false);
+  t.press(PAD.A, false);
+  t.press(PAD.B, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.B, false);
+  t.ctl.poll(0.016);
+
+  // TOUCHPAD still opens Photo Mode while replay is active; PAUSED_PHOTO takes precedence over replay deck
+  t.press(PAD.TOUCHPAD, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.TOUCHPAD, false);
+  forceGameState(t.state, GAME_STATE.PAUSED_PHOTO);
+  t.press(PAD.RIGHT, true);
+  t.ctl.poll(0.016);
+  assert.equal(t.state.padOrbitX, 1);
+  t.press(PAD.RIGHT, false);
+  forceGameState(t.state, GAME_STATE.CORRIDOR_PLAY);
+
+  // SELECT exits replay cleanly
+  t.press(PAD.SELECT, true);
+  t.ctl.poll(0.016);
+  assert.equal(replayOpen, false);
+  assert.deepEqual(log, [
+    'play_pause',
+    'play_pause',
+    'sector:-1',
+    'sector:1',
+    'act',
+    'nav:1,0',
+    'nav:1,0',
+    'settings:speed:true',
+    'nav:1,0',
+    'act',
+    'back',
+    'photo',
+    'exit',
+  ]);
+
+  // Generic USB adapter fallback without commandBus
+  const fbLog = [];
+  const fb = setup({
+    padId: 'USB Gamepad (Vendor: 0079 Product: 0006)',
+    ui: {
+      isReplayBarOpen: () => true,
+      isReplaySettingsOpen: () => false,
+      exitReplay: () => (fbLog.push('exit_fb'), true),
+    },
+  });
+  fb.connect();
+  assert.equal(fb.ctl.getFamily(), 'xbox');
+  fb.press(PAD.SELECT, true);
+  fb.ctl.poll(0.016);
+  assert.deepEqual(fbLog, ['exit_fb']);
+});
