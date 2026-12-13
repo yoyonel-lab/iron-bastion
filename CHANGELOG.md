@@ -2,6 +2,17 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.19.0] - 2026-12-13
+
+### Features
+
+- **input**: map Right Stick and L2/R2 to 3D SHIP hangar orbit without breaking panel scroll (#100) (`be53bf1`)
+- **ui**: add DOM/gamepad HSL color picker and tactical swatches synced 1:1 with hex and mouse (#100) (`2a0fd56`)
+- **ui**: support 2D GROUP_SEL navigation across SHIP tab grids and HSL editor (#100) (`1cca996`)
+
+### Refactoring
+
+- **ui**: harden SHIP right-stick scroll cone, centralize DEFAULT_SHIP_COLOR, and drop non-native aria-expanded (#100) (`7a3c40a`)
 ## [0.18.0] - 2026-12-13
 
 ### Features
