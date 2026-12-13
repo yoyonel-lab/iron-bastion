@@ -114,7 +114,8 @@ export function createUiShell({
   let boundStartScreen = startScreen,
     boundPauseMenu = pauseMenu,
     boundReplayBar = null,
-    boundReplaysModal = null;
+    boundReplaysModal = null,
+    boundShipPreview = null;
   let isAzerty = isAzertyLocale(nav);
   let currentKeyBindings = DEFAULT_KEY_BINDINGS;
 
@@ -198,6 +199,9 @@ export function createUiShell({
     },
     attachReplaysModal: (modal) => {
       boundReplaysModal = modal || null;
+    },
+    attachShipPreview: (preview) => {
+      boundShipPreview = preview || null;
     },
     openReplaysModal: () => Boolean(boundReplaysModal?.open?.()),
     closeReplaysModal: (opts) => Boolean(boundReplaysModal?.close?.(opts)),
@@ -295,6 +299,24 @@ export function createUiShell({
       if (!target || typeof target.scrollTop !== 'number') return false;
       target.scrollTop += deltaPx;
       return true;
+    },
+    orbitShipPreviewGamepad: (rx, ry, zoom, dt) => {
+      if (
+        !boundPauseMenu?.isOpen?.() ||
+        boundPauseMenu?.getActiveTab?.() !== 'ship' ||
+        !boundShipPreview?.isActive?.()
+      )
+        return false;
+      const body = doc?.querySelector?.('#settings-drawer .pause-body');
+      const scrolledPastPreview =
+        body &&
+        typeof body.scrollTop === 'number' &&
+        typeof body.scrollHeight === 'number' &&
+        typeof body.clientHeight === 'number' &&
+        body.scrollHeight > body.clientHeight + 4 &&
+        body.scrollTop > 100;
+      if (scrolledPastPreview && Math.abs(rx) < 0.05) return false;
+      return Boolean(boundShipPreview.orbitGamepad?.(rx, ry, zoom, dt));
     },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
     backPauseGamepad: () =>

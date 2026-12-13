@@ -1108,6 +1108,7 @@ function wireUiAndControls(b) {
   settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
   refs.pauseMenu = wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview);
   uiShell.attachPauseMenu(refs.pauseMenu);
+  uiShell.attachShipPreview(shipPreview);
 }
 
 function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSettings) {

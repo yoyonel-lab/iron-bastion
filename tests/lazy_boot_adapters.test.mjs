@@ -219,6 +219,8 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
     isActive: () => true,
     syncLivery: (c) => previewCalls.push(['livery', c]),
     setPresetView: (v) => previewCalls.push(['cam', v]),
+    orbitGamepad: (rx, ry, z, dt) => (previewCalls.push(['orbit', rx, ry, z, dt]), true),
+    getCameraState: () => ({ yaw: 1, pitch: 0.2, dist: 8, autoSpin: false }),
     setActive: (on) => previewCalls.push(['active', on]),
     dispose: () => previewCalls.push('dispose'),
   };
@@ -226,6 +228,8 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
     loadModule: async () => ({ createShipPreview: () => fakePreview }),
   });
   assert.equal(preview.isActive(), false);
+  assert.equal(preview.orbitGamepad(0.5, 0, 0, 0.016), false);
+  assert.equal(preview.getCameraState(), null);
   preview.syncLivery({ arwingLivery: 'RED' });
   preview.setPresetView('rear');
   preview.setActive(false);
@@ -238,11 +242,13 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
     ['cam', 'rear'],
     ['active', true],
   ]);
+  assert.equal(preview.orbitGamepad(0.5, -0.2, 0.3, 0.016), true);
+  assert.deepEqual(preview.getCameraState(), { yaw: 1, pitch: 0.2, dist: 8, autoSpin: false });
   preview.setActive(false);
   preview.setPresetView('front');
   preview.syncLivery({ arwingLivery: 'BLUE' });
   preview.dispose();
-  assert.equal(previewCalls.length, 7);
+  assert.equal(previewCalls.length, 8);
   for (const key of Object.keys(fakePreview)) {
     assert.equal(typeof preview[key], 'function', `createLazyShipPreview missing API key: ${key}`);
   }

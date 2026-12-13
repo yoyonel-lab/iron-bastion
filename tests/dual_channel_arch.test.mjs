@@ -200,6 +200,29 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   assert.equal(shell.scrollMenuGamepad(20), true);
   assert.equal(repBody.scrollTop, 20);
   shell.attachReplaysModal(null);
+
+  // Issue #100: SHIP 3D hangar orbit routes on ship tab, yields to panel scroll when scrolled past preview
+  const prevPause = shell.pauseMenu;
+  let activeTab = 'graphics';
+  const orbitLog = [];
+  shell.attachPauseMenu({ isOpen: () => true, isPaused: () => true, getActiveTab: () => activeTab });
+  shell.attachShipPreview({
+    isActive: () => true,
+    orbitGamepad: (rx, ry, z, dt) => (orbitLog.push([rx, ry, z, dt]), true),
+  });
+  assert.equal(shell.orbitShipPreviewGamepad(0.5, 0.2, 0, 0.05), false);
+  activeTab = 'ship';
+  pauseBody.scrollTop = 0;
+  pauseBody.scrollHeight = 760;
+  pauseBody.clientHeight = 520;
+  assert.equal(shell.orbitShipPreviewGamepad(0.5, 0.2, -0.3, 0.05), true);
+  assert.equal(orbitLog.length, 1);
+  pauseBody.scrollTop = 180;
+  assert.equal(shell.orbitShipPreviewGamepad(0, -0.8, 0, 0.05), false);
+  assert.equal(shell.orbitShipPreviewGamepad(0.6, 0, 0, 0.05), true);
+  assert.equal(orbitLog.length, 2);
+  shell.attachShipPreview(null);
+  shell.attachPauseMenu(prevPause);
   document.querySelector = origQs;
 
   shell.setSt4dOpen(true);
