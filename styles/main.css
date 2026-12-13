@@ -889,7 +889,8 @@ body.photo-mode #telemetry-badge,
   padding: 2px 3px;
   font: 500 10px/1 var(--fm);
 }
-:is(.dev-btn:hover, .dev-btn:focus-visible) {
+:is(.dev-btn:hover, .dev-btn:focus-visible),
+body.gamepad-nav .dev-btn:focus {
   color: var(--cyan2);
 }
 .dev-dot {
@@ -1206,12 +1207,9 @@ body.touch-mode #start-screen.bf-screen,
   border-color: var(--cyan);
   color: var(--ink);
 }
-:is(.bf-chip-btn:focus-visible, .mission-card:focus-visible, .bf-boss-chip:focus-visible),
-:is(.pause-tab:focus-visible, .pause-fs-chip:focus-visible, .adv-summary:focus-visible),
-.d1-select:focus-visible,
 .d1-slider:focus-within .knob {
-  outline: 2px solid var(--cyan);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 .bf-chip-icon {
   padding: 5px 8px;
@@ -1339,11 +1337,10 @@ body.touch-mode #start-screen.bf-screen,
   padding: 14px 16px;
   min-height: 74px;
   --cut: 12px;
-  transition:
-    transform 0.15s ease-out,
-    box-shadow 0.15s ease-out;
+  transition: transform 0.15s ease-out;
 }
-:is(.mission-card:hover, .mission-card:focus-visible, .mission-card.is-brief-active) {
+:is(.mission-card:hover, .mission-card:focus-visible, .mission-card.is-brief-active),
+body.gamepad-nav .mission-card:focus {
   transform: translateY(-1px);
   box-shadow:
     inset 0 0 0 1px var(--cyan),
@@ -1409,7 +1406,8 @@ body.touch-mode #start-screen.bf-screen,
     border-color 0.15s ease-out,
     background-color 0.15s ease-out;
 }
-:is(.bf-boss-chip:hover, .bf-boss-chip:focus-visible, .bf-boss-chip.is-brief-active) {
+:is(.bf-boss-chip:hover, .bf-boss-chip:focus-visible, .bf-boss-chip.is-brief-active),
+body.gamepad-nav .bf-boss-chip:focus {
   transform: translateY(-1px);
   border-color: var(--hostile);
   background: rgba(34, 18, 12, 0.92);
@@ -1422,7 +1420,8 @@ body.touch-mode #start-screen.bf-screen,
   text-transform: uppercase;
   margin-right: 4px;
 }
-:is(.bf-replay-chip:hover, .bf-replay-chip:focus-visible) {
+:is(.bf-replay-chip:hover, .bf-replay-chip:focus-visible),
+body.gamepad-nav .bf-replay-chip:focus {
   transform: translateY(-1px);
   border-color: var(--cyan);
   background: rgba(18, 42, 62, 0.94);
@@ -1693,11 +1692,6 @@ body.touch-mode .replay-settings-popover {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-#replay-playback-bar .replay-deck-btn:focus-visible,
-:is(.replay-settings-popover button:focus-visible, .replay-settings-popover input:focus-visible) {
-  outline: 2px solid var(--c-cyan, #57e6ff);
-  outline-offset: 2px;
-}
 .replay-settings-popover {
   right: 0;
   bottom: calc(100% + 8px);
@@ -1959,7 +1953,8 @@ body.touch-mode .replay-settings-popover {
   background: rgba(20, 184, 166, 0.18);
   color: #99f6e4;
 }
-:is(.gpu-auto-btn:hover, .gpu-auto-btn:focus-visible) {
+:is(.gpu-auto-btn:hover, .gpu-auto-btn:focus-visible),
+body.gamepad-nav .gpu-auto-btn:focus {
   background: rgba(20, 184, 166, 0.34);
   border-color: #5eead4;
 }
@@ -2602,8 +2597,7 @@ body.analysis-open #comms-box {
   letter-spacing: 0.04em;
   transition:
     border-color 0.14s ease,
-    background 0.14s ease,
-    box-shadow 0.14s ease;
+    background 0.14s ease;
 }
 .livery-btn:hover {
   border-color: rgba(88, 224, 255, 0.55);
@@ -2795,7 +2789,8 @@ body.touch-mode .my-rep-backdrop {
 :is(.my-rep-del-btn, .my-rep-dl-btn) {
   padding: 6px 9px;
 }
-:is(.my-rep-del-btn:hover, .my-rep-del-btn:focus-visible) {
+:is(.my-rep-del-btn:hover, .my-rep-del-btn:focus-visible),
+body.gamepad-nav .my-rep-del-btn:focus {
   color: var(--red);
   border-color: rgba(255, 77, 94, 0.55);
   background: rgba(64, 12, 18, 0.52);

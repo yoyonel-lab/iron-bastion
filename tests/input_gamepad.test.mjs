@@ -572,3 +572,49 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   fb.ctl.poll(0.016);
   assert.deepEqual(fbLog, ['exit_fb']);
 });
+
+test('My Replays modal intercepts gamepad navigation (stick/D-pad, A activate, B/START close) without Title leak', () => {
+  let modalOpen = true;
+  const log = [];
+  const ui = {
+    isReplaysModalOpen: () => modalOpen,
+    navigateReplaysGamepad: (dx, dy) => (log.push(`nav:${dx},${dy}`), true),
+    activateReplaysGamepad: () => (log.push('act'), true),
+    backReplaysGamepad: () => {
+      modalOpen = false;
+      log.push('back');
+      return true;
+    },
+    navigateStartGamepad: () => (log.push('start_leak'), true),
+    activateStartGamepad: () => (log.push('start_act_leak'), true),
+  };
+  const t = setup({ ui });
+  t.connect();
+  forceGameState(t.state, GAME_STATE.TITLE);
+
+  // D-pad down + right + A activate inside modal without leaking to Title screen
+  t.press(PAD.DOWN, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.DOWN, false);
+  t.press(PAD.RIGHT, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.RIGHT, false);
+  t.press(PAD.A, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.A, false);
+  assert.equal(t.calls.starts, 0);
+
+  // B closes modal
+  t.press(PAD.B, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.B, false);
+  t.ctl.poll(0.016);
+  assert.equal(modalOpen, false);
+
+  // Reopen & verify START also closes modal (consistent with Pause)
+  modalOpen = true;
+  t.press(PAD.START, true);
+  t.ctl.poll(0.016);
+  assert.equal(modalOpen, false);
+  assert.deepEqual(log, ['nav:0,1', 'nav:1,0', 'act', 'back', 'back']);
+});

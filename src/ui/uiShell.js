@@ -100,11 +100,14 @@ export function createUiShell({
     boundReplayBar = null,
     boundReplaysModal = null;
 
+  const setGamepadNav = (on) => doc?.body?.classList?.toggle?.('gamepad-nav', Boolean(on));
+
   function cycleFocus(scope, dir) {
     const ids = SCOPE_BTNS[scope];
     if (!ids || !doc?.getElementById) return null;
     const btns = ids.map((id) => doc.getElementById(id)).filter(isFocusableVisible);
     if (btns.length === 0) return null;
+    setGamepadNav(true);
     const idx = btns.indexOf(doc.activeElement);
     const next = btns[idx === -1 ? 0 : (idx + dir + btns.length) % btns.length];
     next.focus?.();
@@ -119,11 +122,11 @@ export function createUiShell({
     return true;
   }
 
-  const bindClick = (id, fn) => {
+  const bindClick = (id, fn, { keepFocus = false } = {}) => {
     const el = doc?.getElementById?.(id);
     if (el)
       el.addEventListener('click', () => {
-        blurActiveControl();
+        if (!keepFocus) blurActiveControl();
         fn(el);
       });
   };
@@ -136,7 +139,8 @@ export function createUiShell({
           id === 'btn-play' ? (boundStartScreen?.getSelectedLaunchOpts?.() ?? opts) : opts
         )
       );
-    for (const [id, cmd] of DIRECT_CMD_CLICKS) bindClick(id, () => commandBus.dispatch(cmd));
+    for (const [id, cmd] of DIRECT_CMD_CLICKS)
+      bindClick(id, () => commandBus.dispatch(cmd), { keepFocus: cmd === CMD.REPLAY_OPEN_HISTORY });
     bindClick('btn-next-sector', (el) =>
       commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, Number.parseInt(el.dataset?.nextLevel || '2', 10) || 2)
     );
@@ -150,6 +154,7 @@ export function createUiShell({
   }
 
   detectAzertyLayout(nav, (isAz) => applyControlsKeyLabels(doc, isAz));
+  doc?.addEventListener?.('pointerdown', () => setGamepadNav(false), { passive: true });
 
   return {
     settingsPanel,
@@ -234,25 +239,37 @@ export function createUiShell({
         : Boolean(boundPauseMenu?.handleDialogKeydown?.(e));
     },
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),
+    setGamepadNav,
     navigateStartGamepad: (dx, dy) =>
-      boundReplaysModal?.isOpen?.() ? null : (boundStartScreen?.navigateGamepad?.(dx, dy) ?? null),
+      boundReplaysModal?.isOpen?.()
+        ? null
+        : (setGamepadNav(true), boundStartScreen?.navigateGamepad?.(dx, dy) ?? null),
     activateStartGamepad: () =>
       boundReplaysModal?.isOpen?.() ? false : Boolean(boundStartScreen?.activateGamepad?.()),
-    navigatePauseGamepad: (dx, dy) => Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy)),
+    navigatePauseGamepad: (dx, dy) => (setGamepadNav(true), Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy))),
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
     backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
     toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
     jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),
-    scrubReplayGamepad: (dir) => Boolean(boundReplayBar?.scrubStep?.(dir)),
-    toggleReplaySettings: (view = 'speed') => Boolean(boundReplayBar?.toggleSettingsGamepad?.(view)),
+    scrubReplayGamepad: (dir) => (setGamepadNav(true), Boolean(boundReplayBar?.scrubStep?.(dir))),
+    toggleReplaySettings: (view = 'speed') => (
+      setGamepadNav(true),
+      Boolean(boundReplayBar?.toggleSettingsGamepad?.(view))
+    ),
     exitReplay: () =>
       boundReplayBar?.exit
         ? Boolean(boundReplayBar.exit())
         : Boolean(commandBus && (commandBus.dispatch(CMD.REPLAY_EXIT), true)),
-    navigateReplayGamepad: (dx, dy) => Boolean(boundReplayBar?.navigateGamepad?.(dx, dy)),
+    navigateReplayGamepad: (dx, dy) => (setGamepadNav(true), Boolean(boundReplayBar?.navigateGamepad?.(dx, dy))),
     activateReplayGamepad: () => Boolean(boundReplayBar?.activateGamepad?.()),
     backReplayGamepad: () => Boolean(boundReplayBar?.backGamepad?.()),
+    navigateReplaysGamepad: (dx, dy) => (
+      setGamepadNav(true),
+      Boolean(boundReplaysModal?.navigateGamepad?.(dx, dy))
+    ),
+    activateReplaysGamepad: () => Boolean(boundReplaysModal?.activateGamepad?.()),
+    backReplaysGamepad: () => Boolean(boundReplaysModal?.backGamepad?.()),
     dismissComms: () => Boolean(comms?.dismissComms?.()),
   };
 }

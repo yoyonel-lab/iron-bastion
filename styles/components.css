@@ -211,15 +211,37 @@ body.touch-mode .cut {
     color: var(--ink);
   }
 }
-:is(button, a, input, select, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 2px;
-  box-shadow: 0 0 12px rgba(56, 214, 255, 0.35);
+/* SSOT Focus System: unified keyboard (:focus-visible) & gamepad (body.gamepad-nav :focus).
+   !important locks SSOT focus rings against any later #id or component override in main.css. */
+:is(button, a, input, select, summary, [tabindex]):focus-visible,
+body.gamepad-nav :is(button, a, input, select, summary, [tabindex]):focus {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color) !important;
+  outline-offset: var(--focus-ring-offset) !important;
+  box-shadow: var(--focus-ring-glow) !important;
 }
-.d1-slider:has(input:focus-visible) {
-  outline: 2px solid var(--cyan);
-  outline-offset: 4px;
+/* Clip-path interactive elements (.btn, .cut buttons) clip outer outline/shadow: use SSOT inset ring */
+.btn:focus-visible,
+body.gamepad-nav .btn:focus {
+  outline: none !important;
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+  box-shadow: var(--focus-inset-ring-bright) !important;
+}
+.btn:is(.ghost, .danger):not(.is-confirming):focus-visible,
+body.gamepad-nav .btn:is(.ghost, .danger):not(.is-confirming):focus,
+.cut:is(button, a, summary, [tabindex]):focus-visible,
+body.gamepad-nav .cut:is(button, a, summary, [tabindex]):focus {
+  outline: none !important;
+  color: #ffffff;
+  background: var(--focus-surface-bg);
+  box-shadow: var(--focus-inset-ring) !important;
+}
+.d1-slider:has(input:focus-visible),
+body.gamepad-nav .d1-slider:has(input:focus) {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color) !important;
+  outline-offset: 4px !important;
   border-radius: 2px;
+  box-shadow: var(--focus-ring-glow) !important;
 }
 .seg {
   display: inline-flex;
@@ -245,17 +267,14 @@ body.touch-mode .cut {
       font-weight: 700;
     }
   }
-  & button:focus-visible {
-    outline: none;
-    box-shadow:
-      inset 0 0 0 2px var(--cyan2),
-      inset 0 0 14px rgba(56, 214, 255, 0.32);
+  & button:focus-visible,
+  body.gamepad-nav & button:focus {
+    outline: none !important;
+    box-shadow: var(--focus-inset-ring) !important;
     color: var(--ink);
     background: rgba(56, 214, 255, 0.14);
     &.on {
-      box-shadow:
-        inset 0 0 0 2px #ffffff,
-        inset 0 0 10px rgba(255, 255, 255, 0.35);
+      box-shadow: var(--focus-inset-ring-bright) !important;
     }
   }
 }

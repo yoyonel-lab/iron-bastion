@@ -184,6 +184,9 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
     refresh: () => modalCalls.push('refresh'),
     handleEscape: () => true,
     handleKeydown: (e) => Boolean(e),
+    navigateGamepad: (dx, dy) => (modalCalls.push(['nav', dx, dy]), true),
+    activateGamepad: () => (modalCalls.push('act'), true),
+    backGamepad: () => (modalCalls.push('back'), true),
   };
   const modal = createLazyReplaysModal(
     {},
@@ -192,15 +195,21 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
   assert.equal(modal.isOpen(), false);
   assert.equal(modal.handleEscape(), false);
   assert.equal(modal.handleKeydown({ key: 'Escape' }), false);
+  assert.equal(modal.navigateGamepad(0, 1), false);
+  assert.equal(modal.activateGamepad(), false);
+  assert.equal(modal.backGamepad(), false);
   modal.close({ silent: true });
   await modal.open({ tab: 'mine' });
   assert.equal(modal.isOpen(), true);
   assert.equal(modal.handleEscape(), true);
   assert.equal(modal.handleKeydown({ key: 'Escape' }), true);
+  assert.equal(modal.navigateGamepad(1, 0), true);
+  assert.equal(modal.activateGamepad(), true);
+  assert.equal(modal.backGamepad(), true);
   await modal.toggle();
   await modal.refresh();
   modal.close({ reason: 'esc' });
-  assert.equal(modalCalls.length, 4);
+  assert.equal(modalCalls.length, 7);
   for (const key of Object.keys(fakeModal)) {
     assert.equal(typeof modal[key], 'function', `createLazyReplaysModal missing API key: ${key}`);
   }

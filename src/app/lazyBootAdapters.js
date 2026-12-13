@@ -115,6 +115,9 @@ export function createLazyReplaysModal(
     refresh: (...a) => ensure().then((m) => m.refresh(...a)),
     handleEscape: () => get()?.handleEscape?.() ?? false,
     handleKeydown: (e) => get()?.handleKeydown?.(e) ?? false,
+    navigateGamepad: (dx, dy) => get()?.navigateGamepad?.(dx, dy) ?? false,
+    activateGamepad: () => get()?.activateGamepad?.() ?? false,
+    backGamepad: () => get()?.backGamepad?.() ?? false,
   };
 }
 
