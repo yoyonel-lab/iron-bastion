@@ -1,5 +1,6 @@
 import { CMD } from '../core/commandBus.js';
-import { detectAzertyLayout } from '../core/keyboardLayout.js';
+import { DEFAULT_KEY_BINDINGS } from '../core/settings.js';
+import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
 import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
@@ -201,9 +202,14 @@ function renderRichSegments(doc, container, segments) {
   container.textContent = segments.map(([, text]) => text).join('');
 }
 
-export function applyStartKeycaps(doc, isAzerty) {
-  setKbdGroup(doc, 'bf-steer-keys', isAzerty ? ['ZQSD', 'ARROWS'] : ['WASD', 'ZQSD', 'ARROWS']);
-  setKbdGroup(doc, 'bf-roll-keys', isAzerty ? ['A', 'E', '×2'] : ['Q', 'E', '×2']);
+export function applyStartKeycaps(doc, isAzerty, keyBindings = DEFAULT_KEY_BINDINGS) {
+  const b = buildControlKeyBadges(keyBindings, isAzerty);
+  setKbdGroup(doc, 'bf-steer-keys', b.steer);
+  setKbdGroup(doc, 'bf-fire-keys', b.fireStart);
+  setKbdGroup(doc, 'bf-roll-keys', b.roll);
+  setKbdGroup(doc, 'bf-boost-keys', b.boost);
+  setKbdGroup(doc, 'bf-nova-keys', b.novaStart);
+  setKbdGroup(doc, 'bf-photo-keys', b.photoStart);
 }
 
 export function createStartScreenController({
@@ -224,7 +230,9 @@ export function createStartScreenController({
   const $ = (id) => doc?.getElementById?.(id);
   let progress = loadStartProgress(storage),
     padConnected = Boolean(isGamepadActive()),
-    selectedBriefId = 'btn-start-level1';
+    selectedBriefId = 'btn-start-level1',
+    isAzerty = isAzertyLocale(nav),
+    currentKeyBindings = DEFAULT_KEY_BINDINGS;
 
   function syncBriefingPreviewImage(entry) {
     const img = $('brief-preview-img');
@@ -416,7 +424,10 @@ export function createStartScreenController({
     $('start-screen')?.addEventListener('pointerdown', () => sound?.init?.(), { once: true, passive: true });
   }
 
-  detectAzertyLayout(nav, (isAz) => applyStartKeycaps(doc, isAz));
+  detectAzertyLayout(nav, (isAz) => {
+    isAzerty = isAz;
+    applyStartKeycaps(doc, isAzerty, currentKeyBindings);
+  });
   bindEvents();
   syncAll();
 
@@ -424,6 +435,10 @@ export function createStartScreenController({
     syncAll,
     syncAudioChips,
     syncInputChip,
+    syncKeyBindings: (keyBindings) => {
+      currentKeyBindings = keyBindings || DEFAULT_KEY_BINDINGS;
+      applyStartKeycaps(doc, isAzerty, currentKeyBindings);
+    },
     syncReplayButtons,
     syncCloudBadge,
     showReplayNotice,
