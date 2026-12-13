@@ -104,7 +104,12 @@ export function buildLoftedHull(rawStations, options = {}) {
 
 /** Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`). */
 export function applyMetricBoxUvs(geo, tileMeters = 8, offset = 0.04) {
-  const { position: pos, uv } = geo.attributes;
+  const pos = geo.attributes.position;
+  let uv = geo.attributes.uv;
+  if (!uv) {
+    uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2);
+    geo.setAttribute('uv', uv);
+  }
   const idx = geo.index;
   const [triCount, invTile] = [Math.floor((idx ? idx.count : pos.count) / 3), 1 / Math.max(0.001, tileMeters)];
   for (let t = 0; t < triCount; t++) {

@@ -2371,9 +2371,9 @@
       "sector": "S1",
       "sourceFile": "src/entities/scenery.js",
       "batching": "Instancié (partagé)",
-      "visibleMeshes": 9,
-      "totalMeshes": 9,
-      "triangles": 1536,
+      "visibleMeshes": 15,
+      "totalMeshes": 15,
+      "triangles": 2072,
       "notes": "Plateforme pétrolière (heavy_structure) + torchère",
       "provenance": "probe"
     },
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 349,
+        "line": 623,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

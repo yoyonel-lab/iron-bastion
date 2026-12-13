@@ -5,7 +5,10 @@ import { createLabStudioEnvironment, createLabStudioLights } from '../utils/labS
 
 const SCENERY_ITEMS = [
   { id: 'seastack', biome: 1, label: 'S1 · Sea Stack (Rocher)', dist: 24 },
-  { id: 'oilrig', biome: 1, label: 'S1 · Offshore Oil Rig', dist: 38 },
+  { id: 'oilrig', biome: 1, label: 'S1 · Offshore Oil Rig (V0 Standard)', dist: 38 },
+  { id: 'oilrig1', biome: 1, label: 'S1 · Offshore Oil Rig (V1 Miroir)', dist: 38 },
+  { id: 'oilrig2', biome: 1, label: 'S1 · Offshore Oil Rig (V2 Derrick Arrière)', dist: 38 },
+  { id: 'oilrig3', biome: 1, label: 'S1 · Offshore Oil Rig (V3 Tribord)', dist: 38 },
   { id: 'radar', biome: 1, label: 'S1 · Radar Bastion', dist: 30 },
   { id: 'canyoncliff', biome: 2, label: 'S2 · Canyon Cliff (Falaise)', dist: 42 },
   { id: 'butte', biome: 2, label: 'S2 · Desert Butte (Rocher)', dist: 32 },
@@ -376,15 +379,26 @@ onMounted(async () => {
   textures = texMod.buildTextures({ size: 256, rockSize: 512, deferSector3: false });
   matMod.setActiveGiShaderMode('off');
   materials = matMod.createMaterialLibrary(textures, reliefScaleUniform);
-  await texMod.hydratePhotogrammetryRockTextures(textures, materials, {
-    useLite: false,
-    anisotropy: 8,
-    urls: {
-      albedo: new URL('../../../../assets/textures/rock_s1_albedo.webp', import.meta.url).href,
-      normal: new URL('../../../../assets/textures/rock_s1_normal.webp', import.meta.url).href,
-      ormh: new URL('../../../../assets/textures/rock_s1_ormh-lite.webp', import.meta.url).href,
-    },
-  });
+  await Promise.all([
+    texMod.hydratePhotogrammetryRockTextures(textures, materials, {
+      useLite: false,
+      anisotropy: 8,
+      urls: {
+        albedo: new URL('../../../../assets/textures/rock_s1_albedo.webp', import.meta.url).href,
+        normal: new URL('../../../../assets/textures/rock_s1_normal.webp', import.meta.url).href,
+        ormh: new URL('../../../../assets/textures/rock_s1_ormh-lite.webp', import.meta.url).href,
+      },
+    }),
+    texMod.hydratePhotogrammetryOilRigTextures(textures, materials, {
+      useLite: false,
+      anisotropy: 8,
+      urls: {
+        albedo: new URL('../../../../assets/textures/oilrig_s1_albedo.webp', import.meta.url).href,
+        normal: new URL('../../../../assets/textures/oilrig_s1_normal.webp', import.meta.url).href,
+        ormh: new URL('../../../../assets/textures/oilrig_s1_ormh-lite.webp', import.meta.url).href,
+      },
+    }),
+  ]);
   texNameByInstance = new Map(
     Object.entries(textures)
       .filter(([, v]) => v?.isTexture)
@@ -398,7 +412,10 @@ onMounted(async () => {
 
   builders = {
     seastack: (m) => s1Mod.createSeaStack(m, true),
-    oilrig: (m) => s1Mod.createOffshoreOilRig(m),
+    oilrig: (m) => s1Mod.createOffshoreOilRig(m, 0),
+    oilrig1: (m) => s1Mod.createOffshoreOilRig(m, 1),
+    oilrig2: (m) => s1Mod.createOffshoreOilRig(m, 2),
+    oilrig3: (m) => s1Mod.createOffshoreOilRig(m, 3),
     radar: (m) => s1Mod.createRadarBastion(m),
     canyoncliff: (m) => s2Mod.createCanyonCliff(m, 0),
     butte: (m) => s2Mod.createDesertButte(m, true),

@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
+import { createOffshoreOilRig, OILRIG_LAYOUTS } from '../src/entities/scenery.js';
+
+function checkSupportConnectivity(moduleBounds, maxSupportGap, violations) {
+  for (const [name, { support, box }] of Object.entries(moduleBounds)) {
+    if (!support) continue;
+    const parent = moduleBounds[support];
+    if (!parent) {
+      violations.push(`floating:${name} declares unknown support '${support}'`);
+      continue;
+    }
+    const gapY = box.min.y - parent.box.max.y;
+    const gapX = Math.max(parent.box.min.x - box.max.x, box.min.x - parent.box.max.x, 0);
+    const gapZ = Math.max(parent.box.min.z - box.max.z, box.min.z - parent.box.max.z, 0);
+    const gap3d = Math.hypot(gapX, Math.max(0, gapY), gapZ);
+    if (gap3d > maxSupportGap) {
+      violations.push(
+        `floating:${name} detached from '${support}' (gap3d=${gap3d.toFixed(3)}m, gapY=${gapY.toFixed(3)}m)`
+      );
+    }
+  }
+}
+
+function checkCoplanarFaces(nameA, nameB, a, b, overlaps, coplanarEps, violations) {
+  const [ox, oy, oz] = overlaps;
+  const axes = [
+    [[a.min.x, a.max.x], [b.min.x, b.max.x], oy, oz, 'X'],
+    [[a.min.y, a.max.y], [b.min.y, b.max.y], ox, oz, 'Y'],
+    [[a.min.z, a.max.z], [b.min.z, b.max.z], ox, oy, 'Z'],
+  ];
+  for (const [valsA, valsB, ov1, ov2, axis] of axes) {
+    if (ov1 <= 0.01 || ov2 <= 0.01) continue;
+    for (const va of valsA) {
+      for (const vb of valsB) {
+        if (Math.abs(va - vb) < coplanarEps) {
+          violations.push(`z-fighting:${nameA}<->${nameB} coplanar ${axis}=${va.toFixed(3)}`);
+        }
+      }
+    }
+  }
+}
+
+function checkPairIntegrity(nameA, a, nameB, b, opts, violations) {
+  const ox = Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x);
+  const oy = Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y);
+  const oz = Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z);
+  if (ox > -opts.minClearance && oy > -opts.minClearance && oz > -opts.minClearance) {
+    const pen = ox > 0 && oy > 0 && oz > 0;
+    violations.push(
+      `${pen ? 'intersection' : 'clearance'}:${nameA}<->${nameB} (overlap=[${ox.toFixed(2)}, ${oy.toFixed(2)}, ${oz.toFixed(2)}]m)`
+    );
+  }
+  checkCoplanarFaces(nameA, nameB, a, b, [ox, oy, oz], opts.coplanarEps, violations);
+}
+
+/**
+ * Deterministic 3D scenery geometry integrity verifier (AABB-level CI tripwire):
+ * 1) Zero inter-module AABB penetration (with configurable clearance margin).
+ * 2) Zero floating modules (every non-root module must physically contact its support).
+ * 3) Zero coplanar parallel faces between distinct modules (Z-fighting guard).
+ * Scope note: checks module-level AABBs (will not detect sub-part intersections inside a single module).
+ */
+export function auditModuleBounds(
+  moduleBounds,
+  { minClearance = 0.2, maxSupportGap = 0.15, coplanarEps = 0.005 } = {}
+) {
+  const violations = [];
+  checkSupportConnectivity(moduleBounds, maxSupportGap, violations);
+  const entries = Object.entries(moduleBounds);
+  const opts = { minClearance, coplanarEps };
+  for (let i = 0; i < entries.length; i++) {
+    const [nameA, { box: a }] = entries[i];
+    for (let j = i + 1; j < entries.length; j++) {
+      const [nameB, { box: b }] = entries[j];
+      if (moduleBounds[nameA].support === nameB || moduleBounds[nameB].support === nameA) continue;
+      checkPairIntegrity(nameA, a, nameB, b, opts, violations);
+    }
+  }
+  return violations;
+}
+
+test('S1 Offshore Oil Rig: all 4 variants have zero module intersections, zero floating parts, and zero Z-fighting', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  assert.equal(OILRIG_LAYOUTS.length, 4);
+  for (let v = 0; v < OILRIG_LAYOUTS.length; v++) {
+    const rig = createOffshoreOilRig(mats, v);
+    const bounds = rig.userData.moduleBounds;
+    assert.ok(bounds && bounds.deck && bounds.derrick && bounds.cabin, `variant ${v} must expose moduleBounds`);
+    const violations = auditModuleBounds(bounds, { minClearance: 0.25, maxSupportGap: 0.15, coplanarEps: 0.005 });
+    assert.deepEqual(violations, [], `Oil Rig variant ${v} geometry violations:\n${violations.join('\n')}`);
+    // Verify standalone mesh matrices match declared partMats (catches freezeStaticMatrices overwrite bugs)
+    const staticMeshes = rig.userData.lod0Root.children.filter(
+      (c) => c.isMesh && c !== rig.userData.flareFlame && c !== rig.userData.strobe
+    );
+    assert.equal(staticMeshes.length, rig.userData.partMats.length);
+    for (let i = 0; i < staticMeshes.length; i++) {
+      for (let k = 0; k < 16; k++) {
+        assert.ok(
+          Math.abs(staticMeshes[i].matrix.elements[k] - rig.userData.partMats[i].elements[k]) < 1e-5,
+          `variant ${v} mesh[${i}] matrix[${k}] drifted from partMats`
+        );
+      }
+    }
+  }
+});
+
+test('auditModuleBounds catches injected intersection, floating module, and coplanar Z-fighting (zero false negatives)', () => {
+  const deck = new THREE.Box3(new THREE.Vector3(-8, 12, -11), new THREE.Vector3(8, 13.7, 11));
+  const bad = {
+    deck: { support: null, box: deck },
+    cabin: { support: 'deck', box: new THREE.Box3(new THREE.Vector3(-6, 13.7, -3), new THREE.Vector3(-2, 16, 3)) },
+    derrick: {
+      support: 'deck',
+      box: new THREE.Box3(new THREE.Vector3(-2.5, 13.7, -1), new THREE.Vector3(1, 29, 2)),
+    },
+    floatingFlare: {
+      support: 'deck',
+      box: new THREE.Box3(new THREE.Vector3(-12, 20, 2), new THREE.Vector3(-10, 24, 4)),
+    },
+    zFightBox: {
+      support: 'deck',
+      box: new THREE.Box3(new THREE.Vector3(-2, 13.7, -2), new THREE.Vector3(2, 16, 2)),
+    },
+  };
+  const v = auditModuleBounds(bad);
+  assert.ok(
+    v.some((s) => s.startsWith('intersection:cabin<->derrick')),
+    `expected intersection, got ${v}`
+  );
+  assert.ok(
+    v.some((s) => s.startsWith('floating:floatingFlare')),
+    `expected floating, got ${v}`
+  );
+  assert.ok(
+    v.some((s) => s.startsWith('z-fighting:cabin<->zFightBox')),
+    `expected z-fighting, got ${v}`
+  );
+});

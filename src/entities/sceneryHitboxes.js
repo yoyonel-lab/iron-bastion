@@ -54,8 +54,9 @@ function fitOilRig(mesh) {
     mesh.userData?.deckY || 12.5,
     (mesh.userData?.legSpanZ || 7.5) * 0.5,
   ];
+  const [deckClip] = clipTrianglesByPlaneY(tris, deckY + 3.4);
   const boxes = compact(
-    fitPred(tris, (_x, y) => y >= deckY - 0.1 && y <= deckY + 2.8, 16, 'heavy_structure', 0.8)
+    fitPred(deckClip, (_x, y) => y >= deckY - 0.1 && y <= deckY + 2.8, 16, 'heavy_structure', 0.8)
   );
   const [belowDeck] = clipTrianglesByPlaneY(tris, deckY - 0.05);
   const [, legClip] = clipTrianglesByPlaneY(belowDeck, 0);

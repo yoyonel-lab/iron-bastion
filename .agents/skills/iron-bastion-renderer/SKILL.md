@@ -64,7 +64,7 @@ Lire les fichiers par tranches ciblées (`rg -n` + lecture partielle) plutôt qu
      - `task probe:ao` · `task probe:shadows` · `task probe:gi` · `task probe:ship-reflections`
      - `task probe:water` · `task probe:water-reflections` · `task probe:water-penetration` · `task probe:cloud-shadows`
      - `task probe:camera` · `task probe:ui -- --gpu vulkan`
-   - **Toujours inspecter visuellement les PNG capturés** avant de conclure.
+   - **Toujours inspecter visuellement les PNG capturés** et produire une **planche Avant/Après côte à côte** pour chaque élément modifié avant de conclure.
 4. **Vérification & A/B de clôture (1 seule fois en fin de lot)** :
    - `task audit:vram` + `task audit:gpu` (si pertinent)
    - `task qa:fast` puis `task verify` avant commit/PR
