@@ -2,6 +2,64 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.21.0] - 2026-12-13
+
+### Features
+
+- **s2**: add subtle POM canyonBridgeStoneMat, seamless pier UVs, and restore exact bridge OBBs (`9dc14c3`)
+- **s2**: upgrade canyon bridge Cites d'Or PBR geometry and integrity checks (`6054302`)
+- **graphics**: add ambientCG CC0 PBR gold/silver G-Rings and PMREM sun specular (`181e852`)
+- **lighting**: re-bake PMREM IBL per biome (S1/S2/S3) with zero VRAM overhead (`9370e94`)
+- **scenery**: upgrade S2 canyon rocks to smooth manifold sandstone with canyonRockMat PBR (`906c0a4`)
+- **scenery**: refactor S1 Offshore Oil Rig to 7 shared geos, InstancedMesh 4x4 variants & integrity tests (`fb28d38`)
+- **graphics**: raise HIGH/ULTRA PBR VRAM budgets & add oilRigMat POM v2 hydration (`c4d7cd9`)
+- **assets**: switch S1 Sea Stack PBR set to Poly Haven CC0 seaside_rock (`02542c9`)
+- **graphics**: upgrade S1 Sea Stack manifold geometry, POM v2 & PBR hydration (`3c5f064`)
+- **docs**: add interactive SceneryMaterialsInspector component (`5be3506`)
+
+### Performance
+
+- **benchmarks**: archive rebased #95 Redmi 120Hz matrix on main v0.20.0+ (`d6d4acd`)
+- **graphics**: continuous adaptive POM ray-march steps (Lot 2 E; C+I & H rejected on Mali) (`03664c3`)
+- **graphics**: dedicated R8 relief height maps and 0-ULP sceneryLod matrix cache (Lot 1 D+G) (`52c5270`)
+- **benchmarks**: archive stack #78 A/B (v0.14.0 vs 512c3d9) Redmi local/prod + Desktop (`a638ffa`)
+- **benchmarks**: archive S2 sandstone Desktop Vulkan and Redmi 120Hz A/B matrices (`7da7b52`)
+- **benchmarks**: archive Desktop Vulkan & Redmi 120Hz matrix for PR #77 (`749b302`)
+- **benchmarks**: archive Desktop Vulkan & Redmi 120Hz matrix for PR #76 (`22761d2`)
+
+### Bug Fixes
+
+- **postfx**: keep numeric dprCap invariant under browser zoom-out (Lot 3 J2) (`40e890b`)
+- **lighting**: add PMREM biome hysteresis and re-tag gpuManager on re-bake (`6329141`)
+- **ci**: sync st4d.constants.json for S2 rocks and satisfy Opengrep formatstring rule (`6611021`)
+- **textures**: normalize 16-bit I;16 displacement maps to RGBA WebP height and bake rock_s2 CC0 (`91d4e43`)
+- **materials**: matte S2/S3 organic surfaces and guard buildRockMaps null fbm6_3 (`5523a5c`)
+- **lighting**: align sun and static shadow elevation to 18 deg and clamp backlit normal-map leaks (`4d04731`)
+- **graphics**: restore legacy buildRockMaps, disable POM on oilRigMat & harden OBB/partMats guards (`b1fea96`)
+- **shadows**: preserve shadowBatches in finalizeScenery for S2/S3 deferred hydration (`22e163d`)
+- **ci**: resync docs/data/st4d.constants.json after Oil Rig hitbox sync (`28e2918`)
+- **graphics**: scale POM self-shadow stepUv by startDepth (`ba88e12`)
+- **graphics**: bind uReliefSunDir to SUN_DIR SSOT, drop unused 512px ORMH & add hydration tests (`414b4ea`)
+- **ci**: keep canonical task st4d:extract output in st4d.constants.json (`cdbfad4`)
+
+### Documentation
+
+- **roadmap**: add relief/POM S2 optimization backlog (v2, GLM review) and agent handoff notes (`31b9563`)
+- **reference**: document canyonRockMat PBR and wire rock_s2 in SceneryMaterialsInspector (`94e4b3f`)
+- **reference**: sync Oil Rig V0-V3 inspector, Diataxis docs, ADR-0016, ST4D & renderer skill (`57b6dea`)
+- **reference**: sync Diataxis docs, ST4D manifest, inspector & renderer skill (`b395e85`)
+- **reference**: add scenery materials, textures & lighting audit page (`76b2e1e`)
+- **rules**: add stacked-lots fast-iteration & pre-verify protocol in GEMINI.md (#104) (`3227a81`)
+
+### Other Changes
+
+- **st4d**: sync G-Ring triangle count in st4d.constants.json (`0eea65a`)
+- **physics,gi**: sync S2 rock multi-OBB hitboxes, re-bake GI and regenerate 100% replays (`3cb3675`)
+- **assets**: bake Poly Haven CC0 rusty_metal_02 subtle PBR set & brighten rock_s1 albedo (`814681c`)
+- **assets**: add Poly Haven CC0 rock_face_03 baker & WebP PBR sets (`5501907`)
+- **skills**: add iron-bastion-renderer workspace skill (`b641f28`)
+- **deps**: bump eslint from 10.15.0 to 10.16.0 (#52) (`249585c`)
+- **deps**: bump mermaid from 12.3.0 to 12.4.0 (#51) (`1f2c106`)
 ## [0.20.0] - 2026-12-13
 
 ### Features
