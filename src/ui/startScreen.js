@@ -321,6 +321,11 @@ export function createStartScreenController({
     setKbdGroup(doc, 'bf-aim-keys', state?.mouseAim ? ['MOUSE ON', 'M OFF'] : ['KEY / STICK', 'M MOUSE']);
     setKbdGroup(doc, 'bf-gamepad-keys', ['STICK', glyphs.briefingFaces, glyphs.briefingShoulders]);
     $('bf-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !(padOn && getGamepadGeneric()));
+    const csKey = $('bf-controls-showcase-key');
+    if (csKey) {
+      csKey.textContent = glyphs.lock;
+      csKey.classList?.toggle?.('is-hidden', !padOn);
+    }
   }
 
   const syncReplayButtons = () => $('btn-watch-last-replay')?.classList?.toggle?.('is-hidden', !hasSavedReplay());
@@ -404,6 +409,7 @@ export function createStartScreenController({
       syncAudioChips();
     });
     bindChipToggle('bf-settings-chip', CMD.SETTINGS_TOGGLE, () => ui?.toggleSettings());
+    bindChipToggle('bf-controls-showcase', CMD.UI_OPEN_CONTROLS_SHOWCASE, () => ui?.openControlsShowcase?.());
     $('bf-input-chip')?.addEventListener('click', () => {
       if (!state || isTouchEnabled()) return;
       if (commandBus?.hasHandler?.(CMD.INPUT_TOGGLE_MOUSE_AIM))

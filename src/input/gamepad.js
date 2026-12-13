@@ -147,7 +147,22 @@ export function createGamepadController({
     genericAdapter = Boolean(state.gamepadGeneric),
     lastPadId = null,
     audioUnlocked = false,
-    inputNotified = false;
+    inputNotified = false,
+    showcaseTapDir = 0,
+    showcaseTapTs = 0;
+  const _showcaseSample = {
+    steerX: 0,
+    steerY: 0,
+    bank: 0,
+    boost: 0,
+    brake: 0,
+    fire: false,
+    lock: false,
+    rollDir: 0,
+    nova: false,
+    comms: false,
+    camToggle: false,
+  };
 
   const rising = (i) => cur[i] === 1 && prev[i] === 0;
   const falling = (i) => cur[i] === 0 && prev[i] === 1;
@@ -311,6 +326,8 @@ export function createGamepadController({
   function handleTitleGamepad(dx, dy) {
     if ((dx !== 0 || dy !== 0) && !ui?.navigateStartGamepad?.(dx, dy))
       ui?.cycleFocus?.('start', dx + dy >= 0 ? 1 : -1);
+    if (rising(PAD.X))
+      return dispatchOr(commandBus, CMD.UI_OPEN_CONTROLS_SHOWCASE, undefined, () => ui?.openControlsShowcase?.());
     if (rising(PAD.Y) || rising(PAD.SELECT))
       return dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, true, () => ui?.toggleSettings?.(true));
     if (
@@ -355,6 +372,44 @@ export function createGamepadController({
     if (rising(PAD.A)) ui?.activateReplayGamepad?.();
   }
 
+  function detectShowcaseRollTap() {
+    const dir = rising(PAD.RB) ? 1 : rising(PAD.LB) ? -1 : 0;
+    if (dir === 0) return 0;
+    const now = Date.now();
+    if (dir === showcaseTapDir && now - showcaseTapTs <= 280) {
+      showcaseTapDir = 0;
+      return dir;
+    }
+    showcaseTapDir = dir;
+    showcaseTapTs = now;
+    return 0;
+  }
+
+  function handleControlsShowcaseGamepad(pad, dir) {
+    if (rising(PAD.START)) return ui?.backControlsShowcaseGamepad?.() || ui?.closeControlsShowcase?.();
+    const dpadX = cur[PAD.RIGHT] - cur[PAD.LEFT];
+    const dpadY = cur[PAD.DOWN] - cur[PAD.UP];
+    if ((dpadX !== 0 || dpadY !== 0) && (dir.x !== 0 || dir.y !== 0)) {
+      ui?.navigateControlsShowcaseGamepad?.(dir.x, dir.y);
+    }
+    computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, getStickDz(), _stickL, getCurve(), getSensitivity());
+    const btns = pad.buttons || [];
+    const trigDz = getTriggerDz();
+    if (rising(PAD.A) && ui?.activateControlsShowcaseGamepad?.()) return;
+    _showcaseSample.steerX = _stickL.x;
+    _showcaseSample.steerY = _stickL.y;
+    _showcaseSample.bank = cur[PAD.RB] - cur[PAD.LB];
+    _showcaseSample.boost = readTriggerValue(btns[PAD.RT], trigDz);
+    _showcaseSample.brake = readTriggerValue(btns[PAD.LT], trigDz);
+    _showcaseSample.fire = cur[PAD.A] === 1;
+    _showcaseSample.lock = cur[PAD.X] === 1;
+    _showcaseSample.rollDir = detectShowcaseRollTap();
+    _showcaseSample.nova = rising(PAD.B);
+    _showcaseSample.comms = rising(PAD.Y);
+    _showcaseSample.camToggle = rising(PAD.SELECT) || rising(PAD.TOUCHPAD);
+    ui?.feedControlsShowcaseGamepad?.(_showcaseSample);
+  }
+
   function handleReplaysModalGamepad(dx, dy) {
     if (dx !== 0 || dy !== 0) ui?.navigateReplaysGamepad?.(dx, dy);
     if (rising(PAD.B) || rising(PAD.START)) return ui?.backReplaysGamepad?.() || ui?.closeReplaysModal?.();
@@ -368,6 +423,7 @@ export function createGamepadController({
   }
 
   function resolveMenuMode(curState) {
+    if (ui?.isControlsShowcaseOpen?.()) return 'controlsShowcase';
     if (ui?.isReplaysModalOpen?.()) return 'replays';
     if (ui?.isPauseOpen?.() || ui?.isSettingsOpen?.()) return 'pause';
     if (curState !== GAME_STATE.PAUSED_PHOTO && ui?.isReplayBarOpen?.()) return 'replay';
@@ -376,13 +432,28 @@ export function createGamepadController({
     return null;
   }
 
+  function applyMenuScroll(mode, pad, dt) {
+    if (mode === 'controlsShowcase') {
+      const ry = pad.axes?.[3] || 0;
+      const dz = getStickDz();
+      if (Math.abs(ry) > dz)
+        ui?.scrollMenuGamepad?.(Math.sign(ry) * ((Math.abs(ry) - dz) / (1 - dz)) * MENU_SCROLL_PX_PER_SEC * dt);
+      return;
+    }
+    if (mode === 'pause' || mode === 'replays' || mode === 'title') {
+      const scrollAxis = readMenuScrollAxis(pad, getStickDz(), getTriggerDz());
+      if (scrollAxis !== 0) ui?.scrollMenuGamepad?.(scrollAxis * MENU_SCROLL_PX_PER_SEC * dt);
+    }
+  }
+
   function dispatchMenuMode(pad, curState, dt) {
     const mode = resolveMenuMode(curState);
     if (!mode) return false;
     resetFlightOutputs();
     const raw = readMenuRawDir(pad);
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
-    if (mode === 'replays') handleReplaysModalGamepad(dir.x, dir.y);
+    if (mode === 'controlsShowcase') handleControlsShowcaseGamepad(pad, dir);
+    else if (mode === 'replays') handleReplaysModalGamepad(dir.x, dir.y);
     else if (mode === 'pause') handlePauseGamepad(dir.x, dir.y);
     else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);
     else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
@@ -395,10 +466,7 @@ export function createGamepadController({
       )
         return true;
     }
-    if (mode === 'pause' || mode === 'replays' || mode === 'title') {
-      const scrollAxis = readMenuScrollAxis(pad, getStickDz(), getTriggerDz());
-      if (scrollAxis !== 0) ui?.scrollMenuGamepad?.(scrollAxis * MENU_SCROLL_PX_PER_SEC * dt);
-    }
+    applyMenuScroll(mode, pad, dt);
     return true;
   }
 

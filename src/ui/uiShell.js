@@ -115,6 +115,7 @@ export function createUiShell({
     boundPauseMenu = pauseMenu,
     boundReplayBar = null,
     boundReplaysModal = null,
+    boundControlsShowcase = null,
     boundShipPreview = null;
   let isAzerty = isAzertyLocale(nav);
   let currentKeyBindings = DEFAULT_KEY_BINDINGS;
@@ -200,11 +201,16 @@ export function createUiShell({
     attachReplaysModal: (modal) => {
       boundReplaysModal = modal || null;
     },
+    attachControlsShowcase: (modal) => {
+      boundControlsShowcase = modal || null;
+    },
     attachShipPreview: (preview) => {
       boundShipPreview = preview || null;
     },
     openReplaysModal: () => Boolean(boundReplaysModal?.open?.()),
     closeReplaysModal: (opts) => Boolean(boundReplaysModal?.close?.(opts)),
+    openControlsShowcase: (opts) => Boolean(boundControlsShowcase?.open?.(opts)),
+    closeControlsShowcase: (opts) => Boolean(boundControlsShowcase?.close?.(opts)),
     syncCloudStatus: (syncState) => endScreen?.syncCloudStatus?.(syncState),
     syncCloudBadge: (count) => boundStartScreen?.syncCloudBadge?.(count),
     get startScreen() {
@@ -223,17 +229,23 @@ export function createUiShell({
     syncInputModePill: (mouseAim) => {
       setPillText(doc, 'input-mode-pill', mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
       boundStartScreen?.syncInputChip?.();
+      boundControlsShowcase?.syncSettings?.({ mouseAim: Boolean(mouseAim) });
     },
     syncGamepadProfile: (family = 'xbox', isGeneric = false) => {
       const g = getGamepadGlyphs(family);
       setKbdBadges(doc, 'ctrl-gamepad-ref', [g.briefingFaces, g.briefingShoulders, g.briefingMeta]);
       doc?.getElementById?.('ctrl-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !isGeneric);
       boundStartScreen?.syncInputChip?.();
+      boundControlsShowcase?.syncGamepadProfile?.(family, isGeneric);
     },
     syncKeyBindings: (keyBindings) => {
       currentKeyBindings = keyBindings || DEFAULT_KEY_BINDINGS;
       applyControlsKeyLabels(doc, isAzerty, currentKeyBindings);
       boundStartScreen?.syncKeyBindings?.(currentKeyBindings);
+      boundControlsShowcase?.syncKeyBindings?.(currentKeyBindings);
+    },
+    syncControlsSettings: (settings) => {
+      boundControlsShowcase?.syncSettings?.(settings);
     },
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
     syncReplayButtons: (forceHasReplay) => {
@@ -250,9 +262,15 @@ export function createUiShell({
     isReplayBarOpen: () => Boolean(boundReplayBar && !boundReplayBar.isDisposed?.()),
     isReplaySettingsOpen: () => Boolean(boundReplayBar?.isSettingsOpen?.()),
     isReplaysModalOpen: () => Boolean(boundReplaysModal?.isOpen?.()),
+    isControlsShowcaseOpen: () => Boolean(boundControlsShowcase?.isOpen?.()),
     isGamePaused: () => Boolean(boundPauseMenu?.isPaused?.()),
     isModalOpen: () =>
-      Boolean(settingsPanel?.isSettingsOpen?.() || boundPauseMenu?.isOpen?.() || boundReplaysModal?.isOpen?.()),
+      Boolean(
+        boundControlsShowcase?.isOpen?.() ||
+        settingsPanel?.isSettingsOpen?.() ||
+        boundPauseMenu?.isOpen?.() ||
+        boundReplaysModal?.isOpen?.()
+      ),
     isShadowInspectorOpen: () => Boolean(isShadowInspectorOpen()),
     isGiInspectorOpen: () => Boolean(isGiInspectorOpen()),
     isAnalysisOpen: () => Boolean(isAnalysisOpen()),
@@ -267,8 +285,10 @@ export function createUiShell({
       ),
     handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
     handleReplaysEscape: () => Boolean(boundReplaysModal?.handleEscape?.()),
+    handleControlsShowcaseEscape: () => Boolean(boundControlsShowcase?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
     handleDialogKeydown: (e) => {
+      if (boundControlsShowcase?.isOpen?.()) return Boolean(boundControlsShowcase.handleKeydown(e));
       if (settingsPanel?.handleCaptureKeydown?.(e)) return true;
       if (e?.code === 'Escape' && boundReplayBar?.handleEscape?.()) {
         e.preventDefault?.();
@@ -278,6 +298,8 @@ export function createUiShell({
         ? Boolean(boundReplaysModal.handleKeydown(e))
         : Boolean(boundPauseMenu?.handleDialogKeydown?.(e));
     },
+    handleDialogKeyup: (e) =>
+      boundControlsShowcase?.isOpen?.() ? Boolean(boundControlsShowcase.handleKeyup?.(e)) : false,
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),
     setGamepadNav,
     navigateStartGamepad: (dx, dy) =>
@@ -289,13 +311,15 @@ export function createUiShell({
     navigatePauseGamepad: (dx, dy) => (setGamepadNav(true), Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy))),
     scrollMenuGamepad: (deltaPx) => {
       if (!Number.isFinite(deltaPx) || deltaPx === 0) return false;
-      const target = boundReplaysModal?.isOpen?.()
-        ? doc?.querySelector?.('.my-rep-body')
-        : boundPauseMenu?.isOpen?.() || settingsPanel?.isSettingsOpen?.()
-          ? doc?.querySelector?.('#settings-drawer .pause-body')
-          : doc?.getElementById?.('start-screen')?.classList?.contains?.('active')
-            ? doc.getElementById('start-screen')
-            : null;
+      const target = boundControlsShowcase?.isOpen?.()
+        ? doc?.querySelector?.('#controls-showcase-modal .cs-body')
+        : boundReplaysModal?.isOpen?.()
+          ? doc?.querySelector?.('.my-rep-body')
+          : boundPauseMenu?.isOpen?.() || settingsPanel?.isSettingsOpen?.()
+            ? doc?.querySelector?.('#settings-drawer .pause-body')
+            : doc?.getElementById?.('start-screen')?.classList?.contains?.('active')
+              ? doc.getElementById('start-screen')
+              : null;
       if (!target || typeof target.scrollTop !== 'number') return false;
       target.scrollTop += deltaPx;
       return true;
@@ -349,6 +373,14 @@ export function createUiShell({
     ),
     activateReplaysGamepad: () => Boolean(boundReplaysModal?.activateGamepad?.()),
     backReplaysGamepad: () => Boolean(boundReplaysModal?.backGamepad?.()),
+    cycleControlsShowcaseTab: (dir) => boundControlsShowcase?.cycleTab?.(dir),
+    navigateControlsShowcaseGamepad: (dx, dy) => (
+      setGamepadNav(true),
+      Boolean(boundControlsShowcase?.navigateGamepad?.(dx, dy))
+    ),
+    activateControlsShowcaseGamepad: () => Boolean(boundControlsShowcase?.activateGamepad?.()),
+    feedControlsShowcaseGamepad: (sample) => Boolean(boundControlsShowcase?.feedGamepadInput?.(sample)),
+    backControlsShowcaseGamepad: () => Boolean(boundControlsShowcase?.backGamepad?.()),
     dismissComms: () => Boolean(comms?.dismissComms?.()),
   };
 }

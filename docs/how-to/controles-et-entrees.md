@@ -2,6 +2,16 @@
 
 Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** (Clavier AZERTY/QWERTY, Souris, Tactile et Manette DualShock 4 / DualSense / Xbox / W3C Standard) et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`). Toutes les actions combat discrètes transitent par la file tick-boundary `src/core/tickInputQueue.js`, consommée de manière déterministe en frontière de tick `60 Hz` indépendamment du taux de rafraîchissement (`60 / 120 / 240 Hz`).
 
+## Écran interactif Controls Guide & Banc d'essai 3D (façon Star Wing)
+
+Accessible directement depuis le **Briefing** (`CONTROLS GUIDE ↗` dans le panneau `.ctl-panel`) et depuis **`PAUSED → CONTROLS → OPEN CONTROLS GUIDE`** (`#controls-showcase-modal`, `src/ui/controlsShowcaseModal.js` + `src/ui/controlsDiagrams.js` + `src/graphics/controlsTestStage.js` lazy-loaded) :
+
+- **Arwing 3D pilotable immédiatement dès l'ouverture** : vos vraies commandes (touches remappées T5, souris LMB/RMB/molette, manette avec deadzone/courbe/sensibilité réelles, ou stick/boutons tactiles sur le schéma smartphone) pilotent votre Arwing 3D (livrée live) en temps réel : **Steer**, **Wing Bank ±81°**, **Barrel Roll 360°** (`2× <= 280 ms`), **Boost/Brake** (`triPlumeUniforms` + grille/étoiles), **Twin Lasers**, **Homing Lock** et **Nova Bomb** (`CAM: CHASE / HERO` via `P` ou `SHARE`).
+- **3 onglets live à hauteur stable** (`1 · KEYBOARD / MOUSE`, `2 · GAMEPAD`, `3 · TOUCH`) avec bascule automatique selon le périphérique utilisé en direct, navigation APG `←`/`→` sur la barre d'onglets, `D-Pad` + `×`/`A` pour piloter tous les boutons UI à la manette (`L-Stick` réservé au vol 3D) et barre de boutons tactiles `≥ 44 px` en mobile portrait.
+- **Schémas CAD interactifs synchronisés temps réel** : touches remappées (`settings.keyBindings`) + détection **AZERTY / QWERTY**, schéma CAD DualShock/Xbox partagé (glyphes dynamiques, deadzone `%`, badge adaptateur USB générique), et schéma smartphone paysage jouable reflétant `touchLeftHanded` et `autoFire`.
+- **Lien visuel bidirectionnel (`data-action`)** : chaque manœuvre exécutée allume en temps réel sa touche/bouton sur le schéma CAD, et cliquer une carte manœuvre déclenche une démonstration directe sur l'Arwing 3D.
+- **Pile de fermeture sûre** : `Échap` ou `START`/`OPTIONS` (manette, laissant `○`/`B` libre pour tester la Nova Bomb) ferme uniquement la modale sans fermer Pause derrière et restaure le focus appelant ; **`REMAP KEYS →`** ouvre directement Réglages sur l'onglet `CONTROLS`.
+
 ## Clavier & Souris (Desktop / AZERTY & QWERTY)
 
 ![Mapping Clavier AZERTY/QWERTY et Souris](/images/controls/layout-keyboard-mouse.svg)
@@ -51,7 +61,7 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 | **Stick R**                       | —                                                                  | —                     | Orbit caméra prioritaire          | Défilement libre (`↑/↓`)                       | Défilement libre panneau (`↑/↓`)                     |
 | **`×` (`A`)**                     | Tir laser (hold)                                                   | **Passer transition** | —                                 | Activer / Lancer briefing                      | Activer bouton / toggle / `<details>` / `<select>`   |
 | **`○` (`B`)**                     | Nova Bomb                                                          | —                     | **Quitter Mode Photo**            | —                                              | Annuler confirmation Abort ou **Fermer / Reprendre** |
-| **`□` (`X`)**                     | Verrouillage Homing (hold → relâcher)                              | —                     | **Reset vue (`R`)**               | —                                              | —                                                    |
+| **`□` (`X`)**                     | Verrouillage Homing (hold → relâcher)                              | —                     | **Reset vue (`R`)**               | **Ouvrir Controls Guide 3D**                   | —                                                    |
 | **`△` (`Y`)**                     | **Fermer comms radio**                                             | —                     | **Cible suivante (`Tab`)**        | **Ouvrir Réglages (`⚙`)**                      | —                                                    |
 | **`L1` / `R1` (`LB` / `RB`)**     | Wing Bank (`Hold`) & Barrel Roll (`2× <= 280 ms`, buffer `120 ms`) | Roll (`2×`)           | Zoom Out / Zoom In                | —                                              | Onglet précédent / suivant                           |
 | **`L2` / `R2` (`LT` / `RT`)**     | Aérofrein / Boost **analogiques purs** (`0..1`, DZ `8 %`)          | —                     | Zoom Out / Zoom In progressif     | Défilement haut / bas (DS2)                    | Défilement haut / bas panneau (DS2)                  |

@@ -110,6 +110,7 @@ function handleMenuKey(e, state, sim, ui, commandBus) {
 }
 
 function handleModalEscape(ui, commandBus) {
+  if (ui?.handleControlsShowcaseEscape?.()) return true;
   if (ui?.handleReplayEscape?.() || ui?.handleReplaysEscape?.()) return true;
   if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) {
     if (!ui?.handlePauseEscape?.())
@@ -256,7 +257,13 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus, bindings) 
     dispatchOr(commandBus, fEntry[0], undefined, () => ui?.[fEntry[1]]?.());
     return true;
   }
-  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return false;
+  if (
+    ui?.isControlsShowcaseOpen?.() ||
+    ui?.isSettingsOpen?.() ||
+    ui?.isPauseOpen?.() ||
+    ui?.isReplaysModalOpen?.()
+  )
+    return false;
   const inFlight = isActiveFlight(state);
   const pauseCode = bindings.pause || DEFAULT_KEY_BINDINGS.pause;
   if (
@@ -431,7 +438,13 @@ export function bindInputHandlers({
     keys.add(e.code);
     if (!wasDown) sound?.init?.();
     if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus, getBindings())) return;
-    if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return;
+    if (
+      ui?.isControlsShowcaseOpen?.() ||
+      ui?.isSettingsOpen?.() ||
+      ui?.isPauseOpen?.() ||
+      ui?.isReplaysModalOpen?.()
+    )
+      return;
     if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
     if (handleMenuKey(e, state, sim, ui, commandBus)) return;
     if (handlePhotoKey(e, state, photo, sound, commandBus)) return;
@@ -440,6 +453,7 @@ export function bindInputHandlers({
 
   win.addEventListener('keyup', (e) => {
     keys.delete(e.code);
+    if (ui?.handleDialogKeyup?.(e)) return;
     const bindings = getBindings();
     if (matchesActionCode(bindings, e.code, 'fire', 'KeyF') && !isActionHeld(keys, bindings, 'fire', 'KeyF')) {
       if (tickInputQueue) tickInputQueue.setFire(INPUT_SOURCE.KB, false);
