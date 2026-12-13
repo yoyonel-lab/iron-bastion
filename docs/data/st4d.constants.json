@@ -2399,7 +2399,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 150,
+      "triangles": 432,
       "notes": "Pitons rocheux océaniques (rock_terrain)",
       "provenance": "probe"
     },
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 289,
+        "line": 349,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

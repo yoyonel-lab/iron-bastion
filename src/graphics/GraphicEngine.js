@@ -8,7 +8,7 @@ import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { isCoarsePointer } from '../core/device.js';
 import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
-import { GPU_PASS_CONTRACTS, resolveProceduralTextureSize } from '../core/gpuBudgets.js';
+import { GPU_PASS_CONTRACTS, resolveProceduralTextureSize, resolveRockTextureSize } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
@@ -911,7 +911,9 @@ export function createGraphicEngine(cfg) {
   });
 
   const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
-  const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarsePointer());
+  const isCoarse = isCoarsePointer();
+  const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarse);
+  const rockSize = resolveRockTextureSize(settings, gpuProfile, isCoarse);
   const textures = Tex.buildTextures({ size: texSize, deferSector3: deferSecondaryBootAssets });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   Tex.applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
@@ -923,6 +925,10 @@ export function createGraphicEngine(cfg) {
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
+  Tex.hydratePhotogrammetryRockTextures(textures, materials, {
+    useLite: rockSize <= 256,
+    anisotropy: resolveAnisotropyForProfile(gpuProfile, maxAniso),
+  });
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
   });

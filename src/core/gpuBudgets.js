@@ -86,6 +86,13 @@ export function resolveProceduralTextureSize(settings, gpuProfile = null, isCoar
     : 256;
 }
 
+export function resolveRockTextureSize(settings, gpuProfile = null, isCoarse = false) {
+  const base = resolveProceduralTextureSize(settings, gpuProfile, isCoarse);
+  const preset = String(settings?.preset || 'HIGH').toUpperCase();
+  const isMobile = gpuProfile?.id === 'TBDR_MOBILE' || Boolean(isCoarse);
+  return !isMobile && (preset === 'HIGH' || preset === 'ULTRA') ? 512 : base;
+}
+
 export const DRS_MSAA_SCALE_BUCKETS = Object.freeze([65, 80, 100, 125]);
 export function quantizeMsaaDrsScale(resScale) {
   const raw = Math.max(25, Number(resScale) || 100);

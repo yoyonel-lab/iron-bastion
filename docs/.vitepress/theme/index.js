@@ -13,6 +13,7 @@ import St4dConstantsPanel from './components/St4dConstantsPanel.vue';
 import ReferenceSpecsTables from './components/ReferenceSpecsTables.vue';
 import AoMapsGallery from './components/AoMapsGallery.vue';
 import WaterMapsGallery from './components/WaterMapsGallery.vue';
+import SceneryMaterialsInspector from './components/SceneryMaterialsInspector.vue';
 import DocReaderControls from './components/DocReaderControls.vue';
 import { setupMermaidInteractive } from './utils/mermaidPanZoom.js';
 import { setupImageLightbox } from './utils/imageLightbox.js';
@@ -38,6 +39,7 @@ export default {
     app.component('ReferenceSpecsTables', ReferenceSpecsTables);
     app.component('AoMapsGallery', AoMapsGallery);
     app.component('WaterMapsGallery', WaterMapsGallery);
+    app.component('SceneryMaterialsInspector', SceneryMaterialsInspector);
 
     if (typeof window !== 'undefined') {
       const rescan = setupMermaidInteractive();

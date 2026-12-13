@@ -1,0 +1,753 @@
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+import { createLabStudioEnvironment, createLabStudioLights } from '../utils/labStudioEnv.js';
+
+const SCENERY_ITEMS = [
+  { id: 'seastack', biome: 1, label: 'S1 · Sea Stack (Rocher)', dist: 24 },
+  { id: 'oilrig', biome: 1, label: 'S1 · Offshore Oil Rig', dist: 38 },
+  { id: 'radar', biome: 1, label: 'S1 · Radar Bastion', dist: 30 },
+  { id: 'canyoncliff', biome: 2, label: 'S2 · Canyon Cliff (Falaise)', dist: 42 },
+  { id: 'butte', biome: 2, label: 'S2 · Desert Butte (Rocher)', dist: 32 },
+  { id: 'bridge', biome: 2, label: 'S2 · Canyon Bridge (Pont)', dist: 46 },
+  { id: 'boulder', biome: 2, label: 'S2 · River Boulder (Rocher)', dist: 14 },
+  { id: 'junglearch', biome: 3, label: 'S3 · Jungle Arch (Pont/Arche)', dist: 44 },
+  { id: 'junglebank', biome: 3, label: 'S3 · Jungle Bank (Berge)', dist: 36 },
+  { id: 'islet', biome: 3, label: 'S3 · Jungle Islet (Îlot)', dist: 22 },
+  { id: 'snag', biome: 3, label: 'S3 · Flooded Snags', dist: 20 },
+  { id: 'carbet', biome: 3, label: 'S3 · Riverside Carbet', dist: 16 },
+  { id: 'raft', biome: 3, label: 'S3 · River Raft', dist: 14 },
+  { id: 'waterfall', biome: 3, label: 'S3 · Waterfall Plateau (Falaise)', dist: 58 },
+];
+
+const BIOME_NAMES = { 1: 'S1 Océan', 2: 'S2 Canyon Arizona', 3: 'S3 Jungle Amazonie' };
+
+const initialFromUrl =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('model') : null;
+const selectedId = ref(SCENERY_ITEMS.some((x) => x.id === initialFromUrl) ? initialFromUrl : 'seastack');
+const lightMode = ref('biome'); // 'biome' | 'studio'
+const iblOn = ref(true);
+const pomOn = ref(typeof window === 'undefined' || new URLSearchParams(window.location.search).get('pom') !== '0');
+const aoView = ref('full'); // 'full' | 'debug' | 'off'
+const wireframe = ref(
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wireframe') === '1'
+);
+const autoRotate = ref(true);
+const isolatedMatKey = ref(null);
+const entityMeta = ref({ tris: 0, meshes: 0, size: [0, 0, 0], biome: 2 });
+const inspectedMaterials = ref([]);
+const viewportRef = ref(null);
+
+const selectedItem = computed(() => SCENERY_ITEMS.find((x) => x.id === selectedId.value) || SCENERY_ITEMS[0]);
+const canvasRefs = new Map();
+const setMapCanvas = (key, el) => (el ? canvasRefs.set(key, el) : canvasRefs.delete(key));
+
+let THREE = null;
+let renderer = null;
+let scene = null;
+let camera = null;
+let controls = null;
+let loop = null;
+let resizeObserver = null;
+let textures = null;
+let materials = null;
+let matKeyByInstance = new Map();
+let texNameByInstance = new Map();
+let reliefScaleUniform = { value: 0.016 };
+let matsModule = null;
+let paletteModule = null;
+let builders = {};
+let studioEnvTex = null;
+let biomeLights = null;
+let studioLights = null;
+let currentGroup = null;
+
+function hexOf(c) {
+  return c?.isColor ? `#${c.getHexString()}` : null;
+}
+
+function drawTexturePreview(canvas, tex, channel = 'rgb') {
+  if (!canvas || !tex?.image) return;
+  const img = tex.image;
+  const w = img.width || 64;
+  const h = img.height || 64;
+  const sz = 96;
+  canvas.width = sz;
+  canvas.height = sz;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  if (!img.data) {
+    if (channel === 'rgb') {
+      ctx.drawImage(img, 0, 0, sz, sz);
+      return;
+    }
+    const tmp = document.createElement('canvas');
+    tmp.width = sz;
+    tmp.height = sz;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(img, 0, 0, sz, sz);
+    const id = tctx.getImageData(0, 0, sz, sz);
+    const d = id.data;
+    const chIdx = channel === 'r' ? 0 : channel === 'g' ? 1 : 3;
+    for (let i = 0; i < sz * sz; i++) {
+      const p = i * 4;
+      const v = d[p + chIdx];
+      d[p] = d[p + 1] = d[p + 2] = v;
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(id, 0, 0);
+    return;
+  }
+  const tmp = document.createElement('canvas');
+  tmp.width = w;
+  tmp.height = h;
+  const tctx = tmp.getContext('2d');
+  const out = tctx.createImageData(w, h);
+  const src = img.data;
+  const dst = out.data;
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    if (channel === 'rgb') {
+      dst[p] = src[p];
+      dst[p + 1] = src[p + 1];
+      dst[p + 2] = src[p + 2];
+    } else {
+      const v = src[p + (channel === 'r' ? 0 : channel === 'g' ? 1 : 3)];
+      dst[p] = dst[p + 1] = dst[p + 2] = v;
+    }
+    dst[p + 3] = 255;
+  }
+  tctx.putImageData(out, 0, 0);
+  ctx.drawImage(tmp, 0, 0, sz, sz);
+}
+
+function detectWarnings(key, m, texNames, uvSpan, maxDim) {
+  const w = [];
+  if (texNames.map === 'barkMap' && texNames.normalMap === 'rockNormalMap') {
+    w.push('bark utilise rockNormalMap (pas de normalMap écorce dédiée)');
+  }
+  if ((key === 'jungleEarthMat' || key === 'jungleGrassMat') && texNames.map === 'foliageMap') {
+    w.push('réutilise foliageMap/foliageNormalMap (pas de texture sol/herbe)');
+  }
+  if (key === 'canyonBridgeMat' && texNames.map === 'armorMap') {
+    w.push('tablier de pont réutilise armorMap sci-fi riveté');
+  }
+  if (m.map && m.normalMap && m.map.repeat.x !== m.normalMap.repeat.x) {
+    w.push(`repeat désaligné : map ${m.map.repeat.x}× vs normal ${m.normalMap.repeat.x}×`);
+  }
+  if (m.map && uvSpan.maxU <= 1.05 && uvSpan.maxV <= 1.05 && maxDim >= 12) {
+    const texW = m.map.image?.width || 256;
+    const cmPerTexel = ((maxDim / texW) * 100).toFixed(1);
+    w.push(`UV [0..1] étiré sur ~${maxDim.toFixed(0)} m (~${cmPerTexel} cm/texel en ${texW}²)`);
+  }
+  if (m.emissive && m.emissive.getHex() !== 0) {
+    w.push(`emissive plat #${m.emissive.getHexString()} (écrase le contraste ombres)`);
+  }
+  return w;
+}
+
+function inspectGroup(group) {
+  const byMat = new Map();
+  let totalTris = 0;
+  let totalMeshes = 0;
+  const box = new THREE.Box3().setFromObject(group);
+  const sizeVec = new THREE.Vector3();
+  box.getSize(sizeVec);
+  const maxDim = Math.max(sizeVec.x, sizeVec.y, sizeVec.z);
+
+  group.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry || !obj.material) return;
+    totalMeshes++;
+    const geo = obj.geometry;
+    const tris = geo.index ? geo.index.count / 3 : (geo.attributes.position?.count || 0) / 3;
+    totalTris += Math.round(tris);
+    const uv = geo.attributes.uv;
+    let maxU = 0;
+    let maxV = 0;
+    if (uv) {
+      for (let i = 0; i < uv.count; i++) {
+        maxU = Math.max(maxU, Math.abs(uv.getX(i)));
+        maxV = Math.max(maxV, Math.abs(uv.getY(i)));
+      }
+    }
+    const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of list) {
+      if (!byMat.has(m)) {
+        const key = matKeyByInstance.get(m) || m.name || m.type;
+        const texNames = {
+          map: texNameByInstance.get(m.map) || null,
+          normalMap: texNameByInstance.get(m.normalMap) || null,
+          aoMap: texNameByInstance.get(m.aoMap) || null,
+          roughnessMap: texNameByInstance.get(m.roughnessMap) || null,
+        };
+        const mapW = m.map?.image?.width || m.normalMap?.image?.width || null;
+        byMat.set(m, {
+          key,
+          mat: m,
+          type: m.type,
+          color: hexOf(m.color),
+          emissive: m.emissive && m.emissive.getHex() !== 0 ? hexOf(m.emissive) : null,
+          roughness: typeof m.roughness === 'number' ? m.roughness.toFixed(2) : '—',
+          metalness: typeof m.metalness === 'number' ? m.metalness.toFixed(2) : '—',
+          aoInt: typeof m.aoMapIntensity === 'number' ? m.aoMapIntensity.toFixed(2) : '—',
+          texRes: mapW ? `${mapW}×${mapW}` : 'Aucune',
+          repeat: m.map ? `${m.map.repeat.x}×${m.map.repeat.y}` : '—',
+          hasPom: Boolean(m.userData?.reliefHeightUniform),
+          hasWet: (m.userData?.wetnessWeightUniform?.value || 0) > 0.01,
+          giMode: m.userData?.giManaged ? (m.userData.giPreferVertex ? 'Vertex GI' : 'Frag GI') : 'Aucun',
+          hasSpecularAA: Boolean(m.userData?.giManaged),
+          texNames,
+          meshes: 0,
+          tris: 0,
+          maxU: 0,
+          maxV: 0,
+        });
+      }
+      const rec = byMat.get(m);
+      rec.meshes++;
+      rec.tris += Math.round(tris);
+      rec.maxU = Math.max(rec.maxU, maxU);
+      rec.maxV = Math.max(rec.maxV, maxV);
+    }
+  });
+
+  const rows = [...byMat.values()].map((r) => ({
+    ...r,
+    uvSpan: r.maxU > 0 || r.maxV > 0 ? `${r.maxU.toFixed(1)} × ${r.maxV.toFixed(1)}` : '—',
+    warnings: detectWarnings(r.key, r.mat, r.texNames, { maxU: r.maxU, maxV: r.maxV }, maxDim),
+  }));
+
+  entityMeta.value = {
+    tris: totalTris,
+    meshes: totalMeshes,
+    size: [sizeVec.x, sizeVec.y, sizeVec.z],
+    biome: selectedItem.value.biome,
+  };
+  inspectedMaterials.value = rows;
+
+  nextTick(() => {
+    for (const r of rows) {
+      const m = r.mat;
+      if (m.map) drawTexturePreview(canvasRefs.get(`${r.key}:map`), m.map, 'rgb');
+      if (m.normalMap) drawTexturePreview(canvasRefs.get(`${r.key}:norm`), m.normalMap, 'rgb');
+      if (m.aoMap) {
+        drawTexturePreview(canvasRefs.get(`${r.key}:ao`), m.aoMap, 'r');
+        drawTexturePreview(canvasRefs.get(`${r.key}:rough`), m.aoMap, 'g');
+        drawTexturePreview(canvasRefs.get(`${r.key}:height`), m.aoMap, 'a');
+      }
+    }
+  });
+}
+
+function applyLightingMode() {
+  if (!scene || !biomeLights || !studioLights) return;
+  const isBiome = lightMode.value === 'biome';
+  biomeLights.sun.visible = biomeLights.hemi.visible = isBiome;
+  studioLights.key.visible =
+    studioLights.rim.visible =
+    studioLights.bounce.visible =
+    studioLights.hemi.visible =
+      !isBiome;
+  if (isBiome && paletteModule) {
+    const pal =
+      paletteModule.BIOME_LIGHTING_PALETTE[selectedItem.value.biome] || paletteModule.BIOME_LIGHTING_PALETTE[1];
+    biomeLights.sun.color.setHex(pal.sun);
+    biomeLights.hemi.color.setHex(pal.hemiSky);
+    biomeLights.hemi.groundColor.setHex(pal.hemiGround);
+    scene.background = new THREE.Color(pal.fog).multiplyScalar(0.32);
+  } else {
+    scene.background = new THREE.Color(0x0b1220);
+  }
+  scene.environment = iblOn.value ? studioEnvTex : null;
+  scene.environmentIntensity = iblOn.value ? (isBiome ? 0.62 : 0.85) : 0.0;
+}
+
+function applyMaterialToggles() {
+  if (!currentGroup || !matsModule) return;
+  reliefScaleUniform.value = pomOn.value ? 0.016 : 0.0;
+  matsModule.syncAoUniforms(
+    { aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: 1.0 },
+    aoView.value === 'debug'
+  );
+  matsModule.SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = 1.0;
+
+  currentGroup.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+    let match = false;
+    for (const m of list) {
+      if ('wireframe' in m) m.wireframe = wireframe.value;
+      if (m.userData?.reliefScaleUniform) {
+        const want = pomOn.value;
+        const had = Boolean(m.defines?.USE_RELIEF);
+        if (want !== had) {
+          m.defines = m.defines || {};
+          if (want) m.defines.USE_RELIEF = 1;
+          else delete m.defines.USE_RELIEF;
+          m.needsUpdate = true;
+        }
+      }
+      if (!isolatedMatKey.value || (matKeyByInstance.get(m) || m.name || m.type) === isolatedMatKey.value)
+        match = true;
+    }
+    obj.visible = match;
+  });
+}
+
+function loadSelectedScenery() {
+  if (!scene || !builders[selectedId.value]) return;
+  if (currentGroup) {
+    scene.remove(currentGroup);
+    currentGroup.traverse((o) => o.geometry?.dispose?.());
+    currentGroup = null;
+  }
+  isolatedMatKey.value = null;
+  const g = builders[selectedId.value](materials);
+  const box = new THREE.Box3().setFromObject(g);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  g.position.set(-center.x, -box.min.y, -center.z);
+  scene.add(g);
+  currentGroup = g;
+
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const dist = selectedItem.value.dist || Math.max(size.x, size.y, size.z) * 1.45;
+  camera.position.set(dist * 0.72, Math.max(size.y * 0.65, dist * 0.34), dist * 0.78);
+  controls.target.set(0, size.y * 0.42, 0);
+  controls.update();
+
+  applyLightingMode();
+  applyMaterialToggles();
+  inspectGroup(g);
+}
+
+function toggleIsolate(key) {
+  isolatedMatKey.value = isolatedMatKey.value === key ? null : key;
+  applyMaterialToggles();
+}
+
+onMounted(async () => {
+  if (typeof window === 'undefined' || !viewportRef.value) return;
+  const [threeMod, orbitMod, texMod, matMod, palMod, s1Mod, s2Mod, s3Mod] = await Promise.all([
+    import('three'),
+    import('three/addons/controls/OrbitControls.js'),
+    import('../../../../src/graphics/textures.js'),
+    import('../../../../src/graphics/materials.js'),
+    import('../../../../src/graphics/palette.js'),
+    import('../../../../src/entities/scenery.js'),
+    import('../../../../src/entities/canyonScenery.js'),
+    import('../../../../src/entities/jungleScenery.js'),
+  ]);
+  THREE = threeMod;
+  matsModule = matMod;
+  paletteModule = palMod;
+
+  const el = viewportRef.value;
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(el.clientWidth || 720, 420);
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  el.innerHTML = '';
+  el.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(48, (el.clientWidth || 720) / 420, 0.2, 600);
+  controls = new orbitMod.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+
+  studioEnvTex = createLabStudioEnvironment(THREE, renderer);
+  studioLights = createLabStudioLights(THREE, scene);
+  biomeLights = {
+    sun: new THREE.DirectionalLight(0xffcf94, 2.4),
+    hemi: new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55),
+  };
+  biomeLights.sun.position.set(60, 85, 50);
+  matMod.SHARED_RELIEF_UNIFORMS.uReliefSunDir.value.copy(biomeLights.sun.position).normalize();
+  scene.add(biomeLights.sun, biomeLights.hemi);
+
+  const grid = new THREE.GridHelper(90, 30, 0x334155, 0x1e293b);
+  grid.position.y = -0.02;
+  scene.add(grid);
+
+  textures = texMod.buildTextures({ size: 256, rockSize: 512, deferSector3: false });
+  matMod.setActiveGiShaderMode('off');
+  materials = matMod.createMaterialLibrary(textures, reliefScaleUniform);
+  await texMod.hydratePhotogrammetryRockTextures(textures, materials, {
+    useLite: false,
+    anisotropy: 8,
+    urls: {
+      albedo: new URL('../../../../assets/textures/rock_s1_albedo.webp', import.meta.url).href,
+      normal: new URL('../../../../assets/textures/rock_s1_normal.webp', import.meta.url).href,
+      ormh: new URL('../../../../assets/textures/rock_s1_ormh-lite.webp', import.meta.url).href,
+    },
+  });
+  texNameByInstance = new Map(
+    Object.entries(textures)
+      .filter(([, v]) => v?.isTexture)
+      .map(([k, v]) => [v, k])
+  );
+  matKeyByInstance = new Map(
+    Object.entries(materials)
+      .filter(([, v]) => v?.isMaterial)
+      .map(([k, v]) => [v, k])
+  );
+
+  builders = {
+    seastack: (m) => s1Mod.createSeaStack(m, true),
+    oilrig: (m) => s1Mod.createOffshoreOilRig(m),
+    radar: (m) => s1Mod.createRadarBastion(m),
+    canyoncliff: (m) => s2Mod.createCanyonCliff(m, 0),
+    butte: (m) => s2Mod.createDesertButte(m, true),
+    bridge: (m) => s2Mod.createCanyonBridge(m),
+    boulder: (m) => s2Mod.createRiverBoulder(m),
+    junglearch: (m) => s3Mod.createJungleArch(m),
+    junglebank: (m) => s3Mod.createJungleBank(m, 0, false),
+    islet: (m) => s3Mod.createJungleIslet(m, 0),
+    snag: (m) => s3Mod.createFloodedSnags(m, 0),
+    carbet: (m) => s3Mod.createRiversideCarbet(m, 0),
+    raft: (m) => s3Mod.createRiverRaft(m, 0),
+    waterfall: (m) => s3Mod.createWaterfallPlateau(m, null, null),
+  };
+
+  loadSelectedScenery();
+
+  resizeObserver = new ResizeObserver(() => {
+    const w = el.clientWidth || 720;
+    camera.aspect = w / 420;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, 420);
+  });
+  resizeObserver.observe(el);
+
+  let prev = performance.now();
+  loop = startViewportLoop(el, (now) => {
+    const dt = Math.min(0.05, (now - prev) * 0.001);
+    prev = now;
+    if (autoRotate.value && currentGroup) currentGroup.rotation.y += dt * 0.22;
+    controls.update();
+    renderer.render(scene, camera);
+  });
+});
+
+watch(selectedId, () => loadSelectedScenery());
+watch([lightMode, iblOn], () => applyLightingMode());
+watch([pomOn, aoView, wireframe], () => applyMaterialToggles());
+
+onBeforeUnmount(() => {
+  disposeThreeViewer({ loop, resizeObserver, controls, scene, textures, renderer });
+  studioEnvTex?.dispose?.();
+});
+</script>
+
+<template>
+  <div class="smi-root">
+    <div class="smi-toolbar">
+      <label class="smi-select-wrap">
+        <span>Élément de décor :</span>
+        <select v-model="selectedId" class="smi-select">
+          <option v-for="item in SCENERY_ITEMS" :key="item.id" :value="item.id">{{ item.label }}</option>
+        </select>
+      </label>
+
+      <div class="smi-controls">
+        <button
+          :class="['smi-btn', { active: lightMode === 'biome' }]"
+          @click="lightMode = lightMode === 'biome' ? 'studio' : 'biome'"
+        >
+          Éclairage : {{ lightMode === 'biome' ? BIOME_NAMES[entityMeta.biome] : 'Studio 3-Points' }}
+        </button>
+        <button :class="['smi-btn', { active: iblOn }]" @click="iblOn = !iblOn">
+          IBL {{ iblOn ? 'ON' : 'OFF' }}
+        </button>
+        <button :class="['smi-btn', { active: pomOn }]" @click="pomOn = !pomOn">
+          POM {{ pomOn ? '0.016' : 'OFF' }}
+        </button>
+        <button
+          :class="['smi-btn', { active: aoView !== 'off' }]"
+          @click="aoView = aoView === 'full' ? 'debug' : aoView === 'debug' ? 'off' : 'full'"
+        >
+          AO : {{ aoView }}
+        </button>
+        <button :class="['smi-btn', { active: wireframe }]" @click="wireframe = !wireframe">Wireframe</button>
+        <button :class="['smi-btn', { active: autoRotate }]" @click="autoRotate = !autoRotate">Rotation</button>
+      </div>
+    </div>
+
+    <div class="smi-viewport-wrap">
+      <div ref="viewportRef" class="smi-viewport" />
+      <div class="smi-hud">
+        <span>{{ selectedItem.label }}</span>
+        <span>{{ entityMeta.meshes }} meshes · {{ entityMeta.tris }} tris</span>
+        <span
+          >{{ entityMeta.size[0].toFixed(1) }} × {{ entityMeta.size[1].toFixed(1) }} ×
+          {{ entityMeta.size[2].toFixed(1) }} m</span
+        >
+        <span v-if="isolatedMatKey" class="smi-iso-pill" @click="toggleIsolate(isolatedMatKey)">
+          Isolé : {{ isolatedMatKey }} ✕
+        </span>
+      </div>
+    </div>
+
+    <div class="smi-cards">
+      <div
+        v-for="m in inspectedMaterials"
+        :key="m.key"
+        :class="['smi-card', { isolated: isolatedMatKey === m.key }]"
+        @click="toggleIsolate(m.key)"
+      >
+        <div class="smi-card-head">
+          <div class="smi-card-title">
+            <span v-if="m.color" class="smi-swatch" :style="{ background: m.color }" :title="`color ${m.color}`" />
+            <span
+              v-if="m.emissive"
+              class="smi-swatch smi-swatch-em"
+              :style="{ background: m.emissive }"
+              :title="`emissive ${m.emissive}`"
+            />
+            <code>{{ m.key }}</code>
+            <span class="smi-type">{{ m.type }}</span>
+          </div>
+          <span class="smi-geo-stat">{{ m.meshes }} mesh · {{ m.tris }} tris · UV {{ m.uvSpan }}</span>
+        </div>
+
+        <div class="smi-badges">
+          <span class="smi-badge">Rough {{ m.roughness }}</span>
+          <span class="smi-badge">Metal {{ m.metalness }}</span>
+          <span class="smi-badge">AO {{ m.aoInt }}</span>
+          <span class="smi-badge">Tex {{ m.texRes }} ({{ m.repeat }})</span>
+          <span :class="['smi-badge', m.hasPom ? 'ok' : 'muted']">POM {{ m.hasPom ? 'ON' : 'OFF' }}</span>
+          <span :class="['smi-badge', m.hasWet ? 'ok' : 'muted']">Wet {{ m.hasWet ? 'ON' : 'OFF' }}</span>
+          <span class="smi-badge">{{ m.giMode }}</span>
+          <span v-if="m.hasSpecularAA" class="smi-badge ok">SpecAA</span>
+        </div>
+
+        <div v-if="m.warnings.length" class="smi-warns">
+          <div v-for="(w, i) in m.warnings" :key="i" class="smi-warn">⚠ {{ w }}</div>
+        </div>
+
+        <div v-if="m.texNames.map || m.texNames.normalMap || m.texNames.aoMap" class="smi-maps">
+          <div v-if="m.texNames.map" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:map`, el)" />
+            <span
+              >Albedo<br /><code>{{ m.texNames.map }}</code></span
+            >
+          </div>
+          <div v-if="m.texNames.normalMap" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:norm`, el)" />
+            <span
+              >Normal<br /><code>{{ m.texNames.normalMap }}</code></span
+            >
+          </div>
+          <div v-if="m.texNames.aoMap" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:ao`, el)" />
+            <span
+              >AO (R)<br /><code>{{ m.texNames.aoMap }}</code></span
+            >
+          </div>
+          <div v-if="m.texNames.aoMap" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:rough`, el)" />
+            <span
+              >Rough (G)<br /><code>{{ m.texNames.aoMap }}</code></span
+            >
+          </div>
+          <div v-if="m.texNames.aoMap" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:height`, el)" />
+            <span
+              >Height (A)<br /><code>{{ m.texNames.aoMap }}</code></span
+            >
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.smi-root {
+  margin: 1.25rem 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  overflow: hidden;
+}
+.smi-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--vp-c-divider);
+}
+.smi-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.smi-select {
+  padding: 0.32rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 0.84rem;
+}
+.smi-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.smi-btn {
+  padding: 0.28rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-2);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.smi-btn.active {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+.smi-viewport-wrap {
+  position: relative;
+  background: #0b1220;
+}
+.smi-viewport {
+  width: 100%;
+  height: 420px;
+}
+.smi-hud {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.74rem;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.78);
+  padding: 0.3rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.smi-iso-pill {
+  color: #38bdf8;
+  cursor: pointer;
+  font-weight: 600;
+}
+.smi-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 0.75rem;
+  padding: 0.9rem;
+}
+.smi-card {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg);
+  padding: 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.smi-card:hover,
+.smi-card.isolated {
+  border-color: var(--vp-c-brand-1);
+}
+.smi-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+.smi-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.smi-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.smi-swatch-em {
+  box-shadow: 0 0 6px currentColor;
+}
+.smi-type,
+.smi-geo-stat {
+  font-size: 0.74rem;
+  color: var(--vp-c-text-2);
+}
+.smi-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  margin-bottom: 0.5rem;
+}
+.smi-badge {
+  font-size: 0.72rem;
+  padding: 0.14rem 0.44rem;
+  border-radius: 5px;
+  background: var(--vp-c-bg-soft);
+  border: 1px solid var(--vp-c-divider);
+}
+.smi-badge.ok {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--vp-c-brand-1);
+}
+.smi-badge.muted {
+  opacity: 0.55;
+}
+.smi-warns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  margin-bottom: 0.55rem;
+}
+.smi-warn {
+  font-size: 0.74rem;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: 5px;
+  padding: 0.2rem 0.45rem;
+}
+.smi-maps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.smi-map-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.22rem;
+  width: 84px;
+  text-align: center;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: var(--vp-c-text-2);
+}
+.smi-map-slot canvas {
+  width: 76px;
+  height: 76px;
+  border-radius: 5px;
+  border: 1px solid var(--vp-c-divider);
+  image-rendering: pixelated;
+}
+.smi-map-slot code {
+  font-size: 0.63rem;
+  word-break: break-all;
+}
+</style>
