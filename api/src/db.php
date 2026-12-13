@@ -69,11 +69,11 @@ function ib_open_raw_db(?string $dataDir = null): PDO {
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
+        $pdo->exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
         if ($isNew) {
             @chmod($dbPath, 0600);
             $pdo->exec('PRAGMA auto_vacuum = INCREMENTAL;');
         }
-        $pdo->exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
         if ($isNew || strtolower((string) $pdo->query('PRAGMA journal_mode')->fetchColumn()) !== 'wal') {
             $pdo->exec('PRAGMA journal_mode = WAL;');
         }

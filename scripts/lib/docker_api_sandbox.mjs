@@ -153,6 +153,16 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
       containerName,
       tmpDir,
       dataDir,
+      logs(tail = 40) {
+        try {
+          const out = spawnSync('docker', ['logs', '--tail', String(tail), containerName], {
+            encoding: 'utf8',
+          });
+          return `${out.stdout || ''}${out.stderr || ''}`.trim();
+        } catch {
+          return '';
+        }
+      },
       close() {
         try {
           execDocker(['rm', '-f', containerName]);

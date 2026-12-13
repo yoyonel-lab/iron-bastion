@@ -33,13 +33,6 @@ function ib_safe_sql_col(string $col): string {
 function ib_upsert_session(PDO $pdo, array $row): bool {
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
     $incomingKey = (string) ($row['write_key_hash'] ?? '');
-    $check = $pdo->prepare('SELECT write_key_hash FROM sessions WHERE session_id = ? LIMIT 1');
-    $check->execute([$row['session_id']]);
-    $existingKey = $check->fetchColumn();
-    if (is_string($existingKey) && $existingKey !== '' && ($incomingKey === '' || !hash_equals($existingKey, $incomingKey))) {
-        return false;
-    }
-
     $cols = array_map(static fn($c): string => ib_safe_sql_col(is_string($c) ? $c : ''), array_keys($row));
     $overwrite = ['last_reason', 'device_type', 'browser', 'screen_w', 'screen_h', 'viewport_w', 'viewport_h', 'dpr', 'fbo_w', 'fbo_h', 'orientation', 'cpu_cores', 'coarse_pointer', 'preset_current', 'res_scale_current', 'dpr_cap', 'msaa', 'effective_msaa', 'fxaa', 'specular_aa', 'aniso_active', 'gi_mode', 'water_refl_mode', 'static_shadow_mode', 'fps_floor', 'auto_fire', 'max_fsm_state', 'last_score', 'audio_latency_ms'];
     $nonEmpty = ['ref', 'app_version', 'git_sha', 'release_id', 'platform', 'platform_version', 'device_model', 'browser_version', 'cpu_arch', 'gpu_vendor', 'gpu_renderer', 'gpu_profile_id', 'gpu_profile_arch', 'gpu_profile_source', 'net_type', 'bloom_mode', 'inputs_csv', 'audio_state', 'last_error'];
@@ -70,9 +63,18 @@ function ib_upsert_session(PDO $pdo, array $row): bool {
     $sql = 'INSERT INTO sessions (' . implode(', ', $insertCols) . ') VALUES (' . implode(', ', $binds) . ') ON CONFLICT(session_id) DO UPDATE SET ' . implode(', ', $updates);
     $params = [':first_seen_at' => $nowIso, ':last_seen_at' => $nowIso];
     foreach ($row as $k => $v) $params[':' . $k] = $v;
-    /** @psalm-suppress TaintedSql Column identifiers are strictly validated via /^[a-z][a-z0-9_]{0,63}$/ and all values are bound via PDO parameters. */
-    $pdo->prepare($sql)->execute($params);
-    return true;
+
+    return ib_tx($pdo, static function () use ($pdo, $row, $incomingKey, $sql, $params): bool {
+        $check = $pdo->prepare('SELECT write_key_hash FROM sessions WHERE session_id = ? LIMIT 1');
+        $check->execute([$row['session_id']]);
+        $existingKey = $check->fetchColumn();
+        if (is_string($existingKey) && $existingKey !== '' && ($incomingKey === '' || !hash_equals($existingKey, $incomingKey))) {
+            return false;
+        }
+        /** @psalm-suppress TaintedSql Column identifiers are strictly validated via /^[a-z][a-z0-9_]{0,63}$/ and all values are bound via PDO parameters. */
+        $pdo->prepare($sql)->execute($params);
+        return true;
+    });
 }
 
 function ib_escape_like(string $raw): string {
@@ -253,10 +255,12 @@ function ib_delete_session(PDO $pdo, string $sessionId): void {
 function ib_prune_old_sessions(PDO $pdo, int $maxRows = 5000): int {
     $cap = max(10, min(50000, $maxRows));
     if ((int) $pdo->query('SELECT COUNT(*) FROM sessions')->fetchColumn() <= $cap) return 0;
-    $stmt = $pdo->prepare('DELETE FROM sessions WHERE session_id NOT IN (SELECT session_id FROM sessions ORDER BY last_seen_at DESC LIMIT ?)');
-    $stmt->bindValue(1, $cap, PDO::PARAM_INT);
-    $stmt->execute();
-    $deleted = $stmt->rowCount();
+    $deleted = ib_tx($pdo, static function () use ($pdo, $cap): int {
+        $stmt = $pdo->prepare('DELETE FROM sessions WHERE session_id NOT IN (SELECT session_id FROM sessions ORDER BY last_seen_at DESC LIMIT ?)');
+        $stmt->bindValue(1, $cap, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->rowCount();
+    });
     if ($deleted > 0) $pdo->exec('PRAGMA incremental_vacuum(200);');
     return $deleted;
 }

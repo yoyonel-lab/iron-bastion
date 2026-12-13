@@ -57,7 +57,7 @@ function ib_mkdir_private(string $dir, string $errMsg): string {
 
 /** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction with bounded busy retry and guaranteed rollback on error. */
 function ib_tx(PDO $pdo, callable $fn) {
-    for ($attempt = 1; $attempt <= 4; $attempt++) {
+    for ($attempt = 1; $attempt <= 6; $attempt++) {
         $open = false;
         try {
             $pdo->exec('BEGIN IMMEDIATE');
@@ -71,8 +71,8 @@ function ib_tx(PDO $pdo, callable $fn) {
                 try { $pdo->exec('ROLLBACK'); } catch (Throwable $_) {}
             }
             $msg = strtolower($e->getMessage());
-            if ($attempt < 4 && $e instanceof PDOException && (str_contains($msg, 'locked') || str_contains($msg, 'busy'))) {
-                usleep(25000 * $attempt);
+            if ($attempt < 6 && $e instanceof PDOException && (str_contains($msg, 'locked') || str_contains($msg, 'busy'))) {
+                usleep(30000 * $attempt);
                 continue;
             }
             throw $e;

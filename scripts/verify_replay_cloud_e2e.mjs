@@ -1130,7 +1130,11 @@ async function runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu) {
     assert.equal(walAfterReload.outcome, 'GAME_OVER');
     const dbWal = await verifyReplayBlobAndRow(sandbox, walPrep.runId, 'GAME_OVER', 120);
     await savePng(sess, outDir, '16_desktop_reliability_verified.png');
-    assert.equal(sess.errors.length, 0, `Reliability flow errors: ${sess.errors.join('; ')}`);
+    assert.equal(
+      sess.errors.length,
+      0,
+      `Reliability flow errors: ${sess.errors.join('; ')}${sess.errors.length && sandbox.logs ? `\n--- Apache logs ---\n${sandbox.logs(30)}` : ''}`
+    );
 
     return {
       replayTel,
