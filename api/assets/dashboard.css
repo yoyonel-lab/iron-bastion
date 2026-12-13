@@ -333,6 +333,45 @@ body.login-page {
   border-color: rgba(251, 191, 36, 0.28);
   background: rgba(251, 191, 36, 0.08);
 }
+.chip-err {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.38);
+  background: rgba(248, 113, 113, 0.12);
+}
+.cd-pill {
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.cd-pill .dot {
+  margin-right: 5px;
+}
+.cd-tab-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 10px;
+}
+.cd-warn-box {
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fde68a;
+}
+.cd-error-body {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cd-log-pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 .player-link {
   background: #18181c;
 }
@@ -496,6 +535,9 @@ tbody tr:hover td {
   overflow: auto;
   padding: 12px;
   font: 11.5px/1.5 var(--mono);
+}
+wa-tab-panel[name='cd'] td wa-button[data-toggle-detail] {
+  margin-left: 8px;
 }
 .jk {
   color: #93c5fd;

@@ -380,6 +380,99 @@ async function loginViaDashboardForm(call, evalJS, token, recorder = null) {
   assert.equal(authed.hasReplaysTable, true, 'Authenticated dashboard must render Replays table');
 }
 
+function seedCdStatusFixture(dataDir) {
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const payload = {
+    schemaVersion: 1,
+    status: 'ok',
+    lastTickUtc: nowIso,
+    poller: {
+      hostname: 'raspberrypi4',
+      pythonVersion: '3.9.2',
+      pollerSha256: 'a1b2c3d4e5f6',
+      heartbeatIntervalSec: 600,
+    },
+    host: { cpuTempC: 48.2, ramUsedPct: 31.4, diskUsedPct: 42.0, load1m: 0.18 },
+    lastDeploy: {
+      releaseId: '20261213T001000Z',
+      version: '0.14.0',
+      commitSha: 'e2d46eb1234567890',
+      ciRunId: '24189001',
+      deployedAtUtc: nowIso,
+      durationSec: 18.4,
+      status: 'ok',
+      smokeSummary: 'index=200, main.js=200, version=200, api=405, dash=401',
+    },
+    lastError: null,
+    history: [
+      {
+        releaseId: '20261213T001000Z',
+        version: '0.14.0',
+        commitSha: 'e2d46eb1234567890',
+        ciRunId: '24189001',
+        deployedAtUtc: nowIso,
+        durationSec: 18.4,
+        status: 'ok',
+        smokeSummary: 'index=200, main.js=200, version=200, api=405, dash=401',
+      },
+      {
+        releaseId: '',
+        version: '0.13.3',
+        commitSha: 'c0b797a1234567890',
+        ciRunId: '24188900',
+        deployedAtUtc: '2026-12-12T22:40:00Z',
+        durationSec: 6.2,
+        status: 'error',
+        stage: 'rsync',
+        errorMessage: 'rsync timed out connecting to o2switch',
+        logTail:
+          'cmd: rsync -az ...\\nreturncode: 255\\n--- stderr ---\\nssh: connect to host o2switch: Operation timed out',
+      },
+    ],
+  };
+  fs.writeFileSync(path.join(dataDir, 'cd_status.json'), JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+}
+
+async function verifyCdTabFlow(call, evalJS, { outDir, pngName, recorder = null }) {
+  await evalAsync(
+    call,
+    `(async () => {
+      await customElements.whenDefined('wa-tab-group');
+      const pill = document.querySelector('[data-open-tab="cd"]');
+      pill?.click();
+      await new Promise((r) => setTimeout(r, 400));
+      const logBtn = document.querySelector('wa-tab-panel[name="cd"] [data-toggle-detail="cd-log-0"]');
+      logBtn?.click();
+      await new Promise((r) => setTimeout(r, 250));
+    })()`
+  );
+  const cdCheck = await evalJS(`(() => {
+    const panel = document.querySelector('wa-tab-panel[name="cd"]');
+    const row = document.getElementById('cd-log-0');
+    const btn = document.querySelector('[data-toggle-detail="cd-log-0"]');
+    return {
+      activeTab: document.getElementById('dash-tabs')?.active || '',
+      hasHost: Boolean(panel?.textContent?.includes('raspberrypi4')),
+      hasTemp: Boolean(panel?.textContent?.includes('48.2')),
+      logExpanded: row ? !row.hidden : false,
+      ariaExpanded: btn?.getAttribute('aria-expanded') || '',
+      ariaControls: btn?.getAttribute('aria-controls') || '',
+    };
+  })()`);
+  assert.equal(cdCheck.activeTab, 'cd', `Expected active tab 'cd', got '${cdCheck.activeTab}'`);
+  assert.equal(cdCheck.hasHost, true, 'CD tab must display RPi4 hostname');
+  assert.equal(cdCheck.hasTemp, true, 'CD tab must display RPi4 CPU temp');
+  assert.equal(cdCheck.logExpanded, true, 'Clicking Logs must expand cd-log-0 row');
+  assert.equal(cdCheck.ariaExpanded, 'true', 'Logs button must set aria-expanded=true');
+  assert.equal(cdCheck.ariaControls, 'cd-log-0', 'Logs button must declare aria-controls');
+  const pngPath = await savePng(call, outDir, pngName);
+  if (recorder) {
+    await recorder.captureStill(call);
+    await sleep(700);
+  }
+  return { ...cdCheck, pngPath };
+}
+
 async function switchToReplaysTab(call) {
   await evalAsync(
     call,
@@ -573,6 +666,12 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
       await sleep(800);
     }
     console.log(`✔ Desktop Admin combined filters PASS -> ${pngFiltered}`);
+    const cdDesktop = await verifyCdTabFlow(sess.call, sess.evalJS, {
+      outDir,
+      pngName: '02b_admin_dashboard_cd_rpi4.png',
+      recorder,
+    });
+    console.log(`✔ Desktop Admin CD / RPi4 tab + Logs toggle PASS -> ${cdDesktop.pngPath}`);
     assert.equal(sess.errors.length, 0, `Desktop dashboard errors: ${sess.errors.join('; ')}`);
 
     const video = recorder ? await recorder.finish() : null;
@@ -666,6 +765,11 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
       rowIds: [...document.querySelectorAll('#replays-table tbody tr[data-replay-row]')].map((r) => r.dataset.replayRow),
     }))()`);
     assert.deepEqual(filteredCheck.rowIds, [seeded.replayA.id]);
+    const cdRedmi = await verifyCdTabFlow(sess.call, sess.evalJS, {
+      outDir,
+      pngName: '08_redmi_admin_dashboard_cd_rpi4.png',
+    });
+    console.log(`✔ Redmi ADB Admin CD / RPi4 tab + Logs toggle PASS -> ${cdRedmi.pngPath}`);
     assert.equal(sess.errors.length, 0, `Redmi dashboard errors: ${sess.errors.join('; ')}`);
 
     await sleep(600);
@@ -728,6 +832,7 @@ async function main() {
     await sleep(2200);
 
     const { baseUrl, token: adminToken, cookie: adminCookie } = sandbox;
+    seedCdStatusFixture(sandbox.dataDir);
     const seeded = await seedThirdPartyReplays(baseUrl);
 
     await verifyAnonymousBlocked(baseUrl, seeded.replayA.id, gpu);

@@ -148,7 +148,7 @@ document
   .querySelectorAll('wa-input[data-auto-clear-submit]')
   .forEach((el) => el.addEventListener('wa-clear', () => submitFilterForm(el)));
 
-const VALID_TABS = ['sessions', 'replays', 'builds', 'hardware'];
+const VALID_TABS = ['sessions', 'replays', 'builds', 'hardware', 'cd'];
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
   const pickTab = (v) => (VALID_TABS.includes(v) ? v : '');
@@ -159,7 +159,7 @@ if (tabGroup) {
     pickTab(window.sessionStorage?.getItem('ib_dash_tab') || '');
   const sessionsFilterBar = document.getElementById('sessions-filter-bar');
   const syncWindowLinks = (name) => {
-    if (sessionsFilterBar) sessionsFilterBar.hidden = name === 'replays';
+    if (sessionsFilterBar) sessionsFilterBar.hidden = name === 'replays' || name === 'cd';
     document.querySelectorAll('.seg-group a.seg-btn').forEach((link) => {
       try {
         const u = new URL(link.getAttribute('href') || '', window.location.href);
@@ -188,6 +188,22 @@ if (tabGroup) {
     } catch {}
     syncWindowLinks(name);
     window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}#${name}`);
+  });
+  document.querySelectorAll('[data-open-tab]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      const target = pickTab(el.getAttribute('data-open-tab') || '');
+      if (!target) return;
+      ev.preventDefault();
+      customElements.whenDefined('wa-tab-group').then(() => {
+        tabGroup.active = target;
+        tabGroup.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
+      syncWindowLinks(target);
+      try {
+        window.sessionStorage?.setItem('ib_dash_tab', target);
+      } catch {}
+      window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}#${target}`);
+    });
   });
 }
 

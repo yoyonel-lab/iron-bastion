@@ -84,7 +84,10 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
 <body>
 <div class="wrap">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><h1 class="dash-title">Iron Bastion</h1><span class="brand-sep">/</span><span class="brand-sub">Telemetry</span></div>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span><h1 class="dash-title">Iron Bastion</h1><span class="brand-sep">/</span><span class="brand-sub">Telemetry</span>
+      <a class="chip cd-pill <?= ib_h($cdStatus['chipClass']) ?>" href="#cd" data-open-tab="cd" title="<?= ib_h($cdStatus['summary']) ?>"><span class="dot" aria-hidden="true"></span>CD RPi4: <?= ib_h($cdStatus['badgeLabel']) ?><?= $cdStatus['ageSec'] !== null ? (' &middot; ' . ib_h($cdStatus['ageHuman'])) : '' ?></a>
+    </div>
     <div class="topbar-right">
       <nav class="seg-group" aria-label="Time window">
         <?php foreach ([1 => '24h', 7 => '7d', 30 => '30d', 0 => 'All'] as $dVal => $dLbl): ?>
@@ -110,7 +113,7 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
     <div class="kpi-cell"><div class="kpi-lbl">Error Sessions</div><div class="kpi-val mono<?= (int) $kpis['errSessions'] > 0 ? ' val-err' : '' ?>"><?= (int) $kpis['errSessions'] ?></div><div class="kpi-sub">JS or WebGL context lost</div></div>
   </section>
 
-  <section id="sessions-filter-bar" class="filter-bar"<?= $activeTab === 'replays' ? ' hidden' : '' ?>>
+  <section id="sessions-filter-bar" class="filter-bar"<?= ($activeTab === 'replays' || $activeTab === 'cd') ? ' hidden' : '' ?>>
     <form method="get" id="filter-form" class="filter-form">
       <input type="hidden" name="days" value="<?= (int) $days ?>"><input type="hidden" name="page" value="1" id="filter-page-input">
       <div class="controls-row">
@@ -143,6 +146,7 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
     <wa-tab slot="nav" panel="replays">Replays <span class="tab-count mono"><?= (int) $totalReplays ?></span></wa-tab>
     <wa-tab slot="nav" panel="builds">Builds <span class="tab-count mono"><?= count($versionGroups) ?></span></wa-tab>
     <wa-tab slot="nav" panel="hardware">Hardware <span class="tab-count mono"><?= count($hwGroups) ?></span></wa-tab>
+    <wa-tab slot="nav" panel="cd">CD / RPi4 <span class="chip cd-tab-badge <?= ib_h($cdStatus['chipClass']) ?>"><?= ib_h($cdStatus['badgeLabel']) ?></span></wa-tab>
 
     <wa-tab-panel name="sessions">
       <div class="panel-surface">
@@ -379,6 +383,111 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
               <?php endforeach; ?>
             </tbody>
           </table>
+        </div>
+      </div>
+    </wa-tab-panel>
+
+    <wa-tab-panel name="cd">
+      <?php
+        $cdHost = $cdStatus['host'];
+        $cdPoller = $cdStatus['poller'];
+        $cdLastDeploy = $cdStatus['lastDeploy'];
+        $cdLastError = $cdStatus['lastError'];
+        $cdHistory = $cdStatus['history'];
+      ?>
+      <div class="replays-stack">
+        <?php if ($cdStatus['health'] !== 'ok'): ?>
+          <div class="<?= in_array($cdStatus['health'], ['error', 'down'], true) ? 'native-alert' : 'cd-warn-box' ?>" role="alert">
+            <strong>CD RPi4 <?= ib_h($cdStatus['badgeLabel']) ?></strong> &mdash; <?= ib_h($cdStatus['summary']) ?>
+          </div>
+        <?php endif; ?>
+
+        <section class="replay-stats-bar" aria-label="RPi4 CD poller health">
+          <div class="replay-stat-cell">
+            <div class="kpi-lbl">Poller Heartbeat</div>
+            <div class="replay-stat-val mono"><span class="chip <?= ib_h($cdStatus['chipClass']) ?>"><?= ib_h($cdStatus['badgeLabel']) ?></span> <span><?= ib_h($cdStatus['ageHuman']) ?></span></div>
+            <div class="kpi-sub mono"><?= $cdStatus['lastTickUtc'] !== '' ? ib_h($cdStatus['lastTickUtc']) : 'No tick recorded' ?></div>
+          </div>
+          <div class="replay-stat-cell">
+            <div class="kpi-lbl">Last Deploy</div>
+            <?php if (is_array($cdLastDeploy)): ?>
+              <div class="replay-stat-val mono"><?= !empty($cdLastDeploy['version']) ? ('v' . ib_h((string) $cdLastDeploy['version'])) : '—' ?> <span class="mut"><?= !empty($cdLastDeploy['commitSha']) ? ib_h(substr((string) $cdLastDeploy['commitSha'], 0, 7)) : '' ?></span></div>
+              <div class="kpi-sub mono"><?= ib_h((string) ($cdLastDeploy['releaseId'] ?? '—')) ?><?= isset($cdLastDeploy['durationSec']) ? (' &middot; ' . number_format((float) $cdLastDeploy['durationSec'], 1) . 's') : '' ?></div>
+            <?php else: ?>
+              <div class="replay-stat-val mono">—</div>
+              <div class="kpi-sub">Waiting for first tracked deploy</div>
+            <?php endif; ?>
+          </div>
+          <div class="replay-stat-cell">
+            <div class="kpi-lbl">RPi4 Poller</div>
+            <div class="replay-stat-val mono"><?= !empty($cdPoller['hostname']) ? ib_h((string) $cdPoller['hostname']) : '—' ?></div>
+            <div class="kpi-sub mono">Python <?= !empty($cdPoller['pythonVersion']) ? ib_h((string) $cdPoller['pythonVersion']) : '—' ?><?= !empty($cdPoller['pollerSha256']) ? (' &middot; #' . ib_h((string) $cdPoller['pollerSha256'])) : '' ?></div>
+          </div>
+          <div class="replay-stat-cell">
+            <div class="kpi-lbl">RPi4 Host</div>
+            <div class="replay-stat-val mono">
+              <?= isset($cdHost['cpuTempC']) ? (number_format((float) $cdHost['cpuTempC'], 1) . '&deg;C') : '—' ?>
+              <span class="mut">RAM <?= isset($cdHost['ramUsedPct']) ? (number_format((float) $cdHost['ramUsedPct'], 0) . '%') : '—' ?></span>
+            </div>
+            <div class="kpi-sub mono">Disk <?= isset($cdHost['diskUsedPct']) ? (number_format((float) $cdHost['diskUsedPct'], 0) . '%') : '—' ?> &middot; Load <?= isset($cdHost['load1m']) ? number_format((float) $cdHost['load1m'], 2) : '—' ?></div>
+          </div>
+        </section>
+
+        <?php if (is_array($cdLastError)): ?>
+          <div class="panel-surface">
+            <div class="panel-hdr">
+              <span class="panel-title">Last Poller Error</span>
+              <span class="pager-meta mono"><?= ib_h((string) ($cdLastError['atUtc'] ?? '')) ?><?= !empty($cdLastError['stage']) ? (' &middot; stage=' . ib_h((string) $cdLastError['stage'])) : '' ?><?= !empty($cdLastError['commitSha']) ? (' &middot; ' . ib_h(substr((string) $cdLastError['commitSha'], 0, 7))) : '' ?></span>
+            </div>
+            <div class="cd-error-body">
+              <div class="native-alert mono"><?= ib_h((string) ($cdLastError['message'] ?? 'Unknown error')) ?></div>
+              <?php if (!empty($cdLastError['logTail'])): ?>
+                <pre class="json-pre cd-log-pre"><?= ib_h((string) $cdLastError['logTail']) ?></pre>
+              <?php endif; ?>
+            </div>
+          </div>
+        <?php endif; ?>
+
+        <div class="panel-surface">
+          <div class="panel-hdr"><span class="panel-title">Deploy History</span><span class="pager-meta mono"><?= count($cdHistory) ?> recent runs</span></div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr><th>Deployed (UTC)</th><th>Status</th><th>Version / Commit</th><th>CI Run</th><th class="num">Duration</th><th>Details / Logs</th></tr>
+              </thead>
+              <tbody>
+                <?php if (!$cdHistory) $renderEmpty(6, 'No deployments recorded yet by the RPi4 poller.'); ?>
+                <?php foreach ($cdHistory as $idx => $h):
+                  $hOk = strtolower((string) ($h['status'] ?? '')) === 'ok';
+                  $hLog = (string) ($hOk ? ($h['smokeSummary'] ?? '') : ($h['logTail'] ?? ($h['errorMessage'] ?? '')));
+                  $hRowId = 'cd-log-' . $idx;
+                ?>
+                <tr>
+                  <td class="mono"><?= ib_h((string) ($h['deployedAtUtc'] ?? '—')) ?></td>
+                  <td><span class="chip <?= $hOk ? 'chip-ok' : 'chip-err' ?>"><?= $hOk ? 'OK' : 'ERROR' ?></span></td>
+                  <td class="mono"><?= !empty($h['version']) ? ('v' . ib_h((string) $h['version']) . ' ') : '' ?><span class="mut"><?= !empty($h['commitSha']) ? ib_h(substr((string) $h['commitSha'], 0, 7)) : '—' ?></span></td>
+                  <td class="mono mut"><?= !empty($h['ciRunId']) ? ('#' . ib_h((string) $h['ciRunId'])) : '—' ?></td>
+                  <td class="num mono"><?= isset($h['durationSec']) ? (number_format((float) $h['durationSec'], 1) . 's') : '—' ?></td>
+                  <td>
+                    <?php if (!$hOk && !empty($h['errorMessage'])): ?>
+                      <span class="val-err mono"><?= ib_h((string) $h['errorMessage']) ?></span>
+                    <?php elseif (!empty($h['releaseId'])): ?>
+                      <span class="mono mut"><?= ib_h((string) $h['releaseId']) ?></span>
+                    <?php endif; ?>
+                    <?php if ($hLog !== ''): ?>
+                      <wa-button size="s" variant="neutral" appearance="outlined" data-toggle-detail="<?= ib_h($hRowId) ?>" aria-expanded="false" aria-controls="<?= ib_h($hRowId) ?>">Logs</wa-button>
+                    <?php endif; ?>
+                  </td>
+                </tr>
+                <?php if ($hLog !== ''): ?>
+                <tr id="<?= ib_h($hRowId) ?>" class="detail-row" hidden>
+                  <td colspan="6"><pre class="json-pre cd-log-pre"><?= ib_h($hLog) ?></pre></td>
+                </tr>
+                <?php endif; ?>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </wa-tab-panel>

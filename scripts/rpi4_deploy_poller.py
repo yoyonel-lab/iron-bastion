@@ -3,13 +3,18 @@
 
 import datetime
 import fcntl
+import hashlib
 import json
 import os
+import platform
 import posixpath
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,12 +27,18 @@ REMOTE_RELEASES_DIR = os.environ.get("IB_CD_REMOTE_RELEASES_DIR", "iron-bastion-
 BASE_URL = os.environ.get("IB_CD_BASE_URL", "https://2026-pydbsrt.fr/iron-bastion/")
 KEEP_RELEASES = int(os.environ.get("IB_CD_KEEP_RELEASES", "5"))
 RSYNC_BWLIMIT_KBPS = os.environ.get("IB_CD_RSYNC_BWLIMIT_KBPS", "20000")
+HEARTBEAT_INTERVAL_SEC = int(os.environ.get("IB_CD_HEARTBEAT_INTERVAL_SEC", "600"))
+HISTORY_MAX = 20
+LOG_TAIL_MAX_CHARS = 4096
+HISTORY_LOG_TAIL_MAX_CHARS = 1024
+STATUS_MAX_JSON_BYTES = 96 * 1024
 
 HOME = Path.home()
 BASE_DIR = HOME / "iron-bastion-cd"
 REPO_DIR = BASE_DIR / "repo"
 STATE_DIR = HOME / ".local/state/iron-bastion-cd"
 STATE_FILE = STATE_DIR / "last_sha.txt"
+STATUS_CACHE_FILE = STATE_DIR / "cd_status.json"
 _RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
 LOCK_FILE = (
     Path(_RUNTIME_DIR) / "iron-bastion-deploy.lock"
@@ -37,16 +48,231 @@ LOCK_FILE = (
 CMD_TIMEOUT_SEC = int(os.environ.get("IB_CD_CMD_TIMEOUT_SEC", "300"))
 
 
-def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC):
-    return subprocess.run(
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def utc_iso(dt=None):
+    return (dt or utc_now()).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC, input_text=None):
+    proc = subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
-        check=check,
+        check=False,
         text=True,
+        input=input_text,
         timeout=timeout,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None,
+        capture_output=True,
     )
+    if not capture:
+        if proc.stdout:
+            sys.stdout.write(proc.stdout)
+            sys.stdout.flush()
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+            sys.stderr.flush()
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr)
+    return proc
+
+
+def collect_host_metrics():
+    metrics = {}
+    try:
+        load1 = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
+        metrics["load1m"] = round(load1, 2)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        temp_raw = Path("/sys/class/thermal/thermal_zone0/temp").read_text(encoding="utf-8").strip()
+        metrics["cpuTempC"] = round(int(temp_raw) / 1000.0, 1)
+    except (OSError, ValueError):
+        pass
+    try:
+        meminfo = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":")
+            if len(parts) == 2:
+                meminfo[parts[0].strip()] = int(parts[1].strip().split()[0])
+        total = meminfo.get("MemTotal", 0)
+        avail = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
+        if total > 0:
+            metrics["ramUsedPct"] = round(((total - avail) / total) * 100.0, 1)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        st = os.statvfs(str(HOME))
+        total_b = st.f_blocks * st.f_frsize
+        free_b = st.f_bavail * st.f_frsize
+        if total_b > 0:
+            metrics["diskUsedPct"] = round(((total_b - free_b) / total_b) * 100.0, 1)
+    except OSError:
+        pass
+    return metrics
+
+
+def collect_poller_meta():
+    sha_short = ""
+    try:
+        sha_short = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    except OSError:
+        pass
+    return {
+        "hostname": socket.gethostname(),
+        "pythonVersion": platform.python_version(),
+        "pollerSha256": sha_short,
+        "heartbeatIntervalSec": HEARTBEAT_INTERVAL_SEC,
+    }
+
+
+def load_status_cache():
+    if not STATUS_CACHE_FILE.is_file():
+        return {}
+    try:
+        data = json.loads(STATUS_CACHE_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_status_cache(payload):
+    STATUS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATUS_CACHE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(STATUS_CACHE_FILE)
+
+
+def _coerce_text(val):
+    if val is None:
+        return ""
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="replace").strip()
+    return str(val).strip()
+
+
+def _cap_tail(text, max_chars):
+    if not isinstance(text, str) or len(text) <= max_chars:
+        return text
+    prefix = "...(truncated)\n"
+    if max_chars <= len(prefix):
+        return text[-max_chars:]
+    return prefix + text[-(max_chars - len(prefix)) :]
+
+
+def format_exception_tail(exc):
+    parts = []
+    if isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+        parts.append(f"cmd: {exc.cmd}")
+        if isinstance(exc, subprocess.CalledProcessError):
+            parts.append(f"returncode: {exc.returncode}")
+        else:
+            parts.append(f"timeout: {exc.timeout}s")
+        out = _coerce_text(exc.stdout if exc.stdout is not None else getattr(exc, "output", None))
+        err = _coerce_text(getattr(exc, "stderr", None))
+        if out:
+            parts.append("--- stdout ---\n" + out)
+        if err:
+            parts.append("--- stderr ---\n" + err)
+    tb = traceback.format_exc().strip()
+    if tb and tb != "NoneType: None":
+        parts.append(tb)
+    else:
+        parts.append(f"{type(exc).__name__}: {exc}")
+    full = "\n".join(parts)
+    if len(full) > LOG_TAIL_MAX_CHARS:
+        return "...(truncated)\n" + full[-LOG_TAIL_MAX_CHARS:]
+    return full
+
+
+def _wire_json_text(payload):
+    wire = {k: v for k, v in payload.items() if not k.startswith("_")}
+    return json.dumps(wire, separators=(",", ":")) + "\n"
+
+
+def _enforce_status_byte_budget(payload):
+    history = payload.get("history")
+    if not isinstance(history, list):
+        return
+    if len(_wire_json_text(payload).encode("utf-8")) <= STATUS_MAX_JSON_BYTES:
+        return
+    for row in reversed(history):
+        if isinstance(row, dict) and "logTail" in row:
+            row.pop("logTail", None)
+            if len(_wire_json_text(payload).encode("utf-8")) <= STATUS_MAX_JSON_BYTES:
+                return
+    while history and len(_wire_json_text(payload).encode("utf-8")) > STATUS_MAX_JSON_BYTES:
+        history.pop()
+
+
+def push_cd_status(payload):
+    body = _wire_json_text(payload)
+    remote_cmd = (
+        "set -euo pipefail; "
+        'DATA_PARENT=$(dirname "$(readlink -f public_html 2>/dev/null || echo "${HOME}/public_html")"); '
+        'DATA_DIR="${DATA_PARENT}/iron-bastion-data"; '
+        '(umask 077 && mkdir -p "${DATA_DIR}"); '
+        'umask 077; cat > "${DATA_DIR}/cd_status.json.tmp"; '
+        'chmod 600 "${DATA_DIR}/cd_status.json.tmp"; '
+        'mv -f "${DATA_DIR}/cd_status.json.tmp" "${DATA_DIR}/cd_status.json"'
+    )
+    try:
+        run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, remote_cmd],
+            capture=True,
+            timeout=30,
+            input_text=body,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"WARN: unable to push cd_status.json to {SSH_HOST}: {exc}", file=sys.stderr, flush=True)
+        return False
+
+
+def should_send_heartbeat(cache, now_ts):
+    last_sent = cache.get("_lastPushEpoch")
+    if not isinstance(last_sent, (int, float)):
+        return True
+    if cache.get("status") != "ok":
+        return True
+    return (now_ts - float(last_sent)) >= HEARTBEAT_INTERVAL_SEC
+
+
+def build_status_payload(cache, status, now_dt, latest_run=None, deploy_entry=None, error_info=None):
+    raw_history = cache.get("history") if isinstance(cache.get("history"), list) else []
+    history = [dict(row) if isinstance(row, dict) else row for row in raw_history]
+    last_deploy = cache.get("lastDeploy")
+    if deploy_entry is not None:
+        if deploy_entry.get("status") == "ok":
+            last_deploy = dict(deploy_entry)
+        hist_entry = dict(deploy_entry)
+        if isinstance(hist_entry.get("logTail"), str):
+            hist_entry["logTail"] = _cap_tail(hist_entry["logTail"], HISTORY_LOG_TAIL_MAX_CHARS)
+        history.insert(0, hist_entry)
+        history = history[:HISTORY_MAX]
+    payload = {
+        "schemaVersion": 1,
+        "status": status,
+        "lastTickUtc": utc_iso(now_dt),
+        "poller": collect_poller_meta(),
+        "host": collect_host_metrics(),
+        "lastDeploy": last_deploy,
+        "lastError": error_info
+        if error_info is not None
+        else (None if status == "ok" else cache.get("lastError")),
+        "history": history,
+    }
+    if latest_run:
+        payload["latestGreenRun"] = {
+            "runId": str(latest_run.get("id", "")),
+            "commitSha": str(latest_run.get("head_sha", "")),
+            "updatedAt": str(latest_run.get("updated_at", "")),
+        }
+    elif isinstance(cache.get("latestGreenRun"), dict):
+        payload["latestGreenRun"] = cache["latestGreenRun"]
+    _enforce_status_byte_budget(payload)
+    return payload
 
 
 def gh_json(endpoint):
@@ -164,28 +390,39 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
             v = json.loads(body.decode("utf-8"))
             if v.get("commitSha") != expected_sha:
                 raise RuntimeError(f"Prod version.json SHA mismatch: {v.get('commitSha')} != {expected_sha}")
-    print(f"Verified -> {BASE_URL} ({', '.join(summary)})", flush=True)
+    summary_str = ", ".join(summary)
+    print(f"Verified -> {BASE_URL} ({summary_str})", flush=True)
+    return summary_str
 
 
-def deploy_run(run_info):
+def deploy_run(run_info, stage_ref=None):
+    def set_stage(name):
+        if stage_ref is not None:
+            stage_ref["stage"] = name
+
+    t0 = time.monotonic()
     run_id = str(run_info["id"])
     sha = run_info["head_sha"]
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = utc_now()
     release_id = now.strftime("%Y%m%dT%H%M%SZ")
-    deployed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    deployed_at = utc_iso(now)
     remote_release = f"{REMOTE_RELEASES_DIR}/{release_id}"
     rel_target = posixpath.relpath(remote_release, posixpath.dirname(REMOTE_PUBLIC_HTML) or ".")
     legacy_webroot_releases = f"{REMOTE_PUBLIC_HTML}.releases"
 
     print(f"Deploying main@{sha[:7]} (CI run {run_id}) -> {remote_release}", flush=True)
+    set_stage("git_checkout")
     ensure_repo_at_sha(sha)
+    set_stage("ssh_check")
     run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, "true"])
 
     main_js_path = "src/main.js"
     main_css_path = "styles/main.css"
+    version_payload = {}
 
     with tempfile.TemporaryDirectory(prefix="ib-deploy-") as tmp:
         tmp_path = Path(tmp)
+        set_stage("download_artifacts")
         docs_dir = tmp_path / "docs-dist"
         docs_dir.mkdir()
         run(["gh", "run", "download", run_id, "-R", REPO, "-n", "docs-dist", "-D", str(docs_dir)])
@@ -202,14 +439,12 @@ def deploy_run(run_info):
         main_js_path = manifest["entries"]["mainJs"]
         main_css_path = manifest["entries"]["css"]
 
+        version_payload = build_version_payload(sha, release_id, deployed_at)
         version_file = tmp_path / "version.json"
-        version_file.write_text(
-            json.dumps(build_version_payload(sha, release_id, deployed_at), indent=2) + "\n",
-            encoding="utf-8",
-        )
+        version_file.write_text(json.dumps(version_payload, indent=2) + "\n", encoding="utf-8")
 
+        set_stage("rsync")
         run(["ssh", "-o", "BatchMode=yes", SSH_HOST, f"mkdir -p {shlex.quote(remote_release + '/docs')}"])
-
         run(
             [
                 "rsync",
@@ -242,6 +477,7 @@ def deploy_run(run_info):
             ]
         )
 
+    set_stage("switch_release")
     prev_link_target = run(
         [
             "ssh",
@@ -268,8 +504,9 @@ def deploy_run(run_info):
         f'pkill -TERM -u "${{USER}}" lsphp >/dev/null 2>&1 || true'
     )
     run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
+    set_stage("verify_http")
     try:
-        verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
+        smoke_summary = verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
     except Exception:
         if prev_link_target and prev_link_target != rel_target:
             print(
@@ -286,6 +523,7 @@ def deploy_run(run_info):
             )
             run(["ssh", "-o", "BatchMode=yes", SSH_HOST, rollback_cmd], check=False)
         raise
+    set_stage("prune")
     cleanup_legacy = (
         f"; if [ -d {shlex.quote(legacy_webroot_releases)} ]; then rm -rf {shlex.quote(legacy_webroot_releases)}; fi"
         if REMOTE_RELEASES_DIR != legacy_webroot_releases
@@ -309,30 +547,115 @@ def deploy_run(run_info):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
-    print(f"Deploy complete: main@{sha[:7]} ({release_id})", flush=True)
+    duration_sec = round(time.monotonic() - t0, 1)
+    print(f"Deploy complete: main@{sha[:7]} ({release_id}) in {duration_sec}s", flush=True)
+    return {
+        "releaseId": release_id,
+        "version": version_payload.get("version", ""),
+        "commitSha": sha,
+        "ciRunId": run_id,
+        "deployedAtUtc": deployed_at,
+        "durationSec": duration_sec,
+        "status": "ok",
+        "smokeSummary": smoke_summary,
+    }
+
+
+def _emit_status(cache, status, latest_run=None, deploy_entry=None, error_info=None):
+    now_dt = utc_now()
+    payload = build_status_payload(
+        cache,
+        status,
+        now_dt,
+        latest_run=latest_run,
+        deploy_entry=deploy_entry,
+        error_info=error_info,
+    )
+    if push_cd_status(payload):
+        payload["_lastPushEpoch"] = int(now_dt.timestamp())
+    save_status_cache(payload)
 
 
 def main():
     force = "--force" in sys.argv
+    heartbeat_only = "--heartbeat-only" in sys.argv
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK_FILE, "w") as lf:
         try:
             fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        latest = find_latest_green_main_run()
-        if not latest:
-            return
-        sha = latest["head_sha"]
-        last_sha = STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.is_file() else ""
-        if not force and sha == last_sha:
+        cache = load_status_cache()
+        if heartbeat_only:
+            _emit_status(cache, "ok")
             return
         try:
-            deploy_run(latest)
-        except Exception as exc:  # noqa: BLE001 — top-level poller boundary must report failure status
-            print(f"DEPLOY ERROR for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
-            post_commit_status(sha, "failure", f"RPi4 deploy error: {exc}")
+            latest = find_latest_green_main_run()
+        except Exception as exc:  # noqa: BLE001 — top-level poll boundary must surface error to dashboard
+            print(f"POLL ERROR: {exc}", file=sys.stderr, flush=True)
+            _emit_status(
+                cache,
+                "error",
+                error_info={
+                    "atUtc": utc_iso(),
+                    "commitSha": "",
+                    "ciRunId": "",
+                    "stage": "github_poll",
+                    "message": str(exc)[:300],
+                    "logTail": format_exception_tail(exc),
+                },
+            )
             sys.exit(1)
+
+        last_sha = STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.is_file() else ""
+        if not latest or (not force and latest["head_sha"] == last_sha):
+            if should_send_heartbeat(cache, time.time()):
+                _emit_status(cache, "ok", latest_run=latest)
+            return
+
+        sha = latest["head_sha"]
+        run_id = str(latest.get("id", ""))
+        stage_ref = {"stage": "init"}
+        t0 = time.monotonic()
+        try:
+            entry = deploy_run(latest, stage_ref=stage_ref)
+        except Exception as exc:  # noqa: BLE001 — top-level poller boundary must report failure status
+            duration_sec = round(time.monotonic() - t0, 1)
+            print(f"DEPLOY ERROR for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
+            post_commit_status(
+                sha,
+                "failure",
+                f"RPi4 deploy failed at stage={stage_ref['stage']} ({type(exc).__name__})",
+            )
+            err_msg = str(exc)[:300]
+            log_tail = format_exception_tail(exc)
+            _emit_status(
+                cache,
+                "error",
+                latest_run=latest,
+                deploy_entry={
+                    "releaseId": "",
+                    "version": "",
+                    "commitSha": sha,
+                    "ciRunId": run_id,
+                    "deployedAtUtc": utc_iso(),
+                    "durationSec": duration_sec,
+                    "status": "error",
+                    "stage": stage_ref["stage"],
+                    "errorMessage": err_msg,
+                    "logTail": log_tail,
+                },
+                error_info={
+                    "atUtc": utc_iso(),
+                    "commitSha": sha,
+                    "ciRunId": run_id,
+                    "stage": stage_ref["stage"],
+                    "message": err_msg,
+                    "logTail": log_tail,
+                },
+            )
+            sys.exit(1)
+        _emit_status(cache, "ok", latest_run=latest, deploy_entry=entry)
 
 
 if __name__ == "__main__":
