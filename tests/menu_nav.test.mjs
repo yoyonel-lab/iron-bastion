@@ -467,3 +467,104 @@ test('T7 (#91): navigateDialogKey does not hijack text inputs on KeyE, KeyQ, Arr
   assert.equal(navigateDialogKey(downEv, { container, doc, cycleTab }), true);
   assert.equal(doc.activeElement, nextBtn);
 });
+
+test('Issue #100: SHIP tab 2D GROUP_SEL covers .ship-cam-pills, .livery-grid, .color-grid & HSL swatches', () => {
+  const doc = { activeElement: null, body: makeNode('body') };
+  const bind = (n) => {
+    n._ownerDoc = doc;
+    return n;
+  };
+  const camPills = makeNode('div', { classes: ['ship-cam-pills'] });
+  const camHero = bind(makeNode('button', { id: 'cam-hero', classes: ['ship-cam-btn', 'on'], parent: camPills }));
+  const camTop = bind(makeNode('button', { id: 'cam-top', classes: ['ship-cam-btn'], parent: camPills }));
+  const camRear = bind(makeNode('button', { id: 'cam-rear', classes: ['ship-cam-btn'], parent: camPills }));
+
+  const rowLiv = makeNode('div', { classes: ['p-row', 'p-row-col'] });
+  const livGrid = makeNode('div', { classes: ['livery-grid'], parent: rowLiv });
+  const livBtns = ['CORNERIA', 'STAR_WOLF', 'STEALTH', 'VALKYRIE', 'CRIMSON_ACE', 'EMERALD_VIPER'].map((k, i) =>
+    bind(
+      makeNode('button', {
+        id: `liv-${k}`,
+        classes: i === 0 ? ['livery-btn', 'on'] : ['livery-btn'],
+        parent: livGrid,
+      })
+    )
+  );
+
+  const rowCol = makeNode('div', { classes: ['p-row', 'p-row-col'] });
+  const colGrid = makeNode('div', { classes: ['color-grid'], parent: rowCol });
+  const colorInputs = [];
+  const hexInputs = [];
+  for (const slug of ['primary', 'secondary', 'accent', 'trim', 'canopy']) {
+    const chip = makeNode('div', { classes: ['color-chip'], parent: colGrid });
+    colorInputs.push(bind(makeNode('input', { id: `set-ship-${slug}`, type: 'color', parent: chip })));
+    hexInputs.push(bind(makeNode('input', { id: `hex-ship-${slug}`, type: 'text', parent: chip })));
+  }
+
+  const hslRowH = makeNode('div', { classes: ['ship-hsl-row'], parent: rowCol });
+  const hueRange = bind(makeNode('input', { id: 'set-ship-hsl-h', type: 'range', parent: hslRowH }));
+  hueRange.min = '0';
+  hueRange.max = '360';
+  hueRange.step = '1';
+  hueRange.value = '100';
+  hueRange.dataset.padStep = '5';
+  const swGrid = makeNode('div', { classes: ['ship-hsl-swatches'], parent: rowCol });
+  const sw0 = bind(makeNode('button', { id: 'sw-0', classes: ['ship-hsl-swatch'], parent: swGrid }));
+  const sw1 = bind(makeNode('button', { id: 'sw-1', classes: ['ship-hsl-swatch'], parent: swGrid }));
+
+  const allControls = [
+    camHero,
+    camTop,
+    camRear,
+    ...livBtns,
+    ...colorInputs.flatMap((c, i) => [c, hexInputs[i]]),
+    hueRange,
+    sw0,
+    sw1,
+  ];
+  const container = { querySelectorAll: () => allControls };
+  const opts = { container, doc, cycleTab: () => {} };
+
+  // 1. Camera pills act as 1 horizontal row (←/→ cycles 3 angles, ↓ jumps straight to livery grid)
+  camHero.focus();
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, camTop);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, camRear);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, camHero);
+  assert.equal(stepDialogGamepad(0, 1, opts), true);
+  assert.equal(doc.activeElement, livBtns[0]);
+
+  // 2. Livery grid cycles all 6 liveries horizontally (and wraps)
+  for (let i = 1; i <= 6; i++) {
+    assert.equal(stepDialogGamepad(1, 0, opts), true);
+    assert.equal(doc.activeElement, livBtns[i % 6]);
+  }
+
+  // 3. Moving down into .color-grid lands on color picker (never trapping on hex text input) and cycles 5 zones
+  colorInputs[2].setAttribute('aria-expanded', 'true');
+  assert.equal(stepDialogGamepad(0, 1, opts), true);
+  assert.equal(doc.activeElement, colorInputs[2]);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, colorInputs[3]);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, colorInputs[4]);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, colorInputs[0]);
+
+  // 4. Gamepad dirX escapes hex text input cleanly without breaking keyboard T7 caret editing
+  hexInputs[1].focus();
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, colorInputs[2]);
+
+  // 5. Moving down into HSL editor steps through Hue slider (data-pad-step=5) and swatches row
+  assert.equal(stepDialogGamepad(0, 1, opts), true);
+  assert.equal(doc.activeElement, hueRange);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(hueRange.value, '105');
+  assert.equal(stepDialogGamepad(0, 1, opts), true);
+  assert.equal(doc.activeElement, sw0);
+  assert.equal(stepDialogGamepad(1, 0, opts), true);
+  assert.equal(doc.activeElement, sw1);
+});

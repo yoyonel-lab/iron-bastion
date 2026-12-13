@@ -11,7 +11,8 @@ export const START_NAV_ROWS = Object.freeze([
 export const START_ALL_IDS = Object.freeze(START_NAV_ROWS.flat());
 const ARROW_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
-const GROUP_SEL = '.seg, .p-ctrl-inline, .debug-btn-row, .pause-foot';
+const GROUP_SEL =
+  '.seg, .p-ctrl-inline, .debug-btn-row, .pause-foot, .livery-grid, .color-grid, .ship-cam-pills, .ship-hsl-swatches';
 
 function isVisibleControl(el) {
   if (!el || el.disabled || el.style?.display === 'none') return false;
@@ -95,7 +96,12 @@ export function getVisibleDialogControls(container, doc) {
 const resolveRowGroup = (el) =>
   el.classList?.contains?.('pause-tab')
     ? el.closest?.('.pause-tabs') || el
-    : el.closest?.('.p-row') ||
+    : el.closest?.('.ship-cam-pills') ||
+      el.closest?.('.ship-hsl-head') ||
+      el.closest?.('.ship-hsl-row') ||
+      el.closest?.('.ship-hsl-swatches') ||
+      el.closest?.('.color-grid') ||
+      el.closest?.('.p-row') ||
       el.closest?.('.pause-foot') ||
       el.closest?.('.debug-btn-row') ||
       el.closest?.('summary') ||
@@ -119,10 +125,15 @@ function buildDialogRows(controls) {
 }
 
 function pickRowTarget(row, colRatio) {
-  if (row.length === 1) return row[0];
+  const pool = row.some((el) => !isTextInput(el)) ? row.filter((el) => !isTextInput(el)) : row;
+  if (pool.length === 1) return pool[0];
   return (
-    row.find((el) => el.classList?.contains?.('on') || el.getAttribute?.('aria-selected') === 'true') ||
-    row[Math.min(row.length - 1, Math.round(colRatio * (row.length - 1)))]
+    pool.find(
+      (el) =>
+        el.classList?.contains?.('on') ||
+        el.getAttribute?.('aria-selected') === 'true' ||
+        el.getAttribute?.('aria-expanded') === 'true'
+    ) || pool[Math.min(pool.length - 1, Math.round(colRatio * (pool.length - 1)))]
   );
 }
 
@@ -136,7 +147,13 @@ const isTextInput = (el) => {
   return tag === 'INPUT' && TEXT_INPUT_TYPES.has(String(el.type || 'text').toLowerCase());
 };
 
-function handleDialogHorizontal(e, active, controls, cycleTab, sound) {
+function resolveHorizontalSiblings(groupItems, active, fromGamepad) {
+  const nonText = groupItems.filter((el) => !isTextInput(el));
+  if (!isTextInput(active)) return nonText.length > 0 ? nonText : groupItems;
+  return fromGamepad ? groupItems : [];
+}
+
+function handleDialogHorizontal(e, active, controls, cycleTab, sound, { fromGamepad = false } = {}) {
   const dir = e.code === 'ArrowRight' ? 1 : -1;
   if (active?.classList?.contains?.('pause-tab')) {
     e.preventDefault();
@@ -144,14 +161,20 @@ function handleDialogHorizontal(e, active, controls, cycleTab, sound) {
     sound?.playUiClick?.(820);
     return true;
   }
-  if (isRangeOrSelect(active) || isTextInput(active)) return false;
+  if (isRangeOrSelect(active) || (isTextInput(active) && !fromGamepad)) return false;
   const group = active?.closest?.(GROUP_SEL);
   if (!group) return false;
-  const siblings = controls.filter((el) => el.closest?.(GROUP_SEL) === group);
+  const groupItems = controls.filter((el) => el.closest?.(GROUP_SEL) === group);
+  const siblings = resolveHorizontalSiblings(groupItems, active, fromGamepad);
   const idx = siblings.length > 1 ? siblings.indexOf(active) : -1;
   if (idx === -1) return false;
+  let next = siblings[(idx + dir + siblings.length) % siblings.length];
+  if (fromGamepad && isTextInput(next)) {
+    const nonText = siblings.filter((el) => !isTextInput(el));
+    if (nonText.length > 0) next = nonText[0];
+  }
   e.preventDefault();
-  focusControl(siblings[(idx + dir + siblings.length) % siblings.length], sound);
+  focusControl(next, sound);
   return true;
 }
 
@@ -225,7 +248,7 @@ function dispatchControlEvent(el, type) {
 function adjustRangeSlider(el, dir, sound) {
   const min = Number.parseFloat(el.min),
     max = Number.parseFloat(el.max),
-    stepRaw = Number.parseFloat(el.step),
+    stepRaw = Number.parseFloat(el.dataset?.padStep || el.step),
     cur = Number.parseFloat(el.value);
   const lo = Number.isFinite(min) ? min : 0;
   const hi = Number.isFinite(max) ? max : 100;
@@ -294,7 +317,7 @@ export function stepDialogGamepad(dirX, dirY, { container, doc, cycleTab, sound 
   if (dirX !== 0) {
     if (adjustDialogControl(active, dirX, sound)) return true;
     const hEv = { code: dirX > 0 ? 'ArrowRight' : 'ArrowLeft', preventDefault() {} };
-    if (handleDialogHorizontal(hEv, active, controls, cycleTab, sound)) return true;
+    if (handleDialogHorizontal(hEv, active, controls, cycleTab, sound, { fromGamepad: true })) return true;
   }
   if (dirY === 0) return false;
   if (active?.tagName?.toUpperCase?.() === 'SELECT') return stepSelectRowVertical(dirY, active, controls, sound);
