@@ -322,7 +322,8 @@ function createRightUtilityGroup(
   group.appendChild(speedPillBtn);
   group.appendChild(settingsBtn);
 
-  let exportBtn = null;
+  let exportBtn = null,
+    importBtn = null;
   if (controller) {
     group.appendChild(makeDivider(doc));
     exportBtn = makeDeckBtn(doc, { id: 'replay-btn-export', icon: 'save', title: 'Save replay (.ibr2)' }, () => {
@@ -347,10 +348,8 @@ function createRightUtilityGroup(
       },
       onError: () => showNotice('Could not read file'),
     });
-    const importBtn = makeDeckBtn(
-      doc,
-      { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' },
-      () => importInput.click?.()
+    importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
+      importInput.click?.()
     );
     for (const c of [exportBtn, importBtn, importInput]) group.appendChild(c);
   }
@@ -360,7 +359,7 @@ function createRightUtilityGroup(
     onAudioClick
   );
   group.appendChild(audioBtn);
-  return { group, speedPillBtn, settingsBtn, exportBtn, audioBtn };
+  return { group, speedPillBtn, settingsBtn, exportBtn, importBtn, audioBtn };
 }
 
 function applyReplayOpacityVars(doc, opacity) {
@@ -387,8 +386,10 @@ export function createReplayBar({
     lastRenderMs = -1,
     isScrubbing = false,
     scrubPreviewTick = 0,
+    scrubSeq = 0,
     statusNotice = '',
-    statusNoticeUntil = 0;
+    statusNoticeUntil = 0,
+    lastDeckBtn = null;
   let localOpacity = clampReplayOpacity(settingsStore?.get?.()?.replayBgOpacity ?? 0.25);
 
   const bar = mk(
@@ -480,11 +481,14 @@ export function createReplayBar({
   };
 
   const triggerRestart = () => restartFromStart({ resetSpeed: true });
-  const handleTogglePlayPause = () =>
-    isReplayEnded() ? restartFromStart({ resetSpeed: false }) : setPaused(!state.userPaused);
+  const handleTogglePlayPause = () => {
+    if (isReplayEnded()) restartFromStart({ resetSpeed: false });
+    else setPaused(!state.userPaused);
+    return true;
+  };
   const jumpSectorDelta = (delta) => {
     const tl = controller?.getTimelineState?.();
-    if (!tl) return;
+    if (!tl) return false;
     unlockAudio();
     const startLvl = tl.startLevel || 1;
     const curLvl = tl.level || startLvl;
@@ -493,6 +497,103 @@ export function createReplayBar({
     Promise.resolve(prom)
       .catch(() => {})
       .finally(syncControls);
+    return true;
+  };
+  const isVisibleCtrl = (el) =>
+    Boolean(el && !el.disabled && el.style?.display !== 'none' && !el.classList?.contains?.('is-hidden'));
+  const getVisibleDeckButtons = () =>
+    [
+      transport.pauseBtn,
+      transport.prevSectorBtn,
+      transport.exitBtn,
+      transport.nextSectorBtn,
+      transport.restartBtn,
+      ...transport.sectorBtns,
+      rightUtils.speedPillBtn,
+      rightUtils.settingsBtn,
+      rightUtils.exportBtn,
+      rightUtils.importBtn,
+      rightUtils.audioBtn,
+    ].filter(isVisibleCtrl);
+  const scrubStep = (dir) => {
+    const tl = controller?.getTimelineState?.();
+    const total = Math.max(0, tl?.totalTicks || 0);
+    if (!dir || total <= 0) return false;
+    const step = Math.max(30, Math.min(300, Math.round(total / 40)));
+    const base = Math.max(0, Math.min(total, isScrubbing ? scrubPreviewTick : tl.tick || 0));
+    const target = Math.max(0, Math.min(total, base + (dir > 0 ? step : -step)));
+    const seq = ++scrubSeq;
+    isScrubbing = true;
+    scrubPreviewTick = target;
+    if (timelineUi?.scrubber) timelineUi.scrubber.value = String(target);
+    showNotice(`SCRUB ${formatReplayTime(target)} / ${formatReplayTime(total)}`, 1400);
+    unlockAudio();
+    Promise.resolve(controller.seekToTick?.(target))
+      .catch(() => {})
+      .finally(() => {
+        if (seq === scrubSeq) isScrubbing = false;
+        syncControls();
+      });
+    return true;
+  };
+  const focusDeckBtn = (btn) => {
+    lastDeckBtn = btn;
+    btn.focus?.();
+    return true;
+  };
+  const stepDeckVertical = (btns, btnIdx, scrubber) => {
+    if (btnIdx !== -1 && scrubber) return (scrubber.focus?.(), true);
+    if (!btns.length) return false;
+    return focusDeckBtn(lastDeckBtn && btns.includes(lastDeckBtn) ? lastDeckBtn : btns[0]);
+  };
+  const stepDeckHorizontal = (btns, btnIdx, scrubber, dx) => {
+    if (btnIdx !== -1) return focusDeckBtn(btns[(btnIdx + (dx > 0 ? 1 : -1) + btns.length) % btns.length]);
+    scrubber?.focus?.();
+    return scrubStep(dx);
+  };
+  const navigateGamepad = (dx, dy) => {
+    if (disposed) return false;
+    if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.navigateGamepad?.(dx, dy));
+    const btns = getVisibleDeckButtons();
+    const scrubber = isVisibleCtrl(timelineUi?.scrubber) ? timelineUi.scrubber : null;
+    const btnIdx = btns.indexOf(doc?.activeElement || null);
+    if (dy !== 0) return stepDeckVertical(btns, btnIdx, scrubber);
+    return dx !== 0 ? stepDeckHorizontal(btns, btnIdx, scrubber, dx) : false;
+  };
+  const activateGamepad = () => {
+    if (disposed) return false;
+    if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.activateGamepad?.());
+    const btns = getVisibleDeckButtons();
+    const active = doc?.activeElement || null;
+    if (!active || !btns.includes(active)) return false;
+    lastDeckBtn = active;
+    active.click?.();
+    if (!disposed) {
+      if (settingsMenu?.isOpen?.()) settingsMenu.focusDefault?.();
+      else if (active !== transport.exitBtn && isVisibleCtrl(active)) active.focus?.();
+    }
+    return true;
+  };
+  const backGamepad = () => {
+    if (disposed || !settingsMenu?.isOpen?.()) return false;
+    const res = Boolean(settingsMenu.backGamepad?.());
+    if (!settingsMenu.isOpen() && lastDeckBtn && isVisibleCtrl(lastDeckBtn)) lastDeckBtn.focus?.();
+    return res;
+  };
+  const toggleSettingsGamepad = (view = 'speed') => {
+    if (disposed) return false;
+    if (settingsMenu?.isOpen?.()) {
+      settingsMenu.close();
+      if (lastDeckBtn && isVisibleCtrl(lastDeckBtn)) lastDeckBtn.focus?.();
+      return false;
+    }
+    settingsMenu?.open?.(view, { focus: true });
+    return true;
+  };
+  const exitReplay = () => {
+    if (disposed || !onExit) return false;
+    onExit();
+    return true;
   };
   const handleAudioClick = () => {
     if (audio?.getBgmState?.()?.audioCtxState !== 'running') {
@@ -654,6 +755,15 @@ export function createReplayBar({
     closeSettings: () => settingsMenu?.close?.(),
     isSettingsOpen: () => Boolean(settingsMenu?.isOpen?.()),
     getSettingsView: () => settingsMenu?.getView?.() ?? 'main',
+    isDisposed: () => disposed,
+    togglePlayPause: handleTogglePlayPause,
+    jumpSector: jumpSectorDelta,
+    scrubStep,
+    toggleSettingsGamepad,
+    exit: exitReplay,
+    navigateGamepad,
+    activateGamepad,
+    backGamepad,
     handleEscape: () => Boolean(settingsMenu?.handleEscape?.()),
     restart: triggerRestart,
     dispose,

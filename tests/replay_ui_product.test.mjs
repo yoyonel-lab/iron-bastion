@@ -659,3 +659,126 @@ test('YouTube replayBar settings popover: fine speed slider, +/- steppers, prese
   standalone.closeSettings();
   standalone.dispose();
 });
+
+test('replayBar & replaySettingsMenu gamepad navigation: scrub feedback, deck cursor, speed/opacity popover & restart', async () => {
+  const doc = makeRichDoc();
+  const settings = { ...defaultSettings, replayBgOpacity: 0.25 };
+  const settingsStore = createSettingsStore(settings, { persist: () => {} });
+  const state = { userPaused: false, debugClockPaused: false, debugSpeedMul: 1 };
+  const sought = [];
+  let restarts = 0;
+  let exits = 0;
+  const timelineState = {
+    tick: 600,
+    totalTicks: 3600,
+    level: 2,
+    startLevel: 1,
+    maxLevel: 3,
+    seeking: false,
+    ended: false,
+    canExportIbr2: true,
+    checkpoints: [],
+  };
+  const audio = {
+    init() {},
+    silenceEngine() {},
+    setPauseDuck() {},
+    setSimSpeed() {},
+    isMuted: () => false,
+    isBgmEnabled: () => true,
+    getBgmState: () => ({ trackKey: 'level2', songTimeSec: 10, audioCtxState: 'running', resyncCount: 0 }),
+  };
+  const controller = {
+    getTimelineState: () => timelineState,
+    seekToTick: async (tick) => {
+      timelineState.tick = tick;
+      sought.push(tick);
+    },
+    seekToSector: async (lvl) => {
+      timelineState.level = lvl;
+    },
+    restart: async () => {
+      restarts++;
+      timelineState.ended = false;
+      timelineState.tick = 0;
+    },
+  };
+
+  const bar = createReplayBar({
+    state,
+    audio,
+    settingsStore,
+    controller,
+    onExit: () => exits++,
+    doc,
+  });
+
+  // Left/Right without deck focus scrubs timeline and updates visual time readout + badge notice
+  assert.equal(bar.navigateGamepad(1, 0), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-scrubber'));
+  assert.equal(sought[0], 690);
+  assert.equal(doc.getElementById('replay-time-label').textContent, '00:11');
+  assert.match(doc.getElementById('replay-audio-badge').textContent, /SCRUB 00:11 \/ 01:00/);
+
+  // Down enters deck button row, Right/Left cycles buttons, A activates while preserving focus
+  assert.equal(bar.navigateGamepad(0, 1), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-btn-pause'));
+  assert.equal(bar.activateGamepad(), true);
+  assert.equal(state.userPaused, true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-btn-pause'));
+
+  assert.equal(bar.navigateGamepad(1, 0), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-btn-prev-sector'));
+  assert.equal(bar.navigateGamepad(0, -1), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-scrubber'));
+
+  // Y opens speed popover with slider focused -> Right/Left adjusts speed live
+  assert.equal(bar.toggleSettingsGamepad('speed'), true);
+  assert.equal(bar.isSettingsOpen(), true);
+  assert.equal(bar.getSettingsView(), 'speed');
+  assert.equal(doc.activeElement, doc.getElementById('replay-speed-slider'));
+  assert.equal(bar.navigateGamepad(1, 0), true);
+  assert.equal(state.debugSpeedMul, 1.05);
+  assert.equal(bar.navigateGamepad(-1, 0), true);
+  assert.equal(state.debugSpeedMul, 1);
+
+  // Down moves to speed presets -> Right moves pill -> A applies preset and keeps focus
+  assert.equal(bar.navigateGamepad(0, 1), true);
+  assert.equal(bar.navigateGamepad(1, 0), true);
+  assert.equal(bar.activateGamepad(), true);
+  assert.equal(state.debugSpeedMul, 1.5);
+
+  // Back unwinds speed -> main -> Down focuses opacity -> A enters opacity -> Right adjusts opacity
+  assert.equal(bar.backGamepad(), true);
+  assert.equal(bar.getSettingsView(), 'main');
+  assert.equal(doc.activeElement, doc.getElementById('replay-menu-speed'));
+  assert.equal(bar.navigateGamepad(0, 1), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-menu-opacity'));
+  assert.equal(bar.activateGamepad(), true);
+  assert.equal(bar.getSettingsView(), 'opacity');
+  assert.equal(doc.activeElement, doc.getElementById('replay-opacity-slider'));
+  assert.equal(bar.navigateGamepad(1, 0), true);
+  assert.equal(settings.replayBgOpacity, 0.3);
+
+  // Double back closes popover & restores deck button focus
+  assert.equal(bar.backGamepad(), true);
+  assert.equal(bar.getSettingsView(), 'main');
+  assert.equal(doc.activeElement, doc.getElementById('replay-menu-opacity'));
+  assert.equal(bar.backGamepad(), true);
+  assert.equal(bar.isSettingsOpen(), false);
+
+  // Ended replay: togglePlayPause restarts from 00:00
+  timelineState.ended = true;
+  assert.equal(bar.togglePlayPause(), true);
+  assert.equal(restarts, 1);
+
+  // Exit callback & uiShell delegation
+  const bus = createCommandBus();
+  const ui = createUiShell({ commandBus: bus, doc });
+  ui.attachReplayBar(bar);
+  assert.equal(ui.isReplayBarOpen(), true);
+  assert.equal(ui.exitReplay(), true);
+  assert.equal(exits, 1);
+  bar.dispose();
+  assert.equal(ui.isReplayBarOpen(), false);
+});

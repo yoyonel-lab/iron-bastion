@@ -294,21 +294,46 @@ export function createGamepadController({
     if (rising(PAD.A) && !ui?.activatePauseGamepad?.() && !ui?.activateFocusedButton?.('pause')) closePause();
   }
 
+  function handleReplayPopoverGamepad(dx, dy) {
+    if (dx !== 0 || dy !== 0) ui?.navigateReplayGamepad?.(dx, dy);
+    if (rising(PAD.B)) return ui?.backReplayGamepad?.();
+    if (rising(PAD.A)) ui?.activateReplayGamepad?.();
+  }
+
+  function handleReplayGamepad(dx, dy, curState) {
+    if (rising(PAD.SELECT)) return dispatchOr(commandBus, CMD.REPLAY_EXIT, undefined, () => ui?.exitReplay?.());
+    if (rising(PAD.START)) return ui?.toggleReplayPlayPause?.();
+    if (rising(PAD.Y)) return ui?.toggleReplaySettings?.('speed');
+    if (ui?.isReplaySettingsOpen?.()) return handleReplayPopoverGamepad(dx, dy);
+    if (rising(PAD.B)) return ui?.toggleReplayPlayPause?.();
+    if (rising(PAD.LB)) ui?.jumpReplaySector?.(-1);
+    else if (rising(PAD.RB)) ui?.jumpReplaySector?.(1);
+    if (rising(PAD.TOUCHPAD) && getStateCaps(curState).canPausePhoto)
+      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+    if (dx !== 0 || dy !== 0) ui?.navigateReplayGamepad?.(dx, dy);
+    if (rising(PAD.A)) ui?.activateReplayGamepad?.();
+  }
+
+  function handleEndGamepad(dx, dy, curState) {
+    if (state.endScreenGuardTimer > 0) return;
+    if (dx !== 0 || dy !== 0) ui?.cycleFocus?.('end', dx + dy >= 0 ? 1 : -1);
+    if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end')) dispatchEndPrimary(curState);
+  }
+
   function dispatchMenuMode(pad, curState, dt) {
     const isPause = Boolean(ui?.isPauseOpen?.() || ui?.isSettingsOpen?.());
-    const isTitle = !isPause && (state.attractMode || curState === GAME_STATE.TITLE);
-    const isEnd = !isPause && !isTitle && (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY);
-    if (!isPause && !isTitle && !isEnd) return false;
+    const isReplay = !isPause && curState !== GAME_STATE.PAUSED_PHOTO && Boolean(ui?.isReplayBarOpen?.());
+    const isTitle = !isPause && !isReplay && (state.attractMode || curState === GAME_STATE.TITLE);
+    const isEnd =
+      !isPause && !isReplay && !isTitle && (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY);
+    if (!isPause && !isReplay && !isTitle && !isEnd) return false;
     resetFlightOutputs();
     const raw = readMenuRawDir(pad);
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
     if (isPause) handlePauseGamepad(dir.x, dir.y);
+    else if (isReplay) handleReplayGamepad(dir.x, dir.y, curState);
     else if (isTitle) handleTitleGamepad(dir.x, dir.y);
-    else if (state.endScreenGuardTimer <= 0) {
-      if (dir.x !== 0 || dir.y !== 0) ui?.cycleFocus?.('end', dir.x + dir.y >= 0 ? 1 : -1);
-      if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end'))
-        dispatchEndPrimary(curState);
-    }
+    else handleEndGamepad(dir.x, dir.y, curState);
     return true;
   }
 
