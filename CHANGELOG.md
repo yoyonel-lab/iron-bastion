@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.21.1] - 2026-12-13
+
+### Bug Fixes
+
+- **api,e2e**: wrap telemetry SQLite writes in ib_tx, set busy_timeout first and dump Apache logs on E2E failure (`3e416dd`)
 ## [0.21.0] - 2026-12-13
 
 ### Features
