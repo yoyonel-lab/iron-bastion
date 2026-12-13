@@ -15,6 +15,10 @@ import {
   prefersReducedMotion,
   UI_SCALE_OPTIONS,
   sanitizeUiScale,
+  CONTROL_TUNING_DEFAULTS,
+  DEFAULT_KEY_BINDINGS,
+  isBindableKeyCode,
+  sanitizeKeyBindings,
 } from '../src/core/settings.js';
 
 test('PRESETS and loadSettings / saveSettings round-trip', () => {
@@ -300,4 +304,69 @@ test('T10: uiScale sanitizes to 0.9 / 1.0 / 1.1 and persists cleanly across relo
   assert.equal(loadSettings().uiScale, 0.9);
   saveSettings({ ...defaultSettings, uiScale: 99 });
   assert.equal(loadSettings().uiScale, 1.0);
+});
+
+test('T5 (#89): controls domain defaults, silent legacy migration, deadzone/curve clamping & keyBindings sanitization', () => {
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  assert.equal(defaultSettings.gamepadStickDeadzone, CONTROL_TUNING_DEFAULTS.gamepadStickDeadzone);
+  assert.equal(defaultSettings.gamepadTriggerDeadzone, CONTROL_TUNING_DEFAULTS.gamepadTriggerDeadzone);
+  assert.equal(defaultSettings.gamepadSensitivity, CONTROL_TUNING_DEFAULTS.gamepadSensitivity);
+  assert.equal(defaultSettings.gamepadCurve, CONTROL_TUNING_DEFAULTS.gamepadCurve);
+  assert.deepEqual(defaultSettings.keyBindings, DEFAULT_KEY_BINDINGS);
+
+  // Silent migration from pre-T5 iron_bastion_v6_settings preserves existing settings & injects controls defaults
+  saveSettings({ preset: 'BALANCED', volMaster: 0.42, uiThemeVersion: UI_THEME_VERSION });
+  const migrated = loadSettings();
+  assert.equal(migrated.preset, 'BALANCED');
+  assert.equal(migrated.volMaster, 0.42);
+  assert.equal(migrated.gamepadStickDeadzone, 0.18);
+  assert.equal(migrated.gamepadTriggerDeadzone, 0.08);
+  assert.equal(migrated.gamepadSensitivity, 1.0);
+  assert.equal(migrated.gamepadCurve, 1.25);
+  assert.deepEqual(migrated.keyBindings, DEFAULT_KEY_BINDINGS);
+
+  // Clamping out-of-range / NaN tuning & rejecting reserved/malformed keycodes
+  saveSettings({
+    ...defaultSettings,
+    gamepadStickDeadzone: 0.99,
+    gamepadTriggerDeadzone: -5,
+    gamepadSensitivity: 9,
+    gamepadCurve: 'bad',
+    keyBindings: {
+      fire: 'KeyU',
+      pause: 'Escape',
+      boost: 'F3',
+      lock: 'Escape',
+      nova: '<script>',
+      photo: 'MetaLeft',
+      steerUp: 'KeyI',
+    },
+  });
+  const loaded = loadSettings();
+  assert.equal(loaded.gamepadStickDeadzone, 0.35);
+  assert.equal(loaded.gamepadTriggerDeadzone, 0.02);
+  assert.equal(loaded.gamepadSensitivity, 1.6);
+  assert.equal(loaded.gamepadCurve, 1.25);
+  assert.equal(loaded.keyBindings.fire, 'KeyU');
+  assert.equal(loaded.keyBindings.steerUp, 'KeyI');
+  assert.equal(loaded.keyBindings.pause, 'Escape');
+  assert.equal(loaded.keyBindings.boost, DEFAULT_KEY_BINDINGS.boost);
+  assert.equal(loaded.keyBindings.lock, DEFAULT_KEY_BINDINGS.lock);
+  assert.equal(loaded.keyBindings.nova, DEFAULT_KEY_BINDINGS.nova);
+  assert.equal(loaded.keyBindings.photo, DEFAULT_KEY_BINDINGS.photo);
+
+  assert.equal(isBindableKeyCode('KeyU', 'fire'), true);
+  assert.equal(isBindableKeyCode('Escape', 'pause'), true);
+  assert.equal(isBindableKeyCode('Escape', 'fire'), false);
+  assert.equal(isBindableKeyCode('F11', 'boost'), false);
+  assert.equal(isBindableKeyCode('Tab', 'boost'), false);
+  assert.equal(isBindableKeyCode('ShiftLeft', 'boost'), false);
+  assert.equal(isBindableKeyCode('ControlLeft', 'brake'), false);
+  assert.equal(isBindableKeyCode('AltLeft', 'fire'), false);
+  assert.equal(isBindableKeyCode('', 'fire'), false);
+  assert.deepEqual(sanitizeKeyBindings(null), DEFAULT_KEY_BINDINGS);
 });

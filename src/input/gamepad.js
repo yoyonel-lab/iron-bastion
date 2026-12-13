@@ -19,6 +19,8 @@ export { PAD };
 
 const STICK_DEADZONE = 0.18;
 const TRIGGER_DEADZONE = 0.08;
+const STICK_CURVE = 1.25;
+const STICK_SENSITIVITY = 1.0;
 const MENU_AXIS_THRESHOLD = 0.55;
 const MENU_REPEAT_INITIAL_SEC = 0.36;
 const MENU_REPEAT_RATE_SEC = 0.11;
@@ -29,19 +31,19 @@ const _stickR = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _rawMenuDir = { x: 0, y: 0 };
 const _menuDir = { x: 0, y: 0 };
 const _actEv = { active: false, family: 'xbox', genericAdapter: false, hasInput: false };
+const clampNum = (v, lo, hi, fb) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : fb);
 
-function readTriggerValue(btn) {
+function readTriggerValue(btn, deadzone = TRIGGER_DEADZONE) {
   if (!btn) return 0;
   const raw = typeof btn.value === 'number' ? btn.value : btn.pressed ? 1 : 0;
-  return raw <= TRIGGER_DEADZONE ? 0 : Math.min(1, (raw - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE));
+  return raw <= deadzone ? 0 : Math.min(1, (raw - deadzone) / (1 - deadzone));
 }
 
-function readMenuScrollAxis(pad) {
+function readMenuScrollAxis(pad, stickDz = STICK_DEADZONE, triggerDz = TRIGGER_DEADZONE) {
   const ry = pad.axes?.[3] ?? 0;
-  if (Math.abs(ry) > STICK_DEADZONE)
-    return Math.sign(ry) * ((Math.abs(ry) - STICK_DEADZONE) / (1 - STICK_DEADZONE));
+  if (Math.abs(ry) > stickDz) return Math.sign(ry) * ((Math.abs(ry) - stickDz) / (1 - stickDz));
   const btns = pad.buttons || [];
-  return readTriggerValue(btns[PAD.RT]) - readTriggerValue(btns[PAD.LT]);
+  return readTriggerValue(btns[PAD.RT], triggerDz) - readTriggerValue(btns[PAD.LT], triggerDz);
 }
 
 function firstConnectedPad(pads, excludeIndex = -1) {
@@ -53,15 +55,17 @@ function firstConnectedPad(pads, excludeIndex = -1) {
   return null;
 }
 
-function hasPadActivity(pad) {
+function hasPadActivity(pad, stickDz = STICK_DEADZONE, triggerDz = TRIGGER_DEADZONE) {
   const btns = pad.buttons;
+  const trigThr = Math.max(0.25, triggerDz + 0.1);
   if (btns) {
     for (let i = 0, n = Math.min(PAD_BUTTON_COUNT, btns.length); i < n; i++)
-      if (btns[i]?.pressed || (btns[i]?.value ?? 0) > 0.25) return true;
+      if (btns[i]?.pressed || (btns[i]?.value ?? 0) > trigThr) return true;
   }
   const axes = pad.axes;
+  const axisThr = Math.max(0.35, stickDz + 0.1);
   if (axes) {
-    for (let i = 0, m = Math.min(4, axes.length); i < m; i++) if (Math.abs(axes[i] || 0) > 0.35) return true;
+    for (let i = 0, m = Math.min(4, axes.length); i < m; i++) if (Math.abs(axes[i] || 0) > axisThr) return true;
   }
   return false;
 }
@@ -109,6 +113,7 @@ export function createGamepadController({
   sound,
   sim,
   photo,
+  settings = null,
   ui = null,
   commandBus = null,
   tickInputQueue = null,
@@ -120,6 +125,10 @@ export function createGamepadController({
   const cur = new Uint8Array(PAD_BUTTON_COUNT);
   const prev = new Uint8Array(PAD_BUTTON_COUNT);
   const repeater = createMenuRepeater();
+  const getStickDz = () => clampNum(settings?.gamepadStickDeadzone, 0.05, 0.35, STICK_DEADZONE);
+  const getTriggerDz = () => clampNum(settings?.gamepadTriggerDeadzone, 0.02, 0.3, TRIGGER_DEADZONE);
+  const getCurve = () => clampNum(settings?.gamepadCurve, 0.8, 2.2, STICK_CURVE);
+  const getSensitivity = () => clampNum(settings?.gamepadSensitivity, 0.5, 1.6, STICK_SENSITIVITY);
   let active = false,
     family = state.gamepadFamily || 'xbox',
     genericAdapter = Boolean(state.gamepadGeneric),
@@ -200,7 +209,7 @@ export function createGamepadController({
   }
 
   function readSteer(pad) {
-    computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, STICK_DEADZONE, _stickL);
+    computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, getStickDz(), _stickL, getCurve(), getSensitivity());
     const hasStick = _stickL.x !== 0 || _stickL.y !== 0;
     state.padX = hasStick ? _stickL.x : cur[PAD.RIGHT] - cur[PAD.LEFT];
     state.padY = hasStick ? _stickL.y : cur[PAD.UP] - cur[PAD.DOWN];
@@ -224,8 +233,9 @@ export function createGamepadController({
 
   function handleFlight(pad) {
     const btns = pad.buttons || [];
-    state.padBoost = readTriggerValue(btns[PAD.RT]);
-    state.padBrake = readTriggerValue(btns[PAD.LT]);
+    const trigDz = getTriggerDz();
+    state.padBoost = readTriggerValue(btns[PAD.RT], trigDz);
+    state.padBrake = readTriggerValue(btns[PAD.LT], trigDz);
     state.padBank = cur[PAD.LB] - cur[PAD.RB];
     if (tickInputQueue) {
       if (rising(PAD.LB)) tickInputQueue.queueBankTap(1);
@@ -260,8 +270,12 @@ export function createGamepadController({
 
   function handlePhotoGamepad(pad) {
     state.padX = state.padY = state.padBank = state.padBoost = state.padBrake = 0;
-    computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, STICK_DEADZONE, _stickL);
-    computeStick(pad.axes?.[2] || 0, pad.axes?.[3] || 0, 1, STICK_DEADZONE, _stickR);
+    const stickDz = getStickDz();
+    const trigDz = getTriggerDz();
+    const curve = getCurve();
+    const sens = getSensitivity();
+    computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, stickDz, _stickL, curve, sens);
+    computeStick(pad.axes?.[2] || 0, pad.axes?.[3] || 0, 1, stickDz, _stickR, curve, sens);
     const useR = _stickR.x !== 0 || _stickR.y !== 0;
     const ox = useR ? _stickR.x : _stickL.x,
       oy = useR ? _stickR.y : _stickL.y;
@@ -269,8 +283,8 @@ export function createGamepadController({
     state.padOrbitY = ox === 0 && oy === 0 ? cur[PAD.UP] - cur[PAD.DOWN] : oy;
     const btns = pad.buttons || [];
     state.padOrbitZoom =
-      Math.max(readTriggerValue(btns[PAD.LT]), cur[PAD.LB]) -
-      Math.max(readTriggerValue(btns[PAD.RT]), cur[PAD.RB]);
+      Math.max(readTriggerValue(btns[PAD.LT], trigDz), cur[PAD.LB]) -
+      Math.max(readTriggerValue(btns[PAD.RT], trigDz), cur[PAD.RB]);
     if (rising(PAD.Y))
       dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
     if (rising(PAD.X) || rising(PAD.R3))
@@ -361,7 +375,7 @@ export function createGamepadController({
     else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
     else handleEndGamepad(dir.x, dir.y, curState);
     if (mode === 'pause' || mode === 'replays' || mode === 'title') {
-      const scrollAxis = readMenuScrollAxis(pad);
+      const scrollAxis = readMenuScrollAxis(pad, getStickDz(), getTriggerDz());
       if (scrollAxis !== 0) ui?.scrollMenuGamepad?.(scrollAxis * MENU_SCROLL_PX_PER_SEC * dt);
     }
     return true;
@@ -369,7 +383,7 @@ export function createGamepadController({
 
   function tryColdActivate() {
     const coldPad = firstConnectedPad(getPads());
-    if (!coldPad || !hasPadActivity(coldPad)) return null;
+    if (!coldPad || !hasPadActivity(coldPad, getStickDz(), getTriggerDz())) return null;
     active = inputNotified = true;
     syncFamily(coldPad);
     emitActivity(true, family, true);
@@ -391,9 +405,10 @@ export function createGamepadController({
     }
     syncFamily(pad);
     const anyRising = sampleButtons(pad);
+    const axisThr = Math.max(0.35, getStickDz() + 0.1);
     if (
       !inputNotified &&
-      (anyRising || Math.abs(pad.axes?.[0] || 0) > 0.35 || Math.abs(pad.axes?.[1] || 0) > 0.35)
+      (anyRising || Math.abs(pad.axes?.[0] || 0) > axisThr || Math.abs(pad.axes?.[1] || 0) > axisThr)
     ) {
       inputNotified = true;
       emitActivity(true, family, true);

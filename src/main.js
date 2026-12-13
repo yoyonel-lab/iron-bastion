@@ -777,7 +777,10 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
     },
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
     onOpenSettings: () => refs.telemetry?.noteUiOpen?.('settings'),
-    onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
+    onTabChange: (isOpen, tab) => {
+      shipPreview.setActive(isOpen && tab === 'ship');
+      if (!isOpen || tab !== 'controls') refs.settingsPanel?.cancelKeyCapture?.();
+    },
   });
   const persistOnBg = (keepalive = false) => {
     replayCloud.flushPendingSync({ keepalive });
@@ -1022,10 +1025,13 @@ function wireUiAndControls(b) {
       onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
     })
   ));
+  state.keyBindings = settings.keyBindings;
+  refs.state = state;
   const inputBase = {
     state,
     kin,
     keys,
+    settings,
     sound: audio,
     sim,
     photo,
@@ -1036,7 +1042,6 @@ function wireUiAndControls(b) {
   };
   const touch = (refs.touch = createTouchControls({
     ...inputBase,
-    settings,
     onTouchWake: () => refs.gamepad.resetInputNotified(),
   }));
   const gamepad = (refs.gamepad = createGamepadController({
@@ -1064,6 +1069,7 @@ function wireUiAndControls(b) {
       })
     )
   );
+  uiShell.syncKeyBindings?.(settings.keyBindings);
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
   mobileShell.suppressGestures();
   mobileShell.bindTriggers(MOBILE_TRIGGERS);
@@ -1161,7 +1167,11 @@ async function boot() {
   dynScale = gfx.applyDynamicResScale;
   settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
   settingsStore.subscribe('audio', () => audio.applySettings());
-  settingsStore.subscribe('controls', () => refs.touch.applySettings());
+  settingsStore.subscribe('controls', (cfg) => {
+    if (refs.state) refs.state.keyBindings = cfg.keyBindings;
+    refs.touch.applySettings();
+    refs.uiShell?.syncKeyBindings?.(cfg.keyBindings);
+  });
   syncBootGpuProfile(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
   applyUrlGraphicOverrides(urlParams, settings, gfx);
   const spCfg = {

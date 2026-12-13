@@ -1,6 +1,6 @@
-import { blurActiveControl } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/settings.js';
 import { CMD } from '../core/commandBus.js';
-import { detectAzertyLayout } from '../core/keyboardLayout.js';
+import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 
@@ -82,19 +82,14 @@ const setKbdBadges = (doc, id, items, fallbackText = items.join(' · ')) => {
   }
 };
 
-function applyControlsKeyLabels(doc, isAzerty) {
-  setKbdBadges(
-    doc,
-    'ctrl-steer-kbd',
-    isAzerty ? ['ZQSD', 'ARROWS'] : ['WASD', 'ZQSD', 'ARROWS'],
-    isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS'
-  );
-  setKbdBadges(
-    doc,
-    'ctrl-roll-kbd',
-    isAzerty ? ['A', 'E', '×2'] : ['Q', 'E', '×2'],
-    isAzerty ? 'A / E (AZERTY) [Hold / 2\u00d7]' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]'
-  );
+function applyControlsKeyLabels(doc, isAzerty, keyBindings = DEFAULT_KEY_BINDINGS) {
+  const b = buildControlKeyBadges(keyBindings, isAzerty);
+  setKbdBadges(doc, 'ctrl-steer-kbd', b.steer, b.steerText);
+  setKbdBadges(doc, 'ctrl-fire-kbd', b.fireRef);
+  setKbdBadges(doc, 'ctrl-roll-kbd', b.roll, b.rollText);
+  setKbdBadges(doc, 'ctrl-boost-kbd', b.boost);
+  setKbdBadges(doc, 'ctrl-nova-kbd', b.novaRef);
+  setKbdBadges(doc, 'ctrl-photo-kbd', b.photoRef);
 }
 
 /** Unified DOM UI Shell: menu/HUD button bindings, focus cycling, HUD status pills & commandBus dispatch. */
@@ -120,6 +115,8 @@ export function createUiShell({
     boundPauseMenu = pauseMenu,
     boundReplayBar = null,
     boundReplaysModal = null;
+  let isAzerty = isAzertyLocale(nav);
+  let currentKeyBindings = DEFAULT_KEY_BINDINGS;
 
   const setGamepadNav = (on) => doc?.body?.classList?.toggle?.('gamepad-nav', Boolean(on));
 
@@ -177,7 +174,10 @@ export function createUiShell({
     });
   }
 
-  detectAzertyLayout(nav, (isAz) => applyControlsKeyLabels(doc, isAz));
+  detectAzertyLayout(nav, (isAz) => {
+    isAzerty = isAz;
+    applyControlsKeyLabels(doc, isAzerty, currentKeyBindings);
+  });
   doc?.addEventListener?.('pointerdown', () => setGamepadNav(false), { passive: true });
 
   return {
@@ -226,6 +226,11 @@ export function createUiShell({
       doc?.getElementById?.('ctrl-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !isGeneric);
       boundStartScreen?.syncInputChip?.();
     },
+    syncKeyBindings: (keyBindings) => {
+      currentKeyBindings = keyBindings || DEFAULT_KEY_BINDINGS;
+      applyControlsKeyLabels(doc, isAzerty, currentKeyBindings);
+      boundStartScreen?.syncKeyBindings?.(currentKeyBindings);
+    },
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
     syncReplayButtons: (forceHasReplay) => {
       boundStartScreen?.syncReplayButtons?.();
@@ -250,11 +255,12 @@ export function createUiShell({
     isSt4dOpen: () => Boolean(isSt4dOpen()),
     isRevealOpen: () => Boolean(isRevealOpen()),
     exitReveal: () => exitReveal(),
-    handlePauseEscape: () => Boolean(boundPauseMenu?.handleEscape?.()),
+    handlePauseEscape: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.handleEscape?.()),
     handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
     handleReplaysEscape: () => Boolean(boundReplaysModal?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
     handleDialogKeydown: (e) => {
+      if (settingsPanel?.handleCaptureKeydown?.(e)) return true;
       if (e?.code === 'Escape' && boundReplayBar?.handleEscape?.()) {
         e.preventDefault?.();
         return true;
@@ -286,7 +292,7 @@ export function createUiShell({
       return true;
     },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
-    backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),
+    backPauseGamepad: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.backGamepad?.()),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
     toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
     jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),

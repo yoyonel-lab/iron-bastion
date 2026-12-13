@@ -1545,4 +1545,116 @@ test('T8 (#92): mountSettingsDom mounts DS2/DS4 gamepad guide with adapter hint 
   assert.match(text, /DS2.*DS4/i);
   assert.match(text, /binary/i);
   assert.match(text, /rumble/i);
+  assert.ok(
+    nodes.find((n) => n.id === 'ctrl-key-remap'),
+    'CONTROLS tab must mount #ctrl-key-remap'
+  );
+  assert.ok(
+    nodes.find((n) => n.id === 'btn-reset-keybindings'),
+    'CONTROLS tab must mount #btn-reset-keybindings'
+  );
+  assert.ok(
+    nodes.find((n) => n.id === 'set-pad-stick-dz'),
+    'CONTROLS tab must mount #set-pad-stick-dz'
+  );
+  assert.ok(
+    nodes.find((n) => n.id === 'set-pad-trig-dz'),
+    'CONTROLS tab must mount #set-pad-trig-dz'
+  );
+  assert.ok(
+    nodes.find((n) => n.id === 'set-pad-sens'),
+    'CONTROLS tab must mount #set-pad-sens'
+  );
+  assert.ok(
+    nodes.find((n) => n.id === 'set-pad-curve'),
+    'CONTROLS tab must mount #set-pad-curve'
+  );
+});
+
+test('T5 (#89): settingsPanel key capture, ESC cancel, reserved-key guard, conflict banner & reset work end-to-end', () => {
+  const { makeEl } = createDomMock();
+  const fireBtn = attachAttrs(makeEl('button'));
+  fireBtn.id = 'btn-remap-fire';
+  fireBtn.dataset.remapAction = 'fire';
+  const fireKbd = makeEl('kbd');
+  fireKbd.textContent = 'J';
+  fireBtn.querySelector = (s) => (s === '.remap-kbd' ? fireKbd : null);
+
+  const boostBtn = attachAttrs(makeEl('button'));
+  boostBtn.id = 'btn-remap-boost';
+  boostBtn.dataset.remapAction = 'boost';
+  const boostKbd = makeEl('kbd');
+  boostKbd.textContent = 'SPACE';
+  boostBtn.querySelector = (s) => (s === '.remap-kbd' ? boostKbd : null);
+
+  const resetKeysBtn = attachAttrs(makeEl('button'));
+  resetKeysBtn.id = 'btn-reset-keybindings';
+  const resetPadBtn = attachAttrs(makeEl('button'));
+  resetPadBtn.id = 'btn-reset-gamepad-tuning';
+  const conflictBanner = makeEl('div');
+  conflictBanner.id = 'ctrl-remap-conflict';
+  const statusEl = makeEl('div');
+  statusEl.id = 'ctrl-remap-status';
+  const layoutChip = makeEl('span');
+  layoutChip.id = 'ctrl-kbd-layout-chip';
+  const svgDz = makeEl('text');
+  svgDz.id = 'pad-svg-dz-label';
+
+  const origById = document.getElementById.bind(document);
+  const byId = new Map([
+    ['btn-remap-fire', fireBtn],
+    ['btn-remap-boost', boostBtn],
+    ['btn-reset-keybindings', resetKeysBtn],
+    ['btn-reset-gamepad-tuning', resetPadBtn],
+    ['ctrl-remap-conflict', conflictBanner],
+    ['ctrl-remap-status', statusEl],
+    ['ctrl-kbd-layout-chip', layoutChip],
+    ['pad-svg-dz-label', svgDz],
+  ]);
+  document.getElementById = (id) => byId.get(id) || origById(id);
+  const origQsa = document.querySelectorAll.bind(document);
+  document.querySelectorAll = (sel) =>
+    sel === '.remap-btn[data-remap-action]' ? [fireBtn, boostBtn] : origQsa(sel);
+
+  const settings = { ...defaultSettings, keyBindings: { ...defaultSettings.keyBindings } };
+  const store = createSettingsStore(settings, { persist: () => {} });
+  const panel = initSettingsAndProfiler({ settingsStore: store });
+
+  assert.equal(panel.isCapturingKey(), false);
+  assert.equal(conflictBanner.classList.contains('is-hidden'), true);
+
+  // 1. Enter capture mode & cancel with Escape (keeps Pause open)
+  fireBtn.click();
+  assert.equal(panel.isCapturingKey(), true);
+  assert.equal(fireKbd.textContent, 'PRESS KEY…');
+  assert.equal(panel.handleCaptureKeydown({ code: 'Escape', preventDefault() {}, stopPropagation() {} }), true);
+  assert.equal(panel.isCapturingKey(), false);
+  assert.equal(fireKbd.textContent, 'J');
+
+  // 2. Enter capture mode, reject reserved F3, then bind Space -> conflict with boost!
+  fireBtn.click();
+  assert.equal(panel.handleCaptureKeydown({ code: 'F3', preventDefault() {}, stopPropagation() {} }), true);
+  assert.equal(panel.isCapturingKey(), true);
+  assert.match(statusEl.textContent, /reserved/i);
+
+  assert.equal(panel.handleCaptureKeydown({ code: 'Space', preventDefault() {}, stopPropagation() {} }), true);
+  assert.equal(panel.isCapturingKey(), false);
+  assert.equal(settings.keyBindings.fire, 'Space');
+  assert.equal(fireBtn.classList.contains('is-conflict'), true);
+  assert.equal(boostBtn.classList.contains('is-conflict'), true);
+  assert.equal(conflictBanner.classList.contains('is-hidden'), false);
+  assert.match(conflictBanner.textContent, /SPACE/i);
+
+  // 3. Reset keys clears conflict banner & restores default keyBindings
+  resetKeysBtn.click();
+  assert.equal(settings.keyBindings.fire, 'KeyJ');
+  assert.equal(conflictBanner.classList.contains('is-hidden'), true);
+  assert.equal(fireBtn.classList.contains('is-conflict'), false);
+
+  // 4. Deadzone update syncs SVG label & reset gamepad restores 18%
+  store.patch({ gamepadStickDeadzone: 0.3 });
+  assert.equal(svgDz.textContent, 'Flight Steer (DZ 30%)');
+  resetPadBtn.click();
+  assert.equal(settings.gamepadStickDeadzone, 0.18);
+  assert.equal(svgDz.textContent, 'Flight Steer (DZ 18%)');
 });

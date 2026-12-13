@@ -22,7 +22,12 @@ import {
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';
-import { resolveRawBankInput, resolveRawSteerInput } from '../input/steer.js';
+import {
+  resolveRawBankInput,
+  resolveRawBrakeInput,
+  resolveRawBoostInput,
+  resolveRawSteerInput,
+} from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } from './replaySeek.js';
 
 export { LAST_REPLAY_STORAGE_KEY };
@@ -200,8 +205,8 @@ export function createReplayRecorder(cfg) {
       });
     } else {
       const steer = resolveRawSteerInput(keys, state);
-      const boost = keys.has('Space') ? 1 : state.padBoost || 0;
-      const brake = keys.has('KeyC') ? 1 : state.padBrake || 0;
+      const boost = resolveRawBoostInput(keys, state);
+      const brake = resolveRawBrakeInput(keys, state);
       Object.assign(_commitArgs, {
         steerX: steer.x,
         steerY: steer.y,

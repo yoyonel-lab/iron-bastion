@@ -4,7 +4,7 @@ import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
-import { resolveSteerInput, resolveBankInput } from '../input/steer.js';
+import { resolveSteerInput, resolveBankInput, resolveBoostInput, resolveBrakeInput } from '../input/steer.js';
 import { createCameraDirector } from './cameraDirector.js';
 
 export const BANK_TILT_ANGLE = 1.42;
@@ -28,8 +28,8 @@ function copyPoolPrev(pool, withQuat) {
   }
 }
 function readThrustControl(keys, state) {
-  const boost = state.tickInput?.active ? state.tickInput.boost : keys.has('Space') ? 1 : state.padBoost || 0;
-  const brake = state.tickInput?.active ? state.tickInput.brake : keys.has('KeyC') ? 1 : state.padBrake || 0;
+  const boost = resolveBoostInput(keys, state);
+  const brake = resolveBrakeInput(keys, state);
   const boostAmt = state.boost > 2 ? clamp(boost, 0, 1) : 0;
   return { boostAmt, brakeAmt: boostAmt > 0.05 ? 0 : clamp(brake, 0, 1) };
 }

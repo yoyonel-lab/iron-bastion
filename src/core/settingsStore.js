@@ -1,4 +1,12 @@
-import { PRESETS, UI_THEME_PRESETS, buildOptimalSettingsForGpuProfile, saveSettings } from './settings.js';
+import {
+  CONTROL_TUNING_DEFAULTS,
+  DEFAULT_KEY_BINDINGS,
+  PRESETS,
+  UI_THEME_PRESETS,
+  buildOptimalSettingsForGpuProfile,
+  sanitizeKeyBindings,
+  saveSettings,
+} from './settings.js';
 import { ARWING_LIVERIES } from './arwingLiveries.js';
 
 const keySet = (s) => Object.freeze(new Set(s.split(' ')));
@@ -19,7 +27,9 @@ export const SETTING_DOMAINS = Object.freeze({
   audio: keySet(
     'preset volMaster volSfx volBgm volComms sfxSubGain sfxReverbMix sfxDelayMix audioSpatial audioDucking bgmOrchestral audioMaxVoices'
   ),
-  controls: keySet('touchScale touchOpacity touchLeftHanded haptics autoFire'),
+  controls: keySet(
+    'touchScale touchOpacity touchLeftHanded haptics autoFire gamepadStickDeadzone gamepadTriggerDeadzone gamepadSensitivity gamepadCurve keyBindings'
+  ),
   ui: keySet(
     'hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur reduceMotion uiScale showFps telemetry replayCloud'
   ),
@@ -67,6 +77,7 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     if (!keys.length) return settings;
     const prevMsaa = settings.msaa;
     Object.assign(settings, partial);
+    if (Object.hasOwn(partial, 'keyBindings')) settings.keyBindings = sanitizeKeyBindings(partial.keyBindings);
     if (!preserveCeiling && Object.hasOwn(partial, 'resScale')) settings.resCeiling = settings.resScale;
     const domains = resolveDomainsForKeys(keys);
     if (markCustom) {
@@ -143,6 +154,22 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     return true;
   }
 
+  function resetKeyBindings() {
+    settings.keyBindings = { ...DEFAULT_KEY_BINDINGS };
+    commit({ rebuildTarget: false, domains: ['controls'], changedKeys: ['keyBindings'] });
+    return settings.keyBindings;
+  }
+
+  function resetGamepadTuning() {
+    Object.assign(settings, CONTROL_TUNING_DEFAULTS);
+    commit({
+      rebuildTarget: false,
+      domains: ['controls'],
+      changedKeys: Object.keys(CONTROL_TUNING_DEFAULTS),
+    });
+    return settings;
+  }
+
   function subscribe(domain, fn) {
     const list = listeners.get(domain);
     if (!list || typeof fn !== 'function') return () => {};
@@ -161,6 +188,8 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     applyGpuProfileDefaults,
     applyThemePreset,
     applyShipLiveryPreset,
+    resetKeyBindings,
+    resetGamepadTuning,
     commit,
     subscribe,
   };

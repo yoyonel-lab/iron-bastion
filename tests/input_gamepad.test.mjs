@@ -16,7 +16,13 @@ function makePad(id = 'Xbox Wireless Controller (STANDARD GAMEPAD)', index = 0) 
   };
 }
 
-function setup({ ui = null, commandBus = null, onActivityChange = null, padId = undefined } = {}) {
+function setup({
+  ui = null,
+  commandBus = null,
+  onActivityChange = null,
+  padId = undefined,
+  settings = null,
+} = {}) {
   createDomMock();
   const { state, kin, keys } = createGameState();
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
@@ -61,6 +67,7 @@ function setup({ ui = null, commandBus = null, onActivityChange = null, padId = 
     sound,
     sim,
     photo,
+    settings,
     ui,
     commandBus,
     onActivityChange,
@@ -670,4 +677,34 @@ test('T8 (#92): Right Stick Y and L2/R2 scroll open Pause/Settings panels smooth
   t.press(PAD.RT, true, 1);
   t.ctl.poll(0.1);
   assert.ok(scrollDeltas.at(-1) > 40, 'R2/RT scrolls down (DS2 single-stick fallback)');
+});
+
+test('T5 (#89): live gamepad stick deadzone, trigger deadzone, sensitivity and response curve suppress drift in flight', () => {
+  const settings = {
+    gamepadStickDeadzone: 0.32,
+    gamepadTriggerDeadzone: 0.25,
+    gamepadSensitivity: 1.0,
+    gamepadCurve: 1.25,
+  };
+  const t = setup({ settings });
+  t.connect();
+  forceGameState(t.state, GAME_STATE.CORRIDOR_PLAY);
+
+  // Aging DS2 stick drift (0.28) is suppressed when stick deadzone is raised to 0.32
+  t.pad().axes[0] = 0.28;
+  t.press(PAD.RT, true, 0.2); // below trigger deadzone 0.25
+  t.ctl.poll(0.016);
+  assert.equal(t.state.padX, 0, 'stick drift <= deadzone must yield 0');
+  assert.equal(t.state.padBoost, 0, 'trigger value <= trigger deadzone must yield 0');
+
+  // Lower deadzone + higher sensitivity + linear curve (1.0) immediately increases response
+  settings.gamepadStickDeadzone = 0.1;
+  settings.gamepadTriggerDeadzone = 0.05;
+  settings.gamepadCurve = 1.0;
+  settings.gamepadSensitivity = 1.4;
+  t.pad().axes[0] = 0.5;
+  t.press(PAD.RT, true, 0.5);
+  t.ctl.poll(0.016);
+  assert.ok(t.state.padX > 0.6, `expected sensitive linear response > 0.6, got ${t.state.padX}`);
+  assert.ok(t.state.padBoost > 0.4, `expected analog trigger > 0.4, got ${t.state.padBoost}`);
 });

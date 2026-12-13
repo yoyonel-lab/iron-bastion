@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultSettings, UI_THEME_PRESETS } from '../src/core/settings.js';
+import {
+  CONTROL_TUNING_DEFAULTS,
+  DEFAULT_KEY_BINDINGS,
+  defaultSettings,
+  UI_THEME_PRESETS,
+} from '../src/core/settings.js';
 import { createSettingsStore, SETTING_DOMAINS } from '../src/core/settingsStore.js';
 import { createDynamicResScaler } from '../src/app/dynamicResScaler.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
@@ -95,6 +100,47 @@ test('createSettingsStore preserves live settings reference and routes notificat
   unsubGfx(); // idempotent
   store.patch({ exposure: 1.1 });
   assert.equal(hits.graphics, gfxBeforeUnsub);
+});
+
+test('T5 (#89): controls domain routes deadzone/curve/keyBindings without notifying graphics or audio, and resets cleanly', () => {
+  const settings = { ...defaultSettings, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
+  let persists = 0;
+  const store = createSettingsStore(settings, { persist: () => persists++ });
+  const hits = { graphics: 0, audio: 0, controls: 0, ui: 0 };
+  for (const d of Object.keys(hits)) store.subscribe(d, () => hits[d]++);
+
+  for (const k of [
+    'gamepadStickDeadzone',
+    'gamepadTriggerDeadzone',
+    'gamepadSensitivity',
+    'gamepadCurve',
+    'keyBindings',
+  ])
+    assert.ok(SETTING_DOMAINS.controls.has(k), `controls domain must contain ${k}`);
+
+  store.patch({ gamepadStickDeadzone: 0.28, gamepadCurve: 1.6, gamepadSensitivity: 1.25 });
+  assert.equal(hits.controls, 1);
+  assert.equal(hits.graphics, 0);
+  assert.equal(hits.audio, 0);
+  assert.equal(hits.ui, 0);
+
+  // Patching keyBindings sanitizes invalid entries automatically
+  store.patch({ keyBindings: { ...settings.keyBindings, fire: 'KeyU', boost: 'F2' } });
+  assert.equal(settings.keyBindings.fire, 'KeyU');
+  assert.equal(settings.keyBindings.boost, DEFAULT_KEY_BINDINGS.boost);
+  assert.equal(hits.controls, 2);
+
+  store.resetKeyBindings();
+  assert.deepEqual(settings.keyBindings, DEFAULT_KEY_BINDINGS);
+  assert.equal(hits.controls, 3);
+
+  store.resetGamepadTuning();
+  assert.equal(settings.gamepadStickDeadzone, CONTROL_TUNING_DEFAULTS.gamepadStickDeadzone);
+  assert.equal(settings.gamepadTriggerDeadzone, CONTROL_TUNING_DEFAULTS.gamepadTriggerDeadzone);
+  assert.equal(settings.gamepadSensitivity, CONTROL_TUNING_DEFAULTS.gamepadSensitivity);
+  assert.equal(settings.gamepadCurve, CONTROL_TUNING_DEFAULTS.gamepadCurve);
+  assert.equal(hits.controls, 4);
+  assert.equal(persists, 4);
 });
 
 test('createDynamicResScaler scales down under fpsFloor and recovers up to resCeiling', () => {

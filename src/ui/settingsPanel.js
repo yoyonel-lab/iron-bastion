@@ -1,10 +1,20 @@
 import { ARWING_LIVERIES, normalizeHexColor } from '../core/arwingLiveries.js';
 import {
+  DEFAULT_KEY_BINDINGS,
   blurActiveControl,
   deriveReplaySurfaceAlphas,
+  isBindableKeyCode,
   resolveSunMode,
   sanitizeUiScale,
 } from '../core/settings.js';
+import {
+  KEY_BINDING_SPECS,
+  detectAzertyLayout,
+  detectKeyBindingConflicts,
+  formatKeyCode,
+  isAzertyLocale,
+  isDefaultKeyBindings,
+} from '../core/keyboardLayout.js';
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
@@ -38,6 +48,10 @@ const SLIDER_DEFS = [
   ['sfx-sub', 'sfxSubGain', fmtPct, ''],
   ['sfx-rev', 'sfxReverbMix', fmtPct, ''],
   ['sfx-del', 'sfxDelayMix', fmtPct, ''],
+  ['pad-stick-dz', 'gamepadStickDeadzone', fmtPct, '', 0.18],
+  ['pad-trig-dz', 'gamepadTriggerDeadzone', fmtPct, '', 0.08],
+  ['pad-sens', 'gamepadSensitivity', (v) => `${Number(v).toFixed(2)}x`, '', 1.0],
+  ['pad-curve', 'gamepadCurve', fmtFixed2, '', 1.25],
   ['touch-scale', 'touchScale', fmtPct, ''],
   ['touch-opacity', 'touchOpacity', fmtPct, ''],
   ['hud-opacity', 'hudBgOpacity', fmtPct, 't', 0.25],
@@ -126,6 +140,12 @@ const TAB_SCHEMAS = {
   controls: [
     'btns|AIM MODE|Toggle between keyboard steering and mouse reticle aim [M]|input-mode-pill,chip cy bf-chip-btn,MODE: KEYBOARD,Press M to toggle|single',
     'tog|HAPTIC FEEDBACK|Haptic Feedback|data-setting-bool=haptics|Gamepad rumble and mobile vibration on impacts',
+    { keyRemap: true },
+    'sl|pad-stick-dz|GAMEPAD STICK DEADZONE|0.05,0.35,0.01,0.18,18%|Radial stick deadzone — increase to eliminate drift on aging DS2/DS4 pads',
+    'sl|pad-trig-dz|GAMEPAD TRIGGER DEADZONE|0.02,0.30,0.01,0.08,8%|L2/R2 (LT/RT) analog activation threshold for boost & brake',
+    'sl|pad-sens|GAMEPAD SENSITIVITY|0.50,1.60,0.05,1.00,1.00x|Stick steering gain multiplier',
+    'sl|pad-curve|GAMEPAD RESPONSE CURVE|0.80,2.20,0.05,1.25,1.25|Exponent (1.00 = linear, >1.25 = finer center precision)',
+    'btns|GAMEPAD TUNING|Restore default deadzone (18% / 8%), sensitivity (1.00x) and curve (1.25)|btn-reset-gamepad-tuning,chip bf-chip-btn,RESET GAMEPAD,Reset gamepad deadzone & curve defaults|single',
     'tog|TOUCH AUTO-FIRE|Touch Auto-Fire|data-setting-bool=autoFire|Hold FIRE to lock homing missiles on touch screens',
     'seg|TOUCH HANDEDNESS|Touch Handedness|false:Right*;true:Left|data-setting=touchLeftHanded;data-type=bool|Virtual flight stick side on touch screens',
     'sl|touch-scale|TOUCH CONTROL SIZE|0.7,1.4,0.05,1,100%|Virtual stick & button scale',
@@ -284,16 +304,60 @@ const renderRowStr = (doc, line) => {
   return ROW_RENDERERS[parts[0]](doc, parts);
 };
 
+function renderKeyRemap(doc) {
+  const card = mk(doc, 'div', 'pause-remap-card', '', {
+    id: 'ctrl-key-remap',
+    'aria-label': 'Keyboard Remapping',
+  });
+  const head = mk(doc, 'div', 'pause-guide-head');
+  const headRight = mk(doc, 'div', 'p-ctrl-inline');
+  headRight.append(
+    mk(doc, 'span', 'chip cy', 'QWERTY AUTO', { id: 'ctrl-kbd-layout-chip' }),
+    mk(doc, 'button', 'chip bf-chip-btn', 'RESET KEYS', {
+      type: 'button',
+      id: 'btn-reset-keybindings',
+      title: 'Restore default keyboard bindings (preserves AZERTY/QWERTY auto)',
+    })
+  );
+  head.append(mk(doc, 'span', 'lbl small pause-ref-title', 'KEYBOARD BINDINGS (CLICK TO REMAP)'), headRight);
+  const conflictBanner = mk(doc, 'div', 'remap-conflict-banner is-hidden', '', {
+    id: 'ctrl-remap-conflict',
+    role: 'alert',
+  });
+  const statusHint = mk(doc, 'div', 'remap-status is-hidden', '', {
+    id: 'ctrl-remap-status',
+    role: 'status',
+    'aria-live': 'polite',
+  });
+  const grid = mk(doc, 'div', 'remap-grid');
+  for (const spec of KEY_BINDING_SPECS) {
+    const btn = mk(doc, 'button', 'remap-btn', '', {
+      type: 'button',
+      id: `btn-remap-${spec.action}`,
+      'data-remap-action': spec.action,
+      'aria-pressed': 'false',
+      'aria-label': `${spec.label}: ${formatKeyCode(spec.defaultCode, false)}`,
+    });
+    btn.append(
+      mk(doc, 'span', 'remap-act', spec.label),
+      mk(doc, 'kbd', 'remap-kbd', formatKeyCode(spec.defaultCode, false))
+    );
+    grid.appendChild(btn);
+  }
+  card.append(head, conflictBanner, statusHint, grid);
+  return card;
+}
+
 function renderFlightRef(doc) {
   const ref = mk(doc, 'div', 'pause-flight-ref', '', { 'aria-label': 'Flight Controls Reminder' });
   const grid = mk(doc, 'div', 'pause-ref-grid');
   for (const spec of [
     'STEER|WASD;ZQSD;ARROWS|ctrl-steer-kbd',
-    'FIRE / LOCK|LMB;J;RMB hold',
+    'FIRE / LOCK|LMB;J;RMB hold|ctrl-fire-kbd',
     'BANK / ROLL|Q;E;×2|ctrl-roll-kbd',
-    'BOOST / BRAKE|SPACE;C',
-    'NOVA / COMMS|B;L;X',
-    'PHOTO / PAUSE|P;ESC',
+    'BOOST / BRAKE|SPACE;C|ctrl-boost-kbd',
+    'NOVA / COMMS|B;L;X|ctrl-nova-kbd',
+    'PHOTO / PAUSE|P;ESC|ctrl-photo-kbd',
     'GAMEPAD|A B X Y;LB RB LT RT;VIEW / MENU|ctrl-gamepad-ref|wide',
   ]) {
     const [k, kbds, id, wide] = spec.split('|');
@@ -375,7 +439,7 @@ const PAD_SVG_CALLOUTS = [
   ['M174 34 H259 V47', 166, 37, 'end', 'L1 / L2  (LB / LT)', 'Bank·Roll · Brake (binary DS2)', 'pad-k-amber'],
   ['M174 71 H277', 166, 70, 'end', 'SHARE  (VIEW)', 'Photo Mode · Hide UI', ''],
   ['M174 98 H237', 166, 101, 'end', 'D-PAD', 'Menu & Backup Steer', ''],
-  ['M174 132 H290', 166, 135, 'end', 'L-STICK / L3', 'Flight Steer (DZ 18%)', 'pad-k-cy'],
+  ['M174 132 H290', 166, 135, 'end', 'L-STICK / L3', 'Flight Steer (DZ 18%)', 'pad-k-cy', 'pad-svg-dz-label'],
   ['M340 34 V74', 340, 17, 'middle', 'TOUCHPAD', 'Photo Mode · Hide HUD', ''],
   ['M506 34 H421 V47', 514, 37, 'start', 'R1 / R2  (RB / RT)', 'Bank·Roll · Boost (binary DS2)', 'pad-k-amber'],
   ['M506 71 H403', 514, 70, 'start', 'OPTIONS  (MENU)', 'Pause · Resume · Retry', ''],
@@ -398,17 +462,12 @@ function buildGamepadSvg(doc) {
     [426, 116, '×'],
   ])
     svg.appendChild(mkSvg(doc, 'text', { x, y, 'text-anchor': 'middle', class: 'pad-glyph' }, glyph));
-  for (const [d, x, y, anchor, keyTxt, actTxt, cls] of PAD_SVG_CALLOUTS) {
+  for (const [d, x, y, anchor, keyTxt, actTxt, cls, actId] of PAD_SVG_CALLOUTS) {
     svg.appendChild(mkSvg(doc, 'path', { d, class: 'pad-leader' }));
     svg.appendChild(mkSvg(doc, 'text', { x, y, 'text-anchor': anchor, class: `pad-k ${cls}`.trim() }, keyTxt));
-    svg.appendChild(
-      mkSvg(
-        doc,
-        'text',
-        { x, y: anchor === 'middle' ? y + 11 : y + 13, 'text-anchor': anchor, class: 'pad-act' },
-        actTxt
-      )
-    );
+    const actAttrs = { x, y: anchor === 'middle' ? y + 11 : y + 13, 'text-anchor': anchor, class: 'pad-act' };
+    if (actId) actAttrs.id = actId;
+    svg.appendChild(mkSvg(doc, 'text', actAttrs, actTxt));
   }
   return svg;
 }
@@ -577,6 +636,7 @@ function renderSpecialItem(doc, item) {
     );
     return row;
   }
+  if (item.keyRemap) return renderKeyRemap(doc);
   if (item.flightRef) return renderFlightRef(doc);
   if (item.gamepadGuide) return renderGamepadGuide(doc);
   return item.liveries ? renderLiveries(doc) : renderShipColors(doc);
@@ -846,6 +906,152 @@ function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
   return advice;
 }
 
+const SPEC_BY_ACTION = Object.freeze(Object.fromEntries(KEY_BINDING_SPECS.map((s) => [s.action, s])));
+
+function formatConflictSummary(conflicts, isAzerty) {
+  const parts = [];
+  for (const [code, actions] of Object.entries(conflicts.byCode)) {
+    const names = actions.map((a) => SPEC_BY_ACTION[a]?.shortLabel || a).join(', ');
+    parts.push(`${formatKeyCode(code, isAzerty)} → ${names}`);
+  }
+  return parts.length ? `⚠ KEY CONFLICT: ${parts.join(' · ')}` : '';
+}
+
+function syncRemapButton(btn, bindings, conflicts, capturingAction, isAzerty) {
+  const action = btn.dataset.remapAction;
+  const spec = SPEC_BY_ACTION[action];
+  if (!spec) return;
+  const isCap = capturingAction === action;
+  const conflictPeers = conflicts.byAction[action] || null;
+  const keyLbl = formatKeyCode(bindings[action] || spec.defaultCode, isAzerty);
+  btn.classList?.toggle?.('is-capturing', isCap);
+  btn.classList?.toggle?.('is-conflict', Boolean(conflictPeers));
+  btn.setAttribute?.('aria-pressed', String(isCap));
+  const kbd = btn.querySelector?.('.remap-kbd');
+  if (kbd) kbd.textContent = isCap ? 'PRESS KEY…' : keyLbl;
+  const peerNames = conflictPeers?.map((a) => SPEC_BY_ACTION[a]?.label || a).join(', ');
+  const aria = isCap
+    ? `${spec.label}: listening for key, press Escape to cancel`
+    : peerNames
+      ? `${spec.label}: ${keyLbl} (conflict with ${peerNames})`
+      : `${spec.label}: ${keyLbl}`;
+  btn.setAttribute?.('aria-label', aria);
+  btn.title = peerNames ? `Conflict with ${peerNames}` : `Remap ${spec.label}`;
+}
+
+function createKeyRemapController(settingsStore, announcer) {
+  let capturingAction = null;
+  let isAzerty = isAzertyLocale(globalThis.navigator);
+  const setStatus = (msg) => {
+    const el = document.getElementById('ctrl-remap-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList?.toggle?.('is-hidden', !msg);
+  };
+
+  function syncUI(settings = settingsStore.get()) {
+    const bindings = settings?.keyBindings || DEFAULT_KEY_BINDINGS;
+    const conflicts = detectKeyBindingConflicts(bindings);
+    const chip = document.getElementById('ctrl-kbd-layout-chip');
+    if (chip) chip.textContent = isAzerty ? 'AZERTY AUTO' : 'QWERTY AUTO';
+    const banner = document.getElementById('ctrl-remap-conflict');
+    if (banner) {
+      const msg = formatConflictSummary(conflicts, isAzerty);
+      banner.textContent = msg;
+      banner.classList?.toggle?.('is-hidden', !msg);
+    }
+    const resetBtn = document.getElementById('btn-reset-keybindings');
+    resetBtn?.classList?.toggle?.('cy', !isDefaultKeyBindings(bindings));
+    for (const btn of document.querySelectorAll('.remap-btn[data-remap-action]'))
+      syncRemapButton(btn, bindings, conflicts, capturingAction, isAzerty);
+    const dzSvg = document.getElementById('pad-svg-dz-label');
+    if (dzSvg)
+      dzSvg.textContent = `Flight Steer (DZ ${Math.round((settings?.gamepadStickDeadzone ?? 0.18) * 100)}%)`;
+  }
+
+  function cancelKeyCapture() {
+    if (!capturingAction) return false;
+    capturingAction = null;
+    setStatus('');
+    syncUI();
+    return true;
+  }
+
+  function startCapture(action) {
+    if (!SPEC_BY_ACTION[action]) return;
+    if (capturingAction === action) {
+      cancelKeyCapture();
+      announcer?.announce?.(`${SPEC_BY_ACTION[action].label} remap cancelled`);
+      return;
+    }
+    capturingAction = action;
+    const msg = `Listening for ${SPEC_BY_ACTION[action].label} — press any key (ESC to cancel)`;
+    setStatus(msg);
+    syncUI();
+    announcer?.announce?.(msg);
+  }
+
+  function handleCaptureKeydown(e) {
+    if (!capturingAction) return false;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    const action = capturingAction;
+    const btn = document.getElementById(`btn-remap-${action}`);
+    if (e.code === 'Escape') {
+      cancelKeyCapture();
+      btn?.focus?.();
+      announcer?.announce?.('Key remap cancelled');
+      return true;
+    }
+    if (!isBindableKeyCode(e.code, action)) {
+      const msg = `${formatKeyCode(e.code, isAzerty)} is reserved — press another key or ESC to cancel`;
+      setStatus(msg);
+      announcer?.announce?.(msg);
+      return true;
+    }
+    capturingAction = null;
+    setStatus('');
+    const cur = settingsStore.get().keyBindings || DEFAULT_KEY_BINDINGS;
+    settingsStore.patch({ keyBindings: { ...cur, [action]: e.code } });
+    const nextBindings = settingsStore.get().keyBindings;
+    const conflicts = detectKeyBindingConflicts(nextBindings);
+    const keyLbl = formatKeyCode(e.code, isAzerty);
+    const peers = conflicts.byAction[action]?.map((a) => SPEC_BY_ACTION[a]?.label || a).join(', ');
+    announcer?.announce?.(
+      peers
+        ? `${SPEC_BY_ACTION[action].label}: ${keyLbl} — conflict with ${peers}`
+        : `${SPEC_BY_ACTION[action].label}: ${keyLbl}`
+    );
+    btn?.focus?.();
+    return true;
+  }
+
+  for (const btn of document.querySelectorAll('.remap-btn[data-remap-action]')) {
+    btn.addEventListener('click', () => startCapture(btn.dataset.remapAction));
+  }
+  document.getElementById('btn-reset-keybindings')?.addEventListener('click', () => {
+    cancelKeyCapture();
+    settingsStore.resetKeyBindings?.();
+    announcer?.announce?.('Keyboard bindings reset to defaults');
+  });
+  document.getElementById('btn-reset-gamepad-tuning')?.addEventListener('click', () => {
+    settingsStore.resetGamepadTuning?.();
+    announcer?.announce?.('Gamepad deadzone, sensitivity and curve reset to defaults');
+  });
+  detectAzertyLayout(globalThis.navigator, (az) => {
+    isAzerty = az;
+    syncUI();
+  });
+  globalThis.window?.addEventListener?.('blur', cancelKeyCapture);
+
+  return {
+    syncUI,
+    cancelKeyCapture,
+    handleCaptureKeydown,
+    isCapturingKey: () => Boolean(capturingAction),
+  };
+}
+
 /** Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer. */
 export function initSettingsAndProfiler({
   settingsStore,
@@ -870,6 +1076,7 @@ export function initSettingsAndProfiler({
     id: 'settings-live-announcer',
     host: document.getElementById?.('settings-drawer') || document.body,
   });
+  const keyRemap = createKeyRemapController(settingsStore, announcer);
   let profilerOpen = false;
   let settingsOpen = false;
   let pauseMenu = null;
@@ -954,6 +1161,7 @@ export function initSettingsAndProfiler({
     }
     syncD1Sliders();
     syncGroupsAndToggles(settings);
+    keyRemap.syncUI(settings);
   }
 
   const bindClick = (id, fn, blur = false) =>
@@ -998,6 +1206,9 @@ export function initSettingsAndProfiler({
     },
     isProfilerOpen: () => profilerOpen,
     isSettingsOpen: () => (pauseMenu ? pauseMenu.isOpen() : settingsOpen),
+    isCapturingKey: () => keyRemap.isCapturingKey(),
+    handleCaptureKeydown: (e) => keyRemap.handleCaptureKeydown(e),
+    cancelKeyCapture: () => keyRemap.cancelKeyCapture(),
     getShipPreviewElements: () => ({
       canvas: document.getElementById('ship-preview-canvas'),
       container: document.getElementById('ship-preview-wrap'),

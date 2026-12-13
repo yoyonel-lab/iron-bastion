@@ -62,7 +62,7 @@ Rail-shooter 3D **Three.js `0.187.0`** en ES Modules natifs (zéro bundler en de
 
 </details>
 
-Guide complet (navigation menus, manettes & adaptateurs USB **DS2/DS3/DS4**, accessibilité `Reduce Motion` / `UI Scale` / `forced-colors`, cellule endommagée, lecteur replay YouTube, `?touch=1`) : **[Contrôles, Tactile & Manette](https://yoyonel-lab.github.io/iron-bastion/how-to/controles-et-entrees)** · **[Personnaliser & Auditer l’UI](https://yoyonel-lab.github.io/iron-bastion/how-to/personnaliser-et-auditer-ui)**.
+Guide complet (remappage clavier + détection conflits, sliders deadzone/sensibilité/courbe manette, navigation menus, manettes & adaptateurs USB **DS2/DS3/DS4**, accessibilité `Reduce Motion` / `UI Scale` / `forced-colors`, cellule endommagée, lecteur replay YouTube, `?touch=1`) : **[Contrôles, Tactile & Manette](https://yoyonel-lab.github.io/iron-bastion/how-to/controles-et-entrees)** · **[Personnaliser & Auditer l’UI](https://yoyonel-lab.github.io/iron-bastion/how-to/personnaliser-et-auditer-ui)**.
 
 ---
 

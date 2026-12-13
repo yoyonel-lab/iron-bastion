@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeStick, resolveSteerInput, resolveBankInput } from '../src/input/steer.js';
+import {
+  computeStick,
+  resolveSteerInput,
+  resolveBankInput,
+  resolveBoostInput,
+  resolveBrakeInput,
+} from '../src/input/steer.js';
+import {
+  buildControlKeyBadges,
+  detectKeyBindingConflicts,
+  formatKeyCode,
+  isDefaultKeyBindings,
+} from '../src/core/keyboardLayout.js';
+import { DEFAULT_KEY_BINDINGS } from '../src/core/settings.js';
 import { clearTransientInputs, bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createUiShell } from '../src/ui/uiShell.js';
 import {
@@ -390,4 +403,156 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
   });
   await Promise.resolve();
   assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY) [Hold / 2\u00d7]');
+});
+
+test('T5 (#89): keyboardLayout formatKeyCode (AZERTY/QWERTY), conflict detection & dynamic badges', () => {
+  assert.equal(formatKeyCode('KeyW', false), 'W');
+  assert.equal(formatKeyCode('KeyW', true), 'Z');
+  assert.equal(formatKeyCode('KeyQ', true), 'A');
+  assert.equal(formatKeyCode('KeyA', true), 'Q');
+  assert.equal(formatKeyCode('Space', false), 'SPACE');
+  assert.equal(formatKeyCode('ArrowUp', false), '↑');
+  assert.equal(formatKeyCode('Digit4', false), '4');
+  assert.equal(formatKeyCode('Numpad7', false), 'NUM 7');
+  assert.equal(formatKeyCode('', false), '—');
+
+  assert.equal(isDefaultKeyBindings(DEFAULT_KEY_BINDINGS), true);
+  assert.equal(isDefaultKeyBindings({ ...DEFAULT_KEY_BINDINGS, fire: 'KeyU' }), false);
+
+  const clean = detectKeyBindingConflicts(DEFAULT_KEY_BINDINGS);
+  assert.equal(clean.hasConflicts, false);
+
+  const dup = detectKeyBindingConflicts({ ...DEFAULT_KEY_BINDINGS, fire: 'Space' });
+  assert.equal(dup.hasConflicts, true);
+  assert.deepEqual(dup.byCode.Space, ['fire', 'boost']);
+  assert.deepEqual(dup.byAction.fire, ['boost']);
+  assert.deepEqual(dup.byAction.boost, ['fire']);
+
+  const customBadges = buildControlKeyBadges(
+    {
+      ...DEFAULT_KEY_BINDINGS,
+      steerUp: 'KeyI',
+      steerLeft: 'KeyJ',
+      steerDown: 'KeyK',
+      steerRight: 'KeyL',
+      fire: 'KeyU',
+      boost: 'BracketLeft',
+      pause: 'KeyO',
+    },
+    false
+  );
+  assert.deepEqual(customBadges.steer, ['IJKL', 'ARROWS']);
+  assert.deepEqual(customBadges.boost, ['[', 'C']);
+  assert.deepEqual(customBadges.photoRef, ['P', 'O']);
+  assert.ok(customBadges.fireRef.includes('U'));
+});
+
+test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legacy alias yield & custom curve/sensitivity', () => {
+  const out = { knobX: 0, knobY: 0, x: 0, y: 0 };
+  computeStick(0.5, 0, 1, 0.2, out, 2.0, 1.0);
+  const curved2 = out.x;
+  computeStick(0.5, 0, 1, 0.2, out, 1.0, 1.5);
+  assert.ok(out.x > curved2, 'lower curve + higher sensitivity yields stronger mid-stick response');
+
+  const { state, kin, keys } = createGameState();
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  state.keyBindings = {
+    ...DEFAULT_KEY_BINDINGS,
+    steerUp: 'KeyI',
+    steerDown: 'KeyK',
+    steerLeft: 'KeyJ',
+    steerRight: 'KeyL',
+    bankLeft: 'KeyU',
+    bankRight: 'KeyO',
+    boost: 'BracketLeft',
+    brake: 'BracketRight',
+    fire: 'ArrowUp',
+    lock: 'KeyH',
+    nova: 'KeyY',
+    photo: 'KeyM',
+    comms: 'KeyN',
+    pause: 'Backspace',
+  };
+  // ArrowUp was claimed by fire -> must NOT steer up as arrow fallback!
+  keys.add('ArrowUp');
+  assert.equal(resolveSteerInput(keys, state).y, 0);
+  keys.clear();
+
+  keys.add('KeyI');
+  keys.add('KeyL');
+  const s = resolveSteerInput(keys, state);
+  assert.equal(s.x, 1);
+  assert.equal(s.y, 1);
+  keys.clear();
+
+  keys.add('KeyU');
+  assert.equal(resolveBankInput(keys, state), 1);
+  keys.clear();
+  keys.add('BracketLeft');
+  assert.equal(resolveBoostInput(keys, state), 1);
+  keys.clear();
+  keys.add('BracketRight');
+  assert.equal(resolveBrakeInput(keys, state), 1);
+  keys.clear();
+
+  createDomMock();
+  const calls = { nova: 0, photo: 0, comms: 0, pause: 0, bgm: 0, bossJump: 0, skips: 0 };
+  const sound = {
+    init() {},
+    playUiClick() {},
+    playBarrelRoll() {},
+    toggleBgm: () => ((calls.bgm += 1), true),
+    toggleMute: () => true,
+  };
+  const sim = {
+    triggerNovaBomb: () => calls.nova++,
+    startMission() {},
+    enterPhase2Boss: () => calls.bossJump++,
+    skipTransition: () => calls.skips++,
+  };
+  const photo = { togglePhotoMode: () => calls.photo++ };
+  const ui = {
+    dismissComms: () => ((calls.comms += 1), true),
+    togglePause: () => ((calls.pause += 1), true),
+  };
+  const renderer = { domElement: { addEventListener() {} } };
+  bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, win: window });
+
+  // Remapped fire (ArrowUp) down/up works cleanly
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowUp', repeat: false, preventDefault() {} });
+  assert.equal(state.fireHeld, true);
+  window.dispatchEvent({ type: 'keyup', code: 'ArrowUp' });
+  assert.equal(state.fireHeld, false);
+
+  // Remapped nova (KeyY + Shift debug boss jump), photo (KeyM), comms (KeyN — overrides BGM toggle in flight!), pause (Backspace)
+  window.dispatchEvent({ type: 'keydown', code: 'KeyY', repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyY', shiftKey: true, repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyM', repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyN', repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'Backspace', repeat: false, preventDefault() {} });
+  assert.equal(calls.nova, 1);
+  assert.equal(calls.bossJump, 1);
+  assert.equal(calls.photo, 1);
+  assert.equal(calls.comms, 1);
+  assert.equal(calls.bgm, 0, 'in-flight remapped binding KeyN must not leak to BGM toggle');
+  assert.equal(calls.pause, 1);
+
+  // Old KeyP no longer triggers photo mode when remapped to KeyM
+  window.dispatchEvent({ type: 'keydown', code: 'KeyP', repeat: false, preventDefault() {} });
+  assert.equal(calls.photo, 1);
+
+  // On TITLE screen, photo remapped to KeyM must NOT hijack M mouse-aim toggle!
+  forceGameState(state, GAME_STATE.TITLE);
+  state.mouseAim = false;
+  window.dispatchEvent({ type: 'keydown', code: 'KeyM', key: 'm', repeat: false, preventDefault() {} });
+  assert.equal(state.mouseAim, true, 'KeyM mouse-aim toggle remains reachable on TITLE even when photo=KeyM');
+  assert.equal(calls.photo, 1);
+
+  // On STAGE_INTRO, Space yields transition skip if Space is claimed by a non-boost action
+  state.keyBindings.fire = 'Space';
+  forceGameState(state, GAME_STATE.STAGE_INTRO);
+  window.dispatchEvent({ type: 'keydown', code: 'Space', repeat: false, preventDefault() {} });
+  assert.equal(calls.skips, 0, 'claimed Space must not skip transition');
+  window.dispatchEvent({ type: 'keydown', code: 'BracketLeft', repeat: false, preventDefault() {} });
+  assert.equal(calls.skips, 1, 'remapped boost key skips transition');
 });
