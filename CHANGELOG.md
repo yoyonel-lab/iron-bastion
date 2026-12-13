@@ -2,6 +2,22 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.17.0] - 2026-12-13
+
+### Features
+
+- **controls,ui,docs**: add DS2/DS3/DS4 CAD gamepad map, adapter hint, focus lock, Deep Flight scrollbars, gamepad scroll & docs (Closes #92) (`d5765f4`)
+- **a11y,ui**: enforce WCAG AA micro-text contrasts, UI Scale (0.9-1.1), and forced-colors mode (Closes #94) (`ead1034`)
+- **a11y,ui**: add Reduce Motion toggle and complete prefers-reduced-motion coverage (Closes #88) (`063e896`)
+- **ship,ui**: add validated #RRGGBB hex inputs for Arwing colors with keyboard nav guards (Closes #91) (`d41f0de`)
+- **ux,pause**: restore focus to last modified setting and reopen closed details on pause reopen (Closes #90) (`d34b9bb`)
+- **a11y,settings**: announce settings & replay slider values via aria-valuetext and throttled aria-live (Closes #87) (`da32e92`)
+
+### Bug Fixes
+
+- **a11y,gamepad,ui**: cache matchMedia in scorePopFlight, exclude Switch/8BitDo from generic adapter hint, and add 100vh modal fallback (`ddae711`)
+- **pause,ship**: reset focus memory on restart/abort and use SSOT Corneria fallback hex (`29da8eb`)
+
 ## [0.16.0] - 2026-12-13
 
 ### Features
@@ -9,27 +25,32 @@ All notable changes to **Iron Bastion** are documented in this file.
 - **a11y,replay**: add Home/End and intra-row Left/Right keyboard nav in My Replays (#93) (`0ee96a6`)
 - **gamepad,ui**: navigate My Replays modal with gamepad & unify SSOT focus ring (#86) (`9526c32`)
 - **gamepad,replay**: pilot replay bar & settings popover with gamepad (#85) (`199233f`)
+
 ## [0.15.0] - 2026-12-13
 
 ### Features
 
 - **cd,admin**: add RPi4 deploy poller heartbeat monitoring & Admin Dashboard CD tab (#96) (`cc3a597`)
+
 ## [0.14.0] - 2026-12-10
 
 ### Features
 
 - **replays**: hybrid pagehide keepalive upload, 20s crash WAL & atomic INTERRUPTED server upgrade (#75) (`c0b797a`)
+
 ## [0.13.3] - 2026-12-10
 
 ### Bug Fixes
 
 - **ci**: rename HOST to RPI4_HOST in rpi4:sync-poller task (`cd10fc8`)
 - **ci,cd**: lock Ruff target-version to py39 for RPi4 poller and add atomic rpi4:sync-poller task (#72) (`e361491`)
+
 ## [0.13.2] - 2026-12-10
 
 ### Refactoring
 
 - **runtime,api**: ISO 100% functional compaction (-34.4% App Runtime LOC) (#74) (`c989e2a`)
+
 ## [0.13.1] - 2026-12-10
 
 ### Performance
@@ -39,6 +60,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Bug Fixes
 
 - **htaccess**: restore static .br delivery behind o2switch-PowerBoost-v3 (#73) (`f87be68`)
+
 ## [0.13.0] - 2026-12-10
 
 ### Features
@@ -48,6 +70,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Bug Fixes
 
 - **audio,ops**: guard SoundEngine volComms for Labo 3D & fix .htaccess .br/.gz RewriteCond (#70) (`6d05927`)
+
 ## [0.12.0] - 2026-12-09
 
 ### Features
