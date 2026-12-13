@@ -2555,7 +2555,7 @@
       "batching": "Partagé (pool 10)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 3136,
+      "triangles": 4512,
       "notes": "Paire anneaux standard + upgrade (2 meshes/anneau)",
       "provenance": "probe"
     }
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 623,
+        "line": 630,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

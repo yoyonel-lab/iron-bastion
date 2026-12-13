@@ -649,3 +649,50 @@ export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =
     },
     opts
   );
+
+export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
+  if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
+  const [goldOk, silverOk] = await Promise.all([
+    hydratePbrTriple(
+      textures,
+      gringMats,
+      {
+        matKey: 'stdMat',
+        prefix: 'gring_gold',
+        texKeys: ['gringGoldAlbedoMap', 'gringGoldNormalMap', 'gringGoldOrmhMap'],
+        aoIntensity: 0.55,
+        label: 'gring-gold',
+      },
+      opts
+    ),
+    hydratePbrTriple(
+      textures,
+      gringMats,
+      {
+        matKey: 'upgMat',
+        prefix: 'gring_silver',
+        texKeys: ['gringSilverAlbedoMap', 'gringSilverNormalMap', 'gringSilverOrmhMap'],
+        aoIntensity: 0.55,
+        label: 'gring-silver',
+      },
+      opts
+    ),
+  ]);
+  if (goldOk) {
+    gringMats.stdMat.color.setHex(0xffd866);
+    gringMats.stdMat.emissiveIntensity = 0.04;
+    gringMats.stdMat.roughness = 0.34;
+    gringMats.stdMat.metalness = 0.98;
+    gringMats.stdMat.envMapIntensity = 2.6;
+    gringMats.stdMat.normalScale.set(0.22, 0.22);
+  }
+  if (silverOk) {
+    gringMats.upgMat.color.setHex(0x9eeeff);
+    gringMats.upgMat.emissiveIntensity = 0.05;
+    gringMats.upgMat.roughness = 0.28;
+    gringMats.upgMat.metalness = 0.96;
+    gringMats.upgMat.envMapIntensity = 2.4;
+    gringMats.upgMat.normalScale.set(0.38, 0.38);
+  }
+  return goldOk && silverOk;
+}
