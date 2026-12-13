@@ -82,7 +82,24 @@
   --focus-surface-bg: rgba(18, 42, 66, 0.88);
 
   /* Component dynamic state defaults */
+  --ui-scale: 1;
   --slider-pct: 50%;
   --touch-scale: 1;
   --touch-opacity: 0.75;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --mut: #eaf4ff;
+    --dim: #c6d7e8;
+    --line: rgba(168, 222, 255, 0.55);
+    --line2: rgba(168, 222, 255, 0.8);
+    --hud-bg-alpha: 0.92;
+    --hud-vitals-alpha: 0.94;
+    --hud-alert-alpha: 0.96;
+    --hud-badge-alpha: 0.92;
+    --ui-panel-alpha: 0.96;
+    --ui-modal-alpha: 0.98;
+    --replay-bg-alpha: 0.9;
+  }
 }

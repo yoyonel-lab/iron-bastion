@@ -54,6 +54,11 @@ export const sanitizeFpsCap = (raw) => {
   const n = Number.parseInt(raw, 10);
   return FPS_CAP_OPTIONS.includes(n) ? n : 0;
 };
+export const UI_SCALE_OPTIONS = Object.freeze([0.9, 1.0, 1.1]);
+export const sanitizeUiScale = (raw) => {
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) ? (UI_SCALE_OPTIONS.find((v) => Math.abs(v - n) < 0.01) ?? 1.0) : 1.0;
+};
 
 export const UI_THEME_PRESETS = Object.freeze({
   MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
@@ -108,6 +113,7 @@ export const defaultSettings = Object.assign(
     showFps: true,
     fpsCap: 0,
     reduceMotion: false,
+    uiScale: 1.0,
     telemetry: true,
     replayCloud: true,
   }
@@ -155,6 +161,7 @@ function sanitizeAllSettings(s) {
     showFps: s.showFps !== false,
     fpsCap: sanitizeFpsCap(s.fpsCap),
     reduceMotion: Boolean(s.reduceMotion),
+    uiScale: sanitizeUiScale(s.uiScale),
     replayCloud: s.replayCloud !== false,
     uiThemeVersion: UI_THEME_VERSION,
   });

@@ -1,5 +1,10 @@
 import { ARWING_LIVERIES, normalizeHexColor } from '../core/arwingLiveries.js';
-import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '../core/settings.js';
+import {
+  blurActiveControl,
+  deriveReplaySurfaceAlphas,
+  resolveSunMode,
+  sanitizeUiScale,
+} from '../core/settings.js';
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
@@ -153,6 +158,7 @@ const TAB_SCHEMAS = {
   ],
   'system-top': [
     'seg|INTERFACE STYLE|Interface Style|MINIMAL:Minimal;GLASS:Glass*;SOLID:Solid|data-setting=hudStyle;data-type=theme|Live CSS surface preset for HUD, menus & backdrop blur',
+    'seg|UI SCALE|UI Scale|0.9:90%;1:100%*;1.1:110%|data-setting=uiScale;data-type=float|Global interface scale for HUD, menus & replay bar',
     'sl|hud-opacity|HUD & TOUCH BACKGROUND|0,1,0.05,0.25,25%|Background opacity of all in-game HUD panels, comms & touch buttons (0% = clear outline)',
     'sl|ui-modal-opacity|MENU & MODAL OPACITY|0.35,1,0.05,0.78,78%|Pause, briefing & mission report panel transparency',
     'sl|replay-opacity|REPLAY PLAYER BACKGROUND|0,0.95,0.05,0.25,25%|Replay bar opacity — translucent by default to keep scene visible on mobile',
@@ -473,6 +479,7 @@ function syncUiThemeVars(settings) {
       ['--replay-blur', blurOn && repOp > 0.05 ? '5px' : '0px'],
       ['--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px'],
       ['--ui-blur', blurOn ? '10px' : '0px'],
+      ['--ui-scale', String(sanitizeUiScale(settings.uiScale))],
       ['--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none'],
     ];
     for (const [k, v] of props) rs.setProperty(k, v);
@@ -496,7 +503,13 @@ function syncD1Sliders() {
 }
 
 const parseSettingValue = (raw, type) =>
-  type === 'int' ? Number.parseInt(raw, 10) : type === 'bool' ? raw === 'true' : raw;
+  type === 'int'
+    ? Number.parseInt(raw, 10)
+    : type === 'float'
+      ? Number.parseFloat(raw)
+      : type === 'bool'
+        ? raw === 'true'
+        : raw;
 
 function syncShipHexField(inp, upper) {
   const hexEl = inp.id ? document.getElementById(inp.id.replace('set-', 'hex-')) : null;

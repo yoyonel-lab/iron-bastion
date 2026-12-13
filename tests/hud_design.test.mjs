@@ -925,3 +925,44 @@ test('T4: scorePopFlight honors runtime body.reduce-motion class without recreat
   assert.equal(flight.getActiveCount(), 0);
   document.body.classList.remove('reduce-motion');
 });
+
+test('T10: CSS enforces WCAG AA token contrasts, --ui-scale root variable, prefers-contrast and forced-colors', () => {
+  const tokensCss = fs.readFileSync(path.resolve('styles/tokens.css'), 'utf8');
+  const compCss = fs.readFileSync(path.resolve('styles/components.css'), 'utf8');
+  const mainCss = fs.readFileSync(path.resolve('styles/main.css'), 'utf8');
+
+  assert.match(tokensCss, /--ui-scale:\s*1;/, 'tokens.css must declare --ui-scale: 1');
+  assert.match(
+    tokensCss,
+    /@media\s*\(prefers-contrast:\s*more\)/,
+    'tokens.css must handle prefers-contrast: more'
+  );
+  assert.match(
+    compCss,
+    /@media\s*\(forced-colors:\s*active\)/,
+    'components.css must handle forced-colors: active'
+  );
+  assert.match(mainCss, /@media\s*\(forced-colors:\s*active\)/, 'main.css must handle forced-colors: active');
+  assert.match(mainCss, /zoom:\s*var\(--ui-scale,\s*1\)/, 'main.css must bind --ui-scale to UI shells');
+  assert.equal(compCss.includes(':where('), false, 'components.css must not use :where()');
+  assert.equal(mainCss.includes(':where('), false, 'main.css must not use :where()');
+
+  // Verify WCAG 2.1 AA >= 4.5:1 on core foreground tokens against --bg1 (#0b1322)
+  const hex2rgb = (h) => [1, 3, 5].map((i) => Number.parseInt(h.slice(i, i + 2), 16));
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  const ratio = (a, b) => {
+    const [la, lb] = [lum(hex2rgb(a)), lum(hex2rgb(b))];
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const bg1 = tokensCss.match(/--bg1:\s*(#[0-9a-f]{6})/i)?.[1];
+  assert.ok(bg1);
+  for (const tok of ['--ink', '--mut', '--dim', '--cyan', '--cyan2', '--green', '--amber', '--red', '--hostile']) {
+    const hex = tokensCss.match(new RegExp(`${tok}:\\s*(#[0-9a-f]{6})`, 'i'))?.[1];
+    assert.ok(hex, `Missing token ${tok}`);
+    assert.ok(ratio(hex, bg1) >= 4.5, `${tok} (${hex}) vs --bg1 (${bg1}) must pass WCAG AA >= 4.5:1`);
+  }
+});

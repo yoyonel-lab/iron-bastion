@@ -13,6 +13,8 @@ import {
   shouldUseFastBloom,
   resolveSunMode,
   prefersReducedMotion,
+  UI_SCALE_OPTIONS,
+  sanitizeUiScale,
 } from '../src/core/settings.js';
 
 test('PRESETS and loadSettings / saveSettings round-trip', () => {
@@ -275,4 +277,27 @@ test('T4: reduceMotion pre-checks from prefers-reduced-motion media query and pe
   // Legacy saved settings without reduceMotion inherit OS preference
   saveSettings({ preset: 'HIGH', uiThemeVersion: UI_THEME_VERSION });
   assert.equal(loadSettings(rmWin).reduceMotion, true);
+});
+
+test('T10: uiScale sanitizes to 0.9 / 1.0 / 1.1 and persists cleanly across reloads', () => {
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  assert.deepEqual([...UI_SCALE_OPTIONS], [0.9, 1.0, 1.1]);
+  assert.equal(defaultSettings.uiScale, 1.0);
+  assert.equal(sanitizeUiScale(0.9), 0.9);
+  assert.equal(sanitizeUiScale('1.1'), 1.1);
+  assert.equal(sanitizeUiScale(1), 1.0);
+  assert.equal(sanitizeUiScale(2.5), 1.0);
+  assert.equal(sanitizeUiScale('bad'), 1.0);
+  assert.equal(sanitizeUiScale(null), 1.0);
+
+  saveSettings({ ...defaultSettings, uiScale: 1.1 });
+  assert.equal(loadSettings().uiScale, 1.1);
+  saveSettings({ ...defaultSettings, uiScale: 0.9 });
+  assert.equal(loadSettings().uiScale, 0.9);
+  saveSettings({ ...defaultSettings, uiScale: 99 });
+  assert.equal(loadSettings().uiScale, 1.0);
 });

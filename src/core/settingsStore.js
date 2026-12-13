@@ -21,7 +21,7 @@ export const SETTING_DOMAINS = Object.freeze({
   ),
   controls: keySet('touchScale touchOpacity touchLeftHanded haptics autoFire'),
   ui: keySet(
-    'hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur reduceMotion showFps telemetry replayCloud'
+    'hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur reduceMotion uiScale showFps telemetry replayCloud'
   ),
   ship: Object.freeze(new Set(SHIP_KEYS)),
 });

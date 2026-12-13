@@ -402,6 +402,15 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   themeGlass.dataset.val = 'GLASS';
   themeGrp.querySelectorAll = () => [themeMin, themeGlass];
 
+  const scaleGrp = makeEl('div');
+  scaleGrp.dataset.setting = 'uiScale';
+  scaleGrp.dataset.type = 'float';
+  const scale90 = attachAttrs(makeEl('button'));
+  scale90.dataset.val = '0.9';
+  const scale110 = attachAttrs(makeEl('button'));
+  scale110.dataset.val = '1.1';
+  scaleGrp.querySelectorAll = () => [scale90, scale110];
+
   const togBtn = attachAttrs(makeEl('button'));
   togBtn.dataset.settingBool = 'haptics';
   const blurBtn = attachAttrs(makeEl('button'));
@@ -409,14 +418,16 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   blurBtn.dataset.themeCustom = '1';
   const fpsBtn = attachAttrs(makeEl('button'));
   fpsBtn.dataset.settingBool = 'showFps';
+  const rmBtn = attachAttrs(makeEl('button'));
+  rmBtn.dataset.settingBool = 'reduceMotion';
 
   const giTog = attachAttrs(document.getElementById('tog-gi-enabled'));
 
   document.querySelectorAll = (sel) => {
     if (sel === '.preset-btn') return presetBtns;
     if (sel === '.d1-slider') return [sliderWrap];
-    if (sel === '[data-setting]') return [segGrp, themeGrp];
-    if (sel === '[data-setting-bool]') return [togBtn, blurBtn, fpsBtn];
+    if (sel === '[data-setting]') return [segGrp, themeGrp, scaleGrp];
+    if (sel === '[data-setting-bool]') return [togBtn, blurBtn, fpsBtn, rmBtn];
     return [];
   };
 
@@ -438,6 +449,17 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   togBtn.click();
   assert.equal(settings.haptics, false);
   assert.equal(togBtn.classList.contains('on'), false);
+
+  // T4 & T10: reduceMotion toggle reflects on body.reduce-motion and uiScale updates --ui-scale
+  rmBtn.click();
+  assert.equal(settings.reduceMotion, true);
+  assert.equal(document.body.classList.contains('reduce-motion'), true);
+  scale110.click();
+  assert.equal(settings.uiScale, 1.1);
+  assert.equal(document.documentElement.style['--ui-scale'], '1.1');
+  scale90.click();
+  assert.equal(settings.uiScale, 0.9);
+  assert.equal(document.documentElement.style['--ui-scale'], '0.9');
 
   // Clicking GI toggle switches giMode 2 -> 0 -> 2
   giTog.click();

@@ -627,7 +627,7 @@ body.photo-mode #telemetry-badge,
   color: var(--amber);
 }
 .tel-sep {
-  color: rgba(255, 255, 255, 0.24);
+  color: var(--dim);
 }
 .score-box.score {
   width: 220px;
@@ -1959,8 +1959,8 @@ body.gamepad-nav .gpu-auto-btn:focus {
   border-color: #5eead4;
 }
 .gpu-summary {
-  font-size: 10px;
-  color: rgba(186, 224, 255, 0.82);
+  font-size: 11px;
+  color: var(--mut);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .gpu-advice {
@@ -1993,8 +1993,8 @@ body.gamepad-nav .gpu-auto-btn:focus {
 }
 .p-k p {
   margin: 4px 0 0;
-  font: 400 11.5px/1.35 var(--fb);
-  color: var(--dim);
+  font: 400 12px/1.35 var(--fb);
+  color: var(--mut);
 }
 .p-val {
   min-width: 58px;
@@ -2559,8 +2559,11 @@ body.analysis-open #comms-box {
   bottom: 8px;
 }
 .ship-preview-hint {
-  font-size: 9px;
-  color: rgba(186, 214, 240, 0.68);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(4, 10, 18, 0.72);
+  color: var(--ink);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 .ship-cam-pills {
@@ -2646,10 +2649,10 @@ body.analysis-open #comms-box {
   gap: 3px;
 }
 .color-lbl {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: rgba(203, 219, 238, 0.78);
+  color: var(--mut);
 }
 .color-hex {
   color: #f1f5f9;
@@ -3644,5 +3647,56 @@ body.reduce-motion {
   }
   & :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
     transform: none !important;
+  }
+}
+
+/* Global UI Scale (0.9 / 1.0 / 1.1) — applied to discrete UI panels so WebGL canvas & touch/mouse coords stay 1:1 */
+:is(
+  .hud-top-left,
+  .hud-top-right,
+  #hud-sector-chip,
+  #boss-panel,
+  #crit-banner,
+  #hud-hints,
+  #comms-box,
+  #settings-drawer.pause-card,
+  #replay-playback-bar,
+  .my-rep-card,
+  .bf-shell,
+  .rep-card,
+  .sect-banner
+) {
+  zoom: var(--ui-scale, 1);
+}
+#settings-drawer.pause-card {
+  width: min(760px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
+}
+.my-rep-card {
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
+}
+#replay-playback-bar {
+  max-width: calc((100vw - 24px) / var(--ui-scale, 1));
+}
+
+@media (forced-colors: active) {
+  :is(#settings-drawer.pause-card, .rep-card, .my-rep-card, .sect-banner, .ctl-panel, #replay-playback-bar) {
+    border: 2px solid CanvasText;
+  }
+  :is(.pause-tab, .livery-btn, .ship-cam-btn, .d1-select, .color-hex-input, .mission-card, .my-rep-row) {
+    border: 1px solid ButtonText;
+  }
+  :is(.pause-tab.on, .livery-btn.on, .ship-cam-btn.on, .mission-card.selected, .mission-card.on) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .d1-slider .track {
+    border: 1px solid ButtonText;
+  }
+  :is(.d1-slider .fill, .d1-slider .knob) {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }
