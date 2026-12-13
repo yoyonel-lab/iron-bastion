@@ -374,6 +374,11 @@ export function createUiShell({
     activateReplaysGamepad: () => Boolean(boundReplaysModal?.activateGamepad?.()),
     backReplaysGamepad: () => Boolean(boundReplaysModal?.backGamepad?.()),
     cycleControlsShowcaseTab: (dir) => boundControlsShowcase?.cycleTab?.(dir),
+    navigateControlsShowcaseGamepad: (dx, dy) => (
+      setGamepadNav(true),
+      Boolean(boundControlsShowcase?.navigateGamepad?.(dx, dy))
+    ),
+    activateControlsShowcaseGamepad: () => Boolean(boundControlsShowcase?.activateGamepad?.()),
     feedControlsShowcaseGamepad: (sample) => Boolean(boundControlsShowcase?.feedGamepadInput?.(sample)),
     backControlsShowcaseGamepad: () => Boolean(boundControlsShowcase?.backGamepad?.()),
     dismissComms: () => Boolean(comms?.dismissComms?.()),

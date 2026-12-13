@@ -252,8 +252,13 @@ export function createPauseMenuController({
     if (PAUSE_TABS.includes(tabId)) activeTab = tabId;
     if (!open) openModal(canPauseCurrentState() ? 'pause' : 'settings');
     else selectTab(activeTab);
-    const target = focusId ? $(focusId) : null;
-    if (target && !target.disabled && !target.classList?.contains?.('is-hidden')) {
+    const panel = $(`pause-tab-${activeTab}`);
+    const preferred = focusId ? $(focusId) : null;
+    const target =
+      preferred && !preferred.disabled && !preferred.classList?.contains?.('is-hidden')
+        ? preferred
+        : getVisibleDialogControls(panel, doc)[0] || null;
+    if (target) {
       target.focus?.();
       target.scrollIntoView?.({ block: 'nearest' });
     }

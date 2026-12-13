@@ -1393,7 +1393,7 @@
               aria-controls="cs-panel-keyboard"
               data-cs-tab="keyboard"
             >
-              <kbd>1</kbd> CLAVIER / SOURIS
+              <kbd>1</kbd> KEYBOARD / MOUSE
             </button>
             <button
               id="cs-tab-gamepad"
@@ -1405,7 +1405,7 @@
               data-cs-tab="gamepad"
               tabindex="-1"
             >
-              <kbd>2</kbd> MANETTE
+              <kbd>2</kbd> GAMEPAD
             </button>
             <button
               id="cs-tab-touch"
@@ -1417,20 +1417,26 @@
               data-cs-tab="touch"
               tabindex="-1"
             >
-              <kbd>3</kbd> TACTILE
+              <kbd>3</kbd> TOUCH
             </button>
           </div>
 
-          <div id="cs-test-wrap" class="cs-flight-deck" aria-label="Live 3D Arwing Controls Test Sandbox">
+          <div
+            id="cs-test-wrap"
+            class="cs-flight-deck"
+            role="region"
+            aria-label="Live 3D Arwing Controls Test Sandbox"
+          >
             <canvas
               id="cs-test-canvas"
+              role="img"
               width="680"
-              height="164"
+              height="196"
               aria-label="Interactive 3D Arwing Test Stage"
             ></canvas>
             <div class="cs-deck-bar">
               <span class="chip cy mono cs-live-badge"><i class="dot" aria-hidden="true"></i> LIVE TEST</span>
-              <span id="cs-test-hud" class="cs-test-hud mono" aria-live="polite"
+              <span id="cs-test-hud" class="cs-test-hud mono" aria-live="off"
                 >LIVE TEST READY &middot; PRESS FLIGHT CONTROLS OR CLICK ANY MANEUVER</span
               >
               <button
@@ -1471,13 +1477,34 @@
 
             <div id="cs-panel-touch" class="cs-panel is-hidden" role="tabpanel" aria-labelledby="cs-tab-touch">
               <div id="cs-stage-touch" class="cs-stage"></div>
+              <div id="cs-touch-test-bar" class="cs-touch-test-bar" role="group" aria-label="Touch Test Buttons">
+                <button type="button" class="chip bf-chip-btn cs-touch-pad-btn" data-touch-test="roll-l">
+                  &#9664; BANK
+                </button>
+                <button type="button" class="chip bf-chip-btn cs-touch-pad-btn" data-touch-test="roll-r">
+                  BANK &#9654;
+                </button>
+                <button type="button" class="chip cy bf-chip-btn cs-touch-pad-btn" data-touch-test="fire">
+                  FIRE
+                </button>
+                <button type="button" class="chip bf-chip-btn cs-touch-pad-btn" data-touch-test="boost">
+                  BOOST
+                </button>
+                <button type="button" class="chip bf-chip-btn cs-touch-pad-btn" data-touch-test="brake">
+                  BRAKE
+                </button>
+                <button type="button" class="chip amber bf-chip-btn cs-touch-pad-btn" data-touch-test="nova">
+                  BOMB
+                </button>
+              </div>
               <div id="cs-grid-touch" class="cs-grid" role="group" aria-label="Touch Controls Maneuvers"></div>
             </div>
           </div>
 
           <footer class="cs-foot">
             <span class="cs-foot-hint mono"
-              >LIVE FLIGHT: WASD / MOUSE / PAD / TOUCH &middot; 1/2/3: TABS &middot; ESC / START: CLOSE</span
+              >FLY: L-STICK / WASD / MOUSE &middot; UI: D-PAD / TAB / [ ] &middot; SCROLL: R-STICK &middot; CLOSE:
+              ESC / START</span
             >
             <button
               id="btn-showcase-remap"

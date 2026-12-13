@@ -385,14 +385,19 @@ export function createGamepadController({
     return 0;
   }
 
-  function handleControlsShowcaseGamepad(pad) {
+  function handleControlsShowcaseGamepad(pad, dir) {
     if (rising(PAD.START)) return ui?.backControlsShowcaseGamepad?.() || ui?.closeControlsShowcase?.();
+    const dpadX = cur[PAD.RIGHT] - cur[PAD.LEFT];
+    const dpadY = cur[PAD.DOWN] - cur[PAD.UP];
+    if ((dpadX !== 0 || dpadY !== 0) && (dir.x !== 0 || dir.y !== 0)) {
+      ui?.navigateControlsShowcaseGamepad?.(dir.x, dir.y);
+    }
     computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, getStickDz(), _stickL, getCurve(), getSensitivity());
-    const hasStick = _stickL.x !== 0 || _stickL.y !== 0;
     const btns = pad.buttons || [];
     const trigDz = getTriggerDz();
-    _showcaseSample.steerX = hasStick ? _stickL.x : cur[PAD.RIGHT] - cur[PAD.LEFT];
-    _showcaseSample.steerY = hasStick ? _stickL.y : cur[PAD.UP] - cur[PAD.DOWN];
+    if (rising(PAD.A) && ui?.activateControlsShowcaseGamepad?.()) return;
+    _showcaseSample.steerX = _stickL.x;
+    _showcaseSample.steerY = _stickL.y;
     _showcaseSample.bank = cur[PAD.RB] - cur[PAD.LB];
     _showcaseSample.boost = readTriggerValue(btns[PAD.RT], trigDz);
     _showcaseSample.brake = readTriggerValue(btns[PAD.LT], trigDz);
@@ -447,7 +452,7 @@ export function createGamepadController({
     resetFlightOutputs();
     const raw = readMenuRawDir(pad);
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
-    if (mode === 'controlsShowcase') handleControlsShowcaseGamepad(pad);
+    if (mode === 'controlsShowcase') handleControlsShowcaseGamepad(pad, dir);
     else if (mode === 'replays') handleReplaysModalGamepad(dir.x, dir.y);
     else if (mode === 'pause') handlePauseGamepad(dir.x, dir.y);
     else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);

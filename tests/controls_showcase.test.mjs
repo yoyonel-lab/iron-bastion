@@ -228,6 +228,15 @@ function makeShowcaseDoc() {
         makeEl('div', doc, { id: 'cs-pad-compat' })
       );
     }
+    if (tab === 'touch') {
+      const touchBar = makeEl('div', doc, { id: 'cs-touch-test-bar', classes: ['cs-touch-test-bar'] });
+      for (const act of ['roll-l', 'roll-r', 'fire', 'boost', 'brake', 'nova']) {
+        touchBar.appendChild(
+          makeEl('button', doc, { classes: ['cs-touch-pad-btn'], attrs: { 'data-touch-test': act } })
+        );
+      }
+      panel.append(touchBar);
+    }
     body.appendChild(panel);
   }
   overlay.append(backdrop, modeChip, btnClose, tabsWrap, testCanvas, testHud, btnCam, callout, body, btnRemap);
@@ -484,6 +493,9 @@ test('Issue #84 Option A: immediate Star Wing 3D flight controls (T5 keyboard, m
   assert.ok(stage.sim.lockCharge > 0);
   testCanvas.dispatch('pointerup', { button: 2 });
   for (let i = 0; i < 12; i++) stage.stepOnce(0.05);
+  let mmbPrevented = false;
+  testCanvas.dispatch('auxclick', { button: 1, preventDefault: () => (mmbPrevented = true) });
+  assert.equal(mmbPrevented, true);
   testCanvas.dispatch('pointerdown', { button: 1, pointerType: 'mouse' });
   stage.stepOnce(0.05);
   assert.ok(stage.sim.novasFired >= 2);
@@ -510,16 +522,29 @@ test('Issue #84 Option A: immediate Star Wing 3D flight controls (T5 keyboard, m
   modal.feedGamepadInput({ steerX: 0, steerY: 0, brake: 0 });
   stage.stepOnce(0.05);
 
-  // Touch CAD SVG interactive virtual stick & buttons
+  // Touch CAD SVG interactive virtual stick + pointer capture + portrait 44px touch pad bar
   modal.selectTab('touch');
   const touchSvg = doc.getElementById('cs-stage-touch').children[0];
+  let capturedId = null;
+  let releasedId = null;
+  touchSvg.setPointerCapture = (id) => (capturedId = id);
+  touchSvg.releasePointerCapture = (id) => (releasedId = id);
   const stickEl = touchSvg.querySelector('[data-action="steer"]');
-  touchSvg.dispatch('pointerdown', { target: stickEl, clientX: 100, clientY: 100 });
+  touchSvg.dispatch('pointerdown', { target: stickEl, pointerId: 7, clientX: 100, clientY: 100 });
+  assert.equal(capturedId, 7);
   touchSvg.dispatch('pointermove', { clientX: 136, clientY: 64 });
   const touchSample = modal.sampleLiveFlightInput();
   assert.equal(touchSample.steerX, 1);
   assert.equal(touchSample.steerY, 1);
-  touchSvg.dispatch('pointerup');
+  touchSvg.dispatch('lostpointercapture');
+  assert.equal(releasedId, 7);
+  assert.equal(modal.sampleLiveFlightInput().steerX, 0);
+  const touchBarBtns = doc.getElementById('cs-touch-test-bar').querySelectorAll('[data-touch-test]');
+  assert.equal(touchBarBtns.length, 6);
+  for (const b of touchBarBtns) {
+    b.dispatch('pointerdown', { pointerId: 9 });
+    b.dispatch('pointerup');
+  }
   for (const act of ['fire', 'boost', 'brake', 'roll', 'nova', 'photo']) {
     const el = touchSvg.querySelector(`[data-action="${act}"]`);
     if (el) {
@@ -527,6 +552,17 @@ test('Issue #84 Option A: immediate Star Wing 3D flight controls (T5 keyboard, m
       touchSvg.dispatch('pointerup');
     }
   }
+
+  // APG Tabs: ArrowRight on focused tab cycles tabs; Digit1 remapped as flight key prioritizes flight!
+  modal.selectTab('keyboard', { focusTab: true });
+  assert.equal(modal.handleKeydown({ code: 'ArrowRight', preventDefault() {} }), true);
+  assert.equal(modal.getActiveTab(), 'gamepad');
+  modal.syncKeyBindings({ ...DEFAULT_KEY_BINDINGS, fire: 'Digit1' });
+  modal.handleKeydown({ code: 'Digit1', preventDefault() {} });
+  assert.equal(modal.getActiveTab(), 'keyboard');
+  assert.equal(modal.sampleLiveFlightInput().fire, true);
+  modal.handleKeyup({ code: 'Digit1' });
+  modal.syncKeyBindings({ ...DEFAULT_KEY_BINDINGS, fire: 'KeyU' });
 
   // Click maneuver row triggers live 3D Arwing demo + CAD highlight
   modal.selectTab('keyboard');
@@ -657,6 +693,28 @@ test('Issue #84 Guardrail #1 + Gamepad Live Flight: B tests Nova Bomb, START/ESC
   buttons[PAD.RT].pressed = false;
   buttons[PAD.RT].value = 0;
 
+  // D-Pad Left/Right switches tabs on gamepad; D-Pad Down navigates UI controls and A activates focused button!
+  buttons[PAD.RIGHT].pressed = true;
+  gp.poll(0.016);
+  buttons[PAD.RIGHT].pressed = false;
+  gp.poll(0.016);
+  assert.equal(modal.getActiveTab(), 'touch');
+  buttons[PAD.LEFT].pressed = true;
+  gp.poll(0.016);
+  buttons[PAD.LEFT].pressed = false;
+  gp.poll(0.016);
+  assert.equal(modal.getActiveTab(), 'gamepad');
+  buttons[PAD.DOWN].pressed = true;
+  gp.poll(0.016);
+  buttons[PAD.DOWN].pressed = false;
+  gp.poll(0.016);
+  assert.equal(doc.activeElement?.classList?.contains?.('cs-maneuver-row'), true);
+  buttons[PAD.A].pressed = true;
+  gp.poll(0.016);
+  buttons[PAD.A].pressed = false;
+  gp.poll(0.016);
+  assert.ok(stage.demos.length >= 1);
+
   // Right Stick scrolls modal body
   pad.axes[3] = 0.8;
   gp.poll(0.1);
@@ -752,6 +810,10 @@ test('Issue #84: controlsShowcaseModal edge branches (closed guards, backdrop, m
 
   assert.equal(modal.handleKeydown({ code: 'KeyZ' }), false);
   assert.equal(modal.handleKeyup({ code: 'KeyZ' }), false);
+  // Backdrop click only closes if pointerdown originated on backdrop (prevents drag-off accidental close)
+  backdrop.click();
+  assert.equal(modal.isOpen(), true);
+  backdrop.dispatch('pointerdown');
   backdrop.click();
   assert.equal(modal.isOpen(), false);
 

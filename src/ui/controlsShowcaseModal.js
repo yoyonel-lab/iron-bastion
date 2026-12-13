@@ -147,6 +147,9 @@ export function createControlsShowcaseModal({
   let touchSvg = null;
   let mounted = false;
   let boundStage = testStage;
+  let navFocusArmed = false;
+  let backdropPointerDown = false;
+  const dirtyGrids = new Set(SHOWCASE_TABS);
 
   // Live flight test input state (Keyboard + Mouse + Gamepad + Touch CAD)
   const heldKeyActions = new Set();
@@ -173,6 +176,8 @@ export function createControlsShowcaseModal({
     padState.steerX = padState.steerY = padState.bank = padState.boost = padState.brake = 0;
     padState.fire = padState.lock = false;
     lastLiveKey = '';
+    navFocusArmed = false;
+    backdropPointerDown = false;
   }
 
   const getCtx = () => {
@@ -280,19 +285,33 @@ export function createControlsShowcaseModal({
     if (action === 'fire') touchState.fire = true;
     else if (action === 'boost') touchState.boost = 1;
     else if (action === 'brake') touchState.brake = 1;
-    else if (action === 'roll') {
+    else if (action === 'roll' || action === 'roll-r') {
       touchState.bank = 1;
       recordBankTap(1);
+    } else if (action === 'roll-l') {
+      touchState.bank = -1;
+      recordBankTap(-1);
     } else if (action === 'nova') pendingNova = true;
     else if (action === 'photo') toggleTestCamera();
+  }
+
+  function clearTouchState() {
+    touchState.x = touchState.y = touchState.bank = touchState.boost = touchState.brake = 0;
+    touchState.fire = touchState.lock = false;
   }
 
   function bindTouchSvgControls(svg, pick) {
     let draggingStick = false;
     let stickOrigin = null;
+    let activePointerId = null;
     svg.addEventListener('pointerdown', (e) => {
       const a = pick(e);
       if (!a) return;
+      e.preventDefault?.();
+      if (e.pointerId !== undefined) {
+        activePointerId = e.pointerId;
+        svg.setPointerCapture?.(e.pointerId);
+      }
       if (activeTab !== 'touch') selectTab('touch');
       if (a === 'steer') {
         draggingStick = true;
@@ -307,13 +326,34 @@ export function createControlsShowcaseModal({
       touchState.y = Math.max(-1, Math.min(1, (stickOrigin.y - (e.clientY || 0)) / 36));
     });
     const endTouch = () => {
+      if (activePointerId !== null) {
+        svg.releasePointerCapture?.(activePointerId);
+        activePointerId = null;
+      }
       draggingStick = false;
       stickOrigin = null;
-      touchState.x = touchState.y = touchState.bank = touchState.boost = touchState.brake = 0;
-      touchState.fire = touchState.lock = false;
+      clearTouchState();
     };
     svg.addEventListener('pointerup', endTouch);
     svg.addEventListener('pointercancel', endTouch);
+    svg.addEventListener('lostpointercapture', endTouch);
+  }
+
+  function bindTouchPadBar() {
+    const bar = $('cs-touch-test-bar');
+    if (!bar?.querySelectorAll) return;
+    for (const btn of bar.querySelectorAll('[data-touch-test]')) {
+      const act = btn.getAttribute('data-touch-test');
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault?.();
+        if (e.pointerId !== undefined) btn.setPointerCapture?.(e.pointerId);
+        applyTouchCadAction(act);
+      });
+      const release = () => clearTouchState();
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('lostpointercapture', release);
+    }
   }
 
   function bindSvgLinkage(svg, interactiveTouch = false) {
@@ -394,8 +434,12 @@ export function createControlsShowcaseModal({
     const canvas = $('cs-test-canvas');
     if (!canvas?.addEventListener) return;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault?.());
+    canvas.addEventListener('auxclick', (e) => {
+      if (e.button === 1) e.preventDefault?.();
+    });
     canvas.addEventListener('pointerdown', (e) => {
       if (!open) return;
+      if (e.button === 1) e.preventDefault?.();
       if (e.pointerType !== 'touch' && activeTab !== 'keyboard') selectTab('keyboard');
       if (e.button === 2) mouseState.lock = true;
       else if (e.button === 1) pendingNova = true;
@@ -449,7 +493,11 @@ export function createControlsShowcaseModal({
       touchHost.replaceChildren(touchSvg);
     }
     bindCanvasMouseTest();
-    for (const tab of SHOWCASE_TABS) renderManeuverGrid(tab);
+    bindTouchPadBar();
+    for (const tab of SHOWCASE_TABS) {
+      renderManeuverGrid(tab);
+      dirtyGrids.delete(tab);
+    }
   }
 
   function syncAllViews() {
@@ -459,7 +507,9 @@ export function createControlsShowcaseModal({
     syncGamepadSvg(padSvg, { family: ctx.gamepadFamily, stickDeadzone: ctx.stickDeadzone });
     if (touchSvg) populateTouchSvg(touchSvg, doc, { leftHanded: ctx.touchLeftHanded, autoFire: ctx.autoFire });
     $('cs-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !ctx.gamepadGeneric);
-    for (const tab of SHOWCASE_TABS) renderManeuverGrid(tab);
+    for (const tab of SHOWCASE_TABS) dirtyGrids.add(tab);
+    renderManeuverGrid(activeTab);
+    dirtyGrids.delete(activeTab);
     syncModeChip();
     if (hoverAction) setHighlightedAction(hoverAction);
   }
@@ -467,6 +517,10 @@ export function createControlsShowcaseModal({
   function selectTab(tabId, { focusTab = false } = {}) {
     if (!SHOWCASE_TABS.includes(tabId)) return activeTab;
     activeTab = tabId;
+    if (mounted && dirtyGrids.has(tabId)) {
+      renderManeuverGrid(tabId);
+      dirtyGrids.delete(tabId);
+    }
     for (const btn of getTabButtons()) {
       const on = btn.dataset.csTab === tabId;
       btn.classList.toggle('on', on);
@@ -586,6 +640,31 @@ export function createControlsShowcaseModal({
     return true;
   }
 
+  function navigateGamepad(dx, dy) {
+    if (!open) return false;
+    const controls = getFocusableControls();
+    if (controls.length === 0) return false;
+    navFocusArmed = true;
+    const active = doc?.activeElement;
+    if (active?.classList?.contains?.('cs-tab') && dx !== 0) {
+      cycleTab(dx > 0 ? 1 : -1, { focusTab: true });
+      return true;
+    }
+    const idx = controls.indexOf(active);
+    if (idx === -1) return Boolean(focusEl(controls[0]));
+    const stride = dy !== 0 && active?.classList?.contains?.('cs-maneuver-row') ? 2 : 1;
+    const step = (dy !== 0 ? dy : dx) > 0 ? stride : -stride;
+    return Boolean(focusEl(controls[(idx + step + controls.length) % controls.length]));
+  }
+
+  function activateGamepad() {
+    if (!open || !navFocusArmed) return false;
+    const el = doc?.activeElement;
+    if (!el || !elOverlay?.contains?.(el) || typeof el.click !== 'function') return false;
+    el.click();
+    return true;
+  }
+
   function handleKeydown(e) {
     if (!open) return false;
     const code = e?.code;
@@ -594,10 +673,9 @@ export function createControlsShowcaseModal({
       closeModal({ restoreFocus: true });
       return true;
     }
-    if (code in DIGIT_TAB_INDEX) {
+    if ((code === 'ArrowLeft' || code === 'ArrowRight') && doc?.activeElement?.classList?.contains?.('cs-tab')) {
       e.preventDefault?.();
-      selectTab(SHOWCASE_TABS[DIGIT_TAB_INDEX[code]], { focusTab: true });
-      sound?.playUiClick?.(820);
+      cycleTab(code === 'ArrowRight' ? 1 : -1, { focusTab: true });
       return true;
     }
     if (code === 'PageUp' || code === 'BracketLeft') {
@@ -619,6 +697,12 @@ export function createControlsShowcaseModal({
       e.preventDefault?.();
       return handleFlightKeyDown(flightAct, Boolean(e.repeat));
     }
+    if (code in DIGIT_TAB_INDEX) {
+      e.preventDefault?.();
+      selectTab(SHOWCASE_TABS[DIGIT_TAB_INDEX[code]], { focusTab: true });
+      sound?.playUiClick?.(820);
+      return true;
+    }
     return false;
   }
 
@@ -633,9 +717,10 @@ export function createControlsShowcaseModal({
 
   function feedGamepadInput(sample) {
     if (!open || !sample) return false;
+    const stickMoved = Math.abs(sample.steerX || 0) > 0.08 || Math.abs(sample.steerY || 0) > 0.08;
+    if (stickMoved) navFocusArmed = false;
     const hasActivity =
-      Math.abs(sample.steerX || 0) > 0.08 ||
-      Math.abs(sample.steerY || 0) > 0.08 ||
+      stickMoved ||
       Boolean(sample.bank) ||
       (sample.boost || 0) > 0.05 ||
       (sample.brake || 0) > 0.05 ||
@@ -669,7 +754,14 @@ export function createControlsShowcaseModal({
       closeModal({ restoreFocus: false });
       onOpenRemap();
     });
-    elOverlay.querySelector?.('.cs-backdrop')?.addEventListener('click', () => closeModal({ restoreFocus: true }));
+    const backdrop = elOverlay.querySelector?.('.cs-backdrop');
+    backdrop?.addEventListener('pointerdown', () => {
+      backdropPointerDown = true;
+    });
+    backdrop?.addEventListener('click', () => {
+      if (backdropPointerDown) closeModal({ restoreFocus: true });
+      backdropPointerDown = false;
+    });
   }
 
   detectAzertyLayout(nav, (az) => {
@@ -687,6 +779,8 @@ export function createControlsShowcaseModal({
     handleKeydown,
     handleKeyup,
     handleEscape: () => (open ? closeModal({ restoreFocus: true }) : false),
+    navigateGamepad,
+    activateGamepad,
     backGamepad: () => (open ? closeModal({ restoreFocus: true }) : false),
     feedGamepadInput,
     sampleLiveFlightInput,
