@@ -1,4 +1,35 @@
 /* IRON BASTION — Shared UI Components (Screen 09 Design System) */
+:root {
+  color-scheme: dark;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(56, 214, 255, 0.38) rgba(4, 10, 18, 0.42);
+  }
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(4, 10, 18, 0.42);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(56, 214, 255, 0.34);
+  border: 1px solid rgba(140, 200, 255, 0.22);
+  border-radius: 999px;
+  &:hover {
+    background: rgba(141, 235, 255, 0.62);
+  }
+  &:active {
+    background: var(--cyan);
+  }
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 kbd {
   font-family: var(--fm);
   font-size: 11px;
@@ -351,6 +382,13 @@ body.reduce-motion {
   }
 }
 @media (forced-colors: active) {
+  :root {
+    color-scheme: light dark;
+  }
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
   .cut {
     clip-path: none;
     border: 1px solid CanvasText;

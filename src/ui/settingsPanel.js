@@ -131,6 +131,7 @@ const TAB_SCHEMAS = {
     'sl|touch-scale|TOUCH CONTROL SIZE|0.7,1.4,0.05,1,100%|Virtual stick & button scale',
     'sl|touch-opacity|TOUCH OPACITY|0.3,1,0.05,0.75,75%|Transparency of on-screen flight buttons',
     { flightRef: true },
+    { gamepadGuide: true },
   ],
   audio: [
     'btns|AUDIO CHANNELS|Quick mute toggles for music [N] and sound effects [V]|bgm-pill,chip cy bf-chip-btn,BGM: ON,Press N to toggle music;sfx-pill,chip cy bf-chip-btn,SFX: ON,Press V to toggle SFX|p-ctrl-inline',
@@ -293,10 +294,10 @@ function renderFlightRef(doc) {
     'BOOST / BRAKE|SPACE;C',
     'NOVA / COMMS|B;L;X',
     'PHOTO / PAUSE|P;ESC',
-    'GAMEPAD|A B X Y;LB RB LT RT;VIEW/MENU|ctrl-gamepad-ref',
+    'GAMEPAD|A B X Y;LB RB LT RT;VIEW / MENU|ctrl-gamepad-ref|wide',
   ]) {
-    const [k, kbds, id] = spec.split('|');
-    const row = mk(doc, 'div');
+    const [k, kbds, id, wide] = spec.split('|');
+    const row = mk(doc, 'div', wide ? 'pause-ref-wide' : '');
     const v = mk(doc, 'span', 'v', '', id ? { id } : null);
     for (const t of kbds.split(';')) v.appendChild(mk(doc, 'kbd', '', t));
     row.append(mk(doc, 'span', 'k', k), v);
@@ -304,6 +305,164 @@ function renderFlightRef(doc) {
   }
   ref.append(mk(doc, 'div', 'lbl small pause-ref-title', 'FLIGHT CONTROLS REMINDER'), grid);
   return ref;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const mkSvg = (doc, tag, attrs = null, text = '') => {
+  const n = typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  if (text) n.textContent = text;
+  return n;
+};
+
+const PAD_SVG_SHAPES = [
+  // L2/R2 + L1/R1 sculpted shoulders
+  ['path', { d: 'M242 54 C244 43 272 43 276 54 Z', class: 'pad-trig' }],
+  ['path', { d: 'M404 54 C408 43 436 43 438 54 Z', class: 'pad-trig' }],
+  ['path', { d: 'M234 61 C238 52 276 52 282 59 L280 65 L234 65 Z', class: 'pad-bumper' }],
+  ['path', { d: 'M398 59 C404 52 442 52 446 61 L446 65 L400 65 Z', class: 'pad-bumper' }],
+  // Authentic DualShock 4 outer shell (symmetrical around x=340)
+  [
+    'path',
+    {
+      d: 'M280 60 H400 C432 60 452 72 460 100 L474 156 C480 182 464 202 442 200 C426 198 416 184 408 164 L396 144 C388 156 362 158 352 146 H328 C318 158 292 156 284 144 L272 164 C264 184 254 198 238 200 C216 202 200 182 206 156 L220 100 C228 72 248 60 280 60 Z',
+      class: 'pad-body',
+    },
+  ],
+  // Grip contour seams & face-plate divider lines
+  ['path', { d: 'M206 168 C218 180 242 184 260 176', class: 'pad-seam' }],
+  ['path', { d: 'M474 168 C462 180 438 184 420 176', class: 'pad-seam' }],
+  [
+    'path',
+    { d: 'M292 60 V102 C292 106 296 109 300 109 H380 C384 109 388 106 388 102 V60', class: 'pad-touchpad' },
+  ],
+  ['rect', { x: 296, y: 63, width: 88, height: 42, rx: 4, class: 'pad-seam' }],
+  // SHARE & OPTIONS vertical pill buttons
+  ['rect', { x: 277, y: 68, width: 8, height: 15, rx: 4, class: 'pad-meta' }],
+  ['rect', { x: 395, y: 68, width: 8, height: 15, rx: 4, class: 'pad-meta' }],
+  // D-Pad recessed well + rounded cross
+  ['circle', { cx: 254, cy: 96, r: 23, class: 'pad-well' }],
+  [
+    'path',
+    {
+      d: 'M249 79 H259 V91 H271 V101 H259 V113 H249 V101 H237 V91 H249 Z',
+      class: 'pad-dpad',
+    },
+  ],
+  // Face buttons recessed well + 4 buttons (△ ○ × □)
+  ['circle', { cx: 426, cy: 96, r: 23, class: 'pad-well' }],
+  ['circle', { cx: 426, cy: 79, r: 7.5, class: 'pad-face' }],
+  ['circle', { cx: 443, cy: 96, r: 7.5, class: 'pad-face pad-face-amber' }],
+  ['circle', { cx: 426, cy: 113, r: 7.5, class: 'pad-face pad-face-cy' }],
+  ['circle', { cx: 409, cy: 96, r: 7.5, class: 'pad-face' }],
+  // Left & Right analog stick double-ring collars + thumb caps
+  ['circle', { cx: 300, cy: 132, r: 20, class: 'pad-well' }],
+  ['circle', { cx: 300, cy: 132, r: 15, class: 'pad-stick' }],
+  ['circle', { cx: 300, cy: 132, r: 9.5, class: 'pad-seam' }],
+  ['circle', { cx: 380, cy: 132, r: 20, class: 'pad-well' }],
+  ['circle', { cx: 380, cy: 132, r: 15, class: 'pad-stick pad-stick-dim' }],
+  ['circle', { cx: 380, cy: 132, r: 9.5, class: 'pad-seam' }],
+  // Speaker dots & Home button
+  ['circle', { cx: 334, cy: 118, r: 1.2, class: 'pad-dot' }],
+  ['circle', { cx: 340, cy: 118, r: 1.2, class: 'pad-dot' }],
+  ['circle', { cx: 346, cy: 118, r: 1.2, class: 'pad-dot' }],
+  ['circle', { cx: 337, cy: 122, r: 1.2, class: 'pad-dot' }],
+  ['circle', { cx: 343, cy: 122, r: 1.2, class: 'pad-dot' }],
+  ['circle', { cx: 340, cy: 134, r: 5.5, class: 'pad-meta' }],
+];
+
+const PAD_SVG_CALLOUTS = [
+  ['M174 34 H259 V47', 166, 37, 'end', 'L1 / L2  (LB / LT)', 'Bank·Roll · Brake (binary DS2)', 'pad-k-amber'],
+  ['M174 71 H277', 166, 70, 'end', 'SHARE  (VIEW)', 'Photo Mode · Hide UI', ''],
+  ['M174 98 H237', 166, 101, 'end', 'D-PAD', 'Menu & Backup Steer', ''],
+  ['M174 132 H290', 166, 135, 'end', 'L-STICK / L3', 'Flight Steer (DZ 18%)', 'pad-k-cy'],
+  ['M340 34 V74', 340, 17, 'middle', 'TOUCHPAD', 'Photo Mode · Hide HUD', ''],
+  ['M506 34 H421 V47', 514, 37, 'start', 'R1 / R2  (RB / RT)', 'Bank·Roll · Boost (binary DS2)', 'pad-k-amber'],
+  ['M506 71 H403', 514, 70, 'start', 'OPTIONS  (MENU)', 'Pause · Resume · Retry', ''],
+  ['M506 98 H448', 514, 101, 'start', '× ○ □ △  (A B X Y)', 'Fire · Bomb · Lock · Comms', 'pad-k-cy'],
+  ['M506 132 H390', 514, 135, 'start', 'R-STICK / R3', 'Photo Orbit · Reset View', ''],
+];
+
+function buildGamepadSvg(doc) {
+  const svg = mkSvg(doc, 'svg', {
+    viewBox: '0 0 680 212',
+    class: 'pad-diagram-svg',
+    role: 'img',
+    'aria-label': 'DualShock and Xbox controller technical button layout',
+  });
+  for (const [tag, attrs] of PAD_SVG_SHAPES) svg.appendChild(mkSvg(doc, tag, attrs));
+  for (const [x, y, glyph] of [
+    [426, 82, '△'],
+    [443, 99, '○'],
+    [409, 99, '□'],
+    [426, 116, '×'],
+  ])
+    svg.appendChild(mkSvg(doc, 'text', { x, y, 'text-anchor': 'middle', class: 'pad-glyph' }, glyph));
+  for (const [d, x, y, anchor, keyTxt, actTxt, cls] of PAD_SVG_CALLOUTS) {
+    svg.appendChild(mkSvg(doc, 'path', { d, class: 'pad-leader' }));
+    svg.appendChild(mkSvg(doc, 'text', { x, y, 'text-anchor': anchor, class: `pad-k ${cls}`.trim() }, keyTxt));
+    svg.appendChild(
+      mkSvg(
+        doc,
+        'text',
+        { x, y: anchor === 'middle' ? y + 11 : y + 13, 'text-anchor': anchor, class: 'pad-act' },
+        actTxt
+      )
+    );
+  }
+  return svg;
+}
+
+const PAD_COMPAT_CARDS = [
+  {
+    cls: 'pad-compat-card is-native',
+    title: 'NATIVE · DS4 / DUALSENSE / XBOX',
+    rows: [
+      ['ok', '✓', 'Auto glyphs (× ○ □ △ / A B X Y)'],
+      ['ok', '✓', 'Analog L2/R2 boost & brake'],
+      ['ok', '✓', 'Dual-rumble haptics active'],
+    ],
+  },
+  {
+    cls: 'pad-compat-card is-adapter',
+    title: 'USB ADAPTER · DS2 / DS3 / GENERIC',
+    rows: [
+      ['warn', '⚠', 'Xbox glyphs shown (cosmetic)'],
+      ['warn', '⚠', 'L2/R2 often binary (on/off)'],
+      ['off', '✕', 'No rumble · SELECT/START OK'],
+    ],
+  },
+];
+
+function renderGamepadGuide(doc) {
+  const wrap = mk(doc, 'div', 'pause-gamepad-guide', '', {
+    id: 'ctrl-gamepad-guide',
+    tabindex: '0',
+    'aria-label': 'Gamepad Map and USB Adapters Compatibility',
+  });
+  const head = mk(doc, 'div', 'pause-guide-head');
+  head.append(
+    mk(doc, 'span', 'lbl small pause-ref-title', 'GAMEPAD MAP & ADAPTERS (DS2 / DS3 / DS4 / XBOX)'),
+    mk(doc, 'span', 'chip amber is-hidden', 'GENERIC ADAPTER DETECTED', {
+      id: 'ctrl-gamepad-adapter-hint',
+      role: 'status',
+    })
+  );
+  const grid = mk(doc, 'div', 'pad-compat-grid');
+  for (const cardSpec of PAD_COMPAT_CARDS) {
+    const card = mk(doc, 'div', cardSpec.cls);
+    card.appendChild(mk(doc, 'div', 'pad-compat-title', cardSpec.title));
+    const ul = mk(doc, 'ul', 'pad-compat-list');
+    for (const [tone, icon, label] of cardSpec.rows) {
+      const li = mk(doc, 'li');
+      li.append(mk(doc, 'span', `pad-st is-${tone}`, icon, { 'aria-hidden': 'true' }), mk(doc, 'span', '', label));
+      ul.appendChild(li);
+    }
+    card.appendChild(ul);
+    grid.appendChild(card);
+  }
+  wrap.append(head, buildGamepadSvg(doc), grid);
+  return wrap;
 }
 
 function renderLiveries(doc) {
@@ -419,6 +578,7 @@ function renderSpecialItem(doc, item) {
     return row;
   }
   if (item.flightRef) return renderFlightRef(doc);
+  if (item.gamepadGuide) return renderGamepadGuide(doc);
   return item.liveries ? renderLiveries(doc) : renderShipColors(doc);
 }
 
@@ -564,7 +724,6 @@ function bindShipControls(settingsStore, say) {
     btn.addEventListener('click', () => {
       settingsStore.applyShipLiveryPreset(btn.dataset.livery);
       say('Arwing Livery', btn.textContent?.trim() || btn.dataset.livery);
-      blurActiveControl();
     });
   }
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
@@ -594,7 +753,6 @@ function bindDeclarativeControls(settingsStore, announcer) {
       const val = Number.parseInt(e.target.value, 10);
       settingsStore.patch({ [key]: val }, { markCustom: flags.includes('c') });
       say(getControlLabel(`set-${slug}`, key), fmt(val));
-      blurActiveControl();
     });
   }
   for (const grp of document.querySelectorAll('[data-setting]')) {
@@ -609,7 +767,6 @@ function bindDeclarativeControls(settingsStore, announcer) {
             { markCustom: custom === '1', rebuildTarget: rebuild === '1' }
           );
         say(grpLabel, btn.textContent?.trim() || btn.dataset.val);
-        blurActiveControl();
       });
     }
   }
@@ -619,14 +776,12 @@ function bindDeclarativeControls(settingsStore, announcer) {
       const next = settingsStore.get()[key] === false;
       settingsStore.patch({ [key]: next }, { markCustom: custom === '1', markThemeCustom: themeCustom === '1' });
       say(btn.getAttribute?.('aria-label') || key, next ? 'On' : 'Off');
-      blurActiveControl();
     });
   }
   document.getElementById('tog-gi-enabled')?.addEventListener('click', () => {
     const next = (settingsStore.get().giMode ?? 2) > 0 ? 0 : 2;
     settingsStore.patch({ giMode: next }, { markCustom: true });
     say('Global Illumination', next > 0 ? 'On' : 'Off');
-    blurActiveControl();
   });
   bindShipControls(settingsStore, say);
 }
@@ -801,15 +956,15 @@ export function initSettingsAndProfiler({
     syncGroupsAndToggles(settings);
   }
 
-  const bindClick = (id, fn) =>
+  const bindClick = (id, fn, blur = false) =>
     document.getElementById(id)?.addEventListener('click', () => {
       fn();
-      blurActiveControl();
+      if (blur) blurActiveControl();
     });
-  bindClick('btn-profiler', () => toggleProfiler());
-  bindClick('btn-close-prof', () => toggleProfiler(false));
-  bindClick('btn-settings', () => toggleSettings());
-  bindClick('btn-close-set', () => toggleSettings(false));
+  bindClick('btn-profiler', () => toggleProfiler(), true);
+  bindClick('btn-close-prof', () => toggleProfiler(false), true);
+  bindClick('btn-settings', () => toggleSettings(), true);
+  bindClick('btn-close-set', () => toggleSettings(false), true);
   bindClick('btn-gpu-auto', () => {
     const gp = getGpuProfile?.();
     if (gp) settingsStore.applyGpuProfileDefaults(gp);
@@ -818,7 +973,6 @@ export function initSettingsAndProfiler({
     btn.addEventListener('click', () => {
       settingsStore.applyPreset(btn.dataset.preset);
       announcer.announce(`Quality Preset: ${btn.textContent?.trim() || btn.dataset.preset}`);
-      blurActiveControl();
     });
   }
   for (const [slug, , set, labels] of debugSelects) {
@@ -826,7 +980,6 @@ export function initSettingsAndProfiler({
       set(e.target.value);
       syncSettingsUI();
       announcer.announce(`${getControlLabel(`set-${slug}`, slug)}: ${labels[Number(e.target.value)] || 'Off'}`);
-      blurActiveControl();
     });
   }
 
@@ -855,7 +1008,6 @@ export function initSettingsAndProfiler({
         btn.addEventListener('click', () => {
           for (const b of btns) b.classList.toggle('on', b === btn);
           onCamPreset(btn.dataset.cam);
-          blurActiveControl();
         });
       }
     },
@@ -870,10 +1022,14 @@ export function initSettingsAndProfiler({
     ['btn-dbg-gi', CMD.DEBUG_TOGGLE_GI, () => api.toggleGiInspector?.(), true],
   ];
   for (const [id, cmd, fb, close] of dbgBtns) {
-    bindClick(id, () => {
-      if (close) toggleSettings(false);
-      dispatchOr(cmd, fb);
-    });
+    bindClick(
+      id,
+      () => {
+        if (close) toggleSettings(false);
+        dispatchOr(cmd, fb);
+      },
+      close
+    );
   }
   return api;
 }

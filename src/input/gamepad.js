@@ -2,7 +2,7 @@ import { computeStick } from './steer.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
-import { PAD, PAD_BUTTON_COUNT, detectGamepadFamily } from '../core/gamepadProfile.js';
+import { PAD, PAD_BUTTON_COUNT, detectGamepadFamily, isGenericGamepadAdapter } from '../core/gamepadProfile.js';
 import {
   dispatchOr,
   pressBankButton,
@@ -22,17 +22,26 @@ const TRIGGER_DEADZONE = 0.08;
 const MENU_AXIS_THRESHOLD = 0.55;
 const MENU_REPEAT_INITIAL_SEC = 0.36;
 const MENU_REPEAT_RATE_SEC = 0.11;
+const MENU_SCROLL_PX_PER_SEC = 520;
 
 const _stickL = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _stickR = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _rawMenuDir = { x: 0, y: 0 };
 const _menuDir = { x: 0, y: 0 };
-const _actEv = { active: false, family: 'xbox', hasInput: false };
+const _actEv = { active: false, family: 'xbox', genericAdapter: false, hasInput: false };
 
 function readTriggerValue(btn) {
   if (!btn) return 0;
   const raw = typeof btn.value === 'number' ? btn.value : btn.pressed ? 1 : 0;
   return raw <= TRIGGER_DEADZONE ? 0 : Math.min(1, (raw - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE));
+}
+
+function readMenuScrollAxis(pad) {
+  const ry = pad.axes?.[3] ?? 0;
+  if (Math.abs(ry) > STICK_DEADZONE)
+    return Math.sign(ry) * ((Math.abs(ry) - STICK_DEADZONE) / (1 - STICK_DEADZONE));
+  const btns = pad.buttons || [];
+  return readTriggerValue(btns[PAD.RT]) - readTriggerValue(btns[PAD.LT]);
 }
 
 function firstConnectedPad(pads, excludeIndex = -1) {
@@ -113,6 +122,7 @@ export function createGamepadController({
   const repeater = createMenuRepeater();
   let active = false,
     family = state.gamepadFamily || 'xbox',
+    genericAdapter = Boolean(state.gamepadGeneric),
     lastPadId = null,
     audioUnlocked = false,
     inputNotified = false;
@@ -124,17 +134,21 @@ export function createGamepadController({
     if (!onActivityChange) return;
     _actEv.active = isAct;
     _actEv.family = fam;
+    _actEv.genericAdapter = genericAdapter;
     _actEv.hasInput = hasInp;
     onActivityChange(_actEv);
   }
 
   function syncFamily(pad) {
     const id = pad?.id || '';
-    if (id === lastPadId && state.gamepadFamily === family) return;
+    if (id === lastPadId && state.gamepadFamily === family && Boolean(state.gamepadGeneric) === genericAdapter)
+      return;
     lastPadId = id;
     const next = detectGamepadFamily(id);
-    if (next === family && state.gamepadFamily === next) return;
+    const nextGeneric = isGenericGamepadAdapter(id);
+    if (next === family && state.gamepadFamily === next && nextGeneric === genericAdapter) return;
     family = state.gamepadFamily = next;
+    genericAdapter = state.gamepadGeneric = nextGeneric;
     emitActivity(active, family, false);
   }
 
@@ -346,6 +360,10 @@ export function createGamepadController({
     else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);
     else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
     else handleEndGamepad(dir.x, dir.y, curState);
+    if (mode === 'pause' || mode === 'replays' || mode === 'title') {
+      const scrollAxis = readMenuScrollAxis(pad);
+      if (scrollAxis !== 0) ui?.scrollMenuGamepad?.(scrollAxis * MENU_SCROLL_PX_PER_SEC * dt);
+    }
     return true;
   }
 
@@ -420,6 +438,8 @@ export function createGamepadController({
     const rem = e?.gamepad ? firstConnectedPad(getPads(), e.gamepad.index) : null;
     if (rem) return syncFamily(rem);
     active = inputNotified = false;
+    genericAdapter = state.gamepadGeneric = false;
+    lastPadId = null;
     release();
     emitActivity(false, family, false);
   });
@@ -428,6 +448,7 @@ export function createGamepadController({
     poll,
     isActive: () => active,
     getFamily: () => family,
+    isGenericAdapter: () => genericAdapter,
     release,
     resetInputNotified: () => {
       inputNotified = false;

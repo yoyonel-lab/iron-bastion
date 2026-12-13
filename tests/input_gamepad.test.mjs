@@ -618,3 +618,56 @@ test('My Replays modal intercepts gamepad navigation (stick/D-pad, A activate, B
   assert.equal(modalOpen, false);
   assert.deepEqual(log, ['nav:0,1', 'nav:1,0', 'act', 'back', 'back']);
 });
+
+test('T8 (#92): generic USB adapter flags genericAdapter while DS4/Xbox remain native and resets on disconnect', () => {
+  const events = [];
+  const t = setup({
+    onActivityChange: (ev) => events.push({ ...ev }),
+  });
+  const genericPad = makePad('Twin USB Joystick', 0);
+  t.setPads([genericPad]);
+  t.connect(genericPad);
+  assert.equal(t.ctl.getFamily(), 'xbox');
+  assert.equal(t.ctl.isGenericAdapter(), true);
+  assert.equal(t.state.gamepadGeneric, true);
+  assert.equal(events.at(-1).genericAdapter, true);
+
+  const ds4 = makePad('Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)', 0);
+  t.setPads([ds4]);
+  t.ctl.poll(0.016);
+  assert.equal(t.ctl.getFamily(), 'playstation');
+  assert.equal(t.ctl.isGenericAdapter(), false);
+  assert.equal(t.state.gamepadGeneric, false);
+
+  t.setPads([genericPad]);
+  t.ctl.poll(0.016);
+  assert.equal(t.ctl.isGenericAdapter(), true);
+  t.setPads([]);
+  t.disconnect(genericPad);
+  assert.equal(t.ctl.isGenericAdapter(), false);
+  assert.equal(t.state.gamepadGeneric, false);
+});
+
+test('T8 (#92): Right Stick Y and L2/R2 scroll open Pause/Settings panels smoothly via ui.scrollMenuGamepad', () => {
+  const scrollDeltas = [];
+  const t = setup({
+    ui: {
+      isPauseOpen: () => true,
+      scrollMenuGamepad: (d) => scrollDeltas.push(d),
+    },
+  });
+  t.connect();
+  t.pad().axes[3] = 1;
+  t.ctl.poll(0.1);
+  assert.ok(scrollDeltas.at(-1) > 40, 'Right stick down scrolls down');
+
+  t.pad().axes[3] = 0;
+  t.press(PAD.LT, true, 1);
+  t.ctl.poll(0.1);
+  assert.ok(scrollDeltas.at(-1) < -40, 'L2/LT scrolls up (DS2 single-stick fallback)');
+
+  t.press(PAD.LT, false, 0);
+  t.press(PAD.RT, true, 1);
+  t.ctl.poll(0.1);
+  assert.ok(scrollDeltas.at(-1) > 40, 'R2/RT scrolls down (DS2 single-stick fallback)');
+});

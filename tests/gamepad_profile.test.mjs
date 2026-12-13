@@ -5,6 +5,8 @@ import {
   PAD_BUTTON_COUNT,
   GAMEPAD_GLYPHS,
   detectGamepadFamily,
+  isGenericGamepadAdapter,
+  detectGamepadProfile,
   getGamepadGlyphs,
 } from '../src/core/gamepadProfile.js';
 
@@ -51,4 +53,23 @@ test('getGamepadGlyphs returns complete PlayStation and Xbox glyph sets with saf
   assert.equal(xb.rt, 'RT');
   assert.equal(getGamepadGlyphs('unknown'), GAMEPAD_GLYPHS.xbox);
   assert.equal(getGamepadGlyphs(), GAMEPAD_GLYPHS.xbox);
+});
+
+test('T8: isGenericGamepadAdapter and detectGamepadProfile flag legacy USB adapters without breaking DS4/Xbox', () => {
+  assert.equal(isGenericGamepadAdapter('Twin USB Joystick'), true);
+  assert.equal(isGenericGamepadAdapter('Generic USB Gamepad (Vendor: 0079 Product: 0006)'), true);
+  assert.equal(isGenericGamepadAdapter('PS2 to USB Adapter'), true);
+  assert.equal(isGenericGamepadAdapter('Xbox 360 Controller (XInput STANDARD GAMEPAD)'), false);
+  assert.equal(
+    isGenericGamepadAdapter('Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)'),
+    false
+  );
+  assert.equal(isGenericGamepadAdapter('DUALSHOCK 4 USB Wireless Adaptor'), false);
+  assert.equal(isGenericGamepadAdapter(''), false);
+  assert.equal(isGenericGamepadAdapter('   '), false);
+  assert.equal(isGenericGamepadAdapter(null), false);
+
+  assert.deepEqual(detectGamepadProfile('Twin USB Joystick'), { family: 'xbox', isGeneric: true });
+  assert.deepEqual(detectGamepadProfile('PS4 Controller'), { family: 'playstation', isGeneric: false });
+  assert.deepEqual(detectGamepadProfile('Xbox Wireless Controller'), { family: 'xbox', isGeneric: false });
 });

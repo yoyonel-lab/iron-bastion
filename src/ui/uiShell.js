@@ -66,12 +66,33 @@ const setPillText = (doc, id, text) => {
   const el = doc?.getElementById?.(id);
   if (el) el.textContent = text;
 };
+const setKbdBadges = (doc, id, items, fallbackText = items.join(' · ')) => {
+  const el = doc?.getElementById?.(id);
+  if (!el) return;
+  if (typeof doc.createElement === 'function' && typeof el.replaceChildren === 'function') {
+    el.replaceChildren(
+      ...items.map((t) => {
+        const k = doc.createElement('kbd');
+        k.textContent = t;
+        return k;
+      })
+    );
+  } else {
+    el.textContent = fallbackText;
+  }
+};
 
 function applyControlsKeyLabels(doc, isAzerty) {
-  setPillText(doc, 'ctrl-steer-kbd', isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS');
-  setPillText(
+  setKbdBadges(
+    doc,
+    'ctrl-steer-kbd',
+    isAzerty ? ['ZQSD', 'ARROWS'] : ['WASD', 'ZQSD', 'ARROWS'],
+    isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS'
+  );
+  setKbdBadges(
     doc,
     'ctrl-roll-kbd',
+    isAzerty ? ['A', 'E', '×2'] : ['Q', 'E', '×2'],
     isAzerty ? 'A / E (AZERTY) [Hold / 2\u00d7]' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]'
   );
 }
@@ -140,7 +161,10 @@ export function createUiShell({
         )
       );
     for (const [id, cmd] of DIRECT_CMD_CLICKS)
-      bindClick(id, () => commandBus.dispatch(cmd), { keepFocus: cmd === CMD.REPLAY_OPEN_HISTORY });
+      bindClick(id, () => commandBus.dispatch(cmd), {
+        keepFocus:
+          cmd === CMD.REPLAY_OPEN_HISTORY || id === 'input-mode-pill' || id === 'bgm-pill' || id === 'sfx-pill',
+      });
     bindClick('btn-next-sector', (el) =>
       commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, Number.parseInt(el.dataset?.nextLevel || '2', 10) || 2)
     );
@@ -196,9 +220,10 @@ export function createUiShell({
       setPillText(doc, 'input-mode-pill', mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
       boundStartScreen?.syncInputChip?.();
     },
-    syncGamepadProfile: (family = 'xbox') => {
+    syncGamepadProfile: (family = 'xbox', isGeneric = false) => {
       const g = getGamepadGlyphs(family);
-      setPillText(doc, 'ctrl-gamepad-ref', `${g.briefingFaces} · ${g.briefingShoulders} · ${g.briefingMeta}`);
+      setKbdBadges(doc, 'ctrl-gamepad-ref', [g.briefingFaces, g.briefingShoulders, g.briefingMeta]);
+      doc?.getElementById?.('ctrl-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !isGeneric);
       boundStartScreen?.syncInputChip?.();
     },
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
@@ -247,6 +272,19 @@ export function createUiShell({
     activateStartGamepad: () =>
       boundReplaysModal?.isOpen?.() ? false : Boolean(boundStartScreen?.activateGamepad?.()),
     navigatePauseGamepad: (dx, dy) => (setGamepadNav(true), Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy))),
+    scrollMenuGamepad: (deltaPx) => {
+      if (!Number.isFinite(deltaPx) || deltaPx === 0) return false;
+      const target = boundReplaysModal?.isOpen?.()
+        ? doc?.querySelector?.('.my-rep-body')
+        : boundPauseMenu?.isOpen?.() || settingsPanel?.isSettingsOpen?.()
+          ? doc?.querySelector?.('#settings-drawer .pause-body')
+          : doc?.getElementById?.('start-screen')?.classList?.contains?.('active')
+            ? doc.getElementById('start-screen')
+            : null;
+      if (!target || typeof target.scrollTop !== 'number') return false;
+      target.scrollTop += deltaPx;
+      return true;
+    },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
     backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),

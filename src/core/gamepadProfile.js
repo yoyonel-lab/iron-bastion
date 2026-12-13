@@ -13,6 +13,17 @@ export function detectGamepadFamily(padId = '') {
   return PLAYSTATION_ID_RE.test(padId) ? 'playstation' : 'xbox';
 }
 
+export function isGenericGamepadAdapter(padId = '') {
+  if (typeof padId !== 'string') return false;
+  const trimmed = padId.trim();
+  return trimmed.length > 0 && !XBOX_ID_RE.test(trimmed) && !PLAYSTATION_ID_RE.test(trimmed);
+}
+
+export const detectGamepadProfile = (padId = '') => ({
+  family: detectGamepadFamily(padId),
+  isGeneric: isGenericGamepadAdapter(padId),
+});
+
 const glyph = (family, chipLabel, confirm, cancel, lock, alt, lb, rb, lt, rt, start, select, l3, r3) =>
   Object.freeze({
     family,
