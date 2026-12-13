@@ -281,14 +281,36 @@ if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _ov=clamp(_oSV/0.16,0.0,1.0
 if(uCloudDebug>0.5&&uCloudDebug<1.5)gl_FragColor.rgb*=0.35;else if(uCloudDebug>1.5&&uCloudDebug<2.5)gl_FragColor.rgb=mix(evalOceanCloudShadowDebugColor(oceanCloudCovCached,uCloudShadowStrength*_wSh),gl_FragColor.rgb,jLM);else if(uCloudDebug>2.5&&abs(gl_FragCoord.x-uCloudDebugSplitPx)<1.5)gl_FragColor.rgb=vec3(0.22,0.85,1.00);
 #include <dithering_fragment>`;
 
-function bakePmremEnvironment(scene, renderer, skyMat, settings, useCompactPmrem) {
+const PMREM_BIOME_GROUND = Object.freeze({ 1: 0x1c425c, 2: 0x7a482c, 3: 0x1e4020 });
+const resolvePmremBiome = (cur, canyonMix, jungleMix) => {
+  if (jungleMix >= (cur === 3 ? 0.45 : 0.55)) return 3;
+  if (canyonMix >= (cur === 2 ? 0.45 : 0.55)) return 2;
+  return 1;
+};
+
+function bakePmremEnvironment(
+  scene,
+  renderer,
+  skyMat,
+  skyUniforms,
+  settings,
+  useCompactPmrem,
+  biomeId = 1,
+  prevEnvRT = null
+) {
   const prevCloudMode = SHARED_CLOUD_UNIFORMS.uCloudMode.value;
+  const prevBiomeMix = skyUniforms.uBiomeMix.value;
+  const prevJungleMix = skyUniforms.uJungleMix.value;
+  const prevSunDisc = skyUniforms.uSunDiscScale.value;
   SHARED_CLOUD_UNIFORMS.uCloudMode.value = 0.0;
+  skyUniforms.uBiomeMix.value = biomeId === 2 ? 1.0 : 0.0;
+  skyUniforms.uJungleMix.value = biomeId === 3 ? 1.0 : 0.0;
+  skyUniforms.uSunDiscScale.value = 0.0;
   const pmremGen = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const envDomeGeo = new THREE.SphereGeometry(80, 16, 12);
   const envSeaGeo = new THREE.PlaneGeometry(200, 200);
-  const envSeaMat = new THREE.MeshBasicMaterial({ color: 0x1c425c });
+  const envSeaMat = new THREE.MeshBasicMaterial({ color: PMREM_BIOME_GROUND[biomeId] ?? 0x1c425c });
   const envSea = new THREE.Mesh(envSeaGeo, envSeaMat);
   envSea.rotation.x = -Math.PI / 2;
   envSea.position.y = -2;
@@ -302,8 +324,13 @@ function bakePmremEnvironment(scene, renderer, skyMat, settings, useCompactPmrem
   } else envRT = pmremGen.fromScene(envScene, 0.03);
   scene.environment = envRT.texture;
   scene.environmentIntensity = settings.ibl;
+  prevEnvRT?.dispose?.();
   for (const r of [envDomeGeo, envSeaGeo, envSeaMat, pmremGen]) r.dispose();
   SHARED_CLOUD_UNIFORMS.uCloudMode.value = prevCloudMode;
+  skyUniforms.uBiomeMix.value = prevBiomeMix;
+  skyUniforms.uJungleMix.value = prevJungleMix;
+  skyUniforms.uSunDiscScale.value = prevSunDisc;
+  return envRT;
 }
 
 export function createEnvironment(
@@ -312,7 +339,7 @@ export function createEnvironment(
   textures,
   settings,
   gpuProfile = null,
-  { deferBiomeStrips = false } = {}
+  { deferBiomeStrips = false, onPmremBake = null } = {}
 ) {
   const isMobile = settings?.preset === 'MOBILE';
   const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
@@ -363,7 +390,8 @@ export function createEnvironment(
   skyDome.updateMatrix();
   scene.add(skyDome);
 
-  bakePmremEnvironment(scene, renderer, skyMat, settings, useCompactPmrem);
+  let activePmremBiome = 1;
+  let activeEnvRT = bakePmremEnvironment(scene, renderer, skyMat, skyUniforms, settings, useCompactPmrem, 1, null);
   skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
@@ -439,6 +467,21 @@ export function createEnvironment(
 
   function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
     if (canyonMix > 0 || jungleMix > 0) hydrateHorizonStrips();
+    const targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix);
+    if (targetPmremBiome !== activePmremBiome) {
+      activePmremBiome = targetPmremBiome;
+      activeEnvRT = bakePmremEnvironment(
+        scene,
+        renderer,
+        skyMat,
+        skyUniforms,
+        settings,
+        useCompactPmrem,
+        targetPmremBiome,
+        activeEnvRT
+      );
+      onPmremBake?.(activeEnvRT?.texture, targetPmremBiome);
+    }
     skyUniforms.uBiomeMix.value = oceanUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = jungleMix;
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
@@ -468,5 +511,10 @@ export function createEnvironment(
     vistaRings: vistaBackdrop.rings,
     updateBiome,
     hydrateHorizonStrips,
+    getActivePmremBiome: () => activePmremBiome,
+    disposePmrem: () => {
+      activeEnvRT?.dispose?.();
+      activeEnvRT = null;
+    },
   };
 }
