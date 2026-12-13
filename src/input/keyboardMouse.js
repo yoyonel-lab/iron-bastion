@@ -1,4 +1,4 @@
-import { blurActiveControl } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
@@ -211,7 +211,43 @@ function handleToggleShortcut(e, state, sound, ui, commandBus) {
   return false;
 }
 
-function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
+const BINDING_ACTIONS = Object.freeze(Object.keys(DEFAULT_KEY_BINDINGS));
+
+function isCodeClaimedByBindings(bindings, code) {
+  for (let i = 0; i < BINDING_ACTIONS.length; i++) {
+    if (bindings[BINDING_ACTIONS[i]] === code) return true;
+  }
+  return false;
+}
+
+function matchesActionCode(bindings, code, action, legacyAlias = '') {
+  const bound = bindings[action] || DEFAULT_KEY_BINDINGS[action];
+  if (code === bound) return true;
+  return Boolean(
+    legacyAlias &&
+    bound === DEFAULT_KEY_BINDINGS[action] &&
+    code === legacyAlias &&
+    !isCodeClaimedByBindings(bindings, legacyAlias)
+  );
+}
+
+function isActionHeld(keys, bindings, action, legacyAlias = '') {
+  const bound = bindings[action] || DEFAULT_KEY_BINDINGS[action];
+  if (keys.has(bound)) return true;
+  return Boolean(
+    legacyAlias &&
+    bound === DEFAULT_KEY_BINDINGS[action] &&
+    !isCodeClaimedByBindings(bindings, legacyAlias) &&
+    keys.has(legacyAlias)
+  );
+}
+
+function isActiveFlight(state) {
+  const caps = getStateCaps(state.fsm.current);
+  return Boolean(caps.started && !caps.ended && !caps.simFrozen && !state.attractMode);
+}
+
+function handleGlobalShortcut(e, state, sound, photo, ui, commandBus, bindings) {
   if (dispatchOr(commandBus, CMD.UI_DIALOG_KEY, e, () => ui?.handleDialogKeydown?.(e))) return true;
   if (e.code === 'Escape') return handleEscapeKey(state, photo, ui, commandBus);
   const fEntry = FKEY_COMMANDS[e.code];
@@ -221,56 +257,80 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
     return true;
   }
   if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return false;
-  if (handleToggleShortcut(e, state, sound, ui, commandBus)) return true;
-  if (e.code === 'KeyP') {
+  const inFlight = isActiveFlight(state);
+  const pauseCode = bindings.pause || DEFAULT_KEY_BINDINGS.pause;
+  if (
+    inFlight &&
+    pauseCode !== 'Escape' &&
+    e.code === pauseCode &&
+    (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause)
+  ) {
+    dispatchOr(commandBus, CMD.PAUSE_TOGGLE, true, () => ui.togglePause(true));
+    return true;
+  }
+  const photoCode = bindings.photo || DEFAULT_KEY_BINDINGS.photo;
+  if (e.code === photoCode) {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
       sound.playUiClick(760);
       photo.togglePhotoMode();
     });
     return true;
   }
+  if (
+    !(inFlight && isCodeClaimedByBindings(bindings, e.code)) &&
+    handleToggleShortcut(e, state, sound, ui, commandBus)
+  )
+    return true;
   return false;
 }
 
-const COMBAT_DIRECT = {
-  KeyB: (e, { sim }) => (e.shiftKey ? sim.enterPhase2Boss() : sim.triggerNovaBomb()),
-  KeyL: (_e, { sim }) => sim.triggerNovaBomb(),
-  KeyJ: (_e, { state }) => (state.fireHeld = true),
-  KeyF: (_e, { state }) => (state.fireHeld = true),
-  KeyK: (_e, { state }) => (state.rmbHeld = true),
-  KeyG: (_e, { state }) => (state.rmbHeld = true),
-};
-const COMBAT_QUEUED = {
-  KeyB: (e, q) => (e.shiftKey ? q.queueBossDebugJump() : q.queueNovaBomb()),
-  KeyL: (_e, q) => q.queueNovaBomb(),
-  KeyJ: (_e, q) => q.setFire(INPUT_SOURCE.KB, true),
-  KeyF: (_e, q) => q.setFire(INPUT_SOURCE.KB, true),
-  KeyK: (_e, q) => q.beginLock(INPUT_SOURCE.KB),
-  KeyG: (_e, q) => q.beginLock(INPUT_SOURCE.KB),
-};
-
-function dispatchCombatKey(e, ctx, isFreshPress) {
+function triggerBankKey(dir, ctx) {
   const { state, kin, sound, haptics, tickInputQueue: q } = ctx;
-  if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    if (!isFreshPress) return;
-    return q ? q.queueBankTap(e.code === 'KeyQ' ? 1 : -1) : pressBankButton(e.code, state, kin, sound, haptics);
+  if (q) return q.queueBankTap(dir);
+  pressBankButton(dir > 0 ? 'KeyQ' : 'KeyE', state, kin, sound, haptics);
+}
+
+function triggerNovaKey(e, ctx) {
+  const { sim, tickInputQueue: q } = ctx;
+  if (e.shiftKey && e.code === 'KeyB') {
+    if (q) q.queueBossDebugJump();
+    else sim.enterPhase2Boss();
+    return;
   }
-  if (q) COMBAT_QUEUED[e.code]?.(e, q);
-  else COMBAT_DIRECT[e.code]?.(e, ctx);
+  if (q) q.queueNovaBomb();
+  else sim.triggerNovaBomb();
+}
+
+function dispatchCombatKey(e, ctx, isFreshPress, bindings) {
+  const { state, tickInputQueue: q } = ctx;
+  const code = e.code;
+  if (isFreshPress && code === (bindings.bankLeft || DEFAULT_KEY_BINDINGS.bankLeft)) triggerBankKey(1, ctx);
+  if (isFreshPress && code === (bindings.bankRight || DEFAULT_KEY_BINDINGS.bankRight)) triggerBankKey(-1, ctx);
+  if (matchesActionCode(bindings, code, 'nova', 'KeyL')) triggerNovaKey(e, ctx);
+  if (matchesActionCode(bindings, code, 'fire', 'KeyF')) {
+    if (q) q.setFire(INPUT_SOURCE.KB, true);
+    else state.fireHeld = true;
+  }
+  if (matchesActionCode(bindings, code, 'lock', 'KeyG')) {
+    if (q) q.beginLock(INPUT_SOURCE.KB);
+    else state.rmbHeld = true;
+  }
 }
 
 function handleCombatKey(e, ctx, isFreshPress = true) {
   const { state, sim, ui, commandBus, tickInputQueue } = ctx;
   const caps = getStateCaps(state.fsm.current);
   if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
-  if (caps.canSkipTransition && e.code === 'Space') {
+  const bindings = ctx.getBindings();
+  const boostCode = bindings.boost || DEFAULT_KEY_BINDINGS.boost;
+  if (caps.canSkipTransition && (e.code === boostCode || e.code === 'Space')) {
     if (tickInputQueue) tickInputQueue.queueSkipTransition();
     else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
     return;
   }
-  if (e.code === 'KeyX' && isFreshPress)
+  if (e.code === (bindings.comms || DEFAULT_KEY_BINDINGS.comms) && isFreshPress)
     return dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
-  dispatchCombatKey(e, ctx, isFreshPress);
+  dispatchCombatKey(e, ctx, isFreshPress, bindings);
 }
 
 /** Clears held keyboard, pointer, touch, and gamepad combat inputs on pause/photo/focus loss. */
@@ -353,19 +413,21 @@ export function bindInputHandlers({
   sound,
   sim,
   photo,
+  settings = null,
   ui = null,
   commandBus = null,
   tickInputQueue = null,
   haptics = NOOP_HAPTICS,
   win = globalThis.window,
 }) {
-  const ctx = { state, kin, sound, sim, ui, commandBus, haptics, tickInputQueue };
+  const getBindings = () => settings?.keyBindings || state?.keyBindings || DEFAULT_KEY_BINDINGS;
+  const ctx = { state, kin, sound, sim, ui, commandBus, haptics, tickInputQueue, getBindings };
 
   win.addEventListener('keydown', (e) => {
     const wasDown = keys.has(e.code);
     keys.add(e.code);
     if (!wasDown) sound?.init?.();
-    if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus)) return;
+    if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus, getBindings())) return;
     if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return;
     if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
     if (handleMenuKey(e, state, sim, ui, commandBus)) return;
@@ -375,13 +437,15 @@ export function bindInputHandlers({
 
   win.addEventListener('keyup', (e) => {
     keys.delete(e.code);
-    if ((e.code === 'KeyJ' || e.code === 'KeyF') && !keys.has('KeyJ') && !keys.has('KeyF')) {
+    const bindings = getBindings();
+    if (matchesActionCode(bindings, e.code, 'fire', 'KeyF') && !isActionHeld(keys, bindings, 'fire', 'KeyF')) {
       if (tickInputQueue) tickInputQueue.setFire(INPUT_SOURCE.KB, false);
       else {
         state.fireHeld = false;
         state.fireHoldTime = 0;
       }
-    } else if ((e.code === 'KeyK' || e.code === 'KeyG') && !keys.has('KeyK') && !keys.has('KeyG')) {
+    }
+    if (matchesActionCode(bindings, e.code, 'lock', 'KeyG') && !isActionHeld(keys, bindings, 'lock', 'KeyG')) {
       if (tickInputQueue) tickInputQueue.releaseLock(INPUT_SOURCE.KB);
       else releaseHomingLock(state, sim);
     }
