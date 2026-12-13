@@ -1,3 +1,5 @@
+import { createLiveAnnouncer } from './a11yAnnouncer.js';
+
 export const REPLAY_SPEED_MIN = 0.25;
 export const REPLAY_SPEED_MAX = 4;
 export const REPLAY_SPEED_STEP = 0.05;
@@ -84,6 +86,7 @@ function createFinePane(
   const slider = mk(doc, sliderId ? 'input' : 'input', sliderId, ['replay-fine-slider']);
   Object.assign(slider, { type: 'range', min: String(min), max: String(max), step: String(step) });
   slider.setAttribute?.('aria-label', aria);
+  slider.setAttribute?.('aria-valuetext', initReadout);
   slider.addEventListener('input', () => onChange(clampFn(Number.parseFloat(slider.value))));
   const inc = mkBtn(doc, incId, ['replay-step-btn'], '+', `Increase ${aria}`, () =>
     onChange(clampFn(getVal() + step))
@@ -135,6 +138,7 @@ export function createReplaySettingsMenu({
   const popover = mk(doc, 'div', 'replay-settings-popover', ['replay-settings-popover', 'is-hidden']);
   popover.setAttribute?.('role', 'menu');
   popover.setAttribute?.('aria-label', 'Replay Player Settings');
+  const announcer = createLiveAnnouncer(doc, { id: 'replay-live-announcer', host: popover });
 
   const mainPane = mk(doc, 'div', 'replay-settings-main', ['replay-settings-pane']);
   const speedRow = makeMainRow(doc, {
@@ -177,6 +181,7 @@ export function createReplaySettingsMenu({
     onChange: (v) => {
       onSpeedChange(v);
       sync();
+      announcer.announce(`Playback speed: ${formatReplaySpeedReadout(v)}`);
     },
     clampFn: clampReplaySpeed,
     onBack: () => setView('main'),
@@ -201,6 +206,7 @@ export function createReplaySettingsMenu({
     onChange: (v) => {
       onOpacityChange(v);
       sync();
+      announcer.announce(`Background opacity: ${Math.round(v * 100)}%`);
     },
     clampFn: clampReplayOpacity,
     onBack: () => setView('main'),
@@ -324,17 +330,21 @@ export function createReplaySettingsMenu({
     const op = clampReplayOpacity(getOpacity());
     if (spd === lastSpd && op === lastOp) return;
     [lastSpd, lastOp] = [spd, op];
+    const spdText = formatReplaySpeedReadout(spd);
+    const opText = `${Math.round(op * 100)}%`;
     speedRow.valEl.textContent = formatReplaySpeedSummary(spd);
-    opacityRow.valEl.textContent = `${Math.round(op * 100)}%`;
-    speedPane.readout.textContent = formatReplaySpeedReadout(spd);
+    opacityRow.valEl.textContent = opText;
+    speedPane.readout.textContent = spdText;
     speedPane.slider.value = String(spd);
+    speedPane.slider.setAttribute?.('aria-valuetext', spdText);
     speedPane.btns.forEach((b, i) => {
       const on = Math.abs(spd - REPLAY_SPEED_PRESETS[i]) < 0.005;
       b.classList?.toggle?.('on', on);
       b.setAttribute?.('aria-pressed', String(on));
     });
-    opacityPane.readout.textContent = `${Math.round(op * 100)}%`;
+    opacityPane.readout.textContent = opText;
     opacityPane.slider.value = String(op);
+    opacityPane.slider.setAttribute?.('aria-valuetext', opText);
     opacityPane.btns.forEach((b, i) => {
       const on = Math.abs(op - REPLAY_OPACITY_PRESETS[i].value) < 0.025;
       b.classList?.toggle?.('on', on);

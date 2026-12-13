@@ -22,6 +22,8 @@ import { defaultSettings } from '../src/core/settings.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { initSettingsAndProfiler, mountSettingsDom } from '../src/ui/settingsPanel.js';
+import { createLiveAnnouncer } from '../src/ui/a11yAnnouncer.js';
+import { createReplaySettingsMenu } from '../src/ui/replaySettingsMenu.js';
 
 function attachAttrs(el) {
   el._attrs = new Map();
@@ -1107,4 +1109,164 @@ test('mountSettingsDom populates all 6 settings tab slots with exact IDs and zer
   ]) {
     assert.ok(ids.has(req), `expected mounted control #${req}`);
   }
+});
+
+test('T3 (#87): createLiveAnnouncer throttles <= 1/200ms and settings/replay expose aria-valuetext + aria-live', () => {
+  // 1. Deterministic clock + timer test for 200ms leading/trailing throttle
+  let clock = 1000;
+  const scheduled = [];
+  let cleared = 0;
+  const host = {
+    children: [],
+    appendChild(c) {
+      c.parentNode = this;
+      this.children.push(c);
+    },
+  };
+  const liveDoc = {
+    body: host,
+    createElement: (tag) => ({
+      tag,
+      className: '',
+      textContent: '',
+      attrs: {},
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+      },
+    }),
+  };
+  const ann = createLiveAnnouncer(liveDoc, {
+    id: 'test-live',
+    host,
+    minIntervalMs: 200,
+    now: () => clock,
+    schedule: (fn, ms) => {
+      const h = { fn, ms, active: true };
+      scheduled.push(h);
+      return h;
+    },
+    clear: (h) => {
+      h.active = false;
+      cleared++;
+    },
+  });
+  assert.equal(ann.element.attrs['aria-live'], 'polite');
+  assert.equal(ann.element.attrs.role, 'status');
+  assert.equal(ann.element.className, 'sr-control');
+  assert.equal(ann.announce(''), false);
+  assert.equal(ann.announce(null), false);
+  assert.equal(ann.announce('Master Volume: 80%'), true);
+  assert.equal(ann.element.textContent, 'Master Volume: 80%');
+  clock += 50;
+  assert.equal(ann.announce('Master Volume: 82%'), false);
+  assert.equal(ann.announce('Master Volume: 84%'), false);
+  assert.equal(ann.element.textContent, 'Master Volume: 80%');
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].ms, 150);
+  clock += 150;
+  scheduled[0].fn();
+  assert.equal(ann.element.textContent, 'Master Volume: 84%');
+  // Dispose cancels pending timer cleanly
+  clock += 40;
+  ann.announce('Master Volume: 90%');
+  ann.dispose();
+  assert.equal(cleared, 1);
+
+  // 2. Settings panel sets aria-valuetext on sliders and updates aria-live announcer on interaction
+  const { makeEl, presetBtns } = createDomMock();
+  const resSlider = attachAttrs(document.getElementById('set-res-scale'));
+  const liveNode = attachAttrs(document.getElementById('settings-live-announcer'));
+  const origQs = document.querySelector;
+  document.querySelector = (sel) =>
+    sel === 'label[for="set-res-scale"]' ? { textContent: 'RESOLUTION SCALE' } : null;
+  const segGrp = attachAttrs(makeEl('div'));
+  segGrp.dataset.setting = 'dprCap';
+  segGrp.setAttribute('aria-label', 'DPR Cap');
+  const segBtn = attachAttrs(makeEl('button'));
+  segBtn.dataset.val = '1.75';
+  segBtn.textContent = '1.75';
+  segGrp.querySelectorAll = () => [segBtn];
+  document.querySelectorAll = (sel) => {
+    if (sel === '.preset-btn') return presetBtns;
+    if (sel === '[data-setting]') return [segGrp];
+    return [];
+  };
+  const store = createSettingsStore({ ...defaultSettings });
+  initSettingsAndProfiler({ settingsStore: store });
+  assert.equal(resSlider.getAttribute('aria-valuetext'), '100%');
+  assert.equal(liveNode.getAttribute('aria-live'), 'polite');
+  resSlider.value = '120';
+  resSlider.dispatchEvent({ type: 'input', target: resSlider });
+  assert.equal(resSlider.getAttribute('aria-valuetext'), '120%');
+  assert.equal(liveNode.textContent, 'RESOLUTION SCALE: 120%');
+  document.querySelector = origQs;
+
+  // 3. Replay settings popover sets aria-valuetext on speed & opacity sliders and announces updates
+  const nodes = new Map();
+  const mkRNode = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      className: '',
+      textContent: '',
+      value: '',
+      attrs: {},
+      dataset: {},
+      children: [],
+      listeners: {},
+      classList: {
+        set: new Set(),
+        add(...c) {
+          c.forEach((x) => this.set.add(x));
+        },
+        toggle(c, f) {
+          if (f) this.set.add(c);
+          else this.set.delete(c);
+        },
+      },
+      setAttribute(k, v) {
+        this.attrs[k] = String(v);
+      },
+      getAttribute(k) {
+        return this.attrs[k] ?? null;
+      },
+      appendChild(c) {
+        c.parentNode = this;
+        this.children.push(c);
+        if (c.id) nodes.set(c.id, c);
+        return c;
+      },
+      addEventListener(t, fn) {
+        (this.listeners[t] ||= []).push(fn);
+      },
+      trigger(t) {
+        for (const fn of this.listeners[t] || []) fn({ target: this, stopPropagation() {} });
+      },
+    };
+    return el;
+  };
+  const rDoc = {
+    body: mkRNode('body'),
+    createElement: mkRNode,
+    getElementById: (id) => nodes.get(id) || null,
+  };
+  let spd = 1;
+  let op = 0.25;
+  createReplaySettingsMenu({
+    doc: rDoc,
+    getSpeed: () => spd,
+    onSpeedChange: (v) => (spd = v),
+    getOpacity: () => op,
+    onOpacityChange: (v) => (op = v),
+  });
+  const spdSlider = nodes.get('replay-speed-slider');
+  const opSlider = nodes.get('replay-opacity-slider');
+  const repLive = nodes.get('replay-live-announcer');
+  assert.equal(spdSlider.getAttribute('aria-valuetext'), '1.00x');
+  assert.equal(opSlider.getAttribute('aria-valuetext'), '25%');
+  assert.equal(repLive.getAttribute('aria-live'), 'polite');
+  spdSlider.value = '1.5';
+  spdSlider.trigger('input');
+  assert.equal(spdSlider.getAttribute('aria-valuetext'), '1.50x');
+  assert.equal(repLive.textContent, 'Playback speed: 1.50x');
 });
