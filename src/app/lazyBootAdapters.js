@@ -152,6 +152,8 @@ export function createLazyShipPreview(
       pendingPresetCam = cam;
       get()?.setPresetView?.(cam);
     },
+    orbitGamepad: (rx, ry, zoom, dt) => Boolean(get()?.orbitGamepad?.(rx, ry, zoom, dt)),
+    getCameraState: () => get()?.getCameraState?.() ?? null,
     syncLivery: (cfg) => {
       pendingLivery = cfg;
       get()?.syncLivery?.(cfg);

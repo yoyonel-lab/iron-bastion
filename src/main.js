@@ -780,6 +780,7 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
     onTabChange: (isOpen, tab) => {
       shipPreview.setActive(isOpen && tab === 'ship');
       if (!isOpen || tab !== 'controls') refs.settingsPanel?.cancelKeyCapture?.();
+      if (!isOpen || tab !== 'ship') refs.settingsPanel?.closeShipColorEditor?.({ restoreFocus: false });
     },
   });
   const persistOnBg = (keepalive = false) => {
@@ -1107,6 +1108,7 @@ function wireUiAndControls(b) {
   settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
   refs.pauseMenu = wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview);
   uiShell.attachPauseMenu(refs.pauseMenu);
+  uiShell.attachShipPreview(shipPreview);
 }
 
 function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSettings) {

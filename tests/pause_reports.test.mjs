@@ -1658,3 +1658,178 @@ test('T5 (#89): settingsPanel key capture, ESC cancel, reserved-key guard, confl
   assert.equal(settings.gamepadStickDeadzone, 0.18);
   assert.equal(svgDz.textContent, 'Flight Steer (DZ 18%)');
 });
+
+test('Issue #100: SHIP DOM HSL color editor prevents native popup in gamepad-nav, syncs 1:1 with hex/mouse, and unwinds via B/ESC', () => {
+  const { makeEl, presetBtns } = createDomMock();
+  const byId = new Map();
+  const mkWired = (tag, id = '') => {
+    const el = attachAttrs(makeEl(tag));
+    el.id = id;
+    el.style = {
+      props: {},
+      setProperty(k, v) {
+        this.props[k] = v;
+      },
+    };
+    el.scrollIntoView = () => {};
+    el.focus = () => {
+      document.activeElement = el;
+    };
+    if (id) byId.set(id, el);
+    return el;
+  };
+
+  const chipPrimary = mkWired('div');
+  chipPrimary.classList.add('color-chip');
+  const colorPrimary = mkWired('input', 'set-ship-primary');
+  colorPrimary.type = 'color';
+  colorPrimary.dataset.shipColor = 'shipPrimary';
+  colorPrimary.value = '#eef3fa';
+  colorPrimary.closest = (sel) => (sel === '.color-chip' ? chipPrimary : null);
+  const valPrimary = mkWired('span', 'val-ship-primary');
+  const hexPrimary = mkWired('input', 'hex-ship-primary');
+  hexPrimary.dataset.shipHex = 'shipPrimary';
+  hexPrimary.value = '#EEF3FA';
+
+  const chipAccent = mkWired('div');
+  chipAccent.classList.add('color-chip');
+  const colorAccent = mkWired('input', 'set-ship-accent');
+  colorAccent.type = 'color';
+  colorAccent.dataset.shipColor = 'shipAccent';
+  colorAccent.value = '#ffd800';
+  colorAccent.closest = (sel) => (sel === '.color-chip' ? chipAccent : null);
+  mkWired('span', 'val-ship-accent');
+  const hexAccent = mkWired('input', 'hex-ship-accent');
+  hexAccent.dataset.shipHex = 'shipAccent';
+  hexAccent.value = '#FFD800';
+
+  const editor = mkWired('div', 'ship-hsl-editor');
+  editor.classList.add('is-hidden');
+  const preview = mkWired('span', 'ship-hsl-preview');
+  const zoneEl = mkWired('span', 'ship-hsl-zone');
+  const hslHex = mkWired('span', 'ship-hsl-hex');
+  const closeBtn = mkWired('button', 'btn-ship-hsl-close');
+  const slH = mkWired('input', 'set-ship-hsl-h');
+  const slS = mkWired('input', 'set-ship-hsl-s');
+  const slL = mkWired('input', 'set-ship-hsl-l');
+  const valH = mkWired('span', 'val-ship-hsl-h');
+  const valS = mkWired('span', 'val-ship-hsl-s');
+  const valL = mkWired('span', 'val-ship-hsl-l');
+  const swCrimson = mkWired('button');
+  swCrimson.dataset.shipSwatch = '#e61e2a';
+  swCrimson.setAttribute('aria-label', 'Squadron Crimson (#E61E2A)');
+
+  const origById = document.getElementById.bind(document);
+  document.getElementById = (id) => byId.get(id) || origById(id);
+  document.querySelector = (sel) =>
+    sel === 'input[data-ship-color="shipPrimary"]'
+      ? colorPrimary
+      : sel === 'input[data-ship-color="shipAccent"]'
+        ? colorAccent
+        : null;
+  document.querySelectorAll = (sel) => {
+    if (sel === '.preset-btn') return presetBtns;
+    if (sel === 'input[data-ship-color]') return [colorPrimary, colorAccent];
+    if (sel === 'input[data-ship-hex]') return [hexPrimary, hexAccent];
+    if (sel === '.ship-hsl-swatch[data-ship-swatch]') return [swCrimson];
+    return [];
+  };
+
+  const settings = { ...defaultSettings };
+  const store = createSettingsStore(settings, { persist: () => {} });
+  const panel = initSettingsAndProfiler({ settingsStore: store });
+
+  // 1. Mouse click outside gamepad-nav does NOT preventDefault (native OS picker preserved)
+  document.body.classList.remove('gamepad-nav');
+  let mousePrevented = false;
+  colorPrimary.dispatchEvent({
+    type: 'click',
+    target: colorPrimary,
+    preventDefault: () => (mousePrevented = true),
+  });
+  assert.equal(mousePrevented, false);
+  assert.equal(panel.isShipColorEditorOpen(), false);
+
+  // 2. Gamepad A/× click inside body.gamepad-nav prevents native popup, opens HSL editor, and focuses HUE
+  document.body.classList.add('gamepad-nav');
+  let padPrevented = false;
+  colorPrimary.dispatchEvent({ type: 'click', target: colorPrimary, preventDefault: () => (padPrevented = true) });
+  assert.equal(padPrevented, true);
+  assert.equal(panel.isShipColorEditorOpen(), true);
+  assert.equal(editor.classList.contains('is-hidden'), false);
+  assert.equal(chipPrimary.classList.contains('is-editing'), true);
+  assert.equal(colorPrimary.dataset.hslActive, 'true');
+  assert.equal(zoneEl.textContent, 'PRIMARY HULL');
+  assert.equal(document.activeElement, slH);
+
+  // 3. Sliding H/S/L updates store, switches livery to CUSTOM, syncs input[color], hex input, preview & readout
+  slH.value = '180';
+  slH.dispatchEvent({ type: 'input', target: slH });
+  slS.value = '100';
+  slS.dispatchEvent({ type: 'input', target: slS });
+  slL.value = '50';
+  slL.dispatchEvent({ type: 'input', target: slL });
+  assert.equal(settings.shipLivery, 'CUSTOM');
+  assert.equal(settings.shipPrimary, '#00ffff');
+  assert.equal(colorPrimary.value, '#00ffff');
+  assert.equal(hexPrimary.value, '#00FFFF');
+  assert.equal(valPrimary.textContent, '#00FFFF');
+  assert.equal(hslHex.textContent, '#00FFFF');
+  assert.equal(preview.style.background, '#00ffff');
+  assert.equal(valH.textContent, '180°');
+  assert.equal(valS.textContent, '100%');
+  assert.equal(valL.textContent, '50%');
+
+  // 4. Clicking tactical swatch syncs sliders, hex, and marks swatch .on
+  swCrimson.click();
+  assert.equal(settings.shipPrimary, '#e61e2a');
+  assert.equal(hexPrimary.value, '#E61E2A');
+  assert.equal(swCrimson.classList.contains('on'), true);
+  assert.equal(swCrimson.getAttribute('aria-pressed'), 'true');
+
+  // 5. Mouse native picker input on another zone switches & syncs open HSL editor 1:1
+  colorAccent.value = '#22e58c';
+  colorAccent.dispatchEvent({ type: 'input', target: colorAccent });
+  assert.equal(zoneEl.textContent, 'WINGTIPS');
+  assert.equal(hslHex.textContent, '#22E58C');
+  assert.equal(hexAccent.value, '#22E58C');
+
+  // 6. ESC / Gamepad B closes HSL editor via uiShell without closing Pause and restores focus to trigger chip
+  let pauseClosed = 0;
+  const shell = createUiShell({
+    settingsPanel: panel,
+    pauseMenu: {
+      isOpen: () => true,
+      handleEscape: () => (pauseClosed++, true),
+      backGamepad: () => (pauseClosed++, true),
+    },
+    doc: document,
+    nav: { language: 'en-US' },
+  });
+  assert.equal(shell.backPauseGamepad(), true);
+  assert.equal(panel.isShipColorEditorOpen(), false);
+  assert.equal(pauseClosed, 0);
+  assert.equal(document.activeElement, colorAccent);
+
+  // 7. Keyboard Enter on color chip opens HSL editor and ESC unwinds without closing Pause
+  let keyPrevented = false;
+  colorPrimary.dispatchEvent({
+    type: 'keydown',
+    code: 'Enter',
+    target: colorPrimary,
+    preventDefault: () => (keyPrevented = true),
+  });
+  assert.equal(keyPrevented, true);
+  assert.equal(panel.isShipColorEditorOpen(), true);
+  assert.equal(shell.handlePauseEscape(), true);
+  assert.equal(panel.isShipColorEditorOpen(), false);
+  assert.equal(pauseClosed, 0);
+  assert.equal(document.activeElement, colorPrimary);
+
+  // 8. DONE button closes editor and restores focus
+  colorPrimary.dispatchEvent({ type: 'keydown', code: 'Space', target: colorPrimary, preventDefault: () => {} });
+  assert.equal(panel.isShipColorEditorOpen(), true);
+  closeBtn.click();
+  assert.equal(panel.isShipColorEditorOpen(), false);
+  assert.equal(document.activeElement, colorPrimary);
+});

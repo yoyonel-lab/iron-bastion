@@ -187,6 +187,23 @@ export function createShipPreview({ canvas, container = null, getSettings }) {
     if (active) renderFrame(0.001);
   }
 
+  function orbitGamepad(rx, ry, zoom = 0, dt = 1 / 60) {
+    if (!active) return false;
+    const ox = Number.isFinite(Number(rx)) ? Number(rx) : 0;
+    const oy = Number.isFinite(Number(ry)) ? Number(ry) : 0;
+    const oz = Number.isFinite(Number(zoom)) ? Number(zoom) : 0;
+    if (ox === 0 && oy === 0 && oz === 0) return false;
+    const stepDt = Math.min(0.05, Math.max(0.001, Number.isFinite(Number(dt)) ? Number(dt) : 1 / 60));
+    if (ox !== 0 || oy !== 0) {
+      cam.autoSpin = false;
+      cam.yaw -= ox * 2.4 * stepDt;
+      cam.pitch = Math.max(-0.45, Math.min(1.42, cam.pitch + oy * 1.8 * stepDt));
+    }
+    if (oz !== 0) cam.dist = clampDist(cam.dist * Math.exp(oz * 1.4 * stepDt));
+    renderFrame(0.001);
+    return true;
+  }
+
   function bindPointerOrbit() {
     if (!canvas) return;
     const pointers = new Map();
@@ -248,5 +265,12 @@ export function createShipPreview({ canvas, container = null, getSettings }) {
 
   bindPointerOrbit();
   window.addEventListener('resize', () => active && resize());
-  return { setActive, syncLivery, setPresetView, isActive: () => active };
+  return {
+    setActive,
+    syncLivery,
+    setPresetView,
+    orbitGamepad,
+    getCameraState: () => ({ yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, autoSpin: cam.autoSpin }),
+    isActive: () => active,
+  };
 }

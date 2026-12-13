@@ -2957,6 +2957,113 @@ body.analysis-open #comms-box {
   background: rgba(255, 59, 92, 0.16);
   color: #fecdd3;
 }
+.ship-paint-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.color-chip.is-editing {
+  border-color: var(--cyan);
+  background: rgba(18, 42, 66, 0.78);
+}
+.ship-hsl-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 214, 255, 0.34);
+  background: rgba(6, 14, 26, 0.84);
+}
+.ship-hsl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ship-hsl-preview {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  flex-shrink: 0;
+}
+.ship-hsl-zone {
+  color: var(--ink);
+}
+.ship-hsl-hex {
+  font-size: 11px;
+  color: var(--cyan2);
+}
+.ship-hsl-close {
+  margin-left: auto;
+  min-height: 28px;
+  padding: 4px 10px;
+}
+.ship-hsl-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ship-hsl-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.ship-hsl-lbl {
+  color: var(--mut);
+}
+.ship-hsl-slider {
+  width: calc(100% - 54px);
+  height: 28px;
+  margin-right: 54px;
+  min-width: 0;
+}
+.ship-hsl-slider .track {
+  top: 11px;
+  height: 6px;
+  border-radius: 3px;
+}
+.ship-hsl-slider .knob {
+  top: 7px;
+}
+.ship-hsl-slider .pct {
+  top: 8px;
+}
+.ship-hsl-slider.ship-hsl-h .track {
+  background: linear-gradient(90deg, #ff3b3b, #ffd800, #22e58c, #00e5ff, #3b82f6, #c084fc, #ff3b3b);
+}
+.ship-hsl-slider.ship-hsl-s .track {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--hsl-h, 210), 0%, var(--hsl-l, 50%)),
+    hsl(var(--hsl-h, 210), 100%, var(--hsl-l, 50%))
+  );
+}
+.ship-hsl-slider.ship-hsl-l .track {
+  background: linear-gradient(90deg, #04070d, hsl(var(--hsl-h, 210), var(--hsl-s, 80%), 50%), #ffffff);
+}
+.ship-hsl-slider .fill {
+  opacity: 0;
+}
+.ship-hsl-swatches {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 2px;
+}
+.ship-hsl-swatch {
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: var(--swatch, #eef3fa);
+  cursor: pointer;
+}
+.ship-hsl-swatch.on {
+  border-color: #ffffff;
+  box-shadow: inset 0 0 0 2px rgba(4, 10, 18, 0.75);
+}
 .color-hex-input.is-invalid:focus-visible {
   outline-color: var(--red, #ff3b5c);
 }

@@ -30,6 +30,7 @@ const _stickL = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _stickR = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _rawMenuDir = { x: 0, y: 0 };
 const _menuDir = { x: 0, y: 0 };
+const _shipOrbit = { rx: 0, ry: 0, zoom: 0 };
 const _actEv = { active: false, family: 'xbox', genericAdapter: false, hasInput: false };
 const clampNum = (v, lo, hi, fb) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : fb);
 
@@ -39,11 +40,23 @@ function readTriggerValue(btn, deadzone = TRIGGER_DEADZONE) {
   return raw <= deadzone ? 0 : Math.min(1, (raw - deadzone) / (1 - deadzone));
 }
 
+function scaleAxis(val, dz) {
+  return Math.abs(val) > dz ? Math.sign(val) * ((Math.abs(val) - dz) / (1 - dz)) : 0;
+}
+
 function readMenuScrollAxis(pad, stickDz = STICK_DEADZONE, triggerDz = TRIGGER_DEADZONE) {
-  const ry = pad.axes?.[3] ?? 0;
-  if (Math.abs(ry) > stickDz) return Math.sign(ry) * ((Math.abs(ry) - stickDz) / (1 - stickDz));
+  const ry = scaleAxis(pad.axes?.[3] ?? 0, stickDz);
+  if (ry !== 0) return ry;
   const btns = pad.buttons || [];
   return readTriggerValue(btns[PAD.RT], triggerDz) - readTriggerValue(btns[PAD.LT], triggerDz);
+}
+
+function readShipOrbitInputs(pad, stickDz, triggerDz, out) {
+  const btns = pad.buttons || [];
+  out.rx = scaleAxis(pad.axes?.[2] ?? 0, stickDz);
+  out.ry = scaleAxis(pad.axes?.[3] ?? 0, stickDz);
+  out.zoom = readTriggerValue(btns[PAD.LT], triggerDz) - readTriggerValue(btns[PAD.RT], triggerDz);
+  return out;
 }
 
 function firstConnectedPad(pads, excludeIndex = -1) {
@@ -374,6 +387,14 @@ export function createGamepadController({
     else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);
     else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
     else handleEndGamepad(dir.x, dir.y, curState);
+    if (mode === 'pause' && ui?.orbitShipPreviewGamepad) {
+      readShipOrbitInputs(pad, getStickDz(), getTriggerDz(), _shipOrbit);
+      if (
+        (_shipOrbit.rx !== 0 || _shipOrbit.ry !== 0 || _shipOrbit.zoom !== 0) &&
+        ui.orbitShipPreviewGamepad(_shipOrbit.rx, _shipOrbit.ry, _shipOrbit.zoom, dt)
+      )
+        return true;
+    }
     if (mode === 'pause' || mode === 'replays' || mode === 'title') {
       const scrollAxis = readMenuScrollAxis(pad, getStickDz(), getTriggerDz());
       if (scrollAxis !== 0) ui?.scrollMenuGamepad?.(scrollAxis * MENU_SCROLL_PX_PER_SEC * dt);

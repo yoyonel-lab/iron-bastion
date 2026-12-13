@@ -158,7 +158,7 @@ export function createPauseMenuController({
       el === elBtnAbort ||
       el === elBtnAbortCancel ||
       el === elBtnFs ||
-      el.closest?.('.pause-foot, .pause-head, .pause-tabs')
+      el.closest?.('.pause-foot, .pause-head, .pause-tabs, .ship-hsl-editor')
     )
       return null;
     return el;

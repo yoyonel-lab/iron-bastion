@@ -708,3 +708,50 @@ test('T5 (#89): live gamepad stick deadzone, trigger deadzone, sensitivity and r
   assert.ok(t.state.padX > 0.6, `expected sensitive linear response > 0.6, got ${t.state.padX}`);
   assert.ok(t.state.padBoost > 0.4, `expected analog trigger > 0.4, got ${t.state.padBoost}`);
 });
+
+test('Issue #100: Right Stick & L2/R2 orbit 3D SHIP hangar when active and fall back to panel scroll otherwise', () => {
+  const orbitCalls = [];
+  const scrollDeltas = [];
+  let shipTabActive = true;
+  const t = setup({
+    ui: {
+      isPauseOpen: () => true,
+      orbitShipPreviewGamepad: (rx, ry, zoom, dt) => {
+        if (!shipTabActive) return false;
+        orbitCalls.push({ rx, ry, zoom, dt });
+        return true;
+      },
+      scrollMenuGamepad: (d) => scrollDeltas.push(d),
+    },
+  });
+  t.connect();
+
+  // SHIP tab active: Right Stick X/Y + L2 zoom route to 3D hangar orbit, 0 panel scroll
+  t.pad().axes[2] = 0.8;
+  t.pad().axes[3] = -0.6;
+  t.press(PAD.LT, true, 0.7);
+  t.ctl.poll(0.05);
+  assert.equal(orbitCalls.length, 1);
+  assert.ok(orbitCalls[0].rx > 0.5);
+  assert.ok(orbitCalls[0].ry < -0.4);
+  assert.ok(orbitCalls[0].zoom > 0.5);
+  assert.equal(scrollDeltas.length, 0);
+
+  // R2 zooms in (negative zoom delta)
+  t.pad().axes[2] = 0;
+  t.pad().axes[3] = 0;
+  t.press(PAD.LT, false, 0);
+  t.press(PAD.RT, true, 0.9);
+  t.ctl.poll(0.05);
+  assert.equal(orbitCalls.length, 2);
+  assert.ok(orbitCalls[1].zoom < -0.7);
+  assert.equal(scrollDeltas.length, 0);
+
+  // Non-SHIP tab (or scrolled past preview): falls back seamlessly to scrollMenuGamepad
+  shipTabActive = false;
+  t.pad().axes[3] = 1;
+  t.press(PAD.RT, false, 0);
+  t.ctl.poll(0.1);
+  assert.equal(orbitCalls.length, 2);
+  assert.ok(scrollDeltas.at(-1) > 40);
+});

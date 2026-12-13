@@ -5,6 +5,9 @@ import {
   ARWING_FINISHES,
   ARWING_LIVERY_KEYS,
   ARWING_FINISH_KEYS,
+  SHIP_TACTICAL_SWATCHES,
+  hexToHsl,
+  hslToHex,
   normalizeHexColor,
   resolveArwingLivery,
 } from '../src/core/arwingLiveries.js';
@@ -117,4 +120,31 @@ test('loadSettings sanitizes persisted ship livery presets, custom hexes, and in
   } finally {
     if (prevDesc) Object.defineProperty(globalThis, 'localStorage', prevDesc);
   }
+});
+
+test('hexToHsl, hslToHex, and SHIP_TACTICAL_SWATCHES round-trip accurately across all hue sectors', () => {
+  assert.ok(SHIP_TACTICAL_SWATCHES.length >= 8);
+  for (const [hex, name] of SHIP_TACTICAL_SWATCHES) {
+    assert.equal(normalizeHexColor(hex, null), hex);
+    assert.ok(name.length > 0);
+  }
+  const cases = [
+    ['#ff0000', { h: 0, s: 100, l: 50 }],
+    ['#ffff00', { h: 60, s: 100, l: 50 }],
+    ['#00ff00', { h: 120, s: 100, l: 50 }],
+    ['#00ffff', { h: 180, s: 100, l: 50 }],
+    ['#0000ff', { h: 240, s: 100, l: 50 }],
+    ['#ff00ff', { h: 300, s: 100, l: 50 }],
+    ['#000000', { h: 0, s: 0, l: 0 }],
+    ['#ffffff', { h: 0, s: 0, l: 100 }],
+    ['#808080', { h: 0, s: 0, l: 50 }],
+  ];
+  for (const [hex, expected] of cases) {
+    const got = hexToHsl(hex);
+    assert.deepEqual(got, expected);
+    assert.equal(hslToHex(got.h, got.s, got.l), hex);
+  }
+  assert.equal(hslToHex(-60, 100, 50), '#ff00ff');
+  assert.equal(hslToHex(420, 100, 50), '#ffff00');
+  assert.deepEqual(hexToHsl('bogus'), hexToHsl('#eef3fa'));
 });

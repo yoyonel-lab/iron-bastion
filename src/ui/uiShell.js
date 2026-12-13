@@ -114,7 +114,8 @@ export function createUiShell({
   let boundStartScreen = startScreen,
     boundPauseMenu = pauseMenu,
     boundReplayBar = null,
-    boundReplaysModal = null;
+    boundReplaysModal = null,
+    boundShipPreview = null;
   let isAzerty = isAzertyLocale(nav);
   let currentKeyBindings = DEFAULT_KEY_BINDINGS;
 
@@ -199,6 +200,9 @@ export function createUiShell({
     attachReplaysModal: (modal) => {
       boundReplaysModal = modal || null;
     },
+    attachShipPreview: (preview) => {
+      boundShipPreview = preview || null;
+    },
     openReplaysModal: () => Boolean(boundReplaysModal?.open?.()),
     closeReplaysModal: (opts) => Boolean(boundReplaysModal?.close?.(opts)),
     syncCloudStatus: (syncState) => endScreen?.syncCloudStatus?.(syncState),
@@ -255,7 +259,12 @@ export function createUiShell({
     isSt4dOpen: () => Boolean(isSt4dOpen()),
     isRevealOpen: () => Boolean(isRevealOpen()),
     exitReveal: () => exitReveal(),
-    handlePauseEscape: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.handleEscape?.()),
+    handlePauseEscape: () =>
+      Boolean(
+        settingsPanel?.cancelKeyCapture?.() ||
+        settingsPanel?.closeShipColorEditor?.() ||
+        boundPauseMenu?.handleEscape?.()
+      ),
     handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
     handleReplaysEscape: () => Boolean(boundReplaysModal?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
@@ -291,8 +300,34 @@ export function createUiShell({
       target.scrollTop += deltaPx;
       return true;
     },
+    orbitShipPreviewGamepad: (rx, ry, zoom, dt) => {
+      if (
+        !boundPauseMenu?.isOpen?.() ||
+        boundPauseMenu?.getActiveTab?.() !== 'ship' ||
+        !boundShipPreview?.isActive?.()
+      )
+        return false;
+      const body = doc?.querySelector?.('#settings-drawer .pause-body');
+      const wrapH = Number(doc?.getElementById?.('ship-preview-wrap')?.offsetHeight) || 0;
+      const scrollThreshold = wrapH > 0 ? Math.max(72, Math.round(wrapH * 0.55)) : 100;
+      const scrolledPastPreview =
+        body &&
+        typeof body.scrollTop === 'number' &&
+        typeof body.scrollHeight === 'number' &&
+        typeof body.clientHeight === 'number' &&
+        body.scrollHeight > body.clientHeight + 4 &&
+        body.scrollTop > scrollThreshold;
+      const verticalDominant = Math.abs(rx) < 0.15 || (Math.abs(ry) > 0 && Math.abs(rx) <= Math.abs(ry) * 0.35);
+      if (scrolledPastPreview && verticalDominant) return false;
+      return Boolean(boundShipPreview.orbitGamepad?.(rx, ry, zoom, dt));
+    },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
-    backPauseGamepad: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.backGamepad?.()),
+    backPauseGamepad: () =>
+      Boolean(
+        settingsPanel?.cancelKeyCapture?.() ||
+        settingsPanel?.closeShipColorEditor?.() ||
+        boundPauseMenu?.backGamepad?.()
+      ),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
     toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
     jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),
