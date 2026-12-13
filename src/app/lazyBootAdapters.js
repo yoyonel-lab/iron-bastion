@@ -162,6 +162,54 @@ export function createLazyShipPreview(
   };
 }
 
+export function createLazyControlsTestStage(
+  getInitOpts,
+  { loadModule = () => import('../graphics/controlsTestStage.js') } = {}
+) {
+  let pendingActive = false;
+  let pendingLivery = null;
+  let pendingProvider = null;
+  let pendingOnFrame = null;
+  const { ensure, get } = makeLazy(() =>
+    Promise.resolve()
+      .then(() => loadModule())
+      .then((mod) => {
+        const real = mod.createControlsTestStage(getInitOpts());
+        if (pendingProvider) real.setInputProvider?.(pendingProvider);
+        if (pendingOnFrame) real.setOnFrame?.(pendingOnFrame);
+        if (pendingLivery) real.syncLivery?.(pendingLivery);
+        real.setActive?.(pendingActive);
+        return real;
+      })
+  );
+
+  return {
+    ensureLoaded: ensure,
+    isActive: () => get()?.isActive?.() ?? pendingActive,
+    setActive: (on) => {
+      pendingActive = Boolean(on);
+      if (get()) return void get().setActive?.(pendingActive);
+      if (pendingActive) ensure().catch(() => {});
+    },
+    setInputProvider: (fn) => {
+      pendingProvider = fn;
+      get()?.setInputProvider?.(fn);
+    },
+    setOnFrame: (fn) => {
+      pendingOnFrame = fn;
+      get()?.setOnFrame?.(fn);
+    },
+    toggleCamera: () => get()?.toggleCamera?.() ?? 'chase',
+    triggerDemo: (action) => Boolean(get()?.triggerDemo?.(action)),
+    getSimSnapshot: () => get()?.getSimSnapshot?.() ?? null,
+    syncLivery: (cfg) => {
+      pendingLivery = cfg;
+      get()?.syncLivery?.(cfg);
+    },
+    dispose: () => get()?.dispose?.(),
+  };
+}
+
 export function createLazySessionTelemetry(
   factoryOpts,
   { loadModule = () => import('./sessionTelemetry.js') } = {}
