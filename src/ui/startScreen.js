@@ -218,6 +218,7 @@ export function createStartScreenController({
   isTouchEnabled = () => Boolean(doc?.body?.classList?.contains?.('touch-mode')),
   isGamepadActive = () => false,
   getGamepadFamily = () => state?.gamepadFamily || 'xbox',
+  getGamepadGeneric = () => Boolean(state?.gamepadGeneric),
   hasSavedReplay = () => hasSavedLocalReplay(storage),
 } = {}) {
   const $ = (id) => doc?.getElementById?.(id);
@@ -311,6 +312,7 @@ export function createStartScreenController({
             : 'KEYBOARD';
     setKbdGroup(doc, 'bf-aim-keys', state?.mouseAim ? ['MOUSE ON', 'M OFF'] : ['KEY / STICK', 'M MOUSE']);
     setKbdGroup(doc, 'bf-gamepad-keys', ['STICK', glyphs.briefingFaces, glyphs.briefingShoulders]);
+    $('bf-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !(padOn && getGamepadGeneric()));
   }
 
   const syncReplayButtons = () => $('btn-watch-last-replay')?.classList?.toggle?.('is-hidden', !hasSavedReplay());

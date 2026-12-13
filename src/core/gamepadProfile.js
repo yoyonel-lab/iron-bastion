@@ -7,11 +7,28 @@ export const PAD_BUTTON_COUNT = 18;
 
 const XBOX_ID_RE = /xbox|xinput|045e|microsoft/i;
 const PLAYSTATION_ID_RE = /dualshock|dualsense|playstation|ps4|ps5|054c|sony|wireless controller/i;
+const KNOWN_NATIVE_PAD_RE = /nintendo|switch|pro controller|057e|8bitdo|2dc8/i;
 
 export function detectGamepadFamily(padId = '') {
   if (typeof padId !== 'string' || XBOX_ID_RE.test(padId)) return 'xbox';
   return PLAYSTATION_ID_RE.test(padId) ? 'playstation' : 'xbox';
 }
+
+export function isGenericGamepadAdapter(padId = '') {
+  if (typeof padId !== 'string') return false;
+  const trimmed = padId.trim();
+  return (
+    trimmed.length > 0 &&
+    !XBOX_ID_RE.test(trimmed) &&
+    !PLAYSTATION_ID_RE.test(trimmed) &&
+    !KNOWN_NATIVE_PAD_RE.test(trimmed)
+  );
+}
+
+export const detectGamepadProfile = (padId = '') => ({
+  family: detectGamepadFamily(padId),
+  isGeneric: isGenericGamepadAdapter(padId),
+});
 
 const glyph = (family, chipLabel, confirm, cancel, lock, alt, lb, rb, lt, rt, start, select, l3, r3) =>
   Object.freeze({

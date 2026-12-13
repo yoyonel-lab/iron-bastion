@@ -903,6 +903,77 @@ test('A4: index.html splash and all CSS stylesheets enforce @media (prefers-redu
       /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
       `${rel} must declare @media (prefers-reduced-motion: reduce)`
     );
+    assert.match(css, /body\.reduce-motion/, `${rel} must mirror reduced motion on body.reduce-motion`);
     assert.match(css, /animation:\s*none\s*!important/, `${rel} must disable animations under reduced motion`);
+  }
+  const mainCss = fs.readFileSync(path.resolve('styles/main.css'), 'utf8');
+  assert.match(
+    mainCss,
+    /\.bf-scanlines[\s\S]*\.sect-scanlines[\s\S]*\.pause-scanlines[\s\S]*display:\s*none\s*!important/,
+    'main.css must hide decorative scanlines under reduced motion'
+  );
+});
+
+test('T4: scorePopFlight honors runtime body.reduce-motion class and caches matchMedia (0-GC per frame)', () => {
+  const { makeEl } = createDomMock();
+  const pop = makeEl('span');
+  let mmCalls = 0;
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    document,
+    matchMedia: () => {
+      mmCalls++;
+      return { matches: false };
+    },
+  };
+  const flight = createScorePopFlight({ popPool: [pop], win });
+  document.body.classList.add('reduce-motion');
+  flight.enqueue(500, 0, 0, 0, false);
+  flight.step(0.05, null);
+  flight.step(SCORE_POP_REDUCED_SEC + 0.05, null);
+  assert.equal(flight.getActiveCount(), 0);
+  assert.equal(mmCalls, 1, 'matchMedia must be queried once at init (0-GC inside step loop)');
+  document.body.classList.remove('reduce-motion');
+});
+
+test('T10: CSS enforces WCAG AA token contrasts, --ui-scale root variable, prefers-contrast and forced-colors', () => {
+  const tokensCss = fs.readFileSync(path.resolve('styles/tokens.css'), 'utf8');
+  const compCss = fs.readFileSync(path.resolve('styles/components.css'), 'utf8');
+  const mainCss = fs.readFileSync(path.resolve('styles/main.css'), 'utf8');
+
+  assert.match(tokensCss, /--ui-scale:\s*1;/, 'tokens.css must declare --ui-scale: 1');
+  assert.match(
+    tokensCss,
+    /@media\s*\(prefers-contrast:\s*more\)/,
+    'tokens.css must handle prefers-contrast: more'
+  );
+  assert.match(
+    compCss,
+    /@media\s*\(forced-colors:\s*active\)/,
+    'components.css must handle forced-colors: active'
+  );
+  assert.match(mainCss, /@media\s*\(forced-colors:\s*active\)/, 'main.css must handle forced-colors: active');
+  assert.match(mainCss, /zoom:\s*var\(--ui-scale,\s*1\)/, 'main.css must bind --ui-scale to UI shells');
+  assert.equal(compCss.includes(':where('), false, 'components.css must not use :where()');
+  assert.equal(mainCss.includes(':where('), false, 'main.css must not use :where()');
+
+  // Verify WCAG 2.1 AA >= 4.5:1 on core foreground tokens against --bg1 (#0b1322)
+  const hex2rgb = (h) => [1, 3, 5].map((i) => Number.parseInt(h.slice(i, i + 2), 16));
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const lum = (rgb) => 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
+  const ratio = (a, b) => {
+    const [la, lb] = [lum(hex2rgb(a)), lum(hex2rgb(b))];
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  const bg1 = tokensCss.match(/--bg1:\s*(#[0-9a-f]{6})/i)?.[1];
+  assert.ok(bg1);
+  for (const tok of ['--ink', '--mut', '--dim', '--cyan', '--cyan2', '--green', '--amber', '--red', '--hostile']) {
+    const hex = tokensCss.match(new RegExp(`${tok}:\\s*(#[0-9a-f]{6})`, 'i'))?.[1];
+    assert.ok(hex, `Missing token ${tok}`);
+    assert.ok(ratio(hex, bg1) >= 4.5, `${tok} (${hex}) vs --bg1 (${bg1}) must pass WCAG AA >= 4.5:1`);
   }
 });

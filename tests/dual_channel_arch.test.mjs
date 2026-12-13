@@ -161,9 +161,21 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   assert.equal(shell.cycleFocus('unknown', 1), null);
   assert.equal(shell.activateFocusedButton('unknown'), false);
 
-  // Pills, gamepad profile & st4d class sync
-  shell.syncGamepadProfile('playstation');
-  assert.ok(document.getElementById('ctrl-gamepad-ref').textContent.includes('L1 R1 L2 R2'));
+  // Pills, gamepad profile (including <kbd> replaceChildren DOM path) & st4d class sync
+  const gpRef = document.getElementById('ctrl-gamepad-ref');
+  let kbdNodes = [];
+  gpRef.replaceChildren = (...nodes) => {
+    kbdNodes = nodes;
+    gpRef.textContent = nodes.map((n) => n.textContent).join(' · ');
+  };
+  shell.syncGamepadProfile('playstation', true);
+  assert.equal(kbdNodes.length, 3);
+  assert.ok(gpRef.textContent.includes('L1 R1 L2 R2'));
+  assert.equal(document.getElementById('ctrl-gamepad-adapter-hint').classList.contains('is-hidden'), false);
+  delete gpRef.replaceChildren;
+  shell.syncGamepadProfile('playstation', false);
+  assert.ok(gpRef.textContent.includes('L1 R1 L2 R2'));
+  assert.equal(document.getElementById('ctrl-gamepad-adapter-hint').classList.contains('is-hidden'), true);
   shell.syncAudioPills({ bgmEnabled: false, muted: true });
   assert.equal(document.getElementById('bgm-pill').textContent, 'BGM: OFF');
   assert.equal(document.getElementById('sfx-pill').textContent, 'SFX: OFF');
@@ -171,7 +183,24 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
 
   shell.syncInputModePill(true);
   assert.equal(document.getElementById('input-mode-pill').textContent, 'MODE: MOUSE AIM');
-  assert.equal(inputSynced, 2);
+  assert.equal(inputSynced, 3);
+
+  // Gamepad continuous scroll targets active modal/screen scroll container
+  const pauseBody = { scrollTop: 10 };
+  const repBody = { scrollTop: 0 };
+  const startEl = document.getElementById('start-screen');
+  startEl.scrollTop = 5;
+  const origQs = document.querySelector;
+  document.querySelector = (sel) =>
+    sel === '#settings-drawer .pause-body' ? pauseBody : sel === '.my-rep-body' ? repBody : null;
+  assert.equal(shell.scrollMenuGamepad(45), true);
+  assert.equal(pauseBody.scrollTop, 55);
+  assert.equal(shell.scrollMenuGamepad(0), false);
+  shell.attachReplaysModal({ isOpen: () => true });
+  assert.equal(shell.scrollMenuGamepad(20), true);
+  assert.equal(repBody.scrollTop, 20);
+  shell.attachReplaysModal(null);
+  document.querySelector = origQs;
 
   shell.setSt4dOpen(true);
   assert.equal(document.body.classList.contains('st4d-open'), true);

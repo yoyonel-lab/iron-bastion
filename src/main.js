@@ -1041,14 +1041,14 @@ function wireUiAndControls(b) {
   }));
   const gamepad = (refs.gamepad = createGamepadController({
     ...inputBase,
-    onActivityChange: ({ active, family, hasInput }) => {
+    onActivityChange: ({ active, family, genericAdapter, hasInput }) => {
       if (hasInput) {
         touch.setGamepadOverride(true);
         uiShell.setGamepadNav?.(true);
       } else if (!active) {
         uiShell.setGamepadNav?.(false);
       }
-      uiShell.syncGamepadProfile(family);
+      uiShell.syncGamepadProfile(family, Boolean(active && genericAdapter));
       photoOverlay.syncHint({ isGamepad: active, gamepadFamily: family });
     },
   }));
@@ -1060,6 +1060,7 @@ function wireUiAndControls(b) {
         isTouchEnabled: touch.isEnabled,
         isGamepadActive: gamepad.isActive,
         getGamepadFamily: gamepad.getFamily,
+        getGamepadGeneric: gamepad.isGenericAdapter,
       })
     )
   );

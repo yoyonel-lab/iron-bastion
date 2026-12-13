@@ -54,6 +54,11 @@ export const sanitizeFpsCap = (raw) => {
   const n = Number.parseInt(raw, 10);
   return FPS_CAP_OPTIONS.includes(n) ? n : 0;
 };
+export const UI_SCALE_OPTIONS = Object.freeze([0.9, 1.0, 1.1]);
+export const sanitizeUiScale = (raw) => {
+  const n = Number.parseFloat(raw);
+  return Number.isFinite(n) ? (UI_SCALE_OPTIONS.find((v) => Math.abs(v - n) < 0.01) ?? 1.0) : 1.0;
+};
 
 export const UI_THEME_PRESETS = Object.freeze({
   MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
@@ -107,6 +112,8 @@ export const defaultSettings = Object.assign(
     shipLivery: 'CORNERIA',
     showFps: true,
     fpsCap: 0,
+    reduceMotion: false,
+    uiScale: 1.0,
     telemetry: true,
     replayCloud: true,
   }
@@ -153,6 +160,8 @@ function sanitizeAllSettings(s) {
     uiBlur: s.uiBlur !== false,
     showFps: s.showFps !== false,
     fpsCap: sanitizeFpsCap(s.fpsCap),
+    reduceMotion: Boolean(s.reduceMotion),
+    uiScale: sanitizeUiScale(s.uiScale),
     replayCloud: s.replayCloud !== false,
     uiThemeVersion: UI_THEME_VERSION,
   });
@@ -206,13 +215,18 @@ function migrateTheme(settings, safe, win) {
   settings.uiThemeVersion = UI_THEME_VERSION;
 }
 
+export const prefersReducedMotion = (win = globalThis.window) =>
+  Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
+  let hasExplicitReduceMotion = false;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       const safe = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      hasExplicitReduceMotion = typeof safe.reduceMotion === 'boolean';
       const presetBase =
         typeof safe.preset === 'string' && Object.hasOwn(PRESETS, safe.preset) ? PRESETS[safe.preset] : {};
       settings = { ...defaultSettings, ...presetBase, ...safe };
@@ -230,6 +244,7 @@ export function loadSettings(win = globalThis.window) {
       };
     }
   } catch {}
+  if (!hasExplicitReduceMotion) settings.reduceMotion = prefersReducedMotion(win);
   return sanitizeAllSettings(settings);
 }
 

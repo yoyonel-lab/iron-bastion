@@ -9,10 +9,13 @@ Guide opérationnel pour régler l'opacité/FPS en jeu, ajouter un panneau confo
 1. En vol, ouvrir le menu pause (`Échap`, bouton `START` manette ou bouton tactile `II`).
 2. Sélectionner l'onglet **`SYSTEM`** (`←` / `→` au clavier ou `LB` / `RB` à la manette).
 3. Ajuster les contrôles live (appliqués instantanément sans rechargement et persistés dans `localStorage`) :
-   - **`INTERFACE STYLE`** : basculer en 1 clic entre **`MINIMAL`** (`28 %` HUD, `68 %` Modal, sans blur — défaut mobile), **`GLASS`** (`58 %` HUD, `78 %` Modal — défaut desktop) et **`SOLID`** (`90 %` HUD, `96 %` Modal — contraste WCAG maximal en plein soleil).
+   - **`INTERFACE STYLE`** : basculer en 1 clic entre **`MINIMAL`** (`15 %` HUD, `68 %` Modal, sans blur — défaut mobile), **`GLASS`** (`25 %` HUD, `78 %` Modal — défaut desktop) et **`SOLID`** (`90 %` HUD, `96 %` Modal — contraste WCAG maximal en plein soleil).
+   - **`UI SCALE`** : ajuster globalement l'échelle des panneaux UI (**`90 %`** / **`100 %`** / **`110 %`**) via la variable racine `--ui-scale` sans altérer le canvas WebGL ni les coordonnées souris/tactiles.
    - **`HUD BACKGROUND`** (`0 % → 100 %`) et **`MENU & MODAL OPACITY`** (`35 % → 100 %`) : réglage fin ; passe automatiquement le style en `CUSTOM`.
    - **`GLASS BLUR`** : désactiver sur GPU mobile pour économiser la passe `backdrop-filter`.
+   - **`REDUCE MOTION`** : pré-coché automatiquement si `@media (prefers-reduced-motion: reduce)` est actif ; masque les scanlines décoratives, fige le shimmer, coupe les pulsations et réduit les transitions (`body.reduce-motion`, persisté dans `iron_bastion_v6_settings`).
    - **`FPS COUNTER`** : afficher ou masquer `#telemetry-badge` (actif par défaut ; compact `FPS` sur mobile/étroit).
+   - **Contraste système (`prefers-contrast: more` & `forced-colors: active`)** : surfaces opaques et bordures/focus natifs (`Highlight` / `ButtonText`) appliqués automatiquement en mode haut contraste OS / Windows High Contrast.
 4. Pour activer les inspecteurs développeur (`F2` Profiler, `F4` ST4D, `F5` Pilot Pipeline, `F6` Shadows, `F7` GI) : presser **`Ctrl+Shift+D`** ou lancer avec `?debug=1`.
 
 ---
@@ -77,6 +80,7 @@ OUT_DIR=/tmp/iron-bastion-ui-audit task probe:ui -- --tag after --gpu vulkan --f
 ```
 
 La sonde `scripts/probe_ui_design.mjs` lance un serveur statique isolé (`Cache-Control: no-store`) et vérifie automatiquement :
+
 - **Parité des 17 tokens `:root`** (`tokenDiffs: []`) et chargement des 3 polices (`Chakra Petch`, `Barlow`, `Share Tech Mono`).
 - **Couverture HUD `≤ 12 %`** en couloir et en combat de boss.
 - **Contrastes WCAG** sur ciel plein soleil (`rgb(220,238,255)`) et fond sombre — en modes `GLASS` par défaut **et** `SOLID` (`15/15 ≥ 4.5:1`).

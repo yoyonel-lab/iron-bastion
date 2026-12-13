@@ -44,6 +44,7 @@ export function createGameState() {
     bombs: 3,
     weaponTier: 1,
     gamepadFamily: 'xbox',
+    gamepadGeneric: false,
     rollDuration: 0.42,
     rollDir: 1,
     rollBufferDir: 1,

@@ -90,7 +90,9 @@ export function createScorePopFlight({
   elScoreBox = null,
   win = globalThis.window,
 } = {}) {
-  const reducedMotion = Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  const rmQuery = win?.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
+  const bodyEl = (win?.document || globalThis.document)?.body || null;
+  const isReducedMotion = () => Boolean(rmQuery?.matches || bodyEl?.classList?.contains?.('reduce-motion'));
   const slots = popPool.map((node) => ({
     node,
     active: false,
@@ -223,7 +225,7 @@ export function createScorePopFlight({
       cl.add('is-pop');
       cl.remove('is-homing');
     }
-    evaluateScoreFlight(s, 0.016, reducedMotion, _eval);
+    evaluateScoreFlight(s, 0.016, isReducedMotion(), _eval);
     applySlotVisual(s, _eval);
   }
 
@@ -252,11 +254,12 @@ export function createScorePopFlight({
       spawnSlot(item, camera, w, h);
     }
     if (dt <= 0) return;
+    const rm = isReducedMotion();
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (!s.active) continue;
       s.t += dt;
-      evaluateScoreFlight(s, s.t, reducedMotion, _eval);
+      evaluateScoreFlight(s, s.t, rm, _eval);
       if (_eval.done) {
         const tier = s.tier;
         hideSlot(s);

@@ -627,7 +627,7 @@ body.photo-mode #telemetry-badge,
   color: var(--amber);
 }
 .tel-sep {
-  color: rgba(255, 255, 255, 0.24);
+  color: var(--dim);
 }
 .score-box.score {
   width: 220px;
@@ -1899,6 +1899,7 @@ body.touch-mode .replay-settings-popover {
   flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding-right: 4px;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
@@ -1959,8 +1960,8 @@ body.gamepad-nav .gpu-auto-btn:focus {
   border-color: #5eead4;
 }
 .gpu-summary {
-  font-size: 10px;
-  color: rgba(186, 224, 255, 0.82);
+  font-size: 11px;
+  color: var(--mut);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .gpu-advice {
@@ -1986,6 +1987,20 @@ body.gamepad-nav .gpu-auto-btn:focus {
 .p-row-last {
   border-bottom: 0;
 }
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.set-label {
+  font: 600 10.5px/1 var(--fd);
+  letter-spacing: 0.2em;
+  color: var(--ink);
+  text-transform: uppercase;
+}
 .p-k .lbl {
   display: block;
   font-size: 10.5px;
@@ -1993,8 +2008,8 @@ body.gamepad-nav .gpu-auto-btn:focus {
 }
 .p-k p {
   margin: 4px 0 0;
-  font: 400 11.5px/1.35 var(--fb);
-  color: var(--dim);
+  font: 400 12px/1.35 var(--fb);
+  color: var(--mut);
 }
 .p-val {
   min-width: 58px;
@@ -2107,11 +2122,199 @@ body.gamepad-nav .gpu-auto-btn:focus {
   letter-spacing: 0.14em;
   color: var(--mut);
 }
+.pause-ref-grid > .pause-ref-wide {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
 .pause-ref-grid .v {
   display: inline-flex;
   gap: 4px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+.pause-gamepad-guide {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: rgba(4, 10, 18, 0.58);
+  border: 1px solid var(--line);
+}
+.pause-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.pause-guide-head .pause-ref-title {
+  margin-bottom: 0;
+}
+.pad-diagram-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 204px;
+  margin-bottom: 10px;
+  background: rgba(5, 11, 22, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.pad-body {
+  fill: rgba(13, 24, 41, 0.94);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.pad-touchpad {
+  fill: rgba(9, 18, 34, 0.95);
+  stroke: rgba(185, 201, 219, 0.75);
+  stroke-width: 1.2;
+}
+.pad-well {
+  fill: rgba(6, 13, 25, 0.85);
+  stroke: rgba(140, 200, 255, 0.35);
+  stroke-width: 1.1;
+}
+.pad-seam {
+  fill: none;
+  stroke: rgba(140, 200, 255, 0.28);
+  stroke-width: 1;
+}
+.pad-dot {
+  fill: rgba(185, 201, 219, 0.55);
+}
+.pad-trig {
+  fill: rgba(255, 176, 32, 0.16);
+  stroke: var(--amber);
+  stroke-width: 1.3;
+}
+.pad-bumper {
+  fill: rgba(56, 214, 255, 0.16);
+  stroke: var(--cyan2);
+  stroke-width: 1.3;
+}
+.pad-dpad,
+.pad-meta {
+  fill: rgba(18, 34, 56, 0.95);
+  stroke: var(--mut);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.pad-stick {
+  fill: rgba(16, 38, 62, 0.95);
+  stroke: var(--cyan2);
+  stroke-width: 1.4;
+}
+.pad-stick-dim {
+  fill: rgba(16, 28, 46, 0.92);
+  stroke: var(--mut);
+}
+.pad-face {
+  fill: rgba(18, 34, 56, 0.95);
+  stroke: var(--mut);
+  stroke-width: 1.2;
+}
+.pad-face-cy {
+  fill: rgba(16, 52, 74, 0.95);
+  stroke: var(--cyan2);
+}
+.pad-face-amber {
+  fill: rgba(58, 36, 14, 0.95);
+  stroke: var(--amber);
+}
+.pad-glyph {
+  fill: var(--ink);
+  font: 700 9px/1 var(--fm);
+}
+.pad-leader {
+  fill: none;
+  stroke: rgba(185, 201, 219, 0.65);
+  stroke-width: 1.1;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.pad-k {
+  fill: var(--ink);
+  font: 700 11px/1 var(--fd);
+  letter-spacing: 0.06em;
+}
+.pad-k-cy {
+  fill: var(--cyan2);
+}
+.pad-k-amber {
+  fill: var(--amber);
+}
+.pad-act {
+  fill: var(--mut);
+  font: 500 10px/1 var(--fb);
+}
+.pad-compat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .pad-compat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.pad-compat-card {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--cyan);
+  background: rgba(8, 17, 30, 0.72);
+  border-radius: 3px;
+}
+.pad-compat-card.is-adapter {
+  border-top-color: var(--amber);
+}
+.pad-compat-title {
+  font: 700 10px/1.2 var(--fd);
+  letter-spacing: 0.12em;
+  color: var(--cyan2);
+  margin-bottom: 6px;
+}
+.pad-compat-card.is-adapter .pad-compat-title {
+  color: var(--amber);
+}
+.pad-compat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: 400 11.5px/1.3 var(--fb);
+  color: var(--mut);
+}
+.pad-compat-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.pad-st {
+  font: 700 11px/1 var(--fm);
+  flex: none;
+  width: 12px;
+}
+.pad-st.is-ok {
+  color: var(--green);
+}
+.pad-st.is-warn {
+  color: var(--amber);
+}
+.pad-st.is-off {
+  color: var(--red);
+}
+.bf-adapter-hint {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(255, 176, 32, 0.45);
+  border-radius: 3px;
+  background: rgba(58, 36, 12, 0.55);
+  color: var(--amber);
+  font: 500 11px/1.35 var(--fb);
 }
 .sys-debug-hint {
   margin-top: 12px;
@@ -2559,8 +2762,11 @@ body.analysis-open #comms-box {
   bottom: 8px;
 }
 .ship-preview-hint {
-  font-size: 9px;
-  color: rgba(186, 214, 240, 0.68);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(4, 10, 18, 0.72);
+  color: var(--ink);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 .ship-cam-pills {
@@ -2646,10 +2852,10 @@ body.analysis-open #comms-box {
   gap: 3px;
 }
 .color-lbl {
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: rgba(203, 219, 238, 0.78);
+  color: var(--mut);
 }
 .color-hex {
   color: #f1f5f9;
@@ -2745,6 +2951,7 @@ body.touch-mode .my-rep-backdrop {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding-right: 4px;
 }
 .my-rep-empty {
@@ -3595,19 +3802,108 @@ body.gamepad-nav .my-rep-del-btn:focus {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :is(.bf-scanlines, .sect-scanlines, .rep-scanlines, .pause-scanlines, .brief-preview-scan) {
+    display: none !important;
+  }
   :is(#score-val.is-absorb-a, #score-val.is-absorb-b),
   :is(.score-box.is-absorb-a, .score-box.is-absorb-b, .core-chip.is-pulsing),
   .sect-banner .shimmer i,
   .rotate-icon {
     animation: none !important;
   }
-  :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip),
-  :is(#hud, #crit-vignette, #damage-vignette),
-  :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition) {
+  .sect-banner .shimmer i {
+    width: 100%;
+    transform: none !important;
+    opacity: 0.45;
+  }
+  :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip, .d1-slider .knob, .livery-btn),
+  :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
+  :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
+  :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
+  :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
     transition-duration: 0.01ms !important;
   }
-  :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
-  :is(#pause-screen.pause-overlay, #end-screen.rep-overlay) {
-    transition-duration: 0.01ms;
+  :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
+    transform: none !important;
+  }
+}
+body.reduce-motion {
+  & :is(.bf-scanlines, .sect-scanlines, .rep-scanlines, .pause-scanlines, .brief-preview-scan) {
+    display: none !important;
+  }
+  & :is(#score-val.is-absorb-a, #score-val.is-absorb-b),
+  & :is(.score-box.is-absorb-a, .score-box.is-absorb-b, .core-chip.is-pulsing),
+  & .sect-banner .shimmer i,
+  & .rotate-icon {
+    animation: none !important;
+  }
+  & .sect-banner .shimmer i {
+    width: 100%;
+    transform: none !important;
+    opacity: 0.45;
+  }
+  & :is(.sector-chip, .bar-fill, .af-part, .pause-tab, .pause-fs-chip, .d1-slider .knob, .livery-btn),
+  & :is(#hud, #crit-vignette, #damage-vignette, #transition-veil, .hud-badge),
+  & :is(#hud-hints.hint-bar, #comms-box.comms, #damage-arc.dmg-arc, #sector-banner.sector-transition),
+  & :is(.mission-card, .bf-boss-chip, .bf-replay-chip, .bf-chip-btn, .rep-card),
+  & :is(#pause-screen.pause-overlay, #end-screen.rep-overlay, .replay-settings-popover, .my-rep-overlay) {
+    transition-duration: 0.01ms !important;
+  }
+  & :is(.mission-card:hover, .bf-boss-chip:hover, .bf-replay-chip:hover, .livery-btn:hover) {
+    transform: none !important;
+  }
+}
+
+/* Global UI Scale (0.9 / 1.0 / 1.1) — applied to discrete UI panels so WebGL canvas & touch/mouse coords stay 1:1 */
+:is(
+  .hud-top-left,
+  .hud-top-right,
+  #hud-sector-chip,
+  #boss-panel,
+  #crit-banner,
+  #hud-hints,
+  #comms-box,
+  #settings-drawer.pause-card,
+  #replay-playback-bar,
+  .my-rep-card,
+  .bf-shell,
+  .rep-card,
+  .sect-banner
+) {
+  zoom: var(--ui-scale, 1);
+}
+#settings-drawer.pause-card {
+  width: min(760px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  height: min(780px, calc((100vh - 32px) / var(--ui-scale, 1)));
+  height: min(780px, calc((100dvh - 32px) / var(--ui-scale, 1)));
+  max-height: calc((100vh - 32px) / var(--ui-scale, 1));
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
+}
+.my-rep-card {
+  max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
+}
+#replay-playback-bar {
+  max-width: calc((100vw - 24px) / var(--ui-scale, 1));
+}
+
+@media (forced-colors: active) {
+  :is(#settings-drawer.pause-card, .rep-card, .my-rep-card, .sect-banner, .ctl-panel, #replay-playback-bar) {
+    border: 2px solid CanvasText;
+  }
+  :is(.pause-tab, .livery-btn, .ship-cam-btn, .d1-select, .color-hex-input, .mission-card, .my-rep-row) {
+    border: 1px solid ButtonText;
+  }
+  :is(.pause-tab.on, .livery-btn.on, .ship-cam-btn.on, .mission-card.selected, .mission-card.on) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .d1-slider .track {
+    border: 1px solid ButtonText;
+  }
+  :is(.d1-slider .fill, .d1-slider .knob) {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }

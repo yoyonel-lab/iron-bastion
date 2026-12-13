@@ -402,6 +402,15 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   themeGlass.dataset.val = 'GLASS';
   themeGrp.querySelectorAll = () => [themeMin, themeGlass];
 
+  const scaleGrp = makeEl('div');
+  scaleGrp.dataset.setting = 'uiScale';
+  scaleGrp.dataset.type = 'float';
+  const scale90 = attachAttrs(makeEl('button'));
+  scale90.dataset.val = '0.9';
+  const scale110 = attachAttrs(makeEl('button'));
+  scale110.dataset.val = '1.1';
+  scaleGrp.querySelectorAll = () => [scale90, scale110];
+
   const togBtn = attachAttrs(makeEl('button'));
   togBtn.dataset.settingBool = 'haptics';
   const blurBtn = attachAttrs(makeEl('button'));
@@ -409,14 +418,16 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   blurBtn.dataset.themeCustom = '1';
   const fpsBtn = attachAttrs(makeEl('button'));
   fpsBtn.dataset.settingBool = 'showFps';
+  const rmBtn = attachAttrs(makeEl('button'));
+  rmBtn.dataset.settingBool = 'reduceMotion';
 
   const giTog = attachAttrs(document.getElementById('tog-gi-enabled'));
 
   document.querySelectorAll = (sel) => {
     if (sel === '.preset-btn') return presetBtns;
     if (sel === '.d1-slider') return [sliderWrap];
-    if (sel === '[data-setting]') return [segGrp, themeGrp];
-    if (sel === '[data-setting-bool]') return [togBtn, blurBtn, fpsBtn];
+    if (sel === '[data-setting]') return [segGrp, themeGrp, scaleGrp];
+    if (sel === '[data-setting-bool]') return [togBtn, blurBtn, fpsBtn, rmBtn];
     return [];
   };
 
@@ -438,6 +449,25 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   togBtn.click();
   assert.equal(settings.haptics, false);
   assert.equal(togBtn.classList.contains('on'), false);
+
+  // T4 & T10: reduceMotion toggle reflects on body.reduce-motion and uiScale updates --ui-scale without stealing focus
+  let blurredCount = 0;
+  rmBtn.blur = () => blurredCount++;
+  scale110.blur = () => blurredCount++;
+  document.activeElement = rmBtn;
+  rmBtn.click();
+  assert.equal(settings.reduceMotion, true);
+  assert.equal(document.body.classList.contains('reduce-motion'), true);
+  assert.equal(document.activeElement, rmBtn, 'Toggling a setting must keep focus on the toggle');
+  document.activeElement = scale110;
+  scale110.click();
+  assert.equal(settings.uiScale, 1.1);
+  assert.equal(document.documentElement.style['--ui-scale'], '1.1');
+  assert.equal(document.activeElement, scale110, 'Selecting a segmented option must keep focus on the button');
+  assert.equal(blurredCount, 0, 'In-modal setting controls must never blur activeElement');
+  scale90.click();
+  assert.equal(settings.uiScale, 0.9);
+  assert.equal(document.documentElement.style['--ui-scale'], '0.9');
 
   // Clicking GI toggle switches giMode 2 -> 0 -> 2
   giTog.click();
@@ -1455,4 +1485,64 @@ test('T7 (#91): Arwing ship hex inputs validate via normalizeHexColor, switch to
   assert.equal(settings.shipLivery, 'STAR_WOLF');
   assert.equal(colorInp.value, '#3e4756');
   assert.equal(hexInp.value, '#3E4756');
+});
+
+test('T8 (#92): mountSettingsDom mounts DS2/DS4 gamepad guide with adapter hint hidden by default', () => {
+  const mkNode = (tag) => ({
+    tagName: tag.toUpperCase(),
+    id: '',
+    className: '',
+    textContent: '',
+    attrs: {},
+    dataset: {},
+    children: [],
+    parentNode: null,
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+      if (k === 'id') this.id = v;
+    },
+    appendChild(c) {
+      c.parentNode = this;
+      this.children.push(c);
+      return c;
+    },
+    append(...list) {
+      for (const c of list) this.appendChild(c);
+    },
+    insertBefore(c, ref) {
+      c.parentNode = this;
+      const idx = this.children.indexOf(ref);
+      if (idx >= 0) this.children.splice(idx, 0, c);
+      else this.children.push(c);
+    },
+    removeChild(c) {
+      const idx = this.children.indexOf(c);
+      if (idx >= 0) this.children.splice(idx, 1);
+      c.parentNode = null;
+    },
+  });
+  const parent = mkNode('div');
+  const slot = mkNode('div');
+  slot.dataset.settingsMount = 'controls';
+  parent.appendChild(slot);
+  const doc = {
+    createElement: mkNode,
+    createElementNS: (_ns, tag) => mkNode(tag),
+    querySelectorAll: (sel) => (sel === '[data-settings-mount]' ? [slot] : []),
+  };
+  assert.equal(mountSettingsDom(doc), 1);
+  const walk = (n) => [n, ...(n.children || []).flatMap(walk)];
+  const nodes = walk(parent);
+  const guide = nodes.find((n) => n.id === 'ctrl-gamepad-guide');
+  const hint = nodes.find((n) => n.id === 'ctrl-gamepad-adapter-hint');
+  const svg = nodes.find((n) => n.tagName === 'SVG');
+  assert.ok(guide, 'CONTROLS tab must mount #ctrl-gamepad-guide');
+  assert.equal(guide.attrs.tabindex, '0', 'Gamepad guide must be focusable for keyboard/D-Pad scroll');
+  assert.ok(hint, 'CONTROLS tab must mount #ctrl-gamepad-adapter-hint');
+  assert.ok(svg, 'CONTROLS tab must render inline SVG controller map');
+  assert.ok(hint.className.includes('is-hidden'));
+  const text = nodes.map((n) => n.textContent || '').join(' ');
+  assert.match(text, /DS2.*DS4/i);
+  assert.match(text, /binary/i);
+  assert.match(text, /rumble/i);
 });

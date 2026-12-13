@@ -1,4 +1,35 @@
 /* IRON BASTION — Shared UI Components (Screen 09 Design System) */
+:root {
+  color-scheme: dark;
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(56, 214, 255, 0.38) rgba(4, 10, 18, 0.42);
+  }
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(4, 10, 18, 0.42);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(56, 214, 255, 0.34);
+  border: 1px solid rgba(140, 200, 255, 0.22);
+  border-radius: 999px;
+  &:hover {
+    background: rgba(141, 235, 255, 0.62);
+  }
+  &:active {
+    background: var(--cyan);
+  }
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 kbd {
   font-family: var(--fm);
   font-size: 11px;
@@ -64,12 +95,12 @@ body.touch-mode .cut {
   -webkit-backdrop-filter: none;
 }
 .lbl {
-  font: 600 10px/1 var(--fd);
+  font: 600 10.5px/1 var(--fd);
   letter-spacing: 0.2em;
   color: var(--mut);
   text-transform: uppercase;
   &.small {
-    font-size: 9px;
+    font-size: 10px;
     letter-spacing: 0.16em;
   }
 }
@@ -81,7 +112,7 @@ body.touch-mode .cut {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 600 10px/1 var(--fd);
+  font: 600 10.5px/1 var(--fd);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   border: 1px solid var(--line);
@@ -89,6 +120,7 @@ body.touch-mode .cut {
   border-radius: 3px;
   color: var(--mut);
   background: var(--hud-badge-bg);
+  text-shadow: var(--hud-text-shadow);
   & .dot {
     width: 6px;
     height: 6px;
@@ -230,7 +262,9 @@ body.gamepad-nav .btn:focus {
 .btn:is(.ghost, .danger):not(.is-confirming):focus-visible,
 body.gamepad-nav .btn:is(.ghost, .danger):not(.is-confirming):focus,
 .cut:is(button, a, summary, [tabindex]):focus-visible,
-body.gamepad-nav .cut:is(button, a, summary, [tabindex]):focus {
+body.gamepad-nav .cut:is(button, a, summary, [tabindex]):focus,
+.chip:is(button, a, [tabindex]):focus-visible,
+body.gamepad-nav .chip:is(button, a, [tabindex]):focus {
   outline: none !important;
   color: #ffffff;
   background: var(--focus-surface-bg);
@@ -326,10 +360,99 @@ body.gamepad-nav .d1-slider:has(input:focus) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.chip.crit, .bar i.low) {
+  :is(.chip.crit, .chip.crit.is-pulsing, .bar i.low, .bar i.low.is-pulsing) {
     animation: none !important;
   }
   :is(.btn, .toggle::after) {
     transition-duration: 0.01ms !important;
+  }
+  .btn:hover {
+    transform: none;
+  }
+}
+body.reduce-motion {
+  & :is(.chip.crit, .chip.crit.is-pulsing, .bar i.low, .bar i.low.is-pulsing) {
+    animation: none !important;
+  }
+  & :is(.btn, .toggle::after) {
+    transition-duration: 0.01ms !important;
+  }
+  & .btn:hover {
+    transform: none;
+  }
+}
+@media (forced-colors: active) {
+  :root {
+    color-scheme: light dark;
+  }
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .cut {
+    clip-path: none;
+    border: 1px solid CanvasText;
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+  .btn {
+    clip-path: none;
+    border: 2px solid ButtonText;
+    &:not(.ghost) {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+      border-color: Highlight;
+    }
+  }
+  .chip,
+  kbd {
+    border: 1px solid CanvasText;
+  }
+  .bar {
+    clip-path: none;
+    border: 1px solid CanvasText;
+    & i {
+      forced-color-adjust: none;
+      background: Highlight;
+    }
+  }
+  .seg {
+    clip-path: none;
+    border: 1px solid ButtonText;
+    & :is(button, s).on {
+      forced-color-adjust: none;
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+  .toggle {
+    border: 2px solid ButtonText;
+    &::after {
+      forced-color-adjust: none;
+      background: ButtonText;
+    }
+    &.on {
+      forced-color-adjust: none;
+      background: Highlight;
+      border-color: Highlight;
+      &::after {
+        background: HighlightText;
+      }
+    }
+  }
+  :is(button, a, input, select, summary, [tabindex]):focus-visible,
+  body.gamepad-nav :is(button, a, input, select, summary, [tabindex]):focus,
+  .btn:focus-visible,
+  body.gamepad-nav .btn:focus,
+  .seg button:focus-visible,
+  body.gamepad-nav .seg button:focus,
+  .d1-slider:has(input:focus-visible),
+  body.gamepad-nav .d1-slider:has(input:focus) {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px !important;
+    box-shadow: none !important;
   }
 }
