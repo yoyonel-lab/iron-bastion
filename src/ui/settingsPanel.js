@@ -1,4 +1,10 @@
-import { ARWING_LIVERIES, normalizeHexColor } from '../core/arwingLiveries.js';
+import {
+  ARWING_LIVERIES,
+  SHIP_TACTICAL_SWATCHES,
+  hexToHsl,
+  hslToHex,
+  normalizeHexColor,
+} from '../core/arwingLiveries.js';
 import {
   DEFAULT_KEY_BINDINGS,
   blurActiveControl,
@@ -566,16 +572,88 @@ function parseShipHexInput(raw) {
   return normalizeHexColor(trimmed.startsWith('#') ? trimmed : `#${trimmed}`, null);
 }
 
+const SHIP_COLOR_ZONES = Object.freeze([
+  ['primary', 'shipPrimary', 'PRIMARY HULL', '#eef3fa'],
+  ['secondary', 'shipSecondary', 'G-DIFFUSERS', '#1640c4'],
+  ['accent', 'shipAccent', 'WINGTIPS', '#ffd800'],
+  ['trim', 'shipTrim', 'SQUADRON TRIM', '#e61e2a'],
+  ['canopy', 'shipCanopy', 'CANOPY TINT', '#081a38'],
+]);
+const SHIP_ZONE_LABEL = Object.freeze(Object.fromEntries(SHIP_COLOR_ZONES.map(([, key, lbl]) => [key, lbl])));
+const SHIP_HSL_SLIDERS = Object.freeze([
+  ['h', 'HUE', '0', '360', '5', '°'],
+  ['s', 'SAT', '0', '100', '2', '%'],
+  ['l', 'LIGHT', '0', '100', '2', '%'],
+]);
+
+function renderShipColorEditor(doc) {
+  const editor = mk(doc, 'div', 'ship-hsl-editor is-hidden', '', {
+    id: 'ship-hsl-editor',
+    role: 'region',
+    'aria-label': 'HSL Color Editor',
+    'aria-hidden': 'true',
+  });
+  const head = mk(doc, 'div', 'ship-hsl-head');
+  head.append(
+    mk(doc, 'span', 'ship-hsl-preview', '', { id: 'ship-hsl-preview', 'aria-hidden': 'true' }),
+    mk(doc, 'span', 'ship-hsl-zone lbl small', 'PRIMARY HULL', { id: 'ship-hsl-zone' }),
+    mk(doc, 'span', 'ship-hsl-hex mono', '#EEF3FA', { id: 'ship-hsl-hex' }),
+    mk(doc, 'button', 'chip bf-chip-btn ship-hsl-close', 'DONE', {
+      id: 'btn-ship-hsl-close',
+      type: 'button',
+      'aria-label': 'Close HSL Color Editor',
+    })
+  );
+  const sliders = mk(doc, 'div', 'ship-hsl-sliders');
+  for (const [ch, lbl, min, max, padStep, unit] of SHIP_HSL_SLIDERS) {
+    const id = `set-ship-hsl-${ch}`;
+    const row = mk(doc, 'div', 'ship-hsl-row');
+    const slider = mk(doc, 'div', `d1-slider ship-hsl-slider ship-hsl-${ch}`, '', { 'data-slider': id });
+    for (const c of ['track', 'fill', 'knob'])
+      slider.appendChild(mk(doc, 'span', c, '', { 'aria-hidden': 'true' }));
+    slider.append(
+      mk(doc, 'input', '', '', {
+        id,
+        type: 'range',
+        min,
+        max,
+        step: '1',
+        value: '0',
+        'data-pad-step': padStep,
+        'data-hsl-ch': ch,
+        'aria-label': lbl,
+        'aria-valuetext': `0${unit}`,
+      }),
+      mk(doc, 'span', 'pct mono', `0${unit}`, { id: `val-ship-hsl-${ch}` })
+    );
+    row.append(mk(doc, 'label', 'ship-hsl-lbl lbl small', lbl, { for: id }), slider);
+    sliders.appendChild(row);
+  }
+  const swatches = mk(doc, 'div', 'ship-hsl-swatches', '', {
+    role: 'group',
+    'aria-label': 'Tactical Paint Swatches',
+  });
+  for (const [hex, name] of SHIP_TACTICAL_SWATCHES) {
+    const upper = hex.toUpperCase();
+    swatches.appendChild(
+      mk(doc, 'button', 'ship-hsl-swatch', '', {
+        type: 'button',
+        'data-ship-swatch': hex,
+        'aria-label': `${name} (${upper})`,
+        'aria-pressed': 'false',
+        title: `${name} (${upper})`,
+        style: `--swatch: ${hex}`,
+      })
+    );
+  }
+  editor.append(head, sliders, swatches);
+  return editor;
+}
+
 function renderShipColors(doc) {
+  const wrap = mk(doc, 'div', 'ship-paint-wrap');
   const cGrid = mk(doc, 'div', 'color-grid');
-  for (const s of [
-    'primary|shipPrimary|PRIMARY HULL|#eef3fa',
-    'secondary|shipSecondary|G-DIFFUSERS|#1640c4',
-    'accent|shipAccent|WINGTIPS|#ffd800',
-    'trim|shipTrim|SQUADRON TRIM|#e61e2a',
-    'canopy|shipCanopy|CANOPY TINT|#081a38',
-  ]) {
-    const [slug, key, lbl, hex] = s.split('|');
+  for (const [slug, key, lbl, hex] of SHIP_COLOR_ZONES) {
     const id = `set-ship-${slug}`;
     const hexId = `hex-ship-${slug}`;
     const upper = hex.toUpperCase();
@@ -603,16 +681,19 @@ function renderShipColors(doc) {
         'data-ship-color': key,
         value: hex,
         'aria-label': `${lbl} color picker`,
+        'aria-expanded': 'false',
+        'aria-controls': 'ship-hsl-editor',
       }),
       meta
     );
     cGrid.appendChild(chip);
   }
+  wrap.append(cGrid, renderShipColorEditor(doc));
   return mkRow(
     doc,
     'CUSTOM PAINT & CANOPY',
-    'Pick or type #RRGGBB — switches livery to Custom automatically',
-    cGrid,
+    'Pick, use A/Enter for HSL sliders & swatches, or type #RRGGBB — auto-switches to Custom',
+    wrap,
     {
       cls: 'p-row-col',
       last: true,
@@ -779,7 +860,117 @@ function syncGroupsAndToggles(settings) {
   syncShipColorControls(settings);
 }
 
+function createShipColorEditor(settingsStore, say) {
+  let open = false;
+  let activeKey = null;
+  let triggerEl = null;
+  const hsl = { h: 0, s: 0, l: 50 };
+
+  function syncChipStates() {
+    for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+      const on = open && inp.dataset.shipColor === activeKey;
+      inp.setAttribute?.('aria-expanded', String(on));
+      inp.closest?.('.color-chip')?.classList?.toggle?.('is-editing', on);
+    }
+  }
+
+  function sync(settings, { forceHsl = false } = {}) {
+    if (!open || !activeKey) return;
+    const editor = document.getElementById('ship-hsl-editor');
+    if (!editor) return;
+    const fallback = ARWING_LIVERIES.CORNERIA[activeKey] || ARWING_LIVERIES.CORNERIA.shipPrimary;
+    const hex = normalizeHexColor(settings?.[activeKey], fallback);
+    if (forceHsl || hslToHex(hsl.h, hsl.s, hsl.l) !== hex) {
+      const parsed = hexToHsl(hex);
+      hsl.h = parsed.h;
+      hsl.s = parsed.s;
+      hsl.l = parsed.l;
+    }
+    const upper = hex.toUpperCase();
+    const preview = document.getElementById('ship-hsl-preview');
+    if (preview?.style) preview.style.background = hex;
+    const zoneEl = document.getElementById('ship-hsl-zone');
+    if (zoneEl) zoneEl.textContent = SHIP_ZONE_LABEL[activeKey] || activeKey;
+    const hexEl = document.getElementById('ship-hsl-hex');
+    if (hexEl) hexEl.textContent = upper;
+    editor.style?.setProperty?.('--hsl-h', String(hsl.h));
+    editor.style?.setProperty?.('--hsl-s', `${hsl.s}%`);
+    editor.style?.setProperty?.('--hsl-l', `${hsl.l}%`);
+    for (const [ch, , , , , unit] of SHIP_HSL_SLIDERS) {
+      setControlPair(`set-ship-hsl-${ch}`, `val-ship-hsl-${ch}`, hsl[ch], `${hsl[ch]}${unit}`, true);
+    }
+    for (const btn of document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')) {
+      const match = btn.dataset.shipSwatch?.toLowerCase() === hex;
+      btn.classList?.toggle?.('on', match);
+      btn.setAttribute?.('aria-pressed', String(match));
+    }
+  }
+
+  function openFor(key, el = null, { focusSlider = true } = {}) {
+    const editor = document.getElementById('ship-hsl-editor');
+    if (!editor || !key) return false;
+    activeKey = key;
+    triggerEl = el || document.querySelector?.(`input[data-ship-color="${key}"]`) || triggerEl;
+    open = true;
+    editor.classList?.remove?.('is-hidden');
+    editor.setAttribute?.('aria-hidden', 'false');
+    syncChipStates();
+    sync(settingsStore.get(), { forceHsl: true });
+    syncD1Sliders();
+    if (focusSlider) {
+      document.getElementById('set-ship-hsl-h')?.focus?.();
+      editor.scrollIntoView?.({ block: 'nearest' });
+    }
+    say(SHIP_ZONE_LABEL[key] || key, 'HSL editor opened');
+    return true;
+  }
+
+  function close({ restoreFocus = true } = {}) {
+    if (!open) return false;
+    open = false;
+    const editor = document.getElementById('ship-hsl-editor');
+    editor?.classList?.add?.('is-hidden');
+    editor?.setAttribute?.('aria-hidden', 'true');
+    syncChipStates();
+    const target = triggerEl;
+    activeKey = null;
+    if (restoreFocus && target) {
+      target.focus?.();
+      target.scrollIntoView?.({ block: 'nearest' });
+    }
+    say('HSL Color Editor', 'Closed');
+    return true;
+  }
+
+  for (const [ch, lbl, , , , unit] of SHIP_HSL_SLIDERS) {
+    document.getElementById(`set-ship-hsl-${ch}`)?.addEventListener('input', (e) => {
+      if (!open || !activeKey) return;
+      hsl[ch] = Math.round(Number.parseFloat(e.target.value) || 0);
+      const hex = hslToHex(hsl.h, hsl.s, hsl.l);
+      settingsStore.patch({ [activeKey]: hex }, { markShipCustom: true });
+      say(`${SHIP_ZONE_LABEL[activeKey] || activeKey} ${lbl}`, `${hsl[ch]}${unit} (${hex.toUpperCase()})`);
+    });
+  }
+  for (const btn of document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')) {
+    btn.addEventListener('click', () => {
+      if (!open || !activeKey) return;
+      const hex = normalizeHexColor(btn.dataset.shipSwatch, null);
+      if (!hex) return;
+      const parsed = hexToHsl(hex);
+      hsl.h = parsed.h;
+      hsl.s = parsed.s;
+      hsl.l = parsed.l;
+      settingsStore.patch({ [activeKey]: hex }, { markShipCustom: true });
+      say(SHIP_ZONE_LABEL[activeKey] || activeKey, btn.getAttribute?.('aria-label') || hex.toUpperCase());
+    });
+  }
+  document.getElementById('btn-ship-hsl-close')?.addEventListener('click', () => close({ restoreFocus: true }));
+
+  return { openFor, close, sync, isOpen: () => open, getActiveKey: () => activeKey };
+}
+
 function bindShipControls(settingsStore, say) {
+  const shipColorEditor = createShipColorEditor(settingsStore, say);
   for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
     btn.addEventListener('click', () => {
       settingsStore.applyShipLiveryPreset(btn.dataset.livery);
@@ -788,12 +979,28 @@ function bindShipControls(settingsStore, say) {
   }
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
     const key = inp.dataset.shipColor;
+    inp.addEventListener('click', (e) => {
+      if (document.body?.classList?.contains?.('gamepad-nav')) {
+        e.preventDefault?.();
+        shipColorEditor.openFor(key, inp);
+      }
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault?.();
+        shipColorEditor.openFor(key, inp);
+      }
+    });
     inp.addEventListener('input', (e) => {
       settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true });
+      if (shipColorEditor.isOpen() && shipColorEditor.getActiveKey() !== key) {
+        shipColorEditor.openFor(key, inp, { focusSlider: false });
+      }
       say(inp.getAttribute?.('aria-label') || key, String(e.target.value).toUpperCase());
     });
   }
   bindShipHexInputs(settingsStore, say);
+  return shipColorEditor;
 }
 
 function bindDeclarativeControls(settingsStore, announcer) {
@@ -843,7 +1050,7 @@ function bindDeclarativeControls(settingsStore, announcer) {
     settingsStore.patch({ giMode: next }, { markCustom: true });
     say('Global Illumination', next > 0 ? 'On' : 'Off');
   });
-  bindShipControls(settingsStore, say);
+  return bindShipControls(settingsStore, say);
 }
 
 function bindShipHexInputs(settingsStore, say) {
@@ -1159,8 +1366,9 @@ export function initSettingsAndProfiler({
       b.classList.toggle('recommended', Boolean(gpuProfile) && b.dataset.preset === advice.recommendedPreset);
       b.setAttribute?.('aria-pressed', String(on));
     }
-    syncD1Sliders();
     syncGroupsAndToggles(settings);
+    shipColorEditor?.sync?.(settings);
+    syncD1Sliders();
     keyRemap.syncUI(settings);
   }
 
@@ -1191,7 +1399,7 @@ export function initSettingsAndProfiler({
     });
   }
 
-  bindDeclarativeControls(settingsStore, announcer);
+  const shipColorEditor = bindDeclarativeControls(settingsStore, announcer);
   settingsStore.subscribe('all', syncSettingsUI);
   syncSettingsUI();
 
@@ -1209,6 +1417,8 @@ export function initSettingsAndProfiler({
     isCapturingKey: () => keyRemap.isCapturingKey(),
     handleCaptureKeydown: (e) => keyRemap.handleCaptureKeydown(e),
     cancelKeyCapture: () => keyRemap.cancelKeyCapture(),
+    isShipColorEditorOpen: () => Boolean(shipColorEditor?.isOpen?.()),
+    closeShipColorEditor: (opts) => Boolean(shipColorEditor?.close?.(opts)),
     getShipPreviewElements: () => ({
       canvas: document.getElementById('ship-preview-canvas'),
       container: document.getElementById('ship-preview-wrap'),

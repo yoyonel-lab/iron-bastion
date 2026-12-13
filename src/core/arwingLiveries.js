@@ -40,8 +40,64 @@ export const ARWING_LIVERIES = Object.freeze({
 export const ARWING_LIVERY_KEYS = Object.freeze(Object.keys(ARWING_LIVERIES));
 export const ARWING_FINISH_KEYS = Object.freeze(Object.keys(ARWING_FINISHES));
 
+export const SHIP_TACTICAL_SWATCHES = Object.freeze([
+  Object.freeze(['#eef3fa', 'Corneria White']),
+  Object.freeze(['#3e4756', 'Carbon Slate']),
+  Object.freeze(['#1640c4', 'Corneria Blue']),
+  Object.freeze(['#00e5ff', 'Cyber Cyan']),
+  Object.freeze(['#ffd800', 'Wingtip Gold']),
+  Object.freeze(['#ff8c1a', 'Star Wolf Amber']),
+  Object.freeze(['#e61e2a', 'Squadron Crimson']),
+  Object.freeze(['#22e58c', 'Emerald Viper']),
+  Object.freeze(['#8b5cf6', 'Plasma Violet']),
+  Object.freeze(['#081a38', 'Canopy Deep']),
+]);
+
 export const normalizeHexColor = (val, fallback) =>
   typeof val === 'string' && HEX_RE.test(val.trim()) ? val.trim().toLowerCase() : fallback;
+
+const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+
+export function hexToHsl(hex) {
+  const clean = normalizeHexColor(hex, '#eef3fa');
+  const r = Number.parseInt(clean.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(clean.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(clean.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-6) {
+    s = d / (1 - Math.abs(2 * l - 1));
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  return { h: Math.round(h) % 360, s: clampInt(s * 100, 0, 100), l: clampInt(l * 100, 0, 100) };
+}
+
+export function hslToHex(h, s, l) {
+  const hue = (((Number(h) || 0) % 360) + 360) % 360;
+  const sat = clampInt(s, 0, 100) / 100;
+  const lig = clampInt(l, 0, 100) / 100;
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = lig - c / 2;
+  let r, g, b;
+  if (hue < 60) [r, g, b] = [c, x, 0];
+  else if (hue < 120) [r, g, b] = [x, c, 0];
+  else if (hue < 180) [r, g, b] = [0, c, x];
+  else if (hue < 240) [r, g, b] = [0, x, c];
+  else if (hue < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const ch = (v) =>
+    Math.max(0, Math.min(255, Math.round((v + m) * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${ch(r)}${ch(g)}${ch(b)}`;
+}
 
 export function resolveArwingLivery(settings) {
   const def = ARWING_LIVERIES.CORNERIA;

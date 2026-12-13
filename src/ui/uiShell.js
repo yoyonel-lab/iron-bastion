@@ -255,7 +255,12 @@ export function createUiShell({
     isSt4dOpen: () => Boolean(isSt4dOpen()),
     isRevealOpen: () => Boolean(isRevealOpen()),
     exitReveal: () => exitReveal(),
-    handlePauseEscape: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.handleEscape?.()),
+    handlePauseEscape: () =>
+      Boolean(
+        settingsPanel?.cancelKeyCapture?.() ||
+        settingsPanel?.closeShipColorEditor?.() ||
+        boundPauseMenu?.handleEscape?.()
+      ),
     handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
     handleReplaysEscape: () => Boolean(boundReplaysModal?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
@@ -292,7 +297,12 @@ export function createUiShell({
       return true;
     },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
-    backPauseGamepad: () => Boolean(settingsPanel?.cancelKeyCapture?.() || boundPauseMenu?.backGamepad?.()),
+    backPauseGamepad: () =>
+      Boolean(
+        settingsPanel?.cancelKeyCapture?.() ||
+        settingsPanel?.closeShipColorEditor?.() ||
+        boundPauseMenu?.backGamepad?.()
+      ),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
     toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
     jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),
