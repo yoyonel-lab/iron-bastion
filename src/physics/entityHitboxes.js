@@ -135,8 +135,8 @@ export const SCENERY_HITBOX_PROFILES = Object.freeze({
     sb(0, 15.25, 0, 24, 0.75, 3.6, 16, OC.HEAVY_STRUCTURE),
     sb(-17.5, 7, 0, 2.4, 7.4, 2.4, 18, OC.HEAVY_STRUCTURE),
     sb(17.5, 7, 0, 2.4, 7.4, 2.4, 18, OC.HEAVY_STRUCTURE),
-    sb(-17.5, 17.9, 0, 0.7, 2.5, 0.7, 16, OC.HEAVY_STRUCTURE),
-    sb(17.5, 17.9, 0, 0.7, 2.5, 0.7, 16, OC.HEAVY_STRUCTURE),
+    sb(-17.5, 18.2, 0, 0.7, 2.2, 0.7, 16, OC.HEAVY_STRUCTURE),
+    sb(17.5, 18.2, 0, 0.7, 2.2, 0.7, 16, OC.HEAVY_STRUCTURE),
   ]),
   junglearch: Object.freeze([
     sb(0, 15.99, 0.07, 38, 1.49, 4.05, 16, OC.ROCK_TERRAIN),

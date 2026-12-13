@@ -182,33 +182,40 @@ function cloneAndTransformGeo(src, posOrMat, rot) {
   return g;
 }
 
+function copyMergedGeoAttrs(g, partId, off, { posArr, normArr, uvArr, partIdArr, aoOccArr, colArr }) {
+  const cnt = g.attributes.position.count;
+  posArr.set(g.attributes.position.array, off * 3);
+  normArr.set(g.attributes.normal.array, off * 3);
+  if (g.attributes.uv) uvArr.set(g.attributes.uv.array, off * 2);
+  if (partIdArr) partIdArr.fill(partId, off, off + cnt);
+  if (aoOccArr && g.attributes.aAoOcc) aoOccArr.set(g.attributes.aAoOcc.array, off);
+  if (colArr && g.attributes.color) colArr.set(g.attributes.color.array, off * 3);
+  g.dispose();
+  return off + cnt;
+}
+
 /** Merges static [geometry, posOrMatrix4, rot, partId?] parts into one BufferGeometry. */
 export function mergeStaticGeometry(parts, options = {}) {
   const emitPartId = Boolean(options.withPartId || parts.some((p) => p[3] !== undefined));
   const geos = parts.map(([s, p, r, partId = 0]) => ({ g: cloneAndTransformGeo(s, p, r), partId }));
   const tv = geos.reduce((s, { g }) => s + g.attributes.position.count, 0);
-  const posArr = new Float32Array(tv * 3);
-  const normArr = new Float32Array(tv * 3);
-  const uvArr = new Float32Array(tv * 2);
-  const partIdArr = emitPartId ? new Float32Array(tv) : null;
-  const aoOccArr = geos.some(({ g }) => g.attributes.aAoOcc) ? new Uint8Array(tv) : null;
+  const bufs = {
+    posArr: new Float32Array(tv * 3),
+    normArr: new Float32Array(tv * 3),
+    uvArr: new Float32Array(tv * 2),
+    partIdArr: emitPartId ? new Float32Array(tv) : null,
+    aoOccArr: geos.some(({ g }) => g.attributes.aAoOcc) ? new Uint8Array(tv) : null,
+    colArr: geos.some(({ g }) => g.attributes.color) ? new Float32Array(tv * 3).fill(1) : null,
+  };
   let off = 0;
-  for (const { g, partId } of geos) {
-    const cnt = g.attributes.position.count;
-    posArr.set(g.attributes.position.array, off * 3);
-    normArr.set(g.attributes.normal.array, off * 3);
-    if (g.attributes.uv) uvArr.set(g.attributes.uv.array, off * 2);
-    if (partIdArr) partIdArr.fill(partId, off, off + cnt);
-    if (aoOccArr && g.attributes.aAoOcc) aoOccArr.set(g.attributes.aAoOcc.array, off);
-    off += cnt;
-    g.dispose();
-  }
+  for (const { g, partId } of geos) off = copyMergedGeoAttrs(g, partId, off, bufs);
   const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
-  merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-  if (partIdArr) merged.setAttribute('aPartId', new THREE.BufferAttribute(partIdArr, 1));
-  if (aoOccArr) merged.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(aoOccArr, 1, true));
+  merged.setAttribute('position', new THREE.BufferAttribute(bufs.posArr, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(bufs.normArr, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(bufs.uvArr, 2));
+  if (bufs.partIdArr) merged.setAttribute('aPartId', new THREE.BufferAttribute(bufs.partIdArr, 1));
+  if (bufs.aoOccArr) merged.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(bufs.aoOccArr, 1, true));
+  if (bufs.colArr) merged.setAttribute('color', new THREE.BufferAttribute(bufs.colArr, 3));
   return merged;
 }
 
