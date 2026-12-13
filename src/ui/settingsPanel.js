@@ -3,6 +3,7 @@ import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '..
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
+import { createLiveAnnouncer } from './a11yAnnouncer.js';
 
 const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
 const fmtPct = (v) => `${Math.round(Number(v) * 100)}%`;
@@ -216,7 +217,7 @@ const ROW_RENDERERS = {
     const w = mk(doc, 'div', 'd1-slider', '', { 'data-slider': id });
     for (const c of ['track', 'fill', 'knob']) w.appendChild(mk(doc, 'span', c, '', { 'aria-hidden': 'true' }));
     w.append(
-      mk(doc, 'input', '', '', { id, type: 'range', min, max, step, value }),
+      mk(doc, 'input', '', '', { id, type: 'range', min, max, step, value, 'aria-valuetext': initLbl }),
       mk(doc, 'span', 'pct mono', initLbl, { id: `val-${slug}` })
     );
     return mkRow(doc, title, desc, w, { forId: id, last: last === 'last' });
@@ -401,11 +402,19 @@ export function mountSettingsDom(doc = globalThis.document) {
   return mounted;
 }
 
-function setControlPair(ctrlId, valId, value, label) {
+function setControlPair(ctrlId, valId, value, label, isRange = false) {
   const ctrl = document.getElementById(ctrlId);
-  if (ctrl) ctrl.value = value;
+  if (ctrl) {
+    ctrl.value = value;
+    if (isRange) ctrl.setAttribute?.('aria-valuetext', String(label));
+  }
   const lbl = document.getElementById(valId);
   if (lbl) lbl.textContent = label;
+}
+
+function getControlLabel(id, fallback) {
+  const lbl = typeof document.querySelector === 'function' ? document.querySelector(`label[for="${id}"]`) : null;
+  return lbl?.textContent?.trim() || fallback;
 }
 
 function syncUiThemeVars(settings) {
@@ -458,6 +467,17 @@ function syncD1Sliders() {
 const parseSettingValue = (raw, type) =>
   type === 'int' ? Number.parseInt(raw, 10) : type === 'bool' ? raw === 'true' : raw;
 
+function syncShipColorControls(settings) {
+  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+    const hex = settings[inp.dataset.shipColor];
+    if (typeof hex !== 'string') continue;
+    if (inp.value.toLowerCase() !== hex.toLowerCase()) inp.value = hex;
+    const upper = hex.toUpperCase();
+    const valEl = inp.id ? document.getElementById(inp.id.replace('set-', 'val-')) : null;
+    if (valEl) valEl.textContent = upper;
+  }
+}
+
 function syncGroupsAndToggles(settings) {
   for (const grp of document.querySelectorAll('[data-setting]')) {
     const curVal = String(settings[grp.dataset.setting]);
@@ -483,32 +503,49 @@ function syncGroupsAndToggles(settings) {
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-pressed', String(on));
   }
+  syncShipColorControls(settings);
+}
+
+function bindShipControls(settingsStore, say) {
+  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
+    btn.addEventListener('click', () => {
+      settingsStore.applyShipLiveryPreset(btn.dataset.livery);
+      say('Arwing Livery', btn.textContent?.trim() || btn.dataset.livery);
+      blurActiveControl();
+    });
+  }
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
-    const hex = settings[inp.dataset.shipColor];
-    if (typeof hex !== 'string') continue;
-    if (inp.value.toLowerCase() !== hex.toLowerCase()) inp.value = hex;
-    const valEl = document.getElementById(inp.id.replace('set-', 'val-'));
-    if (valEl) valEl.textContent = hex.toUpperCase();
+    const key = inp.dataset.shipColor;
+    inp.addEventListener('input', (e) => {
+      settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true });
+      say(inp.getAttribute?.('aria-label') || key, String(e.target.value).toUpperCase());
+    });
   }
 }
 
-function bindDeclarativeControls(settingsStore) {
-  for (const [slug, key, , flags] of SLIDER_DEFS) {
+function bindDeclarativeControls(settingsStore, announcer) {
+  const say = (label, value) => announcer?.announce?.(`${label}: ${value}`);
+  for (const [slug, key, fmt, flags] of SLIDER_DEFS) {
     document.getElementById(`set-${slug}`)?.addEventListener('input', (e) => {
+      const val = Number.parseFloat(e.target.value);
       settingsStore.patch(
-        { [key]: Number.parseFloat(e.target.value) },
+        { [key]: val },
         { markCustom: flags.includes('c'), markThemeCustom: flags.includes('t') }
       );
+      say(getControlLabel(`set-${slug}`, key), fmt(val));
     });
   }
-  for (const [slug, key, , flags] of SELECT_DEFS) {
+  for (const [slug, key, fmt, flags] of SELECT_DEFS) {
     document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
-      settingsStore.patch({ [key]: Number.parseInt(e.target.value, 10) }, { markCustom: flags.includes('c') });
+      const val = Number.parseInt(e.target.value, 10);
+      settingsStore.patch({ [key]: val }, { markCustom: flags.includes('c') });
+      say(getControlLabel(`set-${slug}`, key), fmt(val));
       blurActiveControl();
     });
   }
   for (const grp of document.querySelectorAll('[data-setting]')) {
     const { setting: key, type, custom, rebuild } = grp.dataset;
+    const grpLabel = grp.getAttribute?.('aria-label') || key;
     for (const btn of grp.querySelectorAll('button[data-val]')) {
       btn.addEventListener('click', () => {
         if (type === 'theme') settingsStore.applyThemePreset(btn.dataset.val);
@@ -517,6 +554,7 @@ function bindDeclarativeControls(settingsStore) {
             { [key]: parseSettingValue(btn.dataset.val, type) },
             { markCustom: custom === '1', rebuildTarget: rebuild === '1' }
           );
+        say(grpLabel, btn.textContent?.trim() || btn.dataset.val);
         blurActiveControl();
       });
     }
@@ -524,27 +562,19 @@ function bindDeclarativeControls(settingsStore) {
   for (const btn of document.querySelectorAll('[data-setting-bool]')) {
     const { settingBool: key, custom, themeCustom } = btn.dataset;
     btn.addEventListener('click', () => {
-      settingsStore.patch(
-        { [key]: settingsStore.get()[key] === false },
-        { markCustom: custom === '1', markThemeCustom: themeCustom === '1' }
-      );
+      const next = settingsStore.get()[key] === false;
+      settingsStore.patch({ [key]: next }, { markCustom: custom === '1', markThemeCustom: themeCustom === '1' });
+      say(btn.getAttribute?.('aria-label') || key, next ? 'On' : 'Off');
       blurActiveControl();
     });
   }
   document.getElementById('tog-gi-enabled')?.addEventListener('click', () => {
-    settingsStore.patch({ giMode: (settingsStore.get().giMode ?? 2) > 0 ? 0 : 2 }, { markCustom: true });
+    const next = (settingsStore.get().giMode ?? 2) > 0 ? 0 : 2;
+    settingsStore.patch({ giMode: next }, { markCustom: true });
+    say('Global Illumination', next > 0 ? 'On' : 'Off');
     blurActiveControl();
   });
-  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
-    btn.addEventListener('click', () => {
-      settingsStore.applyShipLiveryPreset(btn.dataset.livery);
-      blurActiveControl();
-    });
-  }
-  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
-    const key = inp.dataset.shipColor;
-    inp.addEventListener('input', (e) => settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true }));
-  }
+  bindShipControls(settingsStore, say);
 }
 
 function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
@@ -589,6 +619,10 @@ export function initSettingsAndProfiler({
   onSettingsOpen = null,
 }) {
   mountSettingsDom(document);
+  const announcer = createLiveAnnouncer(document, {
+    id: 'settings-live-announcer',
+    host: document.getElementById?.('settings-drawer') || document.body,
+  });
   let profilerOpen = false;
   let settingsOpen = false;
   let pauseMenu = null;
@@ -646,7 +680,7 @@ export function initSettingsAndProfiler({
     const settings = settingsStore.get();
     for (const [slug, key, fmt, , def] of SLIDER_DEFS) {
       const raw = settings[key] ?? def ?? 0;
-      setControlPair(`set-${slug}`, `val-${slug}`, raw, fmt(raw));
+      setControlPair(`set-${slug}`, `val-${slug}`, raw, fmt(raw), true);
     }
     for (const [slug, key, fmt, , def, read] of SELECT_DEFS) {
       const raw = read ? read(settings) : (settings[key] ?? def ?? 0);
@@ -691,18 +725,20 @@ export function initSettingsAndProfiler({
   for (const btn of document.querySelectorAll('.preset-btn')) {
     btn.addEventListener('click', () => {
       settingsStore.applyPreset(btn.dataset.preset);
+      announcer.announce(`Quality Preset: ${btn.textContent?.trim() || btn.dataset.preset}`);
       blurActiveControl();
     });
   }
-  for (const [slug, , set] of debugSelects) {
+  for (const [slug, , set, labels] of debugSelects) {
     document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
       set(e.target.value);
       syncSettingsUI();
+      announcer.announce(`${getControlLabel(`set-${slug}`, slug)}: ${labels[Number(e.target.value)] || 'Off'}`);
       blurActiveControl();
     });
   }
 
-  bindDeclarativeControls(settingsStore);
+  bindDeclarativeControls(settingsStore, announcer);
   settingsStore.subscribe('all', syncSettingsUI);
   syncSettingsUI();
 
