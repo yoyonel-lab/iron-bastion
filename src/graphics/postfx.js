@@ -14,6 +14,21 @@ const isSunFlareTier = (s) => Boolean(s) && resolveSunMode(s) >= 2;
 const uVal = (value) => ({ value });
 const uVec4 = (x, y, z, w) => ({ value: new THREE.Vector4(x, y, z, w) });
 
+/**
+ * Detects browser page zoom-out (< 100%) on HiDPI viewports where `innerWidth/Height`
+ * exceed the physical CSS screen dimensions while `devicePixelRatio` shrinks proportionally.
+ * Returns a factor in `(0, 1]` so numeric `dprCap` stays invariant to zoom-out inflation.
+ */
+export function resolveZoomOutScale(win = globalThis.window) {
+  const dpr = Number(win?.devicePixelRatio) || 1;
+  const [iw, ih] = [Number(win?.innerWidth) || 0, Number(win?.innerHeight) || 0];
+  const [sw, sh] = [Number(win?.screen?.width) || 0, Number(win?.screen?.height) || 0];
+  if (dpr <= 1 || iw <= 0 || ih <= 0 || sw <= 0 || sh <= 0) return 1;
+  const [inLong, inShort] = iw >= ih ? [iw, ih] : [ih, iw];
+  const [scLong, scShort] = sw >= sh ? [sw, sh] : [sh, sw];
+  return inLong > scLong && inShort > scShort ? Math.min(1, scLong / inLong, scShort / inShort) : 1;
+}
+
 function evalBiomeSunFlareTint(outCol, biomeMix, jungleMix) {
   const gB = 0.78 - 0.14 * biomeMix;
   const bB = 0.48 - 0.14 * biomeMix;
@@ -271,7 +286,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       : Math.max(25, Number(settings.resCeiling ?? settings.resScale) || 100);
   const getCeilingDpr = () => {
     const nativeDpr = window.devicePixelRatio || 1;
-    const cap = settings.dprCap === 'native' ? nativeDpr : parseFloat(settings.dprCap);
+    const cap =
+      settings.dprCap === 'native' ? nativeDpr : parseFloat(settings.dprCap) * resolveZoomOutScale(window);
     return Math.min(nativeDpr, cap) * (getCeilingScalePct() / 100);
   };
 

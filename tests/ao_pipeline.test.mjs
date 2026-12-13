@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
-import { computeHeightFieldAO, packOrmhTexture, buildRadialContactAoTexture } from '../src/graphics/aoTextures.js';
+import {
+  computeHeightFieldAO,
+  packOrmhTexture,
+  packHeightR8Texture,
+  extractHeightR8FromTexture,
+  buildRadialContactAoTexture,
+} from '../src/graphics/aoTextures.js';
 import {
   bakeAssemblyVertexAO,
   bakeGroupVertexAO,
@@ -68,6 +74,60 @@ test('L1 aoTextures: computeHeightFieldAO darkens crevices, preserves plateaus, 
   // Default rough & height fallbacks
   const ormhDef = packOrmhTexture(ao, null, null, sz);
   assert.equal(ormhDef.image.data[pOff + 3], 128);
+
+  // Dedicated R8 height texture & exact byte parity with ORMH .a
+  const r8 = packHeightR8Texture(hField, sz, { repeat: 2 });
+  assert.equal(r8.format, THREE.RedFormat);
+  assert.equal(r8.type, THREE.UnsignedByteType);
+  assert.equal(r8.generateMipmaps, false);
+  assert.equal(r8.unpackAlignment, 1);
+  assert.equal(r8.minFilter, THREE.LinearFilter);
+  assert.equal(r8.magFilter, THREE.LinearFilter);
+  assert.equal(r8.repeat.x, 2);
+  for (let i = 0; i < sz * sz; i++) assert.equal(r8.image.data[i], d[i * 4 + 3]);
+
+  const r8Def = packHeightR8Texture(null, sz);
+  assert.equal(r8Def.image.data[0], 128);
+  assert.equal(r8Def.image.data[sz * sz - 1], 128);
+
+  // extractHeightR8FromTexture: null, empty, RedFormat idempotency, RGBA DataTexture, canvas/Image mock
+  assert.equal(extractHeightR8FromTexture(null), null);
+  assert.equal(extractHeightR8FromTexture(new THREE.DataTexture(new Uint8Array(0), 0, 0)), null);
+  assert.equal(extractHeightR8FromTexture(r8), r8);
+  const extracted = extractHeightR8FromTexture(ormh);
+  assert.equal(extracted.format, THREE.RedFormat);
+  assert.equal(extracted.type, THREE.UnsignedByteType);
+  assert.equal(extracted.generateMipmaps, false);
+  assert.equal(extracted.unpackAlignment, 1);
+  assert.equal(extracted.repeat.x, 2);
+  for (let i = 0; i < sz * sz; i++) assert.equal(extracted.image.data[i], d[i * 4 + 3]);
+
+  const origCreateEl = document.createElement;
+  try {
+    document.createElement = () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        drawImage() {},
+        getImageData: () => ({
+          data: new Uint8ClampedArray([1, 2, 3, 11, 4, 5, 6, 77, 7, 8, 9, 144, 0, 0, 0, 250]),
+        }),
+      }),
+    });
+    const imgTex = new THREE.Texture({ naturalWidth: 2, naturalHeight: 2 });
+    imgTex.flipY = true;
+    imgTex.wrapS = THREE.ClampToEdgeWrapping;
+    imgTex.wrapT = THREE.ClampToEdgeWrapping;
+    imgTex.repeat.set(3, 3);
+    const imgR8 = extractHeightR8FromTexture(imgTex);
+    assert.equal(imgR8.format, THREE.RedFormat);
+    assert.equal(imgR8.flipY, true);
+    assert.equal(imgR8.wrapS, THREE.ClampToEdgeWrapping);
+    assert.equal(imgR8.repeat.x, 3);
+    assert.deepEqual(Array.from(imgR8.image.data), [11, 77, 144, 250]);
+  } finally {
+    document.createElement = origCreateEl;
+  }
 
   const contactTex = buildRadialContactAoTexture(32);
   const cd = contactTex.image.data;
@@ -168,8 +228,28 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   resetAoBakeStats();
   const textures = buildTextures();
   assert.ok(textures.armorOrmhMap);
-  assert.equal(textures.armorOrmhMap, textures.armorHeightMap, 'ORMH aliases armorHeightMap (zero VRAM bloat)');
   assert.equal(textures.armorOrmhMap, textures.armorRoughMap, 'ORMH aliases armorRoughMap (1 cache line)');
+  for (const [hKey, oKey] of [
+    ['armorHeightMap', 'armorOrmhMap'],
+    ['rockHeightMap', 'rockOrmhMap'],
+    ['foliageHeightMap', 'foliageOrmhMap'],
+    ['barkHeightMap', 'barkOrmhMap'],
+    ['boaScaleHeightMap', 'boaScaleOrmhMap'],
+  ]) {
+    const hTex = textures[hKey];
+    const oTex = textures[oKey];
+    assert.ok(hTex && oTex, `${hKey} and ${oKey} must exist`);
+    assert.notEqual(hTex, oTex, `${hKey} must be a dedicated R8 texture (not ORMH alias)`);
+    assert.equal(hTex.format, THREE.RedFormat, `${hKey} must use RedFormat`);
+    assert.equal(hTex.type, THREE.UnsignedByteType, `${hKey} must use UnsignedByteType`);
+    assert.equal(hTex.generateMipmaps, false, `${hKey} must disable mipmaps`);
+    for (let i = 0; i < hTex.image.data.length; i += 97) {
+      assert.equal(hTex.image.data[i], oTex.image.data[i * 4 + 3], `${hKey}[${i}] must match ${oKey}.a`);
+    }
+  }
+  assert.equal(textures.arwingWhiteHeightMap, undefined);
+  assert.equal(textures.arwingBlueHeightMap, undefined);
+  assert.equal(textures.venomHeightMap, undefined);
   assert.ok(textures.rockOrmhMap);
   assert.ok(textures.foliageOrmhMap);
   assert.ok(textures.barkOrmhMap);
@@ -222,6 +302,11 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.equal(mats.reliefRockMat.aoMap, textures.rockOrmhMap);
   assert.equal(mats.reliefArmorMat.aoMap, textures.armorOrmhMap);
   assert.equal(mats.boaArmorMat.aoMap, textures.boaScaleOrmhMap);
+  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockHeightMap);
+  assert.equal(mats.reliefArmorMat.userData.reliefHeightUniform.value, textures.armorHeightMap);
+  assert.equal(mats.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
+  assert.equal(mats.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
+  assert.equal(mats.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
 
   const arwing = createArwingRig(textures);
   const arenas = createWorldArenas(new THREE.Group(), textures);

@@ -69,6 +69,66 @@ export function packOrmhTexture(aoField, roughField, heightField, size, opts = {
   }
   return Object.assign(makeDataTex(data, size, THREE.RepeatWrapping, repeat), { channel: 0 });
 }
+function makeR8DataTex(data, w, h, opts = {}) {
+  const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  Object.assign(tex, {
+    wrapS: opts.wrapS ?? THREE.RepeatWrapping,
+    wrapT: opts.wrapT ?? THREE.RepeatWrapping,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+    unpackAlignment: 1,
+    flipY: Boolean(opts.flipY),
+    needsUpdate: true,
+  });
+  const rep = opts.repeat;
+  if (typeof rep === 'number') {
+    if (rep !== 1) tex.repeat.set(rep, rep);
+  } else if (rep && (rep.x !== 1 || rep.y !== 1)) {
+    tex.repeat.copy(rep);
+  }
+  return tex;
+}
+export function packHeightR8Texture(heightField, size, opts = {}) {
+  const count = size * size;
+  const data = new Uint8Array(count);
+  if (heightField) for (let i = 0; i < count; i++) data[i] = toByte(heightField[i]);
+  else data.fill(128);
+  return makeR8DataTex(data, size, size, { flipY: opts.flipY, repeat: opts.repeat });
+}
+function readAlphaBytes(src, count) {
+  const r8 = new Uint8Array(count);
+  for (let i = 0; i < count; i++) r8[i] = src[i * 4 + 3];
+  return r8;
+}
+function readTexAlphaR8(img, w, h) {
+  const count = w * h;
+  if (img.data && img.data.length >= count * 4) return readAlphaBytes(img.data, count);
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext?.('2d');
+  if (typeof ctx?.drawImage !== 'function' || typeof ctx?.getImageData !== 'function') return null;
+  ctx.drawImage(img, 0, 0, w, h);
+  return readAlphaBytes(ctx.getImageData(0, 0, w, h).data, count);
+}
+export function extractHeightR8FromTexture(tex) {
+  if (!tex) return null;
+  if (tex.format === THREE.RedFormat) return tex;
+  const img = tex.image;
+  const w = img?.naturalWidth || img?.width || 0;
+  const h = img?.naturalHeight || img?.height || 0;
+  if (w <= 0 || h <= 0) return null;
+  const r8 = readTexAlphaR8(img, w, h);
+  if (!r8) return null;
+  return makeR8DataTex(r8, w, h, {
+    wrapS: tex.wrapS ?? THREE.RepeatWrapping,
+    wrapT: tex.wrapT ?? THREE.RepeatWrapping,
+    flipY: tex.flipY,
+    repeat: tex.repeat,
+  });
+}
 export function buildRadialContactAoTexture(size = 64) {
   const [data, invHalf] = [new Uint8Array(size * size * 4), 2 / (size - 1)];
   for (let y = 0; y < size; y++) {

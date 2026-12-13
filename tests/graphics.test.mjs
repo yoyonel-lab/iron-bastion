@@ -11,6 +11,7 @@ import {
   hydrateDeferredTextureStep,
   hydratePhotogrammetryRockTextures,
   hydratePhotogrammetryOilRigTextures,
+  hydratePhotogrammetryCanyonTextures,
   hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
 import {
@@ -26,7 +27,7 @@ import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { SUN_OPTICS_SPEC, createEnvironment } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
-import { createPostFX } from '../src/graphics/postfx.js';
+import { createPostFX, resolveZoomOutScale } from '../src/graphics/postfx.js';
 
 createDomMock();
 
@@ -87,6 +88,10 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
   assert.ok(mockShader.vertexShader.includes('vHorizonDist'));
   assert.ok(mockShader.fragmentShader.includes('traceReliefUv'));
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
+  assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,0.0).r'));
+  assert.ok(mockShader.fragmentShader.includes('mix(10.0,4.0,abs(vt.z))'));
+  assert.ok(mockShader.fragmentShader.includes('1.0/nSteps'));
+  assert.equal(mockShader.fragmentShader.includes('uReliefHeightMap,cUv,0.0).a'), false);
   assert.ok(mockShader.fragmentShader.includes('horizonIgn'));
 
   assert.equal(mats.foamCollarMat.isShaderMaterial, true);
@@ -252,6 +257,76 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
 
   assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 265 });
   assert.deepEqual(sizeCalls.at(-1), { w: 588, h: 265, updateStyle: false });
+
+  // Zoom-out invariant (Track J2): 90% browser page zoom on HiDPI (inner 1005x452, screen 904x407, dpr 2.70)
+  // must keep numeric dprCap pixel budget aligned with 100% zoom, while leaving native/1x/multi-monitor untouched.
+  assert.equal(resolveZoomOutScale(null), 1);
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 1,
+      innerWidth: 1280,
+      innerHeight: 720,
+      screen: { width: 800, height: 600 },
+    }),
+    1
+  );
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 3,
+      innerWidth: 904,
+      innerHeight: 406,
+      screen: { width: 904, height: 407 },
+    }),
+    1
+  );
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 2,
+      innerWidth: 3200,
+      innerHeight: 900,
+      screen: { width: 1920, height: 1080 },
+    }),
+    1
+  );
+  const z90 = resolveZoomOutScale({
+    devicePixelRatio: 2.698958,
+    innerWidth: 1005,
+    innerHeight: 452,
+    screen: { width: 904, height: 407 },
+  });
+  assert.ok(Math.abs(z90 - 904 / 1005) < 1e-6);
+  // Orientation-agnostic (portrait screen metadata with landscape inner viewport)
+  assert.equal(
+    resolveZoomOutScale({
+      devicePixelRatio: 2.698958,
+      innerWidth: 1005,
+      innerHeight: 452,
+      screen: { width: 407, height: 904 },
+    }),
+    z90
+  );
+  const prevWinMetrics = {
+    iw: globalThis.window.innerWidth,
+    ih: globalThis.window.innerHeight,
+    dpr: globalThis.window.devicePixelRatio,
+    screen: globalThis.window.screen,
+  };
+  Object.assign(globalThis.window, {
+    innerWidth: 1005,
+    innerHeight: 452,
+    devicePixelRatio: 2.698958,
+    screen: { width: 904, height: 407 },
+  });
+  postfx.resizeRenderer();
+  assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 264 });
+  Object.assign(globalThis.window, {
+    innerWidth: prevWinMetrics.iw,
+    innerHeight: prevWinMetrics.ih,
+    devicePixelRatio: prevWinMetrics.dpr,
+    screen: prevWinMetrics.screen,
+  });
+  postfx.resizeRenderer();
+  assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 265 });
 
   postfx.render();
   postfx.pollGpuQueries();
@@ -678,8 +753,11 @@ test('Boot Perf v2: deferred Sector 3 textures, material rebinding, and deferred
   assert.equal(hydrateDeferredTextures(textures), false);
   assert.equal(rebindSector3MaterialTextures(materials, textures), true);
   assert.equal(materials.jungleCanopyDeepMat.map, textures.foliageMap);
+  assert.equal(materials.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
   assert.equal(materials.jungleTrunkMat.map, textures.barkMap);
+  assert.equal(materials.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
   assert.equal(materials.boaArmorMat.map, textures.boaScaleMap);
+  assert.equal(materials.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
 
   // Sync full hydration path
   const texturesSync = buildTextures({ size: 64, deferSector3: true });
@@ -733,7 +811,7 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   const okLoader = {
     load(url, onLoad) {
       loadedUrls.push(url);
-      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+      onLoad(new THREE.DataTexture(new Uint8Array([0, 0, 0, 42, 0, 0, 0, 99, 0, 0, 0, 17, 0, 0, 0, 210]), 2, 2));
     },
   };
   const ok = await hydratePhotogrammetryRockTextures(textures, mats, {
@@ -750,7 +828,10 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assert.equal(mats.reliefRockMat.map, textures.rockS1AlbedoMap);
   assert.equal(mats.reliefRockMat.normalMap, textures.rockS1NormalMap);
   assert.equal(mats.reliefRockMat.aoMap, textures.rockS1OrmhMap);
-  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockS1OrmhMap);
+  assert.equal(textures.rockS1HeightMap.format, THREE.RedFormat);
+  assert.notEqual(textures.rockS1HeightMap, textures.rockS1OrmhMap);
+  assert.deepEqual(Array.from(textures.rockS1HeightMap.image.data), [42, 99, 17, 210]);
+  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockS1HeightMap);
 
   // Failure path logs a warning and returns false without crashing
   const warns = [];
@@ -769,13 +850,13 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
     console.warn = origWarn;
   }
 
-  // Oil Rig PBR hydration (oilRigMat): headless no-op, success, and failure paths
+  // Oil Rig PBR hydration (oilRigMat + canyonBridgeStoneMat): headless no-op, success, and failure paths
   assert.equal(await hydratePhotogrammetryOilRigTextures(textures, mats), false);
   const rigUrls = [];
   const rigLoader = {
     load(url, onLoad) {
       rigUrls.push(url);
-      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+      onLoad(new THREE.DataTexture(new Uint8Array([0, 0, 0, 15, 0, 0, 0, 85, 0, 0, 0, 155, 0, 0, 0, 235]), 2, 2));
     },
   };
   assert.equal(
@@ -791,6 +872,16 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assert.equal(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
   assert.equal(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
   assert.equal(mats.oilRigMat.roughnessMap, textures.oilRigS1OrmhMap);
+  assert.equal(textures.oilRigS1HeightMap.format, THREE.RedFormat);
+  assert.deepEqual(Array.from(textures.oilRigS1HeightMap.image.data), [15, 85, 155, 235]);
+  assert.equal(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1HeightMap);
+  assert.notEqual(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1OrmhMap);
+
+  // Canyon Rock PBR hydration (canyonRockMat)
+  assert.equal(await hydratePhotogrammetryCanyonTextures(textures, mats, { loader: rigLoader }), true);
+  assert.equal(textures.rockS2HeightMap.format, THREE.RedFormat);
+  assert.deepEqual(Array.from(textures.rockS2HeightMap.image.data), [15, 85, 155, 235]);
+  assert.equal(mats.canyonRockMat.userData.reliefHeightUniform.value, textures.rockS2HeightMap);
 
   // G-Ring PBR hydration (gring_gold / gring_silver): headless no-op & success path
   const gringMats = { stdMat: new THREE.MeshStandardMaterial(), upgMat: new THREE.MeshStandardMaterial() };
