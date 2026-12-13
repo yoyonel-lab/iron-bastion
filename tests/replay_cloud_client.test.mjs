@@ -658,9 +658,31 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   importBtn.click();
   assert.equal(importOpened, 1);
 
-  // Tab & ArrowDown keyboard focus cycling
-  assert.equal(modal.handleKeydown({ code: 'ArrowDown', preventDefault: () => {} }), true);
-  assert.equal(modal.handleKeydown({ code: 'Tab', shiftKey: true, preventDefault: () => {} }), true);
+  // Tab, Home/End, ArrowUp/Down (row-to-row) & ArrowLeft/Right (intra-row PLAY <-> Download <-> Delete)
+  const key = (code, extra = {}) => ({ code, preventDefault: () => {}, ...extra });
+  assert.equal(modal.handleKeydown(key('Home')), true);
+  assert.equal(doc.activeElement, refreshBtn, 'Home focuses first modal button');
+  assert.equal(modal.handleKeydown(key('End')), true);
+  const lastRowBtns = listEl.children[1].querySelectorAll('button');
+  assert.equal(doc.activeElement, lastRowBtns[2], 'End focuses last modal button');
+  assert.equal(modal.handleKeydown(key('ArrowLeft')), true);
+  assert.equal(doc.activeElement, lastRowBtns[1], 'ArrowLeft moves Delete -> Download within same row');
+  assert.equal(modal.handleKeydown(key('ArrowLeft')), true);
+  assert.equal(doc.activeElement, lastRowBtns[0], 'ArrowLeft moves Download -> PLAY within same row');
+  assert.equal(modal.handleKeydown(key('ArrowLeft')), true);
+  assert.equal(doc.activeElement, lastRowBtns[2], 'ArrowLeft wraps PLAY -> Delete within same row');
+  assert.equal(modal.handleKeydown(key('ArrowRight')), true);
+  assert.equal(doc.activeElement, lastRowBtns[0], 'ArrowRight wraps Delete -> PLAY within same row');
+  assert.equal(modal.handleKeydown(key('ArrowUp')), true);
+  assert.equal(
+    doc.activeElement,
+    listEl.children[0].querySelectorAll('button')[0],
+    'ArrowUp moves to previous row'
+  );
+  assert.equal(modal.handleKeydown(key('ArrowDown')), true);
+  assert.equal(doc.activeElement, lastRowBtns[0], 'ArrowDown moves to next row');
+  assert.equal(modal.handleKeydown(key('Tab', { shiftKey: true })), true);
+  assert.equal(modal.handleKeydown(key('KeyX')), false);
 
   // Gamepad navigation: Down into rows, Right across row actions, A activates Play/Download/Delete, B closes
   closeBtn.focus();
@@ -767,6 +789,11 @@ test('Escape unwind hierarchy & modal input isolation use real createReplayHisto
   ui.attachReplaysModal(realModal);
   realModal.open();
   assert.equal(realModal.isOpen(), true);
+  assert.equal(ui.navigateReplaysGamepad(0, 1), true);
+  assert.equal(ui.activateReplaysGamepad(), true);
+  if (!realModal.isOpen()) realModal.open();
+  assert.equal(ui.backReplaysGamepad(), true);
+  realModal.open();
 
   const state = {
     fsm: { current: GAME_STATE.TITLE },

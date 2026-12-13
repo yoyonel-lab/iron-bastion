@@ -375,21 +375,34 @@ export function createReplayHistoryModal({
     return true;
   }
 
+  const KEY_GRID_DIR = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+  function getFlatButtons() {
+    const flat = getModalRows().flat();
+    return flat.length
+      ? flat
+      : [...overlay.querySelectorAll('button:not([disabled])')].filter(
+          (el) => !el.classList.contains('is-hidden')
+        );
+  }
+
   function handleKeydown(e) {
     if (!open) return false;
     if (e.code === 'Escape') return (e.preventDefault(), handleEscape());
-    if (e.code === 'Tab' || e.code === 'ArrowDown' || e.code === 'ArrowUp') {
-      const items = [...overlay.querySelectorAll('button:not([disabled])')].filter(
-        (el) => !el.classList.contains('is-hidden')
-      );
+    if (e.code === 'Tab' || e.code === 'Home' || e.code === 'End') {
+      const items = getFlatButtons();
       if (!items.length) return true;
       e.preventDefault();
+      if (e.code === 'Home') return focusModalBtn(items[0]);
+      if (e.code === 'End') return focusModalBtn(items[items.length - 1]);
       const idx = items.indexOf(doc?.activeElement);
-      const dir = e.code === 'ArrowUp' || (e.code === 'Tab' && e.shiftKey) ? -1 : 1;
-      items[idx === -1 ? 0 : (idx + dir + items.length) % items.length].focus();
-      return true;
+      return focusModalBtn(items[idx === -1 ? 0 : (idx + (e.shiftKey ? -1 : 1) + items.length) % items.length]);
     }
-    return false;
+    const delta = KEY_GRID_DIR[e.code];
+    if (!delta) return false;
+    e.preventDefault();
+    stepModalGrid(delta[0], delta[1]);
+    return true;
   }
 
   closeBtn?.addEventListener('click', () => (blurSafe(doc), handleEscape()));
