@@ -3874,7 +3874,9 @@ body.reduce-motion {
 }
 #settings-drawer.pause-card {
   width: min(760px, calc((100vw - 32px) / var(--ui-scale, 1)));
+  height: min(780px, calc((100vh - 32px) / var(--ui-scale, 1)));
   height: min(780px, calc((100dvh - 32px) / var(--ui-scale, 1)));
+  max-height: calc((100vh - 32px) / var(--ui-scale, 1));
   max-height: calc((100dvh - 32px) / var(--ui-scale, 1));
 }
 .my-rep-card {

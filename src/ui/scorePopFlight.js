@@ -90,11 +90,9 @@ export function createScorePopFlight({
   elScoreBox = null,
   win = globalThis.window,
 } = {}) {
-  const isReducedMotion = () =>
-    Boolean(
-      win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ||
-      (win?.document || globalThis.document)?.body?.classList?.contains?.('reduce-motion')
-    );
+  const rmQuery = win?.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
+  const bodyEl = (win?.document || globalThis.document)?.body || null;
+  const isReducedMotion = () => Boolean(rmQuery?.matches || bodyEl?.classList?.contains?.('reduce-motion'));
   const slots = popPool.map((node) => ({
     node,
     active: false,

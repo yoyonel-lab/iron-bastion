@@ -914,15 +914,26 @@ test('A4: index.html splash and all CSS stylesheets enforce @media (prefers-redu
   );
 });
 
-test('T4: scorePopFlight honors runtime body.reduce-motion class without recreating controller', () => {
+test('T4: scorePopFlight honors runtime body.reduce-motion class and caches matchMedia (0-GC per frame)', () => {
   const { makeEl } = createDomMock();
   const pop = makeEl('span');
-  const win = { innerWidth: 1280, innerHeight: 720, document, matchMedia: () => ({ matches: false }) };
+  let mmCalls = 0;
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    document,
+    matchMedia: () => {
+      mmCalls++;
+      return { matches: false };
+    },
+  };
   const flight = createScorePopFlight({ popPool: [pop], win });
   document.body.classList.add('reduce-motion');
   flight.enqueue(500, 0, 0, 0, false);
+  flight.step(0.05, null);
   flight.step(SCORE_POP_REDUCED_SEC + 0.05, null);
   assert.equal(flight.getActiveCount(), 0);
+  assert.equal(mmCalls, 1, 'matchMedia must be queried once at init (0-GC inside step loop)');
   document.body.classList.remove('reduce-motion');
 });
 

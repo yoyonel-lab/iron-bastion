@@ -65,6 +65,8 @@ test('T8: isGenericGamepadAdapter and detectGamepadProfile flag legacy USB adapt
     false
   );
   assert.equal(isGenericGamepadAdapter('DUALSHOCK 4 USB Wireless Adaptor'), false);
+  assert.equal(isGenericGamepadAdapter('Nintendo Switch Pro Controller (Vendor: 057e Product: 2009)'), false);
+  assert.equal(isGenericGamepadAdapter('8BitDo Pro 2 (Vendor: 2dc8)'), false);
   assert.equal(isGenericGamepadAdapter(''), false);
   assert.equal(isGenericGamepadAdapter('   '), false);
   assert.equal(isGenericGamepadAdapter(null), false);
