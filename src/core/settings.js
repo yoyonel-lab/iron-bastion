@@ -60,6 +60,74 @@ export const sanitizeUiScale = (raw) => {
   return Number.isFinite(n) ? (UI_SCALE_OPTIONS.find((v) => Math.abs(v - n) < 0.01) ?? 1.0) : 1.0;
 };
 
+export const CONTROL_TUNING_DEFAULTS = Object.freeze({
+  gamepadStickDeadzone: 0.18,
+  gamepadTriggerDeadzone: 0.08,
+  gamepadSensitivity: 1.0,
+  gamepadCurve: 1.25,
+});
+
+export const DEFAULT_KEY_BINDINGS = Object.freeze({
+  steerUp: 'KeyW',
+  steerDown: 'KeyS',
+  steerLeft: 'KeyA',
+  steerRight: 'KeyD',
+  fire: 'KeyJ',
+  lock: 'KeyK',
+  bankLeft: 'KeyQ',
+  bankRight: 'KeyE',
+  boost: 'Space',
+  brake: 'KeyC',
+  nova: 'KeyB',
+  photo: 'KeyP',
+  comms: 'KeyX',
+  pause: 'Escape',
+});
+
+const KEY_BINDING_KEYS = Object.freeze(Object.keys(DEFAULT_KEY_BINDINGS));
+const RESERVED_KEY_CODES = new Set([
+  'F1',
+  'F2',
+  'F3',
+  'F4',
+  'F5',
+  'F6',
+  'F7',
+  'F8',
+  'F9',
+  'F10',
+  'F11',
+  'F12',
+  'MetaLeft',
+  'MetaRight',
+  'OSLeft',
+  'OSRight',
+  'ContextMenu',
+  'PrintScreen',
+  'ScrollLock',
+  'NumLock',
+  'CapsLock',
+  'Unidentified',
+]);
+const VALID_KEY_CODE_RE = /^[A-Za-z0-9]{1,24}$/;
+
+export function isBindableKeyCode(code, action = '') {
+  if (typeof code !== 'string' || !VALID_KEY_CODE_RE.test(code)) return false;
+  if (code === 'Escape') return action === 'pause';
+  return !RESERVED_KEY_CODES.has(code);
+}
+
+export function sanitizeKeyBindings(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const out = {};
+  for (let i = 0; i < KEY_BINDING_KEYS.length; i++) {
+    const action = KEY_BINDING_KEYS[i];
+    const candidate = src ? src[action] : null;
+    out[action] = isBindableKeyCode(candidate, action) ? candidate : DEFAULT_KEY_BINDINGS[action];
+  }
+  return out;
+}
+
 export const UI_THEME_PRESETS = Object.freeze({
   MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
   GLASS: { hudBgOpacity: 0.25, uiModalOpacity: 0.78, replayBgOpacity: 0.25, uiBlur: true },
@@ -107,6 +175,8 @@ export const defaultSettings = Object.assign(
     touchLeftHanded: false,
     haptics: true,
     autoFire: true,
+    ...CONTROL_TUNING_DEFAULTS,
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
     hudStyle: 'GLASS',
     uiThemeVersion: UI_THEME_VERSION,
     shipLivery: 'CORNERIA',
@@ -164,6 +234,21 @@ function sanitizeAllSettings(s) {
     uiScale: sanitizeUiScale(s.uiScale),
     replayCloud: s.replayCloud !== false,
     uiThemeVersion: UI_THEME_VERSION,
+    gamepadStickDeadzone: clampNum(
+      s.gamepadStickDeadzone,
+      0.05,
+      0.35,
+      CONTROL_TUNING_DEFAULTS.gamepadStickDeadzone
+    ),
+    gamepadTriggerDeadzone: clampNum(
+      s.gamepadTriggerDeadzone,
+      0.02,
+      0.3,
+      CONTROL_TUNING_DEFAULTS.gamepadTriggerDeadzone
+    ),
+    gamepadSensitivity: clampNum(s.gamepadSensitivity, 0.5, 1.6, CONTROL_TUNING_DEFAULTS.gamepadSensitivity),
+    gamepadCurve: clampNum(s.gamepadCurve, 0.8, 2.2, CONTROL_TUNING_DEFAULTS.gamepadCurve),
+    keyBindings: sanitizeKeyBindings(s.keyBindings),
   });
   s.hudBgOpacity = clampNum(s.hudBgOpacity, 0, 1, defaultSettings.hudBgOpacity);
   s.uiModalOpacity = clampNum(s.uiModalOpacity, 0.35, 1, defaultSettings.uiModalOpacity);
@@ -219,7 +304,7 @@ export const prefersReducedMotion = (win = globalThis.window) =>
   Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
 export function loadSettings(win = globalThis.window) {
-  let settings = { ...defaultSettings };
+  let settings = { ...defaultSettings, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
   let hasExplicitReduceMotion = false;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
