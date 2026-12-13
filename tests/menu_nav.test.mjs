@@ -543,7 +543,7 @@ test('Issue #100: SHIP tab 2D GROUP_SEL covers .ship-cam-pills, .livery-grid, .c
   }
 
   // 3. Moving down into .color-grid lands on color picker (never trapping on hex text input) and cycles 5 zones
-  colorInputs[2].setAttribute('aria-expanded', 'true');
+  colorInputs[2].dataset.hslActive = 'true';
   assert.equal(stepDialogGamepad(0, 1, opts), true);
   assert.equal(doc.activeElement, colorInputs[2]);
   assert.equal(stepDialogGamepad(1, 0, opts), true);

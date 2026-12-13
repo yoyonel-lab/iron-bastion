@@ -132,7 +132,7 @@ function pickRowTarget(row, colRatio) {
       (el) =>
         el.classList?.contains?.('on') ||
         el.getAttribute?.('aria-selected') === 'true' ||
-        el.getAttribute?.('aria-expanded') === 'true'
+        el.dataset?.hslActive === 'true'
     ) || pool[Math.min(pool.length - 1, Math.round(colRatio * (pool.length - 1)))]
   );
 }

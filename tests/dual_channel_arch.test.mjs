@@ -219,6 +219,7 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   assert.equal(orbitLog.length, 1);
   pauseBody.scrollTop = 180;
   assert.equal(shell.orbitShipPreviewGamepad(0, -0.8, 0, 0.05), false);
+  assert.equal(shell.orbitShipPreviewGamepad(0.2, -0.8, 0, 0.05), false); // slight diagonal drift still yields to scroll
   assert.equal(shell.orbitShipPreviewGamepad(0.6, 0, 0, 0.05), true);
   assert.equal(orbitLog.length, 2);
   shell.attachShipPreview(null);

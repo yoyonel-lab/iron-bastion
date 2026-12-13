@@ -1,5 +1,6 @@
 import {
   ARWING_LIVERIES,
+  DEFAULT_SHIP_COLOR,
   SHIP_TACTICAL_SWATCHES,
   hexToHsl,
   hslToHex,
@@ -679,9 +680,9 @@ function renderShipColors(doc) {
         id,
         type: 'color',
         'data-ship-color': key,
+        'data-hsl-active': 'false',
         value: hex,
         'aria-label': `${lbl} color picker`,
-        'aria-expanded': 'false',
         'aria-controls': 'ship-hsl-editor',
       }),
       meta
@@ -869,7 +870,7 @@ function createShipColorEditor(settingsStore, say) {
   function syncChipStates() {
     for (const inp of document.querySelectorAll('input[data-ship-color]')) {
       const on = open && inp.dataset.shipColor === activeKey;
-      inp.setAttribute?.('aria-expanded', String(on));
+      inp.dataset.hslActive = String(on);
       inp.closest?.('.color-chip')?.classList?.toggle?.('is-editing', on);
     }
   }
@@ -878,7 +879,7 @@ function createShipColorEditor(settingsStore, say) {
     if (!open || !activeKey) return;
     const editor = document.getElementById('ship-hsl-editor');
     if (!editor) return;
-    const fallback = ARWING_LIVERIES.CORNERIA[activeKey] || ARWING_LIVERIES.CORNERIA.shipPrimary;
+    const fallback = ARWING_LIVERIES.CORNERIA[activeKey] || DEFAULT_SHIP_COLOR;
     const hex = normalizeHexColor(settings?.[activeKey], fallback);
     if (forceHsl || hslToHex(hsl.h, hsl.s, hsl.l) !== hex) {
       const parsed = hexToHsl(hex);
@@ -1063,8 +1064,7 @@ function bindShipHexInputs(settingsStore, say) {
     };
     const restoreFallback = () => {
       const fallback =
-        normalizeHexColor(settingsStore.get()[key], ARWING_LIVERIES.CORNERIA[key]) ||
-        ARWING_LIVERIES.CORNERIA.shipPrimary;
+        normalizeHexColor(settingsStore.get()[key], ARWING_LIVERIES.CORNERIA[key]) || DEFAULT_SHIP_COLOR;
       inp.value = fallback.toUpperCase();
       setInvalid(false);
       return fallback.toUpperCase();

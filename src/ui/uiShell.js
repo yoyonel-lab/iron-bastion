@@ -308,14 +308,17 @@ export function createUiShell({
       )
         return false;
       const body = doc?.querySelector?.('#settings-drawer .pause-body');
+      const wrapH = Number(doc?.getElementById?.('ship-preview-wrap')?.offsetHeight) || 0;
+      const scrollThreshold = wrapH > 0 ? Math.max(72, Math.round(wrapH * 0.55)) : 100;
       const scrolledPastPreview =
         body &&
         typeof body.scrollTop === 'number' &&
         typeof body.scrollHeight === 'number' &&
         typeof body.clientHeight === 'number' &&
         body.scrollHeight > body.clientHeight + 4 &&
-        body.scrollTop > 100;
-      if (scrolledPastPreview && Math.abs(rx) < 0.05) return false;
+        body.scrollTop > scrollThreshold;
+      const verticalDominant = Math.abs(rx) < 0.15 || (Math.abs(ry) > 0 && Math.abs(rx) <= Math.abs(ry) * 0.35);
+      if (scrolledPastPreview && verticalDominant) return false;
       return Boolean(boundShipPreview.orbitGamepad?.(rx, ry, zoom, dt));
     },
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),

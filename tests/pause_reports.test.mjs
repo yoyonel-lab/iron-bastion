@@ -1758,7 +1758,7 @@ test('Issue #100: SHIP DOM HSL color editor prevents native popup in gamepad-nav
   assert.equal(panel.isShipColorEditorOpen(), true);
   assert.equal(editor.classList.contains('is-hidden'), false);
   assert.equal(chipPrimary.classList.contains('is-editing'), true);
-  assert.equal(colorPrimary.getAttribute('aria-expanded'), 'true');
+  assert.equal(colorPrimary.dataset.hslActive, 'true');
   assert.equal(zoneEl.textContent, 'PRIMARY HULL');
   assert.equal(document.activeElement, slH);
 

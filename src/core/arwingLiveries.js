@@ -39,6 +39,7 @@ export const ARWING_LIVERIES = Object.freeze({
 
 export const ARWING_LIVERY_KEYS = Object.freeze(Object.keys(ARWING_LIVERIES));
 export const ARWING_FINISH_KEYS = Object.freeze(Object.keys(ARWING_FINISHES));
+export const DEFAULT_SHIP_COLOR = ARWING_LIVERIES.CORNERIA.shipPrimary;
 
 export const SHIP_TACTICAL_SWATCHES = Object.freeze([
   Object.freeze(['#eef3fa', 'Corneria White']),
@@ -59,7 +60,7 @@ export const normalizeHexColor = (val, fallback) =>
 const clampInt = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
 
 export function hexToHsl(hex) {
-  const clean = normalizeHexColor(hex, '#eef3fa');
+  const clean = normalizeHexColor(hex, DEFAULT_SHIP_COLOR);
   const r = Number.parseInt(clean.slice(1, 3), 16) / 255;
   const g = Number.parseInt(clean.slice(3, 5), 16) / 255;
   const b = Number.parseInt(clean.slice(5, 7), 16) / 255;
