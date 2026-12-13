@@ -269,7 +269,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus, bindings) 
     return true;
   }
   const photoCode = bindings.photo || DEFAULT_KEY_BINDINGS.photo;
-  if (e.code === photoCode) {
+  if ((inFlight || state.fsm.current === GAME_STATE.PAUSED_PHOTO) && e.code === photoCode) {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
       sound.playUiClick(760);
       photo.togglePhotoMode();
@@ -290,9 +290,9 @@ function triggerBankKey(dir, ctx) {
   pressBankButton(dir > 0 ? 'KeyQ' : 'KeyE', state, kin, sound, haptics);
 }
 
-function triggerNovaKey(e, ctx) {
+function triggerNovaKey(e, ctx, bindings) {
   const { sim, tickInputQueue: q } = ctx;
-  if (e.shiftKey && e.code === 'KeyB') {
+  if (e.shiftKey && (e.code === 'KeyB' || e.code === (bindings.nova || DEFAULT_KEY_BINDINGS.nova))) {
     if (q) q.queueBossDebugJump();
     else sim.enterPhase2Boss();
     return;
@@ -306,7 +306,7 @@ function dispatchCombatKey(e, ctx, isFreshPress, bindings) {
   const code = e.code;
   if (isFreshPress && code === (bindings.bankLeft || DEFAULT_KEY_BINDINGS.bankLeft)) triggerBankKey(1, ctx);
   if (isFreshPress && code === (bindings.bankRight || DEFAULT_KEY_BINDINGS.bankRight)) triggerBankKey(-1, ctx);
-  if (matchesActionCode(bindings, code, 'nova', 'KeyL')) triggerNovaKey(e, ctx);
+  if (matchesActionCode(bindings, code, 'nova', 'KeyL')) triggerNovaKey(e, ctx, bindings);
   if (matchesActionCode(bindings, code, 'fire', 'KeyF')) {
     if (q) q.setFire(INPUT_SOURCE.KB, true);
     else state.fireHeld = true;
@@ -323,7 +323,10 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
   if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
   const bindings = ctx.getBindings();
   const boostCode = bindings.boost || DEFAULT_KEY_BINDINGS.boost;
-  if (caps.canSkipTransition && (e.code === boostCode || e.code === 'Space')) {
+  if (
+    caps.canSkipTransition &&
+    (e.code === boostCode || (e.code === 'Space' && !isCodeClaimedByBindings(bindings, 'Space')))
+  ) {
     if (tickInputQueue) tickInputQueue.queueSkipTransition();
     else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
     return;

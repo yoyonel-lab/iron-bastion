@@ -86,6 +86,13 @@ export const DEFAULT_KEY_BINDINGS = Object.freeze({
 
 const KEY_BINDING_KEYS = Object.freeze(Object.keys(DEFAULT_KEY_BINDINGS));
 const RESERVED_KEY_CODES = new Set([
+  'Tab',
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
   'F1',
   'F2',
   'F3',

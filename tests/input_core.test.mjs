@@ -436,13 +436,13 @@ test('T5 (#89): keyboardLayout formatKeyCode (AZERTY/QWERTY), conflict detection
       steerDown: 'KeyK',
       steerRight: 'KeyL',
       fire: 'KeyU',
-      boost: 'ShiftLeft',
+      boost: 'BracketLeft',
       pause: 'KeyO',
     },
     false
   );
   assert.deepEqual(customBadges.steer, ['IJKL', 'ARROWS']);
-  assert.deepEqual(customBadges.boost, ['L-SHIFT', 'C']);
+  assert.deepEqual(customBadges.boost, ['[', 'C']);
   assert.deepEqual(customBadges.photoRef, ['P', 'O']);
   assert.ok(customBadges.fireRef.includes('U'));
 });
@@ -464,12 +464,12 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
     steerRight: 'KeyL',
     bankLeft: 'KeyU',
     bankRight: 'KeyO',
-    boost: 'ShiftLeft',
-    brake: 'ControlLeft',
+    boost: 'BracketLeft',
+    brake: 'BracketRight',
     fire: 'ArrowUp',
     lock: 'KeyH',
     nova: 'KeyY',
-    photo: 'KeyT',
+    photo: 'KeyM',
     comms: 'KeyN',
     pause: 'Backspace',
   };
@@ -488,15 +488,15 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
   keys.add('KeyU');
   assert.equal(resolveBankInput(keys, state), 1);
   keys.clear();
-  keys.add('ShiftLeft');
+  keys.add('BracketLeft');
   assert.equal(resolveBoostInput(keys, state), 1);
   keys.clear();
-  keys.add('ControlLeft');
+  keys.add('BracketRight');
   assert.equal(resolveBrakeInput(keys, state), 1);
   keys.clear();
 
   createDomMock();
-  const calls = { nova: 0, photo: 0, comms: 0, pause: 0, bgm: 0 };
+  const calls = { nova: 0, photo: 0, comms: 0, pause: 0, bgm: 0, bossJump: 0, skips: 0 };
   const sound = {
     init() {},
     playUiClick() {},
@@ -504,7 +504,12 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
     toggleBgm: () => ((calls.bgm += 1), true),
     toggleMute: () => true,
   };
-  const sim = { triggerNovaBomb: () => calls.nova++, startMission() {}, enterPhase2Boss() {} };
+  const sim = {
+    triggerNovaBomb: () => calls.nova++,
+    startMission() {},
+    enterPhase2Boss: () => calls.bossJump++,
+    skipTransition: () => calls.skips++,
+  };
   const photo = { togglePhotoMode: () => calls.photo++ };
   const ui = {
     dismissComms: () => ((calls.comms += 1), true),
@@ -519,18 +524,35 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
   window.dispatchEvent({ type: 'keyup', code: 'ArrowUp' });
   assert.equal(state.fireHeld, false);
 
-  // Remapped lock (KeyH), nova (KeyY), photo (KeyT), comms (KeyN — overrides BGM toggle in flight!), pause (Backspace)
+  // Remapped nova (KeyY + Shift debug boss jump), photo (KeyM), comms (KeyN — overrides BGM toggle in flight!), pause (Backspace)
   window.dispatchEvent({ type: 'keydown', code: 'KeyY', repeat: false, preventDefault() {} });
-  window.dispatchEvent({ type: 'keydown', code: 'KeyT', repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyY', shiftKey: true, repeat: false, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyM', repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyN', repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'Backspace', repeat: false, preventDefault() {} });
   assert.equal(calls.nova, 1);
+  assert.equal(calls.bossJump, 1);
   assert.equal(calls.photo, 1);
   assert.equal(calls.comms, 1);
   assert.equal(calls.bgm, 0, 'in-flight remapped binding KeyN must not leak to BGM toggle');
   assert.equal(calls.pause, 1);
 
-  // Old KeyP no longer triggers photo mode when remapped to KeyT
+  // Old KeyP no longer triggers photo mode when remapped to KeyM
   window.dispatchEvent({ type: 'keydown', code: 'KeyP', repeat: false, preventDefault() {} });
   assert.equal(calls.photo, 1);
+
+  // On TITLE screen, photo remapped to KeyM must NOT hijack M mouse-aim toggle!
+  forceGameState(state, GAME_STATE.TITLE);
+  state.mouseAim = false;
+  window.dispatchEvent({ type: 'keydown', code: 'KeyM', key: 'm', repeat: false, preventDefault() {} });
+  assert.equal(state.mouseAim, true, 'KeyM mouse-aim toggle remains reachable on TITLE even when photo=KeyM');
+  assert.equal(calls.photo, 1);
+
+  // On STAGE_INTRO, Space yields transition skip if Space is claimed by a non-boost action
+  state.keyBindings.fire = 'Space';
+  forceGameState(state, GAME_STATE.STAGE_INTRO);
+  window.dispatchEvent({ type: 'keydown', code: 'Space', repeat: false, preventDefault() {} });
+  assert.equal(calls.skips, 0, 'claimed Space must not skip transition');
+  window.dispatchEvent({ type: 'keydown', code: 'BracketLeft', repeat: false, preventDefault() {} });
+  assert.equal(calls.skips, 1, 'remapped boost key skips transition');
 });

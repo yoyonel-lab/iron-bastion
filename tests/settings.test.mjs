@@ -363,6 +363,10 @@ test('T5 (#89): controls domain defaults, silent legacy migration, deadzone/curv
   assert.equal(isBindableKeyCode('Escape', 'pause'), true);
   assert.equal(isBindableKeyCode('Escape', 'fire'), false);
   assert.equal(isBindableKeyCode('F11', 'boost'), false);
+  assert.equal(isBindableKeyCode('Tab', 'boost'), false);
+  assert.equal(isBindableKeyCode('ShiftLeft', 'boost'), false);
+  assert.equal(isBindableKeyCode('ControlLeft', 'brake'), false);
+  assert.equal(isBindableKeyCode('AltLeft', 'fire'), false);
   assert.equal(isBindableKeyCode('', 'fire'), false);
   assert.deepEqual(sanitizeKeyBindings(null), DEFAULT_KEY_BINDINGS);
 });
