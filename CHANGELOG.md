@@ -2,6 +2,18 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.18.0] - 2026-12-13
+
+### Features
+
+- **ui,controls**: add CONTROLS key remap, conflict banner, gamepad sliders, tests & docs (Closes #89) (`9d49970`)
+- **input**: support remappable keyboard bindings & conflict detection (`dd15615`)
+- **controls**: persist controls tuning & wire gamepad deadzone/curve (`0f13ba5`)
+
+### Bug Fixes
+
+- **controls**: reserve Tab/modifiers and scope remapped photo & transition-skip keys (`33c35bc`)
+
 ## [0.17.0] - 2026-12-13
 
 ### Features
