@@ -2,6 +2,21 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.20.0] - 2026-12-13
+
+### Features
+
+- **ui,input**: add interactive Controls Showcase modal with live triple-input flight test (#84) (`1e1fec3`)
+- **ui,graphics**: add SSOT CAD control diagrams and lazy 3D Star Wing test-flight stage (#84) (`7dd1ce6`)
+
+### Bug Fixes
+
+- **ui,a11y**: add gamepad D-Pad modal nav, touch pointer capture, portrait pad bar & review fixes (#84) (`8e751f5`)
+
+### Other Changes
+
+- **ui,docs**: cover Controls Showcase 3D flight test and sync Diataxis docs (#84) (`cb282fb`)
+
 ## [0.19.0] - 2026-12-13
 
 ### Features
@@ -13,6 +28,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Refactoring
 
 - **ui**: harden SHIP right-stick scroll cone, centralize DEFAULT_SHIP_COLOR, and drop non-native aria-expanded (#100) (`7a3c40a`)
+
 ## [0.18.0] - 2026-12-13
 
 ### Features
