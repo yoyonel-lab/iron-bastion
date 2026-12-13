@@ -1378,6 +1378,19 @@ test('T6 (#90): pauseMenu restores focus to last modified setting, reopens close
   menu.closeModal();
   assert.equal(menu.togglePause(true), true);
   assert.equal(togFocused, 1);
+
+  // 6. Restarting sector or confirming abort resets lastModifiedControl so fresh run focuses Resume
+  document.getElementById('btn-pause-restart').click();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(resumeFocused, 3);
+  assert.equal(togFocused, 1);
+
+  document.getElementById('settings-drawer').dispatchEvent({ type: 'click', target: fxaaBtn });
+  document.getElementById('btn-pause-abort').click();
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(resumeFocused, 4);
+  assert.equal(togFocused, 1);
   document.querySelectorAll = origQsa;
 });
 

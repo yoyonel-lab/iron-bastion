@@ -625,7 +625,9 @@ function bindShipHexInputs(settingsStore, say) {
       inp.setAttribute?.('aria-invalid', String(bad));
     };
     const restoreFallback = () => {
-      const fallback = normalizeHexColor(settingsStore.get()[key], ARWING_LIVERIES.CORNERIA[key]) || '#eef3fa';
+      const fallback =
+        normalizeHexColor(settingsStore.get()[key], ARWING_LIVERIES.CORNERIA[key]) ||
+        ARWING_LIVERIES.CORNERIA.shipPrimary;
       inp.value = fallback.toUpperCase();
       setInvalid(false);
       return fallback.toUpperCase();
