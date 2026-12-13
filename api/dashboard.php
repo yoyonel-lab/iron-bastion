@@ -8,6 +8,7 @@ require_once __DIR__ . '/src/repository.php';
 require_once __DIR__ . '/src/replay_validator.php';
 require_once __DIR__ . '/src/replay_repository.php';
 require_once __DIR__ . '/src/analytics.php';
+require_once __DIR__ . '/src/cd_status.php';
 require_once __DIR__ . '/src/auth.php';
 
 ib_send_security_headers(true);
@@ -110,7 +111,7 @@ try {
     $perPage = $pick(ib_clamp_int($_GET['per_page'] ?? 20, 10, 100, 20), $allowedPerPage, 20);
     $page = ib_clamp_int($_GET['page'] ?? 1, 1, 500, 1);
     $format = ib_clean_str($_GET['format'] ?? 'html', 10);
-    $activeTab = $pick(strtolower(ib_clean_str($_GET['tab'] ?? '', 16)), ['sessions', 'replays', 'builds', 'hardware'], '');
+    $activeTab = $pick(strtolower(ib_clean_str($_GET['tab'] ?? '', 16)), ['sessions', 'replays', 'builds', 'hardware', 'cd'], '');
 
     $rSector = ib_clamp_int($_GET['r_sector'] ?? 0, 0, 3, 0);
     $rMinScore = ib_clamp_int($_GET['r_min_score'] ?? 0, 0, 99999999, 0);
@@ -195,6 +196,8 @@ try {
     $pagedReplays = $replayListRes['replays'];
     $hasActiveReplayFilters = $rSector > 0 || $rMinScore > 0 || $rAppVer !== '' || $rSimVer > 0 || $rGpu !== '' || $rPlayer !== '' || $rOutcome !== '' || $rVis !== '' || $rQuery !== '' || $rSort !== 'newest' || $rPerPage !== 20;
     if ($activeTab === '' && $hasActiveReplayFilters) $activeTab = 'replays';
+
+    $cdStatus = ib_load_cd_status($dataDir);
 
     header('Content-Type: text/html; charset=utf-8');
     require __DIR__ . '/views/dashboard.php';

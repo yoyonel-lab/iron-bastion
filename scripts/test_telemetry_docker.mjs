@@ -181,6 +181,7 @@ function assertPhpLintInContainer(containerName) {
     'api/src/replay_validator.php',
     'api/src/replay_repository.php',
     'api/src/analytics.php',
+    'api/src/cd_status.php',
     'api/src/auth.php',
     'api/views/login.php',
     'api/views/dashboard.php',
@@ -195,6 +196,7 @@ function assertPhpLintInContainer(containerName) {
 async function assertHtaccessSecurity(baseUrl, containerName) {
   for (const blocked of [
     '/api/src/db.php',
+    '/api/src/cd_status.php',
     '/api/views/dashboard.php',
     '/api/migrations/001_initial_schema.sql',
     '/api/migrate.php',
@@ -617,6 +619,158 @@ PHP
   );
 }
 
+async function assertCdStatusMonitoring(baseUrl, token, dataDir) {
+  const statusPath = path.join(dataDir, 'cd_status.json');
+  const fetchCd = async () => {
+    const res = await fetch(`${baseUrl}/api/dashboard.php?tab=cd`, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'manual',
+    });
+    assert.equal(res.status, 200, `Expected 200 on dashboard?tab=cd, got ${res.status}`);
+    return res.text();
+  };
+
+  // 1. Missing heartbeat file -> NO DATA warning
+  let html = await fetchCd();
+  assert.match(html, /CD RPi4: NO DATA/);
+  assert.match(html, /cd_status\.json missing/);
+
+  // 2. Fresh OK heartbeat -> green OK pill + host metrics + history row
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      status: 'ok',
+      lastTickUtc: nowIso,
+      poller: {
+        hostname: 'raspberrypi',
+        pythonVersion: '3.9.2',
+        pollerSha256: '8996fe81bd10',
+        heartbeatIntervalSec: 600,
+      },
+      host: { cpuTempC: 46.7, ramUsedPct: 23.4, diskUsedPct: 61.0, load1m: 0.12 },
+      lastDeploy: {
+        releaseId: '20261210T213817Z',
+        version: '0.13.3',
+        commitSha: 'e75e2d0ff84904770fa9f5e5ff3d45415edeadf7',
+        ciRunId: '48652842513',
+        deployedAtUtc: nowIso,
+        durationSec: 16.2,
+        status: 'ok',
+        smokeSummary: 'index=200, version=200, dash=401',
+      },
+      lastError: null,
+      history: [
+        {
+          releaseId: '20261210T213817Z',
+          version: '0.13.3',
+          commitSha: 'e75e2d0ff84904770fa9f5e5ff3d45415edeadf7',
+          ciRunId: '48652842513',
+          deployedAtUtc: nowIso,
+          durationSec: 16.2,
+          status: 'ok',
+          smokeSummary: 'index=200, version=200, dash=401',
+        },
+      ],
+    })
+  );
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: OK/);
+  assert.match(html, /raspberrypi/);
+  assert.match(html, /Python 3\.9\.2/);
+  assert.match(html, /v0\.13\.3/);
+  assert.match(html, /46\.7&deg;C/);
+
+  // 3. Stale heartbeat (25 min ago) -> STALE warning
+  const staleIso = new Date(Date.now() - 25 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({ schemaVersion: 1, status: 'ok', lastTickUtc: staleIso, history: [] })
+  );
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: STALE/);
+
+  // 4. Down heartbeat (45 min ago) -> DOWN critical alert
+  const downIso = new Date(Date.now() - 45 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({ schemaVersion: 1, status: 'ok', lastTickUtc: downIso, history: [] })
+  );
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: DOWN/);
+
+  // 5. Error status with XSS payload in logTail -> ERROR alert + escaped logTail
+  const lt = String.fromCharCode(60);
+  const xssScriptProbe = `${lt}script>alert(1)${lt}/script>`;
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      status: 'error',
+      lastTickUtc: nowIso,
+      lastError: {
+        atUtc: nowIso,
+        commitSha: 'deadbeef1234567',
+        stage: 'verify_http',
+        message: `HTTP check failed ${xssScriptProbe}`,
+        logTail: 'Traceback:\nRuntimeError: <img src=x onerror=alert(2)>',
+      },
+      history: [],
+    })
+  );
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: ERROR/);
+  assert.match(html, /stage=verify_http/);
+  assert.ok(!html.includes(xssScriptProbe), 'Raw script probe must be HTML-escaped');
+  assert.doesNotMatch(html, /<img src=x onerror=alert\(2\)>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  // 6. Malformed cd_status.json -> CORRUPT + chip-err
+  fs.writeFileSync(statusPath, '{not-valid-json');
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: CORRUPT/);
+  assert.match(html, /chip cd-pill chip-err/);
+  assert.match(html, /malformed JSON/);
+
+  // 7. Stale ERROR (> 35 min) -> DOWN + chip-err while keeping Last Poller Error panel
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      status: 'error',
+      lastTickUtc: downIso,
+      lastError: {
+        atUtc: downIso,
+        commitSha: 'deadbeef1234567',
+        stage: 'rsync',
+        message: 'rsync timed out',
+        logTail: 'rsync error tail',
+      },
+      history: [],
+    })
+  );
+  html = await fetchCd();
+  assert.match(html, /CD RPi4: DOWN/);
+  assert.match(html, /chip cd-pill chip-err/);
+  assert.match(html, /last tick reported an error/);
+  assert.match(html, /Last Poller Error/);
+  assert.match(html, /rsync timed out/);
+
+  // Restore clean OK state before Chrome live E2E
+  fs.writeFileSync(
+    statusPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      status: 'ok',
+      lastTickUtc: nowIso,
+      poller: { hostname: 'raspberrypi', pythonVersion: '3.9.2' },
+      history: [],
+    })
+  );
+  console.log('✔ CD / RPi4 status monitoring (NO DATA, OK, STALE, DOWN, ERROR, CORRUPT + XSS escape) PASS');
+}
+
 async function assertBearerRateLimit(baseUrl) {
   let got429 = false;
   for (let i = 0; i < 20; i++) {
@@ -795,6 +949,7 @@ async function main() {
     await assertHtaccessPrecompressedNegotiation(baseUrl, docRoot);
     await assertTelemetryEndpointSecurity(baseUrl);
     await assertDashboardSecurityAndExports(baseUrl, token);
+    await assertCdStatusMonitoring(baseUrl, token, dataDir);
     assertMigrationsAndStorageControls(containerName);
     await assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, path.join(dataDir, 'snap.sqlite'));
     await assertBearerRateLimit(baseUrl);

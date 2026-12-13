@@ -1,7 +1,7 @@
 # ADR-0010 · Durcissement Sécurité, Stockage SQLite & Parité CI/CD du Serveur Télémétrie
 
 - **Statut** : Accepté
-- **Portée** : `api/.htaccess`, `api/src/bootstrap.php`, `api/src/auth.php`, `api/src/db.php`, `api/src/migrator.php`, `api/src/repository.php`, `api/src/validator.php`, `api/src/analytics.php`, `api/telemetry.php`, `api/dashboard.php`, `api/views/`, `api/assets/`, `api/migrations/006_security_sessions_and_write_key.sql`, `src/app/sessionTelemetry.js`, `scripts/build_prod.mjs`, `scripts/lib/build_prod_helpers.mjs`, `scripts/lib/docker_apache.mjs`, `scripts/check_docker_nonroot.mjs`, `scripts/rpi4_deploy_poller.py`, `scripts/deploy_o2switch.sh`, `scripts/test_telemetry_docker.mjs`, `tests/docker_nonroot.test.mjs`, `.github/workflows/ci.yml`
+- **Portée** : `api/.htaccess`, `api/src/bootstrap.php`, `api/src/auth.php`, `api/src/cd_status.php`, `api/src/db.php`, `api/src/migrator.php`, `api/src/repository.php`, `api/src/validator.php`, `api/src/analytics.php`, `api/telemetry.php`, `api/dashboard.php`, `api/views/`, `api/assets/`, `api/migrations/006_security_sessions_and_write_key.sql`, `src/app/sessionTelemetry.js`, `scripts/build_prod.mjs`, `scripts/lib/build_prod_helpers.mjs`, `scripts/lib/docker_apache.mjs`, `scripts/check_docker_nonroot.mjs`, `scripts/rpi4_deploy_poller.py`, `scripts/deploy_o2switch.sh`, `scripts/test_telemetry_docker.mjs`, `tests/docker_nonroot.test.mjs`, `.github/workflows/ci.yml`
 
 ## 1. Contexte empirique
 
@@ -26,7 +26,7 @@ Un audit sécurité/stabilité de la stack télémétrie (`PHP 8.1 + SQLite + We
    - `IB_LATEST_SCHEMA_VERSION = 6` verrouillé contre la migration maximale en test unitaire + suivi booléen explicite `$txOpen` pour rollback garanti.
 4. **UI résiliente, build sûr & parité CI/CD (`api/views/login.php`, `scripts/build_prod.mjs`, `scripts/rpi4_deploy_poller.py`, `.github/workflows/ci.yml`)** :
    - Formulaire login 100 % HTML natif (zéro dépendance JS, suppression du blackout `:not(:defined)`), cache-busting `?v=<hash>` sur assets dashboard, pré-compression `.br`/`.gz` de `api/assets/dashboard.{js,css}`, tokenizer CSS single-pass sûr.
-   - Parité complète `scripts/rpi4_deploy_poller.py` ↔ `scripts/deploy_o2switch.sh` (`migrate.php up`, recyclage `lsphp` — `pkill -USR1` à l'époque, remplacé depuis par `pkill -TERM -u "$USER" lsphp` dans l'[ADR-0012](./0012-centralized-ibr2-replay-storage-and-admin-playback.md), et vérifications HTTP post-MEP).
+   - Parité complète `scripts/rpi4_deploy_poller.py` ↔ `scripts/deploy_o2switch.sh` (`migrate.php up`, recyclage `lsphp` — `pkill -USR1` à l'époque, remplacé depuis par `pkill -TERM -u "$USER" lsphp` dans l'[ADR-0012](./0012-centralized-ibr2-replay-storage-and-admin-playback.md), et vérifications HTTP post-MEP) et monitoring CD privé : le poller pousse un heartbeat JSON hors webroot (`iron-bastion-data/cd_status.json`, `chmod 600`, budget filaire `≤ 96 KiB`) lu par `api/src/cd_status.php` (plafond `128 KiB`, seuils `STALE` `20 min` / `DOWN` `35 min`, états `ERROR`/`CORRUPT`) et affiché via la pastille header + onglet **`CD / RPi4`** de `api/dashboard.php`.
    - Nouveau job CI **`qa-telemetry`** (`task build:prod` + `task test:e2e:telemetry`) + cible locale `task test:e2e:telemetry:prod` + ESLint étendu à `api/assets/**/*.js`.
 
 ## 3. Conséquences mesurées (Docker `php:8.1-apache`, 2 000 sessions SQLite)
