@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.15.0] - 2026-12-13
+
+### Features
+
+- **cd,admin**: add RPi4 deploy poller heartbeat monitoring & Admin Dashboard CD tab (#96) (`cc3a597`)
 ## [0.14.0] - 2026-12-10
 
 ### Features
