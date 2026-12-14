@@ -210,22 +210,22 @@ test('auditModuleBounds catches injected intersection, floating module, and copl
   );
 });
 
-test('S2 Canyon rocks (cliff/butte/boulder) are single-mesh smooth manifold sandstone using canyonRockMat', () => {
+test('S2 Canyon rocks (cliff/butte/boulder) are single-mesh smooth manifold sandstone using dedicated Phase 1 materials', () => {
   const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
   const cases = [
-    ['cliff-v0', createCanyonCliff(mats, 0), 'canyoncliff'],
-    ['cliff-v1', createCanyonCliff(mats, 1), 'canyoncliff'],
-    ['cliff-v2', createCanyonCliff(mats, 2), 'canyoncliff'],
-    ['butte-tall', createDesertButte(mats, true), 'butte'],
-    ['butte-short', createDesertButte(mats, false), 'butte'],
-    ['boulder', createRiverBoulder(mats), 'boulder'],
+    ['cliff-v0', createCanyonCliff(mats, 0), 'canyoncliff', mats.canyonRockMat],
+    ['cliff-v1', createCanyonCliff(mats, 1), 'canyoncliff', mats.canyonRockMat],
+    ['cliff-v2', createCanyonCliff(mats, 2), 'canyoncliff', mats.canyonRockMat],
+    ['butte-tall', createDesertButte(mats, true), 'butte', mats.canyonButteMat],
+    ['butte-short', createDesertButte(mats, false), 'butte', mats.canyonButteMat],
+    ['boulder', createRiverBoulder(mats), 'boulder', mats.canyonBoulderMat],
   ];
-  for (const [label, group, expectedType] of cases) {
+  for (const [label, group, expectedType, expectedMat] of cases) {
     assert.equal(group.userData.type, expectedType, `${label} userData.type`);
     const opaqueMeshes = group.children.filter((c) => c.isMesh && !c.material?.transparent);
     assert.equal(opaqueMeshes.length, 1, `${label} must be a single manifold rock mesh (zero interior meshes)`);
     const mesh = opaqueMeshes[0];
-    assert.equal(mesh.material, mats.canyonRockMat, `${label} must use canyonRockMat`);
+    assert.equal(mesh.material, expectedMat, `${label} must use expected dedicated material`);
     const { position, normal, uv, color } = mesh.geometry.attributes;
     assert.ok(position && normal && uv && color, `${label} must expose position/normal/uv/color`);
     for (let i = 0; i < position.array.length; i++) {
