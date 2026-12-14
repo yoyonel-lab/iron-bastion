@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.22.0] - 2026-12-14
+
+### Features
+
+- **fsm,replays,telemetry**: add transition lifecycle guards, SSOT S1-S3 contract & PHP/SQLite audit (ADR-0018) (`e5aab65`)
+
+### Other Changes
+
+- **api,fsm**: harden PHP flag scan bounds, cover upgrade/sessions audit & JS-PHP parity (ADR-0018) (`af70739`)
 ## [0.21.1] - 2026-12-13
 
 ### Bug Fixes
