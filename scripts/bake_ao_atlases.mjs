@@ -50,6 +50,7 @@ import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triang
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDirArg = process.argv.find((a) => a.startsWith('--out-dir='))?.slice(10);
+const RAW_ONLY = Boolean(workerData?.rawOnly) || process.argv.includes('--raw');
 const OUT_DIR = workerData?.outDir || (outDirArg ? path.resolve(outDirArg) : path.join(REPO_ROOT, 'assets', 'ao'));
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 
@@ -673,6 +674,12 @@ function bakeAndWriteSpec(spec, mats) {
   const geos = spec.buildGeos(mats);
   const extra = spec.buildOccluders?.(mats) || [];
   const { bytes, meta } = bakeSpec(spec, geos, extra);
+  if (RAW_ONLY) {
+    const rawPath = path.join(OUT_DIR, `${spec.id}_ao.raw`);
+    fs.writeFileSync(rawPath, Buffer.from(bytes));
+    meta.rawSha256 = sha256File(rawPath);
+    return meta;
+  }
   const outPath = path.join(OUT_DIR, meta.file);
   meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
   meta.webpSha256 = sha256File(outPath);
@@ -734,7 +741,7 @@ function runParallelBake(jobs, specIndices) {
       w.postMessage({ specIdx: item.specIdx, outPos: item.outPos });
     };
     for (let i = 0; i < jobs; i++) {
-      const w = new Worker(scriptUrl, { workerData: { outDir: OUT_DIR } });
+      const w = new Worker(scriptUrl, { workerData: { outDir: OUT_DIR, rawOnly: RAW_ONLY } });
       workers.push(w);
       w.on('message', ({ outPos, meta }) => {
         activeSpecByWorker.delete(w);

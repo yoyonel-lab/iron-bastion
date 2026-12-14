@@ -1744,19 +1744,19 @@ test('AO Pipeline Hardening (T6 matrix hash, T2 zero UV overlap/fold + V bounds,
     s3CaimanBound: true,
   });
 
-  // F2: parallel worker_threads bake (jobs=2) must be bit-identical to single-thread (jobs=1)
+  // F2: parallel worker_threads bake (jobs=2) must be bit-identical to single-thread (jobs=1) without external Pillow dep
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-ao-par-'));
   try {
     const d1 = path.join(tmpRoot, 'j1');
     const d2 = path.join(tmpRoot, 'j2');
     const only = '--only=s2_enemy_interceptor,s3_flooded_snags';
-    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d1}`, '--jobs=1']);
-    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d2}`, '--jobs=2']);
+    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d1}`, '--raw', '--jobs=1']);
+    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d2}`, '--raw', '--jobs=2']);
     assert.equal(
       fs.readFileSync(path.join(d1, 'manifest.json'), 'utf8'),
       fs.readFileSync(path.join(d2, 'manifest.json'), 'utf8')
     );
-    for (const f of ['s2_enemy_interceptor_ao.webp', 's3_flooded_snags_ao.webp']) {
+    for (const f of ['s2_enemy_interceptor_ao.raw', 's3_flooded_snags_ao.raw']) {
       assert.ok(fs.readFileSync(path.join(d1, f)).equals(fs.readFileSync(path.join(d2, f))), `${f} byte parity`);
     }
   } finally {
