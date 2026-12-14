@@ -32,6 +32,7 @@ function getEnemyAssets(t) {
     ['crawlerSandMat', SURFACE_HEX.crawlerSand, 0.56, 0.34, t.armorMap, aOrmh, 0.92, 'crawler-sand'],
     ['crawlerDarkMat', SURFACE_HEX.crawlerDark, 0.44, 0.65, null, null, 0, 'crawler-dark'],
     ['gunshipMat', SURFACE_HEX.gunshipHull, 0.45, 0.48, t.armorMap, aOrmh, 0.92, 'gunship-body'],
+    ['gunshipDarkMat', SURFACE_HEX.crawlerDark, 0.44, 0.65, null, null, 0, 'gunship-dark'],
     ['interceptorMat', SURFACE_HEX.interceptorOrange, 0.32, 0.68, t.venomMap, vOrmh, 0.88, 'interceptor-body'],
   ]) {
     a[k] = applyEnemyDamageShader(
@@ -175,6 +176,30 @@ function buildS2EnemyGeos(a) {
   bakeAssemblyVertexAO([a.crawlerMergedHullGeo, a.crawlerMergedDarkGeo], { radius: 2.6, strength: 1.6 });
   bakeAssemblyVertexAO([a.gunshipMergedBodyGeo, a.gunshipMergedNacelleGeo], { radius: 3, strength: 1.55 });
   bakeAssemblyVertexAO([a.interceptorMergedBodyGeo], { radius: 2.2, strength: 1.55 });
+  unwrapAoAtlasGeometries([a.crawlerMergedHullGeo, a.crawlerMergedDarkGeo], { size: 128, gutterPx: 2 });
+  a.crawlerMergedHullGeo.userData.aoAtlasId = 's2_enemy_crawler_ao';
+  a.crawlerMergedDarkGeo.userData.aoAtlasId = 's2_enemy_crawler_ao';
+  unwrapAoAtlasGeometries([a.gunshipMergedBodyGeo, a.gunshipMergedNacelleGeo], { size: 128, gutterPx: 2 });
+  a.gunshipMergedBodyGeo.userData.aoAtlasId = 's2_enemy_gunship_ao';
+  a.gunshipMergedNacelleGeo.userData.aoAtlasId = 's2_enemy_gunship_ao';
+  unwrapAoAtlasGeometries([a.interceptorMergedBodyGeo], { size: 128, gutterPx: 2 });
+  a.interceptorMergedBodyGeo.userData.aoAtlasId = 's2_enemy_interceptor_ao';
+}
+export function getS2EnemyBakedAoGeometries(t = {}) {
+  const a = s2(t);
+  return {
+    crawler: [a.crawlerMergedHullGeo, a.crawlerMergedDarkGeo],
+    gunship: [a.gunshipMergedBodyGeo, a.gunshipMergedNacelleGeo],
+    interceptor: [a.interceptorMergedBodyGeo],
+  };
+}
+export function getS2EnemyBakedAoMaterials(t = {}) {
+  const a = s2(t);
+  return {
+    crawler: [a.crawlerSandMat, a.crawlerDarkMat],
+    gunship: [a.gunshipMat, a.gunshipDarkMat],
+    interceptor: [a.interceptorMat],
+  };
 }
 
 function mkGroup(specs) {
@@ -257,8 +282,12 @@ export function createGunshipMesh(t) {
   const [a, g] = [s2(t), new THREE.Group()];
   const [body, nac] = [
     addPart(g, a.gunshipMergedBodyGeo, a.gunshipMat),
-    addPart(g, a.gunshipMergedNacelleGeo, a.crawlerDarkMat),
+    addPart(g, a.gunshipMergedNacelleGeo, a.gunshipDarkMat),
   ];
+  if (a.gunshipMergedBodyGeo?.userData?.aoAtlasId)
+    body.userData.aoAtlasId = a.gunshipMergedBodyGeo.userData.aoAtlasId;
+  if (a.gunshipMergedNacelleGeo?.userData?.aoAtlasId)
+    nac.userData.aoAtlasId = a.gunshipMergedNacelleGeo.userData.aoAtlasId;
   const rotorL = addPart(g, a.gunshipRotorSpinGeo, a.xfoilEnergyMat, [-3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]);
   const rotorR = addPart(g, a.gunshipRotorSpinGeo, a.xfoilEnergyMat, [3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]);
   addPart(g, a.crawlerVisorGeo, a.crawlerVisorMat, [0, 0.52, -2.55]);
@@ -267,7 +296,7 @@ export function createGunshipMesh(t) {
     g,
     [
       [body, a.gunshipMat, 'gunship-body'],
-      [nac, a.crawlerDarkMat, 'crawler-dark'],
+      [nac, a.gunshipDarkMat, 'gunship-dark'],
     ],
     { 1: rotorL, 2: rotorR }
   );

@@ -4,6 +4,7 @@ import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
   buildSweptAirfoil as foil,
@@ -11,7 +12,7 @@ import {
   freezeOne,
   addPart,
   addGroup,
-  addMerged,
+  mergeStaticGeometry,
   mkAdditiveMat,
   buildBossBeam,
   box,
@@ -20,6 +21,65 @@ import {
   tor,
   sph,
 } from './loft.js';
+
+const CANYON_GOLIATH_AO_ATLAS_ID = 's2_boss_canyon_goliath_ao';
+const POD_COORDS = [
+  [-9.5, 0],
+  [9.5, 0],
+  [0, 7.2],
+  [0, -5.8],
+];
+const FIN_ANGLES = [0.25, 0.75, -0.25, -0.75];
+
+let cachedCanyonGoliathGeos = null;
+export function getCanyonGoliathBakedAoGeometries() {
+  if (cachedCanyonGoliathGeos) return cachedCanyonGoliathGeos;
+
+  const hullRaw = loft(
+    '-6.5 2.2 2 0 -2 .72; -1.5 5.6 4.8 0 -4.8 .78; 5.5 4.6 4.2 0 -4.2 .74; 10.5 1.8 1.8 0 -1.8 .68'
+  );
+  const hullGeo = mergeStaticGeometry([[hullRaw]]);
+  hullRaw.dispose();
+
+  const bladeGeo = foil([2.8, 0, -1.2], 4.2, 0.48, [13.5, 0, 1.4], 1.6, 0.22);
+  const ribGeo = box(10.5, 0.55, 0.9);
+  const housingGeo = cyl(2.2, 2.7, 4.4, 8);
+  const collarGeo = tor(2.35, 0.24, 8, 16);
+
+  const beamH = box(22.5, 2.2, 3.4);
+  const beamV = box(2.2, 18.5, 3.4);
+  const darkParts = [[beamH], [beamV], ...POD_COORDS.map(([px, py]) => [collarGeo, [px, py, -1.6]])];
+
+  const [cliffParts, mRot, mRib] = [[], new THREE.Matrix4(), new THREE.Matrix4()];
+  for (const k of FIN_ANGLES) {
+    const ang = Math.PI * k;
+    cliffParts.push([bladeGeo, mRot.makeRotationZ(ang).clone()]);
+    darkParts.push([
+      ribGeo,
+      mRib
+        .makeRotationZ(ang)
+        .setPosition(Math.cos(ang) * 7.8, Math.sin(ang) * 7.8, 0)
+        .clone(),
+    ]);
+  }
+
+  const darkGeo = mergeStaticGeometry(darkParts);
+  const cliffGeo = mergeStaticGeometry(cliffParts);
+  const mesaGeo = mergeStaticGeometry(
+    POD_COORDS.map(([px, py]) => [housingGeo, [px, py, 0], [Math.PI / 2, 0, 0]])
+  );
+  const collarRingRaw = tor(3.1, 0.25, 8, 20);
+  const yellowCollarGeo = mergeStaticGeometry([[collarRingRaw, [0, 0, -6.5]]]);
+
+  [bladeGeo, ribGeo, housingGeo, collarGeo, beamH, beamV, collarRingRaw].forEach((g) => g.dispose());
+
+  const geos = [hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo];
+  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  for (const g of geos) g.userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+
+  cachedCanyonGoliathGeos = geos;
+  return geos;
+}
 
 function createArmPod(domeMat, sh, x, y) {
   const g = addGroup(null, [x, y, 0]);
@@ -35,9 +95,9 @@ function createArmPod(domeMat, sh, x, y) {
 
 function createBarbetteTurret(m, sh, x, y) {
   const bGroup = addGroup(null, [x, y, -2.2]);
-  freezeOne(addPart(bGroup, sh.turretBaseGeo, m.darkDeckMat));
+  freezeOne(addPart(bGroup, sh.turretBaseGeo, m.goliathDeckMat || m.darkDeckMat));
   const barrelPivot = addGroup(bGroup);
-  addPart(barrelPivot, sh.barrelGeo, m.yellowModuleMat, [0, 0.3, -1.2], [Math.PI / 2, 0, 0]);
+  addPart(barrelPivot, sh.barrelGeo, m.goliathYellowMat || m.yellowModuleMat, [0, 0.3, -1.2], [Math.PI / 2, 0, 0]);
   const muzzle = Object.assign(addPart(barrelPivot, sh.muzzleGeo, sh.muzzleMat, [0, 0.35, -0.4]), {
     visible: false,
   });
@@ -47,61 +107,35 @@ function createBarbetteTurret(m, sh, x, y) {
 
 /** Level 2 Aerial Fortress Boss "CANYON GOLIATH" hovering above the Red Canyon river. */
 export function createCanyonGoliathBoss(m) {
+  const armorMat = m.goliathArmorMat || m.canyonBridgeMat;
+  const deckMat = m.goliathDeckMat || m.darkDeckMat;
+  const yellowMat = m.goliathYellowMat || m.yellowModuleMat;
+
   const root = Object.assign(addGroup(null, [0, 0, -60]), { visible: false });
   const carrierHull = addGroup(root, [0, 9.8, 0]);
   const hullRig = freezeOne(addGroup(carrierHull, null, [0, Math.PI, 0]));
-  addPart(
-    hullRig,
-    loft('-6.5 2.2 2 0 -2 .72; -1.5 5.6 4.8 0 -4.8 .78; 5.5 4.6 4.2 0 -4.2 .74; 10.5 1.8 1.8 0 -1.8 .68'),
-    m.canyonBridgeMat
-  );
 
-  const podCoords = [
-    [-9.5, 0],
-    [9.5, 0],
-    [0, 7.2],
-    [0, -5.8],
-  ];
-  const [bladeGeo, ribGeo, housingGeo, collarGeo, tipOrbGeo] = [
-    foil([2.8, 0, -1.2], 4.2, 0.48, [13.5, 0, 1.4], 1.6, 0.22),
-    box(10.5, 0.55, 0.9),
-    cyl(2.2, 2.7, 4.4, 8),
-    tor(2.35, 0.24, 8, 16),
-    sph(0.75, 10, 10),
-  ];
+  const [hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo] = getCanyonGoliathBakedAoGeometries();
+
+  addPart(hullRig, hullGeo, armorMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  addPart(hullRig, darkGeo, deckMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  addPart(hullRig, cliffGeo, m.canyonCliffMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  addPart(hullRig, mesaGeo, m.canyonMesaMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+
+  const podCoords = POD_COORDS;
+  const tipOrbGeo = sph(0.75, 10, 10);
   const tipOrbMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(0.35, 3.8, 0.85),
     transparent: true,
     opacity: 0.9,
   });
-  const darkParts = [
-    [box(22.5, 2.2, 3.4)],
-    [box(2.2, 18.5, 3.4)],
-    ...podCoords.map(([px, py]) => [collarGeo, [px, py, -1.6]]),
-  ];
-  const [cliffParts, mRot, mRib] = [[], new THREE.Matrix4(), new THREE.Matrix4()];
   const finTips = [0.25, 0.75, -0.25, -0.75].map((k) => {
     const ang = Math.PI * k;
-    cliffParts.push([bladeGeo, mRot.makeRotationZ(ang).clone()]);
-    darkParts.push([
-      ribGeo,
-      mRib
-        .makeRotationZ(ang)
-        .setPosition(Math.cos(ang) * 7.8, Math.sin(ang) * 7.8, 0)
-        .clone(),
-    ]);
     return Object.assign(
       addPart(hullRig, tipOrbGeo, tipOrbMat, [Math.cos(ang) * 13.2, Math.sin(ang) * 13.2, -0.4]),
       { visible: false }
     );
   });
-  addMerged(hullRig, darkParts, m.darkDeckMat);
-  addMerged(hullRig, cliffParts, m.canyonCliffMat);
-  addMerged(
-    hullRig,
-    podCoords.map(([px, py]) => [housingGeo, [px, py, 0], [Math.PI / 2, 0, 0]]),
-    m.canyonMesaMat
-  );
 
   const domeMat = applyHorizonDissolve(mkAdditiveMat([3.8, 0.45, 3.2], 0.44));
   const hB = (r, g, b) => applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b) }));
@@ -145,7 +179,11 @@ export function createCanyonGoliathBoss(m) {
     { visible: false }
   );
   freezeOne(addPart(coreSphere, sph(3.1, 16, 14), mkAdditiveMat([4.2, 0.6, 2.4], 0.45)));
-  freezeOne(addPart(bridgeCoreGroup, tor(3.1, 0.25, 8, 20), m.yellowModuleMat, [0, 0, -0.3]));
+
+  // yellowCollarGeo vertices are baked in hullRig space (z = -6.5) for BVH AO; offset +6.2 inside bridgeCoreGroup (z = -6.2) preserves local z = -0.3 & 0 ULP hitbox parity.
+  const collarMesh = freezeOne(addPart(bridgeCoreGroup, yellowCollarGeo, yellowMat, [0, 0, 6.2]));
+  collarMesh.userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+
   const beamChargeOrb = Object.assign(
     addPart(bridgeCoreGroup, sph(1.4, 16, 14), mkAdditiveMat([0.45, 3.8, 0.9], 0.88), [0, 0, -0.6]),
     { visible: false }

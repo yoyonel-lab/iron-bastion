@@ -48,10 +48,30 @@ import {
   createFrigateMesh,
   getS1EnemyBakedAoGeometries,
   getS1EnemyBakedAoMaterials,
+  getS2EnemyBakedAoGeometries,
+  getS2EnemyBakedAoMaterials,
+  createCrawlerMesh,
+  createGunshipMesh,
+  createInterceptorMesh,
 } from '../src/entities/enemies.js';
 import { syncEnemyDamageVisuals } from '../src/entities/enemyDebris.js';
-import { hydrateS1EnemyBakedAoAtlases } from '../src/graphics/textures.js';
-import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import {
+  hydrateS1EnemyBakedAoAtlases,
+  hydrateS2EnemyBakedAoAtlases,
+  hydratePhotogrammetryCanyonTextures,
+} from '../src/graphics/textures.js';
+import {
+  getCanyonCliffBakedAoGeometries,
+  getDesertButteBakedAoGeometries,
+  getRiverBoulderBakedAoGeometries,
+  getCanyonBridgeBakedAoGeometries,
+  createCanyonCliff,
+  createDesertButte,
+  createRiverBoulder,
+  createCanyonBridge,
+  spawnCanyonScenery,
+} from '../src/entities/canyonScenery.js';
+import { createCanyonGoliathBoss, getCanyonGoliathBakedAoGeometries } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import {
   spawnCorridorScenery,
@@ -60,7 +80,6 @@ import {
   createSeaStack,
   getSeaStackBakedAoGeometries,
 } from '../src/entities/scenery.js';
-import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
@@ -1021,4 +1040,292 @@ test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 bind
   const dmgBinding = xfoil.userData.damageRig.bindings[0];
   assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
   assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
+});
+
+function assertAoGeosValid(geos, expectedAtlasId = null) {
+  for (const g of geos) {
+    if (expectedAtlasId) assert.equal(g.userData.aoAtlasId, expectedAtlasId);
+    const aUv = g.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+    }
+  }
+}
+
+const coplanarVertKey = (v) => `${Math.round(v.x * 500)},${Math.round(v.y * 500)},${Math.round(v.z * 500)}`;
+
+function buildEdgeTriMap(tris) {
+  const edgeTris = new Map();
+  for (let ti = 0; ti < tris.length; ti++) {
+    const p = tris[ti].p;
+    for (let e = 0; e < 3; e++) {
+      const [ka, kb] = [coplanarVertKey(p[e]), coplanarVertKey(p[(e + 1) % 3])];
+      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const list = edgeTris.get(key) || [];
+      list.push(ti);
+      edgeTris.set(key, list);
+    }
+  }
+  return edgeTris;
+}
+
+function countCoplanarChartSplits(unwrap) {
+  const triChart = new Int32Array(unwrap.tris.length);
+  for (const ch of unwrap.charts) for (const ti of ch.members) triChart[ti] = ch.id;
+  let splits = 0;
+  for (const pair of buildEdgeTriMap(unwrap.tris).values()) {
+    if (pair.length !== 2) continue;
+    const [a, b] = pair;
+    const isSplit =
+      unwrap.tris[a].gi === unwrap.tris[b].gi &&
+      triChart[a] !== triChart[b] &&
+      unwrap.tris[a].fn.dot(unwrap.tris[b].fn) > 0.995;
+    if (isSplit) splits++;
+  }
+  return splits;
+}
+
+function findFootAndSummitIndices(geo) {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  let [footIdx, summitIdx, bestY] = [-1, 0, -Infinity];
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y > bestY) [bestY, summitIdx] = [y, i];
+    if (footIdx < 0 && y > 0.2 && y < 1.5 && Math.abs(norm.getY(i)) < 0.5) footIdx = i;
+  }
+  return { footIdx, summitIdx, pos, norm };
+}
+
+test('Per-Pixel BVH AO Atlas: S2 Scenery (cliff, butte, boulder, bridge) UV2, InstancedMesh, guards & BVH', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(200);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+  assert.equal(await hydratePhotogrammetryCanyonTextures(tex, mats, { loader: okLoader }), true);
+
+  assertAoGeosValid(getCanyonCliffBakedAoGeometries(), 's2_canyon_cliff_ao');
+  assertAoGeosValid(getDesertButteBakedAoGeometries(), 's2_desert_butte_ao');
+  assertAoGeosValid(getRiverBoulderBakedAoGeometries(), 's2_river_boulder_ao');
+  assertAoGeosValid(getCanyonBridgeBakedAoGeometries(), 's2_canyon_bridge_ao');
+
+  assert.equal(tex.riverBoulderAoMap.generateMipmaps, false);
+  assert.equal(tex.canyonCliffAoMap.generateMipmaps, true);
+  assert.equal(tex.desertButteAoMap.generateMipmaps, true);
+  assert.equal(tex.canyonBridgeAoMap.generateMipmaps, true);
+  assert.ok(tex.rockS2HeightMap);
+  assert.equal(mats.canyonRockMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+  assert.equal(mats.canyonButteMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+  assert.equal(mats.canyonBoulderMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+
+  const cliff = createCanyonCliff(mats, 0);
+  const butte = createDesertButte(mats, true);
+  const boulder = createRiverBoulder(mats);
+  const bridge = createCanyonBridge(mats);
+  for (const g of [cliff, butte, boulder, bridge]) assert.deepEqual(validateBakedAoBindings(g), []);
+
+  const worldProps = new THREE.Group();
+  assert.ok(spawnCanyonScenery(worldProps, mats).length > 0);
+  assert.deepEqual(validateBakedAoBindings(worldProps), []);
+
+  const badBoulder = createRiverBoulder(mats);
+  badBoulder.children[0].userData.aoAtlasId = 'wrong_atlas';
+  assert.equal(validateBakedAoBindings(badBoulder).length, 1);
+
+  const untaggedGeo = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  untaggedGeo.setAttribute(
+    'aAoUv',
+    new THREE.Float32BufferAttribute(new Float32Array(untaggedGeo.attributes.position.count * 2).fill(0.25), 2)
+  );
+  assert.equal(validateBakedAoBindings(new THREE.Mesh(untaggedGeo, mats.canyonRockMat)).length, 1);
+  untaggedGeo.dispose();
+
+  const {
+    footIdx,
+    summitIdx,
+    pos: cPos,
+    norm: cNorm,
+  } = findFootAndSummitIndices(getCanyonCliffBakedAoGeometries()[0]);
+  const foot = inspectGroupBakedAoRays(
+    cliff,
+    new THREE.Vector3(cPos.getX(footIdx), cPos.getY(footIdx), cPos.getZ(footIdx)),
+    {
+      worldNormal: new THREE.Vector3(cNorm.getX(footIdx), cNorm.getY(footIdx), cNorm.getZ(footIdx)).normalize(),
+      maxDist: 6.5,
+      groundPlane: { y: 0, strength: 0.45 },
+    }
+  );
+  const summit = inspectGroupBakedAoRays(
+    cliff,
+    new THREE.Vector3(cPos.getX(summitIdx), cPos.getY(summitIdx), cPos.getZ(summitIdx)),
+    {
+      worldNormal: new THREE.Vector3(
+        cNorm.getX(summitIdx),
+        cNorm.getY(summitIdx),
+        cNorm.getZ(summitIdx)
+      ).normalize(),
+      maxDist: 6.5,
+      groundPlane: { y: 0, strength: 0.45 },
+    }
+  );
+  assert.ok(
+    foot && summit && foot.finalAo < summit.finalAo,
+    'canyon cliff waterline foot must be darker than summit'
+  );
+
+  bridge.updateMatrixWorld(true);
+  const underDeck = inspectGroupBakedAoRays(bridge, new THREE.Vector3(17.5, 14.3, 1.5), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    groundPlane: { y: 0, strength: 0.4 },
+  });
+  const openDeck = inspectGroupBakedAoRays(bridge, new THREE.Vector3(0, 16.0, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    groundPlane: { y: 0, strength: 0.4 },
+  });
+  assert.ok(
+    underDeck && openDeck && underDeck.hitCount > openDeck.hitCount && underDeck.finalAo < openDeck.finalAo,
+    'bridge under-deck pier junction must be strictly more occluded than open top deck'
+  );
+
+  const brUnwrap = unwrapAoAtlasGeometries(getCanyonBridgeBakedAoGeometries(), { size: 256, gutterPx: 3 });
+  assert.equal(
+    countCoplanarChartSplits(brUnwrap),
+    0,
+    'Canyon Bridge must have 0 coplanar quad splits across UV2 charts'
+  );
+
+  // Explicit contract guard: indexed geometries must throw instead of silently reading phantom triangles
+  const indexedBox = new THREE.BoxGeometry(1, 1, 1);
+  assert.throws(() => unwrapAoAtlasGeometries([indexedBox], { size: 128, gutterPx: 2 }), /non-indexed/i);
+  indexedBox.dispose();
+});
+
+test('Per-Pixel BVH AO Atlas: s2_boss_canyon_goliath_ao UV2, S1 isolation & BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(200);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+
+  const goliathGeos = getCanyonGoliathBakedAoGeometries();
+  assert.equal(goliathGeos.length, 5);
+  for (const g of goliathGeos) {
+    assert.equal(g.userData.aoAtlasId, 's2_boss_canyon_goliath_ao');
+    const aUv = g.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+    }
+  }
+  assert.notEqual(mats.goliathDeckMat, mats.darkDeckMat);
+  assert.notEqual(mats.goliathYellowMat, mats.yellowModuleMat);
+  assert.notEqual(mats.goliathArmorMat, mats.canyonBridgeMat);
+  assert.equal(tex.bossCanyonGoliathAoMap.generateMipmaps, true);
+
+  const goliath = createCanyonGoliathBoss(mats);
+  assert.deepEqual(validateBakedAoBindings(goliath.root), []);
+
+  // BVH discrimination on real Canyon Goliath hullRig vertices via localToWorld
+  goliath.root.updateMatrixWorld(true);
+  const [, darkGeo, , mesaGeo] = goliathGeos;
+  const mPos = mesaGeo.attributes.position;
+  const mNorm = mesaGeo.attributes.normal;
+  let [topIdx, bestTopY] = [0, -Infinity];
+  for (let i = 0; i < mPos.count; i++) {
+    if (mPos.getY(i) > bestTopY) [bestTopY, topIdx] = [mPos.getY(i), i];
+  }
+  const crevicePt = goliath.hullRig.localToWorld(new THREE.Vector3(1.15, 1.15, 0.2));
+  const creviceNorm = new THREE.Vector3(1, 1, 0).normalize().transformDirection(goliath.hullRig.matrixWorld);
+  const exposedPt = goliath.hullRig.localToWorld(
+    new THREE.Vector3(mPos.getX(topIdx), mPos.getY(topIdx), mPos.getZ(topIdx))
+  );
+  const exposedNorm = new THREE.Vector3(mNorm.getX(topIdx), mNorm.getY(topIdx), mNorm.getZ(topIdx))
+    .normalize()
+    .transformDirection(goliath.hullRig.matrixWorld);
+  assert.ok(darkGeo.attributes.position.count > 0);
+  const crevice = inspectGroupBakedAoRays(goliath.hullRig, crevicePt, {
+    worldNormal: creviceNorm,
+    maxDist: 7.5,
+    groundPlane: null,
+  });
+  const exposed = inspectGroupBakedAoRays(goliath.hullRig, exposedPt, {
+    worldNormal: exposedNorm,
+    maxDist: 7.5,
+    groundPlane: null,
+  });
+  assert.ok(
+    crevice && exposed && crevice.hitCount > exposed.hitCount && crevice.finalAo < exposed.finalAo,
+    `goliath beam-hull crevice (${crevice?.finalAo?.toFixed(2)}, ${crevice?.hitCount} hits) must be darker than exposed pod crest (${exposed?.finalAo?.toFixed(2)}, ${exposed?.hitCount} hits)`
+  );
+});
+
+test('Per-Pixel BVH AO Atlas: S2 enemies (crawler, gunship, interceptor) 128² R8, dmgMat & BVH', async () => {
+  const tex = buildTextures({ size: 64 });
+  const enemyMats = getS2EnemyBakedAoMaterials(tex);
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(180);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateS2EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
+  assert.equal(tex.enemyCrawlerAoMap.generateMipmaps, false);
+  assert.equal(tex.enemyGunshipAoMap.generateMipmaps, false);
+  assert.equal(tex.enemyInterceptorAoMap.generateMipmaps, false);
+
+  const geos = getS2EnemyBakedAoGeometries(tex);
+  for (const groupGeos of Object.values(geos)) {
+    for (const g of groupGeos) {
+      const aUv = g.attributes.aAoUv;
+      assert.ok(aUv && aUv.count > 0);
+      for (let i = 0; i < aUv.count; i++) {
+        const u = aUv.getX(i);
+        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+      }
+    }
+  }
+
+  const crawler = createCrawlerMesh(tex);
+  const gunship = createGunshipMesh(tex);
+  const interceptor = createInterceptorMesh(tex);
+  for (const m of [crawler, gunship, interceptor]) assert.deepEqual(validateBakedAoBindings(m), []);
+
+  syncEnemyDamageVisuals({ mesh: gunship, hitFlash: 0.1, scorch: 0.5, detachedMask: 3 });
+  const dmgBindings = gunship.userData.damageRig.bindings;
+  assert.equal(dmgBindings.length, 2);
+  for (const b of dmgBindings) {
+    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyGunshipAoMap);
+  }
+
+  // BVH discrimination on Crawler (turret-hull joint vs open turret crown)
+  crawler.updateMatrixWorld(true);
+  const joint = inspectGroupBakedAoRays(crawler, new THREE.Vector3(0.7, 0.85, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 2.8,
+    groundPlane: null,
+  });
+  const crown = inspectGroupBakedAoRays(crawler, new THREE.Vector3(0, 1.38, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 2.8,
+    groundPlane: null,
+  });
+  assert.ok(
+    joint && crown && joint.hitCount > crown.hitCount && joint.finalAo < crown.finalAo,
+    'crawler turret-hull joint must be strictly more occluded than open turret crown'
+  );
 });

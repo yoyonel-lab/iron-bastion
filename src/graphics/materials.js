@@ -362,6 +362,12 @@ const PBR_SPECS = [
   ['radomeMat', 'radome', 'radome', 0.44, 0.04, 0.72, null, 0, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
+  ['canyonButteMat', 'canyonCliff', 'rock', 0.92, 0.04, 0.92, null, 1, 1, 0],
+  ['canyonBoulderMat', 'canyonCliff', 'rock', 0.92, 0.04, 0.92, null, 1, 1, 0],
+  ['canyonBridgeYellowMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
+  ['goliathArmorMat', 'canyonBridge', 'armor', 0.46, 0.36, 0.82, null, 1, 1, 0],
+  ['goliathDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
+  ['goliathYellowMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['canyonCliffMat', 'canyonCliff', 'rock', 0.98, 0.04, 0.95, null, 1, 1, 0],
   ['canyonMesaMat', 'canyonMesa', 'rock', 0.98, 0.03, 0.95, null, 1, 1, 0],
   ['canyonRockMat', 'canyonCliff', 'rock', 0.92, 0.04, 0.92, null, 1, 1, 0],
@@ -412,6 +418,13 @@ function createJungleMistMat() {
 }
 
 const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.62 };
+const CANYON_ROCK_EXTRA = {
+  vertexColors: true,
+  normalScale: [1.35, 1.35],
+  pomScaleMult: 2.2,
+  detailNormal: true,
+  envMapIntensity: 0.65,
+};
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
@@ -425,15 +438,12 @@ const PBR_EXTRAS = {
     detailNormal: true,
     envMapIntensity: 0.85,
   },
-  canyonRockMat: {
-    vertexColors: true,
-    normalScale: [1.35, 1.35],
-    pomScaleMult: 2.2,
-    detailNormal: true,
-    envMapIntensity: 0.65,
-  },
+  canyonRockMat: CANYON_ROCK_EXTRA,
+  canyonButteMat: CANYON_ROCK_EXTRA,
+  canyonBoulderMat: CANYON_ROCK_EXTRA,
   canyonCliffMat: MATTE_ORGANIC_EXTRA,
   canyonMesaMat: MATTE_ORGANIC_EXTRA,
+  goliathArmorMat: { envMapIntensity: 0.9 },
   jungleCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   jungleCanopyMidMat: MATTE_ORGANIC_EXTRA,
   jungleCanopySunMat: MATTE_ORGANIC_EXTRA,

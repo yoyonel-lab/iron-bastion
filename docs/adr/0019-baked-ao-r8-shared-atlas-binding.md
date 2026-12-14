@@ -2,7 +2,7 @@
 
 - **Statut** : Accepté _(amendé en cours de PR #113 : Phase 1 = 1 map `256²` R8 dédiée par entité ; packing `subRect` requalifié en optimisation conditionnelle Phase 2)_
 - **Date** : 2026-12-14
-- **Portée (PR #113)** : `materials.js`, `aoAtlasUnwrapper.js`, `aoTextures.js`, `aoBaker.js`, `textures.js`, `vramAudit.js`, `bake_ao_atlases.mjs`, `ArwingRig.js`, `scenery.js`, `sceneryLod.js`, `SceneryMaterialsInspector.vue`
+- **Portée (PR #113 → S2)** : `materials.js`, `aoAtlasUnwrapper.js`, `aoTextures.js`, `aoBaker.js`, `textures.js`, `vramAudit.js`, `bake_ao_atlases.mjs`, `ArwingRig.js`, `scenery.js`, `canyonScenery.js`, `IronBastionBoss.js`, `CanyonGoliathBoss.js`, `enemies.js`, `sceneryLod.js`, `GraphicEngine.js`, `main.js`, `SceneryMaterialsInspector.vue`, `ThreeModelViewer.vue`
 
 ## 1. Contexte
 
@@ -43,11 +43,12 @@ float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>0.0005)?texture2D(uBakedAoMap,vAoUv)
 
 ### 2.3 Bilan Budget VRAM `MOBILE` (`42.00 MB` max)
 
-| Étape / Composant actif                                                                                       | Format / Taille              |     VRAM R8 mipmappée      |              Total `MOBILE` (`audit:vram`)               | Marge restante |
-| :------------------------------------------------------------------------------------------------------------ | :--------------------------- | :------------------------: | :------------------------------------------------------: | :------------: |
-| Baseline PR #112 (`s1_radar_bastion` seul)                                                                    | `1× 256²` R8                 |  `85.3 KB` _(non tracé)_   |                        `39.34 MB`                        |   `2.66 MB`    |
-| **Livré PR #113+#115 — Phase 1 S1 complète** (Arwing + SBX-1 + Oil Rig + Sea Stacks + Boss S1 + 3 ennemis S1) | **`5× 256²` + `3× 128²` R8** | **`474.7 KB` (`0.46 MB`)** | **`40.02 MB`** _(incl. VBO `aAoUv`, `128²` sans mipmap)_ | **`1.98 MB`**  |
-| Projection Phase 2 (si swap secteur S1→S2→S3 + packing)                                                       | `<= 512 KB` pic actif        |        `<= 0.50 MB`        |                 `<= 40.10 MB` _(estimé)_                 |  `>= 1.90 MB`  |
+| Étape / Composant actif                                                                                       | Format / Taille              |     VRAM R8 mipmappée      |              Total `MOBILE` (`audit:vram`)               |             Marge restante              |
+| :------------------------------------------------------------------------------------------------------------ | :--------------------------- | :------------------------: | :------------------------------------------------------: | :-------------------------------------: |
+| Baseline PR #112 (`s1_radar_bastion` seul)                                                                    | `1× 256²` R8                 |  `85.3 KB` _(non tracé)_   |                        `39.34 MB`                        |                `2.66 MB`                |
+| **Livré PR #113+#115 — Phase 1 S1 complète** (Arwing + SBX-1 + Oil Rig + Sea Stacks + Boss S1 + 3 ennemis S1) | `5× 256²` + `3× 128²` R8     |   `474.7 KB` (`0.46 MB`)   |   `40.02 MB` _(incl. VBO `aAoUv`, `128²` sans mipmap)_   |                `1.98 MB`                |
+| **Livré Phase 1 S1+S2 complète** (+ Cliff, Butte, Boulder, Bridge, Goliath, Crawler, Gunship, Interceptor)    | **`9× 256²` + `7× 128²` R8** | **`879.9 KB` (`0.86 MB`)** | **`40.46 MB`** _(incl. VBO `aAoUv`, `128²` sans mipmap)_ | **`1.54 MB`** _(alerte S3 `< 0.80 MB`)_ |
+| Projection Phase 2 (si swap secteur S1→S2→S3 + packing)                                                       | `<= 512 KB` pic actif        |        `<= 0.50 MB`        |                 `<= 40.10 MB` _(estimé)_                 |              `>= 1.90 MB`               |
 
 ## 3. Compromis (Tradeoffs)
 
@@ -69,4 +70,9 @@ float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>0.0005)?texture2D(uBakedAoMap,vAoUv)
    - `s1_boss_iron_bastion_ao.webp` (`256²` R8, `darkDeckMat`/`reliefArmorMat`/`yellowModuleMat`, `40.6 cm/px` ; barbettes/rotors/volets destructibles exclus volontairement des occluders statiques pour éviter les empreintes fantômes après destruction).
    - 3 ennemis S1 compacts `128²` R8 (`s1_enemy_xfoil_ao.webp` `5.7 cm/px`, `s1_enemy_skimmer_ao.webp` `7.0 cm/px`, `s1_enemy_frigate_ao.webp` `15.8 cm/px`) en échantillonnage bilinéaire (`mipmaps: false`, `16.0 KB` VRAM/atlas, `0 %` bleeding inter-charts aux mips 2–3) avec partage `sharedBakedAoUniforms` entre `baseMat` et `dmgMat` (`+0` shader, `0` flash AO en dégâts).
    - **Invariant Phase 2 (`validateBakedAoBindings`)** : tout mesh portant `aAoUv` sur un matériau à `uBakedAoWeight > 0.5` **doit** déclarer un tag `aoAtlasId` explicite (détection immédiate d'un sampling involontaire sur matériau partagé).
-3. **Phase 2 (S2/S3 + optimisation conditionnelle)** : résolution matériaux partagés S2/S3 (`subRect` ou dédoublement ciblé selon budget shaders/VRAM), swap VRAM inter-secteurs, matrice perf Desktop + Android ADB Brave 120 Hz + vidéos `.mp4`.
+3. **Phase 1 S2 complétée (8 maps indépendantes, 0 packing — Livré)** :
+   - Décors S2 : `s2_canyon_cliff_ao.webp` (`256²` mip, `canyonRockMat`, BVH isolé V0/V1/V2, `59.6 cm/px`), `s2_desert_butte_ao.webp` (`256²` mip, `canyonButteMat`, BVH isolé `tall`/`short`, `25.7 cm/px`), `s2_river_boulder_ao.webp` (`128²` sans mipmap, `canyonBoulderMat`, `13.2 cm/px`), `s2_canyon_bridge_ao.webp` (`256²` mip, `canyonBridgeMat`/`canyonBridgeStoneMat`/`canyonBridgeYellowMat`, `39.7 cm/px`, strobes & mousse exclus).
+   - Boss S2 : `s2_boss_canyon_goliath_ao.webp` (`256²` mip, `groundPlane: null` aérien, coque statique `hullRig` + col jaune core sur `goliathArmorMat`/`goliathDeckMat`/`canyonCliffMat`/`canyonMesaMat`/`goliathYellowMat`, `30.4 cm/px` ; barbettes/volets/core destructibles exclus, zéro conflit Boss S1/Bridge, `+0` shader).
+   - Ennemis S2 (`128²` sans mipmap) : `s2_enemy_crawler_ao.webp` (`8.2 cm/px`), `s2_enemy_gunship_ao.webp` (`11.9 cm/px`, `gunshipMat` + `gunshipDarkMat`, rotors exclus), `s2_enemy_interceptor_ao.webp` (`6.7 cm/px`), liés via `api.bindS2EnemiesBakedAo` (`enemiesS2` / `sector-2`).
+   - Baker parallèle `node:worker_threads` dans `bake_ao_atlases.mjs` (`18.61 s → 6.45 s` sur 8 workers, `2.88×`, écriture atomique `.tmp.webp` + `renameSync`, garde `exit` anti-hang, `0` drift SHA-256) + correctif `pipeline v3` dans `aoAtlasUnwrapper.js` (BFS prioritaire coplanaire `dot > 0.995` sans coupure `maxPatchTris`, garde explicite sur géométrie indexée : splits coplanaires `258 → 35` sur les 16 atlas, `0` sur `CanyonBridge`/`Goliath`/`Cliff`/`Butte`/`OilRig`). **Compromis mesuré `v2 → v3`** : légère perte de densité texel sur 3 atlas S1 re-bakés (`arwing_mk4` `9.9 → 10.4 cm/px`, `fillPct 25.6 → 23.5 %` ; `s1_sea_stacks` `28.3 → 30.7 cm/px` ; `s1_oil_rig` `44.4 → 44.8 cm/px`) acceptée pour supprimer les coutures diagonales AO sur les quads plats.
+4. **Phase 1 S3 → Phase 2 (optimisation globale)** : compléter Phase 1 sur S3 (1 map dédiée par entité S3 ; marge `MOBILE` actuelle `1.54 MB`, ~`0.4–0.5 MB` attendus pour S3 — **seuil d'alerte `< 0.80 MB`** déclenchant le swap inter-secteurs Phase 2), puis optimiser en Phase 2 (packing conditionnel `subRect`, swap VRAM inter-secteurs, matrice perf Desktop + Android ADB Brave 120 Hz + vidéos `.mp4`).

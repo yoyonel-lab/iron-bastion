@@ -7,9 +7,11 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import {
@@ -25,15 +27,22 @@ import {
 } from '../src/entities/scenery.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { getIronBastionBakedAoGeometries } from '../src/entities/IronBastionBoss.js';
-import { getS1EnemyBakedAoGeometries } from '../src/entities/enemies.js';
+import { getS1EnemyBakedAoGeometries, getS2EnemyBakedAoGeometries } from '../src/entities/enemies.js';
+import {
+  getCanyonCliffBakedAoGeometries,
+  getDesertButteBakedAoGeometries,
+  getRiverBoulderBakedAoGeometries,
+  getCanyonBridgeBakedAoGeometries,
+} from '../src/entities/canyonScenery.js';
+import { getCanyonGoliathBakedAoGeometries } from '../src/entities/CanyonGoliathBoss.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(REPO_ROOT, 'assets', 'ao');
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 
-/** Bump whenever sampling/curve/denoise/dilation algorithm changes so `ao:bake:check` catches stale atlases. */
-const BAKE_PIPELINE_VERSION = 2;
+/** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
+const BAKE_PIPELINE_VERSION = 3;
 const AO_BAKE_DEFAULTS = Object.freeze({
   ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
@@ -138,6 +147,80 @@ const AO_ATLAS_SPECS = [
     buildGeos() {
       return getS1EnemyBakedAoGeometries({}).frigate;
     },
+  },
+  {
+    id: 's2_canyon_cliff',
+    size: 256,
+    nRays: 64,
+    maxDist: 6.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.45 },
+    separateBvhPerGeo: true,
+    buildGeos: () => getCanyonCliffBakedAoGeometries(),
+  },
+  {
+    id: 's2_desert_butte',
+    size: 256,
+    nRays: 64,
+    maxDist: 6.0,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.45 },
+    separateBvhPerGeo: true,
+    buildGeos: () => getDesertButteBakedAoGeometries(),
+  },
+  {
+    id: 's2_river_boulder',
+    size: 128,
+    nRays: 64,
+    maxDist: 3.5,
+    gutterPx: 2,
+    groundPlane: { y: 0, strength: 0.48 },
+    buildGeos: () => getRiverBoulderBakedAoGeometries(),
+  },
+  {
+    id: 's2_canyon_bridge',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.4 },
+    buildGeos: () => getCanyonBridgeBakedAoGeometries(),
+  },
+  {
+    id: 's2_boss_canyon_goliath',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: null,
+    buildGeos: () => getCanyonGoliathBakedAoGeometries(),
+  },
+  {
+    id: 's2_enemy_crawler',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.8,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS2EnemyBakedAoGeometries({}).crawler,
+  },
+  {
+    id: 's2_enemy_gunship',
+    size: 128,
+    nRays: 64,
+    maxDist: 3.8,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS2EnemyBakedAoGeometries({}).gunship,
+  },
+  {
+    id: 's2_enemy_interceptor',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.4,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS2EnemyBakedAoGeometries({}).interceptor,
   },
 ];
 
@@ -418,16 +501,19 @@ function bakeSpec(spec, geos, extraOccluders = []) {
 function writeGrayscaleWebp(bytes, size, outPath) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const rawPath = `${outPath}.raw`;
+  const tmpPath = `${outPath}.tmp.webp`;
   fs.writeFileSync(rawPath, Buffer.from(bytes));
   try {
     execFileSync('python3', [
       '-c',
-      `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(outPath)}, 'WEBP', quality=90, method=6)`,
+      `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(tmpPath)}, 'WEBP', quality=90, method=6)`,
     ]);
+    fs.renameSync(tmpPath, outPath);
   } catch (err) {
     throw new Error(`[ao:bake] python3 + Pillow requis pour encoder ${outPath}: ${err.message}`, { cause: err });
   } finally {
     if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
+    if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
   }
   return fs.statSync(outPath).size;
 }
@@ -453,43 +539,114 @@ function verifyAtlasEntry(spec, manifest, mats) {
   return null;
 }
 
-function main() {
-  const checkMode = process.argv.includes('--check');
-  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
-  if (checkMode) {
-    if (!fs.existsSync(MANIFEST_PATH)) {
-      console.error('[ao:bake:check] Missing assets/ao/manifest.json — run `task ao:bake`');
-      process.exit(1);
+function bakeAndWriteSpec(spec, mats) {
+  const geos = spec.buildGeos(mats);
+  const extra = spec.buildOccluders?.(mats) || [];
+  const { bytes, meta } = bakeSpec(spec, geos, extra);
+  const outPath = path.join(OUT_DIR, meta.file);
+  meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
+  meta.webpSha256 = sha256File(outPath);
+  return meta;
+}
+
+function resolveJobCount() {
+  const arg = process.argv.find((a) => a.startsWith('--jobs='));
+  const rawStr = arg ? arg.slice(7) : process.env.AO_BAKE_JOBS;
+  const fallback = os.availableParallelism?.() || os.cpus().length || 1;
+  if (rawStr === undefined || rawStr === '') return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+  const raw = Number(rawStr);
+  if (!Number.isFinite(raw) || raw < 1) {
+    console.warn(`[ao:bake] invalid jobs value "${rawStr}", falling back to ${fallback}`);
+    return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+  }
+  return Math.max(1, Math.min(Math.floor(raw), AO_ATLAS_SPECS.length));
+}
+
+function runParallelBake(jobs) {
+  // Schedule 256² atlases before 128² (LPT greedy) so heavy bakes start at t=0 and never tail-block.
+  const queue = AO_ATLAS_SPECS.map((s, idx) => ({ idx, weight: s.size })).sort((a, b) => b.weight - a.weight);
+  const rows = new Array(AO_ATLAS_SPECS.length);
+  const scriptUrl = new URL(import.meta.url);
+  let cursor = 0;
+  let remaining = queue.length;
+  let settled = false;
+
+  return new Promise((resolve, reject) => {
+    const workers = [];
+    const activeSpecByWorker = new Map();
+    const shutdown = (err) => {
+      if (settled) return;
+      settled = true;
+      for (const w of workers) w.terminate();
+      if (err) reject(err);
+      else resolve(rows);
+    };
+    const assignNext = (w) => {
+      if (cursor >= queue.length) return;
+      const specIdx = queue[cursor++].idx;
+      activeSpecByWorker.set(w, specIdx);
+      w.postMessage(specIdx);
+    };
+    for (let i = 0; i < jobs; i++) {
+      const w = new Worker(scriptUrl);
+      workers.push(w);
+      w.on('message', ({ specIdx, meta }) => {
+        activeSpecByWorker.delete(w);
+        rows[specIdx] = meta;
+        if (--remaining === 0) shutdown(null);
+        else assignNext(w);
+      });
+      w.on('error', shutdown);
+      w.on('exit', (code) => {
+        if (!settled && remaining > 0) {
+          const idx = activeSpecByWorker.get(w);
+          const id = idx !== undefined ? AO_ATLAS_SPECS[idx]?.id : 'idle';
+          shutdown(new Error(`[ao:bake] worker exited prematurely (code=${code}, spec=${id})`));
+        }
+      });
+      assignNext(w);
     }
-    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-    if (manifest.pipelineVersion !== BAKE_PIPELINE_VERSION) {
-      console.error(
-        `[ao:bake:check] Pipeline version drift: manifest=${manifest.pipelineVersion}, live=${BAKE_PIPELINE_VERSION} — run \`task ao:bake\``
-      );
-      process.exit(1);
-    }
-    for (const spec of AO_ATLAS_SPECS) {
-      const err = verifyAtlasEntry(spec, manifest, mats);
-      if (err) {
-        console.error(`[ao:bake:check] ${err} — run \`task ao:bake\``);
-        process.exit(1);
-      }
-    }
-    console.log(
-      `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlas verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 geometry/params/checksum drift)`
+  });
+}
+
+function runCheckMode(mats) {
+  if (!fs.existsSync(MANIFEST_PATH)) {
+    console.error('[ao:bake:check] Missing assets/ao/manifest.json — run `task ao:bake`');
+    process.exit(1);
+  }
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  if (manifest.pipelineVersion !== BAKE_PIPELINE_VERSION) {
+    console.error(
+      `[ao:bake:check] Pipeline version drift: manifest=${manifest.pipelineVersion}, live=${BAKE_PIPELINE_VERSION} — run \`task ao:bake\``
     );
+    process.exit(1);
+  }
+  for (const spec of AO_ATLAS_SPECS) {
+    const err = verifyAtlasEntry(spec, manifest, mats);
+    if (err) {
+      console.error(`[ao:bake:check] ${err} — run \`task ao:bake\``);
+      process.exit(1);
+    }
+  }
+  console.log(
+    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlas verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 geometry/params/checksum drift)`
+  );
+}
+
+async function main() {
+  if (process.argv.includes('--check')) {
+    runCheckMode(createMaterialLibrary(createNullTextures(), { value: 0 }));
     return;
   }
-
-  const rows = [];
-  for (const spec of AO_ATLAS_SPECS) {
-    const geos = spec.buildGeos(mats);
-    const extra = spec.buildOccluders?.(mats) || [];
-    const { bytes, meta } = bakeSpec(spec, geos, extra);
-    const outPath = path.join(OUT_DIR, meta.file);
-    meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
-    meta.webpSha256 = sha256File(outPath);
-    rows.push(meta);
+  const tStart = performance.now();
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const jobs = resolveJobCount();
+  let rows;
+  if (jobs <= 1) {
+    const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+    rows = AO_ATLAS_SPECS.map((spec) => bakeAndWriteSpec(spec, mats));
+  } else {
+    rows = await runParallelBake(jobs);
   }
   const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
@@ -497,8 +654,18 @@ function main() {
     JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: manifestAtlases }, null, 2) +
       '\n'
   );
+  const wallSec = ((performance.now() - tStart) / 1000).toFixed(2);
   console.table(rows);
-  console.log(`Baked ${rows.length} AO atlas(es) -> assets/ao/`);
+  console.log(
+    `Baked ${rows.length} AO atlas(es) -> assets/ao/ in ${wallSec}s (${jobs} worker${jobs > 1 ? 's' : ''})`
+  );
 }
 
-main();
+if (isMainThread) {
+  main();
+} else {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  parentPort.on('message', (specIdx) => {
+    parentPort.postMessage({ specIdx, meta: bakeAndWriteSpec(AO_ATLAS_SPECS[specIdx], mats) });
+  });
+}

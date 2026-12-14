@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "pipelineVersion": 2,
+  "pipelineVersion": 3,
   "atlases": [
     {
       "id": "s1_radar_bastion",
@@ -18,7 +18,7 @@
       "fillPct": 33.7,
       "vramR8KB": 85.3,
       "geomHash": "0xb28f5909",
-      "paramsHash": "5c468b57aab774d0",
+      "paramsHash": "88aa0ff3c60f0f54",
       "webpKB": 13.8,
       "webpSha256": "c11d20ce127dacef0e8dd38b4c7b758eaa07252fd8ce53a699d312317ff4e15b"
     },
@@ -32,15 +32,15 @@
         "y": 0,
         "strength": 0.38
       },
-      "charts": 286,
+      "charts": 294,
       "tris": 1228,
-      "cmPerPx": 44.4,
-      "fillPct": 26.4,
+      "cmPerPx": 44.8,
+      "fillPct": 26,
       "vramR8KB": 85.3,
       "geomHash": "0xf9c08d05",
-      "paramsHash": "77d043d8613d769e",
+      "paramsHash": "b06bbd53646ac460",
       "webpKB": 12.3,
-      "webpSha256": "c5f40b1eb2fc1f19e5dc3a01b36e666b8390c45836e38752f00584e4edc09436"
+      "webpSha256": "d1220cc7ac069d973c33ad05fa5275f9348abccc584183437b9f8f5a73555c20"
     },
     {
       "id": "arwing_mk4",
@@ -49,15 +49,15 @@
       "nRays": 64,
       "maxDist": 3.2,
       "groundPlane": null,
-      "charts": 620,
+      "charts": 602,
       "tris": 5504,
-      "cmPerPx": 9.9,
-      "fillPct": 25.6,
+      "cmPerPx": 10.4,
+      "fillPct": 23.5,
       "vramR8KB": 85.3,
       "geomHash": "0xd22d7d81",
-      "paramsHash": "0898f5cb45dcbd02",
-      "webpKB": 15.1,
-      "webpSha256": "0ea55c9dcbe94657c8ca32915bd8e2df04419c3ab8f8d4e40ca21cb3cc519f9a"
+      "paramsHash": "72a9c0e19f4bec0e",
+      "webpKB": 14.4,
+      "webpSha256": "d9c2176d98d8bbc702e24155878e81a491c71010ec704b46be0bfd8f20927a51"
     },
     {
       "id": "s1_sea_stacks",
@@ -69,15 +69,15 @@
         "y": 0,
         "strength": 0.48
       },
-      "charts": 56,
+      "charts": 52,
       "tris": 704,
-      "cmPerPx": 28.3,
-      "fillPct": 32.2,
+      "cmPerPx": 30.7,
+      "fillPct": 27.4,
       "vramR8KB": 85.3,
       "geomHash": "0x7aef6d37",
-      "paramsHash": "3f8c4201b3ddf28c",
-      "webpKB": 6.9,
-      "webpSha256": "d61f59128afe1848dfc62e8261b5bd7e0818ab34a2581106aff458ea2c3c3460"
+      "paramsHash": "898b4f80f76c4cdc",
+      "webpKB": 6.5,
+      "webpSha256": "7cfaee3605b0b3d08b6a83a6cbe59abf2c30d7130511d05e57e5d55efe4664dd"
     },
     {
       "id": "s1_boss_iron_bastion",
@@ -95,9 +95,9 @@
       "fillPct": 28.2,
       "vramR8KB": 85.3,
       "geomHash": "0x08983bea",
-      "paramsHash": "c7f61ac3916b9b35",
+      "paramsHash": "c08805ed7eff0fe7",
       "webpKB": 5.6,
-      "webpSha256": "87825af085a578e0fb1ad160476bda391b8502a362ca78da0b9323ef9721e4c1"
+      "webpSha256": "afa2b8559680408e09957653e94d9d746ad6311fecdbbb961792d8ea92797773"
     },
     {
       "id": "s1_enemy_xfoil",
@@ -112,9 +112,9 @@
       "fillPct": 40,
       "vramR8KB": 16,
       "geomHash": "0x11e24ef8",
-      "paramsHash": "ecc3cf746d7f8a29",
+      "paramsHash": "ad9122628f896bb2",
       "webpKB": 2.7,
-      "webpSha256": "59f081fb40eb9aa42c74ebcf97d7e35c84dc0fc07028cc5dc8902d0f92b782ee"
+      "webpSha256": "d119a335a12507d942d523c842006cd6e113e0584c00b0cf3bacc4f47057861e"
     },
     {
       "id": "s1_enemy_skimmer",
@@ -129,9 +129,9 @@
       "fillPct": 26.4,
       "vramR8KB": 16,
       "geomHash": "0xefd477d3",
-      "paramsHash": "51ec8a8fe3a500b9",
+      "paramsHash": "0bab1cbac60e8a20",
       "webpKB": 1.9,
-      "webpSha256": "d53bdffe6bc070dd71df68f07390b9d6e43d0f0e07fbd6f0d917b4b17b4ff87b"
+      "webpSha256": "c44ac8988e2e3d65455098352d572e03fdbd01b8834d704af67303299a0b5355"
     },
     {
       "id": "s1_enemy_frigate",
@@ -146,9 +146,157 @@
       "fillPct": 45.2,
       "vramR8KB": 16,
       "geomHash": "0x0022692e",
-      "paramsHash": "86f24664e46f0cf6",
+      "paramsHash": "98bbbc14264537ff",
       "webpKB": 3.1,
       "webpSha256": "4699130409db74195d981b52d638dd99f92713799ccf2da81441cc47ac6a2eb6"
+    },
+    {
+      "id": "s2_canyon_cliff",
+      "file": "s2_canyon_cliff_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 6.5,
+      "groundPlane": {
+        "y": 0,
+        "strength": 0.45
+      },
+      "charts": 65,
+      "tris": 1056,
+      "cmPerPx": 59.6,
+      "fillPct": 36.8,
+      "vramR8KB": 85.3,
+      "geomHash": "0xd8389de2",
+      "paramsHash": "9444d65200aa9d8f",
+      "webpKB": 9,
+      "webpSha256": "f932ba8fa7ba3e15ad0ce17d7db4aabc93e98f3c8fba5f713d07c11b3968a7bc"
+    },
+    {
+      "id": "s2_desert_butte",
+      "file": "s2_desert_butte_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 6,
+      "groundPlane": {
+        "y": 0,
+        "strength": 0.45
+      },
+      "charts": 34,
+      "tris": 640,
+      "cmPerPx": 25.7,
+      "fillPct": 24,
+      "vramR8KB": 85.3,
+      "geomHash": "0x86ffb6a9",
+      "paramsHash": "1a376800d0b11daf",
+      "webpKB": 5.7,
+      "webpSha256": "1b64667786016fd6215e48faf192025d9814efee42de5d2807343807992bc8ab"
+    },
+    {
+      "id": "s2_river_boulder",
+      "file": "s2_river_boulder_ao.webp",
+      "size": 128,
+      "nRays": 64,
+      "maxDist": 3.5,
+      "groundPlane": {
+        "y": 0,
+        "strength": 0.48
+      },
+      "charts": 15,
+      "tris": 288,
+      "cmPerPx": 13.2,
+      "fillPct": 33.6,
+      "vramR8KB": 16,
+      "geomHash": "0x99aadae7",
+      "paramsHash": "3c03e13adbdfd0f6",
+      "webpKB": 1.9,
+      "webpSha256": "9ff97a53a5c55631b13ae34dd3e3348b34275d4989e159c1360f249fe7cf7bfc"
+    },
+    {
+      "id": "s2_canyon_bridge",
+      "file": "s2_canyon_bridge_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 7.5,
+      "groundPlane": {
+        "y": 0,
+        "strength": 0.4
+      },
+      "charts": 75,
+      "tris": 376,
+      "cmPerPx": 39.7,
+      "fillPct": 18.9,
+      "vramR8KB": 85.3,
+      "geomHash": "0xf33beecd",
+      "paramsHash": "af719934ee94d378",
+      "webpKB": 6.1,
+      "webpSha256": "dc9e1acdaaaee24ca8cd1d3c5497e45fafa44d6f3b573d1c61c31856ed59cbe8"
+    },
+    {
+      "id": "s2_boss_canyon_goliath",
+      "file": "s2_boss_canyon_goliath_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 7.5,
+      "groundPlane": null,
+      "charts": 169,
+      "tris": 1704,
+      "cmPerPx": 30.4,
+      "fillPct": 33.7,
+      "vramR8KB": 85.3,
+      "geomHash": "0xd87538fd",
+      "paramsHash": "796e95418337509f",
+      "webpKB": 15.3,
+      "webpSha256": "bfe1765dc90750efcc303c21ead14d340d66d4615678b4d4164ee5740ff5c648"
+    },
+    {
+      "id": "s2_enemy_crawler",
+      "file": "s2_enemy_crawler_ao.webp",
+      "size": 128,
+      "nRays": 64,
+      "maxDist": 2.8,
+      "groundPlane": null,
+      "charts": 24,
+      "tris": 128,
+      "cmPerPx": 8.2,
+      "fillPct": 40.3,
+      "vramR8KB": 16,
+      "geomHash": "0x0356d8b3",
+      "paramsHash": "0bab1cbac60e8a20",
+      "webpKB": 1.9,
+      "webpSha256": "a1028f229cf628816f31284ab231f0330cd6131829d3c3f1596f22e21635be76"
+    },
+    {
+      "id": "s2_enemy_gunship",
+      "file": "s2_enemy_gunship_ao.webp",
+      "size": 128,
+      "nRays": 64,
+      "maxDist": 3.8,
+      "groundPlane": null,
+      "charts": 28,
+      "tris": 192,
+      "cmPerPx": 11.9,
+      "fillPct": 34.9,
+      "vramR8KB": 16,
+      "geomHash": "0x74f1aa30",
+      "paramsHash": "231d8f1eb5ec74cd",
+      "webpKB": 2.4,
+      "webpSha256": "fa47d797114fea23661cf0d976fa94577554c0164394bfa2f42f6c5ba0505fc7"
+    },
+    {
+      "id": "s2_enemy_interceptor",
+      "file": "s2_enemy_interceptor_ao.webp",
+      "size": 128,
+      "nRays": 64,
+      "maxDist": 2.4,
+      "groundPlane": null,
+      "charts": 14,
+      "tris": 96,
+      "cmPerPx": 6.7,
+      "fillPct": 23,
+      "vramR8KB": 16,
+      "geomHash": "0x9993ab17",
+      "paramsHash": "83744cfa7621d967",
+      "webpKB": 1.4,
+      "webpSha256": "b2a44648126d9ed21efd9d49b9a87fc4121c24ac3535d3bb49610c7910472a6b"
     }
   ]
 }

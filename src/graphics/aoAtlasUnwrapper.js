@@ -21,6 +21,11 @@ function readTriNormal(norm, i, nMat) {
 }
 
 function appendGeoTriangles(tris, gi, geo, matrix, scratch) {
+  if (geo?.index) {
+    throw new Error(
+      '[aoAtlasUnwrapper] extractAtlasTriangles requires non-indexed geometry (call toNonIndexed() first)'
+    );
+  }
   const pos = geo?.attributes?.position;
   const norm = geo?.attributes?.normal;
   if (!pos || !norm) return;
@@ -77,21 +82,24 @@ function buildEdgeAdjacency(tris) {
   return map;
 }
 
+const COPLANAR_DOT = 0.995;
+
 function tryAcceptNeighbor(cur, nb, state, cfg) {
-  const { tris, visited, queue, members, avgN, seedN } = state;
+  const { tris, visited, flatQueue, curvedQueue, members, avgN, seedN } = state;
   if (visited[nb] || tris[nb].gi !== tris[cur].gi) return;
   const dSeed = tris[nb].fn.dot(seedN);
-  const allowFlat = state.isFlat && dSeed > cfg.flatDot;
+  const dCur = tris[nb].fn.dot(tris[cur].fn);
+  // Coplanar twins bypass maxPatchTris (preventing diagonal quad splits) while dSeed > patchDot caps angular drift (~54.5°).
+  const isCoplanar = dCur > COPLANAR_DOT;
+  const allowFlat = (state.isFlat && dSeed > cfg.flatDot) || (isCoplanar && dSeed > cfg.patchDot);
+  const pending = flatQueue.length - state.fHead + (curvedQueue.length - state.cHead);
   const allowPatch =
-    !allowFlat &&
-    dSeed > cfg.patchDot &&
-    tris[nb].fn.dot(tris[cur].fn) > 0.65 &&
-    members.length + (queue.length - state.qHead) < cfg.maxPatchTris;
+    !allowFlat && dSeed > cfg.patchDot && dCur > 0.65 && members.length + pending < cfg.maxPatchTris;
   if (!allowFlat && !allowPatch) return;
   if (!allowFlat) state.isFlat = false;
   visited[nb] = 1;
   avgN.addScaledVector(tris[nb].fn, tris[nb].area);
-  queue.push(nb);
+  (allowFlat ? flatQueue : curvedQueue).push(nb);
 }
 
 function enqueueChartNeighbors(cur, state, cfg) {
@@ -109,16 +117,19 @@ function growChart(seed, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris
     tris,
     edgeMap,
     visited,
-    queue: [seed],
-    qHead: 0,
+    flatQueue: [seed],
+    curvedQueue: [],
+    fHead: 0,
+    cHead: 0,
     members: [],
     seedN: tris[seed].fn,
     avgN: tris[seed].fn.clone(),
     isFlat: true,
   };
   const cfg = { flatDot, patchDot, maxPatchTris };
-  while (state.qHead < state.queue.length) {
-    const cur = state.queue[state.qHead++];
+  while (state.fHead < state.flatQueue.length || state.cHead < state.curvedQueue.length) {
+    const cur =
+      state.fHead < state.flatQueue.length ? state.flatQueue[state.fHead++] : state.curvedQueue[state.cHead++];
     state.members.push(cur);
     enqueueChartNeighbors(cur, state, cfg);
   }

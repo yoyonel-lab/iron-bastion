@@ -698,8 +698,8 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
   return ok;
 }
 
-export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
-  hydratePbrTriple(
+export async function hydratePhotogrammetryCanyonTextures(textures, materials, opts) {
+  const ok = await hydratePbrTriple(
     textures,
     materials,
     {
@@ -711,6 +711,29 @@ export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =
     },
     opts
   );
+  const src = materials?.canyonRockMat;
+  if (ok && src) {
+    const sharedSpec = {
+      map: src.map,
+      normalMap: src.normalMap,
+      aoMap: src.aoMap,
+      roughnessMap: src.roughnessMap,
+      aoMapIntensity: 0.78,
+    };
+    for (const key of ['canyonButteMat', 'canyonBoulderMat']) {
+      const targetMat = materials?.[key];
+      if (!targetMat) continue;
+      Object.assign(targetMat, sharedSpec);
+      targetMat.color.setHex(0xffffff);
+      if (targetMat.userData?.reliefHeightUniform) {
+        const heightR8 = textures?.rockS2HeightMap || extractHeightR8FromTexture(src.aoMap);
+        if (heightR8) targetMat.userData.reliefHeightUniform.value = heightR8;
+      }
+      targetMat.needsUpdate = true;
+    }
+  }
+  return ok;
+}
 
 export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
@@ -827,6 +850,47 @@ export async function hydrateBakedAoAtlases(
         targets: [materials?.darkDeckMat, materials?.reliefArmorMat, materials?.yellowModuleMat].filter(Boolean),
         url: urls?.s1_boss_iron_bastion || `${baseUrl}s1_boss_iron_bastion_ao.webp`,
       },
+      {
+        id: 's2_canyon_cliff',
+        texKey: 'canyonCliffAoMap',
+        targets: [materials?.canyonRockMat].filter(Boolean),
+        url: urls?.s2_canyon_cliff || `${baseUrl}s2_canyon_cliff_ao.webp`,
+      },
+      {
+        id: 's2_desert_butte',
+        texKey: 'desertButteAoMap',
+        targets: [materials?.canyonButteMat].filter(Boolean),
+        url: urls?.s2_desert_butte || `${baseUrl}s2_desert_butte_ao.webp`,
+      },
+      {
+        id: 's2_river_boulder',
+        texKey: 'riverBoulderAoMap',
+        targets: [materials?.canyonBoulderMat].filter(Boolean),
+        url: urls?.s2_river_boulder || `${baseUrl}s2_river_boulder_ao.webp`,
+        mipmaps: false,
+      },
+      {
+        id: 's2_canyon_bridge',
+        texKey: 'canyonBridgeAoMap',
+        targets: [
+          materials?.canyonBridgeMat,
+          materials?.canyonBridgeStoneMat,
+          materials?.canyonBridgeYellowMat,
+        ].filter(Boolean),
+        url: urls?.s2_canyon_bridge || `${baseUrl}s2_canyon_bridge_ao.webp`,
+      },
+      {
+        id: 's2_boss_canyon_goliath',
+        texKey: 'bossCanyonGoliathAoMap',
+        targets: [
+          materials?.goliathArmorMat,
+          materials?.goliathDeckMat,
+          materials?.canyonCliffMat,
+          materials?.canyonMesaMat,
+          materials?.goliathYellowMat,
+        ].filter(Boolean),
+        url: urls?.s2_boss_canyon_goliath || `${baseUrl}s2_boss_canyon_goliath_ao.webp`,
+      },
     ],
     textures,
     { loader, onLoad }
@@ -860,6 +924,40 @@ export async function hydrateS1EnemyBakedAoAtlases(
         texKey: 'enemyFrigateAoMap',
         targets: (enemyMats?.frigate || []).filter(Boolean),
         url: urls?.s1_enemy_frigate || `${baseUrl}s1_enemy_frigate_ao.webp`,
+        mipmaps: false,
+      },
+    ],
+    textures,
+    { loader, onLoad }
+  );
+}
+
+export async function hydrateS2EnemyBakedAoAtlases(
+  textures,
+  enemyMats,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) {
+  return hydrateAtlasEntries(
+    [
+      {
+        id: 's2_enemy_crawler',
+        texKey: 'enemyCrawlerAoMap',
+        targets: (enemyMats?.crawler || []).filter(Boolean),
+        url: urls?.s2_enemy_crawler || `${baseUrl}s2_enemy_crawler_ao.webp`,
+        mipmaps: false,
+      },
+      {
+        id: 's2_enemy_gunship',
+        texKey: 'enemyGunshipAoMap',
+        targets: (enemyMats?.gunship || []).filter(Boolean),
+        url: urls?.s2_enemy_gunship || `${baseUrl}s2_enemy_gunship_ao.webp`,
+        mipmaps: false,
+      },
+      {
+        id: 's2_enemy_interceptor',
+        texKey: 'enemyInterceptorAoMap',
+        targets: (enemyMats?.interceptor || []).filter(Boolean),
+        url: urls?.s2_enemy_interceptor || `${baseUrl}s2_enemy_interceptor_ao.webp`,
         mipmaps: false,
       },
     ],
