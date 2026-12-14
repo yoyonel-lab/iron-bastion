@@ -231,6 +231,22 @@ tasks:
     cmds:
       - node ./scripts/audit_transitions.mjs {{.CLI_ARGS}}
 
+  replay:pull:prod:
+    desc: Télécharger en lecture seule le snapshot SQLite + tous les blobs .ibr2 de prod o2switch dans .telemetry/
+    cmds:
+      - ./scripts/telemetry_o2switch.sh pull-replays
+
+  replay:audit:prod:
+    desc: Télécharger tous les replays prod o2switch (.telemetry/) et les auditer en headless 60Hz (transitions FSM, skips, parité)
+    cmds:
+      - task: replay:pull:prod
+      - node ./scripts/audit_transitions.mjs --db .telemetry/telemetry.sqlite --replays-dir .telemetry {{.CLI_ARGS}}
+
+  replay:audit:prod:local:
+    desc: Auditer en headless 60Hz les replays prod déjà téléchargés dans .telemetry/ (sans appel SSH)
+    cmds:
+      - node ./scripts/audit_transitions.mjs --db .telemetry/telemetry.sqlite --replays-dir .telemetry {{.CLI_ARGS}}
+
   replay:verify:
     desc: Vérifier la parité bit-à-bit Headless <-> WebGL2 live dans Chromium (score/kills/rings/boss/0 erreur)
     cmds:
