@@ -31,7 +31,12 @@ const selectedId = ref(SCENERY_ITEMS.some((x) => x.id === initialFromUrl) ? init
 const lightMode = ref('biome'); // 'biome' | 'studio'
 const iblOn = ref(true);
 const pomOn = ref(typeof window === 'undefined' || new URLSearchParams(window.location.search).get('pom') !== '0');
-const aoView = ref('full'); // 'full' | 'debug' | 'off'
+const aoView = ref(
+  typeof window !== 'undefined' && ['full', 'debug', 'off'].includes(new URLSearchParams(window.location.search).get('ao'))
+    ? new URLSearchParams(window.location.search).get('ao')
+    : 'full'
+); // 'full' | 'debug' | 'off'
+const aoProbeInfo = ref(null);
 const wireframe = ref(
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wireframe') === '1'
 );
@@ -59,11 +64,15 @@ let texNameByInstance = new Map();
 let reliefScaleUniform = { value: 0.016 };
 let matsModule = null;
 let paletteModule = null;
+let aoBakerModule = null;
 let builders = {};
 let studioEnvTex = null;
 let biomeLights = null;
 let studioLights = null;
 let currentGroup = null;
+let aoRayGroup = null;
+let raycaster = null;
+let pointerDownXY = null;
 
 function hexOf(c) {
   return c?.isColor ? `#${c.getHexString()}` : null;
@@ -108,9 +117,13 @@ function drawTexturePreview(canvas, tex, channel = 'rgb') {
   const out = tctx.createImageData(w, h);
   const src = img.data;
   const dst = out.data;
+  const isR8 = src.length === w * h;
   for (let i = 0; i < w * h; i++) {
     const p = i * 4;
-    if (channel === 'rgb') {
+    if (isR8) {
+      const v = src[i];
+      dst[p] = dst[p + 1] = dst[p + 2] = v;
+    } else if (channel === 'rgb') {
       dst[p] = src[p];
       dst[p + 1] = src[p + 1];
       dst[p + 2] = src[p + 2];
@@ -177,16 +190,20 @@ function inspectGroup(group) {
     for (const m of list) {
       if (!byMat.has(m)) {
         const key = matKeyByInstance.get(m) || m.name || m.type;
+        const bakedAoU = m.userData?.bakedAoUniforms;
+        const bakedAoTex = bakedAoU?.uBakedAoWeight?.value > 0.5 ? bakedAoU.uBakedAoMap?.value : null;
         const texNames = {
           map: texNameByInstance.get(m.map) || null,
           normalMap: texNameByInstance.get(m.normalMap) || null,
           aoMap: texNameByInstance.get(m.aoMap) || null,
           roughnessMap: texNameByInstance.get(m.roughnessMap) || null,
+          bakedAoMap: bakedAoTex ? texNameByInstance.get(bakedAoTex) || 'bakedAoR8' : null,
         };
         const mapW = m.map?.image?.width || m.normalMap?.image?.width || null;
         byMat.set(m, {
           key,
           mat: m,
+          bakedAoTex,
           type: m.type,
           color: hexOf(m.color),
           emissive: m.emissive && m.emissive.getHex() !== 0 ? hexOf(m.emissive) : null,
@@ -197,6 +214,7 @@ function inspectGroup(group) {
           repeat: m.map ? `${m.map.repeat.x}×${m.map.repeat.y}` : '—',
           hasPom: Boolean(m.userData?.reliefHeightUniform),
           hasWet: (m.userData?.wetnessWeightUniform?.value || 0) > 0.01,
+          hasBakedAo: Boolean(bakedAoTex),
           giMode: m.userData?.giManaged ? (m.userData.giPreferVertex ? 'Vertex GI' : 'Frag GI') : 'Aucun',
           hasSpecularAA: Boolean(m.userData?.giManaged),
           texNames,
@@ -238,6 +256,7 @@ function inspectGroup(group) {
         drawTexturePreview(canvasRefs.get(`${r.key}:rough`), m.aoMap, 'g');
         drawTexturePreview(canvasRefs.get(`${r.key}:height`), m.aoMap, 'a');
       }
+      if (r.bakedAoTex) drawTexturePreview(canvasRefs.get(`${r.key}:bakedAo`), r.bakedAoTex, 'r');
     }
   });
 }
@@ -297,8 +316,83 @@ function applyMaterialToggles() {
   });
 }
 
+function clearAoProbe() {
+  aoProbeInfo.value = null;
+  if (!aoRayGroup) return;
+  aoRayGroup.parent?.remove(aoRayGroup);
+  aoRayGroup.traverse((o) => {
+    o.geometry?.dispose?.();
+    o.material?.dispose?.();
+  });
+  aoRayGroup = null;
+}
+
+function renderAoProbeOverlay(probe) {
+  clearAoProbe();
+  if (!probe || !currentGroup || !THREE) return;
+  const g = new THREE.Group();
+  const [ox, oy, oz] = probe.origin;
+  const [nx, ny, nz] = probe.normal;
+  const marker = new THREE.Mesh(
+    new THREE.SphereGeometry(0.22, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, depthTest: false })
+  );
+  marker.position.set(ox, oy, oz);
+  marker.renderOrder = 999;
+  g.add(marker);
+
+  const pos = [ox, oy, oz, ox + nx * 1.8, oy + ny * 1.8, oz + nz * 1.8];
+  const col = [0.22, 0.74, 0.97, 0.22, 0.74, 0.97];
+  const maxOcc = Math.max(0.06, probe.rays[0]?.occ || 0.06);
+  for (const r of probe.rays) {
+    const t = Math.min(1, r.occ / maxOcc);
+    const cr = 0.2 + 0.8 * t;
+    const cg = 0.85 * (1 - t * 0.72);
+    const cb = 0.25 * (1 - t);
+    pos.push(ox, oy, oz, r.target[0], r.target[1], r.target[2]);
+    col.push(cr, cg, cb, cr, cg, cb);
+  }
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  lineGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const lines = new THREE.LineSegments(
+    lineGeo,
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, depthTest: false })
+  );
+  lines.renderOrder = 998;
+  g.add(lines);
+  currentGroup.add(g);
+  aoRayGroup = g;
+  aoProbeInfo.value = probe;
+}
+
+function pickAoVertexAtClient(clientX, clientY) {
+  if (aoView.value !== 'debug' || !currentGroup || !renderer || !camera || !aoBakerModule || !raycaster) return;
+  const rect = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const targets = [];
+  currentGroup.traverse((o) => {
+    if (o.isMesh && o.visible && o.parent !== aoRayGroup && !o.material?.transparent) targets.push(o);
+  });
+  const hits = raycaster.intersectObjects(targets, false);
+  if (!hits.length) return;
+  const worldNormal = hits[0].face?.normal
+    ? hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld).normalize()
+    : null;
+  const probe = aoBakerModule.inspectGroupVertexAO(currentGroup, hits[0].point, {
+    ...(currentGroup.userData?.aoBakeOpts || {}),
+    worldNormal,
+  });
+  renderAoProbeOverlay(probe);
+}
+
 function loadSelectedScenery() {
   if (!scene || !builders[selectedId.value]) return;
+  clearAoProbe();
   if (currentGroup) {
     scene.remove(currentGroup);
     currentGroup.traverse((o) => o.geometry?.dispose?.());
@@ -306,6 +400,12 @@ function loadSelectedScenery() {
   }
   isolatedMatKey.value = null;
   const g = builders[selectedId.value](materials);
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    const isOpaque = !o.material?.transparent && !o.material?.isShaderMaterial && !o.material?.isMeshBasicMaterial;
+    o.castShadow = isOpaque;
+    o.receiveShadow = isOpaque;
+  });
   const box = new THREE.Box3().setFromObject(g);
   const center = new THREE.Vector3();
   box.getCenter(center);
@@ -332,12 +432,13 @@ function toggleIsolate(key) {
 
 onMounted(async () => {
   if (typeof window === 'undefined' || !viewportRef.value) return;
-  const [threeMod, orbitMod, texMod, matMod, palMod, s1Mod, s2Mod, s3Mod] = await Promise.all([
+  const [threeMod, orbitMod, texMod, matMod, palMod, aoMod, s1Mod, s2Mod, s3Mod] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),
     import('../../../../src/graphics/palette.js'),
+    import('../../../../src/graphics/aoBaker.js'),
     import('../../../../src/entities/scenery.js'),
     import('../../../../src/entities/canyonScenery.js'),
     import('../../../../src/entities/jungleScenery.js'),
@@ -345,6 +446,8 @@ onMounted(async () => {
   THREE = threeMod;
   matsModule = matMod;
   paletteModule = palMod;
+  aoBakerModule = aoMod;
+  raycaster = new THREE.Raycaster();
 
   const el = viewportRef.value;
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -353,8 +456,19 @@ onMounted(async () => {
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   el.innerHTML = '';
   el.appendChild(renderer.domElement);
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    pointerDownXY = [e.clientX, e.clientY];
+  });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!pointerDownXY) return;
+    const dist = Math.hypot(e.clientX - pointerDownXY[0], e.clientY - pointerDownXY[1]);
+    pointerDownXY = null;
+    if (dist < 5) pickAoVertexAtClient(e.clientX, e.clientY);
+  });
 
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(48, (el.clientWidth || 720) / 420, 0.2, 600);
@@ -369,6 +483,18 @@ onMounted(async () => {
     hemi: new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55),
   };
   biomeLights.sun.position.set(60, 85, 50);
+  biomeLights.sun.castShadow = true;
+  biomeLights.sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(biomeLights.sun.shadow.camera, { near: 10, far: 220, left: -34, right: 34, top: 34, bottom: -34 });
+  biomeLights.sun.shadow.bias = -0.0006;
+  biomeLights.sun.shadow.normalBias = 0.08;
+  if (studioLights.key) {
+    studioLights.key.castShadow = true;
+    studioLights.key.shadow.mapSize.set(1024, 1024);
+    Object.assign(studioLights.key.shadow.camera, { near: 5, far: 180, left: -34, right: 34, top: 34, bottom: -34 });
+    studioLights.key.shadow.bias = -0.0006;
+    studioLights.key.shadow.normalBias = 0.08;
+  }
   matMod.SHARED_RELIEF_UNIFORMS.uReliefSunDir.value.copy(biomeLights.sun.position).normalize();
   scene.add(biomeLights.sun, biomeLights.hemi);
 
@@ -405,6 +531,11 @@ onMounted(async () => {
         albedo: new URL('../../../../assets/textures/rock_s2_albedo.webp', import.meta.url).href,
         normal: new URL('../../../../assets/textures/rock_s2_normal.webp', import.meta.url).href,
         ormh: new URL('../../../../assets/textures/rock_s2_ormh-lite.webp', import.meta.url).href,
+      },
+    }),
+    texMod.hydrateBakedAoAtlases(textures, materials, {
+      urls: {
+        s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
       },
     }),
   ]);
@@ -461,7 +592,10 @@ onMounted(async () => {
 
 watch(selectedId, () => loadSelectedScenery());
 watch([lightMode, iblOn], () => applyLightingMode());
-watch([pomOn, aoView, wireframe], () => applyMaterialToggles());
+watch([pomOn, aoView, wireframe], () => {
+  if (aoView.value !== 'debug') clearAoProbe();
+  applyMaterialToggles();
+});
 
 onBeforeUnmount(() => {
   disposeThreeViewer({ loop, resizeObserver, controls, scene, textures, renderer });
@@ -505,6 +639,17 @@ onBeforeUnmount(() => {
 
     <div class="smi-viewport-wrap">
       <div ref="viewportRef" class="smi-viewport" />
+      <div v-if="aoView === 'debug'" class="smi-ao-chip">
+        <template v-if="aoProbeInfo">
+          <span>
+            AO {{ (aoProbeInfo.bakedAo ?? aoProbeInfo.finalAo).toFixed(2) }} (struct
+            {{ aoProbeInfo.structAo.toFixed(2) }} · hemi {{ aoProbeInfo.hemiAo.toFixed(2) }} · sol
+            {{ aoProbeInfo.groundAo.toFixed(2) }}) · {{ aoProbeInfo.totalDiscs }} disques (R={{ aoProbeInfo.radius }}m)
+          </span>
+          <button class="smi-ao-clear" @click="clearAoProbe">✕</button>
+        </template>
+        <span v-else>Mode AO Debug : cliquez sur le modèle pour visualiser les rayons d'occlusion (Bunnell)</span>
+      </div>
       <div class="smi-hud">
         <span>{{ selectedItem.label }}</span>
         <span>{{ entityMeta.meshes }} meshes · {{ entityMeta.tris }} tris</span>
@@ -547,6 +692,7 @@ onBeforeUnmount(() => {
           <span class="smi-badge">Tex {{ m.texRes }} ({{ m.repeat }})</span>
           <span :class="['smi-badge', m.hasPom ? 'ok' : 'muted']">POM {{ m.hasPom ? 'ON' : 'OFF' }}</span>
           <span :class="['smi-badge', m.hasWet ? 'ok' : 'muted']">Wet {{ m.hasWet ? 'ON' : 'OFF' }}</span>
+          <span v-if="m.hasBakedAo" class="smi-badge ok">Baked AO R8</span>
           <span class="smi-badge">{{ m.giMode }}</span>
           <span v-if="m.hasSpecularAA" class="smi-badge ok">SpecAA</span>
         </div>
@@ -584,6 +730,12 @@ onBeforeUnmount(() => {
             <canvas :ref="(el) => setMapCanvas(`${m.key}:height`, el)" />
             <span
               >Height (A)<br /><code>{{ m.texNames.aoMap }}</code></span
+            >
+          </div>
+          <div v-if="m.texNames.bakedAoMap" class="smi-map-slot">
+            <canvas :ref="(el) => setMapCanvas(`${m.key}:bakedAo`, el)" />
+            <span
+              >Baked AO (R8)<br /><code>{{ m.texNames.bakedAoMap }}</code></span
             >
           </div>
         </div>
@@ -775,5 +927,29 @@ onBeforeUnmount(() => {
 .smi-map-slot code {
   font-size: 0.63rem;
   word-break: break-all;
+}
+.smi-ao-chip {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.6rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  pointer-events: auto;
+  z-index: 4;
+}
+.smi-ao-clear {
+  background: transparent;
+  border: 0;
+  color: #38bdf8;
+  cursor: pointer;
+  font-size: 0.78rem;
+  padding: 0 0.2rem;
 }
 </style>

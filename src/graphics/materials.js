@@ -4,6 +4,9 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
+import { createFallbackWhiteR8Texture } from './aoTextures.js';
+
+const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
 
 let activeGiShaderMode = 'frag';
 
@@ -189,7 +192,7 @@ export function applyReliefMapping(
 }
 
 const AO_VERT_PARS = `#include <common>
-attribute float aAoOcc;varying float vVertAo;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
+attribute float aAoOcc;attribute vec2 aAoUv;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
 #ifdef USE_GI_VERTEX
 varying vec3 vGiIrrad;
 ${PRECOMPUTED_GI_SAMPLE_PARS}
@@ -206,7 +209,7 @@ vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm):v
 #endif`;
 
 const AO_FRAG_PARS = `#include <common>
-uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
+uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
 ${STATIC_SHADOW_FRAG_PARS}
 #ifdef USE_GI_VERTEX
 uniform vec4 uGiParams;varying vec3 vGiIrrad;
@@ -247,7 +250,8 @@ float _aoMapVal=texture2D(aoMap,vAoMapUv).r;
 #endif
 ambientOcclusion*=(_aoMapVal-1.0)*(aoMapIntensity*uAoMapStrength)+1.0;
 #endif
-ambientOcclusion=clamp(ambientOcclusion*mix(1.0,vVertAo,clamp(uVertAoIntensity*${wLit},0.0,1.5)),0.14,1.0);
+float _macroAo=uBakedAoWeight>0.5?texture2D(uBakedAoMap,vAoUv).r:vVertAo;
+ambientOcclusion=clamp(ambientOcclusion*mix(1.0,_macroAo,clamp(uVertAoIntensity*${wLit},0.0,1.5)),0.14,1.0);
 #ifdef USE_GI_VERTEX
 if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vGiIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
 #elif defined(USE_GI_FRAG)
@@ -278,23 +282,32 @@ export function applyAmbientOcclusion(
   const prev = hasCustom ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
   const wetU = { value: wetnessWeight };
+  const bakedAoUniforms = { uBakedAoMap: { value: FALLBACK_BAKED_AO_R8 }, uBakedAoWeight: { value: 0.0 } };
   Object.assign(material.userData, {
     wetnessWeightUniform: wetU,
+    bakedAoUniforms,
     giManaged: true,
     giPreferVertex: Boolean(giPreferVertex),
   });
   applyGiDefinesToMaterial(material, activeGiShaderMode);
   material.onBeforeCompile = (shader, renderer) => {
     if (prev) prev.call(material, shader, renderer);
-    Object.assign(shader.uniforms, SHARED_AO_UNIFORMS, SHARED_SPECULAR_AA_UNIFORMS, SHARED_WATERLINE_UNIFORMS, {
-      uWaterScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
-      uWetnessWeight: wetU,
-    });
+    Object.assign(
+      shader.uniforms,
+      SHARED_AO_UNIFORMS,
+      SHARED_SPECULAR_AA_UNIFORMS,
+      SHARED_WATERLINE_UNIFORMS,
+      bakedAoUniforms,
+      {
+        uWaterScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+        uWetnessWeight: wetU,
+      }
+    );
     bindStaticShadowUniforms(shader.uniforms);
     bindGiUniforms(shader.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', AO_VERT_PARS)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVertAo = 1.0 - aAoOcc;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVertAo = 1.0 - aAoOcc;vAoUv = aAoUv;')
       .replace('#include <fog_vertex>', AO_VERT_FOG);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', AO_FRAG_PARS)
@@ -333,7 +346,7 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
 }
 
 const NULL_TEX_KEYS =
-  'rockMap rockNormalMap rockHeightMap rockOrmhMap armorMap armorNormalMap armorHeightMap armorOrmhMap armorRoughMap oceanNormalMap oceanFoamMap foliageMap foliageNormalMap foliageHeightMap foliageOrmhMap barkMap barkHeightMap barkOrmhMap boaScaleMap boaScaleNormalMap boaScaleHeightMap boaScaleOrmhMap'.split(
+  'rockMap rockNormalMap rockHeightMap rockOrmhMap armorMap armorNormalMap armorHeightMap armorOrmhMap armorRoughMap radomeMap radomeNormalMap radomeOrmhMap oceanNormalMap oceanFoamMap foliageMap foliageNormalMap foliageHeightMap foliageOrmhMap barkMap barkHeightMap barkOrmhMap boaScaleMap boaScaleNormalMap boaScaleHeightMap boaScaleOrmhMap'.split(
     ' '
   );
 export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k) => [k, null]));
@@ -343,6 +356,8 @@ const PBR_SPECS = [
   ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0],
   ['oilRigMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
+  ['radarBastionMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
+  ['radomeMat', 'radome', 'radome', 0.44, 0.04, 0.72, null, 0, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
   ['canyonCliffMat', 'canyonCliff', 'rock', 0.98, 0.04, 0.95, null, 1, 1, 0],
@@ -398,6 +413,8 @@ const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.62 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
+  radarBastionMat: { vertexColors: true, normalScale: [1.25, 1.25] },
+  radomeMat: { vertexColors: true, normalScale: [0.85, 0.85], envMapIntensity: 0.88 },
   canyonBridgeMat: { envMapIntensity: 0.9 },
   canyonBridgeStoneMat: {
     vertexColors: true,
@@ -451,6 +468,13 @@ export function createMaterialLibrary(t = createNullTextures(), reliefScaleUnifo
     rock: mkTexSet(t.rockMap, t.rockNormalMap, rockO, rockO, t.rockHeightMap),
     armor: mkTexSet(t.armorMap, t.armorNormalMap, armO, armR, t.armorHeightMap),
     armorPainted: mkTexSet(null, t.armorNormalMap, armO, armR, t.armorHeightMap),
+    radome: mkTexSet(
+      t.radomeMap || null,
+      t.radomeNormalMap || null,
+      t.radomeOrmhMap || null,
+      t.radomeOrmhMap || null,
+      null
+    ),
     armorNoRough: mkTexSet(t.armorMap, t.armorNormalMap, armO, undefined, t.armorHeightMap),
     foliage: mkTexSet(folM, folN, folO, folO, t.foliageHeightMap || t.rockHeightMap || null),
     foliageNoRough: mkTexSet(folM, folN, folO),

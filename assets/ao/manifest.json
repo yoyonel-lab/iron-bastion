@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "atlases": [
+    {
+      "id": "s1_radar_bastion",
+      "file": "s1_radar_bastion_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 6.5,
+      "charts": 218,
+      "tris": 700,
+      "cmPerPx": 29.2,
+      "fillPct": 33.7,
+      "vramR8KB": 85.3,
+      "geomHash": "0xe0f6408f",
+      "bakeMs": 1945.9,
+      "webpKB": 13.8
+    }
+  ]
+}

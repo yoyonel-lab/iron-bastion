@@ -70,6 +70,7 @@ jobs:
           task hitboxes:check
           task boot:preload:check
           task gi:bake:check
+          task ao:bake:check
 
   qa-unit:
     name: Tests Unitaires & Couverture >= 80%

@@ -934,6 +934,7 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
+  Tex.hydrateBakedAoAtlases(textures, materials);
   Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
     useLite: rockSize <= 256,
     anisotropy: aniso,

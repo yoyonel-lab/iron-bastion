@@ -2386,7 +2386,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 4,
       "totalMeshes": 4,
-      "triangles": 200,
+      "triangles": 752,
       "notes": "Bastion radar offshore (heavy_structure)",
       "provenance": "probe"
     },
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 630,
+        "line": 873,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
