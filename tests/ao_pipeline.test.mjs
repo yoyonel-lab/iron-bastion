@@ -12,6 +12,7 @@ import {
   createFallbackWhiteR8Texture,
   FALLBACK_BAKED_AO_R8,
   bindBakedAoAtlasToMaterials,
+  validateBakedAoBindings,
   buildRadialContactAoTexture,
 } from '../src/graphics/aoTextures.js';
 import {
@@ -669,7 +670,11 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: failLoader }), false);
 
-  // 5) ADR-0019: subRect UV2 remapping, Arwing MK-IV aAoUv + R8 binding & unbind fallback
+  // 5) ADR-0019: subRect UV2 remapping, gating invariant guard, Arwing MK-IV aAoUv + R8 binding & mismatch validator
+  assert.throws(
+    () => unwrapAoAtlasGeometries([geos[0].clone()], { size: 2048, gutterPx: 1 }),
+    /UV2 self-gating invariant violated/
+  );
   const subGeo = geos[0].clone();
   const sub = unwrapAoAtlasGeometries([subGeo], {
     size: 256,
@@ -684,7 +689,8 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   }
   subGeo.dispose();
   const rig = createArwingRig({});
-  const hullGeos = [0, 1, 2, 3, 4, 5].map((i) => rig.rollSpinPivot.children[i].geometry);
+  const hullGeos = rig.getBakedAoGeometries();
+  assert.equal(hullGeos.length, 6);
   for (const hg of hullGeos) {
     const aAoUv = hg.attributes.aAoUv;
     assert.ok(aAoUv && aAoUv.count === hg.attributes.position.count, 'Arwing hull must expose aAoUv');
@@ -695,6 +701,12 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   const arwingTex = {};
   assert.equal(await hydrateArwingBakedAoAtlas(arwingTex, rig, { loader: okLoader }), true);
   assert.equal(arwingTex.arwingAoMap.format, THREE.RedFormat);
+  assert.deepEqual(validateBakedAoBindings(rig.shipRoot), []);
+  assert.deepEqual(validateBakedAoBindings(bastion), []);
+  // Mismatch guard catches wrong atlas bound to tagged Arwing meshes
+  arwingTex.arwingAoMap.name = 'wrong_atlas_ao';
+  assert.equal(validateBakedAoBindings(rig.shipRoot).length, 6);
+  arwingTex.arwingAoMap.name = 'arwing_mk4_ao';
   assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(
     rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,

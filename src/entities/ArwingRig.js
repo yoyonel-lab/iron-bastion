@@ -887,24 +887,36 @@ function createPbrController(mats) {
     },
     setBakedAoAtlas(atlasTex) {
       return bindBakedAoAtlasToMaterials(
-        ['whiteMat', 'blueMat', 'slateMat', 'yellowTipMat', 'redTrimMat', 'frameMat'].map((k) => mats[k]),
+        ARWING_BAKED_AO_MAT_KEYS.map((k) => mats[k]),
         atlasTex
       );
     },
   };
 }
 
+const ARWING_BAKED_AO_MAT_KEYS = Object.freeze([
+  'whiteMat',
+  'blueMat',
+  'slateMat',
+  'yellowTipMat',
+  'redTrimMat',
+  'frameMat',
+]);
+const ARWING_BAKED_AO_ATLAS_ID = 'arwing_mk4_ao';
+
 let arwingAoUvCache = null;
 
-function applyArwingBakedAoUvs(hullGeos) {
+function applyArwingBakedAoUvs(hullMeshes) {
+  const hullGeos = hullMeshes.map((m) => m.geometry);
   if (!arwingAoUvCache) {
     unwrapAoAtlasGeometries(hullGeos, { size: 256, gutterPx: 2 });
     arwingAoUvCache = hullGeos.map((g) => g.attributes.aAoUv.array);
-    return;
+  } else {
+    for (let i = 0; i < hullGeos.length; i++) {
+      hullGeos[i].setAttribute('aAoUv', new THREE.Float32BufferAttribute(arwingAoUvCache[i], 2));
+    }
   }
-  for (let i = 0; i < hullGeos.length; i++) {
-    hullGeos[i].setAttribute('aAoUv', new THREE.Float32BufferAttribute(arwingAoUvCache[i], 2));
-  }
+  for (const m of hullMeshes) m.userData.aoAtlasId = ARWING_BAKED_AO_ATLAS_ID;
 }
 
 /** 3-tier hierarchical Star Fox Arwing MK-IV rig: shipRoot -> attitudePivot -> rollSpinPivot. */
@@ -927,15 +939,18 @@ export function createArwingRig(textures = {}) {
 
   // Preserve exact first-9 child order [white..cyan, pilotVisor, canopyMesh] for ThreeArwingInspector CAD explode
   for (const ch of [...rudders, ...ailerons]) rollSpinPivot.remove(ch);
-  const matKeys = ['whiteMat', 'blueMat', 'slateMat', 'yellowTipMat', 'redTrimMat', 'frameMat', 'hdrCyanMat'];
+  const matKeys = [...ARWING_BAKED_AO_MAT_KEYS, 'hdrCyanMat'];
+  const bakedAoHullMeshes = [];
   matKeys.forEach((mk, i) => {
     const mesh = mergeStaticParts(buckets[i], mats[mk], { withPartId: true });
+    mesh.name = `arwing_${mk}`;
     mesh.customDepthMaterial = partDepthMat;
+    if (i < ARWING_BAKED_AO_MAT_KEYS.length) bakedAoHullMeshes.push(mesh);
     rollSpinPivot.add(mesh);
   });
   rollSpinPivot.add(pilotVisor, canopyMesh, ...rudders, ...ailerons);
   bakeGroupVertexAO(rollSpinPivot, { radius: 2.2, strength: 1.6, minAo: 0.3, hemiWeight: 0.35 });
-  applyArwingBakedAoUvs([0, 1, 2, 3, 4, 5].map((i) => rollSpinPivot.children[i].geometry));
+  applyArwingBakedAoUvs(bakedAoHullMeshes);
 
   const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
   const { plumeGroup, shockDiamond, uniforms: triPlumeUniforms } = buildTriPlumeAssembly(rollSpinPivot, uHP);
@@ -1004,6 +1019,7 @@ export function createArwingRig(textures = {}) {
     partHealthArr,
     fractureStubs,
     syncDamageVisuals,
+    getBakedAoGeometries: () => bakedAoHullMeshes.map((m) => m.geometry),
     ...pbrCtrl,
   };
 }

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Must stay strictly below minimum valid UV2 u-coordinate (`rx + (gutterPx / size) * rw`) so unbound (0,0) falls back to vertex AO. */
+export const BAKED_AO_UV_GATE_MIN = 0.0005;
+
 const vKey = (v) => `${Math.round(v.x * 500)},${Math.round(v.y * 500)},${Math.round(v.z * 500)}`;
 const eKey = (u, v) => {
   const a = vKey(u);
@@ -245,6 +248,13 @@ export function unwrapAoAtlasGeometries(
   geos,
   { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28, subRect = null } = {}
 ) {
+  const [rx, ry, rw, rh] = subRect || [0, 0, 1, 1];
+  const minU = rx + (gutterPx / size) * rw;
+  if (minU <= BAKED_AO_UV_GATE_MIN * 2) {
+    throw new Error(
+      `[aoAtlasUnwrapper] UV2 self-gating invariant violated: minU=${minU.toFixed(6)} <= ${(BAKED_AO_UV_GATE_MIN * 2).toFixed(4)} (size=${size}, gutterPx=${gutterPx})`
+    );
+  }
   const tris = extractAtlasTriangles(geos);
   const edgeMap = buildEdgeAdjacency(tris);
   const visited = new Uint8Array(tris.length);
@@ -259,7 +269,6 @@ export function unwrapAoAtlasGeometries(
   const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
   const uvArrs = normGeos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
   const invSz = 1 / size;
-  const [rx, ry, rw, rh] = subRect || [0, 0, 1, 1];
   for (const ch of charts) {
     const box = placed.get(ch.id);
     for (let mi = 0; mi < ch.members.length; mi++) {

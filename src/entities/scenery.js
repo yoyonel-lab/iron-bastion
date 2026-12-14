@@ -623,8 +623,10 @@ export function createRadarBastion(m) {
   const lod0Root = addGroup(g);
   const hullMat = m.radarBastionMat || m.oilRigMat || m.reliefArmorMat;
   const radomeMat = m.radomeMat || hullMat;
-  addPart(lod0Root, geos.hullGeo, hullMat);
-  addPart(lod0Root, geos.radomeGeo, radomeMat);
+  const hullMesh = addPart(lod0Root, geos.hullGeo, hullMat);
+  const radomeMesh = addPart(lod0Root, geos.radomeGeo, radomeMat);
+  hullMesh.userData.aoAtlasId = 's1_radar_bastion_ao';
+  radomeMesh.userData.aoAtlasId = 's1_radar_bastion_ao';
   const radarDish = addGroup(lod0Root, geos.dishPos);
   freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
   addPart(lod0Root, geos.collarsGeo, m.foamCollarMat);

@@ -1221,7 +1221,7 @@ export function createGraphicEngine(cfg) {
   };
   api.bindArwingBakedAo = (arwing) =>
     Tex.hydrateArwingBakedAoAtlas(textures, arwing, {
-      onLoad: (tex) => gpuManager.tagResource(tex, { owner: 'arwing', scope: 'global' }),
+      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' }),
     });
   api.hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)

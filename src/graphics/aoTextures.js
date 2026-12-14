@@ -163,6 +163,27 @@ export function bindBakedAoAtlasToMaterials(materialsList, atlasTex) {
   }
   return bound;
 }
+
+/** Dev/audit guard: verifies every mesh tagged with `aoAtlasId` + `aAoUv` samples a matching bound R8 atlas. */
+export function validateBakedAoBindings(root) {
+  const mismatches = [];
+  if (typeof root?.traverse !== 'function') return mismatches;
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry?.attributes?.aAoUv) return;
+    const expected = obj.userData?.aoAtlasId || obj.geometry.userData?.aoAtlasId;
+    if (!expected) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      const u = mat?.userData?.bakedAoUniforms;
+      if (!u || u.uBakedAoWeight.value <= 0.5) continue;
+      const actual = u.uBakedAoMap.value?.name || '<unnamed>';
+      if (actual !== expected) {
+        mismatches.push(`${obj.name || obj.type}: expected atlas '${expected}', bound '${actual}'`);
+      }
+    }
+  });
+  return mismatches;
+}
 export function buildRadialContactAoTexture(size = 64) {
   const [data, invHalf] = [new Uint8Array(size * size * 4), 2 / (size - 1)];
   for (let y = 0; y < size; y++) {

@@ -58,8 +58,7 @@ const AO_ATLAS_SPECS = [
     gutterPx: 2,
     groundPlane: null,
     buildGeos() {
-      const rig = createArwingRig({});
-      return [0, 1, 2, 3, 4, 5].map((i) => rig.rollSpinPivot.children[i].geometry);
+      return createArwingRig({}).getBakedAoGeometries();
     },
   },
 ];

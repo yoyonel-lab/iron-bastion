@@ -773,7 +773,7 @@ async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8') {
 export async function hydrateBakedAoAtlases(
   textures,
   materials,
-  { urls = null, baseUrl = 'assets/ao/', loader = null, arwing = null, onLoad = null } = {}
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
   const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
   if (!targets.length) return false;
@@ -783,7 +783,6 @@ export async function hydrateBakedAoAtlases(
   bindBakedAoAtlasToMaterials(targets, atlas);
   if (textures) textures.radarBastionAoMap = atlas;
   onLoad?.(atlas, 's1_radar_bastion');
-  if (arwing) await hydrateArwingBakedAoAtlas(textures, arwing, { urls, baseUrl, loader, onLoad });
   return true;
 }
 
