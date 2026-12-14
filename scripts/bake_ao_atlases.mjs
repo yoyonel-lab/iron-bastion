@@ -18,7 +18,11 @@ import {
   extractAtlasTriangles,
 } from '../src/graphics/aoAtlasUnwrapper.js';
 import { BAKED_AO_MODEL_PARAMS } from '../src/graphics/aoBaker.js';
-import { createRadarBastion, getOilRigBakedAoGeometries } from '../src/entities/scenery.js';
+import {
+  createRadarBastion,
+  getOilRigBakedAoGeometries,
+  getSeaStackBakedAoGeometries,
+} from '../src/entities/scenery.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
@@ -75,6 +79,18 @@ const AO_ATLAS_SPECS = [
       return createArwingRig({}).getBakedAoGeometries();
     },
   },
+  {
+    id: 's1_sea_stacks',
+    size: 256,
+    nRays: 64,
+    maxDist: 6.0,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.48 },
+    separateBvhPerGeo: true,
+    buildGeos() {
+      return getSeaStackBakedAoGeometries();
+    },
+  },
 ];
 
 function computeParamsHash(spec) {
@@ -86,6 +102,7 @@ function computeParamsHash(spec) {
     gutterPx: spec.gutterPx,
     groundPlane: spec.groundPlane ?? null,
     defaults: AO_BAKE_DEFAULTS,
+    ...(spec.separateBvhPerGeo ? { separateBvhPerGeo: true } : {}),
   });
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
 }
@@ -293,11 +310,14 @@ function bakeSpec(spec, geos, extraOccluders = []) {
   });
   const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
   const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
+  const perGeoBvhs = spec.separateBvhPerGeo
+    ? geos.map((_, gi) => buildMeshBvh(tris.filter((t) => t.gi === gi)))
+    : null;
   const ctx = {
     size,
     aoBuf: new Float32Array(size * size).fill(-1),
     chartIdBuf: new Uint16Array(size * size),
-    bvh: buildMeshBvh(bvhTris),
+    bvh: perGeoBvhs ? perGeoBvhs[0] : buildMeshBvh(bvhTris),
     hemiDirs: buildHemisphereDirs(spec.nRays),
     nRays: spec.nRays,
     maxDist: spec.maxDist,
@@ -307,10 +327,13 @@ function bakeSpec(spec, geos, extraOccluders = []) {
   for (const ch of charts) {
     const box = placed.get(ch.id);
     for (let mi = 0; mi < ch.members.length; mi++) {
+      const triIdx = ch.members[mi];
+      const tri = tris[triIdx];
+      if (perGeoBvhs) ctx.bvh = perGeoBvhs[tri.gi];
       const luv = ch.localUvs[mi];
       const px = [box.ox + luv[0][0] * ppm, box.ox + luv[1][0] * ppm, box.ox + luv[2][0] * ppm];
       const py = [box.oy + luv[0][1] * ppm, box.oy + luv[1][1] * ppm, box.oy + luv[2][1] * ppm];
-      activePixels += rasterizeTriangleAo(tris[ch.members[mi]], px, py, ch.id, ctx);
+      activePixels += rasterizeTriangleAo(tri, px, py, ch.id, ctx);
     }
   }
   const finalBuf = dilateGutters(

@@ -802,6 +802,12 @@ export async function hydrateBakedAoAtlases(
       targets: [materials?.oilRigMat].filter(Boolean),
       url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
     },
+    {
+      id: 's1_sea_stacks',
+      texKey: 'seaStacksAoMap',
+      targets: [materials?.reliefRockMat].filter(Boolean),
+      url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
+    },
   ].filter((e) => e.targets.length > 0);
   if (!entries.length) return false;
   const results = await Promise.all(

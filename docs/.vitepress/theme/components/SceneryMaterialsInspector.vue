@@ -611,6 +611,7 @@ onMounted(async () => {
       urls: {
         s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
         s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
+        s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
       },
     }),
   ]);

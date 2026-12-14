@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
-import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
@@ -31,16 +31,7 @@ import {
 import { createSceneryLodSystem } from './sceneryLod.js';
 
 const RX_NEG = [-Math.PI / 2, 0, 0];
-const bakeSceneryAO = (g, radius, strength, hemiWeight, groundHeight, groundStrength, skipMaterials) =>
-  bakeGroupVertexAO(g, {
-    radius,
-    strength,
-    hemiWeight,
-    groundY: 0,
-    groundHeight,
-    groundStrength,
-    ...(skipMaterials ? { skipMaterials } : {}),
-  });
+
 function createSoftSmokeMaterial() {
   const mat = new THREE.MeshStandardMaterial({
     color: 0x262c34,
@@ -752,8 +743,18 @@ function paintCoastalRockColors(geo, maxH) {
   return geo;
 }
 
-export function createSeaStack(m, tall = true) {
-  const [g, h, w, seed] = [new THREE.Group(), tall ? 22 : 14, tall ? 4.8 : 6.2, tall ? 1.1 : 2.9];
+const SEA_STACK_AO_OPTS = {
+  radius: 4.5,
+  strength: 1.45,
+  hemiWeight: 0.44,
+  groundY: 0,
+  groundHeight: 3.6,
+  groundStrength: 0.48,
+};
+let sharedSeaStackGeos = null;
+
+function buildSeaStackRockGeo(tall) {
+  const [h, w, seed] = [tall ? 22 : 14, tall ? 4.8 : 6.2, tall ? 1.1 : 2.9];
   const rawGeo = sculptSeaStackRock(w * 0.24, w * 1.06, h + 1.2, 16, 10, seed);
   rawGeo.translate(0, h * 0.48, 0);
   rawGeo.computeVertexNormals();
@@ -761,11 +762,27 @@ export function createSeaStack(m, tall = true) {
   rawGeo.dispose();
   applyMetricBoxUvs(stackGeo, 4.5, 0.04);
   paintCoastalRockColors(stackGeo, h);
-  addPart(g, stackGeo, m.reliefRockMat);
+  bakeAssemblyVertexAO([stackGeo], SEA_STACK_AO_OPTS);
+  stackGeo.userData.aoAtlasId = 's1_sea_stacks_ao';
+  return stackGeo;
+}
+
+export function getSeaStackBakedAoGeometries() {
+  if (sharedSeaStackGeos) return sharedSeaStackGeos;
+  const tall = buildSeaStackRockGeo(true);
+  const short = buildSeaStackRockGeo(false);
+  unwrapAoAtlasGeometries([tall, short], { size: 256, gutterPx: 3 });
+  sharedSeaStackGeos = [tall, short];
+  return sharedSeaStackGeos;
+}
+
+export function createSeaStack(m, tall = true) {
+  const [g, w, h] = [new THREE.Group(), tall ? 4.8 : 6.2, tall ? 22 : 14];
+  const geos = getSeaStackBakedAoGeometries();
+  addPart(g, tall ? geos[0] : geos[1], m.reliefRockMat).userData.aoAtlasId = 's1_sea_stacks_ao';
   addPart(g, createRadialCollarGeometry(w * 0.96, w * 2.55, 20, 2), m.foamCollarMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'seastack', radius: w * 0.85, height: h };
   freezeStaticMatrices(g);
-  bakeSceneryAO(g, 4.5, 1.45, 0.44, 3.6, 0.48);
   return g;
 }
 

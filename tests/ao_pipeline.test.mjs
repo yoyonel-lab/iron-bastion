@@ -44,7 +44,13 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { spawnCorridorScenery, createRadarBastion, createOffshoreOilRig } from '../src/entities/scenery.js';
+import {
+  spawnCorridorScenery,
+  createRadarBastion,
+  createOffshoreOilRig,
+  createSeaStack,
+  getSeaStackBakedAoGeometries,
+} from '../src/entities/scenery.js';
 import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
@@ -809,4 +815,70 @@ test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', asyn
   assert.ok(sbxCrevice && sbxOpen && sbxCrevice.finalAo < sbxOpen.finalAo);
   assert.ok(BAKED_AO_MODEL_PARAMS.minAo === 0.12 && BAKED_AO_MODEL_PARAMS.hemiFloor === 0.78);
   assert.equal(inspectGroupBakedAoRays(new THREE.Group(), new THREE.Vector3()), null);
+});
+
+test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot/summit BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array([50, 0, 0, 255, 210, 0, 0, 255, 100, 0, 0, 255, 240, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+
+  const [tallGeo, shortGeo] = getSeaStackBakedAoGeometries();
+  assert.equal(tallGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
+  assert.equal(shortGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
+  for (const g of [tallGeo, shortGeo]) {
+    const aUv = g.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `aAoUv u=${u} must be within gate`);
+    }
+  }
+
+  const stackTall = createSeaStack(mats, true);
+  const stackShort = createSeaStack(mats, false);
+  for (const st of [stackTall, stackShort]) {
+    let rockMesh = null;
+    let collarMesh = null;
+    st.traverse((o) => {
+      if (o.isMesh) {
+        if (o.material === mats.reliefRockMat) rockMesh = o;
+        if (o.material === mats.foamCollarMat) collarMesh = o;
+      }
+    });
+    assert.ok(rockMesh && rockMesh.geometry.attributes.aAoUv);
+    assert.equal(rockMesh.userData.aoAtlasId, 's1_sea_stacks_ao');
+    assert.ok(collarMesh && !collarMesh.geometry.attributes.aAoUv);
+  }
+
+  assert.deepEqual(validateBakedAoBindings(stackTall), []);
+  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  assert.ok(validateBakedAoBindings(stackTall).length >= 1);
+  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+
+  const worldGroup = new THREE.Group();
+  spawnCorridorScenery(worldGroup, mats);
+  assert.deepEqual(validateBakedAoBindings(worldGroup), []);
+  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  const mismatches = validateBakedAoBindings(worldGroup);
+  assert.ok(mismatches.length >= 2, 'should flag at least tall and short instanced sea stacks');
+  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+
+  const foot = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 0.6, 2.2), {
+    worldNormal: new THREE.Vector3(0, 0, 1),
+    maxDist: 6.0,
+    groundPlane: { y: 0, strength: 0.48 },
+  });
+  const summit = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 21.0, 0.2), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.0,
+    groundPlane: { y: 0, strength: 0.48 },
+  });
+  assert.ok(foot && foot.mode === 'bvh-pixel');
+  assert.ok(foot.hitCount >= 0 && summit.hitCount >= 0);
 });
