@@ -550,6 +550,10 @@ function buildSbxDeckModules(y0, P) {
   return { modules, auxPos };
 }
 
+/** Minimum horizontal clearance (m) between S1 Radar Bastions and Sea Stacks. */
+export const S1_BASTION_SEASTACK_MIN_CLEARANCE = 22;
+
+/** Module-cached SBX-1 geometries shared across all 4 bastion instances (never dispose per instance). */
 let sharedRadarBastionGeos = null;
 
 function getRadarBastionPartGeos() {
@@ -895,7 +899,8 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     const tall = i % 3 === 0;
     let sx = (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24));
     const sz = -25 - i * 21;
-    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < 22)) sx = -sx;
+    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < S1_BASTION_SEASTACK_MIN_CLEARANCE))
+      sx = -sx;
     pushInstancedSlot(
       list,
       tall ? stTall : stShort,

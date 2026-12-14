@@ -5,6 +5,7 @@
  * hemisphere rays/texel against the exact Triangle BVH, applies within-chart denoise + edge dilation,
  * and writes grayscale WebP atlases (`assets/ao/<id>_ao.webp`) + SSOT freshness `manifest.json`.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -19,6 +20,18 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const OUT_DIR = path.join(REPO_ROOT, 'assets', 'ao');
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 
+/** Bump whenever sampling/curve/denoise/dilation algorithm changes so `ao:bake:check` catches stale atlases. */
+const BAKE_PIPELINE_VERSION = 2;
+const AO_BAKE_DEFAULTS = Object.freeze({
+  contactDist: 1.8,
+  broadWeight: 2.1,
+  contactWeight: 2.8,
+  rayBias: 0.04,
+  hemiFloor: 0.78,
+  minAo: 0.12,
+  dilatePasses: 4,
+});
+
 /** Declarative AO atlas registry (`size: 256` for hero scenery/bosses/Arwing, `128` for compact enemies). */
 const AO_ATLAS_SPECS = [
   {
@@ -27,6 +40,7 @@ const AO_ATLAS_SPECS = [
     nRays: 64,
     maxDist: 6.5,
     gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.35 },
     buildGeos(mats) {
       const b = createRadarBastion(mats);
       const children = b.userData.lod0Root.children;
@@ -36,6 +50,23 @@ const AO_ATLAS_SPECS = [
     },
   },
 ];
+
+function computeParamsHash(spec) {
+  const payload = JSON.stringify({
+    v: BAKE_PIPELINE_VERSION,
+    size: spec.size,
+    nRays: spec.nRays,
+    maxDist: spec.maxDist,
+    gutterPx: spec.gutterPx,
+    groundPlane: spec.groundPlane ?? null,
+    defaults: AO_BAKE_DEFAULTS,
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
 
 function buildHemisphereDirs(nRays) {
   const dirs = new Float32Array(nRays * 3);
@@ -70,7 +101,17 @@ const ign = (x, y) => {
   return v - Math.floor(v);
 };
 
-function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, hemiDirs, nRays, maxDist) {
+function traceGroundOcclusion(oy, dy, maxDist, groundPlane) {
+  if (!groundPlane || dy >= -0.02 || oy <= groundPlane.y) return 0;
+  const tGround = (groundPlane.y - oy) / dy;
+  if (tGround >= maxDist) return 0;
+  const fall = 1 - tGround / maxDist;
+  return groundPlane.strength * fall * fall;
+}
+
+function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, ctx) {
+  const { hemiDirs, nRays, maxDist, groundPlane } = ctx;
+  const { contactDist, broadWeight, contactWeight, rayBias, hemiFloor, minAo } = AO_BAKE_DEFAULTS;
   const wx = tri.p[0].x * w0 + tri.p[1].x * w1 + tri.p[2].x * w2;
   const wy = tri.p[0].y * w0 + tri.p[1].y * w1 + tri.p[2].y * w2;
   const wz = tri.p[0].z * w0 + tri.p[1].z * w1 + tri.p[2].z * w2;
@@ -88,11 +129,10 @@ function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, hemiDirs, nRays, maxDist) {
 
   const rot = ign(ix, iy) * Math.PI * 2;
   const [cr, sr] = [Math.cos(rot), Math.sin(rot)];
-  const [ox, oy, oz] = [wx + tri.fn.x * 0.04, wy + tri.fn.y * 0.04, wz + tri.fn.z * 0.04];
+  const [ox, oy, oz] = [wx + tri.fn.x * rayBias, wy + tri.fn.y * rayBias, wz + tri.fn.z * rayBias];
 
   let occBroad = 0;
   let occContact = 0;
-  const contactDist = 1.8;
   for (let r = 0; r < nRays; r++) {
     const [lx0, ly0, lz] = [hemiDirs[r * 3], hemiDirs[r * 3 + 1], hemiDirs[r * 3 + 2]];
     const [lx, ly] = [lx0 * cr - ly0 * sr, lx0 * sr + ly0 * cr];
@@ -105,17 +145,13 @@ function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, hemiDirs, nRays, maxDist) {
         const tight = 1 - hit.t / contactDist;
         occContact += tight * tight;
       }
-    } else if (dy < -0.02 && oy > 0) {
-      const tWater = -oy / dy;
-      if (tWater < maxDist) {
-        const fall = 1 - tWater / maxDist;
-        occBroad += 0.35 * fall * fall;
-      }
+    } else {
+      occBroad += traceGroundOcclusion(oy, dy, maxDist, groundPlane);
     }
   }
-  const structAo = Math.exp(-((occBroad / nRays) * 2.1 + (occContact / nRays) * 2.8));
-  const hemiAo = 0.78 + 0.22 * (ny * 0.5 + 0.5);
-  return Math.min(1, Math.max(0.12, structAo * hemiAo));
+  const structAo = Math.exp(-((occBroad / nRays) * broadWeight + (occContact / nRays) * contactWeight));
+  const hemiAo = hemiFloor + (1 - hemiFloor) * (ny * 0.5 + 0.5);
+  return Math.min(1, Math.max(minAo, structAo * hemiAo));
 }
 
 function denoisePixel(aoBuf, chartIdBuf, size, x, y, cid) {
@@ -187,7 +223,7 @@ function dilateGutters(buf, chartIdBuf, size, passes = 4) {
 }
 
 function sampleTriPixel(tri, px, py, invDen, ix, iy, chId, ctx) {
-  const { size, aoBuf, chartIdBuf, bvh, hemiDirs, nRays, maxDist } = ctx;
+  const { size, aoBuf, chartIdBuf, bvh } = ctx;
   const [sx, sy] = [ix + 0.5, iy + 0.5];
   let w0 = ((py[1] - py[2]) * (sx - px[2]) + (px[2] - px[1]) * (sy - py[2])) * invDen;
   let w1 = ((py[2] - py[0]) * (sx - px[2]) + (px[0] - px[2]) * (sy - py[2])) * invDen;
@@ -197,7 +233,7 @@ function sampleTriPixel(tri, px, py, invDen, ix, iy, chId, ctx) {
   if (chartIdBuf[idx] !== 0 && (w0 < 0 || w1 < 0 || w2 < 0)) return 0;
   [w0, w1, w2] = [Math.max(0, w0), Math.max(0, w1), Math.max(0, w2)];
   const ws = w0 + w1 + w2 || 1;
-  aoBuf[idx] = traceTexelAo(bvh, tri, w0 / ws, w1 / ws, w2 / ws, ix, iy, hemiDirs, nRays, maxDist);
+  aoBuf[idx] = traceTexelAo(bvh, tri, w0 / ws, w1 / ws, w2 / ws, ix, iy, ctx);
   const isNew = chartIdBuf[idx] === 0 ? 1 : 0;
   chartIdBuf[idx] = chId;
   return isNew;
@@ -237,6 +273,7 @@ function bakeSpec(spec, geos) {
     hemiDirs: buildHemisphereDirs(spec.nRays),
     nRays: spec.nRays,
     maxDist: spec.maxDist,
+    groundPlane: spec.groundPlane ?? null,
   };
   let activePixels = 0;
   for (const ch of charts) {
@@ -248,7 +285,12 @@ function bakeSpec(spec, geos) {
       activePixels += rasterizeTriangleAo(tris[ch.members[mi]], px, py, ch.id, ctx);
     }
   }
-  const finalBuf = dilateGutters(denoiseWithinCharts(ctx.aoBuf, ctx.chartIdBuf, size), ctx.chartIdBuf, size, 4);
+  const finalBuf = dilateGutters(
+    denoiseWithinCharts(ctx.aoBuf, ctx.chartIdBuf, size),
+    ctx.chartIdBuf,
+    size,
+    AO_BAKE_DEFAULTS.dilatePasses
+  );
   const bytes = new Uint8Array(size * size);
   for (let i = 0; i < bytes.length; i++) {
     bytes[i] = finalBuf[i] < 0 ? 255 : Math.max(0, Math.min(255, Math.round(finalBuf[i] * 255)));
@@ -261,12 +303,14 @@ function bakeSpec(spec, geos) {
       size,
       nRays: spec.nRays,
       maxDist: spec.maxDist,
+      groundPlane: spec.groundPlane ?? null,
       charts: charts.length,
       tris: tris.length,
       cmPerPx,
       fillPct: +((activePixels / (size * size)) * 100).toFixed(1),
       vramR8KB: +((size * size * 4) / 3 / 1024).toFixed(1),
       geomHash,
+      paramsHash: computeParamsHash(spec),
       bakeMs: +(performance.now() - t0).toFixed(1),
     },
   };
@@ -281,10 +325,32 @@ function writeGrayscaleWebp(bytes, size, outPath) {
       '-c',
       `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(outPath)}, 'WEBP', quality=90, method=6)`,
     ]);
+  } catch (err) {
+    throw new Error(`[ao:bake] python3 + Pillow requis pour encoder ${outPath}: ${err.message}`, { cause: err });
   } finally {
     if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
   }
   return fs.statSync(outPath).size;
+}
+
+function verifyAtlasEntry(spec, manifest, mats) {
+  const geos = spec.buildGeos(mats);
+  const expectedGeom = hashAoAtlasGeometry(geos, spec.size);
+  const expectedParams = computeParamsHash(spec);
+  const entry = manifest.atlases?.find((a) => a.id === spec.id);
+  const filePath = path.join(OUT_DIR, `${spec.id}_ao.webp`);
+  if (!entry || !fs.existsSync(filePath)) return `Missing baked AO atlas for ${spec.id}`;
+  if (entry.geomHash !== expectedGeom || entry.size !== spec.size) {
+    return `Geometry/size drift on ${spec.id}: manifest=${entry.geomHash}/${entry.size}, live=${expectedGeom}/${spec.size}`;
+  }
+  if (entry.paramsHash !== expectedParams) {
+    return `Bake params drift on ${spec.id}: manifest=${entry.paramsHash}, live=${expectedParams}`;
+  }
+  const actualSha = sha256File(filePath);
+  if (entry.webpSha256 !== actualSha) {
+    return `WebP content checksum drift on ${spec.id}: manifest=${entry.webpSha256}, disk=${actualSha}`;
+  }
+  return null;
 }
 
 function main() {
@@ -296,23 +362,22 @@ function main() {
       process.exit(1);
     }
     const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+    if (manifest.pipelineVersion !== BAKE_PIPELINE_VERSION) {
+      console.error(
+        `[ao:bake:check] Pipeline version drift: manifest=${manifest.pipelineVersion}, live=${BAKE_PIPELINE_VERSION} — run \`task ao:bake\``
+      );
+      process.exit(1);
+    }
     for (const spec of AO_ATLAS_SPECS) {
-      const geos = spec.buildGeos(mats);
-      const expectedHash = hashAoAtlasGeometry(geos, spec.size);
-      const entry = manifest.atlases?.find((a) => a.id === spec.id);
-      const filePath = path.join(OUT_DIR, `${spec.id}_ao.webp`);
-      if (!entry || !fs.existsSync(filePath)) {
-        console.error(`[ao:bake:check] Missing baked AO atlas for ${spec.id} — run \`task ao:bake\``);
-        process.exit(1);
-      }
-      if (entry.geomHash !== expectedHash || entry.size !== spec.size) {
-        console.error(
-          `[ao:bake:check] Drift on ${spec.id}: manifest=${entry.geomHash}/${entry.size}, live=${expectedHash}/${spec.size} — run \`task ao:bake\``
-        );
+      const err = verifyAtlasEntry(spec, manifest, mats);
+      if (err) {
+        console.error(`[ao:bake:check] ${err} — run \`task ao:bake\``);
         process.exit(1);
       }
     }
-    console.log(`[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlas verified, 0 geometry drift)`);
+    console.log(
+      `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlas verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 geometry/params/checksum drift)`
+    );
     return;
   }
 
@@ -322,9 +387,13 @@ function main() {
     const { bytes, meta } = bakeSpec(spec, geos);
     const outPath = path.join(OUT_DIR, meta.file);
     meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
+    meta.webpSha256 = sha256File(outPath);
     rows.push(meta);
   }
-  fs.writeFileSync(MANIFEST_PATH, JSON.stringify({ version: 1, atlases: rows }, null, 2) + '\n');
+  fs.writeFileSync(
+    MANIFEST_PATH,
+    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: rows }, null, 2) + '\n'
+  );
   console.table(rows);
   console.log(`Baked ${rows.length} AO atlas(es) -> assets/ao/`);
 }

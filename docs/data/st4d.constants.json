@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 873,
+        "line": 877,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

@@ -194,7 +194,7 @@ function packChartsShelf(charts, size, gutterPx) {
   return { placed: best, ppm: bestPpm };
 }
 
-/** Fast deterministic FNV-1a hash of geometry positions + target atlas size (CI freshness lock). */
+/** Fast deterministic FNV-1a hash of geometry positions, normals, and target atlas size (CI freshness lock). */
 export function hashAoAtlasGeometry(geos, size = 256) {
   let h = 0x811c9dc5 ^ (size | 0);
   const mix = (v) => {
@@ -205,8 +205,14 @@ export function hashAoAtlasGeometry(geos, size = 256) {
     const pos = g?.attributes?.position;
     if (!pos) continue;
     mix(pos.count);
-    const arr = pos.array;
-    for (let i = 0; i < arr.length; i++) mix(Math.round(arr[i] * 1000));
+    const pa = pos.array;
+    for (let i = 0; i < pa.length; i++) mix(Math.round(pa[i] * 1000));
+    const norm = g.attributes.normal;
+    if (norm) {
+      mix(norm.count);
+      const na = norm.array;
+      for (let i = 0; i < na.length; i++) mix(Math.round(na[i] * 1000));
+    }
   }
   return `0x${h.toString(16).padStart(8, '0')}`;
 }

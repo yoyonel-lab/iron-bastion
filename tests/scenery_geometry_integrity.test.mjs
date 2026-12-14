@@ -7,6 +7,7 @@ import {
   createRadarBastion,
   spawnCorridorScenery,
   OILRIG_LAYOUTS,
+  S1_BASTION_SEASTACK_MIN_CLEARANCE,
 } from '../src/entities/scenery.js';
 import {
   createCanyonBridge,
@@ -261,7 +262,7 @@ test('S1 Corridor world placement: zero Radar Bastion <-> Sea Stack overlaps', (
     for (const st of stacks) {
       const dist = Math.hypot(b.mesh.position.x - st.mesh.position.x, b.mesh.position.z - st.mesh.position.z);
       assert.ok(
-        dist >= 22,
+        dist >= S1_BASTION_SEASTACK_MIN_CLEARANCE,
         `Bastion (${b.mesh.position.x},${b.mesh.position.z}) overlaps SeaStack (${st.mesh.position.x},${st.mesh.position.z}) dist=${dist.toFixed(1)}m`
       );
     }

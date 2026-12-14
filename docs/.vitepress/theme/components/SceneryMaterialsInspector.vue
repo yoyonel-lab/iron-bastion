@@ -25,21 +25,16 @@ const SCENERY_ITEMS = [
 
 const BIOME_NAMES = { 1: 'S1 Océan', 2: 'S2 Canyon Arizona', 3: 'S3 Jungle Amazonie' };
 
-const initialFromUrl =
-  typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('model') : null;
+const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+const initialFromUrl = urlParams?.get('model') ?? null;
 const selectedId = ref(SCENERY_ITEMS.some((x) => x.id === initialFromUrl) ? initialFromUrl : 'seastack');
 const lightMode = ref('biome'); // 'biome' | 'studio'
 const iblOn = ref(true);
-const pomOn = ref(typeof window === 'undefined' || new URLSearchParams(window.location.search).get('pom') !== '0');
-const aoView = ref(
-  typeof window !== 'undefined' && ['full', 'debug', 'off'].includes(new URLSearchParams(window.location.search).get('ao'))
-    ? new URLSearchParams(window.location.search).get('ao')
-    : 'full'
-); // 'full' | 'debug' | 'off'
+const pomOn = ref(urlParams?.get('pom') !== '0');
+const aoParam = urlParams?.get('ao');
+const aoView = ref(['full', 'debug', 'off'].includes(aoParam) ? aoParam : 'full'); // 'full' | 'debug' | 'off'
 const aoProbeInfo = ref(null);
-const wireframe = ref(
-  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wireframe') === '1'
-);
+const wireframe = ref(urlParams?.get('wireframe') === '1');
 const autoRotate = ref(true);
 const isolatedMatKey = ref(null);
 const entityMeta = ref({ tris: 0, meshes: 0, size: [0, 0, 0], biome: 2 });

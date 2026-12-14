@@ -356,7 +356,7 @@ const PBR_SPECS = [
   ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0],
   ['oilRigMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
-  ['radarBastionMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
+  ['radarBastionMat', 'oilRig', 'armor', 0.52, 0.28, 0.65, null, 0, 1, 0],
   ['radomeMat', 'radome', 'radome', 0.44, 0.04, 0.72, null, 0, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],

@@ -51,18 +51,30 @@ function evalDiscOcclusion(discs, len, px, py, pz, nx, ny, nz, r2, invR2) {
   }
   return occ;
 }
+function evalVertexAoComponents(occSum, py, ny, opts) {
+  const structAo = Math.exp(-occSum * opts.strength * 1.45);
+  const hemiAo =
+    1 - opts.hemiWeight + opts.hemiWeight * (0.42 + 0.58 * clamp((ny + opts.upBiasY) * 0.5 + 0.5, 0, 1));
+  const hasGround = opts.groundY !== null && opts.groundHeight > 0;
+  let groundAo = 1;
+  if (hasGround) {
+    const gScale = Math.min(0.72, opts.groundStrength * 1.35);
+    const h = 1 - clamp((py - opts.groundY) / opts.groundHeight, 0, 1);
+    groundAo = 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1);
+  }
+  return { structAo, hemiAo, groundAo, finalAo: clamp(structAo * hemiAo * groundAo, opts.minAo, 1) };
+}
+
 function bakeSingleGeometry(geo, mat, discs, discsLen, opts) {
   const [pos, norm] = [geo?.attributes?.position, geo?.attributes?.normal];
   if (!pos || !norm) return 0;
-  const { radius, strength, minAo, hemiWeight, groundY, groundHeight, groundStrength, upBiasY } = opts;
+  const { radius } = opts;
   const [r2, invR2, n, pa, na] = [radius * radius, 1 / (radius * radius), pos.count, pos.array, norm.array];
   const [occBytes, me, ne] = [
     new Uint8Array(n),
     mat?.elements || null,
     mat ? _nMat.getNormalMatrix(mat).elements : null,
   ];
-  const hasGround = groundY !== null && groundHeight > 0;
-  const gScale = hasGround ? Math.min(0.72, groundStrength * 1.35) : 0;
   for (let i = 0; i < n; i++) {
     const k = i * 3;
     let [px, py, pz, nx, ny, nz] = [pa[k], pa[k + 1], pa[k + 2], na[k], na[k + 1], na[k + 2]];
@@ -77,16 +89,9 @@ function bakeSingleGeometry(geo, mat, discs, discsLen, opts) {
       const inv = 1 / (Math.hypot(tnx, tny, tnz) + 1e-8);
       [nx, ny, nz] = [tnx * inv, tny * inv, tnz * inv];
     }
-    const structAo = Math.exp(
-      -evalDiscOcclusion(discs, discsLen, px, py, pz, nx, ny, nz, r2, invR2) * strength * 1.45
-    );
-    const hemiAo = 1 - hemiWeight + hemiWeight * (0.42 + 0.58 * clamp((ny + upBiasY) * 0.5 + 0.5, 0, 1));
-    let groundAo = 1;
-    if (hasGround) {
-      const h = 1 - clamp((py - groundY) / groundHeight, 0, 1);
-      groundAo = 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1);
-    }
-    occBytes[i] = clamp(Math.round((1 - clamp(structAo * hemiAo * groundAo, minAo, 1)) * 255), 0, 255);
+    const occSum = evalDiscOcclusion(discs, discsLen, px, py, pz, nx, ny, nz, r2, invR2);
+    const { finalAo } = evalVertexAoComponents(occSum, py, ny, opts);
+    occBytes[i] = clamp(Math.round((1 - finalAo) * 255), 0, 255);
   }
   geo.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(occBytes, 1, true));
   return n;
@@ -244,16 +249,7 @@ export function inspectGroupVertexAO(root, worldPoint, options = {}) {
   if (!vtx) return null;
   const [discs, len] = buildDiscBuffer(entries, opts.maxOccluders);
   const { rays, occSum } = collectDiscOcclusionRays(discs, len, vtx, opts.radius);
-  const [, py] = vtx.pos;
-  const [, ny] = vtx.norm;
-  const structAo = Math.exp(-occSum * opts.strength * 1.45);
-  const hemiAo =
-    1 - opts.hemiWeight + opts.hemiWeight * (0.42 + 0.58 * clamp((ny + opts.upBiasY) * 0.5 + 0.5, 0, 1));
-  const hasGround = opts.groundY !== null && opts.groundHeight > 0;
-  const gScale = hasGround ? Math.min(0.72, opts.groundStrength * 1.35) : 0;
-  const h = hasGround ? 1 - clamp((py - opts.groundY) / opts.groundHeight, 0, 1) : 0;
-  const groundAo = hasGround ? 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1) : 1;
-  const finalAo = clamp(structAo * hemiAo * groundAo, opts.minAo, 1);
+  const { structAo, hemiAo, groundAo, finalAo } = evalVertexAoComponents(occSum, vtx.pos[1], vtx.norm[1], opts);
   return {
     origin: vtx.pos,
     normal: vtx.norm,

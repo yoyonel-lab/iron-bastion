@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "pipelineVersion": 2,
   "atlases": [
     {
       "id": "s1_radar_bastion",
@@ -7,14 +8,20 @@
       "size": 256,
       "nRays": 64,
       "maxDist": 6.5,
+      "groundPlane": {
+        "y": 0,
+        "strength": 0.35
+      },
       "charts": 218,
       "tris": 700,
       "cmPerPx": 29.2,
       "fillPct": 33.7,
       "vramR8KB": 85.3,
-      "geomHash": "0xe0f6408f",
-      "bakeMs": 1945.9,
-      "webpKB": 13.8
+      "geomHash": "0xb28f5909",
+      "paramsHash": "5c468b57aab774d0",
+      "bakeMs": 1957.2,
+      "webpKB": 13.8,
+      "webpSha256": "c11d20ce127dacef0e8dd38b4c7b758eaa07252fd8ce53a699d312317ff4e15b"
     }
   ]
 }

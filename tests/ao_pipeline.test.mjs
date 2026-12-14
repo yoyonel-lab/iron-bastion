@@ -609,6 +609,11 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   const h1 = hashAoAtlasGeometry(geos, 256);
   const unwrapped = unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
   assert.equal(unwrapped.geomHash, h1);
+  // Normal mutation must invalidate geomHash (CI drift lock covers normals as well as positions)
+  const cloneGeo = geos[0].clone();
+  cloneGeo.attributes.normal.array[0] = -cloneGeo.attributes.normal.array[0] + 0.5;
+  assert.notEqual(hashAoAtlasGeometry([cloneGeo, geos[1]], 256), h1);
+  cloneGeo.dispose();
   assert.ok(unwrapped.charts.length > 20 && unwrapped.cmPerPx > 0);
   for (const g of geos) {
     assert.ok(g.attributes.aAoUv && g.attributes.aAoUv.count === g.attributes.position.count);
