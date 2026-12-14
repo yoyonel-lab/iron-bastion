@@ -1601,7 +1601,7 @@
     },
     "homing": {
       "speedInitial": 135,
-      "speedSteerMax": 109.745,
+      "speedSteerMax": 109.6452,
       "damage": 48,
       "life": 1.7833
     },
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 934,
+        "line": 933,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

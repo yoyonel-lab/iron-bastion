@@ -19,7 +19,7 @@
       "vramR8KB": 85.3,
       "geomHash": "0xb28f5909",
       "paramsHash": "5c468b57aab774d0",
-      "bakeMs": 1964.5,
+      "bakeMs": 2059.8,
       "webpKB": 13.8,
       "webpSha256": "c11d20ce127dacef0e8dd38b4c7b758eaa07252fd8ce53a699d312317ff4e15b"
     },
@@ -36,13 +36,13 @@
       "charts": 286,
       "tris": 1228,
       "cmPerPx": 44.4,
-      "fillPct": 26.3,
+      "fillPct": 26.4,
       "vramR8KB": 85.3,
-      "geomHash": "0xbc8f7575",
+      "geomHash": "0xf9c08d05",
       "paramsHash": "77d043d8613d769e",
-      "bakeMs": 2003.6,
-      "webpKB": 11.9,
-      "webpSha256": "8d47883870a29de5aa9234c5df5e91462be9af360c7d52da873c5c0802a12136"
+      "bakeMs": 2109.2,
+      "webpKB": 12.3,
+      "webpSha256": "c5f40b1eb2fc1f19e5dc3a01b36e666b8390c45836e38752f00584e4edc09436"
     },
     {
       "id": "arwing_mk4",
@@ -58,7 +58,7 @@
       "vramR8KB": 85.3,
       "geomHash": "0xd22d7d81",
       "paramsHash": "0898f5cb45dcbd02",
-      "bakeMs": 3252.2,
+      "bakeMs": 3778.2,
       "webpKB": 15.1,
       "webpSha256": "0ea55c9dcbe94657c8ca32915bd8e2df04419c3ab8f8d4e40ca21cb3cc519f9a"
     }

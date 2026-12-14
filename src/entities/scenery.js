@@ -233,9 +233,8 @@ function getOilRigPartGeos() {
   const lay = OILRIG_LAYOUTS[0];
   const [legSpanX, legSpanZ, deckY, red] = [10.5, 7.5, 12.2, OILRIG_PAL.hullRed];
   const y0 = deckY + 1.51;
-  const legH = deckY + 0.55;
   const [leg, caisson, collar, brace] = [
-    cyl(0.95, 1.15, legH, 10, 1, true),
+    cyl(0.95, 1.15, deckY + 1, 10, 1, true),
     cyl(1.55, 1.85, 2.2, 10),
     createRadialCollarGeometry(1.6, 4.1, 18, 2),
     cyl(0.18, 0.18, 17.2, 6, 1, true),
@@ -245,7 +244,7 @@ function getOilRigPartGeos() {
     for (const sz of [-1, 1]) {
       const [lx, lz] = [sx * legSpanX, sz * legSpanZ];
       hullParts.push(
-        [leg, OILRIG_PAL.concrete, [lx, legH * 0.5, lz]],
+        [leg, OILRIG_PAL.concrete, [lx, deckY * 0.5 - 0.2, lz]],
         [caisson, OILRIG_PAL.caisson, [lx, 0.8, lz]]
       );
       collars.push([collar, [lx, 0.08, lz], RX_NEG]);

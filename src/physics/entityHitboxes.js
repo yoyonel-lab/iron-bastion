@@ -123,13 +123,13 @@ export const SCENERY_HITBOX_PROFILES = Object.freeze({
   oilrig: Object.freeze([
     sb(0, 13.9, 0, 13, 1.7, 9.5, 16, OC.HEAVY_STRUCTURE),
     sb(-10.5, 1.2, -7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
-    sb(-10.5, 7.28, -7.5, 1.06, 4.88, 1.11, 18, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 7.28, -7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
     sb(-10.5, 1.2, 7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
-    sb(-10.5, 7.28, 7.5, 1.06, 4.88, 1.11, 18, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 7.28, 7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
     sb(10.5, 1.2, -7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
-    sb(10.5, 7.28, -7.5, 1.06, 4.88, 1.11, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 7.28, -7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
     sb(10.5, 1.2, 7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
-    sb(10.5, 7.28, 7.5, 1.06, 4.88, 1.11, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 7.28, 7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
   ]),
   bridge: Object.freeze([
     sb(0, 15.25, 0, 24, 0.75, 3.6, 16, OC.HEAVY_STRUCTURE),
