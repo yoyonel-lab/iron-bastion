@@ -388,6 +388,26 @@ const PBR_SPECS = [
   ['boaArmorMat', 'boaArmor', 'boa', 0.56, 0.58, 0.92, null, 1, 1, 0],
   ['boaSaddleMat', 'boaSaddle', 'boa', 0.48, 0.7, 0.9, null, 1, 1, 0],
   ['boaBellyMat', 'boaBelly', 'armor', 0.4, 0.66, 0.94, null, 1, 1, 0],
+  ['isletEarthMat', 'jungleEarth', 'foliageNoRough', 0.94, 0.02, 0.85, 'jungleEarthEmissive', 0, 1, 1],
+  ['isletGrassMat', 'jungleGrass', 'foliageNoRough', 0.88, 0.02, 0.82, 'jungleGrassEmissive', 0, 0, 1],
+  ['isletTrunkMat', 'jungleTrunk', 'bark', 0.96, 0.03, 0.92, null, 1, 1, 1],
+  ['isletCanopyDeepMat', 'jungleCanopyDeep', 'foliage', 0.92, 0.04, 0.92, 'jungleCanopyDeepEmissive', 1, 0, 1],
+  ['isletCanopyMidMat', 'jungleCanopyMid', 'foliage', 0.86, 0.04, 0.92, 'jungleCanopyMidEmissive', 1, 0, 1],
+  ['isletCanopySunMat', 'jungleCanopySun', 'foliage', 0.8, 0.04, 0.92, 'jungleCanopySunEmissive', 1, 0, 1],
+  ['carbetEarthMat', 'jungleEarth', 'foliageNoRough', 0.94, 0.02, 0.85, 'jungleEarthEmissive', 0, 1, 1],
+  ['carbetGrassMat', 'jungleGrass', 'foliageNoRough', 0.88, 0.02, 0.82, 'jungleGrassEmissive', 0, 0, 1],
+  ['carbetTrunkMat', 'jungleTrunk', 'bark', 0.96, 0.03, 0.92, null, 1, 1, 1],
+  ['raftTrunkMat', 'jungleTrunk', 'bark', 0.96, 0.03, 0.92, null, 1, 1, 1],
+  ['raftPlankMat', 'woodPlank', 'barkNoRough', 0.86, 0.03, 0.88, 'woodPlankEmissive', 0, 1, 1],
+  ['raftThatchMat', 'thatchRoof', 'barkNoRough', 0.92, 0.01, 0.9, 'thatchRoofEmissive', 0, 0, 1],
+  ['raftDarkMat', 'cabinDark', null, 0.95, 0.0, 0, null, 0, 0, 1],
+  ['archCanopyDeepMat', 'jungleCanopyDeep', 'foliage', 0.92, 0.04, 0.92, 'jungleCanopyDeepEmissive', 1, 0, 1],
+  ['archCanopyMidMat', 'jungleCanopyMid', 'foliage', 0.86, 0.04, 0.92, 'jungleCanopyMidEmissive', 1, 0, 1],
+  ['archCanopySunMat', 'jungleCanopySun', 'foliage', 0.8, 0.04, 0.92, 'jungleCanopySunEmissive', 1, 0, 1],
+  ['waterfallRockMat', 'jungleMossRock', 'rock', 0.96, 0.04, 0.94, 'jungleMossRockEmissive', 1, 1, 1],
+  ['waterfallCanopyDeepMat', 'jungleCanopyDeep', 'foliage', 0.92, 0.04, 0.92, 'jungleCanopyDeepEmissive', 1, 0, 1],
+  ['waterfallCanopyMidMat', 'jungleCanopyMid', 'foliage', 0.86, 0.04, 0.92, 'jungleCanopyMidEmissive', 1, 0, 1],
+  ['waterfallCanopySunMat', 'jungleCanopySun', 'foliage', 0.8, 0.04, 0.92, 'jungleCanopySunEmissive', 1, 0, 1],
 ];
 
 const mkTexSet = (map, normalMap, aoMap, roughnessMap, h) => ({ map, normalMap, aoMap, roughnessMap, h });
@@ -454,6 +474,25 @@ const PBR_EXTRAS = {
   jungleGrassMat: MATTE_ORGANIC_EXTRA,
   woodPlankMat: MATTE_ORGANIC_EXTRA,
   thatchRoofMat: MATTE_ORGANIC_EXTRA,
+  isletEarthMat: MATTE_ORGANIC_EXTRA,
+  isletGrassMat: MATTE_ORGANIC_EXTRA,
+  isletTrunkMat: MATTE_ORGANIC_EXTRA,
+  isletCanopyDeepMat: MATTE_ORGANIC_EXTRA,
+  isletCanopyMidMat: MATTE_ORGANIC_EXTRA,
+  isletCanopySunMat: MATTE_ORGANIC_EXTRA,
+  carbetEarthMat: MATTE_ORGANIC_EXTRA,
+  carbetGrassMat: MATTE_ORGANIC_EXTRA,
+  carbetTrunkMat: MATTE_ORGANIC_EXTRA,
+  raftTrunkMat: MATTE_ORGANIC_EXTRA,
+  raftPlankMat: MATTE_ORGANIC_EXTRA,
+  raftThatchMat: MATTE_ORGANIC_EXTRA,
+  archCanopyDeepMat: MATTE_ORGANIC_EXTRA,
+  archCanopyMidMat: MATTE_ORGANIC_EXTRA,
+  archCanopySunMat: MATTE_ORGANIC_EXTRA,
+  waterfallRockMat: MATTE_ORGANIC_EXTRA,
+  waterfallCanopyDeepMat: MATTE_ORGANIC_EXTRA,
+  waterfallCanopyMidMat: MATTE_ORGANIC_EXTRA,
+  waterfallCanopySunMat: MATTE_ORGANIC_EXTRA,
 };
 
 function applyPbrExtras(mat, key) {
@@ -570,16 +609,41 @@ export function rebindSector3MaterialTextures(mats, t) {
     for (const k of keys) bindMaterialMaps(mats[k], spec);
   };
   bindGroup(
-    ['jungleCanopyDeepMat', 'jungleCanopyMidMat', 'jungleCanopySunMat'],
+    [
+      'jungleCanopyDeepMat',
+      'jungleCanopyMidMat',
+      'jungleCanopySunMat',
+      'isletCanopyDeepMat',
+      'isletCanopyMidMat',
+      'isletCanopySunMat',
+      'archCanopyDeepMat',
+      'archCanopyMidMat',
+      'archCanopySunMat',
+      'waterfallCanopyDeepMat',
+      'waterfallCanopyMidMat',
+      'waterfallCanopySunMat',
+    ],
     t.foliageMap,
     t.foliageNormalMap,
     fO,
     fO,
     t.foliageHeightMap
   );
-  bindGroup(['jungleEarthMat', 'jungleGrassMat'], t.foliageMap, t.foliageNormalMap, fO);
-  bindGroup(['jungleTrunkMat', 'jungleSnagMat'], t.barkMap, null, bO, bO, t.barkHeightMap);
-  bindGroup(['woodPlankMat', 'thatchRoofMat'], t.barkMap, null, bO);
+  bindGroup(
+    ['jungleEarthMat', 'jungleGrassMat', 'isletEarthMat', 'isletGrassMat', 'carbetEarthMat', 'carbetGrassMat'],
+    t.foliageMap,
+    t.foliageNormalMap,
+    fO
+  );
+  bindGroup(
+    ['jungleTrunkMat', 'jungleSnagMat', 'isletTrunkMat', 'carbetTrunkMat', 'raftTrunkMat'],
+    t.barkMap,
+    null,
+    bO,
+    bO,
+    t.barkHeightMap
+  );
+  bindGroup(['woodPlankMat', 'thatchRoofMat', 'raftPlankMat', 'raftThatchMat'], t.barkMap, null, bO);
   bindGroup(['boaArmorMat', 'boaSaddleMat'], t.boaScaleMap, t.boaScaleNormalMap, boaO, boaO, t.boaScaleHeightMap);
   return true;
 }

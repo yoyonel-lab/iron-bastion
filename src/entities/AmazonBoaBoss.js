@@ -3,7 +3,8 @@ import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
-import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import {
   buildLoftedHull as loft,
@@ -14,6 +15,7 @@ import {
   addGroup,
   addMerged,
   addM,
+  mergeStaticGeometry,
   sym2,
   mkAdditiveMat,
   buildBossBeam,
@@ -26,6 +28,65 @@ import {
 } from './loft.js';
 
 export { stepBoaKinematics };
+
+const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao';
+
+let cachedAmazonBoaGeos = null;
+export function getAmazonBoaBakedAoGeometries() {
+  if (cachedAmazonBoaGeos) return cachedAmazonBoaGeos;
+  const skullRaw = loft('-2.4 2.1 1.85 .15 -1.5 .68; .4 3.1 2.35 .25 -1.8 .72');
+  const upperJawRaw = loft('0 3.25 2.15 .2 -.25 .7; 3.6 2.75 1.65 .15 -.25 .64; 6.4 1.35 .92 .1 -.18 .56');
+  const [hornL, hornR] = symFoil(1.4, 1.75, 0.6, 1.6, 0.26, 3.8, 3.15, -2.4, 0.45, 0.1);
+  const crestBox = box(1.5, 0.36, 4.6);
+  const lowerJawRaw = loft('0 2.7 .2 -.35 -1.15 _ .65; 3.4 2.2 .15 -.3 -.95 _ .62; 6 1.05 .1 -.2 -.55 _ .56');
+  const coreCollarRaw = tor(2.2, 0.22, 8, 18);
+  const segBodyRaw = loft(
+    '-2.05 2.1 1.88 .05 -1.68 .65 .72; 0 2.45 2.2 .1 -1.88 .68 .76; 2.05 2.1 1.88 .05 -1.68 .65 .72'
+  );
+  const segSaddleRaw = loft('-1.35 1.35 2.48 1.92 1.5 .52; 0 1.88 2.65 2.02 1.6 .56; 1.35 1.35 2.48 1.92 1.5 .52');
+  const segBellyRaw = loft('-1.5 1.55 -1.25 -1.55 -1.98 _ .74; 1.5 1.55 -1.25 -1.55 -1.98 _ .74');
+
+  const skullGeo = mergeStaticGeometry([[skullRaw]]);
+  const upperJawGeo = mergeStaticGeometry([[upperJawRaw]]);
+  const upperSaddleGeo = mergeStaticGeometry([[hornL], [hornR], [crestBox, [0, 1.85, 2.4]]]);
+  const lowerJawGeo = mergeStaticGeometry([[lowerJawRaw]]);
+  const coreCollarGeo = mergeStaticGeometry([[coreCollarRaw]]);
+  const segBodyGeo = mergeStaticGeometry([[segBodyRaw]]);
+  const segSaddleGeo = mergeStaticGeometry([[segSaddleRaw]]);
+  const segBellyGeo = mergeStaticGeometry([[segBellyRaw]]);
+  [
+    skullRaw,
+    upperJawRaw,
+    hornL,
+    hornR,
+    crestBox,
+    lowerJawRaw,
+    coreCollarRaw,
+    segBodyRaw,
+    segSaddleRaw,
+    segBellyRaw,
+  ].forEach((x) => x.dispose());
+
+  const mUpper = new THREE.Matrix4().makeTranslation(0, 0.35, -0.2);
+  const mLower = new THREE.Matrix4().makeTranslation(0, -0.55, 0);
+  const mCollar = new THREE.Matrix4().makeTranslation(0, -0.1, 3.4);
+  const entries = [
+    { geometry: skullGeo },
+    { geometry: upperJawGeo, matrix: mUpper },
+    { geometry: upperSaddleGeo, matrix: mUpper },
+    { geometry: lowerJawGeo, matrix: mLower },
+    { geometry: coreCollarGeo, matrix: mCollar },
+    { geometry: segBodyGeo },
+    { geometry: segSaddleGeo },
+    { geometry: segBellyGeo },
+  ];
+  bakeAssemblyVertexAO(entries.slice(0, 5), { radius: 3.6, strength: 1.5, minAo: 0.28, hemiWeight: 0.38 });
+  bakeAssemblyVertexAO(entries.slice(5, 8), { radius: 3.2, strength: 1.5, hemiWeight: 0.44 });
+  unwrapAoAtlasGeometries(entries, { size: 256, gutterPx: 3 });
+  for (const e of entries) e.geometry.userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  cachedAmazonBoaGeos = entries;
+  return entries;
+}
 
 function createBoaSpineCoilPod(domeMat, sh, yOffset) {
   const g = addGroup(null, [0, yOffset, 0]);
@@ -51,17 +112,12 @@ function createBoaBarbette(m, sh, side, yOffset) {
   return { group: bGroup, barrelPivot, muzzle, alive: true, hp: 95, fireCooldown: 1.4, recoil: 0 };
 }
 
-function buildBoaHead(m, sh) {
+function buildBoaHead(m, sh, boaGeos) {
   const headGroup = new THREE.Group();
-  addPart(headGroup, loft('-2.4 2.1 1.85 .15 -1.5 .68; .4 3.1 2.35 .25 -1.8 .72'), m.boaArmorMat);
+  addPart(headGroup, boaGeos[0].geometry, m.boaArmorMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
   const upperJaw = addGroup(headGroup, [0, 0.35, -0.2]);
-  addPart(
-    upperJaw,
-    loft('0 3.25 2.15 .2 -.25 .7; 3.6 2.75 1.65 .15 -.25 .64; 6.4 1.35 .92 .1 -.18 .56'),
-    m.boaArmorMat
-  );
-  const [hornL, hornR] = symFoil(1.4, 1.75, 0.6, 1.6, 0.26, 3.8, 3.15, -2.4, 0.45, 0.1);
-  addM(upperJaw, m.boaSaddleMat, [hornL], [hornR], [box(1.5, 0.36, 4.6), [0, 1.85, 2.4]]);
+  addPart(upperJaw, boaGeos[1].geometry, m.boaArmorMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  addPart(upperJaw, boaGeos[2].geometry, m.boaSaddleMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
   const [eyeGeo, pitGeo] = [oct(0.52, 0), box(0.18, 0.24, 0.42)];
   addM(
     upperJaw,
@@ -85,14 +141,9 @@ function buildBoaHead(m, sh) {
   );
 
   const lowerJaw = addGroup(headGroup, [0, -0.55, 0]);
-  addPart(
-    lowerJaw,
-    loft('0 2.7 .2 -.35 -1.15 _ .65; 3.4 2.2 .15 -.3 -.95 _ .62; 6 1.05 .1 -.2 -.55 _ .56'),
-    m.boaBellyMat
-  );
+  addPart(lowerJaw, boaGeos[3].geometry, m.boaBellyMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
   addMerged(lowerJaw, sym2(cone(0.18, 1.05, 6), [0.72, 0.52, 5.1], [-0.14, 0, 0]), sh.fangMat);
   freezeStaticMatrices(lowerJaw);
-  bakeGroupVertexAO(headGroup, { radius: 3.6, strength: 1.5, minAo: 0.28, hemiWeight: 0.38 });
   return {
     headGroup,
     upperJaw,
@@ -102,20 +153,14 @@ function buildBoaHead(m, sh) {
   };
 }
 
-function buildBoaShared() {
-  const segBodyGeo = loft(
-    '-2.05 2.1 1.88 .05 -1.68 .65 .72; 0 2.45 2.2 .1 -1.88 .68 .76; 2.05 2.1 1.88 .05 -1.68 .65 .72'
-  );
-  const segSaddleGeo = loft('-1.35 1.35 2.48 1.92 1.5 .52; 0 1.88 2.65 2.02 1.6 .56; 1.35 1.35 2.48 1.92 1.5 .52');
-  const segBellyGeo = loft('-1.5 1.55 -1.25 -1.55 -1.98 _ .74; 1.5 1.55 -1.25 -1.55 -1.98 _ .74');
+function buildBoaShared(boaGeos) {
   const [turretBaseGeo, barrelGeo] = [cyl(0.85, 1.05, 1, 8), cyl(0.2, 0.26, 2.4, 6)];
-  bakeAssemblyVertexAO([segBodyGeo, segSaddleGeo, segBellyGeo], { radius: 3.2, strength: 1.5, hemiWeight: 0.44 });
   bakeAssemblyVertexAO([turretBaseGeo, barrelGeo], { radius: 2, strength: 1.35, hemiWeight: 0.35 });
   const hB = (r, g, b) => applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b) }));
   return {
-    segBodyGeo,
-    segSaddleGeo,
-    segBellyGeo,
+    segBodyGeo: boaGeos[5].geometry,
+    segSaddleGeo: boaGeos[6].geometry,
+    segBellyGeo: boaGeos[7].geometry,
     turretBaseGeo,
     barrelGeo,
     segConduitGeo: tor(1.95, 0.14, 6, 14),
@@ -145,8 +190,9 @@ function buildBoaShared() {
 /** Level 3 Boss: Giant Articulated Mechanical Amazonian Boa Constrictor ("MECHA-BOA"). */
 export function createAmazonBoaBoss(mats) {
   const root = Object.assign(addGroup(null, [0, 0, -60]), { visible: false });
-  const [carrierHull, sh] = [addGroup(root), buildBoaShared()];
-  const head = buildBoaHead(mats, sh);
+  const boaGeos = getAmazonBoaBakedAoGeometries();
+  const [carrierHull, sh] = [addGroup(root), buildBoaShared(boaGeos)];
+  const head = buildBoaHead(mats, sh, boaGeos);
   carrierHull.add(head.headGroup);
 
   const bridgeCoreGroup = addGroup(head.headGroup, [0, -0.1, 3.2]);
@@ -160,7 +206,8 @@ export function createAmazonBoaBoss(mats) {
     { visible: false }
   );
   freezeOne(addPart(coreSphere, sph(2.35, 14, 12), mkAdditiveMat([4, 0.55, 2.2], 0.48)));
-  freezeOne(addPart(bridgeCoreGroup, tor(2.2, 0.22, 8, 18), mats.boaSaddleMat, [0, 0, 0.2]));
+  const collarMesh = freezeOne(addPart(bridgeCoreGroup, boaGeos[4].geometry, mats.boaSaddleMat, [0, 0, 0.2]));
+  collarMesh.userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
 
   const [domeMat, SEG_COUNT] = [applyHorizonDissolve(mkAdditiveMat([0.5, 3.8, 1.4], 0.42)), 16];
   const spineSegments = Array.from({ length: SEG_COUNT }, (_, i) => ({
@@ -171,12 +218,13 @@ export function createAmazonBoaBoss(mats) {
         : Math.max(0.24, 1.05 * Math.sin((1 - (i / (SEG_COUNT - 1)) * 0.88) * Math.PI * 0.62)),
   }));
   const spineInsts = [
-    [sh.segBodyGeo, mats.boaArmorMat],
-    [sh.segSaddleGeo, mats.boaSaddleMat],
-    [sh.segBellyGeo, mats.boaBellyMat],
-    [sh.segConduitGeo, sh.conduitMat],
-  ].map(([geo, mat]) => {
+    [sh.segBodyGeo, mats.boaArmorMat, AMAZON_BOA_AO_ATLAS_ID],
+    [sh.segSaddleGeo, mats.boaSaddleMat, AMAZON_BOA_AO_ATLAS_ID],
+    [sh.segBellyGeo, mats.boaBellyMat, AMAZON_BOA_AO_ATLAS_ID],
+    [sh.segConduitGeo, sh.conduitMat, null],
+  ].map(([geo, mat, atlasId]) => {
     const inst = Object.assign(new THREE.InstancedMesh(geo, mat, SEG_COUNT), { frustumCulled: false });
+    if (atlasId) inst.userData.aoAtlasId = atlasId;
     carrierHull.add(inst);
     return inst;
   });

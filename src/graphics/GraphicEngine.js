@@ -938,9 +938,11 @@ export function createGraphicEngine(cfg) {
     onLoad: (tex, id) =>
       gpuManager?.tagResource?.(
         tex,
-        id?.startsWith('s2_')
-          ? { owner: 'sceneryS2', scope: 'sector-2' }
-          : { owner: 'sceneryS1', scope: 'sector-1' }
+        id?.startsWith('s3_')
+          ? { owner: 'sceneryS3', scope: 'sector-3' }
+          : id?.startsWith('s2_')
+            ? { owner: 'sceneryS2', scope: 'sector-2' }
+            : { owner: 'sceneryS1', scope: 'sector-1' }
       ),
   });
   Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
@@ -1236,6 +1238,10 @@ export function createGraphicEngine(cfg) {
   api.bindS2EnemiesBakedAo = (enemyMats) =>
     Tex.hydrateS2EnemyBakedAoAtlases(textures, enemyMats, {
       onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS2', scope: 'sector-2' }),
+    });
+  api.bindS3EnemiesBakedAo = (enemyMats) =>
+    Tex.hydrateS3EnemyBakedAoAtlases(textures, enemyMats, {
+      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS3', scope: 'sector-3' }),
     });
   api.hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)

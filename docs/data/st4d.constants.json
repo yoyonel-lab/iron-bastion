@@ -2501,8 +2501,8 @@
       "sector": "S3",
       "sourceFile": "src/entities/jungleScenery.js",
       "batching": "Instancié (partagé)",
-      "visibleMeshes": 9,
-      "totalMeshes": 9,
+      "visibleMeshes": 8,
+      "totalMeshes": 8,
       "triangles": 700,
       "notes": "Carbet bois sur pilotis (timber_structure)",
       "provenance": "probe"

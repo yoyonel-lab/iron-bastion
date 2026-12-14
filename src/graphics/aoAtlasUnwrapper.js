@@ -235,7 +235,7 @@ export function hashAoAtlasGeometry(geos, size = 256) {
     h = Math.imul(h, 0x01000193) >>> 0;
   };
   for (const entry of geos) {
-    const { geo } = normalizeGeoEntry(entry);
+    const { geo, matrix } = normalizeGeoEntry(entry);
     const pos = geo?.attributes?.position;
     if (!pos) continue;
     mix(pos.count);
@@ -246,6 +246,10 @@ export function hashAoAtlasGeometry(geos, size = 256) {
       mix(norm.count);
       const na = norm.array;
       for (let i = 0; i < na.length; i++) mix(Math.round(na[i] * 1000));
+    }
+    if (matrix?.elements) {
+      const me = matrix.elements;
+      for (let i = 0; i < 16; i++) mix(Math.round(me[i] * 1000));
     }
   }
   return `0x${h.toString(16).padStart(8, '0')}`;

@@ -815,8 +815,96 @@ async function hydrateAtlasEntries(entries, textures, { loader = null, onLoad = 
   return results.every(Boolean);
 }
 
+const BAKED_AO_SCENERY_SPECS = [
+  ['s1_radar_bastion', 'radarBastionAoMap', ['radarBastionMat', 'radomeMat'], true],
+  ['s1_oil_rig', 'oilRigAoMap', ['oilRigMat'], true],
+  ['s1_sea_stacks', 'seaStacksAoMap', ['reliefRockMat'], true],
+  ['s1_boss_iron_bastion', 'bossIronBastionAoMap', ['darkDeckMat', 'reliefArmorMat', 'yellowModuleMat'], true],
+  ['s2_canyon_cliff', 'canyonCliffAoMap', ['canyonRockMat'], true],
+  ['s2_desert_butte', 'desertButteAoMap', ['canyonButteMat'], true],
+  ['s2_river_boulder', 'riverBoulderAoMap', ['canyonBoulderMat'], false],
+  [
+    's2_canyon_bridge',
+    'canyonBridgeAoMap',
+    ['canyonBridgeMat', 'canyonBridgeStoneMat', 'canyonBridgeYellowMat'],
+    true,
+  ],
+  [
+    's2_boss_canyon_goliath',
+    'bossCanyonGoliathAoMap',
+    ['goliathArmorMat', 'goliathDeckMat', 'canyonCliffMat', 'canyonMesaMat', 'goliathYellowMat'],
+    true,
+  ],
+  [
+    's3_jungle_bank',
+    'jungleBankAoMap',
+    [
+      'jungleCanopyDeepMat',
+      'jungleCanopyMidMat',
+      'jungleCanopySunMat',
+      'jungleTrunkMat',
+      'jungleEarthMat',
+      'jungleGrassMat',
+      'tropicalFlowerMat',
+    ],
+    true,
+  ],
+  ['s3_flooded_snags', 'floodedSnagsAoMap', ['jungleSnagMat'], false],
+  [
+    's3_jungle_islet',
+    'jungleIsletAoMap',
+    [
+      'isletEarthMat',
+      'isletGrassMat',
+      'isletTrunkMat',
+      'isletCanopyDeepMat',
+      'isletCanopyMidMat',
+      'isletCanopySunMat',
+    ],
+    true,
+  ],
+  [
+    's3_riverside_carbet',
+    'riversideCarbetAoMap',
+    ['carbetEarthMat', 'carbetGrassMat', 'carbetTrunkMat', 'woodPlankMat', 'thatchRoofMat', 'cabinDarkMat'],
+    true,
+  ],
+  ['s3_river_raft', 'riverRaftAoMap', ['raftTrunkMat', 'raftPlankMat', 'raftThatchMat', 'raftDarkMat'], false],
+  [
+    's3_jungle_arch',
+    'jungleArchAoMap',
+    ['jungleMossRockMat', 'archCanopyDeepMat', 'archCanopyMidMat', 'archCanopySunMat'],
+    true,
+  ],
+  [
+    's3_waterfall_plateau',
+    'waterfallPlateauAoMap',
+    ['waterfallRockMat', 'waterfallCanopyDeepMat', 'waterfallCanopyMidMat', 'waterfallCanopySunMat'],
+    true,
+  ],
+  ['s3_boss_amazon_boa', 'bossAmazonBoaAoMap', ['boaArmorMat', 'boaSaddleMat', 'boaBellyMat'], true],
+];
+
+const hydrateEnemySpecs = (
+  specs,
+  textures,
+  enemyMats,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) =>
+  hydrateAtlasEntries(
+    specs.map(([id, texKey, groupKey]) => ({
+      id,
+      texKey,
+      targets: (enemyMats?.[groupKey] || []).filter(Boolean),
+      url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
+      mipmaps: false,
+    })),
+    textures,
+    { loader, onLoad }
+  );
+
 /**
- * Hydrates per-entity S1 R8 baked AO atlases in parallel.
+ * Hydrates per-entity S1/S2/S3 R8 baked AO atlases in parallel.
  * Returns `true` only when every targeted atlas succeeds; on partial failure, atlases that succeeded remain bound.
  */
 export async function hydrateBakedAoAtlases(
@@ -825,146 +913,55 @@ export async function hydrateBakedAoAtlases(
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
   return hydrateAtlasEntries(
-    [
-      {
-        id: 's1_radar_bastion',
-        texKey: 'radarBastionAoMap',
-        targets: [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean),
-        url: urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`,
-      },
-      {
-        id: 's1_oil_rig',
-        texKey: 'oilRigAoMap',
-        targets: [materials?.oilRigMat].filter(Boolean),
-        url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
-      },
-      {
-        id: 's1_sea_stacks',
-        texKey: 'seaStacksAoMap',
-        targets: [materials?.reliefRockMat].filter(Boolean),
-        url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
-      },
-      {
-        id: 's1_boss_iron_bastion',
-        texKey: 'bossIronBastionAoMap',
-        targets: [materials?.darkDeckMat, materials?.reliefArmorMat, materials?.yellowModuleMat].filter(Boolean),
-        url: urls?.s1_boss_iron_bastion || `${baseUrl}s1_boss_iron_bastion_ao.webp`,
-      },
-      {
-        id: 's2_canyon_cliff',
-        texKey: 'canyonCliffAoMap',
-        targets: [materials?.canyonRockMat].filter(Boolean),
-        url: urls?.s2_canyon_cliff || `${baseUrl}s2_canyon_cliff_ao.webp`,
-      },
-      {
-        id: 's2_desert_butte',
-        texKey: 'desertButteAoMap',
-        targets: [materials?.canyonButteMat].filter(Boolean),
-        url: urls?.s2_desert_butte || `${baseUrl}s2_desert_butte_ao.webp`,
-      },
-      {
-        id: 's2_river_boulder',
-        texKey: 'riverBoulderAoMap',
-        targets: [materials?.canyonBoulderMat].filter(Boolean),
-        url: urls?.s2_river_boulder || `${baseUrl}s2_river_boulder_ao.webp`,
-        mipmaps: false,
-      },
-      {
-        id: 's2_canyon_bridge',
-        texKey: 'canyonBridgeAoMap',
-        targets: [
-          materials?.canyonBridgeMat,
-          materials?.canyonBridgeStoneMat,
-          materials?.canyonBridgeYellowMat,
-        ].filter(Boolean),
-        url: urls?.s2_canyon_bridge || `${baseUrl}s2_canyon_bridge_ao.webp`,
-      },
-      {
-        id: 's2_boss_canyon_goliath',
-        texKey: 'bossCanyonGoliathAoMap',
-        targets: [
-          materials?.goliathArmorMat,
-          materials?.goliathDeckMat,
-          materials?.canyonCliffMat,
-          materials?.canyonMesaMat,
-          materials?.goliathYellowMat,
-        ].filter(Boolean),
-        url: urls?.s2_boss_canyon_goliath || `${baseUrl}s2_boss_canyon_goliath_ao.webp`,
-      },
-    ],
+    BAKED_AO_SCENERY_SPECS.map(([id, texKey, matKeys, mipmaps]) => ({
+      id,
+      texKey,
+      targets: matKeys.map((k) => materials?.[k]).filter(Boolean),
+      url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
+      mipmaps,
+    })),
     textures,
     { loader, onLoad }
   );
 }
 
 /** Compact 128² enemy atlases disable mipmaps (bilinear only) to prevent mip 2-3 cross-chart bleeding and save 25% VRAM. */
-export async function hydrateS1EnemyBakedAoAtlases(
-  textures,
-  enemyMats,
-  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
-) {
-  return hydrateAtlasEntries(
+export const hydrateS1EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(
     [
-      {
-        id: 's1_enemy_xfoil',
-        texKey: 'enemyXFoilAoMap',
-        targets: (enemyMats?.xfoil || []).filter(Boolean),
-        url: urls?.s1_enemy_xfoil || `${baseUrl}s1_enemy_xfoil_ao.webp`,
-        mipmaps: false,
-      },
-      {
-        id: 's1_enemy_skimmer',
-        texKey: 'enemySkimmerAoMap',
-        targets: (enemyMats?.skimmer || []).filter(Boolean),
-        url: urls?.s1_enemy_skimmer || `${baseUrl}s1_enemy_skimmer_ao.webp`,
-        mipmaps: false,
-      },
-      {
-        id: 's1_enemy_frigate',
-        texKey: 'enemyFrigateAoMap',
-        targets: (enemyMats?.frigate || []).filter(Boolean),
-        url: urls?.s1_enemy_frigate || `${baseUrl}s1_enemy_frigate_ao.webp`,
-        mipmaps: false,
-      },
+      ['s1_enemy_xfoil', 'enemyXFoilAoMap', 'xfoil'],
+      ['s1_enemy_skimmer', 'enemySkimmerAoMap', 'skimmer'],
+      ['s1_enemy_frigate', 'enemyFrigateAoMap', 'frigate'],
     ],
     textures,
-    { loader, onLoad }
+    enemyMats,
+    opts
   );
-}
 
-export async function hydrateS2EnemyBakedAoAtlases(
-  textures,
-  enemyMats,
-  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
-) {
-  return hydrateAtlasEntries(
+export const hydrateS2EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(
     [
-      {
-        id: 's2_enemy_crawler',
-        texKey: 'enemyCrawlerAoMap',
-        targets: (enemyMats?.crawler || []).filter(Boolean),
-        url: urls?.s2_enemy_crawler || `${baseUrl}s2_enemy_crawler_ao.webp`,
-        mipmaps: false,
-      },
-      {
-        id: 's2_enemy_gunship',
-        texKey: 'enemyGunshipAoMap',
-        targets: (enemyMats?.gunship || []).filter(Boolean),
-        url: urls?.s2_enemy_gunship || `${baseUrl}s2_enemy_gunship_ao.webp`,
-        mipmaps: false,
-      },
-      {
-        id: 's2_enemy_interceptor',
-        texKey: 'enemyInterceptorAoMap',
-        targets: (enemyMats?.interceptor || []).filter(Boolean),
-        url: urls?.s2_enemy_interceptor || `${baseUrl}s2_enemy_interceptor_ao.webp`,
-        mipmaps: false,
-      },
+      ['s2_enemy_crawler', 'enemyCrawlerAoMap', 'crawler'],
+      ['s2_enemy_gunship', 'enemyGunshipAoMap', 'gunship'],
+      ['s2_enemy_interceptor', 'enemyInterceptorAoMap', 'interceptor'],
     ],
     textures,
-    { loader, onLoad }
+    enemyMats,
+    opts
   );
-}
+
+export const hydrateS3EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(
+    [
+      ['s3_enemy_toucan', 'enemyToucanAoMap', 'toucan'],
+      ['s3_enemy_macaw', 'enemyMacawAoMap', 'macaw'],
+      ['s3_enemy_caiman', 'enemyCaimanAoMap', 'caiman'],
+      ['s3_enemy_spider', 'enemySpiderAoMap', 'spider'],
+    ],
+    textures,
+    enemyMats,
+    opts
+  );
 
 export async function hydrateArwingBakedAoAtlas(
   textures,

@@ -13,7 +13,7 @@ import {
 } from './jungleScenery.js';
 import { collectMeshTriangles, filterTris, fitTriBox, roundN } from './hitboxExtractUtils.js';
 
-const NON_SOLID_MAT_RE = /foam|flare|strobe|mist|water|lantern/i;
+const NON_SOLID_MAT_RE = /foam|flare|strobe|mist|lantern|water(?!fall(?:Rock|Canopy))/i;
 
 function isSolidSceneryMesh(obj) {
   if (!obj.isMesh || !obj.geometry?.attributes?.position || obj.material?.blending === THREE.AdditiveBlending)

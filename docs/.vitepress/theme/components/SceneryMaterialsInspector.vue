@@ -629,6 +629,14 @@ onMounted(async () => {
         s2_canyon_bridge: new URL('../../../../assets/ao/s2_canyon_bridge_ao.webp', import.meta.url).href,
         s2_boss_canyon_goliath: new URL('../../../../assets/ao/s2_boss_canyon_goliath_ao.webp', import.meta.url)
           .href,
+        s3_jungle_bank: new URL('../../../../assets/ao/s3_jungle_bank_ao.webp', import.meta.url).href,
+        s3_flooded_snags: new URL('../../../../assets/ao/s3_flooded_snags_ao.webp', import.meta.url).href,
+        s3_jungle_islet: new URL('../../../../assets/ao/s3_jungle_islet_ao.webp', import.meta.url).href,
+        s3_riverside_carbet: new URL('../../../../assets/ao/s3_riverside_carbet_ao.webp', import.meta.url).href,
+        s3_river_raft: new URL('../../../../assets/ao/s3_river_raft_ao.webp', import.meta.url).href,
+        s3_jungle_arch: new URL('../../../../assets/ao/s3_jungle_arch_ao.webp', import.meta.url).href,
+        s3_waterfall_plateau: new URL('../../../../assets/ao/s3_waterfall_plateau_ao.webp', import.meta.url).href,
+        s3_boss_amazon_boa: new URL('../../../../assets/ao/s3_boss_amazon_boa_ao.webp', import.meta.url).href,
       },
     }),
   ]);
