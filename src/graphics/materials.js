@@ -274,14 +274,17 @@ reflectedLight.indirectSpecular*=computeSpecularOcclusion(saturate(dot(geometryN
 
 export function applyAmbientOcclusion(
   material,
-  { vertWeight = 1.0, wetnessWeight = 0.0, giPreferVertex = false } = {}
+  { vertWeight = 1.0, wetnessWeight = 0.0, giPreferVertex = false, sharedBakedAoUniforms = null } = {}
 ) {
   if (!material || (!material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial)) return material;
   const hasCustom = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prev = hasCustom ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
   const wetU = { value: wetnessWeight };
-  const bakedAoUniforms = { uBakedAoMap: { value: FALLBACK_BAKED_AO_R8 }, uBakedAoWeight: { value: 0.0 } };
+  const bakedAoUniforms = sharedBakedAoUniforms || {
+    uBakedAoMap: { value: FALLBACK_BAKED_AO_R8 },
+    uBakedAoWeight: { value: 0.0 },
+  };
   Object.assign(material.userData, {
     wetnessWeightUniform: wetU,
     bakedAoUniforms,
