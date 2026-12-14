@@ -2,6 +2,17 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.23.0] - 2026-12-14
+
+### Features
+
+- **dashboard,ux**: add Errors/FSM tab, deduplicate Hardware, lock tab layout (0px jump), fix filters/FOUC & persist prefs (`fb4ea1e`)
+- **replays,ops**: add read-only prod replay pull & 60Hz batch transition audit (task replay:audit:prod) (`5b742ae`)
+
+### Bug Fixes
+
+- **dashboard**: eliminate issue double-counting, lazy-load Errors tab, add LIMIT_REACHED & prefs unit tests (`00a3861`)
+- **replays,docs**: harden symlink check, surface limitReached in prod audit & sync ADR-0018 (`2e1c296`)
 ## [0.22.0] - 2026-12-14
 
 ### Features
