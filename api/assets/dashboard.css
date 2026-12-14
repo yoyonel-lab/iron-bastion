@@ -81,11 +81,31 @@ body {
 body {
   margin: 0;
 }
+@keyframes wa-fouc-reveal {
+  to {
+    visibility: visible;
+  }
+}
+@keyframes wa-fouc-reveal-panel {
+  to {
+    visibility: visible;
+    max-height: none;
+    overflow: visible;
+  }
+}
 :is(wa-select, wa-input, wa-details, wa-tab-group, wa-button, wa-copy-button):not(:defined) {
   visibility: hidden;
+  animation: wa-fouc-reveal 0s 1.5s forwards;
 }
-:is(wa-option, wa-tab-panel):not(:defined) {
+wa-option:not(:defined) {
   display: none;
+}
+wa-tab-panel:not(:defined) {
+  display: block;
+  visibility: hidden;
+  max-height: 0;
+  overflow: hidden;
+  animation: wa-fouc-reveal-panel 0s 1.5s forwards;
 }
 .detail-row[hidden],
 #sessions-filter-bar[hidden],
@@ -463,6 +483,14 @@ body.login-page {
   margin-left: 6px;
   border-radius: 99px;
   background: #1f1f23;
+}
+.tab-count-warn {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+.limit-pill {
+  margin-left: 6px;
+  font-size: 10px;
 }
 .panel-hdr {
   padding: 11px 16px;

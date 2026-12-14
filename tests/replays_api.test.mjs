@@ -1366,10 +1366,26 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
     ]);
     assert.equal(phpOut.trim(), 'PHP_PARITY_OOB_FUZZ_OK');
 
-    // 8. Dashboard UI/UX fixes: Errors tab (Runtime + FSM), Hardware deduplication (By device vs Split), tab persistence & SSR sessions-only hiding
-    for (const [id, preset, jsErr, glLost, lastErr] of [
-      ['sess_hw_dedup_1', 'HIGH', 0, 1, 'webglcontextlost'],
-      ['sess_hw_dedup_2', 'ULTRA', 2, 0, 'TypeError: boom'],
+    // 8. Dashboard UI/UX fixes: Errors tab (Runtime + FSM, no double-count, lazy SSR, LIMIT_REACHED, valid Watch URL),
+    // Hardware deduplication keyed on (gpu, model, device_type), tab persistence & hw_split URL hygiene
+    for (const [id, deviceType, preset, jsErr, glLost, lastErr, fsmAudit] of [
+      ['sess_hw_dedup_1', 'desktop', 'HIGH', 0, 1, 'webglcontextlost', null],
+      ['sess_hw_dedup_2', 'desktop', 'ULTRA', 2, 0, 'TypeError: boom', null],
+      ['sess_hw_dedup_mob', 'mobile', 'HIGH', 0, 0, '', null],
+      [
+        'sess_overlap_err_fsm',
+        'desktop',
+        'HIGH',
+        1,
+        0,
+        'RangeError: overlap',
+        {
+          transitionMasks: '1fd-000-000',
+          transitionAnomalies: 1,
+          skippedTransitions: 1,
+          lastTransitionAnomaly: 'TRANSITION_SKIPPED',
+        },
+      ],
     ]) {
       const r = await fetch(`${baseUrl}/api/telemetry.php`, {
         method: 'POST',
@@ -1380,9 +1396,9 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
           writeKey: `wk_${id}_secret_123456`,
           reason: 'update',
           build: { appVersion: '0.22.0', gitSha: 'ce27514' },
-          hardware: { deviceType: 'desktop', platform: 'Linux', gpuRenderer: 'TestGPU-Dedup' },
+          hardware: { deviceType, platform: 'Linux', deviceModel: 'SharedModelX', gpuRenderer: 'TestGPU-Dedup' },
           config: { presetCurrent: preset },
-          session: { runsStarted: 1, lastOutcome: 'GAME_OVER' },
+          session: { runsStarted: 1, lastOutcome: 'GAME_OVER', ...(fsmAudit || {}) },
           errors: { jsErrors: jsErr, webglContextLost: glLost, lastError: lastErr },
         }),
       });
@@ -1395,10 +1411,13 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
       })
     ).text();
     assert.ok(
-      hwDefaultHtml.includes('By device (1)'),
-      'Hardware default must collapse same GPU+device across presets'
+      hwDefaultHtml.includes('By device (2)'),
+      'Hardware default must collapse presets per (gpu, model, device_type) while separating desktop vs mobile'
     );
-    assert.ok(hwDefaultHtml.includes('Split by preset (2)'), 'Hardware toggle must show split count');
+    assert.ok(
+      hwDefaultHtml.includes('Split by preset (3)'),
+      'Hardware toggle must show split count across presets'
+    );
     assert.ok(
       hwDefaultHtml.includes('id="filter-tab-input"') && hwDefaultHtml.includes('value="hardware"'),
       'Filter form must preserve active tab on submit'
@@ -1406,6 +1425,10 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
     assert.ok(
       hwDefaultHtml.includes('data-sessions-only="1" hidden'),
       'Sessions-only controls (sort, per_page) must be hidden in SSR on Hardware/Builds/Errors tabs'
+    );
+    assert.ok(
+      hwDefaultHtml.includes('name="errors" data-lazy-tab="1"'),
+      'Errors tab must be lazy-loaded (not queried on non-errors SSR renders)'
     );
 
     const hwSplitHtml = await (
@@ -1418,20 +1441,71 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
       /class="seg-btn is-active"[^>]*data-hw-split="1"/,
       'hw_split=1 must activate Split toggle'
     );
+    assert.doesNotMatch(
+      hwSplitHtml,
+      /data-open-tab="errors"[^>]*hw_split=1|href="[^"]*hw_split=1[^"]*"[^>]*data-open-tab="errors"/,
+      'hw_split must not leak into KPI errors link'
+    );
+
+    const sessDefaultHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?q=sess_overlap_err_fsm`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.match(
+      sessDefaultHtml,
+      /id="filter-tab-input" disabled/,
+      'Sessions tab must disable hidden tab input to avoid polluting URL with tab=sessions'
+    );
+    assert.match(
+      sessDefaultHtml,
+      /panel="errors">Errors <span class="tab-count mono tab-count-err"[^>]*>1<\/span>/,
+      'Session with both JS error and FSM anomaly must be counted once (no double counting)'
+    );
+    assert.ok(
+      sessDefaultHtml.includes('1 FSM sess') && sessDefaultHtml.includes('FSM rep'),
+      'KPI subtitle must separate FSM sessions from FSM replays'
+    );
 
     const errTabHtml = await (
       await fetch(`${baseUrl}/api/dashboard.php?tab=errors`, { headers: { Cookie: adminCookie } })
     ).text();
+    assert.ok(!errTabHtml.includes('data-lazy-tab="1"'), 'tab=errors must hydrate Errors diagnostics in SSR');
     assert.ok(errTabHtml.includes('data-open-tab="errors"'), 'Error Sessions KPI card must link to Errors tab');
     assert.ok(errTabHtml.includes('Runtime Error Signatures'), 'Errors tab must render Runtime Error Signatures');
     assert.ok(
-      errTabHtml.includes('TypeError: boom') && errTabHtml.includes('webglcontextlost'),
-      'Errors tab must surface exact runtime error signatures in-row'
+      errTabHtml.includes('TypeError: boom') &&
+        errTabHtml.includes('webglcontextlost') &&
+        errTabHtml.includes('SharedModelX'),
+      'Errors tab must surface exact runtime error signatures and real device models'
     );
     assert.ok(
       errTabHtml.includes('FSM Transition Anomalies (ADR-0018)') && errTabHtml.includes('TRANSITION_SKIPPED'),
       'Errors tab must surface both flagged FSM replays and flagged FSM sessions'
     );
+    assert.match(
+      errTabHtml,
+      /href="\.\.\/index\.html\?replay=cloud:[a-f0-9-]+&amp;scope=admin"[^>]*data-fsm-replay-watch=/,
+      'FSM replay Watch button in Errors tab must use canonical cloud replay URL'
+    );
+
+    // Direct PHP check for LIMIT_REACHED truncation detection (cap=1 against >=2 error rows)
+    const truncCheckOut = execSandboxDocker(sandbox.containerName, [
+      'php',
+      '-r',
+      `require '/var/www/html/api/src/bootstrap.php';
+require '/var/www/html/api/src/db.php';
+require '/var/www/html/api/src/validator.php';
+require '/var/www/html/api/src/repository.php';
+require '/var/www/html/api/src/replay_validator.php';
+require '/var/www/html/api/src/replay_repository.php';
+$pdo = ib_open_db('/data');
+$d = ib_query_error_diagnostics($pdo, 30, 'all', '', '', [], 1);
+if (!$d['runtimeGroupsTruncated'] || !$d['runtimeSessionsTruncated'] || !$d['fsmSessionsTruncated'] || !$d['fsmReplaysTruncated'] || $d['limit'] !== 1 || count($d['runtimeGroups']) !== 1) {
+  fwrite(STDERR, 'TRUNC_FAIL:' . json_encode($d));
+  exit(5);
+}
+echo 'TRUNC_OK';`,
+    ]);
+    assert.equal(truncCheckOut.trim(), 'TRUNC_OK');
   } finally {
     sandbox.close();
   }

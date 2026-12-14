@@ -133,7 +133,6 @@ try {
         'days' => (string) $days, 'device' => $deviceFilter, 'ref' => $refFilter, 'ver' => $versionFilter,
         'commit' => $commitFilter, 'preset' => $presetFilter, 'outcome' => $outcomeFilter, 'errors' => $errorsFilter,
         'q' => $searchQuery, 'sort' => $sortKey !== 'newest' ? $sortKey : '', 'per_page' => $perPage !== 20 ? (string) $perPage : '',
-        'hw_split' => $hwSplit ? '1' : '',
     ], $nonEmpty);
     $qsBase = http_build_query($filterParams);
 
@@ -170,9 +169,21 @@ try {
     $allCommits = ib_list_commits($pdo);
     $allPresets = ib_list_presets($pdo);
     ['kpis' => $kpis, 'hwGroups' => $hwGroups, 'hwDeviceCount' => $hwDeviceCount, 'hwSplitCount' => $hwSplitCount, 'versionGroups' => $versionGroups] = ib_query_dashboard_summary($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters, $hwSplit);
-    $errorDiag = ib_query_error_diagnostics($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters);
-    $fsmIssueCount = (int) ($kpis['fsmAnomSessions'] ?? 0) + count($errorDiag['fsmReplays']);
-    $totalIssueCount = (int) $kpis['errSessions'] + $fsmIssueCount;
+    $fsmReplaysTotal = ib_count_fsm_invalid_replays($pdo, $days);
+    $errorDiagLoaded = ($activeTab === 'errors');
+    $errorDiag = $errorDiagLoaded
+        ? ib_query_error_diagnostics($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters)
+        : [
+            'limit' => 50,
+            'runtimeGroups' => [], 'runtimeGroupsTruncated' => false,
+            'runtimeSessions' => [], 'runtimeSessionsTruncated' => false,
+            'fsmSessions' => [], 'fsmSessionsTruncated' => false,
+            'fsmReplays' => [], 'fsmReplaysTruncated' => false,
+        ];
+    $errSessionsCount = (int) $kpis['errSessions'];
+    $fsmAnomSessionsCount = (int) ($kpis['fsmAnomSessions'] ?? 0);
+    $anyIssueSessionsCount = (int) ($kpis['anyIssueSessions'] ?? 0);
+    $hasAnyIssues = $anyIssueSessionsCount > 0 || $fsmReplaysTotal > 0;
 
     $totalSessions = (int) $kpis['totalSessions'];
     $totalPages = max(1, (int) ceil($totalSessions / $perPage));

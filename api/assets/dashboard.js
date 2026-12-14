@@ -9,6 +9,7 @@ import '../../vendor/webawesome/components/details/details.js';
 import '../../vendor/webawesome/components/tab/tab.js';
 import '../../vendor/webawesome/components/tab-group/tab-group.js';
 import '../../vendor/webawesome/components/tab-panel/tab-panel.js';
+import { PREFS_KEY, pickValidTab, resolvePrefsNavigation, buildTabNavigationUrl } from './dashboard_prefs.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const JSON_TOKEN_RE =
@@ -141,8 +142,6 @@ async function submitFilterForm(el) {
   else form.submit();
 }
 
-const PREFS_KEY = 'ib_dash_prefs_v1';
-const VALID_TABS = ['sessions', 'replays', 'errors', 'builds', 'hardware', 'cd'];
 const SESSIONS_ONLY_TABS = new Set(['builds', 'hardware', 'errors']);
 
 function readPrefs() {
@@ -169,35 +168,23 @@ function clearPrefs() {
 }
 
 function maybeRestoreOrResetPrefs() {
-  const sp = new URLSearchParams(window.location.search);
-  if (sp.get('reset') === '1') {
+  const nav = resolvePrefsNavigation({
+    search: window.location.search,
+    hash: window.location.hash,
+    pathname: window.location.pathname,
+    prefs: readPrefs(),
+  });
+  if (nav.action === 'reset') {
     clearPrefs();
-    sp.delete('reset');
-    const clean = `${window.location.pathname}${sp.toString() ? `?${sp}` : ''}`;
-    window.history?.replaceState?.(null, '', clean);
+    window.history?.replaceState?.(null, '', nav.cleanUrl);
     return false;
   }
-  if (window.location.search !== '') {
-    const patch = {};
-    if (sp.has('days')) patch.days = sp.get('days');
-    if (sp.has('per_page')) patch.per_page = sp.get('per_page');
-    if (sp.has('r_per_page')) patch.r_per_page = sp.get('r_per_page');
-    if (sp.has('hw_split')) patch.hw_split = sp.get('hw_split');
-    if (sp.has('tab') && VALID_TABS.includes(sp.get('tab'))) patch.tab = sp.get('tab');
-    if (Object.keys(patch).length > 0) savePrefs(patch);
+  if (nav.action === 'save') {
+    if (Object.keys(nav.patch).length > 0) savePrefs(nav.patch);
     return false;
   }
-  const prefs = readPrefs();
-  const q = new URLSearchParams();
-  if (prefs.days && prefs.days !== '30') q.set('days', String(prefs.days));
-  if (prefs.per_page && prefs.per_page !== '20') q.set('per_page', String(prefs.per_page));
-  if (prefs.r_per_page && prefs.r_per_page !== '20') q.set('r_per_page', String(prefs.r_per_page));
-  if (prefs.hw_split === '1') q.set('hw_split', '1');
-  const prefTab = VALID_TABS.includes(prefs.tab) ? prefs.tab : '';
-  if (prefTab && prefTab !== 'sessions') q.set('tab', prefTab);
-  if ([...q.keys()].length > 0) {
-    const hash = prefTab ? `#${prefTab}` : window.location.hash;
-    window.location.replace(`${window.location.pathname}?${q}${hash}`);
+  if (nav.action === 'redirect') {
+    window.location.replace(nav.url);
     return true;
   }
   return false;
@@ -218,20 +205,26 @@ if (!maybeRestoreOrResetPrefs()) {
 
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
-  const pickTab = (v) => (VALID_TABS.includes(v) ? v : '');
   const saved =
-    pickTab(new URLSearchParams(window.location.search).get('tab') || '') ||
-    pickTab(tabGroup.getAttribute('active') || '') ||
-    pickTab(window.location.hash.slice(1)) ||
-    pickTab(window.sessionStorage?.getItem('ib_dash_tab') || '') ||
-    pickTab(readPrefs().tab || '');
+    pickValidTab(new URLSearchParams(window.location.search).get('tab') || '') ||
+    pickValidTab(tabGroup.getAttribute('active') || '') ||
+    pickValidTab(window.location.hash.slice(1)) ||
+    pickValidTab(window.sessionStorage?.getItem('ib_dash_tab') || '') ||
+    pickValidTab(readPrefs().tab || '');
   const sessionsFilterBar = document.getElementById('sessions-filter-bar');
   const filterTabInput = document.getElementById('filter-tab-input');
+  const filterHwSplitInput = document.getElementById('filter-hw-split-input');
   const moreFiltersEl = document.querySelector('#sessions-filter-bar .more-filters');
   const sessionsOnlyEls = document.querySelectorAll('[data-sessions-only]');
+  const isLazyPanel = (name) =>
+    tabGroup.querySelector(`wa-tab-panel[name="${name}"][data-lazy-tab="1"]`) !== null;
   const syncWindowLinks = (name) => {
     if (sessionsFilterBar) sessionsFilterBar.hidden = name === 'replays' || name === 'cd';
-    if (filterTabInput) filterTabInput.value = name || 'sessions';
+    if (filterTabInput) {
+      filterTabInput.disabled = !name || name === 'sessions';
+      filterTabInput.value = name || '';
+    }
+    if (filterHwSplitInput) filterHwSplitInput.disabled = name !== 'hardware';
     const hideSessOnly = SESSIONS_ONLY_TABS.has(name);
     sessionsOnlyEls.forEach((el) => {
       el.hidden = hideSessOnly;
@@ -258,31 +251,40 @@ if (tabGroup) {
     });
   };
   if (saved) {
-    customElements.whenDefined('wa-tab-group').then(() => {
-      tabGroup.active = saved;
-    });
-    syncWindowLinks(saved);
+    if (isLazyPanel(saved)) {
+      window.location.replace(buildTabNavigationUrl(window.location.href, saved));
+    } else {
+      customElements.whenDefined('wa-tab-group').then(() => {
+        tabGroup.active = saved;
+      });
+      syncWindowLinks(saved);
+    }
   }
   const onSelectTab = (name) => {
     try {
       window.sessionStorage?.setItem('ib_dash_tab', name);
     } catch {}
     savePrefs({ tab: name });
+    if (isLazyPanel(name)) {
+      window.location.assign(buildTabNavigationUrl(window.location.href, name));
+      return;
+    }
     syncWindowLinks(name);
-    const u = new URL(window.location.href);
-    if (name === 'sessions') u.searchParams.delete('tab');
-    else u.searchParams.set('tab', name);
-    window.history?.replaceState?.(null, '', `${u.pathname}${u.search}#${name}`);
+    window.history?.replaceState?.(null, '', buildTabNavigationUrl(window.location.href, name));
   };
   tabGroup.addEventListener('wa-tab-show', (ev) => {
-    const name = pickTab(ev.detail?.name || '');
+    const name = pickValidTab(ev.detail?.name || '');
     if (name) onSelectTab(name);
   });
   document.querySelectorAll('[data-open-tab]').forEach((el) => {
     el.addEventListener('click', (ev) => {
-      const target = pickTab(el.getAttribute('data-open-tab') || '');
+      const target = pickValidTab(el.getAttribute('data-open-tab') || '');
       if (!target) return;
       ev.preventDefault();
+      if (isLazyPanel(target)) {
+        onSelectTab(target);
+        return;
+      }
       customElements.whenDefined('wa-tab-group').then(() => {
         tabGroup.active = target;
         tabGroup.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
