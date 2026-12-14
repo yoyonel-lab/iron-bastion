@@ -45,7 +45,7 @@ const BASE = {
   canBomb: false,
   canLock: false,
   canPausePhoto: false,
-  canSkipTransition: false,
+  canSkipTransition: false, // Reserved for unit tests/probes via sim.skipTransition(); never bound to player inputs (ADR-0018 Policy 1A).
   canRetrySector: false,
   invulnerable: true,
   freezePhaseInvuln: false,

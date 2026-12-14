@@ -12,7 +12,6 @@ const IB_REPLAY_MAX_TICKS = 432000;
 const IB_REPLAY_HEADER_FLAG_MASK = 0x07;
 const IB_REPLAY_HEADER_FLAG_JUMP_TO_BOSS = 0x02;
 const IB_REPLAY_LIVE_SKIP_LOW_BIT = 0x40;        // LIVE_FLAG.SKIP_TRANSITION = 1 << 6
-const IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02;      // LIVE_FLAG.RETRY_SECTOR = 1 << 9
 const IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT = 0x04; // LIVE_FLAG.BOSS_DEBUG_JUMP = 1 << 10
 
 const IB_REPLAY_DEFAULT_MAX_UPLOAD_BYTES = 524288;
@@ -94,22 +93,23 @@ function ib_inflate_gzip_bounded(string $gzBytes, int $maxRawBytes): array {
  * Cannot be spoofed via JSON metadata (mirrors JS `scanReplayLifecycleFlags`).
  */
 function ib_scan_ibr2_lifecycle_flags(string $raw, int $metaLen, int $totalTicks): array {
+    $minRawLen = IB_REPLAY_HEADER_BYTES + $metaLen + ($totalTicks * IB_REPLAY_BYTES_PER_TICK);
+    if ($totalTicks < 0 || $metaLen < 0 || strlen($raw) < $minRawLen) {
+        throw new InvalidArgumentException('IBR2 raw buffer too short for lifecycle flag scan');
+    }
     $flagsHighOff = IB_REPLAY_HEADER_BYTES + $metaLen + ($totalTicks * 6);
     $flagsLowOff = $flagsHighOff + $totalTicks;
     $skipTicks = 0;
     $debugJumpTicks = 0;
-    $retryTicks = 0;
     for ($i = 0; $i < $totalTicks; $i++) {
         $hi = ord($raw[$flagsHighOff + $i]);
         $lo = ord($raw[$flagsLowOff + $i]);
         if (($lo & IB_REPLAY_LIVE_SKIP_LOW_BIT) !== 0) $skipTicks++;
         if (($hi & IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT) !== 0) $debugJumpTicks++;
-        if (($hi & IB_REPLAY_LIVE_RETRY_HIGH_BIT) !== 0) $retryTicks++;
     }
     return [
         'skipped_ticks' => $skipTicks,
         'debug_jump_ticks' => $debugJumpTicks,
-        'retry_ticks' => $retryTicks,
     ];
 }
 
