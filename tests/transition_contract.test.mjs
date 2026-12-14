@@ -437,6 +437,11 @@ test('audit_transitions recursively scans sharded dirs and audits SQLite snapsho
 
     assert.deepEqual(collectTargets([path.join(tmp, 'replays')]), [path.join(tmp, relPath)]);
 
+    const outsidePath = path.join(os.tmpdir(), `ib-audit-outside-${Date.now()}.ibr2`);
+    fs.writeFileSync(outsidePath, bin);
+    const symRelPath = 'replays/ab/sym_escape.ibr2';
+    fs.symlinkSync(outsidePath, path.join(tmp, symRelPath));
+
     const dbPath = path.join(tmp, 'telemetry.sqlite');
     const db = new DatabaseSync(dbPath);
     db.exec(`CREATE TABLE replays (
@@ -457,17 +462,25 @@ test('audit_transitions recursively scans sharded dirs and audits SQLite snapsho
       relPath
     );
     ins.run('r_tr_02', 'run_2', '2026-12-14T09:00:00Z', '0.22.0', 'ce27514', 1, 'ABORT', 0, n, '../escape.ibr2');
+    ins.run('r_sym_03', 'run_3', '2026-12-14T08:00:00Z', '0.22.0', 'ce27514', 1, 'ABORT', 0, n, symRelPath);
     db.close();
 
-    const reports = auditSqliteReplays(dbPath, tmp);
-    assert.equal(reports.length, 2);
-    assert.equal(reports[0].id, 'r_ok_01');
-    assert.equal(reports[0].ok, true);
-    assert.equal(reports[0].missingBlob, false);
-    assert.equal(reports[0].scoreParity, true);
-    assert.equal(reports[1].id, 'r_tr_02');
-    assert.equal(reports[1].missingBlob, true);
-    assert.equal(reports[1].ok, false);
+    try {
+      const reports = auditSqliteReplays(dbPath, tmp);
+      assert.equal(reports.length, 3);
+      assert.equal(reports[0].id, 'r_ok_01');
+      assert.equal(reports[0].ok, true);
+      assert.equal(reports[0].missingBlob, false);
+      assert.equal(reports[0].scoreParity, true);
+      assert.equal(reports[1].id, 'r_tr_02');
+      assert.equal(reports[1].missingBlob, true);
+      assert.equal(reports[1].ok, false);
+      assert.equal(reports[2].id, 'r_sym_03');
+      assert.equal(reports[2].missingBlob, true);
+      assert.equal(reports[2].ok, false);
+    } finally {
+      fs.rmSync(outsidePath, { force: true });
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

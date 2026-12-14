@@ -10,7 +10,7 @@
  *   node scripts/audit_transitions.mjs --db .telemetry/telemetry.sqlite --replays-dir .telemetry
  *   node scripts/audit_transitions.mjs --json                # machine-readable JSON output
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -92,7 +92,10 @@ function resolveSafeBlobPath(replaysRoot, relPath) {
   }
   const rootAbs = path.resolve(replaysRoot);
   const abs = path.resolve(rootAbs, relPath);
-  return abs.startsWith(rootAbs + path.sep) ? abs : null;
+  if (!abs.startsWith(rootAbs + path.sep) || !existsSync(abs)) return null;
+  const realRoot = realpathSync(rootAbs);
+  const realFile = realpathSync(abs);
+  return realFile.startsWith(realRoot + path.sep) ? realFile : null;
 }
 
 export function auditSqliteReplays(dbPath, replaysRoot, { limit = 500 } = {}) {
@@ -130,7 +133,7 @@ export function auditSqliteReplays(dbPath, replaysRoot, { limit = 500 } = {}) {
   return reports;
 }
 
-function summarizeProdReports(reports) {
+function summarizeProdReports(reports, limit = 500) {
   let pass = 0;
   let withSkips = 0;
   let withDebugJumps = 0;
@@ -150,6 +153,8 @@ function summarizeProdReports(reports) {
   }
   return {
     total: reports.length,
+    limit,
+    limitReached: reports.length >= limit,
     pass,
     fail: reports.length - pass,
     withSkips,
@@ -160,10 +165,11 @@ function summarizeProdReports(reports) {
   };
 }
 
-function formatProdReport(reports) {
-  const s = summarizeProdReports(reports);
+function formatProdReport(reports, limit = 500) {
+  const s = summarizeProdReports(reports, limit);
+  const limNote = s.limitReached ? ` [LIMIT_REACHED=${s.limit}]` : '';
   console.log(
-    `Prod 60Hz Transition Audit: total=${s.total} pass=${s.pass} fail=${s.fail} skips=${s.withSkips} debugJumps=${s.withDebugJumps} anomalies=${s.withAnomalies} scoreParity=${s.scoreParityOk}/${s.total - s.missingBlobs} missing=${s.missingBlobs}`
+    `Prod 60Hz Transition Audit: total=${s.total} pass=${s.pass} fail=${s.fail} skips=${s.withSkips} debugJumps=${s.withDebugJumps} anomalies=${s.withAnomalies} scoreParity=${s.scoreParityOk}/${s.total - s.missingBlobs} missing=${s.missingBlobs}${limNote}`
   );
   for (const r of reports) {
     if (r.missingBlob) {
@@ -211,9 +217,9 @@ function runCli(args) {
     const replaysRoot = readArgValue(args, '--replays-dir') || path.dirname(dbPath);
     const limit = Math.max(1, Number(readArgValue(args, '--limit') || 500) | 0);
     const reports = auditSqliteReplays(dbPath, replaysRoot, { limit });
-    const summary = summarizeProdReports(reports);
+    const summary = summarizeProdReports(reports, limit);
     if (asJson) console.log(JSON.stringify({ ok: summary.fail === 0, summary, reports }, null, 2));
-    else formatProdReport(reports);
+    else formatProdReport(reports, limit);
     if (strict && summary.fail > 0) process.exit(1);
     return;
   }
