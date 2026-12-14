@@ -190,6 +190,7 @@ export function createSceneryLodSystem(worldPropsGroup) {
     templateGroup.traverse((child) => {
       if (!child.isMesh) return;
       const inst = new THREE.InstancedMesh(child.geometry, child.material, capacity);
+      if (child.userData?.aoAtlasId) inst.userData.aoAtlasId = child.userData.aoAtlasId;
       inst.count = 0;
       inst.visible = false;
       inst.frustumCulled = false;

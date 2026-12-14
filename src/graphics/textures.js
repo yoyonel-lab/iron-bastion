@@ -770,20 +770,40 @@ async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8') {
   return atlas;
 }
 
+async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, textures, loader, onLoad }) {
+  if (!targets.length) return false;
+  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`);
+  if (!atlas) return false;
+  bindBakedAoAtlasToMaterials(targets, atlas);
+  if (textures) textures[texKey] = atlas;
+  onLoad?.(atlas, id);
+  return true;
+}
+
 export async function hydrateBakedAoAtlases(
   textures,
   materials,
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
-  const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
-  if (!targets.length) return false;
-  const url = urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`;
-  const atlas = await loadBakedAoAtlasR8(url, loader, 's1_radar_bastion_ao');
-  if (!atlas) return false;
-  bindBakedAoAtlasToMaterials(targets, atlas);
-  if (textures) textures.radarBastionAoMap = atlas;
-  onLoad?.(atlas, 's1_radar_bastion');
-  return true;
+  const entries = [
+    {
+      id: 's1_radar_bastion',
+      texKey: 'radarBastionAoMap',
+      targets: [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean),
+      url: urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`,
+    },
+    {
+      id: 's1_oil_rig',
+      texKey: 'oilRigAoMap',
+      targets: [materials?.oilRigMat].filter(Boolean),
+      url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
+    },
+  ].filter((e) => e.targets.length > 0);
+  if (!entries.length) return false;
+  const results = await Promise.all(
+    entries.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  );
+  return results.every(Boolean);
 }
 
 export async function hydrateArwingBakedAoAtlas(

@@ -127,6 +127,56 @@ test('S1 Offshore Oil Rig: all 4 variants have zero module intersections, zero f
   }
 });
 
+test('S1 Offshore Oil Rig: all 4 legs seat into beveled hull underside with zero air gap', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const rig0 = createOffshoreOilRig(mats, 0);
+  rig0.updateMatrixWorld(true);
+  const hullMesh = rig0.userData.lod0Root.children.find((c) => c.isMesh && c.geometry?.attributes?.aAoUv);
+  assert.ok(hullMesh, 'Oil Rig hullMesh must exist');
+  const ray = new THREE.Raycaster();
+  const up = new THREE.Vector3(0, 1, 0);
+  const { legSpanX, legSpanZ, deckY } = rig0.userData;
+  const pos = hullMesh.geometry.attributes.position;
+  const rimOffsets = [
+    [0, 0],
+    [0.9, 0],
+    [-0.9, 0],
+    [0, 0.9],
+    [0, -0.9],
+  ];
+  const measureLegTopY = (lx, lz) => {
+    let topY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const vy = pos.getY(i);
+      if (vy > 2 && vy < deckY + 1.4 && Math.hypot(pos.getX(i) - lx, pos.getZ(i) - lz) < 1.25 && vy > topY) {
+        topY = vy;
+      }
+    }
+    return topY;
+  };
+  for (const [sx, sz] of [
+    [-1, -1],
+    [-1, 1],
+    [1, -1],
+    [1, 1],
+  ]) {
+    const [lx, lz] = [sx * legSpanX, sz * legSpanZ];
+    const legTopY = measureLegTopY(lx, lz);
+    for (const [ox, oz] of rimOffsets) {
+      ray.set(new THREE.Vector3(lx + ox, 0.5, lz + oz), up);
+      const hullHit = ray
+        .intersectObject(hullMesh, false)
+        .find((h) => h.point.y >= deckY - 0.05 && h.point.y <= deckY + 1.55);
+      assert.ok(hullHit, `missing hull underside above leg (${lx + ox}, ${lz + oz})`);
+      assert.ok(
+        legTopY >= hullHit.point.y,
+        `air gap under hull at leg (${lx + ox}, ${lz + oz}): legTopY=${legTopY.toFixed(3)} < hullY=${hullHit.point.y.toFixed(3)}`
+      );
+      assert.ok(legTopY < deckY + 1.44, `leg pokes through deck top: legTopY=${legTopY.toFixed(3)}`);
+    }
+  }
+});
+
 test('auditModuleBounds catches injected intersection, floating module, and coplanar Z-fighting (zero false negatives)', () => {
   const deck = new THREE.Box3(new THREE.Vector3(-8, 12, -11), new THREE.Vector3(8, 13.7, 11));
   const bad = {
