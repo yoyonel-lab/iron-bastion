@@ -19,9 +19,27 @@
       "vramR8KB": 85.3,
       "geomHash": "0xb28f5909",
       "paramsHash": "5c468b57aab774d0",
-      "bakeMs": 1957.2,
+      "bakeMs": 1954.7,
       "webpKB": 13.8,
       "webpSha256": "c11d20ce127dacef0e8dd38b4c7b758eaa07252fd8ce53a699d312317ff4e15b"
+    },
+    {
+      "id": "arwing_mk4",
+      "file": "arwing_mk4_ao.webp",
+      "size": 256,
+      "nRays": 64,
+      "maxDist": 3.2,
+      "groundPlane": null,
+      "charts": 620,
+      "tris": 5504,
+      "cmPerPx": 9.9,
+      "fillPct": 25.6,
+      "vramR8KB": 85.3,
+      "geomHash": "0xd22d7d81",
+      "paramsHash": "0898f5cb45dcbd02",
+      "bakeMs": 3253.6,
+      "webpKB": 15.1,
+      "webpSha256": "0ea55c9dcbe94657c8ca32915bd8e2df04419c3ab8f8d4e40ca21cb3cc519f9a"
     }
   ]
 }

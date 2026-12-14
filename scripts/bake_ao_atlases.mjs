@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
 import { createRadarBastion } from '../src/entities/scenery.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,6 +48,18 @@ const AO_ATLAS_SPECS = [
       const hull = children.find((c) => c.material === mats.radarBastionMat || c.material === mats.oilRigMat);
       const radome = children.find((c) => c.material === mats.radomeMat);
       return [hull.geometry, radome.geometry];
+    },
+  },
+  {
+    id: 'arwing_mk4',
+    size: 256,
+    nRays: 64,
+    maxDist: 3.2,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      const rig = createArwingRig({});
+      return [0, 1, 2, 3, 4, 5].map((i) => rig.rollSpinPivot.children[i].geometry);
     },
   },
 ];

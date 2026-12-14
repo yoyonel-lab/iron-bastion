@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { resolveArwingLivery } from '../core/arwingLiveries.js';
 import { applyAmbientOcclusion } from '../graphics/materials.js';
+import { bindBakedAoAtlasToMaterials } from '../graphics/aoTextures.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { SHIP_EXPLO_LIGHT_FRAG_PARS, bindShipExploLightUniforms } from '../graphics/pyroVfx.js';
 import {
@@ -883,7 +885,26 @@ function createPbrController(mats) {
         if (chg) m.needsUpdate = true;
       }
     },
+    setBakedAoAtlas(atlasTex) {
+      return bindBakedAoAtlasToMaterials(
+        ['whiteMat', 'blueMat', 'slateMat', 'yellowTipMat', 'redTrimMat', 'frameMat'].map((k) => mats[k]),
+        atlasTex
+      );
+    },
   };
+}
+
+let arwingAoUvCache = null;
+
+function applyArwingBakedAoUvs(hullGeos) {
+  if (!arwingAoUvCache) {
+    unwrapAoAtlasGeometries(hullGeos, { size: 256, gutterPx: 2 });
+    arwingAoUvCache = hullGeos.map((g) => g.attributes.aAoUv.array);
+    return;
+  }
+  for (let i = 0; i < hullGeos.length; i++) {
+    hullGeos[i].setAttribute('aAoUv', new THREE.Float32BufferAttribute(arwingAoUvCache[i], 2));
+  }
 }
 
 /** 3-tier hierarchical Star Fox Arwing MK-IV rig: shipRoot -> attitudePivot -> rollSpinPivot. */
@@ -914,6 +935,7 @@ export function createArwingRig(textures = {}) {
   });
   rollSpinPivot.add(pilotVisor, canopyMesh, ...rudders, ...ailerons);
   bakeGroupVertexAO(rollSpinPivot, { radius: 2.2, strength: 1.6, minAo: 0.3, hemiWeight: 0.35 });
+  applyArwingBakedAoUvs([0, 1, 2, 3, 4, 5].map((i) => rollSpinPivot.children[i].geometry));
 
   const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
   const { plumeGroup, shockDiamond, uniforms: triPlumeUniforms } = buildTriPlumeAssembly(rollSpinPivot, uHP);
@@ -959,6 +981,8 @@ export function createArwingRig(textures = {}) {
   const [reticleNear, reticleFar] = [new THREE.Object3D(), new THREE.Object3D()];
   shipRoot.add(reticleNear, reticleFar);
 
+  const pbrCtrl = createPbrController(mats);
+  if (textures?.arwingAoMap) pbrCtrl.setBakedAoAtlas(textures.arwingAoMap);
   return {
     shipRoot,
     attitudePivot,
@@ -980,6 +1004,6 @@ export function createArwingRig(textures = {}) {
     partHealthArr,
     fractureStubs,
     syncDamageVisuals,
-    ...createPbrController(mats),
+    ...pbrCtrl,
   };
 }

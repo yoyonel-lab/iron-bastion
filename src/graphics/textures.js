@@ -6,6 +6,7 @@ import {
   packHeightR8Texture,
   extractHeightR8FromTexture,
   extractRedR8FromTexture,
+  bindBakedAoAtlasToMaterials,
   buildRadialContactAoTexture,
 } from './aoTextures.js';
 
@@ -758,25 +759,49 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
-export async function hydrateBakedAoAtlases(
-  textures,
-  materials,
-  { urls = null, baseUrl = 'assets/ao/', loader = null } = {}
-) {
-  const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
-  if ((!loader && typeof Image === 'undefined') || !targets.length) return false;
-  const url = urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`;
+async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8') {
+  if (!loader && typeof Image === 'undefined') return null;
   const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, { srgb: false, anisotropy: 4 });
-  if (!raw) return false;
+  if (!raw) return null;
   const r8 = extractRedR8FromTexture(raw);
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
-  for (const mat of targets) {
-    const u = mat.userData?.bakedAoUniforms;
-    if (!u) continue;
-    u.uBakedAoMap.value = atlas;
-    u.uBakedAoWeight.value = 1.0;
-  }
+  atlas.name = name;
+  return atlas;
+}
+
+export async function hydrateBakedAoAtlases(
+  textures,
+  materials,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, arwing = null, onLoad = null } = {}
+) {
+  const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
+  if (!targets.length) return false;
+  const url = urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`;
+  const atlas = await loadBakedAoAtlasR8(url, loader, 's1_radar_bastion_ao');
+  if (!atlas) return false;
+  bindBakedAoAtlasToMaterials(targets, atlas);
   if (textures) textures.radarBastionAoMap = atlas;
+  onLoad?.(atlas, 's1_radar_bastion');
+  if (arwing) await hydrateArwingBakedAoAtlas(textures, arwing, { urls, baseUrl, loader, onLoad });
+  return true;
+}
+
+export async function hydrateArwingBakedAoAtlas(
+  textures,
+  arwing,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) {
+  if (!arwing?.setBakedAoAtlas) return false;
+  if (textures?.arwingAoMap) {
+    arwing.setBakedAoAtlas(textures.arwingAoMap);
+    return true;
+  }
+  const url = urls?.arwing_mk4 || `${baseUrl}arwing_mk4_ao.webp`;
+  const atlas = await loadBakedAoAtlasR8(url, loader, 'arwing_mk4_ao');
+  if (!atlas) return false;
+  arwing.setBakedAoAtlas(atlas);
+  if (textures) textures.arwingAoMap = atlas;
+  onLoad?.(atlas, 'arwing_mk4');
   return true;
 }

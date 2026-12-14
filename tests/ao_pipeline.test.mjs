@@ -10,6 +10,8 @@ import {
   extractHeightR8FromTexture,
   extractRedR8FromTexture,
   createFallbackWhiteR8Texture,
+  FALLBACK_BAKED_AO_R8,
+  bindBakedAoAtlasToMaterials,
   buildRadialContactAoTexture,
 } from '../src/graphics/aoTextures.js';
 import {
@@ -21,7 +23,7 @@ import {
 } from '../src/graphics/aoBaker.js';
 import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
-import { buildTextures, hydrateBakedAoAtlases } from '../src/graphics/textures.js';
+import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -666,4 +668,43 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     },
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: failLoader }), false);
+
+  // 5) ADR-0019: subRect UV2 remapping, Arwing MK-IV aAoUv + R8 binding & unbind fallback
+  const subGeo = geos[0].clone();
+  const sub = unwrapAoAtlasGeometries([subGeo], {
+    size: 256,
+    gutterPx: 3,
+    subRect: [0.5, 0.25, 0.5, 0.5],
+  });
+  assert.ok(sub.charts.length > 0);
+  const subUv = subGeo.attributes.aAoUv;
+  for (let i = 0; i < subUv.count; i++) {
+    assert.ok(subUv.getX(i) >= 0.5 && subUv.getX(i) <= 1.0, 'subRect U out of [0.5, 1]');
+    assert.ok(subUv.getY(i) >= 0.25 && subUv.getY(i) <= 0.75, 'subRect V out of [0.25, 0.75]');
+  }
+  subGeo.dispose();
+  const rig = createArwingRig({});
+  const hullGeos = [0, 1, 2, 3, 4, 5].map((i) => rig.rollSpinPivot.children[i].geometry);
+  for (const hg of hullGeos) {
+    const aAoUv = hg.attributes.aAoUv;
+    assert.ok(aAoUv && aAoUv.count === hg.attributes.position.count, 'Arwing hull must expose aAoUv');
+    for (let i = 0; i < aAoUv.count; i++) {
+      assert.ok(aAoUv.getX(i) > 0.0005 && aAoUv.getX(i) < 1, 'Arwing aAoUv.x must stay inside self-gating window');
+    }
+  }
+  const arwingTex = {};
+  assert.equal(await hydrateArwingBakedAoAtlas(arwingTex, rig, { loader: okLoader }), true);
+  assert.equal(arwingTex.arwingAoMap.format, THREE.RedFormat);
+  assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(
+    rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
+    arwingTex.arwingAoMap
+  );
+  assert.equal(rig.setBakedAoAtlas(null), 6);
+  assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 0);
+  assert.equal(
+    rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
+    FALLBACK_BAKED_AO_R8
+  );
+  assert.equal(bindBakedAoAtlasToMaterials([null, {}], arwingTex.arwingAoMap), 0);
 });

@@ -146,6 +146,23 @@ export const createFallbackWhiteR8Texture = () =>
     wrapT: THREE.ClampToEdgeWrapping,
     mipmaps: false,
   });
+
+export const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
+
+/** Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (+0 shader, +0 draw call). */
+export function bindBakedAoAtlasToMaterials(materialsList, atlasTex) {
+  let bound = 0;
+  const tex = atlasTex || FALLBACK_BAKED_AO_R8;
+  const weight = atlasTex ? 1.0 : 0.0;
+  for (const mat of materialsList || []) {
+    const u = mat?.userData?.bakedAoUniforms;
+    if (!u) continue;
+    u.uBakedAoMap.value = tex;
+    u.uBakedAoWeight.value = weight;
+    bound++;
+  }
+  return bound;
+}
 export function buildRadialContactAoTexture(size = 64) {
   const [data, invHalf] = [new Uint8Array(size * size * 4), 2 / (size - 1)];
   for (let y = 0; y < size; y++) {

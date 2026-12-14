@@ -98,6 +98,14 @@ function collectMatTex(mat, owner, seen, out, byOwner) {
     out,
     byOwner
   );
+  trackTex(
+    mat.userData?.bakedAoUniforms?.uBakedAoMap?.value,
+    `${mat.name || mat.type}.bakedAoMap`,
+    owner,
+    seen,
+    out,
+    byOwner
+  );
 }
 
 function auditBasicAttrWaste(scene, ws) {

@@ -4,9 +4,9 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
-import { createFallbackWhiteR8Texture } from './aoTextures.js';
+import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials } from './aoTextures.js';
 
-const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
+export { bindBakedAoAtlasToMaterials };
 
 let activeGiShaderMode = 'frag';
 
@@ -250,7 +250,7 @@ float _aoMapVal=texture2D(aoMap,vAoMapUv).r;
 #endif
 ambientOcclusion*=(_aoMapVal-1.0)*(aoMapIntensity*uAoMapStrength)+1.0;
 #endif
-float _macroAo=uBakedAoWeight>0.5?texture2D(uBakedAoMap,vAoUv).r:vVertAo;
+float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>0.0005)?texture2D(uBakedAoMap,vAoUv).r:vVertAo;
 ambientOcclusion=clamp(ambientOcclusion*mix(1.0,_macroAo,clamp(uVertAoIntensity*${wLit},0.0,1.5)),0.14,1.0);
 #ifdef USE_GI_VERTEX
 if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vGiIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
