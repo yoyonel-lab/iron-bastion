@@ -141,14 +141,81 @@ async function submitFilterForm(el) {
   else form.submit();
 }
 
-document
-  .querySelectorAll('wa-select[data-auto-submit]')
-  .forEach((el) => el.addEventListener('change', () => submitFilterForm(el)));
-document
-  .querySelectorAll('wa-input[data-auto-clear-submit]')
-  .forEach((el) => el.addEventListener('wa-clear', () => submitFilterForm(el)));
+const PREFS_KEY = 'ib_dash_prefs_v1';
+const VALID_TABS = ['sessions', 'replays', 'errors', 'builds', 'hardware', 'cd'];
+const SESSIONS_ONLY_TABS = new Set(['builds', 'hardware', 'errors']);
 
-const VALID_TABS = ['sessions', 'replays', 'builds', 'hardware', 'cd'];
+function readPrefs() {
+  try {
+    const raw = window.localStorage?.getItem(PREFS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePrefs(patch) {
+  try {
+    const next = { ...readPrefs(), ...patch };
+    window.localStorage?.setItem(PREFS_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+function clearPrefs() {
+  try {
+    window.localStorage?.removeItem(PREFS_KEY);
+    window.sessionStorage?.removeItem('ib_dash_tab');
+  } catch {}
+}
+
+function maybeRestoreOrResetPrefs() {
+  const sp = new URLSearchParams(window.location.search);
+  if (sp.get('reset') === '1') {
+    clearPrefs();
+    sp.delete('reset');
+    const clean = `${window.location.pathname}${sp.toString() ? `?${sp}` : ''}`;
+    window.history?.replaceState?.(null, '', clean);
+    return false;
+  }
+  if (window.location.search !== '') {
+    const patch = {};
+    if (sp.has('days')) patch.days = sp.get('days');
+    if (sp.has('per_page')) patch.per_page = sp.get('per_page');
+    if (sp.has('r_per_page')) patch.r_per_page = sp.get('r_per_page');
+    if (sp.has('hw_split')) patch.hw_split = sp.get('hw_split');
+    if (sp.has('tab') && VALID_TABS.includes(sp.get('tab'))) patch.tab = sp.get('tab');
+    if (Object.keys(patch).length > 0) savePrefs(patch);
+    return false;
+  }
+  const prefs = readPrefs();
+  const q = new URLSearchParams();
+  if (prefs.days && prefs.days !== '30') q.set('days', String(prefs.days));
+  if (prefs.per_page && prefs.per_page !== '20') q.set('per_page', String(prefs.per_page));
+  if (prefs.r_per_page && prefs.r_per_page !== '20') q.set('r_per_page', String(prefs.r_per_page));
+  if (prefs.hw_split === '1') q.set('hw_split', '1');
+  const prefTab = VALID_TABS.includes(prefs.tab) ? prefs.tab : '';
+  if (prefTab && prefTab !== 'sessions') q.set('tab', prefTab);
+  if ([...q.keys()].length > 0) {
+    const hash = prefTab ? `#${prefTab}` : window.location.hash;
+    window.location.replace(`${window.location.pathname}?${q}${hash}`);
+    return true;
+  }
+  return false;
+}
+
+if (!maybeRestoreOrResetPrefs()) {
+  document.querySelectorAll('[data-reset-prefs]').forEach((el) => el.addEventListener('click', clearPrefs));
+  document
+    .querySelectorAll('a[data-hw-split]')
+    .forEach((el) => el.addEventListener('click', () => savePrefs({ hw_split: el.dataset.hwSplit || '0' })));
+  document
+    .querySelectorAll('wa-select[data-auto-submit]')
+    .forEach((el) => el.addEventListener('change', () => submitFilterForm(el)));
+  document
+    .querySelectorAll('wa-input[data-auto-clear-submit]')
+    .forEach((el) => el.addEventListener('wa-clear', () => submitFilterForm(el)));
+}
+
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
   const pickTab = (v) => (VALID_TABS.includes(v) ? v : '');
@@ -156,16 +223,32 @@ if (tabGroup) {
     pickTab(new URLSearchParams(window.location.search).get('tab') || '') ||
     pickTab(tabGroup.getAttribute('active') || '') ||
     pickTab(window.location.hash.slice(1)) ||
-    pickTab(window.sessionStorage?.getItem('ib_dash_tab') || '');
+    pickTab(window.sessionStorage?.getItem('ib_dash_tab') || '') ||
+    pickTab(readPrefs().tab || '');
   const sessionsFilterBar = document.getElementById('sessions-filter-bar');
+  const filterTabInput = document.getElementById('filter-tab-input');
+  const moreFiltersEl = document.querySelector('#sessions-filter-bar .more-filters');
+  const sessionsOnlyEls = document.querySelectorAll('[data-sessions-only]');
   const syncWindowLinks = (name) => {
     if (sessionsFilterBar) sessionsFilterBar.hidden = name === 'replays' || name === 'cd';
-    document.querySelectorAll('.seg-group a.seg-btn').forEach((link) => {
+    if (filterTabInput) filterTabInput.value = name || 'sessions';
+    const hideSessOnly = SESSIONS_ONLY_TABS.has(name);
+    sessionsOnlyEls.forEach((el) => {
+      el.hidden = hideSessOnly;
+    });
+    if (moreFiltersEl) {
+      moreFiltersEl.summary = hideSessOnly
+        ? 'More filters (ref, commit, preset)'
+        : 'More filters (ref, commit, preset, page size)';
+    }
+    document.querySelectorAll('header .seg-group a.seg-btn').forEach((link) => {
       try {
         const u = new URL(link.getAttribute('href') || '', window.location.href);
         if (name === 'replays') {
           u.searchParams.set('tab', 'replays');
           u.searchParams.set('r_page', '1');
+        } else if (name && name !== 'sessions') {
+          u.searchParams.set('tab', name);
         } else {
           u.searchParams.delete('tab');
         }
@@ -180,14 +263,20 @@ if (tabGroup) {
     });
     syncWindowLinks(saved);
   }
-  tabGroup.addEventListener('wa-tab-show', (ev) => {
-    const name = pickTab(ev.detail?.name || '');
-    if (!name) return;
+  const onSelectTab = (name) => {
     try {
       window.sessionStorage?.setItem('ib_dash_tab', name);
     } catch {}
+    savePrefs({ tab: name });
     syncWindowLinks(name);
-    window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}#${name}`);
+    const u = new URL(window.location.href);
+    if (name === 'sessions') u.searchParams.delete('tab');
+    else u.searchParams.set('tab', name);
+    window.history?.replaceState?.(null, '', `${u.pathname}${u.search}#${name}`);
+  };
+  tabGroup.addEventListener('wa-tab-show', (ev) => {
+    const name = pickTab(ev.detail?.name || '');
+    if (name) onSelectTab(name);
   });
   document.querySelectorAll('[data-open-tab]').forEach((el) => {
     el.addEventListener('click', (ev) => {
@@ -198,11 +287,7 @@ if (tabGroup) {
         tabGroup.active = target;
         tabGroup.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       });
-      syncWindowLinks(target);
-      try {
-        window.sessionStorage?.setItem('ib_dash_tab', target);
-      } catch {}
-      window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}#${target}`);
+      onSelectTab(target);
     });
   });
 }

@@ -1365,6 +1365,73 @@ echo 'PHP_PARITY_OOB_FUZZ_OK';
       JSON.stringify(parityCases),
     ]);
     assert.equal(phpOut.trim(), 'PHP_PARITY_OOB_FUZZ_OK');
+
+    // 8. Dashboard UI/UX fixes: Errors tab (Runtime + FSM), Hardware deduplication (By device vs Split), tab persistence & SSR sessions-only hiding
+    for (const [id, preset, jsErr, glLost, lastErr] of [
+      ['sess_hw_dedup_1', 'HIGH', 0, 1, 'webglcontextlost'],
+      ['sess_hw_dedup_2', 'ULTRA', 2, 0, 'TypeError: boom'],
+    ]) {
+      const r = await fetch(`${baseUrl}/api/telemetry.php`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          v: 1,
+          sessionId: id,
+          writeKey: `wk_${id}_secret_123456`,
+          reason: 'update',
+          build: { appVersion: '0.22.0', gitSha: 'ce27514' },
+          hardware: { deviceType: 'desktop', platform: 'Linux', gpuRenderer: 'TestGPU-Dedup' },
+          config: { presetCurrent: preset },
+          session: { runsStarted: 1, lastOutcome: 'GAME_OVER' },
+          errors: { jsErrors: jsErr, webglContextLost: glLost, lastError: lastErr },
+        }),
+      });
+      assert.equal(r.status, 204);
+    }
+
+    const hwDefaultHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=hardware&q=TestGPU-Dedup`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.ok(
+      hwDefaultHtml.includes('By device (1)'),
+      'Hardware default must collapse same GPU+device across presets'
+    );
+    assert.ok(hwDefaultHtml.includes('Split by preset (2)'), 'Hardware toggle must show split count');
+    assert.ok(
+      hwDefaultHtml.includes('id="filter-tab-input"') && hwDefaultHtml.includes('value="hardware"'),
+      'Filter form must preserve active tab on submit'
+    );
+    assert.ok(
+      hwDefaultHtml.includes('data-sessions-only="1" hidden'),
+      'Sessions-only controls (sort, per_page) must be hidden in SSR on Hardware/Builds/Errors tabs'
+    );
+
+    const hwSplitHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=hardware&hw_split=1&q=TestGPU-Dedup`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(
+      hwSplitHtml,
+      /class="seg-btn is-active"[^>]*data-hw-split="1"/,
+      'hw_split=1 must activate Split toggle'
+    );
+
+    const errTabHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=errors`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.ok(errTabHtml.includes('data-open-tab="errors"'), 'Error Sessions KPI card must link to Errors tab');
+    assert.ok(errTabHtml.includes('Runtime Error Signatures'), 'Errors tab must render Runtime Error Signatures');
+    assert.ok(
+      errTabHtml.includes('TypeError: boom') && errTabHtml.includes('webglcontextlost'),
+      'Errors tab must surface exact runtime error signatures in-row'
+    );
+    assert.ok(
+      errTabHtml.includes('FSM Transition Anomalies (ADR-0018)') && errTabHtml.includes('TRANSITION_SKIPPED'),
+      'Errors tab must surface both flagged FSM replays and flagged FSM sessions'
+    );
   } finally {
     sandbox.close();
   }
