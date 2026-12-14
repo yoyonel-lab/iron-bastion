@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
   buildLoftedHull as loft,
   applyMetricBoxUvs,
   mergeColoredGeometry,
+  mergeStaticGeometry,
   mergeStaticParts,
   freezeStaticMatrices,
   freezeOne,
@@ -378,18 +380,263 @@ export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false }
   return rig;
 }
 
+const RADAR_BASTION_PAL = {
+  hullDark: 0x26313d,
+  steelMid: 0x768696,
+  steelLight: 0xa2b0be,
+  deckDark: 0x3b4754,
+  helipadGreen: 0x3d6e47,
+  markingWhite: 0xf0f4f8,
+  safetyYellow: 0xe6ab1e,
+  lifeboatOrange: 0xdc5522,
+  windowDark: 0x16202b,
+};
+
+const RADOME_TRI_UVS = [0.06, 0.06, 0.94, 0.06, 0.5, 0.8221];
+
+function clampRadomeVertex(v, radius, cutY, rimR) {
+  if (v[1] >= cutY) return v;
+  const rXZ = Math.hypot(v[0], v[2]);
+  const s = rXZ > 1e-5 ? rimR / rXZ : 0;
+  return [v[0] * s, cutY, v[2] * s];
+}
+
+function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
+  const src = new THREE.IcosahedronGeometry(radius, detail);
+  const sp = src.attributes.position;
+  const rimR = Math.sqrt(Math.max(0, radius * radius - cutY * cutY));
+  const [ox, oy, oz] = offset;
+  const [pos, norm, uv, col] = [[], [], [], []];
+  const minPeak = cutY + 0.04 * radius;
+  for (let t = 0; t < sp.count; t += 3) {
+    const raw = [
+      [sp.getX(t), sp.getY(t), sp.getZ(t)],
+      [sp.getX(t + 1), sp.getY(t + 1), sp.getZ(t + 1)],
+      [sp.getX(t + 2), sp.getY(t + 2), sp.getZ(t + 2)],
+    ];
+    if (Math.max(raw[0][1], raw[1][1], raw[2][1]) <= minPeak) continue;
+    const panelShade = 0.97 + (((t * 17) % 7) - 3) * 0.008;
+    const faceIdx = t / 3;
+    const uTile = faceIdx % 4;
+    const vTile = Math.floor(faceIdx / 4) % 4;
+    for (let k = 0; k < 3; k++) {
+      const p = clampRadomeVertex(raw[k], radius, cutY, rimR);
+      const invLen = 1 / Math.max(1e-5, Math.hypot(p[0], p[1], p[2]));
+      const rimFade = 0.93 + 0.07 * Math.min(1, Math.max(0, (p[1] - cutY) / (radius * 0.55)));
+      const shade = Math.min(1, panelShade * rimFade);
+      pos.push(p[0] + ox, p[1] + oy, p[2] + oz);
+      norm.push(p[0] * invLen, p[1] * invLen, p[2] * invLen);
+      uv.push(RADOME_TRI_UVS[k * 2] + uTile, RADOME_TRI_UVS[k * 2 + 1] + vTile);
+      col.push(shade * 0.99, shade, Math.min(1, shade * 1.01));
+    }
+  }
+  src.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeBoundingBox();
+  return geo;
+}
+
+function buildPontoonCollarGeo() {
+  const single = createRadialCollarGeometry(1.35, 3.85, 8, 1);
+  const p = single.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    p.setY(i, y + Math.tanh(y * 1.1) * 5.2);
+  }
+  const merged = mergeStaticParts(
+    [
+      [single, [-4.15, 0.08, 0], RX_NEG],
+      [single, [4.15, 0.08, 0], RX_NEG],
+    ],
+    null
+  ).geometry;
+  single.dispose();
+  merged.computeBoundingBox();
+  return merged;
+}
+
+function buildSbxSubstructureParts(deckY, P) {
+  const parts = [];
+  const pontoon = box(2.68, 1.52, 15.8);
+  const col = cyl(0.86, 1.02, deckY - 1.38, 6, 1, true);
+  for (const sx of [-1, 1]) {
+    const px = sx * 4.15;
+    parts.push([pontoon, P.hullDark, [px, 0.62, 0]]);
+    for (const pz of [-5.3, 0, 5.3]) parts.push([col, P.steelMid, [px, 1.38 + (deckY - 1.38) * 0.5, pz]]);
+  }
+  for (const bz of [-5.3, 5.3]) {
+    pushStrut(parts, [-4.15, 2.35, bz], [4.15, 2.35, bz], 0.28, P.deckDark, 4);
+    pushStrut(parts, [-3.3, 2.35, bz], [0, deckY, bz], 0.22, P.deckDark, 4);
+    pushStrut(parts, [3.3, 2.35, bz], [0, deckY, bz], 0.22, P.deckDark, 4);
+  }
+  const deckParts = [
+    [box(11.4, 2.2, 14.8), P.steelMid, [0, deckY + 1.1, 0]],
+    [new THREE.PlaneGeometry(10.8, 14.4), P.deckDark, [0, deckY + 2.21, 0], RX_NEG],
+  ];
+  return { parts: [...parts, ...deckParts], deckOnlyBox: computePartsBounds(deckParts) };
+}
+
+function buildSbxDeckModules(y0, P) {
+  const quad = (w, h) => new THREE.PlaneGeometry(w, h);
+  const helipadY = y0 + 0.78;
+  const craneParts = [
+    [cyl(0.32, 0.4, 0.72, 4, 1, true), P.deckDark, [-5.08, y0 + 0.36, 0]],
+    [box(0.8, 0.9, 1.04), P.safetyYellow, [-5.08, y0 + 1.17, 0]],
+    [box(0.66, 0.56, 0.48), P.deckDark, [-5.08, y0 + 1.02, 0.68]],
+    [quad(0.66, 0.38), P.windowDark, [-5.49, y0 + 1.24, -0.04], [0, -Math.PI / 2, 0]],
+    [box(0.24, 3.65, 0.28), P.safetyYellow, [-6.05, y0 + 2.72, -0.15], [0, 0, 0.56]],
+    [cyl(0.035, 0.035, 1.25, 3, 1, true), P.deckDark, [-6.99, y0 + 3.55, -0.15]],
+    [oct(0.22, 0), P.lifeboatOrange, [-6.99, y0 + 2.8, -0.15]],
+  ];
+
+  const auxPos = [
+    ['auxRadomeFL', -4.25, -5.85],
+    ['auxRadomeAL', -4.25, 5.85],
+    ['auxRadomeAR', 4.25, 5.85],
+  ];
+  const modules = {
+    radomePedestal: {
+      support: 'deck',
+      parts: [[cyl(3.74, 3.96, 1.57, 10, 1, true), P.steelMid, [0, y0 + 0.785, 0]]],
+    },
+    helipad: {
+      support: 'deck',
+      parts: [
+        [cyl(0.6, 0.76, 0.68, 4, 1, true), P.deckDark, [4.25, y0 + 0.34, -6.05]],
+        [cyl(1.85, 1.76, 0.22, 6), P.helipadGreen, [4.65, helipadY, -6.55]],
+        [quad(0.24, 1.6), P.markingWhite, [4.18, helipadY + 0.13, -6.55], RX_NEG],
+        [quad(0.24, 1.6), P.markingWhite, [5.12, helipadY + 0.13, -6.55], RX_NEG],
+        [quad(0.76, 0.24), P.markingWhite, [4.65, helipadY + 0.13, -6.55], RX_NEG],
+      ],
+    },
+    bridge: {
+      support: 'deck',
+      parts: [
+        [box(3.2, 1.55, 1.5), P.steelLight, [0, y0 + 0.775, -5.85]],
+        [quad(2.8, 0.4), P.windowDark, [0, y0 + 1.12, -6.61], [0, Math.PI, 0]],
+        [quad(1.15, 0.4), P.windowDark, [-1.61, y0 + 1.12, -5.85], [0, -Math.PI / 2, 0]],
+        [quad(1.15, 0.4), P.windowDark, [1.61, y0 + 1.12, -5.85], [0, Math.PI / 2, 0]],
+        [cyl(0.16, 0.24, 1.35, 4, 1, true), P.deckDark, [0, y0 + 2.225, -5.85]],
+      ],
+    },
+    machinery: {
+      support: 'deck',
+      parts: [
+        [box(3.4, 1.35, 1.5), P.steelMid, [0, y0 + 0.675, 5.85]],
+        [cyl(0.2, 0.24, 1.15, 4, 1, true), P.deckDark, [-0.95, y0 + 1.925, 5.85]],
+        [cyl(0.2, 0.24, 1.15, 4, 1, true), P.deckDark, [0.95, y0 + 1.925, 5.85]],
+      ],
+    },
+    crane: { support: 'deck', parts: craneParts },
+    lifeboatA: {
+      support: 'deck',
+      parts: [[box(0.88, 0.68, 1.65), P.lifeboatOrange, [4.75, y0 + 0.34, -1.55]]],
+    },
+    lifeboatB: {
+      support: 'deck',
+      parts: [[box(0.88, 0.68, 1.65), P.lifeboatOrange, [4.75, y0 + 0.34, 1.55]]],
+    },
+  };
+  for (const [key, ax, az] of auxPos) {
+    modules[`${key}Ped`] = {
+      support: 'deck',
+      parts: [[cyl(0.72, 0.8, 0.88, 4, 1, true), P.steelMid, [ax, y0 + 0.44, az]]],
+    };
+  }
+  return { modules, auxPos };
+}
+
+/** Minimum horizontal clearance (m) between S1 Radar Bastions and Sea Stacks. */
+export const S1_BASTION_SEASTACK_MIN_CLEARANCE = 22;
+
+/** Module-cached SBX-1 geometries shared across all 4 bastion instances (never dispose per instance). */
+let sharedRadarBastionGeos = null;
+
+function getRadarBastionPartGeos() {
+  if (sharedRadarBastionGeos) return sharedRadarBastionGeos;
+  const P = RADAR_BASTION_PAL;
+  const [deckY, y0] = [9.2, 11.41];
+  const { parts: hullParts, deckOnlyBox } = buildSbxSubstructureParts(deckY, P);
+  const { modules, auxPos } = buildSbxDeckModules(y0, P);
+  const moduleBounds = { deck: { support: null, box: deckOnlyBox } };
+  for (const [key, { support, parts }] of Object.entries(modules)) {
+    hullParts.push(...parts);
+    moduleBounds[key] = { support, box: computePartsBounds(parts) };
+  }
+
+  const hullGeo = applyMetricBoxUvs(mergeColoredGeometry(hullParts), 4.0, 0.04);
+  const mainRadome = buildGeodesicRadomeGeo(4.35, 2, -2.2, [0, y0 + 3.77, 0]);
+  moduleBounds.mainRadome = { support: 'radomePedestal', box: mainRadome.boundingBox.clone() };
+  const domeGeos = [[mainRadome]];
+  for (const [key, ax, az] of auxPos) {
+    const aux = buildGeodesicRadomeGeo(0.78, 1, -0.18, [ax, y0 + 1.06, az]);
+    moduleBounds[key] = { support: `${key}Ped`, box: aux.boundingBox.clone() };
+    domeGeos.push([aux]);
+  }
+  const radomeGeo = mergeStaticGeometry(domeGeos);
+  for (const [g] of domeGeos) g.dispose();
+  const aoBakeOpts = {
+    radius: 5.6,
+    strength: 2.1,
+    minAo: 0.18,
+    hemiWeight: 0.46,
+    groundY: 0,
+    groundHeight: 2.8,
+    groundStrength: 0.44,
+    maxOccluders: 512,
+  };
+  bakeAssemblyVertexAO([hullGeo, radomeGeo], aoBakeOpts);
+  unwrapAoAtlasGeometries([hullGeo, radomeGeo], { size: 256, gutterPx: 3 });
+  hullGeo.computeBoundingBox();
+  radomeGeo.computeBoundingBox();
+
+  const dishPos = [0, y0 + 2.92, -5.85];
+  const dishParts = [
+    [cyl(0.18, 0.22, 0.28, 4, 1, true), P.deckDark, [0, 0.14, 0]],
+    [box(2.45, 0.22, 0.26), P.markingWhite, [0, 0.36, 0]],
+  ];
+  const radarDishGeo = buildSharedModuleGeo(dishParts, 1.0);
+  moduleBounds.radarDish = {
+    support: 'bridge',
+    box: computePartsBounds(dishParts).translate(new THREE.Vector3(...dishPos)),
+  };
+
+  sharedRadarBastionGeos = {
+    hullGeo,
+    radomeGeo,
+    radarDishGeo,
+    collarsGeo: buildPontoonCollarGeo(),
+    dishPos,
+    moduleBounds,
+    aoBakeOpts,
+  };
+  return sharedRadarBastionGeos;
+}
+
 export function createRadarBastion(m) {
+  const geos = getRadarBastionPartGeos();
   const g = new THREE.Group();
   const lod0Root = addGroup(g);
-  addPart(lod0Root, loft('-5.5 5.5 8.5 4.5 -.5 .75 .85; 5.5 5.5 8.5 4.5 -.5 .75 .85'), m.reliefArmorMat);
-  addPart(lod0Root, loft('-2.8 2.6 16.5 12.5 8.2 .7; 2.8 2.6 16.5 12.5 8.2 .7'), m.yellowModuleMat);
-  const radarDish = addGroup(lod0Root, [0, 18.2, 0]);
-  freezeOne(addPart(radarDish, cyl(3.2, 0.8, 1.2, 12), m.reliefArmorMat, null, [0.8, 0, 0]));
-  addPart(lod0Root, createRadialCollarGeometry(5.1, 10.6, 22, 2), m.foamCollarMat, [0, 0.08, 0], RX_NEG);
+  const hullMat = m.radarBastionMat || m.oilRigMat || m.reliefArmorMat;
+  const radomeMat = m.radomeMat || hullMat;
+  addPart(lod0Root, geos.hullGeo, hullMat);
+  addPart(lod0Root, geos.radomeGeo, radomeMat);
+  const radarDish = addGroup(lod0Root, geos.dishPos);
+  freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
+  addPart(lod0Root, geos.collarsGeo, m.foamCollarMat);
   freezeStaticMatrices(lod0Root, [radarDish]);
   freezeOne(lod0Root);
-  bakeSceneryAO(lod0Root, 4.8, 1.45, 0.4, 3, 0.44);
-  g.userData = { type: 'bastion', lod0Root, radarDish };
+  g.userData = {
+    type: 'bastion',
+    lod0Root,
+    radarDish,
+    moduleBounds: geos.moduleBounds,
+    aoBakeOpts: geos.aoBakeOpts,
+  };
   return g;
 }
 
@@ -635,12 +882,13 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     worldPropsGroup.add(rig);
     addItem(rig, 'oilrig', rigB, rig.userData.partMats);
   }
-  for (const [x, z] of [
+  const bastionSpots = [
     [-34, -48],
     [35, -124],
     [-37, -200],
     [33, -274],
-  ]) {
+  ];
+  for (const [x, z] of bastionSpots) {
     const b = createRadarBastion(mats);
     b.scale.setScalar(1.35);
     b.position.set(x, 0, z);
@@ -649,12 +897,16 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   }
   for (let i = 0; i < 14; i++) {
     const tall = i % 3 === 0;
+    let sx = (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24));
+    const sz = -25 - i * 21;
+    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < S1_BASTION_SEASTACK_MIN_CLEARANCE))
+      sx = -sx;
     pushInstancedSlot(
       list,
       tall ? stTall : stShort,
-      (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24)),
+      sx,
       0,
-      -25 - i * 21,
+      sz,
       'seastack',
       1.38,
       (i * 0.9) % (Math.PI * 2),

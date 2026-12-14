@@ -1,0 +1,267 @@
+import * as THREE from 'three';
+
+const vKey = (v) => `${Math.round(v.x * 500)},${Math.round(v.y * 500)},${Math.round(v.z * 500)}`;
+const eKey = (u, v) => {
+  const a = vKey(u);
+  const b = vKey(v);
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+};
+
+function extractAtlasTriangles(geos) {
+  const tris = [];
+  const [a, b, c, ab, ac, fn] = Array.from({ length: 6 }, () => new THREE.Vector3());
+  for (let gi = 0; gi < geos.length; gi++) {
+    const pos = geos[gi]?.attributes?.position;
+    const norm = geos[gi]?.attributes?.normal;
+    if (!pos || !norm) continue;
+    for (let i = 0; i < pos.count; i += 3) {
+      a.fromBufferAttribute(pos, i);
+      b.fromBufferAttribute(pos, i + 1);
+      c.fromBufferAttribute(pos, i + 2);
+      fn.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+      const area2 = fn.length();
+      if (area2 < 1e-6) continue;
+      fn.divideScalar(area2);
+      tris.push({
+        gi,
+        vi: i,
+        p: [a.clone(), b.clone(), c.clone()],
+        n: [
+          new THREE.Vector3().fromBufferAttribute(norm, i),
+          new THREE.Vector3().fromBufferAttribute(norm, i + 1),
+          new THREE.Vector3().fromBufferAttribute(norm, i + 2),
+        ],
+        fn: fn.clone(),
+        area: area2 * 0.5,
+      });
+    }
+  }
+  return tris;
+}
+
+function buildEdgeAdjacency(tris) {
+  const map = new Map();
+  for (let ti = 0; ti < tris.length; ti++) {
+    const p = tris[ti].p;
+    for (let e = 0; e < 3; e++) {
+      const k = eKey(p[e], p[(e + 1) % 3]);
+      let list = map.get(k);
+      if (!list) {
+        list = [];
+        map.set(k, list);
+      }
+      list.push(ti);
+    }
+  }
+  return map;
+}
+
+function tryAcceptNeighbor(cur, nb, state, cfg) {
+  const { tris, visited, queue, members, avgN, seedN } = state;
+  if (visited[nb] || tris[nb].gi !== tris[cur].gi) return;
+  const dSeed = tris[nb].fn.dot(seedN);
+  const allowFlat = state.isFlat && dSeed > cfg.flatDot;
+  const allowPatch =
+    !allowFlat &&
+    dSeed > cfg.patchDot &&
+    tris[nb].fn.dot(tris[cur].fn) > 0.65 &&
+    members.length + queue.length < cfg.maxPatchTris;
+  if (!allowFlat && !allowPatch) return;
+  if (!allowFlat) state.isFlat = false;
+  visited[nb] = 1;
+  avgN.addScaledVector(tris[nb].fn, tris[nb].area);
+  queue.push(nb);
+}
+
+function enqueueChartNeighbors(cur, state, cfg) {
+  const p = state.tris[cur].p;
+  for (let e = 0; e < 3; e++) {
+    const adj = state.edgeMap.get(eKey(p[e], p[(e + 1) % 3]));
+    if (!adj) continue;
+    for (const nb of adj) tryAcceptNeighbor(cur, nb, state, cfg);
+  }
+}
+
+function growChart(seed, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris) {
+  visited[seed] = 1;
+  const state = {
+    tris,
+    edgeMap,
+    visited,
+    queue: [seed],
+    members: [],
+    seedN: tris[seed].fn,
+    avgN: tris[seed].fn.clone(),
+    isFlat: true,
+  };
+  const cfg = { flatDot, patchDot, maxPatchTris };
+  while (state.queue.length) {
+    const cur = state.queue.shift();
+    state.members.push(cur);
+    enqueueChartNeighbors(cur, state, cfg);
+  }
+  state.avgN.normalize();
+  return { members: state.members, avgN: state.avgN };
+}
+
+function findChartTangent(members, avgN, tris) {
+  let bestEdge = new THREE.Vector3(1, 0, 0);
+  let bestLenSq = 0;
+  const tmp = new THREE.Vector3();
+  for (const m of members) {
+    const p = tris[m].p;
+    for (let e = 0; e < 3; e++) {
+      tmp.subVectors(p[(e + 1) % 3], p[e]);
+      tmp.addScaledVector(avgN, -tmp.dot(avgN));
+      if (tmp.lengthSq() > bestLenSq) {
+        bestLenSq = tmp.lengthSq();
+        bestEdge.copy(tmp);
+      }
+    }
+  }
+  if (bestLenSq < 1e-8) bestEdge.set(Math.abs(avgN.y) < 0.9 ? 0 : 1, Math.abs(avgN.y) < 0.9 ? 1 : 0, 0);
+  return bestEdge.normalize();
+}
+
+function normalizeChartUvs(localUvs, minU, minV, maxU, maxV) {
+  let [w, h] = [maxU - minU, maxV - minV];
+  const swap = h > w;
+  for (const uv3 of localUvs) {
+    for (const pt of uv3) {
+      const [nu, nv] = [pt[0] - minU, pt[1] - minV];
+      [pt[0], pt[1]] = swap ? [nv, nu] : [nu, nv];
+    }
+  }
+  if (swap) [w, h] = [h, w];
+  return [w, h];
+}
+
+function projectChart2D(members, avgN, tris, id) {
+  const T = findChartTangent(members, avgN, tris);
+  const B = new THREE.Vector3().crossVectors(avgN, T).normalize();
+  const origin = tris[members[0]].p[0];
+  const tmp = new THREE.Vector3();
+  let [minU, minV, maxU, maxV] = [Infinity, Infinity, -Infinity, -Infinity];
+  const localUvs = [];
+  for (const m of members) {
+    const uv3 = [];
+    for (let k = 0; k < 3; k++) {
+      tmp.subVectors(tris[m].p[k], origin);
+      const [u, v] = [tmp.dot(T), tmp.dot(B)];
+      minU = Math.min(minU, u);
+      minV = Math.min(minV, v);
+      maxU = Math.max(maxU, u);
+      maxV = Math.max(maxV, v);
+      uv3.push([u, v]);
+    }
+    localUvs.push(uv3);
+  }
+  const [w, h] = normalizeChartUvs(localUvs, minU, minV, maxU, maxV);
+  return { id, members, localUvs, w, h };
+}
+
+function packChartsShelf(charts, size, gutterPx) {
+  const sorted = [...charts].sort((a, b) => b.h - a.h || b.w - a.w);
+  const tryPack = (ppm) => {
+    let [x, y, rowH] = [gutterPx, gutterPx, 0];
+    const placed = new Map();
+    for (const ch of sorted) {
+      const pw = Math.max(2, Math.ceil(ch.w * ppm));
+      const ph = Math.max(2, Math.ceil(ch.h * ppm));
+      if (pw + gutterPx * 2 > size || ph + gutterPx * 2 > size) return null;
+      if (x + pw + gutterPx > size) {
+        x = gutterPx;
+        y += rowH + gutterPx;
+        rowH = 0;
+      }
+      if (y + ph + gutterPx > size) return null;
+      placed.set(ch.id, { ox: x, oy: y, pw, ph });
+      x += pw + gutterPx;
+      if (ph > rowH) rowH = ph;
+    }
+    return placed;
+  };
+  let [lo, hi, best, bestPpm] = [0.5, size, null, 0.5];
+  for (let it = 0; it < 20; it++) {
+    const mid = (lo + hi) * 0.5;
+    const res = tryPack(mid);
+    if (res) {
+      best = res;
+      bestPpm = mid;
+      lo = mid;
+    } else hi = mid;
+  }
+  return { placed: best, ppm: bestPpm };
+}
+
+/** Fast deterministic FNV-1a hash of geometry positions, normals, and target atlas size (CI freshness lock). */
+export function hashAoAtlasGeometry(geos, size = 256) {
+  let h = 0x811c9dc5 ^ (size | 0);
+  const mix = (v) => {
+    h ^= v | 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  };
+  for (const g of geos) {
+    const pos = g?.attributes?.position;
+    if (!pos) continue;
+    mix(pos.count);
+    const pa = pos.array;
+    for (let i = 0; i < pa.length; i++) mix(Math.round(pa[i] * 1000));
+    const norm = g.attributes.normal;
+    if (norm) {
+      mix(norm.count);
+      const na = norm.array;
+      for (let i = 0; i < na.length; i++) mix(Math.round(na[i] * 1000));
+    }
+  }
+  return `0x${h.toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Deterministically unwraps non-indexed geometries into a shared non-overlapping UV2 atlas (`aAoUv`).
+ * Groups coplanar faces AND smooth curved patches (geodesic domes/cylinders) to maximize texel density.
+ */
+export function unwrapAoAtlasGeometries(
+  geos,
+  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28 } = {}
+) {
+  const tris = extractAtlasTriangles(geos);
+  const edgeMap = buildEdgeAdjacency(tris);
+  const visited = new Uint8Array(tris.length);
+  const charts = [];
+  for (let ti = 0; ti < tris.length; ti++) {
+    if (visited[ti]) continue;
+    const { members, avgN } = growChart(ti, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris);
+    charts.push(projectChart2D(members, avgN, tris, charts.length + 1));
+  }
+  const { placed, ppm } = packChartsShelf(charts, size, gutterPx);
+  if (!placed) throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${size}x${size}`);
+  const uvArrs = geos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
+  const invSz = 1 / size;
+  for (const ch of charts) {
+    const box = placed.get(ch.id);
+    for (let mi = 0; mi < ch.members.length; mi++) {
+      const tri = tris[ch.members[mi]];
+      const luv = ch.localUvs[mi];
+      const arr = uvArrs[tri.gi];
+      for (let k = 0; k < 3; k++) {
+        arr[(tri.vi + k) * 2] = (box.ox + luv[k][0] * ppm) * invSz;
+        arr[(tri.vi + k) * 2 + 1] = (box.oy + luv[k][1] * ppm) * invSz;
+      }
+    }
+  }
+  for (let gi = 0; gi < geos.length; gi++) {
+    if (geos[gi]?.attributes?.position) {
+      geos[gi].setAttribute('aAoUv', new THREE.Float32BufferAttribute(uvArrs[gi], 2));
+    }
+  }
+  return {
+    tris,
+    charts,
+    placed,
+    size,
+    ppm: +ppm.toFixed(2),
+    cmPerPx: +(100 / ppm).toFixed(1),
+    geomHash: hashAoAtlasGeometry(geos, size),
+  };
+}

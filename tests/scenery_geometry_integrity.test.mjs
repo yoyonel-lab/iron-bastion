@@ -2,7 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
-import { createOffshoreOilRig, OILRIG_LAYOUTS } from '../src/entities/scenery.js';
+import {
+  createOffshoreOilRig,
+  createRadarBastion,
+  spawnCorridorScenery,
+  OILRIG_LAYOUTS,
+  S1_BASTION_SEASTACK_MIN_CLEARANCE,
+} from '../src/entities/scenery.js';
 import {
   createCanyonBridge,
   createCanyonCliff,
@@ -197,4 +203,68 @@ test('S2 Canyon Bridge has zero module intersections, zero floating parts, zero 
     bridge.userData.lod0Root.children.some((c) => c.material === mats.canyonBridgeStoneMat),
     'Canyon Bridge piers must use canyonBridgeStoneMat'
   );
+});
+
+test('S1 Radar Bastion (SBX-1): zero intersections, zero floating parts, zero Z-fighting, bounded tris & radomeMat', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const bastion = createRadarBastion(mats);
+  assert.equal(bastion.userData.type, 'bastion');
+  assert.ok(bastion.userData.radarDish, 'bastion must expose animated radarDish');
+  const bounds = bastion.userData.moduleBounds;
+  assert.ok(
+    bounds && bounds.deck && bounds.mainRadome && bounds.helipad && bounds.bridge && bounds.crane,
+    'bastion must expose SBX-1 moduleBounds'
+  );
+  const violations = auditModuleBounds(bounds, { minClearance: 0.2, maxSupportGap: 0.12, coplanarEps: 0.005 });
+  assert.deepEqual(violations, [], `Radar Bastion geometry violations:\n${violations.join('\n')}`);
+  let totalTris = 0;
+  let meshCount = 0;
+  bastion.traverse((o) => {
+    if (!o.isMesh) return;
+    meshCount++;
+    totalTris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
+  });
+  assert.equal(meshCount, 4, `Radar Bastion must stay at 4 draw calls (got ${meshCount})`);
+  assert.ok(totalTris <= 800, `Radar Bastion tri count must stay bounded (got ${totalTris})`);
+  assert.ok(
+    bastion.userData.lod0Root.children.some((c) => c.material === mats.radomeMat),
+    'Radar Bastion domes must use radomeMat'
+  );
+  assert.ok(
+    bastion.userData.lod0Root.children.some((c) => c.material === mats.radarBastionMat),
+    'Radar Bastion hull must use radarBastionMat'
+  );
+  for (const child of bastion.userData.lod0Root.children) {
+    if (child.material === mats.radarBastionMat || child.material === mats.radomeMat) {
+      const aAoUv = child.geometry.attributes.aAoUv;
+      assert.ok(
+        aAoUv && aAoUv.count === child.geometry.attributes.position.count,
+        'SBX-1 meshes must expose aAoUv'
+      );
+      for (let i = 0; i < aAoUv.array.length; i++) {
+        assert.ok(
+          Number.isFinite(aAoUv.array[i]) && aAoUv.array[i] >= -1e-4 && aAoUv.array[i] <= 1.0001,
+          `aAoUv[${i}] out of [0,1]`
+        );
+      }
+    }
+  }
+});
+
+test('S1 Corridor world placement: zero Radar Bastion <-> Sea Stack overlaps', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const list = spawnCorridorScenery(new THREE.Group(), mats);
+  const bastions = list.filter((s) => s.kind === 'bastion');
+  const stacks = list.filter((s) => s.kind === 'seastack');
+  assert.equal(bastions.length, 4);
+  assert.equal(stacks.length, 14);
+  for (const b of bastions) {
+    for (const st of stacks) {
+      const dist = Math.hypot(b.mesh.position.x - st.mesh.position.x, b.mesh.position.z - st.mesh.position.z);
+      assert.ok(
+        dist >= S1_BASTION_SEASTACK_MIN_CLEARANCE,
+        `Bastion (${b.mesh.position.x},${b.mesh.position.z}) overlaps SeaStack (${st.mesh.position.x},${st.mesh.position.z}) dist=${dist.toFixed(1)}m`
+      );
+    }
+  }
 });

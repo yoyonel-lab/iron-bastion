@@ -5,6 +5,7 @@ import {
   packOrmhTexture,
   packHeightR8Texture,
   extractHeightR8FromTexture,
+  extractRedR8FromTexture,
   buildRadialContactAoTexture,
 } from './aoTextures.js';
 
@@ -244,6 +245,38 @@ function buildArmorMaps(sz) {
     armorNormalMap: b.normalMap,
     armorHeightMap: b.heightMap,
   };
+}
+
+function buildRadomeMaps(sz) {
+  const s = Math.min(128, sz);
+  const fbm = buildTileFbm2DField(s, 6, 3);
+  const hF = new Float32Array(s * s);
+  const rF = new Float32Array(s * s);
+  const albedo = new Uint8Array(s * s * 4);
+  const inv = 1 / s;
+  const hTri = 0.8660254;
+  for (let y = 0; y < s; y++) {
+    const dv = (y + 0.5) * inv - 0.06;
+    for (let x = 0; x < s; x++) {
+      const u = (x + 0.5) * inv;
+      const i = y * s + x;
+      const dEdge = Math.min(
+        Math.abs(dv),
+        Math.abs(hTri * (u - 0.06) - 0.5 * dv),
+        Math.abs(hTri * (0.94 - u) - 0.5 * dv)
+      );
+      const seam = dEdge < 0.017 ? 0.28 : dEdge < 0.052 ? 0.28 + ((dEdge - 0.017) / 0.035) * 0.65 : 0.93;
+      const h = clamp(seam + Math.min(1, dEdge / 0.24) * 0.07 + (fbm[i] - 0.5) * 0.03, 0, 1);
+      hF[i] = h;
+      rF[i] = clamp(0.4 + (1 - h) * 0.36 + (fbm[i] - 0.5) * 0.05, 0.34, 0.84);
+      const lum = u8((228 + h * 26) * (0.988 + (fbm[i] - 0.5) * 0.025));
+      putRgba(albedo, i * 4, u8(lum * 0.99), u8(lum * 0.996), lum);
+    }
+  }
+  const map = makeDataTex(albedo, s, { srgb: true });
+  const { normalMap } = createSobelTextures(hF, s, 1.65, { includeHeight: false });
+  const ormhMap = packOrmhTexture(computeHeightFieldAO(hF, s, mkAoOpts(1, 3, 2.0, 0.48)), rF, hF, s);
+  return { radomeMap: map, radomeNormalMap: normalMap, radomeOrmhMap: ormhMap };
 }
 
 function buildRockMaps(sz, fbm6_3) {
@@ -496,6 +529,7 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
     ...buildArwingWhiteMaps(size),
     ...buildArwingBlueMaps(size),
     ...buildArmorMaps(size),
+    ...buildRadomeMaps(size),
     ...buildRockMaps(rockSize, rockSize === size ? fbm6_3 : null),
     oceanNormalMap: buildOceanNormalMap(size),
     oceanFoamMap: buildOceanFoamMap(size, fbm6_2, fbm6_3),
@@ -633,6 +667,18 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
   );
   const src = materials?.oilRigMat;
   const bridgeStone = materials?.canyonBridgeStoneMat;
+  const radarHull = materials?.radarBastionMat;
+  if (ok && src && radarHull) {
+    Object.assign(radarHull, {
+      map: src.map,
+      normalMap: src.normalMap,
+      aoMap: src.aoMap,
+      roughnessMap: src.roughnessMap,
+      aoMapIntensity: 0.65,
+    });
+    radarHull.color.setHex(0xffffff);
+    radarHull.needsUpdate = true;
+  }
   if (ok && src && bridgeStone) {
     Object.assign(bridgeStone, {
       map: src.map,
@@ -710,4 +756,27 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
     gringMats.upgMat.normalScale.set(0.38, 0.38);
   }
   return goldOk && silverOk;
+}
+
+export async function hydrateBakedAoAtlases(
+  textures,
+  materials,
+  { urls = null, baseUrl = 'assets/ao/', loader = null } = {}
+) {
+  const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
+  if ((!loader && typeof Image === 'undefined') || !targets.length) return false;
+  const url = urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`;
+  const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, { srgb: false, anisotropy: 4 });
+  if (!raw) return false;
+  const r8 = extractRedR8FromTexture(raw);
+  if (r8 && r8 !== raw) raw.dispose?.();
+  const atlas = r8 || raw;
+  for (const mat of targets) {
+    const u = mat.userData?.bakedAoUniforms;
+    if (!u) continue;
+    u.uBakedAoMap.value = atlas;
+    u.uBakedAoWeight.value = 1.0;
+  }
+  if (textures) textures.radarBastionAoMap = atlas;
+  return true;
 }

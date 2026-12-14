@@ -8,16 +8,20 @@ import {
   packOrmhTexture,
   packHeightR8Texture,
   extractHeightR8FromTexture,
+  extractRedR8FromTexture,
+  createFallbackWhiteR8Texture,
   buildRadialContactAoTexture,
 } from '../src/graphics/aoTextures.js';
 import {
   bakeAssemblyVertexAO,
   bakeGroupVertexAO,
+  inspectGroupVertexAO,
   getAoBakeStats,
   resetAoBakeStats,
 } from '../src/graphics/aoBaker.js';
+import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
-import { buildTextures } from '../src/graphics/textures.js';
+import { buildTextures, hydrateBakedAoAtlases } from '../src/graphics/textures.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -31,7 +35,7 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { spawnCorridorScenery } from '../src/entities/scenery.js';
+import { spawnCorridorScenery, createRadarBastion } from '../src/entities/scenery.js';
 import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
@@ -590,4 +594,76 @@ test('R6 contactAo: skips redundant GPU uploads while simFrozen (PAUSED_PHOTO) a
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   ao.update({ arwing, arenas, state, shadowsEnabled: false });
   assert.equal(uploads, 4, 'unfreezing resumes per-frame updates');
+});
+
+test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO rays, and hydration', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const bastion = createRadarBastion(mats);
+
+  // 1) UV2 unwrapper + deterministic geometry hash
+  const geos = bastion.userData.lod0Root.children
+    .filter((c) => c.material === mats.radarBastionMat || c.material === mats.radomeMat)
+    .map((c) => c.geometry);
+  assert.equal(geos.length, 2);
+  const h1 = hashAoAtlasGeometry(geos, 256);
+  const unwrapped = unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  assert.equal(unwrapped.geomHash, h1);
+  // Normal mutation must invalidate geomHash (CI drift lock covers normals as well as positions)
+  const cloneGeo = geos[0].clone();
+  cloneGeo.attributes.normal.array[0] = -cloneGeo.attributes.normal.array[0] + 0.5;
+  assert.notEqual(hashAoAtlasGeometry([cloneGeo, geos[1]], 256), h1);
+  cloneGeo.dispose();
+  assert.ok(unwrapped.charts.length > 20 && unwrapped.cmPerPx > 0);
+  for (const g of geos) {
+    assert.ok(g.attributes.aAoUv && g.attributes.aAoUv.count === g.attributes.position.count);
+  }
+
+  // 2) R8 extraction + fallback white R8 texture
+  const fallback = createFallbackWhiteR8Texture();
+  assert.equal(fallback.format, THREE.RedFormat);
+  assert.equal(fallback.image.data[0], 255);
+  const rgbaData = new Uint8Array([40, 0, 0, 255, 200, 0, 0, 255, 90, 0, 0, 255, 250, 0, 0, 255]);
+  const rgbaTex = new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat);
+  const r8 = extractRedR8FromTexture(rgbaTex);
+  assert.equal(r8.format, THREE.RedFormat);
+  assert.equal(r8.generateMipmaps, true);
+  assert.equal(r8.wrapS, THREE.ClampToEdgeWrapping);
+  assert.deepEqual([...r8.image.data], [40, 200, 90, 250]);
+  assert.equal(extractRedR8FromTexture(r8), r8);
+  assert.equal(extractRedR8FromTexture(null), null);
+
+  // 3) Interactive AO debug ray inspector (Bunnell disc occlusion breakdown)
+  const probe = inspectGroupVertexAO(bastion, new THREE.Vector3(0, 12.0, -4.0), {
+    ...bastion.userData.aoBakeOpts,
+    worldNormal: new THREE.Vector3(0, 1, 0),
+  });
+  assert.ok(probe && probe.origin.length === 3 && probe.normal.length === 3);
+  assert.ok(probe.bakedAo >= 0 && probe.bakedAo <= 1);
+  assert.ok(probe.finalAo >= 0.1 && probe.finalAo <= 1);
+  assert.ok(Array.isArray(probe.rays));
+  for (let i = 1; i < probe.rays.length; i++) {
+    assert.ok(probe.rays[i - 1].occ >= probe.rays[i].occ, 'rays sorted by descending occlusion');
+  }
+  assert.equal(inspectGroupVertexAO(new THREE.Group(), new THREE.Vector3()), null);
+
+  // 4) Async hydration binds R8 atlas & sets uBakedAoWeight=1 on radarBastionMat + radomeMat
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+  assert.equal(tex.radarBastionAoMap.format, THREE.RedFormat);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(mats.radomeMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+
+  const failLoader = {
+    load(_url, _onLoad, _onProg, onErr) {
+      onErr(new Error('404'));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: failLoader }), false);
 });

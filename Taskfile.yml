@@ -1041,6 +1041,16 @@ tasks:
     cmds:
       - node ./scripts/bake_gi_assets.mjs --check
 
+  ao:bake:
+    desc: Pré-baker offline les atlas d'AO raytracés BVH par pixel (256² R8 WebP) vers assets/ao/
+    cmds:
+      - node ./scripts/bake_ao_atlases.mjs {{.CLI_ARGS}}
+
+  ao:bake:check:
+    desc: Vérifier en CI la fraîcheur et parité hash géométrie des atlas AO dans assets/ao/ (0 dérive)
+    cmds:
+      - node ./scripts/bake_ao_atlases.mjs --check
+
   textures:bake:
     desc: Télécharger les sources CC0 Poly Haven (assets-src/textures/) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
     cmds:

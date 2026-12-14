@@ -70,13 +70,14 @@ export function packOrmhTexture(aoField, roughField, heightField, size, opts = {
   return Object.assign(makeDataTex(data, size, THREE.RepeatWrapping, repeat), { channel: 0 });
 }
 function makeR8DataTex(data, w, h, opts = {}) {
+  const mipmaps = Boolean(opts.mipmaps);
   const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
   Object.assign(tex, {
     wrapS: opts.wrapS ?? THREE.RepeatWrapping,
     wrapT: opts.wrapT ?? THREE.RepeatWrapping,
     magFilter: THREE.LinearFilter,
-    minFilter: THREE.LinearFilter,
-    generateMipmaps: false,
+    minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
+    generateMipmaps: mipmaps,
     unpackAlignment: 1,
     flipY: Boolean(opts.flipY),
     needsUpdate: true,
@@ -96,14 +97,14 @@ export function packHeightR8Texture(heightField, size, opts = {}) {
   else data.fill(128);
   return makeR8DataTex(data, size, size, { flipY: opts.flipY, repeat: opts.repeat });
 }
-function readAlphaBytes(src, count) {
+function readChannelBytes(src, count, ch) {
   const r8 = new Uint8Array(count);
-  for (let i = 0; i < count; i++) r8[i] = src[i * 4 + 3];
+  for (let i = 0; i < count; i++) r8[i] = src[i * 4 + ch];
   return r8;
 }
-function readTexAlphaR8(img, w, h) {
+function readTexChannelR8(img, w, h, ch) {
   const count = w * h;
-  if (img.data && img.data.length >= count * 4) return readAlphaBytes(img.data, count);
+  if (img.data && img.data.length >= count * 4) return readChannelBytes(img.data, count, ch);
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -111,24 +112,40 @@ function readTexAlphaR8(img, w, h) {
   const ctx = canvas.getContext?.('2d');
   if (typeof ctx?.drawImage !== 'function' || typeof ctx?.getImageData !== 'function') return null;
   ctx.drawImage(img, 0, 0, w, h);
-  return readAlphaBytes(ctx.getImageData(0, 0, w, h).data, count);
+  return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
 }
-export function extractHeightR8FromTexture(tex) {
+function extractChannelR8(tex, ch, extraOpts = {}) {
   if (!tex) return null;
   if (tex.format === THREE.RedFormat) return tex;
   const img = tex.image;
   const w = img?.naturalWidth || img?.width || 0;
   const h = img?.naturalHeight || img?.height || 0;
   if (w <= 0 || h <= 0) return null;
-  const r8 = readTexAlphaR8(img, w, h);
+  const r8 = readTexChannelR8(img, w, h, ch);
   if (!r8) return null;
   return makeR8DataTex(r8, w, h, {
-    wrapS: tex.wrapS ?? THREE.RepeatWrapping,
-    wrapT: tex.wrapT ?? THREE.RepeatWrapping,
-    flipY: tex.flipY,
-    repeat: tex.repeat,
+    wrapS: extraOpts.wrapS ?? tex.wrapS ?? THREE.RepeatWrapping,
+    wrapT: extraOpts.wrapT ?? tex.wrapT ?? THREE.RepeatWrapping,
+    flipY: extraOpts.flipY ?? tex.flipY,
+    repeat: extraOpts.repeat ?? tex.repeat,
+    mipmaps: extraOpts.mipmaps,
   });
 }
+export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3);
+export const extractRedR8FromTexture = (tex) =>
+  extractChannelR8(tex, 0, {
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    flipY: true,
+    mipmaps: true,
+    repeat: 1,
+  });
+export const createFallbackWhiteR8Texture = () =>
+  makeR8DataTex(new Uint8Array([255]), 1, 1, {
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    mipmaps: false,
+  });
 export function buildRadialContactAoTexture(size = 64) {
   const [data, invHalf] = [new Uint8Array(size * size * 4), 2 / (size - 1)];
   for (let y = 0; y < size; y++) {
