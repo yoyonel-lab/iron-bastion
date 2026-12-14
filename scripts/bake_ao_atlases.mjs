@@ -35,6 +35,17 @@ import {
   getCanyonBridgeBakedAoGeometries,
 } from '../src/entities/canyonScenery.js';
 import { getCanyonGoliathBakedAoGeometries } from '../src/entities/CanyonGoliathBoss.js';
+import {
+  getJungleBankBakedAoGeometries,
+  getFloodedSnagsBakedAoGeometries,
+  getJungleIsletBakedAoGeometries,
+  getRiversideCarbetBakedAoGeometries,
+  getRiverRaftBakedAoGeometries,
+  getJungleArchBakedAoGeometries,
+  getWaterfallPlateauBakedAoGeometries,
+} from '../src/entities/jungleScenery.js';
+import { getAmazonBoaBakedAoGeometries } from '../src/entities/AmazonBoaBoss.js';
+import { getS3EnemyBakedAoGeometries } from '../src/entities/amazonEnemies.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -222,6 +233,126 @@ const AO_ATLAS_SPECS = [
     groundPlane: null,
     buildGeos: () => getS2EnemyBakedAoGeometries({}).interceptor,
   },
+  {
+    id: 's3_jungle_bank',
+    size: 256,
+    nRays: 64,
+    maxDist: 6.5,
+    gutterPx: 2,
+    groundPlane: { y: 0, strength: 0.44 },
+    bvhGroups: [
+      [0, 1, 2, 3, 4, 5],
+      [6, 7, 8, 9, 10, 11],
+    ],
+    buildGeos: () => getJungleBankBakedAoGeometries(),
+  },
+  {
+    id: 's3_flooded_snags',
+    size: 128,
+    nRays: 64,
+    maxDist: 3.5,
+    gutterPx: 2,
+    groundPlane: { y: 0, strength: 0.45 },
+    buildGeos: () => getFloodedSnagsBakedAoGeometries(),
+  },
+  {
+    id: 's3_jungle_islet',
+    size: 256,
+    nRays: 64,
+    maxDist: 5.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.44 },
+    buildGeos: () => getJungleIsletBakedAoGeometries(),
+  },
+  {
+    id: 's3_riverside_carbet',
+    size: 256,
+    nRays: 64,
+    maxDist: 5.0,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.44 },
+    buildGeos: () => getRiversideCarbetBakedAoGeometries(),
+  },
+  {
+    id: 's3_river_raft',
+    size: 128,
+    nRays: 64,
+    maxDist: 3.2,
+    gutterPx: 2,
+    groundPlane: { y: 0, strength: 0.4 },
+    bvhGroups: [
+      [0, 1, 2],
+      [3, 4, 5, 6],
+    ],
+    buildGeos: () => getRiverRaftBakedAoGeometries(),
+  },
+  {
+    id: 's3_jungle_arch',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.0,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.46 },
+    buildGeos: () => getJungleArchBakedAoGeometries(),
+  },
+  {
+    id: 's3_waterfall_plateau',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.44 },
+    buildGeos: () => getWaterfallPlateauBakedAoGeometries(),
+  },
+  {
+    id: 's3_boss_amazon_boa',
+    size: 256,
+    nRays: 64,
+    maxDist: 5.5,
+    gutterPx: 3,
+    groundPlane: null,
+    bvhGroups: [
+      [0, 1, 2, 3, 4],
+      [5, 6, 7],
+    ],
+    buildGeos: () => getAmazonBoaBakedAoGeometries(),
+  },
+  {
+    id: 's3_enemy_toucan',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.6,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS3EnemyBakedAoGeometries({}).toucan,
+  },
+  {
+    id: 's3_enemy_macaw',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.6,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS3EnemyBakedAoGeometries({}).macaw,
+  },
+  {
+    id: 's3_enemy_caiman',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.8,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS3EnemyBakedAoGeometries({}).caiman,
+  },
+  {
+    id: 's3_enemy_spider',
+    size: 128,
+    nRays: 64,
+    maxDist: 3.2,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos: () => getS3EnemyBakedAoGeometries({}).spider,
+  },
 ];
 
 function computeParamsHash(spec) {
@@ -234,6 +365,7 @@ function computeParamsHash(spec) {
     groundPlane: spec.groundPlane ?? null,
     defaults: AO_BAKE_DEFAULTS,
     ...(spec.separateBvhPerGeo ? { separateBvhPerGeo: true } : {}),
+    ...(spec.bvhGroups ? { bvhGroups: spec.bvhGroups } : {}),
   });
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
 }
@@ -433,6 +565,18 @@ function rasterizeTriangleAo(tri, px, py, chId, ctx) {
   return added;
 }
 
+function buildPerGeoBvhs(spec, geos, tris) {
+  if (spec.separateBvhPerGeo) return geos.map((_, gi) => buildMeshBvh(tris.filter((t) => t.gi === gi)));
+  if (!spec.bvhGroups) return null;
+  const out = new Array(geos.length);
+  for (const grp of spec.bvhGroups) {
+    const set = new Set(grp);
+    const grpBvh = buildMeshBvh(tris.filter((t) => set.has(t.gi)));
+    for (const gi of grp) out[gi] = grpBvh;
+  }
+  return out;
+}
+
 function bakeSpec(spec, geos, extraOccluders = []) {
   const t0 = performance.now();
   const { tris, charts, placed, size, ppm, cmPerPx } = unwrapAoAtlasGeometries(geos, {
@@ -441,9 +585,7 @@ function bakeSpec(spec, geos, extraOccluders = []) {
   });
   const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
   const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
-  const perGeoBvhs = spec.separateBvhPerGeo
-    ? geos.map((_, gi) => buildMeshBvh(tris.filter((t) => t.gi === gi)))
-    : null;
+  const perGeoBvhs = buildPerGeoBvhs(spec, geos, tris);
   const ctx = {
     size,
     aoBuf: new Float32Array(size * size).fill(-1),
