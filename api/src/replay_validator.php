@@ -10,6 +10,9 @@ const IB_REPLAY_BYTES_PER_TICK = 8;
 const IB_REPLAY_MAX_META_BYTES = 16384;
 const IB_REPLAY_MAX_TICKS = 432000;
 const IB_REPLAY_HEADER_FLAG_MASK = 0x07;
+const IB_REPLAY_HEADER_FLAG_JUMP_TO_BOSS = 0x02;
+const IB_REPLAY_LIVE_SKIP_LOW_BIT = 0x40;        // LIVE_FLAG.SKIP_TRANSITION = 1 << 6
+const IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT = 0x04; // LIVE_FLAG.BOSS_DEBUG_JUMP = 1 << 10
 
 const IB_REPLAY_DEFAULT_MAX_UPLOAD_BYTES = 524288;
 const IB_REPLAY_MAX_RAW_BYTES = 4194304;
@@ -85,6 +88,96 @@ function ib_inflate_gzip_bounded(string $gzBytes, int $maxRawBytes): array {
     return ['ok' => true, 'raw' => $out];
 }
 
+/**
+ * Scans the uncompressed IBR2 uint16 flags bit-planes directly from binary bytes.
+ * Cannot be spoofed via JSON metadata (mirrors JS `scanReplayLifecycleFlags`).
+ */
+function ib_scan_ibr2_lifecycle_flags(string $raw, int $metaLen, int $totalTicks): array {
+    $minRawLen = IB_REPLAY_HEADER_BYTES + $metaLen + ($totalTicks * IB_REPLAY_BYTES_PER_TICK);
+    if ($totalTicks < 0 || $metaLen < 0 || strlen($raw) < $minRawLen) {
+        throw new InvalidArgumentException('IBR2 raw buffer too short for lifecycle flag scan');
+    }
+    $flagsHighOff = IB_REPLAY_HEADER_BYTES + $metaLen + ($totalTicks * 6);
+    $flagsLowOff = $flagsHighOff + $totalTicks;
+    $skipTicks = 0;
+    $debugJumpTicks = 0;
+    for ($i = 0; $i < $totalTicks; $i++) {
+        $hi = ord($raw[$flagsHighOff + $i]);
+        $lo = ord($raw[$flagsLowOff + $i]);
+        if (($lo & IB_REPLAY_LIVE_SKIP_LOW_BIT) !== 0) $skipTicks++;
+        if (($hi & IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT) !== 0) $debugJumpTicks++;
+    }
+    return [
+        'skipped_ticks' => $skipTicks,
+        'debug_jump_ticks' => $debugJumpTicks,
+    ];
+}
+
+/**
+ * Evaluates server-side transition lifecycle integrity from binary header, raw tick flags,
+ * and optional `meta.transitionAudit` (Policy 3A: never rejects storage, flags anomalies cleanly).
+ */
+function ib_evaluate_replay_transition_audit(
+    int $sectorId,
+    int $headerFlags,
+    int $totalTicks,
+    string $outcome,
+    array $flagScan,
+    array $meta
+): array {
+    $jumpToBoss = ($headerFlags & IB_REPLAY_HEADER_FLAG_JUMP_TO_BOSS) !== 0;
+    $defaultMode = $jumpToBoss ? 'boss_direct' : ($sectorId === 1 ? 'campaign' : 'sector');
+    $ta = is_array($meta['transitionAudit'] ?? null) ? $meta['transitionAudit'] : null;
+
+    $rawMode = is_array($ta) ? strtolower(ib_clean_str($ta['runMode'] ?? '', 16)) : '';
+    $runMode = in_array($rawMode, ['campaign', 'sector', 'boss_direct', 'debug'], true) ? $rawMode : $defaultMode;
+    if ($jumpToBoss && $runMode !== 'debug') $runMode = 'boss_direct';
+
+    $masksHex = '';
+    if (is_array($ta) && is_string($ta['masksHex'] ?? null) && preg_match('/^[0-9a-f]{3}-[0-9a-f]{3}-[0-9a-f]{3}$/', $ta['masksHex'])) {
+        $masksHex = $ta['masksHex'];
+    }
+
+    $serverAnomalies = 0;
+    if ($flagScan['skipped_ticks'] > 0) $serverAnomalies++;
+    if ($flagScan['debug_jump_ticks'] > 0) $serverAnomalies++;
+    if ($runMode === 'debug') $serverAnomalies++;
+    if (is_array($ta)) {
+        if (isset($ta['ok']) && $ta['ok'] !== true) $serverAnomalies++;
+        if (!empty($ta['debugBypassed'])) $serverAnomalies++;
+        if ((int) ($ta['skippedCount'] ?? 0) > 0) $serverAnomalies++;
+    }
+
+    if ($outcome === 'VICTORY') {
+        $fullSectors = $runMode === 'boss_direct' ? (3 - $sectorId) : (4 - $sectorId);
+        $bossOnly = $runMode === 'boss_direct' ? 1 : 0;
+        $minVictoryTicks = (($fullSectors * 52) + ($bossOnly * 8)) * IB_REPLAY_TICK_HZ;
+        if ($totalTicks < $minVictoryTicks) $serverAnomalies++;
+        if ($masksHex !== '') {
+            $parts = explode('-', $masksHex);
+            $s3Mask = hexdec($parts[2]);
+            // S3 must include BOSS_APPROACH(0x008)|BOSS_REVEAL(0x010)|BOSS_COMBAT_A(0x020)|BOSS_COMBAT_B(0x040)|BOSS_DEFEATED(0x080)|FINAL_VICTORY(0x200)
+            if (($s3Mask & 0x2f8) !== 0x2f8) $serverAnomalies++;
+            for ($lvl = $sectorId; $lvl < 3; $lvl++) {
+                $m = hexdec($parts[$lvl - 1]);
+                // Prior completed levels must include boss approach/reveal/combat/defeat + STAGE_EXIT_WARP(0x100)
+                if (($m & 0x1f8) !== 0x1f8) $serverAnomalies++;
+            }
+        }
+    }
+
+    $metaAnomCount = is_array($ta) ? ib_clamp_int($ta['anomalyCount'] ?? 0, 0, 9999, 0) : 0;
+    $totalAnomalies = max($metaAnomCount, $serverAnomalies);
+    return [
+        'run_mode' => $runMode,
+        'transition_valid' => $totalAnomalies === 0 ? 1 : 0,
+        'transition_masks' => $masksHex,
+        'skipped_ticks' => (int) $flagScan['skipped_ticks'],
+        'debug_jump_ticks' => (int) $flagScan['debug_jump_ticks'],
+        'transition_anomalies' => $totalAnomalies,
+    ];
+}
+
 /** Validates and extracts authoritative metadata from an uploaded IBR2 binary payload (raw or gzip). */
 function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int $maxRawBytes): array {
     $uploadLen = strlen($uploadedBytes);
@@ -143,6 +236,8 @@ function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int
 
     $rawOutcome = strtoupper(ib_clean_str($meta['endFsm'] ?? 'UNKNOWN', 24));
     $outcome = preg_match('/^[A-Z0-9_]{1,24}$/', $rawOutcome) ? $rawOutcome : 'UNKNOWN';
+    $flagScan = ib_scan_ibr2_lifecycle_flags($raw, $metaLen, $totalTicks);
+    $transAudit = ib_evaluate_replay_transition_audit($sectorId, $flags, $totalTicks, $outcome, $flagScan, $meta);
     return ['ok' => true, 'parsed' => [
         'sha256' => hash('sha256', $uploadedBytes),
         'size_bytes' => $uploadLen,
@@ -162,6 +257,12 @@ function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int
         'debris_mode' => ($flags & 1) !== 0 ? 'mobile' : 'desktop',
         'gpu_profile_meta' => ib_clean_str($meta['gpuProfile'] ?? '', 24),
         'checkpoint_count' => min(8, is_array($meta['sectorCheckpoints'] ?? null) ? count($meta['sectorCheckpoints']) : 0),
+        'run_mode' => $transAudit['run_mode'],
+        'transition_valid' => $transAudit['transition_valid'],
+        'transition_masks' => $transAudit['transition_masks'],
+        'skipped_ticks' => $transAudit['skipped_ticks'],
+        'debug_jump_ticks' => $transAudit['debug_jump_ticks'],
+        'transition_anomalies' => $transAudit['transition_anomalies'],
     ]];
 }
 

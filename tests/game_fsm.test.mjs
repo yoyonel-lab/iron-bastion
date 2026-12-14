@@ -112,8 +112,14 @@ test('FSM enforces death dive -> detonate -> game over -> retry and rejects ille
   assert.equal(fsm.dispatch(GAME_EVENT.BOSS_ARMED), false);
   assert.equal(fsm.getState(), GAME_STATE.TITLE);
 
-  // Start direct boss, die in phase 2 -> phase 2 preserved across dying/gameover
+  // Start direct boss (Policy 2A): enters BOSS_APPROACH -> BOSS_REVEAL -> BOSS_COMBAT; die in phase 2
   assert.equal(fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: true }), true);
+  assert.equal(fsm.getState(), GAME_STATE.BOSS_APPROACH);
+  assert.equal(state.phase, 1);
+  assert.equal(fsm.dispatch(GAME_EVENT.APPROACH_COMPLETE), true);
+  assert.equal(fsm.getState(), GAME_STATE.BOSS_REVEAL);
+  assert.equal(state.phase, 2);
+  assert.equal(fsm.dispatch(GAME_EVENT.BOSS_ARMED), true);
   assert.equal(fsm.getState(), GAME_STATE.BOSS_COMBAT);
   assert.equal(state.phase, 2);
 

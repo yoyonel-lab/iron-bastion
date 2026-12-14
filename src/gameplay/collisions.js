@@ -31,7 +31,7 @@ const resolveBossKey = (b) => (b?.isSerpentine ? 'boa' : b?.isAerial ? 'goliath'
 export function createCollisionSystem(cfg) {
   const { state, kin, arenas, physicsEngine, getActiveBoss, outbox, spawnFireball, triggerBossVictory } = cfg;
   const { spawnRicochet = null, spawnShearedEnemyParts = null, spawnBossSubpartDebris = null } = cfg;
-  const { startEnemyAgony = null, detonateEnemy = null } = cfg;
+  const { startEnemyAgony = null, detonateEnemy = null, onBossSubPhase = null } = cfg;
   const { enemyPoolList } = arenas;
   const emitSpatialHit = (h, pos) =>
     outbox.emit(
@@ -54,6 +54,7 @@ export function createCollisionSystem(cfg) {
     for (let i = 0; i < b.shieldGens.length; i++) if (b.shieldGens[i].alive) rem++;
     if (rem === 0) {
       b.subPhase = 'B';
+      onBossSubPhase?.('B');
       b.coreSphere.visible = true;
       const msg = b.isSerpentine
         ? 'All 4 spine reactor coils shattered! Mecha-Boa fangs opening — aim inside the maw!'

@@ -1,4 +1,5 @@
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { auditTransitionLedger } from '../core/transitionContract.js';
 import { SESSION_STATE, getSessionCaps } from '../core/sessionFsm.js';
 import { isCoarsePointer } from '../core/device.js';
 import { createPerfAccumulator, summarizeBootMetrics } from '../core/telemetryHistogram.js';
@@ -382,24 +383,36 @@ export function createSessionTelemetry(cfg = {}) {
       },
       boot,
       perf: { scope: usePlay ? 'gameplay' : 'attract', ...(usePlay ? playAcc.summarize() : menuAcc.summarize()) },
-      session: {
-        pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
-        playingSec: Math.round(st.playingSec * 10) / 10,
-        runsStarted: st.runsStarted,
-        retries: st.retries,
-        maxLevel: st.maxLevel,
-        maxPhase: st.maxPhase,
-        maxFsmState: trunc(String(st.maxFsmState), 24),
-        bestScore: st.bestScore,
-        lastScore: st.lastScore,
-        lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
-        inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
-        photoOpened: st.photoOpened,
-        settingsOpened: st.settingsOpened,
-        enemiesKilled: st.kills,
-        bossesDefeated: st.bosses,
-        deaths: st.deaths,
-      },
+      session: (() => {
+        const ta = state?.fsm?.ledger
+          ? auditTransitionLedger(state.fsm.ledger, {
+              endState: state.fsm.current,
+              endLevel: state.level || 1,
+            })
+          : null;
+        return {
+          pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
+          playingSec: Math.round(st.playingSec * 10) / 10,
+          runsStarted: st.runsStarted,
+          retries: st.retries,
+          maxLevel: st.maxLevel,
+          maxPhase: st.maxPhase,
+          maxFsmState: trunc(String(st.maxFsmState), 24),
+          bestScore: st.bestScore,
+          lastScore: st.lastScore,
+          lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
+          inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
+          photoOpened: st.photoOpened,
+          settingsOpened: st.settingsOpened,
+          enemiesKilled: st.kills,
+          bossesDefeated: st.bosses,
+          deaths: st.deaths,
+          transitionMasks: trunc(String(ta?.masksHex || ''), 16),
+          transitionAnomalies: ta?.anomalyCount || 0,
+          skippedTransitions: ta?.skippedCount || 0,
+          lastTransitionAnomaly: trunc(String(ta?.anomalies?.[0]?.code || ''), 32),
+        };
+      })(),
       audio: aud
         ? {
             state: trunc(String(aud.state || ''), 24),

@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
+import { RUN_MODE, resolveRunMode } from '../core/transitionContract.js';
 import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
@@ -121,6 +122,7 @@ export function createMissionDirector(cfg) {
         ? 'No! Goliath core critical... crashing into the canyon!'
         : 'Impossible! Carrier hull breached... abandoning bridge!';
     emitComms(190, 4.5, spk, msg, '#ff4c65');
+    fsm.recordBossSubPhase?.('SINKING');
     fsm.dispatch(GAME_EVENT.BOSS_CORE_DESTROYED);
   }
   function setupSectorScene(lvl) {
@@ -256,7 +258,7 @@ export function createMissionDirector(cfg) {
     const [dur, msg, color] = START_COMMS[startLvl] || START_COMMS[1];
     emitComms(360, dur, 'FOX // LEADER', msg, color);
   }
-  function prepareFreshRunState(startLvl, jumpToBoss) {
+  function prepareFreshRunState(startLvl, jumpToBoss, { preserveHistory = false } = {}) {
     director.cancel();
     outbox.emit(SIM_EVENT.AUDIO_INIT);
     outbox.emit(SIM_EVENT.AUDIO_RESET_BGM);
@@ -264,7 +266,7 @@ export function createMissionDirector(cfg) {
     sector.applyBiomeTargets(startLvl, true);
     for (const k of FRESH_S0) state[k] = 0;
     state.reticleHitKind = '';
-    if (state.fsm) state.fsm.transitionCount = state.fsm.historyHead = 0;
+    if (state.fsm && !preserveHistory) state.fsm.transitionCount = state.fsm.historyHead = 0;
     state.worldSpeed = state.bossRevealEntrySpeed = 72;
     state.timeScale = state.bossRevealT = state.weaponTier = 1;
     state.bossApproachActive = state.wasBoosting = state.wasBraking = orbitControls.enabled = false;
@@ -281,6 +283,9 @@ export function createMissionDirector(cfg) {
     if (startLvl === 3 && !jumpToBoss) {
       sector.resetJungleCorridor(14.0);
       sector.setFlightAltitude(14.0);
+    } else if (startLvl === 3 && jumpToBoss) {
+      sector.resetJungleCorridor(0);
+      sector.setFlightAltitude(0);
     } else {
       state.plateauY = 0;
       sector.setFlightAltitude(0);
@@ -296,14 +301,20 @@ export function createMissionDirector(cfg) {
     const startLvl = opts.startLevel || (LVL3_H.has(hash) ? 3 : LVL2_H.has(hash) ? 2 : 1);
     const jumpToBoss = Boolean(opts.jumpToBoss || BOSS_H.has(hash));
     prepareFreshRunState(startLvl, jumpToBoss);
-    if (jumpToBoss) return enterPhase2Boss();
+    const runMode = resolveRunMode({ startLevel: startLvl, jumpToBoss });
+    if (jumpToBoss) {
+      state.phaseInvulnTimer = 2.5;
+      state.phaseTimer = state.phase1Duration - 3.0;
+      fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: true, runMode: RUN_MODE.BOSS_DIRECT });
+      return;
+    }
     spawnInitialSectorEncounter(startLvl);
     state.phaseInvulnTimer = 2.5;
-    fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false });
+    fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false, runMode });
   }
   function retrySector() {
     const cp = state.checkpoint || { level: state.level, score: 0, weaponTier: 1, bombs: 2 };
-    prepareFreshRunState(cp.level, false);
+    prepareFreshRunState(cp.level, false, { preserveHistory: true });
     state.score = cp.score;
     state.weaponTier = cp.weaponTier;
     state.bombs = cp.bombs;
@@ -315,16 +326,7 @@ export function createMissionDirector(cfg) {
   function startBossReveal(levelOverride) {
     const lvl =
       levelOverride === 1 || levelOverride === 2 || levelOverride === 3 ? levelOverride : state.level || 1;
-    prepareFreshRunState(lvl, false);
-    if (lvl === 3) {
-      sector.resetJungleCorridor(0);
-      sector.setFlightAltitude(0);
-    }
-    state.phaseInvulnTimer = 2.5;
-    fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false });
-    director.skip();
-    state.phaseTimer = state.phase1Duration - 3.0;
-    fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
+    startMission({ startLevel: lvl, jumpToBoss: true });
   }
   return {
     fleeActiveEnemies,

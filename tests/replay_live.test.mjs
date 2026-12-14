@@ -402,9 +402,10 @@ test('input adapters (keyboardMouse, touchControls, gamepad) route combat action
   window.dispatchEvent({ type: 'mouseup', button: 0, preventDefault() {} });
   window.dispatchEvent({ type: 'mouseup', button: 2, preventDefault() {} });
 
+  // Policy 1A: Space must NOT queue a transition skip during live gameplay
   forceGameState(state, GAME_STATE.STAGE_INTRO);
   window.dispatchEvent(kd('Space'));
-  assert.equal(q.getPendingState().pendingSkip, true);
+  assert.equal(q.getPendingState().pendingSkip, false);
   clearTransientInputs(keys, state, q);
   assert.equal(q.getPendingState().pendingSkip, false);
 
@@ -445,9 +446,10 @@ test('input adapters (keyboardMouse, touchControls, gamepad) route combat action
     .getElementById('touch-action-zone')
     .dispatchEvent(pe('pointermove', { pointerId: 4, clientX: 100, clientY: 100, timeStamp: 80 }));
   assert.equal(q.getPendingState().pendingRollDir, 1);
+  // Policy 1A: Touch boost must NOT queue a transition skip during live gameplay
   forceGameState(state, GAME_STATE.STAGE_INTRO);
   document.getElementById('touch-btn-boost').dispatchEvent(pe('pointerdown', { pointerId: 5 }));
-  assert.equal(q.getPendingState().pendingSkip, true);
+  assert.equal(q.getPendingState().pendingSkip, false);
   touch.releaseAll();
   q.clear();
 
@@ -480,10 +482,11 @@ test('input adapters (keyboardMouse, touchControls, gamepad) route combat action
   buttons[PAD.LB].pressed = false;
   buttons[PAD.RB].pressed = false;
   gp.poll(1 / 60);
+  // Policy 1A: Gamepad A must NOT queue a transition skip during live gameplay
   forceGameState(state, GAME_STATE.STAGE_INTRO);
   buttons[PAD.A].pressed = true;
   gp.poll(1 / 60);
-  assert.equal(q.getPendingState().pendingSkip, true);
+  assert.equal(q.getPendingState().pendingSkip, false);
   gp.release();
 });
 

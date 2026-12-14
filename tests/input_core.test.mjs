@@ -524,14 +524,18 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
   window.dispatchEvent({ type: 'keyup', code: 'ArrowUp' });
   assert.equal(state.fireHeld, false);
 
-  // Remapped nova (KeyY + Shift debug boss jump), photo (KeyM), comms (KeyN — overrides BGM toggle in flight!), pause (Backspace)
+  // Remapped nova (KeyY; Shift+KeyY debug boss jump locked without ?debug=1), photo (KeyM), comms (KeyN — overrides BGM toggle in flight!), pause (Backspace)
   window.dispatchEvent({ type: 'keydown', code: 'KeyY', repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyY', shiftKey: true, repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyM', repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyN', repeat: false, preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'Backspace', repeat: false, preventDefault() {} });
   assert.equal(calls.nova, 1);
-  assert.equal(calls.bossJump, 1);
+  assert.equal(calls.bossJump, 0, 'Policy 1A: Shift+nova debug boss jump blocked without ?debug=1');
+  window.location = { search: '?debug=1' };
+  window.dispatchEvent({ type: 'keydown', code: 'KeyY', shiftKey: true, repeat: false, preventDefault() {} });
+  assert.equal(calls.bossJump, 1, 'Policy 1A: Shift+nova debug boss jump unlocks with ?debug=1');
+  window.location = { search: '' };
   assert.equal(calls.photo, 1);
   assert.equal(calls.comms, 1);
   assert.equal(calls.bgm, 0, 'in-flight remapped binding KeyN must not leak to BGM toggle');
@@ -548,11 +552,10 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
   assert.equal(state.mouseAim, true, 'KeyM mouse-aim toggle remains reachable on TITLE even when photo=KeyM');
   assert.equal(calls.photo, 1);
 
-  // On STAGE_INTRO, Space yields transition skip if Space is claimed by a non-boost action
+  // Policy 1A: on STAGE_INTRO, neither Space nor remapped boost key skips cinematic transitions
   state.keyBindings.fire = 'Space';
   forceGameState(state, GAME_STATE.STAGE_INTRO);
   window.dispatchEvent({ type: 'keydown', code: 'Space', repeat: false, preventDefault() {} });
-  assert.equal(calls.skips, 0, 'claimed Space must not skip transition');
   window.dispatchEvent({ type: 'keydown', code: 'BracketLeft', repeat: false, preventDefault() {} });
-  assert.equal(calls.skips, 1, 'remapped boost key skips transition');
+  assert.equal(calls.skips, 0, 'Policy 1A: keyboard inputs never skip cinematic transitions');
 });

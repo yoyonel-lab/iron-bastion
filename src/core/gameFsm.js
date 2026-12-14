@@ -1,3 +1,12 @@
+import {
+  auditTransitionLedger,
+  createTransitionLedger,
+  recordBossSubPhaseTransition,
+  recordLedgerTransition,
+  resetTransitionLedger,
+  resolveRunMode,
+} from './transitionContract.js';
+
 const enumObj = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((n) => [n, n])));
 
 export const GAME_STATE = enumObj(
@@ -36,7 +45,7 @@ const BASE = {
   canBomb: false,
   canLock: false,
   canPausePhoto: false,
-  canSkipTransition: false,
+  canSkipTransition: false, // Reserved for unit tests/probes via sim.skipTransition(); never bound to player inputs (ADR-0018 Policy 1A).
   canRetrySector: false,
   invulnerable: true,
   freezePhaseInvuln: false,
@@ -115,7 +124,7 @@ export const STATE_SPEC = Object.freeze({
 });
 
 const GLOBAL_RESET = {
-  [E.START_MISSION]: (_f, p) => (p?.jumpToBoss ? S.BOSS_COMBAT : S.STAGE_INTRO),
+  [E.START_MISSION]: (_f, p) => (p?.jumpToBoss ? S.BOSS_APPROACH : S.STAGE_INTRO),
   [E.RETRY_SECTOR]: S.STAGE_INTRO,
   [E.ENTER_BOSS_DIRECT]: S.BOSS_COMBAT,
   [E.ENTER_SECTOR_DIRECT]: S.CORRIDOR_PLAY,
@@ -126,7 +135,6 @@ export const TRANSITIONS = Object.freeze({
   [S.TITLE]: tr(),
   [S.STAGE_INTRO]: tr([
     [E.INTRO_COMPLETE, S.CORRIDOR_PLAY],
-    [E.PHASE1_COMPLETE, S.BOSS_APPROACH],
     [E.SKIP_TRANSITION, S.CORRIDOR_PLAY],
   ]),
   [S.CORRIDOR_PLAY]: tr([
@@ -183,6 +191,7 @@ export function createFsmState(initial = S.TITLE) {
     transitionCount: 0,
     history,
     historyHead: 0,
+    ledger: createTransitionLedger(),
   };
 }
 
@@ -228,6 +237,7 @@ const resolveTarget = (fsm, ev, p) => {
 
 export function createGameFsm({ state, onExit = null, onEnter = null }) {
   state.fsm ||= createFsmState(S.TITLE);
+  state.fsm.ledger ||= createTransitionLedger();
   syncStateFromFsm(state);
 
   function dispatch(event, payload = null) {
@@ -235,20 +245,52 @@ export function createGameFsm({ state, onExit = null, onEnter = null }) {
     const from = fsm.current;
     const to = resolveTarget(fsm, event, payload);
     if (!to) return false;
+    const fromLevel = state.level || 1;
+    const dwellSec = fsm.stateTime;
+    if (event === E.START_MISSION && fsm.ledger) {
+      const runMode =
+        payload?.runMode ||
+        resolveRunMode({
+          startLevel: fromLevel,
+          jumpToBoss: Boolean(payload?.jumpToBoss),
+          debugMode: Boolean(payload?.debugMode),
+        });
+      resetTransitionLedger(fsm.ledger, { runMode, startLevel: fromLevel });
+    }
     if (to === S.PAUSED_PHOTO && from !== S.PAUSED_PHOTO) fsm.returnState = from;
     else if (from === S.PAUSED_PHOTO && to !== S.PAUSED_PHOTO) fsm.returnState = null;
     onExit?.(from, to, event, payload);
+    const toLevel = state.level || fromLevel;
     fsm.prev = from;
     fsm.current = to;
     fsm.stateTime = 0;
     Object.assign(fsm.history[fsm.historyHead], { from, to, event, simTime: state.simTime || 0 });
     fsm.historyHead = (fsm.historyHead + 1) % HISTORY_CAP;
     fsm.transitionCount++;
+    recordLedgerTransition(fsm.ledger, {
+      from,
+      to,
+      event,
+      fromLevel,
+      toLevel,
+      simTime: state.simTime || 0,
+      dwellSec,
+    });
     syncStateFromFsm(state);
     onEnter?.(to, from, event, payload);
     return true;
   }
 
+  const recordBossSubPhase = (subPhase) =>
+    recordBossSubPhaseTransition(state.fsm.ledger, state.level || 1, subPhase, state.simTime || 0);
+  const getTransitionAudit = () =>
+    auditTransitionLedger(state.fsm.ledger, {
+      endState: state.fsm.current,
+      endLevel: state.level || 1,
+    });
+  const setStrictTransitions = (enabled) => {
+    if (state.fsm.ledger) state.fsm.ledger.strictMode = Boolean(enabled);
+  };
   return {
     dispatch,
     canDispatch: (ev, p = null) => resolveTarget(state.fsm, ev, p) !== null,
@@ -269,5 +311,9 @@ export function createGameFsm({ state, onExit = null, onEnter = null }) {
       const start = (fsm.historyHead - n + HISTORY_CAP) % HISTORY_CAP;
       return Array.from({ length: n }, (_, i) => ({ ...fsm.history[(start + i) % HISTORY_CAP] }));
     },
+    recordBossSubPhase,
+    getTransitionAudit,
+    getLedger: () => state.fsm.ledger,
+    setStrictTransitions,
   };
 }

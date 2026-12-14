@@ -232,14 +232,14 @@ test('BOOST / BRAKE hold virtual keys; BANK L/R hold wing bank + double-tap roll
   assert.equal(calls.rolls.length, 2);
   assert.equal(calls.haptic, 2);
 
-  // Tap action zone or BOOST during transition skips transition
+  // Policy 1A: Tap action zone or BOOST during transition must NOT skip cinematic transitions
   forceGameState(state, GAME_STATE.STAGE_INTRO);
   el('touch-action-zone').dispatchEvent(ev('pointerdown', { pointerId: 28, clientX: 500, clientY: 200 }));
   el('touch-action-zone').dispatchEvent(ev('pointerup', { pointerId: 28, clientX: 504, clientY: 202 }));
-  assert.equal(calls.skips, 1);
+  assert.equal(calls.skips || 0, 0);
   el('touch-btn-boost').dispatchEvent(ev('pointerdown', { pointerId: 29 }));
   el('touch-btn-boost').dispatchEvent(ev('pointerup', { pointerId: 29 }));
-  assert.equal(calls.skips, 2);
+  assert.equal(calls.skips || 0, 0);
 
   el('touch-btn-photo').dispatchEvent(ev('pointerdown', { pointerId: 26 }));
   assert.equal(calls.photoToggles, 1);

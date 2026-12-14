@@ -186,7 +186,14 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                         'score' => (int) $parsedBinary['score'], 'outcome' => (string) $parsedBinary['outcome'],
                         'device_type' => (string) ($uploadFields['device_type'] !== '' ? $uploadFields['device_type'] : ($existing['device_type'] ?? '')),
                         'gpu_profile' => $gpuProfile !== '' ? $gpuProfile : (string) ($existing['gpu_profile'] ?? ''),
-                        'checkpoint_count' => (int) $parsedBinary['checkpoint_count'], 'expires_at' => $expiresAt,
+                        'checkpoint_count' => (int) $parsedBinary['checkpoint_count'],
+                        'run_mode' => (string) ($parsedBinary['run_mode'] ?? 'campaign'),
+                        'transition_valid' => (int) ($parsedBinary['transition_valid'] ?? 1),
+                        'transition_masks' => (string) ($parsedBinary['transition_masks'] ?? ''),
+                        'skipped_ticks' => (int) ($parsedBinary['skipped_ticks'] ?? 0),
+                        'debug_jump_ticks' => (int) ($parsedBinary['debug_jump_ticks'] ?? 0),
+                        'transition_anomalies' => (int) ($parsedBinary['transition_anomalies'] ?? 0),
+                        'expires_at' => $expiresAt,
                     ];
                     $setSql = implode(', ', array_map(static fn(string $c): string => "{$c} = :{$c}", array_keys($updFields)));
                     /** @psalm-suppress TaintedSql Column names come from static literal array keys above; values are PDO-bound. */
@@ -210,6 +217,9 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                 'tick_hz' => (int) $parsedBinary['tick_hz'], 'total_ticks' => (int) $parsedBinary['total_ticks'], 'duration_ms' => (int) $parsedBinary['duration_ms'],
                 'score' => (int) $parsedBinary['score'], 'outcome' => (string) $parsedBinary['outcome'], 'debris_mode' => (string) $parsedBinary['debris_mode'],
                 'device_type' => (string) $uploadFields['device_type'], 'gpu_profile' => $gpuProfile, 'checkpoint_count' => (int) $parsedBinary['checkpoint_count'],
+                'run_mode' => (string) ($parsedBinary['run_mode'] ?? 'campaign'), 'transition_valid' => (int) ($parsedBinary['transition_valid'] ?? 1),
+                'transition_masks' => (string) ($parsedBinary['transition_masks'] ?? ''), 'skipped_ticks' => (int) ($parsedBinary['skipped_ticks'] ?? 0),
+                'debug_jump_ticks' => (int) ($parsedBinary['debug_jump_ticks'] ?? 0), 'transition_anomalies' => (int) ($parsedBinary['transition_anomalies'] ?? 0),
                 'created_at' => gmdate('Y-m-d\TH:i:s\Z', $now), 'expires_at' => $expiresAt,
             ];
             $cols = array_keys($row);
@@ -244,7 +254,11 @@ function ib_format_replay_row(array $row, bool $isAdmin): array {
         'duration_ms' => (int) ($row['duration_ms'] ?? 0), 'score' => (int) ($row['score'] ?? 0),
         'outcome' => (string) ($row['outcome'] ?? 'UNKNOWN'), 'debris_mode' => (string) ($row['debris_mode'] ?? 'desktop'),
         'device_type' => (string) ($row['device_type'] ?? ''), 'gpu_profile' => (string) ($row['gpu_profile'] ?? ''),
-        'checkpoint_count' => (int) ($row['checkpoint_count'] ?? 0), 'created_at' => (string) $row['created_at'], 'expires_at' => (int) ($row['expires_at'] ?? 0),
+        'checkpoint_count' => (int) ($row['checkpoint_count'] ?? 0),
+        'run_mode' => (string) ($row['run_mode'] ?? 'campaign'), 'transition_valid' => (int) ($row['transition_valid'] ?? 1) === 1,
+        'transition_masks' => (string) ($row['transition_masks'] ?? ''), 'skipped_ticks' => (int) ($row['skipped_ticks'] ?? 0),
+        'debug_jump_ticks' => (int) ($row['debug_jump_ticks'] ?? 0), 'transition_anomalies' => (int) ($row['transition_anomalies'] ?? 0),
+        'created_at' => (string) $row['created_at'], 'expires_at' => (int) ($row['expires_at'] ?? 0),
     ];
     if ($isAdmin) {
         $delAt = $row['player_deleted_at'] ?? null;

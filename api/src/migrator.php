@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const IB_LATEST_SCHEMA_VERSION = 8;
+const IB_LATEST_SCHEMA_VERSION = 9;
 
 function ib_migrations_dir(): string {
     return dirname(__DIR__) . '/migrations';

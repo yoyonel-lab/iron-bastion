@@ -521,10 +521,7 @@ export function createGamepadController({
     const caps = getStateCaps(curState);
     state.padOrbitX = state.padOrbitY = state.padOrbitZoom = 0;
     readSteer(pad);
-    if (caps.canSkipTransition && rising(PAD.A)) {
-      if (tickInputQueue) tickInputQueue.queueSkipTransition();
-      else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
-    } else handleWeapons();
+    handleWeapons();
     handleFlight(pad);
     handleFlightSystem(caps);
     prev.set(cur);

@@ -71,6 +71,8 @@ function ib_payload_field_specs(): array {
             'best_score' => ['bestScore', 'int', 0, 99999999, 0], 'last_score' => ['lastScore', 'int', 0, 99999999, 0], 'last_outcome' => ['lastOutcome', 'str', 24],
             'photo_opened' => ['photoOpened', 'int', 0, 10000, 0], 'settings_opened' => ['settingsOpened', 'int', 0, 10000, 0],
             'enemies_killed' => ['enemiesKilled', 'int', 0, 100000, 0], 'bosses_defeated' => ['bossesDefeated', 'int', 0, 1000, 0], 'deaths' => ['deaths', 'int', 0, 10000, 0],
+            'transition_masks' => ['transitionMasks', 'str', 16], 'transition_anomalies' => ['transitionAnomalies', 'int', 0, 10000, 0],
+            'skipped_transitions' => ['skippedTransitions', 'int', 0, 10000, 0], 'last_transition_anomaly' => ['lastTransitionAnomaly', 'str', 32],
         ],
         'audio' => [
             'audio_state' => ['state', 'str', 24], 'audio_sample_rate' => ['sampleRate', 'int', 0, 384000, 0],

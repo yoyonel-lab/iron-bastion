@@ -29,6 +29,13 @@ export function isLocalOrLanHost(hostname = '') {
   );
 }
 
+export function hasExplicitDebugFlag(locationLike = globalThis.window?.location) {
+  if (!locationLike) return false;
+  const search = String(locationLike.search || '');
+  if (!search) return false;
+  return new URLSearchParams(search).get('debug') === '1';
+}
+
 export function shouldExposeDebugApi(locationLike = globalThis.window?.location) {
   if (!locationLike) return false;
   if (isLocalOrLanHost(locationLike.hostname)) return true;

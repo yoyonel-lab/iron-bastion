@@ -190,6 +190,8 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
 test('bossVictory performs covered whiteout swap at 2.8s, resets godmode to 3.0s phase grace, and shows sector banner', () => {
   const { sim, stepAndFlush, flush, state, boss, audioCalls } = makeTransitionSim();
   sim.startMission(true);
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
+  sim.skipTransition();
   state.phaseInvulnTimer = 0;
   boss.subPhase = 'B';
   boss.coreHp = 10;
@@ -333,6 +335,7 @@ test('createTransitionDirector runs safely with default callbacks driven by game
   director.skip();
   assert.equal(fsm.getState(), GAME_STATE.VICTORY);
   fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: true });
+  director.skip();
   fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
   director.skip();
   assert.equal(fsm.getState(), GAME_STATE.GAME_OVER);

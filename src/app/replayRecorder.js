@@ -22,6 +22,7 @@ import {
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';
+import { summarizeTransitionAuditForMeta, verifyTransitionMetaConsistency } from '../core/transitionContract.js';
 import {
   resolveRawBankInput,
   resolveRawBrakeInput,
@@ -237,9 +238,16 @@ export function createReplayRecorder(cfg) {
     store.push(sxQ, syQ, boostQ, brakeQ, packDriverFlags(state, rollDir, bombPulse, bank));
   }
 
+  let lastReplayTransitionAudit = null;
+
   function markReplayDone() {
     r.mode = 'replay_done';
     state.debugClockPaused = true;
+    const liveAudit = sim?.getTransitionAudit?.() ?? null;
+    if (liveAudit) {
+      const metaCheck = verifyTransitionMetaConsistency(liveAudit, r.replayData?.meta?.transitionAudit);
+      lastReplayTransitionAudit = { ...liveAudit, metaCheck };
+    }
     sessionFsm?.dispatch?.(SESSION_EVENT.REACH_END);
     cfg.onReplayEnded?.();
   }
@@ -260,9 +268,18 @@ export function createReplayRecorder(cfg) {
     );
   }
 
+  const CHECKPOINT_CAPTURE_STATES = new Set(['STAGE_INTRO', 'STAGE_WARP', 'CORRIDOR_PLAY', 'BOSS_COMBAT']);
+
   function maybeCaptureSectorBoundary(completedTicks) {
     const curLvl = state.level || 1;
+    if (completedTicks === 0) {
+      if (curLvl !== r.startLevel) r.startLevel = curLvl;
+      if (state.fsm?.current === 'BOSS_APPROACH') r.jumpToBoss = true;
+      r.lastTrackedLevel = curLvl;
+      return;
+    }
     if (curLvl <= r.lastTrackedLevel) return;
+    if (!CHECKPOINT_CAPTURE_STATES.has(state.fsm?.current)) return;
     r.lastTrackedLevel = curLvl;
     if (!sim?.captureSectorCheckpoint || checkpoints.has(curLvl)) return;
     checkpoints.set(
@@ -490,6 +507,7 @@ export function createReplayRecorder(cfg) {
   function exportRecording() {
     if (r.mode === 'record') maybeCaptureSectorBoundary(r.tick);
     const scp = checkpoints.exportBase64Map();
+    const transitionAudit = summarizeTransitionAuditForMeta(sim?.getTransitionAudit?.() ?? null);
     const meta = {
       ...r.recordedMeta,
       simVersion: r.recordedMeta.simVersion ?? SIM_COMPAT_VERSION,
@@ -497,6 +515,7 @@ export function createReplayRecorder(cfg) {
       endFsm: state.fsm?.current || null,
     };
     if (r.currentRunId) meta.runId = r.currentRunId;
+    if (transitionAudit) meta.transitionAudit = transitionAudit;
     if (scp) meta.sectorCheckpoints = scp;
     return {
       format: 'IBR2',
@@ -653,6 +672,8 @@ export function createReplayRecorder(cfg) {
       level: state.level,
       phase: state.phase,
       score: state.score,
+      transitionAudit: sim?.getTransitionAudit?.() ?? null,
+      lastReplayTransitionAudit,
     });
     out.perf = {
       ...perf,

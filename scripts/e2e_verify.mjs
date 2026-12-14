@@ -64,6 +64,10 @@ async function phase1Actions(evalJS) {
 }
 
 async function bossActions(evalJS) {
+  // Policy 2A: Boss Direct Drop enters via BOSS_APPROACH (3.0s) -> BOSS_REVEAL (2.3s) -> BOSS_COMBAT
+  await evalJS(
+    '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; for (let i = 0; i < 335; i++) g.stepPhysics(1 / 60); })()'
+  );
   await evalJS(`${key('keydown', 'KeyJ', 'j')}; ${key('keydown', 'KeyA', 'a')}`);
   await waitSimDelta(evalJS, 0.15);
   await evalJS(key('keyup', 'KeyA', 'a'));
@@ -80,8 +84,9 @@ async function runTransitionCheck(url, userDataDir = null) {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
     await waitFrames(session.call, 2);
+    // Complete STAGE_INTRO (0.55s) naturally -> CORRIDOR_PLAY -> trigger BOSS_APPROACH
     await session.evalJS(
-      '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60); })()'
+      '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; for (let i = 0; i < 36; i++) g.stepPhysics(1 / 60); g.state.phaseTimer = g.state.phase1Duration - 3.0; for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60); })()'
     );
     await waitFrames(session.call, 2);
     const approachSnap = await session.evalJS(`(() => ({
@@ -99,8 +104,9 @@ async function runTransitionCheck(url, userDataDir = null) {
       bossVisible: window.__IRON_BASTION__.boss.root.visible,
     }))()`);
     const orbitShot = await captureScreenshot(session.call, outDir, 'transition_orbit.png');
+    // Finish BOSS_REVEAL naturally (no skipTransition), shatter shield gens (A -> B), destroy core -> BOSS_DEFEATED -> STAGE_WARP
     await session.evalJS(
-      '(() => { const g = window.__IRON_BASTION__; g.skipTransition(); g.boss.subPhase = "B"; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); for (let i = 0; i < 170; i++) g.stepPhysics(1 / 60); })()'
+      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 145; i++) g.stepPhysics(1 / 60); let guard = 0; while (g.boss.subPhase === "A" && guard++ < 10) { for (const gen of g.boss.shieldGens) if (gen.alive) gen.hp = 10; g.state.bombs = 1; g.triggerNovaBomb(); } g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); for (let i = 0; i < 172; i++) g.stepPhysics(1 / 60); })()'
     );
     await waitFrames(session.call, 2);
     const victorySnap = await session.evalJS(`(() => ({
@@ -110,11 +116,16 @@ async function runTransitionCheck(url, userDataDir = null) {
       warpBoost: window.__IRON_BASTION__.state.warpLinesBoost,
     }))()`);
     const sectorShot = await captureScreenshot(session.call, outDir, 'transition_sector2.png');
-    await session.evalJS('window.__IRON_BASTION__.skipTransition()');
+    // Complete STAGE_WARP (1.8s) naturally -> S2 CORRIDOR_PLAY and verify full transition audit
+    await session.evalJS(
+      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 115; i++) g.stepPhysics(1 / 60); })()'
+    );
+    await waitFrames(session.call, 2);
     const cleanSnap = await session.evalJS(`(() => ({
       active: window.__IRON_BASTION__.state.transition.active,
       bannerActive: document.getElementById("sector-banner").classList.contains("active"),
       warpBoost: window.__IRON_BASTION__.state.warpLinesBoost,
+      transitionAudit: window.__IRON_BASTION__.getTransitionAudit(),
     }))()`);
     return {
       pre,
@@ -165,6 +176,9 @@ function transitionOk(rTr) {
     !rTr.cleanSnap.active,
     !rTr.cleanSnap.bannerActive,
     rTr.cleanSnap.warpBoost === 0,
+    Boolean(rTr.cleanSnap.transitionAudit?.ok),
+    rTr.cleanSnap.transitionAudit?.skippedCount === 0,
+    rTr.cleanSnap.transitionAudit?.masksHex === '1fd-006-000',
   ];
   return flags.every(Boolean);
 }

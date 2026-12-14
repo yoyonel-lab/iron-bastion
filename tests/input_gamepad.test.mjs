@@ -180,12 +180,11 @@ test('A fires, X locks then homes, B bombs, A skips transitions, Y dismisses com
   t.press(PAD.Y, false);
   t.ctl.poll();
 
-  // Transition skip via Cross / A without latching fireHeld
+  // Policy 1A: Cross / A must NOT skip cinematic transitions during live gameplay
   forceGameState(t.state, GAME_STATE.STAGE_INTRO);
   t.press(PAD.A, true);
   t.ctl.poll();
-  assert.equal(t.calls.skips, 1);
-  assert.equal(t.state.fireHeld, false);
+  assert.equal(t.calls.skips, 0);
 });
 
 test('L2/R2 modulate padBoost/padBrake purely analog without polluting keys; L1/R1 bank & double-tap roll', () => {

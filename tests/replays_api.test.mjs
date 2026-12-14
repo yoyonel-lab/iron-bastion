@@ -11,6 +11,7 @@ import {
   LIVE_FLAG,
   SIM_COMPAT_VERSION,
 } from '../src/core/replayFormat.js';
+import { getMinCanonicalVictoryTicks, RUN_MODE } from '../src/core/transitionContract.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startLocalApiSandbox } from '../scripts/lib/docker_api_sandbox.mjs';
@@ -1072,9 +1073,9 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
     assert.match(statusOut, /007\s+007_replays_store\.sql\s+\[APPLIED as 007_session_replays\.sql\]/);
     assert.match(statusOut, /008\s+008_replays_soft_delete\.sql\s+\[PENDING\]/);
 
-    // Migrate up cleanly to v8 without touching legacy session_replays rows
+    // Migrate up cleanly to latest version without touching legacy session_replays rows
     const upOut = execSandboxDocker(containerName, ['php', '/var/www/html/api/migrate.php', 'up', '--no-backup']);
-    assert.match(upOut, /Applied 1 migration\(s\): 008_replays_soft_delete\.sql/);
+    assert.match(upOut, /Applied 2 migration\(s\): 008_replays_soft_delete\.sql, 009_transition_audit\.sql/);
 
     const verifyPhp = `
       $p = new PDO('sqlite:/data/telemetry.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -1082,13 +1083,14 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
       $legacy = (int) $p->query('SELECT COUNT(*) FROM session_replays')->fetchColumn();
       $cols = array_column($p->query('PRAGMA table_info(replays)')->fetchAll(PDO::FETCH_ASSOC), 'name');
       $idxs = $p->query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='replays'")->fetchAll(PDO::FETCH_COLUMN);
-      echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'indexCount' => count($idxs)]);
+      echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'hasTransitionValid' => in_array('transition_valid', $cols, true), 'indexCount' => count($idxs)]);
     `;
     const state = JSON.parse(execSandboxDocker(containerName, ['php', '-r', verifyPhp]));
-    assert.equal(state.ver, 8);
+    assert.equal(state.ver, 9);
     assert.equal(state.legacy, 3, 'Legacy session_replays rows must remain untouched');
     assert.equal(state.hasSoftDelete, true, 'replays.player_deleted_at column must exist');
-    assert.ok(state.indexCount >= 8, `Expected >= 8 indexes on replays, got ${state.indexCount}`);
+    assert.equal(state.hasTransitionValid, true, 'replays.transition_valid column must exist');
+    assert.ok(state.indexCount >= 9, `Expected >= 9 indexes on replays, got ${state.indexCount}`);
 
     // Endpoints respond fail-closed (401) rather than 500 and accept live replay upload
     assert.equal((await fetch(`${baseUrl}/api/dashboard.php`)).status, 401);
@@ -1100,6 +1102,269 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
     );
     const up = await uploadReplay(baseUrl, { bytes: gz, playerToken: player, runId: 'legacy_v7_recovery_run' });
     assert.equal(up.status, 201);
+  } finally {
+    sandbox.close();
+  }
+});
+
+test('Policy 3A: server scans IBR2 binary flags, flags skipped/debug/short-victory runs, and renders FSM alert badge (Docker PHP 8.3)', async () => {
+  const sandbox = await startLocalApiSandbox({ label: 'replays-transitions' });
+  const { baseUrl, cookie: adminCookie } = sandbox;
+  const player = crypto.randomBytes(24).toString('hex');
+  try {
+    // 1. Clean canonical campaign victory upload (9600 ticks >= min 9360, valid S1-S2-S3 masks) -> transition_valid=true
+    const cleanRec = buildSyntheticRecording({
+      seed: 1001,
+      totalTicks: 9600,
+      finalScore: 92900,
+      endFsm: 'VICTORY',
+    });
+    cleanRec.meta.transitionAudit = {
+      schema: 1,
+      ok: true,
+      runMode: 'campaign',
+      startLevel: 1,
+      endLevel: 3,
+      endState: 'VICTORY',
+      masksHex: '1fd-1fe-2fe',
+      transitionCount: 25,
+      skippedCount: 0,
+      debugBypassed: false,
+      anomalyCount: 0,
+    };
+    const upClean = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(cleanRec),
+      playerToken: player,
+      runId: 'trans_clean_campaign_01',
+    });
+    assert.equal(upClean.status, 201);
+    const cleanJson = await upClean.json();
+    assert.equal(cleanJson.replay.transition_valid, true);
+    assert.equal(cleanJson.replay.transition_masks, '1fd-1fe-2fe');
+    assert.equal(cleanJson.replay.skipped_ticks, 0);
+    assert.equal(cleanJson.replay.debug_jump_ticks, 0);
+
+    // 2. Spoofed meta claiming ok:true, but raw binary flags contain SKIP_TRANSITION + BOSS_DEBUG_JUMP -> Policy 3A stores 201 + transition_valid=false
+    const tamperedRec = buildSyntheticRecording({
+      seed: 1002,
+      totalTicks: 9600,
+      finalScore: 99999,
+      endFsm: 'VICTORY',
+    });
+    tamperedRec.meta.transitionAudit = {
+      schema: 1,
+      ok: true,
+      runMode: 'campaign',
+      masksHex: '1fd-1fe-2fe',
+      skippedCount: 0,
+      debugBypassed: false,
+      anomalyCount: 0,
+    };
+    tamperedRec.flags[15] |= 1 << 6; // LIVE_FLAG.SKIP_TRANSITION
+    tamperedRec.flags[40] |= 1 << 10; // LIVE_FLAG.BOSS_DEBUG_JUMP
+    const upTampered = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(tamperedRec),
+      playerToken: player,
+      runId: 'trans_tampered_flags_02',
+    });
+    assert.equal(upTampered.status, 201);
+    const tamperedJson = await upTampered.json();
+    assert.equal(tamperedJson.replay.transition_valid, false);
+    assert.equal(tamperedJson.replay.skipped_ticks, 1);
+    assert.equal(tamperedJson.replay.debug_jump_ticks, 1);
+    assert.ok(tamperedJson.replay.transition_anomalies >= 2);
+
+    // 3. Impossible short VICTORY (600 ticks = 10s for full campaign) -> transition_valid=false
+    const shortWinRec = buildSyntheticRecording({
+      seed: 1003,
+      totalTicks: 600,
+      finalScore: 50000,
+      endFsm: 'VICTORY',
+    });
+    const upShort = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(shortWinRec),
+      playerToken: player,
+      runId: 'trans_short_victory_03',
+    });
+    assert.equal(upShort.status, 201);
+    const shortJson = await upShort.json();
+    assert.equal(shortJson.replay.transition_valid, false);
+    assert.ok(shortJson.replay.transition_anomalies >= 1);
+
+    // 4. Admin Dashboard renders FSM OK for clean run and FSM ⚠ badge for flagged runs
+    const dashRes = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(dashRes.status, 200);
+    const html = await dashRes.text();
+    assert.ok(html.includes('FSM OK'), 'Dashboard must show FSM OK chip for canonical replay');
+    assert.ok(
+      html.includes('data-transition-invalid="1"'),
+      'Dashboard must render FSM ⚠ alert chip for invalid replay'
+    );
+
+    // 5. INTERRUPTED -> terminal upgrade must update all 6 transition_* columns atomically
+    const interruptedRec = buildSyntheticRecording({
+      seed: 1004,
+      totalTicks: 1800,
+      finalScore: 12000,
+      endFsm: 'INTERRUPTED',
+    });
+    interruptedRec.meta.transitionAudit = {
+      schema: 1,
+      ok: true,
+      runMode: 'campaign',
+      masksHex: '00d-000-000',
+      skippedCount: 0,
+      debugBypassed: false,
+      anomalyCount: 0,
+    };
+    const upInter = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(interruptedRec),
+      playerToken: player,
+      runId: 'trans_upgrade_path_04',
+    });
+    assert.equal(upInter.status, 201);
+    const interJson = await upInter.json();
+    assert.equal(interJson.replay.transition_valid, true);
+    assert.equal(interJson.replay.transition_masks, '00d-000-000');
+
+    const upgradedTampered = buildSyntheticRecording({
+      seed: 1004,
+      totalTicks: 9600,
+      finalScore: 91000,
+      endFsm: 'VICTORY',
+    });
+    upgradedTampered.meta.transitionAudit = {
+      schema: 1,
+      ok: true,
+      runMode: 'campaign',
+      masksHex: '1fd-1fe-2fe',
+      skippedCount: 0,
+      debugBypassed: false,
+      anomalyCount: 0,
+    };
+    upgradedTampered.flags[20] |= LIVE_FLAG.SKIP_TRANSITION;
+    const upFinal = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(upgradedTampered),
+      playerToken: player,
+      runId: 'trans_upgrade_path_04',
+    });
+    assert.equal(upFinal.status, 200);
+    const finalJson = await upFinal.json();
+    assert.equal(finalJson.upgraded, true);
+    assert.equal(finalJson.replay.transition_valid, false);
+    assert.equal(finalJson.replay.skipped_ticks, 1);
+    assert.equal(finalJson.replay.transition_masks, '1fd-1fe-2fe');
+    assert.ok(finalJson.replay.transition_anomalies >= 1);
+
+    // 6. Sessions telemetry upsert preserves non-empty transition_masks against 000-000-000 overwrite & renders Sessions FSM ⚠ badge
+    const sessId = 'sess_trans_audit_01';
+    const sessKey = 'writekey_trans_audit_secret_01';
+    const postBeacon = (sessionFields) =>
+      fetch(`${baseUrl}/api/telemetry.php`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+        body: JSON.stringify({
+          v: 1,
+          sessionId: sessId,
+          writeKey: sessKey,
+          reason: 'update',
+          build: { appVersion: '0.21.1', gitSha: 'deadbee' },
+          hardware: { deviceType: 'desktop', gpuProfileId: 'DESKTOP_VULKAN' },
+          session: sessionFields,
+        }),
+      });
+    assert.equal(
+      (
+        await postBeacon({
+          runsStarted: 1,
+          lastOutcome: 'VICTORY',
+          transitionMasks: '1fd-1fe-000',
+          transitionAnomalies: 2,
+          skippedTransitions: 1,
+          lastTransitionAnomaly: 'TRANSITION_SKIPPED',
+        })
+      ).status,
+      204
+    );
+    assert.equal(
+      (
+        await postBeacon({
+          runsStarted: 1,
+          lastOutcome: 'ATTRACT_ONLY',
+          transitionMasks: '000-000-000',
+          transitionAnomalies: 0,
+          skippedTransitions: 0,
+          lastTransitionAnomaly: '',
+        })
+      ).status,
+      204
+    );
+    const sessDashRes = await fetch(`${baseUrl}/api/dashboard.php?tab=sessions`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(sessDashRes.status, 200);
+    const sessHtml = await sessDashRes.text();
+    assert.ok(sessHtml.includes('FSM ⚠'), 'Sessions tab must render FSM ⚠ badge on transition anomalies');
+    assert.ok(
+      sessHtml.includes('masks: 1fd-1fe-000') && sessHtml.includes('TRANSITION_SKIPPED'),
+      'Sessions upsert CASE WHEN must preserve non-empty transition_masks & last_transition_anomaly against 000-000-000 beacon'
+    );
+
+    // 7. Cross-language JS <-> PHP parity for min-VICTORY ticks + fail-closed OOB scan guard + PHP fuzzing
+    const parityCases = [1, 2, 3].flatMap((sectorId) => [
+      {
+        sectorId,
+        headerFlags: 0,
+        minTicks: getMinCanonicalVictoryTicks(sectorId, sectorId === 1 ? RUN_MODE.CAMPAIGN : RUN_MODE.SECTOR),
+      },
+      {
+        sectorId,
+        headerFlags: 0x02,
+        minTicks: getMinCanonicalVictoryTicks(sectorId, RUN_MODE.BOSS_DIRECT),
+      },
+    ]);
+    const phpCheckScript = `
+require '/var/www/html/api/src/validator.php';
+require '/var/www/html/api/src/replay_validator.php';
+$cases = json_decode($argv[1], true);
+$zeroScan = ['skipped_ticks' => 0, 'debug_jump_ticks' => 0];
+foreach ($cases as $c) {
+  $below = ib_evaluate_replay_transition_audit($c['sectorId'], $c['headerFlags'], $c['minTicks'] - 1, 'VICTORY', $zeroScan, []);
+  $exact = ib_evaluate_replay_transition_audit($c['sectorId'], $c['headerFlags'], $c['minTicks'], 'VICTORY', $zeroScan, []);
+  if ($below['transition_valid'] !== 0 || $exact['transition_valid'] !== 1) {
+    fwrite(STDERR, 'PARITY_MISMATCH:' . json_encode([$c, $below, $exact]));
+    exit(2);
+  }
+}
+$oobCaught = 0;
+foreach ([['short', 0, 1], [str_repeat("\\0", 39), 0, 1], [str_repeat("\\0", 64), -1, 1], [str_repeat("\\0", 64), 0, -2]] as $bad) {
+  try { ib_scan_ibr2_lifecycle_flags($bad[0], $bad[1], $bad[2]); } catch (InvalidArgumentException $e) { $oobCaught++; }
+}
+if ($oobCaught !== 4) { fwrite(STDERR, 'OOB_GUARD_FAILED:' . $oobCaught); exit(3); }
+$fuzzInputs = [
+  ['transitionAudit' => 'not-an-array'],
+  ['transitionAudit' => 42],
+  ['transitionAudit' => ['runMode' => 'evil_mode', 'masksHex' => 'zzz-111-222', 'anomalyCount' => -5]],
+  ['transitionAudit' => ['runMode' => ['nested'], 'masksHex' => '1fd-1fe']],
+];
+foreach ($fuzzInputs as $meta) {
+  $res = ib_evaluate_replay_transition_audit(1, 0, 9600, 'GAME_OVER', $zeroScan, $meta);
+  if ($res['transition_masks'] !== '' || !in_array($res['run_mode'], ['campaign', 'sector', 'boss_direct', 'debug'], true)) {
+    fwrite(STDERR, 'FUZZ_FAILED:' . json_encode($res));
+    exit(4);
+  }
+}
+echo 'PHP_PARITY_OOB_FUZZ_OK';
+`;
+    const phpOut = execSandboxDocker(sandbox.containerName, [
+      'php',
+      '-r',
+      phpCheckScript,
+      JSON.stringify(parityCases),
+    ]);
+    assert.equal(phpOut.trim(), 'PHP_PARITY_OOB_FUZZ_OK');
   } finally {
     sandbox.close();
   }

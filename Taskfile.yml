@@ -222,9 +222,14 @@ tasks:
       - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
 
   replay:check:
-    desc: Vérifier en headless la conformité humaine et la parité 100% des replays versionnés
+    desc: Vérifier en headless la conformité humaine, les transitions S1-S3 et la parité 100% des replays versionnés
     cmds:
       - node ./scripts/st4d/check_replays.mjs
+
+  replay:audit:transitions:
+    desc: Auditer en headless 60Hz toutes les transitions FSM S1-S3 d'un ou plusieurs replays .ibr2 (local ou export cloud)
+    cmds:
+      - node ./scripts/audit_transitions.mjs {{.CLI_ARGS}}
 
   replay:verify:
     desc: Vérifier la parité bit-à-bit Headless <-> WebGL2 live dans Chromium (score/kills/rings/boss/0 erreur)

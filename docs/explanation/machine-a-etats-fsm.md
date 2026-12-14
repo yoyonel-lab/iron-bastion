@@ -17,7 +17,7 @@ La centralisation dans [`src/core/gameFsm.js`](../../src/core/gameFsm.js) résou
 - **13 états mutuellement exclusifs (`GAME_STATE`) & 18 événements typés (`GAME_EVENT`)** : les transitions illégales (ex. activer Photo Mode pendant `BOSS_APPROACH` ou `DYING_DIVE`, ou déclencher `SHIELD_DEPLETED` sur `TITLE` / `GAME_OVER`) sont rejetées en O(1) par la table figée `TRANSITIONS`.
 - **Table déclarative de capacités (`STATE_SPEC`)** : chaque couche lit `getStateCaps(state.fsm.current)` (`canFire`, `canRoll`, `canLock`, `canBomb`, `invulnerable`, `bossAiActive`, `bossVulnerable`, `cameraMode`, `worldTick`, `shipVisible`, `plumeVisible`, `simFrozen`) au lieu de recombiner des booléens ad hoc.
 - **Projections héritées atomiques & invariant statique** : `syncStateFromFsm(state)` maintient la compatibilité du contrat `window.__IRON_BASTION__` (E2E, ST4D, matrice ADB) sans surcharge de getter. Un test statique dans [`tests/game_fsm.test.mjs`](../../tests/game_fsm.test.mjs) garantit **0 écriture directe** sur ces champs dérivés hors `src/core/gameFsm.js`.
-- **Ring-buffer historique zéro-allocation** : `state.fsm.history` conserve les 16 dernières transitions `{ from, to, event, simTime }` dans des slots pré-alloués (`window.__IRON_BASTION__.getFsmHistory()`), et l'état courant est affiché en direct dans le Profiler `F2` (`#prof-fsm`).
+- **Ledger de transitions & contrat SSOT (`ADR-0018`)** : en complément du ring-buffer `state.fsm.history` (`16` slots), `state.fsm.ledger` ([`src/core/transitionContract.js`](../../src/core/transitionContract.js)) enregistre jusqu'à `96` transitions `(from, to, event, fromLevel, toLevel, simTime, dwellSec, bossSubPhase)` avec bitmasks par secteur (`S1`/`S2`/`S3`), détection d'anomalies (`SHORT_DWELL`, `TRANSITION_SKIPPED`, `DEBUG_BYPASS`, `INVALID_LEVEL_STEP`), scan binaire serveur PHP et verrouillage des skips joueur (Politique `1A+2A+3A`).
 
 ---
 
@@ -28,13 +28,12 @@ stateDiagram-v2
     [*] --> TITLE
 
     TITLE --> STAGE_INTRO : "START_MISSION (corridor)"
-    TITLE --> BOSS_COMBAT : "START_MISSION (jumpToBoss) / ENTER_BOSS_DIRECT"
+    TITLE --> BOSS_APPROACH : "START_MISSION (boss_direct / #boss*)"
 
-    STAGE_INTRO --> CORRIDOR_PLAY : "INTRO_COMPLETE (0.55s) / SKIP_TRANSITION"
-    STAGE_INTRO --> BOSS_APPROACH : "PHASE1_COMPLETE"
+    STAGE_INTRO --> CORRIDOR_PLAY : "INTRO_COMPLETE (0.55s)"
 
     CORRIDOR_PLAY --> BOSS_APPROACH : "PHASE1_COMPLETE (phase1Duration - 3s)"
-    CORRIDOR_PLAY --> BOSS_COMBAT : "ENTER_BOSS_DIRECT (Shift+B / debug)"
+    CORRIDOR_PLAY --> BOSS_COMBAT : "ENTER_BOSS_DIRECT (?debug=1 uniquement)"
     CORRIDOR_PLAY --> DYING_DIVE : "SHIELD_DEPLETED (shield <= 0)"
     CORRIDOR_PLAY --> PAUSED_PHOTO : "PAUSE_PHOTO (P / touch / START)"
 
