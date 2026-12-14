@@ -11,6 +11,9 @@
   --wa-color-brand-text-normal: #e4e4e7;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
+html {
+  scrollbar-gutter: stable;
+}
 * {
   box-sizing: border-box;
 }
@@ -78,8 +81,35 @@ body {
 body {
   margin: 0;
 }
+@keyframes wa-fouc-reveal {
+  to {
+    visibility: visible;
+  }
+}
+@keyframes wa-fouc-reveal-panel {
+  to {
+    visibility: visible;
+    max-height: none;
+    overflow: visible;
+  }
+}
+:is(wa-select, wa-input, wa-details, wa-tab-group, wa-button, wa-copy-button):not(:defined) {
+  visibility: hidden;
+  animation: wa-fouc-reveal 0s 1.5s forwards;
+}
+wa-option:not(:defined) {
+  display: none;
+}
+wa-tab-panel:not(:defined) {
+  display: block;
+  visibility: hidden;
+  max-height: 0;
+  overflow: hidden;
+  animation: wa-fouc-reveal-panel 0s 1.5s forwards;
+}
 .detail-row[hidden],
-#sessions-filter-bar[hidden] {
+#sessions-filter-bar[hidden],
+[data-sessions-only][hidden] {
   display: none;
 }
 :is(.native-card-hdr, .pager-bar),
@@ -378,10 +408,33 @@ body.login-page {
 .controls-secondary {
   padding-top: 6px;
 }
+.kpi-link {
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.kpi-link:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.tab-count-err {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.16);
+}
+.preset-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.err-msg {
+  max-width: 420px;
+  white-space: normal;
+  word-break: break-word;
+}
 .filter-search {
-  flex: 1 1 240px;
-  min-width: 220px;
-  max-width: 360px;
+  flex: 1 1 260px;
+  min-width: 240px;
+  max-width: 380px;
 }
 .filter-select {
   min-width: 122px;
@@ -398,9 +451,9 @@ body.login-page {
   max-width: 126px;
 }
 .replay-filter-bar .filter-search {
-  flex: 1 1 210px;
-  min-width: 190px;
-  max-width: 290px;
+  flex: 1 1 250px;
+  min-width: 240px;
+  max-width: 340px;
 }
 .replay-filter-bar .filter-select {
   min-width: 112px;
@@ -417,6 +470,9 @@ body.login-page {
 .more-filters::part(content) {
   padding: 4px 0 0;
 }
+.tab-filter-bar {
+  margin-bottom: 12px;
+}
 .dash-tabs::part(tabs) {
   border-bottom-color: #27272a;
 }
@@ -427,6 +483,14 @@ body.login-page {
   margin-left: 6px;
   border-radius: 99px;
   background: #1f1f23;
+}
+.tab-count-warn {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+.limit-pill {
+  margin-left: 6px;
+  font-size: 10px;
 }
 .panel-hdr {
   padding: 11px 16px;

@@ -111,7 +111,8 @@ try {
     $perPage = $pick(ib_clamp_int($_GET['per_page'] ?? 20, 10, 100, 20), $allowedPerPage, 20);
     $page = ib_clamp_int($_GET['page'] ?? 1, 1, 500, 1);
     $format = ib_clean_str($_GET['format'] ?? 'html', 10);
-    $activeTab = $pick(strtolower(ib_clean_str($_GET['tab'] ?? '', 16)), ['sessions', 'replays', 'builds', 'hardware', 'cd'], '');
+    $activeTab = $pick(strtolower(ib_clean_str($_GET['tab'] ?? '', 16)), ['sessions', 'replays', 'errors', 'builds', 'hardware', 'cd'], '');
+    $hwSplit = ((string) ($_GET['hw_split'] ?? '')) === '1';
 
     $rSector = ib_clamp_int($_GET['r_sector'] ?? 0, 0, 3, 0);
     $rMinScore = ib_clamp_int($_GET['r_min_score'] ?? 0, 0, 99999999, 0);
@@ -167,7 +168,22 @@ try {
     $allVersions = ib_list_versions($pdo);
     $allCommits = ib_list_commits($pdo);
     $allPresets = ib_list_presets($pdo);
-    ['kpis' => $kpis, 'hwGroups' => $hwGroups, 'versionGroups' => $versionGroups] = ib_query_dashboard_summary($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters);
+    ['kpis' => $kpis, 'hwGroups' => $hwGroups, 'hwDeviceCount' => $hwDeviceCount, 'hwSplitCount' => $hwSplitCount, 'versionGroups' => $versionGroups] = ib_query_dashboard_summary($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters, $hwSplit);
+    $fsmReplaysTotal = ib_count_fsm_invalid_replays($pdo, $days);
+    $errorDiagLoaded = ($activeTab === 'errors');
+    $errorDiag = $errorDiagLoaded
+        ? ib_query_error_diagnostics($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters)
+        : [
+            'limit' => 50,
+            'runtimeGroups' => [], 'runtimeGroupsTruncated' => false,
+            'runtimeSessions' => [], 'runtimeSessionsTruncated' => false,
+            'fsmSessions' => [], 'fsmSessionsTruncated' => false,
+            'fsmReplays' => [], 'fsmReplaysTruncated' => false,
+        ];
+    $errSessionsCount = (int) $kpis['errSessions'];
+    $fsmAnomSessionsCount = (int) ($kpis['fsmAnomSessions'] ?? 0);
+    $anyIssueSessionsCount = (int) ($kpis['anyIssueSessions'] ?? 0);
+    $hasAnyIssues = $anyIssueSessionsCount > 0 || $fsmReplaysTotal > 0;
 
     $totalSessions = (int) $kpis['totalSessions'];
     $totalPages = max(1, (int) ceil($totalSessions / $perPage));

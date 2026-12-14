@@ -153,7 +153,7 @@ function ib_query_sessions(PDO $pdo, int $days, string $deviceFilter, string $re
     return ib_query_sessions_page($pdo, $days, $deviceFilter, $refFilter, $limit, 0, $versionFilter, $extra);
 }
 
-function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, string $refFilter, string $versionFilter = '', array $extra = []): array {
+function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, string $refFilter, string $versionFilter = '', array $extra = [], bool $splitHwByPreset = false): array {
     [$whereSql, $params] = ib_build_session_filter_sql($days, $deviceFilter, $refFilter, $versionFilter, $extra);
     $fpsGate = 'frames >= 20 AND fps_avg > 0';
 
@@ -164,7 +164,9 @@ function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, s
             COALESCE(SUM(CASE WHEN device_type = "tablet" THEN 1 ELSE 0 END), 0) AS tablet_count,
             COALESCE(SUM(CASE WHEN device_type = "desktop" THEN 1 ELSE 0 END), 0) AS desktop_count,
             COALESCE(SUM(playing_sec), 0.0) AS total_play_sec,
-            COALESCE(SUM(CASE WHEN js_errors > 0 OR webgl_context_lost > 0 THEN 1 ELSE 0 END), 0) AS err_sessions
+            COALESCE(SUM(CASE WHEN js_errors > 0 OR webgl_context_lost > 0 THEN 1 ELSE 0 END), 0) AS err_sessions,
+            COALESCE(SUM(CASE WHEN transition_anomalies > 0 OR skipped_transitions > 0 THEN 1 ELSE 0 END), 0) AS fsm_anom_sessions,
+            COALESCE(SUM(CASE WHEN js_errors > 0 OR webgl_context_lost > 0 OR transition_anomalies > 0 OR skipped_transitions > 0 THEN 1 ELSE 0 END), 0) AS any_issue_sessions
          FROM sessions' . $whereSql
     );
     $kpiStmt->execute($params);
@@ -184,7 +186,7 @@ function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, s
     $hwStmt = $pdo->prepare(
         "SELECT CASE WHEN gpu_renderer != \"\" THEN gpu_renderer ELSE \"Unknown GPU\" END AS gpu,
             CASE WHEN device_model != \"\" THEN device_model ELSE TRIM(platform || \" \" || device_type) END AS model,
-            preset_current AS preset, COUNT(*) AS count,
+            device_type, preset_current AS preset, COUNT(*) AS count,
             COALESCE(SUM(CASE WHEN {$fpsGate} THEN fps_avg ELSE 0.0 END), 0.0) AS fps_sum,
             COALESCE(SUM(CASE WHEN {$fpsGate} THEN 1 ELSE 0 END), 0) AS fps_n,
             COALESCE(SUM(CASE WHEN {$fpsGate} THEN fps_low1 ELSE 0.0 END), 0.0) AS low1_sum,
@@ -192,15 +194,39 @@ function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, s
             COALESCE(SUM(CASE WHEN boot_menu_ms IS NOT NULL AND boot_menu_ms > 0 THEN boot_menu_ms ELSE 0.0 END), 0.0) AS boot_sum,
             COALESCE(SUM(CASE WHEN boot_menu_ms IS NOT NULL AND boot_menu_ms > 0 THEN 1 ELSE 0 END), 0) AS boot_n,
             COALESCE(MIN(res_scale_min), 100) AS res_min, COALESCE(SUM(audio_dropped_voices), 0) AS aud_drop, COALESCE(SUM(playing_sec), 0.0) AS play_sec
-         FROM sessions{$whereSql} GROUP BY gpu, model, preset ORDER BY count DESC, play_sec DESC"
+         FROM sessions{$whereSql} GROUP BY gpu, model, device_type, preset ORDER BY count DESC, play_sec DESC"
     );
     $hwStmt->execute($params);
-    $hwGroups = array_map(static fn(array $r): array => [
-        'gpu' => (string) $r['gpu'], 'model' => (string) $r['model'], 'preset' => (string) $r['preset'],
+    $hwSplitGroups = array_map(static fn(array $r): array => [
+        'gpu' => (string) $r['gpu'], 'model' => (string) $r['model'], 'device_type' => (string) ($r['device_type'] ?? ''),
+        'preset' => (string) $r['preset'], 'presets' => (string) $r['preset'] !== '' ? [(string) $r['preset']] : [],
         'count' => (int) $r['count'], 'fps_sum' => (float) $r['fps_sum'], 'fps_n' => (int) $r['fps_n'],
         'low1_sum' => (float) $r['low1_sum'], 'spikes' => (int) $r['spikes'], 'boot_sum' => (float) $r['boot_sum'],
         'boot_n' => (int) $r['boot_n'], 'res_min' => (int) $r['res_min'], 'aud_drop' => (int) $r['aud_drop'], 'play_sec' => (float) $r['play_sec'],
     ], $hwStmt->fetchAll());
+    $byDevice = [];
+    foreach ($hwSplitGroups as $g) {
+        $k = $g['gpu'] . "\0" . $g['model'] . "\0" . $g['device_type'];
+        if (!isset($byDevice[$k])) {
+            $byDevice[$k] = $g;
+            $byDevice[$k]['preset'] = '';
+        } else {
+            $byDevice[$k]['count'] += $g['count'];
+            $byDevice[$k]['fps_sum'] += $g['fps_sum'];
+            $byDevice[$k]['fps_n'] += $g['fps_n'];
+            $byDevice[$k]['low1_sum'] += $g['low1_sum'];
+            $byDevice[$k]['spikes'] += $g['spikes'];
+            $byDevice[$k]['boot_sum'] += $g['boot_sum'];
+            $byDevice[$k]['boot_n'] += $g['boot_n'];
+            $byDevice[$k]['res_min'] = min($byDevice[$k]['res_min'], $g['res_min']);
+            $byDevice[$k]['aud_drop'] += $g['aud_drop'];
+            $byDevice[$k]['play_sec'] += $g['play_sec'];
+            if ($g['preset'] !== '' && !in_array($g['preset'], $byDevice[$k]['presets'], true)) $byDevice[$k]['presets'][] = $g['preset'];
+        }
+    }
+    $hwDeviceGroups = array_values($byDevice);
+    usort($hwDeviceGroups, static fn(array $a, array $b): int => ($b['count'] <=> $a['count']) ?: ($b['play_sec'] <=> $a['play_sec']));
+    $hwGroups = $splitHwByPreset ? $hwSplitGroups : $hwDeviceGroups;
 
     $verWhere = ($whereSql !== '' ? ($whereSql . ' AND ') : ' WHERE ') . '(app_version != "" OR git_sha != "")';
     $verStmt = $pdo->prepare(
@@ -228,9 +254,88 @@ function ib_query_dashboard_summary(PDO $pdo, int $days, string $deviceFilter, s
             'desktopCount' => (int) ($kRow['desktop_count'] ?? 0), 'medFps' => ib_median($fpsVals),
             'medLow1' => ib_median($low1Vals), 'medBoot' => ib_median($bootVals),
             'totalPlaySec' => (float) ($kRow['total_play_sec'] ?? 0.0), 'errSessions' => (int) ($kRow['err_sessions'] ?? 0),
+            'fsmAnomSessions' => (int) ($kRow['fsm_anom_sessions'] ?? 0),
+            'anyIssueSessions' => (int) ($kRow['any_issue_sessions'] ?? 0),
         ],
         'hwGroups' => $hwGroups,
+        'hwDeviceCount' => count($hwDeviceGroups),
+        'hwSplitCount' => count($hwSplitGroups),
         'versionGroups' => $versionGroups,
+    ];
+}
+
+function ib_count_fsm_invalid_replays(PDO $pdo, int $days): int {
+    $where = ['expires_at > ?', 'transition_valid = 0'];
+    $params = [time()];
+    if ($days > 0) {
+        $where[] = 'created_at >= ?';
+        $params[] = gmdate('Y-m-d\TH:i:s\Z', time() - ($days * 86400));
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM replays WHERE ' . implode(' AND ', $where));
+    $stmt->execute($params);
+    return (int) $stmt->fetchColumn();
+}
+
+function ib_query_error_diagnostics(PDO $pdo, int $days, string $deviceFilter, string $refFilter, string $versionFilter = '', array $extra = [], int $limit = 50): array {
+    $cap = max(1, min(200, $limit));
+    $fetch = $cap + 1;
+    [$whereSql, $params] = ib_build_session_filter_sql($days, $deviceFilter, $refFilter, $versionFilter, $extra);
+    $and = $whereSql !== '' ? ($whereSql . ' AND ') : ' WHERE ';
+
+    $sigStmt = $pdo->prepare(
+        'SELECT CASE WHEN last_error != "" THEN last_error WHEN webgl_context_lost > 0 THEN "webglcontextlost" ELSE "Unknown JS error" END AS error_msg,
+            COUNT(*) AS sessions, COALESCE(SUM(js_errors), 0) AS js_hits, COALESCE(SUM(webgl_context_lost), 0) AS gl_hits,
+            GROUP_CONCAT(DISTINCT CASE WHEN app_version != "" THEN app_version END) AS versions,
+            GROUP_CONCAT(DISTINCT CASE WHEN device_model != "" THEN device_model ELSE TRIM(platform || " " || device_type) END) AS devices,
+            MAX(last_seen_at) AS last_seen_at
+         FROM sessions' . $and . '(js_errors > 0 OR webgl_context_lost > 0)
+         GROUP BY error_msg ORDER BY sessions DESC, last_seen_at DESC LIMIT ' . $fetch
+    );
+    $sigStmt->execute($params);
+    $sigRows = $sigStmt->fetchAll();
+    $runtimeGroupsTruncated = count($sigRows) > $cap;
+    $runtimeGroups = array_map(static fn(array $r): array => [
+        'error_msg' => (string) $r['error_msg'], 'sessions' => (int) $r['sessions'],
+        'js_hits' => (int) $r['js_hits'], 'gl_hits' => (int) $r['gl_hits'],
+        'versions' => array_values(array_filter(explode(',', (string) ($r['versions'] ?? '')))),
+        'devices' => array_values(array_filter(explode(',', (string) ($r['devices'] ?? '')))),
+        'last_seen_at' => (string) ($r['last_seen_at'] ?? ''),
+    ], array_slice($sigRows, 0, $cap));
+
+    $errSessStmt = $pdo->prepare('SELECT * FROM sessions' . $and . '(js_errors > 0 OR webgl_context_lost > 0) ORDER BY last_seen_at DESC LIMIT ' . $fetch);
+    $errSessStmt->execute($params);
+    $errSessRows = $errSessStmt->fetchAll();
+    $runtimeSessionsTruncated = count($errSessRows) > $cap;
+    $runtimeSessions = ib_strip_internal_session_fields(array_slice($errSessRows, 0, $cap));
+
+    $fsmSessStmt = $pdo->prepare('SELECT * FROM sessions' . $and . '(transition_anomalies > 0 OR skipped_transitions > 0) ORDER BY last_seen_at DESC LIMIT ' . $fetch);
+    $fsmSessStmt->execute($params);
+    $fsmSessRows = $fsmSessStmt->fetchAll();
+    $fsmSessionsTruncated = count($fsmSessRows) > $cap;
+    $fsmSessions = ib_strip_internal_session_fields(array_slice($fsmSessRows, 0, $cap));
+
+    $repWhere = ['expires_at > ?', 'transition_valid = 0'];
+    $repParams = [time()];
+    if ($days > 0) {
+        $repWhere[] = 'created_at >= ?';
+        $repParams[] = gmdate('Y-m-d\TH:i:s\Z', time() - ($days * 86400));
+    }
+    $fsmRepStmt = $pdo->prepare('SELECT * FROM replays WHERE ' . implode(' AND ', $repWhere) . ' ORDER BY created_at DESC LIMIT ' . $fetch);
+    $fsmRepStmt->execute($repParams);
+    $fsmRepRows = $fsmRepStmt->fetchAll();
+    $fsmReplaysTruncated = count($fsmRepRows) > $cap;
+    $fsmReplays = array_map(static fn(array $row): array => ib_format_replay_row($row, true), array_slice($fsmRepRows, 0, $cap));
+
+    return [
+        'limit' => $cap,
+        'runtimeGroups' => $runtimeGroups,
+        'runtimeGroupsTruncated' => $runtimeGroupsTruncated,
+        'runtimeSessions' => $runtimeSessions,
+        'runtimeSessionsTruncated' => $runtimeSessionsTruncated,
+        'fsmSessions' => $fsmSessions,
+        'fsmSessionsTruncated' => $fsmSessionsTruncated,
+        'fsmReplays' => $fsmReplays,
+        'fsmReplaysTruncated' => $fsmReplaysTruncated,
     ];
 }
 

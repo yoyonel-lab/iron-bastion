@@ -11,14 +11,20 @@ $pageUrl = static fn(int $p): string => '?' . http_build_query($filterParams + [
 $replayPageUrl = static fn(int $p): string => '?' . http_build_query($replayFilterParams + ['r_page' => (string) $p]) . '#replays';
 $daysUrl = static fn(int $d): string => $activeTab === 'replays'
     ? ('?' . http_build_query(array_merge($replayFilterParams, ['days' => (string) $d, 'r_page' => '1'])) . '#replays')
-    : ('?' . http_build_query(array_merge($filterParams, ['days' => (string) $d, 'page' => '1'])));
+    : ('?' . http_build_query(array_merge($filterParams, ['days' => (string) $d, 'page' => '1'], $activeTab !== '' ? ['tab' => $activeTab] : [])) . ($activeTab !== '' ? ('#' . $activeTab) : ''));
+$hwModeUrl = static fn(bool $split): string => '?' . http_build_query(array_filter(array_merge($filterParams, ['tab' => 'hardware', 'hw_split' => $split ? '1' : '']), static fn($v): bool => $v !== '')) . '#hardware';
+$errorsTabUrl = '?' . http_build_query(array_merge($filterParams, ['tab' => 'errors'])) . '#errors';
+$fsmSubParts = [];
+if ($fsmAnomSessionsCount > 0) $fsmSubParts[] = $fsmAnomSessionsCount . ' FSM sess';
+if ($fsmReplaysTotal > 0) $fsmSubParts[] = $fsmReplaysTotal . ' FSM rep';
+$sessionsOnlyHidden = in_array($activeTab, ['builds', 'hardware', 'errors'], true);
 $replayResetUrl = '?' . http_build_query(['days' => (string) $days, 'tab' => 'replays']) . '#replays';
 $replayDiskPct = $replayQuotas['maxTotalBytes'] > 0 ? min(100.0, ($replayStats['unique_bytes'] / $replayQuotas['maxTotalBytes']) * 100.0) : 0.0;
 $replayOutcomeChoices = array_values(array_unique(array_merge(['VICTORY', 'GAME_OVER'], $replayOptions['outcomes'])));
 $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilter !== '' || $perPage !== 20;
 
-$renderSelect = static function (string $name, string $val, array $opts, string $aria, string $cls = 'filter-select'): void {
-    echo '<wa-select class="' . ib_h($cls) . '" name="' . ib_h($name) . '" size="s" value="' . ib_h($val) . '" data-auto-submit="1" aria-label="' . ib_h($aria) . '">';
+$renderSelect = static function (string $name, string $val, array $opts, string $aria, string $cls = 'filter-select', string $extraAttr = ''): void {
+    echo '<wa-select class="' . ib_h($cls) . '" name="' . ib_h($name) . '" size="s" value="' . ib_h($val) . '" data-auto-submit="1" aria-label="' . ib_h($aria) . '"' . $extraAttr . '>';
     foreach ($opts as $k => $lbl) {
         $ks = (string) $k;
         echo '<wa-option value="' . ib_h($ks) . '"' . ($val === $ks ? ' selected' : '') . '>' . ib_h((string) $lbl) . '</wa-option>';
@@ -110,43 +116,45 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
     <div class="kpi-cell"><div class="kpi-lbl">Median FPS</div><div class="kpi-val mono"><?php $renderFps((float) $kpis['medFps']); ?></div><div class="kpi-sub">1% Low med: <span class="mono"><?= $kpis['medLow1'] > 0 ? number_format($kpis['medLow1'], 1) : '—' ?></span></div></div>
     <div class="kpi-cell"><div class="kpi-lbl">Median Boot TTI</div><div class="kpi-val mono"><?= $kpis['medBoot'] > 0 ? number_format($kpis['medBoot'], 0) . ' ms' : '—' ?></div><div class="kpi-sub">menuRevealedMs</div></div>
     <div class="kpi-cell"><div class="kpi-lbl">Active Playtime</div><div class="kpi-val mono"><?= number_format($kpis['totalPlaySec'] / 60, 1) ?> min</div><div class="kpi-sub"><?= number_format($kpis['totalPlaySec'], 0) ?> s total</div></div>
-    <div class="kpi-cell"><div class="kpi-lbl">Error Sessions</div><div class="kpi-val mono<?= (int) $kpis['errSessions'] > 0 ? ' val-err' : '' ?>"><?= (int) $kpis['errSessions'] ?></div><div class="kpi-sub">JS or WebGL context lost</div></div>
-  </section>
-
-  <section id="sessions-filter-bar" class="filter-bar"<?= ($activeTab === 'replays' || $activeTab === 'cd') ? ' hidden' : '' ?>>
-    <form method="get" id="filter-form" class="filter-form">
-      <input type="hidden" name="days" value="<?= (int) $days ?>"><input type="hidden" name="page" value="1" id="filter-page-input">
-      <div class="controls-row">
-        <wa-input class="filter-search" name="q" size="s" value="<?= ib_h($searchQuery) ?>" placeholder="Search GPU, device, commit, ref, error…" with-clear data-auto-clear-submit="1" aria-label="Search sessions"></wa-input>
-        <?php
-          $renderSelect('device', $deviceFilter, ['all' => 'All devices', 'mobile' => 'Mobile', 'tablet' => 'Tablet', 'desktop' => 'Desktop'], 'Device filter');
-          $renderSelect('ver', $versionFilter, $mapOpts('All versions', $allVersions, 'v'), 'Game version filter');
-          $renderSelect('outcome', $outcomeFilter, ['' => 'All outcomes', 'played' => 'Played only', 'VICTORY' => 'Victory', 'GAME_OVER' => 'Game Over', 'ATTRACT_ONLY' => 'Attract only'], 'Outcome filter');
-          $renderSelect('errors', $errorsFilter, ['' => 'All health', 'only' => 'Errors only', 'clean' => 'Clean only'], 'Error filter');
-          $renderSelect('sort', $sortKey, ['newest' => 'Newest', 'fps_asc' => 'Lowest FPS', 'fps_desc' => 'Highest FPS', 'spikes_desc' => 'Most spikes', 'play_desc' => 'Longest play', 'errors_desc' => 'Errors first'], 'Sort order');
-        ?>
-        <wa-button type="submit" size="s" variant="neutral" appearance="filled">Apply</wa-button>
-        <?php if ($hasActiveFilters): ?><wa-button size="s" variant="neutral" appearance="plain" href="<?= ib_h($selfPath) ?>">Reset</wa-button><?php endif; ?>
-      </div>
-      <wa-details class="more-filters" appearance="plain" summary="More filters (ref, commit, preset, page size)"<?= $hasSecondaryFilters ? ' open' : '' ?>>
-        <div class="controls-row controls-secondary">
-          <?php
-            $renderSelect('ref', $refFilter, $mapOpts('All refs', $allRefs, '?ref='), 'Cohort ref filter');
-            $renderSelect('commit', $commitFilter, $mapOpts('All commits', $allCommits), 'Commit filter');
-            $renderSelect('preset', $presetFilter, $mapOpts('All presets', $allPresets), 'Preset filter');
-            $renderSelect('per_page', (string) $perPage, $perPageOpts, 'Rows per page', 'filter-select filter-per-page');
-          ?>
-        </div>
-      </wa-details>
-    </form>
+    <a class="kpi-cell kpi-link" href="<?= ib_h($errorsTabUrl) ?>" data-open-tab="errors" title="Open runtime &amp; FSM errors breakdown"><div class="kpi-lbl">Error Sessions</div><div class="kpi-val mono<?= $hasAnyIssues ? ' val-err' : '' ?>"><?= $errSessionsCount ?></div><div class="kpi-sub">JS/WebGL<?= $fsmSubParts ? (' &middot; ' . ib_h(implode(' · ', $fsmSubParts)) . ' ⚠') : ' &middot; click to inspect' ?></div></a>
   </section>
 
   <wa-tab-group id="dash-tabs" class="dash-tabs"<?= $activeTab !== '' ? (' active="' . ib_h($activeTab) . '"') : '' ?>>
     <wa-tab slot="nav" panel="sessions">Sessions <span class="tab-count mono"><?= $totalSessions ?></span></wa-tab>
     <wa-tab slot="nav" panel="replays">Replays <span class="tab-count mono"><?= (int) $totalReplays ?></span></wa-tab>
+    <wa-tab slot="nav" panel="errors">Errors <span class="tab-count mono<?= $anyIssueSessionsCount > 0 ? ' tab-count-err' : '' ?>" title="Distinct sessions with JS/WebGL or FSM anomalies"><?= $anyIssueSessionsCount ?></span><?php if ($fsmReplaysTotal > 0): ?><span class="tab-count mono tab-count-warn" title="Flagged FSM replays (ADR-0018)">+<?= $fsmReplaysTotal ?> rep</span><?php endif; ?></wa-tab>
     <wa-tab slot="nav" panel="builds">Builds <span class="tab-count mono"><?= count($versionGroups) ?></span></wa-tab>
     <wa-tab slot="nav" panel="hardware">Hardware <span class="tab-count mono"><?= count($hwGroups) ?></span></wa-tab>
     <wa-tab slot="nav" panel="cd">CD / RPi4 <span class="chip cd-tab-badge <?= ib_h($cdStatus['chipClass']) ?>"><?= ib_h($cdStatus['badgeLabel']) ?></span></wa-tab>
+
+    <section id="sessions-filter-bar" class="filter-bar tab-filter-bar"<?= ($activeTab === 'replays' || $activeTab === 'cd') ? ' hidden' : '' ?>>
+      <form method="get" id="filter-form" class="filter-form">
+        <input type="hidden" name="days" value="<?= (int) $days ?>"><input type="hidden" name="page" value="1" id="filter-page-input"><input type="hidden" name="tab" value="<?= ib_h($activeTab) ?>" id="filter-tab-input"<?= ($activeTab === '' || $activeTab === 'sessions') ? ' disabled' : '' ?>><?php if ($hwSplit): ?><input type="hidden" name="hw_split" value="1" id="filter-hw-split-input"<?= $activeTab === 'hardware' ? '' : ' disabled' ?>><?php endif; ?>
+        <div class="controls-row">
+          <wa-input class="filter-search" name="q" size="s" value="<?= ib_h($searchQuery) ?>" placeholder="Search GPU, device, commit, ref, error…" with-clear data-auto-clear-submit="1" aria-label="Search sessions"></wa-input>
+          <?php
+            $sessOnlyAttr = ' data-sessions-only="1"' . ($sessionsOnlyHidden ? ' hidden' : '');
+            $renderSelect('device', $deviceFilter, ['all' => 'All devices', 'mobile' => 'Mobile', 'tablet' => 'Tablet', 'desktop' => 'Desktop'], 'Device filter');
+            $renderSelect('ver', $versionFilter, $mapOpts('All versions', $allVersions, 'v'), 'Game version filter');
+            $renderSelect('outcome', $outcomeFilter, ['' => 'All outcomes', 'played' => 'Played only', 'VICTORY' => 'Victory', 'GAME_OVER' => 'Game Over', 'ATTRACT_ONLY' => 'Attract only'], 'Outcome filter');
+            $renderSelect('errors', $errorsFilter, ['' => 'All health', 'only' => 'Errors only', 'clean' => 'Clean only'], 'Error filter');
+            $renderSelect('sort', $sortKey, ['newest' => 'Newest', 'fps_asc' => 'Lowest FPS', 'fps_desc' => 'Highest FPS', 'spikes_desc' => 'Most spikes', 'play_desc' => 'Longest play', 'errors_desc' => 'Errors first'], 'Sort order', 'filter-select', $sessOnlyAttr);
+          ?>
+          <wa-button type="submit" size="s" variant="neutral" appearance="filled">Apply</wa-button>
+          <?php if ($hasActiveFilters): ?><wa-button size="s" variant="neutral" appearance="plain" href="<?= ib_h($selfPath) ?>?reset=1" data-reset-prefs="1">Reset</wa-button><?php endif; ?>
+        </div>
+        <wa-details class="more-filters" appearance="plain" summary="More filters (ref, commit, preset<?= $sessionsOnlyHidden ? '' : ', page size' ?>)"<?= $hasSecondaryFilters ? ' open' : '' ?>>
+          <div class="controls-row controls-secondary">
+            <?php
+              $renderSelect('ref', $refFilter, $mapOpts('All refs', $allRefs, '?ref='), 'Cohort ref filter');
+              $renderSelect('commit', $commitFilter, $mapOpts('All commits', $allCommits), 'Commit filter');
+              $renderSelect('preset', $presetFilter, $mapOpts('All presets', $allPresets), 'Preset filter');
+              $renderSelect('per_page', (string) $perPage, $perPageOpts, 'Rows per page', 'filter-select filter-per-page', $sessOnlyAttr);
+            ?>
+          </div>
+        </wa-details>
+      </form>
+    </section>
 
     <wa-tab-panel name="sessions">
       <div class="panel-surface">
@@ -329,6 +337,119 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
       </div>
     </wa-tab-panel>
 
+    <wa-tab-panel name="errors"<?= $errorDiagLoaded ? '' : ' data-lazy-tab="1"' ?>>
+      <div class="replays-stack">
+        <?php if (!$errorDiagLoaded): ?>
+        <div class="panel-surface">
+          <div class="panel-hdr"><span class="panel-title">Runtime &amp; FSM Diagnostics</span><a class="commit-link mono" href="<?= ib_h($errorsTabUrl) ?>">Load diagnostics &rarr;</a></div>
+          <div class="empty-cell"><wa-callout variant="neutral" size="s">Loading error &amp; FSM diagnostics for active filters&hellip; <a class="commit-link" href="<?= ib_h($errorsTabUrl) ?>">Open Errors tab</a></wa-callout></div>
+        </div>
+        <?php else: ?>
+        <div class="panel-surface">
+          <div class="panel-hdr">
+            <span class="panel-title">Runtime Error Signatures (JS &amp; WebGL)</span>
+            <span class="pager-meta mono"><?= count($errorDiag['runtimeGroups']) ?><?= $errorDiag['runtimeGroupsTruncated'] ? '+' : '' ?> signatures &middot; <?= $errSessionsCount ?> sessions<?php if ($errorDiag['runtimeGroupsTruncated']): ?> <span class="chip chip-warn limit-pill" data-limit-reached="runtime_groups">LIMIT_REACHED=<?= (int) $errorDiag['limit'] ?></span><?php endif; ?></span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Error Signature</th><th class="num">Sessions</th><th class="num">JS Err</th><th class="num">WebGL Lost</th><th>Versions</th><th>Devices</th><th>Last Seen (UTC)</th></tr></thead>
+              <tbody>
+                <?php if (!$errorDiag['runtimeGroups']) $renderEmpty(7, 'No JS or WebGL context-lost errors for current filters.'); ?>
+                <?php foreach ($errorDiag['runtimeGroups'] as $eg): ?>
+                <tr>
+                  <td class="err-msg mono"><span class="val-err"><?= ib_h($eg['error_msg']) ?></span></td>
+                  <td class="num mono"><?= (int) $eg['sessions'] ?></td>
+                  <td class="num mono"><?= (int) $eg['js_hits'] ?></td>
+                  <td class="num mono"><?= (int) $eg['gl_hits'] ?></td>
+                  <td class="mono"><div class="preset-chips"><?php foreach ($eg['versions'] as $ev): ?><span class="chip"><?= ib_h($ev === 'dev' ? 'dev' : ('v' . $ev)) ?></span><?php endforeach; ?><?php if (!$eg['versions']): ?><span class="mut">—</span><?php endif; ?></div></td>
+                  <td class="mono"><?= ib_h(implode(', ', $eg['devices']) ?: '—') ?></td>
+                  <td class="mono mut"><?= ib_h(substr($eg['last_seen_at'], 5, 11)) ?></td>
+                </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-surface">
+          <div class="panel-hdr">
+            <span class="panel-title">Recent Runtime Error Sessions</span>
+            <span class="pager-meta mono">Showing <?= count($errorDiag['runtimeSessions']) ?> of <?= $errSessionsCount ?><?php if ($errorDiag['runtimeSessionsTruncated']): ?> <span class="chip chip-warn limit-pill" data-limit-reached="runtime_sessions">LIMIT_REACHED=<?= (int) $errorDiag['limit'] ?></span><?php endif; ?></span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Time (UTC)</th><th>Error</th><th>Build</th><th>Device / GPU</th><th>Preset</th><th>Outcome / Play</th><th class="num">Hits</th><th></th></tr></thead>
+              <tbody>
+                <?php if (!$errorDiag['runtimeSessions']) $renderEmpty(8, 'No runtime error sessions match current filters.'); ?>
+                <?php foreach ($errorDiag['runtimeSessions'] as $eIdx => $es):
+                  $eDetailId = 'err-sess-detail-' . (int) $eIdx;
+                  $eMsg = (string) ($es['last_error'] ?: ((int) $es['webgl_context_lost'] > 0 ? 'webglcontextlost' : 'Unknown JS error'));
+                  $eOut = (string) ($es['last_outcome'] ?: 'UNKNOWN');
+                ?>
+                <tr>
+                  <td class="mono"><?= ib_h(substr((string) $es['last_seen_at'], 5, 11)) ?><br><span class="mut"><?= ib_h(substr((string) $es['session_id'], 0, 12)) ?></span></td>
+                  <td class="err-msg mono"><span class="val-err"><?= ib_h($eMsg) ?></span></td>
+                  <td class="mono"><?= !empty($es['app_version']) ? '<span class="chip">v' . ib_h($es['app_version']) . '</span>' : '<span class="mut">—</span>' ?><?php if (!empty($es['git_sha'])): ?><br><span class="mut"><?= ib_h($es['git_sha']) ?></span><?php endif; ?></td>
+                  <td><span class="primary-txt"><?= ib_h($es['device_model'] ?: trim(((string) $es['platform']) . ' ' . ((string) $es['device_type']))) ?></span><br><span class="mut gpu" title="<?= ib_h($es['gpu_renderer'] ?: 'Unknown GPU') ?>"><?= ib_h($es['gpu_renderer'] ?: 'Unknown GPU') ?></span></td>
+                  <td class="mono"><span class="chip"><?= ib_h($es['preset_current']) ?></span></td>
+                  <td><span class="chip <?= $outcomeChip($eOut) ?>"><?= ib_h($eOut) ?></span><br><span class="mut mono"><?= number_format((float) $es['playing_sec'], 0) ?>s &middot; S<?= (int) $es['max_level'] ?>P<?= (int) $es['max_phase'] ?></span></td>
+                  <td class="num mono"><span class="val-err">JS:<?= (int) $es['js_errors'] ?></span><br><span class="mut">GL:<?= (int) $es['webgl_context_lost'] ?></span></td>
+                  <td class="num"><wa-button size="s" variant="neutral" appearance="plain" data-toggle-detail="<?= ib_h($eDetailId) ?>" aria-expanded="false" aria-controls="<?= ib_h($eDetailId) ?>">JSON</wa-button></td>
+                </tr>
+                <?php $renderJsonRow($eDetailId, 8, 'Error Session', (string) $es['session_id'], 'err-sess-json-' . (int) $eIdx, $es, 'delete', 'session_id', 'Delete session', 'Delete this telemetry session?', $csrfToken); ?>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-surface">
+          <div class="panel-hdr">
+            <span class="panel-title">FSM Transition Anomalies (ADR-0018)</span>
+            <span class="pager-meta mono"><?= count($errorDiag['fsmReplays']) ?>/<?= $fsmReplaysTotal ?> replays &middot; <?= count($errorDiag['fsmSessions']) ?>/<?= $fsmAnomSessionsCount ?> sessions<?php if ($errorDiag['fsmReplaysTruncated'] || $errorDiag['fsmSessionsTruncated']): ?> <span class="chip chip-warn limit-pill" data-limit-reached="fsm">LIMIT_REACHED=<?= (int) $errorDiag['limit'] ?></span><?php endif; ?></span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Time (UTC)</th><th>Source</th><th>Sector / Mode</th><th>Detail &amp; Masks</th><th class="num">Skips / Dbg</th><th class="num">Anom</th><th class="num">Actions</th></tr></thead>
+              <tbody>
+                <?php if (!$errorDiag['fsmReplays'] && !$errorDiag['fsmSessions']) $renderEmpty(7, 'Zero FSM transition anomalies detected for current window.'); ?>
+                <?php foreach ($errorDiag['fsmReplays'] as $frIdx => $fr):
+                  $frId = (string) $fr['id'];
+                  $frDetailId = 'fsm-rep-detail-' . (int) $frIdx;
+                ?>
+                <tr>
+                  <td class="mono"><?= ib_h(substr((string) $fr['created_at'], 5, 11)) ?><br><span class="mut"><?= ib_h(substr($frId, 0, 10)) ?></span></td>
+                  <td><span class="chip chip-warn">REPLAY</span> <?php if (!empty($fr['app_version'])): ?><span class="chip">v<?= ib_h($fr['app_version']) ?></span><?php endif; ?></td>
+                  <td><span class="chip"><?= ib_h(ib_replay_sector_label((int) $fr['sector_id'])) ?></span> <span class="chip chip-subtle"><?= ib_h((string) ($fr['run_mode'] ?? 'campaign')) ?></span></td>
+                  <td class="mono"><span class="chip <?= $outcomeChip((string) $fr['outcome']) ?>"><?= ib_h((string) $fr['outcome']) ?></span> <span class="mut"><?= ib_h((string) ($fr['transition_masks'] ?: 'no masks')) ?></span></td>
+                  <td class="num mono">skip:<?= (int) ($fr['skipped_ticks'] ?? 0) ?> &middot; dbg:<?= (int) ($fr['debug_jump_ticks'] ?? 0) ?></td>
+                  <td class="num mono"><span class="val-err"><?= (int) ($fr['transition_anomalies'] ?? 0) ?></span></td>
+                  <td class="num"><div class="replay-actions"><wa-button size="s" variant="brand" appearance="filled" href="<?= ib_h('../index.html?replay=cloud:' . rawurlencode($frId) . '&scope=admin') ?>" target="_blank" rel="noopener" data-fsm-replay-watch="<?= ib_h($frId) ?>">Watch</wa-button><wa-button size="s" variant="neutral" appearance="plain" data-toggle-detail="<?= ib_h($frDetailId) ?>" aria-expanded="false" aria-controls="<?= ib_h($frDetailId) ?>">JSON</wa-button></div></td>
+                </tr>
+                <?php $renderJsonRow($frDetailId, 7, 'Flagged Replay', $frId, 'fsm-rep-json-' . (int) $frIdx, $fr, 'delete_replay', 'replay_id', 'Delete replay', 'Permanently delete this replay?', $csrfToken, 'data-delete-replay', '', 'fsm-rep-cli-' . (int) $frIdx, 'task replay:audit:transitions CLI_ARGS="iron-bastion-' . $frId . '.ibr2"'); ?>
+                <?php endforeach; ?>
+                <?php foreach ($errorDiag['fsmSessions'] as $fsIdx => $fs):
+                  $fsDetailId = 'fsm-sess-detail-' . (int) $fsIdx;
+                ?>
+                <tr>
+                  <td class="mono"><?= ib_h(substr((string) $fs['last_seen_at'], 5, 11)) ?><br><span class="mut"><?= ib_h(substr((string) $fs['session_id'], 0, 12)) ?></span></td>
+                  <td><span class="chip chip-warn">SESSION</span> <?php if (!empty($fs['app_version'])): ?><span class="chip">v<?= ib_h($fs['app_version']) ?></span><?php endif; ?></td>
+                  <td><span class="primary-txt"><?= ib_h($fs['device_model'] ?: trim(((string) $fs['platform']) . ' ' . ((string) $fs['device_type']))) ?></span></td>
+                  <td class="mono"><span class="val-err"><?= ib_h((string) ($fs['last_transition_anomaly'] ?: 'TRANSITION_ANOMALY')) ?></span><br><span class="mut"><?= ib_h((string) ($fs['transition_masks'] ?: '—')) ?></span></td>
+                  <td class="num mono">skip:<?= (int) ($fs['skipped_transitions'] ?? 0) ?></td>
+                  <td class="num mono"><span class="val-err"><?= (int) ($fs['transition_anomalies'] ?? 0) ?></span></td>
+                  <td class="num"><wa-button size="s" variant="neutral" appearance="plain" data-toggle-detail="<?= ib_h($fsDetailId) ?>" aria-expanded="false" aria-controls="<?= ib_h($fsDetailId) ?>">JSON</wa-button></td>
+                </tr>
+                <?php $renderJsonRow($fsDetailId, 7, 'FSM Session', (string) $fs['session_id'], 'fsm-sess-json-' . (int) $fsIdx, $fs, 'delete', 'session_id', 'Delete session', 'Delete this telemetry session?', $csrfToken); ?>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <?php endif; ?>
+      </div>
+    </wa-tab-panel>
+
     <wa-tab-panel name="builds">
       <div class="panel-surface">
         <div class="panel-hdr"><span class="panel-title">Build &amp; Release Breakdown</span><span class="pager-meta">Click a commit to filter sessions</span></div>
@@ -359,20 +480,29 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
 
     <wa-tab-panel name="hardware">
       <div class="panel-surface">
-        <div class="panel-hdr"><span class="panel-title">Hardware &amp; GPU Breakdown</span><span class="pager-meta mono"><?= count($hwGroups) ?> profiles</span></div>
+        <div class="panel-hdr">
+          <span class="panel-title">Hardware &amp; GPU Breakdown</span>
+          <div class="detail-meta">
+            <nav class="seg-group" aria-label="Hardware grouping mode">
+              <a class="seg-btn<?= !$hwSplit ? ' is-active' : '' ?>" href="<?= ib_h($hwModeUrl(false)) ?>" data-hw-split="0">By device (<?= (int) $hwDeviceCount ?>)</a>
+              <a class="seg-btn<?= $hwSplit ? ' is-active' : '' ?>" href="<?= ib_h($hwModeUrl(true)) ?>" data-hw-split="1">Split by preset (<?= (int) $hwSplitCount ?>)</a>
+            </nav>
+          </div>
+        </div>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>GPU Renderer</th><th>Device / OS</th><th>Preset</th><th class="num">Sess</th><th class="num">Avg FPS</th><th class="num">1% Low</th><th class="num">Spikes</th><th class="num">Boot TTI</th><th class="num">Min Res</th><th class="num">Aud Drop</th><th class="num">Play min</th></tr></thead>
+            <thead><tr><th>GPU Renderer</th><th>Device / OS</th><th><?= $hwSplit ? 'Preset' : 'Presets' ?></th><th class="num">Sess</th><th class="num">Avg FPS</th><th class="num">1% Low</th><th class="num">Spikes</th><th class="num">Boot TTI</th><th class="num">Min Res</th><th class="num">Aud Drop</th><th class="num">Play min</th></tr></thead>
             <tbody>
               <?php if (!$hwGroups) $renderEmpty(11, 'No hardware profiles for current filters.'); ?>
               <?php foreach ($hwGroups as $g):
                 [$fps, $low1] = $g['fps_n'] > 0 ? [$g['fps_sum'] / $g['fps_n'], $g['low1_sum'] / $g['fps_n']] : [0.0, 0.0];
                 $boot = $g['boot_n'] > 0 ? $g['boot_sum'] / $g['boot_n'] : 0.0;
+                $hwFilterUrl = '?' . http_build_query(array_merge($filterParams, ['q' => $g['gpu'], 'tab' => 'sessions', 'page' => '1'])) . '#sessions';
               ?>
               <tr>
-                <td><span class="gpu" title="<?= ib_h($g['gpu']) ?>"><?= ib_h($g['gpu']) ?></span></td>
+                <td><a class="commit-link gpu" href="<?= ib_h($hwFilterUrl) ?>" title="Filter sessions by GPU: <?= ib_h($g['gpu']) ?>"><?= ib_h($g['gpu']) ?></a></td>
                 <td><?= ib_h($g['model']) ?></td>
-                <td class="mono"><span class="chip"><?= ib_h($g['preset']) ?></span></td>
+                <td class="mono"><div class="preset-chips"><?php foreach ($g['presets'] as $p): ?><span class="chip"><?= ib_h($p) ?></span><?php endforeach; ?><?php if (!$g['presets']): ?><span class="mut">—</span><?php endif; ?></div></td>
                 <td class="num mono"><?= (int) $g['count'] ?></td>
                 <td class="num mono"><?php $renderFps($fps); ?></td>
                 <td class="num mono"><?php $renderFps($low1); ?></td>
