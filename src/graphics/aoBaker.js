@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../core/triangleBvh.js';
 import { clamp } from '../core/math.js';
 
 const [_vA, _vB, _vC, _e1, _e2, _triN] = Array.from({ length: 6 }, () => new THREE.Vector3());
@@ -251,6 +252,7 @@ export function inspectGroupVertexAO(root, worldPoint, options = {}) {
   const { rays, occSum } = collectDiscOcclusionRays(discs, len, vtx, opts.radius);
   const { structAo, hemiAo, groundAo, finalAo } = evalVertexAoComponents(occSum, vtx.pos[1], vtx.norm[1], opts);
   return {
+    mode: 'vertex',
     origin: vtx.pos,
     normal: vtx.norm,
     radius: opts.radius,
@@ -261,5 +263,149 @@ export function inspectGroupVertexAO(root, worldPoint, options = {}) {
     finalAo,
     totalDiscs: rays.length,
     rays: rays.slice(0, opts.maxRays),
+  };
+}
+
+function buildEntriesBvh(entries) {
+  let count = 0;
+  for (const { geo } of entries) {
+    const idx = geo.index;
+    count += Math.floor((idx ? idx.count : geo.attributes.position.count) / 3);
+  }
+  const [v0, v1, v2, norm] = Array.from({ length: 4 }, () => new Float32Array(count * 3));
+  const flags = new Uint8Array(count).fill(TRI_FLAG_SOLID);
+  const [a, b, c, ab, ac, fn] = Array.from({ length: 6 }, () => new THREE.Vector3());
+  let t = 0;
+  for (const { geo, mat } of entries) {
+    const [pos, idx] = [geo.attributes.position, geo.index];
+    const nTris = Math.floor((idx ? idx.count : pos.count) / 3);
+    for (let i = 0; i < nTris; i++) {
+      const [i0, i1, i2] = idx
+        ? [idx.getX(i * 3), idx.getX(i * 3 + 1), idx.getX(i * 3 + 2)]
+        : [i * 3, i * 3 + 1, i * 3 + 2];
+      a.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+      b.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+      c.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+      fn.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+      const area2 = fn.length();
+      if (area2 < 1e-6) continue;
+      fn.divideScalar(area2);
+      const o = t * 3;
+      [v0[o], v0[o + 1], v0[o + 2]] = [a.x, a.y, a.z];
+      [v1[o], v1[o + 1], v1[o + 2]] = [b.x, b.y, b.z];
+      [v2[o], v2[o + 1], v2[o + 2]] = [c.x, c.y, c.z];
+      [norm[o], norm[o + 1], norm[o + 2]] = [fn.x, fn.y, fn.z];
+      t++;
+    }
+  }
+  return buildTriangleBvh({
+    count: t,
+    v0: v0.subarray(0, t * 3),
+    v1: v1.subarray(0, t * 3),
+    v2: v2.subarray(0, t * 3),
+    norm: norm.subarray(0, t * 3),
+    flags: flags.subarray(0, t),
+  });
+}
+
+function traceInspectRay(bvh, orig, dir, opts) {
+  const { maxDist, contactDist, groundPlane } = opts;
+  const hit = raycastBvh(bvh, orig[0], orig[1], orig[2], dir[0], dir[1], dir[2], maxDist, true);
+  if (hit) {
+    const fall = 1 - hit.t / maxDist;
+    const tight = hit.t < contactDist ? 1 - hit.t / contactDist : 0;
+    return {
+      hit: true,
+      dist: hit.t,
+      occBroad: fall * Math.sqrt(fall),
+      occContact: tight * tight,
+      target: [orig[0] + dir[0] * hit.t, orig[1] + dir[1] * hit.t, orig[2] + dir[2] * hit.t],
+    };
+  }
+  let occBroad = 0;
+  let len = Math.min(maxDist * 0.42, 2.4);
+  if (groundPlane && dir[1] < -0.02 && orig[1] > groundPlane.y) {
+    const tG = (groundPlane.y - orig[1]) / dir[1];
+    if (tG < maxDist) {
+      const fall = 1 - tG / maxDist;
+      occBroad = groundPlane.strength * fall * fall;
+      len = Math.min(tG, len);
+    }
+  }
+  return {
+    hit: false,
+    dist: len,
+    occBroad,
+    occContact: 0,
+    target: [orig[0] + dir[0] * len, orig[1] + dir[1] * len, orig[2] + dir[2] * len],
+  };
+}
+
+/** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`). */
+export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
+  const opts = {
+    nRays: 64,
+    maxDist: 7.0,
+    contactDist: 1.8,
+    broadWeight: 2.1,
+    contactWeight: 2.8,
+    rayBias: 0.04,
+    hemiFloor: 0.78,
+    minAo: 0.12,
+    groundPlane: { y: 0, strength: 0.36 },
+    sampledMapAo: null,
+    ...options,
+  };
+  const entries = collectOpaqueEntries(root, opts.skipMaterials);
+  if (!entries.length) return null;
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const localHit = worldPoint.clone().applyMatrix4(invRoot);
+  const localNorm = opts.worldNormal
+    ? opts.worldNormal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(invRoot)).normalize()
+    : new THREE.Vector3(0, 1, 0);
+  const [nx, ny, nz] = [localNorm.x, localNorm.y, localNorm.z];
+  const [upX, upY] = Math.abs(ny) < 0.9 ? [0, 1] : [1, 0];
+  let [tx, ty, tz] = [upY * nz, -upX * nz, upX * ny - upY * nx];
+  const tLen = Math.hypot(tx, ty, tz) || 1;
+  [tx, ty, tz] = [tx / tLen, ty / tLen, tz / tLen];
+  const [bx, by, bz] = [ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
+
+  const bvh = buildEntriesBvh(entries);
+  const orig = [localHit.x + nx * opts.rayBias, localHit.y + ny * opts.rayBias, localHit.z + nz * opts.rayBias];
+  const phi = Math.PI * (3 - Math.sqrt(5));
+  const rays = [];
+  let [occBroadSum, occContactSum, hitCount] = [0, 0, 0];
+  for (let i = 0; i < opts.nRays; i++) {
+    const u = (i + 0.5) / opts.nRays;
+    const r = Math.sqrt(u);
+    const th = i * phi;
+    const [lx, ly, lz] = [r * Math.cos(th), r * Math.sin(th), Math.sqrt(Math.max(0, 1 - u))];
+    const dir = [tx * lx + bx * ly + nx * lz, ty * lx + by * ly + ny * lz, tz * lx + bz * ly + nz * lz];
+    const res = traceInspectRay(bvh, orig, dir, opts);
+    occBroadSum += res.occBroad;
+    occContactSum += res.occContact;
+    if (res.hit) hitCount++;
+    rays.push({ target: res.target, occ: res.occBroad + res.occContact, hit: res.hit, dist: res.dist });
+  }
+  const structAo = Math.exp(
+    -((occBroadSum / opts.nRays) * opts.broadWeight + (occContactSum / opts.nRays) * opts.contactWeight)
+  );
+  const hemiAo = opts.hemiFloor + (1 - opts.hemiFloor) * (ny * 0.5 + 0.5);
+  const finalAo = Math.min(1, Math.max(opts.minAo, structAo * hemiAo));
+  rays.sort((a, b) => Number(b.hit) - Number(a.hit) || b.occ - a.occ);
+  return {
+    mode: 'bvh-pixel',
+    origin: orig,
+    normal: [nx, ny, nz],
+    radius: opts.maxDist,
+    bakedAo: opts.sampledMapAo,
+    structAo,
+    hemiAo,
+    groundAo: 1,
+    finalAo,
+    hitCount,
+    nRays: opts.nRays,
+    totalDiscs: hitCount,
+    rays,
   };
 }

@@ -19,6 +19,7 @@ import {
   bakeAssemblyVertexAO,
   bakeGroupVertexAO,
   inspectGroupVertexAO,
+  inspectGroupBakedAoRays,
   getAoBakeStats,
   resetAoBakeStats,
 } from '../src/graphics/aoBaker.js';
@@ -38,7 +39,7 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { spawnCorridorScenery, createRadarBastion } from '../src/entities/scenery.js';
+import { spawnCorridorScenery, createRadarBastion, createOffshoreOilRig } from '../src/entities/scenery.js';
 import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
@@ -659,9 +660,12 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
   assert.equal(tex.radarBastionAoMap.format, THREE.RedFormat);
+  assert.equal(tex.oilRigAoMap.format, THREE.RedFormat);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radomeMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+  assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.oilRigAoMap);
 
   const failLoader = {
     load(_url, _onLoad, _onProg, onErr) {
@@ -719,4 +723,36 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     FALLBACK_BAKED_AO_R8
   );
   assert.equal(bindBakedAoAtlasToMaterials([null, {}], arwingTex.arwingAoMap), 0);
+});
+
+test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array([40, 0, 0, 255, 200, 0, 0, 255, 90, 0, 0, 255, 250, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+  const oilRig = createOffshoreOilRig(mats, 0);
+  const oilRigMeshes = oilRig.userData.lod0Root.children.filter((c) => c.material === mats.oilRigMat);
+  assert.equal(oilRigMeshes.length, 2);
+  const bakedRigMeshes = oilRigMeshes.filter((m) => m.geometry.attributes.aAoUv);
+  assert.equal(bakedRigMeshes.length, 1);
+  assert.equal(bakedRigMeshes[0].userData.aoAtlasId, 's1_oil_rig_ao');
+  assert.deepEqual(validateBakedAoBindings(oilRig), []);
+  tex.oilRigAoMap.name = 'wrong_oil_rig_ao';
+  assert.equal(validateBakedAoBindings(oilRig).length, 1);
+  tex.oilRigAoMap.name = 's1_oil_rig_ao';
+  const bvhProbe = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.5, 13.71, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.62,
+  });
+  assert.ok(bvhProbe && bvhProbe.mode === 'bvh-pixel' && bvhProbe.nRays === 64);
+  assert.equal(bvhProbe.rays.length, 64);
+  assert.equal(bvhProbe.bakedAo, 0.62);
+  assert.ok(bvhProbe.hitCount > 0 && bvhProbe.finalAo >= 0.12 && bvhProbe.finalAo <= 1);
+  assert.equal(inspectGroupBakedAoRays(new THREE.Group(), new THREE.Vector3()), null);
 });

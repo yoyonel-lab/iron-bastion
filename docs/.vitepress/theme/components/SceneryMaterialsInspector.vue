@@ -322,6 +322,35 @@ function clearAoProbe() {
   aoRayGroup = null;
 }
 
+function sampleBakedAoTexel(hit) {
+  const geo = hit.object?.geometry;
+  const aAoUv = geo?.attributes?.aAoUv;
+  const u = hit.object?.material?.userData?.bakedAoUniforms;
+  const tex = u?.uBakedAoWeight?.value > 0.5 ? u.uBakedAoMap?.value : null;
+  if (!aAoUv || !tex?.image?.data || !hit.face) return null;
+  const pos = geo.attributes.position;
+  const invMat = new THREE.Matrix4().copy(hit.object.matrixWorld).invert();
+  const localPt = hit.point.clone().applyMatrix4(invMat);
+  const tri = new THREE.Triangle(
+    new THREE.Vector3().fromBufferAttribute(pos, hit.face.a),
+    new THREE.Vector3().fromBufferAttribute(pos, hit.face.b),
+    new THREE.Vector3().fromBufferAttribute(pos, hit.face.c)
+  );
+  const bary = new THREE.Vector3();
+  tri.getBarycoord(localPt, bary);
+  const uCoord =
+    aAoUv.getX(hit.face.a) * bary.x + aAoUv.getX(hit.face.b) * bary.y + aAoUv.getX(hit.face.c) * bary.z;
+  const vCoord =
+    aAoUv.getY(hit.face.a) * bary.x + aAoUv.getY(hit.face.b) * bary.y + aAoUv.getY(hit.face.c) * bary.z;
+  if (uCoord <= 0.0005) return null;
+  const { width: w, height: h, data } = tex.image;
+  const px = Math.max(0, Math.min(w - 1, Math.floor(uCoord * w)));
+  const pyRaw = Math.max(0, Math.min(h - 1, Math.floor(vCoord * h)));
+  const py = tex.flipY ? h - 1 - pyRaw : pyRaw;
+  const stride = data.length >= w * h * 4 ? 4 : 1;
+  return data[(py * w + px) * stride] / 255;
+}
+
 function renderAoProbeOverlay(probe) {
   clearAoProbe();
   if (!probe || !currentGroup || !THREE) return;
@@ -329,21 +358,24 @@ function renderAoProbeOverlay(probe) {
   const [ox, oy, oz] = probe.origin;
   const [nx, ny, nz] = probe.normal;
   const marker = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0x22d3ee, depthTest: false })
+    new THREE.SphereGeometry(0.15, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, depthTest: true, depthWrite: true })
   );
   marker.position.set(ox, oy, oz);
-  marker.renderOrder = 999;
   g.add(marker);
 
-  const pos = [ox, oy, oz, ox + nx * 1.8, oy + ny * 1.8, oz + nz * 1.8];
+  const pos = [ox, oy, oz, ox + nx * 1.6, oy + ny * 1.6, oz + nz * 1.6];
   const col = [0.22, 0.74, 0.97, 0.22, 0.74, 0.97];
+  const isBvh = probe.mode === 'bvh-pixel';
   const maxOcc = Math.max(0.06, probe.rays[0]?.occ || 0.06);
   for (const r of probe.rays) {
-    const t = Math.min(1, r.occ / maxOcc);
-    const cr = 0.2 + 0.8 * t;
-    const cg = 0.85 * (1 - t * 0.72);
-    const cb = 0.25 * (1 - t);
+    let cr, cg, cb;
+    if (isBvh && !r.hit) {
+      [cr, cg, cb] = [0.18, 0.72, 0.48];
+    } else {
+      const t = Math.min(1, r.occ / maxOcc);
+      [cr, cg, cb] = [0.25 + 0.75 * t, 0.82 * (1 - t * 0.74), 0.22 * (1 - t)];
+    }
     pos.push(ox, oy, oz, r.target[0], r.target[1], r.target[2]);
     col.push(cr, cg, cb, cr, cg, cb);
   }
@@ -352,9 +384,8 @@ function renderAoProbeOverlay(probe) {
   lineGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   const lines = new THREE.LineSegments(
     lineGeo,
-    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.92, depthTest: false })
+    new THREE.LineBasicMaterial({ vertexColors: true, depthTest: true, depthWrite: true })
   );
-  lines.renderOrder = 998;
   g.add(lines);
   currentGroup.add(g);
   aoRayGroup = g;
@@ -375,13 +406,23 @@ function pickAoVertexAtClient(clientX, clientY) {
   });
   const hits = raycaster.intersectObjects(targets, false);
   if (!hits.length) return;
-  const worldNormal = hits[0].face?.normal
-    ? hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld).normalize()
+  const hit = hits[0];
+  const worldNormal = hit.face?.normal
+    ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
     : null;
-  const probe = aoBakerModule.inspectGroupVertexAO(currentGroup, hits[0].point, {
-    ...(currentGroup.userData?.aoBakeOpts || {}),
-    worldNormal,
-  });
+  const sampledMapAo = sampleBakedAoTexel(hit);
+  const probe =
+    sampledMapAo !== null
+      ? aoBakerModule.inspectGroupBakedAoRays(currentGroup, hit.point, {
+          worldNormal,
+          maxDist: selectedId.value === 'radar' ? 6.5 : 7.5,
+          groundPlane: { y: 0, strength: selectedId.value === 'radar' ? 0.35 : 0.38 },
+          sampledMapAo,
+        })
+      : aoBakerModule.inspectGroupVertexAO(currentGroup, hit.point, {
+          ...(currentGroup.userData?.aoBakeOpts || {}),
+          worldNormal,
+        });
   renderAoProbeOverlay(probe);
 }
 
@@ -486,7 +527,14 @@ onMounted(async () => {
   if (studioLights.key) {
     studioLights.key.castShadow = true;
     studioLights.key.shadow.mapSize.set(1024, 1024);
-    Object.assign(studioLights.key.shadow.camera, { near: 5, far: 180, left: -34, right: 34, top: 34, bottom: -34 });
+    Object.assign(studioLights.key.shadow.camera, {
+      near: 5,
+      far: 180,
+      left: -34,
+      right: 34,
+      top: 34,
+      bottom: -34,
+    });
     studioLights.key.shadow.bias = -0.0006;
     studioLights.key.shadow.normalBias = 0.08;
   }
@@ -531,6 +579,7 @@ onMounted(async () => {
     texMod.hydrateBakedAoAtlases(textures, materials, {
       urls: {
         s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
+        s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
       },
     }),
   ]);
@@ -636,14 +685,25 @@ onBeforeUnmount(() => {
       <div ref="viewportRef" class="smi-viewport" />
       <div v-if="aoView === 'debug'" class="smi-ao-chip">
         <template v-if="aoProbeInfo">
-          <span>
-            AO {{ (aoProbeInfo.bakedAo ?? aoProbeInfo.finalAo).toFixed(2) }} (struct
+          <span v-if="aoProbeInfo.mode === 'bvh-pixel'">
+            BVH Pixel · Map R8 {{ aoProbeInfo.bakedAo.toFixed(2) }} · Raytrace
+            {{ aoProbeInfo.finalAo.toFixed(2) }} ({{ aoProbeInfo.hitCount }}/{{ aoProbeInfo.nRays }} hits · struct
+            {{ aoProbeInfo.structAo.toFixed(2) }} · hemi {{ aoProbeInfo.hemiAo.toFixed(2) }} · R={{
+              aoProbeInfo.radius
+            }}m)
+          </span>
+          <span v-else>
+            Vertex AO {{ (aoProbeInfo.bakedAo ?? aoProbeInfo.finalAo).toFixed(2) }} (struct
             {{ aoProbeInfo.structAo.toFixed(2) }} · hemi {{ aoProbeInfo.hemiAo.toFixed(2) }} · sol
-            {{ aoProbeInfo.groundAo.toFixed(2) }}) · {{ aoProbeInfo.totalDiscs }} disques (R={{ aoProbeInfo.radius }}m)
+            {{ aoProbeInfo.groundAo.toFixed(2) }}) · {{ aoProbeInfo.totalDiscs }} disques (R={{
+              aoProbeInfo.radius
+            }}m)
           </span>
           <button class="smi-ao-clear" @click="clearAoProbe">✕</button>
         </template>
-        <span v-else>Mode AO Debug : cliquez sur le modèle pour visualiser les rayons d'occlusion (Bunnell)</span>
+        <span v-else
+          >Mode AO Debug : cliquez sur le modèle pour tracer les rayons d'occlusion (BVH R8 / Vertex)</span
+        >
       </div>
       <div class="smi-hud">
         <span>{{ selectedItem.label }}</span>
