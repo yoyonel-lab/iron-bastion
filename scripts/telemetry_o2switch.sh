@@ -47,6 +47,24 @@ case "${ACTION}" in
     chmod 600 "${LOCAL_DB_PATH}"
     echo "Pulled telemetry snapshot -> .telemetry/telemetry.sqlite ($(wc -c < "${LOCAL_DB_PATH}") bytes)"
     ;;
+  pull-replays)
+    "${BASH_SOURCE[0]}" pull
+    HAS_REPLAYS="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'if [ -d "$HOME/iron-bastion-data/replays" ]; then echo 1; else echo 0; fi')"
+    if [[ "${HAS_REPLAYS}" != "1" ]]; then
+      echo "No remote replays directory yet at \$HOME/iron-bastion-data/replays" >&2
+      exit 0
+    fi
+    TMP_DIR="${LOCAL_DB_DIR}/replays.pull.$$"
+    mkdir -p "${TMP_DIR}"
+    chmod 700 "${TMP_DIR}"
+    trap 'rm -rf "${TMP_DIR}" >/dev/null 2>&1 || true' EXIT
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'tar -C "$HOME/iron-bastion-data" -cf - replays' | tar -C "${TMP_DIR}" -xf -
+    rm -rf "${LOCAL_DB_DIR}/replays"
+    mv "${TMP_DIR}/replays" "${LOCAL_DB_DIR}/replays"
+    chmod -R u+rwX,go-rwx "${LOCAL_DB_DIR}/replays"
+    COUNT="$(find "${LOCAL_DB_DIR}/replays" -type f -name '*.ibr2' | wc -l | tr -d ' ')"
+    echo "Pulled ${COUNT} replay blob(s) -> .telemetry/replays/"
+    ;;
   init-token)
     FLAG="${2:-}"
     RESULT="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
@@ -80,7 +98,7 @@ case "${ACTION}" in
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'php public_html/iron-bastion/api/migrate.php up'
     ;;
   *)
-    echo "Usage: $0 {pull|init-token [--rotate]|migrate|migrate-status}" >&2
+    echo "Usage: $0 {pull|pull-replays|init-token [--rotate]|migrate|migrate-status}" >&2
     exit 1
     ;;
 esac

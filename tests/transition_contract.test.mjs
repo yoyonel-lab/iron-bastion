@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { auditSqliteReplays, collectTargets } from '../scripts/audit_transitions.mjs';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { FIXED_DT } from '../src/core/math.js';
@@ -407,4 +412,63 @@ test('Committed campaign.ibr2 passes headless transition audit across S1, S2, an
   assert.equal(flagScan.debugJumpTicks, 0);
   assert.equal(metaCheck.ok, true);
   assert.equal(createGameFsm({ state: { level: 1 } }).getLedger().startLevel, 1);
+});
+
+test('audit_transitions recursively scans sharded dirs and audits SQLite snapshots with path-traversal guard', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-audit-prod-'));
+  try {
+    const shardDir = path.join(tmp, 'replays', 'ab');
+    fs.mkdirSync(shardDir, { recursive: true });
+    const n = 45;
+    const bin = encodeReplayBinary({
+      seed: 777,
+      startLevel: 1,
+      totalTicks: n,
+      sx: new Int16Array(n),
+      sy: new Int16Array(n),
+      boost: new Uint8Array(n),
+      brake: new Uint8Array(n),
+      flags: new Uint16Array(n),
+      meta: { endFsm: 'CORRIDOR_PLAY', finalScore: 0 },
+    });
+    const expectedScore = verifyReplayHeadless(decodeReplayBinary(bin)).actual.score;
+    const relPath = 'replays/ab/abc123.ibr2';
+    fs.writeFileSync(path.join(tmp, relPath), bin);
+
+    assert.deepEqual(collectTargets([path.join(tmp, 'replays')]), [path.join(tmp, relPath)]);
+
+    const dbPath = path.join(tmp, 'telemetry.sqlite');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE replays (
+      id TEXT, run_id TEXT, created_at TEXT, app_version TEXT, git_sha TEXT,
+      sector_id INTEGER, outcome TEXT, score INTEGER, total_ticks INTEGER, file_relpath TEXT
+    )`);
+    const ins = db.prepare('INSERT INTO replays VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    ins.run(
+      'r_ok_01',
+      'run_1',
+      '2026-12-14T10:00:00Z',
+      '0.22.0',
+      'ce27514',
+      1,
+      'CORRIDOR_PLAY',
+      expectedScore,
+      n,
+      relPath
+    );
+    ins.run('r_tr_02', 'run_2', '2026-12-14T09:00:00Z', '0.22.0', 'ce27514', 1, 'ABORT', 0, n, '../escape.ibr2');
+    db.close();
+
+    const reports = auditSqliteReplays(dbPath, tmp);
+    assert.equal(reports.length, 2);
+    assert.equal(reports[0].id, 'r_ok_01');
+    assert.equal(reports[0].ok, true);
+    assert.equal(reports[0].missingBlob, false);
+    assert.equal(reports[0].scoreParity, true);
+    assert.equal(reports[1].id, 'r_tr_02');
+    assert.equal(reports[1].missingBlob, true);
+    assert.equal(reports[1].ok, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
