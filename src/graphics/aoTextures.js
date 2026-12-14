@@ -132,12 +132,12 @@ function extractChannelR8(tex, ch, extraOpts = {}) {
   });
 }
 export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3);
-export const extractRedR8FromTexture = (tex) =>
+export const extractRedR8FromTexture = (tex, { mipmaps = true } = {}) =>
   extractChannelR8(tex, 0, {
     wrapS: THREE.ClampToEdgeWrapping,
     wrapT: THREE.ClampToEdgeWrapping,
     flipY: true,
-    mipmaps: true,
+    mipmaps,
     repeat: 1,
   });
 export const createFallbackWhiteR8Texture = () =>
@@ -164,20 +164,23 @@ export function bindBakedAoAtlasToMaterials(materialsList, atlasTex) {
   return bound;
 }
 
-/** Dev/audit guard: verifies every mesh tagged with `aoAtlasId` + `aAoUv` samples a matching bound R8 atlas. */
+/** Dev/audit guard: verifies every mesh carrying `aAoUv` on a hydrated baked-AO material declares a matching `aoAtlasId`. */
 export function validateBakedAoBindings(root) {
   const mismatches = [];
   if (typeof root?.traverse !== 'function') return mismatches;
   root.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry?.attributes?.aAoUv) return;
-    const expected = obj.userData?.aoAtlasId || obj.geometry.userData?.aoAtlasId;
-    if (!expected) return;
+    const expected = obj.userData?.aoAtlasId || obj.geometry.userData?.aoAtlasId || null;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       const u = mat?.userData?.bakedAoUniforms;
       if (!u || u.uBakedAoWeight.value <= 0.5) continue;
       const actual = u.uBakedAoMap.value?.name || '<unnamed>';
-      if (actual !== expected) {
+      if (!expected) {
+        mismatches.push(
+          `${obj.name || obj.type}: mesh has aAoUv on active baked-AO material '${actual}' without aoAtlasId tag`
+        );
+      } else if (actual !== expected) {
         mismatches.push(`${obj.name || obj.type}: expected atlas '${expected}', bound '${actual}'`);
       }
     }

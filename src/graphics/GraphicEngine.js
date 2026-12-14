@@ -1223,6 +1223,10 @@ export function createGraphicEngine(cfg) {
     Tex.hydrateArwingBakedAoAtlas(textures, arwing, {
       onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' }),
     });
+  api.bindS1EnemiesBakedAo = (enemyMats) =>
+    Tex.hydrateS1EnemyBakedAoAtlases(textures, enemyMats, {
+      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS1', scope: 'sector-1' }),
+    });
   api.hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)
       ? (Mats.rebindSector3MaterialTextures(materials, textures), true)

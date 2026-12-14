@@ -24,6 +24,8 @@ import {
   getSeaStackBakedAoGeometries,
 } from '../src/entities/scenery.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { getIronBastionBakedAoGeometries } from '../src/entities/IronBastionBoss.js';
+import { getS1EnemyBakedAoGeometries } from '../src/entities/enemies.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,6 +91,52 @@ const AO_ATLAS_SPECS = [
     separateBvhPerGeo: true,
     buildGeos() {
       return getSeaStackBakedAoGeometries();
+    },
+  },
+  {
+    id: 's1_boss_iron_bastion',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.42 },
+    // Destructible barbettes, shield-gen rotors & sliding core shutters are intentionally excluded from occluders
+    // so destroying/opening them in combat does not leave permanent ghost footprints on static deck/pedestals.
+    buildGeos() {
+      return getIronBastionBakedAoGeometries();
+    },
+  },
+  {
+    id: 's1_enemy_xfoil',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.6,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).xfoil;
+    },
+  },
+  {
+    id: 's1_enemy_skimmer',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.8,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).skimmer;
+    },
+  },
+  {
+    id: 's1_enemy_frigate',
+    size: 128,
+    nRays: 64,
+    maxDist: 4.5,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).frigate;
     },
   },
 ];
@@ -359,7 +407,7 @@ function bakeSpec(spec, geos, extraOccluders = []) {
       tris: tris.length,
       cmPerPx,
       fillPct: +((activePixels / (size * size)) * 100).toFixed(1),
-      vramR8KB: +((size * size * 4) / 3 / 1024).toFixed(1),
+      vramR8KB: +((size <= 128 ? size * size : (size * size * 4) / 3) / 1024).toFixed(1),
       geomHash,
       paramsHash: computeParamsHash(spec),
       bakeMs: +(performance.now() - t0).toFixed(1),
@@ -443,9 +491,11 @@ function main() {
     meta.webpSha256 = sha256File(outPath);
     rows.push(meta);
   }
+  const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
     MANIFEST_PATH,
-    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: rows }, null, 2) + '\n'
+    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: manifestAtlases }, null, 2) +
+      '\n'
   );
   console.table(rows);
   console.log(`Baked ${rows.length} AO atlas(es) -> assets/ao/`);

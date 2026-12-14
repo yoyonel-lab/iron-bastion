@@ -204,7 +204,17 @@ function spawnBlast(pos, scale = 0.65, withRing = true) {
     group.add(ring);
   }
   scene.add(group);
-  activeBlasts.push({ group, core, coreMat, ring, ringMat, age: 0, life: withRing ? 0.45 : 0.24, scale, withRing });
+  activeBlasts.push({
+    group,
+    core,
+    coreMat,
+    ring,
+    ringMat,
+    age: 0,
+    life: withRing ? 0.45 : 0.24,
+    scale,
+    withRing,
+  });
 }
 
 function spawnChunk(geoKey, localAnchor, dir, speed, spin, rotY = 0, rotZ = 0) {
@@ -398,7 +408,7 @@ onMounted(async () => {
     { RenderPass },
     { UnrealBloomPass },
     { OutputPass },
-    { buildTextures },
+    { buildTextures, hydrateBakedAoAtlases, hydrateS1EnemyBakedAoAtlases },
     { createMaterialLibrary, syncAoUniforms },
     { createRingCollectVfx },
     { createArwingRig },
@@ -444,6 +454,21 @@ onMounted(async () => {
 
   textures = buildTextures();
   const materials = createMaterialLibrary(textures, reliefUniform);
+  hydrateBakedAoAtlases(textures, materials, {
+    urls: {
+      s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
+      s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
+      s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
+      s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
+    },
+  });
+  hydrateS1EnemyBakedAoAtlases(textures, enemies.getS1EnemyBakedAoMaterials(textures), {
+    urls: {
+      s1_enemy_xfoil: new URL('../../../../assets/ao/s1_enemy_xfoil_ao.webp', import.meta.url).href,
+      s1_enemy_skimmer: new URL('../../../../assets/ao/s1_enemy_skimmer_ao.webp', import.meta.url).href,
+      s1_enemy_frigate: new URL('../../../../assets/ao/s1_enemy_frigate_ao.webp', import.meta.url).href,
+    },
+  });
   hitboxOverlay = createPhysicsHitboxOverlay(THREE);
   shipCompound = hitboxOverlay.createShipCompoundObb();
 
@@ -692,7 +717,11 @@ onMounted(async () => {
           rStd.rotation.z = t * spin;
           rUpg.rotation.z = -t * spin;
         },
-        syncHitbox: () => hitboxOverlay.syncGRings([[-4.2, 0, 0], [4.2, 0, 0]]),
+        syncHitbox: () =>
+          hitboxOverlay.syncGRings([
+            [-4.2, 0, 0],
+            [4.2, 0, 0],
+          ]),
       };
     },
   };
@@ -832,7 +861,10 @@ onMounted(async () => {
 
     ringCollectVfx?.update?.(dt, ringTargetPos);
     controls.update();
-    syncAoUniformsFn?.({ aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: aoIntensity.value }, aoView.value === 'debug');
+    syncAoUniformsFn?.(
+      { aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: aoIntensity.value },
+      aoView.value === 'debug'
+    );
     if (composer) composer.render();
     else renderer.render(scene, camera);
   };
@@ -881,7 +913,9 @@ onBeforeUnmount(() => {
         Carte AO (Debug)
       </button>
       <label class="tv-ao-slider">
-        <span>Intensité <strong>{{ aoIntensity.toFixed(2) }}</strong></span>
+        <span
+          >Intensité <strong>{{ aoIntensity.toFixed(2) }}</strong></span
+        >
         <input v-model.number="aoIntensity" type="range" min="0" max="1.5" step="0.05" />
       </label>
       <span v-if="aoStats.bakedVerts > 0" class="tv-ao-chip">
@@ -889,9 +923,7 @@ onBeforeUnmount(() => {
         {{ aoStats.maxAo.toFixed(2) }} ({{ aoStats.bakedVerts }} v · {{ (aoStats.bytes / 1024).toFixed(1) }} Ko ·
         {{ aoStats.aoMapCount }} aoMaps)
       </span>
-      <span v-else class="tv-ao-chip">
-        {{ aoStats.aoMapCount }} aoMap · sans attribut aAoOcc (fallback 1.0)
-      </span>
+      <span v-else class="tv-ao-chip"> {{ aoStats.aoMapCount }} aoMap · sans attribut aAoOcc (fallback 1.0) </span>
     </div>
     <div v-if="isEnemySelected" class="tv-destruct-bar">
       <span class="tv-destruct-status" :class="{ isCrit: enemyStatus !== 'INTACT' }">{{ enemyStatus }}</span>
@@ -915,7 +947,9 @@ onBeforeUnmount(() => {
     <div v-if="isGRingSelected" class="tv-destruct-bar">
       <span class="tv-ao-lbl">Champ Magnétique G-Ring :</span>
       <label class="tv-ao-slider">
-        <span>Proximité Vaisseau <strong>{{ Math.round(ringProximity * 100) }}%</strong></span>
+        <span
+          >Proximité Vaisseau <strong>{{ Math.round(ringProximity * 100) }}%</strong></span
+        >
         <input v-model.number="ringProximity" type="range" min="0" max="1" step="0.05" />
       </label>
       <button class="tv-btn" @click="triggerGRingPreview(false, 0)">Activer Or (Standard)</button>

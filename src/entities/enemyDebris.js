@@ -18,7 +18,14 @@ const RY_PI = [0, Math.PI, 0];
 const RX_H = [Math.PI / 2, 0, 0];
 
 /** Injects zero-draw-call GPU bitmask part hiding, arcade impact flash, and critical ember fissures. */
-export function applyEnemyDamageShader(mat, uPartMask, uScorch, _keySuffix = '', uHitFlash = null) {
+export function applyEnemyDamageShader(
+  mat,
+  uPartMask,
+  uScorch,
+  _keySuffix = '',
+  uHitFlash = null,
+  sharedBakedAoUniforms = null
+) {
   const [mU, sU, fU] = [uPartMask || SHARED_ZERO, uScorch || SHARED_ZERO, uHitFlash || SHARED_ZERO];
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uPartMask: mU, uScorch: sU, uHitFlash: fU });
@@ -46,7 +53,9 @@ export function applyEnemyDamageShader(mat, uPartMask, uScorch, _keySuffix = '',
       );
   };
   mat.customProgramCacheKey = () => 'enemy-part-dmg-v3';
-  return applyHorizonDissolve(applyAmbientOcclusion(mat));
+  return applyHorizonDissolve(
+    applyAmbientOcclusion(mat, sharedBakedAoUniforms ? { sharedBakedAoUniforms } : undefined)
+  );
 }
 
 /** Attaches a lazy-swap damage rig to an enemy root group. */
@@ -55,7 +64,14 @@ export function attachEnemyDamageRig(root, entries, nodeMap = null) {
   const bindings = entries.map(([mesh, baseMat, key]) => ({
     mesh,
     baseMat,
-    dmgMat: applyEnemyDamageShader(baseMat.clone(), uPartMask, uScorch, key, uHitFlash),
+    dmgMat: applyEnemyDamageShader(
+      baseMat.clone(),
+      uPartMask,
+      uScorch,
+      key,
+      uHitFlash,
+      baseMat.userData?.bakedAoUniforms || null
+    ),
   }));
   root.userData.damageRig = {
     uPartMask,

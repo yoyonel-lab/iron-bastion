@@ -184,12 +184,13 @@ function inspectGroup(group) {
         maxV = Math.max(maxV, Math.abs(uv.getY(i)));
       }
     }
+    const hasAoUv = Boolean(geo.attributes?.aAoUv);
     const list = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of list) {
       if (!byMat.has(m)) {
         const key = matKeyByInstance.get(m) || m.name || m.type;
         const bakedAoU = m.userData?.bakedAoUniforms;
-        const bakedAoTex = bakedAoU?.uBakedAoWeight?.value > 0.5 ? bakedAoU.uBakedAoMap?.value : null;
+        const bakedAoTex = hasAoUv && bakedAoU?.uBakedAoWeight?.value > 0.5 ? bakedAoU.uBakedAoMap?.value : null;
         const texNames = {
           map: texNameByInstance.get(m.map) || null,
           normalMap: texNameByInstance.get(m.normalMap) || null,
@@ -223,6 +224,15 @@ function inspectGroup(group) {
         });
       }
       const rec = byMat.get(m);
+      if (hasAoUv && !rec.hasBakedAo) {
+        const bakedAoU = m.userData?.bakedAoUniforms;
+        const bakedAoTex = bakedAoU?.uBakedAoWeight?.value > 0.5 ? bakedAoU.uBakedAoMap?.value : null;
+        if (bakedAoTex) {
+          rec.bakedAoTex = bakedAoTex;
+          rec.hasBakedAo = true;
+          rec.texNames.bakedAoMap = texNameByInstance.get(bakedAoTex) || 'bakedAoR8';
+        }
+      }
       rec.meshes++;
       rec.tris += Math.round(tris);
       rec.maxU = Math.max(rec.maxU, maxU);
@@ -612,6 +622,7 @@ onMounted(async () => {
         s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
         s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
         s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
+        s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
       },
     }),
   ]);

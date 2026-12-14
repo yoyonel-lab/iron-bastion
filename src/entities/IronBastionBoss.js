@@ -4,6 +4,7 @@ import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
   mergeStaticGeometry,
@@ -11,7 +12,6 @@ import {
   freezeOne,
   addPart,
   addGroup,
-  addM,
   sym2,
   mkAdditiveMat,
   mkShaderMat,
@@ -22,6 +22,44 @@ import {
   tor,
   sph,
 } from './loft.js';
+
+const IRON_BASTION_AO_ATLAS_ID = 's1_boss_iron_bastion_ao';
+const GEN_POSITIONS = [
+  [-4.4, 9, -9.5],
+  [4.4, 9, -9.5],
+  [-1.5, 9.2, 2.5],
+];
+/** Process-lifetime cached static geometries (mirrors sharedOilRigGeos/sharedSeaStackGeos; never disposed between waves). */
+let sharedBossStaticGeos = null;
+
+export function getIronBastionBakedAoGeometries() {
+  if (sharedBossStaticGeos) return sharedBossStaticGeos;
+  const hullRaw = loft(
+    '-27 1.2 7 4.2 -.6 .6 .35; -15 8.6 8.4 4.8 -.8 .84 .62; 0 10.6 9 5 -.8 .9 .7; 18 9.8 8.8 4.8 -.8 .88 .68; 26 6.2 8 4.4 -.6 .8 .52'
+  );
+  const armorRaw = loft('11 2.6 13.8 11.2 8.6 .78; 21 3.1 14.2 11.4 8.6 .78; 24 2 12.6 10.6 8.6 .75');
+  const mastRaw = cyl(0.16, 0.42, 6, 8);
+  const pedRaw = cyl(2.1, 2.6, 1.1, 12);
+  const yellowRaw = loft('12.5 1.9 17.6 15.8 13.6 .82; 19.5 2.2 17.8 15.9 13.6 .82');
+
+  const hullGeo = mergeStaticGeometry([[hullRaw]]);
+  const armorParts = [
+    [armorRaw, [3.2, 0, 0]],
+    [mastRaw, [3.2, 20.6, 17]],
+    ...GEN_POSITIONS.map(([x, y, z]) => [pedRaw, [x, y + 0.55, z]]),
+  ];
+  const armorGeo = mergeStaticGeometry(armorParts);
+  const yellowGeo = mergeStaticGeometry([[yellowRaw, [3.2, 0, 0]]]);
+
+  [hullRaw, armorRaw, mastRaw, pedRaw, yellowRaw].forEach((g) => g.dispose());
+
+  const geos = [hullGeo, armorGeo, yellowGeo];
+  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  geos.forEach((g) => {
+    g.userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
+  });
+  return (sharedBossStaticGeos = geos);
+}
 
 const FRESNEL_V = /* glsl */ `varying vec3 vN, vV; varying float vHorizonDist; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vHorizonDist = length(mv.xyz); gl_Position = projectionMatrix * mv; }`;
 const FRESNEL_F = /* glsl */ `
@@ -40,13 +78,8 @@ export function createIronBastionBoss(m) {
     visible: false,
   });
   const carrierHull = addGroup(root);
-  addPart(
-    carrierHull,
-    loft(
-      '-27 1.2 7 4.2 -.6 .6 .35; -15 8.6 8.4 4.8 -.8 .84 .62; 0 10.6 9 5 -.8 .9 .7; 18 9.8 8.8 4.8 -.8 .88 .68; 26 6.2 8 4.4 -.6 .8 .52'
-    ),
-    m.darkDeckMat
-  );
+  const [hullGeo, armorGeo, bridgeYellowGeo] = getIronBastionBakedAoGeometries();
+  addPart(carrierHull, hullGeo, m.darkDeckMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
   if (m.foamCollarMat)
     addPart(
       carrierHull,
@@ -57,25 +90,9 @@ export function createIronBastionBoss(m) {
       [1.06, 2.28, 1]
     );
 
-  const genPositions = [
-    [-4.4, 9, -9.5],
-    [4.4, 9, -9.5],
-    [-1.5, 9.2, 2.5],
-  ];
-  const ped = cyl(2.1, 2.6, 1.1, 12);
-  addM(
-    carrierHull,
-    m.reliefArmorMat,
-    [loft('11 2.6 13.8 11.2 8.6 .78; 21 3.1 14.2 11.4 8.6 .78; 24 2 12.6 10.6 8.6 .75'), [3.2, 0, 0]],
-    [cyl(0.16, 0.42, 6, 8), [3.2, 20.6, 17]],
-    ...genPositions.map(([x, y, z]) => [ped, [x, y + 0.55, z]])
-  );
-  addPart(
-    carrierHull,
-    loft('12.5 1.9 17.6 15.8 13.6 .82; 19.5 2.2 17.8 15.9 13.6 .82'),
-    m.yellowModuleMat,
-    [3.2, 0, 0]
-  );
+  const genPositions = GEN_POSITIONS;
+  addPart(carrierHull, armorGeo, m.reliefArmorMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
+  addPart(carrierHull, bridgeYellowGeo, m.yellowModuleMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
   addPart(
     carrierHull,
     box(3.5, 0.7, 0.4),
