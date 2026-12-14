@@ -408,7 +408,7 @@ onMounted(async () => {
     { RenderPass },
     { UnrealBloomPass },
     { OutputPass },
-    { buildTextures, hydrateBakedAoAtlases, hydrateS1EnemyBakedAoAtlases },
+    { buildTextures, hydrateBakedAoAtlases, hydrateS1EnemyBakedAoAtlases, hydrateS2EnemyBakedAoAtlases },
     { createMaterialLibrary, syncAoUniforms },
     { createRingCollectVfx },
     { createArwingRig },
@@ -460,6 +460,12 @@ onMounted(async () => {
       s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
       s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
       s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
+      s2_canyon_cliff: new URL('../../../../assets/ao/s2_canyon_cliff_ao.webp', import.meta.url).href,
+      s2_desert_butte: new URL('../../../../assets/ao/s2_desert_butte_ao.webp', import.meta.url).href,
+      s2_river_boulder: new URL('../../../../assets/ao/s2_river_boulder_ao.webp', import.meta.url).href,
+      s2_canyon_bridge: new URL('../../../../assets/ao/s2_canyon_bridge_ao.webp', import.meta.url).href,
+      s2_boss_canyon_goliath: new URL('../../../../assets/ao/s2_boss_canyon_goliath_ao.webp', import.meta.url)
+        .href,
     },
   });
   hydrateS1EnemyBakedAoAtlases(textures, enemies.getS1EnemyBakedAoMaterials(textures), {
@@ -467,6 +473,13 @@ onMounted(async () => {
       s1_enemy_xfoil: new URL('../../../../assets/ao/s1_enemy_xfoil_ao.webp', import.meta.url).href,
       s1_enemy_skimmer: new URL('../../../../assets/ao/s1_enemy_skimmer_ao.webp', import.meta.url).href,
       s1_enemy_frigate: new URL('../../../../assets/ao/s1_enemy_frigate_ao.webp', import.meta.url).href,
+    },
+  });
+  hydrateS2EnemyBakedAoAtlases(textures, enemies.getS2EnemyBakedAoMaterials(textures), {
+    urls: {
+      s2_enemy_crawler: new URL('../../../../assets/ao/s2_enemy_crawler_ao.webp', import.meta.url).href,
+      s2_enemy_gunship: new URL('../../../../assets/ao/s2_enemy_gunship_ao.webp', import.meta.url).href,
+      s2_enemy_interceptor: new URL('../../../../assets/ao/s2_enemy_interceptor_ao.webp', import.meta.url).href,
     },
   });
   hitboxOverlay = createPhysicsHitboxOverlay(THREE);

@@ -623,6 +623,12 @@ onMounted(async () => {
         s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
         s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
         s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
+        s2_canyon_cliff: new URL('../../../../assets/ao/s2_canyon_cliff_ao.webp', import.meta.url).href,
+        s2_desert_butte: new URL('../../../../assets/ao/s2_desert_butte_ao.webp', import.meta.url).href,
+        s2_river_boulder: new URL('../../../../assets/ao/s2_river_boulder_ao.webp', import.meta.url).href,
+        s2_canyon_bridge: new URL('../../../../assets/ao/s2_canyon_bridge_ao.webp', import.meta.url).href,
+        s2_boss_canyon_goliath: new URL('../../../../assets/ao/s2_boss_canyon_goliath_ao.webp', import.meta.url)
+          .href,
       },
     }),
   ]);
