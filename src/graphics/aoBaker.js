@@ -353,6 +353,30 @@ export const BAKED_AO_MODEL_PARAMS = Object.freeze({
 
 const _inspectBvhCache = new WeakMap();
 
+/** SSOT golden-angle cosine-weighted hemisphere ray directions shared by offline baker and live BVH inspector. */
+export function buildCosineHemisphereDirs(nRays) {
+  const dirs = new Float32Array(nRays * 3);
+  const phi = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < nRays; i++) {
+    const u = (i + 0.5) / nRays;
+    const r = Math.sqrt(u);
+    const theta = i * phi;
+    dirs[i * 3] = r * Math.cos(theta);
+    dirs[i * 3 + 1] = r * Math.sin(theta);
+    dirs[i * 3 + 2] = Math.sqrt(Math.max(0, 1 - u));
+  }
+  return dirs;
+}
+
+/** SSOT structural + hemispherical AO evaluation curve shared by offline baker and live BVH inspector. */
+export function evalBakedAoFromSums(occBroadSum, occContactSum, ny, nRays, params = BAKED_AO_MODEL_PARAMS) {
+  const structAo = Math.exp(
+    -((occBroadSum / nRays) * params.broadWeight + (occContactSum / nRays) * params.contactWeight)
+  );
+  const hemiAo = params.hemiFloor + (1 - params.hemiFloor) * (ny * 0.5 + 0.5);
+  return { structAo, hemiAo, finalAo: Math.min(1, Math.max(params.minAo, structAo * hemiAo)) };
+}
+
 /** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`). */
 export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
   const opts = {
@@ -383,14 +407,11 @@ export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
     if (!opts.skipMaterials) _inspectBvhCache.set(root, bvh);
   }
   const orig = [localHit.x + nx * opts.rayBias, localHit.y + ny * opts.rayBias, localHit.z + nz * opts.rayBias];
-  const phi = Math.PI * (3 - Math.sqrt(5));
+  const hemiDirs = buildCosineHemisphereDirs(opts.nRays);
   const rays = [];
   let [occBroadSum, occContactSum, hitCount] = [0, 0, 0];
   for (let i = 0; i < opts.nRays; i++) {
-    const u = (i + 0.5) / opts.nRays;
-    const r = Math.sqrt(u);
-    const th = i * phi;
-    const [lx, ly, lz] = [r * Math.cos(th), r * Math.sin(th), Math.sqrt(Math.max(0, 1 - u))];
+    const [lx, ly, lz] = [hemiDirs[i * 3], hemiDirs[i * 3 + 1], hemiDirs[i * 3 + 2]];
     const dir = [tx * lx + bx * ly + nx * lz, ty * lx + by * ly + ny * lz, tz * lx + bz * ly + nz * lz];
     const res = traceInspectRay(bvh, orig, dir, opts);
     occBroadSum += res.occBroad;
@@ -398,11 +419,7 @@ export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
     if (res.hit) hitCount++;
     rays.push({ target: res.target, occ: res.occBroad + res.occContact, hit: res.hit, dist: res.dist });
   }
-  const structAo = Math.exp(
-    -((occBroadSum / opts.nRays) * opts.broadWeight + (occContactSum / opts.nRays) * opts.contactWeight)
-  );
-  const hemiAo = opts.hemiFloor + (1 - opts.hemiFloor) * (ny * 0.5 + 0.5);
-  const finalAo = Math.min(1, Math.max(opts.minAo, structAo * hemiAo));
+  const { structAo, hemiAo, finalAo } = evalBakedAoFromSums(occBroadSum, occContactSum, ny, opts.nRays, opts);
   rays.sort((a, b) => Number(b.hit) - Number(a.hit) || b.occ - a.occ);
   return {
     mode: 'bvh-pixel',

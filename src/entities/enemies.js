@@ -21,9 +21,30 @@ export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEne
 let enemyAssetCache = null;
 const mergeP = (parts) => mergeStaticGeometry(parts, { withPartId: true });
 
+function bindEnemyTextureMaps(a, t) {
+  if (!t?.armorMap && !t?.venomMap) return;
+  const [aOrmh, vOrmh] = [t.armorOrmhMap || t.armorHeightMap || null, t.venomOrmhMap || null];
+  for (const [k, map, aoMap, aoMapIntensity] of [
+    ['xfoilBodyMat', t.venomMap, vOrmh, 0.88],
+    ['frigateCrimsonMat', t.armorMap, aOrmh, 0.92],
+    ['skimmerMat', t.venomMap, vOrmh, 0.88],
+    ['crawlerSandMat', t.armorMap, aOrmh, 0.92],
+    ['gunshipMat', t.armorMap, aOrmh, 0.92],
+    ['interceptorMat', t.venomMap, vOrmh, 0.88],
+  ]) {
+    if (!map || !a[k]) continue;
+    Object.assign(a[k], { map, aoMap, aoMapIntensity, needsUpdate: true });
+  }
+  a._hasTexMaps = true;
+}
+
 function getEnemyAssets(t) {
-  if (enemyAssetCache) return enemyAssetCache;
+  if (enemyAssetCache) {
+    if (!enemyAssetCache._hasTexMaps) bindEnemyTextureMaps(enemyAssetCache, t);
+    return enemyAssetCache;
+  }
   const [aOrmh, vOrmh, a] = [t.armorOrmhMap || t.armorHeightMap || null, t.venomOrmhMap || null, {}];
+  a._hasTexMaps = Boolean(t?.armorMap || t?.venomMap);
   for (const [k, color, roughness, metalness, map, aoMap, aoMapIntensity, dmgKey] of [
     ['xfoilBodyMat', 0xffffff, 0.34, 0.65, t.venomMap, vOrmh, 0.88, 'xfoil-body'],
     ['frigateCrimsonMat', SURFACE_HEX.frigateCrimson, 0.42, 0.45, t.armorMap, aOrmh, 0.92, 'frigate-hull'],

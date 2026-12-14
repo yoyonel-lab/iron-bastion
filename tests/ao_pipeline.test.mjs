@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
@@ -21,6 +25,8 @@ import {
   inspectGroupVertexAO,
   inspectGroupBakedAoRays,
   BAKED_AO_MODEL_PARAMS,
+  buildCosineHemisphereDirs,
+  evalBakedAoFromSums,
   getAoBakeStats,
   resetAoBakeStats,
 } from '../src/graphics/aoBaker.js';
@@ -1224,12 +1230,14 @@ test('Per-Pixel BVH AO Atlas: S2 Scenery (cliff, butte, boulder, bridge) UV2, In
     'bridge under-deck pier junction must be strictly more occluded than open top deck'
   );
 
-  const brUnwrap = unwrapAoAtlasGeometries(getCanyonBridgeBakedAoGeometries(), { size: 256, gutterPx: 3 });
+  const brClones = getCanyonBridgeBakedAoGeometries().map((g) => g.clone());
+  const brUnwrap = unwrapAoAtlasGeometries(brClones, { size: 256, gutterPx: 3 });
   assert.equal(
     countCoplanarChartSplits(brUnwrap),
     0,
     'Canyon Bridge must have 0 coplanar quad splits across UV2 charts'
   );
+  for (const g of brClones) g.dispose();
 
   // Explicit contract guard: indexed geometries must throw instead of silently reading phantom triangles
   const indexedBox = new THREE.BoxGeometry(1, 1, 1);
@@ -1455,18 +1463,18 @@ test('Per-Pixel BVH AO Atlas: S3 scenery (7 independent maps), InstancedMesh, re
   // Deferred S3 texture rebind must hydrate all dedicated S3 Phase 1 materials
   const deferredTex = buildTextures({ size: 64, deferSector3: true });
   const deferredMats = createMaterialLibrary(deferredTex, { value: 0 });
-  assert.notEqual(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
-  assert.notEqual(deferredMats.carbetTrunkMat.map, tex.barkMap);
-  assert.notEqual(deferredMats.raftPlankMat.map, tex.barkMap);
-  assert.notEqual(deferredMats.archCanopyMidMat.map, tex.foliageMap);
-  assert.notEqual(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
+  assert.notEqual(deferredMats.isletCanopyDeepMat.map?.uuid, tex.foliageMap.uuid);
+  assert.notEqual(deferredMats.carbetTrunkMat.map?.uuid, tex.barkMap.uuid);
+  assert.notEqual(deferredMats.raftPlankMat.map?.uuid, tex.barkMap.uuid);
+  assert.notEqual(deferredMats.archCanopyMidMat.map?.uuid, tex.foliageMap.uuid);
+  assert.notEqual(deferredMats.waterfallCanopySunMat.map?.uuid, tex.foliageMap.uuid);
   assert.equal(rebindSector3MaterialTextures(deferredMats, tex), true);
-  assert.equal(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
-  assert.equal(deferredMats.isletEarthMat.map, tex.foliageMap);
-  assert.equal(deferredMats.carbetTrunkMat.map, tex.barkMap);
-  assert.equal(deferredMats.raftPlankMat.map, tex.barkMap);
-  assert.equal(deferredMats.archCanopyMidMat.map, tex.foliageMap);
-  assert.equal(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
+  assert.equal(deferredMats.isletCanopyDeepMat.map?.uuid, tex.foliageMap.uuid);
+  assert.equal(deferredMats.isletEarthMat.map?.uuid, tex.foliageMap.uuid);
+  assert.equal(deferredMats.carbetTrunkMat.map?.uuid, tex.barkMap.uuid);
+  assert.equal(deferredMats.raftPlankMat.map?.uuid, tex.barkMap.uuid);
+  assert.equal(deferredMats.archCanopyMidMat.map?.uuid, tex.foliageMap.uuid);
+  assert.equal(deferredMats.waterfallCanopySunMat.map?.uuid, tex.foliageMap.uuid);
 
   // BVH discrimination on real Riverside Carbet vertices (under-floor deck recess vs exposed roof ridge)
   const carbet = createRiversideCarbet(mats, 0);
@@ -1609,4 +1617,149 @@ test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R
     under && top && under.hitCount > top.hitCount && under.finalAo < top.finalAo,
     'spider under-abdomen junction must be strictly more occluded than open dorsal cap'
   );
+});
+
+function rasterizeTriNoOverlap(px, py, size, chId, owner, label) {
+  const den = (py[1] - py[2]) * (px[0] - px[2]) + (px[2] - px[1]) * (py[0] - py[2]);
+  if (Math.abs(den) < 1e-6) return 0;
+  const inv = 1 / den;
+  const [x0, x1] = [Math.max(0, Math.floor(Math.min(...px))), Math.min(size - 1, Math.ceil(Math.max(...px)))];
+  const [y0, y1] = [Math.max(0, Math.floor(Math.min(...py))), Math.min(size - 1, Math.ceil(Math.max(...py)))];
+  for (let iy = y0; iy <= y1; iy++) {
+    for (let ix = x0; ix <= x1; ix++) {
+      const [sx, sy] = [ix + 0.5, iy + 0.5];
+      const w0 = ((py[1] - py[2]) * (sx - px[2]) + (px[2] - px[1]) * (sy - py[2])) * inv;
+      const w1 = ((py[2] - py[0]) * (sx - px[2]) + (px[0] - px[2]) * (sy - py[2])) * inv;
+      if (w0 < 0 || w1 < 0 || 1 - w0 - w1 < 0) continue;
+      const idx = iy * size + ix;
+      assert.equal(owner[idx], -1, `${label}: UV2 pixel overlap at (${ix},${iy})`);
+      owner[idx] = chId;
+    }
+  }
+  return den > 0 ? 1 : -1;
+}
+
+function assertCleanUv2Atlas(entries, size, gutterPx, label) {
+  const cloned = entries.map((e) => (e.geometry ? { geometry: e.geometry.clone(), matrix: e.matrix } : e.clone()));
+  const { charts, placed, ppm } = unwrapAoAtlasGeometries(cloned, { size, gutterPx });
+  const owner = new Int32Array(size * size).fill(-1);
+  for (const ch of charts) {
+    const box = placed.get(ch.id);
+    let [posS, negS] = [0, 0];
+    for (const luv of ch.localUvs) {
+      const px = [box.ox + luv[0][0] * ppm, box.ox + luv[1][0] * ppm, box.ox + luv[2][0] * ppm];
+      const py = [box.oy + luv[0][1] * ppm, box.oy + luv[1][1] * ppm, box.oy + luv[2][1] * ppm];
+      const sign = rasterizeTriNoOverlap(px, py, size, ch.id, owner, label);
+      if (sign > 0) posS++;
+      else if (sign < 0) negS++;
+    }
+    assert.equal(posS > 0 && negS > 0, false, `${label}: mixed winding / back-fold in chart ${ch.id}`);
+  }
+  for (const e of cloned) {
+    const g = e.geometry || e;
+    const uv2 = g.attributes.aAoUv;
+    for (let i = 0; i < uv2.count; i++) {
+      assert.ok(uv2.getX(i) > BAKED_AO_UV_GATE_MIN && uv2.getX(i) < 1, `${label}: u out of bounds`);
+      assert.ok(uv2.getY(i) > 0 && uv2.getY(i) < 1, `${label}: v out of bounds`);
+    }
+    g.dispose();
+  }
+}
+
+test('AO Pipeline Hardening (T6 matrix hash, T2 zero UV overlap/fold + V bounds, F5 SSOT curve, T7 map rebind, F2 parallel determinism)', () => {
+  // T6: hashAoAtlasGeometry must include entry.matrix transforms while preserving null-matrix parity
+  const raw = new THREE.BoxGeometry(1, 1, 1);
+  const gNonIdx = raw.toNonIndexed();
+  raw.dispose();
+  const hRaw = hashAoAtlasGeometry([gNonIdx], 128);
+  const hNull = hashAoAtlasGeometry([{ geometry: gNonIdx, matrix: null }], 128);
+  const hMatA = hashAoAtlasGeometry(
+    [{ geometry: gNonIdx, matrix: new THREE.Matrix4().makeTranslation(0, 1, 0) }],
+    128
+  );
+  const hMatB = hashAoAtlasGeometry(
+    [{ geometry: gNonIdx, matrix: new THREE.Matrix4().makeTranslation(0, 2, 0) }],
+    128
+  );
+  assert.equal(hRaw, hNull, 'null matrix must match bare geometry hash');
+  assert.notEqual(hMatA, hRaw, 'pose matrix must mutate geometry hash');
+  assert.notEqual(hMatA, hMatB, 'distinct pose matrices must produce distinct hashes');
+  gNonIdx.dispose();
+
+  // F5: shared hemisphere spiral & AO curve SSOT invariants
+  const dirs = buildCosineHemisphereDirs(64);
+  assert.equal(dirs.length, 64 * 3);
+  for (let i = 0; i < 64; i++) {
+    const len = Math.hypot(dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2]);
+    assert.ok(Math.abs(len - 1) < 1e-5 && dirs[i * 3 + 2] >= 0);
+  }
+  const openAo = evalBakedAoFromSums(0, 0, 1, 64);
+  const occAo = evalBakedAoFromSums(32, 16, -1, 64);
+  assert.ok(
+    openAo.finalAo === 1 && occAo.finalAo < openAo.finalAo && occAo.finalAo >= BAKED_AO_MODEL_PARAMS.minAo
+  );
+
+  // T2: zero intra-chart / inter-chart UV2 overlaps, zero back-folds, and valid (u, v) in (0, 1)
+  assertCleanUv2Atlas(getCanyonCliffBakedAoGeometries(), 256, 3, 's2_canyon_cliff');
+  assertCleanUv2Atlas(getRiversideCarbetBakedAoGeometries(), 256, 3, 's3_riverside_carbet');
+  assertCleanUv2Atlas(getAmazonBoaBakedAoGeometries(), 256, 3, 's3_boss_amazon_boa');
+  assertCleanUv2Atlas(getS3EnemyBakedAoGeometries({}).spider, 128, 2, 's3_enemy_spider');
+
+  // T7: enemy material caches must hydrate maps even if first called with empty `{}` (tested in fresh process)
+  const t7Out = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      [
+        "import { createDomMock } from './tests/helpers/mocks.mjs';",
+        "import { buildTextures } from './src/graphics/textures.js';",
+        "import { getS2EnemyBakedAoMaterials } from './src/entities/enemies.js';",
+        "import { getS3EnemyBakedAoMaterials } from './src/entities/amazonEnemies.js';",
+        'createDomMock();',
+        'const m2Empty = getS2EnemyBakedAoMaterials({});',
+        'const m3Empty = getS3EnemyBakedAoMaterials({});',
+        'const realTex = buildTextures({ size: 32 });',
+        'const m2 = getS2EnemyBakedAoMaterials(realTex);',
+        'const m3 = getS3EnemyBakedAoMaterials(realTex);',
+        'console.log(JSON.stringify({',
+        '  s2HadNull: m2Empty.crawler[0].map === realTex.armorMap,',
+        '  s2SameRef: m2Empty.crawler[0] === m2.crawler[0],',
+        '  s2Bound: m2.crawler[0].map === realTex.armorMap,',
+        '  s3SameRef: m3Empty.spider[0] === m3.spider[0],',
+        '  s3SpiderBound: m3.spider[0].map === realTex.armorMap,',
+        '  s3CaimanBound: m3.caiman[0].map === realTex.venomMap,',
+        '}));',
+      ].join('\n'),
+    ],
+    { encoding: 'utf8' }
+  );
+  const t7 = JSON.parse(t7Out.trim());
+  assert.deepEqual(t7, {
+    s2HadNull: true,
+    s2SameRef: true,
+    s2Bound: true,
+    s3SameRef: true,
+    s3SpiderBound: true,
+    s3CaimanBound: true,
+  });
+
+  // F2: parallel worker_threads bake (jobs=2) must be bit-identical to single-thread (jobs=1)
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-ao-par-'));
+  try {
+    const d1 = path.join(tmpRoot, 'j1');
+    const d2 = path.join(tmpRoot, 'j2');
+    const only = '--only=s2_enemy_interceptor,s3_flooded_snags';
+    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d1}`, '--jobs=1']);
+    execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d2}`, '--jobs=2']);
+    assert.equal(
+      fs.readFileSync(path.join(d1, 'manifest.json'), 'utf8'),
+      fs.readFileSync(path.join(d2, 'manifest.json'), 'utf8')
+    );
+    for (const f of ['s2_enemy_interceptor_ao.webp', 's3_flooded_snags_ao.webp']) {
+      assert.ok(fs.readFileSync(path.join(d1, f)).equals(fs.readFileSync(path.join(d2, f))), `${f} byte parity`);
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

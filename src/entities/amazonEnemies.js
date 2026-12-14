@@ -219,9 +219,30 @@ function buildSpiderParts(c) {
   unwrapTaggedEnemy(c.spiderAoEntries, 's3_enemy_spider_ao');
 }
 
+function bindAmazonTextureMaps(c, t) {
+  if (!t?.armorMap && !t?.venomMap) return;
+  const [aOrmh, vOrmh] = [t.armorOrmhMap || t.armorHeightMap || null, t.venomOrmhMap || null];
+  for (const [k, map, aoMap, aoMapIntensity] of [
+    ['toucanBlackMat', t.armorMap, aOrmh, 0.9],
+    ['macawRedMat', t.armorMap, aOrmh, 0.88],
+    ['macawBlueMat', t.armorMap, aOrmh, 0.88],
+    ['caymanOliveMat', t.venomMap, vOrmh, 0.9],
+    ['spiderGoldMat', t.armorMap, aOrmh, 0.9],
+    ['spiderBlueMat', t.armorMap, aOrmh, 0.9],
+  ]) {
+    if (!map || !c[k]) continue;
+    Object.assign(c[k], { map, aoMap, aoMapIntensity, needsUpdate: true });
+  }
+  c._hasTexMaps = true;
+}
+
 function getAmazonCache(textures) {
-  if (amazonCache) return amazonCache;
+  if (amazonCache) {
+    if (!amazonCache._hasTexMaps) bindAmazonTextureMaps(amazonCache, textures);
+    return amazonCache;
+  }
   amazonCache = createMatSet(textures);
+  amazonCache._hasTexMaps = Boolean(textures?.armorMap || textures?.venomMap);
   buildToucanParts(amazonCache);
   buildMacawParts(amazonCache);
   buildCaymanParts(amazonCache);

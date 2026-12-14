@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import {
@@ -19,7 +19,7 @@ import {
   hashAoAtlasGeometry,
   extractAtlasTriangles,
 } from '../src/graphics/aoAtlasUnwrapper.js';
-import { BAKED_AO_MODEL_PARAMS } from '../src/graphics/aoBaker.js';
+import { BAKED_AO_MODEL_PARAMS, buildCosineHemisphereDirs, evalBakedAoFromSums } from '../src/graphics/aoBaker.js';
 import {
   createRadarBastion,
   getOilRigBakedAoGeometries,
@@ -49,7 +49,8 @@ import { getS3EnemyBakedAoGeometries } from '../src/entities/amazonEnemies.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_DIR = path.join(REPO_ROOT, 'assets', 'ao');
+const outDirArg = process.argv.find((a) => a.startsWith('--out-dir='))?.slice(10);
+const OUT_DIR = workerData?.outDir || (outDirArg ? path.resolve(outDirArg) : path.join(REPO_ROOT, 'assets', 'ao'));
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 
 /** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
@@ -374,20 +375,6 @@ function sha256File(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-function buildHemisphereDirs(nRays) {
-  const dirs = new Float32Array(nRays * 3);
-  const phi = Math.PI * (3 - Math.sqrt(5));
-  for (let i = 0; i < nRays; i++) {
-    const u = (i + 0.5) / nRays;
-    const r = Math.sqrt(u);
-    const theta = i * phi;
-    dirs[i * 3] = r * Math.cos(theta);
-    dirs[i * 3 + 1] = r * Math.sin(theta);
-    dirs[i * 3 + 2] = Math.sqrt(Math.max(0, 1 - u));
-  }
-  return dirs;
-}
-
 function buildMeshBvh(tris) {
   const count = tris.length;
   const [v0, v1, v2, norm] = Array.from({ length: 4 }, () => new Float32Array(count * 3));
@@ -417,7 +404,7 @@ function traceGroundOcclusion(oy, dy, maxDist, groundPlane) {
 
 function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, ctx) {
   const { hemiDirs, nRays, maxDist, groundPlane } = ctx;
-  const { contactDist, broadWeight, contactWeight, rayBias, hemiFloor, minAo } = AO_BAKE_DEFAULTS;
+  const { contactDist, rayBias } = AO_BAKE_DEFAULTS;
   const wx = tri.p[0].x * w0 + tri.p[1].x * w1 + tri.p[2].x * w2;
   const wy = tri.p[0].y * w0 + tri.p[1].y * w1 + tri.p[2].y * w2;
   const wz = tri.p[0].z * w0 + tri.p[1].z * w1 + tri.p[2].z * w2;
@@ -455,9 +442,7 @@ function traceTexelAo(bvh, tri, w0, w1, w2, ix, iy, ctx) {
       occBroad += traceGroundOcclusion(oy, dy, maxDist, groundPlane);
     }
   }
-  const structAo = Math.exp(-((occBroad / nRays) * broadWeight + (occContact / nRays) * contactWeight));
-  const hemiAo = hemiFloor + (1 - hemiFloor) * (ny * 0.5 + 0.5);
-  return Math.min(1, Math.max(minAo, structAo * hemiAo));
+  return evalBakedAoFromSums(occBroad, occContact, ny, nRays, AO_BAKE_DEFAULTS).finalAo;
 }
 
 function denoisePixel(aoBuf, chartIdBuf, size, x, y, cid) {
@@ -565,7 +550,10 @@ function rasterizeTriangleAo(tri, px, py, chId, ctx) {
   return added;
 }
 
-function buildPerGeoBvhs(spec, geos, tris) {
+function buildPerGeoBvhs(spec, geos, tris, extraOccluders) {
+  if ((spec.separateBvhPerGeo || spec.bvhGroups) && extraOccluders.length) {
+    throw new Error(`[ao:bake] spec '${spec.id}' cannot combine separateBvhPerGeo/bvhGroups with extraOccluders`);
+  }
   if (spec.separateBvhPerGeo) return geos.map((_, gi) => buildMeshBvh(tris.filter((t) => t.gi === gi)));
   if (!spec.bvhGroups) return null;
   const out = new Array(geos.length);
@@ -585,13 +573,13 @@ function bakeSpec(spec, geos, extraOccluders = []) {
   });
   const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
   const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
-  const perGeoBvhs = buildPerGeoBvhs(spec, geos, tris);
+  const perGeoBvhs = buildPerGeoBvhs(spec, geos, tris, extraOccluders);
   const ctx = {
     size,
     aoBuf: new Float32Array(size * size).fill(-1),
     chartIdBuf: new Uint16Array(size * size),
     bvh: perGeoBvhs ? perGeoBvhs[0] : buildMeshBvh(bvhTris),
-    hemiDirs: buildHemisphereDirs(spec.nRays),
+    hemiDirs: buildCosineHemisphereDirs(spec.nRays),
     nRays: spec.nRays,
     maxDist: spec.maxDist,
     groundPlane: spec.groundPlane ?? null,
@@ -691,23 +679,39 @@ function bakeAndWriteSpec(spec, mats) {
   return meta;
 }
 
-function resolveJobCount() {
+function resolveSelectedIndices() {
+  const onlyArg = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
+  if (!onlyArg) return AO_ATLAS_SPECS.map((_, idx) => idx);
+  const wanted = new Set(
+    onlyArg
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const indices = AO_ATLAS_SPECS.map((s, idx) => (wanted.has(s.id) ? idx : -1)).filter((i) => i >= 0);
+  if (indices.length !== wanted.size) throw new Error(`[ao:bake] Unknown spec id in --only=${onlyArg}`);
+  return indices;
+}
+
+function resolveJobCount(taskCount) {
   const arg = process.argv.find((a) => a.startsWith('--jobs='));
   const rawStr = arg ? arg.slice(7) : process.env.AO_BAKE_JOBS;
   const fallback = os.availableParallelism?.() || os.cpus().length || 1;
-  if (rawStr === undefined || rawStr === '') return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+  if (rawStr === undefined || rawStr === '') return Math.max(1, Math.min(fallback, taskCount));
   const raw = Number(rawStr);
   if (!Number.isFinite(raw) || raw < 1) {
     console.warn(`[ao:bake] invalid jobs value "${rawStr}", falling back to ${fallback}`);
-    return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+    return Math.max(1, Math.min(fallback, taskCount));
   }
-  return Math.max(1, Math.min(Math.floor(raw), AO_ATLAS_SPECS.length));
+  return Math.max(1, Math.min(Math.floor(raw), taskCount));
 }
 
-function runParallelBake(jobs) {
+function runParallelBake(jobs, specIndices) {
   // Schedule 256² atlases before 128² (LPT greedy) so heavy bakes start at t=0 and never tail-block.
-  const queue = AO_ATLAS_SPECS.map((s, idx) => ({ idx, weight: s.size })).sort((a, b) => b.weight - a.weight);
-  const rows = new Array(AO_ATLAS_SPECS.length);
+  const queue = specIndices
+    .map((specIdx, outPos) => ({ specIdx, outPos, weight: AO_ATLAS_SPECS[specIdx].size }))
+    .sort((a, b) => b.weight - a.weight);
+  const rows = new Array(specIndices.length);
   const scriptUrl = new URL(import.meta.url);
   let cursor = 0;
   let remaining = queue.length;
@@ -725,16 +729,16 @@ function runParallelBake(jobs) {
     };
     const assignNext = (w) => {
       if (cursor >= queue.length) return;
-      const specIdx = queue[cursor++].idx;
-      activeSpecByWorker.set(w, specIdx);
-      w.postMessage(specIdx);
+      const item = queue[cursor++];
+      activeSpecByWorker.set(w, item.specIdx);
+      w.postMessage({ specIdx: item.specIdx, outPos: item.outPos });
     };
     for (let i = 0; i < jobs; i++) {
-      const w = new Worker(scriptUrl);
+      const w = new Worker(scriptUrl, { workerData: { outDir: OUT_DIR } });
       workers.push(w);
-      w.on('message', ({ specIdx, meta }) => {
+      w.on('message', ({ outPos, meta }) => {
         activeSpecByWorker.delete(w);
-        rows[specIdx] = meta;
+        rows[outPos] = meta;
         if (--remaining === 0) shutdown(null);
         else assignNext(w);
       });
@@ -782,13 +786,14 @@ async function main() {
   }
   const tStart = performance.now();
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const jobs = resolveJobCount();
+  const specIndices = resolveSelectedIndices();
+  const jobs = resolveJobCount(specIndices.length);
   let rows;
   if (jobs <= 1) {
     const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
-    rows = AO_ATLAS_SPECS.map((spec) => bakeAndWriteSpec(spec, mats));
+    rows = specIndices.map((idx) => bakeAndWriteSpec(AO_ATLAS_SPECS[idx], mats));
   } else {
-    rows = await runParallelBake(jobs);
+    rows = await runParallelBake(jobs, specIndices);
   }
   const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
@@ -799,7 +804,7 @@ async function main() {
   const wallSec = ((performance.now() - tStart) / 1000).toFixed(2);
   console.table(rows);
   console.log(
-    `Baked ${rows.length} AO atlas(es) -> assets/ao/ in ${wallSec}s (${jobs} worker${jobs > 1 ? 's' : ''})`
+    `Baked ${rows.length} AO atlas(es) -> ${path.relative(REPO_ROOT, OUT_DIR) || OUT_DIR}/ in ${wallSec}s (${jobs} worker${jobs > 1 ? 's' : ''})`
   );
 }
 
@@ -807,7 +812,7 @@ if (isMainThread) {
   main();
 } else {
   const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
-  parentPort.on('message', (specIdx) => {
-    parentPort.postMessage({ specIdx, meta: bakeAndWriteSpec(AO_ATLAS_SPECS[specIdx], mats) });
+  parentPort.on('message', ({ specIdx, outPos }) => {
+    parentPort.postMessage({ outPos, meta: bakeAndWriteSpec(AO_ATLAS_SPECS[specIdx], mats) });
   });
 }
