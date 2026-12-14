@@ -12,7 +12,12 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
-import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
+import {
+  unwrapAoAtlasGeometries,
+  hashAoAtlasGeometry,
+  extractAtlasTriangles,
+} from '../src/graphics/aoAtlasUnwrapper.js';
+import { BAKED_AO_MODEL_PARAMS } from '../src/graphics/aoBaker.js';
 import { createRadarBastion, getOilRigBakedAoGeometries } from '../src/entities/scenery.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
@@ -24,12 +29,7 @@ const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 /** Bump whenever sampling/curve/denoise/dilation algorithm changes so `ao:bake:check` catches stale atlases. */
 const BAKE_PIPELINE_VERSION = 2;
 const AO_BAKE_DEFAULTS = Object.freeze({
-  contactDist: 1.8,
-  broadWeight: 2.1,
-  contactWeight: 2.8,
-  rayBias: 0.04,
-  hemiFloor: 0.78,
-  minAo: 0.12,
+  ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
 });
 
@@ -285,24 +285,6 @@ function rasterizeTriangleAo(tri, px, py, chId, ctx) {
   return added;
 }
 
-function extractExtraOccluderTris(extraGeos) {
-  const out = [];
-  for (const geo of extraGeos || []) {
-    const pos = geo?.attributes?.position;
-    if (!pos) continue;
-    for (let i = 0; i < pos.count; i += 3) {
-      const p = [0, 1, 2].map((k) => ({ x: pos.getX(i + k), y: pos.getY(i + k), z: pos.getZ(i + k) }));
-      const [abx, aby, abz] = [p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z];
-      const [acx, acy, acz] = [p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z];
-      const [nx, ny, nz] = [aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx];
-      const len = Math.hypot(nx, ny, nz);
-      if (len < 1e-6) continue;
-      out.push({ p, fn: { x: nx / len, y: ny / len, z: nz / len } });
-    }
-  }
-  return out;
-}
-
 function bakeSpec(spec, geos, extraOccluders = []) {
   const t0 = performance.now();
   const { tris, charts, placed, size, ppm, cmPerPx } = unwrapAoAtlasGeometries(geos, {
@@ -310,7 +292,7 @@ function bakeSpec(spec, geos, extraOccluders = []) {
     gutterPx: spec.gutterPx,
   });
   const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
-  const bvhTris = extraOccluders.length ? [...tris, ...extractExtraOccluderTris(extraOccluders)] : tris;
+  const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
   const ctx = {
     size,
     aoBuf: new Float32Array(size * size).fill(-1),

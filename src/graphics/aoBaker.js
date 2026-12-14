@@ -341,17 +341,24 @@ function traceInspectRay(bvh, orig, dir, opts) {
   };
 }
 
+/** SSOT raytraced AO attenuation curve shared by `bake_ao_atlases.mjs` and `inspectGroupBakedAoRays`. */
+export const BAKED_AO_MODEL_PARAMS = Object.freeze({
+  contactDist: 1.8,
+  broadWeight: 2.1,
+  contactWeight: 2.8,
+  rayBias: 0.04,
+  hemiFloor: 0.78,
+  minAo: 0.12,
+});
+
+const _inspectBvhCache = new WeakMap();
+
 /** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`). */
 export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
   const opts = {
     nRays: 64,
     maxDist: 7.0,
-    contactDist: 1.8,
-    broadWeight: 2.1,
-    contactWeight: 2.8,
-    rayBias: 0.04,
-    hemiFloor: 0.78,
-    minAo: 0.12,
+    ...BAKED_AO_MODEL_PARAMS,
     groundPlane: { y: 0, strength: 0.36 },
     sampledMapAo: null,
     ...options,
@@ -370,7 +377,11 @@ export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
   [tx, ty, tz] = [tx / tLen, ty / tLen, tz / tLen];
   const [bx, by, bz] = [ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
 
-  const bvh = buildEntriesBvh(entries);
+  let bvh = !opts.skipMaterials ? _inspectBvhCache.get(root) : null;
+  if (!bvh) {
+    bvh = buildEntriesBvh(entries);
+    if (!opts.skipMaterials) _inspectBvhCache.set(root, bvh);
+  }
   const orig = [localHit.x + nx * opts.rayBias, localHit.y + ny * opts.rayBias, localHit.z + nz * opts.rayBias];
   const phi = Math.PI * (3 - Math.sqrt(5));
   const rays = [];

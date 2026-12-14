@@ -780,6 +780,10 @@ async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, textures, l
   return true;
 }
 
+/**
+ * Hydrates per-entity S1 R8 baked AO atlases in parallel.
+ * Returns `true` only when every targeted atlas succeeds; on partial failure, atlases that succeeded remain bound.
+ */
 export async function hydrateBakedAoAtlases(
   textures,
   materials,

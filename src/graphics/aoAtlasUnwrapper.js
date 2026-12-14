@@ -50,7 +50,7 @@ function appendGeoTriangles(tris, gi, geo, matrix, scratch) {
   }
 }
 
-function extractAtlasTriangles(geos) {
+export function extractAtlasTriangles(geos) {
   const tris = [];
   const scratch = [...Array.from({ length: 6 }, () => new THREE.Vector3()), new THREE.Matrix3()];
   for (let gi = 0; gi < geos.length; gi++) {
@@ -249,7 +249,8 @@ export function unwrapAoAtlasGeometries(
   { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28, subRect = null } = {}
 ) {
   const [rx, ry, rw, rh] = subRect || [0, 0, 1, 1];
-  const minU = rx + (gutterPx / size) * rw;
+  const packSize = Math.max(1, Math.round(size * Math.min(rw, rh)));
+  const minU = rx + (gutterPx / packSize) * rw;
   if (minU <= BAKED_AO_UV_GATE_MIN * 2) {
     throw new Error(
       `[aoAtlasUnwrapper] UV2 self-gating invariant violated: minU=${minU.toFixed(6)} <= ${(BAKED_AO_UV_GATE_MIN * 2).toFixed(4)} (size=${size}, gutterPx=${gutterPx})`
@@ -264,11 +265,12 @@ export function unwrapAoAtlasGeometries(
     const { members, avgN } = growChart(ti, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris);
     charts.push(projectChart2D(members, avgN, tris, charts.length + 1));
   }
-  const { placed, ppm } = packChartsShelf(charts, size, gutterPx);
-  if (!placed) throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${size}x${size}`);
+  const { placed, ppm } = packChartsShelf(charts, packSize, gutterPx);
+  if (!placed)
+    throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${packSize}x${packSize}`);
   const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
   const uvArrs = normGeos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
-  const invSz = 1 / size;
+  const invPack = 1 / packSize;
   for (const ch of charts) {
     const box = placed.get(ch.id);
     for (let mi = 0; mi < ch.members.length; mi++) {
@@ -276,8 +278,8 @@ export function unwrapAoAtlasGeometries(
       const luv = ch.localUvs[mi];
       const arr = uvArrs[tri.gi];
       for (let k = 0; k < 3; k++) {
-        arr[(tri.vi + k) * 2] = rx + (box.ox + luv[k][0] * ppm) * invSz * rw;
-        arr[(tri.vi + k) * 2 + 1] = ry + (box.oy + luv[k][1] * ppm) * invSz * rh;
+        arr[(tri.vi + k) * 2] = rx + (box.ox + luv[k][0] * ppm) * invPack * rw;
+        arr[(tri.vi + k) * 2 + 1] = ry + (box.oy + luv[k][1] * ppm) * invPack * rh;
       }
     }
   }
@@ -290,7 +292,7 @@ export function unwrapAoAtlasGeometries(
     tris,
     charts,
     placed,
-    size,
+    size: packSize,
     ppm: +ppm.toFixed(2),
     cmPerPx: +(100 / ppm).toFixed(1),
     geomHash: hashAoAtlasGeometry(geos, size),

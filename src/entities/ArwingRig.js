@@ -904,6 +904,7 @@ const ARWING_BAKED_AO_MAT_KEYS = Object.freeze([
 ]);
 const ARWING_BAKED_AO_ATLAS_ID = 'arwing_mk4_ao';
 
+/** Shared read-only Float32Array UV2 cache across Arwing rig instances (do not mutate in-place). */
 let arwingAoUvCache = null;
 
 function applyArwingBakedAoUvs(hullMeshes) {

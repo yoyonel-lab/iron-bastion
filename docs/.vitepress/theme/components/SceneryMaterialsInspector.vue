@@ -60,6 +60,9 @@ let reliefScaleUniform = { value: 0.016 };
 let matsModule = null;
 let paletteModule = null;
 let aoBakerModule = null;
+let aoUnwrapModule = null;
+let aoTexModule = null;
+let aoManifestByAtlasId = new Map();
 let builders = {};
 let studioEnvTex = null;
 let biomeLights = null;
@@ -328,6 +331,8 @@ function sampleBakedAoTexel(hit) {
   const u = hit.object?.material?.userData?.bakedAoUniforms;
   const tex = u?.uBakedAoWeight?.value > 0.5 ? u.uBakedAoMap?.value : null;
   if (!aAoUv || !tex?.image?.data || !hit.face) return null;
+  const expectedId = hit.object?.userData?.aoAtlasId || geo?.userData?.aoAtlasId || null;
+  if (expectedId && tex.name && tex.name !== expectedId) return null;
   const pos = geo.attributes.position;
   const invMat = new THREE.Matrix4().copy(hit.object.matrixWorld).invert();
   const localPt = hit.point.clone().applyMatrix4(invMat);
@@ -342,13 +347,14 @@ function sampleBakedAoTexel(hit) {
     aAoUv.getX(hit.face.a) * bary.x + aAoUv.getX(hit.face.b) * bary.y + aAoUv.getX(hit.face.c) * bary.z;
   const vCoord =
     aAoUv.getY(hit.face.a) * bary.x + aAoUv.getY(hit.face.b) * bary.y + aAoUv.getY(hit.face.c) * bary.z;
-  if (uCoord <= 0.0005) return null;
+  const gateMin = aoUnwrapModule?.BAKED_AO_UV_GATE_MIN ?? 0.0005;
+  if (uCoord <= gateMin) return null;
   const { width: w, height: h, data } = tex.image;
   const px = Math.max(0, Math.min(w - 1, Math.floor(uCoord * w)));
   const pyRaw = Math.max(0, Math.min(h - 1, Math.floor(vCoord * h)));
   const py = tex.flipY ? h - 1 - pyRaw : pyRaw;
-  const stride = data.length >= w * h * 4 ? 4 : 1;
-  return data[(py * w + px) * stride] / 255;
+  const stride = tex.format === THREE.RedFormat ? 1 : 4;
+  return { ao: data[(py * w + px) * stride] / 255, atlasId: expectedId || tex.name || null };
 }
 
 function renderAoProbeOverlay(probe) {
@@ -410,14 +416,19 @@ function pickAoVertexAtClient(clientX, clientY) {
   const worldNormal = hit.face?.normal
     ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
     : null;
-  const sampledMapAo = sampleBakedAoTexel(hit);
+  const sampled = sampleBakedAoTexel(hit);
+  const manifestSpec = sampled?.atlasId ? aoManifestByAtlasId.get(sampled.atlasId) : null;
+  const bindingMismatches = aoTexModule?.validateBakedAoBindings?.(currentGroup) || [];
+  if (bindingMismatches.length) {
+    console.warn('[SceneryMaterialsInspector] Baked AO binding mismatch:', bindingMismatches);
+  }
   const probe =
-    sampledMapAo !== null
+    sampled !== null
       ? aoBakerModule.inspectGroupBakedAoRays(currentGroup, hit.point, {
           worldNormal,
-          maxDist: selectedId.value === 'radar' ? 6.5 : 7.5,
-          groundPlane: { y: 0, strength: selectedId.value === 'radar' ? 0.35 : 0.38 },
-          sampledMapAo,
+          maxDist: manifestSpec?.maxDist ?? currentGroup.userData?.aoBakeOpts?.radius ?? 7.0,
+          groundPlane: manifestSpec ? manifestSpec.groundPlane : { y: 0, strength: 0.36 },
+          sampledMapAo: sampled.ao,
         })
       : aoBakerModule.inspectGroupVertexAO(currentGroup, hit.point, {
           ...(currentGroup.userData?.aoBakeOpts || {}),
@@ -468,13 +479,29 @@ function toggleIsolate(key) {
 
 onMounted(async () => {
   if (typeof window === 'undefined' || !viewportRef.value) return;
-  const [threeMod, orbitMod, texMod, matMod, palMod, aoMod, s1Mod, s2Mod, s3Mod] = await Promise.all([
+  const [
+    threeMod,
+    orbitMod,
+    texMod,
+    matMod,
+    palMod,
+    aoMod,
+    aoUnwrapMod,
+    aoTexMod,
+    aoManifestMod,
+    s1Mod,
+    s2Mod,
+    s3Mod,
+  ] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),
     import('../../../../src/graphics/palette.js'),
     import('../../../../src/graphics/aoBaker.js'),
+    import('../../../../src/graphics/aoAtlasUnwrapper.js'),
+    import('../../../../src/graphics/aoTextures.js'),
+    import('../../../../assets/ao/manifest.json'),
     import('../../../../src/entities/scenery.js'),
     import('../../../../src/entities/canyonScenery.js'),
     import('../../../../src/entities/jungleScenery.js'),
@@ -483,6 +510,10 @@ onMounted(async () => {
   matsModule = matMod;
   paletteModule = palMod;
   aoBakerModule = aoMod;
+  aoUnwrapModule = aoUnwrapMod;
+  aoTexModule = aoTexMod;
+  const manifestData = aoManifestMod?.default || aoManifestMod;
+  aoManifestByAtlasId = new Map((manifestData?.atlases || []).map((a) => [`${a.id}_ao`, a]));
   raycaster = new THREE.Raycaster();
 
   const el = viewportRef.value;

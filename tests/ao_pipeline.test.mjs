@@ -20,10 +20,15 @@ import {
   bakeGroupVertexAO,
   inspectGroupVertexAO,
   inspectGroupBakedAoRays,
+  BAKED_AO_MODEL_PARAMS,
   getAoBakeStats,
   resetAoBakeStats,
 } from '../src/graphics/aoBaker.js';
-import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
+import {
+  unwrapAoAtlasGeometries,
+  hashAoAtlasGeometry,
+  BAKED_AO_UV_GATE_MIN,
+} from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
 import {
@@ -673,23 +678,42 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     },
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: failLoader }), false);
+  assert.deepEqual(validateBakedAoBindings(bastion), []);
+});
 
-  // 5) ADR-0019: subRect UV2 remapping, gating invariant guard, Arwing MK-IV aAoUv + R8 binding & mismatch validator
+test('ADR-0019: subRect exact gutter, UV2 self-gating guard & Arwing MK-IV R8 binding', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const bastion = createRadarBastion(mats);
+  const sampleGeo = bastion.userData.lod0Root.children.find((c) => c.material === mats.radarBastionMat).geometry;
+  const rgbaData = new Uint8Array([40, 0, 0, 255, 200, 0, 0, 255, 90, 0, 0, 255, 250, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
   assert.throws(
-    () => unwrapAoAtlasGeometries([geos[0].clone()], { size: 2048, gutterPx: 1 }),
+    () => unwrapAoAtlasGeometries([sampleGeo.clone()], { size: 2048, gutterPx: 1 }),
     /UV2 self-gating invariant violated/
   );
-  const subGeo = geos[0].clone();
+  const subGeo = sampleGeo.clone();
   const sub = unwrapAoAtlasGeometries([subGeo], {
-    size: 256,
-    gutterPx: 3,
+    size: 512,
+    gutterPx: 4,
     subRect: [0.5, 0.25, 0.5, 0.5],
   });
-  assert.ok(sub.charts.length > 0);
+  assert.ok(sub.charts.length > 0 && sub.size === 256);
   const subUv = subGeo.attributes.aAoUv;
+  const epsGutter = 4 / 512 - 1e-6;
   for (let i = 0; i < subUv.count; i++) {
-    assert.ok(subUv.getX(i) >= 0.5 && subUv.getX(i) <= 1.0, 'subRect U out of [0.5, 1]');
-    assert.ok(subUv.getY(i) >= 0.25 && subUv.getY(i) <= 0.75, 'subRect V out of [0.25, 0.75]');
+    assert.ok(
+      subUv.getX(i) >= 0.5 + epsGutter && subUv.getX(i) <= 1.0 - epsGutter,
+      'subRect U must preserve exact atlas gutterPx'
+    );
+    assert.ok(
+      subUv.getY(i) >= 0.25 + epsGutter && subUv.getY(i) <= 0.75 - epsGutter,
+      'subRect V must preserve exact atlas gutterPx'
+    );
   }
   subGeo.dispose();
   const rig = createArwingRig({});
@@ -699,14 +723,16 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     const aAoUv = hg.attributes.aAoUv;
     assert.ok(aAoUv && aAoUv.count === hg.attributes.position.count, 'Arwing hull must expose aAoUv');
     for (let i = 0; i < aAoUv.count; i++) {
-      assert.ok(aAoUv.getX(i) > 0.0005 && aAoUv.getX(i) < 1, 'Arwing aAoUv.x must stay inside self-gating window');
+      assert.ok(
+        aAoUv.getX(i) > BAKED_AO_UV_GATE_MIN && aAoUv.getX(i) < 1,
+        'Arwing aAoUv.x must stay inside self-gating window'
+      );
     }
   }
   const arwingTex = {};
   assert.equal(await hydrateArwingBakedAoAtlas(arwingTex, rig, { loader: okLoader }), true);
   assert.equal(arwingTex.arwingAoMap.format, THREE.RedFormat);
   assert.deepEqual(validateBakedAoBindings(rig.shipRoot), []);
-  assert.deepEqual(validateBakedAoBindings(bastion), []);
   // Mismatch guard catches wrong atlas bound to tagged Arwing meshes
   arwingTex.arwingAoMap.name = 'wrong_atlas_ao';
   assert.equal(validateBakedAoBindings(rig.shipRoot).length, 6);
@@ -745,14 +771,42 @@ test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', asyn
   tex.oilRigAoMap.name = 'wrong_oil_rig_ao';
   assert.equal(validateBakedAoBindings(oilRig).length, 1);
   tex.oilRigAoMap.name = 's1_oil_rig_ao';
-  const bvhProbe = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.5, 13.71, 0), {
+  // BVH inspector parity & occlusion discrimination across Oil Rig + SBX-1 (same SSOT model as bake_ao_atlases.mjs)
+  const rigCrevice = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.9, 13.71, -0.5), {
     worldNormal: new THREE.Vector3(0, 1, 0),
     maxDist: 7.5,
     sampledMapAo: 0.62,
   });
-  assert.ok(bvhProbe && bvhProbe.mode === 'bvh-pixel' && bvhProbe.nRays === 64);
-  assert.equal(bvhProbe.rays.length, 64);
-  assert.equal(bvhProbe.bakedAo, 0.62);
-  assert.ok(bvhProbe.hitCount > 0 && bvhProbe.finalAo >= 0.12 && bvhProbe.finalAo <= 1);
+  const rigOpen = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(0, 13.71, -7.2), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.94,
+  });
+  assert.ok(rigCrevice && rigCrevice.mode === 'bvh-pixel' && rigCrevice.nRays === 64);
+  assert.equal(rigCrevice.rays.length, 64);
+  assert.equal(rigCrevice.bakedAo, 0.62);
+  assert.ok(
+    rigCrevice.finalAo < rigOpen.finalAo && rigCrevice.hitCount > rigOpen.hitCount,
+    'cabin-base crevice must be strictly more occluded than open deck'
+  );
+  // WeakMap BVH cache idempotency on repeated probe
+  const rigCrevice2 = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.9, 13.71, -0.5), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.62,
+  });
+  assert.equal(rigCrevice2.finalAo, rigCrevice.finalAo);
+  // SBX-1 parity check: radome foot vs exposed outer deck corner
+  const bastion = createRadarBastion(mats);
+  const sbxCrevice = inspectGroupBakedAoRays(bastion, new THREE.Vector3(0, 9.86, 2.7), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.5,
+  });
+  const sbxOpen = inspectGroupBakedAoRays(bastion, new THREE.Vector3(6.8, 9.86, -6.8), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.5,
+  });
+  assert.ok(sbxCrevice && sbxOpen && sbxCrevice.finalAo < sbxOpen.finalAo);
+  assert.ok(BAKED_AO_MODEL_PARAMS.minAo === 0.12 && BAKED_AO_MODEL_PARAMS.hemiFloor === 0.78);
   assert.equal(inspectGroupBakedAoRays(new THREE.Group(), new THREE.Vector3()), null);
 });
