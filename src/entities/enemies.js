@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
   buildSweptAirfoil as foil,
@@ -138,6 +139,13 @@ function buildS1EnemyGeos(a) {
   bakeAssemblyVertexAO([a.xfoilMergedBodyGeo], { radius: 2.2, strength: 1.6 });
   bakeAssemblyVertexAO([a.frigateMergedHullGeo, a.frigateMergedDarkGeo], { radius: 3.4, strength: 1.55 });
   bakeAssemblyVertexAO([a.skimmerMergedBodyGeo], { radius: 2.4, strength: 1.55 });
+  unwrapAoAtlasGeometries([a.xfoilMergedBodyGeo], { size: 128, gutterPx: 2 });
+  a.xfoilMergedBodyGeo.userData.aoAtlasId = 's1_enemy_xfoil_ao';
+  unwrapAoAtlasGeometries([a.skimmerMergedBodyGeo], { size: 128, gutterPx: 2 });
+  a.skimmerMergedBodyGeo.userData.aoAtlasId = 's1_enemy_skimmer_ao';
+  unwrapAoAtlasGeometries([a.frigateMergedHullGeo, a.frigateMergedDarkGeo], { size: 128, gutterPx: 2 });
+  a.frigateMergedHullGeo.userData.aoAtlasId = 's1_enemy_frigate_ao';
+  a.frigateMergedDarkGeo.userData.aoAtlasId = 's1_enemy_frigate_ao';
 }
 
 function buildS2EnemyGeos(a) {
@@ -173,6 +181,7 @@ function mkGroup(specs) {
   const [g, dmg] = [new THREE.Group(), []];
   for (const [geo, mat, key, pos] of specs) {
     const m = addPart(g, geo, mat, pos);
+    if (geo?.userData?.aoAtlasId) m.userData.aoAtlasId = geo.userData.aoAtlasId;
     if (key) dmg.push([m, mat, key]);
   }
   attachEnemyDamageRig(g, dmg);
@@ -183,6 +192,22 @@ const s1 = (t) => {
   if (!a.xfoilMergedBodyGeo) buildS1EnemyGeos(a);
   return a;
 };
+export function getS1EnemyBakedAoGeometries(t = {}) {
+  const a = s1(t);
+  return {
+    xfoil: [a.xfoilMergedBodyGeo],
+    skimmer: [a.skimmerMergedBodyGeo],
+    frigate: [a.frigateMergedHullGeo, a.frigateMergedDarkGeo],
+  };
+}
+export function getS1EnemyBakedAoMaterials(t = {}) {
+  const a = s1(t);
+  return {
+    xfoil: [a.xfoilBodyMat],
+    skimmer: [a.skimmerMat],
+    frigate: [a.frigateCrimsonMat, a.frigateDarkMat],
+  };
+}
 const s2 = (t) => {
   const a = getEnemyAssets(t);
   if (!a.crawlerMergedHullGeo) buildS2EnemyGeos(a);

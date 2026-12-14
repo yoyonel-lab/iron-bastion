@@ -45,6 +45,7 @@ import { spawnCorridorScenery, createSpeedLines, getGRingMaterials } from './ent
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
 import { spawnJungleScenery } from './entities/jungleScenery.js';
 import { createIronBastionBoss } from './entities/IronBastionBoss.js';
+import { getS1EnemyBakedAoMaterials } from './entities/enemies.js';
 import { createCanyonGoliathBoss } from './entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from './entities/AmazonBoaBoss.js';
 import { createGameState } from './gameplay/state.js';
@@ -152,6 +153,7 @@ function buildWorldEntities(gfx, deferSectors = false) {
   gm?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
   scene.add(dynamicGroup);
   const arenas = createWorldArenas(dynamicGroup, textures, { deferSectors });
+  gfx.bindS1EnemiesBakedAo?.(getS1EnemyBakedAoMaterials(textures));
 
   const done = { s2: false, s2r: false, s3: false, s3r: false };
   const spawnSec = (lvl) => {

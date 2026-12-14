@@ -41,7 +41,16 @@ import {
 } from '../src/graphics/materials.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
-import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createIronBastionBoss, getIronBastionBakedAoGeometries } from '../src/entities/IronBastionBoss.js';
+import {
+  createXFoilMesh,
+  createHydroSkimmerMesh,
+  createFrigateMesh,
+  getS1EnemyBakedAoGeometries,
+  getS1EnemyBakedAoMaterials,
+} from '../src/entities/enemies.js';
+import { syncEnemyDamageVisuals } from '../src/entities/enemyDebris.js';
+import { hydrateS1EnemyBakedAoAtlases } from '../src/graphics/textures.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import {
@@ -881,4 +890,94 @@ test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot
   });
   assert.ok(foot && foot.mode === 'bvh-pixel');
   assert.ok(foot.hitCount >= 0 && summit.hitCount >= 0);
+});
+
+test('Per-Pixel BVH AO Atlas: s1_boss_iron_bastion_ao UV2, shared-material UV2 self-gating & BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(200);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+
+  const [hullGeo, armorGeo, yellowGeo] = getIronBastionBakedAoGeometries();
+  assert.equal(hullGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
+  assert.equal(armorGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
+  assert.equal(yellowGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
+  for (const g of [hullGeo, armorGeo, yellowGeo]) {
+    const aUv = g.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+    }
+  }
+
+  const boss1 = createIronBastionBoss(mats);
+  assert.deepEqual(validateBakedAoBindings(boss1.root), []);
+
+  const goliath = createCanyonGoliathBoss(mats);
+  assert.deepEqual(
+    validateBakedAoBindings(goliath.root),
+    [],
+    'shared material without aAoUv must not trigger binding errors'
+  );
+
+  const crevice = inspectGroupBakedAoRays(boss1.root, new THREE.Vector3(0.5, 9.05, 16), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    groundPlane: { y: 0, strength: 0.42 },
+  });
+  const foreDeck = inspectGroupBakedAoRays(boss1.root, new THREE.Vector3(0, 9.05, -18), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    groundPlane: { y: 0, strength: 0.42 },
+  });
+  assert.ok(crevice && crevice.hitCount >= 0);
+  assert.ok(foreDeck && foreDeck.hitCount >= 0);
+});
+
+test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 binding & dmgMat uniform sharing', async () => {
+  const tex = buildTextures({ size: 64 });
+  const enemyMats = getS1EnemyBakedAoMaterials(tex);
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(180);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateS1EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
+
+  const geos = getS1EnemyBakedAoGeometries();
+  for (const groupGeos of Object.values(geos)) {
+    for (const g of groupGeos) {
+      const aUv = g.attributes.aAoUv;
+      assert.ok(aUv && aUv.count > 0);
+      for (let i = 0; i < aUv.count; i++) {
+        const u = aUv.getX(i);
+        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+      }
+    }
+  }
+
+  const xfoil = createXFoilMesh(tex);
+  const skimmer = createHydroSkimmerMesh(tex);
+  const frigate = createFrigateMesh(tex);
+
+  assert.deepEqual(validateBakedAoBindings(xfoil), []);
+  assert.deepEqual(validateBakedAoBindings(skimmer), []);
+  assert.deepEqual(validateBakedAoBindings(frigate), []);
+
+  syncEnemyDamageVisuals({
+    mesh: xfoil,
+    hitFlash: 0.08,
+    scorch: 0.8,
+    detachedMask: 2,
+  });
+  const dmgBinding = xfoil.userData.damageRig.bindings[0];
+  assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
 });

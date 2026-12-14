@@ -24,6 +24,8 @@ import {
   getSeaStackBakedAoGeometries,
 } from '../src/entities/scenery.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { getIronBastionBakedAoGeometries } from '../src/entities/IronBastionBoss.js';
+import { getS1EnemyBakedAoGeometries } from '../src/entities/enemies.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,6 +91,50 @@ const AO_ATLAS_SPECS = [
     separateBvhPerGeo: true,
     buildGeos() {
       return getSeaStackBakedAoGeometries();
+    },
+  },
+  {
+    id: 's1_boss_iron_bastion',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.42 },
+    buildGeos() {
+      return getIronBastionBakedAoGeometries();
+    },
+  },
+  {
+    id: 's1_enemy_xfoil',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.6,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).xfoil;
+    },
+  },
+  {
+    id: 's1_enemy_skimmer',
+    size: 128,
+    nRays: 64,
+    maxDist: 2.8,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).skimmer;
+    },
+  },
+  {
+    id: 's1_enemy_frigate',
+    size: 128,
+    nRays: 64,
+    maxDist: 4.5,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return getS1EnemyBakedAoGeometries({}).frigate;
     },
   },
 ];

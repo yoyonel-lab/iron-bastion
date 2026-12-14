@@ -808,6 +808,44 @@ export async function hydrateBakedAoAtlases(
       targets: [materials?.reliefRockMat].filter(Boolean),
       url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
     },
+    {
+      id: 's1_boss_iron_bastion',
+      texKey: 'bossIronBastionAoMap',
+      targets: [materials?.darkDeckMat, materials?.reliefArmorMat, materials?.yellowModuleMat].filter(Boolean),
+      url: urls?.s1_boss_iron_bastion || `${baseUrl}s1_boss_iron_bastion_ao.webp`,
+    },
+  ].filter((e) => e.targets.length > 0);
+  if (!entries.length) return false;
+  const results = await Promise.all(
+    entries.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  );
+  return results.every(Boolean);
+}
+
+export async function hydrateS1EnemyBakedAoAtlases(
+  textures,
+  enemyMats,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) {
+  const entries = [
+    {
+      id: 's1_enemy_xfoil',
+      texKey: 'enemyXFoilAoMap',
+      targets: (enemyMats?.xfoil || []).filter(Boolean),
+      url: urls?.s1_enemy_xfoil || `${baseUrl}s1_enemy_xfoil_ao.webp`,
+    },
+    {
+      id: 's1_enemy_skimmer',
+      texKey: 'enemySkimmerAoMap',
+      targets: (enemyMats?.skimmer || []).filter(Boolean),
+      url: urls?.s1_enemy_skimmer || `${baseUrl}s1_enemy_skimmer_ao.webp`,
+    },
+    {
+      id: 's1_enemy_frigate',
+      texKey: 'enemyFrigateAoMap',
+      targets: (enemyMats?.frigate || []).filter(Boolean),
+      url: urls?.s1_enemy_frigate || `${baseUrl}s1_enemy_frigate_ao.webp`,
+    },
   ].filter((e) => e.targets.length > 0);
   if (!entries.length) return false;
   const results = await Promise.all(
