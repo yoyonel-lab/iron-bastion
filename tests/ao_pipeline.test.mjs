@@ -38,6 +38,7 @@ import {
   syncSpecularAaUniforms,
   applyAmbientOcclusion,
   createMaterialLibrary,
+  rebindSector3MaterialTextures,
 } from '../src/graphics/materials.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -58,8 +59,36 @@ import { syncEnemyDamageVisuals } from '../src/entities/enemyDebris.js';
 import {
   hydrateS1EnemyBakedAoAtlases,
   hydrateS2EnemyBakedAoAtlases,
+  hydrateS3EnemyBakedAoAtlases,
   hydratePhotogrammetryCanyonTextures,
 } from '../src/graphics/textures.js';
+import {
+  createWaspMesh,
+  createPiranhaMesh,
+  createCaymanMesh,
+  getS3EnemyBakedAoGeometries,
+  getS3EnemyBakedAoMaterials,
+} from '../src/entities/amazonEnemies.js';
+import {
+  getJungleBankBakedAoGeometries,
+  getFloodedSnagsBakedAoGeometries,
+  getJungleIsletBakedAoGeometries,
+  getRiversideCarbetBakedAoGeometries,
+  getRiverRaftBakedAoGeometries,
+  getJungleArchBakedAoGeometries,
+  getWaterfallPlateauBakedAoGeometries,
+  createJungleBank,
+  createJungleBankReflectionProxy,
+  createFloodedSnags,
+  createJungleIslet,
+  createJungleIsletReflectionProxy,
+  createRiversideCarbet,
+  createRiverRaft,
+  createJungleArch,
+  createWaterfallPlateau,
+  createBossWaterfallBackdrop,
+  spawnJungleScenery,
+} from '../src/entities/jungleScenery.js';
 import {
   getCanyonCliffBakedAoGeometries,
   getDesertButteBakedAoGeometries,
@@ -72,7 +101,7 @@ import {
   spawnCanyonScenery,
 } from '../src/entities/canyonScenery.js';
 import { createCanyonGoliathBoss, getCanyonGoliathBakedAoGeometries } from '../src/entities/CanyonGoliathBoss.js';
-import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
+import { createAmazonBoaBoss, getAmazonBoaBakedAoGeometries } from '../src/entities/AmazonBoaBoss.js';
 import {
   spawnCorridorScenery,
   createRadarBastion,
@@ -80,7 +109,6 @@ import {
   createSeaStack,
   getSeaStackBakedAoGeometries,
 } from '../src/entities/scenery.js';
-import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 
@@ -1327,5 +1355,258 @@ test('Per-Pixel BVH AO Atlas: S2 enemies (crawler, gunship, interceptor) 128² R
   assert.ok(
     joint && crown && joint.hitCount > crown.hitCount && joint.finalAo < crown.finalAo,
     'crawler turret-hull joint must be strictly more occluded than open turret crown'
+  );
+});
+
+test('Per-Pixel BVH AO Atlas: S3 scenery (7 independent maps), InstancedMesh, rebindS3 & BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(190);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+
+  assert.equal(tex.jungleBankAoMap.generateMipmaps, true);
+  assert.equal(tex.floodedSnagsAoMap.generateMipmaps, false);
+  assert.equal(tex.jungleIsletAoMap.generateMipmaps, true);
+  assert.equal(tex.riversideCarbetAoMap.generateMipmaps, true);
+  assert.equal(tex.riverRaftAoMap.generateMipmaps, false);
+  assert.equal(tex.jungleArchAoMap.generateMipmaps, true);
+  assert.equal(tex.waterfallPlateauAoMap.generateMipmaps, true);
+
+  const getters = [
+    ['s3_jungle_bank_ao', getJungleBankBakedAoGeometries(), 12],
+    ['s3_flooded_snags_ao', getFloodedSnagsBakedAoGeometries(), 1],
+    ['s3_jungle_islet_ao', getJungleIsletBakedAoGeometries(), 6],
+    ['s3_riverside_carbet_ao', getRiversideCarbetBakedAoGeometries(), 6],
+    ['s3_river_raft_ao', getRiverRaftBakedAoGeometries(), 7],
+    ['s3_jungle_arch_ao', getJungleArchBakedAoGeometries(), 4],
+    ['s3_waterfall_plateau_ao', getWaterfallPlateauBakedAoGeometries(), 4],
+  ];
+  for (const [id, geos, expectedLen] of getters) {
+    assert.equal(geos.length, expectedLen, `${id} geometry count`);
+    for (const g of geos) {
+      assert.equal(g.userData.aoAtlasId, id);
+      const aUv = g.attributes.aAoUv;
+      assert.ok(aUv && aUv.count > 0, `${id} aAoUv present`);
+      for (let i = 0; i < aUv.count; i++) {
+        const u = aUv.getX(i);
+        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `${id} u=${u}`);
+      }
+    }
+  }
+
+  const builders = [
+    createJungleBank(mats, 0, false),
+    createJungleBank(mats, 1, false),
+    createJungleBank(mats, 2, false),
+    createJungleBank(mats, 1, true),
+    createJungleBankReflectionProxy(mats, 0, false),
+    createFloodedSnags(mats, 0),
+    createFloodedSnags(mats, 1),
+    createJungleIslet(mats, 0),
+    createJungleIslet(mats, 1),
+    createJungleIsletReflectionProxy(mats, 0),
+    createRiversideCarbet(mats, 0),
+    createRiversideCarbet(mats, 1),
+    createRiverRaft(mats, 0),
+    createRiverRaft(mats, 1),
+    createJungleArch(mats),
+    createWaterfallPlateau(mats),
+    createBossWaterfallBackdrop(mats),
+  ];
+  for (const grp of builders) assert.deepEqual(validateBakedAoBindings(grp), []);
+  // Exercise material-fallback paths cleanly (minimal S3 mat subset without dedicated keys)
+  const minMats = {
+    jungleTrunkMat: mats.jungleTrunkMat,
+    jungleCanopyDeepMat: mats.jungleCanopyDeepMat,
+    jungleCanopyMidMat: mats.jungleCanopyMidMat,
+    jungleCanopySunMat: mats.jungleCanopySunMat,
+    jungleMossRockMat: mats.jungleMossRockMat,
+    jungleWaterFoamMat: mats.jungleWaterFoamMat,
+    jungleMistMat: mats.jungleMistMat,
+  };
+  for (const grp of [
+    createJungleIslet(minMats, 0),
+    createRiversideCarbet(minMats, 0),
+    createRiverRaft(minMats, 0),
+    createRiverRaft(minMats, 1),
+    createJungleArch(minMats),
+    createWaterfallPlateau(minMats),
+  ]) {
+    assert.ok(grp.children.length > 0);
+  }
+
+  const worldGrp = new THREE.Group();
+  const spawned = spawnJungleScenery(worldGrp, mats);
+  assert.ok(spawned.instancedMeshes.length > 0);
+  assert.deepEqual(validateBakedAoBindings(worldGrp), []);
+
+  // Negative test: untagged mesh carrying aAoUv on hydrated S3 material must fail guard
+  const badGeo = getFloodedSnagsBakedAoGeometries()[0].clone();
+  delete badGeo.userData.aoAtlasId;
+  const badMesh = new THREE.Mesh(badGeo, mats.jungleSnagMat);
+  assert.ok(validateBakedAoBindings(badMesh).length > 0, 'untagged S3 mesh with aAoUv must fail guard');
+  badGeo.dispose();
+
+  // Deferred S3 texture rebind must hydrate all dedicated S3 Phase 1 materials
+  const deferredTex = buildTextures({ size: 64, deferSector3: true });
+  const deferredMats = createMaterialLibrary(deferredTex, { value: 0 });
+  assert.notEqual(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
+  assert.notEqual(deferredMats.carbetTrunkMat.map, tex.barkMap);
+  assert.notEqual(deferredMats.raftPlankMat.map, tex.barkMap);
+  assert.notEqual(deferredMats.archCanopyMidMat.map, tex.foliageMap);
+  assert.notEqual(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
+  assert.equal(rebindSector3MaterialTextures(deferredMats, tex), true);
+  assert.equal(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
+  assert.equal(deferredMats.isletEarthMat.map, tex.foliageMap);
+  assert.equal(deferredMats.carbetTrunkMat.map, tex.barkMap);
+  assert.equal(deferredMats.raftPlankMat.map, tex.barkMap);
+  assert.equal(deferredMats.archCanopyMidMat.map, tex.foliageMap);
+  assert.equal(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
+
+  // BVH discrimination on real Riverside Carbet vertices (under-floor deck recess vs exposed roof ridge)
+  const carbet = createRiversideCarbet(mats, 0);
+  carbet.updateMatrixWorld(true);
+  const underDeck = inspectGroupBakedAoRays(carbet, new THREE.Vector3(-0.5, 1.85, 0), {
+    worldNormal: new THREE.Vector3(0, -1, 0),
+    maxDist: 5.0,
+    groundPlane: { y: 0, strength: 0.44 },
+  });
+  const roofTop = inspectGroupBakedAoRays(carbet, new THREE.Vector3(-0.58, 6.02, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 5.0,
+    groundPlane: { y: 0, strength: 0.44 },
+  });
+  assert.ok(
+    underDeck && roofTop && underDeck.hitCount > roofTop.hitCount && underDeck.finalAo < roofTop.finalAo,
+    'carbet under-deck recess must be strictly more occluded than open roof ridge'
+  );
+});
+
+test('Per-Pixel BVH AO Atlas: s3_boss_amazon_boa_ao UV2, spineInsts tagging & BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(195);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+  assert.equal(tex.bossAmazonBoaAoMap.generateMipmaps, true);
+
+  const boaEntries = getAmazonBoaBakedAoGeometries();
+  assert.equal(boaEntries.length, 8);
+  for (const e of boaEntries) {
+    assert.equal(e.geometry.userData.aoAtlasId, 's3_boss_amazon_boa_ao');
+    const aUv = e.geometry.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+    }
+  }
+
+  const boa = createAmazonBoaBoss(mats);
+  assert.deepEqual(validateBakedAoBindings(boa.root), []);
+  assert.equal(boa.spineInsts[0].userData.aoAtlasId, 's3_boss_amazon_boa_ao');
+  assert.equal(boa.spineInsts[1].userData.aoAtlasId, 's3_boss_amazon_boa_ao');
+  assert.equal(boa.spineInsts[2].userData.aoAtlasId, 's3_boss_amazon_boa_ao');
+  assert.equal(boa.spineInsts[3].userData.aoAtlasId, undefined);
+
+  // Real-vertex BVH discrimination on Boa headGroup (mouth cavity between jaws vs highest horn crest vertex)
+  boa.root.updateMatrixWorld(true);
+  const saddlePos = boaEntries[2].geometry.attributes.position;
+  let [topIdx, bestTopY] = [0, -Infinity];
+  for (let i = 0; i < saddlePos.count; i++) {
+    if (saddlePos.getY(i) > bestTopY) [bestTopY, topIdx] = [saddlePos.getY(i), i];
+  }
+  const mouthPt = boa.lowerJaw.localToWorld(new THREE.Vector3(0, 0.16, 2.2));
+  const mouthN = new THREE.Vector3(0, 1, 0).transformDirection(boa.lowerJaw.matrixWorld);
+  const crestPt = boa.upperJaw.localToWorld(
+    new THREE.Vector3(saddlePos.getX(topIdx), saddlePos.getY(topIdx), saddlePos.getZ(topIdx))
+  );
+  const crestN = new THREE.Vector3(0, 1, 0).transformDirection(boa.upperJaw.matrixWorld);
+  const mouth = inspectGroupBakedAoRays(boa.headGroup, mouthPt, {
+    worldNormal: mouthN,
+    maxDist: 5.5,
+    groundPlane: null,
+  });
+  const crest = inspectGroupBakedAoRays(boa.headGroup, crestPt, {
+    worldNormal: crestN,
+    maxDist: 5.5,
+    groundPlane: null,
+  });
+  assert.ok(
+    mouth && crest && mouth.hitCount > crest.hitCount && mouth.finalAo < crest.finalAo,
+    `boa inner mouth cavity (${mouth?.finalAo?.toFixed(2)}, ${mouth?.hitCount} hits) must be strictly more occluded than open horn crest (${crest?.finalAo?.toFixed(2)}, ${crest?.hitCount} hits)`
+  );
+});
+
+test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R8, dmgMat & BVH', async () => {
+  const tex = buildTextures({ size: 64 });
+  const enemyMats = getS3EnemyBakedAoMaterials(tex);
+  const rgbaData = new Uint8Array(4 * 4 * 4).fill(180);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 4, 4, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateS3EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
+  assert.equal(tex.enemyToucanAoMap.generateMipmaps, false);
+  assert.equal(tex.enemyMacawAoMap.generateMipmaps, false);
+  assert.equal(tex.enemyCaimanAoMap.generateMipmaps, false);
+  assert.equal(tex.enemySpiderAoMap.generateMipmaps, false);
+  assert.notEqual(
+    enemyMats.macaw[4],
+    enemyMats.spider[2],
+    'macawDarkMat must be isolated from spider darkMetalMat'
+  );
+
+  const geos = getS3EnemyBakedAoGeometries(tex);
+  for (const entries of Object.values(geos)) {
+    for (const e of entries) {
+      const g = e.geometry || e;
+      const aUv = g.attributes.aAoUv;
+      assert.ok(aUv && aUv.count > 0);
+      for (let i = 0; i < aUv.count; i++) {
+        const u = aUv.getX(i);
+        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1);
+      }
+    }
+  }
+
+  const toucan = createWaspMesh(tex, 0);
+  const macaw = createWaspMesh(tex, 1);
+  const caiman = createPiranhaMesh(tex);
+  const spider = createCaymanMesh(tex);
+  for (const m of [toucan, macaw, caiman, spider]) assert.deepEqual(validateBakedAoBindings(m), []);
+
+  syncEnemyDamageVisuals({ mesh: spider, hitFlash: 0.1, scorch: 0.5, detachedMask: 2 });
+  assert.equal(spider.userData.damageRig.bindings.length, 6);
+  for (const b of spider.userData.damageRig.bindings) {
+    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemySpiderAoMap);
+  }
+
+  // BVH discrimination on Spider (under-abdomen leg junction vs exposed dorsal cap)
+  spider.updateMatrixWorld(true);
+  const under = inspectGroupBakedAoRays(spider, new THREE.Vector3(0, -0.65, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 3.2,
+    groundPlane: null,
+  });
+  const top = inspectGroupBakedAoRays(spider, new THREE.Vector3(0, 1.85, 0), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 3.2,
+    groundPlane: null,
+  });
+  assert.ok(
+    under && top && under.hitCount > top.hitCount && under.finalAo < top.finalAo,
+    'spider under-abdomen junction must be strictly more occluded than open dorsal cap'
   );
 });
