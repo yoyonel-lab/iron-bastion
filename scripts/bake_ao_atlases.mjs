@@ -12,8 +12,18 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
-import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
-import { createRadarBastion } from '../src/entities/scenery.js';
+import {
+  unwrapAoAtlasGeometries,
+  hashAoAtlasGeometry,
+  extractAtlasTriangles,
+} from '../src/graphics/aoAtlasUnwrapper.js';
+import { BAKED_AO_MODEL_PARAMS } from '../src/graphics/aoBaker.js';
+import {
+  createRadarBastion,
+  getOilRigBakedAoGeometries,
+  getSeaStackBakedAoGeometries,
+} from '../src/entities/scenery.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,12 +33,7 @@ const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 /** Bump whenever sampling/curve/denoise/dilation algorithm changes so `ao:bake:check` catches stale atlases. */
 const BAKE_PIPELINE_VERSION = 2;
 const AO_BAKE_DEFAULTS = Object.freeze({
-  contactDist: 1.8,
-  broadWeight: 2.1,
-  contactWeight: 2.8,
-  rayBias: 0.04,
-  hemiFloor: 0.78,
-  minAo: 0.12,
+  ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
 });
 
@@ -49,6 +54,43 @@ const AO_ATLAS_SPECS = [
       return [hull.geometry, radome.geometry];
     },
   },
+  {
+    id: 's1_oil_rig',
+    size: 256,
+    nRays: 64,
+    maxDist: 7.5,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.38 },
+    buildGeos() {
+      return [getOilRigBakedAoGeometries().hullGeo];
+    },
+    buildOccluders() {
+      return [getOilRigBakedAoGeometries().derrickGeo];
+    },
+  },
+  {
+    id: 'arwing_mk4',
+    size: 256,
+    nRays: 64,
+    maxDist: 3.2,
+    gutterPx: 2,
+    groundPlane: null,
+    buildGeos() {
+      return createArwingRig({}).getBakedAoGeometries();
+    },
+  },
+  {
+    id: 's1_sea_stacks',
+    size: 256,
+    nRays: 64,
+    maxDist: 6.0,
+    gutterPx: 3,
+    groundPlane: { y: 0, strength: 0.48 },
+    separateBvhPerGeo: true,
+    buildGeos() {
+      return getSeaStackBakedAoGeometries();
+    },
+  },
 ];
 
 function computeParamsHash(spec) {
@@ -60,6 +102,7 @@ function computeParamsHash(spec) {
     gutterPx: spec.gutterPx,
     groundPlane: spec.groundPlane ?? null,
     defaults: AO_BAKE_DEFAULTS,
+    ...(spec.separateBvhPerGeo ? { separateBvhPerGeo: true } : {}),
   });
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
 }
@@ -259,17 +302,22 @@ function rasterizeTriangleAo(tri, px, py, chId, ctx) {
   return added;
 }
 
-function bakeSpec(spec, geos) {
+function bakeSpec(spec, geos, extraOccluders = []) {
   const t0 = performance.now();
-  const { tris, charts, placed, size, ppm, cmPerPx, geomHash } = unwrapAoAtlasGeometries(geos, {
+  const { tris, charts, placed, size, ppm, cmPerPx } = unwrapAoAtlasGeometries(geos, {
     size: spec.size,
     gutterPx: spec.gutterPx,
   });
+  const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
+  const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
+  const perGeoBvhs = spec.separateBvhPerGeo
+    ? geos.map((_, gi) => buildMeshBvh(tris.filter((t) => t.gi === gi)))
+    : null;
   const ctx = {
     size,
     aoBuf: new Float32Array(size * size).fill(-1),
     chartIdBuf: new Uint16Array(size * size),
-    bvh: buildMeshBvh(tris),
+    bvh: perGeoBvhs ? perGeoBvhs[0] : buildMeshBvh(bvhTris),
     hemiDirs: buildHemisphereDirs(spec.nRays),
     nRays: spec.nRays,
     maxDist: spec.maxDist,
@@ -279,10 +327,13 @@ function bakeSpec(spec, geos) {
   for (const ch of charts) {
     const box = placed.get(ch.id);
     for (let mi = 0; mi < ch.members.length; mi++) {
+      const triIdx = ch.members[mi];
+      const tri = tris[triIdx];
+      if (perGeoBvhs) ctx.bvh = perGeoBvhs[tri.gi];
       const luv = ch.localUvs[mi];
       const px = [box.ox + luv[0][0] * ppm, box.ox + luv[1][0] * ppm, box.ox + luv[2][0] * ppm];
       const py = [box.oy + luv[0][1] * ppm, box.oy + luv[1][1] * ppm, box.oy + luv[2][1] * ppm];
-      activePixels += rasterizeTriangleAo(tris[ch.members[mi]], px, py, ch.id, ctx);
+      activePixels += rasterizeTriangleAo(tri, px, py, ch.id, ctx);
     }
   }
   const finalBuf = dilateGutters(
@@ -335,7 +386,8 @@ function writeGrayscaleWebp(bytes, size, outPath) {
 
 function verifyAtlasEntry(spec, manifest, mats) {
   const geos = spec.buildGeos(mats);
-  const expectedGeom = hashAoAtlasGeometry(geos, spec.size);
+  const extra = spec.buildOccluders?.(mats) || [];
+  const expectedGeom = hashAoAtlasGeometry([...geos, ...extra], spec.size);
   const expectedParams = computeParamsHash(spec);
   const entry = manifest.atlases?.find((a) => a.id === spec.id);
   const filePath = path.join(OUT_DIR, `${spec.id}_ao.webp`);
@@ -384,7 +436,8 @@ function main() {
   const rows = [];
   for (const spec of AO_ATLAS_SPECS) {
     const geos = spec.buildGeos(mats);
-    const { bytes, meta } = bakeSpec(spec, geos);
+    const extra = spec.buildOccluders?.(mats) || [];
+    const { bytes, meta } = bakeSpec(spec, geos, extra);
     const outPath = path.join(OUT_DIR, meta.file);
     meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
     meta.webpSha256 = sha256File(outPath);

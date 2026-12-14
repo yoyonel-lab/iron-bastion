@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Must stay strictly below minimum valid UV2 u-coordinate (`rx + (gutterPx / size) * rw`) so unbound (0,0) falls back to vertex AO. */
+export const BAKED_AO_UV_GATE_MIN = 0.0005;
+
 const vKey = (v) => `${Math.round(v.x * 500)},${Math.round(v.y * 500)},${Math.round(v.z * 500)}`;
 const eKey = (u, v) => {
   const a = vKey(u);
@@ -7,34 +10,52 @@ const eKey = (u, v) => {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 };
 
-function extractAtlasTriangles(geos) {
-  const tris = [];
-  const [a, b, c, ab, ac, fn] = Array.from({ length: 6 }, () => new THREE.Vector3());
-  for (let gi = 0; gi < geos.length; gi++) {
-    const pos = geos[gi]?.attributes?.position;
-    const norm = geos[gi]?.attributes?.normal;
-    if (!pos || !norm) continue;
-    for (let i = 0; i < pos.count; i += 3) {
-      a.fromBufferAttribute(pos, i);
-      b.fromBufferAttribute(pos, i + 1);
-      c.fromBufferAttribute(pos, i + 2);
-      fn.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
-      const area2 = fn.length();
-      if (area2 < 1e-6) continue;
-      fn.divideScalar(area2);
-      tris.push({
-        gi,
-        vi: i,
-        p: [a.clone(), b.clone(), c.clone()],
-        n: [
-          new THREE.Vector3().fromBufferAttribute(norm, i),
-          new THREE.Vector3().fromBufferAttribute(norm, i + 1),
-          new THREE.Vector3().fromBufferAttribute(norm, i + 2),
-        ],
-        fn: fn.clone(),
-        area: area2 * 0.5,
-      });
+function normalizeGeoEntry(entry) {
+  if (!entry) return { geo: null, matrix: null };
+  return entry.geometry ? { geo: entry.geometry, matrix: entry.matrix || null } : { geo: entry, matrix: null };
+}
+
+function readTriNormal(norm, i, nMat) {
+  const n = new THREE.Vector3().fromBufferAttribute(norm, i);
+  return nMat ? n.applyMatrix3(nMat).normalize() : n;
+}
+
+function appendGeoTriangles(tris, gi, geo, matrix, scratch) {
+  const pos = geo?.attributes?.position;
+  const norm = geo?.attributes?.normal;
+  if (!pos || !norm) return;
+  const [a, b, c, ab, ac, fn, nMat] = scratch;
+  const nm = matrix ? nMat.getNormalMatrix(matrix) : null;
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    if (matrix) {
+      a.applyMatrix4(matrix);
+      b.applyMatrix4(matrix);
+      c.applyMatrix4(matrix);
     }
+    fn.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+    const area2 = fn.length();
+    if (area2 < 1e-6) continue;
+    fn.divideScalar(area2);
+    tris.push({
+      gi,
+      vi: i,
+      p: [a.clone(), b.clone(), c.clone()],
+      n: [readTriNormal(norm, i, nm), readTriNormal(norm, i + 1, nm), readTriNormal(norm, i + 2, nm)],
+      fn: fn.clone(),
+      area: area2 * 0.5,
+    });
+  }
+}
+
+export function extractAtlasTriangles(geos) {
+  const tris = [];
+  const scratch = [...Array.from({ length: 6 }, () => new THREE.Vector3()), new THREE.Matrix3()];
+  for (let gi = 0; gi < geos.length; gi++) {
+    const { geo, matrix } = normalizeGeoEntry(geos[gi]);
+    appendGeoTriangles(tris, gi, geo, matrix, scratch);
   }
   return tris;
 }
@@ -65,7 +86,7 @@ function tryAcceptNeighbor(cur, nb, state, cfg) {
     !allowFlat &&
     dSeed > cfg.patchDot &&
     tris[nb].fn.dot(tris[cur].fn) > 0.65 &&
-    members.length + queue.length < cfg.maxPatchTris;
+    members.length + (queue.length - state.qHead) < cfg.maxPatchTris;
   if (!allowFlat && !allowPatch) return;
   if (!allowFlat) state.isFlat = false;
   visited[nb] = 1;
@@ -89,14 +110,15 @@ function growChart(seed, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris
     edgeMap,
     visited,
     queue: [seed],
+    qHead: 0,
     members: [],
     seedN: tris[seed].fn,
     avgN: tris[seed].fn.clone(),
     isFlat: true,
   };
   const cfg = { flatDot, patchDot, maxPatchTris };
-  while (state.queue.length) {
-    const cur = state.queue.shift();
+  while (state.qHead < state.queue.length) {
+    const cur = state.queue[state.qHead++];
     state.members.push(cur);
     enqueueChartNeighbors(cur, state, cfg);
   }
@@ -201,13 +223,14 @@ export function hashAoAtlasGeometry(geos, size = 256) {
     h ^= v | 0;
     h = Math.imul(h, 0x01000193) >>> 0;
   };
-  for (const g of geos) {
-    const pos = g?.attributes?.position;
+  for (const entry of geos) {
+    const { geo } = normalizeGeoEntry(entry);
+    const pos = geo?.attributes?.position;
     if (!pos) continue;
     mix(pos.count);
     const pa = pos.array;
     for (let i = 0; i < pa.length; i++) mix(Math.round(pa[i] * 1000));
-    const norm = g.attributes.normal;
+    const norm = geo.attributes.normal;
     if (norm) {
       mix(norm.count);
       const na = norm.array;
@@ -223,8 +246,16 @@ export function hashAoAtlasGeometry(geos, size = 256) {
  */
 export function unwrapAoAtlasGeometries(
   geos,
-  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28 } = {}
+  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28, subRect = null } = {}
 ) {
+  const [rx, ry, rw, rh] = subRect || [0, 0, 1, 1];
+  const packSize = Math.max(1, Math.round(size * Math.min(rw, rh)));
+  const minU = rx + (gutterPx / packSize) * rw;
+  if (minU <= BAKED_AO_UV_GATE_MIN * 2) {
+    throw new Error(
+      `[aoAtlasUnwrapper] UV2 self-gating invariant violated: minU=${minU.toFixed(6)} <= ${(BAKED_AO_UV_GATE_MIN * 2).toFixed(4)} (size=${size}, gutterPx=${gutterPx})`
+    );
+  }
   const tris = extractAtlasTriangles(geos);
   const edgeMap = buildEdgeAdjacency(tris);
   const visited = new Uint8Array(tris.length);
@@ -234,10 +265,12 @@ export function unwrapAoAtlasGeometries(
     const { members, avgN } = growChart(ti, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris);
     charts.push(projectChart2D(members, avgN, tris, charts.length + 1));
   }
-  const { placed, ppm } = packChartsShelf(charts, size, gutterPx);
-  if (!placed) throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${size}x${size}`);
-  const uvArrs = geos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
-  const invSz = 1 / size;
+  const { placed, ppm } = packChartsShelf(charts, packSize, gutterPx);
+  if (!placed)
+    throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${packSize}x${packSize}`);
+  const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
+  const uvArrs = normGeos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
+  const invPack = 1 / packSize;
   for (const ch of charts) {
     const box = placed.get(ch.id);
     for (let mi = 0; mi < ch.members.length; mi++) {
@@ -245,21 +278,21 @@ export function unwrapAoAtlasGeometries(
       const luv = ch.localUvs[mi];
       const arr = uvArrs[tri.gi];
       for (let k = 0; k < 3; k++) {
-        arr[(tri.vi + k) * 2] = (box.ox + luv[k][0] * ppm) * invSz;
-        arr[(tri.vi + k) * 2 + 1] = (box.oy + luv[k][1] * ppm) * invSz;
+        arr[(tri.vi + k) * 2] = rx + (box.ox + luv[k][0] * ppm) * invPack * rw;
+        arr[(tri.vi + k) * 2 + 1] = ry + (box.oy + luv[k][1] * ppm) * invPack * rh;
       }
     }
   }
-  for (let gi = 0; gi < geos.length; gi++) {
-    if (geos[gi]?.attributes?.position) {
-      geos[gi].setAttribute('aAoUv', new THREE.Float32BufferAttribute(uvArrs[gi], 2));
+  for (let gi = 0; gi < normGeos.length; gi++) {
+    if (normGeos[gi]?.attributes?.position) {
+      normGeos[gi].setAttribute('aAoUv', new THREE.Float32BufferAttribute(uvArrs[gi], 2));
     }
   }
   return {
     tris,
     charts,
     placed,
-    size,
+    size: packSize,
     ppm: +ppm.toFixed(2),
     cmPerPx: +(100 / ppm).toFixed(1),
     geomHash: hashAoAtlasGeometry(geos, size),

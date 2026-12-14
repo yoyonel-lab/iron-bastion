@@ -934,7 +934,9 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
-  Tex.hydrateBakedAoAtlases(textures, materials);
+  Tex.hydrateBakedAoAtlases(textures, materials, {
+    onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'sceneryS1', scope: 'sector-1' }),
+  });
   Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
     useLite: rockSize <= 256,
     anisotropy: aniso,
@@ -1217,6 +1219,10 @@ export function createGraphicEngine(cfg) {
       uniforms: { vert: u.uVertAoIntensity.value, map: u.uAoMapStrength.value, debug: u.uAoDebug.value },
     };
   };
+  api.bindArwingBakedAo = (arwing) =>
+    Tex.hydrateArwingBakedAoAtlas(textures, arwing, {
+      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' }),
+    });
   api.hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)
       ? (Mats.rebindSector3MaterialTextures(materials, textures), true)

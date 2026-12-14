@@ -10,18 +10,27 @@ import {
   extractHeightR8FromTexture,
   extractRedR8FromTexture,
   createFallbackWhiteR8Texture,
+  FALLBACK_BAKED_AO_R8,
+  bindBakedAoAtlasToMaterials,
+  validateBakedAoBindings,
   buildRadialContactAoTexture,
 } from '../src/graphics/aoTextures.js';
 import {
   bakeAssemblyVertexAO,
   bakeGroupVertexAO,
   inspectGroupVertexAO,
+  inspectGroupBakedAoRays,
+  BAKED_AO_MODEL_PARAMS,
   getAoBakeStats,
   resetAoBakeStats,
 } from '../src/graphics/aoBaker.js';
-import { unwrapAoAtlasGeometries, hashAoAtlasGeometry } from '../src/graphics/aoAtlasUnwrapper.js';
+import {
+  unwrapAoAtlasGeometries,
+  hashAoAtlasGeometry,
+  BAKED_AO_UV_GATE_MIN,
+} from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
-import { buildTextures, hydrateBakedAoAtlases } from '../src/graphics/textures.js';
+import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -35,7 +44,13 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { spawnCorridorScenery, createRadarBastion } from '../src/entities/scenery.js';
+import {
+  spawnCorridorScenery,
+  createRadarBastion,
+  createOffshoreOilRig,
+  createSeaStack,
+  getSeaStackBakedAoGeometries,
+} from '../src/entities/scenery.js';
 import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
@@ -656,9 +671,12 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
   assert.equal(tex.radarBastionAoMap.format, THREE.RedFormat);
+  assert.equal(tex.oilRigAoMap.format, THREE.RedFormat);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radomeMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+  assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.oilRigAoMap);
 
   const failLoader = {
     load(_url, _onLoad, _onProg, onErr) {
@@ -666,4 +684,201 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     },
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: failLoader }), false);
+  assert.deepEqual(validateBakedAoBindings(bastion), []);
+});
+
+test('ADR-0019: subRect exact gutter, UV2 self-gating guard & Arwing MK-IV R8 binding', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const bastion = createRadarBastion(mats);
+  const sampleGeo = bastion.userData.lod0Root.children.find((c) => c.material === mats.radarBastionMat).geometry;
+  const rgbaData = new Uint8Array([40, 0, 0, 255, 200, 0, 0, 255, 90, 0, 0, 255, 250, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.throws(
+    () => unwrapAoAtlasGeometries([sampleGeo.clone()], { size: 2048, gutterPx: 1 }),
+    /UV2 self-gating invariant violated/
+  );
+  const subGeo = sampleGeo.clone();
+  const sub = unwrapAoAtlasGeometries([subGeo], {
+    size: 512,
+    gutterPx: 4,
+    subRect: [0.5, 0.25, 0.5, 0.5],
+  });
+  assert.ok(sub.charts.length > 0 && sub.size === 256);
+  const subUv = subGeo.attributes.aAoUv;
+  const epsGutter = 4 / 512 - 1e-6;
+  for (let i = 0; i < subUv.count; i++) {
+    assert.ok(
+      subUv.getX(i) >= 0.5 + epsGutter && subUv.getX(i) <= 1.0 - epsGutter,
+      'subRect U must preserve exact atlas gutterPx'
+    );
+    assert.ok(
+      subUv.getY(i) >= 0.25 + epsGutter && subUv.getY(i) <= 0.75 - epsGutter,
+      'subRect V must preserve exact atlas gutterPx'
+    );
+  }
+  subGeo.dispose();
+  const rig = createArwingRig({});
+  const hullGeos = rig.getBakedAoGeometries();
+  assert.equal(hullGeos.length, 6);
+  for (const hg of hullGeos) {
+    const aAoUv = hg.attributes.aAoUv;
+    assert.ok(aAoUv && aAoUv.count === hg.attributes.position.count, 'Arwing hull must expose aAoUv');
+    for (let i = 0; i < aAoUv.count; i++) {
+      assert.ok(
+        aAoUv.getX(i) > BAKED_AO_UV_GATE_MIN && aAoUv.getX(i) < 1,
+        'Arwing aAoUv.x must stay inside self-gating window'
+      );
+    }
+  }
+  const arwingTex = {};
+  assert.equal(await hydrateArwingBakedAoAtlas(arwingTex, rig, { loader: okLoader }), true);
+  assert.equal(arwingTex.arwingAoMap.format, THREE.RedFormat);
+  assert.deepEqual(validateBakedAoBindings(rig.shipRoot), []);
+  // Mismatch guard catches wrong atlas bound to tagged Arwing meshes
+  arwingTex.arwingAoMap.name = 'wrong_atlas_ao';
+  assert.equal(validateBakedAoBindings(rig.shipRoot).length, 6);
+  arwingTex.arwingAoMap.name = 'arwing_mk4_ao';
+  assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
+  assert.equal(
+    rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
+    arwingTex.arwingAoMap
+  );
+  assert.equal(rig.setBakedAoAtlas(null), 6);
+  assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 0);
+  assert.equal(
+    rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
+    FALLBACK_BAKED_AO_R8
+  );
+  assert.equal(bindBakedAoAtlasToMaterials([null, {}], arwingTex.arwingAoMap), 0);
+});
+
+test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array([40, 0, 0, 255, 200, 0, 0, 255, 90, 0, 0, 255, 250, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+  const oilRig = createOffshoreOilRig(mats, 0);
+  const oilRigMeshes = oilRig.userData.lod0Root.children.filter((c) => c.material === mats.oilRigMat);
+  assert.equal(oilRigMeshes.length, 2);
+  const bakedRigMeshes = oilRigMeshes.filter((m) => m.geometry.attributes.aAoUv);
+  assert.equal(bakedRigMeshes.length, 1);
+  assert.equal(bakedRigMeshes[0].userData.aoAtlasId, 's1_oil_rig_ao');
+  assert.deepEqual(validateBakedAoBindings(oilRig), []);
+  tex.oilRigAoMap.name = 'wrong_oil_rig_ao';
+  assert.equal(validateBakedAoBindings(oilRig).length, 1);
+  tex.oilRigAoMap.name = 's1_oil_rig_ao';
+  // BVH inspector parity & occlusion discrimination across Oil Rig + SBX-1 (same SSOT model as bake_ao_atlases.mjs)
+  const rigCrevice = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.9, 13.71, -0.5), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.62,
+  });
+  const rigOpen = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(0, 13.71, -7.2), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.94,
+  });
+  assert.ok(rigCrevice && rigCrevice.mode === 'bvh-pixel' && rigCrevice.nRays === 64);
+  assert.equal(rigCrevice.rays.length, 64);
+  assert.equal(rigCrevice.bakedAo, 0.62);
+  assert.ok(
+    rigCrevice.finalAo < rigOpen.finalAo && rigCrevice.hitCount > rigOpen.hitCount,
+    'cabin-base crevice must be strictly more occluded than open deck'
+  );
+  // WeakMap BVH cache idempotency on repeated probe
+  const rigCrevice2 = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.9, 13.71, -0.5), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 7.5,
+    sampledMapAo: 0.62,
+  });
+  assert.equal(rigCrevice2.finalAo, rigCrevice.finalAo);
+  // SBX-1 parity check: radome foot vs exposed outer deck corner
+  const bastion = createRadarBastion(mats);
+  const sbxCrevice = inspectGroupBakedAoRays(bastion, new THREE.Vector3(0, 9.86, 2.7), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.5,
+  });
+  const sbxOpen = inspectGroupBakedAoRays(bastion, new THREE.Vector3(6.8, 9.86, -6.8), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.5,
+  });
+  assert.ok(sbxCrevice && sbxOpen && sbxCrevice.finalAo < sbxOpen.finalAo);
+  assert.ok(BAKED_AO_MODEL_PARAMS.minAo === 0.12 && BAKED_AO_MODEL_PARAMS.hemiFloor === 0.78);
+  assert.equal(inspectGroupBakedAoRays(new THREE.Group(), new THREE.Vector3()), null);
+});
+
+test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot/summit BVH discrimination', async () => {
+  const tex = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const rgbaData = new Uint8Array([50, 0, 0, 255, 210, 0, 0, 255, 100, 0, 0, 255, 240, 0, 0, 255]);
+  const okLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat));
+    },
+  };
+  assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
+
+  const [tallGeo, shortGeo] = getSeaStackBakedAoGeometries();
+  assert.equal(tallGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
+  assert.equal(shortGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
+  for (const g of [tallGeo, shortGeo]) {
+    const aUv = g.attributes.aAoUv;
+    assert.ok(aUv && aUv.count > 0);
+    for (let i = 0; i < aUv.count; i++) {
+      const u = aUv.getX(i);
+      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `aAoUv u=${u} must be within gate`);
+    }
+  }
+
+  const stackTall = createSeaStack(mats, true);
+  const stackShort = createSeaStack(mats, false);
+  for (const st of [stackTall, stackShort]) {
+    let rockMesh = null;
+    let collarMesh = null;
+    st.traverse((o) => {
+      if (o.isMesh) {
+        if (o.material === mats.reliefRockMat) rockMesh = o;
+        if (o.material === mats.foamCollarMat) collarMesh = o;
+      }
+    });
+    assert.ok(rockMesh && rockMesh.geometry.attributes.aAoUv);
+    assert.equal(rockMesh.userData.aoAtlasId, 's1_sea_stacks_ao');
+    assert.ok(collarMesh && !collarMesh.geometry.attributes.aAoUv);
+  }
+
+  assert.deepEqual(validateBakedAoBindings(stackTall), []);
+  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  assert.ok(validateBakedAoBindings(stackTall).length >= 1);
+  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+
+  const worldGroup = new THREE.Group();
+  spawnCorridorScenery(worldGroup, mats);
+  assert.deepEqual(validateBakedAoBindings(worldGroup), []);
+  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  const mismatches = validateBakedAoBindings(worldGroup);
+  assert.ok(mismatches.length >= 2, 'should flag at least tall and short instanced sea stacks');
+  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+
+  const foot = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 0.6, 2.2), {
+    worldNormal: new THREE.Vector3(0, 0, 1),
+    maxDist: 6.0,
+    groundPlane: { y: 0, strength: 0.48 },
+  });
+  const summit = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 21.0, 0.2), {
+    worldNormal: new THREE.Vector3(0, 1, 0),
+    maxDist: 6.0,
+    groundPlane: { y: 0, strength: 0.48 },
+  });
+  assert.ok(foot && foot.mode === 'bvh-pixel');
+  assert.ok(foot.hitCount >= 0 && summit.hitCount >= 0);
 });

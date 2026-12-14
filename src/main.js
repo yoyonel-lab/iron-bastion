@@ -144,6 +144,7 @@ function buildWorldEntities(gfx, deferSectors = false) {
   staticShadows?.registerSectorCasters?.({ level: 1, sceneryList, extraStaticMeshes: s1Extra });
   waterReflections?.registerArwingProxy?.(arwing);
   shipReflections?.bindArwing?.(arwing);
+  gfx.bindArwingBakedAo?.(arwing);
   waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
   precomputedGi?.registerSector?.({ level: 1, sceneryList, floorY: 0 });
   const speedLines = createSpeedLines(scene);

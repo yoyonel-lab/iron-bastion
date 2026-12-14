@@ -270,6 +270,10 @@ export default withMermaid(
               text: 'ADR-0018 · Verrous Transitions S1–S3 & Audit',
               link: '/adr/0018-transition-lifecycle-guards-and-audit',
             },
+            {
+              text: 'ADR-0019 · Baked AO R8 Atlas Partagés',
+              link: '/adr/0019-baked-ao-r8-shared-atlas-binding',
+            },
           ],
         },
         {

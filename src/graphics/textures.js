@@ -6,6 +6,7 @@ import {
   packHeightR8Texture,
   extractHeightR8FromTexture,
   extractRedR8FromTexture,
+  bindBakedAoAtlasToMaterials,
   buildRadialContactAoTexture,
 } from './aoTextures.js';
 
@@ -758,25 +759,78 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
-export async function hydrateBakedAoAtlases(
-  textures,
-  materials,
-  { urls = null, baseUrl = 'assets/ao/', loader = null } = {}
-) {
-  const targets = [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean);
-  if ((!loader && typeof Image === 'undefined') || !targets.length) return false;
-  const url = urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`;
+async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8') {
+  if (!loader && typeof Image === 'undefined') return null;
   const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, { srgb: false, anisotropy: 4 });
-  if (!raw) return false;
+  if (!raw) return null;
   const r8 = extractRedR8FromTexture(raw);
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
-  for (const mat of targets) {
-    const u = mat.userData?.bakedAoUniforms;
-    if (!u) continue;
-    u.uBakedAoMap.value = atlas;
-    u.uBakedAoWeight.value = 1.0;
+  atlas.name = name;
+  return atlas;
+}
+
+async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, textures, loader, onLoad }) {
+  if (!targets.length) return false;
+  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`);
+  if (!atlas) return false;
+  bindBakedAoAtlasToMaterials(targets, atlas);
+  if (textures) textures[texKey] = atlas;
+  onLoad?.(atlas, id);
+  return true;
+}
+
+/**
+ * Hydrates per-entity S1 R8 baked AO atlases in parallel.
+ * Returns `true` only when every targeted atlas succeeds; on partial failure, atlases that succeeded remain bound.
+ */
+export async function hydrateBakedAoAtlases(
+  textures,
+  materials,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) {
+  const entries = [
+    {
+      id: 's1_radar_bastion',
+      texKey: 'radarBastionAoMap',
+      targets: [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean),
+      url: urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`,
+    },
+    {
+      id: 's1_oil_rig',
+      texKey: 'oilRigAoMap',
+      targets: [materials?.oilRigMat].filter(Boolean),
+      url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
+    },
+    {
+      id: 's1_sea_stacks',
+      texKey: 'seaStacksAoMap',
+      targets: [materials?.reliefRockMat].filter(Boolean),
+      url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
+    },
+  ].filter((e) => e.targets.length > 0);
+  if (!entries.length) return false;
+  const results = await Promise.all(
+    entries.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  );
+  return results.every(Boolean);
+}
+
+export async function hydrateArwingBakedAoAtlas(
+  textures,
+  arwing,
+  { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
+) {
+  if (!arwing?.setBakedAoAtlas) return false;
+  if (textures?.arwingAoMap) {
+    arwing.setBakedAoAtlas(textures.arwingAoMap);
+    return true;
   }
-  if (textures) textures.radarBastionAoMap = atlas;
+  const url = urls?.arwing_mk4 || `${baseUrl}arwing_mk4_ao.webp`;
+  const atlas = await loadBakedAoAtlasR8(url, loader, 'arwing_mk4_ao');
+  if (!atlas) return false;
+  arwing.setBakedAoAtlas(atlas);
+  if (textures) textures.arwingAoMap = atlas;
+  onLoad?.(atlas, 'arwing_mk4');
   return true;
 }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
-import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
@@ -31,16 +31,7 @@ import {
 import { createSceneryLodSystem } from './sceneryLod.js';
 
 const RX_NEG = [-Math.PI / 2, 0, 0];
-const bakeSceneryAO = (g, radius, strength, hemiWeight, groundHeight, groundStrength, skipMaterials) =>
-  bakeGroupVertexAO(g, {
-    radius,
-    strength,
-    hemiWeight,
-    groundY: 0,
-    groundHeight,
-    groundStrength,
-    ...(skipMaterials ? { skipMaterials } : {}),
-  });
+
 function createSoftSmokeMaterial() {
   const mat = new THREE.MeshStandardMaterial({
     color: 0x262c34,
@@ -207,89 +198,165 @@ function buildSharedModuleGeo(partList, tileMeters = 4.0) {
   return geo;
 }
 
+const _partOffV = new THREE.Vector3();
+const _partOffQ = new THREE.Quaternion();
+const _partOffM = new THREE.Matrix4();
+const _partOne = new THREE.Vector3(1, 1, 1);
+
+function pushPlacedParts(dst, parts, pos, rotY = 0) {
+  const modMat = mkMat4(pos[0], pos[1], pos[2], rotY);
+  const localMat = new THREE.Matrix4();
+  const rotMat = new THREE.Matrix4();
+  for (const [geo, hex, p, r] of parts) {
+    localMat.identity();
+    if (r) {
+      if (r[0]) localMat.premultiply(rotMat.makeRotationX(r[0]));
+      if (r[1]) localMat.premultiply(rotMat.makeRotationY(r[1]));
+      if (r[2]) localMat.premultiply(rotMat.makeRotationZ(r[2]));
+    }
+    if (p) localMat.premultiply(rotMat.makeTranslation(p[0] || 0, p[1] || 0, p[2] || 0));
+    dst.push([geo, hex, modMat.clone().multiply(localMat)]);
+  }
+}
+
 function getOilRigPartGeos() {
   if (sharedOilRigGeos) return sharedOilRigGeos;
+  const lay = OILRIG_LAYOUTS[0];
   const [legSpanX, legSpanZ, deckY, red] = [10.5, 7.5, 12.2, OILRIG_PAL.hullRed];
+  const y0 = deckY + 1.51;
   const [leg, caisson, collar, brace] = [
     cyl(0.95, 1.15, deckY + 1, 10, 1, true),
     cyl(1.55, 1.85, 2.2, 10),
     createRadialCollarGeometry(1.6, 4.1, 18, 2),
     cyl(0.18, 0.18, 17.2, 6, 1, true),
   ];
-  const [baseParts, deckParts, collars] = [[], [], []];
+  const [hullParts, deckParts, collars] = [[], [], []];
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const [lx, lz] = [sx * legSpanX, sz * legSpanZ];
-      baseParts.push(
+      hullParts.push(
         [leg, OILRIG_PAL.concrete, [lx, deckY * 0.5 - 0.2, lz]],
         [caisson, OILRIG_PAL.caisson, [lx, 0.8, lz]]
       );
       collars.push([collar, [lx, 0.08, lz], RX_NEG]);
     }
-    baseParts.push(
-      [brace, OILRIG_PAL.steelDark, [sx * legSpanX, deckY * 0.5, 0], [0.68, 0, 0]],
-      [brace, OILRIG_PAL.steelDark, [sx * legSpanX, deckY * 0.5, 0], [-0.68, 0, 0]]
+    hullParts.push(
+      [brace, OILRIG_PAL.steelDark, [sx * legSpanX, deckY * 0.5 + 0.2, 0], [0.68, 0, 0]],
+      [brace, OILRIG_PAL.steelDark, [sx * legSpanX, deckY * 0.5 + 0.2, 0], [-0.68, 0, 0]]
     );
   }
   deckParts.push(
     [
       loft(
-        `-9.5 13 ${deckY + 1.48} ${deckY + 0.8} ${deckY} .88 .88; 9.5 13 ${deckY + 1.48} ${deckY + 0.8} ${deckY} .88 .88`
+        `-9.5 13 ${deckY + 1.44} ${deckY + 0.8} ${deckY} .88 .88; 9.5 13 ${deckY + 1.44} ${deckY + 0.8} ${deckY} .88 .88`
       ),
       red,
     ],
-    [box(22.6, 0.08, 16.6), OILRIG_PAL.steelDark, [0, deckY + 1.46, 0]]
+    [box(22.2, 0.07, 16.2), OILRIG_PAL.steelDark, [0, deckY + 1.475, 0]]
   );
-  const derrickParts = [];
-  pushDerrickLattice(derrickParts, 0, 0, 0, red);
-  const craneParts = [
-    [cyl(0.85, 1.05, 2.0, 8, 1, true), OILRIG_PAL.safetyYellow, [0, 0.92, 0]],
-    [box(1.9, 1.4, 1.9), OILRIG_PAL.safetyYellow, [0, 2.57, 0]],
-    [box(2.0, 0.52, 1.4), OILRIG_PAL.windowDark, [0, 2.77, 0]],
+  hullParts.push(...deckParts);
+
+  const cabinParts = [
+    [box(4.2, 2.42, 5.8), OILRIG_PAL.cabinWhite, [0, 1.21, 0]],
+    [box(0.05, 0.52, 4.8), OILRIG_PAL.windowDark, [2.125, 1.66, 0]],
+    [box(0.05, 0.52, 4.8), OILRIG_PAL.windowDark, [-2.125, 1.66, 0]],
+    [box(3.4, 2.1, 4.0), OILRIG_PAL.cabinWhite, [0, 3.47, 0]],
+    [box(0.05, 0.56, 3.1), OILRIG_PAL.windowDark, [1.725, 3.68, 0]],
+    [box(0.05, 0.56, 3.1), OILRIG_PAL.windowDark, [-1.725, 3.68, 0]],
+    [box(3.7, 0.26, 4.3), red, [0, 4.65, 0]],
+    [cyl(0.48, 0.58, 0.65, 8), OILRIG_PAL.cabinWhite, [0, 5.105, 0]],
+    [cyl(0.08, 0.1, 2.2, 6), red, [0, 6.43, 0]],
   ];
-  pushStrut(craneParts, [0.6, 2.72, 0], [6.4, 12.82, 0], 0.24, OILRIG_PAL.steelDark, 6);
+  const tankParts = [
+    [sph(2.05, 10, 7), OILRIG_PAL.cabinWhite, [0, 2.35, 0]],
+    [cyl(1.45, 1.75, 0.62, 8, 1, true), OILRIG_PAL.steelDark, [0, 0.31, 0]],
+    [tor(2.14, 0.065, 4, 12), red, [0, 2.35, 0], RX_NEG],
+  ];
+  const craneParts = [
+    [cyl(0.85, 1.05, 1.85, 8, 1, true), OILRIG_PAL.safetyYellow, [0, 0.925, 0]],
+    [box(1.9, 1.4, 1.9), OILRIG_PAL.safetyYellow, [0, 2.55, 0]],
+    [box(0.05, 0.52, 1.4), OILRIG_PAL.windowDark, [0.975, 2.75, 0]],
+  ];
+  pushStrut(craneParts, [0.95, 2.72, 0], [6.4, 12.82, 0], 0.24, OILRIG_PAL.steelDark, 6);
   const flareParts = [
-    [cyl(0.42, 0.58, 3.2, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.52, 0]],
+    [cyl(0.42, 0.58, 3.0, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.5, 0]],
     [cyl(0.36, 0.24, 0.7, 6), red, [5.56, 12.64, 0], [0, 0, -0.52]],
   ];
   pushStrut(flareParts, [0, 2.92, 0], [5.56, 12.64, 0], 0.22, OILRIG_PAL.steelDark, 6);
+  const helipadParts = [
+    [cyl(0.65, 0.85, 3.6, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.8, 0]],
+    [cyl(3.8, 3.6, 0.36, 8), OILRIG_PAL.steelDark, [0, 3.78, 0]],
+    [tor(2.4, 0.1, 4, 14), OILRIG_PAL.safetyYellow, [0, 4.0, 0], RX_NEG],
+    [box(0.34, 0.04, 2.2), OILRIG_PAL.safetyYellow, [-0.7, 3.98, 0]],
+    [box(0.34, 0.04, 2.2), OILRIG_PAL.safetyYellow, [0.7, 3.98, 0]],
+    [box(1.04, 0.04, 0.34), OILRIG_PAL.safetyYellow, [0, 3.98, 0]],
+  ];
 
-  const deckGeo = buildSharedModuleGeo([...baseParts, ...deckParts]);
+  const [flX, flZ, flDir] = lay.flare;
+  const [crX, crZ, crDir] = lay.crane;
+  const [derX, derZ] = lay.derrick;
+  const placedModules = [
+    ['cabin', cabinParts, [lay.cabin[0], y0, lay.cabin[1]], 0],
+    ['tankA', tankParts, [lay.tanks[0][0], y0, lay.tanks[0][1]], 0],
+    ['tankB', tankParts, [lay.tanks[1][0], y0, lay.tanks[1][1]], 0],
+    ['crane', craneParts, [crX, y0, crZ], crDir < 0 ? Math.PI : 0],
+    ['flareBoom', flareParts, [flX, y0, flZ], flDir < 0 ? Math.PI : 0],
+    ['helipad', helipadParts, [lay.helipad[0], y0, lay.helipad[1]], 0],
+  ];
   const deckOnlyBox = computePartsBounds(deckParts);
+  const baseModuleBounds = { deck: { support: null, box: deckOnlyBox } };
+  for (const [key, parts, pos, rotY] of placedModules) {
+    pushPlacedParts(hullParts, parts, pos, rotY);
+    _partOffM.compose(_partOffV.set(...pos), _partOffQ.setFromAxisAngle(_strutUp, rotY), _partOne);
+    baseModuleBounds[key] = { support: 'deck', box: computePartsBounds(parts).applyMatrix4(_partOffM) };
+  }
+
+  const derrickParts = [];
+  pushDerrickLattice(derrickParts, derX, y0, derZ, red);
+  baseModuleBounds.derrick = { support: 'deck', box: computePartsBounds(derrickParts) };
+
+  const hullGeo = applyMetricBoxUvs(mergeColoredGeometry(hullParts), 4.0, 0.04);
+  const derrickGeo = applyMetricBoxUvs(mergeColoredGeometry(derrickParts), 4.0, 0.04);
+  const aoBakeOpts = {
+    radius: 5.2,
+    strength: 1.85,
+    minAo: 0.18,
+    hemiWeight: 0.44,
+    groundY: 0,
+    groundHeight: 2.6,
+    groundStrength: 0.4,
+    maxOccluders: 512,
+  };
+  bakeAssemblyVertexAO([hullGeo, derrickGeo], aoBakeOpts);
+  unwrapAoAtlasGeometries([hullGeo], { size: 256, gutterPx: 3 });
+  hullGeo.userData.aoAtlasId = 's1_oil_rig_ao';
+  hullGeo.computeBoundingBox();
+  derrickGeo.computeBoundingBox();
+
   const collarGeo = mergeStaticParts(collars, null).geometry;
   collarGeo.computeBoundingBox();
 
+  const flamePos = [flX + flDir * 5.75, deckY + 15.85, flZ];
+  const strobePos = [derX, deckY + 17.75, derZ];
+  const smokePos = [flamePos[0], deckY + 17.4, flZ];
+
   sharedOilRigGeos = {
-    baseHull: deckGeo,
-    deckOnlyBox,
-    derrick: buildSharedModuleGeo(derrickParts),
-    cabin: buildSharedModuleGeo([
-      [box(4.2, 2.42, 5.8), OILRIG_PAL.cabinWhite, [0, 1.23, 0]],
-      [box(4.32, 0.52, 5.1), OILRIG_PAL.windowDark, [0, 1.66, 0]],
-      [box(3.4, 2.1, 4.0), OILRIG_PAL.cabinWhite, [0, 3.5, 0]],
-      [box(3.52, 0.58, 3.4), OILRIG_PAL.windowDark, [0, 3.7, 0]],
-      [box(3.65, 0.28, 4.25), red, [0, 4.7, 0]],
-      [cyl(0.48, 0.58, 0.65, 8), OILRIG_PAL.cabinWhite, [0, 5.17, 0]],
-      [cyl(0.08, 0.1, 2.2, 6), red, [0, 6.4, 0]],
-    ]),
-    tank: buildSharedModuleGeo([
-      [sph(2.1, 10, 7), OILRIG_PAL.cabinWhite, [0, 2.02, 0]],
-      [cyl(1.45, 1.75, 0.7, 8, 1, true), OILRIG_PAL.steelDark, [0, 0.07, 0]],
-      [tor(2.12, 0.08, 4, 12), red, [0, 2.02, 0], RX_NEG],
-    ]),
-    crane: buildSharedModuleGeo(craneParts),
-    flareBoom: buildSharedModuleGeo(flareParts),
-    helipad: buildSharedModuleGeo([
-      [cyl(0.65, 0.85, 3.85, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.82, 0]],
-      [cyl(3.8, 3.6, 0.36, 8), OILRIG_PAL.steelDark, [0, 3.77, 0]],
-      [tor(2.4, 0.14, 4, 14), OILRIG_PAL.safetyYellow, [0, 4.0, 0], RX_NEG],
-      [box(0.34, 0.06, 2.2), OILRIG_PAL.safetyYellow, [-0.7, 4.0, 0]],
-      [box(0.34, 0.06, 2.2), OILRIG_PAL.safetyYellow, [0.7, 4.0, 0]],
-      [box(1.04, 0.06, 0.34), OILRIG_PAL.safetyYellow, [0, 4.0, 0]],
-    ]),
+    hullGeo,
+    derrickGeo,
     collars: collarGeo,
+    deckOnlyBox,
+    baseModuleBounds,
+    flamePos,
+    strobePos,
+    smokePos,
+    aoBakeOpts,
   };
   return sharedOilRigGeos;
+}
+
+export function getOilRigBakedAoGeometries() {
+  const { hullGeo, derrickGeo } = getOilRigPartGeos();
+  return { hullGeo, derrickGeo };
 }
 
 const mkMat4 = (x, y, z, rotY = 0) =>
@@ -299,58 +366,37 @@ const mkMat4 = (x, y, z, rotY = 0) =>
     new THREE.Vector3(1, 1, 1)
   );
 
-function buildOilRigPlacements(lay, deckY) {
-  const y0 = deckY + 1.51;
-  const [flX, flZ, flDir] = lay.flare;
-  const [crX, crZ, crDir] = lay.crane;
-  const [derX, derZ] = lay.derrick;
-  const flamePos = [flX + flDir * 5.75, deckY + 15.85, flZ];
-  return {
-    parts: [
-      { key: 'baseHull', geoKey: 'baseHull', mat4: mkMat4(0, 0, 0), support: null },
-      { key: 'derrick', geoKey: 'derrick', mat4: mkMat4(derX, y0, derZ), support: 'deck' },
-      { key: 'cabin', geoKey: 'cabin', mat4: mkMat4(lay.cabin[0], y0, lay.cabin[1]), support: 'deck' },
-      { key: 'tankA', geoKey: 'tank', mat4: mkMat4(lay.tanks[0][0], y0, lay.tanks[0][1]), support: 'deck' },
-      { key: 'tankB', geoKey: 'tank', mat4: mkMat4(lay.tanks[1][0], y0, lay.tanks[1][1]), support: 'deck' },
-      { key: 'crane', geoKey: 'crane', mat4: mkMat4(crX, y0, crZ, crDir < 0 ? Math.PI : 0), support: 'deck' },
-      {
-        key: 'flareBoom',
-        geoKey: 'flareBoom',
-        mat4: mkMat4(flX, y0, flZ, flDir < 0 ? Math.PI : 0),
-        support: 'deck',
-      },
-      { key: 'helipad', geoKey: 'helipad', mat4: mkMat4(lay.helipad[0], y0, lay.helipad[1]), support: 'deck' },
-      { key: 'collars', geoKey: 'collars', mat4: mkMat4(0, 0, 0), support: null, isCollar: true },
-    ],
-    flamePos,
-    strobePos: [derX, deckY + 17.75, derZ],
-    smokePos: [flamePos[0], deckY + 17.4, flZ],
-  };
-}
-
 export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false } = {}) {
-  const lay =
-    OILRIG_LAYOUTS[(((variant | 0) % OILRIG_LAYOUTS.length) + OILRIG_LAYOUTS.length) % OILRIG_LAYOUTS.length];
+  const flip = (variant | 0) & 1;
+  const rotY = flip ? Math.PI : 0;
+  const rotMat = mkMat4(0, 0, 0, rotY);
+  const rotPt = ([x, y, z]) => (flip ? [-x, y, -z] : [x, y, z]);
   const geos = getOilRigPartGeos();
   const rig = new THREE.Group();
   const lod0Root = addGroup(rig);
   const [legSpanX, legSpanZ, deckY] = [10.5, 7.5, 12.2];
-  const { parts, flamePos, strobePos, smokePos } = buildOilRigPlacements(lay, deckY);
   const rigMat = m.oilRigMat || m.reliefArmorMat;
-  const partMats = [];
-  const moduleBounds = { deck: { support: null, box: geos.deckOnlyBox.clone() } };
+  const partMats = [rotMat, rotMat, rotMat];
+  const moduleBounds = {};
+  for (const [k, v] of Object.entries(geos.baseModuleBounds)) {
+    moduleBounds[k] = { support: v.support, box: flip ? v.box.clone().applyMatrix4(rotMat) : v.box.clone() };
+  }
 
-  for (const p of parts) {
-    partMats.push(p.mat4);
-    const geo = geos[p.geoKey];
-    if (p.support) moduleBounds[p.key] = { support: p.support, box: geo.boundingBox.clone().applyMatrix4(p.mat4) };
-    if (!instancedStatic) {
-      const mesh = new THREE.Mesh(geo, p.isCollar ? m.foamCollarMat : rigMat);
-      p.mat4.decompose(mesh.position, mesh.quaternion, mesh.scale);
+  if (!instancedStatic) {
+    const staticSpecs = [
+      [geos.hullGeo, rigMat, 's1_oil_rig_ao'],
+      [geos.derrickGeo, rigMat, null],
+      [geos.collars, m.foamCollarMat, null],
+    ];
+    for (const [geo, mat, atlasId] of staticSpecs) {
+      const mesh = new THREE.Mesh(geo, mat);
+      if (atlasId) mesh.userData.aoAtlasId = atlasId;
+      rotMat.decompose(mesh.position, mesh.quaternion, mesh.scale);
       lod0Root.add(mesh);
     }
   }
 
+  const [flamePos, strobePos, smokePos] = [rotPt(geos.flamePos), rotPt(geos.strobePos), rotPt(geos.smokePos)];
   const flareFlame = addPart(lod0Root, cone(0.95, 3.4, 8), m.hdrFlareMat, flamePos);
   const strobe = addPart(lod0Root, oct(0.42, 0), m.hdrStrobeMat, strobePos);
   const smokeGroup = addGroup(lod0Root, smokePos);
@@ -376,6 +422,7 @@ export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false }
     deckY,
     partMats,
     moduleBounds,
+    aoBakeOpts: geos.aoBakeOpts,
   };
   return rig;
 }
@@ -623,8 +670,8 @@ export function createRadarBastion(m) {
   const lod0Root = addGroup(g);
   const hullMat = m.radarBastionMat || m.oilRigMat || m.reliefArmorMat;
   const radomeMat = m.radomeMat || hullMat;
-  addPart(lod0Root, geos.hullGeo, hullMat);
-  addPart(lod0Root, geos.radomeGeo, radomeMat);
+  addPart(lod0Root, geos.hullGeo, hullMat).userData.aoAtlasId = 's1_radar_bastion_ao';
+  addPart(lod0Root, geos.radomeGeo, radomeMat).userData.aoAtlasId = 's1_radar_bastion_ao';
   const radarDish = addGroup(lod0Root, geos.dishPos);
   freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
   addPart(lod0Root, geos.collarsGeo, m.foamCollarMat);
@@ -696,8 +743,18 @@ function paintCoastalRockColors(geo, maxH) {
   return geo;
 }
 
-export function createSeaStack(m, tall = true) {
-  const [g, h, w, seed] = [new THREE.Group(), tall ? 22 : 14, tall ? 4.8 : 6.2, tall ? 1.1 : 2.9];
+const SEA_STACK_AO_OPTS = {
+  radius: 4.5,
+  strength: 1.45,
+  hemiWeight: 0.44,
+  groundY: 0,
+  groundHeight: 3.6,
+  groundStrength: 0.48,
+};
+let sharedSeaStackGeos = null;
+
+function buildSeaStackRockGeo(tall) {
+  const [h, w, seed] = [tall ? 22 : 14, tall ? 4.8 : 6.2, tall ? 1.1 : 2.9];
   const rawGeo = sculptSeaStackRock(w * 0.24, w * 1.06, h + 1.2, 16, 10, seed);
   rawGeo.translate(0, h * 0.48, 0);
   rawGeo.computeVertexNormals();
@@ -705,11 +762,27 @@ export function createSeaStack(m, tall = true) {
   rawGeo.dispose();
   applyMetricBoxUvs(stackGeo, 4.5, 0.04);
   paintCoastalRockColors(stackGeo, h);
-  addPart(g, stackGeo, m.reliefRockMat);
+  bakeAssemblyVertexAO([stackGeo], SEA_STACK_AO_OPTS);
+  stackGeo.userData.aoAtlasId = 's1_sea_stacks_ao';
+  return stackGeo;
+}
+
+export function getSeaStackBakedAoGeometries() {
+  if (sharedSeaStackGeos) return sharedSeaStackGeos;
+  const tall = buildSeaStackRockGeo(true);
+  const short = buildSeaStackRockGeo(false);
+  unwrapAoAtlasGeometries([tall, short], { size: 256, gutterPx: 3 });
+  sharedSeaStackGeos = [tall, short];
+  return sharedSeaStackGeos;
+}
+
+export function createSeaStack(m, tall = true) {
+  const [g, w, h] = [new THREE.Group(), tall ? 4.8 : 6.2, tall ? 22 : 14];
+  const geos = getSeaStackBakedAoGeometries();
+  addPart(g, tall ? geos[0] : geos[1], m.reliefRockMat).userData.aoAtlasId = 's1_sea_stacks_ao';
   addPart(g, createRadialCollarGeometry(w * 0.96, w * 2.55, 20, 2), m.foamCollarMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'seastack', radius: w * 0.85, height: h };
   freezeStaticMatrices(g);
-  bakeSceneryAO(g, 4.5, 1.45, 0.44, 3.6, 0.48);
   return g;
 }
 
