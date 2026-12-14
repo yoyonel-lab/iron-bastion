@@ -878,18 +878,38 @@ test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot
   assert.ok(mismatches.length >= 2, 'should flag at least tall and short instanced sea stacks');
   tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
 
-  const foot = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 0.6, 2.2), {
-    worldNormal: new THREE.Vector3(0, 0, 1),
-    maxDist: 6.0,
-    groundPlane: { y: 0, strength: 0.48 },
-  });
-  const summit = inspectGroupBakedAoRays(stackTall, new THREE.Vector3(0, 21.0, 0.2), {
-    worldNormal: new THREE.Vector3(0, 1, 0),
-    maxDist: 6.0,
-    groundPlane: { y: 0, strength: 0.48 },
-  });
-  assert.ok(foot && foot.mode === 'bvh-pixel');
-  assert.ok(foot.hitCount >= 0 && summit.hitCount >= 0);
+  const tPos = tallGeo.attributes.position;
+  const tNorm = tallGeo.attributes.normal;
+  let [footIdx, summitIdx, bestSummitY] = [-1, 0, -Infinity];
+  for (let i = 0; i < tPos.count; i++) {
+    const y = tPos.getY(i);
+    if (y > bestSummitY) [bestSummitY, summitIdx] = [y, i];
+    if (footIdx < 0 && y > 0.2 && y < 1.2 && Math.abs(tNorm.getY(i)) < 0.5) footIdx = i;
+  }
+  const foot = inspectGroupBakedAoRays(
+    stackTall,
+    new THREE.Vector3(tPos.getX(footIdx), tPos.getY(footIdx), tPos.getZ(footIdx)),
+    {
+      worldNormal: new THREE.Vector3(tNorm.getX(footIdx), tNorm.getY(footIdx), tNorm.getZ(footIdx)).normalize(),
+      maxDist: 6.0,
+      groundPlane: { y: 0, strength: 0.48 },
+    }
+  );
+  const summit = inspectGroupBakedAoRays(
+    stackTall,
+    new THREE.Vector3(tPos.getX(summitIdx), tPos.getY(summitIdx), tPos.getZ(summitIdx)),
+    {
+      worldNormal: new THREE.Vector3(
+        tNorm.getX(summitIdx),
+        tNorm.getY(summitIdx),
+        tNorm.getZ(summitIdx)
+      ).normalize(),
+      maxDist: 6.0,
+      groundPlane: { y: 0, strength: 0.48 },
+    }
+  );
+  assert.ok(foot && summit && foot.mode === 'bvh-pixel');
+  assert.ok(foot.finalAo < summit.finalAo, 'Sea stack waterline foot must be strictly darker than sunlit summit');
 });
 
 test('Per-Pixel BVH AO Atlas: s1_boss_iron_bastion_ao UV2, shared-material UV2 self-gating & BVH discrimination', async () => {
@@ -926,18 +946,36 @@ test('Per-Pixel BVH AO Atlas: s1_boss_iron_bastion_ao UV2, shared-material UV2 s
     'shared material without aAoUv must not trigger binding errors'
   );
 
-  const crevice = inspectGroupBakedAoRays(boss1.root, new THREE.Vector3(0.5, 9.05, 16), {
+  const untaggedGeo = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  untaggedGeo.setAttribute(
+    'aAoUv',
+    new THREE.Float32BufferAttribute(new Float32Array(untaggedGeo.attributes.position.count * 2).fill(0.25), 2)
+  );
+  const untaggedMesh = new THREE.Mesh(untaggedGeo, mats.darkDeckMat);
+  assert.equal(
+    validateBakedAoBindings(untaggedMesh).length,
+    1,
+    'untagged aAoUv mesh on hydrated material must fail guard'
+  );
+  untaggedGeo.dispose();
+
+  boss1.root.updateMatrixWorld(true);
+  const crevicePt = boss1.carrierHull.localToWorld(new THREE.Vector3(0.5, 9.05, 16));
+  const foreDeckPt = boss1.carrierHull.localToWorld(new THREE.Vector3(0, 9.05, -18));
+  const crevice = inspectGroupBakedAoRays(boss1.carrierHull, crevicePt, {
     worldNormal: new THREE.Vector3(0, 1, 0),
     maxDist: 7.5,
     groundPlane: { y: 0, strength: 0.42 },
   });
-  const foreDeck = inspectGroupBakedAoRays(boss1.root, new THREE.Vector3(0, 9.05, -18), {
+  const foreDeck = inspectGroupBakedAoRays(boss1.carrierHull, foreDeckPt, {
     worldNormal: new THREE.Vector3(0, 1, 0),
     maxDist: 7.5,
     groundPlane: { y: 0, strength: 0.42 },
   });
-  assert.ok(crevice && crevice.hitCount >= 0);
-  assert.ok(foreDeck && foreDeck.hitCount >= 0);
+  assert.ok(
+    crevice && foreDeck && crevice.hitCount > foreDeck.hitCount && crevice.finalAo < foreDeck.finalAo,
+    `tower-base crevice (${crevice?.finalAo?.toFixed(2)}, ${crevice?.hitCount} hits) must be strictly more occluded than open fore-deck (${foreDeck?.finalAo?.toFixed(2)}, ${foreDeck?.hitCount} hits)`
+  );
 });
 
 test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 binding & dmgMat uniform sharing', async () => {
@@ -950,6 +988,9 @@ test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 bind
     },
   };
   assert.equal(await hydrateS1EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
+  assert.equal(tex.enemyXFoilAoMap.generateMipmaps, false);
+  assert.equal(tex.enemySkimmerAoMap.generateMipmaps, false);
+  assert.equal(tex.enemyFrigateAoMap.generateMipmaps, false);
 
   const geos = getS1EnemyBakedAoGeometries();
   for (const groupGeos of Object.values(geos)) {

@@ -759,25 +759,37 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
-async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8') {
+async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mipmaps = true } = {}) {
   if (!loader && typeof Image === 'undefined') return null;
-  const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, { srgb: false, anisotropy: 4 });
+  const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, {
+    srgb: false,
+    anisotropy: mipmaps ? 4 : 1,
+  });
   if (!raw) return null;
-  const r8 = extractRedR8FromTexture(raw);
+  const r8 = extractRedR8FromTexture(raw, { mipmaps });
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
   atlas.name = name;
   return atlas;
 }
 
-async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, textures, loader, onLoad }) {
+async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, mipmaps = true, textures, loader, onLoad }) {
   if (!targets.length) return false;
-  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`);
+  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps });
   if (!atlas) return false;
   bindBakedAoAtlasToMaterials(targets, atlas);
   if (textures) textures[texKey] = atlas;
   onLoad?.(atlas, id);
   return true;
+}
+
+async function hydrateAtlasEntries(entries, textures, { loader = null, onLoad = null } = {}) {
+  const active = entries.filter((e) => e.targets.length > 0);
+  if (!active.length) return false;
+  const results = await Promise.all(
+    active.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  );
+  return results.every(Boolean);
 }
 
 /**
@@ -789,69 +801,71 @@ export async function hydrateBakedAoAtlases(
   materials,
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
-  const entries = [
-    {
-      id: 's1_radar_bastion',
-      texKey: 'radarBastionAoMap',
-      targets: [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean),
-      url: urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`,
-    },
-    {
-      id: 's1_oil_rig',
-      texKey: 'oilRigAoMap',
-      targets: [materials?.oilRigMat].filter(Boolean),
-      url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
-    },
-    {
-      id: 's1_sea_stacks',
-      texKey: 'seaStacksAoMap',
-      targets: [materials?.reliefRockMat].filter(Boolean),
-      url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
-    },
-    {
-      id: 's1_boss_iron_bastion',
-      texKey: 'bossIronBastionAoMap',
-      targets: [materials?.darkDeckMat, materials?.reliefArmorMat, materials?.yellowModuleMat].filter(Boolean),
-      url: urls?.s1_boss_iron_bastion || `${baseUrl}s1_boss_iron_bastion_ao.webp`,
-    },
-  ].filter((e) => e.targets.length > 0);
-  if (!entries.length) return false;
-  const results = await Promise.all(
-    entries.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  return hydrateAtlasEntries(
+    [
+      {
+        id: 's1_radar_bastion',
+        texKey: 'radarBastionAoMap',
+        targets: [materials?.radarBastionMat, materials?.radomeMat].filter(Boolean),
+        url: urls?.s1_radar_bastion || `${baseUrl}s1_radar_bastion_ao.webp`,
+      },
+      {
+        id: 's1_oil_rig',
+        texKey: 'oilRigAoMap',
+        targets: [materials?.oilRigMat].filter(Boolean),
+        url: urls?.s1_oil_rig || `${baseUrl}s1_oil_rig_ao.webp`,
+      },
+      {
+        id: 's1_sea_stacks',
+        texKey: 'seaStacksAoMap',
+        targets: [materials?.reliefRockMat].filter(Boolean),
+        url: urls?.s1_sea_stacks || `${baseUrl}s1_sea_stacks_ao.webp`,
+      },
+      {
+        id: 's1_boss_iron_bastion',
+        texKey: 'bossIronBastionAoMap',
+        targets: [materials?.darkDeckMat, materials?.reliefArmorMat, materials?.yellowModuleMat].filter(Boolean),
+        url: urls?.s1_boss_iron_bastion || `${baseUrl}s1_boss_iron_bastion_ao.webp`,
+      },
+    ],
+    textures,
+    { loader, onLoad }
   );
-  return results.every(Boolean);
 }
 
+/** Compact 128² enemy atlases disable mipmaps (bilinear only) to prevent mip 2-3 cross-chart bleeding and save 25% VRAM. */
 export async function hydrateS1EnemyBakedAoAtlases(
   textures,
   enemyMats,
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
-  const entries = [
-    {
-      id: 's1_enemy_xfoil',
-      texKey: 'enemyXFoilAoMap',
-      targets: (enemyMats?.xfoil || []).filter(Boolean),
-      url: urls?.s1_enemy_xfoil || `${baseUrl}s1_enemy_xfoil_ao.webp`,
-    },
-    {
-      id: 's1_enemy_skimmer',
-      texKey: 'enemySkimmerAoMap',
-      targets: (enemyMats?.skimmer || []).filter(Boolean),
-      url: urls?.s1_enemy_skimmer || `${baseUrl}s1_enemy_skimmer_ao.webp`,
-    },
-    {
-      id: 's1_enemy_frigate',
-      texKey: 'enemyFrigateAoMap',
-      targets: (enemyMats?.frigate || []).filter(Boolean),
-      url: urls?.s1_enemy_frigate || `${baseUrl}s1_enemy_frigate_ao.webp`,
-    },
-  ].filter((e) => e.targets.length > 0);
-  if (!entries.length) return false;
-  const results = await Promise.all(
-    entries.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  return hydrateAtlasEntries(
+    [
+      {
+        id: 's1_enemy_xfoil',
+        texKey: 'enemyXFoilAoMap',
+        targets: (enemyMats?.xfoil || []).filter(Boolean),
+        url: urls?.s1_enemy_xfoil || `${baseUrl}s1_enemy_xfoil_ao.webp`,
+        mipmaps: false,
+      },
+      {
+        id: 's1_enemy_skimmer',
+        texKey: 'enemySkimmerAoMap',
+        targets: (enemyMats?.skimmer || []).filter(Boolean),
+        url: urls?.s1_enemy_skimmer || `${baseUrl}s1_enemy_skimmer_ao.webp`,
+        mipmaps: false,
+      },
+      {
+        id: 's1_enemy_frigate',
+        texKey: 'enemyFrigateAoMap',
+        targets: (enemyMats?.frigate || []).filter(Boolean),
+        url: urls?.s1_enemy_frigate || `${baseUrl}s1_enemy_frigate_ao.webp`,
+        mipmaps: false,
+      },
+    ],
+    textures,
+    { loader, onLoad }
   );
-  return results.every(Boolean);
 }
 
 export async function hydrateArwingBakedAoAtlas(

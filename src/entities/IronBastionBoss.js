@@ -29,6 +29,7 @@ const GEN_POSITIONS = [
   [4.4, 9, -9.5],
   [-1.5, 9.2, 2.5],
 ];
+/** Process-lifetime cached static geometries (mirrors sharedOilRigGeos/sharedSeaStackGeos; never disposed between waves). */
 let sharedBossStaticGeos = null;
 
 export function getIronBastionBakedAoGeometries() {

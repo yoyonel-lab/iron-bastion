@@ -100,6 +100,8 @@ const AO_ATLAS_SPECS = [
     maxDist: 7.5,
     gutterPx: 3,
     groundPlane: { y: 0, strength: 0.42 },
+    // Destructible barbettes, shield-gen rotors & sliding core shutters are intentionally excluded from occluders
+    // so destroying/opening them in combat does not leave permanent ghost footprints on static deck/pedestals.
     buildGeos() {
       return getIronBastionBakedAoGeometries();
     },
@@ -405,7 +407,7 @@ function bakeSpec(spec, geos, extraOccluders = []) {
       tris: tris.length,
       cmPerPx,
       fillPct: +((activePixels / (size * size)) * 100).toFixed(1),
-      vramR8KB: +((size * size * 4) / 3 / 1024).toFixed(1),
+      vramR8KB: +((size <= 128 ? size * size : (size * size * 4) / 3) / 1024).toFixed(1),
       geomHash,
       paramsHash: computeParamsHash(spec),
       bakeMs: +(performance.now() - t0).toFixed(1),
@@ -489,9 +491,11 @@ function main() {
     meta.webpSha256 = sha256File(outPath);
     rows.push(meta);
   }
+  const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
     MANIFEST_PATH,
-    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: rows }, null, 2) + '\n'
+    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: manifestAtlases }, null, 2) +
+      '\n'
   );
   console.table(rows);
   console.log(`Baked ${rows.length} AO atlas(es) -> assets/ao/`);

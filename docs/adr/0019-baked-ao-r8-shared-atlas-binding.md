@@ -43,11 +43,11 @@ float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>0.0005)?texture2D(uBakedAoMap,vAoUv)
 
 ### 2.3 Bilan Budget VRAM `MOBILE` (`42.00 MB` max)
 
-| Étape / Composant actif                                                                                  | Format / Taille              |     VRAM R8 mipmappée      |    Total `MOBILE` (`audit:vram`)     | Marge restante |
-| :------------------------------------------------------------------------------------------------------- | :--------------------------- | :------------------------: | :----------------------------------: | :------------: |
-| Baseline PR #112 (`s1_radar_bastion` seul)                                                               | `1× 256²` R8                 |  `85.3 KB` _(non tracé)_   |              `39.34 MB`              |   `2.66 MB`    |
-| **Livré PR #113 — Phase 1 S1 complète** (Arwing + SBX-1 + Oil Rig + Sea Stacks + Boss S1 + 3 ennemis S1) | **`5× 256²` + `3× 128²` R8** | **`490.7 KB` (`0.48 MB`)** | **`40.04 MB`** _(incl. VBO `aAoUv`)_ | **`1.96 MB`**  |
-| Projection Phase 2 (si swap secteur S1→S2→S3 + packing)                                                  | `<= 512 KB` pic actif        |        `<= 0.50 MB`        |       `<= 40.10 MB` _(estimé)_       |  `>= 1.90 MB`  |
+| Étape / Composant actif                                                                                       | Format / Taille              |     VRAM R8 mipmappée      |              Total `MOBILE` (`audit:vram`)               | Marge restante |
+| :------------------------------------------------------------------------------------------------------------ | :--------------------------- | :------------------------: | :------------------------------------------------------: | :------------: |
+| Baseline PR #112 (`s1_radar_bastion` seul)                                                                    | `1× 256²` R8                 |  `85.3 KB` _(non tracé)_   |                        `39.34 MB`                        |   `2.66 MB`    |
+| **Livré PR #113+#115 — Phase 1 S1 complète** (Arwing + SBX-1 + Oil Rig + Sea Stacks + Boss S1 + 3 ennemis S1) | **`5× 256²` + `3× 128²` R8** | **`474.7 KB` (`0.46 MB`)** | **`40.02 MB`** _(incl. VBO `aAoUv`, `128²` sans mipmap)_ | **`1.98 MB`**  |
+| Projection Phase 2 (si swap secteur S1→S2→S3 + packing)                                                       | `<= 512 KB` pic actif        |        `<= 0.50 MB`        |                 `<= 40.10 MB` _(estimé)_                 |  `>= 1.90 MB`  |
 
 ## 3. Compromis (Tradeoffs)
 
@@ -64,8 +64,9 @@ float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>0.0005)?texture2D(uBakedAoMap,vAoUv)
    - Auto-gating `vAoUv.x > BAKED_AO_UV_GATE_MIN`, `validateBakedAoBindings`, suivi VRAM `vramAudit.js`, `arwing_mk4_ao.webp` (`256²` R8).
    - `s1_oil_rig_ao.webp` (`256²` R8) sur assemblage canonique unifié (`0°/180°`, `derrickGeo` en occluder BVH pur, **`-6` DC**, garde raycast 20 pts piliers, `0 ULP` parité IBR2).
    - Inspecteur 3D `SceneryMaterialsInspector.vue` : raytrace BVH 64 rayons au clic (`inspectGroupBakedAoRays`, SSOT `BAKED_AO_MODEL_PARAMS` & `manifest.json`) avec `depthTest/depthWrite: true`.
-2. **Phase 1 S1 complétée (PR #113 — Livré)** :
+2. **Phase 1 S1 complétée (PR #113 + #115 — Livré)** :
    - `s1_sea_stacks_ao.webp` (`256²` R8, `reliefRockMat`, BVH isolé par archétype `tall`/`short`, `28.3 cm/px`).
-   - `s1_boss_iron_bastion_ao.webp` (`256²` R8, `darkDeckMat`/`reliefArmorMat`/`yellowModuleMat`, `40.6 cm/px`, barbettes/rotors/volets mobiles en fallback vertex AO).
-   - 3 ennemis S1 compacts `128²` R8 (`s1_enemy_xfoil_ao.webp` `5.7 cm/px`, `s1_enemy_skimmer_ao.webp` `7.0 cm/px`, `s1_enemy_frigate_ao.webp` `15.8 cm/px`) avec partage `sharedBakedAoUniforms` entre `baseMat` et `dmgMat` (`+0` shader, `0` flash AO en dégâts).
+   - `s1_boss_iron_bastion_ao.webp` (`256²` R8, `darkDeckMat`/`reliefArmorMat`/`yellowModuleMat`, `40.6 cm/px` ; barbettes/rotors/volets destructibles exclus volontairement des occluders statiques pour éviter les empreintes fantômes après destruction).
+   - 3 ennemis S1 compacts `128²` R8 (`s1_enemy_xfoil_ao.webp` `5.7 cm/px`, `s1_enemy_skimmer_ao.webp` `7.0 cm/px`, `s1_enemy_frigate_ao.webp` `15.8 cm/px`) en échantillonnage bilinéaire (`mipmaps: false`, `16.0 KB` VRAM/atlas, `0 %` bleeding inter-charts aux mips 2–3) avec partage `sharedBakedAoUniforms` entre `baseMat` et `dmgMat` (`+0` shader, `0` flash AO en dégâts).
+   - **Invariant Phase 2 (`validateBakedAoBindings`)** : tout mesh portant `aAoUv` sur un matériau à `uBakedAoWeight > 0.5` **doit** déclarer un tag `aoAtlasId` explicite (détection immédiate d'un sampling involontaire sur matériau partagé).
 3. **Phase 2 (S2/S3 + optimisation conditionnelle)** : résolution matériaux partagés S2/S3 (`subRect` ou dédoublement ciblé selon budget shaders/VRAM), swap VRAM inter-secteurs, matrice perf Desktop + Android ADB Brave 120 Hz + vidéos `.mp4`.
