@@ -1202,6 +1202,11 @@ test('Per-Pixel BVH AO Atlas: S2 Scenery (cliff, butte, boulder, bridge) UV2, In
     0,
     'Canyon Bridge must have 0 coplanar quad splits across UV2 charts'
   );
+
+  // Explicit contract guard: indexed geometries must throw instead of silently reading phantom triangles
+  const indexedBox = new THREE.BoxGeometry(1, 1, 1);
+  assert.throws(() => unwrapAoAtlasGeometries([indexedBox], { size: 128, gutterPx: 2 }), /non-indexed/i);
+  indexedBox.dispose();
 });
 
 test('Per-Pixel BVH AO Atlas: s2_boss_canyon_goliath_ao UV2, S1 isolation & BVH discrimination', async () => {

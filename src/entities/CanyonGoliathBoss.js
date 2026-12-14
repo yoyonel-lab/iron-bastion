@@ -180,6 +180,7 @@ export function createCanyonGoliathBoss(m) {
   );
   freezeOne(addPart(coreSphere, sph(3.1, 16, 14), mkAdditiveMat([4.2, 0.6, 2.4], 0.45)));
 
+  // yellowCollarGeo vertices are baked in hullRig space (z = -6.5) for BVH AO; offset +6.2 inside bridgeCoreGroup (z = -6.2) preserves local z = -0.3 & 0 ULP hitbox parity.
   const collarMesh = freezeOne(addPart(bridgeCoreGroup, yellowCollarGeo, yellowMat, [0, 0, 6.2]));
   collarMesh.userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
 

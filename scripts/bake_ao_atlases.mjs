@@ -501,16 +501,19 @@ function bakeSpec(spec, geos, extraOccluders = []) {
 function writeGrayscaleWebp(bytes, size, outPath) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const rawPath = `${outPath}.raw`;
+  const tmpPath = `${outPath}.tmp.webp`;
   fs.writeFileSync(rawPath, Buffer.from(bytes));
   try {
     execFileSync('python3', [
       '-c',
-      `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(outPath)}, 'WEBP', quality=90, method=6)`,
+      `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(tmpPath)}, 'WEBP', quality=90, method=6)`,
     ]);
+    fs.renameSync(tmpPath, outPath);
   } catch (err) {
     throw new Error(`[ao:bake] python3 + Pillow requis pour encoder ${outPath}: ${err.message}`, { cause: err });
   } finally {
     if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
+    if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
   }
   return fs.statSync(outPath).size;
 }
@@ -548,10 +551,15 @@ function bakeAndWriteSpec(spec, mats) {
 
 function resolveJobCount() {
   const arg = process.argv.find((a) => a.startsWith('--jobs='));
-  const raw = arg ? Number(arg.slice(7)) : Number(process.env.AO_BAKE_JOBS);
+  const rawStr = arg ? arg.slice(7) : process.env.AO_BAKE_JOBS;
   const fallback = os.availableParallelism?.() || os.cpus().length || 1;
-  const n = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : fallback;
-  return Math.max(1, Math.min(n, AO_ATLAS_SPECS.length));
+  if (rawStr === undefined || rawStr === '') return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+  const raw = Number(rawStr);
+  if (!Number.isFinite(raw) || raw < 1) {
+    console.warn(`[ao:bake] invalid jobs value "${rawStr}", falling back to ${fallback}`);
+    return Math.max(1, Math.min(fallback, AO_ATLAS_SPECS.length));
+  }
+  return Math.max(1, Math.min(Math.floor(raw), AO_ATLAS_SPECS.length));
 }
 
 function runParallelBake(jobs) {
@@ -561,26 +569,41 @@ function runParallelBake(jobs) {
   const scriptUrl = new URL(import.meta.url);
   let cursor = 0;
   let remaining = queue.length;
+  let settled = false;
 
   return new Promise((resolve, reject) => {
     const workers = [];
+    const activeSpecByWorker = new Map();
     const shutdown = (err) => {
+      if (settled) return;
+      settled = true;
       for (const w of workers) w.terminate();
       if (err) reject(err);
       else resolve(rows);
     };
     const assignNext = (w) => {
-      if (cursor < queue.length) w.postMessage(queue[cursor++].idx);
+      if (cursor >= queue.length) return;
+      const specIdx = queue[cursor++].idx;
+      activeSpecByWorker.set(w, specIdx);
+      w.postMessage(specIdx);
     };
     for (let i = 0; i < jobs; i++) {
       const w = new Worker(scriptUrl);
       workers.push(w);
       w.on('message', ({ specIdx, meta }) => {
+        activeSpecByWorker.delete(w);
         rows[specIdx] = meta;
         if (--remaining === 0) shutdown(null);
         else assignNext(w);
       });
       w.on('error', shutdown);
+      w.on('exit', (code) => {
+        if (!settled && remaining > 0) {
+          const idx = activeSpecByWorker.get(w);
+          const id = idx !== undefined ? AO_ATLAS_SPECS[idx]?.id : 'idle';
+          shutdown(new Error(`[ao:bake] worker exited prematurely (code=${code}, spec=${id})`));
+        }
+      });
       assignNext(w);
     }
   });

@@ -21,6 +21,11 @@ function readTriNormal(norm, i, nMat) {
 }
 
 function appendGeoTriangles(tris, gi, geo, matrix, scratch) {
+  if (geo?.index) {
+    throw new Error(
+      '[aoAtlasUnwrapper] extractAtlasTriangles requires non-indexed geometry (call toNonIndexed() first)'
+    );
+  }
   const pos = geo?.attributes?.position;
   const norm = geo?.attributes?.normal;
   if (!pos || !norm) return;
@@ -84,6 +89,7 @@ function tryAcceptNeighbor(cur, nb, state, cfg) {
   if (visited[nb] || tris[nb].gi !== tris[cur].gi) return;
   const dSeed = tris[nb].fn.dot(seedN);
   const dCur = tris[nb].fn.dot(tris[cur].fn);
+  // Coplanar twins bypass maxPatchTris (preventing diagonal quad splits) while dSeed > patchDot caps angular drift (~54.5°).
   const isCoplanar = dCur > COPLANAR_DOT;
   const allowFlat = (state.isFlat && dSeed > cfg.flatDot) || (isCoplanar && dSeed > cfg.patchDot);
   const pending = flatQueue.length - state.fHead + (curvedQueue.length - state.cHead);
