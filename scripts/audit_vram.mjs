@@ -10,7 +10,8 @@ import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-const BUDGET_MB = GPU_VRAM_BUDGET_MB;
+const evalAsync = async (session, expression) =>
+  (await session.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value;
 
 async function startServeSh(port) {
   const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
@@ -44,7 +45,9 @@ async function main() {
 
     const results = [];
     for (const preset of ['MOBILE', 'BALANCED', 'HIGH', 'ULTRA']) {
-      await session.evalJS(`(() => {
+      await evalAsync(
+        session,
+        `(async () => {
         const g = window.__IRON_BASTION__;
         const btn = document.querySelector('.preset-btn[data-preset="${preset}"]');
         if (btn) btn.click();
@@ -54,10 +57,13 @@ async function main() {
         }
         g.enterPhase2Boss(2);
         g.renderCurrentFrame();
-      })()`);
+        await g.whenBakedAoReady?.();
+        g.renderCurrentFrame();
+      })()`
+      );
       await waitFrames(session.call, 2);
       const audit = await session.evalJS('window.__IRON_BASTION__.auditVram()');
-      const limit = BUDGET_MB[preset];
+      const limit = GPU_VRAM_BUDGET_MB[preset];
       const dupProgs = audit.shaders?.duplicateCount ?? 0;
       const unkeyed = audit.shaders?.unkeyedCount ?? 0;
       const progsOk =
@@ -92,43 +98,58 @@ async function main() {
     }
 
     // Multi-stage campaign sweep (all 3 sectors + 3 bosses) on HIGH before F6 debug open
-    const stageAudit = await session.evalJS(`(() => {
+    const stageAudit = await evalAsync(
+      session,
+      `(async () => {
       const g = window.__IRON_BASTION__;
-      g.settings.preset = 'HIGH';
-      g.applySettings(true);
-      const stages = [];
-      const snap = (id) => {
-        g.renderCurrentFrame();
-        const info = g.renderer.info;
-        stages.push({
-          id,
-          calls: info.render.calls,
-          tris: info.render.triangles,
-          progs: info.programs?.length || 0,
-          geos: info.memory.geometries,
-          texs: info.memory.textures,
-        });
-      };
-      g.startMission({ startLevel: 1, jumpToBoss: false });
-      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
-      snap('S1_CORRIDOR');
-      g.enterPhase2Boss(1);
-      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
-      snap('S1_BOSS');
-      g.enterLevel2();
-      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
-      snap('S2_CANYON');
-      g.enterPhase2Boss(2);
-      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
-      snap('S2_BOSS');
-      g.enterLevel3();
-      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
-      snap('S3_AMAZON');
-      g.enterPhase2Boss(3);
-      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
-      snap('S3_BOSS');
-      return { stages, finalVram: g.auditVram() };
-    })()`);
+      g.stopLoop?.();
+      try {
+        const btn = document.querySelector('.preset-btn[data-preset="HIGH"]');
+        if (btn) btn.click();
+        else {
+          g.settings.preset = 'HIGH';
+          g.applySettings(true);
+        }
+        const stages = [];
+        const snap = (id) => {
+          g.renderCurrentFrame();
+          const info = g.renderer.info;
+          stages.push({
+            id,
+            calls: info.render.calls,
+            tris: info.render.triangles,
+            progs: info.programs?.length || 0,
+            geos: info.memory.geometries,
+            texs: info.memory.textures,
+          });
+        };
+        g.startMission({ startLevel: 1, jumpToBoss: false });
+        await g.whenBakedAoReady?.();
+        for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+        snap('S1_CORRIDOR');
+        g.enterPhase2Boss(1);
+        for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+        snap('S1_BOSS');
+        g.enterLevel2();
+        await g.whenBakedAoReady?.();
+        for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+        snap('S2_CANYON');
+        g.enterPhase2Boss(2);
+        for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+        snap('S2_BOSS');
+        g.enterLevel3();
+        await g.whenBakedAoReady?.();
+        for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+        snap('S3_AMAZON');
+        g.enterPhase2Boss(3);
+        for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+        snap('S3_BOSS');
+        return { stages, finalVram: g.auditVram() };
+      } finally {
+        g.startLoop?.();
+      }
+    })()`
+    );
 
     const stageRows = stageAudit.stages.map((s) => {
       const b = GPU_STAGE_BUDGETS[s.id];
@@ -154,11 +175,15 @@ async function main() {
     if (!postSweepOk) failed = true;
 
     // Verify F6 open (Micro-Patchs) -> 0 waste, close -> 0 RT bytes kept, and 5 reopen cycles -> 0 tex/geo leak
-    const f6Check = await session.evalJS(`(() => {
+    const f6Check = await evalAsync(
+      session,
+      `(async () => {
       const g = window.__IRON_BASTION__;
       g.settings.preset = 'HIGH';
       g.applySettings(true);
       g.enterPhase2Boss(2);
+      g.renderCurrentFrame();
+      await g.whenBakedAoReady?.();
       g.renderCurrentFrame();
       const before = g.auditVram();
       // Warmup 1st lazy allocation of F6 wireframes/quads, then verify 0 leak across 5 cycles
@@ -185,10 +210,77 @@ async function main() {
         texLeak: afterCycles.counts.rendererTextures - afterFirst.counts.rendererTextures,
         geoLeak: afterCycles.counts.rendererGeometries - afterFirst.counts.rendererGeometries,
       };
-    })()`);
+    })()`
+    );
+
+    // Sector AO Swap & Anti-Leak check on MOBILE preset (S1 -> S2 -> S3 -> S1 twice)
+    const sectorSwapCheck = await evalAsync(
+      session,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      g.stopLoop?.();
+      try {
+        const btn = document.querySelector('.preset-btn[data-preset="MOBILE"]');
+        if (btn) btn.click();
+        else {
+          g.settings.preset = 'MOBILE';
+          g.applySettings(true);
+        }
+        const expectedResident = { 1: 7, 2: 8, 3: 12 };
+        const tables = [];
+        const runCycle = async (lvl, record = true) => {
+          if (lvl === 1) g.startMission({ startLevel: 1, jumpToBoss: false });
+          else if (lvl === 2) g.enterLevel2();
+          else if (lvl === 3) g.enterLevel3();
+          g.renderCurrentFrame();
+          await g.whenBakedAoReady?.();
+          g.renderCurrentFrame();
+          const stats = g.getBakedAoSectorStats();
+          const vram = g.auditVram();
+          const row = {
+            sector: lvl,
+            totalMB: vram.totalMB,
+            texMB: vram.texMB,
+            gpuTex: vram.counts.rendererTextures,
+            residentCount: stats.residentCount,
+            expected: expectedResident[lvl],
+            disposes: stats.disposes,
+          };
+          if (record) tables.push(row);
+          return row;
+        };
+
+        // Warmup full S1 -> S2 -> S3 -> S1 pass so all non-AO sector textures/shaders are initialized
+        await runCycle(1, false);
+        await runCycle(2, false);
+        await runCycle(3, false);
+        const s1Base = await runCycle(1, true);
+        const s2Row = await runCycle(2, true);
+        const s3Row = await runCycle(3, true);
+        const s1Final = await runCycle(1, true);
+
+        const gpuTexLeak = s1Final.gpuTex - s1Base.gpuTex;
+        const residentOk = tables.every((r) => r.residentCount === r.expected);
+        const disposesOk = s1Final.disposes > s1Base.disposes;
+        return {
+          tables,
+          texLeak: gpuTexLeak,
+          residentOk,
+          disposesOk,
+          s1BaseGpuTex: s1Base.gpuTex,
+          s1FinalGpuTex: s1Final.gpuTex,
+          s2TotalMB: s2Row.totalMB,
+          s3TotalMB: s3Row.totalMB,
+        };
+      } finally {
+        g.startLoop?.();
+      }
+    })()`
+    );
 
     console.table(results);
     console.table(stageRows);
+    console.table(sectorSwapCheck.tables);
     console.log(
       'Post-6-Stage Shader/Waste Audit:',
       JSON.stringify({
@@ -202,6 +294,16 @@ async function main() {
       })
     );
     console.log('F6 Micro-Patchs VRAM & Anti-Leak check:', f6Check);
+    console.log(
+      'Sector AO Swap & Anti-Leak check:',
+      JSON.stringify({
+        texLeak: sectorSwapCheck.texLeak,
+        residentOk: sectorSwapCheck.residentOk,
+        disposesOk: sectorSwapCheck.disposesOk,
+        s1BaseGpuTex: sectorSwapCheck.s1BaseGpuTex,
+        s1FinalGpuTex: sectorSwapCheck.s1FinalGpuTex,
+      })
+    );
 
     if (
       session.errors.length > 0 ||
@@ -209,7 +311,10 @@ async function main() {
       f6Check.openWastedKB > 0 ||
       f6Check.afterRtDeltaKB !== 0 ||
       f6Check.texLeak > 0 ||
-      f6Check.geoLeak > 0
+      f6Check.geoLeak > 0 ||
+      !sectorSwapCheck.residentOk ||
+      !sectorSwapCheck.disposesOk ||
+      sectorSwapCheck.texLeak > 0
     ) {
       failed = true;
     }

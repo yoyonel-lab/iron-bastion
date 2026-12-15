@@ -38,6 +38,7 @@ import {
 } from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
+import { createBakedAoSectorManager } from '../src/graphics/bakedAoSectorManager.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -1817,4 +1818,247 @@ test('Multi-Bounce AO (ATVI-TR-19-01 Eq. 33): SSOT, bounds, strict monotonicity,
   assert.equal(mixRes[0], 0.4);
   assert.ok(mixRes[1] > 0.4 && mixRes[1] <= 1.0);
   assert.equal(mixRes[2], 0.4);
+});
+
+test('R3.1 bakedAoSectorManager: lazy S1->S2->S3->S1 load/bind/dispose cycle, zero leak, fallback & global Arwing lock', async () => {
+  const tex = buildTextures({ size: 32 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const s1Enemies = getS1EnemyBakedAoMaterials(tex);
+  const s2Enemies = getS2EnemyBakedAoMaterials(tex);
+  const s3Enemies = getS3EnemyBakedAoMaterials(tex);
+  const rig = createArwingRig(tex);
+
+  const loadedUrls = [];
+  const makeFakeLoader = () => ({
+    load(url, onLoad) {
+      loadedUrls.push(url);
+      const rgba = new Uint8Array(4 * 4 * 4);
+      for (let i = 0; i < 16; i++) rgba[i * 4] = 192;
+      const raw = new THREE.DataTexture(rgba, 4, 4, THREE.RGBAFormat);
+      queueMicrotask(() => onLoad(raw));
+    },
+  });
+  const okLoader = makeFakeLoader();
+  assert.equal(await hydrateArwingBakedAoAtlas(tex, rig, { loader: okLoader }), true);
+  const arwingAtlas = tex.arwingAoMap;
+  assert.ok(arwingAtlas);
+
+  let disposedFallback = false;
+  const origFallbackDispose = FALLBACK_BAKED_AO_R8.dispose;
+  FALLBACK_BAKED_AO_R8.dispose = () => {
+    disposedFallback = true;
+  };
+  try {
+    const tagged = [];
+    const disposedIds = [];
+    const gpuManager = { tagResource: (r, meta) => tagged.push({ r, meta }) };
+    const mgr = createBakedAoSectorManager({
+      textures: tex,
+      materials: mats,
+      gpuManager,
+      loader: okLoader,
+      maxUploadsPerFrame: 2,
+      onDispose: (_t, id, sec) => disposedIds.push(`${sec}:${id}`),
+    });
+
+    // Register all 3 enemy pools upfront (mirrors boot): only active S1 should load
+    mgr.setActiveSector(1);
+    mgr.registerEnemyMaterials(1, s1Enemies);
+    mgr.registerEnemyMaterials(2, s2Enemies);
+    mgr.registerEnemyMaterials(3, s3Enemies);
+
+    // Wait microtasks so fetches land in pendingQueue (staggered budget = 2/frame)
+    await new Promise((r) => setTimeout(r, 15));
+    const preStep = mgr.getStats();
+    assert.equal(preStep.activeSector, 1);
+    assert.equal(preStep.residentCount, 0);
+    assert.equal(preStep.pendingUploads, 7);
+
+    // Staggered upload: 2 per frame
+    assert.equal(mgr.stepUploads(), 2);
+    assert.equal(mgr.getStats().residentCount, 2);
+    assert.equal(mgr.stepUploads(2), 2);
+    assert.equal(mgr.getStats().residentCount, 4);
+    assert.equal(mgr.flushUploads(), 3);
+
+    const s1Stats = await mgr.whenReady();
+    assert.equal(s1Stats.residentCount, 7);
+    assert.equal(s1Stats.pendingUploads, 0);
+    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+    assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+    // S2 & S3 remain cleanly unbound on FALLBACK_BAKED_AO_R8 (weight=0, zero pop-in/unbound error)
+    assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+    assert.equal(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+    assertSameRef(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+    assert.equal(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+    assert.equal(tex.canyonCliffAoMap, undefined);
+    assert.equal(tex.jungleBankAoMap, undefined);
+
+    // Same-sector retry is a strict no-op (zero dispose, zero reload)
+    const genBeforeRetry = mgr.getStats().generation;
+    const loadsBeforeRetry = mgr.getStats().loads;
+    assert.equal(mgr.setActiveSector(1), false);
+    assert.equal(mgr.getStats().generation, genBeforeRetry);
+    assert.equal(mgr.getStats().loads, loadsBeforeRetry);
+
+    // Transition S1 -> S2: all 7 S1 atlases unbound + disposed, 8 S2 atlases loaded + bound
+    let s1DisposeCalls = 0;
+    const s1Tracked = tex.radarBastionAoMap;
+    const origS1Dispose = s1Tracked.dispose.bind(s1Tracked);
+    s1Tracked.dispose = () => {
+      s1DisposeCalls++;
+      origS1Dispose();
+    };
+    assert.equal(mgr.setActiveSector(2), true);
+    const s2Stats = await mgr.whenReady();
+    assert.equal(s1DisposeCalls, 1);
+    assert.equal(s2Stats.activeSector, 2);
+    assert.equal(s2Stats.residentCount, 8);
+    assert.equal(s2Stats.disposes, 7);
+    assert.equal(tex.radarBastionAoMap, null);
+    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+    assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+    assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.canyonCliffAoMap);
+    assert.equal(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+    assert.ok(tagged.some((t) => t.meta.owner === 'enemiesS2' && t.meta.scope === 'sector-2'));
+
+    // Transition S2 -> S3: all 8 S2 atlases disposed, 12 S3 atlases loaded + bound
+    assert.equal(mgr.setActiveSector(3), true);
+    const s3Stats = await mgr.whenReady();
+    assert.equal(s3Stats.activeSector, 3);
+    assert.equal(s3Stats.residentCount, 12);
+    assert.equal(s3Stats.disposes, 15);
+    assert.equal(tex.canyonCliffAoMap, null);
+    assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+    assertSameRef(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.jungleBankAoMap);
+    assert.equal(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+    assert.ok(tagged.some((t) => t.meta.owner === 'enemiesS3' && t.meta.scope === 'sector-3'));
+
+    // Re-entry S3 -> S1: all 12 S3 atlases disposed, 7 S1 atlases cleanly reloaded + bound
+    assert.equal(mgr.setActiveSector(1), true);
+    const s1ReStats = await mgr.whenReady();
+    assert.equal(s1ReStats.activeSector, 1);
+    assert.equal(s1ReStats.residentCount, 7);
+    assert.equal(s1ReStats.disposes, 27);
+    assert.equal(tex.jungleBankAoMap, null);
+    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+    assertNotSameRef(tex.radarBastionAoMap, s1Tracked);
+
+    // Global Arwing atlas remains untouched throughout swaps and disposeAll()
+    mgr.disposeAll();
+    assert.equal(mgr.getStats().residentCount, 0);
+    assertSameRef(tex.arwingAoMap, arwingAtlas);
+    assert.equal(disposedFallback, false, 'FALLBACK_BAKED_AO_R8 must never be disposed');
+    assert.ok(disposedIds.length >= 34);
+  } finally {
+    FALLBACK_BAKED_AO_R8.dispose = origFallbackDispose;
+    arwingAtlas.dispose();
+  }
+});
+
+test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale in-flight fetches without race', async () => {
+  const tex = buildTextures({ size: 32 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const resolvers = [];
+  let rawDisposes = 0;
+  const deferredLoader = {
+    load(url, onLoad, _onProg, onErr) {
+      resolvers.push({ url, onLoad, onErr });
+    },
+  };
+
+  const mgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: deferredLoader,
+    maxUploadsPerFrame: 0, // immediate commit mode
+  });
+
+  mgr.setActiveSector(1);
+  const s1Resolvers = resolvers.splice(0);
+  assert.equal(s1Resolvers.length, 4);
+
+  // Switch rapidly S1 -> S2 -> S1 while S1 gen-1 and S2 gen-2 fetches are still in-flight
+  mgr.setActiveSector(2);
+  const s2Resolvers = resolvers.splice(0);
+  assert.equal(s2Resolvers.length, 5);
+
+  mgr.setActiveSector(1);
+  const s1Gen3Resolvers = resolvers.splice(0);
+  assert.equal(s1Gen3Resolvers.length, 4);
+
+  const makeTrackedRaw = (val) => {
+    const rgba = new Uint8Array(4 * 4 * 4).fill(val);
+    const raw = new THREE.DataTexture(rgba, 4, 4, THREE.RGBAFormat);
+    const orig = raw.dispose.bind(raw);
+    raw.dispose = () => {
+      rawDisposes++;
+      orig();
+    };
+    return raw;
+  };
+
+  // Resolve stale gen-1 & gen-2 fetches AFTER gen-3 is active
+  for (const r of [...s1Resolvers, ...s2Resolvers]) r.onLoad(makeTrackedRaw(80));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mgr.getStats().residentCount, 0, 'stale fetches must never bind');
+  assert.equal(mgr.getStats().cancelled, 9);
+  assert.equal(rawDisposes, 9);
+
+  // Resolve active gen-3 fetches (plus 1 simulated failure)
+  s1Gen3Resolvers[0].onErr(new Error('network_blip'));
+  for (let i = 1; i < s1Gen3Resolvers.length; i++) s1Gen3Resolvers[i].onLoad(makeTrackedRaw(210));
+  const finalStats = await mgr.whenReady();
+  assert.equal(finalStats.activeSector, 1);
+  assert.equal(finalStats.residentCount, 3);
+  assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+  assert.equal(mgr.stepUploads(), 0);
+  mgr.setMaxUploadsPerFrame(1);
+  assert.equal(mgr.getStats().maxUploadsPerFrame, 1);
+  mgr.setMaxUploadsPerFrame(-5);
+  assert.equal(mgr.getStats().maxUploadsPerFrame, 2);
+  mgr.disposeAll();
+});
+
+test('R3.1 extractRedR8FromTexture reuses a single willReadFrequently scratch canvas across calls', () => {
+  const prevDoc = globalThis.document;
+  let createCount = 0;
+  const ctxOpts = [];
+  globalThis.document = {
+    createElement(tag) {
+      createCount++;
+      return {
+        tagName: tag,
+        width: 0,
+        height: 0,
+        getContext(_type, opts) {
+          ctxOpts.push(opts);
+          return {
+            drawImage() {},
+            getImageData(_x, _y, w, h) {
+              const data = new Uint8Array(w * h * 4);
+              for (let i = 0; i < w * h; i++) data[i * 4] = 173;
+              return { data };
+            },
+          };
+        },
+      };
+    },
+  };
+  try {
+    const texA = new THREE.Texture({ width: 8, height: 8 });
+    const texB = new THREE.Texture({ width: 16, height: 16 });
+    const r8A = extractRedR8FromTexture(texA, { mipmaps: false });
+    const r8B = extractRedR8FromTexture(texB, { mipmaps: true });
+    assert.equal(createCount, 1, 'must reuse single scratch canvas for same document');
+    assert.equal(ctxOpts[0]?.willReadFrequently, true);
+    assert.equal(r8A.format, THREE.RedFormat);
+    assert.equal(r8A.image.data[0], 173);
+    assert.equal(r8B.image.width, 16);
+    assert.equal(r8B.generateMipmaps, true);
+    r8A.dispose();
+    r8B.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
