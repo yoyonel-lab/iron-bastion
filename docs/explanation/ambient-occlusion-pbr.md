@@ -64,7 +64,15 @@ Le multi-bounce par canal RGB (`ρ = material.diffuseColor`) est appliqué exclu
 - S1 Corridor (`occLum` / `brightOccLum`) : `53.81 / 133.67` → Eq.12 `59.28 / 147.09` | **Eq.33 `58.51 / 144.35`** (`0 %` clipping).
 - S2 Red Canyon (`occLum` / `chroma`) : `70.42 / 37.39` → Eq.12 `80.08 / 40.33` | **Eq.33 `78.06 / 39.60`** (`+10.8 %` lum, teinte terracotta chaude).
 - S3 Amazon Jungle (`occLum` / `chroma`) : `40.79 / 29.06` → Eq.12 `42.08 / 30.28` | **Eq.33 `42.08 / 30.32`** (`+4.3 %` chroma émeraude).
-- Temps GPU moyen Desktop Vulkan (`5` scènes) : Scalar `0.611 ms` vs Eq.33 `0.440 ms` (neutre, dans le bruit) ; microbench CPU 10M ops : Scalar `9.85 ns/op`, Eq.12 `11.93 ns/op`, Eq.33 `12.01 ns/op`. _(Note : bench Android ADB Mali-G610 non exécuté faute de terminal connecté lors de ce lot)._
+- Temps GPU Desktop Vulkan (`5` scènes) : `~0.5 ms` sur les 3 variantes (écart dans le bruit de mesure Vulkan ; le microbench CPU JS `10M` ops mesure la parité arithmétique, non le coût ALU fragment GPU). _(Note : bench Android ADB Mali-G610 non exécuté faute de terminal connecté lors de ce lot)._
+
+#### Interaction avec la GI précalculée (`IBGI` v2, `uGiParams.y = 0.78`)
+
+Les captures A/B ci-dessus ont été mesurées avec la **GI de production active** (`giMode = 2`, `2` rebonds, `uGiParams.y = 0.78`). L'architecture sépare deux échelles physiques :
+
+- **`IBGI` v2 (`5×4×32` probes)** modélise l'irradiance incidente **macro-scène** (`~10–15 m`/voxel : océan, ciel, parois canyon) sans résolution dans les creux sub-métriques.
+- **`evalMultiBounceAo(A_local, ρ)`** modélise l'inter-réflexion locale **micro/méso-cavité** (`0.05–2 m` : radôme SBX-1, emplantures Arwing, strates rocheuses) selon la factorisation PBR standard `L_indirect ≈ E_gi × ρ × f_mb(A_local, ρ)` (`ATVI-TR-19-01` §4.2).
+- **Vérification empirique `GI OFF (0b)` vs `GI ON (2b, mix = 0.78)` avec Eq. 33** : S1 SBX-1 `occLum 127.56 → 128.02` (`deepLum 47.64 → 56.99`, `0 %` clipping) ; S2 Canyon `occLum 75.04 → 77.61` (`deepLum 66.05 → 68.39`, `0 %` clipping). Aucun sur-éclaircissement ni double comptage destructeur aux réglages actuels ; si un futur réglage montait fortement `uGiParams.y` / `uGiParams.x`, un atténuateur `mix(vec3(A), evalMultiBounceAo(A, ρ), ...)` resterait trivial à ajouter.
 
 > [!NOTE]
 > **Hors-scope explicite** : `XeGTAO` screen-space (coût TBDR/passes plein écran incompatible `120 Hz` mobile), LUT 4D BC4 (VRAM additionnelle), et ZH-SH9 (hors budget SH/probe) restent explicitement hors-scope. L'extension directionnelle **Bent Normals + GTSO analytique (`ATVI-TR-19-01` App. C)** est planifiée séparément en jalon optionnel `R4`.

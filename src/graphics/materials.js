@@ -70,6 +70,15 @@ function evalMultiBounceChannel(v, rho) {
   return Math.min(1, Math.max(v, ((v * a + b) * v + c) * v));
 }
 
+const fmtGlslSigned = (n) => `${n >= 0 ? '+' : '-'}${Math.abs(n).toFixed(4)}`;
+
+const MULTI_BOUNCE_AO_GLSL = `vec3 evalMultiBounceAo(float vis,vec3 albedo){float _v=clamp(vis,0.0,1.0);vec3 _r=clamp(albedo,vec3(0.0),vec3(1.0)),_a=${MULTI_BOUNCE_AO_SPEC.aMul.toFixed(4)}*_r${fmtGlslSigned(MULTI_BOUNCE_AO_SPEC.aAdd)},_b=${MULTI_BOUNCE_AO_SPEC.bMul.toFixed(4)}*_r${fmtGlslSigned(MULTI_BOUNCE_AO_SPEC.bAdd)},_c=${MULTI_BOUNCE_AO_SPEC.cMul.toFixed(4)}*_r${fmtGlslSigned(MULTI_BOUNCE_AO_SPEC.cAdd)};return clamp(((_v*_a+_b)*_v+_c)*_v,vec3(_v),vec3(1.0));}`;
+
+/**
+ * Pure JS reference mirror of `evalMultiBounceAo` GLSL (ATVI-TR-19-01 Eq. 33).
+ * Note: JS explicitly guards `NaN` (`vis -> 1`, `rho -> 0`) for unit-test safety;
+ * in GLSL, runtime inputs are guaranteed finite (`ambientOcclusion` clamped `[0.14, 1.0]`).
+ */
 export function evalMultiBounceAo(visibility, albedoRgb) {
   const v = Math.min(1, Math.max(0, Number.isFinite(visibility) ? visibility : 1));
   const [r = 0, g = 0, b = 0] = Array.isArray(albedoRgb)
@@ -235,7 +244,7 @@ vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm):v
 
 const AO_FRAG_PARS = `#include <common>
 uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
-vec3 evalMultiBounceAo(float vis,vec3 albedo){float _v=clamp(vis,0.0,1.0);vec3 _r=clamp(albedo,vec3(0.0),vec3(1.0)),_a=2.0404*_r-0.3324,_b=-4.7951*_r+0.6417,_c=2.7552*_r+0.6903;return clamp(((_v*_a+_b)*_v+_c)*_v,vec3(_v),vec3(1.0));}
+${MULTI_BOUNCE_AO_GLSL}
 ${STATIC_SHADOW_FRAG_PARS}
 #ifdef USE_GI_VERTEX
 uniform vec4 uGiParams;varying vec3 vGiIrrad;
