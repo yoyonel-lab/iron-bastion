@@ -722,6 +722,7 @@ function bakeAtlasSpec(atlasSpec, mats) {
       charts: totalCharts,
       tris: totalTris,
       cmPerPx: avgCmPerPx,
+      // Occupied-slot fill (totalActivePx / sum(member packSize²)); A/B avgFillPct averages per-member fillPct.
       fillPct: +((totalActivePx / Math.max(1, totalSlotPx)) * 100).toFixed(1),
       vramR8KB: +(computeVramR8Bytes(size, atlasSpec.mipmaps) / 1024).toFixed(1),
       geomHash: computeAtlasGeomHash(memberMetas.map((m) => m.geomHash)),

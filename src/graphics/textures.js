@@ -857,6 +857,8 @@ export async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mi
   return finalizeBakedAoAtlasR8(raw, name, { mipmaps });
 }
 
+const inFlightBakedAoLoads = new WeakMap();
+
 async function hydrateSingleBakedAoAtlas({ id, texProp, targets, url, mipmaps = true, textures, loader, onLoad }) {
   if (!targets.length) return false;
   const existing = !loader ? textures?.[texProp] : null;
@@ -864,7 +866,19 @@ async function hydrateSingleBakedAoAtlas({ id, texProp, targets, url, mipmaps = 
     bindBakedAoAtlasToMaterials(targets, existing);
     return true;
   }
-  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps });
+  let inflightMap = textures ? inFlightBakedAoLoads.get(textures) : null;
+  if (textures && !inflightMap) {
+    inflightMap = new Map();
+    inFlightBakedAoLoads.set(textures, inflightMap);
+  }
+  let loadPromise = inflightMap?.get(id);
+  if (!loadPromise) {
+    loadPromise = loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps }).finally(() => {
+      inflightMap?.delete(id);
+    });
+    inflightMap?.set(id, loadPromise);
+  }
+  const atlas = await loadPromise;
   if (!atlas) return false;
   bindBakedAoAtlasToMaterials(targets, atlas);
   if (textures) textures[texProp] = atlas;

@@ -2311,4 +2311,44 @@ test('R3.2 Capped 3-level R8 mipmaps, honest estimateTextureBytes & 0% multi-mip
   }
   assertZeroCrossQuadrantBleed(buildCappedR8Mipmaps(atlas512, 512, 512, 3));
   assertZeroCrossChartBleed();
+
+  // Mip-cap gutter isolation invariant: every mipped member must keep >= 0.5 texel inset at mip L-1.
+  const maxMipScale = 1 << (BAKED_AO_MIP_LEVELS - 1);
+  for (const atlas of AO_ATLAS_LAYOUT) {
+    if (!atlas.mipmaps) continue;
+    for (const m of atlas.members) {
+      assert.ok(
+        m.gutterPx / maxMipScale >= 0.5,
+        `${m.entityId}: gutterPx=${m.gutterPx} fails mip-${BAKED_AO_MIP_LEVELS - 1} isolation (>= ${0.5 * maxMipScale}px)`
+      );
+    }
+  }
+});
+
+test('R3.2 hydrateBakedAoAtlases deduplicates concurrent loads for the same textures registry', async () => {
+  const textures = {};
+  const matA = new THREE.MeshStandardMaterial();
+  const matB = new THREE.MeshStandardMaterial();
+  matA.userData.bakedAoUniforms = { uBakedAoMap: { value: null }, uBakedAoWeight: { value: 0 } };
+  matB.userData.bakedAoUniforms = { uBakedAoMap: { value: null }, uBakedAoWeight: { value: 0 } };
+  let loadCalls = 0;
+  let resolveTex = null;
+  const loader = {
+    load(_url, onLoad) {
+      loadCalls++;
+      resolveTex = () => {
+        const tex = new THREE.DataTexture(new Uint8Array(16).fill(200), 2, 2, THREE.RGBAFormat);
+        onLoad(tex);
+      };
+    },
+  };
+  const p1 = hydrateBakedAoAtlases(textures, { oilRigMat: matA }, { loader });
+  const p2 = hydrateBakedAoAtlases(textures, { oilRigMat: matB }, { loader });
+  assert.equal(loadCalls, 1, 'concurrent calls on same textures registry must coalesce into 1 load');
+  resolveTex();
+  const [ok1, ok2] = await Promise.all([p1, p2]);
+  assert.equal(ok1, true);
+  assert.equal(ok2, true);
+  assert.equal(matA.userData.bakedAoUniforms.uBakedAoMap.value, textures.s1WorldAoMap);
+  assert.equal(matB.userData.bakedAoUniforms.uBakedAoMap.value, textures.s1WorldAoMap);
 });

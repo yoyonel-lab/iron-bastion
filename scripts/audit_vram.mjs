@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
-import { getSectorAoAtlases } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../src/graphics/aoAtlasLayout.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -227,11 +227,60 @@ async function main() {
           g.settings.preset = 'MOBILE';
           g.applySettings(true);
         }
+        // Node-side SSOT snapshot injected into browser eval (keeps audit counts locked to aoAtlasLayout.js)
         const expectedResident = ${JSON.stringify({
           1: getSectorAoAtlases(1).length,
           2: getSectorAoAtlases(2).length,
           3: getSectorAoAtlases(3).length,
         })};
+        const expectedMipLevelsByAtlasId = ${JSON.stringify(
+          Object.fromEntries(AO_ATLAS_LAYOUT.map((a) => [a.atlasId, a.mipmaps ? BAKED_AO_MIP_LEVELS : 1]))
+        )};
+        const inspectLiveAoMipCaps = () => {
+          const gl = g.renderer?.getContext?.();
+          const props = g.renderer?.properties;
+          const seen = new Map();
+          const collectMat = (m) => {
+            const tex = m?.userData?.bakedAoUniforms?.uBakedAoMap?.value;
+            if (tex?.isTexture && tex.name && expectedMipLevelsByAtlasId[tex.name]) {
+              seen.set(tex.name, tex);
+            }
+          };
+          const roots = [g.arwing, g.boss, g.canyonBoss, g.boaBoss, ...(g.sceneryList || []), ...(g.canyonSceneryList || []), ...(g.jungleSceneryList || []), ...(g.enemies || [])];
+          for (const r of roots) {
+            const obj = r?.mesh || r?.group || r;
+            obj?.traverse?.((n) => {
+              if (!n?.material) return;
+              if (Array.isArray(n.material)) n.material.forEach(collectMat);
+              else collectMat(n.material);
+            });
+          }
+          const checks = [];
+          const prevTex = gl ? gl.getParameter(gl.TEXTURE_BINDING_2D) : null;
+          for (const [name, tex] of seen.entries()) {
+            const expectedLevels = expectedMipLevelsByAtlasId[name];
+            const expectedArrLen = expectedLevels > 1 ? expectedLevels : 0;
+            const glTex = props?.get?.(tex)?.__webglTexture || null;
+            let glImmutableLevels = null;
+            if (gl && glTex && gl.TEXTURE_IMMUTABLE_LEVELS) {
+              gl.bindTexture(gl.TEXTURE_2D, glTex);
+              glImmutableLevels = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_IMMUTABLE_LEVELS);
+            }
+            checks.push({
+              name,
+              expectedLevels,
+              mipArrLen: tex.mipmaps?.length ?? 0,
+              generateMipmaps: tex.generateMipmaps,
+              glImmutableLevels,
+              ok:
+                tex.generateMipmaps === false &&
+                (tex.mipmaps?.length ?? 0) === expectedArrLen &&
+                (glImmutableLevels === null || glImmutableLevels === expectedLevels),
+            });
+          }
+          if (gl) gl.bindTexture(gl.TEXTURE_2D, prevTex);
+          return checks;
+        };
         const tables = [];
         const runCycle = async (lvl, record = true) => {
           if (lvl === 1) g.startMission({ startLevel: 1, jumpToBoss: false });
@@ -242,6 +291,7 @@ async function main() {
           g.renderCurrentFrame();
           const stats = g.getBakedAoSectorStats();
           const vram = g.auditVram();
+          const mipChecks = record ? inspectLiveAoMipCaps() : [];
           const row = {
             sector: lvl,
             totalMB: vram.totalMB,
@@ -250,19 +300,26 @@ async function main() {
             residentCount: stats.residentCount,
             expected: expectedResident[lvl],
             disposes: stats.disposes,
+            mipChecked: mipChecks.length,
+            mipCapOk: mipChecks.every((c) => c.ok),
           };
           if (record) tables.push(row);
-          return row;
+          return { row, mipChecks };
         };
 
         // Warmup full S1 -> S2 -> S3 -> S1 pass so all non-AO sector textures/shaders are initialized
         await runCycle(1, false);
         await runCycle(2, false);
         await runCycle(3, false);
-        const s1Base = await runCycle(1, true);
-        const s2Row = await runCycle(2, true);
-        const s3Row = await runCycle(3, true);
-        const s1Final = await runCycle(1, true);
+        const s1Base = (await runCycle(1, true)).row;
+        const s2Res = await runCycle(2, true);
+        const s3Res = await runCycle(3, true);
+        const s1FinalRes = await runCycle(1, true);
+        const s2Row = s2Res.row;
+        const s3Row = s3Res.row;
+        const s1Final = s1FinalRes.row;
+        const allMipChecks = [...s2Res.mipChecks, ...s3Res.mipChecks, ...s1FinalRes.mipChecks];
+        const mipCapOk = tables.every((r) => r.mipCapOk) && allMipChecks.some((c) => c.expectedLevels === ${BAKED_AO_MIP_LEVELS} && c.glImmutableLevels === ${BAKED_AO_MIP_LEVELS});
 
         const gpuTexLeak = s1Final.gpuTex - s1Base.gpuTex;
         const residentOk = tables.every((r) => r.residentCount === r.expected);
@@ -272,6 +329,8 @@ async function main() {
           texLeak: gpuTexLeak,
           residentOk,
           disposesOk,
+          mipCapOk,
+          mipCheckedCount: allMipChecks.length,
           s1BaseGpuTex: s1Base.gpuTex,
           s1FinalGpuTex: s1Final.gpuTex,
           s2TotalMB: s2Row.totalMB,
@@ -305,6 +364,8 @@ async function main() {
         texLeak: sectorSwapCheck.texLeak,
         residentOk: sectorSwapCheck.residentOk,
         disposesOk: sectorSwapCheck.disposesOk,
+        mipCapOk: sectorSwapCheck.mipCapOk,
+        mipCheckedCount: sectorSwapCheck.mipCheckedCount,
         s1BaseGpuTex: sectorSwapCheck.s1BaseGpuTex,
         s1FinalGpuTex: sectorSwapCheck.s1FinalGpuTex,
       })
@@ -319,6 +380,7 @@ async function main() {
       f6Check.geoLeak > 0 ||
       !sectorSwapCheck.residentOk ||
       !sectorSwapCheck.disposesOk ||
+      !sectorSwapCheck.mipCapOk ||
       sectorSwapCheck.texLeak > 0
     ) {
       failed = true;

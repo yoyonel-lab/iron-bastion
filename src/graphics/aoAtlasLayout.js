@@ -1,6 +1,11 @@
 /**
  * Pure-data SSOT for Baked AO R8 atlas layout & intra-sector subRect packing (ADR-0019 · R3.2).
  * Zero DOM / Three.js imports: shared by entities, textures, sector manager, offline baker, and VitePress Labo.
+ *
+ * Mip-cap isolation contract (L = BAKED_AO_MIP_LEVELS = 3, max downsample = 2^(L-1) = 4):
+ * every mipped member MUST satisfy `gutterPx / 2^(L-1) >= 0.5` (enforced by tests/ao_pipeline.test.mjs)
+ * so mip L-1 bilinear taps never cross a quadrant/chart boundary (`gutterPx = 3` gives +0.25 texel FP slack;
+ * `s3_jungle_bank` and standalone `arwing_mk4` sit at the exact `0.50` threshold to preserve texel density).
  */
 
 export const BAKED_AO_MIP_LEVELS = 3;
