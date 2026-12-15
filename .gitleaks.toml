@@ -9,6 +9,7 @@ paths = [
   '''^node_modules/''',
   '''^\.git/''',
   '''^\.ruff_cache/''',
+  '''(?:^|/)__pycache__/''',
   '''^\.telemetry/''',
   '''^coverage/''',
   '''^docs/\.vitepress/cache/''',
@@ -24,7 +25,7 @@ paths = [
   '''^assets/chunks/(?:elk|cytoscape|katex|.*Diagram)-.*\.js$''',
   '''^artifacts/''',
   '''^repomix-.*\.md$''',
-  '''(?i)\.(?:png|webp|jpe?g|gif|ico|woff2?|ttf|eot|sqlite|db|gz|mp4|webm|mp3|wav)$''',
+  '''(?i)\.(?:png|webp|jpe?g|gif|ico|woff2?|ttf|eot|sqlite|db|gz|mp4|webm|mp3|wav|pyc|pyo)$''',
 ]
 
 [[rules]]
