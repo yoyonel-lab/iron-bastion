@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { assertSameRef, assertNotSameRef } from './helpers/assertSameRef.mjs';
 import { SUN_DIR } from '../src/core/math.js';
 import {
   buildTextures,
@@ -82,7 +83,7 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
 
   assert.equal(mats.reliefRockMat.defines.USE_RELIEF, 1);
   assert.equal(mockShader.uniforms.uParallaxScale, sharedScale);
-  assert.equal(mockShader.uniforms.uReliefHeightMap.value, textures.rockHeightMap);
+  assertSameRef(mockShader.uniforms.uReliefHeightMap.value, textures.rockHeightMap);
   assert.ok(mockShader.vertexShader.includes('vReliefUv = uv;'));
   assert.ok(mockShader.vertexShader.includes('vReliefFade'));
   assert.ok(mockShader.vertexShader.includes('vHorizonDist'));
@@ -620,7 +621,7 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   };
   oceanMesh.material.onBeforeCompile(oceanShader);
   assert.equal(oceanShader.uniforms.uBiomeMix, oceanUniforms.uBiomeMix);
-  assert.equal(oceanShader.uniforms.uWaveNorm, oceanUniforms.uWaveNorm);
+  assertSameRef(oceanShader.uniforms.uWaveNorm, oceanUniforms.uWaveNorm);
   assert.ok(oceanShader.vertexShader.includes('vOceanWorldPos'));
   assert.ok(oceanShader.vertexShader.includes('vOceanReflClip'));
   assert.ok(oceanShader.fragmentShader.includes('getOceanWorldNormal'));
@@ -635,8 +636,8 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(getActivePmremBiome(), 2);
   assert.equal(pmremCallbacks.length, 1);
   assert.equal(pmremCallbacks[0].biome, 2);
-  assert.equal(pmremCallbacks[0].tex, scene.environment);
-  assert.notEqual(scene.environment, envTexS1, 'S2 biome switch must re-bake PMREM environment');
+  assertSameRef(pmremCallbacks[0].tex, scene.environment);
+  assertNotSameRef(scene.environment, envTexS1, 'S2 biome switch must re-bake PMREM environment');
   assert.equal(skyUniforms.uSunDiscScale.value, 1.0, 'PMREM re-bake must restore uSunDiscScale');
   updateBiome(0.48, 0.0, 0);
   assert.equal(getActivePmremBiome(), 2, 'hysteresis must hold biome 2 down to 0.45');
@@ -737,7 +738,7 @@ test('C5: applyTextureAnisotropy sets PC anisotropy=8, sunLight shadows configur
 test('Boot Perf v2: deferred Sector 3 textures, material rebinding, and deferred horizon strips hydrate cleanly', () => {
   const textures = buildTextures({ size: 64, deferSector3: true });
   assert.equal(textures._meta.s3Hydrated, false);
-  assert.equal(textures.foliageMap, undefined);
+  assertSameRef(textures.foliageMap, undefined);
   applyTextureAnisotropy(textures, 4);
 
   const materials = createMaterialLibrary(textures);
@@ -752,12 +753,12 @@ test('Boot Perf v2: deferred Sector 3 textures, material rebinding, and deferred
   assert.deepEqual(hydrateDeferredTextureStep(textures), { hydrated: false, done: true });
   assert.equal(hydrateDeferredTextures(textures), false);
   assert.equal(rebindSector3MaterialTextures(materials, textures), true);
-  assert.equal(materials.jungleCanopyDeepMat.map, textures.foliageMap);
-  assert.equal(materials.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
-  assert.equal(materials.jungleTrunkMat.map, textures.barkMap);
-  assert.equal(materials.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
-  assert.equal(materials.boaArmorMat.map, textures.boaScaleMap);
-  assert.equal(materials.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
+  assertSameRef(materials.jungleCanopyDeepMat.map, textures.foliageMap);
+  assertSameRef(materials.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
+  assertSameRef(materials.jungleTrunkMat.map, textures.barkMap);
+  assertSameRef(materials.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
+  assertSameRef(materials.boaArmorMat.map, textures.boaScaleMap);
+  assertSameRef(materials.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
 
   // Sync full hydration path
   const texturesSync = buildTextures({ size: 64, deferSector3: true });
@@ -825,13 +826,13 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
     'assets/textures/rock_s1_normal.webp',
     'assets/textures/rock_s1_ormh-lite.webp',
   ]);
-  assert.equal(mats.reliefRockMat.map, textures.rockS1AlbedoMap);
-  assert.equal(mats.reliefRockMat.normalMap, textures.rockS1NormalMap);
-  assert.equal(mats.reliefRockMat.aoMap, textures.rockS1OrmhMap);
+  assertSameRef(mats.reliefRockMat.map, textures.rockS1AlbedoMap);
+  assertSameRef(mats.reliefRockMat.normalMap, textures.rockS1NormalMap);
+  assertSameRef(mats.reliefRockMat.aoMap, textures.rockS1OrmhMap);
   assert.equal(textures.rockS1HeightMap.format, THREE.RedFormat);
-  assert.notEqual(textures.rockS1HeightMap, textures.rockS1OrmhMap);
+  assertNotSameRef(textures.rockS1HeightMap, textures.rockS1OrmhMap);
   assert.deepEqual(Array.from(textures.rockS1HeightMap.image.data), [42, 99, 17, 210]);
-  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockS1HeightMap);
+  assertSameRef(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockS1HeightMap);
 
   // Failure path logs a warning and returns false without crashing
   const warns = [];
@@ -868,20 +869,20 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
     'assets/textures/oilrig_s1_normal-lite.webp',
     'assets/textures/oilrig_s1_ormh-lite.webp',
   ]);
-  assert.equal(mats.oilRigMat.map, textures.oilRigS1AlbedoMap);
-  assert.equal(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
-  assert.equal(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
-  assert.equal(mats.oilRigMat.roughnessMap, textures.oilRigS1OrmhMap);
+  assertSameRef(mats.oilRigMat.map, textures.oilRigS1AlbedoMap);
+  assertSameRef(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
+  assertSameRef(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
+  assertSameRef(mats.oilRigMat.roughnessMap, textures.oilRigS1OrmhMap);
   assert.equal(textures.oilRigS1HeightMap.format, THREE.RedFormat);
   assert.deepEqual(Array.from(textures.oilRigS1HeightMap.image.data), [15, 85, 155, 235]);
-  assert.equal(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1HeightMap);
-  assert.notEqual(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1OrmhMap);
+  assertSameRef(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1HeightMap);
+  assertNotSameRef(mats.canyonBridgeStoneMat.userData.reliefHeightUniform.value, textures.oilRigS1OrmhMap);
 
   // Canyon Rock PBR hydration (canyonRockMat)
   assert.equal(await hydratePhotogrammetryCanyonTextures(textures, mats, { loader: rigLoader }), true);
   assert.equal(textures.rockS2HeightMap.format, THREE.RedFormat);
   assert.deepEqual(Array.from(textures.rockS2HeightMap.image.data), [15, 85, 155, 235]);
-  assert.equal(mats.canyonRockMat.userData.reliefHeightUniform.value, textures.rockS2HeightMap);
+  assertSameRef(mats.canyonRockMat.userData.reliefHeightUniform.value, textures.rockS2HeightMap);
 
   // G-Ring PBR hydration (gring_gold / gring_silver): headless no-op & success path
   const gringMats = { stdMat: new THREE.MeshStandardMaterial(), upgMat: new THREE.MeshStandardMaterial() };
@@ -895,7 +896,7 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   };
   assert.equal(await hydrateGRingPbrTextures(textures, gringMats, { useLite: true, loader: grLoader }), true);
   assert.equal(grUrls.length, 6);
-  assert.equal(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
-  assert.equal(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
+  assertSameRef(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
+  assertSameRef(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
   assert.ok(gringMats.stdMat.metalness >= 0.95 && gringMats.upgMat.metalness >= 0.92);
 });

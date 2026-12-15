@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { assertSameRef } from './helpers/assertSameRef.mjs';
 import { PRESETS } from '../src/core/settings.js';
 import { detectGpuProfile } from '../src/core/gpuProfile.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
@@ -200,7 +201,7 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
 
   const uniforms = {};
   bindWaterReflectionUniforms(uniforms);
-  assert.equal(uniforms.uWaterReflMap, SHARED_WATER_REFL_UNIFORMS.uWaterReflMap);
+  assertSameRef(uniforms.uWaterReflMap, SHARED_WATER_REFL_UNIFORMS.uWaterReflMap);
   assert.equal(uniforms.uWaterReflTexel, SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel);
 
   assert.equal(refl.registerArwingProxy(null), false);

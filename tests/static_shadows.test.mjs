@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { assertSameRef } from './helpers/assertSameRef.mjs';
 import { SUN_DIR } from '../src/core/math.js';
 import {
   computeConvexHull2D,
@@ -388,7 +389,7 @@ test('S2 shaders: PBR materials, oceanMat, and water collars bind shared static 
       '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <aomap_fragment>\n#include <opaque_fragment>',
   };
   mats.reliefArmorMat.onBeforeCompile(mockShader);
-  assert.equal(mockShader.uniforms.uStaticShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap);
+  assertSameRef(mockShader.uniforms.uStaticShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap);
   assert.equal(mockShader.uniforms.uStaticShadowMatrix, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMatrix);
   assert.ok(mockShader.vertexShader.includes('vStaticShadowPos'));
   assert.ok(mockShader.vertexShader.includes('vStaticShadowNorm'));
@@ -399,8 +400,8 @@ test('S2 shaders: PBR materials, oceanMat, and water collars bind shared static 
   assert.ok(mockShader.fragmentShader.includes('_indirectSpecShadowOcc'));
   assert.ok(mockShader.fragmentShader.includes('uStaticShadowParams.w > 0.5'));
 
-  assert.equal(mats.foamCollarMat.uniforms.uStaticShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap);
-  assert.equal(mats.foamCollarMat.uniforms.uBossShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap);
+  assertSameRef(mats.foamCollarMat.uniforms.uStaticShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap);
+  assertSameRef(mats.foamCollarMat.uniforms.uBossShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap);
   assert.ok(mats.foamCollarMat.fragmentShader.includes('evalStaticShadowFactor'));
   assert.ok(mats.foamCollarMat.fragmentShader.includes('_tapBossShadowDepth'));
 });

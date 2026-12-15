@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Unit test runner with per-file 80% coverage gate and OOM isolation.
+# Env overrides:
+#   SKIP_ST4D=1            Skip st4d.test.mjs (used by fast QA loops).
+#   TEST_OOM_CGROUP=0      Disable systemd-run --user --scope cgroup wrapper (default: 1).
+#   TEST_MEMORY_MAX=4G     Cgroup MemoryMax cap with MemorySwapMax=0 & OOMPolicy=kill (default: 4G).
+#   NODE_OPTIONS=...       Fallback/belt-and-suspenders adds --max-old-space-size=1024 unless already set.
 set -euo pipefail
 
 TMP_OUT="$(mktemp)"
@@ -12,14 +18,25 @@ else
   mapfile -t TEST_FILES < <(printf '%s\n' tests/*.test.mjs | grep -v '/replays_api\.test\.mjs$')
 fi
 
+TEST_CMD=(
+  node --test
+  --experimental-test-coverage
+  --test-coverage-include="src/**/*.js"
+  --test-coverage-lines=80
+  --test-coverage-branches=80
+  --test-coverage-functions=80
+  "${TEST_FILES[@]}"
+)
+if [[ "${TEST_OOM_CGROUP:-1}" != "0" ]] && command -v systemd-run >/dev/null 2>&1 \
+  && systemd-run --user --scope -q -p "MemoryMax=${TEST_MEMORY_MAX:-4G}" -p MemorySwapMax=0 -p OOMPolicy=kill -- true 2>/dev/null; then
+  TEST_CMD=(systemd-run --user --scope -q -p "MemoryMax=${TEST_MEMORY_MAX:-4G}" -p MemorySwapMax=0 -p OOMPolicy=kill -- "${TEST_CMD[@]}")
+fi
+if [[ "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
+  export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=1024"
+fi
+
 set +e
-node --test \
-  --experimental-test-coverage \
-  --test-coverage-include="src/**/*.js" \
-  --test-coverage-lines=80 \
-  --test-coverage-branches=80 \
-  --test-coverage-functions=80 \
-  "${TEST_FILES[@]}" | tee "$TMP_OUT"
+"${TEST_CMD[@]}" | tee "$TMP_OUT"
 TEST_RC=${PIPESTATUS[0]}
 set -e
 
