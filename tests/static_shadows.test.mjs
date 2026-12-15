@@ -13,6 +13,8 @@ import {
 } from '../src/core/shadowFrustumObb.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { createWaterReflectionSystem } from '../src/graphics/waterReflections.js';
+import { createWaterPenetrationSystem } from '../src/graphics/waterPenetration.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -793,4 +795,115 @@ test('R2 HW PCF 2x2: sampler2DShadow shader contract, DepthTexture fallbackTex, 
   const sysNoTex = createStaticShadowSystem(noTexMock.renderer, { preset: 'MOBILE', staticShadowMode: 2 });
   assert.equal(sysNoTex.getDebugState().renderTarget.texture?.format, THREE.RedFormat);
   sysNoTex.dispose();
+});
+
+test('Shadow consistency: flipped S1 oil rigs apply partMats in shadow/reflection passes & Shadow Mask beats AO Debug', () => {
+  const mats = createMaterialLibrary();
+  const s1 = spawnCorridorScenery(new THREE.Group(), mats);
+  const mockRend = {
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    clear() {},
+    render() {},
+    autoClear: true,
+    getScissorTest: () => false,
+    setScissorTest() {},
+  };
+
+  // 1) Static shadows must multiply slot.partMats[0] so flipped odd Oil Rigs (idx=1,3) match rendered 180° orientation
+  const sys = createStaticShadowSystem(mockRend, { preset: 'HIGH', staticShadowMode: 2 });
+  sys.registerSectorCasters({ level: 1, sceneryList: s1 });
+  sys.update({ state: { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' } } });
+  const rigBatch = sys.getDebugState().activeRecord.batches[0];
+  const m = new THREE.Matrix4();
+  const xBasisBySlot = [];
+  for (let i = 0; i < 4; i++) {
+    rigBatch.inst.getMatrixAt(i, m);
+    xBasisBySlot.push(Math.sign(m.elements[0]));
+  }
+  assert.deepEqual(
+    xBasisBySlot,
+    [1, -1, 1, -1],
+    'S1 oil rig shadow instances must match variant 0/1/2/3 partMats 180° flip'
+  );
+  sys.dispose();
+
+  // 2) Planar water reflections must also apply slot.partMats[0] on odd S1 Oil Rigs
+  const refl = createWaterReflectionSystem({
+    renderer: mockRend,
+    settings: { preset: 'HIGH', waterReflectionMode: 2 },
+  });
+  refl.registerSectorProxies({ level: 1, sceneryList: s1 });
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 400);
+  cam.position.set(0, 6, 10);
+  cam.lookAt(0, 5, -60);
+  cam.updateMatrixWorld(true);
+  refl.update({
+    camera: cam,
+    state: { level: 1, simTime: 0.1, fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' } },
+    waterY: 0,
+  });
+  const reflRigInst = refl.getDebugState().reflectionScene.children.find((c) => c.isInstancedMesh && c.count >= 4);
+  assert.ok(reflRigInst, 'reflection scene must contain instanced oil rig proxy');
+  const reflFlipSigns = [];
+  for (let i = 0; i < 4; i++) {
+    reflRigInst.getMatrixAt(i, m);
+    reflFlipSigns.push(Math.sign(m.elements[0]));
+  }
+  assert.deepEqual(reflFlipSigns, [1, -1, 1, -1], 'S1 oil rig reflection proxies must match partMats 180° flip');
+  refl.dispose();
+
+  // 3) PBR AO_OPAQUE_FRAG: Shadow Mask / Lixel 1:1 takes precedence over uAoDebug and includes _geoSunVis terminator
+  const mockShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <metalnessmap_fragment>\n#include <lights_physical_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>',
+  };
+  mats.oilRigMat.onBeforeCompile(mockShader, mockRend);
+  const idxShadowDbg = mockShader.fragmentShader.indexOf('uStaticShadowParams.w > 0.5');
+  const idxAoDbg = mockShader.fragmentShader.indexOf(
+    'else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}'
+  );
+  assert.ok(idxShadowDbg > 0 && idxAoDbg > idxShadowDbg, 'Shadow Mask debug must take precedence over uAoDebug');
+  assert.ok(
+    mockShader.fragmentShader.includes('min(_staticShadow,mix(1.0-uStaticShadowParams.x,1.0,_geoSunVis))'),
+    'Shadow Mask must include _geoSunVis terminator so backfaces do not glow white'
+  );
+
+  // 4) Water penetration shaders obey Shadow Mask / Lixel 1:1 debug mode
+  const wpScene = new THREE.Scene();
+  const wp = createWaterPenetrationSystem(wpScene, {});
+  const wpMats = [];
+  wpScene.traverse((o) => {
+    if (o.isMesh && o.material?.isShaderMaterial) wpMats.push(o.material);
+  });
+  assert.ok(wpMats.length >= 2, 'water penetration must expose submerged + rooster-tail shader materials');
+  for (const mat of wpMats) {
+    assert.ok(
+      mat.fragmentShader.includes('evalStaticShadowDebugColor'),
+      'water penetration shader must support Shadow Mask debug color'
+    );
+  }
+  wp.dispose();
+
+  // 5) World-space bias scales inversely with shadowCamera.far (prevents 350m corridor peter-panning) & widens on DEPTH16
+  const sysHigh = createStaticShadowSystem(mockRend, { preset: 'HIGH', staticShadowMode: 2 });
+  sysHigh.registerSectorCasters({ level: 1, sceneryList: s1 });
+  sysHigh.update({ state: { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' } } });
+  const tHigh = sysHigh.getTuning();
+  assert.ok(tHigh.normalOffset >= 0.08 && tHigh.normalOffset <= 0.24, 'HIGH normalOffset must stay tight');
+  assert.ok(
+    tHigh.depthBias >= 0.00022 && tHigh.depthBias <= 0.0005,
+    'HIGH corridor depthBias must stay world-scaled'
+  );
+  sysHigh.dispose();
+
+  const sysMob = createStaticShadowSystem(mockRend, { preset: 'MOBILE', staticShadowMode: 1 });
+  sysMob.registerSectorCasters({ level: 1, sceneryList: s1 });
+  sysMob.update({ state: { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' } } });
+  const tMob = sysMob.getTuning();
+  assert.ok(tMob.depthBias > tHigh.depthBias, 'MOBILE DEPTH16 must apply larger depthBias than DEPTH24');
+  assert.ok(tMob.normalOffset > tHigh.normalOffset, 'MOBILE 512x1024 must scale normalOffset with coarser texels');
+  sysMob.dispose();
 });
