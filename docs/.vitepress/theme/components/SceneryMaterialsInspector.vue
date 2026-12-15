@@ -63,6 +63,7 @@ let aoBakerModule = null;
 let aoUnwrapModule = null;
 let aoTexModule = null;
 let aoManifestByAtlasId = new Map();
+let aoManifestByEntityId = new Map();
 let builders = {};
 let studioEnvTex = null;
 let biomeLights = null;
@@ -427,7 +428,7 @@ function pickAoVertexAtClient(clientX, clientY) {
     ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
     : null;
   const sampled = sampleBakedAoTexel(hit);
-  const manifestSpec = sampled?.atlasId ? aoManifestByAtlasId.get(sampled.atlasId) : null;
+  const manifestSpec = (sampled?.entityId && aoManifestByEntityId.get(sampled.entityId)) || (sampled?.atlasId && aoManifestByAtlasId.get(sampled.atlasId)) || null;
   const bindingMismatches = aoTexModule?.validateBakedAoBindings?.(currentGroup) || [];
   if (bindingMismatches.length) {
     console.warn('[SceneryMaterialsInspector] Baked AO binding mismatch:', bindingMismatches);
@@ -524,6 +525,7 @@ onMounted(async () => {
   aoTexModule = aoTexMod;
   const manifestData = aoManifestMod?.default || aoManifestMod;
   aoManifestByAtlasId = new Map((manifestData?.atlases || []).map((a) => [`${a.id}_ao`, a]));
+    aoManifestByEntityId = new Map((manifestData?.atlases || []).flatMap((a) => a.members || []).map((m) => [m.id, m]));
   raycaster = new THREE.Raycaster();
 
   const el = viewportRef.value;
@@ -619,24 +621,14 @@ onMounted(async () => {
     }),
     texMod.hydrateBakedAoAtlases(textures, materials, {
       urls: {
-        s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
-        s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
-        s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
-        s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
-        s2_canyon_cliff: new URL('../../../../assets/ao/s2_canyon_cliff_ao.webp', import.meta.url).href,
-        s2_desert_butte: new URL('../../../../assets/ao/s2_desert_butte_ao.webp', import.meta.url).href,
-        s2_river_boulder: new URL('../../../../assets/ao/s2_river_boulder_ao.webp', import.meta.url).href,
-        s2_canyon_bridge: new URL('../../../../assets/ao/s2_canyon_bridge_ao.webp', import.meta.url).href,
-        s2_boss_canyon_goliath: new URL('../../../../assets/ao/s2_boss_canyon_goliath_ao.webp', import.meta.url)
-          .href,
-        s3_jungle_bank: new URL('../../../../assets/ao/s3_jungle_bank_ao.webp', import.meta.url).href,
-        s3_flooded_snags: new URL('../../../../assets/ao/s3_flooded_snags_ao.webp', import.meta.url).href,
-        s3_jungle_islet: new URL('../../../../assets/ao/s3_jungle_islet_ao.webp', import.meta.url).href,
+        s1_world: new URL('../../../../assets/ao/s1_world_ao.webp', import.meta.url).href,
+        s2_world: new URL('../../../../assets/ao/s2_world_ao.webp', import.meta.url).href,
+        s2_compact: new URL('../../../../assets/ao/s2_compact_ao.webp', import.meta.url).href,
+        s3_world: new URL('../../../../assets/ao/s3_world_ao.webp', import.meta.url).href,
         s3_riverside_carbet: new URL('../../../../assets/ao/s3_riverside_carbet_ao.webp', import.meta.url).href,
-        s3_river_raft: new URL('../../../../assets/ao/s3_river_raft_ao.webp', import.meta.url).href,
-        s3_jungle_arch: new URL('../../../../assets/ao/s3_jungle_arch_ao.webp', import.meta.url).href,
-        s3_waterfall_plateau: new URL('../../../../assets/ao/s3_waterfall_plateau_ao.webp', import.meta.url).href,
         s3_boss_amazon_boa: new URL('../../../../assets/ao/s3_boss_amazon_boa_ao.webp', import.meta.url).href,
+        s3_flooded_snags: new URL('../../../../assets/ao/s3_flooded_snags_ao.webp', import.meta.url).href,
+        s3_river_raft: new URL('../../../../assets/ao/s3_river_raft_ao.webp', import.meta.url).href,
       },
     }),
   ]);
