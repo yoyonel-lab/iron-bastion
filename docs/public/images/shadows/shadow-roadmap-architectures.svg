@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 500" width="1140" height="500">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="1136" height="496" rx="16" fill="url(#bg3)" stroke="#1e293b" stroke-width="2"/>
+  <text x="28" y="36" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="18" font-weight="700">Architecture des Pistes d'Évolution — Résolution, Ombres Douces &amp; Budget Mobile</text>
+  <text x="28" y="56" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="12">Comparaison directe sur les contraintes réelles d'Iron Bastion (instancing rotY, récepteurs 3D dynamiques, Mali-G610 120 Hz)</text>
+
+  <!-- Card 1: Hero Focus Var 1 (RECOMMENDED #1) -->
+  <rect x="24" y="76" width="262" height="398" rx="14" fill="#111b2e" stroke="#34d399" stroke-width="2"/>
+  <rect x="38" y="90" width="154" height="22" rx="6" fill="#064e3b"/>
+  <text x="115" y="105" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">★ #1 MEILLEUR ROI</text>
+  <text x="38" y="134" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="14" font-weight="700">Hero Focus 1-Slot</text>
+  <text x="38" y="152" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5">Réutilise uBossShadowMap</text>
+  <!-- Visual mini-diagram -->
+  <rect x="38" y="166" width="234" height="106" rx="10" fill="#09111f"/>
+  <rect x="52" y="182" width="90" height="74" rx="4" fill="#1e293b" stroke="#475569" stroke-dasharray="4 3"/>
+  <text x="97" y="200" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9">Corridor 355m</text>
+  <text x="97" y="214" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9">15.6 cm/tx</text>
+  <rect x="74" y="222" width="46" height="24" rx="3" fill="#064e3b" stroke="#34d399" stroke-width="1.5"/>
+  <text x="97" y="238" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="8.5">Héros</text>
+  <rect x="164" y="182" width="94" height="74" rx="4" fill="#064e3b" fill-opacity="0.35" stroke="#34d399" stroke-width="1.5"/>
+  <text x="211" y="204" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10" font-weight="700">512×512</text>
+  <text x="211" y="222" text-anchor="middle" fill="#f1f5f9" font-family="DejaVu Sans Mono,monospace" font-size="10">5.2 cm/tx</text>
+  <text x="211" y="242" text-anchor="middle" fill="#a7f3d0" font-family="DejaVu Sans Mono,monospace" font-size="9">(3× plus fin)</text>
+  <!-- Pros / Cons -->
+  <text x="38" y="294" fill="#6ee7b7" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">+ Gains</text>
+  <text x="38" y="312" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• +0 KB VRAM · +0 shader</text>
+  <text x="38" y="328" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• 0 DC/frame (scrollé par Z)</text>
+  <text x="38" y="344" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• Inclut Sea Stacks voisins</text>
+  <text x="38" y="360" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• Rend la main au Boss P2</text>
+  <text x="38" y="388" fill="#fde68a" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">− Prix cédé</text>
+  <text x="38" y="406" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• 1 seul héros focus actif</text>
+  <text x="38" y="422" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• Transition douce entre</text>
+  <text x="38" y="438" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">  deux héros consécutifs</text>
+
+  <!-- Card 2: Option C (BVH R8 Water Soft Shadows) -->
+  <rect x="301" y="76" width="262" height="398" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-width="2"/>
+  <rect x="315" y="90" width="166" height="22" rx="6" fill="#0c4a6e"/>
+  <text x="398" y="105" text-anchor="middle" fill="#7dd3fc" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">★ #2 TOP EAU / MOBILE</text>
+  <text x="315" y="134" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="14" font-weight="700">Option C : BVH R8 Eau</text>
+  <text x="315" y="152" fill="#7dd3fc" font-family="DejaVu Sans Mono,monospace" font-size="10.5">Soft Shadow Pré-Raytracé</text>
+  <!-- Visual mini-diagram -->
+  <rect x="315" y="166" width="234" height="106" rx="10" fill="#09111f"/>
+  <circle cx="338" cy="186" r="9.5" fill="#f59e0b" fill-opacity="0.85"/>
+  <line x1="346" y1="190" x2="412" y2="238" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3 2"/>
+  <line x1="344" y1="194" x2="398" y2="246" stroke="#f59e0b" stroke-width="1" stroke-dasharray="3 2"/>
+  <rect x="368" y="204" width="12" height="44" fill="#cbd5e1"/>
+  <rect x="328" y="248" width="208" height="8" rx="3" fill="#0ea5e9" fill-opacity="0.35"/>
+  <rect x="380" y="248" width="34" height="8" fill="#0f172a"/>
+  <rect x="414" y="248" width="38" height="8" fill="#0f172a" fill-opacity="0.45"/>
+  <text x="482" y="202" text-anchor="middle" fill="#7dd3fc" font-family="DejaVu Sans Mono,monospace" font-size="9.5">16–32 rayons</text>
+  <text x="482" y="218" text-anchor="middle" fill="#f1f5f9" font-family="DejaVu Sans Mono,monospace" font-size="9.5">1 tap R8 (GPU)</text>
+  <text x="482" y="234" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9">vs 4 taps PCF</text>
+  <!-- Pros / Cons -->
+  <text x="315" y="294" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">+ Gains</text>
+  <text x="315" y="312" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• Pénombre cinéma sur eau</text>
+  <text x="315" y="328" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• Gain FPS Mali-G610 (-3 taps)</text>
+  <text x="315" y="344" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• ~200–350 KB WebP / secteur</text>
+  <text x="315" y="360" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• 0 aliasing sur océan/rivière</text>
+  <text x="315" y="388" fill="#fde68a" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">− Prix cédé</text>
+  <text x="315" y="406" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• +2 MB VRAM (lazy 1 secteur)</text>
+  <text x="315" y="422" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• 2 maps (P1+P2) + crossfade</text>
+  <text x="315" y="438" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• Re-bake si décor déplacé</text>
+
+  <!-- Card 3: Hero Focus Atlas Var 2 -->
+  <rect x="578" y="76" width="262" height="398" rx="14" fill="#111b2e" stroke="#a855f7" stroke-width="1.5"/>
+  <rect x="592" y="90" width="166" height="22" rx="6" fill="#3b0764"/>
+  <text x="675" y="105" text-anchor="middle" fill="#d8b4fe" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">#3 ATLAS ARCHÉTYPES</text>
+  <text x="592" y="134" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="14" font-weight="700">Atlas Local 1024²</text>
+  <text x="592" y="152" fill="#d8b4fe" font-family="DejaVu Sans Mono,monospace" font-size="10.5">4 Tuiles 512×512 (1-shot)</text>
+  <!-- Visual mini-diagram: 2x2 grid -->
+  <rect x="592" y="166" width="234" height="106" rx="10" fill="#09111f"/>
+  <rect x="614" y="176" width="90" height="40" rx="4" fill="#3b0764" fill-opacity="0.5" stroke="#a855f7"/>
+  <text x="659" y="200" text-anchor="middle" fill="#e9d5ff" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Rig v0 (512²)</text>
+  <rect x="712" y="176" width="90" height="40" rx="4" fill="#3b0764" fill-opacity="0.5" stroke="#a855f7"/>
+  <text x="757" y="200" text-anchor="middle" fill="#e9d5ff" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Rig v1 (512²)</text>
+  <rect x="614" y="222" width="90" height="40" rx="4" fill="#3b0764" fill-opacity="0.5" stroke="#a855f7"/>
+  <text x="659" y="246" text-anchor="middle" fill="#e9d5ff" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Bastion (512²)</text>
+  <rect x="712" y="222" width="90" height="40" rx="4" fill="#1e293b" stroke="#475569" stroke-dasharray="3 2"/>
+  <text x="757" y="246" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Libre / S2-S3</text>
+  <!-- Pros / Cons -->
+  <text x="592" y="294" fill="#d8b4fe" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">+ Gains</text>
+  <text x="592" y="312" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• Tous les héros nets en même</text>
+  <text x="592" y="328" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">  temps (~5 cm/tx, 0 pop)</text>
+  <text x="592" y="344" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• 0 DC/frame à vie (1 bake)</text>
+  <text x="592" y="360" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">• 0 KB d'asset sur disque</text>
+  <text x="592" y="388" fill="#fde68a" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">− Prix cédé</text>
+  <text x="592" y="406" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• +2 à +4 MB VRAM dédiée</text>
+  <text x="592" y="422" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• +1 sampler PBR + matrice</text>
+  <text x="592" y="438" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• Auto-ombrage héros seul</text>
+
+  <!-- Card 4: Option B (UV2 per-entity - REJECTED) -->
+  <rect x="855" y="76" width="262" height="398" rx="14" fill="#111b2e" stroke="#f43f5e" stroke-width="1.5"/>
+  <rect x="869" y="90" width="160" height="22" rx="6" fill="#4c0519"/>
+  <text x="949" y="105" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">✕ NON RETENU (UV2)</text>
+  <text x="869" y="134" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="14" font-weight="700">Option B : UV2 Entités</text>
+  <text x="869" y="152" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5">Façon Baked AO R8</text>
+  <!-- Visual mini-diagram -->
+  <rect x="869" y="166" width="234" height="106" rx="10" fill="#09111f"/>
+  <text x="986" y="194" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">~100 maps uniques</text>
+  <text x="986" y="214" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10">14 Stacks + 16 Cliffs + 36 Banks</text>
+  <text x="986" y="232" text-anchor="middle" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="10">rotY différent → instancing cassé</text>
+  <text x="986" y="252" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">0 ombre sur Arwing / Ennemis</text>
+  <!-- Pros / Cons -->
+  <text x="869" y="294" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">+ Gains</text>
+  <text x="869" y="312" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">• Soft shadow BVH parfait</text>
+  <text x="869" y="328" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">  sur géométrie statique pure</text>
+  <text x="869" y="362" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">− Blocages rédhibitoires</text>
+  <text x="869" y="380" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11">• Casse l'instancing (rotY)</text>
+  <text x="869" y="396" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11">• +25–50 MB VRAM &amp; poids</text>
+  <text x="869" y="412" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11">• Dynamiques 3D sans ombre</text>
+  <text x="869" y="428" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11">• Ombres fantômes Phase 2</text>
+</svg>

@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 Z" fill="#f43f5e"/>
+    </marker>
+    <marker id="arrEm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 Z" fill="#34d399"/>
+    </marker>
+    <marker id="arrSun" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 1 L10 5 L0 9 Z" fill="#f59e0b"/>
+    </marker>
+  </defs>
+  <rect x="2" y="2" width="1116" height="466" rx="16" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+  <text x="28" y="36" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="18" font-weight="700">Audit Ombres PR #131 — Les 3 Causes Racines (Avant → Après)</text>
+  <text x="28" y="56" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="12">Découverts via croisement Inspecteur F6 + Raytracing BVH Ground Truth (0 bias)</text>
+
+  <!-- CARD 1: partMats 180° flip -->
+  <rect x="24" y="74" width="346" height="372" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="38" y="88" width="318" height="28" rx="7" fill="#09111f"/>
+  <text x="50" y="106" fill="#38bdf8" font-family="Inter,system-ui,sans-serif" font-size="13" font-weight="700">1. Flip 180° partMats (Oil Rigs S1 #1 &amp; #3)</text>
+
+  <!-- Before sub-box -->
+  <rect x="38" y="128" width="318" height="136" rx="10" fill="#09111f" stroke="#4c0519" stroke-width="1.5"/>
+  <rect x="48" y="136" width="122" height="20" rx="5" fill="#4c0519"/>
+  <text x="109" y="150" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">AVANT (Miroir 180°)</text>
+  <!-- Rendered Oil Rig deck -->
+  <rect x="66" y="196" width="114" height="14" rx="2" fill="#334155" stroke="#94a3b8" stroke-width="1"/>
+  <circle cx="84" cy="186" r="8" fill="#cbd5e1"/>
+  <rect x="134" y="176" width="26" height="20" rx="2" fill="#e2e8f0"/>
+  <text x="123" y="226" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10">Rendu (partMats = π)</text>
+  <!-- Baked Shadow unflipped -->
+  <rect x="214" y="196" width="114" height="14" rx="2" fill="#1e293b" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="228" y="176" width="26" height="20" rx="2" fill="#f43f5e" fill-opacity="0.35" stroke="#f43f5e"/>
+  <circle cx="304" cy="186" r="8" fill="#f43f5e" fill-opacity="0.35" stroke="#f43f5e"/>
+  <text x="271" y="226" text-anchor="middle" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="10">Ombre &amp; Reflet (rot = 0)</text>
+  <text x="197" y="250" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="10">slot.mesh.matrix seul (partMats ignoré)</text>
+
+  <!-- After sub-box -->
+  <rect x="38" y="276" width="318" height="154" rx="10" fill="#09111f" stroke="#064e3b" stroke-width="1.5"/>
+  <rect x="48" y="284" width="128" height="20" rx="5" fill="#064e3b"/>
+  <text x="112" y="298" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">APRÈS (Aligné 1:1)</text>
+  <rect x="116" y="344" width="154" height="14" rx="2" fill="#334155" stroke="#34d399" stroke-width="1.5"/>
+  <circle cx="142" cy="334" r="9" fill="#cbd5e1" stroke="#34d399" stroke-width="1.5"/>
+  <rect x="214" y="324" width="30" height="20" rx="2" fill="#e2e8f0" stroke="#34d399" stroke-width="1.5"/>
+  <polygon points="151,344 176,344 196,358 164,358" fill="#0f172a" fill-opacity="0.75"/>
+  <polygon points="244,344 268,344 282,358 256,358" fill="#0f172a" fill-opacity="0.75"/>
+  <text x="197" y="384" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5">out.copy(mesh.matrix).multiply(partMats[0])</text>
+  <text x="197" y="404" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10.5">Static Shadows + Planar Water Reflections</text>
+  <text x="197" y="420" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="10">+0 DC · 0 GC · +49 ns/rig (1-shot)</text>
+
+  <!-- CARD 2: World-Space Bias (Peter-Panning) -->
+  <rect x="387" y="74" width="346" height="372" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="401" y="88" width="318" height="28" rx="7" fill="#09111f"/>
+  <text x="413" y="106" fill="#f59e0b" font-family="Inter,system-ui,sans-serif" font-size="13" font-weight="700">2. Biais Monde vs Peter-Panning (far = 350 m)</text>
+
+  <!-- Before peter-panning -->
+  <rect x="401" y="128" width="318" height="136" rx="10" fill="#09111f" stroke="#4c0519" stroke-width="1.5"/>
+  <rect x="411" y="136" width="174" height="20" rx="5" fill="#4c0519"/>
+  <text x="498" y="150" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">AVANT (NDC 0.00155 × 350m)</text>
+  <!-- Sun ray -->
+  <line x1="422" y1="170" x2="508" y2="204" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrSun)"/>
+  <text x="424" y="167" fill="#fde68a" font-family="DejaVu Sans Mono,monospace" font-size="9.5">18°</text>
+  <!-- Deck & small object -->
+  <line x1="422" y1="220" x2="704" y2="220" stroke="#64748b" stroke-width="2"/>
+  <rect x="486" y="198" width="22" height="22" fill="#cbd5e1"/>
+  <!-- Detached shadow -->
+  <rect x="508" y="218" width="66" height="5" fill="#f43f5e" fill-opacity="0.35"/>
+  <line x1="508" y1="232" x2="574" y2="232" stroke="#f43f5e" stroke-width="1.5" marker-start="url(#arrRed)" marker-end="url(#arrRed)"/>
+  <text x="541" y="246" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="9.5">~2.4 m détaché</text>
+  <rect x="574" y="217" width="90" height="6" fill="#334155"/>
+  <text x="646" y="246" text-anchor="middle" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="9.5">Canots 0.68m effacés</text>
+
+  <!-- After world-space bias -->
+  <rect x="401" y="276" width="318" height="154" rx="10" fill="#09111f" stroke="#064e3b" stroke-width="1.5"/>
+  <rect x="411" y="284" width="186" height="20" rx="5" fill="#064e3b"/>
+  <text x="504" y="298" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">APRÈS (0.10m / far · 0.72×tx)</text>
+  <line x1="422" y1="320" x2="508" y2="354" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrSun)"/>
+  <line x1="422" y1="366" x2="704" y2="366" stroke="#64748b" stroke-width="2"/>
+  <rect x="486" y="344" width="22" height="22" fill="#cbd5e1" stroke="#34d399" stroke-width="1.2"/>
+  <rect x="510" y="363" width="154" height="6" fill="#34d399" fill-opacity="0.7"/>
+  <text x="560" y="388" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10">DEPTH24: 0.10m/far · DEPTH16: 0.16m/far</text>
+  <text x="560" y="406" text-anchor="middle" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10.5">FN S1 coupé de -40% à -59% vs RT BVH</text>
+  <text x="560" y="422" text-anchor="middle" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="10">0 acné vérifié HIGH (24b) &amp; MOBILE (16b)</text>
+
+  <!-- CARD 3: Debug Precedence & Backface -->
+  <rect x="750" y="74" width="346" height="372" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="764" y="88" width="318" height="28" rx="7" fill="#09111f"/>
+  <text x="776" y="106" fill="#a855f7" font-family="Inter,system-ui,sans-serif" font-size="13" font-weight="700">3. Cohérence Debug Mask &amp; Terminateur</text>
+
+  <rect x="764" y="128" width="318" height="136" rx="10" fill="#09111f" stroke="#4c0519" stroke-width="1.5"/>
+  <rect x="774" y="136" width="144" height="20" rx="5" fill="#4c0519"/>
+  <text x="846" y="150" text-anchor="middle" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">AVANT (2 Pièges)</text>
+  <text x="776" y="176" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10">1) if(uAoDebug) avant Shadow Mask</text>
+  <text x="786" y="192" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="10.5">→ PBR affiche AO, Eau affiche Shadow</text>
+  <text x="776" y="216" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="10">2) ndl &lt;= -0.28 renvoie 1.0 (blanc)</text>
+  <text x="786" y="232" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="10.5">→ Dessous de pont blanc en Shadow Mask</text>
+  <text x="776" y="252" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">3) waterPenetration sans debug color</text>
+
+  <rect x="764" y="276" width="318" height="154" rx="10" fill="#09111f" stroke="#064e3b" stroke-width="1.5"/>
+  <rect x="774" y="284" width="154" height="20" rx="5" fill="#064e3b"/>
+  <text x="851" y="298" text-anchor="middle" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10.5" font-weight="700">APRÈS (100% Unifié)</text>
+  <text x="776" y="324" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10">Shadow Mask / Lixel 1:1 &gt; uAoDebug</text>
+  <text x="776" y="344" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10.5">PBR + Océan + Écume + WaterPen unifiés</text>
+  <text x="776" y="370" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10">min(_staticShadow, mix(1-s, 1, _geoSunVis))</text>
+  <text x="776" y="390" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="10.5">Faces dos au soleil = sombres en Mask</text>
+  <text x="776" y="414" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="10">Lixel 1:1 conserve _staticShadow brut</text>
+</svg>
