@@ -64,7 +64,8 @@ Le multi-bounce par canal RGB (`ρ = material.diffuseColor`) est appliqué exclu
 - S1 Corridor (`occLum` / `brightOccLum`) : `53.81 / 133.67` → Eq.12 `59.28 / 147.09` | **Eq.33 `58.51 / 144.35`** (`0 %` clipping).
 - S2 Red Canyon (`occLum` / `chroma`) : `70.42 / 37.39` → Eq.12 `80.08 / 40.33` | **Eq.33 `78.06 / 39.60`** (`+10.8 %` lum, teinte terracotta chaude).
 - S3 Amazon Jungle (`occLum` / `chroma`) : `40.79 / 29.06` → Eq.12 `42.08 / 30.28` | **Eq.33 `42.08 / 30.32`** (`+4.3 %` chroma émeraude).
-- Temps GPU Desktop Vulkan (`5` scènes) : `~0.5 ms` sur les 3 variantes (écart dans le bruit de mesure Vulkan ; le microbench CPU JS `10M` ops mesure la parité arithmétique, non le coût ALU fragment GPU). _(Note : bench Android ADB Mali-G610 non exécuté faute de terminal connecté lors de ce lot)._
+- Temps GPU Desktop Vulkan (`5` scènes) : `~0.5 ms` sur les 3 variantes (écart dans le bruit de mesure Vulkan ; le microbench CPU JS `10M` ops mesure la parité arithmétique, non le coût ALU fragment GPU).
+- **Matrice mobile réelle Redmi Note 13 Pro+ 5G (`Mali-G610 MC4`, `com.brave.browser` 120 Hz, `30` cellules `task perf:matrix`, `4b58e93` vs `3d9dae6`)** : moyenne globale **`79.89 → 80.05 FPS` (`+0.20 %`, neutre)** — `MOBILE 97.23 → 99.03 FPS`, `PERFORMANCE 101.10 → 104.50 FPS`, `BALANCED 80.83 → 78.70 FPS`, `HIGH 71.98 → 69.80 FPS`, **`ULTRA 48.32 → 48.22 FPS` (`-0.2 %`, zéro régression fragment)**. Les `~5` FMA Horner d'Eq. 33 sont absorbés dans la latence mémoire/texture du Mali-G610.
 
 #### Interaction avec la GI précalculée (`IBGI` v2, `uGiParams.y = 0.78`)
 
