@@ -1092,3 +1092,30 @@ tasks:
     desc: Agréger les post-mortems multi-sessions Iron Bastion par domaine métier (UI/UX, CORE, RENDERER, GAMEPLAY, ADB)
     cmds:
       - node ./scripts/postmortem.mjs --history {{.CLI_ARGS}}
+
+  tools:build:
+    desc: Compiler les outils CLI Rust (workspace tools/) en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release {{.CLI_ARGS}}
+
+  tools:lint:
+    desc: Vérifier formatage (rustfmt) et lints stricts (clippy -D warnings, #![forbid(unsafe_code)]) du workspace Rust tools/
+    cmds:
+      - cargo fmt --manifest-path tools/Cargo.toml --all -- --check
+      - cargo clippy --manifest-path tools/Cargo.toml --all-targets -- -D warnings
+
+  tools:test:
+    desc: Exécuter tests unitaires, fuzzing/corruption et parité 100 % IBR2 (Rust vs Node) du workspace tools/
+    cmds:
+      - cargo test --manifest-path tools/Cargo.toml {{.CLI_ARGS}}
+
+  tools:ibr2:check:
+    desc: Valider les 4 fixtures replays/*.ibr2 via le binaire pur-Rust ib-ibr2 (magic, version, CRC32, bornes, checkpoints 192 o)
+    cmds:
+      - cargo run --manifest-path tools/Cargo.toml --release -p ib-ibr2 -- --check replays/campaign.ibr2 replays/sector1.ibr2 replays/sector2.ibr2 replays/sector3.ibr2 {{.CLI_ARGS}}
+
+  tools:ibr2:bench:
+    desc: Benchmark A/B reproductible (warm, multi-itérations) Node inspect_ibr2.mjs vs Rust ib-ibr2 (wall-time med/p95 + RSS KB)
+    cmds:
+      - task: tools:build
+      - python3 ./scripts/bench_ibr2_ab.py {{.CLI_ARGS}}

@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Reproducible A/B benchmark: Node `scripts/inspect_ibr2.mjs` vs Rust `ib-ibr2`."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+FIXTURES = (
+    "replays/campaign.ibr2",
+    "replays/sector1.ibr2",
+    "replays/sector2.ibr2",
+    "replays/sector3.ibr2",
+)
+
+MEM_PEAK_RE = re.compile(r"Memory peak:\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG]?)\b", re.IGNORECASE)
+
+
+def run_timed(cmd: list[str]) -> tuple[float, int]:
+    """Run cmd and return (wall_ms, wait4_ru_maxrss_kb)."""
+    t0 = time.perf_counter()
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    _, status, rusage = os.wait4(proc.pid, 0)
+    wall_ms = (time.perf_counter() - t0) * 1000.0
+    stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+    if proc.stderr:
+        proc.stderr.close()
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+        raise RuntimeError(f"Command failed ({cmd}): {stderr.strip()}")
+    return wall_ms, int(rusage.ru_maxrss)
+
+
+def measure_cgroup_peak_kb(cmd: list[str]) -> int | None:
+    """Measure exact kernel cgroup v2 MemoryPeak in KiB (0 parent-fork floor)."""
+    if not shutil.which("systemd-run"):
+        return None
+    resolved = [str(Path(cmd[0]).resolve()) if Path(cmd[0]).exists() else cmd[0], *cmd[1:]]
+    proc = subprocess.run(
+        ["systemd-run", "--user", "--wait", "--collect", "-p", "MemoryAccounting=yes", "--", *resolved],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    m = MEM_PEAK_RE.search(proc.stderr)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).upper()
+    if unit == "G":
+        return round(val * 1024 * 1024)
+    if unit == "M":
+        return round(val * 1024)
+    if unit == "K":
+        return round(val)
+    return max(1, round(val / 1024))
+
+
+def percentile(sorted_vals: list[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    idx = min(len(sorted_vals) - 1, round((pct / 100.0) * (len(sorted_vals) - 1)))
+    return sorted_vals[idx]
+
+
+def bench_cmd(cmd: list[str], warmup: int, runs: int) -> dict[str, float | int | str]:
+    for _ in range(warmup):
+        run_timed(cmd)
+    times: list[float] = []
+    rss_vals: list[int] = []
+    for _ in range(runs):
+        ms, rss = run_timed(cmd)
+        times.append(ms)
+        rss_vals.append(rss)
+    times.sort()
+    cg_kb = measure_cgroup_peak_kb(cmd)
+    return {
+        "median_ms": statistics.median(times),
+        "p95_ms": percentile(times, 95.0),
+        "mem_kb": cg_kb if cg_kb is not None else int(statistics.median(rss_vals)),
+        "mem_src": "cgroup-peak" if cg_kb is not None else "wait4-rss",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Benchmark Node inspect_ibr2 vs Rust ib-ibr2")
+    parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=30)
+    parser.add_argument("--bin", default="tools/target/release/ib-ibr2")
+    args = parser.parse_args()
+
+    rust_bin = Path(args.bin)
+    if not rust_bin.is_file():
+        print(f"error: missing release binary {rust_bin} (run `task tools:build`)", file=sys.stderr)
+        return 1
+
+    bin_kb = rust_bin.stat().st_size / 1024.0
+    mem_mode = (
+        "cgroup v2 MemoryPeak (0 parent-fork bias)" if shutil.which("systemd-run") else "wait4 ru_maxrss"
+    )
+    print(f"Binary: {rust_bin} ({bin_kb:.1f} KiB) | warmup={args.warmup}, runs={args.runs} | mem={mem_mode}")
+    print(
+        "| Fixture | Mode | Node med (ms) | Node p95 (ms) | Node Mem (KB) | Rust med (ms) | Rust p95 (ms) | Rust Mem (KB) | Speedup (med) | Mem delta |"
+    )
+    print("| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+
+    with tempfile.TemporaryDirectory(prefix="ib-ibr2-bench-") as tmp_dir:
+        for fixture in FIXTURES:
+            abs_fixture = str(Path(fixture).resolve())
+            for label, node_view, rust_flag in (
+                ("summary", "none", "--summary"),
+                ("domain", "domain", "--domain"),
+            ):
+                node_cmd = [
+                    shutil.which("node") or "node",
+                    str(Path("scripts/inspect_ibr2.mjs").resolve()),
+                    "--file",
+                    abs_fixture,
+                    "--view",
+                    node_view,
+                    "--out-dir",
+                    tmp_dir,
+                ]
+                rust_cmd = [str(rust_bin.resolve()), "--file", abs_fixture, rust_flag]
+                n = bench_cmd(node_cmd, args.warmup, args.runs)
+                r = bench_cmd(rust_cmd, args.warmup, args.runs)
+                speedup = float(n["median_ms"]) / max(float(r["median_ms"]), 1e-6)
+                mem_pct = (int(r["mem_kb"]) - int(n["mem_kb"])) / max(int(n["mem_kb"]), 1) * 100.0
+                print(
+                    f"| `{Path(fixture).name}` | {label} | {n['median_ms']:.2f} | {n['p95_ms']:.2f} | "
+                    f"{n['mem_kb']} | {r['median_ms']:.2f} | {r['p95_ms']:.2f} | "
+                    f"{r['mem_kb']} | **{speedup:.1f}x** | {mem_pct:+.1f}% |"
+                )
+
+        batch_cmd = [str(rust_bin.resolve()), "--check", *[str(Path(f).resolve()) for f in FIXTURES]]
+        b = bench_cmd(batch_cmd, args.warmup, args.runs)
+        print(
+            f"\nBatch `--check` 4 fixtures (1 process Rust): median={b['median_ms']:.2f} ms, "
+            f"p95={b['p95_ms']:.2f} ms, peak mem={b['mem_kb']} KB ({b['mem_src']})"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
