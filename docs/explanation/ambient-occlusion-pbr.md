@@ -21,7 +21,7 @@ flowchart LR
   subgraph FRAG["Fragment Shader PBR (#include aomap_fragment)"]
     L1 -- "aoMap (channel=0, 0 uv2)" --> COMB["ao = mix(1, aoMap.r, uAoMapStrength)<br/>× mix(1, 1 - aAoOcc, uVertAoIntensity)"]
     L2 -- "vAoOcc (1 octet/sommet)" --> COMB
-    COMB --> IDIFF["indirectDiffuse *= ao"]
+    COMB --> IDIFF["indirectDiffuse *= evalMultiBounceAo(ao, diffuseColor)<br/>ATVI-TR-19-01 Eq. 33 (RGB 3 rebonds)"]
     COMB --> ISPEC["indirectSpecular *= computeSpecularOcclusion(NoV, ao, rough) × _indirectSpecShadowOcc"]
     COMB --> DDIFF["directDiffuse *= mix(1, ao, 0.34)<br/>(micro-shadowing cavités, 0 impact bloom HDR)"]
     COMB -. "uAoDebug > 0.5" .-> DBG["Sortie Debug Grayscale pur"]
@@ -45,6 +45,38 @@ flowchart LR
 | **Stabilité temporelle en vol rapide** | Halos de désocclusion & scintillement (`72–126 u/s`)     | **100 % stable**, zéro ghosting, zéro halo                           |
 | **Empreinte mémoire (PSS Android)**    | `+20..40 Mo` (render targets + buffers)                  | **`-39.7 Mo` PSS** grâce au compactage `ORMH` (`R/G/B/A` unifié)     |
 | **Coût GPU réel (Redmi 120 Hz)**       | `-25 % à -45 %` FPS sur mobile                           | **`+0.48 %`** `gpuTotalMs`, `110–120 FPS` conservés en `MOBILE`      |
+
+### Multi-Bounce AO chromatique RGB (Activision ATVI-TR-19-01, Eq. 33 vs Eq. 12)
+
+Le multi-bounce par canal RGB (`ρ = material.diffuseColor`) est appliqué exclusivement à `reflectedLight.indirectDiffuse` dans `src/graphics/materials.js`, préservant le scalaire `ambientOcclusion` pour `uAoDebug > 0.5`, `directDiffuse`, et l'occlusion spéculaire (`+0` shader `93/95`, `+0 KB` VRAM, `0 ULP` IBR2).
+
+#### Comparaison des approches (Eq. 12 analytique vs Eq. 33 cubique MC)
+
+| Critère                                          | Eq. 12 (§4.2 Neumann analytique `A / (1 - ρ(1 - A))`) | Eq. 33 (App. B cubique MC 3 rebonds — Retenue) |
+| :----------------------------------------------- | :---------------------------------------------------- | :--------------------------------------------- |
+| **Monotonie stricte en `A ∈ [0,1]`**             | Échec (`899` échecs à `ρ=1`, collapse à `1.0`)        | **Validée (`0` échec, `d/dA ≥ +0.0788`)**      |
+| **Haut albedo (`ρ=0.92, A=0.14`, radôme SBX-1)** | `0.670` (sur-éclaircissement / lavage creux)          | **`0.382` (profondeur préservée)**             |
+| **Coût GPU Mali-G610**                           | `3× rcp` (SFU)                                        | **Horner FMA pur (`0` division)**              |
+
+#### Mesures WebGL2 Vulkan (zones occluses `A < 0.5`)
+
+- S1 SBX-1 radôme (`deepOccLum`) : `55.08` → Eq.12 `61.36` | **Eq.33 `60.90`** (`chroma 9.79 → 10.82`, `0 %` clipping).
+- S1 Corridor (`occLum` / `brightOccLum`) : `53.81 / 133.67` → Eq.12 `59.28 / 147.09` | **Eq.33 `58.51 / 144.35`** (`0 %` clipping).
+- S2 Red Canyon (`occLum` / `chroma`) : `70.42 / 37.39` → Eq.12 `80.08 / 40.33` | **Eq.33 `78.06 / 39.60`** (`+10.8 %` lum, teinte terracotta chaude).
+- S3 Amazon Jungle (`occLum` / `chroma`) : `40.79 / 29.06` → Eq.12 `42.08 / 30.28` | **Eq.33 `42.08 / 30.32`** (`+4.3 %` chroma émeraude).
+- Temps GPU Desktop Vulkan (`5` scènes) : `~0.5 ms` sur les 3 variantes (écart dans le bruit de mesure Vulkan ; le microbench CPU JS `10M` ops mesure la parité arithmétique, non le coût ALU fragment GPU).
+- **Matrice mobile réelle Redmi Note 13 Pro+ 5G (`Mali-G610 MC4`, `com.brave.browser` 120 Hz, `30` cellules `task perf:matrix`, `4b58e93` vs `3d9dae6`)** : moyenne globale **`79.89 → 80.05 FPS` (`+0.20 %`, neutre)** — `MOBILE 97.23 → 99.03 FPS`, `PERFORMANCE 101.10 → 104.50 FPS`, `BALANCED 80.83 → 78.70 FPS`, `HIGH 71.98 → 69.80 FPS`, **`ULTRA 48.32 → 48.22 FPS` (`-0.2 %`, zéro régression fragment)**. Les `~5` FMA Horner d'Eq. 33 sont absorbés dans la latence mémoire/texture du Mali-G610.
+
+#### Interaction avec la GI précalculée (`IBGI` v2, `uGiParams.y = 0.78`)
+
+Les captures A/B ci-dessus ont été mesurées avec la **GI de production active** (`giMode = 2`, `2` rebonds, `uGiParams.y = 0.78`). L'architecture sépare deux échelles physiques :
+
+- **`IBGI` v2 (`5×4×32` probes)** modélise l'irradiance incidente **macro-scène** (`~10–15 m`/voxel : océan, ciel, parois canyon) sans résolution dans les creux sub-métriques.
+- **`evalMultiBounceAo(A_local, ρ)`** modélise l'inter-réflexion locale **micro/méso-cavité** (`0.05–2 m` : radôme SBX-1, emplantures Arwing, strates rocheuses) selon la factorisation PBR standard `L_indirect ≈ E_gi × ρ × f_mb(A_local, ρ)` (`ATVI-TR-19-01` §4.2).
+- **Vérification empirique `GI OFF (0b)` vs `GI ON (2b, mix = 0.78)` avec Eq. 33** : S1 SBX-1 `occLum 127.56 → 128.02` (`deepLum 47.64 → 56.99`, `0 %` clipping) ; S2 Canyon `occLum 75.04 → 77.61` (`deepLum 66.05 → 68.39`, `0 %` clipping). Aucun sur-éclaircissement ni double comptage destructeur aux réglages actuels ; si un futur réglage montait fortement `uGiParams.y` / `uGiParams.x`, un atténuateur `mix(vec3(A), evalMultiBounceAo(A, ρ), ...)` resterait trivial à ajouter.
+
+> [!NOTE]
+> **Hors-scope explicite** : `XeGTAO` screen-space (coût TBDR/passes plein écran incompatible `120 Hz` mobile), LUT 4D BC4 (VRAM additionnelle), et ZH-SH9 (hors budget SH/probe) restent explicitement hors-scope. L'extension directionnelle **Bent Normals + GTSO analytique (`ATVI-TR-19-01` App. C)** est planifiée séparément en jalon optionnel `R4`.
 
 ---
 

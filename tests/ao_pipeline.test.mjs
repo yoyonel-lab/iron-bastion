@@ -46,6 +46,8 @@ import {
   applyAmbientOcclusion,
   createMaterialLibrary,
   rebindSector3MaterialTextures,
+  MULTI_BOUNCE_AO_SPEC,
+  evalMultiBounceAo,
 } from '../src/graphics/materials.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -375,6 +377,17 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.ok(shader.fragmentShader.includes('uSpecularAA'));
   assert.ok(shader.fragmentShader.includes('computeSpecularOcclusion'));
   assert.ok(shader.fragmentShader.includes('uAoDebug'));
+  assert.ok(shader.fragmentShader.includes('vec3 evalMultiBounceAo(float vis,vec3 albedo)'));
+  // SSOT lock: GLSL literals must match MULTI_BOUNCE_AO_SPEC
+  assert.ok(shader.fragmentShader.includes(`${MULTI_BOUNCE_AO_SPEC.aMul.toFixed(4)}*_r`));
+  assert.ok(shader.fragmentShader.includes(`${MULTI_BOUNCE_AO_SPEC.bMul.toFixed(4)}*_r`));
+  assert.ok(shader.fragmentShader.includes(`${MULTI_BOUNCE_AO_SPEC.cMul.toFixed(4)}*_r`));
+  assert.ok(
+    shader.fragmentShader.includes(
+      'reflectedLight.indirectDiffuse*=evalMultiBounceAo(ambientOcclusion,material.diffuseColor)'
+    )
+  );
+  assert.ok(shader.fragmentShader.includes('else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}'));
 
   // Non-standard materials are ignored cleanly
   const basic = new THREE.MeshBasicMaterial();
@@ -1763,4 +1776,45 @@ test('AO Pipeline Hardening (T6 matrix hash, T2 zero UV overlap/fold + V bounds,
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('Multi-Bounce AO (ATVI-TR-19-01 Eq. 33): SSOT, bounds, strict monotonicity, RGB chromatic shift & high-albedo safety', () => {
+  assert.equal(MULTI_BOUNCE_AO_SPEC.aMul, 2.0404);
+  assert.equal(MULTI_BOUNCE_AO_SPEC.bMul, -4.7951);
+  assert.equal(MULTI_BOUNCE_AO_SPEC.cMul, 2.7552);
+
+  for (const rho of [0, 0.25, 0.5, 0.85, 0.96, 1.0]) {
+    assert.deepEqual(evalMultiBounceAo(0, [rho, rho, rho]), [0, 0, 0]);
+    assert.deepEqual(evalMultiBounceAo(1, [rho, rho, rho]), [1, 1, 1]);
+  }
+
+  for (const rho of [0, 0.2, 0.5, 0.85, 0.95, 1.0]) {
+    let prevMb = -1;
+    for (let i = 0; i <= 20; i++) {
+      const v = i / 20;
+      const [mb] = evalMultiBounceAo(v, [rho, rho, rho]);
+      assert.ok(mb >= v - 1e-12);
+      assert.ok(mb <= 1.0);
+      assert.ok(mb > prevMb, `strict monotonicity failed at rho=${rho}, v=${v}: ${mb} <= ${prevMb}`);
+      prevMb = mb;
+    }
+  }
+
+  const tcRes = evalMultiBounceAo(0.3, [0.78, 0.32, 0.16]);
+  assert.ok(tcRes[0] > tcRes[1] && tcRes[1] > tcRes[2] && tcRes[2] > 0.3);
+
+  const emRes = evalMultiBounceAo(0.3, [0.14, 0.55, 0.18]);
+  assert.ok(emRes[1] > emRes[2] && emRes[2] > emRes[0] && emRes[0] >= 0.3);
+
+  // High-albedo crevice guard: ATVI-TR-19-01 Eq. 33(A=0.14, rho=0.92 SBX-1 radome) = 0.382 vs Eq. 12 washout (0.670)
+  const sbxRadome = evalMultiBounceAo(0.14, [0.92, 0.92, 0.92]);
+  assert.ok(sbxRadome[0] >= 0.35 && sbxRadome[0] <= 0.42);
+
+  // JS finite-guard / object-input parity checks
+  assert.deepEqual(evalMultiBounceAo(NaN, { r: -0.5, g: 2.0, b: NaN }), [1, 1, 1]);
+  assert.deepEqual(evalMultiBounceAo(-0.2, [0.5, 0.5, 0.5]), [0, 0, 0]);
+  const mixRes = evalMultiBounceAo(0.4, { r: -0.5, g: 2.0, b: NaN });
+  assert.equal(mixRes[0], 0.4);
+  assert.ok(mixRes[1] > 0.4 && mixRes[1] <= 1.0);
+  assert.equal(mixRes[2], 0.4);
 });
