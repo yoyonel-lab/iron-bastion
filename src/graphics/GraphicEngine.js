@@ -18,6 +18,7 @@ import * as Tex from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import * as Mats from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
+import { createBakedAoSectorManager } from './bakedAoSectorManager.js';
 import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
 import { createPrecomputedGiSystem, resolveGiShaderMode } from './giSystem.js';
@@ -922,17 +923,6 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
-  Tex.hydrateBakedAoAtlases(textures, materials, {
-    onLoad: (tex, id) =>
-      gpuManager?.tagResource?.(
-        tex,
-        id?.startsWith('s3_')
-          ? { owner: 'sceneryS3', scope: 'sector-3' }
-          : id?.startsWith('s2_')
-            ? { owner: 'sceneryS2', scope: 'sector-2' }
-            : { owner: 'sceneryS1', scope: 'sector-1' }
-      ),
-  });
   Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
     useLite: rockSize <= 256,
     anisotropy: aniso,
@@ -957,8 +947,16 @@ export function createGraphicEngine(cfg) {
   const shipReflections = createShipReflectionSystem({ renderer, scene, waterReflections, settings });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);
-  const postfx = createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile });
   const gpuManager = createGpuResourceManager();
+  const resolveAoUploadBudget = (preset) => (preset === 'MOBILE' ? 1 : 2);
+  const bakedAoManager = createBakedAoSectorManager({
+    textures,
+    materials,
+    gpuManager,
+    maxUploadsPerFrame: resolveAoUploadBudget(settings?.preset),
+  });
+  bakedAoManager.setActiveSector(1);
+  const postfx = createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile });
   const precomputedGi = createPrecomputedGiSystem({
     settings,
     gpuManager,
@@ -1175,8 +1173,10 @@ export function createGraphicEngine(cfg) {
     };
     return applyInterpolatedTransforms({ ...def, ...args });
   };
-  api.applySettings = (c = settings, { rebuildTarget = false } = {}) =>
-    applyGraphicSettings({ ...baseSettingsOpts, settings: c, rebuildTarget });
+  api.applySettings = (c = settings, { rebuildTarget = false } = {}) => {
+    if (c?.preset) bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c.preset));
+    return applyGraphicSettings({ ...baseSettingsOpts, settings: c, rebuildTarget });
+  };
   api.applyDynamicResScale = (s) => {
     settings.resScale = s;
     postfx.setDynamicScale?.(s);
@@ -1211,24 +1211,23 @@ export function createGraphicEngine(cfg) {
       bake: getAoBakeStats(),
       contact: contactAo.getStats(),
       uniforms: { vert: u.uVertAoIntensity.value, map: u.uAoMapStrength.value, debug: u.uAoDebug.value },
+      sectorSwap: bakedAoManager.getStats(),
     };
   };
   api.bindArwingBakedAo = (arwing) =>
     Tex.hydrateArwingBakedAoAtlas(textures, arwing, {
       onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' }),
     });
-  api.bindS1EnemiesBakedAo = (enemyMats) =>
-    Tex.hydrateS1EnemyBakedAoAtlases(textures, enemyMats, {
-      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS1', scope: 'sector-1' }),
-    });
-  api.bindS2EnemiesBakedAo = (enemyMats) =>
-    Tex.hydrateS2EnemyBakedAoAtlases(textures, enemyMats, {
-      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS2', scope: 'sector-2' }),
-    });
-  api.bindS3EnemiesBakedAo = (enemyMats) =>
-    Tex.hydrateS3EnemyBakedAoAtlases(textures, enemyMats, {
-      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'enemiesS3', scope: 'sector-3' }),
-    });
+  api.bindS1EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(1, enemyMats);
+  api.bindS2EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats);
+  api.bindS3EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats);
+  api.syncBakedAoSector = (level, forceSync = false) => {
+    bakedAoManager.setActiveSector(level);
+    return bakedAoManager.stepUploads(forceSync ? Infinity : undefined);
+  };
+  api.whenBakedAoReady = (opts) => bakedAoManager.whenReady(opts);
+  api.getBakedAoSectorStats = () => bakedAoManager.getStats();
+  api.setBakedAoUploadBudget = (n) => bakedAoManager.setMaxUploadsPerFrame(n);
   api.hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)
       ? (Mats.rebindSector3MaterialTextures(materials, textures), true)

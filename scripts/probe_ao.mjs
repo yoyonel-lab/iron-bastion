@@ -68,6 +68,8 @@ async function captureTriple(session, name) {
 
 async function runProbe(session) {
   const { evalJS, call } = session;
+  const evalAsync = async (expression) =>
+    (await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value;
   const report = { snapshots: {} };
 
   // 1. Arwing MK-IV close-up in full daylight (Photo Orbit showing G-Diffuser blade seams + wing roots + fuselage)
@@ -126,9 +128,10 @@ async function runProbe(session) {
   };
 
   // 4. S2 Red Canyon + Canyon Bridge + Boss Goliath hover shadow
-  await evalJS(`(() => {
+  await evalAsync(`(async () => {
     const g = window.__IRON_BASTION__;
     g.enterPhase2Boss(2);
+    await g.whenBakedAoReady?.();
     g.state.invulnTimer = 9999;
     g.state.biomeMix = 1.0;
     g.state.jungleMix = 0.0;
@@ -143,9 +146,10 @@ async function runProbe(session) {
   };
 
   // 5. S3 Amazon Jungle Corridor + Boss Mecha-Boa articulated river shadow
-  await evalJS(`(() => {
+  await evalAsync(`(async () => {
     const g = window.__IRON_BASTION__;
     g.enterLevel3();
+    await g.whenBakedAoReady?.();
     g.state.invulnTimer = 9999;
     g.state.biomeMix = 0.0;
     g.state.jungleMix = 1.0;
@@ -161,9 +165,10 @@ async function runProbe(session) {
     shots: await captureTriple(session, '05_s3_jungle'),
   };
 
-  await evalJS(`(() => {
+  await evalAsync(`(async () => {
     const g = window.__IRON_BASTION__;
     g.enterPhase2Boss(3);
+    await g.whenBakedAoReady?.();
     g.state.invulnTimer = 9999;
     g.state.biomeMix = 0.0;
     g.state.jungleMix = 1.0;

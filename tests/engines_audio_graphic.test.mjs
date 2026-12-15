@@ -240,6 +240,13 @@ test('GraphicEngine and createGraphicEngine initialize cleanly with mock WebGLRe
   assert.equal(gfx.getAoDebug(), true);
   gfx.setAoDebug(false);
   assert.equal(gfx.getAoDebug(), false);
+  // Partial applySettings (missing preset) must preserve active MOBILE upload budget instead of resetting to desktop 2
+  gfx.applySettings({ ...defaultSettings, preset: 'MOBILE' });
+  assert.equal(gfx.getBakedAoSectorStats().maxUploadsPerFrame, 1);
+  gfx.applySettings({ resScale: 0.8 });
+  assert.equal(gfx.getBakedAoSectorStats().maxUploadsPerFrame, 1);
+  gfx.applySettings({ ...defaultSettings, preset: 'HIGH' });
+  assert.equal(gfx.getBakedAoSectorStats().maxUploadsPerFrame, 2);
   gfx.setWaterDebugMode(1);
   assert.equal(gfx.getWaterDebugMode(), 1);
   gfx.setWaterDebugMode(2);
