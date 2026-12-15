@@ -289,7 +289,13 @@ export default withMermaid(
         },
         {
           text: 'Suivi & Roadmap',
-          items: [{ text: 'Plan d’action technique', link: '/roadmap/action-plan' }],
+          items: [
+            { text: 'Plan d’action technique', link: '/roadmap/action-plan' },
+            {
+              text: 'Campagne AO Phase 2 & Rust',
+              link: '/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust',
+            },
+          ],
         },
       ],
       search: {
