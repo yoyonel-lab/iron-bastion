@@ -57,22 +57,24 @@ const U = SHARED_STATIC_SHADOW_UNIFORMS;
 export const bindStaticShadowUniforms = (uniforms) => Object.assign(uniforms, U);
 
 const _eps = STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3);
+// Requires GLSL ES 3.00 (Three.js auto-promotes built-in + ShaderMaterial; do NOT inject into RawShaderMaterial)
 export const STATIC_SHADOW_FRAG_PARS = `
 ${ANALYTICAL_GRID_FRAG_PARS}
-uniform sampler2D uStaticShadowMap; uniform mat4 uStaticShadowMatrix; uniform vec2 uStaticShadowTexelSize;
+uniform sampler2DShadow uStaticShadowMap; uniform mat4 uStaticShadowMatrix; uniform vec2 uStaticShadowTexelSize;
 uniform float uStaticShadowScrollZ; uniform vec4 uStaticShadowParams; uniform vec2 uStaticShadowBias;
-uniform vec3 uStaticShadowSunDir; uniform sampler2D uBossShadowMap; uniform mat4 uBossShadowMatrix;
+uniform vec3 uStaticShadowSunDir; uniform sampler2DShadow uBossShadowMap; uniform mat4 uBossShadowMatrix;
 uniform vec2 uBossShadowTexelSize; uniform vec3 uBossShadowParams; uniform vec4 uStaticShadowDebugOpt;
-float _tapStaticShadowDepth(vec2 uv, float cmp) { return cmp <= texture2D(uStaticShadowMap, uv).r ? 1.0 : 0.0; }
-float _tapBossShadowDepth(vec2 uv, float cmp) { return cmp <= texture2D(uBossShadowMap, uv).r ? 1.0 : 0.0; }
+float _tapStaticShadowDepth(vec2 uv, float cmp) { return texture(uStaticShadowMap, vec3(uv, cmp)); }
+float _tapBossShadowDepth(vec2 uv, float cmp) { return texture(uBossShadowMap, vec3(uv, cmp)); }
 mat2 _shadowIgnRot(vec2 fc) { float a = 6.2831853 * fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))), s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
 float _sampleStaticShadowPCF(vec2 uv, float cmp, vec2 r, float pcf, mat2 rot) {
   if (pcf < 0.5) return _tapStaticShadowDepth(uv, cmp);
-  if (pcf < 1.5) return 0.25 * (_tapStaticShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
-  return 0.125 * (_tapStaticShadowDepth(uv + (rot * vec2(0.250, 0.0)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.319, 0.292)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.049, -0.557)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.402, 0.525)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.745, -0.088)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.668, -0.491)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.200, 0.879)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.440, -0.863)) * r, cmp));
+  if (pcf < 1.5) return 0.5 * (_tapStaticShadowDepth(uv + (rot * vec2(0.450, 0.120)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.450, -0.120)) * r, cmp));
+  return 0.25 * (_tapStaticShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
 }
 float _sampleBossShadowPCF(vec2 uv, float cmp, vec2 r, float pcf, mat2 rot) {
   if (pcf < 0.5) return _tapBossShadowDepth(uv, cmp);
+  if (pcf < 1.5) return 0.5 * (_tapBossShadowDepth(uv + (rot * vec2(0.450, 0.120)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(-0.450, -0.120)) * r, cmp));
   return 0.25 * (_tapBossShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
 }
 float evalDirectSunVisibility(float shadowFactor) { float s = uStaticShadowParams.x; return s <= ${_eps} ? 1.0 : clamp((shadowFactor - (1.0 - s)) / max(s, ${_eps}), 0.0, 1.0); }
@@ -268,14 +270,110 @@ gl_Position = projectionMatrix * viewMatrix * (modelMatrix * wp); gl_Position.z 
     customProgramCacheKey: () => 'static-shadow-depth-v2-clamp',
   });
 };
-function createShadowRenderTarget(w, h, depth24) {
-  const f = THREE.NearestFilter;
+const _clearDepthOne = new Float32Array([1.0]);
+function makeShadowDepthTexture(w, h, depth24) {
   const depthTexture = new THREE.DepthTexture(w, h);
   Object.assign(depthTexture, {
     type: depth24 ? THREE.UnsignedIntType : THREE.UnsignedShortType,
     format: THREE.DepthFormat,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    compareFunction: THREE.LessEqualCompare,
+    generateMipmaps: false,
   });
-  Object.assign(depthTexture, { minFilter: f, magFilter: f, generateMipmaps: false });
+  return depthTexture;
+}
+function clearActiveFboDepth(gl) {
+  const prevScissor = gl.isEnabled(gl.SCISSOR_TEST);
+  const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
+  if (prevScissor) gl.disable(gl.SCISSOR_TEST);
+  if (!prevDepthMask) gl.depthMask(true);
+  gl.clearBufferfv(gl.DEPTH, 0, _clearDepthOne);
+  if (!prevDepthMask) gl.depthMask(false);
+  if (prevScissor) gl.enable(gl.SCISSOR_TEST);
+}
+function attachDepthOnlyFbo(renderer, depthTexture) {
+  const gl = renderer?.getContext?.();
+  if (
+    !gl ||
+    typeof gl.drawBuffers !== 'function' ||
+    typeof renderer?.initTexture !== 'function' ||
+    typeof renderer?.setRenderTargetFramebuffer !== 'function'
+  ) {
+    return null;
+  }
+  depthTexture.needsUpdate = true;
+  renderer.initTexture(depthTexture);
+  const webglTex = renderer.properties?.get?.(depthTexture)?.__webglTexture;
+  if (!webglTex) return null;
+  const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, webglTex, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer?.(gl.NONE);
+  const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  if (complete) clearActiveFboDepth(gl);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+  if (!complete) {
+    gl.deleteFramebuffer(fbo);
+    return null;
+  }
+  return { gl, fbo };
+}
+function clearDepthWithDummyColorRbo(renderer, depthTexture) {
+  const gl = renderer?.getContext?.();
+  const webglTex = renderer?.properties?.get?.(depthTexture)?.__webglTexture;
+  if (!gl || !webglTex || typeof gl.createRenderbuffer !== 'function') return;
+  const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  const fbo = gl.createFramebuffer();
+  const rbo = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, rbo);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.R8, 1, 1);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, webglTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) clearActiveFboDepth(gl);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  gl.deleteFramebuffer(fbo);
+  gl.deleteRenderbuffer(rbo);
+}
+function createFallbackShadowDepthTexture(renderer) {
+  const tex = makeShadowDepthTexture(1, 1, false);
+  const fboInfo = attachDepthOnlyFbo(renderer, tex);
+  if (fboInfo) fboInfo.gl.deleteFramebuffer(fboInfo.fbo);
+  else clearDepthWithDummyColorRbo(renderer, tex);
+  return tex;
+}
+function createShadowRenderTarget(w, h, depth24, renderer = null) {
+  const depthTexture = makeShadowDepthTexture(w, h, depth24);
+  const gl = renderer?.getContext?.();
+  if (!gl) {
+    return new THREE.WebGLRenderTarget(w, h, {
+      count: 0,
+      depthBuffer: true,
+      stencilBuffer: false,
+      depthTexture,
+    });
+  }
+  const fboInfo = attachDepthOnlyFbo(renderer, depthTexture);
+  if (fboInfo) {
+    const rt = new THREE.WebGLRenderTarget(w, h, {
+      count: 0,
+      depthBuffer: true,
+      stencilBuffer: false,
+      depthTexture,
+    });
+    renderer.setRenderTargetFramebuffer(rt, fboInfo.fbo);
+    rt.addEventListener('dispose', () => {
+      fboInfo.gl.deleteFramebuffer(fboInfo.fbo);
+      renderer.properties?.remove?.(rt);
+    });
+    return rt;
+  }
+  // Color-only dummy attachment fallback (depthTexture keeps LinearFilter + HW compare)
+  const f = THREE.NearestFilter;
   const rt = new THREE.WebGLRenderTarget(w, h, {
     minFilter: f,
     magFilter: f,
@@ -467,13 +565,7 @@ export function createStaticShadowSystem(renderer, settings) {
   const depthMat = createDepthMat();
   const shadowScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
-  const fallbackTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
-  Object.assign(fallbackTex, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-    generateMipmaps: false,
-    needsUpdate: true,
-  });
+  const fallbackTex = createFallbackShadowDepthTexture(renderer);
   U.uStaticShadowMap.value = U.uBossShadowMap.value = fallbackTex;
   const bpCfg = {
     renderer,
@@ -481,7 +573,7 @@ export function createStaticShadowSystem(renderer, settings) {
     basis,
     fallbackTex,
     uniforms: U,
-    createRenderTarget: createShadowRenderTarget,
+    createRenderTarget: (w, h, d24) => createShadowRenderTarget(w, h, d24, renderer),
   };
   const bossPass = createBossShadowPass(bpCfg);
 
@@ -499,6 +591,7 @@ export function createStaticShadowSystem(renderer, settings) {
     normalOffset: null,
     depthBias: null,
     pcfRadiusMul: 1,
+    pcfOverride: null,
     sunElevationDeg: STATIC_SHADOW_SPEC.elevationDeg,
   };
   const stats = Object.fromEntries(ZERO_STATS.map((k) => [k, 0]));
@@ -515,7 +608,7 @@ export function createStaticShadowSystem(renderer, settings) {
     if (!renderTarget || renderTarget.width !== spec.width || renderTarget.height !== spec.height || !sameD24) {
       renderTarget?.depthTexture?.dispose?.();
       renderTarget?.dispose?.();
-      renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24);
+      renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24, renderer);
       bakedKey = null;
     }
     U.uStaticShadowMap.value = renderTarget.depthTexture;
@@ -523,6 +616,17 @@ export function createStaticShadowSystem(renderer, settings) {
   }
   ensureRenderTarget(activeSpec);
   syncStaticShadowUniforms(settings, false);
+
+  const onContextRestored = () => {
+    renderTarget?.depthTexture?.dispose?.();
+    renderTarget?.dispose?.();
+    renderTarget = null;
+    bakedKey = null;
+    bossPass.syncSize(0);
+    ensureRenderTarget(activeSpec);
+  };
+  const domEl = renderer?.domElement;
+  domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
 
   const clearScene = () => {
     while (shadowScene.children.length) shadowScene.remove(shadowScene.children[shadowScene.children.length - 1]);
@@ -561,13 +665,18 @@ export function createStaticShadowSystem(renderer, settings) {
     U.uStaticShadowMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
     const nOff = tuning.normalOffset ?? clamp(Math.max(fit.texelU, fit.texelV) * 2.1, 0.28, 0.56);
     U.uStaticShadowBias.value.set(nOff, tuning.depthBias ?? 0.00155);
-    const prevT = renderer.getRenderTarget?.() ?? null;
-    const prevAC = renderer.autoClear;
-    renderer.autoClear = true;
+    const [prevT, prevAC, prevSc] = [
+      renderer.getRenderTarget?.() ?? null,
+      renderer.autoClear,
+      renderer.getScissorTest?.() ?? false,
+    ];
+    renderer.autoClear = false;
+    renderer.setScissorTest?.(false);
     renderer.setRenderTarget?.(renderTarget);
     renderer.clear?.(false, true, false);
     renderer.render?.(shadowScene, shadowCamera);
     renderer.setRenderTarget?.(prevT);
+    renderer.setScissorTest?.(prevSc);
     renderer.autoClear = prevAC;
     bakedAnchorZ = readSlotZ(rec.anchorSlot, alpha);
     bakedAnchorAltZ = readSlotZ(rec.anchorSlotAlt, alpha);
@@ -595,10 +704,13 @@ export function createStaticShadowSystem(renderer, settings) {
     basis.zBack.copy(nb.zBack);
     bakedKey = null;
   }
+  const rtBytes = (rt) =>
+    !rt
+      ? 0
+      : rt.width * rt.height * ((rt.texture ? 1 : 0) + (rt.depthTexture?.type === THREE.UnsignedIntType ? 4 : 2));
   function recordBossStats(bRes, bakedNow = false) {
     const bRt = bossPass.getDebugState().renderTarget;
-    const bpp = activeSpec.depth24 ? 5 : 3;
-    const mainB = renderTarget && activeSpec.enabled ? renderTarget.width * renderTarget.height * bpp : 0;
+    const mainB = renderTarget && activeSpec.enabled ? rtBytes(renderTarget) : 0;
     const obj = bRes.objects || 0;
     Object.assign(stats, { bossShadowActive: bRes.active, bossShadowDrawCalls: bRes.drawCalls });
     Object.assign(stats, { bossShadowTriangles: bRes.triangles, bossShadowObjects: obj, bossShadowMs: bRes.ms });
@@ -606,7 +718,7 @@ export function createStaticShadowSystem(renderer, settings) {
     stats.frameDrawCalls = (bakedNow ? stats.lastBakeDrawCalls : 0) + bRes.drawCalls;
     stats.frameTriangles = (bakedNow ? stats.lastBakeTriangles : 0) + bRes.triangles;
     stats.frameObjects = (bakedNow ? stats.lastBakeInstances : 0) + obj;
-    stats.vramKB = Math.round((mainB + (bRt ? bRt.width * bRt.height * 3 : 0)) / 1024);
+    stats.vramKB = Math.round((mainB + rtBytes(bRt)) / 1024);
   }
   const computeScrollDeltaZ = (rec, alpha) =>
     !bakedPeriodic || !rec.anchorSlot
@@ -704,12 +816,17 @@ export function createStaticShadowSystem(renderer, settings) {
         tuning.depthBias = p.depthBias === null ? null : clamp(Number(p.depthBias), 0, 0.01);
       if (p.pcfRadiusMul !== undefined)
         U.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul = clamp(Number(p.pcfRadiusMul), 0.15, 4);
+      if (p.pcf !== undefined) {
+        tuning.pcfOverride = p.pcf === null ? null : clamp(Number(p.pcf), 0, 2);
+        stats.pcf = U.uStaticShadowParams.value.z = tuning.pcfOverride ?? activeSpec.pcf;
+      }
       if (p.sunElevationDeg !== undefined) applySunElevation(p.sunElevationDeg);
       if (tuning.normalOffset !== null) U.uStaticShadowBias.value.x = tuning.normalOffset;
       if (tuning.depthBias !== null) U.uStaticShadowBias.value.y = tuning.depthBias;
     },
     resetTuning() {
-      tuning.normalOffset = tuning.depthBias = null;
+      tuning.normalOffset = tuning.depthBias = tuning.pcfOverride = null;
+      stats.pcf = U.uStaticShadowParams.value.z = activeSpec.pcf;
       U.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul = 1;
       applySunElevation(STATIC_SHADOW_SPEC.elevationDeg);
       bakedKey = null;
@@ -725,6 +842,7 @@ export function createStaticShadowSystem(renderer, settings) {
     },
     update,
     dispose() {
+      domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
       bossPass.dispose();
       clearScene();
       for (const rec of sectorRecords.values()) {

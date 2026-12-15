@@ -340,8 +340,6 @@ export function loadSettings(win = globalThis.window) {
   return sanitizeAllSettings(settings);
 }
 
-export const shouldEnableShadows = () => false;
-
 export function resolveBloomMode(settings, win = globalThis.window, gpuProfile = null) {
   if (!settings || (settings.bloomStr ?? 0) <= 0.001) return 'off';
   if (['unreal', 'kawase', 'fast', 'off'].includes(settings.bloomMode)) return settings.bloomMode;

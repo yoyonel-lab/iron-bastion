@@ -396,10 +396,6 @@ export function createEnvironment(
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
-  sunLight.castShadow = false;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  Object.assign(sunLight.shadow.camera, { near: 20, far: 260, left: -45, right: 45, top: 35, bottom: -35 });
-  sunLight.shadow.bias = -0.0008;
   const hemiLight = new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55);
   scene.add(sunLight, hemiLight);
 
@@ -454,7 +450,6 @@ export function createEnvironment(
   const oceanMesh = new THREE.Mesh(buildOceanSurfaceGeometry(settings?.preset, gpuProfile), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -60);
-  oceanMesh.receiveShadow = true;
   oceanMesh.renderOrder = 10;
   oceanMesh.matrixAutoUpdate = false;
   oceanMesh.updateMatrix();

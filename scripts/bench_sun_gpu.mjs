@@ -60,6 +60,7 @@ async function applyPresetAndSunMode(evalJS, preset, sunMode) {
     const btn = document.querySelector('.preset-btn[data-preset="' + name + '"]');
     if (!btn) throw new Error('Unknown preset: ' + name);
     btn.click();
+    if ('haptics' in g.settings) g.settings.haptics = false;
     g.settings.sunMode = ${sunMode};
     g.applySettings(false);
     g.toggleProfiler(true);
@@ -205,6 +206,11 @@ async function main() {
     }
 
     await waitForGame(session.evalJS);
+    await session.evalJS(`(() => {
+      try { Object.defineProperty(navigator, 'vibrate', { configurable: true, writable: true, value: () => false }); } catch {}
+      const g = window.__IRON_BASTION__;
+      if (g?.settings && 'haptics' in g.settings) g.settings.haptics = false;
+    })()`);
     const rows = await runBenchMatrix(session, opts, serial);
     console.table(rows);
     if (opts.out) fs.writeFileSync(opts.out, JSON.stringify({ rows, errors: session.errors }, null, 2));

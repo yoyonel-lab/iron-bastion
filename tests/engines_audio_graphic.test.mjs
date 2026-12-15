@@ -7,7 +7,6 @@ import { defaultSettings } from '../src/core/settings.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
 import {
   createGraphicEngine,
-  enableMeshShadows,
   applyInterpolatedTransforms,
   updateRollRefractionUniforms,
 } from '../src/graphics/GraphicEngine.js';
@@ -128,15 +127,12 @@ test('AudioEngine lazy-loads SoundEngine, syncs pending state, and routes all SI
   assert.equal(loadAttempts, 2);
 });
 
-test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly with mock WebGLRenderer', () => {
+test('GraphicEngine and createGraphicEngine initialize cleanly with mock WebGLRenderer', () => {
   createDomMock();
   globalThis.document.body.prepend = () => {};
   const g = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
   g.add(mesh);
-  enableMeshShadows(g);
-  assert.equal(mesh.castShadow, true);
-  assert.equal(mesh.receiveShadow, true);
 
   // Verify precompileSceneShaders & GraphicEngine helpers against injected mock renderer
   const compiled = [];

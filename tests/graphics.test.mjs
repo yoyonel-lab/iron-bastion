@@ -696,16 +696,13 @@ test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-bio
   assert.equal(rings[2].visible, true);
 });
 
-test('C5: applyTextureAnisotropy sets PC anisotropy=8, sunLight shadows configured, rt2 non-MSAA', () => {
+test('C5: applyTextureAnisotropy sets PC anisotropy=8, rt2 non-MSAA', () => {
   const textures = buildTextures();
   applyTextureAnisotropy(textures, 8);
   assert.equal(textures.arwingWhiteMap.anisotropy, 8);
   assert.equal(textures.armorMap.anisotropy, 8);
 
   const scene = new THREE.Scene();
-  const { sunLight } = createEnvironment(scene, makeMockRenderer(), textures, { ibl: 0.62 });
-  assert.equal(sunLight.castShadow, false);
-  assert.equal(sunLight.shadow.mapSize.x, 1024);
 
   const postfx = createPostFX({
     renderer: {

@@ -349,12 +349,18 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       clamp(Math.max(prep.fit.texelU, prep.fit.texelV) * 1.65, 0.16, 0.36),
       0.0022
     );
-    const [prevT, prevAC] = [renderer.getRenderTarget?.() ?? null, renderer.autoClear];
-    renderer.autoClear = true;
+    const [prevT, prevAC, prevSc] = [
+      renderer.getRenderTarget?.() ?? null,
+      renderer.autoClear,
+      renderer.getScissorTest?.() ?? false,
+    ];
+    renderer.autoClear = false;
+    renderer.setScissorTest?.(false);
     renderer.setRenderTarget?.(rt);
     renderer.clear?.(false, true, false);
     renderer.render?.(bossScene, bossCamera);
     renderer.setRenderTarget?.(prevT);
+    renderer.setScissorTest?.(prevSc);
     renderer.autoClear = prevAC;
     lastRenderKey = prep.cacheKey || '';
     const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
