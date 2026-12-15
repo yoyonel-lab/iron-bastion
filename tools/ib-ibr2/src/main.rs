@@ -6,7 +6,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use ib_ibr2::{
-    Ibr2Error, analyze_replay, format_domain_summary, format_short_summary, unpack_ibr2_bytes,
+    Ibr2Error, analyze_replay, format_domain_summary, format_short_summary, inspect_replay,
+    unpack_ibr2_bytes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,10 +103,18 @@ fn display_path(path: &str) -> String {
     path.to_owned()
 }
 
-fn inspect_file(path: &str) -> Result<ib_ibr2::ReplayAnalysis, Ibr2Error> {
-    let bytes = fs::read(path).map_err(|e| Ibr2Error::Io(format!("{path}: {e}")))?;
+fn inspect_file(path: &str, strict: bool) -> Result<ib_ibr2::ReplayAnalysis, Ibr2Error> {
+    let bytes = fs::read(path).map_err(|source| Ibr2Error::Io {
+        path: path.to_owned(),
+        source,
+    })?;
     let unpacked = unpack_ibr2_bytes(&bytes)?;
-    analyze_replay(&unpacked, "file", &display_path(path))
+    let disp = display_path(path);
+    if strict {
+        analyze_replay(&unpacked, "file", &disp)
+    } else {
+        inspect_replay(&unpacked, "file", &disp)
+    }
 }
 
 fn main() -> ExitCode {
@@ -126,9 +135,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
+    let strict = opts.mode == OutputMode::Check;
     let mut analyses = Vec::with_capacity(opts.files.len());
     for path in &opts.files {
-        match inspect_file(path) {
+        match inspect_file(path, strict) {
             Ok(a) => analyses.push(a),
             Err(err) => {
                 eprintln!("FAIL {path}: {err}");

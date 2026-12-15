@@ -106,9 +106,20 @@ def main() -> int:
 
     bin_kb = rust_bin.stat().st_size / 1024.0
     mem_mode = (
-        "cgroup v2 MemoryPeak (0 parent-fork bias)" if shutil.which("systemd-run") else "wait4 ru_maxrss"
+        "cgroup v2 MemoryPeak (1 isolated probe/mode, 0 parent-fork bias)"
+        if shutil.which("systemd-run")
+        else "wait4 ru_maxrss"
     )
-    print(f"Binary: {rust_bin} ({bin_kb:.1f} KiB) | warmup={args.warmup}, runs={args.runs} | mem={mem_mode}")
+    node_exe = shutil.which("node") or "node"
+    node_boot = bench_cmd([node_exe, "-e", ""], args.warmup, args.runs)
+    print(
+        f"Binary: {rust_bin} ({bin_kb:.1f} KiB) | CLI end-to-end (incl. startup + Node disk unpack) | "
+        f"warmup={args.warmup}, runs={args.runs} | mem={mem_mode}"
+    )
+    print(
+        f"Baseline empty `node -e ''` startup: median={node_boot['median_ms']:.2f} ms, "
+        f"p95={node_boot['p95_ms']:.2f} ms, peak mem={node_boot['mem_kb']} KB"
+    )
     print(
         "| Fixture | Mode | Node med (ms) | Node p95 (ms) | Node Mem (KB) | Rust med (ms) | Rust p95 (ms) | Rust Mem (KB) | Speedup (med) | Mem delta |"
     )

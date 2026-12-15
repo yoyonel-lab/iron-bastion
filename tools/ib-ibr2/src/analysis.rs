@@ -169,6 +169,13 @@ pub struct CheckpointSummary {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CheckpointError {
+    pub sector: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReplayAnalysis {
     pub source: SourceInfo,
     pub header: HeaderSummary,
@@ -176,6 +183,8 @@ pub struct ReplayAnalysis {
     pub storage: StorageSummary,
     pub telemetry: TelemetrySummary,
     pub checkpoints: Vec<CheckpointSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checkpoint_errors: Vec<CheckpointError>,
 }
 
 fn meta_str<'a>(meta: &'a serde_json::Map<String, Value>, key: &str, default: &'a str) -> String {
@@ -254,44 +263,102 @@ fn decode_and_verify_checkpoints(
     meta: &serde_json::Map<String, Value>,
     total_ticks: u32,
     tick_hz: u8,
-) -> Result<Vec<CheckpointSummary>, Ibr2Error> {
+    strict: bool,
+) -> Result<(Vec<CheckpointSummary>, Vec<CheckpointError>), Ibr2Error> {
     let Some(Value::Object(cp_map)) = meta.get("sectorCheckpoints") else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
-    let mut entries: Vec<(u8, String, String)> = Vec::new();
+    let mut entries: Vec<(u8, String, Option<String>)> = Vec::new();
+    let mut errors: Vec<CheckpointError> = Vec::new();
     for (k, v) in cp_map {
-        let sector = k.parse::<u8>().map_err(|_| Ibr2Error::InvalidCheckpoint {
-            sector: k.clone(),
-            reason: "sector key is not an integer".to_owned(),
-        })?;
-        let b64 = v.as_str().ok_or_else(|| Ibr2Error::InvalidCheckpoint {
-            sector: k.clone(),
-            reason: "checkpoint value is not a base64 string".to_owned(),
-        })?;
-        entries.push((sector, k.clone(), b64.to_owned()));
+        let sector = match k.parse::<u8>() {
+            Ok(s) => s,
+            Err(_) => {
+                let err = Ibr2Error::InvalidCheckpoint {
+                    sector: k.clone(),
+                    reason: "sector key is not an integer".to_owned(),
+                };
+                if strict {
+                    return Err(err);
+                }
+                errors.push(CheckpointError {
+                    sector: k.clone(),
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        match v.as_str() {
+            Some(b64) => entries.push((sector, k.clone(), Some(b64.to_owned()))),
+            None => {
+                let err = Ibr2Error::InvalidCheckpoint {
+                    sector: k.clone(),
+                    reason: "checkpoint value is not a base64 string".to_owned(),
+                };
+                if strict {
+                    return Err(err);
+                }
+                errors.push(CheckpointError {
+                    sector: k.clone(),
+                    error: err.to_string(),
+                });
+            }
+        }
     }
     entries.sort_by_key(|(s, _, _)| *s);
 
     let mut out = Vec::with_capacity(entries.len());
     let mut prev_tick: Option<u32> = None;
-    for (sector, key, b64) in entries {
-        let raw_cp = base64_to_checkpoint_bytes(&key, &b64)?;
-        let cp: SectorCheckpoint = decode_sector_checkpoint(&key, &raw_cp)?;
+    for (sector, key, maybe_b64) in entries {
+        let Some(b64) = maybe_b64 else {
+            continue;
+        };
+        let cp: SectorCheckpoint = match base64_to_checkpoint_bytes(&key, &b64)
+            .and_then(|raw_cp| decode_sector_checkpoint(&key, &raw_cp))
+        {
+            Ok(c) => c,
+            Err(err) => {
+                if strict {
+                    return Err(err);
+                }
+                errors.push(CheckpointError {
+                    sector: key,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
         if cp.tick > total_ticks {
-            return Err(Ibr2Error::CheckpointTickOutOfBounds {
+            let err = Ibr2Error::CheckpointTickOutOfBounds {
                 sector,
                 tick: cp.tick,
                 total_ticks,
+            };
+            if strict {
+                return Err(err);
+            }
+            errors.push(CheckpointError {
+                sector: key,
+                error: err.to_string(),
             });
+            continue;
         }
         if let Some(prev) = prev_tick
             && cp.tick < prev
         {
-            return Err(Ibr2Error::NonMonotonicCheckpoint {
+            let err = Ibr2Error::NonMonotonicCheckpoint {
                 sector,
                 tick: cp.tick,
                 prev_tick: prev,
+            };
+            if strict {
+                return Err(err);
+            }
+            errors.push(CheckpointError {
+                sector: key,
+                error: err.to_string(),
             });
+            continue;
         }
         prev_tick = Some(cp.tick);
         out.push(CheckpointSummary {
@@ -315,14 +382,33 @@ fn decode_and_verify_checkpoints(
             vfx_rng_hex: format_hex32(cp.vfx_rng_state),
         });
     }
-    Ok(out)
+    Ok((out, errors))
 }
 
-/// Runs full Iron Bastion domain analysis and validates inline 192 B checkpoints & monotonicity.
+/// Strict domain analysis + inline 192 B checkpoint & monotonicity validation (used by `--check`).
 pub fn analyze_replay(
     unpacked: &UnpackedReplay,
     source_kind: &str,
     source_path: &str,
+) -> Result<ReplayAnalysis, Ibr2Error> {
+    analyze_replay_inner(unpacked, source_kind, source_path, true)
+}
+
+/// Tolerant inspector analysis matching Node `decodeInlineCheckpoints` (records corrupt checkpoints
+/// in `checkpoint_errors` instead of aborting — used by `--summary`, `--domain`, `--json`).
+pub fn inspect_replay(
+    unpacked: &UnpackedReplay,
+    source_kind: &str,
+    source_path: &str,
+) -> Result<ReplayAnalysis, Ibr2Error> {
+    analyze_replay_inner(unpacked, source_kind, source_path, false)
+}
+
+fn analyze_replay_inner(
+    unpacked: &UnpackedReplay,
+    source_kind: &str,
+    source_path: &str,
+    strict_checkpoints: bool,
 ) -> Result<ReplayAnalysis, Ibr2Error> {
     let d = &unpacked.decoded;
     let n = d.total_ticks as usize;
@@ -420,7 +506,8 @@ pub fn analyze_replay(
     let packed_bytes = unpacked.packed_bytes;
     let soa_bytes = n * IBR2_BYTES_PER_TICK;
     let input_device = meta_str(&d.meta, "inputDevice", "n/a");
-    let checkpoints = decode_and_verify_checkpoints(&d.meta, d.total_ticks, tick_hz)?;
+    let (checkpoints, checkpoint_errors) =
+        decode_and_verify_checkpoints(&d.meta, d.total_ticks, tick_hz, strict_checkpoints)?;
 
     Ok(ReplayAnalysis {
         source: SourceInfo {
@@ -509,6 +596,7 @@ pub fn analyze_replay(
             debris_budget_mode: d.debris_budget_mode,
         },
         checkpoints,
+        checkpoint_errors,
     })
 }
 
@@ -554,6 +642,14 @@ pub fn format_short_summary(a: &ReplayAnalysis) -> String {
             .map(|c| format!("S{}@t={} (score={})", c.sector, c.tick, c.score))
             .collect();
         lines.push(format!("Checkpoints : {}", cps.join(", ")));
+    }
+    if !a.checkpoint_errors.is_empty() {
+        let errs: Vec<String> = a
+            .checkpoint_errors
+            .iter()
+            .map(|e| format!("S{}: {}", e.sector, e.error))
+            .collect();
+        lines.push(format!("CP Warnings : {}", errs.join("; ")));
     }
     lines.join("\n")
 }
@@ -652,8 +748,9 @@ pub fn format_domain_summary(a: &ReplayAnalysis) -> String {
         ),
         format!("└─ Checkpoints Secteur 192 o ({})", a.checkpoints.len()),
     ];
+    let total_cp_rows = a.checkpoints.len() + a.checkpoint_errors.len();
     for (idx, cp) in a.checkpoints.iter().enumerate() {
-        let branch = if idx + 1 == a.checkpoints.len() {
+        let branch = if idx + 1 == total_cp_rows {
             "└─"
         } else {
             "├─"
@@ -677,6 +774,14 @@ pub fn format_domain_summary(a: &ReplayAnalysis) -> String {
             cp.enemies_spawned,
             cp.bgm_track_key.unwrap_or("none")
         ));
+    }
+    for (idx, err) in a.checkpoint_errors.iter().enumerate() {
+        let branch = if a.checkpoints.len() + idx + 1 == total_cp_rows {
+            "└─"
+        } else {
+            "├─"
+        };
+        lines.push(format!("   {branch} S{} [ERROR] {}", err.sector, err.error));
     }
     lines.join("\n")
 }

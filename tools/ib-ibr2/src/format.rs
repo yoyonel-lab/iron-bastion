@@ -403,9 +403,26 @@ pub fn unpack_ibr2_bytes(input: &[u8]) -> Result<UnpackedReplay, Ibr2Error> {
     })
 }
 
-/// Encodes a `DecodedReplay` back to canonical raw `IBR2` bytes (used for round-trip verification).
+/// Encodes a `DecodedReplay` into valid raw `IBR2` bytes using strict header invariants.
+///
+/// Note: `meta` JSON key order and float formatting follow `serde_json` (`BTreeMap`) rather than
+/// JS `JSON.stringify` insertion order, so re-encoding a decoded JS replay is semantically equal
+/// but not guaranteed byte-identical when `meta` keys are unsorted or contain floats.
 pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
     let n = rec.total_ticks as usize;
+    if (rec.header_flags & !IBR2_HEADER_FLAG_MASK) != 0 {
+        return Err(Ibr2Error::InvalidHeaderFlags {
+            got: rec.header_flags,
+        });
+    }
+    if !(1..=3).contains(&rec.start_level) {
+        return Err(Ibr2Error::InvalidStartLevel {
+            got: rec.start_level,
+        });
+    }
+    if rec.tick_hz != IBR2_TICK_HZ {
+        return Err(Ibr2Error::InvalidTickHz { got: rec.tick_hz });
+    }
     if rec.total_ticks > IBR2_MAX_TICKS {
         return Err(Ibr2Error::TotalTicksOutOfBounds {
             got: rec.total_ticks,
@@ -451,17 +468,9 @@ pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
     let crc = compute_crc32(&out[IBR2_HEADER_BYTES..]);
     out[0..4].copy_from_slice(&IBR2_MAGIC.to_le_bytes());
     out[4] = IBR2_VERSION;
-    out[5] = rec.header_flags & IBR2_HEADER_FLAG_MASK;
-    out[6] = if rec.start_level == 2 || rec.start_level == 3 {
-        rec.start_level
-    } else {
-        1
-    };
-    out[7] = if rec.tick_hz > 0 {
-        rec.tick_hz
-    } else {
-        IBR2_TICK_HZ
-    };
+    out[5] = rec.header_flags;
+    out[6] = rec.start_level;
+    out[7] = rec.tick_hz;
     out[8..12].copy_from_slice(&rec.seed.to_le_bytes());
     out[12..16].copy_from_slice(&rec.total_ticks.to_le_bytes());
     out[16..20].copy_from_slice(&rec.build_hash.to_le_bytes());

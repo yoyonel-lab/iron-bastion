@@ -2,7 +2,10 @@ use std::fmt;
 
 #[derive(Debug)]
 pub enum Ibr2Error {
-    Io(String),
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
     PayloadTooLarge {
         limit: usize,
     },
@@ -69,7 +72,7 @@ pub enum Ibr2Error {
 impl fmt::Display for Ibr2Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(msg) => write!(f, "I/O error: {msg}"),
+            Self::Io { path, source } => write!(f, "I/O error ({path}): {source}"),
             Self::PayloadTooLarge { limit } => {
                 write!(f, "IBR2 payload exceeds safety limit ({limit} bytes)")
             }
@@ -129,4 +132,11 @@ impl fmt::Display for Ibr2Error {
     }
 }
 
-impl std::error::Error for Ibr2Error {}
+impl std::error::Error for Ibr2Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}

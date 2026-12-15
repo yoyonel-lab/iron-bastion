@@ -5,7 +5,10 @@ pub mod checkpoint;
 pub mod error;
 pub mod format;
 
-pub use analysis::{ReplayAnalysis, analyze_replay, format_domain_summary, format_short_summary};
+pub use analysis::{
+    CheckpointError, ReplayAnalysis, analyze_replay, format_domain_summary, format_short_summary,
+    inspect_replay,
+};
 pub use checkpoint::{
     SECTOR_CHECKPOINT_B64_LEN, SECTOR_CHECKPOINT_BYTES, SECTOR_CHECKPOINT_MAGIC, SectorCheckpoint,
     base64_to_checkpoint_bytes, decode_sector_checkpoint,

@@ -1117,5 +1117,5 @@ tasks:
   tools:ibr2:bench:
     desc: Benchmark A/B reproductible (warm, multi-itérations) Node inspect_ibr2.mjs vs Rust ib-ibr2 (wall-time med/p95 + RSS KB)
     cmds:
-      - task: tools:build
+      - cargo build --manifest-path tools/Cargo.toml --release
       - python3 ./scripts/bench_ibr2_ab.py {{.CLI_ARGS}}

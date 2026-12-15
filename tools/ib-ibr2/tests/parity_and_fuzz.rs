@@ -14,8 +14,8 @@ use ib_ibr2::{
     DecodedReplay, IBR2_HEADER_BYTES, IBR2_MAGIC, IBR2_MAX_DECOMPRESSED_BYTES, IBR2_MAX_TICKS,
     IBR2_TICK_HZ, IBR2_VERSION, Ibr2Error, SECTOR_CHECKPOINT_BYTES, SECTOR_CHECKPOINT_MAGIC,
     analyze_replay, compute_crc32, decode_replay_binary, decode_sector_checkpoint,
-    encode_replay_binary, format_short_summary, hash_build_tag, scan_lifecycle_flags,
-    unpack_ibr2_bytes,
+    encode_replay_binary, format_short_summary, hash_build_tag, inspect_replay,
+    scan_lifecycle_flags, unpack_ibr2_bytes,
 };
 
 fn repo_root() -> PathBuf {
@@ -52,8 +52,10 @@ fn unit_crc32_and_hash_build_tag_match_spec() {
 }
 
 #[test]
-fn unit_roundtrip_delta16_extremes_and_lifecycle_flags() {
+fn unit_roundtrip_delta16_extremes_and_strict_encoder_guards() {
     let mut meta = Map::new();
+    // Unsorted keys + float value to verify semantic roundtrip integrity
+    meta.insert("zRatio".to_owned(), serde_json::json!(1.5));
     meta.insert(
         "buildVersion".to_owned(),
         Value::String("0.26.0".to_owned()),
@@ -90,11 +92,32 @@ fn unit_roundtrip_delta16_extremes_and_lifecycle_flags() {
     assert_eq!(dec.debris_budget_mode, "mobile");
     assert!(!dec.jump_to_boss);
     assert!(dec.fixed_visual_step);
+    assert_eq!(dec.meta.get("zRatio").and_then(Value::as_f64), Some(1.5));
     assert_eq!(dec.sx, rec.sx);
     assert_eq!(dec.sy, rec.sy);
     assert_eq!(dec.boost, rec.boost);
     assert_eq!(dec.brake, rec.brake);
     assert_eq!(dec.flags, rec.flags);
+
+    // Strict encoder rejects invalid header invariants (matches decoder policy)
+    let mut bad_level = rec.clone();
+    bad_level.start_level = 4;
+    assert!(matches!(
+        encode_replay_binary(&bad_level),
+        Err(Ibr2Error::InvalidStartLevel { got: 4 })
+    ));
+    let mut bad_hz = rec.clone();
+    bad_hz.tick_hz = 120;
+    assert!(matches!(
+        encode_replay_binary(&bad_hz),
+        Err(Ibr2Error::InvalidTickHz { got: 120 })
+    ));
+    let mut bad_flags = rec.clone();
+    bad_flags.header_flags = 0x80;
+    assert!(matches!(
+        encode_replay_binary(&bad_flags),
+        Err(Ibr2Error::InvalidHeaderFlags { got: 0x80 })
+    ));
 
     let lc = scan_lifecycle_flags(&dec.flags);
     assert_eq!(lc.skip_ticks, 3); // 0x0040, 0x0640, 0x0fff
@@ -346,14 +369,20 @@ fn corruption_truncation_bitflip_and_header_guards_never_panic() {
         assert!(decode_replay_binary(&raw[..step]).is_err());
     }
 
-    // 2. Single-bit flips across header & payload positions must fail cleanly
-    for pos in (0..raw.len()).step_by(97) {
-        let mut mutated = raw.clone();
-        mutated[pos] ^= 0x01;
-        assert!(
-            decode_replay_binary(&mutated).is_err(),
-            "bit flip at offset {pos} must be rejected"
-        );
+    // 2. Single-bit flips across all 4 fixtures: every payload byte is covered by CRC32
+    //    and every header byte is strictly validated or length/CRC-coupled, so flips must fail.
+    for (name, path) in fixture_paths() {
+        let fix_unpacked =
+            unpack_ibr2_bytes(&fs::read(&path).expect("read fixture")).expect("unpack");
+        let fix_raw = &fix_unpacked.raw;
+        for pos in (0..fix_raw.len()).step_by(251) {
+            let mut mutated = fix_raw.clone();
+            mutated[pos] ^= 0x01;
+            assert!(
+                decode_replay_binary(&mutated).is_err(),
+                "{name}: bit flip at offset {pos} must be rejected"
+            );
+        }
     }
 
     // 3. Explicit header invariant rejections
@@ -507,12 +536,39 @@ fn checkpoint_nan_oob_and_non_monotonic_rejected() {
         cps.insert("3".to_owned(), s2);
     }
     let err = analyze_replay(&unpacked, "file", "swapped.ibr2")
-        .expect_err("swapped checkpoints must fail monotonicity check");
+        .expect_err("swapped checkpoints must fail strict monotonicity check");
     assert!(matches!(err, Ibr2Error::NonMonotonicCheckpoint { .. }));
+
+    // Inspector mode (`inspect_replay` / `--summary` / `--json`) stays tolerant like Node:
+    // keeps valid S2 entry and reports S3 monotonicity issue in `checkpoint_errors` (exit 0).
+    let inspected = inspect_replay(&unpacked, "file", "swapped.ibr2")
+        .expect("tolerant inspector must not abort on non-monotonic checkpoint");
+    assert_eq!(inspected.checkpoints.len(), 1);
+    assert_eq!(inspected.checkpoint_errors.len(), 1);
+    assert_eq!(inspected.checkpoint_errors[0].sector, "3");
+
+    // CLI contract: `--check` fails (exit 1) while `--json` succeeds (exit 0) with checkpointErrors
+    let bin_path = env!("CARGO_BIN_EXE_ib-ibr2");
+    let raw_corrupt = encode_replay_binary(&unpacked.decoded).expect("re-encode swapped");
+    let tmp_file = std::env::temp_dir().join("ib-ibr2-swapped-cp.ibr2");
+    fs::write(&tmp_file, &raw_corrupt).expect("write temp corrupt replay");
+    let check_out = Command::new(bin_path)
+        .args(["--check", &tmp_file.to_string_lossy()])
+        .output()
+        .expect("run ib-ibr2 --check");
+    assert!(!check_out.status.success(), "--check must exit non-zero");
+    let json_out = Command::new(bin_path)
+        .args(["--json", &tmp_file.to_string_lossy()])
+        .output()
+        .expect("run ib-ibr2 --json");
+    assert!(json_out.status.success(), "--json inspector must exit 0");
+    let parsed: Value = serde_json::from_slice(&json_out.stdout).expect("parse inspector JSON");
+    assert_eq!(parsed["checkpointErrors"].as_array().map(Vec::len), Some(1));
+    let _ = fs::remove_file(&tmp_file);
 }
 
 #[test]
-fn fuzz_500_deterministic_random_buffers_never_panic() {
+fn robustness_500_deterministic_random_buffers_never_panic() {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut next_u64 = || {
         state ^= state << 13;

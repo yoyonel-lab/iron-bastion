@@ -116,7 +116,7 @@ pub fn base64_to_checkpoint_bytes(
         });
     }
     let mut out = [0u8; SECTOR_CHECKPOINT_BYTES];
-    for (idx, chunk) in raw.chunks_exact(4).enumerate() {
+    for (idx, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
         let a = b64_val(chunk[0]).ok_or_else(|| Ibr2Error::InvalidCheckpoint {
             sector: sector.to_owned(),
             reason: "invalid base64 character".to_owned(),
