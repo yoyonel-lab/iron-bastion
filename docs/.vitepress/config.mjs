@@ -163,6 +163,10 @@ export default withMermaid(
               link: '/explanation/ombres-raytracing-groundtruth-et-pistes',
             },
             {
+              text: 'Métriques Frontière RT 16 SPP (30 Preuves)',
+              link: '/explanation/audit-metriques-frontiere-ombres-16spp',
+            },
+            {
               text: 'Cache Texture GPU & Méthodologie Bench',
               link: '/explanation/gpu-cache-texture-et-methodologie-bench',
             },

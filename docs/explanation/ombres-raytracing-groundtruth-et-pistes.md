@@ -158,6 +158,7 @@ Quatre architectures majeures ont été évaluées face aux contraintes réelles
 
 ## 6. Voir Aussi
 
+- [Audit Visuel des Métriques Frontière RT 16 SPP (±3 px) & Ombres Fines](./audit-metriques-frontiere-ombres-16spp.md) — **30 preuves visuelles**, benchmark multi-thread `worker_threads` (`3.09×` speedup), calibration duale PBR/Eau et commande `task probe:shadows:rt`.
 - [Ombres Portées Statiques, Boss Low-Poly & Poisson Stratifié IGN](./static-shadows.md) — architecture complète du bake périodique `355 m`, passe Boss `1 DC` et Shadow Inspector `F6`.
 - [Ambient Occlusion PBR (3 Couches)](./ambient-occlusion-pbr.md) — pourquoi l'AO `R8` fonctionne en UV2 par archétype (invariance à la rotation) contrairement aux ombres directionnelles du soleil.
 - [Cache Texture GPU & Méthodologie Bench](./gpu-cache-texture-et-methodologie-bench.md) — impact bande passante Mali-G610 des taps PCF vs texture `R8` bilinéaire.
