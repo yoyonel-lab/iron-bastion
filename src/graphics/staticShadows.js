@@ -667,8 +667,11 @@ export function createStaticShadowSystem(renderer, settings) {
           mapHeight: renderTarget.height,
         });
     U.uStaticShadowMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
-    const nOff = tuning.normalOffset ?? clamp(Math.max(fit.texelU, fit.texelV) * 2.1, 0.28, 0.56);
-    U.uStaticShadowBias.value.set(nOff, tuning.depthBias ?? 0.00155);
+    const maxTexel = Math.max(fit.texelU, fit.texelV);
+    const nOff = tuning.normalOffset ?? clamp(maxTexel * 0.72, 0.08, 0.24);
+    const depthBiasM = activeSpec.depth24 ? 0.1 : 0.16;
+    const dBias = tuning.depthBias ?? clamp(depthBiasM / Math.max(20, shadowCamera.far), 0.00022, 0.0012);
+    U.uStaticShadowBias.value.set(nOff, dBias);
     const [prevT, prevAC, prevSc] = [
       renderer.getRenderTarget?.() ?? null,
       renderer.autoClear,
