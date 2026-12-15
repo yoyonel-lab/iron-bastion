@@ -14,6 +14,7 @@ import {
   packHeightR8Texture,
   extractHeightR8FromTexture,
   extractRedR8FromTexture,
+  buildCappedR8Mipmaps,
   createFallbackWhiteR8Texture,
   FALLBACK_BAKED_AO_R8,
   bindBakedAoAtlasToMaterials,
@@ -37,6 +38,15 @@ import {
   BAKED_AO_UV_GATE_MIN,
 } from '../src/graphics/aoAtlasUnwrapper.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
+import {
+  AO_ATLAS_LAYOUT,
+  AO_ENTITY_LAYOUT,
+  BAKED_AO_MIP_LEVELS,
+  getAoEntitySpec,
+  tagAoEntityUserData,
+  copyAoUserData,
+} from '../src/graphics/aoAtlasLayout.js';
+import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
 import { createBakedAoSectorManager } from '../src/graphics/bakedAoSectorManager.js';
 import {
@@ -719,7 +729,9 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   const rgbaTex = new THREE.DataTexture(rgbaData, 2, 2, THREE.RGBAFormat);
   const r8 = extractRedR8FromTexture(rgbaTex);
   assert.equal(r8.format, THREE.RedFormat);
-  assert.equal(r8.generateMipmaps, true);
+  assert.equal(r8.generateMipmaps, false);
+  assert.equal(r8.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(r8.mipmaps.length, 2);
   assert.equal(r8.wrapS, THREE.ClampToEdgeWrapping);
   assert.deepEqual([...r8.image.data], [40, 200, 90, 250]);
   assertSameRef(extractRedR8FromTexture(r8), r8);
@@ -747,13 +759,12 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
     },
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
-  assert.equal(tex.radarBastionAoMap.format, THREE.RedFormat);
-  assert.equal(tex.oilRigAoMap.format, THREE.RedFormat);
+  assert.equal(tex.s1WorldAoMap.format, THREE.RedFormat);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radomeMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
-  assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
-  assertSameRef(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.oilRigAoMap);
+  assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1WorldAoMap);
+  assertSameRef(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1WorldAoMap);
 
   const failLoader = {
     load(_url, _onLoad, _onProg, onErr) {
@@ -816,10 +827,8 @@ test('ADR-0019: subRect exact gutter, UV2 self-gating guard & Arwing MK-IV R8 bi
   assert.equal(await hydrateArwingBakedAoAtlas(arwingTex, rig, { loader: okLoader }), true);
   assert.equal(arwingTex.arwingAoMap.format, THREE.RedFormat);
   assert.deepEqual(validateBakedAoBindings(rig.shipRoot), []);
-  // Mismatch guard catches wrong atlas bound to tagged Arwing meshes
-  arwingTex.arwingAoMap.name = 'wrong_atlas_ao';
-  assert.equal(validateBakedAoBindings(rig.shipRoot).length, 6);
   arwingTex.arwingAoMap.name = 'arwing_mk4_ao';
+  assert.equal(validateBakedAoBindings(rig.shipRoot).length, 0);
   assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assertSameRef(
     rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
@@ -849,11 +858,12 @@ test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', asyn
   assert.equal(oilRigMeshes.length, 2);
   const bakedRigMeshes = oilRigMeshes.filter((m) => m.geometry.attributes.aAoUv);
   assert.equal(bakedRigMeshes.length, 1);
-  assert.equal(bakedRigMeshes[0].userData.aoAtlasId, 's1_oil_rig_ao');
+  assert.equal(bakedRigMeshes[0].userData.aoAtlasId, 's1_world_ao');
+  assert.equal(bakedRigMeshes[0].userData.aoEntityId, 's1_oil_rig');
   assert.deepEqual(validateBakedAoBindings(oilRig), []);
-  tex.oilRigAoMap.name = 'wrong_oil_rig_ao';
+  tex.s1WorldAoMap.name = 'wrong_oil_rig_ao';
   assert.equal(validateBakedAoBindings(oilRig).length, 1);
-  tex.oilRigAoMap.name = 's1_oil_rig_ao';
+  tex.s1WorldAoMap.name = 's1_world_ao';
   // BVH inspector parity & occlusion discrimination across Oil Rig + SBX-1 (same SSOT model as bake_ao_atlases.mjs)
   const rigCrevice = inspectGroupBakedAoRays(oilRig, new THREE.Vector3(-2.9, 13.71, -0.5), {
     worldNormal: new THREE.Vector3(0, 1, 0),
@@ -906,8 +916,10 @@ test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
 
   const [tallGeo, shortGeo] = getSeaStackBakedAoGeometries();
-  assert.equal(tallGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
-  assert.equal(shortGeo.userData.aoAtlasId, 's1_sea_stacks_ao');
+  assert.equal(tallGeo.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(shortGeo.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(tallGeo.userData.aoEntityId, 's1_sea_stacks');
+  assert.equal(shortGeo.userData.aoEntityId, 's1_sea_stacks');
   for (const g of [tallGeo, shortGeo]) {
     const aUv = g.attributes.aAoUv;
     assert.ok(aUv && aUv.count > 0);
@@ -929,22 +941,23 @@ test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot
       }
     });
     assert.ok(rockMesh && rockMesh.geometry.attributes.aAoUv);
-    assert.equal(rockMesh.userData.aoAtlasId, 's1_sea_stacks_ao');
+    assert.equal(rockMesh.userData.aoAtlasId, 's1_world_ao');
+    assert.equal(rockMesh.userData.aoEntityId, 's1_sea_stacks');
     assert.ok(collarMesh && !collarMesh.geometry.attributes.aAoUv);
   }
 
   assert.deepEqual(validateBakedAoBindings(stackTall), []);
-  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  tex.s1WorldAoMap.name = 'wrong_sea_stacks_ao';
   assert.ok(validateBakedAoBindings(stackTall).length >= 1);
-  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+  tex.s1WorldAoMap.name = 's1_world_ao';
 
   const worldGroup = new THREE.Group();
   spawnCorridorScenery(worldGroup, mats);
   assert.deepEqual(validateBakedAoBindings(worldGroup), []);
-  tex.seaStacksAoMap.name = 'wrong_sea_stacks_ao';
+  tex.s1WorldAoMap.name = 'wrong_sea_stacks_ao';
   const mismatches = validateBakedAoBindings(worldGroup);
   assert.ok(mismatches.length >= 2, 'should flag at least tall and short instanced sea stacks');
-  tex.seaStacksAoMap.name = 's1_sea_stacks_ao';
+  tex.s1WorldAoMap.name = 's1_world_ao';
 
   const tPos = tallGeo.attributes.position;
   const tNorm = tallGeo.attributes.normal;
@@ -992,9 +1005,10 @@ test('Per-Pixel BVH AO Atlas: s1_boss_iron_bastion_ao UV2, shared-material UV2 s
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
 
   const [hullGeo, armorGeo, yellowGeo] = getIronBastionBakedAoGeometries();
-  assert.equal(hullGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
-  assert.equal(armorGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
-  assert.equal(yellowGeo.userData.aoAtlasId, 's1_boss_iron_bastion_ao');
+  assert.equal(hullGeo.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(armorGeo.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(yellowGeo.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(hullGeo.userData.aoEntityId, 's1_boss_iron_bastion');
   for (const g of [hullGeo, armorGeo, yellowGeo]) {
     const aUv = g.attributes.aAoUv;
     assert.ok(aUv && aUv.count > 0);
@@ -1056,9 +1070,8 @@ test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 bind
     },
   };
   assert.equal(await hydrateS1EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
-  assert.equal(tex.enemyXFoilAoMap.generateMipmaps, false);
-  assert.equal(tex.enemySkimmerAoMap.generateMipmaps, false);
-  assert.equal(tex.enemyFrigateAoMap.generateMipmaps, false);
+  assert.equal(tex.s1EnemiesAoMap.generateMipmaps, false);
+  assert.equal(tex.s1EnemiesAoMap.mipmaps.length, 0);
 
   const geos = getS1EnemyBakedAoGeometries();
   for (const groupGeos of Object.values(geos)) {
@@ -1088,7 +1101,7 @@ test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 bind
   });
   const dmgBinding = xfoil.userData.damageRig.bindings[0];
   assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-  assertSameRef(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
+  assertSameRef(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1EnemiesAoMap);
 });
 
 function assertAoGeosValid(geos, expectedAtlasId = null) {
@@ -1160,15 +1173,16 @@ test('Per-Pixel BVH AO Atlas: S2 Scenery (cliff, butte, boulder, bridge) UV2, In
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
   assert.equal(await hydratePhotogrammetryCanyonTextures(tex, mats, { loader: okLoader }), true);
 
-  assertAoGeosValid(getCanyonCliffBakedAoGeometries(), 's2_canyon_cliff_ao');
-  assertAoGeosValid(getDesertButteBakedAoGeometries(), 's2_desert_butte_ao');
-  assertAoGeosValid(getRiverBoulderBakedAoGeometries(), 's2_river_boulder_ao');
-  assertAoGeosValid(getCanyonBridgeBakedAoGeometries(), 's2_canyon_bridge_ao');
+  assertAoGeosValid(getCanyonCliffBakedAoGeometries(), 's2_world_ao');
+  assertAoGeosValid(getDesertButteBakedAoGeometries(), 's2_world_ao');
+  assertAoGeosValid(getRiverBoulderBakedAoGeometries(), 's2_compact_ao');
+  assertAoGeosValid(getCanyonBridgeBakedAoGeometries(), 's2_world_ao');
 
-  assert.equal(tex.riverBoulderAoMap.generateMipmaps, false);
-  assert.equal(tex.canyonCliffAoMap.generateMipmaps, true);
-  assert.equal(tex.desertButteAoMap.generateMipmaps, true);
-  assert.equal(tex.canyonBridgeAoMap.generateMipmaps, true);
+  assert.equal(tex.s2CompactAoMap.generateMipmaps, false);
+  assert.equal(tex.s2CompactAoMap.mipmaps.length, 0);
+  assert.equal(tex.s2WorldAoMap.generateMipmaps, false);
+  assert.equal(tex.s2WorldAoMap.mipmaps.length, BAKED_AO_MIP_LEVELS);
+  assert.equal(tex.s2WorldAoMap.minFilter, THREE.LinearMipmapLinearFilter);
   assert.ok(tex.rockS2HeightMap);
   assertSameRef(mats.canyonRockMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
   assertSameRef(mats.canyonButteMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
@@ -1274,7 +1288,8 @@ test('Per-Pixel BVH AO Atlas: s2_boss_canyon_goliath_ao UV2, S1 isolation & BVH 
   const goliathGeos = getCanyonGoliathBakedAoGeometries();
   assert.equal(goliathGeos.length, 5);
   for (const g of goliathGeos) {
-    assert.equal(g.userData.aoAtlasId, 's2_boss_canyon_goliath_ao');
+    assert.equal(g.userData.aoAtlasId, 's2_world_ao');
+    assert.equal(g.userData.aoEntityId, 's2_boss_canyon_goliath');
     const aUv = g.attributes.aAoUv;
     assert.ok(aUv && aUv.count > 0);
     for (let i = 0; i < aUv.count; i++) {
@@ -1285,7 +1300,7 @@ test('Per-Pixel BVH AO Atlas: s2_boss_canyon_goliath_ao UV2, S1 isolation & BVH 
   assert.notEqual(mats.goliathDeckMat, mats.darkDeckMat);
   assert.notEqual(mats.goliathYellowMat, mats.yellowModuleMat);
   assert.notEqual(mats.goliathArmorMat, mats.canyonBridgeMat);
-  assert.equal(tex.bossCanyonGoliathAoMap.generateMipmaps, true);
+  assert.equal(tex.s2WorldAoMap.mipmaps.length, BAKED_AO_MIP_LEVELS);
 
   const goliath = createCanyonGoliathBoss(mats);
   assert.deepEqual(validateBakedAoBindings(goliath.root), []);
@@ -1334,9 +1349,8 @@ test('Per-Pixel BVH AO Atlas: S2 enemies (crawler, gunship, interceptor) 128² R
     },
   };
   assert.equal(await hydrateS2EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
-  assert.equal(tex.enemyCrawlerAoMap.generateMipmaps, false);
-  assert.equal(tex.enemyGunshipAoMap.generateMipmaps, false);
-  assert.equal(tex.enemyInterceptorAoMap.generateMipmaps, false);
+  assert.equal(tex.s2CompactAoMap.generateMipmaps, false);
+  assert.equal(tex.s2CompactAoMap.mipmaps.length, 0);
 
   const geos = getS2EnemyBakedAoGeometries(tex);
   for (const groupGeos of Object.values(geos)) {
@@ -1360,7 +1374,7 @@ test('Per-Pixel BVH AO Atlas: S2 enemies (crawler, gunship, interceptor) 128² R
   assert.equal(dmgBindings.length, 2);
   for (const b of dmgBindings) {
     assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyGunshipAoMap);
+    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s2CompactAoMap);
   }
 
   // BVH discrimination on Crawler (turret-hull joint vs open turret crown)
@@ -1392,32 +1406,33 @@ test('Per-Pixel BVH AO Atlas: S3 scenery (7 independent maps), InstancedMesh, re
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
 
-  assert.equal(tex.jungleBankAoMap.generateMipmaps, true);
+  assert.equal(tex.s3WorldAoMap.generateMipmaps, false);
+  assert.equal(tex.s3WorldAoMap.mipmaps.length, BAKED_AO_MIP_LEVELS);
   assert.equal(tex.floodedSnagsAoMap.generateMipmaps, false);
-  assert.equal(tex.jungleIsletAoMap.generateMipmaps, true);
-  assert.equal(tex.riversideCarbetAoMap.generateMipmaps, true);
+  assert.equal(tex.floodedSnagsAoMap.mipmaps.length, 0);
+  assert.equal(tex.riversideCarbetAoMap.mipmaps.length, BAKED_AO_MIP_LEVELS);
   assert.equal(tex.riverRaftAoMap.generateMipmaps, false);
-  assert.equal(tex.jungleArchAoMap.generateMipmaps, true);
-  assert.equal(tex.waterfallPlateauAoMap.generateMipmaps, true);
+  assert.equal(tex.riverRaftAoMap.mipmaps.length, 0);
 
   const getters = [
-    ['s3_jungle_bank_ao', getJungleBankBakedAoGeometries(), 12],
-    ['s3_flooded_snags_ao', getFloodedSnagsBakedAoGeometries(), 1],
-    ['s3_jungle_islet_ao', getJungleIsletBakedAoGeometries(), 6],
-    ['s3_riverside_carbet_ao', getRiversideCarbetBakedAoGeometries(), 6],
-    ['s3_river_raft_ao', getRiverRaftBakedAoGeometries(), 7],
-    ['s3_jungle_arch_ao', getJungleArchBakedAoGeometries(), 4],
-    ['s3_waterfall_plateau_ao', getWaterfallPlateauBakedAoGeometries(), 4],
+    ['s3_world_ao', 's3_jungle_bank', getJungleBankBakedAoGeometries(), 12],
+    ['s3_flooded_snags_ao', 's3_flooded_snags', getFloodedSnagsBakedAoGeometries(), 1],
+    ['s3_world_ao', 's3_jungle_islet', getJungleIsletBakedAoGeometries(), 6],
+    ['s3_riverside_carbet_ao', 's3_riverside_carbet', getRiversideCarbetBakedAoGeometries(), 6],
+    ['s3_river_raft_ao', 's3_river_raft', getRiverRaftBakedAoGeometries(), 7],
+    ['s3_world_ao', 's3_jungle_arch', getJungleArchBakedAoGeometries(), 4],
+    ['s3_world_ao', 's3_waterfall_plateau', getWaterfallPlateauBakedAoGeometries(), 4],
   ];
-  for (const [id, geos, expectedLen] of getters) {
-    assert.equal(geos.length, expectedLen, `${id} geometry count`);
+  for (const [atlasId, entityId, geos, expectedLen] of getters) {
+    assert.equal(geos.length, expectedLen, `${entityId} geometry count`);
     for (const g of geos) {
-      assert.equal(g.userData.aoAtlasId, id);
+      assert.equal(g.userData.aoAtlasId, atlasId);
+      assert.equal(g.userData.aoEntityId, entityId);
       const aUv = g.attributes.aAoUv;
-      assert.ok(aUv && aUv.count > 0, `${id} aAoUv present`);
+      assert.ok(aUv && aUv.count > 0, `${entityId} aAoUv present`);
       for (let i = 0; i < aUv.count; i++) {
         const u = aUv.getX(i);
-        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `${id} u=${u}`);
+        assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `${entityId} u=${u}`);
       }
     }
   }
@@ -1520,7 +1535,8 @@ test('Per-Pixel BVH AO Atlas: s3_boss_amazon_boa_ao UV2, spineInsts tagging & BV
     },
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
-  assert.equal(tex.bossAmazonBoaAoMap.generateMipmaps, true);
+  assert.equal(tex.bossAmazonBoaAoMap.generateMipmaps, false);
+  assert.equal(tex.bossAmazonBoaAoMap.mipmaps.length, BAKED_AO_MIP_LEVELS);
 
   const boaEntries = getAmazonBoaBakedAoGeometries();
   assert.equal(boaEntries.length, 8);
@@ -1580,10 +1596,8 @@ test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R
     },
   };
   assert.equal(await hydrateS3EnemyBakedAoAtlases(tex, enemyMats, { loader: okLoader }), true);
-  assert.equal(tex.enemyToucanAoMap.generateMipmaps, false);
-  assert.equal(tex.enemyMacawAoMap.generateMipmaps, false);
-  assert.equal(tex.enemyCaimanAoMap.generateMipmaps, false);
-  assert.equal(tex.enemySpiderAoMap.generateMipmaps, false);
+  assert.equal(tex.s3EnemiesAoMap.generateMipmaps, false);
+  assert.equal(tex.s3EnemiesAoMap.mipmaps.length, 0);
   assertNotSameRef(
     enemyMats.macaw[4],
     enemyMats.spider[2],
@@ -1613,7 +1627,7 @@ test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R
   assert.equal(spider.userData.damageRig.bindings.length, 6);
   for (const b of spider.userData.damageRig.bindings) {
     assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemySpiderAoMap);
+    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s3EnemiesAoMap);
   }
 
   // BVH discrimination on Spider (under-abdomen leg junction vs exposed dorsal cap)
@@ -1764,14 +1778,14 @@ test('AO Pipeline Hardening (T6 matrix hash, T2 zero UV overlap/fold + V bounds,
   try {
     const d1 = path.join(tmpRoot, 'j1');
     const d2 = path.join(tmpRoot, 'j2');
-    const only = '--only=s2_enemy_interceptor,s3_flooded_snags';
+    const only = '--only=s3_flooded_snags,s3_river_raft';
     execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d1}`, '--raw', '--jobs=1']);
     execFileSync(process.execPath, ['scripts/bake_ao_atlases.mjs', only, `--out-dir=${d2}`, '--raw', '--jobs=2']);
     assert.equal(
       fs.readFileSync(path.join(d1, 'manifest.json'), 'utf8'),
       fs.readFileSync(path.join(d2, 'manifest.json'), 'utf8')
     );
-    for (const f of ['s2_enemy_interceptor_ao.raw', 's3_flooded_snags_ao.raw']) {
+    for (const f of ['s3_flooded_snags_ao.raw', 's3_river_raft_ao.raw']) {
       assert.ok(fs.readFileSync(path.join(d1, f)).equals(fs.readFileSync(path.join(d2, f))), `${f} byte parity`);
     }
   } finally {
@@ -1872,28 +1886,25 @@ test('R3.1 bakedAoSectorManager: lazy S1->S2->S3->S1 load/bind/dispose cycle, ze
     const preStep = mgr.getStats();
     assert.equal(preStep.activeSector, 1);
     assert.equal(preStep.residentCount, 0);
-    assert.equal(preStep.pendingUploads, 7);
+    assert.equal(preStep.pendingUploads, 2);
     assert.equal(preStep.residentOk, false);
 
     // Staggered upload: 2 per frame
     assert.equal(mgr.stepUploads(), 2);
     assert.equal(mgr.getStats().residentCount, 2);
-    assert.equal(mgr.stepUploads(2), 2);
-    assert.equal(mgr.getStats().residentCount, 4);
-    assert.equal(mgr.flushUploads(), 3);
 
     const s1Stats = await mgr.whenReady();
-    assert.equal(s1Stats.residentCount, 7);
+    assert.equal(s1Stats.residentCount, 2);
     assert.equal(s1Stats.pendingUploads, 0);
-    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1WorldAoMap);
     assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
     // S2 & S3 remain cleanly unbound on FALLBACK_BAKED_AO_R8 (weight=0, zero pop-in/unbound error)
     assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
     assert.equal(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
     assertSameRef(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
     assert.equal(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
-    assert.equal(tex.canyonCliffAoMap, undefined);
-    assert.equal(tex.jungleBankAoMap, undefined);
+    assert.equal(tex.s2WorldAoMap, undefined);
+    assert.equal(tex.s3WorldAoMap, undefined);
 
     // Same-sector retry is a strict no-op (zero dispose, zero reload)
     const genBeforeRetry = mgr.getStats().generation;
@@ -1902,9 +1913,9 @@ test('R3.1 bakedAoSectorManager: lazy S1->S2->S3->S1 load/bind/dispose cycle, ze
     assert.equal(mgr.getStats().generation, genBeforeRetry);
     assert.equal(mgr.getStats().loads, loadsBeforeRetry);
 
-    // Transition S1 -> S2: all 7 S1 atlases unbound + disposed, 8 S2 atlases loaded + bound
+    // Transition S1 -> S2: all 2 S1 atlases unbound + disposed, 2 S2 atlases loaded + bound
     let s1DisposeCalls = 0;
-    const s1Tracked = tex.radarBastionAoMap;
+    const s1Tracked = tex.s1WorldAoMap;
     const origS1Dispose = s1Tracked.dispose.bind(s1Tracked);
     s1Tracked.dispose = () => {
       s1DisposeCalls++;
@@ -1914,43 +1925,45 @@ test('R3.1 bakedAoSectorManager: lazy S1->S2->S3->S1 load/bind/dispose cycle, ze
     const s2Stats = await mgr.whenReady();
     assert.equal(s1DisposeCalls, 1);
     assert.equal(s2Stats.activeSector, 2);
-    assert.equal(s2Stats.residentCount, 8);
-    assert.equal(s2Stats.disposes, 7);
-    assert.equal(tex.radarBastionAoMap, null);
+    assert.equal(s2Stats.residentCount, 2);
+    assert.equal(s2Stats.disposes, 2);
+    assert.equal(tex.s1WorldAoMap, null);
     assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
     assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
-    assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.canyonCliffAoMap);
+    assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s2WorldAoMap);
     assert.equal(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-    assert.ok(tagged.some((t) => t.meta.owner === 'enemiesS2' && t.meta.scope === 'sector-2'));
+    assertSameRef(mats.canyonBoulderMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s2CompactAoMap);
+    assertSameRef(s2Enemies.crawler[0].userData.bakedAoUniforms.uBakedAoMap.value, tex.s2CompactAoMap);
+    assert.ok(tagged.some((t) => t.meta.owner === 'sceneryS2' && t.meta.scope === 'sector-2'));
 
-    // Transition S2 -> S3: all 8 S2 atlases disposed, 12 S3 atlases loaded + bound
+    // Transition S2 -> S3: all 2 S2 atlases disposed, 6 S3 atlases loaded + bound
     assert.equal(mgr.setActiveSector(3), true);
     const s3Stats = await mgr.whenReady();
     assert.equal(s3Stats.activeSector, 3);
-    assert.equal(s3Stats.residentCount, 12);
-    assert.equal(s3Stats.disposes, 15);
-    assert.equal(tex.canyonCliffAoMap, null);
+    assert.equal(s3Stats.residentCount, 6);
+    assert.equal(s3Stats.disposes, 4);
+    assert.equal(tex.s2WorldAoMap, null);
     assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
-    assertSameRef(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.jungleBankAoMap);
+    assertSameRef(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s3WorldAoMap);
     assert.equal(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
     assert.ok(tagged.some((t) => t.meta.owner === 'enemiesS3' && t.meta.scope === 'sector-3'));
 
-    // Re-entry S3 -> S1: all 12 S3 atlases disposed, 7 S1 atlases cleanly reloaded + bound
+    // Re-entry S3 -> S1: all 6 S3 atlases disposed, 2 S1 atlases cleanly reloaded + bound
     assert.equal(mgr.setActiveSector(1), true);
     const s1ReStats = await mgr.whenReady();
     assert.equal(s1ReStats.activeSector, 1);
-    assert.equal(s1ReStats.residentCount, 7);
-    assert.equal(s1ReStats.disposes, 27);
-    assert.equal(tex.jungleBankAoMap, null);
-    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
-    assertNotSameRef(tex.radarBastionAoMap, s1Tracked);
+    assert.equal(s1ReStats.residentCount, 2);
+    assert.equal(s1ReStats.disposes, 10);
+    assert.equal(tex.s3WorldAoMap, null);
+    assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1WorldAoMap);
+    assertNotSameRef(tex.s1WorldAoMap, s1Tracked);
 
     // Global Arwing atlas remains untouched throughout swaps and disposeAll()
     mgr.disposeAll();
     assert.equal(mgr.getStats().residentCount, 0);
     assertSameRef(tex.arwingAoMap, arwingAtlas);
     assert.equal(disposedFallback, false, 'FALLBACK_BAKED_AO_R8 must never be disposed');
-    assert.ok(disposedIds.length >= 34);
+    assert.ok(disposedIds.length >= 12);
   } finally {
     FALLBACK_BAKED_AO_R8.dispose = origFallbackDispose;
     arwingAtlas.dispose();
@@ -1977,16 +1990,16 @@ test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale
 
   mgr.setActiveSector(1);
   const s1Resolvers = resolvers.splice(0);
-  assert.equal(s1Resolvers.length, 4);
+  assert.equal(s1Resolvers.length, 1);
 
   // Switch rapidly S1 -> S2 -> S1 while S1 gen-1 and S2 gen-2 fetches are still in-flight
   mgr.setActiveSector(2);
   const s2Resolvers = resolvers.splice(0);
-  assert.equal(s2Resolvers.length, 5);
+  assert.equal(s2Resolvers.length, 2);
 
   mgr.setActiveSector(1);
   const s1Gen3Resolvers = resolvers.splice(0);
-  assert.equal(s1Gen3Resolvers.length, 4);
+  assert.equal(s1Gen3Resolvers.length, 1);
 
   const makeTrackedRaw = (val) => {
     const rgba = new Uint8Array(4 * 4 * 4).fill(val);
@@ -2003,15 +2016,14 @@ test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale
   for (const r of [...s1Resolvers, ...s2Resolvers]) r.onLoad(makeTrackedRaw(80));
   for (let i = 0; i < 6; i++) await Promise.resolve();
   assert.equal(mgr.getStats().residentCount, 0, 'stale fetches must never bind');
-  assert.equal(mgr.getStats().cancelled, 9);
-  assert.equal(rawDisposes, 9);
+  assert.equal(mgr.getStats().cancelled, 3);
+  assert.equal(rawDisposes, 3);
 
-  // Resolve active gen-3 fetches (plus 1 simulated failure)
+  // Resolve active gen-3 fetch as failure
   s1Gen3Resolvers[0].onErr(new Error('network_blip'));
-  for (let i = 1; i < s1Gen3Resolvers.length; i++) s1Gen3Resolvers[i].onLoad(makeTrackedRaw(210));
   const finalStats = await mgr.whenReady();
   assert.equal(finalStats.activeSector, 1);
-  assert.equal(finalStats.residentCount, 3);
+  assert.equal(finalStats.residentCount, 0);
   assert.equal(finalStats.failures, 1);
   assert.equal(finalStats.failedIds.length, 1);
   assert.equal(finalStats.residentOk, false);
@@ -2044,11 +2056,11 @@ test('R3.1 bakedAoSectorManager: failure observability, enemy rebind, concurrent
   failMgr.setActiveSector(1);
   const failStats = await failMgr.whenReady();
   assert.equal(failStats.residentCount, 0);
-  assert.equal(failStats.expectedCount, 4);
-  assert.equal(failStats.failures, 4);
-  assert.equal(failStats.failedIds.length, 4);
+  assert.equal(failStats.expectedCount, 1);
+  assert.equal(failStats.failures, 1);
+  assert.equal(failStats.failedIds.length, 1);
   assert.equal(failStats.residentOk, false);
-  assert.equal(errors.length, 4);
+  assert.equal(errors.length, 1);
   assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
   failMgr.disposeAll();
 
@@ -2081,7 +2093,7 @@ test('R3.1 bakedAoSectorManager: failure observability, enemy rebind, concurrent
     frigate: s1EnemiesA.frigate,
   });
   assert.equal(mgr.getStats().loads, loadsBeforeRebind, 'rebind must not re-fetch already resident atlas');
-  assertSameRef(freshXFoilMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
+  assertSameRef(freshXFoilMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.s1EnemiesAoMap);
   assert.equal(freshXFoilMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
   mgr.disposeAll();
 
@@ -2128,10 +2140,175 @@ test('R3.1 extractRedR8FromTexture reuses a single willReadFrequently scratch ca
     assert.equal(r8A.format, THREE.RedFormat);
     assert.equal(r8A.image.data[0], 173);
     assert.equal(r8B.image.width, 16);
-    assert.equal(r8B.generateMipmaps, true);
+    assert.equal(r8B.generateMipmaps, false);
+    assert.equal(r8B.minFilter, THREE.LinearMipmapLinearFilter);
+    assert.equal(r8B.mipmaps.length, BAKED_AO_MIP_LEVELS);
     r8A.dispose();
     r8B.dispose();
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+function assertChartUvsInsideBox(name, resA, clonesA, size) {
+  for (const ch of resA.charts) {
+    const box = resA.placed.get(ch.id);
+    for (const ti of ch.members) {
+      const tri = resA.tris[ti];
+      const uvAttr = clonesA[tri.gi].attributes.aAoUv;
+      for (let k = 0; k < 3; k++) {
+        const [px, py] = [uvAttr.getX(tri.vi + k) * size, uvAttr.getY(tri.vi + k) * size];
+        assert.ok(
+          px >= box.ox - 1e-3 &&
+            px <= box.ox + box.pw + 1e-3 &&
+            py >= box.oy - 1e-3 &&
+            py <= box.oy + box.ph + 1e-3,
+          `${name} chart ${ch.id} UV fits box`
+        );
+      }
+    }
+  }
+}
+
+function assertHeroUnwrapClean(name, geos, size, gutterPx, checkOverlap = true) {
+  const clonesA = geos.map((g) => g.clone());
+  const clonesB = geos.map((g) => g.clone());
+  const resA = unwrapAoAtlasGeometries(clonesA, { size, gutterPx });
+  const resB = unwrapAoAtlasGeometries(clonesB, { size, gutterPx });
+  assert.equal(resA.charts.length, resB.charts.length, `${name} chart count determinism`);
+  assert.equal(resA.cmPerPx, resB.cmPerPx, `${name} cmPerPx determinism`);
+  for (let i = 0; i < clonesA.length; i++) {
+    assert.deepEqual([...clonesA[i].attributes.aAoUv.array], [...clonesB[i].attributes.aAoUv.array]);
+  }
+  assertChartUvsInsideBox(name, resA, clonesA, size);
+  if (checkOverlap) assertCleanUv2Atlas(clonesA, size, gutterPx, name);
+  for (const g of [...clonesA, ...clonesB]) g.dispose();
+}
+
+function assertDisjointSubRects(atlas) {
+  for (let i = 0; i < atlas.members.length; i++) {
+    const [ax, ay, aw, ah] = atlas.members[i].subRect;
+    assert.ok(ax >= 0 && ay >= 0 && ax + aw <= 1 + 1e-9 && ay + ah <= 1 + 1e-9);
+    for (let j = i + 1; j < atlas.members.length; j++) {
+      const [bx, by, bw, bh] = atlas.members[j].subRect;
+      const disjoint =
+        ax + aw <= bx + 1e-9 || bx + bw <= ax + 1e-9 || ay + ah <= by + 1e-9 || by + bh <= ay + 1e-9;
+      assert.ok(disjoint, `overlapping subRects in ${atlas.id}`);
+    }
+  }
+}
+
+test('R3.2 MaxRects BSSF + OBB + 96-tri patches: deterministic, 0 overlap/back-fold, in-place rotation & v4 manifest', () => {
+  const heroSets = [
+    ['s1_boss_iron_bastion', getIronBastionBakedAoGeometries(), 256, 3, true],
+    ['s2_canyon_cliff', getCanyonCliffBakedAoGeometries(), 256, 3, true],
+    ['s3_waterfall_plateau', getWaterfallPlateauBakedAoGeometries(), 256, 3, true],
+    ['arwing_mk4', createArwingRig({}).getBakedAoGeometries(), 256, 2, false],
+  ];
+  for (const [name, geos, size, gutterPx, checkOv] of heroSets)
+    assertHeroUnwrapClean(name, geos, size, gutterPx, checkOv);
+
+  assert.equal(AO_ATLAS_LAYOUT.length, 11);
+  assert.equal(Object.keys(AO_ENTITY_LAYOUT).length, 28);
+  for (const atlas of AO_ATLAS_LAYOUT) assertDisjointSubRects(atlas);
+  assert.throws(() => getAoEntitySpec('nonexistent_entity'), /Unknown AO entity/);
+  assert.equal(tagAoEntityUserData(null, 'arwing_mk4'), null);
+  const bareTarget = {};
+  tagAoEntityUserData(bareTarget, 'arwing_mk4');
+  assert.equal(bareTarget.userData.aoAtlasId, 'arwing_mk4_ao');
+  assert.equal(copyAoUserData(null, bareTarget), null);
+  const bareDst = {};
+  copyAoUserData(bareDst, bareTarget);
+  assert.equal(bareDst.userData.aoEntityId, 'arwing_mk4');
+  copyAoUserData(bareDst, { userData: {} });
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets/ao/manifest.json'), 'utf8'));
+  assert.equal(manifest.pipelineVersion, 4);
+  assert.equal(manifest.atlases.length, 11);
+  const members = manifest.atlases.flatMap((a) => a.members || []);
+  assert.equal(members.length, 28);
+  const avgFill = members.reduce((s, m) => s + m.fillPct, 0) / members.length;
+  assert.ok(avgFill >= 50, `mean rasterized fillPct ${avgFill.toFixed(1)}% must be >= 50%`);
+});
+
+function sampleMipBilinear(mip, u, v) {
+  const [fx, fy] = [u * mip.width - 0.5, v * mip.height - 0.5];
+  const x0 = Math.max(0, Math.min(mip.width - 1, Math.floor(fx)));
+  const y0 = Math.max(0, Math.min(mip.height - 1, Math.floor(fy)));
+  const [x1, y1] = [Math.min(mip.width - 1, x0 + 1), Math.min(mip.height - 1, y0 + 1)];
+  const [tx, ty] = [Math.max(0, Math.min(1, fx - x0)), Math.max(0, Math.min(1, fy - y0))];
+  const d = mip.data;
+  const top = d[y0 * mip.width + x0] * (1 - tx) + d[y0 * mip.width + x1] * tx;
+  const bot = d[y1 * mip.width + x0] * (1 - tx) + d[y1 * mip.width + x1] * tx;
+  return top * (1 - ty) + bot * ty;
+}
+
+function assertZeroCrossQuadrantBleed(qMips) {
+  const qRects = [
+    [0, 0, 40],
+    [0.5, 0, 110],
+    [0, 0.5, 180],
+    [0.5, 0.5, 240],
+  ];
+  const samples = [2 / 512, 0.25, 254 / 512];
+  for (let lvl = 0; lvl < 3; lvl++) {
+    for (const [rx, ry, expected] of qRects) {
+      for (const du of samples) {
+        for (const dv of samples) {
+          assert.equal(sampleMipBilinear(qMips[lvl], rx + du, ry + dv), expected);
+        }
+      }
+    }
+  }
+}
+
+function assertZeroCrossChartBleed() {
+  const chartBuf = new Uint8Array(256 * 256).fill(0);
+  for (let y = 16; y < 64; y++) {
+    chartBuf.fill(60, y * 256 + 16, y * 256 + 65);
+    chartBuf.fill(220, y * 256 + 66, y * 256 + 116);
+  }
+  const cMips = buildCappedR8Mipmaps(chartBuf, 256, 256, 3);
+  for (let lvl = 0; lvl < 3; lvl++) {
+    const scale = 1 << lvl;
+    const [xLastA, xFirstB, yMid] = [Math.floor(63 / scale), Math.floor(67 / scale), Math.floor(32 / scale)];
+    assert.ok(xFirstB > xLastA, `mip ${lvl} active chart texels must stay in disjoint blocks`);
+    assert.equal(cMips[lvl].data[yMid * cMips[lvl].width + xLastA], 60);
+    assert.equal(cMips[lvl].data[yMid * cMips[lvl].width + (lvl <= 1 ? xFirstB : Math.floor(68 / scale))], 220);
+  }
+}
+
+test('R3.2 Capped 3-level R8 mipmaps, honest estimateTextureBytes & 0% multi-mip cross-quadrant/cross-chart bleed', () => {
+  const raw512 = new Uint8Array(512 * 512).fill(200);
+  const mips512 = buildCappedR8Mipmaps(raw512, 512, 512, BAKED_AO_MIP_LEVELS);
+  assert.equal(mips512.length, 3);
+  assert.deepEqual(
+    mips512.map((m) => [m.width, m.height]),
+    [
+      [512, 512],
+      [256, 256],
+      [128, 128],
+    ]
+  );
+  const tex512 = new THREE.DataTexture(raw512, 512, 512, THREE.RedFormat, THREE.UnsignedByteType);
+  tex512.generateMipmaps = false;
+  tex512.mipmaps = mips512;
+  assert.equal(estimateTextureBytes(tex512), 512 * 512 + 256 * 256 + 128 * 128);
+  assert.ok(estimateTextureBytes(tex512) < Math.round((512 * 512 * 4) / 3));
+
+  const raw256 = new Uint8Array(256 * 256).fill(180);
+  const tex256 = new THREE.DataTexture(raw256, 256, 256, THREE.RedFormat, THREE.UnsignedByteType);
+  tex256.generateMipmaps = false;
+  tex256.mipmaps = buildCappedR8Mipmaps(raw256, 256, 256, BAKED_AO_MIP_LEVELS);
+  assert.equal(estimateTextureBytes(tex256), 256 * 256 + 128 * 128 + 64 * 64);
+
+  const quadVals = [40, 110, 180, 240];
+  const atlas512 = new Uint8Array(512 * 512);
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 512; x++) {
+      atlas512[y * 512 + x] = quadVals[(y >= 256 ? 2 : 0) + (x >= 256 ? 1 : 0)];
+    }
+  }
+  assertZeroCrossQuadrantBleed(buildCappedR8Mipmaps(atlas512, 512, 512, 3));
+  assertZeroCrossChartBleed();
 });

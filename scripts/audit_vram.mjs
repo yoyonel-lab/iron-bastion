@@ -7,6 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
+import { getSectorAoAtlases } from '../src/graphics/aoAtlasLayout.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -226,7 +227,11 @@ async function main() {
           g.settings.preset = 'MOBILE';
           g.applySettings(true);
         }
-        const expectedResident = { 1: 7, 2: 8, 3: 12 };
+        const expectedResident = ${JSON.stringify({
+          1: getSectorAoAtlases(1).length,
+          2: getSectorAoAtlases(2).length,
+          3: getSectorAoAtlases(3).length,
+        })};
         const tables = [];
         const runCycle = async (lvl, record = true) => {
           if (lvl === 1) g.startMission({ startLevel: 1, jumpToBoss: false });
