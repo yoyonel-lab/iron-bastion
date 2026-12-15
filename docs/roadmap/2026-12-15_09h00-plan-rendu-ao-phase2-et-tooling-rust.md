@@ -15,15 +15,19 @@
 | Atlas AO R8 Phase 1 (`S1+S2+S3`)            | `28/28` (`15×256²` mip + `13×128²` no-mip, `v3`)                                                   | `0` drift SHA-256, `0` overlap UV2                | `=`          |
 | VRAM `MOBILE` totale                        | `41.12 MB` (dont `1 487.5 KB` AO R8)                                                               | `< 42.00 MB` (marge `0.88 MB`)                    | `↓`          |
 | WebGL Programs                              | `93 / 95` (`dup = 0`, `unkeyed = 0`, `0` leak)                                                     | `<= 95`, `dup = 0`                                | `↓`          |
-| Efficacité packing UV2 (`pipeline v3`)      | `fillPct ~30 %` (`18.9–38.0 %`), cliffs `59.6 cm/px`, plateau `147.5 cm/px`                        | `fillPct >= 45 %` en Phase 2                      | `↑`          |
+| Efficacité packing UV2 (`pipeline v3`)      | `fillPct ~30 %` (`18.9–38.0 %`), cliffs `59.6 cm/px`, plateau `147.5 cm/px`                        | `fillPct >= 50 %` (stretch `>= 55 %`) en Phase 2  | `↑`          |
 | Parité physique `IBR2`                      | `4/4` replays `0 ULP`                                                                              | `0 ULP` strict                                    | `=`          |
 | Sécurité OOM tests (`scripts/test_unit.sh`) | Incident `48 GiB` OOM (`2026-12-15 00:25:39`, `assert.equal(DataTexture)` + `OOMPolicy=stop` tmux) | Plafond `4 GiB` cgroup + `0` `assert.equal(*Map)` | `↓`          |
 
 ### Décisions d'architecture verrouillées
 
-1. **Séquencement ROI max / zéro double travail** : `W0` (blindage OOM) → `R1` (`#111` Multi-Bounce AO) → `R2` (`#119-B` Ombres) → `R3` (`#118` + `119-A` Phase 2 AO fusionné) + `T1..T3` (migration outillage **Rust**).
+1. **Séquencement ROI max / zéro double travail** : `W0` (blindage OOM) → `R1` (`#111` Multi-Bounce AO `ATVI-TR-19-01`) → `R2` (`#119-B` Ombres) → `R3` (`#118` + `119-A` Phase 2 AO fusionné) + `T1..T3` (migration outillage **Rust**) → `R4` _(optionnel)_ (Bent Normals bakées offline + GTSO analytique `ATVI-TR-19-01`).
 2. **Fusion `119-A` dans `#118`** : les optimisations UV2/AO de `#119` (packer Skyline/MaxRects + rotation, `maxPatchTris`, blend `mix(vVertAo, bakedAo)`, suppression Pillow) sont intégrées au **pipeline v4** de `#118` pour éviter un double re-bake des 28 atlas (`v3 → v4 → v5`).
-3. **Langage compilé unique pour `tools/` : Rust** (`rustc 1.100.1` / `cargo` installés localement) :
+3. **Alignement `ATVI-TR-19-01` (memo Activision 2019, suite `#111`)** :
+   - **Retenu en `R1` (`+0 KB` VRAM, `+0` shader)** : Multi-Bounce AO — comparaison A/B entre **Eq. 12** (§4.2 analytique `A / (1 - ρ(1 - A))`) et **Eq. 33** (Appendix B polynôme cubique MC 3 rebonds, coefficients identiques 2016/2019).
+   - **Retenu en `R4` (post-`R3` + `T2` Rust)** : **Bent Normals bakées hors-ligne** (gratuites dans la même boucle BVH que `ib-ao-baker`) + lookup `evalPrecomputedGi(wp, bentNormal)` + **GTSO analytique cône-cône** (App. C Eq. 34–35, `0 KB` VRAM) en remplacement de Lagarde `[Ld14]`. Stockage par défaut envisagé : vertex `Int8×2` octahedral (`~+220 KB`, fallback `SNorm16×2` `~+440 KB` ou canal atlas sur mégacharts), **à trancher sur mesure VRAM + A/B qualité post-`R3`**.
+   - **Écarté explicitement (tradeoffs TBDR 120 Hz)** : `XeGTAO` screen-space (`+3.5–7 ms`, depth resolve incompatible `MSAA 4×` mobile), **LUT 4D GTSO** (`32⁴ BC4` non universel sur Mali-G610 / `1 MB` R8), et **Directional GTAO ZH/SH9** (incompatibilité directe avec `uGiVolume` Ambient Cube 6 faces HL2).
+4. **Langage compilé unique pour `tools/` : Rust** (`rustc 1.100.1` / `cargo` installés localement) :
    - **Acheté** : workspace Cargo unifié (`tools/`) couvrant calcul BVH/AO (`rayon` + `webp` crate pur-Rust sans Pillow), binaire `IBR2`, DSP audio `ib-soundbank`, et daemon RPi4 `ib-poller` (`aarch64-unknown-linux-musl` statique, `< 10 MB` RSS, zéro GC).
    - **Cédé** : temps de compile initial + courbe emprunts + pont export binaire mesh Node → Rust (les géométries Three.js restent SSOT dans `src/entities/`).
    - **Reste en Node.js** : probes CDP/WebGL2/ADB (`~29.5k LOC`), tests unitaires, et solveur `st4d` (`0 ULP` obligatoire avec `src/gameplay/physics.js`).
@@ -37,23 +41,26 @@
 | ID         | Chantier                                                                                      | Issue / ADR                  | Statut | Branche / PR / Commit            | Cible clé                                                         | Maj                |
 | :--------- | :-------------------------------------------------------------------------------------------- | :--------------------------- | :----: | :------------------------------- | :---------------------------------------------------------------- | :----------------- |
 | **`W0`**   | Blindage OOM (`MemoryMax=4G` cgroup + `assertSameRef`)                                        | Post-mortem OOM `2026-12-15` | `[x]`  | `fix/test-oom-cgroup-guard`      | `0` risque OOM OS/tmux, `72` assertions textures/uniforms purgées | `2026-12-15 09:19` |
-| **`R1`**   | Multi-Bounce AO (Jimenez SIGGRAPH 2016)                                                       | `#111`                       | `[ ]`  | `feat/multi-bounce-ao`           | `+0` shader, `+0 KB` VRAM, sublime 28 atlas Phase 1               | `2026-12-15 09:00` |
+| **`R1`**   | Multi-Bounce AO (`ATVI-TR-19-01`, 2019 — Eq. 12 vs Eq. 33)                                    | `#111`                       | `[~]`  | `feat/multi-bounce-ao`           | `+0` shader, `+0 KB` VRAM, sublime 28 atlas Phase 1               | `2026-12-15 10:02` |
 | **`R2`**   | Tech debt Ombres (purge `shadowMap` mort + RT depth-only + `sampler2DShadow`)                 | `#119` _(partie B)_          | `[ ]`  | `perf/shadows-depth-only-hw-pcf` | PCF 2×2 HW + VRAM RT color récupérée + 0 code mort                | `2026-12-15 09:00` |
 | **`R3.1`** | Phase 2 AO — Lot 1 : Swap VRAM inter-secteurs (`load → bind → dispose`)                       | `#118` · `ADR-0019`          | `[ ]`  | `perf/ao-p2-sector-vram-swap`    | `-0.85` à `-1.00 MB` VRAM `MOBILE` (marge `>= 1.75 MB`)           | `2026-12-15 09:00` |
-| **`R3.2`** | Phase 2 AO — Lot 2 : Packer Skyline/MaxRects + rotation + `subRect` (`pipeline v4`)           | `#118` + `#119` _(partie A)_ | `[ ]`  | `perf/ao-p2-skyline-subrect-v4`  | `fillPct >= 45 %`, HTTP `-50 %`, parité visuelle vs Phase 1       | `2026-12-15 09:00` |
+| **`R3.2`** | Phase 2 AO — Lot 2 : Packer Skyline/MaxRects + rotation + `subRect` (`pipeline v4`)           | `#118` + `#119` _(partie A)_ | `[ ]`  | `perf/ao-p2-skyline-subrect-v4`  | `fillPct >= 50 %` (stretch `55 %`), HTTP `-50 %`, `0 %` bleeding  | `2026-12-15 09:58` |
 | **`R3.3`** | Phase 2 AO — Lot 3 : Blend `mix(vVertAo, bakedAo)` + garde SSOT `evalDirectSunVisibility`     | `#118` + `#119` _(partie A)_ | `[ ]`  | `feat/ao-p2-blend-and-ssot`      | `0` pop-in hydratation async, parité JS/GLSL verrouillée          | `2026-12-15 09:00` |
 | **`T1`**   | Rust Workspace `tools/` — Pilote 1 : `ib-ibr2` (parseur/validateur/inspecteur binaire `IBR2`) | Étude Rust `2026-12-15`      | `[ ]`  | `feat/tools-rust-workspace-ibr2` | Socle Cargo + CI + parité bit-exacte avec `replay_check`          | `2026-12-15 09:00` |
 | **`T2`**   | Rust `tools/` — Pilote 2 : `ib-ao-baker` (BVH `rayon` + encodeur WebP pur-Rust, adieu Pillow) | `#118` + `#119`              | `[ ]`  | `perf/tools-rust-ao-baker`       | Bake 28 atlas `< 1.5 s`, `0` dep `python3+Pillow`, SHA-256 locked | `2026-12-15 09:00` |
 | **`T3`**   | Rust `tools/` — Wave 2 : `ib-poller` (RPi4 ARM64) + `ib-postmortem` + `ib-soundbank`          | Étude Rust `2026-12-15`      | `[ ]`  | `feat/tools-rust-ops-audio`      | Daemon RPi4 `< 10 MB` RSS, parseur AGY `< 100 ms`, WAV 10×        | `2026-12-15 09:00` |
+| **`R4`**   | _(Optionnel, post-`R3`/`T2`)_ Bent Normals offline + GTSO analytique (`ATVI-TR-19-01` App. C) | `#111` _(extension 2019)_    | `[ ]`  | `feat/bent-normals-gtso`         | Reflets cavités vs Lagarde `[Ld14]`, A/B vertex vs texel, `0` LUT | `2026-12-15 09:58` |
 
 ### 2.2 Journal chronologique horodaté
 
-| Date / Heure (CET) |  ID  | Événement / Mesure                                                                                                                                                                                                                                                                                                                                                            | Commit / Ref                |
-| :----------------- | :--: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------- |
-| `2026-12-15 00:17` |  —   | **MEP `v0.24.0`** (Phase 1 ADR-0019 S1+S2+S3 complète, 28/28 atlas R8, `MOBILE 41.12 MB`, `progs 93/95`, `0 ULP`) LIVE `IN SYNC` sur o2switch.                                                                                                                                                                                                                                | `0cb9621` / `v0.24.0`       |
-| `2026-12-15 00:25` | `W0` | Incident OOM `48 GiB` (`29.5 GiB` RAM + `18.5 GiB` swap) sur `tmux-spawn-*.scope` (`assert.equal(DataTexture)` Myers diff `O(N×D)`). Correctif ponctuel dans `tests/ao_pipeline.test.mjs` (`278.8 MB` pic).                                                                                                                                                                   | PR `#117`                   |
-| `2026-12-15 09:00` | Plan | Validation humaine du séquencement `W0 → R1 → R2 → R3 (fusion #118+#119-A) + T1..T3 Rust`. Création de cette SSOT + prompts post-`/clear`.                                                                                                                                                                                                                                    | `main` (`roadmap`)          |
-| `2026-12-15 09:19` | `W0` | Livré `fix/test-oom-cgroup-guard` : garde cgroup `MemoryMax=4G`/`MemorySwapMax=0`/`OOMPolicy=kill` (+ fallback `--max-old-space-size=1024`), `assertSameRef`/`assertNotSameRef` (`72` migrations sur 5 tests, `0` reste), mismatch `DataTexture` `64²/32²` `OOM-kill >512M` → `0.42 ms`/`+0.86 MB`, `ao_pipeline` `215.3 MB`, suite complète `601.1 MB`, `task qa:fast` vert. | `fix/test-oom-cgroup-guard` |
+| Date / Heure (CET) |  ID  | Événement / Mesure                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Commit / Ref                |
+| :----------------- | :--: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------- |
+| `2026-12-15 00:17` |  —   | **MEP `v0.24.0`** (Phase 1 ADR-0019 S1+S2+S3 complète, 28/28 atlas R8, `MOBILE 41.12 MB`, `progs 93/95`, `0 ULP`) LIVE `IN SYNC` sur o2switch.                                                                                                                                                                                                                                                                                                                          | `0cb9621` / `v0.24.0`       |
+| `2026-12-15 00:25` | `W0` | Incident OOM `48 GiB` (`29.5 GiB` RAM + `18.5 GiB` swap) sur `tmux-spawn-*.scope` (`assert.equal(DataTexture)` Myers diff `O(N×D)`). Correctif ponctuel dans `tests/ao_pipeline.test.mjs` (`278.8 MB` pic).                                                                                                                                                                                                                                                             | PR `#117`                   |
+| `2026-12-15 09:00` | Plan | Validation humaine du séquencement `W0 → R1 → R2 → R3 (fusion #118+#119-A) + T1..T3 Rust`. Création de cette SSOT + prompts post-`/clear`.                                                                                                                                                                                                                                                                                                                              | `main` (`roadmap`)          |
+| `2026-12-15 09:19` | `W0` | Livré `fix/test-oom-cgroup-guard` : garde cgroup `MemoryMax=4G`/`MemorySwapMax=0`/`OOMPolicy=kill` (+ fallback `--max-old-space-size=1024`), `assertSameRef`/`assertNotSameRef` (`72` migrations sur 5 tests, `0` reste), mismatch `DataTexture` `64²/32²` `OOM-kill >512M` → `0.42 ms`/`+0.86 MB`, `ao_pipeline` `215.3 MB`, suite complète `601.1 MB`, `task qa:fast` vert.                                                                                           | `fix/test-oom-cgroup-guard` |
+| `2026-12-15 09:51` | Plan | Audit complet PDF `ATVI-TR-19-01` (15 p.) + commentaires `#111` : alignement `R1` (A/B Eq. 12 analytique vs Eq. 33 cubique MC 3-bounce), ajout jalon optionnel `R4` (Bent Normals bakées offline dans `T2` + GTSO analytique App. C), exclusion documentée `XeGTAO` screen-space / LUT 4D BC4 / ZH-SH9.                                                                                                                                                                 | `main` (`roadmap`)          |
+| `2026-12-15 09:58` | Plan | Tri factuel review externe Mistral vs `#118`/`#119`/code : alignement `fillPct >= 50 %` (stretch `55 %`) + audit mips/bleeding + déterminisme packer dans `R3.2`, mesure hitch `maxFrameMs`/étalement upload `extractRedR8FromTexture` dans `R3.1`, protocole A/B chiffré dans `R1`, CI Rust (`dtolnay/rust-toolchain` + `Swatinem/rust-cache`) dans `T1`, arbitrage RMSE vs rebump SHA-256 dans `T2`, A/B vertex (`Int8×2`/`SNorm16×2`) vs texel mégacharts dans `R4`. | `main` (`roadmap`)          |
 
 ---
 
@@ -69,13 +76,13 @@
   4. Test de non-régression prouvant qu'un échec `assertSameRef(tex64, tex32)` throw en `< 5 ms` et `< 5 MB` de delta RSS.
 - **Sortie** : `task qa:fast` vert, pic RSS `< 350 MB`, 0 occurrence restante `assert\.(strictE|e)qual\(.*(Map|Texture)` dans `tests/`, zéro impact prod.
 
-### `R1` — `#111` Multi-Bounce Ambient Occlusion (Jimenez SIGGRAPH 2016)
+### `R1` — `#111` Multi-Bounce Ambient Occlusion (`ATVI-TR-19-01`, 2019)
 
 - **Pourquoi** : `UX / Qualité Rendu` — supprimer l'assombrissement gris terne de l'AO scalaire sur surfaces claires/saturées en capitalisant sur les 28 atlas Phase 1.
 - **Périmètre** :
-  1. `src/graphics/materials.js` : fonction GLSL `multiBounceAo(float visibility, vec3 albedo)` (polynôme cubique Jimenez 2016) appliquée à `reflectedLight.indirectDiffuse`, vue `AO : debug` conservée scalaire.
+  1. `src/graphics/materials.js` : évaluer en A/B par canal RGB (`ρ = albedo`) les 2 formulations d'`ATVI-TR-19-01` (`+0 KB` VRAM, `+0` shader, `~2–5 ALU`) — **Eq. 33** (Appendix B, polynôme cubique MC 3 rebonds, coefficients identiques à SIGGRAPH 2016 : `a = 2.0404 ρ - 0.3324`, `b = -4.7951 ρ + 0.6417`, `c = 2.7552 ρ + 0.6903`) vs **Eq. 12** (§4.2, analytique Neumann/Stewart-Langer `A / (1 - ρ·(1 - A))`) — trancher sur protocole mesurable : luminance moyenne des zones occluses (`A < 0.5`) dans l'Inspector (S1 radôme SBX-1, S2 canyon, S3 jungle), absence de clipping/sur-éclaircissement à `albedo > 0.8`, et monotonie stricte en `visibility`. Appliquée à `reflectedLight.indirectDiffuse`, vue `AO : debug` conservée scalaire.
   2. `tests/ao_pipeline.test.mjs` : tests contrat shader + monotonie/bornes (`visibility=0 → 0`, `visibility=1 → 1`, `multiBounce >= visibility`, teinte chromatique sur albedo saturé).
-  3. `docs/explanation/ambient-occlusion-pbr.md` : documenter la formule et le bilan A/B.
+  3. `docs/explanation/ambient-occlusion-pbr.md` : documenter `ATVI-TR-19-01` (Eq. 12 vs Eq. 33), le choix retenu, le bilan A/B et le cadrage hors-scope (`XeGTAO` screen-space / ZH-SH9).
 - **Sortie** : `+0` shader (`progs <= 95`, `dup = 0`), `+0 KB` VRAM, `0 ULP` IBR2, captures A/B Desktop (S1 Arwing+SBX-1, S2 Canyon, S3 Jungle, Inspector) + benchmark ADB Mali-G610 (`com.brave.browser` 120 Hz) prouvant impact FPS neutre.
 
 ### `R2` — `#119-B` Tech Debt Ombres (Purge code mort + RT Depth-Only + `sampler2DShadow`)
@@ -90,18 +97,26 @@
 
 ### `R3` — `#118` + `#119-A` Phase 2 AO ADR-0019 (Lots stackés)
 
-- **Pourquoi** : `Performance / VRAM / Qualité Texel` — redonner `>= 1.75 MB` de marge VRAM `MOBILE`, réduire les requêtes HTTP, et doubler la densité texel effective des décors géants (`fillPct 30 % → >= 45 %`).
+- **Pourquoi** : `Performance / VRAM / Qualité Texel` — redonner `>= 1.75 MB` de marge VRAM `MOBILE`, réduire les requêtes HTTP, et doubler la densité texel effective des décors géants (`fillPct 30 % → >= 50 %`, stretch `>= 55 %`).
 - **Découpage en 3 lots stackés** (règle Stacked-Lots : `qa:fast` + ABBA ciblé entre lots, `task verify` + `task perf:matrix` complet 1× en fin de stack) :
-  - **`R3.1` (Lot 1)** : Cycle lazy VRAM inter-secteurs (`load → bind → dispose`) dans `src/graphics/GraphicEngine.js` + `src/graphics/textures.js` (`arwing_mk4` global, `sector-1/2/3` swappés sans pop-in). Cible : `-0.85` à `-1.00 MB` VRAM `MOBILE`.
-  - **`R3.2` (Lot 2)** : Packer Skyline/MaxRects + rotation 90° + plafond `maxPatchTris` adaptatif + mutualisation `subRect` par secteur (`BAKE_PIPELINE_VERSION = 4`) dans `src/graphics/aoAtlasUnwrapper.js` + `scripts/bake_ao_atlases.mjs`. Re-bake unique v3→v4 + comparaison visuelle A/B contre référence Phase 1.
-  - **`R3.3` (Lot 3)** : Blend progressif `mix(vVertAo, bakedAo, uAoWeight)` (zéro saut d'hydratation async) + test SSOT verrouillant `evalDirectSunVisibility` JS/GLSL + sync `ADR-0019` & `README.md`.
+  - **`R3.1` (Lot 1)** : Cycle lazy VRAM inter-secteurs (`load → bind → dispose`) dans `src/graphics/GraphicEngine.js` + `src/graphics/textures.js` (`arwing_mk4` global, `sector-1/2/3` swappés sans pop-in). Mesure explicite du **hitch frame-time (`maxFrameMs` / 1% Low)** à la transition `S1→S2→S3` sur Mali-G610 (`loadWebpTexture` + `extractRedR8FromTexture` + upload mipmaps en rafale `Promise.all`) avec étalement/pré-décodage progressif (1–2 atlas/frame) si pic détecté. Cible : `-0.85` à `-1.00 MB` VRAM `MOBILE`.
+  - **`R3.2` (Lot 2)** : Packer Skyline/MaxRects déterministe (tri par clé stable, zéro itération `Map` non triée) + rotation 90° + plafond `maxPatchTris` adaptatif + mutualisation `subRect` par secteur (`BAKE_PIPELINE_VERSION = 4`) dans `src/graphics/aoAtlasUnwrapper.js` + `scripts/bake_ao_atlases.mjs`. Re-bake unique v3→v4 + **audit empirique mips 3–5 / bleeding (`55–180 m`)** de `#118` (`GL_TEXTURE_MAX_LOD` vs `mipmaps: false` vs gutter adaptatif + test CI multi-mips) + comparaison visuelle A/B contre référence Phase 1. Cible : `fillPct >= 50 %` (DoD `#118`, stretch `>= 55 %`).
+  - **`R3.3` (Lot 3)** : Blend progressif `mix(vVertAo, bakedAo, uAoWeight)` (zéro saut d'hydratation async) + test SSOT verrouillant `evalDirectSunVisibility` JS/GLSL + doc calibration `maxOccluders` (`48` runtime vs `512` inspecteur dans `aoBaker.js`) + sync `ADR-0019` & `README.md`.
 
 ### `T1..T3` — Migration Outillage Critique vers Rust (`tools/`)
 
 - **Pourquoi** : `Sécurité Mémoire / Performance CLI / Zéro Dépendance Python` — sortir le calcul CPU/binaire/daemon de Node/Python vers des binaires compilés sûrs sans toucher au runtime WebGL2 navigateur.
-- **`T1` (Pilote 1 — Socle Cargo + `ib-ibr2`)** : créer `tools/Cargo.toml` (workspace), crate `tools/ib-ibr2` (parseur/validateur/inspecteur `IBR2` / `ST4T` / `IBT1` zero-copy), cibles `Taskfile.yml`, parité 100 % sur `tests/replays/*.ibr2`.
-- **`T2` (Pilote 2 — `ib-ao-baker`)** : crate `tools/ib-ao-baker` (BVH + raycasting `rayon` + encodage WebP lossless pur-Rust, suppression définitive de `python3 + Pillow`). Pont d'export binaire léger depuis Node (SSOT géométries Three.js conservée). Cible : bake 28 atlas `< 1.5 s`, déterminisme SHA-256 garanti `jobs=1 == jobs=N`.
-- **`T3` (Wave 2 — `ib-poller`, `ib-postmortem`, `ib-soundbank`)** : daemon RPi4 ARM64 statique (`< 10 MB` RSS), analyseur logs JSONL AGY (`< 100 ms`), pré-rendu audio DSP (`10×` plus rapide).
+- **`T1` (Pilote 1 — Socle Cargo + `ib-ibr2`)** : créer `tools/Cargo.toml` (workspace), crate `tools/ib-ibr2` (parseur/validateur/inspecteur `IBR2` / `ST4T` / `IBT1` zero-copy), cibles `Taskfile.yml`, **job CI Rust dans `.github/workflows/ci.yml`** (`dtolnay/rust-toolchain` pin + `Swatinem/rust-cache` + `cargo clippy -- -D warnings` + `cargo test`), parité 100 % sur `tests/replays/*.ibr2`.
+- **`T2` (Pilote 2 — `ib-ao-baker`)** : crate `tools/ib-ao-baker` (BVH + raycasting parallèle `rayon` + encodage WebP lossless pur-Rust supprimant définitivement `python3 + Pillow`). Pont d'export binaire léger depuis Node (SSOT géométries Three.js conservée). **Arbitrage parité/SHA-256** : valider d'abord `RMSE < 0.5 / 255` raw R8 contre le baker JS, puis incrémenter `BAKE_PIPELINE_VERSION` et verrouiller les nouveaux SHA-256 pur-Rust (encodage WebP Rust ≠ octets Pillow) avec déterminisme strict `jobs=1 == jobs=N`. Cible : bake 28 atlas `< 1.5 s`.
+- **`T3` (Wave 2 — `ib-poller`, `ib-postmortem`, `ib-soundbank`)** : daemon RPi4 ARM64 statique (`< 10 MB` RSS, build cross `aarch64-unknown-linux-musl` via `cross`/`cargo-zigbuild` ou runner ARM en CI), analyseur logs JSONL AGY (`< 100 ms`), pré-rendu audio DSP (`10×` plus rapide).
+
+### `R4` _(Optionnel, post-`R3` & `T2`)_ — Bent Normals Offline & GTSO Analytique (`ATVI-TR-19-01`)
+
+- **Pourquoi** : `UX / Qualité Rendu Directionnel & Spéculaire` — exploiter gratuitement les rayons BVH déjà lancés par `tools/ib-ao-baker` (`T2`) pour calculer la **bent normal** `b` (§5 Eq. 18, `ATVI-TR-19-01`), corriger l'échantillonnage GI (`evalPrecomputedGi(wp, b)`) et remplacer l'heuristique Lagarde `[Ld14]` (`computeSpecularOcclusion`) par le **GTSO analytique cône-cône** (Appendix C Eq. 34–35, `u = 0.01`, `0 KB` LUT) sur matériaux lisses/métalliques (`Arwing`, `SBX-1`).
+- **Tradeoffs & plan B explicite (à arbitrer post-`R3`)** :
+  - **Stockage `b` — piste par défaut vs plan B mégacharts** : attribut vertex octahedral `Int8×2` (`~+220 KB`, fallback `SNorm16×2` `~+440 KB` si banding sur `roughness <= 0.25`) vs bent normal par texel (canal atlas sur mégacharts géants `s2_canyon_cliff` `59.6 cm/px` / `s3_waterfall_plateau` `147.5 cm/px`, ou subdivision conditionnelle des triangles > seuil) si l'interpolation par sommet facette GI/GTSO. Arbitrage final conditionné à la marge VRAM mesurée post-`R3` + A/B visuel obligatoire.
+  - **Hors scope permanent** : `XeGTAO` screen-space (budget TBDR `120 FPS` + `MSAA 4×`), LUT 4D `32⁴ BC4` (non universelle mobile Mali-G610 / `1 MB` R8), et **Directional GTAO ZH/SH9** (notre GI `uGiVolume` est un Ambient Cube 6 faces HL2, pas SH9).
+- **Sortie** : delta VRAM conforme budget (`MOBILE < 41.0 MB`), `+0` shader (`progs <= 95`), `0` régression FPS/1% Low sur Mali-G610 120 Hz (`task perf:matrix`), comparatif visuel A/B Lagarde vs GTSO sur métaux `roughness <= 0.25` ET A/B vertex vs haute fréquence sur mégacharts (zéro facette, zéro banding).
 
 ---
 
@@ -124,17 +139,31 @@ Livrables W0 :
 Zéro `git commit`/`git push` auto : propose le commit et attends validation humaine.
 ```
 
-### Prompt `R1` — Issue `#111` Multi-Bounce AO (Jimenez SIGGRAPH 2016)
+### Prompt `R1` — Issue `#111` Multi-Bounce AO (`ATVI-TR-19-01`, 2019)
 
 ```text
-[Session neuve — Tâche R1 (#111) du plan docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md]
-Lis UNIQUEMENT §1, §2 et la fiche R1 (§3) de docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md + `gh issue view 111`.
-Objectif : livrer `#111` (Multi-Bounce AO Jimenez 2016) sur branche `feat/multi-bounce-ao` depuis `main`.
-Budget Token-Ops strict : <= 35 tours racine, lectures ciblées (`rg -n` + tranches), routing `Model: "flash_lite"` pour tests/doc si >2 fichiers, jamais `flash`/`inherit`/`pro`.
-Invariants stricts : `+0` shader (`progs <= 95`, `dup = 0`), `+0 KB` VRAM, `0 ULP` IBR2, vue `AO : debug` toujours scalaire.
-Vérif en 1 passe : `node --test tests/ao_pipeline.test.mjs tests/graphics.test.mjs`, `task replay:check`, `task audit:vram`, captures A/B Desktop (S1 Arwing+SBX-1, S2 Canyon, S3 Jungle, Inspector) inspectées visuellement, bench ADB Mali-G610 (`com.brave.browser` 120 Hz si connecté, sinon microbench + mention explicite gap), `task verify` 1× en fin de lot.
-Mettre à jour `docs/explanation/ambient-occlusion-pbr.md` + tableau §2.1 & journal §2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
-Rend tableau A/B (`↑/↓` + verdict), liens cliquables des preuves visuelles et proposition de commit (zéro commit/push auto).
+[Session neuve — Tâche R1 (#111) sur branche déjà active `feat/multi-bounce-ao`]
+Contexte minimal (NE PAS relire tout le plan ni re-fetcher `#111` : tout est synthétisé ici + fiche R1).
+Lis UNIQUEMENT en parallèle :
+1. `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md` lignes 79-87 (fiche R1).
+2. `src/graphics/materials.js` lignes 220-280 (injection AO `indirectDiffuse` + `AO_OPAQUE_FRAG` debug).
+
+Objectif (`#111`, réf. principale **Activision `ATVI-TR-19-01`, 2019**) :
+- Implémenter Multi-Bounce AO par canal RGB (`ρ = material.diffuseColor`) dans `src/graphics/materials.js` sur `reflectedLight.indirectDiffuse` (garder `ambientOcclusion` scalaire en vue `uAoDebug > 0.5`).
+- Comparatif A/B mesurable entre les 2 formules de `ATVI-TR-19-01` :
+  - **Eq. 12 (§4.2, analytique Neumann/Stewart-Langer)** : `A / (1.0 - rho * (1.0 - A))`
+  - **Eq. 33 (App. B, cubique MC 3 rebonds)** : `a = 2.0404*rho - 0.3324`, `b = -4.7951*rho + 0.6417`, `c = 2.7552*rho + 0.6903`, `max(vec3(A), ((A*a + b)*A + c)*A)`
+- Trancher sur protocole chiffré : luminance moyenne en zones occluses (`A < 0.5` sur S1 radôme SBX-1, S2 canyon, S3 jungle), zéro clipping/sur-éclaircissement à `albedo > 0.8`, monotonie stricte en `visibility`, puis figer le gagnant.
+
+Budget Token-Ops strict : `<= 30` tours racine, lectures ciblées (`StartLine`/`EndLine`), `Model: "flash_lite"` si >2 fichiers édités (tests/doc), jamais `flash`/`inherit`/`pro`, `tail -n 30` sur logs.
+Invariants stricts : `+0` shader (`progs <= 95`, `dup = 0`), `+0 KB` VRAM, `0 ULP` IBR2, vue `AO : debug` scalaire, `max` complexité cognitive `<= 15`.
+Vérif en 1 passe :
+1. Tests ciblés `node --test tests/ao_pipeline.test.mjs tests/graphics.test.mjs` (contrat shader + bornes `0→0`/`1→1` + `multiBounce >= visibility` + teinte chromatique RGB + monotonie).
+2. `task replay:check` + `task audit:vram`.
+3. Captures A/B Desktop (S1 Arwing+SBX-1, S2 Canyon, S3 Jungle, Inspector) inspectées visuellement + bench ADB Mali-G610 (`com.brave.browser` 120 Hz si connecté, sinon microbench + mention gap) + screencast `.mp4` si probe E2E.
+4. Sync `docs/explanation/ambient-occlusion-pbr.md` (réf. `ATVI-TR-19-01`, choix Eq. 12 vs Eq. 33, cadrage hors-scope `XeGTAO`/ZH-SH9) + `R1` `[x]` dans §2.1/§2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
+5. `DOCS_BASE=/iron-bastion/docs/ task doc:build && task security:sast` puis `task verify` **1×** en fin de lot.
+Rend tableau A/B (`↑/↓` + verdict), liens cliquables preuves visuelles + proposition de commit (zéro `git commit`/`git push` auto).
 ```
 
 ### Prompt `R2` — Issue `#119-B` Tech Debt Ombres (Purge + Depth-Only RT + `sampler2DShadow`)
@@ -160,7 +189,7 @@ Scope STRICT : Lot 1 uniquement — cycle lazy VRAM inter-secteurs (`arwing_mk4`
 Branche : `perf/ao-p2-sector-vram-swap` depuis `main`.
 Budget Token-Ops strict : <= 40 tours racine, routing `Model: "flash_lite"` sur lots >2 fichiers, lectures par tranches.
 Invariants : `progs <= 95` (`dup = 0`), `0` fuite GPU (`audit:vram`), `0 ULP` IBR2, objectif pic `MOBILE` VRAM `-0.85` à `-1.00 MB` (marge `>= 1.75 MB`).
-Vérif : tests cycle `load → bind → dispose` + transition S1→S2→S3 + `task audit:vram` A/B + capture transition vidéo/PNG + `task qa:fast` (protocole stacked-lots).
+Vérif : tests cycle `load → bind → dispose` + transition S1→S2→S3 avec mesure explicite du pic frame-time (`maxFrameMs` / 1% Low sur Mali-G610 ; étaler `extractRedR8FromTexture` + upload 1–2 atlas/frame si hitch) + `task audit:vram` A/B + capture transition vidéo/PNG + `task qa:fast` (protocole stacked-lots).
 Mettre à jour `docs/adr/0019-baked-ao-r8-shared-atlas-binding.md` + tableau §2.1 & journal §2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
 Rend tableau A/B (`↑/↓` + verdict) + proposition de commit (zéro commit/push auto).
 ```
@@ -170,10 +199,10 @@ Rend tableau A/B (`↑/↓` + verdict) + proposition de commit (zéro commit/pus
 ```text
 [Session neuve — Tâche R3.2 (#118 + #119-A Lot 2) du plan docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md]
 Lis UNIQUEMENT §1, §2 et la fiche R3 (§3) de docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md + `gh issue view 118` + `gh issue view 119`.
-Scope : remplacer `packChartsShelf` par Skyline/MaxRects avec rotation 90° + plafond `maxPatchTris` adaptatif + mutualisation `subRect` intra-secteur (`BAKE_PIPELINE_VERSION = 4`), re-bake déterministe unique, parité visuelle A/B vs référence Phase 1.
+Scope : remplacer `packChartsShelf` par Skyline/MaxRects déterministe (tri stable par clé, zéro dépendance ordre `Map`) avec rotation 90° + plafond `maxPatchTris` adaptatif + mutualisation `subRect` intra-secteur (`BAKE_PIPELINE_VERSION = 4`), re-bake déterministe unique, audit empirique mips 3–5 / bleeding (`GL_TEXTURE_MAX_LOD` vs gutter adaptatif + test CI multi-mips), parité visuelle A/B vs référence Phase 1.
 Branche : stacked `perf/ao-p2-skyline-subrect-v4` depuis `R3.1` (ou `main` si R3.1 mergée).
 Budget Token-Ops strict : <= 40 tours racine, routing `Model: "flash_lite"` pour edits mécaniques/tests, lectures ciblées.
-Invariants : `0` overlap UV2 / `0` back-fold (`28/28` entités), `jobs=1 == jobs=N` bit-exact, `fillPct >= 45 %`, `progs <= 95` (`dup = 0`), `0 ULP` IBR2, parité visuelle validée sur 3 biomes + Inspector.
+Invariants : `0` overlap UV2 / `0` back-fold / `0 %` mip bleeding (`28/28` entités), `jobs=1 == jobs=N` bit-exact, `fillPct >= 50 %` (DoD `#118`, stretch `>= 55 %`), `progs <= 95` (`dup = 0`), `0 ULP` IBR2, parité visuelle validée sur 3 biomes + Inspector.
 Mettre à jour `ADR-0019`, `README.md`, et tableau §2.1 & journal §2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
 Rend tableau A/B (`↑/↓` + verdict : `fillPct`, `cm/px`, requêtes HTTP, VRAM) + proposition de commit (zéro commit/push auto).
 ```
@@ -183,7 +212,7 @@ Rend tableau A/B (`↑/↓` + verdict : `fillPct`, `cm/px`, requêtes HTTP, VRAM
 ```text
 [Session neuve — Tâche T1 (Rust tools/ + ib-ibr2) du plan docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md]
 Lis UNIQUEMENT §1, §2 et la fiche T1..T3 (§3) de docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md + `docs/adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md` (tranches format binaire).
-Objectif : initialiser le workspace Cargo `tools/` (Rust `1.100.1` déjà installé) avec la première crate `tools/ib-ibr2` (CLI parseur/validateur/inspecteur binaire `IBR2`, zéro `unsafe`, zéro panique sur entrée corrompue) + cibles `Taskfile.yml` (`task tools:build`, `task tools:test`).
+Objectif : initialiser le workspace Cargo `tools/` (Rust `1.100.1` déjà installé) avec la première crate `tools/ib-ibr2` (CLI parseur/validateur/inspecteur binaire `IBR2`, zéro `unsafe`, zéro panique sur entrée corrompue) + cibles `Taskfile.yml` (`task tools:build`, `task tools:test`) + job CI Rust dans `.github/workflows/ci.yml` (`dtolnay/rust-toolchain` + `Swatinem/rust-cache` + `clippy`/`test`).
 Branche : `feat/tools-rust-workspace-ibr2` depuis `main`.
 Budget Token-Ops strict : <= 35 tours racine, lectures ciblées, `Model: "flash_lite"` pour tests/boilerplate si >2 fichiers.
 Invariants : parité 100 % sur tous les `.ibr2` de `tests/replays/` contre `scripts/replay_check.mjs`, fuzz/corruption tests, benchmark temps & RSS Node vs Rust (`↑/↓` + verdict), `cargo clippy -- -D warnings` + `cargo test` verts, `task qa:fast` vert.
@@ -199,7 +228,20 @@ Lis UNIQUEMENT §1, §2 et la fiche T1..T3 (§3) de docs/roadmap/2026-12-15_09h0
 Objectif : créer `tools/ib-ao-baker` dans le workspace Rust `tools/` (BVH + raycasting parallèle `rayon` + encodage WebP lossless pur-Rust supprimant `python3 + Pillow`) alimenté par un export binaire léger depuis Node (SSOT géométries Three.js conservée).
 Branche : `perf/tools-rust-ao-baker` depuis `main` (pré-requis : `T1` mergée).
 Budget Token-Ops strict : <= 40 tours racine, `Model: "flash_lite"` pour tests/fixtures si >2 fichiers, lectures par tranches.
-Invariants : déterminisme strict `1 thread == N threads` (bit-exact raw R8 + WebP), parité RMSE `< 0.5 / 255` vs baker JS sur les 28 atlas, `task ao:bake:check` vert, benchmark wall-time & pic RSS A/B (JS `~8.9 s` vs Rust cible `< 1.5 s`, `↑/↓` + verdict).
+Invariants : parité raw R8 `RMSE < 0.5 / 255` vs baker JS sur les 28 atlas avant migration manifest, puis bump `BAKE_PIPELINE_VERSION` + nouveaux SHA-256 pur-Rust verrouillés (`1 thread == N threads` bit-exact, `task ao:bake:check` vert), benchmark wall-time & pic RSS A/B (JS `~8.9 s` vs Rust cible `< 1.5 s`, `↑/↓` + verdict).
 Mettre à jour `Taskfile.yml`, `ADR-0019`, et tableau §2.1 & journal §2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
 Zéro commit/push auto : rend tableau A/B et proposition de commit.
+```
+
+### Prompt `R4` _(Optionnel, post-`R3` & `T2`)_ — Bent Normals Offline & GTSO Analytique (`ATVI-TR-19-01`)
+
+```text
+[Session neuve — Tâche R4 (ATVI-TR-19-01 Bent Normals + GTSO) du plan docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md]
+Lis UNIQUEMENT §1, §2 et la fiche R4 (§3) de docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md.
+Pré-requis : `R3` (Phase 2 AO) et `T2` (`tools/ib-ao-baker` Rust) mergées dans `main`.
+Objectif : ajouter le calcul de bent normal offline dans `ib-ao-baker`, arbitrer le stockage via A/B (vertex octahedral `Int8×2` `~+220 KB` / fallback `SNorm16×2` `~+440 KB` si banding `roughness <= 0.25` vs canal atlas haute fréquence sur mégacharts géants), router `evalPrecomputedGi(wp, bentNormal)` et remplacer Lagarde `[Ld14]` par le GTSO analytique cône-cône (`ATVI-TR-19-01` App. C Eq. 34–35, `0 KB` LUT) sur branche `feat/bent-normals-gtso`.
+Budget Token-Ops strict : <= 40 tours racine, routing `Model: "flash_lite"` si >2 fichiers, lectures par tranches.
+Invariants : budget VRAM `MOBILE < 41.0 MB`, `+0` shader (`progs <= 95`, `dup = 0`), `0 ULP` IBR2, bench ADB Mali-G610 120 Hz (`task perf:matrix`) sans régression FPS/1% Low, captures A/B Lagarde vs GTSO (métaux `Arwing`, `SBX-1`) + A/B vertex vs haute fréquence sur mégacharts (`s2_canyon_cliff`, `s3_waterfall_plateau` : zéro facette, zéro banding).
+Mettre à jour `docs/explanation/ambient-occlusion-pbr.md` + tableau §2.1 & journal §2.2 de `docs/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust.md`.
+Zéro commit/push auto : rend tableau A/B (`↑/↓` + verdict) et proposition de commit.
 ```
