@@ -2,6 +2,46 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.24.0] - 2026-12-15
+
+### Features
+
+- **docs,test**: wire S3 baked AO in 3D viewers, add S3 AO tests and sync ADR-0019/README (`4949ece`)
+- **ao**: bake 12 independent S3 R8 AO atlases (7 scenery, Boa boss, 4 enemies) (`28a555c`)
+- **ao**: add 8 independent Phase 1 R8 baked AO atlases for Sector 2 & parallelize baker (2.88x) (`8d2465e`)
+- **ao**: add S1 Boss (256²) & S1 enemies (128²) R8 baked AO atlases (`9367609`)
+- **ao**: share bakedAoUniforms across enemy damage material clones (`2e07fa7`)
+- **ao**: add 256² R8 baked AO atlas for S1 Sea Stacks (reliefRockMat) (`cb396e0`)
+- **docs**: add BVH pixel AO click raytracer with depth testing in 3D inspector (`82fe956`)
+- **ao**: unify S1 Oil Rig assembly with 256² R8 baked AO (-6 DC) (`fbd3bb5`)
+- **ao**: add shared R8 atlas binding (ADR-0019) and Arwing MK-IV baked AO (`a224520`)
+- **scenery**: rebuild S1 Radar Bastion as SBX-1 with per-pixel R8 BVH AO pipeline (`8a2a856`)
+
+### Bug Fixes
+
+- **test**: make parallel AO baker determinism test Pillow-free via --raw (`2e56d66`)
+- **ao**: harden baker/unwrapper from external review (matrix hash, SSOT curve, F1/F2/T2/T7) (`887fd7a`)
+- **st4d**: keep raw task st4d:extract formatting on st4d.constants.json (`d3d3d91`)
+- **ao**: harden worker exit/atomic WebP writes, guard indexed geos & sync ADR-0019 (`159b6ad`)
+- **ao**: prevent coplanar quad splits across UV2 chart boundaries (pipeline v3) (`843cfd2`)
+- **ao**: disable mipmaps on 128² atlases, enforce untagged aAoUv guard & deterministic manifest (`d9340c4`)
+- **ao**: preserve real subRect gutterPx, unify AO SSOT constants & add BVH parity tests (`c30c8ea`)
+- **scenery**: preserve exact Oil Rig leg taper for 0 ULP hitbox & IBR2 replay parity (`a04e0b7`)
+- **scenery**: keep line-count parity in createRadarBastion for st4d manifest (`7fe6a1f`)
+- **ao**: address PR #113 review (named hull binding, UV2 gate guard, atlas validator) (`afecd6e`)
+- **ao**: harden ao:bake:check freshness locks and address PR #112 review (`d123634`)
+
+### Documentation
+
+- **ao**: wire S2 R8 baked AO atlases in 3D viewers and sync ADR-0019 (`2cc51c7`)
+- **rules**: enforce Phase 1 per-entity Baked AO R8 baseline rule in GEMINI.md (`42a4cca`)
+- **ao**: wire S1 Boss/enemy R8 AO in 3D viewers & sync ADR-0019 (`eb65a9e`)
+- **adr**: amend ADR-0019 for Phase 1 per-entity reference baseline & Phase 2 conditional packing (`bd1a634`)
+
+### Other Changes
+
+- **st4d**: sync st4d.constants.json for Carbet merged crate (-1 DC) (`c519a9b`)
+
 ## [0.23.0] - 2026-12-14
 
 ### Features
@@ -13,6 +53,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 
 - **dashboard**: eliminate issue double-counting, lazy-load Errors tab, add LIMIT_REACHED & prefs unit tests (`00a3861`)
 - **replays,docs**: harden symlink check, surface limitReached in prod audit & sync ADR-0018 (`2e1c296`)
+
 ## [0.22.0] - 2026-12-14
 
 ### Features
@@ -22,11 +63,13 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Other Changes
 
 - **api,fsm**: harden PHP flag scan bounds, cover upgrade/sessions audit & JS-PHP parity (ADR-0018) (`af70739`)
+
 ## [0.21.1] - 2026-12-13
 
 ### Bug Fixes
 
 - **api,e2e**: wrap telemetry SQLite writes in ib_tx, set busy_timeout first and dump Apache logs on E2E failure (`3e416dd`)
+
 ## [0.21.0] - 2026-12-13
 
 ### Features
@@ -85,6 +128,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 - **skills**: add iron-bastion-renderer workspace skill (`b641f28`)
 - **deps**: bump eslint from 10.15.0 to 10.16.0 (#52) (`249585c`)
 - **deps**: bump mermaid from 12.3.0 to 12.4.0 (#51) (`1f2c106`)
+
 ## [0.20.0] - 2026-12-13
 
 ### Features
