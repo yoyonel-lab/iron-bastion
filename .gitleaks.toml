@@ -24,6 +24,7 @@ paths = [
   '''^package-lock\.json$''',
   '''^assets/chunks/(?:elk|cytoscape|katex|.*Diagram)-.*\.js$''',
   '''^artifacts/''',
+  '''^tools/target/''',
   '''^repomix-.*\.md$''',
   '''(?i)\.(?:png|webp|jpe?g|gif|ico|woff2?|ttf|eot|sqlite|db|gz|mp4|webm|mp3|wav|pyc|pyo)$''',
 ]

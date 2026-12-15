@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Scan full dependency lockfiles (package-lock.json) & GitHub Actions against Google OSV database.
+# Scan full dependency lockfiles (package-lock.json, tools/Cargo.lock) & GitHub Actions against Google OSV / RUSTSEC.
 # Uses local `osv-scanner` when available, else falls back to official Docker image.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ if [[ "${OFFLINE_AUDIT:-0}" == "1" ]]; then
   exit 0
 fi
 
-echo "osv-scanner: audit SCA complet (package-lock.json + .github/)..." >&2
+echo "osv-scanner: audit SCA complet (package-lock.json, tools/Cargo.lock + .github/)..." >&2
 
 if command -v osv-scanner >/dev/null 2>&1; then
   (cd "${ROOT_DIR}" && osv-scanner scan source -r . "$@")

@@ -1,0 +1,16 @@
+[package]
+name = "ib-ibr2"
+version = "0.1.0"
+description = "Pure-Rust zero-unsafe parser, validator, and CLI inspector for Iron Bastion IBR2 binary replays"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true

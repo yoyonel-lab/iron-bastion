@@ -384,3 +384,37 @@ jobs:
           task security:sast
           task security:osv
           task security:taint:php
+
+  qa-rust:
+    name: Rust Tooling Workspace (fmt, clippy, test, IBR2 parity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup cached toolchain (Task + Node 24 for IBR2 parity tests, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Setup Rust stable toolchain (rustfmt + clippy)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust workspace dependencies & build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools
+
+      - name: Run Rust fmt, clippy (-D warnings), unit/fuzz/parity tests & IBR2 fixture check
+        run: |
+          task tools:lint
+          task tools:test
+          task tools:ibr2:check
