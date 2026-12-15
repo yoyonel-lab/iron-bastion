@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.25.0] - 2026-12-15
+
+### Features
+
+- **ao**: Multi-Bounce AO chromatique RGB (ATVI-TR-19-01 Eq. 33) (#111) (#121) (`d6fc842`)
+
 ## [0.24.1] - 2026-12-15
 
 ### Bug Fixes
