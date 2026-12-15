@@ -1867,12 +1867,13 @@ test('R3.1 bakedAoSectorManager: lazy S1->S2->S3->S1 load/bind/dispose cycle, ze
     mgr.registerEnemyMaterials(2, s2Enemies);
     mgr.registerEnemyMaterials(3, s3Enemies);
 
-    // Wait microtasks so fetches land in pendingQueue (staggered budget = 2/frame)
-    await new Promise((r) => setTimeout(r, 15));
+    // Wait microtasks deterministically so fetches land in pendingQueue (staggered budget = 2/frame)
+    for (let i = 0; i < 6; i++) await Promise.resolve();
     const preStep = mgr.getStats();
     assert.equal(preStep.activeSector, 1);
     assert.equal(preStep.residentCount, 0);
     assert.equal(preStep.pendingUploads, 7);
+    assert.equal(preStep.residentOk, false);
 
     // Staggered upload: 2 per frame
     assert.equal(mgr.stepUploads(), 2);
@@ -2000,7 +2001,7 @@ test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale
 
   // Resolve stale gen-1 & gen-2 fetches AFTER gen-3 is active
   for (const r of [...s1Resolvers, ...s2Resolvers]) r.onLoad(makeTrackedRaw(80));
-  await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 6; i++) await Promise.resolve();
   assert.equal(mgr.getStats().residentCount, 0, 'stale fetches must never bind');
   assert.equal(mgr.getStats().cancelled, 9);
   assert.equal(rawDisposes, 9);
@@ -2011,6 +2012,9 @@ test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale
   const finalStats = await mgr.whenReady();
   assert.equal(finalStats.activeSector, 1);
   assert.equal(finalStats.residentCount, 3);
+  assert.equal(finalStats.failures, 1);
+  assert.equal(finalStats.failedIds.length, 1);
+  assert.equal(finalStats.residentOk, false);
   assertSameRef(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
   assert.equal(mgr.stepUploads(), 0);
   mgr.setMaxUploadsPerFrame(1);
@@ -2018,6 +2022,75 @@ test('R3.1 bakedAoSectorManager: rapid sector switching cancels & disposes stale
   mgr.setMaxUploadsPerFrame(-5);
   assert.equal(mgr.getStats().maxUploadsPerFrame, 2);
   mgr.disposeAll();
+});
+
+test('R3.1 bakedAoSectorManager: failure observability, enemy rebind, concurrent whenReady & timeout guard', async () => {
+  const tex = buildTextures({ size: 32 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const errors = [];
+  const failLoader = {
+    load(_url, _onLoad, _onProg, onErr) {
+      queueMicrotask(() => onErr(new Error('404_missing')));
+    },
+  };
+
+  // 1. All-failing loader: counts failures, reports residentOk=false, keeps FALLBACK_BAKED_AO_R8, zero crash
+  const failMgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: failLoader,
+    onError: (id, sector, reason) => errors.push({ id, sector, reason }),
+  });
+  failMgr.setActiveSector(1);
+  const failStats = await failMgr.whenReady();
+  assert.equal(failStats.residentCount, 0);
+  assert.equal(failStats.expectedCount, 4);
+  assert.equal(failStats.failures, 4);
+  assert.equal(failStats.failedIds.length, 4);
+  assert.equal(failStats.residentOk, false);
+  assert.equal(errors.length, 4);
+  assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
+  failMgr.disposeAll();
+
+  // 2. Re-registering recreated enemy materials on active sector rebinds already-resident atlas without reload
+  const okLoader = {
+    load(_url, onLoad) {
+      const rgba = new Uint8Array(4 * 4 * 4).fill(180);
+      queueMicrotask(() => onLoad(new THREE.DataTexture(rgba, 4, 4, THREE.RGBAFormat)));
+    },
+  };
+  const mgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: okLoader,
+    maxUploadsPerFrame: 0,
+  });
+  mgr.setActiveSector(1);
+  const s1EnemiesA = getS1EnemyBakedAoMaterials(tex);
+  mgr.registerEnemyMaterials(1, s1EnemiesA);
+  // Concurrent whenReady() calls both resolve cleanly to identical ready state
+  const [rA, rB] = await Promise.all([mgr.whenReady(), mgr.whenReady()]);
+  assert.equal(rA.residentOk, true);
+  assert.equal(rB.residentOk, true);
+  const loadsBeforeRebind = rA.loads;
+  const freshXFoilMat = new THREE.MeshStandardMaterial();
+  applyAmbientOcclusion(freshXFoilMat, { vertWeight: 1 });
+  await mgr.registerEnemyMaterials(1, {
+    xfoil: [freshXFoilMat],
+    skimmer: s1EnemiesA.skimmer,
+    frigate: s1EnemiesA.frigate,
+  });
+  assert.equal(mgr.getStats().loads, loadsBeforeRebind, 'rebind must not re-fetch already resident atlas');
+  assertSameRef(freshXFoilMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
+  assert.equal(freshXFoilMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  mgr.disposeAll();
+
+  // 3. Hung loader: whenReady({ timeoutMs }) rejects cleanly instead of hanging forever
+  const hungLoader = { load() {} };
+  const hungMgr = createBakedAoSectorManager({ textures: tex, materials: mats, loader: hungLoader });
+  hungMgr.setActiveSector(1);
+  await assert.rejects(() => hungMgr.whenReady({ timeoutMs: 20 }), /timed out after 20ms/);
+  hungMgr.disposeAll();
 });
 
 test('R3.1 extractRedR8FromTexture reuses a single willReadFrequently scratch canvas across calls', () => {

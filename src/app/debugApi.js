@@ -38,7 +38,7 @@ const SET_FWDS =
     ' '
   );
 const GET_NULL_FWDS =
-  'getAoStats getGiStats getStaticShadowStats getWaterReflectionStats getShipReflectionStats auditVram getVersionInfo whenBakedAoReady getBakedAoSectorStats'.split(
+  'getAoStats getGiStats getStaticShadowStats getWaterReflectionStats getShipReflectionStats auditVram getVersionInfo getBakedAoSectorStats'.split(
     ' '
   );
 const GET_ZERO_FWDS = 'getAaDebug getShipReflDebug getCloudDebug'.split(' ');
@@ -106,6 +106,10 @@ export function createDebugApi(c) {
     },
     { ensureShadowTools: () => (c.ensureShadowTools ? c.ensureShadowTools() : Promise.resolve(true)) },
     { ensureGiTools: () => (c.ensureGiTools ? c.ensureGiTools() : Promise.resolve(true)) },
+    {
+      whenBakedAoReady: (opts) =>
+        c.whenBakedAoReady ? c.whenBakedAoReady(opts) : Promise.reject(new Error('whenBakedAoReady_unavailable')),
+    },
     {
       applySettings: (r) =>
         settingsStore ? settingsStore.commit({ rebuildTarget: Boolean(r) }) : ctl.applySettingsToEngine?.(r),

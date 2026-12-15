@@ -1174,7 +1174,7 @@ export function createGraphicEngine(cfg) {
     return applyInterpolatedTransforms({ ...def, ...args });
   };
   api.applySettings = (c = settings, { rebuildTarget = false } = {}) => {
-    bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c?.preset));
+    if (c?.preset) bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c.preset));
     return applyGraphicSettings({ ...baseSettingsOpts, settings: c, rebuildTarget });
   };
   api.applyDynamicResScale = (s) => {
@@ -1225,7 +1225,7 @@ export function createGraphicEngine(cfg) {
     bakedAoManager.setActiveSector(level);
     return bakedAoManager.stepUploads(forceSync ? Infinity : undefined);
   };
-  api.whenBakedAoReady = () => bakedAoManager.whenReady();
+  api.whenBakedAoReady = (opts) => bakedAoManager.whenReady(opts);
   api.getBakedAoSectorStats = () => bakedAoManager.getStats();
   api.setBakedAoUploadBudget = (n) => bakedAoManager.setMaxUploadsPerFrame(n);
   api.hydrateDeferredTextures = () =>
