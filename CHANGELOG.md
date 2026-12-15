@@ -2,6 +2,20 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.27.0] - 2026-12-15
+
+### Features
+
+- **tools**: add Rust workspace and pure-Rust IBR2 parser/validator CLI (ib-ibr2) (`e81df2d`)
+
+### Bug Fixes
+
+- **tools**: address PR #130 review (MSRV 1.88, strict encoder, tolerant inspector mode, error source & bench clarity) (`f953933`)
+
+### Other Changes
+
+- **tools**: wire Rust Taskfile targets, A/B benchmark, qa-rust CI job and T1 docs (`020b955`)
+
 ## [0.26.0] - 2026-12-15
 
 ### Features
