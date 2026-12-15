@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { assertSameRef } from './helpers/assertSameRef.mjs';
 import {
   WATER_SWELL_SPEC,
   computeSplashProfile,
@@ -139,14 +140,14 @@ test('createEnvironment binds ocean-ggx-v4-refl surface shader and oceanNormalMa
     preset: 'MOBILE',
   });
   assert.equal(envMobile.oceanMat.customProgramCacheKey(), 'ocean-ggx-v4-refl');
-  assert.equal(envMobile.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
+  assertSameRef(envMobile.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 
   const envHigh = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
     ibl: 0.62,
     preset: 'HIGH',
   });
   assert.equal(envHigh.oceanMat.customProgramCacheKey(), 'ocean-ggx-v4-refl');
-  assert.equal(envHigh.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
+  assertSameRef(envHigh.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 });
 
 test('waterShaders builds polar collar geometry, instanced surf shader, wake ribbon shader, and syncs shared uniforms', () => {

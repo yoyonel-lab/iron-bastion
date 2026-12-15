@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { assertSameRef, assertNotSameRef } from './helpers/assertSameRef.mjs';
 import {
   computeHeightFieldAO,
   packOrmhTexture,
@@ -172,9 +173,9 @@ test('L1 aoTextures: computeHeightFieldAO darkens crevices, preserves plateaus, 
   assert.equal(r8Def.image.data[sz * sz - 1], 128);
 
   // extractHeightR8FromTexture: null, empty, RedFormat idempotency, RGBA DataTexture, canvas/Image mock
-  assert.equal(extractHeightR8FromTexture(null), null);
-  assert.equal(extractHeightR8FromTexture(new THREE.DataTexture(new Uint8Array(0), 0, 0)), null);
-  assert.equal(extractHeightR8FromTexture(r8), r8);
+  assertSameRef(extractHeightR8FromTexture(null), null);
+  assertSameRef(extractHeightR8FromTexture(new THREE.DataTexture(new Uint8Array(0), 0, 0)), null);
+  assertSameRef(extractHeightR8FromTexture(r8), r8);
   const extracted = extractHeightR8FromTexture(ormh);
   assert.equal(extracted.format, THREE.RedFormat);
   assert.equal(extracted.type, THREE.UnsignedByteType);
@@ -309,7 +310,7 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   resetAoBakeStats();
   const textures = buildTextures();
   assert.ok(textures.armorOrmhMap);
-  assert.equal(textures.armorOrmhMap, textures.armorRoughMap, 'ORMH aliases armorRoughMap (1 cache line)');
+  assertSameRef(textures.armorOrmhMap, textures.armorRoughMap, 'ORMH aliases armorRoughMap (1 cache line)');
   for (const [hKey, oKey] of [
     ['armorHeightMap', 'armorOrmhMap'],
     ['rockHeightMap', 'rockOrmhMap'],
@@ -320,7 +321,7 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
     const hTex = textures[hKey];
     const oTex = textures[oKey];
     assert.ok(hTex && oTex, `${hKey} and ${oKey} must exist`);
-    assert.notEqual(hTex, oTex, `${hKey} must be a dedicated R8 texture (not ORMH alias)`);
+    assertNotSameRef(hTex, oTex, `${hKey} must be a dedicated R8 texture (not ORMH alias)`);
     assert.equal(hTex.format, THREE.RedFormat, `${hKey} must use RedFormat`);
     assert.equal(hTex.type, THREE.UnsignedByteType, `${hKey} must use UnsignedByteType`);
     assert.equal(hTex.generateMipmaps, false, `${hKey} must disable mipmaps`);
@@ -328,9 +329,9 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
       assert.equal(hTex.image.data[i], oTex.image.data[i * 4 + 3], `${hKey}[${i}] must match ${oKey}.a`);
     }
   }
-  assert.equal(textures.arwingWhiteHeightMap, undefined);
-  assert.equal(textures.arwingBlueHeightMap, undefined);
-  assert.equal(textures.venomHeightMap, undefined);
+  assertSameRef(textures.arwingWhiteHeightMap, undefined);
+  assertSameRef(textures.arwingBlueHeightMap, undefined);
+  assertSameRef(textures.venomHeightMap, undefined);
   assert.ok(textures.rockOrmhMap);
   assert.ok(textures.foliageOrmhMap);
   assert.ok(textures.barkOrmhMap);
@@ -377,17 +378,17 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
 
   // Non-standard materials are ignored cleanly
   const basic = new THREE.MeshBasicMaterial();
-  assert.equal(applyAmbientOcclusion(basic), basic);
+  assertSameRef(applyAmbientOcclusion(basic), basic);
 
   const mats = createMaterialLibrary(textures, { value: 0.016 });
-  assert.equal(mats.reliefRockMat.aoMap, textures.rockOrmhMap);
-  assert.equal(mats.reliefArmorMat.aoMap, textures.armorOrmhMap);
-  assert.equal(mats.boaArmorMat.aoMap, textures.boaScaleOrmhMap);
-  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockHeightMap);
-  assert.equal(mats.reliefArmorMat.userData.reliefHeightUniform.value, textures.armorHeightMap);
-  assert.equal(mats.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
-  assert.equal(mats.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
-  assert.equal(mats.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
+  assertSameRef(mats.reliefRockMat.aoMap, textures.rockOrmhMap);
+  assertSameRef(mats.reliefArmorMat.aoMap, textures.armorOrmhMap);
+  assertSameRef(mats.boaArmorMat.aoMap, textures.boaScaleOrmhMap);
+  assertSameRef(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockHeightMap);
+  assertSameRef(mats.reliefArmorMat.userData.reliefHeightUniform.value, textures.armorHeightMap);
+  assertSameRef(mats.boaArmorMat.userData.reliefHeightUniform.value, textures.boaScaleHeightMap);
+  assertSameRef(mats.jungleTrunkMat.userData.reliefHeightUniform.value, textures.barkHeightMap);
+  assertSameRef(mats.jungleCanopyDeepMat.userData.reliefHeightUniform.value, textures.foliageHeightMap);
 
   const arwing = createArwingRig(textures);
   const arenas = createWorldArenas(new THREE.Group(), textures);
@@ -707,8 +708,8 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   assert.equal(r8.generateMipmaps, true);
   assert.equal(r8.wrapS, THREE.ClampToEdgeWrapping);
   assert.deepEqual([...r8.image.data], [40, 200, 90, 250]);
-  assert.equal(extractRedR8FromTexture(r8), r8);
-  assert.equal(extractRedR8FromTexture(null), null);
+  assertSameRef(extractRedR8FromTexture(r8), r8);
+  assertSameRef(extractRedR8FromTexture(null), null);
 
   // 3) Interactive AO debug ray inspector (Bunnell disc occlusion breakdown)
   const probe = inspectGroupVertexAO(bastion, new THREE.Vector3(0, 12.0, -4.0), {
@@ -737,8 +738,8 @@ test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO ra
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.radomeMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
   assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
-  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
-  assert.equal(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.oilRigAoMap);
+  assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.radarBastionAoMap);
+  assertSameRef(mats.oilRigMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.oilRigAoMap);
 
   const failLoader = {
     load(_url, _onLoad, _onProg, onErr) {
@@ -806,13 +807,13 @@ test('ADR-0019: subRect exact gutter, UV2 self-gating guard & Arwing MK-IV R8 bi
   assert.equal(validateBakedAoBindings(rig.shipRoot).length, 6);
   arwingTex.arwingAoMap.name = 'arwing_mk4_ao';
   assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 1);
-  assert.equal(
+  assertSameRef(
     rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
     arwingTex.arwingAoMap
   );
   assert.equal(rig.setBakedAoAtlas(null), 6);
   assert.equal(rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoWeight.value, 0);
-  assert.equal(
+  assertSameRef(
     rig.rollSpinPivot.children[0].material.userData.bakedAoUniforms.uBakedAoMap.value,
     FALLBACK_BAKED_AO_R8
   );
@@ -1073,7 +1074,7 @@ test('Per-Pixel BVH AO Atlas: S1 enemies (xfoil, skimmer, frigate) 128² R8 bind
   });
   const dmgBinding = xfoil.userData.damageRig.bindings[0];
   assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-  assert.equal(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
+  assertSameRef(dmgBinding.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyXFoilAoMap);
 });
 
 function assertAoGeosValid(geos, expectedAtlasId = null) {
@@ -1155,9 +1156,9 @@ test('Per-Pixel BVH AO Atlas: S2 Scenery (cliff, butte, boulder, bridge) UV2, In
   assert.equal(tex.desertButteAoMap.generateMipmaps, true);
   assert.equal(tex.canyonBridgeAoMap.generateMipmaps, true);
   assert.ok(tex.rockS2HeightMap);
-  assert.equal(mats.canyonRockMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
-  assert.equal(mats.canyonButteMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
-  assert.equal(mats.canyonBoulderMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+  assertSameRef(mats.canyonRockMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+  assertSameRef(mats.canyonButteMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
+  assertSameRef(mats.canyonBoulderMat.userData.reliefHeightUniform.value, tex.rockS2HeightMap);
 
   const cliff = createCanyonCliff(mats, 0);
   const butte = createDesertButte(mats, true);
@@ -1345,7 +1346,7 @@ test('Per-Pixel BVH AO Atlas: S2 enemies (crawler, gunship, interceptor) 128² R
   assert.equal(dmgBindings.length, 2);
   for (const b of dmgBindings) {
     assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyGunshipAoMap);
+    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemyGunshipAoMap);
   }
 
   // BVH discrimination on Crawler (turret-hull joint vs open turret crown)
@@ -1463,18 +1464,18 @@ test('Per-Pixel BVH AO Atlas: S3 scenery (7 independent maps), InstancedMesh, re
   // Deferred S3 texture rebind must hydrate all dedicated S3 Phase 1 materials
   const deferredTex = buildTextures({ size: 64, deferSector3: true });
   const deferredMats = createMaterialLibrary(deferredTex, { value: 0 });
-  assert.notEqual(deferredMats.isletCanopyDeepMat.map?.uuid, tex.foliageMap.uuid);
-  assert.notEqual(deferredMats.carbetTrunkMat.map?.uuid, tex.barkMap.uuid);
-  assert.notEqual(deferredMats.raftPlankMat.map?.uuid, tex.barkMap.uuid);
-  assert.notEqual(deferredMats.archCanopyMidMat.map?.uuid, tex.foliageMap.uuid);
-  assert.notEqual(deferredMats.waterfallCanopySunMat.map?.uuid, tex.foliageMap.uuid);
+  assertNotSameRef(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
+  assertNotSameRef(deferredMats.carbetTrunkMat.map, tex.barkMap);
+  assertNotSameRef(deferredMats.raftPlankMat.map, tex.barkMap);
+  assertNotSameRef(deferredMats.archCanopyMidMat.map, tex.foliageMap);
+  assertNotSameRef(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
   assert.equal(rebindSector3MaterialTextures(deferredMats, tex), true);
-  assert.equal(deferredMats.isletCanopyDeepMat.map?.uuid, tex.foliageMap.uuid);
-  assert.equal(deferredMats.isletEarthMat.map?.uuid, tex.foliageMap.uuid);
-  assert.equal(deferredMats.carbetTrunkMat.map?.uuid, tex.barkMap.uuid);
-  assert.equal(deferredMats.raftPlankMat.map?.uuid, tex.barkMap.uuid);
-  assert.equal(deferredMats.archCanopyMidMat.map?.uuid, tex.foliageMap.uuid);
-  assert.equal(deferredMats.waterfallCanopySunMat.map?.uuid, tex.foliageMap.uuid);
+  assertSameRef(deferredMats.isletCanopyDeepMat.map, tex.foliageMap);
+  assertSameRef(deferredMats.isletEarthMat.map, tex.foliageMap);
+  assertSameRef(deferredMats.carbetTrunkMat.map, tex.barkMap);
+  assertSameRef(deferredMats.raftPlankMat.map, tex.barkMap);
+  assertSameRef(deferredMats.archCanopyMidMat.map, tex.foliageMap);
+  assertSameRef(deferredMats.waterfallCanopySunMat.map, tex.foliageMap);
 
   // BVH discrimination on real Riverside Carbet vertices (under-floor deck recess vs exposed roof ridge)
   const carbet = createRiversideCarbet(mats, 0);
@@ -1569,7 +1570,7 @@ test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R
   assert.equal(tex.enemyMacawAoMap.generateMipmaps, false);
   assert.equal(tex.enemyCaimanAoMap.generateMipmaps, false);
   assert.equal(tex.enemySpiderAoMap.generateMipmaps, false);
-  assert.notEqual(
+  assertNotSameRef(
     enemyMats.macaw[4],
     enemyMats.spider[2],
     'macawDarkMat must be isolated from spider darkMetalMat'
@@ -1598,7 +1599,7 @@ test('Per-Pixel BVH AO Atlas: S3 enemies (toucan, macaw, caiman, spider) 128² R
   assert.equal(spider.userData.damageRig.bindings.length, 6);
   for (const b of spider.userData.damageRig.bindings) {
     assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
-    assert.equal(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemySpiderAoMap);
+    assertSameRef(b.dmgMat.userData.bakedAoUniforms.uBakedAoMap.value, tex.enemySpiderAoMap);
   }
 
   // BVH discrimination on Spider (under-abdomen leg junction vs exposed dorsal cap)
