@@ -2,6 +2,20 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.24.1] - 2026-12-15
+
+### Bug Fixes
+
+- **test**: add cgroup OOM guard and assertSameRef for texture assertions (`4a958b0`)
+
+### Documentation
+
+- **roadmap**: add timestamped rendering AO Phase 2 and Rust tooling plan (`a873d0a`)
+
+### Other Changes
+
+- **test**: harden assertSameRef RSS warmup and document test_unit env vars (`9840dd4`)
+
 ## [0.24.0] - 2026-12-15
 
 ### Features
