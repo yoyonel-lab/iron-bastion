@@ -1,10 +1,6 @@
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials } from './aoTextures.js';
-import {
-  BAKED_AO_SCENERY_SPECS,
-  BAKED_AO_ENEMY_SPECS,
-  loadBakedAoRawTexture,
-  finalizeBakedAoAtlasR8,
-} from './textures.js';
+import { getSectorAoAtlases } from './aoAtlasLayout.js';
+import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './textures.js';
 
 export function createBakedAoSectorManager({
   textures,
@@ -43,42 +39,41 @@ export function createBakedAoSectorManager({
       );
   }
 
-  function buildSceneryEntries(sector) {
-    return BAKED_AO_SCENERY_SPECS.filter(([id]) => id.startsWith(`s${sector}_`)).map(
-      ([id, texKey, matKeys, mipmaps]) => ({
-        id,
-        texKey,
-        targets: matKeys.map((k) => materials?.[k]).filter(Boolean),
-        url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
-        mipmaps,
-        sector,
-        owner: `sceneryS${sector}`,
-        scope: `sector-${sector}`,
-      })
-    );
+  function resolveAtlasTargets(atlasSpec) {
+    const enemyMats = enemyMatsBySector[atlasSpec.sector];
+    const out = [];
+    for (const m of atlasSpec.members) {
+      const scenery = m.matKeys?.map((k) => materials?.[k]).filter(Boolean);
+      if (scenery?.length) out.push(...scenery);
+      const enemies = m.enemyGroup ? enemyMats?.[m.enemyGroup]?.filter(Boolean) : null;
+      if (enemies?.length) out.push(...enemies);
+    }
+    return out;
   }
 
-  function buildEnemyEntries(sector) {
-    const enemyMats = enemyMatsBySector[sector];
-    const specs = BAKED_AO_ENEMY_SPECS[sector] || [];
-    return specs.map(([id, texKey, groupKey]) => ({
-      id,
-      texKey,
-      targets: (enemyMats?.[groupKey] || []).filter(Boolean),
-      url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
-      mipmaps: false,
-      sector,
-      owner: `enemiesS${sector}`,
-      scope: `sector-${sector}`,
-    }));
+  function buildSectorEntries(sector) {
+    return getSectorAoAtlases(sector).map((spec) => {
+      const hasScenery = spec.members.some((m) => m.matKeys?.length);
+      return {
+        id: spec.id,
+        spec,
+        texProp: spec.texProp,
+        targets: resolveAtlasTargets(spec),
+        url: urls?.[spec.id] || `${baseUrl}${spec.id}_ao.webp`,
+        mipmaps: spec.mipmaps,
+        sector,
+        owner: hasScenery ? `sceneryS${sector}` : `enemiesS${sector}`,
+        scope: `sector-${sector}`,
+      };
+    });
   }
 
   function disposeInactiveSectors(keepSector) {
     for (const [id, rec] of [...boundAtlases.entries()]) {
       if (rec.sector !== keepSector) {
         bindBakedAoAtlasToMaterials(rec.targets, null);
-        if (textures && textures[rec.texKey] === rec.tex) {
-          textures[rec.texKey] = null;
+        if (textures && textures[rec.texProp] === rec.tex) {
+          textures[rec.texProp] = null;
         }
         if (rec.tex && rec.tex !== FALLBACK_BAKED_AO_R8) {
           rec.tex.dispose?.();
@@ -110,15 +105,16 @@ export function createBakedAoSectorManager({
       recordFailure(entry, 'r8_extract_null');
       return false;
     }
-    bindBakedAoAtlasToMaterials(entry.targets, atlas);
+    const targets = resolveAtlasTargets(entry.spec);
+    bindBakedAoAtlasToMaterials(targets, atlas);
     if (textures) {
-      textures[entry.texKey] = atlas;
+      textures[entry.texProp] = atlas;
     }
     gpuManager?.tagResource?.(atlas, { owner: entry.owner, scope: entry.scope });
     boundAtlases.set(entry.id, {
       tex: atlas,
-      texKey: entry.texKey,
-      targets: entry.targets,
+      texProp: entry.texProp,
+      targets,
       sector: entry.sector,
     });
     failedIds.delete(entry.id);
@@ -238,8 +234,7 @@ export function createBakedAoSectorManager({
 
   function countExpectedActive() {
     if (!activeSector) return 0;
-    const all = [...buildSceneryEntries(activeSector), ...buildEnemyEntries(activeSector)];
-    return all.filter((e) => e.targets.length > 0).length;
+    return buildSectorEntries(activeSector).filter((e) => e.targets.length > 0).length;
   }
 
   function getStats() {
@@ -270,14 +265,14 @@ export function createBakedAoSectorManager({
       purgePending(generation);
       disposeInactiveSectors(sector);
       inFlightIds.clear();
-      enqueueEntries([...buildSceneryEntries(sector), ...buildEnemyEntries(sector)], generation);
+      enqueueEntries(buildSectorEntries(sector), generation);
       return true;
     },
     registerEnemyMaterials(sectorLevel, enemyMats) {
       const sector = normalizeSector(sectorLevel);
       enemyMatsBySector[sector] = enemyMats || null;
       if (sector === activeSector) {
-        const entries = buildEnemyEntries(sector);
+        const entries = buildSectorEntries(sector);
         rebindResidentEntries(entries);
         return enqueueEntries(entries, generation);
       }

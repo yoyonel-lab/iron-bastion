@@ -87,6 +87,8 @@ const COPLANAR_DOT = 0.995;
 function tryAcceptNeighbor(cur, nb, state, cfg) {
   const { tris, visited, flatQueue, curvedQueue, members, avgN, seedN } = state;
   if (visited[nb] || tris[nb].gi !== tris[cur].gi) return;
+  const avgLen = avgN.length();
+  if (avgLen > 1e-6 && tris[nb].fn.dot(avgN) <= 0.35 * avgLen) return;
   const dSeed = tris[nb].fn.dot(seedN);
   const dCur = tris[nb].fn.dot(tris[cur].fn);
   // Coplanar twins bypass maxPatchTris (preventing diagonal quad splits) while dSeed > patchDot caps angular drift (~54.5°).
@@ -137,23 +139,64 @@ function growChart(seed, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris
   return { members: state.members, avgN: state.avgN };
 }
 
-function findChartTangent(members, avgN, tris) {
-  let bestEdge = new THREE.Vector3(1, 0, 0);
-  let bestLenSq = 0;
-  const tmp = new THREE.Vector3();
-  for (const m of members) {
-    const p = tris[m].p;
-    for (let e = 0; e < 3; e++) {
-      tmp.subVectors(p[(e + 1) % 3], p[e]);
-      tmp.addScaledVector(avgN, -tmp.dot(avgN));
-      if (tmp.lengthSq() > bestLenSq) {
-        bestLenSq = tmp.lengthSq();
-        bestEdge.copy(tmp);
-      }
-    }
+function buildOrthoBasis(avgN) {
+  const up = Math.abs(avgN.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const T = new THREE.Vector3().crossVectors(up, avgN).normalize();
+  const B = new THREE.Vector3().crossVectors(avgN, T).normalize();
+  return [T, B];
+}
+
+const cross2D = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+function convexHull2D(pts) {
+  const sorted = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (sorted.length <= 2) return sorted;
+  const lower = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross2D(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
   }
-  if (bestLenSq < 1e-8) bestEdge.set(Math.abs(avgN.y) < 0.9 ? 0 : 1, Math.abs(avgN.y) < 0.9 ? 1 : 0, 0);
-  return bestEdge.normalize();
+  const upper = [];
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i];
+    while (upper.length >= 2 && cross2D(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function evalRotatedBounds(pts, c, s) {
+  let [minU, minV, maxU, maxV] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [u, v] of pts) {
+    const ru = u * c + v * s;
+    const rv = -u * s + v * c;
+    if (ru < minU) minU = ru;
+    if (ru > maxU) maxU = ru;
+    if (rv < minV) minV = rv;
+    if (rv > maxV) maxV = rv;
+  }
+  return [minU, minV, maxU, maxV];
+}
+
+function findBestObbRotation(hull) {
+  let [bestArea, bestC, bestS] = [Infinity, 1, 0];
+  const m = hull.length;
+  if (m < 2) return [1, 0];
+  for (let i = 0; i < m; i++) {
+    const a = hull[i];
+    const b = hull[(i + 1) % m];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) continue;
+    const [c, s] = [dx / len, dy / len];
+    const [minU, minV, maxU, maxV] = evalRotatedBounds(hull, c, s);
+    const area = (maxU - minU) * (maxV - minV);
+    if (area < bestArea - 1e-9) [bestArea, bestC, bestS] = [area, c, s];
+  }
+  return [bestC, bestS];
 }
 
 function normalizeChartUvs(localUvs, minU, minV, maxU, maxV) {
@@ -169,55 +212,129 @@ function normalizeChartUvs(localUvs, minU, minV, maxU, maxV) {
   return [w, h];
 }
 
+function rotateLocalUvsInPlace(localUvs, c, s) {
+  let [minU, minV, maxU, maxV] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const uv3 of localUvs) {
+    for (const pt of uv3) {
+      const [ru, rv] = [pt[0] * c + pt[1] * s, -pt[0] * s + pt[1] * c];
+      pt[0] = ru;
+      pt[1] = rv;
+      minU = Math.min(minU, ru);
+      maxU = Math.max(maxU, ru);
+      minV = Math.min(minV, rv);
+      maxV = Math.max(maxV, rv);
+    }
+  }
+  return [minU, minV, maxU, maxV];
+}
+
 function projectChart2D(members, avgN, tris, id) {
-  const T = findChartTangent(members, avgN, tris);
-  const B = new THREE.Vector3().crossVectors(avgN, T).normalize();
+  const [T, B] = buildOrthoBasis(avgN);
   const origin = tris[members[0]].p[0];
   const tmp = new THREE.Vector3();
-  let [minU, minV, maxU, maxV] = [Infinity, Infinity, -Infinity, -Infinity];
+  const rawPts = [];
   const localUvs = [];
   for (const m of members) {
     const uv3 = [];
     for (let k = 0; k < 3; k++) {
       tmp.subVectors(tris[m].p[k], origin);
-      const [u, v] = [tmp.dot(T), tmp.dot(B)];
-      minU = Math.min(minU, u);
-      minV = Math.min(minV, v);
-      maxU = Math.max(maxU, u);
-      maxV = Math.max(maxV, v);
-      uv3.push([u, v]);
+      const pt = [tmp.dot(T), tmp.dot(B)];
+      rawPts.push(pt);
+      uv3.push(pt);
     }
     localUvs.push(uv3);
   }
+  const [c, s] = findBestObbRotation(convexHull2D(rawPts));
+  const [minU, minV, maxU, maxV] = rotateLocalUvsInPlace(localUvs, c, s);
   const [w, h] = normalizeChartUvs(localUvs, minU, minV, maxU, maxV);
   return { id, members, localUvs, w, h };
 }
 
-function packChartsShelf(charts, size, gutterPx) {
-  const sorted = [...charts].sort((a, b) => b.h - a.h || b.w - a.w);
-  const tryPack = (ppm) => {
-    let [x, y, rowH] = [gutterPx, gutterPx, 0];
-    const placed = new Map();
-    for (const ch of sorted) {
-      const pw = Math.max(2, Math.ceil(ch.w * ppm));
-      const ph = Math.max(2, Math.ceil(ch.h * ppm));
-      if (pw + gutterPx * 2 > size || ph + gutterPx * 2 > size) return null;
-      if (x + pw + gutterPx > size) {
-        x = gutterPx;
-        y += rowH + gutterPx;
-        rowH = 0;
-      }
-      if (y + ph + gutterPx > size) return null;
-      placed.set(ch.id, { ox: x, oy: y, pw, ph });
-      x += pw + gutterPx;
-      if (ph > rowH) rowH = ph;
+function isBetterBssf(shortSide, longSide, x, y, rot, best) {
+  if (shortSide !== best.short) return shortSide < best.short;
+  if (longSide !== best.long) return longSide < best.long;
+  if (y !== best.y) return y < best.y;
+  if (x !== best.x) return x < best.x;
+  return (rot ? 1 : 0) < (best.rot ? 1 : 0);
+}
+
+function findBestMaxRect(freeRects, needW, needH) {
+  const best = { short: Infinity, long: Infinity, x: Infinity, y: Infinity, rot: false, found: false };
+  const test = (fr, w, h, rot) => {
+    if (w > fr.w || h > fr.h) return;
+    const short = Math.min(fr.w - w, fr.h - h);
+    const long = Math.max(fr.w - w, fr.h - h);
+    if (isBetterBssf(short, long, fr.x, fr.y, rot, best)) {
+      best.short = short;
+      best.long = long;
+      best.x = fr.x;
+      best.y = fr.y;
+      best.rot = rot;
+      best.found = true;
     }
-    return placed;
   };
+  for (const fr of freeRects) {
+    test(fr, needW, needH, false);
+    if (needW !== needH) test(fr, needH, needW, true);
+  }
+  return best.found ? best : null;
+}
+
+function splitFreeRect(fr, used, out) {
+  if (used.x >= fr.x + fr.w || used.x + used.w <= fr.x || used.y >= fr.y + fr.h || used.y + used.h <= fr.y) {
+    out.push(fr);
+    return;
+  }
+  if (used.x > fr.x) out.push({ x: fr.x, y: fr.y, w: used.x - fr.x, h: fr.h });
+  const rEdge = used.x + used.w;
+  if (rEdge < fr.x + fr.w) out.push({ x: rEdge, y: fr.y, w: fr.x + fr.w - rEdge, h: fr.h });
+  if (used.y > fr.y) out.push({ x: fr.x, y: fr.y, w: fr.w, h: used.y - fr.y });
+  const bEdge = used.y + used.h;
+  if (bEdge < fr.y + fr.h) out.push({ x: fr.x, y: bEdge, w: fr.w, h: fr.y + fr.h - bEdge });
+}
+
+const isRectContainedIn = (a, b, i, j) =>
+  a.x >= b.x &&
+  a.y >= b.y &&
+  a.x + a.w <= b.x + b.w &&
+  a.y + a.h <= b.y + b.h &&
+  (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || j < i);
+
+function pruneFreeRects(rects) {
+  const keep = [];
+  for (let i = 0; i < rects.length; i++) {
+    const a = rects[i];
+    if (!rects.some((b, j) => i !== j && isRectContainedIn(a, b, i, j))) keep.push(a);
+  }
+  return keep;
+}
+
+function tryPackMaxRects(sorted, size, gutterPx, ppm) {
+  let freeRects = [{ x: gutterPx, y: gutterPx, w: size - gutterPx, h: size - gutterPx }];
+  const placed = new Map();
+  for (const ch of sorted) {
+    const pw = Math.max(2, Math.ceil(ch.w * ppm));
+    const ph = Math.max(2, Math.ceil(ch.h * ppm));
+    const [needW, needH] = [pw + gutterPx, ph + gutterPx];
+    const hit = findBestMaxRect(freeRects, needW, needH);
+    if (!hit) return null;
+    const used = { x: hit.x, y: hit.y, w: hit.rot ? needH : needW, h: hit.rot ? needW : needH };
+    placed.set(ch.id, { ox: hit.x, oy: hit.y, pw: hit.rot ? ph : pw, ph: hit.rot ? pw : ph, rotated: hit.rot });
+    const nextFree = [];
+    for (const fr of freeRects) splitFreeRect(fr, used, nextFree);
+    freeRects = pruneFreeRects(nextFree);
+  }
+  return placed;
+}
+
+function packChartsMaxRects(charts, size, gutterPx) {
+  const sorted = [...charts].sort(
+    (a, b) => b.w * b.h - a.w * a.h || Math.max(b.w, b.h) - Math.max(a.w, a.h) || a.id - b.id
+  );
   let [lo, hi, best, bestPpm] = [0.5, size, null, 0.5];
-  for (let it = 0; it < 20; it++) {
+  for (let it = 0; it < 22; it++) {
     const mid = (lo + hi) * 0.5;
-    const res = tryPack(mid);
+    const res = tryPackMaxRects(sorted, size, gutterPx, mid);
     if (res) {
       best = res;
       bestPpm = mid;
@@ -255,15 +372,34 @@ export function hashAoAtlasGeometry(geos, size = 256) {
   return `0x${h.toString(16).padStart(8, '0')}`;
 }
 
+function writeChartUvs(ch, box, tris, uvArrs, ppm, invPack, rect) {
+  const [rx, ry, rw, rh] = rect;
+  if (box.rotated) {
+    for (const uv3 of ch.localUvs) {
+      for (const pt of uv3) [pt[0], pt[1]] = [pt[1], pt[0]];
+    }
+  }
+  for (let mi = 0; mi < ch.members.length; mi++) {
+    const tri = tris[ch.members[mi]];
+    const luv = ch.localUvs[mi];
+    const arr = uvArrs[tri.gi];
+    for (let k = 0; k < 3; k++) {
+      arr[(tri.vi + k) * 2] = rx + (box.ox + luv[k][0] * ppm) * invPack * rw;
+      arr[(tri.vi + k) * 2 + 1] = ry + (box.oy + luv[k][1] * ppm) * invPack * rh;
+    }
+  }
+}
+
 /**
  * Deterministically unwraps non-indexed geometries into a shared non-overlapping UV2 atlas (`aAoUv`).
  * Groups coplanar faces AND smooth curved patches (geodesic domes/cylinders) to maximize texel density.
  */
 export function unwrapAoAtlasGeometries(
   geos,
-  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 28, subRect = null } = {}
+  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 96, subRect = null } = {}
 ) {
-  const [rx, ry, rw, rh] = subRect || [0, 0, 1, 1];
+  const rect = subRect || [0, 0, 1, 1];
+  const [rx, , rw, rh] = rect;
   const packSize = Math.max(1, Math.round(size * Math.min(rw, rh)));
   const minU = rx + (gutterPx / packSize) * rw;
   if (minU <= BAKED_AO_UV_GATE_MIN * 2) {
@@ -280,24 +416,13 @@ export function unwrapAoAtlasGeometries(
     const { members, avgN } = growChart(ti, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris);
     charts.push(projectChart2D(members, avgN, tris, charts.length + 1));
   }
-  const { placed, ppm } = packChartsShelf(charts, packSize, gutterPx);
+  const { placed, ppm } = packChartsMaxRects(charts, packSize, gutterPx);
   if (!placed)
     throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${packSize}x${packSize}`);
   const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
   const uvArrs = normGeos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
   const invPack = 1 / packSize;
-  for (const ch of charts) {
-    const box = placed.get(ch.id);
-    for (let mi = 0; mi < ch.members.length; mi++) {
-      const tri = tris[ch.members[mi]];
-      const luv = ch.localUvs[mi];
-      const arr = uvArrs[tri.gi];
-      for (let k = 0; k < 3; k++) {
-        arr[(tri.vi + k) * 2] = rx + (box.ox + luv[k][0] * ppm) * invPack * rw;
-        arr[(tri.vi + k) * 2 + 1] = ry + (box.oy + luv[k][1] * ppm) * invPack * rh;
-      }
-    }
-  }
+  for (const ch of charts) writeChartUvs(ch, placed.get(ch.id), tris, uvArrs, ppm, invPack, rect);
   for (let gi = 0; gi < normGeos.length; gi++) {
     if (normGeos[gi]?.attributes?.position) {
       normGeos[gi].setAttribute('aAoUv', new THREE.Float32BufferAttribute(uvArrs[gi], 2));

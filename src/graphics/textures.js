@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, buildTileFbm2DField } from '../core/math.js';
+import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from './aoAtlasLayout.js';
 import {
   computeHeightFieldAO,
   packOrmhTexture,
@@ -782,93 +783,25 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
-export const BAKED_AO_SCENERY_SPECS = [
-  ['s1_radar_bastion', 'radarBastionAoMap', ['radarBastionMat', 'radomeMat'], true],
-  ['s1_oil_rig', 'oilRigAoMap', ['oilRigMat'], true],
-  ['s1_sea_stacks', 'seaStacksAoMap', ['reliefRockMat'], true],
-  ['s1_boss_iron_bastion', 'bossIronBastionAoMap', ['darkDeckMat', 'reliefArmorMat', 'yellowModuleMat'], true],
-  ['s2_canyon_cliff', 'canyonCliffAoMap', ['canyonRockMat'], true],
-  ['s2_desert_butte', 'desertButteAoMap', ['canyonButteMat'], true],
-  ['s2_river_boulder', 'riverBoulderAoMap', ['canyonBoulderMat'], false],
-  [
-    's2_canyon_bridge',
-    'canyonBridgeAoMap',
-    ['canyonBridgeMat', 'canyonBridgeStoneMat', 'canyonBridgeYellowMat'],
-    true,
-  ],
-  [
-    's2_boss_canyon_goliath',
-    'bossCanyonGoliathAoMap',
-    ['goliathArmorMat', 'goliathDeckMat', 'canyonCliffMat', 'canyonMesaMat', 'goliathYellowMat'],
-    true,
-  ],
-  [
-    's3_jungle_bank',
-    'jungleBankAoMap',
-    [
-      'jungleCanopyDeepMat',
-      'jungleCanopyMidMat',
-      'jungleCanopySunMat',
-      'jungleTrunkMat',
-      'jungleEarthMat',
-      'jungleGrassMat',
-      'tropicalFlowerMat',
-    ],
-    true,
-  ],
-  ['s3_flooded_snags', 'floodedSnagsAoMap', ['jungleSnagMat'], false],
-  [
-    's3_jungle_islet',
-    'jungleIsletAoMap',
-    [
-      'isletEarthMat',
-      'isletGrassMat',
-      'isletTrunkMat',
-      'isletCanopyDeepMat',
-      'isletCanopyMidMat',
-      'isletCanopySunMat',
-    ],
-    true,
-  ],
-  [
-    's3_riverside_carbet',
-    'riversideCarbetAoMap',
-    ['carbetEarthMat', 'carbetGrassMat', 'carbetTrunkMat', 'woodPlankMat', 'thatchRoofMat', 'cabinDarkMat'],
-    true,
-  ],
-  ['s3_river_raft', 'riverRaftAoMap', ['raftTrunkMat', 'raftPlankMat', 'raftThatchMat', 'raftDarkMat'], false],
-  [
-    's3_jungle_arch',
-    'jungleArchAoMap',
-    ['jungleMossRockMat', 'archCanopyDeepMat', 'archCanopyMidMat', 'archCanopySunMat'],
-    true,
-  ],
-  [
-    's3_waterfall_plateau',
-    'waterfallPlateauAoMap',
-    ['waterfallRockMat', 'waterfallCanopyDeepMat', 'waterfallCanopyMidMat', 'waterfallCanopySunMat'],
-    true,
-  ],
-  ['s3_boss_amazon_boa', 'bossAmazonBoaAoMap', ['boaArmorMat', 'boaSaddleMat', 'boaBellyMat'], true],
-];
+export const BAKED_AO_SCENERY_SPECS = Object.freeze(
+  AO_ATLAS_LAYOUT.filter((a) => a.sector > 0 && a.members.some((m) => m.matKeys?.length)).map((a) =>
+    Object.freeze([a.id, a.texProp, Object.freeze(a.members.flatMap((m) => m.matKeys || [])), a.mipmaps])
+  )
+);
+
+const buildSectorEnemySpecs = (sector) =>
+  Object.freeze(
+    getSectorAoAtlases(sector)
+      .filter((a) => a.members.some((m) => m.enemyGroup))
+      .map((a) =>
+        Object.freeze([a.id, a.texProp, Object.freeze(a.members.map((m) => m.enemyGroup).filter(Boolean))])
+      )
+  );
 
 export const BAKED_AO_ENEMY_SPECS = Object.freeze({
-  1: Object.freeze([
-    ['s1_enemy_xfoil', 'enemyXFoilAoMap', 'xfoil'],
-    ['s1_enemy_skimmer', 'enemySkimmerAoMap', 'skimmer'],
-    ['s1_enemy_frigate', 'enemyFrigateAoMap', 'frigate'],
-  ]),
-  2: Object.freeze([
-    ['s2_enemy_crawler', 'enemyCrawlerAoMap', 'crawler'],
-    ['s2_enemy_gunship', 'enemyGunshipAoMap', 'gunship'],
-    ['s2_enemy_interceptor', 'enemyInterceptorAoMap', 'interceptor'],
-  ]),
-  3: Object.freeze([
-    ['s3_enemy_toucan', 'enemyToucanAoMap', 'toucan'],
-    ['s3_enemy_macaw', 'enemyMacawAoMap', 'macaw'],
-    ['s3_enemy_caiman', 'enemyCaimanAoMap', 'caiman'],
-    ['s3_enemy_spider', 'enemySpiderAoMap', 'spider'],
-  ]),
+  1: buildSectorEnemySpecs(1),
+  2: buildSectorEnemySpecs(2),
+  3: buildSectorEnemySpecs(3),
 });
 
 const hydrateEnemySpecs = (
@@ -878,13 +811,16 @@ const hydrateEnemySpecs = (
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) =>
   hydrateAtlasEntries(
-    specs.map(([id, texKey, groupKey]) => ({
-      id,
-      texKey,
-      targets: (enemyMats?.[groupKey] || []).filter(Boolean),
-      url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
-      mipmaps: false,
-    })),
+    specs.map(([id, texProp, groupKeys]) => {
+      const keys = Array.isArray(groupKeys) ? groupKeys : [groupKeys];
+      return {
+        id,
+        texProp,
+        targets: keys.flatMap((gk) => enemyMats?.[gk] || []).filter(Boolean),
+        url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
+        mipmaps: false,
+      };
+    }),
     textures,
     { loader, onLoad }
   );
@@ -921,12 +857,17 @@ export async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mi
   return finalizeBakedAoAtlasR8(raw, name, { mipmaps });
 }
 
-async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, mipmaps = true, textures, loader, onLoad }) {
+async function hydrateSingleBakedAoAtlas({ id, texProp, targets, url, mipmaps = true, textures, loader, onLoad }) {
   if (!targets.length) return false;
+  const existing = !loader ? textures?.[texProp] : null;
+  if (existing?.isTexture && existing.name === `${id}_ao`) {
+    bindBakedAoAtlasToMaterials(targets, existing);
+    return true;
+  }
   const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps });
   if (!atlas) return false;
   bindBakedAoAtlasToMaterials(targets, atlas);
-  if (textures) textures[texKey] = atlas;
+  if (textures) textures[texProp] = atlas;
   onLoad?.(atlas, id);
   return true;
 }
@@ -950,9 +891,9 @@ export async function hydrateBakedAoAtlases(
   { urls = null, baseUrl = 'assets/ao/', loader = null, onLoad = null } = {}
 ) {
   return hydrateAtlasEntries(
-    BAKED_AO_SCENERY_SPECS.map(([id, texKey, matKeys, mipmaps]) => ({
+    BAKED_AO_SCENERY_SPECS.map(([id, texProp, matKeys, mipmaps]) => ({
       id,
-      texKey,
+      texProp,
       targets: matKeys.map((k) => materials?.[k]).filter(Boolean),
       url: urls?.[id] || `${baseUrl}${id}_ao.webp`,
       mipmaps,

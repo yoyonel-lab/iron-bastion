@@ -3,6 +3,7 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { resolveArwingLivery } from '../core/arwingLiveries.js';
 import { applyAmbientOcclusion } from '../graphics/materials.js';
 import { bindBakedAoAtlasToMaterials } from '../graphics/aoTextures.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { SHIP_EXPLO_LIGHT_FRAG_PARS, bindShipExploLightUniforms } from '../graphics/pyroVfx.js';
@@ -902,7 +903,6 @@ const ARWING_BAKED_AO_MAT_KEYS = Object.freeze([
   'redTrimMat',
   'frameMat',
 ]);
-const ARWING_BAKED_AO_ATLAS_ID = 'arwing_mk4_ao';
 
 /** Shared read-only Float32Array UV2 cache across Arwing rig instances (do not mutate in-place). */
 let arwingAoUvCache = null;
@@ -910,14 +910,14 @@ let arwingAoUvCache = null;
 function applyArwingBakedAoUvs(hullMeshes) {
   const hullGeos = hullMeshes.map((m) => m.geometry);
   if (!arwingAoUvCache) {
-    unwrapAoAtlasGeometries(hullGeos, { size: 256, gutterPx: 2 });
+    unwrapAoAtlasGeometries(hullGeos, getAoEntityUnwrapOpts('arwing_mk4'));
     arwingAoUvCache = hullGeos.map((g) => g.attributes.aAoUv.array);
   } else {
     for (let i = 0; i < hullGeos.length; i++) {
       hullGeos[i].setAttribute('aAoUv', new THREE.Float32BufferAttribute(arwingAoUvCache[i], 2));
     }
   }
-  for (const m of hullMeshes) m.userData.aoAtlasId = ARWING_BAKED_AO_ATLAS_ID;
+  for (const m of hullMeshes) tagAoEntityUserData(m, 'arwing_mk4');
 }
 
 /** 3-tier hierarchical Star Fox Arwing MK-IV rig: shipRoot -> attitudePivot -> rollSpinPivot. */

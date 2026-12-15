@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
@@ -29,13 +30,14 @@ import { createSceneryLodSystem } from './sceneryLod.js';
 const RX_NEG = [-Math.PI / 2, 0, 0];
 const addTagged = (g, geo, mat, id) => {
   const m = addPart(g, geo, mat);
-  m.userData.aoAtlasId = id;
+  tagAoEntityUserData(m, id.replace('_ao', ''));
   return m;
 };
-const finalizeAoGeos = (geos, aoOpts, size, gutterPx, id) => {
+const finalizeAoGeos = (geos, aoOpts, _size, _gutterPx, id) => {
+  const entityId = id.replace('_ao', '');
   bakeAssemblyVertexAO(geos, aoOpts);
-  unwrapAoAtlasGeometries(geos, { size, gutterPx });
-  for (const g of geos) g.userData.aoAtlasId = id;
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts(entityId));
+  for (const g of geos) tagAoEntityUserData(g, entityId);
   return geos;
 };
 const perturbCanopy = (geo, amp = 0.22, freq = 0.85) =>
@@ -276,8 +278,8 @@ export function getJungleBankBakedAoGeometries() {
   bakeAssemblyVertexAO(v0, aoOpts);
   bakeAssemblyVertexAO(v1, aoOpts);
   const all = [...v0, ...v1];
-  unwrapAoAtlasGeometries(all, { size: 256, gutterPx: 2 });
-  for (const g of all) g.userData.aoAtlasId = 's3_jungle_bank_ao';
+  unwrapAoAtlasGeometries(all, getAoEntityUnwrapOpts('s3_jungle_bank'));
+  for (const g of all) tagAoEntityUserData(g, 's3_jungle_bank');
   cachedJungleBankGeos = all;
   return all;
 }
@@ -290,7 +292,7 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
     variant * 6,
     variant * 6 + 6
   );
-  const id = 's3_jungle_bank_ao';
+  const id = 's3_jungle_bank';
   if (mats.jungleGrassMat) addTagged(g, grassG, mats.jungleGrassMat, id);
   addTagged(g, trunkG, mats.jungleTrunkMat, id);
   addTagged(g, deepG, mats.jungleCanopyDeepMat, id);
@@ -386,7 +388,7 @@ export function getJungleIsletBakedAoGeometries() {
     { radius: 4.8, strength: 1.45, hemiWeight: 0.45, groundY: 0, groundHeight: 2.4, groundStrength: 0.44 },
     256,
     3,
-    's3_jungle_islet_ao'
+    's3_jungle_islet'
   );
   return cachedJungleIsletGeos;
 }
@@ -401,7 +403,7 @@ function buildJungleIsletCore(m, variant, isProxy) {
   const sunM = m.isletCanopySunMat || m.jungleCanopySunMat;
   if (!isProxy && variant % 2 === 0) {
     const [earthG, trunkG, grassG, deepG, midG, sunG] = getJungleIsletBakedAoGeometries();
-    const id = 's3_jungle_islet_ao';
+    const id = 's3_jungle_islet';
     if (earthM) addTagged(g, earthG, earthM, id);
     addTagged(g, trunkG, trunkM, id);
     addTagged(g, grassG, grassM, id);
@@ -625,8 +627,8 @@ export function getRiverRaftBakedAoGeometries() {
   bakeAssemblyVertexAO(raftGeos, aoOpts);
   bakeAssemblyVertexAO(pirogueGeos, aoOpts);
   const all = [...raftGeos, ...pirogueGeos];
-  unwrapAoAtlasGeometries(all, { size: 128, gutterPx: 2 });
-  for (const g of all) g.userData.aoAtlasId = 's3_river_raft_ao';
+  unwrapAoAtlasGeometries(all, getAoEntityUnwrapOpts('s3_river_raft'));
+  for (const g of all) tagAoEntityUserData(g, 's3_river_raft');
   cachedRiverRaftGeos = all;
   return all;
 }
@@ -691,7 +693,7 @@ export function getJungleArchBakedAoGeometries() {
     { radius: 6.5, strength: 1.5, hemiWeight: 0.44, groundY: 0, groundHeight: 3.5, groundStrength: 0.46 },
     256,
     3,
-    's3_jungle_arch_ao'
+    's3_jungle_arch'
   );
   return cachedJungleArchGeos;
 }
@@ -702,7 +704,7 @@ export function createJungleArch(m) {
   const lod0Root = addGroup(g);
   const [px, dy] = [17.5, 14.5];
   const [rockG, deepG, midG, sunG] = getJungleArchBakedAoGeometries();
-  const id = 's3_jungle_arch_ao';
+  const id = 's3_jungle_arch';
   addTagged(lod0Root, rockG, m.jungleMossRockMat, id);
   addTagged(lod0Root, deepG, m.archCanopyDeepMat || m.jungleCanopyDeepMat, id);
   addTagged(lod0Root, midG, m.archCanopyMidMat || m.jungleCanopyMidMat, id);
@@ -770,7 +772,7 @@ export function getWaterfallPlateauBakedAoGeometries() {
     { radius: 7.5, strength: 1.4, hemiWeight: 0.44, groundY: 0, groundHeight: 3.8, groundStrength: 0.44 },
     256,
     3,
-    's3_waterfall_plateau_ao'
+    's3_waterfall_plateau'
   );
   return cachedWaterfallPlateauGeos;
 }
@@ -789,7 +791,7 @@ export function createWaterfallPlateau(m, oceanMat = null, sharedWfMat = null) {
   );
   upperRiverMesh.frustumCulled = false;
   const [rockG, deepG, midG, sunG] = getWaterfallPlateauBakedAoGeometries();
-  const id = 's3_waterfall_plateau_ao';
+  const id = 's3_waterfall_plateau';
   addTagged(g, rockG, m.waterfallRockMat || m.jungleMossRockMat, id);
   addTagged(g, deepG, m.waterfallCanopyDeepMat || m.jungleCanopyDeepMat, id);
   addTagged(g, midG, m.waterfallCanopyMidMat || m.jungleCanopyMidMat, id);

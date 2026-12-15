@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
@@ -328,8 +329,8 @@ function getOilRigPartGeos() {
     maxOccluders: 512,
   };
   bakeAssemblyVertexAO([hullGeo, derrickGeo], aoBakeOpts);
-  unwrapAoAtlasGeometries([hullGeo], { size: 256, gutterPx: 3 });
-  hullGeo.userData.aoAtlasId = 's1_oil_rig_ao';
+  unwrapAoAtlasGeometries([hullGeo], getAoEntityUnwrapOpts('s1_oil_rig'));
+  tagAoEntityUserData(hullGeo, 's1_oil_rig');
   hullGeo.computeBoundingBox();
   derrickGeo.computeBoundingBox();
 
@@ -384,13 +385,14 @@ export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false }
 
   if (!instancedStatic) {
     const staticSpecs = [
-      [geos.hullGeo, rigMat, 's1_oil_rig_ao'],
+      [geos.hullGeo, rigMat, 's1_oil_rig'],
       [geos.derrickGeo, rigMat, null],
       [geos.collars, m.foamCollarMat, null],
     ];
-    for (const [geo, mat, atlasId] of staticSpecs) {
+    for (const [geo, mat, entityId] of staticSpecs) {
       const mesh = new THREE.Mesh(geo, mat);
-      if (atlasId) mesh.userData.aoAtlasId = atlasId;
+      if (entityId) tagAoEntityUserData(mesh, entityId);
+      else copyAoUserData(mesh, geo);
       rotMat.decompose(mesh.position, mesh.quaternion, mesh.scale);
       lod0Root.add(mesh);
     }
@@ -637,7 +639,7 @@ function getRadarBastionPartGeos() {
     maxOccluders: 512,
   };
   bakeAssemblyVertexAO([hullGeo, radomeGeo], aoBakeOpts);
-  unwrapAoAtlasGeometries([hullGeo, radomeGeo], { size: 256, gutterPx: 3 });
+  unwrapAoAtlasGeometries([hullGeo, radomeGeo], getAoEntityUnwrapOpts('s1_radar_bastion'));
   hullGeo.computeBoundingBox();
   radomeGeo.computeBoundingBox();
 
@@ -670,8 +672,8 @@ export function createRadarBastion(m) {
   const lod0Root = addGroup(g);
   const hullMat = m.radarBastionMat || m.oilRigMat || m.reliefArmorMat;
   const radomeMat = m.radomeMat || hullMat;
-  addPart(lod0Root, geos.hullGeo, hullMat).userData.aoAtlasId = 's1_radar_bastion_ao';
-  addPart(lod0Root, geos.radomeGeo, radomeMat).userData.aoAtlasId = 's1_radar_bastion_ao';
+  tagAoEntityUserData(addPart(lod0Root, geos.hullGeo, hullMat), 's1_radar_bastion');
+  tagAoEntityUserData(addPart(lod0Root, geos.radomeGeo, radomeMat), 's1_radar_bastion');
   const radarDish = addGroup(lod0Root, geos.dishPos);
   freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
   addPart(lod0Root, geos.collarsGeo, m.foamCollarMat);
@@ -763,7 +765,7 @@ function buildSeaStackRockGeo(tall) {
   applyMetricBoxUvs(stackGeo, 4.5, 0.04);
   paintCoastalRockColors(stackGeo, h);
   bakeAssemblyVertexAO([stackGeo], SEA_STACK_AO_OPTS);
-  stackGeo.userData.aoAtlasId = 's1_sea_stacks_ao';
+  tagAoEntityUserData(stackGeo, 's1_sea_stacks');
   return stackGeo;
 }
 
@@ -771,7 +773,7 @@ export function getSeaStackBakedAoGeometries() {
   if (sharedSeaStackGeos) return sharedSeaStackGeos;
   const tall = buildSeaStackRockGeo(true);
   const short = buildSeaStackRockGeo(false);
-  unwrapAoAtlasGeometries([tall, short], { size: 256, gutterPx: 3 });
+  unwrapAoAtlasGeometries([tall, short], getAoEntityUnwrapOpts('s1_sea_stacks'));
   sharedSeaStackGeos = [tall, short];
   return sharedSeaStackGeos;
 }
@@ -779,7 +781,7 @@ export function getSeaStackBakedAoGeometries() {
 export function createSeaStack(m, tall = true) {
   const [g, w, h] = [new THREE.Group(), tall ? 4.8 : 6.2, tall ? 22 : 14];
   const geos = getSeaStackBakedAoGeometries();
-  addPart(g, tall ? geos[0] : geos[1], m.reliefRockMat).userData.aoAtlasId = 's1_sea_stacks_ao';
+  tagAoEntityUserData(addPart(g, tall ? geos[0] : geos[1], m.reliefRockMat), 's1_sea_stacks');
   addPart(g, createRadialCollarGeometry(w * 0.96, w * 2.55, 20, 2), m.foamCollarMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'seastack', radius: w * 0.85, height: h };
   freezeStaticMatrices(g);
