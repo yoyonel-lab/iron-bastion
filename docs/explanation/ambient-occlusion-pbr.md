@@ -161,6 +161,14 @@ L'AO micro-surface `L1` (`armorOrmh`, joints `2 px` + chanfrein/cavité `5 px` s
 | `vVertAo` jonction pilier vs travée centrale          |    `0,745 / 0,745` (plat)    |           **`0,529 / 0,745`**           |
 | Coût runtime (`DC` / boot CPU / VRAM `aAoOcc`)        | `5 DC` · `0,67 ms` · `360 o` | **`5 DC` (`+0`) · `0,95 ms` · `888 o`** |
 
+### Calibration `maxOccluders` (`aoBaker.js`) & Blend Progressif Anti-Pop-In (`R3.3`)
+
+- **Calibration `maxOccluders` (Bunnell disc-occlusion)** dans [src/graphics/aoBaker.js](../../src/graphics/aoBaker.js) :
+  - **`48`** _(défaut runtime)_ : budget rapide `< 1 ms` par assemblage pour les décors et ennemis standards (repli vertex AO avant hydratation ou sous-pièces dynamiques).
+  - **`96`** : jonctions architecturales intermédiaires (`createCanyonBridge` piliers/tablier dans [src/entities/canyonScenery.js](../../src/entities/canyonScenery.js)).
+  - **`512`** : assemblages héros S1 (`createOilRig` / `createRadarBastion` SBX-1 dans [src/entities/scenery.js](../../src/entities/scenery.js)) et inspecteur rayons interactif (`inspectGroupVertexAO`).
+- **Blend continu anti-pop-in (`+0` shader, `0 ULP` IBR2)** : lors du commit asynchrone d'un atlas R8 par `bakedAoSectorManager.js`, `materials.js` remplace le saut binaire par `mix(vVertAo, texture2D(uBakedAoMap, vAoUv).r, uBakedAoWeight)` avec une rampe render-only de **`220 ms`** (`stepBlend(effRenderDt)` hors simulation physique ; snap instantané `1.0` sur `whenBakedAoReady()` / captures déterministes ; garde `validateBakedAoBindings` active dès `uBakedAoWeight > 0.0`). Le verrou GPU WebGL2 `readPixels` ([scripts/lib/gpu_ao_mip_probe.mjs](../../scripts/lib/gpu_ao_mip_probe.mjs)) prouve **`0,00 %`** de bleeding cross-quadrant (`180/180` samples exacts aux LODs `0/1/2/4/6`, `TEXTURE_IMMUTABLE_LEVELS = 3`) sur Desktop Vulkan et Redmi Note 13 Pro+ 5G Mali-G610.
+
 ---
 
 ## 5. Benchmarks Empiriques A/B (Laptop Vulkan + Redmi Note 13 Pro+ 5G)
