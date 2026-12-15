@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
 import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../src/graphics/aoAtlasLayout.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
+import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
 const evalAsync = async (session, expression) =>
@@ -275,7 +276,7 @@ async function main() {
               ok:
                 tex.generateMipmaps === false &&
                 (tex.mipmaps?.length ?? 0) === expectedArrLen &&
-                (glImmutableLevels === null || glImmutableLevels === expectedLevels),
+                (glTex && gl?.TEXTURE_IMMUTABLE_LEVELS ? glImmutableLevels === expectedLevels : true),
             });
           }
           if (gl) gl.bindTexture(gl.TEXTURE_2D, prevTex);
@@ -342,9 +343,12 @@ async function main() {
     })()`
     );
 
+    const gpuMipBleedCheck = await evalAsync(session, GPU_AO_MIP_READPIXELS_EXPR);
+
     console.table(results);
     console.table(stageRows);
     console.table(sectorSwapCheck.tables);
+    console.log('GPU R8 Mip-Cap readPixels Anti-Bleed (LOD 0/1/2/4/6):', JSON.stringify(gpuMipBleedCheck));
     console.log(
       'Post-6-Stage Shader/Waste Audit:',
       JSON.stringify({
@@ -381,6 +385,7 @@ async function main() {
       !sectorSwapCheck.residentOk ||
       !sectorSwapCheck.disposesOk ||
       !sectorSwapCheck.mipCapOk ||
+      !gpuMipBleedCheck?.ok ||
       sectorSwapCheck.texLeak > 0
     ) {
       failed = true;

@@ -1221,9 +1221,12 @@ export function createGraphicEngine(cfg) {
   api.bindS1EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(1, enemyMats);
   api.bindS2EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats);
   api.bindS3EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats);
-  api.syncBakedAoSector = (level, forceSync = false) => {
+  api.syncBakedAoSector = (level, forceSync = false, renderDtSec = 0) => {
     bakedAoManager.setActiveSector(level);
-    return bakedAoManager.stepUploads(forceSync ? Infinity : undefined);
+    const committed = bakedAoManager.stepUploads(forceSync ? Infinity : undefined, { instant: forceSync });
+    if (forceSync) bakedAoManager.completeBlends();
+    else if (renderDtSec > 0) bakedAoManager.stepBlend(renderDtSec);
+    return committed;
   };
   api.whenBakedAoReady = (opts) => bakedAoManager.whenReady(opts);
   api.getBakedAoSectorStats = () => bakedAoManager.getStats();

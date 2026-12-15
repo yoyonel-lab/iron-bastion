@@ -11,6 +11,7 @@ import {
   waitUntil,
   waitSimDelta,
 } from './lib/cdp.mjs';
+import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
 const DESKTOP = { width: 1280, height: 720, mobile: false, touch: false };
@@ -49,9 +50,9 @@ async function runSession(url, label, actionsFn, shotName, extraFn = null, userD
     await actionsFn(session.evalJS);
     await waitFrames(session.call, 2);
     const shotPath = await captureScreenshot(session.call, outDir, shotName);
-    if (extraFn) await extraFn(session.call, session.evalJS);
+    const extra = extraFn ? await extraFn(session.call, session.evalJS) : null;
     const stateSummary = await session.evalJS(STATE_SUMMARY);
-    return { label, pre, stateSummary, errors: session.errors, shotPath };
+    return { label, pre, stateSummary, extra, errors: session.errors, shotPath };
   } finally {
     await session.close();
   }
@@ -242,13 +243,29 @@ async function main() {
     const allCases = [
       {
         key: 'r1',
-        run: (prof) => runSession(base, 'PHASE1', phase1Actions, 'phase1.png', null, prof),
+        run: (prof) =>
+          runSession(
+            base,
+            'PHASE1',
+            phase1Actions,
+            'phase1.png',
+            async (call) =>
+              (
+                await call('Runtime.evaluate', {
+                  expression: GPU_AO_MIP_READPIXELS_EXPR,
+                  returnByValue: true,
+                  awaitPromise: true,
+                })
+              )?.result?.value,
+            prof
+          ),
         verify: (r) =>
           phaseOk(
             r,
             1,
             (s) =>
               Boolean(r.pre?.startVisible && r.pre?.attractMode) &&
+              Boolean(r.extra?.ok && r.extra?.bleedPct === 0) &&
               Boolean(versionCheck.ok) &&
               s.versionInfo?.env === 'local' &&
               s.versionInfo?.commitShort === versionCheck.data?.commitShort &&

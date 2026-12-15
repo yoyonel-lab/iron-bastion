@@ -1,5 +1,8 @@
 version: "3"
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
 vars:
   PORT: '{{.PORT | default "8080"}}'
   HOST: '{{.HOST | default "127.0.0.1"}}'

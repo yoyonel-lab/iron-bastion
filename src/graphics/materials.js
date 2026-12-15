@@ -285,7 +285,7 @@ float _aoMapVal=texture2D(aoMap,vAoMapUv).r;
 #endif
 ambientOcclusion*=(_aoMapVal-1.0)*(aoMapIntensity*uAoMapStrength)+1.0;
 #endif
-float _macroAo=(uBakedAoWeight>0.5&&vAoUv.x>${BAKED_AO_UV_GATE_MIN})?texture2D(uBakedAoMap,vAoUv).r:vVertAo;
+float _macroAo=(uBakedAoWeight>0.0&&vAoUv.x>${BAKED_AO_UV_GATE_MIN})?mix(vVertAo,texture2D(uBakedAoMap,vAoUv).r,uBakedAoWeight):vVertAo;
 ambientOcclusion=clamp(ambientOcclusion*mix(1.0,_macroAo,clamp(uVertAoIntensity*${wLit},0.0,1.5)),0.14,1.0);
 #ifdef USE_GI_VERTEX
 if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vGiIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}

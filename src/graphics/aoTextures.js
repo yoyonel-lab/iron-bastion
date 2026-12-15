@@ -197,18 +197,31 @@ export const createFallbackWhiteR8Texture = () =>
 export const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
 
 /** Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (+0 shader, +0 draw call). */
-export function bindBakedAoAtlasToMaterials(materialsList, atlasTex) {
+export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = atlasTex ? 1.0 : 0.0) {
   let bound = 0;
   const tex = atlasTex || FALLBACK_BAKED_AO_R8;
-  const weight = atlasTex ? 1.0 : 0.0;
+  const w = atlasTex ? clamp(Number.isFinite(weight) ? weight : 1.0, 0, 1) : 0.0;
   for (const mat of materialsList || []) {
     const u = mat?.userData?.bakedAoUniforms;
     if (!u) continue;
     u.uBakedAoMap.value = tex;
-    u.uBakedAoWeight.value = weight;
+    u.uBakedAoWeight.value = w;
     bound++;
   }
   return bound;
+}
+
+/** Updates only `uBakedAoWeight` (clamped `[0, 1]`) across bound materials during render-only anti-pop-in ramp. */
+export function setBakedAoMaterialsWeight(materialsList, weight) {
+  const w = clamp(Number.isFinite(weight) ? weight : 0.0, 0, 1);
+  let updated = 0;
+  for (const mat of materialsList || []) {
+    const u = mat?.userData?.bakedAoUniforms;
+    if (!u) continue;
+    u.uBakedAoWeight.value = w;
+    updated++;
+  }
+  return updated;
 }
 
 /** Dev/audit guard: verifies every mesh carrying `aAoUv` on a hydrated baked-AO material declares a matching `aoAtlasId`. */
@@ -221,7 +234,7 @@ export function validateBakedAoBindings(root) {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const mat of mats) {
       const u = mat?.userData?.bakedAoUniforms;
-      if (!u || u.uBakedAoWeight.value <= 0.5) continue;
+      if (!u || u.uBakedAoWeight.value <= 0.0) continue;
       const actual = u.uBakedAoMap.value?.name || '<unnamed>';
       if (!expected) {
         mismatches.push(

@@ -1,6 +1,10 @@
-import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials } from './aoTextures.js';
+import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
 import { getSectorAoAtlases } from './aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './textures.js';
+
+export const DEFAULT_BAKED_AO_BLEND_MS = 220;
+/** Caps single-frame ramp progress so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */
+export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
 
 export function createBakedAoSectorManager({
   textures,
@@ -10,11 +14,14 @@ export function createBakedAoSectorManager({
   baseUrl = 'assets/ao/',
   urls = null,
   maxUploadsPerFrame = 2,
+  blendDurationMs = DEFAULT_BAKED_AO_BLEND_MS,
   onLoad = null,
   onDispose = null,
   onError = null,
 } = {}) {
   const normalizeSector = (lvl) => (lvl === 2 ? 2 : lvl === 3 ? 3 : 1);
+  const blendMs =
+    Number.isFinite(blendDurationMs) && blendDurationMs >= 0 ? blendDurationMs : DEFAULT_BAKED_AO_BLEND_MS;
   let activeSector = 0;
   let generation = 0;
   /** `0` = immediate commit / unbounded flush; `>= 1` = max atlases extracted & bound per frame. */
@@ -98,7 +105,7 @@ export function createBakedAoSectorManager({
     pendingQueue = nextQueue;
   }
 
-  function commitRaw(entry, raw) {
+  function commitRaw(entry, raw, { instant = false } = {}) {
     const atlas = finalizeBakedAoAtlasR8(raw, `${entry.id}_ao`, { mipmaps: entry.mipmaps });
     if (!atlas) {
       raw?.dispose?.();
@@ -106,7 +113,8 @@ export function createBakedAoSectorManager({
       return false;
     }
     const targets = resolveAtlasTargets(entry.spec);
-    bindBakedAoAtlasToMaterials(targets, atlas);
+    const startWeight = instant || blendMs <= 0 ? 1.0 : 0.0;
+    bindBakedAoAtlasToMaterials(targets, atlas, startWeight);
     if (textures) {
       textures[entry.texProp] = atlas;
     }
@@ -116,6 +124,8 @@ export function createBakedAoSectorManager({
       texProp: entry.texProp,
       targets,
       sector: entry.sector,
+      weight: startWeight,
+      blendElapsedMs: startWeight >= 1.0 ? blendMs : 0,
     });
     failedIds.delete(entry.id);
     stats.loads++;
@@ -128,7 +138,7 @@ export function createBakedAoSectorManager({
       const rec = boundAtlases.get(entry.id);
       if (!rec || !entry.targets.length) continue;
       rec.targets = entry.targets;
-      bindBakedAoAtlasToMaterials(entry.targets, rec.tex);
+      bindBakedAoAtlasToMaterials(entry.targets, rec.tex, rec.weight);
     }
   }
 
@@ -177,7 +187,7 @@ export function createBakedAoSectorManager({
   }
 
   /** Drains up to `budget` queued atlases (`0` or non-positive = unbounded flush). */
-  function stepUploads(budget = maxPerFrame) {
+  function stepUploads(budget = maxPerFrame, { instant = false } = {}) {
     if (!pendingQueue.length) return 0;
     const limit =
       budget === undefined || budget === null ? maxPerFrame : budget <= 0 ? Infinity : Math.floor(budget);
@@ -190,14 +200,42 @@ export function createBakedAoSectorManager({
         stats.cancelled++;
         continue;
       }
-      const ok = commitRaw(item.entry, item.raw);
+      const ok = commitRaw(item.entry, item.raw, { instant });
       if (ok) committed++;
     }
     return committed;
   }
 
-  function flushUploads() {
-    return stepUploads(Infinity);
+  /** Render-only dt (outside physics sim -> 0 ULP IBR2): smoothly ramps `uBakedAoWeight` `0 -> 1`. */
+  function stepBlend(dtSec) {
+    let remaining = 0;
+    const clampedSec = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, MAX_BAKED_AO_BLEND_STEP_SEC) : 0;
+    const deltaMs = clampedSec * 1000;
+    for (const rec of boundAtlases.values()) {
+      if (rec.weight >= 1.0) continue;
+      if (deltaMs > 0) {
+        rec.blendElapsedMs = Math.min(blendMs, rec.blendElapsedMs + deltaMs);
+        rec.weight = blendMs > 0 ? Math.min(1.0, rec.blendElapsedMs / blendMs) : 1.0;
+        setBakedAoMaterialsWeight(rec.targets, rec.weight);
+      }
+      if (rec.weight < 1.0) remaining++;
+    }
+    return remaining;
+  }
+
+  function completeBlends() {
+    for (const rec of boundAtlases.values()) {
+      if (rec.weight >= 1.0) continue;
+      rec.blendElapsedMs = blendMs;
+      rec.weight = 1.0;
+      setBakedAoMaterialsWeight(rec.targets, 1.0);
+    }
+  }
+
+  function flushUploads({ instant = true } = {}) {
+    const committed = stepUploads(Infinity, { instant });
+    if (instant) completeBlends();
+    return committed;
   }
 
   function raceWithTimeout(batch, remaining, timeoutMs) {
@@ -217,7 +255,12 @@ export function createBakedAoSectorManager({
     return Promise.race([batch, timeoutP]).finally(() => clearTimeout(timerId));
   }
 
-  async function whenReady({ timeoutMs = 15000 } = {}) {
+  /**
+   * Awaits all in-flight fetches and drains queued uploads.
+   * Defaults to `instant: true` (snaps weights to `1.0`) for deterministic captures/audits;
+   * pass `{ instant: false }` if awaiting mid-gameplay to preserve the progressive anti-pop-in ramp.
+   */
+  async function whenReady({ timeoutMs = 15000, instant = true } = {}) {
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
     while (inFlightPromises.size > 0) {
       const remaining = deadline - Date.now();
@@ -228,7 +271,7 @@ export function createBakedAoSectorManager({
       }
       await raceWithTimeout(Promise.allSettled([...inFlightPromises]), remaining, timeoutMs);
     }
-    flushUploads();
+    flushUploads({ instant });
     return getStats();
   }
 
@@ -239,6 +282,10 @@ export function createBakedAoSectorManager({
 
   function getStats() {
     const expectedCount = countExpectedActive();
+    let blendingCount = 0;
+    for (const rec of boundAtlases.values()) {
+      if (rec.weight < 1.0) blendingCount++;
+    }
     return {
       activeSector,
       generation,
@@ -250,6 +297,8 @@ export function createBakedAoSectorManager({
       pendingUploads: pendingQueue.length,
       inFlight: inFlightPromises.size,
       maxUploadsPerFrame: maxPerFrame,
+      blendingCount,
+      blendDurationMs: blendMs,
       ...stats,
     };
   }
@@ -279,6 +328,8 @@ export function createBakedAoSectorManager({
       return Promise.resolve(true);
     },
     stepUploads,
+    stepBlend,
+    completeBlends,
     flushUploads,
     whenReady,
     setMaxUploadsPerFrame(n) {

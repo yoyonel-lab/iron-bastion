@@ -331,3 +331,110 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
 
   sys.dispose();
 });
+
+function evalGlslExpr(src, env) {
+  const tokens =
+    src.match(/<=|>=|==|!=|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?|[()?:,+\-*/]/g) || [];
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const take = (tok) => {
+    if (tok && tokens[pos] !== tok) throw new Error(`Expected '${tok}', got '${tokens[pos]}'`);
+    return tokens[pos++];
+  };
+  const f = Math.fround;
+  const parsePrimary = () => {
+    const t = peek();
+    if (t === '(') {
+      take('(');
+      const v = parseTernary();
+      take(')');
+      return v;
+    }
+    if (t === '-') return (take('-'), f(-parsePrimary()));
+    take();
+    if (/^\d/.test(t)) return f(Number(t));
+    if (peek() === '(') {
+      take('(');
+      const args = [parseTernary()];
+      while (peek() === ',') (take(','), args.push(parseTernary()));
+      take(')');
+      if (t === 'clamp') return f(Math.min(args[2], Math.max(args[1], args[0])));
+      if (t === 'max') return f(Math.max(args[0], args[1]));
+      if (t === 'min') return f(Math.min(args[0], args[1]));
+      throw new Error(`Unsupported GLSL call: ${t}`);
+    }
+    if (!(t in env)) throw new Error(`Unknown GLSL identifier: ${t}`);
+    return f(env[t]);
+  };
+  const parseMul = () => {
+    let v = parsePrimary();
+    while (peek() === '*' || peek() === '/') {
+      const op = take();
+      const r = parsePrimary();
+      v = op === '*' ? f(v * r) : f(v / r);
+    }
+    return v;
+  };
+  const parseAdd = () => {
+    let v = parseMul();
+    while (peek() === '+' || peek() === '-') {
+      const op = take();
+      const r = parseMul();
+      v = op === '+' ? f(v + r) : f(v - r);
+    }
+    return v;
+  };
+  const parseCmp = () => {
+    const l = parseAdd();
+    if (peek() === '<=') return (take('<='), l <= parseAdd() ? 1 : 0);
+    return l;
+  };
+  const parseTernary = () => {
+    const c = parseCmp();
+    if (peek() !== '?') return c;
+    take('?');
+    const a = parseTernary();
+    take(':');
+    const b = parseTernary();
+    return c ? a : b;
+  };
+  const out = parseTernary();
+  assert.equal(pos, tokens.length, `Unparsed GLSL tail: ${tokens.slice(pos).join(' ')}`);
+  return out;
+}
+
+test('R3.3 SSOT parity lock: JS evalDirectSunVisibility matches GLSL STATIC_SHADOW_FRAG_PARS across full grid', () => {
+  const m = STATIC_SHADOW_FRAG_PARS.match(/float evalDirectSunVisibility\(float shadowFactor\)\s*\{([^}]+)\}/);
+  assert.ok(m, 'STATIC_SHADOW_FRAG_PARS must define float evalDirectSunVisibility(float shadowFactor)');
+  const epsToken = STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3);
+  assert.ok(/^\d+\.\d+$/.test(epsToken), `minStrengthEps fixed token must be decimal literal, got ${epsToken}`);
+  assert.ok(
+    m[1].includes(epsToken),
+    `evalDirectSunVisibility GLSL body must embed SSOT minStrengthEps=${epsToken}`
+  );
+  const stmts = m[1]
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const decl = stmts[0]?.match(/^float\s+s\s*=\s*(.+)$/);
+  const ret = stmts[1]?.match(/^return\s+(.+)$/);
+  assert.ok(decl && ret, 'evalDirectSunVisibility GLSL body must keep `float s = ...; return ...;` structure');
+
+  const factors = [-0.25, 0, 0.05, 0.1, 0.2, 0.25, 0.28, 0.35, 0.5, 0.64, 0.72, 0.75, 0.85, 0.95, 1.0, 1.25];
+  const strengths = [-0.1, 0, 0.0005, 0.001, 0.0011, 0.25, 0.5, 0.72, 1.0, 1.5];
+  let checked = 0;
+  for (const strength of strengths) {
+    for (const shadowFactor of factors) {
+      const jsVal = evalDirectSunVisibility(shadowFactor, strength);
+      const env = { shadowFactor, 'uStaticShadowParams.x': strength };
+      env.s = evalGlslExpr(decl[1], env);
+      const glslVal = evalGlslExpr(ret[1], env);
+      assert.ok(
+        Math.abs(jsVal - glslVal) <= 1e-6,
+        `JS/GLSL divergence at shadowFactor=${shadowFactor}, strength=${strength}: js=${jsVal}, glsl=${glslVal}`
+      );
+      checked++;
+    }
+  }
+  assert.equal(checked, factors.length * strengths.length);
+});

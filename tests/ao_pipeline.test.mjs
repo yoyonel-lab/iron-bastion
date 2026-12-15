@@ -18,6 +18,7 @@ import {
   createFallbackWhiteR8Texture,
   FALLBACK_BAKED_AO_R8,
   bindBakedAoAtlasToMaterials,
+  setBakedAoMaterialsWeight,
   validateBakedAoBindings,
   buildRadialContactAoTexture,
 } from '../src/graphics/aoTextures.js';
@@ -48,7 +49,11 @@ import {
 } from '../src/graphics/aoAtlasLayout.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
-import { createBakedAoSectorManager } from '../src/graphics/bakedAoSectorManager.js';
+import {
+  createBakedAoSectorManager,
+  DEFAULT_BAKED_AO_BLEND_MS,
+  MAX_BAKED_AO_BLEND_STEP_SEC,
+} from '../src/graphics/bakedAoSectorManager.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -2351,4 +2356,127 @@ test('R3.2 hydrateBakedAoAtlases deduplicates concurrent loads for the same text
   assert.equal(ok2, true);
   assert.equal(matA.userData.bakedAoUniforms.uBakedAoMap.value, textures.s1WorldAoMap);
   assert.equal(matB.userData.bakedAoUniforms.uBakedAoMap.value, textures.s1WorldAoMap);
+});
+
+test('R3.3 Progressive anti-pop-in AO blend (shader mix, render-only ramp, uAoDebug, validate > 0 & rapid swaps)', async () => {
+  const tex = buildTextures({ size: 32 });
+  const mats = createMaterialLibrary(tex, { value: 0 });
+  const mat = mats.radarBastionMat;
+
+  // 1) Shader uses continuous mix(vVertAo, texture2D(...).r, uBakedAoWeight) with UV gate & uAoDebug preserved
+  const shader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <metalnessmap_fragment>\n#include <lights_physical_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>',
+  };
+  mat.onBeforeCompile(shader, {});
+  assert.ok(
+    shader.fragmentShader.includes(
+      `float _macroAo=(uBakedAoWeight>0.0&&vAoUv.x>${BAKED_AO_UV_GATE_MIN})?mix(vVertAo,texture2D(uBakedAoMap,vAoUv).r,uBakedAoWeight):vVertAo;`
+    ),
+    'fragment shader must use continuous mix(vVertAo, baked, uBakedAoWeight) with UV self-gating'
+  );
+  assert.ok(!shader.fragmentShader.includes('uBakedAoWeight>0.5'), 'binary 0.5 pop-in jump must be removed');
+  assert.ok(shader.fragmentShader.includes('else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}'));
+
+  // 2) validateBakedAoBindings catches mismatches at any positive ramp weight (> 0.0) and ignores 0.0
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  geo.setAttribute(
+    'aAoUv',
+    new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2).fill(0.5), 2)
+  );
+  const wrongMesh = new THREE.Mesh(geo, mat);
+  wrongMesh.userData.aoAtlasId = 'wrong_atlas_ao';
+  const dummyAtlas = new THREE.DataTexture(new Uint8Array(16).fill(180), 4, 4, THREE.RedFormat);
+  dummyAtlas.name = 's1_world_ao';
+  bindBakedAoAtlasToMaterials([mat], dummyAtlas, 0.0);
+  assert.deepEqual(validateBakedAoBindings(wrongMesh), [], 'weight=0.0 must stay ignored');
+  setBakedAoMaterialsWeight([mat], 0.2);
+  assert.equal(mat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.2);
+  assert.equal(validateBakedAoBindings(wrongMesh).length, 1, 'mid-ramp weight > 0.0 must enforce aoAtlasId match');
+  assert.equal(setBakedAoMaterialsWeight([mat], 2.5), 1);
+  assert.equal(mat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  assert.equal(setBakedAoMaterialsWeight([mat], Number.NaN), 1);
+  assert.equal(mat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+  bindBakedAoAtlasToMaterials([mat], null);
+  geo.dispose();
+  dummyAtlas.dispose();
+
+  // 3) Render-only ramp (0 -> 1 over ~220 ms), mid-ramp enemy rebind, deterministic whenReady & rapid S1->S2->S3->S1
+  assert.ok(DEFAULT_BAKED_AO_BLEND_MS >= 180 && DEFAULT_BAKED_AO_BLEND_MS <= 250);
+  const okLoader = {
+    load(_url, onLoad) {
+      const rgba = new Uint8Array(4 * 4 * 4).fill(190);
+      queueMicrotask(() => onLoad(new THREE.DataTexture(rgba, 4, 4, THREE.RGBAFormat)));
+    },
+  };
+  const mgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: okLoader,
+    maxUploadsPerFrame: 2,
+    blendDurationMs: 200,
+  });
+  const s1Enemies = getS1EnemyBakedAoMaterials(tex);
+  mgr.setActiveSector(1);
+  mgr.registerEnemyMaterials(1, s1Enemies);
+
+  // whenReady({ instant: false }) commits atlases at weight=0.0 without snapping
+  const s1Ready = await mgr.whenReady({ instant: false });
+  assert.equal(s1Ready.residentCount, 2);
+  assert.equal(s1Ready.blendingCount, 2);
+  assert.equal(s1Ready.blendDurationMs, 200);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+
+  // Zero/negative/NaN renderDt must not advance ramp
+  assert.equal(mgr.stepBlend(0), 2);
+  assert.equal(mgr.stepBlend(-0.1), 2);
+  assert.equal(mgr.stepBlend(Number.NaN), 2);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+
+  // Hitch / tab-resume anti-pop-in clamp: a 500 ms frame gap advances at most MAX_BAKED_AO_BLEND_STEP_SEC (50 ms -> 0.25)
+  assert.equal(MAX_BAKED_AO_BLEND_STEP_SEC, 0.05);
+  assert.equal(mgr.stepBlend(0.5), 2);
+  assert.ok(Math.abs(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.25) < 1e-6);
+
+  // Mid-ramp step (+50 ms -> weight 0.5) & rebind newly spawned enemy material preserves 0.5
+  assert.equal(mgr.stepBlend(0.05), 2);
+  assert.ok(Math.abs(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.5) < 1e-6);
+  const freshMat = new THREE.MeshStandardMaterial();
+  applyAmbientOcclusion(freshMat, { vertWeight: 1 });
+  await mgr.registerEnemyMaterials(1, {
+    xfoil: [freshMat],
+    skimmer: s1Enemies.skimmer,
+    frigate: s1Enemies.frigate,
+  });
+  assert.ok(Math.abs(freshMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.5) < 1e-6);
+
+  // Complete ramp (two 50 ms steps -> clamped 1.0)
+  assert.equal(mgr.stepBlend(0.05), 2);
+  assert.equal(mgr.stepBlend(0.05), 0);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  assert.equal(freshMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  assert.equal(mgr.getStats().blendingCount, 0);
+
+  // Rapid S1 -> S2 (mid-ramp) -> S3 (mid-ramp) -> S1 (instant whenReady) cleans old weights & leaves zero leaks
+  mgr.setActiveSector(2);
+  await mgr.whenReady({ instant: false });
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+  mgr.stepBlend(0.05);
+  assert.ok(Math.abs(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.25) < 1e-6);
+
+  mgr.setActiveSector(3);
+  await mgr.whenReady({ instant: false });
+  assert.equal(mats.canyonRockMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+  mgr.stepBlend(0.04);
+  assert.ok(Math.abs(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.2) < 1e-6);
+
+  mgr.setActiveSector(1);
+  const finalStats = await mgr.whenReady();
+  assert.equal(mats.jungleTrunkMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
+  assert.equal(finalStats.blendingCount, 0);
+  mgr.disposeAll();
+  assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
 });
