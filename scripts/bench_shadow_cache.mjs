@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getFreePort, openSession, sleep, startStaticServer, waitForGame } from './lib/cdp.mjs';
+import { openAndroidSession } from './lib/adb_cdp.mjs';
 
 const ARG_VALUE_HANDLERS = {
   '--serial': (opts, v) => (opts.serial = v),
@@ -39,12 +40,14 @@ function parseArgs(argv) {
     gameRounds: 5,
     presets: [],
     skipA: false,
+    pcfSweep: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--adb') opts.mode = 'adb';
     else if (a === '--desktop') opts.mode = 'desktop';
     else if (a === '--skip-a') opts.skipA = true;
+    else if (a === '--pcf-sweep') opts.pcfSweep = true;
     else if (ARG_VALUE_HANDLERS[a] && argv[i + 1]) ARG_VALUE_HANDLERS[a](opts, argv[++i]);
   }
   if (!opts.out) opts.out = `/tmp/iron-bastion-shadow-cache-${opts.mode}.json`;
@@ -114,135 +117,9 @@ function readAndroidTelemetry(serial) {
   };
 }
 
-function resolveAndroidBrowserActivity(serial, pkg) {
-  const out = adb(serial, [
-    'shell',
-    'cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://example.com ' + pkg,
-  ]);
-  const lines = out
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.includes('/'));
-  return lines[lines.length - 1] || `${pkg}/com.google.android.apps.chrome.Main`;
-}
-
 async function openAndroidCdpSession({ serial, browser, httpPort, queryPath }) {
-  const cdpPort = await getFreePort();
-  const socketName = 'chrome_devtools_remote';
-
-  // Reverse HTTP port so Android accesses http://127.0.0.1:<httpPort> reliably regardless of LAN firewall
-  adb(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
-
-  // Force landscape so game resolution matches real gameplay aspect ratio
-  try {
-    adb(serial, ['shell', 'wm user-rotation lock 1']);
-  } catch {
-    // ignore
-  }
-
-  const url = `http://127.0.0.1:${httpPort}/${queryPath}`;
-  const activity = resolveAndroidBrowserActivity(serial, browser);
-  adb(serial, ['shell', `am start -a android.intent.action.VIEW -d "${url}" -n "${activity}"`]);
-  await sleep(1800);
-
-  adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socketName}`]);
-
-  let target = null;
-  for (let i = 0; i < 40; i++) {
-    try {
-      const pages = await (
-        await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(3000) })
-      ).json();
-      target = pages.find((p) => p.type === 'page' && p.url.includes(`127.0.0.1:${httpPort}`));
-      if (target) break;
-    } catch {
-      // retry
-    }
-    await sleep(250);
-  }
-  if (!target) {
-    try {
-      adb(serial, ['forward', '--remove', `tcp:${cdpPort}`]);
-    } catch {}
-    try {
-      adb(serial, ['reverse', '--remove', `tcp:${httpPort}`]);
-    } catch {}
-    try {
-      adb(serial, ['shell', 'wm user-rotation free']);
-    } catch {}
-    throw new Error(`Android CDP page target not found for ${browser} at ${url}`);
-  }
-
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-
-  let seq = 1;
-  const pending = new Map();
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message));
-      else resolve(msg.result);
-    }
-  });
-
-  const call = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = seq++;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (res?.exceptionDetails) {
-      throw new Error(`Browser eval exception: ${JSON.stringify(res.exceptionDetails)}`);
-    }
-    return res?.result?.value;
-  };
-
-  await call('Runtime.enable');
-  await call('Page.enable');
-
-  const cleanup = async () => {
-    try {
-      ws.close();
-    } catch {
-      // ignore
-    }
-    try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-      for (const p of pages) {
-        if (p.url?.includes(`127.0.0.1:${httpPort}`)) {
-          await fetch(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`).catch(() => {});
-        }
-      }
-    } catch {
-      // ignore
-    }
-    try {
-      adb(serial, ['forward', '--remove', `tcp:${cdpPort}`]);
-    } catch {
-      // ignore
-    }
-    try {
-      adb(serial, ['reverse', '--remove', `tcp:${httpPort}`]);
-    } catch {
-      // ignore
-    }
-    try {
-      adb(serial, ['shell', 'wm user-rotation free']);
-    } catch {
-      // ignore
-    }
-  };
-
-  return { evalJS, call, cleanup };
+  const s = await openAndroidSession({ serial, browser, httpPort, urlPath: `/${queryPath}` });
+  return { evalJS: s.evalJS, call: s.call, cleanup: s.close };
 }
 
 /**
@@ -653,13 +530,28 @@ function buildProtocolAExpression(rounds) {
  * Bypasses VSync via synchronous postfx.render() burst + gl.finish(), and also captures
  * hardware EXT_disjoint_timer_query_webgl2 GPU Scene pass duration when supported.
  */
-function buildProtocolBExpression(gameRounds, presetOverride = null) {
+function buildProtocolBExpression(gameRounds, presetOverride = null, pcfSweep = false) {
   const presetJs = presetOverride
     ? `const pBtn = document.querySelector('.preset-btn[data-preset="${presetOverride}"]');
        if (pBtn) pBtn.click();
        else if (g.settings) { g.settings.preset = ${JSON.stringify(presetOverride)}; g.applySettings?.(); }
+       if (g.settings && 'haptics' in g.settings) g.settings.haptics = false;
        await new Promise((r) => setTimeout(r, 250));`
-    : '';
+    : `if (g.settings && 'haptics' in g.settings) g.settings.haptics = false;`;
+  const sweepLiteral = pcfSweep
+    ? `[
+      { id: 'pcf0_1tap_hw2x2', rMul: 1.0, pcf: 0 },
+      { id: 'pcf1_2tap_ign_hw2x2', rMul: 1.0, pcf: 1 },
+      { id: 'pcf2_4tap_ign_hw2x2', rMul: 1.0, pcf: 2 },
+    ]`
+    : `[
+      { id: 'game_r0.25x', rMul: 0.25, pcf: null },
+      { id: 'game_r1.00x', rMul: 1.0, pcf: null },
+      { id: 'game_r2.00x', rMul: 2.0, pcf: null },
+      { id: 'game_r3.00x', rMul: 3.0, pcf: null },
+      { id: 'game_r16.0x', rMul: 16.0, pcf: null },
+      { id: 'game_r64.0x', rMul: 64.0, pcf: null },
+    ]`;
   return `(async () => {
     const g = window.__IRON_BASTION__;
     const gl = g.renderer.getContext();
@@ -679,18 +571,11 @@ function buildProtocolBExpression(gameRounds, presetOverride = null) {
     g.staticShadows.update({ state: g.state, boss: g.boss, canyonBoss: g.canyonBoss, boaBoss: g.boaBoss });
     const stats = g.getStaticShadowStats();
 
-    const sweep = [
-      { id: 'game_r0.25x', rMul: 0.25 },
-      { id: 'game_r1.00x', rMul: 1.0 },
-      { id: 'game_r2.00x', rMul: 2.0 },
-      { id: 'game_r3.00x', rMul: 3.0 },
-      { id: 'game_r16.0x', rMul: 16.0 },
-      { id: 'game_r64.0x', rMul: 64.0 },
-    ];
+    const sweep = ${sweepLiteral};
 
     const pxBuf = new Uint8Array(4);
-    async function renderSceneBurst(rMul, frames) {
-      g.staticShadows.setTuning({ pcfRadiusMul: rMul });
+    async function renderSceneBurst(s, frames) {
+      g.staticShadows.setTuning({ pcfRadiusMul: s.rMul, pcf: s.pcf });
       gl.finish();
       let q = null;
       if (timerExt) {
@@ -722,7 +607,7 @@ function buildProtocolBExpression(gameRounds, presetOverride = null) {
     }
 
     // Warm up 12 frames
-    await renderSceneBurst(1.0, 12);
+    await renderSceneBurst(sweep[0], 12);
 
     const framesPerBurst = 10;
     const ROUNDS = ${gameRounds};
@@ -742,7 +627,7 @@ function buildProtocolBExpression(gameRounds, presetOverride = null) {
         [order[i], order[j]] = [order[j], order[i]];
       }
       for (const s of order) {
-        const res = await renderSceneBurst(s.rMul, framesPerBurst);
+        const res = await renderSceneBurst(s, framesPerBurst);
         buckets[s.id].fence.push(res.fenceMs);
         if (res.gpuTimerMs !== null) buckets[s.id].gpu.push(res.gpuTimerMs);
       }
@@ -766,7 +651,7 @@ function buildProtocolBExpression(gameRounds, presetOverride = null) {
         height: stats.height,
         depth24: stats.depth24,
         pcfMode: stats.pcf,
-        tapsStatic: stats.pcf === 2 ? 8 : stats.pcf === 1 ? 4 : 1,
+        tapsStatic: stats.pcf === 2 ? 4 : stats.pcf === 1 ? 2 : 1,
         bossShadowActive: stats.bossShadowActive,
         bossShadowMapSize: stats.bossShadowMapSize,
       },
@@ -836,7 +721,7 @@ async function main() {
     const presetList = opts.presets.length ? opts.presets : [null];
     const protocolBRuns = [];
     for (const pName of presetList) {
-      protocolBRuns.push(await evalAsync(buildProtocolBExpression(opts.gameRounds, pName)));
+      protocolBRuns.push(await evalAsync(buildProtocolBExpression(opts.gameRounds, pName, opts.pcfSweep)));
     }
     const protocolB = protocolBRuns[0];
 
@@ -890,7 +775,10 @@ async function main() {
       console.log(
         `\n[Protocol B — Real In-Game Iron Bastion (${runB.preset}, ${runB.drawingBuffer.width}x${runB.drawingBuffer.height}, ${runB.shadowStats.tapsStatic}-tap)]`
       );
-      const gBase = runB.results.find((r) => r.rMul === 1.0);
+      const gBase =
+        runB.results.find((r) => r.id === 'pcf2_4tap_ign_hw2x2') ||
+        runB.results.find((r) => r.rMul === 1.0) ||
+        runB.results[0];
       const gBaseMs = gBase.gpuTimerMedianMs ?? gBase.fenceMedianMs;
       console.table(
         runB.results.map((r) => {

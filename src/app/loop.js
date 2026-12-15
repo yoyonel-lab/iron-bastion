@@ -174,7 +174,6 @@ export function createGameLoop(cfg) {
 
   function updateEnvSystems(effAlpha, effShaderTime, renderScrollZ, biomeMix, jungleMix, activeCamera, forceSync) {
     if (contactAo?.update) {
-      contactAoArgs.shadowsEnabled = Boolean(renderer?.shadowMap?.enabled);
       contactAo.update(contactAoArgs);
     }
     if (staticShadows?.update) {

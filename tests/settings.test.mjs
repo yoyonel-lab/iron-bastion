@@ -8,7 +8,6 @@ import {
   loadSettings,
   saveSettings,
   blurActiveControl,
-  shouldEnableShadows,
   resolveBloomMode,
   shouldUseFastBloom,
   resolveSunMode,
@@ -41,11 +40,6 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(PRESETS.ULTRA.giQuality, 2);
   assert.equal(PRESETS.MOBILE.staticShadowMode, 1);
   assert.equal(PRESETS.HIGH.staticShadowMode, 2);
-  // Native Three.js per-frame shadowMap is disabled everywhere in favor of 0-DC periodic static shadows
-  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: false }) }), false);
-  assert.equal(shouldEnableShadows({ preset: 'ULTRA' }, { matchMedia: () => ({ matches: false }) }), false);
-  assert.equal(shouldEnableShadows({ preset: 'BALANCED' }, { matchMedia: () => ({ matches: false }) }), false);
-  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: true }) }), false);
 
   const mem = new Map();
   globalThis.localStorage = {

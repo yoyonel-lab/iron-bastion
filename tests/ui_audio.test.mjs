@@ -637,8 +637,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   bidirPanel.toggleShadowInspector = () => shadowOpened++;
   bidirPanel.toggleSt4dDebug = () => st4dOpened++;
   bidirPanel.toggleAnalysis = () => analysisOpened++;
-  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> native shadowMap stays off, static shadow synced
-  assert.equal(sunLight.castShadow, false);
+  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> static shadow synced
   assert.ok(shadowSynced >= 1);
   assert.ok(waterReflSynced >= 1);
   document.getElementById('btn-dbg-profiler').dispatchEvent({ type: 'click' });

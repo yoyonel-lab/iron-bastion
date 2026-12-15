@@ -350,7 +350,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       0.0022
     );
     const [prevT, prevAC] = [renderer.getRenderTarget?.() ?? null, renderer.autoClear];
-    renderer.autoClear = true;
+    renderer.autoClear = false;
     renderer.setRenderTarget?.(rt);
     renderer.clear?.(false, true, false);
     renderer.render?.(bossScene, bossCamera);

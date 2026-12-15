@@ -30,6 +30,7 @@ import {
   CORRIDOR_SHADOW_MIN_Z,
   CORRIDOR_SHADOW_MAX_Z,
   SHARED_STATIC_SHADOW_UNIFORMS,
+  STATIC_SHADOW_FRAG_PARS,
   resolveStaticShadowSpec,
   computeShadowSunDirection,
   buildCorridorLightBasis,
@@ -625,4 +626,123 @@ test('R9 bossShadows: caches depth pass when S2 Goliath is stationary and invali
   assert.equal(renderCalls, 2, 'moving Goliath must invalidate depth cache');
 
   pass.dispose();
+});
+
+test('R2 HW PCF 2x2: sampler2DShadow shader contract, DepthTexture fallbackTex, and depth-only FBO + RedFormat fallback', () => {
+  assert.match(STATIC_SHADOW_FRAG_PARS, /uniform sampler2DShadow uStaticShadowMap;/);
+  assert.match(STATIC_SHADOW_FRAG_PARS, /uniform sampler2DShadow uBossShadowMap;/);
+  assert.match(STATIC_SHADOW_FRAG_PARS, /texture\(uStaticShadowMap, vec3\(uv, cmp\)\)/);
+  assert.match(STATIC_SHADOW_FRAG_PARS, /texture\(uBossShadowMap, vec3\(uv, cmp\)\)/);
+
+  const makeWebgl2Mock = (complete) => {
+    const props = new WeakMap();
+    let [createdFbos, deletedFbos, clearDepthCalls, drawNoneCalls, attachedFbo] = [0, 0, 0, 0, null];
+    let [scissorOn, depthMask] = [true, false];
+    const gl = {
+      FRAMEBUFFER: 0x8d40,
+      FRAMEBUFFER_BINDING: 0x8ca6,
+      DEPTH_ATTACHMENT: 0x8d00,
+      TEXTURE_2D: 0x0de1,
+      NONE: 0,
+      FRAMEBUFFER_COMPLETE: 0x8cd5,
+      SCISSOR_TEST: 0x0c11,
+      DEPTH_WRITEMASK: 0x0b72,
+      DEPTH: 0x1801,
+      getParameter: (p) => (p === 0x8ca6 ? null : p === 0x0b72 ? depthMask : 0),
+      isEnabled: (cap) => cap === 0x0c11 && scissorOn,
+      disable: (cap) => {
+        if (cap === 0x0c11) scissorOn = false;
+      },
+      enable: (cap) => {
+        if (cap === 0x0c11) scissorOn = true;
+      },
+      depthMask: (v) => {
+        depthMask = Boolean(v);
+      },
+      createFramebuffer: () => ({ id: ++createdFbos }),
+      deleteFramebuffer: () => {
+        deletedFbos++;
+      },
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      drawBuffers: (bufs) => {
+        if (bufs.length === 1 && bufs[0] === 0) drawNoneCalls++;
+      },
+      readBuffer: () => {},
+      checkFramebufferStatus: () => (complete ? 0x8cd5 : 0x8cd6),
+      clearBufferfv: (buf) => {
+        if (buf === 0x1801) clearDepthCalls++;
+      },
+    };
+    const renderer = {
+      ...makeMockRenderer(),
+      getContext: () => gl,
+      properties: {
+        get: (o) => {
+          if (!props.has(o)) props.set(o, {});
+          return props.get(o);
+        },
+        remove: (o) => props.delete(o),
+      },
+      initTexture: (tex) => {
+        const p = renderer.properties.get(tex);
+        p.__webglTexture = { id: tex.uuid };
+      },
+      setRenderTargetFramebuffer: (_rt, fbo) => {
+        attachedFbo = fbo;
+      },
+    };
+    return {
+      renderer,
+      getCounters: () => ({
+        createdFbos,
+        deletedFbos,
+        clearDepthCalls,
+        drawNoneCalls,
+        attachedFbo,
+        scissorOn,
+        depthMask,
+      }),
+    };
+  };
+
+  // Complete depth-only WebGL2 FBO path
+  const okMock = makeWebgl2Mock(true);
+  const sysOk = createStaticShadowSystem(okMock.renderer, { preset: 'HIGH', staticShadowMode: 2 });
+  const rtOk = sysOk.getDebugState().renderTarget;
+  assert.equal(rtOk.textures.length, 0, 'depth-only RT must allocate 0 color textures');
+  assert.equal(rtOk.texture, undefined);
+  assert.equal(rtOk.depthTexture.compareFunction, THREE.LessEqualCompare);
+  assert.equal(rtOk.depthTexture.minFilter, THREE.LinearFilter);
+  assert.equal(rtOk.depthTexture.magFilter, THREE.LinearFilter);
+  assert.ok(
+    okMock.getCounters().attachedFbo,
+    'custom depth-only FBO must be attached via setRenderTargetFramebuffer'
+  );
+  assert.ok(okMock.getCounters().drawNoneCalls >= 2 && okMock.getCounters().clearDepthCalls >= 2);
+  assert.equal(okMock.getCounters().scissorOn, true, 'GL scissor state must be restored');
+  assert.equal(okMock.getCounters().depthMask, false, 'GL depthMask state must be restored');
+
+  // Disabled state binds 1x1 DepthTexture fallbackTex (compareFunction=LessEqualCompare)
+  sysOk.syncSettings({ preset: 'HIGH', staticShadowMode: 0 });
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value.isDepthTexture, true);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value.compareFunction, THREE.LessEqualCompare);
+  sysOk.setTuning({ pcf: 1 });
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.z, 1);
+  sysOk.resetTuning();
+  sysOk.dispose();
+  assert.equal(
+    okMock.getCounters().deletedFbos,
+    okMock.getCounters().createdFbos,
+    'all created FBOs must be deleted'
+  );
+
+  // Incomplete FBO gracefully falls back to RedFormat RT
+  const badMock = makeWebgl2Mock(false);
+  const sysBad = createStaticShadowSystem(badMock.renderer, { preset: 'MOBILE', staticShadowMode: 2 });
+  const rtBad = sysBad.getDebugState().renderTarget;
+  assert.equal(rtBad.texture?.format, THREE.RedFormat);
+  assert.equal(rtBad.depthTexture.compareFunction, THREE.LessEqualCompare);
+  sysBad.dispose();
+  assert.equal(badMock.getCounters().deletedFbos, badMock.getCounters().createdFbos);
 });

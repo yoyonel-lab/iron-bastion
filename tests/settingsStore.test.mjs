@@ -251,8 +251,6 @@ test('applyGraphicSettings applies exposure, POM relief defines, uniforms, fast 
   assert.equal(oceanUniforms.uWaterQuality.value, 0);
   assert.equal(bloomPass.enabled, false);
   assert.ok(cinematicPass.uniforms.uFastBloom.value > 0.3);
-  assert.equal(sunLight.castShadow, false);
-  assert.equal(renderer.shadowMap.enabled, false);
   assert.equal(synced, 4);
   assert.equal(resizes, 1);
   assert.equal(builds, 0);

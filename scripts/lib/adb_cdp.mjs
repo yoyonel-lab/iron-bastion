@@ -216,7 +216,88 @@ async function findAndroidTarget(cdpPort, httpPort) {
   return null;
 }
 
-async function cleanupAndroidPorts(serial, cdpPort, httpPort) {
+function readSysSetting(serial, key) {
+  try {
+    const v = adbCmd(serial, ['shell', 'settings', 'get', 'system', key]);
+    return v && v !== 'null' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSysSetting(serial, key, val) {
+  if (val == null) return false;
+  try {
+    const full = serial
+      ? ['-s', serial, 'shell', 'settings', 'put', 'system', key, String(val)]
+      : ['shell', 'settings', 'put', 'system', key, String(val)];
+    execFileSync('adb', full, { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseRotEnum(val) {
+  const m = { ROTATION_0: '0', ROTATION_90: '1', ROTATION_180: '2', ROTATION_270: '3' };
+  return m[val] ?? (/^[0-3]$/.test(String(val)) ? String(val) : '0');
+}
+
+export function snapshotAndroidDeviceState(serial) {
+  let [wmRotationMode, wmUserRotation] = [null, null];
+  try {
+    const disp = adbCmd(serial, [
+      'shell',
+      'dumpsys window displays | grep -E "mUserRotation(Mode)?=" | head -n 4',
+    ]);
+    wmRotationMode = /mUserRotationMode=([A-Z0-9_]+)/.exec(disp)?.[1] ?? null;
+    const rot = /mUserRotation=([A-Z0-9_]+)/.exec(disp)?.[1];
+    if (rot) wmUserRotation = parseRotEnum(rot);
+  } catch {}
+  return {
+    accelerometer_rotation: readSysSetting(serial, 'accelerometer_rotation'),
+    user_rotation: readSysSetting(serial, 'user_rotation'),
+    haptic_feedback_enabled: readSysSetting(serial, 'haptic_feedback_enabled'),
+    vibrate_on: readSysSetting(serial, 'vibrate_on'),
+    wmRotationMode,
+    wmUserRotation,
+    mutatedSystemHaptics: false,
+  };
+}
+
+export function restoreAndroidDeviceState(serial, snap) {
+  if (!snap) return;
+  const wasLocked =
+    snap.wmRotationMode === 'USER_ROTATION_LOCKED' ||
+    (snap.wmRotationMode == null && snap.accelerometer_rotation === '0');
+  const prevRot = snap.wmUserRotation ?? snap.user_rotation ?? '0';
+  try {
+    adbCmd(serial, ['shell', 'wm', 'user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])]);
+  } catch {
+    try {
+      adbCmd(serial, ['shell', 'wm', 'set-user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])]);
+    } catch {}
+  }
+  writeSysSetting(serial, 'accelerometer_rotation', snap.accelerometer_rotation);
+  writeSysSetting(serial, 'user_rotation', snap.user_rotation);
+  if (snap.mutatedSystemHaptics) {
+    writeSysSetting(serial, 'haptic_feedback_enabled', snap.haptic_feedback_enabled);
+    writeSysSetting(serial, 'vibrate_on', snap.vibrate_on);
+  }
+}
+
+export const MUTE_HAPTICS_JS = `(() => {
+  try {
+    if (typeof navigator !== 'undefined')
+      Object.defineProperty(navigator, 'vibrate', { configurable: true, writable: true, value: () => false });
+  } catch { try { navigator.vibrate = () => false; } catch {} }
+  try {
+    const g = window.__IRON_BASTION__;
+    if (g?.settings && 'haptics' in g.settings) g.settings.haptics = false;
+  } catch {}
+})()`;
+
+async function cleanupAndroidPorts(serial, cdpPort, httpPort, deviceSnap = null) {
   try {
     const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
     for (const p of pages) {
@@ -230,7 +311,6 @@ async function cleanupAndroidPorts(serial, cdpPort, httpPort) {
   for (const args of [
     ['forward', '--remove', `tcp:${cdpPort}`],
     ['reverse', '--remove', `tcp:${httpPort}`],
-    ['shell', 'wm user-rotation free'],
   ]) {
     try {
       adbCmd(serial, args);
@@ -238,6 +318,7 @@ async function cleanupAndroidPorts(serial, cdpPort, httpPort) {
       // ignore teardown errors
     }
   }
+  if (deviceSnap) restoreAndroidDeviceState(serial, deviceSnap);
 }
 
 function attachCdpSocket(ws) {
@@ -307,6 +388,10 @@ export async function openAndroidSession({
   wakeDisplay = true,
 }) {
   const cdpPort = await getFreePort();
+  const deviceSnap = snapshotAndroidDeviceState(serial);
+  const m1 = writeSysSetting(serial, 'haptic_feedback_enabled', '0');
+  const m2 = writeSysSetting(serial, 'vibrate_on', '0');
+  deviceSnap.mutatedSystemHaptics = m1 || m2;
   adbCmd(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
   try {
     adbCmd(serial, ['shell', 'wm user-rotation lock 1']);
@@ -323,7 +408,7 @@ export async function openAndroidSession({
 
   const target = await findAndroidTarget(cdpPort, httpPort);
   if (!target) {
-    await cleanupAndroidPorts(serial, cdpPort, httpPort);
+    await cleanupAndroidPorts(serial, cdpPort, httpPort, deviceSnap);
     throw new Error(`Android CDP target not found for ${browser} at ${url}`);
   }
 
@@ -336,6 +421,11 @@ export async function openAndroidSession({
   const { call, evalJS, errors } = attachCdpSocket(ws);
   await call('Runtime.enable');
   await call('Page.enable');
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: MUTE_HAPTICS_JS });
+  const savedLocalStorage = await evalJS(
+    '(() => { try { return JSON.stringify(Object.entries(localStorage)); } catch { return null; } })()'
+  ).catch(() => null);
+  await evalJS(MUTE_HAPTICS_JS).catch(() => {});
   if (wakeDisplay) await wakeAndroidDisplay120Hz(call);
   return {
     call,
@@ -344,12 +434,17 @@ export async function openAndroidSession({
     cdpPort,
     targetId: target.id,
     close: async () => {
+      if (savedLocalStorage !== null) {
+        await evalJS(
+          `(() => { try { localStorage.clear(); for (const [k, v] of ${savedLocalStorage}) localStorage.setItem(k, v); } catch {} })()`
+        ).catch(() => {});
+      }
       try {
         ws.close();
       } catch {
         // ignore close error
       }
-      await cleanupAndroidPorts(serial, cdpPort, httpPort);
+      await cleanupAndroidPorts(serial, cdpPort, httpPort, deviceSnap);
     },
   };
 }

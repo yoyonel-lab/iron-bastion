@@ -5,7 +5,7 @@ import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
-import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
+import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { isCoarsePointer } from '../core/device.js';
 import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
 import { GPU_PASS_CONTRACTS, resolveProceduralTextureSize, resolveRockTextureSize } from '../core/gpuBudgets.js';
@@ -674,12 +674,6 @@ export function applyInterpolatedTransforms(a) {
   return activeScenery;
 }
 
-export function enableMeshShadows(root) {
-  root?.traverse?.((obj) => {
-    if (obj.isMesh && !obj.userData?.isEnergyShell) obj.castShadow = obj.receiveShadow = true;
-  });
-}
-
 function syncReliefDefines(scene, pomOn) {
   scene?.traverse?.((obj) => {
     if (!obj.material) return;
@@ -736,7 +730,6 @@ export function applyGraphicSettings(opts) {
     skyUniforms,
     oceanUniforms,
     postfx,
-    sunLight,
     rebuildTarget,
   } = opts;
   if (renderer) renderer.toneMappingExposure = s.exposure;
@@ -757,9 +750,6 @@ export function applyGraphicSettings(opts) {
   syncWaterSwellSettings(s);
   syncEnvUniforms(skyUniforms, oceanUniforms, s);
   syncPostfxUniforms(postfx, s);
-  const sh = shouldEnableShadows(s);
-  if (sunLight) sunLight.castShadow = sh;
-  if (renderer?.shadowMap) renderer.shadowMap.enabled = sh;
   if (rebuildTarget) postfx?.buildComposer?.();
   else postfx?.resizeRenderer?.();
   syncPostfxAa(postfx, s);
@@ -785,7 +775,7 @@ function expandUniqueMaterialTargets(roots) {
       found = true;
       const m = obj.material;
       const mK = Array.isArray(m) ? m.map((x) => x?.id ?? 'x').join(',') : (m?.id ?? 'none');
-      const key = `${mK}|${obj.isInstancedMesh ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${obj.geometry?.attributes?.color ? 1 : 0}`;
+      const key = `${mK}|${obj.isInstancedMesh ? 1 : 0}|${obj.geometry?.attributes?.color ? 1 : 0}`;
       if (!seen.has(key)) {
         seen.add(key);
         out.push(obj);
@@ -918,8 +908,6 @@ export function createGraphicEngine(cfg) {
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   Tex.applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 
-  const shadowsOn = shouldEnableShadows(settings);
-  Object.assign(renderer.shadowMap, { enabled: shadowsOn, type: THREE.PCFSoftShadowMap });
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   Mats.syncAoUniforms(settings, false);
   Mats.syncSpecularAaUniforms(settings);
@@ -959,7 +947,6 @@ export function createGraphicEngine(cfg) {
     deferBiomeStrips: deferSecondaryBootAssets,
     onPmremBake: (tex) => tex && gpuManager.tagResource(tex, { owner: 'environment', scope: 'global' }),
   });
-  env.sunLight.castShadow = shadowsOn;
 
   const maxCloudAniso = renderer?.capabilities?.getMaxAnisotropy?.() || 1;
   const volumetricClouds = createVolumetricCloudSystem({ settings, gpuProfile, maxAnisotropy: maxCloudAniso });
@@ -1132,7 +1119,6 @@ export function createGraphicEngine(cfg) {
     postfx,
   });
   Object.assign(api, {
-    enableMeshShadows,
     precompileSceneShaders,
     precompileSceneShadersAsync,
     syncPrecomputedGi,

@@ -177,7 +177,41 @@ const mkFsShader = (uniforms, fragmentShader, key, extra) =>
     key
   );
 
+function createRawDepthSamplerBinder() {
+  let [boundGl, sampler] = [null, null];
+  const ensure = (gl) => {
+    if (!gl || typeof gl.createSampler !== 'function') return null;
+    if (sampler && boundGl === gl) return sampler;
+    boundGl = gl;
+    sampler = gl.createSampler();
+    gl.samplerParameteri(sampler, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+    gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.samplerParameteri(sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return sampler;
+  };
+  return {
+    run(renderer, unitCount, fn) {
+      const gl = renderer?.getContext?.();
+      const s = ensure(gl);
+      if (!s) return fn();
+      for (let u = 0; u < unitCount; u++) gl.bindSampler(u, s);
+      try {
+        return fn();
+      } finally {
+        for (let u = 0; u < unitCount; u++) gl.bindSampler(u, null);
+      }
+    },
+    dispose() {
+      if (sampler && boundGl) boundGl.deleteSampler(sampler);
+      [boundGl, sampler] = [null, null];
+    },
+  };
+}
+
 export function createMicroPatchOverlay() {
+  const rawSampler = createRawDepthSamplerBinder();
   const [fsScene, reduceScene] = [new THREE.Scene(), new THREE.Scene()];
   const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const [reduceGeo, quadGeo] = [new THREE.PlaneGeometry(2, 2), new THREE.PlaneGeometry(2, 2)];
@@ -234,7 +268,8 @@ export function createMicroPatchOverlay() {
       rU.uIsFirstPass.value = first;
       renderer.setRenderTarget?.(dst);
       renderer.setViewport(0, 0, dst.width, dst.height);
-      renderer.render?.(reduceScene, fsCam);
+      if (first) rawSampler.run(renderer, 1, () => renderer.render?.(reduceScene, fsCam));
+      else renderer.render?.(reduceScene, fsCam);
     }
     renderer.setRenderTarget?.(prevT);
     renderer.setScissorTest?.(prevSc);
@@ -297,7 +332,7 @@ export function createMicroPatchOverlay() {
     renderer.autoClear = false;
     renderer.setScissorTest?.(false);
     renderer.setViewport(0, 0, w, h);
-    renderer.render(fsScene, fsCam);
+    rawSampler.run(renderer, 3, () => renderer.render(fsScene, fsCam));
     renderer.setScissorTest?.(prevSc);
     renderer.autoClear = prevAC;
   }
@@ -311,6 +346,7 @@ export function createMicroPatchOverlay() {
     releaseDepthRT,
     dispose() {
       releaseDepthRT();
+      rawSampler.dispose();
       for (const r of [reduceGeo, reduceMat, quadGeo, quadMat, depthMat]) r.dispose();
     },
     isDepthAllocated: () => Boolean(sceneDepthRT),
@@ -323,6 +359,7 @@ export function createMicroPatchOverlay() {
 }
 
 export function createDepthPipOverlay() {
+  const rawSampler = createRawDepthSamplerBinder();
   const [pipScene, pipCam] = [new THREE.Scene(), new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)];
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const pU = mkUniforms({ uDepthMap: null, uTurbo: 1, uGridDivs: new THREE.Vector2(8, 16) });
@@ -373,7 +410,7 @@ export function createDepthPipOverlay() {
     frustumLines.visible = showF;
     renderer.setViewport(x, y, w, h);
     renderer.setScissor(x, y, w, h);
-    renderer.render(pipScene, pipCam);
+    rawSampler.run(renderer, 1, () => renderer.render(pipScene, pipCam));
   }
   return {
     render(renderer, { debugState, stats, playerCam, turbo = true }) {
@@ -423,6 +460,7 @@ export function createDepthPipOverlay() {
       renderer.autoClear = prevAC;
     },
     dispose() {
+      rawSampler.dispose();
       for (const r of [quadGeo, quadMat, frustumGeo, frustumMat]) r.dispose();
     },
   };

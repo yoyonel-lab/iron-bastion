@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createDebugClock, DEBUG_SCENE_PRESETS } from '../src/app/debugClock.js';
 import { createShadowDebugger } from '../src/graphics/shadowDebugger.js';
-import { createMicroPatchOverlay } from '../src/graphics/shadowLixelViz.js';
+import { createDepthPipOverlay, createMicroPatchOverlay } from '../src/graphics/shadowLixelViz.js';
 import { createShadowInspectorPanel } from '../src/ui/shadowInspectorPanel.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from '../src/graphics/staticShadows.js';
@@ -780,4 +780,74 @@ test('Space key with F6 Shadow Inspector open toggles Play/Pause and never trigg
   keys.clear();
   for (const fn of winListeners) fn({ code: 'Space', repeat: false, preventDefault() {} });
   assert.equal(skipped, 0);
+});
+
+test('R2 F6 shadowLixelViz binds WebGLSampler (COMPARE_NONE/NEAREST) for raw depth reads and cleans up on dispose', () => {
+  let [created, deleted] = [0, 0];
+  const params = [];
+  const binds = [];
+  const gl = {
+    TEXTURE_COMPARE_MODE: 0x884c,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    NONE: 0,
+    NEAREST: 0x2600,
+    CLAMP_TO_EDGE: 0x812f,
+    createSampler: () => ({ id: ++created }),
+    deleteSampler: () => {
+      deleted++;
+    },
+    samplerParameteri: (_s, p, v) => params.push([p, v]),
+    bindSampler: (u, s) => binds.push([u, s ? s.id : null]),
+  };
+  const renderer = { ...makeMockRenderer(), getContext: () => gl };
+  const depthTex = new THREE.DepthTexture(64, 64);
+  depthTex.compareFunction = THREE.LessEqualCompare;
+  const rt = new THREE.WebGLRenderTarget(64, 64, { count: 0, depthBuffer: true, depthTexture: depthTex });
+  const debugState = {
+    renderTarget: rt,
+    bakedPeriodic: false,
+    uniforms: SHARED_STATIC_SHADOW_UNIFORMS,
+    boss: { renderTarget: rt },
+  };
+
+  const pip = createDepthPipOverlay();
+  pip.render(renderer, {
+    debugState,
+    stats: { bossShadowActive: true },
+    playerCam: new THREE.PerspectiveCamera(),
+    turbo: true,
+  });
+  assert.equal(created, 1);
+  assert.ok(params.some(([p, v]) => p === gl.TEXTURE_COMPARE_MODE && v === gl.NONE));
+  assert.ok(params.some(([p, v]) => p === gl.TEXTURE_MIN_FILTER && v === gl.NEAREST));
+  assert.deepEqual(binds.slice(0, 2), [
+    [0, 1],
+    [0, null],
+  ]);
+
+  const micro = createMicroPatchOverlay();
+  micro.render(renderer, {
+    scene: new THREE.Scene(),
+    activeCam: new THREE.PerspectiveCamera(),
+    mode: 2,
+    source: 'static',
+    debugState,
+    stats: { bakesTotal: 1 },
+  });
+  assert.equal(created, 2);
+  // Last 3 unbinds in finally must reset units 0..2 to null
+  assert.deepEqual(binds.slice(-3), [
+    [0, null],
+    [1, null],
+    [2, null],
+  ]);
+
+  pip.dispose();
+  micro.dispose();
+  rt.dispose();
+  depthTex.dispose();
+  assert.equal(deleted, 2);
 });
