@@ -182,6 +182,7 @@ function createRawDepthSamplerBinder() {
   const ensure = (gl) => {
     if (!gl || typeof gl.createSampler !== 'function') return null;
     if (sampler && boundGl === gl) return sampler;
+    if (sampler && boundGl) boundGl.deleteSampler(sampler);
     boundGl = gl;
     sampler = gl.createSampler();
     gl.samplerParameteri(sampler, gl.TEXTURE_COMPARE_MODE, gl.NONE);
@@ -192,6 +193,7 @@ function createRawDepthSamplerBinder() {
     return sampler;
   };
   return {
+    // Debug passes only sample raw NEAREST depth textures on units 0..unitCount-1 (no filtered LDR textures)
     run(renderer, unitCount, fn) {
       const gl = renderer?.getContext?.();
       const s = ensure(gl);
