@@ -4,6 +4,7 @@ import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import {
@@ -29,7 +30,7 @@ import {
 
 export { stepBoaKinematics };
 
-const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao';
+const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao'; // s3_boss_amazon_boa
 
 let cachedAmazonBoaGeos = null;
 export function getAmazonBoaBakedAoGeometries() {
@@ -82,8 +83,8 @@ export function getAmazonBoaBakedAoGeometries() {
   ];
   bakeAssemblyVertexAO(entries.slice(0, 5), { radius: 3.6, strength: 1.5, minAo: 0.28, hemiWeight: 0.38 });
   bakeAssemblyVertexAO(entries.slice(5, 8), { radius: 3.2, strength: 1.5, hemiWeight: 0.44 });
-  unwrapAoAtlasGeometries(entries, { size: 256, gutterPx: 3 });
-  for (const e of entries) e.geometry.userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  unwrapAoAtlasGeometries(entries, getAoEntityUnwrapOpts('s3_boss_amazon_boa'));
+  for (const e of entries) tagAoEntityUserData(e.geometry, 's3_boss_amazon_boa');
   cachedAmazonBoaGeos = entries;
   return entries;
 }
@@ -114,10 +115,10 @@ function createBoaBarbette(m, sh, side, yOffset) {
 
 function buildBoaHead(m, sh, boaGeos) {
   const headGroup = new THREE.Group();
-  addPart(headGroup, boaGeos[0].geometry, m.boaArmorMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(headGroup, boaGeos[0].geometry, m.boaArmorMat), 's3_boss_amazon_boa');
   const upperJaw = addGroup(headGroup, [0, 0.35, -0.2]);
-  addPart(upperJaw, boaGeos[1].geometry, m.boaArmorMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
-  addPart(upperJaw, boaGeos[2].geometry, m.boaSaddleMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(upperJaw, boaGeos[1].geometry, m.boaArmorMat), 's3_boss_amazon_boa');
+  tagAoEntityUserData(addPart(upperJaw, boaGeos[2].geometry, m.boaSaddleMat), 's3_boss_amazon_boa');
   const [eyeGeo, pitGeo] = [oct(0.52, 0), box(0.18, 0.24, 0.42)];
   addM(
     upperJaw,
@@ -141,7 +142,7 @@ function buildBoaHead(m, sh, boaGeos) {
   );
 
   const lowerJaw = addGroup(headGroup, [0, -0.55, 0]);
-  addPart(lowerJaw, boaGeos[3].geometry, m.boaBellyMat).userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(lowerJaw, boaGeos[3].geometry, m.boaBellyMat), 's3_boss_amazon_boa');
   addMerged(lowerJaw, sym2(cone(0.18, 1.05, 6), [0.72, 0.52, 5.1], [-0.14, 0, 0]), sh.fangMat);
   freezeStaticMatrices(lowerJaw);
   return {
@@ -207,7 +208,7 @@ export function createAmazonBoaBoss(mats) {
   );
   freezeOne(addPart(coreSphere, sph(2.35, 14, 12), mkAdditiveMat([4, 0.55, 2.2], 0.48)));
   const collarMesh = freezeOne(addPart(bridgeCoreGroup, boaGeos[4].geometry, mats.boaSaddleMat, [0, 0, 0.2]));
-  collarMesh.userData.aoAtlasId = AMAZON_BOA_AO_ATLAS_ID;
+  tagAoEntityUserData(collarMesh, 's3_boss_amazon_boa');
 
   const [domeMat, SEG_COUNT] = [applyHorizonDissolve(mkAdditiveMat([0.5, 3.8, 1.4], 0.42)), 16];
   const spineSegments = Array.from({ length: SEG_COUNT }, (_, i) => ({

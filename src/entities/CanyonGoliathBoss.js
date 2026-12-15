@@ -4,6 +4,7 @@ import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
@@ -22,7 +23,6 @@ import {
   sph,
 } from './loft.js';
 
-const CANYON_GOLIATH_AO_ATLAS_ID = 's2_boss_canyon_goliath_ao';
 const POD_COORDS = [
   [-9.5, 0],
   [9.5, 0],
@@ -74,8 +74,8 @@ export function getCanyonGoliathBakedAoGeometries() {
   [bladeGeo, ribGeo, housingGeo, collarGeo, beamH, beamV, collarRingRaw].forEach((g) => g.dispose());
 
   const geos = [hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo];
-  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
-  for (const g of geos) g.userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s2_boss_canyon_goliath'));
+  for (const g of geos) tagAoEntityUserData(g, 's2_boss_canyon_goliath');
 
   cachedCanyonGoliathGeos = geos;
   return geos;
@@ -117,10 +117,10 @@ export function createCanyonGoliathBoss(m) {
 
   const [hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo] = getCanyonGoliathBakedAoGeometries();
 
-  addPart(hullRig, hullGeo, armorMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
-  addPart(hullRig, darkGeo, deckMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
-  addPart(hullRig, cliffGeo, m.canyonCliffMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
-  addPart(hullRig, mesaGeo, m.canyonMesaMat).userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(hullRig, hullGeo, armorMat), 's2_boss_canyon_goliath');
+  tagAoEntityUserData(addPart(hullRig, darkGeo, deckMat), 's2_boss_canyon_goliath');
+  tagAoEntityUserData(addPart(hullRig, cliffGeo, m.canyonCliffMat), 's2_boss_canyon_goliath');
+  tagAoEntityUserData(addPart(hullRig, mesaGeo, m.canyonMesaMat), 's2_boss_canyon_goliath');
 
   const podCoords = POD_COORDS;
   const tipOrbGeo = sph(0.75, 10, 10);
@@ -182,7 +182,7 @@ export function createCanyonGoliathBoss(m) {
 
   // yellowCollarGeo vertices are baked in hullRig space (z = -6.5) for BVH AO; offset +6.2 inside bridgeCoreGroup (z = -6.2) preserves local z = -0.3 & 0 ULP hitbox parity.
   const collarMesh = freezeOne(addPart(bridgeCoreGroup, yellowCollarGeo, yellowMat, [0, 0, 6.2]));
-  collarMesh.userData.aoAtlasId = CANYON_GOLIATH_AO_ATLAS_ID;
+  tagAoEntityUserData(collarMesh, 's2_boss_canyon_goliath');
 
   const beamChargeOrb = Object.assign(
     addPart(bridgeCoreGroup, sph(1.4, 16, 14), mkAdditiveMat([0.45, 3.8, 0.9], 0.88), [0, 0, -0.6]),

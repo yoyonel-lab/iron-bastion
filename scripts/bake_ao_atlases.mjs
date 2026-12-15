@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
+import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS } from '../src/graphics/aoAtlasLayout.js';
 import {
   unwrapAoAtlasGeometries,
   hashAoAtlasGeometry,
@@ -55,14 +56,15 @@ const OUT_DIR = workerData?.outDir || (outDirArg ? path.resolve(outDirArg) : pat
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 
 /** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
-const BAKE_PIPELINE_VERSION = 3;
+const BAKE_PIPELINE_VERSION = 4;
 const AO_BAKE_DEFAULTS = Object.freeze({
   ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
+  mipLevels: BAKED_AO_MIP_LEVELS,
 });
 
-/** Declarative AO atlas registry (`size: 256` for hero scenery/bosses/Arwing, `128` for compact enemies). */
-const AO_ATLAS_SPECS = [
+/** Per-entity BVH raytrace baker registry (grouped into 11 sector atlases via `AO_ATLAS_LAYOUT`). */
+const ENTITY_BAKE_LIST = [
   {
     id: 's1_radar_bastion',
     size: 256,
@@ -357,19 +359,63 @@ const AO_ATLAS_SPECS = [
   },
 ];
 
-function computeParamsHash(spec) {
+const ENTITY_BAKE_BY_ID = new Map(ENTITY_BAKE_LIST.map((e) => [e.id, e]));
+
+const AO_ATLAS_SPECS = AO_ATLAS_LAYOUT.map((atlas) => ({
+  ...atlas,
+  members: atlas.members.map((m) => {
+    const entitySpec = ENTITY_BAKE_BY_ID.get(m.entityId);
+    if (!entitySpec) throw new Error(`[ao:bake] Missing entity baker spec for '${m.entityId}'`);
+    return { ...entitySpec, entityId: m.entityId, subRect: m.subRect, gutterPx: m.gutterPx };
+  }),
+}));
+
+function computeVramR8Bytes(size, mipmaps) {
+  if (!mipmaps) return size * size;
+  let [bytes, s, lvl] = [0, size, 0];
+  while (lvl < BAKED_AO_MIP_LEVELS && s >= 1) {
+    bytes += s * s;
+    if (s === 1) break;
+    s = Math.max(1, s >> 1);
+    lvl++;
+  }
+  return bytes;
+}
+
+function computeMemberParamsHash(atlasSpec, member) {
   const payload = JSON.stringify({
     v: BAKE_PIPELINE_VERSION,
-    size: spec.size,
-    nRays: spec.nRays,
-    maxDist: spec.maxDist,
-    gutterPx: spec.gutterPx,
-    groundPlane: spec.groundPlane ?? null,
+    atlasSize: atlasSpec.size,
+    subRect: member.subRect,
+    nRays: member.nRays,
+    maxDist: member.maxDist,
+    gutterPx: member.gutterPx,
+    groundPlane: member.groundPlane ?? null,
     defaults: AO_BAKE_DEFAULTS,
-    ...(spec.separateBvhPerGeo ? { separateBvhPerGeo: true } : {}),
-    ...(spec.bvhGroups ? { bvhGroups: spec.bvhGroups } : {}),
+    ...(member.separateBvhPerGeo ? { separateBvhPerGeo: true } : {}),
+    ...(member.bvhGroups ? { bvhGroups: member.bvhGroups } : {}),
   });
   return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+function computeAtlasParamsHash(atlasSpec) {
+  const payload = JSON.stringify({
+    v: BAKE_PIPELINE_VERSION,
+    id: atlasSpec.id,
+    size: atlasSpec.size,
+    mipmaps: atlasSpec.mipmaps,
+    mipLevels: atlasSpec.mipmaps ? BAKED_AO_MIP_LEVELS : 1,
+    members: atlasSpec.members.map((m) => ({
+      id: m.entityId,
+      subRect: m.subRect,
+      h: computeMemberParamsHash(atlasSpec, m),
+    })),
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+function computeAtlasGeomHash(memberHashes) {
+  return `0x${crypto.createHash('sha256').update(memberHashes.join('|')).digest('hex').slice(0, 8)}`;
 }
 
 function sha256File(filePath) {
@@ -566,24 +612,32 @@ function buildPerGeoBvhs(spec, geos, tris, extraOccluders) {
   return out;
 }
 
-function bakeSpec(spec, geos, extraOccluders = []) {
+function bakeMember(atlasSpec, member, geos, extraOccluders = []) {
   const t0 = performance.now();
-  const { tris, charts, placed, size, ppm, cmPerPx } = unwrapAoAtlasGeometries(geos, {
-    size: spec.size,
-    gutterPx: spec.gutterPx,
+  const {
+    tris,
+    charts,
+    placed,
+    size: packSize,
+    ppm,
+    cmPerPx,
+  } = unwrapAoAtlasGeometries(geos, {
+    size: atlasSpec.size,
+    gutterPx: member.gutterPx,
+    subRect: member.subRect,
   });
-  const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], size);
+  const geomHash = hashAoAtlasGeometry([...geos, ...extraOccluders], atlasSpec.size);
   const bvhTris = extraOccluders.length ? [...tris, ...extractAtlasTriangles(extraOccluders)] : tris;
-  const perGeoBvhs = buildPerGeoBvhs(spec, geos, tris, extraOccluders);
+  const perGeoBvhs = buildPerGeoBvhs(member, geos, tris, extraOccluders);
   const ctx = {
-    size,
-    aoBuf: new Float32Array(size * size).fill(-1),
-    chartIdBuf: new Uint16Array(size * size),
+    size: packSize,
+    aoBuf: new Float32Array(packSize * packSize).fill(-1),
+    chartIdBuf: new Uint16Array(packSize * packSize),
     bvh: perGeoBvhs ? perGeoBvhs[0] : buildMeshBvh(bvhTris),
-    hemiDirs: buildCosineHemisphereDirs(spec.nRays),
-    nRays: spec.nRays,
-    maxDist: spec.maxDist,
-    groundPlane: spec.groundPlane ?? null,
+    hemiDirs: buildCosineHemisphereDirs(member.nRays),
+    nRays: member.nRays,
+    maxDist: member.maxDist,
+    groundPlane: member.groundPlane ?? null,
   };
   let activePixels = 0;
   for (const ch of charts) {
@@ -599,31 +653,81 @@ function bakeSpec(spec, geos, extraOccluders = []) {
     }
   }
   const finalBuf = dilateGutters(
-    denoiseWithinCharts(ctx.aoBuf, ctx.chartIdBuf, size),
+    denoiseWithinCharts(ctx.aoBuf, ctx.chartIdBuf, packSize),
     ctx.chartIdBuf,
-    size,
+    packSize,
     AO_BAKE_DEFAULTS.dilatePasses
   );
-  const bytes = new Uint8Array(size * size);
+  const bytes = new Uint8Array(packSize * packSize);
   for (let i = 0; i < bytes.length; i++) {
     bytes[i] = finalBuf[i] < 0 ? 255 : Math.max(0, Math.min(255, Math.round(finalBuf[i] * 255)));
   }
   return {
     bytes,
+    packSize,
+    activePixels,
     meta: {
-      id: spec.id,
-      file: `${spec.id}_ao.webp`,
-      size,
-      nRays: spec.nRays,
-      maxDist: spec.maxDist,
-      groundPlane: spec.groundPlane ?? null,
+      id: member.entityId,
+      subRect: member.subRect,
+      size: packSize,
+      nRays: member.nRays,
+      maxDist: member.maxDist,
+      gutterPx: member.gutterPx,
+      groundPlane: member.groundPlane ?? null,
       charts: charts.length,
       tris: tris.length,
       cmPerPx,
-      fillPct: +((activePixels / (size * size)) * 100).toFixed(1),
-      vramR8KB: +((size <= 128 ? size * size : (size * size * 4) / 3) / 1024).toFixed(1),
+      fillPct: +((activePixels / (packSize * packSize)) * 100).toFixed(1),
       geomHash,
-      paramsHash: computeParamsHash(spec),
+      paramsHash: computeMemberParamsHash(atlasSpec, member),
+      bakeMs: +(performance.now() - t0).toFixed(1),
+    },
+  };
+}
+
+function bakeAtlasSpec(atlasSpec, mats) {
+  const t0 = performance.now();
+  const size = atlasSpec.size;
+  const outBytes = new Uint8Array(size * size).fill(255);
+  const memberMetas = [];
+  let [totalCharts, totalTris, totalActivePx, totalSlotPx] = [0, 0, 0, 0];
+  for (const member of atlasSpec.members) {
+    const geos = member.buildGeos(mats);
+    const extra = member.buildOccluders?.(mats) || [];
+    const res = bakeMember(atlasSpec, member, geos, extra);
+    const [rx, ry] = member.subRect;
+    const [dstX0, dstY0] = [Math.round(rx * size), Math.round(ry * size)];
+    const ps = res.packSize;
+    for (let y = 0; y < ps; y++) {
+      outBytes.set(res.bytes.subarray(y * ps, (y + 1) * ps), (dstY0 + y) * size + dstX0);
+    }
+    const mClean = { ...res.meta };
+    delete mClean.bakeMs;
+    memberMetas.push(mClean);
+    totalCharts += mClean.charts;
+    totalTris += mClean.tris;
+    totalActivePx += res.activePixels;
+    totalSlotPx += ps * ps;
+  }
+  const avgCmPerPx = +(memberMetas.reduce((s, m) => s + m.cmPerPx, 0) / memberMetas.length).toFixed(1);
+  return {
+    bytes: outBytes,
+    meta: {
+      id: atlasSpec.id,
+      file: `${atlasSpec.id}_ao.webp`,
+      sector: atlasSpec.sector,
+      size,
+      mipmaps: atlasSpec.mipmaps,
+      mipLevels: atlasSpec.mipmaps ? BAKED_AO_MIP_LEVELS : 1,
+      charts: totalCharts,
+      tris: totalTris,
+      cmPerPx: avgCmPerPx,
+      // Occupied-slot fill (totalActivePx / sum(member packSize²)); A/B avgFillPct averages per-member fillPct.
+      fillPct: +((totalActivePx / Math.max(1, totalSlotPx)) * 100).toFixed(1),
+      vramR8KB: +(computeVramR8Bytes(size, atlasSpec.mipmaps) / 1024).toFixed(1),
+      geomHash: computeAtlasGeomHash(memberMetas.map((m) => m.geomHash)),
+      paramsHash: computeAtlasParamsHash(atlasSpec),
+      members: memberMetas,
       bakeMs: +(performance.now() - t0).toFixed(1),
     },
   };
@@ -649,33 +753,45 @@ function writeGrayscaleWebp(bytes, size, outPath) {
   return fs.statSync(outPath).size;
 }
 
-function verifyAtlasEntry(spec, manifest, mats) {
-  const geos = spec.buildGeos(mats);
-  const extra = spec.buildOccluders?.(mats) || [];
-  const expectedGeom = hashAoAtlasGeometry([...geos, ...extra], spec.size);
-  const expectedParams = computeParamsHash(spec);
-  const entry = manifest.atlases?.find((a) => a.id === spec.id);
-  const filePath = path.join(OUT_DIR, `${spec.id}_ao.webp`);
-  if (!entry || !fs.existsSync(filePath)) return `Missing baked AO atlas for ${spec.id}`;
-  if (entry.geomHash !== expectedGeom || entry.size !== spec.size) {
-    return `Geometry/size drift on ${spec.id}: manifest=${entry.geomHash}/${entry.size}, live=${expectedGeom}/${spec.size}`;
+function verifyAtlasEntry(atlasSpec, manifest, mats) {
+  const entry = manifest.atlases?.find((a) => a.id === atlasSpec.id);
+  const filePath = path.join(OUT_DIR, `${atlasSpec.id}_ao.webp`);
+  if (!entry || !fs.existsSync(filePath)) return `Missing baked AO atlas for ${atlasSpec.id}`;
+  const memberHashes = [];
+  for (const member of atlasSpec.members) {
+    const geos = member.buildGeos(mats);
+    const extra = member.buildOccluders?.(mats) || [];
+    const expectedGeom = hashAoAtlasGeometry([...geos, ...extra], atlasSpec.size);
+    const expectedParams = computeMemberParamsHash(atlasSpec, member);
+    memberHashes.push(expectedGeom);
+    const mEntry = entry.members?.find((m) => m.id === member.entityId);
+    if (!mEntry) return `Missing member '${member.entityId}' in manifest entry '${atlasSpec.id}'`;
+    if (mEntry.geomHash !== expectedGeom) {
+      return `Geometry drift on ${atlasSpec.id}/${member.entityId}: manifest=${mEntry.geomHash}, live=${expectedGeom}`;
+    }
+    if (mEntry.paramsHash !== expectedParams) {
+      return `Params drift on ${atlasSpec.id}/${member.entityId}: manifest=${mEntry.paramsHash}, live=${expectedParams}`;
+    }
   }
-  if (entry.paramsHash !== expectedParams) {
-    return `Bake params drift on ${spec.id}: manifest=${entry.paramsHash}, live=${expectedParams}`;
+  const expectedAtlasGeom = computeAtlasGeomHash(memberHashes);
+  const expectedAtlasParams = computeAtlasParamsHash(atlasSpec);
+  if (entry.geomHash !== expectedAtlasGeom || entry.size !== atlasSpec.size) {
+    return `Atlas geometry/size drift on ${atlasSpec.id}: manifest=${entry.geomHash}/${entry.size}, live=${expectedAtlasGeom}/${atlasSpec.size}`;
+  }
+  if (entry.paramsHash !== expectedAtlasParams) {
+    return `Atlas params drift on ${atlasSpec.id}: manifest=${entry.paramsHash}, live=${expectedAtlasParams}`;
   }
   const actualSha = sha256File(filePath);
   if (entry.webpSha256 !== actualSha) {
-    return `WebP content checksum drift on ${spec.id}: manifest=${entry.webpSha256}, disk=${actualSha}`;
+    return `WebP content checksum drift on ${atlasSpec.id}: manifest=${entry.webpSha256}, disk=${actualSha}`;
   }
   return null;
 }
 
-function bakeAndWriteSpec(spec, mats) {
-  const geos = spec.buildGeos(mats);
-  const extra = spec.buildOccluders?.(mats) || [];
-  const { bytes, meta } = bakeSpec(spec, geos, extra);
+function bakeAndWriteSpec(atlasSpec, mats) {
+  const { bytes, meta } = bakeAtlasSpec(atlasSpec, mats);
   if (RAW_ONLY) {
-    const rawPath = path.join(OUT_DIR, `${spec.id}_ao.raw`);
+    const rawPath = path.join(OUT_DIR, `${atlasSpec.id}_ao.raw`);
     fs.writeFileSync(rawPath, Buffer.from(bytes));
     meta.rawSha256 = sha256File(rawPath);
     return meta;
@@ -774,6 +890,18 @@ function runCheckMode(mats) {
     );
     process.exit(1);
   }
+  if ((manifest.atlases?.length || 0) !== AO_ATLAS_SPECS.length) {
+    console.error(
+      `[ao:bake:check] Atlas count drift: manifest=${manifest.atlases?.length || 0}, live=${AO_ATLAS_SPECS.length} — run \`task ao:bake\``
+    );
+    process.exit(1);
+  }
+  const expectedFiles = new Set(AO_ATLAS_SPECS.map((s) => `${s.id}_ao.webp`));
+  const orphanWebps = fs.readdirSync(OUT_DIR).filter((f) => f.endsWith('_ao.webp') && !expectedFiles.has(f));
+  if (orphanWebps.length) {
+    console.error(`[ao:bake:check] Orphan WebP atlas(es) on disk: ${orphanWebps.join(', ')}`);
+    process.exit(1);
+  }
   for (const spec of AO_ATLAS_SPECS) {
     const err = verifyAtlasEntry(spec, manifest, mats);
     if (err) {
@@ -782,7 +910,7 @@ function runCheckMode(mats) {
     }
   }
   console.log(
-    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlas verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 geometry/params/checksum drift)`
+    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlases / ${ENTITY_BAKE_LIST.length} entities verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 drift/orphans)`
   );
 }
 

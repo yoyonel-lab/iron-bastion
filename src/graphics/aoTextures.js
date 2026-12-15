@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { BAKED_AO_MIP_LEVELS } from './aoAtlasLayout.js';
 
 const RING_DIRS = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, -1, 1, 1, -1, -1, -1];
 const toByte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
@@ -69,19 +70,47 @@ export function packOrmhTexture(aoField, roughField, heightField, size, opts = {
   }
   return Object.assign(makeDataTex(data, size, THREE.RepeatWrapping, repeat), { channel: 0 });
 }
+/** Builds a deterministic 2x2 box-filtered R8 mip chain capped at `maxLevels` (locks WebGL2 texStorage2D levels). */
+export function buildCappedR8Mipmaps(data, w, h, maxLevels = BAKED_AO_MIP_LEVELS) {
+  const cap = Math.max(1, Math.floor(maxLevels));
+  const mips = [{ data, width: w, height: h }];
+  let [cur, cw, ch] = [data, w, h];
+  while (mips.length < cap && (cw > 1 || ch > 1)) {
+    const [nw, nh] = [Math.max(1, cw >> 1), Math.max(1, ch >> 1)];
+    const next = new Uint8Array(nw * nh);
+    for (let y = 0; y < nh; y++) {
+      const [y0, y1] = [y * 2, Math.min(ch - 1, y * 2 + 1)];
+      const [r0, r1] = [y0 * cw, y1 * cw];
+      const dstRow = y * nw;
+      for (let x = 0; x < nw; x++) {
+        const [x0, x1] = [x * 2, Math.min(cw - 1, x * 2 + 1)];
+        next[dstRow + x] = (cur[r0 + x0] + cur[r0 + x1] + cur[r1 + x0] + cur[r1 + x1] + 2) >> 2;
+      }
+    }
+    mips.push({ data: next, width: nw, height: nh });
+    [cur, cw, ch] = [next, nw, nh];
+  }
+  return mips;
+}
+
 function makeR8DataTex(data, w, h, opts = {}) {
-  const mipmaps = Boolean(opts.mipmaps);
+  const useMips = Boolean(opts.mipmaps);
+  const cappedLevels =
+    useMips && Number.isFinite(opts.mipLevels) && opts.mipLevels >= 2 ? Math.floor(opts.mipLevels) : 0;
   const tex = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
   Object.assign(tex, {
     wrapS: opts.wrapS ?? THREE.RepeatWrapping,
     wrapT: opts.wrapT ?? THREE.RepeatWrapping,
     magFilter: THREE.LinearFilter,
-    minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
-    generateMipmaps: mipmaps,
+    minFilter: useMips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
+    generateMipmaps: useMips && cappedLevels === 0,
     unpackAlignment: 1,
     flipY: Boolean(opts.flipY),
     needsUpdate: true,
   });
+  if (cappedLevels >= 2) {
+    tex.mipmaps = buildCappedR8Mipmaps(data, w, h, cappedLevels);
+  }
   const rep = opts.repeat;
   if (typeof rep === 'number') {
     if (rep !== 1) tex.repeat.set(rep, rep);
@@ -145,15 +174,17 @@ function extractChannelR8(tex, ch, extraOpts = {}) {
     flipY: extraOpts.flipY ?? tex.flipY,
     repeat: extraOpts.repeat ?? tex.repeat,
     mipmaps: extraOpts.mipmaps,
+    mipLevels: extraOpts.mipLevels,
   });
 }
 export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3);
-export const extractRedR8FromTexture = (tex, { mipmaps = true } = {}) =>
+export const extractRedR8FromTexture = (tex, { mipmaps = true, mipLevels = BAKED_AO_MIP_LEVELS } = {}) =>
   extractChannelR8(tex, 0, {
     wrapS: THREE.ClampToEdgeWrapping,
     wrapT: THREE.ClampToEdgeWrapping,
     flipY: true,
     mipmaps,
+    mipLevels: mipmaps ? mipLevels : 0,
     repeat: 1,
   });
 export const createFallbackWhiteR8Texture = () =>

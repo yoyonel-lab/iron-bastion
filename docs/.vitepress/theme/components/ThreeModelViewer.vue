@@ -464,46 +464,29 @@ onMounted(async () => {
   const materials = createMaterialLibrary(textures, reliefUniform);
   hydrateBakedAoAtlases(textures, materials, {
     urls: {
-      s1_radar_bastion: new URL('../../../../assets/ao/s1_radar_bastion_ao.webp', import.meta.url).href,
-      s1_oil_rig: new URL('../../../../assets/ao/s1_oil_rig_ao.webp', import.meta.url).href,
-      s1_sea_stacks: new URL('../../../../assets/ao/s1_sea_stacks_ao.webp', import.meta.url).href,
-      s1_boss_iron_bastion: new URL('../../../../assets/ao/s1_boss_iron_bastion_ao.webp', import.meta.url).href,
-      s2_canyon_cliff: new URL('../../../../assets/ao/s2_canyon_cliff_ao.webp', import.meta.url).href,
-      s2_desert_butte: new URL('../../../../assets/ao/s2_desert_butte_ao.webp', import.meta.url).href,
-      s2_river_boulder: new URL('../../../../assets/ao/s2_river_boulder_ao.webp', import.meta.url).href,
-      s2_canyon_bridge: new URL('../../../../assets/ao/s2_canyon_bridge_ao.webp', import.meta.url).href,
-      s2_boss_canyon_goliath: new URL('../../../../assets/ao/s2_boss_canyon_goliath_ao.webp', import.meta.url)
-        .href,
-      s3_jungle_bank: new URL('../../../../assets/ao/s3_jungle_bank_ao.webp', import.meta.url).href,
-      s3_flooded_snags: new URL('../../../../assets/ao/s3_flooded_snags_ao.webp', import.meta.url).href,
-      s3_jungle_islet: new URL('../../../../assets/ao/s3_jungle_islet_ao.webp', import.meta.url).href,
+      s1_world: new URL('../../../../assets/ao/s1_world_ao.webp', import.meta.url).href,
+      s2_world: new URL('../../../../assets/ao/s2_world_ao.webp', import.meta.url).href,
+      s2_compact: new URL('../../../../assets/ao/s2_compact_ao.webp', import.meta.url).href,
+      s3_world: new URL('../../../../assets/ao/s3_world_ao.webp', import.meta.url).href,
       s3_riverside_carbet: new URL('../../../../assets/ao/s3_riverside_carbet_ao.webp', import.meta.url).href,
-      s3_river_raft: new URL('../../../../assets/ao/s3_river_raft_ao.webp', import.meta.url).href,
-      s3_jungle_arch: new URL('../../../../assets/ao/s3_jungle_arch_ao.webp', import.meta.url).href,
-      s3_waterfall_plateau: new URL('../../../../assets/ao/s3_waterfall_plateau_ao.webp', import.meta.url).href,
       s3_boss_amazon_boa: new URL('../../../../assets/ao/s3_boss_amazon_boa_ao.webp', import.meta.url).href,
+      s3_flooded_snags: new URL('../../../../assets/ao/s3_flooded_snags_ao.webp', import.meta.url).href,
+      s3_river_raft: new URL('../../../../assets/ao/s3_river_raft_ao.webp', import.meta.url).href,
     },
   });
   hydrateS1EnemyBakedAoAtlases(textures, enemies.getS1EnemyBakedAoMaterials(textures), {
     urls: {
-      s1_enemy_xfoil: new URL('../../../../assets/ao/s1_enemy_xfoil_ao.webp', import.meta.url).href,
-      s1_enemy_skimmer: new URL('../../../../assets/ao/s1_enemy_skimmer_ao.webp', import.meta.url).href,
-      s1_enemy_frigate: new URL('../../../../assets/ao/s1_enemy_frigate_ao.webp', import.meta.url).href,
+      s1_enemies: new URL('../../../../assets/ao/s1_enemies_ao.webp', import.meta.url).href,
     },
   });
   hydrateS2EnemyBakedAoAtlases(textures, enemies.getS2EnemyBakedAoMaterials(textures), {
     urls: {
-      s2_enemy_crawler: new URL('../../../../assets/ao/s2_enemy_crawler_ao.webp', import.meta.url).href,
-      s2_enemy_gunship: new URL('../../../../assets/ao/s2_enemy_gunship_ao.webp', import.meta.url).href,
-      s2_enemy_interceptor: new URL('../../../../assets/ao/s2_enemy_interceptor_ao.webp', import.meta.url).href,
+      s2_compact: new URL('../../../../assets/ao/s2_compact_ao.webp', import.meta.url).href,
     },
   });
   hydrateS3EnemyBakedAoAtlases(textures, amazonEnemies.getS3EnemyBakedAoMaterials(textures), {
     urls: {
-      s3_enemy_toucan: new URL('../../../../assets/ao/s3_enemy_toucan_ao.webp', import.meta.url).href,
-      s3_enemy_macaw: new URL('../../../../assets/ao/s3_enemy_macaw_ao.webp', import.meta.url).href,
-      s3_enemy_caiman: new URL('../../../../assets/ao/s3_enemy_caiman_ao.webp', import.meta.url).href,
-      s3_enemy_spider: new URL('../../../../assets/ao/s3_enemy_spider_ao.webp', import.meta.url).href,
+      s3_enemies: new URL('../../../../assets/ao/s3_enemies_ao.webp', import.meta.url).href,
     },
   });
   hitboxOverlay = createPhysicsHitboxOverlay(THREE);

@@ -4,6 +4,7 @@ import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
@@ -23,7 +24,6 @@ import {
   sph,
 } from './loft.js';
 
-const IRON_BASTION_AO_ATLAS_ID = 's1_boss_iron_bastion_ao';
 const GEN_POSITIONS = [
   [-4.4, 9, -9.5],
   [4.4, 9, -9.5],
@@ -54,9 +54,9 @@ export function getIronBastionBakedAoGeometries() {
   [hullRaw, armorRaw, mastRaw, pedRaw, yellowRaw].forEach((g) => g.dispose());
 
   const geos = [hullGeo, armorGeo, yellowGeo];
-  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s1_boss_iron_bastion'));
   geos.forEach((g) => {
-    g.userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
+    tagAoEntityUserData(g, 's1_boss_iron_bastion');
   });
   return (sharedBossStaticGeos = geos);
 }
@@ -79,7 +79,7 @@ export function createIronBastionBoss(m) {
   });
   const carrierHull = addGroup(root);
   const [hullGeo, armorGeo, bridgeYellowGeo] = getIronBastionBakedAoGeometries();
-  addPart(carrierHull, hullGeo, m.darkDeckMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(carrierHull, hullGeo, m.darkDeckMat), 's1_boss_iron_bastion');
   if (m.foamCollarMat)
     addPart(
       carrierHull,
@@ -91,8 +91,8 @@ export function createIronBastionBoss(m) {
     );
 
   const genPositions = GEN_POSITIONS;
-  addPart(carrierHull, armorGeo, m.reliefArmorMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
-  addPart(carrierHull, bridgeYellowGeo, m.yellowModuleMat).userData.aoAtlasId = IRON_BASTION_AO_ATLAS_ID;
+  tagAoEntityUserData(addPart(carrierHull, armorGeo, m.reliefArmorMat), 's1_boss_iron_bastion');
+  tagAoEntityUserData(addPart(carrierHull, bridgeYellowGeo, m.yellowModuleMat), 's1_boss_iron_bastion');
   addPart(
     carrierHull,
     box(3.5, 0.7, 0.4),

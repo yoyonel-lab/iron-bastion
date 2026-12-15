@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,
@@ -29,12 +30,13 @@ const toNonIdx = (g) => {
 };
 const mkMesh = (geo, mat) => {
   const m = new THREE.Mesh(geo, mat);
-  if (geo?.userData?.aoAtlasId) m.userData.aoAtlasId = geo.userData.aoAtlasId;
+  if (geo?.userData?.aoAtlasId) copyAoUserData(m, { userData: geo.userData });
   return m;
 };
 const unwrapTaggedEnemy = (entries, id) => {
-  unwrapAoAtlasGeometries(entries, { size: 128, gutterPx: 2 });
-  for (const e of entries) (e.geometry || e).userData.aoAtlasId = id;
+  const entityId = id.replace('_ao', '');
+  unwrapAoAtlasGeometries(entries, getAoEntityUnwrapOpts(entityId));
+  for (const e of entries) tagAoEntityUserData(e.geometry || e, entityId);
   return entries;
 };
 
@@ -105,7 +107,7 @@ function buildToucanParts(c) {
     { geometry: c.toucanWingRGeo, matrix: new THREE.Matrix4().makeTranslation(0.55, 0.18, 0.1) },
   ];
   bakeAssemblyVertexAO(c.toucanAoEntries, { radius: 2.2, strength: 1.55 });
-  unwrapTaggedEnemy(c.toucanAoEntries, 's3_enemy_toucan_ao');
+  unwrapTaggedEnemy(c.toucanAoEntries, 's3_enemy_toucan');
 }
 
 function buildMacawParts(c) {
@@ -134,7 +136,7 @@ function buildMacawParts(c) {
     ...[c.macawShRGeo, c.macawGrRGeo, c.macawBlRGeo].map((g) => ({ geometry: g, matrix: mWR })),
   ];
   bakeAssemblyVertexAO(c.macawAoEntries, { radius: 2.2, strength: 1.55 });
-  unwrapTaggedEnemy(c.macawAoEntries, 's3_enemy_macaw_ao');
+  unwrapTaggedEnemy(c.macawAoEntries, 's3_enemy_macaw');
 }
 
 function buildCaymanParts(c) {
@@ -171,7 +173,7 @@ function buildCaymanParts(c) {
     { geometry: c.caymanLowerTeethGeo, matrix: mJaw },
   ];
   bakeAssemblyVertexAO(c.caimanAoEntries, { radius: 2.4, strength: 1.6 });
-  unwrapTaggedEnemy(c.caimanAoEntries, 's3_enemy_caiman_ao');
+  unwrapTaggedEnemy(c.caimanAoEntries, 's3_enemy_caiman');
 }
 
 function buildSpiderParts(c) {
@@ -216,7 +218,7 @@ function buildSpiderParts(c) {
     c.spiderLegsDarkGeo,
   ];
   bakeAssemblyVertexAO(c.spiderAoEntries, { radius: 2.8, strength: 1.6 });
-  unwrapTaggedEnemy(c.spiderAoEntries, 's3_enemy_spider_ao');
+  unwrapTaggedEnemy(c.spiderAoEntries, 's3_enemy_spider');
 }
 
 function bindAmazonTextureMaps(c, t) {

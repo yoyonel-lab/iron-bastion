@@ -18,6 +18,16 @@ function channelCount(format) {
   return format === THREE.RGBFormat ? 3 : 4;
 }
 
+function sumManualMipPixels(mipmaps, defaultDepth) {
+  if (!Array.isArray(mipmaps) || mipmaps.length === 0) return 0;
+  let total = 0;
+  for (const m of mipmaps) {
+    const [mw, mh] = [m?.width || 0, m?.height || 0];
+    if (mw > 0 && mh > 0) total += mw * mh * Math.max(1, m?.depth || defaultDepth);
+  }
+  return total;
+}
+
 export function estimateTextureBytes(tex) {
   if (!tex) return 0;
   const img = tex.image;
@@ -30,9 +40,12 @@ export function estimateTextureBytes(tex) {
         ? 2
         : 4
       : channelCount(tex.format) * bytesPerChannel(tex.type);
-  return Math.round(
-    w * h * Math.max(1, img?.depth || 1) * bpp * (tex.isCubeTexture ? 6 : 1) * (tex.generateMipmaps ? 4 / 3 : 1)
-  );
+  const depth = Math.max(1, img?.depth || 1);
+  const faces = tex.isCubeTexture ? 6 : 1;
+  const hasManualMipStorage = (tex.isDataTexture || tex.isCompressedTexture) && !tex.generateMipmaps;
+  const mipPx = hasManualMipStorage ? sumManualMipPixels(tex.mipmaps, depth) : 0;
+  if (mipPx > 0) return Math.round(mipPx * bpp * faces);
+  return Math.round(w * h * depth * bpp * faces * (tex.generateMipmaps ? 4 / 3 : 1));
 }
 
 export function estimateRenderTargetBytes(rt) {

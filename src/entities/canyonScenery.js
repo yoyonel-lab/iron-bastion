@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
@@ -107,10 +108,10 @@ export function getCanyonCliffBakedAoGeometries() {
       groundHeight: 4.2,
       groundStrength: 0.46,
     });
-    geo.userData.aoAtlasId = 's2_canyon_cliff_ao';
+    tagAoEntityUserData(geo, 's2_canyon_cliff');
     return geo;
   });
-  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s2_canyon_cliff'));
   cachedCanyonCliffGeos = geos;
   return geos;
 }
@@ -133,10 +134,10 @@ export function getDesertButteBakedAoGeometries() {
       groundHeight: 3.6,
       groundStrength: 0.46,
     });
-    geo.userData.aoAtlasId = 's2_desert_butte_ao';
+    tagAoEntityUserData(geo, 's2_desert_butte');
     return geo;
   });
-  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s2_desert_butte'));
   cachedDesertButteGeos = geos;
   return geos;
 }
@@ -160,8 +161,8 @@ export function getRiverBoulderBakedAoGeometries() {
     groundHeight: 2.2,
     groundStrength: 0.45,
   });
-  unwrapAoAtlasGeometries(geos, { size: 128, gutterPx: 2 });
-  for (const g of geos) g.userData.aoAtlasId = 's2_river_boulder_ao';
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s2_river_boulder'));
+  for (const g of geos) tagAoEntityUserData(g, 's2_river_boulder');
   cachedRiverBoulderGeos = geos;
   return geos;
 }
@@ -218,8 +219,8 @@ export function getCanyonBridgeBakedAoGeometries() {
     groundStrength: 0.46,
     maxOccluders: 96,
   });
-  unwrapAoAtlasGeometries(geos, { size: 256, gutterPx: 3 });
-  for (const g of geos) g.userData.aoAtlasId = 's2_canyon_bridge_ao';
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s2_canyon_bridge'));
+  for (const g of geos) tagAoEntityUserData(g, 's2_canyon_bridge');
   cachedCanyonBridgeGeos = geos;
   return geos;
 }
@@ -231,7 +232,7 @@ export function createCanyonCliff(m, variant = 0) {
   const geo = geos[((variant % 3) + 3) % 3];
   const h = 24 + (variant % 3) * 6;
   const w = 11 + (variant % 2) * 3;
-  addPart(g, geo, m.canyonRockMat).userData.aoAtlasId = 's2_canyon_cliff_ao';
+  tagAoEntityUserData(addPart(g, geo, m.canyonRockMat), 's2_canyon_cliff');
   addPart(g, createRadialCollarGeometry(w * 0.94, w * 1.76, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'canyoncliff', height: h };
   freezeStaticMatrices(g);
@@ -245,7 +246,7 @@ export function createDesertButte(m, tall = true) {
   const geo = tall ? geos[0] : geos[1];
   const h = tall ? 23 : 13;
   const w = tall ? 4.2 : 5.4;
-  addPart(g, geo, m.canyonButteMat || m.canyonRockMat).userData.aoAtlasId = 's2_desert_butte_ao';
+  tagAoEntityUserData(addPart(g, geo, m.canyonButteMat || m.canyonRockMat), 's2_desert_butte');
   addPart(g, createRadialCollarGeometry(w * 1.08, w * 2.18, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'butte', radius: w * 0.95, height: h };
   freezeStaticMatrices(g);
@@ -280,11 +281,15 @@ export function createCanyonBridge(m) {
   const [lod0Root, px, dy] = [addGroup(g), 17.5, 14.5];
   const [deckGeo, piersGeo, pylonsGeo] = getCanyonBridgeBakedAoGeometries();
 
-  addPart(lod0Root, deckGeo, m.canyonBridgeMat).userData.aoAtlasId = 's2_canyon_bridge_ao';
-  addPart(lod0Root, piersGeo, m.canyonBridgeStoneMat || m.oilRigMat || m.canyonBridgeMat).userData.aoAtlasId =
-    's2_canyon_bridge_ao';
-  addPart(lod0Root, pylonsGeo, m.canyonBridgeYellowMat || m.yellowModuleMat).userData.aoAtlasId =
-    's2_canyon_bridge_ao';
+  tagAoEntityUserData(addPart(lod0Root, deckGeo, m.canyonBridgeMat), 's2_canyon_bridge');
+  tagAoEntityUserData(
+    addPart(lod0Root, piersGeo, m.canyonBridgeStoneMat || m.oilRigMat || m.canyonBridgeMat),
+    's2_canyon_bridge'
+  );
+  tagAoEntityUserData(
+    addPart(lod0Root, pylonsGeo, m.canyonBridgeYellowMat || m.yellowModuleMat),
+    's2_canyon_bridge'
+  );
 
   addMerged(lod0Root, sym2(oct(0.44, 0), [px, dy + 6.34, 0]), m.hdrStrobeMat);
   addMerged(lod0Root, sym2(createRadialCollarGeometry(2.1, 5.2, 12, 1), [px, 0.08, 0], RX_NEG), m.riverFoamMat);
@@ -314,7 +319,7 @@ export function createRiverBoulder(m) {
   const g = new THREE.Group();
   const geos = getRiverBoulderBakedAoGeometries();
   const geo = geos[0];
-  addPart(g, geo, m.canyonBoulderMat || m.canyonRockMat).userData.aoAtlasId = 's2_river_boulder_ao';
+  tagAoEntityUserData(addPart(g, geo, m.canyonBoulderMat || m.canyonRockMat), 's2_river_boulder');
   addPart(g, createRadialCollarGeometry(2.6, 5.8, 18, 2), m.riverFoamMat, [0, 0.08, 0], RX_NEG);
   g.userData = { type: 'boulder' };
   freezeStaticMatrices(g);
