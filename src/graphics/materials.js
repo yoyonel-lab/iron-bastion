@@ -52,6 +52,32 @@ export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
 
 export const SPECULAR_OCCLUSION_SPEC = Object.freeze({ shadowIndirectSpecFloor: 0.52 });
 
+export const MULTI_BOUNCE_AO_SPEC = Object.freeze({
+  formula: 'ATVI-TR-19-01 Eq.33 (3-bounce MC cubic)',
+  aMul: 2.0404,
+  aAdd: -0.3324,
+  bMul: -4.7951,
+  bAdd: 0.6417,
+  cMul: 2.7552,
+  cAdd: 0.6903,
+});
+
+function evalMultiBounceChannel(v, rho) {
+  const r = Math.min(1, Math.max(0, Number.isFinite(rho) ? rho : 0));
+  const a = MULTI_BOUNCE_AO_SPEC.aMul * r + MULTI_BOUNCE_AO_SPEC.aAdd;
+  const b = MULTI_BOUNCE_AO_SPEC.bMul * r + MULTI_BOUNCE_AO_SPEC.bAdd;
+  const c = MULTI_BOUNCE_AO_SPEC.cMul * r + MULTI_BOUNCE_AO_SPEC.cAdd;
+  return Math.min(1, Math.max(v, ((v * a + b) * v + c) * v));
+}
+
+export function evalMultiBounceAo(visibility, albedoRgb) {
+  const v = Math.min(1, Math.max(0, Number.isFinite(visibility) ? visibility : 1));
+  const [r = 0, g = 0, b = 0] = Array.isArray(albedoRgb)
+    ? albedoRgb
+    : [albedoRgb?.r ?? 0, albedoRgb?.g ?? 0, albedoRgb?.b ?? 0];
+  return [evalMultiBounceChannel(v, r), evalMultiBounceChannel(v, g), evalMultiBounceChannel(v, b)];
+}
+
 export function evalShadowIndirectSpecularFactor(directSunVis) {
   const v = Math.min(1, Math.max(0, Number.isFinite(directSunVis) ? directSunVis : 1));
   const f = SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor;
@@ -209,6 +235,7 @@ vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm):v
 
 const AO_FRAG_PARS = `#include <common>
 uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
+vec3 evalMultiBounceAo(float vis,vec3 albedo){float _v=clamp(vis,0.0,1.0);vec3 _r=clamp(albedo,vec3(0.0),vec3(1.0)),_a=2.0404*_r-0.3324,_b=-4.7951*_r+0.6417,_c=2.7552*_r+0.6903;return clamp(((_v*_a+_b)*_v+_c)*_v,vec3(_v),vec3(1.0));}
 ${STATIC_SHADOW_FRAG_PARS}
 #ifdef USE_GI_VERTEX
 uniform vec4 uGiParams;varying vec3 vGiIrrad;
@@ -261,7 +288,7 @@ if(uGiParams.w>0.5){_giIrrad=evalPrecomputedGi(vStaticShadowPos,vStaticShadowNor
 if(uGiParams.w>0.5&&uGiParams.x>0.001){_giIrrad=evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm);reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
 #endif
 #endif
-reflectedLight.indirectDiffuse*=ambientOcclusion;reflectedLight.directDiffuse*=mix(1.0,ambientOcclusion,0.34);
+reflectedLight.indirectDiffuse*=evalMultiBounceAo(ambientOcclusion,material.diffuseColor);reflectedLight.directDiffuse*=mix(1.0,ambientOcclusion,0.34);
 #if defined(USE_CLEARCOAT)
 clearcoatSpecularDirect *= _directSunVis;clearcoatSpecularIndirect *= ambientOcclusion * _indirectSpecShadowOcc;
 #endif

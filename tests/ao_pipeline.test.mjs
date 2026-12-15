@@ -46,6 +46,8 @@ import {
   applyAmbientOcclusion,
   createMaterialLibrary,
   rebindSector3MaterialTextures,
+  MULTI_BOUNCE_AO_SPEC,
+  evalMultiBounceAo,
 } from '../src/graphics/materials.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -375,10 +377,68 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.ok(shader.fragmentShader.includes('uSpecularAA'));
   assert.ok(shader.fragmentShader.includes('computeSpecularOcclusion'));
   assert.ok(shader.fragmentShader.includes('uAoDebug'));
+  assert.ok(shader.fragmentShader.includes('vec3 evalMultiBounceAo(float vis,vec3 albedo)'));
+  assert.ok(
+    shader.fragmentShader.includes(
+      'reflectedLight.indirectDiffuse*=evalMultiBounceAo(ambientOcclusion,material.diffuseColor)'
+    )
+  );
+  assert.ok(shader.fragmentShader.includes('else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}'));
 
   // Non-standard materials are ignored cleanly
   const basic = new THREE.MeshBasicMaterial();
   assertSameRef(applyAmbientOcclusion(basic), basic);
+
+  test('Multi-Bounce AO (ATVI-TR-19-01 Eq. 33): bounds, strict monotonicity, RGB chromatic shift & high-albedo safety', () => {
+    assert.equal(MULTI_BOUNCE_AO_SPEC.aMul, 2.0404);
+    assert.equal(MULTI_BOUNCE_AO_SPEC.bMul, -4.7951);
+    assert.equal(MULTI_BOUNCE_AO_SPEC.cMul, 2.7552);
+
+    const albedos = [0, 0.25, 0.5, 0.85, 0.96, 1.0];
+    for (const rho of albedos) {
+      const v0 = evalMultiBounceAo(0, [rho, rho, rho]);
+      assert.deepEqual(v0, [0, 0, 0]);
+      const v1 = evalMultiBounceAo(1, [rho, rho, rho]);
+      assert.deepEqual(v1, [1, 1, 1]);
+    }
+
+    const gridRho = [0, 0.2, 0.5, 0.85, 0.95, 1.0];
+    for (const rho of gridRho) {
+      let prevMb = -1;
+      for (let v = 0; v <= 1.0001; v += 0.05) {
+        const clampedV = Math.min(1, Math.max(0, v));
+        const [mb] = evalMultiBounceAo(clampedV, [rho, rho, rho]);
+        assert.ok(mb >= clampedV - 1e-5);
+        assert.ok(mb <= 1.00001);
+        assert.ok(mb >= prevMb);
+        prevMb = mb;
+      }
+    }
+
+    const terracotta = [0.78, 0.32, 0.16];
+    const tcRes = evalMultiBounceAo(0.3, terracotta);
+    assert.ok(tcRes[0] > tcRes[1]);
+    assert.ok(tcRes[1] > tcRes[2]);
+    assert.ok(tcRes[2] > 0.3);
+
+    const emerald = [0.14, 0.55, 0.18];
+    const emRes = evalMultiBounceAo(0.3, emerald);
+    assert.ok(emRes[1] > emRes[2]);
+    assert.ok(emRes[2] > emRes[0]);
+    assert.ok(emRes[0] >= 0.3);
+
+    const sbxRadome = evalMultiBounceAo(0.14, [0.92, 0.92, 0.92]);
+    assert.ok(sbxRadome[0] >= 0.35 && sbxRadome[0] <= 0.42);
+
+    const nanRes = evalMultiBounceAo(NaN, { r: -0.5, g: 2.0, b: NaN });
+    assert.deepEqual(nanRes, [1, 1, 1]);
+    const negRes = evalMultiBounceAo(-0.2, [0.5, 0.5, 0.5]);
+    assert.deepEqual(negRes, [0, 0, 0]);
+    const mixRes = evalMultiBounceAo(0.4, { r: -0.5, g: 2.0, b: NaN });
+    assert.equal(mixRes[0], 0.4);
+    assert.ok(mixRes[1] > 0.4 && mixRes[1] <= 1.0);
+    assert.equal(mixRes[2], 0.4);
+  });
 
   const mats = createMaterialLibrary(textures, { value: 0.016 });
   assertSameRef(mats.reliefRockMat.aoMap, textures.rockOrmhMap);
