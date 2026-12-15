@@ -2,11 +2,43 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.26.0] - 2026-12-15
+
+### Features
+
+- **ao**: add 220ms render-only anti-pop-in AO blend & align evalDirectSunVisibility SSOT (#118 R3.3) (`952bded`)
+- **ao**: bake pipeline v4 — 11 intra-sector WebP atlases & orphan cleanup (#118 R3.2) (`40211ee`)
+
+### Performance
+
+- **ao**: deterministic MaxRects/OBB unwrapper, 28->11 subRect SSOT & 3-level R8 mip cap (#118 #119-A R3.2) (`c01b290`)
+- **ao**: lazy inter-sector VRAM swap for R8 baked AO atlases (#118 R3.1) (`23db5ad`)
+
+### Bug Fixes
+
+- **ao**: address PR #129 review — blend dt clamp, discriminating GPU bleed probe & docs closure (`fa95e84`)
+- **security**: allowlist Python **pycache**/*.pyc in gitleaks & set PYTHONDONTWRITEBYTECODE=1 (`c8831b4`)
+- **ao**: address PR #124 review — in-flight dedup, mip-2 gutter invariant & WebGL2 immutable-levels audit (`78a6548`)
+- **ao**: address PR #123 review — failure observability, whenReady timeout, enemy rebind & partial preset guard (#118 R3.1) (`33155b3`)
+
+### Documentation
+
+- **ao**: close Phase 2 AO (R3.3), document maxOccluders calibration & archive 30-cell Mali-G610 matrix (`c170f76`)
+- **ao**: sync Labo 3D viewers, ADR-0019, README, ST4D & roadmap for R3.2 (#118) (`ad8904c`)
+- **ao**: sync ADR-0019, ST4D constants and roadmap SSOT for R3.1 (#118) (`338a2f0`)
+
+### Other Changes
+
+- **ao**: lock JS/GLSL evalDirectSunVisibility parity & WebGL2 GPU readPixels mip-cap anti-bleed (`b0fb735`)
+- **ao**: cover R3.2 MaxRects/OBB determinism, subRect SSOT & 0% multi-mip bleed (#118 R3.2) (`f3b491a`)
+- **ao**: cover inter-sector VRAM swap lifecycle, race guards and anti-leak audit (#118 R3.1) (`45537d9`)
+
 ## [0.25.1] - 2026-12-15
 
 ### Performance
 
 - **shadows**: depth-only WebGL2 FBO, HW 2x2 PCF (sampler2DShadow) & shadowMap purge (#119-B) (#122) (`da26536`)
+
 ## [0.25.0] - 2026-12-15
 
 ### Features
