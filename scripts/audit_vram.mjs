@@ -276,7 +276,7 @@ async function main() {
               ok:
                 tex.generateMipmaps === false &&
                 (tex.mipmaps?.length ?? 0) === expectedArrLen &&
-                (glImmutableLevels === null || glImmutableLevels === expectedLevels),
+                (glTex && gl?.TEXTURE_IMMUTABLE_LEVELS ? glImmutableLevels === expectedLevels : true),
             });
           }
           if (gl) gl.bindTexture(gl.TEXTURE_2D, prevTex);

@@ -49,7 +49,11 @@ import {
 } from '../src/graphics/aoAtlasLayout.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
-import { createBakedAoSectorManager, DEFAULT_BAKED_AO_BLEND_MS } from '../src/graphics/bakedAoSectorManager.js';
+import {
+  createBakedAoSectorManager,
+  DEFAULT_BAKED_AO_BLEND_MS,
+  MAX_BAKED_AO_BLEND_STEP_SEC,
+} from '../src/graphics/bakedAoSectorManager.js';
 import {
   SHARED_AO_UNIFORMS,
   SHARED_SPECULAR_AA_UNIFORMS,
@@ -2431,8 +2435,13 @@ test('R3.3 Progressive anti-pop-in AO blend (shader mix, render-only ramp, uAoDe
   assert.equal(mgr.stepBlend(Number.NaN), 2);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
 
-  // Mid-ramp step (100 ms -> weight 0.5) & rebind newly spawned enemy material preserves 0.5
-  assert.equal(mgr.stepBlend(0.1), 2);
+  // Hitch / tab-resume anti-pop-in clamp: a 500 ms frame gap advances at most MAX_BAKED_AO_BLEND_STEP_SEC (50 ms -> 0.25)
+  assert.equal(MAX_BAKED_AO_BLEND_STEP_SEC, 0.05);
+  assert.equal(mgr.stepBlend(0.5), 2);
+  assert.ok(Math.abs(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.25) < 1e-6);
+
+  // Mid-ramp step (+50 ms -> weight 0.5) & rebind newly spawned enemy material preserves 0.5
+  assert.equal(mgr.stepBlend(0.05), 2);
   assert.ok(Math.abs(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.5) < 1e-6);
   const freshMat = new THREE.MeshStandardMaterial();
   applyAmbientOcclusion(freshMat, { vertWeight: 1 });
@@ -2443,8 +2452,9 @@ test('R3.3 Progressive anti-pop-in AO blend (shader mix, render-only ramp, uAoDe
   });
   assert.ok(Math.abs(freshMat.userData.bakedAoUniforms.uBakedAoWeight.value - 0.5) < 1e-6);
 
-  // Complete ramp (next 120 ms -> clamped 1.0)
-  assert.equal(mgr.stepBlend(0.12), 0);
+  // Complete ramp (two 50 ms steps -> clamped 1.0)
+  assert.equal(mgr.stepBlend(0.05), 2);
+  assert.equal(mgr.stepBlend(0.05), 0);
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
   assert.equal(freshMat.userData.bakedAoUniforms.uBakedAoWeight.value, 1.0);
   assert.equal(mgr.getStats().blendingCount, 0);

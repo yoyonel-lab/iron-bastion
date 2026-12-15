@@ -333,7 +333,8 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
 });
 
 function evalGlslExpr(src, env) {
-  const tokens = src.match(/<=|>=|==|!=|\d+\.\d+|\d+|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?|[()?:,+\-*/]/g) || [];
+  const tokens =
+    src.match(/<=|>=|==|!=|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?|[()?:,+\-*/]/g) || [];
   let pos = 0;
   const peek = () => tokens[pos];
   const take = (tok) => {
@@ -405,6 +406,12 @@ function evalGlslExpr(src, env) {
 test('R3.3 SSOT parity lock: JS evalDirectSunVisibility matches GLSL STATIC_SHADOW_FRAG_PARS across full grid', () => {
   const m = STATIC_SHADOW_FRAG_PARS.match(/float evalDirectSunVisibility\(float shadowFactor\)\s*\{([^}]+)\}/);
   assert.ok(m, 'STATIC_SHADOW_FRAG_PARS must define float evalDirectSunVisibility(float shadowFactor)');
+  const epsToken = STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3);
+  assert.ok(/^\d+\.\d+$/.test(epsToken), `minStrengthEps fixed token must be decimal literal, got ${epsToken}`);
+  assert.ok(
+    m[1].includes(epsToken),
+    `evalDirectSunVisibility GLSL body must embed SSOT minStrengthEps=${epsToken}`
+  );
   const stmts = m[1]
     .split(';')
     .map((s) => s.trim())

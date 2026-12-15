@@ -3,6 +3,8 @@ import { getSectorAoAtlases } from './aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './textures.js';
 
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;
+/** Caps single-frame ramp progress so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */
+export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
 
 export function createBakedAoSectorManager({
   textures,
@@ -207,7 +209,8 @@ export function createBakedAoSectorManager({
   /** Render-only dt (outside physics sim -> 0 ULP IBR2): smoothly ramps `uBakedAoWeight` `0 -> 1`. */
   function stepBlend(dtSec) {
     let remaining = 0;
-    const deltaMs = Number.isFinite(dtSec) && dtSec > 0 ? dtSec * 1000 : 0;
+    const clampedSec = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, MAX_BAKED_AO_BLEND_STEP_SEC) : 0;
+    const deltaMs = clampedSec * 1000;
     for (const rec of boundAtlases.values()) {
       if (rec.weight >= 1.0) continue;
       if (deltaMs > 0) {
@@ -252,6 +255,11 @@ export function createBakedAoSectorManager({
     return Promise.race([batch, timeoutP]).finally(() => clearTimeout(timerId));
   }
 
+  /**
+   * Awaits all in-flight fetches and drains queued uploads.
+   * Defaults to `instant: true` (snaps weights to `1.0`) for deterministic captures/audits;
+   * pass `{ instant: false }` if awaiting mid-gameplay to preserve the progressive anti-pop-in ramp.
+   */
   async function whenReady({ timeoutMs = 15000, instant = true } = {}) {
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
     while (inFlightPromises.size > 0) {
