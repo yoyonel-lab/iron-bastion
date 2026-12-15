@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.25.1] - 2026-12-15
+
+### Performance
+
+- **shadows**: depth-only WebGL2 FBO, HW 2x2 PCF (sampler2DShadow) & shadowMap purge (#119-B) (#122) (`da26536`)
 ## [0.25.0] - 2026-12-15
 
 ### Features
