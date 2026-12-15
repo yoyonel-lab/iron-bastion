@@ -604,13 +604,19 @@ function wrapSimLifecycle(b) {
     ['enterLevel3', 3],
   ]) {
     const raw = sim[fn];
-    sim[fn] = (...args) => (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl), raw(...args));
+    sim[fn] = (...args) => (
+      gfx.hydrateDeferredEnv?.(),
+      world.hydrateSector?.(lvl),
+      gfx.syncBakedAoSector?.(lvl, false),
+      raw(...args)
+    );
   }
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     checkpointActiveRun(b, { schedule: true });
     const lvl = Number(opts?.startLevel) || 1;
     if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
+    gfx.syncBakedAoSector?.(lvl, false);
     resetLive();
     b.disposeReplayBar();
     if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });

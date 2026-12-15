@@ -13,7 +13,17 @@ const FPS_CAP_EPSILON_MS = 1.5;
 const noop = () => {};
 
 export function createGameLoop(cfg) {
-  const { state, kin, arwing, boss = null, canyonBoss = null, boaBoss = null, camera, orbitControls } = cfg;
+  const {
+    state,
+    kin,
+    arwing,
+    boss = null,
+    canyonBoss = null,
+    boaBoss = null,
+    camera,
+    orbitControls,
+    syncBakedAoSector = noop,
+  } = cfg;
   const { sceneryList, canyonSceneryList = [], jungleSceneryList = [], speedLines, arenas, sim, hud } = cfg;
   const { skyUniforms, oceanUniforms, renderer, postfx, settings = null, sunLight = null, hemiLight = null } = cfg;
   const { waterVfx = null, ringCollectVfx = null, waterPenetration = null, waterReflections = null } = cfg;
@@ -232,6 +242,7 @@ export function createGameLoop(cfg) {
     skyUniforms.uTime.value = oceanUniforms.uTime.value = effShaderTime;
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
     updateBiome(biomeMix, jungleMix, state.plateauY || 0);
+    syncBakedAoSector(state.level || 1, forceSync);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;
     const activeCamera = postfx.getCamera?.() || camera;

@@ -102,15 +102,31 @@ function readChannelBytes(src, count, ch) {
   for (let i = 0; i < count; i++) r8[i] = src[i * 4 + ch];
   return r8;
 }
+let _r8Doc = null;
+let _r8Canvas = null;
+let _r8Ctx = null;
+function getReadbackCtx(w, h) {
+  if (typeof document === 'undefined') return null;
+  if (_r8Doc !== document) {
+    _r8Doc = document;
+    _r8Canvas = document.createElement('canvas');
+    _r8Canvas.width = w;
+    _r8Canvas.height = h;
+    _r8Ctx = _r8Canvas.getContext?.('2d', { willReadFrequently: true });
+  } else {
+    if (_r8Canvas.width !== w) _r8Canvas.width = w;
+    if (_r8Canvas.height !== h) _r8Canvas.height = h;
+  }
+  if (!_r8Ctx) {
+    _r8Ctx = _r8Canvas.getContext?.('2d', { willReadFrequently: true });
+  }
+  return _r8Ctx;
+}
 function readTexChannelR8(img, w, h, ch) {
   const count = w * h;
   if (img.data && img.data.length >= count * 4) return readChannelBytes(img.data, count, ch);
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext?.('2d');
-  if (typeof ctx?.drawImage !== 'function' || typeof ctx?.getImageData !== 'function') return null;
+  const ctx = getReadbackCtx(w, h);
+  if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return null;
   ctx.drawImage(img, 0, 0, w, h);
   return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
 }

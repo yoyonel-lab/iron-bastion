@@ -782,40 +782,7 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
-async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mipmaps = true } = {}) {
-  if (!loader && typeof Image === 'undefined') return null;
-  const raw = await loadWebpTexture(loader || new THREE.TextureLoader(), url, {
-    srgb: false,
-    anisotropy: mipmaps ? 4 : 1,
-  });
-  if (!raw) return null;
-  const r8 = extractRedR8FromTexture(raw, { mipmaps });
-  if (r8 && r8 !== raw) raw.dispose?.();
-  const atlas = r8 || raw;
-  atlas.name = name;
-  return atlas;
-}
-
-async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, mipmaps = true, textures, loader, onLoad }) {
-  if (!targets.length) return false;
-  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps });
-  if (!atlas) return false;
-  bindBakedAoAtlasToMaterials(targets, atlas);
-  if (textures) textures[texKey] = atlas;
-  onLoad?.(atlas, id);
-  return true;
-}
-
-async function hydrateAtlasEntries(entries, textures, { loader = null, onLoad = null } = {}) {
-  const active = entries.filter((e) => e.targets.length > 0);
-  if (!active.length) return false;
-  const results = await Promise.all(
-    active.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
-  );
-  return results.every(Boolean);
-}
-
-const BAKED_AO_SCENERY_SPECS = [
+export const BAKED_AO_SCENERY_SPECS = [
   ['s1_radar_bastion', 'radarBastionAoMap', ['radarBastionMat', 'radomeMat'], true],
   ['s1_oil_rig', 'oilRigAoMap', ['oilRigMat'], true],
   ['s1_sea_stacks', 'seaStacksAoMap', ['reliefRockMat'], true],
@@ -885,6 +852,25 @@ const BAKED_AO_SCENERY_SPECS = [
   ['s3_boss_amazon_boa', 'bossAmazonBoaAoMap', ['boaArmorMat', 'boaSaddleMat', 'boaBellyMat'], true],
 ];
 
+export const BAKED_AO_ENEMY_SPECS = Object.freeze({
+  1: Object.freeze([
+    ['s1_enemy_xfoil', 'enemyXFoilAoMap', 'xfoil'],
+    ['s1_enemy_skimmer', 'enemySkimmerAoMap', 'skimmer'],
+    ['s1_enemy_frigate', 'enemyFrigateAoMap', 'frigate'],
+  ]),
+  2: Object.freeze([
+    ['s2_enemy_crawler', 'enemyCrawlerAoMap', 'crawler'],
+    ['s2_enemy_gunship', 'enemyGunshipAoMap', 'gunship'],
+    ['s2_enemy_interceptor', 'enemyInterceptorAoMap', 'interceptor'],
+  ]),
+  3: Object.freeze([
+    ['s3_enemy_toucan', 'enemyToucanAoMap', 'toucan'],
+    ['s3_enemy_macaw', 'enemyMacawAoMap', 'macaw'],
+    ['s3_enemy_caiman', 'enemyCaimanAoMap', 'caiman'],
+    ['s3_enemy_spider', 'enemySpiderAoMap', 'spider'],
+  ]),
+});
+
 const hydrateEnemySpecs = (
   specs,
   textures,
@@ -902,6 +888,57 @@ const hydrateEnemySpecs = (
     textures,
     { loader, onLoad }
   );
+
+/** Compact 128² enemy atlases disable mipmaps (bilinear only) to prevent mip 2-3 cross-chart bleeding and save 25% VRAM. */
+export const hydrateS1EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[1], textures, enemyMats, opts);
+
+export const hydrateS2EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[2], textures, enemyMats, opts);
+
+export const hydrateS3EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
+  hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[3], textures, enemyMats, opts);
+
+export async function loadBakedAoRawTexture(url, loader, { mipmaps = true } = {}) {
+  if (!loader && typeof Image === 'undefined') return null;
+  return loadWebpTexture(loader || new THREE.TextureLoader(), url, {
+    srgb: false,
+    anisotropy: mipmaps ? 4 : 1,
+  });
+}
+
+export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = true } = {}) {
+  if (!raw) return null;
+  const r8 = extractRedR8FromTexture(raw, { mipmaps });
+  if (r8 && r8 !== raw) raw.dispose?.();
+  const atlas = r8 || raw;
+  atlas.name = name;
+  return atlas;
+}
+
+export async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mipmaps = true } = {}) {
+  const raw = await loadBakedAoRawTexture(url, loader, { mipmaps });
+  return finalizeBakedAoAtlasR8(raw, name, { mipmaps });
+}
+
+async function hydrateSingleBakedAoAtlas({ id, texKey, targets, url, mipmaps = true, textures, loader, onLoad }) {
+  if (!targets.length) return false;
+  const atlas = await loadBakedAoAtlasR8(url, loader, `${id}_ao`, { mipmaps });
+  if (!atlas) return false;
+  bindBakedAoAtlasToMaterials(targets, atlas);
+  if (textures) textures[texKey] = atlas;
+  onLoad?.(atlas, id);
+  return true;
+}
+
+async function hydrateAtlasEntries(entries, textures, { loader = null, onLoad = null } = {}) {
+  const active = entries.filter((e) => e.targets.length > 0);
+  if (!active.length) return false;
+  const results = await Promise.all(
+    active.map((e) => hydrateSingleBakedAoAtlas({ ...e, textures, loader, onLoad }))
+  );
+  return results.every(Boolean);
+}
 
 /**
  * Hydrates per-entity S1/S2/S3 R8 baked AO atlases in parallel.
@@ -924,44 +961,6 @@ export async function hydrateBakedAoAtlases(
     { loader, onLoad }
   );
 }
-
-/** Compact 128² enemy atlases disable mipmaps (bilinear only) to prevent mip 2-3 cross-chart bleeding and save 25% VRAM. */
-export const hydrateS1EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
-  hydrateEnemySpecs(
-    [
-      ['s1_enemy_xfoil', 'enemyXFoilAoMap', 'xfoil'],
-      ['s1_enemy_skimmer', 'enemySkimmerAoMap', 'skimmer'],
-      ['s1_enemy_frigate', 'enemyFrigateAoMap', 'frigate'],
-    ],
-    textures,
-    enemyMats,
-    opts
-  );
-
-export const hydrateS2EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
-  hydrateEnemySpecs(
-    [
-      ['s2_enemy_crawler', 'enemyCrawlerAoMap', 'crawler'],
-      ['s2_enemy_gunship', 'enemyGunshipAoMap', 'gunship'],
-      ['s2_enemy_interceptor', 'enemyInterceptorAoMap', 'interceptor'],
-    ],
-    textures,
-    enemyMats,
-    opts
-  );
-
-export const hydrateS3EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
-  hydrateEnemySpecs(
-    [
-      ['s3_enemy_toucan', 'enemyToucanAoMap', 'toucan'],
-      ['s3_enemy_macaw', 'enemyMacawAoMap', 'macaw'],
-      ['s3_enemy_caiman', 'enemyCaimanAoMap', 'caiman'],
-      ['s3_enemy_spider', 'enemySpiderAoMap', 'spider'],
-    ],
-    textures,
-    enemyMats,
-    opts
-  );
 
 export async function hydrateArwingBakedAoAtlas(
   textures,
