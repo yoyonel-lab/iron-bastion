@@ -58,6 +58,14 @@ test('regression: DataTexture memory and performance bounds', () => {
   const tex64 = new THREE.DataTexture(new Uint8Array(64 * 64 * 4), 64, 64);
   const tex32 = new THREE.DataTexture(new Uint8Array(32 * 32 * 4), 32, 32);
 
+  // Warm up JIT/error path & hint GC (when --expose-gc is enabled) to avoid cold-start RSS noise.
+  try {
+    assertSameRef(tex64, tex32, 'warmup');
+  } catch {
+    // expected
+  }
+  globalThis.gc?.();
+
   const startMem = process.memoryUsage().rss;
   const startTime = performance.now();
 
