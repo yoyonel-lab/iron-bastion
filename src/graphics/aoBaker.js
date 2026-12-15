@@ -108,6 +108,13 @@ function buildDiscBuffer(normalized, maxOccluders) {
   for (const { geo, mat } of normalized) len = appendSampledDiscs(geo, mat, stride, discs, len);
   return [discs, len];
 }
+/**
+ * Vertex-level Bunnell disc-occlusion baker (runtime boot fallback & non-atlased parts).
+ * Calibration `maxOccluders`:
+ * - `48` (default): fast boot budget for standard corridor props/enemies (`< 1 ms` per assembly).
+ * - `96`: medium architectural junctions (`createCanyonBridge` piers/deck contact in `canyonScenery.js`).
+ * - `512`: hero assemblies (`createOilRig` / `createRadarBastion` SBX-1 in `scenery.js`) & ray inspector.
+ */
 export function bakeAssemblyVertexAO(entries, options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const opts = { radius: 2.6, strength: 1.95, minAo: 0.18, hemiWeight: 0.48, upBiasY: 0, groundY: null };
@@ -235,6 +242,7 @@ export function inspectGroupVertexAO(root, worldPoint, options = {}) {
     groundY: 0,
     groundHeight: 2.8,
     groundStrength: 0.42,
+    // High-fidelity disc budget (512) matching hero SBX-1/OilRig bakes for interactive ray inspection.
     maxOccluders: 512,
     maxRays: 64,
     ...options,

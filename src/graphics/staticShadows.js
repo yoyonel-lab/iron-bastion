@@ -77,7 +77,7 @@ float _sampleBossShadowPCF(vec2 uv, float cmp, vec2 r, float pcf, mat2 rot) {
   if (pcf < 1.5) return 0.5 * (_tapBossShadowDepth(uv + (rot * vec2(0.450, 0.120)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(-0.450, -0.120)) * r, cmp));
   return 0.25 * (_tapBossShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
 }
-float evalDirectSunVisibility(float shadowFactor) { float s = uStaticShadowParams.x; return s <= ${_eps} ? 1.0 : clamp((shadowFactor - (1.0 - s)) / max(s, ${_eps}), 0.0, 1.0); }
+float evalDirectSunVisibility(float shadowFactor) { float s = clamp(uStaticShadowParams.x, 0.0, 1.0); return s <= ${_eps} ? 1.0 : clamp((shadowFactor - (1.0 - s)) / max(s, ${_eps}), 0.0, 1.0); }
 float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   float strength = uStaticShadowParams.x; if (strength <= ${_eps}) return 1.0;
   vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0)); float ndl = dot(nW, uStaticShadowSunDir);
