@@ -24,6 +24,52 @@ const GHOST_OVERHANG_Z = 100;
 const SHADOW_ELEVATION_RAD = (STATIC_SHADOW_SPEC.elevationDeg * Math.PI) / 180;
 const RIGHT_OUTER_SKIP_X = 48;
 const _tmpVec = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
+export const HERO_FOCUS_KINDS = new Set(['oilrig', 'bastion', 'bridge', 'carbet', 'junglearch']);
+const HERO_HYSTERESIS_MUL = 1.15;
+const HERO_SHADOW_MARGIN_M = 12;
+const HERO_MAX_DIST_M = 200;
+const _sstep = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+export function scoreHeroFocusCandidate({
+  sx,
+  sy = 0,
+  sz,
+  radius,
+  camX,
+  camY,
+  camZ,
+  fx,
+  fy,
+  fz,
+  tanHalfH,
+  isPrev,
+}) {
+  const r = Math.max(4, radius || 10);
+  const shadowR = r + HERO_SHADOW_MARGIN_M;
+  const [dx, dy, dz] = [sx - camX, sy - camY, sz - camZ];
+  const fwd = dx * fx + dy * fy + dz * fz;
+  if (fwd < -shadowR) return null;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist >= HERO_MAX_DIST_M) return null;
+  const lat = Math.sqrt(Math.max(0, dist * dist - fwd * fwd));
+  const coneR = Math.max(1, fwd) * tanHalfH + shadowR;
+  const inFront = _sstep(-shadowR, r * 0.35, fwd);
+  const inCone = 1 - _sstep(coneR * 0.75, coneR * 1.15, lat);
+  const frustumWeight = inFront * inCone;
+  if (frustumWeight <= 0.005) return null;
+  const footprint = r / Math.max(dist, r * 0.75);
+  const rawScore = footprint * frustumWeight;
+  return {
+    score: isPrev ? rawScore * HERO_HYSTERESIS_MUL : rawScore,
+    rawScore,
+    footprint,
+    frustumWeight,
+    dist,
+  };
+}
 const [_tmpMat4, _ghostMat4] = [new THREE.Matrix4(), new THREE.Matrix4()];
 const _zeroMat4 = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -97,13 +143,20 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
       factor = mix(1.0, lit, clamp(strength * edge * distFade * spanFade, 0.0, 1.0));
     }
   }
-  if (uBossShadowParams.x > 0.001 && factor > 1.0 - strength + 0.02) {
+  float bMode = uBossShadowParams.x;
+  if (bMode < -0.001 || (bMode > 0.001 && factor > 1.0 - strength + 0.02)) {
     vec4 bClip = uBossShadowMatrix * vec4(worldPos + nW * (uBossShadowParams.y * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45)), 1.0);
     vec3 bp = bClip.xyz / bClip.w * 0.5 + 0.5;
     if (bp.x > 0.0 && bp.x < 1.0 && bp.y > 0.0 && bp.y < 1.0 && bp.z > 0.0 && bp.z < 1.0) {
-      float bLit = _sampleBossShadowPCF(bp.xy, bp.z - uBossShadowParams.z * (1.0 + slopeFactor * 2.2), uBossShadowTexelSize * (2.55 * rMul), effPcf, rot);
-      float bEdge = smoothstep(0.0, 0.04, bp.x) * smoothstep(0.0, 0.04, 1.0 - bp.x) * smoothstep(0.0, 0.04, bp.y) * smoothstep(0.0, 0.04, 1.0 - bp.y);
-      factor = min(factor, mix(1.0, bLit, clamp(strength * uBossShadowParams.x * bEdge * distFade, 0.0, 1.0)));
+      float bRad = bMode < -0.001 ? 1.65 : 2.55;
+      float bLit = _sampleBossShadowPCF(bp.xy, bp.z - uBossShadowParams.z * (1.0 + slopeFactor * 2.2), uBossShadowTexelSize * (bRad * rMul), effPcf, rot);
+      float bEdge = smoothstep(0.0, 0.05, bp.x) * smoothstep(0.0, 0.05, 1.0 - bp.x) * smoothstep(0.0, 0.05, bp.y) * smoothstep(0.0, 0.05, 1.0 - bp.y);
+      if (bMode < -0.001) {
+        float bFac = mix(1.0, bLit, clamp(strength * distFade, 0.0, 1.0));
+        factor = mix(factor, bFac, clamp((-bMode) * bEdge, 0.0, 1.0));
+      } else {
+        factor = min(factor, mix(1.0, bLit, clamp(strength * bMode * bEdge * distFade, 0.0, 1.0)));
+      }
     }
   }
   return factor;
@@ -439,6 +492,8 @@ function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMate
       maxCount,
       triCount: geoTris(geo),
       localBox: geo.boundingBox.clone(),
+      slotInstIdx: new Map(),
+      slotBakeZ: new Map(),
     });
   }
   const extras = [];
@@ -522,12 +577,18 @@ function composeSlotShadowMatrix(slot, periodic, alpha, out) {
   return out;
 }
 function populateBatchInstances(batch, periodic, alpha) {
-  const { inst, slots, maxCount } = batch;
+  const { inst, slots, maxCount, slotInstIdx, slotBakeZ } = batch;
+  slotInstIdx?.clear();
+  slotBakeZ?.clear();
   let count = 0;
   for (const slot of slots) {
     if (!shouldBakeSlot(slot, periodic)) continue;
     composeSlotShadowMatrix(slot, periodic, alpha, _tmpMat4);
-    if (count < maxCount) inst.setMatrixAt(count++, _tmpMat4);
+    if (count < maxCount) {
+      slotInstIdx?.set(slot, count);
+      slotBakeZ?.set(slot, slot.mesh.position.z);
+      inst.setMatrixAt(count++, _tmpMat4);
+    }
     if (periodic && slot.mesh.position.z > CORRIDOR_SHADOW_MAX_Z - GHOST_OVERHANG_Z && count < maxCount) {
       _ghostMat4.copy(_tmpMat4);
       _ghostMat4.elements[14] -= CORRIDOR_SHADOW_SPAN;
@@ -719,7 +780,15 @@ export function createStaticShadowSystem(renderer, settings) {
     const bRt = bossPass.getDebugState().renderTarget;
     const mainB = renderTarget && activeSpec.enabled ? rtBytes(renderTarget) : 0;
     const obj = bRes.objects || 0;
-    Object.assign(stats, { bossShadowActive: bRes.active, bossShadowDrawCalls: bRes.drawCalls });
+    Object.assign(stats, {
+      bossShadowActive: Boolean(bRes.active),
+      bossShadowDrawCalls: bRes.drawCalls,
+      heroFocusActive: Boolean(bRes.heroFocus),
+      heroFocusKind: bRes.heroFocus ? bRes.heroKind || 'hero' : '',
+      heroFocusFade: bRes.heroFocus ? bRes.heroFade || 0 : 0,
+      heroFocusTexelU: bRes.heroFocus ? bRes.heroTexelU || 0 : 0,
+      heroFocusTexelV: bRes.heroFocus ? bRes.heroTexelV || 0 : 0,
+    });
     Object.assign(stats, { bossShadowTriangles: bRes.triangles, bossShadowObjects: obj, bossShadowMs: bRes.ms });
     stats.bossShadowMapSize = bRes.mapSize;
     stats.frameDrawCalls = (bakedNow ? stats.lastBakeDrawCalls : 0) + bRes.drawCalls;
@@ -744,7 +813,135 @@ export function createStaticShadowSystem(renderer, settings) {
     const bdReady = bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265) ? 1 : 0;
     return `${level}:${+isScrolling}:${+arenaSettled}:${py}:${cleared}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
   }
-  function update({ state, boss = null, canyonBoss = null, boaBoss = null, alpha = 1, forceBake = false }) {
+  function computeHeroSpatialFade(sz, dist, frustumWeight) {
+    const farIn = _sstep(CORRIDOR_SHADOW_MIN_Z + 5, CORRIDOR_SHADOW_MIN_Z + 25, sz);
+    const nearOut = 1 - _sstep(CORRIDOR_SHADOW_MAX_Z - 14, CORRIDOR_SHADOW_MAX_Z - 2, sz);
+    const distOut = 1 - _sstep(HERO_MAX_DIST_M - 35, HERO_MAX_DIST_M, dist);
+    return farIn * nearOut * distOut * frustumWeight;
+  }
+  function resolveBatchHeroRadius(batch) {
+    if (batch.heroRadius) return batch.heroRadius;
+    const g = batch.inst?.geometry;
+    if (g && !g.boundingSphere) g.computeBoundingSphere();
+    return (batch.heroRadius = Math.max(4, g?.boundingSphere?.radius || 10));
+  }
+  function evalHeroSlotCandidate(slot, batch, camCtx, alpha, prevSlot, best) {
+    if (!HERO_FOCUS_KINDS.has(slot?.kind) || !shouldBakeSlot(slot, true) || !batch.slotInstIdx.has(slot)) return;
+    const sz = readSlotZ(slot, alpha);
+    if (sz < CORRIDOR_SHADOW_MIN_Z + 5 || sz > CORRIDOR_SHADOW_MAX_Z - 2) return;
+    const sx = slot.currPos?.x ?? slot.mesh?.position?.x ?? 0;
+    const sy = slot.currPos?.y ?? slot.mesh?.position?.y ?? 0;
+    const res = scoreHeroFocusCandidate({
+      sx,
+      sy,
+      sz,
+      radius: resolveBatchHeroRadius(batch),
+      ...camCtx,
+      isPrev: slot === prevSlot,
+    });
+    if (res && res.score > best.score)
+      Object.assign(best, {
+        heroSlot: slot,
+        heroBatch: batch,
+        currentZ: sz,
+        dist: res.dist,
+        frustumWeight: res.frustumWeight,
+        score: res.score,
+      });
+  }
+  function pickHeroFocusTarget(rec, camera, alpha, prevSlot) {
+    const camCtx = {
+      camX: 0,
+      camY: 12,
+      camZ: 4,
+      fx: 0,
+      fy: 0,
+      fz: -1,
+      tanHalfH: Math.tan(Math.PI / 6) * (16 / 9),
+    };
+    if (camera?.position && camera.getWorldDirection) {
+      camera.getWorldDirection(_camFwd);
+      const fovRad = ((camera.fov || 60) * Math.PI) / 360;
+      Object.assign(camCtx, {
+        camX: camera.position.x,
+        camY: camera.position.y,
+        camZ: camera.position.z,
+        fx: _camFwd.x,
+        fy: _camFwd.y,
+        fz: _camFwd.z,
+        tanHalfH: Math.tan(fovRad) * (camera.aspect || 16 / 9),
+      });
+    }
+    const best = { heroSlot: null, heroBatch: null, currentZ: 0, dist: Infinity, frustumWeight: 0, score: 0 };
+    for (const b of rec.batches) {
+      if (!b.slotInstIdx?.size) continue;
+      for (const slot of b.slots) evalHeroSlotCandidate(slot, b, camCtx, alpha, prevSlot, best);
+    }
+    return best.heroSlot ? best : null;
+  }
+  function updateBossOrHeroPass(rec, cfg) {
+    const {
+      level,
+      phase,
+      bossApproachActive,
+      isScrolling,
+      py,
+      wfFade,
+      boss,
+      canyonBoss,
+      boaBoss,
+      camera,
+      alpha,
+      forceBake,
+    } = cfg;
+    const canHero =
+      phase === 1 &&
+      !bossApproachActive &&
+      isScrolling &&
+      bakedPeriodic &&
+      activeSpec.enabled &&
+      wfFade > 0.01 &&
+      settings?.heroFocusShadow !== false;
+    const bCfg = {
+      enabled: activeSpec.enabled && wfFade > 0.01,
+      mapSize: activeSpec.bossMapSize,
+      level,
+      isScrolling,
+      boss,
+      canyonBoss,
+      boaBoss,
+      plateauY: py,
+      preserveHeroFocus: canHero,
+    };
+    const bRes = bossPass.update(bCfg);
+    if (bRes.active || !canHero) return bRes;
+    const hero = pickHeroFocusTarget(rec, camera, alpha, bossPass.getHeroSlot());
+    if (!hero) return bossPass.deactivate();
+    const spatialFade = computeHeroSpatialFade(hero.currentZ, hero.dist, hero.frustumWeight);
+    if (spatialFade <= 0.005) return bossPass.deactivate();
+    return bossPass.updateHeroFocus({
+      enabled: true,
+      mapSize: activeSpec.bossMapSize,
+      heroSlot: hero.heroSlot,
+      heroBatch: hero.heroBatch,
+      shadowScene,
+      level,
+      plateauY: py,
+      currentZ: hero.currentZ,
+      bakedKeyTag: `${bakedKey}|${Math.round(tuning.sunElevationDeg * 10)}`,
+      spatialFade,
+      instant: Boolean(forceBake),
+    });
+  }
+  function update({
+    state,
+    boss = null,
+    canyonBoss = null,
+    boaBoss = null,
+    camera = null,
+    alpha = 1,
+    forceBake = false,
+  }) {
     stats.enabled = activeSpec.enabled;
     if (!activeSpec.enabled) {
       U.uStaticShadowParams.value.x = 0;
@@ -779,14 +976,21 @@ export function createStaticShadowSystem(renderer, settings) {
     }
     U.uStaticShadowParams.value.y = bakedPeriodic ? 1 : 0;
     U.uStaticShadowScrollZ.value = stats.scrollDeltaZ = computeScrollDeltaZ(rec, alpha);
-    const bCfg = {
-      enabled: activeSpec.enabled && wfFade > 0.01,
-      mapSize: activeSpec.bossMapSize,
+    const bRes = updateBossOrHeroPass(rec, {
       level,
+      phase,
+      bossApproachActive: Boolean(state?.bossApproachActive),
       isScrolling,
-    };
-    Object.assign(bCfg, { boss, canyonBoss, boaBoss, plateauY: py });
-    recordBossStats(bossPass.update(bCfg), bakedNow);
+      py,
+      wfFade,
+      boss,
+      canyonBoss,
+      boaBoss,
+      camera,
+      alpha,
+      forceBake,
+    });
+    recordBossStats(bRes, bakedNow);
     return bakedNow;
   }
 

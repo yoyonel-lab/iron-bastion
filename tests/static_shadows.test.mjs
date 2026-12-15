@@ -42,6 +42,7 @@ import {
   buildMergedShadowGeometry,
   syncStaticShadowUniforms,
   createStaticShadowSystem,
+  HERO_FOCUS_KINDS,
 } from '../src/graphics/staticShadows.js';
 
 createDomMock();
@@ -258,23 +259,26 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   assert.ok(r2.batches >= 5);
   assert.ok(r3.batches >= 8);
 
-  // First S1 Phase 1 frame triggers 1 periodic bake
+  // First S1 Phase 1 frame triggers 1 periodic bake + 1 initial Hero Focus 1-shot bake
   const state = { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR' } };
   assert.equal(sys.update({ state, boss: boss1 }), true);
-  assert.equal(renderer.getMetrics().renderCalls, 1);
+  assert.equal(renderer.getMetrics().renderCalls, 2);
+  assert.equal(sys.getStats().heroFocusActive, true);
+  assert.equal(sys.getStats().bossShadowActive, false);
   assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
   assert.equal(sys.getStats().lastBakeDrawCalls, 4);
   assert.ok(sys.getStats().lastBakeInstances > s1.length, 'must include upstream ghost instances');
   assert.equal(renderer.getMetrics().activeTarget, null, 'must restore previous renderTarget');
 
-  // Subsequent cruise frames advance scenery Z -> 0 bakes, exact deltaZ tracked
+  // Subsequent cruise frames advance scenery Z -> 0 static bakes, exact deltaZ tracked
   for (const item of s1) {
     item.prevPos.z += 24;
     item.currPos.z += 26;
     item.mesh.position.z = item.currPos.z;
   }
+  const bakesAfterFrame1 = sys.getStats().bakesTotal;
   assert.equal(sys.update({ state, boss: boss1, alpha: 0.5 }), false);
-  assert.equal(renderer.getMetrics().renderCalls, 1);
+  assert.equal(sys.getStats().bakesTotal, bakesAfterFrame1);
   assert.ok(Math.abs(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowScrollZ.value - 25) < 1e-5);
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.y, 1.0);
 
@@ -303,12 +307,14 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
     );
   }
 
-  // Boss Approach clears a center obstacle -> triggers 1 event-driven re-bake
+  // Boss Approach clears a center obstacle -> triggers 1 event-driven re-bake + yields Hero Focus
+  const callsBeforeApproach = renderer.getMetrics().renderCalls;
   state.bossApproachActive = true;
   state.fsm.current = 'BOSS_APPROACH';
   s1[0].approachCleared = true;
   assert.equal(sys.update({ state, boss: boss1 }), true);
-  assert.equal(renderer.getMetrics().renderCalls, 2);
+  assert.equal(renderer.getMetrics().renderCalls, callsBeforeApproach + 1);
+  assert.equal(sys.getStats().heroFocusActive, false);
   assert.ok(sys.getStats().lastBakeTriangles > 0);
   assert.ok(sys.getStats().vramKB > 0);
   assert.equal(sys.update({ state, boss: boss1 }), false);
@@ -316,12 +322,13 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   state.bossApproachActive = false;
 
   // Phase 2 Boss Arena -> 1 one-shot non-periodic bake including Iron Bastion hull
+  const callsBeforePhase2 = renderer.getMetrics().renderCalls;
   state.fsm.activePhase = 2;
   state.fsm.current = 'BOSS_COMBAT';
   boss1.root.visible = true;
   for (const item of s1) item.mesh.visible = Math.abs(item.currPos.x) >= 30;
   assert.equal(sys.update({ state, boss: boss1 }), true);
-  assert.equal(renderer.getMetrics().renderCalls, 3);
+  assert.equal(renderer.getMetrics().renderCalls, callsBeforePhase2 + 1);
   assert.equal(sys.getStats().lastBakeMode, 'arena-oneshot');
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.y, 0.0);
   assert.equal(sys.update({ state, boss: boss1 }), false);
@@ -334,6 +341,7 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   s3.waterfallRig.currPos.z = -900;
   assert.equal(sys.update({ state, boss: boss1 }), true);
   const bakesBeforeDrop = renderer.getMetrics().renderCalls;
+  const staticBakesBeforeDrop = sys.getStats().bakesTotal;
   assert.equal(sys.getStats().waterfallFade, 1.0);
 
   s3.waterfallRig.currPos.z = -260; // fading out
@@ -350,7 +358,8 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   state.plateauY = 0;
   assert.equal(sys.update({ state, boss: boss1 }), true);
   assert.ok(sys.getStats().waterfallFade > 0.5);
-  assert.equal(renderer.getMetrics().renderCalls, bakesBeforeDrop + 1);
+  assert.equal(sys.getStats().bakesTotal, staticBakesBeforeDrop + 1);
+  assert.equal(renderer.getMetrics().renderCalls, bakesBeforeDrop + (sys.getStats().heroFocusActive ? 2 : 1));
 
   // Preset toggle MOBILE -> rebuilds RT to 512x1024 DEPTH16; Off -> disables cleanly
   settings.preset = 'MOBILE';
@@ -906,4 +915,94 @@ test('Shadow consistency: flipped S1 oil rigs apply partMats in shadow/reflectio
   assert.ok(tMob.depthBias > tHigh.depthBias, 'MOBILE DEPTH16 must apply larger depthBias than DEPTH24');
   assert.ok(tMob.normalOffset > tHigh.normalOffset, 'MOBILE 512x1024 must scale normalOffset with coarser texels');
   sysMob.dispose();
+});
+
+test('Hero Focus 1-Slot: S1/S2/S3 activation, 0-DC cruise, smooth switch fade, toggle & Phase 2 handoff', () => {
+  const textures = buildTextures();
+  const mats = createMaterialLibrary(textures, { value: 0 });
+  const propsGroup = new THREE.Group();
+  const s1 = spawnCorridorScenery(propsGroup, mats);
+  const s2 = spawnCanyonScenery(propsGroup, mats);
+  const s3 = spawnJungleScenery(propsGroup, mats);
+  const boss1 = createIronBastionBoss(mats);
+
+  const renderer = makeMockRenderer();
+  const settings = { preset: 'HIGH', staticShadowMode: 2, heroFocusShadow: true };
+  const sys = createStaticShadowSystem(renderer, settings);
+  sys.registerSectorCasters({ level: 1, sceneryList: s1 });
+  sys.registerSectorCasters({ level: 2, sceneryList: s2 });
+  sys.registerSectorCasters({ level: 3, sceneryList: s3 });
+
+  const mkCam = (x, z) => ({
+    position: new THREE.Vector3(x, 12, z + 32),
+    getWorldDirection: (out) => out.set(0, 0, -1),
+  });
+  const s1Heroes = s1.filter((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
+  assert.ok(s1Heroes.length >= 2, 'need >= 2 S1 heroes in focus window');
+  const [hA, hB] = [
+    s1Heroes[0],
+    s1Heroes.find(
+      (it) => Math.hypot(it.currPos.x - s1Heroes[0].currPos.x, it.currPos.z - s1Heroes[0].currPos.z) > 35
+    ),
+  ];
+  assert.ok(hB, 'need 2 distinct S1 heroes');
+
+  // 1) S1 activation + 0-DC cruise
+  const state = { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR' } };
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, true);
+  assert.equal(sys.getStats().bossShadowActive, false);
+  assert.ok(HERO_FOCUS_KINDS.has(sys.getStats().heroFocusKind));
+  assert.ok(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x < 0);
+
+  const callsBeforeCruise = renderer.getMetrics().renderCalls;
+  for (const it of s1) {
+    it.prevPos.z += 4;
+    it.currPos.z += 4;
+    it.mesh.position.z = it.currPos.z;
+  }
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.equal(renderer.getMetrics().renderCalls, callsBeforeCruise, 'cruise must incur 0 new bakes');
+
+  // 2) Switch to distinct S1 hero -> 1 re-bake + temporal fade-in + forceBake snap
+  sys.update({ state, boss: boss1, camera: mkCam(hB.currPos.x, hB.currPos.z) });
+  assert.equal(renderer.getMetrics().renderCalls, callsBeforeCruise + 1, 'hero switch triggers 1-shot bake');
+  const fadeStart = sys.getStats().heroFocusFade;
+  assert.ok(fadeStart > 0 && fadeStart < 0.5, `expected soft fade-in on switch, got ${fadeStart}`);
+  for (let i = 0; i < 40; i++) sys.update({ state, boss: boss1, camera: mkCam(hB.currPos.x, hB.currPos.z) });
+  assert.ok(sys.getStats().heroFocusFade > fadeStart, 'fade must ramp up over frames');
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z), forceBake: true });
+  assert.ok(sys.getStats().heroFocusFade > 0.9, 'forceBake snaps switch blend to 1');
+
+  // 3) S2 (bridge) & S3 (carbet/junglearch) activation
+  const s2Hero = s2.find((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
+  if (s2Hero) {
+    state.level = 2;
+    sys.update({ state, camera: mkCam(s2Hero.currPos.x, s2Hero.currPos.z) });
+    assert.equal(sys.getStats().heroFocusActive, true);
+    assert.equal(sys.getStats().heroFocusKind, 'bridge');
+  }
+  const s3Hero = s3.find((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
+  if (s3Hero) {
+    state.level = 3;
+    sys.update({ state, camera: mkCam(s3Hero.currPos.x, s3Hero.currPos.z) });
+    assert.equal(sys.getStats().heroFocusActive, true);
+    assert.ok(HERO_FOCUS_KINDS.has(sys.getStats().heroFocusKind));
+  }
+
+  // 4) Toggle heroFocusShadow=false deactivates cleanly
+  state.level = 1;
+  settings.heroFocusShadow = false;
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, false);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0);
+
+  // 5) Clean handoff to Phase 2 (BOSS_APPROACH)
+  settings.heroFocusShadow = true;
+  state.fsm.activePhase = 2;
+  state.bossApproachActive = true;
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, false);
+
+  sys.dispose();
 });

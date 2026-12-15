@@ -137,6 +137,9 @@ Quatre architectures majeures ont été évaluées face aux contraintes réelles
 > **Synergie clé : Hero Focus (#1) + Option C (#2) sont 100 % orthogonaux.**
 > - **Hero Focus** règle l'aliasing **3D** sur les structures héroïques (`oilrig`, `bastion`, pont S2, arche/carbet S3) et leurs récepteurs dynamiques à coût VRAM nul.
 > - **Option C** sublime le plan d'**eau** (océan/rivière, ~45 % des pixels écran) avec de vraies pénombres pré-raytracées tout en **allégeant** le fragment shader mobile.
+>
+> **Pourquoi `#1 Hero Focus` passe devant `#3 Atlas Archétypes (1024²)` en ROI ?**
+> `#3` offre un vrai avantage sur les scènes multi-héros simultanés (`0` switch pop, `0` re-bake runtime, aucun conflit Boss P2). En revanche, comme chaque archétype (`oilrig`, `bastion`) est **instancié et défile en `Z`**, projeter l'atlas `#3` sur l'**eau, l'Arwing et les ennemis** impose une boucle de `K` tests bounding-box/matrice par fragment sur `Mali-G610 120 Hz` (sinon on perd la projection sur l'eau/dynamiques et on retombe sur de l'auto-ombrage seul), en plus de `+2–4 MB` VRAM et `+1 sampler2DShadow`. `#1` obtient la même finesse `5.2–5.9 cm/tx` pour `+0 KB` VRAM et `+0` coût fragment en recyclant `uBossShadowMap` inactif en Phase 1.
 
 ---
 
@@ -149,7 +152,7 @@ Quatre architectures majeures ont été évaluées face aux contraintes réelles
 | Priorité | Lot | Objectif mesurable (Critères de sortie) | Statut |
 | :-: | :--- | :--- | :---: |
 | **Done** | **PR #131 — Correctifs & Biais Monde** | `Match ≥ 98.4 %`, `FN` S1 coupé `-40 % à -59 %`, `0` acné `HIGH` + `MOBILE DEPTH16` | **Livré (CI 19/19)** |
-| **#1** | **Hero Focus 1-Slot (`uBossShadowMap`)** | Texel sur Oil Rig / Bastion `15.6 → 5.2 cm` (`3×`), `+0 KB` VRAM, `+0` shaders, `0 DC/frame` en approche, A/B BVH RT `Match S1 ≥ 99 %` | **Recommandé en premier** |
+| **#1** | **Hero Focus 1-Slot (`uBossShadowMap`)** | **Implémenté** (`feat/poc-hero-focus-shadow-slot`) : Boundary MAE `±3 px` `9.6→7.0%` (`oilrig_v0`), `13.5→9.4%` (`oilrig_v1`), `10.6→6.3%` (`bastion`) · priorité empreinte écran `(R/dist)×frustum×1.15` (`task probe:shadows:hero` : couverture `99.5%` S1/S2/S3, close-up lock `96%+`) · `+0 KB` VRAM | **Livré (Lot #1)** |
 | **#2** | **Option C — BVH `R8` Soft Shadow Eau** | `16–32` rayons BVH (`worker_threads`), `1` tap `R8` remplaçant `4` taps PCF dans `oceanMat`, gain FPS vérifié en ABBA sur Redmi `Mali-G610` 120 Hz | **Recommandé en second** |
 | **#3** | **Outillage `task probe:shadows:rt`** | Parallélisation `worker_threads` (`< 1 s` les 16 vues) + seuil non-régression automatisable avant PR | **Quick-win outillage** |
 | **#4** | **Atlas Archétypes `1024²`** *(optionnel)* | Uniquement si les tests visuels du Lot #1 montrent un « pop » de netteté gênant lorsque 2 plateformes sont visibles simultanément | **Conditionnel** |

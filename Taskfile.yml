@@ -559,6 +559,11 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadows_rt.mjs {{.CLI_ARGS}}
 
+  probe:shadows:hero:
+    desc: Sonde scoring sélection Hero Focus (A/B Legacy +32m vs Empreinte Écran × Frustum sur S1/S2/S3 355m)
+    cmds:
+      - node ./scripts/probe_hero_focus.mjs {{.CLI_ARGS}}
+
   probe:shadow-inspector:
     desc: Sonde formelle WebGL2 sur le Shadow Inspector F6 (3e cam, frustums, Depth PiP, Lixels, timeline S2 Boss Entry) + captures PNG
     cmds:
