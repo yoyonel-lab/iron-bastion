@@ -301,10 +301,15 @@ export function createShadowInspectorPanel({
       mem = renderer?.info?.memory || { textures: 0, geometries: 0 };
     refs.scrub.value = String(clk.tick);
     refs.scrubVal.textContent = `${clk.tick}/${clk.maxTicks}`;
+    const slotTxt = st.bossShadowActive
+      ? `Boss: ON (${st.bossShadowMapSize}px ${st.bossShadowTriangles}t)`
+      : st.heroFocusActive
+        ? `HeroFocus: ON (${st.heroFocusKind || 'hero'} ${st.bossShadowMapSize}px ${((st.heroFocusTexelU || 0) * 100).toFixed(1)}cm f=${(st.heroFocusFade || 0).toFixed(2)})`
+        : 'Boss: OFF';
     refs.tel.textContent =
       `FSM: ${clk.fsm} | revT=${clk.bossRevealT.toFixed(2)} | ${clk.presetLabel}\n` +
       `Static: ${st.lastBakeMode} | bakes=${st.bakesTotal} | dZ=${(st.scrollDeltaZ || 0).toFixed(1)}m | tex=${(st.texelU || 0).toFixed(2)}x${(st.texelV || 0).toFixed(2)}m\n` +
-      `Boss: ${st.bossShadowActive ? `ON (${st.bossShadowMapSize}px ${st.bossShadowTriangles}t)` : 'OFF'} | Mem: tex=${mem.textures} geo=${mem.geometries}`;
+      `${slotTxt} | Mem: tex=${mem.textures} geo=${mem.geometries}`;
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
     if (lastCensusMs < 0 || now - lastCensusMs >= 220) {
       lastCensusMs = now;

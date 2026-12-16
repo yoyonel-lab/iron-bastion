@@ -283,7 +283,8 @@ export function createMicroPatchOverlay() {
     const { scene, activeCam, mode, source, gridDiv = 8, xray = false, debugState, stats, hideObjects = [] } = cfg;
     const useBoss = source === 'boss';
     const rt = useBoss ? debugState?.boss?.renderTarget : debugState?.renderTarget;
-    if (mode <= 0 || !scene || !activeCam || !rt?.depthTexture || (useBoss && !stats?.bossShadowActive)) return;
+    const slotActive = Boolean(stats?.bossShadowActive || stats?.heroFocusActive);
+    if (mode <= 0 || !scene || !activeCam || !rt?.depthTexture || (useBoss && !slotActive)) return;
     renderer.getSize(_vSize);
     const [w, h] = [_vSize.x, _vSize.y];
     const [rw, rh] = [Math.max(16, w | 0), Math.max(16, h | 0)];
@@ -442,7 +443,7 @@ export function createDepthPipOverlay() {
         true,
         turbo
       );
-      if (stats?.bossShadowActive && debugState.boss?.renderTarget?.depthTexture) {
+      if ((stats?.bossShadowActive || stats?.heroFocusActive) && debugState.boss?.renderTarget?.depthTexture) {
         const bS = Math.min(150, Math.round(w * 0.13));
         renderPanel(
           renderer,

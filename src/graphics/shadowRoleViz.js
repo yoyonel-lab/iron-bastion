@@ -86,15 +86,28 @@ function buildStaticPassSummary(ds, st) {
   return Object.assign(out, { ghosts, triangles: st?.lastBakeTriangles || 0, items });
 }
 function buildBossPassSummary(st, state) {
-  const [active, lvl] = [Boolean(st?.bossShadowActive), state?.level || 1];
+  const [bossActive, heroActive, lvl] = [
+    Boolean(st?.bossShadowActive),
+    Boolean(st?.heroFocusActive),
+    state?.level || 1,
+  ];
+  const active = bossActive || heroActive;
   const label = !active
     ? 'Inactif'
-    : lvl === 1
-      ? 'S1 Iron Bastion (Approach Proxy)'
-      : lvl === 2
-        ? 'S2 Canyon Goliath (Proxy)'
-        : `S3 Mecha-Boa (×${st.bossShadowObjects || 0} segs)`;
-  const out = { active, label, drawCalls: st?.bossShadowDrawCalls || 0, objects: st?.bossShadowObjects || 0 };
+    : heroActive && !bossActive
+      ? `Hero Focus (${st.heroFocusKind || 'hero'}, ${((st.heroFocusTexelU || 0) * 100).toFixed(1)}cm)`
+      : lvl === 1
+        ? 'S1 Iron Bastion (Approach Proxy)'
+        : lvl === 2
+          ? 'S2 Canyon Goliath (Proxy)'
+          : `S3 Mecha-Boa (×${st.bossShadowObjects || 0} segs)`;
+  const out = {
+    active,
+    heroFocus: heroActive && !bossActive,
+    label,
+    drawCalls: st?.bossShadowDrawCalls || 0,
+    objects: st?.bossShadowObjects || 0,
+  };
   return Object.assign(out, { triangles: st?.bossShadowTriangles || 0, mapSize: st?.bossShadowMapSize || 0 });
 }
 function buildContactAoSummary(contactAo) {

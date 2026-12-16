@@ -2,7 +2,13 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { projectBoxCornersLight } from '../core/shadowFrustumObb.js';
 
-const [_tmpMat4, _localMat4, _basisMat4] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()];
+const [_tmpMat4, _localMat4, _basisMat4, _heroBaseMat4, _heroTransMat4] = [
+  new THREE.Matrix4(),
+  new THREE.Matrix4(),
+  new THREE.Matrix4(),
+  new THREE.Matrix4(),
+  new THREE.Matrix4(),
+];
 const [_scaleVec, _posVec, _quat, _euler] = [
   new THREE.Vector3(),
   new THREE.Vector3(),
@@ -232,6 +238,19 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   bossScene.add(ironSlot.mesh, goliathSlot.mesh, boaInst);
 
   let [renderTarget, targetSize, lastRenderKey] = [null, 0, ''];
+  let [heroSlotRef, heroBakeZ, heroBakeKey, heroTexelU, heroTexelV, heroNOff, heroDBias] = [
+    null,
+    0,
+    '',
+    0,
+    0,
+    0.05,
+    0.0005,
+  ];
+  let [heroSwitchBlend, heroLastTickMs, heroLastSpatialFade] = [1, 0, 1];
+  const clearHeroCache = () => {
+    [heroSlotRef, heroBakeKey, heroSwitchBlend, heroLastTickMs, heroLastSpatialFade] = [null, '', 1, 0, 1];
+  };
   const disposeRt = () => {
     renderTarget?.depthTexture?.dispose?.();
     renderTarget?.dispose?.();
@@ -239,20 +258,23 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   };
   const deactivate = () => {
     lastRenderKey = '';
+    clearHeroCache();
     uniforms.uBossShadowParams.value.x = 0;
     uniforms.uBossShadowMap.value = fallbackTex;
     ironSlot.mesh.visible = goliathSlot.mesh.visible = boaInst.visible = false;
-    return { active: false, drawCalls: 0, triangles: 0, objects: 0, mapSize: targetSize, ms: 0 };
+    return { active: false, heroFocus: false, drawCalls: 0, triangles: 0, objects: 0, mapSize: targetSize, ms: 0 };
   };
   const ensureTarget = (size) => {
     if (size <= 0) {
       disposeRt();
       [targetSize, lastRenderKey] = [0, ''];
+      clearHeroCache();
       return null;
     }
     if (renderTarget && targetSize === size) return renderTarget;
     disposeRt();
     [targetSize, lastRenderKey] = [size, ''];
+    clearHeroCache();
     return (renderTarget = createRenderTarget(size, size, false));
   };
   function prepareRigid(slot, boss, nodeKey, fadeZ, lvl, py) {
@@ -322,9 +344,23 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       ((level === 1 && isScrolling && boss?.root?.visible && boss?.carrierHull) ||
         (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) ||
         (level === 3 && boaBoss?.root?.visible));
-    if (!ok) return deactivate();
+    if (!ok) {
+      if (cfg.preserveHeroFocus && heroSlotRef) {
+        return {
+          active: false,
+          heroFocus: false,
+          drawCalls: 0,
+          triangles: 0,
+          objects: 0,
+          mapSize: targetSize,
+          ms: 0,
+        };
+      }
+      return deactivate();
+    }
     const rt = ensureTarget(mapSize);
     if (!rt) return deactivate();
+    clearHeroCache();
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const prep = prepareActive({ level, isScrolling, boss, canyonBoss, boaBoss, plateauY });
     if (!prep) return deactivate();
@@ -375,9 +411,184 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     };
   }
 
+  function projectGeoLight(geo, mat4, b) {
+    const pa = geo?.attributes?.position;
+    if (!pa?.count) return projectBoxCornersLight(geo.boundingBox, mat4, b);
+    let [uMin, uMax, vMin, vMax, zMin, zMax, maxY] = [
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+      -Infinity,
+    ];
+    const e = mat4.elements;
+    const [ux, uy, uz] = [b.uRight.x, b.uRight.y, b.uRight.z];
+    const [vx, vy, vz] = [b.vUp.x, b.vUp.y, b.vUp.z];
+    const [zx, zy, zz] = [b.zBack.x, b.zBack.y, b.zBack.z];
+    for (let i = 0; i < pa.count; i++) {
+      const [lx, ly, lz] = [pa.getX(i), pa.getY(i), pa.getZ(i)];
+      const wx = e[0] * lx + e[4] * ly + e[8] * lz + e[12];
+      const wy = e[1] * lx + e[5] * ly + e[9] * lz + e[13];
+      const wz = e[2] * lx + e[6] * ly + e[10] * lz + e[14];
+      const [u, v, z] = [wx * ux + wy * uy + wz * uz, wx * vx + wy * vy + wz * vz, wx * zx + wy * zy + wz * zz];
+      [uMin, uMax] = [Math.min(uMin, u), Math.max(uMax, u)];
+      [vMin, vMax] = [Math.min(vMin, v), Math.max(vMax, v)];
+      [zMin, zMax, maxY] = [Math.min(zMin, z), Math.max(zMax, z), Math.max(maxY, wy)];
+    }
+    return { uMin, uMax, vMin, vMax, zMin, zMax, maxY };
+  }
+  function fitHeroFocusCamera(p, plateauY, level, mapSize) {
+    const padUV = 1.2;
+    const spanU = Math.max(12, Math.ceil((p.uMax - p.uMin + padUV * 2) / 2) * 2);
+    const spanV = Math.max(12, Math.ceil((p.vMax - p.vMin + padUV * 2) / 2) * 2);
+    const [texelU, texelV] = [spanU / Math.max(1, mapSize), spanV / Math.max(1, mapSize)];
+    const [uM, vM] = [(p.uMin + p.uMax) * 0.5, (p.vMin + p.vMax) * 0.5];
+    const camZ = p.zMax + (level === 2 ? 105 : 70);
+    const rayDrop = Math.max(4, p.maxY - plateauY) / Math.max(0.25, basis.zBack.y);
+    bossCamera.position.set(0, 0, 0).addScaledVector(basis.uRight, Math.floor(uM / texelU) * texelU);
+    bossCamera.position
+      .addScaledVector(basis.vUp, Math.floor(vM / texelV) * texelV)
+      .addScaledVector(basis.zBack, camZ);
+    bossCamera.quaternion.setFromRotationMatrix(_basisMat4.makeBasis(basis.uRight, basis.vUp, basis.zBack));
+    Object.assign(bossCamera, { left: -spanU * 0.5, right: spanU * 0.5, top: spanV * 0.5, bottom: -spanV * 0.5 });
+    bossCamera.near = 1;
+    bossCamera.far = Math.max(36, camZ - (p.zMin - rayDrop - 3));
+    bossCamera.updateMatrixWorld(true);
+    bossCamera.updateProjectionMatrix();
+    return { texelU, texelV };
+  }
+  function countVisibleSceneDrawStats(scene) {
+    let [drawCalls, triangles] = [0, 0];
+    for (const ch of scene.children) {
+      if (!ch.visible) continue;
+      drawCalls++;
+      const g = ch.geometry;
+      const t = g ? Math.round((g.index ? g.index.count : g.attributes?.position?.count || 0) / 3) : 0;
+      triangles += t * (ch.isInstancedMesh ? ch.count : 1);
+    }
+    return { drawCalls, triangles };
+  }
+  function bakeHeroFocusTarget(rt, heroSlot, heroBatch, instIdx, shadowScene, level, plateauY, nextKey) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    heroBatch.inst.getMatrixAt(instIdx, _tmpMat4);
+    const p = projectGeoLight(heroBatch.inst.geometry, _tmpMat4, basis);
+    const fit = fitHeroFocusCamera(p, plateauY, level, targetSize);
+    _heroBaseMat4.multiplyMatrices(bossCamera.projectionMatrix, bossCamera.matrixWorldInverse);
+    [heroTexelU, heroTexelV] = [fit.texelU, fit.texelV];
+    heroNOff = clamp(Math.max(fit.texelU, fit.texelV) * 0.65, 0.025, 0.08);
+    heroDBias = clamp(0.05 / Math.max(20, bossCamera.far), 0.00022, 0.00085);
+    const [prevT, prevAC, prevSc] = [
+      renderer.getRenderTarget?.() ?? null,
+      renderer.autoClear,
+      renderer.getScissorTest?.() ?? false,
+    ];
+    renderer.autoClear = false;
+    renderer.setScissorTest?.(false);
+    renderer.setRenderTarget?.(rt);
+    renderer.clear?.(false, true, false);
+    renderer.render?.(shadowScene, bossCamera);
+    renderer.setRenderTarget?.(prevT);
+    renderer.setScissorTest?.(prevSc);
+    renderer.autoClear = prevAC;
+    heroSlotRef = heroSlot;
+    heroBakeZ = heroBatch.slotBakeZ?.get(heroSlot) ?? _tmpMat4.elements[14];
+    heroBakeKey = nextKey;
+    lastRenderKey = '';
+    const { drawCalls, triangles } = countVisibleSceneDrawStats(shadowScene);
+    const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    return { drawCalls, triangles, ms, cached: false };
+  }
+  function updateHeroFocus(cfg) {
+    const {
+      enabled,
+      mapSize,
+      heroSlot,
+      heroBatch,
+      shadowScene,
+      level,
+      plateauY,
+      currentZ,
+      bakedKeyTag,
+      spatialFade = 1,
+      instant = false,
+    } = cfg;
+    const instIdx = enabled && mapSize > 0 ? heroBatch?.slotInstIdx?.get(heroSlot) : undefined;
+    if (instIdx === undefined || !shadowScene) return deactivate();
+    const rt = ensureTarget(mapSize);
+    if (!rt) return deactivate();
+    const nextKey = `${bakedKeyTag}|${level}|${mapSize}|${Math.round(plateauY * 10)}`;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const switchingHero = heroSlotRef !== null && heroSlotRef !== heroSlot;
+    const bake =
+      heroSlotRef !== heroSlot || heroBakeKey !== nextKey
+        ? bakeHeroFocusTarget(rt, heroSlot, heroBatch, instIdx, shadowScene, level, plateauY, nextKey)
+        : { drawCalls: 0, triangles: 0, ms: 0, cached: true };
+    if (instant) heroSwitchBlend = 1;
+    else if (switchingHero) heroSwitchBlend = 0.08;
+    else if (heroSwitchBlend < 1) {
+      const dt = heroLastTickMs > 0 ? clamp((nowMs - heroLastTickMs) / 1000, 1 / 120, 0.05) : 1 / 60;
+      heroSwitchBlend = Math.min(1, heroSwitchBlend + dt / 0.25);
+    }
+    heroLastTickMs = nowMs;
+    heroLastSpatialFade = spatialFade;
+    const heroFade = clamp(spatialFade * heroSwitchBlend, 0, 1);
+    // Invariant: Phase 1 corridor scenery slots only scroll along Z (X/Y fixed between periodic bakes).
+    _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
+    uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
+    uniforms.uBossShadowMap.value = rt.depthTexture;
+    uniforms.uBossShadowTexelSize.value.set(1 / targetSize, 1 / targetSize);
+    uniforms.uBossShadowParams.value.set(-heroFade, heroNOff, heroDBias);
+    return {
+      active: false,
+      heroFocus: true,
+      heroKind: heroSlot.kind || 'hero',
+      heroTexelU,
+      heroTexelV,
+      heroFade,
+      objects: 1,
+      mapSize: targetSize,
+      ...bake,
+    };
+  }
+  function fadeOutHeroFocus(currentZ) {
+    if (!heroSlotRef || !renderTarget) return deactivate();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const dt = heroLastTickMs > 0 ? clamp((nowMs - heroLastTickMs) / 1000, 1 / 120, 0.05) : 1 / 60;
+    heroLastTickMs = nowMs;
+    heroSwitchBlend = Math.max(0, heroSwitchBlend - dt / 0.15);
+    const heroFade = clamp(heroLastSpatialFade * heroSwitchBlend, 0, 1);
+    if (heroFade <= 0.005) return deactivate();
+    if (Number.isFinite(currentZ)) {
+      _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
+      uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
+    }
+    uniforms.uBossShadowMap.value = renderTarget.depthTexture;
+    uniforms.uBossShadowTexelSize.value.set(1 / targetSize, 1 / targetSize);
+    uniforms.uBossShadowParams.value.set(-heroFade, heroNOff, heroDBias);
+    return {
+      active: false,
+      heroFocus: true,
+      heroKind: heroSlotRef.kind || 'hero',
+      heroTexelU,
+      heroTexelV,
+      heroFade,
+      drawCalls: 0,
+      triangles: 0,
+      objects: 1,
+      mapSize: targetSize,
+      ms: 0,
+      cached: true,
+    };
+  }
+
   return {
     update,
+    updateHeroFocus,
+    fadeOutHeroFocus,
     deactivate,
+    getHeroSlot: () => heroSlotRef,
     dispose() {
       deactivate();
       bossScene.remove(ironSlot.mesh, goliathSlot.mesh, boaInst);

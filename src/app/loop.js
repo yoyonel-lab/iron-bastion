@@ -189,6 +189,7 @@ export function createGameLoop(cfg) {
     if (staticShadows?.update) {
       staticShadowArgs.alpha = effAlpha;
       staticShadowArgs.forceBake = forceSync;
+      staticShadowArgs.camera = activeCamera;
       staticShadows.update(staticShadowArgs);
     }
     if (precomputedGi?.update) {
