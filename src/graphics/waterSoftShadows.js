@@ -146,7 +146,9 @@ export function createWaterSoftShadowManager({
   let secondary = null; // { sector, phase, key, tex } (only during P1<->P2 crossfade)
   let crossfadeMix = 0;
   const inFlight = new Map(); // key -> { gen, promise }
-  const failedKeys = new Set();
+  let failState = new Map(); // key -> { attempts, nextRetryMs }
+  const MAX_RETRIES = 3;
+  const BASE_RETRY_MS = 500;
   const stats = {
     enabled: isEnabled,
     activeSector: 0,
@@ -163,7 +165,16 @@ export function createWaterSoftShadowManager({
   };
 
   function calcTexBytes(slot) {
-    const img = slot?.tex?.image;
+    const tex = slot?.tex;
+    if (!tex) return 0;
+    if (Array.isArray(tex.mipmaps) && tex.mipmaps.length > 0) {
+      let total = 0;
+      for (const mip of tex.mipmaps) {
+        total += mip?.data?.byteLength || (mip?.width || 0) * (mip?.height || 0);
+      }
+      if (total > 0) return total;
+    }
+    const img = tex.image;
     const w = img?.width || img?.naturalWidth || 0;
     const h = img?.height || img?.naturalHeight || 0;
     return w > 0 && h > 0 ? w * h : 0;
@@ -237,9 +248,26 @@ export function createWaterSoftShadowManager({
     syncUniformsAndStats();
   }
 
+  function recordFailure(key, sector, phase, reason) {
+    const prev = failState.get(key);
+    const attempts = (prev?.attempts || 0) + 1;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    failState.set(key, { attempts, nextRetryMs: now + BASE_RETRY_MS * Math.pow(2, attempts - 1) });
+    stats.failures++;
+    onError?.(key, sector, phase, reason);
+  }
+
+  function isFailureBlocked(key) {
+    const rec = failState.get(key);
+    if (!rec) return false;
+    if (rec.attempts >= MAX_RETRIES) return true;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return now < rec.nextRetryMs;
+  }
+
   function requestPhaseLoad(sector, phase) {
     const key = getWaterShadowAssetKey(sector, phase);
-    if (!isEnabled || failedKeys.has(key)) return;
+    if (!isEnabled || isFailureBlocked(key)) return;
     if (primary?.key === key || secondary?.key === key || inFlight.has(key)) return;
     const url = urls?.[key] || getWaterShadowAssetUrl(sector, phase, baseUrl);
     const reqGen = generation;
@@ -247,12 +275,10 @@ export function createWaterSoftShadowManager({
       .then((raw) => {
         inFlight.delete(key);
         if (!raw) {
-          failedKeys.add(key);
-          stats.failures++;
-          onError?.(key, sector, phase, 'load returned null');
+          recordFailure(key, sector, phase, 'load returned null');
           return false;
         }
-        if (reqGen !== generation || !isEnabled || activeSector !== sector) {
+        if (reqGen !== generation || !isEnabled || activeSector !== sector || phase !== desiredPhase) {
           disposeTex(raw);
           stats.cancelled++;
           return false;
@@ -260,19 +286,16 @@ export function createWaterSoftShadowManager({
         const r8 = finalizeWaterShadowR8Texture(raw, key);
         if (!r8) {
           disposeTex(raw);
-          failedKeys.add(key);
-          stats.failures++;
-          onError?.(key, sector, phase, 'R8 extraction failed');
+          recordFailure(key, sector, phase, 'R8 extraction failed');
           return false;
         }
+        failState.delete(key);
         commitLoadedTexture(sector, phase, key, r8);
         return true;
       })
       .catch((err) => {
         inFlight.delete(key);
-        failedKeys.add(key);
-        stats.failures++;
-        onError?.(key, sector, phase, String(err?.message || err));
+        recordFailure(key, sector, phase, String(err?.message || err));
         return false;
       });
     inFlight.set(key, { gen: reqGen, promise });
@@ -322,9 +345,12 @@ export function createWaterSoftShadowManager({
     if (!isEnabled) {
       generation++;
       clearAllTextures();
-    } else if (activeSector > 0) {
-      requestPhaseLoad(activeSector, desiredPhase);
-      syncUniformsAndStats();
+    } else {
+      failState.clear();
+      if (activeSector > 0) {
+        requestPhaseLoad(activeSector, desiredPhase);
+        syncUniformsAndStats();
+      }
     }
   }
 

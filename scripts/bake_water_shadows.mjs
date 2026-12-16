@@ -21,7 +21,12 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { extractSectorTriangleScene, wrapCorridorZ } from '../src/graphics/giSceneExtractor.js';
 import { pickPhaseAnchorPair } from '../src/graphics/staticShadows.js';
 import { WATER_SHADOW_SPEC, getWaterShadowAssetKey } from '../src/graphics/waterSoftShadows.js';
-import { packBvhToSharedBuffers, bakeWaterSoftShadowParallel, encodePngRgb } from './lib/bvhShadowRt.mjs';
+import {
+  SUN_SHADOW_DIR,
+  packBvhToSharedBuffers,
+  bakeWaterSoftShadowParallel,
+  encodePngRgb,
+} from './lib/bvhShadowRt.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -84,6 +89,8 @@ function encodeR8ToWebp(r8, width, height, outPath) {
   return fs.statSync(outPath).size;
 }
 
+const EXPECTED_KEYS = ['s1_p1', 's1_p2', 's2_p1', 's2_p2', 's3_p1', 's3_p2'];
+
 function computeSourceHash(sectors, extractedByKey) {
   const h = crypto.createHash('sha256');
   h.update(
@@ -96,6 +103,7 @@ function computeSourceHash(sectors, extractedByKey) {
       spanZ: WATER_SHADOW_SPEC.spanZ,
       rays: RAYS,
       sunRadiusDeg: SUN_RADIUS_DEG,
+      sunDir: SUN_SHADOW_DIR,
       ghostMargin: GHOST_MARGIN,
     })
   );
@@ -104,9 +112,12 @@ function computeSourceHash(sectors, extractedByKey) {
     h.update(`S${s.level}:${s.floorY}:${s.sceneryList.length}`);
     for (const phase of [1, 2]) {
       const ext = extractedByKey.get(getWaterShadowAssetKey(s.level, phase));
-      const b = ext.bvh.bounds;
-      const root = b.length >= 6 ? Array.from(b.subarray(0, 6), (v) => v.toFixed(2)).join(',') : 'empty';
-      h.update(`P${phase}:${ext.stats.solidTriangles}:${ext.bvh.nodeCount}:${root};`);
+      const { v0, v1, v2, flags } = ext.bvh.tris;
+      h.update(`P${phase}:${ext.stats.solidTriangles}:`);
+      h.update(new Uint8Array(v0.buffer, v0.byteOffset, v0.byteLength));
+      h.update(new Uint8Array(v1.buffer, v1.byteOffset, v1.byteLength));
+      h.update(new Uint8Array(v2.buffer, v2.byteOffset, v2.byteLength));
+      h.update(new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
     }
   }
   return h.digest('hex').slice(0, 16);
@@ -132,21 +143,28 @@ function runCheckOnly(sourceHash) {
     );
     process.exit(1);
   }
-  for (const [key, entry] of Object.entries(manifest.maps || {})) {
+  const keys = Object.keys(manifest.maps || {});
+  if (keys.length !== EXPECTED_KEYS.length || !EXPECTED_KEYS.every((k) => manifest.maps[k])) {
+    console.error(`Manifest maps mismatch: expected ${EXPECTED_KEYS.join(',')}, got ${keys.join(',')}`);
+    process.exit(1);
+  }
+  for (const key of EXPECTED_KEYS) {
+    const entry = manifest.maps[key];
     const p = path.join(OUT_DIR, entry.file);
     if (!fs.existsSync(p)) {
       console.error(`Missing water shadow asset for ${key}: ${p}`);
       process.exit(1);
     }
     const buf = fs.readFileSync(p);
-    if (buf.length !== entry.bytes || !isValidWebpHeader(buf)) {
+    const actualWebpSha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (buf.length !== entry.bytes || !isValidWebpHeader(buf) || actualWebpSha !== entry.webpSha256) {
       console.error(
         `Invalid or modified WebP asset for ${key}: ${p} (bytes=${buf.length}, expected=${entry.bytes})`
       );
       process.exit(1);
     }
   }
-  console.log(`Water soft shadows OK (hash=${sourceHash}, ${Object.keys(manifest.maps).length} maps).`);
+  console.log(`Water soft shadows OK (hash=${sourceHash}, ${EXPECTED_KEYS.length} maps, SHA-256 verified).`);
 }
 
 function summarizeR8Stats(r8, width, height) {
@@ -187,6 +205,7 @@ async function bakeSectorPhase(sec, phase, ext) {
     { workers: WORKERS }
   );
   const bytes = encodeR8ToWebp(r8, WATER_SHADOW_SPEC.width, WATER_SHADOW_SPEC.height, outPath);
+  const webpSha256 = crypto.createHash('sha256').update(fs.readFileSync(outPath)).digest('hex');
   const sha256 = crypto.createHash('sha256').update(r8).digest('hex').slice(0, 16);
   const { shadowPct, penumbraPct, seamMae } = summarizeR8Stats(
     r8,
@@ -203,6 +222,7 @@ async function bakeSectorPhase(sec, phase, ext) {
       sector: sec.level,
       phase,
       bytes,
+      webpSha256,
       r8Sha256: sha256,
       solidTris: ext.stats.solidTriangles,
       shadowPct,

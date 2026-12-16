@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDomMock } from './helpers/mocks.mjs';
@@ -9,8 +10,8 @@ import { createMaterialLibrary, createNullTextures } from '../src/graphics/mater
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
-import { pickPhaseAnchorPair, wrapCorridorZ } from '../src/graphics/staticShadows.js';
-import { bakeWaterSoftShadowRows } from '../scripts/lib/bvhShadowRt.mjs';
+import { computeShadowSunDirection, pickPhaseAnchorPair, wrapCorridorZ } from '../src/graphics/staticShadows.js';
+import { SUN_SHADOW_DIR, bakeWaterSoftShadowRows } from '../scripts/lib/bvhShadowRt.mjs';
 import {
   WATER_SHADOW_SPEC,
   normalizeWaterShadowSector,
@@ -194,20 +195,84 @@ test('Water Soft Shadows Manager: Lazy loading, PCF fallback, 1-tap state, cross
   assert.equal(SHARED_WATER_SHADOW_UNIFORMS.uWaterShadowMap.value, FALLBACK_WATER_SHADOW_R8);
 });
 
-test('Water Soft Shadows Manager: Error handling & loader failures', async () => {
-  const failingLoader = () => Promise.resolve(null);
-  const mgr = createWaterSoftShadowManager({
-    loader: failingLoader,
+test('Water Soft Shadows Manager: Error recovery, phase race guard & mipmap VRAM accounting', async () => {
+  // 1. Transient error recovery after re-enable
+  let attempt = 0;
+  const flakyMgr = createWaterSoftShadowManager({
+    loader: () => {
+      attempt++;
+      if (attempt === 1) return Promise.resolve(null);
+      return Promise.resolve(
+        new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType)
+      );
+    },
+    onError: () => {},
   });
-
-  mgr.setTarget(1, 1, { instant: true });
-  await mgr.whenReady();
-
-  const stats = mgr.getStats();
-  assert.equal(stats.failures, 1);
-  assert.equal(stats.ready, false);
+  flakyMgr.setTarget(1, 1, { instant: true });
+  await flakyMgr.whenReady();
+  assert.equal(flakyMgr.getStats().failures, 1);
+  assert.equal(flakyMgr.getStats().ready, false);
   assert.equal(SHARED_WATER_SHADOW_UNIFORMS.uWaterShadowParams.value.x, 0);
-  mgr.dispose();
+  // Immediate retry during backoff window is gated (no duplicate network spam)
+  flakyMgr.setTarget(1, 1, { instant: true });
+  assert.equal(attempt, 1);
+  // Re-enabling clears backoff and recovers cleanly
+  flakyMgr.setEnabled(false);
+  flakyMgr.setEnabled(true);
+  await flakyMgr.whenReady();
+  assert.equal(flakyMgr.getStats().ready, true);
+  flakyMgr.dispose();
+
+  // 2. Out-of-order phase concurrency race: P1 requested -> P2 requested -> P2 resolves -> late P1 discarded
+  const pending = new Map();
+  const raceMgr = createWaterSoftShadowManager({
+    loader: (url) => new Promise((resolve) => pending.set(url, resolve)),
+    crossfadeSec: 0.5,
+  });
+  raceMgr.setTarget(1, 1);
+  raceMgr.setTarget(1, 2);
+  const p2Key = [...pending.keys()].find((u) => u.includes('s1_p2'));
+  const p1Key = [...pending.keys()].find((u) => u.includes('s1_p1'));
+  pending.get(p2Key)(
+    new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType)
+  );
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(raceMgr.getStats().activePhase, 2);
+  pending.get(p1Key)(
+    new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType)
+  );
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(raceMgr.getStats().activePhase, 2);
+  assert.equal(raceMgr.getStats().crossfading, false);
+  assert.ok(raceMgr.getStats().cancelled >= 1);
+  raceMgr.dispose();
+
+  // 3. Mipmap VRAM accounting counts base + all mip levels (e.g. 1024x2048 + 3 mips = 2720 KiB)
+  const mipTex = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat, THREE.UnsignedByteType);
+  mipTex.mipmaps = [
+    { data: new Uint8Array(1024 * 2048), width: 1024, height: 2048 },
+    { data: new Uint8Array(512 * 1024), width: 512, height: 1024 },
+    { data: new Uint8Array(256 * 512), width: 256, height: 512 },
+    { data: new Uint8Array(128 * 256), width: 128, height: 256 },
+  ];
+  const vramMgr = createWaterSoftShadowManager({
+    loader: { load: (_url, onOk) => onOk(mipTex) },
+  });
+  vramMgr.setTarget(1, 1);
+  await vramMgr.whenReady();
+  assert.equal(vramMgr.getStats().vramKB, 2720);
+  vramMgr.dispose();
+
+  // 4. Non-R8 texture that fails R8 extraction records failure cleanly
+  const badTex = new THREE.Texture();
+  const badMgr = createWaterSoftShadowManager({
+    loader: () => Promise.resolve(badTex),
+    onError: () => {},
+  });
+  badMgr.setTarget(1, 1);
+  await badMgr.whenReady();
+  assert.equal(badMgr.getStats().failures, 1);
+  badMgr.dispose();
 });
 
 test('Baker determinism, read-only manifest integrity & baker<->runtime anchor parity', () => {
@@ -225,14 +290,22 @@ test('Baker determinism, read-only manifest integrity & baker<->runtime anchor p
     const entry = manifest.maps?.[k];
     assert.ok(entry, `Manifest maps covers ${k}`);
     assert.match(entry.r8Sha256, /^[0-9a-f]{16}$/);
+    assert.match(entry.webpSha256, /^[0-9a-f]{64}$/);
     assert.ok(Number.isFinite(entry.seamMae) && entry.seamMae <= 4.0, `Periodic Z-seam MAE <= 4.0 for ${k}`);
     const webpPath = path.resolve('assets/shadows', entry.file);
     assert.ok(fs.existsSync(webpPath), `WebP file exists for ${k}`);
     const buf = fs.readFileSync(webpPath);
     assert.equal(buf.length, entry.bytes);
+    assert.equal(crypto.createHash('sha256').update(buf).digest('hex'), entry.webpSha256);
     assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
     assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
   }
+
+  // 1b. Sun direction parity between offline baker (bvhShadowRt.mjs) and engine SSOT (staticShadows.js)
+  const engineSun = computeShadowSunDirection();
+  assert.ok(Math.abs(SUN_SHADOW_DIR.x - engineSun.x) < 1e-6);
+  assert.ok(Math.abs(SUN_SHADOW_DIR.y - engineSun.y) < 1e-6);
+  assert.ok(Math.abs(SUN_SHADOW_DIR.z - engineSun.z) < 1e-6);
 
   // 2. Baker <-> Runtime anchor parity across S1/S2/S3 (proves zero scroll drift)
   const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
