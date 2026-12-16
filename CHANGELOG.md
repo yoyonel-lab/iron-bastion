@@ -2,6 +2,39 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.28.0] - 2026-12-16
+
+### Features
+
+- **probes**: add campaign BVH RT ground-truth vs ISO-BVH video & tracking probe (`38994ee`)
+- **shadows**: bake 1-tap BVH R8 soft water shadows with lazy sector loader (Option C) (`535ceea`)
+- **shadows**: Hero Focus 1-slot reusing uBossShadowMap in Phase 1 with screen-footprint priority & scoring probe (`dd02c7d`)
+- **tooling**: add multi-threaded 16 SPP BVH shadow ground-truth probe (task probe:shadows:rt) (`9f40047`)
+
+### Bug Fixes
+
+- **shadows**: guard depth passes with try/finally and add AABB Z-filter + continuous MAE/IoU to RT probe (`09d9593`)
+- **shadows**: address PR #137 review with continuous water crossfade, S3-only bounds, Boa thrash guard & A/B verification (`deb78db`)
+- **shadows**: use exact merged 3D meshes for S1 & S2 Boss SM & sync shadow_debugger test (`0b5cd86`)
+- **shadows**: real 3D S3 waterfall, S1 Boss water shadow, tight Boss/Arena SM fits & transition/fill probes (`150f848`)
+- **shadows**: hash full triangle buffers + webp SHA-256, count mipmap VRAM, guard P1/P2 race & retry (`38cbf72`)
+- **shadows**: eliminate S2 periodic Z-seam (175m ghost margin), add R8 mipmaps & CI check (`028bed2`)
+- **shadows**: restore read-only manifest check, prove anchor parity, and fix VitePress labo 404 (`dfa5468`)
+- **shadows**: address review feedback (BOSS_APPROACH fade-out, independent NDC oracle, strict tests & docs) (`bd925f5`)
+- **shadows**: prioritize Shadow Mask over AO Debug and align terminator & water penetration (`77f37fc`)
+- **shadows**: scale static shadow bias in world meters to eliminate corridor peter-panning (`b332e47`)
+- **shadows**: apply partMats rotation in static shadow & water reflection passes (`feb0f86`)
+
+### Documentation
+
+- **shadows**: add 16 SPP boundary metrics visual audit and 30 WebP proof plates (`38c4657`)
+- **shadows**: add raytraced BVH ground-truth audit, proofs & ROI roadmap (`7a1688e`)
+
+### Other Changes
+
+- **shadows**: add per-hero texel & multi-hero overlap signal to probe + accurate shader wording (`6bb65c1`)
+- **perf**: make perf:matrix ephemeral by default and persist PR profiling rule (`cafcd5f`)
+- **shadows**: add regression tests for partMats flip, debug precedence & world-space bias (`372b1c7`)
 ## [0.27.0] - 2026-12-15
 
 ### Features
