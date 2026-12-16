@@ -247,9 +247,9 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     0.05,
     0.0005,
   ];
-  let [heroSwitchBlend, heroLastTickMs] = [1, 0];
+  let [heroSwitchBlend, heroLastTickMs, heroLastSpatialFade] = [1, 0, 1];
   const clearHeroCache = () => {
-    [heroSlotRef, heroBakeKey, heroSwitchBlend, heroLastTickMs] = [null, '', 1, 0];
+    [heroSlotRef, heroBakeKey, heroSwitchBlend, heroLastTickMs, heroLastSpatialFade] = [null, '', 1, 0, 1];
   };
   const disposeRt = () => {
     renderTarget?.depthTexture?.dispose?.();
@@ -532,7 +532,9 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       heroSwitchBlend = Math.min(1, heroSwitchBlend + dt / 0.25);
     }
     heroLastTickMs = nowMs;
+    heroLastSpatialFade = spatialFade;
     const heroFade = clamp(spatialFade * heroSwitchBlend, 0, 1);
+    // Invariant: Phase 1 corridor scenery slots only scroll along Z (X/Y fixed between periodic bakes).
     _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
     uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
     uniforms.uBossShadowMap.value = rt.depthTexture;
@@ -550,10 +552,41 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       ...bake,
     };
   }
+  function fadeOutHeroFocus(currentZ) {
+    if (!heroSlotRef || !renderTarget) return deactivate();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const dt = heroLastTickMs > 0 ? clamp((nowMs - heroLastTickMs) / 1000, 1 / 120, 0.05) : 1 / 60;
+    heroLastTickMs = nowMs;
+    heroSwitchBlend = Math.max(0, heroSwitchBlend - dt / 0.15);
+    const heroFade = clamp(heroLastSpatialFade * heroSwitchBlend, 0, 1);
+    if (heroFade <= 0.005) return deactivate();
+    if (Number.isFinite(currentZ)) {
+      _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
+      uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
+    }
+    uniforms.uBossShadowMap.value = renderTarget.depthTexture;
+    uniforms.uBossShadowTexelSize.value.set(1 / targetSize, 1 / targetSize);
+    uniforms.uBossShadowParams.value.set(-heroFade, heroNOff, heroDBias);
+    return {
+      active: false,
+      heroFocus: true,
+      heroKind: heroSlotRef.kind || 'hero',
+      heroTexelU,
+      heroTexelV,
+      heroFade,
+      drawCalls: 0,
+      triangles: 0,
+      objects: 1,
+      mapSize: targetSize,
+      ms: 0,
+      cached: true,
+    };
+  }
 
   return {
     update,
     updateHeroFocus,
+    fadeOutHeroFocus,
     deactivate,
     getHeroSlot: () => heroSlotRef,
     dispose() {

@@ -10,7 +10,7 @@ Architecture complète des **ombres portées** d'**Iron Bastion** :
 >
 > **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Static Shadows*, *Shadow Strength*, *Shadow Debug View*), **`task play:shadows`** (`?shadowDebug=1`), ou ouvrez le **Shadow Inspector complet (`F6`)** via **`task play:shadow-debug`** (`?shadowInspector=1&noattract=1`).
 >
-> **Audit PR #131, Ground Truth Raytracé (BVH) & Pistes ROI** : voir [Audit Ombres S1–S3, Ground Truth Raytracé (BVH) & Pistes d'Évolution](./ombres-raytracing-groundtruth-et-pistes.md) pour la validation 16 vues (`98.45 %` Match), le **Hero Focus 1-Slot (Phase 1)** (`uBossShadowMap` réutilisé, `+0 KB` VRAM, `0 DC/frame`, `~0.3–1.7 ms` re-bake, priorité empreinte écran `(R/dist) × frustum` + hystérésis `×1.15`, blend `0.25 s`, sonde `task probe:shadows:hero`, F6 / RoleViz) et les métriques de frontière (`±3 px` MAE).
+> **Audit PR #131, Ground Truth Raytracé (BVH) & Pistes ROI** : voir [Audit Ombres S1–S3, Ground Truth Raytracé (BVH) & Pistes d'Évolution](./ombres-raytracing-groundtruth-et-pistes.md) pour la validation 16 vues (`98.45 %` Match), le **Hero Focus 1-Slot (Phase 1)** (`uBossShadowMap` réutilisé, `+0 KB` VRAM, `0 DC/frame` via invariant Z-only, `~0.3–1.7 ms` re-bake, priorité empreinte écran `(R/dist) × frustum` + hystérésis `×1.15`, blend `0.25 s` in / `0.15 s` out sur `BOSS_APPROACH`, `heroDBias = 0.05/far` vs corridor `0.10 m/far` D24 & `0.16 m/far` D16, suivi intentionnel `activeCamera` en F6, sonde `task probe:shadows:hero`, F6 / RoleViz) et les métriques de frontière (`±3 px` MAE).
 
 ---
 

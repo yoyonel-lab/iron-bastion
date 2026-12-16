@@ -151,6 +151,9 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
       float bRad = bMode < -0.001 ? 1.65 : 2.55;
       float bLit = _sampleBossShadowPCF(bp.xy, bp.z - uBossShadowParams.z * (1.0 + slopeFactor * 2.2), uBossShadowTexelSize * (bRad * rMul), effPcf, rot);
       float bEdge = smoothstep(0.0, 0.05, bp.x) * smoothstep(0.0, 0.05, 1.0 - bp.x) * smoothstep(0.0, 0.05, bp.y) * smoothstep(0.0, 0.05, 1.0 - bp.y);
+      // Hero Focus (bMode < 0) bakes the FULL shadowScene (incl. neighbor Sea Stacks with 70-105m sun headroom),
+      // so mix() replaces 15.6cm corridor texel bloat with crisp 5.9cm edges; Boss (bMode > 0) renders only the
+      // Boss proxy and must combine additively via min() to preserve static corridor shadows.
       if (bMode < -0.001) {
         float bFac = mix(1.0, bLit, clamp(strength * distFade, 0.0, 1.0));
         factor = mix(factor, bFac, clamp((-bMode) * bEdge, 0.0, 1.0));
@@ -902,6 +905,14 @@ export function createStaticShadowSystem(renderer, settings) {
       activeSpec.enabled &&
       wfFade > 0.01 &&
       settings?.heroFocusShadow !== false;
+    const prevHero = bossPass.getHeroSlot();
+    const allowFadeOut =
+      !canHero &&
+      Boolean(prevHero) &&
+      activeSpec.enabled &&
+      wfFade > 0.01 &&
+      settings?.heroFocusShadow !== false &&
+      !forceBake;
     const bCfg = {
       enabled: activeSpec.enabled && wfFade > 0.01,
       mapSize: activeSpec.bossMapSize,
@@ -911,12 +922,16 @@ export function createStaticShadowSystem(renderer, settings) {
       canyonBoss,
       boaBoss,
       plateauY: py,
-      preserveHeroFocus: canHero,
+      preserveHeroFocus: canHero || allowFadeOut,
     };
     const bRes = bossPass.update(bCfg);
-    if (bRes.active || !canHero) return bRes;
-    const hero = pickHeroFocusTarget(rec, camera, alpha, bossPass.getHeroSlot());
-    if (!hero) return bossPass.deactivate();
+    if (bRes.active) return bRes;
+    if (!canHero) return allowFadeOut ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha)) : bRes;
+    const hero = pickHeroFocusTarget(rec, camera, alpha, prevHero);
+    if (!hero)
+      return prevHero && !forceBake
+        ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha))
+        : bossPass.deactivate();
     const spatialFade = computeHeroSpatialFade(hero.currentZ, hero.dist, hero.frustumWeight);
     if (spatialFade <= 0.005) return bossPass.deactivate();
     return bossPass.updateHeroFocus({

@@ -314,7 +314,7 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   s1[0].approachCleared = true;
   assert.equal(sys.update({ state, boss: boss1 }), true);
   assert.equal(renderer.getMetrics().renderCalls, callsBeforeApproach + 1);
-  assert.equal(sys.getStats().heroFocusActive, false);
+  assert.ok(!sys.getStats().heroFocusActive || sys.getStats().heroFocusFade < 1);
   assert.ok(sys.getStats().lastBakeTriangles > 0);
   assert.ok(sys.getStats().vramKB > 0);
   assert.equal(sys.update({ state, boss: boss1 }), false);
@@ -956,6 +956,8 @@ test('Hero Focus 1-Slot: S1/S2/S3 activation, 0-DC cruise, smooth switch fade, t
   assert.ok(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x < 0);
 
   const callsBeforeCruise = renderer.getMetrics().renderCalls;
+  const probePt = new THREE.Vector3(hA.currPos.x, 0, hA.currPos.z);
+  const ndcBefore = probePt.clone().applyMatrix4(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMatrix.value);
   for (const it of s1) {
     it.prevPos.z += 4;
     it.currPos.z += 4;
@@ -963,6 +965,11 @@ test('Hero Focus 1-Slot: S1/S2/S3 activation, 0-DC cruise, smooth switch fade, t
   }
   sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
   assert.equal(renderer.getMetrics().renderCalls, callsBeforeCruise, 'cruise must incur 0 new bakes');
+  // Z-translation invariant: shifting world point by +4m Z projects to exact same NDC as before scroll
+  const ndcAfter = new THREE.Vector3(hA.currPos.x, 0, hA.currPos.z).applyMatrix4(
+    SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMatrix.value
+  );
+  assert.ok(ndcAfter.distanceTo(ndcBefore) < 1e-5, 'uBossShadowMatrix must track Z scroll exactly');
 
   // 2) Switch to distinct S1 hero -> 1 re-bake + temporal fade-in + forceBake snap
   sys.update({ state, boss: boss1, camera: mkCam(hB.currPos.x, hB.currPos.z) });
@@ -974,35 +981,43 @@ test('Hero Focus 1-Slot: S1/S2/S3 activation, 0-DC cruise, smooth switch fade, t
   sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z), forceBake: true });
   assert.ok(sys.getStats().heroFocusFade > 0.9, 'forceBake snaps switch blend to 1');
 
-  // 3) S2 (bridge) & S3 (carbet/junglearch) activation
+  // 3) S2 (bridge) & S3 (carbet/junglearch) activation (hard assertions)
   const s2Hero = s2.find((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
-  if (s2Hero) {
-    state.level = 2;
-    sys.update({ state, camera: mkCam(s2Hero.currPos.x, s2Hero.currPos.z) });
-    assert.equal(sys.getStats().heroFocusActive, true);
-    assert.equal(sys.getStats().heroFocusKind, 'bridge');
-  }
-  const s3Hero = s3.find((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
-  if (s3Hero) {
-    state.level = 3;
-    sys.update({ state, camera: mkCam(s3Hero.currPos.x, s3Hero.currPos.z) });
-    assert.equal(sys.getStats().heroFocusActive, true);
-    assert.ok(HERO_FOCUS_KINDS.has(sys.getStats().heroFocusKind));
-  }
+  assert.ok(s2Hero, 'expected at least 1 S2 bridge hero in focus window');
+  state.level = 2;
+  sys.update({ state, camera: mkCam(s2Hero.currPos.x, s2Hero.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, true);
+  assert.equal(sys.getStats().heroFocusKind, 'bridge');
 
-  // 4) Toggle heroFocusShadow=false deactivates cleanly
+  const s3Hero = s3.find((it) => HERO_FOCUS_KINDS.has(it.kind) && it.currPos.z > -260 && it.currPos.z < 10);
+  assert.ok(s3Hero, 'expected at least 1 S3 hero in focus window');
+  state.level = 3;
+  sys.update({ state, camera: mkCam(s3Hero.currPos.x, s3Hero.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, true);
+  assert.ok(HERO_FOCUS_KINDS.has(sys.getStats().heroFocusKind));
+
+  // 4) Smooth 0.15s fade-out on Phase 1 -> Phase 2 (BOSS_APPROACH) when Boss shadow not yet active
   state.level = 1;
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z), forceBake: true });
+  const preFade = sys.getStats().heroFocusFade;
+  assert.ok(preFade > 0.9);
+  state.fsm.activePhase = 2;
+  state.bossApproachActive = true;
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.ok(sys.getStats().heroFocusFade < preFade, 'BOSS_APPROACH must start smooth fade-out');
+  for (let i = 0; i < 30; i++) sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
+  assert.equal(sys.getStats().heroFocusActive, false);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0);
+
+  // 5) Toggle heroFocusShadow=false deactivates immediately
+  state.fsm.activePhase = 1;
+  state.bossApproachActive = false;
+  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z), forceBake: true });
+  assert.equal(sys.getStats().heroFocusActive, true);
   settings.heroFocusShadow = false;
   sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
   assert.equal(sys.getStats().heroFocusActive, false);
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0);
-
-  // 5) Clean handoff to Phase 2 (BOSS_APPROACH)
-  settings.heroFocusShadow = true;
-  state.fsm.activePhase = 2;
-  state.bossApproachActive = true;
-  sys.update({ state, boss: boss1, camera: mkCam(hA.currPos.x, hA.currPos.z) });
-  assert.equal(sys.getStats().heroFocusActive, false);
 
   sys.dispose();
 });

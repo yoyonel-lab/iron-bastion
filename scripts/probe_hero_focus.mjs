@@ -23,7 +23,29 @@ import {
 
 const SPAN_Z = CORRIDOR_SHADOW_MAX_Z - CORRIDOR_SHADOW_MIN_Z;
 const CAM = { camX: 0, camY: 12, camZ: 4, fx: 0, fy: 0, fz: -1, tanHalfH: Math.tan(Math.PI / 6) * (16 / 9) };
+const PROJ_CAM = new THREE.PerspectiveCamera(60, 16 / 9, 1, 400);
+PROJ_CAM.position.set(CAM.camX, CAM.camY, CAM.camZ);
+PROJ_CAM.lookAt(CAM.camX, CAM.camY, CAM.camZ - 10);
+PROJ_CAM.updateMatrixWorld(true);
+PROJ_CAM.updateProjectionMatrix();
+const _projCorner = new THREE.Vector3();
 const [TEXEL_HERO_CM, TEXEL_CORRIDOR_CM] = [5.9, 15.6];
+
+function computeProjectedViewportArea(minX, minY, minZ, maxX, maxY, maxZ) {
+  let [x0, y0, x1, y1, inFront] = [1, 1, -1, -1, 0];
+  for (let i = 0; i < 8; i++) {
+    _projCorner.set(i & 1 ? maxX : minX, i & 2 ? maxY : minY, i & 4 ? maxZ : minZ);
+    if (_projCorner.z < CAM.camZ - 1) inFront++;
+    _projCorner.project(PROJ_CAM);
+    if (_projCorner.z > 1) continue;
+    [x0, x1] = [Math.min(x0, _projCorner.x), Math.max(x1, _projCorner.x)];
+    [y0, y1] = [Math.min(y0, _projCorner.y), Math.max(y1, _projCorner.y)];
+  }
+  if (!inFront) return 0;
+  const [cx0, cx1] = [Math.max(-1, x0), Math.min(1, x1)];
+  const [cy0, cy1] = [Math.max(-1, y0), Math.min(1, y1)];
+  return cx1 > cx0 && cy1 > cy0 ? ((cx1 - cx0) * (cy1 - cy0)) / 4 : 0;
+}
 
 function extractHeroes(sceneryList) {
   const box = new THREE.Box3();
@@ -35,12 +57,19 @@ function extractHeroes(sceneryList) {
     box.setFromObject(slot.mesh);
     box.getBoundingSphere(sphere);
     const radius = Math.max(4, Number.isFinite(sphere.radius) ? sphere.radius : 10);
+    const z0 = slot.currPos?.z ?? slot.mesh.position.z;
     heroes.push({
       slot,
       kind: slot.kind,
       x: slot.currPos?.x ?? slot.mesh.position.x,
       y: slot.currPos?.y ?? slot.mesh.position.y,
-      z0: slot.currPos?.z ?? slot.mesh.position.z,
+      z0,
+      minX: box.min.x,
+      maxX: box.max.x,
+      minY: box.min.y,
+      maxY: box.max.y,
+      relMinZ: box.min.z - z0,
+      relMaxZ: box.max.z - z0,
       radius,
     });
   }
@@ -88,7 +117,8 @@ function buildFrameCandidates(heroes, step) {
   const cands = heroes.map((h) => {
     const z = wrapZ(h.z0 + step);
     const vis = scoreHeroFocusCandidate({ sx: h.x, sy: h.y, sz: z, radius: h.radius, ...CAM, isPrev: false });
-    const solidAngleW = vis ? vis.footprint * vis.footprint * vis.frustumWeight : 0;
+    // Independent oracle: true PerspectiveCamera NDC viewport area of the hero's world AABB
+    const solidAngleW = computeProjectedViewportArea(h.minX, h.minY, z + h.relMinZ, h.maxX, h.maxY, z + h.relMaxZ);
     const item = { ...h, z, vis, solidAngleW };
     totalVisW += solidAngleW;
     if (solidAngleW > (oracle?.solidAngleW || 0)) oracle = item;
