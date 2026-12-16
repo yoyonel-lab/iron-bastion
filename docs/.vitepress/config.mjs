@@ -159,6 +159,14 @@ export default withMermaid(
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             {
+              text: 'Audit Ombres, Raytracing BVH & Pistes ROI',
+              link: '/explanation/ombres-raytracing-groundtruth-et-pistes',
+            },
+            {
+              text: 'Métriques Frontière RT 16 SPP (30 Preuves)',
+              link: '/explanation/audit-metriques-frontiere-ombres-16spp',
+            },
+            {
               text: 'Cache Texture GPU & Méthodologie Bench',
               link: '/explanation/gpu-cache-texture-et-methodologie-bench',
             },

@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="1116" height="426" rx="16" fill="url(#bg4)" stroke="#1e293b" stroke-width="2"/>
+  <text x="28" y="36" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="18" font-weight="700">Matrice ROI &amp; Densité de Texels — Priorisation Technique</text>
+  <text x="28" y="56" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="12">Impact visuel + budget mobile Mali-G610 120 Hz vs coût d'implémentation, VRAM et maintenance</text>
+
+  <!-- LEFT PANEL: ROI Quadrant -->
+  <rect x="24" y="74" width="540" height="332" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="42" y="100" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="13.5" font-weight="700">Matrice Impact / Coût (Zone Verte = Meilleur ROI)</text>
+  <rect x="74" y="114" width="468" height="248" rx="8" fill="#09111f" stroke="#1e293b"/>
+  <!-- Best ROI quadrant shading -->
+  <rect x="74" y="114" width="234" height="124" fill="#064e3b" fill-opacity="0.24"/>
+  <line x1="308" y1="114" x2="308" y2="362" stroke="#334155" stroke-dasharray="4 4"/>
+  <line x1="74" y1="238" x2="542" y2="238" stroke="#334155" stroke-dasharray="4 4"/>
+  <text x="84" y="132" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="10" font-weight="700">ZONE ROI MAX (Fort impact · Faible coût)</text>
+
+  <!-- Axes labels -->
+  <text x="308" y="386" text-anchor="middle" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11">Coût total (VRAM + Shaders + Maintenance) →</text>
+  <text x="46" y="238" text-anchor="middle" fill="#94a3b8" font-family="Inter,system-ui,sans-serif" font-size="11" transform="rotate(-90 46 238)">Impact Visuel &amp; Perf Mobile ↑</text>
+
+  <!-- Plot points -->
+  <!-- Hero Focus Var 1 (#1 Next) -->
+  <circle cx="118" cy="154" r="9.5" fill="#10b981" stroke="#ffffff" stroke-width="2"/>
+  <text x="134" y="152" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">1. Hero Focus (uBossShadowMap)</text>
+  <text x="134" y="166" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="9.5">+0 VRAM · 3× plus fin (5.2 cm)</text>
+
+  <!-- Option C BVH Water (#2 Next) -->
+  <circle cx="256" cy="190" r="9" fill="#38bdf8" stroke="#ffffff" stroke-width="1.8"/>
+  <text x="272" y="188" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="11.5" font-weight="700">2. Option C (BVH R8 Eau)</text>
+  <text x="272" y="202" fill="#bae6fd" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Soft shadow eau + gain Mali-G610</text>
+
+  <!-- PR #131 (Done) -->
+  <circle cx="106" cy="212" r="7.5" fill="#34d399" stroke="#f1f5f9" stroke-width="1.5"/>
+  <text x="120" y="210" fill="#6ee7b7" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">PR #131 (Fait)</text>
+  <text x="120" y="224" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">partMats + bias monde</text>
+
+  <!-- Hero Focus Atlas Var 2 (#3) -->
+  <circle cx="332" cy="232" r="8" fill="#a855f7" stroke="#f1f5f9" stroke-width="1.5"/>
+  <text x="346" y="230" fill="#d8b4fe" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">3. Atlas Archétypes 1024²</text>
+  <text x="346" y="244" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">+2–4 MB VRAM · multi-héros</text>
+
+  <!-- Option D PCSS Runtime -->
+  <circle cx="386" cy="280" r="7.5" fill="#f59e0b" stroke="#f1f5f9" stroke-width="1.2"/>
+  <text x="400" y="278" fill="#fde68a" font-family="Inter,system-ui,sans-serif" font-size="11">4. Option D (PCSS GPU)</text>
+  <text x="400" y="292" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Trop lourd Mali-G610</text>
+
+  <!-- Option B UV2 per-entity -->
+  <circle cx="494" cy="336" r="7.5" fill="#f43f5e" stroke="#f1f5f9" stroke-width="1.2"/>
+  <text x="480" y="332" text-anchor="end" fill="#fda4af" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">Option B (UV2 entités)</text>
+  <text x="480" y="346" text-anchor="end" fill="#94a3b8" font-family="DejaVu Sans Mono,monospace" font-size="9.5">Casse instancing &amp; 3D</text>
+
+  <!-- RIGHT PANEL: Texel Precision & Water Taps Bars -->
+  <rect x="582" y="74" width="514" height="332" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="600" y="100" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="13.5" font-weight="700">Finesse Texel sur Oil Rig S1 (↓ plus fin = moins d'aliasing)</text>
+
+  <!-- Bars -->
+  <rect x="600" y="118" width="478" height="148" rx="10" fill="#09111f"/>
+  <text x="614" y="142" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">MOBILE Corridor (512×1024)</text>
+  <rect x="786" y="130" width="214" height="16" rx="4" fill="#f43f5e"/>
+  <text x="1068" y="142" text-anchor="end" fill="#fda4af" font-family="DejaVu Sans Mono,monospace" font-size="11" font-weight="700">31.2 cm</text>
+
+  <text x="614" y="174" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">HIGH Corridor (1024×2048)</text>
+  <rect x="786" y="162" width="107" height="16" rx="4" fill="#f59e0b"/>
+  <text x="1068" y="174" text-anchor="end" fill="#fde68a" font-family="DejaVu Sans Mono,monospace" font-size="11" font-weight="700">15.6 cm</text>
+
+  <text x="614" y="206" fill="#6ee7b7" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">Hero Focus 512² (uBossSlot)</text>
+  <rect x="786" y="194" width="36" height="16" rx="4" fill="#34d399"/>
+  <text x="1068" y="206" text-anchor="end" fill="#6ee7b7" font-family="DejaVu Sans Mono,monospace" font-size="11" font-weight="700">5.2 cm (3×)</text>
+
+  <text x="614" y="238" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">Hero Focus 1024² (ULTRA)</text>
+  <rect x="786" y="226" width="19" height="16" rx="4" fill="#38bdf8"/>
+  <text x="1068" y="238" text-anchor="end" fill="#7dd3fc" font-family="DejaVu Sans Mono,monospace" font-size="11" font-weight="700">2.7 cm (5.8×)</text>
+
+  <!-- Water taps panel -->
+  <text x="600" y="290" fill="#f1f5f9" font-family="Inter,system-ui,sans-serif" font-size="13.5" font-weight="700">Coût Fragment Eau Mali-G610 (Option C BVH R8 ↓)</text>
+  <rect x="600" y="302" width="478" height="88" rx="10" fill="#09111f"/>
+  <text x="614" y="330" fill="#cbd5e1" font-family="Inter,system-ui,sans-serif" font-size="11">Actuel (PCF Poisson 4 taps)</text>
+  <rect x="786" y="318" width="180" height="16" rx="4" fill="#f59e0b"/>
+  <text x="1068" y="330" text-anchor="end" fill="#fde68a" font-family="DejaVu Sans Mono,monospace" font-size="11">4 taps + mat4</text>
+
+  <text x="614" y="366" fill="#7dd3fc" font-family="Inter,system-ui,sans-serif" font-size="11" font-weight="700">Option C (BVH R8 Soft)</text>
+  <rect x="786" y="354" width="45" height="16" rx="4" fill="#38bdf8"/>
+  <text x="1068" y="366" text-anchor="end" fill="#7dd3fc" font-family="DejaVu Sans Mono,monospace" font-size="11" font-weight="700">1 tap R8 (-75%)</text>
+</svg>

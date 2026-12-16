@@ -9,6 +9,8 @@ Architecture complète des **ombres portées** d'**Iron Bastion** :
 > **Inspecter en direct dans le Labo 3D** : ouvrez [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md) et basculez **`Off / On (PCF) / Masque (Debug)`** pour voir les ombres des plateformes, ponts et arches balayer l'eau et l'Arwing en temps réel.
 >
 > **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Static Shadows*, *Shadow Strength*, *Shadow Debug View*), **`task play:shadows`** (`?shadowDebug=1`), ou ouvrez le **Shadow Inspector complet (`F6`)** via **`task play:shadow-debug`** (`?shadowInspector=1&noattract=1`).
+>
+> **Audit PR #131, Ground Truth Raytracé (BVH) & Pistes ROI** : voir [Audit Ombres S1–S3, Ground Truth Raytracé (BVH) & Pistes d'Évolution](./ombres-raytracing-groundtruth-et-pistes.md) pour la validation 16 vues (`98.45 %` Match) et la feuille de route **Hero Focus / Option C BVH `R8`**.
 
 ---
 
