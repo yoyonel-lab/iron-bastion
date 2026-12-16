@@ -703,6 +703,58 @@ test('R6 contactAo: skips redundant GPU uploads while simFrozen (PAUSED_PHOTO) a
   assert.equal(uploads, 4, 'unfreezing resumes per-frame updates');
 });
 
+test('R6 contactAo hardening: pushEnemy floorY respect & updateArwing plateauY waterfall drop attenuation', () => {
+  const scene = new THREE.Scene();
+  const textures = buildTextures({ size: 64 });
+  const settings = { aoMode: 2, aoIntensity: 1.0 };
+  const ao = createContactAoSystem(scene, textures.contactAoMap, settings);
+  const arwing = createArwingRig(textures);
+  const arenas = createWorldArenas(scene, textures);
+
+  // 1) pushEnemy respects finite e.floorY (enemy at y = 2, floorY = 0 gets a contact blob even when state.plateauY = 14)
+  const enemy = {
+    kind: 'crawler',
+    mesh: { visible: true, position: new THREE.Vector3(0, 2, -10) },
+    floorY: 0,
+    baseScale: 1,
+  };
+  const pool = { activeCount: 1, activeIndices: [0], slots: [enemy] };
+  arenas.enemyPoolList = [pool];
+
+  const state = { level: 1, plateauY: 14, fsm: { current: 'CORRIDOR_PLAY' } };
+  arwing.shipRoot.visible = false;
+
+  ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  const stats = ao.getStats();
+  assert.equal(stats.enemyCount, 1, 'enemy with floorY=0 must generate contact blob despite plateauY=14');
+
+  // 2) updateArwing in level: 3 attenuates to arwingActive === false mid-waterfall drop (plateauY = 7, ship.y = 11)
+  // while remaining active at plateauY = 14 (ship.y = 18) and plateauY = 0 (ship.y = 4)
+  arwing.shipRoot.visible = true;
+  state.level = 3;
+
+  // Case A: plateauY = 14, ship.y = 18 (alt = 4) -> active
+  state.plateauY = 14;
+  arwing.shipRoot.position.set(0, 18, 0);
+  arwing.shipRoot.updateMatrixWorld(true);
+  ao.update({ arwing, arenas: { enemyPoolList: [] }, state, shadowsEnabled: false });
+  assert.equal(ao.getStats().arwingActive, true);
+
+  // Case B: mid-waterfall drop: plateauY = 7, ship.y = 11 -> arwingActive === false
+  state.plateauY = 7;
+  arwing.shipRoot.position.set(0, 11, 0);
+  arwing.shipRoot.updateMatrixWorld(true);
+  ao.update({ arwing, arenas: { enemyPoolList: [] }, state, shadowsEnabled: false });
+  assert.equal(ao.getStats().arwingActive, false);
+
+  // Case C: plateauY = 0, ship.y = 4 (alt = 4) -> active
+  state.plateauY = 0;
+  arwing.shipRoot.position.set(0, 4, 0);
+  arwing.shipRoot.updateMatrixWorld(true);
+  ao.update({ arwing, arenas: { enemyPoolList: [] }, state, shadowsEnabled: false });
+  assert.equal(ao.getStats().arwingActive, true);
+});
+
 test('Per-Pixel BVH AO Atlas: UV2 unwrap, R8 extraction, inspectGroupVertexAO rays, and hydration', async () => {
   const tex = buildTextures({ size: 64 });
   const mats = createMaterialLibrary(tex, { value: 0 });

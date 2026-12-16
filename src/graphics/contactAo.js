@@ -111,12 +111,17 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
   function updateArwing(arwing, state, sy, shadows) {
     if (!arwing?.shipRoot?.visible || !getStateCaps(state.fsm?.current).shipVisible) return;
     const sp = arwing.shipRoot.position;
+    const dropFade =
+      state?.level === 3 && sy > 0.05 && sy < 13.95
+        ? Math.max(1 - clamp(sy / 2.2, 0, 1), clamp((sy - 11.8) / 2.2, 0, 1))
+        : 1;
+    if (dropFade <= 0.01) return;
     const raw = sp.y - sy;
     const sf = subFadeOf(raw);
     if (sf <= 0.01 || raw > 18.5) return;
     const alt = Math.max(0, raw);
     const spR = 1 + alt * 0.085;
-    const atten = Math.exp(-alt * 0.13) * (1 - clamp((alt - 13.5) / 5, 0, 1)) * sf;
+    const atten = Math.exp(-alt * 0.13) * (1 - clamp((alt - 13.5) / 5, 0, 1)) * sf * dropFade;
     const op = clamp(0.68 * atten * (shadows ? 0.58 : 1), 0, 0.7);
     if (
       pushBlob(
@@ -136,7 +141,8 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const key = e.kind === 'wasp' ? (e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan') : e.kind;
     const [spec, ep] = [ENEMY_CONTACT_SPECS[key], e.mesh.position];
     if (!spec || ep.z < -240 || ep.z > 24) return;
-    const raw = ep.y - sy;
+    const floorY = Number.isFinite(e.floorY) ? e.floorY : sy;
+    const raw = ep.y - floorY;
     const sf = subFadeOf(raw);
     if (sf <= 0.01 || raw > spec.maxAlt) return;
     const alt = Math.max(0, raw);
@@ -144,7 +150,7 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const atten =
       Math.exp(-alt * 0.17) * (1 - clamp((alt - spec.maxAlt * 0.72) / (spec.maxAlt * 0.28), 0, 1)) * sf;
     const op = clamp(spec.peakOp * atten, 0, 0.62);
-    if (pushBlob(ep.x + alt * shiftX, sy, ep.z + alt * shiftZ, spec.rx * spR, spec.rz * spR, op))
+    if (pushBlob(ep.x + alt * shiftX, floorY, ep.z + alt * shiftZ, spec.rx * spR, spec.rz * spR, op))
       stats.enemyCount++;
   }
   function update({ arwing, arenas, state, shadowsEnabled = false }) {

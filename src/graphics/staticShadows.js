@@ -241,6 +241,7 @@ function applyOrthoFit(cam, b, uMid, vMid, spanU, spanV, mapW, mapH, camZ, far) 
 }
 function pushBoxCorners(box, b, uvPts, zBnd) {
   const { min, max } = box;
+  if (max.y > zBnd[2]) zBnd[2] = max.y;
   for (let m = 0; m < 8; m++) {
     const [x, y, z] = [m & 1 ? max.x : min.x, m & 2 ? max.y : min.y, m & 4 ? max.z : min.z];
     uvPts.push({
@@ -252,16 +253,22 @@ function pushBoxCorners(box, b, uvPts, zBnd) {
     if (lz > zBnd[1]) zBnd[1] = lz;
   }
 }
-export function fitOrientedArenaOrthoCamera(camera, basis, worldBoxes, { mapWidth = 1024, mapHeight = 2048 }) {
-  const [uvPts, zBnd] = [[], [Infinity, -Infinity]];
+export function fitOrientedArenaOrthoCamera(
+  camera,
+  basis,
+  worldBoxes,
+  { mapWidth = 1024, mapHeight = 2048, floorY = 0 } = {}
+) {
+  const [uvPts, zBnd] = [[], [Infinity, -Infinity, floorY + 4]];
   for (const box of worldBoxes) pushBoxCorners(box, basis, uvPts, zBnd);
   const obb = computeMinAreaObb2D(uvPts, mapWidth / Math.max(1, mapHeight));
-  const [spanU, spanV, camZ] = [obb.spanU + 6, obb.spanV + 6, zBnd[1] + 4];
+  const [spanU, spanV, camZ] = [obb.spanU + 4, obb.spanV + 4, zBnd[1] + 4];
   const rb = rotateLightBasis(basis, obb.angle);
+  const rayDrop = Math.max(4, zBnd[2] - floorY) / Math.max(0.25, basis.zBack.y);
   const [uM, vM, far] = [
     (obb.uMin + obb.uMax) * 0.5,
     (obb.vMin + obb.vMax) * 0.5,
-    Math.max(24, camZ - (zBnd[0] - 4)),
+    Math.max(24, camZ - (zBnd[0] - rayDrop - 4)),
   ];
   const { texelU, texelV } = applyOrthoFit(camera, rb, uM, vM, spanU, spanV, mapWidth, mapHeight, camZ, far);
   const obbEfficiency = obb.obbArea / Math.max(1e-4, obb.axisAlignedArea);
@@ -549,22 +556,25 @@ export function syncStaticShadowUniforms(settings, shadowDebug = null) {
   if (shadowDebug !== null) U.uStaticShadowParams.value.w = shadowDebug ? 1 : 0;
   return spec;
 }
+const pushArenaBox = (boxes, localBox, mat) => {
+  const wb = localBox.clone().applyMatrix4(mat);
+  if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
+};
 function collectArenaTightWorldBoxes(rec, py) {
-  const boxes = [new THREE.Box3(new THREE.Vector3(-44, py - 1, -145), new THREE.Vector3(44, py + 14, 24))];
+  const boxes = [];
   for (const b of rec.batches) {
     if (!b.inst.visible || b.inst.count <= 0) continue;
     for (let k = 0; k < b.inst.count; k++) {
       b.inst.getMatrixAt(k, _tmpMat4);
-      const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
-      if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
+      pushArenaBox(boxes, b.localBox, _tmpMat4);
     }
   }
   for (const ex of rec.extras) {
-    if (!ex.mesh.visible) continue;
-    const wb = ex.localBox.clone().applyMatrix4(ex.mesh.matrixWorld);
-    if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
+    if (ex.mesh.visible) pushArenaBox(boxes, ex.localBox, ex.mesh.matrixWorld);
   }
-  return boxes;
+  return boxes.length
+    ? boxes
+    : [new THREE.Box3(new THREE.Vector3(-44, py - 1, -145), new THREE.Vector3(44, py + 14, 24))];
 }
 function collectPeriodicTightBounds(rec, py, rt) {
   let [minX, maxX, minY, maxY] = [-36, 36, py - 1, py + 12];
@@ -580,8 +590,8 @@ function collectPeriodicTightBounds(rec, py, rt) {
   const out = {
     minX: Math.max(-56, minX),
     maxX: Math.min(46, maxX),
-    minY: Math.max(py - 2, minY),
-    maxY: Math.min(py + 38, maxY),
+    minY: Math.max(-2, minY),
+    maxY: Math.min(Math.max(py, 14) + 38, maxY),
   };
   return Object.assign(out, {
     minZ: CORRIDOR_SHADOW_MIN_Z,
@@ -629,18 +639,22 @@ function populateBatchInstances(batch, periodic, alpha) {
   }
   return count;
 }
-function computeWaterfallFade(level, phase, state, rec) {
-  if (level !== 3 || phase !== 1) return 1.0;
-  const wfZ = rec.sceneryList?.waterfallRig?.currPos?.z ?? -9999;
-  if (wfZ <= -285) return 1.0;
-  if (wfZ < -235) return 1.0 - clamp((wfZ + 285) / 50, 0, 1);
-  return (state?.plateauY ?? 0) > 0.05 || wfZ < 32 ? 0.0 : clamp((wfZ - 32) / 28, 0, 1);
+function resolveLowerBasinBucket(level, periodic, sceneryList) {
+  if (level !== 3 || !periodic || !Array.isArray(sceneryList)) return 0;
+  let [lower, total] = [0, 0];
+  for (const s of sceneryList) {
+    if (!s || s.kind === 'waterfall' || s.approachCleared) continue;
+    total++;
+    if ((s.currPos?.y ?? 0) < 7) lower++;
+  }
+  if (!lower) return 0;
+  return lower >= total ? 99 : 1 + Math.floor((lower - 1) / 6);
 }
 function resolveClearedBucket(sceneryList, periodic, fsmState, approach) {
   if (!periodic || (!approach && fsmState !== 'BOSS_APPROACH' && fsmState !== 'BOSS_REVEAL')) return 0;
   let c = 0;
   if (Array.isArray(sceneryList)) for (const s of sceneryList) if (s?.approachCleared) c++;
-  return !c ? 0 : fsmState === 'BOSS_REVEAL' ? c : 1 + Math.floor((c - 1) / 4);
+  return !c ? 0 : 1 + Math.floor((c - 1) / 8);
 }
 const ZERO_STATS =
   'bakesTotal lastBakeMs lastBakeDrawCalls lastBakeInstances lastBakeTriangles texelU texelV scrollDeltaZ activeLevel activePhase frameDrawCalls frameTriangles frameObjects vramKB bossShadowDrawCalls bossShadowTriangles bossShadowObjects bossShadowMs'.split(
@@ -763,6 +777,7 @@ export function createStaticShadowSystem(
       : fitOrientedArenaOrthoCamera(shadowCamera, basis, collectArenaTightWorldBoxes(rec, plateauY), {
           mapWidth: renderTarget.width,
           mapHeight: renderTarget.height,
+          floorY: plateauY,
         });
     U.uStaticShadowMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
     const maxTexel = Math.max(fit.texelU, fit.texelV);
@@ -852,9 +867,10 @@ export function createStaticShadowSystem(
       fsmState,
       Boolean(state?.bossApproachActive)
     );
+    const lowerB = resolveLowerBasinBucket(level, isScrolling, rec.sceneryList);
     const bd = rec.sceneryList?.bossBackdrop;
     const bdReady = bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265) ? 1 : 0;
-    return `${level}:${+isScrolling}:${+arenaSettled}:${py}:${cleared}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
+    return `${level}:${+isScrolling}:${+arenaSettled}:${py}:${cleared}:${lowerB}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
   }
   function computeHeroSpatialFade(sz, dist, frustumWeight) {
     const farIn = _sstep(CORRIDOR_SHADOW_MIN_Z + 5, CORRIDOR_SHADOW_MIN_Z + 25, sz);
@@ -943,14 +959,14 @@ export function createStaticShadowSystem(
       isScrolling &&
       bakedPeriodic &&
       activeSpec.enabled &&
-      wfFade > 0.01 &&
+      wfFade > 0.35 &&
       settings?.heroFocusShadow !== false;
     const prevHero = bossPass.getHeroSlot();
     const allowFadeOut =
       !canHero &&
       Boolean(prevHero) &&
       activeSpec.enabled &&
-      wfFade > 0.01 &&
+      wfFade > 0.005 &&
       settings?.heroFocusShadow !== false &&
       !forceBake;
     const bCfg = {
@@ -973,7 +989,10 @@ export function createStaticShadowSystem(
         ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha))
         : bossPass.deactivate();
     const spatialFade = computeHeroSpatialFade(hero.currentZ, hero.dist, hero.frustumWeight);
-    if (spatialFade <= 0.005) return bossPass.deactivate();
+    if (spatialFade <= 0.005)
+      return prevHero && !forceBake
+        ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha))
+        : bossPass.deactivate();
     return bossPass.updateHeroFocus({
       enabled: true,
       mapSize: activeSpec.bossMapSize,
@@ -1033,7 +1052,7 @@ export function createStaticShadowSystem(
     const rec = sectorRecords.get(level);
     [stats.activeLevel, stats.activePhase] = [level, phase];
     if (!rec) return false;
-    const wfFade = (bakedWaterfallFade = stats.waterfallFade = computeWaterfallFade(level, phase, state, rec));
+    const wfFade = (bakedWaterfallFade = stats.waterfallFade = 1.0);
     const rawStr = Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72;
     U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1) * wfFade;
     const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
@@ -1092,6 +1111,11 @@ export function createStaticShadowSystem(
     resetState() {
       bakedKey = null;
       bakedPeriodic = false;
+      deferredBakeFrames = 0;
+      bakedAnchorZ = bakedAnchorAltZ = 0;
+      bakedWaterfallFade = stats.waterfallFade = 1;
+      lastWaterUpdateMs = 0;
+      U.uStaticShadowParams.value.x = 0;
       U.uStaticShadowScrollZ.value = U.uStaticShadowParams.value.y = stats.scrollDeltaZ = 0;
       recordBossStats(bossPass.deactivate());
     },
