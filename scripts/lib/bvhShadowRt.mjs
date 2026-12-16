@@ -392,11 +392,19 @@ export async function bakeWaterSoftShadowParallel(packed, spec, { workers = 8 } 
             outSab,
           },
         });
+        let settled = false;
         wk.once('message', () => {
+          settled = true;
           wk.terminate();
           resolve();
         });
-        wk.once('error', reject);
+        wk.once('error', (err) => {
+          settled = true;
+          reject(err);
+        });
+        wk.once('exit', (code) => {
+          if (!settled && code !== 0) reject(new Error(`BVH RT worker exited with code ${code}`));
+        });
       })
     );
   }
@@ -438,11 +446,19 @@ export async function renderBvhShadowParallel(
             meshSab,
           },
         });
+        let settled = false;
         wk.once('message', () => {
+          settled = true;
           wk.terminate();
           resolve();
         });
-        wk.once('error', reject);
+        wk.once('error', (err) => {
+          settled = true;
+          reject(err);
+        });
+        wk.once('exit', (code) => {
+          if (!settled && code !== 0) reject(new Error(`BVH RT worker exited with code ${code}`));
+        });
       })
     );
   }

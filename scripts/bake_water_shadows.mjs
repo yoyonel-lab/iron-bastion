@@ -19,7 +19,7 @@ import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { extractSectorTriangleScene, wrapCorridorZ } from '../src/graphics/giSceneExtractor.js';
-import { pickGiPhaseAnchorPair } from '../src/graphics/giSystem.js';
+import { pickPhaseAnchorPair } from '../src/graphics/staticShadows.js';
 import { WATER_SHADOW_SPEC, getWaterShadowAssetKey } from '../src/graphics/waterSoftShadows.js';
 import { packBvhToSharedBuffers, bakeWaterSoftShadowParallel, encodePngRgb } from './lib/bvhShadowRt.mjs';
 
@@ -46,7 +46,10 @@ const RAYS = Math.max(
 const SUN_RADIUS_DEG = Number.parseFloat(
   cliArgs['sun-radius-deg'] || String(WATER_SHADOW_SPEC.sunAngularRadiusDeg)
 );
-const WORKERS = Math.max(1, Number.parseInt(cliArgs.workers || String(Math.min(os.cpus().length, 10)), 10) || 4);
+const parsedWorkers = Number.parseInt(cliArgs.workers ?? '', 10);
+const WORKERS = Math.max(1, Number.isFinite(parsedWorkers) ? parsedWorkers : Math.min(os.cpus().length, 10));
+const GHOST_MARGIN = 95;
+const RT_LIB_PATH = path.join(HERE, 'lib/bvhShadowRt.mjs');
 const LOSSLESS = Boolean(cliArgs.lossless);
 const QUALITY = Math.max(50, Math.min(100, Number.parseInt(cliArgs.quality || '95', 10) || 95));
 
@@ -80,7 +83,7 @@ function encodeR8ToWebp(r8, width, height, outPath) {
   return fs.statSync(outPath).size;
 }
 
-function computeSourceHash(sectors) {
+function computeSourceHash(sectors, extractedByKey) {
   const h = crypto.createHash('sha256');
   h.update(
     JSON.stringify({
@@ -92,18 +95,28 @@ function computeSourceHash(sectors) {
       spanZ: WATER_SHADOW_SPEC.spanZ,
       rays: RAYS,
       sunRadiusDeg: SUN_RADIUS_DEG,
+      ghostMargin: GHOST_MARGIN,
     })
   );
+  h.update(fs.readFileSync(RT_LIB_PATH));
   for (const s of sectors) {
     h.update(`S${s.level}:${s.floorY}:${s.sceneryList.length}`);
-    for (const slot of s.sceneryList) {
-      if (!slot?.currPos) continue;
-      h.update(
-        `${slot.kind || ''}:${slot.currPos.x.toFixed(2)},${slot.currPos.y.toFixed(2)},${slot.currPos.z.toFixed(2)};`
-      );
+    for (const phase of [1, 2]) {
+      const ext = extractedByKey.get(getWaterShadowAssetKey(s.level, phase));
+      const b = ext.bvh.bounds;
+      const root = b.length >= 6 ? Array.from(b.subarray(0, 6), (v) => v.toFixed(2)).join(',') : 'empty';
+      h.update(`P${phase}:${ext.stats.solidTriangles}:${ext.bvh.nodeCount}:${root};`);
     }
   }
   return h.digest('hex').slice(0, 16);
+}
+
+function isValidWebpHeader(buf) {
+  return (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  );
 }
 
 function runCheckOnly(sourceHash) {
@@ -124,6 +137,13 @@ function runCheckOnly(sourceHash) {
       console.error(`Missing water shadow asset for ${key}: ${p}`);
       process.exit(1);
     }
+    const buf = fs.readFileSync(p);
+    if (buf.length !== entry.bytes || !isValidWebpHeader(buf)) {
+      console.error(
+        `Invalid or modified WebP asset for ${key}: ${p} (bytes=${buf.length}, expected=${entry.bytes})`
+      );
+      process.exit(1);
+    }
   }
   console.log(`Water soft shadows OK (hash=${sourceHash}, ${Object.keys(manifest.maps).length} maps).`);
 }
@@ -141,17 +161,10 @@ function summarizeR8Stats(r8) {
   };
 }
 
-async function bakeSectorPhase(sec, phase) {
+async function bakeSectorPhase(sec, phase, ext) {
   const key = getWaterShadowAssetKey(sec.level, phase);
   const file = `${key}_water_shadow.webp`;
   const outPath = path.join(OUT_DIR, file);
-  const ext = extractSectorTriangleScene(sec.sceneryList, {
-    level: sec.level,
-    floorY: sec.floorY,
-    arenaOnly: phase === 2,
-    includeGhostWraps: true,
-    ghostMargin: 95,
-  });
   const packed = packBvhToSharedBuffers(ext.bvh);
   const { ms, r8 } = await bakeWaterSoftShadowParallel(
     packed,
@@ -198,7 +211,22 @@ async function bakeSectorPhase(sec, phase) {
 async function main() {
   const tStart = performance.now();
   const sectors = buildCanonicalSectors();
-  const sourceHash = computeSourceHash(sectors);
+  const extractedByKey = new Map();
+  for (const sec of sectors) {
+    for (const phase of [1, 2]) {
+      extractedByKey.set(
+        getWaterShadowAssetKey(sec.level, phase),
+        extractSectorTriangleScene(sec.sceneryList, {
+          level: sec.level,
+          floorY: sec.floorY,
+          arenaOnly: phase === 2,
+          includeGhostWraps: true,
+          ghostMargin: GHOST_MARGIN,
+        })
+      );
+    }
+  }
+  const sourceHash = computeSourceHash(sectors, extractedByKey);
   if (CHECK_ONLY) return runCheckOnly(sourceHash);
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -222,13 +250,14 @@ async function main() {
 
   const rows = [];
   for (const sec of sectors) {
-    const [anchorSlot, anchorSlotAlt] = pickGiPhaseAnchorPair(sec.sceneryList);
+    const [anchorSlot, anchorSlotAlt] = pickPhaseAnchorPair(sec.sceneryList);
     manifest.anchors[`S${sec.level}`] = {
       anchorZ: anchorSlot ? +wrapCorridorZ(anchorSlot.currPos.z).toFixed(4) : 0,
       anchorAltZ: anchorSlotAlt ? +wrapCorridorZ(anchorSlotAlt.currPos.z).toFixed(4) : 0,
     };
     for (const phase of [1, 2]) {
-      const { key, entry, row } = await bakeSectorPhase(sec, phase);
+      const key = getWaterShadowAssetKey(sec.level, phase);
+      const { entry, row } = await bakeSectorPhase(sec, phase, extractedByKey.get(key));
       manifest.maps[key] = entry;
       rows.push(row);
     }

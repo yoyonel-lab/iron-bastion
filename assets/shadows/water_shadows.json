@@ -1,26 +1,91 @@
 {
-  "s1_p1": {
+  "version": 1,
+  "sourceHash": "e2af0477deb981d8",
+  "spec": {
     "width": 1024,
-    "height": 2048
+    "height": 2048,
+    "minX": -88,
+    "maxX": 88,
+    "minZ": -310,
+    "spanZ": 355,
+    "rays": 32,
+    "sunAngularRadiusDeg": 1.5,
+    "encoding": "webp-q95"
   },
-  "s1_p2": {
-    "width": 1024,
-    "height": 2048
+  "anchors": {
+    "S1": {
+      "anchorZ": -67,
+      "anchorAltZ": -235
+    },
+    "S2": {
+      "anchorZ": -20,
+      "anchorAltZ": -188
+    },
+    "S3": {
+      "anchorZ": -25,
+      "anchorAltZ": -193
+    }
   },
-  "s2_p1": {
-    "width": 1024,
-    "height": 2048
-  },
-  "s2_p2": {
-    "width": 1024,
-    "height": 2048
-  },
-  "s3_p1": {
-    "width": 1024,
-    "height": 2048
-  },
-  "s3_p2": {
-    "width": 1024,
-    "height": 2048
+  "maps": {
+    "s1_p1": {
+      "file": "s1_p1_water_shadow.webp",
+      "sector": 1,
+      "phase": 1,
+      "bytes": 192050,
+      "r8Sha256": "afe1ea5ffe55f398",
+      "solidTris": 20144,
+      "shadowPct": 47.06,
+      "penumbraPct": 17.99
+    },
+    "s1_p2": {
+      "file": "s1_p2_water_shadow.webp",
+      "sector": 1,
+      "phase": 2,
+      "bytes": 43716,
+      "r8Sha256": "bcc386c322213178",
+      "solidTris": 3872,
+      "shadowPct": 14.83,
+      "penumbraPct": 3.89
+    },
+    "s2_p1": {
+      "file": "s2_p1_water_shadow.webp",
+      "sector": 2,
+      "phase": 1,
+      "bytes": 70160,
+      "r8Sha256": "eab76c336f0e5943",
+      "solidTris": 17832,
+      "shadowPct": 80.52,
+      "penumbraPct": 6.55
+    },
+    "s2_p2": {
+      "file": "s2_p2_water_shadow.webp",
+      "sector": 2,
+      "phase": 2,
+      "bytes": 75130,
+      "r8Sha256": "b8abd38e400bce9a",
+      "solidTris": 8448,
+      "shadowPct": 79.04,
+      "penumbraPct": 7.53
+    },
+    "s3_p1": {
+      "file": "s3_p1_water_shadow.webp",
+      "sector": 3,
+      "phase": 1,
+      "bytes": 52314,
+      "r8Sha256": "06f4157eaf6bffc1",
+      "solidTris": 70802,
+      "shadowPct": 94.86,
+      "penumbraPct": 4.29
+    },
+    "s3_p2": {
+      "file": "s3_p2_water_shadow.webp",
+      "sector": 3,
+      "phase": 2,
+      "bytes": 126232,
+      "r8Sha256": "f747b90c687c5029",
+      "solidTris": 13032,
+      "shadowPct": 85.83,
+      "penumbraPct": 13.22
+    }
   }
 }

@@ -17,7 +17,6 @@ export const WATER_SHADOW_SPEC = Object.freeze({
   crossfadeSec: 0.85,
   maxCrossfadeStepSec: 0.05,
   assetDir: 'assets/shadows/',
-  vramBytesPerMap: 1024 * 2048,
 });
 
 export const normalizeWaterShadowSector = (level) => (level === 2 ? 2 : level === 3 ? 3 : 1);
@@ -51,6 +50,9 @@ export function buildWaterSoftShadowFragPars({
   const invSpanZ = (1 / WATER_SHADOW_SPEC.spanZ).toFixed(8);
   const minX = WATER_SHADOW_SPEC.minX.toFixed(1);
   const minZ = WATER_SHADOW_SPEC.minZ.toFixed(1);
+  // Signed protocol shared with PR #134 (bossShadows.js / staticShadows.js):
+  // uBossShadowParams.x < 0 => Hero Focus static caster (already baked at 32-ray R8 in water map -> skipped);
+  // uBossShadowParams.x > 0 => dynamic moving Boss proxy in Phase 2 (composited via min()).
   return `
 uniform sampler2D uWaterShadowMap; uniform sampler2D uWaterShadowMapAlt; uniform vec4 uWaterShadowParams;
 float evalWaterSoftShadowFactor(vec3 worldPos, float horizonDist) {

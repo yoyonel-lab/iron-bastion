@@ -447,7 +447,7 @@ function createShadowRenderTarget(w, h, depth24, renderer = null) {
   rt.texture.generateMipmaps = false;
   return rt;
 }
-function pickPhaseAnchorPair(sceneryList) {
+export function pickPhaseAnchorPair(sceneryList) {
   if (!Array.isArray(sceneryList)) return [null, null];
   const [outer, side, any] = [[], [], []];
   for (const s of sceneryList) {
@@ -999,7 +999,7 @@ export function createStaticShadowSystem(
       Math.abs(tuning.sunElevationDeg - STATIC_SHADOW_SPEC.elevationDeg) < 0.05;
     waterSoft.setEnabled(allowed);
     if (!allowed) return;
-    waterSoft.setTarget(level, phase === 2 && !state?.bossApproachActive ? 2 : 1, {
+    waterSoft.setTarget(level, phase === 2 || Boolean(state?.bossApproachActive) ? 2 : 1, {
       scrollDeltaZ: computeWaterScrollDeltaZ(rec, alpha),
       dtSec: effDtSec,
       instant: Boolean(forceBake),

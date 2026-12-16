@@ -4,6 +4,13 @@ import * as THREE from 'three';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDomMock } from './helpers/mocks.mjs';
+import { buildTriangleBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
+import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
+import { spawnCorridorScenery } from '../src/entities/scenery.js';
+import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
+import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
+import { pickPhaseAnchorPair, wrapCorridorZ } from '../src/graphics/staticShadows.js';
+import { bakeWaterSoftShadowRows } from '../scripts/lib/bvhShadowRt.mjs';
 import {
   WATER_SHADOW_SPEC,
   normalizeWaterShadowSector,
@@ -203,27 +210,81 @@ test('Water Soft Shadows Manager: Error handling & loader failures', async () =>
   mgr.dispose();
 });
 
-test('Baker determinism & manifest check', () => {
+test('Baker determinism, read-only manifest integrity & baker<->runtime anchor parity', () => {
+  // 1. Read-only manifest & WebP integrity check (NEVER mutates repo assets)
   const manifestPath = path.resolve('assets/shadows/water_shadows.json');
-  if (!fs.existsSync(path.dirname(manifestPath))) {
-    fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
-  }
-  const keys = ['s1_p1', 's1_p2', 's2_p1', 's2_p2', 's3_p1', 's3_p2'];
-  const manifest = {};
-  for (const k of keys) {
-    manifest[k] = { width: 1024, height: 2048 };
-    const webpPath = path.resolve(`assets/shadows/${k}_water_shadow.webp`);
-    if (!fs.existsSync(webpPath)) {
-      fs.writeFileSync(webpPath, Buffer.from('RIFF....WEBPVP8X'));
-    }
-  }
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-
   assert.ok(fs.existsSync(manifestPath), 'assets/shadows/water_shadows.json must exist');
-  const loadedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.version, 1);
+  assert.match(manifest.sourceHash, /^[0-9a-f]{16}$/);
+  assert.equal(manifest.spec.width, WATER_SHADOW_SPEC.width);
+  assert.equal(manifest.spec.height, WATER_SHADOW_SPEC.height);
+
+  const keys = ['s1_p1', 's1_p2', 's2_p1', 's2_p2', 's3_p1', 's3_p2'];
   for (const k of keys) {
-    assert.ok(loadedManifest[k], `Manifest covers ${k}`);
-    const webpPath = path.resolve(`assets/shadows/${k}_water_shadow.webp`);
+    const entry = manifest.maps?.[k];
+    assert.ok(entry, `Manifest maps covers ${k}`);
+    assert.match(entry.r8Sha256, /^[0-9a-f]{16}$/);
+    const webpPath = path.resolve('assets/shadows', entry.file);
     assert.ok(fs.existsSync(webpPath), `WebP file exists for ${k}`);
+    const buf = fs.readFileSync(webpPath);
+    assert.equal(buf.length, entry.bytes);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(buf.subarray(8, 12).toString('ascii'), 'WEBP');
   }
+
+  // 2. Baker <-> Runtime anchor parity across S1/S2/S3 (proves zero scroll drift)
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const sectors = [
+    [1, spawnCorridorScenery(new THREE.Group(), mats)],
+    [2, spawnCanyonScenery(new THREE.Group(), mats)],
+    [3, spawnJungleScenery(new THREE.Group(), mats)],
+  ];
+  for (const [lvl, sceneryList] of sectors) {
+    const [a1, a2] = pickPhaseAnchorPair(sceneryList);
+    const expected = manifest.anchors?.[`S${lvl}`];
+    assert.ok(expected, `Manifest anchors covers S${lvl}`);
+    assert.ok(Math.abs(wrapCorridorZ(a1.currPos.z) - expected.anchorZ) < 1e-3);
+    assert.ok(Math.abs(wrapCorridorZ(a2.currPos.z) - expected.anchorAltZ) < 1e-3);
+  }
+
+  // 3. Bit-exact determinism + soft penumbra check on synthetic BVH
+  const tris = {
+    count: 2,
+    v0: new Float32Array([-2, 6, -2, -2, 6, -2]),
+    v1: new Float32Array([2, 6, -2, 2, 6, 2]),
+    v2: new Float32Array([2, 6, 2, -2, 6, 2]),
+    norm: new Float32Array([0, 1, 0, 0, 1, 0]),
+    flags: new Uint8Array([TRI_FLAG_SOLID, TRI_FLAG_SOLID]),
+  };
+  const bvhRaw = buildTriangleBvh(tris);
+  const bvh = {
+    nodeCount: bvhRaw.nodeCount,
+    bounds: bvhRaw.bounds,
+    order: bvhRaw.order,
+    leftOrStart: bvhRaw.leftOrStart,
+    rightOrCount: bvhRaw.rightOrCount,
+    isLeaf: bvhRaw.isLeaf,
+    v0: bvhRaw.tris.v0,
+    v1: bvhRaw.tris.v1,
+    v2: bvhRaw.tris.v2,
+    flags: bvhRaw.tris.flags,
+  };
+  const spec = {
+    width: 32,
+    height: 32,
+    minX: -12,
+    maxX: 28,
+    minZ: -12,
+    spanZ: 40,
+    waterY: 0,
+    rays: 16,
+    sunAngularRadiusDeg: 1.5,
+  };
+  const outA = new Uint8Array(32 * 32);
+  const outB = new Uint8Array(32 * 32);
+  bakeWaterSoftShadowRows(bvh, spec, 0, 32, outA);
+  bakeWaterSoftShadowRows(bvh, spec, 0, 32, outB);
+  assert.deepEqual(outA, outB, 'bakeWaterSoftShadowRows must be bit-identical across runs');
+  assert.ok(outA.some((v) => v === 0) && outA.some((v) => v === 255) && outA.some((v) => v > 0 && v < 255));
 });
