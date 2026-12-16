@@ -329,7 +329,12 @@ function syncSectorBatchInstances(batch, phase, scrolling, thirdCam) {
     const slot = batch.slots[i];
     if (!isSlotInReflectionRange(slot, phase, scrolling, thirdCam)) continue;
     slot.mesh.updateMatrix();
-    batch.inst.setMatrixAt(count++, slot.mesh.matrix);
+    if (slot.partMats?.[0]) {
+      _localMat4.copy(slot.mesh.matrix).multiply(slot.partMats[0]);
+      batch.inst.setMatrixAt(count++, _localMat4);
+    } else {
+      batch.inst.setMatrixAt(count++, slot.mesh.matrix);
+    }
   }
   return commitInstanceRange(batch.inst, count, true);
 }

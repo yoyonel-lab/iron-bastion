@@ -513,16 +513,20 @@ function collectPeriodicTightBounds(rec, py, rt) {
     mapHeight: rt.height,
   });
 }
+function composeSlotShadowMatrix(slot, periodic, alpha, out) {
+  if (periodic && slot.prevPos && slot.currPos) slot.mesh.position.lerpVectors(slot.prevPos, slot.currPos, alpha);
+  else if (periodic && slot.currPos) slot.mesh.position.copy(slot.currPos);
+  slot.mesh.updateMatrix();
+  out.copy(slot.mesh.matrix);
+  if (slot.partMats?.[0]) out.multiply(slot.partMats[0]);
+  return out;
+}
 function populateBatchInstances(batch, periodic, alpha) {
   const { inst, slots, maxCount } = batch;
   let count = 0;
   for (const slot of slots) {
     if (!shouldBakeSlot(slot, periodic)) continue;
-    if (periodic && slot.prevPos && slot.currPos)
-      slot.mesh.position.lerpVectors(slot.prevPos, slot.currPos, alpha);
-    else if (periodic && slot.currPos) slot.mesh.position.copy(slot.currPos);
-    slot.mesh.updateMatrix();
-    _tmpMat4.copy(slot.mesh.matrix);
+    composeSlotShadowMatrix(slot, periodic, alpha, _tmpMat4);
     if (count < maxCount) inst.setMatrixAt(count++, _tmpMat4);
     if (periodic && slot.mesh.position.z > CORRIDOR_SHADOW_MAX_Z - GHOST_OVERHANG_Z && count < maxCount) {
       _ghostMat4.copy(_tmpMat4);
@@ -663,8 +667,11 @@ export function createStaticShadowSystem(renderer, settings) {
           mapHeight: renderTarget.height,
         });
     U.uStaticShadowMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
-    const nOff = tuning.normalOffset ?? clamp(Math.max(fit.texelU, fit.texelV) * 2.1, 0.28, 0.56);
-    U.uStaticShadowBias.value.set(nOff, tuning.depthBias ?? 0.00155);
+    const maxTexel = Math.max(fit.texelU, fit.texelV);
+    const nOff = tuning.normalOffset ?? clamp(maxTexel * 0.72, 0.08, 0.24);
+    const depthBiasM = activeSpec.depth24 ? 0.1 : 0.16;
+    const dBias = tuning.depthBias ?? clamp(depthBiasM / Math.max(20, shadowCamera.far), 0.00022, 0.0012);
+    U.uStaticShadowBias.value.set(nOff, dBias);
     const [prevT, prevAC, prevSc] = [
       renderer.getRenderTarget?.() ?? null,
       renderer.autoClear,

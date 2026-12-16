@@ -261,11 +261,10 @@ if(uWetnessWeight>0.01){float _wZ=vStaticShadowPos.z-uWaterScrollZ,_wH=(vStaticS
 const AO_SPECAA_FRAG = `#include <lights_physical_fragment>
 float _saaVarDbg=0.0;if((uSpecularAaDebug>1.5)?(gl_FragCoord.x<uSpecularAaSplitPx):(uSpecularAA>0.5||uSpecularAaDebug>0.5)){vec3 _saaDx=dFdx(normal),_saaDy=dFdy(normal);_saaVarDbg=min(max(dot(_saaDx,_saaDx),dot(_saaDy,_saaDy))*0.35,0.18);material.roughness=clamp(sqrt(material.roughness*material.roughness+_saaVarDbg),0.0525,1.0);}`;
 
-const AO_OPAQUE_FRAG = `if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _sv=clamp(_saaVarDbg/0.18,0.0,1.0);outgoingLight=mix(mix(vec3(0.04,0.07,0.14),vec3(0.06,0.78,0.94),clamp(_sv*2.0,0.0,1.0)),mix(vec3(0.98,0.84,0.12),vec3(1.0,0.18,0.12),clamp((_sv-0.5)*2.0,0.0,1.0)),step(0.5,_sv));}else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}else if(uStaticShadowParams.w > 0.5||uStaticShadowDebugOpt.x>0.5){outgoingLight=evalStaticShadowDebugColor(vStaticShadowPos,_staticShadow);
+const AO_OPAQUE_FRAG = `if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _sv=clamp(_saaVarDbg/0.18,0.0,1.0);outgoingLight=mix(mix(vec3(0.04,0.07,0.14),vec3(0.06,0.78,0.94),clamp(_sv*2.0,0.0,1.0)),mix(vec3(0.98,0.84,0.12),vec3(1.0,0.18,0.12),clamp((_sv-0.5)*2.0,0.0,1.0)),step(0.5,_sv));}else if(uStaticShadowParams.w > 0.5||uStaticShadowDebugOpt.x>0.5){outgoingLight=evalStaticShadowDebugColor(vStaticShadowPos,uStaticShadowDebugOpt.x>0.5?_staticShadow:min(_staticShadow,mix(1.0-uStaticShadowParams.x,1.0,_geoSunVis)));}else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}
 #ifdef USE_GI_DEBUG
-}else if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vStaticShadowPos,_giIrrad,ambientOcclusion,_flatIndirect,material.diffuseColor);
+else if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vStaticShadowPos,_giIrrad,ambientOcclusion,_flatIndirect,material.diffuseColor);}
 #endif
-}
 #include <opaque_fragment>`;
 
 const buildAoMapFrag = (
