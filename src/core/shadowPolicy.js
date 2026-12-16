@@ -21,7 +21,7 @@ sky_and_vista|environment|0|Dôme Ciel 360° (skyDome) & Anneaux Vista Horizon (
 scenery_opaque|scenery|9|Décors S1 (oilrig/bastion/seastack), S2 (cliff/butte/boulder/bridge), S3 (bank/carbet/raft/islet/snag/arch)
 scenery_foam_collars|scenery|1|Colliers écume statiques S1/S2/S3 (foamCollarMat, riverFoamMat, jungleWaterFoamMat)
 scenery_emissive_mist|scenery|0|Décors FX (fumées S1, flares/strobes, lanternes S3, brumes jungleMistMat)
-s3_waterfall_rig|scenery|1|S3 Cascade transition (waterfallRig : exclu du bake, fondu waterfallFade -> 0)
+s3_waterfall_rig|scenery|1|S3 Cascade transition (waterfallRig : exclu du bake, ombres 3D multi-élévation continues)
 s3_waterfall_chutes|scenery|0|S3 Chutes eau animées (waterfallMat sur waterfallRig & bossBackdrop)
 s3_boss_backdrop_rock|scenery|9|S3 Cascade de fond Boss (bossBackdrop : falaises + canopée opaques uniquement)
 `.trim();

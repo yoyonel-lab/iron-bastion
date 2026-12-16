@@ -554,10 +554,30 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_static_shadows.mjs {{.CLI_ARGS}}
 
+  probe:shadow-transitions:
+    desc: Sonde formelle WebGL2 sur transitions Ombres/AO/GI (BOSS_APPROACH->P2 S1/S2/S3, cascade S3 plateauY 14->0, swaps secteurs & retry) + PNGs
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_transitions.mjs {{.CLI_ARGS}}
+
+  probe:shadow-curve:
+    desc: Courbe continue pixels Lit vs Shadowed (Shadow Mask calibré) sur tout le replay CAMPAIGN (262s) + graphe SVG annoté des transitions
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_campaign_curve.mjs {{.CLI_ARGS}}
+
+  probe:shadow-fill:
+    desc: Audit GPU du taux de remplissage (pixels occupés, emprise BBox, taille texel cm) des Shadow Maps Hero Focus, Boss & Static (S1/S2/S3)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_map_fill.mjs {{.CLI_ARGS}}
+
   probe:shadows:rt:
     desc: Ground Truth Raytracé BVH 16 SPP multi-thread (worker_threads + SharedArrayBuffer) vs WebGL2 — métriques Frontière ±3px (MAE, Err, Thin-Shadow Lost) + PNGs
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadows_rt.mjs {{.CLI_ARGS}}
+
+  probe:shadows:rt-campaign:
+    desc: Comparatif 4 Hz BVH Raytraced Ground Truth vs WebGL2 sur tout le replay CAMPAIGN (262s) + courbe SVG + planches Diff des pires divergences
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_rt_campaign.mjs {{.CLI_ARGS}}
 
   probe:shadows:hero:
     desc: Sonde scoring sélection Hero Focus (A/B Legacy +32m vs Empreinte Écran × Frustum sur S1/S2/S3 355m)

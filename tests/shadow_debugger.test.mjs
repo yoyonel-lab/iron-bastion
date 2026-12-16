@@ -468,7 +468,7 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
   boss.root.position.z = -58;
   staticShadows.update({ state, boss, canyonBoss, boaBoss });
   const repS1 = dbg.getParticipationReport();
-  assert.equal(repS1.passes.bossMap.active, false);
+  assert.equal(repS1.passes.bossMap.active, true);
   assert.ok(repS1.sceneByRole.static_caster_recv.drawCalls > 0);
 
   // S2 Boss Goliath census (and inactive Contact AO branch)

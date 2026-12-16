@@ -59,7 +59,7 @@ export function createGameLoop(cfg) {
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
   const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx, matrixFrameId: 0 };
   const contactAoArgs = { arwing, arenas, state, shadowsEnabled: false };
-  const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0, forceBake: false };
+  const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0, dtSec: 0, forceBake: false };
   const precomputedGiArgs = { state, alpha: 1.0 };
   const waterReflArgs = Object.assign(
     { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight },
@@ -188,6 +188,7 @@ export function createGameLoop(cfg) {
     }
     if (staticShadows?.update) {
       staticShadowArgs.alpha = effAlpha;
+      staticShadowArgs.dtSec = frameParams.effRenderDt;
       staticShadowArgs.forceBake = forceSync;
       staticShadowArgs.camera = activeCamera;
       staticShadows.update(staticShadowArgs);

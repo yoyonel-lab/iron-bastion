@@ -162,7 +162,7 @@ function composeBoaHead(parts) {
     _scaleVec.set(2.55, 1.65, 7.2);
   }
   _localMat4.compose(_posVec, _quat.identity(), _scaleVec);
-  return Math.max(_scaleVec.x, _scaleVec.z * 0.55) + 0.6;
+  return Math.max(_scaleVec.x, _scaleVec.z * 0.5) + 0.25;
 }
 function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   boaBoss.root.updateWorldMatrix(true, false, true);
@@ -199,7 +199,7 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
     const [sx, sy] = [sp.hx * 0.9 * gRad, sp.hy * 0.9 * gRad];
     _localMat4.compose(_posVec.set(0, sp.ly * gRad, 0), _quat.identity(), _scaleVec.set(sx, sy, sp.hz * 1.8));
     boaInst.setMatrixAt(count++, _tmpMat4.multiplyMatrices(seg.group.matrixWorld, _localMat4));
-    track(_tmpMat4, Math.max(sx, sy) * 1.35 + 1);
+    track(_tmpMat4, Math.max(sx, sy, sp.hz * 0.55) * 0.85 + 0.25);
   }
   boaInst.count = st.above > 0 ? count : 0;
   boaInst.visible = boaInst.count > 0;
@@ -215,7 +215,15 @@ const cacheKeyFor = (lvl, sz, py, fit, m) =>
     ? `${lvl}|${sz}|${Math.round(py * 100)}|${Math.round(fit.texelU * 1000)}|${Math.round(fit.texelV * 1000)}|${MAT_KEY_IDX.map((k) => Math.round(m.elements[k] * 100)).join(',')}`
     : null;
 
-export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, uniforms, createRenderTarget }) {
+export function createBossShadowPass({
+  renderer,
+  depthMat,
+  basis,
+  fallbackTex,
+  uniforms,
+  createRenderTarget,
+  buildMergedGeometry = null,
+}) {
   const bossScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
   const bossCamera = new THREE.OrthographicCamera(-30, 30, 30, -30, 1, 100);
   const mkSlot = (geo) => {
@@ -278,28 +286,37 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     return (renderTarget = createRenderTarget(size, size, false));
   };
   function prepareRigid(slot, boss, nodeKey, fadeZ, lvl, py) {
-    if (boss.autoHitboxes && slot.sourceRef !== boss.autoHitboxes) {
-      const ag = buildShadowProxyFromAutoHitboxes(boss.autoHitboxes, nodeKey, 0.9);
+    const node = boss[nodeKey];
+    const useMerged = lvl <= 2 && Boolean(buildMergedGeometry);
+    const sourceKey = useMerged ? node : boss.autoHitboxes;
+    if (sourceKey && slot.sourceRef !== sourceKey) {
+      const ag = useMerged
+        ? buildMergedGeometry(node)
+        : buildShadowProxyFromAutoHitboxes(boss.autoHitboxes, nodeKey, 0.9);
       if (ag) {
+        ag.computeBoundingBox();
+        ag.computeBoundingSphere();
         slot.geo?.dispose?.();
         slot.mesh.geometry = slot.geo = ag;
         [slot.tris, slot.span, slot.sourceRef, lastRenderKey] = [
           triCount(ag),
-          Math.ceil(ag.boundingSphere.radius * 2 + 2),
-          boss.autoHitboxes,
+          Math.ceil((ag.boundingSphere?.radius || 20) * 2 + 2),
+          sourceKey,
           '',
         ];
       }
     }
-    const node = boss[nodeKey];
     node.updateWorldMatrix(true, false, true);
     const fade = computeBossHorizonFade(_posVec.setFromMatrixPosition(node.matrixWorld).z + fadeZ);
     if (fade <= 0.005) return null;
     slot.mesh.matrix.copy(node.matrixWorld);
     slot.mesh.matrixWorld.copy(node.matrixWorld);
     slot.mesh.visible = true;
-    const p = projectBoxCornersLight(slot.geo.boundingBox, node.matrixWorld, basis);
-    const fit = fitBossOrthoCamera(bossCamera, basis, p, py, slot.span, slot.span, targetSize);
+    const p = projectGeoLight(slot.geo, node.matrixWorld, basis);
+    const padUV = 1.4;
+    const spanU = Math.max(12, Math.ceil((p.uMax - p.uMin + padUV * 2) / 2) * 2);
+    const spanV = Math.max(12, Math.ceil((p.vMax - p.vMin + padUV * 2) / 2) * 2);
+    const fit = fitBossOrthoCamera(bossCamera, basis, p, py, spanU, spanV, targetSize);
     return {
       fit,
       triangles: slot.tris,
@@ -308,9 +325,9 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       cacheKey: cacheKeyFor(lvl, targetSize, py, fit, node.matrixWorld),
     };
   }
-  function prepareActive({ level, isScrolling, boss, canyonBoss, boaBoss, plateauY }) {
+  function prepareActive({ level, boss, canyonBoss, boaBoss, plateauY }) {
     ironSlot.mesh.visible = goliathSlot.mesh.visible = boaInst.visible = false;
-    if (level === 1 && isScrolling && boss?.root?.visible && boss?.carrierHull)
+    if (level === 1 && boss?.root?.visible && boss?.carrierHull)
       return prepareRigid(ironSlot, boss, 'carrierHull', 25, 1, plateauY);
     if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig)
       return prepareRigid(goliathSlot, canyonBoss, 'hullRig', 12, 2, plateauY);
@@ -319,51 +336,33 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       const fade = b.count > 0 ? computeBossHorizonFade(b.minWorldZ) : 0;
       if (fade <= 0.005) return null;
       const [su, sv] = [
-        Math.max(40, Math.ceil((b.uMax - b.uMin + 4) / 4) * 4),
-        Math.max(44, Math.ceil((b.vMax - b.vMin + 4) / 4) * 4),
+        Math.max(12, Math.ceil((b.uMax - b.uMin + 1) / 2) * 2),
+        Math.max(12, Math.ceil((b.vMax - b.vMin + 1) / 2) * 2),
       ];
       const fit = fitBossOrthoCamera(bossCamera, basis, b, plateauY, su, sv, targetSize);
       return { fit, triangles: b.count * boaSegTris, objects: b.count, fade };
     }
     return null;
   }
+  const idleOrDeactivate = (preserve) =>
+    preserve && heroSlotRef
+      ? { active: false, heroFocus: false, drawCalls: 0, triangles: 0, objects: 0, mapSize: targetSize, ms: 0 }
+      : deactivate();
   function update(cfg) {
-    const {
-      enabled,
-      mapSize,
-      level,
-      isScrolling = false,
-      boss = null,
-      canyonBoss = null,
-      boaBoss = null,
-      plateauY = 0,
-    } = cfg;
+    const { enabled, mapSize, level, boss = null, canyonBoss = null, boaBoss = null, plateauY = 0 } = cfg;
     const ok =
       enabled &&
       mapSize > 0 &&
-      ((level === 1 && isScrolling && boss?.root?.visible && boss?.carrierHull) ||
+      ((level === 1 && boss?.root?.visible && boss?.carrierHull) ||
         (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) ||
         (level === 3 && boaBoss?.root?.visible));
-    if (!ok) {
-      if (cfg.preserveHeroFocus && heroSlotRef) {
-        return {
-          active: false,
-          heroFocus: false,
-          drawCalls: 0,
-          triangles: 0,
-          objects: 0,
-          mapSize: targetSize,
-          ms: 0,
-        };
-      }
-      return deactivate();
-    }
+    if (!ok) return idleOrDeactivate(cfg.preserveHeroFocus);
     const rt = ensureTarget(mapSize);
     if (!rt) return deactivate();
-    clearHeroCache();
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-    const prep = prepareActive({ level, isScrolling, boss, canyonBoss, boaBoss, plateauY });
-    if (!prep) return deactivate();
+    const prep = prepareActive({ level, boss, canyonBoss, boaBoss, plateauY });
+    if (!prep) return idleOrDeactivate(cfg.preserveHeroFocus);
+    clearHeroCache();
     if (prep.cacheKey && prep.cacheKey === lastRenderKey) {
       uniforms.uBossShadowMap.value = rt.depthTexture;
       uniforms.uBossShadowParams.value.x = prep.fade;
@@ -380,24 +379,28 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     uniforms.uBossShadowMatrix.value.multiplyMatrices(bossCamera.projectionMatrix, bossCamera.matrixWorldInverse);
     uniforms.uBossShadowMap.value = rt.depthTexture;
     uniforms.uBossShadowTexelSize.value.set(1 / targetSize, 1 / targetSize);
+    const maxTexel = Math.max(prep.fit.texelU, prep.fit.texelV);
     uniforms.uBossShadowParams.value.set(
       prep.fade,
-      clamp(Math.max(prep.fit.texelU, prep.fit.texelV) * 1.65, 0.16, 0.36),
-      0.0022
+      clamp(maxTexel * 1.15, 0.06, 0.22),
+      clamp(0.08 / Math.max(20, bossCamera.far), 0.0004, 0.0014)
     );
     const [prevT, prevAC, prevSc] = [
       renderer.getRenderTarget?.() ?? null,
       renderer.autoClear,
       renderer.getScissorTest?.() ?? false,
     ];
-    renderer.autoClear = false;
-    renderer.setScissorTest?.(false);
-    renderer.setRenderTarget?.(rt);
-    renderer.clear?.(false, true, false);
-    renderer.render?.(bossScene, bossCamera);
-    renderer.setRenderTarget?.(prevT);
-    renderer.setScissorTest?.(prevSc);
-    renderer.autoClear = prevAC;
+    try {
+      renderer.autoClear = false;
+      renderer.setScissorTest?.(false);
+      renderer.setRenderTarget?.(rt);
+      renderer.clear?.(false, true, false);
+      renderer.render?.(bossScene, bossCamera);
+    } finally {
+      renderer.setRenderTarget?.(prevT);
+      renderer.setScissorTest?.(prevSc);
+      renderer.autoClear = prevAC;
+    }
     lastRenderKey = prep.cacheKey || '';
     const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     return {
@@ -484,14 +487,17 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       renderer.autoClear,
       renderer.getScissorTest?.() ?? false,
     ];
-    renderer.autoClear = false;
-    renderer.setScissorTest?.(false);
-    renderer.setRenderTarget?.(rt);
-    renderer.clear?.(false, true, false);
-    renderer.render?.(shadowScene, bossCamera);
-    renderer.setRenderTarget?.(prevT);
-    renderer.setScissorTest?.(prevSc);
-    renderer.autoClear = prevAC;
+    try {
+      renderer.autoClear = false;
+      renderer.setScissorTest?.(false);
+      renderer.setRenderTarget?.(rt);
+      renderer.clear?.(false, true, false);
+      renderer.render?.(shadowScene, bossCamera);
+    } finally {
+      renderer.setRenderTarget?.(prevT);
+      renderer.setScissorTest?.(prevSc);
+      renderer.autoClear = prevAC;
+    }
     heroSlotRef = heroSlot;
     heroBakeZ = heroBatch.slotBakeZ?.get(heroSlot) ?? _tmpMat4.elements[14];
     heroBakeKey = nextKey;
