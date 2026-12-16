@@ -59,12 +59,12 @@ function intersectTri(v0, v1, v2, o, ox, oy, oz, dx, dy, dz, maxT, outUVT) {
     ty = oy - ay,
     tz = oz - az;
   const u = (tx * px + ty * py + tz * pz) * invDet;
-  if (u < 0 || u > 1) return false;
+  if (u < -1e-6 || u > 1 + 1e-6) return false;
   const qx = ty * e1z - tz * e1y,
     qy = tz * e1x - tx * e1z,
     qz = tx * e1y - ty * e1x;
   const v = (dx * qx + dy * qy + dz * qz) * invDet;
-  if (v < 0 || u + v > 1) return false;
+  if (v < -1e-6 || u + v > 1 + 1e-6) return false;
   const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
   if (t <= 1e-4 || t >= maxT) return false;
   if (outUVT) [outUVT[0], outUVT[1], outUVT[2]] = [u, v, t];
@@ -72,9 +72,11 @@ function intersectTri(v0, v1, v2, o, ox, oy, oz, dx, dy, dz, maxT, outUVT) {
 }
 
 function anyHitLeaf(bvh, start, count, ox, oy, oz, dx, dy, dz, maxT) {
-  const { order, v0, v1, v2 } = bvh;
+  const { order, v0, v1, v2, flags } = bvh;
   for (let i = start, end = start + count; i < end; i++) {
-    if (intersectTri(v0, v1, v2, order[i] * 3, ox, oy, oz, dx, dy, dz, maxT, null)) return true;
+    const triIdx = order[i];
+    if (flags && !(flags[triIdx] & 1)) continue;
+    if (intersectTri(v0, v1, v2, triIdx * 3, ox, oy, oz, dx, dy, dz, maxT, null)) return true;
   }
   return false;
 }
@@ -271,7 +273,7 @@ const toSab = (typedArr) => {
   return sab;
 };
 
-export function packBvhToSharedBuffers(bvh, vNorms) {
+export function packBvhToSharedBuffers(bvh, vNorms = null) {
   return {
     nodeCount: bvh.nodeCount,
     sab: {
@@ -284,9 +286,122 @@ export function packBvhToSharedBuffers(bvh, vNorms) {
       v1: toSab(bvh.tris.v1),
       v2: toSab(bvh.tris.v2),
       norm: toSab(bvh.tris.norm),
-      vNorms: toSab(vNorms),
+      vNorms: vNorms ? toSab(vNorms) : null,
+      flags: bvh.tris.flags ? toSab(bvh.tris.flags) : null,
     },
   };
+}
+
+const GOLDEN_ANGLE = 2.399963229728653;
+
+function buildSunDiscBasis(sunDir) {
+  const sx = sunDir.x,
+    sy = sunDir.y,
+    sz = sunDir.z;
+  let ux = -sz,
+    uy = 0,
+    uz = sx;
+  const ul = Math.hypot(ux, uy, uz) || 1;
+  ux /= ul;
+  uz /= ul;
+  const vx = sy * uz - sz * uy;
+  const vy = sz * ux - sx * uz;
+  const vz = sx * uy - sy * ux;
+  return { sx, sy, sz, ux, uy, uz, vx, vy, vz };
+}
+
+export function bakeWaterSoftShadowRows(bvh, spec, yStart, yEnd, outR8) {
+  const {
+    width: W,
+    height: H,
+    minX,
+    maxX,
+    minZ,
+    spanZ,
+    waterY = 0,
+    rays = 24,
+    sunAngularRadiusDeg = 1.5,
+    maxT = 260,
+    sunDir = SUN_SHADOW_DIR,
+  } = spec;
+  const stack = new Int32Array(96);
+  const basis = buildSunDiscBasis(sunDir);
+  const tanRad = Math.tan((sunAngularRadiusDeg * Math.PI) / 180);
+  const spanX = maxX - minX;
+  const invW = 1 / W;
+  const invH = 1 / H;
+  const invRays = 1 / rays;
+  const oy = waterY + 0.04;
+  // Precompute Vogel disc offsets (r, theta)
+  const vogelR = new Float32Array(rays);
+  const vogelA = new Float32Array(rays);
+  for (let i = 0; i < rays; i++) {
+    vogelR[i] = Math.sqrt((i + 0.5) * invRays) * tanRad;
+    vogelA[i] = i * GOLDEN_ANGLE;
+  }
+
+  for (let y = yStart; y < yEnd; y++) {
+    const oz = minZ + (y + 0.5) * invH * spanZ;
+    const rowOff = y * W;
+    for (let x = 0; x < W; x++) {
+      const ox = minX + (x + 0.5) * invW * spanX;
+      // Deterministic Interleaved Gradient Noise rotation per texel (zero banding)
+      const ign = (52.9829189 * ((x * 0.06711056 + y * 0.00583715) % 1)) % 1;
+      const baseAngle = ign * 6.283185307179586;
+      let lit = 0;
+      for (let i = 0; i < rays; i++) {
+        const ang = vogelA[i] + baseAngle;
+        const r = vogelR[i];
+        const du = Math.cos(ang) * r;
+        const dv = Math.sin(ang) * r;
+        let dx = basis.sx + basis.ux * du + basis.vx * dv;
+        let dy = basis.sy + basis.uy * du + basis.vy * dv;
+        let dz = basis.sz + basis.uz * du + basis.vz * dv;
+        const invL = 1 / Math.hypot(dx, dy, dz);
+        dx *= invL;
+        dy *= invL;
+        dz *= invL;
+        if (!anyHitShadow(bvh, stack, ox, oy, oz, dx, dy, dz, maxT)) lit++;
+      }
+      outR8[rowOff + x] = Math.round(lit * invRays * 255);
+    }
+  }
+}
+
+export async function bakeWaterSoftShadowParallel(packed, spec, { workers = 8 } = {}) {
+  const t0 = performance.now();
+  const { width, height } = spec;
+  const outSab = new SharedArrayBuffer(width * height);
+  const nWorkers = Math.max(1, Math.min(height, workers));
+  const rowsPer = Math.ceil(height / nWorkers);
+  const jobs = [];
+  for (let w = 0; w < nWorkers; w++) {
+    const yStart = w * rowsPer;
+    const yEnd = Math.min(height, yStart + rowsPer);
+    if (yStart >= yEnd) continue;
+    jobs.push(
+      new Promise((resolve, reject) => {
+        const wk = new Worker(__filename, {
+          workerData: {
+            mode: 'water-soft-shadow',
+            sab: packed.sab,
+            nodeCount: packed.nodeCount,
+            spec,
+            yStart,
+            yEnd,
+            outSab,
+          },
+        });
+        wk.once('message', () => {
+          wk.terminate();
+          resolve();
+        });
+        wk.once('error', reject);
+      })
+    );
+  }
+  await Promise.all(jobs);
+  return { ms: performance.now() - t0, r8: new Uint8Array(outSab) };
 }
 
 export async function renderBvhShadowParallel(
@@ -638,7 +753,7 @@ export function renderRt16PreviewRgb(lit, valid, W, H) {
 }
 
 if (!isMainThread) {
-  const { sab, nodeCount, camInfo, plateauY, W, H, yStart, yEnd, sppGrid, litSab, validSab, meshSab } = workerData;
+  const { mode, sab, nodeCount, yStart, yEnd } = workerData;
   const bvh = {
     nodeCount,
     bounds: new Float32Array(sab.bounds),
@@ -650,20 +765,26 @@ if (!isMainThread) {
     v1: new Float32Array(sab.v1),
     v2: new Float32Array(sab.v2),
     norm: new Float32Array(sab.norm),
-    vNorms: new Float32Array(sab.vNorms),
+    vNorms: sab.vNorms ? new Float32Array(sab.vNorms) : null,
+    flags: sab.flags ? new Uint8Array(sab.flags) : null,
   };
-  raytraceRows(
-    bvh,
-    camInfo,
-    plateauY,
-    W,
-    H,
-    yStart,
-    yEnd,
-    sppGrid,
-    new Uint8Array(litSab),
-    new Uint8Array(validSab),
-    new Uint8Array(meshSab)
-  );
+  if (mode === 'water-soft-shadow') {
+    bakeWaterSoftShadowRows(bvh, workerData.spec, yStart, yEnd, new Uint8Array(workerData.outSab));
+  } else {
+    const { camInfo, plateauY, W, H, sppGrid, litSab, validSab, meshSab } = workerData;
+    raytraceRows(
+      bvh,
+      camInfo,
+      plateauY,
+      W,
+      H,
+      yStart,
+      yEnd,
+      sppGrid,
+      new Uint8Array(litSab),
+      new Uint8Array(validSab),
+      new Uint8Array(meshSab)
+    );
+  }
   parentPort.postMessage({ ok: true });
 }

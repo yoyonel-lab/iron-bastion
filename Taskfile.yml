@@ -1072,6 +1072,16 @@ tasks:
     cmds:
       - node ./scripts/bake_ao_atlases.mjs --check
 
+  bake:water-shadows:
+    desc: Pré-baker offline les maps R8 (1024x2048 WebP) d'ombres douces eau BVH multi-thread (P1+P2 S1/S2/S3) vers assets/shadows/
+    cmds:
+      - node ./scripts/bake_water_shadows.mjs {{.CLI_ARGS}}
+
+  bake:water-shadows:check:
+    desc: Vérifier en CI la fraîcheur et parité hash des maps d'ombres douces eau R8 dans assets/shadows/
+    cmds:
+      - node ./scripts/bake_water_shadows.mjs --check
+
   textures:bake:
     desc: Télécharger les sources CC0 Poly Haven (assets-src/textures/) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
     cmds:

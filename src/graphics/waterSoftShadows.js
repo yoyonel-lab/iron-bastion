@@ -1,0 +1,352 @@
+import * as THREE from 'three';
+import { clamp } from '../core/math.js';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
+import { createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
+
+export const WATER_SHADOW_SPEC = Object.freeze({
+  width: 1024,
+  height: 2048,
+  minX: -88,
+  maxX: 88,
+  spanX: 176,
+  minZ: CORRIDOR_BOUNDS.minZ,
+  maxZ: CORRIDOR_BOUNDS.maxZ,
+  spanZ: CORRIDOR_BOUNDS.spanZ,
+  rays: 32,
+  sunAngularRadiusDeg: 1.5,
+  crossfadeSec: 0.85,
+  maxCrossfadeStepSec: 0.05,
+  assetDir: 'assets/shadows/',
+  vramBytesPerMap: 1024 * 2048,
+});
+
+export const normalizeWaterShadowSector = (level) => (level === 2 ? 2 : level === 3 ? 3 : 1);
+export const normalizeWaterShadowPhase = (phase) => (phase === 2 ? 2 : 1);
+export const getWaterShadowAssetKey = (level, phase) =>
+  `s${normalizeWaterShadowSector(level)}_p${normalizeWaterShadowPhase(phase)}`;
+export const getWaterShadowAssetUrl = (level, phase, baseUrl = WATER_SHADOW_SPEC.assetDir) =>
+  `${baseUrl}${getWaterShadowAssetKey(level, phase)}_water_shadow.webp`;
+
+export const FALLBACK_WATER_SHADOW_R8 = createFallbackWhiteR8Texture();
+FALLBACK_WATER_SHADOW_R8.name = 'water_shadow_fallback_r8';
+
+export const SHARED_WATER_SHADOW_UNIFORMS = {
+  uWaterShadowMap: { value: FALLBACK_WATER_SHADOW_R8 },
+  uWaterShadowMapAlt: { value: FALLBACK_WATER_SHADOW_R8 },
+  // x: active (0=PCF fallback, 1=R8 1-tap), y: P1<->P2 crossfade mix [0..1], z: scrollDeltaZ, w: reserved
+  uWaterShadowParams: { value: new THREE.Vector4(0, 0, 0, 0) },
+};
+
+const WU = SHARED_WATER_SHADOW_UNIFORMS;
+
+export const bindWaterSoftShadowUniforms = (uniforms) => Object.assign(uniforms, WU);
+
+export function buildWaterSoftShadowFragPars({
+  distFadeStartM = 140,
+  distFadeEndM = 215,
+  minStrengthEps = 0.001,
+} = {}) {
+  const eps = minStrengthEps.toFixed(3);
+  const invSpanX = (1 / WATER_SHADOW_SPEC.spanX).toFixed(8);
+  const invSpanZ = (1 / WATER_SHADOW_SPEC.spanZ).toFixed(8);
+  const minX = WATER_SHADOW_SPEC.minX.toFixed(1);
+  const minZ = WATER_SHADOW_SPEC.minZ.toFixed(1);
+  return `
+uniform sampler2D uWaterShadowMap; uniform sampler2D uWaterShadowMapAlt; uniform vec4 uWaterShadowParams;
+float evalWaterSoftShadowFactor(vec3 worldPos, float horizonDist) {
+  if (uWaterShadowParams.x < 0.5) return evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
+  float strength = uStaticShadowParams.x; if (strength <= ${eps}) return 1.0;
+  float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(${distFadeStartM.toFixed(1)}, ${distFadeEndM.toFixed(1)}, horizonDist));
+  if (distFade <= ${eps}) return 1.0;
+  float u = (worldPos.x - (${minX})) * ${invSpanX};
+  float factor = 1.0;
+  if (u > 0.0 && u < 1.0) {
+    float v = (worldPos.z - uWaterShadowParams.z - (${minZ})) * ${invSpanZ};
+    float lit = texture2D(uWaterShadowMap, vec2(u, v)).r;
+    if (uWaterShadowParams.y > ${eps}) {
+      lit = mix(lit, texture2D(uWaterShadowMapAlt, vec2(u, v)).r, uWaterShadowParams.y);
+    }
+    float xEdge = smoothstep(0.0, 0.035, u) * smoothstep(0.0, 0.035, 1.0 - u);
+    factor = mix(1.0, lit, clamp(strength * xEdge * distFade, 0.0, 1.0));
+  }
+  float bMode = uBossShadowParams.x;
+  if (bMode > ${eps} && factor > 1.0 - strength + 0.02) {
+    vec4 bClip = uBossShadowMatrix * vec4(worldPos + vec3(0.0, uBossShadowParams.y * 0.85, 0.0), 1.0);
+    vec3 bp = bClip.xyz / bClip.w * 0.5 + 0.5;
+    if (bp.x > 0.0 && bp.x < 1.0 && bp.y > 0.0 && bp.y < 1.0 && bp.z > 0.0 && bp.z < 1.0) {
+      float bLit = _tapBossShadowDepth(bp.xy, bp.z - uBossShadowParams.z * 2.2);
+      float bEdge = smoothstep(0.0, 0.05, bp.x) * smoothstep(0.0, 0.05, 1.0 - bp.x) * smoothstep(0.0, 0.05, bp.y) * smoothstep(0.0, 0.05, 1.0 - bp.y);
+      factor = min(factor, mix(1.0, bLit, clamp(strength * bMode * bEdge * distFade, 0.0, 1.0)));
+    }
+  }
+  return factor;
+}`;
+}
+
+function finalizeWaterShadowR8Texture(rawTex, key) {
+  if (!rawTex) return null;
+  let r8;
+  if (rawTex.format === THREE.RedFormat) {
+    r8 = rawTex;
+  } else {
+    r8 = extractRedR8FromTexture(rawTex, { mipmaps: false });
+    if (r8 && r8 !== rawTex) rawTex.dispose?.();
+  }
+  if (!r8) return null;
+  Object.assign(r8, {
+    name: `water_shadow_${key}_r8`,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.RepeatWrapping,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+    flipY: false,
+    needsUpdate: true,
+  });
+  return r8;
+}
+
+function loadRawWaterShadowTexture(url, loader) {
+  if (typeof loader === 'function') return Promise.resolve(loader(url));
+  if (loader && typeof loader.load === 'function') {
+    return new Promise((resolve) => loader.load(url, resolve, undefined, () => resolve(null)));
+  }
+  if (typeof document === 'undefined' && typeof createImageBitmap === 'undefined') {
+    return Promise.resolve(null);
+  }
+  const tl = new THREE.TextureLoader();
+  return new Promise((resolve) => tl.load(url, resolve, undefined, () => resolve(null)));
+}
+
+function disposeTex(tex) {
+  if (tex && tex !== FALLBACK_WATER_SHADOW_R8) tex.dispose?.();
+}
+
+export function createWaterSoftShadowManager({
+  loader = null,
+  baseUrl = WATER_SHADOW_SPEC.assetDir,
+  urls = null,
+  gpuManager = null,
+  crossfadeSec = WATER_SHADOW_SPEC.crossfadeSec,
+  enabled = true,
+  onLoad = null,
+  onDispose = null,
+  onError = null,
+} = {}) {
+  const fadeSec =
+    Number.isFinite(crossfadeSec) && crossfadeSec >= 0 ? crossfadeSec : WATER_SHADOW_SPEC.crossfadeSec;
+  let isEnabled = Boolean(enabled);
+  let activeSector = 0;
+  let desiredPhase = 1;
+  let generation = 0;
+  let primary = null; // { sector, phase, key, tex }
+  let secondary = null; // { sector, phase, key, tex } (only during P1<->P2 crossfade)
+  let crossfadeMix = 0;
+  const inFlight = new Map(); // key -> { gen, promise }
+  const failedKeys = new Set();
+  const stats = {
+    enabled: isEnabled,
+    activeSector: 0,
+    activePhase: 0,
+    desiredPhase: 1,
+    ready: false,
+    crossfading: false,
+    crossfadeMix: 0,
+    loads: 0,
+    disposes: 0,
+    cancelled: 0,
+    failures: 0,
+    vramKB: 0,
+  };
+
+  function calcTexBytes(slot) {
+    const img = slot?.tex?.image;
+    const w = img?.width || img?.naturalWidth || 0;
+    const h = img?.height || img?.naturalHeight || 0;
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  function syncUniformsAndStats(scrollDeltaZ = WU.uWaterShadowParams.value.z) {
+    const hasPrimary = Boolean(primary?.tex) && isEnabled;
+    const hasSecondary = Boolean(secondary?.tex) && hasPrimary && crossfadeMix > 0.001;
+    WU.uWaterShadowMap.value = hasPrimary ? primary.tex : FALLBACK_WATER_SHADOW_R8;
+    WU.uWaterShadowMapAlt.value = hasSecondary ? secondary.tex : FALLBACK_WATER_SHADOW_R8;
+    WU.uWaterShadowParams.value.set(
+      hasPrimary ? 1 : 0,
+      hasSecondary ? clamp(crossfadeMix, 0, 1) : 0,
+      scrollDeltaZ,
+      0
+    );
+    Object.assign(stats, {
+      enabled: isEnabled,
+      activeSector: primary?.sector || activeSector,
+      activePhase: primary?.phase || 0,
+      desiredPhase,
+      ready: hasPrimary,
+      crossfading: hasSecondary,
+      crossfadeMix: hasSecondary ? +crossfadeMix.toFixed(3) : 0,
+      vramKB: Math.round((calcTexBytes(primary) + calcTexBytes(secondary)) / 1024),
+    });
+  }
+
+  function releaseSlot(slot) {
+    if (!slot) return;
+    disposeTex(slot.tex);
+    stats.disposes++;
+    onDispose?.(slot.tex, slot.key, slot.sector, slot.phase);
+  }
+
+  function clearAllTextures() {
+    releaseSlot(secondary);
+    releaseSlot(primary);
+    secondary = null;
+    primary = null;
+    crossfadeMix = 0;
+    syncUniformsAndStats();
+  }
+
+  function commitLoadedTexture(sector, phase, key, tex) {
+    const slot = { sector, phase, key, tex };
+    gpuManager?.tagResource?.(tex, { owner: `waterShadowS${sector}`, scope: `sector-${sector}` });
+    stats.loads++;
+    onLoad?.(tex, key, sector, phase);
+    if (!primary || primary.sector !== sector) {
+      releaseSlot(secondary);
+      releaseSlot(primary);
+      secondary = null;
+      primary = slot;
+      crossfadeMix = 0;
+    } else if (primary.phase === phase) {
+      releaseSlot(primary);
+      primary = slot;
+    } else {
+      releaseSlot(secondary);
+      secondary = slot;
+      if (fadeSec <= 0.001) {
+        releaseSlot(primary);
+        primary = secondary;
+        secondary = null;
+        crossfadeMix = 0;
+      } else {
+        crossfadeMix = 0.002;
+      }
+    }
+    syncUniformsAndStats();
+  }
+
+  function requestPhaseLoad(sector, phase) {
+    const key = getWaterShadowAssetKey(sector, phase);
+    if (!isEnabled || failedKeys.has(key)) return;
+    if (primary?.key === key || secondary?.key === key || inFlight.has(key)) return;
+    const url = urls?.[key] || getWaterShadowAssetUrl(sector, phase, baseUrl);
+    const reqGen = generation;
+    const promise = loadRawWaterShadowTexture(url, loader)
+      .then((raw) => {
+        inFlight.delete(key);
+        if (!raw) {
+          failedKeys.add(key);
+          stats.failures++;
+          onError?.(key, sector, phase, 'load returned null');
+          return false;
+        }
+        if (reqGen !== generation || !isEnabled || activeSector !== sector) {
+          disposeTex(raw);
+          stats.cancelled++;
+          return false;
+        }
+        const r8 = finalizeWaterShadowR8Texture(raw, key);
+        if (!r8) {
+          disposeTex(raw);
+          failedKeys.add(key);
+          stats.failures++;
+          onError?.(key, sector, phase, 'R8 extraction failed');
+          return false;
+        }
+        commitLoadedTexture(sector, phase, key, r8);
+        return true;
+      })
+      .catch((err) => {
+        inFlight.delete(key);
+        failedKeys.add(key);
+        stats.failures++;
+        onError?.(key, sector, phase, String(err?.message || err));
+        return false;
+      });
+    inFlight.set(key, { gen: reqGen, promise });
+  }
+
+  function setTarget(level, phase = 1, { scrollDeltaZ = 0, dtSec = 0, instant = false } = {}) {
+    const sec = normalizeWaterShadowSector(level);
+    const ph = normalizeWaterShadowPhase(phase);
+    desiredPhase = ph;
+    if (!isEnabled) {
+      if (primary || secondary) clearAllTextures();
+      else syncUniformsAndStats(scrollDeltaZ);
+      return false;
+    }
+    if (sec !== activeSector) {
+      activeSector = sec;
+      generation++;
+      clearAllTextures();
+    }
+    if (primary?.phase === ph && secondary) {
+      releaseSlot(secondary);
+      secondary = null;
+      crossfadeMix = 0;
+    } else if (primary?.phase !== ph && secondary?.phase === ph) {
+      const step =
+        instant || fadeSec <= 0.001
+          ? 1
+          : Math.min(Math.max(0, dtSec), WATER_SHADOW_SPEC.maxCrossfadeStepSec) / fadeSec;
+      crossfadeMix = Math.min(1, crossfadeMix + step);
+      if (crossfadeMix >= 0.999) {
+        releaseSlot(primary);
+        primary = secondary;
+        secondary = null;
+        crossfadeMix = 0;
+      }
+    } else if (primary?.phase !== ph) {
+      requestPhaseLoad(sec, ph);
+    }
+    syncUniformsAndStats(scrollDeltaZ);
+    return Boolean(primary?.tex);
+  }
+
+  function setEnabled(nextEnabled) {
+    const flag = Boolean(nextEnabled);
+    if (flag === isEnabled) return;
+    isEnabled = flag;
+    if (!isEnabled) {
+      generation++;
+      clearAllTextures();
+    } else if (activeSector > 0) {
+      requestPhaseLoad(activeSector, desiredPhase);
+      syncUniformsAndStats();
+    }
+  }
+
+  function whenReady() {
+    const pending = [...inFlight.values()].map((entry) => entry.promise);
+    return pending.length
+      ? Promise.all(pending).then(() => Boolean(primary?.tex))
+      : Promise.resolve(Boolean(primary?.tex));
+  }
+
+  function dispose() {
+    generation++;
+    inFlight.clear();
+    clearAllTextures();
+    activeSector = 0;
+  }
+
+  syncUniformsAndStats(0);
+  return {
+    setTarget,
+    setEnabled,
+    whenReady,
+    dispose,
+    getStats: () => ({ ...stats }),
+    getActiveTexture: () => primary?.tex || null,
+    getSecondaryTexture: () => secondary?.tex || null,
+  };
+}

@@ -946,8 +946,8 @@ export function createGraphicEngine(cfg) {
   const waterReflections = createWaterReflectionSystem({ renderer, skyMat: env.skyMat, settings, gpuProfile });
   const shipReflections = createShipReflectionSystem({ renderer, scene, waterReflections, settings });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
-  const staticShadows = createStaticShadowSystem(renderer, settings);
   const gpuManager = createGpuResourceManager();
+  const staticShadows = createStaticShadowSystem(renderer, settings, { gpuManager });
   const resolveAoUploadBudget = (preset) => (preset === 'MOBILE' ? 1 : 2);
   const bakedAoManager = createBakedAoSectorManager({
     textures,

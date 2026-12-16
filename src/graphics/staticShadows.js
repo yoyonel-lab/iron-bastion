@@ -7,6 +7,11 @@ import { computeMinAreaObb2D, rotateLightBasis } from '../core/shadowFrustumObb.
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { createBossShadowPass } from './bossShadows.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
+import {
+  SHARED_WATER_SHADOW_UNIFORMS,
+  buildWaterSoftShadowFragPars,
+  createWaterSoftShadowManager,
+} from './waterSoftShadows.js';
 
 export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
@@ -100,7 +105,7 @@ export const SHARED_STATIC_SHADOW_UNIFORMS = {
   uStaticShadowDebugOpt: _v4(0, 1, 0, 0),
 };
 const U = SHARED_STATIC_SHADOW_UNIFORMS;
-export const bindStaticShadowUniforms = (uniforms) => Object.assign(uniforms, U);
+export const bindStaticShadowUniforms = (uniforms) => Object.assign(uniforms, U, SHARED_WATER_SHADOW_UNIFORMS);
 
 const _eps = STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3);
 // Requires GLSL ES 3.00 (Three.js auto-promotes built-in + ShaderMaterial; do NOT inject into RawShaderMaterial)
@@ -182,7 +187,8 @@ vec3 evalStaticShadowDebugColor(vec3 worldPos, float sf) {
 }
 vec3 evalWaterRoleDebugColor(vec3 baseCol, float sf) {
   return uStaticShadowDebugOpt.w < 0.5 ? baseCol : (uStaticShadowDebugOpt.w > 1.5 && uStaticShadowDebugOpt.w < 2.5 ? vec3(0.08, 0.12, 0.18) * (0.65 + 0.35 * sf) : vec3(0.02, 0.72, 0.84) * (0.45 + 0.55 * sf));
-}`;
+}
+${buildWaterSoftShadowFragPars(STATIC_SHADOW_SPEC)}`;
 
 const mkSpec = (enabled, width, height, depth24, pcf, mode, bossMapSize) => ({
   enabled,
@@ -516,7 +522,22 @@ function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMate
     extras.push(ex);
   }
   const [anchorSlot, anchorSlotAlt] = pickPhaseAnchorPair(sceneryList);
-  return { level, sceneryList, anchorSlot, anchorSlotAlt, batches, extras };
+  const canonicalAnchorZ = anchorSlot
+    ? wrapCorridorZ(anchorSlot.currPos?.z ?? anchorSlot.mesh?.position?.z ?? 0)
+    : 0;
+  const canonicalAnchorAltZ = anchorSlotAlt
+    ? wrapCorridorZ(anchorSlotAlt.currPos?.z ?? anchorSlotAlt.mesh?.position?.z ?? 0)
+    : 0;
+  return {
+    level,
+    sceneryList,
+    anchorSlot,
+    anchorSlotAlt,
+    canonicalAnchorZ,
+    canonicalAnchorAltZ,
+    batches,
+    extras,
+  };
 }
 export function syncStaticShadowUniforms(settings, shadowDebug = null) {
   const spec = resolveStaticShadowSpec(settings);
@@ -626,7 +647,11 @@ const ZERO_STATS =
     ' '
   );
 
-export function createStaticShadowSystem(renderer, settings) {
+export function createStaticShadowSystem(
+  renderer,
+  settings,
+  { gpuManager = null, waterShadowLoader = null } = {}
+) {
   const shadowSunDir = computeShadowSunDirection(SUN_DIR, SHADOW_ELEVATION_RAD);
   U.uStaticShadowSunDir.value.copy(shadowSunDir);
   const basis = buildCorridorLightBasis(shadowSunDir);
@@ -644,6 +669,15 @@ export function createStaticShadowSystem(renderer, settings) {
     createRenderTarget: (w, h, d24) => createShadowRenderTarget(w, h, d24, renderer),
   };
   const bossPass = createBossShadowPass(bpCfg);
+  const urlWaterSoftOff =
+    typeof globalThis.location?.search === 'string' &&
+    new URLSearchParams(globalThis.location.search).get('waterSoftShadow') === '0';
+  const waterSoft = createWaterSoftShadowManager({
+    gpuManager,
+    loader: waterShadowLoader,
+    enabled: !urlWaterSoftOff && settings?.waterSoftShadow !== false,
+  });
+  let lastWaterUpdateMs = 0;
 
   const sectorRecords = new Map();
   let [renderTarget, activeSpec, bakedKey] = [null, resolveStaticShadowSpec(settings), null];
@@ -797,8 +831,14 @@ export function createStaticShadowSystem(renderer, settings) {
     stats.frameDrawCalls = (bakedNow ? stats.lastBakeDrawCalls : 0) + bRes.drawCalls;
     stats.frameTriangles = (bakedNow ? stats.lastBakeTriangles : 0) + bRes.triangles;
     stats.frameObjects = (bakedNow ? stats.lastBakeInstances : 0) + obj;
-    stats.vramKB = Math.round((mainB + rtBytes(bRt)) / 1024);
+    stats.vramKB = Math.round((mainB + rtBytes(bRt)) / 1024) + (waterSoft.getStats().vramKB || 0);
   }
+  const computeWaterScrollDeltaZ = (rec, alpha) =>
+    !rec?.anchorSlot
+      ? 0
+      : isSafeAnchor(rec.anchorSlot) || !rec.anchorSlotAlt
+        ? readSlotZ(rec.anchorSlot, alpha) - rec.canonicalAnchorZ
+        : readSlotZ(rec.anchorSlotAlt, alpha) - rec.canonicalAnchorAltZ;
   const computeScrollDeltaZ = (rec, alpha) =>
     !bakedPeriodic || !rec.anchorSlot
       ? 0
@@ -948,6 +988,23 @@ export function createStaticShadowSystem(renderer, settings) {
       instant: Boolean(forceBake),
     });
   }
+  function syncWaterSoftShadow(level, phase, rec, state, alpha, dtSec, forceBake) {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+    const effDtSec =
+      dtSec > 0 ? dtSec : lastWaterUpdateMs > 0 ? Math.max(0, (nowMs - lastWaterUpdateMs) / 1000) : 0;
+    lastWaterUpdateMs = nowMs;
+    const allowed =
+      !urlWaterSoftOff &&
+      settings?.waterSoftShadow !== false &&
+      Math.abs(tuning.sunElevationDeg - STATIC_SHADOW_SPEC.elevationDeg) < 0.05;
+    waterSoft.setEnabled(allowed);
+    if (!allowed) return;
+    waterSoft.setTarget(level, phase === 2 && !state?.bossApproachActive ? 2 : 1, {
+      scrollDeltaZ: computeWaterScrollDeltaZ(rec, alpha),
+      dtSec: effDtSec,
+      instant: Boolean(forceBake),
+    });
+  }
   function update({
     state,
     boss = null,
@@ -955,11 +1012,13 @@ export function createStaticShadowSystem(renderer, settings) {
     boaBoss = null,
     camera = null,
     alpha = 1,
+    dtSec = 0,
     forceBake = false,
   }) {
     stats.enabled = activeSpec.enabled;
     if (!activeSpec.enabled) {
       U.uStaticShadowParams.value.x = 0;
+      waterSoft.setEnabled(false);
       recordBossStats(bossPass.update({ enabled: false, mapSize: 0, level: 0 }));
       return false;
     }
@@ -991,6 +1050,7 @@ export function createStaticShadowSystem(renderer, settings) {
     }
     U.uStaticShadowParams.value.y = bakedPeriodic ? 1 : 0;
     U.uStaticShadowScrollZ.value = stats.scrollDeltaZ = computeScrollDeltaZ(rec, alpha);
+    syncWaterSoftShadow(level, phase, rec, state, alpha, dtSec, forceBake);
     const bRes = updateBossOrHeroPass(rec, {
       level,
       phase,
@@ -1069,6 +1129,7 @@ export function createStaticShadowSystem(renderer, settings) {
     update,
     dispose() {
       domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
+      waterSoft.dispose();
       bossPass.dispose();
       clearScene();
       for (const rec of sectorRecords.values()) {
@@ -1082,7 +1143,12 @@ export function createStaticShadowSystem(renderer, settings) {
       renderTarget = null;
       fallbackTex.dispose();
     },
-    getStats: () => ({ ...stats, waterfallFade: bakedWaterfallFade }),
+    whenWaterSoftShadowReady: () => waterSoft.whenReady(),
+    setWaterSoftShadowEnabled: (en) => {
+      if (settings && typeof settings === 'object') settings.waterSoftShadow = Boolean(en);
+      waterSoft.setEnabled(Boolean(en));
+    },
+    getStats: () => ({ ...stats, waterfallFade: bakedWaterfallFade, waterSoftShadow: waterSoft.getStats() }),
     getDebugState: () => {
       const activeRecord = sectorRecords.get(stats.activeLevel || bakedLevel) || null;
       const a = { shadowScene, shadowCamera, renderTarget, basis, activeRecord, bakedPeriodic, bakedAnchorZ };
