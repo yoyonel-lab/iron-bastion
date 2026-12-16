@@ -681,6 +681,7 @@ export function createStaticShadowSystem(
     fallbackTex,
     uniforms: U,
     createRenderTarget: (w, h, d24) => createShadowRenderTarget(w, h, d24, renderer),
+    buildMergedGeometry: (root) => buildMergedShadowGeometry(root),
   };
   const bossPass = createBossShadowPass(bpCfg);
   const urlWaterSoftOff =

@@ -492,10 +492,10 @@ test('Dynamic 1-DC low-poly boss shadows: S1 approach proxy, S2 Goliath horizon 
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
   assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
   assert.equal(sys.getStats().bossShadowActive, true);
-  const autoIronGeo = buildIronBastionShadowProxyGeometry(boss1);
-  const autoIronTris = autoIronGeo.index.count / 3;
-  autoIronGeo.dispose();
-  assert.equal(sys.getStats().bossShadowTriangles, autoIronTris);
+  const mergedIronGeo = buildMergedShadowGeometry(boss1.carrierHull);
+  const mergedIronTris = Math.round((mergedIronGeo.index ? mergedIronGeo.index.count : 0) / 3);
+  mergedIronGeo.dispose();
+  assert.equal(sys.getStats().bossShadowTriangles, mergedIronTris);
 
   // S1 BOSS_COMBAT (isScrolling=false): keeps S1 Iron Bastion in bossPass (cached 0-DC when stationary) so waterSoftShadow keeps Boss shadow
   state.bossApproachActive = false;
@@ -534,7 +534,10 @@ test('Dynamic 1-DC low-poly boss shadows: S1 approach proxy, S2 Goliath horizon 
   assert.equal(st.bossShadowActive, true);
   assert.equal(st.bossShadowDrawCalls, 1);
   assert.equal(st.bossShadowMapSize, 512);
-  assert.ok(st.bossShadowTriangles > 80 && st.bossShadowTriangles < 350);
+  const mergedGoliathGeo = buildMergedShadowGeometry(canyonBoss.hullRig);
+  const mergedGoliathTris = Math.round((mergedGoliathGeo.index ? mergedGoliathGeo.index.count : 0) / 3);
+  mergedGoliathGeo.dispose();
+  assert.equal(st.bossShadowTriangles, mergedGoliathTris);
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value.isDepthTexture, true);
 
   // S3 BOSS_REVEAL with backdrop scrolling + submerged Boa clamp -> then S3 BOSS_COMBAT arena-oneshot

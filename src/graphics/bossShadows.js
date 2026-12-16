@@ -215,7 +215,15 @@ const cacheKeyFor = (lvl, sz, py, fit, m) =>
     ? `${lvl}|${sz}|${Math.round(py * 100)}|${Math.round(fit.texelU * 1000)}|${Math.round(fit.texelV * 1000)}|${MAT_KEY_IDX.map((k) => Math.round(m.elements[k] * 100)).join(',')}`
     : null;
 
-export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, uniforms, createRenderTarget }) {
+export function createBossShadowPass({
+  renderer,
+  depthMat,
+  basis,
+  fallbackTex,
+  uniforms,
+  createRenderTarget,
+  buildMergedGeometry = null,
+}) {
   const bossScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
   const bossCamera = new THREE.OrthographicCamera(-30, 30, 30, -30, 1, 100);
   const mkSlot = (geo) => {
@@ -278,20 +286,26 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     return (renderTarget = createRenderTarget(size, size, false));
   };
   function prepareRigid(slot, boss, nodeKey, fadeZ, lvl, py) {
-    if (boss.autoHitboxes && slot.sourceRef !== boss.autoHitboxes) {
-      const ag = buildShadowProxyFromAutoHitboxes(boss.autoHitboxes, nodeKey, 0.9);
+    const node = boss[nodeKey];
+    const useMerged = lvl <= 2 && Boolean(buildMergedGeometry);
+    const sourceKey = useMerged ? node : boss.autoHitboxes;
+    if (sourceKey && slot.sourceRef !== sourceKey) {
+      const ag = useMerged
+        ? buildMergedGeometry(node)
+        : buildShadowProxyFromAutoHitboxes(boss.autoHitboxes, nodeKey, 0.9);
       if (ag) {
+        ag.computeBoundingBox();
+        ag.computeBoundingSphere();
         slot.geo?.dispose?.();
         slot.mesh.geometry = slot.geo = ag;
         [slot.tris, slot.span, slot.sourceRef, lastRenderKey] = [
           triCount(ag),
-          Math.ceil(ag.boundingSphere.radius * 2 + 2),
-          boss.autoHitboxes,
+          Math.ceil((ag.boundingSphere?.radius || 20) * 2 + 2),
+          sourceKey,
           '',
         ];
       }
     }
-    const node = boss[nodeKey];
     node.updateWorldMatrix(true, false, true);
     const fade = computeBossHorizonFade(_posVec.setFromMatrixPosition(node.matrixWorld).z + fadeZ);
     if (fade <= 0.005) return null;
