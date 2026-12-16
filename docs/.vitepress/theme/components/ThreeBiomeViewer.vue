@@ -117,6 +117,7 @@ onMounted(async () => {
     preset: 'BALANCED',
     staticShadowMode: shadowView.value === 'off' ? 0 : 2,
     staticShadowStrength: Number(shadowStrength.value),
+    waterSoftShadow: false,
   };
   staticShadows = createStaticShadowSystem(renderer, shadowSettings);
 
