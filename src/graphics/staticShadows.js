@@ -801,14 +801,17 @@ export function createStaticShadowSystem(
       renderer.autoClear,
       renderer.getScissorTest?.() ?? false,
     ];
-    renderer.autoClear = false;
-    renderer.setScissorTest?.(false);
-    renderer.setRenderTarget?.(renderTarget);
-    renderer.clear?.(false, true, false);
-    renderer.render?.(shadowScene, shadowCamera);
-    renderer.setRenderTarget?.(prevT);
-    renderer.setScissorTest?.(prevSc);
-    renderer.autoClear = prevAC;
+    try {
+      renderer.autoClear = false;
+      renderer.setScissorTest?.(false);
+      renderer.setRenderTarget?.(renderTarget);
+      renderer.clear?.(false, true, false);
+      renderer.render?.(shadowScene, shadowCamera);
+    } finally {
+      renderer.setRenderTarget?.(prevT);
+      renderer.setScissorTest?.(prevSc);
+      renderer.autoClear = prevAC;
+    }
     bakedAnchorZ = readSlotZ(rec.anchorSlot, alpha);
     bakedAnchorAltZ = readSlotZ(rec.anchorSlotAlt, alpha);
     [bakedPeriodic, bakedLevel] = [periodic, rec.level];

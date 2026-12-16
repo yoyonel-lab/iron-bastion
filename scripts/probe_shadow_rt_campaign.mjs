@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * 4 Hz Full-Campaign BVH Raytraced Ground Truth vs Live WebGL2 Shadow Engine Probe
+ * Campaign BVH Raytraced Ground Truth vs Live WebGL2 ISO-BVH Shadow Engine Probe
  * (`task probe:shadows:rt-campaign`).
  *
- * Compares BVH 3D Raytraced Ground Truth (`raytraceRows`, exact opaque triangles + water)
- * against live WebGL2 `Shadow Mask` across all ~1 050 frames (4 Hz, STEP_TICKS=15) of
- * `replays/campaign.ibr2` (S1 -> S2 -> S3, 262 s).
+ * Compares BVH 3D Raytraced Ground Truth (`renderBvhShadowParallel`, exact opaque triangles + water)
+ * against live WebGL2 ISO-BVH Shadow Mask across `replays/campaign.ibr2` (S1 -> S2 -> S3, 262 s).
+ * Defaults: 640x360 @ 4 SPP (2 Hz, STEP_TICKS=30) with auto 16 SPP reshoot on divergent frames
+ * (override STEP_TICKS=15 for 4 Hz, START_TICK/END_TICK for targeted windows).
  *
  * Outputs:
  *   - `shadow_rt_campaign_curve.svg`: continuous GT vs WebGL2 Shadowed % + Mismatch % + transitions
@@ -108,7 +109,19 @@ const PAGE_HELPER_JS = `(() => {
       if (!pos) return;
       const idx = geo.index;
       const e = mat4.elements;
-      if (e[14] < -290 || e[14] > 70) return;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (bb) {
+        const mn = bb.min, mx = bb.max;
+        const zA = e[2] * mn.x, zB = e[2] * mx.x;
+        const zC = e[6] * mn.y, zD = e[6] * mx.y;
+        const zE = e[10] * mn.z, zF = e[10] * mx.z;
+        const minZ = Math.min(zA, zB) + Math.min(zC, zD) + Math.min(zE, zF) + e[14];
+        const maxZ = Math.max(zA, zB) + Math.max(zC, zD) + Math.max(zE, zF) + e[14];
+        if (maxZ < -290 || minZ > 70) return;
+      } else if (e[14] < -290 || e[14] > 70) {
+        return;
+      }
       const tx = (x, y, z) => e[0]*x + e[4]*y + e[8]*z + e[12];
       const ty = (x, y, z) => e[1]*x + e[5]*y + e[9]*z + e[13];
       const tz = (x, y, z) => e[2]*x + e[6]*y + e[10]*z + e[14];
@@ -129,8 +142,8 @@ const PAGE_HELPER_JS = `(() => {
     const visit = (n) => {
       if (!n || !n.visible || n === g.arwing?.shipRoot) return;
       if (n.isMesh && n.userData?.shadowCaster !== false) {
-        const mat = Array.isArray(n.material) ? n.material[0] : n.material;
-        if (isOpaque(mat)) {
+        const hasOpaque = Array.isArray(n.material) ? n.material.some(isOpaque) : isOpaque(n.material);
+        if (hasOpaque) {
           if (n.isInstancedMesh) {
             for (let k = 0; k < n.count; k++) {
               n.getMatrixAt(k, tmpI);
@@ -296,24 +309,20 @@ function buildBvhFromFlatTris(tris) {
 }
 
 function compareFrame(gray, litOut, validOut, threshByte) {
-  let valid = 0;
-  let gtSh = 0;
-  let glSh = 0;
-  let mismatch = 0;
-  let falseSh = 0;
-  let falseLit = 0;
+  let [valid, gtSh, glSh, shInter, shUnion, mismatch, falseSh, falseLit, absErrSum] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (let i = 0; i < W * H; i++) {
     if (!validOut[i]) continue;
     valid++;
-    const isGtSh = litOut[i] < 128;
-    const isGlSh = gray[i] < threshByte;
-    if (isGtSh) gtSh++;
-    if (isGlSh) glSh++;
-    if (isGtSh !== isGlSh) {
-      mismatch++;
-      if (isGlSh) falseSh++;
-      else falseLit++;
-    }
+    absErrSum += Math.abs(gray[i] - litOut[i]);
+    const g = litOut[i] < 128 ? 1 : 0;
+    const l = gray[i] < threshByte ? 1 : 0;
+    gtSh += g;
+    glSh += l;
+    shInter += g & l;
+    shUnion += g | l;
+    mismatch += g ^ l;
+    falseSh += l & (g ^ 1);
+    falseLit += g & (l ^ 1);
   }
   const denom = Math.max(1, valid);
   const gtShadowedPct = +((100 * gtSh) / denom).toFixed(2);
@@ -326,6 +335,8 @@ function compareFrame(gray, litOut, validOut, threshByte) {
     deltaShadowedPct: +(glShadowedPct - gtShadowedPct).toFixed(2),
     mismatchPct,
     matchPct: +(100 - mismatchPct).toFixed(2),
+    shadowMaePct: +((100 * absErrSum) / (denom * 255)).toFixed(2),
+    shadowIouPct: shUnion > 0 ? +((100 * shInter) / shUnion).toFixed(2) : 100,
     falseShadowPct: +((100 * falseSh) / denom).toFixed(2),
     falseLitPct: +((100 * falseLit) / denom).toFixed(2),
   };

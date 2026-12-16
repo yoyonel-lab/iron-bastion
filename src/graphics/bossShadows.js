@@ -390,14 +390,17 @@ export function createBossShadowPass({
       renderer.autoClear,
       renderer.getScissorTest?.() ?? false,
     ];
-    renderer.autoClear = false;
-    renderer.setScissorTest?.(false);
-    renderer.setRenderTarget?.(rt);
-    renderer.clear?.(false, true, false);
-    renderer.render?.(bossScene, bossCamera);
-    renderer.setRenderTarget?.(prevT);
-    renderer.setScissorTest?.(prevSc);
-    renderer.autoClear = prevAC;
+    try {
+      renderer.autoClear = false;
+      renderer.setScissorTest?.(false);
+      renderer.setRenderTarget?.(rt);
+      renderer.clear?.(false, true, false);
+      renderer.render?.(bossScene, bossCamera);
+    } finally {
+      renderer.setRenderTarget?.(prevT);
+      renderer.setScissorTest?.(prevSc);
+      renderer.autoClear = prevAC;
+    }
     lastRenderKey = prep.cacheKey || '';
     const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     return {
@@ -484,14 +487,17 @@ export function createBossShadowPass({
       renderer.autoClear,
       renderer.getScissorTest?.() ?? false,
     ];
-    renderer.autoClear = false;
-    renderer.setScissorTest?.(false);
-    renderer.setRenderTarget?.(rt);
-    renderer.clear?.(false, true, false);
-    renderer.render?.(shadowScene, bossCamera);
-    renderer.setRenderTarget?.(prevT);
-    renderer.setScissorTest?.(prevSc);
-    renderer.autoClear = prevAC;
+    try {
+      renderer.autoClear = false;
+      renderer.setScissorTest?.(false);
+      renderer.setRenderTarget?.(rt);
+      renderer.clear?.(false, true, false);
+      renderer.render?.(shadowScene, bossCamera);
+    } finally {
+      renderer.setRenderTarget?.(prevT);
+      renderer.setScissorTest?.(prevSc);
+      renderer.autoClear = prevAC;
+    }
     heroSlotRef = heroSlot;
     heroBakeZ = heroBatch.slotBakeZ?.get(heroSlot) ?? _tmpMat4.elements[14];
     heroBakeKey = nextKey;
