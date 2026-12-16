@@ -680,31 +680,39 @@ tasks:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_adb.mjs
 
   perf:matrix:
-    desc: Exécuter la matrice complète Android (presets/stages auto), archiver (SQLite + .gz) et exporter vers docs/ (CLI_ARGS="--serial ... --browser ... --presets ...")
+    desc: Exécuter la matrice complète Android (éphémère dans /tmp par défaut ; ARCHIVE=1 pour archiver SQLite + docs/)
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
+      ARCHIVE: '{{.ARCHIVE | default "0"}}'
     cmds:
       - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}" {{.CLI_ARGS}}
-      - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
-      - node ./scripts/sanitize_docs.mjs --fix
+      - |
+        if [ "{{.ARCHIVE}}" = "1" ]; then
+          node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+          node ./scripts/sanitize_docs.mjs --fix
+        fi
 
   perf:matrix:desktop:
-    desc: Exécuter la matrice complète (5 presets x 6 stages) sur Workstation Vulkan local, archiver (SQLite + .gz) et exporter vers docs/
+    desc: Exécuter la matrice complète (5 presets x 6 stages) sur Workstation Vulkan local (éphémère par défaut ; ARCHIVE=1 pour archiver)
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-desktop-v1-latest"}}'
       STAGE_MS: '{{.STAGE_MS | default "5000"}}'
+      ARCHIVE: '{{.ARCHIVE | default "0"}}'
     cmds:
       - node ./scripts/perf_desktop_matrix.mjs --stage-ms "{{.STAGE_MS}}" --out-dir "{{.MATRIX_OUT}}" {{.CLI_ARGS}}
-      - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
-      - node ./scripts/sanitize_docs.mjs --fix
+      - |
+        if [ "{{.ARCHIVE}}" = "1" ]; then
+          node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+          node ./scripts/sanitize_docs.mjs --fix
+        fi
 
   perf:archive:
     desc: Archiver un dossier de run existant (RUN_DIR=...) dans benchmarks/ (SQLite + traces .gz + sync VitePress)
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
-      RUN_DIR: '{{.RUN_DIR | default "/tmp/iron-bastion-v1-run1"}}'
+      RUN_DIR: '{{.RUN_DIR | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.RUN_DIR}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
