@@ -56,7 +56,8 @@ export function buildWaterSoftShadowFragPars({
   return `
 uniform sampler2D uWaterShadowMap; uniform sampler2D uWaterShadowMapAlt; uniform vec4 uWaterShadowParams;
 float evalWaterSoftShadowFactor(vec3 worldPos, float horizonDist) {
-  if (uWaterShadowParams.x < 0.5) return evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
+  float wBlend = uWaterShadowParams.w;
+  if (uWaterShadowParams.x < 0.5 || wBlend <= ${eps}) return evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
   float strength = uStaticShadowParams.x; if (strength <= ${eps}) return 1.0;
   float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(${distFadeStartM.toFixed(1)}, ${distFadeEndM.toFixed(1)}, horizonDist));
   if (distFade <= ${eps}) return 1.0;
@@ -80,6 +81,10 @@ float evalWaterSoftShadowFactor(vec3 worldPos, float horizonDist) {
       float bEdge = smoothstep(0.0, 0.05, bp.x) * smoothstep(0.0, 0.05, 1.0 - bp.x) * smoothstep(0.0, 0.05, bp.y) * smoothstep(0.0, 0.05, 1.0 - bp.y);
       factor = min(factor, mix(1.0, bLit, clamp(strength * bMode * bEdge * distFade, 0.0, 1.0)));
     }
+  }
+  if (wBlend < 0.999) {
+    float f3d = evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
+    return mix(f3d, factor, wBlend);
   }
   return factor;
 }`;
@@ -180,6 +185,7 @@ export function createWaterSoftShadowManager({
     return w > 0 && h > 0 ? w * h : 0;
   }
 
+  let waterWeight = 1;
   function syncUniformsAndStats(scrollDeltaZ = WU.uWaterShadowParams.value.z) {
     const hasPrimary = Boolean(primary?.tex) && isEnabled;
     const hasSecondary = Boolean(secondary?.tex) && hasPrimary && crossfadeMix > 0.001;
@@ -189,7 +195,7 @@ export function createWaterSoftShadowManager({
       hasPrimary ? 1 : 0,
       hasSecondary ? clamp(crossfadeMix, 0, 1) : 0,
       scrollDeltaZ,
-      0
+      hasPrimary ? clamp(waterWeight, 0, 1) : 0
     );
     Object.assign(stats, {
       enabled: isEnabled,
@@ -199,6 +205,7 @@ export function createWaterSoftShadowManager({
       ready: hasPrimary,
       crossfading: hasSecondary,
       crossfadeMix: hasSecondary ? +crossfadeMix.toFixed(3) : 0,
+      weight: +clamp(waterWeight, 0, 1).toFixed(3),
       vramKB: Math.round((calcTexBytes(primary) + calcTexBytes(secondary)) / 1024),
     });
   }
@@ -301,10 +308,11 @@ export function createWaterSoftShadowManager({
     inFlight.set(key, { gen: reqGen, promise });
   }
 
-  function setTarget(level, phase = 1, { scrollDeltaZ = 0, dtSec = 0, instant = false } = {}) {
+  function setTarget(level, phase = 1, { scrollDeltaZ = 0, dtSec = 0, instant = false, weight = 1 } = {}) {
     const sec = normalizeWaterShadowSector(level);
     const ph = normalizeWaterShadowPhase(phase);
     desiredPhase = ph;
+    waterWeight = clamp(Number.isFinite(weight) ? weight : 1, 0, 1);
     if (!isEnabled) {
       if (primary || secondary) clearAllTextures();
       else syncUniformsAndStats(scrollDeltaZ);

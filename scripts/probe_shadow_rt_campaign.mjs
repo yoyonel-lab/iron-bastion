@@ -25,6 +25,8 @@ import { packBvhToSharedBuffers, renderBvhShadowParallel, encodePngRgb } from '.
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-rt-campaign';
 const REPLAY_URL = process.env.REPLAY || 'replays/campaign.ibr2';
 const STEP_TICKS = Math.max(1, Number.parseInt(process.env.STEP_TICKS || '30', 10) || 30);
+const START_TICK = Math.max(0, Number.parseInt(process.env.START_TICK || '0', 10) || 0);
+const END_TICK = Math.max(START_TICK, Number.parseInt(process.env.END_TICK || '16200', 10) || 16200);
 const VIDEO_ARG = process.argv.find((a) => a.startsWith('--video='));
 const VIDEO_OUT = VIDEO_ARG ? VIDEO_ARG.slice('--video='.length) : process.env.VIDEO_OUT || '';
 const VIDEO_FPS = Math.max(1, Number.parseInt(process.env.VIDEO_FPS || '4', 10) || 4);
@@ -523,12 +525,12 @@ async function main() {
     await session.evalJS(`(async () => {
       const g = window.__IRON_BASTION__;
       document.querySelectorAll('#hud, .hud-root, #comms-box, #boss-hud, #controls-hint, #fps-counter').forEach((el) => { el.style.display = 'none'; });
-      await g.loadReplayFromUrl(${JSON.stringify(REPLAY_URL)}, { startTick: 0 });
+      await g.loadReplayFromUrl(${JSON.stringify(REPLAY_URL)}, { startTick: ${START_TICK} });
       g.stepDeterministicFrame(15, true);
       await g.staticShadows?.whenWaterSoftShadowReady?.();
     })()`);
 
-    const maxSteps = Math.ceil(16200 / STEP_TICKS);
+    const maxSteps = Math.max(1, Math.ceil((END_TICK - START_TICK) / STEP_TICKS));
     const outW = W * PANEL_SCALE * 3;
     const outH = H * PANEL_SCALE;
     const headerRgbPath = process.env.VIDEO_HEADER_RGB || '';

@@ -16,6 +16,11 @@ import {
 export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SHADOW_SPAN = CORRIDOR_BOUNDS.spanZ;
+const S3_PLATEAU_Y = CORRIDOR_BOUNDS.plateauY;
+const S3_PLATEAU_MID_Y = S3_PLATEAU_Y * 0.5;
+const LOWER_BASIN_BUCKET_SIZE = 6;
+const LOWER_BASIN_ALL_BUCKET = 99;
+const CLEARED_BUCKET_SIZE = 8;
 export const STATIC_SHADOW_SPEC = Object.freeze({
   elevationDeg: 18,
   defaultStrength: 0.72,
@@ -572,11 +577,17 @@ function collectArenaTightWorldBoxes(rec, py) {
   for (const ex of rec.extras) {
     if (ex.mesh.visible) pushArenaBox(boxes, ex.localBox, ex.mesh.matrixWorld);
   }
-  return boxes.length
-    ? boxes
-    : [new THREE.Box3(new THREE.Vector3(-44, py - 1, -145), new THREE.Vector3(44, py + 14, 24))];
+  if (boxes.length) {
+    rec.lastArenaBoxes = boxes;
+    return boxes;
+  }
+  return (
+    rec.lastArenaBoxes || [
+      new THREE.Box3(new THREE.Vector3(-44, py - 1, -145), new THREE.Vector3(44, py + 14, 24)),
+    ]
+  );
 }
-function collectPeriodicTightBounds(rec, py, rt) {
+function collectPeriodicTightBounds(rec, py, rt, level = 1) {
   let [minX, maxX, minY, maxY] = [-36, 36, py - 1, py + 12];
   for (const b of rec.batches) {
     if (!b.inst.visible || b.inst.count <= 0) continue;
@@ -587,11 +598,12 @@ function collectPeriodicTightBounds(rec, py, rt) {
       [minY, maxY] = [Math.min(minY, wb.min.y), Math.max(maxY, wb.max.y)];
     }
   }
+  const isS3 = level === 3;
   const out = {
     minX: Math.max(-56, minX),
     maxX: Math.min(46, maxX),
-    minY: Math.max(-2, minY),
-    maxY: Math.min(Math.max(py, 14) + 38, maxY),
+    minY: isS3 ? Math.max(-2, minY) : Math.max(py - 2, minY),
+    maxY: Math.min((isS3 ? Math.max(py, S3_PLATEAU_Y) : py) + 38, maxY),
   };
   return Object.assign(out, {
     minZ: CORRIDOR_SHADOW_MIN_Z,
@@ -645,16 +657,16 @@ function resolveLowerBasinBucket(level, periodic, sceneryList) {
   for (const s of sceneryList) {
     if (!s || s.kind === 'waterfall' || s.approachCleared) continue;
     total++;
-    if ((s.currPos?.y ?? 0) < 7) lower++;
+    if ((s.currPos?.y ?? 0) < S3_PLATEAU_MID_Y) lower++;
   }
   if (!lower) return 0;
-  return lower >= total ? 99 : 1 + Math.floor((lower - 1) / 6);
+  return lower >= total ? LOWER_BASIN_ALL_BUCKET : 1 + Math.floor((lower - 1) / LOWER_BASIN_BUCKET_SIZE);
 }
 function resolveClearedBucket(sceneryList, periodic, fsmState, approach) {
   if (!periodic || (!approach && fsmState !== 'BOSS_APPROACH' && fsmState !== 'BOSS_REVEAL')) return 0;
   let c = 0;
   if (Array.isArray(sceneryList)) for (const s of sceneryList) if (s?.approachCleared) c++;
-  return !c ? 0 : 1 + Math.floor((c - 1) / 8);
+  return !c ? 0 : 1 + Math.floor((c - 1) / CLEARED_BUCKET_SIZE);
 }
 const ZERO_STATS =
   'bakesTotal lastBakeMs lastBakeDrawCalls lastBakeInstances lastBakeTriangles texelU texelV scrollDeltaZ activeLevel activePhase frameDrawCalls frameTriangles frameObjects vramKB bossShadowDrawCalls bossShadowTriangles bossShadowObjects bossShadowMs'.split(
@@ -696,14 +708,7 @@ export function createStaticShadowSystem(
 
   const sectorRecords = new Map();
   let [renderTarget, activeSpec, bakedKey] = [null, resolveStaticShadowSpec(settings), null];
-  let [bakedLevel, bakedAnchorZ, bakedAnchorAltZ, deferredBakeFrames, bakedPeriodic, bakedWaterfallFade] = [
-    0,
-    0,
-    0,
-    0,
-    false,
-    1,
-  ];
+  let [bakedLevel, bakedAnchorZ, bakedAnchorAltZ, deferredBakeFrames, bakedPeriodic] = [0, 0, 0, 0, false];
   const tuning = {
     normalOffset: null,
     depthBias: null,
@@ -717,6 +722,7 @@ export function createStaticShadowSystem(
     Object.assign(stats, { pcf: sp.pcf, bossShadowMapSize: sp.bossMapSize });
   };
   syncSpecStats(activeSpec);
+  // waterfallFade: deprecated constant (1.0) — S3 uses real 3D multi-elevation continuity instead of blackout fade
   Object.assign(stats, { lastBakeMode: 'none', waterfallFade: 1, bossShadowActive: false });
 
   function ensureRenderTarget(spec) {
@@ -774,7 +780,11 @@ export function createStaticShadowSystem(
       [dc, instC, triC] = [dc + 1, instC + 1, triC + (ex.triCount || 0)];
     }
     const fit = periodic
-      ? fitCorridorOrthoCamera(shadowCamera, basis, collectPeriodicTightBounds(rec, plateauY, renderTarget))
+      ? fitCorridorOrthoCamera(
+          shadowCamera,
+          basis,
+          collectPeriodicTightBounds(rec, plateauY, renderTarget, rec.level)
+        )
       : fitOrientedArenaOrthoCamera(shadowCamera, basis, collectArenaTightWorldBoxes(rec, plateauY), {
           mapWidth: renderTarget.width,
           mapHeight: renderTarget.height,
@@ -946,7 +956,6 @@ export function createStaticShadowSystem(
       bossApproachActive,
       isScrolling,
       py,
-      wfFade,
       boss,
       canyonBoss,
       boaBoss,
@@ -960,18 +969,12 @@ export function createStaticShadowSystem(
       isScrolling &&
       bakedPeriodic &&
       activeSpec.enabled &&
-      wfFade > 0.35 &&
       settings?.heroFocusShadow !== false;
     const prevHero = bossPass.getHeroSlot();
     const allowFadeOut =
-      !canHero &&
-      Boolean(prevHero) &&
-      activeSpec.enabled &&
-      wfFade > 0.005 &&
-      settings?.heroFocusShadow !== false &&
-      !forceBake;
+      !canHero && Boolean(prevHero) && activeSpec.enabled && settings?.heroFocusShadow !== false && !forceBake;
     const bCfg = {
-      enabled: activeSpec.enabled && wfFade > 0.01,
+      enabled: activeSpec.enabled,
       mapSize: activeSpec.bossMapSize,
       level,
       isScrolling,
@@ -1013,16 +1016,23 @@ export function createStaticShadowSystem(
     const effDtSec =
       dtSec > 0 ? dtSec : lastWaterUpdateMs > 0 ? Math.max(0, (nowMs - lastWaterUpdateMs) / 1000) : 0;
     lastWaterUpdateMs = nowMs;
+    const rawPy = state?.plateauY || 0;
+    const dropEdge = 2.2;
+    const waterWeight =
+      level === 3 && rawPy > 0.05 && rawPy < S3_PLATEAU_Y - 0.05
+        ? Math.max(1 - clamp(rawPy / dropEdge, 0, 1), clamp((rawPy - (S3_PLATEAU_Y - dropEdge)) / dropEdge, 0, 1))
+        : 1;
     const allowed =
       !urlWaterSoftOff &&
       settings?.waterSoftShadow !== false &&
       Math.abs(tuning.sunElevationDeg - STATIC_SHADOW_SPEC.elevationDeg) < 0.05;
     waterSoft.setEnabled(allowed);
     if (!allowed) return;
-    waterSoft.setTarget(level, phase === 2 || Boolean(state?.bossApproachActive) ? 2 : 1, {
+    waterSoft.setTarget(level, phase === 2 ? 2 : 1, {
       scrollDeltaZ: computeWaterScrollDeltaZ(rec, alpha),
       dtSec: effDtSec,
       instant: Boolean(forceBake),
+      weight: waterWeight,
     });
   }
   function update({
@@ -1053,17 +1063,16 @@ export function createStaticShadowSystem(
     const rec = sectorRecords.get(level);
     [stats.activeLevel, stats.activePhase] = [level, phase];
     if (!rec) return false;
-    const wfFade = (bakedWaterfallFade = stats.waterfallFade = 1.0);
     const rawStr = Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72;
-    U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1) * wfFade;
+    U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1);
     const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
     const arenaSettled = phase === 2 && !state?.bossApproachActive && fsmState !== 'BOSS_REVEAL';
-    const py = (state?.plateauY || 0) >= 7 ? 14 : 0;
+    const py = (state?.plateauY || 0) >= S3_PLATEAU_MID_Y ? S3_PLATEAU_Y : 0;
     const bVis =
       level === 1 ? boss?.root?.visible : level === 2 ? canyonBoss?.root?.visible : boaBoss?.root?.visible;
     const key = buildBakeKey(level, rec, isScrolling, arenaSettled, py, fsmState, state, bVis);
     let bakedNow = false;
-    if (key !== bakedKey && wfFade > 0.01) {
+    if (key !== bakedKey) {
       executeBake(rec, { periodic: isScrolling, plateauY: py, arenaSettled, isScrolling, alpha });
       bakedKey = key;
       bakedNow = true;
@@ -1077,7 +1086,6 @@ export function createStaticShadowSystem(
       bossApproachActive: Boolean(state?.bossApproachActive),
       isScrolling,
       py,
-      wfFade,
       boss,
       canyonBoss,
       boaBoss,
@@ -1114,8 +1122,8 @@ export function createStaticShadowSystem(
       bakedPeriodic = false;
       deferredBakeFrames = 0;
       bakedAnchorZ = bakedAnchorAltZ = 0;
-      bakedWaterfallFade = stats.waterfallFade = 1;
       lastWaterUpdateMs = 0;
+      for (const r of sectorRecords.values()) r.lastArenaBoxes = null;
       U.uStaticShadowParams.value.x = 0;
       U.uStaticShadowScrollZ.value = U.uStaticShadowParams.value.y = stats.scrollDeltaZ = 0;
       recordBossStats(bossPass.deactivate());
@@ -1173,7 +1181,7 @@ export function createStaticShadowSystem(
       if (settings && typeof settings === 'object') settings.waterSoftShadow = Boolean(en);
       waterSoft.setEnabled(Boolean(en));
     },
-    getStats: () => ({ ...stats, waterfallFade: bakedWaterfallFade, waterSoftShadow: waterSoft.getStats() }),
+    getStats: () => ({ ...stats, waterSoftShadow: waterSoft.getStats() }),
     getDebugState: () => {
       const activeRecord = sectorRecords.get(stats.activeLevel || bakedLevel) || null;
       const a = { shadowScene, shadowCamera, renderTarget, basis, activeRecord, bakedPeriodic, bakedAnchorZ };

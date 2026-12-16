@@ -1091,7 +1091,7 @@ test('StaticShadows transition hardening: remote boss approach handoff, reveal b
   sys.update({ state, boss: boss1, camera });
   assert.ok(sys.getStats().bakesTotal > bakesBeforeLower, 'mixed-elevation S3 slots trigger 3D re-bake');
 
-  // 4) resetState clears deferredBakeFrames, resets waterfallFade to 1, zeroes uStaticShadowParams.x and scrollDeltaZ
+  // 4) resetState clears deferredBakeFrames, zeroes uStaticShadowParams.x and scrollDeltaZ
   sys.setDeferredBake(3);
   sys.resetState();
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x, 0);
@@ -1103,6 +1103,78 @@ test('StaticShadows transition hardening: remote boss approach handoff, reveal b
     sys.getStats().bakesTotal > bakesBeforeResetUpdate,
     'immediate bake allowed after resetState without forceBake'
   );
+
+  // 5) Water soft shadows stay on P1 during BOSS_APPROACH, switch to P2 at phase 2, and pause during S3 drop
+  state.level = 1;
+  state.fsm.activePhase = 1;
+  state.fsm.current = 'BOSS_APPROACH';
+  state.bossApproachActive = true;
+  state.plateauY = 0;
+  sys.update({ state, boss: boss1, camera, forceBake: true });
+  assert.equal(
+    sys.getStats().waterSoftShadow.desiredPhase,
+    1,
+    'BOSS_APPROACH keeps P1 water shadows while rigs visible'
+  );
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_REVEAL';
+  state.bossApproachActive = false;
+  sys.update({ state, boss: boss1, camera, forceBake: true });
+  assert.equal(
+    sys.getStats().waterSoftShadow.desiredPhase,
+    2,
+    'BOSS_REVEAL (phase 2) transitions to P2 water shadows'
+  );
+  state.level = 3;
+  state.fsm.activePhase = 1;
+  state.fsm.current = 'CORRIDOR';
+  state.plateauY = 7.0;
+  sys.update({ state, boss: boss1, camera, forceBake: true });
+  assert.equal(sys.getStats().waterSoftShadow.enabled, true, 'S3 drop keeps water texture loaded (zero reload)');
+  assert.equal(sys.getStats().waterSoftShadow.weight, 0, 'S3 mid-drop blends smoothly to 3D Static SM (weight=0)');
+  state.plateauY = 1.1;
+  sys.update({ state, boss: boss1, camera, forceBake: true });
+  assert.ok(
+    sys.getStats().waterSoftShadow.weight > 0.4 && sys.getStats().waterSoftShadow.weight < 0.6,
+    'S3 lower ramp blends continuously (weight ~0.5 at plateauY=1.1)'
+  );
+  state.plateauY = 0;
+  sys.update({ state, boss: boss1, camera, forceBake: true });
+  assert.equal(sys.getStats().waterSoftShadow.weight, 1, 'S3 water shadow restores full weight=1 on lower basin');
+
+  // 6) Mecha-Boa worst-case thrash pose: 100% of head + 10 segments stay strictly inside [0, 1] shadow UV
+  const boaRoot = new THREE.Group();
+  const headGroup = new THREE.Group();
+  headGroup.position.set(18, 16, -92);
+  headGroup.rotation.set(0.4, -0.7, 0.3);
+  boaRoot.add(headGroup);
+  const spineSegments = [];
+  for (let i = 0; i < 10; i++) {
+    const segGroup = new THREE.Group();
+    const angle = i * 0.7;
+    segGroup.position.set(Math.sin(angle) * 22, 2 + Math.abs(Math.cos(angle)) * 15, -96 - i * 4.2);
+    segGroup.rotation.set(0.5 * Math.sin(angle), 1.2 * Math.cos(angle), 0.3);
+    boaRoot.add(segGroup);
+    spineSegments.push({ group: segGroup, girth: 0.9 - i * 0.04 });
+  }
+  const boaBoss = { root: boaRoot, headGroup, spineSegments };
+  state.level = 3;
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_COMBAT';
+  state.plateauY = 0;
+  sys.update({ state, boaBoss, camera, forceBake: true });
+  assert.equal(sys.getStats().bossShadowActive, true, 'Mecha-Boa shadow active in worst-case thrash');
+  const m = SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMatrix.value;
+  const pts = [headGroup, ...spineSegments.map((s) => s.group)];
+  for (const node of pts) {
+    const p = new THREE.Vector3().setFromMatrixPosition(node.matrixWorld).applyMatrix4(m);
+    const u = p.x * 0.5 + 0.5;
+    const v = p.y * 0.5 + 0.5;
+    assert.ok(
+      u >= 0 && u <= 1 && v >= 0 && v <= 1,
+      `Boa segment UV (${u.toFixed(3)}, ${v.toFixed(3)}) inside [0,1]`
+    );
+  }
 
   sys.dispose();
 });

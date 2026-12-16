@@ -199,7 +199,7 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
     const [sx, sy] = [sp.hx * 0.9 * gRad, sp.hy * 0.9 * gRad];
     _localMat4.compose(_posVec.set(0, sp.ly * gRad, 0), _quat.identity(), _scaleVec.set(sx, sy, sp.hz * 1.8));
     boaInst.setMatrixAt(count++, _tmpMat4.multiplyMatrices(seg.group.matrixWorld, _localMat4));
-    track(_tmpMat4, Math.max(sx, sy) * 0.85 + 0.25);
+    track(_tmpMat4, Math.max(sx, sy, sp.hz * 0.55) * 0.85 + 0.25);
   }
   boaInst.count = st.above > 0 ? count : 0;
   boaInst.visible = boaInst.count > 0;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+import { ARWING_ANCHORS, ARWING_SCALE, CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { ENEMY_HITBOXES } from '../core/hitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 
@@ -111,9 +111,11 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
   function updateArwing(arwing, state, sy, shadows) {
     if (!arwing?.shipRoot?.visible || !getStateCaps(state.fsm?.current).shipVisible) return;
     const sp = arwing.shipRoot.position;
+    const s3Top = CORRIDOR_BOUNDS.plateauY;
+    const dropEdge = 2.2;
     const dropFade =
-      state?.level === 3 && sy > 0.05 && sy < 13.95
-        ? Math.max(1 - clamp(sy / 2.2, 0, 1), clamp((sy - 11.8) / 2.2, 0, 1))
+      state?.level === 3 && sy > 0.05 && sy < s3Top - 0.05
+        ? Math.max(1 - clamp(sy / dropEdge, 0, 1), clamp((sy - (s3Top - dropEdge)) / dropEdge, 0, 1))
         : 1;
     if (dropFade <= 0.01) return;
     const raw = sp.y - sy;
