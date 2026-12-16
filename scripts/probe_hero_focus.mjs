@@ -29,7 +29,12 @@ PROJ_CAM.lookAt(CAM.camX, CAM.camY, CAM.camZ - 10);
 PROJ_CAM.updateMatrixWorld(true);
 PROJ_CAM.updateProjectionMatrix();
 const _projCorner = new THREE.Vector3();
-const [TEXEL_HERO_CM, TEXEL_CORRIDOR_CM] = [5.9, 15.6];
+const [TEXEL_CORRIDOR_CM, HERO_MAP_SIZE] = [15.6, 512];
+const MULTI_HERO_NDC_MIN = 0.04;
+const heroTexelCm = (radius) => {
+  const spanM = Math.max(12, Math.ceil((2 * radius + 2.4) / 2) * 2);
+  return Math.min(TEXEL_CORRIDOR_CM, (spanM / HERO_MAP_SIZE) * 100);
+};
 
 function computeProjectedViewportArea(minX, minY, minZ, maxX, maxY, maxZ) {
   let [x0, y0, x1, y1, inFront] = [1, 1, -1, -1, 0];
@@ -130,12 +135,18 @@ function buildFrameCandidates(heroes, step) {
 function accumulateFrameTexel(cands, chosenSlot) {
   let sum = 0;
   for (const c of cands) {
-    if (c.solidAngleW > 0) sum += c.solidAngleW * (chosenSlot === c.slot ? TEXEL_HERO_CM : TEXEL_CORRIDOR_CM);
+    if (c.solidAngleW > 0)
+      sum += c.solidAngleW * (chosenSlot === c.slot ? heroTexelCm(c.radius) : TEXEL_CORRIDOR_CM);
   }
   return sum;
 }
 
 function accumulateFrameMetrics(st, oracle, chosen, cands) {
+  let visHeroes = 0;
+  for (const c of cands) {
+    if (c.solidAngleW >= MULTI_HERO_NDC_MIN) visHeroes++;
+  }
+  if (visHeroes >= 2) st.multiHeroFrames++;
   if (chosen && st.prevSlot && chosen.slot !== st.prevSlot) {
     st.switches++;
     st.switchSizeSum += chosen.vis?.footprint || 0;
@@ -153,6 +164,7 @@ function accumulateFrameMetrics(st, oracle, chosen, cands) {
 }
 
 function evaluateSelector(heroes, picker) {
+  const frames = Math.round(SPAN_Z);
   const st = {
     prevSlot: null,
     switches: 0,
@@ -163,8 +175,9 @@ function evaluateSelector(heroes, picker) {
     weightedTexSum: 0,
     closeFrames: 0,
     closeHits: 0,
+    multiHeroFrames: 0,
   };
-  for (let step = 0; step < Math.round(SPAN_Z); step++) {
+  for (let step = 0; step < frames; step++) {
     const { cands, oracle, totalVisW } = buildFrameCandidates(heroes, step);
     st.totalVisW += totalVisW;
     accumulateFrameMetrics(st, oracle, picker(cands, st.prevSlot), cands);
@@ -175,6 +188,7 @@ function evaluateSelector(heroes, picker) {
     weightedTexelCm: st.totalVisW > 0 ? +(st.weightedTexSum / st.totalVisW).toFixed(2) : TEXEL_CORRIDOR_CM,
     switchesPerCycle: st.switches,
     meanSwitchSize: st.switches > 0 ? +(st.switchSizeSum / st.switches).toFixed(3) : 0,
+    multiHeroFramesPct: +((100 * st.multiHeroFrames) / frames).toFixed(1),
   };
 }
 
