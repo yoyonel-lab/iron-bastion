@@ -225,6 +225,7 @@ test('Baker determinism, read-only manifest integrity & baker<->runtime anchor p
     const entry = manifest.maps?.[k];
     assert.ok(entry, `Manifest maps covers ${k}`);
     assert.match(entry.r8Sha256, /^[0-9a-f]{16}$/);
+    assert.ok(Number.isFinite(entry.seamMae) && entry.seamMae <= 4.0, `Periodic Z-seam MAE <= 4.0 for ${k}`);
     const webpPath = path.resolve('assets/shadows', entry.file);
     assert.ok(fs.existsSync(webpPath), `WebP file exists for ${k}`);
     const buf = fs.readFileSync(webpPath);

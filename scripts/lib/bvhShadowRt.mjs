@@ -319,7 +319,7 @@ export function bakeWaterSoftShadowRows(bvh, spec, yStart, yEnd, outR8) {
     minZ,
     spanZ,
     waterY = 0,
-    rays = 24,
+    rays = 32,
     sunAngularRadiusDeg = 1.5,
     maxT = 260,
     sunDir = SUN_SHADOW_DIR,
@@ -375,6 +375,11 @@ export async function bakeWaterSoftShadowParallel(packed, spec, { workers = 8 } 
   const nWorkers = Math.max(1, Math.min(height, workers));
   const rowsPer = Math.ceil(height / nWorkers);
   const jobs = [];
+  const activeWorkers = new Set();
+  const abortSiblings = () => {
+    for (const w of activeWorkers) w.terminate();
+    activeWorkers.clear();
+  };
   for (let w = 0; w < nWorkers; w++) {
     const yStart = w * rowsPer;
     const yEnd = Math.min(height, yStart + rowsPer);
@@ -392,18 +397,26 @@ export async function bakeWaterSoftShadowParallel(packed, spec, { workers = 8 } 
             outSab,
           },
         });
+        activeWorkers.add(wk);
         let settled = false;
         wk.once('message', () => {
           settled = true;
+          activeWorkers.delete(wk);
           wk.terminate();
           resolve();
         });
         wk.once('error', (err) => {
           settled = true;
+          activeWorkers.delete(wk);
+          abortSiblings();
           reject(err);
         });
         wk.once('exit', (code) => {
-          if (!settled && code !== 0) reject(new Error(`BVH RT worker exited with code ${code}`));
+          activeWorkers.delete(wk);
+          if (!settled && code !== 0) {
+            abortSiblings();
+            reject(new Error(`BVH RT worker exited with code ${code}`));
+          }
         });
       })
     );

@@ -2,7 +2,7 @@
 /**
  * Offline Multi-Threaded BVH R8 Water Soft Shadow Baker (`task bake:water-shadows`).
  * Reuses scripts/lib/bvhShadowRt.mjs (worker_threads + SharedArrayBuffer) with solar-disc
- * contact-hardening sampling (default 24 rays, 1.5 deg angular radius) to bake 1024x2048 R8
+ * contact-hardening sampling (default 32 rays, 1.5 deg angular radius) to bake 1024x2048 R8
  * periodic Phase 1 (corridor) + Phase 2 (arena) water shadow maps for S1/S2/S3 into
  * assets/shadows/s{1,2,3}_p{1,2}_water_shadow.webp + assets/shadows/water_shadows.json.
  */
@@ -48,7 +48,8 @@ const SUN_RADIUS_DEG = Number.parseFloat(
 );
 const parsedWorkers = Number.parseInt(cliArgs.workers ?? '', 10);
 const WORKERS = Math.max(1, Number.isFinite(parsedWorkers) ? parsedWorkers : Math.min(os.cpus().length, 10));
-const GHOST_MARGIN = 95;
+// S2 canyon cliffs reach ~52m height; at 18 deg sun elevation shadow Z-reach is ~129m -> 175m guarantees <1/255 seam error
+const GHOST_MARGIN = 175;
 const RT_LIB_PATH = path.join(HERE, 'lib/bvhShadowRt.mjs');
 const LOSSLESS = Boolean(cliArgs.lossless);
 const QUALITY = Math.max(50, Math.min(100, Number.parseInt(cliArgs.quality || '95', 10) || 95));
@@ -148,16 +149,20 @@ function runCheckOnly(sourceHash) {
   console.log(`Water soft shadows OK (hash=${sourceHash}, ${Object.keys(manifest.maps).length} maps).`);
 }
 
-function summarizeR8Stats(r8) {
+function summarizeR8Stats(r8, width, height) {
   let shadowed = 0;
   let penumbra = 0;
   for (let i = 0; i < r8.length; i++) {
     if (r8[i] < 250) shadowed++;
     if (r8[i] > 5 && r8[i] < 250) penumbra++;
   }
+  let seamAbsSum = 0;
+  const lastRow = (height - 1) * width;
+  for (let x = 0; x < width; x++) seamAbsSum += Math.abs(r8[x] - r8[lastRow + x]);
   return {
     shadowPct: +((shadowed / r8.length) * 100).toFixed(2),
     penumbraPct: +((penumbra / r8.length) * 100).toFixed(2),
+    seamMae: +(seamAbsSum / width).toFixed(2),
   };
 }
 
@@ -183,7 +188,14 @@ async function bakeSectorPhase(sec, phase, ext) {
   );
   const bytes = encodeR8ToWebp(r8, WATER_SHADOW_SPEC.width, WATER_SHADOW_SPEC.height, outPath);
   const sha256 = crypto.createHash('sha256').update(r8).digest('hex').slice(0, 16);
-  const { shadowPct, penumbraPct } = summarizeR8Stats(r8);
+  const { shadowPct, penumbraPct, seamMae } = summarizeR8Stats(
+    r8,
+    WATER_SHADOW_SPEC.width,
+    WATER_SHADOW_SPEC.height
+  );
+  if (seamMae > 4.0) {
+    throw new Error(`Periodic Z-seam discontinuity on ${key}: mean|row0-rowLast|=${seamMae} > 4.0`);
+  }
   return {
     key,
     entry: {
@@ -195,6 +207,7 @@ async function bakeSectorPhase(sec, phase, ext) {
       solidTris: ext.stats.solidTriangles,
       shadowPct,
       penumbraPct,
+      seamMae,
     },
     row: {
       map: key,
@@ -203,6 +216,7 @@ async function bakeSectorPhase(sec, phase, ext) {
       webpKB: +(bytes / 1024).toFixed(1),
       shadowPct,
       penumbraPct,
+      seamMae,
       sha: sha256.slice(0, 8),
     },
   };

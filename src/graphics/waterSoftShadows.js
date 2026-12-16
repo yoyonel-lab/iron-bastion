@@ -91,16 +91,17 @@ function finalizeWaterShadowR8Texture(rawTex, key) {
   if (rawTex.format === THREE.RedFormat) {
     r8 = rawTex;
   } else {
-    r8 = extractRedR8FromTexture(rawTex, { mipmaps: false });
+    r8 = extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
     if (r8 && r8 !== rawTex) rawTex.dispose?.();
   }
   if (!r8) return null;
+  const hasMips = Array.isArray(r8.mipmaps) && r8.mipmaps.length >= 2;
   Object.assign(r8, {
     name: `water_shadow_${key}_r8`,
     wrapS: THREE.ClampToEdgeWrapping,
     wrapT: THREE.RepeatWrapping,
     magFilter: THREE.LinearFilter,
-    minFilter: THREE.LinearFilter,
+    minFilter: hasMips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
     generateMipmaps: false,
     flipY: false,
     needsUpdate: true,
