@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.28.1] - 2026-12-17
+
+### Performance
+
+- **boot**: precompute IBUV v1 AO UV2 binary, optimize MaxRects/aoBaker & defer S2/S3 boot assets (#138) (#140) (`53083b7`)
 ## [0.28.0] - 2026-12-16
 
 ### Features
