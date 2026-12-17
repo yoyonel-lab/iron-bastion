@@ -551,31 +551,42 @@ const BARK_KEYS = ['barkMap', 'barkOrmhMap', 'barkHeightMap'];
 const BOA_KEYS = ['boaScaleMap', 'boaScaleNormalMap', 'boaScaleOrmhMap', 'boaScaleHeightMap'];
 
 export function buildTextures({ size = 256, rockSize = size, deferSector3 = false, prebaked = null } = {}) {
-  const pb = prebaked && (!prebaked._prebakedSize || prebaked._prebakedSize === size) ? prebaked : null;
+  const prebakedSizeMismatch = Boolean(prebaked?._prebakedSize && prebaked._prebakedSize !== size);
+  const pb = prebaked && !prebakedSizeMismatch ? prebaked : null;
   const pbRock = rockSize === size ? pb : null;
   let fbm6_2 = null;
   let fbm6_3 = null;
   const getFbm6_2 = () => (fbm6_2 ||= buildTileFbm2DField(size, 6, 2));
   const getFbm6_3 = () => (fbm6_3 ||= buildTileFbm2DField(size, 6, 3));
   let s3Prebaked = pb;
+  let w1Hits = 0;
+  let s3Hits = 0;
+  const hit = (val) => {
+    if (val) w1Hits++;
+    return val;
+  };
+  const s3Hit = (val) => {
+    if (val) s3Hits++;
+    return val;
+  };
 
   const textures = {
-    ...buildArwingWhiteMaps(size, pb?.arwingWhiteOrmhMap || null),
-    ...buildArwingBlueMaps(size, pb?.arwingBlueOrmhMap || null),
-    ...(pickPrebaked(pb, ARMOR_KEYS) || buildArmorMaps(size)),
-    ...(pickPrebaked(pb, RADOME_KEYS) || buildRadomeMaps(size)),
-    ...(pickPrebaked(pbRock, ROCK_KEYS) || buildRockMaps(rockSize, rockSize === size ? getFbm6_3() : null)),
-    oceanNormalMap: pb?.oceanNormalMap || buildOceanNormalMap(size),
-    oceanFoamMap: pb?.oceanFoamMap || buildOceanFoamMap(size, getFbm6_2(), getFbm6_3()),
-    ...buildVenomMaps(size, pb?.venomOrmhMap || null),
+    ...buildArwingWhiteMaps(size, hit(pb?.arwingWhiteOrmhMap || null)),
+    ...buildArwingBlueMaps(size, hit(pb?.arwingBlueOrmhMap || null)),
+    ...(hit(pickPrebaked(pb, ARMOR_KEYS)) || buildArmorMaps(size)),
+    ...(hit(pickPrebaked(pb, RADOME_KEYS)) || buildRadomeMaps(size)),
+    ...(hit(pickPrebaked(pbRock, ROCK_KEYS)) || buildRockMaps(rockSize, rockSize === size ? getFbm6_3() : null)),
+    oceanNormalMap: hit(pb?.oceanNormalMap) || buildOceanNormalMap(size),
+    oceanFoamMap: hit(pb?.oceanFoamMap) || buildOceanFoamMap(size, getFbm6_2(), getFbm6_3()),
+    ...buildVenomMaps(size, hit(pb?.venomOrmhMap || null)),
     contactAoMap: buildRadialContactAoTexture(64),
   };
   let s3Step = deferSector3 ? 0 : 3;
   let lastAniso = 1;
   const s3Builders = [
-    () => pickPrebaked(s3Prebaked, FOLIAGE_KEYS) || buildFoliageMaps(size, getFbm6_3()),
-    () => pickPrebaked(s3Prebaked, BARK_KEYS) || buildBarkMaps(size),
-    () => pickPrebaked(s3Prebaked, BOA_KEYS) || buildBoaScaleMaps(size, getFbm6_2()),
+    () => s3Hit(pickPrebaked(s3Prebaked, FOLIAGE_KEYS)) || buildFoliageMaps(size, getFbm6_3()),
+    () => s3Hit(pickPrebaked(s3Prebaked, BARK_KEYS)) || buildBarkMaps(size),
+    () => s3Hit(pickPrebaked(s3Prebaked, BOA_KEYS)) || buildBoaScaleMaps(size, getFbm6_2()),
   ];
   const runS3Step = () => {
     if (s3Step >= s3Builders.length) return { hydrated: false, done: true };
@@ -587,7 +598,12 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
   if (!deferSector3) Object.assign(textures, s3Builders[0](), s3Builders[1](), s3Builders[2]());
   textures._meta = {
     size,
-    prebakedWave1: Boolean(pb?.oceanFoamMap),
+    prebakedWave1: w1Hits > 0,
+    prebakedHitRate: w1Hits / 8,
+    prebakedSizeMismatch,
+    get prebakedS3HitRate() {
+      return s3Hits / 3;
+    },
     get s3Hydrated() {
       return s3Step >= s3Builders.length;
     },

@@ -6,10 +6,8 @@ import path from 'node:path';
 import * as THREE from 'three';
 
 import {
-  PROC_TEX_SPECS,
   PROC_TEX_SIZES,
   getProcTexSpecsForWave,
-  buildProcTexUrl,
   buildProcTexPackUrl,
   encodeIbtxPack,
   decodeIbtxPack,
@@ -90,7 +88,6 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
     assert.deepEqual(PROC_TEX_SIZES, [256, 128]);
     assert.equal(getProcTexSpecsForWave(1).length > 0, true);
     assert.equal(getProcTexSpecsForWave(2).length > 0, true);
-    assert.equal(buildProcTexUrl(PROC_TEX_SPECS[0], 256), `assets/textures/proc/256/${PROC_TEX_SPECS[0].file}`);
     assert.equal(buildProcTexPackUrl(1, 256), 'assets/textures/proc/w1-256.ibtx');
 
     const packed = encodeIbtxPack([
@@ -205,14 +202,16 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
       fetchImpl: fakeFetch,
       decodeBitmap: fakeDecodeBitmap,
     });
+    const winW1 = { __PROC_TEX_W1_PROMISE__: { size: 256, promise: w1Promise } };
     const resWinW1 = await loadPrebakedProceduralTextures({
       size: 256,
       wave: 1,
-      win: { __PROC_TEX_W1_PROMISE__: { size: 256, promise: w1Promise } },
+      win: winW1,
       fetchImpl: fakeFetch,
       decodeBitmap: fakeDecodeBitmap,
     });
     assert.equal(resWinW1._prebakedSize, 256);
+    assert.equal(winW1.__PROC_TEX_W1_PROMISE__, undefined);
 
     clearPrebakedProceduralTextureCache();
     const slowFetch = async () =>
@@ -250,6 +249,8 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
     });
     const textures = buildTextures({ size: 256, deferSector3: true, prebaked: prebakedWave1 });
     assert.equal(textures._meta.prebakedWave1, true);
+    assert.equal(textures._meta.prebakedHitRate, 1);
+    assert.equal(textures._meta.prebakedSizeMismatch, false);
     assert.equal(textures.oceanFoamMap, prebakedWave1.oceanFoamMap);
 
     const prebakedWave2 = await loadPrebakedProceduralTextures({
@@ -261,12 +262,15 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
     attachPrebakedSector3Textures(textures, prebakedWave2);
     hydrateDeferredTextures(textures);
     assert.equal(textures.foliageMap, prebakedWave2.foliageMap);
+    assert.equal(textures._meta.prebakedS3HitRate, 1);
 
     const texturesMismatch = buildTextures({
       size: 256,
       prebaked: { _prebakedSize: 128, oceanFoamMap: new THREE.Texture() },
     });
     assert.equal(texturesMismatch._meta.prebakedWave1, false);
+    assert.equal(texturesMismatch._meta.prebakedHitRate, 0);
+    assert.equal(texturesMismatch._meta.prebakedSizeMismatch, true);
   });
 
   it('4. Manifest & IBTX CI lock check', () => {

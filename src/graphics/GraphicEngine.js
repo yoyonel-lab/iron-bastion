@@ -911,10 +911,15 @@ export function createGraphicEngine(cfg) {
     deferSector3: deferSecondaryBootAssets,
     prebaked: cfg.prebakedTextures || null,
   });
+  if (textures._meta?.prebakedSizeMismatch) {
+    console.warn(
+      `[textures] Prebaked IBTX size mismatch (prefetched=${cfg.prebakedTextures?._prebakedSize}, engine=${texSize}); using procedural fallback`
+    );
+  }
   if (deferSecondaryBootAssets) {
     loadPrebakedProceduralTextures({ size: texSize, wave: 2, timeoutMs: 4000 })
       .then((s3) => s3 && Tex.attachPrebakedSector3Textures(textures, s3))
-      .catch(() => {});
+      .catch((err) => console.debug?.('[textures] Wave 2 IBTX prefetch skipped:', err?.message || err));
   }
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   Tex.applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));

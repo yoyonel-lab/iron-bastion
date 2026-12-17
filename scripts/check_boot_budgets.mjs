@@ -124,20 +124,28 @@ function measureBgmAssetBudgets(failures) {
 }
 
 function measureProcTexBudgets(failures) {
-  const procManifestPath = path.join(ROOT, 'dist/assets/textures/proc/manifest.json');
-  if (!fs.existsSync(procManifestPath)) {
-    failures.push('dist/assets/textures/proc/manifest.json missing — run `task tex:bake && task build:prod`');
-    return 0;
+  const procDir = path.join(ROOT, 'dist/assets/textures/proc');
+  const requiredPacks = ['w1-256.ibtx', 'w1-128.ibtx', 'w2-256.ibtx', 'w2-128.ibtx'];
+  const sizesKB = {};
+  for (const name of requiredPacks) {
+    const p = path.join(procDir, name);
+    if (!fs.existsSync(p)) {
+      failures.push(`dist/assets/textures/proc/${name} missing — run \`task tex:bake && task build:prod\``);
+      sizesKB[name] = 0;
+    } else {
+      sizesKB[name] = Number((fs.statSync(p).size / 1024).toFixed(1));
+    }
   }
-  const procManifest = JSON.parse(fs.readFileSync(procManifestPath, 'utf8'));
-  const procW1KB = Number(procManifest.summary?.wave1_256KB || 0);
-  const procW1LiteKB = Number(procManifest.summary?.wave1_128KB || 0);
+  const procW1KB = sizesKB['w1-256.ibtx'];
+  const procW1LiteKB = sizesKB['w1-128.ibtx'];
   if (procW1KB > BOOT_BUDGETS.procTexWave1_256MaxKB) {
-    failures.push(`dist proc textures W1(256²) ${procW1KB} KB > budget ${BOOT_BUDGETS.procTexWave1_256MaxKB} KB`);
+    failures.push(
+      `dist proc textures w1-256.ibtx ${procW1KB} KB > budget ${BOOT_BUDGETS.procTexWave1_256MaxKB} KB`
+    );
   }
   if (procW1LiteKB > BOOT_BUDGETS.procTexWave1_128MaxKB) {
     failures.push(
-      `dist proc textures W1(128²) ${procW1LiteKB} KB > budget ${BOOT_BUDGETS.procTexWave1_128MaxKB} KB`
+      `dist proc textures w1-128.ibtx ${procW1LiteKB} KB > budget ${BOOT_BUDGETS.procTexWave1_128MaxKB} KB`
     );
   }
   return procW1KB;

@@ -106,8 +106,10 @@ function raceWithTimeout(promise, timeoutMs) {
 
 /**
  * Loads pre-baked procedural textures from a single `w<wave>-<size>.ibtx` pack.
- * Reuses `window.__PROC_TEX_W1_PROMISE__` from `bootPrefetch.js` when matching `size`.
- * Falls back cleanly to `null` in Node headless or on network timeout.
+ * Reuses `window.__PROC_TEX_W1_PROMISE__` from `bootPrefetch.js` when matching `size`, then clears the
+ * window reference once consumed so `ImageBitmap` handles become GC-eligible after WebGL upload.
+ * Design tradeoff: bounded `timeoutMs` (200 ms) avoids post-material texture swaps / shader rebinds; on
+ * slow networks exceeding the budget, the Option C 0-GC procedural fallback runs deterministically.
  */
 export async function loadPrebakedProceduralTextures({
   size = 256,
@@ -126,5 +128,6 @@ export async function loadPrebakedProceduralTextures({
   const promise = prefetched || prefetchPrebakedProceduralWave(size, wave, { baseUrl, fetchImpl, decodeBitmap });
   if (!promise) return null;
   const decoded = await raceWithTimeout(promise, timeoutMs);
+  if (prefetched && decoded && win) delete win.__PROC_TEX_W1_PROMISE__;
   return materializePrebakedMap(decoded, size);
 }
