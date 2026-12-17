@@ -71,6 +71,7 @@ jobs:
           task boot:preload:check
           task gi:bake:check
           task ao:bake:check
+          task tex:bake:check
           task bake:water-shadows:check
 
   qa-unit:

@@ -14,10 +14,18 @@ function buildTapOffsets(radius) {
   }
   return [dx, dy];
 }
-function sampleRing(hf, size, mask, isPow2, x, h, dx, rows) {
+function sampleRingPow2(hf, mask, x, h, dx, rows) {
   let sum = 0;
   for (let i = 0; i < 8; i++) {
-    const dh = hf[rows[i] + (isPow2 ? (x + dx[i]) & mask : (x + dx[i] + size) % size)] - h;
+    const dh = hf[rows[i] + ((x + dx[i]) & mask)] - h;
+    if (dh > 0) sum += dh;
+  }
+  return sum * 0.125;
+}
+function sampleRingMod(hf, size, x, h, dx, rows) {
+  let sum = 0;
+  for (let i = 0; i < 8; i++) {
+    const dh = hf[rows[i] + ((x + dx[i] + size) % size)] - h;
     if (dh > 0) sum += dh;
   }
   return sum * 0.125;
@@ -34,13 +42,16 @@ export function computeHeightFieldAO(hf, size, opts = {}) {
   for (let y = 0; y < size; y++) {
     fillRows(inRows, y, inDy);
     fillRows(outRows, y, outDy);
+    const rowOff = y * size;
     for (let x = 0; x < size; x++) {
-      const idx = y * size + x;
+      const idx = rowOff + x;
       const h = hf[idx];
       const occ =
-        sampleRing(hf, size, mask, isPow2, x, h, inDx, inRows) * 0.62 +
-        sampleRing(hf, size, mask, isPow2, x, h, outDx, outRows) * 0.38 -
-        bias;
+        (isPow2
+          ? sampleRingPow2(hf, mask, x, h, inDx, inRows) * 0.62 +
+            sampleRingPow2(hf, mask, x, h, outDx, outRows) * 0.38
+          : sampleRingMod(hf, size, x, h, inDx, inRows) * 0.62 +
+            sampleRingMod(hf, size, x, h, outDx, outRows) * 0.38) - bias;
       ao[idx] = occ > 0 ? clamp(1 - occ * strength, minAo, 1) : 1;
     }
   }

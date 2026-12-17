@@ -1092,6 +1092,16 @@ tasks:
     cmds:
       - node ./scripts/bake_ao_atlases.mjs --check
 
+  tex:bake:
+    desc: Pré-baker offline les textures procédurales hybrides (256²/128² WebP) vers assets/textures/proc/
+    cmds:
+      - node ./scripts/bake_procedural_textures.mjs
+
+  tex:bake:check:
+    desc: Vérifier en CI la fraîcheur SHA-256 et parité source des textures procédurales pré-bakées
+    cmds:
+      - node ./scripts/bake_procedural_textures.mjs --check
+
   bake:water-shadows:
     desc: Pré-baker offline les maps R8 (1024x2048 WebP) d'ombres douces eau BVH multi-thread (P1+P2 S1/S2/S3) vers assets/shadows/
     cmds:

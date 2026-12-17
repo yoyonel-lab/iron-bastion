@@ -37,6 +37,8 @@ import {
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { loadPrecomputedAoUv2 } from './graphics/aoUv2Binary.js';
+import { loadPrebakedProceduralTextures } from './graphics/proceduralTexturePrebake.js';
+import { resolvePrefetchProcTexSize } from './graphics/proceduralTextureSpecs.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { SHIP_HITBOX_PARTS } from './physics/entityHitboxes.js';
@@ -1201,6 +1203,13 @@ async function boot() {
   const replayCloudMod = debugApiMod ? import('./app/replayCloud.js') : null;
   const attractDataPromise =
     !instantMode && urlParams.get('noattract') !== '1' ? resolveAttractReplayData() : null;
+  const procTexSize = resolvePrefetchProcTexSize(window);
+  const prebakedTextures = instantMode
+    ? await Promise.all([
+        loadPrebakedProceduralTextures({ size: procTexSize, wave: 1, timeoutMs: 1200 }),
+        loadPrebakedProceduralTextures({ size: procTexSize, wave: 2, timeoutMs: 1200 }),
+      ]).then(([w1, w2]) => (w1 || w2 ? { ...w1, ...w2, _prebakedSize: procTexSize } : null))
+    : await loadPrebakedProceduralTextures({ size: procTexSize, wave: 1, timeoutMs: 200 });
   const gfx = createGraphicEngine({
     settings,
     fitCanvas: fitCanvasToViewport,
@@ -1208,6 +1217,7 @@ async function boot() {
     checkShaderErrors: urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1',
     deferSecondaryBootAssets: !instantMode,
     gringMats: getGRingMaterials(),
+    prebakedTextures,
   });
   splash.mark('gfxEndMs');
   dynScale = gfx.applyDynamicResScale;
