@@ -40,29 +40,31 @@ function putRgba(d, o, r, g, b, a = 255) {
 export function createSobelTextures(hF, size, strength = 2.4, { includeHeight = true } = {}) {
   const normData = new Uint8Array(size * size * 4);
   const hData = includeHeight ? new Uint8Array(size * size * 4) : null;
+  const mask = size - 1;
+  const wrap = (size & mask) === 0 ? (i) => i & mask : (i) => (i + size) % size;
   for (let y = 0; y < size; y++) {
-    const ym = ((y - 1 + size) % size) * size;
+    const ym = wrap(y - 1) * size;
     const yc = y * size;
-    const yp = ((y + 1) % size) * size;
+    const yp = wrap(y + 1) * size;
     for (let x = 0; x < size; x++) {
-      const xm = (x - 1 + size) % size;
-      const xp = (x + 1) % size;
+      const xm = wrap(x - 1);
+      const xp = wrap(x + 1);
       const nx =
         -(hF[ym + xp] + 2 * hF[yc + xp] + hF[yp + xp] - (hF[ym + xm] + 2 * hF[yc + xm] + hF[yp + xm])) * strength;
       const ny =
         -(hF[yp + xm] + 2 * hF[yp + x] + hF[yp + xp] - (hF[ym + xm] + 2 * hF[ym + x] + hF[ym + xp])) * strength;
       const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
       const idx = (yc + x) * 4;
-      putRgba(
-        normData,
-        idx,
-        Math.round((nx * inv * 0.5 + 0.5) * 255),
-        Math.round((ny * inv * 0.5 + 0.5) * 255),
-        Math.round((inv * 0.5 + 0.5) * 255)
-      );
+      normData[idx] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+      normData[idx + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+      normData[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      normData[idx + 3] = 255;
       if (hData) {
         const hc = u8(hF[yc + x] * 255);
-        putRgba(hData, idx, hc, hc, hc);
+        hData[idx] = hc;
+        hData[idx + 1] = hc;
+        hData[idx + 2] = hc;
+        hData[idx + 3] = 255;
       }
     }
   }
@@ -137,7 +139,7 @@ const WHITE_PANELS = [14, 14, 228, 112, 268, 140, 230, 118, 24, 280, 210, 198, 2
 const WHITE_HATCHES = [48, 36, 304, 164, 72, 320, 320, 352];
 const HATCH_POLY = [62, 0, 76, 16, 76, 54, 0, 54];
 
-function buildArwingWhiteMaps(sz = 256) {
+function buildArwingWhiteMaps(sz = 256, prebakedOrmh = null) {
   const [c, ctx] = makeCanvas(512, [0, '#ffffff', 0.5, '#f4f4f4', 1, '#eaeaea']);
   ctx.fillStyle = 'rgba(180, 180, 180, 0.22)';
   for (let i = 0; i < WHITE_PANELS.length; i += 4)
@@ -156,6 +158,7 @@ function buildArwingWhiteMaps(sz = 256) {
     ctx.closePath();
     ctx.stroke();
   }
+  if (prebakedOrmh) return { arwingWhiteMap: makeCanvasTexture(c), arwingWhiteOrmhMap: prebakedOrmh };
   const biases = [0.8, 0.9, 0.85, 0.94];
   const sc = 256 / sz;
   const arwingWhiteOrmhMap = buildOrmhField(
@@ -178,7 +181,7 @@ function buildArwingWhiteMaps(sz = 256) {
   return { arwingWhiteMap: makeCanvasTexture(c), arwingWhiteOrmhMap };
 }
 
-function buildArwingBlueMaps(sz = 256) {
+function buildArwingBlueMaps(sz = 256, prebakedOrmh = null) {
   const [c, ctx] = makeCanvas(256, [0, '#f5f5f5', 0.5, '#dedede', 1, '#c8c8c8']);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.fillRect(16, 0, 52, 256);
@@ -189,6 +192,7 @@ function buildArwingBlueMaps(sz = 256) {
     strokeLine(ctx, i, 0, i, 256);
     strokeLine(ctx, 0, i, 256, i);
   }
+  if (prebakedOrmh) return { arwingBlueMap: makeCanvasTexture(c), arwingBlueOrmhMap: prebakedOrmh };
   const sc = 256 / sz;
   const arwingBlueOrmhMap = buildOrmhField(
     sz,
@@ -339,16 +343,21 @@ function buildPeriodicCellPoints(cells, seed) {
 }
 
 function sampleTileableWorleyEdge(u, v, cells, pts) {
-  const [gx, gy] = [u * cells, v * cells];
-  const [ix, iy] = [Math.floor(gx), Math.floor(gy)];
-  const [fx, fy] = [gx - ix, gy - iy];
+  const gx = u * cells;
+  const gy = v * cells;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  const fx = gx - ix;
+  const fy = gy - iy;
   let f1 = 81;
   let f2 = 81;
   for (let oy = -1; oy <= 1; oy++) {
     const rowOff = ((iy + oy + cells) % cells) * cells;
     for (let ox = -1; ox <= 1; ox++) {
       const off = (rowOff + ((ix + ox + cells) % cells)) * 2;
-      const d2 = (ox + pts[off] - fx) ** 2 + (oy + pts[off + 1] - fy) ** 2;
+      const dx = ox + pts[off] - fx;
+      const dy = oy + pts[off + 1] - fy;
+      const d2 = dx * dx + dy * dy;
       if (d2 < f1) {
         f2 = f1;
         f1 = d2;
@@ -387,7 +396,7 @@ function buildOceanFoamMap(sz, fbm6_2, fbm6_3) {
   return makeDataTex(data, sz);
 }
 
-function buildVenomMaps(sz = 256) {
+function buildVenomMaps(sz = 256, prebakedOrmh = null) {
   const sc = 256 / sz;
   const [c, ctx] = makeCanvas(sz);
   ctx.fillStyle = '#1b202b';
@@ -398,6 +407,7 @@ function buildVenomMaps(sz = 256) {
   const pad = Math.max(1, Math.round(3 / sc));
   for (let y = 0; y < sz; y += step)
     for (let x = 0; x < sz; x += step) ctx.strokeRect(x + pad, y + pad, step - pad * 2, step - pad * 2);
+  if (prebakedOrmh) return { venomMap: makeCanvasTexture(c), venomOrmhMap: prebakedOrmh };
   const venomOrmhMap = buildOrmhField(
     sz,
     (hF, rF) => {
@@ -525,25 +535,58 @@ export function applyTextureAnisotropy(textures, anisotropy = 1) {
   }
 }
 
-export function buildTextures({ size = 256, rockSize = size, deferSector3 = false } = {}) {
-  const [fbm6_2, fbm6_3] = [buildTileFbm2DField(size, 6, 2), buildTileFbm2DField(size, 6, 3)];
+function pickPrebaked(src, keys) {
+  if (!src) return null;
+  for (const k of keys) if (!src[k]) return null;
+  const out = {};
+  for (const k of keys) out[k] = src[k];
+  return out;
+}
+
+const ARMOR_KEYS = ['armorMap', 'armorOrmhMap', 'armorRoughMap', 'armorNormalMap', 'armorHeightMap'];
+const RADOME_KEYS = ['radomeMap', 'radomeNormalMap', 'radomeOrmhMap'];
+const ROCK_KEYS = ['rockMap', 'rockNormalMap', 'rockOrmhMap', 'rockHeightMap'];
+const FOLIAGE_KEYS = ['foliageMap', 'foliageNormalMap', 'foliageOrmhMap', 'foliageHeightMap'];
+const BARK_KEYS = ['barkMap', 'barkOrmhMap', 'barkHeightMap'];
+const BOA_KEYS = ['boaScaleMap', 'boaScaleNormalMap', 'boaScaleOrmhMap', 'boaScaleHeightMap'];
+
+export function buildTextures({ size = 256, rockSize = size, deferSector3 = false, prebaked = null } = {}) {
+  const prebakedSizeMismatch = Boolean(prebaked?._prebakedSize && prebaked._prebakedSize !== size);
+  const pb = prebaked && !prebakedSizeMismatch ? prebaked : null;
+  const pbRock = rockSize === size ? pb : null;
+  let fbm6_2 = null;
+  let fbm6_3 = null;
+  const getFbm6_2 = () => (fbm6_2 ||= buildTileFbm2DField(size, 6, 2));
+  const getFbm6_3 = () => (fbm6_3 ||= buildTileFbm2DField(size, 6, 3));
+  let s3Prebaked = pb;
+  let w1Hits = 0;
+  let s3Hits = 0;
+  const hit = (val) => {
+    if (val) w1Hits++;
+    return val;
+  };
+  const s3Hit = (val) => {
+    if (val) s3Hits++;
+    return val;
+  };
+
   const textures = {
-    ...buildArwingWhiteMaps(size),
-    ...buildArwingBlueMaps(size),
-    ...buildArmorMaps(size),
-    ...buildRadomeMaps(size),
-    ...buildRockMaps(rockSize, rockSize === size ? fbm6_3 : null),
-    oceanNormalMap: buildOceanNormalMap(size),
-    oceanFoamMap: buildOceanFoamMap(size, fbm6_2, fbm6_3),
-    ...buildVenomMaps(size),
+    ...buildArwingWhiteMaps(size, hit(pb?.arwingWhiteOrmhMap || null)),
+    ...buildArwingBlueMaps(size, hit(pb?.arwingBlueOrmhMap || null)),
+    ...(hit(pickPrebaked(pb, ARMOR_KEYS)) || buildArmorMaps(size)),
+    ...(hit(pickPrebaked(pb, RADOME_KEYS)) || buildRadomeMaps(size)),
+    ...(hit(pickPrebaked(pbRock, ROCK_KEYS)) || buildRockMaps(rockSize, rockSize === size ? getFbm6_3() : null)),
+    oceanNormalMap: hit(pb?.oceanNormalMap) || buildOceanNormalMap(size),
+    oceanFoamMap: hit(pb?.oceanFoamMap) || buildOceanFoamMap(size, getFbm6_2(), getFbm6_3()),
+    ...buildVenomMaps(size, hit(pb?.venomOrmhMap || null)),
     contactAoMap: buildRadialContactAoTexture(64),
   };
   let s3Step = deferSector3 ? 0 : 3;
   let lastAniso = 1;
   const s3Builders = [
-    () => buildFoliageMaps(size, fbm6_3),
-    () => buildBarkMaps(size),
-    () => buildBoaScaleMaps(size, fbm6_2),
+    () => s3Hit(pickPrebaked(s3Prebaked, FOLIAGE_KEYS)) || buildFoliageMaps(size, getFbm6_3()),
+    () => s3Hit(pickPrebaked(s3Prebaked, BARK_KEYS)) || buildBarkMaps(size),
+    () => s3Hit(pickPrebaked(s3Prebaked, BOA_KEYS)) || buildBoaScaleMaps(size, getFbm6_2()),
   ];
   const runS3Step = () => {
     if (s3Step >= s3Builders.length) return { hydrated: false, done: true };
@@ -555,8 +598,17 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
   if (!deferSector3) Object.assign(textures, s3Builders[0](), s3Builders[1](), s3Builders[2]());
   textures._meta = {
     size,
+    prebakedWave1: w1Hits > 0,
+    prebakedHitRate: w1Hits / 8,
+    prebakedSizeMismatch,
+    get prebakedS3HitRate() {
+      return s3Hits / 3;
+    },
     get s3Hydrated() {
       return s3Step >= s3Builders.length;
+    },
+    setPrebakedSector3: (maps) => {
+      if (maps && (!maps._prebakedSize || maps._prebakedSize === size)) s3Prebaked = maps;
     },
     setAnisotropy: (level) => (lastAniso = level),
     hydrateSector3Step: runS3Step,
@@ -568,6 +620,8 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
   };
   return textures;
 }
+
+export const attachPrebakedSector3Textures = (t, maps) => t?._meta?.setPrebakedSector3?.(maps);
 
 export const hydrateDeferredTextureStep = (t) =>
   t?._meta?.hydrateSector3Step?.() || { hydrated: false, done: true };

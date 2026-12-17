@@ -71,3 +71,8 @@ Lire les fichiers par tranches ciblées (`rg -n` + lecture partielle) plutôt qu
    - Si perf/shader/texture lourde : `task perf:matrix:desktop` + `task serve:lan` + `task perf:matrix` (Android ADB Brave 120 Hz si connecté)
    - Produire le tableau A/B (`↑`/`↓` + `Progression (+)` / `Régression (-)` / `Neutre (=)`).
    - Synchroniser `docs/` (Diátaxis) et `README.md` si contrat visuel/architecture/ADR modifié.
+5. **Protocole Non-Régression Visuelle Tri-Parties (obligatoire sur toute opti vitesse / refactoring `src/graphics/`)** :
+   - **Avant tout edit** : capturer la baseline Legacy tick-verrouillée (`48` frames sur `replays/campaign.ibr2` couvrant S1/S2/S3 + 3 Bosses, même viewport/preset, photogrammétrie & AO hydratés).
+   - **Après implémentation** : re-capturer exactement les mêmes `48` ticks et produire **une vidéo tri-parties MP4** (`LEGACY | APRÈS | DIFF |Legacy - Après| ×4`, validée `ffprobe`) + planches JPEG clés (S1, S2, S3/Boss) inspectées visuellement.
+   - **Batterie métriques obligatoire** : `MAE` global, `PSNR`, `% pixels Δ > 0 / > 2 / > 8 / > 16`, `maxChannelDiff`, `L1 cumulé / frame`, et **énergie L2 cumulée pondérée** `Σ (max(|ΔR|,|ΔG|,|ΔB|) / 255)²`.
+   - **Gate qualité** : si le panneau Diff `×4` montre une zone non-noire (ex. spéculaire GGX, normal map, ombre), mesurer la boîte locale (`MAE`, `maxD`, `% > 8`), diagnostiquer la cause racine et soit **corriger jusqu'à parité bit-exact**, soit **faire valider explicitement le compromis assumé** par l'utilisateur avant commit.

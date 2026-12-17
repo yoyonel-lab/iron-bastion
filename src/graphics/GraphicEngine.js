@@ -15,6 +15,7 @@ import { computeRingProximity, updateGRingAnimations } from '../entities/scenery
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { createGpuResourceManager } from './gpuResourceManager.js';
 import * as Tex from './textures.js';
+import { loadPrebakedProceduralTextures } from './proceduralTexturePrebake.js';
 import { SURFACE_HEX } from './palette.js';
 import * as Mats from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
@@ -905,7 +906,21 @@ export function createGraphicEngine(cfg) {
   const isCoarse = isCoarsePointer();
   const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarse);
   const rockSize = resolveRockTextureSize(settings, gpuProfile, isCoarse);
-  const textures = Tex.buildTextures({ size: texSize, deferSector3: deferSecondaryBootAssets });
+  const textures = Tex.buildTextures({
+    size: texSize,
+    deferSector3: deferSecondaryBootAssets,
+    prebaked: cfg.prebakedTextures || null,
+  });
+  if (textures._meta?.prebakedSizeMismatch) {
+    console.warn(
+      `[textures] Prebaked IBTX size mismatch (prefetched=${cfg.prebakedTextures?._prebakedSize}, engine=${texSize}); using procedural fallback`
+    );
+  }
+  if (deferSecondaryBootAssets) {
+    loadPrebakedProceduralTextures({ size: texSize, wave: 2, timeoutMs: 4000 })
+      .then((s3) => s3 && Tex.attachPrebakedSector3Textures(textures, s3))
+      .catch((err) => console.debug?.('[textures] Wave 2 IBTX prefetch skipped:', err?.message || err));
+  }
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   Tex.applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 

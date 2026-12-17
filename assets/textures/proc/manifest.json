@@ -1,0 +1,351 @@
+{
+  "pipelineVersion": 1,
+  "summary": {
+    "wave1_256KB": 473.9,
+    "wave2_256KB": 548.1,
+    "wave1_128KB": 186.3,
+    "wave2_128KB": 192
+  },
+  "packs": {
+    "w1-256.ibtx": {
+      "wave": 1,
+      "size": 256,
+      "bytes": 485291,
+      "sha256": "640c2e44132c9108e5e0b9df9fedfc5bd8b898eeefeec20a18f2c1c4486f7c35",
+      "textures": {
+        "arwingWhiteOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 260,
+          "rawSha256": "dcb54ad84f4a35697b76674ca3737bbf4de9657812043b98d967d189145014d7"
+        },
+        "arwingBlueOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 168,
+          "rawSha256": "4f74e5824dd5a8e44f45d99ceab547a7e58ae0519f82d94a55d8a65772b1aeec"
+        },
+        "venomOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 208,
+          "rawSha256": "bf1395de9c3a38eab8b45ae14944f5009b8d649bbc283ff0426598b3a20ca2f1"
+        },
+        "armorMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 11462,
+          "rawSha256": "4562317e0c6d83d1ae8e9524003591bfd7751721ba10359811d15b4b94504a74"
+        },
+        "armorNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 61370,
+          "rawSha256": "1ce05e18140df3fadfe185324f834815f075a64ecea39c16a607f59e2f7a72c1"
+        },
+        "armorOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 24834,
+          "rawSha256": "a23ef203740b903382f58ab4b10a7d43f050ec46c9ade2ec04339fad431ed949"
+        },
+        "radomeMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 2058,
+          "rawSha256": "f017fde4b9b22c4571464dc94185821704a8032055922df8f8be7803e0f885f7"
+        },
+        "radomeNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 10638,
+          "rawSha256": "e25849d9eb0d65a19150db50c1cbe43cca97a7b0932189731369dd791c0fca8a"
+        },
+        "radomeOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 7870,
+          "rawSha256": "3641a5e1835b041ae7f0900b88c5f11c85e9be888f52363df212af58bcf40267"
+        },
+        "rockMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 19702,
+          "rawSha256": "843186083994184b97d55c8060bf5ce6b69c6cccbda19b423ebbb2f43ae5d38c"
+        },
+        "rockNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 90474,
+          "rawSha256": "ded207b9fc6efa26e9166cdaa680df1e56b9678072310d1e1270e4fe5cd8f6ff"
+        },
+        "rockOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 45970,
+          "rawSha256": "152998e620028fc8d6ddeb35bc0d7a10ab0da62d0c3fb06ae738c327074d6984"
+        },
+        "oceanNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 103346,
+          "rawSha256": "5223aeb090796a2b68ae3ca646ef36c6801c5e6ba6cc32ad45a6d6e92c3ded04"
+        },
+        "oceanFoamMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 106664,
+          "rawSha256": "5925feb422df08ebb22dc7f516dd585789341e0ce370e77c7ff755f19749ddf3"
+        }
+      }
+    },
+    "w2-256.ibtx": {
+      "wave": 2,
+      "size": 256,
+      "bytes": 561241,
+      "sha256": "8d09eb46f665d952f44583dbbf6928f6ce10d659c4ed91d22c08e82c3858d87f",
+      "textures": {
+        "foliageMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 57540,
+          "rawSha256": "d92806b48ea01dcf32b75421df53ca016d499ce47d37458929944efa953fa0d1"
+        },
+        "foliageNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 145882,
+          "rawSha256": "ff85227bc2486343b80a6c00b9d0c57f4a854d8ead38bbe2bfa30bc656d4da87"
+        },
+        "foliageOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 84758,
+          "rawSha256": "c5f8a59900ac7adb91c0774250cec4a19f350cc483bdc2609e2ef426117b7903"
+        },
+        "barkMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 20312,
+          "rawSha256": "65c3e78b9d25d795a9183009e3f8d802e324a58edacf077c41b39fb3e5e42abc"
+        },
+        "barkOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 45692,
+          "rawSha256": "d4cf3d61c49d8701719e85232d08aa9f2d79e98d63e8187f9864783030adbd92"
+        },
+        "boaScaleMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 29926,
+          "rawSha256": "3a29fa76c3efc39794c5270d4a380198ae1b0ecba5455ab72952e7f13b3c1ef7"
+        },
+        "boaScaleNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 101340,
+          "rawSha256": "0f8cf0c50d82178cdc1e8c041fbe89a56a65381cba127b399b049f6f2da9a534"
+        },
+        "boaScaleOrmhMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 75634,
+          "rawSha256": "1a7044dff2909155fdb44b692acb633899125e87153fcc706aa742682dadefbf"
+        }
+      }
+    },
+    "w1-128.ibtx": {
+      "wave": 1,
+      "size": 128,
+      "bytes": 190777,
+      "sha256": "bd89d31e5f59098e6d580cab89b0390f4c633c51da67d1b123340da3174e7bd9",
+      "textures": {
+        "arwingWhiteOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 166,
+          "rawSha256": "0aef288c68c528a50f453b86634d570a19f51b4bc34b0c30d1ba907e40859f5f"
+        },
+        "arwingBlueOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 98,
+          "rawSha256": "fd5294a0689582ed28df161a25bce51521bd970772661933242afd72e7abf835"
+        },
+        "venomOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 62,
+          "rawSha256": "23a6d78b83e5fa623309413f7e4ace43f8965d5691d99a8480a519c8d05d9c12"
+        },
+        "armorMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 3864,
+          "rawSha256": "4ab1b8b1416db92edd90d31a4c7c87daea6c3e8bc210dd3acce4eea2c2ba67df"
+        },
+        "armorNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 24762,
+          "rawSha256": "38e16c2d3b131b6dc5a5f166667c3d5f800909f8d84ede97db5228ce3746e920"
+        },
+        "armorOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 9920,
+          "rawSha256": "c07c24725577194fe40dfe58c6aa7968fb26ad131e858e33974c64eaaf7e8d10"
+        },
+        "radomeMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 2058,
+          "rawSha256": "f017fde4b9b22c4571464dc94185821704a8032055922df8f8be7803e0f885f7"
+        },
+        "radomeNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 10638,
+          "rawSha256": "e25849d9eb0d65a19150db50c1cbe43cca97a7b0932189731369dd791c0fca8a"
+        },
+        "radomeOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 7870,
+          "rawSha256": "3641a5e1835b041ae7f0900b88c5f11c85e9be888f52363df212af58bcf40267"
+        },
+        "rockMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 6970,
+          "rawSha256": "e14c26e70ef7f32e6a30135172e74ed7c43730db55e85e666a6d19b6a122f4f9"
+        },
+        "rockNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 32742,
+          "rawSha256": "42103413432a37f0a45c42c40887ee415d4f0c0e094fa1dcc3290b307e161920"
+        },
+        "rockOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 20146,
+          "rawSha256": "f4ed165e8b18352fdc4284bf739d092c5f0874a228a54b9303a4e829c86310db"
+        },
+        "oceanNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 34704,
+          "rawSha256": "f6c938e0eb5cb3bfd253f57ddec14dff4ce9a92cc5024721e261dbca43916d41"
+        },
+        "oceanFoamMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 36510,
+          "rawSha256": "102f9ec21346d22696a2c4178b058f87356843acce8c52b73c8c73c71ae48aaf"
+        }
+      }
+    },
+    "w2-128.ibtx": {
+      "wave": 2,
+      "size": 128,
+      "bytes": 196587,
+      "sha256": "97eef146fa3f9e7956e26bf968ba17e52f73e7648da85edf7073383c010c358d",
+      "textures": {
+        "foliageMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 21746,
+          "rawSha256": "5a832722b993dff9d2a48b02aa4c7905b235ba4ab5373035013d89fcd05a0ee8"
+        },
+        "foliageNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 44568,
+          "rawSha256": "3fac665cc1fa017c4691d043cfb6900b9faa113c66b01bf037e872ed1ec857b5"
+        },
+        "foliageOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 30930,
+          "rawSha256": "f266b91bf5021bbfd511b1d4c627216f957d243985ff7ba7fc79a29da656dd18"
+        },
+        "barkMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 8206,
+          "rawSha256": "3b66999d3a5e67e151fe51785174bac8d57fe0029b9c80ccb51a625e9deb637b"
+        },
+        "barkOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 19742,
+          "rawSha256": "b165016ce352caf07a2fd76c8466ab1f9a26847b97080963f6f0c28b99e8c069"
+        },
+        "boaScaleMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 11402,
+          "rawSha256": "8523dcdee2447c313f17df343592d58bd927df0ce96e36150122fb3af684f2fb"
+        },
+        "boaScaleNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 33782,
+          "rawSha256": "a049a071e47066bf4055786889d3c024cf7f646e9ba162115dd15f6d6ac50cca"
+        },
+        "boaScaleOrmhMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 26054,
+          "rawSha256": "984361d5558c336e56cc88997ddc93dfe5870efdfc5b3d9ae0b5438dc8fd533a"
+        }
+      }
+    }
+  }
+}

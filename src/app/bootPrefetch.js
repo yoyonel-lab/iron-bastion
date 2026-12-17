@@ -1,3 +1,11 @@
+import {
+  PROC_TEX_BASE_URL,
+  getProcTexSpecsForWave,
+  buildProcTexPackUrl,
+  decodeIbtxPack,
+  resolvePrefetchProcTexSize,
+} from '../graphics/proceduralTextureSpecs.js';
+
 export const BOOT_PREFETCH_SPEC = Object.freeze({
   threeSource: './vendor/three/',
   giBinUrl: 'assets/gi/sectors.gi.bin',
@@ -60,6 +68,38 @@ export function prefetchBootAssets(
     const p = new URLSearchParams(win.location?.search || '');
     if (!p.get('replay') && p.get('capture') !== '1' && p.get('noattract') !== '1') {
       win.__CAMPAIGN_REPLAY_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.campaignReplayUrl);
+    }
+    if (typeof win.createImageBitmap === 'function') {
+      const procSize = resolvePrefetchProcTexSize(win, BOOT_PREFETCH_SPEC.settingsStorageKey);
+      const specs = getProcTexSpecsForWave(1);
+      const packUrl = buildProcTexPackUrl(1, procSize, PROC_TEX_BASE_URL);
+      win.__PROC_TEX_W1_PROMISE__ = {
+        size: procSize,
+        promise: fetchBuf(packUrl)
+          .then((buf) => {
+            const slices = buf ? decodeIbtxPack(buf) : null;
+            if (!slices) return new Map();
+            return Promise.all(
+              specs.map((spec) => {
+                const slice = slices.get(spec.key);
+                if (!slice) return null;
+                return win
+                  .createImageBitmap(new Blob([slice], { type: 'image/webp' }), {
+                    premultiplyAlpha: 'none',
+                    colorSpaceConversion: 'none',
+                    imageOrientation: spec.flipY ? 'flipY' : 'none',
+                  })
+                  .then((bmp) => [spec, bmp])
+                  .catch(() => null);
+              })
+            ).then((pairs) => {
+              const map = new Map();
+              for (const pair of pairs) if (pair) map.set(pair[0].key, { spec: pair[0], bitmap: pair[1] });
+              return map;
+            });
+          })
+          .catch(() => new Map()),
+      };
     }
   }
   const cloudPanoUrl = resolvePrefetchCloudPanoUrl(win);

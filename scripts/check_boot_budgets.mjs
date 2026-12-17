@@ -24,6 +24,8 @@ export const BOOT_BUDGETS = Object.freeze({
   bgmSoundBankBrotliMaxKB: 250,
   bgmMidiBrotliMaxKB: 18,
   aoUv2BinBrotliMaxKB: 165,
+  procTexWave1_256MaxKB: 490,
+  procTexWave1_128MaxKB: 200,
   totalBrotliMaxKB: 1220,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 25,
@@ -121,6 +123,34 @@ function measureBgmAssetBudgets(failures) {
   return { bgmBankBrKB, bgmMidiBrKB };
 }
 
+function measureProcTexBudgets(failures) {
+  const procDir = path.join(ROOT, 'dist/assets/textures/proc');
+  const requiredPacks = ['w1-256.ibtx', 'w1-128.ibtx', 'w2-256.ibtx', 'w2-128.ibtx'];
+  const sizesKB = {};
+  for (const name of requiredPacks) {
+    const p = path.join(procDir, name);
+    if (!fs.existsSync(p)) {
+      failures.push(`dist/assets/textures/proc/${name} missing — run \`task tex:bake && task build:prod\``);
+      sizesKB[name] = 0;
+    } else {
+      sizesKB[name] = Number((fs.statSync(p).size / 1024).toFixed(1));
+    }
+  }
+  const procW1KB = sizesKB['w1-256.ibtx'];
+  const procW1LiteKB = sizesKB['w1-128.ibtx'];
+  if (procW1KB > BOOT_BUDGETS.procTexWave1_256MaxKB) {
+    failures.push(
+      `dist proc textures w1-256.ibtx ${procW1KB} KB > budget ${BOOT_BUDGETS.procTexWave1_256MaxKB} KB`
+    );
+  }
+  if (procW1LiteKB > BOOT_BUDGETS.procTexWave1_128MaxKB) {
+    failures.push(
+      `dist proc textures w1-128.ibtx ${procW1LiteKB} KB > budget ${BOOT_BUDGETS.procTexWave1_128MaxKB} KB`
+    );
+  }
+  return procW1KB;
+}
+
 function checkDistManifestBudgets(failures) {
   const manifestPath = path.join(ROOT, 'dist/manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -161,6 +191,7 @@ function checkDistManifestBudgets(failures) {
       failures.push(`dist assets/ao/uv2.bin.br ${aoUv2BrKB} KB > budget ${BOOT_BUDGETS.aoUv2BinBrotliMaxKB} KB`);
     }
   }
+  const procW1KB = measureProcTexBudgets(failures);
   return {
     mainKB,
     threeKB,
@@ -168,6 +199,7 @@ function checkDistManifestBudgets(failures) {
     bgmBankBrKB,
     bgmMidiBrKB,
     aoUv2BrKB,
+    procW1KB,
     totalBrKB,
     chunks: manifest.chunks.length,
   };
@@ -190,7 +222,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const s = res.summary;
   const distStr = s.mainKB
-    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB aoUv2Br=${s.aoUv2BrKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
+    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB aoUv2Br=${s.aoUv2BrKB}KB procW1=${s.procW1KB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
     : '';
   console.log(`[boot:budget] OK (staticBootModules=${s.staticBootModules}${distStr}).`);
 }
