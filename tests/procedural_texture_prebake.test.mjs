@@ -27,6 +27,7 @@ import {
   attachPrebakedSector3Textures,
   hydrateDeferredTextures,
 } from '../src/graphics/textures.js';
+import { prefetchBootAssets } from '../src/app/bootPrefetch.js';
 
 function makeFakePack(wave) {
   const entries = getProcTexSpecsForWave(wave).map((s) => ({
@@ -285,5 +286,30 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
       const decoded = decodeIbtxPack(buf);
       assert.equal(decoded.size, Object.keys(entry.textures).length);
     }
+  });
+
+  it('5. bootPrefetch Wave 1 IBTX prefetch with createImageBitmap', async () => {
+    const w1Pack = makeFakePack(1);
+    const win = {
+      location: { search: '' },
+      localStorage: { getItem: () => null },
+      matchMedia: () => ({ matches: false }),
+      createImageBitmap: async () => ({ width: 4, height: 4 }),
+      addEventListener: () => {},
+    };
+    const doc = { readyState: 'complete', head: { appendChild: () => {} }, createElement: () => ({}) };
+    const fetchImpl = async (url) => {
+      if (url.includes('w1-256.ibtx')) {
+        return {
+          ok: true,
+          arrayBuffer: async () => w1Pack.buffer.slice(w1Pack.byteOffset, w1Pack.byteOffset + w1Pack.byteLength),
+        };
+      }
+      return { ok: false };
+    };
+    prefetchBootAssets(win, doc, fetchImpl);
+    assert.equal(win.__PROC_TEX_W1_PROMISE__?.size, 256);
+    const map = await win.__PROC_TEX_W1_PROMISE__.promise;
+    assert.equal(map.size, getProcTexSpecsForWave(1).length);
   });
 });
