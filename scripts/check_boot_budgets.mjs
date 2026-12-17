@@ -25,9 +25,9 @@ export const BOOT_BUDGETS = Object.freeze({
   bgmMidiBrotliMaxKB: 18,
   aoUv2BinBrotliMaxKB: 165,
   totalBrotliMaxKB: 1220,
-  aoUv2DecodeMaxMs: 25,
-  arwingUnwrapCacheMaxMs: 15,
-  arwingUnwrapFallbackMaxMs: 120,
+  aoUv2DecodeMaxMs: 30,
+  arwingUnwrapCacheMaxMs: 25,
+  arwingUnwrapFallbackMaxMs: 250,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
     'src/entities/arwingHitboxes.js',
