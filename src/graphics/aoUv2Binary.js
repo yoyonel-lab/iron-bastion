@@ -140,33 +140,54 @@ export const clearPrecomputedAoUv2Map = () => {
 export const getPrecomputedAoUv2 = (entityId) =>
   entityId && precomputedMap ? precomputedMap.get(entityId) || null : null;
 
-/** Loads & installs the precomputed `assets/ao/uv2.bin` cache (deduplicated; falls back to runtime unwrap on error). */
-export async function loadPrecomputedAoUv2(url = AO_UV2_URL, fetchImpl = globalThis.fetch) {
+/**
+ * Loads & installs the precomputed `assets/ao/uv2.bin` cache (deduplicated).
+ * Races against `timeoutMs` so slow networks fall back to 1B (`hintPpm`) without blocking boot,
+ * while still installing the decoded map if the fetch completes later for S2/S3.
+ */
+export async function loadPrecomputedAoUv2(
+  url = AO_UV2_URL,
+  fetchImpl = globalThis.fetch,
+  { timeoutMs = 1200 } = {}
+) {
   if (precomputedMap) return precomputedMap;
-  if (inFlightPromise) return inFlightPromise;
-  inFlightPromise = (async () => {
-    try {
-      const win = globalThis.window;
-      const raw = win?.__AO_UV2_PROMISE__
-        ? await win.__AO_UV2_PROMISE__
-        : typeof fetchImpl === 'function'
-          ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
-          : null;
-      if (!raw) return null;
-      precomputedMap = decodeAoUv2Binary(raw);
-      return precomputedMap;
-    } catch (err) {
-      if (!warnedLoadFailure) {
-        warnedLoadFailure = true;
-        console.warn(
-          '[aoUv2Binary] Precomputed UV2 load failed, falling back to runtime unwrap:',
-          err?.message || err
-        );
+  if (!inFlightPromise) {
+    inFlightPromise = (async () => {
+      try {
+        const win = globalThis.window;
+        const raw = win?.__AO_UV2_PROMISE__
+          ? await win.__AO_UV2_PROMISE__
+          : typeof fetchImpl === 'function'
+            ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
+            : null;
+        if (!raw) return null;
+        precomputedMap = decodeAoUv2Binary(raw);
+        return precomputedMap;
+      } catch (err) {
+        if (!warnedLoadFailure) {
+          warnedLoadFailure = true;
+          console.warn(
+            '[aoUv2Binary] Precomputed UV2 load failed, falling back to runtime unwrap:',
+            err?.message || err
+          );
+        }
+        return null;
+      } finally {
+        inFlightPromise = null;
       }
-      return null;
-    } finally {
-      inFlightPromise = null;
-    }
-  })();
-  return inFlightPromise;
+    })();
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return inFlightPromise;
+  let timer = null;
+  try {
+    return await Promise.race([
+      inFlightPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer?.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }

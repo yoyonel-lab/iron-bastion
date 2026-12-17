@@ -113,6 +113,19 @@ test('loadPrecomputedAoUv2 uses window.__AO_UV2_PROMISE__, fetchImpl fallback, a
   );
   setPrecomputedAoUv2Map(null);
   assert.equal(getPrecomputedAoUv2('demo'), null);
+
+  // Slow fetch times out without blocking boot, then still installs cache when it settles
+  let resolveSlow;
+  const slowFetch = () =>
+    new Promise((res) => {
+      resolveSlow = () => res({ ok: true, arrayBuffer: async () => sample });
+    });
+  const timedOut = await loadPrecomputedAoUv2('slow.bin', slowFetch, { timeoutMs: 15 });
+  assert.equal(timedOut, null);
+  resolveSlow();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(getPrecomputedAoUv2('demo')?.ppm, 8);
+  clearPrecomputedAoUv2Map();
 });
 
 test('assets/ao/uv2.bin: 0-ULP bit-exact parity & strict CI CPU boot budget on arwing_mk4', () => {
@@ -167,12 +180,16 @@ test('assets/ao/uv2.bin: 0-ULP bit-exact parity & strict CI CPU boot budget on a
     assert.deepEqual(hullGeos[i].attributes.aAoUv.array, cachedUvs[i], `1A UV2 drift on geo[${i}]`);
   }
 
-  // 4) Vertex-count mismatch falls back cleanly instead of throwing
+  // 4) Vertex-count or geomHash mismatch falls back cleanly instead of applying stale UV2s
   const badMap = new Map(map);
   badMap.set('arwing_mk4', { ...map.get('arwing_mk4'), vertCounts: new Uint32Array([1]) });
   setPrecomputedAoUv2Map(badMap);
-  const resMismatch = unwrapAoAtlasGeometries(hullGeos, opts);
-  assert.equal(resMismatch.fromCache, false);
+  assert.equal(unwrapAoAtlasGeometries(hullGeos, opts).fromCache, false);
+
+  const staleHashMap = new Map(map);
+  staleHashMap.set('arwing_mk4', { ...map.get('arwing_mk4'), geomHash: '0xdeadbeef' });
+  setPrecomputedAoUv2Map(staleHashMap);
+  assert.equal(unwrapAoAtlasGeometries(hullGeos, opts).fromCache, false);
   clearPrecomputedAoUv2Map();
 });
 

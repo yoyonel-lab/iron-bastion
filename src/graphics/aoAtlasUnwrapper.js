@@ -428,14 +428,15 @@ function writeChartUvs(ch, box, tris, uvArrs, ppm, invPack, rect) {
 
 /**
  * Applies precomputed `IBUV` UV2 arrays in O(V) copy time.
- * Runtime validates `vertCounts` (O(1)); full `geomHash` & SHA-256 parity are locked in CI by `ao:bake:check`.
+ * Validates both `vertCounts` (O(1)) and `geomHash` (FNV-1a, < 0.5 ms) so stale binaries never apply silently.
  */
-function tryApplyPrecomputedAoUv2(normGeos, entityId, packSize) {
+function tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize) {
   const cached = getPrecomputedAoUv2(entityId);
   if (!cached || cached.vertCounts.length !== normGeos.length) return null;
   for (let gi = 0; gi < normGeos.length; gi++) {
     if ((normGeos[gi]?.attributes?.position?.count || 0) !== cached.vertCounts[gi]) return null;
   }
+  if (hashAoAtlasGeometry(geos, size) !== cached.geomHash) return null;
   for (let gi = 0; gi < normGeos.length; gi++) {
     if (normGeos[gi]?.attributes?.position) {
       normGeos[gi].setAttribute(
@@ -488,7 +489,7 @@ export function unwrapAoAtlasGeometries(
   }
   const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
   if (!skipUv2Cache && entityId) {
-    const fast = tryApplyPrecomputedAoUv2(normGeos, entityId, packSize);
+    const fast = tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize);
     if (fast) return fast;
   }
   const tris = extractAtlasTriangles(geos);

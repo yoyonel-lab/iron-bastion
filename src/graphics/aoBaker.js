@@ -4,6 +4,7 @@ import { clamp } from '../core/math.js';
 
 const [_vA, _vB, _vC, _e1, _e2, _triN] = Array.from({ length: 6 }, () => new THREE.Vector3());
 const _nMat = new THREE.Matrix3();
+/** Reusable scratch output for `evalVertexAoComponents` (consume immediately; do not retain reference). */
 const _aoOut = { structAo: 1, hemiAo: 1, groundAo: 1, finalAo: 1 };
 const bakeStats = { assembliesBaked: 0, meshesBaked: 0, vertsBaked: 0, totalMs: 0, bufferBytes: 0 };
 
