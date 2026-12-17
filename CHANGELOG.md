@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.28.2] - 2026-12-17
+
+### Performance
+
+- **boot**: prebake procedural textures in lossless IBTX packs + 0-GC fallback (#141) (`c5566cb`)
 ## [0.28.1] - 2026-12-17
 
 ### Performance
