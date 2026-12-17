@@ -36,6 +36,7 @@ import {
 } from './app/lazyBootAdapters.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
+import { loadPrecomputedAoUv2 } from './graphics/aoUv2Binary.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { SHIP_HITBOX_PARTS } from './physics/entityHitboxes.js';
@@ -155,15 +156,20 @@ function buildWorldEntities(gfx, deferSectors = false) {
   scene.add(dynamicGroup);
   const arenas = createWorldArenas(dynamicGroup, textures, { deferSectors });
   gfx.bindS1EnemiesBakedAo?.(getS1EnemyBakedAoMaterials(textures));
-  gfx.bindS2EnemiesBakedAo?.(getS2EnemyBakedAoMaterials(textures));
-  gfx.bindS3EnemiesBakedAo?.(getS3EnemyBakedAoMaterials(textures));
 
   const done = { s2: false, s2r: false, s3: false, s3r: false };
   const spawnSec = (lvl) => {
     const k = lvl === 2 ? 's2' : 's3';
     if (done[k]) return false;
     done[k] = true;
-    if (lvl === 3) gfx.hydrateDeferredTextures?.();
+    if (lvl === 2) {
+      gfx.hydrateCanyonPhotogrammetry?.();
+      gfx.bindS2EnemiesBakedAo?.(getS2EnemyBakedAoMaterials(textures));
+    }
+    if (lvl === 3) {
+      gfx.hydrateDeferredTextures?.();
+      gfx.bindS3EnemiesBakedAo?.(getS3EnemyBakedAoMaterials(textures));
+    }
     const target = lvl === 2 ? canyonSceneryList : jungleSceneryList;
     const built =
       lvl === 2
@@ -1237,6 +1243,7 @@ async function boot() {
     splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
     await splash.yieldToPaint();
   }
+  await loadPrecomputedAoUv2();
   const world = buildWorldEntities(gfx, !instantMode);
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));

@@ -14,12 +14,13 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
-import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, AO_ENTITY_LAYOUT, BAKED_AO_MIP_LEVELS } from '../src/graphics/aoAtlasLayout.js';
 import {
   unwrapAoAtlasGeometries,
   hashAoAtlasGeometry,
   extractAtlasTriangles,
 } from '../src/graphics/aoAtlasUnwrapper.js';
+import { encodeAoUv2Binary, decodeAoUv2Binary } from '../src/graphics/aoUv2Binary.js';
 import { BAKED_AO_MODEL_PARAMS, buildCosineHemisphereDirs, evalBakedAoFromSums } from '../src/graphics/aoBaker.js';
 import {
   createRadarBastion,
@@ -54,6 +55,8 @@ const outDirArg = process.argv.find((a) => a.startsWith('--out-dir='))?.slice(10
 const RAW_ONLY = Boolean(workerData?.rawOnly) || process.argv.includes('--raw');
 const OUT_DIR = workerData?.outDir || (outDirArg ? path.resolve(outDirArg) : path.join(REPO_ROOT, 'assets', 'ao'));
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
+const UV2_BIN_FILE = 'uv2.bin';
+const UV2_BIN_PATH = path.join(OUT_DIR, UV2_BIN_FILE);
 
 /** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
 const BAKE_PIPELINE_VERSION = 4;
@@ -878,6 +881,88 @@ function runParallelBake(jobs, specIndices) {
   });
 }
 
+function buildUv2Entries(mats) {
+  const entries = [];
+  for (const spec of AO_ATLAS_SPECS) {
+    for (const member of spec.members) {
+      const geos = member.buildGeos(mats);
+      const res = unwrapAoAtlasGeometries(geos, {
+        size: spec.size,
+        gutterPx: member.gutterPx,
+        subRect: member.subRect,
+        skipUv2Cache: true,
+      });
+      const uvArrays = geos.map((e) => {
+        const g = e?.geometry || e;
+        return new Float32Array(g.attributes.aAoUv.array);
+      });
+      entries.push({
+        entityId: member.entityId,
+        geomHash: res.geomHash,
+        ppm: res.exactPpm,
+        uvArrays,
+      });
+    }
+  }
+  return entries;
+}
+
+function buildAndWriteUv2Binary(mats) {
+  const entries = buildUv2Entries(mats);
+  const buf = encodeAoUv2Binary(entries);
+  fs.writeFileSync(UV2_BIN_PATH, Buffer.from(buf));
+  return {
+    uv2File: UV2_BIN_FILE,
+    uv2Bytes: buf.byteLength,
+    uv2Sha256: sha256File(UV2_BIN_PATH),
+    entries,
+  };
+}
+
+function verifyUv2Member(decoded, spec, member, mats) {
+  const rec = decoded.get(member.entityId);
+  if (!rec) return `UV2 binary missing entity '${member.entityId}'`;
+  const geos = member.buildGeos(mats);
+  const expectedHash = hashAoAtlasGeometry(geos, spec.size);
+  if (rec.geomHash !== expectedHash) {
+    return `UV2 binary geometry drift on ${member.entityId}: bin=${rec.geomHash}, live=${expectedHash}`;
+  }
+  if (rec.vertCounts.length !== geos.length) {
+    return `UV2 binary geo count drift on ${member.entityId}: bin=${rec.vertCounts.length}, live=${geos.length}`;
+  }
+  for (let i = 0; i < geos.length; i++) {
+    const g = geos[i]?.geometry || geos[i];
+    const vc = g?.attributes?.position?.count || 0;
+    if (rec.vertCounts[i] !== vc) {
+      return `UV2 binary vertex count drift on ${member.entityId}[${i}]: bin=${rec.vertCounts[i]}, live=${vc}`;
+    }
+  }
+  const layoutHint = AO_ENTITY_LAYOUT[member.entityId]?.hintPpm;
+  if (Number.isFinite(layoutHint) && Math.abs(layoutHint - rec.ppm) > 1e-4) {
+    return `AO_ENTITY_LAYOUT hintPpm drift on ${member.entityId}: layout=${layoutHint}, bin=${rec.ppm}`;
+  }
+  return null;
+}
+
+function verifyUv2Binary(manifest, mats) {
+  if (!fs.existsSync(UV2_BIN_PATH)) return `Missing precomputed UV2 binary ${UV2_BIN_FILE}`;
+  const actualSha = sha256File(UV2_BIN_PATH);
+  if (manifest.uv2Sha256 !== actualSha) {
+    return `UV2 binary checksum drift: manifest=${manifest.uv2Sha256}, disk=${actualSha}`;
+  }
+  const decoded = decodeAoUv2Binary(fs.readFileSync(UV2_BIN_PATH));
+  if (decoded.size !== ENTITY_BAKE_LIST.length) {
+    return `UV2 binary entity count drift: bin=${decoded.size}, live=${ENTITY_BAKE_LIST.length}`;
+  }
+  for (const spec of AO_ATLAS_SPECS) {
+    for (const member of spec.members) {
+      const err = verifyUv2Member(decoded, spec, member, mats);
+      if (err) return err;
+    }
+  }
+  return null;
+}
+
 function runCheckMode(mats) {
   if (!fs.existsSync(MANIFEST_PATH)) {
     console.error('[ao:bake:check] Missing assets/ao/manifest.json — run `task ao:bake`');
@@ -909,14 +994,39 @@ function runCheckMode(mats) {
       process.exit(1);
     }
   }
+  const uv2Err = verifyUv2Binary(manifest, mats);
+  if (uv2Err) {
+    console.error(`[ao:bake:check] ${uv2Err} — run \`task ao:bake\``);
+    process.exit(1);
+  }
   console.log(
-    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlases / ${ENTITY_BAKE_LIST.length} entities verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 drift/orphans)`
+    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlases / ${ENTITY_BAKE_LIST.length} entities + ${UV2_BIN_FILE} verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 drift/orphans)`
   );
 }
 
 async function main() {
   if (process.argv.includes('--check')) {
     runCheckMode(createMaterialLibrary(createNullTextures(), { value: 0 }));
+    return;
+  }
+  if (process.argv.includes('--uv2-only')) {
+    const t0 = performance.now();
+    fs.mkdirSync(OUT_DIR, { recursive: true });
+    const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+    const uv2 = buildAndWriteUv2Binary(mats);
+    if (fs.existsSync(MANIFEST_PATH)) {
+      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+      manifest.uv2File = uv2.uv2File;
+      manifest.uv2Bytes = uv2.uv2Bytes;
+      manifest.uv2Sha256 = uv2.uv2Sha256;
+      fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n');
+    }
+    console.log(
+      `Baked ${UV2_BIN_FILE} (${uv2.entries.length} entities, ${(uv2.uv2Bytes / 1024).toFixed(1)} KB) in ${(performance.now() - t0).toFixed(1)}ms`
+    );
+    if (process.argv.includes('--print-ppm')) {
+      for (const e of uv2.entries) console.log(`  '${e.entityId}': ${e.ppm},`);
+    }
     return;
   }
   const tStart = performance.now();
@@ -930,11 +1040,22 @@ async function main() {
   } else {
     rows = await runParallelBake(jobs, specIndices);
   }
+  const uv2 = buildAndWriteUv2Binary(createMaterialLibrary(createNullTextures(), { value: 0 }));
   const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
     MANIFEST_PATH,
-    JSON.stringify({ version: 1, pipelineVersion: BAKE_PIPELINE_VERSION, atlases: manifestAtlases }, null, 2) +
-      '\n'
+    JSON.stringify(
+      {
+        version: 1,
+        pipelineVersion: BAKE_PIPELINE_VERSION,
+        uv2File: uv2.uv2File,
+        uv2Bytes: uv2.uv2Bytes,
+        uv2Sha256: uv2.uv2Sha256,
+        atlases: manifestAtlases,
+      },
+      null,
+      2
+    ) + '\n'
   );
   const wallSec = ((performance.now() - tStart) / 1000).toFixed(2);
   console.table(rows);
