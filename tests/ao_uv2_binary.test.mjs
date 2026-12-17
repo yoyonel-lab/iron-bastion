@@ -55,6 +55,12 @@ test('IBUV v1 encode/decode round-trips Float32 UV2 buffers bit-exact and reject
   dv.setUint32(0, AO_UV2_MAGIC, true);
   dv.setUint32(4, AO_UV2_VERSION + 99, true);
   assert.throws(() => decodeAoUv2Binary(badVer), /version/i);
+  const badCount = new ArrayBuffer(16);
+  const dvc = new DataView(badCount);
+  dvc.setUint32(0, AO_UV2_MAGIC, true);
+  dvc.setUint32(4, AO_UV2_VERSION, true);
+  dvc.setUint32(8, 0x0fffffff, true);
+  assert.throws(() => decodeAoUv2Binary(badCount), /entity count/i);
 });
 
 test('loadPrecomputedAoUv2 uses window.__AO_UV2_PROMISE__, fetchImpl fallback, and fails gracefully', async () => {
@@ -65,11 +71,18 @@ test('loadPrecomputedAoUv2 uses window.__AO_UV2_PROMISE__, fetchImpl fallback, a
     { entityId: 'demo', geomHash: '0x00000001', ppm: 8, uvArrays: [new Float32Array([0.2, 0.4])] },
   ]);
 
-  // Via fetchImpl
-  const m1 = await loadPrecomputedAoUv2('fake/uv2.bin', async () => ({
-    ok: true,
-    arrayBuffer: async () => sample,
-  }));
+  // Via fetchImpl (concurrent calls deduplicated to 1 fetch)
+  let fetchCount = 0;
+  const fetchOnce = async () => {
+    fetchCount++;
+    return { ok: true, arrayBuffer: async () => sample };
+  };
+  const [m1, m1Dup] = await Promise.all([
+    loadPrecomputedAoUv2('fake/uv2.bin', fetchOnce),
+    loadPrecomputedAoUv2('fake/uv2.bin', fetchOnce),
+  ]);
+  assert.equal(fetchCount, 1);
+  assert.equal(m1, m1Dup);
   assert.equal(m1.get('demo').ppm, 8);
   assert.equal(getPrecomputedAoUv2('demo').ppm, 8);
   // Cached hit returns immediately

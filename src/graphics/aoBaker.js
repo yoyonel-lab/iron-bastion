@@ -4,6 +4,7 @@ import { clamp } from '../core/math.js';
 
 const [_vA, _vB, _vC, _e1, _e2, _triN] = Array.from({ length: 6 }, () => new THREE.Vector3());
 const _nMat = new THREE.Matrix3();
+const _aoOut = { structAo: 1, hemiAo: 1, groundAo: 1, finalAo: 1 };
 const bakeStats = { assembliesBaked: 0, meshesBaked: 0, vertsBaked: 0, totalMs: 0, bufferBytes: 0 };
 
 export const getAoBakeStats = () => ({ ...bakeStats });
@@ -59,7 +60,7 @@ function evalDiscOcclusion(discs, len, px, py, pz, nx, ny, nz, r2, invR2) {
   }
   return occ;
 }
-function evalVertexAoComponents(occSum, py, ny, opts) {
+function evalVertexAoComponents(occSum, py, ny, opts, out = _aoOut) {
   const structAo = Math.exp(-occSum * opts.strength * 1.45);
   const hemiAo =
     1 - opts.hemiWeight + opts.hemiWeight * (0.42 + 0.58 * clamp((ny + opts.upBiasY) * 0.5 + 0.5, 0, 1));
@@ -69,19 +70,11 @@ function evalVertexAoComponents(occSum, py, ny, opts) {
     const h = 1 - clamp((py - opts.groundY) / opts.groundHeight, 0, 1);
     groundAo = 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1);
   }
-  return { structAo, hemiAo, groundAo, finalAo: clamp(structAo * hemiAo * groundAo, opts.minAo, 1) };
-}
-function evalVertexFinalAo(occSum, py, ny, opts) {
-  const structAo = Math.exp(-occSum * opts.strength * 1.45);
-  const hemiAo =
-    1 - opts.hemiWeight + opts.hemiWeight * (0.42 + 0.58 * clamp((ny + opts.upBiasY) * 0.5 + 0.5, 0, 1));
-  let groundAo = 1;
-  if (opts.groundY !== null && opts.groundHeight > 0) {
-    const gScale = Math.min(0.72, opts.groundStrength * 1.35);
-    const h = 1 - clamp((py - opts.groundY) / opts.groundHeight, 0, 1);
-    groundAo = 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1);
-  }
-  return clamp(structAo * hemiAo * groundAo, opts.minAo, 1);
+  out.structAo = structAo;
+  out.hemiAo = hemiAo;
+  out.groundAo = groundAo;
+  out.finalAo = clamp(structAo * hemiAo * groundAo, opts.minAo, 1);
+  return out;
 }
 
 function bakeSingleGeometry(geo, mat, discs, discsLen, opts) {
@@ -120,7 +113,7 @@ function bakeSingleGeometry(geo, mat, discs, discsLen, opts) {
       nz = tnz * inv;
     }
     const occSum = evalDiscOcclusion(discs, discsLen, px, py, pz, nx, ny, nz, r2, invR2);
-    const finalAo = evalVertexFinalAo(occSum, py, ny, opts);
+    const finalAo = evalVertexAoComponents(occSum, py, ny, opts, _aoOut).finalAo;
     occBytes[i] = clamp(Math.round((1 - finalAo) * 255), 0, 255);
   }
   geo.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(occBytes, 1, true));

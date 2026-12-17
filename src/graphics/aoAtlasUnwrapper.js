@@ -426,6 +426,10 @@ function writeChartUvs(ch, box, tris, uvArrs, ppm, invPack, rect) {
   }
 }
 
+/**
+ * Applies precomputed `IBUV` UV2 arrays in O(V) copy time.
+ * Runtime validates `vertCounts` (O(1)); full `geomHash` & SHA-256 parity are locked in CI by `ao:bake:check`.
+ */
 function tryApplyPrecomputedAoUv2(normGeos, entityId, packSize) {
   const cached = getPrecomputedAoUv2(entityId);
   if (!cached || cached.vertCounts.length !== normGeos.length) return null;
@@ -456,7 +460,8 @@ function tryApplyPrecomputedAoUv2(normGeos, entityId, packSize) {
 /**
  * Deterministically unwraps non-indexed geometries into a shared non-overlapping UV2 atlas (`aAoUv`).
  * Groups coplanar faces AND smooth curved patches (geodesic domes/cylinders) to maximize texel density.
- * Uses precomputed `IBUV` binary UV2 cache when loaded (zero-compute), falling back to bit-exact MaxRects.
+ * Uses precomputed `IBUV` binary UV2 cache when loaded (`fromCache: true`, `tris/charts/placed` are `null`;
+ * pass `{ skipUv2Cache: true }` when chart geometry is needed, e.g. offline baker or debug inspectors).
  */
 export function unwrapAoAtlasGeometries(
   geos,

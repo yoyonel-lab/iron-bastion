@@ -8,10 +8,13 @@ export const AO_UV2_VERSION = 1;
 export const AO_UV2_URL = 'assets/ao/uv2.bin';
 
 const HEADER_BYTES = 12;
+const MIN_ENTRY_BYTES = 12;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 let precomputedMap = null;
+let inFlightPromise = null;
+let warnedLoadFailure = false;
 
 const align4 = (n) => (n + 3) & ~3;
 
@@ -89,6 +92,9 @@ export function decodeAoUv2Binary(buffer) {
   const version = view.getUint32(4, true);
   if (version !== AO_UV2_VERSION) throw new Error(`[aoUv2Binary] Unsupported IBUV version ${version}`);
   const count = view.getUint32(8, true);
+  if (count * MIN_ENTRY_BYTES > buf.byteLength - HEADER_BYTES) {
+    throw new Error(`[aoUv2Binary] Invalid entity count ${count} for buffer size ${buf.byteLength}`);
+  }
 
   const map = new Map();
   let off = HEADER_BYTES;
@@ -127,25 +133,40 @@ export const setPrecomputedAoUv2Map = (map) => {
 
 export const clearPrecomputedAoUv2Map = () => {
   precomputedMap = null;
+  inFlightPromise = null;
+  warnedLoadFailure = false;
 };
 
 export const getPrecomputedAoUv2 = (entityId) =>
   entityId && precomputedMap ? precomputedMap.get(entityId) || null : null;
 
-/** Loads & installs the precomputed `assets/ao/uv2.bin` cache (uses boot prefetch promise when available). */
+/** Loads & installs the precomputed `assets/ao/uv2.bin` cache (deduplicated; falls back to runtime unwrap on error). */
 export async function loadPrecomputedAoUv2(url = AO_UV2_URL, fetchImpl = globalThis.fetch) {
   if (precomputedMap) return precomputedMap;
-  try {
-    const win = globalThis.window;
-    const raw = win?.__AO_UV2_PROMISE__
-      ? await win.__AO_UV2_PROMISE__
-      : typeof fetchImpl === 'function'
-        ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
-        : null;
-    if (!raw) return null;
-    precomputedMap = decodeAoUv2Binary(raw);
-    return precomputedMap;
-  } catch {
-    return null;
-  }
+  if (inFlightPromise) return inFlightPromise;
+  inFlightPromise = (async () => {
+    try {
+      const win = globalThis.window;
+      const raw = win?.__AO_UV2_PROMISE__
+        ? await win.__AO_UV2_PROMISE__
+        : typeof fetchImpl === 'function'
+          ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
+          : null;
+      if (!raw) return null;
+      precomputedMap = decodeAoUv2Binary(raw);
+      return precomputedMap;
+    } catch (err) {
+      if (!warnedLoadFailure) {
+        warnedLoadFailure = true;
+        console.warn(
+          '[aoUv2Binary] Precomputed UV2 load failed, falling back to runtime unwrap:',
+          err?.message || err
+        );
+      }
+      return null;
+    } finally {
+      inFlightPromise = null;
+    }
+  })();
+  return inFlightPromise;
 }
