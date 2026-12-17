@@ -923,10 +923,17 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
-  Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
-    useLite: rockSize <= 256,
-    anisotropy: aniso,
-  });
+  let canyonPhotoStarted = false;
+  const hydrateCanyonPhotogrammetry = () => {
+    if (canyonPhotoStarted) return false;
+    canyonPhotoStarted = true;
+    Tex.hydratePhotogrammetryCanyonTextures(textures, materials, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
+    return true;
+  };
+  if (!deferSecondaryBootAssets) hydrateCanyonPhotogrammetry();
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -1120,6 +1127,7 @@ export function createGraphicEngine(cfg) {
     precompileSceneShaders,
     precompileSceneShadersAsync,
     syncPrecomputedGi,
+    hydrateCanyonPhotogrammetry,
   });
   Object.assign(api, {
     triggerRingCollect: ringCollectVfx.trigger,

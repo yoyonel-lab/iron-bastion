@@ -164,6 +164,7 @@ describe('build_prod_helpers', () => {
     assert.equal(await winNormal.__CAMPAIGN_REPLAY_PROMISE__, null);
     assert.deepEqual(calls, [
       BOOT_PREFETCH_SPEC.giBinUrl,
+      BOOT_PREFETCH_SPEC.aoUv2BinUrl,
       BOOT_PREFETCH_SPEC.phase1MidiUrl,
       BOOT_PREFETCH_SPEC.campaignReplayUrl,
     ]);
@@ -180,7 +181,11 @@ describe('build_prod_helpers', () => {
     assert.equal(await winCapture.__GI_PREBAKED_PROMISE__, null);
     assert.equal(await winCapture.__PHASE1_MIDI_PROMISE__, null);
     assert.equal(winCapture.__CAMPAIGN_REPLAY_PROMISE__, undefined);
-    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl, BOOT_PREFETCH_SPEC.phase1MidiUrl]);
+    assert.deepEqual(calls, [
+      BOOT_PREFETCH_SPEC.giBinUrl,
+      BOOT_PREFETCH_SPEC.aoUv2BinUrl,
+      BOOT_PREFETCH_SPEC.phase1MidiUrl,
+    ]);
 
     // Cover campaign replay ok + error branches and missing fetch/head gracefully
     const winOk = { location: {} };

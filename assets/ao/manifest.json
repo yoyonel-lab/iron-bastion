@@ -816,5 +816,8 @@
       "webpKB": 14.1,
       "webpSha256": "5940a59c9481a98e47cdba2a4e318210f051c25ab16933227391f5626a9a1ea6"
     }
-  ]
+  ],
+  "uv2File": "uv2.bin",
+  "uv2Bytes": 519124,
+  "uv2Sha256": "f876f54feb8a1fc69d5295df8ef371d2b3b164e5ae13823fe9a04666643b4b76"
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getPrecomputedAoUv2 } from './aoUv2Binary.js';
 
 /** Must stay strictly below minimum valid UV2 u-coordinate (`rx + (gutterPx / size) * rw`) so unbound (0,0) falls back to vertex AO. */
 export const BAKED_AO_UV_GATE_MIN = 0.0005;
@@ -258,79 +259,114 @@ function isBetterBssf(shortSide, longSide, x, y, rot, best) {
   return (rot ? 1 : 0) < (best.rot ? 1 : 0);
 }
 
+function considerMaxRectFit(best, fr, w, h, rot) {
+  if (w > fr.w || h > fr.h) return;
+  const dw = fr.w - w;
+  const dh = fr.h - h;
+  const short = dw < dh ? dw : dh;
+  const long = dw > dh ? dw : dh;
+  if (isBetterBssf(short, long, fr.x, fr.y, rot, best)) {
+    best.short = short;
+    best.long = long;
+    best.x = fr.x;
+    best.y = fr.y;
+    best.rot = rot;
+    best.found = true;
+  }
+}
+
 function findBestMaxRect(freeRects, needW, needH) {
   const best = { short: Infinity, long: Infinity, x: Infinity, y: Infinity, rot: false, found: false };
-  const test = (fr, w, h, rot) => {
-    if (w > fr.w || h > fr.h) return;
-    const short = Math.min(fr.w - w, fr.h - h);
-    const long = Math.max(fr.w - w, fr.h - h);
-    if (isBetterBssf(short, long, fr.x, fr.y, rot, best)) {
-      best.short = short;
-      best.long = long;
-      best.x = fr.x;
-      best.y = fr.y;
-      best.rot = rot;
-      best.found = true;
-    }
-  };
-  for (const fr of freeRects) {
-    test(fr, needW, needH, false);
-    if (needW !== needH) test(fr, needH, needW, true);
+  const canRot = needW !== needH;
+  for (let i = 0; i < freeRects.length; i++) {
+    const fr = freeRects[i];
+    considerMaxRectFit(best, fr, needW, needH, false);
+    if (canRot) considerMaxRectFit(best, fr, needH, needW, true);
   }
   return best.found ? best : null;
 }
 
-function splitFreeRect(fr, used, out) {
-  if (used.x >= fr.x + fr.w || used.x + used.w <= fr.x || used.y >= fr.y + fr.h || used.y + used.h <= fr.y) {
-    out.push(fr);
-    return;
-  }
-  if (used.x > fr.x) out.push({ x: fr.x, y: fr.y, w: used.x - fr.x, h: fr.h });
-  const rEdge = used.x + used.w;
-  if (rEdge < fr.x + fr.w) out.push({ x: rEdge, y: fr.y, w: fr.x + fr.w - rEdge, h: fr.h });
-  if (used.y > fr.y) out.push({ x: fr.x, y: fr.y, w: fr.w, h: used.y - fr.y });
-  const bEdge = used.y + used.h;
-  if (bEdge < fr.y + fr.h) out.push({ x: fr.x, y: bEdge, w: fr.w, h: fr.y + fr.h - bEdge });
+function pushSplitRectPieces(fr, ux, uy, ur, ub, added) {
+  const frr = fr.x + fr.w;
+  const frb = fr.y + fr.h;
+  if (ux > fr.x) added.push({ x: fr.x, y: fr.y, w: ux - fr.x, h: fr.h });
+  if (ur < frr) added.push({ x: ur, y: fr.y, w: frr - ur, h: fr.h });
+  if (uy > fr.y) added.push({ x: fr.x, y: fr.y, w: fr.w, h: uy - fr.y });
+  if (ub < frb) added.push({ x: fr.x, y: ub, w: fr.w, h: frb - ub });
 }
 
-const isRectContainedIn = (a, b, i, j) =>
-  a.x >= b.x &&
-  a.y >= b.y &&
-  a.x + a.w <= b.x + b.w &&
-  a.y + a.h <= b.y + b.h &&
-  (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || j < i);
-
-function pruneFreeRects(rects) {
-  const keep = [];
-  for (let i = 0; i < rects.length; i++) {
-    const a = rects[i];
-    if (!rects.some((b, j) => i !== j && isRectContainedIn(a, b, i, j))) keep.push(a);
+function splitFreeRects(freeRects, used) {
+  const ux = used.x;
+  const uy = used.y;
+  const ur = ux + used.w;
+  const ub = uy + used.h;
+  const kept = [];
+  const added = [];
+  for (let i = 0; i < freeRects.length; i++) {
+    const fr = freeRects[i];
+    if (ux >= fr.x + fr.w || ur <= fr.x || uy >= fr.y + fr.h || ub <= fr.y) {
+      kept.push(fr);
+    } else {
+      pushSplitRectPieces(fr, ux, uy, ur, ub, added);
+    }
   }
-  return keep;
+  return { kept, added };
+}
+
+function isContainedInAny(a, list, count, skipIndex = -1) {
+  const ar = a.x + a.w;
+  const ab = a.y + a.h;
+  for (let j = 0; j < count; j++) {
+    if (j === skipIndex) continue;
+    const b = list[j];
+    if (a.x < b.x || a.y < b.y || ar > b.x + b.w || ab > b.y + b.h) continue;
+    if (skipIndex < 0 || a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || j < skipIndex) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Bit-exact O(R_new * R) pruning: `kept` rects are already mutually non-contained and never inside `added`. */
+function mergePrunedFreeRects(kept, added) {
+  const keptLen = kept.length;
+  const addedLen = added.length;
+  for (let i = 0; i < addedLen; i++) {
+    const a = added[i];
+    if (!isContainedInAny(a, kept, keptLen) && !isContainedInAny(a, added, addedLen, i)) {
+      kept.push(a);
+    }
+  }
+  return kept;
 }
 
 function tryPackMaxRects(sorted, size, gutterPx, ppm) {
   let freeRects = [{ x: gutterPx, y: gutterPx, w: size - gutterPx, h: size - gutterPx }];
   const placed = new Map();
-  for (const ch of sorted) {
+  for (let i = 0; i < sorted.length; i++) {
+    const ch = sorted[i];
     const pw = Math.max(2, Math.ceil(ch.w * ppm));
     const ph = Math.max(2, Math.ceil(ch.h * ppm));
-    const [needW, needH] = [pw + gutterPx, ph + gutterPx];
+    const needW = pw + gutterPx;
+    const needH = ph + gutterPx;
     const hit = findBestMaxRect(freeRects, needW, needH);
     if (!hit) return null;
     const used = { x: hit.x, y: hit.y, w: hit.rot ? needH : needW, h: hit.rot ? needW : needH };
     placed.set(ch.id, { ox: hit.x, oy: hit.y, pw: hit.rot ? ph : pw, ph: hit.rot ? pw : ph, rotated: hit.rot });
-    const nextFree = [];
-    for (const fr of freeRects) splitFreeRect(fr, used, nextFree);
-    freeRects = pruneFreeRects(nextFree);
+    const { kept, added } = splitFreeRects(freeRects, used);
+    freeRects = mergePrunedFreeRects(kept, added);
   }
   return placed;
 }
 
-function packChartsMaxRects(charts, size, gutterPx) {
+function packChartsMaxRects(charts, size, gutterPx, hintPpm = null) {
   const sorted = [...charts].sort(
     (a, b) => b.w * b.h - a.w * a.h || Math.max(b.w, b.h) - Math.max(a.w, a.h) || a.id - b.id
   );
+  if (Number.isFinite(hintPpm) && hintPpm > 0) {
+    const fast = tryPackMaxRects(sorted, size, gutterPx, hintPpm);
+    if (fast) return { placed: fast, ppm: hintPpm };
+  }
   let [lo, hi, best, bestPpm] = [0.5, size, null, 0.5];
   for (let it = 0; it < 22; it++) {
     const mid = (lo + hi) * 0.5;
@@ -391,12 +427,56 @@ function writeChartUvs(ch, box, tris, uvArrs, ppm, invPack, rect) {
 }
 
 /**
+ * Applies precomputed `IBUV` UV2 arrays in O(V) copy time.
+ * Validates both `vertCounts` (O(1)) and `geomHash` (FNV-1a, < 0.5 ms) so stale binaries never apply silently.
+ */
+function tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize) {
+  const cached = getPrecomputedAoUv2(entityId);
+  if (!cached || cached.vertCounts.length !== normGeos.length) return null;
+  for (let gi = 0; gi < normGeos.length; gi++) {
+    if ((normGeos[gi]?.attributes?.position?.count || 0) !== cached.vertCounts[gi]) return null;
+  }
+  if (hashAoAtlasGeometry(geos, size) !== cached.geomHash) return null;
+  for (let gi = 0; gi < normGeos.length; gi++) {
+    if (normGeos[gi]?.attributes?.position) {
+      normGeos[gi].setAttribute(
+        'aAoUv',
+        new THREE.Float32BufferAttribute(new Float32Array(cached.uvArrays[gi]), 2)
+      );
+    }
+  }
+  return {
+    tris: null,
+    charts: null,
+    placed: null,
+    size: packSize,
+    ppm: +cached.ppm.toFixed(2),
+    exactPpm: cached.ppm,
+    cmPerPx: +(100 / cached.ppm).toFixed(1),
+    geomHash: cached.geomHash,
+    fromCache: true,
+  };
+}
+
+/**
  * Deterministically unwraps non-indexed geometries into a shared non-overlapping UV2 atlas (`aAoUv`).
  * Groups coplanar faces AND smooth curved patches (geodesic domes/cylinders) to maximize texel density.
+ * Uses precomputed `IBUV` binary UV2 cache when loaded (`fromCache: true`, `tris/charts/placed` are `null`;
+ * pass `{ skipUv2Cache: true }` when chart geometry is needed, e.g. offline baker or debug inspectors).
  */
 export function unwrapAoAtlasGeometries(
   geos,
-  { size = 256, gutterPx = 3, flatDot = 0.985, patchDot = 0.58, maxPatchTris = 96, subRect = null } = {}
+  {
+    size = 256,
+    gutterPx = 3,
+    flatDot = 0.985,
+    patchDot = 0.58,
+    maxPatchTris = 96,
+    subRect = null,
+    entityId = null,
+    hintPpm = null,
+    skipUv2Cache = false,
+  } = {}
 ) {
   const rect = subRect || [0, 0, 1, 1];
   const [rx, , rw, rh] = rect;
@@ -407,6 +487,11 @@ export function unwrapAoAtlasGeometries(
       `[aoAtlasUnwrapper] UV2 self-gating invariant violated: minU=${minU.toFixed(6)} <= ${(BAKED_AO_UV_GATE_MIN * 2).toFixed(4)} (size=${size}, gutterPx=${gutterPx})`
     );
   }
+  const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
+  if (!skipUv2Cache && entityId) {
+    const fast = tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize);
+    if (fast) return fast;
+  }
   const tris = extractAtlasTriangles(geos);
   const edgeMap = buildEdgeAdjacency(tris);
   const visited = new Uint8Array(tris.length);
@@ -416,10 +501,9 @@ export function unwrapAoAtlasGeometries(
     const { members, avgN } = growChart(ti, tris, edgeMap, visited, flatDot, patchDot, maxPatchTris);
     charts.push(projectChart2D(members, avgN, tris, charts.length + 1));
   }
-  const { placed, ppm } = packChartsMaxRects(charts, packSize, gutterPx);
+  const { placed, ppm } = packChartsMaxRects(charts, packSize, gutterPx, hintPpm);
   if (!placed)
     throw new Error(`[aoAtlasUnwrapper] Unable to pack ${charts.length} charts into ${packSize}x${packSize}`);
-  const normGeos = geos.map((e) => normalizeGeoEntry(e).geo);
   const uvArrs = normGeos.map((g) => new Float32Array((g?.attributes?.position?.count || 0) * 2));
   const invPack = 1 / packSize;
   for (const ch of charts) writeChartUvs(ch, placed.get(ch.id), tris, uvArrs, ppm, invPack, rect);
@@ -434,7 +518,9 @@ export function unwrapAoAtlasGeometries(
     placed,
     size: packSize,
     ppm: +ppm.toFixed(2),
+    exactPpm: ppm,
     cmPerPx: +(100 / ppm).toFixed(1),
     geomHash: hashAoAtlasGeometry(geos, size),
+    fromCache: false,
   };
 }

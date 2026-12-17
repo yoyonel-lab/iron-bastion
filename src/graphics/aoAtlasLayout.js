@@ -204,6 +204,38 @@ export const AO_ATLAS_LAYOUT = Object.freeze([
 
 export const AO_ATLAS_BY_ID = new Map(AO_ATLAS_LAYOUT.map((a) => [a.id, a]));
 
+/** Precomputed exact MaxRects ppm per entity (1-shot fallback when `assets/ao/uv2.bin` is unavailable; verified by `ao:bake:check`). */
+export const AO_ENTITY_HINT_PPM = Object.freeze({
+  arwing_mk4: 12.828108429908752,
+  s1_radar_bastion: 4.858536005020142,
+  s1_oil_rig: 3.247065544128418,
+  s1_sea_stacks: 4.124377012252808,
+  s1_boss_iron_bastion: 3.809685230255127,
+  s1_enemy_xfoil: 17.581451416015625,
+  s1_enemy_skimmer: 20.22522795200348,
+  s1_enemy_frigate: 6.931838870048523,
+  s2_canyon_cliff: 1.98080575466156,
+  s2_desert_butte: 5.343122363090515,
+  s2_canyon_bridge: 3.4722108840942383,
+  s2_boss_canyon_goliath: 4.203202247619629,
+  s2_river_boulder: 9.787583231925964,
+  s2_enemy_crawler: 15.817525267601013,
+  s2_enemy_gunship: 11.35115373134613,
+  s2_enemy_interceptor: 20.38907516002655,
+  s3_jungle_bank: 1.8257137537002563,
+  s3_jungle_islet: 6.745346546173096,
+  s3_jungle_arch: 3.2894630432128906,
+  s3_waterfall_plateau: 1.0388624668121338,
+  s3_riverside_carbet: 6.666643142700195,
+  s3_boss_amazon_boa: 9.999963760375977,
+  s3_flooded_snags: 11.267679810523987,
+  s3_river_raft: 5.526309490203857,
+  s3_enemy_toucan: 16.461301922798157,
+  s3_enemy_macaw: 15.82074749469757,
+  s3_enemy_caiman: 12.499999284744263,
+  s3_enemy_spider: 9.046896576881409,
+});
+
 const entityEntries = {};
 for (const atlas of AO_ATLAS_LAYOUT) {
   for (const m of atlas.members) {
@@ -217,6 +249,7 @@ for (const atlas of AO_ATLAS_LAYOUT) {
       mipmaps: atlas.mipmaps,
       subRect: m.subRect,
       gutterPx: m.gutterPx,
+      hintPpm: AO_ENTITY_HINT_PPM[m.entityId] ?? null,
       matKeys: m.matKeys,
       enemyGroup: m.enemyGroup,
     });
@@ -232,8 +265,8 @@ export function getAoEntitySpec(entityId) {
 }
 
 export function getAoEntityUnwrapOpts(entityId) {
-  const { size, gutterPx, subRect } = getAoEntitySpec(entityId);
-  return { size, gutterPx, subRect };
+  const { size, gutterPx, subRect, hintPpm } = getAoEntitySpec(entityId);
+  return { entityId, size, gutterPx, subRect, hintPpm };
 }
 
 export function tagAoEntityUserData(target, entityId) {

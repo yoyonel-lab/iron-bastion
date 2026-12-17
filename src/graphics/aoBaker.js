@@ -4,6 +4,8 @@ import { clamp } from '../core/math.js';
 
 const [_vA, _vB, _vC, _e1, _e2, _triN] = Array.from({ length: 6 }, () => new THREE.Vector3());
 const _nMat = new THREE.Matrix3();
+/** Reusable scratch output for `evalVertexAoComponents` (consume immediately; do not retain reference). */
+const _aoOut = { structAo: 1, hemiAo: 1, groundAo: 1, finalAo: 1 };
 const bakeStats = { assembliesBaked: 0, meshesBaked: 0, vertsBaked: 0, totalMs: 0, bufferBytes: 0 };
 
 export const getAoBakeStats = () => ({ ...bakeStats });
@@ -28,10 +30,13 @@ function appendSampledDiscs(geo, mat, stride, outDiscs, w) {
     if (area2 < 1e-6) continue;
     _triN.divideScalar(area2);
     if (w + 7 > outDiscs.length) break;
-    const cx = (_vA.x + _vB.x + _vC.x) / 3;
-    const cy = (_vA.y + _vB.y + _vC.y) / 3;
-    const cz = (_vA.z + _vB.z + _vC.z) / 3;
-    outDiscs.set([cx, cy, cz, _triN.x, _triN.y, _triN.z, area2 * 0.5 * stride], w);
+    outDiscs[w] = (_vA.x + _vB.x + _vC.x) / 3;
+    outDiscs[w + 1] = (_vA.y + _vB.y + _vC.y) / 3;
+    outDiscs[w + 2] = (_vA.z + _vB.z + _vC.z) / 3;
+    outDiscs[w + 3] = _triN.x;
+    outDiscs[w + 4] = _triN.y;
+    outDiscs[w + 5] = _triN.z;
+    outDiscs[w + 6] = area2 * 0.5 * stride;
     w += 7;
   }
   return w;
@@ -39,11 +44,15 @@ function appendSampledDiscs(geo, mat, stride, outDiscs, w) {
 function evalDiscOcclusion(discs, len, px, py, pz, nx, ny, nz, r2, invR2) {
   let occ = 0;
   for (let o = 0; o < len; o += 7) {
-    const [dx, dy, dz] = [discs[o] - px, discs[o + 1] - py, discs[o + 2] - pz];
+    const dx = discs[o] - px;
+    const dy = discs[o + 1] - py;
+    const dz = discs[o + 2] - pz;
     const d2 = dx * dx + dy * dy + dz * dz;
     if (d2 < 1e-4 || d2 > r2) continue;
     const invD = 1 / Math.sqrt(d2);
-    const [rx, ry, rz] = [dx * invD, dy * invD, dz * invD];
+    const rx = dx * invD;
+    const ry = dy * invD;
+    const rz = dz * invD;
     const cosR = rx * nx + ry * ny + rz * nz;
     if (cosR <= 0.08) continue;
     const area = discs[o + 6];
@@ -52,46 +61,60 @@ function evalDiscOcclusion(discs, len, px, py, pz, nx, ny, nz, r2, invR2) {
   }
   return occ;
 }
-function evalVertexAoComponents(occSum, py, ny, opts) {
+function evalVertexAoComponents(occSum, py, ny, opts, out = _aoOut) {
   const structAo = Math.exp(-occSum * opts.strength * 1.45);
   const hemiAo =
     1 - opts.hemiWeight + opts.hemiWeight * (0.42 + 0.58 * clamp((ny + opts.upBiasY) * 0.5 + 0.5, 0, 1));
-  const hasGround = opts.groundY !== null && opts.groundHeight > 0;
   let groundAo = 1;
-  if (hasGround) {
+  if (opts.groundY !== null && opts.groundHeight > 0) {
     const gScale = Math.min(0.72, opts.groundStrength * 1.35);
     const h = 1 - clamp((py - opts.groundY) / opts.groundHeight, 0, 1);
     groundAo = 1 - h * h * gScale * clamp(0.72 - ny * 0.28, 0.32, 1);
   }
-  return { structAo, hemiAo, groundAo, finalAo: clamp(structAo * hemiAo * groundAo, opts.minAo, 1) };
+  out.structAo = structAo;
+  out.hemiAo = hemiAo;
+  out.groundAo = groundAo;
+  out.finalAo = clamp(structAo * hemiAo * groundAo, opts.minAo, 1);
+  return out;
 }
 
 function bakeSingleGeometry(geo, mat, discs, discsLen, opts) {
-  const [pos, norm] = [geo?.attributes?.position, geo?.attributes?.normal];
+  const pos = geo?.attributes?.position;
+  const norm = geo?.attributes?.normal;
   if (!pos || !norm) return 0;
-  const { radius } = opts;
-  const [r2, invR2, n, pa, na] = [radius * radius, 1 / (radius * radius), pos.count, pos.array, norm.array];
-  const [occBytes, me, ne] = [
-    new Uint8Array(n),
-    mat?.elements || null,
-    mat ? _nMat.getNormalMatrix(mat).elements : null,
-  ];
+  const r2 = opts.radius * opts.radius;
+  const invR2 = 1 / r2;
+  const n = pos.count;
+  const pa = pos.array;
+  const na = norm.array;
+  const occBytes = new Uint8Array(n);
+  const me = mat?.elements || null;
+  const ne = mat ? _nMat.getNormalMatrix(mat).elements : null;
   for (let i = 0; i < n; i++) {
     const k = i * 3;
-    let [px, py, pz, nx, ny, nz] = [pa[k], pa[k + 1], pa[k + 2], na[k], na[k + 1], na[k + 2]];
+    let px = pa[k];
+    let py = pa[k + 1];
+    let pz = pa[k + 2];
+    let nx = na[k];
+    let ny = na[k + 1];
+    let nz = na[k + 2];
     if (me) {
       const tx = me[0] * px + me[4] * py + me[8] * pz + me[12];
       const ty = me[1] * px + me[5] * py + me[9] * pz + me[13];
       const tz = me[2] * px + me[6] * py + me[10] * pz + me[14];
-      [px, py, pz] = [tx, ty, tz];
+      px = tx;
+      py = ty;
+      pz = tz;
       const tnx = ne[0] * nx + ne[3] * ny + ne[6] * nz;
       const tny = ne[1] * nx + ne[4] * ny + ne[7] * nz;
       const tnz = ne[2] * nx + ne[5] * ny + ne[8] * nz;
       const inv = 1 / (Math.hypot(tnx, tny, tnz) + 1e-8);
-      [nx, ny, nz] = [tnx * inv, tny * inv, tnz * inv];
+      nx = tnx * inv;
+      ny = tny * inv;
+      nz = tnz * inv;
     }
     const occSum = evalDiscOcclusion(discs, discsLen, px, py, pz, nx, ny, nz, r2, invR2);
-    const { finalAo } = evalVertexAoComponents(occSum, py, ny, opts);
+    const finalAo = evalVertexAoComponents(occSum, py, ny, opts, _aoOut).finalAo;
     occBytes[i] = clamp(Math.round((1 - finalAo) * 255), 0, 255);
   }
   geo.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(occBytes, 1, true));

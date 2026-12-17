@@ -23,7 +23,11 @@ export const BOOT_BUDGETS = Object.freeze({
   soundEngineMaxKB: 115,
   bgmSoundBankBrotliMaxKB: 250,
   bgmMidiBrotliMaxKB: 18,
-  totalBrotliMaxKB: 1050,
+  aoUv2BinBrotliMaxKB: 165,
+  totalBrotliMaxKB: 1220,
+  aoUv2DecodeMaxMs: 30,
+  arwingUnwrapCacheMaxMs: 25,
+  arwingUnwrapFallbackMaxMs: 400,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
     'src/entities/arwingHitboxes.js',
@@ -147,7 +151,26 @@ function checkDistManifestBudgets(failures) {
     }
   }
   const { bgmBankBrKB, bgmMidiBrKB } = measureBgmAssetBudgets(failures);
-  return { mainKB, threeKB, soundKB, bgmBankBrKB, bgmMidiBrKB, totalBrKB, chunks: manifest.chunks.length };
+  const uv2BrPath = path.join(ROOT, 'dist/assets/ao/uv2.bin.br');
+  let aoUv2BrKB = 0;
+  if (!fs.existsSync(uv2BrPath)) {
+    failures.push('dist/assets/ao/uv2.bin.br missing — run `task build:prod`');
+  } else {
+    aoUv2BrKB = Number((fs.statSync(uv2BrPath).size / 1024).toFixed(1));
+    if (aoUv2BrKB > BOOT_BUDGETS.aoUv2BinBrotliMaxKB) {
+      failures.push(`dist assets/ao/uv2.bin.br ${aoUv2BrKB} KB > budget ${BOOT_BUDGETS.aoUv2BinBrotliMaxKB} KB`);
+    }
+  }
+  return {
+    mainKB,
+    threeKB,
+    soundKB,
+    bgmBankBrKB,
+    bgmMidiBrKB,
+    aoUv2BrKB,
+    totalBrKB,
+    chunks: manifest.chunks.length,
+  };
 }
 
 export function auditBootBudgets({ checkDist = true } = {}) {
@@ -167,7 +190,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const s = res.summary;
   const distStr = s.mainKB
-    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
+    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB aoUv2Br=${s.aoUv2BrKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
     : '';
   console.log(`[boot:budget] OK (staticBootModules=${s.staticBootModules}${distStr}).`);
 }
