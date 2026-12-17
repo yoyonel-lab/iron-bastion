@@ -6,7 +6,7 @@ RedirectMatch 404 /\.(?!well-known)
 AddType application/javascript .js .mjs
 AddType text/css .css
 AddType application/json .json
-AddType application/octet-stream .bin .ibr2
+AddType application/octet-stream .bin .ibr2 .ibtx
 AddType audio/midi .mid
 AddType application/wasm .wasm
 
@@ -132,7 +132,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   </FilesMatch>
 
   # Runtime binary, MIDI & replay assets
-  <FilesMatch "\.(bin|ibr2|mid|json|webp|png|woff2)(\.(br|gz))?$">
+  <FilesMatch "\.(bin|ibr2|ibtx|mid|json|webp|png|woff2)(\.(br|gz))?$">
     Header set Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
   </FilesMatch>
 

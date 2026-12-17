@@ -284,16 +284,13 @@ export function decodeIbtxPack(raw) {
  */
 export function resolvePrefetchProcTexSize(win = globalThis.window, storageKey = 'iron_bastion_v6_settings') {
   if (!win) return 256;
-  const urlPreset = new URLSearchParams(win.location?.search || '').get('preset');
   const isCoarse = Boolean(win.matchMedia?.('(pointer: coarse)')?.matches);
-  let preset = urlPreset ? String(urlPreset).toUpperCase() : '';
-  if (!preset) {
-    try {
-      const raw = win.localStorage?.getItem?.(storageKey);
-      if (raw) preset = String(JSON.parse(raw)?.preset || '').toUpperCase();
-    } catch {
-      preset = '';
-    }
+  let preset = '';
+  try {
+    const raw = win.localStorage?.getItem?.(storageKey);
+    if (raw) preset = String(JSON.parse(raw)?.preset || '').toUpperCase();
+  } catch {
+    preset = '';
   }
   if (!preset && isCoarse) preset = 'MOBILE';
   return resolveProceduralTextureSize({ preset: preset || 'HIGH' }, null, isCoarse);

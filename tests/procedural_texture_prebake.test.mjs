@@ -104,9 +104,9 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
     assert.equal(resolvePrefetchProcTexSize(null), 256);
     assert.equal(
       resolvePrefetchProcTexSize({
-        location: { search: '?preset=MOBILE' },
+        location: { search: '' },
         matchMedia: () => ({ matches: false }),
-        localStorage: {},
+        localStorage: { getItem: () => JSON.stringify({ preset: 'MOBILE' }) },
       }),
       128
     );
