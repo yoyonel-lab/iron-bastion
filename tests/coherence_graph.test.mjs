@@ -28,6 +28,15 @@ describe('coherence_analyzer core', () => {
 
     assert.equal(classifyParadigm('src/ui/shadowInspectorPanel.js', '', 'ui'), 'debug-inspector');
     assert.equal(classifyParadigm('src/app/boot.js', '', 'app'), 'orchestrator-app');
+    assert.equal(
+      classifyParadigm(
+        'src/graphics/GraphicEngine.js',
+        '// references IBGI and IBUV\nexport class G {}',
+        'graphics'
+      ),
+      'orchestrator-app'
+    );
+    assert.equal(classifyParadigm('src/audio/SoundEngine.js', 'export class S {}', 'audio'), 'orchestrator-app');
     assert.equal(classifyParadigm('src/ui/hud.js', 'document.getElementById("hp")', 'ui'), 'dom-ui-view');
     assert.equal(
       classifyParadigm('src/graphics/water.js', 'new ShaderMaterial({})', 'graphics'),
@@ -38,6 +47,7 @@ describe('coherence_analyzer core', () => {
       'three-material-patch'
     );
     assert.equal(classifyParadigm('src/core/codec.js', 'new DataView(buf)', 'core'), 'binary-codec');
+    assert.equal(classifyParadigm('src/graphics/giBinary.js', 'export const x = 1;', 'graphics'), 'binary-codec');
     assert.equal(
       classifyParadigm('src/graphics/aoBaker.js', 'new BufferGeometry()', 'graphics'),
       'procedural-baker'
@@ -166,8 +176,9 @@ describe('coherence_analyzer core', () => {
     assert.ok(diff.edgeMoves.some((e) => e.type === '-pruned'));
     assert.ok(diff.nodeMoves.some((m) => m.type === 'ADDED' && m.id === 'src/core/extra.js'));
 
-    const pack = buildContextPack(gBefore, ['src/entities/scenery.js']);
+    const pack = buildContextPack(gBefore, ['src/entities/scenery.js', 'src/ui/hud.js']);
     assert.ok(pack.includes('IN_SCC_CYCLE'));
+    assert.ok(pack.includes('domIds->main.js(score)'));
     assert.ok(pack.split('\n').length <= 40);
     assert.ok(buildContextPack(gBefore, ['nonexistent.js']).includes('No matching modules'));
 
@@ -187,19 +198,28 @@ describe('coherence_analyzer core', () => {
   it('runs CLI subcommands end-to-end on real repo with ephemeral /tmp outputs', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-coherence-test-'));
     const snapPath = path.join(tmpDir, 'pre.json');
+    const highSnapPath = path.join(tmpDir, 'high.json');
     const svgPath = path.join(tmpDir, 'diff.svg');
     try {
       assert.equal(runCli(['report', '--json']), 0);
-      assert.equal(runCli(['report']), 0);
+      assert.equal(runCli(['report', '--with-cochange']), 0);
       assert.equal(runCli(['snap', '--out', snapPath]), 0);
       assert.ok(fs.existsSync(snapPath));
       assert.equal(runCli(['diff', '--base', snapPath, '--json']), 0);
-      assert.equal(runCli(['diff', '--base', snapPath]), 0);
+      assert.equal(runCli(['diff', '--base', 'origin/main']), 0);
+      assert.equal(runCli(['diff']), 0);
       assert.equal(runCli(['diff-svg', '--base', snapPath, '--out', svgPath]), 0);
-      assert.ok(fs.readFileSync(svgPath, 'utf8').includes('<svg '));
+      const svgText = fs.readFileSync(svgPath, 'utf8');
+      assert.ok(svgText.includes('<svg '));
+      assert.ok(svgText.includes('>core</text>'));
+      assert.ok(svgText.includes('>graphics</text>'));
       assert.equal(runCli(['context', 'src/core/worldSpecs.js']), 0);
-      const checkCode = runCli(['check', '--base', snapPath, '--strict']);
-      assert.ok(checkCode === 0 || checkCode === 1);
+
+      const snapObj = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+      snapObj.summary.cStruct = 0.99;
+      fs.writeFileSync(highSnapPath, JSON.stringify(snapObj));
+      assert.equal(runCli(['check', '--base', highSnapPath, '--strict']), 0);
+      assert.equal(runCli(['check', '--base', 'nonexistent-ref-xyz-123']), 0);
       assert.equal(runCli(['unknown-cmd']), 2);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

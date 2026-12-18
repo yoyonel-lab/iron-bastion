@@ -9,7 +9,7 @@ function layerColor(layer, alpha = 1) {
   return alpha < 1 ? `hsla(${hue}, 72%, 58%, ${alpha})` : `hsl(${hue}, 72%, 58%)`;
 }
 
-export function computeDeterministicLayout(nodes, width, height, pad = 28) {
+function computeLayerBands(nodes, height, pad) {
   const byLayer = new Map(LAYERS.map((l) => [l, []]));
   for (const n of nodes) {
     const bucket = byLayer.get(n.layer) || byLayer.get('app');
@@ -17,23 +17,39 @@ export function computeDeterministicLayout(nodes, width, height, pad = 28) {
   }
   const activeLayers = LAYERS.filter((l) => (byLayer.get(l)?.length || 0) > 0);
   const usableH = Math.max(40, height - pad * 2);
-  const usableW = Math.max(40, width - pad * 2);
+  const bands = activeLayers.map((layer, li) => ({
+    layer,
+    rows: byLayer.get(layer).sort((a, b) => b.effectiveDeg - a.effectiveDeg || a.id.localeCompare(b.id)),
+    yBase: pad + (activeLayers.length === 1 ? usableH / 2 : (li / (activeLayers.length - 1)) * usableH),
+  }));
+  return { bands, usableH };
+}
+
+export function computeDeterministicLayout(nodes, width, height, pad = 28, leftPad = 74) {
+  const { bands, usableH } = computeLayerBands(nodes, height, pad);
+  const usableW = Math.max(40, width - leftPad - pad);
   const positions = new Map();
 
-  activeLayers.forEach((layer, li) => {
-    const row = byLayer.get(layer).sort((a, b) => b.effectiveDeg - a.effectiveDeg || a.id.localeCompare(b.id));
-    const yBase = pad + (activeLayers.length === 1 ? usableH / 2 : (li / (activeLayers.length - 1)) * usableH);
-    row.forEach((n, idx) => {
-      const frac = row.length === 1 ? 0.5 : idx / (row.length - 1);
-      const jitterY = ((idx % 3) - 1) * Math.min(10, usableH / Math.max(8, activeLayers.length * 2.5));
-      const x = pad + frac * usableW;
+  for (const { rows, yBase } of bands) {
+    rows.forEach((n, idx) => {
+      const frac = rows.length === 1 ? 0.5 : idx / (rows.length - 1);
+      const jitterY = ((idx % 3) - 1) * Math.min(10, usableH / Math.max(8, bands.length * 2.5));
+      const x = leftPad + frac * usableW;
       const y = Math.max(pad, Math.min(height - pad, yBase + jitterY));
       const r = Math.max(4, Math.min(14, 3 + Math.log2(Math.max(8, n.loc)) * 0.95));
       positions.set(n.id, { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), r: Number(r.toFixed(1)) });
     });
-  });
+  }
 
   return positions;
+}
+
+function renderLayerMargin(bands, opacity, out) {
+  for (const { layer, yBase } of bands) {
+    out.push(
+      `<text x="10" y="${(yBase + 31).toFixed(1)}" fill="${layerColor(layer)}" fill-opacity="${opacity}" font-size="10" font-weight="700">${esc(layer)}</text>`
+    );
+  }
 }
 
 function edgeStroke(status) {
@@ -43,7 +59,7 @@ function edgeStroke(status) {
   return { color: '#64748b', width: 0.7, opacity: 0.22 };
 }
 
-function renderGraphPanel(graph, positions, ox, oy, pw, ph, title) {
+function renderGraphPanel(graph, positions, bands, ox, oy, pw, ph, title) {
   const out = [];
   out.push(`<g transform="translate(${ox},${oy})">`);
   out.push(
@@ -53,6 +69,7 @@ function renderGraphPanel(graph, positions, ox, oy, pw, ph, title) {
   out.push(
     `<text x="${pw - 14}" y="24" text-anchor="end" fill="#94a3b8" font-size="11">C=${graph.summary.cStruct.toFixed(3)} · SCC=${graph.summary.sccCount} · DAG=${graph.summary.violationCount}</text>`
   );
+  renderLayerMargin(bands, '0.92', out);
 
   for (const e of graph.edges) {
     const p1 = positions.get(e.from);
@@ -131,7 +148,7 @@ function renderHighlightedLabels(diff, positions, pw, out) {
   }
 }
 
-function renderMovementsPanel(after, diff, positions, ox, oy, pw, ph) {
+function renderMovementsPanel(after, diff, positions, bands, ox, oy, pw, ph) {
   const out = [];
   out.push(`<g transform="translate(${ox},${oy})">`);
   out.push(
@@ -141,6 +158,7 @@ function renderMovementsPanel(after, diff, positions, ox, oy, pw, ph) {
   out.push(
     `<text x="${pw - 14}" y="24" text-anchor="end" fill="#94a3b8" font-size="11">ΔEdges=${diff.edgeMoves.length} · ΔNodes=${diff.nodeMoves.length}</text>`
   );
+  renderLayerMargin(bands, '0.45', out);
 
   for (const n of after.nodes) {
     const p = positions.get(n.id);
@@ -204,7 +222,9 @@ export function renderDiffSvg(
   const unionNodesMap = new Map();
   for (const n of before.nodes) unionNodesMap.set(n.id, n);
   for (const n of after.nodes) unionNodesMap.set(n.id, n);
-  const positions = computeDeterministicLayout([...unionNodesMap.values()], panelW, panelH - 36, 26);
+  const unionNodes = [...unionNodesMap.values()];
+  const { bands } = computeLayerBands(unionNodes, panelH - 36, 26);
+  const positions = computeDeterministicLayout(unionNodes, panelW, panelH - 36, 26, 74);
 
   const deltaSign = diff.deltaCStruct >= 0 ? '+' : '';
   const walkSign = diff.deltaWalkCostTouched >= 0 ? '+' : '';
@@ -233,9 +253,9 @@ export function renderDiffSvg(
     `<text x="20" y="34" fill="#f8fafc" font-size="19" font-weight="700">${esc(title)}</text>`,
     `<text x="20" y="58" fill="#94a3b8" font-size="12">C_struct: ${before.summary.cStruct.toFixed(4)} → <tspan fill="${deltaCol}" font-weight="700">${after.summary.cStruct.toFixed(4)} (${deltaSign}${diff.deltaCStruct.toFixed(4)})</tspan> · ΔWalkCost_touched: ${walkSign}${diff.deltaWalkCostTouched.toFixed(3)} · SCC: ${before.summary.sccCount}→${after.summary.sccCount} · DAG Leaks: ${before.summary.violationCount}→${after.summary.violationCount}</text>`,
     renderGauge(before.summary.cStruct, after.summary.cStruct, W - 440, 26, 420),
-    renderGraphPanel(before, positions, 20, topY, panelW, panelH, 'AVANT (Baseline)'),
-    renderGraphPanel(after, positions, 20 + panelW + 22, topY, panelW, panelH, 'APRÈS (Working Tree)'),
-    renderMovementsPanel(after, diff, positions, 20 + (panelW + 22) * 2, topY, panelW, panelH),
+    renderGraphPanel(before, positions, bands, 20, topY, panelW, panelH, 'AVANT (Baseline)'),
+    renderGraphPanel(after, positions, bands, 20 + panelW + 22, topY, panelW, panelH, 'APRÈS (Working Tree)'),
+    renderMovementsPanel(after, diff, positions, bands, 20 + (panelW + 22) * 2, topY, panelW, panelH),
     `<rect x="16" y="${H - 48}" width="${W - 32}" height="36" rx="8" fill="#111827" stroke="#1f2937"/>`,
     legendSvg,
     '</svg>',

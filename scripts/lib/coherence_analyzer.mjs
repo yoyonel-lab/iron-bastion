@@ -88,13 +88,18 @@ export function resolveLayer(relPath) {
 
 export function classifyParadigm(relPath, src, layer) {
   if (/Debug|Inspector|Viz|vramAudit/i.test(relPath)) return 'debug-inspector';
-  if (layer === 'app') return 'orchestrator-app';
+  if (layer === 'app' || /(?:GraphicEngine|AudioEngine|SoundEngine)\.js$/.test(relPath)) {
+    return 'orchestrator-app';
+  }
   if (layer === 'ui' || /\bdocument\.(getElementById|querySelector|createElement)\b/.test(src)) {
     return 'dom-ui-view';
   }
   if (/\bShaderMaterial\b/.test(src)) return 'glsl-shader-material';
   if (/\bonBeforeCompile\b/.test(src)) return 'three-material-patch';
-  if (/\b(DataView|IBR2|IBGI|IBUV|IBTX|IBBH|IBCG)\b/.test(src)) return 'binary-codec';
+  const codeNoComments = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+  if (/\bnew\s+DataView\b/.test(codeNoComments) || /(?:Binary|Format|Codec)\.js$|\/replay\.js$/i.test(relPath)) {
+    return 'binary-codec';
+  }
   if (
     /Baker|Bake|Unwrap|textures\.js|scenery|Atlas|ProcTex|Geometry/i.test(relPath) ||
     /\b(CanvasTexture|DataTexture|Data3DTexture|BufferGeometry)\b/.test(src)
@@ -790,6 +795,23 @@ export function diffGraphs(before, after) {
   };
 }
 
+function collectTargetImplicitSummaries(id, implicitEdges) {
+  const byPeer = new Map();
+  for (const ie of implicitEdges) {
+    if (ie.from !== id && ie.to !== id) continue;
+    const peer = ie.from === id ? ie.to : ie.from;
+    const key = `${ie.channel}|${peer}`;
+    if (!byPeer.has(key)) byPeer.set(key, { channel: ie.channel, peer, tokens: new Set() });
+    for (const tok of ie.tokens) byPeer.get(key).tokens.add(tok);
+  }
+  return [...byPeer.values()]
+    .slice(0, 4)
+    .map(
+      ({ channel, peer, tokens }) =>
+        `${channel}->${path.posix.basename(peer)}(${[...tokens].slice(0, 2).join(',')})`
+    );
+}
+
 function formatTargetContext(id, n, graph, outMap, inMap) {
   const outs = (outMap.get(id) || []).map((e) => e.to);
   const ins = (inMap.get(id) || []).map((e) => e.from);
@@ -798,10 +820,7 @@ function formatTargetContext(id, n, graph, outMap, inMap) {
   if (n.loc > 600) alerts.push(`HEAVY(${n.loc} LOC)`);
   if (graph.sccs.some((c) => c.includes(id))) alerts.push('IN_SCC_CYCLE');
   const forbidden = [...(FORBIDDEN_LAYER_EDGES[n.layer] || [])];
-  const implicit = graph.implicitEdges
-    .filter((ie) => ie.from === id || ie.to === id)
-    .slice(0, 4)
-    .map((ie) => `${ie.channel}:${ie.tokens.slice(0, 2).join(',')}`);
+  const implicit = collectTargetImplicitSummaries(id, graph.implicitEdges);
 
   const lines = [
     `## ${id} [${n.layer} | ${n.paradigm}] loc=${n.loc} deg=${n.inDeg}in/${n.outDeg}out${alerts.length ? ` ALERTS:${alerts.join(',')}` : ''}`,
