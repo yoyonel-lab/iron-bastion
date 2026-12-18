@@ -10,27 +10,27 @@ Contrairement au _normal mapping_ seul (qui n'incline que les normales sans dép
 
 1. **Gating compile-time (`#ifdef USE_RELIEF`)** : piloté par `syncReliefDefines()` dans [src/graphics/GraphicEngine.js](../../src/graphics/GraphicEngine.js) + `customProgramCacheKey` (`relief-mapping-v1` vs `relief-mapping-off-v1`). Lorsque `pomMode = 0`, tout le code POM est compilé-out (`0` ALU, `0` tap extra, repli sur `normalMap` + `aoMap` standard).
 2. **Atténuation vertex (`vReliefFade`)** : `1.0 - smoothstep(55.0, 145.0, length(vViewPosition))` — plein effet sous `55 m`, extinction progressive jusqu'à `145 m`.
-3. **Échelle effective (`effScale`)** : `uParallaxScale` (`DEFAULT_POM_SCALE = 0.042` ON / `0.0` OFF) × `uReliefScaleMult` (`1.0` défaut sur blindages/ponts, `1.15` piles pont S2, `1.4` roches/buttes/boulders S2, `1.5` sea stacks S1, écorces S3 `bark_s3` et roches moussues S3 `mossrock_s3`).
+3. **Échelle effective (`effScale`)** : `uParallaxScale` (`DEFAULT_POM_SCALE = 0.042` ON / `0.0` OFF) × `uReliefScaleMult` (`1.0` défaut sur blindages/ponts, `1.4` Oil Rig / SBX-1 `oilrig_s1` et roches/buttes/boulders S2, `1.5` sea stacks S1 `rock_s1`, piles pont S2 `bridge_s2`, écorces S3 `bark_s3` et roches moussues S3 `mossrock_s3`).
 4. **Repère tangent écran (`buildCotangentFrame`)** : construit `TBN` via `dFdx/dFdy` sans attribut `tangent` sur les géométries.
 5. **Raymarch AAA (`traceReliefUv`)** :
    - **Offset limiting** `-vt.xy / (abs(vt.z) + 0.35)` (supprime le _swimming_ en angle rasant sans écraser le relief).
    - **`ReferencePlane = 0.5`** (`cUv = baseUv - maxOff * 0.5`) : le relief ressort **et** creuse symétriquement autour de la surface du mesh (zéro décalage latéral global).
    - **Recherche linéaire adaptative `8..16` pas** (`clamp(mix(16.0, 8.0, |vt.z|) * mix(0.5, 1.0, distFade), 6.0, 16.0)`) sur `uReliefHeightMap` (`R8` extrait avec `ctx.clearRect()` dans [aoTextures.js](../../src/graphics/aoTextures.js), `textureLod(..., 0.0)`), suivie d'une **dichotomie binaire Policarpo (`3` pas)** pour des arêtes nettes sans escaliers.
 6. **Auto-ombrage soft (`traceReliefShadow`, Tatarchuk)** : `6` taps le long de `vReliefSunView` (plancher `0.20`, early-out si `lt.z <= 0.05` ou `startDepth <= 0.02`), multipliant `reflectedLight.directDiffuse`, `directSpecular` et un assombrissement crevasse subtil sur `indirectDiffuse` (`mix(0.68, 1.0, reliefSelfShadow)`) afin que l'ambiant ne lave pas les sillons.
-7. **Re-sampling synchronisé & detail normal** : `map`, `roughnessMap`, `normalMap` et `aoMap` sont tous échantillonnés sur `reliefUv` via `textureGrad(..., _rDdx, _rDdy)`. Les matériaux rocheux (`reliefRockMat`, `canyonBridgeStoneMat`, `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`, `jungleMossRockMat`, `waterfallRockMat`) ajoutent une micro-normale `uv * 3.1` (`smoothstep(14, 44 m)`).
+7. **Re-sampling synchronisé & detail normal** : `map`, `roughnessMap`, `normalMap` et `aoMap` sont tous échantillonnés sur `reliefUv` via `textureGrad(..., _rDdx, _rDdy)`. Les matériaux rocheux et tôles larmées (`reliefRockMat`, `oilRigMat`, `radarBastionMat`, `canyonBridgeStoneMat`, `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`, `jungleMossRockMat`, `waterfallRockMat`) ajoutent une micro-normale `uv * 3.1` (`smoothstep(14, 44 m)`).
 
 ### Ressources PBR Photogrammétrie CC0 (Poly Haven)
 
 Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh-lite` avec `A = Height` 16-bit normalisé) sont générés par `task textures:bake` ([bake_pbr_textures.py](../../scripts/bake_pbr_textures.py), avec miroir immuable GitHub Release `assets-src-v1` vérifié par SHA-256 en fallback automatique / `--from-mirror`) et hydratés en lazy par secteur (`0` octet S2/S3 au boot S1) :
 
-| Préfixe       | Source Poly Haven (CC0)             |   Secteur   | Matériaux liés                                                                          |
-| :------------ | :---------------------------------- | :---------: | :-------------------------------------------------------------------------------------- |
-| `rock_s1`     | `seaside_rock`                      |     S1      | `reliefRockMat` (Sea Stacks)                                                            |
-| `oilrig_s1`   | `rusty_metal_02` _(blanchi `72 %`)_ |     S1      | `oilRigMat`, `radarBastionMat`                                                          |
-| `rock_s2`     | `cliff_side`                        | S2 _(lazy)_ | `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`                                   |
-| `bridge_s2`   | `cracked_concrete_wall`             | S2 _(lazy)_ | `canyonBridgeStoneMat` (Piles de pont S2)                                               |
-| `bark_s3`     | `tree_bark_03`                      | S3 _(lazy)_ | `jungleSnagMat`, `jungleTrunkMat`, `isletTrunkMat`, `carbetTrunkMat`, `raftTrunkMat`    |
-| `mossrock_s3` | `aerial_rocks_02`                   | S3 _(lazy)_ | `jungleMossRockMat`, `waterfallRockMat` _(UVs métriques isotropes `applyMetricBoxUvs`)_ |
+| Préfixe       | Source Poly Haven (CC0)          |   Secteur   | Matériaux liés                                                                          |
+| :------------ | :------------------------------- | :---------: | :-------------------------------------------------------------------------------------- |
+| `rock_s1`     | `rock_face_03`                   |     S1      | `reliefRockMat` (Sea Stacks)                                                            |
+| `oilrig_s1`   | `metal_plate` _(blanchi `30 %`)_ |     S1      | `oilRigMat`, `radarBastionMat` (Oil Rig & coque SBX-1)                                  |
+| `rock_s2`     | `cliff_side`                     | S2 _(lazy)_ | `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`                                   |
+| `bridge_s2`   | `cracked_concrete_wall`          | S2 _(lazy)_ | `canyonBridgeStoneMat` (Piles de pont S2)                                               |
+| `bark_s3`     | `tree_bark_03`                   | S3 _(lazy)_ | `jungleSnagMat`, `jungleTrunkMat`, `isletTrunkMat`, `carbetTrunkMat`, `raftTrunkMat`    |
+| `mossrock_s3` | `aerial_rocks_02`                | S3 _(lazy)_ | `jungleMossRockMat`, `waterfallRockMat` _(UVs métriques isotropes `applyMetricBoxUvs`)_ |
 
 ### Activation par preset & contrôles
 
@@ -43,7 +43,7 @@ Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh
 
 ---
 
-## 2. Inventaire Exhaustif & Tri-Vues par Élément (`37 / 53` matériaux `PBR_SPECS`)
+## 2. Inventaire Exhaustif & Tri-Vues par Élément (`39 / 53` matériaux `PBR_SPECS`)
 
 > Chaque tri-vue ci-dessous est capturée en WebGL2 Vulkan (`AgX`, `DEFAULT_POM_SCALE = 0.042`, shader POM AAA + photogrammétrie S1/S2/S3) sur l'entité isolée : **Gauche** = `POM ON`, **Centre** = `POM OFF` (`normalMap` seule), **Droite** = `DIFF |ON − OFF| ×4`.
 
@@ -65,12 +65,12 @@ Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh
 
 ### 2.3 Décors Secteur 1 — Océan ([scenery.js](../../src/entities/scenery.js))
 
-| Élément                               | Matériaux utilisés                                                                         |   POM   | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                  |
-| :------------------------------------ | :----------------------------------------------------------------------------------------- | :-----: | :------------------------------------------------------------------------ |
-| **Plateformes pétrolières (Oil Rig)** | `oilRigMat` (`relief = 0`), `foamCollarMat`, `hdrFlareMat`, `hdrStrobeMat`                 | **NON** | —                                                                         |
-| **Bastion Radar SBX-1**               | `radarBastionMat` (`relief = 0`), `radomeMat` (`relief = 0`), `oilRigMat`, `foamCollarMat` | **NON** | —                                                                         |
-| **Pitons rocheux (Sea Stacks)**       | `reliefRockMat` (`rock_s1` CC0, `scale ×1.5` + `detailNormal`) — hors colliers écume       | **OUI** | ![S1 Sea Stack — POM ON vs OFF vs DIFF x4](/images/pom/s1-sea-stack.webp) |
-| **Anneaux G-Ring / Portes**           | `MeshStandardMaterial` dédiés                                                              | **NON** | —                                                                         |
+| Élément                               | Matériaux utilisés                                                                                                                                               |     POM     | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                                |
+| :------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------: | :-------------------------------------------------------------------------------------- |
+| **Plateformes pétrolières (Oil Rig)** | `oilRigMat` (`oilrig_s1` `metal_plate` CC0, `scale ×1.4` + `detailNormal`) — hors écume & balises HDR                                                            |   **OUI**   | ![S1 Oil Rig — POM ON vs OFF vs DIFF x4](/images/pom/s1-oil-rig.webp)                   |
+| **Bastion Radar SBX-1**               | **OUI** : coque & piliers (`radarBastionMat` / `oilRigMat`, `metal_plate` CC0 `×1.4` + `detailNormal`) · **NON** : dôme géodésique composite lisse (`radomeMat`) | **PARTIEL** | ![S1 Radar Bastion SBX-1 — POM ON vs OFF vs DIFF x4](/images/pom/s1-radar-bastion.webp) |
+| **Pitons rocheux (Sea Stacks)**       | `reliefRockMat` (`rock_s1` `rock_face_03` CC0, `scale ×1.5` + `detailNormal`) — hors colliers écume                                                              |   **OUI**   | ![S1 Sea Stack — POM ON vs OFF vs DIFF x4](/images/pom/s1-sea-stack.webp)               |
+| **Anneaux G-Ring / Portes**           | `MeshStandardMaterial` dédiés                                                                                                                                    |   **NON**   | —                                                                                       |
 
 ### 2.4 Décors Secteur 2 — Canyon ([canyonScenery.js](../../src/entities/canyonScenery.js))
 
@@ -117,4 +117,4 @@ Mesure tick-locked sur `264` frames (`1 Hz` simulé, `640×360` Vulkan, sanity c
 | **S3 Boss** (Mecha-Boa + berges)           |   `68`    |   **`0.3013`**   | **`44.19`** | **`15.15 %`** | **`1.13 %`** |   `127`   |  **`17.23`**   |  **`19.60 %`**  |
 | **Global campagne**                        | **`264`** |   **`0.4878`**   | **`45.88`** | **`22.35 %`** | **`1.58 %`** | **`162`** |  **`22.65`**   |   **`100 %`**   |
 
-> **Enseignement clé** : **S3 concentre `67.9 %`** de l'énergie pixel POM de la campagne (canopée proche `< 55 m` + roches moussues), **S2 `29.6 %`** (falaises, buttes, rochers et ponts), et **S1 `2.5 %`** (pitons rocheux `reliefRockMat` + Boss Iron Bastion ; les piliers Oil Rig et le SBX-1 ont `relief = 0`).
+> **Note de mesure** : Ce relevé campagne a été capturé avant l'activation POM S1 (`oilRigMat` / `radarBastionMat` `metal_plate` + `rock_face_03`) et `bridge_s2` ; sur cette baseline, **S3 concentre `67.9 %`** de l'énergie pixel POM, **S2 `29.6 %`**, et **S1 `2.5 %`**. Les tri-vues isolées ci-dessus intègrent toutes les textures CC0 finales (`metal_plate`, `rock_face_03`, `bridge_s2`, `bark_s3`, `mossrock_s3`).

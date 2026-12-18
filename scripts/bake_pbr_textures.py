@@ -21,13 +21,13 @@ GITHUB_MIRROR_URL = (
     "https://github.com/yoyonel-lab/iron-bastion/releases/download/"
     "assets-src-v1/assets-src-textures-v1.tar.zst"
 )
-GITHUB_MIRROR_SHA256 = "8e9f243f07fbe413250e69871cfbc874f4fcefcfe33fe899e51c113b102e2962"
+GITHUB_MIRROR_SHA256 = "41caa77246369ee0d784ca56a0583338c748190dce15f4519e3e75ec4554484a"
 _MIRROR_EXTRACTED = False
 
 TEXTURE_SETS = [
     {
         "out_prefix": "rock_s1",
-        "polyhaven_id": "seaside_rock",
+        "polyhaven_id": "rock_face_03",
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 152,
@@ -38,12 +38,12 @@ TEXTURE_SETS = [
     },
     {
         "out_prefix": "oilrig_s1",
-        "polyhaven_id": "rusty_metal_02",
+        "polyhaven_id": "metal_plate",
         "hi_size": 512,
         "lo_size": 256,
-        "albedo_target_luma": 195,
-        "albedo_desaturate": 0.22,
-        "albedo_blend_white": 0.72,
+        "albedo_target_luma": 185,
+        "albedo_desaturate": 0.25,
+        "albedo_blend_white": 0.30,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,

@@ -186,7 +186,7 @@ function pushDerrickLattice(parts, cx, baseY, cz, redHex) {
 let sharedOilRigGeos = null;
 
 function buildSharedModuleGeo(partList, tileMeters = 4.0) {
-  const geo = applyMetricBoxUvs(mergeColoredGeometry(partList), tileMeters, 0.04);
+  const geo = mergeColoredGeometry(partList, tileMeters, 0.04);
   bakeAssemblyVertexAO([geo], {
     radius: 4.5,
     strength: 1.35,
@@ -316,8 +316,8 @@ function getOilRigPartGeos() {
   pushDerrickLattice(derrickParts, derX, y0, derZ, red);
   baseModuleBounds.derrick = { support: 'deck', box: computePartsBounds(derrickParts) };
 
-  const hullGeo = applyMetricBoxUvs(mergeColoredGeometry(hullParts), 4.0, 0.04);
-  const derrickGeo = applyMetricBoxUvs(mergeColoredGeometry(derrickParts), 4.0, 0.04);
+  const hullGeo = mergeColoredGeometry(hullParts, 4.0, 0.04);
+  const derrickGeo = mergeColoredGeometry(derrickParts, 4.0, 0.04);
   const aoBakeOpts = {
     radius: 5.2,
     strength: 1.85,
@@ -617,7 +617,7 @@ function getRadarBastionPartGeos() {
     moduleBounds[key] = { support, box: computePartsBounds(parts) };
   }
 
-  const hullGeo = applyMetricBoxUvs(mergeColoredGeometry(hullParts), 4.0, 0.04);
+  const hullGeo = mergeColoredGeometry(hullParts, 4.0, 0.04);
   const mainRadome = buildGeodesicRadomeGeo(4.35, 2, -2.2, [0, y0 + 3.77, 0]);
   moduleBounds.mainRadome = { support: 'radomePedestal', box: mainRadome.boundingBox.clone() };
   const domeGeos = [[mainRadome]];

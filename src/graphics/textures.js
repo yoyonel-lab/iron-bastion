@@ -733,6 +733,10 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
       aoMapIntensity: 0.65,
     });
     radarHull.color.setHex(0xffffff);
+    if (radarHull.userData?.reliefHeightUniform) {
+      const rigHeightR8 = textures?.oilRigS1HeightMap || extractHeightR8FromTexture(src.aoMap);
+      if (rigHeightR8) radarHull.userData.reliefHeightUniform.value = rigHeightR8;
+    }
     radarHull.needsUpdate = true;
   }
   if (ok && src && bridgeStone) {

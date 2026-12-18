@@ -219,19 +219,59 @@ export function mergeStaticGeometry(parts, options = {}) {
   return merged;
 }
 
+function scaleWrapUvs(g, uTiles, vTiles) {
+  const uv = g.attributes.uv;
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * uTiles, uv.getY(i) * vTiles);
+  uv.needsUpdate = true;
+}
+
+function applyMetricPartUvs(src, g, tileMeters, offset) {
+  const p = src.parameters;
+  if (src.type === 'CylinderGeometry' && p) {
+    const avgR = ((p.radiusTop ?? 1) + (p.radiusBottom ?? 1)) * 0.5;
+    scaleWrapUvs(
+      g,
+      Math.max(1, Math.round((2 * Math.PI * avgR) / tileMeters)),
+      Math.max(0.25, (p.height ?? 1) / tileMeters)
+    );
+  } else if (src.type === 'SphereGeometry' && p) {
+    const r = p.radius ?? 1;
+    scaleWrapUvs(
+      g,
+      Math.max(1, Math.round((2 * Math.PI * r) / tileMeters)),
+      Math.max(1, Math.round((Math.PI * r) / tileMeters))
+    );
+  } else if (src.type === 'TorusGeometry' && p) {
+    scaleWrapUvs(
+      g,
+      Math.max(1, Math.round((2 * Math.PI * (p.radius ?? 1)) / tileMeters)),
+      Math.max(1, Math.round((2 * Math.PI * (p.tube ?? 0.1)) / tileMeters))
+    );
+  } else {
+    applyMetricBoxUvs(g, tileMeters, offset);
+  }
+}
+
 /** Merges static [geometry, hexColor, pos?, rot?] parts into a single vertex-colored BufferGeometry. */
-export function mergeColoredGeometry(parts) {
+export function mergeColoredGeometry(parts, tileMeters = 0, offset = 0.04) {
   const color = new THREE.Color();
-  const geos = parts.map(([src, hex, pos, rot]) => ({ g: cloneAndTransformGeo(src, pos, rot), hex }));
+  const geos = parts.map(([src, hex, pos, rot]) => {
+    const g = cloneAndTransformGeo(src, pos, rot);
+    if (tileMeters > 0) applyMetricPartUvs(src, g, tileMeters, offset);
+    return { g, hex };
+  });
   const tv = geos.reduce((s, { g }) => s + g.attributes.position.count, 0);
   const posArr = new Float32Array(tv * 3);
   const normArr = new Float32Array(tv * 3);
   const colArr = new Float32Array(tv * 3);
+  const uvArr = tileMeters > 0 ? new Float32Array(tv * 2) : null;
   let off = 0;
   for (const { g, hex } of geos) {
     const cnt = g.attributes.position.count;
     posArr.set(g.attributes.position.array, off * 3);
     normArr.set(g.attributes.normal.array, off * 3);
+    if (uvArr && g.attributes.uv) uvArr.set(g.attributes.uv.array, off * 2);
     color.setHex(hex);
     for (let i = 0; i < cnt; i++) {
       const k = (off + i) * 3;
@@ -244,6 +284,7 @@ export function mergeColoredGeometry(parts) {
   merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  if (uvArr) merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
   return merged;
 }
 

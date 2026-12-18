@@ -394,8 +394,8 @@ export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k)
 const PBR_SPECS = [
   ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0],
-  ['oilRigMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
-  ['radarBastionMat', 'oilRig', 'armor', 0.52, 0.28, 0.65, null, 0, 1, 0],
+  ['oilRigMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 1, 1, 0],
+  ['radarBastionMat', 'oilRig', 'armor', 0.52, 0.28, 0.65, null, 1, 1, 0],
   ['radomeMat', 'radome', 'radome', 0.44, 0.04, 0.72, null, 0, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
@@ -491,8 +491,8 @@ const CANYON_ROCK_EXTRA = {
 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 1.5, detailNormal: true },
-  oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
-  radarBastionMat: { vertexColors: true, normalScale: [1.25, 1.25] },
+  oilRigMat: { vertexColors: true, normalScale: [1.35, 1.35], pomScaleMult: 1.4, detailNormal: true },
+  radarBastionMat: { vertexColors: true, normalScale: [1.35, 1.35], pomScaleMult: 1.4, detailNormal: true },
   radomeMat: { vertexColors: true, normalScale: [0.85, 0.85], envMapIntensity: 0.88 },
   canyonBridgeMat: { envMapIntensity: 0.9 },
   canyonBridgeStoneMat: {
