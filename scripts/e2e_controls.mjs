@@ -119,7 +119,7 @@ async function runDs4TitleAndFlight(s) {
   await padSetBtn(evalJS, 7, true, 0.55);
   await waitUntil(
     evalJS,
-    `window.__IRON_BASTION__.state.padBoost > 0.45 && window.__IRON_BASTION__.state.worldSpeed > 75`,
+    `window.__IRON_BASTION__.state.padBoost > 0.45 && window.__IRON_BASTION__.state.worldSpeed > 76`,
     { label: 'ds4 analog R2 boost' }
   );
   const analogBoost = await evalJS(`({
@@ -132,7 +132,7 @@ async function runDs4TitleAndFlight(s) {
   await padSetBtn(evalJS, 6, true, 0.55);
   await waitUntil(
     evalJS,
-    `window.__IRON_BASTION__.state.padBrake > 0.45 && window.__IRON_BASTION__.state.worldSpeed < 70`,
+    `window.__IRON_BASTION__.state.padBrake > 0.45 && window.__IRON_BASTION__.state.worldSpeed < 69`,
     { label: 'ds4 analog L2 brake' }
   );
   const analogBrake = await evalJS(`({
