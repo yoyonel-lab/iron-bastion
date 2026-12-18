@@ -946,6 +946,10 @@ export function createGraphicEngine(cfg) {
       useLite: rockSize <= 256,
       anisotropy: aniso,
     });
+    Tex.hydratePhotogrammetryBridgeStoneTextures(textures, materials, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
     return true;
   };
   let junglePhotoStarted = false;

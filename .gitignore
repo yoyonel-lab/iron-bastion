@@ -17,3 +17,6 @@ artifacts/
 __pycache__/
 *.pyc
 tools/target/
+
+# Raw Poly Haven CC0 1K PNG texture sources (reproducible via `task textures:bake` / GitHub Release `assets-src-v1`)
+assets-src/textures/*/

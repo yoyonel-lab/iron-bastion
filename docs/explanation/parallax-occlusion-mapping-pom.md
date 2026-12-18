@@ -21,24 +21,25 @@ Contrairement au _normal mapping_ seul (qui n'incline que les normales sans dép
 
 ### Ressources PBR Photogrammétrie CC0 (Poly Haven)
 
-Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh-lite` avec `A = Height` 16-bit normalisé) sont générés par `task textures:bake` ([bake_pbr_textures.py](../../scripts/bake_pbr_textures.py)) et hydratés en lazy par secteur (`0` octet S2/S3 au boot S1) :
+Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh-lite` avec `A = Height` 16-bit normalisé) sont générés par `task textures:bake` ([bake_pbr_textures.py](../../scripts/bake_pbr_textures.py), avec miroir immuable GitHub Release `assets-src-v1` vérifié par SHA-256 en fallback automatique / `--from-mirror`) et hydratés en lazy par secteur (`0` octet S2/S3 au boot S1) :
 
-| Préfixe | Source Poly Haven (CC0) | Secteur | Matériaux liés |
-| :--- | :--- | :---: | :--- |
-| `rock_s1` | `seaside_rock` | S1 | `reliefRockMat` (Sea Stacks) |
-| `oilrig_s1` | `rusty_metal_02` *(blanchi `72 %`)* | S1 / S2 | `oilRigMat`, `radarBastionMat`, `canyonBridgeStoneMat` |
-| `rock_s2` | `cliff_side` | S2 | `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat` |
-| `bark_s3` | `tree_bark_03` | S3 *(lazy)* | `jungleSnagMat`, `jungleTrunkMat`, `isletTrunkMat`, `carbetTrunkMat`, `raftTrunkMat` |
-| `mossrock_s3` | `aerial_rocks_02` | S3 *(lazy)* | `jungleMossRockMat`, `waterfallRockMat` *(UVs métriques isotropes `applyMetricBoxUvs`)* |
+| Préfixe       | Source Poly Haven (CC0)             |   Secteur   | Matériaux liés                                                                          |
+| :------------ | :---------------------------------- | :---------: | :-------------------------------------------------------------------------------------- |
+| `rock_s1`     | `seaside_rock`                      |     S1      | `reliefRockMat` (Sea Stacks)                                                            |
+| `oilrig_s1`   | `rusty_metal_02` _(blanchi `72 %`)_ |     S1      | `oilRigMat`, `radarBastionMat`                                                          |
+| `rock_s2`     | `cliff_side`                        | S2 _(lazy)_ | `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`                                   |
+| `bridge_s2`   | `cracked_concrete_wall`             | S2 _(lazy)_ | `canyonBridgeStoneMat` (Piles de pont S2)                                               |
+| `bark_s3`     | `tree_bark_03`                      | S3 _(lazy)_ | `jungleSnagMat`, `jungleTrunkMat`, `isletTrunkMat`, `carbetTrunkMat`, `raftTrunkMat`    |
+| `mossrock_s3` | `aerial_rocks_02`                   | S3 _(lazy)_ | `jungleMossRockMat`, `waterfallRockMat` _(UVs métriques isotropes `applyMetricBoxUvs`)_ |
 
 ### Activation par preset & contrôles
 
-| Surface | Comportement POM |
-| :--- | :--- |
-| **Presets `ULTRA`, `HIGH`, `BALANCED`** ([settings.js](../../src/core/settings.js)) | `pomMode = 1` (`USE_RELIEF = 1`, `uParallaxScale = 0.042`) |
-| **Presets `PERFORMANCE`, `MOBILE`** ([settings.js](../../src/core/settings.js)) | `pomMode = 0` (`USE_RELIEF` compilé-out, `0` surcoût GPU) |
-| **Menu `F3` Settings** ([settingsPanel.js](../../src/ui/settingsPanel.js)) | Toggle `POM` (`Off` / `On`) |
-| **Labo 3D VitePress** | Toggle interactif dans [Matériaux & Textures Décors](../reference/materiaux-textures-decors.md) (`?pom=0\|1`) et [Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) |
+| Surface                                                                             | Comportement POM                                                                                                                                                          |
+| :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Presets `ULTRA`, `HIGH`, `BALANCED`** ([settings.js](../../src/core/settings.js)) | `pomMode = 1` (`USE_RELIEF = 1`, `uParallaxScale = 0.042`)                                                                                                                |
+| **Presets `PERFORMANCE`, `MOBILE`** ([settings.js](../../src/core/settings.js))     | `pomMode = 0` (`USE_RELIEF` compilé-out, `0` surcoût GPU)                                                                                                                 |
+| **Menu `F3` Settings** ([settingsPanel.js](../../src/ui/settingsPanel.js))          | Toggle `POM` (`Off` / `On`)                                                                                                                                               |
+| **Labo 3D VitePress**                                                               | Toggle interactif dans [Matériaux & Textures Décors](../reference/materiaux-textures-decors.md) (`?pom=0\|1`) et [Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) |
 
 ---
 
@@ -48,56 +49,56 @@ Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh
 
 ### 2.1 Joueur & Vaisseaux ennemis
 
-| Élément | Fichier source | Matériaux utilisés | POM |
-| :--- | :--- | :--- | :---: |
-| **Arwing MK-IV** (vaisseau joueur) | [ArwingRig.js](../../src/entities/ArwingRig.js) | `MeshStandardMaterial` + `MeshPhysicalMaterial` (verrière) + `MeshBasicMaterial` (réacteurs) | **NON** |
-| **Ennemis S1 & S2** (Interceptor, Gunship, Wingman, Cruiser, Crawler, Hover Drone) | [enemies.js](../../src/entities/enemies.js) | `MeshStandardMaterial` dédiés + `MeshBasicMaterial` émissifs | **NON** |
-| **Ennemis S3** (Piranha Skiff, Canopy Wasp, Swamp Bomber, River Raider) | [amazonEnemies.js](../../src/entities/amazonEnemies.js) | `MeshStandardMaterial` dédiés + `MeshBasicMaterial` émissifs | **NON** |
+| Élément                                                                            | Fichier source                                          | Matériaux utilisés                                                                           |   POM   |
+| :--------------------------------------------------------------------------------- | :------------------------------------------------------ | :------------------------------------------------------------------------------------------- | :-----: |
+| **Arwing MK-IV** (vaisseau joueur)                                                 | [ArwingRig.js](../../src/entities/ArwingRig.js)         | `MeshStandardMaterial` + `MeshPhysicalMaterial` (verrière) + `MeshBasicMaterial` (réacteurs) | **NON** |
+| **Ennemis S1 & S2** (Interceptor, Gunship, Wingman, Cruiser, Crawler, Hover Drone) | [enemies.js](../../src/entities/enemies.js)             | `MeshStandardMaterial` dédiés + `MeshBasicMaterial` émissifs                                 | **NON** |
+| **Ennemis S3** (Piranha Skiff, Canopy Wasp, Swamp Bomber, River Raider)            | [amazonEnemies.js](../../src/entities/amazonEnemies.js) | `MeshStandardMaterial` dédiés + `MeshBasicMaterial` émissifs                                 | **NON** |
 
 ### 2.2 Boss (S1, S2, S3)
 
-| Élément | Matériaux utilisés | POM | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`) |
-| :--- | :--- | :---: | :--- |
-| **Boss S1 — Iron Bastion** ([IronBastionBoss.js](../../src/entities/IronBastionBoss.js)) | `darkDeckMat`, `reliefArmorMat`, `yellowModuleMat` (`×1.0`) — hors cœur/lumières `MeshBasic` & écume | **OUI** | ![Boss S1 Iron Bastion — POM ON vs OFF vs DIFF x4](/images/pom/boss-s1-iron-bastion.webp) |
+| Élément                                                                                        | Matériaux utilisés                                                                                                                |   POM   | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                                      |
+| :--------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :-----: | :-------------------------------------------------------------------------------------------- |
+| **Boss S1 — Iron Bastion** ([IronBastionBoss.js](../../src/entities/IronBastionBoss.js))       | `darkDeckMat`, `reliefArmorMat`, `yellowModuleMat` (`×1.0`) — hors cœur/lumières `MeshBasic` & écume                              | **OUI** | ![Boss S1 Iron Bastion — POM ON vs OFF vs DIFF x4](/images/pom/boss-s1-iron-bastion.webp)     |
 | **Boss S2 — Canyon Goliath** ([CanyonGoliathBoss.js](../../src/entities/CanyonGoliathBoss.js)) | `goliathArmorMat`, `goliathDeckMat`, `goliathYellowMat`, `canyonCliffMat`, `canyonMesaMat` (`×1.0`) — hors cœur/orbes `MeshBasic` | **OUI** | ![Boss S2 Canyon Goliath — POM ON vs OFF vs DIFF x4](/images/pom/boss-s2-canyon-goliath.webp) |
-| **Boss S3 — Amazon Mecha-Boa** ([AmazonBoaBoss.js](../../src/entities/AmazonBoaBoss.js)) | `boaArmorMat`, `boaSaddleMat`, `boaBellyMat` (`×1.0`) — hors cœur/pointes `MeshBasic` | **OUI** | ![Boss S3 Amazon Mecha-Boa — POM ON vs OFF vs DIFF x4](/images/pom/boss-s3-amazon-boa.webp) |
+| **Boss S3 — Amazon Mecha-Boa** ([AmazonBoaBoss.js](../../src/entities/AmazonBoaBoss.js))       | `boaArmorMat`, `boaSaddleMat`, `boaBellyMat` (`×1.0`) — hors cœur/pointes `MeshBasic`                                             | **OUI** | ![Boss S3 Amazon Mecha-Boa — POM ON vs OFF vs DIFF x4](/images/pom/boss-s3-amazon-boa.webp)   |
 
 ### 2.3 Décors Secteur 1 — Océan ([scenery.js](../../src/entities/scenery.js))
 
-| Élément | Matériaux utilisés | POM | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`) |
-| :--- | :--- | :---: | :--- |
-| **Plateformes pétrolières (Oil Rig)** | `oilRigMat` (`relief = 0`), `foamCollarMat`, `hdrFlareMat`, `hdrStrobeMat` | **NON** | — |
-| **Bastion Radar SBX-1** | `radarBastionMat` (`relief = 0`), `radomeMat` (`relief = 0`), `oilRigMat`, `foamCollarMat` | **NON** | — |
-| **Pitons rocheux (Sea Stacks)** | `reliefRockMat` (`rock_s1` CC0, `scale ×1.5` + `detailNormal`) — hors colliers écume | **OUI** | ![S1 Sea Stack — POM ON vs OFF vs DIFF x4](/images/pom/s1-sea-stack.webp) |
-| **Anneaux G-Ring / Portes** | `MeshStandardMaterial` dédiés | **NON** | — |
+| Élément                               | Matériaux utilisés                                                                         |   POM   | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                  |
+| :------------------------------------ | :----------------------------------------------------------------------------------------- | :-----: | :------------------------------------------------------------------------ |
+| **Plateformes pétrolières (Oil Rig)** | `oilRigMat` (`relief = 0`), `foamCollarMat`, `hdrFlareMat`, `hdrStrobeMat`                 | **NON** | —                                                                         |
+| **Bastion Radar SBX-1**               | `radarBastionMat` (`relief = 0`), `radomeMat` (`relief = 0`), `oilRigMat`, `foamCollarMat` | **NON** | —                                                                         |
+| **Pitons rocheux (Sea Stacks)**       | `reliefRockMat` (`rock_s1` CC0, `scale ×1.5` + `detailNormal`) — hors colliers écume       | **OUI** | ![S1 Sea Stack — POM ON vs OFF vs DIFF x4](/images/pom/s1-sea-stack.webp) |
+| **Anneaux G-Ring / Portes**           | `MeshStandardMaterial` dédiés                                                              | **NON** | —                                                                         |
 
 ### 2.4 Décors Secteur 2 — Canyon ([canyonScenery.js](../../src/entities/canyonScenery.js))
 
-| Élément | Matériaux utilisés | POM | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`) |
-| :--- | :--- | :---: | :--- |
-| **Falaises du canyon (Canyon Cliffs)** | `canyonRockMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`) | **OUI** | ![S2 Canyon Cliff — POM ON vs OFF vs DIFF x4](/images/pom/s2-canyon-cliff.webp) |
-| **Buttes & Mesas** | `canyonButteMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`), `canyonCliffMat`, `canyonMesaMat` | **OUI** | ![S2 Desert Butte — POM ON vs OFF vs DIFF x4](/images/pom/s2-desert-butte.webp) |
-| **Rochers de rivière (Boulders)** | `canyonBoulderMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`) | **OUI** | ![S2 River Boulder — POM ON vs OFF vs DIFF x4](/images/pom/s2-river-boulder.webp) |
-| **Ponts du canyon (Tablier, piles pierre, modules jaunes)** | `canyonBridgeMat`, `canyonBridgeYellowMat`, `canyonBridgeStoneMat` (`scale ×1.15` + `detailNormal`) — hors colliers écume | **OUI** | ![S2 Canyon Bridge — POM ON vs OFF vs DIFF x4](/images/pom/s2-canyon-bridge.webp) |
+| Élément                                                            | Matériaux utilisés                                                                                                                                                |   POM   | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                          |
+| :----------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-----: | :-------------------------------------------------------------------------------- |
+| **Falaises du canyon (Canyon Cliffs)**                             | `canyonRockMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`)                                                                                                    | **OUI** | ![S2 Canyon Cliff — POM ON vs OFF vs DIFF x4](/images/pom/s2-canyon-cliff.webp)   |
+| **Buttes & Mesas**                                                 | `canyonButteMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`), `canyonCliffMat`, `canyonMesaMat`                                                                | **OUI** | ![S2 Desert Butte — POM ON vs OFF vs DIFF x4](/images/pom/s2-desert-butte.webp)   |
+| **Rochers de rivière (Boulders)**                                  | `canyonBoulderMat` (`rock_s2` CC0, `scale ×1.4` + `detailNormal`)                                                                                                 | **OUI** | ![S2 River Boulder — POM ON vs OFF vs DIFF x4](/images/pom/s2-river-boulder.webp) |
+| **Ponts du canyon (Tablier, piles béton fissuré, modules jaunes)** | `canyonBridgeMat`, `canyonBridgeYellowMat`, `canyonBridgeStoneMat` (`bridge_s2` `cracked_concrete_wall` CC0, `scale ×1.5` + `detailNormal`) — hors colliers écume | **OUI** | ![S2 Canyon Bridge — POM ON vs OFF vs DIFF x4](/images/pom/s2-canyon-bridge.webp) |
 
 ### 2.5 Décors Secteur 3 — Jungle Amazon ([jungleScenery.js](../../src/entities/jungleScenery.js))
 
-| Élément | Matériaux utilisés | POM | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`) |
-| :--- | :--- | :---: | :--- |
-| **Berges de jungle** | **OUI** : canopée (`jungleCanopy*Mat`) + troncs (`jungleTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : terre/herbe/fleurs (`jungleEarthMat`, `jungleGrassMat`, `tropicalFlowerMat`) | **PARTIEL** | ![S3 Jungle Bank — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-bank.webp) |
-| **Troncs noyés (Flooded Snags)** | `jungleSnagMat` (`bark_s3` `tree_bark_03` CC0, `scale ×1.5`) | **OUI** | ![S3 Flooded Snags — POM ON vs OFF vs DIFF x4](/images/pom/s3-flooded-snags.webp) |
-| **Îlots (Islets)** | **OUI** : canopée (`isletCanopy*Mat`) + troncs (`isletTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : terre/herbe (`isletEarthMat`, `isletGrassMat`) | **PARTIEL** | ![S3 Jungle Islet — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-islet.webp) |
-| **Carbets (cabanes sur pilotis)** | **OUI** : pilotis/troncs (`carbetTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : planches, toit chaume, cabine, terre/herbe (`woodPlankMat`, `thatchRoofMat`, `cabinDarkMat`, `carbetEarthMat`, `carbetGrassMat`) | **PARTIEL** | ![S3 Riverside Carbet — POM ON vs OFF vs DIFF x4](/images/pom/s3-carbet.webp) |
-| **Radeaux (River Rafts)** | **OUI** : rondins (`raftTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : planches/chaume/cabine (`raftPlankMat`, `raftThatchMat`, `raftDarkMat`) | **PARTIEL** | ![S3 River Raft — POM ON vs OFF vs DIFF x4](/images/pom/s3-river-raft.webp) |
-| **Arches végétales & roches moussues (Canopy Arches)** | `archCanopy{Deep,Mid,Sun}Mat` + `jungleMossRockMat` (`mossrock_s3` `aerial_rocks_02` CC0 `×1.5`, UVs métriques `6.5 m`) | **OUI** | ![S3 Jungle Arch — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-arch.webp) |
-| **Plateau & Cascades (Waterfall Plateau)** | **OUI** : roches (`waterfallRockMat` / `mossrock_s3` CC0 `×1.5`, UVs métriques `9.0 m`) + canopée (`waterfallCanopy*Mat`) · **NON** : brume & chutes d'eau | **PARTIEL** | ![S3 Waterfall Plateau — POM ON vs OFF vs DIFF x4](/images/pom/s3-waterfall-plateau.webp) |
+| Élément                                                | Matériaux utilisés                                                                                                                                                                                             |     POM     | Tri-vue (`POM ON \| POM OFF \| DIFF ×4`)                                                  |
+| :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------: | :---------------------------------------------------------------------------------------- |
+| **Berges de jungle**                                   | **OUI** : canopée (`jungleCanopy*Mat`) + troncs (`jungleTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : terre/herbe/fleurs (`jungleEarthMat`, `jungleGrassMat`, `tropicalFlowerMat`)                              | **PARTIEL** | ![S3 Jungle Bank — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-bank.webp)             |
+| **Troncs noyés (Flooded Snags)**                       | `jungleSnagMat` (`bark_s3` `tree_bark_03` CC0, `scale ×1.5`)                                                                                                                                                   |   **OUI**   | ![S3 Flooded Snags — POM ON vs OFF vs DIFF x4](/images/pom/s3-flooded-snags.webp)         |
+| **Îlots (Islets)**                                     | **OUI** : canopée (`isletCanopy*Mat`) + troncs (`isletTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : terre/herbe (`isletEarthMat`, `isletGrassMat`)                                                              | **PARTIEL** | ![S3 Jungle Islet — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-islet.webp)           |
+| **Carbets (cabanes sur pilotis)**                      | **OUI** : pilotis/troncs (`carbetTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : planches, toit chaume, cabine, terre/herbe (`woodPlankMat`, `thatchRoofMat`, `cabinDarkMat`, `carbetEarthMat`, `carbetGrassMat`) | **PARTIEL** | ![S3 Riverside Carbet — POM ON vs OFF vs DIFF x4](/images/pom/s3-carbet.webp)             |
+| **Radeaux (River Rafts)**                              | **OUI** : rondins (`raftTrunkMat`, `bark_s3` CC0 `×1.5`) · **NON** : planches/chaume/cabine (`raftPlankMat`, `raftThatchMat`, `raftDarkMat`)                                                                   | **PARTIEL** | ![S3 River Raft — POM ON vs OFF vs DIFF x4](/images/pom/s3-river-raft.webp)               |
+| **Arches végétales & roches moussues (Canopy Arches)** | `archCanopy{Deep,Mid,Sun}Mat` + `jungleMossRockMat` (`mossrock_s3` `aerial_rocks_02` CC0 `×1.5`, UVs métriques `6.5 m`)                                                                                        |   **OUI**   | ![S3 Jungle Arch — POM ON vs OFF vs DIFF x4](/images/pom/s3-jungle-arch.webp)             |
+| **Plateau & Cascades (Waterfall Plateau)**             | **OUI** : roches (`waterfallRockMat` / `mossrock_s3` CC0 `×1.5`, UVs métriques `9.0 m`) + canopée (`waterfallCanopy*Mat`) · **NON** : brume & chutes d'eau                                                     | **PARTIEL** | ![S3 Waterfall Plateau — POM ON vs OFF vs DIFF x4](/images/pom/s3-waterfall-plateau.webp) |
 
 ### 2.6 Environnement, Eau, Ciel, Projectiles & VFX
 
-| Élément | Fichier source | POM |
-| :--- | :--- | :---: |
-| **Océan / Rivières GGX & Houle Gerstner** | [environment.js](../../src/graphics/environment.js) | **NON** |
-| **Ciel & Nuages 2.5D 360° / Horizon / Vista Rings** | [cloudSky.js](../../src/graphics/cloudSky.js), [backdrop.js](../../src/graphics/backdrop.js) | **NON** |
+| Élément                                                                          | Fichier source                                                                                                                                    |   POM   |
+| :------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ | :-----: |
+| **Océan / Rivières GGX & Houle Gerstner**                                        | [environment.js](../../src/graphics/environment.js)                                                                                               | **NON** |
+| **Ciel & Nuages 2.5D 360° / Horizon / Vista Rings**                              | [cloudSky.js](../../src/graphics/cloudSky.js), [backdrop.js](../../src/graphics/backdrop.js)                                                      | **NON** |
 | **Colliers d'écume, sillages, brume jungle, pyrotechnie, lasers, débris, items** | [materials.js](../../src/graphics/materials.js), [pyroVfx.js](../../src/graphics/pyroVfx.js), [worldArenas.js](../../src/entities/worldArenas.js) | **NON** |
 
 ---
@@ -106,14 +107,14 @@ Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh
 
 Mesure tick-locked sur `264` frames (`1 Hz` simulé, `640×360` Vulkan, sanity check `POM ON vs POM ON` = `MAE 0.0000` / `maxD 0`) :
 
-| Stage (`replays/campaign.ibr2`) | Frames | `MAE` (`0..255`) | `PSNR` (dB) | `% Δ>0` | `% Δ>8` | `maxD` | `L2` pondéré/f | Part énergie L2 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **S1 Corridor** (Ocean / Oil Rig / Stacks) | `48` | `0.0638` | `58.60` | `5.14 %` | `0.05 %` | `73` | `1.17` | `0.94 %` |
-| **S1 Boss** (Iron Bastion) | `19` | `0.0833` | `51.75` | `5.39 %` | `0.23 %` | `162` | `4.81` | `1.53 %` |
-| **S2 Corridor** (Canyon / Ponts) | `47` | **`0.6895`** | **`42.58`** | **`35.20 %`** | **`1.79 %`** | `117` | **`23.61`** | **`18.55 %`** |
-| **S2 Boss** (Goliath + falaises arène) | `34` | **`0.7052`** | **`43.00`** | **`34.32 %`** | **`1.50 %`** | `112` | **`19.43`** | **`11.05 %`** |
-| **S3 Corridor** (Jungle Amazon) | `48` | **`0.9845`** | **`38.48`** | **`35.39 %`** | **`4.11 %`** | `148` | **`60.22`** | **`48.33 %`** |
-| **S3 Boss** (Mecha-Boa + berges) | `68` | **`0.3013`** | **`44.19`** | **`15.15 %`** | **`1.13 %`** | `127` | **`17.23`** | **`19.60 %`** |
-| **Global campagne** | **`264`** | **`0.4878`** | **`45.88`** | **`22.35 %`** | **`1.58 %`** | **`162`** | **`22.65`** | **`100 %`** |
+| Stage (`replays/campaign.ibr2`)            |  Frames   | `MAE` (`0..255`) | `PSNR` (dB) |    `% Δ>0`    |   `% Δ>8`    |  `maxD`   | `L2` pondéré/f | Part énergie L2 |
+| :----------------------------------------- | :-------: | :--------------: | :---------: | :-----------: | :----------: | :-------: | :------------: | :-------------: |
+| **S1 Corridor** (Ocean / Oil Rig / Stacks) |   `48`    |     `0.0638`     |   `58.60`   |   `5.14 %`    |   `0.05 %`   |   `73`    |     `1.17`     |    `0.94 %`     |
+| **S1 Boss** (Iron Bastion)                 |   `19`    |     `0.0833`     |   `51.75`   |   `5.39 %`    |   `0.23 %`   |   `162`   |     `4.81`     |    `1.53 %`     |
+| **S2 Corridor** (Canyon / Ponts)           |   `47`    |   **`0.6895`**   | **`42.58`** | **`35.20 %`** | **`1.79 %`** |   `117`   |  **`23.61`**   |  **`18.55 %`**  |
+| **S2 Boss** (Goliath + falaises arène)     |   `34`    |   **`0.7052`**   | **`43.00`** | **`34.32 %`** | **`1.50 %`** |   `112`   |  **`19.43`**   |  **`11.05 %`**  |
+| **S3 Corridor** (Jungle Amazon)            |   `48`    |   **`0.9845`**   | **`38.48`** | **`35.39 %`** | **`4.11 %`** |   `148`   |  **`60.22`**   |  **`48.33 %`**  |
+| **S3 Boss** (Mecha-Boa + berges)           |   `68`    |   **`0.3013`**   | **`44.19`** | **`15.15 %`** | **`1.13 %`** |   `127`   |  **`17.23`**   |  **`19.60 %`**  |
+| **Global campagne**                        | **`264`** |   **`0.4878`**   | **`45.88`** | **`22.35 %`** | **`1.58 %`** | **`162`** |  **`22.65`**   |   **`100 %`**   |
 
 > **Enseignement clé** : **S3 concentre `67.9 %`** de l'énergie pixel POM de la campagne (canopée proche `< 55 m` + roches moussues), **S2 `29.6 %`** (falaises, buttes, rochers et ponts), et **S1 `2.5 %`** (pitons rocheux `reliefRockMat` + Boss Iron Bastion ; les piliers Oil Rig et le SBX-1 ont `relief = 0`).

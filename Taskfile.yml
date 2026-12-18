@@ -1113,9 +1113,21 @@ tasks:
       - node ./scripts/bake_water_shadows.mjs --check
 
   textures:bake:
-    desc: Télécharger les sources CC0 Poly Haven (assets-src/textures/) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
+    desc: Télécharger les sources CC0 Poly Haven (assets-src/textures/, fallback GitHub Release assets-src-v1) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
     cmds:
-      - python3 ./scripts/bake_pbr_textures.py
+      - python3 ./scripts/bake_pbr_textures.py {{.CLI_ARGS}}
+
+  textures:src:mirror:
+    desc: Archiver assets-src/textures/*/ en .tar.zst + SHA-256 et publier sur la GitHub Release assets-src-v1 (0 octet dans Git)
+    cmds:
+      - |
+        set -euo pipefail
+        dirs=$(cd assets-src/textures && find . -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+        tar --sort=name --mtime='UTC 2026-01-01' -C assets-src/textures -cf - $dirs | zstd -19 -T0 -o /tmp/assets-src-textures-v1.tar.zst
+        sha256sum /tmp/assets-src-textures-v1.tar.zst | awk '{print $1 "  assets-src-textures-v1.tar.zst"}' > /tmp/assets-src-textures-v1.tar.zst.sha256
+        cat /tmp/assets-src-textures-v1.tar.zst.sha256
+        gh release upload assets-src-v1 /tmp/assets-src-textures-v1.tar.zst /tmp/assets-src-textures-v1.tar.zst.sha256 --clobber
+        rm -f /tmp/assets-src-textures-v1.tar.zst /tmp/assets-src-textures-v1.tar.zst.sha256
 
   clouds:build:
     desc: Régénérer (pré-calcul build-time) les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis assets-src/clouds/ vers assets/clouds/ (requis Python 3 + Pillow + cwebp)

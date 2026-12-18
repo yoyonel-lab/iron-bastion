@@ -858,6 +858,20 @@ export async function hydratePhotogrammetryMossRockTextures(textures, materials,
   return ok;
 }
 
+export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, opts) =>
+  hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'canyonBridgeStoneMat',
+      prefix: 'bridge_s2',
+      texKeys: ['bridgeS2AlbedoMap', 'bridgeS2NormalMap', 'bridgeS2OrmhMap', 'bridgeS2HeightMap'],
+      aoIntensity: 0.85,
+      label: 'bridgeStone',
+    },
+    opts
+  );
+
 export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
   const [goldOk, silverOk] = await Promise.all([

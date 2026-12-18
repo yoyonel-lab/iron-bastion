@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import subprocess
+import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -13,6 +17,12 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "assets-src" / "textures"
 OUT_ROOT = REPO_ROOT / "assets" / "textures"
+GITHUB_MIRROR_URL = (
+    "https://github.com/yoyonel-lab/iron-bastion/releases/download/"
+    "assets-src-v1/assets-src-textures-v1.tar.zst"
+)
+GITHUB_MIRROR_SHA256 = "8e9f243f07fbe413250e69871cfbc874f4fcefcfe33fe899e51c113b102e2962"
+_MIRROR_EXTRACTED = False
 
 TEXTURE_SETS = [
     {
@@ -71,6 +81,17 @@ TEXTURE_SETS = [
         "quality_normal": 92,
         "quality_ormh": 88,
     },
+    {
+        "out_prefix": "bridge_s2",
+        "polyhaven_id": "cracked_concrete_wall",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 158,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
 ]
 
 
@@ -105,6 +126,30 @@ def download_file(url: str, dest: Path) -> None:
         dest.write_bytes(resp.read())
 
 
+def ensure_mirror_sources() -> None:
+    """Download and SHA-256-verify the immutable GitHub Release mirror `assets-src-v1`."""
+    global _MIRROR_EXTRACTED
+    if _MIRROR_EXTRACTED:
+        return
+    SRC_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".tar.zst", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        with _open_https(GITHUB_MIRROR_URL, timeout=120) as resp:
+            data = resp.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != GITHUB_MIRROR_SHA256:
+            raise RuntimeError(f"Mirror SHA-256 mismatch: got {digest}, expected {GITHUB_MIRROR_SHA256}")
+        tmp_path.write_bytes(data)
+        subprocess.run(  # noqa: S603
+            ["tar", "--zstd", "-xf", str(tmp_path), "-C", str(SRC_ROOT)],  # noqa: S607
+            check=True,
+        )
+        _MIRROR_EXTRACTED = True
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
     src_dir = SRC_ROOT / ph_id
     paths = {
@@ -115,14 +160,23 @@ def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
     }
     if all(_is_valid_image(p) for p in paths.values()):
         return paths
-    files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
-    mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
-    for key, api_key in mapping.items():
-        node = files.get(api_key, {}).get("1k", {})
-        url = (node.get("png") or node.get("jpg") or {}).get("url")
-        if not url:
-            raise RuntimeError(f"Missing 1k {api_key} URL for Poly Haven asset {ph_id}")
-        download_file(url, paths[key])
+    if "--from-mirror" in sys.argv:
+        ensure_mirror_sources()
+        if all(_is_valid_image(p) for p in paths.values()):
+            return paths
+    try:
+        files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
+        mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
+        for key, api_key in mapping.items():
+            node = files.get(api_key, {}).get("1k", {})
+            url = (node.get("png") or node.get("jpg") or {}).get("url")
+            if not url:
+                raise RuntimeError(f"Missing 1k {api_key} URL for Poly Haven asset {ph_id}")
+            download_file(url, paths[key])
+    except Exception:
+        ensure_mirror_sources()
+        if not all(_is_valid_image(p) for p in paths.values()):
+            raise
     return paths
 
 

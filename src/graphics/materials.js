@@ -497,8 +497,8 @@ const PBR_EXTRAS = {
   canyonBridgeMat: { envMapIntensity: 0.9 },
   canyonBridgeStoneMat: {
     vertexColors: true,
-    normalScale: [1.3, 1.3],
-    pomScaleMult: 1.15,
+    normalScale: [1.45, 1.45],
+    pomScaleMult: 1.5,
     detailNormal: true,
     envMapIntensity: 0.85,
   },
