@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
-import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 import {
   GI_GRID_NX,
   GI_GRID_NY,

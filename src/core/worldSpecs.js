@@ -24,4 +24,8 @@ export const CORRIDOR_BOUNDS = Object.freeze({
   spanZ: 355,
 });
 
+export const CORRIDOR_MIN_Z = CORRIDOR_BOUNDS.minZ;
+export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
+export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
+
 export const GRING_SPEC = Object.freeze({ outerRadius: 3.6, halfZ: 0.45 });

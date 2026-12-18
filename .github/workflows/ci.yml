@@ -54,6 +54,7 @@ jobs:
           task lint
           task lint:python
           task cognitive
+          task coherence:check
           task security:shell
           task cve
 

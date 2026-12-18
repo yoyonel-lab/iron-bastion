@@ -7,7 +7,7 @@ import {
   createShipObb,
   obbIntersectsAabb,
   updateShipObbFromQuats,
-} from '../src/core/hitboxes.js';
+} from '../src/physics/geometry.js';
 import { computeTemporalTubeAlpha, createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';

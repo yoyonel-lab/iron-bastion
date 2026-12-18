@@ -430,7 +430,7 @@ function checkSinglePropEfficiency(s, sector, hitboxes, violations) {
 }
 
 async function auditCorridorObstacleEfficiency(createHeadlessGame, repoRoot, violations) {
-  const hitboxes = await import(pathToFileURL(path.join(repoRoot, 'src/core/hitboxes.js')).href);
+  const hitboxes = await import(pathToFileURL(path.join(repoRoot, 'src/physics/geometry.js')).href);
   if (typeof hitboxes.isObstacleReachable !== 'function') return;
   const g = createHeadlessGame({ aspect: 16 / 9, seed: 0x5eed4001 });
   const lists = [

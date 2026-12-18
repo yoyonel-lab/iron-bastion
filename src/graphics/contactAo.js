@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { ARWING_ANCHORS, ARWING_SCALE, CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
-import { ENEMY_HITBOXES } from '../core/hitboxes.js';
+import { ENEMY_HITBOXES } from '../physics/geometry.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 
 const MAX_SLOTS = 44;

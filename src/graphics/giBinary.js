@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
-import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 
 export const GI_BIN_MAGIC = 0x49474249;
 export const GI_BIN_VERSION = 2;

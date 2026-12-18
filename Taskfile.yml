@@ -1189,3 +1189,33 @@ tasks:
     cmds:
       - cargo build --manifest-path tools/Cargo.toml --release
       - python3 ./scripts/bench_ibr2_ab.py {{.CLI_ARGS}}
+
+  coherence:report:
+    desc: Analyser la cohérence topologique du graphe ESM (C_struct 6 axes, cycles SCC, fuites DAG, hubs deg > 7)
+    cmds:
+      - node ./scripts/coherence_graph.mjs report {{.CLI_ARGS}}
+
+  coherence:snap:pre:
+    desc: Figer un snapshot topologique pré-prompt éphémère (/tmp/iron-bastion-coherence-pre.json)
+    cmds:
+      - node ./scripts/coherence_graph.mjs snap {{.CLI_ARGS}}
+
+  coherence:diff:
+    desc: Comparer la topologie courante contre le snapshot pré-prompt ou origin/main (table A/B + ΔWalkCost_touched)
+    cmds:
+      - node ./scripts/coherence_graph.mjs diff {{.CLI_ARGS}}
+
+  coherence:diff:svg:
+    desc: Générer la planche SVG 3 panneaux (AVANT | APRÈS | MOUVEMENTS) dans /tmp/iron-bastion-coherence-diff.svg
+    cmds:
+      - node ./scripts/coherence_graph.mjs diff-svg {{.CLI_ARGS}}
+
+  coherence:context:
+    desc: Générer un Context Pack LLM ultra-compact (<= 40 lignes) pour une liste de fichiers cibles
+    cmds:
+      - node ./scripts/coherence_graph.mjs context {{.CLI_ARGS}}
+
+  coherence:check:
+    desc: Gate CI topologique (fail sur cycle SCC ou fuite DAG uniquement ; C_struct en advisory anti-Goodhart)
+    cmds:
+      - node ./scripts/coherence_graph.mjs check {{.CLI_ARGS}}
