@@ -141,8 +141,8 @@ def ensure_mirror_sources() -> None:
         if digest != GITHUB_MIRROR_SHA256:
             raise RuntimeError(f"Mirror SHA-256 mismatch: got {digest}, expected {GITHUB_MIRROR_SHA256}")
         tmp_path.write_bytes(data)
-        subprocess.run(  # noqa: S603
-            ["tar", "--zstd", "-xf", str(tmp_path), "-C", str(SRC_ROOT)],  # noqa: S607
+        subprocess.run(
+            ["tar", "--zstd", "-xf", str(tmp_path), "-C", str(SRC_ROOT)],
             check=True,
         )
         _MIRROR_EXTRACTED = True
