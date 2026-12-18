@@ -13,38 +13,30 @@ Après le déploiement complet du Baked AO R8 sur les 28 entités S1/S2/S3 ([ADR
 
 ## 2. Décision
 
-Déporter hors-ligne les deux calculs déterministes dans deux formats binaires compacts préchargés dès le `<head>` par `src/app/bootPrefetch.js`, avec repli runtime déterministe et verrous CI stricts.
+Déporter hors-ligne les deux calculs déterministes dans deux formats binaires compacts préchargés dès le `<head>` par [bootPrefetch.js](../../src/app/bootPrefetch.js), avec repli runtime déterministe et verrous CI stricts.
 
-### 2.1 Contrat binaire `IBUV` v1 (`assets/ao/uv2.bin`) — PR #138 / #140
+![Anatomie binaire IBUV v1 et IBTX v1, course prefetch head et gains Cold Boot A/B](/images/boot/adr0020-ibuv-ibtx-architecture.svg)
 
-- **Format filaire (`src/graphics/aoUv2Binary.js`, zéro dépendance Three.js/DOM)** :
-  - En-tête `12` octets little-endian : `magic = 0x56554249` (`"IBUV"`), `uint32 version = 1`, `uint32 count = 28`.
-  - Par entité (aligné sur `4` octets) : `uint16 idLen`, `utf8 entityId`, `uint32 geomHash`, `float32 ppm`, `uint16 geoCount`, `uint32 vertCounts[geoCount]`, padding 4 octets, puis vues `Float32Array` zéro-copie de `aAoUv`.
-  - Empreinte : **`507.0 KB`** brut (`519 124 o`) / **`145.8 KB`** Brotli-11, décodage **`0.52 ms`**, parité **`0 ULP`** sur 28/28 entités.
-- **Prefetch & résilience** : `window.__AO_UV2_PROMISE__` lancé au parse HTML ; `loadPrecomputedAoUv2()` fait la course avec `timeoutMs = 1200` et retombe sans bloquer le boot sur le chemin 1B (`hintPpm` + MaxRects `O(R_new × R)` bit-exact), tout en installant la map décodée pour S2/S3 si le fetch termine plus tard.
+### 2.1 Contrat `IBUV` v1 (`assets/ao/uv2.bin`) — PR #138 / #140
 
-### 2.2 Contrat binaire `IBTX` v1 (`assets/textures/proc/w{1,2}-{256,128}.ibtx`) — PR #141
+- **Décodeur sans dépendance** ([aoUv2Binary.js](../../src/graphics/aoUv2Binary.js)) : en-tête `12` octets + `28` entrées alignées sur `4` octets exposant des vues `Float32Array` zéro-copie de `aAoUv` (`507.0 KB` brut / `145.8 KB` Brotli-11, décodage `0.52 ms`, parité `0 ULP`).
+- **Résilience** : `loadPrecomputedAoUv2()` fait la course avec `timeoutMs = 1200` et retombe sans bloquer sur le chemin 1B (`hintPpm` + MaxRects bit-exact), tout en installant la map décodée pour S2/S3 si le fetch termine plus tard.
 
-- **Format filaire single-request (`src/graphics/proceduralTextureSpecs.js`, zéro dépendance Three.js)** :
-  - En-tête `8` octets : `magic = "IBTX"`, `uint16 version = 1`, `uint16 count` (`14` textures en Wave 1 critique boot, `8` textures en Wave 2 S3 différée).
-  - Par entrée : `uint16 keyLen`, `utf8 key`, `uint32 byteLen`, payload WebP brut (`cwebp -quiet -lossless -exact -z 9`).
-  - Packs générés par `task tex:bake` (`scripts/bake_procedural_textures.mjs`) + `assets/textures/proc/manifest.json` (`pipelineVersion: 1`, SHA-256 pack + `rawSha256` par texture) :
-    - `w1-256.ibtx` : **`473.9 KB`** (`485 291 o`) · `w1-128.ibtx` : **`186.3 KB`**
-    - `w2-256.ibtx` : **`548.1 KB`** (`561 241 o`) · `w2-128.ibtx` : **`192.0 KB`**
-- **SSOT taille unique & décodage hors thread principal** :
-  - `resolvePrefetchProcTexSize()` dans `proceduralTextureSpecs.js` délègue directement à `resolveProceduralTextureSize()` (`src/core/gpuBudgets.js`) — zéro divergence URL/preset entre `<head>` et runtime.
-  - `bootPrefetch.js` lance `1` seule requête HTTP Wave 1 (`window.__PROC_TEX_W1_PROMISE__`) et décode en parallèle via `createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none', imageOrientation: spec.flipY ? 'flipY' : 'none' })` ; la `heightMap` R8 est extraite du canal alpha `ormh.a` (`extractHeightR8FromTexture`).
-  - **Borne `timeoutMs = 200` + Fallback Option C `0-GC`** : si le réseau dépasse `200 ms`, le moteur évite tout swap de texture/rebind shader post-matériaux et exécute le fallback procédural optimisé Option C (`sampleRingPow2`, Worley sans destructuration, wrap bitmask Sobel, FBM paresseux : `245.55 → 97.91 ms` en Wave 1, `-60.1 %`).
-  - **Observabilité explicite** : `buildTextures()` expose `_meta.prebakedHitRate` (`w1Hits / 8`) et `_meta.prebakedSizeMismatch` ; `GraphicEngine.js` émet un `console.warn` si la taille préchargée en `<head>` (avant contexte WebGL2) diverge du budget GPU résolu au runtime.
+### 2.2 Contrat `IBTX` v1 (`assets/textures/proc/w{1,2}-{256,128}.ibtx`) — PR #141
+
+- **Pack single-request** ([proceduralTextureSpecs.js](../../src/graphics/proceduralTextureSpecs.js)) : en-tête `8` octets + payloads WebP `100 % lossless -exact -z 9` (`14` textures Wave 1 boot critique, `8` Wave 2 S3), générés par `task tex:bake` avec `manifest.json` SHA-256 :
+  - `w1-256.ibtx` : **`473.9 KB`** · `w1-128.ibtx` : **`186.3 KB`** · `w2-256.ibtx` : **`548.1 KB`** · `w2-128.ibtx` : **`192.0 KB`**.
+- **SSOT taille & décodage asynchrone** : `resolvePrefetchProcTexSize()` délègue à `resolveProceduralTextureSize()` ([gpuBudgets.js](../../src/core/gpuBudgets.js)) ; décodage hors thread via `createImageBitmap` (`premultiplyAlpha: 'none'`, `colorSpaceConversion: 'none'`), extraction `heightMap` R8 depuis `ormh.a`.
+- **Borne `timeoutMs = 200` + Fallback Option C `0-GC`** : au-delà de `200 ms`, repli sans rebind shader sur le générateur optimisé (`245.55 → 97.91 ms`, `-60.1 %`). Observabilité exposée via `_meta.prebakedHitRate` et `_meta.prebakedSizeMismatch` (`console.warn` si divergence pré-WebGL2).
 
 ### 2.3 Pivot Encodage `q92 → 100 % Lossless -exact` (Preuve Tri-Parties 48 Frames)
 
 L'essai initial en WebP lossy `-q 92` a introduit des étincelles spéculaires GGX parasites sur l'océan S1 (`oceanNormalMap` / `oceanFoamMap` quantifiés dans les hautes fréquences normales). Le passage en **`100 % WebP -lossless -exact -z 9`** (préservant intégralement les canaux RGB et alpha-data ORMH/foam) élimine totalement la dérive :
 
-| Métrique (48 frames `campaign.ibr2`, `LEGACY v0.28.1 \| APRÈS \| DIFF ×4`) | Sens | WebP `-q 92` | `IBTX` v1 `-lossless -exact` | Delta | Verdict |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Zone spéculaire océan S1 (`MAE` / `maxChannelDiff`)** | `↓` | `1.908` / `71` | **`0.0000` / `0`** | **`-100 %` (bit-exact)** | **Progression (+)** |
-| **Global 48f `MAE` / `PSNR` / `L1/frame`** | `↓ / ↑ / ↓` | `0.1417` / `49.29 dB` / `129k` | **`0.0193` / `52.63 dB` / `13k`** _(HUD FPS seul)_ | **`-86.4 %` MAE / `+3.34 dB`** | **Progression (+)** |
+| Métrique (48 frames `campaign.ibr2`, `LEGACY v0.28.1 \| APRÈS \| DIFF ×4`) |    Sens     |          WebP `-q 92`          |            `IBTX` v1 `-lossless -exact`            |             Delta              |       Verdict       |
+| :------------------------------------------------------------------------- | :---------: | :----------------------------: | :------------------------------------------------: | :----------------------------: | :-----------------: |
+| **Zone spéculaire océan S1 (`MAE` / `maxChannelDiff`)**                    |     `↓`     |         `1.908` / `71`         |                 **`0.0000` / `0`**                 |    **`-100 %` (bit-exact)**    | **Progression (+)** |
+| **Global 48f `MAE` / `PSNR` / `L1/frame`**                                 | `↓ / ↑ / ↓` | `0.1417` / `49.29 dB` / `129k` | **`0.0193` / `52.63 dB` / `13k`** _(HUD FPS seul)_ | **`-86.4 %` MAE / `+3.34 dB`** | **Progression (+)** |
 
 ### 2.4 En-têtes `.htaccess` & Garde-fous CI
 
@@ -56,20 +48,20 @@ L'essai initial en WebP lossy `-q 92` a introduit des étincelles spéculaires G
 
 ## 3. Compromis (Tradeoffs)
 
-| Option évaluée | Ce qu'on achète | Prix / Limite acceptée |
-| :--- | :--- | :--- |
+| Option évaluée                                                                                                 | Ce qu'on achète                                                                                                                                                                                                                                                                                         | Prix / Limite acceptée                                                                                                                                                                                                                                                                   |
+| :------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **A. Packs single-request `IBUV` v1 + `IBTX` v1 `100 % lossless -exact` + Fallback Option C `0-GC` (Retenue)** | **`worldMs` Cold `-81.6 %`** (`872.4 → 160.5 ms`), **`gfxMs` Desktop Cold `-24.5 %`** (`460.3 → 347.6 ms`), **`gfxMs` Redmi Cold `-453.1 ms`** (`1 163.4 → 710.3 ms`, `14 → 1` req), **parité visuelle bit-exacte** (`0.0000` océan, `0 ULP` UV2), `0.00 MB` VRAM en plus, `0` dépendance `cwebp` en CI | `+473.9 KB` (`w1-256.ibtx`) ou `+186.3 KB` (`w1-128.ibtx`) téléchargés au Cold boot (`~+280 KB` vs lossy `-q 92`), maintenance de 2 bakers offline (`ao:bake`, `tex:bake`), repli possible sur `Option C` si réseau lent `> 200 ms` ou mismatch TBDR pré-WebGL2 (`prebakedSizeMismatch`) |
-| **B. `IBTX` v1 WebP lossy `-q 92`** | Payload Wave 1 plus léger (`~190 KB` en `256²`) | **Rejetée** : étincelles GGX spéculaires visibles sur l'océan S1 (`maxChannelDiff = 71`, `MAE = 1.908` en zone eau) et altération des canaux données normales/ORMH |
-| **C. 14 fichiers `.webp` séparés sans pack `IBTX`** | Aucun conteneur custom à maintenir | **Rejetée** : `14` requêtes HTTP concurrentes au boot sur mobile (`gfxMs = 1 163.4 ms` sur Redmi Brave 120 Hz, contention TLS/H2 + scheduler navigateur) |
-| **D. Génération 100 % runtime (Option C seule sans pré-baking)** | Zéro octet réseau supplémentaire | **Rejetée** : laisse `97.91 ms` CPU Node (`> 250 ms` sur SoC mobile) sur le chemin critique boot et ne résout pas `worldMs` (`872 ms` d'unwrap UV2) |
+| **B. `IBTX` v1 WebP lossy `-q 92`**                                                                            | Payload Wave 1 plus léger (`~190 KB` en `256²`)                                                                                                                                                                                                                                                         | **Rejetée** : étincelles GGX spéculaires visibles sur l'océan S1 (`maxChannelDiff = 71`, `MAE = 1.908` en zone eau) et altération des canaux données normales/ORMH                                                                                                                       |
+| **C. 14 fichiers `.webp` séparés sans pack `IBTX`**                                                            | Aucun conteneur custom à maintenir                                                                                                                                                                                                                                                                      | **Rejetée** : `14` requêtes HTTP concurrentes au boot sur mobile (`gfxMs = 1 163.4 ms` sur Redmi Brave 120 Hz, contention TLS/H2 + scheduler navigateur)                                                                                                                                 |
+| **D. Génération 100 % runtime (Option C seule sans pré-baking)**                                               | Zéro octet réseau supplémentaire                                                                                                                                                                                                                                                                        | **Rejetée** : laisse `97.91 ms` CPU Node (`> 250 ms` sur SoC mobile) sur le chemin critique boot et ne résout pas `worldMs` (`872 ms` d'unwrap UV2)                                                                                                                                      |
 
 ## 4. Résultats Empiriques A/B
 
-| Métrique | Sens | Avant (`main` / `v0.28.1`) | Après (`IBUV` v1 + `IBTX` v1 + Opt C) | Delta | Verdict |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Desktop Vulkan Cold · `worldMs`** _(PR #140)_ | `↓` | `872.4 ms` | **`160.5 ms`** _(budget `<= 210`)_ | **`-81.6 %` (`5.4×`)** | **Progression (+)** |
-| **Desktop Vulkan Warm · `worldMs` / `TTI`** _(PR #140)_ | `↓` | `886.9` / `1 558.4 ms` | **`146.9` / `828.4 ms`** | **`-83.4 %` / `-46.8 %`** | **Progression (+)** |
-| **Desktop Vulkan Cold · `gfxMs`** _(PR #141)_ | `↓` | `460.3 ms` _(FAIL `<= 370`)_ | **`347.6 ms`** _(PASS `<= 370`)_ | **`-24.5 %` (`-112.7 ms`)** | **Progression (+)** |
-| **Mobile ADB Cold · `gfxMs`** _(Redmi Brave 120 Hz, PR #141)_ | `↓` | `1 163.4 ms` _(`14` req)_ | **`710.3 ms`** _(`1` req `IBTX`)_ | **`-453.1 ms` (`-38.9 %`)** | **Progression (+)** |
-| **Node Fallback `buildTextures(256, deferS3 / all)`** _(PR #141)_ | `↓` | `245.55` / `508.75 ms` | **`97.91` / `138.22 ms`** | **`-60.1 %` / `-72.8 %`** | **Progression (+)** |
-| **GPU VRAM Desktop / Mobile ADB** | `↓` | `61.98` / `24.42 MB` | **`61.98` / `24.42 MB`** | **`0.00 MB`** | **Neutre (=)** |
+| Métrique                                                          | Sens |  Avant (`main` / `v0.28.1`)  | Après (`IBUV` v1 + `IBTX` v1 + Opt C) |            Delta            |       Verdict       |
+| :---------------------------------------------------------------- | :--: | :--------------------------: | :-----------------------------------: | :-------------------------: | :-----------------: |
+| **Desktop Vulkan Cold · `worldMs`** _(PR #140)_                   | `↓`  |          `872.4 ms`          |  **`160.5 ms`** _(budget `<= 210`)_   |   **`-81.6 %` (`5.4×`)**    | **Progression (+)** |
+| **Desktop Vulkan Warm · `worldMs` / `TTI`** _(PR #140)_           | `↓`  |    `886.9` / `1 558.4 ms`    |       **`146.9` / `828.4 ms`**        |  **`-83.4 %` / `-46.8 %`**  | **Progression (+)** |
+| **Desktop Vulkan Cold · `gfxMs`** _(PR #141)_                     | `↓`  | `460.3 ms` _(FAIL `<= 370`)_ |   **`347.6 ms`** _(PASS `<= 370`)_    | **`-24.5 %` (`-112.7 ms`)** | **Progression (+)** |
+| **Mobile ADB Cold · `gfxMs`** _(Redmi Brave 120 Hz, PR #141)_     | `↓`  |  `1 163.4 ms` _(`14` req)_   |   **`710.3 ms`** _(`1` req `IBTX`)_   | **`-453.1 ms` (`-38.9 %`)** | **Progression (+)** |
+| **Node Fallback `buildTextures(256, deferS3 / all)`** _(PR #141)_ | `↓`  |    `245.55` / `508.75 ms`    |       **`97.91` / `138.22 ms`**       |  **`-60.1 %` / `-72.8 %`**  | **Progression (+)** |
+| **GPU VRAM Desktop / Mobile ADB**                                 | `↓`  |     `61.98` / `24.42 MB`     |       **`61.98` / `24.42 MB`**        |        **`0.00 MB`**        |   **Neutre (=)**    |
