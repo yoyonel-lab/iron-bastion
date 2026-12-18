@@ -1,6 +1,6 @@
 # Labo Architecture : Observatoire de Cohérence Topologique (`IBCG` v1)
 
-Explorateur interactif du graphe de dépendances ESM d'**Iron Bastion** sur l'ensemble de son historique Git (**40+ tags SemVer `v0.6.0 → HEAD`**), chargé en flux binaire gzippé `IBCG` v1 (`docs/public/data/coherence-history.bin`, `0` dépendance externe).
+Explorateur interactif du graphe de dépendances ESM d'**Iron Bastion** sur l'ensemble de son historique Git (**55 snapshots `pre-01` `2026-11-16` → `HEAD`, `22 → 175` modules**), chargé en flux binaire gzippé `IBCG` v1 (`docs/public/data/coherence-history.bin`, **`16.5 KiB`**, `0` dépendance externe).
 
 <ClientOnly>
   <CoherenceGraphViewer />
@@ -8,13 +8,13 @@ Explorateur interactif du graphe de dépendances ESM d'**Iron Bastion** sur l'en
 
 ## Capacités de l'Observatoire
 
-| Fonctionnalité | Description |
-| :--- | :--- |
-| **Layout Organique vs Stratifié 9 Couches** | Vue force-directed déterministe (esthétique *The Decoherence Trap*) ou bandes DAG `core → app` alignées sur `coherence_svg.mjs`. |
-| **Double Lentille Couleur** | Bascule instantanée entre **9 Couches Architecture** (`core..app`) et **9 Micro-Paradigmes** (`pure-math-spec`, `glsl-shader-material`, `binary-codec`, etc., teintes séparées par angle d'or `137.508°`). |
-| **Contrats Implicites** | Superposition des couplages hors ESM : `outbox`, `domIds`, `matKeys` (`*Mat`), `windowGlobals`. |
-| **Timeline 40+ Tags & Sweet Spot** | Curseur temporel + lecture animée + courbe `C_struct(tag)` avec bande verte **Sweet Spot `[+0.60, +0.80]`**. |
-| **Mode Diff / Morphing & Import JSON** | Comparaison animée entre deux tags Git OU import glisser-déposer d'un snapshot local (`task coherence:snap:pre` / `task coherence:report -- --json`) : `-pruned` (vert pointillé), `+dag-ok` (cyan), `+cross-paradigm` (violet), `+violation` (orange), `+cycle` (rouge). |
+| Fonctionnalité                              | Description                                                                                                                                                                                                                                                               |
+| :------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Layout Organique vs Stratifié 9 Couches** | Vue force-directed déterministe (esthétique _The Decoherence Trap_) ou bandes DAG `core → app` alignées sur `coherence_svg.mjs`.                                                                                                                                          |
+| **Double Lentille Couleur**                 | Bascule instantanée entre **9 Couches Architecture** (`core..app`) et **9 Micro-Paradigmes** (`pure-math-spec`, `glsl-shader-material`, `binary-codec`, etc., teintes séparées par angle d'or `137.508°`).                                                                |
+| **Contrats Implicites**                     | Superposition des couplages hors ESM : `outbox`, `domIds`, `matKeys` (`*Mat`), `windowGlobals`.                                                                                                                                                                           |
+| **Timeline 55 Snapshots & Sweet Spot**      | Curseur temporel (`pre-01` → `HEAD`) + lecture animée (physique ressorts 60 fps + ondes d'impact) + courbe `C_struct(tag)` (`Zoom auto` / `[-1, +1]`) avec bande verte **Sweet Spot `[+0.60, +0.80]`**.                                                                   |
+| **Mode Diff / Morphing & Import JSON**      | Comparaison animée entre deux tags Git OU import glisser-déposer d'un snapshot local (`task coherence:snap:pre` / `task coherence:report -- --json`) : `-pruned` (vert pointillé), `+dag-ok` (cyan), `+cross-paradigm` (violet), `+violation` (orange), `+cycle` (rouge). |
 
 ## Références associées
 
