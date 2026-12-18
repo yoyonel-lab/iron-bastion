@@ -104,7 +104,8 @@ Pour éviter de rendre les sprites pyrotechniques dans le cubemap 6 faces (coût
 ## 4. RoughnessMap Aviation, IBL Studio Hangar & Paliers `GPU_SHIP_REFL_BUDGETS`
 
 La perception métallique réaliste repose autant sur la variation micro-surfacique que sur la résolution du cubemap :
-- **`roughnessMap` ORMH calibrée (`+0 Ko` VRAM)** : le canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) module la brillance par panneau et matifie les joints de tôle sur `whiteMat`, `blueMat` et `plainBlueMat` en préservant les 3 finitions `MATTE` / `SATIN` / `METALLIC`.
+- **`roughnessMap` ORMH & `normalMap` panneaux (`w1-*.ibtx`)** : le canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) module la brillance par panneau et matifie les joints de tôle, complété par des `normalMap` tangentes rectilignes (panneaux, trappes, rivets, nervures) dérivées du même champ de hauteur.
+- **Upgrade PBR AAA Arwing MK-IV (`#152`)** : `whiteMat` & `blueMat` passent en `MeshPhysicalMaterial` (`clearcoat` double-lobe modulé par `shipFinish` : `MATTE=0`, `SATIN=0.90/0.05`, `METALLIC=1.0/0.03`) en `HIGH`/`ULTRA` uniquement (repli `MeshStandardMaterial` sur `MOBILE`/`PERFORMANCE`) ; verrière `glassMat` F-22 (`metalness 0.48`, `iridescence 1.0`, `IOR 1.62`, `240–520 nm`, `0` extra programme) ; `frameMat`/`slateMat` en titane/gunmetal usiné brossé CC0 (`Metal032`, `14.6 Ko` WebP `256²` / `4.4 Ko` `-lite`, placeholders `1×1` zéro recompilation) ; chauffe thermique tuyère `uBoostHeat` couplée 0-GC à `triPlumeUniforms.uBoostMix` (`+0` DC).
 - **IBL Studio Hangar (`shipPreview.js`)** : PMREM studio `64 px` généré paresseusement à l'ouverture de l'onglet `SHIP` pour éclairer fidèlement les finitions métalliques et la verrière dans le Hangar 3D.
 
 | Mode (`?shipRefl=`) | Preset par défaut | Résolution | Cadence | Format | VRAM (`6` faces + mips + D24) |

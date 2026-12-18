@@ -1,31 +1,45 @@
 {
   "pipelineVersion": 1,
   "summary": {
-    "wave1_256KB": 473.9,
+    "wave1_256KB": 474.9,
     "wave2_256KB": 548.1,
-    "wave1_128KB": 186.3,
+    "wave1_128KB": 187,
     "wave2_128KB": 192
   },
   "packs": {
     "w1-256.ibtx": {
       "wave": 1,
       "size": 256,
-      "bytes": 485291,
-      "sha256": "640c2e44132c9108e5e0b9df9fedfc5bd8b898eeefeec20a18f2c1c4486f7c35",
+      "bytes": 486310,
+      "sha256": "3ec77ac4c7f030ee3f41bb04e32a1ef9d1d076edf79c6f3bcf63689d5a1073c8",
       "textures": {
         "arwingWhiteOrmhMap": {
           "encoding": "lossless",
           "width": 256,
           "height": 256,
-          "bytes": 260,
-          "rawSha256": "dcb54ad84f4a35697b76674ca3737bbf4de9657812043b98d967d189145014d7"
+          "bytes": 328,
+          "rawSha256": "b6f48d665613ffeda17e614168c2201aeb5d9c5989f4daf018a46ba099b9be66"
+        },
+        "arwingWhiteNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 504,
+          "rawSha256": "f530dd8071bb4aba921c2393cbc6c10363447ddd740760b9be0b8d9e8e1756ff"
         },
         "arwingBlueOrmhMap": {
           "encoding": "lossless",
           "width": 256,
           "height": 256,
-          "bytes": 168,
-          "rawSha256": "4f74e5824dd5a8e44f45d99ceab547a7e58ae0519f82d94a55d8a65772b1aeec"
+          "bytes": 210,
+          "rawSha256": "b3e9530efe1902198204d21356b1de96a0d1e600ce48f7d62db2554cfcc0fccb"
+        },
+        "arwingBlueNormalMap": {
+          "encoding": "lossless",
+          "width": 256,
+          "height": 256,
+          "bytes": 354,
+          "rawSha256": "e2bf8a2677faee3cd950637f656006559a85cdef6ac9a2ff0a7af301b2184666"
         },
         "venomOrmhMap": {
           "encoding": "lossless",
@@ -180,22 +194,36 @@
     "w1-128.ibtx": {
       "wave": 1,
       "size": 128,
-      "bytes": 190777,
-      "sha256": "bd89d31e5f59098e6d580cab89b0390f4c633c51da67d1b123340da3174e7bd9",
+      "bytes": 191440,
+      "sha256": "f703aa4a5267b65ee91d03b21bf2acc2ab9ebb6f07390b476981a2fa1781cb23",
       "textures": {
         "arwingWhiteOrmhMap": {
           "encoding": "lossless",
           "width": 128,
           "height": 128,
-          "bytes": 166,
-          "rawSha256": "0aef288c68c528a50f453b86634d570a19f51b4bc34b0c30d1ba907e40859f5f"
+          "bytes": 178,
+          "rawSha256": "1cb53d00e28e924827235d8d6fbb8d9dc52de19b6c975f96e31e0f34a7effdc8"
+        },
+        "arwingWhiteNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 348,
+          "rawSha256": "f0e46ad148e75493fe46b9b14d2b4dfefcfc7725e4263f58cd0757c51771bbc0"
         },
         "arwingBlueOrmhMap": {
           "encoding": "lossless",
           "width": 128,
           "height": 128,
-          "bytes": 98,
-          "rawSha256": "fd5294a0689582ed28df161a25bce51521bd970772661933242afd72e7abf835"
+          "bytes": 120,
+          "rawSha256": "55172d8b28d076865b376075f67995ff110f3c7e7fe17dbf8923577505d685b4"
+        },
+        "arwingBlueNormalMap": {
+          "encoding": "lossless",
+          "width": 128,
+          "height": 128,
+          "bytes": 230,
+          "rawSha256": "e2889ad90fbdc09619d7293b3ae3bd44257a7d07b06ccba249fdb4514ad59e71"
         },
         "venomOrmhMap": {
           "encoding": "lossless",

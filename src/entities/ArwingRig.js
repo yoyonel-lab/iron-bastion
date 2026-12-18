@@ -67,7 +67,9 @@ const pushGeoVerts = (acc, src, onVert) => {
 };
 
 function applyArwingDamageShader(mat, uPartHealth) {
-  mat.onBeforeCompile = (sh) => {
+  const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(mat, sh, r);
     sh.uniforms.uPartHealth = uPartHealth;
     sh.vertexShader = sh.vertexShader
       .replace(
@@ -151,21 +153,96 @@ function createArwingDepthMaterial(uPartHealth) {
   return depthMat;
 }
 
-function createArwingMaterials(tex = {}, uPartHealth) {
-  const [wMap, bMap, wOrmh, bOrmh] = [
+const isLowPreset = (preset) => preset === 'MOBILE' || preset === 'PERFORMANCE';
+const CLEARCOAT_BY_FINISH = Object.freeze({
+  MATTE: Object.freeze([0, 0.45]),
+  SATIN: Object.freeze([0.9, 0.05]),
+  METALLIC: Object.freeze([1.0, 0.03]),
+});
+// Coupled to rig geometry: nozzle lathe (z=1.96) + thruster petals (z=2.44), excluding swept wing RCS (|x|=2.86).
+export const ARWING_NOZZLE_MASK = Object.freeze({
+  Z_MIN: 1.92,
+  Z_MAX: 2.52,
+  R_MIN: 0.46,
+  R_MAX: 0.66,
+  OX_Z_MIN: 2.05,
+  OX_Z_MAX: 2.55,
+  LIP_Z_MIN: 2.14,
+  LIP_Z_MAX: 2.64,
+});
+
+function applyNozzleThermalShader(mat, uBoostHeat) {
+  const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
+  const { Z_MIN, Z_MAX, R_MIN, R_MAX, OX_Z_MIN, OX_Z_MAX, LIP_Z_MIN, LIP_Z_MAX } = ARWING_NOZZLE_MASK;
+  mat.onBeforeCompile = (sh, r) => {
+    if (prev) prev.call(mat, sh, r);
+    sh.uniforms.uBoostHeat = uBoostHeat;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vNozzlePos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNozzlePos = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBoostHeat;\nvarying vec3 vNozzlePos;')
+      .replace(
+        '#include <opaque_fragment>',
+        `float _nz = smoothstep(${Z_MIN}, ${Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\nif (_nz > 0.001) {\n  float _ox = smoothstep(${OX_Z_MIN}, ${OX_Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\n  outgoingLight += mix(vec3(0.28, 0.44, 0.88), vec3(0.74, 0.42, 0.16), _ox) * _ox * 0.22;\n  float _heat = _nz * clamp(uBoostHeat, 0.0, 1.0);\n  float _lip = smoothstep(${LIP_Z_MIN}, ${LIP_Z_MAX}, vNozzlePos.z);\n  outgoingLight += mix(vec3(1.25, 0.36, 0.05), vec3(2.2, 0.92, 0.32), _lip) * _heat * _heat * 1.25;\n}\n#include <opaque_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => 'arwing-part-dmg-v2-explo-v1-nozzle-v1';
+  return mat;
+}
+
+let neutralNormalTex = null;
+let neutralOrmhTex = null;
+function getNeutralMetalDefaults() {
+  if (!neutralNormalTex) {
+    neutralNormalTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
+    neutralNormalTex.needsUpdate = true;
+  }
+  if (!neutralOrmhTex) {
+    neutralOrmhTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    neutralOrmhTex.needsUpdate = true;
+  }
+  return [neutralNormalTex, neutralOrmhTex];
+}
+
+function buildArwingHullMaterial(spec, uPartHealth, usePhysicalHull) {
+  const [color, roughness, metalness, em, env, map, ormh, ao, norm, nSc, phys, metalMap] = spec;
+  const usePhys = Boolean(phys && usePhysicalHull);
+  const o = { color, roughness, metalness };
+  if (em != null) o.emissive = em;
+  if (env != null) o.envMapIntensity = env;
+  if (map) o.map = map;
+  if (ormh || ao) Object.assign(o, { aoMap: ormh, roughnessMap: ormh, aoMapIntensity: ao });
+  if (metalMap) o.metalnessMap = metalMap;
+  if (norm) Object.assign(o, { normalMap: norm, normalScale: new THREE.Vector2(nSc, nSc) });
+  if (usePhys) Object.assign(o, { clearcoat: 0.9, clearcoatRoughness: 0.05 });
+  const mat = usePhys ? new THREE.MeshPhysicalMaterial(o) : new THREE.MeshStandardMaterial(o);
+  return applyShipHullExploReflection(
+    applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth)),
+    usePhys ? 'arwing-part-dmg-v2-explo-v1-phys' : 'arwing-part-dmg-v2-explo-v1'
+  );
+}
+
+function createArwingMaterials(tex = {}, uPartHealth, { usePhysicalHull = true, uBoostHeat = null } = {}) {
+  const [wMap, bMap, wOrmh, bOrmh, wNorm, bNorm] = [
     tex.arwingWhiteMap || null,
     tex.arwingBlueMap || null,
     tex.arwingWhiteOrmhMap || null,
     tex.arwingBlueOrmhMap || null,
+    tex.arwingWhiteNormalMap || null,
+    tex.arwingBlueNormalMap || null,
   ];
+  const [nNormPh, nOrmhPh] = getNeutralMetalDefaults();
+  const [fNorm, fOrmh] = [tex.arwingFrameNormalMap || nNormPh, tex.arwingFrameOrmhMap || nOrmhPh];
+  const [sNorm, sOrmh] = [tex.arwingSlateNormalMap || nNormPh, tex.arwingSlateOrmhMap || nOrmhPh];
   const mats = {};
-  for (const [k, color, roughness, metalness, em, env, map, ormh, ao] of [
-    ['whiteMat', 0xeef3fa, 0.24, 0.22, null, 1.05, wMap, wOrmh, 0.72],
-    ['blueMat', 0x1640c4, 0.26, 0.78, 0x05144a, 1, bMap, bOrmh, 0.85],
-    ['slateMat', 0x738298, 0.3, 0.62, null, 0.8],
+  for (const [k, ...spec] of [
+    ['whiteMat', 0xeef3fa, 0.34, 0.24, null, 1.15, wMap, wOrmh, 0.78, wNorm, 0.78, true],
+    ['blueMat', 0x1640c4, 0.32, 0.78, 0x05144a, 1.1, bMap, bOrmh, 0.88, bNorm, 0.85, true],
+    ['slateMat', 0x738298, 0.36, 0.8, null, 1.1, null, sOrmh, 0.4, sNorm, 0.35, false, sOrmh],
     ['yellowTipMat', SURFACE_HEX.arwingYellow, 0.24, 0.18, 0x553c00],
     ['redTrimMat', SURFACE_HEX.arwingRed, 0.28, 0.2, SURFACE_HEX.arwingRedEmissive],
-    ['frameMat', 0x1a202c, 0.28, 0.84, null, 0.9],
+    ['frameMat', 0x2c3442, 0.36, 0.92, null, 1.25, null, fOrmh, 0.45, fNorm, 0.35, false, fOrmh],
     ['plainSlateMat', SURFACE_HEX.arwingSlate, 0.36, 0.42],
     [
       'plainBlueMat',
@@ -180,19 +257,9 @@ function createArwingMaterials(tex = {}, uPartHealth) {
     ],
     ['plainRedMat', SURFACE_HEX.arwingRed, 0.3, 0.14, SURFACE_HEX.arwingRedEmissive],
   ]) {
-    const o = {
-      color,
-      roughness,
-      metalness,
-      ...(em != null ? { emissive: em } : {}),
-      ...(env != null ? { envMapIntensity: env } : {}),
-      ...(map || ormh || ao ? { map, aoMap: ormh, roughnessMap: ormh, aoMapIntensity: ao } : {}),
-    };
-    mats[k] = applyShipHullExploReflection(
-      applyAmbientOcclusion(applyArwingDamageShader(new THREE.MeshStandardMaterial(o), uPartHealth)),
-      'arwing-part-dmg-v2-explo-v1'
-    );
+    mats[k] = buildArwingHullMaterial(spec, uPartHealth, usePhysicalHull);
   }
+  if (uBoostHeat) applyNozzleThermalShader(mats.frameMat, uBoostHeat);
   const engCol = hdrColor(FACTION_ENERGY.arwingEngine);
   return Object.assign(mats, {
     charredStubMat: applyAmbientOcclusion(
@@ -202,13 +269,17 @@ function createArwingMaterials(tex = {}, uPartHealth) {
     glassMat: applyCanopyExploReflection(
       new THREE.MeshPhysicalMaterial({
         color: SURFACE_HEX.arwingGlass,
-        roughness: 0.06,
-        metalness: 0.14,
+        roughness: 0.05,
+        metalness: usePhysicalHull ? 0.48 : 0.14,
         clearcoat: 1,
-        clearcoatRoughness: 0.04,
-        envMapIntensity: 1.6,
+        clearcoatRoughness: 0.03,
+        iridescence: usePhysicalHull ? 1.0 : 0,
+        iridescenceIOR: 1.62,
+        iridescenceThicknessMinimum: 240,
+        iridescenceThicknessMaximum: 520,
+        envMapIntensity: usePhysicalHull ? 2.35 : 1.6,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
         depthWrite: false,
       })
     ),
@@ -731,7 +802,7 @@ const PLUME_F = /* glsl */ `
   }
 `;
 
-function buildTriPlumeAssembly(rollSpinPivot, uPartHealth) {
+function buildTriPlumeAssembly(rollSpinPivot, uPartHealth, uBoostMix = U(0)) {
   const acc = { pos: [], norm: [], uv: [], part: [], layer: [], origin: [] };
   const cz = (rt, rb, l, seg, tz) =>
     cyl(rt, rb, l, seg, 1, true)
@@ -770,7 +841,7 @@ function buildTriPlumeAssembly(rollSpinPivot, uPartHealth) {
   const uniforms = {
     uTime: U(0),
     uThrust: U(0.5),
-    uBoostMix: U(0),
+    uBoostMix,
     uBrakeMix: U(0),
     uHoverMix: U(0),
     uPartHealth,
@@ -783,9 +854,10 @@ function buildTriPlumeAssembly(rollSpinPivot, uPartHealth) {
   return { plumeGroup, shockDiamond, uniforms };
 }
 
-const PBR_KEYS = 'roughness metalness envMapIntensity aoMapIntensity map roughnessMap transparent opacity'.split(
-  ' '
-);
+const PBR_KEYS =
+  'roughness metalness envMapIntensity aoMapIntensity map roughnessMap metalnessMap normalMap clearcoat iridescence transparent opacity'.split(
+    ' '
+  );
 const REFL_MAT_KEYS =
   'whiteMat blueMat slateMat yellowTipMat redTrimMat frameMat plainSlateMat plainBlueMat plainRedMat charredStubMat glassMat'.split(
     ' '
@@ -797,13 +869,34 @@ const CHROME_PROPS = {
   aoMapIntensity: 0,
   map: null,
   roughnessMap: null,
+  metalnessMap: null,
+  normalMap: null,
+  clearcoat: 0,
+  iridescence: 0,
   transparent: false,
   opacity: 1,
 };
 
-function createPbrController(mats) {
+function createPbrController(mats, { lowPreset = false, uBoostMix = null } = {}) {
   const reflMats = REFL_MAT_KEYS.map((k) => mats[k]);
-  let [curEnv, curLod, dbg, saved] = [null, -1, false, null];
+  let [curEnv, curLod, dbg, saved, low, lastFinishKey] = [null, -1, false, null, Boolean(lowPreset), 'SATIN'];
+  const syncPhysicalQuality = () => {
+    const [cc, ccr] = low ? [0, 0.45] : CLEARCOAT_BY_FINISH[lastFinishKey] || CLEARCOAT_BY_FINISH.SATIN;
+    // Hull material class (MeshStandard vs MeshPhysical) is frozen at boot to keep MOBILE program count low.
+    for (const m of [mats.whiteMat, mats.blueMat]) {
+      if (!m?.isMeshPhysicalMaterial) continue;
+      m.clearcoat = cc;
+      m.clearcoatRoughness = ccr;
+    }
+    if (mats.glassMat?.isMeshPhysicalMaterial) {
+      const nextIr = low ? 0 : 1.0;
+      const irFlipped = mats.glassMat.iridescence > 0 !== nextIr > 0;
+      mats.glassMat.iridescence = nextIr;
+      mats.glassMat.metalness = low ? 0.14 : 0.48;
+      mats.glassMat.envMapIntensity = low ? 1.6 : 2.35;
+      if (irFlipped) mats.glassMat.needsUpdate = true;
+    }
+  };
   const capture = () =>
     reflMats.map((m) =>
       Object.assign(
@@ -813,7 +906,7 @@ function createPbrController(mats) {
     );
   const chrome = () =>
     reflMats.forEach((m) => {
-      const c = Boolean(m.map || m.roughnessMap);
+      const c = Boolean(m.map || m.roughnessMap || m.metalnessMap || m.normalMap);
       m.color.setHex(0xffffff);
       if (m.emissive) m.emissive.setHex(0);
       Object.assign(m, CHROME_PROPS);
@@ -823,7 +916,11 @@ function createPbrController(mats) {
     if (!saved) return;
     reflMats.forEach((m, i) => {
       const s = saved[i];
-      const c = m.map !== s.map || m.roughnessMap !== s.roughnessMap;
+      const c =
+        m.map !== s.map ||
+        m.roughnessMap !== s.roughnessMap ||
+        m.metalnessMap !== s.metalnessMap ||
+        m.normalMap !== s.normalMap;
       m.color.setHex(s.color);
       if (m.emissive) m.emissive.setHex(s.emissive);
       for (const k of PBR_KEYS) m[k] = s[k];
@@ -834,9 +931,24 @@ function createPbrController(mats) {
   const applyCore = (inLiv) => {
     const liv = inLiv?.finish ? inLiv : resolveArwingLivery(inLiv);
     const f = liv.finish;
+    lastFinishKey = liv.finishKey || 'SATIN';
     for (const [m, c, em, r, mt, env] of [
-      [mats.whiteMat, liv.primary, 0, f.whiteRoughness, f.whiteMetalness, f.envMul * 1.15],
-      [mats.blueMat, liv.secondary, 0.18, f.blueRoughness, f.blueMetalness, f.envMul * 1.08],
+      [
+        mats.whiteMat,
+        liv.primary,
+        0,
+        Math.min(0.85, f.whiteRoughness * (low ? 1 : 1.32)),
+        f.whiteMetalness,
+        f.envMul * 1.2,
+      ],
+      [
+        mats.blueMat,
+        liv.secondary,
+        0.18,
+        Math.min(0.85, f.blueRoughness * (low ? 1 : 1.22)),
+        f.blueMetalness,
+        f.envMul * 1.12,
+      ],
       [
         mats.plainBlueMat,
         liv.secondary,
@@ -855,6 +967,7 @@ function createPbrController(mats) {
       if (mt !== undefined) m.metalness = mt;
       if (env !== undefined) m.envMapIntensity = env;
     }
+    syncPhysicalQuality();
     return liv;
   };
   return {
@@ -866,6 +979,57 @@ function createPbrController(mats) {
         chrome();
       }
       return liv;
+    },
+    setQualityPreset(preset) {
+      const nextLow = isLowPreset(preset);
+      if (nextLow === low) return;
+      low = nextLow;
+      if (dbg) restore();
+      syncPhysicalQuality();
+      if (dbg) {
+        saved = capture();
+        chrome();
+      }
+    },
+    setMechanicalPbr({ frameNormal = null, frameOrmh = null, slateNormal = null, slateOrmh = null } = {}) {
+      if (dbg) restore();
+      if (frameNormal && frameOrmh) {
+        const had = Boolean(mats.frameMat.normalMap && mats.frameMat.roughnessMap && mats.frameMat.metalnessMap);
+        Object.assign(mats.frameMat, {
+          normalMap: frameNormal,
+          aoMap: frameOrmh,
+          roughnessMap: frameOrmh,
+          metalnessMap: frameOrmh,
+          aoMapIntensity: 0.45,
+          roughness: 0.36,
+          metalness: 0.92,
+          envMapIntensity: 1.25,
+        });
+        mats.frameMat.normalScale.set(0.35, 0.35);
+        if (!had) mats.frameMat.needsUpdate = true;
+      }
+      if (slateNormal && slateOrmh) {
+        const had = Boolean(mats.slateMat.normalMap && mats.slateMat.roughnessMap && mats.slateMat.metalnessMap);
+        Object.assign(mats.slateMat, {
+          normalMap: slateNormal,
+          aoMap: slateOrmh,
+          roughnessMap: slateOrmh,
+          metalnessMap: slateOrmh,
+          aoMapIntensity: 0.4,
+          roughness: 0.36,
+          metalness: 0.8,
+          envMapIntensity: 1.1,
+        });
+        mats.slateMat.normalScale.set(0.35, 0.35);
+        if (!had) mats.slateMat.needsUpdate = true;
+      }
+      if (dbg) {
+        saved = capture();
+        chrome();
+      }
+    },
+    setBoostHeat(v) {
+      if (uBoostMix) uBoostMix.value = Math.max(0, Math.min(1, Number(v) || 0));
     },
     setReflectionDebug(enabled) {
       const w = Boolean(enabled);
@@ -921,14 +1085,17 @@ function applyArwingBakedAoUvs(hullMeshes) {
 }
 
 /** 3-tier hierarchical Star Fox Arwing MK-IV rig: shipRoot -> attitudePivot -> rollSpinPivot. */
-export function createArwingRig(textures = {}) {
+export function createArwingRig(textures = {}, opts = {}) {
   const shipRoot = new THREE.Group();
   const attitudePivot = addGroup(shipRoot);
   const rollSpinPivot = addGroup(attitudePivot);
   const partHealthArr = new Float32Array([1, 1, 1, 1, 1, 1, 1]);
   const uHP = { value: partHealthArr };
+  const uBoostMix = U(0);
+  const lowPreset = isLowPreset(opts.preset);
+  const usePhysicalHull = opts.usePhysicalHull ?? !lowPreset;
   const partDepthMat = createArwingDepthMaterial(uHP);
-  const mats = createArwingMaterials(textures, uHP);
+  const mats = createArwingMaterials(textures, uHP, { usePhysicalHull, uBoostHeat: uBoostMix });
   const buckets = Array.from({ length: 7 }, () => []);
 
   const { canopyMesh, pilotVisor } = buildFuselageAndCanopy(buckets, mats);
@@ -954,7 +1121,11 @@ export function createArwingRig(textures = {}) {
   applyArwingBakedAoUvs(bakedAoHullMeshes);
 
   const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
-  const { plumeGroup, shockDiamond, uniforms: triPlumeUniforms } = buildTriPlumeAssembly(rollSpinPivot, uHP);
+  const {
+    plumeGroup,
+    shockDiamond,
+    uniforms: triPlumeUniforms,
+  } = buildTriPlumeAssembly(rollSpinPivot, uHP, uBoostMix);
   const contrailMat = mkAdditiveMat(SURFACE_HEX.arwingVapor, 0.14, { side: THREE.DoubleSide });
   const contrailGeo = new THREE.PlaneGeometry(0.05, 4.6).rotateX(-Math.PI / 2).translate(0, 0, 2.3);
   const contrails = [-1, 1].map((s) => addPart(rollSpinPivot, contrailGeo, contrailMat, [s * 3.82, 0.35, 3.52]));
@@ -997,8 +1168,16 @@ export function createArwingRig(textures = {}) {
   const [reticleNear, reticleFar] = [new THREE.Object3D(), new THREE.Object3D()];
   shipRoot.add(reticleNear, reticleFar);
 
-  const pbrCtrl = createPbrController(mats);
+  const pbrCtrl = createPbrController(mats, { lowPreset, uBoostMix });
   if (textures?.arwingAoMap) pbrCtrl.setBakedAoAtlas(textures.arwingAoMap);
+  if (textures?.arwingFrameNormalMap || textures?.arwingSlateNormalMap) {
+    pbrCtrl.setMechanicalPbr({
+      frameNormal: textures.arwingFrameNormalMap,
+      frameOrmh: textures.arwingFrameOrmhMap,
+      slateNormal: textures.arwingSlateNormalMap,
+      slateOrmh: textures.arwingSlateOrmhMap,
+    });
+  }
   return {
     shipRoot,
     attitudePivot,

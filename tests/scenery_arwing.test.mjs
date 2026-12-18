@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createArwingRig, createArwingDebrisGeometries, ARWING_PART_INDEX } from '../src/entities/ArwingRig.js';
+import {
+  createArwingRig,
+  createArwingDebrisGeometries,
+  ARWING_PART_INDEX,
+  ARWING_NOZZLE_MASK,
+} from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { buildLoftedHull, mergeColoredGeometry } from '../src/entities/loft.js';
 
@@ -33,9 +38,63 @@ test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs,
     m.material.onBeforeCompile(sh);
     assert.ok(sh.vertexShader.includes('uPartHealth'));
     assert.ok(sh.fragmentShader.includes('vPartHealth'));
-    const expectedKey = m.material.isMeshBasicMaterial ? 'arwing-part-dmg-v1' : 'arwing-part-dmg-v2-explo-v1';
+    const expectedKey = m.material.isMeshBasicMaterial
+      ? 'arwing-part-dmg-v1'
+      : m.material.isMeshPhysicalMaterial
+        ? 'arwing-part-dmg-v2-explo-v1-phys'
+        : m.name === 'arwing_frameMat'
+          ? 'arwing-part-dmg-v2-explo-v1-nozzle-v1'
+          : 'arwing-part-dmg-v2-explo-v1';
     assert.equal(m.material.customProgramCacheKey(), expectedKey);
+    if (m.name === 'arwing_frameMat') assert.ok(sh.fragmentShader.includes('uBoostHeat'));
   }
+
+  // AAA PBR contract: HIGH uses MeshPhysicalMaterial clearcoat + F-22 canopy iridescence; MOBILE falls back to MeshStandard
+  const whiteMat = rig.rollSpinPivot.children[0].material;
+  const blueMat = rig.rollSpinPivot.children[1].material;
+  const canopyMat = rig.rollSpinPivot.children[8].material;
+  assert.equal(whiteMat.isMeshPhysicalMaterial, true);
+  assert.equal(blueMat.isMeshPhysicalMaterial, true);
+  assert.ok(whiteMat.clearcoat > 0.5);
+  assert.ok(canopyMat.iridescence > 0.5);
+  rig.setQualityPreset('MOBILE');
+  assert.equal(whiteMat.clearcoat, 0);
+  assert.equal(canopyMat.iridescence, 0);
+  rig.setQualityPreset('HIGH');
+  assert.ok(whiteMat.clearcoat > 0.5);
+  assert.ok(canopyMat.iridescence > 0.5);
+  rig.setBoostHeat(0.75);
+  assert.equal(rig.triPlumeUniforms.uBoostMix.value, 0.75);
+  rig.setMechanicalPbr({ frameNormal: tex, frameOrmh: tex, slateNormal: tex, slateOrmh: tex });
+  assert.equal(rig.rollSpinPivot.children[5].material.normalMap, tex);
+  assert.equal(rig.rollSpinPivot.children[2].material.normalMap, tex);
+  rig.setReflectionDebug(true);
+  assert.equal(whiteMat.clearcoat, 0);
+  assert.equal(rig.rollSpinPivot.children[5].material.normalMap, null);
+  rig.setReflectionDebug(false);
+  assert.ok(whiteMat.clearcoat > 0.5);
+  assert.equal(rig.rollSpinPivot.children[5].material.normalMap, tex);
+
+  const mobileRig = createArwingRig({ arwingWhiteMap: tex, arwingBlueMap: tex }, { preset: 'MOBILE' });
+  const mobileCanopy = mobileRig.rollSpinPivot.children[8].material;
+  assert.equal(mobileRig.rollSpinPivot.children[0].material.isMeshPhysicalMaterial, undefined);
+  assert.equal(
+    mobileRig.rollSpinPivot.children[0].material.customProgramCacheKey(),
+    'arwing-part-dmg-v2-explo-v1'
+  );
+  assert.equal(mobileCanopy.iridescence, 0);
+  // Hot upgrade MOBILE -> HIGH recompiles canopy USE_IRIDESCENCE; hull class stays frozen at boot.
+  const prevCanopyVer = mobileCanopy.version;
+  mobileRig.setQualityPreset('HIGH');
+  assert.equal(mobileCanopy.iridescence, 1.0);
+  assert.ok(mobileCanopy.version > prevCanopyVer, 'glassMat.needsUpdate must trigger on USE_IRIDESCENCE flip');
+  assert.equal(mobileRig.rollSpinPivot.children[0].material.isMeshPhysicalMaterial, undefined);
+  const frameGeo = rig.rollSpinPivot.children[5].geometry;
+  frameGeo.computeBoundingBox();
+  assert.ok(
+    frameGeo.boundingBox.max.z >= ARWING_NOZZLE_MASK.Z_MAX,
+    'frameMat merged geometry must cover ARWING_NOZZLE_MASK.Z_MAX'
+  );
   const depthSh = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>' };
   rig.rollSpinPivot.children[0].customDepthMaterial.onBeforeCompile(depthSh);
   assert.ok(depthSh.vertexShader.includes('uPartHealth'));

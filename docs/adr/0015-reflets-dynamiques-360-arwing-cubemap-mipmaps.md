@@ -18,11 +18,11 @@ Avant cette décision, `scene.environment` (`src/graphics/environment.js`) étai
 
 ## 2. Options évaluées
 
-| Option | Avantages | Limites / Verdicts |
-| :--- | :--- | :--- |
-| **A. SSR (Screen-Space Reflections)** | Pas de seconde scène | Pré-passe depth/normal + raymarch screen-space, incompatible TBDR Mali-G610, artefacts hors-écran. **Rejetée.** |
-| **B. `PMREMGenerator.fromCubemap()` dynamique** | Prefiltering GGX exact | Dans Three.js `0.187.0`, `MIN_SIZE = 256` force `256×256×6` HalfFloat + `_sourceTarget` = **`8.4 Mo` VRAM** même pour un cube `32 px`, plus 13 passes GGX par refresh. **Rejetée.** |
-| **C. `WebGLCubeRenderTarget` time-slicé (`1 face/step`) + mipmaps matériels WebGL2 (`gl.generateMipmap`) + scène proxy partagée** | **`56 Ko` (`32 px`) à `1.41 Mo` (`128 px`)**, `0` allocation GC, `0` géométrie dupliquée, reflets réels Ciel + Eau + Décor + Boss + Ennemis, compatible `ENVMAP_TYPE_PMREM` natif r187 (`textureLod`) | Box-filter matériel vs convolution GGX complète (visuellement imperceptible sur un chasseur en vol rapide). **Retenue.** |
+| Option                                                                                                                            | Avantages                                                                                                                                                                                             | Limites / Verdicts                                                                                                                                                                  |
+| :-------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. SSR (Screen-Space Reflections)**                                                                                             | Pas de seconde scène                                                                                                                                                                                  | Pré-passe depth/normal + raymarch screen-space, incompatible TBDR Mali-G610, artefacts hors-écran. **Rejetée.**                                                                     |
+| **B. `PMREMGenerator.fromCubemap()` dynamique**                                                                                   | Prefiltering GGX exact                                                                                                                                                                                | Dans Three.js `0.187.0`, `MIN_SIZE = 256` force `256×256×6` HalfFloat + `_sourceTarget` = **`8.4 Mo` VRAM** même pour un cube `32 px`, plus 13 passes GGX par refresh. **Rejetée.** |
+| **C. `WebGLCubeRenderTarget` time-slicé (`1 face/step`) + mipmaps matériels WebGL2 (`gl.generateMipmap`) + scène proxy partagée** | **`56 Ko` (`32 px`) à `1.41 Mo` (`128 px`)**, `0` allocation GC, `0` géométrie dupliquée, reflets réels Ciel + Eau + Décor + Boss + Ennemis, compatible `ENVMAP_TYPE_PMREM` natif r187 (`textureLod`) | Box-filter matériel vs convolution GGX complète (visuellement imperceptible sur un chasseur en vol rapide). **Retenue.**                                                            |
 
 ---
 
@@ -43,13 +43,13 @@ Avant cette décision, `scene.environment` (`src/graphics/environment.js`) étai
 
 ### 3.3 Paliers SSOT (`GPU_SHIP_REFL_BUDGETS`) & UI
 
-| Mode (`shipReflectionMode`) | Preset par défaut | Résolution | Cadence | Format | VRAM estimée (`6` faces + mips + D24) |
-| :---: | :--- | :---: | :---: | :---: | :---: |
-| `0` | — (manuel) | Off | — | Static IBL | `0 Ko` |
-| `1` | `MOBILE`, `PERFORMANCE` | `32×32` | 1 face / 2 frames (`12` f/cycle) | `RGBA8` | **`56 Ko`** |
-| `2` | `BALANCED` | `64×64` | 1 face / 2 frames (`12` f/cycle) | `RGBA8` | **`224 Ko`** |
-| `3` | `HIGH` | `64×64` | 1 face / frame (`6` f/cycle) | `RGBA16F`* | **`352 Ko`** |
-| `4` | `ULTRA` | `128×128` | 1 face / frame (`6` f/cycle) | `RGBA16F`* | **`1408 Ko`** |
+| Mode (`shipReflectionMode`) | Preset par défaut       | Résolution |             Cadence              |   Format   | VRAM estimée (`6` faces + mips + D24) |
+| :-------------------------: | :---------------------- | :--------: | :------------------------------: | :--------: | :-----------------------------------: |
+|             `0`             | — (manuel)              |    Off     |                —                 | Static IBL |                `0 Ko`                 |
+|             `1`             | `MOBILE`, `PERFORMANCE` |  `32×32`   | 1 face / 2 frames (`12` f/cycle) |  `RGBA8`   |              **`56 Ko`**              |
+|             `2`             | `BALANCED`              |  `64×64`   | 1 face / 2 frames (`12` f/cycle) |  `RGBA8`   |             **`224 Ko`**              |
+|             `3`             | `HIGH`                  |  `64×64`   |   1 face / frame (`6` f/cycle)   | `RGBA16F`* |             **`352 Ko`**              |
+|             `4`             | `ULTRA`                 | `128×128`  |   1 face / frame (`6` f/cycle)   | `RGBA16F`* |             **`1408 Ko`**             |
 
 _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float` est indisponible._
 
@@ -57,7 +57,8 @@ _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float
 
 ### 3.4 Qualité de surface & Hangar Preview
 
-- **RoughnessMap calibrée** (`src/graphics/textures.js` + `src/entities/ArwingRig.js`) : canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) recalibré en facteur multiplicatif à variations inter-panneaux + joints mats (`1.0`) puis branché sur `whiteMat`, `blueMat`, `plainBlueMat` (`+0 Ko` VRAM) sans dénaturer `MATTE` / `SATIN` / `METALLIC`.
+- **RoughnessMap & NormalMaps panneaux (`src/graphics/textures.js` + `src/entities/ArwingRig.js`)** : canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) recalibré en facteur multiplicatif + `arwingWhiteNormalMap` / `arwingBlueNormalMap` (panneaux/rivets/nervures pré-bakés `w1-*.ibtx`), couplés en `#152` à un vernis double-lobe `MeshPhysicalMaterial` (`clearcoat` modulé par `MATTE`/`SATIN`/`METALLIC` sur `HIGH`/`ULTRA`, classe coque figée au boot en `MeshStandardMaterial` sur `MOBILE`/`PERFORMANCE`), verrière F-22 `iridescence` (`needsUpdate` au basculement à chaud `MOBILE↔HIGH`), `frameMat`/`slateMat` titane/gunmetal usiné CC0 (`Metal032`, `~2.0 Mo` VRAM GPU `256²` / `~0.5 Mo` `-lite 128²`) et chauffe thermique tuyère `uBoostHeat` (`+0` DC, `0` GC ; delta réel programmes WebGL2 : `+2` sur `HIGH`/`ULTRA` [`-phys`, `-nozzle-v1`, variante `USE_IRIDESCENCE`], `+1` sur `MOBILE`/`PERFORMANCE` [`-nozzle-v1`]).
+- **Pourquoi pas de POM coque (Option 2 rejetée)** : un prototype `applyReliefMapping` sur `whiteMat`/`blueMat` a produit des artefacts organiques/étirements sur les UV non-uniformes des lofts courbes à fort angle rasant, pour un gain marginal en vol vs `+1` shader POM ; le relief rectiligne `normalMap` + vernis `clearcoat` offre un meilleur ratio fidélité/coût.
 - **Hangar Studio IBL** (`src/graphics/shipPreview.js`) : PMREM studio 64 px (2 softboxes + sol hangar) généré paresseusement à l'ouverture de l'onglet `SHIP`.
 
 ### 3.5 Partie 2 — Reflets & Éclairage Dynamique Pyrotechnique sur Coque & Verrière (`0` FBO, `0` DC, `0` VRAM, `0` GC)
@@ -75,12 +76,12 @@ _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float
 
 Mesurés via `task perf:ship-reflections` (`scripts/bench_ship_reflections.mjs`, `2400 ms` par palier, `serve.sh` ISO, Parties 1+2 actives) et vérifiés visuellement via `task probe:ship-reflections` (`12` PNG + screencast H.264 + `0` erreur WebGL/VRAM) :
 
-| Preset (`OFF` → `ON`) | FPS (`↑`) | 1% Low (`↑`) | Pass Ship Refl (`↓`) | DC amortis (`↓`) | VRAM Ship Refl (`↓`) | Verdict |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `MOBILE` (`0` → `1` Eco `32 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.250 ms` | `0.0 → 3.4` | `0 → 56 Ko` (`27.31 Mo` total / `42 Mo` max) | **Neutre (=) FPS / Gain visuel (+)** |
-| `BALANCED` (`0` → `2` `64 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.086 ms` | `0.0 → 3.4` | `0 → 224 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
-| `HIGH` (`0` → `3` `64 px` Full) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.336 ms` | `0.0 → 6.9` | `0 → 352 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
-| `ULTRA` (`0` → `4` `128 px` Full) | `56.3 → 60.0` | `20.0 → 59.5` | `0.000 → 0.202 ms` | `0.0 → 6.9` | `0 → 1408 Ko` | **Progression (+) / Gain visuel (+)** |
+| Preset (`OFF` → `ON`)                |   FPS (`↑`)   | 1% Low (`↑`)  | Pass Ship Refl (`↓`) | DC amortis (`↓`) |             VRAM Ship Refl (`↓`)             |                Verdict                |
+| :----------------------------------- | :-----------: | :-----------: | :------------------: | :--------------: | :------------------------------------------: | :-----------------------------------: |
+| `MOBILE` (`0` → `1` Eco `32 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` |  `0.000 → 0.250 ms`  |   `0.0 → 3.4`    | `0 → 56 Ko` (`27.31 Mo` total / `42 Mo` max) | **Neutre (=) FPS / Gain visuel (+)**  |
+| `BALANCED` (`0` → `2` `64 px` 1/2)   | `60.0 → 60.0` | `59.5 → 59.5` |  `0.000 → 0.086 ms`  |   `0.0 → 3.4`    |                 `0 → 224 Ko`                 | **Neutre (=) FPS / Gain visuel (+)**  |
+| `HIGH` (`0` → `3` `64 px` Full)      | `60.0 → 60.0` | `59.5 → 59.5` |  `0.000 → 0.336 ms`  |   `0.0 → 6.9`    |                 `0 → 352 Ko`                 | **Neutre (=) FPS / Gain visuel (+)**  |
+| `ULTRA` (`0` → `4` `128 px` Full)    | `56.3 → 60.0` | `20.0 → 59.5` |  `0.000 → 0.202 ms`  |   `0.0 → 6.9`    |                `0 → 1408 Ko`                 | **Progression (+) / Gain visuel (+)** |
 
 > **Statut matériel Android (Redmi Note 13 Pro+ 5G / Mali-G610)** : appareil ADB non connecté lors de cette validation — le palier `MOBILE` (`32 px` Eco, `56 Ko`, `1/2-rate`) reste **à valider sur cible réelle** via `com.brave.browser` (`120 Hz`).
 
