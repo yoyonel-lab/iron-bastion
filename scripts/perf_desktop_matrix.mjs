@@ -15,7 +15,7 @@ import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
 import { MATRIX_CHECKPOINT_SPEC, writeFileAtomic, createMatrixCheckpointStore } from './lib/matrix_checkpoint.mjs';
 
 const DESKTOP_MATRIX_SPEC = Object.freeze({
-  viewport: Object.freeze({ width: 1280, height: 720, mobile: false, touch: false }),
+  viewport: Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false }),
   presetOrder: Object.freeze(['MOBILE', 'PERFORMANCE', 'BALANCED', 'HIGH', 'ULTRA']),
   defaultStageMs: 5000,
   defaultWarmupMs: 800,
