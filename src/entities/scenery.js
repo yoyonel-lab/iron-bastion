@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
+import { CORRIDOR_BOUNDS, computeRingProximity } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
@@ -821,16 +821,8 @@ export const updateGRingAnimations = (t) => {
   gRingTimeUniform.value = t || 0;
 };
 
-/** Evaluates normalized [0..1] player approach & activation-alignment proximity for a G-Ring. */
-export function computeRingProximity(ringPos, shipPos) {
-  if (!ringPos || !shipPos) return 0;
-  const dz = shipPos.z - ringPos.z;
-  if (dz < -6 || dz > 76) return 0;
-  const [dx, dy] = [ringPos.x - shipPos.x, ringPos.y - shipPos.y];
-  const dF = Math.max(0, Math.min(1, (72 - Math.hypot(dx, dy, dz)) / 62));
-  const aF = 0.35 + 0.65 * Math.max(0, Math.min(1, (16 - Math.hypot(dx, dy)) / 11.5));
-  return Math.max(0, Math.min(1, dF * aF));
-}
+/** Re-exported from `src/core/worldSpecs.js` for backward compatibility. */
+export { computeRingProximity };
 
 function getGRingShared() {
   if (gRingShared) return gRingShared;

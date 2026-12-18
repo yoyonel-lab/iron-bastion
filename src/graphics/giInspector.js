@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
-import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../entities/scenery.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../core/worldSpecs.js';
 import { extractSectorTriangleScene, wrapCorridorZ } from './giSceneExtractor.js';
 import { buildCurvilinearProbeLattice, traceAmbientCubeBvh } from './giProbeBaker.js';
 import {

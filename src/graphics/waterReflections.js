@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
-import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
+import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../core/worldSpecs.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 import * as BossSh from './bossShadows.js';
 

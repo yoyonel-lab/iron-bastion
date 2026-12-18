@@ -1,4 +1,5 @@
 import { formatCloudReplayFilename } from '../ui/replayFileIo.js';
+import { createArwingRig } from '../entities/ArwingRig.js';
 
 function makeLazy(load) {
   let real = null;
@@ -132,7 +133,7 @@ export function createLazyShipPreview(
     Promise.resolve()
       .then(() => loadModule())
       .then((mod) => {
-        const real = mod.createShipPreview(getInitOpts());
+        const real = mod.createShipPreview({ createArwingRig, ...getInitOpts() });
         if (pendingLivery) real.syncLivery?.(pendingLivery);
         if (pendingPresetCam) real.setPresetView?.(pendingPresetCam);
         real.setActive?.(pendingActive);
@@ -174,7 +175,7 @@ export function createLazyControlsTestStage(
     Promise.resolve()
       .then(() => loadModule())
       .then((mod) => {
-        const real = mod.createControlsTestStage(getInitOpts());
+        const real = mod.createControlsTestStage({ createArwingRig, ...getInitOpts() });
         if (pendingProvider) real.setInputProvider?.(pendingProvider);
         if (pendingOnFrame) real.setOnFrame?.(pendingOnFrame);
         if (pendingLivery) real.syncLivery?.(pendingLivery);

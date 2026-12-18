@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { createArwingRig } from '../entities/ArwingRig.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
 const CAMERA_MODES = Object.freeze({
@@ -476,6 +475,7 @@ export function createControlsTestStage({
   canvas,
   container = null,
   getSettings = () => ({}),
+  createArwingRig = null,
   createRenderer = (c) =>
     new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, powerPreference: 'low-power' }),
   win = globalThis.window,
@@ -504,7 +504,7 @@ export function createControlsTestStage({
   }
 
   function ensureInit() {
-    if (renderer || !canvas) return Boolean(renderer);
+    if (renderer || !canvas || typeof createArwingRig !== 'function') return Boolean(renderer);
     try {
       renderer = createRenderer(canvas);
     } catch (_) {

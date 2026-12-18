@@ -297,7 +297,14 @@ function createShaderPrecompilers(renderer, scene, camera, postfx, envParts) {
 }
 
 export function createGraphicEngine(cfg) {
-  const { settings, fitCanvas = () => {}, isProfilerOpen = () => false, checkShaderErrors = false } = cfg;
+  const {
+    settings,
+    fitCanvas = () => {},
+    isProfilerOpen = () => false,
+    checkShaderErrors = false,
+    syncEnemyDamageVisuals = null,
+    updateGRingAnimations = null,
+  } = cfg;
   const deferSecondaryBootAssets = cfg.deferSecondaryBootAssets ?? false;
   const createRenderer = cfg.createRenderer || ((opts) => new THREE.WebGLRenderer(opts));
   const createControls = cfg.createControls || ((cam, dom) => new OrbitControls(cam, dom));
@@ -486,6 +493,8 @@ export function createGraphicEngine(cfg) {
         preset: settings?.preset || 'HIGH',
         smokeBrightness: settings?.smokeBrightness ?? 0.4,
         smokeOpacity: settings?.smokeOpacity ?? 1.0,
+        syncEnemyDamageVisuals,
+        updateGRingAnimations,
         ...args,
       }),
     applySettings: (c = settings, { rebuildTarget = false } = {}) => {

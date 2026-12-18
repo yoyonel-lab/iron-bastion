@@ -1,9 +1,8 @@
 import * as THREE from 'three';
+import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../core/worldSpecs.js';
 import { copyAoUserData } from '../graphics/aoAtlasLayout.js';
 
-export const EXTENDED_SCENERY_MIN_Z = -314;
-export const EXTENDED_SCENERY_MAX_Z = 30;
-export const DEBUG_THIRD_CAM_MAX_Z = 46;
+export { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z };
 
 const _slotMat4 = new THREE.Matrix4();
 const _worldMat4 = new THREE.Matrix4();

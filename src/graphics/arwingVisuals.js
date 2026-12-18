@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
+import { RCS_JET_SPECS } from '../core/worldSpecs.js';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
 

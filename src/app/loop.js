@@ -7,6 +7,8 @@ import {
   updateRollRefractionUniforms,
 } from '../graphics/GraphicEngine.js';
 import { advanceWaterSwellTime } from '../graphics/waterShaders.js';
+import { syncEnemyDamageVisuals as defaultSyncEnemyDamageVisuals } from '../entities/enemyDebris.js';
+import { updateGRingAnimations as defaultUpdateGRingAnimations } from '../entities/scenery.js';
 
 const FRAME_CAP = 120;
 const FPS_CAP_EPSILON_MS = 1.5;
@@ -54,6 +56,8 @@ export function createGameLoop(cfg) {
       preset: settings?.preset || 'HIGH',
       smokeBrightness: settings?.smokeBrightness ?? 0.4,
       smokeOpacity: settings?.smokeOpacity ?? 1.0,
+      syncEnemyDamageVisuals: cfg.syncEnemyDamageVisuals ?? defaultSyncEnemyDamageVisuals,
+      updateGRingAnimations: cfg.updateGRingAnimations ?? defaultUpdateGRingAnimations,
     }
   );
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };

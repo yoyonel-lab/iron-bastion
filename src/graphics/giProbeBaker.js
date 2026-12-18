@@ -1,7 +1,7 @@
 import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { raycastBvh, anyHitBvh, nearestTriangleBvh } from '../core/triangleBvh.js';
-import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 import {
   GI_GRID_NX,
   GI_GRID_NY,

@@ -22,6 +22,7 @@ import {
   triggerControlsTestDemo,
 } from '../src/graphics/controlsTestStage.js';
 import { createLazyControlsTestStage } from '../src/app/lazyBootAdapters.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createUiShell } from '../src/ui/uiShell.js';
 import { START_NAV_ROWS } from '../src/ui/menuNav.js';
 import { createCommandBus, CMD } from '../src/core/commandBus.js';
@@ -343,6 +344,7 @@ test('Issue #84: controlsTestStage pure Star Wing 3D flight simulation covers st
   const mockStage = createControlsTestStage({
     canvas: { getBoundingClientRect: () => ({ width: 680, height: 164 }) },
     getSettings: () => ({ shipLivery: 'CORNERIA', reduceMotion: false }),
+    createArwingRig,
     createRenderer: () => ({
       setPixelRatio() {},
       setClearColor() {},
