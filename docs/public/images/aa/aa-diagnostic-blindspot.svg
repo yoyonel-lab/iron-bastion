@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 450" width="1120" height="450">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arrRose" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1118" height="448" rx="16" fill="url(#bg2)" stroke="#1e293b" stroke-width="2"/>
+
+  <text x="28" y="34" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700" letter-spacing="0.4">FIGURE 2 — ANGLE MORT SPÉCULAIRE THREE.JS r170 &amp; VERROUS D'ARCHITECTURE</text>
+  <text x="28" y="54" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Pourquoi MSAA/FXAA ne suffisent pas sur l'océan GGX et les normal maps · Contraintes TBDR Mali-G610</text>
+
+  <!-- Left Panel -->
+  <rect x="24" y="72" width="570" height="354" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="42" y="98" fill="#fda4af" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">A. Angle mort Three.js r170 : normale géométrique vs normale perturbée</text>
+
+  <!-- Top box: Three.js native -->
+  <rect x="42" y="114" width="534" height="140" rx="10" fill="#09111f" stroke="#f43f5e" stroke-width="1.2"/>
+  <text x="56" y="135" fill="#fda4af" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">Three.js natif : dFdx(nonPerturbedNormal) sur plan océan (2 triangles)</text>
+  <line x1="60" y1="212" x2="310" y2="212" stroke="#64748b" stroke-width="2.5"/>
+  <line x1="76.0" y1="210.0" x2="76.0" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="112.3" y1="210.0" x2="112.3" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="148.7" y1="210.0" x2="148.7" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="185.0" y1="210.0" x2="185.0" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="221.3" y1="210.0" x2="221.3" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="257.7" y1="210.0" x2="257.7" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <line x1="294.0" y1="210.0" x2="294.0" y2="176.0" stroke="#f43f5e" stroke-width="2" marker-end="url(#arrRose)"/>
+  <text x="185" y="232" text-anchor="middle" fill="#fda4af" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="10">dFdx = 0 → geometryRoughness = 0</text>
+  <!-- Narrow GGX spike -->
+  <line x1="360" y1="212" x2="554" y2="212" stroke="#334155" stroke-width="1"/>
+  <path d="M 371.0,212.0 L 373.9,212.0 L 376.7,212.0 L 379.6,212.0 L 382.5,212.0 L 385.3,212.0 L 388.2,212.0 L 391.1,212.0 L 393.9,212.0 L 396.8,212.0 L 399.7,212.0 L 402.5,212.0 L 405.4,212.0 L 408.3,212.0 L 411.1,212.0 L 414.0,212.0 L 416.9,212.0 L 419.7,212.0 L 422.6,212.0 L 425.5,212.0 L 428.3,211.9 L 431.2,211.8 L 434.1,211.3 L 436.9,209.9 L 439.8,206.9 L 442.7,201.2 L 445.5,192.0 L 448.4,179.6 L 451.3,166.4 L 454.1,156.0 L 457.0,152.0 L 459.9,156.0 L 462.7,166.4 L 465.6,179.6 L 468.5,192.0 L 471.3,201.2 L 474.2,206.9 L 477.1,209.9 L 479.9,211.3 L 482.8,211.8 L 485.7,211.9 L 488.5,212.0 L 491.4,212.0 L 494.3,212.0 L 497.1,212.0 L 500.0,212.0 L 502.9,212.0 L 505.7,212.0 L 508.6,212.0 L 511.5,212.0 L 514.3,212.0 L 517.2,212.0 L 520.1,212.0 L 522.9,212.0 L 525.8,212.0 L 528.7,212.0 L 531.5,212.0 L 534.4,212.0 L 537.3,212.0 L 540.1,212.0 L 543.0,212.0 L 543.0,212.0 L 371.0,212.0 Z" fill="#f43f5e" fill-opacity="0.22"/><path d="M 371.0,212.0 L 373.9,212.0 L 376.7,212.0 L 379.6,212.0 L 382.5,212.0 L 385.3,212.0 L 388.2,212.0 L 391.1,212.0 L 393.9,212.0 L 396.8,212.0 L 399.7,212.0 L 402.5,212.0 L 405.4,212.0 L 408.3,212.0 L 411.1,212.0 L 414.0,212.0 L 416.9,212.0 L 419.7,212.0 L 422.6,212.0 L 425.5,212.0 L 428.3,211.9 L 431.2,211.8 L 434.1,211.3 L 436.9,209.9 L 439.8,206.9 L 442.7,201.2 L 445.5,192.0 L 448.4,179.6 L 451.3,166.4 L 454.1,156.0 L 457.0,152.0 L 459.9,156.0 L 462.7,166.4 L 465.6,179.6 L 468.5,192.0 L 471.3,201.2 L 474.2,206.9 L 477.1,209.9 L 479.9,211.3 L 482.8,211.8 L 485.7,211.9 L 488.5,212.0 L 491.4,212.0 L 494.3,212.0 L 497.1,212.0 L 500.0,212.0 L 502.9,212.0 L 505.7,212.0 L 508.6,212.0 L 511.5,212.0 L 514.3,212.0 L 517.2,212.0 L 520.1,212.0 L 522.9,212.0 L 525.8,212.0 L 528.7,212.0 L 531.5,212.0 L 534.4,212.0 L 537.3,212.0 L 540.1,212.0 L 543.0,212.0" fill="none" stroke="#f43f5e" stroke-width="2.2"/>
+  <text x="448" y="232" text-anchor="middle" fill="#fda4af" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="9.5">Lobe GGX étroit (a²=0.055²) → fireflies</text>
+
+  <!-- Bottom box: Iron Bastion Specular AA -->
+  <rect x="42" y="268" width="534" height="140" rx="10" fill="#09111f" stroke="#34d399" stroke-width="1.2"/>
+  <text x="56" y="289" fill="#6ee7b7" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700">Iron Bastion Specular AA : dFdx/dFdy(normal) après normalMap / vagues</text>
+  <line x1="60" y1="366" x2="310" y2="366" stroke="#64748b" stroke-width="2.5"/>
+  <line x1="76.0" y1="364.0" x2="83.6" y2="330.9" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="112.3" y1="364.0" x2="126.6" y2="333.1" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="148.7" y1="364.0" x2="132.2" y2="334.3" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="185.0" y1="364.0" x2="181.4" y2="330.2" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="221.3" y1="364.0" x2="239.8" y2="335.4" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="257.7" y1="364.0" x2="248.7" y2="331.2" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <line x1="294.0" y1="364.0" x2="280.7" y2="332.7" stroke="#34d399" stroke-width="2" marker-end="url(#arrGreen)"/>
+  <text x="185" y="386" text-anchor="middle" fill="#6ee7b7" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="10">Variance σ² &gt; 0 détectée sous-pixel</text>
+  <!-- Broad filtered GGX lobe -->
+  <line x1="360" y1="366" x2="554" y2="366" stroke="#334155" stroke-width="1"/>
+  <path d="M 371.0,365.3 L 373.9,365.1 L 376.7,364.8 L 379.6,364.5 L 382.5,364.1 L 385.3,363.7 L 388.2,363.1 L 391.1,362.5 L 393.9,361.7 L 396.8,360.9 L 399.7,359.9 L 402.5,358.8 L 405.4,357.5 L 408.3,356.1 L 411.1,354.7 L 414.0,353.0 L 416.9,351.3 L 419.7,349.5 L 422.6,347.7 L 425.5,345.8 L 428.3,343.9 L 431.2,342.0 L 434.1,340.2 L 436.9,338.4 L 439.8,336.9 L 442.7,335.5 L 445.5,334.3 L 448.4,333.3 L 451.3,332.6 L 454.1,332.1 L 457.0,332.0 L 459.9,332.1 L 462.7,332.6 L 465.6,333.3 L 468.5,334.3 L 471.3,335.5 L 474.2,336.9 L 477.1,338.4 L 479.9,340.2 L 482.8,342.0 L 485.7,343.9 L 488.5,345.8 L 491.4,347.7 L 494.3,349.5 L 497.1,351.3 L 500.0,353.0 L 502.9,354.7 L 505.7,356.1 L 508.6,357.5 L 511.5,358.8 L 514.3,359.9 L 517.2,360.9 L 520.1,361.7 L 522.9,362.5 L 525.8,363.1 L 528.7,363.7 L 531.5,364.1 L 534.4,364.5 L 537.3,364.8 L 540.1,365.1 L 543.0,365.3 L 543.0,366.0 L 371.0,366.0 Z" fill="#34d399" fill-opacity="0.22"/><path d="M 371.0,365.3 L 373.9,365.1 L 376.7,364.8 L 379.6,364.5 L 382.5,364.1 L 385.3,363.7 L 388.2,363.1 L 391.1,362.5 L 393.9,361.7 L 396.8,360.9 L 399.7,359.9 L 402.5,358.8 L 405.4,357.5 L 408.3,356.1 L 411.1,354.7 L 414.0,353.0 L 416.9,351.3 L 419.7,349.5 L 422.6,347.7 L 425.5,345.8 L 428.3,343.9 L 431.2,342.0 L 434.1,340.2 L 436.9,338.4 L 439.8,336.9 L 442.7,335.5 L 445.5,334.3 L 448.4,333.3 L 451.3,332.6 L 454.1,332.1 L 457.0,332.0 L 459.9,332.1 L 462.7,332.6 L 465.6,333.3 L 468.5,334.3 L 471.3,335.5 L 474.2,336.9 L 477.1,338.4 L 479.9,340.2 L 482.8,342.0 L 485.7,343.9 L 488.5,345.8 L 491.4,347.7 L 494.3,349.5 L 497.1,351.3 L 500.0,353.0 L 502.9,354.7 L 505.7,356.1 L 508.6,357.5 L 511.5,358.8 L 514.3,359.9 L 517.2,360.9 L 520.1,361.7 L 522.9,362.5 L 525.8,363.1 L 528.7,363.7 L 531.5,364.1 L 534.4,364.5 L 537.3,364.8 L 540.1,365.1 L 543.0,365.3" fill="none" stroke="#34d399" stroke-width="2.2"/>
+  <text x="448" y="386" text-anchor="middle" fill="#6ee7b7" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="9.5">Lobe élargi (énergie conservée, 0 scint.)</text>
+
+  <!-- Right Panel -->
+  <rect x="610" y="72" width="486" height="354" rx="14" fill="#111b2e" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="628" y="98" fill="#7dd3fc" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">B. 3 Verrous d'architecture Iron Bastion</text>
+
+  <rect x="628" y="114" width="450" height="92" rx="10" fill="#09111f" stroke="#f43f5e" stroke-width="1.2"/><rect x="640" y="126" width="8" height="68" rx="4" fill="#f43f5e"/><text x="660" y="142" fill="#fda4af" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">1. Zéro AA sur 4 presets sur 5</text><text x="660" y="165" fill="#cbd5e1" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">Seul ULTRA active MSAA 4× (101 MB RGBA16F).</text><text x="660" y="185" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">HIGH, BALANCED, PERF &amp; MOBILE tournent à msaa = 0.</text><rect x="628" y="218" width="450" height="92" rx="10" fill="#09111f" stroke="#f59e0b" stroke-width="1.2"/><rect x="640" y="230" width="8" height="68" rx="4" fill="#f59e0b"/><text x="660" y="246" fill="#fde68a" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">2. Contrainte TBDR Mali-G610 (120 Hz)</text><text x="660" y="269" fill="#cbd5e1" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">CinematicLensPass fusionne déjà tout le post-FX.</text><text x="660" y="289" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">Budget strict : 0 FBO extra, 0 load/store RGBA16F.</text><rect x="628" y="322" width="450" height="92" rx="10" fill="#09111f" stroke="#38bdf8" stroke-width="1.2"/><rect x="640" y="334" width="8" height="68" rx="4" fill="#38bdf8"/><text x="660" y="350" fill="#7dd3fc" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">3. Deux aliasings orthogonaux</text><text x="660" y="373" fill="#cbd5e1" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">Géométrie (ailes, mâts, ponts) → FXAA 3.11 fusionné.</text><text x="660" y="393" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.2">Spéculaire (normal maps, océan) → Specular AA.</text>
+</svg>

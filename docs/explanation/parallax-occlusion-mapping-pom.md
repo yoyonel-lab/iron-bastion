@@ -4,24 +4,54 @@ Cette page explique le fonctionnement du **Parallax Occlusion Mapping (POM)** da
 
 ---
 
-## 1. Principe & Implémentation Shader (`applyReliefMapping`)
+## 1. Principe, Formalisme & Implémentation Shader (`applyReliefMapping`)
 
-Contrairement au _normal mapping_ seul (qui n'incline que les normales sans déplacer les coordonnées UV), le **POM** déplace les UV le long du rayon de vue dans l'espace tangent en raymarchant une carte de hauteur `R8` (`uReliefHeightMap`), puis projette une **auto-ombre de micro-relief** vers le soleil :
+### 1.1 Intuition géométrique & Coupe du raymarch
 
-1. **Gating compile-time (`#ifdef USE_RELIEF`)** : piloté par `syncReliefDefines()` dans [src/graphics/GraphicEngine.js](../../src/graphics/GraphicEngine.js) + `customProgramCacheKey` (`relief-mapping-v1` vs `relief-mapping-off-v1`). Lorsque `pomMode = 0`, tout le code POM est compilé-out (`0` ALU, `0` tap extra, repli sur `normalMap` + `aoMap` standard).
-2. **Atténuation distance × mip (`_rFade`)** : `vReliefFade = 1.0 - smoothstep(55.0, 145.0, length(vViewPosition))` combiné en fragment au niveau de minification `_rLod = log2(max(|dFdx|, |dFdy|) * 256.0)` (`1.0 - smoothstep(2.5, 4.5, _rLod)`) — supprime le _shimmering_ sous-pixel à mi-distance tout en conservant le plein relief en gros plan.
-3. **Échelle effective (`effScale`)** : `uParallaxScale` (`DEFAULT_POM_SCALE = 0.042` ON / `0.0` OFF, soit `~0.031` tête-droite après soft offset-limiting `1 / 1.35`, aligné sur la plage UE `0.04–0.08`) × `uReliefScaleMult` (`1.0` défaut sur blindages/ponts, `1.4` Oil Rig / SBX-1 `oilrig_s1` et roches/buttes/boulders S2, `1.5` sea stacks S1 `rock_s1`, piles pont S2 `bridge_s2`, écorces S3 `bark_s3` et roches moussues S3 `mossrock_s3`).
-4. **Repère tangent écran (`buildCotangentFrame`)** : construit `TBN` via `dFdx/dFdy` sans attribut `tangent` sur les géométries.
-5. **Raymarch AAA (`traceReliefUv`)** :
-   - **Offset limiting** `-vt.xy / (abs(vt.z) + 0.35)` (supprime le _swimming_ en angle rasant sans écraser le relief).
-   - **`ReferencePlane = 0.5`** (`cUv = baseUv - maxOff * 0.5`) : le relief ressort **et** creuse symétriquement autour de la surface du mesh (zéro décalage latéral global).
-   - **Recherche linéaire adaptative `6..16` pas effectifs** (`clamp(mix(16.0, 8.0, |vt.z|) * mix(0.5, 1.0, distFade), 6.0, 16.0)`) sur `uReliefHeightMap` (`R8` extrait avec `ctx.clearRect()` dans [aoTextures.js](../../src/graphics/aoTextures.js), `textureLod(..., 0.0)`), suivie d'une **dichotomie binaire Policarpo (`4` pas)** pour des arêtes nettes sans escaliers.
-6. **Auto-ombrage soft (`traceReliefShadow`, Tatarchuk)** : `6` taps le long de `vReliefSunView` (`uReliefSunDir = SUN_DIR`, choix artistique distinct de l'angle élevé `computeShadowSunDirection` des ombres statiques ; calibrage artistique plancher `0.20`, gain `×4.2`, cutoff `_rFade >= 0.35` économisant `6` taps au-delà de la zone proche), multipliant `reflectedLight.directDiffuse`, `directSpecular` et un assombrissement crevasse subtil sur `indirectDiffuse` (`mix(0.68, 1.0, reliefSelfShadow)`).
-7. **Re-sampling synchronisé & detail normal** : `map`, `roughnessMap`, `normalMap` et `aoMap` sont tous échantillonnés sur `reliefUv` via `textureGrad(..., _rDdx, _rDdy)`. Les matériaux rocheux et tôles larmées (`reliefRockMat`, `oilRigMat`, `radarBastionMat`, `canyonBridgeStoneMat`, `canyonRockMat`, `canyonButteMat`, `canyonBoulderMat`, `jungleMossRockMat`, `waterfallRockMat`) ajoutent une micro-normale `uv * 3.1` (`smoothstep(14, 44 m)`).
+Le _normal mapping_ classique incline la normale d'éclairage sans jamais déplacer la surface : sous un angle rasant, la texture reste visuellement plate. Le **Parallax Occlusion Mapping (POM)** résout cette limite en lançant un **rayon de vue** dans l'espace tangent (`TBN`) à travers une carte de hauteur $h(u,v) \in [0, 1]$ (profondeur $z = 1 - h$).
 
-### Ressources PBR Photogrammétrie CC0 (Poly Haven)
+La traversée s'effectue en trois temps : **marche linéaire adaptative** (`6..16` pas) centrée sur le plan de référence $z = 0.5$ (le relief ressort _et_ creuse sans dérive latérale globale), **dichotomie binaire de Policarpo** (`4` bissections pour éliminer tout effet d'escalier), puis **auto-ombrage soft de Tatarchuk** (`6` taps vers le soleil pour creuser les interstices).
 
-Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh-lite` avec `A = Height` source 16-bit normalisée en `8-bit` au bake, `alpha_quality = 100`, garde anti-effondrement `range >= 64` et `std >= 8`) sont générés par `task textures:bake` ([bake_pbr_textures.py](../../scripts/bake_pbr_textures.py), avec miroir immuable GitHub Release `assets-src-v1` vérifié par SHA-256 en fallback automatique / `--from-mirror`) et hydratés en lazy par secteur (`0` octet S2/S3 au boot S1) :
+![Coupe géométrique du raymarch POM AAA et de l'auto-ombrage Tatarchuk](/images/pom/pom-raymarch-cross-section.svg)
+
+### 1.2 Formalisme mathématique & Budget adaptatif GPU
+
+Toutes les formules ci-dessous sont les expressions exactes évaluées dans [src/graphics/materials.js](../../src/graphics/materials.js) :
+
+1. **Atténuation distance × minification** — élimine le _shimmering_ sous-pixel à mi-distance tout en conservant le plein relief en gros plan :
+
+$$f(d, \ell) = \underbrace{\big(1 - \operatorname{smoothstep}(55,\, 145,\, d)\big)}_{f_d(d)\;\text{— distance vue (m)}} \cdot \underbrace{\big(1 - \operatorname{smoothstep}(2.5,\, 4.5,\, \ell)\big)}_{f_{\text{mip}}(\ell)\;\text{— niveau mip }\ell}$$
+
+2. **Décalage maximal (soft offset-limiting) & plan centré** — le terme $|v_z| + 0.35$ empêche le _swimming_ en angle rasant sans écraser le relief de face ($s_{\text{eff}} = 0.042 \times m_{\text{mat}}$, avec $m_{\text{mat}} \in \{1.0,\, 1.4,\, 1.5\}$) :
+
+$$\Delta \mathbf{u}_{\max} = -\frac{s_{\text{eff}} \cdot f(d,\ell)}{|v_z| + 0.35}\,\mathbf{v}_{xy}, \qquad \mathbf{u}_0 = \mathbf{u}_{\text{base}} - \frac{1}{2}\,\Delta \mathbf{u}_{\max}$$
+
+3. **Budget adaptatif de pas linéaires** — concentre les échantillons aux angles rasants ($\theta \to 0^\circ$) et proches ($f_d \to 1$), avec un plancher garanti à `6` pas :
+
+$$N(\theta, f_d) = \operatorname{clamp}\!\Big(\operatorname{mix}(16,\, 8,\, \sin\theta) \cdot \operatorname{mix}(0.5,\, 1.0,\, f_d),\; 6,\; 16\Big)$$
+
+4. **Auto-ombrage soft de Tatarchuk** — évalué uniquement si $f(d, \ell) \ge 0.35$ (économie de `6` taps au-delà de `~109 m`). Pour $t_k = k / 6$ ($k \in \{1..6\}$) le long du rayon solaire tangent :
+
+$$\text{occ} = \max_{k=1..6} \Big[\max\!\big(0,\; z^*(1 - t_k) - z(\mathbf{u}_k)\big)\cdot(1.4 - 0.65\,t_k)\cdot 4.2\Big], \qquad S = \operatorname{mix}\!\big(1,\; \operatorname{clamp}(1 - \text{occ},\, 0.20,\, 1),\; f\big)$$
+
+Le facteur $S$ module l'éclairage direct (`directDiffuse` et `directSpecular`) ainsi qu'un assombrissement de crevasse sur l'ambiante via $\operatorname{mix}(0.68,\, 1.0,\, S)$.
+
+![Courbes d'atténuation distance x mip et budget adaptatif GPU du POM](/images/pom/pom-attenuation-budget-curves.svg)
+
+### 1.3 Contrats d'implémentation shader
+
+| Étape                    | Mécanisme                                     | Paramètres clés                                                     | Coût / Garantie GPU           | Source                                                                                              |
+| :----------------------- | :-------------------------------------------- | :------------------------------------------------------------------ | :---------------------------- | :-------------------------------------------------------------------------------------------------- |
+| **Gating compile-time**  | `#ifdef USE_RELIEF` + `customProgramCacheKey` | `pomMode = 0` → `relief-mapping-off-v1`                             | `0` ALU, `0` tap quand OFF    | [GraphicEngine.js](../../src/graphics/GraphicEngine.js)                                             |
+| **Repère tangent**       | `buildCotangentFrame` via `dFdx` / `dFdy`     | Aucun attribut `tangent` requis sur les meshes                      | `0` octet VBO supplémentaire  | [materials.js](../../src/graphics/materials.js)                                                     |
+| **Raymarch + Policarpo** | `traceReliefUv` sur `uReliefHeightMap` (`R8`) | `6..16` linéaires (`textureLod(..., 0)`) + `4` binaires             | `10..20` taps R8              | [materials.js](../../src/graphics/materials.js) · [aoTextures.js](../../src/graphics/aoTextures.js) |
+| **Auto-ombrage soft**    | `traceReliefShadow` (Tatarchuk)               | `6` taps le long de `SUN_DIR`, cutoff $f \ge 0.35$, plancher `0.20` | `0` ou `6` taps R8            | [materials.js](../../src/graphics/materials.js)                                                     |
+| **Re-sampling PBR**      | `textureGrad(map, reliefUv, ddx, ddy)`        | Synchronisé sur `albedo`, `roughness`, `normal`, `AO`               | `0` aliasing de discontinuité | [materials.js](../../src/graphics/materials.js)                                                     |
+| **Micro-détail proche**  | Normale secondaire haute fréquence            | `uv × 3.1`, fade `smoothstep(14, 44 m)` (roches & tôles)            | `1` tap sur `9` matériaux     | [materials.js](../../src/graphics/materials.js)                                                     |
+
+### 1.4 Ressources PBR Photogrammétrie CC0 (Poly Haven)
+
+Six packs photogrammétrie CC0 (`512²` desktop / `256²` `-lite` mobile) sont bakés par `task textures:bake` ([bake_pbr_textures.py](../../scripts/bake_pbr_textures.py), miroir GitHub Release `assets-src-v1` vérifié par SHA-256) avec heightmap 16-bit normalisée en `8-bit` (`alpha_quality = 100`, garde anti-effondrement `range ≥ 64`, `std ≥ 8`) et hydratés en **lazy par secteur** (`0` octet S2/S3 au boot S1) :
 
 | Préfixe       | Source Poly Haven (CC0)          |   Secteur   | Matériaux liés                                                                          |
 | :------------ | :------------------------------- | :---------: | :-------------------------------------------------------------------------------------- |
@@ -106,6 +136,8 @@ Les sets photogrammétrie (`512²` / `256²` `-lite` : `albedo`, `normal`, `ormh
 ## 3. Impact Pixel Empirique sur la Campagne (`replays/campaign.ibr2`, `HIGH`)
 
 Mesure tick-locked sur `264` frames (`1 Hz` simulé, `640×360` Vulkan, sanity check `POM ON vs POM ON` = `MAE 0.0000` / `maxD 0`) :
+
+![Impact pixel empirique du POM sur la campagne — énergie L2 pondérée et PSNR](/images/pom/pom-campaign-l2-energy.svg)
 
 | Stage (`replays/campaign.ibr2`)            |  Frames   | `MAE` (`0..255`) | `PSNR` (dB) |    `% Δ>0`    |   `% Δ>8`    |  `maxD`   | `L2` pondéré/f | Part énergie L2 |
 | :----------------------------------------- | :-------: | :--------------: | :---------: | :-----------: | :----------: | :-------: | :------------: | :-------------: |

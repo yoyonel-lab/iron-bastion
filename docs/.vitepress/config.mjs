@@ -283,6 +283,10 @@ export default withMermaid(
               text: 'ADR-0019 · Baked AO R8 Atlas Partagés',
               link: '/adr/0019-baked-ao-r8-shared-atlas-binding',
             },
+            {
+              text: 'ADR-0020 · Pré-baking Boot IBUV v1 & IBTX v1',
+              link: '/adr/0020-boot-prebake-ibuv-ibtx-binary-packs',
+            },
           ],
         },
         {

@@ -14,7 +14,7 @@ Pour afficher un retour visuel quasi instantané (`< 170 ms` Desktop, `< 380 ms`
 
 ### Optimisations Boot Mesurées (Zéro Changement Visuel)
 
-1. **Waterfall ES Modules (`index.html`)** : `<script type="importmap">` statique (supprime le `fetch(HEAD)` bloquant), **`145`** `<link rel="modulepreload">` auto-synchronisés en dev ESM (`task boot:preload:sync`) et prefetch de `replays/campaign.ibr2` (`17,9 KiB`) dès le `<head>`.
+1. **Waterfall ES Modules (`index.html`)** : `<script type="importmap">` statique (supprime le `fetch(HEAD)` bloquant), **`147`** `<link rel="modulepreload">` auto-synchronisés en dev ESM (`task boot:preload:sync`) et prefetch de `replays/campaign.ibr2` (`17,9 KiB`) dès le `<head>`.
 2. **Nuages procéduraux (`src/graphics/environment.js`)** : `buildCloudNoiseTexture()` (`512` Desktop / `256` `MOBILE`) remplace `7,34 M` d'appels `Math.sin/cos` + allocations `[x, y]` par des tables `Float32Array` ISO bit-à-bit (**`-500` à `-545 ms`**).
 3. **Textures PBR & Panorama 360° (`src/core/math.js`, `src/graphics/backdrop.js`)** : cache LUT direct dans `tileNoise2D` et inversion de boucle zéro-alloc dans `buildHorizonPanoramaTexture` (**`-250` à `-450 ms`**).
 4. **Compilation GPU en 2 vagues (`src/graphics/GraphicEngine.js`, `src/main.js`)** : la Vague 1 ne compile que les **`33–43`** shaders visibles de Frame 1 (vs `95`) ; la Vague 2 précompile S2/S3/Boss `+250 ms` après le menu (`expandUniqueMaterialTargets` + `compileAsync` ou pacing `rAF`, détaillé en §2 `B1`).
@@ -94,8 +94,8 @@ Après les ajouts visuels `v0.7 → v0.10` (IBGI v2, Pyrotechnie PBR volumétriq
 | **`O1` · Hitboxes SSOT** | Réutilisation directe de `SHIP_HITBOX_PARTS` et précalcul `BOSS_AUTO_HITBOXES` (3 boss) via `task hitboxes:sync` ; retrait d'`obbFitter` / `arwingHitboxes` / `bossHitboxes` du boot. | **`-110` à `-138 ms`** dans `buildWorldEntities` |
 | **`O2–O3` · Textures ISO** | LUT pow2 + `d² < r²` (`pyroVfx.js`), tables d'axes (`environment.js`), boucle scalaire (`backdrop.js`), `buildTileFbm2DField` partagé + hoisting `computeHeightFieldAO` + `DataTexture` `flipY=true` (`textures.js`). | **`-92` à `-168 ms`** dans `createGraphicEngine` (parité ISO) |
 | **`O4` · Audio Async** | `SoundEngine.prewarmBuffersAsync()` time-slicé (`< 3 ms`/tranche, sûr sur clic `#btn-play` immédiat). *(En Cold vierge, le GPU peut encore bloquer `f1–f3` sur la barrière swapchain Vulkan ; `0` spike en Warm.)* | Supprime le stall JS de **`57.2 ms`** |
-| **`O5` · Réseau & Preload** | Auto-sync des **`145`** `<link rel="modulepreload">` (`task boot:preload:sync`), préchargement GI/replay/Google Fonts externalisé dans [src/app/bootPrefetch.js](../../src/app/bootPrefetch.js) (`0` `<script>` inline en `dist/`, CSP `script-src 'self'` pur), `loading="lazy"` sur `#brief-preview-img`. | Waterfall Dev ESM aplati + CSP jeu stricte |
-| **`O6` · Verrous CI** | `scripts/check_script_imports.mjs` (`task check`), `task hitboxes:check` + `task boot:preload:check` (`qa-static`), `task boot:budget` (`main ≤ 950 KB`, `vendor-three ≤ 640 KB`, `SoundEngine ≤ 115 KB`, `bgm-bank.ibsf.bin.br ≤ 250 KB`, `bgm/*.mid.br ≤ 18 KB`, `.br ≤ 1050 KB` post-[ADR-0017](../adr/0017-standard-midi-bgm-assets-and-smf-parser.md), `10` chunks lazy). | Zéro régression silencieuse en PR |
+| **`O5` · Réseau & Preload** | Auto-sync des **`147`** `<link rel="modulepreload">` (`task boot:preload:sync`), préchargement GI/`IBUV`/`IBTX`/replay/Google Fonts externalisé dans [src/app/bootPrefetch.js](../../src/app/bootPrefetch.js) (`0` `<script>` inline en `dist/`, CSP `script-src 'self'` pur), `loading="lazy"` sur `#brief-preview-img`. | Waterfall Dev ESM aplati + CSP jeu stricte |
+| **`O6` · Verrous CI** | `scripts/check_script_imports.mjs` (`task check`), `task hitboxes:check` + `task boot:preload:check` (`qa-static`), `task boot:budget` (`main ≤ 900 KB`, `vendor-three ≤ 640 KB`, `SoundEngine ≤ 115 KB`, `bgm-bank.ibsf.bin.br ≤ 250 KB`, `bgm/*.mid.br ≤ 18 KB`, `aoUv2BinBrotliMaxKB ≤ 165 KB`, `procTexWave1_256MaxKB ≤ 490 KB`, `procTexWave1_128MaxKB ≤ 200 KB`, `totalBrotliMaxKB ≤ 1220 KB` — `1 168.9 KB` mesurés post-[ADR-0020](../adr/0020-boot-prebake-ibuv-ibtx-binary-packs.md), `17` chunks lazy). | Zéro régression silencieuse en PR |
 
 | Métrique (Desktop Vulkan `HIGH`, `v0.10.0` `dist/`) | Sens | Avant Cold / Warm | Après `O0→O6` Cold / Warm | Gain | Verdict |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -130,3 +130,24 @@ Après l'audit boot complet post-`v0.12.0` (Desktop Vulkan + Redmi Note 13 Pro+ 
 | **Redmi Brave 120 Hz `dist` · `VRAM` (`MOBILE`)** | `↓` | `18.40 MB` | **`17.15 MB`** | **`-6.8 %` (`-1.25 MB`)** | Progression (+) |
 | **Bundle `dist/assets/main-*.js` (raw)** | `↓` | `949.3 KB` (`<= 950`) | **`889.7 KB`** (`<= 900`) | **`-59.6 KB` (`-6.3 %`)** | Progression (+) |
 | **GPU Audit (`HIGH` VRAM / `6`-stage progs / dups)** | `↓` | `<=72 MB` / `<=95` / `0` | **`52.79 MB` / `83` / `0`** | **`PASS` (`0` waste)** | Progression (+) |
+
+### Étape `B9` — Pré-baking Binaire Boot `IBUV` v1 (#138/#140) & `IBTX` v1 (#141) ([ADR-0020](../adr/0020-boot-prebake-ibuv-ibtx-binary-packs.md))
+
+Pour éliminer du chemin critique boot le coût CPU de l'unwrap UV2 AO (28 entités) et de la génération procédurale des textures PBR (`buildTextures`), deux packs binaires offline sont préchargés dès le `<head>` via [src/app/bootPrefetch.js](../../src/app/bootPrefetch.js) avec repli runtime déterministe et verrous CI stricts (`147` `modulepreload`, `totalBrotliMaxKB <= 1220 KB` — `1 168.9 KB` mesurés) :
+
+| Chantier | Action appliquée (`v0.28.1 → v0.28.2`) | Gain / Verrou CI |
+| :--- | :--- | :--- |
+| **`IBUV` v1 · UV2 AO (`#138/#140`)** | Pré-calcul binaire `assets/ao/uv2.bin` (`507.0 KB` brut / `145.8 KB` `.br`, décodage `0.52 ms`, `0 ULP` sur `28/28` entités) + fallback 1B `hintPpm` / MaxRects `O(R_new × R)` (`timeoutMs = 1200`) + defer S2/S3 + Google Fonts sur `window.load`. | `worldMs` Cold **`-81.6 %`** (`872.4 → 160.5 ms`), `task ao:bake:check`, `aoUv2BinBrotliMaxKB <= 165` |
+| **`IBTX` v1 · Textures Procédurales (`#141`)** | Packs single-request `assets/textures/proc/w{1,2}-{256,128}.ibtx` (`w1-256` `473.9 KB`, `w1-128` `186.3 KB`, `100 % WebP -lossless -exact -z 9`), SSOT taille unique (`gpuBudgets.js`), `createImageBitmap` hors main-thread, `timeoutMs = 200` + fallback Option C `0-GC`, télémétrie `_meta.prebakedHitRate` / `prebakedSizeMismatch`, `.htaccess` `max-age=3600, stale-while-revalidate=86400`. | `gfxMs` Desktop Cold **`-24.5 %`**, Redmi Cold **`-453.1 ms`** (`14 → 1` req), océan `MAE = 0.0000`, `task tex:bake:check`, `procTexWave1_256MaxKB <= 490`, `procTexWave1_128MaxKB <= 200` |
+
+| Métrique (`dist/` Vulkan & Redmi Brave 120 Hz, `IBUV` v1 + `IBTX` v1) | Sens | Avant (`main` / `v0.28.1`) | Après (`IBUV` + `IBTX` + Opt C) | Delta | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Desktop Vulkan Cold · `worldMs`** _(PR #140)_ | `↓` | `872.4 ms` | **`160.5 ms`** _(PASS `<= 210`)_ | **`-81.6 %` (`5.4×`)** | Progression (+) |
+| **Desktop Vulkan Cold · `TTI`** _(PR #140)_ | `↓` | `2 129.3 ms` | **`1 193.9 ms`** _(PASS `<= 1 200`)_ | **`-43.9 %` (`-935.4 ms`)** | Progression (+) |
+| **Desktop Vulkan Warm · `worldMs` / `TTI`** _(PR #140)_ | `↓` | `886.9` / `1 558.4 ms` | **`146.9` / `828.4 ms`** | **`-83.4 %` / `-46.8 %`** | Progression (+) |
+| **Desktop Vulkan Cold · `gfxMs`** _(PR #141)_ | `↓` | `460.3 ms` _(FAIL `<= 370`)_ | **`347.6 ms`** _(PASS `<= 370`)_ | **`-24.5 %` (`-112.7 ms`)** | Progression (+) |
+| **Desktop Vulkan Warm · `gfxMs` / `TTI`** _(PR #141)_ | `↓` | cap `290` / `1 200 ms` | **`277.7` / `936.7 ms`** _(PASS)_ | `PASS` | Progression (+) |
+| **Mobile ADB Cold · `gfxMs`** _(Redmi Brave 120 Hz, PR #141)_ | `↓` | `1 163.4 ms` _(`14` req)_ | **`710.3 ms`** _(`1` req `IBTX`)_ | **`-453.1 ms` (`-38.9 %`)** | Progression (+) |
+| **Node Fallback `buildTextures(256, deferS3 / all)`** _(PR #141)_ | `↓` | `245.55` / `508.75 ms` | **`97.91` / `138.22 ms`** | **`-60.1 %` / `-72.8 %`** | Progression (+) |
+| **48f `campaign.ibr2` Océan `MAE` / Global `PSNR`** _(PR #141)_ | `↓ / ↑` | `1.908` / `49.29 dB` _(q92)_ | **`0.0000` / `52.63 dB`** _(lossless)_ | **Bit-exact / `+3.34 dB`** | Progression (+) |
+| **GPU VRAM Desktop / Mobile ADB** | `↓` | `61.98` / `24.42 MB` | **`61.98` / `24.42 MB`** | **`0.00 MB`** | Neutre (=) |
