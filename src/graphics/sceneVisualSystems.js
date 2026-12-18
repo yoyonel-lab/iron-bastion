@@ -1,0 +1,352 @@
+import * as THREE from 'three';
+import { FIXED_DT, clamp, lerp } from '../core/math.js';
+import { sampleWaterSwell } from '../core/waterSurface.js';
+import { computeEnemyWingFlap } from '../physics/geometry.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
+import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
+import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
+import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
+import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
+import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
+import { applyRingInfusionToShip, updateArwingVisuals, updateSpeedLines } from './arwingVisuals.js';
+
+const [_wfPos, _wfScale, _pyroPos] = Array.from({ length: 3 }, () => new THREE.Vector3());
+const _xAxis = new THREE.Vector3(1, 0, 0);
+const _swellEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const [_ingressQuat, _swellQuat, _wfQuat] = [0, 0, 0].map(() => new THREE.Quaternion());
+const _wfMat4 = new THREE.Matrix4();
+const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
+const _swell = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
+const _waterCtx = { scrollZ: 0, biomeMix: 0, jungleMix: 0, swellTime: 0, swellHeight: 1.0 };
+const SURFACE_CRAFT_KINDS = new Set(['skimmer', 'crawler', 'piranha']);
+
+const addLerpOff = (p, a, b, t) => {
+  if (a && b) p.set(p.x + lerp(a.x, b.x, t), p.y + lerp(a.y, b.y, t), p.z + lerp(a.z, b.z, t));
+};
+const sampleSwell = (x, z, t, c) =>
+  sampleWaterSwell(
+    x,
+    z - (c?.scrollZ ?? 0),
+    c?.swellTime ?? t,
+    c?.biomeMix ?? 0,
+    c?.jungleMix ?? 0,
+    z,
+    _swell,
+    c?.swellHeight ?? 1.0
+  );
+
+export function updateWaterfallVisuals(ud, t) {
+  if (ud.waterfallMat) ud.waterfallMat.uniforms.uTime.value = t;
+  if (!ud.mistInst || !ud.mistSpecs) return;
+  for (let i = 0; i < ud.mistSpecs.length; i++) {
+    const sp = ud.mistSpecs[i];
+    const s = (sp.scale || 1) * (0.88 + Math.sin(t * 2.1 + i * 1.15) * 0.22);
+    _wfPos.set(sp.x + Math.cos(t * 0.9 + i * 1.3) * 0.55, sp.y + Math.sin(t * 1.7 + i * 0.95) * 0.65, sp.z);
+    ud.mistInst.setMatrixAt(i, _wfMat4.compose(_wfPos, _wfQuat, _wfScale.set(s * 1.35, s * 0.72, s * 1.15)));
+  }
+  ud.mistInst.instanceMatrix.needsUpdate = true;
+}
+
+export function emitOilRigPyro(s, t, arenas, dt, frozen) {
+  const ud = s.mesh.userData;
+  const sc = s.mesh.scale.x || 1;
+  if (ud.flareFlame) ud.flareFlame.visible = false;
+  if (ud.puffs?.[0]?.parent) ud.puffs[0].parent.visible = false;
+  if (!arenas?.pushPyroFlame || !ud.flareFlame || s.mesh.position.z < -260 || s.mesh.position.z > 34) return;
+  s.mesh.updateMatrix();
+  _pyroPos.copy(ud.flareFlame.position).applyMatrix4(s.mesh.matrix);
+  _pyroPos.y -= 1.85 * sc;
+  const f = { width: 1.85 * sc, height: 4.8 * sc, phase: t + s.mesh.position.x * 0.13, intensity: 1.05 };
+  arenas.pushPyroFlame(
+    _pyroPos,
+    Object.assign(f, { tiltX: 0.75 * sc, tiltZ: 0.3 * sc, heatTint: 0.92, alphaMul: 0.92 })
+  );
+  if (frozen || dt <= 0 || (ud._pyroSmokeAcc = (ud._pyroSmokeAcc || 0) + dt) < 0.085) return;
+  ud._pyroSmokeAcc = 0;
+  _pyroPos.y += 2.15 * sc;
+  const sm = { size: 1.45 * sc, growRate: 1.85, life: 1.55, heat: 0.14, alphaMul: 0.62, vx: 2.2, vy: 5.4 };
+  arenas.emitPyroSmoke?.(_pyroPos, Object.assign(sm, { spread: 0.85, jitter: 0.32 * sc, scrollMul: 0.94 }));
+  const sp = { speed: 6.5, upward: 9.5, life: 0.45, length: 0.38, width: 0.075, jitter: 0.35 * sc, hot: true };
+  arenas.emitPyroSparks?.(_pyroPos, 1, sp);
+}
+
+export function updateOilRigVisuals(s, t, arenas, dt, frozen) {
+  const ud = s.mesh.userData;
+  ud.strobe.visible = Math.sin(t * 4.5 + s.mesh.position.x) > 0.35;
+  if (arenas?.pushPyroFlame) return emitOilRigPyro(s, t, arenas, dt, frozen);
+  const fk = 0.82 + Math.sin(t * 27 + s.mesh.position.x) * 0.24 + Math.cos(t * 43) * 0.14;
+  ud.flareFlame.scale.set(0.9 + fk * 0.2, fk * 1.18, 0.9 + fk * 0.2);
+  for (let i = 0; i < ud.puffs.length; i++) {
+    const cyc = (t * 0.45 + i * 0.25) % 1;
+    [ud.puffs[i].position.y, ud.puffs[i].position.x] = [cyc * 9.0, cyc * 3.8];
+    ud.puffs[i].scale.setScalar(0.8 + cyc * 1.4);
+  }
+}
+
+export function animateRaftBuoyancy(s, t, wCtx) {
+  if ((wCtx?.jungleMix ?? 0) < 0.999) {
+    sampleSwell(s.mesh.position.x, s.mesh.position.z, t, wCtx);
+    s.mesh.position.y += _swell.dy * 0.9;
+    s.mesh.rotation.x = clamp(-_swell.slopeZ * 0.55, -0.26, 0.26) + (s.physTiltX || 0);
+    return void (s.mesh.rotation.z = clamp(_swell.slopeX * 0.55, -0.26, 0.26) + (s.physTiltZ || 0));
+  }
+  s.mesh.position.y += Math.sin(t * 2.5 + s.currPos.x) * 0.14;
+  s.mesh.rotation.x = s.physTiltX || 0;
+  s.mesh.rotation.z = Math.sin(t * 1.9 + s.currPos.z * 0.05) * 0.055 + (s.physTiltZ || 0);
+}
+
+export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
+  const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
+  if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, t, arenas, dt, frozen);
+  else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = t * 1.3;
+  else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, t);
+  else if (s.kind === 'raft') animateRaftBuoyancy(s, t, wCtx);
+  else if (s.physActive) [s.mesh.rotation.x, s.mesh.rotation.z] = [s.physTiltX || 0, s.physTiltZ || 0];
+  else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) s.mesh.rotation.x = s.mesh.rotation.z = 0;
+}
+
+export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, frozen, wCtx) {
+  const [phase, scrolling, thirdCam] = [
+    state?.fsm?.activePhase ?? 1,
+    Boolean(state?.bossApproachActive),
+    Boolean(state?.debugThirdCamActive),
+  ];
+  const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
+  for (const s of list) {
+    if (s.approachCleared) continue;
+    const inExt =
+      (phase === 1 || scrolling) &&
+      s.kind !== 'waterfall' &&
+      s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
+      s.currPos.z < maxZ;
+    if (!s.mesh.visible && !inExt) continue;
+    s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
+    animateSceneryProp(s, t, arenas, dt, frozen, wCtx);
+  }
+  const bd = list.bossBackdrop;
+  if (bd?.visible) {
+    if (scrolling && bd.userData.currZ !== undefined)
+      bd.position.z = lerp(bd.userData.prevZ ?? bd.userData.currZ, bd.userData.currZ, alpha);
+    updateWaterfallVisuals(bd.userData, t);
+  }
+  list.syncInstances?.({ camera: cam, phase, scrolling, thirdCam });
+}
+
+function animateAmazonEnemy(e, t, alpha = 1) {
+  const a = e.mesh.userData?.anim;
+  if (!a) return;
+  if (a.type === 'bird') {
+    const f =
+      e.wingFlap !== undefined
+        ? lerp(e.prevWingFlap ?? e.wingFlap, e.wingFlap, alpha)
+        : computeEnemyWingFlap(e, t);
+    [e.renderWingFlap, a.wingL.rotation.z, a.wingR.rotation.z] = [f, -f, f];
+  } else if (a.type === 'caiman') {
+    a.jawPivot.rotation.x = -(e.caimanJaw ?? 0.14 + Math.max(0, Math.sin(t * 5.2 + e.patternOffset)) * 0.34);
+  } else if (a.type === 'spider') {
+    const l = e.spiderLift !== undefined ? lerp(e.prevSpiderLift ?? e.spiderLift, e.spiderLift, alpha) : 0;
+    [a.coreSpinner.rotation.y, e.renderSpiderLift, a.legsPivot.position.y, a.legsPivot.rotation.x] = [
+      t * 3.6 + e.patternOffset,
+      l,
+      l * -0.26,
+      l * 0.24,
+    ];
+  } else if (a.type === 'gunship') [a.rotorL.rotation.z, a.rotorR.rotation.z] = [t * 18.0, -t * 18.0];
+}
+
+function applyEnemyRenderPose(e, alpha, t, wCtx) {
+  if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
+  e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
+  e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
+  computeEnemyIngress(
+    e,
+    e.age !== undefined ? Math.max(0, e.age - (1 - alpha) * FIXED_DT) : 0,
+    e.mesh.position.z,
+    _ingress
+  );
+  if (_ingress.active) {
+    e.mesh.position.set(
+      e.mesh.position.x + _ingress.dx,
+      e.mesh.position.y + _ingress.dy,
+      e.mesh.position.z + _ingress.dz
+    );
+    if (_ingress.pitch !== 0) e.mesh.quaternion.multiply(_ingressQuat.setFromAxisAngle(_xAxis, _ingress.pitch));
+  } else if (wCtx && wCtx.jungleMix < 0.999 && SURFACE_CRAFT_KINDS.has(e.kind)) {
+    sampleSwell(e.mesh.position.x, e.mesh.position.z, t, wCtx);
+    e.mesh.position.y += _swell.dy * 0.85;
+    _swellEuler.set(clamp(-_swell.slopeZ * 0.42, -0.22, 0.22), 0, clamp(_swell.slopeX * 0.42, -0.22, 0.22));
+    e.mesh.quaternion.multiply(_swellQuat.setFromEuler(_swellEuler));
+  }
+  e.mesh.scale.setScalar(
+    (e.baseScale || 1) * _ingress.scaleMul * (e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1)
+  );
+  animateAmazonEnemy(e, t, alpha);
+}
+
+function interpolateArenas(arenas, alpha, t, shipPos, cam, waterY, preset, smokeB, smokeO, wCtx) {
+  for (const pool of arenas.enemyPoolList)
+    for (let i = 0; i < pool.activeCount; i++)
+      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, t, wCtx);
+  const pPool = arenas.projectilePool;
+  for (let i = 0; i < pPool.activeCount; i++) {
+    const p = pPool.slots[pPool.activeIndices[i]];
+    p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
+  }
+  arenas.syncProjectileInstances?.();
+  arenas.syncFireballInstances?.(cam, waterY, preset, smokeB, smokeO);
+  updateGRingAnimations(t);
+  for (const pool of arenas.ringPoolList) {
+    for (let i = 0; i < pool.activeCount; i++) {
+      const r = pool.slots[pool.activeIndices[i]];
+      r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
+      computeRingIngress(
+        r,
+        r.age !== undefined ? Math.max(0, r.age - (1 - alpha) * FIXED_DT) : 0,
+        r.mesh.position.z,
+        _ingress
+      );
+      if (_ingress.active) r.mesh.position.z += _ingress.dz;
+      r.mesh.scale?.setScalar?.(_ingress.scaleMul);
+      r.mesh.userData?.setProximity?.(computeRingProximity(r.mesh.position, shipPos));
+    }
+  }
+  const dPool = arenas.debrisPool;
+  for (let i = 0; dPool && i < dPool.activeCount; i++) {
+    const d = dPool.slots[dPool.activeIndices[i]];
+    d.mesh.position.lerpVectors(d.prevPos, d.currPos, alpha);
+    d.mesh.quaternion.slerpQuaternions(d.prevQuat, d.currQuat, alpha);
+    d.mesh.scale.setScalar(d.scale || 1);
+  }
+}
+
+function syncSingleBossIngress(b, key, revealing, revealT) {
+  if (!b?.root) return;
+  const ud = b.root.userData;
+  if (!ud.baseRootPos) ud.baseRootPos = { x: b.root.position.x, y: b.root.position.y, z: b.root.position.z };
+  const base = ud.baseRootPos;
+  if (revealing && b.root.visible) {
+    computeBossIngress(key, revealT, _ingress);
+    if (_ingress.active)
+      return void (
+        b.root.position.set(base.x + _ingress.dx, base.y + _ingress.dy, base.z + _ingress.dz),
+        (ud._ingressApplied = true)
+      );
+  }
+  if (ud._ingressApplied) {
+    b.root.position.set(base.x, base.y, base.z);
+    ud._ingressApplied = false;
+  }
+}
+
+export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBoss = null) {
+  for (const b of [boss, canyonBoss, boaBoss]) {
+    const ud = b?.root?.userData;
+    if (!ud) continue;
+    if (ud._ingressApplied && ud.baseRootPos) {
+      b.root.position.set(ud.baseRootPos.x, ud.baseRootPos.y, ud.baseRootPos.z);
+      ud._ingressApplied = false;
+    }
+    if (ud._anchoredInterpApplied && b.currRootZ !== undefined) {
+      b.root.position.z = b.currRootZ;
+      ud._anchoredInterpApplied = false;
+    }
+  }
+}
+
+function emitGeneratorPyro(gen, gi, t, dt, frozen, arenas) {
+  if (gen.alive || !gen.group) return;
+  gen.group.getWorldPosition(_pyroPos);
+  const f = { width: 1.65, height: 4.2, phase: t + gi * 1.7, intensity: 1.12, tiltX: 0.4, tiltZ: 0.8 };
+  arenas.pushPyroFlame(_pyroPos, Object.assign(f, { heatTint: 1.0, alphaMul: 0.9 }));
+  if (frozen || dt <= 0 || (gen._pyroAcc = (gen._pyroAcc || 0) + dt) < 0.18) return;
+  gen._pyroAcc = 0;
+  _pyroPos.y += 2.2;
+  arenas.emitPyroSmoke?.(_pyroPos, {
+    size: 1.55,
+    growRate: 2.0,
+    life: 1.45,
+    heat: 0.34,
+    alphaMul: 0.72,
+    vy: 4.2,
+    spread: 2.0,
+  });
+  arenas.emitPyroSparks?.(_pyroPos, 3, { speed: 14, upward: 11, life: 0.55, length: 0.6, width: 0.1, hot: true });
+}
+
+function syncCameraFocal(cam, nextFocal) {
+  const [prev, prevAsp] = [cam.userData?._appliedFocal, cam.userData?._appliedAspect];
+  const sameAsp = prevAsp === undefined || Math.abs(cam.aspect - prevAsp) <= 1e-4;
+  if (prev !== undefined && sameAsp && Math.abs(nextFocal - prev) <= CAMERA_LIMITS.focalUpdateEps) return;
+  cam.setFocalLength(nextFocal);
+  if (cam.userData) Object.assign(cam.userData, { _appliedFocal: nextFocal, _appliedAspect: cam.aspect });
+}
+
+function syncBossesAndPyro(state, alpha, t, dt, frozen, arenas, boss, canyonBoss, boaBoss) {
+  const anc = Boolean(state.bossApproachActive);
+  for (const [b, on] of [
+    [boss, anc && state.level === 1],
+    [canyonBoss, anc && state.level === 2],
+  ]) {
+    if (b?.root && on && b.root.visible && b.currRootZ !== undefined) {
+      b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
+      b.root.userData._anchoredInterpApplied = true;
+    }
+  }
+  const rev = !state.debugBossIngressOff && state.fsm?.current === GAME_STATE.BOSS_REVEAL && state.level === 3;
+  syncSingleBossIngress(boaBoss, 'boa', rev, state.bossRevealT ?? 1);
+  if (!frozen && dt > 0) arenas.stepPyroContinuous?.(dt, state.worldSpeed ?? 0, state.plateauY || 0);
+  if (!arenas?.pushPyroFlame) return;
+  for (const b of [boss, canyonBoss, boaBoss]) {
+    const gens = b?.shieldGens || b?.generators;
+    if (!b?.root?.visible || !gens?.length) continue;
+    for (let gi = 0; gi < gens.length; gi++) emitGeneratorPyro(gens[gi], gi, t, dt, frozen, arenas);
+  }
+}
+
+export function applyInterpolatedTransforms(a) {
+  const { alpha, liveTime, state, kin, arwing, camera, orbitControls, sceneryList, speedLines, arenas } = a;
+  const [dt, rCam] = [a.renderDt || 0, a.renderCamera || camera];
+  updateArwingVisuals(arwing, kin, state, clamp((state.worldSpeed - 30) / 72, 0.2, 1.5), alpha, liveTime, dt);
+  if (a.ringCollectVfx)
+    applyRingInfusionToShip(arwing, a.ringCollectVfx.update(dt, arwing.shipRoot.position), state, liveTime);
+  else if (arwing?.energyShell?.mesh) arwing.energyShell.mesh.visible = false;
+  const frozen = getStateCaps(state.fsm.current).simFrozen;
+  if (!frozen) {
+    camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
+    addLerpOff(camera.position, kin.camPrevShake, kin.camShake, alpha);
+    camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
+    syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
+  } else orbitControls.update();
+  updateSpeedLines(speedLines, state, liveTime, alpha);
+  const activeScenery =
+    state.level === 3 && a.jungleSceneryList?.length
+      ? a.jungleSceneryList
+      : state.level === 2 && a.canyonSceneryList?.length
+        ? a.canyonSceneryList
+        : sceneryList;
+  Object.assign(_waterCtx, {
+    scrollZ: lerp(state.prevWorldScrollZ ?? state.worldScrollZ ?? 0, state.worldScrollZ ?? 0, alpha),
+    biomeMix: state.biomeMix || 0,
+  });
+  Object.assign(_waterCtx, {
+    jungleMix: state.jungleMix || 0,
+    swellTime: SHARED_WATER_UNIFORMS.uSwellTime.value || liveTime,
+    swellHeight: SHARED_WATER_UNIFORMS.uSwellHeight.value,
+  });
+  updateSceneryVisuals(activeScenery, alpha, liveTime, rCam, state, arenas, dt, frozen, _waterCtx);
+  syncBossesAndPyro(state, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
+  interpolateArenas(
+    arenas,
+    alpha,
+    liveTime,
+    arwing?.shipRoot?.position || null,
+    rCam,
+    state.plateauY || 0,
+    a.preset ?? null,
+    a.smokeBrightness ?? null,
+    a.smokeOpacity ?? null,
+    _waterCtx
+  );
+  return activeScenery;
+}

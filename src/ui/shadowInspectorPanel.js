@@ -1,4 +1,4 @@
-import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../app/debugClock.js';
+import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../core/debugClockSpecs.js';
 import { el, mkBtn, mkBtnGroup, mkSlider, setBtnActive, mkSectionTitle, mkRow } from './inspectorDom.js';
 
 const ROLE_LEGEND_ITEMS = [

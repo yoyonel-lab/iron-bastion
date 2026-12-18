@@ -150,7 +150,6 @@ export default [
   },
   {
     files: ['src/ui/**/*.js'],
-    ignores: ['src/ui/shadowInspectorPanel.js'],
     rules: {
       'no-restricted-imports': [
         'error',
