@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.29.0] - 2026-12-18
+
+### Features
+
+- **graphics**: POM AAA shader, R8 clearRect fix, CC0 S1–S3 photogrammetry & seamless cylinder UVs (#144) (`fd21804`)
+
+### Documentation
+
+- **diataxis**: sync boot IBUV/IBTX, ADR-0020, POM AAA CC0, DASHR R&D figures & README (#143) (`0d45679`)
 ## [0.28.2] - 2026-12-17
 
 ### Performance
