@@ -49,6 +49,28 @@ TEXTURE_SETS = [
         "quality_normal": 92,
         "quality_ormh": 88,
     },
+    {
+        "out_prefix": "bark_s3",
+        "polyhaven_id": "tree_bark_03",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 152,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "mossrock_s3",
+        "polyhaven_id": "aerial_rocks_02",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 148,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
 ]
 
 

@@ -167,6 +167,7 @@ function readTexChannelR8(img, w, h, ch) {
   if (img.data && img.data.length >= count * 4) return readChannelBytes(img.data, count, ch);
   const ctx = getReadbackCtx(w, h);
   if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return null;
+  ctx.clearRect?.(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
   return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
 }

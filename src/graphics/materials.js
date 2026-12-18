@@ -127,13 +127,15 @@ export function syncAoUniforms(settings, aoDebug = null) {
   if (aoDebug !== null) SHARED_AO_UNIFORMS.uAoDebug.value = aoDebug ? 1.0 : 0.0;
 }
 
+export const DEFAULT_POM_SCALE = 0.042;
+
 const RELIEF_FRAG_PARS = `#include <common>
 uniform sampler2D uReliefHeightMap;uniform float uParallaxScale,uReliefScaleMult,uReliefDetail;uniform vec3 uReliefSunDir;varying vec2 vReliefUv;
 #ifdef USE_RELIEF
 varying float vReliefFade;varying vec3 vReliefSunView;
 mat3 buildCotangentFrame(vec3 N,vec3 p,vec2 uv){vec3 dp1=dFdx(p),dp2=dFdy(p),dp2p=cross(dp2,N),dp1p=cross(N,dp1);vec2 du1=dFdx(uv),du2=dFdy(uv);vec3 T=dp2p*du1.x+dp1p*du2.x,B=dp2p*du1.y+dp1p*du2.y;float im=inversesqrt(max(dot(T,T),dot(B,B))+1e-6);return mat3(T*im,B*im,N);}
-vec3 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001)return vec3(baseUv,0.0);vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/max(abs(vt.z),0.28)*(effScale*distFade);float nSteps=clamp(mix(10.0,4.0,abs(vt.z))*mix(0.45,1.0,distFade),3.0,10.0),ld=1.0/nSteps;vec2 dUv=maxOff*ld,cUv=baseUv;float cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r,pH=cH;for(int i=0;i<10;i++){if(cL>=cH)break;pH=cH;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r;cL+=ld;}float aD=cH-cL,bD=pH-(cL-ld),w=clamp(aD/(aD-bD+1e-5),0.0,1.0);return vec3(mix(cUv,cUv-dUv,w),mix(cH,pH,w));}
-float traceReliefShadow(vec2 rUv,float startDepth,mat3 TBN,vec3 Lview,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001||startDepth<=0.02)return 1.0;vec3 lt=vec3(dot(TBN[0],Lview),dot(TBN[1],Lview),dot(TBN[2],Lview));if(lt.z<=0.05)return 1.0;vec2 stepUv=(lt.xy/max(lt.z,0.32))*(effScale*distFade)*0.25*startDepth;float occ=0.0;for(int i=1;i<=4;i++){float fi=float(i)*0.25;float sH=1.0-textureLod(uReliefHeightMap,rUv+stepUv*float(i),0.0).r;float diff=(startDepth-fi*startDepth)-sH;if(diff>0.015)occ=max(occ,diff*(1.25-fi*0.6)*3.2);}return mix(1.0,clamp(1.0-occ,0.42,1.0),distFade);}
+vec3 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001)return vec3(baseUv,0.0);vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/(abs(vt.z)+0.35)*(effScale*distFade);float nSteps=clamp(mix(16.0,8.0,abs(vt.z))*mix(0.5,1.0,distFade),6.0,16.0),ld=1.0/nSteps;vec2 dUv=maxOff*ld,cUv=baseUv-maxOff*0.5;float cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r;for(int i=0;i<16;i++){if(cL>=cH)break;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).r;cL+=ld;}vec2 loUv=cUv-dUv,hiUv=cUv;float loL=cL-ld,hiL=cL,midH=cH;for(int j=0;j<3;j++){vec2 mUv=0.5*(loUv+hiUv);float midL=0.5*(loL+hiL);midH=1.0-textureLod(uReliefHeightMap,mUv,0.0).r;if(midL>=midH){hiUv=mUv;hiL=midL;}else{loUv=mUv;loL=midL;}}return vec3(0.5*(loUv+hiUv),midH);}
+float traceReliefShadow(vec2 rUv,float startDepth,mat3 TBN,vec3 Lview,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001||startDepth<=0.02)return 1.0;vec3 lt=vec3(dot(TBN[0],Lview),dot(TBN[1],Lview),dot(TBN[2],Lview));if(lt.z<=0.05)return 1.0;vec2 stepUv=(lt.xy/(lt.z+0.25))*(effScale*distFade)*(startDepth/6.0);float occ=0.0;for(int i=1;i<=6;i++){float fi=float(i)/6.0;float sH=1.0-textureLod(uReliefHeightMap,rUv+stepUv*float(i),0.0).r;float diff=startDepth*(1.0-fi)-sH;if(diff>0.01)occ=max(occ,diff*(1.4-fi*0.65)*4.2);}return mix(1.0,clamp(1.0-occ,0.20,1.0),distFade);}
 #endif`;
 
 const RELIEF_MAP_FRAG = `#ifdef USE_RELIEF
@@ -271,7 +273,7 @@ const buildAoMapFrag = (
   wLit
 ) => `float _staticShadow=evalStaticShadowFactor(vStaticShadowPos,vStaticShadowNorm,vStaticShadowDist);float _geoSunVis=smoothstep(-0.04,0.14,dot(normalize(vStaticShadowNorm+vec3(0.0,1e-5,0.0)),uStaticShadowSunDir));float _directSunVis=evalDirectSunVisibility( _staticShadow )*_geoSunVis;float _indirectSpecShadowOcc=mix(${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)},1.0,_directSunVis);
 #ifdef USE_RELIEF
-reflectedLight.directDiffuse *= _staticShadow * _geoSunVis * reliefSelfShadow;reflectedLight.directSpecular *= _directSunVis * reliefSelfShadow;
+reflectedLight.directDiffuse *= _staticShadow * _geoSunVis * reliefSelfShadow;reflectedLight.directSpecular *= _directSunVis * reliefSelfShadow;reflectedLight.indirectDiffuse *= mix(0.68, 1.0, reliefSelfShadow);
 #else
 reflectedLight.directDiffuse *= _staticShadow * _geoSunVis;reflectedLight.directSpecular *= _directSunVis;
 #endif
@@ -473,15 +475,22 @@ function createJungleMistMat() {
 }
 
 const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.62 };
+const BARK_EXTRA = { normalScale: [1.5, 1.5], pomScaleMult: 1.5, envMapIntensity: 0.62 };
+const MOSS_ROCK_EXTRA = {
+  normalScale: [1.45, 1.45],
+  pomScaleMult: 1.5,
+  detailNormal: true,
+  envMapIntensity: 0.62,
+};
 const CANYON_ROCK_EXTRA = {
   vertexColors: true,
   normalScale: [1.35, 1.35],
-  pomScaleMult: 2.2,
+  pomScaleMult: 1.4,
   detailNormal: true,
   envMapIntensity: 0.65,
 };
 const PBR_EXTRAS = {
-  reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
+  reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 1.5, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
   radarBastionMat: { vertexColors: true, normalScale: [1.25, 1.25] },
   radomeMat: { vertexColors: true, normalScale: [0.85, 0.85], envMapIntensity: 0.88 },
@@ -502,29 +511,29 @@ const PBR_EXTRAS = {
   jungleCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   jungleCanopyMidMat: MATTE_ORGANIC_EXTRA,
   jungleCanopySunMat: MATTE_ORGANIC_EXTRA,
-  jungleTrunkMat: MATTE_ORGANIC_EXTRA,
-  jungleSnagMat: MATTE_ORGANIC_EXTRA,
-  jungleMossRockMat: MATTE_ORGANIC_EXTRA,
+  jungleTrunkMat: BARK_EXTRA,
+  jungleSnagMat: BARK_EXTRA,
+  jungleMossRockMat: MOSS_ROCK_EXTRA,
   jungleEarthMat: MATTE_ORGANIC_EXTRA,
   jungleGrassMat: MATTE_ORGANIC_EXTRA,
   woodPlankMat: MATTE_ORGANIC_EXTRA,
   thatchRoofMat: MATTE_ORGANIC_EXTRA,
   isletEarthMat: MATTE_ORGANIC_EXTRA,
   isletGrassMat: MATTE_ORGANIC_EXTRA,
-  isletTrunkMat: MATTE_ORGANIC_EXTRA,
+  isletTrunkMat: BARK_EXTRA,
   isletCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   isletCanopyMidMat: MATTE_ORGANIC_EXTRA,
   isletCanopySunMat: MATTE_ORGANIC_EXTRA,
   carbetEarthMat: MATTE_ORGANIC_EXTRA,
   carbetGrassMat: MATTE_ORGANIC_EXTRA,
-  carbetTrunkMat: MATTE_ORGANIC_EXTRA,
-  raftTrunkMat: MATTE_ORGANIC_EXTRA,
+  carbetTrunkMat: BARK_EXTRA,
+  raftTrunkMat: BARK_EXTRA,
   raftPlankMat: MATTE_ORGANIC_EXTRA,
   raftThatchMat: MATTE_ORGANIC_EXTRA,
   archCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   archCanopyMidMat: MATTE_ORGANIC_EXTRA,
   archCanopySunMat: MATTE_ORGANIC_EXTRA,
-  waterfallRockMat: MATTE_ORGANIC_EXTRA,
+  waterfallRockMat: MOSS_ROCK_EXTRA,
   waterfallCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   waterfallCanopyMidMat: MATTE_ORGANIC_EXTRA,
   waterfallCanopySunMat: MATTE_ORGANIC_EXTRA,

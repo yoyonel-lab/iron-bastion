@@ -170,6 +170,7 @@ function buildWorldEntities(gfx, deferSectors = false) {
     }
     if (lvl === 3) {
       gfx.hydrateDeferredTextures?.();
+      gfx.hydrateJunglePhotogrammetry?.();
       gfx.bindS3EnemiesBakedAo?.(getS3EnemyBakedAoMaterials(textures));
     }
     const target = lvl === 2 ? canyonSceneryList : jungleSceneryList;
