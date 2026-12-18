@@ -12,7 +12,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "assets-src" / "textures"
@@ -248,14 +248,17 @@ def pack_set(spec: dict) -> None:
         ormh_path,
         format="WEBP",
         quality=spec["quality_ormh"],
+        alpha_quality=100,
         method=6,
     )
     with Image.open(ormh_path) as chk:
         if chk.mode != "RGBA":
             raise RuntimeError(f"{ormh_path.name} missing alpha height channel (mode={chk.mode})")
-        lo, hi = chk.split()[3].getextrema()
-        if hi - lo < 64:
-            raise RuntimeError(f"{ormh_path.name} height channel collapsed ({lo}..{hi})")
+        h_ch = chk.split()[3]
+        lo, hi = h_ch.getextrema()
+        std = ImageStat.Stat(h_ch).stddev[0]
+        if hi - lo < 64 or std < 8.0:
+            raise RuntimeError(f"{ormh_path.name} height channel collapsed ({lo}..{hi}, std={std:.1f})")
 
     sizes = [f"{p.name}={p.stat().st_size / 1024:.1f}KB" for p in sorted(OUT_ROOT.glob(f"{prefix}_*.webp"))]
     print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))

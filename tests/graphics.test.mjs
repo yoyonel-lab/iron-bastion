@@ -92,6 +92,9 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
   assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,0.0).r'));
   assert.ok(mockShader.fragmentShader.includes('mix(16.0,8.0,abs(vt.z))'));
   assert.ok(mockShader.fragmentShader.includes('baseUv-maxOff*0.5'));
+  assert.ok(mockShader.fragmentShader.includes('for(int j=0;j<4;j++)'));
+  assert.ok(mockShader.fragmentShader.includes('_rLod=log2('));
+  assert.ok(mockShader.fragmentShader.includes('_rFade>=0.35'));
   assert.ok(mockShader.fragmentShader.includes('1.0/nSteps'));
   assert.equal(mockShader.fragmentShader.includes('uReliefHeightMap,cUv,0.0).a'), false);
   assert.ok(mockShader.fragmentShader.includes('horizonIgn'));
