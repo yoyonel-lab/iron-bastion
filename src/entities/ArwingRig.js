@@ -159,9 +159,21 @@ const CLEARCOAT_BY_FINISH = Object.freeze({
   SATIN: Object.freeze([0.9, 0.05]),
   METALLIC: Object.freeze([1.0, 0.03]),
 });
+// Coupled to rig geometry: nozzle lathe (z=1.96) + thruster petals (z=2.44), excluding swept wing RCS (|x|=2.86).
+export const ARWING_NOZZLE_MASK = Object.freeze({
+  Z_MIN: 1.92,
+  Z_MAX: 2.52,
+  R_MIN: 0.46,
+  R_MAX: 0.66,
+  OX_Z_MIN: 2.05,
+  OX_Z_MAX: 2.55,
+  LIP_Z_MIN: 2.14,
+  LIP_Z_MAX: 2.64,
+});
 
 function applyNozzleThermalShader(mat, uBoostHeat) {
   const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
+  const { Z_MIN, Z_MAX, R_MIN, R_MAX, OX_Z_MIN, OX_Z_MAX, LIP_Z_MIN, LIP_Z_MAX } = ARWING_NOZZLE_MASK;
   mat.onBeforeCompile = (sh, r) => {
     if (prev) prev.call(mat, sh, r);
     sh.uniforms.uBoostHeat = uBoostHeat;
@@ -172,7 +184,7 @@ function applyNozzleThermalShader(mat, uBoostHeat) {
       .replace('#include <common>', '#include <common>\nuniform float uBoostHeat;\nvarying vec3 vNozzlePos;')
       .replace(
         '#include <opaque_fragment>',
-        'float _nz = smoothstep(1.92, 2.52, vNozzlePos.z) * (1.0 - smoothstep(0.46, 0.66, length(vNozzlePos.xy)));\nif (_nz > 0.001) {\n  float _ox = smoothstep(2.05, 2.55, vNozzlePos.z) * (1.0 - smoothstep(0.46, 0.66, length(vNozzlePos.xy)));\n  outgoingLight += mix(vec3(0.28, 0.44, 0.88), vec3(0.74, 0.42, 0.16), _ox) * _ox * 0.22;\n  float _heat = _nz * clamp(uBoostHeat, 0.0, 1.0);\n  float _lip = smoothstep(2.14, 2.64, vNozzlePos.z);\n  outgoingLight += mix(vec3(1.25, 0.36, 0.05), vec3(2.2, 0.92, 0.32), _lip) * _heat * _heat * 1.25;\n}\n#include <opaque_fragment>'
+        `float _nz = smoothstep(${Z_MIN}, ${Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\nif (_nz > 0.001) {\n  float _ox = smoothstep(${OX_Z_MIN}, ${OX_Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\n  outgoingLight += mix(vec3(0.28, 0.44, 0.88), vec3(0.74, 0.42, 0.16), _ox) * _ox * 0.22;\n  float _heat = _nz * clamp(uBoostHeat, 0.0, 1.0);\n  float _lip = smoothstep(${LIP_Z_MIN}, ${LIP_Z_MAX}, vNozzlePos.z);\n  outgoingLight += mix(vec3(1.25, 0.36, 0.05), vec3(2.2, 0.92, 0.32), _lip) * _heat * _heat * 1.25;\n}\n#include <opaque_fragment>`
       );
   };
   mat.customProgramCacheKey = () => 'arwing-part-dmg-v2-explo-v1-nozzle-v1';
@@ -870,15 +882,19 @@ function createPbrController(mats, { lowPreset = false, uBoostMix = null } = {})
   let [curEnv, curLod, dbg, saved, low, lastFinishKey] = [null, -1, false, null, Boolean(lowPreset), 'SATIN'];
   const syncPhysicalQuality = () => {
     const [cc, ccr] = low ? [0, 0.45] : CLEARCOAT_BY_FINISH[lastFinishKey] || CLEARCOAT_BY_FINISH.SATIN;
+    // Hull material class (MeshStandard vs MeshPhysical) is frozen at boot to keep MOBILE program count low.
     for (const m of [mats.whiteMat, mats.blueMat]) {
       if (!m?.isMeshPhysicalMaterial) continue;
       m.clearcoat = cc;
       m.clearcoatRoughness = ccr;
     }
     if (mats.glassMat?.isMeshPhysicalMaterial) {
-      mats.glassMat.iridescence = low ? 0 : 1.0;
+      const nextIr = low ? 0 : 1.0;
+      const irFlipped = mats.glassMat.iridescence > 0 !== nextIr > 0;
+      mats.glassMat.iridescence = nextIr;
       mats.glassMat.metalness = low ? 0.14 : 0.48;
       mats.glassMat.envMapIntensity = low ? 1.6 : 2.35;
+      if (irFlipped) mats.glassMat.needsUpdate = true;
     }
   };
   const capture = () =>

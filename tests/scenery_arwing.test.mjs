@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createArwingRig, createArwingDebrisGeometries, ARWING_PART_INDEX } from '../src/entities/ArwingRig.js';
+import {
+  createArwingRig,
+  createArwingDebrisGeometries,
+  ARWING_PART_INDEX,
+  ARWING_NOZZLE_MASK,
+} from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { buildLoftedHull, mergeColoredGeometry } from '../src/entities/loft.js';
 
@@ -71,12 +76,25 @@ test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs,
   assert.equal(rig.rollSpinPivot.children[5].material.normalMap, tex);
 
   const mobileRig = createArwingRig({ arwingWhiteMap: tex, arwingBlueMap: tex }, { preset: 'MOBILE' });
+  const mobileCanopy = mobileRig.rollSpinPivot.children[8].material;
   assert.equal(mobileRig.rollSpinPivot.children[0].material.isMeshPhysicalMaterial, undefined);
   assert.equal(
     mobileRig.rollSpinPivot.children[0].material.customProgramCacheKey(),
     'arwing-part-dmg-v2-explo-v1'
   );
-  assert.equal(mobileRig.rollSpinPivot.children[8].material.iridescence, 0);
+  assert.equal(mobileCanopy.iridescence, 0);
+  // Hot upgrade MOBILE -> HIGH recompiles canopy USE_IRIDESCENCE; hull class stays frozen at boot.
+  const prevCanopyVer = mobileCanopy.version;
+  mobileRig.setQualityPreset('HIGH');
+  assert.equal(mobileCanopy.iridescence, 1.0);
+  assert.ok(mobileCanopy.version > prevCanopyVer, 'glassMat.needsUpdate must trigger on USE_IRIDESCENCE flip');
+  assert.equal(mobileRig.rollSpinPivot.children[0].material.isMeshPhysicalMaterial, undefined);
+  const frameGeo = rig.rollSpinPivot.children[5].geometry;
+  frameGeo.computeBoundingBox();
+  assert.ok(
+    frameGeo.boundingBox.max.z >= ARWING_NOZZLE_MASK.Z_MAX,
+    'frameMat merged geometry must cover ARWING_NOZZLE_MASK.Z_MAX'
+  );
   const depthSh = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>' };
   rig.rollSpinPivot.children[0].customDepthMaterial.onBeforeCompile(depthSh);
   assert.ok(depthSh.vertexShader.includes('uPartHealth'));
