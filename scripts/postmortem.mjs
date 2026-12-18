@@ -8,6 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { aggregateSessions, analyzeTranscript, formatPostmortemMarkdown } from './lib/postmortem_analyzer.mjs';
+import { analyzeCodebase, analyzeGitRef, diffGraphs } from './lib/coherence_analyzer.mjs';
+
+const DEFAULT_COHERENCE_PRE = '/tmp/iron-bastion-coherence-pre.json';
 
 function readFlag(argv, flag, fallback = null) {
   const idx = argv.indexOf(flag);
@@ -99,6 +102,21 @@ function formatHistoryMarkdown(agg, reports) {
   return lines.join('\n');
 }
 
+function resolveCoherenceDiff(argv) {
+  const force = hasFlag(argv, '--with-coherence');
+  const prePath = readFlag(argv, '--coherence-pre', DEFAULT_COHERENCE_PRE);
+  const hasPreFile = fs.existsSync(prePath);
+  if (!force && !hasPreFile) return null;
+  try {
+    const rootDir = process.cwd();
+    const before = hasPreFile ? JSON.parse(fs.readFileSync(prePath, 'utf8')) : analyzeGitRef(rootDir, 'HEAD');
+    const after = analyzeCodebase({ rootDir });
+    return diffGraphs(before, after);
+  } catch {
+    return null;
+  }
+}
+
 function main() {
   const argv = process.argv.slice(2);
   const explicitFile = readFlag(argv, '--file');
@@ -109,10 +127,14 @@ function main() {
   const limit = Math.max(1, Number.parseInt(readFlag(argv, '--limit', '15'), 10) || 15);
   const brainDir = resolveBrainDir(argv);
   const repoHint = path.basename(process.cwd());
+  const coherenceDiff = resolveCoherenceDiff(argv);
 
   if (explicitFile) {
     const records = parseJsonlFile(explicitFile);
-    const report = analyzeTranscript(records, { sessionId: path.basename(path.dirname(explicitFile)) });
+    const report = analyzeTranscript(records, {
+      sessionId: path.basename(path.dirname(explicitFile)),
+      coherenceDiff,
+    });
     const output = asJson ? JSON.stringify(report, null, 2) : formatPostmortemMarkdown(report);
     if (outPath) {
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -148,7 +170,7 @@ function main() {
     console.error(`Session "${explicitId}" not found in ${brainDir}`);
     process.exit(1);
   }
-  const report = analyzeTranscript(parseJsonlFile(target.path), { sessionId: target.id });
+  const report = analyzeTranscript(parseJsonlFile(target.path), { sessionId: target.id, coherenceDiff });
   const output = asJson ? JSON.stringify(report, null, 2) : formatPostmortemMarkdown(report);
   if (outPath) {
     fs.mkdirSync(path.dirname(outPath), { recursive: true });

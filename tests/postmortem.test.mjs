@@ -9,6 +9,7 @@ import {
   DOMAINS,
   aggregateSessions,
   analyzeTranscript,
+  buildCoherenceCoupling,
   classifyDomains,
   formatPostmortemMarkdown,
   redactLocalPaths,
@@ -273,7 +274,62 @@ test('CLI scripts/postmortem.mjs runs end-to-end on --file, --history and --json
     );
     assert.match(histOut, /Post-Mortem Multi-Sessions Iron Bastion \(1 sessions/);
     assert.match(histOut, /CI\/INFRA\/ADB/);
+
+    const cohOut = execFileSync(
+      process.execPath,
+      [
+        'scripts/postmortem.mjs',
+        '--file',
+        file,
+        '--with-coherence',
+        '--coherence-pre',
+        path.join(tmpDir, 'missing.json'),
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.match(cohOut, /## 6\. Cohérence Topologique/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('postmortem coherence coupling detects borrowed speed alert (< -0.02), improvement & neutral', () => {
+  assert.equal(buildCoherenceCoupling(null), null);
+
+  const regDiff = {
+    deltaCStruct: -0.045,
+    deltaWalkCostTouched: 1.25,
+    touchedCount: 4,
+    metrics: [
+      { name: 'C_struct', before: 0.3132, after: 0.2682, delta: -0.045 },
+      { name: 'Cycles_SCC', before: 0, after: 1, delta: 1 },
+      { name: 'DAG_Violations', before: 0, after: 0, delta: 0 },
+    ],
+  };
+  const repReg = analyzeTranscript([], { sessionId: 'coh-reg', coherenceDiff: regDiff });
+  assert.equal(repReg.coherence.borrowedSpeedAlert, true);
+  assert.equal(repReg.coherence.status, 'vitesse empruntée à la décohérence');
+  assert.ok(repReg.recommendations.agentTips.some((t) => /vitesse empruntée à la décohérence/.test(t)));
+  const mdReg = formatPostmortemMarkdown(repReg);
+  assert.match(mdReg, /## 6\. Cohérence Topologique/);
+  assert.match(mdReg, /vitesse empruntée à la décohérence/);
+
+  const progDiff = {
+    deltaCStruct: 0.032,
+    deltaWalkCostTouched: -0.5,
+    touchedCount: 2,
+    metrics: [
+      { name: 'C_struct', before: 0.3, after: 0.332, delta: 0.032 },
+      { name: 'Cycles_SCC', before: 0, after: 0, delta: 0 },
+      { name: 'DAG_Violations', before: 0, after: 0, delta: 0 },
+    ],
+  };
+  const cProg = buildCoherenceCoupling(progDiff, { totalEdits: 5 });
+  assert.equal(cProg.borrowedSpeedAlert, false);
+  assert.equal(cProg.status, 'vélocité cohérente');
+  assert.equal(cProg.verdict, 'Progression (+)');
+
+  const cNeut = buildCoherenceCoupling({ deltaCStruct: 0.001, metrics: [] }, { totalEdits: 1 });
+  assert.equal(cNeut.status, 'topologie stable');
+  assert.equal(cNeut.verdict, 'Neutre (=)');
 });
