@@ -9,7 +9,7 @@ import {
   waitUntil,
 } from './lib/cdp.mjs';
 
-const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
+const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e/touch';
 const LANDSCAPE = { width: 844, height: 390, mobile: true, touch: true };
 const PORTRAIT = { width: 390, height: 844, mobile: true, touch: true };
 

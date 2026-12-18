@@ -13,7 +13,7 @@ import {
 } from './lib/cdp.mjs';
 import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
 
-const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
+const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e/verify';
 const DESKTOP = { width: 1280, height: 720, mobile: false, touch: false };
 
 const STATE_SUMMARY = `(() => ({

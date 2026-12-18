@@ -215,18 +215,40 @@ describe('build_coherence_history generator', () => {
     assert.equal(listPreTagMilestones(REPO_ROOT, '', 0).length, 0);
   });
 
-  it('runs build_coherence_history CLI with --out and --limit into a temp file', () => {
+  it('runs build_coherence_history CLI with --root, --out and --limit into a temp file', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ibcg-cli-'));
     try {
+      const fixtureRepo = path.join(tmpDir, 'repo');
+      fs.mkdirSync(path.join(fixtureRepo, 'src', 'core'), { recursive: true });
+      fs.writeFileSync(path.join(fixtureRepo, 'src', 'core', 'a.js'), 'export const A = 1;\n', 'utf8');
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      };
+      execFileSync('git', ['init', '-q'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['add', '.'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['tag', 'v0.1.0'], { cwd: fixtureRepo, env: gitEnv });
+      fs.writeFileSync(
+        path.join(fixtureRepo, 'src', 'core', 'b.js'),
+        "import { A } from './a.js';\nexport const B = A;\n",
+        'utf8'
+      );
+      execFileSync('git', ['add', '.'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['commit', '-q', '-m', 'add b'], { cwd: fixtureRepo, env: gitEnv });
+
       const outPath = path.join(tmpDir, 'out.bin');
       const stdout = execFileSync(
         process.execPath,
-        ['scripts/build_coherence_history.mjs', '--limit', '2', '--out', outPath],
+        ['scripts/build_coherence_history.mjs', '--root', fixtureRepo, '--limit', '2', '--out', outPath],
         { encoding: 'utf8' }
       );
       const meta = JSON.parse(stdout.trim());
       assert.equal(meta.ok, true);
-      assert.ok(meta.snapshots >= 1 && meta.snapshots <= 2, `expected 1..2 snapshots, got ${meta.snapshots}`);
+      assert.equal(meta.snapshots, 2);
       assert.ok(fs.existsSync(outPath));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

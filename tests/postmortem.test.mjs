@@ -275,6 +275,20 @@ test('CLI scripts/postmortem.mjs runs end-to-end on --file, --history and --json
     assert.match(histOut, /Post-Mortem Multi-Sessions Iron Bastion \(1 sessions/);
     assert.match(histOut, /CI\/INFRA\/ADB/);
 
+    const fixtureRepo = path.join(tmpDir, 'repo');
+    fs.mkdirSync(path.join(fixtureRepo, 'src', 'core'), { recursive: true });
+    fs.writeFileSync(path.join(fixtureRepo, 'src', 'core', 'a.js'), 'export const A = 1;\n', 'utf8');
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    execFileSync('git', ['init', '-q'], { cwd: fixtureRepo, env: gitEnv });
+    execFileSync('git', ['add', '.'], { cwd: fixtureRepo, env: gitEnv });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: fixtureRepo, env: gitEnv });
+
     const cohOut = execFileSync(
       process.execPath,
       [
@@ -282,6 +296,8 @@ test('CLI scripts/postmortem.mjs runs end-to-end on --file, --history and --json
         '--file',
         file,
         '--with-coherence',
+        '--root',
+        fixtureRepo,
         '--coherence-pre',
         path.join(tmpDir, 'missing.json'),
       ],

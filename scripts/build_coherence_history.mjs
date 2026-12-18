@@ -163,7 +163,10 @@ export function buildCoherenceHistory(rootDir, { refs = null } = {}) {
 
 function main() {
   const t0 = performance.now();
-  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const rootIdx = process.argv.indexOf('--root');
+  const rootDir =
+    rootIdx >= 0 && process.argv[rootIdx + 1] ? path.resolve(process.argv[rootIdx + 1]) : defaultRoot;
   const outIdx = process.argv.indexOf('--out');
   const outPath =
     outIdx >= 0 && process.argv[outIdx + 1]

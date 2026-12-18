@@ -11,7 +11,15 @@ const DEFAULT_SVG = '/tmp/iron-bastion-coherence-diff.svg';
 
 function parseArgs(argv) {
   const cmd = argv[0] || 'report';
-  const flags = { json: false, strict: false, includeScripts: false, withCochange: false, base: null, out: null };
+  const flags = {
+    json: false,
+    strict: false,
+    includeScripts: false,
+    withCochange: false,
+    base: null,
+    out: null,
+    root: null,
+  };
   const positional = [];
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
@@ -21,6 +29,7 @@ function parseArgs(argv) {
     else if (a === '--with-cochange') flags.withCochange = true;
     else if (a === '--base' && argv[i + 1]) flags.base = argv[++i];
     else if (a === '--out' && argv[i + 1]) flags.out = argv[++i];
+    else if (a === '--root' && argv[i + 1]) flags.root = path.resolve(argv[++i]);
     else positional.push(a);
   }
   return { cmd, flags, positional };
@@ -34,7 +43,7 @@ function loadBaseGraph(baseArg, opts) {
     return JSON.parse(fs.readFileSync(DEFAULT_SNAP, 'utf8'));
   }
   const ref = baseArg || 'origin/main';
-  return analyzeGitRef(ROOT, ref, opts);
+  return analyzeGitRef(opts.rootDir || ROOT, ref, opts);
 }
 
 function formatReport(graph) {
@@ -158,7 +167,11 @@ export function runCli(argv = process.argv.slice(2)) {
     console.error(`Unknown command: ${cmd}`);
     return 2;
   }
-  const opts = { rootDir: ROOT, includeScripts: flags.includeScripts, withCochange: flags.withCochange };
+  const opts = {
+    rootDir: flags.root || ROOT,
+    includeScripts: flags.includeScripts,
+    withCochange: flags.withCochange,
+  };
   return handler(flags, opts, positional);
 }
 

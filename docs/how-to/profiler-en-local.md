@@ -222,7 +222,9 @@ task check
 task qa
 
 # Chaîne complète incluant E2E WebGL & multi-touch + build strict docs
-task verify
+task verify       # Local rapide : auto Vulkan + TEST_CONCURRENCY<=4 + E2E_JOBS=2
+task verify:cool  # Mode silence laptop : Vulkan + TEST_CONCURRENCY=2 + E2E_JOBS=1
+task verify:ci    # Reproduction CI stricte : CI=true + E2E_GPU=swiftshader + E2E_JOBS=1
 task doc:check
 ```
 

@@ -108,7 +108,7 @@ function resolveCoherenceDiff(argv) {
   const hasPreFile = fs.existsSync(prePath);
   if (!force && !hasPreFile) return null;
   try {
-    const rootDir = process.cwd();
+    const rootDir = path.resolve(readFlag(argv, '--root', process.cwd()));
     const before = hasPreFile ? JSON.parse(fs.readFileSync(prePath, 'utf8')) : analyzeGitRef(rootDir, 'HEAD');
     const after = analyzeCodebase({ rootDir });
     return diffGraphs(before, after);
