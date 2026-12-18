@@ -198,15 +198,24 @@ describe('coherence_analyzer core', () => {
   it('runs CLI subcommands end-to-end on real repo with ephemeral /tmp outputs', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-coherence-test-'));
     const snapPath = path.join(tmpDir, 'pre.json');
+    const diffSnapPath = path.join(tmpDir, 'diff_base.json');
     const highSnapPath = path.join(tmpDir, 'high.json');
     const svgPath = path.join(tmpDir, 'diff.svg');
+    const defaultSnap = '/tmp/iron-bastion-coherence-pre.json';
+    const createdDefaultSnap = !fs.existsSync(defaultSnap);
     try {
       assert.equal(runCli(['report', '--json']), 0);
       assert.equal(runCli(['report', '--with-cochange']), 0);
       assert.equal(runCli(['snap', '--out', snapPath]), 0);
       assert.ok(fs.existsSync(snapPath));
+      if (createdDefaultSnap) fs.copyFileSync(snapPath, defaultSnap);
+
+      const snapObj = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+      const prunedSnap = { ...snapObj, edges: snapObj.edges.slice(15) };
+      fs.writeFileSync(diffSnapPath, JSON.stringify(prunedSnap));
       assert.equal(runCli(['diff', '--base', snapPath, '--json']), 0);
-      assert.equal(runCli(['diff', '--base', 'origin/main']), 0);
+      assert.equal(runCli(['diff', '--base', diffSnapPath]), 0);
+      assert.equal(runCli(['diff', '--base', 'HEAD']), 0);
       assert.equal(runCli(['diff']), 0);
       assert.equal(runCli(['diff-svg', '--base', snapPath, '--out', svgPath]), 0);
       const svgText = fs.readFileSync(svgPath, 'utf8');
@@ -215,13 +224,13 @@ describe('coherence_analyzer core', () => {
       assert.ok(svgText.includes('>graphics</text>'));
       assert.equal(runCli(['context', 'src/core/worldSpecs.js']), 0);
 
-      const snapObj = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
-      snapObj.summary.cStruct = 0.99;
-      fs.writeFileSync(highSnapPath, JSON.stringify(snapObj));
+      const highSnap = { ...snapObj, summary: { ...snapObj.summary, cStruct: 0.99 } };
+      fs.writeFileSync(highSnapPath, JSON.stringify(highSnap));
       assert.equal(runCli(['check', '--base', highSnapPath, '--strict']), 0);
       assert.equal(runCli(['check', '--base', 'nonexistent-ref-xyz-123']), 0);
       assert.equal(runCli(['unknown-cmd']), 2);
     } finally {
+      if (createdDefaultSnap && fs.existsSync(defaultSnap)) fs.rmSync(defaultSnap, { force: true });
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
