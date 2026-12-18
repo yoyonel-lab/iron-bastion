@@ -758,7 +758,7 @@ function scanStageAndHitboxes() {
       ),
       ringCollect: probe(COMBAT_HITBOX.ringCollectRadius, 'COMBAT_HITBOX.ringCollectRadius'),
       ringHalfZ: probe(COMBAT_HITBOX.ringHalfZ, 'COMBAT_HITBOX.ringHalfZ'),
-      invulnAfterHit: scanLit('src/gameplay/combatSystem.js', /state\.invulnTimer = ([\d.]+);/),
+      invulnAfterHit: scanLit('src/gameplay/combatPlayerDamage.js', /state\.invulnTimer = ([\d.]+);/),
       boltVsEnemyMargin: probe(COMBAT_HITBOX.playerBoltEnemyMargin, 'COMBAT_HITBOX.playerBoltEnemyMargin'),
       novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /\(e\.hp -= (\d+)\)/),
       novaBossDamage: scanLit('src/gameplay/combatSystem.js', /damageBossArea\((\d+)\);/),
@@ -767,7 +767,7 @@ function scanStageAndHitboxes() {
         /_vC\.copy\(kin\.shipPos\)\.add\(_vA\.set\(0, 0, (-?[\d.]+)\)\)/
       ),
       fireballLife: scanLit(
-        'src/gameplay/combatSystem.js',
+        'src/gameplay/combatVfx.js',
         /const life = big \? ([\d.]+) : silent \? [\d.]+ : ([\d.]+);/,
         ['big', 'small']
       ),
@@ -887,25 +887,25 @@ function scanObstacles() {
 
 function scanWeaponsFallback() {
   return {
-    speed: scanLit('src/gameplay/combatSystem.js', /p\.vel\.copy\(_vDir\)\.multiplyScalar\(([\d.]+)\)/),
-    cooldown: scanLit('src/gameplay/combatSystem.js', /state\.fireCooldown = ([\d.]+);/),
+    speed: scanLit('src/gameplay/combatProjectiles.js', /p\.vel\.copy\(_vDir\)\.multiplyScalar\(([\d.]+)\)/),
+    cooldown: scanLit('src/gameplay/combatProjectiles.js', /state\.fireCooldown = ([\d.]+);/),
     enemyBoltDefaultSpeed: scanLit(
-      'src/gameplay/combatSystem.js',
+      'src/gameplay/combatProjectiles.js',
       /function spawnEnemyBolt\(fromPos, dirVec, speed = ([\d.]+), silent = false\)/
     ),
     enemyBoltDamageLife: scanLit(
-      'src/gameplay/combatSystem.js',
-      /acquireBolt\(boltVariants\.enemy, fromPos, false, false, false, null, ([\d.]+), ([\d.]+)\)/,
+      'src/gameplay/combatProjectiles.js',
+      /acquireBolt\(projectilePool, boltVariants\.enemy, fromPos, false, false, false, null, ([\d.]+), ([\d.]+)\)/,
       ['damage', 'life']
     ),
     homing: {
       steerSpeed: scanLit(
-        'src/gameplay/combatSystem.js',
+        'src/gameplay/combatProjectiles.js',
         /_vA\.sub\(p\.currPos\)\.normalize\(\)\.multiplyScalar\((\d+)\)/
       ),
       damage: scanLitM(
-        'src/gameplay/combatSystem.js',
-        /acquireBolt\(\s*boltVariants\.homing,[\s\S]*?targetObj,\s*(\d+),\s*([\d.]+)\s*\)/,
+        'src/gameplay/combatProjectiles.js',
+        /acquireBolt\(\s*projectilePool,\s*boltVariants\.homing,[\s\S]*?targetObj,\s*(\d+),\s*([\d.]+)\s*\)/,
         ['damage', 'life']
       ),
     },

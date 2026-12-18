@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
 import { getEnemyBroadphaseRadius } from '../physics/geometry.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
-import { applyAmbientOcclusion } from '../graphics/materials.js';
+import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { cyl, ico, oct } from './loft.js';
 import {
@@ -17,7 +17,7 @@ import {
   createCaymanMesh,
 } from './enemies.js';
 import { createGRing } from './scenery.js';
-import { createArwingDebrisGeometries } from './ArwingRig.js';
+import { createArwingDebrisGeometries } from './arwingGeometry.js';
 import { createEnemyDebrisGeometries } from './enemyDebris.js';
 import {
   createPyroBatches,

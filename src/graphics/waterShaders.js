@@ -5,7 +5,7 @@ import {
   STATIC_SHADOW_FRAG_PARS,
   SHARED_STATIC_SHADOW_UNIFORMS,
   bindStaticShadowUniforms,
-} from './staticShadows.js';
+} from './staticShadowShader.js';
 
 export const SHARED_WATER_UNIFORMS = {
   uTime: { value: 0 },

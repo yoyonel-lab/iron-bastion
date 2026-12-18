@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { fitMultiObbFromTriangles, mirrorObbX } from '../core/obbFitter.js';
-import { ARWING_PART_INDEX } from './ArwingRig.js';
+import { ARWING_PART_INDEX } from './arwingGeometry.js';
 import { collectMeshTriangles, fitTriBox, roundN } from './hitboxExtractUtils.js';
 
 const INV_PART_NAMES = Object.freeze(
