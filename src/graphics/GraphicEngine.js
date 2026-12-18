@@ -1218,8 +1218,12 @@ export function createGraphicEngine(cfg) {
     };
     return applyInterpolatedTransforms({ ...def, ...args });
   };
+  let boundArwing = null;
   api.applySettings = (c = settings, { rebuildTarget = false } = {}) => {
-    if (c?.preset) bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c.preset));
+    if (c?.preset) {
+      bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c.preset));
+      boundArwing?.setQualityPreset?.(c.preset);
+    }
     return applyGraphicSettings({ ...baseSettingsOpts, settings: c, rebuildTarget });
   };
   api.applyDynamicResScale = (s) => {
@@ -1259,10 +1263,13 @@ export function createGraphicEngine(cfg) {
       sectorSwap: bakedAoManager.getStats(),
     };
   };
-  api.bindArwingBakedAo = (arwing) =>
-    Tex.hydrateArwingBakedAoAtlas(textures, arwing, {
-      onLoad: (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' }),
-    });
+  api.bindArwingBakedAo = (arwing) => {
+    boundArwing = arwing || boundArwing;
+    const useLite = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
+    const onLoad = (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' });
+    Tex.hydrateArwingMechanicalPbr(textures, arwing, { useLite, anisotropy: aniso, onLoad });
+    return Tex.hydrateArwingBakedAoAtlas(textures, arwing, { onLoad });
+  };
   api.bindS1EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(1, enemyMats);
   api.bindS2EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats);
   api.bindS3EnemiesBakedAo = (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats);

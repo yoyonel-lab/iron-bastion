@@ -34,6 +34,14 @@ export const PROC_TEX_SPECS = Object.freeze([
     channel: 0,
   }),
   Object.freeze({
+    key: 'arwingWhiteNormalMap',
+    wave: 1,
+    encoding: 'lossless',
+    srgb: false,
+    flipY: false,
+    repeat: 1,
+  }),
+  Object.freeze({
     key: 'arwingBlueOrmhMap',
     wave: 1,
     encoding: 'lossless',
@@ -41,6 +49,14 @@ export const PROC_TEX_SPECS = Object.freeze([
     flipY: false,
     repeat: 1,
     channel: 0,
+  }),
+  Object.freeze({
+    key: 'arwingBlueNormalMap',
+    wave: 1,
+    encoding: 'lossless',
+    srgb: false,
+    flipY: false,
+    repeat: 1,
   }),
   Object.freeze({
     key: 'venomOrmhMap',

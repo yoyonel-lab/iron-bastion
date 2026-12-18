@@ -126,10 +126,10 @@ function addBoss(scene, gm, bossObj, owner, scope) {
   return bossObj;
 }
 
-function buildWorldEntities(gfx, deferSectors = false) {
+function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   const { scene, textures, materials, oceanMat, gpuManager: gm } = gfx;
   const { staticShadows, precomputedGi, waterReflections, shipReflections } = gfx;
-  const arwing = createArwingRig(textures);
+  const arwing = createArwingRig(textures, { preset });
   arwing.shipRoot.scale.setScalar(ARWING_SCALE);
   arwing.hitboxParts = SHIP_HITBOX_PARTS;
   gm?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
@@ -1255,7 +1255,7 @@ async function boot() {
     await splash.yieldToPaint();
   }
   await loadPrecomputedAoUv2();
-  const world = buildWorldEntities(gfx, !instantMode);
+  const world = buildWorldEntities(gfx, !instantMode, settings.preset);
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
   world.arwing.applyLivery(settings);

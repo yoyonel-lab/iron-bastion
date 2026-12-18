@@ -57,7 +57,7 @@ _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float
 
 ### 3.4 Qualité de surface & Hangar Preview
 
-- **RoughnessMap calibrée** (`src/graphics/textures.js` + `src/entities/ArwingRig.js`) : canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) recalibré en facteur multiplicatif à variations inter-panneaux + joints mats (`1.0`) puis branché sur `whiteMat`, `blueMat`, `plainBlueMat` (`+0 Ko` VRAM) sans dénaturer `MATTE` / `SATIN` / `METALLIC`.
+- **RoughnessMap & NormalMaps panneaux (`src/graphics/textures.js` + `src/entities/ArwingRig.js`)** : canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) recalibré en facteur multiplicatif + `arwingWhiteNormalMap` / `arwingBlueNormalMap` (panneaux/rivets/nervures pré-bakés `w1-*.ibtx`), couplés en `#152` à un vernis double-lobe `MeshPhysicalMaterial` (`clearcoat` modulé par `MATTE`/`SATIN`/`METALLIC` sur `HIGH`/`ULTRA`, repli `MeshStandardMaterial` sur `MOBILE`/`PERFORMANCE`), verrière F-22 `iridescence` (`0` extra programme), `frameMat`/`slateMat` titane/gunmetal usiné CC0 (`Metal032`) et chauffe thermique tuyère `uBoostHeat` (`+0` DC, `0` GC).
 - **Hangar Studio IBL** (`src/graphics/shipPreview.js`) : PMREM studio 64 px (2 softboxes + sol hangar) généré paresseusement à l'ouverture de l'onglet `SHIP`.
 
 ### 3.5 Partie 2 — Reflets & Éclairage Dynamique Pyrotechnique sur Coque & Verrière (`0` FBO, `0` DC, `0` VRAM, `0` GC)

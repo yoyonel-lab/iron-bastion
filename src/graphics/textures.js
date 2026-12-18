@@ -128,18 +128,19 @@ function buildSurfaceBundle(sz, fillFn, repeat, sobel, sobelRepeat, aoOpts) {
 
 function evalWhitePanelH(sx, sy) {
   const [px, py64, py128] = [sx % 128, sy % 64, sy % 128];
-  const seam = px === 0 || py64 === 0 ? 0.42 : px === 1 || py64 === 1 ? 0.78 : 1.0;
-  const onEdge =
+  const seam = px === 0 || py64 === 0 ? 0.22 : px === 1 || py64 === 1 ? 0.72 : 1.0;
+  const onHatchEdge =
     ((px === 24 || px === 62) && py128 >= 18 && py128 <= 46) ||
     ((py128 === 18 || py128 === 46) && px >= 24 && px <= 62);
-  return clamp(seam * (onEdge ? 0.58 : 1.0), 0, 1);
+  const rivet = ((px === 6 || px === 121) && py64 % 16 === 8) || ((py64 === 6 || py64 === 57) && px % 24 === 12);
+  return clamp(seam * (onHatchEdge ? 0.38 : 1.0) * (rivet ? 0.68 : 1.0), 0, 1);
 }
 
 const WHITE_PANELS = [14, 14, 228, 112, 268, 140, 230, 118, 24, 280, 210, 198, 262, 310, 232, 168];
 const WHITE_HATCHES = [48, 36, 304, 164, 72, 320, 320, 352];
 const HATCH_POLY = [62, 0, 76, 16, 76, 54, 0, 54];
 
-function buildArwingWhiteMaps(sz = 256, prebakedOrmh = null) {
+function buildArwingWhiteMaps(sz = 256, prebaked = null) {
   const [c, ctx] = makeCanvas(512, [0, '#ffffff', 0.5, '#f4f4f4', 1, '#eaeaea']);
   ctx.fillStyle = 'rgba(180, 180, 180, 0.22)';
   for (let i = 0; i < WHITE_PANELS.length; i += 4)
@@ -158,30 +159,44 @@ function buildArwingWhiteMaps(sz = 256, prebakedOrmh = null) {
     ctx.closePath();
     ctx.stroke();
   }
-  if (prebakedOrmh) return { arwingWhiteMap: makeCanvasTexture(c), arwingWhiteOrmhMap: prebakedOrmh };
+  if (prebaked?.arwingWhiteOrmhMap && prebaked?.arwingWhiteNormalMap) {
+    return { arwingWhiteMap: makeCanvasTexture(c), ...prebaked };
+  }
   const biases = [0.8, 0.9, 0.85, 0.94];
   const sc = 256 / sz;
-  const arwingWhiteOrmhMap = buildOrmhField(
-    sz,
-    (hF, rF) => {
-      for (let y = 0; y < sz; y++) {
-        const sy = Math.round(y * sc);
-        const py = (sy >> 6) & 1;
-        for (let x = 0; x < sz; x++) {
-          const sx = Math.round(x * sc);
-          const h = evalWhitePanelH(sx, sy);
-          const idx = y * sz + x;
-          hF[idx] = h;
-          rF[idx] = clamp(biases[((sx >> 7) & 1) | (py << 1)] + (1 - h) * 0.34, 0.78, 1.0);
-        }
-      }
-    },
-    mkAoOpts(1, 2, 1.35, 0.52, 0.01)
+  const hF = new Float32Array(sz * sz);
+  const rF = new Float32Array(sz * sz);
+  for (let y = 0; y < sz; y++) {
+    const sy = Math.round(y * sc);
+    const py = (sy >> 6) & 1;
+    for (let x = 0; x < sz; x++) {
+      const sx = Math.round(x * sc);
+      const h = evalWhitePanelH(sx, sy);
+      const idx = y * sz + x;
+      hF[idx] = h;
+      rF[idx] = clamp(biases[((sx >> 7) & 1) | (py << 1)] + (1 - h) * 0.34, 0.78, 1.0);
+    }
+  }
+  const arwingWhiteOrmhMap = packOrmhTexture(
+    computeHeightFieldAO(hF, sz, mkAoOpts(1, 2, 1.4, 0.5, 0.01)),
+    rF,
+    hF,
+    sz
   );
-  return { arwingWhiteMap: makeCanvasTexture(c), arwingWhiteOrmhMap };
+  const arwingWhiteNormalMap = createSobelTextures(hF, sz, 2.5, { includeHeight: false }).normalMap;
+  return { arwingWhiteMap: makeCanvasTexture(c), arwingWhiteOrmhMap, arwingWhiteNormalMap };
 }
 
-function buildArwingBlueMaps(sz = 256, prebakedOrmh = null) {
+function evalBlueWingSample(sx, py64) {
+  const px64 = sx % 64;
+  const inRib = px64 >= 8 && px64 < 32;
+  const seam = sx % 32 <= 1 || py64 <= 1 ? 0.16 : 1.0;
+  const bolt = (px64 === 12 || px64 === 27) && py64 % 16 === 8 ? 0.65 : 1.0;
+  const h = clamp(seam * (inRib ? 1.0 : 0.72) * bolt, 0, 1);
+  return [h, clamp((inRib ? 0.74 : 0.92) + (1 - h) * 0.36, 0.72, 1.0)];
+}
+
+function buildArwingBlueMaps(sz = 256, prebaked = null) {
   const [c, ctx] = makeCanvas(256, [0, '#f5f5f5', 0.5, '#dedede', 1, '#c8c8c8']);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.fillRect(16, 0, 52, 256);
@@ -192,26 +207,29 @@ function buildArwingBlueMaps(sz = 256, prebakedOrmh = null) {
     strokeLine(ctx, i, 0, i, 256);
     strokeLine(ctx, 0, i, 256, i);
   }
-  if (prebakedOrmh) return { arwingBlueMap: makeCanvasTexture(c), arwingBlueOrmhMap: prebakedOrmh };
+  if (prebaked?.arwingBlueOrmhMap && prebaked?.arwingBlueNormalMap) {
+    return { arwingBlueMap: makeCanvasTexture(c), ...prebaked };
+  }
   const sc = 256 / sz;
-  const arwingBlueOrmhMap = buildOrmhField(
-    sz,
-    (hF, rF) => {
-      for (let y = 0; y < sz; y++) {
-        const py64 = Math.round(y * sc) % 64;
-        for (let x = 0; x < sz; x++) {
-          const sx = Math.round(x * sc);
-          const inRib = sx % 64 >= 8 && sx % 64 < 32;
-          const h = clamp((sx % 32 <= 1 || py64 <= 1 ? 0.1 : 1.0) * (inRib ? 1.0 : 0.76), 0, 1);
-          const idx = y * sz + x;
-          hF[idx] = h;
-          rF[idx] = clamp((inRib ? 0.76 : 0.92) + (1 - h) * 0.36, 0.74, 1.0);
-        }
-      }
-    },
-    mkAoOpts(1, Math.max(2, Math.round(4 / sc)), 3.1, 0.22, 0.01)
+  const hF = new Float32Array(sz * sz);
+  const rF = new Float32Array(sz * sz);
+  for (let y = 0; y < sz; y++) {
+    const py64 = Math.round(y * sc) % 64;
+    for (let x = 0; x < sz; x++) {
+      const idx = y * sz + x;
+      const [h, r] = evalBlueWingSample(Math.round(x * sc), py64);
+      hF[idx] = h;
+      rF[idx] = r;
+    }
+  }
+  const arwingBlueOrmhMap = packOrmhTexture(
+    computeHeightFieldAO(hF, sz, mkAoOpts(1, Math.max(2, Math.round(4 / sc)), 3.1, 0.22, 0.01)),
+    rF,
+    hF,
+    sz
   );
-  return { arwingBlueMap: makeCanvasTexture(c), arwingBlueOrmhMap };
+  const arwingBlueNormalMap = createSobelTextures(hF, sz, 2.6, { includeHeight: false }).normalMap;
+  return { arwingBlueMap: makeCanvasTexture(c), arwingBlueOrmhMap, arwingBlueNormalMap };
 }
 
 function fillArmorRow(y, sz, fbm8_4, hF, rF, data) {
@@ -571,8 +589,8 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
   };
 
   const textures = {
-    ...buildArwingWhiteMaps(size, hit(pb?.arwingWhiteOrmhMap || null)),
-    ...buildArwingBlueMaps(size, hit(pb?.arwingBlueOrmhMap || null)),
+    ...buildArwingWhiteMaps(size, hit(pickPrebaked(pb, ['arwingWhiteOrmhMap', 'arwingWhiteNormalMap']))),
+    ...buildArwingBlueMaps(size, hit(pickPrebaked(pb, ['arwingBlueOrmhMap', 'arwingBlueNormalMap']))),
     ...(hit(pickPrebaked(pb, ARMOR_KEYS)) || buildArmorMaps(size)),
     ...(hit(pickPrebaked(pb, RADOME_KEYS)) || buildRadomeMaps(size)),
     ...(hit(pickPrebaked(pbRock, ROCK_KEYS)) || buildRockMaps(rockSize, rockSize === size ? getFbm6_3() : null)),
@@ -1073,5 +1091,52 @@ export async function hydrateArwingBakedAoAtlas(
   arwing.setBakedAoAtlas(atlas);
   if (textures) textures.arwingAoMap = atlas;
   onLoad?.(atlas, 'arwing_mk4');
+  return true;
+}
+
+export async function hydrateArwingMechanicalPbr(
+  textures,
+  arwing,
+  { useLite = false, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, onLoad = null } = {}
+) {
+  if ((!loader && typeof Image === 'undefined') || !arwing?.setMechanicalPbr) return false;
+  if (
+    textures?.arwingFrameNormalMap &&
+    textures?.arwingFrameOrmhMap &&
+    textures?.arwingSlateNormalMap &&
+    textures?.arwingSlateOrmhMap
+  ) {
+    arwing.setMechanicalPbr({
+      frameNormal: textures.arwingFrameNormalMap,
+      frameOrmh: textures.arwingFrameOrmhMap,
+      slateNormal: textures.arwingSlateNormalMap,
+      slateOrmh: textures.arwingSlateOrmhMap,
+    });
+    return true;
+  }
+  const sfx = useLite ? '-lite' : '';
+  const texLoader = loader || new THREE.TextureLoader();
+  const [frameNormal, frameOrmh, slateNormal, slateOrmh] = await Promise.all([
+    loadWebpTexture(texLoader, `${baseUrl}arwing_frame_normal${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_frame_ormh${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_slate_normal${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_slate_ormh${sfx}.webp`, { srgb: false, anisotropy }),
+  ]);
+  if (!frameNormal || !frameOrmh || !slateNormal || !slateOrmh) return false;
+  for (const t of [frameNormal, frameOrmh, slateNormal, slateOrmh]) t.repeat.set(2, 2);
+  arwing.setMechanicalPbr({ frameNormal, frameOrmh, slateNormal, slateOrmh });
+  if (textures) {
+    textures.arwingFrameNormalMap = frameNormal;
+    textures.arwingFrameOrmhMap = frameOrmh;
+    textures.arwingSlateNormalMap = slateNormal;
+    textures.arwingSlateOrmhMap = slateOrmh;
+  }
+  for (const [k, t] of [
+    ['arwing_frame_normal', frameNormal],
+    ['arwing_frame_ormh', frameOrmh],
+    ['arwing_slate_normal', slateNormal],
+    ['arwing_slate_ormh', slateOrmh],
+  ])
+    onLoad?.(t, k);
   return true;
 }
