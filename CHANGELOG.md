@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.30.0] - 2026-12-18
+
+### Features
+
+- **graphics**: Arwing MK-IV AAA PBR upgrade (panel normalMaps, aerospace clearcoat, F-22 canopy, Metal032 CC0 & boost heat) (#152) (#154) (`9938a73`)
 ## [0.29.0] - 2026-12-18
 
 ### Features
