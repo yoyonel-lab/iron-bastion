@@ -1,0 +1,297 @@
+import * as THREE from 'three';
+import { extractHeightR8FromTexture } from './aoTextures.js';
+import { getMatKeysByPack } from './materials.js';
+
+export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
+  'rock_s1',
+  'oilrig_s1',
+  'rock_s2',
+  'bridge_s2',
+  'bark_s3',
+  'mossrock_s3',
+]);
+
+export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = {}) {
+  return new Promise((resolve) => {
+    loader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.magFilter = THREE.LinearFilter;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = Math.max(1, anisotropy);
+        tex.needsUpdate = true;
+        resolve(tex);
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+async function hydratePbrTriple(
+  textures,
+  materials,
+  { matKey, prefix, texKeys, aoIntensity, label },
+  { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null } = {}
+) {
+  const mat = materials?.[matKey];
+  if ((!loader && typeof Image === 'undefined') || !mat) return false;
+  const sfx = useLite ? '-lite' : '';
+  const mapUrls = urls || {
+    albedo: `${baseUrl}${prefix}_albedo${sfx}.webp`,
+    normal: `${baseUrl}${prefix}_normal${sfx}.webp`,
+    ormh: `${baseUrl}${prefix}_ormh-lite.webp`,
+  };
+  const texLoader = loader || new THREE.TextureLoader();
+  const [albedo, normal, ormh] = await Promise.all([
+    loadWebpTexture(texLoader, mapUrls.albedo, { srgb: true, anisotropy }),
+    loadWebpTexture(texLoader, mapUrls.normal, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
+  ]);
+  if (!albedo || !normal || !ormh) {
+    console.warn('[textures] Photogrammetry PBR hydration failed; keeping procedural fallback', label, mapUrls);
+    return false;
+  }
+  Object.assign(mat, {
+    map: albedo,
+    normalMap: normal,
+    aoMap: ormh,
+    roughnessMap: ormh,
+    aoMapIntensity: aoIntensity,
+  });
+  mat.color.setHex(0xffffff);
+  const heightSlot = texKeys[3] || null;
+  if (mat.userData?.reliefHeightUniform || heightSlot) {
+    const heightR8 = extractHeightR8FromTexture(ormh);
+    if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
+    if (textures && heightSlot && heightR8) textures[heightSlot] = heightR8;
+  }
+  mat.needsUpdate = true;
+  if (textures) {
+    textures[texKeys[0]] = albedo;
+    textures[texKeys[1]] = normal;
+    textures[texKeys[2]] = ormh;
+  }
+  return true;
+}
+
+function sharePhotogrammetrySet(materials, src, targetKeys, heightR8, aoIntensity) {
+  const sharedSpec = {
+    map: src.map,
+    normalMap: src.normalMap,
+    aoMap: src.aoMap,
+    roughnessMap: src.roughnessMap,
+    aoMapIntensity: aoIntensity,
+  };
+  for (const key of targetKeys) {
+    const targetMat = materials?.[key];
+    if (!targetMat) continue;
+    Object.assign(targetMat, sharedSpec);
+    targetMat.color.setHex(0xffffff);
+    if (targetMat.userData?.reliefHeightUniform && heightR8) {
+      targetMat.userData.reliefHeightUniform.value = heightR8;
+    }
+    targetMat.needsUpdate = true;
+  }
+}
+
+async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoIntensity, label }, opts) {
+  const [primary, ...shared] = getMatKeysByPack(prefix);
+  const ok = await hydratePbrTriple(
+    textures,
+    materials,
+    { matKey: primary, prefix, texKeys, aoIntensity, label },
+    opts
+  );
+  const src = materials?.[primary];
+  if (ok && src && shared.length) {
+    const heightR8 = (texKeys[3] ? textures?.[texKeys[3]] : null) || extractHeightR8FromTexture(src.aoMap);
+    sharePhotogrammetrySet(materials, src, shared, heightR8, aoIntensity);
+  }
+  return ok;
+}
+
+export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'rock_s1',
+      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap'],
+      aoIntensity: 0.72,
+      label: 'rock',
+    },
+    opts
+  );
+
+export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
+  const [primary, ...shared] = getMatKeysByPack('oilrig_s1');
+  const ok = await hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: primary,
+      prefix: 'oilrig_s1',
+      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap', 'oilRigS1HeightMap'],
+      aoIntensity: 0.65,
+      label: 'oilrig',
+    },
+    opts
+  );
+  const src = materials?.[primary];
+  if (ok && src) {
+    const heightR8 = textures?.oilRigS1HeightMap || extractHeightR8FromTexture(src.aoMap);
+    sharePhotogrammetrySet(materials, src, shared, heightR8, 0.65);
+    sharePhotogrammetrySet(materials, src, getMatKeysByPack('bridge_s2'), heightR8, 0.72);
+  }
+  return ok;
+}
+
+export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'rock_s2',
+      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap', 'rockS2HeightMap'],
+      aoIntensity: 0.78,
+      label: 'canyon',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryBarkTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'bark_s3',
+      texKeys: ['barkS3AlbedoMap', 'barkS3NormalMap', 'barkS3OrmhMap', 'barkS3HeightMap'],
+      aoIntensity: 0.85,
+      label: 'bark',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'mossrock_s3',
+      texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
+      aoIntensity: 0.85,
+      label: 'mossrock',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'bridge_s2',
+      texKeys: ['bridgeS2AlbedoMap', 'bridgeS2NormalMap', 'bridgeS2OrmhMap', 'bridgeS2HeightMap'],
+      aoIntensity: 0.85,
+      label: 'bridgeStone',
+    },
+    opts
+  );
+
+export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
+  if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
+  const [goldOk, silverOk] = await Promise.all([
+    hydratePbrTriple(
+      textures,
+      gringMats,
+      {
+        matKey: 'stdMat',
+        prefix: 'gring_gold',
+        texKeys: ['gringGoldAlbedoMap', 'gringGoldNormalMap', 'gringGoldOrmhMap'],
+        aoIntensity: 0.55,
+        label: 'gring-gold',
+      },
+      opts
+    ),
+    hydratePbrTriple(
+      textures,
+      gringMats,
+      {
+        matKey: 'upgMat',
+        prefix: 'gring_silver',
+        texKeys: ['gringSilverAlbedoMap', 'gringSilverNormalMap', 'gringSilverOrmhMap'],
+        aoIntensity: 0.55,
+        label: 'gring-silver',
+      },
+      opts
+    ),
+  ]);
+  if (goldOk) {
+    gringMats.stdMat.color.setHex(0xffd866);
+    gringMats.stdMat.emissiveIntensity = 0.04;
+    gringMats.stdMat.roughness = 0.34;
+    gringMats.stdMat.metalness = 0.98;
+    gringMats.stdMat.envMapIntensity = 2.6;
+    gringMats.stdMat.normalScale.set(0.22, 0.22);
+  }
+  if (silverOk) {
+    gringMats.upgMat.color.setHex(0x9eeeff);
+    gringMats.upgMat.emissiveIntensity = 0.05;
+    gringMats.upgMat.roughness = 0.28;
+    gringMats.upgMat.metalness = 0.96;
+    gringMats.upgMat.envMapIntensity = 2.4;
+    gringMats.upgMat.normalScale.set(0.38, 0.38);
+  }
+  return goldOk && silverOk;
+}
+
+export async function hydrateArwingMechanicalPbr(
+  textures,
+  arwing,
+  { useLite = false, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, onLoad = null } = {}
+) {
+  if ((!loader && typeof Image === 'undefined') || !arwing?.setMechanicalPbr) return false;
+  if (
+    textures?.arwingFrameNormalMap &&
+    textures?.arwingFrameOrmhMap &&
+    textures?.arwingSlateNormalMap &&
+    textures?.arwingSlateOrmhMap
+  ) {
+    arwing.setMechanicalPbr({
+      frameNormal: textures.arwingFrameNormalMap,
+      frameOrmh: textures.arwingFrameOrmhMap,
+      slateNormal: textures.arwingSlateNormalMap,
+      slateOrmh: textures.arwingSlateOrmhMap,
+    });
+    return true;
+  }
+  const sfx = useLite ? '-lite' : '';
+  const texLoader = loader || new THREE.TextureLoader();
+  const [frameNormal, frameOrmh, slateNormal, slateOrmh] = await Promise.all([
+    loadWebpTexture(texLoader, `${baseUrl}arwing_frame_normal${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_frame_ormh${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_slate_normal${sfx}.webp`, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, `${baseUrl}arwing_slate_ormh${sfx}.webp`, { srgb: false, anisotropy }),
+  ]);
+  if (!frameNormal || !frameOrmh || !slateNormal || !slateOrmh) return false;
+  for (const t of [frameNormal, frameOrmh, slateNormal, slateOrmh]) t.repeat.set(2, 2);
+  arwing.setMechanicalPbr({ frameNormal, frameOrmh, slateNormal, slateOrmh });
+  if (textures) {
+    textures.arwingFrameNormalMap = frameNormal;
+    textures.arwingFrameOrmhMap = frameOrmh;
+    textures.arwingSlateNormalMap = slateNormal;
+    textures.arwingSlateOrmhMap = slateOrmh;
+  }
+  for (const [k, t] of [
+    ['arwing_frame_normal', frameNormal],
+    ['arwing_frame_ormh', frameOrmh],
+    ['arwing_slate_normal', slateNormal],
+    ['arwing_slate_ormh', slateOrmh],
+  ])
+    onLoad?.(t, k);
+  return true;
+}

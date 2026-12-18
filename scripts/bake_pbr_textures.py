@@ -24,10 +24,20 @@ GITHUB_MIRROR_URL = (
 GITHUB_MIRROR_SHA256 = "41caa77246369ee0d784ca56a0583338c748190dce15f4519e3e75ec4554484a"
 _MIRROR_EXTRACTED = False
 
+MANIFEST_PATH = OUT_ROOT / "pbr-manifest.json"
+EXPECTED_PACK_SUFFIXES = (
+    "_albedo.webp",
+    "_albedo-lite.webp",
+    "_normal.webp",
+    "_normal-lite.webp",
+    "_ormh-lite.webp",
+)
+
 TEXTURE_SETS = [
     {
         "out_prefix": "rock_s1",
         "polyhaven_id": "rock_face_03",
+        "sector": 1,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 152,
@@ -39,6 +49,7 @@ TEXTURE_SETS = [
     {
         "out_prefix": "oilrig_s1",
         "polyhaven_id": "metal_plate",
+        "sector": 1,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 185,
@@ -51,6 +62,7 @@ TEXTURE_SETS = [
     {
         "out_prefix": "rock_s2",
         "polyhaven_id": "cliff_side",
+        "sector": 2,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 162,
@@ -62,6 +74,7 @@ TEXTURE_SETS = [
     {
         "out_prefix": "bark_s3",
         "polyhaven_id": "tree_bark_03",
+        "sector": 3,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 152,
@@ -73,6 +86,7 @@ TEXTURE_SETS = [
     {
         "out_prefix": "mossrock_s3",
         "polyhaven_id": "aerial_rocks_02",
+        "sector": 3,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 148,
@@ -84,6 +98,7 @@ TEXTURE_SETS = [
     {
         "out_prefix": "bridge_s2",
         "polyhaven_id": "cracked_concrete_wall",
+        "sector": 2,
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 158,
@@ -264,10 +279,46 @@ def pack_set(spec: dict) -> None:
     print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))
 
 
+def write_pbr_manifest(out_root: Path = OUT_ROOT, manifest_path: Path = MANIFEST_PATH) -> Path:
+    """Deterministically generate `assets/textures/pbr-manifest.json` from TEXTURE_SETS & on-disk WebP files."""
+    packs = []
+    for spec in sorted(TEXTURE_SETS, key=lambda s: s["out_prefix"]):
+        prefix = spec["out_prefix"]
+        files = []
+        for suffix in sorted(EXPECTED_PACK_SUFFIXES):
+            fp = out_root / f"{prefix}{suffix}"
+            if not fp.is_file():
+                raise FileNotFoundError(f"Missing baked PBR texture for manifest: assets/textures/{fp.name}")
+            raw = fp.read_bytes()
+            files.append(
+                {
+                    "bytes": len(raw),
+                    "path": f"assets/textures/{fp.name}",
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                }
+            )
+        packs.append(
+            {
+                "files": files,
+                "polyhavenId": spec["polyhaven_id"],
+                "prefix": prefix,
+                "sector": spec["sector"],
+                "sizes": {"hi": spec["hi_size"], "lo": spec["lo_size"]},
+            }
+        )
+    payload = {"packs": packs, "schemaVersion": 1}
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"[textures:manifest] wrote {manifest_path.relative_to(REPO_ROOT)} ({len(packs)} packs)")
+    return manifest_path
+
+
 def main() -> None:
     os.chdir(REPO_ROOT)
-    for spec in TEXTURE_SETS:
-        pack_set(spec)
+    if "--manifest-only" not in sys.argv:
+        for spec in TEXTURE_SETS:
+            pack_set(spec)
+    write_pbr_manifest()
 
 
 if __name__ == "__main__":
