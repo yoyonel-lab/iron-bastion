@@ -1,154 +1,42 @@
 import { isCoarsePointer } from './device.js';
 import { ARWING_LIVERIES, ARWING_FINISHES, normalizeHexColor } from './arwingLiveries.js';
 import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudMode, resolveWaterShadowStrength } from './cloudBudgets.js';
+import { DEFAULT_KEY_BINDINGS, isBindableKeyCode, sanitizeKeyBindings, blurActiveControl } from './keyBindings.js';
+import {
+  STORAGE_KEY,
+  PRESETS,
+  UI_THEME_VERSION,
+  FPS_CAP_OPTIONS,
+  sanitizeFpsCap,
+  UI_SCALE_OPTIONS,
+  sanitizeUiScale,
+  CONTROL_TUNING_DEFAULTS,
+  UI_THEME_PRESETS,
+  deriveReplaySurfaceAlphas,
+  resolveSunMode,
+  resolveBloomMode,
+  shouldUseFastBloom,
+} from './settingsSpecs.js';
 
-export const STORAGE_KEY = 'iron_bastion_v6_settings';
-
-const PRESET_COLS =
-  'resScale dprCap msaa fxaa pomMode giMode giQuality staticShadowMode staticShadowStrength waterReflectionMode shipReflectionMode sunMode cloudMode bloomStr bloomDiv grain ca ibl sfxReverbMix audioMaxVoices'.split(
-    ' '
-  );
-const PRESET_FIXED = {
-  specularAA: true,
-  aoMode: 2,
-  aoIntensity: 1.0,
-  giIntensity: 1.0,
-  exposure: 1.0,
-  fpsFloor: 60,
+export {
+  DEFAULT_KEY_BINDINGS,
+  isBindableKeyCode,
+  sanitizeKeyBindings,
+  blurActiveControl,
+  STORAGE_KEY,
+  PRESETS,
+  UI_THEME_VERSION,
+  FPS_CAP_OPTIONS,
+  sanitizeFpsCap,
+  UI_SCALE_OPTIONS,
+  sanitizeUiScale,
+  CONTROL_TUNING_DEFAULTS,
+  UI_THEME_PRESETS,
+  deriveReplaySurfaceAlphas,
+  resolveSunMode,
+  resolveBloomMode,
+  shouldUseFastBloom,
 };
-const mkPreset = (vals) =>
-  Object.assign({}, PRESET_FIXED, Object.fromEntries(PRESET_COLS.map((k, i) => [k, vals[i]])));
-
-export const PRESETS = {
-  ULTRA: mkPreset([125, '1.75', 4, false, 1, 2, 2, 2, 0.74, 2, 4, 2, 3, 0.28, 2, 0.048, 0.0012, 0.65, 0.22, 32]),
-  HIGH: mkPreset([100, '1.35', 0, true, 1, 2, 1, 2, 0.72, 2, 3, 2, 2, 0.26, 4, 0.048, 0.0012, 0.62, 0.22, 32]),
-  BALANCED: mkPreset([90, '1.25', 0, true, 1, 1, 1, 2, 0.72, 1, 2, 1, 2, 0.22, 8, 0.04, 0.001, 0.56, 0.22, 32]),
-  PERFORMANCE: mkPreset([
-    75,
-    '1.0',
-    0,
-    true,
-    0,
-    1,
-    1,
-    1,
-    0.68,
-    0,
-    1,
-    1,
-    1,
-    0.16,
-    4,
-    0.025,
-    0.0006,
-    0.45,
-    0.18,
-    24,
-  ]),
-  MOBILE: mkPreset([65, '1.0', 0, false, 0, 1, 1, 1, 0.68, 0, 1, 1, 1, 0.16, 8, 0, 0, 0.45, 0, 16]),
-};
-
-export const UI_THEME_VERSION = 3;
-export const FPS_CAP_OPTIONS = Object.freeze([0, 60, 90, 120]);
-export const sanitizeFpsCap = (raw) => {
-  const n = Number.parseInt(raw, 10);
-  return FPS_CAP_OPTIONS.includes(n) ? n : 0;
-};
-export const UI_SCALE_OPTIONS = Object.freeze([0.9, 1.0, 1.1]);
-export const sanitizeUiScale = (raw) => {
-  const n = Number.parseFloat(raw);
-  return Number.isFinite(n) ? (UI_SCALE_OPTIONS.find((v) => Math.abs(v - n) < 0.01) ?? 1.0) : 1.0;
-};
-
-export const CONTROL_TUNING_DEFAULTS = Object.freeze({
-  gamepadStickDeadzone: 0.18,
-  gamepadTriggerDeadzone: 0.08,
-  gamepadSensitivity: 1.0,
-  gamepadCurve: 1.25,
-});
-
-export const DEFAULT_KEY_BINDINGS = Object.freeze({
-  steerUp: 'KeyW',
-  steerDown: 'KeyS',
-  steerLeft: 'KeyA',
-  steerRight: 'KeyD',
-  fire: 'KeyJ',
-  lock: 'KeyK',
-  bankLeft: 'KeyQ',
-  bankRight: 'KeyE',
-  boost: 'Space',
-  brake: 'KeyC',
-  nova: 'KeyB',
-  photo: 'KeyP',
-  comms: 'KeyX',
-  pause: 'Escape',
-});
-
-const KEY_BINDING_KEYS = Object.freeze(Object.keys(DEFAULT_KEY_BINDINGS));
-const RESERVED_KEY_CODES = new Set([
-  'Tab',
-  'ShiftLeft',
-  'ShiftRight',
-  'ControlLeft',
-  'ControlRight',
-  'AltLeft',
-  'AltRight',
-  'F1',
-  'F2',
-  'F3',
-  'F4',
-  'F5',
-  'F6',
-  'F7',
-  'F8',
-  'F9',
-  'F10',
-  'F11',
-  'F12',
-  'MetaLeft',
-  'MetaRight',
-  'OSLeft',
-  'OSRight',
-  'ContextMenu',
-  'PrintScreen',
-  'ScrollLock',
-  'NumLock',
-  'CapsLock',
-  'Unidentified',
-]);
-const VALID_KEY_CODE_RE = /^[A-Za-z0-9]{1,24}$/;
-
-export function isBindableKeyCode(code, action = '') {
-  if (typeof code !== 'string' || !VALID_KEY_CODE_RE.test(code)) return false;
-  if (code === 'Escape') return action === 'pause';
-  return !RESERVED_KEY_CODES.has(code);
-}
-
-export function sanitizeKeyBindings(raw) {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
-  const out = {};
-  for (let i = 0; i < KEY_BINDING_KEYS.length; i++) {
-    const action = KEY_BINDING_KEYS[i];
-    const candidate = src ? src[action] : null;
-    out[action] = isBindableKeyCode(candidate, action) ? candidate : DEFAULT_KEY_BINDINGS[action];
-  }
-  return out;
-}
-
-export const UI_THEME_PRESETS = Object.freeze({
-  MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
-  GLASS: { hudBgOpacity: 0.25, uiModalOpacity: 0.78, replayBgOpacity: 0.25, uiBlur: true },
-  SOLID: { hudBgOpacity: 0.9, uiModalOpacity: 0.96, replayBgOpacity: 0.75, uiBlur: true },
-});
-
-export function deriveReplaySurfaceAlphas(opacity) {
-  const bg = Math.max(0, Math.min(0.95, Number.isFinite(Number(opacity)) ? Number(opacity) : 0.25));
-  return {
-    bg: bg.toFixed(2),
-    btn: Math.min(0.86, Math.max(0.14, bg * 1.15)).toFixed(2),
-    popover: Math.min(0.92, Math.max(0.54, bg + 0.34)).toFixed(2),
-  };
-}
 
 export const defaultSettings = Object.assign(
   { preset: 'HIGH' },
@@ -205,16 +93,6 @@ const clampNum = (raw, lo, hi, fb) => {
   const n = Number(raw);
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fb;
 };
-
-export function resolveSunMode(s) {
-  if (!s) return defaultSettings.sunMode;
-  const raw = Number.parseInt(s.sunMode, 10);
-  if (Number.isFinite(raw)) return Math.max(0, Math.min(2, raw));
-  if (PRESETS[s.preset]?.sunMode !== undefined) return PRESETS[s.preset].sunMode;
-  if (s.preset === 'CUSTOM')
-    return (Number.parseInt(s.bloomDiv, 10) || 2) <= 4 && (s.bloomStr || 0) > 0.001 ? 2 : 1;
-  return defaultSettings.sunMode;
-}
 
 function sanitizeAllSettings(s) {
   const pa = PRESETS[s.preset] || defaultSettings;
@@ -340,22 +218,8 @@ export function loadSettings(win = globalThis.window) {
   return sanitizeAllSettings(settings);
 }
 
-export function resolveBloomMode(settings, win = globalThis.window, gpuProfile = null) {
-  if (!settings || (settings.bloomStr ?? 0) <= 0.001) return 'off';
-  if (['unreal', 'kawase', 'fast', 'off'].includes(settings.bloomMode)) return settings.bloomMode;
-  if ((Number.parseInt(settings.bloomDiv, 10) || 2) >= 8) return 'fast';
-  const policy = gpuProfile?.policy?.bloomPolicy;
-  if (policy === 'fast' || policy === 'unreal') return policy;
-  if (policy === 'kawase-non-ultra') return settings.preset === 'ULTRA' ? 'unreal' : 'kawase';
-  return isCoarsePointer(win) && settings.preset !== 'ULTRA' ? 'kawase' : 'unreal';
-}
-
-export const shouldUseFastBloom = (s, win = globalThis.window) => resolveBloomMode(s, win) === 'fast';
 export const saveSettings = (s) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
   } catch {}
-};
-export const blurActiveControl = () => {
-  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
 };

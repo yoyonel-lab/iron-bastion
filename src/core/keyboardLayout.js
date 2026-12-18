@@ -1,4 +1,4 @@
-import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from './settings.js';
+import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from './keyBindings.js';
 
 export { DEFAULT_KEY_BINDINGS, isBindableKeyCode };
 

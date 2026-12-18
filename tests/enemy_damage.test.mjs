@@ -18,7 +18,7 @@ import {
   shedOneAgonyPart,
   stepEnemyAgony,
 } from '../src/gameplay/enemyDamage.js';
-import { HIT_ZONE_ROLE, forEachEnemyHitbox } from '../src/physics/geometry.js';
+import { HIT_ZONE_ROLE, forEachEnemyHitbox } from '../src/physics/enemyHitboxes.js';
 import { createPhysicsEngine } from '../src/physics/PhysicsEngine.js';
 import { createGameState } from '../src/gameplay/state.js';
 import {

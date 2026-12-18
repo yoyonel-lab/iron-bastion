@@ -1,4 +1,4 @@
-import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/keyBindings.js';
 import { CMD } from '../core/commandBus.js';
 import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';

@@ -3,7 +3,8 @@ import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
-import { SHARED_WATER_UNIFORMS, WATER_SWELL_GLSL } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
+import { WATER_SWELL_GLSL } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 

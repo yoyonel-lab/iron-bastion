@@ -1,57 +1,25 @@
 import * as THREE from 'three';
 import { WATER_SWELL_SPEC } from '../core/waterSurface.js';
-import { OCEAN_CLOUD_SHADOW_SPEC, resolveWaterShadowStrength } from '../core/cloudBudgets.js';
 import {
   STATIC_SHADOW_FRAG_PARS,
   SHARED_STATIC_SHADOW_UNIFORMS,
   bindStaticShadowUniforms,
 } from './staticShadowShader.js';
+import {
+  SHARED_WATER_UNIFORMS,
+  WATER_SWELL_TIME_WRAP,
+  advanceWaterSwellTime,
+  syncWaterSwellSettings,
+  syncWaterShaderUniforms,
+} from './waterUniforms.js';
 
-export const SHARED_WATER_UNIFORMS = {
-  uTime: { value: 0 },
-  uScrollZ: { value: 0 },
-  uSwellTime: { value: 0 },
-  uSwellHeight: { value: 1.0 },
-  uSwellFoam: { value: 1.0 },
-  uWaterShadowStrength: { value: OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault },
-  uBiomeMix: { value: 0 },
-  uJungleMix: { value: 0 },
-  uFogColor: { value: new THREE.Color(0x98a6be) },
-  uFogNear: { value: 95 },
-  uFogFar: { value: 315 },
+export {
+  SHARED_WATER_UNIFORMS,
+  WATER_SWELL_TIME_WRAP,
+  advanceWaterSwellTime,
+  syncWaterSwellSettings,
+  syncWaterShaderUniforms,
 };
-
-const clamp02 = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(2.0, Number(v))) : 1.0);
-
-export function syncWaterSwellSettings(settings = null) {
-  SHARED_WATER_UNIFORMS.uSwellHeight.value = clamp02(settings?.waterSwellHeight);
-  SHARED_WATER_UNIFORMS.uSwellFoam.value = clamp02(settings?.waterSwellFoam);
-  SHARED_WATER_UNIFORMS.uWaterShadowStrength.value = resolveWaterShadowStrength(settings);
-}
-
-export const WATER_SWELL_TIME_WRAP = 40 * Math.PI * 80;
-
-export function advanceWaterSwellTime(dt, speedOrSettings = 1.0) {
-  const spd = clamp02(
-    speedOrSettings && typeof speedOrSettings === 'object' ? speedOrSettings.waterSwellSpeed : speedOrSettings
-  );
-  const next =
-    SHARED_WATER_UNIFORMS.uSwellTime.value + (Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0) * spd;
-  SHARED_WATER_UNIFORMS.uSwellTime.value = next >= WATER_SWELL_TIME_WRAP ? next % WATER_SWELL_TIME_WRAP : next;
-  return SHARED_WATER_UNIFORMS.uSwellTime.value;
-}
-
-export function syncWaterShaderUniforms(time, scrollZ, fog = null, biomeMix = null, jungleMix = null) {
-  SHARED_WATER_UNIFORMS.uTime.value = time;
-  SHARED_WATER_UNIFORMS.uScrollZ.value = scrollZ;
-  if (biomeMix != null) SHARED_WATER_UNIFORMS.uBiomeMix.value = biomeMix;
-  if (jungleMix != null) SHARED_WATER_UNIFORMS.uJungleMix.value = jungleMix;
-  if (fog) {
-    SHARED_WATER_UNIFORMS.uFogColor.value.copy(fog.color);
-    SHARED_WATER_UNIFORMS.uFogNear.value = fog.near ?? 95;
-    SHARED_WATER_UNIFORMS.uFogFar.value = fog.far ?? 315;
-  }
-}
 
 const emitWaveGlsl = (w, body) =>
   `{const vec2 d=vec2(${w.dx.toFixed(4)},${w.dz.toFixed(4)});const float k=${w.k.toFixed(4)},spd=${w.speed.toFixed(4)};float amp=mix(${w.amp1.toFixed(4)},${w.amp2.toFixed(4)},bMix)*fade,ph=k*(d.x*wx+d.y*wzLocal)-mod(k*d.y*scrollZ,6.2831853)-mod(spd*swellT,6.2831853);${body}}`;
@@ -71,44 +39,6 @@ float evalWaterSwellFade(float wx,float wzLocal,float jungleMix){float jMask=cla
 WaterSwellSample evalWaterSwell(float wx,float wzLocal,float scrollZ,float swellT,float biomeMix,float jungleMix,float heightScale){WaterSwellSample res;res.offset=vec3(0.0);res.slope=vec2(0.0);res.crest=0.0;float fade=evalWaterSwellFade(wx,wzLocal,jungleMix)*max(heightScale,0.0);if(fade<=0.0001)return res;float bMix=clamp(biomeMix,0.0,1.0),crestRaw=0.0;${wFull}res.crest=clamp((crestRaw/${WATER_SWELL_SPEC.crestNorm.toFixed(4)}-0.18)/0.62,0.0,1.0);return res;}
 float evalWaterSwellHeight(float wx,float wzLocal,float scrollZ,float swellT,float biomeMix,float jungleMix,float heightScale){float fade=evalWaterSwellFade(wx,wzLocal,jungleMix)*max(heightScale,0.0);if(fade<=0.0001)return 0.0;float bMix=clamp(biomeMix,0.0,1.0),h=0.0;${wH}return h;}`;
 })();
-
-export function createRadialCollarGeometry(innerR, outerR, radialSegs = 20, ringSegs = 2) {
-  const segR = Math.max(8, radialSegs | 0);
-  const segT = Math.max(1, ringSegs | 0);
-  const vertCount = (segR + 1) * (segT + 1);
-  const pos = new Float32Array(vertCount * 3);
-  const norm = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
-  const uTiles = Math.max(2, Math.round(innerR * 0.65));
-  for (let ir = 0, vi = 0; ir <= segT; ir++) {
-    const v = ir / segT;
-    const rad = innerR + (outerR - innerR) * v;
-    for (let ia = 0; ia <= segR; ia++, vi++) {
-      const af = ia / segR;
-      const ang = af * Math.PI * 2;
-      pos[vi * 3] = Math.cos(ang) * rad;
-      pos[vi * 3 + 1] = Math.sin(ang) * rad;
-      norm[vi * 3 + 2] = 1;
-      uvs[vi * 2] = af * uTiles;
-      uvs[vi * 2 + 1] = v;
-    }
-  }
-  const indices = [];
-  const stride = segR + 1;
-  for (let ir = 0; ir < segT; ir++) {
-    for (let ia = 0; ia < segR; ia++) {
-      const a = ir * stride + ia;
-      const c = a + stride;
-      indices.push(a, a + 1, c, a + 1, c + 1, c);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  return geo;
-}
 
 const HORIZON_IGN = `float horizonIgn(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}`;
 const HORIZON_CLIP = `if(uStaticShadowDebugOpt.z<0.5&&vHorizonDist>240.0&&1.0-smoothstep(240.0,306.0,vHorizonDist)<=horizonIgn(gl_FragCoord.xy))discard;`;

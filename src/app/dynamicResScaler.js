@@ -1,4 +1,4 @@
-import { PRESETS } from '../core/settings.js';
+import { PRESETS } from '../core/settingsSpecs.js';
 
 export function createDynamicResScaler({ settingsStore, onDynamicScale = null }) {
   let cooldown = 0;

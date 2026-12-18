@@ -1,29 +1,18 @@
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from '../core/sessionFsm.js';
 import { createOutbox } from '../core/outbox.js';
-import { createTickInputQueue } from '../core/tickInputQueue.js';
 import { createAppController } from './appController.js';
 import { createProfilerProvider } from './profilerProvider.js';
 import { createOutboxConsumer } from './outboxConsumer.js';
 import { createLazyReplaySessionActions } from './lazyBootAdapters.js';
-import { createGameState } from '../gameplay/state.js';
-import { createPhotoController } from '../gameplay/photoMode.js';
-import { createSimulation } from '../gameplay/physics.js';
-import { bindInputHandlers, clearTransientInputs } from '../input/keyboardMouse.js';
-import { createHaptics } from '../input/haptics.js';
-import { createTouchControls } from '../input/touchControls.js';
-import { createGamepadController } from '../input/gamepad.js';
+import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInputs } from './inputWiring.js';
 
 export { createHaptics };
-
-const clearVeil = (b) => {
-  b?.setTransitionVeil?.(0, '#ffffff');
-  b?.hideBanner?.();
-};
+import { createGameState } from '../gameplay/state.js';
+import { createSimulation } from '../gameplay/physics.js';
 
 export function createRuntimeSimulation({ gfx, world, settings, refs }) {
   const { state, kin, keys } = createGameState();
-  const tickInputQueue = createTickInputQueue();
-  const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
+  const { tickInputQueue, clearInputs } = createInputQueueAndClearer();
   const disposeReplayBar = () => {
     refs.replayBar?.dispose?.();
     refs.replayBar = null;
@@ -132,8 +121,8 @@ export function wrapSimLifecycle(b) {
 }
 
 export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, photoOverlay, dbg }, deps = {}) {
-  const { state, kin, keys, gfx, world, sim, settings, audio, comms, haptics } = b;
-  const { commandBus, tickInputQueue, sessionFsm, clearInputs, replayCloud, refs } = b;
+  const { state, keys, gfx, world, sim, audio, comms, haptics } = b;
+  const { commandBus, sessionFsm, clearInputs, replayCloud, refs } = b;
   const obCfg = { audioEngine: audio, comms, haptics, state, uiScreens: { endScreen, sectorBanner } };
   b.outboxConsumer = (deps.createOutboxConsumer || createOutboxConsumer)(
     Object.assign(obCfg, {
@@ -186,63 +175,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     sound: audio,
     auditVram: () => dbg.auditVram(),
   });
-  const photoCfg = { state, kin, fsm: sim.fsm, sessionFsm, ...world, enemies: world.arenas.allEnemySlots };
-  const photo = (refs.photo = (deps.createPhotoController || createPhotoController)(
-    Object.assign(photoCfg, {
-      camera: gfx.camera,
-      orbitControls: gfx.orbitControls,
-      onResumeFlush: () => (audio.resyncBgm(state.simTime), refs.loop.flushResumeClock()),
-      onBeforePhotoEnter: () => {
-        clearInputs(keys, state);
-        clearVeil(sectorBanner);
-        audio.silenceEngine();
-        audio.flushBgmVoices();
-        dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
-      },
-      onPhotoEnter: () => {
-        photoOverlay.syncHint({ isGamepad: refs.gamepad.isActive(), gamepadFamily: refs.gamepad.getFamily() });
-        photoOverlay.setActive(true);
-      },
-      onPhotoExit: () => photoOverlay.setActive(false),
-      onSubjectChange: (l) => photoOverlay.setSubject(l),
-      onChromeToggle: (h) => photoOverlay.setChromeHidden(h),
-      onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
-    })
-  ));
-
-  state.keyBindings = settings.keyBindings;
-  refs.state = state;
-  const inputBase = {
-    state,
-    kin,
-    keys,
-    settings,
-    sound: audio,
-    sim,
-    photo,
-    ui: uiShell,
-    commandBus,
-    tickInputQueue,
-    haptics,
-  };
-  const touch = (refs.touch = (deps.createTouchControls || createTouchControls)({
-    ...inputBase,
-    onTouchWake: () => refs.gamepad.resetInputNotified(),
-  }));
-  refs.gamepad = (deps.createGamepadController || createGamepadController)({
-    ...inputBase,
-    onActivityChange: ({ active, family, genericAdapter, hasInput }) => {
-      if (hasInput) {
-        touch.setGamepadOverride(true);
-        uiShell.setGamepadNav?.(true);
-      } else if (!active) {
-        uiShell.setGamepadNav?.(false);
-      }
-      uiShell.syncGamepadProfile(family, Boolean(active && genericAdapter));
-      photoOverlay.syncHint({ isGamepad: active, gamepadFamily: family });
-    },
-  });
-  bindInputHandlers({ ...inputBase, renderer: gfx.renderer });
+  const photo = wirePhotoAndInputs(b, { uiShell, sectorBanner, photoOverlay, dbg }, deps);
 
   const actCfg = {
     state,

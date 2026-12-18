@@ -1,15 +1,14 @@
 import {
   COMBAT_HITBOX,
-  HIT_ZONE_SPEC,
   createShipCompoundObb,
-  forEachBossHitbox,
-  forEachEnemyHitbox,
   forEachObstacleHitbox,
-  getObstacleClassSpec,
   resetShipCompoundParts,
   setShipCompoundPartActive,
   updateShipCompoundFromQuats,
 } from '../../../../src/physics/geometry.js';
+import { forEachBossHitbox } from '../../../../src/physics/entityHitboxes.js';
+import { HIT_ZONE_SPEC, forEachEnemyHitbox } from '../../../../src/physics/enemyHitboxes.js';
+import { getObstacleClassSpec } from '../../../../src/physics/sceneryHitboxSpecs.js';
 
 const ENEMY_CLASS_HEX = {
   xfoil: 0xf59e0b,

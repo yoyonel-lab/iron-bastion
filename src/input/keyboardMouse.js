@@ -1,4 +1,4 @@
-import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/keyBindings.js';
 import { hasExplicitDebugFlag } from '../core/debugGate.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_STATE } from '../core/sessionFsm.js';

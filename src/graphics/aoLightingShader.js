@@ -1,4 +1,4 @@
-import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
 import { FALLBACK_BAKED_AO_R8 } from './aoTextures.js';

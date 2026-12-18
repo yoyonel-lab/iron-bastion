@@ -1,4 +1,5 @@
-import { blurActiveControl, deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settings.js';
+import { blurActiveControl } from '../core/keyBindings.js';
+import { deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settingsSpecs.js';
 import { CMD } from '../core/commandBus.js';
 import { createLiveAnnouncer } from './a11yAnnouncer.js';
 import { HUD_TRANSLUCENT_SHADOW, SELECT_DEFS, SETTINGS_SECTIONS, SLIDER_DEFS } from './settingsSchema.js';

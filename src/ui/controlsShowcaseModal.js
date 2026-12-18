@@ -1,114 +1,19 @@
 import { DEFAULT_KEY_BINDINGS, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
-import { getGamepadGlyphs } from '../core/gamepadProfile.js';
-import { blurActiveControl } from '../core/settings.js';
+import { blurActiveControl } from '../core/keyBindings.js';
 import {
-  buildGamepadSvg,
-  buildKeyboardMouseSvg,
-  buildManeuverSpecs,
-  buildTouchSvg,
-  populateTouchSvg,
-  renderGamepadCompatGrid,
-  syncGamepadSvg,
-  syncKeyboardMouseSvg,
-} from './controlsDiagrams.js';
+  SHOWCASE_TABS,
+  collectActiveActions,
+  createShowcaseView,
+  formatTelemetryHud,
+  mergeAxis,
+  resolveDefaultShowcaseTab,
+  resolveKeyAction,
+} from './controlsShowcaseRender.js';
 
-export const SHOWCASE_TABS = Object.freeze(['keyboard', 'gamepad', 'touch']);
-
-export function resolveDefaultShowcaseTab({ isTouch = false, isGamepad = false } = {}) {
-  if (isTouch) return 'touch';
-  if (isGamepad) return 'gamepad';
-  return 'keyboard';
-}
+export { SHOWCASE_TABS, resolveDefaultShowcaseTab };
 
 const DIGIT_TAB_INDEX = Object.freeze({ Digit1: 0, Digit2: 1, Digit3: 2 });
 const ROLL_DOUBLE_TAP_MS = 280;
-const ARROW_STEER = Object.freeze({
-  ArrowUp: 'steerUp',
-  ArrowDown: 'steerDown',
-  ArrowLeft: 'steerLeft',
-  ArrowRight: 'steerRight',
-});
-
-const mk = (doc, tag, cls = '', text = '', attrs = null) => {
-  const el = doc.createElement(tag);
-  if (cls) el.className = cls;
-  if (text) el.textContent = text;
-  if (attrs) for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  return el;
-};
-
-const isVisibleFocusEl = (el) =>
-  Boolean(
-    el &&
-    !el.disabled &&
-    el.style?.display !== 'none' &&
-    !el.classList?.contains?.('is-hidden') &&
-    !el.closest?.('.is-hidden')
-  );
-
-function resolveKeyAction(code, bindings) {
-  if (!code) return null;
-  if (code in ARROW_STEER) return ARROW_STEER[code];
-  const b = { ...DEFAULT_KEY_BINDINGS, ...(bindings || {}) };
-  for (const act of [
-    'steerUp',
-    'steerDown',
-    'steerLeft',
-    'steerRight',
-    'fire',
-    'lock',
-    'bankLeft',
-    'bankRight',
-    'boost',
-    'brake',
-    'nova',
-    'photo',
-    'comms',
-  ]) {
-    if (b[act] === code) return act;
-  }
-  return null;
-}
-
-const formatAxis = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`;
-const HUD_RULES = [
-  [(i, s) => s?.rollTimer > 0, (_i, s) => `BARREL ROLL ${s.rollDir > 0 ? 'RIGHT' : 'LEFT'} · 360° DEFLECT`],
-  [(_i, s) => s?.novaTimer > 0, () => 'NOVA BOMB · SHOCKWAVE DETONATED'],
-  [(i) => i.boost > 0.1, (i) => `BOOST THRUSTERS · ${Math.round(i.boost * 100)}%`],
-  [(i) => i.brake > 0.1, (i) => `AIR BRAKE · ${Math.round(i.brake * 100)}%`],
-  [(i) => i.bank !== 0, (i) => `WING BANK · ${i.bank > 0 ? '+81° RIGHT' : '-81° LEFT'}`],
-  [(i) => i.lock, (_i, s) => `HOMING LOCK · ${Math.round((s?.lockCharge || 0) * 100)}%`],
-  [(i) => i.fire, () => 'TWIN LASERS · FIRING'],
-  [
-    (i) => Math.abs(i.steerX) > 0.08 || Math.abs(i.steerY) > 0.08,
-    (i) => `FLIGHT STEER · X ${formatAxis(i.steerX)}  Y ${formatAxis(i.steerY)}`,
-  ],
-];
-
-function formatTelemetryHud(input, sim) {
-  for (let idx = 0; idx < HUD_RULES.length; idx++) {
-    if (HUD_RULES[idx][0](input, sim)) return HUD_RULES[idx][1](input, sim);
-  }
-  return 'LIVE TEST READY · PRESS FLIGHT CONTROLS OR CLICK ANY MANEUVER';
-}
-
-function collectActiveActions(inp, sim) {
-  const set = new Set();
-  if (Math.abs(inp.steerX) > 0.08 || Math.abs(inp.steerY) > 0.08) set.add('steer');
-  if (inp.bank !== 0 || sim?.rollTimer > 0) set.add('roll');
-  if (inp.boost > 0.1) set.add('boost');
-  if (inp.brake > 0.1) set.add('brake');
-  if (inp.fire) set.add('fire');
-  if (inp.lock || sim?.homingWave > 0.2) set.add('lock');
-  if (inp.nova || sim?.novaTimer > 0) set.add('nova');
-  if (inp.comms || sim?.commsPulse > 0) set.add('comms');
-  return set;
-}
-
-function mergeAxis(a, b, c) {
-  const v = a + b + c;
-  return v < -1 ? -1 : v > 1 ? 1 : v;
-}
 
 /** Star Wing-inspired Interactive Controls Showcase & Live 3D Arwing Test-Flight Modal. */
 export function createControlsShowcaseModal({
@@ -142,16 +47,10 @@ export function createControlsShowcaseModal({
   let gamepadGeneric = Boolean(getGamepadGeneric());
   let hoverAction = null;
   let lastLiveKey = '';
-  let kbdSvg = null;
-  let padSvg = null;
-  let touchSvg = null;
-  let mounted = false;
   let boundStage = testStage;
   let navFocusArmed = false;
   let backdropPointerDown = false;
-  const dirtyGrids = new Set(SHOWCASE_TABS);
 
-  // Live flight test input state (Keyboard + Mouse + Gamepad + Touch CAD)
   const heldKeyActions = new Set();
   let lastBankTapDir = 0;
   let lastBankTapTs = 0;
@@ -194,39 +93,9 @@ export function createControlsShowcaseModal({
     };
   };
 
-  function getTabButtons() {
-    return elOverlay?.querySelectorAll ? [...elOverlay.querySelectorAll('.cs-tab[data-cs-tab]')] : [];
-  }
-
-  function getActivePanel() {
-    return $(`cs-panel-${activeTab}`);
-  }
-
-  function applyHighlightSet(actionsSet) {
-    const panel = getActivePanel();
-    if (panel?.querySelectorAll) {
-      for (const el of panel.querySelectorAll('[data-action]')) {
-        const a = el.getAttribute('data-action');
-        el.classList?.toggle?.('is-hl', Boolean(a && actionsSet.has(a)));
-      }
-    }
-    if (!elCallout) return;
-    const primary = actionsSet.size > 0 ? [...actionsSet][0] : null;
-    if (!primary) {
-      elCallout.textContent =
-        'LIVE TEST ACTIVE — FLY WITH KEYBOARD, MOUSE, GAMEPAD OR TOUCH · CLICK MANEUVER TO DEMO';
-      return;
-    }
-    const spec = buildManeuverSpecs(activeTab, getCtx()).find((m) => m.action === primary);
-    elCallout.textContent = spec
-      ? `${spec.title} · ${spec.keys.join(' / ')} — ${spec.detail}`
-      : primary.toUpperCase();
-  }
-
-  function setHighlightedAction(action) {
-    hoverAction = action || null;
-    applyHighlightSet(hoverAction ? new Set([hoverAction]) : new Set());
-  }
+  const getTabButtons = () =>
+    elOverlay?.querySelectorAll ? [...elOverlay.querySelectorAll('.cs-tab[data-cs-tab]')] : [];
+  const getActivePanel = () => $(`cs-panel-${activeTab}`);
 
   function recordBankTap(dir) {
     const now = Date.now();
@@ -239,6 +108,59 @@ export function createControlsShowcaseModal({
     lastBankTapDir = dir;
     lastBankTapTs = now;
     return false;
+  }
+
+  function toggleTestCamera() {
+    const mode = boundStage?.toggleCamera?.() || 'chase';
+    if (elBtnCam) elBtnCam.textContent = mode === 'hero' ? 'CAM: HERO' : 'CAM: CHASE';
+    sound?.playUiClick?.(820);
+    return mode;
+  }
+
+  function applyTouchCadAction(action) {
+    if (action === 'fire') touchState.fire = true;
+    else if (action === 'boost') touchState.boost = 1;
+    else if (action === 'brake') touchState.brake = 1;
+    else if (action === 'roll' || action === 'roll-r') {
+      touchState.bank = 1;
+      recordBankTap(1);
+    } else if (action === 'roll-l') {
+      touchState.bank = -1;
+      recordBankTap(-1);
+    } else if (action === 'nova') pendingNova = true;
+    else if (action === 'photo') toggleTestCamera();
+  }
+
+  function clearTouchState() {
+    touchState.x = touchState.y = touchState.bank = touchState.boost = touchState.brake = 0;
+    touchState.fire = touchState.lock = false;
+  }
+
+  const view = createShowcaseView({
+    doc,
+    elOverlay,
+    elCallout,
+    elStatusChip,
+    sound,
+    getCtx,
+    getActiveTab: () => activeTab,
+    getActivePanel,
+    isOpen: () => open,
+    selectTab: (t, o) => selectTab(t, o),
+    onTriggerDemo: (a) => boundStage?.triggerDemo?.(a),
+    onHighlightAction: (a) => setHighlightedAction(a),
+    mouseState,
+    touchState,
+    onTouchAction: applyTouchCadAction,
+    onClearTouch: clearTouchState,
+    onPendingNova: () => {
+      pendingNova = true;
+    },
+  });
+
+  function setHighlightedAction(action) {
+    hoverAction = action || null;
+    view.applyHighlightSet(hoverAction ? new Set([hoverAction]) : new Set());
   }
 
   function readMergedControls(includeMouseAim) {
@@ -278,259 +200,15 @@ export function createControlsShowcaseModal({
     if (key === lastLiveKey) return;
     lastLiveKey = key;
     const nextSet = liveSet.size > 0 ? liveSet : hoverAction ? new Set([hoverAction]) : liveSet;
-    applyHighlightSet(nextSet);
-  }
-
-  function applyTouchCadAction(action) {
-    if (action === 'fire') touchState.fire = true;
-    else if (action === 'boost') touchState.boost = 1;
-    else if (action === 'brake') touchState.brake = 1;
-    else if (action === 'roll' || action === 'roll-r') {
-      touchState.bank = 1;
-      recordBankTap(1);
-    } else if (action === 'roll-l') {
-      touchState.bank = -1;
-      recordBankTap(-1);
-    } else if (action === 'nova') pendingNova = true;
-    else if (action === 'photo') toggleTestCamera();
-  }
-
-  function clearTouchState() {
-    touchState.x = touchState.y = touchState.bank = touchState.boost = touchState.brake = 0;
-    touchState.fire = touchState.lock = false;
-  }
-
-  function bindTouchSvgControls(svg, pick) {
-    let draggingStick = false;
-    let stickOrigin = null;
-    let activePointerId = null;
-    svg.addEventListener('pointerdown', (e) => {
-      const a = pick(e);
-      if (!a) return;
-      e.preventDefault?.();
-      if (e.pointerId !== undefined) {
-        activePointerId = e.pointerId;
-        svg.setPointerCapture?.(e.pointerId);
-      }
-      if (activeTab !== 'touch') selectTab('touch');
-      if (a === 'steer') {
-        draggingStick = true;
-        stickOrigin = { x: e.clientX || 0, y: e.clientY || 0 };
-      } else {
-        applyTouchCadAction(a);
-      }
-    });
-    svg.addEventListener('pointermove', (e) => {
-      if (!draggingStick || !stickOrigin) return;
-      touchState.x = Math.max(-1, Math.min(1, ((e.clientX || 0) - stickOrigin.x) / 36));
-      touchState.y = Math.max(-1, Math.min(1, (stickOrigin.y - (e.clientY || 0)) / 36));
-    });
-    const endTouch = () => {
-      if (activePointerId !== null) {
-        svg.releasePointerCapture?.(activePointerId);
-        activePointerId = null;
-      }
-      draggingStick = false;
-      stickOrigin = null;
-      clearTouchState();
-    };
-    svg.addEventListener('pointerup', endTouch);
-    svg.addEventListener('pointercancel', endTouch);
-    svg.addEventListener('lostpointercapture', endTouch);
-  }
-
-  function bindTouchPadBar() {
-    const bar = $('cs-touch-test-bar');
-    if (!bar?.querySelectorAll) return;
-    for (const btn of bar.querySelectorAll('[data-touch-test]')) {
-      const act = btn.getAttribute('data-touch-test');
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault?.();
-        if (e.pointerId !== undefined) btn.setPointerCapture?.(e.pointerId);
-        applyTouchCadAction(act);
-      });
-      const release = () => clearTouchState();
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('lostpointercapture', release);
-    }
-  }
-
-  function bindSvgLinkage(svg, interactiveTouch = false) {
-    if (!svg?.addEventListener) return;
-    const pick = (e) => e?.target?.closest?.('[data-action]')?.getAttribute?.('data-action') || null;
-    svg.addEventListener('pointerover', (e) => {
-      const a = pick(e);
-      if (a) setHighlightedAction(a);
-    });
-    svg.addEventListener('pointerleave', () => setHighlightedAction(null));
-    svg.addEventListener('click', (e) => {
-      const a = pick(e);
-      if (!a) return;
-      setHighlightedAction(a);
-      boundStage?.triggerDemo?.(a);
-      getActivePanel()?.querySelector?.(`.cs-maneuver-row[data-action="${a}"]`)?.focus?.();
-      sound?.playUiClick?.(720);
-    });
-    if (interactiveTouch) bindTouchSvgControls(svg, pick);
-  }
-
-  function renderManeuverGrid(tab) {
-    const grid = $(`cs-grid-${tab}`);
-    if (!grid || !doc?.createElement) return;
-    const specs = buildManeuverSpecs(tab, getCtx());
-    const rows = specs.map((spec) => {
-      const row = mk(doc, 'button', 'cs-maneuver-row', '', {
-        type: 'button',
-        'data-action': spec.action,
-        'aria-label': `${spec.title}: ${spec.keys.join(', ')} — ${spec.detail}`,
-      });
-      const head = mk(doc, 'div', 'cs-row-head');
-      const kbds = mk(doc, 'span', 'cs-row-keys');
-      for (const k of spec.keys) kbds.appendChild(mk(doc, 'kbd', '', k));
-      head.append(mk(doc, 'span', 'cs-row-title', spec.title), kbds);
-      row.append(head, mk(doc, 'span', 'cs-row-detail', spec.detail));
-      row.addEventListener('mouseenter', () => setHighlightedAction(spec.action));
-      row.addEventListener('mouseleave', () => {
-        if (doc?.activeElement !== row) setHighlightedAction(null);
-      });
-      row.addEventListener('focus', () => setHighlightedAction(spec.action));
-      row.addEventListener('blur', () => setHighlightedAction(null));
-      row.addEventListener('click', () => {
-        setHighlightedAction(spec.action);
-        boundStage?.triggerDemo?.(spec.action);
-        sound?.playUiClick?.(760);
-      });
-      return row;
-    });
-    if (typeof grid.replaceChildren === 'function') grid.replaceChildren(...rows);
-    else {
-      while (grid.firstChild) grid.removeChild(grid.firstChild);
-      for (const r of rows) grid.appendChild(r);
-    }
-  }
-
-  function syncModeChip() {
-    if (!elStatusChip) return;
-    const ctx = getCtx();
-    if (activeTab === 'keyboard') {
-      elStatusChip.textContent = `${ctx.isAzerty ? 'AZERTY' : 'QWERTY'} · ${ctx.mouseAim ? 'MOUSE AIM' : 'KEYBOARD'}`;
-    } else if (activeTab === 'gamepad') {
-      const g = getGamepadGlyphs(ctx.gamepadFamily);
-      elStatusChip.textContent = ctx.gamepadGeneric ? `${g.chipLabel} · USB ADAPTER` : `${g.chipLabel} · NATIVE`;
-    } else {
-      elStatusChip.textContent = `${ctx.touchLeftHanded ? 'LEFT-HANDED' : 'RIGHT-HANDED'} · ${ctx.autoFire ? 'AUTO-FIRE' : 'MANUAL'}`;
-    }
-  }
-
-  function toggleTestCamera() {
-    const mode = boundStage?.toggleCamera?.() || 'chase';
-    if (elBtnCam) elBtnCam.textContent = mode === 'hero' ? 'CAM: HERO' : 'CAM: CHASE';
-    sound?.playUiClick?.(820);
-    return mode;
-  }
-
-  function bindCanvasMouseTest() {
-    const canvas = $('cs-test-canvas');
-    if (!canvas?.addEventListener) return;
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault?.());
-    canvas.addEventListener('auxclick', (e) => {
-      if (e.button === 1) e.preventDefault?.();
-    });
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!open) return;
-      if (e.button === 1) e.preventDefault?.();
-      if (e.pointerType !== 'touch' && activeTab !== 'keyboard') selectTab('keyboard');
-      if (e.button === 2) mouseState.lock = true;
-      else if (e.button === 1) pendingNova = true;
-      else mouseState.fire = true;
-    });
-    canvas.addEventListener('pointermove', (e) => {
-      if (!open || !canvas.getBoundingClientRect) return;
-      const r = canvas.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      mouseState.x = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
-      mouseState.y = Math.max(-1, Math.min(1, -(((e.clientY - r.top) / r.height) * 2 - 1)));
-    });
-    const endBtn = (e) => {
-      if (e?.button === 2) mouseState.lock = false;
-      else if (e?.button === 0) mouseState.fire = false;
-      else mouseState.fire = mouseState.lock = false;
-    };
-    canvas.addEventListener('pointerup', endBtn);
-    canvas.addEventListener('pointerleave', () => {
-      mouseState.fire = mouseState.lock = false;
-      mouseState.x = mouseState.y = 0;
-    });
-  }
-
-  function mountDiagrams() {
-    if (mounted || !elOverlay || !doc?.createElement) return;
-    mounted = true;
-    const ctx = getCtx();
-    const kbdHost = $('cs-stage-keyboard');
-    if (kbdHost) {
-      kbdSvg = buildKeyboardMouseSvg(doc, ctx);
-      bindSvgLinkage(kbdSvg, false);
-      kbdHost.replaceChildren(kbdSvg);
-    }
-    const padHost = $('cs-stage-gamepad');
-    if (padHost) {
-      padSvg = buildGamepadSvg(doc, {
-        dzId: 'cs-pad-dz-label',
-        family: ctx.gamepadFamily,
-        stickDeadzone: ctx.stickDeadzone,
-      });
-      bindSvgLinkage(padSvg, false);
-      padHost.replaceChildren(padSvg);
-    }
-    const padCompatHost = $('cs-pad-compat');
-    if (padCompatHost) padCompatHost.replaceChildren(renderGamepadCompatGrid(doc));
-    const touchHost = $('cs-stage-touch');
-    if (touchHost) {
-      touchSvg = buildTouchSvg(doc, { leftHanded: ctx.touchLeftHanded, autoFire: ctx.autoFire });
-      bindSvgLinkage(touchSvg, true);
-      touchHost.replaceChildren(touchSvg);
-    }
-    bindCanvasMouseTest();
-    bindTouchPadBar();
-    for (const tab of SHOWCASE_TABS) {
-      renderManeuverGrid(tab);
-      dirtyGrids.delete(tab);
-    }
-  }
-
-  function syncAllViews() {
-    if (!mounted) return;
-    const ctx = getCtx();
-    syncKeyboardMouseSvg(kbdSvg, ctx);
-    syncGamepadSvg(padSvg, { family: ctx.gamepadFamily, stickDeadzone: ctx.stickDeadzone });
-    if (touchSvg) populateTouchSvg(touchSvg, doc, { leftHanded: ctx.touchLeftHanded, autoFire: ctx.autoFire });
-    $('cs-gamepad-adapter-hint')?.classList?.toggle?.('is-hidden', !ctx.gamepadGeneric);
-    for (const tab of SHOWCASE_TABS) dirtyGrids.add(tab);
-    renderManeuverGrid(activeTab);
-    dirtyGrids.delete(activeTab);
-    syncModeChip();
-    if (hoverAction) setHighlightedAction(hoverAction);
+    view.applyHighlightSet(nextSet);
   }
 
   function selectTab(tabId, { focusTab = false } = {}) {
     if (!SHOWCASE_TABS.includes(tabId)) return activeTab;
     activeTab = tabId;
-    if (mounted && dirtyGrids.has(tabId)) {
-      renderManeuverGrid(tabId);
-      dirtyGrids.delete(tabId);
-    }
-    for (const btn of getTabButtons()) {
-      const on = btn.dataset.csTab === tabId;
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-selected', String(on));
-      btn.tabIndex = on ? 0 : -1;
-      if (on && focusTab) btn.focus?.();
-    }
-    for (const id of SHOWCASE_TABS) $(`cs-panel-${id}`)?.classList?.toggle?.('is-hidden', id !== tabId);
-    if (elBody && typeof elBody.scrollTop === 'number') elBody.scrollTop = 0;
-    syncModeChip();
+    view.ensureGridFresh(tabId);
+    view.applyTabSelectionDom(tabId, getTabButtons(), elBody, focusTab);
+    view.syncModeChip();
     setHighlightedAction(null);
     return activeTab;
   }
@@ -550,7 +228,7 @@ export function createControlsShowcaseModal({
 
   function openModal({ tab = null } = {}) {
     if (!elOverlay) return false;
-    mountDiagrams();
+    view.mountDiagrams();
     if (!open) returnFocusEl = doc?.activeElement || null;
     open = true;
     resetLiveInputs();
@@ -558,7 +236,7 @@ export function createControlsShowcaseModal({
       tab && SHOWCASE_TABS.includes(tab)
         ? tab
         : resolveDefaultShowcaseTab({ isTouch: isTouchEnabled(), isGamepad: isGamepadActive() });
-    syncAllViews();
+    view.syncAllViews(hoverAction);
     selectTab(targetTab);
     elOverlay.classList.add('active');
     elOverlay.setAttribute('aria-hidden', 'false');
@@ -590,36 +268,7 @@ export function createControlsShowcaseModal({
     return true;
   }
 
-  function getFocusableControls() {
-    if (!elOverlay?.querySelectorAll) return [];
-    const activeTabBtn = getTabButtons().find((b) => b.dataset.csTab === activeTab);
-    const panelRows = [...(getActivePanel()?.querySelectorAll?.('.cs-maneuver-row') || [])].filter(
-      isVisibleFocusEl
-    );
-    const extraBtns = [elBtnCam, elBtnRemap, elBtnClose].filter(isVisibleFocusEl);
-    return [activeTabBtn, ...panelRows, ...extraBtns].filter(Boolean);
-  }
-
-  function focusEl(el, freq = 660) {
-    if (!el) return null;
-    el.focus?.();
-    el.scrollIntoView?.({ block: 'nearest' });
-    sound?.playUiClick?.(freq);
-    return el;
-  }
-
-  function handleTabOrEdgeKey(code, shiftKey) {
-    const controls = getFocusableControls();
-    if (controls.length === 0) return true;
-    if (code === 'Home' || code === 'End') {
-      focusEl(code === 'Home' ? controls[0] : controls.at(-1));
-      return true;
-    }
-    const idx = controls.indexOf(doc?.activeElement);
-    const next = controls[idx === -1 ? 0 : (idx + (shiftKey ? -1 : 1) + controls.length) % controls.length];
-    focusEl(next);
-    return true;
-  }
+  const getControls = () => view.getFocusableControls(getTabButtons(), [elBtnCam, elBtnRemap, elBtnClose]);
 
   function handleFlightKeyDown(action, repeat) {
     if (activeTab !== 'keyboard') selectTab('keyboard');
@@ -642,7 +291,7 @@ export function createControlsShowcaseModal({
 
   function navigateGamepad(dx, dy) {
     if (!open) return false;
-    const controls = getFocusableControls();
+    const controls = getControls();
     if (controls.length === 0) return false;
     navFocusArmed = true;
     const active = doc?.activeElement;
@@ -651,10 +300,10 @@ export function createControlsShowcaseModal({
       return true;
     }
     const idx = controls.indexOf(active);
-    if (idx === -1) return Boolean(focusEl(controls[0]));
+    if (idx === -1) return Boolean(view.focusControl(controls[0]));
     const stride = dy !== 0 && active?.classList?.contains?.('cs-maneuver-row') ? 2 : 1;
     const step = (dy !== 0 ? dy : dx) > 0 ? stride : -stride;
-    return Boolean(focusEl(controls[(idx + step + controls.length) % controls.length]));
+    return Boolean(view.focusControl(controls[(idx + step + controls.length) % controls.length]));
   }
 
   function activateGamepad() {
@@ -690,7 +339,11 @@ export function createControlsShowcaseModal({
     }
     if (code === 'Tab' || code === 'Home' || code === 'End') {
       e.preventDefault?.();
-      return handleTabOrEdgeKey(code, Boolean(e.shiftKey));
+      return view.handleTabOrEdgeKey(code, Boolean(e.shiftKey), getTabButtons(), [
+        elBtnCam,
+        elBtnRemap,
+        elBtnClose,
+      ]);
     }
     const flightAct = resolveKeyAction(code, keyBindings);
     if (flightAct) {
@@ -766,7 +419,7 @@ export function createControlsShowcaseModal({
 
   detectAzertyLayout(nav, (az) => {
     isAzerty = az;
-    syncAllViews();
+    view.syncAllViews(hoverAction);
   });
 
   return {
@@ -795,16 +448,16 @@ export function createControlsShowcaseModal({
     },
     syncKeyBindings: (bindings) => {
       keyBindings = { ...DEFAULT_KEY_BINDINGS, ...(bindings || {}) };
-      syncAllViews();
+      view.syncAllViews(hoverAction);
     },
     syncGamepadProfile: (family = 'xbox', isGeneric = false) => {
       gamepadFamily = family || 'xbox';
       gamepadGeneric = Boolean(isGeneric);
-      syncAllViews();
+      view.syncAllViews(hoverAction);
     },
     syncSettings: (settings) => {
       if (settings?.keyBindings) keyBindings = { ...DEFAULT_KEY_BINDINGS, ...settings.keyBindings };
-      syncAllViews();
+      view.syncAllViews(hoverAction);
     },
     setHighlightedAction,
   };

@@ -3,7 +3,7 @@ import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/surfaceFxShader.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
-import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
+import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {

@@ -1,0 +1,369 @@
+import { deriveReplaySurfaceAlphas } from '../core/settingsSpecs.js';
+import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
+import { clampReplayOpacity } from './replaySettingsMenu.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+export const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
+const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round' };
+
+const ICON_SPECS = {
+  play: ['▶', ['polygon', { points: '4,2.5 13.5,8 4,13.5', fill: 'currentColor' }]],
+  pause: [
+    '⏸',
+    ['rect', { x: '3.5', y: '2.5', width: '3.2', height: '11', rx: '0.8', fill: 'currentColor' }],
+    ['rect', { x: '9.3', y: '2.5', width: '3.2', height: '11', rx: '0.8', fill: 'currentColor' }],
+  ],
+  stop: ['■', ['rect', { x: '3.2', y: '3.2', width: '9.6', height: '9.6', rx: '1.2', fill: 'currentColor' }]],
+  prev: [
+    '⏮',
+    ['rect', { x: '2.4', y: '3', width: '2.1', height: '10', rx: '0.5', fill: 'currentColor' }],
+    ['polygon', { points: '13.5,3 6,8 13.5,13', fill: 'currentColor' }],
+  ],
+  next: [
+    '⏭',
+    ['polygon', { points: '2.5,3 10,8 2.5,13', fill: 'currentColor' }],
+    ['rect', { x: '11.5', y: '3', width: '2.1', height: '10', rx: '0.5', fill: 'currentColor' }],
+  ],
+  restart: [
+    '↺',
+    ['path', { ...STROKE, d: 'M12.5 8A4.5 4.5 0 1 1 11 4.6', 'stroke-width': '1.8' }],
+    ['polygon', { points: '12.5,2 13,6 9,5.2', fill: 'currentColor' }],
+  ],
+  save: [
+    '⬇',
+    [
+      'path',
+      {
+        ...STROKE,
+        d: 'M8 2.2v7.2M5 6.8L8 10l3-3.2M2.8 12.6h10.4',
+        'stroke-width': '1.7',
+        'stroke-linejoin': 'round',
+      },
+    ],
+  ],
+  open: [
+    '⏏',
+    [
+      'path',
+      { ...STROKE, d: 'M2.2 4.2h4.2l1.3 1.5h6.1v6.9H2.2z', 'stroke-width': '1.5', 'stroke-linejoin': 'round' },
+    ],
+  ],
+  volumeOn: [
+    '🔊',
+    ['polygon', { points: '2.2,6 5.2,6 8.8,3 8.8,13 5.2,10 2.2,10', fill: 'currentColor' }],
+    ['path', { ...STROKE, d: 'M11 5.6a3.4 3.4 0 0 1 0 4.8M12.8 3.8a6 6 0 0 1 0 8.4', 'stroke-width': '1.5' }],
+  ],
+  volumeOff: [
+    '🔇',
+    ['polygon', { points: '2.2,6 5.2,6 8.8,3 8.8,13 5.2,10 2.2,10', fill: 'currentColor' }],
+    ['path', { ...STROKE, d: 'M10.8 5.8l3.4 4.4M14.2 5.8l-3.4 4.4', 'stroke-width': '1.6' }],
+  ],
+  settings: [
+    '⚙',
+    ['circle', { cx: '8', cy: '8', r: '2.3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }],
+    [
+      'path',
+      {
+        ...STROKE,
+        d: 'M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1',
+        'stroke-width': '1.7',
+      },
+    ],
+    ['circle', { cx: '8', cy: '8', r: '4.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.3' }],
+  ],
+};
+
+const AUDIO_BTN_STYLES = {
+  locked: ['volumeOff', 'Unlock audio', '#fbbf24', '#fde68a'],
+  muted: ['volumeOff', 'Unmute replay audio', 'rgba(255,107,107,0.6)', '#ff9ea8'],
+  running: ['volumeOn', 'Mute replay audio', 'rgba(87,230,255,0.42)', '#7de3ff'],
+};
+
+export const mk = (doc, tag, id, css, text = '') => {
+  const n = doc.createElement(tag);
+  if (id) n.id = id;
+  if (css) n.style.cssText = css;
+  if (text) n.textContent = text;
+  return n;
+};
+
+export function setButtonIcon(doc, btn, iconKey, size = 14) {
+  const spec = ICON_SPECS[iconKey];
+  if (!spec) return;
+  if (btn.dataset) btn.dataset.icon = iconKey;
+  if (typeof doc.createElementNS !== 'function' || typeof btn.replaceChildren !== 'function') {
+    btn.textContent = spec[0];
+    return;
+  }
+  const svg = doc.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of [
+    ['viewBox', '0 0 16 16'],
+    ['width', size],
+    ['height', size],
+    ['aria-hidden', 'true'],
+  ]) {
+    svg.setAttribute(k, String(v));
+  }
+  svg.style.display = 'block';
+  for (let i = 1; i < spec.length; i++) {
+    const [tag, attrs] = spec[i];
+    const node = doc.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.appendChild(node);
+  }
+  btn.replaceChildren(svg);
+}
+
+export function makeDeckBtn(
+  doc,
+  { id = '', label = '', icon = null, title = '', primary = false, size = 14 },
+  onClick
+) {
+  const minW = primary ? '32px' : icon ? '26px' : 'auto';
+  const pad = primary ? '4px 7px' : icon ? '4px 5px' : '3px 6px';
+  const btn = mk(
+    doc,
+    'button',
+    id,
+    `display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:${minW};height:${primary ? '26px' : '24px'};background:rgba(12,24,38,var(--replay-btn-alpha,0.32));color:var(--ink,#eaf4ff);border:1px solid rgba(87,230,255,0.36);border-radius:5px;padding:${pad};font:600 10.5px/1 monospace;cursor:pointer;touch-action:manipulation;white-space:nowrap;text-shadow:var(--hud-text-shadow,0 1px 3px rgba(4,7,13,0.95));`
+  );
+  btn.type = 'button';
+  btn.classList?.add?.('replay-deck-btn');
+  if (primary) btn.classList?.add?.('is-primary');
+  if (title) {
+    btn.title = title;
+    btn.setAttribute?.('aria-label', title);
+  }
+  if (icon) setButtonIcon(doc, btn, icon, size);
+  else btn.textContent = label;
+  btn.addEventListener('click', () => {
+    btn.blur?.();
+    onClick();
+  });
+  return btn;
+}
+
+const makeDivider = (doc) => {
+  const sep = mk(
+    doc,
+    'span',
+    '',
+    'width:1px;height:16px;background:rgba(87,230,255,0.22);margin:0 2px;flex-shrink:0;'
+  );
+  sep.setAttribute?.('aria-hidden', 'true');
+  return sep;
+};
+
+export function styleBtnActive(btn, active, warmAccent = false) {
+  btn.style.borderColor = active ? '#57e6ff' : warmAccent ? 'rgba(68,245,154,0.68)' : 'rgba(87,230,255,0.28)';
+  btn.style.background = active ? 'rgba(26,74,98,0.72)' : 'rgba(12,24,38,var(--replay-btn-alpha,0.32))';
+  btn.style.color = active ? '#ffffff' : warmAccent ? '#9ffad0' : '#eaf4ff';
+}
+
+export function formatReplayTime(ticks, tickHz = 60) {
+  const totalSec = Math.max(0, Math.floor((Number(ticks) || 0) / (tickHz > 0 ? tickHz : 60)));
+  return `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
+}
+
+export function formatReplayAudioBadge(bgm, paused) {
+  if (!bgm) return 'BGM --';
+  const base = `BGM ${bgm.trackKey || 'idle'} · sim ${Number.isFinite(bgm.songTimeSec) ? `${bgm.songTimeSec.toFixed(2)}s` : '--'}`;
+  if (bgm.audioCtxState !== 'running') return `${base} · AUDIO LOCKED`;
+  const r = `R${bgm.resyncCount || 0}`;
+  if (paused) return `${base} · PAUSED · ${r}`;
+  if (bgm.fastForwardMuted) return `${base} · FF-MUTE (${bgm.speedMul}x) · ${r}`;
+  const ctxStr = Number.isFinite(bgm.audioCtxSongTimeSec) ? `${bgm.audioCtxSongTimeSec.toFixed(2)}s` : '--';
+  const drift = Number.isFinite(bgm.driftMs) ? `${bgm.driftMs >= 0 ? '+' : ''}${Math.round(bgm.driftMs)}ms` : '--';
+  return `${base} · ctx ${ctxStr} · Δ ${drift} · ${r}`;
+}
+
+export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateChange, onSync }) {
+  const row = mk(doc, 'div', 'replay-timeline-row', 'display:flex;align-items:center;gap:7px;width:100%;');
+  const curTimeEl = mk(
+    doc,
+    'span',
+    'replay-time-label',
+    'color:#eaf6ff;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:40px;text-align:left;font-size:10.5px;',
+    '00:00'
+  );
+  const scrubber = mk(
+    doc,
+    'input',
+    'replay-scrubber',
+    'flex:1;min-width:120px;height:14px;accent-color:#57e6ff;cursor:pointer;touch-action:manipulation;'
+  );
+  Object.assign(scrubber, { type: 'range', min: '0', max: '0', step: '1', value: '0' });
+  scrubber.setAttribute?.('aria-label', 'Replay timeline position');
+  scrubber.addEventListener('input', () => onScrubStateChange(true, Number(scrubber.value) || 0));
+  scrubber.addEventListener('change', () => {
+    const target = Number(scrubber.value) || 0;
+    onScrubStateChange(false, target);
+    unlockAudio();
+    Promise.resolve(controller?.seekToTick?.(target))
+      .catch(() => {})
+      .finally(onSync);
+  });
+  const totalTimeEl = mk(
+    doc,
+    'span',
+    'replay-time-total',
+    'color:#9fd8ff;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:38px;text-align:right;font-size:10.5px;',
+    '00:00'
+  );
+  for (const c of [curTimeEl, scrubber, totalTimeEl]) row.appendChild(c);
+  return { row, curTimeEl, scrubber, totalTimeEl };
+}
+
+export function syncTimelineRow(tl, sectorBtns, prevBtn, nextBtn, timeline, isScrubbing, scrubPreviewTick) {
+  if (!tl || !timeline) return;
+  const totalTicks = Math.max(0, timeline.totalTicks || 0);
+  const currentTick = Math.max(0, Math.min(timeline.tick || 0, totalTicks));
+  const startLvl = timeline.startLevel || 1;
+  const maxLvl = timeline.maxLevel || startLvl;
+  const curLvl = timeline.level || startLvl;
+  const cached = new Set((timeline.checkpoints || []).map((c) => c.level));
+
+  tl.scrubber.max = String(totalTicks);
+  if (!isScrubbing) tl.scrubber.value = String(currentTick);
+  tl.scrubber.disabled = totalTicks <= 0;
+  tl.curTimeEl.textContent = `${timeline.seeking ? 'SEEK ' : ''}${formatReplayTime(isScrubbing ? scrubPreviewTick : currentTick)}`;
+  tl.totalTimeEl.textContent = formatReplayTime(totalTicks);
+
+  SECTOR_LEVELS.forEach((lvl, i) => {
+    const visible = lvl >= startLvl && lvl <= maxLvl;
+    sectorBtns[i].style.display = visible ? 'inline-flex' : 'none';
+    if (visible) styleBtnActive(sectorBtns[i], curLvl === lvl, cached.has(lvl));
+  });
+  if (prevBtn) prevBtn.style.opacity = curLvl > startLvl || currentTick > 0 ? '1' : '0.45';
+  if (nextBtn) nextBtn.style.opacity = curLvl < maxLvl ? '1' : '0.45';
+}
+
+export function syncAudioButton(doc, audioBtn, bgm, audio) {
+  const locked = bgm?.audioCtxState !== 'running';
+  const key = locked ? 'locked' : audio?.isMuted?.() && !audio?.isBgmEnabled?.() ? 'muted' : 'running';
+  const [icon, title, border, color] = AUDIO_BTN_STYLES[key];
+  if (audioBtn.dataset?.audioState !== key) {
+    if (audioBtn.dataset) audioBtn.dataset.audioState = key;
+    setButtonIcon(doc, audioBtn, icon);
+  }
+  audioBtn.title = title;
+  audioBtn.setAttribute?.('aria-label', title);
+  audioBtn.style.borderColor = border;
+  audioBtn.style.color = color;
+}
+
+export function createTransportGroup(doc, { controller, onTogglePause, onJumpSector, onExit, onRestart, onSync }) {
+  const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;');
+  const pauseBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-pause', icon: 'pause', title: 'Pause replay', primary: true, size: 15 },
+    onTogglePause
+  );
+  const prevSectorBtn = controller
+    ? makeDeckBtn(doc, { id: 'replay-btn-prev-sector', icon: 'prev', title: 'Previous sector / Rewind' }, () =>
+        onJumpSector(-1)
+      )
+    : null;
+  const exitBtn = onExit
+    ? makeDeckBtn(doc, { id: 'replay-btn-exit', icon: 'stop', title: 'Stop & Exit Replay' }, onExit)
+    : null;
+  if (exitBtn) Object.assign(exitBtn.style, { borderColor: 'rgba(255,107,107,0.52)', color: '#ffb0b8' });
+  const nextSectorBtn = controller
+    ? makeDeckBtn(doc, { id: 'replay-btn-next-sector', icon: 'next', title: 'Next sector' }, () => onJumpSector(1))
+    : null;
+  const restartBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-restart', icon: 'restart', title: 'Restart replay from 00:00' },
+    onRestart
+  );
+  for (const el of [pauseBtn, prevSectorBtn, exitBtn, nextSectorBtn, restartBtn]) if (el) group.appendChild(el);
+
+  const sectorBtns = controller
+    ? SECTOR_LEVELS.map((lvl) => {
+        const btn = makeDeckBtn(
+          doc,
+          { id: `replay-btn-s${lvl}`, label: `S${lvl}`, title: `Jump to Sector 0${lvl}` },
+          () =>
+            Promise.resolve(controller.seekToSector?.(lvl))
+              .catch(() => {})
+              .finally(onSync)
+        );
+        btn.dataset.sector = String(lvl);
+        return btn;
+      })
+    : [];
+  if (sectorBtns.length) {
+    group.appendChild(makeDivider(doc));
+    for (const sb of sectorBtns) group.appendChild(sb);
+  }
+  return { group, pauseBtn, prevSectorBtn, exitBtn, nextSectorBtn, restartBtn, sectorBtns };
+}
+
+export function createRightUtilityGroup(
+  doc,
+  { controller, unlockAudio, onAudioClick, onSpeedPillClick, onSettingsClick, showNotice, onSync }
+) {
+  const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;margin-left:auto;');
+  const speedPillBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-speed', label: '1x', title: 'Playback speed settings' },
+    onSpeedPillClick
+  );
+  const settingsBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-settings', icon: 'settings', title: 'Replay settings (Speed & Opacity)' },
+    onSettingsClick
+  );
+  settingsBtn.setAttribute?.('aria-haspopup', 'menu');
+  settingsBtn.setAttribute?.('aria-expanded', 'false');
+  group.appendChild(speedPillBtn);
+  group.appendChild(settingsBtn);
+
+  let exportBtn = null,
+    importBtn = null;
+  if (controller) {
+    group.appendChild(makeDivider(doc));
+    exportBtn = makeDeckBtn(doc, { id: 'replay-btn-export', icon: 'save', title: 'Save replay (.ibr2)' }, () => {
+      Promise.resolve(controller.exportIbr2?.())
+        .then((res) => {
+          if (res?.bytes) {
+            triggerBinaryDownload(doc, res.bytes, res.filename);
+            showNotice(`Saved ${res.filename}`);
+          }
+        })
+        .catch(() => showNotice('Export failed'));
+    });
+    const importInput = mk(doc, 'input', 'replay-file-import', 'display:none;');
+    Object.assign(importInput, { type: 'file', accept: '.ibr2,.bin,.gz' });
+    bindReplayFileInput(importInput, {
+      onBytes: (bytes) => {
+        unlockAudio();
+        Promise.resolve(controller.importIbr2?.(bytes))
+          .then(() => showNotice('Loaded .ibr2 replay'))
+          .catch(() => showNotice('Invalid .ibr2 file'))
+          .finally(onSync);
+      },
+      onError: () => showNotice('Could not read file'),
+    });
+    importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
+      importInput.click?.()
+    );
+    for (const c of [exportBtn, importBtn, importInput]) group.appendChild(c);
+  }
+  const audioBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-audio', icon: 'volumeOff', title: 'Unlock audio' },
+    onAudioClick
+  );
+  group.appendChild(audioBtn);
+  return { group, speedPillBtn, settingsBtn, exportBtn, importBtn, audioBtn };
+}
+
+export function applyReplayOpacityVars(doc, opacity) {
+  const rs = doc?.documentElement?.style;
+  if (!rs?.setProperty) return;
+  const a = deriveReplaySurfaceAlphas(clampReplayOpacity(opacity));
+  rs.setProperty('--replay-bg-alpha', a.bg);
+  rs.setProperty('--replay-btn-alpha', a.btn);
+  rs.setProperty('--replay-popover-alpha', a.popover);
+}

@@ -1,6 +1,7 @@
 import { clamp } from '../core/math.js';
 import { ARWING_SCALE } from '../core/worldSpecs.js';
-import { SHIP_HITBOX_PARTS, getObstacleClassSpec } from '../physics/geometry.js';
+import { SHIP_HITBOX_PARTS } from '../physics/entityHitboxes.js';
+import { getObstacleClassSpec } from '../physics/sceneryHitboxSpecs.js';
 
 function computePartAnchor(hitboxIds, fallback) {
   let sx = 0;

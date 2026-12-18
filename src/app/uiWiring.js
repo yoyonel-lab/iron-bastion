@@ -1,32 +1,23 @@
-import { CMD } from '../core/commandBus.js';
-import { DEFAULT_VERSION_INFO, fetchVersionInfo } from '../core/buildVersion.js';
-import { createLazyControlsTestStage, createLazyShipPreview } from './lazyBootAdapters.js';
-import { createComms } from '../ui/comms.js';
-import { createEndScreenController } from '../ui/endScreen.js';
-import { createSectorBannerController } from '../ui/sectorBanner.js';
-import { createPhotoOverlay } from '../ui/photoOverlay.js';
-import { createUiShell } from '../ui/uiShell.js';
-import { initSettingsAndProfiler, mountSettingsDom } from '../ui/settingsPanel.js';
-import { createControlsShowcaseModal } from '../ui/controlsShowcaseModal.js';
-import { createPauseMenuController } from '../ui/pauseMenu.js';
-import { createHudController } from '../ui/hud.js';
-import { createMobileShell } from '../ui/mobileShell.js';
-import { createStartScreenController } from '../ui/startScreen.js';
-import { mountVersionUi } from '../ui/versionBadge.js';
-import { fitCanvasToViewport, bindViewportEvents } from '../ui/viewport.js';
+import { createLazyShipPreview } from './lazyBootAdapters.js';
+import {
+  bindViewportEvents,
+  createComms,
+  createOverlayControllers,
+  fitCanvasToViewport,
+  initBootVersionChrome,
+  wireMobileAndControlsOverlays,
+} from './uiOverlaysWiring.js';
 
 export { createComms, fitCanvasToViewport };
-
-const MOBILE_TRIGGERS = (
-  'btn-play btn-start-level1 btn-start-level2 btn-start-level3 btn-start-boss btn-start-boss2 ' +
-  'btn-start-boss3 btn-watch-last-replay btn-retry-sector btn-replay btn-next-sector btn-end-watch-replay'
-).split(' ');
+import { createUiShell } from '../ui/uiShell.js';
+import { initSettingsAndProfiler, mountSettingsDom } from '../ui/settingsPanel.js';
+import { createPauseMenuController } from '../ui/pauseMenu.js';
+import { createHudController } from '../ui/hud.js';
+import { createStartScreenController } from '../ui/startScreen.js';
 
 export function initBootUiChrome() {
-  let versionInfo = DEFAULT_VERSION_INFO;
   mountSettingsDom();
-  mountVersionUi(fetchVersionInfo().then((info) => (versionInfo = info)));
-  return () => versionInfo;
+  return initBootVersionChrome();
 }
 
 export function mountBootSettingsPanel({ gfx, settingsStore, commandBus, refs }, deps = {}) {
@@ -54,14 +45,7 @@ export function mountBootSettingsPanel({ gfx, settingsStore, commandBus, refs },
 
 export function createUiScreensAndShell(b, hasSavedReplay, deps = {}) {
   const { commandBus, comms, refs } = b;
-  const endScreen = (b.endScreen = (deps.createEndScreenController || createEndScreenController)({
-    hasSavedReplay,
-  }));
-  const sectorBanner =
-    (b.sectorBanner =
-    refs.sectorBanner =
-      (deps.createSectorBannerController || createSectorBannerController)());
-  const photoOverlay = (b.photoOverlay = (deps.createPhotoOverlay || createPhotoOverlay)());
+  const { endScreen, sectorBanner, photoOverlay } = createOverlayControllers(b, hasSavedReplay, deps);
   const shellCfg = { commandBus, settingsPanel: refs.settingsPanel, endScreen, sectorBanner, photoOverlay, comms };
   const uiShell = (refs.uiShell = (deps.createUiShell || createUiShell)(
     Object.assign(shellCfg, {
@@ -120,28 +104,8 @@ export function createHudAndAttachUi(
     )
   );
   uiShell.syncKeyBindings?.(settings.keyBindings);
-  const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
-  mobileShell.suppressGestures();
-  mobileShell.bindTriggers(MOBILE_TRIGGERS);
-  mobileShell.bindFullscreenButton('btn-fullscreen');
   uiShell.attachReplaysModal(replaysModal);
-
-  const controlsShowcase = (deps.createControlsShowcaseModal || createControlsShowcaseModal)({
-    sound: audio,
-    getSettings: () => ({ ...settingsStore.get(), mouseAim: Boolean(state.mouseAim) }),
-    isTouchEnabled: touch.isEnabled,
-    isGamepadActive: gamepad.isActive,
-    getGamepadFamily: gamepad.getFamily,
-    getGamepadGeneric: gamepad.isGenericAdapter,
-    onOpenRemap: () => commandBus.dispatch(CMD.UI_OPEN_CONTROLS_REMAP),
-  });
-  const controlsTestStage = (deps.createLazyControlsTestStage || createLazyControlsTestStage)(() => ({
-    ...controlsShowcase.getTestStageElements(),
-    getSettings: () => settingsStore.get(),
-  }));
-  controlsShowcase.attachTestStage(controlsTestStage);
-  settingsStore.subscribe('ship', (cfg) => controlsTestStage.syncLivery(cfg));
-  uiShell.attachControlsShowcase(controlsShowcase);
+  const mobileShell = wireMobileAndControlsOverlays(b, uiShell, deps);
 
   const shipPreview = (deps.createLazyShipPreview || createLazyShipPreview)(() => ({
     ...refs.settingsPanel.getShipPreviewElements(),

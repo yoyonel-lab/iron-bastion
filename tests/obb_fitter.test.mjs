@@ -19,14 +19,10 @@ import {
 import { computeAllEnemyHitboxProfiles } from '../src/entities/enemyHitboxes.js';
 import { computeAllSceneryHitboxProfiles } from '../src/entities/sceneryHitboxes.js';
 import { attachBossAutoHitboxes } from '../src/entities/bossHitboxes.js';
-import {
-  SHIP_HITBOX,
-  SHIP_HITBOX_PARTS,
-  ENEMY_HITBOXES,
-  createShipCompoundObb,
-  setShipCompoundSpecs,
-} from '../src/physics/geometry.js';
-import { BOSS_AUTO_HITBOXES, SCENERY_HITBOX_PROFILES, SCENERY_BROADPHASE } from '../src/physics/entityHitboxes.js';
+import { SHIP_HITBOX, createShipCompoundObb, setShipCompoundSpecs } from '../src/physics/geometry.js';
+import { BOSS_AUTO_HITBOXES, SHIP_HITBOX_PARTS } from '../src/physics/entityHitboxes.js';
+import { ENEMY_HITBOXES } from '../src/physics/enemyHitboxes.js';
+import { SCENERY_HITBOX_PROFILES, SCENERY_BROADPHASE } from '../src/physics/sceneryHitboxSpecs.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
 test('obbFitter: convexHull2D, polygonArea2D, and Rotating Calipers minAreaRect2D recover rotated rectangle', () => {
@@ -258,7 +254,8 @@ test('enemyHitboxes & sceneryHitboxes & bossHitboxes: zero drift vs SSOT and ful
 test('SSOT worldSpecs & Lots R1-R4 invariants: rotated muzzles, boss beams 130u, G-Ring 3.6u, enemy radius, auto boss shadow proxies', async () => {
   const { ARWING_ANCHORS, ARWING_SCALE, BOSS_BEAM_SPEC, CORRIDOR_BOUNDS, GRING_SPEC } =
     await import('../src/core/worldSpecs.js');
-  const { COMBAT_HITBOX, getEnemyBroadphaseRadius } = await import('../src/physics/geometry.js');
+  const { COMBAT_HITBOX } = await import('../src/physics/geometry.js');
+  const { getEnemyBroadphaseRadius } = await import('../src/physics/enemyHitboxes.js');
   const { buildShadowProxyFromAutoHitboxes } = await import('../src/graphics/bossShadows.js');
   const { AMAZON_RIVER_SPEC, getAmazonRiverBounds } = await import('../src/core/waterSurface.js');
   const { BIOME_LIGHTING_PALETTE } = await import('../src/graphics/palette.js');

@@ -5,7 +5,7 @@ import {
   hslToHex,
   normalizeHexColor,
 } from '../core/arwingLiveries.js';
-import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from '../core/keyBindings.js';
 import {
   KEY_BINDING_SPECS,
   detectAzertyLayout,

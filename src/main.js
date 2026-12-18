@@ -4,9 +4,7 @@ import { createCommandBus } from './core/commandBus.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
-import { createGraphicEngine } from './graphics/GraphicEngine.js';
-import { loadPrebakedProceduralTextures } from './graphics/proceduralTexturePrebake.js';
-import { resolvePrefetchProcTexSize } from './graphics/proceduralTextureSpecs.js';
+import { createGraphicEngine, loadBootPrebakedTextures } from './graphics/GraphicEngine.js';
 import {
   buildWorldEntities,
   getGRingMaterials,
@@ -18,10 +16,10 @@ import {
 import {
   applyUrlGraphicOverrides,
   createDebugApiMounter,
-  createLazyDebugTools,
   preloadDebugModules,
   preloadRequestedDebugTools,
 } from './app/debugWiring.js';
+import { createLazyDebugTools } from './app/debugInspectorsWiring.js';
 import {
   buildReplaysModal,
   checkpointActiveRun,
@@ -55,16 +53,6 @@ function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSetting
     settings.gpuProfileId = gpuProfile.id;
     saveSettings(settings);
   }
-}
-
-async function loadBootPrebakedTextures(instantMode) {
-  const procTexSize = resolvePrefetchProcTexSize(window);
-  if (!instantMode) return loadPrebakedProceduralTextures({ size: procTexSize, wave: 1, timeoutMs: 200 });
-  const [w1, w2] = await Promise.all([
-    loadPrebakedProceduralTextures({ size: procTexSize, wave: 1, timeoutMs: 1200 }),
-    loadPrebakedProceduralTextures({ size: procTexSize, wave: 2, timeoutMs: 1200 }),
-  ]);
-  return w1 || w2 ? { ...w1, ...w2, _prebakedSize: procTexSize } : null;
 }
 
 async function boot() {

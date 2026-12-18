@@ -36,9 +36,11 @@
     <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js" />
     <link rel="modulepreload" href="./src/app/appController.js" />
     <link rel="modulepreload" href="./src/app/bootSplash.js" />
+    <link rel="modulepreload" href="./src/app/debugInspectorsWiring.js" />
     <link rel="modulepreload" href="./src/app/debugWiring.js" />
     <link rel="modulepreload" href="./src/app/dynamicResScaler.js" />
     <link rel="modulepreload" href="./src/app/gameplayWiring.js" />
+    <link rel="modulepreload" href="./src/app/inputWiring.js" />
     <link rel="modulepreload" href="./src/app/lazyBootAdapters.js" />
     <link rel="modulepreload" href="./src/app/loop.js" />
     <link rel="modulepreload" href="./src/app/outboxConsumer.js" />
@@ -46,7 +48,9 @@
     <link rel="modulepreload" href="./src/app/replayController.js" />
     <link rel="modulepreload" href="./src/app/replaySeek.js" />
     <link rel="modulepreload" href="./src/app/replayWiring.js" />
+    <link rel="modulepreload" href="./src/app/sectorEntitiesRegistry.js" />
     <link rel="modulepreload" href="./src/app/sectorLifecycle.js" />
+    <link rel="modulepreload" href="./src/app/uiOverlaysWiring.js" />
     <link rel="modulepreload" href="./src/app/uiWiring.js" />
     <link rel="modulepreload" href="./src/audio/AudioEngine.js" />
     <link rel="modulepreload" href="./src/core/arena.js" />
@@ -62,6 +66,7 @@
     <link rel="modulepreload" href="./src/core/gamepadProfile.js" />
     <link rel="modulepreload" href="./src/core/gpuBudgets.js" />
     <link rel="modulepreload" href="./src/core/gpuProfile.js" />
+    <link rel="modulepreload" href="./src/core/keyBindings.js" />
     <link rel="modulepreload" href="./src/core/keyboardLayout.js" />
     <link rel="modulepreload" href="./src/core/math.js" />
     <link rel="modulepreload" href="./src/core/outbox.js" />
@@ -71,6 +76,7 @@
     <link rel="modulepreload" href="./src/core/sectorCheckpoint.js" />
     <link rel="modulepreload" href="./src/core/sessionFsm.js" />
     <link rel="modulepreload" href="./src/core/settings.js" />
+    <link rel="modulepreload" href="./src/core/settingsSpecs.js" />
     <link rel="modulepreload" href="./src/core/settingsStore.js" />
     <link rel="modulepreload" href="./src/core/shadowFrustumObb.js" />
     <link rel="modulepreload" href="./src/core/shadowPolicy.js" />
@@ -92,7 +98,9 @@
     <link rel="modulepreload" href="./src/entities/jungleScenery.js" />
     <link rel="modulepreload" href="./src/entities/loft.js" />
     <link rel="modulepreload" href="./src/entities/scenery.js" />
+    <link rel="modulepreload" href="./src/entities/sceneryAoBind.js" />
     <link rel="modulepreload" href="./src/entities/sceneryLod.js" />
+    <link rel="modulepreload" href="./src/entities/sceneryProps.js" />
     <link rel="modulepreload" href="./src/entities/worldArenas.js" />
     <link rel="modulepreload" href="./src/gameplay/bossSystem.js" />
     <link rel="modulepreload" href="./src/gameplay/cameraDirector.js" />
@@ -130,9 +138,11 @@
     <link rel="modulepreload" href="./src/graphics/contactAo.js" />
     <link rel="modulepreload" href="./src/graphics/engineSubsystems.js" />
     <link rel="modulepreload" href="./src/graphics/environment.js" />
+    <link rel="modulepreload" href="./src/graphics/environmentWater.js" />
     <link rel="modulepreload" href="./src/graphics/giBinary.js" />
     <link rel="modulepreload" href="./src/graphics/giSystem.js" />
     <link rel="modulepreload" href="./src/graphics/gpuResourceManager.js" />
+    <link rel="modulepreload" href="./src/graphics/graphicsAssetsInit.js" />
     <link rel="modulepreload" href="./src/graphics/kawaseBloom.js" />
     <link rel="modulepreload" href="./src/graphics/materials.js" />
     <link rel="modulepreload" href="./src/graphics/palette.js" />
@@ -154,10 +164,12 @@
     <link rel="modulepreload" href="./src/graphics/staticShadows.js" />
     <link rel="modulepreload" href="./src/graphics/surfaceFxShader.js" />
     <link rel="modulepreload" href="./src/graphics/textures.js" />
+    <link rel="modulepreload" href="./src/graphics/waterCollar.js" />
     <link rel="modulepreload" href="./src/graphics/waterPenetration.js" />
     <link rel="modulepreload" href="./src/graphics/waterReflections.js" />
     <link rel="modulepreload" href="./src/graphics/waterShaders.js" />
     <link rel="modulepreload" href="./src/graphics/waterSoftShadows.js" />
+    <link rel="modulepreload" href="./src/graphics/waterUniforms.js" />
     <link rel="modulepreload" href="./src/graphics/waterVfx.js" />
     <link rel="modulepreload" href="./src/input/actions.js" />
     <link rel="modulepreload" href="./src/input/gamepad.js" />
@@ -168,12 +180,15 @@
     <link rel="modulepreload" href="./src/main.js" />
     <link rel="modulepreload" href="./src/physics/PhysicsEngine.js" />
     <link rel="modulepreload" href="./src/physics/boaKinematics.js" />
+    <link rel="modulepreload" href="./src/physics/enemyHitboxes.js" />
     <link rel="modulepreload" href="./src/physics/entityHitboxes.js" />
     <link rel="modulepreload" href="./src/physics/geometry.js" />
+    <link rel="modulepreload" href="./src/physics/sceneryHitboxSpecs.js" />
     <link rel="modulepreload" href="./src/ui/a11yAnnouncer.js" />
     <link rel="modulepreload" href="./src/ui/comms.js" />
     <link rel="modulepreload" href="./src/ui/controlsDiagrams.js" />
     <link rel="modulepreload" href="./src/ui/controlsShowcaseModal.js" />
+    <link rel="modulepreload" href="./src/ui/controlsShowcaseRender.js" />
     <link rel="modulepreload" href="./src/ui/domFast.js" />
     <link rel="modulepreload" href="./src/ui/endScreen.js" />
     <link rel="modulepreload" href="./src/ui/hud.js" />

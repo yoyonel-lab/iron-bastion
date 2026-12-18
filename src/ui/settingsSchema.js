@@ -1,5 +1,5 @@
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
-import { resolveSunMode } from '../core/settings.js';
+import { resolveSunMode } from '../core/settingsSpecs.js';
 
 export const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
 export const fmtPct = (v) => `${Math.round(Number(v) * 100)}%`;

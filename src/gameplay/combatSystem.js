@@ -4,7 +4,7 @@ import { nextGameplayRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { computeEnemyWingFlap } from '../physics/geometry.js';
+import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import * as PAT from './patterns.js';
 import * as ED from './enemyDamage.js';
 import { createCombatVfx, copyPos, copyQuat } from './combatVfx.js';

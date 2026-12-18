@@ -19,10 +19,10 @@ import {
 import {
   applyUrlGraphicOverrides,
   createDebugApiMounter,
-  createLazyDebugTools,
   preloadDebugModules,
   preloadRequestedDebugTools,
 } from '../src/app/debugWiring.js';
+import { createLazyDebugTools } from '../src/app/debugInspectorsWiring.js';
 import {
   buildReplaysModal,
   checkpointActiveRun,

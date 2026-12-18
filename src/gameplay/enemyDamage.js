@@ -1,6 +1,6 @@
 import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
-import { HIT_ZONE_ROLE } from '../physics/geometry.js';
+import { HIT_ZONE_ROLE } from '../physics/enemyHitboxes.js';
 
 export const ENEMY_DEATH_MODE = Object.freeze({ AGONY: 'agony', INSTANT_SHATTER: 'instant_shatter' });
 const mkB = (a, b, c, d, e, f) =>
