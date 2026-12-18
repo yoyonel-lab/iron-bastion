@@ -246,7 +246,7 @@ test('applyGraphicSettings applies exposure, POM relief defines, uniforms, fast 
 
   assert.equal(mat.defines.USE_RELIEF, 1);
   assert.equal(mat.needsUpdate, true);
-  assert.equal(reliefSharedScale.value, 0.016);
+  assert.equal(reliefSharedScale.value, 0.042);
   assert.equal(skyUniforms.uSunDiscScale.value, 0);
   assert.equal(oceanUniforms.uWaterQuality.value, 0);
   assert.equal(bloomPass.enabled, false);

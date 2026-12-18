@@ -3,21 +3,31 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import subprocess
+import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SRC_ROOT = REPO_ROOT / "assets-src" / "textures"
 OUT_ROOT = REPO_ROOT / "assets" / "textures"
+GITHUB_MIRROR_URL = (
+    "https://github.com/yoyonel-lab/iron-bastion/releases/download/"
+    "assets-src-v1/assets-src-textures-v1.tar.zst"
+)
+GITHUB_MIRROR_SHA256 = "41caa77246369ee0d784ca56a0583338c748190dce15f4519e3e75ec4554484a"
+_MIRROR_EXTRACTED = False
 
 TEXTURE_SETS = [
     {
         "out_prefix": "rock_s1",
-        "polyhaven_id": "seaside_rock",
+        "polyhaven_id": "rock_face_03",
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 152,
@@ -28,12 +38,12 @@ TEXTURE_SETS = [
     },
     {
         "out_prefix": "oilrig_s1",
-        "polyhaven_id": "rusty_metal_02",
+        "polyhaven_id": "metal_plate",
         "hi_size": 512,
         "lo_size": 256,
-        "albedo_target_luma": 195,
-        "albedo_desaturate": 0.22,
-        "albedo_blend_white": 0.72,
+        "albedo_target_luma": 185,
+        "albedo_desaturate": 0.25,
+        "albedo_blend_white": 0.30,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,
@@ -44,6 +54,39 @@ TEXTURE_SETS = [
         "hi_size": 512,
         "lo_size": 256,
         "albedo_target_luma": 162,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "bark_s3",
+        "polyhaven_id": "tree_bark_03",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 152,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "mossrock_s3",
+        "polyhaven_id": "aerial_rocks_02",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 148,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "bridge_s2",
+        "polyhaven_id": "cracked_concrete_wall",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 158,
         "albedo_desaturate": 0.0,
         "quality_albedo": 86,
         "quality_normal": 92,
@@ -83,6 +126,30 @@ def download_file(url: str, dest: Path) -> None:
         dest.write_bytes(resp.read())
 
 
+def ensure_mirror_sources() -> None:
+    """Download and SHA-256-verify the immutable GitHub Release mirror `assets-src-v1`."""
+    global _MIRROR_EXTRACTED
+    if _MIRROR_EXTRACTED:
+        return
+    SRC_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(suffix=".tar.zst", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        with _open_https(GITHUB_MIRROR_URL, timeout=120) as resp:
+            data = resp.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != GITHUB_MIRROR_SHA256:
+            raise RuntimeError(f"Mirror SHA-256 mismatch: got {digest}, expected {GITHUB_MIRROR_SHA256}")
+        tmp_path.write_bytes(data)
+        subprocess.run(
+            ["tar", "--zstd", "-xf", str(tmp_path), "-C", str(SRC_ROOT)],
+            check=True,
+        )
+        _MIRROR_EXTRACTED = True
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
     src_dir = SRC_ROOT / ph_id
     paths = {
@@ -93,14 +160,23 @@ def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
     }
     if all(_is_valid_image(p) for p in paths.values()):
         return paths
-    files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
-    mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
-    for key, api_key in mapping.items():
-        node = files.get(api_key, {}).get("1k", {})
-        url = (node.get("png") or node.get("jpg") or {}).get("url")
-        if not url:
-            raise RuntimeError(f"Missing 1k {api_key} URL for Poly Haven asset {ph_id}")
-        download_file(url, paths[key])
+    if "--from-mirror" in sys.argv:
+        ensure_mirror_sources()
+        if all(_is_valid_image(p) for p in paths.values()):
+            return paths
+    try:
+        files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
+        mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
+        for key, api_key in mapping.items():
+            node = files.get(api_key, {}).get("1k", {})
+            url = (node.get("png") or node.get("jpg") or {}).get("url")
+            if not url:
+                raise RuntimeError(f"Missing 1k {api_key} URL for Poly Haven asset {ph_id}")
+            download_file(url, paths[key])
+    except Exception:
+        ensure_mirror_sources()
+        if not all(_is_valid_image(p) for p in paths.values()):
+            raise
     return paths
 
 
@@ -172,14 +248,17 @@ def pack_set(spec: dict) -> None:
         ormh_path,
         format="WEBP",
         quality=spec["quality_ormh"],
+        alpha_quality=100,
         method=6,
     )
     with Image.open(ormh_path) as chk:
         if chk.mode != "RGBA":
             raise RuntimeError(f"{ormh_path.name} missing alpha height channel (mode={chk.mode})")
-        lo, hi = chk.split()[3].getextrema()
-        if hi - lo < 64:
-            raise RuntimeError(f"{ormh_path.name} height channel collapsed ({lo}..{hi})")
+        h_ch = chk.split()[3]
+        lo, hi = h_ch.getextrema()
+        std = ImageStat.Stat(h_ch).stddev[0]
+        if hi - lo < 64 or std < 8.0:
+            raise RuntimeError(f"{ormh_path.name} height channel collapsed ({lo}..{hi}, std={std:.1f})")
 
     sizes = [f"{p.name}={p.stat().st_size / 1024:.1f}KB" for p in sorted(OUT_ROOT.glob(f"{prefix}_*.webp"))]
     print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))

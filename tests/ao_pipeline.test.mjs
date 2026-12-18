@@ -2532,3 +2532,47 @@ test('R3.3 Progressive anti-pop-in AO blend (shader mix, render-only ramp, uAoDe
   mgr.disposeAll();
   assert.equal(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoWeight.value, 0.0);
 });
+
+test('extractHeightR8FromTexture clears shared scratch canvas between same-size reads (zero alpha accumulation)', () => {
+  const prevDoc = globalThis.document;
+  let clearedCount = 0;
+  let buf = new Uint8ClampedArray(4 * 4 * 4);
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        clearRect(x, y, w, h) {
+          if (x === 0 && y === 0 && w === 4 && h === 4) {
+            clearedCount++;
+            buf.fill(0);
+          }
+        },
+        drawImage(img) {
+          // Simulate Canvas2D source-over alpha compositing: a_out = a_src + a_dst * (1 - a_src)
+          for (let i = 0; i < buf.length; i += 4) {
+            const aSrc = img.srcAlpha / 255;
+            const aDst = buf[i + 3] / 255;
+            buf[i + 3] = Math.round((aSrc + aDst * (1 - aSrc)) * 255);
+          }
+        },
+        getImageData: () => ({ data: buf }),
+      }),
+    }),
+  };
+  try {
+    const texOpaque = { image: { width: 4, height: 4, srcAlpha: 255 } };
+    const texHeight = { image: { width: 4, height: 4, srcAlpha: 42 } };
+    const first = extractHeightR8FromTexture(texOpaque);
+    const second = extractHeightR8FromTexture(texHeight);
+    assert.equal(clearedCount, 2, 'must clearRect before every drawImage on shared canvas');
+    assert.equal(first.image.data[0], 255);
+    assert.equal(
+      second.image.data[0],
+      42,
+      'second same-size extraction must preserve raw alpha without compositing'
+    );
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

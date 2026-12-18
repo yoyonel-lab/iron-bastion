@@ -5,6 +5,7 @@ import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import {
   buildLoftedHull as loft,
+  applyMetricBoxUvs,
   makeIndexedGeo,
   freezeStaticMatrices,
   freezeOne,
@@ -678,8 +679,10 @@ export function getJungleArchBakedAoGeometries() {
   ];
   appendPalmCrown(deep, [-15, dy + 2.6, 0], frond, 6, 0.65);
   appendPalmCrown(deep, [15, dy + 2.6, 0], frond, 6, 0.65);
+  const archRock = mergeStaticGeometry([[span], ...sym2(pier, [px, dy * 0.5, 0])]);
+  applyMetricBoxUvs(archRock, 6.5, 0.04);
   const geos = [
-    mergeStaticGeometry([[span], ...sym2(pier, [px, dy * 0.5, 0])]),
+    archRock,
     mergeStaticGeometry(deep),
     mergeStaticGeometry([
       [bush, [-4.5, dy + 2.6, -0.5]],
@@ -751,13 +754,15 @@ export function getWaterfallPlateauBakedAoGeometries() {
   const buttress = perturbCanopy(cyl(4.5, 7.8, h + 1.4, 7, 2), 0.18, 0.5);
   const crown = perturbCanopy(ico(6.4, 1), 0.24, 0.72).scale(1.45, 0.52, 1.35);
   const [cliffWall, cliffBack] = [box(180, h + 1, 22), box(44, h + 0.2, 4)];
+  const wfRock = mergeStaticGeometry([
+    ...sym2(cliffWall, [108, h * 0.5 - 0.5, -8.5]),
+    [cliffBack, [0, h * 0.5 - 0.5, 2]],
+    ...sym2(buttress, [21, h * 0.5 - 0.4, -14]),
+    ...sym2(buttress, [31, h * 0.5 - 0.6, -18.5]),
+  ]);
+  applyMetricBoxUvs(wfRock, 9.0, 0.04);
   const geos = [
-    mergeStaticGeometry([
-      ...sym2(cliffWall, [108, h * 0.5 - 0.5, -8.5]),
-      [cliffBack, [0, h * 0.5 - 0.5, 2]],
-      ...sym2(buttress, [21, h * 0.5 - 0.4, -14]),
-      ...sym2(buttress, [31, h * 0.5 - 0.6, -18.5]),
-    ]),
+    wfRock,
     mergeStaticGeometry([
       ...sym2(crown, [24, h + 2.8, -3.5]),
       ...sym2(crown, [40, h + 3.8, -6]),

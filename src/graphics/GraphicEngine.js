@@ -737,7 +737,7 @@ export function applyGraphicSettings(opts) {
   if (renderer) renderer.toneMappingExposure = s.exposure;
   if (scene) scene.environmentIntensity = s.ibl;
   const pomOn = Number.parseInt(s.pomMode, 10) !== 0;
-  if (reliefSharedScale) reliefSharedScale.value = pomOn ? 0.016 : 0.0;
+  if (reliefSharedScale) reliefSharedScale.value = pomOn ? Mats.DEFAULT_POM_SCALE : 0.0;
   syncReliefDefines(scene, pomOn);
   const hooks = [
     opts.syncAo,
@@ -924,7 +924,7 @@ export function createGraphicEngine(cfg) {
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   Tex.applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 
-  const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
+  const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : Mats.DEFAULT_POM_SCALE };
   Mats.syncAoUniforms(settings, false);
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
@@ -946,9 +946,30 @@ export function createGraphicEngine(cfg) {
       useLite: rockSize <= 256,
       anisotropy: aniso,
     });
+    Tex.hydratePhotogrammetryBridgeStoneTextures(textures, materials, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
     return true;
   };
-  if (!deferSecondaryBootAssets) hydrateCanyonPhotogrammetry();
+  let junglePhotoStarted = false;
+  const hydrateJunglePhotogrammetry = () => {
+    if (junglePhotoStarted) return false;
+    junglePhotoStarted = true;
+    Tex.hydratePhotogrammetryBarkTextures(textures, materials, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
+    Tex.hydratePhotogrammetryMossRockTextures(textures, materials, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
+    return true;
+  };
+  if (!deferSecondaryBootAssets) {
+    hydrateCanyonPhotogrammetry();
+    hydrateJunglePhotogrammetry();
+  }
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -1143,6 +1164,7 @@ export function createGraphicEngine(cfg) {
     precompileSceneShadersAsync,
     syncPrecomputedGi,
     hydrateCanyonPhotogrammetry,
+    hydrateJunglePhotogrammetry,
   });
   Object.assign(api, {
     triggerRingCollect: ringCollectVfx.trigger,

@@ -157,6 +157,7 @@ export default withMermaid(
               link: '/explanation/ciel-et-nuages-panoramiques-2-5d',
             },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
+            { text: 'Parallax Occlusion Mapping (POM)', link: '/explanation/parallax-occlusion-mapping-pom' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             {
               text: 'Audit Ombres, Raytracing BVH & Pistes ROI',

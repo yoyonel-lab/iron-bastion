@@ -733,6 +733,10 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
       aoMapIntensity: 0.65,
     });
     radarHull.color.setHex(0xffffff);
+    if (radarHull.userData?.reliefHeightUniform) {
+      const rigHeightR8 = textures?.oilRigS1HeightMap || extractHeightR8FromTexture(src.aoMap);
+      if (rigHeightR8) radarHull.userData.reliefHeightUniform.value = rigHeightR8;
+    }
     radarHull.needsUpdate = true;
   }
   if (ok && src && bridgeStone) {
@@ -789,6 +793,88 @@ export async function hydratePhotogrammetryCanyonTextures(textures, materials, o
   }
   return ok;
 }
+
+function sharePhotogrammetrySet(materials, src, targetKeys, heightR8, aoIntensity) {
+  const sharedSpec = {
+    map: src.map,
+    normalMap: src.normalMap,
+    aoMap: src.aoMap,
+    roughnessMap: src.roughnessMap,
+    aoMapIntensity: aoIntensity,
+  };
+  for (const key of targetKeys) {
+    const targetMat = materials?.[key];
+    if (!targetMat) continue;
+    Object.assign(targetMat, sharedSpec);
+    targetMat.color.setHex(0xffffff);
+    if (targetMat.userData?.reliefHeightUniform && heightR8) {
+      targetMat.userData.reliefHeightUniform.value = heightR8;
+    }
+    targetMat.needsUpdate = true;
+  }
+}
+
+export async function hydratePhotogrammetryBarkTextures(textures, materials, opts) {
+  const ok = await hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'jungleSnagMat',
+      prefix: 'bark_s3',
+      texKeys: ['barkS3AlbedoMap', 'barkS3NormalMap', 'barkS3OrmhMap', 'barkS3HeightMap'],
+      aoIntensity: 0.85,
+      label: 'bark',
+    },
+    opts
+  );
+  const src = materials?.jungleSnagMat;
+  if (ok && src) {
+    const heightR8 = textures?.barkS3HeightMap || extractHeightR8FromTexture(src.aoMap);
+    sharePhotogrammetrySet(
+      materials,
+      src,
+      ['jungleTrunkMat', 'isletTrunkMat', 'carbetTrunkMat', 'raftTrunkMat'],
+      heightR8,
+      0.85
+    );
+  }
+  return ok;
+}
+
+export async function hydratePhotogrammetryMossRockTextures(textures, materials, opts) {
+  const ok = await hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'jungleMossRockMat',
+      prefix: 'mossrock_s3',
+      texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
+      aoIntensity: 0.85,
+      label: 'mossrock',
+    },
+    opts
+  );
+  const src = materials?.jungleMossRockMat;
+  if (ok && src) {
+    const heightR8 = textures?.mossRockS3HeightMap || extractHeightR8FromTexture(src.aoMap);
+    sharePhotogrammetrySet(materials, src, ['waterfallRockMat'], heightR8, 0.85);
+  }
+  return ok;
+}
+
+export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, opts) =>
+  hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: 'canyonBridgeStoneMat',
+      prefix: 'bridge_s2',
+      texKeys: ['bridgeS2AlbedoMap', 'bridgeS2NormalMap', 'bridgeS2OrmhMap', 'bridgeS2HeightMap'],
+      aoIntensity: 0.85,
+      label: 'bridgeStone',
+    },
+    opts
+  );
 
 export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
