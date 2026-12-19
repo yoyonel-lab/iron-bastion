@@ -134,6 +134,7 @@ export default withMermaid(
           text: 'Référence',
           items: [
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
+            { text: 'Matrice des 9 Couches & APIs', link: '/reference/matrice-couches-et-apis' },
             { text: 'Design System & UI (Deep Flight)', link: '/reference/design-system-et-ui' },
             { text: 'SSOT Focus, Sélection & Désélection UI', link: '/reference/ui-focus-selection-ssot' },
             { text: 'Arwing V2 — Design & Géométrie', link: '/reference/arwing-v2-design-et-geometrie' },
@@ -205,6 +206,7 @@ export default withMermaid(
             },
             { text: 'Démarrage Progressif & Audit Boot', link: '/explanation/demarrage-progressif-et-boot' },
             { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
+            { text: 'Architecture 9 Couches & Communications', link: '/explanation/architecture-couches-et-communications' },
             { text: 'Cohérence Topologique & Dette (IBCG)', link: '/explanation/coherence-topologique-et-dette' },
           ],
         },

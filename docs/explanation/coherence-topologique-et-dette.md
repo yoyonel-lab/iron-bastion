@@ -1,5 +1,8 @@
 # Cohérence Topologique & Piège de la Décohérence (`IBCG` v1)
 
+> [!NOTE] Architecture & Matrice des Couches
+> Retrouvez l'explication complète des 9 couches et des flux dans [`/explanation/architecture-couches-et-communications`](/explanation/architecture-couches-et-communications) et la [`/reference/matrice-couches-et-apis`](/reference/matrice-couches-et-apis).
+
 > Explorer la topologie réelle d'**Iron Bastion** sur `55` snapshots Git (`pre-01` `2026-11-16` → `HEAD`, `22 → 224` modules) : **[Observatoire Interactif de Cohérence Architecture](/labo/graphe-coherence-architecture)**.
 
 ---
