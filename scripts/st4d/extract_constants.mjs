@@ -14,13 +14,8 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
 import { CHASE_CAMERA_SPEC, BOSS_REVEAL_PROFILES } from '../../src/core/cameraSpecs.js';
-import {
-  BOSS_BEAM_SPEC,
-  COMBAT_HITBOX,
-  CORRIDOR_BOUNDS,
-  SCENERY_HITBOX_PROFILES,
-  SHIP_HITBOX,
-} from '../../src/core/hitboxes.js';
+import { BOSS_BEAM_SPEC, CORRIDOR_BOUNDS } from '../../src/core/worldSpecs.js';
+import { COMBAT_HITBOX, SCENERY_HITBOX_PROFILES, SHIP_HITBOX } from '../../src/physics/geometry.js';
 import { PRESETS } from '../../src/core/settings.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, TRANSITIONS } from '../../src/core/gameFsm.js';

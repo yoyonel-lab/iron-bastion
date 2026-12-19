@@ -25,7 +25,7 @@ import {
   ENEMY_HITBOXES,
   createShipCompoundObb,
   setShipCompoundSpecs,
-} from '../src/core/hitboxes.js';
+} from '../src/physics/geometry.js';
 import { BOSS_AUTO_HITBOXES, SCENERY_HITBOX_PROFILES, SCENERY_BROADPHASE } from '../src/physics/entityHitboxes.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 

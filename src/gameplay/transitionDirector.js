@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
-import { SHIP_HITBOX } from '../core/hitboxes.js';
+import { SHIP_HITBOX } from '../physics/geometry.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 

@@ -40,6 +40,7 @@ export default [
           patterns: [
             {
               group: [
+                '../physics/*',
                 '../entities/*',
                 '../gameplay/*',
                 '../graphics/*',

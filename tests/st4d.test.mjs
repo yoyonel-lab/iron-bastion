@@ -21,7 +21,7 @@ import {
   computeSt4dGrid,
   getObstacleBoxes,
 } from '../docs/.vitepress/theme/utils/st4dModel.js';
-import { CORRIDOR_BOUND_X, CORRIDOR_MAX_REACH_Y, isObstacleBoxReachable } from '../src/core/hitboxes.js';
+import { CORRIDOR_BOUND_X, CORRIDOR_MAX_REACH_Y, isObstacleBoxReachable } from '../src/physics/geometry.js';
 import {
   buildPaddedSmoothedField,
   extractSurfaceNetsGeometry,

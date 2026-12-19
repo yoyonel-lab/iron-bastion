@@ -476,7 +476,7 @@ test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, repo
 test('Lot 3: Multi-zone enemy hitboxes (spider-robot cayman weakpoint/body/legs/gaps, wake exclusion, baseScale)', async () => {
   const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
   const { applyInterpolatedTransforms } = await import('../src/graphics/GraphicEngine.js');
-  const { ENEMY_HITBOXES, forEachEnemyHitbox, getEnemyHitboxProfile } = await import('../src/core/hitboxes.js');
+  const { ENEMY_HITBOXES, forEachEnemyHitbox, getEnemyHitboxProfile } = await import('../src/physics/geometry.js');
   const { state, kin } = createGameState();
   const phys = createPhysicsEngine({ state, kin });
 
@@ -615,7 +615,7 @@ test('Lot 3: Multi-zone enemy hitboxes (spider-robot cayman weakpoint/body/legs/
   );
 
   // 5. Edge/fallback coverage (spiderLift leg shift, null/unknown enemy profile, swept enemy ramming)
-  const { getEnemyBroadphaseRadius } = await import('../src/core/hitboxes.js');
+  const { getEnemyBroadphaseRadius } = await import('../src/physics/geometry.js');
   spider.spiderLift = 1.0;
   let liftedLegCount = 0;
   forEachEnemyHitbox(spider, (_obb, part) => {
@@ -673,7 +673,7 @@ test('Lot 3: Multi-zone enemy hitboxes (spider-robot cayman weakpoint/body/legs/
 
 test('Lot 4: Unified SSOT Boss Hitboxes (Iron Bastion shutters/armor, Goliath -2.0 Z pods, Boa oriented jaws/spine + F4 parity)', async () => {
   const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
-  const { forEachBossHitbox } = await import('../src/core/hitboxes.js');
+  const { forEachBossHitbox } = await import('../src/physics/geometry.js');
   const { createSt4dDebugOverlay } = await import('../src/graphics/st4dDebugOverlay.js');
   const { SIM_EVENT } = await import('../src/core/outbox.js');
 
