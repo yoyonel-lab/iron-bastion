@@ -1,3 +1,4 @@
+// @ts-check
 const enumObj = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((n) => [n, n])));
 
 export const SESSION_STATE = enumObj(
@@ -132,6 +133,10 @@ export function syncStateFromSession(state) {
   state.sessionFrozen = c.simClock === 'FROZEN';
 }
 
+/**
+ * @param {import('./types.js').SimState | null | undefined} state
+ * @param {{ userPaused?: boolean, attractMode?: boolean }} [flags]
+ */
 export function syncLegacySessionFlags(state, { userPaused, attractMode } = {}) {
   if (!state) return;
   if (typeof userPaused === 'boolean') state.userPaused = userPaused;

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import { getMatKeysByPack } from './materials.js';

@@ -1,3 +1,4 @@
+// @ts-check
 export const DEBUG_CLOCK_SPEEDS = Object.freeze([0.1, 0.25, 0.5, 1, 2]);
 
 export const DEBUG_SCENE_PRESETS = Object.freeze(

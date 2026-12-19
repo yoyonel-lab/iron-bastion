@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 
 const cross2D = (o, a, b) => (a.u - o.u) * (b.v - o.v) - (a.v - o.v) * (b.u - o.u);

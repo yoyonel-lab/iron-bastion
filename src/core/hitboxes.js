@@ -1,3 +1,4 @@
+// @ts-check
 export {
   ARWING_ANCHORS,
   ARWING_SCALE,

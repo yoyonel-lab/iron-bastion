@@ -1,3 +1,4 @@
+// @ts-check
 export const SIM_EVENT = Object.freeze(
   Object.fromEntries(
     (

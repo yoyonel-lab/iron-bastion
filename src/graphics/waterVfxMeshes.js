@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { ENEMY_HITBOXES } from '../physics/enemyHitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
@@ -173,6 +174,11 @@ function makeInstLayer(scene, geo, attrName, maxSlots, mat, renderOrder) {
   return { inst, arr, attr };
 }
 
+/**
+ * @param {any} foamTex
+ * @param {Record<string, any>} [extra]
+ * @returns {Record<string, { value: any }>}
+ */
 function sharedSwellUniforms(foamTex, extra = {}) {
   return {
     uTime: SHARED_WATER_UNIFORMS.uTime,

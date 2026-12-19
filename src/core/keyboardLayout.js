@@ -1,3 +1,4 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from './keyBindings.js';
 
 export { DEFAULT_KEY_BINDINGS, isBindableKeyCode };
@@ -175,6 +176,10 @@ export function buildControlKeyBadges(bindings = DEFAULT_KEY_BINDINGS, isAzerty 
 export const isAzertyLocale = (nav = globalThis.navigator) =>
   Boolean(nav?.language?.toLowerCase?.().startsWith('fr'));
 
+/**
+ * @param {import('./types.js').NavigatorExtended} [nav]
+ * @param {(isAzerty: boolean) => void} [onDetected]
+ */
 export function detectAzertyLayout(nav = globalThis.navigator, onDetected = () => {}) {
   const kbd = nav?.keyboard;
   if (typeof kbd?.getLayoutMap === 'function') {

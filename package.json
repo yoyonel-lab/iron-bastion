@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/three": "^0.187.0",
     "eslint": "^10.16.0",
     "eslint-plugin-sonarjs": "^4.2.3",
     "fast-check": "^4.11.0",
@@ -30,6 +31,7 @@
     "prettier": "^3.5.0",
     "qrcode": "^1.5.4",
     "three": "0.187.0",
+    "typescript": "^5.9.3",
     "vitepress": "^2.0.0-alpha.21",
     "vitepress-plugin-mermaid": "^2.0.17"
   }

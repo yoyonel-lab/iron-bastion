@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
@@ -444,7 +445,7 @@ export function createStaticShadowSystem(
     },
     setDebug: (en) => syncStaticShadowUniforms(settings, Boolean(en)),
     setDeferredBake: (f = 0) => {
-      deferredBakeFrames = Math.max(0, Number.parseInt(f, 10) || 0);
+      deferredBakeFrames = Math.max(0, Number.parseInt(/** @type {any} */ (f), 10) || 0);
     },
     invalidate: () => {
       bakedKey = null;

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import {
@@ -66,7 +67,8 @@ const _predSim = {
   caimanJaw: 0,
 };
 const _obbCorners = Array.from({ length: 8 }, () => new THREE.Vector3());
-const _yawBoxObb = createOOBBox(1, 1, 1);
+/** @type {{ center: THREE.Vector3, quat: THREE.Quaternion, axes: THREE.Vector3[], half: number[] }} */
+const _yawBoxObb = /** @type {any} */ (createOOBBox)(1, 1, 1);
 const OBB_EDGES = [0, 1, 1, 3, 3, 2, 2, 0, 4, 5, 5, 7, 7, 6, 6, 4, 0, 4, 1, 5, 2, 6, 3, 7];
 
 function putLineVert(verts, cols, p, c) {

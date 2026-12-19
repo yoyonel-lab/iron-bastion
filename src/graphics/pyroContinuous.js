@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from '../core/math.js';
 
 export const PYRO_MAX_SPARKS = 192;

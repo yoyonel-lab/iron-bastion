@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 
@@ -265,6 +266,7 @@ export function createShadowRoleVisualizer(cfg) {
         : null;
     if (snap) restoreOverrides();
     const ctx = buildCtx();
+    /** @type {Record<string, any>} */
     const sceneByRole = Object.fromEntries(
       SHADOW_ROLE_ORDER.map((r) => [r, { drawCalls: 0, instances: 0, triangles: 0, labels: new Set() }])
     );

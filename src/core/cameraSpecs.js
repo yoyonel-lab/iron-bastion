@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp, lerp } from './math.js';
 import { GAME_STATE, FSM_DURATIONS, getStateCaps } from './gameFsm.js';
 

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { resolveShipReflectionBudget } from '../core/gpuBudgets.js';
 import { getStateCaps } from '../core/gameFsm.js';
@@ -330,7 +331,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       syncDebugWorldCube(boundArwing);
     },
     setDeferredCapture: (frames = 0) => {
-      deferredCaptureFrames = Math.max(0, Number.parseInt(frames, 10) || 0);
+      deferredCaptureFrames = Math.max(0, Number.parseInt(/** @type {any} */ (frames), 10) || 0);
     },
     getDebugMode: () => debugMode,
     renderDebugOverlay: (rend = renderer) => {

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp, lerp, SUN_DIR } from '../core/math.js';
 
@@ -350,7 +351,11 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
     rings[idx] = built;
     return true;
   };
-  const hydrateRings = () => Boolean(hydrateRing(1) | hydrateRing(2));
+  const hydrateRings = () =>
+    Boolean(
+      /** @type {number} */ (/** @type {unknown} */ (hydrateRing(1))) |
+      /** @type {number} */ (/** @type {unknown} */ (hydrateRing(2)))
+    );
   if (!deferBiomeRings) hydrateRings();
   return {
     rings,

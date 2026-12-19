@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from '../core/math.js';
 import { BOA_REVEAL_OFFSET } from '../core/bossApproach.js';
 

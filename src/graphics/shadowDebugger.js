@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
@@ -93,6 +94,7 @@ export function createShadowDebugger(cfg) {
     if (!enabled || !opts.hideOccluders || opts.microPatchMode < 2) return;
     const lvl = state?.level || 1;
     if (opts.lixelSource === 'boss') return hideOne([boss, canyonBoss, boaBoss][lvl - 1]?.root);
+    /** @type {any[] & { instancedMeshes?: any[], bossBackdrop?: any }} */
     const list = [cfg.sceneryList, cfg.canyonSceneryList, cfg.jungleSceneryList][lvl - 1];
     if (Array.isArray(list)) {
       for (const s of list) hideOne(s?.mesh);
@@ -113,6 +115,11 @@ export function createShadowDebugger(cfg) {
       savedFogFar = null;
     }
   }
+  /**
+   * @param {string} preset
+   * @param {number} py
+   * @returns {[[number, number, number], [number, number, number]] | null}
+   */
   function resolvePresetPose(preset, py) {
     if (preset === 'overview')
       return [

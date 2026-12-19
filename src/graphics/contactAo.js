@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
@@ -8,6 +9,7 @@ import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 const MAX_SLOTS = 44;
 const [_mat4, _pos, _scale] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Vector3()];
 const [_quat, _upAxis] = [new THREE.Quaternion(), new THREE.Vector3(0, 1, 0)];
+/** @type {Array<[string, number, number]>} */
 const SPEC_ROWS = [
   ['skimmer', 10, 0.56],
   ['crawler', 11, 0.6],

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 

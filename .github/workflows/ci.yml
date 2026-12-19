@@ -48,11 +48,12 @@ jobs:
       - name: Run static security, privacy & syntax checks
         run: task check
 
-      - name: Run format, lint (JS/Python), cognitive complexity, ShellCheck & CVE audit
+      - name: Run format, lint (JS/Python), typecheck, cognitive complexity, ShellCheck & CVE audit
         run: |
           task format:check
           task lint
           task lint:python
+          task typecheck
           task cognitive
           task coherence:check
           task security:shell

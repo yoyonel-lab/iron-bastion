@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { getStateCaps } from '../core/gameFsm.js';
 import {
@@ -344,7 +345,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.y = stats.debug ? 1.0 : 0.0;
     },
     setDeferredRender: (f = 0) => {
-      deferredRenderFrames = Math.max(0, Number.parseInt(f, 10) || 0);
+      deferredRenderFrames = Math.max(0, Number.parseInt(/** @type {any} */ (f), 10) || 0);
     },
     dispose: () => {
       disposeRenderTargets();

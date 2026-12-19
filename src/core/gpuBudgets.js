@@ -1,3 +1,4 @@
+// @ts-check
 const mk = (keys, vals) => Object.freeze(Object.fromEntries(keys.split(' ').map((k, i) => [k, vals[i]])));
 
 export const GPU_VRAM_BUDGET_MB = Object.freeze({

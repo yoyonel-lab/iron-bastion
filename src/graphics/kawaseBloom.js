@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 

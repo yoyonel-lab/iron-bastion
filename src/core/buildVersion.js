@@ -1,3 +1,4 @@
+// @ts-check
 export const DEFAULT_VERSION_INFO = Object.freeze({
   name: 'iron-bastion',
   version: 'dev',

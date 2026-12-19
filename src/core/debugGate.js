@@ -1,3 +1,4 @@
+// @ts-check
 export const DEBUG_API_GATE_SPEC = Object.freeze({
   loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']),
   truthyQueryFlags: Object.freeze([

@@ -1,3 +1,4 @@
+// @ts-check
 import { buildOptimalSettingsForGpuProfile, saveSettings } from './settings.js';
 import { DEFAULT_KEY_BINDINGS, sanitizeKeyBindings } from './keyBindings.js';
 import { CONTROL_TUNING_DEFAULTS, PRESETS, UI_THEME_PRESETS } from './settingsSpecs.js';

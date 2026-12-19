@@ -1,3 +1,4 @@
+// @ts-check
 export const isCoarsePointer = (win = globalThis.window) =>
   Boolean(win?.matchMedia?.('(pointer: coarse)')?.matches);
 export const hasTouchOverride = (win = globalThis.window) =>

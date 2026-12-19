@@ -1,3 +1,4 @@
+// @ts-check
 import { isCoarsePointer, isGeckoEngine } from './device.js';
 
 export const GPU_PROFILE = Object.freeze({
@@ -75,6 +76,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
   ),
 });
 
+/** @type {readonly [RegExp, string, string, string][]} */
 const RENDERER_RULES = [
   [
     /swiftshader|llvmpipe|softpipe|microsoft basic render|software rasterizer/i,
@@ -260,7 +262,7 @@ const safe = (fn, fb) => {
 };
 
 function readRendererStr(gl, nav) {
-  if (isGeckoEngine({ navigator: nav })) return String(gl.getParameter?.(gl.RENDERER) || '');
+  if (isGeckoEngine(/** @type {any} */ ({ navigator: nav }))) return String(gl.getParameter?.(gl.RENDERER) || '');
   const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
   return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '' : gl.getParameter?.(gl.RENDERER) || '');
 }
@@ -271,6 +273,11 @@ function readRgba16fSamples(gl) {
   return Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES) || []);
 }
 
+/**
+ * @param {WebGL2RenderingContext | null} gl
+ * @param {Window & typeof globalThis} [win]
+ * @param {import('./types.js').NavigatorExtended} [nav]
+ */
 export function probeWebGLGpuProfile(gl, win = globalThis.window, nav = globalThis.navigator) {
   const g = (fn, fb) => (gl ? safe(fn, fb) : fb);
   return detectGpuProfile({

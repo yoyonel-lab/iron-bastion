@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Zero-dependency SSOT for pre-baked procedural texture specs (`assets/textures/proc/`).
  * Shared by `bootPrefetch.js` (zero Three.js), `proceduralTexturePrebake.js`, and `scripts/bake_procedural_textures.mjs`.

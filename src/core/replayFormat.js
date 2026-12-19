@@ -1,3 +1,4 @@
+// @ts-check
 /** Compact versioned binary replay format (`IBR2` — Iron Bastion Replay v2, see docs/specs/ibr2.ksy). */
 export const IBR2_MAGIC = 0x32524249;
 export const IBR2_VERSION = 2;

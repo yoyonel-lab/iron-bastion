@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp, buildTileFbm2DField } from '../core/math.js';
 import { buildRadialContactAoTexture } from './aoTextures.js';
 import {

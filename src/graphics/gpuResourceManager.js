@@ -1,3 +1,4 @@
+// @ts-check
 function safeDispose(resource) {
   if (!resource) return false;
   resource.depthTexture?.dispose?.();

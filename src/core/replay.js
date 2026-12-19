@@ -1,3 +1,4 @@
+// @ts-check
 import { IBR2_MAX_TICKS, LIVE_FLAG, dequantizeAxis, quantizeAxis } from './replayFormat.js';
 import { applyCanonicalReplayFrame } from './tickInputQueue.js';
 

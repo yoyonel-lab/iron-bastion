@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { clamp } from '../core/math.js';
@@ -292,7 +293,7 @@ export function createGraphicEngine(cfg) {
       onVisualInvalidate = typeof fn === 'function' ? fn : null;
     },
     setFogNear: (n) => {
-      if (scene.fog) scene.fog.near = n;
+      if (scene.fog) /** @type {THREE.Fog} */ (scene.fog).near = n;
     },
     setCloudDebug: withInvalidate((m) => {
       volumetricClouds.setDebugMode(clampMode3(m));

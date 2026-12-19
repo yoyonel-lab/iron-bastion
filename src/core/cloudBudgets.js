@@ -1,3 +1,4 @@
+// @ts-check
 export const CLOUD_MODE = Object.freeze({ LEGACY_2D: 0, PANO_LITE: 1, PANO_HIGH: 2, PANO_ULTRA: 3 });
 
 const LITE_VRAM = Math.round(1024 * 256 * 4 * (4 / 3));

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settingsSpecs.js';

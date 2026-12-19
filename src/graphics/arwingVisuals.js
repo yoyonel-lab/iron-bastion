@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';

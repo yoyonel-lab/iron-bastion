@@ -1,3 +1,4 @@
+// @ts-check
 export const STORAGE_KEY = 'iron_bastion_v6_settings';
 
 const PRESET_COLS =

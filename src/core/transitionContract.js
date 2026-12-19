@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Single Source of Truth (SSOT) scene-transition lifecycle contract & audit engine.
  * Pure foundational module (zero Three.js, zero DOM, zero per-tick allocations) importable
@@ -27,6 +28,7 @@ export const LEVEL_MILESTONE = Object.freeze({
   FINAL_VICTORY: 1 << 9,
 });
 
+/** @type {readonly [number, string][]} */
 export const LEVEL_MILESTONE_NAMES = Object.freeze([
   [LEVEL_MILESTONE.STAGE_INTRO, 'STAGE_INTRO'],
   [LEVEL_MILESTONE.STAGE_WARP_IN, 'STAGE_WARP_IN'],
@@ -539,6 +541,8 @@ export function verifyTransitionMetaConsistency(liveAudit, metaAudit) {
 /**
  * Minimum canonical tick count (at 60 Hz) required to legally reach VICTORY from `startLevel`
  * without skipping any transition or corridor (used by both JS and PHP server validators).
+ * @param {number} [startLevel]
+ * @param {string} [runMode]
  */
 export function getMinCanonicalVictoryTicks(startLevel = 1, runMode = RUN_MODE.CAMPAIGN) {
   const sLvl = clampLevel(startLevel);

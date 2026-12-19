@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { buildTriangleBvh, raycastBvh, TRI_FLAG_SOLID } from '../core/triangleBvh.js';
 import { clamp } from '../core/math.js';
@@ -254,8 +255,13 @@ function collectDiscOcclusionRays(discs, len, vtx, radius) {
   return { rays, occSum };
 }
 
-/** Diagnostic read-only inspector: returns exact Bunnell disc occlusion rays for the nearest vertex to `worldPoint`. */
+/** Diagnostic read-only inspector: returns exact Bunnell disc occlusion rays for the nearest vertex to `worldPoint`.
+ * @param {THREE.Object3D} root
+ * @param {THREE.Vector3} worldPoint
+ * @param {Record<string, any>} [options]
+ */
 export function inspectGroupVertexAO(root, worldPoint, options = {}) {
+  /** @type {Record<string, any>} */
   const opts = {
     radius: 4.8,
     strength: 1.5,
@@ -408,8 +414,13 @@ export function evalBakedAoFromSums(occBroadSum, occContactSum, ny, nRays, param
   return { structAo, hemiAo, finalAo: Math.min(1, Math.max(params.minAo, structAo * hemiAo)) };
 }
 
-/** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`). */
+/** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`).
+ * @param {THREE.Object3D} root
+ * @param {THREE.Vector3} worldPoint
+ * @param {Record<string, any>} [options]
+ */
 export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
+  /** @type {typeof BAKED_AO_MODEL_PARAMS & Record<string, any>} */
   const opts = {
     nRays: 64,
     maxDist: 7.0,

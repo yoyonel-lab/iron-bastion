@@ -1,3 +1,4 @@
+// @ts-check
 // Format per line: "id|category|mask|label" where mask bits: 1=receiveShadow, 2=castContactAo, 4=castBoss, 8=castStatic
 const RAW_POLICY = `
 arwing_hull|player|3|Arwing MK-IV (coque, ailes, G-Diffusers, gouvernes, fractureStubs)

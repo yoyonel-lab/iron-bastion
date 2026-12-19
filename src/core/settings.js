@@ -1,3 +1,4 @@
+// @ts-check
 import { isCoarsePointer } from './device.js';
 import { ARWING_LIVERIES, ARWING_FINISHES, normalizeHexColor } from './arwingLiveries.js';
 import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudMode, resolveWaterShadowStrength } from './cloudBudgets.js';

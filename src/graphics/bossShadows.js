@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { projectBoxCornersLight } from '../core/shadowFrustumObb.js';
@@ -167,6 +168,7 @@ function composeBoaHead(parts) {
 function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   boaBoss.root.updateWorldMatrix(true, false, true);
   const maxC = boaInst.instanceMatrix.count;
+  /** @type {{ uMin: number, uMax: number, vMin: number, vMax: number, zMin: number, zMax: number, maxY?: number, minWorldZ?: number, above?: number }} */
   const st = { uMin: Infinity, uMax: -Infinity, vMin: Infinity, vMax: -Infinity, zMin: Infinity, zMax: -Infinity };
   Object.assign(st, { maxY: plateauY + 4, minWorldZ: 0, above: 0 });
   let count = 0;

@@ -1,3 +1,4 @@
+// @ts-check
 export const TRI_FLAG_SOLID = 1;
 export const TRI_FLAG_EMISSIVE = 2;
 
