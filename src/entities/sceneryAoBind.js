@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
 import { applyHorizonDissolve } from '../graphics/surfaceFxShader.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
-import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../core/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 
 export const OILRIG_AO_OPTS = Object.freeze({

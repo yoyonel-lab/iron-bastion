@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
-import { AO_ATLAS_LAYOUT } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT } from '../src/core/aoAtlasLayout.js';
 import {
   createMaterialLibrary,
   getMatKeysByPack,

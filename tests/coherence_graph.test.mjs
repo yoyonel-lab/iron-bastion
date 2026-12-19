@@ -153,6 +153,46 @@ describe('coherence_analyzer core', () => {
     assert.ok(gMono.summary.axes.S_mass < gSmall.summary.axes.S_mass);
   });
 
+  it('detects microWrappers (<35 LOC, !isCoreLeaf, outDeg>=1) and penalizes S_mass symmetrically', () => {
+    const balanced = new Map([
+      ['src/core/leaf.js', 'export const K = 1;'],
+      [
+        'src/gameplay/a.js',
+        "import { K } from '../core/leaf.js';\n" +
+          Array.from({ length: 40 }, (_, i) => `export const a${i} = K + ${i};`).join('\n'),
+      ],
+      [
+        'src/gameplay/b.js',
+        "import { a0 } from './a.js';\n" +
+          Array.from({ length: 40 }, (_, i) => `export const b${i} = a0 + ${i};`).join('\n'),
+      ],
+    ]);
+    const overFragmented = new Map([
+      ['src/core/leaf.js', 'export const K = 1;'],
+      ['src/core/wrapCore.js', "import { K } from './leaf.js';\nexport const C = K;"],
+      ['src/ui/zeroOut.js', 'export const Z = 1;'],
+      ['src/gameplay/base.js', Array.from({ length: 40 }, (_, i) => `export const v${i} = ${i};`).join('\n')],
+      ['src/gameplay/w0.js', "import { v0 } from './base.js';\nexport { v0 };"],
+      ['src/gameplay/w1.js', "import { v1 } from './base.js';\nexport { v1 };"],
+      ['src/gameplay/w2.js', "import { v2 } from './base.js';\nexport { v2 };"],
+      ['src/gameplay/w3.js', "import { v3 } from './base.js';\nexport { v3 };"],
+    ]);
+
+    const gBalanced = analyzeCodebase({ filesMap: balanced });
+    const gFrag = analyzeCodebase({ filesMap: overFragmented });
+    assert.equal(gBalanced.summary.microWrapperCount, 0);
+    assert.equal(gFrag.summary.microWrapperCount, 4);
+    assert.ok(gFrag.summary.axes.S_mass < gBalanced.summary.axes.S_mass);
+
+    const diff = diffGraphs(gBalanced, gFrag);
+    const mwMetric = diff.metrics.find((m) => m.name === 'microWrappers');
+    assert.ok(mwMetric);
+    assert.equal(mwMetric.direction, '↓');
+    assert.equal(mwMetric.before, 0);
+    assert.equal(mwMetric.after, 4);
+    assert.equal(mwMetric.verdict, 'Régression (-)');
+  });
+
   it('computes topological diff, context pack, and valid 3-panel SVG', () => {
     const beforeMap = new Map([
       ['src/core/world.js', 'export const Z = -310;'],

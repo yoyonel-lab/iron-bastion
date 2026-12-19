@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/surfaceFxShader.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
-import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../core/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import {
   buildLoftedHull as loft,

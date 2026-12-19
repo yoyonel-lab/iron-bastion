@@ -3,7 +3,7 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { resolveArwingLivery } from '../core/arwingLiveries.js';
 import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
 import { bindBakedAoAtlasToMaterials } from '../graphics/aoTextures.js';
-import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { SHIP_EXPLO_LIGHT_FRAG_PARS, bindShipExploLightUniforms } from '../graphics/pyroVfx.js';
 import { mkAdditiveMat } from './loft.js';

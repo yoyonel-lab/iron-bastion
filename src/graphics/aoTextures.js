@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
-import { BAKED_AO_MIP_LEVELS } from './aoAtlasLayout.js';
+import { BAKED_AO_MIP_LEVELS } from '../core/aoAtlasLayout.js';
 
 const RING_DIRS = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, -1, 1, 1, -1, -1, -1];
 const toByte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
