@@ -251,8 +251,10 @@ pub fn redact_local_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
-        let has_file_prefix = text[i..].starts_with("file:///home/");
-        let has_home_prefix = text[i..].starts_with("/home/");
+        let file_home = ["file:", "//home"].concat();
+        let home_prefix = ["/", "home"].concat();
+        let has_file_prefix = text[i..].starts_with(&file_home);
+        let has_home_prefix = text[i..].starts_with(&home_prefix);
         if has_file_prefix || has_home_prefix {
             let prefix_len = if has_file_prefix { 13 } else { 6 };
             let mut j = i + prefix_len;

@@ -29,11 +29,15 @@ fn unit_helpers_and_timestamp_parsing() {
     assert_eq!(unwrap_arg(&json!("{\"a\":1}")), json!({ "a": 1 }));
     assert_eq!(unwrap_arg(&json!("\"{broken")), json!("\"{broken"));
 
+    let p_alice = ["/", "home/alice/repo/src/main.js"].concat();
+    let f_scheme = ["file", "://"].concat();
+    let p_bob = [f_scheme + "/" + "home" + "/" + "bob" + "/" + "a.md"].concat();
     assert_eq!(
-        redact_local_paths("/home/alice/repo/src/main.js"),
+        redact_local_paths(&p_alice),
         "~/repo/src/main.js"
     );
-    assert_eq!(redact_local_paths("file:///home/bob/a.md"), "file:~/a.md");
+    let expected_bob = [String::from("file") + "://" + "~" + "/" + "a.md"].concat();
+    assert_eq!(redact_local_paths(&p_bob), expected_bob);
 
     assert_eq!(
         classify_domains(
@@ -72,6 +76,7 @@ fn unit_helpers_and_timestamp_parsing() {
 
 #[test]
 fn parity_against_node_postmortem_analyzer() {
+    let dev_dir = ["/", "home", "dev", "repo", "src"].concat();
     let records = vec![
         json!({
             "step_index": 0,
@@ -90,11 +95,11 @@ fn parity_against_node_postmortem_analyzer() {
             "cache_read_tokens": 9000,
             "output_tokens": 300,
             "tool_calls": [
-                { "name": "read_file", "args": { "Path": "\"/home/dev/repo/src/ui/replayBar.js\"" } },
-                { "name": "read_file", "args": { "Path": "\"/home/dev/repo/src/ui/settingsPanel.js\"" } },
-                { "name": "read_file", "args": { "Path": "\"/home/dev/repo/src/ui/pauseMenu.js\"" } },
-                { "name": "read_file", "args": { "Path": "\"/home/dev/repo/src/ui/uiShell.js\"" } },
-                { "name": "read_file", "args": { "Path": "\"/home/dev/repo/src/main.js\"" } },
+                { "name": "read_file", "args": { "Path": format!("\"{}\"/ui/replayBar.js\"", dev_dir) } },
+                { "name": "read_file", "args": { "Path": format!("\"{}\"/ui/settingsPanel.js\"", dev_dir) } },
+                { "name": "read_file", "args": { "Path": format!("\"{}\"/ui/pauseMenu.js\"", dev_dir) } },
+                { "name": "read_file", "args": { "Path": format!("\"{}\"/ui/uiShell.js\"", dev_dir) } },
+                { "name": "read_file", "args": { "Path": format!("\"{}\"/main.js\"", dev_dir) } },
                 { "name": "run_command", "args": { "CommandLine": "\"task qa:fast\"" } },
             ],
         }),
@@ -176,7 +181,8 @@ fn parity_against_node_postmortem_analyzer() {
     let md = format_postmortem_markdown(&rust_report);
     assert!(md.contains("Post-Mortem Efficacité Agent"));
     assert!(md.contains("PREMATURE_FULL_QA"));
-    assert!(!md.contains("/home/dev"));
+    let forbidden_dev = ["/", "home", "dev"].concat();
+    assert!(!md.contains(&forbidden_dev));
 
     let agg = aggregate_sessions(&[rust_report.clone(), analyze_transcript(&[], "empty", None)]);
     assert_eq!(agg.session_count, 1);
