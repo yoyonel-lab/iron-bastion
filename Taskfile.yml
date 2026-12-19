@@ -1107,7 +1107,8 @@ tasks:
       - node ./scripts/bake_gi_assets.mjs --check
 
   ao:bake:
-    desc: Pré-baker offline les atlas d'AO raytracés BVH par pixel (256² R8 WebP) vers assets/ao/
+    desc: Pré-baker offline les atlas d'AO raytracés BVH par pixel (R8 WebP lossless pur-Rust ib-ao-baker) vers assets/ao/
+    deps: [tools:ao-baker:build]
     cmds:
       - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-4G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/bake_ao_atlases.mjs {{.CLI_ARGS}}
 
@@ -1197,6 +1198,11 @@ tasks:
     cmds:
       - cargo build --manifest-path tools/Cargo.toml --release {{.CLI_ARGS}}
 
+  tools:ao-baker:build:
+    desc: Compiler le baker AO pur-Rust ib-ao-baker en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-ao-baker
+
   tools:lint:
     desc: Vérifier formatage (rustfmt) et lints stricts (clippy -D warnings, #![forbid(unsafe_code)]) du workspace Rust tools/
     cmds:
@@ -1204,9 +1210,17 @@ tasks:
       - cargo clippy --manifest-path tools/Cargo.toml --all-targets -- -D warnings
 
   tools:test:
-    desc: Exécuter tests unitaires, fuzzing/corruption et parité 100 % IBR2 (Rust vs Node) du workspace tools/
+    desc: Exécuter tests unitaires, fuzzing/corruption et parité (ib-ibr2 + ib-ao-baker) du workspace tools/
     cmds:
       - cargo test --manifest-path tools/Cargo.toml {{.CLI_ARGS}}
+
+  qa:rust:
+    desc: Exécuter la chaîne QA Rust complète (fmt, clippy -D warnings, tests workspace, parité IBR2)
+    cmds:
+      - task: tools:lint
+      - task: tools:test
+      - task: tools:ibr2:check
+      - task: tools:ao-baker:build
 
   tools:ibr2:check:
     desc: Valider les 4 fixtures replays/*.ibr2 via le binaire pur-Rust ib-ibr2 (magic, version, CRC32, bornes, checkpoints 192 o)

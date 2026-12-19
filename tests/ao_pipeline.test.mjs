@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { encodeIbaoBatch, resolveMemberBvhMapping } from '../scripts/lib/ao_ibao_encoder.mjs';
 import { assertSameRef, assertNotSameRef } from './helpers/assertSameRef.mjs';
 import {
   computeHeightFieldAO,
@@ -2280,7 +2281,7 @@ test('R3.2 MaxRects BSSF + OBB + 96-tri patches: deterministic, 0 overlap/back-f
   copyAoUserData(bareDst, { userData: {} });
 
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets/ao/manifest.json'), 'utf8'));
-  assert.equal(manifest.pipelineVersion, 4);
+  assert.equal(manifest.pipelineVersion, 5);
   assert.equal(manifest.atlases.length, 11);
   const members = manifest.atlases.flatMap((a) => a.members || []);
   assert.equal(members.length, 28);
@@ -2575,4 +2576,70 @@ test('extractHeightR8FromTexture clears shared scratch canvas between same-size 
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('T2 IBAO v1 binary encoder: header/defaults/BVH mapping & guardrails', () => {
+  assert.throws(
+    () => resolveMemberBvhMapping({ id: 'bad', separateBvhPerGeo: true }, 2, 1),
+    /cannot combine separateBvhPerGeo/
+  );
+  const sep = resolveMemberBvhMapping({ separateBvhPerGeo: true }, 3, 0);
+  assert.equal(sep.bvhCount, 3);
+  assert.deepEqual(Array.from(sep.geoToBvh), [0, 1, 2]);
+  const grp = resolveMemberBvhMapping({ bvhGroups: [[0, 2], [1]] }, 3, 0);
+  assert.equal(grp.bvhCount, 2);
+  assert.deepEqual(Array.from(grp.geoToBvh), [0, 1, 0]);
+
+  const placed = new Map([[1, { ox: 2, oy: 2 }]]);
+  const buf = encodeIbaoBatch(
+    [
+      {
+        id: 't_atlas',
+        size: 32,
+        members: [
+          {
+            entityId: 't_member',
+            packSize: 32,
+            dstX0: 0,
+            dstY0: 0,
+            nRays: 64,
+            maxDist: 5,
+            groundPlane: { y: 0, strength: 0.4 },
+            bvhCount: 1,
+            geoToBvh: new Uint32Array([0]),
+            tris: [
+              {
+                gi: 0,
+                p: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)],
+                n: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0)],
+                fn: new THREE.Vector3(0, 1, 0),
+              },
+            ],
+            extraTris: [],
+            charts: [
+              {
+                id: 1,
+                members: [0],
+                localUvs: [
+                  [
+                    [0, 0],
+                    [8, 0],
+                    [0, 8],
+                  ],
+                ],
+              },
+            ],
+            placed,
+            ppm: 1,
+          },
+        ],
+      },
+    ],
+    { ...BAKED_AO_MODEL_PARAMS, dilatePasses: 4 },
+    { rawOnly: true }
+  );
+  assert.equal(buf.subarray(0, 4).toString('ascii'), 'IBAO');
+  assert.equal(buf.readUInt32LE(4), 1);
+  assert.equal(buf.readUInt32LE(8), 1);
+  assert.equal(buf.readUInt32LE(12), 1);
 });
