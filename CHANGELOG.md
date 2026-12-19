@@ -2,6 +2,23 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.31.1] - 2026-12-19
+
+### Performance
+
+- **graphics**: suspend main WebGL2 loop on pause/modals and throttle secondary previews (#126) (`19e053e`)
+
+### Refactoring
+
+- **coherence**: move aoAtlasLayout to core, split >700 LOC modules and add microWrappers guardrail (#173) (`94bebdb`)
+
+### Documentation
+
+- **architecture**: add 9-layer DAG, inter-component APIs and CI guardrails Diataxis pages (`4edf960`)
+
+### Other Changes
+
+- **pause**: close >=80% coverage gaps on debugApi, replayWiring and controlsTestStage (#126) (`f920ed7`)
 ## [0.31.0] - 2026-12-19
 
 ### Features
