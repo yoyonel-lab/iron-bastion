@@ -7,7 +7,7 @@
  */
 import { spawn } from 'node:child_process';
 import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
-import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../src/core/aoAtlasLayout.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
 

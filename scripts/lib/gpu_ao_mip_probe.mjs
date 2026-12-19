@@ -15,7 +15,7 @@ export const GPU_AO_MIP_READPIXELS_EXPR = `(async () => {
   const [THREE, { buildCappedR8Mipmaps }, { BAKED_AO_MIP_LEVELS }] = await Promise.all([
     import('three'),
     import('/src/graphics/aoTextures.js'),
-    import('/src/graphics/aoAtlasLayout.js'),
+    import('/src/core/aoAtlasLayout.js'),
   ]);
   const size = 512;
   const quadVals = [40, 110, 180, 240];

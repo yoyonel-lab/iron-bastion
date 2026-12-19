@@ -46,7 +46,7 @@ import {
   getAoEntitySpec,
   tagAoEntityUserData,
   copyAoUserData,
-} from '../src/graphics/aoAtlasLayout.js';
+} from '../src/core/aoAtlasLayout.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 import { buildTextures, hydrateBakedAoAtlases, hydrateArwingBakedAoAtlas } from '../src/graphics/textures.js';
 import {

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
-import { AO_ATLAS_LAYOUT, AO_ENTITY_LAYOUT, BAKED_AO_MIP_LEVELS } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, AO_ENTITY_LAYOUT, BAKED_AO_MIP_LEVELS } from '../src/core/aoAtlasLayout.js';
 import {
   unwrapAoAtlasGeometries,
   hashAoAtlasGeometry,

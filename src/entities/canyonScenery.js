@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
-import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
+import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {

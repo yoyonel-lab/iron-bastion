@@ -498,12 +498,18 @@ function computeScores(nodes, edges, implicitEdges, sccs, bidirPairs, undirAdj) 
 
   let heavyLoc = 0;
   let highCogCount = 0;
+  let microWrapperCount = 0;
   for (const n of nodes) {
     if (n.loc > 1000) heavyLoc += n.loc * 1.6;
     else if (n.loc > 600) heavyLoc += n.loc;
     if (n.cognitiveEst > 120) highCogCount += 1;
+    if (n.loc < 35 && !n.isCoreLeaf && n.outDeg >= 1) microWrapperCount += 1;
   }
-  const sMass = Math.max(0, 1 - (heavyLoc / totalLoc) * 0.65 - (highCogCount / Math.max(1, nodes.length)) * 0.35);
+  const nCount = Math.max(1, nodes.length);
+  const sMass = Math.max(
+    0,
+    1 - (heavyLoc / totalLoc) * 0.65 - (highCogCount / nCount) * 0.35 - (microWrapperCount / nCount) * 0.35
+  );
 
   const extremeFanOut = nodes.reduce((s, n) => s + Math.max(0, n.outDeg - 20) / 20, 0);
   const implicitRatio = implicitEdges.length / Math.max(1, edges.length + implicitEdges.length);
@@ -541,6 +547,7 @@ function computeScores(nodes, edges, implicitEdges, sccs, bidirPairs, undirAdj) 
     walkCost,
     axes,
     violationsCount: violations.length,
+    microWrapperCount,
   };
 }
 
@@ -636,6 +643,7 @@ export function analyzeCodebase({ rootDir, includeScripts = false, withCochange 
       violationCount: scores.violationsCount,
       bidirLayerPairCount: bidirPairs.length,
       tangleCount: tangleNodes.length,
+      microWrapperCount: scores.microWrapperCount,
       cStruct: scores.cStruct,
       walkCost: scores.walkCost,
       axes: scores.axes,
@@ -776,6 +784,7 @@ export function diffGraphs(before, after) {
     ['Cycles_SCC', before.summary.sccCount, after.summary.sccCount, '↓'],
     ['DAG_Violations', before.summary.violationCount, after.summary.violationCount, '↓'],
     ['Tangle_Hubs_gt7', before.summary.tangleCount, after.summary.tangleCount, '↓'],
+    ['microWrappers', before.summary.microWrapperCount ?? 0, after.summary.microWrapperCount ?? 0, '↓'],
   ];
 
   const metrics = metricSpecs.map(([name, bVal, aVal, dir]) => {

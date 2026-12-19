@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from './aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
 

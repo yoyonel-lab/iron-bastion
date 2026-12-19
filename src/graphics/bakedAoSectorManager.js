@@ -1,5 +1,5 @@
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
-import { getSectorAoAtlases } from './aoAtlasLayout.js';
+import { getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
 
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;

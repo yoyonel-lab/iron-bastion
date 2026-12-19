@@ -58,7 +58,7 @@ function formatReport(graph) {
 
   const lines = [
     `[coherence] C_struct=${s.cStruct.toFixed(4)} (Sweet Spot [+0.60, +0.80]) | WalkCost=${s.walkCost}`,
-    `  Nodes=${s.nodeCount} (${s.totalLoc} LOC) | ESM Edges=${s.edgeCount} | Implicit=${s.implicitEdgeCount} | Tangle(d_eff>7)=${s.tangleCount}`,
+    `  Nodes=${s.nodeCount} (${s.totalLoc} LOC) | ESM Edges=${s.edgeCount} | Implicit=${s.implicitEdgeCount} | Tangle(d_eff>7)=${s.tangleCount} | microWrappers=${s.microWrapperCount ?? 0}`,
     `  Axes: S_tangle=${s.axes.S_tangle} S_walk=${s.axes.S_walk} S_acyclic=${s.axes.S_acyclic} S_mass=${s.axes.S_mass} S_boundary=${s.axes.S_boundary} S_cohesion=${s.axes.S_cohesion}`,
     `  SCC Cycles=${s.sccCount} | DAG Violations=${s.violationCount} | Bidir Layer Pairs=${s.bidirLayerPairCount}`,
   ];

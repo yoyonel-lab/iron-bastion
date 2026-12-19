@@ -16,7 +16,7 @@ import {
   loadPrecomputedAoUv2,
 } from '../src/graphics/aoUv2Binary.js';
 import { unwrapAoAtlasGeometries } from '../src/graphics/aoAtlasUnwrapper.js';
-import { AO_ENTITY_LAYOUT, getAoEntityUnwrapOpts } from '../src/graphics/aoAtlasLayout.js';
+import { AO_ENTITY_LAYOUT, getAoEntityUnwrapOpts } from '../src/core/aoAtlasLayout.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createNullTextures } from '../src/graphics/materials.js';
 import { prefetchBootAssets, BOOT_PREFETCH_SPEC } from '../src/app/bootPrefetch.js';

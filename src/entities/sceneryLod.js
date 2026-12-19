@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../core/worldSpecs.js';
-import { copyAoUserData } from '../graphics/aoAtlasLayout.js';
+import { copyAoUserData } from '../core/aoAtlasLayout.js';
 
 export { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z };
 
