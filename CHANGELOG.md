@@ -2,11 +2,49 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.31.0] - 2026-12-19
+
+### Features
+
+- **docs**: add live IBCG v1 Coherence Observatory, 55-snapshot history, ADR-0021 & postmortem coupling (#155) (`17e6b74`)
+- **architecture**: add IBCG topological coherence graph, SVG diff & cut active DAG leaks (#155) (`dd22ddd`)
+
+### Performance
+
+- **ci**: keep e2e_ui on MOBILE preset under SwiftShader to cut CI runtime (`cb6b13f`)
+- **dx**: accelerate local test & verify loop with Vulkan E2E and CPU throttling (`5a1d919`)
+
+### Bug Fixes
+
+- **ci**: target split enemyHitboxes and sceneryHitboxSpecs modules in sync_hitboxes.mjs (`229cbd1`)
+- **e2e**: guard toFixed(1) rounding boundary in e2e_controls analog boost/brake waits (`ffe0ca4`)
+- **coherence**: refine paradigm classifier, peer implicit summaries, SVG layer labels & >=80% CLI branch coverage (#155) (`900263d`)
+
+### Refactoring
+
+- **architecture**: de-tangle core/graphics/physics/app hubs and split top heavyweights for +0.70 coherence (`c639960`)
+- **ui,graphics**: split settingsPanel & textures, unify PBR_SPECS SSOT and pbr-manifest (`1fa11c0`)
+- **architecture**: split materials, staticShadows, ArwingRig and combatSystem monoliths (#145, #161) (`4117459`)
+- **architecture,audio**: cut graphics->entities edges & split SoundEngine into <=580 LOC modules (#160, #147) (`241b597`)
+- **architecture**: eliminate ui->app leak & decompose main.js and GraphicEngine.js hubs (#158, #148, #159) (`c3c1879`)
+
+### Documentation
+
+- **coherence**: document 0.0211 -> 0.7081 Sweet Spot campaign, sync README and refresh IBCG history (`2ed06f0`)
+- **coherence**: sync 55-snapshot/S_mass figures & add Sweet Zone Pareto playbook (#155) (`aca5a5e`)
+
+### Other Changes
+
+- **e2e**: add comprehensive real-browser UI/UX E2E suite (Closes #170) (`6a19769`)
+- **coherence**: make history CLI --limit test shallow-clone safe for CI (#155) (`16eeecd`)
+- **coherence**: make CLI diff test shallow-clone safe for CI (#155) (`afc46ac`)
+
 ## [0.30.0] - 2026-12-18
 
 ### Features
 
 - **graphics**: Arwing MK-IV AAA PBR upgrade (panel normalMaps, aerospace clearcoat, F-22 canopy, Metal032 CC0 & boost heat) (#152) (#154) (`9938a73`)
+
 ## [0.29.0] - 2026-12-18
 
 ### Features
@@ -16,16 +54,19 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Documentation
 
 - **diataxis**: sync boot IBUV/IBTX, ADR-0020, POM AAA CC0, DASHR R&D figures & README (#143) (`0d45679`)
+
 ## [0.28.2] - 2026-12-17
 
 ### Performance
 
 - **boot**: prebake procedural textures in lossless IBTX packs + 0-GC fallback (#141) (`c5566cb`)
+
 ## [0.28.1] - 2026-12-17
 
 ### Performance
 
 - **boot**: precompute IBUV v1 AO UV2 binary, optimize MaxRects/aoBaker & defer S2/S3 boot assets (#138) (#140) (`53083b7`)
+
 ## [0.28.0] - 2026-12-16
 
 ### Features
@@ -59,6 +100,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 - **shadows**: add per-hero texel & multi-hero overlap signal to probe + accurate shader wording (`6bb65c1`)
 - **perf**: make perf:matrix ephemeral by default and persist PR profiling rule (`cafcd5f`)
 - **shadows**: add regression tests for partMats flip, debug precedence & world-space bias (`372b1c7`)
+
 ## [0.27.0] - 2026-12-15
 
 ### Features
