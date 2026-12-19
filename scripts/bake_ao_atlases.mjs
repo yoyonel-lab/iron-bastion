@@ -21,6 +21,7 @@ import {
   extractAtlasTriangles,
 } from '../src/graphics/aoAtlasUnwrapper.js';
 import { encodeAoUv2Binary, decodeAoUv2Binary } from '../src/graphics/aoUv2Binary.js';
+import { encodeIbaoBatch, resolveMemberBvhMapping } from './lib/ao_ibao_encoder.mjs';
 import { BAKED_AO_MODEL_PARAMS, buildCosineHemisphereDirs, evalBakedAoFromSums } from '../src/graphics/aoBaker.js';
 import {
   createRadarBastion,
@@ -59,7 +60,7 @@ const UV2_BIN_FILE = 'uv2.bin';
 const UV2_BIN_PATH = path.join(OUT_DIR, UV2_BIN_FILE);
 
 /** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
-const BAKE_PIPELINE_VERSION = 4;
+const BAKE_PIPELINE_VERSION = 5;
 const AO_BAKE_DEFAULTS = Object.freeze({
   ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
@@ -736,24 +737,166 @@ function bakeAtlasSpec(atlasSpec, mats) {
   };
 }
 
-function writeGrayscaleWebp(bytes, size, outPath) {
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const rawPath = `${outPath}.raw`;
-  const tmpPath = `${outPath}.tmp.webp`;
-  fs.writeFileSync(rawPath, Buffer.from(bytes));
-  try {
-    execFileSync('python3', [
-      '-c',
-      `from PIL import Image; im = Image.frombytes('L', (${size}, ${size}), open(${JSON.stringify(rawPath)}, 'rb').read()).transpose(Image.FLIP_TOP_BOTTOM); im.save(${JSON.stringify(tmpPath)}, 'WEBP', quality=90, method=6)`,
-    ]);
-    fs.renameSync(tmpPath, outPath);
-  } catch (err) {
-    throw new Error(`[ao:bake] python3 + Pillow requis pour encoder ${outPath}: ${err.message}`, { cause: err });
-  } finally {
-    if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
-    if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+const IB_AO_BAKER_BIN_DEFAULT = path.join(
+  REPO_ROOT,
+  'tools',
+  'target',
+  'release',
+  process.platform === 'win32' ? 'ib-ao-baker.exe' : 'ib-ao-baker'
+);
+
+function resolveIbAoBakerBinary({ allowAutoBuild }) {
+  const custom = process.env.IB_AO_BAKER_BIN;
+  if (custom) {
+    const resolved = path.resolve(custom);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`[ao:bake] IB_AO_BAKER_BIN not found: ${resolved}`);
+    }
+    return resolved;
   }
-  return fs.statSync(outPath).size;
+  if (fs.existsSync(IB_AO_BAKER_BIN_DEFAULT)) return IB_AO_BAKER_BIN_DEFAULT;
+  if (!allowAutoBuild || process.env.IB_AO_BAKER_NO_BUILD === '1') return null;
+  execFileSync(
+    'cargo',
+    ['build', '--manifest-path', path.join(REPO_ROOT, 'tools', 'Cargo.toml'), '--release', '-p', 'ib-ao-baker'],
+    { stdio: 'inherit' }
+  );
+  if (!fs.existsSync(IB_AO_BAKER_BIN_DEFAULT)) {
+    throw new Error(`[ao:bake] Failed to build ${IB_AO_BAKER_BIN_DEFAULT}`);
+  }
+  return IB_AO_BAKER_BIN_DEFAULT;
+}
+
+function prepareRustMemberJob(atlasSpec, member, mats) {
+  const geos = member.buildGeos(mats);
+  const extra = member.buildOccluders?.(mats) || [];
+  const {
+    tris,
+    charts,
+    placed,
+    size: packSize,
+    ppm,
+    exactPpm,
+    cmPerPx,
+  } = unwrapAoAtlasGeometries(geos, {
+    size: atlasSpec.size,
+    gutterPx: member.gutterPx,
+    subRect: member.subRect,
+    skipUv2Cache: true,
+  });
+  const extraTris = extra.length ? extractAtlasTriangles(extra) : [];
+  const { bvhCount, geoToBvh } = resolveMemberBvhMapping(member, geos.length, extraTris.length);
+  const geomHash = hashAoAtlasGeometry([...geos, ...extra], atlasSpec.size);
+  const [rx, ry] = member.subRect;
+  return {
+    entityId: member.entityId,
+    packSize,
+    dstX0: Math.round(rx * atlasSpec.size),
+    dstY0: Math.round(ry * atlasSpec.size),
+    nRays: member.nRays,
+    maxDist: member.maxDist,
+    groundPlane: member.groundPlane ?? null,
+    bvhCount,
+    geoToBvh,
+    tris,
+    extraTris,
+    charts,
+    placed,
+    ppm,
+    uv2Entry: {
+      entityId: member.entityId,
+      geomHash: hashAoAtlasGeometry(geos, atlasSpec.size),
+      ppm: exactPpm,
+      uvArrays: geos.map((e) => {
+        const g = e?.geometry || e;
+        return new Float32Array(g.attributes.aAoUv.array);
+      }),
+    },
+    metaBase: {
+      id: member.entityId,
+      subRect: member.subRect,
+      size: packSize,
+      nRays: member.nRays,
+      maxDist: member.maxDist,
+      gutterPx: member.gutterPx,
+      groundPlane: member.groundPlane ?? null,
+      charts: charts.length,
+      tris: tris.length,
+      cmPerPx,
+      geomHash,
+      paramsHash: computeMemberParamsHash(atlasSpec, member),
+    },
+  };
+}
+
+function buildRustAtlasMeta(atlasSpec, preparedAtlas, reportAtlas) {
+  let [totalCharts, totalTris, totalActivePx, totalSlotPx] = [0, 0, 0, 0];
+  const memberMetas = preparedAtlas.members.map((pm, idx) => {
+    const activePixels = reportAtlas.members[idx]?.activePixels || 0;
+    const ps = pm.packSize;
+    totalCharts += pm.metaBase.charts;
+    totalTris += pm.metaBase.tris;
+    totalActivePx += activePixels;
+    totalSlotPx += ps * ps;
+    return {
+      ...pm.metaBase,
+      fillPct: +((activePixels / (ps * ps)) * 100).toFixed(1),
+    };
+  });
+  const avgCmPerPx = +(memberMetas.reduce((s, m) => s + m.cmPerPx, 0) / memberMetas.length).toFixed(1);
+  const outPath = path.join(OUT_DIR, reportAtlas.file);
+  const meta = {
+    id: atlasSpec.id,
+    file: `${atlasSpec.id}_ao.webp`,
+    sector: atlasSpec.sector,
+    size: atlasSpec.size,
+    mipmaps: atlasSpec.mipmaps,
+    mipLevels: atlasSpec.mipmaps ? BAKED_AO_MIP_LEVELS : 1,
+    charts: totalCharts,
+    tris: totalTris,
+    cmPerPx: avgCmPerPx,
+    fillPct: +((totalActivePx / Math.max(1, totalSlotPx)) * 100).toFixed(1),
+    vramR8KB: +(computeVramR8Bytes(atlasSpec.size, atlasSpec.mipmaps) / 1024).toFixed(1),
+    geomHash: computeAtlasGeomHash(memberMetas.map((m) => m.geomHash)),
+    paramsHash: computeAtlasParamsHash(atlasSpec),
+    members: memberMetas,
+  };
+  if (RAW_ONLY) {
+    meta.rawSha256 = sha256File(outPath);
+  } else {
+    meta.webpKB = +(fs.statSync(outPath).size / 1024).toFixed(1);
+    meta.webpSha256 = sha256File(outPath);
+  }
+  return meta;
+}
+
+function runRustBake(binPath, specIndices, mats, explicitJobs) {
+  const t0 = performance.now();
+  const preparedAtlases = specIndices.map((idx) => {
+    const atlasSpec = AO_ATLAS_SPECS[idx];
+    return {
+      atlasSpec,
+      id: atlasSpec.id,
+      size: atlasSpec.size,
+      members: atlasSpec.members.map((m) => prepareRustMemberJob(atlasSpec, m, mats)),
+    };
+  });
+  const payload = encodeIbaoBatch(preparedAtlases, AO_BAKE_DEFAULTS, { rawOnly: RAW_ONLY });
+  const args = ['--in=-', `--out-dir=${OUT_DIR}`, RAW_ONLY ? '--raw' : '--webp'];
+  if (explicitJobs !== null) args.push(`--jobs=${explicitJobs}`);
+  const stdout = execFileSync(binPath, args, {
+    input: payload,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const report = JSON.parse(stdout.trim());
+  const perAtlasMs = +((performance.now() - t0) / Math.max(1, specIndices.length)).toFixed(1);
+  const rows = preparedAtlases.map((pa, idx) => ({
+    ...buildRustAtlasMeta(pa.atlasSpec, pa, report.atlases[idx]),
+    bakeMs: perAtlasMs,
+  }));
+  const uv2Entries = preparedAtlases.flatMap((pa) => pa.members.map((pm) => pm.uv2Entry));
+  return { rows, jobsUsed: report.jobs, uv2Entries };
 }
 
 function verifyAtlasEntry(atlasSpec, manifest, mats) {
@@ -792,16 +935,13 @@ function verifyAtlasEntry(atlasSpec, manifest, mats) {
 }
 
 function bakeAndWriteSpec(atlasSpec, mats) {
-  const { bytes, meta } = bakeAtlasSpec(atlasSpec, mats);
-  if (RAW_ONLY) {
-    const rawPath = path.join(OUT_DIR, `${atlasSpec.id}_ao.raw`);
-    fs.writeFileSync(rawPath, Buffer.from(bytes));
-    meta.rawSha256 = sha256File(rawPath);
-    return meta;
+  if (!RAW_ONLY) {
+    throw new Error('[ao:bake] WebP encoding requires ib-ao-baker binary (Pillow removed)');
   }
-  const outPath = path.join(OUT_DIR, meta.file);
-  meta.webpKB = +(writeGrayscaleWebp(bytes, meta.size, outPath) / 1024).toFixed(1);
-  meta.webpSha256 = sha256File(outPath);
+  const { bytes, meta } = bakeAtlasSpec(atlasSpec, mats);
+  const rawPath = path.join(OUT_DIR, `${atlasSpec.id}_ao.raw`);
+  fs.writeFileSync(rawPath, Buffer.from(bytes));
+  meta.rawSha256 = sha256File(rawPath);
   return meta;
 }
 
@@ -819,17 +959,22 @@ function resolveSelectedIndices() {
   return indices;
 }
 
-function resolveJobCount(taskCount) {
+function parseExplicitJobs() {
   const arg = process.argv.find((a) => a.startsWith('--jobs='));
   const rawStr = arg ? arg.slice(7) : process.env.AO_BAKE_JOBS;
-  const fallback = os.availableParallelism?.() || os.cpus().length || 1;
-  if (rawStr === undefined || rawStr === '') return Math.max(1, Math.min(fallback, taskCount));
+  if (rawStr === undefined || rawStr === '') return null;
   const raw = Number(rawStr);
   if (!Number.isFinite(raw) || raw < 1) {
-    console.warn(`[ao:bake] invalid jobs value "${rawStr}", falling back to ${fallback}`);
-    return Math.max(1, Math.min(fallback, taskCount));
+    console.warn(`[ao:bake] invalid jobs value "${rawStr}", using default parallelism`);
+    return null;
   }
-  return Math.max(1, Math.min(Math.floor(raw), taskCount));
+  return Math.floor(raw);
+}
+
+function resolveJobCount(taskCount) {
+  const explicit = parseExplicitJobs();
+  const fallback = os.availableParallelism?.() || os.cpus().length || 1;
+  return Math.max(1, Math.min(explicit ?? fallback, taskCount));
 }
 
 function runParallelBake(jobs, specIndices) {
@@ -907,8 +1052,8 @@ function buildUv2Entries(mats) {
   return entries;
 }
 
-function buildAndWriteUv2Binary(mats) {
-  const entries = buildUv2Entries(mats);
+function buildAndWriteUv2Binary(mats, prebuiltEntries = null) {
+  const entries = prebuiltEntries || buildUv2Entries(mats);
   const buf = encodeAoUv2Binary(entries);
   fs.writeFileSync(UV2_BIN_PATH, Buffer.from(buf));
   return {
@@ -1004,43 +1149,66 @@ function runCheckMode(mats) {
   );
 }
 
+function runUv2OnlyMode() {
+  const t0 = performance.now();
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const uv2 = buildAndWriteUv2Binary(mats);
+  if (fs.existsSync(MANIFEST_PATH)) {
+    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+    manifest.uv2File = uv2.uv2File;
+    manifest.uv2Bytes = uv2.uv2Bytes;
+    manifest.uv2Sha256 = uv2.uv2Sha256;
+    fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n');
+  }
+  console.log(
+    `Baked ${UV2_BIN_FILE} (${uv2.entries.length} entities, ${(uv2.uv2Bytes / 1024).toFixed(1)} KB) in ${(performance.now() - t0).toFixed(1)}ms`
+  );
+  if (process.argv.includes('--print-ppm')) {
+    for (const e of uv2.entries) console.log(`  '${e.entityId}': ${e.ppm},`);
+  }
+}
+
+async function executeBakeAtlases(specIndices, explicitJobs) {
+  const rustBin = resolveIbAoBakerBinary({
+    allowAutoBuild: !RAW_ONLY || process.env.IB_AO_BAKER_AUTO_BUILD === '1',
+  });
+  if (rustBin) {
+    const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+    const res = runRustBake(rustBin, specIndices, mats, explicitJobs);
+    return {
+      rows: res.rows,
+      jobs: res.jobsUsed,
+      prebuiltUv2: specIndices.length === AO_ATLAS_SPECS.length ? res.uv2Entries : null,
+    };
+  }
+  if (!RAW_ONLY) {
+    throw new Error('[ao:bake] ib-ao-baker binary unavailable; run `task tools:ao-baker:build`');
+  }
+  const jobs = resolveJobCount(specIndices.length);
+  const rows =
+    jobs <= 1
+      ? specIndices.map((idx) =>
+          bakeAndWriteSpec(AO_ATLAS_SPECS[idx], createMaterialLibrary(createNullTextures(), { value: 0 }))
+        )
+      : await runParallelBake(jobs, specIndices);
+  return { rows, jobs, prebuiltUv2: null };
+}
+
 async function main() {
   if (process.argv.includes('--check')) {
     runCheckMode(createMaterialLibrary(createNullTextures(), { value: 0 }));
     return;
   }
   if (process.argv.includes('--uv2-only')) {
-    const t0 = performance.now();
-    fs.mkdirSync(OUT_DIR, { recursive: true });
-    const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
-    const uv2 = buildAndWriteUv2Binary(mats);
-    if (fs.existsSync(MANIFEST_PATH)) {
-      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-      manifest.uv2File = uv2.uv2File;
-      manifest.uv2Bytes = uv2.uv2Bytes;
-      manifest.uv2Sha256 = uv2.uv2Sha256;
-      fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n');
-    }
-    console.log(
-      `Baked ${UV2_BIN_FILE} (${uv2.entries.length} entities, ${(uv2.uv2Bytes / 1024).toFixed(1)} KB) in ${(performance.now() - t0).toFixed(1)}ms`
-    );
-    if (process.argv.includes('--print-ppm')) {
-      for (const e of uv2.entries) console.log(`  '${e.entityId}': ${e.ppm},`);
-    }
+    runUv2OnlyMode();
     return;
   }
   const tStart = performance.now();
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const specIndices = resolveSelectedIndices();
-  const jobs = resolveJobCount(specIndices.length);
-  let rows;
-  if (jobs <= 1) {
-    const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
-    rows = specIndices.map((idx) => bakeAndWriteSpec(AO_ATLAS_SPECS[idx], mats));
-  } else {
-    rows = await runParallelBake(jobs, specIndices);
-  }
-  const uv2 = buildAndWriteUv2Binary(createMaterialLibrary(createNullTextures(), { value: 0 }));
+  const { rows, jobs, prebuiltUv2 } = await executeBakeAtlases(specIndices, parseExplicitJobs());
+  const uv2 = buildAndWriteUv2Binary(createMaterialLibrary(createNullTextures(), { value: 0 }), prebuiltUv2);
   const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
   fs.writeFileSync(
     MANIFEST_PATH,

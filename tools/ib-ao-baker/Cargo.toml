@@ -1,0 +1,17 @@
+[package]
+name = "ib-ao-baker"
+version = "0.1.0"
+description = "Pure-Rust zero-unsafe parallel BVH raytraced AO atlas baker and lossless WebP encoder"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+image-webp.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

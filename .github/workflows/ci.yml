@@ -449,8 +449,5 @@ jobs:
         with:
           workspaces: tools
 
-      - name: Run Rust fmt, clippy (-D warnings), unit/fuzz/parity tests & IBR2 fixture check
-        run: |
-          task tools:lint
-          task tools:test
-          task tools:ibr2:check
+      - name: Run Rust fmt, clippy (-D warnings), unit/fuzz/parity tests, IBR2 fixture check & release build
+        run: task qa:rust
