@@ -12,6 +12,7 @@ import { syncWaterSwellSettings } from './waterUniforms.js';
 import { updateRollRefractionUniforms } from './arwingVisuals.js';
 import { applyInterpolatedTransforms, restoreBossIngressVisuals } from './sceneVisualSystems.js';
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
+import { createGlAuditController } from './glAudit.js';
 
 export {
   applyInterpolatedTransforms,
@@ -163,6 +164,18 @@ export function createGraphicEngine(cfg) {
   const { volumetricClouds, waterVfx, ringCollectVfx, waterPenetration, waterReflections, shipReflections } = subs;
   const { contactAo, gpuManager, staticShadows, bakedAoManager, postfx, precomputedGi, envParts } = subs;
   gpuManagerRef = gpuManager;
+  const glAudit = createGlAuditController(renderer.getContext?.(), cfg.glAudit);
+  if (glAudit) {
+    const origPostfxRender = postfx.render;
+    postfx.render = () => {
+      glAudit.beginFrame();
+      try {
+        return origPostfxRender();
+      } finally {
+        glAudit.endFrame();
+      }
+    };
+  }
   const { precompileSceneShaders, precompileSceneShadersAsync } = createShaderPrecompilers(
     renderer,
     scene,
@@ -337,7 +350,13 @@ export function createGraphicEngine(cfg) {
     whenBakedAoReady: (opts) => bakedAoManager.whenReady(opts),
     getBakedAoSectorStats: () => bakedAoManager.getStats(),
     setBakedAoUploadBudget: (n) => bakedAoManager.setMaxUploadsPerFrame(n),
+    getGlAuditStats: () => glAudit?.getSnapshot() ?? null,
+    setGlAuditTiming: (en) => glAudit?.setTimeUniforms?.(en) ?? false,
     hydrateDeferredTextures: assets.hydrateDeferredTextures,
     hydrateDeferredTextureStep: assets.hydrateDeferredTextureStep,
+    dispose: () => {
+      glAudit?.dispose?.();
+      postfx.dispose?.();
+    },
   };
 }

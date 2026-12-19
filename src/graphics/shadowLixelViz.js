@@ -179,13 +179,40 @@ const mkFsShader = (uniforms, fragmentShader, key, extra) =>
   );
 
 function createRawDepthSamplerBinder() {
-  let [boundGl, sampler] = [null, null];
+  let [boundGl, sampler, boundCanvas] = [null, null, null];
+  const reset = () => {
+    [boundGl, sampler] = [null, null];
+  };
+  const detachCanvas = () => {
+    if (!boundCanvas) return;
+    boundCanvas.removeEventListener?.('webglcontextlost', reset);
+    boundCanvas.removeEventListener?.('webglcontextrestored', reset);
+    boundCanvas = null;
+  };
+  const attachCanvas = (gl) => {
+    const canvas = gl?.canvas || null;
+    if (canvas === boundCanvas) return;
+    detachCanvas();
+    if (canvas?.addEventListener) {
+      boundCanvas = canvas;
+      canvas.addEventListener('webglcontextlost', reset);
+      canvas.addEventListener('webglcontextrestored', reset);
+    }
+  };
   const ensure = (gl) => {
-    if (!gl || typeof gl.createSampler !== 'function') return null;
+    if (!gl || typeof gl.createSampler !== 'function' || gl.isContextLost?.()) {
+      reset();
+      return null;
+    }
+    attachCanvas(gl);
     if (sampler && boundGl === gl) return sampler;
-    if (sampler && boundGl) boundGl.deleteSampler(sampler);
+    if (sampler && boundGl && !boundGl.isContextLost?.()) boundGl.deleteSampler(sampler);
     boundGl = gl;
     sampler = gl.createSampler();
+    if (!sampler) {
+      reset();
+      return null;
+    }
     gl.samplerParameteri(sampler, gl.TEXTURE_COMPARE_MODE, gl.NONE);
     gl.samplerParameteri(sampler, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.samplerParameteri(sampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -203,12 +230,15 @@ function createRawDepthSamplerBinder() {
       try {
         return fn();
       } finally {
-        for (let u = 0; u < unitCount; u++) gl.bindSampler(u, null);
+        if (!gl.isContextLost?.()) {
+          for (let u = 0; u < unitCount; u++) gl.bindSampler(u, null);
+        }
       }
     },
     dispose() {
-      if (sampler && boundGl) boundGl.deleteSampler(sampler);
-      [boundGl, sampler] = [null, null];
+      detachCanvas();
+      if (sampler && boundGl && !boundGl.isContextLost?.()) boundGl.deleteSampler(sampler);
+      reset();
     },
   };
 }

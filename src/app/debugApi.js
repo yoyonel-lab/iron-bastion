@@ -34,11 +34,11 @@ const NULL_PROPS =
     ' '
   );
 const SET_FWDS =
-  'setAoDebug setAaDebug setGiDebug setShadowDebug setWaterReflDebug setShipReflDebug setCloudDebug setWaterPenDebug setBakedAoUploadBudget'.split(
+  'setAoDebug setAaDebug setGiDebug setShadowDebug setWaterReflDebug setShipReflDebug setCloudDebug setWaterPenDebug setBakedAoUploadBudget setGlAuditTiming'.split(
     ' '
   );
 const GET_NULL_FWDS =
-  'getAoStats getGiStats getStaticShadowStats getWaterReflectionStats getShipReflectionStats auditVram getVersionInfo getBakedAoSectorStats'.split(
+  'getAoStats getGiStats getStaticShadowStats getWaterReflectionStats getShipReflectionStats getGlAuditStats auditVram getVersionInfo getBakedAoSectorStats'.split(
     ' '
   );
 const GET_ZERO_FWDS = 'getAaDebug getShipReflDebug getCloudDebug'.split(' ');

@@ -498,6 +498,7 @@ export function createControlsTestStage({
   let arwing = null;
   let rig = null;
   let active = false;
+  let contextLost = false;
   let rafId = 0;
   let lastTs = 0;
   let camMode = 'chase';
@@ -604,7 +605,7 @@ export function createControlsTestStage({
   }
 
   function renderFrame(dt) {
-    if (!renderer || !rig || !camera || !arwing) return;
+    if (contextLost || !renderer || !rig || !camera || !arwing) return;
     const settings = getSettings() || {};
     const reduceMotion = Boolean(settings.reduceMotion);
     const input = inputProvider ? inputProvider(dt) : null;
@@ -629,8 +630,21 @@ export function createControlsTestStage({
     onFrame?.(sim);
   }
 
+  function stopLoop() {
+    if (rafId) {
+      win?.cancelAnimationFrame?.(rafId);
+      rafId = 0;
+    }
+  }
+
+  function ensureLoop() {
+    if (!active || contextLost || rafId || !win?.requestAnimationFrame) return;
+    lastTs = 0;
+    rafId = win.requestAnimationFrame(tick);
+  }
+
   function tick(ts) {
-    if (!active) return (rafId = 0);
+    if (!active || contextLost) return (rafId = 0);
     const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
     lastTs = ts;
     renderFrame(dt);
@@ -646,17 +660,32 @@ export function createControlsTestStage({
       resize();
       arwing.applyLivery(getSettings());
       lastTs = 0;
-      renderFrame(0.016);
-      if (!rafId && win?.requestAnimationFrame) rafId = win.requestAnimationFrame(tick);
-    } else if (rafId) {
-      win?.cancelAnimationFrame?.(rafId);
-      rafId = 0;
-    }
+      if (!contextLost) {
+        renderFrame(0.016);
+        ensureLoop();
+      }
+    } else stopLoop();
   }
+
+  const onContextLost = (e) => {
+    e?.preventDefault?.();
+    contextLost = true;
+    stopLoop();
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    if (!active || !renderer) return;
+    resize();
+    renderFrame(0.001);
+    ensureLoop();
+  };
+  canvas?.addEventListener?.('webglcontextlost', onContextLost);
+  canvas?.addEventListener?.('webglcontextrestored', onContextRestored);
 
   return {
     setActive,
     isActive: () => active,
+    isLoopRunning: () => Boolean(rafId),
     setInputProvider: (fn) => {
       inputProvider = typeof fn === 'function' ? fn : null;
     },
@@ -679,6 +708,8 @@ export function createControlsTestStage({
     resize,
     dispose: () => {
       setActive(false);
+      canvas?.removeEventListener?.('webglcontextlost', onContextLost);
+      canvas?.removeEventListener?.('webglcontextrestored', onContextRestored);
       renderer?.dispose?.();
       renderer = null;
     },

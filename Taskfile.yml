@@ -673,6 +673,11 @@ tasks:
     cmds:
       - task: audit:vram
 
+  audit:gl-calls:
+    desc: Auditer en WebGL2 Vulkan headless les appels GL/frame (?glAudit=1) sur S1-S3 (MOBILE & HIGH) et trancher le gate UBO N2
+    cmds:
+      - node ./scripts/audit_gl_calls.mjs {{.CLI_ARGS}}
+
   perf:shadow-cache:
     desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
     cmds:

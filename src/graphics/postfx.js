@@ -79,15 +79,19 @@ function createSunOcclusionProbe(gl) {
   const pending = [];
   const freeQueries = [];
   let activeQuery = null;
+  let contextLost = false;
+  const isLost = () => contextLost || Boolean(gl?.isContextLost?.());
   mesh.onBeforeRender = () => {
-    if (!hasOcc || activeQuery || pending.length >= 3) return;
+    if (!hasOcc || isLost() || activeQuery || pending.length >= 3) return;
     const q = freeQueries.length > 0 ? freeQueries.pop() : gl.createQuery();
     if (q) gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, (activeQuery = q));
   };
   mesh.onAfterRender = () => {
     if (!activeQuery) return;
-    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
-    pending.push(activeQuery);
+    if (!isLost()) {
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      pending.push(activeQuery);
+    }
     activeQuery = null;
   };
   const [camFwd, sunWorldPos, sunRayDir, sunProj] = Array.from({ length: 4 }, () => new THREE.Vector3());
@@ -100,21 +104,37 @@ function createSunOcclusionProbe(gl) {
     uvY: 0.5,
     edgeFade: 0,
     sunDist: 495,
+    occlusionActive: false,
   };
 
-  function flushQueries() {
-    while (pending.length) gl.deleteQuery(pending.shift());
-    while (freeQueries.length) gl.deleteQuery(freeQueries.pop());
+  function flushQueries({ deleteHandles = true } = {}) {
+    const canDelete = deleteHandles && !isLost();
+    if (canDelete) {
+      while (pending.length) gl.deleteQuery(pending.shift());
+      while (freeQueries.length) gl.deleteQuery(freeQueries.pop());
+    } else {
+      pending.length = 0;
+      freeQueries.length = 0;
+    }
+    activeQuery = null;
+    state.occlusionActive = false;
+  }
+
+  function setContextLost(lost) {
+    contextLost = Boolean(lost);
+    flushQueries({ deleteHandles: false });
+    state.rawVis = state.vis = 0;
   }
 
   function pollQueries() {
-    if (!hasOcc) return;
+    if (!hasOcc || isLost()) return;
     while (pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
       const q = pending.shift();
       state.rawVis = gl.getQueryParameter(q, gl.QUERY_RESULT) ? 1.0 : 0.0;
       if (freeQueries.length < 4) freeQueries.push(q);
       else gl.deleteQuery(q);
     }
+    state.occlusionActive = Boolean(activeQuery || pending.length);
   }
 
   function update({ camera, settings, cinematicPass, dt = 0, biomeMix = 0, jungleMix = 0 }) {
@@ -163,8 +183,10 @@ function createSunOcclusionProbe(gl) {
   function detachInlineFromPass() {
     mesh.visible = false;
     if (!activeQuery) return;
-    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
-    pending.push(activeQuery);
+    if (!isLost()) {
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      pending.push(activeQuery);
+    }
     activeQuery = null;
   }
 
@@ -174,7 +196,13 @@ function createSunOcclusionProbe(gl) {
     detachInlineFromPass,
     pollQueries,
     flushQueries,
-    getState: () => ({ ...state }),
+    setContextLost,
+    getState: () => ({
+      ...state,
+      pendingCount: pending.length,
+      freeCount: freeQueries.length,
+      activeQuery: Boolean(activeQuery),
+    }),
   };
 }
 
@@ -190,12 +218,40 @@ const makeHdrRt = (w, h, depth, samples) =>
 
 export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile = null }) {
   const gl = renderer.getContext();
-  const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  let timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const sunProbe = createSunOcclusionProbe(gl);
   const gpuTimesMs = { scene: null, bloom: null, grade: null };
   const pendingGpuQueries = [];
+  let contextLost = false;
+  const isContextLost = () => contextLost || Boolean(gl?.isContextLost?.());
+
+  function resetGpuQueries({ deleteHandles = false } = {}) {
+    sunProbe.setContextLost(!deleteHandles ? isContextLost() : false);
+    sunProbe.flushQueries({ deleteHandles });
+    if (deleteHandles && !isContextLost()) {
+      while (pendingGpuQueries.length) gl.deleteQuery(pendingGpuQueries.shift().q);
+    } else {
+      pendingGpuQueries.length = 0;
+    }
+    gpuTimesMs.scene = gpuTimesMs.bloom = gpuTimesMs.grade = null;
+  }
+
+  const onContextLost = () => {
+    contextLost = true;
+    resetGpuQueries({ deleteHandles: false });
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    sunProbe.setContextLost(false);
+    resetGpuQueries({ deleteHandles: false });
+    timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  };
+  const domEl = renderer?.domElement;
+  domEl?.addEventListener?.('webglcontextlost', onContextLost);
+  domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
 
   function pollGpuQueries() {
+    if (isContextLost()) return;
     sunProbe.pollQueries();
     if (!timerExt) return;
     const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
@@ -209,14 +265,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   function wrapTimedPass(pass, key, { onBeforeRender = null, onAfterRender = null } = {}) {
     const origRender = pass.render.bind(pass);
     pass.render = (rend, wb, rb, dt, mask) => {
-      const q = timerExt && isProfilerOpen() ? gl.createQuery() : null;
+      const q = !isContextLost() && timerExt && isProfilerOpen() ? gl.createQuery() : null;
       if (q) gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
       const token = onBeforeRender ? onBeforeRender(rend, wb, rb) : null;
       try {
         origRender(rend, wb, rb, dt, mask);
       } finally {
         if (onAfterRender) onAfterRender(rend, wb, rb, token);
-        if (q) {
+        if (q && !isContextLost()) {
           gl.endQuery(timerExt.TIME_ELAPSED_EXT);
           pendingGpuQueries.push({ passName: key, q });
         }
@@ -514,6 +570,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         );
       } else if (kawaseBloom?.enabled) list.push(...kawaseBloom.getRenderTargets());
       return list;
+    },
+    dispose: () => {
+      domEl?.removeEventListener?.('webglcontextlost', onContextLost);
+      domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
+      resetGpuQueries({ deleteHandles: !isContextLost() });
+      disposeComposerPasses();
     },
   };
 }
