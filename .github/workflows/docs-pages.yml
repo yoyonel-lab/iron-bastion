@@ -28,6 +28,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup cached toolchain
@@ -46,6 +47,7 @@ jobs:
         env:
           DOCS_BASE: ${{ steps.pages.outputs.base_path }}/
         run: |
+          task coherence:history:build
           task doc:check
           touch docs/.vitepress/dist/.nojekyll
 

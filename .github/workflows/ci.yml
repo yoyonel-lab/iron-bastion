@@ -106,6 +106,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup cached toolchain
@@ -117,7 +118,9 @@ jobs:
           with-vitepress-cache: 'true'
 
       - name: Build & audit VitePress documentation bundle
-        run: task doc:check
+        run: |
+          task coherence:history:build
+          task doc:check
 
       - name: Build production game bundle (Rolldown + pre-compressed .br/.gz) & check boot budgets
         run: |

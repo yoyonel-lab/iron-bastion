@@ -896,11 +896,12 @@ tasks:
       - node ./scripts/release.mjs --type "{{.TYPE}}" --dry-run
 
   release:bump:
-    desc: Mettre à jour package.json et CHANGELOG.md pour une nouvelle release sans auto-commit (TYPE=auto|patch|minor|major)
+    desc: Mettre à jour package.json, CHANGELOG.md et docs/public/data/coherence-history.bin pour une nouvelle release sans auto-commit (TYPE=auto|patch|minor|major)
     vars:
       TYPE: '{{.TYPE | default "auto"}}'
     cmds:
       - node ./scripts/release.mjs --type "{{.TYPE}}" --write
+      - task: coherence:history:build
 
   telemetry:init-token:
     desc: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch

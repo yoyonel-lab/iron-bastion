@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.31.3] - 2026-12-19
+
+### Performance
+
+- **tools**: add pure-Rust ib-ao-baker crate (rayon BVH + VP8L WebP) and drop Pillow (#174) (`c9ceca5`)
+
+### Documentation
+
+- **graphics**: document WebGL2 RenderState governance and fix stale r170/RedFormat refs (#127) (`acaca5c`)
 ## [0.31.2] - 2026-12-19
 
 ### Other Changes
