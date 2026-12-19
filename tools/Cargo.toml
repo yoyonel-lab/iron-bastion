@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["ib-ibr2", "ib-ao-baker"]
+members = [
+  "ib-ibr2",
+  "ib-ao-baker",
+  "ib-poller",
+  "ib-postmortem",
+  "ib-soundbank",
+]
 
 [workspace.package]
 edition = "2024"

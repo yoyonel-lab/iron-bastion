@@ -128,9 +128,17 @@ tasks:
       - node ./scripts/audio/verify_bgm_midi.mjs
 
   bgm:soundbank:pack:
-    desc: Extraire la banque orchestrale IBSF v1 (assets/audio/bgm-bank.ibsf.bin) depuis FluidR3_GM.sf2 (MIT)
+    desc: Extraire la banque orchestrale IBSF v1 (assets/audio/bgm-bank.ibsf.bin) depuis FluidR3_GM.sf2 (pur-Rust ib-soundbank, fallback Python)
     cmds:
-      - python3 ./scripts/audio/pack_bgm_soundbank.py
+      - |
+        if [ -x ./tools/target/release/ib-soundbank ]; then
+          ./tools/target/release/ib-soundbank {{.CLI_ARGS}}
+        elif command -v cargo >/dev/null 2>&1; then
+          cargo build --manifest-path tools/Cargo.toml --release -p ib-soundbank
+          ./tools/target/release/ib-soundbank {{.CLI_ARGS}}
+        else
+          python3 ./scripts/audio/pack_bgm_soundbank.py {{.CLI_ARGS}}
+        fi
 
   presentation:
     aliases: [slides, talk]
@@ -876,6 +884,18 @@ tasks:
       - scp scripts/rpi4_deploy_poller.py "{{.RPI4_HOST}}:~/iron-bastion-cd/deploy_poller.py.tmp"
       - ssh "{{.RPI4_HOST}}" 'python3 -m py_compile ~/iron-bastion-cd/deploy_poller.py.tmp && chmod +x ~/iron-bastion-cd/deploy_poller.py.tmp && mv ~/iron-bastion-cd/deploy_poller.py.tmp ~/iron-bastion-cd/deploy_poller.py && python3 --version && sha256sum ~/iron-bastion-cd/deploy_poller.py'
 
+  rpi4:sync-poller:rust:
+    desc: Cross-compiler ib-poller (aarch64-unknown-linux-musl statique) et déployer atomiquement sur RPi4
+    vars:
+      RPI4_HOST: '{{.RPI4_HOST | default "rpi4"}}'
+      RUST_TARGET: '{{.RUST_TARGET | default "aarch64-unknown-linux-musl"}}'
+    cmds:
+      - task: tools:poller:build
+        vars:
+          TARGET: '{{.RUST_TARGET}}'
+      - scp "tools/target/{{.RUST_TARGET}}/release/ib-poller" "{{.RPI4_HOST}}:~/iron-bastion-cd/ib-poller.tmp"
+      - ssh "{{.RPI4_HOST}}" 'chmod +x ~/iron-bastion-cd/ib-poller.tmp && mv ~/iron-bastion-cd/ib-poller.tmp ~/iron-bastion-cd/ib-poller && ~/iron-bastion-cd/ib-poller --status-json >/dev/null && sha256sum ~/iron-bastion-cd/ib-poller'
+
   version:
     desc: Afficher la version locale, le commit Git et les métadonnées build (FORMAT=line|json)
     vars:
@@ -1185,14 +1205,30 @@ tasks:
       - ./scripts/pack_repo.sh {{.CLI_ARGS}}
 
   postmortem:
-    desc: Analyser l'efficacité agent de la dernière session AGY (TTFF, TTFE par domaine, démarrage, MTTR, score prompts)
+    desc: Analyser l'efficacité agent de la dernière session AGY (ib-postmortem pur-Rust < 100 ms, fallback Node)
     cmds:
-      - node ./scripts/postmortem.mjs {{.CLI_ARGS}}
+      - |
+        if [ -x ./tools/target/release/ib-postmortem ]; then
+          ./tools/target/release/ib-postmortem {{.CLI_ARGS}}
+        elif command -v cargo >/dev/null 2>&1; then
+          cargo build --manifest-path tools/Cargo.toml --release -p ib-postmortem
+          ./tools/target/release/ib-postmortem {{.CLI_ARGS}}
+        else
+          node ./scripts/postmortem.mjs {{.CLI_ARGS}}
+        fi
 
   postmortem:history:
-    desc: Agréger les post-mortems multi-sessions Iron Bastion par domaine métier (UI/UX, CORE, RENDERER, GAMEPLAY, ADB)
+    desc: Agréger les post-mortems multi-sessions Iron Bastion par domaine métier (ib-postmortem pur-Rust, fallback Node)
     cmds:
-      - node ./scripts/postmortem.mjs --history {{.CLI_ARGS}}
+      - |
+        if [ -x ./tools/target/release/ib-postmortem ]; then
+          ./tools/target/release/ib-postmortem --history {{.CLI_ARGS}}
+        elif command -v cargo >/dev/null 2>&1; then
+          cargo build --manifest-path tools/Cargo.toml --release -p ib-postmortem
+          ./tools/target/release/ib-postmortem --history {{.CLI_ARGS}}
+        else
+          node ./scripts/postmortem.mjs --history {{.CLI_ARGS}}
+        fi
 
   tools:build:
     desc: Compiler les outils CLI Rust (workspace tools/) en mode release optimisé
@@ -1204,6 +1240,33 @@ tasks:
     cmds:
       - cargo build --manifest-path tools/Cargo.toml --release -p ib-ao-baker
 
+  tools:poller:build:
+    desc: Compiler le poller RPi4 pur-Rust ib-poller (optionnel TARGET=aarch64-unknown-linux-musl)
+    vars:
+      TARGET: '{{.TARGET | default ""}}'
+    cmds:
+      - |
+        if [ -n "{{.TARGET}}" ]; then
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-rust-lld}" cargo build --manifest-path tools/Cargo.toml --release -p ib-poller --target "{{.TARGET}}"
+        else
+          cargo build --manifest-path tools/Cargo.toml --release -p ib-poller
+        fi
+
+  tools:postmortem:build:
+    desc: Compiler l'analyseur post-mortem pur-Rust ib-postmortem en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-postmortem
+
+  tools:soundbank:build:
+    desc: Compiler l'encodeur/render audio pur-Rust ib-soundbank en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-soundbank
+
+  tools:soundbank:verify:
+    desc: Valider l'intégrité binaire et le décodage ADPCM de assets/audio/bgm-bank.ibsf.bin via ib-soundbank
+    cmds:
+      - cargo run --manifest-path tools/Cargo.toml --release -p ib-soundbank -- --verify assets/audio/bgm-bank.ibsf.bin {{.CLI_ARGS}}
+
   tools:lint:
     desc: Vérifier formatage (rustfmt) et lints stricts (clippy -D warnings, #![forbid(unsafe_code)]) du workspace Rust tools/
     cmds:
@@ -1211,17 +1274,18 @@ tasks:
       - cargo clippy --manifest-path tools/Cargo.toml --all-targets -- -D warnings
 
   tools:test:
-    desc: Exécuter tests unitaires, fuzzing/corruption et parité (ib-ibr2 + ib-ao-baker) du workspace tools/
+    desc: Exécuter tests unitaires, fuzzing/corruption et parité (ib-ibr2, ib-ao-baker, ib-poller, ib-postmortem, ib-soundbank) du workspace tools/
     cmds:
       - cargo test --manifest-path tools/Cargo.toml {{.CLI_ARGS}}
 
   qa:rust:
-    desc: Exécuter la chaîne QA Rust complète (fmt, clippy -D warnings, tests workspace, parité IBR2)
+    desc: Exécuter la chaîne QA Rust complète (fmt, clippy -D warnings, tests workspace, parité IBR2/IBSF, release build)
     cmds:
       - task: tools:lint
       - task: tools:test
       - task: tools:ibr2:check
-      - task: tools:ao-baker:build
+      - task: tools:soundbank:verify
+      - task: tools:build
 
   tools:ibr2:check:
     desc: Valider les 4 fixtures replays/*.ibr2 via le binaire pur-Rust ib-ibr2 (magic, version, CRC32, bornes, checkpoints 192 o)
@@ -1233,6 +1297,12 @@ tasks:
     cmds:
       - cargo build --manifest-path tools/Cargo.toml --release
       - python3 ./scripts/bench_ibr2_ab.py {{.CLI_ARGS}}
+
+  tools:wave2:bench:
+    desc: Benchmark A/B reproductible Wave 2 (ib-poller, ib-postmortem, ib-soundbank vs Python/Node)
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release
+      - python3 ./scripts/bench_wave2_ab.py {{.CLI_ARGS}}
 
   coherence:report:
     desc: Analyser la cohérence topologique du graphe ESM (C_struct 6 axes, cycles SCC, fuites DAG, hubs deg > 7)
