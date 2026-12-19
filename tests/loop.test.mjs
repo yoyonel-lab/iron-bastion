@@ -273,3 +273,108 @@ test('Lot P2 Render: R8 syncs Arwing/camera matrices once per frame & R12 fpsCap
   assert.equal(scaler.step(52, true, 48), true, 'DRS must still downscale when FPS drops below capped floor - 4');
   assert.equal(store.get().resScale, 95);
 });
+
+test('Issue #126: main loop suspends renderFrame in pause/modal/secondary, coalesces requestPausedRender(), and keeps PHOTO_ORBIT/attract/combat live', () => {
+  let paused = false;
+  let modalSuspended = false;
+  let secondaryActive = false;
+  const fixture = makeLoopFixture({
+    isPaused: () => paused,
+    isModalSuspended: () => modalSuspended,
+    isSecondaryActive: () => secondaryActive,
+  });
+  const { state, log, loop } = fixture;
+
+  let rafCb = null;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => ((rafCb = cb), 11);
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    // requestPausedRender() before loop.start() safely returns false without rendering
+    assert.equal(loop.requestPausedRender(), false);
+    assert.equal(log.renders, 0);
+
+    loop.start();
+    let t = performance.now();
+
+    // Active gameplay renders continuously
+    rafCb((t += 16));
+    rafCb((t += 16));
+    assert.equal(log.renders, 2);
+    assert.equal(loop.getStats().renderCount, 2);
+
+    // Enter pause -> 0 renders while idle, skippedPausedFrames increments
+    paused = true;
+    rafCb((t += 16));
+    rafCb((t += 16));
+    rafCb((t += 16));
+    assert.equal(log.renders, 2, 'Idle paused ticks must execute 0 main renderFrame calls');
+    assert.equal(loop.getStats().skippedPausedFrames, 3);
+
+    // Multiple requestPausedRender() calls coalesce into 1 render on next rAF tick
+    assert.equal(loop.requestPausedRender(), true);
+    assert.equal(loop.requestPausedRender(), true);
+    assert.equal(loop.getStats().pausedRenderRequests, 2);
+    assert.equal(log.renders, 2);
+    rafCb((t += 16));
+    assert.equal(log.renders, 3, 'Coalesced invalidations must render exactly 1 frame on next rAF');
+    rafCb((t += 16));
+    assert.equal(log.renders, 3, 'Must return to 0 renders/tick after demand frame completes');
+
+    // Secondary WebGL2 stage (controlsTestStage / shipPreview) blocks main render even during requestPausedRender()
+    secondaryActive = true;
+    loop.requestPausedRender();
+    rafCb((t += 16));
+    rafCb((t += 16));
+    assert.equal(log.renders, 3, '0 concurrent GPU rendering while secondary WebGL2 stage is active');
+
+    // Deactivating secondary stage auto-triggers 1 refresh frame on next rAF
+    secondaryActive = false;
+    rafCb((t += 16));
+    assert.equal(log.renders, 4);
+    rafCb((t += 16));
+    assert.equal(log.renders, 4);
+
+    // PHOTO_ORBIT renders continuously even if isPaused() returns true (when no modal/secondary active)
+    forceGameState(state, GAME_STATE.PAUSED_PHOTO);
+    rafCb((t += 16));
+    rafCb((t += 16));
+    assert.equal(log.renders, 6, 'PHOTO_ORBIT must keep rendering continuously');
+
+    // Modal open over PHOTO_ORBIT or BRIEFING attract mode suspends continuous rendering
+    modalSuspended = true;
+    rafCb((t += 16));
+    rafCb((t += 16));
+    assert.equal(log.renders, 6, 'Active modal must suspend continuous main rendering');
+    modalSuspended = false;
+
+    // Animated BRIEFING attract mode & VICTORY/GAME_OVER keep rendering continuously when not modal-suspended
+    forceGameState(state, GAME_STATE.TITLE);
+    state.attractMode = true;
+    rafCb((t += 16));
+    assert.equal(log.renders, 7);
+    state.attractMode = false;
+    forceGameState(state, GAME_STATE.VICTORY);
+    rafCb((t += 16));
+    assert.equal(log.renders, 8);
+    forceGameState(state, GAME_STATE.GAME_OVER);
+    rafCb((t += 16));
+    assert.equal(log.renders, 9);
+
+    // Resuming from long pause does not dump pause duration into frameHistoryMs
+    forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+    paused = true;
+    rafCb((t += 5000));
+    paused = false;
+    rafCb((t += 16));
+    assert.equal(log.renders, 10);
+    const stats = loop.getStats();
+    assert.ok(stats.frameHistoryMs[stats.frameCount - 1] < 100);
+  } finally {
+    loop.stop();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancel;
+  }
+});

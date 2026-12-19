@@ -947,6 +947,9 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.loop.onPostRender(gfx.renderer);
   cap.loop.onFrameTelemetry(16, {});
   cap.loop.isPaused();
+  cap.loop.isModalSuspended();
+  cap.loop.isSecondaryActive();
+  assert.equal(typeof uiParts.uiShell.isSecondaryStageActive(), 'boolean');
   cap.rep.getLoopRef();
   cap.rep.onBeforeSeek();
   cap.rep.onReplayEnded();

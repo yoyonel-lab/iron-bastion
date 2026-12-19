@@ -198,7 +198,11 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
   );
   const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
   refs.appController = createAppController(
-    Object.assign(appCfg, { replayActions: replayMenuActions, clearTransientInputs: clearInputs })
+    Object.assign(appCfg, {
+      replayActions: replayMenuActions,
+      clearTransientInputs: clearInputs,
+      onVisualChange: () => refs.loop?.requestPausedRender?.(),
+    })
   );
   return { profilerProvider, replayMenuActions };
 }

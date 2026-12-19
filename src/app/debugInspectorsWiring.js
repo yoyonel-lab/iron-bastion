@@ -57,6 +57,7 @@ export function createLazyDebugTools(b) {
           shadowDebugger: dr.shadowDebugger,
           staticShadows,
           renderer,
+          onVisualChange: () => refs.loop?.requestPausedRender?.(),
         });
         gfx.gpuManager?.registerRenderTargetProvider(
           'shadowDebugger',
@@ -84,6 +85,7 @@ export function createLazyDebugTools(b) {
             precomputedGi,
             settings,
             settingsStore,
+            onVisualChange: () => refs.loop?.requestPausedRender?.(),
           });
           return dr;
         }

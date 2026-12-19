@@ -39,7 +39,13 @@ export function mountBootSettingsPanel({ gfx, settingsStore, commandBus, refs },
       onSettingsOpen: () => refs.telemetry?.noteUiOpen?.('settings'),
     })
   );
-  bindVp({ onResize: () => (gfx.postfx.resizeRenderer(), gfx.setAaDebugMode(gfx.getAaDebugMode())) });
+  bindVp({
+    onResize: () => {
+      gfx.postfx.resizeRenderer();
+      gfx.setAaDebugMode(gfx.getAaDebugMode());
+      refs.loop?.requestPausedRender?.();
+    },
+  });
   return refs.settingsPanel;
 }
 
@@ -110,6 +116,7 @@ export function createHudAndAttachUi(
   const shipPreview = (deps.createLazyShipPreview || createLazyShipPreview)(() => ({
     ...refs.settingsPanel.getShipPreviewElements(),
     getSettings: () => settingsStore.get(),
+    gpuProfile: gfx?.gpuProfile ?? null,
   }));
   refs.settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
   settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
@@ -127,8 +134,13 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
     onPauseEnter: () => {
       if (refs.replayRecorder?.isRecording?.()) refs.replayRecorder.saveLastReplay().catch(() => {});
       clearInputs(keys, state);
+      refs.loop?.requestPausedRender?.();
     },
-    onPauseExit: () => (clearInputs(keys, state), refs.loop.flushResumeClock()),
+    onPauseExit: () => (
+      clearInputs(keys, state),
+      refs.loop.flushResumeClock(),
+      refs.loop?.requestPausedRender?.()
+    ),
     onRestartSector: () => {
       clearInputs(keys, state);
       sim.retrySector ? sim.retrySector() : sim.startMission({ startLevel: state.level || 1 });
@@ -150,7 +162,10 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
     onOpenSettings: () => refs.telemetry?.noteUiOpen?.('settings'),
     onTabChange: (isOpen, tab) => {
-      shipPreview.setActive(isOpen && tab === 'ship');
+      const wantShip = Boolean(isOpen && tab === 'ship');
+      const wasShip = Boolean(shipPreview.isActive?.());
+      shipPreview.setActive(wantShip);
+      if (!isOpen || (wasShip && !wantShip)) refs.loop?.requestPausedRender?.();
       if (!isOpen || tab !== 'controls') refs.settingsPanel?.cancelKeyCapture?.();
       if (!isOpen || tab !== 'ship') refs.settingsPanel?.closeShipColorEditor?.({ restoreFocus: false });
     },

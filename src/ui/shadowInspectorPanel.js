@@ -65,6 +65,7 @@ export function createShadowInspectorPanel({
   shadowDebugger,
   staticShadows,
   renderer,
+  onVisualChange = () => {},
   doc = globalThis.document,
   win = globalThis.window,
 }) {
@@ -76,6 +77,7 @@ export function createShadowInspectorPanel({
   const setOpt = (k, v) => {
     shadowDebugger.setOption(k, v);
     syncUi();
+    onVisualChange();
   };
   const toggleOpt = (k) => setOpt(k, !shadowDebugger.getOptions()[k]);
 
@@ -226,7 +228,10 @@ export function createShadowInspectorPanel({
       ['pcfRadiusMul', 'Poisson Rad', 0.25, 3.5, 0.05, (v) => `${v.toFixed(2)}x (~${(v * 2.35).toFixed(1)}tx)`],
       ['sunElevationDeg', 'Sun Elev', 10, 65, 1, (v) => `${Math.round(v)}°`],
     ].map(([key, lbl, min, max, step, fmt]) => {
-      const s = mkSlider(doc, lbl, min, max, step, cur[key], fmt, (v) => staticShadows?.setTuning?.({ [key]: v }));
+      const s = mkSlider(doc, lbl, min, max, step, cur[key], fmt, (v) => {
+        staticShadows?.setTuning?.({ [key]: v });
+        onVisualChange();
+      });
       container.appendChild(s.wrap);
       return [key, s];
     });
@@ -236,6 +241,7 @@ export function createShadowInspectorPanel({
         staticShadows?.resetTuning?.();
         const t = staticShadows?.getTuning?.();
         if (t) for (const [key, s] of sliders) s.setValue(t[key]);
+        onVisualChange();
       })
     );
     container.appendChild(resetRow);
@@ -347,6 +353,7 @@ export function createShadowInspectorPanel({
       debugClock.setActive(false);
       shadowDebugger.setEnabled(false);
     }
+    onVisualChange();
     return open;
   }
 

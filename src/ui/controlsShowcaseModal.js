@@ -27,6 +27,7 @@ export function createControlsShowcaseModal({
   getGamepadFamily = () => 'xbox',
   getGamepadGeneric = () => false,
   onOpenRemap = () => {},
+  onClose = () => {},
 } = {}) {
   const $ = (id) => doc?.getElementById?.(id);
   const elOverlay = $('controls-showcase-modal');
@@ -253,6 +254,7 @@ export function createControlsShowcaseModal({
     open = false;
     resetLiveInputs();
     boundStage?.setActive?.(false);
+    onClose();
     setHighlightedAction(null);
     elOverlay.classList.remove('active');
     elOverlay.setAttribute('aria-hidden', 'true');

@@ -51,10 +51,12 @@ export function wireMobileAndControlsOverlays(b, uiShell, deps = {}) {
     getGamepadFamily: gamepad.getFamily,
     getGamepadGeneric: gamepad.isGenericAdapter,
     onOpenRemap: () => commandBus.dispatch(CMD.UI_OPEN_CONTROLS_REMAP),
+    onClose: () => refs.loop?.requestPausedRender?.(),
   });
   const controlsTestStage = (deps.createLazyControlsTestStage || createLazyControlsTestStage)(() => ({
     ...controlsShowcase.getTestStageElements(),
     getSettings: () => settingsStore.get(),
+    gpuProfile: b.gfx?.gpuProfile ?? null,
   }));
   controlsShowcase.attachTestStage(controlsTestStage);
   settingsStore.subscribe('ship', (cfg) => controlsTestStage.syncLivery(cfg));

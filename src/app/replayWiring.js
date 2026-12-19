@@ -297,8 +297,11 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     ),
     onFrameTelemetry: (rawDtMs, stats) => refs.telemetry?.recordFrame(rawDtMs, stats),
     isPaused: () => refs.pauseMenu.isPaused(),
+    isModalSuspended: () => Boolean(refs.uiShell?.isModalOpen?.()),
+    isSecondaryActive: () => Boolean(refs.uiShell?.isSecondaryStageActive?.()),
   });
   refs.loop = (deps.createGameLoop || createGameLoop)(loopCfg);
+  gfx.setOnVisualInvalidate?.(() => refs.loop?.requestPausedRender?.());
   const shared = { state, keys, sim, scene: gfx.scene, sessionFsm, getLoopRef: () => refs.loop };
   Object.assign(shared, {
     onBeforeSeek: () => {

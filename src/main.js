@@ -78,7 +78,7 @@ async function boot() {
     touch: { applySettings: () => {}, isEnabled: () => false },
     gamepad: { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} },
     replay: { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} },
-    loop: { flushResumeClock: () => {} },
+    loop: { flushResumeClock: () => {}, requestPausedRender: () => {} },
   };
   if (!instantMode) {
     splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
@@ -122,7 +122,11 @@ async function boot() {
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
   world.arwing.applyLivery(settings);
-  settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
+  settingsStore.subscribe('ship', (cfg) => {
+    world.arwing.applyLivery(cfg);
+    refs.loop?.requestPausedRender?.();
+  });
+  settingsStore.subscribe('ui', () => refs.loop?.requestPausedRender?.());
   stripUnusedBasicAttributes(gfx.scene);
   splash.mark('worldEndMs');
 

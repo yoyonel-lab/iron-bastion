@@ -4,7 +4,14 @@ import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 
 export function createAppController(cfg) {
   const { commandBus, state, keys, sim, world, audio, photo, uiShell } = cfg;
-  const { sessionFsm = null, gfx = null, dbg = null, replayActions = null, clearTransientInputs = () => {} } = cfg;
+  const {
+    sessionFsm = null,
+    gfx = null,
+    dbg = null,
+    replayActions = null,
+    clearTransientInputs = () => {},
+    onVisualChange = () => {},
+  } = cfg;
 
   function returnToMissionSelect() {
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
@@ -58,9 +65,10 @@ export function createAppController(cfg) {
   const toggleProfiler = (f) => (dbg?.ensureVramAudit?.(), uiShell?.settingsPanel?.toggleProfiler?.(f));
   const toggleSettings = (f) => uiShell?.settingsPanel?.toggleSettings?.(f);
   const togglePause = (f) => uiShell?.pauseMenu?.togglePause?.(f);
-  const toggleSt4dDebug = makeLazyToggle('st4d', 'ensureSt4dDebug', 'setEnabled', (on) =>
-    uiShell?.setSt4dOpen?.(on)
-  );
+  const toggleSt4dDebug = makeLazyToggle('st4d', 'ensureSt4dDebug', 'setEnabled', (on) => {
+    uiShell?.setSt4dOpen?.(on);
+    onVisualChange();
+  });
   const toggleAnalysis = makeLazyToggle('analysis', 'ensureAnalysisOverlay', 'setEnabled');
   const toggleShadowInspector = makeLazyToggle('shadowInspector', 'ensureShadowTools', 'setOpen');
   const toggleGiInspector = makeLazyToggle('giInspectorPanel', 'ensureGiTools', 'setOpen');
