@@ -38,7 +38,7 @@ RewriteRule \.ibr2(?:/|$) - [F,L,NC]
 RewriteRule ^replays/campaign\.replay\.json$ replays/campaign.ibr2 [L,E=no-gzip:1,E=no-brotli:1]
 
 # Already-gzipped docs binary datasets: skip dynamic re-compression on Apache/LiteSpeed
-RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gzip:1,E=no-brotli:1]
+RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history|coherence-history)\.bin$ - [L,E=no-gzip:1,E=no-brotli:1]
 
 # Pre-compressed Brotli (.br) static assets (0 CPU overhead on LiteSpeed/Apache)
 # Note: Never escape `.` (`\.br`) in RewriteCond TestString — LiteSpeed treats `\.` literally in `-f` checks.

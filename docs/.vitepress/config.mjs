@@ -127,6 +127,7 @@ export default withMermaid(
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
             { text: 'Post-Mortem Efficacité Agent', link: '/how-to/postmortem-efficacite-agent' },
             { text: 'Prompter efficacement par domaine', link: '/how-to/prompter-efficacement-par-domaine' },
+            { text: 'Évaluer la Cohérence PR (IBCG)', link: '/how-to/evaluer-coherence-pr' },
           ],
         },
         {
@@ -204,6 +205,7 @@ export default withMermaid(
             },
             { text: 'Démarrage Progressif & Audit Boot', link: '/explanation/demarrage-progressif-et-boot' },
             { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
+            { text: 'Cohérence Topologique & Dette (IBCG)', link: '/explanation/coherence-topologique-et-dette' },
           ],
         },
         {
@@ -287,6 +289,10 @@ export default withMermaid(
               text: 'ADR-0020 · Pré-baking Boot IBUV v1 & IBTX v1',
               link: '/adr/0020-boot-prebake-ibuv-ibtx-binary-packs',
             },
+            {
+              text: 'ADR-0021 · Graphe Cohérence Topologique IBCG',
+              link: '/adr/0021-topological-coherence-graph-ibcg',
+            },
           ],
         },
         {
@@ -298,6 +304,7 @@ export default withMermaid(
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
             { text: 'Caméras & Cinématiques Boss 3D', link: '/labo/cinematiques-cameras-3d' },
             { text: 'Pyrotechnie 3D (Explosions & Fumées)', link: '/labo/pyrotechnie-3d' },
+            { text: 'Observatoire Cohérence Architecture (IBCG)', link: '/labo/graphe-coherence-architecture' },
           ],
         },
         {

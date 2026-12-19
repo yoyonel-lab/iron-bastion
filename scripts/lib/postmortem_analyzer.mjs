@@ -520,9 +520,52 @@ function buildSessionSummary(sessionId, cycles) {
 }
 
 /**
- * Analyzes an array of parsed JSONL transcript records into a full 5-axis post-mortem report.
+ * Crosses session velocity (`summary`) with a topological coherence diff (`diffGraphs`).
+ * Flags "vitesse empruntée à la décohérence" whenever `deltaCStruct < -0.02`.
  */
-export function analyzeTranscript(records, { sessionId = 'unknown' } = {}) {
+export function buildCoherenceCoupling(coherenceDiff, summary = {}) {
+  if (!coherenceDiff) return null;
+  const byName = new Map((coherenceDiff.metrics || []).map((m) => [m.name, m]));
+  const cMetric = byName.get('C_struct');
+  const sccMetric = byName.get('Cycles_SCC');
+  const dagMetric = byName.get('DAG_Violations');
+  const deltaCStruct = Number((coherenceDiff.deltaCStruct ?? cMetric?.delta ?? 0).toFixed(4));
+  const cBefore = cMetric?.before ?? null;
+  const cAfter = cMetric?.after ?? null;
+  const deltaWalk = Number((coherenceDiff.deltaWalkCostTouched ?? 0).toFixed(3));
+  const sccAfter = sccMetric?.after ?? 0;
+  const dagAfter = dagMetric?.after ?? 0;
+  const borrowedSpeedAlert = deltaCStruct < -0.02;
+  let status = 'topologie stable';
+  let verdictLabel = 'Neutre (=)';
+  if (borrowedSpeedAlert) {
+    status = 'vitesse empruntée à la décohérence';
+    verdictLabel = 'Régression (-)';
+  } else if (deltaCStruct > 0.005) {
+    status = 'vélocité cohérente';
+    verdictLabel = 'Progression (+)';
+  }
+  return {
+    cBefore,
+    cAfter,
+    deltaCStruct,
+    deltaWalkCostTouched: deltaWalk,
+    sccAfter,
+    dagAfter,
+    touchedCount: coherenceDiff.touchedCount ?? 0,
+    totalEdits: summary.totalEdits ?? 0,
+    avgTimeToFirstEditSec: summary.avgTimeToFirstEditSec ?? null,
+    borrowedSpeedAlert,
+    status,
+    verdict: verdictLabel,
+  };
+}
+
+/**
+ * Analyzes an array of parsed JSONL transcript records into a full 5-axis post-mortem report
+ * (with optional topological coherence coupling when `coherenceDiff` is provided).
+ */
+export function analyzeTranscript(records, { sessionId = 'unknown', coherenceDiff = null } = {}) {
   const cyclesRaw = [];
   let cur = null;
 
@@ -542,7 +585,15 @@ export function analyzeTranscript(records, { sessionId = 'unknown' } = {}) {
   const summary = buildSessionSummary(sessionId, cycles);
   const domainBreakdown = aggregateByDomain(cycles);
   const recommendations = buildRecommendations(summary, cycles);
-  return { summary, domainBreakdown, cycles, recommendations };
+  const coherence = buildCoherenceCoupling(coherenceDiff, summary);
+  if (coherence?.borrowedSpeedAlert) {
+    recommendations.agentTips.push(
+      `Alerte « vitesse empruntée à la décohérence » (ΔC_struct = ${coherence.deltaCStruct}) : lancer \`task coherence:diff:svg\` pour résorber les hubs \`deg > 7\` ou arêtes cross-paradigme ajoutées.`
+    );
+  }
+  return coherence
+    ? { summary, domainBreakdown, cycles, recommendations, coherence }
+    : { summary, domainBreakdown, cycles, recommendations };
 }
 
 /** Aggregates multiple session post-mortems to compare efficiency across domains over time. */
@@ -619,5 +670,27 @@ export function formatPostmortemMarkdown(report) {
     ...recommendations.userTips.map((t) => `- ${t}`),
     '',
   ];
+  if (report.coherence) {
+    const co = report.coherence;
+    const sign = co.deltaCStruct >= 0 ? '+' : '';
+    const wSign = co.deltaWalkCostTouched >= 0 ? '+' : '';
+    lines.push(
+      '## 6. Cohérence Topologique (Vélocité ↔ ΔC_struct)',
+      '',
+      '| Métrique | Direction | Mesure | Verdict |',
+      '| :--- | :---: | :---: | :---: |',
+      `| \`C_struct\` (Avant → Après) | ↑ | \`${co.cBefore ?? '—'} → ${co.cAfter ?? '—'}\` (\`${sign}${co.deltaCStruct}\`) | **${co.verdict}** |`,
+      `| \`ΔWalkCost_touched\` (\`${co.touchedCount}\` modules) | ↓ | \`${wSign}${co.deltaWalkCostTouched}\` | **${verdict(co.deltaWalkCostTouched, 0.05, true)}** |`,
+      `| Cycles SCC / Fuites DAG | ↓ | \`${co.sccAfter}\` SCC · \`${co.dagAfter}\` DAG | **${co.sccAfter === 0 && co.dagAfter === 0 ? 'Progression (+)' : 'Régression (-)'}** |`,
+      `| Croisement Vélocité (\`${co.totalEdits}\` edits) | — | **${co.status}** | **${co.verdict}** |`,
+      ''
+    );
+    if (co.borrowedSpeedAlert) {
+      lines.push(
+        `> **Alerte** : vitesse empruntée à la décohérence (\`ΔC_struct = ${co.deltaCStruct} < -0.02\`). Vérifier \`task coherence:diff:svg\` avant commit.`,
+        ''
+      );
+    }
+  }
   return lines.join('\n');
 }

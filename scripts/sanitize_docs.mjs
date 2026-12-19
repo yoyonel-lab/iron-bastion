@@ -6,6 +6,7 @@ import {
   decodeBenchmarksHistoryBinary,
   encodeBenchmarksHistoryBinary,
 } from '../docs/.vitepress/theme/utils/benchmarksHistoryCodec.js';
+import { decodeCoherenceHistoryBinary } from '../docs/.vitepress/theme/utils/coherenceHistoryCodec.js';
 
 const SKIP_DIRS = new Set(['.vitepress/cache', '.vitepress/dist', 'node_modules', '.git']);
 const TEXT_EXTS = new Set(['.md', '.vue', '.js', '.mjs', '.json', '.html', '.css', '.yml', '.yaml']);
@@ -63,23 +64,30 @@ function collectFiles(dir, rootDir, out) {
   }
 }
 
-function scanBinaryHistoryPrivacy(repoRoot, violations) {
-  const binHistPath = path.join(repoRoot, 'docs/public/data/benchmarks-history.bin');
-  if (!fs.existsSync(binHistPath)) return;
-  const report = decodeBenchmarksHistoryBinary(gunzipSync(fs.readFileSync(binHistPath)));
-  const text = JSON.stringify(report);
+function scanBinaryFilePrivacy(absPath, relLabel, decodeFn, violations) {
+  if (!fs.existsSync(absPath)) return;
+  const payload = decodeFn(gunzipSync(fs.readFileSync(absPath)));
+  const text = JSON.stringify(payload);
   for (const rule of PRIVACY_RULES) {
     rule.re.lastIndex = 0;
     const m = rule.re.exec(text);
-    if (m) {
-      violations.push({
-        file: 'docs/public/data/benchmarks-history.bin',
-        line: 1,
-        rule: rule.name,
-        match: m[0],
-      });
-    }
+    if (m) violations.push({ file: relLabel, line: 1, rule: rule.name, match: m[0] });
   }
+}
+
+function scanBinaryHistoryPrivacy(repoRoot, violations) {
+  scanBinaryFilePrivacy(
+    path.join(repoRoot, 'docs/public/data/benchmarks-history.bin'),
+    'docs/public/data/benchmarks-history.bin',
+    decodeBenchmarksHistoryBinary,
+    violations
+  );
+  scanBinaryFilePrivacy(
+    path.join(repoRoot, 'docs/public/data/coherence-history.bin'),
+    'docs/public/data/coherence-history.bin',
+    decodeCoherenceHistoryBinary,
+    violations
+  );
 }
 
 /** Scans docs/ and root public pages for IPs, local paths, credentials, and keys. */

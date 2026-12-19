@@ -14,6 +14,7 @@ import ReferenceSpecsTables from './components/ReferenceSpecsTables.vue';
 import AoMapsGallery from './components/AoMapsGallery.vue';
 import WaterMapsGallery from './components/WaterMapsGallery.vue';
 import SceneryMaterialsInspector from './components/SceneryMaterialsInspector.vue';
+import CoherenceGraphViewer from './components/CoherenceGraphViewer.vue';
 import DocReaderControls from './components/DocReaderControls.vue';
 import { setupMermaidInteractive } from './utils/mermaidPanZoom.js';
 import { setupImageLightbox } from './utils/imageLightbox.js';
@@ -40,6 +41,7 @@ export default {
     app.component('AoMapsGallery', AoMapsGallery);
     app.component('WaterMapsGallery', WaterMapsGallery);
     app.component('SceneryMaterialsInspector', SceneryMaterialsInspector);
+    app.component('CoherenceGraphViewer', CoherenceGraphViewer);
 
     if (typeof window !== 'undefined') {
       const rescan = setupMermaidInteractive();

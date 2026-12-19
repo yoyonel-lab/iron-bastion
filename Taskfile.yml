@@ -1219,3 +1219,8 @@ tasks:
     desc: Gate CI topologique (fail sur cycle SCC ou fuite DAG uniquement ; C_struct en advisory anti-Goodhart)
     cmds:
       - node ./scripts/coherence_graph.mjs check {{.CLI_ARGS}}
+
+  coherence:history:build:
+    desc: Générer l'historique topologique binaire IBCG v1 (docs/public/data/coherence-history.bin) sur tous les tags SemVer
+    cmds:
+      - node ./scripts/build_coherence_history.mjs {{.CLI_ARGS}}
