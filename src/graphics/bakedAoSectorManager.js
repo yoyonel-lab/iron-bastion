@@ -1,6 +1,6 @@
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
 import { getSectorAoAtlases } from './aoAtlasLayout.js';
-import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './textures.js';
+import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
 
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;
 /** Caps single-frame ramp progress so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */

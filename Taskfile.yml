@@ -1128,6 +1128,11 @@ tasks:
     cmds:
       - python3 ./scripts/bake_pbr_textures.py {{.CLI_ARGS}}
 
+  textures:manifest:
+    desc: Régénérer de façon déterministe le manifeste SSOT assets/textures/pbr-manifest.json depuis TEXTURE_SETS et les WebP sur disque (hors-ligne)
+    cmds:
+      - python3 ./scripts/bake_pbr_textures.py --manifest-only
+
   textures:src:mirror:
     desc: Archiver assets-src/textures/*/ en .tar.zst + SHA-256 et publier sur la GitHub Release assets-src-v1 (0 octet dans Git)
     cmds:

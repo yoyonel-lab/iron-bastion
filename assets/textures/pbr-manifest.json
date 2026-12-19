@@ -1,0 +1,221 @@
+{
+  "packs": [
+    {
+      "files": [
+        {
+          "bytes": 26550,
+          "path": "assets/textures/bark_s3_albedo-lite.webp",
+          "sha256": "66200ed4a04b41cf750dc96a9684046d04715438c1cdf619a00d95322522077c"
+        },
+        {
+          "bytes": 102398,
+          "path": "assets/textures/bark_s3_albedo.webp",
+          "sha256": "ee9513e9ea92501ead83982b1220779648be0d3391c5d818161675dc1a11cd14"
+        },
+        {
+          "bytes": 37964,
+          "path": "assets/textures/bark_s3_normal-lite.webp",
+          "sha256": "b5792b3c045bd5865af508710b01c87423649ab30465a6b1cdb54feb8198bb8f"
+        },
+        {
+          "bytes": 156696,
+          "path": "assets/textures/bark_s3_normal.webp",
+          "sha256": "648f4591d2d0385956a0e094ec55a128516b5780a333d004bd6dac6590e2ac1c"
+        },
+        {
+          "bytes": 63996,
+          "path": "assets/textures/bark_s3_ormh-lite.webp",
+          "sha256": "156fd3252bf54464d4157cdca1ed8257bdaa5e851999054eaa7ea614fb7eee74"
+        }
+      ],
+      "polyhavenId": "tree_bark_03",
+      "prefix": "bark_s3",
+      "sector": 3,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 21596,
+          "path": "assets/textures/bridge_s2_albedo-lite.webp",
+          "sha256": "4e37241002384077f2c1f656f664c18aeb2ecc1cb849fec29e5c367c6e3b5cd9"
+        },
+        {
+          "bytes": 83430,
+          "path": "assets/textures/bridge_s2_albedo.webp",
+          "sha256": "6c68db895b9b4089d27ac477d72749173dcec16084db81c88b0a92c1d7c3c861"
+        },
+        {
+          "bytes": 19430,
+          "path": "assets/textures/bridge_s2_normal-lite.webp",
+          "sha256": "26796787adc2eac72c00ac7b0fbc0c8095af4fa9aa59e96ed40c52ce15a6b0ce"
+        },
+        {
+          "bytes": 88794,
+          "path": "assets/textures/bridge_s2_normal.webp",
+          "sha256": "7dd7dbd3d576e41a210ccd08e146f36ab1138f23a97f6557760325392d5cf746"
+        },
+        {
+          "bytes": 30574,
+          "path": "assets/textures/bridge_s2_ormh-lite.webp",
+          "sha256": "63216ecec02c198e1ff254c71daeaa833c13599f86cdf3ca2cd968751e85e673"
+        }
+      ],
+      "polyhavenId": "cracked_concrete_wall",
+      "prefix": "bridge_s2",
+      "sector": 2,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 29924,
+          "path": "assets/textures/mossrock_s3_albedo-lite.webp",
+          "sha256": "a492cf2cc01399a39b2d105c001ef4e9f2cf2e4691f61679429136adebae9631"
+        },
+        {
+          "bytes": 115948,
+          "path": "assets/textures/mossrock_s3_albedo.webp",
+          "sha256": "d53e31123265cded402e3d6170f30d633a299c417d2d72d5a9c465203363bccf"
+        },
+        {
+          "bytes": 31902,
+          "path": "assets/textures/mossrock_s3_normal-lite.webp",
+          "sha256": "16fc298684dd8b62dbcb7c5883539c8c2978963853843dac5ede1c41c19703a1"
+        },
+        {
+          "bytes": 126302,
+          "path": "assets/textures/mossrock_s3_normal.webp",
+          "sha256": "415554cfe49e285a6c8390155b09924c11172e2c4d28461723e01239632d2bb0"
+        },
+        {
+          "bytes": 39542,
+          "path": "assets/textures/mossrock_s3_ormh-lite.webp",
+          "sha256": "c78746f40cfaba57122dffe8e78da17aa4a9606e7c84b181bd5edbaaa8af8cd9"
+        }
+      ],
+      "polyhavenId": "aerial_rocks_02",
+      "prefix": "mossrock_s3",
+      "sector": 3,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 18326,
+          "path": "assets/textures/oilrig_s1_albedo-lite.webp",
+          "sha256": "a40a4605aca96ce340c9f12081f484c13db2f8ba4576687eb2e1b44d186230ff"
+        },
+        {
+          "bytes": 54276,
+          "path": "assets/textures/oilrig_s1_albedo.webp",
+          "sha256": "bb4ab4ae96fda1e703b1d8c4d9dad7d48bc3c575ec4405096211d7eb0fe83dc6"
+        },
+        {
+          "bytes": 18830,
+          "path": "assets/textures/oilrig_s1_normal-lite.webp",
+          "sha256": "e56c214fd8da6e887982f4ab1c76fe22005588cf7b18f23cdf6339736dfbc232"
+        },
+        {
+          "bytes": 63636,
+          "path": "assets/textures/oilrig_s1_normal.webp",
+          "sha256": "9396aa4bf53244a192b75cf943952bc55d7ddff80080754e103a5eca62ee0c72"
+        },
+        {
+          "bytes": 58536,
+          "path": "assets/textures/oilrig_s1_ormh-lite.webp",
+          "sha256": "7ab8c40dea63b28c88b8c82822ac04a5922945b96e4aa92ba0f060405c2b9d6e"
+        }
+      ],
+      "polyhavenId": "metal_plate",
+      "prefix": "oilrig_s1",
+      "sector": 1,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 20394,
+          "path": "assets/textures/rock_s1_albedo-lite.webp",
+          "sha256": "3c50f9dc882357c93a3385afcfa44c2e9b41a8a84fa4996be3cfa930487ae526"
+        },
+        {
+          "bytes": 83978,
+          "path": "assets/textures/rock_s1_albedo.webp",
+          "sha256": "82dc67d634286c9675bb011bda1a669d58c908548a623467ab95f3800cdaeb81"
+        },
+        {
+          "bytes": 29776,
+          "path": "assets/textures/rock_s1_normal-lite.webp",
+          "sha256": "916ffb48ea7a310aff97a8bd5b6b0ea80d2e48ac89080597d49a5501de5967c8"
+        },
+        {
+          "bytes": 122018,
+          "path": "assets/textures/rock_s1_normal.webp",
+          "sha256": "805207909e54d2f3f69e0685df4c047e6ce57100140cb23dc1e18e138d61b8b4"
+        },
+        {
+          "bytes": 36464,
+          "path": "assets/textures/rock_s1_ormh-lite.webp",
+          "sha256": "44396907d52316a83d1e5f79beafaab16b039a9e9334d87ee1713e39650f5381"
+        }
+      ],
+      "polyhavenId": "rock_face_03",
+      "prefix": "rock_s1",
+      "sector": 1,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 23444,
+          "path": "assets/textures/rock_s2_albedo-lite.webp",
+          "sha256": "8c5b541dae7a49e1c41436f4f1d527e890331f96b57b1ed573935ca665e1321d"
+        },
+        {
+          "bytes": 88258,
+          "path": "assets/textures/rock_s2_albedo.webp",
+          "sha256": "fb6d8d045a28b9abcca0153854018ba2c3cb601b68de3f37c4094c103f78f95f"
+        },
+        {
+          "bytes": 31382,
+          "path": "assets/textures/rock_s2_normal-lite.webp",
+          "sha256": "5ae68c129eb11d967fc38d314ebb79d20832bf8b6d701145d9980405b5b691ff"
+        },
+        {
+          "bytes": 115622,
+          "path": "assets/textures/rock_s2_normal.webp",
+          "sha256": "21912b1378eae57201cf8ff9dd95c16669f7c0775851fb05337de4f306cafe4e"
+        },
+        {
+          "bytes": 30876,
+          "path": "assets/textures/rock_s2_ormh-lite.webp",
+          "sha256": "0529ce87ef01ca00d6fc0f525281be66e8bc9813077823c78bf3e890029a547a"
+        }
+      ],
+      "polyhavenId": "cliff_side",
+      "prefix": "rock_s2",
+      "sector": 2,
+      "sizes": {
+        "hi": 512,
+        "lo": 256
+      }
+    }
+  ],
+  "schemaVersion": 1
+}
