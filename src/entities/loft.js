@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { lerp } from '../core/math.js';
 
 const numOrUndef = (t) => (t === '_' || t === undefined ? undefined : Number(t));
 const normStation = (s) =>
@@ -18,8 +17,8 @@ const parseStations = (raw) =>
 function buildStationRing(s) {
   const df = s.deckFrac ?? 0.34;
   const kf = s.keelFrac ?? 0.42;
-  const tm = lerp(s.topY, s.chineY, 0.28);
-  const bm = lerp(s.botY, s.chineY, 0.28);
+  const tm = s.topY + (s.chineY - s.topY) * 0.28;
+  const bm = s.botY + (s.chineY - s.botY) * 0.28;
   const { z, hw, topY, chineY, botY } = s;
   return [
     [0, topY, z],

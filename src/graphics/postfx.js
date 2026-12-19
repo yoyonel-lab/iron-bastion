@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR } from '../core/math.js';
-import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
+import { resolveSunMode, resolveBloomMode } from '../core/settingsSpecs.js';
 import { resolveEffectiveMsaaSamples, shouldFallbackFxaaForMsaa } from '../core/gpuProfile.js';
 import { quantizeMsaaDrsScale } from '../core/gpuBudgets.js';
 import { KawaseBloomPass } from './kawaseBloom.js';

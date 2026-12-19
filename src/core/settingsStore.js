@@ -1,12 +1,6 @@
-import {
-  CONTROL_TUNING_DEFAULTS,
-  DEFAULT_KEY_BINDINGS,
-  PRESETS,
-  UI_THEME_PRESETS,
-  buildOptimalSettingsForGpuProfile,
-  sanitizeKeyBindings,
-  saveSettings,
-} from './settings.js';
+import { buildOptimalSettingsForGpuProfile, saveSettings } from './settings.js';
+import { DEFAULT_KEY_BINDINGS, sanitizeKeyBindings } from './keyBindings.js';
+import { CONTROL_TUNING_DEFAULTS, PRESETS, UI_THEME_PRESETS } from './settingsSpecs.js';
 import { ARWING_LIVERIES } from './arwingLiveries.js';
 
 const keySet = (s) => Object.freeze(new Set(s.split(' ')));

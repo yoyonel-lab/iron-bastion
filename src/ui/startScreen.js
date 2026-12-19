@@ -1,5 +1,5 @@
 import { CMD } from '../core/commandBus.js';
-import { DEFAULT_KEY_BINDINGS } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS } from '../core/keyBindings.js';
 import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { hasSavedLocalReplay } from '../core/replayFormat.js';

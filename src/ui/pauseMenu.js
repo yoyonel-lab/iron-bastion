@@ -1,4 +1,4 @@
-import { blurActiveControl } from '../core/settings.js';
+import { blurActiveControl } from '../core/keyBindings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE, getSessionCaps, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';

@@ -6,7 +6,7 @@ import {
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 } from '../graphics/GraphicEngine.js';
-import { advanceWaterSwellTime } from '../graphics/waterShaders.js';
+import { advanceWaterSwellTime } from '../graphics/waterUniforms.js';
 import { syncEnemyDamageVisuals as defaultSyncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { updateGRingAnimations as defaultUpdateGRingAnimations } from '../entities/scenery.js';
 

@@ -2,19 +2,16 @@ import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import {
   COMBAT_HITBOX,
-  HIT_ZONE_SPEC,
-  SHIP_HITBOX_PARTS,
   createOOBBox,
   createShipCompoundObb,
-  forEachBossHitbox,
-  forEachEnemyHitbox,
   forEachObstacleHitbox,
-  getObstacleClassSpec,
-  isObstacleReachable,
   obbIntersectsObb,
   obbIntersectsYawBox,
   updateShipCompoundFromQuats,
 } from '../physics/geometry.js';
+import { SHIP_HITBOX_PARTS, forEachBossHitbox } from '../physics/entityHitboxes.js';
+import { HIT_ZONE_SPEC, forEachEnemyHitbox } from '../physics/enemyHitboxes.js';
+import { getObstacleClassSpec, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { FIXED_DT, clamp } from '../core/math.js';
 import { createWaterFootprintDebug } from './waterFootprintDebug.js';
 

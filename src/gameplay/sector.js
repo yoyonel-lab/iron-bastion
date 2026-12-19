@@ -3,8 +3,7 @@ import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
-import { SCENERY_BROADPHASE } from '../physics/entityHitboxes.js';
-import { isObstacleReachable } from '../physics/geometry.js';
+import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 

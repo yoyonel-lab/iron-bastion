@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clipTrianglesByPlaneY, fitMultiObbFromTriangles } from '../core/obbFitter.js';
-import { CORRIDOR_MAX_REACH_Y } from '../physics/geometry.js';
+import { CORRIDOR_MAX_REACH_Y } from '../physics/sceneryHitboxSpecs.js';
 import { createOffshoreOilRig } from './scenery.js';
 import { createCanyonBridge, createDesertButte, createRiverBoulder } from './canyonScenery.js';
 import {

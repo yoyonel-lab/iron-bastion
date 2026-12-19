@@ -25,6 +25,8 @@ import { attachBossAutoHitboxes } from '../src/entities/bossHitboxes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTITY_HITBOXES_PATH = path.join(ROOT, 'src/physics/entityHitboxes.js');
+const ENEMY_HITBOXES_PATH = path.join(ROOT, 'src/physics/enemyHitboxes.js');
+const SCENERY_HITBOXES_PATH = path.join(ROOT, 'src/physics/sceneryHitboxSpecs.js');
 const GEOMETRY_PATH = path.join(ROOT, 'src/physics/geometry.js');
 const CHECK_ONLY = process.argv.includes('--check');
 
@@ -172,27 +174,33 @@ entitySrc = replaceBlock(
 );
 entitySrc = replaceBlock(
   entitySrc,
+  /export const BOSS_AUTO_HITBOXES = Object\.freeze\(\{[\s\S]*?\n\}\);/,
+  formatBossAutoHitboxesBlock(bossProfiles),
+  'BOSS_AUTO_HITBOXES'
+);
+
+let scenerySrc = fs.readFileSync(SCENERY_HITBOXES_PATH, 'utf8');
+const origScenerySrc = scenerySrc;
+scenerySrc = replaceBlock(
+  scenerySrc,
   /export const SCENERY_BROADPHASE = Object\.freeze\(\{[\s\S]*?\n\}\);/,
   formatSceneryBroadBlock(sceneryRes.broadphase),
   'SCENERY_BROADPHASE'
 );
-entitySrc = replaceBlock(
-  entitySrc,
+scenerySrc = replaceBlock(
+  scenerySrc,
   /export const SCENERY_HITBOX_PROFILES = Object\.freeze\(\{[\s\S]*?\n\}\);/,
   formatSceneryProfilesBlock(sceneryRes.profiles),
   'SCENERY_HITBOX_PROFILES'
 );
-entitySrc = replaceBlock(
-  entitySrc,
+
+let enemySrc = fs.readFileSync(ENEMY_HITBOXES_PATH, 'utf8');
+const origEnemySrc = enemySrc;
+enemySrc = replaceBlock(
+  enemySrc,
   /export const ENEMY_HITBOXES = Object\.freeze\(\{[\s\S]*?\n\}\);/,
   formatEnemyHitboxesBlock(enemyProfiles),
   'ENEMY_HITBOXES'
-);
-entitySrc = replaceBlock(
-  entitySrc,
-  /export const BOSS_AUTO_HITBOXES = Object\.freeze\(\{[\s\S]*?\n\}\);/,
-  formatBossAutoHitboxesBlock(bossProfiles),
-  'BOSS_AUTO_HITBOXES'
 );
 
 const geoSrc = fs.readFileSync(GEOMETRY_PATH, 'utf8');
@@ -204,13 +212,11 @@ const nextGeoSrc = replaceBlock(
 );
 
 if (CHECK_ONLY) {
-  const {
-    SHIP_HITBOX_PARTS: liveShip,
-    ENEMY_HITBOXES: liveEnemies,
-    SCENERY_HITBOX_PROFILES: liveScenery,
-    SCENERY_BROADPHASE: liveSceneryBroad,
-    BOSS_AUTO_HITBOXES: liveBosses,
-  } = await import('../src/physics/entityHitboxes.js');
+  const { SHIP_HITBOX_PARTS: liveShip, BOSS_AUTO_HITBOXES: liveBosses } =
+    await import('../src/physics/entityHitboxes.js');
+  const { ENEMY_HITBOXES: liveEnemies } = await import('../src/physics/enemyHitboxes.js');
+  const { SCENERY_HITBOX_PROFILES: liveScenery, SCENERY_BROADPHASE: liveSceneryBroad } =
+    await import('../src/physics/sceneryHitboxSpecs.js');
   const { SHIP_HITBOX: liveShipBroad } = await import('../src/physics/geometry.js');
   const stripEnemy = (obj) =>
     Object.fromEntries(
@@ -259,6 +265,8 @@ if (CHECK_ONLY) {
 }
 
 if (entitySrc !== origEntitySrc) fs.writeFileSync(ENTITY_HITBOXES_PATH, entitySrc, 'utf8');
+if (scenerySrc !== origScenerySrc) fs.writeFileSync(SCENERY_HITBOXES_PATH, scenerySrc, 'utf8');
+if (enemySrc !== origEnemySrc) fs.writeFileSync(ENEMY_HITBOXES_PATH, enemySrc, 'utf8');
 if (nextGeoSrc !== geoSrc) fs.writeFileSync(GEOMETRY_PATH, nextGeoSrc, 'utf8');
 console.log(
   `[hitboxes:sync] Synced ${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery + ${Object.keys(bossProfiles).length} boss multi-OBB profiles in ${elapsedMs} ms.`

@@ -1,5 +1,5 @@
 import { clamp } from '../core/math.js';
-import { DEFAULT_KEY_BINDINGS } from '../core/settings.js';
+import { DEFAULT_KEY_BINDINGS } from '../core/keyBindings.js';
 
 const _steer = { x: 0, y: 0 };
 const _stickOut = { knobX: 0, knobY: 0, x: 0, y: 0 };

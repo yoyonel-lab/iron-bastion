@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { BOSS_BEAM_SPEC, GRING_SPEC } from '../core/worldSpecs.js';
-import { SHIP_HITBOX_PARTS, emitSceneryHitboxes } from './entityHitboxes.js';
-export * from './entityHitboxes.js';
-export { hasReachableObstacleHitbox as isObstacleReachable } from './entityHitboxes.js';
+import { SHIP_HITBOX_PARTS } from './entityHitboxes.js';
+import { emitSceneryHitboxes } from './sceneryHitboxSpecs.js';
 
 export const SHIP_HITBOX = Object.freeze({ cx: 0, cy: 0.51, cz: -0.74, hx: 2.75, hy: 0.9, hz: 3.37 });
 export const COMBAT_HITBOX = Object.freeze({

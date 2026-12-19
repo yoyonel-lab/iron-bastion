@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
-import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
+import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
   buildLoftedHull as loft,
   applyMetricBoxUvs,

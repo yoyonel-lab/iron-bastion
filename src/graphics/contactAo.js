@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { ARWING_ANCHORS, ARWING_SCALE, CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
-import { ENEMY_HITBOXES } from '../physics/geometry.js';
-import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
+import { ENEMY_HITBOXES } from '../physics/enemyHitboxes.js';
+import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 
 const MAX_SLOTS = 44;
 const [_mat4, _pos, _scale] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Vector3()];

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
-import { getEnemyBroadphaseRadius } from '../physics/geometry.js';
+import { getEnemyBroadphaseRadius } from '../physics/enemyHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';

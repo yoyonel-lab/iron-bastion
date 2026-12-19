@@ -1,13 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {
-  SHIP_HITBOX,
-  SHIP_HITBOX_PARTS,
-  createShipObb,
-  obbIntersectsAabb,
-  updateShipObbFromQuats,
-} from '../src/physics/geometry.js';
+import { SHIP_HITBOX, createShipObb, obbIntersectsAabb, updateShipObbFromQuats } from '../src/physics/geometry.js';
+import { SHIP_HITBOX_PARTS } from '../src/physics/entityHitboxes.js';
 import { computeTemporalTubeAlpha, createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';

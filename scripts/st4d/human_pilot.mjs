@@ -11,7 +11,7 @@ import { getStateCaps } from '../../src/core/gameFsm.js';
 import { REPLAY_FLAG, DEFAULT_HUMAN_PROFILE } from '../../src/core/replay.js';
 import { DECISION_BRANCH, DECISION_FLAG } from '../../src/core/analysisTrace.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../../src/core/worldSpecs.js';
-import { isObstacleReachable } from '../../src/physics/geometry.js';
+import { isObstacleReachable } from '../../src/physics/sceneryHitboxSpecs.js';
 import { SHIP_HITBOX, forEachObstacleHitbox } from '../../src/physics/geometry.js';
 
 const _vPos = new THREE.Vector3();

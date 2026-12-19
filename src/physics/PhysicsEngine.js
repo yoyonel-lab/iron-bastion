@@ -3,6 +3,14 @@ import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
 import { BOSS_BEAM_SPEC, CORRIDOR_BOUNDS, GRING_SPEC } from '../core/worldSpecs.js';
 import * as G from './geometry.js';
+import { forEachBossHitbox } from './entityHitboxes.js';
+import {
+  HIT_ZONE_ROLE,
+  forEachEnemyHitbox,
+  getEnemyBroadphaseRadius,
+  getEnemyHitboxProfile,
+} from './enemyHitboxes.js';
+import { OBSTACLE_CLASS, getObstacleClassSpec } from './sceneryHitboxSpecs.js';
 
 const SWEEP_STEPS = [0.25, 0.5, 0.75, 1.0];
 const MTV_SKIN = 0.05;
@@ -16,10 +24,10 @@ const eq4 = (a, i, q) => q.x === a[i] && q.y === a[i + 1] && q.z === a[i + 2] &&
 const set3 = (a, i, v) => ((a[i] = v.x), (a[i + 1] = v.y), (a[i + 2] = v.z));
 const set4 = (a, i, q) => ((a[i] = q.x), (a[i + 1] = q.y), (a[i + 2] = q.z), (a[i + 3] = q.w));
 const makeObsHit = () => {
-  const c = G.OBSTACLE_CLASS.HEAVY_STRUCTURE;
+  const c = OBSTACLE_CLASS.HEAVY_STRUCTURE;
   const o = {
     obsClass: c,
-    spec: G.getObstacleClassSpec(c),
+    spec: getObstacleClassSpec(c),
     shipPartId: null,
     shipPartGroup: null,
     shipPartDamageScale: 1,
@@ -76,14 +84,14 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
   }
 
   const _obsCtx = { hit: false, compound: null, outHit: null };
-  function onObstacleHitbox(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = G.OBSTACLE_CLASS.HEAVY_STRUCTURE) {
+  function onObstacleHitbox(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) {
     const { compound, outHit: o } = _obsCtx;
     if (!G.obbIntersectsYawBox(compound.broad, cx, cy, cz, hx, hy, hz, rotY)) return;
     for (const part of compound.parts) {
       if (!part.active || !G.obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) continue;
       if (_obsCtx.hit && dmg <= o.dmg && (dmg !== o.dmg || _mtv.pen <= o.pen)) continue;
       _obsCtx.hit = true;
-      Object.assign(o, { dmg, obsClass, spec: G.getObstacleClassSpec(obsClass), cx, cy, cz, hx, hy, hz });
+      Object.assign(o, { dmg, obsClass, spec: getObstacleClassSpec(obsClass), cx, cy, cz, hx, hy, hz });
       Object.assign(o, { shipPartId: part.id, shipPartGroup: part.group, shipPartDamageScale: part.damageScale });
       Object.assign(o, { nx: _mtv.nx, ny: _mtv.ny, nz: _mtv.nz, pen: _mtv.pen });
       recordHit(part);
@@ -130,7 +138,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
       s.physTiltX = clamp((s.physTiltX || 0) - 0.14, -0.3, 0.3);
       return;
     }
-    const amp = hit.obsClass === G.OBSTACLE_CLASS.FOLIAGE_CANOPY ? 0.14 : 0.1;
+    const amp = hit.obsClass === OBSTACLE_CLASS.FOLIAGE_CANOPY ? 0.14 : 0.1;
     s.physTiltZ = clamp((s.physTiltZ || 0) - pushX * amp, -0.24, 0.24);
     s.physTiltX = clamp((s.physTiltX || 0) - amp * 0.75, -0.2, 0.2);
   }
@@ -171,14 +179,14 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     const { prevPos: a, currPos: b } = e;
     const moveSq = a ? a.distanceToSquared(b) : 0;
     const cont = Boolean(a) && moveSq < 100;
-    if (!G.getEnemyHitboxProfile(e)) return cont ? testSeg(a, b, e.radius) : testSph(b, e.radius);
-    const r = G.getEnemyBroadphaseRadius(e);
+    if (!getEnemyHitboxProfile(e)) return cont ? testSeg(a, b, e.radius) : testSph(b, e.radius);
+    const r = getEnemyBroadphaseRadius(e);
     if (!(cont ? segHit(shipObb, a, b, r) : sphHit(shipObb, b, r))) return false;
-    if (G.forEachEnemyHitbox(e, testObb, b, e.currQuat)) return true;
+    if (forEachEnemyHitbox(e, testObb, b, e.currQuat)) return true;
     return (
       cont &&
       moveSq > 0.25 &&
-      G.forEachEnemyHitbox(e, testObb, _swObs.addVectors(a, b).multiplyScalar(0.5), e.currQuat)
+      forEachEnemyHitbox(e, testObb, _swObs.addVectors(a, b).multiplyScalar(0.5), e.currQuat)
     );
   }
   const writeHit = (o, { prevPos: a, currPos: b }, t, extra) => {
@@ -192,7 +200,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     Object.assign(o, extra);
   };
   const _ray = { p0: null, p1: null, b: null, bestT: Infinity, best: null, bestVuln: false };
-  const _bossBest = { id: null, kind: null, role: G.HIT_ZONE_ROLE.ARMOR, targetRef: null };
+  const _bossBest = { id: null, kind: null, role: HIT_ZONE_ROLE.ARMOR, targetRef: null };
   const resetRay = (p, b = null) =>
     Object.assign(_ray, { p0: p.prevPos, p1: p.currPos, b, bestT: Infinity, best: null, bestVuln: false });
   function onEnemyRay(obb, part) {
@@ -209,14 +217,14 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     if (out) out.hit = false;
     if (e?.dying || e?.lifeState === LIFE_STATE.DYING) return false;
     const m = G.COMBAT_HITBOX.playerBoltEnemyMargin;
-    if (!sphSeg(p.prevPos, p.currPos, e.currPos, G.getEnemyBroadphaseRadius(e) + m)) return false;
-    if (!G.getEnemyHitboxProfile(e)) {
+    if (!sphSeg(p.prevPos, p.currPos, e.currPos, getEnemyBroadphaseRadius(e) + m)) return false;
+    if (!getEnemyHitboxProfile(e)) {
       if (!sphSeg(p.prevPos, p.currPos, e.currPos, e.radius + m)) return false;
-      if (out) writeHit(out, p, 1, { partId: 'body', role: G.HIT_ZONE_ROLE.BODY, damageMul: 1.0 });
+      if (out) writeHit(out, p, 1, { partId: 'body', role: HIT_ZONE_ROLE.BODY, damageMul: 1.0 });
       return true;
     }
     resetRay(p);
-    G.forEachEnemyHitbox(e, onEnemyRay);
+    forEachEnemyHitbox(e, onEnemyRay);
     if (!_ray.best) return false;
     if (out)
       writeHit(out, p, _ray.bestT, { partId: _ray.best.id, role: _ray.best.role, damageMul: _ray.best.damageMul });
@@ -234,7 +242,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
   }
   function onBossRay(obb, meta) {
     if (meta.kind === 'core' && _ray.b.subPhase !== 'B') return false;
-    const vuln = meta.role !== G.HIT_ZONE_ROLE.ARMOR;
+    const vuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
     const t = segT(obb, _ray.p0, _ray.p1, vuln ? 0.42 : 0.14);
     if (t >= 0 && (t < _ray.bestT - 0.008 || (Math.abs(t - _ray.bestT) <= 0.008 && vuln && !_ray.bestVuln))) {
       ((_ray.bestT = t), (_ray.best = _bossBest), (_ray.bestVuln = vuln));
@@ -246,7 +254,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     if (out) out.hit = false;
     if (!b?.root) return false;
     resetRay(p, b);
-    G.forEachBossHitbox(b, onBossRay);
+    forEachBossHitbox(b, onBossRay);
     _ray.b = null;
     if (!_ray.best) return false;
     if (out) writeHit(out, p, _ray.bestT, _bossBest);
@@ -264,7 +272,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     if (!b?.isSerpentine) return false;
     syncShipObb();
     Object.assign(_boa, { matched: false, out });
-    G.forEachBossHitbox(b, onBoaPhys);
+    forEachBossHitbox(b, onBoaPhys);
     return ((_boa.out = null), _boa.matched);
   }
   return Object.assign(

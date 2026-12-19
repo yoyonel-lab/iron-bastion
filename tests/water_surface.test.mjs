@@ -29,10 +29,10 @@ import {
   advanceWaterSwellTime,
   syncWaterShaderUniforms,
   syncWaterSwellSettings,
-  createRadialCollarGeometry,
   createWaterCollarMaterial,
   createWakeRibbonMaterial,
 } from '../src/graphics/waterShaders.js';
+import { createRadialCollarGeometry } from '../src/graphics/waterCollar.js';
 import { createWaterVfx } from '../src/graphics/waterVfx.js';
 import { createWaterFootprintDebug, computeDebrisFootprintXZ } from '../src/graphics/waterFootprintDebug.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';

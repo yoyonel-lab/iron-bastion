@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { COMBAT_HITBOX, HIT_ZONE_ROLE } from '../physics/geometry.js';
+import { COMBAT_HITBOX } from '../physics/geometry.js';
+import { HIT_ZONE_ROLE } from '../physics/enemyHitboxes.js';
 import { ENEMY_DEATH_MODE, applyEnemyPartHit, resolveEnemyDeathMode } from './enemyDamage.js';
 
 const _vA = new THREE.Vector3();

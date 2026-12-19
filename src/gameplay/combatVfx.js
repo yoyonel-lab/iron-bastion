@@ -4,7 +4,8 @@ import { nextVfxRandom } from '../core/rng.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 import { ARWING_SCALE } from '../core/worldSpecs.js';
-import { computeOobAabbExtents, forEachEnemyHitbox } from '../physics/geometry.js';
+import { computeOobAabbExtents } from '../physics/geometry.js';
+import { forEachEnemyHitbox } from '../physics/enemyHitboxes.js';
 import { SHIP_PART_SPECS } from './shipDamage.js';
 import { acquireBolt } from './combatProjectiles.js';
 

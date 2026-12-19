@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FIXED_DT } from '../src/core/math.js';
 import { SIM_EVENT } from '../src/core/outbox.js';
-import { OBSTACLE_CLASS } from '../src/physics/geometry.js';
+import { OBSTACLE_CLASS } from '../src/physics/sceneryHitboxSpecs.js';
 import {
   SHIP_PART_IDS,
   SHIP_PART_SPECS,

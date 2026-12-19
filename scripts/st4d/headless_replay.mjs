@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
-import { isObstacleReachable } from '../../src/physics/geometry.js';
+import { isObstacleReachable } from '../../src/physics/sceneryHitboxSpecs.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
 import { encodeSt4dTelemetryBinary } from '../../docs/.vitepress/theme/utils/st4dTelemetryCodec.js';
 import { createHeadlessGame, installProbeShip, seedMathRandom } from './bootstrap.mjs';

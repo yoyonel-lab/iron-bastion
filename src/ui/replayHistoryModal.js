@@ -1,5 +1,5 @@
 import { checkSimVersionCompat } from '../core/replayFormat.js';
-import { blurActiveControl } from '../core/settings.js';
+import { blurActiveControl } from '../core/keyBindings.js';
 
 const SECTOR_SHORT = Object.freeze({ 1: 'SEC-01 · CORRIDOR', 2: 'SEC-02 · CANYON', 3: 'SEC-03 · AMAZON' });
 const pad2 = (n) => String(n).padStart(2, '0');

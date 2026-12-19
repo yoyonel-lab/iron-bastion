@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { sampleWaterSwell } from '../core/waterSurface.js';
-import { computeEnemyWingFlap } from '../physics/geometry.js';
+import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import {
@@ -10,7 +10,7 @@ import {
   DEBUG_THIRD_CAM_MAX_Z,
   computeRingProximity,
 } from '../core/worldSpecs.js';
-import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 import { applyRingInfusionToShip, updateArwingVisuals, updateSpeedLines } from './arwingVisuals.js';
 

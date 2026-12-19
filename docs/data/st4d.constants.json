@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 323,
+        "line": 129,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 324,
+        "line": 130,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2751,7 +2751,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 238,
+          "line": 237,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2761,7 +2761,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 238,
+          "line": 237,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2770,7 +2770,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 244,
+          "line": 243,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2780,7 +2780,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 244,
+          "line": 243,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2789,7 +2789,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 248,
+          "line": 247,
           "expr": "t >= state.phase1Duration - 3.0"
         },
         "value": 3
@@ -2798,7 +2798,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 75,
+          "line": 74,
           "expr": "resetJungleCorridor(plateauHeight = 14.0)"
         },
         "value": 14
@@ -2906,7 +2906,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatVfx.js",
-        "line": 188,
+        "line": 189,
         "expr": "const life = big ? 0.8 : silent ? 0.34 : 0.55;"
       },
       "big": 0.8,
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 945,
+        "line": 435,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
