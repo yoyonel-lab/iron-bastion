@@ -10,6 +10,7 @@ export const BOOT_PREFETCH_SPEC = Object.freeze({
   threeSource: './vendor/three/',
   giBinUrl: 'assets/gi/sectors.gi.bin',
   aoUv2BinUrl: 'assets/ao/uv2.bin',
+  aoBentBinUrl: 'assets/ao/bent.bin',
   phase1MidiUrl: 'assets/bgm/level1.mid',
   campaignReplayUrl: 'replays/campaign.ibr2',
   cloudPanoUrl: 'assets/clouds/sky-clouds-pano.webp',
@@ -64,6 +65,7 @@ export function prefetchBootAssets(
         .catch(() => null);
     win.__GI_PREBAKED_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.giBinUrl);
     win.__AO_UV2_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoUv2BinUrl);
+    win.__AO_BENT_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoBentBinUrl);
     win.__PHASE1_MIDI_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.phase1MidiUrl);
     const p = new URLSearchParams(win.location?.search || '');
     if (!p.get('replay') && p.get('capture') !== '1' && p.get('noattract') !== '1') {

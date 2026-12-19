@@ -180,6 +180,7 @@
  * @typedef {Window & typeof globalThis & {
  *   __PROC_TEX_W1_PROMISE__?: { size: number, promise: Promise<any> },
  *   __AO_UV2_PROMISE__?: Promise<any>,
+ *   __AO_BENT_PROMISE__?: Promise<any>,
  *   __CLOUD_PANO_PRELOAD__?: any,
  *   __GI_PREBAKED_PROMISE__?: Promise<any>
  * }} WindowExtended

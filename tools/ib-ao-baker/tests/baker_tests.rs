@@ -7,7 +7,7 @@ use std::io::Cursor;
 use ib_ao_baker::{
     AoModelDefaults, BakerError, IBAO_MAGIC, IBAO_VERSION, TriangleBvh,
     build_cosine_hemisphere_dirs, decode_bake_batch, encode_grayscale_webp_lossless,
-    flip_vertical_l8, run_bake_batch,
+    encode_octahedral_i16, flip_vertical_l8, run_bake_batch,
 };
 use image_webp::WebPDecoder;
 
@@ -175,6 +175,12 @@ fn determinism_and_webp_roundtrip_and_occlusion() {
     let rraw = run_bake_batch(&batch, &draw, Some(true), Some(2)).expect("bake raw");
 
     assert_eq!(r1.atlases[0].bytes_written, r4.atlases[0].bytes_written);
+    assert_eq!(
+        r1.atlases[0].members[0].bent_oct_b64, r4.atlases[0].members[0].bent_oct_b64,
+        "jobs=1 vs jobs=4 bent normals must be bit-exact"
+    );
+    // 2 triangles * 3 vertices * 4 bytes = 24 raw bytes -> 32 base64 chars
+    assert_eq!(r1.atlases[0].members[0].bent_oct_b64.len(), 32);
     let webp1 = fs::read(d1.join("test_atlas_ao.webp")).unwrap();
     let webp4 = fs::read(d4.join("test_atlas_ao.webp")).unwrap();
     assert_eq!(webp1, webp4, "jobs=1 vs jobs=4 WebP must be bit-exact");
@@ -250,4 +256,37 @@ fn malformed_inputs_return_err_without_panics() {
     // WebP size validation without panic
     assert!(encode_grayscale_webp_lossless(&[0u8; 4], 0).is_err());
     assert!(encode_grayscale_webp_lossless(&[0u8; 3], 2).is_err());
+}
+
+fn decode_octahedral_i16(ix: i16, iy: i16) -> [f64; 3] {
+    let x = f64::from(ix) / 32767.0;
+    let y = f64::from(iy) / 32767.0;
+    let z = 1.0 - x.abs() - y.abs();
+    let t = (-z).max(0.0);
+    let vx = x + if x >= 0.0 { -t } else { t };
+    let vy = y + if y >= 0.0 { -t } else { t };
+    let len = vx.hypot(vy).hypot(z);
+    [vx / len, vy / len, z / len]
+}
+
+#[test]
+fn octahedral_i16_roundtrip_and_sentinel_guard() {
+    let dirs = [
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [-0.577_35, 0.577_35, -0.577_35],
+        [0.3, -0.4, 0.866_025],
+    ];
+    for d in dirs {
+        let oct = encode_octahedral_i16(d);
+        assert_ne!(oct, [0, 0], "sentinel (0,0) must never be emitted");
+        let rec = decode_octahedral_i16(oct[0], oct[1]);
+        let dot = d[0] * rec[0] + d[1] * rec[1] + d[2] * rec[2];
+        assert!(
+            dot > 0.9999,
+            "octahedral roundtrip error for {d:?}: dot={dot}"
+        );
+    }
 }

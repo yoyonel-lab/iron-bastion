@@ -7,7 +7,7 @@ pub mod protocol;
 
 pub use baker::{
     AtlasBakeReport, BakeReport, MemberBakeReport, bake_atlas_bytes, build_cosine_hemisphere_dirs,
-    encode_grayscale_webp_lossless, flip_vertical_l8, run_bake_batch,
+    encode_grayscale_webp_lossless, encode_octahedral_i16, flip_vertical_l8, run_bake_batch,
 };
 pub use bvh::TriangleBvh;
 pub use error::BakerError;

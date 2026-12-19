@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { getPrecomputedAoUv2 } from './aoUv2Binary.js';
+import { getPrecomputedAoBent } from './aoBentBinary.js';
 
 /** Must stay strictly below minimum valid UV2 u-coordinate (`rx + (gutterPx / size) * rw`) so unbound (0,0) falls back to vertex AO. */
 export const BAKED_AO_UV_GATE_MIN = 0.0005;
@@ -427,6 +428,25 @@ function writeChartUvs(ch, box, tris, uvArrs, ppm, invPack, rect) {
   }
 }
 
+function tryApplyPrecomputedAoBent(geos, normGeos, entityId, size, expectedHash = null) {
+  const cached = getPrecomputedAoBent(entityId);
+  if (!cached || cached.vertCounts.length !== normGeos.length) return false;
+  for (let gi = 0; gi < normGeos.length; gi++) {
+    if ((normGeos[gi]?.attributes?.position?.count || 0) !== cached.vertCounts[gi]) return false;
+  }
+  const gh = expectedHash || hashAoAtlasGeometry(geos, size);
+  if (gh !== cached.geomHash) return false;
+  for (let gi = 0; gi < normGeos.length; gi++) {
+    if (normGeos[gi]?.attributes?.position) {
+      normGeos[gi].setAttribute(
+        'aBentOct',
+        new THREE.Int16BufferAttribute(new Int16Array(cached.bentArrays[gi]), 2, true)
+      );
+    }
+  }
+  return true;
+}
+
 /**
  * Applies precomputed `IBUV` UV2 arrays in O(V) copy time.
  * Validates both `vertCounts` (O(1)) and `geomHash` (FNV-1a, < 0.5 ms) so stale binaries never apply silently.
@@ -446,6 +466,7 @@ function tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize) {
       );
     }
   }
+  tryApplyPrecomputedAoBent(geos, normGeos, entityId, size, cached.geomHash);
   return {
     tris: null,
     charts: null,
@@ -513,6 +534,8 @@ export function unwrapAoAtlasGeometries(
       normGeos[gi].setAttribute('aAoUv', new THREE.Float32BufferAttribute(uvArrs[gi], 2));
     }
   }
+  const geomHash = hashAoAtlasGeometry(geos, size);
+  if (!skipUv2Cache && entityId) tryApplyPrecomputedAoBent(geos, normGeos, entityId, size, geomHash);
   return {
     tris,
     charts,
@@ -521,7 +544,7 @@ export function unwrapAoAtlasGeometries(
     ppm: +ppm.toFixed(2),
     exactPpm: ppm,
     cmPerPx: +(100 / ppm).toFixed(1),
-    geomHash: hashAoAtlasGeometry(geos, size),
+    geomHash,
     fromCache: false,
   };
 }

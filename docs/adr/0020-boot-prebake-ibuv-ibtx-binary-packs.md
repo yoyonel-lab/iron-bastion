@@ -42,9 +42,9 @@ L'essai initial en WebP lossy `-q 92` a introduit des étincelles spéculaires G
 
 - **`.htaccess`** : `AddType application/octet-stream .bin .ibr2 .ibtx` et `Cache-Control "public, max-age=3600, stale-while-revalidate=86400"` sur `\.(bin|ibr2|ibtx|mid|json|webp|png|woff2)(\.(br|gz))?$`.
 - **Verrous CI (`qa-static` & `task boot:budget`)** :
-  - `task ao:bake:check` vérifie `assets/ao/uv2.bin` (SHA-256, `geomHash`, `vertCounts`, `hintPpm`).
+  - `task ao:bake:check` vérifie `assets/ao/uv2.bin` (`IBUV` v1) et `assets/ao/bent.bin` (`IBBN` v1, `#177` — Bent Normals `SNorm16×2`, `254.0 KB` brut / `147.5 KB` `.br`, SHA-256, `geomHash`, `vertCounts`, `hintPpm`).
   - `task tex:bake:check` vérifie `assets/textures/proc/*.ibtx` et `manifest.json` (`sha256`, taille disque, intégrité `decodeIbtxPack`, `rawSha256` source) **sans exiger `cwebp` en CI** (`cwebp` requis en local pour `task tex:bake` uniquement).
-  - `scripts/check_boot_budgets.mjs` mesure les fichiers réels sur disque dans `dist/` (`aoUv2BinBrotliMaxKB = 165`, `procTexWave1_256MaxKB = 490`, `procTexWave1_128MaxKB = 200`, `totalBrotliMaxKB = 1220`).
+  - `scripts/check_boot_budgets.mjs` mesure les fichiers réels sur disque dans `dist/` (`aoUv2BinBrotliMaxKB = 165`, `aoBentBinBrotliMaxKB = 165`, `procTexWave1_256MaxKB = 490`, `procTexWave1_128MaxKB = 200`, `totalBrotliMaxKB = 1380` — relevé de `1220` lors de l'ajout `IBBN` v1 `#177`, `1 323.5 KB` mesurés).
 
 ## 3. Compromis (Tradeoffs)
 

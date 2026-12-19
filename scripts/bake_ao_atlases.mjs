@@ -21,6 +21,7 @@ import {
   extractAtlasTriangles,
 } from '../src/graphics/aoAtlasUnwrapper.js';
 import { encodeAoUv2Binary, decodeAoUv2Binary } from '../src/graphics/aoUv2Binary.js';
+import { encodeAoBentBinary, decodeAoBentBinary, encodeOctahedralI16 } from '../src/graphics/aoBentBinary.js';
 import { encodeIbaoBatch, resolveMemberBvhMapping } from './lib/ao_ibao_encoder.mjs';
 import { BAKED_AO_MODEL_PARAMS, buildCosineHemisphereDirs, evalBakedAoFromSums } from '../src/graphics/aoBaker.js';
 import {
@@ -58,9 +59,11 @@ const OUT_DIR = workerData?.outDir || (outDirArg ? path.resolve(outDirArg) : pat
 const MANIFEST_PATH = path.join(OUT_DIR, 'manifest.json');
 const UV2_BIN_FILE = 'uv2.bin';
 const UV2_BIN_PATH = path.join(OUT_DIR, UV2_BIN_FILE);
+const BENT_BIN_FILE = 'bent.bin';
+const BENT_BIN_PATH = path.join(OUT_DIR, BENT_BIN_FILE);
 
 /** Bump whenever sampling/curve/denoise/dilation/unwrapper algorithm changes so `ao:bake:check` catches stale atlases. */
-const BAKE_PIPELINE_VERSION = 5;
+const BAKE_PIPELINE_VERSION = 6;
 const AO_BAKE_DEFAULTS = Object.freeze({
   ...BAKED_AO_MODEL_PARAMS,
   dilatePasses: 4,
@@ -812,6 +815,7 @@ function prepareRustMemberJob(atlasSpec, member, mats) {
         return new Float32Array(g.attributes.aAoUv.array);
       }),
     },
+    geos,
     metaBase: {
       id: member.entityId,
       subRect: member.subRect,
@@ -896,7 +900,46 @@ function runRustBake(binPath, specIndices, mats, explicitJobs) {
     bakeMs: perAtlasMs,
   }));
   const uv2Entries = preparedAtlases.flatMap((pa) => pa.members.map((pm) => pm.uv2Entry));
-  return { rows, jobsUsed: report.jobs, uv2Entries };
+  const bentEntries = preparedAtlases.flatMap((pa, aIdx) =>
+    pa.members.map((pm, mIdx) => buildBentEntryFromReport(pm, report.atlases[aIdx]?.members[mIdx]))
+  );
+  return { rows, jobsUsed: report.jobs, uv2Entries, bentEntries };
+}
+
+function buildBentEntryFromReport(pm, mReport) {
+  const bentArrays = pm.geos.map((e) => {
+    const g = e?.geometry || e;
+    const norm = g?.attributes?.normal;
+    const count = g?.attributes?.position?.count || 0;
+    const arr = new Int16Array(count * 2);
+    if (norm) {
+      const na = norm.array;
+      for (let i = 0; i < count; i++) {
+        encodeOctahedralI16(na[i * 3], na[i * 3 + 1], na[i * 3 + 2], arr, i * 2);
+      }
+    }
+    return arr;
+  });
+  if (mReport?.bentOctB64) {
+    const raw = Buffer.from(mReport.bentOctB64, 'base64');
+    const src = new Int16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
+    for (let ti = 0; ti < pm.tris.length; ti++) {
+      const tri = pm.tris[ti];
+      const dst = bentArrays[tri.gi];
+      if (!dst) continue;
+      for (let k = 0; k < 3; k++) {
+        const si = (ti * 3 + k) * 2;
+        const di = (tri.vi + k) * 2;
+        dst[di] = src[si];
+        dst[di + 1] = src[si + 1];
+      }
+    }
+  }
+  return {
+    entityId: pm.entityId,
+    geomHash: pm.uv2Entry.geomHash,
+    bentArrays,
+  };
 }
 
 function verifyAtlasEntry(atlasSpec, manifest, mats) {
@@ -1108,6 +1151,57 @@ function verifyUv2Binary(manifest, mats) {
   return null;
 }
 
+function buildAndWriteBentBinary(entries) {
+  const buf = encodeAoBentBinary(entries);
+  fs.writeFileSync(BENT_BIN_PATH, Buffer.from(buf));
+  return {
+    bentFile: BENT_BIN_FILE,
+    bentBytes: buf.byteLength,
+    bentSha256: sha256File(BENT_BIN_PATH),
+    entries,
+  };
+}
+
+function verifyBentMember(decoded, spec, member, mats) {
+  const rec = decoded.get(member.entityId);
+  if (!rec) return `Bent binary missing entity '${member.entityId}'`;
+  const geos = member.buildGeos(mats);
+  const expectedHash = hashAoAtlasGeometry(geos, spec.size);
+  if (rec.geomHash !== expectedHash) {
+    return `Bent binary geometry drift on ${member.entityId}: bin=${rec.geomHash}, live=${expectedHash}`;
+  }
+  if (rec.vertCounts.length !== geos.length) {
+    return `Bent binary geo count drift on ${member.entityId}: bin=${rec.vertCounts.length}, live=${geos.length}`;
+  }
+  for (let i = 0; i < geos.length; i++) {
+    const g = geos[i]?.geometry || geos[i];
+    const vc = g?.attributes?.position?.count || 0;
+    if (rec.vertCounts[i] !== vc) {
+      return `Bent binary vertex count drift on ${member.entityId}[${i}]: bin=${rec.vertCounts[i]}, live=${vc}`;
+    }
+  }
+  return null;
+}
+
+function verifyBentBinary(manifest, mats) {
+  if (!fs.existsSync(BENT_BIN_PATH)) return `Missing precomputed Bent binary ${BENT_BIN_FILE}`;
+  const actualSha = sha256File(BENT_BIN_PATH);
+  if (manifest.bentSha256 !== actualSha) {
+    return `Bent binary checksum drift: manifest=${manifest.bentSha256}, disk=${actualSha}`;
+  }
+  const decoded = decodeAoBentBinary(fs.readFileSync(BENT_BIN_PATH));
+  if (decoded.size !== ENTITY_BAKE_LIST.length) {
+    return `Bent binary entity count drift: bin=${decoded.size}, live=${ENTITY_BAKE_LIST.length}`;
+  }
+  for (const spec of AO_ATLAS_SPECS) {
+    for (const member of spec.members) {
+      const err = verifyBentMember(decoded, spec, member, mats);
+      if (err) return err;
+    }
+  }
+  return null;
+}
+
 function runCheckMode(mats) {
   if (!fs.existsSync(MANIFEST_PATH)) {
     console.error('[ao:bake:check] Missing assets/ao/manifest.json — run `task ao:bake`');
@@ -1144,8 +1238,13 @@ function runCheckMode(mats) {
     console.error(`[ao:bake:check] ${uv2Err} — run \`task ao:bake\``);
     process.exit(1);
   }
+  const bentErr = verifyBentBinary(manifest, mats);
+  if (bentErr) {
+    console.error(`[ao:bake:check] ${bentErr} — run \`task ao:bake\``);
+    process.exit(1);
+  }
   console.log(
-    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlases / ${ENTITY_BAKE_LIST.length} entities + ${UV2_BIN_FILE} verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 drift/orphans)`
+    `[ao:bake:check] OK (${AO_ATLAS_SPECS.length} atlases / ${ENTITY_BAKE_LIST.length} entities + ${UV2_BIN_FILE} + ${BENT_BIN_FILE} verified, pipeline v${BAKE_PIPELINE_VERSION}, 0 drift/orphans)`
   );
 }
 
@@ -1180,6 +1279,7 @@ async function executeBakeAtlases(specIndices, explicitJobs) {
       rows: res.rows,
       jobs: res.jobsUsed,
       prebuiltUv2: specIndices.length === AO_ATLAS_SPECS.length ? res.uv2Entries : null,
+      prebuiltBent: specIndices.length === AO_ATLAS_SPECS.length ? res.bentEntries : null,
     };
   }
   if (!RAW_ONLY) {
@@ -1207,24 +1307,26 @@ async function main() {
   const tStart = performance.now();
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const specIndices = resolveSelectedIndices();
-  const { rows, jobs, prebuiltUv2 } = await executeBakeAtlases(specIndices, parseExplicitJobs());
+  const { rows, jobs, prebuiltUv2, prebuiltBent } = await executeBakeAtlases(specIndices, parseExplicitJobs());
   const uv2 = buildAndWriteUv2Binary(createMaterialLibrary(createNullTextures(), { value: 0 }), prebuiltUv2);
+  const bent = prebuiltBent ? buildAndWriteBentBinary(prebuiltBent) : null;
   const manifestAtlases = rows.map(({ bakeMs: _ms, ...rest }) => rest);
-  fs.writeFileSync(
-    MANIFEST_PATH,
-    JSON.stringify(
-      {
-        version: 1,
-        pipelineVersion: BAKE_PIPELINE_VERSION,
-        uv2File: uv2.uv2File,
-        uv2Bytes: uv2.uv2Bytes,
-        uv2Sha256: uv2.uv2Sha256,
-        atlases: manifestAtlases,
-      },
-      null,
-      2
-    ) + '\n'
-  );
+  const manifestPayload = {
+    version: 1,
+    pipelineVersion: BAKE_PIPELINE_VERSION,
+    uv2File: uv2.uv2File,
+    uv2Bytes: uv2.uv2Bytes,
+    uv2Sha256: uv2.uv2Sha256,
+    ...(bent
+      ? {
+          bentFile: bent.bentFile,
+          bentBytes: bent.bentBytes,
+          bentSha256: bent.bentSha256,
+        }
+      : {}),
+    atlases: manifestAtlases,
+  };
+  fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifestPayload, null, 2) + '\n');
   const wallSec = ((performance.now() - tStart) / 1000).toFixed(2);
   console.table(rows);
   console.log(

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { ARWING_SCALE } from '../core/worldSpecs.js';
 import { SHIP_HITBOX_PARTS } from '../physics/entityHitboxes.js';
 import { loadPrecomputedAoUv2 } from '../graphics/aoUv2Binary.js';
+import { loadPrecomputedAoBent } from '../graphics/aoBentBinary.js';
 import { stripUnusedBasicAttributes } from '../graphics/gpuResourceManager.js';
 import { createArwingRig } from '../entities/ArwingRig.js';
 import { createWorldArenas } from '../entities/worldArenas.js';
@@ -17,6 +18,7 @@ import {
 export {
   SECTOR_MANIFEST,
   getGRingMaterials,
+  loadPrecomputedAoBent,
   loadPrecomputedAoUv2,
   stripUnusedBasicAttributes,
   syncEnemyDamageVisuals,

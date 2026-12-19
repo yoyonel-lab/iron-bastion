@@ -53,6 +53,48 @@ export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
 
 export const SPECULAR_OCCLUSION_SPEC = Object.freeze({ shadowIndirectSpecFloor: 0.52 });
 
+export const GTSO_SPEC = Object.freeze({
+  formula: 'ATVI-TR-19-01 App.C Eq.34-35 (analytical cone-cone)',
+  percentileU: 0.01,
+  sqrtOneMinusUOverU: Math.sqrt(99),
+  minConeAngleRad: 0.02,
+});
+
+function smoothConeOverlap(d, r1, r2) {
+  if (r1 <= 1e-5) return 0;
+  const denomR2 = Math.max(1 - Math.cos(r2), 1e-4);
+  const maxRatio = r1 >= r2 ? 1 : Math.min(1, (1 - Math.cos(r1)) / denomR2);
+  const rMin = Math.min(r1, r2);
+  const t = Math.max(0, Math.min(1, 1 - Math.max(0, d - Math.abs(r1 - r2)) / (2 * rMin + 1e-5)));
+  return t * t * (3 - 2 * t) * maxRatio;
+}
+
+/**
+ * Pure JS reference mirror of `evalGtsoSpecularOcclusion` GLSL (ATVI-TR-19-01 App. C Eq. 34-35).
+ * Analytically intersects the bent-normal visibility cone (`acos(sqrt(1-ao))`) with the GGX specular lobe cone.
+ */
+export function evalGtsoSpecularOcclusion(nDotV, bentDotR, ao, roughness) {
+  const a = Math.min(1, Math.max(0, Number.isFinite(ao) ? ao : 1));
+  if (a <= 0) return 0;
+  const r = Math.min(1, Math.max(0.0525, Number.isFinite(roughness) ? roughness : 0.5));
+  const nv = Math.min(1, Math.max(0, Number.isFinite(nDotV) ? nDotV : 0));
+  const brRaw = Math.min(1, Math.max(-1, Number.isFinite(bentDotR) ? bentDotR : nv));
+  const s1 = Math.min(1, Math.max(0, (a - 0.95) / 0.05));
+  const w1 = s1 * s1 * (3 - 2 * s1);
+  const br = brRaw + (Math.max(brRaw, nv) - brRaw) * w1;
+  const thetaV = Math.acos(Math.sqrt(Math.max(0, 1 - a)));
+  const thetaR = Math.max(
+    GTSO_SPEC.minConeAngleRad,
+    Math.min(Math.PI * 0.5 - 1e-3, Math.atan(r * r * GTSO_SPEC.sqrtOneMinusUOverU))
+  );
+  const occRaw = smoothConeOverlap(Math.acos(br), thetaV, thetaR);
+  const occRef = Math.max(smoothConeOverlap(Math.acos(nv), Math.PI * 0.5, thetaR), 1e-4);
+  return Math.min(1, Math.max(0, occRaw / occRef));
+}
+
+const GTSO_GLSL = `float _gtsoConeOverlap(float d,float r1,float r2){if(r1<=1e-5)return 0.0;float _mr=r1>=r2?1.0:min(1.0,(1.0-cos(r1))/max(1.0-cos(r2),1e-4));float _t=clamp(1.0-max(0.0,d-abs(r1-r2))/(2.0*min(r1,r2)+1e-5),0.0,1.0);return _t*_t*(3.0-2.0*_t)*_mr;}
+float evalGtsoSpecularOcclusion(float nDotV,float bentDotR,float ao,float rough){float _a=clamp(ao,0.0,1.0);if(_a<=0.0)return 0.0;float _r=clamp(rough,0.0525,1.0),_nv=clamp(nDotV,0.0,1.0),_br0=clamp(bentDotR,-1.0,1.0);float _br=mix(_br0,max(_br0,_nv),smoothstep(0.95,1.0,_a));float _tv=acos(sqrt(max(0.0,1.0-_a))),_tr=clamp(atan(_r*_r*${GTSO_SPEC.sqrtOneMinusUOverU.toFixed(6)}),${GTSO_SPEC.minConeAngleRad.toFixed(4)},1.5698);return clamp(_gtsoConeOverlap(acos(_br),_tv,_tr)/max(_gtsoConeOverlap(acos(_nv),1.5707963,_tr),1e-4),0.0,1.0);}`;
+
 export const MULTI_BOUNCE_AO_SPEC = Object.freeze({
   formula: 'ATVI-TR-19-01 Eq.33 (3-bounce MC cubic)',
   aMul: 2.0404,
@@ -121,25 +163,27 @@ export function syncAoUniforms(settings, aoDebug = null) {
 }
 
 const AO_VERT_PARS = `#include <common>
-attribute float aAoOcc;attribute vec2 aAoUv;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
+uniform float uVertAoIntensity;attribute float aAoOcc;attribute vec2 aAoUv;attribute vec2 aBentOct;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm,vBentNormW;varying float vStaticShadowDist;
+vec3 _decodeOctNormal(vec2 e){vec3 v=vec3(e.xy,1.0-abs(e.x)-abs(e.y));float t=max(-v.z,0.0);v.xy+=vec2(v.x>=0.0?-t:t,v.y>=0.0?-t:t);return normalize(v);}
 #ifdef USE_GI_VERTEX
 varying vec3 vGiIrrad;
 ${PRECOMPUTED_GI_SAMPLE_PARS}
 #endif`;
 
 const AO_VERT_FOG = `#include <fog_vertex>
-vec4 _ssWp=vec4(transformed,1.0);vec3 _ssWn=objectNormal;
+vec4 _ssWp=vec4(transformed,1.0);vec3 _ssWn=objectNormal;vec3 _bnLoc=(abs(aBentOct.x)+abs(aBentOct.y)>1e-5)?_decodeOctNormal(aBentOct):objectNormal;
 #ifdef USE_INSTANCING
-_ssWp=instanceMatrix*_ssWp;_ssWn=mat3(instanceMatrix)*_ssWn;
+_ssWp=instanceMatrix*_ssWp;_ssWn=mat3(instanceMatrix)*_ssWn;_bnLoc=mat3(instanceMatrix)*_bnLoc;
 #endif
-_ssWp=modelMatrix*_ssWp;vStaticShadowPos=_ssWp.xyz;vStaticShadowNorm=normalize(mat3(modelMatrix)*_ssWn);vStaticShadowDist=length(mvPosition.xyz);
+_ssWp=modelMatrix*_ssWp;vStaticShadowPos=_ssWp.xyz;vStaticShadowNorm=normalize(mat3(modelMatrix)*_ssWn);vBentNormW=normalize(mat3(modelMatrix)*mix(_ssWn,_bnLoc,clamp(uVertAoIntensity,0.0,1.0)));vStaticShadowDist=length(mvPosition.xyz);
 #ifdef USE_GI_VERTEX
-vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm):vec3(0.0);
+vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vBentNormW):vec3(0.0);
 #endif`;
 
 const AO_FRAG_PARS = `#include <common>
-uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm;varying float vStaticShadowDist;
+uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm,vBentNormW;varying float vStaticShadowDist;
 ${MULTI_BOUNCE_AO_GLSL}
+${GTSO_GLSL}
 ${STATIC_SHADOW_FRAG_PARS}
 #ifdef USE_GI_VERTEX
 uniform vec4 uGiParams;varying vec3 vGiIrrad;
@@ -184,11 +228,11 @@ ambientOcclusion=clamp(ambientOcclusion*mix(1.0,_macroAo,clamp(uVertAoIntensity*
 #ifdef USE_GI_VERTEX
 if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vGiIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
 #elif defined(USE_GI_FRAG)
-vec3 _flatIndirect=reflectedLight.indirectDiffuse,_giIrrad=vec3(0.0);
+vec3 _flatIndirect=reflectedLight.indirectDiffuse,_giIrrad=vec3(0.0);vec3 _bentGiN=normalize(vBentNormW);
 #ifdef USE_GI_DEBUG
-if(uGiParams.w>0.5){_giIrrad=evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm);if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}}
+if(uGiParams.w>0.5){_giIrrad=evalPrecomputedGi(vStaticShadowPos,_bentGiN);if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}}
 #else
-if(uGiParams.w>0.5&&uGiParams.x>0.001){_giIrrad=evalPrecomputedGi(vStaticShadowPos,vStaticShadowNorm);reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
+if(uGiParams.w>0.5&&uGiParams.x>0.001){_giIrrad=evalPrecomputedGi(vStaticShadowPos,_bentGiN);reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
 #endif
 #endif
 reflectedLight.indirectDiffuse*=evalMultiBounceAo(ambientOcclusion,material.diffuseColor);reflectedLight.directDiffuse*=mix(1.0,ambientOcclusion,0.34);
@@ -199,7 +243,8 @@ clearcoatSpecularDirect *= _directSunVis;clearcoatSpecularIndirect *= ambientOcc
 sheenSpecularIndirect*=ambientOcclusion;
 #endif
 #if defined(USE_ENVMAP)&&defined(STANDARD)
-reflectedLight.indirectSpecular*=computeSpecularOcclusion(saturate(dot(geometryNormal,geometryViewDir)),ambientOcclusion,material.roughness)*_indirectSpecShadowOcc;
+vec3 _bentV=normalize((viewMatrix*vec4(vBentNormW,0.0)).xyz);
+reflectedLight.indirectSpecular*=evalGtsoSpecularOcclusion(saturate(dot(geometryNormal,geometryViewDir)),dot(_bentV,reflect(-geometryViewDir,geometryNormal)),ambientOcclusion,material.roughness)*_indirectSpecShadowOcc;
 #endif`;
 
 export function applyAmbientOcclusion(

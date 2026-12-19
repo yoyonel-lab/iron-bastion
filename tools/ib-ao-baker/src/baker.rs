@@ -23,6 +23,7 @@ struct TexelSample {
 pub struct MemberBakeReport {
     pub id: String,
     pub active_pixels: usize,
+    pub bent_oct_b64: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -49,6 +50,7 @@ struct BakedMember {
     dst_y0: usize,
     active_pixels: usize,
     bytes: Vec<u8>,
+    bent_oct_b64: String,
 }
 
 pub fn build_cosine_hemisphere_dirs(n_rays: u32) -> Vec<[f32; 3]> {
@@ -404,6 +406,166 @@ fn build_member_bvhs(member: &MemberJob) -> Vec<TriangleBvh> {
         .collect()
 }
 
+#[inline]
+fn ign_vertex(p: [f32; 3], n: [f32; 3]) -> f64 {
+    let q = |v: f32| -> u64 { (f64::from(v) * 1000.0).round() as i64 as u64 };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for val in [p[0], p[1], p[2], n[0], n[1], n[2]] {
+        h ^= q(val);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    ((h & 0xffff) as f64) / 65536.0
+}
+
+pub fn encode_octahedral_i16(n: [f64; 3]) -> [i16; 2] {
+    let l1 = n[0].abs() + n[1].abs() + n[2].abs();
+    if l1 <= 1e-8 {
+        return [1, 0];
+    }
+    let mut x = n[0] / l1;
+    let mut y = n[1] / l1;
+    if n[2] < 0.0 {
+        let sx = if x >= 0.0 { 1.0 } else { -1.0 };
+        let sy = if y >= 0.0 { 1.0 } else { -1.0 };
+        let ox = (1.0 - y.abs()) * sx;
+        let oy = (1.0 - x.abs()) * sy;
+        x = ox;
+        y = oy;
+    }
+    let mut ix = (x * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
+    let iy = (y * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
+    if ix == 0 && iy == 0 {
+        ix = 1;
+    }
+    [ix, iy]
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk.first().copied().unwrap_or(0);
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        let idx0 = ((n >> 18) & 0x3f) as usize;
+        let idx1 = ((n >> 12) & 0x3f) as usize;
+        let idx2 = ((n >> 6) & 0x3f) as usize;
+        let idx3 = (n & 0x3f) as usize;
+        out.push(char::from(TABLE.get(idx0).copied().unwrap_or(b'A')));
+        out.push(char::from(TABLE.get(idx1).copied().unwrap_or(b'A')));
+        out.push(if chunk.len() > 1 {
+            char::from(TABLE.get(idx2).copied().unwrap_or(b'A'))
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(TABLE.get(idx3).copied().unwrap_or(b'A'))
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn trace_vertex_bent_normal(
+    bvh: &TriangleBvh,
+    ctx: &TraceCtx<'_>,
+    pos: [f32; 3],
+    v_norm: [f32; 3],
+    fn_norm: [f32; 3],
+    stack: &mut Vec<(u32, f32)>,
+) -> [i16; 2] {
+    let (member, hemi_dirs, defaults) = (ctx.member, ctx.hemi_dirs, ctx.defaults);
+    let mut nx = f64::from(v_norm[0]);
+    let mut ny = f64::from(v_norm[1]);
+    let mut nz = f64::from(v_norm[2]);
+    let mut n_len = nx.hypot(ny).hypot(nz);
+    if n_len <= 1e-6 {
+        nx = f64::from(fn_norm[0]);
+        ny = f64::from(fn_norm[1]);
+        nz = f64::from(fn_norm[2]);
+        n_len = nx.hypot(ny).hypot(nz);
+    }
+    if n_len > 0.0 {
+        nx /= n_len;
+        ny /= n_len;
+        nz /= n_len;
+    } else {
+        nx = 0.0;
+        ny = 1.0;
+        nz = 0.0;
+    }
+
+    let (up_x, up_y) = if ny.abs() < 0.9 {
+        (0.0_f64, 1.0_f64)
+    } else {
+        (1.0_f64, 0.0_f64)
+    };
+    let mut tx = up_y * nz;
+    let mut ty = -up_x * nz;
+    let mut tz = up_x * ny - up_y * nx;
+    let t_len = tx.hypot(ty).hypot(tz);
+    if t_len > 0.0 {
+        tx /= t_len;
+        ty /= t_len;
+        tz /= t_len;
+    }
+    let bx = ny * tz - nz * ty;
+    let by = nz * tx - nx * tz;
+    let bz = nx * ty - ny * tx;
+
+    let rot = ign_vertex(pos, [nx as f32, ny as f32, nz as f32]) * std::f64::consts::PI * 2.0;
+    let (cr, sr) = (rot.cos(), rot.sin());
+    let ray_bias = f64::from(defaults.ray_bias);
+    let ox = f64::from(pos[0]) + nx * ray_bias;
+    let oy = f64::from(pos[1]) + ny * ray_bias;
+    let oz = f64::from(pos[2]) + nz * ray_bias;
+    let origin_f32 = [ox as f32, oy as f32, oz as f32];
+
+    let max_dist_f32 = member.max_dist;
+    let max_dist = f64::from(max_dist_f32);
+    let mut acc_x = 0.0_f64;
+    let mut acc_y = 0.0_f64;
+    let mut acc_z = 0.0_f64;
+
+    for dir in hemi_dirs {
+        let (lx0, ly0, lz) = (f64::from(dir[0]), f64::from(dir[1]), f64::from(dir[2]));
+        let lx = lx0 * cr - ly0 * sr;
+        let ly = lx0 * sr + ly0 * cr;
+        let dx = tx * lx + bx * ly + nx * lz;
+        let dy = ty * lx + by * ly + ny * lz;
+        let dz = tz * lx + bz * ly + nz * lz;
+
+        let occ = if let Some(hit_t) = bvh.raycast_t(
+            origin_f32,
+            [dx as f32, dy as f32, dz as f32],
+            max_dist_f32,
+            stack,
+        ) {
+            let fall = 1.0 - f64::from(hit_t) / max_dist;
+            (fall * fall.sqrt()).clamp(0.0, 1.0)
+        } else {
+            trace_ground_occlusion(oy, dy, max_dist, member.ground_plane).clamp(0.0, 1.0)
+        };
+        let trans = 1.0 - occ;
+        acc_x += dx * trans;
+        acc_y += dy * trans;
+        acc_z += dz * trans;
+    }
+
+    let b_len = acc_x.hypot(acc_y).hypot(acc_z);
+    let bent = if b_len > 1e-5 {
+        [acc_x / b_len, acc_y / b_len, acc_z / b_len]
+    } else {
+        [nx, ny, nz]
+    };
+    encode_octahedral_i16(bent)
+}
+
 fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
     let size = member.pack_size as usize;
     let bvhs = build_member_bvhs(member);
@@ -455,6 +617,33 @@ fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
         })
         .collect();
 
+    let mut tri_bent_bytes = vec![0u8; member.tris.len() * 12];
+    tri_bent_bytes
+        .par_chunks_mut(12 * 64)
+        .enumerate()
+        .for_each_init(Vec::new, |stack, (chunk_idx, out_bytes)| {
+            let tri_start = chunk_idx * 64;
+            for (local_t, dst12) in out_bytes.as_chunks_mut::<12>().0.iter_mut().enumerate() {
+                let Some(tri) = member.tris.get(tri_start + local_t) else {
+                    continue;
+                };
+                let bvh = bvhs.get(tri.bvh_id as usize);
+                for (k, slot4) in dst12.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let oct = if let (Some(bvh_ref), Some(&pos), Some(&v_norm)) =
+                        (bvh, tri.p.get(k), tri.n.get(k))
+                    {
+                        trace_vertex_bent_normal(bvh_ref, &ctx, pos, v_norm, tri.fn_norm, stack)
+                    } else {
+                        encode_octahedral_i16([0.0, 1.0, 0.0])
+                    };
+                    let b0 = oct[0].to_le_bytes();
+                    let b1 = oct[1].to_le_bytes();
+                    *slot4 = [b0[0], b0[1], b1[0], b1[1]];
+                }
+            }
+        });
+    let bent_oct_b64 = encode_base64(&tri_bent_bytes);
+
     BakedMember {
         id: member.entity_id.clone(),
         pack_size: size,
@@ -462,6 +651,7 @@ fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
         dst_y0: member.dst_y0 as usize,
         active_pixels,
         bytes,
+        bent_oct_b64,
     }
 }
 
@@ -526,6 +716,7 @@ fn composite_atlas(atlas: &AtlasJob, baked: Vec<BakedMember>) -> (Vec<u8>, Vec<M
         member_reports.push(MemberBakeReport {
             id: m.id,
             active_pixels: m.active_pixels,
+            bent_oct_b64: m.bent_oct_b64,
         });
     }
 

@@ -76,7 +76,28 @@ Les captures A/B ci-dessus ont été mesurées avec la **GI de production active
 - **Vérification empirique `GI OFF (0b)` vs `GI ON (2b, mix = 0.78)` avec Eq. 33** : S1 SBX-1 `occLum 127.56 → 128.02` (`deepLum 47.64 → 56.99`, `0 %` clipping) ; S2 Canyon `occLum 75.04 → 77.61` (`deepLum 66.05 → 68.39`, `0 %` clipping). Aucun sur-éclaircissement ni double comptage destructeur aux réglages actuels ; si un futur réglage montait fortement `uGiParams.y` / `uGiParams.x`, un atténuateur `mix(vec3(A), evalMultiBounceAo(A, ρ), ...)` resterait trivial à ajouter.
 
 > [!NOTE]
-> **Hors-scope explicite** : `XeGTAO` screen-space (coût TBDR/passes plein écran incompatible `120 Hz` mobile), LUT 4D BC4 (VRAM additionnelle), et ZH-SH9 (hors budget SH/probe) restent explicitement hors-scope. L'extension directionnelle **Bent Normals + GTSO analytique (`ATVI-TR-19-01` App. C)** est planifiée séparément en jalon optionnel `R4`.
+> **Hors-scope explicite** : `XeGTAO` screen-space (coût TBDR/passes plein écran incompatible `120 Hz` mobile), LUT 4D BC4 (VRAM additionnelle), et ZH-SH9 (hors budget SH/probe) restent explicitement hors-scope.
+
+### Bent Normals Offline (`IBBN` v1) & GTSO Analytique (`ATVI-TR-19-01` App. C Eq. 34–35)
+
+Dans la continuité du baker pur-Rust (`tools/ib-ao-baker`, jalon `R4` · `BAKE_PIPELINE_VERSION = 6`), chaque sommet (`64 734` sommets sur `28` entités) reçoit une **Bent Normal** en espace objet local via raytracing hémisphérique BVH (`64` rayons pondérés par transmittance `1 - occ` incluant `ground_plane`) et déterminisme strict (`jobs=1 == jobs=8` bit-exact, bake total `2.75 s`).
+
+#### Arbitrage Stockage & Format (`IBBN` v1 vs Atlas / `Int8×2`)
+
+| Option                                     | Empreinte disque (`assets/ao/`) | Empreinte VRAM (`geo`/`tex`) | Précision / Qualité                                              | Verdict   |
+| :----------------------------------------- | :------------------------------ | :--------------------------- | :--------------------------------------------------------------- | :-------- |
+| **Atlas `RGBA8` (11 atlas)**               | Explosion WebP RGBA8            | `+2.06 MB` pic S3            | Artefacts filtrage mipmaps aux coutures octaédriques `\|x\|+\|y\|=1` | Rejeté    |
+| **Attribut vertex `Int8×2` (`2 B/v`)**     | `126.4 KB` raw                  | `+0.12 MB` total             | Pas `~0.9°` (risque banding spéculaire `roughness ≤ 0.15`, non aligné 4 o) | Rejeté    |
+| **Attribut vertex `Int16×2` (`SNorm16×2`, `IBBN` v1)** | **`254.0 KB` raw (`147.5 KB` `.br`)** | **`+0.25 MB` total (`+252 KB`)** | **Précision `0.0035°`, aligné 4 o WebGL2, `0` banding, `+0` WebGLProgram** | **Retenu** |
+
+- **Sentinel WebGL2 `(0, 0)`** : `encodeOctahedralI16` pousse `(0, 0) → (1, 0)` (`0.0017°`), préservant `(0, 0)` comme sentinelle d'attribut non lié pour les géométries dynamiques non bakées (repli automatique sur `objectNormal`).
+- **Routage GI & GTSO analytique (`ATVI-TR-19-01` App. C Eq. 34–35)** :
+  - `evalPrecomputedGi(vStaticShadowPos, vBentNormW)` reçoit la bent normal monde dans les deux chemins `USE_GI_VERTEX` et `USE_GI_FRAG` (`src/graphics/aoLightingShader.js`).
+  - `evalGtsoSpecularOcclusion(nDotV, bentDotR, ao, roughness)` remplace Lagarde `[Ld14]` sur `reflectedLight.indirectSpecular` (`θ_v = acos(sqrt(1 - A))`, lobe GGX `u = 0.01`, `0 KB` LUT, `ao=0 → 0`, `ao=1 → 1`, monotonie stricte validée en JS pur), tout en conservant `*_indirectSpecShadowOcc` et la vue scalaire `uAoDebug`.
+  - **Coût GPU/VRAM mesuré** : `+0` WebGLProgram (`89` `HIGH` / `75` `MOBILE`, `dup = 0`, `unkeyed = 0`), `+0.25 MB` géométrie VRAM totale (`+65 KB` Arwing, `+31 KB` S1, `+47 KB` S2, `+106 KB` S3), `0 ULP` sur replays `IBR2`.
+  - **Benchmarks A/B GPU/FPS (Desktop `1920×1080` Vulkan + Redmi Note 13 Pro+ 5G `com.brave.browser` `120 Hz`)** :
+    - **Desktop `1920×1080` Vulkan `HIGH` (ABBA 4 legs, 6 stages)** : `60.14 → 60.12 FPS` (`1% Low 57.0 → 59.5`), `gpu.scene` (`EXT_disjoint_timer_query_webgl2`) `6.41 → 6.60 ms` (`+0.20 ms` / `+3.0 %`, coût ALU GTSO maîtrisé).
+    - **Redmi Note 13 Pro+ 5G Mali-G610 `120 Hz` (matrice canonique 30 cellules, `ThermalStatus 0→0`)** : global **`76.32 FPS`** (`MOBILE 101.9`, `PERFORMANCE 95.3`, `BALANCED 73.0`, `HIGH 66.3`, `ULTRA 45.1 FPS`) ; A/B appairé 9 cellules en régime frais (`MOBILE/HIGH/ULTRA` × `S1..S3`) neutre (`89.5/60.5/32.1 → 94.9/61.3/40.9 FPS`).
 
 ---
 
