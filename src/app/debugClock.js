@@ -1,22 +1,12 @@
 import { clamp } from '../core/math.js';
 import { installDeterministicRng, clearDeterministicRng } from '../core/rng.js';
+import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../core/debugClockSpecs.js';
 import { captureCameraSnapshot, restoreCameraSnapshot } from '../gameplay/cameraDirector.js';
 
-export const DEBUG_CLOCK_SPEEDS = Object.freeze([0.1, 0.25, 0.5, 1, 2]);
+export { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS };
+
 const RING_CAP = 180;
 const PRESET_SEED = 0x5a0d0001;
-
-export const DEBUG_SCENE_PRESETS = Object.freeze(
-  (
-    's1_corridor|S1 Corridor,s1_boss_entry|S1 Boss Entry,s2_corridor|S2 Canyon,s2_boss_entry|S2 Boss Entry,' +
-    's2_boss_combat|S2 Boss Combat,s3_waterfall|S3 Waterfall,s3_boss_entry|S3 Boss Entry,s3_boss_combat|S3 Boss Combat'
-  )
-    .split(',')
-    .map((s) => {
-      const [id, label] = s.split('|');
-      return { id, label, maxTicks: 360 };
-    })
-);
 
 const SNAP_STATE_KEYS = (
   'level simTime phaseTimer worldScrollZ prevWorldScrollZ worldSpeed plateauY ' +
