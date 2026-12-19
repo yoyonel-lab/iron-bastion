@@ -5,7 +5,7 @@ import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSur
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { ENEMY_HITBOXES } from '../physics/geometry.js';
 import { SHARED_WATER_UNIFORMS, WATER_SWELL_GLSL, createRadialCollarGeometry } from './waterShaders.js';
-import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 
 const MAX_MIST_SLOTS = 96;
 const MAX_SPLASH_SLOTS = 24;

@@ -12,8 +12,9 @@ import {
   syncWaterSwellSettings,
   WATER_SWELL_GLSL,
 } from './waterShaders.js';
-import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.js';
-import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { SHARED_SPECULAR_AA_UNIFORMS } from './aoLightingShader.js';
+import { syncWaterlineUniforms } from './surfaceFxShader.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 import {
   WATER_REFL_VERT_PARS,
   WATER_REFL_FRAG_PARS,

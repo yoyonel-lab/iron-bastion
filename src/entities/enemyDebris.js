@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SURFACE_HEX } from '../graphics/palette.js';
-import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
+import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
+import { applyHorizonDissolve } from '../graphics/surfaceFxShader.js';
 import {
   buildLoftedHull as loft,
   buildSweptAirfoil as foil,

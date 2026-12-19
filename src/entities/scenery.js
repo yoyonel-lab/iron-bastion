@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS, computeRingProximity } from '../core/worldSpecs.js';
-import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
+import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
+import { applyHorizonDissolve } from '../graphics/surfaceFxShader.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData, copyAoUserData } from '../graphics/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
