@@ -190,10 +190,10 @@ tasks:
       - ./scripts/test_unit.sh
 
   test:unit:fast:
-    desc: Exécuter les tests unitaires rapides (hors st4d.test.mjs, couverture >= 80%)
+    desc: Exécuter les tests unitaires rapides (hors tests d'intégration >15s ; couverture >= 80% vérifiée dans test:unit/verify/CI)
     deps: [deps:sync]
     env:
-      SKIP_ST4D: "1"
+      SKIP_SLOW_TESTS: "1"
     cmds:
       - ./scripts/test_unit.sh
 
@@ -482,22 +482,22 @@ tasks:
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_verify.mjs
+      - OUT_DIR="{{.OUT_DIR}}/verify" node ./scripts/e2e_verify.mjs
 
   test:e2e:touch:
     desc: Exécuter le test E2E tactile émulé (multi-touch CDP) + captures paysage / portrait / photo
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_touch.mjs
+      - OUT_DIR="{{.OUT_DIR}}/touch" node ./scripts/e2e_touch.mjs
 
   test:e2e:controls:
     desc: Exécuter le test E2E parité ISO contrôles (DualShock 4, Xbox, Clavier AZERTY, Souris Photo, Tactile+BT)
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_controls.mjs
+      - OUT_DIR="{{.OUT_DIR}}/controls" node ./scripts/e2e_controls.mjs
 
   test:e2e:docs:
     desc: Exécuter le test E2E VitePress (dev + preview) sur schémas Mermaid, vues 3D et zéro erreur Vue/JS
     cmds:
-      - node ./scripts/e2e_docs.mjs
+      - OUT_DIR="{{.OUT_DIR}}/docs" node ./scripts/e2e_docs.mjs
 
   probe:water:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
@@ -793,16 +793,27 @@ tasks:
       - task: test:unit:fast
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + replay:check + test:e2e + test:e2e:touch + test:e2e:controls + test:e2e:docs)
+    desc: Exécuter toutes les vérifications (auto Vulkan + TEST_CONCURRENCY=4 + E2E_JOBS=2 en local ; SwiftShader séquentiel si CI=true)
     cmds:
-      - task: check
-      - task: qa
-      - task: test:gameplay:feasibility
-      - task: replay:check
-      - task: test:e2e
-      - task: test:e2e:touch
-      - task: test:e2e:controls
-      - task: test:e2e:docs
+      - node ./scripts/run_verify.mjs
+
+  verify:ci:
+    desc: Reproduire la CI à l'identique localement (CI=true, E2E_GPU=swiftshader, E2E_JOBS=1)
+    env:
+      CI: "true"
+      E2E_GPU: "swiftshader"
+      E2E_JOBS: "1"
+    cmds:
+      - node ./scripts/run_verify.mjs
+
+  verify:cool:
+    desc: Vérification complète en mode silence/basse chauffe laptop (E2E_GPU=vulkan, TEST_CONCURRENCY=2, E2E_JOBS=1)
+    env:
+      E2E_GPU: "vulkan"
+      TEST_CONCURRENCY: "2"
+      E2E_JOBS: "1"
+    cmds:
+      - node ./scripts/run_verify.mjs
 
   build:prod:
     desc: Construire le bundle de production minifié/tree-shaké + .br/.gz dans dist/ (Rolldown)

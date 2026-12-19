@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,8 +199,9 @@ describe('coherence_analyzer core', () => {
     assert.equal(simulateWalkCost(new Map(), new Map(), []), 0);
   });
 
-  it('runs CLI subcommands end-to-end on real repo with ephemeral /tmp outputs', () => {
+  it('runs CLI subcommands end-to-end on a fixture mini-repo + real-repo smoke check', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-coherence-test-'));
+    const fixtureRepo = path.join(tmpDir, 'repo');
     const snapPath = path.join(tmpDir, 'pre.json');
     const diffSnapPath = path.join(tmpDir, 'diff_base.json');
     const highSnapPath = path.join(tmpDir, 'high.json');
@@ -207,31 +209,64 @@ describe('coherence_analyzer core', () => {
     const defaultSnap = '/tmp/iron-bastion-coherence-pre.json';
     const createdDefaultSnap = !fs.existsSync(defaultSnap);
     try {
-      assert.equal(runCli(['report', '--json']), 0);
-      assert.equal(runCli(['report', '--with-cochange']), 0);
-      assert.equal(runCli(['snap', '--out', snapPath]), 0);
+      const fixtureFiles = {
+        'src/core/worldSpecs.js': 'export const WORLD_Z = -310;\n',
+        'src/physics/collision.js':
+          "import { WORLD_Z } from '../core/worldSpecs.js';\nexport const hit = () => WORLD_Z;\n",
+        'src/entities/ship.js':
+          "import { hit } from '../physics/collision.js';\nexport const ship = () => hit();\n",
+        'src/graphics/materials.js':
+          "import { WORLD_Z } from '../core/worldSpecs.js';\nexport const mat = () => WORLD_Z;\n",
+        'src/ui/hud.js':
+          "import { WORLD_Z } from '../core/worldSpecs.js';\ndocument.getElementById('hud-score');\nexport const hud = () => WORLD_Z;\n",
+        'src/app/main.js':
+          "import { hud } from '../ui/hud.js';\nimport { ship } from '../entities/ship.js';\nimport { mat } from '../graphics/materials.js';\nexport const run = () => [hud(), ship(), mat()];\n",
+      };
+      for (const [rel, content] of Object.entries(fixtureFiles)) {
+        const abs = path.join(fixtureRepo, rel);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, content, 'utf8');
+      }
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      };
+      execFileSync('git', ['init', '-q'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['add', '.'], { cwd: fixtureRepo, env: gitEnv });
+      execFileSync('git', ['commit', '-q', '-m', 'init fixture'], { cwd: fixtureRepo, env: gitEnv });
+
+      const r = ['--root', fixtureRepo];
+      assert.equal(runCli(['report', '--json', ...r]), 0);
+      assert.equal(runCli(['report', '--with-cochange', ...r]), 0);
+      assert.equal(runCli(['snap', '--out', snapPath, ...r]), 0);
       assert.ok(fs.existsSync(snapPath));
       if (createdDefaultSnap) fs.copyFileSync(snapPath, defaultSnap);
 
       const snapObj = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
-      const prunedSnap = { ...snapObj, edges: snapObj.edges.slice(15) };
+      const prunedSnap = { ...snapObj, edges: snapObj.edges.slice(2) };
       fs.writeFileSync(diffSnapPath, JSON.stringify(prunedSnap));
-      assert.equal(runCli(['diff', '--base', snapPath, '--json']), 0);
-      assert.equal(runCli(['diff', '--base', diffSnapPath]), 0);
-      assert.equal(runCli(['diff', '--base', 'HEAD']), 0);
-      assert.equal(runCli(['diff']), 0);
-      assert.equal(runCli(['diff-svg', '--base', snapPath, '--out', svgPath]), 0);
+      assert.equal(runCli(['diff', '--base', snapPath, '--json', ...r]), 0);
+      assert.equal(runCli(['diff', '--base', diffSnapPath, ...r]), 0);
+      assert.equal(runCli(['diff', '--base', 'HEAD', ...r]), 0);
+      assert.equal(runCli(['diff', ...r]), 0);
+      assert.equal(runCli(['diff-svg', '--base', snapPath, '--out', svgPath, ...r]), 0);
       const svgText = fs.readFileSync(svgPath, 'utf8');
       assert.ok(svgText.includes('<svg '));
       assert.ok(svgText.includes('>core</text>'));
       assert.ok(svgText.includes('>graphics</text>'));
-      assert.equal(runCli(['context', 'src/core/worldSpecs.js']), 0);
+      assert.equal(runCli(['context', 'src/core/worldSpecs.js', ...r]), 0);
 
       const highSnap = { ...snapObj, summary: { ...snapObj.summary, cStruct: 0.99 } };
       fs.writeFileSync(highSnapPath, JSON.stringify(highSnap));
-      assert.equal(runCli(['check', '--base', highSnapPath, '--strict']), 0);
-      assert.equal(runCli(['check', '--base', 'nonexistent-ref-xyz-123']), 0);
+      assert.equal(runCli(['check', '--base', highSnapPath, '--strict', ...r]), 0);
+      assert.equal(runCli(['check', '--base', 'nonexistent-ref-xyz-123', ...r]), 0);
       assert.equal(runCli(['unknown-cmd']), 2);
+
+      // Single fast smoke check on real repo (0 SCC, 0 DAG violations)
+      assert.equal(runCli(['check', '--base', 'nonexistent-ref-xyz-123']), 0);
     } finally {
       if (createdDefaultSnap && fs.existsSync(defaultSnap)) fs.rmSync(defaultSnap, { force: true });
       fs.rmSync(tmpDir, { recursive: true, force: true });

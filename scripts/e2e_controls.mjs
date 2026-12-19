@@ -9,7 +9,7 @@ import {
   waitUntil,
 } from './lib/cdp.mjs';
 
-const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
+const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e/controls';
 const DESKTOP = { width: 1280, height: 720 };
 const MOBILE_LAND = { width: 844, height: 390, mobile: true, touch: true };
 const DS4_ID = 'Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 09cc)';

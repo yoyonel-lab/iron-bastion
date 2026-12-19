@@ -23,13 +23,23 @@ Toolchain mutualisé via `.github/actions/setup-toolchain` : actions GitHub Node
 
 ```sh
 task check
-task qa:fast
+task qa:fast                    # Boucle dev rapide (SKIP_SLOW_TESTS=1 ; couverture >= 80 % vérifiée dans test:unit/verify/CI)
 task security:all               # Suite sécurité locale complète (8 outils, ~30 s)
 task test:e2e:telemetry:prod    # Parité production dist/ + sécurité PHP/SQLite/Chrome
-task verify
+task verify                     # Auto Vulkan + TEST_CONCURRENCY=4 + E2E_JOBS=2 en local (SwiftShader séquentiel si CI=true)
+task verify:cool                # Mode silence/basse chauffe laptop (E2E_GPU=vulkan TEST_CONCURRENCY=2 E2E_JOBS=1)
+task verify:ci                  # Parité CI stricte en local (CI=true E2E_GPU=swiftshader E2E_JOBS=1)
 # Post-MEP o2switch (lecture seule TLS/HSTS) :
 task security:prod:tls
 ```
+
+Variables d'environnement supportées par `scripts/lib/cdp.mjs`, `scripts/test_unit.sh` et `scripts/run_verify.mjs` :
+
+| Variable | Défaut local (Linux + GPU Vulkan) | Défaut CI (`CI=true`) | Rôle |
+| :--- | :---: | :---: | :--- |
+| `E2E_GPU` | `vulkan` _(auto si `/dev/dri/renderD*` + ICD matériel hors `lvp_icd.json`)_ | `swiftshader` | Backend WebGL2 Chromium (`vulkan` \| `swiftshader`). |
+| `TEST_CONCURRENCY` | `clamp(floor(nproc/2), 2, 4)` _(ex. `4` sur 8 cœurs)_ | Défaut Node | Borne les workers `node --test` pour limiter chauffe/ventilos. |
+| `E2E_JOBS` | `2` _(si `vulkan`, sinon `1`)_ | `1` | Parallélisme des 4 suites E2E (`OUT_DIR` isolés `/tmp/iron-bastion-e2e/{verify,touch,controls,docs}`). |
 
 ## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 

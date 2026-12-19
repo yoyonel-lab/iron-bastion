@@ -258,6 +258,49 @@ function buildChromeArgs(
   return args;
 }
 
+const VALID_GPU_MODES = new Set(['vulkan', 'swiftshader']);
+
+function probeLinuxRenderNode() {
+  try {
+    return fs.readdirSync('/dev/dri').some((name) => /^renderD\d+$/.test(name));
+  } catch {
+    return false;
+  }
+}
+
+function probeHardwareVulkanIcd() {
+  try {
+    return fs
+      .readdirSync('/usr/share/vulkan/icd.d')
+      .some((name) => name.endsWith('.json') && !/^lvp_icd(?:\.[^.]+)?\.json$/i.test(name));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the default Chromium GPU backend for CDP sessions.
+ * Priority: explicit `E2E_GPU` env -> `CI=true|1` forces `swiftshader` -> Linux hardware Vulkan -> `swiftshader`.
+ */
+export function resolveDefaultGpu(
+  env = process.env,
+  { hasRenderNode, hasHardwareVulkanIcd, platform = process.platform } = {}
+) {
+  const override = env?.E2E_GPU?.trim();
+  if (override) {
+    if (!VALID_GPU_MODES.has(override)) {
+      throw new Error(`Invalid E2E_GPU="${override}": expected "vulkan" or "swiftshader"`);
+    }
+    return override;
+  }
+  if (env?.CI === 'true' || env?.CI === '1') return 'swiftshader';
+  if (platform !== 'linux') return 'swiftshader';
+  const renderOk = hasRenderNode !== undefined ? Boolean(hasRenderNode) : probeLinuxRenderNode();
+  if (!renderOk) return 'swiftshader';
+  const icdOk = hasHardwareVulkanIcd !== undefined ? Boolean(hasHardwareVulkanIcd) : probeHardwareVulkanIcd();
+  return icdOk ? 'vulkan' : 'swiftshader';
+}
+
 /**
  * Opens a Chromium (SwiftShader or Vulkan WebGL) session over CDP.
  * Supports both headless CI mode (default) and visible `--app` window mode for OBS capture.
@@ -270,7 +313,7 @@ export async function openSession(
   {
     urlMatch = 'index.html',
     onConsole = null,
-    gpu = 'swiftshader',
+    gpu = resolveDefaultGpu(),
     headless = true,
     fullscreen = false,
     appMode = false,
@@ -281,6 +324,7 @@ export async function openSession(
     userDataDir: sharedUserDataDir = null,
   } = {}
 ) {
+  console.log(`[cdp] ${label}: gpu=${gpu}`);
   const ownsUserDataDir = !sharedUserDataDir;
   const userDataDir = sharedUserDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
   const stderrChunks = [];
