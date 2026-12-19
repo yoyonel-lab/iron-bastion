@@ -4,8 +4,10 @@
 #   TEST_CONCURRENCY=N     Cap Node test runner workers (local default: clamp(floor(nproc/2), 2, 4); CI: Node default).
 #   SKIP_SLOW_TESTS=1      Skip heavy integration tests >15s (fast dev loop ONLY; never in test:unit, verify, or CI).
 #   SKIP_ST4D=1            Skip st4d.test.mjs (legacy fast loop override).
-#   TEST_OOM_CGROUP=0      Disable systemd-run --user --scope cgroup wrapper (default: 1).
-#   TEST_MEMORY_MAX=4G     Cgroup MemoryMax cap with MemorySwapMax=0 & OOMPolicy=kill (default: 4G).
+#   OOM_GUARD=0            Disable scripts/oom_guard.sh completely (opt-out bypass).
+#   TEST_OOM_CGROUP=0      Disable systemd-run --user --scope cgroup wrapper (sets OOM_FORCE_FALLBACK=1).
+#   TEST_MEMORY_MAX=4G     Legacy alias for OOM_MEMORY_MAX (default: 4G).
+#   OOM_MEMORY_MAX=4G      Cgroup MemoryMax cap with MemorySwapMax=0 & OOMPolicy=kill (default: 4G).
 #   NODE_OPTIONS=...       Fallback/belt-and-suspenders adds --max-old-space-size=1024 unless already set.
 set -euo pipefail
 
@@ -55,16 +57,17 @@ TEST_CMD=(
   "${COVERAGE_ARGS[@]}"
   "${TEST_FILES[@]}"
 )
-if [[ "${TEST_OOM_CGROUP:-1}" != "0" ]] && command -v systemd-run >/dev/null 2>&1 \
-  && systemd-run --user --scope -q -p "MemoryMax=${TEST_MEMORY_MAX:-4G}" -p MemorySwapMax=0 -p OOMPolicy=kill -- true 2>/dev/null; then
-  TEST_CMD=(systemd-run --user --scope -q -p "MemoryMax=${TEST_MEMORY_MAX:-4G}" -p MemorySwapMax=0 -p OOMPolicy=kill -- "${TEST_CMD[@]}")
-fi
-if [[ "${NODE_OPTIONS:-}" != *"--max-old-space-size="* ]]; then
-  export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--max-old-space-size=1024"
+OOM_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/oom_guard.sh"
+OOM_ENV=(
+  "OOM_MEMORY_MAX=${OOM_MEMORY_MAX:-${TEST_MEMORY_MAX:-4G}}"
+  "OOM_NODE_MAX_OLD_SPACE_MB=${OOM_NODE_MAX_OLD_SPACE_MB:-1024}"
+)
+if [[ "${TEST_OOM_CGROUP:-1}" == "0" ]]; then
+  OOM_ENV+=("OOM_FORCE_FALLBACK=1")
 fi
 
 set +e
-"${TEST_CMD[@]}" | tee "$TMP_OUT"
+env "${OOM_ENV[@]}" "${OOM_SCRIPT}" "${TEST_CMD[@]}" | tee "$TMP_OUT"
 TEST_RC=${PIPESTATUS[0]}
 set -e
 
