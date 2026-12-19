@@ -257,6 +257,38 @@ jobs:
           path: /tmp/iron-bastion-e2e
           if-no-files-found: ignore
 
+  e2e-ui:
+    name: E2E UI/UX & Modals (Settings / Showcase / Replays / Pause)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup cached toolchain (runtime only, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run UI/UX & Modals E2E suite
+        run: task test:e2e:ui
+
+      - name: Upload E2E UI screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-ui-screenshots
+          path: /tmp/iron-bastion-e2e/ui
+          if-no-files-found: ignore
+
   e2e-docs:
     name: E2E VitePress Docs & Labo 3D
     needs: build-docs

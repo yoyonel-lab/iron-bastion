@@ -18,8 +18,8 @@ export function getFreePort() {
   });
 }
 
-export function startStaticServer(port) {
-  return spawn('bash', [path.join(REPO_ROOT, 'scripts/serve.sh'), '127.0.0.1', String(port)], {
+export function startStaticServer(port, serveDir = REPO_ROOT) {
+  return spawn('bash', [path.join(REPO_ROOT, 'scripts/serve.sh'), '127.0.0.1', String(port), serveDir], {
     cwd: REPO_ROOT,
     stdio: 'ignore',
   });

@@ -9,7 +9,7 @@ import os from 'node:os';
 import { resolveDefaultGpu } from './lib/cdp.mjs';
 
 const SEQUENTIAL_STEPS = ['check', 'qa', 'test:gameplay:feasibility', 'replay:check'];
-const E2E_STEPS = ['test:e2e', 'test:e2e:touch', 'test:e2e:controls', 'test:e2e:docs'];
+const E2E_STEPS = ['test:e2e', 'test:e2e:touch', 'test:e2e:controls', 'test:e2e:ui', 'test:e2e:docs'];
 
 function parsePositiveInt(raw, name) {
   const n = Number(raw);
