@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.32.0] - 2026-12-19
+
+### Features
+
+- **tools**: add Rust Wave 2 crates ib-poller, ib-postmortem, and ib-soundbank (#175) (#184) (`bd0219e`)
 ## [0.31.3] - 2026-12-19
 
 ### Performance
