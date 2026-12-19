@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.31.2] - 2026-12-19
+
+### Other Changes
+
+- **quality**: enable progressive tsc --noEmit and @ts-check JSDoc on src/core and src/graphics (#150) (`b074a37`)
+- **infra**: generalize systemd cgroup MemoryMax OOM guard to verify, E2E and build runners (#176) (`2ae0aa8`)
 ## [0.31.1] - 2026-12-19
 
 ### Performance

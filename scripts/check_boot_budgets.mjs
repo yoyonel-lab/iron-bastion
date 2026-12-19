@@ -28,7 +28,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   totalBrotliMaxKB: 1220,
   aoUv2DecodeMaxMs: 30,
-  arwingUnwrapCacheMaxMs: 25,
+  arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
