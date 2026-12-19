@@ -482,7 +482,7 @@ tasks:
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}/verify" node ./scripts/e2e_verify.mjs
+      - OUT_DIR="{{.OUT_DIR}}/verify" OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/e2e_verify.mjs
 
   test:e2e:touch:
     desc: Exécuter le test E2E tactile émulé (multi-touch CDP) + captures paysage / portrait / photo
@@ -497,12 +497,12 @@ tasks:
   test:e2e:ui:
     desc: Exécuter le test E2E UI/UX complet (Start, F3 5 onglets, Controls Showcase, My Replays, Replay Bar, Pause, invariants CSS/a11y)
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}/ui" node ./scripts/e2e_ui.mjs {{.CLI_ARGS}}
+      - OUT_DIR="{{.OUT_DIR}}/ui" OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/e2e_ui.mjs {{.CLI_ARGS}}
 
   test:e2e:docs:
     desc: Exécuter le test E2E VitePress (dev + preview) sur schémas Mermaid, vues 3D et zéro erreur Vue/JS
     cmds:
-      - OUT_DIR="{{.OUT_DIR}}/docs" node ./scripts/e2e_docs.mjs
+      - OUT_DIR="{{.OUT_DIR}}/docs" OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/e2e_docs.mjs
 
   probe:water:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
@@ -800,7 +800,7 @@ tasks:
   verify:
     desc: Exécuter toutes les vérifications (auto Vulkan + TEST_CONCURRENCY=4 + E2E_JOBS=2 en local ; SwiftShader séquentiel si CI=true)
     cmds:
-      - node ./scripts/run_verify.mjs
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/run_verify.mjs
 
   verify:ci:
     desc: Reproduire la CI à l'identique localement (CI=true, E2E_GPU=swiftshader, E2E_JOBS=1)
@@ -809,7 +809,7 @@ tasks:
       E2E_GPU: "swiftshader"
       E2E_JOBS: "1"
     cmds:
-      - node ./scripts/run_verify.mjs
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/run_verify.mjs
 
   verify:cool:
     desc: Vérification complète en mode silence/basse chauffe laptop (E2E_GPU=vulkan, TEST_CONCURRENCY=2, E2E_JOBS=1)
@@ -818,7 +818,7 @@ tasks:
       TEST_CONCURRENCY: "2"
       E2E_JOBS: "1"
     cmds:
-      - node ./scripts/run_verify.mjs
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/run_verify.mjs
 
   build:prod:
     desc: Construire le bundle de production minifié/tree-shaké + .br/.gz dans dist/ (Rolldown)
@@ -1043,7 +1043,7 @@ tasks:
     desc: Compiler le site statique VitePress dans docs/.vitepress/dist
     deps: [deps:sync]
     cmds:
-      - ./node_modules/.bin/vitepress build docs
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-4G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh ./node_modules/.bin/vitepress build docs
 
   doc:check:
     desc: Vérifier confidentialité, build strict VitePress et scan gitleaks sur dist/
@@ -1101,7 +1101,7 @@ tasks:
   ao:bake:
     desc: Pré-baker offline les atlas d'AO raytracés BVH par pixel (256² R8 WebP) vers assets/ao/
     cmds:
-      - node ./scripts/bake_ao_atlases.mjs {{.CLI_ARGS}}
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-4G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/bake_ao_atlases.mjs {{.CLI_ARGS}}
 
   ao:bake:check:
     desc: Vérifier en CI la fraîcheur et parité hash géométrie des atlas AO dans assets/ao/ (0 dérive)
