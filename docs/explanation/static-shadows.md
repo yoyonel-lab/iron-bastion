@@ -33,7 +33,7 @@ flowchart LR
   end
 
   subgraph RUNTIME["Rendu en vol (0 DC Phase 1 · +1 DC Boss S2/S3)"]
-    RT -- "uStaticShadowMap (NearestFilter)" --> FRAG["evalStaticShadowFactor()<br/>Repli mod(z - deltaZ, 355m) + min(static, boss)<br/>Normal Offset + Slope Bias<br/>Stratified Vogel/Poisson + rotation IGN (1 / 4 / 8 taps)"]
+    RT -- "uStaticShadowMap (LinearFilter · sampler2DShadow HW PCF 2×2)" --> FRAG["evalStaticShadowFactor()<br/>Repli mod(z - deltaZ, 355m) + min(static, boss)<br/>Normal Offset + Slope Bias<br/>Stratified Vogel/Poisson + rotation IGN (1 / 4 / 8 taps)"]
     BRT -- "uBossShadowMap (early-out hors UV)" --> FRAG
     FRAG --> PBR["materials.js (Décors, Arwing, Ennemis, Boss)<br/>directDiffuse *= s · directSpecular *= s"]
     FRAG --> OCEAN["environment.js (oceanMat)<br/>direct*, GGX glint, riverTint S2, jungleSurface S3"]
