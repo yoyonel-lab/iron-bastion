@@ -32,10 +32,7 @@ fn unit_helpers_and_timestamp_parsing() {
     let p_alice = ["/", "home/alice/repo/src/main.js"].concat();
     let f_scheme = ["file", "://"].concat();
     let p_bob = [f_scheme + "/" + "home" + "/" + "bob" + "/" + "a.md"].concat();
-    assert_eq!(
-        redact_local_paths(&p_alice),
-        "~/repo/src/main.js"
-    );
+    assert_eq!(redact_local_paths(&p_alice), "~/repo/src/main.js");
     let expected_bob = [String::from("file") + "://" + "~" + "/" + "a.md"].concat();
     assert_eq!(redact_local_paths(&p_bob), expected_bob);
 
