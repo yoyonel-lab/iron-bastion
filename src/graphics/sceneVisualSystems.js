@@ -4,9 +4,12 @@ import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
-import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
-import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
-import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
+import {
+  EXTENDED_SCENERY_MIN_Z,
+  EXTENDED_SCENERY_MAX_Z,
+  DEBUG_THIRD_CAM_MAX_Z,
+  computeRingProximity,
+} from '../core/worldSpecs.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 import { applyRingInfusionToShip, updateArwingVisuals, updateSpeedLines } from './arwingVisuals.js';
@@ -155,8 +158,8 @@ function animateAmazonEnemy(e, t, alpha = 1) {
   } else if (a.type === 'gunship') [a.rotorL.rotation.z, a.rotorR.rotation.z] = [t * 18.0, -t * 18.0];
 }
 
-function applyEnemyRenderPose(e, alpha, t, wCtx) {
-  if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
+function applyEnemyRenderPose(e, alpha, t, wCtx, syncEnemyDamageVisuals) {
+  if (syncEnemyDamageVisuals && (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash)) syncEnemyDamageVisuals(e);
   e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
   e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
   computeEnemyIngress(
@@ -184,10 +187,23 @@ function applyEnemyRenderPose(e, alpha, t, wCtx) {
   animateAmazonEnemy(e, t, alpha);
 }
 
-function interpolateArenas(arenas, alpha, t, shipPos, cam, waterY, preset, smokeB, smokeO, wCtx) {
+function interpolateArenas(
+  arenas,
+  alpha,
+  t,
+  shipPos,
+  cam,
+  waterY,
+  preset,
+  smokeB,
+  smokeO,
+  wCtx,
+  syncEnemyDamageVisuals,
+  updateGRingAnimations
+) {
   for (const pool of arenas.enemyPoolList)
     for (let i = 0; i < pool.activeCount; i++)
-      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, t, wCtx);
+      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, t, wCtx, syncEnemyDamageVisuals);
   const pPool = arenas.projectilePool;
   for (let i = 0; i < pPool.activeCount; i++) {
     const p = pPool.slots[pPool.activeIndices[i]];
@@ -195,7 +211,7 @@ function interpolateArenas(arenas, alpha, t, shipPos, cam, waterY, preset, smoke
   }
   arenas.syncProjectileInstances?.();
   arenas.syncFireballInstances?.(cam, waterY, preset, smokeB, smokeO);
-  updateGRingAnimations(t);
+  updateGRingAnimations?.(t);
   for (const pool of arenas.ringPoolList) {
     for (let i = 0; i < pool.activeCount; i++) {
       const r = pool.slots[pool.activeIndices[i]];
@@ -346,7 +362,9 @@ export function applyInterpolatedTransforms(a) {
     a.preset ?? null,
     a.smokeBrightness ?? null,
     a.smokeOpacity ?? null,
-    _waterCtx
+    _waterCtx,
+    a.syncEnemyDamageVisuals ?? null,
+    a.updateGRingAnimations ?? null
   );
   return activeScenery;
 }

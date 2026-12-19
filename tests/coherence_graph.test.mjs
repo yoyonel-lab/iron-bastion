@@ -106,6 +106,7 @@ describe('coherence_analyzer core', () => {
       ['src/physics/geometry.js', "import { add } from '../core/math.js'; export const geo = add(1, 2);"],
       ['src/entities/a.js', "import { b } from '../graphics/b.js'; export const a = b;"],
       ['src/graphics/b.js', "import { a } from '../entities/a.js'; export const b = a;"],
+      ['src/graphics/c.js', "import { a } from '../entities/a.js'; export const c = a;"],
       ['src/ui/shadowInspectorPanel.js', "import { x } from '../app/boot.js'; export const s = x;"],
       ['src/app/boot.js', "import { a } from '../entities/a.js'; export const x = a;"],
     ]);
@@ -113,9 +114,11 @@ describe('coherence_analyzer core', () => {
     const graph = analyzeCodebase({ filesMap });
     assert.equal(graph.summary.sccCount, 1);
     assert.deepEqual(graph.sccs[0], ['src/entities/a.js', 'src/graphics/b.js']);
-    assert.equal(graph.summary.violationCount, 1);
+    assert.equal(graph.summary.violationCount, 2);
     const badEdge = graph.edges.find((e) => e.from === 'src/core/bad.js');
     assert.equal(badEdge.status, 'layer-violation');
+    const badGfxEdge = graph.edges.find((e) => e.from === 'src/graphics/c.js');
+    assert.equal(badGfxEdge.status, 'layer-violation');
     const excEdge = graph.edges.find((e) => e.from === 'src/ui/shadowInspectorPanel.js');
     assert.notEqual(excEdge.status, 'layer-violation');
     const mathNode = graph.nodes.find((n) => n.id === 'src/core/math.js');

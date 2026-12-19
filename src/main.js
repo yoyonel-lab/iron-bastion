@@ -12,6 +12,8 @@ import {
   getGRingMaterials,
   loadPrecomputedAoUv2,
   stripUnusedBasicAttributes,
+  syncEnemyDamageVisuals,
+  updateGRingAnimations,
 } from './app/sectorLifecycle.js';
 import {
   applyUrlGraphicOverrides,
@@ -105,6 +107,8 @@ async function boot() {
     checkShaderErrors: urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1',
     deferSecondaryBootAssets: !instantMode,
     gringMats: getGRingMaterials(),
+    syncEnemyDamageVisuals,
+    updateGRingAnimations,
     prebakedTextures,
   });
   splash.mark('gfxEndMs');

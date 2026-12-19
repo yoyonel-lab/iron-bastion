@@ -51,7 +51,7 @@ export const FORBIDDEN_LAYER_EDGES = Object.freeze({
   physics: new Set(['graphics', 'audio', 'ui', 'app', 'input', 'entities']),
   entities: new Set(['gameplay', 'audio', 'ui', 'app', 'input']),
   gameplay: new Set(['audio', 'ui', 'graphics', 'app']),
-  graphics: new Set(['audio', 'input', 'app', 'gameplay', 'ui']),
+  graphics: new Set(['audio', 'input', 'app', 'gameplay', 'ui', 'entities']),
   audio: new Set(['graphics', 'physics', 'gameplay', 'ui', 'app', 'entities']),
   input: new Set(['gameplay', 'audio', 'ui', 'graphics', 'app', 'physics']),
   ui: new Set(['gameplay', 'physics', 'entities', 'graphics', 'audio', 'input', 'app']),

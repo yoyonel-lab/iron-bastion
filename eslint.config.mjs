@@ -139,9 +139,9 @@ export default [
         {
           patterns: [
             {
-              group: ['../audio/*', '../input/*', '../app/*', '../gameplay/*', '../ui/*'],
+              group: ['../audio/*', '../input/*', '../app/*', '../gameplay/*', '../ui/*', '../entities/*'],
               message:
-                'src/graphics must remain decoupled from audio, input, gameplay, ui, and app orchestration.',
+                'src/graphics must remain decoupled from audio, input, gameplay, ui, entities, and app orchestration.',
             },
           ],
         },

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { createArwingRig } from '../entities/ArwingRig.js';
 
 const CAMERA_PRESETS = Object.freeze({
   hero: Object.freeze({ yaw: -2.42, pitch: 0.34, dist: 8.2, lookY: 0.25 }),
@@ -84,7 +83,7 @@ function buildStudioScene(arwing, renderer = null) {
   return scene;
 }
 
-export function createShipPreview({ canvas, container = null, getSettings }) {
+export function createShipPreview({ canvas, container = null, getSettings, createArwingRig }) {
   let renderer = null;
   let scene = null;
   let camera = null;
@@ -107,7 +106,7 @@ export function createShipPreview({ canvas, container = null, getSettings }) {
   }
 
   function ensureInit() {
-    if (renderer || !canvas) return Boolean(renderer);
+    if (renderer || !canvas || typeof createArwingRig !== 'function') return Boolean(renderer);
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     } catch (_) {

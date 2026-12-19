@@ -6,7 +6,13 @@ import { loadPrecomputedAoUv2 } from '../graphics/aoUv2Binary.js';
 import { stripUnusedBasicAttributes } from '../graphics/gpuResourceManager.js';
 import { createArwingRig } from '../entities/ArwingRig.js';
 import { createWorldArenas } from '../entities/worldArenas.js';
-import { spawnCorridorScenery, createSpeedLines, getGRingMaterials } from '../entities/scenery.js';
+import {
+  spawnCorridorScenery,
+  createSpeedLines,
+  getGRingMaterials,
+  updateGRingAnimations,
+} from '../entities/scenery.js';
+import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { spawnCanyonScenery } from '../entities/canyonScenery.js';
 import { spawnJungleScenery } from '../entities/jungleScenery.js';
 import { createIronBastionBoss } from '../entities/IronBastionBoss.js';
@@ -15,7 +21,13 @@ import { getS3EnemyBakedAoMaterials } from '../entities/amazonEnemies.js';
 import { createCanyonGoliathBoss } from '../entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../entities/AmazonBoaBoss.js';
 
-export { getGRingMaterials, loadPrecomputedAoUv2, stripUnusedBasicAttributes };
+export {
+  getGRingMaterials,
+  loadPrecomputedAoUv2,
+  stripUnusedBasicAttributes,
+  syncEnemyDamageVisuals,
+  updateGRingAnimations,
+};
 
 const SCENERY_META_KEYS = Object.freeze([
   'instancedMeshes',

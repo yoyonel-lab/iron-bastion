@@ -28,4 +28,51 @@ export const CORRIDOR_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
 
+export const EXTENDED_SCENERY_MIN_Z = -314;
+export const EXTENDED_SCENERY_MAX_Z = 30;
+export const DEBUG_THIRD_CAM_MAX_Z = 46;
+
 export const GRING_SPEC = Object.freeze({ outerRadius: 3.6, halfZ: 0.45 });
+
+/** Evaluates normalized [0..1] player approach & activation-alignment proximity for a G-Ring. */
+export function computeRingProximity(ringPos, shipPos) {
+  if (!ringPos || !shipPos) return 0;
+  const dz = shipPos.z - ringPos.z;
+  if (dz < -6 || dz > 76) return 0;
+  const [dx, dy] = [ringPos.x - shipPos.x, ringPos.y - shipPos.y];
+  const dF = Math.max(0, Math.min(1, (72 - Math.hypot(dx, dy, dz)) / 62));
+  const aF = 0.35 + 0.65 * Math.max(0, Math.min(1, (16 - Math.hypot(dx, dy)) / 11.5));
+  return Math.max(0, Math.min(1, dF * aF));
+}
+
+/** SSOT 6-DOF RCS propulsion ports in `rollSpinPivot` local space. */
+export const RCS_JET_SPECS = Object.freeze(
+  [
+    ...[-1, 1].flatMap((s) =>
+      [1, -1].map((d) => [
+        `${s < 0 ? 'L' : 'R'}_${d > 0 ? 'UP' : 'DN'}`,
+        [s * 2.86, d > 0 ? 0.095 : -0.025, 2.08],
+        [0, d, 0],
+        `wing_inner_${s < 0 ? 'l' : 'r'}`,
+        1.25,
+        1.22,
+      ])
+    ),
+    ...[
+      ['SIDE', 1.3, 0.15, 0.45, 1, 0, 0, 'gdiff', 1.45, 1.28],
+      ['BRAKE', 1.62, -0.025, 0.28, 0.58, 0.08, -0.81, 'wing_inner', 1.85, 1.32],
+      ['BOOST', 1.22, 0.06, 2.38, 0.22, 0, 0.975, 'gdiff', 2.05, 1.35],
+    ].flatMap(([k, x, y, z, dx, dy, dz, wp, lm, rm]) =>
+      [-1, 1].map((s) => [
+        `${k}_${s < 0 ? 'L' : 'R'}`,
+        [s * x, y, z],
+        [s * dx, dy, dz],
+        `${wp}_${s < 0 ? 'l' : 'r'}`,
+        lm,
+        rm,
+      ])
+    ),
+  ].map(([id, origin, dir, wingPart, lenMul, radMul]) =>
+    Object.freeze({ id, origin, dir, wingPart, lenMul, radMul })
+  )
+);
