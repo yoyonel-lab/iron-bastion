@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.33.0] - 2026-12-19
+
+### Features
+
+- **graphics**: bake offline octahedral bent normals in ib-ao-baker and enable analytical GTSO (#177) (#187) (`5f013dd`)
+
+### Performance
+
+- **graphics**: add opt-in GL call audit (UBO N2 NO-GO) and harden webglcontextrestored (#128) (#186) (`32f5dd0`)
 ## [0.32.0] - 2026-12-19
 
 ### Features
