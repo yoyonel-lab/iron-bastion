@@ -1,6 +1,6 @@
 # Cohérence Topologique & Piège de la Décohérence (`IBCG` v1)
 
-> Explorer la topologie réelle d'**Iron Bastion** sur `55` snapshots Git (`pre-01` `2026-11-16` → `HEAD`, `22 → 175` modules) : **[Observatoire Interactif de Cohérence Architecture](/labo/graphe-coherence-architecture)**.
+> Explorer la topologie réelle d'**Iron Bastion** sur `55` snapshots Git (`pre-01` `2026-11-16` → `HEAD`, `22 → 224` modules) : **[Observatoire Interactif de Cohérence Architecture](/labo/graphe-coherence-architecture)**.
 
 ---
 
@@ -38,7 +38,7 @@ flowchart LR
   SCC --> GATE["Gate CI Strict (SCC=0, DAG=0)"]
   WALK --> AXES["Score C_struct (6 Axes Advisory)"]
   IMP --> AXES
-  AXES --> OBS["Observatoire VitePress IBCG v1 (16.5 KiB)"]
+  AXES --> OBS["Observatoire VitePress IBCG v1 (19.5 KiB)"]
 ```
 
 ### Pourquoi 6 axes (Garde-fou Loi de Goodhart) ?
@@ -71,13 +71,54 @@ Sur la base `v0.29.0`, l'analyseur `IBCG` a immédiatement isolé deux fuites st
 
 ---
 
-## 4. Tradeoffs du Modèle
+## 4. Campagne Sweet Spot (`0.0211 → 0.7081`) : Ce que la Nouvelle Architecture Apporte Concrètement
 
-| Gains (Ce qu'on achète)                                                                         | Coûts & Limites (Ce qu'on cède)                                                                                |
-| :---------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
-| Mesure reproductible `< 500 ms` à chaque PR sans dépendance npm externe                         | Les poids des 6 axes sont conventionnels : seule la **tendance `ΔC_struct` + les 6 axes + le graphe** font foi |
-| Détection immédiate des couplages implicites (`*Mat`, `outbox`, DOM)                            | La lentille Micro-Paradigmes repose sur une heuristique AST/nommage à ajuster si un nouveau paradigme apparaît |
-| Historique complet 55 snapshots (`pre-01 → HEAD`) empaqueté en `16.5 KiB` (`IBCG` v1 + `CRC32`) | Nécessite de relancer `task coherence:history:build` lors des releases majeures pour enrichir la timeline      |
+> **Synthèse d'impact (PRs #156 à #169)** : La refactorisation topologique d'**Iron Bastion** a transformé un monolithe couplé (`C_struct = 0.0211`, `walkCost = 5 272`) en un DAG strict de `9` couches étanches atteignant le **Sweet Spot** (`C_struct = 0.7081`, `walkCost = 84.55`, division par `62×` du coût de marche cognitive).
+
+### Avant / Après en 1 phrase
+
+De **6 fichiers géants** (`main.js` 1 367 LOC / 74 imports, `SoundEngine.js` 2 368 LOC, `materials.js`, `settingsPanel.js`, `textures.js`, `settings.js`, avec `d_eff = 21+`, cycles SCC et fuites DAG) à un **DAG strict 9 couches étanches** (`0` cycle, `0` fuite DAG, `0` couche bidirectionnelle, `0` fichier `> 1 000` LOC, `0` super-hub `d_eff ≥ 15`).
+
+### Tableau récapitulatif Avant (`v0.29.0`) vs Après (Campagne `#156` → `#169`)
+
+| Indicateur                          | Direction (`↑`/`↓`) | Avant (`v0.29.0`) | Après (`PR #169`) |                  Verdict                   |
+| :---------------------------------- | :-----------------: | :---------------: | :---------------: | :----------------------------------------: |
+| **`C_struct`**                      |         `↑`         |     `0.0211`      |     `0.7081`      |      **Progression (+)** (`+0.6870`)       |
+| **`walkCost`**                      |         `↓`         |      `5 272`      |      `84.55`      |       **Progression (+)** (`-98.4%`)       |
+| **`d_eff max`**                     |         `↓`         |       `21+`       |       `14`        | **Progression (+)** (`0` super-hub `≥ 15`) |
+| **Cycles SCC / Fuites DAG / Bidir** |         `↓`         |   `1 / 1 / >0`    |    `0 / 0 / 0`    |            **Progression (+)**             |
+| **Fichiers `> 1 000 LOC`**          |         `↓`         |        `6`        |        `0`        |            **Progression (+)**             |
+| **`task verify` local** (PR `#167`) |         `↓`         |      `9m55s`      |      `2m41s`      |        **Progression (+)** (`-73%`)        |
+
+---
+
+### 5 Gains Concrets Expliqués Simplement pour un Humain
+
+1. **Lecture & compréhension (`1 fichier = 1 responsabilité`)** :
+   Modules plats et isolés de `200–450` LOC (`src/ui/settingsSchema.js`, `src/graphics/reliefPomShader.js`, `src/physics/enemyHitboxes.js`, `src/audio/sfxBank.js`). Fini le défilement infini dans des monolithes de 2 000+ lignes.
+2. **Vitesse d'itération (Humain + LLM)** :
+   Contexte LLM divisé par `3–5×`. La commande `task coherence:context -- <fichier>` fournit instantanément un pack ciblé de moins de 40 lignes. Couvrance de test unitaire à `99.24%` (lignes) / `90.39%` (branches) sur `104` tests, et exécution `task verify` accélérée de `-73%` (PR `#164`).
+3. **Couplages propres & fin des « tunnels/barrels »** :
+   Frontières strictes validées par ESLint et la CI (`core ↛ physics`, `ui ↛ app`, `graphics ↛ entities` via injection de dépendances dans `src/app/` + `src/core/worldSpecs.js`). Élimination totale des imports circulaires en tonneau (`waterCollar.js`, `enemyHitboxes.js` / `sceneryHitboxSpecs.js`, `keyBindings.js` / `settingsSpecs.js`).
+4. **Vrais SSOT (Single Source of Truth)** :
+   - `PBR_SPECS` (`sector` + `pbrPack`) combiné à `assets/textures/pbr-manifest.json` (SHA-256 CI).
+   - `SETTINGS_SECTIONS` synchronisant `197/197` IDs DOM sans dérive.
+   - `SECTOR_MANIFEST` + `sectorEntitiesRegistry.js` unifiant le chargement des entités.
+5. **Preuves empiriques zéro régression** :
+   - _3D WebGL2 / IBR2_ : `PSNR 74.97 dB` & `0 ULP` d'écart sur les replayers.
+   - _Mobile ADB (Redmi Note 13 Pro+ 5G, Brave 120 Hz)_ : `30/30` cellules validées (`79.4 → 78.4 FPS` Neutre, `-23.9 MB` PSS).
+   - _Desktop Vulkan (`1920×1080`)_ : `0` delta sur les `drawCalls`, `programs` et `geometries`.
+   - _UI/UX E2E Chromium (Issue `#170`)_ : `0` erreur, `0` pixel de différence sur `12` états graphiques critiques.
+
+---
+
+## 5. Tradeoffs du Modèle & de la Refactorisation
+
+| Gains (Ce qu'on achète)                                                                           | Prix exact payé (Ce qu'on cède)                                                                                       |
+| :------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------------------- |
+| Mesure reproductible `< 500 ms` à chaque PR sans dépendance npm externe                           | `+49` fichiers modulaires supplémentaires (`175 → 224` modules distincts à administrer)                               |
+| Détection immédiate des couplages implicites (`*Mat`, `outbox`, DOM)                              | Discipline rigoureuse de synchronisation CI (`index.html` modulepreload, `sync_hitboxes`, `pbr-manifest`, ESLint DAG) |
+| Historique complet `55` snapshots (`pre-01 → HEAD`) empaqueté en `19.5 KiB` (`IBCG` v1 + `CRC32`) | Léger surcoût bundle : `+3.3 KB` Brotli (`1 174.1 / 1 220 KB` budget)                                                 |
 
 ## Voir aussi
 
