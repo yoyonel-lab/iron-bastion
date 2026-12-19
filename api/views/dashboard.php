@@ -553,7 +553,7 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
           <div class="replay-stat-cell">
             <div class="kpi-lbl">RPi4 Poller</div>
             <div class="replay-stat-val mono"><?= !empty($cdPoller['hostname']) ? ib_h((string) $cdPoller['hostname']) : '—' ?></div>
-            <div class="kpi-sub mono">Python <?= !empty($cdPoller['pythonVersion']) ? ib_h((string) $cdPoller['pythonVersion']) : '—' ?><?= !empty($cdPoller['pollerSha256']) ? (' &middot; #' . ib_h((string) $cdPoller['pollerSha256'])) : '' ?></div>
+            <div class="kpi-sub mono"><?= !empty($cdPoller['runtimeVersion']) ? ib_h((string) $cdPoller['runtimeVersion']) : (!empty($cdPoller['pythonVersion']) ? ('Python ' . ib_h((string) $cdPoller['pythonVersion'])) : '—') ?><?= !empty($cdPoller['pollerSha256']) ? (' &middot; #' . ib_h((string) $cdPoller['pollerSha256'])) : '' ?></div>
           </div>
           <div class="replay-stat-cell">
             <div class="kpi-lbl">RPi4 Host</div>

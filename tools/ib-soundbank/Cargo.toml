@@ -1,0 +1,14 @@
+[package]
+name = "ib-soundbank"
+version = "0.1.0"
+description = "Pure-Rust zero-unsafe SF2->IBSF v1 IMA-ADPCM soundbank packer & offline WAV pre-renderer"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rayon.workspace = true

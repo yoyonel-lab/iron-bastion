@@ -1,0 +1,14 @@
+[package]
+name = "ib-poller"
+version = "0.1.0"
+description = "Pure-Rust zero-unsafe atomic o2switch CD poller & telemetry status daemon for RPi4 ARM64"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
