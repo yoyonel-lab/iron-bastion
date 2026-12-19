@@ -417,17 +417,22 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
   };
 }
 
-/** Shared read-only Float32Array UV2 cache across Arwing rig instances (do not mutate in-place). */
+/** Shared read-only Float32Array UV2 & Int16Array Bent Normal caches across Arwing rig instances (do not mutate in-place). */
 let arwingAoUvCache = null;
+let arwingAoBentCache = null;
 
 export function applyArwingBakedAoUvs(hullMeshes) {
   const hullGeos = hullMeshes.map((m) => m.geometry);
   if (!arwingAoUvCache) {
     unwrapAoAtlasGeometries(hullGeos, getAoEntityUnwrapOpts('arwing_mk4'));
     arwingAoUvCache = hullGeos.map((g) => g.attributes.aAoUv.array);
+    arwingAoBentCache = hullGeos.map((g) => g.attributes.aBentOct?.array || null);
   } else {
     for (let i = 0; i < hullGeos.length; i++) {
       hullGeos[i].setAttribute('aAoUv', new THREE.Float32BufferAttribute(arwingAoUvCache[i], 2));
+      if (arwingAoBentCache?.[i]) {
+        hullGeos[i].setAttribute('aBentOct', new THREE.Int16BufferAttribute(arwingAoBentCache[i], 2, true));
+      }
     }
   }
   for (const m of hullMeshes) tagAoEntityUserData(m, 'arwing_mk4');

@@ -24,9 +24,10 @@ export const BOOT_BUDGETS = Object.freeze({
   bgmSoundBankBrotliMaxKB: 250,
   bgmMidiBrotliMaxKB: 18,
   aoUv2BinBrotliMaxKB: 165,
+  aoBentBinBrotliMaxKB: 165,
   procTexWave1_256MaxKB: 490,
   procTexWave1_128MaxKB: 200,
-  totalBrotliMaxKB: 1220,
+  totalBrotliMaxKB: 1380,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -191,6 +192,18 @@ function checkDistManifestBudgets(failures) {
       failures.push(`dist assets/ao/uv2.bin.br ${aoUv2BrKB} KB > budget ${BOOT_BUDGETS.aoUv2BinBrotliMaxKB} KB`);
     }
   }
+  const bentBrPath = path.join(ROOT, 'dist/assets/ao/bent.bin.br');
+  let aoBentBrKB = 0;
+  if (!fs.existsSync(bentBrPath)) {
+    failures.push('dist/assets/ao/bent.bin.br missing — run `task build:prod`');
+  } else {
+    aoBentBrKB = Number((fs.statSync(bentBrPath).size / 1024).toFixed(1));
+    if (aoBentBrKB > BOOT_BUDGETS.aoBentBinBrotliMaxKB) {
+      failures.push(
+        `dist assets/ao/bent.bin.br ${aoBentBrKB} KB > budget ${BOOT_BUDGETS.aoBentBinBrotliMaxKB} KB`
+      );
+    }
+  }
   const procW1KB = measureProcTexBudgets(failures);
   return {
     mainKB,
@@ -199,6 +212,7 @@ function checkDistManifestBudgets(failures) {
     bgmBankBrKB,
     bgmMidiBrKB,
     aoUv2BrKB,
+    aoBentBrKB,
     procW1KB,
     totalBrKB,
     chunks: manifest.chunks.length,
@@ -222,7 +236,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const s = res.summary;
   const distStr = s.mainKB
-    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB aoUv2Br=${s.aoUv2BrKB}KB procW1=${s.procW1KB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
+    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB aoUv2Br=${s.aoUv2BrKB}KB aoBentBr=${s.aoBentBrKB}KB procW1=${s.procW1KB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
     : '';
   console.log(`[boot:budget] OK (staticBootModules=${s.staticBootModules}${distStr}).`);
 }

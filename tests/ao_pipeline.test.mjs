@@ -392,7 +392,7 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.ok(shader.vertexShader.includes('vVertAo = 1.0 - aAoOcc;'));
   assert.ok(shader.fragmentShader.includes('uVertAoIntensity'));
   assert.ok(shader.fragmentShader.includes('uSpecularAA'));
-  assert.ok(shader.fragmentShader.includes('computeSpecularOcclusion'));
+  assert.ok(shader.fragmentShader.includes('evalGtsoSpecularOcclusion'));
   assert.ok(shader.fragmentShader.includes('uAoDebug'));
   assert.ok(shader.fragmentShader.includes('vec3 evalMultiBounceAo(float vis,vec3 albedo)'));
   // SSOT lock: GLSL literals must match MULTI_BOUNCE_AO_SPEC
@@ -2281,7 +2281,8 @@ test('R3.2 MaxRects BSSF + OBB + 96-tri patches: deterministic, 0 overlap/back-f
   copyAoUserData(bareDst, { userData: {} });
 
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets/ao/manifest.json'), 'utf8'));
-  assert.equal(manifest.pipelineVersion, 5);
+  assert.equal(manifest.pipelineVersion, 6);
+  assert.equal(manifest.bentFile, 'bent.bin');
   assert.equal(manifest.atlases.length, 11);
   const members = manifest.atlases.flatMap((a) => a.members || []);
   assert.equal(members.length, 28);

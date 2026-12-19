@@ -9,7 +9,9 @@ import { applyHorizonDissolve, createJungleMistMat } from './surfaceFxShader.js'
 export { DEFAULT_POM_SCALE, SHARED_RELIEF_UNIFORMS, applyReliefMapping } from './reliefPomShader.js';
 export {
   SPECULAR_OCCLUSION_SPEC,
+  GTSO_SPEC,
   MULTI_BOUNCE_AO_SPEC,
+  evalGtsoSpecularOcclusion,
   evalMultiBounceAo,
   evalShadowIndirectSpecularFactor,
   SHARED_AO_UNIFORMS,

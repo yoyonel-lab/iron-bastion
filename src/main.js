@@ -8,6 +8,7 @@ import { createGraphicEngine, loadBootPrebakedTextures } from './graphics/Graphi
 import {
   buildWorldEntities,
   getGRingMaterials,
+  loadPrecomputedAoBent,
   loadPrecomputedAoUv2,
   stripUnusedBasicAttributes,
   syncEnemyDamageVisuals,
@@ -117,7 +118,7 @@ async function boot() {
     splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
     await splash.yieldToPaint();
   }
-  await loadPrecomputedAoUv2();
+  await Promise.all([loadPrecomputedAoUv2(), loadPrecomputedAoBent()]);
   const world = buildWorldEntities(gfx, !instantMode, settings.preset);
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));

@@ -165,6 +165,7 @@ describe('build_prod_helpers', () => {
     assert.deepEqual(calls, [
       BOOT_PREFETCH_SPEC.giBinUrl,
       BOOT_PREFETCH_SPEC.aoUv2BinUrl,
+      BOOT_PREFETCH_SPEC.aoBentBinUrl,
       BOOT_PREFETCH_SPEC.phase1MidiUrl,
       BOOT_PREFETCH_SPEC.campaignReplayUrl,
     ]);
@@ -184,6 +185,7 @@ describe('build_prod_helpers', () => {
     assert.deepEqual(calls, [
       BOOT_PREFETCH_SPEC.giBinUrl,
       BOOT_PREFETCH_SPEC.aoUv2BinUrl,
+      BOOT_PREFETCH_SPEC.aoBentBinUrl,
       BOOT_PREFETCH_SPEC.phase1MidiUrl,
     ]);
 

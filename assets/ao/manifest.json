@@ -1,9 +1,12 @@
 {
   "version": 1,
-  "pipelineVersion": 5,
+  "pipelineVersion": 6,
   "uv2File": "uv2.bin",
   "uv2Bytes": 519124,
   "uv2Sha256": "f876f54feb8a1fc69d5295df8ef371d2b3b164e5ae13823fe9a04666643b4b76",
+  "bentFile": "bent.bin",
+  "bentBytes": 260076,
+  "bentSha256": "09b7bcdde4ebcd572dc99e58eef99cb21cb65df9b144ed2b2482fa63da193498",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -18,7 +21,7 @@
       "fillPct": 40.4,
       "vramR8KB": 84,
       "geomHash": "0xecf60756",
-      "paramsHash": "a49785d270cbebd0",
+      "paramsHash": "62f4f239a3c1901e",
       "members": [
         {
           "id": "arwing_mk4",
@@ -37,7 +40,7 @@
           "tris": 5504,
           "cmPerPx": 7.8,
           "geomHash": "0xd22d7d81",
-          "paramsHash": "169b88f78c50364b",
+          "paramsHash": "d96fac3d49291bf2",
           "fillPct": 40.4
         }
       ],
@@ -57,7 +60,7 @@
       "fillPct": 56.4,
       "vramR8KB": 336,
       "geomHash": "0x56df164a",
-      "paramsHash": "ba73db63e6038384",
+      "paramsHash": "da0c7e2394e670e9",
       "members": [
         {
           "id": "s1_radar_bastion",
@@ -79,7 +82,7 @@
           "tris": 700,
           "cmPerPx": 20.6,
           "geomHash": "0xd7450a09",
-          "paramsHash": "fdf99d457e62294d",
+          "paramsHash": "490baff11919bfbd",
           "fillPct": 63.7
         },
         {
@@ -102,7 +105,7 @@
           "tris": 1228,
           "cmPerPx": 30.8,
           "geomHash": "0x69b01205",
-          "paramsHash": "28b8ae4d8533f269",
+          "paramsHash": "8f348edc3d52aa29",
           "fillPct": 51.7
         },
         {
@@ -125,7 +128,7 @@
           "tris": 704,
           "cmPerPx": 24.2,
           "geomHash": "0x89333037",
-          "paramsHash": "87093e1bd1fb8ea3",
+          "paramsHash": "41461b4a1d5924cf",
           "fillPct": 43.2
         },
         {
@@ -148,7 +151,7 @@
           "tris": 336,
           "cmPerPx": 26.2,
           "geomHash": "0xea5e48ea",
-          "paramsHash": "18be45bd3b4b5763",
+          "paramsHash": "f4d064b1d5af38b8",
           "fillPct": 67.1
         }
       ],
@@ -168,7 +171,7 @@
       "fillPct": 49,
       "vramR8KB": 64,
       "geomHash": "0xd903fdc3",
-      "paramsHash": "b1286a6747f8c1c6",
+      "paramsHash": "a13bd000855d52cc",
       "members": [
         {
           "id": "s1_enemy_xfoil",
@@ -187,7 +190,7 @@
           "tris": 160,
           "cmPerPx": 5.7,
           "geomHash": "0x572cac78",
-          "paramsHash": "03c1cf04dba23949",
+          "paramsHash": "8244dfd5eb8a7cdf",
           "fillPct": 40.2
         },
         {
@@ -207,7 +210,7 @@
           "tris": 120,
           "cmPerPx": 4.9,
           "geomHash": "0x44216953",
-          "paramsHash": "148983aebb68b3ee",
+          "paramsHash": "d441f8cedaa203ff",
           "fillPct": 52.8
         },
         {
@@ -227,7 +230,7 @@
           "tris": 224,
           "cmPerPx": 14.4,
           "geomHash": "0x0a45edae",
-          "paramsHash": "af029f34fea88791",
+          "paramsHash": "54f484abf3cb285f",
           "fillPct": 54.1
         }
       ],
@@ -247,7 +250,7 @@
       "fillPct": 45.7,
       "vramR8KB": 336,
       "geomHash": "0x97836d68",
-      "paramsHash": "970ebbcaf5c176dd",
+      "paramsHash": "385b324360bc90e4",
       "members": [
         {
           "id": "s2_canyon_cliff",
@@ -269,7 +272,7 @@
           "tris": 1056,
           "cmPerPx": 50.5,
           "geomHash": "0x055b0ae2",
-          "paramsHash": "cfbe6933d01b3441",
+          "paramsHash": "0cfa7301dd6ccd90",
           "fillPct": 50.1
         },
         {
@@ -292,7 +295,7 @@
           "tris": 640,
           "cmPerPx": 18.7,
           "geomHash": "0xeb4f39a9",
-          "paramsHash": "59e145bfc76c88d8",
+          "paramsHash": "87667f0fbf31aeb7",
           "fillPct": 43.3
         },
         {
@@ -315,7 +318,7 @@
           "tris": 376,
           "cmPerPx": 28.8,
           "geomHash": "0x013c2dcd",
-          "paramsHash": "16d93926ee765e3d",
+          "paramsHash": "3db6e0e44549d550",
           "fillPct": 35.4
         },
         {
@@ -335,7 +338,7 @@
           "tris": 1704,
           "cmPerPx": 23.8,
           "geomHash": "0xc7841dfd",
-          "paramsHash": "83a86b3d975b9e3c",
+          "paramsHash": "65096d5dccc143cf",
           "fillPct": 54
         }
       ],
@@ -355,7 +358,7 @@
       "fillPct": 56.5,
       "vramR8KB": 64,
       "geomHash": "0x9fc44b5a",
-      "paramsHash": "da2f6a1623312c22",
+      "paramsHash": "f9c1d3bfc4e96534",
       "members": [
         {
           "id": "s2_river_boulder",
@@ -377,7 +380,7 @@
           "tris": 288,
           "cmPerPx": 10.2,
           "geomHash": "0xc14bdd67",
-          "paramsHash": "923efae78647775e",
+          "paramsHash": "e567950fcef586da",
           "fillPct": 54.7
         },
         {
@@ -397,7 +400,7 @@
           "tris": 128,
           "cmPerPx": 6.3,
           "geomHash": "0xc046bf33",
-          "paramsHash": "148983aebb68b3ee",
+          "paramsHash": "d441f8cedaa203ff",
           "fillPct": 66.6
         },
         {
@@ -417,7 +420,7 @@
           "tris": 192,
           "cmPerPx": 8.8,
           "geomHash": "0x6fc498b0",
-          "paramsHash": "5c03082be1bad17d",
+          "paramsHash": "b9010a467eadafaf",
           "fillPct": 62.7
         },
         {
@@ -437,7 +440,7 @@
           "tris": 96,
           "cmPerPx": 4.9,
           "geomHash": "0x4189ef97",
-          "paramsHash": "208c42a581048387",
+          "paramsHash": "ddb8de8430a22f4f",
           "fillPct": 41.9
         }
       ],
@@ -457,7 +460,7 @@
       "fillPct": 53.4,
       "vramR8KB": 336,
       "geomHash": "0xb7b4c7a0",
-      "paramsHash": "30967b91362f93a8",
+      "paramsHash": "591fa6b993c5ecd3",
       "members": [
         {
           "id": "s3_jungle_bank",
@@ -479,7 +482,7 @@
           "tris": 2400,
           "cmPerPx": 54.8,
           "geomHash": "0xb9f8eee3",
-          "paramsHash": "1974b8674f16c9af",
+          "paramsHash": "7e0dbfc9e61bb952",
           "fillPct": 43.3
         },
         {
@@ -502,7 +505,7 @@
           "tris": 642,
           "cmPerPx": 14.8,
           "geomHash": "0x9c490bfc",
-          "paramsHash": "22802d30ac4f13cd",
+          "paramsHash": "6ac4c03eda264ffa",
           "fillPct": 53.3
         },
         {
@@ -525,7 +528,7 @@
           "tris": 720,
           "cmPerPx": 30.4,
           "geomHash": "0x165e50e2",
-          "paramsHash": "656b568240e36729",
+          "paramsHash": "798d36f82b515cae",
           "fillPct": 44.9
         },
         {
@@ -548,7 +551,7 @@
           "tris": 1004,
           "cmPerPx": 96.3,
           "geomHash": "0x1335c055",
-          "paramsHash": "d26f89ada2d130b5",
+          "paramsHash": "dc7e0ddc2690bad8",
           "fillPct": 72.1
         }
       ],
@@ -568,7 +571,7 @@
       "fillPct": 58.3,
       "vramR8KB": 84,
       "geomHash": "0x38396b69",
-      "paramsHash": "c701cc217661d390",
+      "paramsHash": "789fb2e5d27cad72",
       "members": [
         {
           "id": "s3_riverside_carbet",
@@ -590,7 +593,7 @@
           "tris": 592,
           "cmPerPx": 15,
           "geomHash": "0x942165b8",
-          "paramsHash": "8f21ed7f63bb2c99",
+          "paramsHash": "5418e536cfa4322a",
           "fillPct": 58.3
         }
       ],
@@ -610,7 +613,7 @@
       "fillPct": 61.3,
       "vramR8KB": 84,
       "geomHash": "0x0a57d094",
-      "paramsHash": "3aadd1f40d29de8d",
+      "paramsHash": "d42fa19d353a324b",
       "members": [
         {
           "id": "s3_boss_amazon_boa",
@@ -629,7 +632,7 @@
           "tris": 604,
           "cmPerPx": 10,
           "geomHash": "0xfbf24997",
-          "paramsHash": "ab31c3e5be2364f1",
+          "paramsHash": "39ab3c0ebca74b61",
           "fillPct": 61.3
         }
       ],
@@ -649,7 +652,7 @@
       "fillPct": 39.6,
       "vramR8KB": 16,
       "geomHash": "0xcb5a7ea3",
-      "paramsHash": "f3bf802c6248c7b8",
+      "paramsHash": "b704441a23176bb5",
       "members": [
         {
           "id": "s3_flooded_snags",
@@ -671,7 +674,7 @@
           "tris": 88,
           "cmPerPx": 8.9,
           "geomHash": "0xab898732",
-          "paramsHash": "3e9e0d38215ecef9",
+          "paramsHash": "33cb5becb0c7e947",
           "fillPct": 39.6
         }
       ],
@@ -691,7 +694,7 @@
       "fillPct": 40.5,
       "vramR8KB": 16,
       "geomHash": "0x42367a1b",
-      "paramsHash": "e74878ede47f60b3",
+      "paramsHash": "f33b835d5e8ea51d",
       "members": [
         {
           "id": "s3_river_raft",
@@ -713,7 +716,7 @@
           "tris": 416,
           "cmPerPx": 18.1,
           "geomHash": "0x6e0f3511",
-          "paramsHash": "11809e9c028fee38",
+          "paramsHash": "9e0017e80fe3bd2c",
           "fillPct": 40.5
         }
       ],
@@ -733,7 +736,7 @@
       "fillPct": 50.6,
       "vramR8KB": 64,
       "geomHash": "0x6881c1f4",
-      "paramsHash": "388178cd6b1961de",
+      "paramsHash": "21d1cbc5622227f0",
       "members": [
         {
           "id": "s3_enemy_toucan",
@@ -752,7 +755,7 @@
           "tris": 272,
           "cmPerPx": 6.1,
           "geomHash": "0xc5e19eb7",
-          "paramsHash": "03c1cf04dba23949",
+          "paramsHash": "8244dfd5eb8a7cdf",
           "fillPct": 54.2
         },
         {
@@ -772,7 +775,7 @@
           "tris": 320,
           "cmPerPx": 6.3,
           "geomHash": "0xaac52de3",
-          "paramsHash": "8ec1fd7f3af21a4f",
+          "paramsHash": "b4473799f40ebb79",
           "fillPct": 51.4
         },
         {
@@ -792,7 +795,7 @@
           "tris": 372,
           "cmPerPx": 8,
           "geomHash": "0x5eb1927b",
-          "paramsHash": "8f9a4127d95f905d",
+          "paramsHash": "de3e44d9617a09ab",
           "fillPct": 50.3
         },
         {
@@ -812,7 +815,7 @@
           "tris": 692,
           "cmPerPx": 11.1,
           "geomHash": "0xd8ecb14c",
-          "paramsHash": "049cf324949b69d9",
+          "paramsHash": "587569f232d77a9e",
           "fillPct": 46.2
         }
       ],
