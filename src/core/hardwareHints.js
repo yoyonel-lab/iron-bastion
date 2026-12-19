@@ -1,3 +1,4 @@
+// @ts-check
 const IOS_MODEL_MAP = Object.freeze({
   '440x956@3': 'iPhone 16 Pro Max',
   '402x874@3': 'iPhone 16 Pro',
@@ -11,6 +12,7 @@ const IOS_MODEL_MAP = Object.freeze({
   '375x667@2': 'iPhone SE/8',
 });
 
+/** @type {readonly [string, RegExp][]} */
 const BROWSER_REGEXES = Object.freeze([
   ['Edge', /(?:EdgA?|EdgiOS)\/(\d+(?:\.\d+)?)/i],
   ['Opera', /(?:OPR|Opera)\/(\d+(?:\.\d+)?)/i],
@@ -32,6 +34,7 @@ export function parseBrowserInfo(ua, nav = null, gpuRenderer = '') {
   return { browser: s ? 'Other' : 'unknown', browserVersion: '' };
 }
 
+/** @type {readonly [string, RegExp | null, RegExp, boolean][]} */
 const PLATFORM_RULES = [
   ['Android', /Android\s+([\d.]+)/i, /Android/i, false],
   ['iOS', /(?:iPhone|CPU(?:\s+iPhone)?)\s+OS\s+([\d_]+)/i, /iPhone|iPad|iPod/i, true],

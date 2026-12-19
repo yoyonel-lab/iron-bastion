@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
@@ -171,7 +172,12 @@ function computeAnchorDeltaZ(reg, entry, alpha) {
 }
 async function fetchDefaultPrebakedBuffer() {
   try {
-    if (globalThis.window?.__GI_PREBAKED_PROMISE__) return await globalThis.window.__GI_PREBAKED_PROMISE__;
+    if (
+      /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window)
+        ?.__GI_PREBAKED_PROMISE__
+    )
+      return await /** @type {import('../core/types.js').WindowExtended} */ (globalThis.window)
+        .__GI_PREBAKED_PROMISE__;
     if (typeof fetch !== 'function') return null;
     const res = await fetch(GI_PREBAKED_URL);
     return res.ok ? await res.arrayBuffer() : null;
@@ -343,6 +349,7 @@ export function createPrecomputedGiSystem(cfg = {}) {
     },
     getDebugMode: () => s.debugMode,
     getShaderMode,
+    /** @param {{ state?: import('../core/types.js').SimState, alpha?: number }} [opts] */
     update({ state, alpha = 1 } = {}) {
       if (!state) return;
       const lvl = state.level || 1;

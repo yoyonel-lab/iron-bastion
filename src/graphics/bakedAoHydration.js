@@ -1,11 +1,20 @@
+// @ts-check
 import * as THREE from 'three';
 import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
 
+/** @type {readonly (readonly [string, string, readonly string[], boolean])[]} */
 export const BAKED_AO_SCENERY_SPECS = Object.freeze(
   AO_ATLAS_LAYOUT.filter((a) => a.sector > 0 && a.members.some((m) => m.matKeys?.length)).map((a) =>
-    Object.freeze([a.id, a.texProp, Object.freeze(a.members.flatMap((m) => m.matKeys || [])), a.mipmaps])
+    Object.freeze(
+      /** @type {readonly [string, string, readonly string[], boolean]} */ ([
+        a.id,
+        a.texProp,
+        Object.freeze(a.members.flatMap((m) => m.matKeys || [])),
+        a.mipmaps,
+      ])
+    )
   )
 );
 

@@ -1,3 +1,4 @@
+// @ts-check
 const _seedScratch = new Uint32Array(1);
 
 export function generateRunSeed(cryptoObj = globalThis.crypto) {

@@ -1,3 +1,4 @@
+// @ts-check
 import { getStateCaps } from './gameFsm.js';
 import {
   LIVE_FLAG,

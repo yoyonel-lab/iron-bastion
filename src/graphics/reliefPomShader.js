@@ -1,3 +1,4 @@
+// @ts-check
 import { SUN_DIR } from '../core/math.js';
 
 export const DEFAULT_POM_SCALE = 0.042;

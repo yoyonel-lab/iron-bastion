@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
@@ -470,7 +471,17 @@ function updateArwingSubsystems(arwing, sim) {
   }
 }
 
-/** Lazy WebGL2 3D Star Wing Test-Flight stage inside Controls Showcase. */
+/** Lazy WebGL2 3D Star Wing Test-Flight stage inside Controls Showcase.
+ * @param {{
+ *   canvas?: HTMLCanvasElement | null,
+ *   container?: HTMLElement | null,
+ *   getSettings?: () => import('../core/types.js').Settings,
+ *   createArwingRig?: any,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ *   createRenderer?: (c: HTMLCanvasElement) => THREE.WebGLRenderer,
+ *   win?: Window & typeof globalThis,
+ * }} [opts]
+ */
 export function createControlsTestStage({
   canvas,
   container = null,

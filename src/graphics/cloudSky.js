@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudBudget, resolveWaterShadowStrength } from '../core/cloudBudgets.js';
 
@@ -25,6 +26,14 @@ export const CLOUD_PANO_SKY_GLSL = `vec4 sampleCloudPanoBand(float uRaw,float lv
 vec3 gradeCloudPanoRgb(vec3 rawRgb,float alpha,float sunDot,float yElev,float isMidLayer){float pLum=pow(clamp(dot(rawRgb,vec3(0.299,0.587,0.114)),0.0,1.0),0.45);vec3 sC=mix(mix(vec3(0.06,0.13,0.28),vec3(0.20,0.08,0.06),uBiomeMix),vec3(0.05,0.15,0.30),uJungleMix),mC=mix(mix(vec3(0.35,0.46,0.62),vec3(0.60,0.30,0.17),uBiomeMix),vec3(0.32,0.54,0.72),uJungleMix),uC=mix(mix(vec3(1.12,1.08,1.01),vec3(1.14,0.94,0.72),uBiomeMix),vec3(1.12,1.11,1.06),uJungleMix);vec3 col=mix(mix(mix(sC,mC,smoothstep(0.32,0.72,pLum)),uC,smoothstep(0.60,0.94,pLum)),rawRgb*uC,0.42);if(uSunDiscScale>0.001&&sunDot>0.35){float rim=clamp((1.0-alpha*0.62)*(0.45+0.55*clamp(yElev*3.0,0.0,1.0)),0.0,1.0),silver=(hgPhase(sunDot,0.84)*0.38+hgPhase(sunDot,0.52)*0.14)*rim*(uCloudMode > 2.5?1.28:1.0)*uSunDiscScale;col+=mix(mix(vec3(1.00,0.90,0.68),vec3(1.00,0.72,0.38),uBiomeMix),vec3(1.00,0.95,0.80),uJungleMix)*silver;}vec3 hC=mix(mix(vec3(0.28,0.56,0.82),vec3(0.68,0.38,0.20),uBiomeMix),vec3(0.22,0.56,0.88),uJungleMix);return min(mix(col,hC,(1.0-smoothstep(0.01,0.14,yElev))*mix(0.20,0.08,isMidLayer)),vec3(mix(1.12,1.22,smoothstep(0.90,0.99,sunDot))));}
 vec4 evalHighCirrusCeiling(vec3 dir,float sunDot){if(dir.y<=0.14)return vec4(0.0);float t=155.0/dir.y;vec2 h=dir.xz*t+vec2(uTime*1.4,-uScrollZ*0.22);float w=texture(uCloudTex,vec2(h.x*0.00050,h.y*0.00095)+vec2(0.17,0.33)).g*0.62+texture(uCloudTex,vec2(h.x*0.00095-h.y*0.00045,h.y*0.00085+h.x*0.00040)+vec2(0.41,0.11)).g*0.38;if(uCloudMode > 2.5)w=mix(w,texture(uCloudTex,vec2(h.x*0.0019+h.y*0.0008,h.y*0.0017-h.x*0.0007)+vec2(0.73,0.29)).g,0.24);float a=smoothstep(0.60,0.92,w)*smoothstep(0.14,0.42,dir.y)*exp(-t*0.00045)*mix(mix(0.34,0.40,uBiomeMix),0.28,uJungleMix);if(a<0.004)return vec4(0.0);vec3 col=mix(mix(vec3(0.96,0.97,0.98),vec3(1.00,0.88,0.74),uBiomeMix),vec3(0.97,0.99,1.00),uJungleMix);if(uSunDiscScale>0.001)col=min(col+vec3(1.0,0.92,0.76)*hgPhase(sunDot,0.80)*0.16*uSunDiscScale,vec3(1.02));return vec4(col,a);}`;
 
+/**
+ * @param {{
+ *   settings?: import('../core/types.js').Settings,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ *   maxAnisotropy?: number,
+ *   resolvePanoUrl?: ((url: string) => string) | null,
+ * }} [opts]
+ */
 export function createVolumetricCloudSystem({
   settings,
   gpuProfile = null,
@@ -107,9 +116,10 @@ export function createVolumetricCloudSystem({
     }
     disposeTexture();
     loadedUrl = fetchUrl;
-    const preloaded = globalThis.window?.__CLOUD_PANO_PRELOAD__;
+    const preloaded = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window)
+      ?.__CLOUD_PANO_PRELOAD__;
     if (preloaded?.url === fetchUrl && preloaded.promise) {
-      globalThis.window.__CLOUD_PANO_PRELOAD__ = null;
+      /** @type {import('../core/types.js').WindowExtended} */ (globalThis.window).__CLOUD_PANO_PRELOAD__ = null;
       pendingPreloadUrl = fetchUrl;
       readyPromise = preloaded.promise.then((img) => {
         if (pendingPreloadUrl === fetchUrl) pendingPreloadUrl = '';

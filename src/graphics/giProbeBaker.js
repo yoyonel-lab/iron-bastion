@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { raycastBvh, anyHitBvh, nearestTriangleBvh } from '../core/triangleBvh.js';
@@ -16,6 +17,7 @@ import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
 
 export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, GI_BAKE_PARAMS, SECTOR_GI_PROFILES };
 
+/** @type {Record<string, any>} */
 const _specBase = {
   minClear: 0.35,
   targetClear: 0.55,
@@ -49,7 +51,17 @@ Object.assign(_specBase, {
   pinchDhOffsets: Object.freeze([0, -1.5, -3, -4.5, 1.5]),
   pinchDcxOffsets: Object.freeze([0, -1.5, 1.5, -3, 3]),
 });
-export const GI_PLACEMENT_SPEC = Object.freeze(_specBase);
+export const GI_PLACEMENT_SPEC = Object.freeze(
+  /** @type {{
+   *   minClear: number, targetClear: number, blockedDist: number, backfaceThreshold: number,
+   *   nearClearanceMax: number, pinchHalfWMin: number, pinchHalfWMax: number, pinchMinClearBias: number,
+   *   omegaMarginX: number, omegaMarginYMin: number, omegaMarginYMax: number, y2MinGap: number,
+   *   portalHoldMarginZ: number, defaultDeckY: number, defaultSpanX: number, defaultOuterMult: number,
+   *   defaultAxisFollow: number, defaultY0: number, defaultY1Frac: number, defaultUnderDeckMargin: number,
+   *   zBaseW: number, zEdgeSig: number, zEdgeAmp: number, zMidAmp: number, zMaxW: number,
+   *   pinchDhOffsets: readonly number[], pinchDcxOffsets: readonly number[]
+   * }} */ (_specBase)
+);
 const S = GI_PLACEMENT_SPEC;
 const X_UNIT_COLS = [-1, -0.5, 0, 0.5, 1];
 const ESCAPE_OFFSETS = [
@@ -186,6 +198,7 @@ const isBetterReloc = (st, best, mv) =>
 function relocateProbeAwayFromTriangles(gx, gy, gz, bvh, minClear = 0.35, targetClear = 0.55) {
   const init = probeTriClearance(bvh, gx, gy, gz, minClear);
   if (!init.bad) return { x: gx, y: gy, z: gz, relocated: false };
+  /** @type {{ x: number, y: number, z: number, dist: number, bf: number, bad: boolean, moveDist: number }} */
   let best = { x: gx, y: gy, z: gz, dist: init.dist, bf: init.bf, bad: init.bad, moveDist: 0 };
   const tryPos = (cx, cy, cz) => {
     const x = clamp(cx, -(CORRIDOR_BOUNDS.boundX - 0.2), CORRIDOR_BOUNDS.boundX - 0.2);

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { createWaterCollarMaterial } from './waterShaders.js';
@@ -33,6 +34,7 @@ const NULL_TEX_KEYS =
 export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k) => [k, null]));
 
 // [key, surfaceKey, texSet, roughness, metalness, aoMapIntensity, emissiveKey, relief, wet, giV, sector, pbrPack]
+/** @type {Array<[string, string, string | null, number, number, number, string | null, number, number, number, number, string | null]>} */
 const PBR_SPECS = [
   ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0, 1, 'rock_s1'],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0, 1, null],

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 
 export function createRadialCollarGeometry(innerR, outerR, radialSegs = 20, ringSegs = 2) {

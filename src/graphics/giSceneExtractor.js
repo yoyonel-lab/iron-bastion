@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR, clamp, smoothstep } from '../core/math.js';
 import { getAmazonRiverBounds } from '../core/waterSurface.js';

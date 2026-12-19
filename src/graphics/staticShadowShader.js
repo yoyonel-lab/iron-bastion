@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';

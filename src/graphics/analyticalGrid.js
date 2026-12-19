@@ -1,3 +1,4 @@
+// @ts-check
 export const ANALYTICAL_GRID_FRAG_PARS = `
 #ifndef ANALYTICAL_GRID_GLSL
 #define ANALYTICAL_GRID_GLSL

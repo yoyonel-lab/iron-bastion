@@ -1,3 +1,4 @@
+// @ts-check
 export const PAD = Object.freeze(
   Object.fromEntries(
     'A B X Y LB RB LT RT SELECT START L3 R3 UP DOWN LEFT RIGHT HOME TOUCHPAD'.split(' ').map((k, i) => [k, i])

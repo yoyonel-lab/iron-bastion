@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Compact binary codec (`IBUV` v1) & runtime cache for precomputed Baked AO UV2 buffers (`aAoUv`).
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
@@ -154,7 +155,7 @@ export async function loadPrecomputedAoUv2(
   if (!inFlightPromise) {
     inFlightPromise = (async () => {
       try {
-        const win = globalThis.window;
+        const win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window);
         const raw = win?.__AO_UV2_PROMISE__
           ? await win.__AO_UV2_PROMISE__
           : typeof fetchImpl === 'function'
@@ -184,7 +185,7 @@ export async function loadPrecomputedAoUv2(
       inFlightPromise,
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), timeoutMs);
-        timer?.unref?.();
+        /** @type {any} */ (timer)?.unref?.();
       }),
     ]);
   } finally {

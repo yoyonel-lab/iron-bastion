@@ -163,6 +163,12 @@ tasks:
     cmds:
       - ./scripts/lint.sh
 
+  typecheck:
+    desc: Vérifier les types JSDoc (@ts-check) sur les modules opt-in via tsc --noEmit
+    deps: [deps:sync]
+    cmds:
+      - ./node_modules/.bin/tsc -p jsconfig.json --noEmit
+
   lint:python:
     desc: Auditer et vérifier le formatage de tous les scripts Python (py_compile + ruff check/format)
     cmds:
@@ -780,21 +786,23 @@ tasks:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, cve, test:unit)
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, typecheck, cve, test:unit)
     cmds:
       - task: format:check
       - task: lint
       - task: lint:python
+      - task: typecheck
       - task: cve
       - task: test:unit
 
   qa:fast:
-    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, test:unit:fast)
+    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, typecheck, test:unit:fast)
     cmds:
       - task: check:fast
       - task: format:check
       - task: lint
       - task: lint:python
+      - task: typecheck
       - task: test:unit:fast
 
   verify:

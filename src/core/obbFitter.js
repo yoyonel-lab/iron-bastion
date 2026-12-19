@@ -1,3 +1,4 @@
+// @ts-check
 const EPS = 1e-9;
 const cross2D = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 const round3 = (v) => {
@@ -348,6 +349,10 @@ function runObbTree(items, single, cleanOpts, cfg, splitFn, minLeaf, minHalf, to
     .map((l) => l.obb);
 }
 
+/**
+ * @param {Array<[number, number, number]>} points
+ * @param {Record<string, any>} [options]
+ */
 export function fitMultiObbFromPoints(points, options = {}) {
   const {
     maxBoxes = 2,
@@ -413,6 +418,10 @@ function filterTrianglesByBounds(tris, trim) {
   return filtered.length >= 2 ? filtered : tris;
 }
 
+/**
+ * @param {Array<[Array<number>, Array<number>, Array<number>]>} triangles
+ * @param {Record<string, any>} [options]
+ */
 export function fitMultiObbFromTriangles(triangles, options = {}) {
   const {
     maxBoxes = 2,

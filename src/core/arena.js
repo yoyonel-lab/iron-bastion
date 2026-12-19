@@ -1,3 +1,4 @@
+// @ts-check
 export const LIFE_STATE = Object.freeze({ FREE: 0, ACTIVE_IN_SCREEN: 1, ACTIVE_OFFSCREEN: 2, DYING: 3 });
 
 export class ArenaPool {

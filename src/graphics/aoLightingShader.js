@@ -1,3 +1,4 @@
+// @ts-check
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
@@ -21,9 +22,11 @@ function applyGiDefinesToMaterial(mat, shaderMode) {
   const wantDebug = shaderMode === 'debug';
   const wantVertex = !wantOff && !wantDebug && (shaderMode === 'vertex' || Boolean(mat.userData.giPreferVertex));
   const changed =
-    toggleDefine(mat.defines, 'USE_GI_VERTEX', wantVertex) |
-    toggleDefine(mat.defines, 'USE_GI_FRAG', !wantOff && !wantVertex) |
-    toggleDefine(mat.defines, 'USE_GI_DEBUG', wantDebug);
+    /** @type {number} */ (/** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_VERTEX', wantVertex))) |
+    /** @type {number} */ (
+      /** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_FRAG', !wantOff && !wantVertex))
+    ) |
+    /** @type {number} */ (/** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_DEBUG', wantDebug)));
   if (changed) mat.needsUpdate = true;
   return Boolean(changed);
 }

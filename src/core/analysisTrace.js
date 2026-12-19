@@ -1,3 +1,4 @@
+// @ts-check
 /** Zero-allocation SF6 Live Analysis Overlay trace (`IBT1`), Input History & Frame Meter ring buffers. */
 import { REPLAY_FLAG } from './replay.js';
 import { computeCrc32, gunzipBytes, gzipBytes, toUint8View } from './replayFormat.js';

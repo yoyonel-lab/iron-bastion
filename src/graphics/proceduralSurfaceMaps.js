@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp, buildTileFbm2DField } from '../core/math.js';
 import { computeHeightFieldAO, packOrmhTexture, packHeightR8Texture } from './aoTextures.js';
@@ -72,13 +73,19 @@ function makeCanvasTexture(canvas) {
   return tex;
 }
 
+/**
+ * @param {number} sz
+ * @param {Array<number | string>} [stops]
+ * @returns {[HTMLCanvasElement, CanvasRenderingContext2D]}
+ */
 function makeCanvas(sz, stops) {
   const c = document.createElement('canvas');
   c.width = c.height = sz;
   const ctx = c.getContext('2d');
   if (stops) {
     const g = ctx.createLinearGradient(0, 0, sz, sz);
-    for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+    for (let i = 0; i < stops.length; i += 2)
+      g.addColorStop(/** @type {number} */ (stops[i]), /** @type {string} */ (stops[i + 1]));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, sz, sz);
   }

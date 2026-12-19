@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import {
@@ -97,7 +98,7 @@ function raceWithTimeout(promise, timeoutMs) {
     promise,
     new Promise((resolve) => {
       timer = setTimeout(() => resolve(null), timeoutMs);
-      timer?.unref?.();
+      /** @type {any} */ (timer)?.unref?.();
     }),
   ]).finally(() => {
     if (timer !== null) clearTimeout(timer);
@@ -111,6 +112,17 @@ function raceWithTimeout(promise, timeoutMs) {
  * Design tradeoff: bounded `timeoutMs` (200 ms) avoids post-material texture swaps / shader rebinds; on
  * slow networks exceeding the budget, the Option C 0-GC procedural fallback runs deterministically.
  */
+/**
+ * @param {{
+ *   size?: number,
+ *   wave?: number,
+ *   timeoutMs?: number,
+ *   baseUrl?: string,
+ *   fetchImpl?: typeof globalThis.fetch,
+ *   decodeBitmap?: any,
+ *   win?: import('../core/types.js').WindowExtended,
+ * }} [opts]
+ */
 export async function loadPrebakedProceduralTextures({
   size = 256,
   wave = 1,
@@ -118,7 +130,7 @@ export async function loadPrebakedProceduralTextures({
   baseUrl = PROC_TEX_BASE_URL,
   fetchImpl = globalThis.fetch,
   decodeBitmap = null,
-  win = globalThis.window,
+  win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window),
 } = {}) {
   if (!PROC_TEX_SIZES.includes(size)) return null;
   const prefetched =

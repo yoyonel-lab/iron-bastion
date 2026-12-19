@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';

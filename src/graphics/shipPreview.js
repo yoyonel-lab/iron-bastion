@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 
 const AUTO_SPIN_FPS = 30;
@@ -104,6 +105,7 @@ export function createShipPreview({
   let lastRenderTs = null;
   let elapsed = 0;
   let renderCount = 0;
+  /** @type {{ yaw: number, pitch: number, dist: number, lookY: number, autoSpin: boolean, dragging: boolean, lastX: number, lastY: number }} */
   const cam = { ...CAMERA_PRESETS.hero, autoSpin: true, dragging: false, lastX: 0, lastY: 0 };
   const clampDist = (next) => Math.max(3.8, Math.min(15.0, next));
 

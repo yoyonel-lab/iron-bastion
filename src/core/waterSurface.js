@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from './math.js';
 
 const TWO_PI = Math.PI * 2;

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { WATER_SWELL_SPEC } from '../core/waterSurface.js';
 import {
@@ -107,6 +108,17 @@ function createWaterSurfaceMat(
   return mat;
 }
 
+/**
+ * @param {{
+ *   foamTex?: any,
+ *   foamColor?: number,
+ *   shallowColor?: number,
+ *   surgeSpeed?: number,
+ *   currentStretch?: number,
+ *   shallowStrength?: number,
+ *   opacity?: number,
+ * }} [opts]
+ */
 export const createWaterCollarMaterial = ({
   foamTex,
   foamColor = 0xe8f7ff,
@@ -132,6 +144,14 @@ export const createWaterCollarMaterial = ({
     true
   );
 
+/**
+ * @param {{
+ *   foamTex?: any,
+ *   foamColor?: number,
+ *   shallowColor?: number,
+ *   opacity?: number,
+ * }} [opts]
+ */
 export const createWakeRibbonMaterial = ({
   foamTex,
   foamColor = 0xeaf8ff,

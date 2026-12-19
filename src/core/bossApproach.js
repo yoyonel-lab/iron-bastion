@@ -1,3 +1,4 @@
+// @ts-check
 import { clamp } from './math.js';
 
 export const ANCHORED_BOSS_APPROACH_DIST = 288;

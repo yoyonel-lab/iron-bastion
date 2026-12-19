@@ -1,3 +1,4 @@
+// @ts-check
 import { GAME_STATE } from './gameFsm.js';
 import { toUint8View } from './replayFormat.js';
 
@@ -38,6 +39,7 @@ export const CHECKPOINT_FLAG = Object.freeze({
 });
 
 // [offset, key, defaultVal, min, max, label?]
+/** @type {Array<[number, string, number, number, number]>} */
 const F64_FIELDS = [
   [24, 'simTime', 0, 0, 86400],
   [32, 'worldScrollZ', 0, -1e7, 1e7],
@@ -48,6 +50,7 @@ const F64_FIELDS = [
   [72, 'shipVelY', 0, -500, 500],
 ];
 
+/** @type {Array<[number, string, number, number, number]>} */
 const F32_FIELDS = [
   [88, 'shield', 100, 0, 200],
   [92, 'boost', 100, 0, 200],
@@ -67,12 +70,14 @@ const F32_FIELDS = [
   [148, 'traumaTime', 0, 0, 86400],
 ];
 
+/** @type {Array<[number, string]>} */
 const U16_STATS = [
   [168, 'enemiesSpawned'],
   [170, 'enemiesKilled'],
   [172, 'ringsSpawned'],
   [174, 'ringsCollected'],
 ];
+/** @type {Array<[number, string]>} */
 const U8_STATS = [
   [176, 'barbettesDestroyed'],
   [177, 'gensDestroyed'],
@@ -80,6 +85,7 @@ const U8_STATS = [
   [179, 'bombsUsed'],
   [180, 'deaths'],
 ];
+/** @type {Array<[number, string, number]>} */
 const MS_TIMERS = [
   [182, 'rollDuration', 0.42],
   [184, 'rollBufferTimer', 0],

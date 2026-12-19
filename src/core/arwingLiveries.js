@@ -1,3 +1,4 @@
+// @ts-check
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 const fin = (
   label,

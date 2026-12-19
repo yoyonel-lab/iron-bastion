@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';

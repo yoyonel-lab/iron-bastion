@@ -1,3 +1,4 @@
+// @ts-check
 import { isCoarsePointer } from '../core/device.js';
 import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
 import { resolveProceduralTextureSize, resolveRockTextureSize } from '../core/gpuBudgets.js';
@@ -115,11 +116,13 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
 
 const yieldStep = (ms) => {
   if (ms <= 1 || typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(r, ms));
-  return new Promise((res) => {
-    let n = ms >= 30 ? 2 : 1;
-    const step = () => (--n <= 0 ? res() : requestAnimationFrame(step));
-    requestAnimationFrame(step);
-  });
+  return new Promise(
+    /** @param {(v?: unknown) => void} res */ (res) => {
+      let n = ms >= 30 ? 2 : 1;
+      const step = () => (--n <= 0 ? res() : requestAnimationFrame(step));
+      requestAnimationFrame(step);
+    }
+  );
 };
 
 function expandUniqueMaterialTargets(roots) {

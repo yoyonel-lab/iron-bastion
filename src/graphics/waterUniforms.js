@@ -1,6 +1,22 @@
+// @ts-check
 import * as THREE from 'three';
 import { OCEAN_CLOUD_SHADOW_SPEC, resolveWaterShadowStrength } from '../core/cloudBudgets.js';
 
+/**
+ * @type {{
+ *   uTime: { value: number },
+ *   uScrollZ: { value: number },
+ *   uSwellTime: { value: number },
+ *   uSwellHeight: { value: number },
+ *   uSwellFoam: { value: number },
+ *   uWaterShadowStrength: { value: number },
+ *   uBiomeMix: { value: number },
+ *   uJungleMix: { value: number },
+ *   uFogColor: { value: THREE.Color },
+ *   uFogNear: { value: number },
+ *   uFogFar: { value: number },
+ * }}
+ */
 export const SHARED_WATER_UNIFORMS = {
   uTime: { value: 0 },
   uScrollZ: { value: 0 },
@@ -25,6 +41,10 @@ export function syncWaterSwellSettings(settings = null) {
 
 export const WATER_SWELL_TIME_WRAP = 40 * Math.PI * 80;
 
+/**
+ * @param {number} dt
+ * @param {number | import('../core/types.js').Settings | null} [speedOrSettings]
+ */
 export function advanceWaterSwellTime(dt, speedOrSettings = 1.0) {
   const spd = clamp02(
     speedOrSettings && typeof speedOrSettings === 'object' ? speedOrSettings.waterSwellSpeed : speedOrSettings

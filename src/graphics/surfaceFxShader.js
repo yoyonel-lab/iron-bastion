@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SURFACE_HEX } from './palette.js';
 

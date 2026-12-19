@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { BAKED_AO_MIP_LEVELS } from '../core/aoAtlasLayout.js';

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp, SUN_DIR } from '../core/math.js';
 import { resolvePyroBudget } from '../core/gpuBudgets.js';

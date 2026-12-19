@@ -1,3 +1,4 @@
+// @ts-check
 export const ARWING_SCALE = 0.68;
 
 export const ARWING_ANCHORS = Object.freeze({
@@ -45,34 +46,42 @@ export function computeRingProximity(ringPos, shipPos) {
   return Math.max(0, Math.min(1, dF * aF));
 }
 
-/** SSOT 6-DOF RCS propulsion ports in `rollSpinPivot` local space. */
+/** SSOT 6-DOF RCS propulsion ports in `rollSpinPivot` local space.
+ * @type {readonly { id: string, origin: [number, number, number], dir: [number, number, number], wingPart: string, lenMul: number, radMul: number }[]}
+ */
 export const RCS_JET_SPECS = Object.freeze(
-  [
+  /** @type {Array<[string, [number, number, number], [number, number, number], string, number, number]>} */ ([
     ...[-1, 1].flatMap((s) =>
-      [1, -1].map((d) => [
-        `${s < 0 ? 'L' : 'R'}_${d > 0 ? 'UP' : 'DN'}`,
-        [s * 2.86, d > 0 ? 0.095 : -0.025, 2.08],
-        [0, d, 0],
-        `wing_inner_${s < 0 ? 'l' : 'r'}`,
-        1.25,
-        1.22,
-      ])
+      [1, -1].map(
+        (d) =>
+          /** @type {[string, [number, number, number], [number, number, number], string, number, number]} */ ([
+            `${s < 0 ? 'L' : 'R'}_${d > 0 ? 'UP' : 'DN'}`,
+            [s * 2.86, d > 0 ? 0.095 : -0.025, 2.08],
+            [0, d, 0],
+            `wing_inner_${s < 0 ? 'l' : 'r'}`,
+            1.25,
+            1.22,
+          ])
+      )
     ),
-    ...[
+    .../** @type {Array<[string, number, number, number, number, number, number, string, number, number]>} */ ([
       ['SIDE', 1.3, 0.15, 0.45, 1, 0, 0, 'gdiff', 1.45, 1.28],
       ['BRAKE', 1.62, -0.025, 0.28, 0.58, 0.08, -0.81, 'wing_inner', 1.85, 1.32],
       ['BOOST', 1.22, 0.06, 2.38, 0.22, 0, 0.975, 'gdiff', 2.05, 1.35],
-    ].flatMap(([k, x, y, z, dx, dy, dz, wp, lm, rm]) =>
-      [-1, 1].map((s) => [
-        `${k}_${s < 0 ? 'L' : 'R'}`,
-        [s * x, y, z],
-        [s * dx, dy, dz],
-        `${wp}_${s < 0 ? 'l' : 'r'}`,
-        lm,
-        rm,
-      ])
+    ]).flatMap(([k, x, y, z, dx, dy, dz, wp, lm, rm]) =>
+      [-1, 1].map(
+        (s) =>
+          /** @type {[string, [number, number, number], [number, number, number], string, number, number]} */ ([
+            `${k}_${s < 0 ? 'L' : 'R'}`,
+            [s * x, y, z],
+            [s * dx, dy, dz],
+            `${wp}_${s < 0 ? 'l' : 'r'}`,
+            lm,
+            rm,
+          ])
+      )
     ),
-  ].map(([id, origin, dir, wingPart, lenMul, radMul]) =>
+  ]).map(([id, origin, dir, wingPart, lenMul, radMul]) =>
     Object.freeze({ id, origin, dir, wingPart, lenMul, radMul })
   )
 );

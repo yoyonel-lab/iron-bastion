@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Pure-data SSOT for Baked AO R8 atlas layout & intra-sector subRect packing (ADR-0019 · R3.2).
  * Zero DOM / Three.js imports: shared by entities, textures, sector manager, offline baker, and VitePress Labo.

@@ -1,3 +1,4 @@
+// @ts-check
 export const DEFAULT_KEY_BINDINGS = Object.freeze({
   steerUp: 'KeyW',
   steerDown: 'KeyS',
@@ -67,5 +68,6 @@ export function sanitizeKeyBindings(raw) {
 }
 
 export const blurActiveControl = () => {
-  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  if (document.activeElement && document.activeElement !== document.body)
+    /** @type {HTMLElement} */ (document.activeElement).blur();
 };

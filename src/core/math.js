@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 
 export const FIXED_DT = 1 / 60;

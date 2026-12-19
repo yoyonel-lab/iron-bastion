@@ -1,3 +1,4 @@
+// @ts-check
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
 import { getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
@@ -6,6 +7,21 @@ export const DEFAULT_BAKED_AO_BLEND_MS = 220;
 /** Caps single-frame ramp progress so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */
 export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
 
+/**
+ * @param {{
+ *   textures?: import('../core/types.js').TextureRegistry,
+ *   materials?: import('../core/types.js').MaterialLibrary,
+ *   gpuManager?: any,
+ *   loader?: any,
+ *   baseUrl?: string,
+ *   urls?: any,
+ *   maxUploadsPerFrame?: number,
+ *   blendDurationMs?: number,
+ *   onLoad?: any,
+ *   onDispose?: any,
+ *   onError?: any,
+ * }} [opts]
+ */
 export function createBakedAoSectorManager({
   textures,
   materials,

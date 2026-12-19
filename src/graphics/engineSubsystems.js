@@ -1,3 +1,4 @@
+// @ts-check
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { createGpuResourceManager } from './gpuResourceManager.js';
 import { createBakedAoSectorManager } from './bakedAoSectorManager.js';
@@ -21,6 +22,7 @@ export function registerEngineGpuResources(gm, c) {
   for (const r of [c.env.skyDome, c.env.oceanMesh, c.scene.environment, ...(c.env.vistaRings || [])])
     if (r) gm.tagResource(r, { owner: 'environment', scope: 'global' });
   gm.tagResource(c.ringCollectVfx.rootGroup, { owner: 'vfx', scope: 'global' });
+  /** @type {Array<[string, () => any[], string]>} */
   const rtProvs = [
     ['postfx', c.postfx.getRenderTargets, 'postfx'],
     ['waterReflections', c.waterReflections.getRenderTargets, 'water-refl'],
@@ -38,6 +40,7 @@ export function registerEngineGpuResources(gm, c) {
     ],
   ];
   for (const [k, fn, scope] of rtProvs) gm.registerRenderTargetProvider(k, fn, { owner: k, scope });
+  /** @type {Array<[string, () => any, string]>} */
   const passes = [
     ['shadowStatic', () => c.staticShadows.getDebugState?.()?.shadowScene || null, 'shadows'],
     ['shadowBoss', () => c.staticShadows.getDebugState?.()?.boss?.bossScene || null, 'shadows'],

@@ -1,3 +1,4 @@
+// @ts-check
 export const FRAME_BUCKET_EDGES_MS = Object.freeze([8.5, 11.5, 14.5, 17.5, 20.5, 25, 34, 50, 80, 120, 200]);
 export const FRAME_BUCKET_COUNT = FRAME_BUCKET_EDGES_MS.length + 1;
 
