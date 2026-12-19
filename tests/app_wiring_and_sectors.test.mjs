@@ -933,13 +933,23 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.pm.onTabChange(false, 'audio');
 
   // Exercise replayWiring loop & replayController callbacks via DI capture
+  let invalidateCb = null;
+  gfx.setOnVisualInvalidate = (fn) => (invalidateCb = fn);
+  let pausedRenderCalls = 0;
   wireReplaysAndLoop(b, rawStartMission, {
     createGameLoop: (c) => (
       (cap.loop = c),
-      { flushResumeClock() {}, setBeforePhysicsStep() {}, renderCurrentFrame() {} }
+      {
+        flushResumeClock() {},
+        setBeforePhysicsStep() {},
+        renderCurrentFrame() {},
+        requestPausedRender: () => ++pausedRenderCalls,
+      }
     ),
     createReplayController: (c) => ((cap.rep = c), { isActive: () => false, stopReplay() {} }),
   });
+  invalidateCb();
+  assert.equal(pausedRenderCalls, 1);
   cap.loop.pollInputs(0.016);
   cap.loop.onPhysicsTick();
   cap.loop.onAfterPhysics(0.016);
@@ -949,6 +959,21 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.loop.isPaused();
   cap.loop.isModalSuspended();
   cap.loop.isSecondaryActive();
+  const savedUiShell = refs.uiShell;
+  refs.uiShell = null;
+  refs.loop = null;
+  invalidateCb();
+  assert.equal(cap.loop.isModalSuspended(), false);
+  assert.equal(cap.loop.isSecondaryActive(), false);
+  refs.uiShell = {};
+  assert.equal(cap.loop.isModalSuspended(), false);
+  assert.equal(cap.loop.isSecondaryActive(), false);
+  refs.uiShell = { isModalOpen: () => true, isSecondaryStageActive: () => true };
+  assert.equal(cap.loop.isModalSuspended(), true);
+  assert.equal(cap.loop.isSecondaryActive(), true);
+  refs.loop = {};
+  invalidateCb();
+  refs.uiShell = savedUiShell;
   assert.equal(typeof uiParts.uiShell.isSecondaryStageActive(), 'boolean');
   cap.rep.getLoopRef();
   cap.rep.onBeforeSeek();
