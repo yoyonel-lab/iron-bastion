@@ -134,3 +134,40 @@ Exécuté immédiatement après `waterReflections.update()` dans `src/app/loop.j
   - **`R8` — Sync matrices Arwing & caméra unique par frame** : `syncRenderMatrices()` dans [loop.js](../../src/app/loop.js) estampille `arwing.shipRoot` et `activeCamera` (`_matrixFrameId`) une seule fois après `applyInterpolatedTransforms()`, supprimant jusqu'à `4×` traversées redondantes du rig Arwing avant `RenderPass` (`waterPenetration.js`, `waterReflections.js`, `shipReflections.js`, `GraphicEngine.js`).
   - **`R10a` — Textures procédurales `128²` mobile compact** : `resolveProceduralTextureSize()` (`GPU_TEXTURE_SIZE_TIERS` dans [gpuBudgets.js](../../src/core/gpuBudgets.js)) applique `128²` sur `MOBILE` ainsi que `PERFORMANCE`/`BALANCED` sur `TBDR_MOBILE` / pointeur tactile (`-75 %` VRAM/bande passante maps), tout en conservant `256²` sur `HIGH`/`ULTRA`/Desktop.
   - **`R12` — Cap FPS thermique opt-in (`fpsCap`: `0 | 60 | 90 | 120`)** : réglage `F3 → GRAPHICS` ([settings.js](../../src/core/settings.js), [loop.js](../../src/app/loop.js)) sautant uniquement `renderFrame()` entre deux cibles temporelles (`FPS_CAP_EPSILON_MS = 1.5 ms`) tout en laissant la simulation `60 Hz` déterministe intacte et en bornant le plancher DRS (`dynamicResScaler.js`) à `min(fpsFloor, fpsCap)`.
+
+---
+
+## 8. Sonde d'audit appels GL (`?glAudit=1`), Décision `N2` UBO & Résilience `webglcontextrestored`
+
+### Sonde WebGL2 zéro-coût prod ([glAudit.js](../../src/graphics/glAudit.js) · `task audit:gl-calls`)
+
+- **Isolation stricte** : inactive par défaut (`?glAudit=1` absent → `null`, zéro wrapper sur `gl`, zéro surcharge runtime). Lorsqu'elle est active, elle encapsule uniquement l'instance `gl` principale dans [GraphicEngine.js](../../src/graphics/GraphicEngine.js) (jamais `WebGL2RenderingContext.prototype`) via compteurs scalaires et anneaux circulaires pré-alloués de `60` frames (`Uint32Array` / `Float64Array`, zéro allocation par frame), puis restaure exactement les descripteurs initiaux dans `dispose()`.
+- **Mesures empiriques headless Chromium Vulkan** (Mesa Intel Iris Xe RPL-U, `HIGH` `1920×1080` DPR `1` et `MOBILE` `904×407` DPR `3` → interne `588×265`, 60 frames stabilisées/stage via [audit_gl_calls.mjs](../../scripts/audit_gl_calls.mjs)) :
+
+| Preset & Viewport | Stage | `useProgram` | `bindTexture` | `bindVAO` | `uniform*` (mat / scal) | `draw*` | `subAvg` (ms) | `uniform` CPU micro / ABBA (ms) | Part CPU submit |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **HIGH** (`1920×1080`) | `1_sector1_corridor` | 47 | 99 | 61 | 367 (`164` / `203`) | 69 | 3.85 | 0.0190 / — | 0.49 % |
+| **HIGH** (`1920×1080`) | `2_boss1_iron_bastion` | 35 | 80 | 54 | 289 (`152` / `137`) | 64 | 2.53 | 0.0157 / — | 0.62 % |
+| **HIGH** (`1920×1080`) | `3_sector2_canyon` | 45 | 103 | 63 | 394 (`177` / `217`) | 71 | 3.66 | 0.0205 / — | 0.56 % |
+| **HIGH** (`1920×1080`) | `4_boss2_goliath` | 36 | 86 | 56 | 327 (`167` / `160`) | 73 | 2.88 | 0.0176 / — | 0.61 % |
+| **HIGH** (`1920×1080`) | `5_sector3_amazon` | 59 | 170 | 117 | 622 (`246` / `376`) | 129 | 4.80 | 0.0313 / — | 0.65 % |
+| **HIGH** (`1920×1080`) | `6_boss3_mecha_boa` | 50 | 106 | 82 | 443 (`202` / `241`) | 96 | 3.11 | 0.0231 / — | 0.74 % |
+| **MOBILE** (`904×407`→`588×265`) | `1_sector1_corridor` | 42 | 90 | 57 | 360 (`158` / `202`) | 64 | 2.64 | 0.0126 / 0.0222 | 0.48 % / 0.84 % |
+| **MOBILE** (`904×407`→`588×265`) | `2_boss1_iron_bastion` | 31 | 74 | 51 | 282 (`145` / `137`) | 59 | 2.87 | 0.0102 / — | 0.36 % |
+| **MOBILE** (`904×407`→`588×265`) | `3_sector2_canyon` | 41 | 94 | 59 | 391 (`174` / `217`) | 67 | 3.15 | 0.0138 / — | 0.44 % |
+| **MOBILE** (`904×407`→`588×265`) | `4_boss2_goliath` | 32 | 79 | 52 | 323 (`164` / `160`) | 69 | 2.25 | 0.0117 / — | 0.52 % |
+| **MOBILE** (`904×407`→`588×265`) | `5_sector3_amazon` | 55 | 144 | 113 | 610 (`242` / `367`) | 124 | 3.87 | 0.0211 / 0.0400 | 0.55 % / 1.03 % |
+| **MOBILE** (`904×407`→`588×265`) | `6_boss3_mecha_boa` | 46 | 93 | 78 | 433 (`199` / `234`) | 92 | 3.51 | 0.0153 / — | 0.44 % |
+
+### Verdict Gate `N2` (UBO) : **`NO-GO`** (`maxAbba = 1.03 %`, `maxMicro = 0.74 % < 2.0 %`)
+
+| Option | Ce qu'on achète (gains mesurés) | Ce qu'on cède (coût / limites) | Décision |
+| :--- | :--- | :--- | :--- |
+| **Statu quo (`gl.uniform*` Three.js + `InstancedMesh`)** | `282–622` appels/frame (`0.010–0.040 ms`, `0.36–1.03 %` du CPU submit), zéro bifurcation GLSL, compatibilité `onBeforeCompile` + cache shaders `0` doublon | ~40–80 appels d'uniforms globaux/frame restent soumis par programme actif | **Retenu (`NO-GO` UBO)** |
+| **Migration UBO (`N2`)** | Mutualisation d'environ `40–80` uniforms globaux/frame (`~0.005–0.010 ms` théoriques, `< 0.3 %` CPU submit) ; les `145–246` `uniformMatrix*` par objet restent soumis en `MeshStandardMaterial` | Réécriture de blocs GLSL3 `layout(std140)`, gestion manuelle des offsets/alignements 16 octets, divergence Three.js `0.187.0` et risque de régression sur `task audit:gpu` | Rejeté sous le seuil `2 %` |
+
+### Durcissement `webglcontextlost` / `webglcontextrestored` (handles GL bruts)
+
+- **[postfx.js](../../src/graphics/postfx.js)** : écoute `webglcontextlost` / `webglcontextrestored` sur `renderer.domElement`, purge les files `WebGLQuery` (`sunProbe` et `pendingGpuQueries`) **sans** appeler `gl.deleteQuery()` sur contexte perdu, ré-acquiert `EXT_disjoint_timer_query_webgl2` à la restauration et nettoie les listeners dans `dispose()`.
+- **[shadowLixelViz.js](../../src/graphics/shadowLixelViz.js)** : invalide le `WebGLSampler` mis en cache (`sampler = null`, `boundGl = null`) sur `webglcontextlost`/`webglcontextrestored` de `gl.canvas` + garde défensive `gl.isContextLost?.()` pour recréation paresseuse au prochain rendu F6.
+- **[shipPreview.js](../../src/graphics/shipPreview.js) & [controlsTestStage.js](../../src/graphics/controlsTestStage.js)** : interceptent `webglcontextlost` (`preventDefault()` + arrêt rAF), restaurent le rendu et relancent rAF sur `webglcontextrestored` si actif, avec `removeEventListener` complet dans `dispose()`.

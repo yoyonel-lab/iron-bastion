@@ -126,6 +126,9 @@ Paramètres URL disponibles en direct après `task play` :
 # Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA) + sweep 6 stages (S1–S3 + 3 Boss, shaders, 0 VBO mort, 0 leak F6)
 task audit:gpu
 
+# Audit WebGL2 Vulkan headless des appels GL/frame (?glAudit=1 : useProgram, bindTexture, bindVAO, uniform*, draw*) + gate UBO N2
+task audit:gl-calls
+
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop
 

@@ -101,6 +101,7 @@ export function createShipPreview({
   let camera = null;
   let arwing = null;
   let active = false;
+  let contextLost = false;
   let rafId = 0;
   let lastRenderTs = null;
   let elapsed = 0;
@@ -142,7 +143,7 @@ export function createShipPreview({
   }
 
   function renderFrame(dt) {
-    if (!renderer || !scene || !camera || !arwing) return;
+    if (contextLost || !renderer || !scene || !camera || !arwing) return;
     renderCount++;
     elapsed += dt;
     if (cam.autoSpin && !cam.dragging) cam.yaw += dt * 0.42;
@@ -174,7 +175,7 @@ export function createShipPreview({
   }
 
   function tick(ts) {
-    if (!active || !cam.autoSpin) return void (rafId = 0);
+    if (!active || contextLost || !cam.autoSpin) return void (rafId = 0);
     if (lastRenderTs === null) {
       lastRenderTs = ts;
     } else {
@@ -188,7 +189,7 @@ export function createShipPreview({
   }
 
   function ensureLoop() {
-    if (!active || !cam.autoSpin || rafId || !win?.requestAnimationFrame) return;
+    if (!active || contextLost || !cam.autoSpin || rafId || !win?.requestAnimationFrame) return;
     lastRenderTs = null;
     rafId = win.requestAnimationFrame(tick);
   }
@@ -202,8 +203,10 @@ export function createShipPreview({
       resize();
       arwing.applyLivery(getSettings());
       lastRenderTs = null;
-      renderFrame(0.016);
-      ensureLoop();
+      if (!contextLost) {
+        renderFrame(0.016);
+        ensureLoop();
+      }
     } else {
       stopLoop();
     }
@@ -303,11 +306,25 @@ export function createShipPreview({
   }
 
   const onResize = () => {
-    if (!active) return;
+    if (!active || contextLost) return;
     resize();
     renderFrame(0.001);
   };
+  const onContextLost = (e) => {
+    e?.preventDefault?.();
+    contextLost = true;
+    stopLoop();
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    if (!active || !renderer) return;
+    resize();
+    renderFrame(0.001);
+    ensureLoop();
+  };
   bindPointerOrbit();
+  canvas?.addEventListener?.('webglcontextlost', onContextLost);
+  canvas?.addEventListener?.('webglcontextrestored', onContextRestored);
   win?.addEventListener?.('resize', onResize);
   return {
     setActive,
@@ -320,6 +337,8 @@ export function createShipPreview({
     isActive: () => active,
     dispose: () => {
       setActive(false);
+      canvas?.removeEventListener?.('webglcontextlost', onContextLost);
+      canvas?.removeEventListener?.('webglcontextrestored', onContextRestored);
       win?.removeEventListener?.('resize', onResize);
       renderer?.dispose?.();
       renderer = null;
