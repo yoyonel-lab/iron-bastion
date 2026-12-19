@@ -200,6 +200,15 @@ export function createGraphicEngine(cfg) {
   };
 
   let boundArwing = null;
+  let onVisualInvalidate = typeof cfg.onVisualInvalidate === 'function' ? cfg.onVisualInvalidate : null;
+  const invalidate = () => onVisualInvalidate?.();
+  const withInvalidate =
+    (fn) =>
+    (...args) => {
+      const res = fn(...args);
+      invalidate();
+      return res;
+    };
   return {
     renderer,
     scene,
@@ -235,29 +244,29 @@ export function createGraphicEngine(cfg) {
     getCloudStats: volumetricClouds.getStats,
     getGiStats: precomputedGi.getStats,
     syncStaticShadows: staticShadows.syncSettings,
-    setShadowDebug: staticShadows.setDebug,
+    setShadowDebug: withInvalidate(staticShadows.setDebug),
     syncWaterReflections: waterReflections.syncSettings,
-    setWaterReflDebug: waterReflections.setDebug,
+    setWaterReflDebug: withInvalidate(waterReflections.setDebug),
     getWaterReflectionStats: waterReflections.getStats,
     syncShipReflections: shipReflections.syncSettings,
-    setShipReflDebug: shipReflections.setDebug,
+    setShipReflDebug: withInvalidate(shipReflections.setDebug),
     getShipReflDebug: shipReflections.getDebugMode,
     getShipReflectionStats: shipReflections.getStats,
     getCloudDebug: volumetricClouds.getDebugMode,
-    setWaterPenDebug: waterPenetration.setDebug,
+    setWaterPenDebug: withInvalidate(waterPenetration.setDebug),
     getWaterPenetrationStats: waterPenetration.getStats,
     getAaDebugMode: postfx.getAaDebugMode,
     getGpuProfile: () => gpuProfile,
     syncAoUniforms: (c) => Mats.syncAoUniforms(c),
-    setAoDebug: (en) => Mats.syncAoUniforms(settings, Boolean(en)),
+    setAoDebug: withInvalidate((en) => Mats.syncAoUniforms(settings, Boolean(en))),
     getAoDebug: () => Mats.SHARED_AO_UNIFORMS.uAoDebug.value > 0.5,
     setExposurePulse: (d) => setPassU('uExposure', settings.exposure + d),
     setDesaturate: (a) => setPassU('uDesaturate', clamp(a, 0, 1)),
     hydrateDeferredEnv: (strip, part) => Boolean(env.hydrateHorizonStrips?.(strip, part)),
-    setGiDebug: (m) => {
+    setGiDebug: withInvalidate((m) => {
       precomputedGi.setDebugMode(m);
       Mats.syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
-    },
+    }),
     applyInterpolatedTransforms: (args) =>
       applyInterpolatedTransforms({
         preset: settings?.preset || 'HIGH',
@@ -267,36 +276,39 @@ export function createGraphicEngine(cfg) {
         updateGRingAnimations,
         ...args,
       }),
-    applySettings: (c = settings, { rebuildTarget = false } = {}) => {
+    applySettings: withInvalidate((c = settings, { rebuildTarget = false } = {}) => {
       if (c?.preset) {
         bakedAoManager?.setMaxUploadsPerFrame?.(resolveAoUploadBudget(c.preset));
         boundArwing?.setQualityPreset?.(c.preset);
       }
       return applyGraphicSettings({ ...baseSettingsOpts, settings: c, rebuildTarget });
-    },
-    applyDynamicResScale: (s) => {
+    }),
+    applyDynamicResScale: withInvalidate((s) => {
       settings.resScale = s;
       postfx.setDynamicScale?.(s);
       syncPostfxAa(postfx, settings);
+    }),
+    setOnVisualInvalidate: (fn) => {
+      onVisualInvalidate = typeof fn === 'function' ? fn : null;
     },
     setFogNear: (n) => {
       if (scene.fog) scene.fog.near = n;
     },
-    setCloudDebug: (m) => {
+    setCloudDebug: withInvalidate((m) => {
       volumetricClouds.setDebugMode(clampMode3(m));
       volumetricClouds.setDebugSplitPx(postfx.getInternalSize().width * 0.5);
-    },
-    setWaterDebugMode: (m) => {
+    }),
+    setWaterDebugMode: withInvalidate((m) => {
       waterReflections.setDebug(m === 1);
       waterPenetration.setDebug(m === 2);
-    },
+    }),
     getWaterDebugMode: () => (waterReflections.getStats().debug ? 1 : waterPenetration.getStats().debug ? 2 : 0),
-    setAaDebugMode: (m) => {
+    setAaDebugMode: withInvalidate((m) => {
       const [v, hw] = [clampMode3(m), postfx.getInternalSize().width * 0.5];
       postfx.setAaDebugMode(v);
       Mats.syncSpecularAaUniforms(settings, v, hw);
       volumetricClouds.setDebugSplitPx(hw);
-    },
+    }),
     getStaticShadowStats: () => ({ ...staticShadows.getStats(), debug: isStaticShadowDebugActive() }),
     getAoStats: () => {
       const u = Mats.SHARED_AO_UNIFORMS;

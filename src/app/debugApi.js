@@ -195,6 +195,7 @@ export function createDebugApi(c) {
     { stepDeterministicFrame: (t = 1, r = true, f = false) => getLoopRef().stepDeterministicFrame?.(t, r, f) },
     {
       renderCurrentFrame: () => getLoopRef().renderCurrentFrame?.(),
+      requestPausedRender: () => getLoopRef().requestPausedRender?.(),
       stopLoop: () => getLoopRef().stop?.(),
       startLoop: () => getLoopRef().start?.(),
     },

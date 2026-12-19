@@ -54,6 +54,7 @@ export function createGiInspectorPanel({
   settings,
   settingsStore = null,
   applySettings = () => {},
+  onVisualChange = () => {},
   doc = globalThis.document,
 }) {
   let open = false,
@@ -117,6 +118,7 @@ export function createGiInspectorPanel({
       const btns = mkBtnGroup(doc, row, specs, (m) => {
         onPick(m);
         syncUi();
+        onVisualChange();
       });
       panel.appendChild(row);
       return { row, btns };
@@ -170,6 +172,7 @@ export function createGiInspectorPanel({
       panel.style.display = 'block';
       syncUi();
     } else if (panel) panel.style.display = 'none';
+    onVisualChange();
     return open;
   }
 

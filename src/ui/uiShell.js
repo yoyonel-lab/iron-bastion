@@ -271,6 +271,7 @@ export function createUiShell({
         boundPauseMenu?.isOpen?.() ||
         boundReplaysModal?.isOpen?.()
       ),
+    isSecondaryStageActive: () => Boolean(boundControlsShowcase?.isOpen?.() || boundShipPreview?.isActive?.()),
     isShadowInspectorOpen: () => Boolean(isShadowInspectorOpen()),
     isGiInspectorOpen: () => Boolean(isGiInspectorOpen()),
     isAnalysisOpen: () => Boolean(isAnalysisOpen()),

@@ -638,6 +638,7 @@ test('createDebugApi delegates cleanly to appController, settingsStore, and opti
       getStats: () => ({ fps: 60 }),
       stepDeterministicFrame: () => true,
       renderCurrentFrame: () => {},
+      requestPausedRender: () => true,
       stop: () => {},
       start: () => {},
     }),
@@ -694,6 +695,7 @@ test('createDebugApi delegates cleanly to appController, settingsStore, and opti
   assert.equal(api.stopReplay(), true);
   assert.equal(api.stepDeterministicFrame(), true);
   api.renderCurrentFrame();
+  assert.equal(api.requestPausedRender(), true);
   api.stopLoop();
   api.startLoop();
   assert.deepEqual(api.getLoopStats(), { fps: 60 });

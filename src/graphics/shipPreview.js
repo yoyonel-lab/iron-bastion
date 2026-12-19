@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+const AUTO_SPIN_FPS = 30;
+const AUTO_SPIN_INTERVAL_MS = 1000 / AUTO_SPIN_FPS;
+const SPIN_PACING_EPSILON_MS = 1.5;
 const CAMERA_PRESETS = Object.freeze({
   hero: Object.freeze({ yaw: -2.42, pitch: 0.34, dist: 8.2, lookY: 0.25 }),
   top: Object.freeze({ yaw: 0.0, pitch: 1.44, dist: 11.4, lookY: 0.0 }),
@@ -16,7 +19,7 @@ const STUDIO_PANELS = [
 ];
 
 function buildStudioEnvironment(renderer) {
-  if (!renderer?.render || typeof THREE.PMREMGenerator !== 'function') return null;
+  if (!renderer?.getContext || typeof THREE.PMREMGenerator !== 'function') return null;
   const envScene = new THREE.Scene();
   const disposables = [];
   const track = (r) => (disposables.push(r), r);
@@ -83,15 +86,24 @@ function buildStudioScene(arwing, renderer = null) {
   return scene;
 }
 
-export function createShipPreview({ canvas, container = null, getSettings, createArwingRig }) {
+export function createShipPreview({
+  canvas,
+  container = null,
+  getSettings,
+  createArwingRig,
+  gpuProfile = null,
+  createRenderer = null,
+  win = globalThis.window,
+}) {
   let renderer = null;
   let scene = null;
   let camera = null;
   let arwing = null;
   let active = false;
   let rafId = 0;
-  let lastTs = 0;
+  let lastRenderTs = null;
   let elapsed = 0;
+  let renderCount = 0;
   const cam = { ...CAMERA_PRESETS.hero, autoSpin: true, dragging: false, lastX: 0, lastY: 0 };
   const clampDist = (next) => Math.max(3.8, Math.min(15.0, next));
 
@@ -107,12 +119,14 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
 
   function ensureInit() {
     if (renderer || !canvas || typeof createArwingRig !== 'function') return Boolean(renderer);
+    const mkRenderer = createRenderer || ((opts) => new THREE.WebGLRenderer(opts));
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
+      renderer = mkRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     } catch (_) {
       return false;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    const maxDpr = gpuProfile?.id === 'TBDR_MOBILE' ? 1.25 : 1.5;
+    renderer.setPixelRatio(Math.min(win?.devicePixelRatio || 1, maxDpr));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -127,6 +141,7 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
 
   function renderFrame(dt) {
     if (!renderer || !scene || !camera || !arwing) return;
+    renderCount++;
     elapsed += dt;
     if (cam.autoSpin && !cam.dragging) cam.yaw += dt * 0.42;
     const cp = Math.cos(cam.pitch);
@@ -148,12 +163,32 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
     renderer.render(scene, camera);
   }
 
+  function stopLoop() {
+    if (rafId) {
+      win?.cancelAnimationFrame?.(rafId);
+      rafId = 0;
+    }
+    lastRenderTs = null;
+  }
+
   function tick(ts) {
-    if (!active) return (rafId = 0);
-    const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
-    lastTs = ts;
-    renderFrame(dt);
-    rafId = window.requestAnimationFrame(tick);
+    if (!active || !cam.autoSpin) return void (rafId = 0);
+    if (lastRenderTs === null) {
+      lastRenderTs = ts;
+    } else {
+      const elapsedMs = ts - lastRenderTs;
+      if (elapsedMs >= AUTO_SPIN_INTERVAL_MS - SPIN_PACING_EPSILON_MS) {
+        lastRenderTs = ts;
+        renderFrame(Math.min(0.1, Math.max(0.001, elapsedMs / 1000)));
+      }
+    }
+    rafId = win?.requestAnimationFrame ? win.requestAnimationFrame(tick) : 0;
+  }
+
+  function ensureLoop() {
+    if (!active || !cam.autoSpin || rafId || !win?.requestAnimationFrame) return;
+    lastRenderTs = null;
+    rafId = win.requestAnimationFrame(tick);
   }
 
   function setActive(next) {
@@ -164,12 +199,11 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
       if (!ensureInit()) return (active = false);
       resize();
       arwing.applyLivery(getSettings());
-      lastTs = 0;
+      lastRenderTs = null;
       renderFrame(0.016);
-      if (!rafId) rafId = window.requestAnimationFrame(tick);
-    } else if (rafId) {
-      window.cancelAnimationFrame(rafId);
-      rafId = 0;
+      ensureLoop();
+    } else {
+      stopLoop();
     }
   }
 
@@ -183,6 +217,8 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
     const p = CAMERA_PRESETS[name];
     if (!p) return;
     Object.assign(cam, p, { autoSpin: name === 'hero' });
+    if (cam.autoSpin) ensureLoop();
+    else stopLoop();
     if (active) renderFrame(0.001);
   }
 
@@ -195,6 +231,7 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
     const stepDt = Math.min(0.05, Math.max(0.001, Number.isFinite(Number(dt)) ? Number(dt) : 1 / 60));
     if (ox !== 0 || oy !== 0) {
       cam.autoSpin = false;
+      stopLoop();
       cam.yaw -= ox * 2.4 * stepDt;
       cam.pitch = Math.max(-0.45, Math.min(1.42, cam.pitch + oy * 1.8 * stepDt));
     }
@@ -215,6 +252,7 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
     canvas.addEventListener('pointerdown', (e) => {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       cam.autoSpin = false;
+      stopLoop();
       cam.dragging = pointers.size === 1;
       cam.lastX = e.clientX;
       cam.lastY = e.clientY;
@@ -262,14 +300,27 @@ export function createShipPreview({ canvas, container = null, getSettings, creat
     );
   }
 
+  const onResize = () => {
+    if (!active) return;
+    resize();
+    renderFrame(0.001);
+  };
   bindPointerOrbit();
-  window.addEventListener('resize', () => active && resize());
+  win?.addEventListener?.('resize', onResize);
   return {
     setActive,
     syncLivery,
     setPresetView,
     orbitGamepad,
     getCameraState: () => ({ yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, autoSpin: cam.autoSpin }),
+    getRenderCount: () => renderCount,
+    isLoopRunning: () => Boolean(rafId),
     isActive: () => active,
+    dispose: () => {
+      setActive(false);
+      win?.removeEventListener?.('resize', onResize);
+      renderer?.dispose?.();
+      renderer = null;
+    },
   };
 }

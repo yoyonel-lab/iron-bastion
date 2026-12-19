@@ -335,6 +335,7 @@ test('Issue #84: controlsTestStage pure Star Wing 3D flight simulation covers st
   headless.dispose();
 
   let rendered = 0;
+  let desktopDpr = 0;
   let rafCb = null;
   const mockWin = {
     devicePixelRatio: 2,
@@ -346,7 +347,7 @@ test('Issue #84: controlsTestStage pure Star Wing 3D flight simulation covers st
     getSettings: () => ({ shipLivery: 'CORNERIA', reduceMotion: false }),
     createArwingRig,
     createRenderer: () => ({
-      setPixelRatio() {},
+      setPixelRatio: (r) => (desktopDpr = r),
       setClearColor() {},
       setSize() {},
       render() {
@@ -360,6 +361,7 @@ test('Issue #84: controlsTestStage pure Star Wing 3D flight simulation covers st
   mockStage.setInputProvider(() => ({ steerX: 0.6, steerY: 0.3, boost: 1, fire: true, nova: frameCount === 1 }));
   mockStage.setOnFrame(() => frameCount++);
   mockStage.setActive(true);
+  assert.equal(desktopDpr, 1.5);
   assert.equal(mockStage.isActive(), true);
   assert.ok(rendered >= 1);
   rafCb?.(16);
@@ -369,6 +371,25 @@ test('Issue #84: controlsTestStage pure Star Wing 3D flight simulation covers st
   mockStage.syncLivery({ shipLivery: 'STAR_WOLF' });
   mockStage.dispose();
   assert.equal(mockStage.isActive(), false);
+
+  let mobileDpr = 0;
+  const mobileStage = createControlsTestStage({
+    canvas: { getBoundingClientRect: () => ({ width: 560, height: 164 }) },
+    getSettings: () => ({ shipLivery: 'CORNERIA', reduceMotion: true }),
+    createArwingRig,
+    gpuProfile: { id: 'TBDR_MOBILE' },
+    createRenderer: () => ({
+      setPixelRatio: (r) => (mobileDpr = r),
+      setClearColor() {},
+      setSize() {},
+      render() {},
+      dispose() {},
+    }),
+    win: mockWin,
+  });
+  mobileStage.setActive(true);
+  assert.equal(mobileDpr, 1.25);
+  mobileStage.dispose();
 
   // Lazy adapter queues hooks until loaded
   const fake = makeFakeStage();

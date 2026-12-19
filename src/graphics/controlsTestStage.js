@@ -476,6 +476,7 @@ export function createControlsTestStage({
   container = null,
   getSettings = () => ({}),
   createArwingRig = null,
+  gpuProfile = null,
   createRenderer = (c) =>
     new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, powerPreference: 'low-power' }),
   win = globalThis.window,
@@ -510,7 +511,7 @@ export function createControlsTestStage({
     } catch (_) {
       return false;
     }
-    renderer.setPixelRatio(Math.min(win?.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(win?.devicePixelRatio || 1, gpuProfile?.id === 'TBDR_MOBILE' ? 1.25 : 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.22;
     renderer.outputColorSpace = THREE.SRGBColorSpace;

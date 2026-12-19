@@ -1,5 +1,5 @@
 import { FIXED_DT, lerp } from '../core/math.js';
-import { getStateCaps } from '../core/gameFsm.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { getSessionCaps } from '../core/sessionFsm.js';
 import {
   applyInterpolatedTransforms,
@@ -37,7 +37,14 @@ export function createGameLoop(cfg) {
     precomputedGi = null,
   } = cfg;
   const { updateBiome = noop, pollInputs = noop, onPhysicsTick = noop, onAfterPhysics = noop } = cfg;
-  const { onAfterInterpolate = noop, onPostRender = noop, onFrameTelemetry = null, isPaused = () => false } = cfg;
+  const {
+    onAfterInterpolate = noop,
+    onPostRender = noop,
+    onFrameTelemetry = null,
+    isPaused = () => false,
+    isModalSuspended = () => false,
+    isSecondaryActive = () => false,
+  } = cfg;
 
   const frameHistoryMs = new Float64Array(FRAME_CAP);
   let [frameHead, frameCount, renderMatrixFrameId, accumulator, frozenAlpha, liveShaderTime] = [
@@ -45,8 +52,18 @@ export function createGameLoop(cfg) {
   ];
   let [lastFrameTime, lastRenderTimeMs, pendingRenderDt, pendingRawDtMs] = [performance.now(), -Infinity, 0, 0];
   let [rafId, running, tickInputHandler, beforePhysicsStep, afterPhysicsTick] = [null, false, null, null, null];
+  let [pausedRenderRequested, wasSecondaryActive, wasSuspended] = [false, false, false];
 
-  const loopStats = { frameHistoryMs, frameCount: 0, lastSimCpuMs: 0, lastPrepCpuMs: 0, lastSubCpuMs: 0 };
+  const loopStats = {
+    frameHistoryMs,
+    frameCount: 0,
+    renderCount: 0,
+    skippedPausedFrames: 0,
+    pausedRenderRequests: 0,
+    lastSimCpuMs: 0,
+    lastPrepCpuMs: 0,
+    lastSubCpuMs: 0,
+  };
   const frameParams = { effAlpha: 1.0, effShaderTime: 0, effRenderDt: FIXED_DT, effNowMs: 0 };
   const interpArgs = Object.assign(
     { alpha: 1.0, liveTime: 0, state, kin, arwing, boss, canyonBoss, boaBoss, camera, renderCamera: camera },
@@ -235,6 +252,7 @@ export function createGameLoop(cfg) {
     forceSync = false
   ) {
     const prepStart = performance.now();
+    loopStats.renderCount++;
     const fixed = state.fixedVisualStep;
     const t = state.simTime || 0;
     frameParams.effAlpha = fixed ? 1.0 : alpha;
@@ -294,12 +312,60 @@ export function createGameLoop(cfg) {
       renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n, FIXED_DT * n * 1000, true);
   }
 
+  function isAnimatedNonCombatState() {
+    const cur = state.fsm?.current;
+    const caps = getStateCaps(cur);
+    if (caps.cameraMode === 'PHOTO_ORBIT' || caps.cameraMode === 'ENDED_AMBIENT') return true;
+    return Boolean(state.attractMode && cur === GAME_STATE.TITLE);
+  }
+
+  function shouldSuspendRender() {
+    if (isModalSuspended()) return true;
+    if (!isPaused() && !state.userPaused) return false;
+    return !isAnimatedNonCombatState();
+  }
+
+  function tryStepSuspendedTick(now) {
+    const secondary = Boolean(isSecondaryActive());
+    if (wasSecondaryActive && !secondary) pausedRenderRequested = true;
+    wasSecondaryActive = secondary;
+    const suspended = secondary || shouldSuspendRender();
+    if (!suspended) {
+      if (wasSuspended) {
+        lastRenderTimeMs = -Infinity;
+        pendingRenderDt = pendingRawDtMs = 0;
+      }
+      wasSuspended = false;
+      pausedRenderRequested = false;
+      return false;
+    }
+    wasSuspended = true;
+    pendingRenderDt = pendingRawDtMs = 0;
+    if (secondary || !pausedRenderRequested) {
+      loopStats.skippedPausedFrames++;
+      return true;
+    }
+    pausedRenderRequested = false;
+    lastRenderTimeMs = now;
+    liveShaderTime = state.simTime || liveShaderTime;
+    renderFrame(frozenAlpha, liveShaderTime, now, 0, 0, true);
+    return true;
+  }
+
+  function requestPausedRender() {
+    if (!running) return false;
+    loopStats.pausedRenderRequests++;
+    pausedRenderRequested = true;
+    return true;
+  }
+
   function animate(now) {
     if (!running) return;
     rafId = requestAnimationFrame(animate);
     const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
     lastFrameTime = now;
     stepSimulation(realDt);
+    if (tryStepSuspendedTick(now)) return;
     const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, 0.05);
     liveShaderTime += stepDt;
     const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
@@ -336,6 +402,7 @@ export function createGameLoop(cfg) {
     setBeforePhysicsStep: (fn) => (beforePhysicsStep = typeof fn === 'function' ? fn : null),
     setAfterPhysicsTick: (fn) => (afterPhysicsTick = typeof fn === 'function' ? fn : null),
     stepDeterministicFrame,
+    requestPausedRender,
     renderCurrentFrame: () => (
       (liveShaderTime = state.simTime || liveShaderTime),
       renderFrame(1.0, liveShaderTime, performance.now(), 0, 0, true)
