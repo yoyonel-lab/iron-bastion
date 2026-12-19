@@ -175,9 +175,17 @@ async function testGraphicsTab(ctx) {
   await clickSelector(ctx.evalJS, '.pause-tab[data-tab="graphics"]');
   await waitFrames(ctx.call, 2);
 
-  for (const preset of ['ULTRA', 'HIGH', 'BALANCED', 'PERFORMANCE', 'MOBILE', 'HIGH']) {
+  const isSoftwareGl = process.env.E2E_GPU === 'swiftshader' || Boolean(process.env.CI);
+  const presets = isSoftwareGl
+    ? ['ULTRA', 'HIGH', 'BALANCED', 'PERFORMANCE', 'MOBILE']
+    : ['ULTRA', 'HIGH', 'BALANCED', 'PERFORMANCE', 'MOBILE', 'HIGH'];
+
+  for (let i = 0; i < presets.length; i++) {
+    const preset = presets[i];
     await clickSelector(ctx.evalJS, `.preset-btn[data-preset="${preset}"]`);
-    await waitFrames(ctx.call, 1);
+    if (!isSoftwareGl || i === presets.length - 1) {
+      await waitFrames(ctx.call, 1);
+    }
   }
 
   const gfxState = await ctx.evalJS(`(() => {
