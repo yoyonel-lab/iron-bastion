@@ -190,7 +190,7 @@ function extractChannelR8(tex, ch, extraOpts = {}) {
     mipLevels: extraOpts.mipLevels,
   });
 }
-export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3);
+export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3, { mipmaps: true, mipLevels: 3 });
 export const extractRedR8FromTexture = (tex, { mipmaps = true, mipLevels = BAKED_AO_MIP_LEVELS } = {}) =>
   extractChannelR8(tex, 0, {
     wrapS: THREE.ClampToEdgeWrapping,

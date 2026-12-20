@@ -199,6 +199,8 @@ test('L1 aoTextures: computeHeightFieldAO darkens crevices, preserves plateaus, 
   assert.equal(extracted.format, THREE.RedFormat);
   assert.equal(extracted.type, THREE.UnsignedByteType);
   assert.equal(extracted.generateMipmaps, false);
+  assert.equal(extracted.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(extracted.mipmaps.length, 3);
   assert.equal(extracted.unpackAlignment, 1);
   assert.equal(extracted.repeat.x, 2);
   for (let i = 0; i < sz * sz; i++) assert.equal(extracted.image.data[i], d[i * 4 + 3]);

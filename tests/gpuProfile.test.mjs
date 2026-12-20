@@ -142,8 +142,15 @@ test('snaps requested MSAA samples to natively supported RGBA16F sample counts',
   assert.equal(resolveSupportedMsaaSamples(2, null), 2);
 });
 
-test('computes anisotropy caps per GPU profile', () => {
+test('computes anisotropy caps per GPU profile and preset', () => {
+  const mali = detectGpuProfile({ renderer: 'Mali-G610 MC4' });
   assert.equal(resolveAnisotropyForProfile({ policy: GPU_PROFILE_POLICIES.TBDR_MOBILE }, 16), 1);
+  assert.equal(resolveAnisotropyForProfile(mali, 16, 'MOBILE'), 1);
+  assert.equal(resolveAnisotropyForProfile(mali, 16, 'PERFORMANCE'), 1);
+  assert.equal(resolveAnisotropyForProfile(mali, 16, 'BALANCED'), 1);
+  assert.equal(resolveAnisotropyForProfile(mali, 16, 'HIGH'), 4);
+  assert.equal(resolveAnisotropyForProfile(mali, 16, 'ultra'), 4);
+  assert.equal(resolveAnisotropyForProfile(mali, 2, 'ULTRA'), 2);
   assert.equal(resolveAnisotropyForProfile({ policy: GPU_PROFILE_POLICIES.IGPU_DESKTOP }, 16), 8);
   assert.equal(resolveAnisotropyForProfile({ policy: GPU_PROFILE_POLICIES.DGPU_DESKTOP }, 16), 16);
   assert.equal(resolveAnisotropyForProfile({ policy: GPU_PROFILE_POLICIES.DGPU_DESKTOP }, 4), 4);
@@ -304,10 +311,20 @@ test('formatGpuRendererShort and evaluateGpuSettingsAdvice produce clear GPU dia
   assert.equal(maliWarn.level, 'warn');
   assert.match(maliWarn.message, /TBDR/);
 
-  const maliOk = evaluateGpuSettingsAdvice(PRESETS.HIGH, mali, { effectiveMsaa: 0, bloomMode: 'kawase' });
+  const maliOk = evaluateGpuSettingsAdvice({ ...PRESETS.HIGH, preset: 'HIGH' }, mali, {
+    effectiveMsaa: 0,
+    bloomMode: 'kawase',
+  });
   assert.equal(maliOk.level, 'ok');
   assert.equal(maliOk.recommendedPreset, 'MOBILE');
   assert.match(maliOk.summary, /Kawase 2-RT/);
+  assert.match(maliOk.summary, /Aniso: 4×/);
+
+  const maliMobile = evaluateGpuSettingsAdvice({ ...PRESETS.MOBILE, preset: 'MOBILE' }, mali, {
+    effectiveMsaa: 0,
+    bloomMode: 'fast',
+  });
+  assert.match(maliMobile.summary, /Aniso: 1×/);
 });
 
 test('R4/R2 policy: coerces off-tile TBDR MSAA to 0 with FXAA fallback and exposes half-rate water policy', () => {

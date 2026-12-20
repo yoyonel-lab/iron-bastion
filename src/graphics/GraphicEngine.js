@@ -88,6 +88,7 @@ export function applyGraphicSettings(opts) {
   syncReliefDefines(scene, pomOn);
   const hooks = [
     opts.syncAo,
+    opts.syncAnisotropy,
     opts.syncPrecomputedGi,
     opts.syncStaticShadows,
     opts.syncWaterReflections,
@@ -202,6 +203,7 @@ export function createGraphicEngine(cfg) {
     postfx,
     sunLight: env.sunLight,
     syncAo: Mats.syncAoUniforms,
+    syncAnisotropy: assets.syncAnisotropy,
     syncPrecomputedGi,
     syncStaticShadows: staticShadows.syncSettings,
     syncWaterReflections: waterReflections.syncSettings,

@@ -8,6 +8,21 @@ import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
 import { resolveGiShaderMode } from './giSystem.js';
 
+const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
+
+function syncMaterialPbrAnisotropy(materials, aniso) {
+  if (!materials) return;
+  for (const mat of Object.values(materials)) {
+    if (!mat) continue;
+    for (const slot of PBR_ANISO_SLOTS) {
+      const tex = mat[slot];
+      if (!tex?.isTexture || tex.anisotropy === aniso) continue;
+      tex.anisotropy = aniso;
+      tex.needsUpdate = true;
+    }
+  }
+}
+
 function createPhotogrammetryHydrators(textures, materials, rockSize, aniso, deferSecondaryBootAssets) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
   Tex.hydratePhotogrammetryRockTextures(textures, materials, pOpts);
@@ -32,7 +47,13 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso, def
     hydrateCanyonPhotogrammetry();
     hydrateJunglePhotogrammetry();
   }
-  return { hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry };
+  return {
+    hydrateCanyonPhotogrammetry,
+    hydrateJunglePhotogrammetry,
+    setAnisotropy: (next) => {
+      pOpts.anisotropy = next;
+    },
+  };
 }
 
 export async function loadBootPrebakedTextures(instantMode, win = globalThis.window) {
@@ -66,30 +87,37 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
       .catch((err) => console.debug?.('[textures] Wave 2 IBTX prefetch skipped:', err?.message || err));
   }
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
-  const aniso = resolveAnisotropyForProfile(gpuProfile, maxAniso);
-  Tex.applyTextureAnisotropy(textures, aniso);
+  let activeAniso = resolveAnisotropyForProfile(gpuProfile, maxAniso, settings?.preset);
+  Tex.applyTextureAnisotropy(textures, activeAniso);
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : Mats.DEFAULT_POM_SCALE };
   Mats.syncAoUniforms(settings, false);
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
-  const { hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry } = createPhotogrammetryHydrators(
-    textures,
-    materials,
-    rockSize,
-    aniso,
-    deferSecondaryBootAssets
-  );
+  const { hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry, setAnisotropy } =
+    createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso, deferSecondaryBootAssets);
   if (cfg.gringMats) {
-    Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, { useLite: rockSize <= 256, anisotropy: aniso });
+    Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
+      useLite: rockSize <= 256,
+      anisotropy: activeAniso,
+    });
   }
 
   const bindArwingPbrAndAo = (arwing, gpuManager) => {
     const useLite = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
     const onLoad = (tex) => gpuManager?.tagResource?.(tex, { owner: 'arwing', scope: 'global' });
-    Tex.hydrateArwingMechanicalPbr(textures, arwing, { useLite, anisotropy: aniso, onLoad });
+    Tex.hydrateArwingMechanicalPbr(textures, arwing, { useLite, anisotropy: activeAniso, onLoad });
     return Tex.hydrateArwingBakedAoAtlas(textures, arwing, { onLoad });
+  };
+  const syncAnisotropy = (nextSettings) => {
+    const next = resolveAnisotropyForProfile(gpuProfile, maxAniso, nextSettings?.preset);
+    if (next === activeAniso) return false;
+    activeAniso = next;
+    setAnisotropy(next);
+    Tex.applyTextureAnisotropy(textures, next);
+    syncMaterialPbrAnisotropy(materials, next);
+    return true;
   };
   const hydrateDeferredTextures = () =>
     Tex.hydrateDeferredTextures(textures)
@@ -109,6 +137,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     bindArwingPbrAndAo,
+    syncAnisotropy,
     hydrateDeferredTextures,
     hydrateDeferredTextureStep,
   };

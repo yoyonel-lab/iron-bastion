@@ -205,7 +205,7 @@ export function applyTextureAnisotropy(textures, anisotropy = 1) {
   const level = Math.max(1, Math.round(anisotropy));
   textures._meta?.setAnisotropy?.(level);
   for (const tex of Object.values(textures)) {
-    if (!tex?.isTexture) continue;
+    if (!tex?.isTexture || tex.name?.endsWith('_ao')) continue;
     tex.anisotropy = level;
     tex.needsUpdate = true;
   }
