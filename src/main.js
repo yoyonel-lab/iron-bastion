@@ -129,6 +129,7 @@ async function boot() {
   });
   settingsStore.subscribe('ui', () => refs.loop?.requestPausedRender?.());
   stripUnusedBasicAttributes(gfx.scene);
+  if (urlParams.get('wireframe') === '1') gfx.setWireframe(true);
   splash.mark('worldEndMs');
 
   const runtime = createRuntimeSimulation({ gfx, world, settings, refs });

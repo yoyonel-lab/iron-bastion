@@ -47,9 +47,9 @@
   <text x="280" y="116" fill="#cbd5e1" font-size="11">materials.js (onBeforeCompile)</text>
 
   <rect x="280" y="128" width="197" height="44" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.5"/>
-  <text x="290" y="143" fill="#f8fafc" font-size="11" font-weight="600">POM AAA (6..16+4 steps)</text>
-  <text x="290" y="156" fill="#94a3b8" font-size="10">DEFAULT_POM_SCALE = 0.042 (R8)</text>
-  <text x="290" y="167" fill="#94a3b8" font-size="10">Fade 55–145 m × mip 2.5..4.5</text>
+  <text x="290" y="143" fill="#f8fafc" font-size="11" font-weight="600">POM AAA opt-in (6..16+4)</text>
+  <text x="290" y="156" fill="#94a3b8" font-size="10">pomMode=0 défaut · 0.042 (R8×3)</text>
+  <text x="290" y="167" fill="#94a3b8" font-size="10">Fade 185–255 m × mip 6.0..8.0</text>
 
   <rect x="280" y="179" width="197" height="44" rx="6" fill="#1e293b" stroke="#475569"/>
   <text x="290" y="194" fill="#f8fafc" font-size="11" font-weight="600">Waterline Wetness</text>

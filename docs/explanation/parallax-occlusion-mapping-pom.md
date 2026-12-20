@@ -16,11 +16,11 @@ La traversée s'effectue en trois temps : **marche linéaire adaptative** (`6..1
 
 ### 1.2 Formalisme mathématique & Budget adaptatif GPU
 
-Toutes les formules ci-dessous sont les expressions exactes évaluées dans [src/graphics/materials.js](../../src/graphics/materials.js) :
+Toutes les formules ci-dessous sont les expressions exactes évaluées dans [src/graphics/reliefPomShader.js](../../src/graphics/reliefPomShader.js) :
 
-1. **Atténuation distance × minification** — élimine le _shimmering_ sous-pixel à mi-distance tout en conservant le plein relief en gros plan :
+1. **Atténuation distance × minification isotrope** — utilise l'axe mineur `min(||∂u/∂x||, ||∂u/∂y||)` avec une référence `512.0` et des seuils reculés au brouillard d'horizon (`185–255 m`, `lodFade = 6.0..8.0`) afin d'éviter toute déformation géométrique en milieu de couloir lorsque le mode opt-in est actif :
 
-$$f(d, \ell) = \underbrace{\big(1 - \operatorname{smoothstep}(55,\, 145,\, d)\big)}_{f_d(d)\;\text{— distance vue (m)}} \cdot \underbrace{\big(1 - \operatorname{smoothstep}(2.5,\, 4.5,\, \ell)\big)}_{f_{\text{mip}}(\ell)\;\text{— niveau mip }\ell}$$
+$$f(d, \ell) = \underbrace{\big(1 - \operatorname{smoothstep}(185,\, 255,\, d)\big)}_{f_d(d)\;\text{— distance vue (m)}} \cdot \underbrace{\big(1 - \operatorname{smoothstep}(6.0,\, 8.0,\, \ell)\big)}_{f_{\text{mip}}(\ell)\;\text{— niveau mip mineur }\ell}$$
 
 2. **Décalage maximal (soft offset-limiting) & plan centré** — le terme $|v_z| + 0.35$ empêche le _swimming_ en angle rasant sans écraser le relief de face ($s_{\text{eff}} = 0.042 \times m_{\text{mat}}$, avec $m_{\text{mat}} \in \{1.0,\, 1.4,\, 1.5\}$) :
 
@@ -30,9 +30,9 @@ $$\Delta \mathbf{u}_{\max} = -\frac{s_{\text{eff}} \cdot f(d,\ell)}{|v_z| + 0.35
 
 $$N(\theta, f_d) = \operatorname{clamp}\!\Big(\operatorname{mix}(16,\, 8,\, \sin\theta) \cdot \operatorname{mix}(0.5,\, 1.0,\, f_d),\; 6,\; 16\Big)$$
 
-4. **Auto-ombrage soft de Tatarchuk** — évalué uniquement si $f(d, \ell) \ge 0.35$ (économie de `6` taps au-delà de `~109 m`). Pour $t_k = k / 6$ ($k \in \{1..6\}$) le long du rayon solaire tangent :
+4. **Auto-ombrage soft de Tatarchuk continu $C^1$** — early-out perf à $f \le 0.05$ couplé au fondu continu $w_s = \operatorname{smoothstep}(0.05,\, 0.65,\, f)$ (vaut exactement `0` à `0.05`, `0` POP de luminance). Pour $t_k = k / 6$ ($k \in \{1..6\}$) le long du rayon solaire tangent :
 
-$$\text{occ} = \max_{k=1..6} \Big[\max\!\big(0,\; z^*(1 - t_k) - z(\mathbf{u}_k)\big)\cdot(1.4 - 0.65\,t_k)\cdot 4.2\Big], \qquad S = \operatorname{mix}\!\big(1,\; \operatorname{clamp}(1 - \text{occ},\, 0.20,\, 1),\; f\big)$$
+$$\text{occ} = \max_{k=1..6} \Big[\max\!\big(0,\; z^*(1 - t_k) - z(\mathbf{u}_k)\big)\cdot(1.4 - 0.65\,t_k)\cdot 4.2\Big], \qquad S = \operatorname{mix}\!\big(1,\; \operatorname{clamp}(1 - \text{occ},\, 0.20,\, 1),\; w_s\big)$$
 
 Le facteur $S$ module l'éclairage direct (`directDiffuse` et `directSpecular`) ainsi qu'un assombrissement de crevasse sur l'ambiante via $\operatorname{mix}(0.68,\, 1.0,\, S)$.
 
@@ -40,14 +40,14 @@ Le facteur $S$ module l'éclairage direct (`directDiffuse` et `directSpecular`) 
 
 ### 1.3 Contrats d'implémentation shader
 
-| Étape                    | Mécanisme                                     | Paramètres clés                                                     | Coût / Garantie GPU           | Source                                                                                              |
-| :----------------------- | :-------------------------------------------- | :------------------------------------------------------------------ | :---------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **Gating compile-time**  | `#ifdef USE_RELIEF` + `customProgramCacheKey` | `pomMode = 0` → `relief-mapping-off-v1`                             | `0` ALU, `0` tap quand OFF    | [GraphicEngine.js](../../src/graphics/GraphicEngine.js)                                             |
-| **Repère tangent**       | `buildCotangentFrame` via `dFdx` / `dFdy`     | Aucun attribut `tangent` requis sur les meshes                      | `0` octet VBO supplémentaire  | [materials.js](../../src/graphics/materials.js)                                                     |
-| **Raymarch + Policarpo** | `traceReliefUv` sur `uReliefHeightMap` (`R8`) | `6..16` linéaires (`textureLod(..., 0)`) + `4` binaires             | `10..20` taps R8              | [materials.js](../../src/graphics/materials.js) · [aoTextures.js](../../src/graphics/aoTextures.js) |
-| **Auto-ombrage soft**    | `traceReliefShadow` (Tatarchuk)               | `6` taps le long de `SUN_DIR`, cutoff $f \ge 0.35$, plancher `0.20` | `0` ou `6` taps R8            | [materials.js](../../src/graphics/materials.js)                                                     |
-| **Re-sampling PBR**      | `textureGrad(map, reliefUv, ddx, ddy)`        | Synchronisé sur `albedo`, `roughness`, `normal`, `AO`               | `0` aliasing de discontinuité | [materials.js](../../src/graphics/materials.js)                                                     |
-| **Micro-détail proche**  | Normale secondaire haute fréquence            | `uv × 3.1`, fade `smoothstep(14, 44 m)` (roches & tôles)            | `1` tap sur `9` matériaux     | [materials.js](../../src/graphics/materials.js)                                                     |
+| Étape                    | Mécanisme                                                 | Paramètres clés                                                                                                                                 | Coût / Garantie GPU                             | Source                                                                                                          |
+| :----------------------- | :-------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| **Gating compile-time**  | `#ifdef USE_RELIEF` + `customProgramCacheKey`             | `pomMode = 0` → `relief-mapping-off-v1`                                                                                                         | `0` ALU, `0` tap quand OFF                      | [GraphicEngine.js](../../src/graphics/GraphicEngine.js)                                                         |
+| **Repère tangent**       | `buildCotangentFrame` via `dFdx` / `dFdy`                 | Aucun attribut `tangent` requis sur les meshes                                                                                                  | `0` octet VBO supplémentaire                    | [reliefPomShader.js](../../src/graphics/reliefPomShader.js)                                                     |
+| **Raymarch + Policarpo** | `traceReliefUv` sur `uReliefHeightMap` (`R8`)             | `6..16` linéaires (`textureLod(..., _hLod)`, `_hLod = clamp(_rLod * 0.5, 0, 2)` sur mipmaps R8 3 niveaux) + `4` binaires                        | `10..20` taps R8 (sans shimmer jusqu'à 120 m)   | [reliefPomShader.js](../../src/graphics/reliefPomShader.js) · [aoTextures.js](../../src/graphics/aoTextures.js) |
+| **Auto-ombrage soft**    | `traceReliefShadow` (Tatarchuk)                           | `6` taps `SUN_DIR`, `_sFade = smoothstep(0.05, 0.65, _rFade)`, cutoff `0.05`, plancher `0.20`                                                   | `0` ou `6` taps R8 (`0` POP)                    | [reliefPomShader.js](../../src/graphics/reliefPomShader.js)                                                     |
+| **Re-sampling PBR**      | `textureGrad(map, reliefUv, ddx, ddy)` + AF `TBDR_MOBILE` | Synchronisé sur `albedo`, `roughness`, `normal`, `AO` · Aniso `4×` sur `TBDR_MOBILE` `HIGH`/`ULTRA` (`1×` en `MOBILE`/`PERFORMANCE`/`BALANCED`) | `0` aliasing de discontinuité & netteté rasante | [reliefPomShader.js](../../src/graphics/reliefPomShader.js) · [gpuProfile.js](../../src/core/gpuProfile.js)     |
+| **Micro-détail proche**  | Normale secondaire haute fréquence                        | `uv × 3.1`, fade `smoothstep(140, 220 m)` × `0.30`, cutoff `0.002` (roches & tôles)                                                             | `1` tap sur `9` matériaux                       | [reliefPomShader.js](../../src/graphics/reliefPomShader.js)                                                     |
 
 ### 1.4 Ressources PBR Photogrammétrie CC0 (Poly Haven)
 
@@ -64,12 +64,12 @@ Six packs photogrammétrie CC0 (`512²` desktop / `256²` `-lite` mobile) sont b
 
 ### Activation par preset & contrôles
 
-| Surface                                                                             | Comportement POM                                                                                                                                                          |
-| :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Presets `ULTRA`, `HIGH`, `BALANCED`** ([settings.js](../../src/core/settings.js)) | `pomMode = 1` (`USE_RELIEF = 1`, `uParallaxScale = 0.042`)                                                                                                                |
-| **Presets `PERFORMANCE`, `MOBILE`** ([settings.js](../../src/core/settings.js))     | `pomMode = 0` (`USE_RELIEF` compilé-out, `0` surcoût GPU)                                                                                                                 |
-| **Menu `F3` Settings** ([settingsPanel.js](../../src/ui/settingsPanel.js))          | Toggle `POM` (`Off` / `On`)                                                                                                                                               |
-| **Labo 3D VitePress**                                                               | Toggle interactif dans [Matériaux & Textures Décors](../reference/materiaux-textures-decors.md) (`?pom=0\|1`) et [Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) |
+| Surface                                                                                         | Comportement POM                                                                                                                                                                                                               |
+| :---------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tous les presets (`ULTRA` → `MOBILE`)** ([settingsSpecs.js](../../src/core/settingsSpecs.js)) | `pomMode = 0` par défaut (`USE_RELIEF` compilé-out, `0` surcoût GPU) : les `normalMap` + Baked AO R8 + Static Shadows assurent ~95 % du relief perçu à `72 m/s` sans le coût des `~26` taps fragment ni déformation en couloir |
+| **Mode opt-in `PARALLAX RELIEF = On`** ([settingsPanel.js](../../src/ui/settingsPanel.js))      | Active `pomMode = 1` (`USE_RELIEF = 1`, `uParallaxScale = 0.042`) avec fondu zéro-déformation reculé au brouillard d'horizon (`185–255 m`) + mipmaps R8 3 niveaux                                                              |
+| **Arwing MK-IV (vaisseau joueur)** ([ArwingRig.js](../../src/entities/ArwingRig.js))            | Sans POM (`normalMap` + `ORMH` + `clearcoat` + `iridescence` + Baked AO + GTSO) — rendu 100 % inchangé quelle que soit la valeur de `pomMode`                                                                                  |
+| **Labo 3D VitePress**                                                                           | Toggle interactif dans [Matériaux & Textures Décors](../reference/materiaux-textures-decors.md) (`?pom=0\|1`) et [Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md)                                                      |
 
 ---
 

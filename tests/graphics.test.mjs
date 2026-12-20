@@ -21,6 +21,8 @@ import {
   rebindSector3MaterialTextures,
   SHARED_RELIEF_UNIFORMS,
 } from '../src/graphics/materials.js';
+import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
+import { initGraphicsAssets } from '../src/graphics/graphicsAssetsInit.js';
 import { createGRing } from '../src/entities/scenery.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
@@ -89,14 +91,17 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
   assert.ok(mockShader.vertexShader.includes('vHorizonDist'));
   assert.ok(mockShader.fragmentShader.includes('traceReliefUv'));
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
-  assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,0.0).r'));
+  assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,hLod).r'));
   assert.ok(mockShader.fragmentShader.includes('mix(16.0,8.0,abs(vt.z))'));
   assert.ok(mockShader.fragmentShader.includes('baseUv-maxOff*0.5'));
   assert.ok(mockShader.fragmentShader.includes('for(int j=0;j<4;j++)'));
-  assert.ok(mockShader.fragmentShader.includes('_rLod=log2('));
-  assert.ok(mockShader.fragmentShader.includes('_rFade>=0.35'));
+  assert.ok(mockShader.fragmentShader.includes('_rLod=log2(min('));
+  assert.ok(mockShader.fragmentShader.includes('float _hLod=clamp(_rLod*0.5,0.0,2.0);'));
+  assert.ok(mockShader.fragmentShader.includes('float _sFade=smoothstep(0.05,0.65,_rFade);'));
+  assert.ok(mockShader.fragmentShader.includes('_rFade>0.05?traceReliefShadow('));
+  assert.equal(mockShader.fragmentShader.includes('_rFade>=0.05'), false);
   assert.ok(mockShader.fragmentShader.includes('1.0/nSteps'));
-  assert.equal(mockShader.fragmentShader.includes('uReliefHeightMap,cUv,0.0).a'), false);
+  assert.equal(mockShader.fragmentShader.includes('uReliefHeightMap,cUv,hLod).a'), false);
   assert.ok(mockShader.fragmentShader.includes('horizonIgn'));
 
   assert.equal(mats.foamCollarMat.isShaderMaterial, true);
@@ -700,11 +705,21 @@ test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-bio
   assert.equal(rings[2].visible, true);
 });
 
-test('C5: applyTextureAnisotropy sets PC anisotropy=8, rt2 non-MSAA', () => {
+test('C5: applyTextureAnisotropy sets PC anisotropy=8, skips bakedAo & identical anisotropy, rt2 non-MSAA', () => {
   const textures = buildTextures();
+  const taggedAo = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat);
+  taggedAo.name = 'custom_atlas_no_suffix';
+  taggedAo.userData = { bakedAo: true };
+  taggedAo.anisotropy = 1;
+  textures.customBakedAo = taggedAo;
   applyTextureAnisotropy(textures, 8);
   assert.equal(textures.arwingWhiteMap.anisotropy, 8);
   assert.equal(textures.armorMap.anisotropy, 8);
+  assert.equal(taggedAo.anisotropy, 1, 'userData.bakedAo texture must be skipped');
+
+  const verBefore = textures.arwingWhiteMap.version;
+  applyTextureAnisotropy(textures, 8);
+  assert.equal(textures.arwingWhiteMap.version, verBefore, 'identical anisotropy must not bump tex.version');
 
   const scene = new THREE.Scene();
 
@@ -900,4 +915,61 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assertSameRef(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
   assertSameRef(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
   assert.ok(gringMats.stdMat.metalness >= 0.95 && gringMats.upgMat.metalness >= 0.92);
+});
+
+test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without touching uBakedAoMap', () => {
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    location: { search: '?gpuProfile=tbdr' },
+    matchMedia: () => ({ matches: true }),
+    innerWidth: 904,
+    innerHeight: 406,
+    devicePixelRatio: 2.7,
+  };
+  try {
+    const renderer = {
+      capabilities: { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 16 },
+      getContext: () => ({ getExtension: () => null, getParameter: () => 'Mali-G610 MC4' }),
+    };
+    const assets = initGraphicsAssets(renderer, { preset: 'MOBILE', pomMode: 1 }, {}, true);
+    assert.equal(assets.gpuProfile.id, 'TBDR_MOBILE');
+    assert.equal(assets.textures.rockMap.anisotropy, 1);
+    assert.equal(assets.materials.canyonRockMat.map.anisotropy, 1);
+
+    const bakedAoTex = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat);
+    bakedAoTex.name = 's2_world_ao';
+    bakedAoTex.anisotropy = 1;
+    assets.textures.s2WorldAoMap = bakedAoTex;
+    const taggedBakedAo = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat);
+    taggedBakedAo.name = 'custom_atlas_no_suffix';
+    taggedBakedAo.userData = { bakedAo: true };
+    taggedBakedAo.anisotropy = 1;
+    assets.textures.taggedBakedAo = taggedBakedAo;
+    assets.materials._testBakedAoMat = { aoMap: taggedBakedAo };
+    assets.materials.canyonRockMat.userData.bakedAoUniforms = {
+      uBakedAoMap: { value: bakedAoTex },
+      uBakedAoWeight: { value: 1.0 },
+    };
+
+    const opts = { settings: { preset: 'HIGH', pomMode: 1 }, syncAnisotropy: assets.syncAnisotropy };
+    applyGraphicSettings(opts);
+    assert.equal(assets.textures.rockMap.anisotropy, 4);
+    assert.equal(assets.materials.canyonRockMat.map.anisotropy, 4);
+    assert.equal(assets.materials.canyonRockMat.normalMap.anisotropy, 4);
+    assert.equal(assets.materials.canyonRockMat.aoMap.anisotropy, 4);
+    assert.equal(assets.materials.canyonRockMat.roughnessMap.anisotropy, 4);
+    assert.equal(bakedAoTex.anisotropy, 1, 'uBakedAoMap anisotropy must remain untouched');
+    assert.equal(taggedBakedAo.anisotropy, 1, 'userData.bakedAo texture must be excluded from both aniso passes');
+
+    opts.settings = { preset: 'ULTRA', pomMode: 1 };
+    assert.equal(assets.syncAnisotropy(opts.settings), false, 'HIGH -> ULTRA keeps 4x');
+
+    opts.settings = { preset: 'MOBILE', pomMode: 1 };
+    applyGraphicSettings(opts);
+    assert.equal(assets.textures.rockMap.anisotropy, 1);
+    assert.equal(assets.materials.canyonRockMat.map.anisotropy, 1);
+    assert.equal(bakedAoTex.anisotropy, 1);
+  } finally {
+    globalThis.window = prevWin;
+  }
 });

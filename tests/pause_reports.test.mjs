@@ -1137,6 +1137,7 @@ test('mountSettingsDom populates all 6 settings tab slots with exact IDs and zer
     'set-hud-opacity',
     'btn-dbg-gi',
     'set-aa-debug',
+    'set-wireframe-debug',
   ]) {
     assert.ok(ids.has(req), `expected mounted control #${req}`);
   }

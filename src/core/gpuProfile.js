@@ -172,8 +172,20 @@ export function resolveEffectiveMsaaSamples(settings, gpuProfile = null) {
 
 export const shouldFallbackFxaaForMsaa = (s, gp = null) =>
   posInt(s?.msaa) > 0 && resolveEffectiveMsaaSamples(s, gp) === 0;
-export const resolveAnisotropyForProfile = (gp, hw = 8) =>
-  Math.max(1, Math.min(gp?.policy?.maxAnisotropy ?? 8, Math.max(1, Number(hw) | 0)));
+/**
+ * Resolves effective texture anisotropy for a GPU profile and optional quality preset.
+ * On TBDR_MOBILE, caps to 1x by default (`MOBILE`/`PERFORMANCE`/`BALANCED`) and allows up to 4x on `HIGH`/`ULTRA`.
+ * @param {any} gp
+ * @param {number} [hw=8]
+ * @param {string | null} [preset=null]
+ */
+export function resolveAnisotropyForProfile(gp, hw = 8, preset = null) {
+  const hwCap = Math.max(1, Number(hw) | 0);
+  const id = gp?.id || gp?.policy?.id;
+  const p = typeof preset === 'string' ? preset.trim().toUpperCase() : '';
+  const polMax = id === G.TBDR_MOBILE && (p === 'HIGH' || p === 'ULTRA') ? 4 : (gp?.policy?.maxAnisotropy ?? 8);
+  return Math.max(1, Math.min(polMax, hwCap));
+}
 export const parseAaUrlOverride = (raw) =>
   typeof raw === 'string' ? AA_URL_MAP[raw.trim().toLowerCase()] || null : null;
 
@@ -244,10 +256,11 @@ export function evaluateGpuSettingsAdvice(settings, gpuProfile, { effectiveMsaa 
       .filter(Boolean)
       .join(' + ') || 'Off';
   const warn = pickGpuWarning(settings, gpuProfile, effMsaa, bloomMode);
+  const aniso = resolveAnisotropyForProfile(gpuProfile, 16, settings?.preset);
   return {
     level: warn ? 'warn' : 'ok',
     gpuName: formatGpuRendererShort(gpuProfile),
-    summary: `Bloom: ${BLOOM_LABELS[bloomMode] || 'Off'} · AA: ${aaStr} · Aniso: ${p.maxAnisotropy}× · PMREM: ${p.pmremSize}`,
+    summary: `Bloom: ${BLOOM_LABELS[bloomMode] || 'Off'} · AA: ${aaStr} · Aniso: ${aniso}× · PMREM: ${p.pmremSize}`,
     message: warn || `Optimal pour ${p.label} (preset recommandé : ${p.defaultPreset})`,
     recommendedPreset: p.defaultPreset,
   };

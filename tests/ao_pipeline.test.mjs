@@ -182,23 +182,47 @@ test('L1 aoTextures: computeHeightFieldAO darkens crevices, preserves plateaus, 
   assert.equal(r8.type, THREE.UnsignedByteType);
   assert.equal(r8.generateMipmaps, false);
   assert.equal(r8.unpackAlignment, 1);
-  assert.equal(r8.minFilter, THREE.LinearFilter);
+  assert.equal(r8.minFilter, THREE.LinearMipmapLinearFilter);
   assert.equal(r8.magFilter, THREE.LinearFilter);
+  assert.equal(r8.mipmaps.length, 3);
+  assert.equal(r8.mipmaps[0].width, sz);
+  assert.equal(r8.mipmaps[1].width, sz / 2);
+  assert.equal(r8.mipmaps[2].width, sz / 4);
   assert.equal(r8.repeat.x, 2);
   for (let i = 0; i < sz * sz; i++) assert.equal(r8.image.data[i], d[i * 4 + 3]);
+
+  const r8NoMip = packHeightR8Texture(hField, sz, { mipmaps: false });
+  assert.equal(r8NoMip.minFilter, THREE.LinearFilter);
+  assert.equal(r8NoMip.mipmaps.length, 0);
 
   const r8Def = packHeightR8Texture(null, sz);
   assert.equal(r8Def.image.data[0], 128);
   assert.equal(r8Def.image.data[sz * sz - 1], 128);
 
-  // extractHeightR8FromTexture: null, empty, RedFormat idempotency, RGBA DataTexture, canvas/Image mock
+  // extractHeightR8FromTexture: null, empty, RedFormat idempotency, un-mipmapped R8 normalization, RGBA DataTexture, canvas/Image mock
   assertSameRef(extractHeightR8FromTexture(null), null);
   assertSameRef(extractHeightR8FromTexture(new THREE.DataTexture(new Uint8Array(0), 0, 0)), null);
   assertSameRef(extractHeightR8FromTexture(r8), r8);
+  const unmip = new THREE.DataTexture(
+    new Uint8Array(r8.image.data),
+    sz,
+    sz,
+    THREE.RedFormat,
+    THREE.UnsignedByteType
+  );
+  unmip.minFilter = THREE.LinearFilter;
+  unmip.mipmaps = [];
+  const normUnmip = extractHeightR8FromTexture(unmip);
+  assertNotSameRef(normUnmip, unmip);
+  assert.equal(normUnmip.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(normUnmip.mipmaps.length, 3);
+  assertSameRef(extractRedR8FromTexture(unmip, { mipmaps: false }), unmip);
   const extracted = extractHeightR8FromTexture(ormh);
   assert.equal(extracted.format, THREE.RedFormat);
   assert.equal(extracted.type, THREE.UnsignedByteType);
   assert.equal(extracted.generateMipmaps, false);
+  assert.equal(extracted.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(extracted.mipmaps.length, 3);
   assert.equal(extracted.unpackAlignment, 1);
   assert.equal(extracted.repeat.x, 2);
   for (let i = 0; i < sz * sz; i++) assert.equal(extracted.image.data[i], d[i * 4 + 3]);

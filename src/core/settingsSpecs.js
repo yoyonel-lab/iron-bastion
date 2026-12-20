@@ -17,9 +17,9 @@ const mkPreset = (vals) =>
   Object.assign({}, PRESET_FIXED, Object.fromEntries(PRESET_COLS.map((k, i) => [k, vals[i]])));
 
 export const PRESETS = {
-  ULTRA: mkPreset([125, '1.75', 4, false, 1, 2, 2, 2, 0.74, 2, 4, 2, 3, 0.28, 2, 0.048, 0.0012, 0.65, 0.22, 32]),
-  HIGH: mkPreset([100, '1.35', 0, true, 1, 2, 1, 2, 0.72, 2, 3, 2, 2, 0.26, 4, 0.048, 0.0012, 0.62, 0.22, 32]),
-  BALANCED: mkPreset([90, '1.25', 0, true, 1, 1, 1, 2, 0.72, 1, 2, 1, 2, 0.22, 8, 0.04, 0.001, 0.56, 0.22, 32]),
+  ULTRA: mkPreset([125, '1.75', 4, false, 0, 2, 2, 2, 0.74, 2, 4, 2, 3, 0.28, 2, 0.048, 0.0012, 0.65, 0.22, 32]),
+  HIGH: mkPreset([100, '1.35', 0, true, 0, 2, 1, 2, 0.72, 2, 3, 2, 2, 0.26, 4, 0.048, 0.0012, 0.62, 0.22, 32]),
+  BALANCED: mkPreset([90, '1.25', 0, true, 0, 1, 1, 2, 0.72, 1, 2, 1, 2, 0.22, 8, 0.04, 0.001, 0.56, 0.22, 32]),
   PERFORMANCE: mkPreset([
     75,
     '1.0',

@@ -91,7 +91,7 @@ export const SETTINGS_SECTIONS = {
     {
       details: 'ADVANCED GRAPHICS & POST-FX',
       rows: [
-        'sel|pom|PARALLAX RELIEF|0:Off (Normals);1:6+1 Steep Relief|1,On',
+        'sel|pom|PARALLAX RELIEF|0:Off (Normals);1:6+1 Steep Relief|0,Off',
         'sel|ao-mode|AO MODE|0:Off;1:Baked (Material + Vertex);2:Full (Baked + Contact)|2,Full',
         'sel|gi-mode|GI BOUNCES|0:Off (Flat Hemi);1:1-Bounce (BVH);2:2-Bounce (Multi)|2,2-Bounce',
         'sel|gi-quality|GI QUALITY|1:Vertex (Fast);2:Fragment (4-Fetch 3D)|1,Vertex',
@@ -177,7 +177,8 @@ export const SETTINGS_SECTIONS = {
     'sel|water-debug|WATER DEBUG VIEW|0:Off (PBR Final);1:Planar Reflection Buffer;2:Penetration & Ripples|0,Off',
     'sel|ship-refl-debug|SHIP REFL DEBUG VIEW|0:Off (PBR Final);1:Mirror Chrome Isolate;2:Chrome + Cube Cross (6 Faces);3:Chrome + 3D World Cube + Cross|0,Off',
     'sel|cloud-debug|CLOUD DEBUG VIEW|0:Off (PBR Final);1:Sky & Bands (+±π Seam);2:Ocean Cloud Shadows Mask;3:Split A/B (Legacy | 2.5D)|0,Off',
-    'sel|aa-debug|AA DEBUG VIEW|0:Off (Final);1:FXAA Edges (Cyan / Red);2:Split A/B (Left ON | Right OFF);3:Specular AA Variance Heatmap|0,Off|last',
+    'sel|aa-debug|AA DEBUG VIEW|0:Off (Final);1:FXAA Edges (Cyan / Red);2:Split A/B (Left ON | Right OFF);3:Specular AA Variance Heatmap|0,Off',
+    'sel|wireframe-debug|WIREFRAME DEBUG VIEW|0:Off (Solid);1:Wireframe (Geometry Edges)|0,Off|last',
   ],
 };
 

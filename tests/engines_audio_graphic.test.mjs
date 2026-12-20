@@ -269,6 +269,29 @@ test('GraphicEngine and createGraphicEngine initialize cleanly with mock WebGLRe
   assert.equal(gfx.getCloudDebug(), 3);
   gfx.setCloudDebug(0);
   assert.equal(gfx.getCloudDebug(), 0);
+  const wfBox = new THREE.BoxGeometry(1, 1, 1);
+  const wfOpaque = new THREE.Mesh(wfBox, new THREE.MeshStandardMaterial());
+  const wfVfx = new THREE.Mesh(wfBox, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5 }));
+  const wfMulti = new THREE.Mesh(wfBox, [
+    new THREE.MeshStandardMaterial(),
+    new THREE.MeshBasicMaterial({ transparent: true }),
+  ]);
+  gfx.scene.add(wfOpaque, wfVfx, wfMulti);
+  const skyDome = gfx.scene.children.find((c) => c.geometry?.type === 'SphereGeometry');
+  assert.equal(gfx.getWireframe(), false);
+  assert.equal(gfx.setWireframe(true), true);
+  assert.equal(gfx.getWireframe(), true);
+  assert.equal(wfOpaque.material.wireframe, true);
+  assert.equal(wfMulti.material[0].wireframe, true);
+  assert.equal(wfMulti.material[1].wireframe, false);
+  assert.equal(wfVfx.material.wireframe, false);
+  assert.equal(gfx.oceanMat.wireframe, false);
+  if (skyDome?.material) assert.equal(skyDome.material.wireframe, false);
+  assert.equal(gfx.setWireframe(false), false);
+  assert.equal(gfx.getWireframe(), false);
+  assert.equal(wfOpaque.material.wireframe, false);
+  assert.equal(wfMulti.material[0].wireframe, false);
+  gfx.scene.remove(wfOpaque, wfVfx, wfMulti);
   gfx.applySettings({ ...defaultSettings, pomMode: 1, exposure: 1.15 }, { rebuildTarget: false });
   assert.equal(gfx.renderer.toneMappingExposure, 1.15);
   gfx.setExposurePulse(0.2);

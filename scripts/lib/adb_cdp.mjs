@@ -435,9 +435,12 @@ export async function openAndroidSession({
     targetId: target.id,
     close: async () => {
       if (savedLocalStorage !== null) {
-        await evalJS(
-          `(() => { try { localStorage.clear(); for (const [k, v] of ${savedLocalStorage}) localStorage.setItem(k, v); } catch {} })()`
-        ).catch(() => {});
+        await Promise.race([
+          evalJS(
+            `(() => { try { localStorage.clear(); for (const [k, v] of ${savedLocalStorage}) localStorage.setItem(k, v); } catch {} })()`
+          ),
+          sleep(3000),
+        ]).catch(() => {});
       }
       try {
         ws.close();
