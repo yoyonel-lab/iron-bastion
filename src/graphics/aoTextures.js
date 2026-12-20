@@ -136,7 +136,12 @@ export function packHeightR8Texture(heightField, size, opts = {}) {
   const data = new Uint8Array(count);
   if (heightField) for (let i = 0; i < count; i++) data[i] = toByte(heightField[i]);
   else data.fill(128);
-  return makeR8DataTex(data, size, size, { flipY: opts.flipY, repeat: opts.repeat });
+  return makeR8DataTex(data, size, size, {
+    flipY: opts.flipY,
+    repeat: opts.repeat,
+    mipmaps: opts.mipmaps ?? true,
+    mipLevels: opts.mipLevels ?? 3,
+  });
 }
 function readChannelBytes(src, count, ch) {
   const r8 = new Uint8Array(count);
@@ -172,9 +177,35 @@ function readTexChannelR8(img, w, h, ch) {
   ctx.drawImage(img, 0, 0, w, h);
   return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
 }
+function resolveExpectedMipLevels(w, h, mipLevels) {
+  const capped = Number.isFinite(mipLevels) && mipLevels >= 2 ? Math.floor(mipLevels) : 0;
+  return capped >= 2 ? Math.min(capped, 1 + Math.floor(Math.log2(Math.max(1, w, h)))) : 0;
+}
+
+function ensureRedFormatMips(tex, extraOpts = {}) {
+  if (!extraOpts.mipmaps) return tex;
+  const img = tex.image;
+  const w = img?.naturalWidth || img?.width || 0;
+  const h = img?.naturalHeight || img?.height || 0;
+  const expectedLevels = resolveExpectedMipLevels(w, h, extraOpts.mipLevels);
+  const hasMips =
+    tex.minFilter === THREE.LinearMipmapLinearFilter &&
+    (expectedLevels === 0 ? Boolean(tex.generateMipmaps) : (tex.mipmaps?.length ?? 0) >= expectedLevels);
+  if (hasMips || w <= 0 || h <= 0 || !img?.data || img.data.length < w * h) return tex;
+  const bytes = img.data instanceof Uint8Array ? img.data : new Uint8Array(img.data);
+  return makeR8DataTex(bytes, w, h, {
+    wrapS: extraOpts.wrapS ?? tex.wrapS ?? THREE.RepeatWrapping,
+    wrapT: extraOpts.wrapT ?? tex.wrapT ?? THREE.RepeatWrapping,
+    flipY: extraOpts.flipY ?? tex.flipY,
+    repeat: extraOpts.repeat ?? tex.repeat,
+    mipmaps: true,
+    mipLevels: extraOpts.mipLevels,
+  });
+}
+
 function extractChannelR8(tex, ch, extraOpts = {}) {
   if (!tex) return null;
-  if (tex.format === THREE.RedFormat) return tex;
+  if (tex.format === THREE.RedFormat) return ensureRedFormatMips(tex, extraOpts);
   const img = tex.image;
   const w = img?.naturalWidth || img?.width || 0;
   const h = img?.naturalHeight || img?.height || 0;
@@ -208,6 +239,7 @@ export const createFallbackWhiteR8Texture = () =>
   });
 
 export const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
+FALLBACK_BAKED_AO_R8.userData.bakedAo = true;
 
 /** Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (+0 shader, +0 draw call). */
 export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = atlasTex ? 1.0 : 0.0) {

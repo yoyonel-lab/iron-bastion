@@ -47,6 +47,7 @@ export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = tr
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
   atlas.name = name;
+  atlas.userData.bakedAo = true;
   return atlas;
 }
 

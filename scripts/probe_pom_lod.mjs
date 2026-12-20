@@ -72,7 +72,7 @@ const VALUE_FLAGS = {
 
 function parseArgs(argv) {
   const opts = {
-    outDir: process.env.OUT_DIR || '/tmp/ib-188-before',
+    outDir: process.env.OUT_DIR || '/tmp/ib-pom-lod-probe',
     replay: 'replays/campaign.ibr2',
     startTick: 5160,
     frames: 36,
@@ -335,7 +335,8 @@ async function runDesktopProfile(port, profName, opts) {
     const temporal = analyzeFrameSequence(framePaths);
     const mp4Path = path.join(opts.outDir, `${profName}.mp4`);
     const stripPath = path.join(opts.outDir, `${profName}_strip.png`);
-    buildStripAndMp4(profDir, mp4Path, stripPath);
+    const fps = Math.max(1, Math.round(60 / opts.step));
+    buildStripAndMp4(profDir, mp4Path, stripPath, fps);
     return {
       profile: profName,
       meta,
@@ -349,7 +350,7 @@ async function runDesktopProfile(port, profName, opts) {
   }
 }
 
-function buildCompareArtifacts(beforeDir, afterDir, profileName) {
+function buildCompareArtifacts(beforeDir, afterDir, profileName, fps = 30) {
   const bDir = path.join(beforeDir, profileName);
   const aDir = path.join(afterDir, profileName);
   if (!fs.existsSync(bDir) || !fs.existsSync(aDir)) return null;
@@ -359,11 +360,11 @@ function buildCompareArtifacts(beforeDir, afterDir, profileName) {
     [
       '-y',
       '-framerate',
-      '12',
+      String(fps),
       '-i',
       path.join(bDir, 'f_%02d.png'),
       '-framerate',
-      '12',
+      String(fps),
       '-i',
       path.join(aDir, 'f_%02d.png'),
       '-filter_complex',
@@ -426,7 +427,7 @@ const ADB_PRESET_MAP = {
 
 async function runAdbS2Screencast(opts) {
   const serial = detectAdbSerial(opts.serial);
-  const httpPort = opts.port || 8080;
+  const httpPort = opts.port || (await getFreePort());
   const browser = process.env.ANDROID_BROWSER || 'com.brave.browser';
   const serveProc = opts.serveCwd ? await startServeSh(httpPort, opts.serveCwd) : await startLanServeSh(httpPort);
   let session = null;
@@ -486,8 +487,9 @@ async function main() {
     }
     let compare = null;
     if (opts.compareDir) {
+      const fps = Math.max(1, Math.round(60 / opts.step));
       compare = {
-        mp4: buildCompareArtifacts(opts.compareDir, opts.outDir, 'mobile_redmi_ultra'),
+        mp4: buildCompareArtifacts(opts.compareDir, opts.outDir, 'mobile_redmi_ultra', fps),
         plates: {
           mobile: buildComparePlate(
             path.join(opts.compareDir, 'mobile_balanced', 'f_18.png'),

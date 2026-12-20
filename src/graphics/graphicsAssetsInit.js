@@ -16,7 +16,8 @@ function syncMaterialPbrAnisotropy(materials, aniso) {
     if (!mat) continue;
     for (const slot of PBR_ANISO_SLOTS) {
       const tex = mat[slot];
-      if (!tex?.isTexture || tex.anisotropy === aniso) continue;
+      if (!tex?.isTexture || tex.userData?.bakedAo || tex.name?.endsWith('_ao') || tex.anisotropy === aniso)
+        continue;
       tex.anisotropy = aniso;
       tex.needsUpdate = true;
     }

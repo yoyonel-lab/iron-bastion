@@ -705,11 +705,21 @@ test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-bio
   assert.equal(rings[2].visible, true);
 });
 
-test('C5: applyTextureAnisotropy sets PC anisotropy=8, rt2 non-MSAA', () => {
+test('C5: applyTextureAnisotropy sets PC anisotropy=8, skips bakedAo & identical anisotropy, rt2 non-MSAA', () => {
   const textures = buildTextures();
+  const taggedAo = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat);
+  taggedAo.name = 'custom_atlas_no_suffix';
+  taggedAo.userData = { bakedAo: true };
+  taggedAo.anisotropy = 1;
+  textures.customBakedAo = taggedAo;
   applyTextureAnisotropy(textures, 8);
   assert.equal(textures.arwingWhiteMap.anisotropy, 8);
   assert.equal(textures.armorMap.anisotropy, 8);
+  assert.equal(taggedAo.anisotropy, 1, 'userData.bakedAo texture must be skipped');
+
+  const verBefore = textures.arwingWhiteMap.version;
+  applyTextureAnisotropy(textures, 8);
+  assert.equal(textures.arwingWhiteMap.version, verBefore, 'identical anisotropy must not bump tex.version');
 
   const scene = new THREE.Scene();
 
@@ -930,6 +940,12 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     bakedAoTex.name = 's2_world_ao';
     bakedAoTex.anisotropy = 1;
     assets.textures.s2WorldAoMap = bakedAoTex;
+    const taggedBakedAo = new THREE.DataTexture(new Uint8Array(4), 2, 2, THREE.RedFormat);
+    taggedBakedAo.name = 'custom_atlas_no_suffix';
+    taggedBakedAo.userData = { bakedAo: true };
+    taggedBakedAo.anisotropy = 1;
+    assets.textures.taggedBakedAo = taggedBakedAo;
+    assets.materials._testBakedAoMat = { aoMap: taggedBakedAo };
     assets.materials.canyonRockMat.userData.bakedAoUniforms = {
       uBakedAoMap: { value: bakedAoTex },
       uBakedAoWeight: { value: 1.0 },
@@ -943,6 +959,7 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.materials.canyonRockMat.aoMap.anisotropy, 4);
     assert.equal(assets.materials.canyonRockMat.roughnessMap.anisotropy, 4);
     assert.equal(bakedAoTex.anisotropy, 1, 'uBakedAoMap anisotropy must remain untouched');
+    assert.equal(taggedBakedAo.anisotropy, 1, 'userData.bakedAo texture must be excluded from both aniso passes');
 
     opts.settings = { preset: 'ULTRA', pomMode: 1 };
     assert.equal(assets.syncAnisotropy(opts.settings), false, 'HIGH -> ULTRA keeps 4x');
