@@ -2,6 +2,16 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.34.0] - 2026-12-20
+
+### Features
+
+- **s2,graphics,physics**: overhaul S2 fractured rock monoliths, 1024px photogrammetry and contour waterline collars (#191) (#192) (`73cab3e`)
+
+### Bug Fixes
+
+- **graphics**: eliminate S2 mobile POM/LOD popping and enable 4x AF on mobile HIGH/ULTRA (#188) (#190) (`cd107a8`)
+
 ## [0.33.0] - 2026-12-19
 
 ### Features
@@ -11,11 +21,13 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Performance
 
 - **graphics**: add opt-in GL call audit (UBO N2 NO-GO) and harden webglcontextrestored (#128) (#186) (`32f5dd0`)
+
 ## [0.32.0] - 2026-12-19
 
 ### Features
 
 - **tools**: add Rust Wave 2 crates ib-poller, ib-postmortem, and ib-soundbank (#175) (#184) (`bd0219e`)
+
 ## [0.31.3] - 2026-12-19
 
 ### Performance
@@ -25,12 +37,14 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Documentation
 
 - **graphics**: document WebGL2 RenderState governance and fix stale r170/RedFormat refs (#127) (`acaca5c`)
+
 ## [0.31.2] - 2026-12-19
 
 ### Other Changes
 
 - **quality**: enable progressive tsc --noEmit and @ts-check JSDoc on src/core and src/graphics (#150) (`b074a37`)
 - **infra**: generalize systemd cgroup MemoryMax OOM guard to verify, E2E and build runners (#176) (`2ae0aa8`)
+
 ## [0.31.1] - 2026-12-19
 
 ### Performance
@@ -48,6 +62,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Other Changes
 
 - **pause**: close >=80% coverage gaps on debugApi, replayWiring and controlsTestStage (#126) (`f920ed7`)
+
 ## [0.31.0] - 2026-12-19
 
 ### Features
