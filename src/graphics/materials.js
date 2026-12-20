@@ -281,10 +281,10 @@ const MOSS_ROCK_EXTRA = {
 };
 const CANYON_ROCK_EXTRA = {
   vertexColors: true,
-  normalScale: [1.35, 1.35],
+  normalScale: [1.65, 1.65],
   pomScaleMult: 1.4,
   detailNormal: true,
-  envMapIntensity: 0.65,
+  envMapIntensity: 0.46,
 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 1.5, detailNormal: true },

@@ -32,7 +32,7 @@ import {
   createWaterCollarMaterial,
   createWakeRibbonMaterial,
 } from '../src/graphics/waterShaders.js';
-import { createRadialCollarGeometry } from '../src/graphics/waterCollar.js';
+import { createFootprintCollarGeometry, createRadialCollarGeometry } from '../src/graphics/waterCollar.js';
 import { createWaterVfx } from '../src/graphics/waterVfx.js';
 import { createWaterFootprintDebug, computeDebrisFootprintXZ } from '../src/graphics/waterFootprintDebug.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
@@ -183,6 +183,49 @@ test('waterShaders builds polar collar geometry, instanced surf shader, wake rib
   syncWaterShaderUniforms(1.0, 2.0, null);
   assert.equal(createWaterCollarMaterial().uniforms.uFoamTex.value, null);
   assert.equal(createWakeRibbonMaterial().uniforms.uFoamTex.value, null);
+
+  // Contour-hugging footprint collar (indexed, non-indexed, open-gap interpolation & empty fallbacks)
+  const rectBox = new THREE.BoxGeometry(6, 4, 14);
+  const rectCollar = createFootprintCollarGeometry(rectBox, {
+    waterY: 0.08,
+    innerInset: 0.4,
+    outerBand: 2.0,
+    radialSegs: 24,
+    ringSegs: 2,
+  });
+  const rPos = rectCollar.attributes.position;
+  assert.equal(rPos.count, 25 * 3);
+  let maxX = 0;
+  let maxY = 0;
+  for (let i = 0; i < rPos.count; i++) {
+    maxX = Math.max(maxX, Math.abs(rPos.getX(i)));
+    maxY = Math.max(maxY, Math.abs(rPos.getY(i)));
+  }
+  assert.ok(maxY > maxX + 2.5, `expected footprint collar to elongate along Z/Y_local (${maxY} vs ${maxX})`);
+
+  const nonIdxBox = rectBox.toNonIndexed();
+  const nonIdxCollar = createFootprintCollarGeometry(nonIdxBox);
+  assert.equal(nonIdxCollar.attributes.position.count, 33 * 3);
+
+  // Open single-quad wall leaves ray gaps -> exercises neighbor interpolation & fallbackR branches
+  const openWall = new THREE.BufferGeometry();
+  openWall.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([-2, -1, -3, 2, -1, -3, 2, 2, -3, -2, -1, -3, 2, 2, -3, -2, 2, -3], 3)
+  );
+  const gapCollar = createFootprintCollarGeometry(openWall, { radialSegs: 16, fallbackR: 2.5 });
+  assert.equal(gapCollar.attributes.position.count, 17 * 3);
+
+  // Above-water / nullish geometry falls back cleanly to createRadialCollarGeometry
+  const dryBox = new THREE.BoxGeometry(4, 2, 4).translate(0, 12, 0);
+  const dryCollar = createFootprintCollarGeometry(dryBox, { fallbackR: 3, outerBand: 2, radialSegs: 16 });
+  assert.equal(dryCollar.attributes.position.count, 17 * 3);
+  const nullCollar = createFootprintCollarGeometry(null, { fallbackR: 3, outerBand: 2, radialSegs: 16 });
+  assert.equal(nullCollar.attributes.position.count, 17 * 3);
+  rectBox.dispose();
+  nonIdxBox.dispose();
+  openWall.dispose();
+  dryBox.dispose();
 });
 
 test('createWaterVfx drives symmetric V-wake, banked asymmetry, wing-loss anchors, S3 bank masking, photo freeze, and 0 draw calls at altitude', () => {

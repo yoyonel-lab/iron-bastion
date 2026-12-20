@@ -61,12 +61,16 @@ TEXTURE_SETS = [
     },
     {
         "out_prefix": "rock_s2",
-        "polyhaven_id": "cliff_side",
+        "polyhaven_id": "dark_rock_02",
         "sector": 2,
-        "hi_size": 512,
+        "hi_size": 1024,
         "lo_size": 256,
-        "albedo_target_luma": 162,
+        "ormh_size": 512,
+        "albedo_target_luma": 142,
         "albedo_desaturate": 0.0,
+        "albedo_contrast": 1.16,
+        "albedo_tint": (1.28, 0.96, 0.78),
+        "albedo_cavity_ao_pow": 0.25,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,
@@ -196,7 +200,14 @@ def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
 
 
 def normalize_albedo(
-    img: Image.Image, target_luma: float, desaturate: float = 0.0, blend_white: float = 0.0
+    img: Image.Image,
+    target_luma: float,
+    desaturate: float = 0.0,
+    blend_white: float = 0.0,
+    contrast: float = 1.0,
+    tint: tuple[float, float, float] | None = None,
+    cavity_ao: Image.Image | None = None,
+    cavity_ao_pow: float = 0.0,
 ) -> Image.Image:
     """Lift dark physically-calibrated scans so material.color tinting stays readable under AgX."""
     from PIL import ImageEnhance, ImageStat
@@ -207,6 +218,28 @@ def normalize_albedo(
     mean_luma = sum(ImageStat.Stat(out.convert("L")).mean) or 128.0
     gain = min(2.4, max(0.85, target_luma / mean_luma))
     out = ImageEnhance.Brightness(out).enhance(gain)
+    if contrast != 1.0:
+        out = ImageEnhance.Contrast(out).enhance(contrast)
+    if tint is not None or (cavity_ao is not None and cavity_ao_pow > 0.0):
+        tr, tg, tb = tint if tint is not None else (1.0, 1.0, 1.0)
+        r_ch, g_ch, b_ch = out.split()
+        if cavity_ao is not None and cavity_ao_pow > 0.0:
+            ao_lut = [((v / 255.0) ** cavity_ao_pow) for v in range(256)]
+            ao_px = cavity_ao.resize(out.size).load()
+            r_px, g_px, b_px = r_ch.load(), g_ch.load(), b_ch.load()
+            w, h = out.size
+            for y in range(h):
+                for x in range(w):
+                    c = ao_lut[ao_px[x, y]]
+                    r_px[x, y] = min(255, int(r_px[x, y] * tr * c))
+                    g_px[x, y] = min(255, int(g_px[x, y] * tg * c))
+                    b_px[x, y] = min(255, int(b_px[x, y] * tb * c))
+            out = Image.merge("RGB", (r_ch, g_ch, b_ch))
+        else:
+            r_ch = r_ch.point(lambda p: min(255, int(p * tr)))
+            g_ch = g_ch.point(lambda p: min(255, int(p * tg)))
+            b_ch = b_ch.point(lambda p: min(255, int(p * tb)))
+            out = Image.merge("RGB", (r_ch, g_ch, b_ch))
     if blend_white > 0.0:
         out = Image.blend(out, Image.new("RGB", out.size, (255, 255, 255)), min(0.95, blend_white))
     return out
@@ -230,17 +263,21 @@ def pack_set(spec: dict) -> None:
     paths = ensure_polyhaven_sources(ph_id)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
 
-    diff = normalize_albedo(
-        Image.open(paths["diff"]).convert("RGB"),
-        spec.get("albedo_target_luma", 160),
-        spec.get("albedo_desaturate", 0.0),
-        spec.get("albedo_blend_white", 0.0),
-    )
     norm = Image.open(paths["nor_gl"]).convert("RGB")
     arm = Image.open(paths["arm"]).convert("RGB")
     disp = load_displacement_u8(paths["disp"])
 
     ao_ch, rough_ch, _ = arm.split()
+    diff = normalize_albedo(
+        Image.open(paths["diff"]).convert("RGB"),
+        spec.get("albedo_target_luma", 160),
+        spec.get("albedo_desaturate", 0.0),
+        spec.get("albedo_blend_white", 0.0),
+        spec.get("albedo_contrast", 1.0),
+        spec.get("albedo_tint"),
+        ao_ch,
+        spec.get("albedo_cavity_ao_pow", 0.0),
+    )
     metal_full = Image.new("L", arm.size, 255)
     ormh = Image.merge("RGBA", (ao_ch, rough_ch, metal_full, disp))
 
@@ -258,8 +295,9 @@ def pack_set(spec: dict) -> None:
             quality=spec["quality_normal"],
             method=6,
         )
+    ormh_sz = spec.get("ormh_size", spec["lo_size"])
     ormh_path = OUT_ROOT / f"{prefix}_ormh-lite.webp"
-    ormh.resize((spec["lo_size"], spec["lo_size"]), resample).save(
+    ormh.resize((ormh_sz, ormh_sz), resample).save(
         ormh_path,
         format="WEBP",
         quality=spec["quality_ormh"],

@@ -183,36 +183,36 @@
     {
       "files": [
         {
-          "bytes": 23444,
+          "bytes": 15774,
           "path": "assets/textures/rock_s2_albedo-lite.webp",
-          "sha256": "8c5b541dae7a49e1c41436f4f1d527e890331f96b57b1ed573935ca665e1321d"
+          "sha256": "5f52d64408c58d95d375203641152a3135031ea4f8af341531310a1a8009f25e"
         },
         {
-          "bytes": 88258,
+          "bytes": 292210,
           "path": "assets/textures/rock_s2_albedo.webp",
-          "sha256": "fb6d8d045a28b9abcca0153854018ba2c3cb601b68de3f37c4094c103f78f95f"
+          "sha256": "4ee785b11b80abc431b629c472b473b4598101f9298ec3ee3e1f47ed24484947"
         },
         {
-          "bytes": 31382,
+          "bytes": 26608,
           "path": "assets/textures/rock_s2_normal-lite.webp",
-          "sha256": "5ae68c129eb11d967fc38d314ebb79d20832bf8b6d701145d9980405b5b691ff"
+          "sha256": "7e2ca8fc3d429eb1dac259e1b9f2b9be22db1d19fb85fce8c1cb0132636d6176"
         },
         {
-          "bytes": 115622,
+          "bytes": 420050,
           "path": "assets/textures/rock_s2_normal.webp",
-          "sha256": "21912b1378eae57201cf8ff9dd95c16669f7c0775851fb05337de4f306cafe4e"
+          "sha256": "8b031662f176576d7b4f7d5691c658cb09e9ddd6ed7c95e11e3ad1fd45ad6509"
         },
         {
-          "bytes": 30876,
+          "bytes": 104836,
           "path": "assets/textures/rock_s2_ormh-lite.webp",
-          "sha256": "0529ce87ef01ca00d6fc0f525281be66e8bc9813077823c78bf3e890029a547a"
+          "sha256": "a2bbf9c6457d9a0f099c48bc50a12561b8bf58d7cf6dbb884ad9bd27d0e97370"
         }
       ],
-      "polyhavenId": "cliff_side",
+      "polyhavenId": "dark_rock_02",
       "prefix": "rock_s2",
       "sector": 2,
       "sizes": {
-        "hi": 512,
+        "hi": 1024,
         "lo": 256
       }
     }

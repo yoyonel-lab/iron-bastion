@@ -424,13 +424,14 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
   assert.equal(g2.state.level, 3);
   assert.equal(ctrl.getSectorCheckpoints().length, 2);
 
-  const fwd14k = await ctrl.seekToTick(14000, {
+  const fwdTarget = Math.min(14000, CAMPAIGN_DATA.totalTicks - 400);
+  const fwdMid = await ctrl.seekToTick(fwdTarget, {
     budgetMs: 1000,
     maxTicksPerChunk: 2000,
     yieldFrame: () => Promise.resolve(),
   });
-  assert.equal(fwd14k.ok, true);
-  assert.equal(fwd14k.tick, 14000);
+  assert.equal(fwdMid.ok, true);
+  assert.equal(fwdMid.tick, fwdTarget);
 
   const back9k = await ctrl.seekToTick(9000, {
     budgetMs: 1000,
