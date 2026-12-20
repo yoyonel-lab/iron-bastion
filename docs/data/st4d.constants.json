@@ -2425,7 +2425,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 392,
+      "triangles": 584,
       "notes": "Butte grès rouge (rock_terrain)",
       "provenance": "probe"
     },
@@ -2438,7 +2438,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 360,
+      "triangles": 356,
       "notes": "Rocher rivière canyon (rock_terrain)",
       "provenance": "probe"
     },

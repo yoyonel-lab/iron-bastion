@@ -1,9 +1,33 @@
 # Replays 100 % Humains — Iron Bastion
 
+### Replay `sector1` (seed `1437`)
+
+- **Durée** : `65.43 s` (`3926` ticks @ 60 Hz, `IBR2 binaire`)
+- **Score** : `25200` | **Ennemis** : `35/35` | **G-Rings** : `6/6`
+- **Boss** : `1` vaincu(s) | **Générateurs** : `3` | **Barbettes** : `4`
+- **Survie** : `0` mort | **Bouclier min** : `71%` | **Nova Bombs** : `0`
+- **Audit Humain** : `PASS` (slew max `5.692/s`, inversions max `3 Hz`, locks `99`, rolls `18`)
+
+### Replay `sector2` (seed `1537`)
+
+- **Durée** : `70.53 s` (`4232` ticks @ 60 Hz, `IBR2 binaire`)
+- **Score** : `32980` | **Ennemis** : `47/47` | **G-Rings** : `6/6`
+- **Boss** : `1` vaincu(s) | **Générateurs** : `4` | **Barbettes** : `4`
+- **Survie** : `0` mort | **Bouclier min** : `37%` | **Nova Bombs** : `0`
+- **Audit Humain** : `PASS` (slew max `5.661/s`, inversions max `3 Hz`, locks `111`, rolls `24`)
+
+### Replay `sector3` (seed `1637`)
+
+- **Durée** : `106.80 s` (`6408` ticks @ 60 Hz, `IBR2 binaire`)
+- **Score** : `34720` | **Ennemis** : `49/49` | **G-Rings** : `6/6`
+- **Boss** : `1` vaincu(s) | **Générateurs** : `4` | **Barbettes** : `4`
+- **Survie** : `0` mort | **Bouclier min** : `28%` | **Nova Bombs** : `0`
+- **Audit Humain** : `PASS` (slew max `5.692/s`, inversions max `3 Hz`, locks `101`, rolls `51`)
 
 ### Replay `campaign` (seed `1437`)
-- **Durée** : `261.82 s` (`15709` ticks @ 60 Hz, `IBR2 binaire`)
+
+- **Durée** : `223.88 s` (`13433` ticks @ 60 Hz, `IBR2 binaire`)
 - **Score** : `90500` | **Ennemis** : `131/131` | **G-Rings** : `18/18`
 - **Boss** : `3` vaincu(s) | **Générateurs** : `11` | **Barbettes** : `8`
-- **Survie** : `0` mort | **Bouclier min** : `12%` | **Nova Bombs** : `0`
-- **Audit Humain** : `PASS` (slew max `5.694/s`, inversions max `3 Hz`, locks `304`, rolls `110`)
+- **Survie** : `0` mort | **Bouclier min** : `38%` | **Nova Bombs** : `0`
+- **Audit Humain** : `PASS` (slew max `5.692/s`, inversions max `3 Hz`, locks `309`, rolls `86`)

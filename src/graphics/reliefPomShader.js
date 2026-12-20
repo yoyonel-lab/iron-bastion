@@ -114,7 +114,13 @@ normal=normal*faceDirection;
 normal=normalize(normalMatrix*normal);
 #endif
 #else
+#ifdef USE_NORMALMAP_TANGENTSPACE
+vec3 mapN=texture2D(normalMap,vNormalMapUv).xyz*2.0-1.0;mapN.xy*=normalScale;
+if(uReliefDetail>0.5){float _dFade=(1.0-smoothstep(${S.detailFadeStartM.toFixed(1)},${S.detailFadeEndM.toFixed(1)},length(vViewPosition)))*${S.detailStrength.toFixed(2)};if(_dFade>${S.detailCutoff.toFixed(3)}){vec3 _dN=texture2D(normalMap,vNormalMapUv*3.1+vec2(0.37,0.71)).xyz*2.0-1.0;mapN.xy+=_dN.xy*normalScale*_dFade;}}
+normal=normalize(tbn*mapN);
+#else
 #include <normal_fragment_maps>
+#endif
 #endif`;
 
 export function applyReliefMapping(

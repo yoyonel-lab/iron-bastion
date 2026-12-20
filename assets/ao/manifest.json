@@ -2,11 +2,11 @@
   "version": 1,
   "pipelineVersion": 6,
   "uv2File": "uv2.bin",
-  "uv2Bytes": 519124,
-  "uv2Sha256": "f876f54feb8a1fc69d5295df8ef371d2b3b164e5ae13823fe9a04666643b4b76",
+  "uv2Bytes": 544852,
+  "uv2Sha256": "b357962885ffc950109db29c2fd3c2b88791be7510fbd54d69a650400dba443f",
   "bentFile": "bent.bin",
-  "bentBytes": 260076,
-  "bentSha256": "09b7bcdde4ebcd572dc99e58eef99cb21cb65df9b144ed2b2482fa63da193498",
+  "bentBytes": 272940,
+  "bentSha256": "472a3fedc765647aba5ba1a479200674960c45b0c4a74d6eb46020c01041bdfb",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -244,12 +244,12 @@
       "size": 512,
       "mipmaps": true,
       "mipLevels": 3,
-      "charts": 286,
-      "tris": 3776,
-      "cmPerPx": 30.4,
-      "fillPct": 45.7,
+      "charts": 441,
+      "tris": 4892,
+      "cmPerPx": 31.9,
+      "fillPct": 51,
       "vramR8KB": 336,
-      "geomHash": "0x97836d68",
+      "geomHash": "0x5e7102d3",
       "paramsHash": "385b324360bc90e4",
       "members": [
         {
@@ -268,12 +268,12 @@
             "y": 0,
             "strength": 0.45
           },
-          "charts": 37,
-          "tris": 1056,
-          "cmPerPx": 50.5,
-          "geomHash": "0x055b0ae2",
+          "charts": 160,
+          "tris": 1968,
+          "cmPerPx": 56.7,
+          "geomHash": "0xec6eb7d9",
           "paramsHash": "0cfa7301dd6ccd90",
-          "fillPct": 50.1
+          "fillPct": 52.8
         },
         {
           "id": "s2_desert_butte",
@@ -291,12 +291,12 @@
             "y": 0,
             "strength": 0.45
           },
-          "charts": 19,
-          "tris": 640,
-          "cmPerPx": 18.7,
-          "geomHash": "0xeb4f39a9",
+          "charts": 51,
+          "tris": 844,
+          "cmPerPx": 18.4,
+          "geomHash": "0xbced0b85",
           "paramsHash": "87667f0fbf31aeb7",
-          "fillPct": 43.3
+          "fillPct": 61.9
         },
         {
           "id": "s2_canyon_bridge",
@@ -342,8 +342,8 @@
           "fillPct": 54
         }
       ],
-      "webpKB": 81.2,
-      "webpSha256": "c4d8fd43119cdb50f22fa8bd9a1f383f6d75c6410a14431040267905b3753008"
+      "webpKB": 104.2,
+      "webpSha256": "fa9b63951442f343140dcce9ea414b822bd0cdc7eee0f21b5fff133c149d9892"
     },
     {
       "id": "s2_compact",
@@ -352,12 +352,12 @@
       "size": 256,
       "mipmaps": false,
       "mipLevels": 1,
-      "charts": 77,
-      "tris": 704,
-      "cmPerPx": 7.6,
-      "fillPct": 56.5,
+      "charts": 92,
+      "tris": 660,
+      "cmPerPx": 7.8,
+      "fillPct": 57.9,
       "vramR8KB": 64,
-      "geomHash": "0x9fc44b5a",
+      "geomHash": "0x755162e0",
       "paramsHash": "f9c1d3bfc4e96534",
       "members": [
         {
@@ -376,12 +376,12 @@
             "y": 0,
             "strength": 0.48
           },
-          "charts": 11,
-          "tris": 288,
-          "cmPerPx": 10.2,
-          "geomHash": "0xc14bdd67",
+          "charts": 26,
+          "tris": 244,
+          "cmPerPx": 11.1,
+          "geomHash": "0xcb76a72a",
           "paramsHash": "e567950fcef586da",
-          "fillPct": 54.7
+          "fillPct": 60.3
         },
         {
           "id": "s2_enemy_crawler",
@@ -444,8 +444,8 @@
           "fillPct": 41.9
         }
       ],
-      "webpKB": 21.2,
-      "webpSha256": "85bb5862900f8661ac2c67203a562a0019e8fc7adb4c906ac8b69983561809ad"
+      "webpKB": 22.9,
+      "webpSha256": "b2daf5fe9686b4cee1f2080a181a7f506403981218ab2e04aa28a949ccf14c12"
     },
     {
       "id": "s3_world",
