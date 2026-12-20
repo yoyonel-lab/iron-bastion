@@ -9,6 +9,7 @@ export const DEBUG_API_GATE_SPEC = Object.freeze({
     'shadowInspector',
     'shaderDebug',
     'aoDebug',
+    'wireframe',
     'bootprof',
   ]),
   nonEmptyQueryFlags: Object.freeze(['replay']),

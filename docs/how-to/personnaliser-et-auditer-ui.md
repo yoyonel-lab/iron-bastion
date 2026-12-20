@@ -16,7 +16,7 @@ Guide opérationnel pour régler l'opacité/FPS en jeu, ajouter un panneau confo
    - **`REDUCE MOTION`** : pré-coché automatiquement si `@media (prefers-reduced-motion: reduce)` est actif ; masque les scanlines décoratives, fige le shimmer, coupe les pulsations et réduit les transitions (`body.reduce-motion`, persisté dans `iron_bastion_v6_settings`).
    - **`FPS COUNTER`** : afficher ou masquer `#telemetry-badge` (actif par défaut ; compact `FPS` sur mobile/étroit).
    - **Contraste système (`prefers-contrast: more` & `forced-colors: active`)** : surfaces opaques et bordures/focus natifs (`Highlight` / `ButtonText`) appliqués automatiquement en mode haut contraste OS / Windows High Contrast.
-4. Pour activer les inspecteurs développeur (`F2` Profiler, `F4` ST4D, `F5` Pilot Pipeline, `F6` Shadows, `F7` GI) : presser **`Ctrl+Shift+D`** ou lancer avec `?debug=1`.
+4. Pour activer les inspecteurs développeur (`F2` Profiler, `F4` ST4D, `F5` Pilot Pipeline, `F6` Shadows, `F7` GI) ainsi que les vues debug (`AO`, `Water`, `Ship Refl`, `Cloud`, `AA`, **`Wireframe`** / `?wireframe=1`) : presser **`Ctrl+Shift+D`** ou lancer avec `?debug=1`.
 
 ---
 

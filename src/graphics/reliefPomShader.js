@@ -4,16 +4,16 @@ import { SUN_DIR, clamp } from '../core/math.js';
 export const DEFAULT_POM_SCALE = 0.042;
 
 export const RELIEF_POM_SPEC = Object.freeze({
-  distFadeStartM: 55.0,
-  distFadeEndM: 145.0,
-  lodFadeStart: 3.2,
-  lodFadeEnd: 5.2,
-  lodRefSize: 256.0,
-  shadowFadeStart: 0.35,
+  distFadeStartM: 185.0,
+  distFadeEndM: 255.0,
+  lodFadeStart: 6.0,
+  lodFadeEnd: 8.0,
+  lodRefSize: 512.0,
+  shadowFadeStart: 0.05,
   shadowFadeEnd: 0.65,
-  detailFadeStartM: 18.0,
-  detailFadeEndM: 76.0,
-  detailStrength: 0.45,
+  detailFadeStartM: 140.0,
+  detailFadeEndM: 220.0,
+  detailStrength: 0.3,
   detailCutoff: 0.002,
 });
 
@@ -23,14 +23,14 @@ const smoothstep = (e0, e1, x) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Pure JS mirror of `_rLod = log2(min(length(_rDdx), length(_rDdy)) * 256.0 + 1e-6)`. */
+/** Pure JS mirror of `_rLod = log2(min(length(_rDdx), length(_rDdy)) * 512.0 + 1e-6)`. */
 export function evalReliefLod(ddxLen, ddyLen) {
   const ddx = Number.isFinite(ddxLen) ? Math.max(0, ddxLen) : 0;
   const ddy = Number.isFinite(ddyLen) ? Math.max(0, ddyLen) : 0;
   return Math.log2(Math.min(ddx, ddy) * S.lodRefSize + 1e-6);
 }
 
-/** Pure JS mirror of `_rFade = vReliefFade * (1.0 - smoothstep(3.2, 5.2, _rLod))` from `(distM, rLod)`. */
+/** Pure JS mirror of `_rFade = vReliefFade * (1.0 - smoothstep(6.0, 8.0, _rLod))` from `(distM, rLod)`. */
 export function evalReliefFadeFromLod(distM, rLod) {
   const d = Number.isFinite(distM) ? Math.max(0, distM) : 0;
   const l = Number.isFinite(rLod) ? rLod : 0;
@@ -42,13 +42,13 @@ export function evalReliefFade(distM, ddxLen, ddyLen) {
   return evalReliefFadeFromLod(distM, evalReliefLod(ddxLen, ddyLen));
 }
 
-/** Pure JS mirror of `_sFade = smoothstep(0.35, 0.65, _rFade)` (exact 0 at/below 0.35 -> zero shadow POP). */
+/** Pure JS mirror of `_sFade = smoothstep(0.05, 0.65, _rFade)` (exact 0 at/below 0.05 -> zero shadow POP). */
 export function evalReliefShadowWeight(rFade) {
   const f = Number.isFinite(rFade) ? rFade : 0;
   return f > S.shadowFadeStart ? smoothstep(S.shadowFadeStart, S.shadowFadeEnd, f) : 0;
 }
 
-/** Pure JS mirror of `_dFade = (1.0 - smoothstep(18.0, 76.0, distM)) * 0.45` with cutoff `0.002`. */
+/** Pure JS mirror of `_dFade = (1.0 - smoothstep(140.0, 220.0, distM)) * 0.30` with cutoff `0.002`. */
 export function evalReliefDetailFade(distM) {
   const d = Number.isFinite(distM) ? Math.max(0, distM) : 0;
   const f = (1 - smoothstep(S.detailFadeStartM, S.detailFadeEndM, d)) * S.detailStrength;

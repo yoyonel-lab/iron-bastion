@@ -34,7 +34,7 @@ const NULL_PROPS =
     ' '
   );
 const SET_FWDS =
-  'setAoDebug setAaDebug setGiDebug setShadowDebug setWaterReflDebug setShipReflDebug setCloudDebug setWaterPenDebug setBakedAoUploadBudget setGlAuditTiming'.split(
+  'setAoDebug setAaDebug setWireframe setGiDebug setShadowDebug setWaterReflDebug setShipReflDebug setCloudDebug setWaterPenDebug setBakedAoUploadBudget setGlAuditTiming'.split(
     ' '
   );
 const GET_NULL_FWDS =
@@ -100,6 +100,7 @@ export function createDebugApi(c) {
     {
       getCloudStats: () => c.volumetricClouds?.getStats?.() ?? null,
       getWaterPenetrationStats: () => c.waterPenetration?.getStats?.() ?? null,
+      getWireframe: () => Boolean(c.getWireframe?.()),
     },
     {
       ensureVramAudit: () => (c.ensureVramAudit ? c.ensureVramAudit() : Promise.resolve(c.auditVram?.() ?? null)),

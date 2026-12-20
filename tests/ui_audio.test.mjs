@@ -335,6 +335,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     applied++;
   });
   let aaDebugMode = 0;
+  let wireframeFlag = false;
   const panel = initSettingsAndProfiler({
     settingsStore,
     setAoDebug: (v) => {
@@ -345,6 +346,10 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
       aaDebugMode = m;
     },
     getAaDebug: () => aaDebugMode,
+    setWireframe: (v) => {
+      wireframeFlag = Boolean(v);
+    },
+    getWireframe: () => wireframeFlag,
   });
   panel.toggleProfiler(true);
   panel.toggleSettings(true);
@@ -375,6 +380,12 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   document.getElementById('set-aa-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
   assert.equal(aaDebugMode, 0);
   assert.equal(document.getElementById('val-aa-debug').textContent, 'Off');
+  document.getElementById('set-wireframe-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(wireframeFlag, true);
+  assert.equal(document.getElementById('val-wireframe-debug').textContent, 'Wireframe');
+  document.getElementById('set-wireframe-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(wireframeFlag, false);
+  assert.equal(document.getElementById('val-wireframe-debug').textContent, 'Off');
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
   assert.equal(settings.aoMode, 1);

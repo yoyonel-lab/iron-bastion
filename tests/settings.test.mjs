@@ -26,8 +26,10 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(PRESETS.BALANCED.bloomDiv, 8);
   assert.equal(defaultSettings.preset, 'HIGH');
   assert.equal(defaultSettings.fpsFloor, 60);
+  assert.equal(defaultSettings.pomMode, 0);
   for (const p of Object.values(PRESETS)) {
     assert.equal(p.fpsFloor, 60);
+    assert.equal(p.pomMode, 0);
     assert.ok(p.staticShadowMode >= 1);
     assert.ok(p.staticShadowStrength > 0.5 && p.staticShadowStrength <= 1);
     assert.ok(p.giMode >= 1 && p.giMode <= 2);

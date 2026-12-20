@@ -101,7 +101,7 @@ Options utiles de `task replay:video` et `task record:run` :
 
 Paramètres URL disponibles en direct après `task play` :
 
-- **Gate production `window.__IRON_BASTION__` (`src/app/debugApi.js`)** : l'API mutable de diagnostic est exposée par défaut uniquement sur loopback (`localhost`, `127.0.0.1`, `::1`, `*.local`) et hôtes LAN privés RFC1918 (ADB Wi-Fi), ou explicitement déverrouillée sur domaine public HTTPS via un flag de diagnostic (`?debug=1`, `?capture=1`, `?giInspector=1`, `?shadowDebug=1`, `?shadowInspector=1`, `?shaderDebug=1`, `?aoDebug=1`, `?bootprof=1`, `?replay=...`) — gate client-side (non frontière serveur).
+- **Gate production `window.__IRON_BASTION__` (`src/app/debugApi.js`)** : l'API mutable de diagnostic est exposée par défaut uniquement sur loopback (`localhost`, `127.0.0.1`, `::1`, `*.local`) et hôtes LAN privés RFC1918 (ADB Wi-Fi), ou explicitement déverrouillée sur domaine public HTTPS via un flag de diagnostic (`?debug=1`, `?capture=1`, `?giInspector=1`, `?shadowDebug=1`, `?shadowInspector=1`, `?shaderDebug=1`, `?aoDebug=1`, `?wireframe=1`, `?bootprof=1`, `?replay=...`) — gate client-side (non frontière serveur).
 - `?replay=replays/sector1.ibr2` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
 - `?replay=cloud:<id>` : charge et lance un replay archivé sur `api/replays.php` (ajouter `&scope=admin` depuis une session dashboard authentifiée).
@@ -110,6 +110,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** _AO Debug View_).
+- `?wireframe=1` : active la vue fil de fer sur la géométrie opaque (décors, ennemis, boss, Arwing) tout en gardant ciel, océan et VFX transparents pleins (également commutable dans **`F3 → SYSTEM → Debug → WIREFRAME DEBUG VIEW`** après `Ctrl+Shift+D` / `?debug=1`, et via `window.__IRON_BASTION__.setWireframe(bool)`).
 - `?aaDebug=edges|split|spec` : active les vues debug Anti-Aliasing (**`task play:aa MODE=split|edges|spec`**, ou dans **`F3 → SYSTEM`** après `Ctrl+Shift+D` / `?debug=1`) : arêtes FXAA cyan/rouge, écran scindé A/B (gauche ON / droite OFF) ou heatmap variance Specular AA.
 - `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** _GI Debug View_).
 - `?giInspector=1&noattract=1` : ouvre directement le **GI Inspector (`F7`)** (**`task play:gi-debug`**) avec overlay 3D `640` sondes `5×4×32` (régime actif `[CORRIDOR|ARENA]` `IBGI` v2), BVH live `LineSegments` 1-DC sans diagonales (`Hidden | BVH Auto | BVH + Emit | All Leaves`, synchronisé cascade S3 et scrub `F6`), émetteurs HDR, bascule `Off / 1-Bounce / 2-Bounce`, 5 vues debug shader et mesure live `ΔE` contre vérité terrain BVH (`1B|2B`).

@@ -23,6 +23,28 @@ export {
 
 const AA_DEBUG_FXAA_MAP = [null, 2.0, 3.0, 0.0];
 
+/**
+ * Toggle wireframe on opaque scene & registry materials while keeping sky, ocean, and transparent VFX solid.
+ * @param {THREE.Scene} scene
+ * @param {Record<string, THREE.Material>} materials
+ * @param {{ oceanMat?: THREE.Material, oceanMesh?: THREE.Object3D, skyDome?: THREE.Mesh }} env
+ * @param {boolean} enabled
+ */
+function applyWireframeState(scene, materials, env, enabled) {
+  /** @param {any} m */
+  const applyMat = (m) => {
+    if (!m || m.transparent || !('wireframe' in m)) return;
+    if (m === env.oceanMat || m === env.skyDome?.material) return;
+    m.wireframe = enabled;
+  };
+  for (const m of Object.values(materials || {})) applyMat(m);
+  scene.traverse((obj) => {
+    const mesh = /** @type {THREE.Mesh} */ (/** @type {unknown} */ (obj));
+    if (!mesh.isMesh || obj === env.oceanMesh || obj === env.skyDome) return;
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) applyMat(m);
+  });
+}
+
 function syncReliefDefines(scene, pomOn) {
   scene?.traverse?.((obj) => {
     if (!obj.material) return;
@@ -225,6 +247,12 @@ export function createGraphicEngine(cfg) {
       invalidate();
       return res;
     };
+  let wireframeEnabled = false;
+  const setWireframe = withInvalidate((/** @type {boolean} */ en) => {
+    wireframeEnabled = Boolean(en);
+    applyWireframeState(scene, materials, env, wireframeEnabled);
+    return wireframeEnabled;
+  });
   return {
     renderer,
     scene,
@@ -232,6 +260,8 @@ export function createGraphicEngine(cfg) {
     orbitControls,
     textures,
     materials,
+    setWireframe,
+    getWireframe: () => wireframeEnabled,
     reliefSharedScale,
     gpuProfile,
     gpuManager,

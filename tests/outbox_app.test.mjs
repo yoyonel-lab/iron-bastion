@@ -179,6 +179,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     getStaticShadowStats: () => ({ bakesTotal: 1 }),
     setWaterReflDebug: () => simCalls.push('setWaterReflDebug'),
     getWaterReflectionStats: () => ({ mode: 3, planarActive: true }),
+    setWireframe: (v) => simCalls.push(['setWireframe', Boolean(v)]),
+    getWireframe: () => simCalls.some((c) => Array.isArray(c) && c[0] === 'setWireframe' && c[1]),
     sound: {},
     touch: {},
     gamepad: {},
@@ -215,6 +217,9 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.setShadowDebug(true);
   assert.deepEqual(api.getWaterReflectionStats(), { mode: 3, planarActive: true });
   api.setWaterReflDebug(true);
+  assert.equal(api.getWireframe(), false);
+  api.setWireframe(true);
+  assert.equal(api.getWireframe(), true);
 
   api.startMission(false);
   api.enterLevel2();
@@ -232,7 +237,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.stepDeterministicFrame(2, false);
   api.stopLoop();
   api.startLoop();
-  assert.equal(simCalls.length, 15);
+  assert.equal(simCalls.length, 16);
   assert.equal(flushes, 8);
 
   const bareApi = createDebugApi({
@@ -244,6 +249,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     getLoopRef: () => ({}),
     sim,
   });
+  assert.equal(bareApi.getWireframe(), false);
+  bareApi.setWireframe(true);
   assert.equal(bareApi.getAoStats(), null);
   assert.equal(bareApi.getStaticShadowStats(), null);
   assert.equal(bareApi.debugClock, null);
@@ -285,6 +292,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
 
 test('shouldExposeDebugApi gates window.__IRON_BASTION__ on public production hosts unless explicit flag set', () => {
   assert.ok(Object.isFrozen(DEBUG_API_GATE_SPEC));
+  assert.ok(DEBUG_API_GATE_SPEC.truthyQueryFlags.includes('wireframe'));
   assert.equal(shouldExposeDebugApi(null), false);
   assert.equal(isLocalOrLanHost(''), false);
 

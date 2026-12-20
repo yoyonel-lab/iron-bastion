@@ -149,6 +149,8 @@ export function initSettingsAndProfiler({
   getCloudDebug = () => 0,
   setAaDebug = null,
   getAaDebug = () => 0,
+  setWireframe = null,
+  getWireframe = () => false,
   getGpuProfile = () => null,
   getEffectiveMsaa = () => null,
   getBloomMode = () => '',
@@ -190,6 +192,7 @@ export function initSettingsAndProfiler({
       (v) => setAaDebug?.(Number.parseInt(v, 10) || 0),
       ['Off', 'Edges', 'Split A/B', 'Spec Var'],
     ],
+    ['wireframe-debug', () => (getWireframe() ? 1 : 0), (v) => setWireframe?.(v === '1'), ['Off', 'Wireframe']],
   ];
 
   function toggleProfiler(force) {
