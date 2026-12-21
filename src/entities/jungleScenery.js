@@ -29,14 +29,17 @@ import {
   getJungleBankBakedAoGeometries,
   createJungleBank,
   createJungleBankReflectionProxy,
-  createJungleShoreWall,
-  createJungleShoreWallReflectionProxy,
   getFloodedSnagsBakedAoGeometries,
   createFloodedSnags,
   getJungleIsletBakedAoGeometries,
   createJungleIslet,
   createJungleIsletReflectionProxy,
 } from './jungleFlora.js';
+import {
+  createJungleFoliageWall,
+  createJungleFoliageCanopy,
+  createJungleFoliageReflectionProxy,
+} from './jungleFoliageCards.js';
 import {
   getRiversideCarbetBakedAoGeometries,
   createRiversideCarbet,
@@ -52,8 +55,9 @@ export {
   getJungleBankBakedAoGeometries,
   createJungleBank,
   createJungleBankReflectionProxy,
-  createJungleShoreWall,
-  createJungleShoreWallReflectionProxy,
+  createJungleFoliageWall,
+  createJungleFoliageCanopy,
+  createJungleFoliageReflectionProxy,
   getFloodedSnagsBakedAoGeometries,
   createFloodedSnags,
   getJungleIsletBakedAoGeometries,
@@ -270,33 +274,47 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   return g;
 }
 
-const HERO_ZONES_Z = [
-  [-40, -1],
-  [-94, 1],
-  [-148, -1],
-  [-202, 1],
-  [-256, -1],
-  [-310, 1],
-  [-92, -1],
-  [-206, 1],
-  [-312, -1],
-  [-115, -1],
-  [-115, 1],
-  [-265, -1],
-  [-265, 1],
+// Hard-structure exclusion footprints (z, side, halfZ): carbets, treehouses, Mayan arch pillars.
+// Ensures zero botanical foliage cards or branches ever intersect wood, tin roofs, decks, or stone arches.
+const HARD_STRUCTURE_EXCLUSIONS = [
+  [-40, -1, 12.0],
+  [-94, 1, 12.0],
+  [-148, -1, 12.0],
+  [-202, 1, 12.0],
+  [-256, -1, 12.0],
+  [-310, 1, 12.0],
+  [-92, -1, 11.5],
+  [-206, 1, 11.5],
+  [-312, -1, 11.5],
+  [-115, -1, 10.5],
+  [-115, 1, 10.5],
+  [-265, -1, 10.5],
+  [-265, 1, 10.5],
 ];
-const isNearJungleHero = (s, z, pad) => HERO_ZONES_Z.some(([hz, hs]) => hs === s && Math.abs(z - hz) < pad);
+const isNearJungleHero = (s, z, pad) =>
+  HARD_STRUCTURE_EXCLUSIONS.some(([hz, hs, ez]) => hs === s && Math.abs(z - hz) < (pad ?? ez));
 
 function populateJungleDecor(pushInst, b, side, tau) {
+  // Single full-corridor mesh per cluster (ZERO geometry LOD swap, ZERO z-cut popping: smooth IGN dissolve 240-306m!)
   for (let i = 0; i < 36; i++) {
     const s = side(i);
-    const v = (i >> 1) % 2;
-    const z = -10 - i * 9.6;
-    const x = s * (21.5 + (i % 3) * 1.2 + (isNearJungleHero(s, z, 14.0) ? 12.5 : 0));
-    const jitter = ((i % 3) - 1) * 0.12;
-    const baseRot = s < 0 ? 0.08 : Math.PI - 0.08;
-    const rotY = baseRot + (v === 0 ? Math.PI : 0) + jitter;
-    pushInst(b.shoreWall[v], x, z, 'junglebank', 1.18 + (i % 3) * 0.12, rotY, { type: 'junglebank' });
+    const z = -6 - (i / 36) * 354 + Math.sin(i * 2.3) * 2.6;
+    const nearHard = isNearJungleHero(s, z);
+    const v = (i * 7 + (i >> 2)) % 3;
+    const x = s * (nearHard ? 32.5 + (i % 3) * 1.1 : 17.6 + ((i * 5) % 4) * 0.65);
+    const rotY = (s > 0 ? 0 : Math.PI) + ((i % 7) - 3) * 0.14;
+    const sc = (nearHard ? 1.24 : 1.12) + ((i * 3) % 5) * 0.08;
+    pushInst(b.foliageWall[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
+  }
+  for (let i = 0; i < 24; i++) {
+    const s = side(i);
+    const z = -11 - (i / 24) * 350 + Math.cos(i * 1.9) * 2.8;
+    const nearHard = isNearJungleHero(s, z, 13.0);
+    const v = (i * 5 + (i >> 1)) % 3;
+    const x = s * (nearHard ? 33.5 + (i % 3) * 1.2 : 21.4 + ((i * 7) % 4) * 0.9);
+    const rotY = (i * 2.39996) % tau;
+    const sc = 1.08 + ((i * 3) % 4) * 0.09;
+    pushInst(b.foliageCanopy[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
   }
   for (let i = 0; i < 3; i++) {
     const s = side(i);
@@ -320,7 +338,7 @@ function populateJungleDecor(pushInst, b, side, tau) {
   }
 }
 
-/** Populates the Level 3 Guiana/Amazonia corridor using instanced LOD0/LOD1 batches. */
+/** Populates the Level 3 Guiana/Amazonia corridor using instanced full-corridor batches (0 LOD swap). */
 export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuManager = null) {
   const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
   const withRefl = (tpl, cap, refl) =>
@@ -332,9 +350,10 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     outer: [1, 2].map((v) =>
       withRefl(createJungleBank(mats, v, true), 10, createJungleBankReflectionProxy(mats, v, true))
     ),
-    shoreWall: [0, 1].map((v) =>
-      withRefl(createJungleShoreWall(mats, v), 18, createJungleShoreWallReflectionProxy(mats, v))
+    foliageWall: [0, 1, 2].map((v) =>
+      withRefl(createJungleFoliageWall(mats, v), 14, createJungleFoliageReflectionProxy(mats))
     ),
+    foliageCanopy: [0, 1, 2].map((v) => lodSys.registerInstancedGroup(createJungleFoliageCanopy(mats, v), 10)),
     carbet: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), 6),
     raft: [0, 1].map((v) => lodSys.registerInstancedGroup(createRiverRaft(mats, v), 3)),
     islet: withRefl(createJungleIslet(mats, 0), 5, createJungleIsletReflectionProxy(mats, 0)),

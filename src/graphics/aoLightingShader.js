@@ -27,7 +27,10 @@ function applyGiDefinesToMaterial(mat, shaderMode) {
       /** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_FRAG', !wantOff && !wantVertex))
     ) |
     /** @type {number} */ (/** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_DEBUG', wantDebug)));
-  if (changed) mat.needsUpdate = true;
+  if (changed) {
+    mat.dispose?.();
+    mat.needsUpdate = true;
+  }
   return Boolean(changed);
 }
 

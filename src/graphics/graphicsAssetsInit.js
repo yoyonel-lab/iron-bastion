@@ -38,6 +38,13 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       hydrate: Tex.hydratePhotogrammetryRockDarkTextures,
       fb: 'rock',
     },
+    {
+      prefix: 'oilrig_s1',
+      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap', 'oilRigS1HeightMap'],
+      matKeys: ['oilRigMat', 'radarBastionMat', 'canyonBridgeStoneMat'],
+      hydrate: Tex.hydratePhotogrammetryOilRigTextures,
+      fb: 'armor',
+    },
   ]),
   2: Object.freeze([
     {
@@ -77,6 +84,13 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
       hydrate: Tex.hydratePhotogrammetryWoodTextures,
       fb: 'bark',
+    },
+    {
+      prefix: 'foliage_s3',
+      texKeys: ['foliageS3AtlasMap'],
+      matKeys: ['jungleFoliageCardMat'],
+      hydrate: Tex.hydratePhotogrammetryFoliageAtlas,
+      fb: null,
     },
   ]),
 });
@@ -120,13 +134,13 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
       Tex.disposePhotogrammetryPack(textures, materials, {
         prefix: s.prefix,
         texKeys: s.texKeys,
-        fallback: buildPackFallback(textures, s.fb),
+        matKeys: s.matKeys || null,
+        fallback: s.fb ? buildPackFallback(textures, s.fb) : null,
       });
     }
     hydrated[sector] = false;
     return true;
   };
-  Tex.hydratePhotogrammetryOilRigTextures(textures, materials, pOpts);
   hydrateSectorPacks(1);
   const syncSectorPhotogrammetry = (level) => {
     const target = SECTOR_PHOTO_SPECS[level] ? level : 1;
@@ -147,6 +161,17 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
       pOpts.anisotropy = next;
+    },
+    setUseLite: (next) => {
+      const want = Boolean(next);
+      if (pOpts.useLite === want) return false;
+      pOpts.useLite = want;
+      sectorGen += 1;
+      if (hydrated[activeSector]) {
+        disposeSectorPacks(activeSector);
+        hydrateSectorPacks(activeSector);
+      }
+      return true;
     },
   };
 }
@@ -190,8 +215,13 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
-  const { syncSectorPhotogrammetry, hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry, setAnisotropy } =
-    createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
+  const {
+    syncSectorPhotogrammetry,
+    hydrateCanyonPhotogrammetry,
+    hydrateJunglePhotogrammetry,
+    setAnisotropy,
+    setUseLite,
+  } = createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -206,8 +236,9 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     return Tex.hydrateArwingBakedAoAtlas(textures, arwing, { onLoad });
   };
   const syncAnisotropy = (nextSettings) => {
+    const tierChanged = setUseLite(resolveRockTextureSize(nextSettings, gpuProfile, isCoarse) <= 256);
     const next = resolveAnisotropyForProfile(gpuProfile, maxAniso, nextSettings?.preset);
-    if (next === activeAniso) return false;
+    if (next === activeAniso) return tierChanged;
     activeAniso = next;
     setAnisotropy(next);
     Tex.applyTextureAnisotropy(textures, next);

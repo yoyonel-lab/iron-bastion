@@ -17,7 +17,6 @@ import {
 } from './loft.js';
 import {
   buildArchingTube,
-  buildOrganicFrond,
   buildLushCanopyBough,
   buildPalmCrownCluster,
   buildMangroveRootCage,
@@ -140,34 +139,24 @@ function buildBankTrunkParts(s, hs, outerTerrain) {
     const roots = buildMangroveRootCage(
       [
         [
-          [s * 1.4, 3.2, -1.4],
-          [-s * 3.8, 2.2, -2.1],
-          [-s * 9.2, -0.9, -2.8],
+          [s * 1.2, 2.8, -1.6],
+          [-s * 1.4, 1.8, -3.4],
+          [-s * 4.4, -0.9, -5.2],
         ],
         [
-          [s * 1.5, 2.9, -1.0],
-          [-s * 4.2, 2.0, 0.2],
-          [-s * 9.8, -0.9, 1.3],
+          [s * 1.5, 2.5, -0.4],
+          [-s * 1.9, 1.6, 0.9],
+          [-s * 5.1, -0.9, 2.1],
         ],
         [
-          [s * 1.2, 3.4, -1.8],
-          [-s * 3.4, 2.1, -3.9],
-          [-s * 8.4, -0.9, -5.6],
+          [s * 0.9, 3.0, -2.2],
+          [s * 2.8, 1.7, -4.4],
+          [s * 4.9, -0.9, -6.2],
         ],
         [
-          [s * 1.6, 2.6, -0.8],
-          [-s * 4.0, 1.7, 2.0],
-          [-s * 9.4, -0.9, 4.4],
-        ],
-        [
-          [-s * 3.6, 2.4, 2.0],
-          [-s * 6.8, 1.6, 2.5],
-          [-s * 10.2, -0.9, 3.0],
-        ],
-        [
-          [-s * 2.2, 2.2, -4.4],
-          [-s * 5.8, 1.5, -4.6],
-          [-s * 8.9, -0.9, -4.9],
+          [s * 1.3, 2.4, 0.8],
+          [-s * 1.1, 1.5, 3.2],
+          [-s * 3.9, -0.9, 5.4],
         ],
       ],
       0.28,
@@ -407,105 +396,6 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
 
 export const createJungleBankReflectionProxy = (mats, variant = 0, outerTerrain = false) =>
   buildJungleBankCore(mats, variant, outerTerrain, true);
-
-/** Volumetric rainforest understory & mangrove-thicket shoreline wall (vertex AO only, 0 uv2). */
-export function createJungleShoreWall(mats, variant = 0) {
-  const g = new THREE.Group();
-  const s = variant % 2 === 0 ? 1 : -1;
-  const vOff = variant % 2 === 0 ? 0 : 0.6;
-  const roots = buildMangroveRootCage(
-    [
-      [
-        [s * 1.1, 3.0, -5.2],
-        [-s * 2.5, 2.0, -5.5],
-        [-s * 6.0, -0.8, -5.8],
-      ],
-      [
-        [s * 1.2, 2.8, -1.8],
-        [-s * 2.9, 1.9, -1.9],
-        [-s * 6.8, -0.8, -2.0],
-      ],
-      [
-        [s * 0.9, 3.2, 1.7],
-        [-s * 3.1, 2.1, 1.8],
-        [-s * 7.2, -0.8, 2.1],
-      ],
-      [
-        [s * 1.0, 2.4, 4.9],
-        [-s * 2.4, 1.6, 5.2],
-        [-s * 5.8, -0.8, 5.5],
-      ],
-    ],
-    0.24,
-    0.09,
-    4
-  );
-  const stemA = cyl(0.13, 0.34, 7.5, 4, 1, true);
-  const stemB = cyl(0.12, 0.31, 6.8, 4, 1, true);
-  const trunkG = applyMetricBoxUvs(
-    mergeStaticGeometry([
-      [roots],
-      [stemA, [s * 0.4, 3.1, -3.0], [0.08, 0, s * 0.32]],
-      [stemB, [s * 0.6, 2.8, 3.5], [-0.08, 0, s * 0.28]],
-    ]),
-    2.6
-  );
-  [roots, stemA, stemB].forEach((x) => x.dispose());
-
-  const mound = (r, h, sx, sz) => buildRuffledMound(r, h, variant + r, sx, sz);
-  const deepMounds = [
-    [mound(5.2, 3.4, 0.95, 1.12), [s * 0.4, 2.2, -6.2 + vOff]],
-    [mound(5.6, 3.6, 0.98, 1.14), [-s * 0.5, 2.6, -2.0 + vOff]],
-    [mound(5.4, 3.5, 0.95, 1.14), [-s * 0.3, 2.5, 2.3 - vOff]],
-    [mound(4.8, 3.2, 0.92, 1.1), [s * 0.5, 2.1, 6.3 - vOff]],
-  ];
-  const deepFrond = buildOrganicFrond(4.2, 1.15, 1.15, 2);
-  const deepFrondParts = [
-    [deepFrond, [-s * 3.6, 2.0, -4.4], [0.12, s < 0 ? 0.15 : Math.PI - 0.15, -0.08]],
-    [deepFrond, [-s * 3.9, 3.2, -1.2], [-0.08, s < 0 ? -0.18 : Math.PI + 0.18, 0.12]],
-    [deepFrond, [-s * 3.8, 3.0, 1.8], [0.1, s < 0 ? 0.12 : Math.PI - 0.12, 0.08]],
-    [deepFrond, [-s * 3.5, 2.1, 4.6], [0.14, s < 0 ? 0.24 : Math.PI - 0.24, -0.08]],
-  ];
-  const deepG = mergeStaticGeometry([...deepMounds, ...deepFrondParts]);
-  deepMounds.forEach(([m]) => m.dispose());
-  deepFrond.dispose();
-
-  const midMounds = [
-    [mound(4.8, 3.2, 0.94, 1.12), [s * 0.9, 5.4, -4.6 + vOff]],
-    [mound(5.4, 3.4, 0.96, 1.15), [s * 0.4, 6.1, 0.2]],
-    [mound(4.5, 3.0, 0.92, 1.1), [s * 0.8, 5.2, 4.9 - vOff]],
-  ];
-  const palmA = buildPalmCrownCluster(3.4, variant + 5, 4, 1);
-  const palmB = buildPalmCrownCluster(3.4, variant + 6, 4, 1);
-  const midG = mergeStaticGeometry([...midMounds, [palmA, [-s * 4.4, 2.3, -3.1]], [palmB, [-s * 4.7, 2.0, 3.4]]]);
-  midMounds.forEach(([m]) => m.dispose());
-  [palmA, palmB].forEach((x) => x.dispose());
-
-  const sunMounds = [
-    [mound(4.3, 2.6, 0.95, 1.12), [s * 1.1, 8.2, -3.0 + vOff]],
-    [mound(3.9, 2.5, 0.92, 1.08), [s * 0.9, 8.4, 3.2 - vOff]],
-  ];
-  const sunG = mergeStaticGeometry(sunMounds);
-  sunMounds.forEach(([m]) => m.dispose());
-
-  addPart(g, trunkG, mats.jungleTrunkMat);
-  addPart(g, deepG, mats.jungleCanopyDeepMat);
-  addPart(g, midG, mats.jungleCanopyMidMat);
-  addPart(g, sunG, mats.jungleCanopySunMat);
-  freezeStaticMatrices(g);
-  g.userData = { type: 'junglebank', height: 9.8 };
-  bakeJungleAO(g, 5.2, 1.55, 0.44, 2.8, 0.48);
-  return g;
-}
-
-export function createJungleShoreWallReflectionProxy(mats, variant = 0) {
-  const g = new THREE.Group();
-  const s = variant % 2 === 0 ? 1 : -1;
-  const bush = ico(4.8, 0).scale(0.95, 0.62, 1.35);
-  addM(g, mats.jungleCanopyDeepMat, [bush, [0, 3.0, -4.2]], [bush, [-s * 0.3, 3.6, 4.2]]);
-  freezeStaticMatrices(g);
-  return g;
-}
 
 function buildSnagGeometry(h) {
   const t1 = buildArchingTube(

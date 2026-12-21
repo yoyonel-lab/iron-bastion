@@ -4,7 +4,7 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { createWaterCollarMaterial } from './waterShaders.js';
 import { applyReliefMapping } from './reliefPomShader.js';
 import { applyAmbientOcclusion } from './aoLightingShader.js';
-import { applyHorizonDissolve, createJungleMistMat } from './surfaceFxShader.js';
+import { applyHorizonDissolve, createJungleMistMat, createJungleFoliageCardMat } from './surfaceFxShader.js';
 
 export { DEFAULT_POM_SCALE, SHARED_RELIEF_UNIFORMS, applyReliefMapping } from './reliefPomShader.js';
 export {
@@ -415,6 +415,7 @@ export function createMaterialLibrary(t = createNullTextures(), reliefScaleUnifo
     hdrStrobeMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.hdrStrobe) }),
     cabinLanternMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.cabinLantern) }),
     jungleMistMat: createJungleMistMat(),
+    jungleFoliageCardMat: createJungleFoliageCardMat(t.foliageCardFallbackMap || null),
   };
 
   for (const [key, surf, setKey, roughness, metalness, aoInt, emKey, relief, wet, giV] of PBR_SPECS) {

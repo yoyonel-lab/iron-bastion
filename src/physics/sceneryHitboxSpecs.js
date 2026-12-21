@@ -152,7 +152,7 @@ export const SCENERY_HITBOX_PROFILES = Object.freeze({
   carbet: Object.freeze([
     sb(-1.49, 0.5, -0.37, 6.79, 1.3, 6.4, 13, OC.TIMBER_STRUCTURE),
     sb(1.15, 2.8, 0, 4.15, 1, 2.9, 13, OC.TIMBER_STRUCTURE),
-    sb(-0.2, 4.92, 0, 3.43, 1.12, 3.4, 10, OC.TIMBER_STRUCTURE),
+    sb(-0.38, 4.92, 0, 3.25, 1.12, 3.4, 10, OC.TIMBER_STRUCTURE),
   ]),
   waterfall: Object.freeze([
     sb(-21.57, 6.48, -11.23, 9.43, 7.88, 15.23, 18, OC.ROCK_TERRAIN),

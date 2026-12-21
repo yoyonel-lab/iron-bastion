@@ -85,3 +85,59 @@ export function createJungleMistMat() {
   mat.customProgramCacheKey = () => 's3-jungle-mist-soft-v1';
   return mat;
 }
+
+function createFoliageCardFallbackTexture() {
+  const data = new Uint8Array([36, 74, 22, 255, 44, 86, 26, 255, 32, 66, 20, 255, 40, 80, 24, 255]);
+  const tex = new THREE.DataTexture(data, 2, 2, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Alpha-cutout 3D botanical foliage card material (Lambert: zero GGX Fresnel whiteout + low overdraw cost). */
+export function createJungleFoliageCardMat(map = null) {
+  const fallbackMap = map || createFoliageCardFallbackTexture();
+  const mat = new THREE.MeshLambertMaterial({
+    map: fallbackMap,
+    alphaTest: 0.44,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  mat.userData = { shadowCaster: false, fallbackMap };
+  applyHorizonDissolve(mat);
+  const prevOBC = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOBC) prevOBC.call(mat, shader, renderer);
+    shader.uniforms.uFoliageTime = SHARED_WATER_UNIFORMS.uTime;
+    shader.uniforms.uFoliageScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uFoliageTime,uFoliageScrollZ;\nvarying float vFolHeight;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vec3 _fWp = position;
+#ifdef USE_INSTANCING
+_fWp = (instanceMatrix * vec4(position, 1.0)).xyz;
+#endif
+vFolHeight = clamp(position.y * 0.12, 0.0, 1.0);
+float _fSway = sin(uFoliageTime * 1.4 + (_fWp.z - uFoliageScrollZ) * 0.18 + _fWp.x * 0.16) * 0.05 * clamp(position.y * 0.22, 0.0, 1.0);
+transformed.x += _fSway;
+transformed.z += _fSway * 0.45;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFolHeight;')
+      .replace(
+        '#include <opaque_fragment>',
+        `vec3 _fSunDir = normalize(vec3(-0.45, 0.72, -0.52));
+vec3 _fSunV = normalize((viewMatrix * vec4(_fSunDir, 0.0)).xyz);
+float _fBack = pow(clamp(dot(-_fSunV, normalize(vViewPosition)), 0.0, 1.0), 2.6);
+outgoingLight += diffuseColor.rgb * vec3(0.36, 0.50, 0.08) * (0.14 + 0.44 * _fBack) * (0.24 + 0.76 * vFolHeight);
+#include <opaque_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => 's3-foliage-cards-v1';
+  return mat;
+}

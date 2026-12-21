@@ -13,6 +13,7 @@ import {
   hydratePhotogrammetryRockTextures,
   hydratePhotogrammetryOilRigTextures,
   hydratePhotogrammetryCanyonTextures,
+  hydratePhotogrammetryFoliageAtlas,
   hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
 import {
@@ -971,6 +972,55 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assertSameRef(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
   assertSameRef(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
   assert.ok(gringMats.stdMat.metalness >= 0.95 && gringMats.upgMat.metalness >= 0.92);
+
+  // S3 botanical foliage card atlas hydration: headless no-op, ClampToEdge success, stale disposal, failure fallback
+  assert.equal(await hydratePhotogrammetryFoliageAtlas(textures, mats), false);
+  const folUrls = [];
+  const folLoader = {
+    load(url, onLoad) {
+      folUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryFoliageAtlas(textures, mats, { useLite: true, loader: folLoader }),
+    true
+  );
+  assert.deepEqual(folUrls, ['assets/textures/foliage_s3_atlas-lite.webp']);
+  assertSameRef(mats.jungleFoliageCardMat.map, textures.foliageS3AtlasMap);
+  assert.equal(textures.foliageS3AtlasMap.wrapS, THREE.ClampToEdgeWrapping);
+  assert.equal(textures.foliageS3AtlasMap.wrapT, THREE.ClampToEdgeWrapping);
+  let folStaleDisposed = 0;
+  const folStaleLoader = {
+    load(_url, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        folStaleDisposed++;
+        orig();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryFoliageAtlas(textures, mats, { loader: folStaleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(folStaleDisposed, 1);
+  const folWarns = [];
+  const origWarnFol = console.warn;
+  console.warn = (...args) => folWarns.push(args);
+  try {
+    const folFailLoader = {
+      load(_u, _ok, _p, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryFoliageAtlas(textures, mats, { loader: folFailLoader }), false);
+    assert.equal(folWarns.length, 1);
+  } finally {
+    console.warn = origWarnFol;
+  }
 });
 
 test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without touching uBakedAoMap', () => {
@@ -1028,15 +1078,23 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
 
     // S1 -> S2 -> S3 -> S1 photogrammetry lifecycle disposes inactive sector packs and restores procedural fallbacks
     let rockDisposed = 0;
-    for (const k of ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1DarkAlbedoMap']) {
+    for (const k of [
+      'rockS1AlbedoMap',
+      'rockS1NormalMap',
+      'rockS1OrmhMap',
+      'rockS1DarkAlbedoMap',
+      'oilRigS1AlbedoMap',
+    ]) {
       assets.textures[k] = { dispose: () => rockDisposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(2), true);
-    assert.equal(rockDisposed, 4);
+    assert.equal(rockDisposed, 5);
     assert.equal(assets.textures.rockS1AlbedoMap, null);
     assert.equal(assets.textures.rockS1DarkAlbedoMap, null);
+    assert.equal(assets.textures.oilRigS1AlbedoMap, null);
     assertSameRef(assets.materials.reliefRockMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.reliefRockDarkMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.oilRigMat.map, assets.textures.armorMap);
     let s2Disposed = 0;
     for (const k of ['rockS2AlbedoMap', 'bridgeS2AlbedoMap']) {
       assets.textures[k] = { dispose: () => s2Disposed++ };
@@ -1048,16 +1106,26 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.syncSectorPhotogrammetry(3), false, 'repeat S3 transition is a no-op');
     assets.hydrateDeferredTextures();
     let s3Disposed = 0;
-    for (const k of ['barkS3AlbedoMap', 'mossRockS3AlbedoMap', 'tinRoofS3AlbedoMap', 'woodS3AlbedoMap']) {
+    for (const k of [
+      'barkS3AlbedoMap',
+      'mossRockS3AlbedoMap',
+      'tinRoofS3AlbedoMap',
+      'woodS3AlbedoMap',
+      'foliageS3AtlasMap',
+    ]) {
       assets.textures[k] = { dispose: () => s3Disposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(1), true, 'returning to S1 disposes S3 and re-hydrates S1');
-    assert.equal(s3Disposed, 4);
+    assert.equal(s3Disposed, 5);
     assertSameRef(assets.materials.jungleTrunkMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.jungleMossRockMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.thatchRoofMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.woodPlankMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.raftPlankMat.map, assets.textures.barkMap);
+    assertSameRef(
+      assets.materials.jungleFoliageCardMat.map,
+      assets.materials.jungleFoliageCardMat.userData.fallbackMap
+    );
     assert.equal(assets.syncSectorPhotogrammetry(1), false, 'repeat S1 call is a no-op');
     assert.equal(assets.syncSectorPhotogrammetry(99), false, 'unknown sector falls back to S1');
     assert.equal(assets.hydrateCanyonPhotogrammetry(), false, 'S2 hydrate gated off while in S1');
@@ -1091,7 +1159,7 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
 
     assets.syncSectorPhotogrammetry(1);
     const gen2 = pending.splice(0);
-    assert.equal(gen2.length, 6);
+    assert.equal(gen2.length, 9);
 
     async function resolveBatch(entries) {
       let disposedCount = 0;
@@ -1121,6 +1189,15 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
     assert.equal(d2, 0);
     assertSameRef(assets.textures.rockS1AlbedoMap, assets.materials.reliefRockMat.map);
     assertSameRef(assets.textures.rockS1DarkAlbedoMap, assets.materials.reliefRockDarkMat.map);
+
+    // Desktop preset switch HIGH -> MOBILE -> HIGH dynamically swaps full <-> -lite photogrammetry tier
+    assert.equal(assets.syncAnisotropy({ preset: 'MOBILE' }), true);
+    const liteBatch = pending.splice(0);
+    assert.ok(liteBatch.length > 0 && liteBatch.every((e) => e.url.includes('-lite.webp')));
+    assert.equal(assets.syncAnisotropy({ preset: 'BALANCED' }), false);
+    assert.equal(assets.syncAnisotropy({ preset: 'HIGH' }), true);
+    const fullBatch = pending.splice(0);
+    assert.ok(fullBatch.some((e) => e.url.endsWith('rock_s1_albedo.webp')));
   } finally {
     globalThis.window = prevWin;
     globalThis.Image = prevImage;

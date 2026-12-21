@@ -76,9 +76,10 @@ export function getRiversideCarbetBakedAoGeometries() {
   ]);
   [grassRaw, fernSpray].forEach((x) => x.dispose());
 
-  const [stilt, post, brace, bollard] = [
+  const [stilt, post, porchPost, brace, bollard] = [
     cyl(0.16, 0.22, 3.4, 5),
-    cyl(0.13, 0.16, 3.2, 5),
+    cyl(0.13, 0.16, 2.45, 5),
+    cyl(0.12, 0.15, 1.72, 5),
     cyl(0.075, 0.075, 2.9, 4),
     cyl(0.15, 0.17, 0.75, 5),
   ];
@@ -112,10 +113,10 @@ export function getRiversideCarbetBakedAoGeometries() {
         [4.6, 0.9, 1.6],
       ]),
       ...symZ(post, [
-        [-2.4, 3.6, 2.2],
-        [1.3, 3.6, 2.2],
-        [3.1, 3, 1.6],
+        [-2.4, 3.18, 2.2],
+        [1.3, 3.18, 2.2],
       ]),
+      ...symZ(porchPost, [[3.1, 2.68, 1.6]]),
       ...symZ(brace, [
         [-0.55, 1.15, 2.15, [0, 0, 0.95]],
         [-0.55, 1.15, 2.15, [0, 0, -0.95]],
@@ -125,7 +126,7 @@ export function getRiversideCarbetBakedAoGeometries() {
     ]),
     2.4
   );
-  [stilt, post, brace, bollard, roots].forEach((x) => x.dispose());
+  [stilt, post, porchPost, brace, bollard, roots].forEach((x) => x.dispose());
 
   const [bDeck, bDock, bWall, bRail, bSide, bCrate, bCrateSm] = [
     box(5, 0.3, 5.8),
