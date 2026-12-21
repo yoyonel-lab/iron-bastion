@@ -15,6 +15,7 @@ import {
 } from '../src/graphics/materials.js';
 import {
   PHOTOGRAMMETRY_PACK_PREFIXES,
+  disposePhotogrammetryPack,
   hydrateArwingMechanicalPbr,
   hydrateGRingPbrTextures,
   hydratePhotogrammetryBarkTextures,
@@ -22,6 +23,7 @@ import {
   hydratePhotogrammetryCanyonTextures,
   hydratePhotogrammetryMossRockTextures,
   hydratePhotogrammetryOilRigTextures,
+  hydratePhotogrammetryRockDarkTextures,
   hydratePhotogrammetryRockTextures,
 } from '../src/graphics/photogrammetryTextures.js';
 import {
@@ -111,6 +113,7 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
     for (const k of keys) assert.ok(Boolean(lib[k]), `unknown material key ${k} in pack ${prefix}`);
   }
   assert.deepEqual(getMatKeysByPack('rock_s1'), ['reliefRockMat']);
+  assert.deepEqual(getMatKeysByPack('rock_s1_dark'), ['reliefRockDarkMat']);
   assert.deepEqual(getMatKeysByPack('oilrig_s1'), ['oilRigMat', 'radarBastionMat']);
   assert.deepEqual(getMatKeysByPack('rock_s2'), ['canyonRockMat', 'canyonButteMat', 'canyonBoulderMat']);
   assert.deepEqual(getMatKeysByPack('bridge_s2'), ['canyonBridgeStoneMat']);
@@ -136,6 +139,7 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
   const textures = {};
   const loader = makeMockTextureLoader();
   assert.equal(await hydratePhotogrammetryRockTextures(textures, lib, { loader }), true);
+  assert.equal(await hydratePhotogrammetryRockDarkTextures(textures, lib, { loader }), true);
   assert.equal(await hydratePhotogrammetryOilRigTextures(textures, lib, { loader }), true);
   assert.equal(await hydratePhotogrammetryCanyonTextures(textures, lib, { loader }), true);
   assert.equal(await hydratePhotogrammetryBridgeStoneTextures(textures, lib, { loader }), true);
@@ -168,6 +172,35 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
   assert.equal(lib.archCanopySunMat.map === dummyTex, true);
   assert.equal(lib.raftTrunkMat.map === dummyTex, true);
   assert.equal(lib.boaSaddleMat.map === dummyTex, true);
+
+  // Verify disposePhotogrammetryPack disposes unique textures, clears slots, and restores procedural fallbacks
+  let disposedCalls = 0;
+  const origDispose = THREE.DataTexture.prototype.dispose;
+  const sharedOrmh = textures.rockS1DarkOrmhMap;
+  for (const k of ['rockS1DarkAlbedoMap', 'rockS1DarkNormalMap', 'rockS1DarkOrmhMap', 'rockS1DarkHeightMap']) {
+    if (textures[k]) textures[k].dispose = () => disposedCalls++;
+  }
+  textures.rockS1DarkHeightMap = sharedOrmh; // test deduplication on shared instance
+  const fallback = {
+    map: dummyTex,
+    normalMap: dummyTex,
+    aoMap: dummyTex,
+    roughnessMap: dummyTex,
+    heightMap: dummyTex,
+  };
+  const count = disposePhotogrammetryPack(textures, lib, {
+    prefix: 'rock_s1_dark',
+    texKeys: ['rockS1DarkAlbedoMap', 'rockS1DarkNormalMap', 'rockS1DarkOrmhMap', 'rockS1DarkHeightMap'],
+    fallback,
+  });
+  assert.equal(count, 3);
+  assert.equal(disposedCalls, 3);
+  assert.equal(textures.rockS1DarkAlbedoMap, null);
+  assert.equal(textures.rockS1DarkHeightMap, null);
+  assert.equal(lib.reliefRockDarkMat.map === dummyTex, true);
+  assert.equal(lib.reliefRockDarkMat.userData.reliefHeightUniform.value === dummyTex, true);
+  assert.equal(disposePhotogrammetryPack(null, null), 0);
+  THREE.DataTexture.prototype.dispose = origDispose;
 });
 
 test('photogrammetryTextures & bakedAoHydration edge branches: cache hits, failures, G-Ring & Arwing PBR', async () => {

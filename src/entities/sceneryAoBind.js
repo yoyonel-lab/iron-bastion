@@ -72,8 +72,9 @@ export function bakeSeaStackRockAo(stackGeo) {
   return stackGeo;
 }
 
-export function unwrapSeaStackAtlas(tall, short) {
-  unwrapAoAtlasGeometries([tall, short], getAoEntityUnwrapOpts('s1_sea_stacks'));
+export function unwrapSeaStackAtlas(geosOrTall, maybeShort = null) {
+  const geos = Array.isArray(geosOrTall) ? geosOrTall : [geosOrTall, maybeShort].filter(Boolean);
+  unwrapAoAtlasGeometries(geos, getAoEntityUnwrapOpts('s1_sea_stacks'));
 }
 
 export function tagSceneryAoMesh(mesh, entityId, fallbackGeo = null) {

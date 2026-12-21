@@ -24,33 +24,110 @@ function syncMaterialPbrAnisotropy(materials, aniso) {
   }
 }
 
-function createPhotogrammetryHydrators(textures, materials, rockSize, aniso, deferSecondaryBootAssets) {
-  const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
-  Tex.hydratePhotogrammetryRockTextures(textures, materials, pOpts);
-  Tex.hydratePhotogrammetryOilRigTextures(textures, materials, pOpts);
-  let canyonPhotoStarted = false;
-  const hydrateCanyonPhotogrammetry = () => {
-    if (canyonPhotoStarted) return false;
-    canyonPhotoStarted = true;
-    Tex.hydratePhotogrammetryCanyonTextures(textures, materials, pOpts);
-    Tex.hydratePhotogrammetryBridgeStoneTextures(textures, materials, pOpts);
-    return true;
-  };
-  let junglePhotoStarted = false;
-  const hydrateJunglePhotogrammetry = () => {
-    if (junglePhotoStarted) return false;
-    junglePhotoStarted = true;
-    Tex.hydratePhotogrammetryBarkTextures(textures, materials, pOpts);
-    Tex.hydratePhotogrammetryMossRockTextures(textures, materials, pOpts);
-    return true;
-  };
-  if (!deferSecondaryBootAssets) {
-    hydrateCanyonPhotogrammetry();
-    hydrateJunglePhotogrammetry();
-  }
+const SECTOR_PHOTO_SPECS = Object.freeze({
+  1: Object.freeze([
+    {
+      prefix: 'rock_s1',
+      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryRockTextures,
+      fb: 'rock',
+    },
+    {
+      prefix: 'rock_s1_dark',
+      texKeys: ['rockS1DarkAlbedoMap', 'rockS1DarkNormalMap', 'rockS1DarkOrmhMap', 'rockS1DarkHeightMap'],
+      hydrate: Tex.hydratePhotogrammetryRockDarkTextures,
+      fb: 'rock',
+    },
+  ]),
+  2: Object.freeze([
+    {
+      prefix: 'rock_s2',
+      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap', 'rockS2HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryCanyonTextures,
+      fb: 'rock',
+    },
+    {
+      prefix: 'bridge_s2',
+      texKeys: ['bridgeS2AlbedoMap', 'bridgeS2NormalMap', 'bridgeS2OrmhMap', 'bridgeS2HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryBridgeStoneTextures,
+      fb: 'armor',
+    },
+  ]),
+  3: Object.freeze([
+    {
+      prefix: 'bark_s3',
+      texKeys: ['barkS3AlbedoMap', 'barkS3NormalMap', 'barkS3OrmhMap', 'barkS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryBarkTextures,
+      fb: 'bark',
+    },
+    {
+      prefix: 'mossrock_s3',
+      texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryMossRockTextures,
+      fb: 'rock',
+    },
+  ]),
+});
+
+const PACK_FALLBACK_KEYS = Object.freeze({
+  armor: ['armorMap', 'armorNormalMap', 'armorOrmhMap', 'armorRoughMap', 'armorHeightMap'],
+  bark: ['barkMap', 'rockNormalMap', 'barkOrmhMap', 'barkOrmhMap', 'barkHeightMap'],
+  rock: ['rockMap', 'rockNormalMap', 'rockOrmhMap', 'rockOrmhMap', 'rockHeightMap'],
+});
+
+function buildPackFallback(textures, kind) {
+  const [m, n, o, r, h] = PACK_FALLBACK_KEYS[kind];
+  const ao = textures[o] || textures[h] || null;
   return {
-    hydrateCanyonPhotogrammetry,
-    hydrateJunglePhotogrammetry,
+    map: textures[m] ?? null,
+    normalMap: textures[n] ?? null,
+    aoMap: ao,
+    roughnessMap: textures[r] || ao,
+    heightMap: textures[h] ?? null,
+  };
+}
+
+function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
+  const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
+  let activeSector = 1;
+  const hydrated = { 1: false, 2: false, 3: false };
+  const hydrateSectorPacks = (sector) => {
+    const specs = SECTOR_PHOTO_SPECS[sector];
+    if (!specs || hydrated[sector]) return false;
+    hydrated[sector] = true;
+    const opts = { ...pOpts, isStale: () => activeSector !== sector };
+    for (const s of specs) s.hydrate(textures, materials, opts);
+    return true;
+  };
+  const disposeSectorPacks = (sector) => {
+    const specs = SECTOR_PHOTO_SPECS[sector];
+    if (!specs || !hydrated[sector]) return false;
+    for (const s of specs) {
+      Tex.disposePhotogrammetryPack(textures, materials, {
+        prefix: s.prefix,
+        texKeys: s.texKeys,
+        fallback: buildPackFallback(textures, s.fb),
+      });
+    }
+    hydrated[sector] = false;
+    return true;
+  };
+  Tex.hydratePhotogrammetryOilRigTextures(textures, materials, pOpts);
+  hydrateSectorPacks(1);
+  const syncSectorPhotogrammetry = (level) => {
+    const target = SECTOR_PHOTO_SPECS[level] ? level : 1;
+    activeSector = target;
+    let changed = false;
+    for (const sec of [1, 2, 3]) {
+      if (sec !== target && disposeSectorPacks(sec)) changed = true;
+    }
+    if (hydrateSectorPacks(target)) changed = true;
+    return changed;
+  };
+  return {
+    syncSectorPhotogrammetry,
+    hydrateCanyonPhotogrammetry: () => (activeSector === 2 ? hydrateSectorPacks(2) : false),
+    hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
       pOpts.anisotropy = next;
     },
@@ -96,8 +173,8 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
-  const { hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry, setAnisotropy } =
-    createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso, deferSecondaryBootAssets);
+  const { syncSectorPhotogrammetry, hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry, setAnisotropy } =
+    createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -135,6 +212,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     textures,
     materials,
     reliefSharedScale,
+    syncSectorPhotogrammetry,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     bindArwingPbrAndAo,

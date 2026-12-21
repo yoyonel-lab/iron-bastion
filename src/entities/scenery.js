@@ -408,6 +408,43 @@ export const CORRIDOR_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
 
+function resolveSeaStackBatch(batches, tall, i) {
+  if (tall) return i % 2 === 1 ? batches.tallMonolith : batches.tallHeadland;
+  return i % 2 === 0 ? batches.shortReef : batches.shortUndercut;
+}
+
+function spawnCorridorSeaStacks(list, lodSys, mats, bastionSpots) {
+  const batches = {
+    tallHeadland: lodSys.registerInstancedGroup(createSeaStack(mats, true, 0, false), 4),
+    tallMonolith: lodSys.registerInstancedGroup(createSeaStack(mats, true, 1, true), 3),
+    shortReef: lodSys.registerInstancedGroup(createSeaStack(mats, false, 0, true), 6),
+    shortUndercut: lodSys.registerInstancedGroup(createSeaStack(mats, false, 1, false), 5),
+  };
+  for (let i = 0; i < 14; i++) {
+    const tall = i % 3 === 0;
+    let sx = (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24));
+    const sz = -25 - i * 21;
+    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < S1_BASTION_SEASTACK_MIN_CLEARANCE))
+      sx = -sx;
+    const batch = resolveSeaStackBatch(batches, tall, i);
+    const rotY = (i * 0.9) % (Math.PI * 2);
+    const w = tall ? 4.8 : 6.2;
+    const h = tall ? 22 : 14;
+    pushInstancedSlot(
+      list,
+      batch,
+      sx,
+      0,
+      sz,
+      'seastack',
+      1.38,
+      rotY,
+      { type: 'seastack', radius: w * 0.85, height: h },
+      true
+    );
+  }
+}
+
 /** Populates the offshore corridor with oil rigs, radar bastions, and instanced sea-stacks. */
 export function spawnCorridorScenery(worldPropsGroup, mats) {
   const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
@@ -416,8 +453,6 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   lod0Root.remove(flareFlame, strobe, puffs[0].parent);
   const rigB = lodSys.registerInstancedGroup(rigTpl, 4);
   const bastB = lodSys.registerHeroHorizonGroup(createRadarBastion(mats), 4);
-  const stTall = lodSys.registerInstancedGroup(createSeaStack(mats, true), 6);
-  const stShort = lodSys.registerInstancedGroup(createSeaStack(mats, false), 10);
   const addItem = (mesh, kind, batch, partMats = null) => {
     const it = makeScenerySlot(mesh, kind);
     if (partMats) it.partMats = partMats;
@@ -453,25 +488,7 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     worldPropsGroup.add(b);
     addItem(b, 'bastion', bastB);
   }
-  for (let i = 0; i < 14; i++) {
-    const tall = i % 3 === 0;
-    let sx = (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24));
-    const sz = -25 - i * 21;
-    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < S1_BASTION_SEASTACK_MIN_CLEARANCE))
-      sx = -sx;
-    pushInstancedSlot(
-      list,
-      tall ? stTall : stShort,
-      sx,
-      0,
-      sz,
-      'seastack',
-      1.38,
-      (i * 0.9) % (Math.PI * 2),
-      { type: 'seastack', radius: (tall ? 4.8 : 6.2) * 0.85, height: tall ? 22 : 14 },
-      true
-    );
-  }
+  spawnCorridorSeaStacks(list, lodSys, mats, bastionSpots);
   return attachLodApi(list, lodSys);
 }
 

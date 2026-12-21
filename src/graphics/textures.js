@@ -10,7 +10,9 @@ export {
 
 export {
   PHOTOGRAMMETRY_PACK_PREFIXES,
+  disposePhotogrammetryPack,
   hydratePhotogrammetryRockTextures,
+  hydratePhotogrammetryRockDarkTextures,
   hydratePhotogrammetryOilRigTextures,
   hydratePhotogrammetryCanyonTextures,
   hydratePhotogrammetryBarkTextures,

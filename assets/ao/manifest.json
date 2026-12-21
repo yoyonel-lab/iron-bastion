@@ -2,11 +2,11 @@
   "version": 1,
   "pipelineVersion": 6,
   "uv2File": "uv2.bin",
-  "uv2Bytes": 544852,
-  "uv2Sha256": "b357962885ffc950109db29c2fd3c2b88791be7510fbd54d69a650400dba443f",
+  "uv2Bytes": 566844,
+  "uv2Sha256": "11d954b631979e1be8a5a517a11a59db9eb18b186a6bf5f45b75a95abf849e1f",
   "bentFile": "bent.bin",
-  "bentBytes": 272940,
-  "bentSha256": "472a3fedc765647aba5ba1a479200674960c45b0c4a74d6eb46020c01041bdfb",
+  "bentBytes": 283940,
+  "bentSha256": "e67b97d654f655f9258163327bb62b2d4f0ab20d067b4420259793205a8f4bff",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -54,12 +54,12 @@
       "size": 512,
       "mipmaps": true,
       "mipLevels": 3,
-      "charts": 594,
-      "tris": 2968,
-      "cmPerPx": 25.5,
-      "fillPct": 56.4,
+      "charts": 663,
+      "tris": 3884,
+      "cmPerPx": 26.9,
+      "fillPct": 59,
       "vramR8KB": 336,
-      "geomHash": "0x56df164a",
+      "geomHash": "0x24eb43ad",
       "paramsHash": "da0c7e2394e670e9",
       "members": [
         {
@@ -124,12 +124,12 @@
             "y": 0,
             "strength": 0.48
           },
-          "charts": 32,
-          "tris": 704,
-          "cmPerPx": 24.2,
-          "geomHash": "0x89333037",
+          "charts": 101,
+          "tris": 1620,
+          "cmPerPx": 30.1,
+          "geomHash": "0x6f0a5190",
           "paramsHash": "41461b4a1d5924cf",
-          "fillPct": 43.2
+          "fillPct": 53.4
         },
         {
           "id": "s1_boss_iron_bastion",
@@ -155,8 +155,8 @@
           "fillPct": 67.1
         }
       ],
-      "webpKB": 102,
-      "webpSha256": "8c27c8c5655dbc357b130c664119f84d748b99d6ccf383eaba8b85953472bb42"
+      "webpKB": 110.8,
+      "webpSha256": "6d2e6ee61107447d44e3e8dbb19077298e9b26b9fcbe4ca69b999a076051b6cb"
     },
     {
       "id": "s1_enemies",

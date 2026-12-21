@@ -867,6 +867,25 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
     console.warn = origWarn;
   }
 
+  // Stale async hydration race guard disposes late-arriving textures instead of binding them
+  let staleDisposed = 0;
+  const staleLoader = {
+    load(_url, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const origDispose = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        staleDisposed++;
+        origDispose();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryRockTextures(textures, mats, { loader: staleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(staleDisposed, 3);
+
   // Oil Rig PBR hydration (oilRigMat + canyonBridgeStoneMat): headless no-op, success, and failure paths
   assert.equal(await hydratePhotogrammetryOilRigTextures(textures, mats), false);
   const rigUrls = [];
@@ -969,6 +988,40 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.textures.rockMap.anisotropy, 1);
     assert.equal(assets.materials.canyonRockMat.map.anisotropy, 1);
     assert.equal(bakedAoTex.anisotropy, 1);
+
+    // S1 -> S2 -> S3 -> S1 photogrammetry lifecycle disposes inactive sector packs and restores procedural fallbacks
+    let rockDisposed = 0;
+    for (const k of ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1DarkAlbedoMap']) {
+      assets.textures[k] = { dispose: () => rockDisposed++ };
+    }
+    assert.equal(assets.syncSectorPhotogrammetry(2), true);
+    assert.equal(rockDisposed, 4);
+    assert.equal(assets.textures.rockS1AlbedoMap, null);
+    assert.equal(assets.textures.rockS1DarkAlbedoMap, null);
+    assertSameRef(assets.materials.reliefRockMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.reliefRockDarkMat.map, assets.textures.rockMap);
+    let s2Disposed = 0;
+    for (const k of ['rockS2AlbedoMap', 'bridgeS2AlbedoMap']) {
+      assets.textures[k] = { dispose: () => s2Disposed++ };
+    }
+    assert.equal(assets.syncSectorPhotogrammetry(3), true, 'S2 -> S3 disposes S2 packs and activates S3');
+    assert.equal(s2Disposed, 2);
+    assertSameRef(assets.materials.canyonRockMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.canyonBridgeStoneMat.map, assets.textures.armorMap);
+    assert.equal(assets.syncSectorPhotogrammetry(3), false, 'repeat S3 transition is a no-op');
+    assets.hydrateDeferredTextures();
+    let s3Disposed = 0;
+    for (const k of ['barkS3AlbedoMap', 'mossRockS3AlbedoMap']) {
+      assets.textures[k] = { dispose: () => s3Disposed++ };
+    }
+    assert.equal(assets.syncSectorPhotogrammetry(1), true, 'returning to S1 disposes S3 and re-hydrates S1');
+    assert.equal(s3Disposed, 2);
+    assertSameRef(assets.materials.jungleTrunkMat.map, assets.textures.barkMap);
+    assertSameRef(assets.materials.jungleMossRockMat.map, assets.textures.rockMap);
+    assert.equal(assets.syncSectorPhotogrammetry(1), false, 'repeat S1 call is a no-op');
+    assert.equal(assets.syncSectorPhotogrammetry(99), false, 'unknown sector falls back to S1');
+    assert.equal(assets.hydrateCanyonPhotogrammetry(), false, 'S2 hydrate gated off while in S1');
+    assert.equal(assets.hydrateJunglePhotogrammetry(), false, 'S3 hydrate gated off while in S1');
   } finally {
     globalThis.window = prevWin;
   }

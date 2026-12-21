@@ -24,7 +24,7 @@ export const BOOT_BUDGETS = Object.freeze({
   bgmSoundBankBrotliMaxKB: 250,
   bgmMidiBrotliMaxKB: 18,
   aoUv2BinBrotliMaxKB: 165,
-  aoBentBinBrotliMaxKB: 165,
+  aoBentBinBrotliMaxKB: 172,
   procTexWave1_256MaxKB: 490,
   procTexWave1_128MaxKB: 200,
   totalBrotliMaxKB: 1380,
