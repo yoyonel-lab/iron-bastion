@@ -46,7 +46,7 @@ export const AO_ATLAS_LAYOUT = Object.freeze([
     members: Object.freeze([
       member('s1_radar_bastion', Q_TL, 3, { matKeys: ['radarBastionMat', 'radomeMat'] }),
       member('s1_oil_rig', Q_TR, 3, { matKeys: ['oilRigMat'] }),
-      member('s1_sea_stacks', Q_BL, 3, { matKeys: ['reliefRockMat'] }),
+      member('s1_sea_stacks', Q_BL, 3, { matKeys: ['reliefRockMat', 'reliefRockDarkMat'] }),
       member('s1_boss_iron_bastion', Q_BR, 3, {
         matKeys: ['darkDeckMat', 'reliefArmorMat', 'yellowModuleMat'],
       }),
@@ -210,7 +210,7 @@ export const AO_ENTITY_HINT_PPM = Object.freeze({
   arwing_mk4: 12.828108429908752,
   s1_radar_bastion: 4.858536005020142,
   s1_oil_rig: 3.247065544128418,
-  s1_sea_stacks: 4.124377012252808,
+  s1_sea_stacks: 3.322601318359375,
   s1_boss_iron_bastion: 3.809685230255127,
   s1_enemy_xfoil: 17.581451416015625,
   s1_enemy_skimmer: 20.22522795200348,

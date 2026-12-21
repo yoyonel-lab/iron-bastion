@@ -254,7 +254,7 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
     sceneryList: s3,
     extraStaticMeshes: [{ root: s3.bossBackdrop, sourceVisibility: s3.bossBackdrop, phase2Only: true }],
   });
-  assert.equal(r1.batches, 4);
+  assert.equal(r1.batches, 6);
   assert.equal(r1.extras, 1);
   assert.ok(r2.batches >= 5);
   assert.ok(r3.batches >= 8);
@@ -266,7 +266,7 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   assert.equal(sys.getStats().heroFocusActive, true);
   assert.equal(sys.getStats().bossShadowActive, false);
   assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
-  assert.equal(sys.getStats().lastBakeDrawCalls, 4);
+  assert.equal(sys.getStats().lastBakeDrawCalls, 6);
   assert.ok(sys.getStats().lastBakeInstances > s1.length, 'must include upstream ghost instances');
   assert.equal(renderer.getMetrics().activeTarget, null, 'must restore previous renderTarget');
 

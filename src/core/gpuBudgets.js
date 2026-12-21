@@ -43,7 +43,7 @@ export function resolveOceanGridTier(preset = 'HIGH', gpuProfile = null) {
 
 const OH = GPU_OCEAN_GRID_TIERS.HIGH.tris;
 export const GPU_STAGE_BUDGETS = Object.freeze({
-  S1_CORRIDOR: Object.freeze({ maxDrawCalls: 110, maxTris: 25000 + OH }),
+  S1_CORRIDOR: Object.freeze({ maxDrawCalls: 110, maxTris: 30000 + OH }),
   S1_BOSS: Object.freeze({ maxDrawCalls: 100, maxTris: 25000 + OH }),
   S2_CANYON: Object.freeze({ maxDrawCalls: 110, maxTris: 35000 + OH }),
   S2_BOSS: Object.freeze({ maxDrawCalls: 105, maxTris: 35000 + OH }),

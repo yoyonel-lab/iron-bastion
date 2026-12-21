@@ -2,14 +2,12 @@ import * as THREE from 'three';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
   buildLoftedHull as loft,
-  applyMetricBoxUvs,
   mergeColoredGeometry,
   mergeStaticParts,
   freezeStaticMatrices,
   freezeOne,
   addPart,
   addGroup,
-  perturbGeo,
   box,
   cyl,
   ico,
@@ -18,12 +16,8 @@ import {
   sph,
   cone,
 } from './loft.js';
-import {
-  bakeAndUnwrapOilRig,
-  bakeSeaStackRockAo,
-  tagSceneryAoMesh,
-  unwrapSeaStackAtlas,
-} from './sceneryAoBind.js';
+import { bakeAndUnwrapOilRig, tagSceneryAoMesh } from './sceneryAoBind.js';
+export { createSeaStack, getSeaStackBakedAoGeometries } from './seaStackScenery.js';
 
 export const RX_NEG = [-Math.PI / 2, 0, 0];
 
@@ -391,93 +385,4 @@ export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false }
     aoBakeOpts: geos.aoBakeOpts,
   };
   return rig;
-}
-
-function sculptSeaStackRock(rTop, rBot, h, radSegs, hSegs, seed) {
-  const halfH = h * 0.5;
-  const angDist = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-  return perturbGeo(cyl(rTop, rBot, h, radSegs, hSegs), (pos, i, vx, vy, vz) => {
-    const t = Math.max(0, Math.min(1, (vy + halfH) / h));
-    const ang = Math.atan2(vz, vx);
-    const colFacet =
-      Math.sin(ang * 3 + seed) * 0.19 +
-      Math.cos(ang * 5 - seed * 1.7 + t * 1.8) * 0.12 +
-      Math.sin(ang * 7 + t * 3.4) * 0.06;
-    const step = Math.floor(t * 5.2 + Math.sin(ang * 2 + seed) * 0.4) / 5.2;
-    const terrace = (step - t) * 0.28 + Math.sin(vy * 0.9 + Math.cos(ang * 2 + seed) * 1.4) * 0.07;
-    const dBut = angDist(ang, seed * 0.7 + 0.4);
-    const buttress = Math.exp(-(dBut * dBut) / 0.52 - ((t - 0.34) * (t - 0.34)) / 0.09) * 0.62;
-    const dSh = angDist(ang, seed * 0.7 - 2.1);
-    const shelf = Math.exp(-(dSh * dSh) / 0.72 - (t * t) / 0.065) * 0.48;
-    const bell = 1 + (1 - t) * (1 - t) * 0.24;
-    const taperWave = bell + (colFacet + terrace) * (0.5 + 0.5 * (1 - t * 0.35)) + buttress + shelf;
-    const leanX = Math.sin(seed + t * 1.8) * rBot * 0.18 * t;
-    const leanZ = Math.cos(seed * 1.3 + t * 1.5) * rBot * 0.15 * t;
-    const crestDy =
-      t > 0.84
-        ? (Math.sin(ang * 2 + seed * 1.9) * 1.45 + Math.cos(ang * 3 - seed) * 0.75) * ((t - 0.84) / 0.16)
-        : 0;
-    pos.setXYZ(i, vx * taperWave + leanX, vy + crestDy, vz * taperWave + leanZ);
-  });
-}
-
-function paintCoastalRockColors(geo, maxH) {
-  const pos = geo.attributes.position;
-  const norm = geo.attributes.normal;
-  const col = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const [vx, vy, vz] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-    const ny = norm ? norm.getY(i) : 0;
-    const hN = Math.max(0, Math.min(1, vy / Math.max(1, maxH)));
-    const wet = Math.max(0, Math.min(1, 1 - vy / 2.8));
-    const ledge = Math.max(0, Math.min(1, (ny - 0.35) * 1.8));
-    const macro = 0.88 + 0.12 * Math.sin(vx * 0.45 + vy * 0.32 - vz * 0.41);
-    let r = (0.78 + hN * 0.14 + ledge * 0.16) * macro;
-    let g = (0.81 + hN * 0.13 + ledge * 0.14) * macro;
-    let b = (0.85 + hN * 0.08 + ledge * 0.06) * macro;
-    if (wet > 0) {
-      r *= 1 - wet * 0.44;
-      g *= 1 - wet * 0.36;
-      b *= 1 - wet * 0.4;
-    }
-    const o = i * 3;
-    col[o] = Math.min(1, r);
-    col[o + 1] = Math.min(1, g);
-    col[o + 2] = Math.min(1, b);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return geo;
-}
-
-let sharedSeaStackGeos = null;
-
-function buildSeaStackRockGeo(tall) {
-  const [h, w, seed] = [tall ? 22 : 14, tall ? 4.8 : 6.2, tall ? 1.1 : 2.9];
-  const rawGeo = sculptSeaStackRock(w * 0.24, w * 1.06, h + 1.2, 16, 10, seed);
-  rawGeo.translate(0, h * 0.48, 0);
-  rawGeo.computeVertexNormals();
-  const stackGeo = rawGeo.toNonIndexed();
-  rawGeo.dispose();
-  applyMetricBoxUvs(stackGeo, 4.5, 0.04);
-  paintCoastalRockColors(stackGeo, h);
-  return bakeSeaStackRockAo(stackGeo);
-}
-
-export function getSeaStackBakedAoGeometries() {
-  if (sharedSeaStackGeos) return sharedSeaStackGeos;
-  const tall = buildSeaStackRockGeo(true);
-  const short = buildSeaStackRockGeo(false);
-  unwrapSeaStackAtlas(tall, short);
-  sharedSeaStackGeos = [tall, short];
-  return sharedSeaStackGeos;
-}
-
-export function createSeaStack(m, tall = true) {
-  const [g, w, h] = [new THREE.Group(), tall ? 4.8 : 6.2, tall ? 22 : 14];
-  const geos = getSeaStackBakedAoGeometries();
-  tagSceneryAoMesh(addPart(g, tall ? geos[0] : geos[1], m.reliefRockMat), 's1_sea_stacks');
-  addPart(g, createRadialCollarGeometry(w * 0.96, w * 2.55, 20, 2), m.foamCollarMat, [0, 0.08, 0], RX_NEG);
-  g.userData = { type: 'seastack', radius: w * 0.85, height: h };
-  freezeStaticMatrices(g);
-  return g;
 }

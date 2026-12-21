@@ -986,6 +986,34 @@ test('Per-Pixel BVH AO Atlas: s1_oil_rig_ao UV2 tagging and binding guard', asyn
   assert.equal(inspectGroupBakedAoRays(new THREE.Group(), new THREE.Vector3()), null);
 });
 
+function assertSeaStackAoAndCollar(stack, expectedMat, foamCollarMat) {
+  let rockMesh = null;
+  let collarMesh = null;
+  stack.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.material === expectedMat) rockMesh = o;
+    if (o.material === foamCollarMat) collarMesh = o;
+  });
+  assert.ok(rockMesh && rockMesh.geometry.attributes.aAoUv);
+  assert.equal(rockMesh.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(rockMesh.userData.aoEntityId, 's1_sea_stacks');
+  assert.ok(collarMesh && !collarMesh.geometry.attributes.aAoUv);
+  assert.ok(collarMesh.geometry.attributes.position.count > 20, 'contour collar must have geometry');
+}
+
+function assertSeaStackGeoInvariants(g) {
+  assert.equal(g.userData.aoAtlasId, 's1_world_ao');
+  assert.equal(g.userData.aoEntityId, 's1_sea_stacks');
+  const tris = g.attributes.position.count / 3;
+  assert.ok(tris >= 350 && tris <= 650, `Sea-stack tri count ${tris} out of [350, 650]`);
+  const aUv = g.attributes.aAoUv;
+  assert.ok(aUv && aUv.count > 0);
+  for (let i = 0; i < aUv.count; i++) {
+    const u = aUv.getX(i);
+    assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `aAoUv u=${u} must be within gate`);
+  }
+}
+
 test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot/summit BVH discrimination', async () => {
   const tex = buildTextures({ size: 64 });
   const mats = createMaterialLibrary(tex, { value: 0 });
@@ -997,35 +1025,26 @@ test('Per-Pixel BVH AO Atlas: s1_sea_stacks_ao UV2, InstancedMesh binding & foot
   };
   assert.equal(await hydrateBakedAoAtlases(tex, mats, { loader: okLoader }), true);
 
-  const [tallGeo, shortGeo] = getSeaStackBakedAoGeometries();
-  assert.equal(tallGeo.userData.aoAtlasId, 's1_world_ao');
-  assert.equal(shortGeo.userData.aoAtlasId, 's1_world_ao');
-  assert.equal(tallGeo.userData.aoEntityId, 's1_sea_stacks');
-  assert.equal(shortGeo.userData.aoEntityId, 's1_sea_stacks');
-  for (const g of [tallGeo, shortGeo]) {
-    const aUv = g.attributes.aAoUv;
-    assert.ok(aUv && aUv.count > 0);
-    for (let i = 0; i < aUv.count; i++) {
-      const u = aUv.getX(i);
-      assert.ok(u > BAKED_AO_UV_GATE_MIN && u < 1, `aAoUv u=${u} must be within gate`);
-    }
-  }
+  const geos = getSeaStackBakedAoGeometries();
+  assert.equal(geos.length, 4, 'S1 Sea-Stacks must expose 4 coastal variants');
+  const [tallGeo, , monolithGeo, undercutGeo] = geos;
+  for (const g of geos) assertSeaStackGeoInvariants(g);
 
-  const stackTall = createSeaStack(mats, true);
-  const stackShort = createSeaStack(mats, false);
-  for (const st of [stackTall, stackShort]) {
-    let rockMesh = null;
-    let collarMesh = null;
-    st.traverse((o) => {
-      if (o.isMesh) {
-        if (o.material === mats.reliefRockMat) rockMesh = o;
-        if (o.material === mats.foamCollarMat) collarMesh = o;
-      }
-    });
-    assert.ok(rockMesh && rockMesh.geometry.attributes.aAoUv);
-    assert.equal(rockMesh.userData.aoAtlasId, 's1_world_ao');
-    assert.equal(rockMesh.userData.aoEntityId, 's1_sea_stacks');
-    assert.ok(collarMesh && !collarMesh.geometry.attributes.aAoUv);
+  // Verify stepped coastal monolith (idx 2) is a solid multi-tier peak with broad tidal base
+  monolithGeo.computeBoundingBox();
+  const mBox = monolithGeo.boundingBox;
+  assert.ok(mBox.max.y >= 21, `tallMonolith max.y=${mBox.max.y} must reach >= 21 m`);
+  assert.ok(mBox.max.x - mBox.min.x >= 7, 'tallMonolith must span broad clustered pillars');
+
+  const stackTall = createSeaStack(mats, true, 0, false);
+  assert.ok(undercutGeo.attributes.color && undercutGeo.attributes.normal);
+  for (const [st, expectedMat] of [
+    [stackTall, mats.reliefRockMat],
+    [createSeaStack(mats, false, 0, false), mats.reliefRockMat],
+    [createSeaStack(mats, true, 1, true), mats.reliefRockDarkMat],
+    [createSeaStack(mats, false, 1, false), mats.reliefRockMat],
+  ]) {
+    assertSeaStackAoAndCollar(st, expectedMat, mats.foamCollarMat);
   }
 
   assert.deepEqual(validateBakedAoBindings(stackTall), []);

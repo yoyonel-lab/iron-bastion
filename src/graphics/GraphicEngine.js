@@ -373,6 +373,7 @@ export function createGraphicEngine(cfg) {
     bindS2EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats),
     bindS3EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats),
     syncBakedAoSector: (level, forceSync = false, renderDtSec = 0) => {
+      assets.syncSectorPhotogrammetry?.(level);
       bakedAoManager.setActiveSector(level);
       const committed = bakedAoManager.stepUploads(forceSync ? Infinity : undefined, { instant: forceSync });
       if (forceSync) bakedAoManager.completeBlends();

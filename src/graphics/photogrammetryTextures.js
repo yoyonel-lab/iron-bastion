@@ -5,6 +5,7 @@ import { getMatKeysByPack } from './materials.js';
 
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',
+  'rock_s1_dark',
   'oilrig_s1',
   'rock_s2',
   'bridge_s2',
@@ -32,11 +33,29 @@ export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = 
   });
 }
 
+function disposeReplacedSlotTextures(textures, texKeys, nextTextures) {
+  const seen = new Set(nextTextures);
+  for (const key of texKeys) {
+    const prev = textures[key];
+    if (!prev || seen.has(prev)) continue;
+    seen.add(prev);
+    prev.dispose?.();
+    textures[key] = null;
+  }
+}
+
 async function hydratePbrTriple(
   textures,
   materials,
   { matKey, prefix, texKeys, aoIntensity, label },
-  { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null } = {}
+  {
+    useLite = false,
+    urls = null,
+    baseUrl = 'assets/textures/',
+    anisotropy = 4,
+    loader = null,
+    isStale = null,
+  } = {}
 ) {
   const mat = materials?.[matKey];
   if ((!loader && typeof Image === 'undefined') || !mat) return false;
@@ -52,7 +71,16 @@ async function hydratePbrTriple(
     loadWebpTexture(texLoader, mapUrls.normal, { srgb: false, anisotropy }),
     loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
   ]);
+  if (isStale?.()) {
+    albedo?.dispose?.();
+    normal?.dispose?.();
+    ormh?.dispose?.();
+    return false;
+  }
   if (!albedo || !normal || !ormh) {
+    albedo?.dispose?.();
+    normal?.dispose?.();
+    ormh?.dispose?.();
     console.warn('[textures] Photogrammetry PBR hydration failed; keeping procedural fallback', label, mapUrls);
     return false;
   }
@@ -65,16 +93,15 @@ async function hydratePbrTriple(
   });
   mat.color.setHex(0xffffff);
   const heightSlot = texKeys[3] || null;
-  if (mat.userData?.reliefHeightUniform || heightSlot) {
-    const heightR8 = extractHeightR8FromTexture(ormh);
-    if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
-    if (textures && heightSlot && heightR8) textures[heightSlot] = heightR8;
-  }
+  const heightR8 = mat.userData?.reliefHeightUniform || heightSlot ? extractHeightR8FromTexture(ormh) : null;
+  if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
   mat.needsUpdate = true;
   if (textures) {
+    disposeReplacedSlotTextures(textures, texKeys, [albedo, normal, ormh, heightR8]);
     textures[texKeys[0]] = albedo;
     textures[texKeys[1]] = normal;
     textures[texKeys[2]] = ormh;
+    if (heightSlot && heightR8) textures[heightSlot] = heightR8;
   }
   return true;
 }
@@ -122,11 +149,62 @@ export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
     {
       prefix: 'rock_s1',
       texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap'],
-      aoIntensity: 0.72,
+      aoIntensity: 0.82,
       label: 'rock',
     },
     opts
   );
+
+export const hydratePhotogrammetryRockDarkTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'rock_s1_dark',
+      texKeys: ['rockS1DarkAlbedoMap', 'rockS1DarkNormalMap', 'rockS1DarkOrmhMap', 'rockS1DarkHeightMap'],
+      aoIntensity: 0.82,
+      label: 'rock_dark',
+    },
+    opts
+  );
+
+function resetMaterialFallback(mat, fallback) {
+  if (!mat || !fallback) return;
+  mat.map = fallback.map ?? null;
+  mat.normalMap = fallback.normalMap ?? null;
+  mat.aoMap = fallback.aoMap ?? null;
+  mat.roughnessMap = fallback.roughnessMap ?? null;
+  if (mat.userData?.reliefHeightUniform && fallback.heightMap !== undefined) {
+    mat.userData.reliefHeightUniform.value = fallback.heightMap;
+  }
+  mat.needsUpdate = true;
+}
+
+/**
+ * @param {Record<string, any> | null} textures
+ * @param {Record<string, any> | null} materials
+ * @param {{ prefix?: string, texKeys?: string[], fallback?: Record<string, any> | null }} [opts]
+ */
+export function disposePhotogrammetryPack(
+  textures,
+  materials,
+  { prefix = '', texKeys = [], fallback = null } = {}
+) {
+  if (!textures && !materials) return 0;
+  const disposed = new Set();
+  for (const key of texKeys) {
+    const tex = textures?.[key];
+    if (tex && !disposed.has(tex)) {
+      disposed.add(tex);
+      tex.dispose?.();
+    }
+    if (textures) textures[key] = null;
+  }
+  for (const matKey of getMatKeysByPack(prefix)) {
+    resetMaterialFallback(materials?.[matKey], fallback);
+  }
+  return disposed.size;
+}
 
 export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
   const [primary, ...shared] = getMatKeysByPack('oilrig_s1');

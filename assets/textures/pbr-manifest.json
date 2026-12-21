@@ -147,36 +147,72 @@
     {
       "files": [
         {
-          "bytes": 20394,
+          "bytes": 20338,
           "path": "assets/textures/rock_s1_albedo-lite.webp",
-          "sha256": "3c50f9dc882357c93a3385afcfa44c2e9b41a8a84fa4996be3cfa930487ae526"
+          "sha256": "3ebf2b043d65ce76c504bc0ac517c0ba71416212e92067e551d3484b3d48e6ae"
         },
         {
-          "bytes": 83978,
+          "bytes": 291030,
           "path": "assets/textures/rock_s1_albedo.webp",
-          "sha256": "82dc67d634286c9675bb011bda1a669d58c908548a623467ab95f3800cdaeb81"
+          "sha256": "7a1200f33fcf3c6f92a523b6ab48ab002d91e3672a6f29dc40eece8abc73f6c7"
         },
         {
-          "bytes": 29776,
+          "bytes": 17926,
           "path": "assets/textures/rock_s1_normal-lite.webp",
-          "sha256": "916ffb48ea7a310aff97a8bd5b6b0ea80d2e48ac89080597d49a5501de5967c8"
+          "sha256": "9ba295fc5daf7dba33f6417a6b6fca83ac465680505e8762c338e00627da330a"
         },
         {
-          "bytes": 122018,
+          "bytes": 251786,
           "path": "assets/textures/rock_s1_normal.webp",
-          "sha256": "805207909e54d2f3f69e0685df4c047e6ce57100140cb23dc1e18e138d61b8b4"
+          "sha256": "b36a0a8f83a5097373dd24375e41cb16210ccd24db6051c7adf91073ac2ba433"
         },
         {
-          "bytes": 36464,
+          "bytes": 124454,
           "path": "assets/textures/rock_s1_ormh-lite.webp",
-          "sha256": "44396907d52316a83d1e5f79beafaab16b039a9e9334d87ee1713e39650f5381"
+          "sha256": "b1312e87deb7504e70fce5043b0e9fcb5c3413c0b573c5c8023cd70bb08cfa3f"
         }
       ],
-      "polyhavenId": "rock_face_03",
+      "polyhavenId": "rock_boulder_dry",
       "prefix": "rock_s1",
       "sector": 1,
       "sizes": {
-        "hi": 512,
+        "hi": 1024,
+        "lo": 256
+      }
+    },
+    {
+      "files": [
+        {
+          "bytes": 22018,
+          "path": "assets/textures/rock_s1_dark_albedo-lite.webp",
+          "sha256": "dc570851abc7dc32296caeea5035b71bcb3a1590a53cc85a083f12e75f45c5a3"
+        },
+        {
+          "bytes": 273732,
+          "path": "assets/textures/rock_s1_dark_albedo.webp",
+          "sha256": "81b72b5ba7e9c26129f2955936f8d694a6f5109b469d3c5adbb043eeed349ef9"
+        },
+        {
+          "bytes": 34696,
+          "path": "assets/textures/rock_s1_dark_normal-lite.webp",
+          "sha256": "2e84186503af41b23a431cfecdb085de6eefaf7b0fd6b86c9ddc2f3df4e28c80"
+        },
+        {
+          "bytes": 341868,
+          "path": "assets/textures/rock_s1_dark_normal.webp",
+          "sha256": "62e8f878bd8d0fa2bfca8fb7545599b4a982dfaa1ca4407f1cdf76d0df151c28"
+        },
+        {
+          "bytes": 111220,
+          "path": "assets/textures/rock_s1_dark_ormh-lite.webp",
+          "sha256": "49d2958c444c1cbc010a546a7e75c241503741056727d4bbac0f4b94fcdf09fb"
+        }
+      ],
+      "polyhavenId": "marble_cliff_03",
+      "prefix": "rock_s1_dark",
+      "sector": 1,
+      "sizes": {
+        "hi": 1024,
         "lo": 256
       }
     },
