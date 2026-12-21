@@ -7,11 +7,14 @@ import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import {
   createJungleBank,
+  createJungleShoreWall,
   createFloodedSnags,
   createJungleIslet,
   createRiversideCarbet,
   createRiverRaft,
   createJungleArch,
+  createJungleTreehouse,
+  createFloatingLilyPatch,
   createWaterfallPlateau,
   createBossWaterfallBackdrop,
   spawnJungleScenery,
@@ -55,12 +58,20 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   const bank = createJungleBank(mats, 0);
   const outerBank = createJungleBank(mats, 1, true);
   assert.equal(outerBank.userData.type, 'junglebank');
+  const shoreWall = createJungleShoreWall(mats, 0);
+  assert.equal(shoreWall.userData.type, 'junglebank');
+  assert.equal(shoreWall.userData.height, 9.8);
+  shoreWall.traverse((c) => {
+    if (c.isMesh) assert.equal(c.geometry.attributes.uv2, undefined);
+  });
   const carbet = createRiversideCarbet(mats, 0);
   const raft = createRiverRaft(mats, 0);
   const pirogue = createRiverRaft(mats, 1);
   const snags = createFloodedSnags(mats, 1);
   const islet = createJungleIslet(mats, 2);
   const arch = createJungleArch(mats);
+  const treehouse = createJungleTreehouse(mats);
+  const lilies = createFloatingLilyPatch(mats, 0);
   const waterfall = createWaterfallPlateau(mats);
   const backdrop = createBossWaterfallBackdrop(mats);
 
@@ -73,6 +84,8 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(snags.userData.type, 'snag');
   assert.equal(islet.userData.type, 'islet');
   assert.equal(arch.userData.type, 'junglearch');
+  assert.equal(treehouse.userData.type, 'junglebank');
+  assert.equal(lilies.userData.type, 'lilies');
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
   assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
@@ -89,9 +102,10 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
 
   const group = new THREE.Group();
   const list = spawnJungleScenery(group, mats);
-  assert.equal(list.length, 61);
+  assert.equal(list.length, 144);
   assert.ok(list.some((s) => s.kind === 'carbet'));
   assert.ok(list.some((s) => s.kind === 'raft'));
+  assert.ok(list.some((s) => s.kind === 'lilies'));
   assert.ok(list.waterfallRig);
   assert.ok(list.bossBackdrop);
   assert.ok(list.instancedMeshes.length > 0);

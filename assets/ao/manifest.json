@@ -2,11 +2,11 @@
   "version": 1,
   "pipelineVersion": 6,
   "uv2File": "uv2.bin",
-  "uv2Bytes": 566844,
-  "uv2Sha256": "11d954b631979e1be8a5a517a11a59db9eb18b186a6bf5f45b75a95abf849e1f",
+  "uv2Bytes": 584316,
+  "uv2Sha256": "36d723a03449251364deae2887851ebd5014fb6ac154e24e63809b3b05839aef",
   "bentFile": "bent.bin",
-  "bentBytes": 283940,
-  "bentSha256": "e67b97d654f655f9258163327bb62b2d4f0ab20d067b4420259793205a8f4bff",
+  "bentBytes": 292676,
+  "bentSha256": "cfa2301a101987d7cc999843d34ec4d5832953b3051bd68d452bb516ec3e9ad3",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -454,12 +454,12 @@
       "size": 512,
       "mipmaps": true,
       "mipLevels": 3,
-      "charts": 867,
-      "tris": 4766,
-      "cmPerPx": 49.1,
-      "fillPct": 53.4,
+      "charts": 1070,
+      "tris": 5106,
+      "cmPerPx": 45,
+      "fillPct": 50,
       "vramR8KB": 336,
-      "geomHash": "0xb7b4c7a0",
+      "geomHash": "0xb391936e",
       "paramsHash": "591fa6b993c5ecd3",
       "members": [
         {
@@ -478,12 +478,12 @@
             "y": 0,
             "strength": 0.44
           },
-          "charts": 496,
-          "tris": 2400,
-          "cmPerPx": 54.8,
-          "geomHash": "0xb9f8eee3",
+          "charts": 622,
+          "tris": 2524,
+          "cmPerPx": 39.4,
+          "geomHash": "0x4a759d2b",
           "paramsHash": "7e0dbfc9e61bb952",
-          "fillPct": 43.3
+          "fillPct": 33.5
         },
         {
           "id": "s3_jungle_islet",
@@ -501,12 +501,12 @@
             "y": 0,
             "strength": 0.44
           },
-          "charts": 111,
-          "tris": 642,
-          "cmPerPx": 14.8,
-          "geomHash": "0x9c490bfc",
+          "charts": 188,
+          "tris": 858,
+          "cmPerPx": 13.8,
+          "geomHash": "0x762ca4b2",
           "paramsHash": "6ac4c03eda264ffa",
-          "fillPct": 53.3
+          "fillPct": 49.6
         },
         {
           "id": "s3_jungle_arch",
@@ -555,8 +555,8 @@
           "fillPct": 72.1
         }
       ],
-      "webpKB": 110.2,
-      "webpSha256": "57ef60aedb720f549d2c0e88abe195b2e1662b6a3388ed9e617976d03a138f04"
+      "webpKB": 116.1,
+      "webpSha256": "a00e2a3f7c5b0d94ec9a7fefe40efc07360c3ff7fcaa10f44d789c8e519e5573"
     },
     {
       "id": "s3_riverside_carbet",
@@ -565,12 +565,12 @@
       "size": 256,
       "mipmaps": true,
       "mipLevels": 3,
-      "charts": 205,
-      "tris": 592,
-      "cmPerPx": 15,
-      "fillPct": 58.3,
+      "charts": 317,
+      "tris": 860,
+      "cmPerPx": 16.9,
+      "fillPct": 50.4,
       "vramR8KB": 84,
-      "geomHash": "0x38396b69",
+      "geomHash": "0x366aa09f",
       "paramsHash": "789fb2e5d27cad72",
       "members": [
         {
@@ -589,16 +589,16 @@
             "y": 0,
             "strength": 0.44
           },
-          "charts": 205,
-          "tris": 592,
-          "cmPerPx": 15,
-          "geomHash": "0x942165b8",
+          "charts": 317,
+          "tris": 860,
+          "cmPerPx": 16.9,
+          "geomHash": "0xa9d78f20",
           "paramsHash": "5418e536cfa4322a",
-          "fillPct": 58.3
+          "fillPct": 50.4
         }
       ],
-      "webpKB": 27.2,
-      "webpSha256": "4e5af6cf06c8a6b86b30283bcefadaadc21188d1435abf2d80607e850a2ef3f7"
+      "webpKB": 26.9,
+      "webpSha256": "18539443c8ce10a92b7d4c09d9d34ad6a7d2bababc8670f0d4241d534ba8cb54"
     },
     {
       "id": "s3_boss_amazon_boa",
@@ -646,12 +646,12 @@
       "size": 128,
       "mipmaps": false,
       "mipLevels": 1,
-      "charts": 30,
-      "tris": 88,
+      "charts": 31,
+      "tris": 208,
       "cmPerPx": 8.9,
-      "fillPct": 39.6,
+      "fillPct": 38.1,
       "vramR8KB": 16,
-      "geomHash": "0xcb5a7ea3",
+      "geomHash": "0x7024d5c4",
       "paramsHash": "b704441a23176bb5",
       "members": [
         {
@@ -670,16 +670,16 @@
             "y": 0,
             "strength": 0.45
           },
-          "charts": 30,
-          "tris": 88,
+          "charts": 31,
+          "tris": 208,
           "cmPerPx": 8.9,
-          "geomHash": "0xab898732",
+          "geomHash": "0x29f66377",
           "paramsHash": "33cb5becb0c7e947",
-          "fillPct": 39.6
+          "fillPct": 38.1
         }
       ],
-      "webpKB": 5.3,
-      "webpSha256": "103779b10c15f81f655136584736cc57acd6e01cd1e1ecefc922a2fc25106712"
+      "webpKB": 6.1,
+      "webpSha256": "fdb3f3c1409f35a5d5312cc63ef137ebc4ab7df8c88554b640c48ba5a9c5e903"
     },
     {
       "id": "s3_river_raft",

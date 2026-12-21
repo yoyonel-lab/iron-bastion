@@ -6,7 +6,7 @@ import { resolveCloudMode } from '../core/cloudBudgets.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterUniforms.js';
-import { syncWaterlineUniforms } from './surfaceFxShader.js';
+import { syncRiverMistUniforms, syncWaterlineUniforms } from './surfaceFxShader.js';
 import { SHARED_CLOUD_UNIFORMS, CLOUD_PANO_SKY_GLSL } from './cloudSky.js';
 import { buildOceanSurfaceGeometry, createOceanEnvironment, syncOceanMeshDetail } from './environmentWater.js';
 
@@ -298,6 +298,7 @@ export function createEnvironment(
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = jungleMix;
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     syncWaterlineUniforms(plateauY);
+    syncRiverMistUniforms(jungleMix, plateauY);
     if (scene.fog) scene.fog.color.copy(fogC[0]).lerp(fogC[1], canyonMix).lerp(fogC[2], jungleMix);
     syncWaterShaderUniforms(
       oceanUniforms.uTime.value,

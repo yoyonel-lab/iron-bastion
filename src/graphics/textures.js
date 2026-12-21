@@ -17,6 +17,8 @@ export {
   hydratePhotogrammetryCanyonTextures,
   hydratePhotogrammetryBarkTextures,
   hydratePhotogrammetryMossRockTextures,
+  hydratePhotogrammetryTinRoofTextures,
+  hydratePhotogrammetryWoodTextures,
   hydratePhotogrammetryBridgeStoneTextures,
   hydrateGRingPbrTextures,
   hydrateArwingMechanicalPbr,

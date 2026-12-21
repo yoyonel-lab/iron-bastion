@@ -11,6 +11,8 @@ export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'bridge_s2',
   'bark_s3',
   'mossrock_s3',
+  'tinroof_s3',
+  'wood_s3',
 ]);
 
 export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = {}) {
@@ -264,6 +266,32 @@ export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts)
       texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
       aoIntensity: 0.85,
       label: 'mossrock',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'tinroof_s3',
+      texKeys: ['tinRoofS3AlbedoMap', 'tinRoofS3NormalMap', 'tinRoofS3OrmhMap', 'tinRoofS3HeightMap'],
+      aoIntensity: 0.88,
+      label: 'tinroof',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'wood_s3',
+      texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
+      aoIntensity: 0.88,
+      label: 'wood',
     },
     opts
   );

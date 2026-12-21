@@ -20,6 +20,8 @@ import {
   createMaterialLibrary,
   rebindSector3MaterialTextures,
   SHARED_RELIEF_UNIFORMS,
+  SHARED_RIVER_MIST_UNIFORMS,
+  syncRiverMistUniforms,
 } from '../src/graphics/materials.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { initGraphicsAssets } from '../src/graphics/graphicsAssetsInit.js';
@@ -79,16 +81,19 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
     uniforms: {},
     vertexShader: '#include <common>\n#include <uv_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <fog_fragment>',
   };
   mats.reliefRockMat.onBeforeCompile(mockShader);
 
   assert.equal(mats.reliefRockMat.defines.USE_RELIEF, 1);
   assert.equal(mockShader.uniforms.uParallaxScale, sharedScale);
   assertSameRef(mockShader.uniforms.uReliefHeightMap.value, textures.rockHeightMap);
+  assertSameRef(mockShader.uniforms.uRiverMistParams, SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams);
   assert.ok(mockShader.vertexShader.includes('vReliefUv = uv;'));
   assert.ok(mockShader.vertexShader.includes('vReliefFade'));
   assert.ok(mockShader.vertexShader.includes('vHorizonDist'));
+  assert.ok(mockShader.vertexShader.includes('vRiverMistWPos'));
+  assert.ok(mockShader.fragmentShader.includes('uRiverMistParams'));
   assert.ok(mockShader.fragmentShader.includes('traceReliefUv'));
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
   assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,hLod).r'));
@@ -662,9 +667,21 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].visible, true);
   assert.equal(vistaRings[2].position.y, 14.0);
   assert.equal(vistaRings[2].material.transparent, true);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.28) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 14.0);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.z - 4.4) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.w, 30.0);
 
   updateBiome(0.0, 1.0, 14.0);
   assert.equal(getActivePmremBiome(), 3);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.56) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 14.0);
+
+  syncRiverMistUniforms(1.0, 0);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.56) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 0.0);
+  syncRiverMistUniforms(0.0, 0);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x, 0.0);
   disposePmrem();
   assert.equal(vistaRings[0].visible, false);
   assert.equal(vistaRings[1].visible, false);
@@ -1031,13 +1048,16 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.syncSectorPhotogrammetry(3), false, 'repeat S3 transition is a no-op');
     assets.hydrateDeferredTextures();
     let s3Disposed = 0;
-    for (const k of ['barkS3AlbedoMap', 'mossRockS3AlbedoMap']) {
+    for (const k of ['barkS3AlbedoMap', 'mossRockS3AlbedoMap', 'tinRoofS3AlbedoMap', 'woodS3AlbedoMap']) {
       assets.textures[k] = { dispose: () => s3Disposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(1), true, 'returning to S1 disposes S3 and re-hydrates S1');
-    assert.equal(s3Disposed, 2);
+    assert.equal(s3Disposed, 4);
     assertSameRef(assets.materials.jungleTrunkMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.jungleMossRockMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.thatchRoofMat.map, assets.textures.barkMap);
+    assertSameRef(assets.materials.woodPlankMat.map, assets.textures.barkMap);
+    assertSameRef(assets.materials.raftPlankMat.map, assets.textures.barkMap);
     assert.equal(assets.syncSectorPhotogrammetry(1), false, 'repeat S1 call is a no-op');
     assert.equal(assets.syncSectorPhotogrammetry(99), false, 'unknown sector falls back to S1');
     assert.equal(assets.hydrateCanyonPhotogrammetry(), false, 'S2 hydrate gated off while in S1');

@@ -25,7 +25,9 @@ export {
 export {
   SHARED_HORIZON_UNIFORMS,
   SHARED_WATERLINE_UNIFORMS,
+  SHARED_RIVER_MIST_UNIFORMS,
   syncWaterlineUniforms,
+  syncRiverMistUniforms,
   applyHorizonDissolve,
 } from './surfaceFxShader.js';
 
@@ -118,8 +120,8 @@ const PBR_SPECS = [
   ['tropicalFlowerMat', 'tropicalFlower', null, 0.55, 0.05, 0, 'tropicalFlowerEmissive', 0, 0, 1, 3, null],
   ['jungleEarthMat', 'jungleEarth', 'foliageNoRough', 0.94, 0.02, 0.85, 'jungleEarthEmissive', 0, 1, 1, 3, null],
   ['jungleGrassMat', 'jungleGrass', 'foliageNoRough', 0.88, 0.02, 0.82, 'jungleGrassEmissive', 0, 0, 1, 3, null],
-  ['woodPlankMat', 'woodPlank', 'barkNoRough', 0.86, 0.03, 0.88, 'woodPlankEmissive', 0, 1, 1, 3, null],
-  ['thatchRoofMat', 'thatchRoof', 'barkNoRough', 0.92, 0.01, 0.9, 'thatchRoofEmissive', 0, 0, 1, 3, null],
+  ['woodPlankMat', 'woodPlank', 'bark', 0.88, 0.03, 0.9, 'woodPlankEmissive', 1, 1, 1, 3, 'wood_s3'],
+  ['thatchRoofMat', 'thatchRoof', 'bark', 0.84, 0.24, 0.92, 'thatchRoofEmissive', 1, 0, 1, 3, 'tinroof_s3'],
   ['cabinDarkMat', 'cabinDark', null, 0.95, 0.0, 0, null, 0, 0, 1, 3, null],
   ['boaArmorMat', 'boaArmor', 'boa', 0.56, 0.58, 0.92, null, 1, 1, 0, 3, null],
   ['boaSaddleMat', 'boaSaddle', 'boa', 0.48, 0.7, 0.9, null, 1, 1, 0, 3, null],
@@ -173,7 +175,7 @@ const PBR_SPECS = [
   ['carbetGrassMat', 'jungleGrass', 'foliageNoRough', 0.88, 0.02, 0.82, 'jungleGrassEmissive', 0, 0, 1, 3, null],
   ['carbetTrunkMat', 'jungleTrunk', 'bark', 0.96, 0.03, 0.92, null, 1, 1, 1, 3, 'bark_s3'],
   ['raftTrunkMat', 'jungleTrunk', 'bark', 0.96, 0.03, 0.92, null, 1, 1, 1, 3, 'bark_s3'],
-  ['raftPlankMat', 'woodPlank', 'barkNoRough', 0.86, 0.03, 0.88, 'woodPlankEmissive', 0, 1, 1, 3, null],
+  ['raftPlankMat', 'woodPlank', 'bark', 0.88, 0.03, 0.9, 'woodPlankEmissive', 1, 1, 1, 3, 'wood_s3'],
   ['raftThatchMat', 'thatchRoof', 'barkNoRough', 0.92, 0.01, 0.9, 'thatchRoofEmissive', 0, 0, 1, 3, null],
   ['raftDarkMat', 'cabinDark', null, 0.95, 0.0, 0, null, 0, 0, 1, 3, null],
   [
@@ -274,6 +276,8 @@ const mkTexSet = (map, normalMap, aoMap, roughnessMap, h) => ({ map, normalMap, 
 
 const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.62 };
 const BARK_EXTRA = { normalScale: [1.5, 1.5], pomScaleMult: 1.5, envMapIntensity: 0.62 };
+const WOOD_PLANK_EXTRA = { normalScale: [1.45, 1.45], pomScaleMult: 1.3, envMapIntensity: 0.52 };
+const TIN_ROOF_EXTRA = { normalScale: [1.75, 1.75], pomScaleMult: 1.4, envMapIntensity: 0.54 };
 const MOSS_ROCK_EXTRA = {
   normalScale: [1.45, 1.45],
   pomScaleMult: 1.5,
@@ -327,8 +331,8 @@ const PBR_EXTRAS = {
   jungleMossRockMat: MOSS_ROCK_EXTRA,
   jungleEarthMat: MATTE_ORGANIC_EXTRA,
   jungleGrassMat: MATTE_ORGANIC_EXTRA,
-  woodPlankMat: MATTE_ORGANIC_EXTRA,
-  thatchRoofMat: MATTE_ORGANIC_EXTRA,
+  woodPlankMat: WOOD_PLANK_EXTRA,
+  thatchRoofMat: TIN_ROOF_EXTRA,
   isletEarthMat: MATTE_ORGANIC_EXTRA,
   isletGrassMat: MATTE_ORGANIC_EXTRA,
   isletTrunkMat: BARK_EXTRA,
@@ -339,7 +343,7 @@ const PBR_EXTRAS = {
   carbetGrassMat: MATTE_ORGANIC_EXTRA,
   carbetTrunkMat: BARK_EXTRA,
   raftTrunkMat: BARK_EXTRA,
-  raftPlankMat: MATTE_ORGANIC_EXTRA,
+  raftPlankMat: WOOD_PLANK_EXTRA,
   raftThatchMat: MATTE_ORGANIC_EXTRA,
   archCanopyDeepMat: MATTE_ORGANIC_EXTRA,
   archCanopyMidMat: MATTE_ORGANIC_EXTRA,
@@ -465,7 +469,7 @@ export function rebindSector3MaterialTextures(mats, t) {
   };
   bindGroup(getMatKeysBySector(3, 'foliage'), t.foliageMap, t.foliageNormalMap, fO, fO, t.foliageHeightMap);
   bindGroup(getMatKeysBySector(3, 'foliageNoRough'), t.foliageMap, t.foliageNormalMap, fO);
-  bindGroup(getMatKeysByPack('bark_s3'), t.barkMap, null, bO, bO, t.barkHeightMap);
+  bindGroup(getMatKeysBySector(3, 'bark'), t.barkMap, null, bO, bO, t.barkHeightMap);
   bindGroup(getMatKeysBySector(3, 'barkNoRough'), t.barkMap, null, bO);
   bindGroup(getMatKeysBySector(3, 'boa'), t.boaScaleMap, t.boaScaleNormalMap, boaO, boaO, t.boaScaleHeightMap);
   return true;

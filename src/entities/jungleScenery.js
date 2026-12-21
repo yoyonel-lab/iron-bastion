@@ -29,6 +29,8 @@ import {
   getJungleBankBakedAoGeometries,
   createJungleBank,
   createJungleBankReflectionProxy,
+  createJungleShoreWall,
+  createJungleShoreWallReflectionProxy,
   getFloodedSnagsBakedAoGeometries,
   createFloodedSnags,
   getJungleIsletBakedAoGeometries,
@@ -38,6 +40,8 @@ import {
 import {
   getRiversideCarbetBakedAoGeometries,
   createRiversideCarbet,
+  createJungleTreehouse,
+  createFloatingLilyPatch,
   getRiverRaftBakedAoGeometries,
   createRiverRaft,
   getJungleArchBakedAoGeometries,
@@ -48,6 +52,8 @@ export {
   getJungleBankBakedAoGeometries,
   createJungleBank,
   createJungleBankReflectionProxy,
+  createJungleShoreWall,
+  createJungleShoreWallReflectionProxy,
   getFloodedSnagsBakedAoGeometries,
   createFloodedSnags,
   getJungleIsletBakedAoGeometries,
@@ -55,6 +61,8 @@ export {
   createJungleIsletReflectionProxy,
   getRiversideCarbetBakedAoGeometries,
   createRiversideCarbet,
+  createJungleTreehouse,
+  createFloatingLilyPatch,
   getRiverRaftBakedAoGeometries,
   createRiverRaft,
   getJungleArchBakedAoGeometries,
@@ -262,6 +270,56 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   return g;
 }
 
+const HERO_ZONES_Z = [
+  [-40, -1],
+  [-94, 1],
+  [-148, -1],
+  [-202, 1],
+  [-256, -1],
+  [-310, 1],
+  [-92, -1],
+  [-206, 1],
+  [-312, -1],
+  [-115, -1],
+  [-115, 1],
+  [-265, -1],
+  [-265, 1],
+];
+const isNearJungleHero = (s, z, pad) => HERO_ZONES_Z.some(([hz, hs]) => hs === s && Math.abs(z - hz) < pad);
+
+function populateJungleDecor(pushInst, b, side, tau) {
+  for (let i = 0; i < 36; i++) {
+    const s = side(i);
+    const v = (i >> 1) % 2;
+    const z = -10 - i * 9.6;
+    const x = s * (21.5 + (i % 3) * 1.2 + (isNearJungleHero(s, z, 14.0) ? 12.5 : 0));
+    const jitter = ((i % 3) - 1) * 0.12;
+    const baseRot = s < 0 ? 0.08 : Math.PI - 0.08;
+    const rotY = baseRot + (v === 0 ? Math.PI : 0) + jitter;
+    pushInst(b.shoreWall[v], x, z, 'junglebank', 1.18 + (i % 3) * 0.12, rotY, { type: 'junglebank' });
+  }
+  for (let i = 0; i < 3; i++) {
+    const s = side(i);
+    pushInst(b.treehouse, s * 23.5, [-92, -206, -312][i], 'junglebank', 1.05, s < 0 ? 0.25 : Math.PI - 0.25, {
+      type: 'junglebank',
+    });
+  }
+  for (let i = 0; i < 28; i++) {
+    const s = side(i);
+    pushInst(
+      b.lilies,
+      s * (9.2 + (i % 4) * 1.05),
+      -18 - i * 11.8,
+      'lilies',
+      0.9 + (i % 3) * 0.16,
+      (i * 1.45) % tau,
+      {
+        type: 'lilies',
+      }
+    );
+  }
+}
+
 /** Populates the Level 3 Guiana/Amazonia corridor using instanced LOD0/LOD1 batches. */
 export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuManager = null) {
   const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
@@ -269,15 +327,26 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     Object.assign(lodSys.registerInstancedGroup(tpl, cap), { reflectionTemplateGroup: refl });
   const b = {
     inner: [0, 1].map((v) =>
-      withRefl(createJungleBank(mats, v, false), 12, createJungleBankReflectionProxy(mats, v, false))
+      withRefl(createJungleBank(mats, v, false), 16, createJungleBankReflectionProxy(mats, v, false))
     ),
     outer: [1, 2].map((v) =>
-      withRefl(createJungleBank(mats, v, true), 6, createJungleBankReflectionProxy(mats, v, true))
+      withRefl(createJungleBank(mats, v, true), 10, createJungleBankReflectionProxy(mats, v, true))
+    ),
+    shoreWall: [0, 1].map((v) =>
+      withRefl(createJungleShoreWall(mats, v), 18, createJungleShoreWallReflectionProxy(mats, v))
     ),
     carbet: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), 6),
     raft: [0, 1].map((v) => lodSys.registerInstancedGroup(createRiverRaft(mats, v), 3)),
     islet: withRefl(createJungleIslet(mats, 0), 5, createJungleIsletReflectionProxy(mats, 0)),
     snag: lodSys.registerInstancedGroup(createFloodedSnags(mats, 0), 5),
+    treehouse: lodSys.registerInstancedGroup(createJungleTreehouse(mats), 3),
+    lilies: withRefl(
+      createFloatingLilyPatch(mats, 0),
+      28,
+      freezeStaticMatrices(
+        addM(new THREE.Group(), mats.jungleGrassMat, [ico(1.6, 0).scale(1.1, 0.08, 1.1), [0, 0.08, 0]])
+      )
+    ),
     arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), 2),
   };
   const pushInst = (batch, x, z, kind, sc, rotY, ud) =>
@@ -291,14 +360,28 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     if (batch) batch.slots.push(item);
   };
   const [tau, side] = [Math.PI * 2, (i) => (i % 2 === 0 ? -1 : 1)];
-  for (let i = 0; i < 24; i++)
-    pushInst(b.inner[i % 2], side(i) * (30 + ((i * 5) % 9)), -18 - i * 14, 'junglebank', 1.3, (i * 0.85) % tau, {
-      type: 'junglebank',
-    });
-  for (let i = 0; i < 12; i++)
-    pushInst(b.outer[i % 2], side(i) * (56 + ((i * 7) % 14)), -25 - i * 28, 'junglebank', 1.68, (i * 1.3) % tau, {
-      type: 'junglebank',
-    });
+  for (let i = 0; i < 32; i++) {
+    const [s, z] = [side(i), -14 - i * 10.8];
+    pushInst(
+      b.inner[i % 2],
+      s * (26.5 + ((i * 5) % 7) + (isNearJungleHero(s, z, 12.5) ? 9.0 : 0)),
+      z,
+      'junglebank',
+      1.32 + (i % 3) * 0.08,
+      (i * 0.85) % tau,
+      { type: 'junglebank' }
+    );
+  }
+  for (let i = 0; i < 20; i++)
+    pushInst(
+      b.outer[i % 2],
+      side(i) * (41 + ((i * 7) % 11)),
+      -18 - i * 17.5,
+      'junglebank',
+      1.78 + (i % 3) * 0.12,
+      (i * 1.3) % tau,
+      { type: 'junglebank' }
+    );
   for (let i = 0; i < 6; i++) {
     const s = side(i);
     pushInst(b.carbet, s * (21 + (i % 2) * 1.8), -40 - i * 54, 'carbet', 1.2, s < 0 ? 0.22 : Math.PI - 0.22, {
@@ -328,6 +411,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
       type: 'snag',
       height: 11 + (i % 3) * 3.5,
     });
+  populateJungleDecor(pushInst, b, side, tau);
   for (const az of [-115, -265]) pushHero(createJungleArch(mats), 14, az, 'junglearch', b.arch);
   const wfMat = gpuManager?.getOrCreateMaterial
     ? gpuManager.getOrCreateMaterial('s3-waterfall-chute-v1', createWaterfallMaterial, {

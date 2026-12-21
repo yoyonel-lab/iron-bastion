@@ -66,6 +66,18 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       hydrate: Tex.hydratePhotogrammetryMossRockTextures,
       fb: 'rock',
     },
+    {
+      prefix: 'tinroof_s3',
+      texKeys: ['tinRoofS3AlbedoMap', 'tinRoofS3NormalMap', 'tinRoofS3OrmhMap', 'tinRoofS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryTinRoofTextures,
+      fb: 'bark',
+    },
+    {
+      prefix: 'wood_s3',
+      texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryWoodTextures,
+      fb: 'bark',
+    },
   ]),
 });
 
