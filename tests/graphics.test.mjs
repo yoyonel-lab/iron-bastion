@@ -886,6 +886,26 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   );
   assert.equal(staleDisposed, 3);
 
+  // Direct double-hydration dispose-on-overwrite check
+  let overwrittenDisposed = 0;
+  for (const k of ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap']) {
+    const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+    const origDispose = tex.dispose.bind(tex);
+    tex.dispose = () => {
+      overwrittenDisposed++;
+      origDispose();
+    };
+    textures[k] = tex;
+  }
+  const overwriteLoader = {
+    load(_url, onLoad) {
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(await hydratePhotogrammetryRockTextures(textures, mats, { loader: overwriteLoader }), true);
+  assert.equal(overwrittenDisposed, 4);
+  assertSameRef(mats.reliefRockMat.map, textures.rockS1AlbedoMap);
+
   // Oil Rig PBR hydration (oilRigMat + canyonBridgeStoneMat): headless no-op, success, and failure paths
   assert.equal(await hydratePhotogrammetryOilRigTextures(textures, mats), false);
   const rigUrls = [];
@@ -1024,5 +1044,66 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.hydrateJunglePhotogrammetry(), false, 'S3 hydrate gated off while in S1');
   } finally {
     globalThis.window = prevWin;
+  }
+});
+
+test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen', async () => {
+  const prevWin = globalThis.window;
+  const prevImage = globalThis.Image;
+  const prevLoad = THREE.TextureLoader.prototype.load;
+  try {
+    globalThis.window = { innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1 };
+    globalThis.Image = function () {};
+    const pending = [];
+    THREE.TextureLoader.prototype.load = function (url, onLoad) {
+      pending.push({ url, onLoad });
+    };
+
+    const renderer = { getContext: () => ({ getParameter: () => 0, getExtension: () => null }) };
+    const assets = initGraphicsAssets(renderer, { preset: 'HIGH', pomMode: 1 }, {}, true);
+    const gen0 = pending.splice(0);
+    const gen0Rocks = gen0.filter((e) => e.url.includes('rock_s1'));
+    assert.equal(gen0Rocks.length, 6);
+
+    assets.syncSectorPhotogrammetry(2);
+    const gen1 = pending.splice(0);
+    assert.equal(gen1.length, 6);
+
+    assets.syncSectorPhotogrammetry(1);
+    const gen2 = pending.splice(0);
+    assert.equal(gen2.length, 6);
+
+    async function resolveBatch(entries) {
+      let disposedCount = 0;
+      for (const entry of entries) {
+        const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+        const orig = tex.dispose.bind(tex);
+        tex.dispose = () => {
+          disposedCount++;
+          orig();
+        };
+        entry.onLoad(tex);
+      }
+      await new Promise((r) => setImmediate(r));
+      return disposedCount;
+    }
+
+    const d0 = await resolveBatch(gen0Rocks);
+    assert.equal(d0, 6);
+    assert.equal(assets.textures.rockS1AlbedoMap, null);
+    assert.equal(assets.textures.rockS1DarkAlbedoMap, null);
+
+    const d1 = await resolveBatch(gen1);
+    assert.equal(d1, 6);
+    assert.equal(assets.textures.rockS2AlbedoMap, null);
+
+    const d2 = await resolveBatch(gen2);
+    assert.equal(d2, 0);
+    assertSameRef(assets.textures.rockS1AlbedoMap, assets.materials.reliefRockMat.map);
+    assertSameRef(assets.textures.rockS1DarkAlbedoMap, assets.materials.reliefRockDarkMat.map);
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.Image = prevImage;
+    THREE.TextureLoader.prototype.load = prevLoad;
   }
 });

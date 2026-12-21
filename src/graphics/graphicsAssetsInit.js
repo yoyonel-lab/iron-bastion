@@ -90,12 +90,14 @@ function buildPackFallback(textures, kind) {
 function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
   let activeSector = 1;
+  let sectorGen = 0;
   const hydrated = { 1: false, 2: false, 3: false };
   const hydrateSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
     if (!specs || hydrated[sector]) return false;
     hydrated[sector] = true;
-    const opts = { ...pOpts, isStale: () => activeSector !== sector };
+    const gen = sectorGen;
+    const opts = { ...pOpts, isStale: () => sectorGen !== gen };
     for (const s of specs) s.hydrate(textures, materials, opts);
     return true;
   };
@@ -116,7 +118,10 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   hydrateSectorPacks(1);
   const syncSectorPhotogrammetry = (level) => {
     const target = SECTOR_PHOTO_SPECS[level] ? level : 1;
-    activeSector = target;
+    if (target !== activeSector) {
+      activeSector = target;
+      sectorGen += 1;
+    }
     let changed = false;
     for (const sec of [1, 2, 3]) {
       if (sec !== target && disposeSectorPacks(sec)) changed = true;

@@ -33,6 +33,17 @@ export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = 
   });
 }
 
+function disposeReplacedSlotTextures(textures, texKeys, nextTextures) {
+  const seen = new Set(nextTextures);
+  for (const key of texKeys) {
+    const prev = textures[key];
+    if (!prev || seen.has(prev)) continue;
+    seen.add(prev);
+    prev.dispose?.();
+    textures[key] = null;
+  }
+}
+
 async function hydratePbrTriple(
   textures,
   materials,
@@ -82,16 +93,15 @@ async function hydratePbrTriple(
   });
   mat.color.setHex(0xffffff);
   const heightSlot = texKeys[3] || null;
-  if (mat.userData?.reliefHeightUniform || heightSlot) {
-    const heightR8 = extractHeightR8FromTexture(ormh);
-    if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
-    if (textures && heightSlot && heightR8) textures[heightSlot] = heightR8;
-  }
+  const heightR8 = mat.userData?.reliefHeightUniform || heightSlot ? extractHeightR8FromTexture(ormh) : null;
+  if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
   mat.needsUpdate = true;
   if (textures) {
+    disposeReplacedSlotTextures(textures, texKeys, [albedo, normal, ormh, heightR8]);
     textures[texKeys[0]] = albedo;
     textures[texKeys[1]] = normal;
     textures[texKeys[2]] = ormh;
+    if (heightSlot && heightR8) textures[heightSlot] = heightR8;
   }
   return true;
 }
