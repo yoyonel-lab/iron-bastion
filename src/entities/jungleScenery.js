@@ -36,6 +36,7 @@ import {
   createJungleIsletReflectionProxy,
 } from './jungleFlora.js';
 import {
+  buildBossBasinFoliageGeo,
   createJungleFoliageWall,
   createJungleFoliageCanopy,
   createJungleFoliageReflectionProxy,
@@ -218,7 +219,7 @@ export function createWaterfallPlateau(m, oceanMat = null, sharedWfMat = null) {
   return g;
 }
 
-/** Distant monumental Guiana waterfall backdrop framing the Level 3 Mecha-Boa Boss arena. */
+/** Distant monumental Guiana waterfall backdrop & lush riverbank amphitheater framing the Level 3 Boss arena. */
 export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   const g = addGroup(null, [0, 0, -148]);
   g.visible = false;
@@ -226,6 +227,40 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   const buttress = perturbCanopy(cyl(7.5, 12.5, h + 1.5, 7, 2), 0.22, 0.35);
   const ledge = perturbCanopy(box(28, 11, 14, 3, 2, 2), 0.18, 0.4);
   const crown = perturbCanopy(ico(7.2, 1), 0.24, 0.65).scale(1.5, 0.48, 1.35);
+  const shoreRock = perturbCanopy(ico(3.2, 0), 0.28, 0.35).scale(1.4, 0.68, 1.6);
+  const driftLog = cyl(0.26, 0.42, 6.2, 5, 1);
+  const shoreRocks = [];
+  const shoreLogs = [];
+  const shoreLilies = [];
+  const shoreFlowers = [];
+  const lilyPad = cyl(1.3, 1.2, 0.08, 7, 1);
+  const lotus = ico(0.3, 0).scale(1.1, 0.65, 1.1);
+  for (let i = 0; i < 12; i++) {
+    const s = i % 2 === 0 ? -1 : 1;
+    const z = 14 + i * 10.6;
+    const rx = s * (21.5 + (i % 3) * 2.4);
+    shoreRocks.push([shoreRock, [rx, 0.45 + (i % 2) * 0.4, z], [0, i * 1.1, 0]]);
+    if (i % 2 === 0) {
+      shoreLogs.push([driftLog, [s * 18.8, 0.42, z + 3.2], [Math.PI * 0.46, i * 0.7, s * 0.35]]);
+    }
+    const lx = s * (12.8 + (i % 4) * 1.35);
+    const lz = z - 2.0 + (i % 3) * 2.4;
+    shoreLilies.push([lilyPad, [lx, 0.09, lz]], [lilyPad, [lx + s * 1.8, 0.09, lz + 1.6]]);
+    if (i % 2 === 0) shoreFlowers.push([lotus, [lx + s * 0.7, 0.27, lz + 0.5]]);
+  }
+  // Weathered stilt hut & wooden jetty tucked into right basin cove (z_world ~ -60, zero hitbox)
+  const hutPost = cyl(0.18, 0.22, 3.8, 5, 1);
+  const hutDeck = applyMetricBoxUvs(box(6.8, 0.3, 5.4), 1.8);
+  const hutWall = applyMetricBoxUvs(box(4.8, 2.3, 4.2), 1.8);
+  const hutRoof = applyMetricBoxUvs(box(6.8, 0.24, 5.8), 1.85);
+  const pirogueHull = applyMetricBoxUvs(box(1.5, 0.45, 5.2), 1.8);
+  const [hx, hz] = [23.2, 88];
+  const shoreMound = perturbCanopy(ico(6.2, 0), 0.24, 0.35).scale(1.65, 0.28, 2.35);
+  const shoreMounds = [];
+  for (let i = 0; i < 10; i++) {
+    const s = i % 2 === 0 ? -1 : 1;
+    shoreMounds.push([shoreMound, [s * (26.5 + (i % 3) * 3.5), -0.45, 18 + i * 12.2], [0, i * 0.8, 0]]);
+  }
   addM(
     g,
     m.jungleMossRockMat,
@@ -234,8 +269,33 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
     ...sym2(buttress, [25, h * 0.5 - 1, 6.2]),
     ...sym2(buttress, [46, h * 0.46, 8.5]),
     [ledge, [-35, 16, 8.2]],
-    [ledge, [35, 14, 8.2]]
+    [ledge, [35, 14, 8.2]],
+    ...shoreRocks
   );
+  const logsMesh = addM(g, m.jungleTrunkMat, ...shoreLogs);
+  addM(
+    g,
+    m.jungleTrunkMat,
+    [hutPost, [hx - 2.4, 1.8, hz - 2.0]],
+    [hutPost, [hx + 2.4, 1.8, hz - 2.0]],
+    [hutPost, [hx - 2.4, 1.8, hz + 2.0]],
+    [hutPost, [hx + 2.4, 1.8, hz + 2.0]]
+  );
+  addM(
+    g,
+    m.woodPlankMat,
+    [hutDeck, [hx - 0.6, 2.15, hz]],
+    [hutWall, [hx + 0.4, 3.45, hz]],
+    [pirogueHull, [-16.2, 0.22, 104], [0, 0.26, 0]]
+  );
+  addM(g, m.thatchRoofMat, [hutRoof, [hx + 0.2, 4.95, hz], [0, 0, -0.18]]);
+  for (const lowMesh of [
+    logsMesh,
+    addM(g, m.jungleEarthMat, ...shoreMounds),
+    addM(g, m.jungleGrassMat, ...shoreLilies),
+    addM(g, m.tropicalFlowerMat, ...shoreFlowers),
+  ])
+    lowMesh.userData.reflectionExclude = true;
   addM(
     g,
     m.jungleCanopyDeepMat,
@@ -269,27 +329,33 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   const mistInst = buildInstancedMist(mistSpecs, m.jungleMistMat, 5);
   g.add(mistInst);
   g.userData = { type: 'bossbackdrop', waterfallMat, mistInst, mistSpecs };
-  freezeStaticMatrices(g, [mistInst]);
   bakeJungleAO(g, 8.5, 1.35, 0.42, 4.0, 0.42);
+  const basinFoliage = addPart(g, buildBossBasinFoliageGeo(1337), m.jungleFoliageCardMat);
+  basinFoliage.userData.shadowCaster = false;
+  basinFoliage.frustumCulled = false;
+  freezeStaticMatrices(g, [mistInst]);
+  [shoreRock, shoreMound, driftLog, lilyPad, lotus, hutPost, hutDeck, hutWall, hutRoof, pirogueHull].forEach((x) =>
+    x.dispose()
+  );
   return g;
 }
 
 // Hard-structure exclusion footprints (z, side, halfZ): carbets, treehouses, Mayan arch pillars.
 // Ensures zero botanical foliage cards or branches ever intersect wood, tin roofs, decks, or stone arches.
 const HARD_STRUCTURE_EXCLUSIONS = [
-  [-40, -1, 12.0],
-  [-94, 1, 12.0],
-  [-148, -1, 12.0],
-  [-202, 1, 12.0],
-  [-256, -1, 12.0],
-  [-310, 1, 12.0],
-  [-92, -1, 11.5],
-  [-206, 1, 11.5],
-  [-312, -1, 11.5],
-  [-115, -1, 10.5],
-  [-115, 1, 10.5],
-  [-265, -1, 10.5],
-  [-265, 1, 10.5],
+  [-40, -1, 15.5],
+  [-94, 1, 15.5],
+  [-148, -1, 15.5],
+  [-202, 1, 15.5],
+  [-256, -1, 15.5],
+  [-310, 1, 15.5],
+  [-92, -1, 14.5],
+  [-206, 1, 14.5],
+  [-312, -1, 14.5],
+  [-115, -1, 12.0],
+  [-115, 1, 12.0],
+  [-265, -1, 12.0],
+  [-265, 1, 12.0],
 ];
 const isNearJungleHero = (s, z, pad) =>
   HARD_STRUCTURE_EXCLUSIONS.some(([hz, hs, ez]) => hs === s && Math.abs(z - hz) < (pad ?? ez));
@@ -301,7 +367,7 @@ function populateJungleDecor(pushInst, b, side, tau) {
     const z = -6 - (i / 36) * 354 + Math.sin(i * 2.3) * 2.6;
     const nearHard = isNearJungleHero(s, z);
     const v = (i * 7 + (i >> 2)) % 3;
-    const x = s * (nearHard ? 32.5 + (i % 3) * 1.1 : 17.6 + ((i * 5) % 4) * 0.65);
+    const x = s * (nearHard ? 37.5 + (i % 3) * 1.1 : 17.6 + ((i * 5) % 4) * 0.65);
     const rotY = (s > 0 ? 0 : Math.PI) + ((i % 7) - 3) * 0.14;
     const sc = (nearHard ? 1.24 : 1.12) + ((i * 3) % 5) * 0.08;
     pushInst(b.foliageWall[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
@@ -309,9 +375,9 @@ function populateJungleDecor(pushInst, b, side, tau) {
   for (let i = 0; i < 24; i++) {
     const s = side(i);
     const z = -11 - (i / 24) * 350 + Math.cos(i * 1.9) * 2.8;
-    const nearHard = isNearJungleHero(s, z, 13.0);
+    const nearHard = isNearJungleHero(s, z, 16.0);
     const v = (i * 5 + (i >> 1)) % 3;
-    const x = s * (nearHard ? 33.5 + (i % 3) * 1.2 : 21.4 + ((i * 7) % 4) * 0.9);
+    const x = s * (nearHard ? 38.5 + (i % 3) * 1.2 : 21.4 + ((i * 7) % 4) * 0.9);
     const rotY = (i * 2.39996) % tau;
     const sc = 1.08 + ((i * 3) % 4) * 0.09;
     pushInst(b.foliageCanopy[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
@@ -383,7 +449,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     const [s, z] = [side(i), -14 - i * 10.8];
     pushInst(
       b.inner[i % 2],
-      s * (26.5 + ((i * 5) % 7) + (isNearJungleHero(s, z, 12.5) ? 9.0 : 0)),
+      s * (26.5 + ((i * 5) % 7) + (isNearJungleHero(s, z, 14.5) ? 10.5 : 0)),
       z,
       'junglebank',
       1.32 + (i % 3) * 0.08,

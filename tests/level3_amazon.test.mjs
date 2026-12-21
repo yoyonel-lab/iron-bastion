@@ -81,12 +81,12 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
     uniforms: {},
     vertexShader: '#include <common>\n#include <begin_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
   };
   mats.jungleFoliageCardMat.onBeforeCompile(folShader);
-  assert.ok(folShader.vertexShader.includes('uFoliageScrollZ'));
-  assert.ok(folShader.fragmentShader.includes('_fBack'));
-  assert.equal(mats.jungleFoliageCardMat.customProgramCacheKey(), 's3-foliage-cards-v1');
+  assert.ok(folShader.vertexShader.includes('uFoliageScrollZ') && folShader.vertexShader.includes('vLgWPos'));
+  assert.ok(folShader.fragmentShader.includes('_fBack') && folShader.fragmentShader.includes('evalGiDebugColor'));
+  assert.equal(mats.jungleFoliageCardMat.customProgramCacheKey(), 's3-foliage-cards-v2');
   const carbet = createRiversideCarbet(mats, 0);
   const raft = createRiverRaft(mats, 0);
   const pirogue = createRiverRaft(mats, 1);
@@ -114,6 +114,11 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
   assert.equal(backdrop.userData.type, 'bossbackdrop');
   assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  assert.ok(
+    backdrop.children.some(
+      (c) => c.isMesh && c.material === mats.jungleFoliageCardMat && c.userData.shadowCaster === false
+    )
+  );
   const mistShader = {
     uniforms: {},
     vertexShader: '#include <common>\n#include <project_vertex>',

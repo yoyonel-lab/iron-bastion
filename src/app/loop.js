@@ -265,7 +265,7 @@ export function createGameLoop(cfg) {
     advanceWaterSwellTime(effRenderDt, settings);
     skyUniforms.uTime.value = oceanUniforms.uTime.value = effShaderTime;
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
-    updateBiome(biomeMix, jungleMix, state.plateauY || 0);
+    updateBiome(biomeMix, jungleMix, state.plateauY || 0, state.fsm?.activePhase || 1);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import { getMatKeysByPack } from './materials.js';
+import { bindParallaxAtlas } from './parallaxCurtains.js';
 
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',
@@ -236,6 +237,42 @@ export async function hydratePhotogrammetryFoliageAtlas(
   if (textures) {
     disposeReplacedSlotTextures(textures, ['foliageS3AtlasMap'], [atlas]);
     textures.foliageS3AtlasMap = atlas;
+  }
+  return true;
+}
+
+/** Lazy-hydrates a biome 2.5D double-parallax RGBA curtain atlas (1024² full / 512² -lite). */
+export async function hydratePhotogrammetryParallaxAtlas(
+  textures,
+  _materials,
+  {
+    sector = 3,
+    prefix = 'parallax_s3',
+    texKey = 'parallaxS3AtlasMap',
+    useLite = false,
+    url = null,
+    baseUrl = 'assets/textures/',
+    anisotropy = 4,
+    loader = null,
+    isStale = null,
+  } = {}
+) {
+  if (!loader && typeof Image === 'undefined') return false;
+  const texUrl = url || `${baseUrl}${prefix}_atlas${useLite ? '-lite' : ''}.webp`;
+  const texLoader = loader || new THREE.TextureLoader();
+  const atlas = await loadWebpTexture(texLoader, texUrl, { srgb: true, anisotropy, clamp: true });
+  if (isStale?.()) {
+    atlas?.dispose?.();
+    return false;
+  }
+  if (!atlas) {
+    console.warn('[textures] Parallax curtain atlas hydration failed', texUrl);
+    return false;
+  }
+  bindParallaxAtlas(sector, atlas);
+  if (textures) {
+    disposeReplacedSlotTextures(textures, [texKey], [atlas]);
+    textures[texKey] = atlas;
   }
   return true;
 }

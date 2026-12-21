@@ -240,6 +240,7 @@ export function createGraphicEngine(cfg) {
   let boundArwing = null;
   let onVisualInvalidate = typeof cfg.onVisualInvalidate === 'function' ? cfg.onVisualInvalidate : null;
   const invalidate = () => onVisualInvalidate?.();
+  assets.setOnAssetHydrated?.(invalidate);
   const withInvalidate =
     (fn) =>
     (...args) => {

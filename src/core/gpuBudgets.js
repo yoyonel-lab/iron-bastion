@@ -48,7 +48,7 @@ export const GPU_STAGE_BUDGETS = Object.freeze({
   S2_CANYON: Object.freeze({ maxDrawCalls: 110, maxTris: 35000 + OH }),
   S2_BOSS: Object.freeze({ maxDrawCalls: 105, maxTris: 35000 + OH }),
   S3_AMAZON: Object.freeze({ maxDrawCalls: 185, maxTris: 130000 }),
-  S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 40000 + OH }),
+  S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 48000 + OH }),
 });
 
 const PYRO_KEYS =

@@ -113,31 +113,25 @@ export function createJungleFoliageCardMat(map = null) {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uFoliageTime,uFoliageScrollZ;\nvarying float vFolHeight;'
+        '#include <common>\nuniform float uFoliageTime,uFoliageScrollZ;varying float vFolHeight;'
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-vec3 _fWp = position;
+vec3 _fWp=position;
 #ifdef USE_INSTANCING
-_fWp = (instanceMatrix * vec4(position, 1.0)).xyz;
+_fWp=(instanceMatrix*vec4(position,1.0)).xyz;
 #endif
-vFolHeight = clamp(position.y * 0.12, 0.0, 1.0);
-float _fSway = sin(uFoliageTime * 1.4 + (_fWp.z - uFoliageScrollZ) * 0.18 + _fWp.x * 0.16) * 0.05 * clamp(position.y * 0.22, 0.0, 1.0);
-transformed.x += _fSway;
-transformed.z += _fSway * 0.45;`
+vFolHeight=clamp(position.y*0.12,0.0,1.0);float _fSw=sin(uFoliageTime*1.4+(_fWp.z-uFoliageScrollZ)*0.18+_fWp.x*0.16)*0.05*clamp(position.y*0.22,0.0,1.0);transformed.x+=_fSw;transformed.z+=_fSw*0.45;`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vFolHeight;')
       .replace(
         '#include <opaque_fragment>',
-        `vec3 _fSunDir = normalize(vec3(-0.45, 0.72, -0.52));
-vec3 _fSunV = normalize((viewMatrix * vec4(_fSunDir, 0.0)).xyz);
-float _fBack = pow(clamp(dot(-_fSunV, normalize(vViewPosition)), 0.0, 1.0), 2.6);
-outgoingLight += diffuseColor.rgb * vec3(0.36, 0.50, 0.08) * (0.14 + 0.44 * _fBack) * (0.24 + 0.76 * vFolHeight);
+        `vec3 _fSV=normalize((viewMatrix*vec4(normalize(vec3(-0.45,0.72,-0.52)),0.0)).xyz);float _fBack=pow(clamp(dot(-_fSV,normalize(vViewPosition)),0.0,1.0),2.6);outgoingLight+=diffuseColor.rgb*vec3(0.36,0.50,0.08)*(0.14+0.44*_fBack)*(0.24+0.76*vFolHeight);
 #include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 's3-foliage-cards-v1';
+  mat.customProgramCacheKey = () => 's3-foliage-cards-v2';
   return mat;
 }

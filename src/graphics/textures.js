@@ -20,6 +20,7 @@ export {
   hydratePhotogrammetryTinRoofTextures,
   hydratePhotogrammetryWoodTextures,
   hydratePhotogrammetryFoliageAtlas,
+  hydratePhotogrammetryParallaxAtlas,
   hydratePhotogrammetryBridgeStoneTextures,
   hydrateGRingPbrTextures,
   hydrateArwingMechanicalPbr,

@@ -3,10 +3,10 @@
   "pipelineVersion": 6,
   "uv2File": "uv2.bin",
   "uv2Bytes": 582012,
-  "uv2Sha256": "036e8a0b2d5efa05173e53e8bf630a93f8148bdca7d7bb5c6db47cb0bb89a98e",
+  "uv2Sha256": "dd58d17385d44e124026899b9e7c06b6336549d26ddfe94eb7fa3e7a0162ee8d",
   "bentFile": "bent.bin",
   "bentBytes": 291524,
-  "bentSha256": "e9ab01be265fe9c24bf12224f57c8f199d68c91a9d20eae5aaa70e534f9eb274",
+  "bentSha256": "02f7be30f033366e2ffd1e8fc8ec3ec2d267769df00b4deb2dc3fdd559a8af09",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -568,9 +568,9 @@
       "charts": 317,
       "tris": 860,
       "cmPerPx": 16.7,
-      "fillPct": 52.1,
+      "fillPct": 52,
       "vramR8KB": 84,
-      "geomHash": "0x466e5df8",
+      "geomHash": "0x60cc9c02",
       "paramsHash": "789fb2e5d27cad72",
       "members": [
         {
@@ -592,13 +592,13 @@
           "charts": 317,
           "tris": 860,
           "cmPerPx": 16.7,
-          "geomHash": "0x8e305ca8",
+          "geomHash": "0xfb5eefe4",
           "paramsHash": "5418e536cfa4322a",
-          "fillPct": 52.1
+          "fillPct": 52
         }
       ],
-      "webpKB": 25.7,
-      "webpSha256": "1026be0d178b7a2123920e4bdee638153e7f0e6240753b6b06362e143f071807"
+      "webpKB": 26.2,
+      "webpSha256": "be14eddd393a881a1cf99984683bfea1a0c245e8a33bd0775b72ae9da382f7ce"
     },
     {
       "id": "s3_boss_amazon_boa",

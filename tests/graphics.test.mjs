@@ -14,8 +14,17 @@ import {
   hydratePhotogrammetryOilRigTextures,
   hydratePhotogrammetryCanyonTextures,
   hydratePhotogrammetryFoliageAtlas,
+  hydratePhotogrammetryParallaxAtlas,
   hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
+import {
+  BIOME_PARALLAX_SPECS,
+  SHARED_PARALLAX_UNIFORMS,
+  bindParallaxAtlas,
+  clearParallaxAtlas,
+  createBiomeParallaxCurtains,
+} from '../src/graphics/parallaxCurtains.js';
+import { createJungleWildlife } from '../src/graphics/jungleWildlife.js';
 import {
   applyReliefMapping,
   createMaterialLibrary,
@@ -578,23 +587,31 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   assert.equal(beginCalls, prevBegins);
 });
 
-test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {
+test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', async () => {
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x98a6be, 95, 320);
   const renderer = makeMockRenderer();
   const textures = buildTextures();
   const pmremCallbacks = [];
-  const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome, getActivePmremBiome, disposePmrem } =
-    createEnvironment(
-      scene,
-      renderer,
-      textures,
-      {
-        ibl: 0.62,
-      },
-      null,
-      { onPmremBake: (tex, biome) => pmremCallbacks.push({ tex, biome }) }
-    );
+  const {
+    skyUniforms,
+    skyMat,
+    oceanUniforms,
+    vistaRings,
+    jungleWildlife,
+    updateBiome,
+    getActivePmremBiome,
+    disposePmrem,
+  } = createEnvironment(
+    scene,
+    renderer,
+    textures,
+    {
+      ibl: 0.62,
+    },
+    null,
+    { onPmremBake: (tex, biome) => pmremCallbacks.push({ tex, biome }) }
+  );
 
   assert.ok(skyUniforms.uCloudTex.value instanceof THREE.DataTexture);
   assert.ok(skyUniforms.uHorizonTex.value instanceof THREE.DataTexture);
@@ -690,10 +707,13 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].material.transparent, false);
 
   updateBiome(0.0, 0.0, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  updateBiome(0.0, 1.0, 14.0);
+  jungleWildlife.dispose();
   assert.equal(skyUniforms.uBiomeMix.value, 0.0);
   assert.equal(oceanUniforms.uBiomeMix.value, 0.0);
-  assert.equal(vistaRings[0].visible, true);
-  assert.ok(scene.fog.color.r < 0.4);
+  assert.equal(vistaRings[0].visible, false);
+  assert.ok(scene.fog.color.r < 0.8);
 });
 
 test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-biome backdrop', () => {
@@ -1021,6 +1041,115 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   } finally {
     console.warn = origWarnFol;
   }
+
+  // S3 2.5D photorealistic impostor atlas hydration & lifecycle (ClampToEdge, stale, failure)
+  assert.equal(await hydratePhotogrammetryParallaxAtlas(textures, mats), false);
+  const pxUrls = [];
+  const pxLoader = {
+    load(url, onLoad) {
+      pxUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryParallaxAtlas(textures, mats, { useLite: true, loader: pxLoader }),
+    true
+  );
+  assert.deepEqual(pxUrls, ['assets/textures/parallax_s3_atlas-lite.webp']);
+  assert.equal(textures.parallaxS3AtlasMap.wrapS, THREE.ClampToEdgeWrapping);
+  assert.equal(textures.parallaxS3AtlasMap.wrapT, THREE.ClampToEdgeWrapping);
+  assert.equal(SHARED_PARALLAX_UNIFORMS.uParallaxReady.value, 1);
+  let pxStaleDisposed = 0;
+  const pxStaleLoader = {
+    load(_u, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        pxStaleDisposed++;
+        orig();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryParallaxAtlas(textures, mats, { loader: pxStaleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(pxStaleDisposed, 1);
+  const pxWarns = [];
+  const origWarnPx = console.warn;
+  console.warn = (...args) => pxWarns.push(args);
+  try {
+    const pxFailLoader = {
+      load(_u, _ok, _p, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryParallaxAtlas(textures, mats, { loader: pxFailLoader }), false);
+    assert.equal(pxWarns.length, 1);
+  } finally {
+    console.warn = origWarnPx;
+  }
+
+  // Biome-generic 2.5D parallax impostors + zero-pinhole backwall + S3 GPU wildlife coverage
+  const envScene = new THREE.Scene();
+  const curtains = createBiomeParallaxCurtains(envScene);
+  assert.ok(BIOME_PARALLAX_SPECS[3] && curtains.mesh.userData.instanceCount > 100);
+  clearParallaxAtlas(2);
+  assert.equal(SHARED_PARALLAX_UNIFORMS.uParallaxReady.value, 1);
+  assert.equal(curtains.update(0, 0, 0, 1), false);
+  assert.equal(curtains.update(1, 0, 0, 1), false);
+  assert.equal(curtains.update(0, 1, 14, 1, new THREE.Fog(0x9ec8bc, 95, 315)), true);
+  assert.equal(curtains.mesh.visible, true);
+  assert.equal(curtains.backWallMesh.visible, true);
+  assert.equal(curtains.update(0, 1, 0, 2, new THREE.Fog(0x9ec8bc, 95, 315)), true);
+  assert.equal(curtains.uniforms.uParallaxMaxFarZ.value, BIOME_PARALLAX_SPECS[3].bossMaxFarZ);
+  const impShader = {
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  curtains.material.onBeforeCompile(impShader);
+  assert.ok(
+    impShader.vertexShader.includes('aTreePos') &&
+      impShader.vertexShader.includes('vLgWPos') &&
+      impShader.fragmentShader.includes('uParallaxFarTint') &&
+      impShader.fragmentShader.includes('_iEdgeMask') &&
+      impShader.fragmentShader.includes('evalGiDebugColor')
+  );
+  assert.equal(curtains.material.userData.giManaged, true);
+  assert.equal(curtains.material.userData.giPreferVertex, true);
+  assert.equal(mats.jungleFoliageCardMat.userData.giManaged, true);
+  assert.equal(mats.jungleFoliageCardMat.userData.giPreferVertex, true);
+  assert.equal(BIOME_PARALLAX_SPECS[3].backWallHeight, 52.0);
+  assert.equal(curtains.material.customProgramCacheKey(), 'biome-parallax-impostors-v4');
+  assert.equal(curtains.backWallMesh.material.customProgramCacheKey(), 'biome-parallax-backwall-v1');
+  bindParallaxAtlas(3, null);
+  assert.equal(curtains.update(0, 1, 14, 1), false);
+  clearParallaxAtlas();
+  curtains.dispose();
+
+  const wild = createJungleWildlife(envScene);
+  assert.equal(wild.update(0, 0, 1), false);
+  assert.equal(wild.mesh.visible, false);
+  assert.equal(wild.update(1, 14, 1), true);
+  assert.equal(wild.mesh.visible, true);
+  assert.equal(wild.motes.visible, true);
+  assert.equal(wild.update(1, 0, 2), true);
+  const wShader = {
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  wild.material.onBeforeCompile(wShader);
+  assert.ok(wShader.vertexShader.includes('aWingData') && wShader.fragmentShader.includes('vWildIridesce'));
+  assert.equal(wild.material.customProgramCacheKey(), 's3-jungle-wildlife-v1');
+  assert.equal(wild.motes.material.customProgramCacheKey(), 's3-jungle-motes-v1');
+  wild.dispose();
 });
 
 test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without touching uBakedAoMap', () => {
@@ -1112,11 +1241,12 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
       'tinRoofS3AlbedoMap',
       'woodS3AlbedoMap',
       'foliageS3AtlasMap',
+      'parallaxS3AtlasMap',
     ]) {
       assets.textures[k] = { dispose: () => s3Disposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(1), true, 'returning to S1 disposes S3 and re-hydrates S1');
-    assert.equal(s3Disposed, 5);
+    assert.equal(s3Disposed, 6);
     assertSameRef(assets.materials.jungleTrunkMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.jungleMossRockMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.thatchRoofMat.map, assets.textures.barkMap);

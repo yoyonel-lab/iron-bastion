@@ -1183,6 +1183,11 @@ tasks:
     cmds:
       - python3 ./scripts/bake_foliage_atlas.py
 
+  parallax:bake:
+    desc: Générer les atlas RGBA 2.5D double parallaxe photoréalistes (1024² + 512² -lite) depuis assets-src/parallax/
+    cmds:
+      - python3 ./scripts/bake_parallax_curtains.py
+
   textures:manifest:
     desc: Régénérer de façon déterministe le manifeste SSOT assets/textures/pbr-manifest.json depuis TEXTURE_SETS et les WebP sur disque (hors-ligne)
     cmds:

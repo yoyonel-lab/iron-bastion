@@ -291,8 +291,9 @@ export function updateArwingVisuals(arwing, kin, state, thr, alpha, t, dt = FIXE
   updateArwingReticles(arwing, kin, state, caps.canFire);
 }
 
-export function updateSpeedLines(sl, state, t, alpha = 1) {
+export function updateSpeedLines(sl, state, t, alpha = 1, hideInPhoto = false) {
   if (!sl) return;
+  if (hideInPhoto) return void (sl.lines.visible = false);
   const warp = state.warpLinesBoost || 0;
   const scr = state.fsm.activePhase === 1 || Boolean(state.bossApproachActive);
   const sf = clamp(((scr ? Math.max(0, state.worldSpeed || 0) : 0) - 14) / 58, 0, 1.5);

@@ -250,6 +250,69 @@ vec3 _bentV=normalize((viewMatrix*vec4(vBentNormW,0.0)).xyz);
 reflectedLight.indirectSpecular*=evalGtsoSpecularOcclusion(saturate(dot(geometryNormal,geometryViewDir)),dot(_bentV,reflect(-geometryViewDir,geometryNormal)),ambientOcclusion,material.roughness)*_indirectSpecShadowOcc;
 #endif`;
 
+const LAMBERT_GI_V_PARS = `#include <common>
+varying vec3 vLgWPos,vLgWNorm;
+#ifdef USE_GI_VERTEX
+varying vec3 vLgGi;
+${PRECOMPUTED_GI_SAMPLE_PARS}
+#endif`;
+
+const LAMBERT_GI_V_FOG = `#include <fog_vertex>
+vec4 _lgWp=vec4(transformed,1.0);vec3 _lgWn=objectNormal;
+#ifdef USE_INSTANCING
+_lgWp=instanceMatrix*_lgWp;_lgWn=mat3(instanceMatrix)*_lgWn;
+#endif
+vLgWPos=(modelMatrix*_lgWp).xyz;vLgWNorm=normalize(mat3(modelMatrix)*_lgWn);
+#ifdef USE_GI_VERTEX
+vLgGi=uGiParams.w>0.5?evalPrecomputedGi(vLgWPos,vLgWNorm):vec3(0.0);
+#endif`;
+
+const LAMBERT_GI_F_PARS = `#include <common>
+varying vec3 vLgWPos,vLgWNorm;
+#ifdef USE_GI_VERTEX
+uniform vec4 uGiParams;varying vec3 vLgGi;
+#elif defined(USE_GI_FRAG)
+${PRECOMPUTED_GI_SAMPLE_PARS}
+#ifdef USE_GI_DEBUG
+${PRECOMPUTED_GI_DEBUG_PARS}
+#endif
+#endif`;
+
+/** Injects vertex-evaluated Precomputed GI + F7 GI Debug view into lightweight MeshLambertMaterial shaders. */
+export function applyLambertGi(material, { giMixExpr = '1.0', aoExpr = '1.0' } = {}) {
+  if (!material?.isMeshLambertMaterial) return material;
+  const prev = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile') ? material.onBeforeCompile : null;
+  Object.assign(material.userData, { giManaged: true, giPreferVertex: true });
+  applyGiDefinesToMaterial(material, activeGiShaderMode);
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev.call(material, shader, renderer);
+    bindGiUniforms(shader.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', LAMBERT_GI_V_PARS)
+      .replace('#include <fog_vertex>', LAMBERT_GI_V_FOG);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', LAMBERT_GI_F_PARS)
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+#ifdef USE_GI_VERTEX
+if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vLgGi*diffuseColor.rgb*uGiParams.x,clamp(uGiParams.y*(${giMixExpr}),0.0,1.0));}
+#elif defined(USE_GI_FRAG)
+vec3 _lgFlat=reflectedLight.indirectDiffuse,_lgGi=vec3(0.0);
+if(uGiParams.w>0.5){_lgGi=evalPrecomputedGi(vLgWPos,normalize(vLgWNorm));if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_lgGi*diffuseColor.rgb*uGiParams.x,clamp(uGiParams.y*(${giMixExpr}),0.0,1.0));}}
+#endif`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#ifdef USE_GI_DEBUG
+if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vLgWPos,_lgGi,${aoExpr},_lgFlat,diffuseColor.rgb);}
+#endif
+#include <opaque_fragment>`
+      );
+  };
+  return material;
+}
+
 export function applyAmbientOcclusion(
   material,
   { vertWeight = 1.0, wetnessWeight = 0.0, giPreferVertex = false, sharedBakedAoUniforms = null } = {}

@@ -186,7 +186,8 @@ export function createSectorController(cfg) {
     }
     if (state.level === 3) {
       const wf = jungleSceneryList.waterfallRig;
-      if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank') s.currPos.z -= 30;
+      if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank' && s.kind !== 'carbet')
+        s.currPos.z -= 30;
       s.currPos.y = getWaterfallFloorY(s.currPos.z);
     }
     s.prevPos.copy(s.currPos);

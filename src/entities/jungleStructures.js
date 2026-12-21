@@ -69,10 +69,10 @@ export function getRiversideCarbetBakedAoGeometries() {
   earthRaw.dispose();
 
   const grassRaw = perturbCanopy(cyl(4.2, 5.2, 0.7, 8, 1), 0.16, 0.8);
-  const fernSpray = buildPalmCrownCluster(1.55, 4, 4, 2);
+  const fernSpray = buildPalmCrownCluster(1.35, 4, 4, 2);
   const grassG = mergeStaticGeometry([
     [grassRaw, [-1.4, 1.15, 0]],
-    [fernSpray, [-2.6, 1.25, 1.75]],
+    [fernSpray, [-4.35, 1.12, 2.55]],
   ]);
   [grassRaw, fernSpray].forEach((x) => x.dispose());
 
@@ -137,7 +137,12 @@ export function getRiversideCarbetBakedAoGeometries() {
     box(0.85, 0.72, 0.85),
     box(0.58, 0.52, 0.58),
   ];
-  const [rafter, ridgeBeam, shutter] = [box(3.3, 0.14, 0.14), box(0.18, 0.22, 6.4), box(0.1, 0.88, 0.95)];
+  const [rafter, ridgeBeam, shutter, gableShutter] = [
+    box(3.3, 0.14, 0.14),
+    box(0.18, 0.22, 6.4),
+    box(0.1, 0.88, 0.95),
+    box(0.95, 0.88, 0.1),
+  ];
   const plankG = applyMetricBoxUvs(
     mergeStaticGeometry([
       [bDeck, [-0.5, 2.05, 0]],
@@ -153,11 +158,13 @@ export function getRiversideCarbetBakedAoGeometries() {
       ]),
       [ridgeBeam, [-0.58, 5.7, 0]],
       [shutter, [1.3, 3.74, -1.05], [0, 0, -0.58]],
-      [shutter, [-0.6, 3.7, 2.36], [0, Math.PI / 2, 0.58]],
+      [gableShutter, [-0.6, 3.74, 2.44], [-0.58, 0, 0]],
     ]),
     2.1
   );
-  [bDeck, bDock, bWall, bRail, bSide, bCrate, bCrateSm, rafter, ridgeBeam, shutter].forEach((x) => x.dispose());
+  [bDeck, bDock, bWall, bRail, bSide, bCrate, bCrateSm, rafter, ridgeBeam, shutter, gableShutter].forEach((x) =>
+    x.dispose()
+  );
 
   const thatchG = buildCarbetCorrugatedRoof();
   const [bDoor, win] = [box(0.18, 1.85, 1.2), box(0.18, 0.95, 1)];

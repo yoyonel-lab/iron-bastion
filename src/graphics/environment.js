@@ -5,6 +5,7 @@ import { resolveSunMode } from '../core/settingsSpecs.js';
 import { resolveCloudMode } from '../core/cloudBudgets.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
+import { createBiomeParallaxCurtains } from './parallaxCurtains.js';
 import { syncWaterShaderUniforms } from './waterUniforms.js';
 import { syncRiverMistUniforms, syncWaterlineUniforms } from './surfaceFxShader.js';
 import { SHARED_CLOUD_UNIFORMS, CLOUD_PANO_SKY_GLSL } from './cloudSky.js';
@@ -273,11 +274,38 @@ export function createEnvironment(
   const { oceanUniforms, oceanMat, oceanMesh } = createOceanEnvironment(scene, textures, settings, gpuProfile);
 
   vistaBackdrop = createBiomeVistaRings(scene, { deferBiomeRings: deferBiomeStrips });
+  const parallaxCurtains = createBiomeParallaxCurtains(scene);
+  let [wildlifeInst, wildlifeLoading, wildlifeDisposed] = [null, false, false];
+  const wildlifeArgs = [0, 0, 1];
+  const jungleWildlife = {
+    update(jungleMix = 0, plateauY = 0, activePhase = 1) {
+      [wildlifeArgs[0], wildlifeArgs[1], wildlifeArgs[2]] = [jungleMix, plateauY, activePhase];
+      if (wildlifeInst) return wildlifeInst.update(jungleMix, plateauY, activePhase);
+      if (jungleMix > 0.02 && !wildlifeLoading && !wildlifeDisposed) {
+        wildlifeLoading = true;
+        import('./jungleWildlife.js')
+          .then(({ createJungleWildlife }) => {
+            if (wildlifeDisposed) return;
+            wildlifeInst = createJungleWildlife(scene);
+            wildlifeInst.update(wildlifeArgs[0], wildlifeArgs[1], wildlifeArgs[2]);
+          })
+          .catch(() => {
+            wildlifeLoading = false;
+          });
+      }
+      return false;
+    },
+    dispose() {
+      wildlifeDisposed = true;
+      wildlifeInst?.dispose?.();
+      wildlifeInst = null;
+    },
+  };
   const [fogC, sunC, skyC, gndC] = ['fog', 'sun', 'hemiSky', 'hemiGround'].map((k) =>
     [1, 2, 3].map((i) => new THREE.Color(BIOME_LIGHTING_PALETTE[i][k]))
   );
 
-  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
+  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0, activePhase = 1) {
     if (canyonMix > 0 || jungleMix > 0) hydrateHorizonStrips();
     const targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix);
     if (targetPmremBiome !== activePmremBiome) {
@@ -300,6 +328,8 @@ export function createEnvironment(
     syncWaterlineUniforms(plateauY);
     syncRiverMistUniforms(jungleMix, plateauY);
     if (scene.fog) scene.fog.color.copy(fogC[0]).lerp(fogC[1], canyonMix).lerp(fogC[2], jungleMix);
+    parallaxCurtains.update(canyonMix, jungleMix, plateauY, activePhase, scene.fog);
+    jungleWildlife.update(jungleMix, plateauY, activePhase);
     syncWaterShaderUniforms(
       oceanUniforms.uTime.value,
       oceanUniforms.uScrollZ.value,
@@ -322,6 +352,8 @@ export function createEnvironment(
     skyDome,
     oceanMesh,
     vistaRings: vistaBackdrop.rings,
+    parallaxCurtains,
+    jungleWildlife,
     updateBiome,
     hydrateHorizonStrips,
     getActivePmremBiome: () => activePmremBiome,

@@ -6,6 +6,7 @@ import * as Tex from './textures.js';
 import { loadPrebakedProceduralTextures } from './proceduralTexturePrebake.js';
 import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
+import { clearParallaxAtlas } from './parallaxCurtains.js';
 import { resolveGiShaderMode } from './giSystem.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
@@ -92,6 +93,14 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       hydrate: Tex.hydratePhotogrammetryFoliageAtlas,
       fb: null,
     },
+    {
+      prefix: 'parallax_s3',
+      texKeys: ['parallaxS3AtlasMap'],
+      matKeys: [],
+      hydrate: Tex.hydratePhotogrammetryParallaxAtlas,
+      onDispose: () => clearParallaxAtlas(3),
+      fb: null,
+    },
   ]),
 });
 
@@ -117,6 +126,7 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
   let activeSector = 1;
   let sectorGen = 0;
+  let onAssetHydrated = null;
   const hydrated = { 1: false, 2: false, 3: false };
   const hydrateSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
@@ -124,13 +134,20 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrated[sector] = true;
     const gen = sectorGen;
     const opts = { ...pOpts, isStale: () => sectorGen !== gen };
-    for (const s of specs) s.hydrate(textures, materials, opts);
+    for (const s of specs) {
+      Promise.resolve(s.hydrate(textures, materials, opts))
+        .then((ok) => {
+          if (ok && sectorGen === gen) onAssetHydrated?.();
+        })
+        .catch(() => {});
+    }
     return true;
   };
   const disposeSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
     if (!specs || !hydrated[sector]) return false;
     for (const s of specs) {
+      s.onDispose?.();
       Tex.disposePhotogrammetryPack(textures, materials, {
         prefix: s.prefix,
         texKeys: s.texKeys,
@@ -161,6 +178,9 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
       pOpts.anisotropy = next;
+    },
+    setOnAssetHydrated: (fn) => {
+      onAssetHydrated = typeof fn === 'function' ? fn : null;
     },
     setUseLite: (next) => {
       const want = Boolean(next);
@@ -221,6 +241,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     hydrateJunglePhotogrammetry,
     setAnisotropy,
     setUseLite,
+    setOnAssetHydrated,
   } = createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
@@ -261,6 +282,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     materials,
     reliefSharedScale,
     syncSectorPhotogrammetry,
+    setOnAssetHydrated,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     bindArwingPbrAndAo,

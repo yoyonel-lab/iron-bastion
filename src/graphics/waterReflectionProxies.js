@@ -48,7 +48,7 @@ function collectOpaqueReflectionEntries(root, invRoot, skipMaterials, fallbackHe
   const entries = [];
   let [totalVerts, totalIndices] = [0, 0];
   root.traverse((obj) => {
-    if (!isOpaqueCasterMaterial(obj, skipMaterials)) return;
+    if (obj.userData?.reflectionExclude || !isOpaqueCasterMaterial(obj, skipMaterials)) return;
     const pos = obj.geometry?.attributes?.position;
     if (!pos || pos.count <= 0) return;
     const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;

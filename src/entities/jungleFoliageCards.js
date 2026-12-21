@@ -315,6 +315,185 @@ export function buildBotanicalCanopyGeo(seed = 919, variant = 0) {
   return finalizeCardGeometry(acc);
 }
 
+function appendBossFrontShore(acc, rng, side, z) {
+  for (let r = 0; r < 2; r++) {
+    const bx = side * (17.8 + r * 3.6 + rng() * 2.0);
+    const bz = z + (r - 0.5) * 3.6 + (rng() - 0.5) * 1.4;
+    const by = r === 0 ? -0.15 : 0.45 + rng() * 0.55;
+    const yaw0 = rng() * TAU;
+    for (let k = 0; k < 5; k++) {
+      const yaw = yaw0 + (k / 5) * TAU + (rng() - 0.5) * 0.42;
+      const isOuter = k < 3;
+      const sc = 1.55 + rng() * 0.52;
+      pushSculptedLeafCard(
+        acc,
+        0,
+        (1.85 + rng() * 0.55) * sc,
+        (2.65 + rng() * 0.85) * sc,
+        (isOuter ? 0.78 : 0.5) * sc,
+        (isOuter ? 0.88 : 0.54) * sc,
+        bx + (rng() - 0.5) * 1.6,
+        by,
+        bz + (rng() - 0.5) * 1.6,
+        yaw,
+        isOuter ? 0.64 + rng() * 0.36 : 0.3 + rng() * 0.3,
+        (rng() - 0.5) * 0.42,
+        bx + side * 0.6,
+        by + 0.9,
+        bz,
+        0.26,
+        0.98
+      );
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    const px = side * (16.2 + rng() * 1.4);
+    const pz = z + (i - 0.5) * 3.4 + (rng() - 0.5) * 1.2;
+    pushSculptedLeafCard(
+      acc,
+      2,
+      2.7 + rng() * 0.9,
+      1.5 + rng() * 0.75,
+      0.28,
+      0.3,
+      px,
+      -0.22,
+      pz,
+      rng() * TAU,
+      0.08 + rng() * 0.22,
+      (rng() - 0.5) * 0.18,
+      px + side * 0.4,
+      0.6,
+      pz,
+      0.4,
+      0.96
+    );
+  }
+}
+
+function appendBossBankTiers(acc, rng, side, z, skipFront) {
+  const gX = skipFront ? [29.5, 34.5, 39.5, 32.5] : [20.2, 24.8, 30.2, 36.2];
+  for (let i = 0; i < 4; i++) {
+    const px = side * (gX[i] + rng() * 2.8);
+    const py = -0.25 + (i % 2) * 0.7 + rng() * 0.55;
+    const pz = z + (rng() - 0.5) * 5.6;
+    const sz = 5.6 + rng() * 2.4;
+    pushSculptedLeafCard(
+      acc,
+      i % 2 === 0 ? 1 : 3,
+      sz,
+      sz * 0.88,
+      0.86,
+      0.84,
+      px,
+      py,
+      pz,
+      rng() * TAU,
+      0.56 + rng() * 0.42,
+      (rng() - 0.5) * 0.44,
+      px + side * 0.8,
+      py + 1.2,
+      pz,
+      0.24,
+      0.95
+    );
+  }
+  const bankX = skipFront ? [30.5, 35.5, 40.0, 33.5, 38.5] : [21.0, 25.8, 31.2, 36.8, 28.5];
+  const bankY = skipFront ? [2.2, 4.6, 7.2, 8.8, 11.2] : [2.0, 3.8, 5.8, 5.4, 9.0];
+  for (let i = 0; i < 5; i++) {
+    const px = side * (bankX[i] + rng() * 2.8);
+    const py = bankY[i] + rng() * 1.6;
+    const pz = z + (rng() - 0.5) * 5.8;
+    const sz = (i >= 3 ? 6.8 : 5.8) + rng() * 2.2;
+    pushSculptedLeafCard(
+      acc,
+      i % 2 === 0 ? 3 : 1,
+      sz,
+      sz * 0.96,
+      0.84,
+      0.8,
+      px,
+      py,
+      pz,
+      rng() * TAU,
+      0.4 + rng() * 0.44,
+      (rng() - 0.5) * 0.45,
+      px + side * 1.2,
+      py + 1.6,
+      pz,
+      0.28,
+      0.99
+    );
+  }
+}
+
+function appendBossShoreStation(acc, rng, side, z, skipFront = false) {
+  if (!skipFront) appendBossFrontShore(acc, rng, side, z);
+  appendBossBankTiers(acc, rng, side, z, skipFront);
+  for (let i = 0; i < 3; i++) {
+    pushFlatWaterClover(
+      acc,
+      side * (12.2 + rng() * 4.8),
+      z + (rng() - 0.5) * 6.4,
+      0.32 + rng() * 0.26,
+      rng() * TAU
+    );
+  }
+}
+
+/** Builds dense 3-tier 3D botanical riverbank & waterfall-ledge foliage framing the S3 Mecha-Boa Boss basin. */
+export function buildBossBasinFoliageGeo(seed = 1337) {
+  const rng = createPrng(seed);
+  const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
+  for (let i = 0; i < 18; i++) {
+    const z = 9 + i * 7.6;
+    // Leave generous cove clearing around moored stilt hut/dock at right z ~ 88
+    const skipRight = Math.abs(z - 88) < 10.5;
+    appendBossShoreStation(acc, rng, -1, z + (rng() - 0.5) * 1.6, false);
+    appendBossShoreStation(acc, rng, 1, z + 3.4 + (rng() - 0.5) * 1.6, skipRight);
+  }
+  const cliffClusters = [
+    [-24, 1, 10],
+    [24, 1, 10],
+    [-34, 16, 12],
+    [34, 14, 12],
+    [-46, 2, 11],
+    [46, 2, 11],
+    [-28, 32, 4],
+    [28, 32, 4],
+    [-44, 33, 3],
+    [44, 33, 3],
+    [-60, 33, 3],
+    [60, 33, 3],
+  ];
+  for (let ci = 0; ci < cliffClusters.length; ci++) {
+    const [cx, cy, cz] = cliffClusters[ci];
+    for (let k = 0; k < 3; k++) {
+      const sz = 6.2 + rng() * 2.6;
+      pushSculptedLeafCard(
+        acc,
+        k % 2 === 0 ? 3 : 1,
+        sz,
+        sz * 0.94,
+        0.82,
+        0.78,
+        cx + (rng() - 0.5) * 6.5,
+        cy + (rng() - 0.5) * 2.4,
+        cz + rng() * 2.6,
+        rng() * TAU,
+        0.48 + rng() * 0.44,
+        (rng() - 0.5) * 0.42,
+        cx,
+        cy + 1.8,
+        cz,
+        0.3,
+        0.99
+      );
+    }
+  }
+  return finalizeCardGeometry(acc);
+}
+
 function wrapFoliageCardGroup(geo, mats, height) {
   const g = new THREE.Group();
   const mesh = addPart(g, geo, mats.jungleFoliageCardMat);
