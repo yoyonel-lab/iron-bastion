@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.35.0] - 2026-12-21
+
+### Features
+
+- **s1**: fractured coastal sea-stacks (4 variants), dual 1024px PBR & 3-sector VRAM lifecycle (#196) (`4f46324`)
 ## [0.34.0] - 2026-12-20
 
 ### Features
