@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.36.0] - 2026-12-22
+
+### Features
+
+- **s3**: dense Amazonia overhaul, 3D foliage cards, 2.5D impostor forest, GPU wildlife & VRAM hardening (#199) (`f21b0d8`)
 ## [0.35.0] - 2026-12-21
 
 ### Features
