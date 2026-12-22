@@ -30,7 +30,7 @@ ALPHA_FLOOR = 36
 QUAD_INSET = 10
 
 
-def _get_pixels(im: Image.Image) -> list[tuple[int, ...]]:
+def _flat_data(im: Image.Image) -> list:
     return list(im.get_flattened_data()) if hasattr(im, "get_flattened_data") else list(im.getdata())
 
 
@@ -225,10 +225,6 @@ def _grade_gorge_s3(rgb_px: list[tuple[int, int, int]]) -> list[tuple[int, int, 
     return out
 
 
-def _get_band(im: Image.Image) -> list[int]:
-    return list(im.get_flattened_data()) if hasattr(im, "get_flattened_data") else list(im.getdata())
-
-
 def _save_gorge_variant(
     rgb_src: Image.Image, alpha_src: Image.Image, size: tuple[int, int], out_path: Path, q: int
 ) -> Image.Image:
@@ -236,9 +232,9 @@ def _save_gorge_variant(
     rgb_r = rgb_src.resize(size, Image.Resampling.BILINEAR)
     a_r = alpha_src.resize(size, Image.Resampling.LANCZOS)
     w, h = size
-    a_px = _get_band(a_r)
+    a_px = _flat_data(a_r)
     sky_r = bytearray(1 if a < 220 else 0 for a in a_px)
-    rgb_clean = _defringe_from_strict_core(_get_pixels(rgb_r), a_px, sky_r, w, h, erode_px=1, max_passes=10)
+    rgb_clean = _defringe_from_strict_core(_flat_data(rgb_r), a_px, sky_r, w, h, erode_px=1, max_passes=10)
     rgb_clean = _grade_gorge_s3(rgb_clean)
     merged = Image.new("RGBA", size)
     merged.putdata([(rgb_clean[i][0], rgb_clean[i][1], rgb_clean[i][2], a_px[i]) for i in range(w * h)])
@@ -268,7 +264,7 @@ def bake_gorge(preview_dir: Path | None = None) -> None:
     src_path = SRC_DIR / "s3_tepui_gorge.jpg"
     im = Image.open(src_path).convert("RGB")
     w, h = im.size
-    px = _get_pixels(im)
+    px = _flat_data(im)
     sky = _flood_upper_sky_mask(px, w, h)
     alpha = _build_gorge_alpha(px, sky, w, h)
     rgb_clean = _defringe_from_strict_core(px, alpha, sky, w, h, erode_px=2, max_passes=16)
@@ -293,7 +289,7 @@ def bake_gorge(preview_dir: Path | None = None) -> None:
 
 def _normalize_gray(img: Image.Image, black_floor: int = 8) -> tuple[list[int], int, int]:
     w, h = img.size
-    raw = _get_band(img)
+    raw = _flat_data(img)
     hi = max(raw) if raw else 255
     span = max(1, hi - black_floor)
     norm = [int(max(0, min(255, round((v - black_floor) * 255.0 / span)))) for v in raw]
@@ -370,7 +366,7 @@ def _bake_fx_channel(
 def _remap_alpha_floor(ch: Image.Image) -> Image.Image:
     scale = (255 - ALPHA_FLOOR) / 255.0
     out = Image.new("L", ch.size)
-    out.putdata([max(ALPHA_FLOOR, min(255, ALPHA_FLOOR + round(v * scale))) for v in _get_band(ch)])
+    out.putdata([max(ALPHA_FLOOR, min(255, ALPHA_FLOOR + round(v * scale))) for v in _flat_data(ch)])
     return out
 
 
@@ -390,7 +386,7 @@ def _emit_fx_preview(fx_path: Path, preview_dir: Path) -> None:
     a_unpacked = Image.new("L", a_ch.size)
     span = 255.0 - ALPHA_FLOOR
     a_unpacked.putdata(
-        [int(max(0, min(255, round((v - ALPHA_FLOOR) * 255.0 / span)))) for v in _get_band(a_ch)]
+        [int(max(0, min(255, round((v - ALPHA_FLOOR) * 255.0 / span)))) for v in _flat_data(a_ch)]
     )
 
     sheet = Image.new("L", (1024, 1024))
@@ -450,7 +446,7 @@ def verify_roundtrip() -> None:
                 f"R={r.getextrema()} G={g.getextrema()} B={b.getextrema()} A={a.getextrema()}"
             )
         else:
-            a_px = _get_band(a)
+            a_px = _flat_data(a)
             trans_pct = 100.0 * sum(1 for v in a_px if v < 16) / len(a_px)
             opaque_pct = 100.0 * sum(1 for v in a_px if v >= 240) / len(a_px)
             if not (15.0 <= trans_pct <= 60.0):

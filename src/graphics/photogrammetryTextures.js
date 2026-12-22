@@ -278,7 +278,10 @@ export async function hydratePhotogrammetryParallaxAtlas(
   return true;
 }
 
-/** Lazy-hydrates Sector 3 waterfall VFX RGBA (512²/256²) & 2.5D tepui gorge backdrop (1024×576 / 512×288). */
+/**
+ * Lazy-hydrates Sector 3 waterfall VFX RGBA (512²/256²) & 2.5D tepui gorge backdrop (1024×576 / 512×288).
+ * Returns true whenever at least one map binds (keeping 2×2 fallback for any missing map so paused view redraws).
+ */
 export async function hydratePhotogrammetryWaterfallAssets(
   textures,
   _materials,

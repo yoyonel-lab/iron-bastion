@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { applyMetricBoxUvs, makeIndexedGeo, mergeStaticGeometry, mkShaderMat } from './loft.js';
 import { buildFracturedMonolith, computeCreasedNormals } from './fracturedRock.js';
-import { SHARED_WATERFALL_UNIFORMS } from '../graphics/waterfallState.js';
+import { SHARED_WATERFALL_UNIFORMS, WATERFALL_ALPHA_FLOOR } from '../graphics/waterfallState.js';
 import { bindGiUniforms, PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS } from '../graphics/giSystem.js';
 import { SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from '../graphics/surfaceFxShader.js';
+
+const WF_ALPHA_FLOOR_GLSL = WATERFALL_ALPHA_FLOOR.toFixed(6);
+const WF_ALPHA_INV_SPAN_GLSL = (1 / (1 - WATERFALL_ALPHA_FLOOR)).toFixed(6);
+const hFadeGlsl = (near, far) =>
+  `uHorizonDissolveDisable > 0.5 ? 1.0 : 1.0 - smoothstep(${near.toFixed(1)}, ${far.toFixed(1)}, vDist)`;
 
 const WF_V = /* glsl */ `
 varying vec2 vUv;
@@ -33,7 +38,7 @@ varying float vDist;
 ${PRECOMPUTED_GI_SAMPLE_PARS}
 ${PRECOMPUTED_GI_DEBUG_PARS}
 void main() {
-  float hFade = uHorizonDissolveDisable > 0.5 ? 1.0 : 1.0 - smoothstep(240.0, 306.0, vDist);
+  float hFade = ${hFadeGlsl(240, 306)};
   if (hFade <= 0.002) discard;
   float fall = 1.0 - vUv.y;
   float av = fall * (0.62 + 0.58 * fall);
@@ -45,7 +50,7 @@ void main() {
     vec4 s1 = texture2D(uWaterfallFxMap, vec2(vUv.x * 2.15, av * 1.25 - t1));
     streaks = s1.r;
     vec4 s2 = texture2D(uWaterfallFxMap, vec2(vUv.x * 1.55 + 0.37 + (streaks - 0.5) * 0.06, av * 0.88 - t2));
-    veil = clamp((s2.a - 0.14118) * 1.16438, 0.0, 1.0);
+    veil = clamp((s2.a - ${WF_ALPHA_FLOOR_GLSL}) * ${WF_ALPHA_INV_SPAN_GLSL}, 0.0, 1.0);
     foamTex = texture2D(uWaterfallFxMap, vec2(vUv.x * 2.5 - 0.18, av * 1.75 - tf)).g;
   } else {
     float p1 = sin(vUv.x * 38.0 + sin(av * 14.0 - uTime * 3.8)) * 0.5 + 0.5;
@@ -91,6 +96,8 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+// Screen-space GPU mist billboard: reads instanceMatrix translation only (scale/rotation via aMist);
+// view-space bias (+0.42*sz) avoids rock clipping, so do not reuse for world-locked volumetric depth.
 const MIST_V = /* glsl */ `
 attribute vec4 aMist;
 uniform float uTime;
@@ -132,7 +139,7 @@ ${PRECOMPUTED_GI_SAMPLE_PARS}
 ${PRECOMPUTED_GI_DEBUG_PARS}
 void main() {
   if (uGiDebug > 0.5 && uGiParams.w > 0.5) discard;
-  float hFade = uHorizonDissolveDisable > 0.5 ? 1.0 : 1.0 - smoothstep(240.0, 306.0, vDist);
+  float hFade = ${hFadeGlsl(240, 306)};
   if (hFade <= 0.004) discard;
   float rad = smoothstep(0.48, 0.14, length(vUv - 0.5));
   if (rad <= 0.004) discard;
@@ -176,7 +183,7 @@ void main() {
   if (uGorgeReady < 0.5) discard;
   vec4 tex = texture2D(uGorgeMap, vUv);
   float edgeX = smoothstep(0.0, 0.06, vUv.x) * (1.0 - smoothstep(0.94, 1.0, vUv.x));
-  float hFade = uHorizonDissolveDisable > 0.5 ? 1.0 : 1.0 - smoothstep(320.0, 410.0, vDist);
+  float hFade = ${hFadeGlsl(320, 410)};
   float alpha = tex.a * edgeX * hFade;
   if (alpha < 0.03) discard;
   vec3 col = tex.rgb;
@@ -270,7 +277,7 @@ export function buildGpuMistInstanced(specs, mistMat) {
   geo.setAttribute('aMist', new THREE.InstancedBufferAttribute(aMist, 4));
   inst.instanceMatrix.needsUpdate = true;
   inst.frustumCulled = false;
-  inst.renderOrder = 3;
+  inst.renderOrder = 3; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
   inst.userData = { reflectionExclude: true, shadowCaster: false };
   return inst;
 }
@@ -287,16 +294,21 @@ export function buildCorridorMistSpecs() {
   }));
 }
 
+function mistJitter(index, salt) {
+  const s = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
 export function buildBossMistSpecs() {
   // Strictly in front of waterfall plunge line (+9.4..+11.2) and well inside flanking buttresses (x = +-26)
   const specs = Array.from({ length: 16 }, (_, i) => ({
-    x: -19.5 + (i / 15) * 39.0,
-    y: 2.4 + (i % 3) * 0.85,
-    z: 14.2 + (i % 3) * 1.6,
-    size: 7.8 + (i % 4) * 1.2,
-    phase: (i * 0.29) % 1,
-    rise: 10.5 + (i % 4) * 2.0,
-    speed: 0.17 + (i % 3) * 0.035,
+    x: -19.2 + (i / 15) * 38.4 + (mistJitter(i, 1.3) - 0.5) * 2.2,
+    y: 2.3 + mistJitter(i, 2.7) * 2.0,
+    z: 14.1 + mistJitter(i, 4.1) * 3.8,
+    size: 7.6 + mistJitter(i, 5.9) * 3.8,
+    phase: (i / 16 + mistJitter(i, 7.3) * 0.18) % 1,
+    rise: 10.2 + mistJitter(i, 9.1) * 6.4,
+    speed: 0.165 + mistJitter(i, 11.7) * 0.08,
   }));
   // Stepped ledge bounce plumes strictly in front of shelves (z_front = +4.6)
   const ledgePlumes = [
@@ -313,10 +325,10 @@ export function buildBossMistSpecs() {
       x,
       y,
       z,
-      size: 5.8 + (i % 2) * 1.3,
-      phase: (0.15 + i * 0.41) % 1,
-      rise: 6.8 + (i % 3) * 1.4,
-      speed: 0.23 + (i % 2) * 0.04,
+      size: 5.8 + mistJitter(i, 13.1) * 1.4,
+      phase: (0.15 + i / 6 + mistJitter(i, 15.7) * 0.14) % 1,
+      rise: 6.8 + mistJitter(i, 17.3) * 2.8,
+      speed: 0.22 + mistJitter(i, 19.9) * 0.05,
     });
   }
   return specs;
@@ -389,13 +401,14 @@ function evalEscarpmentFrontZ(x) {
   return -0.6 - Math.min(1, (ax - 42) / 100) * 5.0 + crag;
 }
 
-/** Builds a 100% watertight continuous manifold Guiana tepui escarpment (zero pinholes from any angle). */
+/** Builds a watertight closed 2-manifold Guiana tepui escarpment (sealed bottom & end caps, dM = 0). */
 function buildContinuousEscarpmentGeo() {
   const cols = ESCARPMENT_XS.length;
   const rows = ESCARPMENT_TY.length;
   const [pos, uvs, idx] = [[], [], []];
   const depth = 16.0;
-  // Front stratified cliff face (rows 0..rows-1) + top plateau back edge (row rows) + rear seal (row rows+1)
+  // Front stratified cliff face (rows 0..rows-1) + top plateau back edge (row rows) + rear bottom (row rows+1).
+  // Note: initial strip UVs satisfy makeIndexedGeo and are replaced by applyMetricBoxUvs in buildBossTepuiRockGeos.
   const totalRows = rows + 2;
   for (let r = 0; r < totalRows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -418,14 +431,25 @@ function buildContinuousEscarpmentGeo() {
       }
     }
   }
-  for (let r = 0; r < totalRows - 1; r++) {
+  // Wrap totalRows modulo to seal bottom face (rear bottom -> front bottom) with outward -Y winding
+  for (let r = 0; r < totalRows; r++) {
+    const nr = (r + 1) % totalRows;
     for (let c = 0; c < cols - 1; c++) {
       const a = r * cols + c;
       const b = a + 1;
-      const d = a + cols;
+      const d = nr * cols + c;
       const e = d + 1;
       idx.push(a, b, e, a, e, d);
     }
+  }
+  // Seal left (c = 0, -X) and right (c = cols - 1, +X) end caps via monotone fan from rear-bottom vertex
+  const pL = (totalRows - 1) * cols;
+  const pR = pL + cols - 1;
+  for (let r = 0; r < totalRows - 2; r++) {
+    const aL = r * cols;
+    idx.push(pL, aL, aL + cols);
+    const aR = aL + cols - 1;
+    idx.push(pR, aR + cols, aR);
   }
   return computeCreasedNormals(makeIndexedGeo(pos, uvs, idx), 34);
 }
@@ -464,7 +488,7 @@ export function buildBossTepuiRockGeos(shoreRocks = []) {
   return { mainGeo, detailGeo };
 }
 
-/** Builds 5 tiered parabolic waterfalls pouring flush from the continuous escarpment lip with zero clip. */
+/** Builds 7 tiered parabolic waterfalls pouring flush from the continuous escarpment lip with zero clip. */
 export function buildBossWaterfallChutesGeo() {
   const parts = [
     // Twin main plunges arching cleanly out of recessed cove (top z=-5.8 -> plunge z=+9.4)
@@ -523,7 +547,7 @@ export function createGorgeBackdropMesh() {
   );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 's3-gorge-backdrop-25d';
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 1; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
   mesh.frustumCulled = false;
   mesh.userData = { reflectionExclude: true, shadowCaster: false };
   return mesh;

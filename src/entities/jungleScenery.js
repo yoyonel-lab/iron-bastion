@@ -143,7 +143,7 @@ export function createWaterfallPlateau(m, oceanMat = null, sharedWfMat = null, s
     [buildChute(36, h + 0.2, 22)],
     ...sym2(buildChute(14, h + 0.2, 19, 8, 8), [10, 0, -0.5])
   );
-  chutesMesh.renderOrder = 2;
+  chutesMesh.renderOrder = 2; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
   addM(
     g,
     m.jungleWaterFoamMat,
@@ -226,7 +226,7 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null, sharedMistMat
     lowMesh.userData.reflectionExclude = true;
   const waterfallMat = sharedWfMat || createWaterfallMaterial();
   const chutesMesh = addPart(g, buildBossWaterfallChutesGeo(), waterfallMat);
-  chutesMesh.renderOrder = 2;
+  chutesMesh.renderOrder = 2; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
   chutesMesh.userData.reflectionExclude = true;
   addPart(
     g,
