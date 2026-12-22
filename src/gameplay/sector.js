@@ -101,12 +101,22 @@ export function createSectorController(cfg) {
       }
     }
   }
-  function cullBossArenaScenery() {
+  function cullBossArenaObstaclesOnly() {
+    clearApproachLane((z) => z > -160);
+    if (state.level !== 3) return;
     const active = getActiveScenery();
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
+      if (s.kind === 'waterfall' || s.currPos.z < -140 || s.currPos.z > 14) s.mesh.visible = s.inScreen = false;
+    }
+  }
+  function cullBossArenaScenery() {
+    const active = getActiveScenery();
+    const backCullZ = state.level === 3 ? -140 : -180;
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
       const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < 42;
-      if (s.kind === 'waterfall' || inArena || s.currPos.z < -180 || s.currPos.z > 14)
+      if (s.kind === 'waterfall' || inArena || s.currPos.z < backCullZ || s.currPos.z > 14)
         s.mesh.visible = s.inScreen = false;
       if (state.level === 3 && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
     }
@@ -256,7 +266,7 @@ export function createSectorController(cfg) {
     resetJungleCorridor,
     setFlightAltitude,
     beginBossApproachClear: () => clearApproachLane((z) => z <= -255),
-    cullBossArenaObstaclesOnly: () => clearApproachLane((z) => z > -160),
+    cullBossArenaObstaclesOnly,
     cullBossArenaScenery,
     stepScenery,
     stepPhase1Director,

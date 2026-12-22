@@ -70,7 +70,19 @@ Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/p
 - **Conteneur binaire `ST4T` v1 (`docs/public/data/st4d.telemetry.bin`)** : remplace l'ancien JSON de `2 113,6 Ko` par un binaire gzippé + CRC32 de **`406,7 Ko` (`-80,8 %`)** encodant les `520 598` scalaires (précision exacte `0,01` identique bit-à-bit) en 4 plans d'octets `Int32 × 100` transposés (`docs/.vitepress/theme/utils/st4dTelemetryCodec.js` ; décodage sync `14,18 ms → 9,52 ms`, **`-32,9 %`**, voir [ADR-0013](../adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh.md)).
 - **Limites connues du modèle** : la sonde de télémétrie vole à plat (roulis/tangage nuls, sans arme ni nova) et `st4d.telemetry.bin` n'encode pas les 10 anneaux du corps du `Mecha-Boa` (Secteur 03, Phase 2 — seule sa tête `fr.boss` est tamponnée).
 
-## 5. Régénération & CI (Taskfile)
+## 5. Audit de visibilité géométrique PVS (`Ω_cam` + `Ω_photo` & ID-Buffer GPU)
+
+En complément de l'audit de collision et de pacing sur $\Omega$, le moteur expose un pipeline hybride d'audit de visibilité (`scripts/audit_visibility.mjs` / `task audit:visibility`) combinant deux voies complémentaires :
+
+1. **Voie A — PVS BVH analytique (`src/core/visibilityPvs.js` + `src/graphics/visibilitySceneExtractor.js`)** : échantillonne par suite QMC Halton la surface des entités (`64..256` points pondérés par aire) et teste trois canaux physiques contre un `triangleBvh` composé **uniquement d'occludeurs strictement opaques** (`alphaTest === 0`, sans rideaux parallax ni surfaces transparentes) depuis le volume caméra jouable `Ω_cam` et l'orbite `Ω_photo` : visibilité directe (`pvsPrimary`), ombre portée le long de `-SUN_DIR` vue sur le sol (`pvsShadow`) et reflet planaire sur `y = floorY` (`pvsRefl`).
+2. **Voie B — ID-Buffer GPU Vulkan (`480×270`, 24-bit RGB)** : rejoue `replays/campaign.ibr2` frame par frame pour mesurer la couverture écran réelle (`meanScreenPct`, `screenCoveragePx`) et détecter les géométries `LOW_ROI` (`< 0,3 %` d'écran pour `> 2000` triangles) impossibles à isoler par simple BVH.
+
+| Compromis | Gain obtenu | Prix / Limite acceptée |
+| :--- | :--- | :--- |
+| **BVH strictement opaque (`alphaTest = 0`) + sonde QMC** | Exécution headless `< 3 s` sans GPU, zéro faux `DEAD` derrière feuillage alpha-cutout, `doubleSided` respecté | Ignore les petits trous d'alpha-cutout comme occludeurs (conservateur) et ne mesure pas la taille finale en pixels |
+| **ID-Buffer GPU `480×270` sur replay canonique** | Mesure exacte des pixels rendus (`meanScreenPct`) et détection `LOW_ROI` sur trajectoire réelle | Nécessite un contexte Chromium Vulkan et ne couvre que la caméra du replay `replays/campaign.ibr2` (complété par `Ω_cam` en Voie A) |
+
+## 6. Régénération & CI (Taskfile)
 
 ```bash
 task st4d:extract   # Probes + scans -> docs/data/st4d.constants.json

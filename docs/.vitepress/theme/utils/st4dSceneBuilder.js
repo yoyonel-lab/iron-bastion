@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ST4D_VIEW, projectPoint, getObstacleBoxes } from './st4dModel.js';
 import { buildPaddedSmoothedField, extractSurfaceNetsGeometry } from './st4dIsosurface.js';
 import { buildGiProbesDraftLayer } from './st4dGiProbesDraft.js';
+import { buildPvsVisibilityLayer } from './st4dVisibilityLayer.js';
 
 const { timeUnitsPerSecond: TS, hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
 
@@ -647,6 +648,7 @@ export function buildSt4dSceneGroup({
   clipPlanes,
   hiddenKinds,
   abUniforms = null,
+  includePvs = false,
 }) {
   const runT = frames[frames.length - 1]?.t || 1;
   const p2Frame = frames.find((f) => f.phase === 2);
@@ -675,6 +677,24 @@ export function buildSt4dSceneGroup({
     abUniforms,
     applyAbDimming,
   });
+  let pvsGroup;
+  let pvsCounts = { useful: 0, secondary: 0, dead: 0, totalEntities: 0, wastedTris: 0, totalTris: 0 };
+  if (includePvs) {
+    const builtPvs = buildPvsVisibilityLayer({
+      level,
+      frames,
+      repere,
+      bindings,
+      clipPlanes,
+      abUniforms,
+      applyAbDimming,
+    });
+    pvsGroup = builtPvs.group;
+    pvsCounts = builtPvs.counts;
+  } else {
+    pvsGroup = new THREE.Group();
+    pvsGroup.name = 'pvsVisibility';
+  }
   const layers = {
     envelope: buildEnvelopeGroup(runT, bindings, clipPlanes, p2Frame ? p2Frame.t : null, abUniforms),
     tubes: tubesGroup,
@@ -687,9 +707,10 @@ export function buildSt4dSceneGroup({
     ship: buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms),
     giProbes: giDraft.group,
     giBvhDebug: giDraft.bvhDebugGroup,
+    pvsVisibility: pvsGroup,
   };
   Object.values(layers).forEach((l) => root.add(l));
-  return { root, layers, kindLegend, giProbeCounts: giDraft.counts };
+  return { root, layers, kindLegend, giProbeCounts: giDraft.counts, pvsCounts };
 }
 
 /** Disposes geometries, materials, and textures on a Three.js object subtree. */

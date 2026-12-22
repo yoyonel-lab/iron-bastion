@@ -36,6 +36,23 @@ const layersVis = reactive({
   ship: true,
   giProbes: true,
   giBvhDebug: false,
+  pvsVisibility: false,
+});
+
+const pvsCounts = reactive({
+  useful: 0,
+  secondary: 0,
+  dead: 0,
+  totalEntities: 0,
+  wastedTris: 0,
+  totalTris: 0,
+});
+
+const pvsTooltip = reactive({
+  visible: false,
+  x: 0,
+  y: 0,
+  data: null,
 });
 
 const giCounts = reactive({
@@ -217,11 +234,13 @@ function rebuildVolume() {
     clipPlanes,
     hiddenKinds: hiddenKinds.value,
     abUniforms,
+    includePvs: layersVis.pvsVisibility,
   });
   sceneRoot = built.root;
   layerMap = built.layers;
   kindLegend.value = built.kindLegend;
   if (built.giProbeCounts) Object.assign(giCounts, built.giProbeCounts);
+  if (built.pvsCounts) Object.assign(pvsCounts, built.pvsCounts);
   scene.add(sceneRoot);
   applyLayerVisibility();
   updateClipPlaneConstants();
@@ -569,17 +588,71 @@ function focusCursorTarget(clientX, clientY) {
   controls.update();
 }
 
+function updatePvsTooltip(clientX, clientY) {
+  if (
+    !THREE ||
+    !raycaster ||
+    !camera ||
+    !glCanvasRef.value ||
+    !layersVis.pvsVisibility ||
+    !layerMap.pvsVisibility?.visible
+  ) {
+    pvsTooltip.visible = false;
+    return;
+  }
+  const rect = glCanvasRef.value.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    pvsTooltip.visible = false;
+    return;
+  }
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObject(layerMap.pvsVisibility, true);
+  const hit = hits.find(
+    (h) =>
+      h.object?.userData?.pvsMetrics &&
+      (!clipPlanes || clipPlanes.every((pl) => pl.distanceToPoint(h.point) >= -0.05))
+  );
+  if (!hit) {
+    pvsTooltip.visible = false;
+    return;
+  }
+  pvsTooltip.data = hit.object.userData.pvsMetrics;
+  pvsTooltip.x = Math.min(Math.max(8, clientX - rect.left + 12), Math.max(8, rect.width - 240));
+  pvsTooltip.y = Math.min(Math.max(8, clientY - rect.top + 12), Math.max(8, rect.height - 155));
+  pvsTooltip.visible = true;
+}
+
 watch(selectedRunIdx, () => {
   selMode.value = 'none';
   playhead.value = 0;
   sectionA.value = 0;
   sectionB.value = runDuration.value || 1;
   hiddenKinds.value = new Set();
+  pvsTooltip.visible = false;
   rebuildVolume();
   if (camMode.value === 'orbit') frameOrbitCamera();
 });
 watch([repere, voxelThresh], rebuildVolume);
+watch(camMode, () => {
+  pvsTooltip.visible = false;
+});
 watch(layersVis, applyLayerVisibility, { deep: true });
+watch(
+  () => layersVis.pvsVisibility,
+  (vis) => {
+    if (!vis) {
+      pvsTooltip.visible = false;
+      return;
+    }
+    if (layerMap.pvsVisibility && layerMap.pvsVisibility.children.length === 0) {
+      rebuildVolume();
+    }
+  }
+);
 watch([pastWindow, futureWindow], updateClipPlaneConstants);
 watch(showContours, (val) => {
   abUniforms.uContours.value = val ? 1 : 0;
@@ -648,11 +721,19 @@ onMounted(async () => {
     calibrateCursorDepth(ev.clientX, ev.clientY);
   };
   const onDblClick = (ev) => focusCursorTarget(ev.clientX, ev.clientY);
+  const onPointerMove = (ev) => updatePvsTooltip(ev.clientX, ev.clientY);
+  const onPointerLeave = () => {
+    pvsTooltip.visible = false;
+  };
   canvas.addEventListener('pointerdown', onPointerDown, true);
   canvas.addEventListener('dblclick', onDblClick);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerleave', onPointerLeave);
   cleanupPointerHandlers = () => {
     canvas.removeEventListener('pointerdown', onPointerDown, true);
     canvas.removeEventListener('dblclick', onDblClick);
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
   };
 
   clipPlanes = [
@@ -815,6 +896,26 @@ onBeforeUnmount(() => {
     <div class="st4d-body">
       <div class="st4d-canvas-wrap" :style="{ minHeight: height + 'px' }">
         <canvas ref="glCanvasRef" class="st4d-gl-canvas"></canvas>
+        <div
+          v-if="pvsTooltip.visible && pvsTooltip.data"
+          class="st4d-pvs-tooltip"
+          :style="{ left: pvsTooltip.x + 'px', top: pvsTooltip.y + 'px' }"
+        >
+          <div class="st4d-pvs-tt-head">
+            <b>{{ pvsTooltip.data.entityId }}</b>
+            <span class="st4d-pvs-badge" :class="pvsTooltip.data.classification.toLowerCase()">{{
+              pvsTooltip.data.classification
+            }}</span>
+          </div>
+          <div class="st4d-pvs-tt-sub">{{ pvsTooltip.data.kind }} · {{ pvsTooltip.data.regime }}</div>
+          <div class="st4d-pvs-tt-grid">
+            <span>PVS Primary</span><b>{{ (pvsTooltip.data.pvsPrimary * 100).toFixed(1) }} %</b>
+            <span>PVS Shadow</span><b>{{ (pvsTooltip.data.pvsShadow * 100).toFixed(1) }} %</b> <span>PVS Refl</span
+            ><b>{{ (pvsTooltip.data.pvsRefl * 100).toFixed(1) }} %</b> <span>Triangles</span
+            ><b>{{ pvsTooltip.data.tris }}</b> <span>WasteScore</span
+            ><b>{{ Math.round(pvsTooltip.data.wasteScore) }}</b>
+          </div>
+        </div>
       </div>
 
       <aside class="st4d-side">
@@ -870,8 +971,8 @@ onBeforeUnmount(() => {
               <b style="color: #ef4444">{{ giCounts.blocked }} / {{ giCounts.backfaceBad }}</b>
             </div>
             <div style="opacity: 0.78">
-              Total 1 période (355m) : <b>{{ giCounts.total }}</b> · garde min <b>{{ giCounts.minClearanceM }}m</b>
-              (proches &lt;1m : {{ giCounts.near }})
+              Total 1 période (355m) : <b>{{ giCounts.total }}</b> · garde min
+              <b>{{ giCounts.minClearanceM }}m</b> (proches &lt;1m : {{ giCounts.near }})
             </div>
           </div>
           <label><input v-model="layersVis.giBvhDebug" type="checkbox" /> Debug BVH &amp; Émissifs GI</label>
@@ -886,7 +987,27 @@ onBeforeUnmount(() => {
               <span style="color: #34d399">□</span> Feuilles BVH (Ω) : <b>{{ giCounts.bvhLeaves }}</b> boîtes
             </div>
             <div>
-              <span style="color: #fb923c">●</span> Émetteurs HDR : <b>{{ giCounts.emitters }}</b> (flare/strobe/lanterne)
+              <span style="color: #fb923c">●</span> Émetteurs HDR :
+              <b>{{ giCounts.emitters }}</b> (flare/strobe/lanterne)
+            </div>
+          </div>
+          <label><input v-model="layersVis.pvsVisibility" type="checkbox" /> Couche Visibilité PVS</label>
+          <div
+            v-if="layersVis.pvsVisibility"
+            style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
+          >
+            <div>
+              <span style="color: #22c55e">■</span> Utile (HERO/LOW_ROI) : <b>{{ pvsCounts.useful }}</b>
+            </div>
+            <div>
+              <span style="color: #f59e0b">■</span> Secondaire / Photo : <b>{{ pvsCounts.secondary }}</b>
+            </div>
+            <div>
+              <span style="color: #ef4444">■</span> Mort 0 % (DEAD) :
+              <b style="color: #ef4444">{{ pvsCounts.dead }}</b>
+            </div>
+            <div style="opacity: 0.8">
+              Tris gaspillés : <b>{{ pvsCounts.wastedTris }}</b> / {{ pvsCounts.totalTris }}
             </div>
           </div>
         </div>

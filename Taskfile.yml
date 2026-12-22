@@ -683,6 +683,11 @@ tasks:
     cmds:
       - node ./scripts/audit_gl_calls.mjs {{.CLI_ARGS}}
 
+  audit:visibility:
+    desc: Auditer la visibilité globale S1-S3 (PVS BVH analytique --bvh sur Ω_cam + GPU ID-Buffer --gpu sur campaign.ibr2)
+    cmds:
+      - node ./scripts/audit_visibility.mjs {{.CLI_ARGS}}
+
   perf:shadow-cache:
     desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
     cmds:

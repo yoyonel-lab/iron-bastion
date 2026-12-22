@@ -2751,7 +2751,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 238,
+          "line": 248,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2761,7 +2761,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 238,
+          "line": 248,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2770,7 +2770,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 244,
+          "line": 254,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2780,7 +2780,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 244,
+          "line": 254,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2789,7 +2789,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 248,
+          "line": 258,
           "expr": "t >= state.phase1Duration - 3.0"
         },
         "value": 3
