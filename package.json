@@ -31,7 +31,7 @@
     "prettier": "^3.10.3",
     "qrcode": "^1.5.4",
     "three": "0.187.0",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vitepress": "^2.0.0-alpha.21",
     "vitepress-plugin-mermaid": "^2.0.17"
   }
