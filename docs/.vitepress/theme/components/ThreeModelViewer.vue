@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
+import { createModelTopologyOverlay, TOPOLOGY_COLORS } from '../utils/modelTopologyOverlay.js';
 import { computeGeometryAoStats } from '../utils/aoInspectUtils.js';
 import { createLabStudioEnvironment, createLabStudioLights } from '../utils/labStudioEnv.js';
 
@@ -77,6 +78,7 @@ const selected = ref(props.initialModel);
 const autoRotate = ref(true);
 const wireframe = ref(false);
 const showHitboxes = ref(true);
+const showTopology = ref(false);
 const pomEnabled = ref(true);
 const animateParts = ref(true);
 const bloomEnabled = ref(true);
@@ -87,6 +89,7 @@ const aoIntensity = ref(1.0);
 const aoStats = ref({ verts: 0, bakedVerts: 0, bytes: 0, minAo: 1, meanAo: 1, maxAo: 1, aoMapCount: 0 });
 const stats = ref({ meshes: 0, tris: 0 });
 const hitboxSummary = ref({ count: 0, badges: [] });
+const topologySummary = ref(null);
 const enemyPartButtons = ref([]);
 const enemyCanAgony = ref(false);
 const enemyStatus = ref('INTACT');
@@ -118,6 +121,7 @@ let currentAnim = null;
 let currentSyncHitbox = null;
 let currentEnemyProxy = null;
 let hitboxOverlay = null;
+let topologyOverlay = null;
 let shipCompound = null;
 let reliefUniform = { value: 0.016 };
 let viewerLoop = null;
@@ -371,6 +375,7 @@ function loadModel(id) {
     hitboxOverlay.group.visible = showHitboxes.value;
     hitboxSummary.value = currentSyncHitbox ? currentSyncHitbox() : hitboxOverlay.clear();
   }
+  syncTopologyOverlay();
   syncEnemyPartButtons();
 
   const d = entry.dist;
@@ -379,11 +384,19 @@ function loadModel(id) {
   controls.update();
 }
 
+function syncTopologyOverlay() {
+  if (!topologyOverlay) return;
+  topologyOverlay.group.visible = showTopology.value;
+  topologySummary.value =
+    showTopology.value && currentRoot ? topologyOverlay.sync(currentRoot) : topologyOverlay.clear();
+}
+
 watch(selected, (id) => loadModel(id));
 watch(wireframe, (v) => applyWireframe(currentRoot, v));
 watch(showHitboxes, (v) => {
   if (hitboxOverlay) hitboxOverlay.group.visible = v;
 });
+watch(showTopology, () => syncTopologyOverlay());
 watch(pomEnabled, (v) => {
   reliefUniform.value = v ? 0.016 : 0.0;
 });
@@ -490,6 +503,7 @@ onMounted(async () => {
     },
   });
   hitboxOverlay = createPhysicsHitboxOverlay(THREE);
+  topologyOverlay = createModelTopologyOverlay(THREE);
   shipCompound = hitboxOverlay.createShipCompoundObb();
 
   const makeEnemyEntry = (kind, root, variant = 0) => {
@@ -752,6 +766,7 @@ onMounted(async () => {
   grid.position.y = -2.2;
   scene.add(grid);
   scene.add(hitboxOverlay.group);
+  scene.add(topologyOverlay.group);
 
   createLabStudioLights(THREE, scene);
 
@@ -906,6 +921,7 @@ onBeforeUnmount(() => {
   blastCoreGeo?.dispose();
   blastRingGeo?.dispose();
   hitboxOverlay?.dispose();
+  topologyOverlay?.dispose();
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
@@ -917,6 +933,7 @@ onBeforeUnmount(() => {
         <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
       </select>
       <label class="tv-check"><input v-model="showHitboxes" type="checkbox" /> Hitboxes Physique</label>
+      <label class="tv-check"><input v-model="showTopology" type="checkbox" /> Inspection Topologique</label>
       <label class="tv-check"><input v-model="autoRotate" type="checkbox" /> Rotation</label>
       <label class="tv-check"><input v-model="animateParts" type="checkbox" /> Animation</label>
       <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
@@ -980,6 +997,34 @@ onBeforeUnmount(() => {
       <span class="tv-hb-count">SSOT Physique : {{ hitboxSummary.count }} volumes</span>
       <span v-for="b in hitboxSummary.badges" :key="b.label" class="tv-hb-badge">
         <i class="tv-hb-dot" :style="{ background: b.color }"></i>{{ b.label }}
+      </span>
+    </div>
+    <div v-if="showTopology && topologySummary" class="tv-topo-legend">
+      <span class="tv-topo-status" :class="`is-${topologySummary.statusKind}`">{{
+        topologySummary.statusLabel
+      }}</span>
+      <span class="tv-hb-badge">
+        <i class="tv-hb-dot" :style="{ background: TOPOLOGY_COLORS.boundary }"></i>Bords ∂M :
+        {{ topologySummary.boundaryEdges }} ({{ topologySummary.boundaryLoops }} boucles)
+      </span>
+      <span class="tv-hb-badge">
+        <i class="tv-hb-dot" :style="{ background: TOPOLOGY_COLORS.nonManifold }"></i>Non-manifold :
+        {{ topologySummary.nonManifoldEdges }} · Pinch : {{ topologySummary.pinchVertices }}
+      </span>
+      <span class="tv-hb-badge">
+        <i class="tv-hb-dot" :style="{ background: TOPOLOGY_COLORS.winding }"></i>Winding :
+        {{ topologySummary.windingConflicts }}
+      </span>
+      <span class="tv-hb-badge">
+        <i class="tv-hb-dot" :style="{ background: TOPOLOGY_COLORS.selfIntersect }"></i>Auto-intersections :
+        {{ topologySummary.selfIntersectingPairs }} ({{ topologySummary.selfIntersectingTris }} tris)
+      </span>
+      <span class="tv-topo-meta">
+        Coques : {{ topologySummary.shells
+        }}<template v-if="topologySummary.skippedSheets > 0">
+          · {{ topologySummary.skippedSheets }} sheets VFX ignorés</template
+        >
+        · {{ topologySummary.computeMs }} ms
       </span>
     </div>
     <div ref="containerRef" class="three-viewer-canvas" :style="{ height: height + 'px' }"></div>
@@ -1152,6 +1197,41 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 8px;
   border-radius: 999px;
+}
+.tv-topo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: rgba(12, 16, 30, 0.96);
+  border-bottom: 1px solid rgba(168, 85, 247, 0.28);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.tv-topo-status {
+  font-family: var(--vp-font-family-mono);
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.tv-topo-status.is-ok {
+  color: #38f8c4;
+  background: rgba(56, 248, 196, 0.14);
+}
+.tv-topo-status.is-warn {
+  color: #d8b4fe;
+  background: rgba(168, 85, 247, 0.22);
+}
+.tv-topo-status.is-fail {
+  color: #ff6b81;
+  background: rgba(255, 45, 85, 0.2);
+}
+.tv-topo-meta {
+  margin-left: auto;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  color: #94a3b8;
 }
 .three-viewer-canvas {
   width: 100%;

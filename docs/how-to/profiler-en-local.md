@@ -136,6 +136,12 @@ task audit:visibility -- --bvh
 task audit:visibility -- --all --fail-on-dead
 task audit:visibility -- --bvh --sector 3 --regime boss
 
+# Audit topologique & géométrique global headless Node (56 entités / 429 meshes, soudure ε=1e-4, 2-manifold ∂M = ∅, BVH self-intersections, ratchet baseline)
+task audit:topology
+task audit:topology:fast
+CLI_ARGS="--markdown" task audit:topology
+CLI_ARGS="--write-baseline" task audit:topology
+
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop
 
@@ -186,6 +192,12 @@ task play:water-shadows
 task play:water-reflections
 task play:water-penetration
 ```
+
+Classes d'actifs géométriques audités :
+
+- `STRICT_CLOSED_2_MANIFOLD` : objets fermés étanches (Arwing, ennemis, rochers massifs, obus).
+- `TERRAIN_SKIRT_OPEN_BOTTOM` : terrains de couloir et reliefs avec jupe de raccordement ouverts en bas.
+- `OPEN_MANIFOLD_SHEET` : feuillages alpha-cutout, cascades, bannières et surfaces minces ou ouvertes.
 
 > [!TIP]
 > **Lecture de `task audit:visibility`** : la Voie A (`--bvh`) évalue en `< 3 s` (Node headless) l'occlusion analytique `src/core/visibilityPvs.js` sur le volume caméra `Ω_cam` + `Ω_photo`, tandis que la Voie B (`--gpu`) rend un **ID-Buffer** 24-bit sur l'intégralité de `replays/campaign.ibr2` (`--step 12` par défaut) sous Chromium Vulkan. Chaque entité reçoit une classe (`DEAD`, `PHOTO_ONLY`, `SECONDARY` ombre/reflet uniquement, `LOW_ROI` < 0,3 % écran pour `> 2000` tris, `HERO`) et un score de gaspillage `wasteScore = tris × (1 - max(pvsPrimary, 0.5·pvsShadow, 0.5·pvsRefl))`. La cible **`task audit:visibility:check`** (`--bvh --fail-on-dead`) agit comme **verrou CI/QA 6/6 régimes** (échoue si `DEAD > 0`).

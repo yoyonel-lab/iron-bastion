@@ -828,9 +828,10 @@ tasks:
       - task: cve
       - task: audit:visibility:check
       - task: test:unit
+      - task: audit:topology:fast
 
   qa:fast:
-    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, typecheck, test:unit:fast)
+    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, typecheck, test:unit:fast, audit:topology:fast)
     cmds:
       - task: check:fast
       - task: format:check
@@ -838,6 +839,7 @@ tasks:
       - task: lint:python
       - task: typecheck
       - task: test:unit:fast
+      - task: audit:topology:fast
 
   verify:
     desc: Exécuter toutes les vérifications (auto Vulkan + TEST_CONCURRENCY=4 + E2E_JOBS=2 en local ; SwiftShader séquentiel si CI=true)
@@ -1379,3 +1381,13 @@ tasks:
     desc: Générer l'historique topologique binaire IBCG v1 (docs/public/data/coherence-history.bin) sur tous les tags SemVer
     cmds:
       - node ./scripts/build_coherence_history.mjs {{.CLI_ARGS}}
+
+  audit:topology:
+    desc: Auditer 100 % des meshes en Node headless (2-manifold fermé ∂M=∅, non-manifold, pinch, winding, V_signed, auto-intersections BVH + ratchet)
+    cmds:
+      - node ./scripts/audit_mesh_topology.mjs {{.CLI_ARGS}}
+
+  audit:topology:fast:
+    desc: Audit topologique rapide Stage 0+1 sans BVH (< 0.9 s, ratchet anti-régression câblé dans qa/CI)
+    cmds:
+      - node ./scripts/audit_mesh_topology.mjs --fast {{.CLI_ARGS}}

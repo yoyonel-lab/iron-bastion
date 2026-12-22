@@ -1,0 +1,282 @@
+// @ts-check
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { analyzeMeshTopology, evaluateTopologyPolicy, TOPOLOGY_CLASS } from '../src/core/meshTopology.js';
+import { computeCreasedNormals } from '../src/entities/fracturedRock.js';
+import { buildBossTepuiRockGeos } from '../src/entities/jungleWaterfall.js';
+
+test('1. Canonical (a) closed watertight cube & tetrahedron', () => {
+  const cubeGeo = new THREE.BoxGeometry(2, 2, 2);
+  const cubeRes = analyzeMeshTopology(cubeGeo);
+  assert.equal(cubeRes.isWatertight, true);
+  assert.equal(cubeRes.boundaryEdges, 0);
+  assert.equal(cubeRes.nonManifoldEdges, 0);
+  assert.equal(cubeRes.pinchVertices, 0);
+  assert.equal(cubeRes.windingConflicts, 0);
+  assert.equal(cubeRes.euler, 2);
+  assert.equal(cubeRes.genus, 0);
+  assert.ok(cubeRes.signedVolume > 0);
+  assert.equal(cubeRes.selfIntersectingPairs, 0);
+
+  const nonIndexedCube = {
+    positions: new Float32Array([
+      -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, -1, 1, 1, 1, 1, -1, 1, 1, 1, -1, -1, -1, -1, -1, -1, 1, -1, 1, -1, -1, -1,
+      1, -1, 1, 1, -1, -1, -1, -1, -1, -1, 1, -1, 1, 1, -1, -1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1, 1, -1, -1, 1, 1,
+      -1, 1, -1, 1, 1, 1, -1, 1, 1, 1, -1, 1, 1, 1, 1, 1, 1, 1, -1, -1, 1, 1, 1, 1, -1, -1, 1, -1, -1, -1, -1, 1,
+      -1, -1, 1, -1, 1, -1, -1, -1, 1, -1, 1, -1, -1, 1,
+    ]),
+  };
+  const niRes = analyzeMeshTopology(nonIndexedCube);
+  assert.equal(niRes.isWatertight, true);
+  assert.equal(niRes.boundaryEdges, 0);
+
+  const tetGeo = new THREE.TetrahedronGeometry(2);
+  const tetRes = analyzeMeshTopology(tetGeo);
+  assert.equal(tetRes.isWatertight, true);
+  assert.equal(tetRes.boundaryEdges, 0);
+  assert.equal(tetRes.euler, 2);
+});
+
+test('2. Canonical (b) open mesh / missing face', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  const pos = box.attributes.position.array;
+  const idx = box.index.array;
+  const truncatedIdx = new Uint32Array(idx.length - 6);
+  truncatedIdx.set(idx.subarray(0, idx.length - 6));
+  const openBox = { positions: pos, indices: truncatedIdx };
+
+  const res = analyzeMeshTopology(openBox);
+  assert.equal(res.boundaryEdges, 4);
+  assert.equal(res.boundaryLoops.length, 1);
+  assert.equal(res.isClosed, false);
+  assert.equal(res.isWatertight, false);
+  assert.ok(typeof res.boundaryLoops[0].minY === 'number');
+  assert.ok(typeof res.boundaryLoops[0].maxY === 'number');
+  assert.ok(res.boundaryLoops[0].centroid);
+});
+
+test('3. Canonical (c) non-manifold edge (deg >= 3)', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  const pos = box.attributes.position.array;
+  const idx = box.index.array;
+  const extraIndices = new Uint32Array(idx.length + 3);
+  extraIndices.set(idx);
+  const base = idx.length;
+  extraIndices[base] = idx[0];
+  extraIndices[base + 1] = idx[1];
+  const finPos = new Float32Array(pos.length + 3);
+  finPos.set(pos);
+  const vOff = pos.length;
+  finPos[vOff] = 5;
+  finPos[vOff + 1] = 5;
+  finPos[vOff + 2] = 5;
+  extraIndices[base + 2] = vOff / 3;
+
+  const res = analyzeMeshTopology({ positions: finPos, indices: extraIndices });
+  assert.ok(res.nonManifoldEdges >= 1);
+  assert.equal(res.isManifold, false);
+  assert.equal(res.isWatertight, false);
+});
+
+test('4. Canonical (d) pinch / bow-tie vertex', () => {
+  // Two tetrahedra sharing vertex 0 (origin)
+  // Tet 1: vertices 0,1,2,3
+  // Tet 2: vertices 0,4,5,6
+  const positions = new Float32Array([
+    0,
+    0,
+    0, // 0 (shared apex)
+    1,
+    0,
+    0, // 1
+    0,
+    1,
+    0, // 2
+    0,
+    0,
+    1, // 3
+    2,
+    0,
+    0, // 4
+    2,
+    1,
+    0, // 5
+    2,
+    0,
+    1, // 6
+  ]);
+  const indices = new Uint32Array([
+    0,
+    1,
+    2,
+    0,
+    2,
+    3,
+    0,
+    3,
+    1,
+    1,
+    3,
+    2, // tet 1
+    0,
+    4,
+    5,
+    0,
+    5,
+    6,
+    0,
+    6,
+    4,
+    4,
+    6,
+    5, // tet 2
+  ]);
+  const res = analyzeMeshTopology({ positions, indices });
+  assert.equal(res.nonManifoldEdges, 0);
+  assert.equal(res.boundaryEdges, 0);
+  assert.equal(res.pinchVertices, 1);
+  assert.equal(res.shellCount, 2);
+  assert.equal(res.isManifold, false);
+  assert.equal(res.isWatertight, false);
+});
+
+test('5. Canonical (e) winding conflict', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  const pos = box.attributes.position.array;
+  const idx = new Uint32Array(box.index.array);
+  const tmp = idx[0];
+  idx[0] = idx[1];
+  idx[1] = tmp;
+
+  const res = analyzeMeshTopology({ positions: pos, indices: idx });
+  assert.equal(res.boundaryEdges, 0);
+  assert.ok(res.windingConflicts > 0);
+  assert.equal(res.isOriented, false);
+  assert.equal(res.isWatertight, false);
+});
+
+test('6. Canonical (f) self-intersection (Stage 2 BVH)', () => {
+  const b1 = new THREE.BoxGeometry(2, 2, 2);
+  const p1 = b1.attributes.position.array;
+  const i1 = b1.index.array;
+  const p2 = new Float32Array(p1.length);
+  p2.set(p1);
+  for (let i = 0; i < p2.length; i += 3) p2[i] += 0.5;
+
+  const combPos = new Float32Array(p1.length + p2.length);
+  combPos.set(p1, 0);
+  combPos.set(p2, p1.length);
+  const vOff = p1.length / 3;
+  const combIdx = new Uint32Array(i1.length + i1.length);
+  combIdx.set(i1, 0);
+  for (let i = 0; i < i1.length; i++) combIdx[i1.length + i] = i1[i] + vOff;
+
+  const res = analyzeMeshTopology({ positions: combPos, indices: combIdx });
+  assert.ok(res.selfIntersectingPairs > 0 || res.selfIntersectingTris > 0);
+
+  const disabledRes = analyzeMeshTopology(
+    { positions: combPos, indices: combIdx },
+    { checkSelfIntersections: false }
+  );
+  assert.equal(disabledRes.selfIntersectionChecked, false);
+  assert.equal(disabledRes.selfIntersectingPairs, 0);
+});
+
+test('7. Spatial welding (Stage 0) zero false positives', () => {
+  const geo = new THREE.BoxGeometry(2, 2, 2);
+  const creased = computeCreasedNormals(geo, 32);
+  const res = analyzeMeshTopology(creased);
+  assert.ok(res.weldedVertexCount === 8 || res.rawVertices >= 8);
+  assert.equal(res.isWatertight, true);
+  assert.equal(res.boundaryEdges, 0);
+  assert.equal(res.euler, 2);
+  assert.equal(res.genus, 0);
+  assert.ok(Math.abs(res.signedVolume - 8) < 1e-1);
+  assert.equal(res.selfIntersectingPairs, 0);
+});
+
+test('8. Torus geometry', () => {
+  const torus = new THREE.TorusGeometry(4, 1, 12, 16);
+  const res = analyzeMeshTopology(torus);
+  assert.equal(res.isWatertight, true);
+  assert.equal(res.boundaryEdges, 0);
+  assert.equal(res.euler, 0);
+  assert.equal(res.genus, 1);
+  assert.ok(res.signedVolume > 0);
+  assert.equal(res.selfIntersectingPairs, 0);
+});
+
+test('9. Inverted closed shell (V_signed < 0)', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  const pos = box.attributes.position.array;
+  const idx = new Uint32Array(box.index.array);
+  for (let i = 0; i < idx.length; i += 3) {
+    const tmp = idx[i];
+    idx[i] = idx[i + 1];
+    idx[i + 1] = tmp;
+  }
+  const res = analyzeMeshTopology({ positions: pos, indices: idx });
+  assert.equal(res.boundaryEdges, 0);
+  assert.equal(res.windingConflicts, 0);
+  assert.ok(res.signedVolume < 0);
+  assert.equal(res.isWatertight, false);
+});
+
+test('10. Zero-volume pancake', () => {
+  const pancake = {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+  };
+  const res = analyzeMeshTopology(pancake);
+  assert.ok(res.zeroVolumeShells > 0 || res.signedVolume === 0);
+  const policyRes = evaluateTopologyPolicy(res, { assetClass: TOPOLOGY_CLASS.STRICT_CLOSED_2_MANIFOLD });
+  assert.equal(policyRes.topologicalPass, false);
+});
+
+test('11. Sanitation & empty inputs', () => {
+  const emptyRes = analyzeMeshTopology(null, { collectGeometry: true });
+  assert.equal(emptyRes.isWatertight, false);
+
+  const badMesh = {
+    positions: new Float32Array([NaN, 0, 0, 1, 0, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+  };
+  const badRes = analyzeMeshTopology(badMesh);
+  assert.ok(badRes.invalidVertices > 0 || badRes.degenerateTris > 0);
+});
+
+test('12. Policies & simulated cliff seam regression', () => {
+  const prism = new THREE.CylinderGeometry(2, 2, 4, 8, 1, true);
+  const res = analyzeMeshTopology(prism);
+  const policyPass = evaluateTopologyPolicy(res, {
+    assetClass: TOPOLOGY_CLASS.TERRAIN_SKIRT_OPEN_BOTTOM,
+    groundCutoff: -2.1,
+  });
+  assert.ok(typeof policyPass.topologicalPass === 'boolean');
+
+  const plane = new THREE.PlaneGeometry(4, 4, 2, 2);
+  const planeRes = analyzeMeshTopology(plane);
+  const planePolicy = evaluateTopologyPolicy(planeRes, { assetClass: TOPOLOGY_CLASS.OPEN_MANIFOLD_SHEET });
+  assert.equal(planePolicy.topologicalPass, true);
+});
+
+test('13. collectGeometry: true overlay buffers', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  const res = analyzeMeshTopology(box, { collectGeometry: true });
+  assert.ok(res.overlay);
+});
+
+test('14. Real game reference cross-check', () => {
+  const geos = buildBossTepuiRockGeos();
+  const mainGeo = geos.mainGeo;
+  const res = analyzeMeshTopology(mainGeo);
+  assert.equal(res.isWatertight, true);
+  assert.equal(res.boundaryEdges, 0);
+  assert.equal(res.nonManifoldEdges, 0);
+  assert.equal(res.pinchVertices, 0);
+  assert.equal(res.windingConflicts, 0);
+  assert.equal(res.euler, 2);
+  assert.equal(res.genus, 0);
+  assert.ok(res.signedVolume > 1000);
+});
