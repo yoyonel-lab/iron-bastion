@@ -1188,6 +1188,11 @@ tasks:
     cmds:
       - python3 ./scripts/bake_parallax_curtains.py
 
+  waterfall:bake:
+    desc: Générer les assets lazy S3 cascade VFX RGBA (512²/256² -lite, ALPHA_FLOOR=36) & gorge tépuys 2.5D (1024x576/512x288 -lite) depuis assets-src/parallax/
+    cmds:
+      - python3 ./scripts/bake_waterfall_assets.py {{.CLI_ARGS}}
+
   textures:manifest:
     desc: Régénérer de façon déterministe le manifeste SSOT assets/textures/pbr-manifest.json depuis TEXTURE_SETS et les WebP sur disque (hors-ligne)
     cmds:

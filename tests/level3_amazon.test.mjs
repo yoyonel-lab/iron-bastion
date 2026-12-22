@@ -22,6 +22,8 @@ import {
   S3_HERO_LAYOUT,
   spawnJungleScenery,
 } from '../src/entities/jungleScenery.js';
+import { buildBossMistSpecs, buildBossTepuiRockGeos } from '../src/entities/jungleWaterfall.js';
+import { WATERFALL_ALPHA_FLOOR } from '../src/graphics/waterfallState.js';
 import { createWaspMesh, createPiranhaMesh, createCaymanMesh } from '../src/entities/enemies.js';
 import { createAmazonBoaBoss, stepBoaKinematics } from '../src/entities/AmazonBoaBoss.js';
 import {
@@ -50,6 +52,57 @@ function makeMats() {
   createDomMock();
   const tex = buildTextures();
   return { tex, mats: createMaterialLibrary(tex, { value: 0.016 }) };
+}
+
+function assertClosed2Manifold(geo) {
+  const posAttr = geo.attributes.position;
+  const idxArr = geo.index ? geo.index.array : Array.from({ length: posAttr.count }, (_, i) => i);
+  const weldMap = new Map();
+  const weldedPos = [];
+  const remap = new Int32Array(posAttr.count);
+  for (let i = 0; i < posAttr.count; i++) {
+    const [x, y, z] = [posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)];
+    const key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+    let wid = weldMap.get(key);
+    if (wid === undefined) {
+      wid = weldedPos.length;
+      weldMap.set(key, wid);
+      weldedPos.push([x, y, z]);
+    }
+    remap[i] = wid;
+  }
+  const dirEdges = new Map();
+  const undirEdges = new Map();
+  let signedVol6 = 0;
+  for (let t = 0; t < idxArr.length; t += 3) {
+    const [a, b, c] = [remap[idxArr[t]], remap[idxArr[t + 1]], remap[idxArr[t + 2]]];
+    const [pa, pb, pc] = [weldedPos[a], weldedPos[b], weldedPos[c]];
+    signedVol6 +=
+      pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) +
+      pa[1] * (pb[2] * pc[0] - pb[0] * pc[2]) +
+      pa[2] * (pb[0] * pc[1] - pb[1] * pc[0]);
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ]) {
+      dirEdges.set(`${u}->${v}`, (dirEdges.get(`${u}->${v}`) || 0) + 1);
+      const uk = u < v ? `${u}-${v}` : `${v}-${u}`;
+      undirEdges.set(uk, (undirEdges.get(uk) || 0) + 1);
+    }
+  }
+  const openUndir = [...undirEdges.values()].filter((n) => n === 1).length;
+  const nonManifold = [...undirEdges.values()].filter((n) => n > 2).length;
+  const windingConflicts = [...dirEdges.values()].filter((n) => n > 1).length;
+  const missingTwins = [...dirEdges.keys()].filter((dk) => {
+    const [u, v] = dk.split('->');
+    return !dirEdges.has(`${v}->${u}`);
+  }).length;
+  assert.equal(openUndir + missingTwins, 0, 'Escarpment must have zero open boundary edges (dM = 0)');
+  assert.equal(nonManifold, 0, 'Escarpment must have zero non-manifold edges');
+  assert.equal(windingConflicts, 0, 'Escarpment must have consistent outward half-edge winding');
+  assert.ok(signedVol6 / 6 > 1000, 'Escarpment must enclose positive outward signed volume');
+  assert.equal(weldedPos.length - undirEdges.size + idxArr.length / 3, 2, 'Genus-0 closed 2-manifold (chi = 2)');
 }
 
 test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mossy arches, and waterfall plateau', () => {
@@ -117,8 +170,34 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
   assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
+  assert.equal(waterfall.userData.waterfallMat.customProgramCacheKey(), 's3-waterfall-chute-v2');
+  assert.equal(waterfall.userData.mistMat.customProgramCacheKey(), 's3-waterfall-mist-v1');
+  assert.ok(waterfall.userData.waterfallMat.fragmentShader.includes('fract(uTime'));
+  assert.ok(waterfall.userData.waterfallMat.fragmentShader.includes(WATERFALL_ALPHA_FLOOR.toFixed(6)));
+  assert.ok(waterfall.userData.waterfallMat.fragmentShader.includes('evalGiDebugColor'));
+  assert.ok(waterfall.userData.mistMat.vertexShader.includes('fract(uTime'));
+  assert.ok(waterfall.userData.mistMat.fragmentShader.includes('waterSoft'));
   assert.equal(backdrop.userData.type, 'bossbackdrop');
   assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  assert.equal(backdrop.userData.mistInst.count, 22);
+  assert.equal(backdrop.userData.mistInst.userData.reflectionExclude, true);
+  assert.equal(backdrop.userData.gorgeMesh.name, 's3-gorge-backdrop-25d');
+  assert.equal(backdrop.userData.gorgeMesh.userData.reflectionExclude, true);
+  assert.equal(backdrop.userData.gorgeMesh.material.customProgramCacheKey(), 's3-gorge-backdrop-v1');
+  assert.ok(backdrop.userData.gorgeMesh.material.fragmentShader.includes('evalGiDebugColor'));
+  assert.equal(backdrop.userData.gorgeMesh.geometry.index.count / 3, 28);
+  const { mainGeo, detailGeo } = buildBossTepuiRockGeos();
+  assertClosed2Manifold(mainGeo);
+  mainGeo.dispose();
+  detailGeo.dispose();
+
+  const mistSpecs = buildBossMistSpecs();
+  assert.equal(mistSpecs.length, 22);
+  for (const sp of mistSpecs.slice(0, 16)) {
+    assert.ok(sp.x >= -21 && sp.x <= 21);
+    assert.ok(sp.y >= 2.0 && sp.y <= 4.6);
+    assert.ok(sp.z >= 13.8 && sp.z <= 18.2);
+  }
   assert.ok(
     backdrop.children.some(
       (c) => c.isMesh && c.material === mats.jungleFoliageCardMat && c.userData.shadowCaster === false

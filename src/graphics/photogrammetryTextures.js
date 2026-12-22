@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import { getMatKeysByPack } from './materials.js';
 import { bindParallaxAtlas } from './parallaxState.js';
+import { bindWaterfallAssets } from './waterfallState.js';
 
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',
@@ -273,6 +274,47 @@ export async function hydratePhotogrammetryParallaxAtlas(
   if (textures) {
     disposeReplacedSlotTextures(textures, [texKey], [atlas]);
     textures[texKey] = atlas;
+  }
+  return true;
+}
+
+/**
+ * Lazy-hydrates Sector 3 waterfall VFX RGBA (512²/256²) & 2.5D tepui gorge backdrop (1024×576 / 512×288).
+ * Returns true whenever at least one map binds (keeping 2×2 fallback for any missing map so paused view redraws).
+ */
+export async function hydratePhotogrammetryWaterfallAssets(
+  textures,
+  _materials,
+  { useLite = false, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, isStale = null } = {}
+) {
+  if (!loader && typeof Image === 'undefined') return false;
+  const sfx = useLite ? '-lite' : '';
+  const texLoader = loader || new THREE.TextureLoader();
+  const [fx, gorge] = await Promise.all([
+    loadWebpTexture(texLoader, `${baseUrl}waterfall_s3_fx${sfx}.webp`, { srgb: false, anisotropy, clamp: false }),
+    loadWebpTexture(texLoader, `${baseUrl}gorge_s3_backdrop${sfx}.webp`, { srgb: true, anisotropy, clamp: true }),
+  ]);
+  if (isStale?.()) {
+    fx?.dispose?.();
+    gorge?.dispose?.();
+    return false;
+  }
+  if (!fx && !gorge) {
+    console.warn('[textures] Waterfall S3 assets hydration failed; keeping fallback', sfx);
+    return false;
+  }
+  if (!fx || !gorge) {
+    console.warn(
+      '[textures] Partial waterfall S3 hydration; keeping fallback for missing map',
+      Boolean(fx),
+      Boolean(gorge)
+    );
+  }
+  bindWaterfallAssets(fx, gorge);
+  if (textures) {
+    disposeReplacedSlotTextures(textures, ['waterfallS3FxMap', 'gorgeS3BackdropMap'], [fx, gorge]);
+    textures.waterfallS3FxMap = fx;
+    textures.gorgeS3BackdropMap = gorge;
   }
   return true;
 }

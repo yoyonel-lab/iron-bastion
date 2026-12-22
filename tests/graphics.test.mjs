@@ -15,8 +15,18 @@ import {
   hydratePhotogrammetryCanyonTextures,
   hydratePhotogrammetryFoliageAtlas,
   hydratePhotogrammetryParallaxAtlas,
+  hydratePhotogrammetryWaterfallAssets,
+  clearWaterfallAssets,
   hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
+import {
+  WATERFALL_ALPHA_FLOOR,
+  FALLBACK_WATERFALL_FX_TEX,
+  FALLBACK_GORGE_TEX,
+  SHARED_WATERFALL_UNIFORMS,
+  bindWaterfallAssets,
+} from '../src/graphics/waterfallState.js';
+import { updateWaterfallVisuals } from '../src/graphics/sceneVisualSystems.js';
 import {
   BIOME_PARALLAX_SPECS,
   SHARED_PARALLAX_UNIFORMS,
@@ -1170,6 +1180,82 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   } finally {
     console.warn = origWarnPx;
   }
+
+  // S3 lazy waterfall VFX RGBA + 2.5D tepui gorge hydration, wrapping, stale guard, partial/full fallback & GPU mist update
+  assert.ok(WATERFALL_ALPHA_FLOOR > 0.12 && WATERFALL_ALPHA_FLOOR < 0.16);
+  assert.equal(await hydratePhotogrammetryWaterfallAssets(textures, mats), false);
+  const wfUrls = [];
+  const wfLoader = {
+    load(url, onLoad) {
+      wfUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryWaterfallAssets(textures, mats, { useLite: true, loader: wfLoader }),
+    true
+  );
+  assert.deepEqual(wfUrls, [
+    'assets/textures/waterfall_s3_fx-lite.webp',
+    'assets/textures/gorge_s3_backdrop-lite.webp',
+  ]);
+  assert.equal(textures.waterfallS3FxMap.wrapS, THREE.RepeatWrapping);
+  assert.equal(textures.waterfallS3FxMap.colorSpace, THREE.NoColorSpace);
+  assert.equal(textures.gorgeS3BackdropMap.wrapS, THREE.ClampToEdgeWrapping);
+  assert.equal(textures.gorgeS3BackdropMap.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(SHARED_WATERFALL_UNIFORMS.uWaterfallFxReady.value, 1);
+  assert.equal(SHARED_WATERFALL_UNIFORMS.uGorgeReady.value, 1);
+  let wfStaleDisposed = 0;
+  const wfStaleLoader = {
+    load(_u, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        wfStaleDisposed++;
+        orig();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryWaterfallAssets(textures, mats, { loader: wfStaleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(wfStaleDisposed, 2);
+  const wfWarns = [];
+  const origWarnWf = console.warn;
+  console.warn = (...args) => wfWarns.push(args);
+  try {
+    const wfFailLoader = {
+      load(_u, _ok, _p, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryWaterfallAssets(textures, mats, { loader: wfFailLoader }), false);
+    const wfPartialLoader = {
+      load(url, onLoad, _p, onErr) {
+        if (url.includes('gorge')) onErr(new Error('404'));
+        else onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryWaterfallAssets(textures, mats, { loader: wfPartialLoader }), true);
+    assert.equal(SHARED_WATERFALL_UNIFORMS.uWaterfallFxReady.value, 1);
+    assert.equal(SHARED_WATERFALL_UNIFORMS.uGorgeReady.value, 0);
+    assert.equal(wfWarns.length, 2);
+  } finally {
+    console.warn = origWarnWf;
+  }
+  bindWaterfallAssets(null, null);
+  clearWaterfallAssets();
+  assertSameRef(SHARED_WATERFALL_UNIFORMS.uWaterfallFxMap.value, FALLBACK_WATERFALL_FX_TEX);
+  assertSameRef(SHARED_WATERFALL_UNIFORMS.uGorgeMap.value, FALLBACK_GORGE_TEX);
+  const gpuWfUd = {
+    waterfallMat: { uniforms: { uTime: { value: 0 } } },
+    mistMat: { uniforms: { uTime: { value: 0 } } },
+  };
+  updateWaterfallVisuals(gpuWfUd, 4.25);
+  assert.equal(gpuWfUd.waterfallMat.uniforms.uTime.value, 4.25);
+  assert.equal(gpuWfUd.mistMat.uniforms.uTime.value, 4.25);
 
   // Biome-generic 2.5D parallax impostors + zero-pinhole backwall + S3 GPU wildlife coverage
   const envScene = new THREE.Scene();

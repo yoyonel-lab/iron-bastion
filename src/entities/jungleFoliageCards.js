@@ -455,16 +455,26 @@ export function buildBossBasinFoliageGeo(seed = 1337) {
   const cliffClusters = [
     [-24, 1, 10],
     [24, 1, 10],
-    [-34, 16, 12],
-    [34, 14, 12],
     [-46, 2, 11],
     [46, 2, 11],
-    [-28, 32, 4],
-    [28, 32, 4],
-    [-44, 33, 3],
-    [44, 33, 3],
-    [-60, 33, 3],
-    [60, 33, 3],
+    // Anchored solidly on continuous escarpment plateau rim & outward buttresses (zero floating cards)
+    [-34.0, 34.0, 1.5],
+    [35.0, 31.6, 1.5],
+    [-25, 28.4, -9.2],
+    [-13, 25.8, -11.2],
+    [0, 25.0, -11.6],
+    [13, 25.6, -11.2],
+    [25, 28.0, -9.2],
+    [-42, 39.2, -3.5],
+    [43, 37.4, -3.5],
+    [-57, 40.6, -3.5],
+    [59, 38.6, -3.5],
+    [-72, 39.2, -4.5],
+    [74, 37.4, -4.5],
+    [-88, 37.6, -5.5],
+    [90, 35.8, -5.5],
+    // Anchored flush inside central wet rock spur crown
+    [-0.6, 20.6, -1.8],
   ];
   for (let ci = 0; ci < cliffClusters.length; ci++) {
     const [cx, cy, cz] = cliffClusters[ci];
