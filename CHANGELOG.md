@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.37.0] - 2026-12-22
+
+### Features
+
+- **s3**: refonte photoréaliste cascade Boss S3 — Tépuys 3D étanches + FX RGBA + gorge 2.5D (#201) (#205) (`f61dc46`)
 ## [0.36.2] - 2026-12-22
 
 ### Other Changes
