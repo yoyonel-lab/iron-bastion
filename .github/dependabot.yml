@@ -16,6 +16,12 @@ updates:
       - dependency-name: markdown-it-mathjax3
         update-types:
           - version-update:semver-major
+      # eslint-plugin-sonarjs@4.2.3 declares typescript >=5 <6.1.0 and hoists ts-api-utils@2.5.0,
+      # which crashes task lint on TS 7 (exports['.'] = './lib/version.cjs', no JS Compiler API).
+      # Keep 6.0.x eligible while blocking >=7.0.0 until sonarjs/ts-api-utils support TypeScript 7.
+      - dependency-name: typescript
+        versions:
+          - '>=7.0.0'
   - package-ecosystem: github-actions
     directory: /
     schedule:
