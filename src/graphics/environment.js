@@ -157,7 +157,7 @@ export function createLazyBiomeFeature(
             loading = false;
             retries += 1;
             nextRetryAt = now() + (retries === 1 ? 2000 : 6000);
-            console.warn(`[env] Lazy ${label} load failed (attempt ${retries}):`, err?.message || err);
+            console.warn('[env] Lazy biome feature load failed:', label, retries, err?.message || err);
           });
       }
       return false;
@@ -348,7 +348,7 @@ export function createEnvironment(
         wildlifeLazy.hide();
         return false;
       }
-      return wildlifeLazy.update(jungleMix > 0.02, jungleMix, plateauY, activePhase);
+      return wildlifeLazy.update(jungleMix > 0.001, jungleMix, plateauY, activePhase);
     },
     dispose: () => wildlifeLazy.dispose(),
   };

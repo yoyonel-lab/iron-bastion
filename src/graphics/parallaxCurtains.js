@@ -111,7 +111,7 @@ function appendBeltSideInstances(acc, rng, spec, belt, bi, sIdx) {
     const yaw = baseYaw + (rng() - 0.5) * 0.85;
     const w = wMin + rng() * (wMax - wMin);
     const h = hMin + rng() * (hMax - hMin);
-    const tileIdx = tiles[(i * 3 + sIdx * 2 + bi) % tiles.length];
+    const tileIdx = tiles[(i * 5 + sIdx * 2 + bi) % tiles.length];
     const col = tileIdx % spec.cols;
     const row = Math.floor(tileIdx / spec.cols);
     const tx = col * invCols + 0.008;

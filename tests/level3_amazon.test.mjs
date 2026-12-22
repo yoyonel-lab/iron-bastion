@@ -86,6 +86,10 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   };
   mats.jungleFoliageCardMat.onBeforeCompile(folShader);
   assert.ok(folShader.vertexShader.includes('uFoliageScrollZ') && folShader.vertexShader.includes('vLgWPos'));
+  assert.ok(
+    folShader.vertexShader.includes('(_fWp.z-uFoliageScrollZ)'),
+    'ENG-8: foliage wind phase must stay world-locked against corridor scrollZ'
+  );
   assert.ok(folShader.fragmentShader.includes('_fBack') && folShader.fragmentShader.includes('evalGiDebugColor'));
   assert.equal(mats.jungleFoliageCardMat.customProgramCacheKey(), 's3-foliage-cards-v2');
   const carbet = createRiversideCarbet(mats, 0);
