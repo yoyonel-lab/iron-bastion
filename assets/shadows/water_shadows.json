@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceHash": "6a35bff598354fdb",
+  "sourceHash": "766ef08042e5e63d",
   "spec": {
     "width": 1024,
     "height": 2048,
@@ -79,12 +79,12 @@
       "file": "s3_p1_water_shadow.webp",
       "sector": 3,
       "phase": 1,
-      "bytes": 173648,
-      "webpSha256": "b5d3c33902c972d83590e29042cc26baf9f42ed891f99f7163dae86b8e2a3c63",
-      "r8Sha256": "61a402767ae3f5c2",
-      "solidTris": 151966,
+      "bytes": 173794,
+      "webpSha256": "6907a6cf5ad4076e8ebceb1cdd4d2109a6090c351da3af65fd06728105e4bc72",
+      "r8Sha256": "ef0f719fceb5c05b",
+      "solidTris": 167198,
       "shadowPct": 80.87,
-      "penumbraPct": 15.97,
+      "penumbraPct": 15.96,
       "seamMae": 2.81
     },
     "s3_p2": {
