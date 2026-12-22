@@ -462,38 +462,54 @@ test('Lot 1 culling verification: Boss S3 culls dead band z < -140 (direct + anc
   );
 });
 
-test('extractVisibilityScene covers ghost wraps near corridor bounds and evaluates S1-S3 within budget', () => {
+test('CI Lock 6/6 regimes: S1-S3 Corridor & Boss achieve 0 DEAD entities and cover ghost wraps', () => {
   const { state, bosses, sector, sceneryList, canyonSceneryList, jungleSceneryList } = makeRig();
   const t0 = performance.now();
   const lists = { 1: sceneryList, 2: canyonSceneryList, 3: jungleSceneryList };
-
-  // Corridor S1 with ghost wraps near CORRIDOR_MIN_Z / CORRIDOR_MAX_Z
-  sector.resetAllCorridorScenery();
-  sector.applyBiomeTargets(1, true);
-  state.plateauY = 0;
-  state.fsm.activePhase = 1;
-  state.fsm.current = GAME_STATE.CORRIDOR_PLAY;
-  sector.syncSceneryVisibility();
-
   const mat = new THREE.MeshStandardMaterial({ color: 0x777777 });
   const nearMin = makeBoxEntityMesh(2, 2, 2, 12, 4, CORRIDOR_MIN_Z + 5, mat);
   const nearMax = makeBoxEntityMesh(2, 2, 2, -12, 4, CORRIDOR_MAX_Z - 5, mat);
-  const s1Corr = extractVisibilityScene(sceneryList, {
-    level: 1,
-    regime: 'corridor',
-    floorY: 0,
-    visibleOnly: false,
-    includeBackdrop: false,
-    includeGhostWraps: true,
-    extraEntities: [
-      { entityId: 'ghost_min', kind: 'extra', object3D: nearMin, isOccluder: true },
-      { entityId: 'ghost_max', kind: 'extra', object3D: nearMax, isOccluder: true },
-    ],
-  });
-  const s1CorrPvs = evaluateScenePvs(s1Corr, { level: 1, regime: 'corridor', floorY: 0 });
-  assert.ok(s1CorrPvs.summary.totalEntities > 0);
 
   for (const lvl of [1, 2, 3]) {
+    const floorY = lvl === 3 ? 14 : 0;
+    sector.resetAllCorridorScenery();
+    sector.applyBiomeTargets(lvl, true);
+    if (lvl === 3) sector.resetJungleCorridor(14.0);
+    else state.plateauY = 0;
+    state.fsm.activePhase = 1;
+    state.fsm.current = GAME_STATE.CORRIDOR_PLAY;
+    sector.syncSceneryVisibility();
+
+    const corrExt = extractVisibilityScene(lists[lvl], {
+      level: lvl,
+      regime: 'corridor',
+      floorY,
+      visibleOnly: false,
+      includeBackdrop: false,
+      includeGhostWraps: true,
+      extraEntities:
+        lvl === 1
+          ? [
+              { entityId: 'ghost_min', kind: 'extra', object3D: nearMin, isOccluder: true },
+              { entityId: 'ghost_max', kind: 'extra', object3D: nearMax, isOccluder: true },
+            ]
+          : [],
+    });
+    const corrRes = evaluateScenePvs(corrExt, {
+      level: lvl,
+      regime: 'corridor',
+      floorY,
+      sampleCount: lvl === 1 ? null : 48,
+    });
+    assert.ok(corrRes.summary.totalEntities > 0);
+    assert.equal(
+      corrRes.summary.deadEntities,
+      0,
+      `CI Lock failed: S${lvl} corridor has DEAD entities: ${JSON.stringify(
+        corrRes.entities.filter((e) => e.classification === VIS_CLASS.DEAD).map((e) => e.entityId)
+      )}`
+    );
+
     sector.resetAllCorridorScenery();
     sector.applyBiomeTargets(lvl, true);
     state.plateauY = 0;
@@ -503,7 +519,7 @@ test('extractVisibilityScene covers ghost wraps near corridor bounds and evaluat
     sector.cullBossArenaScenery();
     if (lvl === 3 && jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = true;
     bosses[lvl].root.visible = true;
-    const ext = extractVisibilityScene(lists[lvl], {
+    const bossExt = extractVisibilityScene(lists[lvl], {
       level: lvl,
       regime: 'boss',
       floorY: 0,
@@ -512,11 +528,21 @@ test('extractVisibilityScene covers ghost wraps near corridor bounds and evaluat
       includeBoss: bosses[lvl],
       includeGhostWraps: false,
     });
-    const res = evaluateScenePvs(ext, { level: lvl, regime: 'boss', floorY: 0 });
-    assert.ok(res.summary.totalEntities > 0);
+    const bossRes = evaluateScenePvs(bossExt, { level: lvl, regime: 'boss', floorY: 0 });
+    assert.ok(bossRes.summary.totalEntities > 0);
+    assert.equal(
+      bossRes.summary.deadEntities,
+      0,
+      `CI Lock failed: S${lvl} boss has DEAD entities: ${JSON.stringify(
+        bossRes.entities.filter((e) => e.classification === VIS_CLASS.DEAD).map((e) => e.entityId)
+      )}`
+    );
   }
 
   const elapsed = performance.now() - t0;
-  // Uninstrumented standalone run is ~500ms; allow wide headroom under V8 coverage + parallel CI workers.
-  assert.ok(elapsed < 25000, `Expected S1-S3 PVS suite < 25000ms under coverage/CI, took ${elapsed.toFixed(1)}ms`);
+  // Uninstrumented standalone run is ~2s; allow wide headroom under V8 coverage + parallel CI workers.
+  assert.ok(
+    elapsed < 45000,
+    `Expected S1-S3 6-regime PVS lock < 45000ms under coverage/CI, took ${elapsed.toFixed(1)}ms`
+  );
 });
