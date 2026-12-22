@@ -42,6 +42,10 @@ const sampleSwell = (x, z, t, c) =>
 
 export function updateWaterfallVisuals(ud, t) {
   if (ud.waterfallMat) ud.waterfallMat.uniforms.uTime.value = t;
+  if (ud.mistMat?.uniforms?.uTime) {
+    ud.mistMat.uniforms.uTime.value = t;
+    return;
+  }
   if (!ud.mistInst || !ud.mistSpecs) return;
   for (let i = 0; i < ud.mistSpecs.length; i++) {
     const sp = ud.mistSpecs[i];

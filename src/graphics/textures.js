@@ -21,10 +21,12 @@ export {
   hydratePhotogrammetryWoodTextures,
   hydratePhotogrammetryFoliageAtlas,
   hydratePhotogrammetryParallaxAtlas,
+  hydratePhotogrammetryWaterfallAssets,
   hydratePhotogrammetryBridgeStoneTextures,
   hydrateGRingPbrTextures,
   hydrateArwingMechanicalPbr,
 } from './photogrammetryTextures.js';
+export { clearWaterfallAssets } from './waterfallState.js';
 
 export {
   BAKED_AO_SCENERY_SPECS,

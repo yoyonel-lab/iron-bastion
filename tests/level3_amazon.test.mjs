@@ -117,8 +117,21 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
   assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
+  assert.equal(waterfall.userData.waterfallMat.customProgramCacheKey(), 's3-waterfall-chute-v2');
+  assert.equal(waterfall.userData.mistMat.customProgramCacheKey(), 's3-waterfall-mist-v1');
+  assert.ok(waterfall.userData.waterfallMat.fragmentShader.includes('fract(uTime'));
+  assert.ok(waterfall.userData.waterfallMat.fragmentShader.includes('evalGiDebugColor'));
+  assert.ok(waterfall.userData.mistMat.vertexShader.includes('fract(uTime'));
+  assert.ok(waterfall.userData.mistMat.fragmentShader.includes('waterSoft'));
   assert.equal(backdrop.userData.type, 'bossbackdrop');
   assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  assert.equal(backdrop.userData.mistInst.count, 22);
+  assert.equal(backdrop.userData.mistInst.userData.reflectionExclude, true);
+  assert.equal(backdrop.userData.gorgeMesh.name, 's3-gorge-backdrop-25d');
+  assert.equal(backdrop.userData.gorgeMesh.userData.reflectionExclude, true);
+  assert.equal(backdrop.userData.gorgeMesh.material.customProgramCacheKey(), 's3-gorge-backdrop-v1');
+  assert.ok(backdrop.userData.gorgeMesh.material.fragmentShader.includes('evalGiDebugColor'));
+  assert.equal(backdrop.userData.gorgeMesh.geometry.index.count / 3, 28);
   assert.ok(
     backdrop.children.some(
       (c) => c.isMesh && c.material === mats.jungleFoliageCardMat && c.userData.shadowCaster === false

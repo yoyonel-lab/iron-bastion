@@ -101,6 +101,14 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       onDispose: () => clearParallaxAtlas(3),
       fb: null,
     },
+    {
+      prefix: 'waterfall_s3',
+      texKeys: ['waterfallS3FxMap', 'gorgeS3BackdropMap'],
+      matKeys: [],
+      hydrate: Tex.hydratePhotogrammetryWaterfallAssets,
+      onDispose: () => Tex.clearWaterfallAssets(),
+      fb: null,
+    },
   ]),
 });
 
