@@ -40,7 +40,7 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { SUN_OPTICS_SPEC, createEnvironment } from '../src/graphics/environment.js';
+import { SUN_OPTICS_SPEC, createEnvironment, createLazyBiomeFeature } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
 import { createPostFX, resolveZoomOutScale } from '../src/graphics/postfx.js';
 
@@ -714,6 +714,86 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(oceanUniforms.uBiomeMix.value, 0.0);
   assert.equal(vistaRings[0].visible, false);
   assert.ok(scene.fog.color.r < 0.8);
+
+  // Lazy biome feature helper: async load, backoff on error, retry cap, dispose-in-flight & MOBILE wildlife bypass
+  let fakeNow = 1000;
+  let loadAttempts = 0;
+  const warns = [];
+  const origWarnLazy = console.warn;
+  console.warn = (...a) => warns.push(a);
+  try {
+    const failing = createLazyBiomeFeature(
+      () => {
+        loadAttempts++;
+        return Promise.reject(new Error('net'));
+      },
+      { label: 'test-fail', now: () => fakeNow, maxRetries: 2 }
+    );
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 1);
+    assert.equal(failing.update(true, 1), false); // blocked by 2s backoff
+    assert.equal(loadAttempts, 1);
+    fakeNow += 2000;
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 2);
+    fakeNow += 6000;
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 3);
+    fakeNow += 60000;
+    assert.equal(failing.update(true, 1), false); // retry cap exceeded
+    assert.equal(loadAttempts, 3);
+    assert.equal(warns.length, 3);
+  } finally {
+    console.warn = origWarnLazy;
+  }
+  let loadedCount = 0;
+  let hiddenCalls = 0;
+  let disposedCalls = 0;
+  const okFeature = createLazyBiomeFeature(
+    () =>
+      Promise.resolve({
+        update: (v) => {
+          if (v === 0) hiddenCalls++;
+          return v > 0;
+        },
+        dispose: () => {
+          disposedCalls++;
+        },
+      }),
+    { onLoaded: () => loadedCount++, label: 'test-ok' }
+  );
+  assert.equal(okFeature.update(true, 1), false);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(loadedCount, 1);
+  assert.equal(okFeature.update(true, 1), true);
+  okFeature.hide();
+  assert.equal(hiddenCalls, 1);
+  okFeature.dispose();
+  assert.equal(disposedCalls, 1);
+
+  let inFlightDisposed = 0;
+  let resolveInFlight;
+  const abortFeature = createLazyBiomeFeature(() => new Promise((res) => (resolveInFlight = res)), {
+    label: 'test-abort',
+  });
+  abortFeature.update(true, 1);
+  await Promise.resolve();
+  abortFeature.dispose();
+  resolveInFlight({ update: () => true, dispose: () => inFlightDisposed++ });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(inFlightDisposed, 1);
+
+  const mobEnv = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
+    preset: 'MOBILE',
+    ibl: 0.5,
+  });
+  assert.equal(mobEnv.jungleWildlife.update(1.0, 14.0, 1), false);
+  mobEnv.parallaxCurtains.dispose();
+  mobEnv.jungleWildlife.dispose();
+  mobEnv.disposePmrem();
 });
 
 test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-biome backdrop', () => {
@@ -1117,8 +1197,11 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
       impShader.vertexShader.includes('vLgWPos') &&
       impShader.fragmentShader.includes('uParallaxFarTint') &&
       impShader.fragmentShader.includes('_iEdgeMask') &&
+      impShader.fragmentShader.includes('horizonIgn') &&
       impShader.fragmentShader.includes('evalGiDebugColor')
   );
+  assert.ok(curtains.backWallMesh.material.fragmentShader.includes('uMaxFarZ+12.0'));
+  assert.ok(curtains.backWallMesh.material.fragmentShader.includes('uOpacity'));
   assert.equal(curtains.material.userData.giManaged, true);
   assert.equal(curtains.material.userData.giPreferVertex, true);
   assert.equal(mats.jungleFoliageCardMat.userData.giManaged, true);

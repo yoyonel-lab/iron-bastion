@@ -5,7 +5,6 @@ import { resolveSunMode } from '../core/settingsSpecs.js';
 import { resolveCloudMode } from '../core/cloudBudgets.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
-import { createBiomeParallaxCurtains } from './parallaxCurtains.js';
 import { syncWaterShaderUniforms } from './waterUniforms.js';
 import { syncRiverMistUniforms, syncWaterlineUniforms } from './surfaceFxShader.js';
 import { SHARED_CLOUD_UNIFORMS, CLOUD_PANO_SKY_GLSL } from './cloudSky.js';
@@ -123,6 +122,57 @@ function buildCloudNoiseTexture(size = 512) {
   return tex;
 }
 
+/**
+ * @param {() => Promise<{ update: (...args: any[]) => boolean, dispose?: () => void }>} loadFn
+ * @param {{ onLoaded?: (() => void) | null, label?: string, now?: () => number, maxRetries?: number }} [opts]
+ */
+export function createLazyBiomeFeature(
+  loadFn,
+  { onLoaded = null, label = 'feature', now = () => Date.now(), maxRetries = 2 } = {}
+) {
+  /** @type {{ update: (...args: any[]) => boolean, dispose?: () => void } | null} */
+  let inst = null;
+  let [loading, disposed, retries, nextRetryAt] = [false, false, 0, 0];
+  /** @type {any[] | null} */
+  let lastArgs = null;
+  return {
+    update(shouldLoad, ...args) {
+      lastArgs = args;
+      if (inst) return inst.update(...args);
+      if (shouldLoad && !loading && !disposed && retries <= maxRetries && now() >= nextRetryAt) {
+        loading = true;
+        Promise.resolve()
+          .then(loadFn)
+          .then((created) => {
+            loading = false;
+            if (disposed) {
+              created?.dispose?.();
+              return;
+            }
+            inst = created;
+            if (lastArgs) inst.update(...lastArgs);
+            onLoaded?.();
+          })
+          .catch((err) => {
+            loading = false;
+            retries += 1;
+            nextRetryAt = now() + (retries === 1 ? 2000 : 6000);
+            console.warn(`[env] Lazy ${label} load failed (attempt ${retries}):`, err?.message || err);
+          });
+      }
+      return false;
+    },
+    hide() {
+      if (inst) inst.update(0, 0, 0, 1);
+    },
+    dispose() {
+      disposed = true;
+      inst?.dispose?.();
+      inst = null;
+    },
+  };
+}
+
 export const SUN_OPTICS_SPEC = Object.freeze({
   radiusRad: 0.0215,
   coronaMinDot: 0.94,
@@ -211,7 +261,7 @@ export function createEnvironment(
   textures,
   settings,
   gpuProfile = null,
-  { deferBiomeStrips = false, onPmremBake = null } = {}
+  { deferBiomeStrips = false, onPmremBake = null, onAssetHydrated = null } = {}
 ) {
   const isMobile = settings?.preset === 'MOBILE';
   const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
@@ -274,32 +324,33 @@ export function createEnvironment(
   const { oceanUniforms, oceanMat, oceanMesh } = createOceanEnvironment(scene, textures, settings, gpuProfile);
 
   vistaBackdrop = createBiomeVistaRings(scene, { deferBiomeRings: deferBiomeStrips });
-  const parallaxCurtains = createBiomeParallaxCurtains(scene);
-  let [wildlifeInst, wildlifeLoading, wildlifeDisposed] = [null, false, false];
-  const wildlifeArgs = [0, 0, 1];
+  const parallaxLazy = createLazyBiomeFeature(
+    () =>
+      import('./parallaxCurtains.js').then(({ createBiomeParallaxCurtains }) =>
+        createBiomeParallaxCurtains(scene)
+      ),
+    { onLoaded: onAssetHydrated, label: 'parallax' }
+  );
+  const parallaxCurtains = {
+    update(canyonMix = 0, jungleMix = 0, plateauY = 0, activePhase = 1, fog = null) {
+      return parallaxLazy.update(jungleMix > 0.01, canyonMix, jungleMix, plateauY, activePhase, fog);
+    },
+    dispose: () => parallaxLazy.dispose(),
+  };
+
+  const wildlifeLazy = createLazyBiomeFeature(
+    () => import('./jungleWildlife.js').then(({ createJungleWildlife }) => createJungleWildlife(scene)),
+    { onLoaded: onAssetHydrated, label: 'wildlife' }
+  );
   const jungleWildlife = {
     update(jungleMix = 0, plateauY = 0, activePhase = 1) {
-      [wildlifeArgs[0], wildlifeArgs[1], wildlifeArgs[2]] = [jungleMix, plateauY, activePhase];
-      if (wildlifeInst) return wildlifeInst.update(jungleMix, plateauY, activePhase);
-      if (jungleMix > 0.02 && !wildlifeLoading && !wildlifeDisposed) {
-        wildlifeLoading = true;
-        import('./jungleWildlife.js')
-          .then(({ createJungleWildlife }) => {
-            if (wildlifeDisposed) return;
-            wildlifeInst = createJungleWildlife(scene);
-            wildlifeInst.update(wildlifeArgs[0], wildlifeArgs[1], wildlifeArgs[2]);
-          })
-          .catch(() => {
-            wildlifeLoading = false;
-          });
+      if (settings?.preset === 'MOBILE') {
+        wildlifeLazy.hide();
+        return false;
       }
-      return false;
+      return wildlifeLazy.update(jungleMix > 0.02, jungleMix, plateauY, activePhase);
     },
-    dispose() {
-      wildlifeDisposed = true;
-      wildlifeInst?.dispose?.();
-      wildlifeInst = null;
-    },
+    dispose: () => wildlifeLazy.dispose(),
   };
   const [fogC, sunC, skyC, gndC] = ['fog', 'sun', 'hemiSky', 'hemiGround'].map((k) =>
     [1, 2, 3].map((i) => new THREE.Color(BIOME_LIGHTING_PALETTE[i][k]))

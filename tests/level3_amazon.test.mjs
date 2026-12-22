@@ -19,6 +19,7 @@ import {
   createFloatingLilyPatch,
   createWaterfallPlateau,
   createBossWaterfallBackdrop,
+  S3_HERO_LAYOUT,
   spawnJungleScenery,
 } from '../src/entities/jungleScenery.js';
 import { createWaspMesh, createPiranhaMesh, createCaymanMesh } from '../src/entities/enemies.js';
@@ -130,6 +131,11 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
 
   const group = new THREE.Group();
   const list = spawnJungleScenery(group, mats);
+  assert.equal(S3_HERO_LAYOUT.carbets.length, 6);
+  assert.equal(S3_HERO_LAYOUT.treehouses.length, 3);
+  assert.equal(S3_HERO_LAYOUT.arches.length, 2);
+  assert.equal(S3_HERO_LAYOUT.treehouses[2].z, -312);
+  assert.equal(S3_HERO_LAYOUT.treehouses[2].side, -1);
   assert.equal(list.length, 168);
   assert.ok(list.some((s) => s.kind === 'carbet'));
   assert.ok(list.some((s) => s.kind === 'raft'));

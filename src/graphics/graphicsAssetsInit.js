@@ -6,7 +6,7 @@ import * as Tex from './textures.js';
 import { loadPrebakedProceduralTextures } from './proceduralTexturePrebake.js';
 import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
-import { clearParallaxAtlas } from './parallaxCurtains.js';
+import { clearParallaxAtlas } from './parallaxState.js';
 import { resolveGiShaderMode } from './giSystem.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
@@ -139,7 +139,7 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
         .then((ok) => {
           if (ok && sectorGen === gen) onAssetHydrated?.();
         })
-        .catch(() => {});
+        .catch((err) => console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err));
     }
     return true;
   };

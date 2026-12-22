@@ -340,23 +340,35 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null) {
   return g;
 }
 
-// Hard-structure exclusion footprints (z, side, halfZ): carbets, treehouses, Mayan arch pillars.
-// Ensures zero botanical foliage cards or branches ever intersect wood, tin roofs, decks, or stone arches.
-const HARD_STRUCTURE_EXCLUSIONS = [
-  [-40, -1, 15.5],
-  [-94, 1, 15.5],
-  [-148, -1, 15.5],
-  [-202, 1, 15.5],
-  [-256, -1, 15.5],
-  [-310, 1, 15.5],
-  [-92, -1, 14.5],
-  [-206, 1, 14.5],
-  [-312, -1, 14.5],
-  [-115, -1, 12.0],
-  [-115, 1, 12.0],
-  [-265, -1, 12.0],
-  [-265, 1, 12.0],
-];
+export const S3_HERO_LAYOUT = Object.freeze({
+  carbets: Object.freeze(
+    Array.from({ length: 6 }, (_, i) => {
+      const s = i % 2 === 0 ? -1 : 1;
+      return Object.freeze({
+        x: s * (21 + (i % 2) * 1.8),
+        z: -40 - i * 54,
+        side: s,
+        rotY: s < 0 ? 0.22 : Math.PI - 0.22,
+        padZ: 15.5,
+      });
+    })
+  ),
+  treehouses: Object.freeze(
+    [-92, -206, -312].map((z, i) => {
+      const s = i % 2 === 0 ? -1 : 1;
+      return Object.freeze({ x: s * 23.5, z, side: s, rotY: s < 0 ? 0.25 : Math.PI - 0.25, padZ: 14.5 });
+    })
+  ),
+  arches: Object.freeze([-115, -265].map((z) => Object.freeze({ z, padZ: 12.0 }))),
+});
+
+const HARD_STRUCTURE_EXCLUSIONS = Object.freeze([
+  ...S3_HERO_LAYOUT.carbets.map((c) => Object.freeze([c.z, c.side, c.padZ])),
+  ...S3_HERO_LAYOUT.treehouses.map((t) => Object.freeze([t.z, t.side, t.padZ])),
+  ...S3_HERO_LAYOUT.arches.flatMap((a) =>
+    Object.freeze([Object.freeze([a.z, -1, a.padZ]), Object.freeze([a.z, 1, a.padZ])])
+  ),
+]);
 const isNearJungleHero = (s, z, pad) =>
   HARD_STRUCTURE_EXCLUSIONS.some(([hz, hs, ez]) => hs === s && Math.abs(z - hz) < (pad ?? ez));
 
@@ -364,7 +376,10 @@ function populateJungleDecor(pushInst, b, side, tau) {
   // Single full-corridor mesh per cluster (ZERO geometry LOD swap, ZERO z-cut popping: smooth IGN dissolve 240-306m!)
   for (let i = 0; i < 36; i++) {
     const s = side(i);
-    const z = -6 - (i / 36) * 354 + Math.sin(i * 2.3) * 2.6;
+    const z = Math.max(
+      -358,
+      Math.min(-4, -6 - (i / 36) * 354 + Math.sin(i * 2.3 + 0.7) * 2.2 + Math.cos(i * 5.7) * 1.45)
+    );
     const nearHard = isNearJungleHero(s, z);
     const v = (i * 7 + (i >> 2)) % 3;
     const x = s * (nearHard ? 37.5 + (i % 3) * 1.1 : 17.6 + ((i * 5) % 4) * 0.65);
@@ -382,9 +397,9 @@ function populateJungleDecor(pushInst, b, side, tau) {
     const sc = 1.08 + ((i * 3) % 4) * 0.09;
     pushInst(b.foliageCanopy[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
   }
-  for (let i = 0; i < 3; i++) {
-    const s = side(i);
-    pushInst(b.treehouse, s * 23.5, [-92, -206, -312][i], 'junglebank', 1.05, s < 0 ? 0.25 : Math.PI - 0.25, {
+  for (let i = 0; i < S3_HERO_LAYOUT.treehouses.length; i++) {
+    const th = S3_HERO_LAYOUT.treehouses[i];
+    pushInst(b.treehouse, th.x, th.z, 'junglebank', 1.05, th.rotY, {
       type: 'junglebank',
     });
   }
@@ -467,9 +482,9 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
       (i * 1.3) % tau,
       { type: 'junglebank' }
     );
-  for (let i = 0; i < 6; i++) {
-    const s = side(i);
-    pushInst(b.carbet, s * (21 + (i % 2) * 1.8), -40 - i * 54, 'carbet', 1.2, s < 0 ? 0.22 : Math.PI - 0.22, {
+  for (let i = 0; i < S3_HERO_LAYOUT.carbets.length; i++) {
+    const c = S3_HERO_LAYOUT.carbets[i];
+    pushInst(b.carbet, c.x, c.z, 'carbet', 1.2, c.rotY, {
       type: 'carbet',
       height: 6,
     });
@@ -497,7 +512,9 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
       height: 11 + (i % 3) * 3.5,
     });
   populateJungleDecor(pushInst, b, side, tau);
-  for (const az of [-115, -265]) pushHero(createJungleArch(mats), 14, az, 'junglearch', b.arch);
+  for (let i = 0; i < S3_HERO_LAYOUT.arches.length; i++) {
+    pushHero(createJungleArch(mats), 14, S3_HERO_LAYOUT.arches[i].z, 'junglearch', b.arch);
+  }
   const wfMat = gpuManager?.getOrCreateMaterial
     ? gpuManager.getOrCreateMaterial('s3-waterfall-chute-v1', createWaterfallMaterial, {
         owner: 'sceneryS3',

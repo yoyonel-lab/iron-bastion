@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import { getMatKeysByPack } from './materials.js';
-import { bindParallaxAtlas } from './parallaxCurtains.js';
+import { bindParallaxAtlas } from './parallaxState.js';
 
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',

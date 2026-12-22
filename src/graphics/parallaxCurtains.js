@@ -4,6 +4,16 @@ import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { applyHorizonDissolve, SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from './surfaceFxShader.js';
 import { applyLambertGi } from './aoLightingShader.js';
 import { bindGiUniforms, PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS } from './giSystem.js';
+import {
+  FALLBACK_PARALLAX_TEX,
+  SHARED_PARALLAX_UNIFORMS,
+  bindParallaxAtlas,
+  clearParallaxAtlas,
+  registerParallaxMaterial,
+  unregisterParallaxMaterial,
+} from './parallaxState.js';
+
+export { SHARED_PARALLAX_UNIFORMS, bindParallaxAtlas, clearParallaxAtlas };
 
 /** Biome-generic 2.5D depth-staggered photorealistic impostor forest specs (8 tiles 4x2; S1/S2 pluggable). */
 export const BIOME_PARALLAX_SPECS = Object.freeze({
@@ -37,49 +47,6 @@ export const BIOME_PARALLAX_SPECS = Object.freeze({
     ]),
   }),
 });
-
-function createFallbackTexture() {
-  const tex = new THREE.DataTexture(
-    new Uint8Array([36, 64, 20, 0, 36, 64, 20, 0, 36, 64, 20, 0, 36, 64, 20, 0]),
-    2,
-    2
-  );
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-const FALLBACK_TEX = createFallbackTexture();
-
-/** @type {Set<THREE.MeshLambertMaterial>} */
-const liveMaterials = new Set();
-
-export const SHARED_PARALLAX_UNIFORMS = Object.freeze({
-  uParallaxMap: { value: /** @type {THREE.Texture | null} */ (null) },
-  uParallaxReady: { value: 0.0 },
-  uParallaxSector: { value: 0 },
-});
-
-export function bindParallaxAtlas(sector, tex) {
-  SHARED_PARALLAX_UNIFORMS.uParallaxMap.value = tex || null;
-  SHARED_PARALLAX_UNIFORMS.uParallaxReady.value = tex ? 1.0 : 0.0;
-  SHARED_PARALLAX_UNIFORMS.uParallaxSector.value = tex ? sector : 0;
-  for (const mat of liveMaterials) {
-    mat.map = tex || FALLBACK_TEX;
-    mat.needsUpdate = true;
-  }
-}
-
-export function clearParallaxAtlas(sector = 0) {
-  if (sector && SHARED_PARALLAX_UNIFORMS.uParallaxSector.value !== sector) return;
-  SHARED_PARALLAX_UNIFORMS.uParallaxMap.value = null;
-  SHARED_PARALLAX_UNIFORMS.uParallaxReady.value = 0.0;
-  SHARED_PARALLAX_UNIFORMS.uParallaxSector.value = 0;
-  for (const mat of liveMaterials) {
-    mat.map = FALLBACK_TEX;
-    mat.needsUpdate = true;
-  }
-}
 
 function createPrng(seed) {
   let a = seed >>> 0;
@@ -219,6 +186,7 @@ function createForestOcclusionBackWall(spec) {
     uMaxFarZ: { value: spec.minZ },
     uBotCol: { value: new THREE.Color(spec.backWallBotCol) },
     uTopCol: { value: new THREE.Color(spec.backWallTopCol) },
+    uOpacity: { value: 1.0 },
   });
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -226,10 +194,10 @@ function createForestOcclusionBackWall(spec) {
     depthWrite: true,
     depthTest: true,
     vertexShader: `uniform float uFloorY;varying vec2 vUv;varying vec3 vWPos;varying float vDist;void main(){vUv=uv;vec3 p=position;p.y+=uFloorY;vec4 wp=modelMatrix*vec4(p,1.0);vWPos=wp.xyz;vec4 mv=viewMatrix*wp;vDist=length(mv.xyz);gl_Position=projectionMatrix*mv;}`,
-    fragmentShader: `uniform float uScrollZ,uHorizonDissolveDisable,uMaxFarZ;uniform vec4 uRiverMistParams,uRiverMistFade;uniform vec3 uRiverMistColor,uFogColor,uBotCol,uTopCol;uniform vec2 uFogRange;varying vec2 vUv;varying vec3 vWPos;varying float vDist;
+    fragmentShader: `uniform float uScrollZ,uHorizonDissolveDisable,uMaxFarZ,uOpacity;uniform vec4 uRiverMistParams,uRiverMistFade;uniform vec3 uRiverMistColor,uFogColor,uBotCol,uTopCol;uniform vec2 uFogRange;varying vec2 vUv;varying vec3 vWPos;varying float vDist;
 ${PRECOMPUTED_GI_SAMPLE_PARS}
 ${PRECOMPUTED_GI_DEBUG_PARS}
-float horizonIgn(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}void main(){if(vWPos.z<uMaxFarZ)discard;if(uHorizonDissolveDisable<0.5&&vDist>240.0&&1.0-smoothstep(240.0,306.0,vDist)<=horizonIgn(gl_FragCoord.xy))discard;float wz=vWPos.z-uScrollZ+(vWPos.x>0.0?53.0:0.0),ridge=0.80+0.09*sin(wz*0.042)+0.06*cos(wz*0.105+1.3)+0.03*sin(wz*0.24);if(vUv.y>ridge)discard;float gy=clamp(vUv.y/max(ridge,0.01),0.0,1.0),sh=0.88+0.12*sin(wz*0.17+gy*4.5);vec3 col=mix(uBotCol,uTopCol,pow(gy,0.62))*sh;if(uGiDebug>0.5&&uGiParams.w>0.5){col=evalGiDebugColor(vWPos,evalPrecomputedGi(vWPos,normalize(vec3(-sign(vWPos.x),0.35,0.0))),mix(0.45,0.95,gy),col,col);}else{col=mix(col,uFogColor,smoothstep(uFogRange.x,uFogRange.y,vDist)*0.85);if(uRiverMistParams.x>0.001){float d=length(cameraPosition-vWPos),hf=exp(-max(0.0,vWPos.y-uRiverMistParams.y)/max(uRiverMistParams.z,0.25)),df=smoothstep(uRiverMistParams.w,uRiverMistFade.x,d);col=mix(col,uRiverMistColor,clamp(uRiverMistParams.x*hf*df*0.65,0.0,0.68));}}gl_FragColor=vec4(col,1.0);#include <tonemapping_fragment>
+float horizonIgn(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}void main(){float _bwFade=uOpacity*smoothstep(uMaxFarZ,uMaxFarZ+12.0,vWPos.z);if(_bwFade<0.999&&_bwFade<=horizonIgn(gl_FragCoord.xy))discard;if(uHorizonDissolveDisable<0.5&&vDist>240.0&&1.0-smoothstep(240.0,306.0,vDist)<=horizonIgn(gl_FragCoord.xy))discard;float wz=vWPos.z-uScrollZ+(vWPos.x>0.0?53.0:0.0),ridge=0.80+0.09*sin(wz*0.042)+0.06*cos(wz*0.105+1.3)+0.03*sin(wz*0.24);if(vUv.y>ridge)discard;float gy=clamp(vUv.y/max(ridge,0.01),0.0,1.0),sh=0.88+0.12*sin(wz*0.17+gy*4.5);vec3 col=mix(uBotCol,uTopCol,pow(gy,0.62))*sh;if(uGiDebug>0.5&&uGiParams.w>0.5){col=evalGiDebugColor(vWPos,evalPrecomputedGi(vWPos,normalize(vec3(-sign(vWPos.x),0.35,0.0))),mix(0.45,0.95,gy),col,col);}else{col=mix(col,uFogColor,smoothstep(uFogRange.x,uFogRange.y,vDist)*0.85);if(uRiverMistParams.x>0.001){float d=length(cameraPosition-vWPos),hf=exp(-max(0.0,vWPos.y-uRiverMistParams.y)/max(uRiverMistParams.z,0.25)),df=smoothstep(uRiverMistParams.w,uRiverMistFade.x,d);col=mix(col,uRiverMistColor,clamp(uRiverMistParams.x*hf*df*0.65,0.0,0.68));}}gl_FragColor=vec4(col,1.0);#include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`,
   });
@@ -274,7 +242,7 @@ export function createBiomeParallaxCurtains(scene) {
   };
 
   const mat = new THREE.MeshLambertMaterial({
-    map: SHARED_PARALLAX_UNIFORMS.uParallaxMap.value || FALLBACK_TEX,
+    map: SHARED_PARALLAX_UNIFORMS.uParallaxMap.value || FALLBACK_PARALLAX_TEX,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
     fog: true,
@@ -315,7 +283,7 @@ uniform float uParallaxOpacity,uParallaxNearTintMix,uParallaxFarTintMix;uniform 
       .replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
-vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0.045,vImpLocalUv.x)*smoothstep(0.0,0.045,1.0-vImpLocalUv.x)*smoothstep(0.0,0.06,1.0-vImpLocalUv.y);sampledDiffuseColor.a*=uParallaxOpacity*_iEdgeMask;diffuseColor*=sampledDiffuseColor;
+vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0.045,vImpLocalUv.x)*smoothstep(0.0,0.045,1.0-vImpLocalUv.x)*smoothstep(0.0,0.06,1.0-vImpLocalUv.y);if(uParallaxOpacity<0.999&&uParallaxOpacity<=horizonIgn(gl_FragCoord.xy))discard;sampledDiffuseColor.a*=_iEdgeMask;diffuseColor*=sampledDiffuseColor;
 #endif`
       )
       .replace(
@@ -329,7 +297,7 @@ vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0
     aoExpr: 'mix(uParallaxShadeVert.x,uParallaxShadeVert.y,pow(vImpHeight,0.65))',
   });
   mat.customProgramCacheKey = () => 'biome-parallax-impostors-v4';
-  liveMaterials.add(mat);
+  registerParallaxMaterial(mat);
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'biome-parallax-impostors';
@@ -350,6 +318,7 @@ vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0
       mesh.visible = false;
       backWall.mesh.visible = false;
       extraUniforms.uParallaxOpacity.value = 0.0;
+      backWall.uniforms.uOpacity.value = 0.0;
       return false;
     }
     mesh.visible = true;
@@ -364,6 +333,7 @@ vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0
     extraUniforms.uParallaxMaxFarZ.value = maxFarZ;
     backWall.uniforms.uFloorY.value = plateauY;
     backWall.uniforms.uMaxFarZ.value = maxFarZ;
+    backWall.uniforms.uOpacity.value = op;
     if (fog) {
       backWall.uniforms.uFogColor.value.copy(fog.color);
       backWall.uniforms.uFogRange.value.set(fog.near, fog.far);
@@ -372,7 +342,7 @@ vec4 sampledDiffuseColor=texture2D(map,vImpUv);float _iEdgeMask=smoothstep(0.0,0
   };
 
   const dispose = () => {
-    liveMaterials.delete(mat);
+    unregisterParallaxMaterial(mat);
     geo.dispose();
     mat.dispose();
     backWall.mesh.geometry.dispose();

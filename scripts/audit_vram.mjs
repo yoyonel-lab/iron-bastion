@@ -141,6 +141,8 @@ async function main() {
         snap('S2_BOSS');
         g.enterLevel3();
         await g.whenBakedAoReady?.();
+        g.stepDeterministicFrame(1, true);
+        await new Promise((r) => setTimeout(r, 150));
         for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
         snap('S3_AMAZON');
         g.enterPhase2Boss(3);
