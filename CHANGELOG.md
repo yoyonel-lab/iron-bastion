@@ -2,6 +2,13 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.36.1] - 2026-12-22
+
+### Other Changes
+
+- **deps**: bump prettier from 3.10.1 to 3.10.3 (#107) (`a3670c9`)
+- **deps**: bump mermaid from 12.4.0 to 12.4.1 (#108) (`7f71900`)
+- **deps**: bump eslint from 10.16.0 to 10.17.0 (#193) (`499af87`)
 ## [0.36.0] - 2026-12-22
 
 ### Features
