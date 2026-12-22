@@ -1,0 +1,234 @@
+import * as THREE from 'three';
+import { makeIndexedGeo, mergeStaticGeometry, ico, oct } from './loft.js';
+
+const _mat4 = new THREE.Matrix4();
+const _pos = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+const _euler = new THREE.Euler();
+const _scale = new THREE.Vector3();
+
+function composeMat(px, py, pz, rx = 0, ry = 0, rz = 0, sc = 1) {
+  _euler.set(rx, ry, rz);
+  _quat.setFromEuler(_euler);
+  _scale.setScalar(sc);
+  return _mat4.compose(_pos.set(px, py, pz), _quat, _scale).clone();
+}
+
+/** Builds a curved Catmull-Rom tube linearly tapered from `r0` to `r1`. */
+export function buildArchingTube(pts, r0, r1, radialSegs = 5) {
+  const vecs = pts.map((p) => (p.isVector3 ? p : new THREE.Vector3(p[0], p[1], p[2])));
+  const curve = new THREE.CatmullRomCurve3(vecs);
+  const tubularSegs = Math.max(3, Math.min(6, pts.length));
+  const geo = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
+  const pos = geo.attributes.position;
+  const stride = radialSegs + 1;
+  for (let i = 0; i <= tubularSegs; i++) {
+    const t = i / tubularSegs;
+    const r = r0 + (r1 - r0) * t;
+    curve.getPointAt(t, _pos);
+    for (let j = 0; j < stride; j++) {
+      const vi = i * stride + j;
+      pos.setXYZ(
+        vi,
+        _pos.x + (pos.getX(vi) - _pos.x) * r,
+        _pos.y + (pos.getY(vi) - _pos.y) * r,
+        _pos.z + (pos.getZ(vi) - _pos.z) * r
+      );
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds a sculpted arched tropical leaf frond with curved droop. */
+export function buildOrganicFrond(len = 4.6, width = 1.05, arch = 1.15, segs = 2) {
+  const pos = [0, 0, 0];
+  const uvs = [0, 0.5];
+  const steps = segs + 1;
+  for (let s = 1; s <= segs; s++) {
+    const t = s / steps;
+    const x = len * t;
+    const w = width * Math.sin(Math.pow(t, 0.66) * Math.PI) * (s % 2 === 1 ? 1.08 : 0.88);
+    const yMid = arch * (Math.sin(t * 2.15) - 1.12 * t * t);
+    const yEdge = yMid - w * 0.25;
+    pos.push(x, yMid, 0, x, yEdge, -w, x, yEdge, w);
+    uvs.push(t, 0.5, t, 0, t, 1);
+  }
+  pos.push(len, arch * (Math.sin(2.15) - 1.12), 0);
+  uvs.push(1, 0.5);
+  const idx = [0, 1, 2, 0, 3, 1, 0, 2, 3];
+  for (let r = 0; r < segs - 1; r++) {
+    const b0 = 1 + r * 3;
+    const b1 = b0 + 3;
+    idx.push(
+      b0,
+      b1,
+      b1 + 1,
+      b0,
+      b1 + 1,
+      b0 + 1,
+      b0,
+      b0 + 2,
+      b1 + 2,
+      b0,
+      b1 + 2,
+      b1,
+      b0 + 1,
+      b1 + 1,
+      b1 + 2,
+      b0 + 1,
+      b1 + 2,
+      b0 + 2
+    );
+  }
+  const last = 1 + (segs - 1) * 3;
+  const tip = last + 3;
+  idx.push(last, tip, last + 1, last, last + 2, tip, last + 1, tip, last + 2);
+  return makeIndexedGeo(pos, uvs, idx);
+}
+
+function ruffleLobe(geo, amp, freq, phase) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    const m = 1 + amp * Math.sin(x * freq + phase) * Math.cos(z * freq - y * 0.9 + phase * 0.7);
+    pos.setXYZ(i, x * m, y * (0.9 + m * 0.1), z * m);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Builds an irregular ruffled multi-lobe canopy core with radiating serrated fronds. */
+export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts = null) {
+  const detail = opts?.detail ?? 0;
+  const fronds = opts?.fronds ?? 5;
+  const frondSegs = opts?.frondSegs ?? 2;
+  const sy = height / Math.max(0.2, radius * 0.88);
+  const core = ruffleLobe(ico(radius * 0.44, detail), 0.24, 0.95, seed * 1.7).scale(1.08, sy, 1.02);
+  const lobeA = ruffleLobe(ico(radius * 0.34, 0), 0.22, 1.1, seed * 2.3).scale(1.1, sy * 0.92, 0.95);
+  const lobeB = ruffleLobe(ico(radius * 0.31, 0), 0.22, 1.2, seed * 3.1).scale(0.95, sy * 0.95, 1.1);
+  const frond = buildOrganicFrond(radius * 0.72, radius * 0.18, height * 0.38, frondSegs);
+  const a1 = seed * 2.1;
+  const a2 = a1 + 2.35;
+  const parts = [
+    [core, [0, 0, 0]],
+    [lobeA, [Math.cos(a1) * radius * 0.36, height * 0.12, Math.sin(a1) * radius * 0.34]],
+    [lobeB, [Math.cos(a2) * radius * 0.32, -height * 0.08, Math.sin(a2) * radius * 0.32]],
+  ];
+  for (let i = 0; i < fronds; i++) {
+    const yaw = (i / fronds) * Math.PI * 2 + Math.sin(seed * 3.1 + i * 1.7) * 0.22;
+    const pitch = i % 2 === 0 ? 0.16 : -0.06;
+    const roll = ((i % 3) - 1) * 0.12;
+    parts.push([
+      frond,
+      composeMat(Math.cos(yaw) * radius * 0.22, height * 0.06, -Math.sin(yaw) * radius * 0.22, roll, yaw, pitch),
+    ]);
+  }
+  const merged = mergeStaticGeometry(parts);
+  [core, lobeA, lobeB, frond].forEach((g) => g.dispose());
+  return merged;
+}
+
+/** Builds a radiating arched tropical palm frond crown cluster. */
+export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSegs = 2) {
+  const frond = buildOrganicFrond(radius, radius * 0.19, radius * 0.26, frondSegs);
+  const parts = [];
+  for (let i = 0; i < count; i++) {
+    const yaw = (i / count) * Math.PI * 2 + Math.sin(seed * 4.3 + i * 2.1) * 0.18;
+    const pitch = (i % 2 === 0 ? 0.24 : -0.08) + Math.cos(seed * 2.7 + i) * 0.08;
+    const sc = 0.88 + ((i + seed) % 3) * 0.08;
+    parts.push([frond, composeMat(0, 0, 0, 0, yaw, pitch, sc)]);
+  }
+  const merged = mergeStaticGeometry(parts);
+  frond.dispose();
+  return merged;
+}
+
+/** Merges arched paletuvier mangrove stilt-root curves into one BufferGeometry. */
+export function buildMangroveRootCage(rootCurves, r0 = 0.28, r1 = 0.11, radialSegs = 4) {
+  const tubes = rootCurves.map((pts) => buildArchingTube(pts, r0, r1, radialSegs));
+  const merged = mergeStaticGeometry(tubes.map((t) => [t]));
+  tubes.forEach((t) => t.dispose());
+  return merged;
+}
+
+/** Merges slender hanging vine curves draping beneath canopy boughs. */
+export function buildHangingLianas(specs) {
+  const curves = specs.map((s) =>
+    Array.isArray(s)
+      ? s
+      : [
+          [s.x, s.y, s.z],
+          [s.x + (s.swayX ?? 0.3) * 0.4, s.y - (s.len ?? 4.2) * 0.34, s.z - (s.swayZ ?? 0.2) * 0.3],
+          [s.x - (s.swayX ?? 0.3) * 0.25, s.y - (s.len ?? 4.2) * 0.68, s.z + (s.swayZ ?? 0.2) * 0.45],
+          [s.x + (s.swayX ?? 0.3) * 0.35, s.y - (s.len ?? 4.2), s.z + (s.swayZ ?? 0.2) * 0.15],
+        ]
+  );
+  const tubes = curves.map((pts) => buildArchingTube(pts, 0.055, 0.025, 3));
+  const merged = mergeStaticGeometry(tubes.map((t) => [t]));
+  tubes.forEach((t) => t.dispose());
+  return merged;
+}
+
+function buildVictoriaPad(radius, segs = 10, notchAngle = 0) {
+  const pos = [0, 0.04, 0];
+  const uvs = [0.5, 0.5];
+  const span = Math.PI * 2 - 0.38;
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const ang = notchAngle + 0.19 + u * span;
+    const [ca, sa] = [Math.cos(ang), -Math.sin(ang)];
+    pos.push(ca * radius * 0.9, 0.045, sa * radius * 0.9);
+    pos.push(ca * radius, 0.09, sa * radius);
+    uvs.push(0.5 + ca * 0.44, 0.5 + sa * 0.44, 0.5 + ca * 0.5, 0.5 + sa * 0.5);
+  }
+  const idx = [];
+  for (let i = 0; i < segs; i++) {
+    const a = 1 + i * 2;
+    const b = a + 2;
+    idx.push(0, a, b, a, a + 1, b + 1, a, b + 1, b);
+  }
+  return makeIndexedGeo(pos, uvs, idx);
+}
+
+function buildLotusBlossom() {
+  const petal = makeIndexedGeo(
+    [0, 0, 0, 0.12, 0.04, -0.055, 0.12, 0.04, 0.055, 0.25, 0.09, 0],
+    [0, 0.5, 0.5, 0, 0.5, 1, 1, 0.5],
+    [0, 1, 3, 0, 3, 2, 0, 3, 1, 0, 2, 3]
+  );
+  const stamen = oct(0.055, 0);
+  const parts = [[stamen, [0, 0.03, 0]]];
+  for (let i = 0; i < 5; i++) parts.push([petal, [0, 0, 0], [0, (i / 5) * Math.PI * 2, 0.18]]);
+  const merged = mergeStaticGeometry(parts);
+  petal.dispose();
+  stamen.dispose();
+  return merged;
+}
+
+/** Builds sculpted Victoria amazonica rimmed lily pads + water hyacinth rosette + lotus blossoms. */
+export function buildFloatingLilyGeos(seed = 0) {
+  const padSpecs = [
+    [0.0, 0.0, 0.72, 0.4],
+    [-1.05, 0.65, 0.64, 2.1],
+    [0.95, 0.78, 0.58, 4.2],
+    [-0.95, -0.82, 0.52, 1.3],
+    [0.85, -0.95, 0.48, 3.6],
+    [1.65, -0.15, 0.42, 5.1],
+    [-1.62, -0.05, 0.38, 2.8],
+  ];
+  const padParts = padSpecs.map(([x, z, r, na]) => [buildVictoriaPad(r, 10, na + seed * 0.7), [x, 0, z]]);
+  const rosette = buildPalmCrownCluster(0.46, seed + 2, 6);
+  padParts.push([rosette, [0.35, 0.04, -0.32]]);
+  const padGeo = mergeStaticGeometry(padParts);
+  padParts.forEach(([g]) => g.dispose());
+
+  const flower = buildLotusBlossom();
+  const blossomGeo = mergeStaticGeometry([
+    [flower, [0.12, 0.08, -0.08]],
+    [flower, [-1.02, 0.08, 0.62], [0, 0.8, 0]],
+  ]);
+  flower.dispose();
+  return { padGeo, blossomGeo };
+}

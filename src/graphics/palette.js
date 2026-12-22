@@ -31,8 +31,8 @@ export const SURFACE_HEX = parseMap(
   arwingDark:1c2434 arwingGlass:081a38 arwingVapor:bfe9ff reticleNear:44f59a reticleFar:ffbe4d
   reticleHit:ffe46b reticleArmor:94b8d8 rock:9aa4af armor:c2ccd8 oilRig:ffffff radome:f4f7fb yellowModule:c7922c darkDeck:627082
   foamCollar:dff2ff canyonCliff:c26e42 canyonMesa:8c472b canyonBridge:dfb056 riverFoam:dcc7a4
-  jungleCanopyDeep:2a883d jungleCanopyDeepEmissive:09260f jungleCanopyMid:4fc849
-  jungleCanopyMidEmissive:103614 jungleCanopySun:a6e84b jungleCanopySunEmissive:1c4512
+  jungleCanopyDeep:195222 jungleCanopyDeepEmissive:061b0a jungleCanopyMid:4fc849
+  jungleCanopyMidEmissive:103614 jungleCanopySun:b5eb4e jungleCanopySunEmissive:204810
   jungleTrunk:7c5a42 jungleSnag:e6e0cf jungleMossRock:d2d4b4 jungleMossRockEmissive:1c2216
   jungleWaterFoam:e6f9ff jungleMist:eaf8ff tropicalFlower:ff4628 tropicalFlowerEmissive:3b0b04
   jungleEarth:7c5c38 jungleEarthEmissive:16120a jungleGrass:569c2c jungleGrassEmissive:0e1d06
@@ -46,7 +46,7 @@ export const SURFACE_HEX = parseMap(
 export const BIOME_LIGHTING_PALETTE = Object.freeze({
   1: Object.freeze({ fog: 0x98a6be, sun: 0xffcf94, hemiSky: 0x8bb6e0, hemiGround: 0x223a4e }),
   2: Object.freeze({ fog: 0xc49470, sun: 0xffbe76, hemiSky: 0x9ac2eb, hemiGround: 0x6b3e24 }),
-  3: Object.freeze({ fog: 0x7ac3ef, sun: 0xffe8b8, hemiSky: 0x6ec3ff, hemiGround: 0x215829 }),
+  3: Object.freeze({ fog: 0x9bcac4, sun: 0xffe8b8, hemiSky: 0x6ec3ff, hemiGround: 0x215829 }),
 });
 
 export const hdrColor = (rgb) => new THREE.Color(rgb[0], rgb[1], rgb[2]);

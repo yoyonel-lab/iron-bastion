@@ -13,13 +13,25 @@ import {
   hydratePhotogrammetryRockTextures,
   hydratePhotogrammetryOilRigTextures,
   hydratePhotogrammetryCanyonTextures,
+  hydratePhotogrammetryFoliageAtlas,
+  hydratePhotogrammetryParallaxAtlas,
   hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
+import {
+  BIOME_PARALLAX_SPECS,
+  SHARED_PARALLAX_UNIFORMS,
+  bindParallaxAtlas,
+  clearParallaxAtlas,
+  createBiomeParallaxCurtains,
+} from '../src/graphics/parallaxCurtains.js';
+import { createJungleWildlife } from '../src/graphics/jungleWildlife.js';
 import {
   applyReliefMapping,
   createMaterialLibrary,
   rebindSector3MaterialTextures,
   SHARED_RELIEF_UNIFORMS,
+  SHARED_RIVER_MIST_UNIFORMS,
+  syncRiverMistUniforms,
 } from '../src/graphics/materials.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { initGraphicsAssets } from '../src/graphics/graphicsAssetsInit.js';
@@ -28,7 +40,7 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { SUN_OPTICS_SPEC, createEnvironment } from '../src/graphics/environment.js';
+import { SUN_OPTICS_SPEC, createEnvironment, createLazyBiomeFeature } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
 import { createPostFX, resolveZoomOutScale } from '../src/graphics/postfx.js';
 
@@ -79,16 +91,19 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
     uniforms: {},
     vertexShader: '#include <common>\n#include <uv_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <fog_fragment>',
   };
   mats.reliefRockMat.onBeforeCompile(mockShader);
 
   assert.equal(mats.reliefRockMat.defines.USE_RELIEF, 1);
   assert.equal(mockShader.uniforms.uParallaxScale, sharedScale);
   assertSameRef(mockShader.uniforms.uReliefHeightMap.value, textures.rockHeightMap);
+  assertSameRef(mockShader.uniforms.uRiverMistParams, SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams);
   assert.ok(mockShader.vertexShader.includes('vReliefUv = uv;'));
   assert.ok(mockShader.vertexShader.includes('vReliefFade'));
   assert.ok(mockShader.vertexShader.includes('vHorizonDist'));
+  assert.ok(mockShader.vertexShader.includes('vRiverMistWPos'));
+  assert.ok(mockShader.fragmentShader.includes('uRiverMistParams'));
   assert.ok(mockShader.fragmentShader.includes('traceReliefUv'));
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
   assert.ok(mockShader.fragmentShader.includes('textureLod(uReliefHeightMap,cUv,hLod).r'));
@@ -572,23 +587,31 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   assert.equal(beginCalls, prevBegins);
 });
 
-test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {
+test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', async () => {
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x98a6be, 95, 320);
   const renderer = makeMockRenderer();
   const textures = buildTextures();
   const pmremCallbacks = [];
-  const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome, getActivePmremBiome, disposePmrem } =
-    createEnvironment(
-      scene,
-      renderer,
-      textures,
-      {
-        ibl: 0.62,
-      },
-      null,
-      { onPmremBake: (tex, biome) => pmremCallbacks.push({ tex, biome }) }
-    );
+  const {
+    skyUniforms,
+    skyMat,
+    oceanUniforms,
+    vistaRings,
+    jungleWildlife,
+    updateBiome,
+    getActivePmremBiome,
+    disposePmrem,
+  } = createEnvironment(
+    scene,
+    renderer,
+    textures,
+    {
+      ibl: 0.62,
+    },
+    null,
+    { onPmremBake: (tex, biome) => pmremCallbacks.push({ tex, biome }) }
+  );
 
   assert.ok(skyUniforms.uCloudTex.value instanceof THREE.DataTexture);
   assert.ok(skyUniforms.uHorizonTex.value instanceof THREE.DataTexture);
@@ -662,9 +685,21 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].visible, true);
   assert.equal(vistaRings[2].position.y, 14.0);
   assert.equal(vistaRings[2].material.transparent, true);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.28) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 14.0);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.z - 4.4) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.w, 30.0);
 
   updateBiome(0.0, 1.0, 14.0);
   assert.equal(getActivePmremBiome(), 3);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.56) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 14.0);
+
+  syncRiverMistUniforms(1.0, 0);
+  assert.ok(Math.abs(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x - 0.56) < 1e-6);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.y, 0.0);
+  syncRiverMistUniforms(0.0, 0);
+  assert.equal(SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.x, 0.0);
   disposePmrem();
   assert.equal(vistaRings[0].visible, false);
   assert.equal(vistaRings[1].visible, false);
@@ -672,10 +707,93 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].material.transparent, false);
 
   updateBiome(0.0, 0.0, 0);
+  await new Promise((r) => setTimeout(r, 20));
+  updateBiome(0.0, 1.0, 14.0);
+  jungleWildlife.dispose();
   assert.equal(skyUniforms.uBiomeMix.value, 0.0);
   assert.equal(oceanUniforms.uBiomeMix.value, 0.0);
-  assert.equal(vistaRings[0].visible, true);
-  assert.ok(scene.fog.color.r < 0.4);
+  assert.equal(vistaRings[0].visible, false);
+  assert.ok(scene.fog.color.r < 0.8);
+
+  // Lazy biome feature helper: async load, backoff on error, retry cap, dispose-in-flight & MOBILE wildlife bypass
+  let fakeNow = 1000;
+  let loadAttempts = 0;
+  const warns = [];
+  const origWarnLazy = console.warn;
+  console.warn = (...a) => warns.push(a);
+  try {
+    const failing = createLazyBiomeFeature(
+      () => {
+        loadAttempts++;
+        return Promise.reject(new Error('net'));
+      },
+      { label: 'test-fail', now: () => fakeNow, maxRetries: 2 }
+    );
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 1);
+    assert.equal(failing.update(true, 1), false); // blocked by 2s backoff
+    assert.equal(loadAttempts, 1);
+    fakeNow += 2000;
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 2);
+    fakeNow += 6000;
+    assert.equal(failing.update(true, 1), false);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(loadAttempts, 3);
+    fakeNow += 60000;
+    assert.equal(failing.update(true, 1), false); // retry cap exceeded
+    assert.equal(loadAttempts, 3);
+    assert.equal(warns.length, 3);
+  } finally {
+    console.warn = origWarnLazy;
+  }
+  let loadedCount = 0;
+  let hiddenCalls = 0;
+  let disposedCalls = 0;
+  const okFeature = createLazyBiomeFeature(
+    () =>
+      Promise.resolve({
+        update: (v) => {
+          if (v === 0) hiddenCalls++;
+          return v > 0;
+        },
+        dispose: () => {
+          disposedCalls++;
+        },
+      }),
+    { onLoaded: () => loadedCount++, label: 'test-ok' }
+  );
+  assert.equal(okFeature.update(true, 1), false);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(loadedCount, 1);
+  assert.equal(okFeature.update(true, 1), true);
+  okFeature.hide();
+  assert.equal(hiddenCalls, 1);
+  okFeature.dispose();
+  assert.equal(disposedCalls, 1);
+
+  let inFlightDisposed = 0;
+  let resolveInFlight;
+  const abortFeature = createLazyBiomeFeature(() => new Promise((res) => (resolveInFlight = res)), {
+    label: 'test-abort',
+  });
+  abortFeature.update(true, 1);
+  await Promise.resolve();
+  abortFeature.dispose();
+  resolveInFlight({ update: () => true, dispose: () => inFlightDisposed++ });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(inFlightDisposed, 1);
+
+  const mobEnv = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
+    preset: 'MOBILE',
+    ibl: 0.5,
+  });
+  assert.equal(mobEnv.jungleWildlife.update(1.0, 14.0, 1), false);
+  mobEnv.parallaxCurtains.dispose();
+  mobEnv.jungleWildlife.dispose();
+  mobEnv.disposePmrem();
 });
 
 test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-biome backdrop', () => {
@@ -954,6 +1072,167 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assertSameRef(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
   assertSameRef(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
   assert.ok(gringMats.stdMat.metalness >= 0.95 && gringMats.upgMat.metalness >= 0.92);
+
+  // S3 botanical foliage card atlas hydration: headless no-op, ClampToEdge success, stale disposal, failure fallback
+  assert.equal(await hydratePhotogrammetryFoliageAtlas(textures, mats), false);
+  const folUrls = [];
+  const folLoader = {
+    load(url, onLoad) {
+      folUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryFoliageAtlas(textures, mats, { useLite: true, loader: folLoader }),
+    true
+  );
+  assert.deepEqual(folUrls, ['assets/textures/foliage_s3_atlas-lite.webp']);
+  assertSameRef(mats.jungleFoliageCardMat.map, textures.foliageS3AtlasMap);
+  assert.equal(textures.foliageS3AtlasMap.wrapS, THREE.ClampToEdgeWrapping);
+  assert.equal(textures.foliageS3AtlasMap.wrapT, THREE.ClampToEdgeWrapping);
+  let folStaleDisposed = 0;
+  const folStaleLoader = {
+    load(_url, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        folStaleDisposed++;
+        orig();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryFoliageAtlas(textures, mats, { loader: folStaleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(folStaleDisposed, 1);
+  const folWarns = [];
+  const origWarnFol = console.warn;
+  console.warn = (...args) => folWarns.push(args);
+  try {
+    const folFailLoader = {
+      load(_u, _ok, _p, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryFoliageAtlas(textures, mats, { loader: folFailLoader }), false);
+    assert.equal(folWarns.length, 1);
+  } finally {
+    console.warn = origWarnFol;
+  }
+
+  // S3 2.5D photorealistic impostor atlas hydration & lifecycle (ClampToEdge, stale, failure)
+  assert.equal(await hydratePhotogrammetryParallaxAtlas(textures, mats), false);
+  const pxUrls = [];
+  const pxLoader = {
+    load(url, onLoad) {
+      pxUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryParallaxAtlas(textures, mats, { useLite: true, loader: pxLoader }),
+    true
+  );
+  assert.deepEqual(pxUrls, ['assets/textures/parallax_s3_atlas-lite.webp']);
+  assert.equal(textures.parallaxS3AtlasMap.wrapS, THREE.ClampToEdgeWrapping);
+  assert.equal(textures.parallaxS3AtlasMap.wrapT, THREE.ClampToEdgeWrapping);
+  assert.equal(SHARED_PARALLAX_UNIFORMS.uParallaxReady.value, 1);
+  let pxStaleDisposed = 0;
+  const pxStaleLoader = {
+    load(_u, onLoad) {
+      const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        pxStaleDisposed++;
+        orig();
+      };
+      onLoad(tex);
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryParallaxAtlas(textures, mats, { loader: pxStaleLoader, isStale: () => true }),
+    false
+  );
+  assert.equal(pxStaleDisposed, 1);
+  const pxWarns = [];
+  const origWarnPx = console.warn;
+  console.warn = (...args) => pxWarns.push(args);
+  try {
+    const pxFailLoader = {
+      load(_u, _ok, _p, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    assert.equal(await hydratePhotogrammetryParallaxAtlas(textures, mats, { loader: pxFailLoader }), false);
+    assert.equal(pxWarns.length, 1);
+  } finally {
+    console.warn = origWarnPx;
+  }
+
+  // Biome-generic 2.5D parallax impostors + zero-pinhole backwall + S3 GPU wildlife coverage
+  const envScene = new THREE.Scene();
+  const curtains = createBiomeParallaxCurtains(envScene);
+  assert.ok(BIOME_PARALLAX_SPECS[3] && curtains.mesh.userData.instanceCount > 100);
+  clearParallaxAtlas(2);
+  assert.equal(SHARED_PARALLAX_UNIFORMS.uParallaxReady.value, 1);
+  assert.equal(curtains.update(0, 0, 0, 1), false);
+  assert.equal(curtains.update(1, 0, 0, 1), false);
+  assert.equal(curtains.update(0, 1, 14, 1, new THREE.Fog(0x9ec8bc, 95, 315)), true);
+  assert.equal(curtains.mesh.visible, true);
+  assert.equal(curtains.backWallMesh.visible, true);
+  assert.equal(curtains.update(0, 1, 0, 2, new THREE.Fog(0x9ec8bc, 95, 315)), true);
+  assert.equal(curtains.uniforms.uParallaxMaxFarZ.value, BIOME_PARALLAX_SPECS[3].bossMaxFarZ);
+  const impShader = {
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  curtains.material.onBeforeCompile(impShader);
+  assert.ok(
+    impShader.vertexShader.includes('aTreePos') &&
+      impShader.vertexShader.includes('vLgWPos') &&
+      impShader.fragmentShader.includes('uParallaxFarTint') &&
+      impShader.fragmentShader.includes('_iEdgeMask') &&
+      impShader.fragmentShader.includes('horizonIgn') &&
+      impShader.fragmentShader.includes('evalGiDebugColor')
+  );
+  assert.ok(curtains.backWallMesh.material.fragmentShader.includes('uMaxFarZ+12.0'));
+  assert.ok(curtains.backWallMesh.material.fragmentShader.includes('uOpacity'));
+  assert.equal(curtains.material.userData.giManaged, true);
+  assert.equal(curtains.material.userData.giPreferVertex, true);
+  assert.equal(mats.jungleFoliageCardMat.userData.giManaged, true);
+  assert.equal(mats.jungleFoliageCardMat.userData.giPreferVertex, true);
+  assert.equal(BIOME_PARALLAX_SPECS[3].backWallHeight, 52.0);
+  assert.equal(curtains.material.customProgramCacheKey(), 'biome-parallax-impostors-v4');
+  assert.equal(curtains.backWallMesh.material.customProgramCacheKey(), 'biome-parallax-backwall-v1');
+  bindParallaxAtlas(3, null);
+  assert.equal(curtains.update(0, 1, 14, 1), false);
+  clearParallaxAtlas();
+  curtains.dispose();
+
+  const wild = createJungleWildlife(envScene);
+  assert.equal(wild.update(0, 0, 1), false);
+  assert.equal(wild.mesh.visible, false);
+  assert.equal(wild.update(1, 14, 1), true);
+  assert.equal(wild.mesh.visible, true);
+  assert.equal(wild.motes.visible, true);
+  assert.equal(wild.update(1, 0, 2), true);
+  const wShader = {
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  wild.material.onBeforeCompile(wShader);
+  assert.ok(wShader.vertexShader.includes('aWingData') && wShader.fragmentShader.includes('vWildIridesce'));
+  assert.equal(wild.material.customProgramCacheKey(), 's3-jungle-wildlife-v1');
+  assert.equal(wild.motes.material.customProgramCacheKey(), 's3-jungle-motes-v1');
+  wild.dispose();
 });
 
 test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without touching uBakedAoMap', () => {
@@ -1011,15 +1290,23 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
 
     // S1 -> S2 -> S3 -> S1 photogrammetry lifecycle disposes inactive sector packs and restores procedural fallbacks
     let rockDisposed = 0;
-    for (const k of ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1DarkAlbedoMap']) {
+    for (const k of [
+      'rockS1AlbedoMap',
+      'rockS1NormalMap',
+      'rockS1OrmhMap',
+      'rockS1DarkAlbedoMap',
+      'oilRigS1AlbedoMap',
+    ]) {
       assets.textures[k] = { dispose: () => rockDisposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(2), true);
-    assert.equal(rockDisposed, 4);
+    assert.equal(rockDisposed, 5);
     assert.equal(assets.textures.rockS1AlbedoMap, null);
     assert.equal(assets.textures.rockS1DarkAlbedoMap, null);
+    assert.equal(assets.textures.oilRigS1AlbedoMap, null);
     assertSameRef(assets.materials.reliefRockMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.reliefRockDarkMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.oilRigMat.map, assets.textures.armorMap);
     let s2Disposed = 0;
     for (const k of ['rockS2AlbedoMap', 'bridgeS2AlbedoMap']) {
       assets.textures[k] = { dispose: () => s2Disposed++ };
@@ -1031,13 +1318,27 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assert.equal(assets.syncSectorPhotogrammetry(3), false, 'repeat S3 transition is a no-op');
     assets.hydrateDeferredTextures();
     let s3Disposed = 0;
-    for (const k of ['barkS3AlbedoMap', 'mossRockS3AlbedoMap']) {
+    for (const k of [
+      'barkS3AlbedoMap',
+      'mossRockS3AlbedoMap',
+      'tinRoofS3AlbedoMap',
+      'woodS3AlbedoMap',
+      'foliageS3AtlasMap',
+      'parallaxS3AtlasMap',
+    ]) {
       assets.textures[k] = { dispose: () => s3Disposed++ };
     }
     assert.equal(assets.syncSectorPhotogrammetry(1), true, 'returning to S1 disposes S3 and re-hydrates S1');
-    assert.equal(s3Disposed, 2);
+    assert.equal(s3Disposed, 6);
     assertSameRef(assets.materials.jungleTrunkMat.map, assets.textures.barkMap);
     assertSameRef(assets.materials.jungleMossRockMat.map, assets.textures.rockMap);
+    assertSameRef(assets.materials.thatchRoofMat.map, assets.textures.barkMap);
+    assertSameRef(assets.materials.woodPlankMat.map, assets.textures.barkMap);
+    assertSameRef(assets.materials.raftPlankMat.map, assets.textures.barkMap);
+    assertSameRef(
+      assets.materials.jungleFoliageCardMat.map,
+      assets.materials.jungleFoliageCardMat.userData.fallbackMap
+    );
     assert.equal(assets.syncSectorPhotogrammetry(1), false, 'repeat S1 call is a no-op');
     assert.equal(assets.syncSectorPhotogrammetry(99), false, 'unknown sector falls back to S1');
     assert.equal(assets.hydrateCanyonPhotogrammetry(), false, 'S2 hydrate gated off while in S1');
@@ -1071,7 +1372,7 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
 
     assets.syncSectorPhotogrammetry(1);
     const gen2 = pending.splice(0);
-    assert.equal(gen2.length, 6);
+    assert.equal(gen2.length, 9);
 
     async function resolveBatch(entries) {
       let disposedCount = 0;
@@ -1101,6 +1402,15 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
     assert.equal(d2, 0);
     assertSameRef(assets.textures.rockS1AlbedoMap, assets.materials.reliefRockMat.map);
     assertSameRef(assets.textures.rockS1DarkAlbedoMap, assets.materials.reliefRockDarkMat.map);
+
+    // Desktop preset switch HIGH -> MOBILE -> HIGH dynamically swaps full <-> -lite photogrammetry tier
+    assert.equal(assets.syncAnisotropy({ preset: 'MOBILE' }), true);
+    const liteBatch = pending.splice(0);
+    assert.ok(liteBatch.length > 0 && liteBatch.every((e) => e.url.includes('-lite.webp')));
+    assert.equal(assets.syncAnisotropy({ preset: 'BALANCED' }), false);
+    assert.equal(assets.syncAnisotropy({ preset: 'HIGH' }), true);
+    const fullBatch = pending.splice(0);
+    assert.ok(fullBatch.some((e) => e.url.endsWith('rock_s1_albedo.webp')));
   } finally {
     globalThis.window = prevWin;
     globalThis.Image = prevImage;

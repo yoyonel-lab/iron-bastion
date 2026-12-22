@@ -114,6 +114,14 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   ctx.state.worldSpeed = 14;
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 3.0, ...ctx });
   assert.equal(ctx.speedLines.lines.visible, false);
+
+  // Photo Orbit (orbitControls.enabled) always hides speedLines even at high corridor speed
+  forceGameState(ctx.state, GAME_STATE.PLAYING);
+  ctx.state.worldSpeed = 64;
+  ctx.orbitControls.enabled = true;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 3.2, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, false);
+  ctx.orbitControls.enabled = false;
 });
 
 test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {

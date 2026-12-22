@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
-import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
+import { createFootprintCollarGeometry, createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
+  applyMetricBoxUvs,
   makeIndexedGeo,
   freezeStaticMatrices,
   addPart,
-  addMerged,
   addM,
   mergeStaticGeometry,
   perturbGeo,
@@ -15,6 +15,13 @@ import {
   ico,
   cone,
 } from './loft.js';
+import {
+  buildArchingTube,
+  buildLushCanopyBough,
+  buildPalmCrownCluster,
+  buildMangroveRootCage,
+  buildHangingLianas,
+} from './jungleOrganic.js';
 
 export const RX_NEG = [-Math.PI / 2, 0, 0];
 
@@ -37,6 +44,9 @@ export const perturbCanopy = (geo, amp = 0.22, freq = 0.85) =>
     const lobe = 1 + Math.sin(x * freq + y * 1.15) * Math.cos(z * freq - y * 0.9) * amp;
     pos.setXYZ(i, x * lobe, y * (0.92 + lobe * 0.08), z * lobe);
   });
+
+const buildRuffledMound = (r, h, _seed, sx = 1.0, sz = 1.1) =>
+  perturbCanopy(ico(r, 0), 0.24, 0.72).scale(sx, h / Math.max(1, r * 1.4), sz);
 
 export const bakeJungleAO = (g, radius, strength, hemiWeight, groundHeight, groundStrength, skipMaterials) =>
   bakeGroupVertexAO(g, {
@@ -72,140 +82,275 @@ export const buildFrond = () =>
     [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 4, 5, 1, 5, 2, 3, 6, 4, 3, 4, 1, 2, 5, 6, 2, 6, 3, 4, 7, 5, 6, 7, 4, 5, 7, 6]
   );
 
-function addBankCanopies(g, m, s, hs, umbrella, bush, outerTerrain, isProxy, frond) {
-  const deep = [
+function buildBankTrunkParts(s, hs, outerTerrain) {
+  const kapok = buildArchingTube(
+    [
+      [s * 2.0, -0.9, -1.6],
+      [s * 2.2, 8.2 * hs, -1.4],
+      [s * 2.0, 16.8 * hs, -1.5],
+    ],
+    1.45,
+    0.6,
+    outerTerrain ? 5 : 5
+  );
+  const palmA = buildArchingTube(
+    [
+      [-s * 3.8, -0.5, 2.0],
+      [-s * 4.5, 5.8 * hs, 2.4],
+      [-s * 5.2, 11.4 * hs, 2.8],
+    ],
+    0.46,
+    0.22,
+    4
+  );
+  const palmB = buildArchingTube(
+    [
+      [-s * 2.2, -0.5, -4.6],
+      [-s * 2.7, 5.2 * hs, -4.9],
+      [-s * 3.3, 10.2 * hs, -5.2],
+    ],
+    0.42,
+    0.2,
+    4
+  );
+  const parts = [[kapok], [palmA], [palmB]];
+  const disposables = [kapok, palmA, palmB];
+  if (!outerTerrain) {
+    const boughA = buildArchingTube(
+      [
+        [s * 2.2, 11.6 * hs, -1.5],
+        [s * 1.1, 13.4 * hs, -0.1],
+        [s * 0.2, 14.4 * hs, 1.2],
+      ],
+      0.42,
+      0.16,
+      4
+    );
+    const boughB = buildArchingTube(
+      [
+        [s * 2.2, 12.4 * hs, -1.5],
+        [s * 3.4, 14.0 * hs, -2.5],
+        [s * 4.4, 15.0 * hs, -3.2],
+      ],
+      0.38,
+      0.15,
+      4
+    );
+    const roots = buildMangroveRootCage(
+      [
+        [
+          [s * 1.2, 2.8, -1.6],
+          [-s * 1.4, 1.8, -3.4],
+          [-s * 4.4, -0.9, -5.2],
+        ],
+        [
+          [s * 1.5, 2.5, -0.4],
+          [-s * 1.9, 1.6, 0.9],
+          [-s * 5.1, -0.9, 2.1],
+        ],
+        [
+          [s * 0.9, 3.0, -2.2],
+          [s * 2.8, 1.7, -4.4],
+          [s * 4.9, -0.9, -6.2],
+        ],
+        [
+          [s * 1.3, 2.4, 0.8],
+          [-s * 1.1, 1.5, 3.2],
+          [-s * 3.9, -0.9, 5.4],
+        ],
+      ],
+      0.28,
+      0.11,
+      4
+    );
+    parts.push([boughA], [boughB], [roots]);
+    disposables.push(boughA, boughB, roots);
+  }
+  const trunkG = applyMetricBoxUvs(mergeStaticGeometry(parts), 2.8);
+  disposables.forEach((g) => g.dispose());
+  return trunkG;
+}
+
+function buildBankInnerCanopies(s, hs, variant) {
+  const fA = buildPalmCrownCluster(2.6, variant, 4, 2);
+  const fB = buildPalmCrownCluster(2.4, variant + 3, 4, 2);
+  const grassG = mergeStaticGeometry([
+    [fA, [-s * 5.8, 0.9, 2.2]],
+    [fB, [-s * 5.4, 0.9, -3.2]],
+  ]);
+  [fA, fB].forEach((g) => g.dispose());
+
+  const boughDeep = buildLushCanopyBough(7.8, 3.2, 1 + variant, { detail: 0, fronds: 5, frondSegs: 2 });
+  const bushGround = buildLushCanopyBough(6.2, 2.9, 3 + variant, { detail: 0, fronds: 4, frondSegs: 2 });
+  const bushShore = buildLushCanopyBough(5.4, 2.4, 9 + variant, { detail: 0, fronds: 4, frondSegs: 2 });
+  const lianas = buildHangingLianas([
+    [
+      [s * 0.5, 12.2 * hs, 0.4],
+      [s * 0.2, 9.8 * hs, 0.6],
+      [s * 0.4, 7.4 * hs, 0.5],
+    ],
+    [
+      [s * 1.8, 11.4 * hs, -2.9],
+      [s * 2.0, 9.2 * hs, -3.1],
+      [s * 1.9, 7.0 * hs, -2.8],
+    ],
+  ]);
+  const deepG = mergeStaticGeometry([
+    [boughDeep, [s * 1.8, 11.4 * hs, -1.5]],
+    [bushGround, [0, 2.0, 0]],
+    [bushShore, [-s * 4.4, 2.0, -3.8]],
+    [bushShore, [-s * 5.0, 2.4, 1.8]],
+    [lianas],
+  ]);
+  [boughDeep, bushGround, bushShore, lianas].forEach((g) => g.dispose());
+
+  const boughMid = buildLushCanopyBough(8.4, 3.1, 5 + variant, { detail: 0, fronds: 5, frondSegs: 2 });
+  const palmMid = buildPalmCrownCluster(4.6, 7 + variant, 6, 2);
+  const midG = mergeStaticGeometry([
+    [boughMid, [s * 2.2, 15.2 * hs, -1.6]],
+    [palmMid, [-s * 3.3, 10.2 * hs, -5.2]],
+  ]);
+  [boughMid, palmMid].forEach((g) => g.dispose());
+
+  const boughSun = buildLushCanopyBough(7.6, 2.7, 11 + variant, { detail: 0, fronds: 5, frondSegs: 2 });
+  const palmSun = buildPalmCrownCluster(4.8, 13 + variant, 6, 2);
+  const sunG = mergeStaticGeometry([
+    [boughSun, [s * 2.2, 17.6 * hs, -1.6]],
+    [palmSun, [-s * 5.2, 11.5 * hs, 2.8]],
+  ]);
+  [boughSun, palmSun].forEach((g) => g.dispose());
+
+  const fl = cone(0.16, 0.48, 4);
+  const bloomOffsets = [
+    [0, 0, 0, 0.18, 0, 0.14],
+    [0.24 * s, -0.05, 0.2, -0.16, 0.5, -0.22],
+  ];
+  const flowerG = mergeStaticGeometry(
+    [
+      [-s * 4.6, 2.9, 1.6],
+      [-s * 4.2, 2.7, -3.6],
+    ].flatMap(([cx, cy, cz]) =>
+      bloomOffsets.map(([dx, dy, dz, rx, ry, rz]) => [fl, [cx + dx, cy + dy, cz + dz], [rx, ry, rz]])
+    )
+  );
+  fl.dispose();
+  return { grassG, deepG, midG, sunG, flowerG };
+}
+
+function buildBankOuterCanopies(s, hs, variant) {
+  const hill = perturbCanopy(ico(6.2, 0), 0.18, 0.5).scale(1.5, 0.32, 1.5);
+  const earthG = mergeStaticGeometry([[hill, [s * 2, -0.4, 0]]]);
+  const grassG = mergeStaticGeometry([[hill, [s * 1.5, 0.15, -1.2]]]);
+  hill.dispose();
+
+  const boughDeep = buildLushCanopyBough(8.2, 3.4, 2 + variant, { detail: 0, fronds: 4, frondSegs: 1 });
+  const boughMidLower = buildRuffledMound(7.4, 3.4, 15 + variant, 1.15, 1.12);
+  const bushGround = buildLushCanopyBough(5.8, 3.0, 9 + variant, { detail: 0, fronds: 4, frondSegs: 1 });
+  const deepG = mergeStaticGeometry([
+    [boughDeep, [s * 2.0, 11.5 * hs, -1.5]],
+    [boughMidLower, [0, 7.6 * hs, 1.4]],
+    [bushGround, [-s * 1.5, 2.4, 0]],
+  ]);
+  [boughDeep, boughMidLower, bushGround].forEach((g) => g.dispose());
+
+  const boughMid = buildLushCanopyBough(8.0, 3.0, 6 + variant, { detail: 0, fronds: 4, frondSegs: 1 });
+  const palmMid = buildPalmCrownCluster(4.6, 4 + variant, 5, 1);
+  const midG = mergeStaticGeometry([
+    [boughMid, [s * 2.2, 15.4 * hs, -1.6]],
+    [palmMid, [-s * 3.3, 10.2 * hs, -5.2]],
+  ]);
+  [boughMid, palmMid].forEach((g) => g.dispose());
+
+  const boughSun = buildLushCanopyBough(7.2, 2.6, 8 + variant, { detail: 0, fronds: 4, frondSegs: 1 });
+  const palmSun = buildPalmCrownCluster(4.6, 10 + variant, 5, 1);
+  const sunG = mergeStaticGeometry([
+    [boughSun, [s * 2.2, 17.5 * hs, -1.6]],
+    [palmSun, [-s * 5.2, 11.4 * hs, 2.8]],
+  ]);
+  [boughSun, palmSun].forEach((g) => g.dispose());
+  return { earthG, grassG, deepG, midG, sunG };
+}
+
+function addBankProxy(g, m, s, hs, outerTerrain) {
+  const palm = cyl(0.24, 0.48, 12.5 * hs, 4, 1, true);
+  const kapok = cyl(0.68, 1.45, 17.5 * hs, 5, 1, true);
+  const umbrella = ico(6.8, 0).scale(1.55, 0.38, 1.45);
+  const bush = ico(5.2, 0).scale(1.3, 0.56, 1.35);
+  const pc = ico(4.2, 0).scale(1.22, 0.28, 1.22);
+  if (outerTerrain) {
+    addM(g, m.jungleTrunkMat, [kapok, [s * 2.2, 8.5 * hs, -1.5]]);
+    addM(g, m.jungleCanopyDeepMat, [umbrella, [s * 2, 11.5 * hs, -1.5]], [bush, [0, 7.6 * hs, 1.4]]);
+    addM(g, m.jungleCanopyMidMat, [umbrella, [s * 2.2, 15.4 * hs, -1.6]]);
+    addM(g, m.jungleCanopySunMat, [umbrella, [s * 2.2, 17.5 * hs, -1.6]]);
+    freezeStaticMatrices(g);
+    return g;
+  }
+  addM(
+    g,
+    m.jungleTrunkMat,
+    [kapok, [s * 2.2, 8.5 * hs, -1.5]],
+    [palm, [-s * 4.2, 5.8 * hs, 2.2], [0.12, 0, -0.18 * s]],
+    [palm, [-s * 2.5, 5.2 * hs, -4.8], [-0.1, 0, -0.14 * s]]
+  );
+  addM(
+    g,
+    m.jungleCanopyDeepMat,
     [bush, [0, 2, 0]],
     [bush, [-s * 3, 1.7, -4.5]],
     [bush, [s * 2.8, 2.1, 4.5]],
     [umbrella, [s * 2, 11.2 * hs, -1.5]],
-  ];
-  const mid = [
+    [pc, [-s * 5.2, 11.4 * hs, 2.8]]
+  );
+  addM(
+    g,
+    m.jungleCanopyMidMat,
     [umbrella, [s * 2.2, 15.6 * hs, -1.6]],
     [bush, [-s * 3.2, 3.6, 1.2]],
-  ];
-  const sun = [[umbrella, [s * 2.2, 17.5 * hs, -1.6]]];
-  if (isProxy) {
-    const pc = ico(4.2, 0).scale(1.22, 0.28, 1.22);
-    deep.push([pc, [-s * 5.2, 11.4 * hs, 2.8]]);
-    mid.push([pc, [-s * 3.3, 10.2 * hs, -5.2]]);
-    sun.push([pc, [-s * 5.2, 11.8 * hs, 2.8], [0, 0, 0], [0.76, 0.76, 0.76]]);
-  } else {
-    appendPalmCrown(deep, [-s * 5.2, 11.4 * hs, 2.8], frond, 7, 0.92);
-    appendPalmCrown(mid, [-s * 3.3, 10.2 * hs, -5.2], frond, 7, 0.86);
-    appendPalmCrown(sun, [-s * 5.2, 11.8 * hs, 2.8], frond, 5, 0.72);
-    if (!outerTerrain) {
-      appendPalmCrown(mid, [-s * 6, 2.2, -1.5], frond, 6, 0.58);
-      appendPalmCrown(sun, [-s * 5.6, 2.5, 3.8], frond, 5, 0.52);
-    }
-  }
-  addMerged(g, deep, m.jungleCanopyDeepMat);
-  addMerged(g, mid, m.jungleCanopyMidMat);
-  addMerged(g, sun, m.jungleCanopySunMat);
-}
-
-function addBankTerrainAndTrunks(g, m, s, hs, outerTerrain, isProxy, frond) {
-  const palm = cyl(0.24, 0.48, 12.5 * hs, isProxy ? 4 : 6, 1, isProxy);
-  const kapok = cyl(0.68, 1.45, 17.5 * hs, isProxy ? 5 : 7, 1, isProxy);
-  if (outerTerrain && m.jungleEarthMat && m.jungleGrassMat) {
-    const hill = (isProxy ? ico(9.5, 0) : perturbCanopy(ico(9.5, 0), 0.18, 0.5)).scale(2.4, 0.32, 2.1);
-    addM(g, m.jungleEarthMat, [hill, [s * 2, -0.4, 0]]);
-    addM(g, m.jungleGrassMat, [hill, [s * 1.5, 0.15, -1.2]]);
-  } else if (!isProxy && m.jungleGrassMat) {
-    const grass = [];
-    appendPalmCrown(grass, [-s * 5.2, 0.8, 2.2], frond, 6, 0.48);
-    appendPalmCrown(grass, [-s * 4.8, 0.8, -3.2], frond, 6, 0.44);
-    addMerged(g, grass, m.jungleGrassMat);
-  }
-  const trunks = [
-    [kapok, [s * 2.2, 8.5 * hs, -1.5]],
-    [palm, [-s * 4.2, 5.8 * hs, 2.2], [0.12, 0, -0.18 * s]],
-    [palm, [-s * 2.5, 5.2 * hs, -4.8], [-0.1, 0, -0.14 * s]],
-  ];
-  if (!isProxy) {
-    const root = cyl(0.22, 0.4, 5.2, 5);
-    trunks.push(
-      [root, [-s * 4.5, 1.8, -2.5], [0.2, 0, 0.38 * s]],
-      [root, [-s * 4.9, 1.6, 2.8], [-0.18, 0, 0.34 * s]]
-    );
-  }
-  addMerged(g, trunks, m.jungleTrunkMat);
-}
-
-function buildJungleBankCore(m, variant, outerTerrain, isProxy) {
-  const g = new THREE.Group();
-  const [s, hs, frond] = [variant % 2 === 0 ? 1 : -1, 1 + (variant % 3) * 0.2, isProxy ? null : buildFrond()];
-  const umbrella = (isProxy ? ico(6.8, 0) : perturbCanopy(ico(6.8, 1), 0.22, 0.72)).scale(1.55, 0.38, 1.45);
-  const bush = (isProxy ? ico(5.2, 0) : perturbCanopy(ico(5.2, outerTerrain ? 0 : 1), 0.25, 0.85)).scale(
-    1.3,
-    0.56,
-    1.35
+    [pc, [-s * 3.3, 10.2 * hs, -5.2]]
   );
-  addBankTerrainAndTrunks(g, m, s, hs, outerTerrain, isProxy, frond);
-  addBankCanopies(g, m, s, hs, umbrella, bush, outerTerrain, isProxy, frond);
-  if (!isProxy && m.tropicalFlowerMat) {
-    const fl = cone(0.45, 1.35, 5);
-    addM(
-      g,
-      m.tropicalFlowerMat,
-      [fl, [-s * 5.8, 2.6, -1.2], [0.2, 0, 0.15]],
-      [fl, [-s * 5.4, 2.5, 3.9], [-0.15, 0, -0.2]]
-    );
-  }
+  addM(
+    g,
+    m.jungleCanopySunMat,
+    [umbrella, [s * 2.2, 17.5 * hs, -1.6]],
+    [pc, [-s * 5.2, 11.8 * hs, 2.8], [0, 0, 0], [0.76, 0.76, 0.76]]
+  );
   freezeStaticMatrices(g);
-  if (!isProxy) {
-    g.userData = { type: 'junglebank', height: 19 * hs };
-    bakeJungleAO(g, 6.5, 1.5, 0.48, 3.4, 0.45);
-  }
   return g;
 }
 
 function buildJungleBankInnerGeos(variant) {
-  const [s, hs, frond] = [variant % 2 === 0 ? 1 : -1, 1 + (variant % 3) * 0.2, buildFrond()];
-  const umbrella = perturbCanopy(ico(6.8, 1), 0.22, 0.72).scale(1.55, 0.38, 1.45);
-  const bush = perturbCanopy(ico(5.2, 1), 0.25, 0.85).scale(1.3, 0.56, 1.35);
-  const palm = cyl(0.24, 0.48, 12.5 * hs, 6, 1, false);
-  const kapok = cyl(0.68, 1.45, 17.5 * hs, 7, 1, false);
-  const root = cyl(0.22, 0.4, 5.2, 5);
-  const fl = cone(0.45, 1.35, 5);
-  const grass = [];
-  appendPalmCrown(grass, [-s * 5.2, 0.8, 2.2], frond, 6, 0.48);
-  appendPalmCrown(grass, [-s * 4.8, 0.8, -3.2], frond, 6, 0.44);
-  const trunks = [
-    [kapok, [s * 2.2, 8.5 * hs, -1.5]],
-    [palm, [-s * 4.2, 5.8 * hs, 2.2], [0.12, 0, -0.18 * s]],
-    [palm, [-s * 2.5, 5.2 * hs, -4.8], [-0.1, 0, -0.14 * s]],
-    [root, [-s * 4.5, 1.8, -2.5], [0.2, 0, 0.38 * s]],
-    [root, [-s * 4.9, 1.6, 2.8], [-0.18, 0, 0.34 * s]],
-  ];
-  const deep = [
-    [bush, [0, 2, 0]],
-    [bush, [-s * 3, 1.7, -4.5]],
-    [bush, [s * 2.8, 2.1, 4.5]],
-    [umbrella, [s * 2, 11.2 * hs, -1.5]],
-  ];
-  const mid = [
-    [umbrella, [s * 2.2, 15.6 * hs, -1.6]],
-    [bush, [-s * 3.2, 3.6, 1.2]],
-  ];
-  const sun = [[umbrella, [s * 2.2, 17.5 * hs, -1.6]]];
-  appendPalmCrown(deep, [-s * 5.2, 11.4 * hs, 2.8], frond, 7, 0.92);
-  appendPalmCrown(mid, [-s * 3.3, 10.2 * hs, -5.2], frond, 7, 0.86);
-  appendPalmCrown(sun, [-s * 5.2, 11.8 * hs, 2.8], frond, 5, 0.72);
-  appendPalmCrown(mid, [-s * 6, 2.2, -1.5], frond, 6, 0.58);
-  appendPalmCrown(sun, [-s * 5.6, 2.5, 3.8], frond, 5, 0.52);
-  const geos = [
-    mergeStaticGeometry(grass),
-    mergeStaticGeometry(trunks),
-    mergeStaticGeometry(deep),
-    mergeStaticGeometry(mid),
-    mergeStaticGeometry(sun),
-    mergeStaticGeometry([
-      [fl, [-s * 5.8, 2.6, -1.2], [0.2, 0, 0.15]],
-      [fl, [-s * 5.4, 2.5, 3.9], [-0.15, 0, -0.2]],
-    ]),
-  ];
-  [frond, umbrella, bush, palm, kapok, root, fl].forEach((x) => x.dispose());
-  return geos;
+  const [s, hs] = [variant % 2 === 0 ? 1 : -1, 1 + (variant % 3) * 0.2];
+  const trunkG = buildBankTrunkParts(s, hs, false);
+  const { grassG, deepG, midG, sunG, flowerG } = buildBankInnerCanopies(s, hs, variant);
+  return [grassG, trunkG, deepG, midG, sunG, flowerG];
+}
+
+function buildJungleBankCore(m, variant, outerTerrain, isProxy) {
+  const g = new THREE.Group();
+  const [s, hs] = [variant % 2 === 0 ? 1 : -1, 1 + (variant % 3) * 0.2];
+  if (isProxy) return addBankProxy(g, m, s, hs, outerTerrain);
+  const trunkG = buildBankTrunkParts(s, hs, outerTerrain);
+  if (outerTerrain) {
+    const { earthG, grassG, deepG, midG, sunG } = buildBankOuterCanopies(s, hs, variant);
+    if (m.jungleEarthMat) addPart(g, earthG, m.jungleEarthMat);
+    if (m.jungleGrassMat) addPart(g, grassG, m.jungleGrassMat);
+    addPart(g, trunkG, m.jungleTrunkMat);
+    addPart(g, deepG, m.jungleCanopyDeepMat);
+    addPart(g, midG, m.jungleCanopyMidMat);
+    addPart(g, sunG, m.jungleCanopySunMat);
+  } else {
+    const { grassG, deepG, midG, sunG, flowerG } = buildBankInnerCanopies(s, hs, variant);
+    if (m.jungleGrassMat) addPart(g, grassG, m.jungleGrassMat);
+    addPart(g, trunkG, m.jungleTrunkMat);
+    addPart(g, deepG, m.jungleCanopyDeepMat);
+    addPart(g, midG, m.jungleCanopyMidMat);
+    addPart(g, sunG, m.jungleCanopySunMat);
+    if (m.tropicalFlowerMat) addPart(g, flowerG, m.tropicalFlowerMat);
+  }
+  freezeStaticMatrices(g);
+  g.userData = { type: 'junglebank', height: 19 * hs };
+  bakeJungleAO(g, 6.5, 1.5, 0.48, 3.4, 0.45);
+  return g;
 }
 
 let cachedJungleBankGeos = null;
@@ -252,20 +397,81 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
 export const createJungleBankReflectionProxy = (mats, variant = 0, outerTerrain = false) =>
   buildJungleBankCore(mats, variant, outerTerrain, true);
 
+function buildSnagGeometry(h) {
+  const t1 = buildArchingTube(
+    [
+      [-0.3, -0.2, -0.22],
+      [-0.12, h * 0.34, -0.08],
+      [0.12, h * 0.68, 0.08],
+      [0.32, h * 0.98, 0.22],
+    ],
+    0.54,
+    0.16,
+    6
+  );
+  const t2 = buildArchingTube(
+    [
+      [2.1, -0.1, -1.35],
+      [2.18, h * 0.26, -1.2],
+      [1.98, h * 0.52, -0.95],
+      [2.05, h * 0.74, -0.75],
+    ],
+    0.36,
+    0.12,
+    5
+  );
+  const brA = buildArchingTube(
+    [
+      [0.45, h * 0.54, 0.04],
+      [0.92, h * 0.72, 0.16],
+      [1.35, h * 0.92, 0.26],
+    ],
+    0.14,
+    0.05,
+    4
+  );
+  const brB = buildArchingTube(
+    [
+      [-0.98, h * 0.64, -0.35],
+      [-1.48, h * 0.68, -0.42],
+      [-2.05, h * 0.73, -0.48],
+    ],
+    0.14,
+    0.05,
+    4
+  );
+  const roots = buildMangroveRootCage(
+    [
+      [
+        [-0.28, 2.1, -0.2],
+        [-0.62, 1.05, -0.45],
+        [-0.84, -0.2, -0.68],
+      ],
+      [
+        [-0.22, 1.9, -0.14],
+        [0.08, 1.0, 0.12],
+        [0.32, -0.2, 0.32],
+      ],
+      [
+        [2.08, 1.85, -1.2],
+        [2.22, 0.95, -0.55],
+        [2.32, -0.1, 0.15],
+      ],
+    ],
+    0.16,
+    0.07,
+    4
+  );
+  const snagGeo = applyMetricBoxUvs(mergeStaticGeometry([[t1], [t2], [brA], [brB], [roots]]), 2.4);
+  [t1, t2, brA, brB, roots].forEach((x) => x.dispose());
+  return snagGeo;
+}
+
 let cachedFloodedSnagsGeos = null;
 export function getFloodedSnagsBakedAoGeometries() {
   if (cachedFloodedSnagsGeos) return cachedFloodedSnagsGeos;
-  const [h, br] = [11, cyl(0.08, 0.16, 4.2, 5)];
-  const [t1, t2] = [cyl(0.18, 0.56, h, 6), cyl(0.12, 0.36, h * 0.74, 6)];
-  const snagGeo = mergeStaticGeometry([
-    [t1, [0, h * 0.48, 0], [0.05, 0, -0.06]],
-    [t2, [2.1, h * 0.36, -1.4], [-0.08, 0, 0.09]],
-    [br, [0.9, h * 0.72, 0.2], [0.2, 0, -0.68]],
-    [br, [-0.8, h * 0.6, -0.3], [-0.15, 0, 0.72]],
-  ]);
-  [t1, t2, br].forEach((x) => x.dispose());
   cachedFloodedSnagsGeos = finalizeAoGeos(
-    [snagGeo],
+    [buildSnagGeometry(11)],
     { radius: 3.5, strength: 1.35, hemiWeight: 0.4, groundY: 0, groundHeight: 2.8, groundStrength: 0.45 },
     128,
     2,
@@ -283,15 +489,7 @@ export function createFloodedSnags(m, variant = 0) {
     g.userData = { type: 'snag', height: h };
     return freezeStaticMatrices(g);
   }
-  const br = cyl(0.08, 0.16, 4.2, 5);
-  addM(
-    g,
-    m.jungleSnagMat,
-    [cyl(0.18, 0.56, h, 6), [0, h * 0.48, 0], [0.05, 0, -0.06]],
-    [cyl(0.12, 0.36, h * 0.74, 6), [2.1, h * 0.36, -1.4], [-0.08, 0, 0.09]],
-    [br, [0.9, h * 0.72, 0.2], [0.2, 0, -0.68]],
-    [br, [-0.8, h * 0.6, -0.3], [-0.15, 0, 0.72]]
-  );
+  addPart(g, buildSnagGeometry(h), m.jungleSnagMat);
   addM(g, m.jungleWaterFoamMat, [col, [0, 0.08, 0], RX_NEG], [col, [2.1, 0.08, -1.4], RX_NEG]);
   g.userData = { type: 'snag', height: h };
   freezeStaticMatrices(g);
@@ -299,38 +497,88 @@ export function createFloodedSnags(m, variant = 0) {
   return g;
 }
 
+function buildIsletOrganicGeos(height = 9.6) {
+  const earthRaw = perturbCanopy(cyl(4.4, 6, 1.35, 9, 2), 0.16, 0.8);
+  const earthG = applyMetricBoxUvs(mergeStaticGeometry([[earthRaw, [0, 0.48, 0]]]), 3.4);
+  earthRaw.dispose();
+
+  const palmTrunk = buildArchingTube(
+    [
+      [0.1, 0.0, -0.32],
+      [0.26, height * 0.48, -0.3],
+      [0.52, height, -0.24],
+    ],
+    0.42,
+    0.2,
+    6
+  );
+  const propRoots = buildMangroveRootCage(
+    [
+      [
+        [0.14, 2.8, -0.34],
+        [-0.3, 1.6, -0.06],
+        [-0.51, 0.15, 0.17],
+      ],
+      [
+        [0.18, 2.7, -0.32],
+        [0.58, 1.5, -0.03],
+        [0.79, 0.15, 0.19],
+      ],
+      [
+        [0.14, 2.9, -0.36],
+        [-0.28, 1.65, -0.69],
+        [-0.51, 0.15, -0.88],
+      ],
+      [
+        [0.18, 2.6, -0.35],
+        [0.56, 1.45, -0.67],
+        [0.78, 0.15, -0.86],
+      ],
+    ],
+    0.16,
+    0.07,
+    4
+  );
+  const trunkG = applyMetricBoxUvs(mergeStaticGeometry([[palmTrunk], [propRoots]]), 2.6);
+  [palmTrunk, propRoots].forEach((x) => x.dispose());
+
+  const turfRaw = perturbCanopy(cyl(4, 4.9, 0.85, 9, 1), 0.18, 0.9);
+  const rosette = buildPalmCrownCluster(1.6, 1, 5);
+  const grassG = mergeStaticGeometry([
+    [turfRaw, [0, 1.15, 0]],
+    [rosette, [0.1, 0.98, 0.2]],
+  ]);
+  [turfRaw, rosette].forEach((x) => x.dispose());
+
+  const shrubA = buildLushCanopyBough(2.2, 1.2, 2);
+  const shrubB = buildLushCanopyBough(2.0, 1.1, 5);
+  const crownDeep = buildPalmCrownCluster(4.5, 3, 7).scale(1.1879, 0.8421, 0.9816);
+  const deepG = mergeStaticGeometry([
+    [shrubA, [-1.5, 1.9, 0.8]],
+    [shrubB, [1.6, 1.8, -0.9]],
+    [crownDeep, [0.662, height - 0.171, 0.176]],
+  ]);
+  [shrubA, shrubB, crownDeep].forEach((x) => x.dispose());
+
+  const shrubMid = buildLushCanopyBough(1.9, 1.1, 7);
+  const crownMid = buildPalmCrownCluster(4.0, 6, 6).scale(1.12, 0.72, 0.92);
+  const midG = mergeStaticGeometry([
+    [shrubMid, [0, 2.4, 0]],
+    [crownMid, [0.68, height - 0.05, 0.15]],
+  ]);
+  [shrubMid, crownMid].forEach((x) => x.dispose());
+
+  const sunG = buildPalmCrownCluster(3.3, 9, 5).scale(1.06, 0.65, 0.9);
+  sunG.translate(0.7, height + 0.1, 0.12);
+
+  return [earthG, trunkG, grassG, deepG, midG, sunG];
+}
+
 let cachedJungleIsletGeos = null;
 export function getJungleIsletBakedAoGeometries() {
   if (cachedJungleIsletGeos) return cachedJungleIsletGeos;
-  const bush = perturbCanopy(ico(2.6, 1), 0.24, 0.95).scale(1.25, 0.62, 1.25);
-  const earthRaw = perturbCanopy(cyl(4.4, 6, 1.35, 9, 2), 0.16, 0.8);
-  const trunkRaw = cyl(0.22, 0.46, 9.6, 6, 1, false);
-  const turfRaw = perturbCanopy(cyl(4, 4.9, 0.85, 9, 1), 0.18, 0.9);
-  const frond = buildFrond();
-  const [turf, deep, mid, sun] = [
-    [[turfRaw, [0, 1.15, 0]]],
-    [
-      [bush, [-1.5, 1.9, 0.8]],
-      [bush, [1.6, 1.8, -0.9]],
-    ],
-    [[bush, [0, 2.5, 0]]],
-    [],
-  ];
-  appendPalmCrown(turf, [0.1, 1.1, 0.2], frond, 6, 0.45);
-  appendPalmCrown(deep, [0.8, 9.5, -0.2], frond, 7, 0.78);
-  appendPalmCrown(mid, [0.8, 9.9, -0.2], frond, 6, 0.72);
-  appendPalmCrown(sun, [0.8, 10.2, -0.2], frond, 5, 0.62);
-  const geos = [
-    mergeStaticGeometry([[earthRaw, [0, 0.48, 0]]]),
-    mergeStaticGeometry([[trunkRaw, [0.3, 4.8, -0.2], [0.06, 0, -0.1]]]),
-    mergeStaticGeometry(turf),
-    mergeStaticGeometry(deep),
-    mergeStaticGeometry(mid),
-    mergeStaticGeometry(sun),
-  ];
-  [bush, earthRaw, trunkRaw, turfRaw, frond].forEach((x) => x.dispose());
   cachedJungleIsletGeos = finalizeAoGeos(
-    geos,
+    buildIsletOrganicGeos(9.6),
     { radius: 4.8, strength: 1.45, hemiWeight: 0.45, groundY: 0, groundHeight: 2.4, groundStrength: 0.44 },
     256,
     3,
@@ -356,22 +604,27 @@ function buildJungleIsletCore(m, variant, isProxy) {
     addTagged(g, deepG, deepM, id);
     addTagged(g, midG, midM, id);
     addTagged(g, sunG, sunM, id);
-    addPart(g, createRadialCollarGeometry(4.8, 8.8, 18, 2), m.jungleWaterFoamMat, [0, 0.08, 0], RX_NEG);
+    addPart(
+      g,
+      createFootprintCollarGeometry(earthG, {
+        waterY: 0.08,
+        innerInset: 0.2,
+        outerBand: 2.2,
+        radialSegs: 24,
+        ringSegs: 2,
+        fallbackR: 5.2,
+      }),
+      m.jungleWaterFoamMat,
+      [0, 0.08, 0],
+      RX_NEG
+    );
     g.userData = { type: 'islet', height: 11.2 };
     return freezeStaticMatrices(g);
   }
-  const bush = (isProxy ? ico(2.6, 0) : perturbCanopy(ico(2.6, 1), 0.24, 0.95)).scale(1.25, 0.62, 1.25);
-  if (earthM)
-    addM(g, earthM, [
-      isProxy ? cyl(4.4, 6, 1.35, 6, 1) : perturbCanopy(cyl(4.4, 6, 1.35, 9, 2), 0.16, 0.8),
-      [0, 0.48, 0],
-    ]);
-  addM(g, trunkM, [
-    cyl(0.22, 0.46, 9.6 + (variant % 2) * 2.5, isProxy ? 4 : 6, 1, isProxy),
-    [0.3, 4.8, -0.2],
-    [0.06, 0, -0.1],
-  ]);
   if (isProxy) {
+    const bush = ico(2.6, 0).scale(1.25, 0.62, 1.25);
+    if (earthM) addM(g, earthM, [cyl(4.4, 6, 1.35, 6, 1), [0, 0.48, 0]]);
+    addM(g, trunkM, [cyl(0.22, 0.46, 9.6 + (variant % 2) * 2.5, 4, 1, true), [0.3, 4.8, -0.2], [0.06, 0, -0.1]]);
     addM(
       g,
       deepM,
@@ -382,25 +635,27 @@ function buildJungleIsletCore(m, variant, isProxy) {
     addM(g, grassM, [bush, [0, 2.5, 0]]);
     return freezeStaticMatrices(g);
   }
-  const frond = buildFrond();
-  const [turf, deep, mid, sun] = [
-    [[perturbCanopy(cyl(4, 4.9, 0.85, 9, 1), 0.18, 0.9), [0, 1.15, 0]]],
-    [
-      [bush, [-1.5, 1.9, 0.8]],
-      [bush, [1.6, 1.8, -0.9]],
-    ],
-    [[bush, [0, 2.5, 0]]],
-    [],
-  ];
-  appendPalmCrown(turf, [0.1, 1.1, 0.2], frond, 6, 0.45);
-  appendPalmCrown(deep, [0.8, 9.5, -0.2], frond, 7, 0.78);
-  appendPalmCrown(mid, [0.8, 9.9, -0.2], frond, 6, 0.72);
-  appendPalmCrown(sun, [0.8, 10.2, -0.2], frond, 5, 0.62);
-  addMerged(g, turf, grassM);
-  addMerged(g, deep, deepM);
-  addMerged(g, mid, midM);
-  addMerged(g, sun, sunM);
-  addPart(g, createRadialCollarGeometry(4.8, 8.8, 18, 2), m.jungleWaterFoamMat, [0, 0.08, 0], RX_NEG);
+  const [earthG, trunkG, grassG, deepG, midG, sunG] = buildIsletOrganicGeos(9.6 + (variant % 2) * 2.5);
+  if (earthM) addPart(g, earthG, earthM);
+  addPart(g, trunkG, trunkM);
+  addPart(g, grassG, grassM);
+  addPart(g, deepG, deepM);
+  addPart(g, midG, midM);
+  addPart(g, sunG, sunM);
+  addPart(
+    g,
+    createFootprintCollarGeometry(earthG, {
+      waterY: 0.08,
+      innerInset: 0.2,
+      outerBand: 2.2,
+      radialSegs: 24,
+      ringSegs: 2,
+      fallbackR: 5.2,
+    }),
+    m.jungleWaterFoamMat,
+    [0, 0.08, 0],
+    RX_NEG
+  );
   g.userData = { type: 'islet', height: 11.2 };
   freezeStaticMatrices(g);
   bakeJungleAO(g, 4.8, 1.45, 0.45, 2.4, 0.44);

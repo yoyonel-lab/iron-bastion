@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
 import { getMatKeysByPack } from './materials.js';
+import { bindParallaxAtlas } from './parallaxState.js';
 
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',
@@ -11,15 +12,18 @@ export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'bridge_s2',
   'bark_s3',
   'mossrock_s3',
+  'tinroof_s3',
+  'wood_s3',
 ]);
 
-export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = {}) {
+export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1, clamp = false } = {}) {
   return new Promise((resolve) => {
     loader.load(
       url,
       (tex) => {
         tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        const wrap = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+        tex.wrapS = tex.wrapT = wrap;
         tex.magFilter = THREE.LinearFilter;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.generateMipmaps = true;
@@ -183,12 +187,12 @@ function resetMaterialFallback(mat, fallback) {
 /**
  * @param {Record<string, any> | null} textures
  * @param {Record<string, any> | null} materials
- * @param {{ prefix?: string, texKeys?: string[], fallback?: Record<string, any> | null }} [opts]
+ * @param {{ prefix?: string, texKeys?: string[], matKeys?: string[] | null, fallback?: Record<string, any> | null }} [opts]
  */
 export function disposePhotogrammetryPack(
   textures,
   materials,
-  { prefix = '', texKeys = [], fallback = null } = {}
+  { prefix = '', texKeys = [], matKeys = null, fallback = null } = {}
 ) {
   if (!textures && !materials) return 0;
   const disposed = new Set();
@@ -200,10 +204,77 @@ export function disposePhotogrammetryPack(
     }
     if (textures) textures[key] = null;
   }
-  for (const matKey of getMatKeysByPack(prefix)) {
-    resetMaterialFallback(materials?.[matKey], fallback);
+  const targetKeys = matKeys || getMatKeysByPack(prefix);
+  for (const matKey of targetKeys) {
+    const mat = materials?.[matKey];
+    const fb = fallback || (mat?.userData?.fallbackMap ? { map: mat.userData.fallbackMap } : null);
+    resetMaterialFallback(mat, fb);
   }
   return disposed.size;
+}
+
+/** Lazy-hydrates the Sector 3 RGBA botanical foliage card atlas (1024² full / 512² -lite). */
+export async function hydratePhotogrammetryFoliageAtlas(
+  textures,
+  materials,
+  { useLite = false, url = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, isStale = null } = {}
+) {
+  const mat = materials?.jungleFoliageCardMat;
+  if ((!loader && typeof Image === 'undefined') || !mat) return false;
+  const texUrl = url || `${baseUrl}foliage_s3_atlas${useLite ? '-lite' : ''}.webp`;
+  const texLoader = loader || new THREE.TextureLoader();
+  const atlas = await loadWebpTexture(texLoader, texUrl, { srgb: true, anisotropy, clamp: true });
+  if (isStale?.()) {
+    atlas?.dispose?.();
+    return false;
+  }
+  if (!atlas) {
+    console.warn('[textures] Foliage card atlas hydration failed; keeping fallback', texUrl);
+    return false;
+  }
+  mat.map = atlas;
+  mat.needsUpdate = true;
+  if (textures) {
+    disposeReplacedSlotTextures(textures, ['foliageS3AtlasMap'], [atlas]);
+    textures.foliageS3AtlasMap = atlas;
+  }
+  return true;
+}
+
+/** Lazy-hydrates a biome 2.5D double-parallax RGBA curtain atlas (1024² full / 512² -lite). */
+export async function hydratePhotogrammetryParallaxAtlas(
+  textures,
+  _materials,
+  {
+    sector = 3,
+    prefix = 'parallax_s3',
+    texKey = 'parallaxS3AtlasMap',
+    useLite = false,
+    url = null,
+    baseUrl = 'assets/textures/',
+    anisotropy = 4,
+    loader = null,
+    isStale = null,
+  } = {}
+) {
+  if (!loader && typeof Image === 'undefined') return false;
+  const texUrl = url || `${baseUrl}${prefix}_atlas${useLite ? '-lite' : ''}.webp`;
+  const texLoader = loader || new THREE.TextureLoader();
+  const atlas = await loadWebpTexture(texLoader, texUrl, { srgb: true, anisotropy, clamp: true });
+  if (isStale?.()) {
+    atlas?.dispose?.();
+    return false;
+  }
+  if (!atlas) {
+    console.warn('[textures] Parallax curtain atlas hydration failed', texUrl);
+    return false;
+  }
+  bindParallaxAtlas(sector, atlas);
+  if (textures) {
+    disposeReplacedSlotTextures(textures, [texKey], [atlas]);
+    textures[texKey] = atlas;
+  }
+  return true;
 }
 
 export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
@@ -264,6 +335,32 @@ export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts)
       texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
       aoIntensity: 0.85,
       label: 'mossrock',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'tinroof_s3',
+      texKeys: ['tinRoofS3AlbedoMap', 'tinRoofS3NormalMap', 'tinRoofS3OrmhMap', 'tinRoofS3HeightMap'],
+      aoIntensity: 0.88,
+      label: 'tinroof',
+    },
+    opts
+  );
+
+export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
+  hydratePackWithShares(
+    textures,
+    materials,
+    {
+      prefix: 'wood_s3',
+      texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
+      aoIntensity: 0.88,
+      label: 'wood',
     },
     opts
   );

@@ -335,7 +335,7 @@ export function applyInterpolatedTransforms(a) {
     camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
     syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
   } else orbitControls.update();
-  updateSpeedLines(speedLines, state, liveTime, alpha);
+  updateSpeedLines(speedLines, state, liveTime, alpha, Boolean(orbitControls?.enabled));
   const activeScenery =
     state.level === 3 && a.jungleSceneryList?.length
       ? a.jungleSceneryList

@@ -6,6 +6,7 @@ import * as Tex from './textures.js';
 import { loadPrebakedProceduralTextures } from './proceduralTexturePrebake.js';
 import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
+import { clearParallaxAtlas } from './parallaxState.js';
 import { resolveGiShaderMode } from './giSystem.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
@@ -38,6 +39,13 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       hydrate: Tex.hydratePhotogrammetryRockDarkTextures,
       fb: 'rock',
     },
+    {
+      prefix: 'oilrig_s1',
+      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap', 'oilRigS1HeightMap'],
+      matKeys: ['oilRigMat', 'radarBastionMat', 'canyonBridgeStoneMat'],
+      hydrate: Tex.hydratePhotogrammetryOilRigTextures,
+      fb: 'armor',
+    },
   ]),
   2: Object.freeze([
     {
@@ -66,6 +74,33 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       hydrate: Tex.hydratePhotogrammetryMossRockTextures,
       fb: 'rock',
     },
+    {
+      prefix: 'tinroof_s3',
+      texKeys: ['tinRoofS3AlbedoMap', 'tinRoofS3NormalMap', 'tinRoofS3OrmhMap', 'tinRoofS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryTinRoofTextures,
+      fb: 'bark',
+    },
+    {
+      prefix: 'wood_s3',
+      texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
+      hydrate: Tex.hydratePhotogrammetryWoodTextures,
+      fb: 'bark',
+    },
+    {
+      prefix: 'foliage_s3',
+      texKeys: ['foliageS3AtlasMap'],
+      matKeys: ['jungleFoliageCardMat'],
+      hydrate: Tex.hydratePhotogrammetryFoliageAtlas,
+      fb: null,
+    },
+    {
+      prefix: 'parallax_s3',
+      texKeys: ['parallaxS3AtlasMap'],
+      matKeys: [],
+      hydrate: Tex.hydratePhotogrammetryParallaxAtlas,
+      onDispose: () => clearParallaxAtlas(3),
+      fb: null,
+    },
   ]),
 });
 
@@ -91,6 +126,7 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
   let activeSector = 1;
   let sectorGen = 0;
+  let onAssetHydrated = null;
   const hydrated = { 1: false, 2: false, 3: false };
   const hydrateSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
@@ -98,23 +134,30 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrated[sector] = true;
     const gen = sectorGen;
     const opts = { ...pOpts, isStale: () => sectorGen !== gen };
-    for (const s of specs) s.hydrate(textures, materials, opts);
+    for (const s of specs) {
+      Promise.resolve(s.hydrate(textures, materials, opts))
+        .then((ok) => {
+          if (ok && sectorGen === gen) onAssetHydrated?.();
+        })
+        .catch((err) => console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err));
+    }
     return true;
   };
   const disposeSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
     if (!specs || !hydrated[sector]) return false;
     for (const s of specs) {
+      s.onDispose?.();
       Tex.disposePhotogrammetryPack(textures, materials, {
         prefix: s.prefix,
         texKeys: s.texKeys,
-        fallback: buildPackFallback(textures, s.fb),
+        matKeys: s.matKeys || null,
+        fallback: s.fb ? buildPackFallback(textures, s.fb) : null,
       });
     }
     hydrated[sector] = false;
     return true;
   };
-  Tex.hydratePhotogrammetryOilRigTextures(textures, materials, pOpts);
   hydrateSectorPacks(1);
   const syncSectorPhotogrammetry = (level) => {
     const target = SECTOR_PHOTO_SPECS[level] ? level : 1;
@@ -135,6 +178,20 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
       pOpts.anisotropy = next;
+    },
+    setOnAssetHydrated: (fn) => {
+      onAssetHydrated = typeof fn === 'function' ? fn : null;
+    },
+    setUseLite: (next) => {
+      const want = Boolean(next);
+      if (pOpts.useLite === want) return false;
+      pOpts.useLite = want;
+      sectorGen += 1;
+      if (hydrated[activeSector]) {
+        disposeSectorPacks(activeSector);
+        hydrateSectorPacks(activeSector);
+      }
+      return true;
     },
   };
 }
@@ -178,8 +235,14 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
-  const { syncSectorPhotogrammetry, hydrateCanyonPhotogrammetry, hydrateJunglePhotogrammetry, setAnisotropy } =
-    createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
+  const {
+    syncSectorPhotogrammetry,
+    hydrateCanyonPhotogrammetry,
+    hydrateJunglePhotogrammetry,
+    setAnisotropy,
+    setUseLite,
+    setOnAssetHydrated,
+  } = createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -194,8 +257,9 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     return Tex.hydrateArwingBakedAoAtlas(textures, arwing, { onLoad });
   };
   const syncAnisotropy = (nextSettings) => {
+    const tierChanged = setUseLite(resolveRockTextureSize(nextSettings, gpuProfile, isCoarse) <= 256);
     const next = resolveAnisotropyForProfile(gpuProfile, maxAniso, nextSettings?.preset);
-    if (next === activeAniso) return false;
+    if (next === activeAniso) return tierChanged;
     activeAniso = next;
     setAnisotropy(next);
     Tex.applyTextureAnisotropy(textures, next);
@@ -218,6 +282,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     materials,
     reliefSharedScale,
     syncSectorPhotogrammetry,
+    setOnAssetHydrated,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     bindArwingPbrAndAo,

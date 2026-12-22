@@ -139,20 +139,20 @@ export const SCENERY_HITBOX_PROFILES = Object.freeze({
     sb(0.32, 2.16, 1.59, 0.77, 1.31, 2.61, 7, OC.FLOATING_VESSEL),
   ]),
   snag: Object.freeze([
-    sb(-0.28, 5.27, -0.19, 0.68, 5.51, 0.64, 12, OC.TIMBER_STRUCTURE),
-    sb(0.9, 7.86, 0.15, 0.5, 2.91, 0.32, 12, OC.TIMBER_STRUCTURE),
-    sb(-1.59, 7.41, -0.45, 0.64, 0.8, 0.3, 12, OC.TIMBER_STRUCTURE),
-    sb(2.09, 4.72, -0.57, 0.69, 4.84, 1.27, 12, OC.TIMBER_STRUCTURE),
+    sb(-0.23, 5.28, -0.18, 0.7, 5.51, 0.57, 12, OC.TIMBER_STRUCTURE),
+    sb(0.85, 7.83, 0.1, 0.38, 1.93, 0.3, 12, OC.TIMBER_STRUCTURE),
+    sb(-1.51, 7.5, -0.37, 0.58, 0.57, 0.3, 12, OC.TIMBER_STRUCTURE),
+    sb(1.85, 5, -0.69, 0.63, 5.13, 1, 12, OC.TIMBER_STRUCTURE),
   ]),
   islet: Object.freeze([
     sb(-0.09, 0.69, -0.25, 5.91, 0.89, 5.82, 16, OC.ROCK_TERRAIN),
     sb(0.14, 4.09, -0.34, 0.72, 4.11, 0.6, 12, OC.TIMBER_STRUCTURE),
-    sb(0.83, 9.6, 0, 4.49, 1, 4.4, 4, OC.FOLIAGE_CANOPY),
+    sb(0.83, 9.61, 0, 4.49, 1.01, 4.4, 4, OC.FOLIAGE_CANOPY),
   ]),
   carbet: Object.freeze([
     sb(-1.49, 0.5, -0.37, 6.79, 1.3, 6.4, 13, OC.TIMBER_STRUCTURE),
     sb(1.15, 2.8, 0, 4.15, 1, 2.9, 13, OC.TIMBER_STRUCTURE),
-    sb(-0.22, 4.93, 0, 3.44, 1.13, 3.4, 10, OC.TIMBER_STRUCTURE),
+    sb(-0.38, 4.92, 0, 3.25, 1.12, 3.4, 10, OC.TIMBER_STRUCTURE),
   ]),
   waterfall: Object.freeze([
     sb(-21.57, 6.48, -11.23, 9.43, 7.88, 15.23, 18, OC.ROCK_TERRAIN),

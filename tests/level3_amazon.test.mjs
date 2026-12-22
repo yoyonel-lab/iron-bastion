@@ -7,13 +7,19 @@ import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import {
   createJungleBank,
+  createJungleFoliageWall,
+  createJungleFoliageCanopy,
+  createJungleFoliageReflectionProxy,
   createFloodedSnags,
   createJungleIslet,
   createRiversideCarbet,
   createRiverRaft,
   createJungleArch,
+  createJungleTreehouse,
+  createFloatingLilyPatch,
   createWaterfallPlateau,
   createBossWaterfallBackdrop,
+  S3_HERO_LAYOUT,
   spawnJungleScenery,
 } from '../src/entities/jungleScenery.js';
 import { createWaspMesh, createPiranhaMesh, createCaymanMesh } from '../src/entities/enemies.js';
@@ -55,12 +61,45 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   const bank = createJungleBank(mats, 0);
   const outerBank = createJungleBank(mats, 1, true);
   assert.equal(outerBank.userData.type, 'junglebank');
+  for (let v = 0; v < 3; v++) {
+    const foliageWall = createJungleFoliageWall(mats, v);
+    const foliageCanopy = createJungleFoliageCanopy(mats, v);
+    assert.equal(foliageWall.userData.type, 'junglebank');
+    assert.equal(foliageWall.userData.height, 7.2);
+    assert.equal(foliageWall.userData.shadowCaster, false);
+    assert.equal(foliageCanopy.userData.height, 11.4);
+    assert.equal(foliageCanopy.userData.shadowCaster, false);
+    foliageWall.traverse((c) => {
+      if (c.isMesh) assert.equal(c.geometry.attributes.uv2, undefined);
+    });
+    foliageCanopy.traverse((c) => {
+      if (c.isMesh) assert.equal(c.geometry.attributes.uv2, undefined);
+    });
+  }
+  const foliageProxy = createJungleFoliageReflectionProxy(mats);
+  assert.ok(foliageProxy.children.length > 0);
+  const folShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <fog_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  mats.jungleFoliageCardMat.onBeforeCompile(folShader);
+  assert.ok(folShader.vertexShader.includes('uFoliageScrollZ') && folShader.vertexShader.includes('vLgWPos'));
+  assert.ok(
+    folShader.vertexShader.includes('(_fWp.z-uFoliageScrollZ)'),
+    'ENG-8: foliage wind phase must stay world-locked against corridor scrollZ'
+  );
+  assert.ok(folShader.fragmentShader.includes('_fBack') && folShader.fragmentShader.includes('evalGiDebugColor'));
+  assert.equal(mats.jungleFoliageCardMat.customProgramCacheKey(), 's3-foliage-cards-v2');
   const carbet = createRiversideCarbet(mats, 0);
   const raft = createRiverRaft(mats, 0);
   const pirogue = createRiverRaft(mats, 1);
   const snags = createFloodedSnags(mats, 1);
   const islet = createJungleIslet(mats, 2);
   const arch = createJungleArch(mats);
+  const treehouse = createJungleTreehouse(mats);
+  const lilies = createFloatingLilyPatch(mats, 0);
   const waterfall = createWaterfallPlateau(mats);
   const backdrop = createBossWaterfallBackdrop(mats);
 
@@ -73,11 +112,18 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(snags.userData.type, 'snag');
   assert.equal(islet.userData.type, 'islet');
   assert.equal(arch.userData.type, 'junglearch');
+  assert.equal(treehouse.userData.type, 'junglebank');
+  assert.equal(lilies.userData.type, 'lilies');
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
   assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
   assert.equal(backdrop.userData.type, 'bossbackdrop');
   assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  assert.ok(
+    backdrop.children.some(
+      (c) => c.isMesh && c.material === mats.jungleFoliageCardMat && c.userData.shadowCaster === false
+    )
+  );
   const mistShader = {
     uniforms: {},
     vertexShader: '#include <common>\n#include <project_vertex>',
@@ -89,9 +135,16 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
 
   const group = new THREE.Group();
   const list = spawnJungleScenery(group, mats);
-  assert.equal(list.length, 61);
+  assert.equal(S3_HERO_LAYOUT.carbets.length, 6);
+  assert.equal(S3_HERO_LAYOUT.treehouses.length, 3);
+  assert.equal(S3_HERO_LAYOUT.arches.length, 2);
+  assert.equal(S3_HERO_LAYOUT.treehouses[2].z, -312);
+  assert.equal(S3_HERO_LAYOUT.treehouses[2].side, -1);
+  assert.equal(list.length, 168);
   assert.ok(list.some((s) => s.kind === 'carbet'));
   assert.ok(list.some((s) => s.kind === 'raft'));
+  assert.ok(list.some((s) => s.kind === 'lilies'));
+  assert.ok(list.instancedMeshes.some((inst) => inst.material === mats.jungleFoliageCardMat));
   assert.ok(list.waterfallRig);
   assert.ok(list.bossBackdrop);
   assert.ok(list.instancedMeshes.length > 0);

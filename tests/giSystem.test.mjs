@@ -6,6 +6,7 @@ import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import {
+  applyLambertGi,
   createMaterialLibrary,
   createNullTextures,
   setActiveGiShaderMode,
@@ -307,6 +308,29 @@ test('giSystem: zero-bake runtime loader, dual-anchor phase lock & async preload
   assert.equal(matsVert.reliefArmorMat.defines.USE_GI_VERTEX, undefined);
   assert.equal(matsVert.reliefArmorMat.defines.USE_GI_DEBUG, undefined);
   assert.equal(syncGiMaterialDefines(null, 'frag'), 0);
+
+  // Verify applyLambertGi across all 4 modes + safe USE_GI_DEBUG && USE_GI_FRAG compile guard
+  const lambertMat = applyLambertGi(new THREE.MeshLambertMaterial({ color: 0x336633 }));
+  const lambertScene = new THREE.Scene();
+  lambertScene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), lambertMat));
+  const lambertShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <fog_vertex>',
+    fragmentShader: '#include <common>\n#include <aomap_fragment>\n#include <opaque_fragment>',
+  };
+  lambertMat.onBeforeCompile(lambertShader);
+  assert.ok(lambertShader.fragmentShader.includes('#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)'));
+  for (const [mode, expV, expF, expD] of [
+    ['off', undefined, undefined, undefined],
+    ['vertex', 1, undefined, undefined],
+    ['frag', 1, undefined, undefined],
+    ['debug', undefined, 1, 1],
+  ]) {
+    syncGiMaterialDefines(lambertScene, mode);
+    assert.equal(lambertMat.defines.USE_GI_VERTEX, expV, `lambert ${mode} USE_GI_VERTEX`);
+    assert.equal(lambertMat.defines.USE_GI_FRAG, expF, `lambert ${mode} USE_GI_FRAG`);
+    assert.equal(lambertMat.defines.USE_GI_DEBUG, expD, `lambert ${mode} USE_GI_DEBUG`);
+  }
   setActiveGiShaderMode('frag');
 
   assert.deepEqual(pickGiPhaseAnchorPair([]), [null, null]);

@@ -2464,7 +2464,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 1200,
+      "triangles": 1214,
       "notes": "Berge forêt amazonienne (visuel hors-couloir)",
       "provenance": "probe"
     },
@@ -2477,7 +2477,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 200,
+      "triangles": 320,
       "notes": "Troncs noyés Petit-Saut (timber_structure)",
       "provenance": "probe"
     },
@@ -2490,7 +2490,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 7,
       "totalMeshes": 7,
-      "triangles": 714,
+      "triangles": 954,
       "notes": "Îlot rivière Kourou (roche + bois + feuillage)",
       "provenance": "probe"
     },
@@ -2503,7 +2503,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 8,
       "totalMeshes": 8,
-      "triangles": 700,
+      "triangles": 1048,
       "notes": "Carbet bois sur pilotis (timber_structure)",
       "provenance": "probe"
     },
@@ -2540,9 +2540,9 @@
       "sector": "S3",
       "sourceFile": "src/entities/jungleScenery.js",
       "batching": "Décor boss unique",
-      "visibleMeshes": 6,
-      "totalMeshes": 6,
-      "triangles": 1636,
+      "visibleMeshes": 14,
+      "totalMeshes": 14,
+      "triangles": 6404,
       "notes": "Cascade plateau Guyane + shader eau",
       "provenance": "probe"
     },
@@ -2751,7 +2751,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 237,
+          "line": 238,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2761,7 +2761,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 237,
+          "line": 238,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2770,7 +2770,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 243,
+          "line": 244,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2780,7 +2780,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 243,
+          "line": 244,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2789,7 +2789,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 247,
+          "line": 248,
           "expr": "t >= state.phase1Duration - 3.0"
         },
         "value": 3

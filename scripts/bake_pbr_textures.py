@@ -99,10 +99,13 @@ TEXTURE_SETS = [
         "out_prefix": "bark_s3",
         "polyhaven_id": "tree_bark_03",
         "sector": 3,
-        "hi_size": 512,
+        "hi_size": 1024,
         "lo_size": 256,
-        "albedo_target_luma": 152,
+        "ormh_size": 512,
+        "albedo_target_luma": 146,
         "albedo_desaturate": 0.0,
+        "albedo_contrast": 1.12,
+        "albedo_cavity_ao_pow": 0.22,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,
@@ -111,10 +114,46 @@ TEXTURE_SETS = [
         "out_prefix": "mossrock_s3",
         "polyhaven_id": "aerial_rocks_02",
         "sector": 3,
-        "hi_size": 512,
+        "hi_size": 1024,
         "lo_size": 256,
-        "albedo_target_luma": 148,
+        "ormh_size": 512,
+        "albedo_target_luma": 146,
         "albedo_desaturate": 0.0,
+        "albedo_contrast": 1.12,
+        "albedo_cavity_ao_pow": 0.22,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "tinroof_s3",
+        "polyhaven_id": "corrugated_iron_02",
+        "sector": 3,
+        "hi_size": 1024,
+        "lo_size": 256,
+        "ormh_size": 512,
+        "albedo_target_luma": 134,
+        "albedo_desaturate": 0.08,
+        "albedo_contrast": 1.15,
+        "albedo_tint": (1.06, 0.96, 0.86),
+        "albedo_cavity_ao_pow": 0.22,
+        "roughness_floor": 205,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "wood_s3",
+        "polyhaven_id": "old_planks_02",
+        "sector": 3,
+        "hi_size": 1024,
+        "lo_size": 256,
+        "ormh_size": 512,
+        "albedo_target_luma": 136,
+        "albedo_desaturate": 0.05,
+        "albedo_contrast": 1.14,
+        "albedo_tint": (1.04, 0.98, 0.90),
+        "albedo_cavity_ao_pow": 0.24,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,
@@ -288,6 +327,9 @@ def pack_set(spec: dict) -> None:
     disp = load_displacement_u8(paths["disp"])
 
     ao_ch, rough_ch, _ = arm.split()
+    roughness_floor = spec.get("roughness_floor", 0)
+    if roughness_floor > 0:
+        rough_ch = rough_ch.point(lambda p: max(roughness_floor, p))
     diff = normalize_albedo(
         Image.open(paths["diff"]).convert("RGB"),
         spec.get("albedo_target_luma", 160),
@@ -373,8 +415,18 @@ def write_pbr_manifest(out_root: Path = OUT_ROOT, manifest_path: Path = MANIFEST
 
 def main() -> None:
     os.chdir(REPO_ROOT)
+    only_arg = next((a for a in sys.argv[1:] if a.startswith("--only=")), None)
     if "--manifest-only" not in sys.argv:
-        for spec in TEXTURE_SETS:
+        if only_arg is not None:
+            only_prefixes = {p.strip() for p in only_arg.split("=", 1)[1].split(",") if p.strip()}
+            known = {s["out_prefix"] for s in TEXTURE_SETS}
+            unknown = sorted(only_prefixes - known)
+            if unknown:
+                raise ValueError(f"Unknown --only prefix(es): {', '.join(unknown)}")
+            selected = [s for s in TEXTURE_SETS if s["out_prefix"] in only_prefixes]
+        else:
+            selected = TEXTURE_SETS
+        for spec in selected:
             pack_set(spec)
     write_pbr_manifest()
 

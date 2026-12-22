@@ -704,6 +704,6 @@ test('GPU_OCEAN_GRID_TIERS and GPU_STAGE_BUDGETS share SSOT ocean triangle budge
   for (const stage of ['S2_CANYON', 'S2_BOSS']) {
     assert.equal(GPU_STAGE_BUDGETS[stage].maxTris, 35000 + GPU_OCEAN_GRID_TIERS.HIGH.tris);
   }
-  assert.equal(GPU_STAGE_BUDGETS.S3_BOSS.maxTris, 40000 + GPU_OCEAN_GRID_TIERS.HIGH.tris);
+  assert.equal(GPU_STAGE_BUDGETS.S3_BOSS.maxTris, 48000 + GPU_OCEAN_GRID_TIERS.HIGH.tris);
   assert.equal(GPU_STAGE_BUDGETS.S3_AMAZON.maxTris, 130000);
 });

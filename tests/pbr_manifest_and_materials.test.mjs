@@ -25,6 +25,8 @@ import {
   hydratePhotogrammetryOilRigTextures,
   hydratePhotogrammetryRockDarkTextures,
   hydratePhotogrammetryRockTextures,
+  hydratePhotogrammetryTinRoofTextures,
+  hydratePhotogrammetryWoodTextures,
 } from '../src/graphics/photogrammetryTextures.js';
 import {
   finalizeBakedAoAtlasR8,
@@ -125,6 +127,8 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
     'raftTrunkMat',
   ]);
   assert.deepEqual(getMatKeysByPack('mossrock_s3'), ['jungleMossRockMat', 'waterfallRockMat']);
+  assert.deepEqual(getMatKeysByPack('tinroof_s3'), ['thatchRoofMat']);
+  assert.deepEqual(getMatKeysByPack('wood_s3'), ['woodPlankMat', 'raftPlankMat']);
 
   for (const sector of [1, 2, 3]) {
     const keys = getMatKeysBySector(sector);
@@ -132,10 +136,10 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
   }
   assert.equal(getMatKeysBySector(3, 'foliage').length, 12);
   assert.equal(getMatKeysBySector(3, 'foliageNoRough').length, 6);
-  assert.equal(getMatKeysBySector(3, 'barkNoRough').length, 4);
+  assert.equal(getMatKeysBySector(3, 'barkNoRough').length, 1);
   assert.equal(getMatKeysBySector(3, 'boa').length, 2);
 
-  // Exercise all 6 photogrammetry hydrators via SSOT pack keys
+  // Exercise all photogrammetry hydrators via SSOT pack keys
   const textures = {};
   const loader = makeMockTextureLoader();
   assert.equal(await hydratePhotogrammetryRockTextures(textures, lib, { loader }), true);
@@ -145,9 +149,13 @@ test('SSOT PBR_SPECS (#146): getMatKeysByPack & getMatKeysBySector cover every p
   assert.equal(await hydratePhotogrammetryBridgeStoneTextures(textures, lib, { loader }), true);
   assert.equal(await hydratePhotogrammetryBarkTextures(textures, lib, { loader }), true);
   assert.equal(await hydratePhotogrammetryMossRockTextures(textures, lib, { loader }), true);
+  assert.equal(await hydratePhotogrammetryTinRoofTextures(textures, lib, { loader }), true);
+  assert.equal(await hydratePhotogrammetryWoodTextures(textures, lib, { loader }), true);
 
   assert.ok(Boolean(lib.jungleTrunkMat.map) && lib.jungleTrunkMat.map === lib.jungleSnagMat.map);
   assert.ok(Boolean(lib.waterfallRockMat.map) && lib.waterfallRockMat.map === lib.jungleMossRockMat.map);
+  assert.ok(Boolean(lib.thatchRoofMat.map) && lib.thatchRoofMat.map === textures.tinRoofS3AlbedoMap);
+  assert.ok(Boolean(lib.woodPlankMat.map) && lib.woodPlankMat.map === lib.raftPlankMat.map);
   assert.ok(Boolean(lib.radarBastionMat.map) && lib.radarBastionMat.map === lib.oilRigMat.map);
   assert.ok(Boolean(lib.canyonBoulderMat.map) && lib.canyonBoulderMat.map === lib.canyonRockMat.map);
 

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceHash": "360a241942731f90",
+  "sourceHash": "6a35bff598354fdb",
   "spec": {
     "width": 1024,
     "height": 2048,
@@ -22,8 +22,8 @@
       "anchorAltZ": -188
     },
     "S3": {
-      "anchorZ": -25,
-      "anchorAltZ": -193
+      "anchorZ": -100.4,
+      "anchorAltZ": -280.5
     }
   },
   "maps": {
@@ -79,25 +79,25 @@
       "file": "s3_p1_water_shadow.webp",
       "sector": 3,
       "phase": 1,
-      "bytes": 52314,
-      "webpSha256": "2266877824bff9a04bbc6937ae1fd57e83ed6a08f5efb28960ae584e770047ee",
-      "r8Sha256": "06f4157eaf6bffc1",
-      "solidTris": 93468,
-      "shadowPct": 94.86,
-      "penumbraPct": 4.29,
-      "seamMae": 0
+      "bytes": 173648,
+      "webpSha256": "b5d3c33902c972d83590e29042cc26baf9f42ed891f99f7163dae86b8e2a3c63",
+      "r8Sha256": "61a402767ae3f5c2",
+      "solidTris": 151966,
+      "shadowPct": 80.87,
+      "penumbraPct": 15.97,
+      "seamMae": 2.81
     },
     "s3_p2": {
       "file": "s3_p2_water_shadow.webp",
       "sector": 3,
       "phase": 2,
-      "bytes": 126232,
-      "webpSha256": "bb85fb960cfdb178d5eaedec4e5dbcb92483de3a780ed958ade7e28714d8c8a5",
-      "r8Sha256": "f747b90c687c5029",
-      "solidTris": 17376,
-      "shadowPct": 85.83,
-      "penumbraPct": 13.22,
-      "seamMae": 0.62
+      "bytes": 250760,
+      "webpSha256": "4648851d0d59c7a0f143d1d3934fb6aaf41843072e8b7eec7e4ab7d9049c5d74",
+      "r8Sha256": "c4a12d8f75d9012c",
+      "solidTris": 24080,
+      "shadowPct": 71.62,
+      "penumbraPct": 26.71,
+      "seamMae": 2.43
     }
   }
 }

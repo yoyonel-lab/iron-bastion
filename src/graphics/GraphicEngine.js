@@ -167,9 +167,24 @@ export function createGraphicEngine(cfg) {
   const assets = initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAssets);
   const { gpuProfile, textures, materials, reliefSharedScale } = assets;
   let gpuManagerRef = null;
+  let onVisualInvalidate = typeof cfg.onVisualInvalidate === 'function' ? cfg.onVisualInvalidate : null;
+  const invalidate = () => onVisualInvalidate?.();
+  assets.setOnAssetHydrated?.(invalidate);
+  const withInvalidate =
+    (fn) =>
+    (...args) => {
+      const res = fn(...args);
+      invalidate();
+      return res;
+    };
+  let wireframeEnabled = false;
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
     onPmremBake: (tex) => tex && gpuManagerRef?.tagResource(tex, { owner: 'environment', scope: 'global' }),
+    onAssetHydrated: () => {
+      if (wireframeEnabled) applyWireframeState(scene, materials, env, true);
+      invalidate();
+    },
   });
 
   const subs = createEngineSubsystems({
@@ -238,16 +253,6 @@ export function createGraphicEngine(cfg) {
   };
 
   let boundArwing = null;
-  let onVisualInvalidate = typeof cfg.onVisualInvalidate === 'function' ? cfg.onVisualInvalidate : null;
-  const invalidate = () => onVisualInvalidate?.();
-  const withInvalidate =
-    (fn) =>
-    (...args) => {
-      const res = fn(...args);
-      invalidate();
-      return res;
-    };
-  let wireframeEnabled = false;
   const setWireframe = withInvalidate((/** @type {boolean} */ en) => {
     wireframeEnabled = Boolean(en);
     applyWireframeState(scene, materials, env, wireframeEnabled);
@@ -389,6 +394,8 @@ export function createGraphicEngine(cfg) {
     hydrateDeferredTextureStep: assets.hydrateDeferredTextureStep,
     dispose: () => {
       glAudit?.dispose?.();
+      env.parallaxCurtains?.dispose?.();
+      env.jungleWildlife?.dispose?.();
       postfx.dispose?.();
     },
   };

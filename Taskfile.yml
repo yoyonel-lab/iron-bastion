@@ -1178,6 +1178,16 @@ tasks:
     cmds:
       - python3 ./scripts/bake_pbr_textures.py {{.CLI_ARGS}}
 
+  textures:bake:foliage:
+    desc: Générer l'atlas RGBA botanique S3 (1024² + 512² -lite) pour les cartes feuillage alpha-cutout 3D
+    cmds:
+      - python3 ./scripts/bake_foliage_atlas.py
+
+  parallax:bake:
+    desc: Générer les atlas RGBA 2.5D double parallaxe photoréalistes (1024² + 512² -lite) depuis assets-src/parallax/
+    cmds:
+      - python3 ./scripts/bake_parallax_curtains.py
+
   textures:manifest:
     desc: Régénérer de façon déterministe le manifeste SSOT assets/textures/pbr-manifest.json depuis TEXTURE_SETS et les WebP sur disque (hors-ligne)
     cmds:

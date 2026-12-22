@@ -27,7 +27,10 @@ function applyGiDefinesToMaterial(mat, shaderMode) {
       /** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_FRAG', !wantOff && !wantVertex))
     ) |
     /** @type {number} */ (/** @type {unknown} */ (toggleDefine(mat.defines, 'USE_GI_DEBUG', wantDebug)));
-  if (changed) mat.needsUpdate = true;
+  if (changed) {
+    mat.dispose?.();
+    mat.needsUpdate = true;
+  }
   return Boolean(changed);
 }
 
@@ -189,7 +192,7 @@ ${STATIC_SHADOW_FRAG_PARS}
 uniform vec4 uGiParams;varying vec3 vGiIrrad;
 #elif defined(USE_GI_FRAG)
 ${PRECOMPUTED_GI_SAMPLE_PARS}
-#ifdef USE_GI_DEBUG
+#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
 ${PRECOMPUTED_GI_DEBUG_PARS}
 #endif
 #endif`;
@@ -201,7 +204,7 @@ const AO_SPECAA_FRAG = `#include <lights_physical_fragment>
 float _saaVarDbg=0.0;if((uSpecularAaDebug>1.5)?(gl_FragCoord.x<uSpecularAaSplitPx):(uSpecularAA>0.5||uSpecularAaDebug>0.5)){vec3 _saaDx=dFdx(normal),_saaDy=dFdy(normal);_saaVarDbg=min(max(dot(_saaDx,_saaDx),dot(_saaDy,_saaDy))*0.35,0.18);material.roughness=clamp(sqrt(material.roughness*material.roughness+_saaVarDbg),0.0525,1.0);}`;
 
 const AO_OPAQUE_FRAG = `if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _sv=clamp(_saaVarDbg/0.18,0.0,1.0);outgoingLight=mix(mix(vec3(0.04,0.07,0.14),vec3(0.06,0.78,0.94),clamp(_sv*2.0,0.0,1.0)),mix(vec3(0.98,0.84,0.12),vec3(1.0,0.18,0.12),clamp((_sv-0.5)*2.0,0.0,1.0)),step(0.5,_sv));}else if(uStaticShadowParams.w > 0.5||uStaticShadowDebugOpt.x>0.5){outgoingLight=evalStaticShadowDebugColor(vStaticShadowPos,uStaticShadowDebugOpt.x>0.5?_staticShadow:min(_staticShadow,mix(1.0-uStaticShadowParams.x,1.0,_geoSunVis)));}else if(uAoDebug>0.5){outgoingLight=vec3(ambientOcclusion);}
-#ifdef USE_GI_DEBUG
+#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
 else if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vStaticShadowPos,_giIrrad,ambientOcclusion,_flatIndirect,material.diffuseColor);}
 #endif
 #include <opaque_fragment>`;
@@ -229,7 +232,7 @@ ambientOcclusion=clamp(ambientOcclusion*mix(1.0,_macroAo,clamp(uVertAoIntensity*
 if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vGiIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
 #elif defined(USE_GI_FRAG)
 vec3 _flatIndirect=reflectedLight.indirectDiffuse,_giIrrad=vec3(0.0);vec3 _bentGiN=normalize(vBentNormW);
-#ifdef USE_GI_DEBUG
+#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
 if(uGiParams.w>0.5){_giIrrad=evalPrecomputedGi(vStaticShadowPos,_bentGiN);if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}}
 #else
 if(uGiParams.w>0.5&&uGiParams.x>0.001){_giIrrad=evalPrecomputedGi(vStaticShadowPos,_bentGiN);reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_giIrrad*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
@@ -246,6 +249,69 @@ sheenSpecularIndirect*=ambientOcclusion;
 vec3 _bentV=normalize((viewMatrix*vec4(vBentNormW,0.0)).xyz);
 reflectedLight.indirectSpecular*=evalGtsoSpecularOcclusion(saturate(dot(geometryNormal,geometryViewDir)),dot(_bentV,reflect(-geometryViewDir,geometryNormal)),ambientOcclusion,material.roughness)*_indirectSpecShadowOcc;
 #endif`;
+
+const LAMBERT_GI_V_PARS = `#include <common>
+varying vec3 vLgWPos,vLgWNorm;
+#ifdef USE_GI_VERTEX
+varying vec3 vLgGi;
+${PRECOMPUTED_GI_SAMPLE_PARS}
+#endif`;
+
+const LAMBERT_GI_V_FOG = `#include <fog_vertex>
+vec4 _lgWp=vec4(transformed,1.0);vec3 _lgWn=objectNormal;
+#ifdef USE_INSTANCING
+_lgWp=instanceMatrix*_lgWp;_lgWn=mat3(instanceMatrix)*_lgWn;
+#endif
+vLgWPos=(modelMatrix*_lgWp).xyz;vLgWNorm=normalize(mat3(modelMatrix)*_lgWn);
+#ifdef USE_GI_VERTEX
+vLgGi=uGiParams.w>0.5?evalPrecomputedGi(vLgWPos,vLgWNorm):vec3(0.0);
+#endif`;
+
+const LAMBERT_GI_F_PARS = `#include <common>
+varying vec3 vLgWPos,vLgWNorm;
+#ifdef USE_GI_VERTEX
+uniform vec4 uGiParams;varying vec3 vLgGi;
+#elif defined(USE_GI_FRAG)
+${PRECOMPUTED_GI_SAMPLE_PARS}
+#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
+${PRECOMPUTED_GI_DEBUG_PARS}
+#endif
+#endif`;
+
+/** Injects vertex-evaluated Precomputed GI + F7 GI Debug view into lightweight MeshLambertMaterial shaders. */
+export function applyLambertGi(material, { giMixExpr = '1.0', aoExpr = '1.0' } = {}) {
+  if (!material?.isMeshLambertMaterial) return material;
+  const prev = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile') ? material.onBeforeCompile : null;
+  Object.assign(material.userData, { giManaged: true, giPreferVertex: true });
+  applyGiDefinesToMaterial(material, activeGiShaderMode);
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev.call(material, shader, renderer);
+    bindGiUniforms(shader.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', LAMBERT_GI_V_PARS)
+      .replace('#include <fog_vertex>', LAMBERT_GI_V_FOG);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', LAMBERT_GI_F_PARS)
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+#ifdef USE_GI_VERTEX
+if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,vLgGi*diffuseColor.rgb*uGiParams.x,clamp(uGiParams.y*(${giMixExpr}),0.0,1.0));}
+#elif defined(USE_GI_FRAG)
+vec3 _lgFlat=reflectedLight.indirectDiffuse,_lgGi=vec3(0.0);
+if(uGiParams.w>0.5){_lgGi=evalPrecomputedGi(vLgWPos,normalize(vLgWNorm));if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_lgGi*diffuseColor.rgb*uGiParams.x,clamp(uGiParams.y*(${giMixExpr}),0.0,1.0));}}
+#endif`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
+if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vLgWPos,_lgGi,${aoExpr},_lgFlat,diffuseColor.rgb);}
+#endif
+#include <opaque_fragment>`
+      );
+  };
+  return material;
+}
 
 export function applyAmbientOcclusion(
   material,
