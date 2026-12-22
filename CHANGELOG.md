@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.36.2] - 2026-12-22
+
+### Other Changes
+
+- **deps**: bump typescript from 5.9.3 to 6.0.3 (#204) (`234fc32`)
+- **ci**: ignore typescript >=7.0.0 in Dependabot (`d22d4a8`)
 ## [0.36.1] - 2026-12-22
 
 ### Other Changes
