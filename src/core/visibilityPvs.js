@@ -2,7 +2,7 @@
 import { SUN_DIR, clamp } from './math.js';
 import { anyHitBvh, raycastBvh } from './triangleBvh.js';
 import { CHASE_CAMERA_SPEC, computeDesiredCameraPose, createCameraTargetOut } from './cameraSpecs.js';
-import { GAME_STATE } from './gameFsm.js';
+import { FSM_DURATIONS, GAME_STATE } from './gameFsm.js';
 
 export const VIS_CLASS = Object.freeze({
   DEAD: 'DEAD',
@@ -14,6 +14,8 @@ export const VIS_CLASS = Object.freeze({
 
 const DEFAULT_CORRIDOR_OFFSETS = Object.freeze([16, 42, 78, 125, 180, 235]);
 const DEFAULT_SUN_DIR = Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]);
+/** Conservative sun-ray occluder distance (< CORRIDOR_SPAN; may slightly overestimate pvsShadow, never creates false DEAD). */
+const SUN_CAST_MAX_DIST = 220;
 const DEG2RAD = Math.PI / 180;
 
 /** Deterministic Halton radical inverse in (0, 1) for 0-based index >= 0. */
@@ -62,11 +64,24 @@ export function buildCameraPoseFromLookAt(cx, cy, cz, lx, ly, lz, focalMm, aspec
 function resolveBossPhaseSample(i, count, includeReveal) {
   if (!includeReveal || i < count * 0.5) return { fsmCurrent: GAME_STATE.BOSS_COMBAT, stateTime: 0 };
   const u = halton(i, 11);
-  if (i < count * 0.75) return { fsmCurrent: GAME_STATE.BOSS_APPROACH, stateTime: u * 3.0 };
-  return { fsmCurrent: GAME_STATE.BOSS_REVEAL, stateTime: u * 2.3 };
+  if (i < count * 0.75) {
+    return {
+      fsmCurrent: GAME_STATE.BOSS_APPROACH,
+      stateTime: u * (FSM_DURATIONS[GAME_STATE.BOSS_APPROACH] || 3.0),
+    };
+  }
+  return {
+    fsmCurrent: GAME_STATE.BOSS_REVEAL,
+    stateTime: u * (FSM_DURATIONS[GAME_STATE.BOSS_REVEAL] || 2.3),
+  };
 }
 
-/** Samples playable camera volume poses across ST4D Ω_ship via Halton QMC. */
+/**
+ * Samples playable camera volume poses across ST4D Ω_ship via Halton QMC.
+ * Covers active gameplay states (`CORRIDOR_PLAY`, `BOSS_APPROACH`, `BOSS_REVEAL`, `BOSS_COMBAT`);
+ * terminal camera states (`DEATH_CAM`, `ENDED_AMBIENT` / `GAME_OVER` / `VICTORY`) are intentionally
+ * excluded from Ω_cam (the hybrid GPU contradiction veto guards against any empirical visibility gap).
+ */
 export function buildCameraVolumePoses({
   level = 1,
   regime = 'corridor',
@@ -380,7 +395,8 @@ function evalShadowChannel(samples, poses, sunDir, floorY, bvh, doubleSided) {
     const px = pos[o];
     const pz = pos[o + 2];
     const eps = ndot >= 0 ? 0.06 : -0.06;
-    if (anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, sdx, sdy, sdz, 220, true)) continue;
+    if (anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, sdx, sdy, sdz, SUN_CAST_MAX_DIST, true))
+      continue;
     const landing = traceShadowLanding(px, py, pz, sunDir, floorY, bvh);
     if (isPointSeenByAnyPose(landing[0], landing[1], landing[2], poses, bvh)) visible++;
   }

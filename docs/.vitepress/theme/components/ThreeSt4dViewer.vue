@@ -588,6 +588,11 @@ function focusCursorTarget(clientX, clientY) {
   controls.update();
 }
 
+let pvsHoverNdc = null;
+let pvsHoverRaf = 0;
+let pvsPendingClientX = 0;
+let pvsPendingClientY = 0;
+
 function updatePvsTooltip(clientX, clientY) {
   if (
     !THREE ||
@@ -605,11 +610,9 @@ function updatePvsTooltip(clientX, clientY) {
     pvsTooltip.visible = false;
     return;
   }
-  const ndc = new THREE.Vector2(
-    ((clientX - rect.left) / rect.width) * 2 - 1,
-    -((clientY - rect.top) / rect.height) * 2 + 1
-  );
-  raycaster.setFromCamera(ndc, camera);
+  if (!pvsHoverNdc) pvsHoverNdc = new THREE.Vector2();
+  pvsHoverNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pvsHoverNdc, camera);
   const hits = raycaster.intersectObject(layerMap.pvsVisibility, true);
   const hit = hits.find(
     (h) =>
@@ -721,8 +724,20 @@ onMounted(async () => {
     calibrateCursorDepth(ev.clientX, ev.clientY);
   };
   const onDblClick = (ev) => focusCursorTarget(ev.clientX, ev.clientY);
-  const onPointerMove = (ev) => updatePvsTooltip(ev.clientX, ev.clientY);
+  const onPointerMove = (ev) => {
+    pvsPendingClientX = ev.clientX;
+    pvsPendingClientY = ev.clientY;
+    if (pvsHoverRaf) return;
+    pvsHoverRaf = requestAnimationFrame(() => {
+      pvsHoverRaf = 0;
+      updatePvsTooltip(pvsPendingClientX, pvsPendingClientY);
+    });
+  };
   const onPointerLeave = () => {
+    if (pvsHoverRaf) {
+      cancelAnimationFrame(pvsHoverRaf);
+      pvsHoverRaf = 0;
+    }
     pvsTooltip.visible = false;
   };
   canvas.addEventListener('pointerdown', onPointerDown, true);
@@ -730,6 +745,10 @@ onMounted(async () => {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerleave', onPointerLeave);
   cleanupPointerHandlers = () => {
+    if (pvsHoverRaf) {
+      cancelAnimationFrame(pvsHoverRaf);
+      pvsHoverRaf = 0;
+    }
     canvas.removeEventListener('pointerdown', onPointerDown, true);
     canvas.removeEventListener('dblclick', onDblClick);
     canvas.removeEventListener('pointermove', onPointerMove);

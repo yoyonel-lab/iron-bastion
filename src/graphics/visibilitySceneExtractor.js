@@ -11,7 +11,10 @@ const [_va, _vb, _vc, _e1, _e2, _fn] = Array.from({ length: 6 }, () => new THREE
 const [_mSlot, _mWorld, _mShift, _mInst] = Array.from({ length: 4 }, () => new THREE.Matrix4());
 const _tmpPos = new THREE.Vector3();
 
-/** Strict opaque occluder gate (Issue #202 §2.2): excludes alpha-test foliage, curtains, mist, and water. */
+/**
+ * Strict opaque occluder gate (Issue #202 §2.2): excludes alpha-test foliage, curtains, mist, and water.
+ * Note: multi-material meshes are classified using `material[0]` (no mixed opaque+alphaTest meshes exist in S1-S3).
+ */
 export function isStrictOpaqueOccluderMaterial(mesh, mat = null) {
   if (!mesh?.isMesh || !mesh.geometry?.attributes?.position) return false;
   if (mesh.userData?.shadowCaster === false || mesh.userData?.isParallaxCurtain === true) return false;
@@ -54,15 +57,17 @@ function collectObjectParts(root, forceNonOccluder = false) {
 
 function collectOriginParts(mesh, forceNonOccluder = false) {
   const [p, q, s] = [mesh.position.clone(), mesh.quaternion.clone(), mesh.scale.clone()];
-  mesh.position.set(0, 0, 0);
-  mesh.quaternion.identity();
-  mesh.scale.set(1, 1, 1);
-  const parts = collectObjectParts(mesh, forceNonOccluder);
-  mesh.position.copy(p);
-  mesh.quaternion.copy(q);
-  mesh.scale.copy(s);
-  mesh.updateMatrixWorld(true);
-  return parts;
+  try {
+    mesh.position.set(0, 0, 0);
+    mesh.quaternion.identity();
+    mesh.scale.set(1, 1, 1);
+    return collectObjectParts(mesh, forceNonOccluder);
+  } finally {
+    mesh.position.copy(p);
+    mesh.quaternion.copy(q);
+    mesh.scale.copy(s);
+    mesh.updateMatrixWorld(true);
+  }
 }
 
 function appendGeoTriangles(buf, geo, mat4, bounds) {

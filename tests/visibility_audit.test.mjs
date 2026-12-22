@@ -10,7 +10,8 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { createSectorController } from '../src/gameplay/sector.js';
+import { BOSS_BACKDROP_CULL_Z, createSectorController, getBossBackdropCullZ } from '../src/gameplay/sector.js';
+import { mergeBvhAndGpu, parseArgs } from '../scripts/audit_visibility.mjs';
 import { CORRIDOR_MAX_Z, CORRIDOR_MIN_Z } from '../src/core/worldSpecs.js';
 import {
   extractVisibilityScene,
@@ -424,11 +425,14 @@ test('Lot 1 culling verification: Boss S3 culls dead band z < -140 (direct + anc
   state.fsm.current = GAME_STATE.BOSS_COMBAT;
   sector.syncSceneryVisibility();
   sector.cullBossArenaObstaclesOnly();
-  const leakedAnchored = jungleSceneryList.filter((s) => s.mesh.visible && s.currPos.z < -140);
+  const s3CullZ = getBossBackdropCullZ(3);
+  assert.equal(s3CullZ, BOSS_BACKDROP_CULL_Z[3]);
+  assert.equal(getBossBackdropCullZ(1), BOSS_BACKDROP_CULL_Z.DEFAULT);
+  const leakedAnchored = jungleSceneryList.filter((s) => s.mesh.visible && s.currPos.z < s3CullZ);
   assert.equal(
     leakedAnchored.length,
     0,
-    `Visible S3 slots leaked behind bossBackdrop in anchored approach (z < -140): ${leakedAnchored.map((s) => `${s.kind}@${s.currPos.z}`)}`
+    `Visible S3 slots leaked behind bossBackdrop in anchored approach (z < ${s3CullZ}): ${leakedAnchored.map((s) => `${s.kind}@${s.currPos.z}`)}`
   );
 
   sector.syncSceneryVisibility();
@@ -436,11 +440,11 @@ test('Lot 1 culling verification: Boss S3 culls dead band z < -140 (direct + anc
   if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = true;
   bosses[3].root.visible = true;
 
-  const leakedBehindBackdrop = jungleSceneryList.filter((s) => s.mesh.visible && s.currPos.z < -140);
+  const leakedBehindBackdrop = jungleSceneryList.filter((s) => s.mesh.visible && s.currPos.z < s3CullZ);
   assert.equal(
     leakedBehindBackdrop.length,
     0,
-    `Visible S3 slots leaked behind bossBackdrop (z < -140): ${leakedBehindBackdrop.map((s) => `${s.kind}@${s.currPos.z}`)}`
+    `Visible S3 slots leaked behind bossBackdrop (z < ${s3CullZ}): ${leakedBehindBackdrop.map((s) => `${s.kind}@${s.currPos.z}`)}`
   );
 
   const extracted = extractVisibilityScene(jungleSceneryList, {
@@ -540,9 +544,85 @@ test('CI Lock 6/6 regimes: S1-S3 Corridor & Boss achieve 0 DEAD entities and cov
   }
 
   const elapsed = performance.now() - t0;
-  // Uninstrumented standalone run is ~2s; allow wide headroom under V8 coverage + parallel CI workers.
+  // Anti-freeze guard under V8 coverage + parallel CI workers (NOT the < 5s SLA — enforced by task audit:visibility:check --max-wall-ms 5000).
   assert.ok(
     elapsed < 45000,
-    `Expected S1-S3 6-regime PVS lock < 45000ms under coverage/CI, took ${elapsed.toFixed(1)}ms`
+    `Anti-freeze guard exceeded on S1-S3 6-regime PVS lock (${elapsed.toFixed(1)}ms >= 45000ms)`
   );
+});
+
+test('Hybrid merge M1 safety veto & CLI parseArgs (contradictions veto BVH DEAD; unknown flags rejected)', () => {
+  const bvhReport = {
+    regimes: [
+      {
+        level: 3,
+        regime: 'boss',
+        evalMs: 42,
+        summary: { totalEntities: 2, totalTris: 1500, deadEntities: 2, deadTris: 1500, byClass: {} },
+        entities: [
+          {
+            entityId: 'S3:boss:ghost_visible_on_gpu',
+            tris: 1000,
+            pvsPrimary: 0,
+            pvsShadow: 0,
+            pvsRefl: 0,
+            pvsPhoto: 0,
+            wasteScore: 1000,
+            classification: VIS_CLASS.DEAD,
+          },
+          {
+            entityId: 'S3:boss:truly_dead',
+            tris: 500,
+            pvsPrimary: 0,
+            pvsShadow: 0,
+            pvsRefl: 0,
+            pvsPhoto: 0,
+            wasteScore: 500,
+            classification: VIS_CLASS.DEAD,
+          },
+        ],
+      },
+    ],
+  };
+  const gpuReport = {
+    regimes: {
+      'S3:boss': {
+        frames: 100,
+        entities: {
+          'S3:boss:ghost_visible_on_gpu': {
+            visibleFrames: 5,
+            screenCoveragePx: 12000,
+            peakPx: 4000,
+            meanScreenPct: 0.12,
+          },
+        },
+      },
+    },
+  };
+
+  // Default hybrid merge: GPU pixels veto BVH DEAD -> LOW_ROI + recorded contradiction
+  const merged = mergeBvhAndGpu(bvhReport, gpuReport);
+  assert.equal(merged.contradictions.length, 1);
+  assert.equal(merged.contradictions[0].entityId, 'S3:boss:ghost_visible_on_gpu');
+  const vetoed = merged.regimes[0].entities.find((e) => e.entityId === 'S3:boss:ghost_visible_on_gpu');
+  const trulyDead = merged.regimes[0].entities.find((e) => e.entityId === 'S3:boss:truly_dead');
+  assert.equal(vetoed.classification, VIS_CLASS.LOW_ROI);
+  assert.equal(vetoed.gpuContradiction, true);
+  assert.equal(trulyDead.classification, VIS_CLASS.DEAD);
+  assert.equal(merged.regimes[0].summary.deadEntities, 1);
+  assert.equal(merged.regimes[0].summary.contradictions, 1);
+
+  // --strict-bvh-dead preserves pure BVH DEAD classification
+  const strict = mergeBvhAndGpu(bvhReport, gpuReport, { strictBvhDead: true });
+  assert.equal(strict.contradictions.length, 0);
+  assert.equal(strict.regimes[0].summary.deadEntities, 2);
+
+  // parseArgs accepts new flags and rejects unknown typos
+  const parsed = parseArgs(['--bvh', '--fail-on-dead', '--strict-bvh-dead', '--max-wall-ms', '5000']);
+  assert.equal(parsed.bvh, true);
+  assert.equal(parsed.failOnDead, true);
+  assert.equal(parsed.strictBvhDead, true);
+  assert.equal(parsed.maxWallMs, 5000);
+  assert.equal(parseArgs(['--help']).help, true);
+  assert.throws(() => parseArgs(['--sectr', '3']), /Unknown flag: --sectr/);
 });

@@ -6,6 +6,8 @@
  * - Combined (`--bvh --gpu` or `--all`): Hybrid merge with pixel ROI + waste score ranking
  */
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
@@ -35,7 +37,20 @@ const REGIMES = Object.freeze([
   Object.freeze({ level: 3, regime: 'boss', floorY: 0 }),
 ]);
 
-function parseArgs(argv) {
+const USAGE =
+  'Usage: node scripts/audit_visibility.mjs [--bvh] [--gpu] [--all] [--sector 1|2|3] [--regime corridor|boss] [--step N] [--out path] [--json] [--fail-on-dead] [--strict-bvh-dead] [--max-wall-ms N]';
+
+function consumeValueFlag(a, argv, i, opts) {
+  if (a === '--sector') opts.sector = Number.parseInt(argv[i + 1], 10);
+  else if (a === '--regime') opts.regime = argv[i + 1];
+  else if (a === '--step') opts.step = Math.max(1, Number.parseInt(argv[i + 1], 10) || 12);
+  else if (a === '--out') opts.out = argv[i + 1];
+  else if (a === '--max-wall-ms') opts.maxWallMs = Math.max(1, Number.parseFloat(argv[i + 1]) || 0);
+  else return false;
+  return true;
+}
+
+export function parseArgs(argv) {
   const opts = {
     bvh: false,
     gpu: false,
@@ -45,18 +60,21 @@ function parseArgs(argv) {
     out: DEFAULT_OUT,
     json: false,
     failOnDead: false,
+    strictBvhDead: false,
+    maxWallMs: null,
+    help: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--bvh') opts.bvh = true;
+    if (a === '--help' || a === '-h') opts.help = true;
+    else if (a === '--bvh') opts.bvh = true;
     else if (a === '--gpu') opts.gpu = true;
     else if (a === '--all') opts.bvh = opts.gpu = true;
-    else if (a === '--sector') opts.sector = Number.parseInt(argv[++i], 10);
-    else if (a === '--regime') opts.regime = argv[++i];
-    else if (a === '--step') opts.step = Math.max(1, Number.parseInt(argv[++i], 10) || 12);
-    else if (a === '--out') opts.out = argv[++i];
     else if (a === '--json') opts.json = true;
     else if (a === '--fail-on-dead') opts.failOnDead = true;
+    else if (a === '--strict-bvh-dead') opts.strictBvhDead = true;
+    else if (consumeValueFlag(a, argv, i, opts)) i++;
+    else throw new Error(`Unknown flag: ${a}\n${USAGE}`);
   }
   if (!opts.bvh && !opts.gpu) opts.bvh = true;
   return opts;
@@ -219,9 +237,10 @@ const INJECT_ID_BUFFER_SCRIPT = `(() => {
       const blackMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
       const prevColor = new THREE.Color();
 
+      const SKYBOX_MAX_RADIUS = 400;
       const allocId = (key) => {
         let id = keyToId.get(key);
-        if (id) return id;
+        if (id !== undefined) return id;
         id = idToKey.length;
         idToKey.push(key);
         keyToId.set(key, id);
@@ -353,6 +372,9 @@ const INJECT_ID_BUFFER_SCRIPT = `(() => {
             if (!inst.visible || inst.count <= 0) continue;
             const proxy = getInstProxyGeo(inst, batch.capacity);
             const arr = proxy.attr.array;
+            // Freshness contract: stepDeterministicFrame(n, true, false) runs renderFrame() ->
+            // list.syncInstances() -> pushSlotMatrices(), updating batch.prevSlots[k] for the
+            // exact current frame immediately before captureFrame() runs (0-frame lag).
             for (let k = 0; k < inst.count; k++) {
               const slot = batch.prevSlots?.[k];
               const sIdx = slot ? (slotIdxMap.get(slot) ?? -1) : -1;
@@ -387,7 +409,7 @@ const INJECT_ID_BUFFER_SCRIPT = `(() => {
           if (auditedObjs.has(ch) || !ch.visible) return;
           if (!ch.isMesh && !ch.isPoints && !ch.isLine && !ch.isLineSegments) return;
           const m = Array.isArray(ch.material) ? ch.material[0] : ch.material;
-          if (isNonAuditedTransparent(ch, m, auditedObjs) || (ch.geometry?.boundingSphere?.radius ?? 0) > 400) {
+          if (isNonAuditedTransparent(ch, m, auditedObjs) || (ch.geometry?.boundingSphere?.radius ?? 0) > SKYBOX_MAX_RADIUS) {
             saved.push({ obj: ch, vis: ch.visible });
             ch.visible = false;
           } else if (ch.isMesh && !ch.isInstancedMesh) {
@@ -457,6 +479,7 @@ function finalizeGpuRegimeStats(rawCounts, stepTicks, filterSet) {
     const entities = {};
     for (const [eid, e] of Object.entries(rec.entities)) {
       const meanScreenPct = +((e.totalPx / Math.max(1, rec.frames) / totalIdPx) * 100).toFixed(4);
+      // screenCoveragePx unit: pixel-seconds (px·s) normalized to 1920x1080 reference resolution.
       entities[eid] = {
         visibleFrames: e.visibleFrames,
         screenCoveragePx: +(e.totalPx * REF_PX_SCALE * stepSec).toFixed(1),
@@ -532,37 +555,85 @@ async function runGpuIdBufferAudit(regimes, stepTicks) {
   }
 }
 
-function mergeBvhAndGpu(bvhReport, gpuReport) {
+function mergeSingleEntity(ent, gpuRec, level, regime, strictBvhDead, contradictions) {
+  const gEnt = gpuRec?.entities?.[ent.entityId] || null;
+  const meanScreenPct = gEnt ? gEnt.meanScreenPct : gpuRec ? 0 : null;
+  const gpuSeen = Boolean(gEnt && gEnt.visibleFrames > 0);
+  const bvhAllZero = ent.pvsPrimary <= 0 && ent.pvsShadow <= 0 && ent.pvsRefl <= 0 && ent.pvsPhoto <= 0;
+  let classification;
+  let gpuContradiction = false;
+  if (!strictBvhDead && gpuSeen && bvhAllZero) {
+    // M1 safety veto: empirical GPU pixels override analytical BVH DEAD until Ω_cam gap is resolved.
+    classification = VIS_CLASS.LOW_ROI;
+    gpuContradiction = true;
+    contradictions.push({
+      level,
+      regime,
+      entityId: ent.entityId,
+      tris: ent.tris,
+      visibleFrames: gEnt.visibleFrames,
+      screenCoveragePx: gEnt.screenCoveragePx,
+      peakPx: gEnt.peakPx,
+    });
+  } else {
+    classification = classifyEntity({
+      pvsPrimary: ent.pvsPrimary,
+      pvsShadow: ent.pvsShadow,
+      pvsRefl: ent.pvsRefl,
+      pvsPhoto: ent.pvsPhoto,
+      tris: ent.tris,
+      meanScreenPct,
+    });
+  }
+  const roi = gEnt && ent.tris > 0 ? +(gEnt.screenCoveragePx / ent.tris).toFixed(2) : null;
+  return { ...ent, classification, gpu: gEnt, roi, gpuContradiction };
+}
+
+export function mergeBvhAndGpu(bvhReport, gpuReport, { strictBvhDead = false } = {}) {
   const gpuRegimes = gpuReport?.regimes || {};
+  const contradictions = [];
   const mergedRegimes = (bvhReport?.regimes || []).map((reg) => {
     const regKey = `S${reg.level}:${reg.regime}`;
     const gpuRec = gpuRegimes[regKey] || null;
-    const summary = { ...reg.summary, byClass: Object.fromEntries(Object.values(VIS_CLASS).map((k) => [k, 0])) };
-    summary.deadEntities = 0;
-    summary.deadTris = 0;
+    const summary = {
+      ...reg.summary,
+      byClass: Object.fromEntries(Object.values(VIS_CLASS).map((k) => [k, 0])),
+      deadEntities: 0,
+      deadTris: 0,
+      contradictions: 0,
+    };
     const entities = reg.entities.map((ent) => {
-      const gEnt = gpuRec?.entities?.[ent.entityId] || null;
-      const meanScreenPct = gEnt ? gEnt.meanScreenPct : gpuRec ? 0 : null;
-      const classification = classifyEntity({
-        pvsPrimary: ent.pvsPrimary,
-        pvsShadow: ent.pvsShadow,
-        pvsRefl: ent.pvsRefl,
-        pvsPhoto: ent.pvsPhoto,
-        tris: ent.tris,
-        meanScreenPct,
-      });
-      summary.byClass[classification]++;
-      if (classification === VIS_CLASS.DEAD) {
+      const mergedEnt = mergeSingleEntity(ent, gpuRec, reg.level, reg.regime, strictBvhDead, contradictions);
+      summary.byClass[mergedEnt.classification]++;
+      if (mergedEnt.classification === VIS_CLASS.DEAD) {
         summary.deadEntities++;
         summary.deadTris += ent.tris;
       }
-      const roi = gEnt && ent.tris > 0 ? +(gEnt.screenCoveragePx / ent.tris).toFixed(2) : null;
-      return { ...ent, classification, gpu: gEnt, roi };
+      if (mergedEnt.gpuContradiction) summary.contradictions++;
+      return mergedEnt;
     });
     entities.sort((a, b) => b.wasteScore - a.wasteScore);
     return { ...reg, gpuFrames: gpuRec?.frames ?? 0, summary, entities };
   });
-  return { bvhReport, gpuReport, regimes: mergedRegimes };
+  return { bvhReport, gpuReport, regimes: mergedRegimes, contradictions };
+}
+
+function printDeadAndContradictions(merged) {
+  for (const r of merged.regimes) {
+    const dead = r.entities.filter((e) => e.classification === VIS_CLASS.DEAD);
+    if (!dead.length) continue;
+    console.log(`\n[DEAD in S${r.level} ${r.regime}] (${dead.length} entities, ${r.summary.deadTris} tris):`);
+    for (const d of dead.slice(0, 15)) {
+      console.log(
+        `  - ${d.entityId} | tris=${d.tris} | centroid=[${d.centroid.map((v) => v.toFixed(1)).join(', ')}]`
+      );
+    }
+  }
+  if (!merged.contradictions?.length) return;
+  console.log(`\n[GPU_CONTRADICTION: BVH=0% but rendered on GPU] (${merged.contradictions.length} entities):`);
+  for (const c of merged.contradictions) {
+    console.log(`  - ${c.entityId} | tris=${c.tris} | gpuFrames=${c.visibleFrames} | peakPx=${c.peakPx}`);
+  }
 }
 
 function printMarkdownSummary(merged, gpuOnlyReport) {
@@ -577,39 +648,34 @@ function printMarkdownSummary(merged, gpuOnlyReport) {
         `| S${r.level} ${r.regime} | ${r.summary.totalEntities} | ${r.summary.totalTris} | ${c.DEAD} | ${c.PHOTO_ONLY} | ${c.SECONDARY} | ${c.LOW_ROI} | ${c.HERO} | ${r.summary.deadTris} | ${r.gpuFrames || 0} | ${r.evalMs} |`
       );
     }
-    for (const r of merged.regimes) {
-      const dead = r.entities.filter((e) => e.classification === VIS_CLASS.DEAD);
-      if (dead.length) {
-        console.log(`\n[DEAD in S${r.level} ${r.regime}] (${dead.length} entities, ${r.summary.deadTris} tris):`);
-        for (const d of dead.slice(0, 15)) {
-          console.log(
-            `  - ${d.entityId} | tris=${d.tris} | centroid=[${d.centroid.map((v) => v.toFixed(1)).join(', ')}]`
-          );
-        }
-      }
-    }
+    printDeadAndContradictions(merged);
     return;
   }
-  if (gpuOnlyReport) {
-    console.log('\n| Regime | Frames | Entities Seen |');
-    console.log('| --- | ---: | ---: |');
-    for (const [k, v] of Object.entries(gpuOnlyReport.regimes)) {
-      console.log(`| ${k} | ${v.frames} | ${Object.keys(v.entities).length} |`);
-    }
+  if (!gpuOnlyReport) return;
+  console.log('\n| Regime | Frames | Entities Seen |');
+  console.log('| --- | ---: | ---: |');
+  for (const [k, v] of Object.entries(gpuOnlyReport.regimes)) {
+    console.log(`| ${k} | ${v.frames} | ${Object.keys(v.entities).length} |`);
   }
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    console.log(USAGE);
+    return;
+  }
   const regimes = filterRegimes(opts);
   const bvhReport = opts.bvh ? runBvhAudit(regimes) : null;
   const gpuReport = opts.gpu ? await runGpuIdBufferAudit(regimes, opts.step) : null;
-  const merged = bvhReport ? mergeBvhAndGpu(bvhReport, gpuReport) : null;
+  const merged = bvhReport ? mergeBvhAndGpu(bvhReport, gpuReport, { strictBvhDead: opts.strictBvhDead }) : null;
+  const contradictions = merged?.contradictions || [];
   const payload = {
     generatedAt: new Date().toISOString(),
     bvhWallMs: bvhReport?.wallMs ?? null,
     gpuWallMs: gpuReport?.wallMs ?? null,
     gpuConsoleErrors: gpuReport?.consoleErrors ?? [],
+    contradictions,
     regimes: merged ? merged.regimes : gpuReport?.regimes || {},
   };
   fs.writeFileSync(opts.out, JSON.stringify(payload, null, 2));
@@ -621,13 +687,21 @@ async function main() {
     process.exitCode = 1;
   }
   const deadCount = merged ? merged.regimes.reduce((s, r) => s + r.summary.deadEntities, 0) : 0;
-  if (opts.failOnDead && deadCount > 0) {
-    console.error(`[audit:visibility] FAIL: ${deadCount} DEAD entities detected.`);
+  if (opts.failOnDead && (deadCount > 0 || contradictions.length > 0)) {
+    console.error(
+      `[audit:visibility] FAIL: ${deadCount} DEAD entities, ${contradictions.length} GPU/BVH contradictions detected.`
+    );
     process.exitCode = 2;
+  }
+  if (opts.maxWallMs && bvhReport && bvhReport.wallMs > opts.maxWallMs) {
+    console.error(`[audit:visibility] FAIL: BVH wall time ${bvhReport.wallMs}ms > SLA ${opts.maxWallMs}ms.`);
+    process.exitCode = process.exitCode || 3;
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
