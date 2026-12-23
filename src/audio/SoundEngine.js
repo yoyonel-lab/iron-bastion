@@ -1,3 +1,4 @@
+// @ts-nocheck -- Dynamic Object.defineProperties mixins trigger 19 TS2339; tracked in #219.
 /** Procedural Web Audio API synthesizer + FluidR3_GM IBSF orchestral sampler. */
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { BGM_SCORE_KEYS, loadMidiScore, readMidiScoreSyncNode } from './bgmRegistry.js';

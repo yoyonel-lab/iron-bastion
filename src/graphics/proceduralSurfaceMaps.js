@@ -3,12 +3,32 @@ import * as THREE from 'three';
 import { clamp, buildTileFbm2DField } from '../core/math.js';
 import { computeHeightFieldAO, packOrmhTexture, packHeightR8Texture } from './aoTextures.js';
 
+/**
+ * Clamps and rounds `v` to an unsigned 8-bit integer `[0, 255]`.
+ * @param {number} v
+ * @returns {number}
+ */
 const u8 = (v) => clamp(Math.round(v), 0, 255);
+/**
+ * Builds a `computeHeightFieldAO` options object, omitting `bias` when undefined.
+ * @param {number} innerRadius
+ * @param {number} outerRadius
+ * @param {number} strength
+ * @param {number} minAo
+ * @param {number} [bias]
+ */
 const mkAoOpts = (innerRadius, outerRadius, strength, minAo, bias) =>
   bias === undefined
     ? { innerRadius, outerRadius, strength, minAo }
     : { innerRadius, outerRadius, strength, minAo, bias };
 
+/**
+ * Wraps a square RGBA `Uint8Array` into a repeating `THREE.DataTexture`.
+ * @param {Uint8Array} data
+ * @param {number} size
+ * @param {{ srgb?: boolean, flipY?: boolean, repeat?: number, mipmaps?: boolean }} [opts]
+ * @returns {THREE.DataTexture}
+ */
 function makeDataTex(data, size, { srgb = false, flipY = false, repeat = 1, mipmaps = true } = {}) {
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
@@ -22,6 +42,15 @@ function makeDataTex(data, size, { srgb = false, flipY = false, repeat = 1, mipm
   return tex;
 }
 
+/**
+ * Writes one RGBA byte tuple at offset `o` inside `d`.
+ * @param {Uint8Array} d
+ * @param {number} o
+ * @param {number} r
+ * @param {number} g
+ * @param {number} b
+ * @param {number} [a=255]
+ */
 function putRgba(d, o, r, g, b, a = 255) {
   d[o] = r;
   d[o + 1] = g;
@@ -115,6 +144,15 @@ function buildOrmhField(sz, fillFn, aoOpts) {
   return packOrmhTexture(computeHeightFieldAO(hF, sz, aoOpts), rF, hF, sz);
 }
 
+/**
+ * Evaluates `fillFn` into albedo, optional Sobel normal, ORMH, and R8 height `DataTexture` maps.
+ * @param {number} sz
+ * @param {(hF: Float32Array, rF: Float32Array, data: Uint8Array) => void} fillFn
+ * @param {number} repeat
+ * @param {number} sobel
+ * @param {number} sobelRepeat
+ * @param {Parameters<typeof computeHeightFieldAO>[2]} aoOpts
+ */
 function buildSurfaceBundle(sz, fillFn, repeat, sobel, sobelRepeat, aoOpts) {
   const hF = new Float32Array(sz * sz);
   const rF = new Float32Array(sz * sz);
