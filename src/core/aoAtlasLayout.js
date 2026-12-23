@@ -9,6 +9,7 @@
  * `s3_jungle_bank` and standalone `arwing_mk4` sit at the exact `0.50` threshold to preserve texel density).
  */
 
+/** Number of mip levels retained per mipped Baked AO R8 atlas (`2^(L-1) = 4x` max downsample). */
 export const BAKED_AO_MIP_LEVELS = 3;
 
 const Q_TL = Object.freeze([0, 0, 0.5, 0.5]);
@@ -26,6 +27,46 @@ const member = (entityId, subRect, gutterPx, { matKeys = null, enemyGroup = null
     enemyGroup,
   });
 
+/**
+ * @typedef {Object} AoAtlasMember
+ * @property {string} entityId Unique entity key (e.g. `'arwing_mk4'`, `'s1_radar_bastion'`).
+ * @property {readonly number[]} subRect Normalized UV2 sub-rectangle `[u0, v0, width, height]` inside `[0, 1]^2`.
+ * @property {number} gutterPx Pixel gutter padding around UV islands (`>= 2` px for mipped atlases).
+ * @property {readonly string[] | null} matKeys Material property keys receiving this entity's AO map, or `null`.
+ * @property {string | null} enemyGroup Enemy pool/family key for pooled actors, or `null`.
+ */
+
+/**
+ * @typedef {Object} AoAtlasSpec
+ * @property {string} id Canonical layout identifier (e.g. `'s1_world'`).
+ * @property {string} atlasId Binary/runtime atlas identifier matching `userData.aoAtlasId` (e.g. `'s1_world_ao'`).
+ * @property {string} texProp Property name on the texture bundle holding the R8 `DataTexture`.
+ * @property {number} sector Sector index (`0` = player Arwing, `1..3` = Sectors 1–3).
+ * @property {number} size Square atlas resolution in pixels (`128`, `256`, or `512`).
+ * @property {boolean} mipmaps Whether the atlas uses `BAKED_AO_MIP_LEVELS` mipmaps (or nearest/linear single-mip when `false`).
+ * @property {readonly AoAtlasMember[]} members Entities packed into this atlas.
+ */
+
+/**
+ * @typedef {Object} AoEntityLayoutSpec
+ * @property {string} entityId Unique entity identifier.
+ * @property {string} atlasKey Parent {@link AoAtlasSpec.id}.
+ * @property {string} atlasId Parent {@link AoAtlasSpec.atlasId}.
+ * @property {string} texProp Parent texture bundle property name.
+ * @property {number} sector Owning sector (`0..3`).
+ * @property {number} size Atlas edge resolution in pixels.
+ * @property {boolean} mipmaps Whether the parent atlas is mipmapped.
+ * @property {readonly number[]} subRect Normalized UV2 sub-rectangle `[u0, v0, width, height]`.
+ * @property {number} gutterPx UV island gutter width in pixels.
+ * @property {number | null} hintPpm Precomputed texels-per-meter hint from MaxRects offline bake.
+ * @property {readonly string[] | null} matKeys Associated material keys, or `null`.
+ * @property {string | null} enemyGroup Associated enemy group, or `null`.
+ */
+
+/**
+ * Declarative registry of all Baked AO R8 atlases across Sector 0 (player) and Sectors 1–3.
+ * @type {readonly AoAtlasSpec[]}
+ */
 export const AO_ATLAS_LAYOUT = Object.freeze([
   Object.freeze({
     id: 'arwing_mk4',
@@ -203,6 +244,10 @@ export const AO_ATLAS_LAYOUT = Object.freeze([
   }),
 ]);
 
+/**
+ * Lookup map indexing {@link AO_ATLAS_LAYOUT} entries by `atlas.id`.
+ * @type {Map<string, AoAtlasSpec>}
+ */
 export const AO_ATLAS_BY_ID = new Map(AO_ATLAS_LAYOUT.map((a) => [a.id, a]));
 
 /** Precomputed exact MaxRects ppm per entity (1-shot fallback when `assets/ao/uv2.bin` is unavailable; verified by `ao:bake:check`). */
@@ -257,19 +302,40 @@ for (const atlas of AO_ATLAS_LAYOUT) {
   }
 }
 
+/**
+ * Flat frozen lookup table mapping every `entityId` to its resolved {@link AoEntityLayoutSpec}.
+ * @type {Readonly<Record<string, AoEntityLayoutSpec>>}
+ */
 export const AO_ENTITY_LAYOUT = Object.freeze(entityEntries);
 
+/**
+ * Returns the resolved AO layout spec for `entityId`, throwing if unknown.
+ * @param {string} entityId Entity key registered in {@link AO_ENTITY_LAYOUT}.
+ * @returns {AoEntityLayoutSpec}
+ */
 export function getAoEntitySpec(entityId) {
   const spec = AO_ENTITY_LAYOUT[entityId];
   if (!spec) throw new Error(`[aoAtlasLayout] Unknown AO entity '${entityId}'`);
   return spec;
 }
 
+/**
+ * Extracts the UV2 unwrap/packing subset required by the UV2 baker and runtime fallback unwrapper.
+ * @param {string} entityId Entity key registered in {@link AO_ENTITY_LAYOUT}.
+ * @returns {{ entityId: string, size: number, gutterPx: number, subRect: readonly number[], hintPpm: number | null }}
+ */
 export function getAoEntityUnwrapOpts(entityId) {
   const { size, gutterPx, subRect, hintPpm } = getAoEntitySpec(entityId);
   return { entityId, size, gutterPx, subRect, hintPpm };
 }
 
+/**
+ * Stamps `aoAtlasId` and `aoEntityId` onto a Three.js-compatible object's `userData` bag and returns `target`.
+ * @template {{ userData?: Record<string, any> } | null | undefined} T
+ * @param {T} target Mesh or Group whose `userData` should be tagged.
+ * @param {string} entityId Entity key registered in {@link AO_ENTITY_LAYOUT}.
+ * @returns {T}
+ */
 export function tagAoEntityUserData(target, entityId) {
   if (!target) return target;
   const spec = getAoEntitySpec(entityId);
@@ -279,6 +345,13 @@ export function tagAoEntityUserData(target, entityId) {
   return target;
 }
 
+/**
+ * Propagates `aoAtlasId` and `aoEntityId` from `src.userData` to `dst.userData` when present (no-op if null/absent).
+ * @template {{ userData?: Record<string, any> } | null | undefined} T
+ * @param {T} dst Destination object.
+ * @param {{ userData?: Record<string, any> } | null | undefined} src Source object.
+ * @returns {T}
+ */
 export function copyAoUserData(dst, src) {
   const ud = src?.userData;
   if (!dst || !ud) return dst;
@@ -288,6 +361,11 @@ export function copyAoUserData(dst, src) {
   return dst;
 }
 
+/**
+ * Returns all AO atlas specs belonging to a given sector (`0` = player, `1..3` = Sectors 1–3).
+ * @param {number} sector Sector index (`0..3`).
+ * @returns {AoAtlasSpec[]}
+ */
 export function getSectorAoAtlases(sector) {
   return AO_ATLAS_LAYOUT.filter((a) => a.sector === sector);
 }

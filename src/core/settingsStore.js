@@ -4,6 +4,22 @@ import { DEFAULT_KEY_BINDINGS, sanitizeKeyBindings } from './keyBindings.js';
 import { CONTROL_TUNING_DEFAULTS, PRESETS, UI_THEME_PRESETS } from './settingsSpecs.js';
 import { ARWING_LIVERIES } from './arwingLiveries.js';
 
+/**
+ * @typedef {'graphics' | 'audio' | 'controls' | 'ui' | 'ship'} SettingDomain
+ * @typedef {'graphics' | 'audio' | 'controls' | 'ui' | 'ship' | 'all'} SettingsSubscriptionTopic
+ */
+
+/**
+ * @typedef {Object} SettingsCommitMeta
+ * @property {boolean} rebuildTarget True when WebGL MSAA/render targets must be rebuilt.
+ * @property {Set<string>} domains Set of `SettingDomain` names impacted by the change.
+ * @property {string[]} changedKeys List of modified setting keys.
+ */
+
+/**
+ * @typedef {(settings: Record<string, any>, meta: SettingsCommitMeta) => void} SettingsListener
+ */
+
 const keySet = (s) => Object.freeze(new Set(s.split(' ')));
 const SHIP_KEYS = [
   'shipLivery',
@@ -15,6 +31,11 @@ const SHIP_KEYS = [
   'shipFinish',
 ];
 
+/**
+ * Map of reactive notification domains (`graphics`, `audio`, `controls`, `ui`, `ship`) to frozen `Set`s of setting keys.
+ * Note: `'preset'` appears in both `graphics` and `audio` because presets update reverb and voice caps.
+ * @type {Readonly<Record<SettingDomain, Readonly<Set<string>>>>}
+ */
 export const SETTING_DOMAINS = Object.freeze({
   graphics: keySet(
     'preset resScale resCeiling dprCap msaa fxaa specularAA pomMode aoMode aoIntensity giMode giQuality giIntensity staticShadowMode staticShadowStrength waterReflectionMode waterSwellHeight waterSwellSpeed waterSwellFoam shipReflectionMode sunMode cloudMode waterShadowStrength bloomStr bloomDiv exposure smokeBrightness smokeOpacity grain ca ibl fpsFloor fpsCap'
@@ -39,6 +60,12 @@ function resolveDomainsForKeys(keys) {
   return out;
 }
 
+/**
+ * Creates a reactive settings store mutating `initialSettings` in-place, persisting changes via `persist`,
+ * and notifying domain-scoped subscribers (`graphics`, `audio`, `controls`, `ui`, `ship`, or `all`).
+ * @param {Record<string, any>} initialSettings Sanitized settings object owned by the store.
+ * @param {{ persist?: (settings: Record<string, any>) => void }} [options] Optional persistence callback (defaults to `saveSettings`).
+ */
 export function createSettingsStore(initialSettings, { persist = saveSettings } = {}) {
   const settings = initialSettings;
   const listeners = new Map([...ALL_DOMAINS, 'all'].map((d) => [d, []]));

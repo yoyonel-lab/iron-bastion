@@ -107,7 +107,7 @@ export function createStaticShadowSystem(
     depthBias: null,
     pcfRadiusMul: 1,
     pcfOverride: null,
-    sunElevationDeg: STATIC_SHADOW_SPEC.elevationDeg,
+    sunElevationDeg: /** @type {number} */ (STATIC_SHADOW_SPEC.elevationDeg),
   };
   const stats = Object.fromEntries(ZERO_STATS.map((k) => [k, 0]));
   const syncSpecStats = (sp) => {

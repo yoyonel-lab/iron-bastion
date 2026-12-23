@@ -39,6 +39,11 @@ export {
   shouldUseFastBloom,
 };
 
+/**
+ * Baseline default settings object merging `PRESETS.HIGH`, `UI_THEME_PRESETS.GLASS`,
+ * `ARWING_LIVERIES.CORNERIA` (with UI `label` stripped), audio, touch, and control tuning defaults.
+ * @type {Record<string, any>}
+ */
 export const defaultSettings = Object.assign(
   { preset: 'HIGH' },
   PRESETS.HIGH,
@@ -156,6 +161,11 @@ function sanitizeAllSettings(s) {
   return s;
 }
 
+/**
+ * Checks whether serialized settings exist in `storage` under `STORAGE_KEY`, safely ignoring Storage errors.
+ * @param {Pick<Storage, 'getItem'> | null | undefined} [storage=globalThis.localStorage] Web Storage backend.
+ * @returns {boolean} True when a non-empty settings entry is stored.
+ */
 export function hasSavedSettings(storage = globalThis.localStorage) {
   try {
     return Boolean(storage?.getItem?.(STORAGE_KEY));
@@ -164,6 +174,12 @@ export function hasSavedSettings(storage = globalThis.localStorage) {
   }
 }
 
+/**
+ * Builds a hardware-optimal partial settings patch from `gpuProfile.policy.defaultPreset`.
+ * Pins `resCeiling` and `gpuProfileId`, applies `SOFTWARE` `preferredHighAa`, and selects `MINIMAL` HUD on `TBDR_MOBILE`.
+ * @param {import('./types.js').GpuProfile | null | undefined} gpuProfile Detected hardware GPU profile.
+ * @returns {Record<string, any>} Partial settings object suitable for merging or patching.
+ */
 export function buildOptimalSettingsForGpuProfile(gpuProfile) {
   const presetName = gpuProfile?.policy?.defaultPreset || 'HIGH';
   const preset = PRESETS[presetName] || PRESETS.HIGH;
@@ -186,10 +202,22 @@ function migrateTheme(settings, safe, win) {
   settings.uiThemeVersion = UI_THEME_VERSION;
 }
 
+/**
+ * Queries the OS/browser `(prefers-reduced-motion: reduce)` media feature safely.
+ * @param {Window & typeof globalThis} [win=globalThis.window] Browser window (returns `false` if unavailable).
+ * @returns {boolean} True when reduced motion is requested.
+ */
 export const prefersReducedMotion = (win = globalThis.window) =>
   Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
+/**
+ * Loads, migrates (`uiThemeVersion`), and sanitizes persisted settings from `localStorage[STORAGE_KEY]`.
+ * First-time coarse-pointer devices default to `MOBILE` + `MINIMAL`; inherits `prefersReducedMotion` if unset.
+ * @param {Window & typeof globalThis} [win=globalThis.window] Browser window for pointer & media queries.
+ * @returns {Record<string, any>} Fully sanitized settings object.
+ */
 export function loadSettings(win = globalThis.window) {
+  /** @type {Record<string, any>} */
   let settings = { ...defaultSettings, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
   let hasExplicitReduceMotion = false;
   try {
@@ -219,6 +247,11 @@ export function loadSettings(win = globalThis.window) {
   return sanitizeAllSettings(settings);
 }
 
+/**
+ * Serializes `s` to `localStorage[STORAGE_KEY]`, silently ignoring Storage quota or privacy-mode errors.
+ * @param {Record<string, any>} s Settings object to persist.
+ * @returns {void}
+ */
 export const saveSettings = (s) => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(s));

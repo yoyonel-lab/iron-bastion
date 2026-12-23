@@ -1,4 +1,13 @@
 // @ts-check
+/**
+ * @typedef {'steerUp' | 'steerDown' | 'steerLeft' | 'steerRight' | 'fire' | 'lock' | 'bankLeft' | 'bankRight' | 'boost' | 'brake' | 'nova' | 'photo' | 'comms' | 'pause'} KeyBindingAction
+ * @typedef {Record<KeyBindingAction, string>} KeyBindingMap
+ */
+
+/**
+ * Default physical `KeyboardEvent.code` bindings (QWERTY reference layout) for all 14 actions.
+ * @type {Readonly<KeyBindingMap>}
+ */
 export const DEFAULT_KEY_BINDINGS = Object.freeze({
   steerUp: 'KeyW',
   steerDown: 'KeyS',
@@ -50,12 +59,26 @@ const RESERVED_KEY_CODES = new Set([
 ]);
 const VALID_KEY_CODE_RE = /^[A-Za-z0-9]{1,24}$/;
 
+/**
+ * Validates whether a `KeyboardEvent.code` can be bound to a gameplay action.
+ * Rejects non-alphanumeric/overlong codes and browser/OS reserved keys; `'Escape'` is
+ * allowed exclusively for the `'pause'` action.
+ * @param {unknown} code Candidate `KeyboardEvent.code` string.
+ * @param {KeyBindingAction | string} [action=''] Target action identifier.
+ * @returns {boolean} True if `code` is safe and permitted for `action`.
+ */
 export function isBindableKeyCode(code, action = '') {
   if (typeof code !== 'string' || !VALID_KEY_CODE_RE.test(code)) return false;
   if (code === 'Escape') return action === 'pause';
   return !RESERVED_KEY_CODES.has(code);
 }
 
+/**
+ * Produces a complete, validated `KeyBindingMap` from an untrusted or partial input object.
+ * Invalid or missing action entries fall back individually to `DEFAULT_KEY_BINDINGS`.
+ * @param {unknown} raw Candidate bindings object (typically from `localStorage` or patch payload).
+ * @returns {KeyBindingMap} Fresh object containing all 14 validated action key codes.
+ */
 export function sanitizeKeyBindings(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   const out = {};
@@ -64,9 +87,14 @@ export function sanitizeKeyBindings(raw) {
     const candidate = src ? src[action] : null;
     out[action] = isBindableKeyCode(candidate, action) ? candidate : DEFAULT_KEY_BINDINGS[action];
   }
-  return out;
+  return /** @type {KeyBindingMap} */ (out);
 }
 
+/**
+ * Blurs the currently focused DOM control (unless focus is already on `document.body`)
+ * so Space/Enter flight inputs do not re-activate focused buttons.
+ * @returns {void}
+ */
 export const blurActiveControl = () => {
   if (document.activeElement && document.activeElement !== document.body)
     /** @type {HTMLElement} */ (document.activeElement).blur();

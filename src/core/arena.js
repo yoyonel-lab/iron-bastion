@@ -1,12 +1,28 @@
 // @ts-check
+/**
+ * Intrusive slot lifecycle states managed by {@link ArenaPool} and gameplay systems.
+ * @readonly
+ * @enum {number}
+ */
 export const LIFE_STATE = Object.freeze({ FREE: 0, ACTIVE_IN_SCREEN: 1, ACTIVE_OFFSCREEN: 2, DYING: 3 });
 
+/**
+ * Fixed-capacity intrusive object pool with O(1) acquire/release and zero post-hydration allocations.
+ * Uses `Int16Array` index tables, so `capacity` must not exceed 32767.
+ * @template {{ poolIdx?: number, genId?: number, lifeState?: number, alive?: boolean, mesh?: { visible: boolean } | null, group?: { visible: boolean } | null }} TSlot
+ */
 export class ArenaPool {
+  /**
+   * @param {number} capacity Maximum number of pre-allocated slots (<= 32767).
+   * @param {(index: number) => TSlot} factory Factory invoked once per slot during hydration.
+   * @param {{ lazy?: boolean, onHydrate?: ((slots: TSlot[]) => void) | null }} [options]
+   */
   constructor(capacity, factory, { lazy = false, onHydrate = null } = {}) {
     this.capacity = capacity;
     this._factory = factory;
     this._onHydrate = onHydrate;
     this.hydrated = false;
+    /** @type {TSlot[]} */
     this.slots = [];
     this.freeStack = new Int16Array(capacity);
     this.activeIndices = new Int16Array(capacity);
@@ -16,6 +32,10 @@ export class ArenaPool {
     if (!lazy) this.hydrate();
   }
 
+  /**
+   * Allocates all `capacity` slots once and initializes the free-list stack.
+   * @returns {boolean} `true` if hydration ran, `false` if already hydrated.
+   */
   hydrate() {
     if (this.hydrated) return false;
     this.hydrated = true;
@@ -36,6 +56,11 @@ export class ArenaPool {
     return true;
   }
 
+  /**
+   * Acquires a free slot (hydrating lazily if needed), increments `genId`, and sets `LIFE_STATE.ACTIVE_OFFSCREEN`.
+   * When exhausted, evicts `activeIndices[0]` (oldest unless reordered by swap-remove).
+   * @returns {TSlot}
+   */
   acquire() {
     if (!this.hydrated) this.hydrate();
     if (this.freeTop === 0) this.releaseSlotIndex(this.activeIndices[0]);
@@ -50,6 +75,12 @@ export class ArenaPool {
     return slot;
   }
 
+  /**
+   * Releases an active slot by `poolIdx` in O(1) via swap-with-last and hides its `mesh`/`group`.
+   * No-op if the slot is already free.
+   * @param {number} idx Slot `poolIdx` in `[0, capacity - 1]`.
+   * @returns {void}
+   */
   releaseSlotIndex(idx) {
     const pos = this.slotToActivePos[idx];
     if (pos < 0) return;
@@ -68,10 +99,18 @@ export class ArenaPool {
     if (slot.group) slot.group.visible = false;
   }
 
+  /**
+   * Releases every currently active slot back to the free stack.
+   * @returns {void}
+   */
   releaseAll() {
     while (this.activeCount > 0) this.releaseSlotIndex(this.activeIndices[this.activeCount - 1]);
   }
 
+  /**
+   * Restores all slots to their initial free-list order and resets `genId` to `0` for deterministic replay/reset.
+   * @returns {void}
+   */
   resetDeterministic() {
     if (!this.hydrated) return;
     this.activeCount = 0;

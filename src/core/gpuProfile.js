@@ -1,12 +1,61 @@
 // @ts-check
 import { isCoarsePointer, isGeckoEngine } from './device.js';
 
+/**
+ * @typedef {'TBDR_MOBILE' | 'IGPU_DESKTOP' | 'DGPU_DESKTOP' | 'SOFTWARE'} GpuProfileId
+ */
+
+/**
+ * @typedef {Object} AaPreset
+ * @property {number} msaa MSAA sample count (`0`, `2`, or `4`).
+ * @property {boolean} fxaa Whether post-process FXAA is enabled.
+ * @property {boolean} specularAA Whether shader specular anti-aliasing is enabled.
+ */
+
+/**
+ * @typedef {Object} GpuProfilePolicy
+ * @property {GpuProfileId} id Canonical hardware profile ID.
+ * @property {'tbdr' | 'imr' | 'software'} architecture Rasterization architecture class.
+ * @property {string} label Human-readable hardware class label.
+ * @property {import('./types.js').QualityPreset} defaultPreset Recommended quality preset.
+ * @property {'kawase-non-ultra' | 'unreal' | 'fast'} bloomPolicy Default bloom pipeline policy.
+ * @property {number} maxAnisotropy Default maximum texture anisotropy cap.
+ * @property {number} pmremSize Environment PMREM cubemap resolution in pixels.
+ * @property {boolean} allowHdrMsaaWithoutRTT Whether HDR MSAA is permitted without `WEBGL_multisampled_render_to_texture`.
+ * @property {boolean} waterReflectionHalfRateNonUltra Whether planar water reflections run half-rate on non-ULTRA presets.
+ * @property {AaPreset} preferredHighAa Recommended anti-aliasing tuple for high-quality / software overrides.
+ */
+
+/**
+ * @typedef {Object} GpuSettingsAdvice
+ * @property {'ok' | 'warn'} level Diagnostic severity level.
+ * @property {string} gpuName Concise display name of the detected GPU.
+ * @property {string} summary Compact single-line summary of active Bloom, AA, Anisotropy, and PMREM settings.
+ * @property {string} message Localized (French) recommendation or warning message for the UI.
+ * @property {string} recommendedPreset Recommended quality preset key.
+ */
+
+/**
+ * Canonical GPU hardware profile identifiers used for budget and policy selection.
+ * @type {Readonly<{ TBDR_MOBILE: 'TBDR_MOBILE', IGPU_DESKTOP: 'IGPU_DESKTOP', DGPU_DESKTOP: 'DGPU_DESKTOP', SOFTWARE: 'SOFTWARE' }>}
+ */
 export const GPU_PROFILE = Object.freeze({
   TBDR_MOBILE: 'TBDR_MOBILE',
   IGPU_DESKTOP: 'IGPU_DESKTOP',
   DGPU_DESKTOP: 'DGPU_DESKTOP',
   SOFTWARE: 'SOFTWARE',
 });
+/**
+ * @typedef {import('./types.js').GpuProfile & {
+ *   samplesRGBA16F?: readonly number[],
+ *   hasMultisampledRTT?: boolean,
+ *   hasTimerQuery?: boolean,
+ *   maxSamples?: number,
+ *   renderer?: string,
+ *   label?: string,
+ * }} DetectedGpuProfile
+ */
+
 const G = GPU_PROFILE;
 const OVERRIDE_ALIASES = Object.freeze(
   Object.fromEntries(
@@ -23,8 +72,14 @@ const POL_KEYS =
   'id,architecture,label,defaultPreset,bloomPolicy,maxAnisotropy,pmremSize,allowHdrMsaaWithoutRTT,waterReflectionHalfRateNonUltra,preferredHighAa'.split(
     ','
   );
-const mkPol = (...vals) => Object.freeze(Object.fromEntries(POL_KEYS.map((k, i) => [k, vals[i]])));
+/** @type {(...vals: any[]) => GpuProfilePolicy} */
+const mkPol = (...vals) =>
+  /** @type {any} */ (Object.freeze(Object.fromEntries(POL_KEYS.map((k, i) => [k, vals[i]]))));
 
+/**
+ * Per-profile hardware rendering policies (anisotropy, PMREM resolution, bloom, and HDR MSAA rules).
+ * @type {Readonly<Record<GpuProfileId, GpuProfilePolicy>>}
+ */
 export const GPU_PROFILE_POLICIES = Object.freeze({
   [G.TBDR_MOBILE]: mkPol(
     G.TBDR_MOBILE,
@@ -107,9 +162,15 @@ const AA_URL_MAP = Object.freeze({
 const BLOOM_LABELS = { kawase: 'Kawase 2-RT', unreal: 'Unreal 5-Mip', fast: 'Fast 0-RT' };
 const posInt = (v) => Math.max(0, Number.parseInt(v, 10) || 0);
 
+/**
+ * Normalizes a `?gpuProfile=` URL query or override token into a canonical `GPU_PROFILE` ID.
+ * Returns `null` for empty, `'auto'`, or unrecognized strings.
+ * @param {unknown} raw Raw override string (e.g. `'mali'`, `'iris'`, `'desktop'`, `'sw'`).
+ * @returns {GpuProfileId | null} Canonical profile ID or `null`.
+ */
 export const normalizeGpuProfileOverride = (raw) => {
   const key = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return !key || key === 'auto' ? null : OVERRIDE_ALIASES[key] || null;
+  return /** @type {GpuProfileId | null} */ (!key || key === 'auto' ? null : OVERRIDE_ALIASES[key] || null);
 };
 
 function resolveMatch(renderer, overrideId, coarse, maxSamples, hasTimerQuery) {
@@ -132,6 +193,19 @@ function resolveMatch(renderer, overrideId, coarse, maxSamples, hasTimerQuery) {
   };
 }
 
+/**
+ * Pure GPU hardware classifier mapping raw WebGL2 capability probe inputs into a frozen `GpuProfile`.
+ * Resolution precedence: URL/manual `override` > `renderer` regex table > coarse-pointer/MS-count heuristic.
+ * @param {Object} [caps={}] Raw WebGL2 capability probe fields.
+ * @param {string} [caps.renderer] Masked or unmasked WebGL `RENDERER` string.
+ * @param {number} [caps.maxSamples] `gl.MAX_SAMPLES` integer capability.
+ * @param {number[]} [caps.samplesRGBA16F] Supported internal MSAA sample counts for `RGBA16F` renderbuffers.
+ * @param {boolean} [caps.hasMultisampledRTT] Presence of `WEBGL_multisampled_render_to_texture`.
+ * @param {boolean} [caps.hasTimerQuery] Presence of `EXT_disjoint_timer_query_webgl2`.
+ * @param {boolean} [caps.isCoarsePointer] True on coarse-pointer (touch) viewports.
+ * @param {number | null} [caps.deviceMemory] Optional `navigator.deviceMemory` GiB hint (currently forwarded by probe).
+ * @param {string | null} [caps.override] Optional `?gpuProfile=` override string.
+ */
 export function detectGpuProfile(caps = {}) {
   const renderer = typeof caps.renderer === 'string' ? caps.renderer : '';
   const maxSamples = Math.max(0, Number(caps.maxSamples) | 0);
@@ -155,6 +229,13 @@ export function detectGpuProfile(caps = {}) {
   return Object.freeze(Object.assign(out, { hasMultisampledRTT, hasTimerQuery, policy }));
 }
 
+/**
+ * Snaps a requested MSAA sample count to the lowest supported `RGBA16F` sample count `>= requested`
+ * (or the highest available sample count if none reach `requested`).
+ * @param {unknown} requested Requested MSAA sample count.
+ * @param {DetectedGpuProfile | null} [gpuProfile=null] Detected hardware GPU profile.
+ * @returns {number} Supported MSAA sample count (`0` when disabled).
+ */
 export function resolveSupportedMsaaSamples(requested, gpuProfile = null) {
   const req = posInt(requested);
   const list = gpuProfile?.samplesRGBA16F;
@@ -163,6 +244,13 @@ export function resolveSupportedMsaaSamples(requested, gpuProfile = null) {
   return asc.find((s) => s >= req) ?? asc[asc.length - 1];
 }
 
+/**
+ * Resolves the effective HDR MSAA sample count for `settings` and `gpuProfile`.
+ * Forces `0` on TBDR profiles lacking `WEBGL_multisampled_render_to_texture` to avoid costly off-tile resolves.
+ * @param {(Partial<import('./types.js').Settings> & { msaa?: number }) | null | undefined} settings User settings.
+ * @param {DetectedGpuProfile | null} [gpuProfile=null] Detected hardware GPU profile.
+ * @returns {number} Effective MSAA sample count (`0`, `2`, `4`, ...).
+ */
 export function resolveEffectiveMsaaSamples(settings, gpuProfile = null) {
   const req = posInt(settings?.msaa);
   return req <= 0 || (gpuProfile?.policy?.allowHdrMsaaWithoutRTT === false && !gpuProfile.hasMultisampledRTT)
@@ -170,14 +258,21 @@ export function resolveEffectiveMsaaSamples(settings, gpuProfile = null) {
     : resolveSupportedMsaaSamples(req, gpuProfile);
 }
 
+/**
+ * Returns `true` when MSAA was requested (`> 0`) in settings but resolved to `0` on the active GPU profile.
+ * @param {(Partial<import('./types.js').Settings> & { msaa?: number }) | null | undefined} s User settings.
+ * @param {DetectedGpuProfile | null} [gp=null] Detected hardware GPU profile.
+ * @returns {boolean} True if FXAA fallback should be activated.
+ */
 export const shouldFallbackFxaaForMsaa = (s, gp = null) =>
   posInt(s?.msaa) > 0 && resolveEffectiveMsaaSamples(s, gp) === 0;
 /**
  * Resolves effective texture anisotropy for a GPU profile and optional quality preset.
  * On TBDR_MOBILE, caps to 1x by default (`MOBILE`/`PERFORMANCE`/`BALANCED`) and allows up to 4x on `HIGH`/`ULTRA`.
- * @param {any} gp
- * @param {number} [hw=8]
- * @param {string | null} [preset=null]
+ * @param {any} gp Detected GPU profile or policy wrapper.
+ * @param {number} [hw=8] Hardware `MAX_TEXTURE_MAX_ANISOTROPY_EXT` cap.
+ * @param {string | null} [preset=null] Active quality preset name.
+ * @returns {number} Effective anisotropic filtering level (`>= 1`).
  */
 export function resolveAnisotropyForProfile(gp, hw = 8, preset = null) {
   const hwCap = Math.max(1, Number(hw) | 0);
@@ -186,6 +281,11 @@ export function resolveAnisotropyForProfile(gp, hw = 8, preset = null) {
   const polMax = id === G.TBDR_MOBILE && (p === 'HIGH' || p === 'ULTRA') ? 4 : (gp?.policy?.maxAnisotropy ?? 8);
   return Math.max(1, Math.min(polMax, hwCap));
 }
+/**
+ * Parses an `?aa=` URL override token (`off`, `none`, `spec`, `fxaa`, `msaa2`, `msaa4`) into an `AaPreset`.
+ * @param {unknown} raw Query parameter value.
+ * @returns {AaPreset | null} Parsed AA tuple, or `null` if unrecognized.
+ */
 export const parseAaUrlOverride = (raw) =>
   typeof raw === 'string' ? AA_URL_MAP[raw.trim().toLowerCase()] || null : null;
 
@@ -200,6 +300,12 @@ function extractBalancedParen(str, openIdx) {
   return str.slice(openIdx + 1, end - 1);
 }
 
+/**
+ * Strips ANGLE, Vulkan, trademark, and PCI-ID boilerplate from `gpuProfile.renderer` into a concise UI label.
+ * Handles Brave privacy masking and `?gpuProfile=` overrides.
+ * @param {Partial<import('./types.js').GpuProfile> & { renderer?: string, label?: string } | null | undefined} gpuProfile GPU profile object.
+ * @returns {string} Short GPU display name.
+ */
 export function formatGpuRendererShort(gpuProfile) {
   const raw = typeof gpuProfile?.renderer === 'string' ? gpuProfile.renderer.trim() : '';
   if (!raw || raw.toLowerCase() === 'brave')
@@ -224,6 +330,7 @@ export function formatGpuRendererShort(gpuProfile) {
 
 function pickGpuWarning(settings, gp, effMsaa, bloomMode) {
   const req = posInt(settings?.msaa);
+  /** @type {readonly [boolean, string][]} */
   const checks = [
     [
       gp.id === G.TBDR_MOBILE && req > 0 && !gp.hasMultisampledRTT,
@@ -246,6 +353,15 @@ function pickGpuWarning(settings, gp, effMsaa, bloomMode) {
   return checks.find(([cond]) => cond)?.[1] || null;
 }
 
+/**
+ * Evaluates current graphics settings against hardware capabilities to produce a UI status badge and advice string.
+ * @param {(Partial<import('./types.js').Settings> & { msaa?: number }) | null | undefined} settings Active user settings.
+ * @param {import('./types.js').GpuProfile | null | undefined} gpuProfile Detected hardware GPU profile.
+ * @param {Object} [options] Optional pre-resolved pipeline state.
+ * @param {number | null} [options.effectiveMsaa=null] Pre-computed effective MSAA sample count.
+ * @param {string} [options.bloomMode=''] Active resolved bloom pipeline (`'kawase' | 'unreal' | 'fast' | 'off'`).
+ * @returns {GpuSettingsAdvice} Diagnostic status level, concise summary, and recommendation message.
+ */
 export function evaluateGpuSettingsAdvice(settings, gpuProfile, { effectiveMsaa = null, bloomMode = '' } = {}) {
   if (!gpuProfile?.policy)
     return { level: 'ok', gpuName: 'WebGL2', summary: '', message: '', recommendedPreset: 'HIGH' };
@@ -287,9 +403,12 @@ function readRgba16fSamples(gl) {
 }
 
 /**
- * @param {WebGL2RenderingContext | null} gl
- * @param {Window & typeof globalThis} [win]
- * @param {import('./types.js').NavigatorExtended} [nav]
+ * Queries a live `WebGL2RenderingContext` (safely swallowing driver/sandbox errors) and detects its `GpuProfile`.
+ * Avoids `WEBGL_debug_renderer_info` on Gecko/Firefox where unmasked queries are deprecated/masked.
+ * @param {WebGL2RenderingContext | null} gl Active WebGL2 context (or `null` for heuristic fallback).
+ * @param {Window & typeof globalThis} [win] Browser window for pointer & `?gpuProfile=` URL inspection.
+ * @param {import('./types.js').NavigatorExtended} [nav] Navigator for UA/Gecko and `deviceMemory` hints.
+ * @returns {ReturnType<typeof detectGpuProfile>} Frozen detected GPU profile with attached `policy`.
  */
 export function probeWebGLGpuProfile(gl, win = globalThis.window, nav = globalThis.navigator) {
   const g = (fn, fb) => (gl ? safe(fn, fb) : fb);

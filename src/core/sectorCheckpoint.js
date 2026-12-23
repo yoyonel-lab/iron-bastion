@@ -3,13 +3,19 @@ import { GAME_STATE } from './gameFsm.js';
 import { toUint8View } from './replayFormat.js';
 
 /** Compact 192-byte binary sector-boundary mini-checkpoint codec (see docs/specs/ibr2_sector_checkpoint.ksy). */
+/** Binary format magic byte (`0xc1`) stored at byte offset `0`. */
 export const SECTOR_CHECKPOINT_MAGIC = 0xc1;
+
+/** Fixed binary payload length in bytes (`192`, divisible by 3 so base64 encoding has zero `=` padding). */
 export const SECTOR_CHECKPOINT_BYTES = 192;
+
+/** Exact base64 character length (`256`) of an encoded 192-byte sector checkpoint. */
 export const SECTOR_CHECKPOINT_B64_LEN = (SECTOR_CHECKPOINT_BYTES / 3) * 4;
 const CHECKPOINT_B64_RE = /^[A-Za-z0-9+/]{256}$/;
 const MAX_CHECKPOINT_TICK = 60 * 60 * 60 * 2;
 const MAX_CHECKPOINT_XFADE_MS = 60000;
 
+/** Ordered FSM states indexed by byte `2` (`0..3`) in the binary checkpoint header. */
 export const CHECKPOINT_FSM_STATES = Object.freeze([
   GAME_STATE.STAGE_INTRO,
   GAME_STATE.STAGE_WARP,
@@ -17,6 +23,7 @@ export const CHECKPOINT_FSM_STATES = Object.freeze([
   GAME_STATE.BOSS_COMBAT,
 ]);
 
+/** Ordered BGM track keys indexed by byte `6` (`0..6`, where `0` denotes silent/`null`). */
 export const CHECKPOINT_BGM_TRACKS = Object.freeze([
   null,
   'phase1',
@@ -27,6 +34,7 @@ export const CHECKPOINT_BGM_TRACKS = Object.freeze([
   'boss3',
 ]);
 
+/** Bitmask flags packed into byte `5` of the 192-byte sector checkpoint header. */
 export const CHECKPOINT_FLAG = Object.freeze({
   WAS_BOOSTING: 1 << 0,
   WAS_BRAKING: 1 << 1,
@@ -121,7 +129,11 @@ function packFlags(snap) {
   );
 }
 
-/** Encodes a sector-boundary snapshot into an exact 192-byte Uint8Array (< 200 B). */
+/**
+ * Encodes a sector-boundary snapshot into an exact 192-byte Uint8Array (< 200 B).
+ * @param {Record<string, any>} snap Simulation state snapshot at a sector boundary.
+ * @returns {Uint8Array}
+ */
 export function encodeSectorCheckpoint(snap) {
   if (!snap || typeof snap !== 'object') throw new Error('Invalid sector checkpoint snapshot');
   const level = snap.level === 2 || snap.level === 3 ? snap.level : 1;
@@ -190,7 +202,11 @@ function readTailFields(bytes, view) {
   return out;
 }
 
-/** Decodes and strictly validates a 192-byte sector-boundary mini-checkpoint (zero NaN/Infinity). */
+/**
+ * Decodes and strictly validates a 192-byte sector-boundary mini-checkpoint (zero NaN/Infinity).
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw 192-byte checkpoint payload.
+ * @returns {Record<string, any>} Decoded snapshot fields including nested `bgm`, `shipPartHp`, and `runStats`.
+ */
 export function decodeSectorCheckpoint(input) {
   const bytes = readCheckedBytes(input);
   const level = bytes[1];
@@ -248,14 +264,22 @@ export function decodeSectorCheckpoint(input) {
   };
 }
 
-/** Encodes a 192-byte checkpoint to a compact base64 string for `IBR2.meta.sectorCheckpoints`. */
+/**
+ * Encodes a 192-byte checkpoint to a compact base64 string for `IBR2.meta.sectorCheckpoints`.
+ * @param {Uint8Array} bytes 192-byte binary checkpoint buffer.
+ * @returns {string} 256-character base64 string.
+ */
 export function checkpointBytesToBase64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin);
 }
 
-/** Decodes a strict 256-char base64-encoded 192-byte checkpoint string back into a Uint8Array. */
+/**
+ * Decodes a strict 256-char base64-encoded 192-byte checkpoint string back into a Uint8Array.
+ * @param {string} b64 256-character unpadded base64 checkpoint string.
+ * @returns {Uint8Array}
+ */
 export function base64ToCheckpointBytes(b64) {
   if (typeof b64 !== 'string' || !CHECKPOINT_B64_RE.test(b64)) {
     throw new Error(`Invalid sector checkpoint base64 payload (expected ${SECTOR_CHECKPOINT_B64_LEN} chars)`);

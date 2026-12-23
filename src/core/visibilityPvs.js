@@ -4,6 +4,9 @@ import { anyHitBvh, raycastBvh } from './triangleBvh.js';
 import { CHASE_CAMERA_SPEC, computeDesiredCameraPose, createCameraTargetOut } from './cameraSpecs.js';
 import { FSM_DURATIONS, GAME_STATE } from './gameFsm.js';
 
+/**
+ * Issue #202 geometric visibility classification tiers ordered from unused (`DEAD`) to primary hero (`HERO`).
+ */
 export const VIS_CLASS = Object.freeze({
   DEAD: 'DEAD',
   PHOTO_ONLY: 'PHOTO_ONLY',
@@ -16,9 +19,37 @@ const DEFAULT_CORRIDOR_OFFSETS = Object.freeze([16, 42, 78, 125, 180, 235]);
 const DEFAULT_SUN_DIR = Object.freeze([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z]);
 /** Conservative sun-ray occluder distance (< CORRIDOR_SPAN; may slightly overestimate pvsShadow, never creates false DEAD). */
 const SUN_CAST_MAX_DIST = 220;
+const RAY_SURFACE_EPS = 0.06;
+const RAY_TARGET_PAD = 0.14;
 const DEG2RAD = Math.PI / 180;
 
-/** Deterministic Halton radical inverse in (0, 1) for 0-based index >= 0. */
+/**
+ * @typedef {Object} PvsCameraPose
+ * @property {number[]} pos World-space camera origin `[x, y, z]`.
+ * @property {number[]} fwd Unit forward vector `[x, y, z]`.
+ * @property {number[]} right Unit right vector `[x, y, z]`.
+ * @property {number[]} up Unit up vector `[x, y, z]`.
+ * @property {number} tanHalfY Tangent of vertical half-FOV (`12 / focalMm` for 24 mm film gauge).
+ * @property {number} tanHalfX Tangent of horizontal half-FOV (`tanHalfY * aspect`).
+ * @property {number} aspect Viewport aspect ratio (`width / height`).
+ * @property {number} near Near clip plane distance in world units.
+ * @property {number} far Far clip plane distance in world units.
+ */
+
+/**
+ * @typedef {Object} PvsSurfaceSamples
+ * @property {number} count Number of generated surface points.
+ * @property {Float32Array} pos Packed `[x, y, z]` world-space positions (`count * 3`).
+ * @property {Float32Array} norm Packed `[nx, ny, nz]` triangle face normals (`count * 3`).
+ * @property {number} totalArea Total mesh surface area in world units^2.
+ */
+
+/**
+ * Deterministic Halton radical inverse in `(0, 1)` for 0-based `index >= 0`.
+ * @param {number} index 0-based sample index.
+ * @param {number} base Prime radical base (e.g. `2`, `3`, `5`, `7`, `11`).
+ * @returns {number}
+ */
 export function halton(index, base) {
   let i = Math.max(0, index | 0) + 1;
   let f = 1;
@@ -40,7 +71,20 @@ function cross3(ax, ay, az, bx, by, bz) {
   return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
 }
 
-/** Builds an orthonormal camera pose matching Three.js 24mm film-gauge focal length. */
+/**
+ * Builds an orthonormal camera pose matching Three.js 24mm film-gauge focal length (12mm vertical half-height).
+ * @param {number} cx Camera X position.
+ * @param {number} cy Camera Y position.
+ * @param {number} cz Camera Z position.
+ * @param {number} lx Look-at target X.
+ * @param {number} ly Look-at target Y.
+ * @param {number} lz Look-at target Z.
+ * @param {number} focalMm Three.js 24mm-gauge focal length in mm.
+ * @param {number} aspect Viewport aspect ratio.
+ * @param {number} [near=0.3] Near clip plane distance.
+ * @param {number} [far=620] Far clip plane distance.
+ * @returns {PvsCameraPose}
+ */
 export function buildCameraPoseFromLookAt(cx, cy, cz, lx, ly, lz, focalMm, aspect, near = 0.3, far = 620) {
   const fwd = normalize3(lx - cx, ly - cy, lz - cz);
   const upRef = Math.abs(fwd[1]) > 0.999 ? [0, 0, 1] : [0, 1, 0];
@@ -81,6 +125,8 @@ function resolveBossPhaseSample(i, count, includeReveal) {
  * Covers active gameplay states (`CORRIDOR_PLAY`, `BOSS_APPROACH`, `BOSS_REVEAL`, `BOSS_COMBAT`);
  * terminal camera states (`DEATH_CAM`, `ENDED_AMBIENT` / `GAME_OVER` / `VICTORY`) are intentionally
  * excluded from Ω_cam (the hybrid GPU contradiction veto guards against any empirical visibility gap).
+ * @param {{ level?: number, regime?: 'corridor' | 'boss', floorY?: number, count?: number, aspects?: number[], includeReveal?: boolean }} [opts] Volume sampling parameters.
+ * @returns {PvsCameraPose[]}
  */
 export function buildCameraVolumePoses({
   level = 1,
@@ -127,7 +173,11 @@ export function buildCameraVolumePoses({
   return poses;
 }
 
-/** Samples Photo Orbit hemisphere poses around (0, floorY + 6.5, targetZ). */
+/**
+ * Samples Photo Orbit hemisphere poses around `(0, floorY + 6.5, targetZ)`.
+ * @param {{ floorY?: number, targetZ?: number, count?: number, maxDistance?: number, minDistance?: number }} [opts] Orbit sampling parameters.
+ * @returns {PvsCameraPose[]}
+ */
 export function buildPhotoOrbitPoses({
   floorY = 0,
   targetZ = 0,
@@ -150,7 +200,13 @@ export function buildPhotoOrbitPoses({
   return poses;
 }
 
-/** Adaptive surface sample budget scaled cleanly from triangle count. */
+/**
+ * Adaptive surface sample budget scaled cleanly from triangle count (`round(64 + sqrt(triCount) * 4)` clamped to `[minN, maxN]`).
+ * @param {number} triCount Entity triangle count.
+ * @param {number} [minN=64] Minimum sample count.
+ * @param {number} [maxN=256] Maximum sample count.
+ * @returns {number}
+ */
 export function chooseSampleCount(triCount, minN = 64, maxN = 256) {
   return clamp(Math.round(64 + Math.sqrt(Math.max(0, triCount)) * 4), minN, maxN);
 }
@@ -182,7 +238,14 @@ function findCdfTriangle(cdf, target) {
   return lo;
 }
 
-/** Deterministically samples an entity's surface triangles weighted by area via Halton QMC. */
+/**
+ * Deterministically samples an entity's surface triangles weighted by area via Halton QMC.
+ * @param {{ v0: Float32Array, v1: Float32Array, v2: Float32Array, norm: Float32Array } | null | undefined} tris Packed scene triangle buffers.
+ * @param {number} triStart Starting triangle index for the entity.
+ * @param {number} triCount Number of triangles belonging to the entity.
+ * @param {number} [sampleCount=96] Target surface sample budget.
+ * @returns {PvsSurfaceSamples}
+ */
 export function sampleEntitySurface(tris, triStart, triCount, sampleCount = 96) {
   if (!tris || triCount <= 0 || sampleCount <= 0) {
     return { count: 0, pos: new Float32Array(0), norm: new Float32Array(0), totalArea: 0 };
@@ -215,7 +278,14 @@ export function sampleEntitySurface(tris, triStart, triCount, sampleCount = 96) 
   return { count: sampleCount, pos, norm, totalArea };
 }
 
-/** Projects a 3D world point into camera space and normalized frustum coordinates. */
+/**
+ * Projects a 3D world point into camera space and normalized frustum coordinates (`ndcX`, `ndcY` in `[-1, 1]`).
+ * @param {number} px World X.
+ * @param {number} py World Y.
+ * @param {number} pz World Z.
+ * @param {PvsCameraPose} cam Camera pose.
+ * @returns {{ inFrustum: boolean, zCam: number, ndcX: number, ndcY: number, dist: number }}
+ */
 export function projectToCamera(px, py, pz, cam) {
   const dx = px - cam.pos[0];
   const dy = py - cam.pos[1];
@@ -231,7 +301,14 @@ export function projectToCamera(px, py, pz, cam) {
   return { inFrustum, zCam, ndcX, ndcY, dist };
 }
 
-/** Zero-allocation frustum inclusion check against a camera pose. */
+/**
+ * Zero-allocation frustum inclusion check against a camera pose.
+ * @param {number} px World X.
+ * @param {number} py World Y.
+ * @param {number} pz World Z.
+ * @param {PvsCameraPose} cam Camera pose.
+ * @returns {boolean}
+ */
 export function isPointInCameraFrustum(px, py, pz, cam) {
   const dx = px - cam.pos[0];
   const dy = py - cam.pos[1];
@@ -258,8 +335,8 @@ function isRayUnoccludedToPose(px, py, pz, nx, ny, nz, cam, bvh, doubleSided) {
   const ndot = nx * rx + ny * ry + nz * rz;
   const facing = doubleSided ? Math.abs(ndot) > 0.01 : ndot > 0;
   if (!facing) return null;
-  const eps = ndot >= 0 ? 0.06 : -0.06;
-  return !anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, rx, ry, rz, dist - 0.14, true);
+  const eps = ndot >= 0 ? RAY_SURFACE_EPS : -RAY_SURFACE_EPS;
+  return !anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, rx, ry, rz, dist - RAY_TARGET_PAD, true);
 }
 
 function isAabbPossiblyInFrustum(b, cam) {
@@ -336,7 +413,7 @@ function isPointSeenByAnyPose(px, py, pz, poses, bvh) {
     if (distSq <= 0.04) return true;
     const dist = Math.sqrt(distSq);
     const invD = 1 / dist;
-    if (!anyHitBvh(bvh, px, py, pz, dx * invD, dy * invD, dz * invD, dist - 0.14, true)) return true;
+    if (!anyHitBvh(bvh, px, py, pz, dx * invD, dy * invD, dz * invD, dist - RAY_TARGET_PAD, true)) return true;
   }
   return false;
 }
@@ -356,9 +433,9 @@ function traceShadowLanding(px, py, pz, sunDir, floorY, bvh) {
     const hit = raycastBvh(bvh, ox, oy, oz, sx, sy, sz, rem, true);
     if (!hit) break;
     if (!hit.backface) {
-      _shadowLanding[0] = ox + sx * hit.t + hit.nx * 0.06;
-      _shadowLanding[1] = oy + sy * hit.t + hit.ny * 0.06;
-      _shadowLanding[2] = oz + sz * hit.t + hit.nz * 0.06;
+      _shadowLanding[0] = ox + sx * hit.t + hit.nx * RAY_SURFACE_EPS;
+      _shadowLanding[1] = oy + sy * hit.t + hit.ny * RAY_SURFACE_EPS;
+      _shadowLanding[2] = oz + sz * hit.t + hit.nz * RAY_SURFACE_EPS;
       return _shadowLanding;
     }
     const step = hit.t + 0.02;
@@ -368,7 +445,7 @@ function traceShadowLanding(px, py, pz, sunDir, floorY, bvh) {
     rem -= step;
   }
   _shadowLanding[0] = px + sx * tFloor;
-  _shadowLanding[1] = floorY + 0.06;
+  _shadowLanding[1] = floorY + RAY_SURFACE_EPS;
   _shadowLanding[2] = pz + sz * tFloor;
   return _shadowLanding;
 }
@@ -394,7 +471,7 @@ function evalShadowChannel(samples, poses, sunDir, floorY, bvh, doubleSided) {
     if (!sunFacing) continue;
     const px = pos[o];
     const pz = pos[o + 2];
-    const eps = ndot >= 0 ? 0.06 : -0.06;
+    const eps = ndot >= 0 ? RAY_SURFACE_EPS : -RAY_SURFACE_EPS;
     if (anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, sdx, sdy, sdz, SUN_CAST_MAX_DIST, true))
       continue;
     const landing = traceShadowLanding(px, py, pz, sunDir, floorY, bvh);
@@ -419,7 +496,8 @@ function isReflectionPairValid(px, py, pz, nx, ny, nz, cam, floorY, bvh, doubleS
   const distRCSq = rcx * rcx + rcy * rcy + rcz * rcz;
   if (distRCSq > 0.04) {
     const distRC = Math.sqrt(distRCSq);
-    if (anyHitBvh(bvh, rx, ry, rz, rcx / distRC, rcy / distRC, rcz / distRC, distRC - 0.14, true)) return false;
+    if (anyHitBvh(bvh, rx, ry, rz, rcx / distRC, rcy / distRC, rcz / distRC, distRC - RAY_TARGET_PAD, true))
+      return false;
   }
   const prx = rx - px;
   const pry = ry - py;
@@ -433,8 +511,8 @@ function isReflectionPairValid(px, py, pz, nx, ny, nz, cam, floorY, bvh, doubleS
   const dz = prz * invPR;
   const ndot = nx * dx + ny * dy + nz * dz;
   if (!(doubleSided ? Math.abs(ndot) > 0.01 : ndot > 0)) return false;
-  const eps = ndot >= 0 ? 0.06 : -0.06;
-  return !anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, dx, dy, dz, distPR - 0.14, true);
+  const eps = ndot >= 0 ? RAY_SURFACE_EPS : -RAY_SURFACE_EPS;
+  return !anyHitBvh(bvh, px + nx * eps, py + ny * eps, pz + nz * eps, dx, dy, dz, distPR - RAY_TARGET_PAD, true);
 }
 
 function evalReflChannel(samples, poses, floorY, bvh, doubleSided) {
@@ -463,12 +541,24 @@ function evalReflChannel(samples, poses, floorY, bvh, doubleSided) {
   return visible / n;
 }
 
-/** Issue #202 geometric waste score: triangles not justified by primary, shadow, or reflection visibility. */
+/**
+ * Issue #202 geometric waste score: triangles not justified by primary, shadow, or reflection visibility
+ * (`tris * (1 - max(pvsPrimary, 0.5 * pvsShadow, 0.5 * pvsRefl))`).
+ * @param {number} tris Triangle count of the entity.
+ * @param {number} pvsPrimary Primary camera visibility ratio in `[0, 1]`.
+ * @param {number} pvsShadow Sun-cast shadow visibility ratio in `[0, 1]`.
+ * @param {number} pvsRefl Planar floor reflection visibility ratio in `[0, 1]`.
+ * @returns {number}
+ */
 export function computeWasteScore(tris, pvsPrimary, pvsShadow, pvsRefl) {
   return tris * (1 - Math.max(pvsPrimary, 0.5 * pvsShadow, 0.5 * pvsRefl));
 }
 
-/** Issue #202 §4 visibility classification across primary, shadow, reflection, and photo channels. */
+/**
+ * Issue #202 §4 visibility classification across primary, shadow, reflection, and photo channels.
+ * @param {{ pvsPrimary: number, pvsShadow: number, pvsRefl: number, pvsPhoto?: number, tris?: number, meanScreenPct?: number | null }} metrics Visibility ratios & triangle count.
+ * @returns {string} One of {@link VIS_CLASS}.
+ */
 export function classifyEntity({ pvsPrimary, pvsShadow, pvsRefl, pvsPhoto = 0, tris = 0, meanScreenPct = null }) {
   if (pvsPrimary <= 0 && pvsShadow <= 0 && pvsRefl <= 0) {
     return pvsPhoto > 0 ? VIS_CLASS.PHOTO_ONLY : VIS_CLASS.DEAD;
@@ -478,7 +568,14 @@ export function classifyEntity({ pvsPrimary, pvsShadow, pvsRefl, pvsPhoto = 0, t
   return isLowRoi ? VIS_CLASS.LOW_ROI : VIS_CLASS.HERO;
 }
 
-/** Evaluates analytical BVH PVS visibility for a single extracted entity. */
+/**
+ * Evaluates analytical BVH PVS visibility for a single extracted entity across primary, shadow, reflection, and photo channels.
+ * @param {{ triStart: number, triCount: number, tris: number, centroid: number[], bounds?: number[], doubleSided?: boolean }} entity Extracted entity descriptor.
+ * @param {{ v0: Float32Array, v1: Float32Array, v2: Float32Array, norm: Float32Array }} entityTris Packed triangle buffers.
+ * @param {any} occluderBvh Built scene triangle BVH used for occlusion raycasts.
+ * @param {{ camPoses?: PvsCameraPose[], photoPoses?: PvsCameraPose[], floorY?: number, sunDir?: readonly number[], regime?: 'corridor' | 'boss', corridorScrollOffsets?: readonly number[] | null, enableReflection?: boolean, sampleCount?: number | null, alwaysEvalPhoto?: boolean }} [opts] Evaluation parameters.
+ * @returns {{ pvsPrimary: number, pvsShadow: number, pvsRefl: number, pvsPhoto: number, wasteScore: number, classification: string, sampleCount: number }}
+ */
 export function evaluateEntityPvs(entity, entityTris, occluderBvh, opts = {}) {
   const {
     camPoses = [],
@@ -524,7 +621,12 @@ export function evaluateEntityPvs(entity, entityTris, occluderBvh, opts = {}) {
   };
 }
 
-/** Evaluates analytical BVH PVS visibility across all entities of an extracted scene. */
+/**
+ * Evaluates analytical BVH PVS visibility across all entities of an extracted scene, sorted descending by `wasteScore`.
+ * @param {{ level?: number, regime?: 'corridor' | 'boss', floorY?: number, entities: any[], targetTris: any, occluderBvh: any }} extractedScene Extracted scene geometry and BVH.
+ * @param {Record<string, any>} [opts] Optional camera/sun/evaluation overrides.
+ * @returns {{ level: number, regime: string, summary: { totalEntities: number, totalTris: number, deadEntities: number, deadTris: number, byClass: Record<string, number> }, entities: any[], evalMs: number }}
+ */
 export function evaluateScenePvs(extractedScene, opts = {}) {
   const t0 = performance.now();
   const level = opts.level ?? extractedScene.level ?? 1;

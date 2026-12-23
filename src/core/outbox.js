@@ -1,4 +1,36 @@
 // @ts-check
+/**
+ * Pre-allocated event payload slot passed to {@link Outbox.drain} visitors.
+ * Slots are owned and reused by the ring buffer; callers must not retain references past the visitor call.
+ * @typedef {Object} OutboxSlot
+ * @property {number} type Event ID from {@link SIM_EVENT}.
+ * @property {number} a Generic numeric payload slot 0.
+ * @property {number} b Generic numeric payload slot 1.
+ * @property {number} c Generic numeric payload slot 2.
+ * @property {number} d Generic numeric payload slot 3.
+ * @property {number} e Generic numeric payload slot 4.
+ * @property {number} f Generic numeric payload slot 5.
+ * @property {number} g Generic numeric payload slot 6.
+ * @property {string} s1 Generic string payload slot 0.
+ * @property {string} s2 Generic string payload slot 1.
+ * @property {string} s3 Generic string payload slot 2.
+ */
+
+/**
+ * Ring-buffer outbox interface bridging pure simulation (`src/gameplay/`) and presentation (`src/app/`).
+ * @typedef {Object} Outbox
+ * @property {number} capacity Fixed slot capacity.
+ * @property {(type: number, a?: number, b?: number, c?: number, d?: number, s1?: string, s2?: string, s3?: string, e?: number, f?: number, g?: number) => void} emit Enqueues an event, overwriting the oldest unread slot on overflow.
+ * @property {(visitor: (slot: OutboxSlot) => void) => void} drain Drains queued events in FIFO order, invoking `visitor` per slot.
+ * @property {() => void} clear Discards all queued unread events without resetting `dropped`.
+ * @property {number} size Current number of queued unread events.
+ * @property {number} dropped Cumulative count of events overwritten due to ring overflow.
+ */
+
+/**
+ * Dense 1-based integer event identifiers emitted by deterministic simulation ticks.
+ * @readonly
+ */
 export const SIM_EVENT = Object.freeze(
   Object.fromEntries(
     (
@@ -15,6 +47,12 @@ export const SIM_EVENT = Object.freeze(
   )
 );
 
+/**
+ * Creates a zero-GC fixed-capacity ring-buffer outbox for decoupling simulation from audio/haptics/VFX/UI.
+ * On overflow (`size === capacity`), overwrites the oldest unread slot and increments `dropped`.
+ * @param {number} [capacity=256] Number of pre-allocated event slots.
+ * @returns {Outbox}
+ */
 export function createOutbox(capacity = 256) {
   const slots = Array.from({ length: capacity }, () => ({
     type: 0,
