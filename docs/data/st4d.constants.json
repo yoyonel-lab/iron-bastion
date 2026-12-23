@@ -2464,7 +2464,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 1214,
+      "triangles": 1300,
       "notes": "Berge forêt amazonienne (visuel hors-couloir)",
       "provenance": "probe"
     },
@@ -2477,7 +2477,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 320,
+      "triangles": 382,
       "notes": "Troncs noyés Petit-Saut (timber_structure)",
       "provenance": "probe"
     },
@@ -2490,7 +2490,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 7,
       "totalMeshes": 7,
-      "triangles": 954,
+      "triangles": 998,
       "notes": "Îlot rivière Kourou (roche + bois + feuillage)",
       "provenance": "probe"
     },
@@ -2503,7 +2503,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 8,
       "totalMeshes": 8,
-      "triangles": 1048,
+      "triangles": 1072,
       "notes": "Carbet bois sur pilotis (timber_structure)",
       "provenance": "probe"
     },
