@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.38.0] - 2026-12-23
+
+### Features
+
+- **audit/st4d**: global S1-S3 visibility evaluator (PVS BVH + GPU ID-Buffer), ST4D layer & Boss S3 culling fix (#202) (#206) (`f249264`)
+
+### Bug Fixes
+
+- **deps/docs**: replace markdown-it-mathjax3 with direct mathjax-full SVG plugin to eliminate domutils CVEs (#209) (`3d35df5`)
 ## [0.37.0] - 2026-12-22
 
 ### Features
