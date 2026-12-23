@@ -1,3 +1,9 @@
+//! Pure-Rust atomic CD poller library for o2switch deployments and RPi4 host telemetry.
+//!
+//! Provides configuration loading, SHA-256 digesting, Linux host metric collection
+//! (`/proc`, `/sys`, `df`), status JSON cache/wire budgeting (`<= 96 KiB`),
+//! timeout-enforced subprocess execution, PID lockfiles, and POSIX path/quoting helpers.
+
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -10,33 +16,72 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+/// Maximum number of deployment entries retained in `history` inside `cd_status.json`.
 pub const HISTORY_MAX: usize = 20;
+/// Maximum character length of a full subprocess failure `detail` log tail.
 pub const LOG_TAIL_MAX_CHARS: usize = 4096;
+/// Maximum character length of per-entry `logTail` strings stored in `history`.
 pub const HISTORY_LOG_TAIL_MAX_CHARS: usize = 1024;
+/// Maximum serialized UTF-8 byte budget for the remote `cd_status.json` wire payload (96 KiB).
 pub const STATUS_MAX_JSON_BYTES: usize = 96 * 1024;
 
+const DEFAULT_REPO: &str = "yoyonel-lab/iron-bastion";
+const DEFAULT_WORKFLOW: &str = "ci-cd";
+const DEFAULT_SSH_HOST: &str = "o2switch";
+const DEFAULT_REMOTE_PUBLIC_HTML: &str = "public_html/iron-bastion";
+const DEFAULT_REMOTE_RELEASES_DIR: &str = "iron-bastion-releases";
+const DEFAULT_BASE_URL: &str = "https://2026-pydbsrt.fr/iron-bastion/";
+const DEFAULT_KEEP_RELEASES: usize = 5;
+const DEFAULT_RSYNC_BWLIMIT_KBPS: &str = "20000";
+const DEFAULT_HEARTBEAT_INTERVAL_SEC: u64 = 600;
+const DEFAULT_CMD_TIMEOUT_SEC: u64 = 300;
+const SECONDS_PER_DAY: u64 = 86_400;
+const POLLER_SHA_PREFIX_LEN: usize = 12;
+const STATUS_SCHEMA_VERSION: u64 = 1;
+const CMD_POLL_INTERVAL_MS: u64 = 25;
+const HTTP_CURL_MAX_TIME_SEC: &str = "10";
+
+/// Runtime configuration for the CD poller, resolved from environment variables and defaults.
 #[derive(Debug, Clone)]
 pub struct PollerConfig {
+    /// GitHub `owner/name` repository slug polled for green CI runs (`IB_CD_REPO`).
     pub repo: String,
+    /// GitHub Actions workflow name required on `main` (`IB_CD_WORKFLOW`).
     pub workflow_name: String,
+    /// SSH host alias for the target o2switch server (`IB_CD_SSH_HOST`).
     pub ssh_host: String,
+    /// Remote symlink path serving the active webroot (`IB_CD_REMOTE_PUBLIC_HTML`).
     pub remote_public_html: String,
+    /// Remote off-webroot directory holding timestamped release folders (`IB_CD_REMOTE_RELEASES_DIR`).
     pub remote_releases_dir: String,
+    /// Public HTTPS base URL used for live smoke checks and commit statuses (`IB_CD_BASE_URL`).
     pub base_url: String,
+    /// Minimum number of recent release directories retained after pruning (`IB_CD_KEEP_RELEASES`, clamped `>= 1`).
     pub keep_releases: usize,
+    /// Bandwidth limit passed to `rsync --bwlimit` in KiB/s (`IB_CD_RSYNC_BWLIMIT_KBPS`).
     pub rsync_bwlimit_kbps: String,
+    /// Maximum age in seconds before an idle `"ok"` heartbeat is pushed (`IB_CD_HEARTBEAT_INTERVAL_SEC`).
     pub heartbeat_interval_sec: u64,
+    /// Default subprocess timeout in seconds for `gh`, `git`, `ssh`, and `rsync` (`IB_CD_CMD_TIMEOUT_SEC`).
     pub cmd_timeout_sec: u64,
+    /// User home directory resolved from `HOME` (falls back to `.`).
     pub home_dir: PathBuf,
+    /// Local poller working root (`$HOME/iron-bastion-cd`).
     pub base_dir: PathBuf,
+    /// Local shallow git checkout directory (`$HOME/iron-bastion-cd/repo`).
     pub repo_dir: PathBuf,
+    /// Persistent state directory (`$HOME/.local/state/iron-bastion-cd`).
     pub state_dir: PathBuf,
+    /// File storing the last successfully deployed commit SHA (`last_sha.txt`).
     pub state_file: PathBuf,
+    /// Local JSON cache of the last pushed `cd_status.json` payload plus internal `_` keys.
     pub status_cache_file: PathBuf,
+    /// Exclusive PID lockfile path (prefers `XDG_RUNTIME_DIR` when available).
     pub lock_file: PathBuf,
 }
 
 impl PollerConfig {
+    /// Builds a [`PollerConfig`] from `IB_CD_*`, `HOME`, and `XDG_RUNTIME_DIR` environment variables.
     pub fn from_env() -> Self {
         let home_dir = env::var("HOME")
             .map(PathBuf::from)
@@ -54,26 +99,26 @@ impl PollerConfig {
         };
 
         Self {
-            repo: env_or("IB_CD_REPO", "yoyonel-lab/iron-bastion"),
-            workflow_name: env_or("IB_CD_WORKFLOW", "ci-cd"),
-            ssh_host: env_or("IB_CD_SSH_HOST", "o2switch"),
-            remote_public_html: env_or("IB_CD_REMOTE_PUBLIC_HTML", "public_html/iron-bastion"),
-            remote_releases_dir: env_or("IB_CD_REMOTE_RELEASES_DIR", "iron-bastion-releases"),
-            base_url: env_or("IB_CD_BASE_URL", "https://2026-pydbsrt.fr/iron-bastion/"),
+            repo: env_or("IB_CD_REPO", DEFAULT_REPO),
+            workflow_name: env_or("IB_CD_WORKFLOW", DEFAULT_WORKFLOW),
+            ssh_host: env_or("IB_CD_SSH_HOST", DEFAULT_SSH_HOST),
+            remote_public_html: env_or("IB_CD_REMOTE_PUBLIC_HTML", DEFAULT_REMOTE_PUBLIC_HTML),
+            remote_releases_dir: env_or("IB_CD_REMOTE_RELEASES_DIR", DEFAULT_REMOTE_RELEASES_DIR),
+            base_url: env_or("IB_CD_BASE_URL", DEFAULT_BASE_URL),
             keep_releases: env::var("IB_CD_KEEP_RELEASES")
                 .ok()
                 .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(5)
+                .unwrap_or(DEFAULT_KEEP_RELEASES)
                 .max(1),
-            rsync_bwlimit_kbps: env_or("IB_CD_RSYNC_BWLIMIT_KBPS", "20000"),
+            rsync_bwlimit_kbps: env_or("IB_CD_RSYNC_BWLIMIT_KBPS", DEFAULT_RSYNC_BWLIMIT_KBPS),
             heartbeat_interval_sec: env::var("IB_CD_HEARTBEAT_INTERVAL_SEC")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(600),
+                .unwrap_or(DEFAULT_HEARTBEAT_INTERVAL_SEC),
             cmd_timeout_sec: env::var("IB_CD_CMD_TIMEOUT_SEC")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(300),
+                .unwrap_or(DEFAULT_CMD_TIMEOUT_SEC),
             home_dir,
             base_dir,
             repo_dir,
@@ -92,6 +137,7 @@ fn env_or(key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
+/// Returns the current Unix timestamp in seconds (or `0` if the system clock precedes `UNIX_EPOCH`).
 pub fn now_epoch_sec() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -112,9 +158,10 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (year, m as u32, d as u32)
 }
 
+/// Formats a Unix timestamp in seconds as an ISO-8601 UTC string (`YYYY-MM-DDTHH:MM:SSZ`).
 pub fn format_utc_iso(epoch_sec: u64) -> String {
-    let days = (epoch_sec / 86_400) as i64;
-    let rem = epoch_sec % 86_400;
+    let days = (epoch_sec / SECONDS_PER_DAY) as i64;
+    let rem = epoch_sec % SECONDS_PER_DAY;
     let h = rem / 3600;
     let m = (rem % 3600) / 60;
     let s = rem % 60;
@@ -122,9 +169,10 @@ pub fn format_utc_iso(epoch_sec: u64) -> String {
     format!("{y:04}-{mon:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
+/// Formats a Unix timestamp in seconds as a compact release directory ID (`YYYYMMDDTHHMMSSZ`).
 pub fn format_release_id(epoch_sec: u64) -> String {
-    let days = (epoch_sec / 86_400) as i64;
-    let rem = epoch_sec % 86_400;
+    let days = (epoch_sec / SECONDS_PER_DAY) as i64;
+    let rem = epoch_sec % SECONDS_PER_DAY;
     let h = rem / 3600;
     let m = (rem % 3600) / 60;
     let s = rem % 60;
@@ -143,6 +191,7 @@ const SHA256_K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+/// Computes the lowercase 64-character SHA-256 hex digest of `data` in pure Rust (FIPS 180-4).
 pub fn sha256_hex(data: &[u8]) -> String {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -209,6 +258,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
+/// Truncates `text` to at most `max_chars` Unicode scalar values, keeping the trailing tail.
+///
+/// When truncation occurs and `max_chars` exceeds the prefix length, prepends `...(truncated)\n`.
 pub fn cap_tail(text: &str, max_chars: usize) -> String {
     let char_count = text.chars().count();
     if char_count <= max_chars {
@@ -224,6 +276,9 @@ pub fn cap_tail(text: &str, max_chars: usize) -> String {
     format!("{prefix}{tail}")
 }
 
+/// Collects Linux host telemetry (`load1m`, `cpuTempC`, `ramUsedPct`, `diskUsedPct`) near `home_dir`.
+///
+/// Missing `/proc` or `/sys` entries are silently omitted so non-Linux or container hosts degrade gracefully.
 pub fn collect_host_metrics(home_dir: &Path) -> Map<String, Value> {
     let mut metrics = Map::new();
 
@@ -286,6 +341,7 @@ pub fn collect_host_metrics(home_dir: &Path) -> Map<String, Value> {
     metrics
 }
 
+/// Collects poller runtime metadata (`hostname`, `runtime`, `runtimeVersion`, `pollerSha256`, `heartbeatIntervalSec`).
 pub fn collect_poller_meta(heartbeat_interval_sec: u64) -> Map<String, Value> {
     let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
@@ -297,7 +353,7 @@ pub fn collect_poller_meta(heartbeat_interval_sec: u64) -> Map<String, Value> {
     let sha_short = env::current_exe()
         .ok()
         .and_then(|p| fs::read(p).ok())
-        .map(|b| sha256_hex(&b)[..12].to_owned())
+        .map(|b| sha256_hex(&b)[..POLLER_SHA_PREFIX_LEN].to_owned())
         .unwrap_or_default();
 
     let mut meta = Map::new();
@@ -315,6 +371,7 @@ pub fn collect_poller_meta(heartbeat_interval_sec: u64) -> Map<String, Value> {
     meta
 }
 
+/// Loads the local `cd_status.json` cache, returning an empty map if missing or malformed.
 pub fn load_status_cache(path: &Path) -> Map<String, Value> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Map::new();
@@ -325,6 +382,12 @@ pub fn load_status_cache(path: &Path) -> Map<String, Value> {
     }
 }
 
+/// Atomically writes `payload` as pretty-printed JSON to `path` via a `.json.tmp` sibling file.
+///
+/// # Errors
+///
+/// Returns an error message if creating parent directories, encoding JSON, writing the temporary file,
+/// or renaming it into place fails.
 pub fn save_status_cache(path: &Path, payload: &Map<String, Value>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -345,6 +408,7 @@ pub fn save_status_cache(path: &Path, payload: &Map<String, Value>) -> Result<()
     Ok(())
 }
 
+/// Serializes `payload` as compact single-line JSON with trailing newline, stripping `_`-prefixed internal keys.
 pub fn wire_json_text(payload: &Map<String, Value>) -> String {
     let mut wire = Map::new();
     for (k, v) in payload {
@@ -356,6 +420,9 @@ pub fn wire_json_text(payload: &Map<String, Value>) -> String {
     format!("{serialized}\n")
 }
 
+/// Trims `history` entries so the serialized wire payload stays within [`STATUS_MAX_JSON_BYTES`] (96 KiB).
+///
+/// First strips `logTail` from oldest history items, then pops oldest entries until under budget.
 pub fn enforce_status_byte_budget(payload: &mut Map<String, Value>) {
     if wire_json_text(payload).len() <= STATUS_MAX_JSON_BYTES {
         return;
@@ -388,6 +455,9 @@ pub fn enforce_status_byte_budget(payload: &mut Map<String, Value>) {
     }
 }
 
+/// Returns `true` if a status heartbeat should be pushed based on status health or elapsed `interval_sec`.
+///
+/// Always pushes when `_lastPushEpoch` is missing, previous `status` is not `"ok"`, or elapsed seconds `>= interval_sec`.
 pub fn should_send_heartbeat(cache: &Map<String, Value>, now_ts: u64, interval_sec: u64) -> bool {
     let Some(last_sent) = cache.get("_lastPushEpoch").and_then(Value::as_f64) else {
         return true;
@@ -398,17 +468,26 @@ pub fn should_send_heartbeat(cache: &Map<String, Value>, now_ts: u64, interval_s
     (now_ts as f64 - last_sent) >= interval_sec as f64
 }
 
+/// Parameters passed to [`build_status_payload`] for constructing a `cd_status.json` snapshot.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusArgs<'a> {
+    /// Overall poller status string (`"ok"` or `"error"`).
     pub status: &'a str,
+    /// Current Unix timestamp in seconds used for `lastTickUtc`.
     pub epoch_sec: u64,
+    /// Configured heartbeat interval in seconds embedded in `poller.heartbeatIntervalSec`.
     pub heartbeat_interval_sec: u64,
+    /// Home directory path passed to [`collect_host_metrics`] for disk usage (`df -Pk`).
     pub home_dir: &'a Path,
+    /// Latest green GitHub Actions run JSON object, if available.
     pub latest_run: Option<&'a Value>,
+    /// Newly completed deployment attempt entry to prepend to `history` (capped at [`HISTORY_MAX`]).
     pub deploy_entry: Option<&'a Map<String, Value>>,
+    /// Structured error object recorded in `lastError`; cleared to `null` when `status == "ok"` and omitted.
     pub error_info: Option<&'a Value>,
 }
 
+/// Builds the full status JSON map from cached history and current tick telemetry, enforcing [`STATUS_MAX_JSON_BYTES`].
 pub fn build_status_payload(
     cache: &Map<String, Value>,
     args: StatusArgs<'_>,
@@ -454,7 +533,7 @@ pub fn build_status_payload(
     };
 
     let mut payload = Map::new();
-    payload.insert("schemaVersion".to_owned(), json!(1));
+    payload.insert("schemaVersion".to_owned(), json!(STATUS_SCHEMA_VERSION));
     payload.insert("status".to_owned(), json!(status));
     payload.insert("lastTickUtc".to_owned(), json!(format_utc_iso(epoch_sec)));
     payload.insert(
@@ -505,12 +584,21 @@ pub fn build_status_payload(
     payload
 }
 
+/// Error details returned when a subprocess invoked via [`run_cmd`] fails or times out.
 #[derive(Debug)]
 pub struct CmdFailure {
+    /// Bounded diagnostic log tail (capped at [`LOG_TAIL_MAX_CHARS`]) including command, exit code/timeout, and output.
     pub detail: String,
+    /// Single-line summary of the failure suitable for stderr logs and GitHub commit status messages.
     pub short_msg: String,
 }
 
+/// Runs `program` with `args`, enforcing `timeout_sec` (clamped `>= 1`s) and optional stdin/stdout capture.
+///
+/// # Errors
+///
+/// Returns [`CmdFailure`] if spawning fails, polling/output collection fails, the child exceeds `timeout_sec`
+/// (killed via `SIGKILL`), or the process exits with a non-zero status code.
 pub fn run_cmd(
     program: &str,
     args: &[&str],
@@ -553,7 +641,7 @@ pub fn run_cmd(
                     let _ = child.kill();
                     break;
                 }
-                thread::sleep(Duration::from_millis(25));
+                thread::sleep(Duration::from_millis(CMD_POLL_INTERVAL_MS));
             }
             Err(e) => {
                 return Err(CmdFailure {
@@ -619,6 +707,7 @@ pub fn run_cmd(
     Ok(stdout)
 }
 
+/// RAII guard for an exclusive PID lockfile; removes the lockfile automatically on drop.
 #[derive(Debug)]
 pub struct LockGuard {
     path: PathBuf,
@@ -630,6 +719,9 @@ impl Drop for LockGuard {
     }
 }
 
+/// Atomically acquires an exclusive PID lockfile via `O_CREAT | O_EXCL`, reclaiming stale Linux `/proc/<pid>` locks.
+///
+/// Returns `None` if another live process currently holds the lock or if creation fails after one stale cleanup retry.
 pub fn acquire_lock(lock_file: &Path) -> Option<LockGuard> {
     if let Some(parent) = lock_file.parent() {
         let _ = fs::create_dir_all(parent);
@@ -663,6 +755,12 @@ pub fn acquire_lock(lock_file: &Path) -> Option<LockGuard> {
     None
 }
 
+/// Performs an HTTP/HTTPS GET via `curl` (10s timeout) and returns `(status_code, response_body)`.
+///
+/// # Errors
+///
+/// Returns an error string if `url` does not start with `http://` or `https://`, if `curl` fails to execute
+/// or exits non-zero, or if the trailing HTTP status line cannot be parsed.
 pub fn http_status(url: &str) -> Result<(u16, Vec<u8>), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(format!("Unsupported URL scheme: {url}"));
@@ -671,7 +769,7 @@ pub fn http_status(url: &str) -> Result<(u16, Vec<u8>), String> {
         .args([
             "-sS",
             "--max-time",
-            "10",
+            HTTP_CURL_MAX_TIME_SEC,
             "-o",
             "-",
             "-w",
@@ -697,6 +795,7 @@ pub fn http_status(url: &str) -> Result<(u16, Vec<u8>), String> {
     Ok((code, bytes[..nl_pos].to_vec()))
 }
 
+/// Quotes `s` using POSIX single-quote escaping safe for remote `ssh` shell commands.
 pub fn shell_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('\'');
@@ -711,6 +810,7 @@ pub fn shell_quote(s: &str) -> String {
     out
 }
 
+/// Computes a relative POSIX path from `start` directory to `target` without touching the filesystem.
 pub fn posix_relpath(target: &str, start: &str) -> String {
     let target_parts: Vec<&str> = target
         .split('/')

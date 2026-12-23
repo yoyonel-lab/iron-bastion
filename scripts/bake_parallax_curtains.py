@@ -20,6 +20,9 @@ SRC_DIR = ROOT / "assets-src" / "parallax"
 OUT_DIR = ROOT / "assets" / "textures"
 
 TILE_SIZE = 384
+# Transparent margin on all 4 tile edges (> 10-pass RGB dilation) to prevent
+# cross-tile mipmap bleed in the 4x2 atlas. Leaves trunk bases ~3.6% above UV bottom.
+TILE_GUTTER_PX = 14
 PARALLAX_SPECS = (
     {
         "prefix": "parallax_s3",
@@ -173,6 +176,27 @@ def _grade_albedo_and_ao(rgba: list[list[int]], w: int, h: int) -> None:
 
 
 def bake_quadrant(quad_im: Image.Image, tile_size: int = TILE_SIZE, warmth: bool = True) -> Image.Image:
+    """Convert one studio quadrant on white background into a fringe-free square impostor tile.
+
+    Pipeline designed to eliminate white halos and cross-tile mipmap bleed under WebGL `alphaTest`:
+    1. Remove white background and dilate uncontaminated core RGB outward (12 passes)
+       before any resampling.
+    2. Tight-crop the silhouette (`alpha >= 64`) and place it bottom-centered inside
+       a `TILE_GUTTER_PX` transparent gutter on all four sides (margin larger than
+       the 10-pass RGB dilation below so colors stay isolated from neighboring atlas tiles).
+       Note: this leaves the trunk base ~3.6% above the UV bottom edge of a 384px tile.
+    3. Resize RGB with `BILINEAR` (avoids Lanczos ringing halos) and Alpha with
+       `LANCZOS` (preserves crisp leaf silhouettes), then run 10 more dilation passes.
+    4. Optionally apply warm S3 chlorophyll grading and subtle vertical ground AO.
+
+    Args:
+        quad_im: Cropped RGB quadrant from a 2x2 studio sprite sheet.
+        tile_size: Output square tile edge length in pixels.
+        warmth: Whether to apply warm foliage grading and ground AO.
+
+    Returns:
+        RGBA square tile of size `(tile_size, tile_size)`.
+    """
     rgba, w, h = _extract_quadrant_rgba(quad_im)
     # 1. Strict core-only defringe BEFORE resize (eliminates 100% of white fringes before any filtering!)
     _dilate_from_strict_core(rgba, w, h, passes=12, max_core_min=148)
@@ -199,7 +223,7 @@ def bake_quadrant(quad_im: Image.Image, tile_size: int = TILE_SIZE, warmth: bool
     rgb_crop = rgb_im.crop(box)
     a_crop = a_im.crop(box)
     cw, ch = rgb_crop.size
-    pad = 14
+    pad = TILE_GUTTER_PX
     avail = tile_size - pad * 2
     scale = min(avail / float(cw), avail / float(ch))
     nw, nh = max(1, round(cw * scale)), max(1, round(ch * scale))
@@ -224,6 +248,13 @@ def bake_quadrant(quad_im: Image.Image, tile_size: int = TILE_SIZE, warmth: bool
 
 
 def main() -> None:
+    """Build all 4x2 parallax impostor forest atlases defined in `PARALLAX_SPECS`.
+
+    Caches loaded 2x2 source sheets across tiles, packs 8 baked quadrants per atlas,
+    and saves both `<prefix>_atlas.webp` (full 1536x768) and `<prefix>_atlas-lite.webp`
+    (768x384). Downscales the `-lite` atlas with split `BILINEAR` RGB / `LANCZOS`
+    Alpha to keep mobile foliage free of white halos.
+    """
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     cache: dict[str, Image.Image] = {}
     for spec in PARALLAX_SPECS:

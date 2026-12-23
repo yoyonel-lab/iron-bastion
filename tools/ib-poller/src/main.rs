@@ -1,3 +1,10 @@
+//! Pure-Rust atomic CD poller CLI and RPi4 status daemon for Iron Bastion.
+//!
+//! Polls GitHub Actions for completed green `main` runs, downloads CI artifacts,
+//! deploys releases atomically over SSH/`rsync` to an off-webroot directory on o2switch,
+//! runs live HTTP smoke checks with automatic symlink rollback on failure,
+//! and pushes `cd_status.json` (`0600`, off-webroot `iron-bastion-data/`) heartbeats.
+
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -15,6 +22,21 @@ use ib_poller::{
     save_status_cache, shell_quote, should_send_heartbeat, wire_json_text,
 };
 
+const DEFAULT_DAEMON_INTERVAL_SEC: u64 = 60;
+const SSH_CONNECT_TIMEOUT_OPT: &str = "ConnectTimeout=15";
+const STATUS_PUSH_TIMEOUT_SEC: u64 = 30;
+const GH_RUNS_PER_PAGE: usize = 30;
+const COMMIT_STATUS_DESC_MAX_CHARS: usize = 135;
+const SHORT_SHA_LEN: usize = 7;
+const ERROR_MSG_MAX_CHARS: usize = 300;
+const EXIT_USAGE: u8 = 2;
+
+const HTTP_OK: u16 = 200;
+const HTTP_UNAUTHORIZED: u16 = 401;
+const HTTP_FORBIDDEN: u16 = 403;
+const HTTP_NOT_FOUND: u16 = 404;
+const HTTP_METHOD_NOT_ALLOWED: u16 = 405;
+
 #[derive(Debug)]
 struct CliOpts {
     force: bool,
@@ -31,7 +53,7 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
     let mut heartbeat_only = false;
     let mut status_json = false;
     let mut daemon = false;
-    let mut interval_sec = 60u64;
+    let mut interval_sec = DEFAULT_DAEMON_INTERVAL_SEC;
     let mut max_ticks: Option<usize> = None;
     let mut show_help = false;
 
@@ -112,13 +134,13 @@ fn push_cd_status(cfg: &PollerConfig, payload: &Map<String, Value>) -> bool {
             "-o",
             "BatchMode=yes",
             "-o",
-            "ConnectTimeout=15",
+            SSH_CONNECT_TIMEOUT_OPT,
             &cfg.ssh_host,
             remote_cmd,
         ],
         None,
         true,
-        30,
+        STATUS_PUSH_TIMEOUT_SEC,
         Some(&body),
     ) {
         Ok(_) => true,
@@ -177,7 +199,10 @@ fn gh_json(cfg: &PollerConfig, endpoint: &str) -> Result<Value, CmdFailure> {
 }
 
 fn post_commit_status(cfg: &PollerConfig, sha: &str, state: &str, description: &str) {
-    let desc_capped: String = description.chars().take(135).collect();
+    let desc_capped: String = description
+        .chars()
+        .take(COMMIT_STATUS_DESC_MAX_CHARS)
+        .collect();
     let endpoint = format!("repos/{}/statuses/{sha}", cfg.repo);
     let f_state = format!("state={state}");
     let f_ctx = "context=o2switch-deploy (RPi4)";
@@ -194,7 +219,7 @@ fn post_commit_status(cfg: &PollerConfig, sha: &str, state: &str, description: &
         cfg.cmd_timeout_sec,
         None,
     ) {
-        let short_sha: String = sha.chars().take(7).collect();
+        let short_sha: String = sha.chars().take(SHORT_SHA_LEN).collect();
         eprintln!(
             "WARN: unable to post commit status for {short_sha}: {}",
             err.short_msg
@@ -204,7 +229,7 @@ fn post_commit_status(cfg: &PollerConfig, sha: &str, state: &str, description: &
 
 fn find_latest_green_main_run(cfg: &PollerConfig) -> Result<Option<Value>, CmdFailure> {
     let endpoint = format!(
-        "repos/{}/actions/runs?branch=main&status=completed&per_page=30",
+        "repos/{}/actions/runs?branch=main&status=completed&per_page={GH_RUNS_PER_PAGE}",
         cfg.repo
     );
     let data = gh_json(cfg, &endpoint)?;
@@ -306,7 +331,7 @@ fn build_version_payload(
     )?
     .trim()
     .to_owned();
-    let short_sha: String = sha.chars().take(7).collect();
+    let short_sha: String = sha.chars().take(SHORT_SHA_LEN).collect();
     let desc = run_cmd(
         "git",
         &["describe", "--tags", "--always"],
@@ -340,47 +365,79 @@ fn verify_live_http(
     main_css_path: &str,
 ) -> Result<String, CmdFailure> {
     let checks = [
-        ("index", base_url.to_owned(), 200u16),
-        ("bgm", format!("{base_url}bgm.html"), 200),
-        ("main.js", format!("{base_url}{main_js_path}"), 200),
-        ("main.css", format!("{base_url}{main_css_path}"), 200),
-        ("replay", format!("{base_url}replays/campaign.ibr2"), 200),
-        ("replay_deny", format!("{base_url}api/forbidden.ibr2"), 403),
-        ("gi", format!("{base_url}assets/gi/sectors.gi.bin"), 200),
-        ("docs", format!("{base_url}docs/"), 200),
+        ("index", base_url.to_owned(), HTTP_OK),
+        ("bgm", format!("{base_url}bgm.html"), HTTP_OK),
+        ("main.js", format!("{base_url}{main_js_path}"), HTTP_OK),
+        ("main.css", format!("{base_url}{main_css_path}"), HTTP_OK),
+        (
+            "replay",
+            format!("{base_url}replays/campaign.ibr2"),
+            HTTP_OK,
+        ),
+        (
+            "replay_deny",
+            format!("{base_url}api/forbidden.ibr2"),
+            HTTP_FORBIDDEN,
+        ),
+        ("gi", format!("{base_url}assets/gi/sectors.gi.bin"), HTTP_OK),
+        ("docs", format!("{base_url}docs/"), HTTP_OK),
         (
             "docs_st4d",
             format!("{base_url}docs/data/st4d.telemetry.bin"),
-            200,
+            HTTP_OK,
         ),
         (
             "docs_bench",
             format!("{base_url}docs/data/benchmarks-history.bin"),
-            200,
+            HTTP_OK,
         ),
-        ("version", format!("{base_url}version.json"), 200),
-        ("api", format!("{base_url}api/telemetry.php"), 405),
-        ("replays", format!("{base_url}api/replays.php"), 401),
-        ("dash", format!("{base_url}api/dashboard.php"), 401),
-        ("dash.js", format!("{base_url}api/assets/dashboard.js"), 200),
+        ("version", format!("{base_url}version.json"), HTTP_OK),
+        (
+            "api",
+            format!("{base_url}api/telemetry.php"),
+            HTTP_METHOD_NOT_ALLOWED,
+        ),
+        (
+            "replays",
+            format!("{base_url}api/replays.php"),
+            HTTP_UNAUTHORIZED,
+        ),
+        (
+            "dash",
+            format!("{base_url}api/dashboard.php"),
+            HTTP_UNAUTHORIZED,
+        ),
+        (
+            "dash.js",
+            format!("{base_url}api/assets/dashboard.js"),
+            HTTP_OK,
+        ),
         (
             "dash.css",
             format!("{base_url}api/assets/dashboard.css"),
-            200,
+            HTTP_OK,
         ),
         (
             "wa.css",
             format!("{base_url}vendor/webawesome/styles/webawesome.css"),
-            200,
+            HTTP_OK,
         ),
-        ("src", format!("{base_url}api/src/db.php"), 403),
-        ("views", format!("{base_url}api/views/dashboard.php"), 403),
+        ("src", format!("{base_url}api/src/db.php"), HTTP_FORBIDDEN),
+        (
+            "views",
+            format!("{base_url}api/views/dashboard.php"),
+            HTTP_FORBIDDEN,
+        ),
         (
             "mig",
             format!("{base_url}api/migrations/001_initial_schema.sql"),
-            403,
+            HTTP_FORBIDDEN,
         ),
-        ("runner", format!("{base_url}api/migrate.php"), 403),
+        (
+            "runner",
+            format!("{base_url}api/migrate.php"),
+            HTTP_FORBIDDEN,
+        ),
     ];
 
     let mut summary = Vec::with_capacity(checks.len());
@@ -456,7 +513,7 @@ fn deploy_run(
         .get("head_sha")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let short_sha: String = sha.chars().take(7).collect();
+    let short_sha: String = sha.chars().take(SHORT_SHA_LEN).collect();
     let epoch = now_epoch_sec();
     let release_id = format_release_id(epoch);
     let deployed_at = format_utc_iso(epoch);
@@ -480,7 +537,7 @@ fn deploy_run(
             "-o",
             "BatchMode=yes",
             "-o",
-            "ConnectTimeout=15",
+            SSH_CONNECT_TIMEOUT_OPT,
             &cfg.ssh_host,
             "true",
         ],
@@ -746,7 +803,7 @@ fn deploy_run(
             detail: e,
         })?;
         println!("Off-webroot check -> {legacy_url} (HTTP {legacy_code})");
-        if legacy_code != 403 && legacy_code != 404 {
+        if legacy_code != HTTP_FORBIDDEN && legacy_code != HTTP_NOT_FOUND {
             let msg = format!(
                 "Legacy webroot releases URL still exposed: {legacy_url} returned HTTP {legacy_code}"
             );
@@ -810,7 +867,7 @@ fn run_tick(cfg: &PollerConfig, opts: &CliOpts) -> Result<(), ()> {
                 "commitSha": "",
                 "ciRunId": "",
                 "stage": "github_poll",
-                "message": err.short_msg.chars().take(300).collect::<String>(),
+                "message": err.short_msg.chars().take(ERROR_MSG_MAX_CHARS).collect::<String>(),
                 "logTail": err.detail,
             });
             emit_status(cfg, &cache, "error", None, None, Some(&err_info));
@@ -838,7 +895,7 @@ fn run_tick(cfg: &PollerConfig, opts: &CliOpts) -> Result<(), ()> {
         return Ok(());
     };
     let sha = latest_sha;
-    let short_sha: String = sha.chars().take(7).collect();
+    let short_sha: String = sha.chars().take(SHORT_SHA_LEN).collect();
     let run_id = latest_val
         .get("id")
         .map(|v| match v {
@@ -863,7 +920,7 @@ fn run_tick(cfg: &PollerConfig, opts: &CliOpts) -> Result<(), ()> {
                 "failure",
                 &format!("RPi4 deploy failed at stage={stage}"),
             );
-            let err_msg: String = err.short_msg.chars().take(300).collect();
+            let err_msg: String = err.short_msg.chars().take(ERROR_MSG_MAX_CHARS).collect();
             let now_iso = format_utc_iso(now_epoch_sec());
             let mut dep_entry = Map::new();
             dep_entry.insert("releaseId".to_owned(), json!(""));
@@ -904,7 +961,7 @@ fn main() -> ExitCode {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("ib-poller: {msg}");
-            return ExitCode::from(2);
+            return ExitCode::from(EXIT_USAGE);
         }
     };
     if opts.show_help {

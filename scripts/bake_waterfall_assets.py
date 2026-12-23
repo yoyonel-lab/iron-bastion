@@ -27,7 +27,30 @@ OUT_DIR = ROOT / "assets" / "textures"
 
 # Floor >= 36 guarantees lossy WebP exact=True round-trip stays >= 32 (zero RGB zeroing).
 ALPHA_FLOOR = 36
+MIN_ALPHA_ROUNDTRIP = 32
 QUAD_INSET = 10
+
+GORGE_CORE_ERODE_PX = 2
+GORGE_DEFRINGE_PASSES = 16
+GORGE_VARIANTS = (
+    ((1024, 576), "", 86),
+    ((512, 288), "-lite", 82),
+)
+
+FX_BLACK_FLOOR_MIST = 14
+FX_BLACK_FLOOR_FLOW = 8
+FX_SEAMLESS_OVERLAP_X = 0.20
+FX_SEAMLESS_OVERLAP_Y = 0.22
+FX_MIST_VIGNETTE_START = 0.50
+FX_MIST_VIGNETTE_END = 0.90
+FX_VARIANTS = (
+    ((512, 512), "", 88),
+    ((256, 256), "-lite", 82),
+)
+
+SKY_TRANSPARENT_ALPHA = 16
+SKY_OPAQUE_ALPHA = 240
+SKY_CUTOUT_PCT_RANGE = (15.0, 60.0)
 
 
 def _flat_data(im: Image.Image) -> list:
@@ -261,13 +284,26 @@ def _emit_gorge_preview(full_path: Path, preview_dir: Path) -> None:
 
 
 def bake_gorge(preview_dir: Path | None = None) -> None:
+    """Cut out the sky from the tepui gorge panorama and export full/lite WebP backdrops.
+
+    Flood-fills the upper sky mask from `assets-src/parallax/s3_tepui_gorge.jpg`,
+    builds a soft alpha cutout, defringes edge RGB using only uncontaminated core
+    pixels (`GORGE_CORE_ERODE_PX`, `GORGE_DEFRINGE_PASSES`), and writes the variants
+    defined in `GORGE_VARIANTS`.
+
+    Args:
+        preview_dir: Optional directory where a 3-panel cutout diagnostic PNG
+            (`gorge_cutout_check.png`) is written.
+    """
     src_path = SRC_DIR / "s3_tepui_gorge.jpg"
     im = Image.open(src_path).convert("RGB")
     w, h = im.size
     px = _flat_data(im)
     sky = _flood_upper_sky_mask(px, w, h)
     alpha = _build_gorge_alpha(px, sky, w, h)
-    rgb_clean = _defringe_from_strict_core(px, alpha, sky, w, h, erode_px=2, max_passes=16)
+    rgb_clean = _defringe_from_strict_core(
+        px, alpha, sky, w, h, erode_px=GORGE_CORE_ERODE_PX, max_passes=GORGE_DEFRINGE_PASSES
+    )
 
     rgb_im = Image.new("RGB", (w, h))
     rgb_im.putdata(rgb_clean)
@@ -275,16 +311,12 @@ def bake_gorge(preview_dir: Path | None = None) -> None:
     alpha_im.putdata(alpha)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    full_p = OUT_DIR / "gorge_s3_backdrop.webp"
-    lite_p = OUT_DIR / "gorge_s3_backdrop-lite.webp"
-    _save_gorge_variant(rgb_im, alpha_im, (1024, 576), full_p, q=86)
-    _save_gorge_variant(rgb_im, alpha_im, (512, 288), lite_p, q=82)
-    print(
-        f"Baked {full_p.name} ({full_p.stat().st_size / 1024:.1f} KB, 1024x576) & "
-        f"{lite_p.name} ({lite_p.stat().st_size / 1024:.1f} KB, 512x288)"
-    )
+    for sz, suffix, q in GORGE_VARIANTS:
+        out_p = OUT_DIR / f"gorge_s3_backdrop{suffix}.webp"
+        _save_gorge_variant(rgb_im, alpha_im, sz, out_p, q=q)
+        print(f"Baked {out_p.name} ({out_p.stat().st_size / 1024:.1f} KB, {sz[0]}x{sz[1]})")
     if preview_dir:
-        _emit_gorge_preview(full_p, preview_dir)
+        _emit_gorge_preview(OUT_DIR / "gorge_s3_backdrop.webp", preview_dir)
 
 
 def _normalize_gray(img: Image.Image, black_floor: int = 8) -> tuple[list[int], int, int]:
@@ -343,7 +375,7 @@ def _apply_radial_puff_mask(arr: list[int], w: int, h: int) -> list[int]:
         for x in range(w):
             dx = (x - cx) * inv_r
             r = math.hypot(dx, dy)
-            mask = 1.0 - _smoothstep(0.50, 0.90, r)
+            mask = 1.0 - _smoothstep(FX_MIST_VIGNETTE_START, FX_MIST_VIGNETTE_END, r)
             out[row + x] = round(arr[row + x] * mask)
     return out
 
@@ -351,11 +383,11 @@ def _apply_radial_puff_mask(arr: list[int], w: int, h: int) -> list[int]:
 def _bake_fx_channel(
     quad: Image.Image, size: tuple[int, int], *, seamless: bool, radial: bool
 ) -> Image.Image:
-    floor = 14 if radial else 8
+    floor = FX_BLACK_FLOOR_MIST if radial else FX_BLACK_FLOOR_FLOW
     arr, w, h = _normalize_gray(quad, black_floor=floor)
     if seamless:
-        arr, w, h = _fold_seamless_x(arr, w, h, 0.20)
-        arr, w, h = _fold_seamless_y(arr, w, h, 0.22)
+        arr, w, h = _fold_seamless_x(arr, w, h, FX_SEAMLESS_OVERLAP_X)
+        arr, w, h = _fold_seamless_y(arr, w, h, FX_SEAMLESS_OVERLAP_Y)
     if radial:
         arr = _apply_radial_puff_mask(arr, w, h)
     ch = Image.new("L", (w, h))
@@ -400,6 +432,21 @@ def _emit_fx_preview(fx_path: Path, preview_dir: Path) -> None:
 
 
 def bake_waterfall(preview_dir: Path | None = None) -> None:
+    """Pack the 2x2 waterfall VFX sheet into seamless RGBA WebP textures (full & lite).
+
+    Slices `s3_waterfall_vfx_2x2.jpg` with a `QUAD_INSET` margin to drop grid borders,
+    then encodes each quadrant into one RGBA channel with `exact=True`:
+    - R: streaks (seamless X/Y overlap-fold)
+    - G: foam (seamless X/Y overlap-fold)
+    - B: mist puff (radial vignette so billboards never clip edges)
+    - A: veil (seamless X/Y, remapped to `[ALPHA_FLOOR..255]` so WebP keeps RGB intact)
+
+    Outputs the variants defined in `FX_VARIANTS`.
+
+    Args:
+        preview_dir: Optional directory where a 2x2 channel verification sheet
+            (`fx_channels_check.png`) is written.
+    """
     src_path = SRC_DIR / "s3_waterfall_vfx_2x2.jpg"
     im = Image.open(src_path).convert("RGB")
     w, h = im.size
@@ -413,7 +460,7 @@ def bake_waterfall(preview_dir: Path | None = None) -> None:
     )
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for sz, suffix, q in (((512, 512), "", 88), ((256, 256), "-lite", 82)):
+    for sz, suffix, q in FX_VARIANTS:
         ch_r = _bake_fx_channel(quads[0], sz, seamless=True, radial=False)
         ch_g = _bake_fx_channel(quads[1], sz, seamless=True, radial=False)
         ch_b = _bake_fx_channel(quads[2], sz, seamless=False, radial=True)
@@ -427,6 +474,15 @@ def bake_waterfall(preview_dir: Path | None = None) -> None:
 
 
 def verify_roundtrip() -> None:
+    """Re-open exported WebP files and assert alpha-floor and sky-cutout invariants.
+
+    Checks that:
+    - Waterfall FX textures preserve `min(alpha) >= MIN_ALPHA_ROUNDTRIP` after WebP compression.
+    - Gorge backdrops have transparent sky share within `SKY_CUTOUT_PCT_RANGE`.
+
+    Raises:
+        RuntimeError: If any exported WebP violates its alpha or sky-cutout guard.
+    """
     for name in (
         "waterfall_s3_fx.webp",
         "waterfall_s3_fx-lite.webp",
@@ -439,17 +495,18 @@ def verify_roundtrip() -> None:
         kb = p.stat().st_size / 1024.0
         if "fx" in name:
             a_min = a.getextrema()[0]
-            if a_min < 32:
-                raise RuntimeError(f"{name}: alpha floor breached ({a_min} < 32)")
+            if a_min < MIN_ALPHA_ROUNDTRIP:
+                raise RuntimeError(f"{name}: alpha floor breached ({a_min} < {MIN_ALPHA_ROUNDTRIP})")
             print(
                 f"OK {name} ({kb:.1f} KB, {im.size[0]}x{im.size[1]}) "
                 f"R={r.getextrema()} G={g.getextrema()} B={b.getextrema()} A={a.getextrema()}"
             )
         else:
             a_px = _flat_data(a)
-            trans_pct = 100.0 * sum(1 for v in a_px if v < 16) / len(a_px)
-            opaque_pct = 100.0 * sum(1 for v in a_px if v >= 240) / len(a_px)
-            if not (15.0 <= trans_pct <= 60.0):
+            trans_pct = 100.0 * sum(1 for v in a_px if v < SKY_TRANSPARENT_ALPHA) / len(a_px)
+            opaque_pct = 100.0 * sum(1 for v in a_px if v >= SKY_OPAQUE_ALPHA) / len(a_px)
+            lo_pct, hi_pct = SKY_CUTOUT_PCT_RANGE
+            if not (lo_pct <= trans_pct <= hi_pct):
                 raise RuntimeError(f"{name}: unexpected sky cutout {trans_pct:.1f}%")
             print(
                 f"OK {name} ({kb:.1f} KB, {im.size[0]}x{im.size[1]}) "
@@ -458,6 +515,11 @@ def verify_roundtrip() -> None:
 
 
 def main() -> None:
+    """CLI entry point baking S3 gorge and waterfall assets, then verifying outputs.
+
+    Accepts optional `--preview-dir <path>` to emit diagnostic PNG plates alongside
+    the exported WebP textures.
+    """
     parser = argparse.ArgumentParser(
         description="Bake S3 waterfall FX RGBA and tepui gorge 2.5D WebP assets."
     )

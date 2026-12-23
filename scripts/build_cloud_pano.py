@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""
-Build-time (pre-computed, outside browser runtime) asset builder for Iron Bastion's
-seamless 360-degree dual-layer photographic cumulus panoramas:
+"""Build-time asset builder for Iron Bastion's 360-degree cumulus panoramas.
+
+Computes seamless dual-layer photographic cumulus atlases outside browser runtime:
   - Inputs (versioned build-time sources, never shipped to prod `dist/`):
       `assets-src/clouds/cloud_raw_01.jpg .. cloud_raw_06.jpg`
   - Outputs (versioned runtime WebP atlases copied to `dist/assets/clouds/`):
@@ -28,19 +28,67 @@ import tempfile
 
 from PIL import Image
 
+SOURCE_CLOUD_COUNT = 6
+CLOUD_SRC_SIZE = (520, 390)
+ATLAS_FULL_WIDTH = 2048
+ATLAS_BAND_HEIGHT = 256
+ATLAS_LITE_SIZE = (1024, 256)
+
+SKY_BORDER_SAMPLE_PX = 8
+ALPHA_BORDER_START_PX = 2
+ALPHA_BORDER_SPAN_PX = 6.0
+CLOUD_BBOX_PAD_PX = 4
+
+KEY_CHROMA_BR_WEIGHT = 0.72
+KEY_CHROMA_BG_WEIGHT = 0.28
+KEY_BELLY_TOL = 0.20
+KEY_ALPHA_FLOOR = 0.035
+KEY_ALPHA_GAMMA = 0.90
+KEY_DECONTAM_MIN_A = 0.12
+
+DILATE_ALPHA_THRESHOLD = 10
+DILATE_PASSES = 6
+STRIP_GUARD_OFFSET_PX = 2
+STRIP_GUARD_SPAN_PX = 10.0
+
+CWEBP_FULL_ARGS = ("-q", "90", "-alpha_q", "95", "-m", "6")
+CWEBP_LITE_ARGS = ("-q", "88", "-alpha_q", "94", "-m", "6")
+
 
 def clamp01(v: float) -> float:
+    """Clamp a scalar float to the unit interval `[0.0, 1.0]`."""
     return 0.0 if v < 0.0 else (min(v, 1.0))
 
 
 def extract_clean_cloud(img_path: str, target_w: int, target_h: int) -> Image.Image:
+    """Key out blue sky from a cumulus photo, decontaminate edge RGB, and tight-crop.
+
+    Estimates the median sky color from a `SKY_BORDER_SAMPLE_PX` frame around the
+    image edges, separates cloud from sky via weighted blue-chroma difference,
+    applies border alpha tapering, un-premultiplies residual sky color from
+    semi-transparent fringes (clamping excess blue), and crops to the non-empty
+    bounding box with `CLOUD_BBOX_PAD_PX` padding.
+
+    Args:
+        img_path: Path to a cumulus source image.
+        target_w: Working resize width before keying.
+        target_h: Working resize height before keying.
+
+    Returns:
+        Tightly cropped RGBA cloud sprite with transparent background.
+    """
     src = Image.open(img_path).convert("RGB").resize((target_w, target_h), Image.Resampling.LANCZOS)
     px = src.load()
 
     rs, gs, bs = [], [], []
     for y in range(target_h):
         for x in range(target_w):
-            if x < 8 or x >= target_w - 8 or y < 8 or y >= target_h - 8:
+            if (
+                x < SKY_BORDER_SAMPLE_PX
+                or x >= target_w - SKY_BORDER_SAMPLE_PX
+                or y < SKY_BORDER_SAMPLE_PX
+                or y >= target_h - SKY_BORDER_SAMPLE_PX
+            ):
                 r, g, b = px[x, y]
                 rs.append(r)
                 gs.append(g)
@@ -50,33 +98,34 @@ def extract_clean_cloud(img_path: str, target_w: int, target_h: int) -> Image.Im
     bs.sort()
     mid = len(rs) // 2
     sr, sg, sb = rs[mid] / 255.0, gs[mid] / 255.0, bs[mid] / 255.0
-    belly_tol = 0.20
 
     out = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
     opx = out.load()
 
     for y in range(target_h):
         by = min(y, target_h - 1 - y)
-        border_y = clamp01((by - 2) / 6.0)
+        border_y = clamp01((by - ALPHA_BORDER_START_PX) / ALPHA_BORDER_SPAN_PX)
         for x in range(target_w):
             bx = min(x, target_w - 1 - x)
-            border_f = border_y * clamp01((bx - 2) / 6.0)
+            border_f = border_y * clamp01((bx - ALPHA_BORDER_START_PX) / ALPHA_BORDER_SPAN_PX)
             r, g, b = px[x, y]
             rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
 
-            chroma_metric = (bf - rf) * 0.72 + (bf - gf) * 0.28
-            sky_metric = (sb - sr) * 0.72 + (sb - sg) * 0.28
-            a = clamp01((sky_metric - chroma_metric) / max(sky_metric - belly_tol * 0.88, 0.12))
-            if a < 0.035:
+            chroma_metric = (bf - rf) * KEY_CHROMA_BR_WEIGHT + (bf - gf) * KEY_CHROMA_BG_WEIGHT
+            sky_metric = (sb - sr) * KEY_CHROMA_BR_WEIGHT + (sb - sg) * KEY_CHROMA_BG_WEIGHT
+            a = clamp01(
+                (sky_metric - chroma_metric) / max(sky_metric - KEY_BELLY_TOL * 0.88, KEY_DECONTAM_MIN_A)
+            )
+            if a < KEY_ALPHA_FLOOR:
                 a = 0.0
             else:
-                a = clamp01((a - 0.035) / 0.965)
-            a = (a**0.90) * border_f
+                a = clamp01((a - KEY_ALPHA_FLOOR) / (1.0 - KEY_ALPHA_FLOOR))
+            a = (a**KEY_ALPHA_GAMMA) * border_f
             if a <= 0.004:
                 opx[x, y] = (0, 0, 0, 0)
                 continue
 
-            inv_a = 1.0 / max(a, 0.12)
+            inv_a = 1.0 / max(a, KEY_DECONTAM_MIN_A)
             fr = clamp01((rf - (1.0 - a) * sr) * inv_a)
             fg = clamp01((gf - (1.0 - a) * sg) * inv_a)
             fb = clamp01((bf - (1.0 - a) * sb) * inv_a)
@@ -95,7 +144,7 @@ def extract_clean_cloud(img_path: str, target_w: int, target_h: int) -> Image.Im
 
     bbox = out.getbbox()
     if bbox:
-        pad = 4
+        pad = CLOUD_BBOX_PAD_PX
         out = out.crop(
             (
                 max(0, bbox[0] - pad),
@@ -116,6 +165,23 @@ def paste_wrapped(
     opacity: float = 1.0,
     tint: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> Image.Image:
+    """Composite a cloud sprite seamlessly across the 360-degree horizontal wrap seam.
+
+    Draws the sprite at horizontal offsets `(-width, 0, +width)` so clouds crossing
+    the left/right edge appear identically on both sides of the panorama.
+
+    Args:
+        canvas: Destination RGBA panorama band.
+        sprite: Source RGBA cloud sprite.
+        cx: Horizontal center coordinate in canvas pixels.
+        bottom_y: Vertical coordinate where the sprite bottom edge rests.
+        flip_x: Mirror the sprite horizontally before compositing.
+        opacity: Alpha multiplier in `[0, 1]`.
+        tint: Per-channel `(r, g, b)` multiplier.
+
+    Returns:
+        New alpha-composited RGBA canvas.
+    """
     cw, ch = canvas.size
     sp = sprite.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if flip_x else sprite.copy()
     if opacity < 0.999 or tint != (1.0, 1.0, 1.0):
@@ -146,11 +212,23 @@ def paste_wrapped(
     return canvas
 
 
-def dilate_rgb_into_transparent(img: Image.Image, passes: int = 6) -> Image.Image:
+def dilate_rgb_into_transparent(img: Image.Image, passes: int = DILATE_PASSES) -> Image.Image:
+    """Bleed opaque neighbor RGB outward into transparent pixels to prevent mipmap halos.
+
+    Wraps horizontally (`% width`) to match the 360-degree seam while clamping
+    vertically so top/bottom bands never bleed into each other.
+
+    Args:
+        img: RGBA strip image modified in place.
+        passes: Number of 1px morphological dilation iterations.
+
+    Returns:
+        The modified `img`.
+    """
     w, h = img.size
     px = img.load()
     buf = [[px[x, y] for x in range(w)] for y in range(h)]
-    filled = [[px[x, y][3] > 10 for x in range(w)] for y in range(h)]
+    filled = [[px[x, y][3] > DILATE_ALPHA_THRESHOLD for x in range(w)] for y in range(h)]
     for _ in range(passes):
         nbuf = [row[:] for row in buf]
         nfill = [row[:] for row in filled]
@@ -182,11 +260,22 @@ def dilate_rgb_into_transparent(img: Image.Image, passes: int = 6) -> Image.Imag
 
 
 def apply_strip_vertical_guards(strip: Image.Image) -> Image.Image:
+    """Fade alpha to zero along the top and bottom edges of a panorama band.
+
+    Prevents hard seams and vertical bleed when both bands are packed into the
+    shared 2-row WebP atlas (`STRIP_GUARD_OFFSET_PX`, `STRIP_GUARD_SPAN_PX`).
+
+    Args:
+        strip: RGBA panorama band modified in place.
+
+    Returns:
+        The modified `strip`.
+    """
     w, h = strip.size
     px = strip.load()
     for y in range(h):
-        top_f = clamp01((y - 2) / 10.0)
-        bot_f = clamp01(((h - 1 - y) - 2) / 10.0)
+        top_f = clamp01((y - STRIP_GUARD_OFFSET_PX) / STRIP_GUARD_SPAN_PX)
+        bot_f = clamp01(((h - 1 - y) - STRIP_GUARD_OFFSET_PX) / STRIP_GUARD_SPAN_PX)
         f = top_f * bot_f
         if f >= 0.999:
             continue
@@ -197,21 +286,45 @@ def apply_strip_vertical_guards(strip: Image.Image) -> Image.Image:
 
 
 def resolve_source_images(inputs_dir: str) -> list[str]:
+    """Return the first `SOURCE_CLOUD_COUNT` sorted source images from `inputs_dir`.
+
+    Scans `.jpg`, `.jpeg`, `.png`, and `.webp` files in deterministic sorted order.
+
+    Args:
+        inputs_dir: Directory containing raw cumulus photos.
+
+    Returns:
+        List of exactly `SOURCE_CLOUD_COUNT` image paths.
+
+    Raises:
+        SystemExit: If fewer than `SOURCE_CLOUD_COUNT` images are found.
+    """
     candidates = sorted(
         p for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp") for p in glob.glob(os.path.join(inputs_dir, ext))
     )
-    if len(candidates) < 6:
+    if len(candidates) < SOURCE_CLOUD_COUNT:
         raise SystemExit(
-            f"Expected at least 6 cumulus source images in '{inputs_dir}', found {len(candidates)}."
+            f"Expected at least {SOURCE_CLOUD_COUNT} cumulus source images in '{inputs_dir}', found {len(candidates)}."
         )
-    return candidates[:6]
+    return candidates[:SOURCE_CLOUD_COUNT]
 
 
 def build_panoramas(inputs_dir: str, out_dir: str) -> None:
+    """Assemble the two-band 360-degree cloud atlas and encode full/lite WebPs via `cwebp`.
+
+    Band 0 (top) holds the distant horizon cumulus wall (layered back + front specs);
+    Band 1 (bottom) holds the mid/high drifting deck. Each band receives vertical
+    edge guards and periodic RGB dilation before stacking into `2048x512` (full)
+    and resizing to `1024x256` (lite).
+
+    Args:
+        inputs_dir: Directory containing the 6 raw cumulus photos.
+        out_dir: Destination directory for `sky-clouds-pano{,-lite}.webp`.
+    """
     sources = resolve_source_images(inputs_dir)
     os.makedirs(out_dir, exist_ok=True)
-    base_clouds = [extract_clean_cloud(p, 520, 390) for p in sources]
-    w_full, h_band = 2048, 256
+    base_clouds = [extract_clean_cloud(p, *CLOUD_SRC_SIZE) for p in sources]
+    w_full, h_band = ATLAS_FULL_WIDTH, ATLAS_BAND_HEIGHT
 
     # Band 0 (top): Hero Far Cumulus Horizon Wall resting down to y=234..246
     far_band = Image.new("RGBA", (w_full, h_band), (0, 0, 0, 0))
@@ -242,7 +355,7 @@ def build_panoramas(inputs_dir: str, out_dir: str) -> None:
         sp = base_clouds[idx].resize((sw, sh), Image.Resampling.LANCZOS)
         far_band = paste_wrapped(far_band, sp, xn * w_full, by, flip_x=fl, opacity=op, tint=tint)
 
-    far_band = dilate_rgb_into_transparent(apply_strip_vertical_guards(far_band), passes=6)
+    far_band = dilate_rgb_into_transparent(apply_strip_vertical_guards(far_band), passes=DILATE_PASSES)
 
     # Band 1 (bottom): Mid/High Floating Cumulus & Windswept Deck
     mid_band = Image.new("RGBA", (w_full, h_band), (0, 0, 0, 0))
@@ -259,7 +372,7 @@ def build_panoramas(inputs_dir: str, out_dir: str) -> None:
         sp = base_clouds[idx].resize((sw, sh), Image.Resampling.LANCZOS)
         mid_band = paste_wrapped(mid_band, sp, xn * w_full, by, flip_x=fl, opacity=op, tint=tint)
 
-    mid_band = dilate_rgb_into_transparent(apply_strip_vertical_guards(mid_band), passes=6)
+    mid_band = dilate_rgb_into_transparent(apply_strip_vertical_guards(mid_band), passes=DILATE_PASSES)
 
     atlas = Image.new("RGBA", (w_full, h_band * 2), (0, 0, 0, 0))
     atlas.paste(far_band, (0, 0))
@@ -270,28 +383,33 @@ def build_panoramas(inputs_dir: str, out_dir: str) -> None:
         atlas.save(tmp_hi)
         out_hi = os.path.join(out_dir, "sky-clouds-pano.webp")
         subprocess.run(
-            ["cwebp", "-q", "90", "-alpha_q", "95", "-m", "6", tmp_hi, "-o", out_hi],
+            ["cwebp", *CWEBP_FULL_ARGS, tmp_hi, "-o", out_hi],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
 
-        atlas_lo = atlas.resize((1024, 256), Image.Resampling.LANCZOS)
+        atlas_lo = atlas.resize(ATLAS_LITE_SIZE, Image.Resampling.LANCZOS)
         tmp_lo = os.path.join(tmp_dir, "sky_clouds_pano_1024x256.png")
         atlas_lo.save(tmp_lo)
         out_lo = os.path.join(out_dir, "sky-clouds-pano-lite.webp")
         subprocess.run(
-            ["cwebp", "-q", "88", "-alpha_q", "94", "-m", "6", tmp_lo, "-o", out_lo],
+            ["cwebp", *CWEBP_LITE_ARGS, tmp_lo, "-o", out_lo],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
 
-    print(f"Built {out_hi}: 2048x512 ({os.path.getsize(out_hi) / 1024:.1f} KB)")
-    print(f"Built {out_lo}: 1024x256 ({os.path.getsize(out_lo) / 1024:.1f} KB)")
+    print(
+        f"Built {out_hi}: {ATLAS_FULL_WIDTH}x{ATLAS_BAND_HEIGHT * 2} ({os.path.getsize(out_hi) / 1024:.1f} KB)"
+    )
+    print(
+        f"Built {out_lo}: {ATLAS_LITE_SIZE[0]}x{ATLAS_LITE_SIZE[1]} ({os.path.getsize(out_lo) / 1024:.1f} KB)"
+    )
 
 
 def main() -> None:
+    """CLI entry point parsing `--inputs-dir` and `--out-dir` to build cloud panoramas."""
     parser = argparse.ArgumentParser(description="Build Iron Bastion 360-deg cloud panorama WebPs.")
     parser.add_argument(
         "--inputs-dir",

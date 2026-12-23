@@ -1,90 +1,167 @@
+//! Binary `IBAO` v1 wire protocol parser and validation limits.
+//!
+//! All integer and floating-point fields are little-endian. Strings are `u16` byte-length
+//! prefixed UTF-8 identifiers rejected if empty, longer than [`MAX_ID_LEN`](crate::protocol::MAX_ID_LEN),
+//! or containing path traversal tokens (`/`, `\`, `..`).
+//!
+//! ## Wire Layout
+//! 1. Header (`16` bytes): `magic` (`"IBAO"`), `version` (`1`), `atlas_count` (`u32`), `flags` (`u32`).
+//! 2. [`AoModelDefaults`] (`32` bytes): 6 `f32` model parameters, `dilate_passes` (`u32`), reserved (`u32`).
+//! 3. `atlas_count` × [`AtlasJob`] records, each containing `id`, `size`, and `member_count` × [`MemberJob`].
+
 use crate::error::BakerError;
 
+/// Four-byte `IBAO` binary batch signature.
 pub const IBAO_MAGIC: [u8; 4] = *b"IBAO";
+/// Supported `IBAO` wire protocol version (`1`).
 pub const IBAO_VERSION: u32 = 1;
+/// Header flag requesting raw `L8` `.raw` atlas output instead of lossless `.webp`.
 pub const IBAO_FLAG_RAW_ONLY: u32 = 1;
 
+/// Maximum number of atlases allowed in a single `IBAO` batch.
 pub const MAX_ATLASES: usize = 512;
+/// Maximum number of entity members packed into one atlas.
 pub const MAX_MEMBERS_PER_ATLAS: usize = 256;
+/// Maximum square atlas resolution in texels (`4096 × 4096`).
 pub const MAX_ATLAS_SIZE: usize = 4096;
+/// Maximum hemisphere ray count per texel or vertex.
 pub const MAX_RAYS: usize = 4096;
+/// Maximum number of independent BVH buckets inside one member.
 pub const MAX_BVHS_PER_MEMBER: usize = 256;
+/// Maximum number of mesh triangles or extra occluders per member.
 pub const MAX_TRIS_PER_MEMBER: usize = 2_000_000;
+/// Maximum number of UV charts per member.
 pub const MAX_CHARTS_PER_MEMBER: usize = 500_000;
+/// Maximum number of 3×3 gutter dilation passes per baked member.
 pub const MAX_DILATE_PASSES: usize = 64;
+/// Maximum byte length for UTF-8 atlas or entity identifiers.
 pub const MAX_ID_LEN: usize = 256;
 
+/// Preallocation cap for triangle and occluder vectors before bounds/EOF validation.
+const PREALLOC_TRI_CAP: usize = 65_536;
+/// Preallocation cap for chart vectors before bounds/EOF validation.
+const PREALLOC_CHART_CAP: usize = 16_384;
+/// Preallocation cap for per-chart triangle vectors before bounds/EOF validation.
+const PREALLOC_CHART_TRI_CAP: usize = 4096;
+
+/// Global ambient occlusion shading and post-process defaults shared across a batch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AoModelDefaults {
+    /// World-space distance threshold separating tight contact occlusion from broad occlusion (`> 0`).
     pub contact_dist: f32,
+    /// Exponential attenuation weight applied to normalized broad occlusion sum.
     pub broad_weight: f32,
+    /// Exponential attenuation weight applied to normalized close-contact occlusion sum.
     pub contact_weight: f32,
+    /// Surface-normal origin offset along face normal to avoid self-shadowing acne.
     pub ray_bias: f32,
+    /// Minimum sky-hemisphere factor when surface normal points straight down (`[0, 1]`).
     pub hemi_floor: f32,
+    /// Lower clamp on the final baked AO factor (`[0, 1]`).
     pub min_ao: f32,
+    /// Number of 8-neighbor gutter dilation passes applied after chart denoising (`<= MAX_DILATE_PASSES`).
     pub dilate_passes: u32,
 }
 
+/// Analytical infinite horizontal ground-plane occluder below an entity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundPlane {
+    /// World-space Y elevation of the ground plane.
     pub y: f32,
+    /// Occlusion multiplier applied when a downward ray hits the ground within `max_dist`.
     pub strength: f32,
 }
 
+/// Bakeable mesh triangle with vertex positions, interpolated vertex normals, and face normal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InputTri {
+    /// Zero-based BVH bucket index within the owning [`MemberJob`] (`< bvh_count`).
     pub bvh_id: u32,
+    /// Triangle vertex positions `[v0, v1, v2]` in bake space.
     pub p: [[f32; 3]; 3],
+    /// Triangle vertex normals `[n0, n1, n2]` used to construct the tangent frame.
     pub n: [[f32; 3]; 3],
+    /// Geometric face normal used to apply `ray_bias` along the surface.
     pub fn_norm: [f32; 3],
 }
 
+/// Non-baked blocker triangle included in a BVH bucket solely to cast occlusion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OccluderTri {
+    /// Zero-based BVH bucket index within the owning [`MemberJob`] (`< bvh_count`).
     pub bvh_id: u32,
+    /// Occluder vertex positions `[v0, v1, v2]` in bake space.
     pub p: [[f32; 3]; 3],
+    /// Geometric face normal of the occluder triangle.
     pub fn_norm: [f32; 3],
 }
 
+/// Single UV-chart triangle mapped into texel coordinates of a [`MemberJob`] sub-rect.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartTri {
+    /// Index into the parent [`MemberJob::tris`] array (`< tris.len()`).
     pub tri_idx: u32,
+    /// X coordinates of the three vertices in member texel space (`[0, pack_size]`).
     pub px: [f32; 3],
+    /// Y coordinates of the three vertices in member texel space (`[0, pack_size]`).
     pub py: [f32; 3],
 }
 
+/// Contiguous UV chart island whose texels are denoised together without bleeding across seams.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartJob {
+    /// Nonzero chart identifier written into the per-texel chart mask (`!= 0`).
     pub chart_id: u16,
+    /// Triangles belonging to this UV chart island.
     pub tris: Vec<ChartTri>,
 }
 
+/// Single entity bake task placed at `(dst_x0, dst_y0)` inside a parent [`AtlasJob`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct MemberJob {
+    /// Entity identifier returned verbatim in [`crate::MemberBakeReport::id`].
     pub entity_id: String,
+    /// Square tile width and height in texels allocated inside the atlas (`> 0`, `<= atlas.size`).
     pub pack_size: u32,
+    /// Left pixel offset of this member's tile inside the parent atlas.
     pub dst_x0: u32,
+    /// Top pixel offset of this member's tile inside the parent atlas.
     pub dst_y0: u32,
+    /// Number of cosine-weighted hemisphere rays traced per active texel and vertex (`1..=MAX_RAYS`).
     pub n_rays: u32,
+    /// Maximum ray distance in bake units (`> 0`).
     pub max_dist: f32,
+    /// Optional analytical ground plane evaluated when BVH rays miss geometry.
     pub ground_plane: Option<GroundPlane>,
+    /// Number of isolated BVH acceleration buckets built for this member (`1..=MAX_BVHS_PER_MEMBER`).
     pub bvh_count: u32,
+    /// Bakeable mesh triangles (also inserted into their respective `bvh_id` BVH).
     pub tris: Vec<InputTri>,
+    /// Additional occlusion-only triangles that are not rasterized into texels.
     pub extra_occluders: Vec<OccluderTri>,
+    /// UV chart islands driving texel rasterization and chart-isolated denoising.
     pub charts: Vec<ChartJob>,
 }
 
+/// Output square AO atlas composed of one or more non-overlapping [`MemberJob`] tiles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AtlasJob {
+    /// Atlas filename stem (`{id}_ao.webp` or `{id}_ao.raw`).
     pub id: String,
+    /// Square atlas dimensions in texels (`1..=MAX_ATLAS_SIZE`).
     pub size: u32,
+    /// Member entity jobs composited into this atlas.
     pub members: Vec<MemberJob>,
 }
 
+/// Top-level decoded `IBAO` batch payload passed to [`crate::run_bake_batch`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct BakeBatch {
+    /// Whether `IBAO_FLAG_RAW_ONLY` was set in the header (`true` writes `.raw` instead of `.webp`).
     pub raw_only: bool,
+    /// Shared AO attenuation and post-process configuration.
     pub defaults: AoModelDefaults,
+    /// Atlases to bake in this batch.
     pub atlases: Vec<AtlasJob>,
 }
 
@@ -318,7 +395,7 @@ fn parse_member(r: &mut Reader<'_>, atlas_size: u32) -> Result<MemberJob, BakerE
         MAX_CHARTS_PER_MEMBER,
     )?;
 
-    let mut tris = Vec::with_capacity(tri_n.min(65_536));
+    let mut tris = Vec::with_capacity(tri_n.min(PREALLOC_TRI_CAP));
     for _ in 0..tri_n {
         let bvh_id = r.read_u32("tri.bvh_id")?;
         if bvh_id >= bvh_count {
@@ -347,7 +424,7 @@ fn parse_member(r: &mut Reader<'_>, atlas_size: u32) -> Result<MemberJob, BakerE
         });
     }
 
-    let mut extra_occluders = Vec::with_capacity(extra_n.min(65_536));
+    let mut extra_occluders = Vec::with_capacity(extra_n.min(PREALLOC_TRI_CAP));
     for _ in 0..extra_n {
         let bvh_id = r.read_u32("occluder.bvh_id")?;
         if bvh_id >= bvh_count {
@@ -366,7 +443,7 @@ fn parse_member(r: &mut Reader<'_>, atlas_size: u32) -> Result<MemberJob, BakerE
         extra_occluders.push(OccluderTri { bvh_id, p, fn_norm });
     }
 
-    let mut charts = Vec::with_capacity(chart_n.min(16_384));
+    let mut charts = Vec::with_capacity(chart_n.min(PREALLOC_CHART_CAP));
     for _ in 0..chart_n {
         let chart_id = r.read_u16("chart.id")?;
         if chart_id == 0 {
@@ -380,7 +457,7 @@ fn parse_member(r: &mut Reader<'_>, atlas_size: u32) -> Result<MemberJob, BakerE
             r.read_u32("chart.tri_count")? as usize,
             MAX_TRIS_PER_MEMBER,
         )?;
-        let mut c_tris = Vec::with_capacity(c_tri_n.min(4096));
+        let mut c_tris = Vec::with_capacity(c_tri_n.min(PREALLOC_CHART_TRI_CAP));
         for _ in 0..c_tri_n {
             let tri_idx = r.read_u32("chart_tri.tri_idx")?;
             if tri_idx >= tri_count {
@@ -422,6 +499,17 @@ fn parse_member(r: &mut Reader<'_>, atlas_size: u32) -> Result<MemberJob, BakerE
     })
 }
 
+/// Decodes and strictly validates an `IBAO` v1 binary batch payload.
+///
+/// Rejects non-finite floats, zero or out-of-bounds dimensions, sub-rect overflows,
+/// invalid BVH/triangle indices, zero `chart_id`s, path-traversal characters in IDs,
+/// and unexpected trailing bytes.
+///
+/// # Errors
+/// Returns [`BakerError::InvalidMagic`], [`BakerError::UnsupportedVersion`],
+/// [`BakerError::Truncated`], [`BakerError::InvalidUtf8`], [`BakerError::OutOfBounds`],
+/// [`BakerError::InvalidValue`], or [`BakerError::TrailingBytes`] if the payload is
+/// malformed or violates protocol limits.
 pub fn decode_bake_batch(bytes: &[u8]) -> Result<BakeBatch, BakerError> {
     let mut r = Reader::new(bytes);
     let magic_slice = r.take(4, "header.magic")?;

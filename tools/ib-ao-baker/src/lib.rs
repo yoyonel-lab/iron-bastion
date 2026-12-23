@@ -1,8 +1,19 @@
+//! Parallel BVH-raytraced ambient occlusion (AO) atlas baker and lossless WebP encoder.
+//!
+//! Reads binary `IBAO` v1 batch payloads, builds SAH triangle BVHs per entity member,
+//! samples cosine-weighted hemisphere AO with Interleaved Gradient Noise (IGN) rotation,
+//! bakes octahedral `i16` vertex bent normals, and writes `L8` `.raw` or lossless `.webp`
+//! atlases atomically.
+
 #![forbid(unsafe_code)]
 
+/// Parallel AO raytracing, chart rasterization, denoising, dilation, and WebP encoding.
 pub mod baker;
+/// SAH-partitioned triangle BVH and Möller-Trumbore ray intersection.
 pub mod bvh;
+/// Error types returned during `IBAO` decoding, WebP encoding, and batch execution.
 pub mod error;
+/// Binary `IBAO` v1 wire protocol parser, job structures, and safety bounds.
 pub mod protocol;
 
 pub use baker::{

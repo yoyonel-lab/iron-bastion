@@ -1,3 +1,5 @@
+//! Integration and Node-parity tests for `ib-postmortem`.
+
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

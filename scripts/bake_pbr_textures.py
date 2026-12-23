@@ -181,6 +181,19 @@ def _open_https(url: str, timeout: int):
 
 
 def fetch_json(url: str) -> dict:
+    """Fetch and decode a UTF-8 JSON payload over HTTPS.
+
+    Uses `_open_https` (rejects non-`https://` URLs) with a 30s timeout.
+
+    Args:
+        url: HTTPS endpoint returning a JSON object.
+
+    Returns:
+        Parsed JSON object.
+
+    Raises:
+        ValueError: If `url` does not start with `https://`.
+    """
     with _open_https(url, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -197,6 +210,14 @@ def _is_valid_image(path: Path) -> bool:
 
 
 def download_file(url: str, dest: Path) -> None:
+    """Download an image from HTTPS to `dest` unless a valid image already exists.
+
+    Skips the network request if `dest` is > 1024 bytes and passes `Image.verify()`.
+
+    Args:
+        url: HTTPS image URL.
+        dest: Target local path (parent directories are created automatically).
+    """
     if _is_valid_image(dest):
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +250,24 @@ def ensure_mirror_sources() -> None:
 
 
 def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
+    """Ensure the four 1k Poly Haven source maps exist locally for `ph_id`.
+
+    Resolution order:
+    1. Reuse valid cached PNGs under `assets-src/textures/<ph_id>/`.
+    2. If `--from-mirror` is passed in `sys.argv`, extract the SHA-256-verified
+       GitHub Release archive (`assets-src-v1`) instead of hitting the API.
+    3. Otherwise fetch URLs from Poly Haven API; on any failure, fall back to
+       the verified mirror archive before re-raising.
+
+    Args:
+        ph_id: Poly Haven asset identifier (e.g. `rock_boulder_dry`).
+
+    Returns:
+        Mapping of `diff`, `nor_gl`, `arm`, `disp` to verified local PNG paths.
+
+    Raises:
+        RuntimeError: If an expected 1k map URL is missing from the API response.
+    """
     src_dir = SRC_ROOT / ph_id
     paths = {
         "diff": src_dir / f"{ph_id}_diff_1k.png",
@@ -317,6 +356,25 @@ def load_displacement_u8(path: Path) -> Image.Image:
 
 
 def pack_set(spec: dict) -> None:
+    """Bake one Poly Haven CC0 material into runtime WebP albedo, normal, and ORMH maps.
+
+    Outputs 5 files under `assets/textures/`: full & `-lite` albedo/normal maps,
+    plus a single RGBA `<prefix>_ormh-lite.webp` packing:
+    - R: ambient occlusion (`arm.r`)
+    - G: roughness (`arm.g`, optionally clamped to `roughness_floor`)
+    - B: constant `255` (full mask; metalness stays controlled by shader scalars)
+    - A: normalized 8-bit displacement height (`alpha_quality=100` to avoid collapse)
+
+    Validates the written ORMH alpha channel after encoding and raises if the
+    height dynamic range collapsed (`hi - lo < 64` or `stddev < 8.0`).
+
+    Args:
+        spec: Entry from `TEXTURE_SETS` defining asset ID, sizes, qualities, and
+            albedo normalization parameters.
+
+    Raises:
+        RuntimeError: If the encoded ORMH lacks alpha or its height channel collapsed.
+    """
     ph_id = spec["polyhaven_id"]
     prefix = spec["out_prefix"]
     paths = ensure_polyhaven_sources(ph_id)
@@ -414,6 +472,16 @@ def write_pbr_manifest(out_root: Path = OUT_ROOT, manifest_path: Path = MANIFEST
 
 
 def main() -> None:
+    """CLI entry point for baking PBR texture packs and regenerating `pbr-manifest.json`.
+
+    Supported `sys.argv` flags:
+    - `--only=<p1,p2>`: bake only the named `out_prefix` entries from `TEXTURE_SETS`.
+    - `--manifest-only`: skip baking and only rewrite `pbr-manifest.json`.
+    - `--from-mirror`: passed through to `ensure_polyhaven_sources` to bypass API calls.
+
+    Raises:
+        ValueError: If `--only` references an unknown `out_prefix`.
+    """
     os.chdir(REPO_ROOT)
     only_arg = next((a for a in sys.argv[1:] if a.startswith("--only=")), None)
     if "--manifest-only" not in sys.argv:

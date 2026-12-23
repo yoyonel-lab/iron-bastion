@@ -1,3 +1,9 @@
+//! CLI inspector and validator for Iron Bastion `IBR2` binary replay files.
+//!
+//! Supports `--summary` (default), `--domain`, `--json`, `--check` (strict CRC32, bounds,
+//! and sector checkpoint monotonicity), and `--view <MODE>`. Exits `0` on success, `1` on
+//! validation/I/O errors, and `2` on CLI argument errors.
+
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -9,6 +15,11 @@ use ib_ibr2::{
     Ibr2Error, analyze_replay, format_domain_summary, format_short_summary, inspect_replay,
     unpack_ibr2_bytes,
 };
+
+/// Process exit code for I/O, decode, validation, or JSON serialization failures.
+const EXIT_RUNTIME_ERROR: u8 = 1;
+/// Process exit code for invalid CLI flags or missing replay path arguments.
+const EXIT_USAGE_ERROR: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OutputMode {
@@ -123,7 +134,7 @@ fn main() -> ExitCode {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("error: {msg}");
-            return ExitCode::from(2);
+            return ExitCode::from(EXIT_USAGE_ERROR);
         }
     };
     if opts.show_help {
@@ -132,7 +143,7 @@ fn main() -> ExitCode {
     }
     if opts.files.is_empty() {
         eprintln!("error: missing replay path (see --help)");
-        return ExitCode::from(2);
+        return ExitCode::from(EXIT_USAGE_ERROR);
     }
 
     let strict = opts.mode == OutputMode::Check;
@@ -142,7 +153,7 @@ fn main() -> ExitCode {
             Ok(a) => analyses.push(a),
             Err(err) => {
                 eprintln!("FAIL {path}: {err}");
-                return ExitCode::from(1);
+                return ExitCode::from(EXIT_RUNTIME_ERROR);
             }
         }
     }
@@ -158,7 +169,7 @@ fn main() -> ExitCode {
                 Ok(out) => println!("{out}"),
                 Err(err) => {
                     eprintln!("error: JSON serialization failed: {err}");
-                    return ExitCode::from(1);
+                    return ExitCode::from(EXIT_RUNTIME_ERROR);
                 }
             }
         }

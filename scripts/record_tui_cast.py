@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""
-Deterministic headless PTY recorder that captures an asciinema v2 `.cast` walkthrough
-of `scripts/inspect_ibr2.mjs` (all 4 tabs + live `ksv` Kaitai pivot) on the canonical
-reference replay (`replays/campaign.ibr2`).
+"""Capture an asciinema v2 `.cast` walkthrough of `scripts/inspect_ibr2.mjs`.
+
+Deterministic headless PTY recorder driving all 4 tabs and the live `ksv` Kaitai
+pivot on the canonical reference replay (`replays/campaign.ibr2`).
 
 Uses virtual playback pacing by default (~3s wall-clock -> crisp 36s `.cast` playback)
 with live step-by-step terminal progress. Pass `--realtime` for wall-clock recording.
@@ -21,6 +21,18 @@ import subprocess
 import sys
 import termios
 import time
+
+DEFAULT_COLS = 118
+DEFAULT_ROWS = 32
+BOOT_MAX_WAIT_S = 1.5
+BOOT_QUIET_GAP_S = 0.12
+STEP_MAX_QUIET_GAP_S = 0.18
+TAIL_MAX_WAIT_S = 0.4
+TAIL_QUIET_GAP_S = 0.1
+TAIL_VIRTUAL_OFFSET_S = 0.3
+PROC_EXIT_TIMEOUT_S = 3
+# Fixed timestamp keeps regenerated `.cast` headers deterministic across runs.
+CAST_HEADER_TIMESTAMP = 1_767_225_600
 
 # (display_delay_sec, real_settle_sec, raw_bytes_to_send, progress_label)
 DEMO_SCRIPT = [
@@ -63,6 +75,16 @@ DEMO_SCRIPT = [
 
 
 def set_pty_size(fd: int, rows: int, cols: int) -> None:
+    """Configure terminal window dimensions on a pseudo-TTY file descriptor.
+
+    Sends `TIOCSWINSZ` with packed `(rows, cols, 0, 0)` pixel sizes so the TUI
+    renders to the exact asciinema viewport geometry.
+
+    Args:
+        fd: PTY master or slave file descriptor.
+        rows: Terminal height in character cells.
+        cols: Terminal width in character cells.
+    """
     winsize = struct.pack("HHHH", rows, cols, 0, 0)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
 
@@ -98,6 +120,16 @@ def drain_until_quiet(master_fd: int, max_wait: float, quiet_gap: float, marker:
 
 
 def log_progress(idx: int, total: int, v_time: float, label: str) -> None:
+    """Print and flush a single numbered capture step with its virtual timestamp.
+
+    No-ops when `label` is empty.
+
+    Args:
+        idx: Current step number (`0` for initial boot frame).
+        total: Total number of scripted steps.
+        v_time: Virtual or elapsed timestamp in seconds.
+        label: Human-readable step description.
+    """
     if not label:
         return
     sys.stdout.write(f"  [{idx:02d}/{total:02d}] {v_time:5.1f}s  {label}\n")
@@ -105,6 +137,26 @@ def log_progress(idx: int, total: int, v_time: float, label: str) -> None:
 
 
 def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime: bool = False) -> dict:
+    """Drive `scripts/inspect_ibr2.mjs --view tui` in a PTY and write an asciinema v2 `.cast`.
+
+    Runs `DEMO_SCRIPT` against a truecolor `xterm-256color` pseudo-TTY, skipping
+    the `ksv` pivot steps cleanly when `ksv` is absent from `PATH`. By default,
+    timestamps advance on a fast virtual clock (crisp playback without real-time
+    waiting); pass `realtime=True` to record wall-clock timing instead.
+
+    Always waits up to `PROC_EXIT_TIMEOUT_S` before killing the child process and
+    closes the master FD in `finally`.
+
+    Args:
+        out_path: Destination `.cast` file path (parent dirs created as needed).
+        replay_file: Path to the `.ibr2` fixture passed to the inspector.
+        cols: Terminal width in columns.
+        rows: Terminal height in rows.
+        realtime: If `True`, pace frames with wall-clock time instead of virtual delays.
+
+    Returns:
+        Summary dict with `out`, `events`, `durationSec`, `wallSec`, and `exitCode`.
+    """
     master_fd, slave_fd = pty.openpty()
     set_pty_size(slave_fd, rows, cols)
     set_pty_size(master_fd, rows, cols)
@@ -140,7 +192,7 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
     total_steps = len(script)
     try:
         # Initial boot frame (Tab 1 Synthèse)
-        init_out = drain_until_quiet(master_fd, 1.5, 0.12)
+        init_out = drain_until_quiet(master_fd, BOOT_MAX_WAIT_S, BOOT_QUIET_GAP_S)
         if init_out:
             events.append([0.0, "o", init_out.decode("utf-8", errors="replace")])
         log_progress(0, total_steps, 0.0, "Démarrage TUI (Tab 1 Synthèse)")
@@ -161,18 +213,22 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
 
             log_progress(idx, total_steps, v_clock, label)
             os.write(master_fd, key_bytes)
-            out = drain_until_quiet(master_fd, settle_s, min(0.18, settle_s), marker=marker)
+            out = drain_until_quiet(master_fd, settle_s, min(STEP_MAX_QUIET_GAP_S, settle_s), marker=marker)
             if out:
                 ts = round(time.monotonic() - wall_t0, 4) if realtime else v_clock
                 events.append([ts, "o", out.decode("utf-8", errors="replace")])
 
-        tail = drain_until_quiet(master_fd, 0.4, 0.1)
+        tail = drain_until_quiet(master_fd, TAIL_MAX_WAIT_S, TAIL_QUIET_GAP_S)
         if tail:
-            ts = round(time.monotonic() - wall_t0, 4) if realtime else round(v_clock + 0.3, 4)
+            ts = (
+                round(time.monotonic() - wall_t0, 4)
+                if realtime
+                else round(v_clock + TAIL_VIRTUAL_OFFSET_S, 4)
+            )
             events.append([ts, "o", tail.decode("utf-8", errors="replace")])
     finally:
         try:
-            proc.wait(timeout=3)
+            proc.wait(timeout=PROC_EXIT_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
@@ -182,7 +238,7 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
         "version": 2,
         "width": cols,
         "height": rows,
-        "timestamp": 1767225600,
+        "timestamp": CAST_HEADER_TIMESTAMP,
         "title": "Iron Bastion — Inspecteur CLI/TUI IBR2 (4 onglets + pivot ksv)",
         "env": {"TERM": "xterm-256color", "SHELL": "/bin/bash"},
     }
@@ -203,11 +259,17 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
 
 
 def main() -> None:
+    """CLI entry point for capturing the canonical IBR2 TUI inspector asciinema demo.
+
+    Accepts `--out`, `--file`, `--cols`, `--rows`, and `--realtime`, invokes
+    `record_cast`, and prints the output size, playback vs wall-clock durations,
+    and replay hint (`task replay:demo:play`).
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="docs/public/demos/ibr2-inspector-demo.cast")
     ap.add_argument("--file", default="replays/campaign.ibr2")
-    ap.add_argument("--cols", type=int, default=118)
-    ap.add_argument("--rows", type=int, default=32)
+    ap.add_argument("--cols", type=int, default=DEFAULT_COLS)
+    ap.add_argument("--rows", type=int, default=DEFAULT_ROWS)
     ap.add_argument(
         "--realtime", action="store_true", help="Record in real wall-clock time instead of fast virtual clock"
     )

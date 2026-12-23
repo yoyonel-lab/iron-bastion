@@ -1,3 +1,11 @@
+//! Parallel raytraced ambient occlusion baking, bent-normal encoding, and WebP output.
+//!
+//! For each [`MemberJob`], builds per-bucket [`TriangleBvh`] acceleration structures,
+//! rasterizes UV charts into texel barycentric samples, traces cosine-weighted hemisphere
+//! rays with Interleaved Gradient Noise (IGN) per-texel rotation, denoises within chart
+//! islands, dilates gutters, computes octahedral `i16` vertex bent normals, and writes
+//! composited `L8` `.raw` or vertically flipped lossless `.webp` atlases atomically.
+
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +18,59 @@ use crate::bvh::TriangleBvh;
 use crate::error::BakerError;
 use crate::protocol::{AoModelDefaults, AtlasJob, BakeBatch, GroundPlane, MemberJob};
 
+/// Jimenez 2014 Interleaved Gradient Noise output multiplier.
+const IGN_OUT_SCALE: f64 = 52.9829189;
+/// Jimenez 2014 Interleaved Gradient Noise X frequency coefficient.
+const IGN_X_COEFF: f64 = 0.06711056;
+/// Jimenez 2014 Interleaved Gradient Noise Y frequency coefficient.
+const IGN_Y_COEFF: f64 = 0.00583715;
+/// Minimum downward ray `dy` threshold for analytical ground-plane hits (avoids grazing blowup).
+const GROUND_RAY_MIN_DY: f64 = -0.02;
+/// `|ny|` threshold switching the tangent-frame up reference from `+Y` to `+X`.
+const TANGENT_UP_THRESHOLD: f64 = 0.9;
+/// Minimum doubled triangle area in texel space before skipping degenerate UV triangles.
+const MIN_UV_TRI_AREA2: f64 = 1e-6;
+/// Conservative barycentric edge slack used during texel rasterization near UV seams.
+const RASTER_EDGE_TOLERANCE: f64 = -0.06;
+/// Center-texel weight in the 3×3 chart-isolated denoising kernel.
+const DENOISE_CENTER_WEIGHT: f64 = 2.0;
+/// Diagonal-neighbor weight in the 3×3 chart-isolated denoising kernel.
+const DENOISE_DIAG_WEIGHT: f64 = 0.5;
+/// Quantization scale (`1000` units/world-unit) before hashing vertex position/normal.
+const VERTEX_QUANT_SCALE: f64 = 1000.0;
+/// 64-bit FNV-1a offset basis used by `ign_vertex`.
+const FNV1A_64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+/// 64-bit FNV-1a prime used by `ign_vertex`.
+const FNV1A_64_PRIME: u64 = 0x0100_0000_01b3;
+/// MurmurHash3 64-bit fmix avalanche multiplier used by `ign_vertex`.
+const MURMUR_AVALANCHE_MUL: u64 = 0xff51_afd7_ed55_8ccd;
+/// Bitmask extracting the low 16 bits of the vertex hash.
+const HASH_LOW16_MASK: u64 = 0xffff;
+/// Divisor normalizing a 16-bit hash into `[0, 1)`.
+const HASH_LOW16_SCALE: f64 = 65_536.0;
+/// Minimum L1 norm below which [`encode_octahedral_i16`] falls back to `[1, 0]`.
+const OCT_ZERO_LEN_EPS: f64 = 1e-8;
+/// Signed 16-bit quantization scale (`i16::MAX`) for octahedral normal encoding.
+const OCT_I16_SCALE: f64 = 32_767.0;
+/// Minimum vertex normal magnitude before falling back to face normal in bent-normal tracing.
+const NORMAL_ZERO_LEN_EPS: f64 = 1e-6;
+/// Minimum accumulated bent-normal magnitude before falling back to the surface normal.
+const BENT_ZERO_LEN_EPS: f64 = 1e-5;
+/// Sentinel value marking unrasterized texels prior to gutter dilation.
+const UNBAKED_SENTINEL: f32 = -1.0;
+/// Target number of atlas rows processed per Rayon chunk during texel raytracing.
+const AO_CHUNK_ROWS: usize = 4;
+/// Minimum number of texels per Rayon chunk during texel raytracing.
+const MIN_AO_CHUNK_PIXELS: usize = 256;
+/// Encoded byte size per vertex octahedral bent normal (`2 × i16` little-endian).
+const BENT_BYTES_PER_VERTEX: usize = 4;
+/// Encoded byte size per triangle of octahedral bent normals (`3 × 4` bytes).
+const BENT_BYTES_PER_TRI: usize = 12;
+/// Number of triangles processed per Rayon chunk during bent-normal baking.
+const BENT_CHUNK_TRIS: usize = 64;
+/// Maximum WebP image width/height supported by the WebP bitstream specification.
+const MAX_WEBP_DIM: u32 = 16_384;
+
 #[derive(Debug, Clone, Copy)]
 struct TexelSample {
     tri_idx: u32,
@@ -18,28 +79,41 @@ struct TexelSample {
     w2: f64,
 }
 
+/// Per-member bake summary emitted inside [`AtlasBakeReport`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberBakeReport {
+    /// Entity identifier matching [`MemberJob::entity_id`].
     pub id: String,
+    /// Number of member texels covered by at least one UV chart triangle before dilation.
     pub active_pixels: usize,
+    /// Base64-encoded little-endian `[i16; 2]` octahedral bent normals (`12` bytes per input triangle).
     pub bent_oct_b64: String,
 }
 
+/// Per-atlas bake summary emitted inside [`BakeReport`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AtlasBakeReport {
+    /// Atlas identifier matching [`AtlasJob::id`].
     pub id: String,
+    /// Output filename relative to the batch output directory (`{id}_ao.raw` or `{id}_ao.webp`).
     pub file: String,
+    /// Exact byte length written atomically to disk.
     pub bytes_written: usize,
+    /// Per-member bake summaries in atlas member order.
     pub members: Vec<MemberBakeReport>,
 }
 
+/// Top-level JSON-serializable report returned by [`run_bake_batch`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BakeReport {
+    /// Whether raw `L8` `.raw` files were written instead of lossless `.webp`.
     pub raw_only: bool,
+    /// Effective Rayon worker thread count used for the batch.
     pub jobs: usize,
+    /// Per-atlas bake reports in batch order.
     pub atlases: Vec<AtlasBakeReport>,
 }
 
@@ -53,6 +127,10 @@ struct BakedMember {
     bent_oct_b64: String,
 }
 
+/// Generates `n_rays` cosine-weighted unit hemisphere directions in tangent space (`+Z` normal).
+///
+/// Uses a golden-angle Fibonacci spiral so any prefix/count produces uniform low-discrepancy
+/// coverage across the unit hemisphere.
 pub fn build_cosine_hemisphere_dirs(n_rays: u32) -> Vec<[f32; 3]> {
     let n = n_rays as usize;
     let phi = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
@@ -71,7 +149,7 @@ pub fn build_cosine_hemisphere_dirs(n_rays: u32) -> Vec<[f32; 3]> {
 
 #[inline]
 fn ign(x: usize, y: usize) -> f64 {
-    let v = 52.9829189 * ((0.06711056 * (x as f64) + 0.00583715 * (y as f64)) % 1.0);
+    let v = IGN_OUT_SCALE * ((IGN_X_COEFF * (x as f64) + IGN_Y_COEFF * (y as f64)) % 1.0);
     v - v.floor()
 }
 
@@ -86,7 +164,7 @@ fn trace_ground_occlusion(
         return 0.0;
     };
     let gpy = f64::from(gp.y);
-    if dy >= -0.02 || oy <= gpy {
+    if dy >= GROUND_RAY_MIN_DY || oy <= gpy {
         return 0.0;
     }
     let t_ground = (gpy - oy) / dy;
@@ -154,7 +232,7 @@ fn trace_texel_ao(
         nz /= n_len;
     }
 
-    let (up_x, up_y) = if ny.abs() < 0.9 {
+    let (up_x, up_y) = if ny.abs() < TANGENT_UP_THRESHOLD {
         (0.0_f64, 1.0_f64)
     } else {
         (1.0_f64, 0.0_f64)
@@ -236,7 +314,7 @@ fn rasterize_member_samples(member: &MemberJob) -> (Vec<Option<TexelSample>>, Ve
                 f64::from(ct.py[2]),
             ];
             let denom = (py[1] - py[2]) * (px[0] - px[2]) + (px[2] - px[1]) * (py[0] - py[2]);
-            if denom.abs() < 1e-6 {
+            if denom.abs() < MIN_UV_TRI_AREA2 {
                 continue;
             }
             let inv_den = 1.0 / denom;
@@ -265,7 +343,10 @@ fn rasterize_member_samples(member: &MemberJob) -> (Vec<Option<TexelSample>>, Ve
                     let mut w1 =
                         ((py[2] - py[0]) * (sx - px[2]) + (px[0] - px[2]) * (sy - py[2])) * inv_den;
                     let mut w2 = 1.0 - w0 - w1;
-                    if w0 < -0.06 || w1 < -0.06 || w2 < -0.06 {
+                    if w0 < RASTER_EDGE_TOLERANCE
+                        || w1 < RASTER_EDGE_TOLERANCE
+                        || w2 < RASTER_EDGE_TOLERANCE
+                    {
                         continue;
                     }
                     let idx = row + ix;
@@ -313,8 +394,8 @@ fn denoise_within_charts(ao_buf: &[f32], chart_ids: &[u16], size: usize) -> Vec<
                 continue;
             }
             let center = f64::from(ao_buf.get(idx).copied().unwrap_or(0.0));
-            let mut sum = center * 2.0;
-            let mut w_sum = 2.0_f64;
+            let mut sum = center * DENOISE_CENTER_WEIGHT;
+            let mut w_sum = DENOISE_CENTER_WEIGHT;
             for dy in -1_isize..=1 {
                 for dx in -1_isize..=1 {
                     if dx == 0 && dy == 0 {
@@ -324,7 +405,11 @@ fn denoise_within_charts(ao_buf: &[f32], chart_ids: &[u16], size: usize) -> Vec<
                     if chart_ids.get(ni).copied().unwrap_or(0) != cid {
                         continue;
                     }
-                    let w = if dx != 0 && dy != 0 { 0.5 } else { 1.0 };
+                    let w = if dx != 0 && dy != 0 {
+                        DENOISE_DIAG_WEIGHT
+                    } else {
+                        1.0
+                    };
                     sum += f64::from(ao_buf.get(ni).copied().unwrap_or(0.0)) * w;
                     w_sum += w;
                 }
@@ -408,21 +493,25 @@ fn build_member_bvhs(member: &MemberJob) -> Vec<TriangleBvh> {
 
 #[inline]
 fn ign_vertex(p: [f32; 3], n: [f32; 3]) -> f64 {
-    let q = |v: f32| -> u64 { (f64::from(v) * 1000.0).round() as i64 as u64 };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let q = |v: f32| -> u64 { (f64::from(v) * VERTEX_QUANT_SCALE).round() as i64 as u64 };
+    let mut h: u64 = FNV1A_64_OFFSET_BASIS;
     for val in [p[0], p[1], p[2], n[0], n[1], n[2]] {
         h ^= q(val);
-        h = h.wrapping_mul(0x0100_0000_01b3);
+        h = h.wrapping_mul(FNV1A_64_PRIME);
     }
     h ^= h >> 33;
-    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h = h.wrapping_mul(MURMUR_AVALANCHE_MUL);
     h ^= h >> 33;
-    ((h & 0xffff) as f64) / 65536.0
+    ((h & HASH_LOW16_MASK) as f64) / HASH_LOW16_SCALE
 }
 
+/// Quantizes a 3D direction vector via octahedral projection into signed `i16` coordinates.
+///
+/// Output components lie in `[-32767, 32767]` and never return `[0, 0]` (snaps to `[1, 0]`
+/// on degenerate or zero-length vectors so `[0, 0]` remains usable as an unset sentinel).
 pub fn encode_octahedral_i16(n: [f64; 3]) -> [i16; 2] {
     let l1 = n[0].abs() + n[1].abs() + n[2].abs();
-    if l1 <= 1e-8 {
+    if l1 <= OCT_ZERO_LEN_EPS {
         return [1, 0];
     }
     let mut x = n[0] / l1;
@@ -435,8 +524,12 @@ pub fn encode_octahedral_i16(n: [f64; 3]) -> [i16; 2] {
         x = ox;
         y = oy;
     }
-    let mut ix = (x * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
-    let iy = (y * 32767.0).round().clamp(-32767.0, 32767.0) as i16;
+    let mut ix = (x * OCT_I16_SCALE)
+        .round()
+        .clamp(-OCT_I16_SCALE, OCT_I16_SCALE) as i16;
+    let iy = (y * OCT_I16_SCALE)
+        .round()
+        .clamp(-OCT_I16_SCALE, OCT_I16_SCALE) as i16;
     if ix == 0 && iy == 0 {
         ix = 1;
     }
@@ -484,7 +577,7 @@ fn trace_vertex_bent_normal(
     let mut ny = f64::from(v_norm[1]);
     let mut nz = f64::from(v_norm[2]);
     let mut n_len = nx.hypot(ny).hypot(nz);
-    if n_len <= 1e-6 {
+    if n_len <= NORMAL_ZERO_LEN_EPS {
         nx = f64::from(fn_norm[0]);
         ny = f64::from(fn_norm[1]);
         nz = f64::from(fn_norm[2]);
@@ -500,7 +593,7 @@ fn trace_vertex_bent_normal(
         nz = 0.0;
     }
 
-    let (up_x, up_y) = if ny.abs() < 0.9 {
+    let (up_x, up_y) = if ny.abs() < TANGENT_UP_THRESHOLD {
         (0.0_f64, 1.0_f64)
     } else {
         (1.0_f64, 0.0_f64)
@@ -558,7 +651,7 @@ fn trace_vertex_bent_normal(
     }
 
     let b_len = acc_x.hypot(acc_y).hypot(acc_z);
-    let bent = if b_len > 1e-5 {
+    let bent = if b_len > BENT_ZERO_LEN_EPS {
         [acc_x / b_len, acc_y / b_len, acc_z / b_len]
     } else {
         [nx, ny, nz]
@@ -577,8 +670,8 @@ fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
         hemi_dirs: &hemi_dirs,
         defaults,
     };
-    let mut ao_buf = vec![-1.0_f32; size * size];
-    let chunk_px = (size * 4).max(256);
+    let mut ao_buf = vec![UNBAKED_SENTINEL; size * size];
+    let chunk_px = (size * AO_CHUNK_ROWS).max(MIN_AO_CHUNK_PIXELS);
     ao_buf.par_chunks_mut(chunk_px).enumerate().for_each_init(
         Vec::new,
         |stack, (chunk_idx, out_slice)| {
@@ -617,18 +710,28 @@ fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
         })
         .collect();
 
-    let mut tri_bent_bytes = vec![0u8; member.tris.len() * 12];
+    let mut tri_bent_bytes = vec![0u8; member.tris.len() * BENT_BYTES_PER_TRI];
     tri_bent_bytes
-        .par_chunks_mut(12 * 64)
+        .par_chunks_mut(BENT_BYTES_PER_TRI * BENT_CHUNK_TRIS)
         .enumerate()
         .for_each_init(Vec::new, |stack, (chunk_idx, out_bytes)| {
-            let tri_start = chunk_idx * 64;
-            for (local_t, dst12) in out_bytes.as_chunks_mut::<12>().0.iter_mut().enumerate() {
+            let tri_start = chunk_idx * BENT_CHUNK_TRIS;
+            for (local_t, dst12) in out_bytes
+                .as_chunks_mut::<BENT_BYTES_PER_TRI>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 let Some(tri) = member.tris.get(tri_start + local_t) else {
                     continue;
                 };
                 let bvh = bvhs.get(tri.bvh_id as usize);
-                for (k, slot4) in dst12.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                for (k, slot4) in dst12
+                    .as_chunks_mut::<BENT_BYTES_PER_VERTEX>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
                     let oct = if let (Some(bvh_ref), Some(&pos), Some(&v_norm)) =
                         (bvh, tri.p.get(k), tri.n.get(k))
                     {
@@ -655,6 +758,13 @@ fn bake_member(member: &MemberJob, defaults: &AoModelDefaults) -> BakedMember {
     }
 }
 
+/// Vertically flips a square `L8` grayscale image buffer in-memory.
+///
+/// Used before WebP encoding so bottom-up UV texel buffers match WebP's top-down row order.
+///
+/// # Errors
+/// Returns [`BakerError::InvalidValue`] if `size * size` overflows `usize` or
+/// `bytes.len() != size * size`.
 pub fn flip_vertical_l8(bytes: &[u8], size: usize) -> Result<Vec<u8>, BakerError> {
     let expected = size.checked_mul(size).ok_or(BakerError::InvalidValue {
         field: "size",
@@ -680,12 +790,21 @@ pub fn flip_vertical_l8(bytes: &[u8], size: usize) -> Result<Vec<u8>, BakerError
     Ok(flipped)
 }
 
+/// Encodes a square `L8` grayscale buffer into a lossless WebP bitstream.
+///
+/// Automatically flips rows vertically via [`flip_vertical_l8`] so WebGL bottom-up
+/// textures decode upright in WebP viewers and browsers.
+///
+/// # Errors
+/// Returns [`BakerError::OutOfBounds`] when `size == 0` or `size > 16_384`,
+/// [`BakerError::InvalidValue`] when `bytes.len() != size * size`, or
+/// [`BakerError::WebpEncode`] if the underlying encoder rejects the input.
 pub fn encode_grayscale_webp_lossless(bytes: &[u8], size: u32) -> Result<Vec<u8>, BakerError> {
-    if size == 0 || size > 16_384 {
+    if size == 0 || size > MAX_WEBP_DIM {
         return Err(BakerError::OutOfBounds {
             field: "webp.size",
             value: size as usize,
-            limit: 16_384,
+            limit: MAX_WEBP_DIM as usize,
         });
     }
     let flipped = flip_vertical_l8(bytes, size as usize)?;
@@ -748,6 +867,10 @@ fn write_atomic(out_path: &Path, data: &[u8]) -> Result<(), BakerError> {
     Ok(())
 }
 
+/// Bakes all members of `atlas` in parallel and composites them into an `L8` byte buffer.
+///
+/// Unoccupied atlas pixels remain `255` (unoccluded). Returns the `size * size` grayscale
+/// buffer alongside per-member [`MemberBakeReport`] entries (including octahedral bent normals).
 pub fn bake_atlas_bytes(
     atlas: &AtlasJob,
     defaults: &AoModelDefaults,
@@ -760,6 +883,16 @@ pub fn bake_atlas_bytes(
     composite_atlas(atlas, baked)
 }
 
+/// Executes an entire [`BakeBatch`], writing each atlas atomically to `out_dir`.
+///
+/// `raw_override` overrides [`BakeBatch::raw_only`] when `Some(bool)`. When `jobs` is
+/// `Some(n)` (`n >= 1`), runs inside an isolated Rayon pool of `n` threads; otherwise uses
+/// the global Rayon pool.
+///
+/// # Errors
+/// Returns [`BakerError::ThreadPool`] if custom Rayon pool initialization fails,
+/// [`BakerError::WebpEncode`] / [`BakerError::OutOfBounds`] on WebP encoding errors,
+/// or [`BakerError::Io`] if directory creation or atomic file writes fail.
 pub fn run_bake_batch(
     batch: &BakeBatch,
     out_dir: &Path,

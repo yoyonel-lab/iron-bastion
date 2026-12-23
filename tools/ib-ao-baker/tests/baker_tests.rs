@@ -1,3 +1,5 @@
+//! Integration tests for `ib-ao-baker` BVH, AO baking, bent normals, and WebP encoding.
+
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
