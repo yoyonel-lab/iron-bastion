@@ -85,8 +85,10 @@ function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
     const faceIdx = t / 3;
     const uTile = faceIdx % 4;
     const vTile = Math.floor(faceIdx / 4) % 4;
+    const clamped = [];
     for (let k = 0; k < 3; k++) {
       const p = clampRadomeVertex(raw[k], radius, cutY, rimR);
+      clamped.push(p);
       const invLen = 1 / Math.max(1e-5, Math.hypot(p[0], p[1], p[2]));
       const rimFade = 0.93 + 0.07 * Math.min(1, Math.max(0, (p[1] - cutY) / (radius * 0.55)));
       const shade = Math.min(1, panelShade * rimFade);
@@ -94,6 +96,19 @@ function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
       norm.push(p[0] * invLen, p[1] * invLen, p[2] * invLen);
       uv.push(RADOME_TRI_UVS[k * 2] + uTile, RADOME_TRI_UVS[k * 2 + 1] + vTile);
       col.push(shade * 0.99, shade, Math.min(1, shade * 1.01));
+    }
+    for (let k = 0; k < 3; k++) {
+      const [pA, pB] = [clamped[k], clamped[(k + 1) % 3]];
+      if (
+        Math.abs(pA[1] - cutY) < 1e-4 &&
+        Math.abs(pB[1] - cutY) < 1e-4 &&
+        Math.hypot(pA[0] - pB[0], pA[2] - pB[2]) > 1e-4
+      ) {
+        pos.push(ox, cutY + oy, oz, pB[0] + ox, pB[1] + oy, pB[2] + oz, pA[0] + ox, pA[1] + oy, pA[2] + oz);
+        norm.push(0, -1, 0, 0, -1, 0, 0, -1, 0);
+        uv.push(0.5, 0.5, 0.06, 0.06, 0.94, 0.06);
+        col.push(0.92, 0.93, 0.94, 0.92, 0.93, 0.94, 0.92, 0.93, 0.94);
+      }
     }
   }
   src.dispose();
@@ -107,7 +122,7 @@ function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
 }
 
 function buildPontoonCollarGeo() {
-  const single = createRadialCollarGeometry(1.35, 3.85, 8, 1);
+  const single = createRadialCollarGeometry(1.35, 3.85, 4, 1);
   const p = single.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
@@ -128,34 +143,34 @@ function buildPontoonCollarGeo() {
 function buildSbxSubstructureParts(deckY, P) {
   const parts = [];
   const pontoon = box(2.68, 1.52, 15.8);
-  const col = cyl(0.86, 1.02, deckY - 1.38, 6, 1, true);
+  // Deliberate 2 cm retraction at both ends (pontoon top 1.38, deck bottom deckY) prevents coplanar cap Z-fighting.
+  const col = cyl(0.86, 1.02, deckY - 1.42, 3, 1, false);
   for (const sx of [-1, 1]) {
     const px = sx * 4.15;
     parts.push([pontoon, P.hullDark, [px, 0.62, 0]]);
-    for (const pz of [-5.3, 0, 5.3]) parts.push([col, P.steelMid, [px, 1.38 + (deckY - 1.38) * 0.5, pz]]);
+    for (const pz of [-5.3, 0, 5.3]) parts.push([col, P.steelMid, [px, 1.4 + (deckY - 1.42) * 0.5, pz]]);
   }
   for (const bz of [-5.3, 5.3]) {
-    pushStrut(parts, [-4.15, 2.35, bz], [4.15, 2.35, bz], 0.28, P.deckDark, 4);
-    pushStrut(parts, [-3.3, 2.35, bz], [0, deckY, bz], 0.22, P.deckDark, 4);
-    pushStrut(parts, [3.3, 2.35, bz], [0, deckY, bz], 0.22, P.deckDark, 4);
+    pushStrut(parts, [-4.15, 2.35, bz], [4.15, 2.35, bz], 0.28, P.deckDark, 3, 1.05);
+    pushStrut(parts, [-3.3, 2.35, bz], [-0.24, deckY, bz], 0.22, P.deckDark, 3, 0.35);
+    pushStrut(parts, [3.3, 2.35, bz], [0.24, deckY, bz], 0.22, P.deckDark, 3, 0.35);
   }
   const deckParts = [
     [box(11.4, 2.2, 14.8), P.steelMid, [0, deckY + 1.1, 0]],
-    [new THREE.PlaneGeometry(10.8, 14.4), P.deckDark, [0, deckY + 2.21, 0], RX_NEG],
+    [box(10.8, 14.4, 0.01), P.deckDark, [0, deckY + 2.21, 0], RX_NEG],
   ];
   return { parts: [...parts, ...deckParts], deckOnlyBox: computePartsBounds(deckParts) };
 }
 
 function buildSbxDeckModules(y0, P) {
-  const quad = (w, h) => new THREE.PlaneGeometry(w, h);
+  const quad = (w, h) => box(w, h, 0.008);
   const helipadY = y0 + 0.78;
   const craneParts = [
-    [cyl(0.32, 0.4, 0.72, 4, 1, true), P.deckDark, [-5.08, y0 + 0.36, 0]],
-    [box(0.8, 0.9, 1.04), P.safetyYellow, [-5.08, y0 + 1.17, 0]],
-    [box(0.66, 0.56, 0.48), P.deckDark, [-5.08, y0 + 1.02, 0.68]],
+    [cyl(0.32, 0.4, 0.68, 3, 1, false), P.deckDark, [-5.08, y0 + 0.36, 0]],
+    [box(0.8, 0.9, 1.38), P.safetyYellow, [-5.08, y0 + 1.17, 0.16]],
     [quad(0.66, 0.38), P.windowDark, [-5.49, y0 + 1.24, -0.04], [0, -Math.PI / 2, 0]],
     [box(0.24, 3.65, 0.28), P.safetyYellow, [-6.05, y0 + 2.72, -0.15], [0, 0, 0.56]],
-    [cyl(0.035, 0.035, 1.25, 3, 1, true), P.deckDark, [-6.99, y0 + 3.55, -0.15]],
+    [cyl(0.035, 0.035, 1.1, 3, 1, false), P.deckDark, [-6.99, y0 + 3.58, -0.15]],
     [oct(0.22, 0), P.lifeboatOrange, [-6.99, y0 + 2.8, -0.15]],
   ];
 
@@ -167,50 +182,50 @@ function buildSbxDeckModules(y0, P) {
   const modules = {
     radomePedestal: {
       support: 'deck',
-      parts: [[cyl(3.74, 3.96, 1.57, 10, 1, true), P.steelMid, [0, y0 + 0.785, 0]]],
+      parts: [[cyl(3.74, 3.96, 1.54, 6, 1, false), P.steelMid, [0, y0 + 0.79, 0]]],
     },
     helipad: {
       support: 'deck',
       parts: [
-        [cyl(0.6, 0.76, 0.68, 4, 1, true), P.deckDark, [4.25, y0 + 0.34, -6.05]],
-        [cyl(1.85, 1.76, 0.22, 6), P.helipadGreen, [4.65, helipadY, -6.55]],
+        [cyl(0.6, 0.76, 0.62, 3, 1, false), P.deckDark, [4.25, y0 + 0.34, -6.05]],
+        [cyl(1.85, 1.76, 0.22, 5), P.helipadGreen, [4.65, helipadY, -6.55]],
         [quad(0.24, 1.6), P.markingWhite, [4.18, helipadY + 0.13, -6.55], RX_NEG],
         [quad(0.24, 1.6), P.markingWhite, [5.12, helipadY + 0.13, -6.55], RX_NEG],
-        [quad(0.76, 0.24), P.markingWhite, [4.65, helipadY + 0.13, -6.55], RX_NEG],
+        [quad(0.66, 0.24), P.markingWhite, [4.65, helipadY + 0.13, -6.55], RX_NEG],
       ],
     },
     bridge: {
       support: 'deck',
       parts: [
-        [box(3.2, 1.55, 1.5), P.steelLight, [0, y0 + 0.775, -5.85]],
+        [box(3.2, 1.55, 1.5), P.steelLight, [0, y0 + 0.785, -5.85]],
         [quad(2.8, 0.4), P.windowDark, [0, y0 + 1.12, -6.61], [0, Math.PI, 0]],
         [quad(1.15, 0.4), P.windowDark, [-1.61, y0 + 1.12, -5.85], [0, -Math.PI / 2, 0]],
         [quad(1.15, 0.4), P.windowDark, [1.61, y0 + 1.12, -5.85], [0, Math.PI / 2, 0]],
-        [cyl(0.16, 0.24, 1.35, 4, 1, true), P.deckDark, [0, y0 + 2.225, -5.85]],
+        [cyl(0.16, 0.24, 1.32, 3, 1, false), P.deckDark, [0, y0 + 2.24, -5.85]],
       ],
     },
     machinery: {
       support: 'deck',
       parts: [
-        [box(3.4, 1.35, 1.5), P.steelMid, [0, y0 + 0.675, 5.85]],
-        [cyl(0.2, 0.24, 1.15, 4, 1, true), P.deckDark, [-0.95, y0 + 1.925, 5.85]],
-        [cyl(0.2, 0.24, 1.15, 4, 1, true), P.deckDark, [0.95, y0 + 1.925, 5.85]],
+        [box(3.4, 1.35, 1.5), P.steelMid, [0, y0 + 0.685, 5.85]],
+        [cyl(0.2, 0.24, 1.12, 3, 1, false), P.deckDark, [-0.95, y0 + 1.94, 5.85]],
+        [cyl(0.2, 0.24, 1.12, 3, 1, false), P.deckDark, [0.95, y0 + 1.94, 5.85]],
       ],
     },
     crane: { support: 'deck', parts: craneParts },
     lifeboatA: {
       support: 'deck',
-      parts: [[box(0.88, 0.68, 1.65), P.lifeboatOrange, [4.75, y0 + 0.34, -1.55]]],
+      parts: [[oct(0.42, 0).scale(1.05, 0.8, 1.95), P.lifeboatOrange, [4.75, y0 + 0.35, -1.55]]],
     },
     lifeboatB: {
       support: 'deck',
-      parts: [[box(0.88, 0.68, 1.65), P.lifeboatOrange, [4.75, y0 + 0.34, 1.55]]],
+      parts: [[oct(0.42, 0).scale(1.05, 0.8, 1.95), P.lifeboatOrange, [4.75, y0 + 0.35, 1.55]]],
     },
   };
   for (const [key, ax, az] of auxPos) {
     modules[`${key}Ped`] = {
       support: 'deck',
-      parts: [[cyl(0.72, 0.8, 0.88, 4, 1, true), P.steelMid, [ax, y0 + 0.44, az]]],
+      parts: [[cyl(0.72, 0.8, 0.85, 3, 1, false), P.steelMid, [ax, y0 + 0.45, az]]],
     };
   }
   return { modules, auxPos };
@@ -238,7 +253,7 @@ function getRadarBastionPartGeos() {
   moduleBounds.mainRadome = { support: 'radomePedestal', box: mainRadome.boundingBox.clone() };
   const domeGeos = [[mainRadome]];
   for (const [key, ax, az] of auxPos) {
-    const aux = buildGeodesicRadomeGeo(0.78, 1, -0.18, [ax, y0 + 1.06, az]);
+    const aux = buildGeodesicRadomeGeo(0.78, 0, -0.18, [ax, y0 + 1.06, az]);
     moduleBounds[key] = { support: `${key}Ped`, box: aux.boundingBox.clone() };
     domeGeos.push([aux]);
   }
@@ -248,7 +263,7 @@ function getRadarBastionPartGeos() {
 
   const dishPos = [0, y0 + 2.92, -5.85];
   const dishParts = [
-    [cyl(0.18, 0.22, 0.28, 4, 1, true), P.deckDark, [0, 0.14, 0]],
+    [cyl(0.18, 0.22, 0.24, 3, 1, false), P.deckDark, [0, 0.12, 0]],
     [box(2.45, 0.22, 0.26), P.markingWhite, [0, 0.36, 0]],
   ];
   const radarDishGeo = bakeModuleVertexAo(mergeColoredGeometry(dishParts, 1.0, 0.04));

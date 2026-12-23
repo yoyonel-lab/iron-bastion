@@ -154,7 +154,7 @@ function buildCaymanParts(c) {
     [finR, null, null, 1],
     ...sym2(box(0.32, 0.28, 0.55), [0.52, 0.78, -1.2], null, 0),
   ];
-  for (let s = 0; s < 6; s++) olive.push([spine, [0, 0.96 - s * 0.06, -0.4 + s * 0.56], [-0.15, 0, 0], 0]);
+  for (let s = 0; s < 6; s++) olive.push([spine, [0, 1.18 - s * 0.06, -0.4 + s * 0.56], [-0.15, 0, 0], 0]);
   c.caymanBodyGeo = mergeP(olive);
   c.caymanJawGeo = toNonIdx(loft('-3.9 .36 -.04 -.18 -.32; -2.1 .88 0 -.22 -.4; .15 1.02 -.08 -.28 -.44'));
   const [upT, loT] = [[], []];
