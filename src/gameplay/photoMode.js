@@ -1,18 +1,50 @@
+// @ts-check
+/**
+ * Photo mode pause/orbit controller, subject cycling, and keyboard/gamepad spherical camera rig.
+ * @module gameplay/photoMode
+ */
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { GAME_STATE, GAME_EVENT, createGameFsm } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
 
+/** Photo mode focal length override in millimeters. */
+const PHOTO_FOCAL_MM = 40;
+/** Maximum Z search radius in world units for nearest landmark targeting. */
+const LANDMARK_MAX_DIST_Z = 260;
+/** Keyboard/gamepad spherical orbit angular speeds (rad/s) and exponential zoom rate (1/s). */
+const ORBIT_YAW_SPEED_RAD = 1.85;
+const ORBIT_PITCH_SPEED_RAD = 1.45;
+const ORBIT_ZOOM_RATE = 1.4;
+const ORBIT_MIN_PHI_RAD = 0.08;
+const ORBIT_MIN_DIST_FALLBACK = 3.5;
+const ORBIT_MAX_DIST_FALLBACK = 95;
+
 const _orbitOff = new THREE.Vector3();
 const _orbitSph = new THREE.Spherical();
 const _snapOff = new THREE.Vector3();
 const LANDMARKS = new Set(['oilrig', 'bastion', 'bridge', 'butte', 'junglearch', 'islet', 'snag', 'waterfall']);
+/** @type {Record<number, string>} */
 const LM_LABELS = {
   1: '3. NEAREST OFFSHORE OIL RIG / LANDMARK',
   2: '3. NEAREST CANYON LANDMARK',
   3: '3. NEAREST AMAZON LANDMARK',
 };
+/** @type {Record<number, string>} */
 const BOSS_LABELS = { 1: '4. IRON BASTION BOSS', 2: '4. CANYON GOLIATH BOSS', 3: '4. MECHA-BOA BOSS' };
+
+/**
+ * Photo mode controller public API.
+ * @typedef {Object} PhotoController
+ * @property {() => boolean} togglePhotoMode
+ * @property {(opts?: { restoreCamera?: boolean, flushResume?: boolean, syncSession?: boolean }) => boolean} exitPhotoMode
+ * @property {(snapCamera?: boolean) => string} focusPhotoSubject
+ * @property {() => boolean} togglePhotoUi
+ * @property {(keys: Set<string> | null | undefined, dt: number) => void} stepKeyboardOrbit
+ * @property {() => boolean} isActive
+ * @property {() => string} getCurrentSubjectLabel
+ */
+
 function findNearestEnemy(enemies, shipPos) {
   let best = null;
   let bestD = Infinity;
@@ -23,9 +55,10 @@ function findNearestEnemy(enemies, shipPos) {
   }
   return best;
 }
+
 function findNearestLandmark(list, shipZ) {
   let best = null;
-  let bestD = 260;
+  let bestD = LANDMARK_MAX_DIST_Z;
   for (const s of list) {
     if (!LANDMARKS.has(s.kind)) continue;
     const d = Math.abs(s.mesh.position.z - shipZ);
@@ -33,6 +66,12 @@ function findNearestLandmark(list, shipZ) {
   }
   return best;
 }
+
+/**
+ * Creates the photo mode pause/orbit controller bound to scene camera and OrbitControls.
+ * @param {Record<string, any>} cfg Controller dependencies (`state`, `kin`, `fsm`, `sessionFsm`, `arwing`, bosses, `enemies`, scenery lists, `camera`, `orbitControls`, callbacks).
+ * @returns {PhotoController}
+ */
 export function createPhotoController(cfg) {
   const { state, kin, fsm = null, sessionFsm = null, arwing, boss, canyonBoss = null, boaBoss = null } = cfg;
   const { enemies, sceneryList, canyonSceneryList = [], jungleSceneryList = [], camera, orbitControls } = cfg;
@@ -118,8 +157,8 @@ export function createPhotoController(cfg) {
     state.savedCamPos.copy(camera.position);
     state.savedCamQuat.copy(camera.quaternion);
     state.savedFocal = kin.focal;
-    camera.setFocalLength(40);
-    if (camera.userData) camera.userData._appliedFocal = 40;
+    camera.setFocalLength(PHOTO_FOCAL_MM);
+    if (camera.userData) camera.userData._appliedFocal = PHOTO_FOCAL_MM;
     camera.rotation.z = state.photoTargetIndex = 0;
     orbitControls.enabled = true;
     focusPhotoSubject(false);
@@ -147,12 +186,16 @@ export function createPhotoController(cfg) {
     const { yaw, pitch, zoom } = resolveAxes(keys, _axes);
     if (!yaw && !pitch && !zoom) return;
     _orbitSph.setFromVector3(_orbitOff.copy(camera.position).sub(orbitControls.target));
-    _orbitSph.theta += yaw * 1.85 * dt;
-    _orbitSph.phi = clamp(_orbitSph.phi + pitch * 1.45 * dt, 0.08, Math.PI - 0.08);
+    _orbitSph.theta += yaw * ORBIT_YAW_SPEED_RAD * dt;
+    _orbitSph.phi = clamp(
+      _orbitSph.phi + pitch * ORBIT_PITCH_SPEED_RAD * dt,
+      ORBIT_MIN_PHI_RAD,
+      Math.PI - ORBIT_MIN_PHI_RAD
+    );
     _orbitSph.radius = clamp(
-      _orbitSph.radius * Math.exp(zoom * 1.4 * dt),
-      orbitControls.minDistance ?? 3.5,
-      orbitControls.maxDistance ?? 95
+      _orbitSph.radius * Math.exp(zoom * ORBIT_ZOOM_RATE * dt),
+      orbitControls.minDistance ?? ORBIT_MIN_DIST_FALLBACK,
+      orbitControls.maxDistance ?? ORBIT_MAX_DIST_FALLBACK
     );
     camera.position.copy(orbitControls.target).add(_orbitOff.setFromSpherical(_orbitSph));
     camera.lookAt(orbitControls.target);

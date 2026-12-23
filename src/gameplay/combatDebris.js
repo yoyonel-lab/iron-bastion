@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Sheared structural debris spawning, ballistic/water physics, and pool budget enforcement.
+ * @module gameplay/combatDebris
+ */
 import * as THREE from 'three';
 import { isCoarsePointer } from '../core/device.js';
 import { clamp } from '../core/math.js';
@@ -8,17 +13,49 @@ import { SHIP_PART_SPECS } from './shipDamage.js';
 import * as ED from './enemyDamage.js';
 import { copyPos, copyQuat } from './combatVfx.js';
 
+/** Default gravity accelerations in world units/s^2 for standard vs boss debris. */
+const DEFAULT_DEBRIS_GRAVITY = 22.0;
+const BOSS_DEBRIS_GRAVITY = 34.0;
+/** Player detached part debris lifetime (s) and spark interval (s). */
+const PLAYER_DEBRIS_LIFE_SEC = 2.2;
+const PLAYER_DEBRIS_SPARK_INTERVAL_SEC = 0.14;
+/** Debris cull/fade thresholds in world units and seconds. */
+const DEBRIS_DESPAWN_Z = 28;
+const DEBRIS_SINK_DEPTH_OFFSET = 4.3;
+const DEBRIS_SHRINK_WINDOW_SEC = 0.25;
+const DEBRIS_TRAIL_MAX_AGE_SEC = 1.1;
+
 const _vA = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _qShip = new THREE.Quaternion();
 const _qStep = new THREE.Quaternion();
 
+/**
+ * Debris subsystem public API.
+ * @typedef {Object} CombatDebris
+ * @property {() => Readonly<ED.DebrisBudget>} getDebrisBudget
+ * @property {(geoKey: string, pos: THREE.Vector3, quat: THREE.Quaternion, sc: number, dir: readonly [number, number, number], spd: number, spin: number, rotY: number, rotZ: number, budget: Readonly<ED.DebrisBudget>, opts?: { isBoss?: boolean, mass?: number, gravity?: number, life?: number } | null) => void} spawnChunk
+ * @property {(e: Record<string, any>, parts: readonly ED.EnemyPartSpec[]) => void} spawnShearedEnemyParts
+ * @property {(worldPos: THREE.Vector3, kind?: string, bossKey?: string) => void} spawnBossSubpartDebris
+ * @property {(partId: import('./shipDamage.js').ShipPartId, burstScale?: number) => void} spawnShipDebris
+ * @property {(dt: number) => void} stepDebris
+ */
+
+/**
+ * Transforms a local-space anchor offset `[x, y, z]` into world space using `e.currQuat`, `e.currPos`, and `sc`
+ * (reuses module scratch `_vA`, non-reentrant).
+ * @param {Record<string, any>} e Entity slot with `currPos` and `currQuat`.
+ * @param {readonly [number, number, number]} a Local anchor coordinates.
+ * @param {number} sc Entity scale factor.
+ * @returns {THREE.Vector3} Shared scratch vector `_vA`.
+ */
 export const anchorWorld = (e, a, sc) =>
   _vA
     .set(a[0] * sc, a[1] * sc, a[2] * sc)
     .applyQuaternion(e.currQuat)
     .add(e.currPos);
 
+/** @type {Record<string, [string, number, [number, number, number], number, number, number, number][]>} */
 const BOSS_DEBRIS_SPECS = {
   barbette: [
     ['barbette', 1.0, [0.25, 0.42, 0.35], 9.5, 2.6, 2.8, 0],
@@ -38,11 +75,17 @@ const BOSS_DEBRIS_SPECS = {
   ],
 };
 
+/**
+ * Creates the sheared debris controller for player, enemy, and boss fragments.
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any>, settings?: import('../core/types.js').Settings | null, vfx: import('./combatVfx.js').CombatVfx }} cfg
+ * @returns {CombatDebris}
+ */
 export function createCombatDebris({ state, kin, arenas, outbox, settings = null, vfx }) {
   const { debrisPool = null, debrisGeos = null } = arenas;
   const _fpScratch = { hx: 0.5, hz: 0.5 };
   const _mFpRot = new THREE.Matrix4();
-  const _bossOpts = { isBoss: true, mass: 2.8, gravity: 34.0, life: 4.4 };
+  const _bossOpts = { isBoss: true, mass: 2.8, gravity: BOSS_DEBRIS_GRAVITY, life: 4.4 };
+  /** @type {[number, number, number]} */
   const _shearDir = [0, 0.55, 0.3];
 
   function measureDebrisFootprint(d, out) {
@@ -108,7 +151,7 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
     const life = opts?.life ?? (isB ? budget.bossDebrisLifeSec : budget.debrisLifeSec);
     initDebris(d, debrisGeos[geoKey], pos, quat, sc, false, isB, geoKey, life, budget.sparkIntervalSec);
     d.mass = opts?.mass ?? (isB ? 2.6 : 1.0);
-    d.gravity = opts?.gravity ?? (isB ? 34.0 : 22.0);
+    d.gravity = opts?.gravity ?? (isB ? BOSS_DEBRIS_GRAVITY : DEFAULT_DEBRIS_GRAVITY);
     if (rotY || rotZ)
       copyQuat(d, d.currQuat.multiply(_qStep.setFromEuler(_euler.set(0, rotY || 0, rotZ || 0, 'YXZ'))));
     d.vel.set(
@@ -164,9 +207,20 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
     const d = debrisPool.acquire();
     vfx.computePartWorldPos(partId, _vA);
     _qShip.copy(kin.currAttitudeQuat).multiply(kin.currRollQuat);
-    initDebris(d, debrisGeos[partId], _vA, _qShip, 1, true, false, partId, 2.2, 0.14);
+    initDebris(
+      d,
+      debrisGeos[partId],
+      _vA,
+      _qShip,
+      1,
+      true,
+      false,
+      partId,
+      PLAYER_DEBRIS_LIFE_SEC,
+      PLAYER_DEBRIS_SPARK_INTERVAL_SEC
+    );
     d.mass = 1.0;
-    d.gravity = 22.0;
+    d.gravity = DEFAULT_DEBRIS_GRAVITY;
     const side = SHIP_PART_SPECS[partId]?.side || (nextVfxRandom(state) < 0.5 ? -1 : 1);
     d.vel.set(
       kin.shipVel.x * 0.35 + side * (7.5 + nextVfxRandom(state) * 5.5) * burstScale,
@@ -192,7 +246,7 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
   }
 
   function emitDebrisTrail(d) {
-    d.sparkTimer = d.sparkInterval || 0.14;
+    d.sparkTimer = d.sparkInterval || PLAYER_DEBRIS_SPARK_INTERVAL_SEC;
     vfx.spawnFireball(d.currPos, 0.14, false, true);
     vfx.emitSmoke(d.currPos, d.isBossDebris ? 1.15 : 0.65, 1.85, 0.95, 0.32, 0.66, 2.6, 1.4);
   }
@@ -205,7 +259,7 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
   }
 
   function stepDebrisMotion(d, dt, inWater) {
-    d.vel.y -= (inWater ? (d.isBossDebris ? 9.5 : 4.8) : d.gravity || 22.0) * dt;
+    d.vel.y -= (inWater ? (d.isBossDebris ? 9.5 : 4.8) : d.gravity || DEFAULT_DEBRIS_GRAVITY) * dt;
     if (inWater) {
       const drag = Math.max(0, 1 - (d.isBossDebris ? 1.25 : 1.85) * dt);
       d.vel.x *= drag;
@@ -224,10 +278,12 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
     stepDebrisMotion(d, dt, inWater);
     if (!overWater && d.currPos.y <= wy) applyDebrisGroundStop(d, wy);
     if (!d.splashed && overWater && d.currPos.y <= wy) applyDebrisSplash(d, wy);
-    if ((d.sparkTimer -= dt) <= 0 && !inWater && d.age < 1.1) emitDebrisTrail(d);
+    if ((d.sparkTimer -= dt) <= 0 && !inWater && d.age < DEBRIS_TRAIL_MAX_AGE_SEC) emitDebrisTrail(d);
     const rem = d.life - d.age;
-    if (!inWater && rem > 0 && rem < 0.25) d.scale = (d.baseScale || 1) * clamp(rem / 0.25, 0.02, 1);
-    if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > 28) debrisPool.releaseSlotIndex(d.poolIdx);
+    if (!inWater && rem > 0 && rem < DEBRIS_SHRINK_WINDOW_SEC)
+      d.scale = (d.baseScale || 1) * clamp(rem / DEBRIS_SHRINK_WINDOW_SEC, 0.02, 1);
+    if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > DEBRIS_DESPAWN_Z)
+      debrisPool.releaseSlotIndex(d.poolIdx);
   }
 
   function stepDebris(dt) {
@@ -237,7 +293,15 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
     const lvl = state.level || 1;
     const jMix = state.jungleMix || 0;
     for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
-      stepSingleDebris(debrisPool.slots[debrisPool.activeIndices[i]], dt, wy, wy - 4.3, sZ, lvl, jMix);
+      stepSingleDebris(
+        debrisPool.slots[debrisPool.activeIndices[i]],
+        dt,
+        wy,
+        wy - DEBRIS_SINK_DEPTH_OFFSET,
+        sZ,
+        lvl,
+        jMix
+      );
     }
   }
 

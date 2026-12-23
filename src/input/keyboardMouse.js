@@ -1,3 +1,4 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/keyBindings.js';
 import { hasExplicitDebugFlag } from '../core/debugGate.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
@@ -13,6 +14,11 @@ import {
   photoResetView,
   photoToggleUi,
 } from '../input/actions.js';
+
+/** Default maximum RMB hold duration (s) treated as a short-tap Nova Bomb when no target is locked. */
+const SHORT_TAP_LOCK_MAX_SEC = 0.22;
+/** UI click tone frequency (Hz) when toggling Photo Mode via shortcut. */
+const PHOTO_TOGGLE_CLICK_HZ = 760;
 
 const START_SHORTCUTS = {
   Digit1: false,
@@ -36,6 +42,7 @@ const FKEY_COMMANDS = Object.freeze({
   F6: [CMD.DEBUG_TOGGLE_SHADOWS, 'toggleShadowInspector'],
   F7: [CMD.DEBUG_TOGGLE_GI, 'toggleGiInspector'],
 });
+/** @type {ReadonlyArray<readonly [string, number, string]>} */
 const ESC_INSPECTORS = Object.freeze([
   ['isGiInspectorOpen', CMD.DEBUG_TOGGLE_GI, 'toggleGiInspector'],
   ['isShadowInspectorOpen', CMD.DEBUG_TOGGLE_SHADOWS, 'toggleShadowInspector'],
@@ -279,7 +286,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus, bindings) 
   const photoCode = bindings.photo || DEFAULT_KEY_BINDINGS.photo;
   if ((inFlight || state.fsm.current === GAME_STATE.PAUSED_PHOTO) && e.code === photoCode) {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
-      sound.playUiClick(760);
+      sound.playUiClick(PHOTO_TOGGLE_CLICK_HZ);
       photo.togglePhotoMode();
     });
     return true;
@@ -336,7 +343,13 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
   dispatchCombatKey(e, ctx, isFreshPress, bindings);
 }
 
-/** Clears held keyboard, pointer, touch, and gamepad combat inputs on pause/photo/focus loss. */
+/**
+ * Clears held keyboard, pointer, touch, and gamepad combat inputs on pause/photo/focus loss.
+ * @param {Set<string>} keys Active key codes set.
+ * @param {any} state Mutable simulation/input state.
+ * @param {{ clear?: (opts?: { recordCancel?: boolean }) => void } | null} [tickInputQueue=null]
+ * @returns {void}
+ */
 export function clearTransientInputs(keys, state, tickInputQueue = null) {
   keys.clear();
   tickInputQueue?.clear?.({ recordCancel: true });
@@ -397,7 +410,11 @@ function handleMouseUpButton(e, state, sim, tickInputQueue) {
   if (e.button !== 2) return;
   if (tickInputQueue) return tickInputQueue.releaseLock(INPUT_SOURCE.MOUSE, { bombOnShortTap: true });
   if (!state.rmbHeld) return;
-  if (state.rmbHoldTime >= Math.min(0.22, state.shipDamage?.perf?.lockChargeSec ?? 0.22) || state.lockedTarget)
+  if (
+    state.rmbHoldTime >=
+      Math.min(SHORT_TAP_LOCK_MAX_SEC, state.shipDamage?.perf?.lockChargeSec ?? SHORT_TAP_LOCK_MAX_SEC) ||
+    state.lockedTarget
+  )
     releaseHomingLock(state, sim);
   else {
     sim.triggerNovaBomb();
@@ -407,7 +424,26 @@ function handleMouseUpButton(e, state, sim, tickInputQueue) {
   }
 }
 
-/** Pure keyboard & pointer input adapter (zero DOM button ownership). */
+/**
+ * Pure keyboard & pointer input adapter (zero DOM button ownership).
+ * Binds keydown/keyup, pointer aim/fire/lock, blur/visibility reset, and contextmenu suppression.
+ * @param {{
+ *   state: any,
+ *   kin: any,
+ *   keys: Set<string>,
+ *   renderer: { domElement: HTMLElement },
+ *   sound: any,
+ *   sim: any,
+ *   photo: any,
+ *   settings?: any,
+ *   ui?: any,
+ *   commandBus?: any,
+ *   tickInputQueue?: any,
+ *   haptics?: import('./haptics.js').HapticsFacade,
+ *   win?: Window,
+ * }} deps
+ * @returns {void}
+ */
 export function bindInputHandlers({
   state,
   kin,

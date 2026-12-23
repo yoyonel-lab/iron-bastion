@@ -1,8 +1,95 @@
+// @ts-check
+/**
+ * Enemy structural part detachment, agony spiral physics, and debris chunk selection.
+ * @module gameplay/enemyDamage
+ */
 import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
 import { HIT_ZONE_ROLE } from '../physics/enemyHitboxes.js';
 
+/** Default enemy HP fallback when `maxHp` is unset. */
+const DEFAULT_ENEMY_MAX_HP = 24;
+/** Overkill fraction (`-hp / maxHp`) that bypasses agony and triggers instant shatter. */
+const OVERKILL_SHATTER_RATIO = 0.5;
+/** Z threshold beyond which enemies always shatter immediately instead of entering agony. */
+const INSTANT_SHATTER_Z = -18;
+/** Downward gravity acceleration (world units/s^2) during enemy agony fall. */
+const AGONY_GRAVITY = 16.5;
+/** Interval in seconds between agony trail sparks/smoke puffs. */
+const AGONY_SPARK_INTERVAL_SEC = 0.11;
+/** Floor clearance and rear Z limit terminating enemy agony. */
+const AGONY_FLOOR_CLEARANCE = 0.6;
+const AGONY_DESPAWN_Z = 10;
+
+/**
+ * Enemy death animation modes.
+ * @readonly
+ * @enum {string}
+ */
 export const ENEMY_DEATH_MODE = Object.freeze({ AGONY: 'agony', INSTANT_SHATTER: 'instant_shatter' });
+
+/**
+ * Debris budget limits for a quality tier.
+ * @typedef {Object} DebrisBudget
+ * @property {number} maxEnemyActive
+ * @property {number} maxChunksPerKill
+ * @property {number} maxChunksPerNova
+ * @property {number} debrisLifeSec
+ * @property {number} bossDebrisLifeSec
+ * @property {number} sparkIntervalSec
+ */
+
+/**
+ * Detachable enemy sub-part definition.
+ * @typedef {Object} EnemyPartSpec
+ * @property {string} id
+ * @property {number} bit
+ * @property {number} mask
+ * @property {number} threshold
+ * @property {string} geoKey
+ * @property {readonly [number, number, number]} anchor
+ * @property {number} side
+ * @property {number} rotZ
+ * @property {number} rotY
+ * @property {readonly string[]} cascade
+ * @property {string | null} nodeKey
+ * @property {number} rollBias
+ * @property {number} fireRatePenalty
+ * @property {number} jumpPenalty
+ */
+
+/**
+ * Death chunk spawn descriptor for an enemy type.
+ * @typedef {Object} EnemyDeathChunkSpec
+ * @property {string} geoKey
+ * @property {readonly [number, number, number]} anchor
+ * @property {number} bit
+ * @property {readonly [number, number, number]} dir
+ * @property {number} speed
+ * @property {number} spin
+ * @property {number} rotZ
+ * @property {number} rotY
+ * @property {number} priority
+ */
+
+/**
+ * Structural damage & death specification for an enemy archetype.
+ * @typedef {Object} EnemyDamageSpec
+ * @property {boolean} surface
+ * @property {number} agonySec
+ * @property {boolean} heavy
+ * @property {Readonly<Record<string, Readonly<EnemyPartSpec>>>} partMap
+ * @property {readonly Readonly<EnemyDeathChunkSpec>[]} deathChunks
+ */
+
+/**
+ * Agony step output flags (mutated in place, non-reentrant).
+ * @typedef {Object} EnemyAgonyStepResult
+ * @property {boolean} detonate
+ * @property {boolean} spark
+ * @property {boolean} midShed
+ */
+
 const mkB = (a, b, c, d, e, f) =>
   Object.freeze({
     maxEnemyActive: a,
@@ -12,10 +99,22 @@ const mkB = (a, b, c, d, e, f) =>
     bossDebrisLifeSec: e,
     sparkIntervalSec: f,
   });
+
+/**
+ * Preset debris budgets for mobile vs desktop hardware tiers.
+ * @type {Readonly<{ mobile: Readonly<DebrisBudget>, desktop: Readonly<DebrisBudget> }>}
+ */
 export const ENEMY_DEBRIS_BUDGET = Object.freeze({
   mobile: mkB(16, 3, 2, 1.85, 3.4, 0.22),
   desktop: mkB(30, 6, 3, 2.35, 4.4, 0.14),
 });
+
+/**
+ * Resolves the active debris budget from quality preset and pointer form factor.
+ * @param {string} [preset='HIGH'] Quality preset identifier.
+ * @param {boolean} [isMobile=false] Whether device uses a coarse pointer.
+ * @returns {Readonly<DebrisBudget>}
+ */
 export const resolveEnemyDebrisBudget = (preset = 'HIGH', isMobile = false) =>
   isMobile || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE'
     ? ENEMY_DEBRIS_BUDGET.mobile
@@ -149,6 +248,10 @@ const PIR_C = [
   ...CLR('piranha_fin_', 1.72, 0.04, -0.45, 1, 0.55, 0.2, 13, 8.5, 1, 2, 1),
 ];
 
+/**
+ * Enemy structural damage and shatter specs keyed by archetype/variant key.
+ * @type {Readonly<Record<string, Readonly<EnemyDamageSpec>>>}
+ */
 export const ENEMY_DAMAGE_SPECS = Object.freeze({
   xfoil: S(false, 0.42, false, XFOIL_P, XFOIL_C),
   skimmer: S(true, 0, false, [], SKIM_C),
@@ -162,17 +265,34 @@ export const ENEMY_DAMAGE_SPECS = Object.freeze({
   cayman: makeSpiderSpec(),
 });
 
+/**
+ * Resolves the damage specification for an enemy slot (`wasp` selects toucan/macaw by `variant`).
+ * @param {Record<string, any> | null | undefined} e Enemy pool slot.
+ * @returns {Readonly<EnemyDamageSpec> | null}
+ */
 export const getEnemyDamageSpec = (e) =>
   !e
     ? null
     : e.kind === 'wasp'
       ? ENEMY_DAMAGE_SPECS[e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan']
       : ENEMY_DAMAGE_SPECS[e.kind] || null;
+
+/**
+ * Normalizes hitbox sub-part IDs (e.g. `leg_upper_2` -> `leg_2`) to structural part keys.
+ * @param {string | null | undefined} id Hitbox sub-part ID.
+ * @returns {string | null}
+ */
 export const resolveEnemyPartKey = (id) =>
   !id ? null : id.startsWith('leg_upper_') || id.startsWith('leg_lower_') ? `leg_${id.slice(-1)}` : id;
 
+/**
+ * Resets all structural damage, degradation multipliers, and agony timers on an enemy slot.
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {number} [maxHp=0] Maximum HP override (falls back to `e.maxHp` or 24).
+ * @returns {void}
+ */
 export function resetEnemyDamageState(e, maxHp = 0) {
-  e.maxHp = maxHp || e.maxHp || 24;
+  e.maxHp = maxHp || e.maxHp || DEFAULT_ENEMY_MAX_HP;
   e.detachedMask = e.scorch = e.agonyTimer = e.agonyDur = e.agonySparkTimer = 0;
   e.agonyVelX = e.agonyVelY = e.agonyVelZ = e.agonyRoll = e.agonyPitch = e.rollBias = 0;
   e.dmgVisualDirty = true;
@@ -181,6 +301,12 @@ export function resetEnemyDamageState(e, maxHp = 0) {
   if (!e.partDmg) e.partDmg = new Float32Array(8);
   else e.partDmg.fill(0);
 }
+
+/**
+ * Recomputes roll bias, fire-rate penalty, and jump-height penalty from `e.detachedMask`.
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @returns {void}
+ */
 export function recomputeEnemyDegradation(e) {
   const spec = getEnemyDamageSpec(e);
   if (!spec) return;
@@ -198,6 +324,8 @@ export function recomputeEnemyDegradation(e) {
   e.fireRateMul = clamp(1 + firePen, 1, 1.8);
   e.jumpHeightMul = clamp(1 - jumpPen, 0.25, 1);
 }
+
+/** @type {Readonly<EnemyPartSpec>[]} */
 const _detachedOut = [];
 function detachCascade(e, spec, partKey, out) {
   const part = spec.partMap[partKey];
@@ -207,11 +335,21 @@ function detachCascade(e, spec, partKey, out) {
   out.push(part);
   for (let i = 0; i < part.cascade.length; i++) detachCascade(e, spec, part.cascade[i], out);
 }
+
+/**
+ * Applies damage to a hit enemy sub-part and triggers threshold + cascade detachment.
+ * Reuses `out` (zero-GC, non-reentrant).
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {string | null | undefined} partId Hitbox part identifier.
+ * @param {number} dmg Damage applied to the part.
+ * @param {Readonly<EnemyPartSpec>[]} [out] Scratch output array.
+ * @returns {Readonly<EnemyPartSpec>[]} Newly detached parts.
+ */
 export function applyEnemyPartHit(e, partId, dmg, out = _detachedOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);
   if (!spec || dmg <= 0) return out;
-  e.scorch = clamp(1 - Math.max(0, e.hp) / Math.max(1, e.maxHp || 24), 0, 1);
+  e.scorch = clamp(1 - Math.max(0, e.hp) / Math.max(1, e.maxHp || DEFAULT_ENEMY_MAX_HP), 0, 1);
   e.dmgVisualDirty = true;
   const key = resolveEnemyPartKey(partId);
   const part = key ? spec.partMap[key] : null;
@@ -223,6 +361,14 @@ export function applyEnemyPartHit(e, partId, dmg, out = _detachedOut) {
   }
   return out;
 }
+
+/**
+ * Detaches the first still-attached sub-part during mid-agony breakup.
+ * Reuses `out` (zero-GC, non-reentrant).
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {Readonly<EnemyPartSpec>[]} [out] Scratch output array.
+ * @returns {Readonly<EnemyPartSpec>[]} Detached part(s) (empty if none left).
+ */
 export function shedOneAgonyPart(e, out = _detachedOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);
@@ -236,6 +382,17 @@ export function shedOneAgonyPart(e, out = _detachedOut) {
   }
   return out;
 }
+
+/**
+ * Decides whether a lethal hit sends an enemy into spiral agony or instant shatter.
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {Object} [ctx]
+ * @param {string} [ctx.cause='laser'] Kill cause (`'laser'`, `'nova'`, `'ram'`, `'instant'`).
+ * @param {string} [ctx.hitRole=HIT_ZONE_ROLE.BODY]
+ * @param {boolean} [ctx.homing=false]
+ * @param {number} [ctx.overkillDmg=0] Excess damage past 0 HP.
+ * @returns {string} Value from `ENEMY_DEATH_MODE`.
+ */
 export function resolveEnemyDeathMode(e, ctx = {}) {
   const spec = getEnemyDamageSpec(e);
   if (!spec || spec.surface || spec.agonySec <= 0) return ENEMY_DEATH_MODE.INSTANT_SHATTER;
@@ -246,10 +403,17 @@ export function resolveEnemyDeathMode(e, ctx = {}) {
     cause === 'instant' ||
     hitRole === HIT_ZONE_ROLE.WEAKPOINT ||
     homing ||
-    overkillDmg >= Math.max(1, e.maxHp || 24) * 0.5 ||
-    (e.currPos?.z ?? 0) >= -18;
+    overkillDmg >= Math.max(1, e.maxHp || DEFAULT_ENEMY_MAX_HP) * OVERKILL_SHATTER_RATIO ||
+    (e.currPos?.z ?? 0) >= INSTANT_SHATTER_Z;
   return instant ? ENEMY_DEATH_MODE.INSTANT_SHATTER : ENEMY_DEATH_MODE.AGONY;
 }
+
+/**
+ * Transitions an enemy slot into the spiral agony falling state.
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {number} [hitSide=0] Lateral hit sign determining spin direction.
+ * @returns {void}
+ */
 export function beginEnemyAgony(e, hitSide = 0) {
   const spec = getEnemyDamageSpec(e);
   const h = Boolean(spec?.heavy);
@@ -266,11 +430,22 @@ export function beginEnemyAgony(e, hitSide = 0) {
   e.agonyVelY = h ? -4.2 : -6.5;
   e.agonyVelZ = h ? 24 : 36;
 }
+
+/** @type {EnemyAgonyStepResult} */
 const _agonyStep = { detonate: false, spark: false, midShed: false };
+
+/**
+ * Advances agony kinematics by `dt` seconds. Reuses `out` (zero-GC, non-reentrant).
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {number} dt Timestep in seconds.
+ * @param {number} [floorY=0] Local corridor floor altitude in world units.
+ * @param {EnemyAgonyStepResult} [out] Scratch step flags output.
+ * @returns {EnemyAgonyStepResult}
+ */
 export function stepEnemyAgony(e, dt, floorY = 0, out = _agonyStep) {
   out.detonate = out.spark = out.midShed = false;
   e.agonyTimer -= dt;
-  e.agonyVelY -= 16.5 * dt;
+  e.agonyVelY -= AGONY_GRAVITY * dt;
   e.currPos.x += e.agonyVelX * dt;
   e.currPos.y += e.agonyVelY * dt;
   e.currPos.z += e.agonyVelZ * dt;
@@ -278,15 +453,27 @@ export function stepEnemyAgony(e, dt, floorY = 0, out = _agonyStep) {
   e.agonyRoll += e.agonySpinDir * (spec?.heavy ? 4.8 : 9.2) * dt;
   e.agonyPitch = clamp(e.agonyPitch - 1.8 * dt, -0.85, 0.35);
   if ((e.agonySparkTimer -= dt) <= 0) {
-    e.agonySparkTimer = 0.11;
+    e.agonySparkTimer = AGONY_SPARK_INTERVAL_SEC;
     out.spark = true;
   }
   if (spec?.heavy && !e.agonyMidShedDone && e.agonyTimer <= e.agonyDur * 0.5)
     e.agonyMidShedDone = out.midShed = true;
-  if (e.agonyTimer <= 0 || e.currPos.y <= floorY + 0.6 || e.currPos.z > 10) out.detonate = true;
+  if (e.agonyTimer <= 0 || e.currPos.y <= floorY + AGONY_FLOOR_CLEARANCE || e.currPos.z > AGONY_DESPAWN_Z)
+    out.detonate = true;
   return out;
 }
+
+/** @type {Readonly<EnemyDeathChunkSpec>[]} */
 const _chunksOut = [];
+
+/**
+ * Collects up to `maxCount` remaining intact chunks ordered by priority (0 -> 2).
+ * Reuses `out` (zero-GC, non-reentrant).
+ * @param {Record<string, any>} e Enemy pool slot.
+ * @param {number} [maxCount=6] Maximum debris chunks allowed by budget.
+ * @param {Readonly<EnemyDeathChunkSpec>[]} [out] Scratch output array.
+ * @returns {Readonly<EnemyDeathChunkSpec>[]}
+ */
 export function collectEnemyDeathChunks(e, maxCount = 6, out = _chunksOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);

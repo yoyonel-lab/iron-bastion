@@ -1,3 +1,5 @@
+// @ts-check
+/** WebAudio graph lifecycle, buses, reverb/delay, preset switching, volumes, and voice pooling. */
 import { clamp } from '../core/math.js';
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { resetSoundBankBuffers } from './bgmSoundBank.js';
@@ -28,10 +30,31 @@ import {
   toAudioBuffer,
 } from './audioSynthPrimitives.js';
 
-/** WebAudio graph lifecycle, buses, reverb/delay, preset switching, volumes, and voice pooling. */
+/** @typedef {import('./audioSynthPrimitives.js').SoundEngineContext} SoundEngineContext */
+/** @typedef {import('./audioSynthPrimitives.js').BgmScoreState} BgmScoreState */
+/** @typedef {import('./audioSynthPrimitives.js').BgmTrackMix} BgmTrackMix */
+
+const DEFAULT_SAMPLE_RATE = 48000;
+const DEFAULT_MAX_VOICES = 32;
+const VOICE_BUS_THRESHOLD_RATIO = 0.6;
+const VOICE_STEAL_FADE_SEC = 0.012;
+const VOICE_STEAL_DISCONNECT_MS = 25;
+const ENGINE_IDLE_STOP_MS = 350;
+const REVERB_ATTACH_DELAY_MS = 16;
+const MASTER_GAIN_SCALE = 0.62;
+const BGM_GAIN_SCALE = 0.85;
+const COMMS_GAIN_SCALE = 1.15;
+const REVERB_CONNECT_THRESHOLD = 0.001;
+
+/**
+ * Mixin methods mounted on `SoundEngine.prototype` managing the WebAudio node graph,
+ * `MOBILE`/`DESKTOP` preset rebuilds, master/sub/comms/BGM buses, voice-stealing, and runtime stats.
+ * @type {Record<string, any> & ThisType<SoundEngineContext>}
+ */
 export const AUDIO_GRAPH_METHODS = {
+  /** @param {number} durSec */
   _buildNoiseAndPercussionBuffers(durSec) {
-    const sr = this.ctx.sampleRate || 48000,
+    const sr = this.ctx.sampleRate || DEFAULT_SAMPLE_RATE,
       pre = this._prebaked?.sr === sr ? this._prebaked : null;
     const lasers = pre?.lasers || synthesizeLaserVariantsData(sr);
     this.noiseBuffer = toAudioBuffer(
@@ -63,6 +86,11 @@ export const AUDIO_GRAPH_METHODS = {
             null;
     }
   },
+  /**
+   * @param {number} ratio
+   * @param {number} attack
+   * @param {number} release
+   */
   _buildCoreBuses(ratio, attack, release) {
     const c = this.ctx,
       comp = lockNodeChannels(c.createDynamicsCompressor(), 2);
@@ -94,6 +122,11 @@ export const AUDIO_GRAPH_METHODS = {
     this.masterLimiter = typeof c.createWaveShaper === 'function' ? mkShaper(c, getMasterLimiterCurve(), 2) : null;
     chainNodes(comp, this.masterLimiter, this.master, c.destination);
   },
+  /**
+   * @param {BgmTrackMix} tr
+   * @param {GainNode} gainNode
+   * @param {StereoPannerNode} panNode
+   */
   _connectTrackFormant(tr, gainNode, panNode) {
     if (tr.kind !== 'strings' && tr.kind !== 'lead_strings' && tr.kind !== 'trumpet')
       return void gainNode.connect(panNode);
@@ -104,6 +137,7 @@ export const AUDIO_GRAPH_METHODS = {
     tr.formantNode = fm;
     chainNodes(gainNode, fm, panNode);
   },
+  /** @param {BgmScoreState} st */
   _ensureScoreTrackBuses(st) {
     if (!st || !this.ctx || st._busesReady) return;
     for (const tr of st.trackMix) {
@@ -116,6 +150,10 @@ export const AUDIO_GRAPH_METHODS = {
     }
     st._busesReady = true;
   },
+  /**
+   * @param {BgmScoreState} st
+   * @param {boolean} connected
+   */
   _setScoreBusConnected(st, connected) {
     if (!st || !this.bgmDuckGain) return;
     if (connected) this._ensureScoreTrackBuses(st);
@@ -129,7 +167,7 @@ export const AUDIO_GRAPH_METHODS = {
   },
   _initDesktopReverbAndDelay() {
     const c = this.ctx,
-      sr = c.sampleRate || 48000,
+      sr = c.sampleRate || DEFAULT_SAMPLE_RATE,
       irSec = this._resolveReverbDurationSec();
     const convolver = lockNodeChannels(c.createConvolver(), 2),
       revLpf = mkFilter(c, 'lowpass', 4600, null, 2);
@@ -169,8 +207,9 @@ export const AUDIO_GRAPH_METHODS = {
       irBuf.getChannelData(1).set(ch[1]);
       convolver.buffer = irBuf;
       this._prebaked = null;
-    }, 16);
+    }, REVERB_ATTACH_DELAY_MS);
   },
+  /** @param {boolean} isMobile */
   _initPresetGraph(isMobile) {
     if (isMobile) {
       this._buildNoiseAndPercussionBuffers(1.0);
@@ -194,6 +233,13 @@ export const AUDIO_GRAPH_METHODS = {
     this._initDesktopReverbAndDelay();
     if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
   },
+  /**
+   * @param {string | null} wave
+   * @param {OscillatorType} fallback
+   * @param {number} freq
+   * @param {AudioNode | null} dest
+   * @returns {OscillatorNode}
+   */
   _startEngineOsc(wave, fallback, freq, dest) {
     const osc = this.ctx.createOscillator();
     if (wave) applyWave(osc, this.waves?.[wave], fallback);
@@ -260,6 +306,7 @@ export const AUDIO_GRAPH_METHODS = {
   _getScoreStates() {
     return SCORE_STATE_PROPS.map((p) => this[p]);
   },
+  /** @param {boolean} clearBuses */
   _resetScoreStates(clearBuses) {
     for (const st of this._getScoreStates()) {
       st.loopStart = null;
@@ -309,6 +356,7 @@ export const AUDIO_GRAPH_METHODS = {
     this.ctx = null;
     this._resetContextClocksAndNodes();
   },
+  /** Remove lifecycle listeners, stop engine sources, and close the active `AudioContext`. */
   dispose() {
     if (this._visBound && this._onVisibilityChange && typeof document !== 'undefined')
       document.removeEventListener?.('visibilitychange', this._onVisibilityChange);
@@ -318,6 +366,10 @@ export const AUDIO_GRAPH_METHODS = {
     this._onVisibilityChange = this._onDeviceChange = this._prebaked = null;
     this._teardownContext();
   },
+  /**
+   * Rebuild the WebAudio graph when switching between `MOBILE` and `DESKTOP` presets.
+   * @returns {boolean} `true` if a live context was torn down and re-initialized.
+   */
   syncPresetGraph() {
     const nextPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
     if (!this.ctx || this._graphPreset === nextPreset) return false;
@@ -325,6 +377,7 @@ export const AUDIO_GRAPH_METHODS = {
     this.init();
     return true;
   },
+  /** @param {boolean} isMobile */
   _initEngineBuses(isMobile) {
     this.engineFilter = mkFilter(this.ctx, 'lowpass', isMobile ? 240 : 220, isMobile ? 1.6 : 2.1, 1);
     this.engineGain = mkGain(this.ctx, 0, 1);
@@ -336,12 +389,13 @@ export const AUDIO_GRAPH_METHODS = {
     }
     this._startEngineSources();
   },
+  /** Create (or resume) the WebAudio `AudioContext`, buses, procedural buffers, and engine oscillators. */
   init() {
     if (this.ctx) {
       if (!this.muted && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       return;
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
     if (!AC) return;
     try {
       const isMobile = this.settings.preset === 'MOBILE';
@@ -363,6 +417,7 @@ export const AUDIO_GRAPH_METHODS = {
       console.warn('[SoundEngine] init failed:', err);
     }
   },
+  /** Apply current master, SFX, sub-bass, reverb/delay sends, BGM, and comms gains to the live graph. */
   applyVolumes() {
     if (!this.ctx || !this.master) return;
     if (this.muted && this.ctx.state === 'running') this.ctx.suspend?.().catch(() => {});
@@ -370,20 +425,26 @@ export const AUDIO_GRAPH_METHODS = {
     const v = (val, def) => (Number.isFinite(val) ? val : def),
       volSfx = v(this.settings.volSfx, 0.9);
     const revMix = this.settings.sfxReverbMix ?? 0.22;
-    this.master.gain.value = this.muted ? 0 : v(this.settings.volMaster, 0.85) * 0.62;
+    this.master.gain.value = this.muted ? 0 : v(this.settings.volMaster, 0.85) * MASTER_GAIN_SCALE;
     this.sfxGain.gain.value = volSfx;
     if (this.subGain) this.subGain.gain.value = volSfx * (this.settings.sfxSubGain ?? 0.95);
     if (this.reverbSend) this.reverbSend.gain.value = revMix;
-    if (this.convolver && this.revLpf && this.comp && revMix > 0.001 !== this.convolverConnected) {
-      const op = revMix > 0.001 ? 'connect' : 'disconnect';
+    if (
+      this.convolver &&
+      this.revLpf &&
+      this.comp &&
+      revMix > REVERB_CONNECT_THRESHOLD !== this.convolverConnected
+    ) {
+      const op = revMix > REVERB_CONNECT_THRESHOLD ? 'connect' : 'disconnect';
       this.revLpf[op](this.convolver);
       this.convolver[op](this.comp);
-      this.convolverConnected = revMix > 0.001;
+      this.convolverConnected = revMix > REVERB_CONNECT_THRESHOLD;
     }
     if (this.delaySend) this.delaySend.gain.value = this.settings.sfxDelayMix ?? 0.14;
-    this.bgmGain.gain.value = this.bgmEnabled ? v(this.settings.volBgm, 0.85) * 0.85 : 0;
-    this.commsGain.gain.value = v(this.settings.volComms, 0.85) * 1.15;
+    this.bgmGain.gain.value = this.bgmEnabled ? v(this.settings.volBgm, 0.85) * BGM_GAIN_SCALE : 0;
+    this.commsGain.gain.value = v(this.settings.volComms, 0.85) * COMMS_GAIN_SCALE;
   },
+  /** @param {number} now */
   _pruneVoices(now) {
     pruneGreater(this.voiceEndTimes, now);
     pruneGreater(this.bgmVoiceEndTimes, now);
@@ -395,6 +456,11 @@ export const AUDIO_GRAPH_METHODS = {
     }
     this._voiceMeta.length = w;
   },
+  /**
+   * @param {number} now
+   * @param {boolean} critical
+   * @returns {boolean}
+   */
   _tryStealOldestVoice(now, critical) {
     let idx = this._voiceMeta.findIndex((m) => !m.critical && m.gainNode);
     if (idx < 0) idx = this._voiceMeta.findIndex((m) => !m.critical);
@@ -406,7 +472,10 @@ export const AUDIO_GRAPH_METHODS = {
     if (stolen?.gainNode) {
       const g = stolen.gainNode.gain;
       if (g?.linearRampToValueAtTime)
-        (rampLinear(g, now, 0, 0.012), setTimeout(() => disconnectSafe(stolen.gainNode), 25)?.unref?.());
+        (rampLinear(g, now, 0, VOICE_STEAL_FADE_SEC),
+          /** @type {any} */ (
+            setTimeout(() => disconnectSafe(stolen.gainNode), VOICE_STEAL_DISCONNECT_MS)
+          )?.unref?.());
       else (g?.setValueAtTime?.(0, now), disconnectSafe(stolen.gainNode));
       this.stolenVoices++;
     }
@@ -416,6 +485,7 @@ export const AUDIO_GRAPH_METHODS = {
   _sfxOut() {
     return this._currentVoiceBus || this._currentVoiceDest || this.sfxGain;
   },
+  /** @param {boolean} [critical=false] */
   _canSpawnVoice(critical = false) {
     this._currentVoiceBus = this._currentVoiceDest = null;
     this._pendingVoiceCritical = Boolean(critical);
@@ -426,19 +496,25 @@ export const AUDIO_GRAPH_METHODS = {
     }
     const now = this.ctx.currentTime;
     this._pruneVoices(now);
-    if (this.voiceEndTimes.length >= (this.settings.audioMaxVoices ?? 32)) {
+    if (this.voiceEndTimes.length >= (this.settings.audioMaxVoices ?? DEFAULT_MAX_VOICES)) {
       if (this._tryStealOldestVoice(now, Boolean(critical))) return true;
       this.droppedVoices++;
       return false;
     }
     return true;
   },
+  /**
+   * @param {number} stopTime
+   * @param {AudioNode | null} [dest=this.sfxGain]
+   */
   _trackVoice(stopTime, dest = this.sfxGain) {
     if (!this.ctx) return;
     this._pruneVoices(this.ctx.currentTime);
-    const cap = this.settings.audioMaxVoices ?? 32;
+    const cap = this.settings.audioMaxVoices ?? DEFAULT_MAX_VOICES;
     const bus =
-      this.voiceEndTimes.length >= Math.floor(cap * 0.6) && this.ctx.createGain ? this.ctx.createGain() : null;
+      this.voiceEndTimes.length >= Math.floor(cap * VOICE_BUS_THRESHOLD_RATIO) && this.ctx.createGain
+        ? this.ctx.createGain()
+        : null;
     if (bus && dest) bus.connect?.(dest);
     this._currentVoiceBus = bus;
     this._currentVoiceDest = dest;
@@ -446,6 +522,10 @@ export const AUDIO_GRAPH_METHODS = {
     this._voiceMeta.push({ endAt: stopTime, critical: this._pendingVoiceCritical, gainNode: bus });
     if (this.voiceEndTimes.length > this.peakVoices) this.peakVoices = this.voiceEndTimes.length;
   },
+  /**
+   * Return live WebAudio diagnostics (context state, latency, voice counts, steals/drops, PCM & prebaked bytes).
+   * @returns {Record<string, any>} Audio telemetry snapshot.
+   */
   getStats() {
     const hasCtx = Boolean(this.ctx),
       now = hasCtx ? this.ctx.currentTime : 0,
@@ -480,7 +560,7 @@ export const AUDIO_GRAPH_METHODS = {
       activeVoices: hasCtx ? this.voiceEndTimes.length : 0,
     };
     const c = {
-      maxVoices: this.settings.audioMaxVoices ?? 32,
+      maxVoices: this.settings.audioMaxVoices ?? DEFAULT_MAX_VOICES,
       peakVoices: this.peakVoices,
       droppedVoices: this.droppedVoices,
       stolenVoices: this.stolenVoices,
@@ -505,6 +585,12 @@ export const AUDIO_GRAPH_METHODS = {
       duckActive: hasCtx && now < this.duckUntil,
     });
   },
+  /**
+   * Duck BGM and thruster buses temporarily for loud explosions, beams, or comms lines.
+   * @param {number} [factor=0.42] Linear duck gain target (`0.15..1`).
+   * @param {number} [holdSec=0.14] Hold duration in seconds.
+   * @param {number} [relSec=0.35] Exponential release duration in seconds.
+   */
   _duckMix(factor = 0.42, holdSec = 0.14, relSec = 0.35) {
     if (!this.ctx || !this.bgmDuckGain || this.settings.audioDucking === false) return;
     const t = this.ctx.currentTime,
@@ -517,16 +603,25 @@ export const AUDIO_GRAPH_METHODS = {
     g.exponentialRampToValueAtTime(1, endAt);
     if (this.engineGain) (setParamTargetSafe(this.engineGain.gain, 0.008, t, 0.02), (this._lastDucked = true));
   },
+  /**
+   * Toggle master audio mute and synchronize context/bus gains.
+   * @returns {boolean} `true` when unmuted (`!muted`), `false` when muted.
+   */
   toggleMute() {
     this.muted = !this.muted;
     this.applyVolumes();
     return !this.muted;
   },
+  /**
+   * Toggle background music playback gain.
+   * @returns {boolean} Updated `bgmEnabled` state.
+   */
   toggleBgm() {
     this.bgmEnabled = !this.bgmEnabled;
     this.applyVolumes();
     return this.bgmEnabled;
   },
+  /** Ramp engine/jet gains to zero and schedule idle oscillator shutdown after `350 ms`. */
   silenceEngine() {
     if (!this.ctx || !this.engineGain) return;
     const t = this.ctx.currentTime;
@@ -535,10 +630,18 @@ export const AUDIO_GRAPH_METHODS = {
     this._lastBoostAmt = null;
     this._lastPaused = true;
     if (this._engineRunning && !this._engineIdleTimer) {
-      this._engineIdleTimer = setTimeout(() => ((this._engineIdleTimer = null), this._stopEngineSources()), 350);
-      this._engineIdleTimer?.unref?.();
+      this._engineIdleTimer = setTimeout(
+        () => ((this._engineIdleTimer = null), this._stopEngineSources()),
+        ENGINE_IDLE_STOP_MS
+      );
+      /** @type {any} */ (this._engineIdleTimer)?.unref?.();
     }
   },
+  /**
+   * Duck BGM volume during pause and flush active BGM voices when pausing.
+   * @param {boolean} active `true` when paused, `false` when resumed.
+   * @returns {boolean} `true` if the live context accepted the duck change.
+   */
   setPauseDuck(active) {
     const gp = this.bgmDuckGain?.gain;
     if (!this.ctx || !gp) return false;

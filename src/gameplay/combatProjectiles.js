@@ -1,9 +1,37 @@
+// @ts-check
+/**
+ * Player/enemy projectile spawning, homing lock-on acquisition, steering, and culling.
+ * @module gameplay/combatProjectiles
+ */
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+
+/** Player primary laser velocity, cooldown, lifetime, and damage tiers. */
+const PLAYER_LASER_SPEED = 198;
+const PLAYER_LASER_LIFE_SEC = 1.15;
+const PLAYER_LASER_COOLDOWN_SEC = 0.105;
+const PLAYER_LASER_DAMAGE_BASE = 12;
+const PLAYER_LASER_DAMAGE_HYPER = 16;
+/** Homing lock-on bolt speed, steering rate, damage, lifetime, and lock thresholds. */
+const HOMING_BOLT_SPEED = 135;
+const HOMING_STEER_SPEED = 145;
+const HOMING_BOLT_DAMAGE = 48;
+const HOMING_BOLT_LIFE_SEC = 2.2;
+const HOMING_TURN_RATE = 9.5;
+const LOCK_SEARCH_MAX_DIST_XY = 34;
+const DEFAULT_LOCK_CHARGE_SEC = 0.22;
+/** Default enemy projectile damage and lifetime, plus corridor Z culling bounds. */
+const ENEMY_BOLT_DAMAGE = 11;
+const ENEMY_BOLT_LIFE_SEC = 3.2;
+const PROJECTILE_DESPAWN_MAX_Z = 16;
+const PROJECTILE_DESPAWN_MIN_Z = -200;
+/** Audio stereo pan normalization width and cap. */
+const PAN_HALF_WIDTH = 18;
+const MAX_AUDIO_PAN = 0.85;
 
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -28,6 +56,32 @@ const laserOffsets = (tier, perf) =>
         (perf && !perf.leftCannonOnline ? 0 : 2) | (perf && !perf.rightCannonOnline ? 0 : 1)
       ];
 
+/**
+ * Projectile subsystem API.
+ * @typedef {Object} CombatProjectiles
+ * @property {(h: { resolvePlayerHitEnemies: (p: any) => boolean, resolvePlayerHitBoss: (p: any) => boolean }) => void} bindProjectileHooks
+ * @property {() => void} spawnPlayerLaser
+ * @property {(targetObj: Record<string, any> | null) => void} spawnHomingBolt
+ * @property {() => void} releaseHomingLock
+ * @property {(fromPos: THREE.Vector3, dirVec: THREE.Vector3, speed?: number, silent?: boolean) => void} spawnEnemyBolt
+ * @property {(dt: number) => void} stepWeaponsAndLock
+ * @property {(dt: number) => void} stepProjectiles
+ * @property {() => void} resetProjectileState
+ */
+
+/**
+ * Acquires and initializes a pooled bolt slot with geometry, material, pose, and combat metadata.
+ * @param {Record<string, any>} projectilePool Arena projectile pool.
+ * @param {{ geo: THREE.BufferGeometry, mat: THREE.Material }} v Bolt mesh variant.
+ * @param {THREE.Vector3} pos Spawn world position.
+ * @param {boolean} fromPlayer `true` for player bolts, `false` for enemy/ricochet bolts.
+ * @param {boolean} isRicochet Cosmetic armor-deflection bolt (skips collision checks).
+ * @param {boolean} homing Whether bolt steers toward `target`.
+ * @param {Record<string, any> | null} target Locked target slot or boss proxy.
+ * @param {number} damage Damage dealt on hit.
+ * @param {number} life Lifetime in seconds.
+ * @returns {Record<string, any>} Initialized projectile pool slot.
+ */
 export function acquireBolt(projectilePool, v, pos, fromPlayer, isRicochet, homing, target, damage, life) {
   const p = projectilePool.acquire();
   p.mesh.geometry = v.geo;
@@ -47,6 +101,11 @@ export function acquireBolt(projectilePool, v, pos, fromPlayer, isRicochet, homi
   return p;
 }
 
+/**
+ * Creates the weapons, lock-on targeting, and projectile stepping subsystem.
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any>, physicsEngine: Record<string, any>, getActiveBoss: () => any, damagePlayer: import('./combatPlayerDamage.js').DamagePlayerFn }} cfg
+ * @returns {CombatProjectiles}
+ */
 export function createCombatProjectiles({
   state,
   kin,
@@ -62,7 +121,7 @@ export function createCombatProjectiles({
   let hitEnemies = null;
   let hitBoss = null;
 
-  const pan = (x, cap = 0.85) => clamp((x - kin.shipPos.x) / 18, -cap, cap);
+  const pan = (x, cap = MAX_AUDIO_PAN) => clamp((x - kin.shipPos.x) / PAN_HALF_WIDTH, -cap, cap);
 
   function bindProjectileHooks(h) {
     hitEnemies = h.resolvePlayerHitEnemies;
@@ -76,7 +135,7 @@ export function createCombatProjectiles({
       .normalize();
     const offsets = laserOffsets(state.weaponTier, state.shipDamage?.perf);
     const v = state.weaponTier >= 3 ? boltVariants.hyper : boltVariants.single;
-    const dmg = state.weaponTier >= 3 ? 16 : 12;
+    const dmg = state.weaponTier >= 3 ? PLAYER_LASER_DAMAGE_HYPER : PLAYER_LASER_DAMAGE_BASE;
     _qShip.setFromEuler(_euler.set(0, 0, kin.bank || 0, 'YXZ')).multiply(kin.currRollQuat);
     for (let i = 0; i < offsets.length; i++) {
       const p = acquireBolt(
@@ -88,12 +147,12 @@ export function createCombatProjectiles({
         false,
         null,
         dmg,
-        1.15
+        PLAYER_LASER_LIFE_SEC
       );
       p.mesh.quaternion.setFromUnitVectors(_negZ, _vDir);
-      p.vel.copy(_vDir).multiplyScalar(198);
+      p.vel.copy(_vDir).multiplyScalar(PLAYER_LASER_SPEED);
     }
-    outbox.emit(SIM_EVENT.AUDIO_LASER, state.weaponTier, clamp(kin.shipPos.x / 18, -1, 1));
+    outbox.emit(SIM_EVENT.AUDIO_LASER, state.weaponTier, clamp(kin.shipPos.x / PAN_HALF_WIDTH, -1, 1));
   }
 
   function spawnHomingBolt(targetObj) {
@@ -106,11 +165,11 @@ export function createCombatProjectiles({
       false,
       true,
       targetObj,
-      48,
-      2.2
+      HOMING_BOLT_DAMAGE,
+      HOMING_BOLT_LIFE_SEC
     );
     p.mesh.quaternion.identity();
-    p.vel.set(0, 0, -135);
+    p.vel.set(0, 0, -HOMING_BOLT_SPEED);
     outbox.emit(SIM_EVENT.AUDIO_HOMING);
   }
 
@@ -124,7 +183,17 @@ export function createCombatProjectiles({
   }
 
   function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false) {
-    const p = acquireBolt(projectilePool, boltVariants.enemy, fromPos, false, false, false, null, 11, 3.2);
+    const p = acquireBolt(
+      projectilePool,
+      boltVariants.enemy,
+      fromPos,
+      false,
+      false,
+      false,
+      null,
+      ENEMY_BOLT_DAMAGE,
+      ENEMY_BOLT_LIFE_SEC
+    );
     p.mesh.quaternion.identity();
     p.vel.copy(dirVec).normalize().multiplyScalar(speed);
     p.fromBoss = getStateCaps(state.fsm.current).phase === 2;
@@ -133,7 +202,7 @@ export function createCombatProjectiles({
 
   function findClosestScreenEnemy() {
     let best = null;
-    let bestScore = 34;
+    let bestScore = LOCK_SEARCH_MAX_DIST_XY;
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
       for (let i = 0; i < pool.activeCount; i++) {
@@ -174,12 +243,15 @@ export function createCombatProjectiles({
       state.fireHoldTime += dt;
       if (state.fireCooldown <= 0) {
         spawnPlayerLaser();
-        state.fireCooldown = 0.105;
+        state.fireCooldown = PLAYER_LASER_COOLDOWN_SEC;
       }
     }
     if (!state.rmbHeld) return;
     state.rmbHoldTime += dt;
-    if (state.rmbHoldTime >= (state.shipDamage?.perf?.lockChargeSec ?? 0.22) && !state.lockedTarget) {
+    if (
+      state.rmbHoldTime >= (state.shipDamage?.perf?.lockChargeSec ?? DEFAULT_LOCK_CHARGE_SEC) &&
+      !state.lockedTarget
+    ) {
       const best = findLockTarget();
       if (best) {
         state.lockedTarget = best;
@@ -195,13 +267,20 @@ export function createCombatProjectiles({
     if (p.target.isBossGen) (p.target.gen.dome || p.target.gen.group).getWorldPosition(_vA);
     else if (p.target.isBossCore) getActiveBoss().bridgeCoreGroup.getWorldPosition(_vA);
     else _vA.copy(p.target.currPos);
-    p.vel.lerp(_vA.sub(p.currPos).normalize().multiplyScalar(145), 1 - Math.exp(-9.5 * dt));
+    p.vel.lerp(
+      _vA.sub(p.currPos).normalize().multiplyScalar(HOMING_STEER_SPEED),
+      1 - Math.exp(-HOMING_TURN_RATE * dt)
+    );
   }
 
   function stepProjectiles(dt) {
     for (let i = projectilePool.activeCount - 1; i >= 0; i--) {
       const p = projectilePool.slots[projectilePool.activeIndices[i]];
-      if ((p.life -= dt) <= 0 || p.currPos.z > 16 || p.currPos.z < -200) {
+      if (
+        (p.life -= dt) <= 0 ||
+        p.currPos.z > PROJECTILE_DESPAWN_MAX_Z ||
+        p.currPos.z < PROJECTILE_DESPAWN_MIN_Z
+      ) {
         projectilePool.releaseSlotIndex(p.poolIdx);
         continue;
       }

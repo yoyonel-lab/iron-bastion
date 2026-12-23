@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Combat VFX emission: fireballs, armor ricochets, water splashes, smoke/sparks, and footprint probes.
+ * @module gameplay/combatVfx
+ */
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { nextVfxRandom } from '../core/rng.js';
@@ -9,29 +14,78 @@ import { forEachEnemyHitbox } from '../physics/enemyHitboxes.js';
 import { SHIP_PART_SPECS } from './shipDamage.js';
 import { acquireBolt } from './combatProjectiles.js';
 
+/** Spatial audio stereo pan normalization width and cap. */
+const PAN_HALF_WIDTH = 18;
+const MAX_AUDIO_PAN = 0.85;
+/** Minimum cooldown in seconds between splash audio events and blast-induced water splashes. */
+const SPLASH_AUDIO_COOLDOWN_SEC = 0.07;
+const BLAST_SPLASH_COOLDOWN_SEC = 0.08;
+/** Splash Z visibility window and maximum blast height above water for shockwave splash. */
+const SPLASH_MIN_Z = -170;
+const SPLASH_MAX_Z = 24;
+const BLAST_SPLASH_MAX_ALTITUDE = 6.5;
+/** Fireball and ricochet lifetimes in seconds. */
+const FIREBALL_LIFE_BIG_SEC = 1.35;
+const FIREBALL_LIFE_NORMAL_SEC = 0.88;
+const FIREBALL_LIFE_SILENT_SEC = 0.32;
+const RICOCHET_LIFE_SEC = 0.24;
+const RICOCHET_BOLT_LIFE_SEC = 0.17;
+
 const _vDir = new THREE.Vector3();
 const _qShip = new THREE.Quaternion();
 const _mat4 = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const _negZ = new THREE.Vector3(0, 0, -1);
 
+/**
+ * Combat VFX subsystem API.
+ * @typedef {Object} CombatVfx
+ * @property {(x: number, cap?: number) => number} pan
+ * @property {(pos: THREE.Vector3, size: number, growRate: number, life: number, heat: number, alphaMul: number, vy: number, spread: number, vz?: number) => void} emitSmoke
+ * @property {(pos: THREE.Vector3, n: number, speed: number, upward: number, life: number, length: number, width: number, hot: boolean, jitter?: number, inheritVel?: THREE.Vector3 | null) => void} emitSparks
+ * @property {(partId: import('./shipDamage.js').ShipPartId, out: THREE.Vector3) => THREE.Vector3} computePartWorldPos
+ * @property {(e: Record<string, any>, pos: THREE.Vector3, out: { hx: number, hz: number }) => { hx: number, hz: number }} measureEnemyFootprint
+ * @property {(x: number, y: number, z: number, dens?: number, vy?: number, hx?: number, hz?: number, tag?: string) => void} splash
+ * @property {(pos: THREE.Vector3, sc?: number, big?: boolean, silent?: boolean, inheritVel?: THREE.Vector3 | null, palette?: number) => void} spawnFireball
+ * @property {(pos: THREE.Vector3) => void} spawnRicochet
+ * @property {(dt: number) => void} stepFireballs
+ * @property {() => void} resetVfxState
+ */
+
 const detFrac = (seed) => {
   const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
 };
 
+/**
+ * Copies `pos` into `o.currPos`, `o.prevPos`, and `o.mesh.position` (zero-GC spawn helper).
+ * @param {Record<string, any>} o Pooled entity slot with `currPos`, `prevPos`, and `mesh`.
+ * @param {THREE.Vector3} pos World position.
+ * @returns {void}
+ */
 export const copyPos = (o, pos) => {
   o.currPos.copy(pos);
   o.prevPos.copy(pos);
   o.mesh.position.copy(pos);
 };
 
+/**
+ * Copies `q` into `o.currQuat`, `o.prevQuat`, and `o.mesh.quaternion` (zero-GC spawn helper).
+ * @param {Record<string, any>} o Pooled entity slot with `currQuat`, `prevQuat`, and `mesh`.
+ * @param {THREE.Quaternion} q Orientation quaternion.
+ * @returns {void}
+ */
 export const copyQuat = (o, q) => {
   o.currQuat.copy(q);
   o.prevQuat.copy(q);
   o.mesh.quaternion.copy(q);
 };
 
+/**
+ * Creates the combat VFX emitter/stepper bound to fireball, projectile, and pyro pools.
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any> }} cfg
+ * @returns {CombatVfx}
+ */
 export function createCombatVfx({ state, kin, arenas, outbox }) {
   const { projectilePool, fireballPool, boltVariants } = arenas;
   const { emitPyroSparks = null, emitPyroSmoke = null } = arenas;
@@ -39,7 +93,7 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
   let lastBlastSplashAt = -10;
   const _fpHalf = [0, 0, 0];
 
-  const pan = (x, cap = 0.85) => clamp((x - kin.shipPos.x) / 18, -cap, cap);
+  const pan = (x, cap = MAX_AUDIO_PAN) => clamp((x - kin.shipPos.x) / PAN_HALF_WIDTH, -cap, cap);
   const emitSmoke = (pos, size, growRate, life, heat, alphaMul, vy, spread, vz) =>
     emitPyroSmoke?.(
       pos,
@@ -89,15 +143,15 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
 
   function splash(x, y, z, dens = 1, vy = 16, hx = 0.8, hz = 0.8, tag = '') {
     if (
-      z < -170 ||
-      z > 24 ||
+      z < SPLASH_MIN_Z ||
+      z > SPLASH_MAX_Z ||
       !isOverWater(x, z - (state.worldScrollZ || 0), state.level || 1, state.jungleMix || 0)
     )
       return;
     const prof = computeSplashProfile(Math.sqrt(Math.max(0.04, hx * hz)), vy, dens);
     outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, x, y, z, prof.width, tag, '', '', prof.height, hx, hz);
     const now = state.simTime || 0;
-    if (now - lastSplashAudioAt >= 0.07) {
+    if (now - lastSplashAudioAt >= SPLASH_AUDIO_COOLDOWN_SEC) {
       lastSplashAudioAt = now;
       const dist = Math.hypot(x - kin.shipPos.x, y - kin.shipPos.y, z - kin.shipPos.z);
       outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, pan(x, 1), dist, clamp(prof.width / 2.2, 0.35, 3.6));
@@ -175,10 +229,14 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
 
   function emitBlastSplash(pos, sc, big) {
     const wy = state.plateauY || 0;
-    if (pos.y >= wy + 6.5 || (!big && state.simTime - lastBlastSplashAt < 0.08)) return;
+    if (
+      pos.y >= wy + BLAST_SPLASH_MAX_ALTITUDE ||
+      (!big && state.simTime - lastBlastSplashAt < BLAST_SPLASH_COOLDOWN_SEC)
+    )
+      return;
     if (!isOverWater(pos.x, pos.z - (state.worldScrollZ || 0), state.level || 1, state.jungleMix || 0)) return;
     lastBlastSplashAt = state.simTime;
-    const prox = clamp(1 - Math.max(0, pos.y - wy) / 6.5, 0.25, 1.0);
+    const prox = clamp(1 - Math.max(0, pos.y - wy) / BLAST_SPLASH_MAX_ALTITUDE, 0.25, 1.0);
     const fp = clamp(sc * (big ? 2.1 : 1.4), 1.0, 5.2);
     splash(pos.x, wy, pos.z, clamp(0.85 + prox * 0.45, 0.9, 1.3), 16 + sc * 4, fp, fp, 'explosion');
   }
@@ -192,7 +250,7 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
   }
 
   function spawnFireball(pos, sc = 1.0, big = false, silent = false, inheritVel = null, palette = 0) {
-    const life = big ? 1.35 : silent ? 0.32 : 0.88;
+    const life = big ? FIREBALL_LIFE_BIG_SEC : silent ? FIREBALL_LIFE_SILENT_SEC : FIREBALL_LIFE_NORMAL_SEC;
     const f = initFb(pos, sc, false, silent, life, 0, silent ? 0.72 : 1, silent ? 0 : 0.92);
     f.palette = palette;
     f.puffCount = Math.min(f.puffs.length, big ? 10 : silent ? 2 : 6);
@@ -209,7 +267,7 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
   }
 
   function spawnRicochet(pos) {
-    const f = initFb(pos, 0.32, true, false, 0.24, 3, 0.95, 0.85);
+    const f = initFb(pos, 0.32, true, false, RICOCHET_LIFE_SEC, 3, 0.95, 0.85);
     emitSparks(pos, 14, 26, 6, 0.38, 0.85, 0.09, false, 0.15);
     for (let i = 0; i < f.puffs.length; i++) {
       const pf = f.puffs[i];
@@ -230,7 +288,17 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
       pf.userData.vel.copy(_vDir).multiplyScalar(9 + nextVfxRandom(state) * 9);
     }
     if (!boltVariants.ricochet) return;
-    const p = acquireBolt(projectilePool, boltVariants.ricochet, pos, false, true, false, null, 0, 0.17);
+    const p = acquireBolt(
+      projectilePool,
+      boltVariants.ricochet,
+      pos,
+      false,
+      true,
+      false,
+      null,
+      0,
+      RICOCHET_BOLT_LIFE_SEC
+    );
     const side = nextVfxRandom(state) < 0.5 ? -1 : 1;
     p.vel.set(
       side * (55 + nextVfxRandom(state) * 65),

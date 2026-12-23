@@ -1,3 +1,4 @@
+// @ts-check
 import { computeStick } from './steer.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
@@ -15,6 +16,9 @@ import {
 } from './actions.js';
 import { NOOP_HAPTICS } from './haptics.js';
 
+/**
+ * Standard W3C gamepad button index mapping re-exported from `core/gamepadProfile.js`.
+ */
 export { PAD };
 
 const STICK_DEADZONE = 0.18;
@@ -25,6 +29,42 @@ const MENU_AXIS_THRESHOLD = 0.55;
 const MENU_REPEAT_INITIAL_SEC = 0.36;
 const MENU_REPEAT_RATE_SEC = 0.11;
 const MENU_SCROLL_PX_PER_SEC = 520;
+/** Double-tap window (ms) for LB/RB barrel-roll detection in the controls showcase modal. */
+const SHOWCASE_ROLL_TAP_MS = 280;
+/** Minimum analog trigger value and margin above `triggerDz` required to wake an idle pad. */
+const PAD_TRIGGER_WAKE_MIN = 0.25;
+/** Minimum analog stick deflection and margin above `stickDz` required to wake an idle pad. */
+const PAD_AXIS_WAKE_MIN = 0.35;
+const PAD_WAKE_MARGIN = 0.1;
+
+/**
+ * @typedef {Object} GamepadActivityEvent
+ * @property {boolean} active True while a gamepad is considered active.
+ * @property {string} family Detected glyph family (`'xbox'` or `'playstation'`).
+ * @property {boolean} genericAdapter True when connected pad falls back to generic USB adapter mapping.
+ * @property {boolean} hasInput True when real button/axis activity was observed.
+ *
+ * @typedef {Object} GamepadShowcaseSample
+ * @property {number} steerX
+ * @property {number} steerY
+ * @property {number} bank
+ * @property {number} boost
+ * @property {number} brake
+ * @property {boolean} fire
+ * @property {boolean} lock
+ * @property {number} rollDir
+ * @property {boolean} nova
+ * @property {boolean} comms
+ * @property {boolean} camToggle
+ *
+ * @typedef {Object} GamepadController
+ * @property {(dt?: number) => boolean} poll Polls connected gamepads for `dt` (s); returns true when active.
+ * @property {() => boolean} isActive Returns true when a gamepad is currently active.
+ * @property {() => string} getFamily Returns active controller glyph family (`'xbox'` or `'playstation'`).
+ * @property {() => boolean} isGenericAdapter Returns true if active pad is a generic USB adapter.
+ * @property {() => void} release Resets all gamepad outputs, held buttons, and menu repeaters.
+ * @property {() => void} resetInputNotified Rearms initial user-input notification on next stick/button edge.
+ */
 
 const _stickL = { knobX: 0, knobY: 0, x: 0, y: 0 };
 const _stickR = { knobX: 0, knobY: 0, x: 0, y: 0 };
@@ -70,13 +110,13 @@ function firstConnectedPad(pads, excludeIndex = -1) {
 
 function hasPadActivity(pad, stickDz = STICK_DEADZONE, triggerDz = TRIGGER_DEADZONE) {
   const btns = pad.buttons;
-  const trigThr = Math.max(0.25, triggerDz + 0.1);
+  const trigThr = Math.max(PAD_TRIGGER_WAKE_MIN, triggerDz + PAD_WAKE_MARGIN);
   if (btns) {
     for (let i = 0, n = Math.min(PAD_BUTTON_COUNT, btns.length); i < n; i++)
       if (btns[i]?.pressed || (btns[i]?.value ?? 0) > trigThr) return true;
   }
   const axes = pad.axes;
-  const axisThr = Math.max(0.35, stickDz + 0.1);
+  const axisThr = Math.max(PAD_AXIS_WAKE_MIN, stickDz + PAD_WAKE_MARGIN);
   if (axes) {
     for (let i = 0, m = Math.min(4, axes.length); i < m; i++) if (Math.abs(axes[i] || 0) > axisThr) return true;
   }
@@ -119,7 +159,26 @@ function createMenuRepeater() {
   };
 }
 
-/** Polled gamepad controller (DS4 / DualSense / Xbox / generic W3C). Zero per-frame allocation. */
+/**
+ * Creates the polled gamepad controller (DS4 / DualSense / Xbox / generic W3C).
+ * Uses zero per-frame allocations via module scratch buffers (non-reentrant across instances).
+ * @param {{
+ *   state: any,
+ *   kin: any,
+ *   sound: any,
+ *   sim: any,
+ *   photo: any,
+ *   settings?: any,
+ *   ui?: any,
+ *   commandBus?: any,
+ *   tickInputQueue?: any,
+ *   haptics?: import('./haptics.js').HapticsFacade,
+ *   onActivityChange?: ((ev: GamepadActivityEvent) => void) | null,
+ *   getPads?: () => (Gamepad | null)[] | ArrayLike<Gamepad | null> | null,
+ *   win?: Window,
+ * }} deps
+ * @returns {GamepadController}
+ */
 export function createGamepadController({
   state,
   kin,
@@ -376,7 +435,7 @@ export function createGamepadController({
     const dir = rising(PAD.RB) ? 1 : rising(PAD.LB) ? -1 : 0;
     if (dir === 0) return 0;
     const now = Date.now();
-    if (dir === showcaseTapDir && now - showcaseTapTs <= 280) {
+    if (dir === showcaseTapDir && now - showcaseTapTs <= SHOWCASE_ROLL_TAP_MS) {
       showcaseTapDir = 0;
       return dir;
     }
@@ -494,7 +553,7 @@ export function createGamepadController({
     }
     syncFamily(pad);
     const anyRising = sampleButtons(pad);
-    const axisThr = Math.max(0.35, getStickDz() + 0.1);
+    const axisThr = Math.max(PAD_AXIS_WAKE_MIN, getStickDz() + PAD_WAKE_MARGIN);
     if (
       !inputNotified &&
       (anyRising || Math.abs(pad.axes?.[0] || 0) > axisThr || Math.abs(pad.axes?.[1] || 0) > axisThr)

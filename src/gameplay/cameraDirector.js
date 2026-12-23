@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Spring-damped chase/cinematic camera director and trauma shake solver.
+ * @module gameplay/cameraDirector
+ */
 import * as THREE from 'three';
 import { clamp, stepCriticallyDampedSpring as stepSpring, perlin1D } from '../core/math.js';
 import {
@@ -7,14 +12,67 @@ import {
   createCameraTargetOut,
   computeDesiredCameraPose,
 } from '../core/cameraSpecs.js';
+
+/** Trauma floor below which procedural shake outputs are snapped to zero. */
+const TRAUMA_EPSILON = 0.001;
+/** Exponential decay rate (1/s) for ship jolt when trauma is inactive vs active. */
+const JOLT_DECAY_IDLE = 18;
+const JOLT_DECAY_ACTIVE = 16;
+
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _quat = new THREE.Quaternion();
 const _mat4 = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const SNAP_SCALARS = ['camRoll', 'camRollVel', 'focal', 'prevFocal', 'focalVel'];
 const SNAP_VECS = ['camPos', 'camPrevPos', 'camVel', 'lookPos', 'lookVel', 'camQuat', 'camPrevQuat'];
+
+/**
+ * Serializable camera kinematic snapshot used by debug clock / rewind utilities.
+ * @typedef {Object} CameraSnapshot
+ * @property {number[]} camPos
+ * @property {number[]} camPrevPos
+ * @property {number[] | null} camVel
+ * @property {number[] | null} lookPos
+ * @property {number[] | null} lookVel
+ * @property {number[]} camQuat
+ * @property {number[]} camPrevQuat
+ * @property {number} camRoll
+ * @property {number} camRollVel
+ * @property {number} focal
+ * @property {number} prevFocal
+ * @property {number} focalVel
+ */
+
+/**
+ * Camera director public API.
+ * @typedef {Object} CameraDirector
+ * @property {() => void} savePrevCameraState
+ * @property {(floorY?: number, focal?: number) => void} snapToPose
+ * @property {(dt: number, boostOffsetZ?: number, targetFocal?: number, modeOverride?: string | null) => void} stepCamera
+ * @property {(dt: number, boostOffsetZ?: number, targetFocal?: number) => void} stepCorridorCamera
+ * @property {(dt: number) => void} stepDeathCamera
+ * @property {(dt: number) => void} stepEndedCamera
+ * @property {() => CameraSnapshot} captureSnapshot
+ * @property {(snap: CameraSnapshot | null | undefined) => void} restoreSnapshot
+ */
+
+/**
+ * Computes a world-space look quaternion from `camPos` toward `lookPos` (zero-GC when `out` provided).
+ * @param {THREE.Vector3} camPos Camera world position.
+ * @param {THREE.Vector3} lookPos Look-at target world position.
+ * @param {THREE.Quaternion} [out] Destination quaternion.
+ * @returns {THREE.Quaternion} Resulting orientation quaternion.
+ */
 export const computeLookQuaternion = (camPos, lookPos, out = new THREE.Quaternion()) =>
   out.setFromRotationMatrix(_mat4.lookAt(camPos, lookPos, _up));
+
+/**
+ * Snaps camera position, look target, orientation, roll, shake, and focal length to rest pose.
+ * @param {Record<string, any>} kin Simulation kinematics container.
+ * @param {number} [floorY=0] Current corridor floor altitude in world units.
+ * @param {number} [focal=SPEC.focalCruise] Target focal length in millimeters.
+ * @returns {void}
+ */
 export function resetCameraKinematics(kin, floorY = 0, focal = SPEC.focalCruise) {
   kin.camPos.set(0, floorY + SPEC.baseY, SPEC.baseZ);
   kin.camPrevPos.copy(kin.camPos);
@@ -28,6 +86,12 @@ export function resetCameraKinematics(kin, floorY = 0, focal = SPEC.focalCruise)
   kin.camPrevShake?.set(0, 0, 0);
   kin.focal = kin.prevFocal = focal;
 }
+
+/**
+ * Captures a JSON-friendly snapshot of all camera kinematic fields.
+ * @param {Record<string, any>} kin Simulation kinematics container.
+ * @returns {CameraSnapshot}
+ */
 export function captureCameraSnapshot(kin) {
   return {
     camPos: kin.camPos.toArray(),
@@ -44,11 +108,24 @@ export function captureCameraSnapshot(kin) {
     focalVel: kin.focalVel || 0,
   };
 }
+
+/**
+ * Restores camera kinematic vectors and scalars from a previously captured snapshot.
+ * @param {Record<string, any> | null | undefined} kin Simulation kinematics container.
+ * @param {CameraSnapshot | null | undefined} snap Snapshot to apply.
+ * @returns {void}
+ */
 export function restoreCameraSnapshot(kin, snap) {
   if (!kin || !snap) return;
   for (const k of SNAP_VECS) if (snap[k] && kin[k]) kin[k].fromArray(snap[k]);
   for (const k of SNAP_SCALARS) if (snap[k] !== undefined) kin[k] = snap[k];
 }
+
+/**
+ * Instantiates the camera director controlling spring pursuit, sympathetic roll, and Perlin trauma.
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, getActiveBoss?: () => any }} cfg
+ * @returns {CameraDirector}
+ */
 export function createCameraDirector({ state, kin, getActiveBoss = () => null }) {
   const targetOut = createCameraTargetOut();
   const traumaOut = { pitch: 0, yaw: 0, roll: 0 };
@@ -59,9 +136,9 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     kin.prevFocal = kin.focal;
   }
   function stepCameraShake(dt) {
-    if (state.trauma <= 0.001) {
+    if (state.trauma <= TRAUMA_EPSILON) {
       kin.camShake?.set(0, 0, 0);
-      kin.shipJolt?.multiplyScalar(Math.exp(-18 * dt));
+      kin.shipJolt?.multiplyScalar(Math.exp(-JOLT_DECAY_IDLE * dt));
       traumaOut.pitch = traumaOut.yaw = traumaOut.roll = 0;
       return traumaOut;
     }
@@ -78,7 +155,7 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
       perlin1D(tt + 63.9) * 0.45 * tSq
     );
     if (kin.shipJolt) {
-      kin.shipJolt.multiplyScalar(Math.exp(-16 * dt));
+      kin.shipJolt.multiplyScalar(Math.exp(-JOLT_DECAY_ACTIVE * dt));
       kin.shipJolt.x += perlin1D(tt + 81.3) * 0.18 * tSq;
       kin.shipJolt.y += perlin1D(tt + 93.7) * 0.15 * tSq;
     }

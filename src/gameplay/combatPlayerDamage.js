@@ -1,15 +1,56 @@
+// @ts-check
+/**
+ * Player shield damage, barrel-roll deflection, airframe part shear/repair, and death trigger.
+ * @module gameplay/combatPlayerDamage
+ */
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
 import { REPAIR_PRIORITY_ORDER, SHIP_PART_SPECS, applyShipPartDamage, repairShipParts } from './shipDamage.js';
 
+/** Invulnerability durations in seconds after terrain vs combat impacts. */
+const TERRAIN_INVULN_SEC = 0.22;
+const COMBAT_INVULN_SEC = 0.65;
+/** Threshold above which `state.invulnTimer` acts as debug/phase god-mode override. */
+const INVULN_OVERRIDE_THRESHOLD_SEC = 5;
+/** Visual feedback flash/timer intervals in seconds. */
+const ROLL_DEFLECT_FLASH_SEC = 0.18;
+const DAMAGE_FLASH_SEC = 0.14;
+const AIRFRAME_VFX_INTERVAL_SEC = 0.28;
+const SHEAR_COMMS_COOLDOWN_SEC = 5.5;
+/** Checkpoint penalty retention and minimum bomb stock upon player death. */
+const CHECKPOINT_SCORE_RETENTION = 0.85;
+const CHECKPOINT_MIN_BOMBS = 2;
+
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
+
+/**
+ * `damagePlayer` callable augmented with single-shot impact metadata setters.
+ * @typedef {((amount: number, isTerrain?: boolean, impactType?: string | null, hitPos?: THREE.Vector3 | null, impactScale?: number) => boolean) & {
+ *   setNext: (kind: string, pos?: THREE.Vector3 | null) => void,
+ *   setNextMeta: (partId?: string | null, obsClass?: string | null) => void
+ * }} DamagePlayerFn
+ */
+
+/**
+ * Player damage subsystem API.
+ * @typedef {Object} CombatPlayerDamage
+ * @property {DamagePlayerFn} damagePlayer
+ * @property {(partId: string, amount: number, impactType?: string, obsClass?: string | null, hitPos?: THREE.Vector3 | null) => import('./shipDamage.js').ShipPartId[]} damageShipPart
+ * @property {(reattachCount?: number, hpRestore?: number) => import('./shipDamage.js').ShipPartId[]} repairShipPartsAction
+ * @property {() => void} explodeRemainingShipParts
+ * @property {(dt: number) => void} stepAirframeDamageVfx
+ * @property {() => number} getDamageVfxTimer
+ * @property {(val: number) => void} setDamageVfxTimer
+ * @property {() => void} resetDamageState
+ */
 
 const isPhaseInvuln = (s) => Boolean(getStateCaps(s.fsm.current).invulnerable || s.phaseInvulnTimer > 0);
 const joltDir = (sc, hc, ph) => (hc !== null ? (sc >= hc ? 1 : -1) : Math.sin(ph) >= 0 ? 1 : -1);
 
+/** @type {Record<string, { trauma: number, jolt: number, haptic: number }>} */
 const IMPACT_SPEC = {
   terrain: { trauma: 0.82, jolt: 0.28, haptic: SIM_EVENT.HAPTIC_IMPACT },
   enemy: { trauma: 0.76, jolt: 0.25, haptic: SIM_EVENT.HAPTIC_IMPACT },
@@ -19,6 +60,11 @@ const IMPACT_SPEC = {
   projectile: { trauma: 0.58, jolt: 0.18, haptic: SIM_EVENT.HAPTIC_DAMAGE },
 };
 
+/**
+ * @param {import('./shipDamage.js').ShipPartId[]} detachedIds
+ * @param {Record<import('./shipDamage.js').ShipPartId, import('./shipDamage.js').ShipPartRecord>} parts
+ * @returns {[number, string, string, string]}
+ */
 function resolveShearComms(detachedIds, parts) {
   const first = detachedIds[0];
   const side = SHIP_PART_SPECS[first]?.side < 0 ? 'Port' : 'Starboard';
@@ -33,6 +79,11 @@ function resolveShearComms(detachedIds, parts) {
   return [380, 'FALCO // ACE', `${side} wingtip ripped off! Keep her steady!`, '#57e6ff'];
 }
 
+/**
+ * Creates the player damage, barrel-roll deflection, and structural airframe VFX subsystem.
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, fsm: Record<string, any>, outbox: Record<string, any>, physicsEngine: Record<string, any>, vfx: import('./combatVfx.js').CombatVfx, debris: import('./combatDebris.js').CombatDebris }} cfg
+ * @returns {CombatPlayerDamage}
+ */
 export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngine, vfx, debris }) {
   let damageVfxTimer = 0;
   let nextImpactKind = null;
@@ -57,9 +108,9 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
   }
 
   function handleInvulnOrDeflect(isTerrain, kind, hitPos) {
-    if (isPhaseInvuln(state) || state.invulnTimer > 5) return true;
+    if (isPhaseInvuln(state) || state.invulnTimer > INVULN_OVERRIDE_THRESHOLD_SEC) return true;
     if (!isTerrain && (kind === 'projectile' || kind === 'boss_bolt') && state.rollTimer > 0) {
-      state.rollDeflectFlash = 0.18;
+      state.rollDeflectFlash = ROLL_DEFLECT_FLASH_SEC;
       outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
       vfx.spawnRicochet(hitPos || kin.shipPos);
       state.trauma = clamp(state.trauma + 0.18, 0, 1);
@@ -84,7 +135,7 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
     outbox.emit(SIM_EVENT.HAPTIC_SHEAR);
     const ds = state.shipDamage;
     if (ds && ds.commsCooldown <= 0 && !getStateCaps(state.fsm.current).ended) {
-      ds.commsCooldown = 5.5;
+      ds.commsCooldown = SHEAR_COMMS_COOLDOWN_SEC;
       const msg = resolveShearComms(detachedIds, ds.parts);
       emitComms(msg[0], 3.2, msg[1], msg[2], msg[3]);
     }
@@ -113,7 +164,7 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
   function stepAirframeDamageVfx(dt) {
     const ds = state.shipDamage;
     if (!ds || (ds.perf.detachedCount === 0 && ds.perf.integrityPct > 65) || (damageVfxTimer -= dt) > 0) return;
-    damageVfxTimer = 0.28;
+    damageVfxTimer = AIRFRAME_VFX_INTERVAL_SEC;
     const parts = ds.parts;
     for (let i = 0; i < REPAIR_PRIORITY_ORDER.length; i++) {
       const id = REPAIR_PRIORITY_ORDER[i];
@@ -146,9 +197,9 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
     if (state.runStats) state.runStats.deaths++;
     state.checkpoint = {
       level: state.level,
-      score: Math.round(state.score * 0.85),
+      score: Math.round(state.score * CHECKPOINT_SCORE_RETENTION),
       weaponTier: state.weaponTier,
-      bombs: Math.max(2, state.bombs),
+      bombs: Math.max(CHECKPOINT_MIN_BOMBS, state.bombs),
     };
     state.fireHeld = state.rmbHeld = false;
     state.fireHoldTime = state.rmbHoldTime = state.lockedTargetGen = state.rollTimer = state.rollBufferTimer = 0;
@@ -162,28 +213,31 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
     fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
   }
 
-  function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null, impactScale = 1.0) {
-    if (getStateCaps(state.fsm.current).ended) return false;
-    const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
-    const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
-    const partId = nextImpactPartId || physicsEngine?.getLastHitPart?.()?.id || 'core';
-    const obsClass = nextImpactObsClass;
-    nextImpactKind = nextImpactPartId = nextImpactObsClass = null;
-    hasNextImpactPos = false;
-    if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
-    if (isTerrain) state.terrainInvulnTimer = 0.22;
-    else state.invulnTimer = 0.65;
-    state.shield = Math.max(0, state.shield - amount);
-    if (state.runStats && state.shield < state.runStats.minShield) state.runStats.minShield = state.shield;
-    damageShipPart(partId, amount, kind, obsClass, pos);
-    applyImpactFeedback(kind, impactScale, pos);
-    if (kind === 'terrain' && impactScale >= 0.4) vfx.spawnFireball(kin.shipPos, 0.72 * impactScale, false);
-    state.damageFlashTimer = 0.14;
-    outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
-    outbox.emit(SIM_EVENT.AUDIO_DAMAGE);
-    if (state.shield <= 0) triggerPlayerDeath();
-    return true;
-  }
+  /** @type {DamagePlayerFn} */
+  const damagePlayer = /** @type {DamagePlayerFn} */ (
+    function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null, impactScale = 1.0) {
+      if (getStateCaps(state.fsm.current).ended) return false;
+      const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
+      const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
+      const partId = nextImpactPartId || physicsEngine?.getLastHitPart?.()?.id || 'core';
+      const obsClass = nextImpactObsClass;
+      nextImpactKind = nextImpactPartId = nextImpactObsClass = null;
+      hasNextImpactPos = false;
+      if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
+      if (isTerrain) state.terrainInvulnTimer = TERRAIN_INVULN_SEC;
+      else state.invulnTimer = COMBAT_INVULN_SEC;
+      state.shield = Math.max(0, state.shield - amount);
+      if (state.runStats && state.shield < state.runStats.minShield) state.runStats.minShield = state.shield;
+      damageShipPart(partId, amount, kind, obsClass, pos);
+      applyImpactFeedback(kind, impactScale, pos);
+      if (kind === 'terrain' && impactScale >= 0.4) vfx.spawnFireball(kin.shipPos, 0.72 * impactScale, false);
+      state.damageFlashTimer = DAMAGE_FLASH_SEC;
+      outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
+      outbox.emit(SIM_EVENT.AUDIO_DAMAGE);
+      if (state.shield <= 0) triggerPlayerDeath();
+      return true;
+    }
+  );
 
   damagePlayer.setNext = (kind, pos = null) => {
     nextImpactKind = kind;

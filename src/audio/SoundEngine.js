@@ -1,3 +1,4 @@
+/** Procedural Web Audio API synthesizer + FluidR3_GM IBSF orchestral sampler. */
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { BGM_SCORE_KEYS, loadMidiScore, readMidiScoreSyncNode } from './bgmRegistry.js';
 import { loadSoundBank } from './bgmSoundBank.js';
@@ -28,8 +29,28 @@ import { SFX_BANK_METHODS } from './sfxBank.js';
 import { BGM_VOICES_METHODS } from './bgmVoices.js';
 import { BGM_SEQUENCER_METHODS } from './bgmSequencer.js';
 
-/** Procedural Web Audio API synthesizer + FluidR3_GM IBSF orchestral sampler. */
+/** @typedef {import('../core/types.js').Settings} Settings */
+/** @typedef {import('./audioSynthPrimitives.js').FilterTuple} FilterTuple */
+/** @typedef {import('./audioSynthPrimitives.js').PrebakedAudioSpec} PrebakedAudioSpec */
+/** @typedef {import('./audioSynthPrimitives.js').RampSpec} RampSpec */
+
+const PERIODIC_WAVE_HARMONICS = 24;
+const DEFAULT_SAMPLE_RATE = 48000;
+const REVERB_DUR_DESKTOP_SEC = 1.25;
+const REVERB_DUR_CONSERVATIVE_SEC = 0.65;
+const REVERB_DUR_MOBILE_PERF_SEC = 0.42;
+
+/**
+ * Procedural Web Audio API synthesizer and FluidR3_GM `IBSF` orchestral sampler for Iron Bastion.
+ * Lifecycle, SFX bank, BGM voice synthesis, and MIDI sequencing methods are composed onto
+ * `SoundEngine.prototype` via mixins (`AUDIO_GRAPH_METHODS`, `SFX_BANK_METHODS`, `BGM_VOICES_METHODS`,
+ * `BGM_SEQUENCER_METHODS`) plus declarative {@link SFX_PATCHES}.
+ */
 export class SoundEngine {
+  /**
+   * Initialize logical score states, asset loaders, and non-AudioContext defaults (lazy context creation).
+   * @param {Settings | null | undefined} settings Audio and quality preset settings.
+   */
   constructor(settings) {
     this.settings = settings;
     this._resetContextClocksAndNodes();
@@ -82,17 +103,23 @@ export class SoundEngine {
     if (!this.ctx.createPeriodicWave) return;
     this.waves = Object.fromEntries(
       Object.entries(WAVE_SPECS).map(([name, fn]) => {
-        const real = new Float32Array(24),
-          imag = new Float32Array(24);
-        for (let n = 1; n < 24; n++) [real[n], imag[n]] = fn(n);
+        const real = new Float32Array(PERIODIC_WAVE_HARMONICS),
+          imag = new Float32Array(PERIODIC_WAVE_HARMONICS);
+        for (let n = 1; n < PERIODIC_WAVE_HARMONICS; n++) [real[n], imag[n]] = fn(n);
         return [name, this.ctx.createPeriodicWave(real, imag, { disableNormalization: false })];
       })
     );
   }
   _resolveReverbDurationSec() {
-    if (!isCoarsePointer(globalThis.window)) return isGeckoEngine(globalThis.window) ? 0.65 : 1.25;
-    return this.settings?.preset === 'PERFORMANCE' ? 0.42 : 0.65;
+    if (!isCoarsePointer(globalThis.window))
+      return isGeckoEngine(globalThis.window) ? REVERB_DUR_CONSERVATIVE_SEC : REVERB_DUR_DESKTOP_SEC;
+    return this.settings?.preset === 'PERFORMANCE' ? REVERB_DUR_MOBILE_PERF_SEC : REVERB_DUR_CONSERVATIVE_SEC;
   }
+  /**
+   * @param {FilterTuple | null} filt
+   * @param {number} t
+   * @returns {BiquadFilterNode | null}
+   */
   _mkFiltTuple(filt, t) {
     if (!filt) return null;
     const f = lockNodeChannels(this.ctx.createBiquadFilter(), 1);
@@ -102,11 +129,24 @@ export class SoundEngine {
     else applyRamps(f.frequency, t, filt[1]);
     return f;
   }
+  /**
+   * Schedule a procedural oscillator voice with optional custom `@wave`, filter tuple, and end-disconnect nodes.
+   * @param {AudioNode} dest Destination node.
+   * @param {number} t Start time in `AudioContext` seconds.
+   * @param {number} dur Duration in seconds.
+   * @param {string} wave Oscillator waveform or `'@waveName'` lookup into `this.waves`.
+   * @param {RampSpec} freq Frequency (Hz) scalar or ramp tuple.
+   * @param {RampSpec} gain Linear gain scalar or ramp tuple.
+   * @param {FilterTuple | null} [filt=null] Optional filter tuple.
+   * @param {boolean} [bgm=false] Register gain node for BGM voice stealing/flushing.
+   * @param {Array<AudioNode | null> | null} [end=null] Custom `[outNode, extraA]` disconnect targets on end.
+   * @returns {OscillatorNode} Scheduled oscillator node.
+   */
   _osc(dest, t, dur, wave, freq, gain, filt = null, bgm = false, end = null) {
     const osc = this.ctx.createOscillator(),
       g = this.ctx.createGain();
     if (wave[0] === '@') applyWave(osc, this.waves?.[wave.slice(1)], 'sawtooth');
-    else osc.type = wave;
+    else osc.type = /** @type {OscillatorType} */ (wave);
     applyRamps(osc.frequency, t, freq);
     applyRamps(g.gain, t, gain);
     chainNodes(osc, this._mkFiltTuple(filt, t), g, dest);
@@ -116,9 +156,29 @@ export class SoundEngine {
     osc.stop(t + dur);
     return osc;
   }
+  /**
+   * Shorthand to schedule a BGM-tracked oscillator voice without filter or custom disconnect targets.
+   * @param {AudioNode} dest Destination node.
+   * @param {number} t Start time in `AudioContext` seconds.
+   * @param {number} dur Duration in seconds.
+   * @param {string} wave Oscillator waveform or `'@waveName'`.
+   * @param {RampSpec} freq Frequency (Hz) scalar or ramp tuple.
+   * @param {RampSpec} gain Linear gain scalar or ramp tuple.
+   * @returns {OscillatorNode} Scheduled oscillator node.
+   */
   _bgmOsc(dest, t, dur, wave, freq, gain) {
     return this._osc(dest, t, dur, wave, freq, gain, null, true);
   }
+  /**
+   * Schedule a buffer-noise voice with optional filter, playback rate, BGM tracking, and random buffer offset.
+   * @param {AudioNode} dest Destination node.
+   * @param {number} t Start time in `AudioContext` seconds.
+   * @param {number} dur Duration in seconds.
+   * @param {RampSpec} gain Linear gain scalar or ramp tuple.
+   * @param {FilterTuple | null} [filt=null] Optional filter tuple.
+   * @param {{ buf?: AudioBuffer | null, rate?: number, bgm?: boolean, end?: Array<AudioNode | null> | null, randomOff?: boolean }} [opts] Noise playback options.
+   * @returns {AudioBufferSourceNode | null} Scheduled buffer source, or `null` if no buffer is available.
+   */
   _nse(dest, t, dur, gain, filt = null, { buf, rate, bgm, end, randomOff = true } = {}) {
     const buffer = buf || this.noiseBuffer;
     if (!buffer) return null;
@@ -135,6 +195,10 @@ export class SoundEngine {
     src.stop(t + dur);
     return src;
   }
+  /**
+   * @param {number} sr
+   * @returns {PrebakedAudioSpec}
+   */
   _makePrebakedSpec(sr) {
     const mob = this.settings?.preset === 'MOBILE';
     return {
@@ -150,7 +214,12 @@ export class SoundEngine {
       complete: false,
     };
   }
-  prewarmBuffers(sr = 48000) {
+  /**
+   * Synchronously pre-synthesize noise, crackle, snare, laser, and reverb IR Float32 buffers off-context
+   * before `init()` runs (safe to invoke during boot before user gesture).
+   * @param {number} [sr=48000] Target sample rate in Hz.
+   */
+  prewarmBuffers(sr = DEFAULT_SAMPLE_RATE) {
     if (this._prebaked?.sr === sr && this._prebaked.complete) return;
     const p = this._makePrebakedSpec(sr);
     p.noise = synthesizeNoiseData(sr, p.noiseDurSec);
@@ -162,6 +231,14 @@ export class SoundEngine {
     p.complete = true;
     this._prebaked = p;
   }
+  /**
+   * @param {number} sr
+   * @param {number} irSec
+   * @param {number} chunk
+   * @param {() => Promise<void>} pause
+   * @param {() => boolean} aborted
+   * @returns {Promise<Array<Float32Array<ArrayBuffer>> | null>}
+   */
   async _prewarmReverbIrAsync(sr, irSec, chunk, pause, aborted) {
     const irLen = Math.floor(sr * irSec),
       ch = [new Float32Array(irLen), new Float32Array(irLen)];
@@ -175,7 +252,13 @@ export class SoundEngine {
     applyReverbEarlyTaps(ch, sr, irLen);
     return ch;
   }
-  async prewarmBuffersAsync(sr = 48000, { yieldMs = 16, irChunkSamples = 16384 } = {}) {
+  /**
+   * Time-sliced asynchronous pre-synthesis of PCM buffers and reverb IR, aborting cleanly if `init()` starts mid-flight.
+   * @param {number} [sr=48000] Target sample rate in Hz.
+   * @param {{ yieldMs?: number, irChunkSamples?: number }} [opts] Time-slicing budget options.
+   * @returns {Promise<boolean>} `true` if prewarm completed, `false` if already ready or aborted by `init()`.
+   */
+  async prewarmBuffersAsync(sr = DEFAULT_SAMPLE_RATE, { yieldMs = 16, irChunkSamples = 16384 } = {}) {
     if (this.ctx || (this._prebaked?.sr === sr && this._prebaked.complete)) return false;
     const pre = (this._prebaked = this._makePrebakedSpec(sr));
     const pause = () => new Promise((r) => setTimeout(r, yieldMs));

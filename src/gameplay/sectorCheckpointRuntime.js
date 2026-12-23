@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Sector-boundary binary checkpoint capture and deterministic restore runtime.
+ * @module gameplay/sectorCheckpointRuntime
+ */
 import * as THREE from 'three';
 import { FIXED_DT } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
@@ -10,6 +15,15 @@ import {
 } from '../core/sectorCheckpoint.js';
 import { SHIP_PART_IDS, recomputeHandlingProfile, resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
+
+/** Fallback barrel-roll duration in seconds if checkpoint field is zero/unset. */
+const DEFAULT_ROLL_DURATION_SEC = 0.42;
+/** Default boss reveal entry speed in world units/s on checkpoint restore. */
+const DEFAULT_REVEAL_ENTRY_SPEED = 72;
+/** G-Ring spawn coordinates during Sector 2/3 STAGE_WARP replay alignment. */
+const WARP_RING_Z = -62;
+const WARP_RING_Y_L3 = 20.2;
+const WARP_RING_Y_DEFAULT = 6.2;
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _zAxis = new THREE.Vector3(0, 0, 1);
@@ -26,6 +40,24 @@ const STAT_KEYS =
   'enemiesSpawned enemiesKilled ringsSpawned ringsCollected barbettesDestroyed gensDestroyed bossesDefeated bombsUsed deaths minShield'.split(
     ' '
   );
+
+/**
+ * Metadata returned after restoring a binary sector checkpoint.
+ * @typedef {Object} RestoredCheckpointInfo
+ * @property {number} tick
+ * @property {number} level
+ * @property {boolean} replayPrevLock
+ * @property {any} bgm
+ * @property {number} bytes
+ */
+
+/**
+ * Sector checkpoint capture/restore controller.
+ * @typedef {Object} SectorCheckpointRuntime
+ * @property {(opts?: { tick?: number, replayPrevLock?: boolean, bgm?: any }) => Uint8Array} capture
+ * @property {(bytes: Uint8Array | ArrayBuffer | string) => RestoredCheckpointInfo} restore
+ */
+
 function extractShipDamageFields(sd) {
   const hp = new Array(SHIP_PART_IDS.length);
   let mask = 0;
@@ -36,6 +68,7 @@ function extractShipDamageFields(sd) {
   }
   return { shipPartHp: hp, shipDetachedMask: mask };
 }
+
 function applyShipDamageFields(sd, physicsEngine, hpArr, mask) {
   resetShipDamageState(sd);
   physicsEngine.resetShipParts();
@@ -49,6 +82,7 @@ function applyShipDamageFields(sd, physicsEngine, hpArr, mask) {
   }
   recomputeHandlingProfile(sd);
 }
+
 function applyStateScalars(state, snap) {
   for (const k of S_COPY) state[k] = snap[k];
   for (const k of S_ZERO) state[k] = 0;
@@ -57,12 +91,13 @@ function applyStateScalars(state, snap) {
   state.reticleHitKind = '';
   state.timeScale = state.bossRevealT = 1;
   state.bossApproachActive = false;
-  state.bossRevealEntrySpeed = 72;
+  state.bossRevealEntrySpeed = DEFAULT_REVEAL_ENTRY_SPEED;
   state.warpLinesBoost = snap.fsmState === GAME_STATE.STAGE_WARP ? 1 : 0;
   state.lockedTarget = null;
-  state.rollDuration = snap.rollDuration || 0.42;
+  state.rollDuration = snap.rollDuration || DEFAULT_ROLL_DURATION_SEC;
   state.checkpoint = { level: snap.level, score: snap.score, weaponTier: snap.weaponTier, bombs: snap.bombs };
 }
+
 function applyKinematics(kin, snap) {
   kin.shipPos.set(snap.shipPosX, snap.shipPosY, 0);
   kin.shipPrevPos.copy(kin.shipPos);
@@ -78,6 +113,12 @@ function applyKinematics(kin, snap) {
   kin.shipJolt.set(0, 0, 0);
   kin.shipPrevJolt.set(0, 0, 0);
 }
+
+/**
+ * Creates a deterministic capture/restore runtime for 192-byte sector-boundary checkpoints.
+ * @param {Record<string, any>} cfg Simulation dependencies (`state`, `kin`, bosses, `arenas`, `sector`, `combat`, etc.).
+ * @returns {SectorCheckpointRuntime}
+ */
 export function createSectorCheckpointRuntime(cfg) {
   const { state, kin, boss, canyonBoss, boaBoss, arenas, jungleSceneryList } = cfg;
   const { outbox, physicsEngine, director, sector, combat, savePrevState } = cfg;
@@ -103,7 +144,8 @@ export function createSectorCheckpointRuntime(cfg) {
     return encodeSectorCheckpoint(payload);
   }
   function restore(bytes) {
-    const snap = decodeSectorCheckpoint(bytes);
+    /** @type {Record<string, any>} */
+    const snap = decodeSectorCheckpoint(/** @type {any} */ (bytes));
     director.cancel();
     arenas.resetDeterministic();
     combat.resetInternalState();
@@ -129,7 +171,7 @@ export function createSectorCheckpointRuntime(cfg) {
     applyKinematics(kin, snap);
     applyShipDamageFields(state.shipDamage, physicsEngine, snap.shipPartHp, snap.shipDetachedMask);
     if (snap.fsmState === GAME_STATE.STAGE_WARP && (snap.level === 2 || snap.level === 3)) {
-      combat.spawnRing(0, snap.level === 3 ? 20.2 : 6.2, -62, true);
+      combat.spawnRing(0, snap.level === 3 ? WARP_RING_Y_L3 : WARP_RING_Y_DEFAULT, WARP_RING_Z, true);
       sector.stepScenery(FIXED_DT, snap.worldSpeed * FIXED_DT);
       combat.stepRings(FIXED_DT);
       outbox.clear();
