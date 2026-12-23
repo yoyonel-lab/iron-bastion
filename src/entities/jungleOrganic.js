@@ -131,14 +131,16 @@ export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts 
 }
 
 /** Builds a radiating arched tropical palm frond crown cluster. */
-export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSegs = 2) {
+export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSegs = 2, radialOffset = 0) {
   const frond = buildOrganicFrond(radius, radius * 0.19, radius * 0.26, frondSegs);
   const parts = [];
   for (let i = 0; i < count; i++) {
     const yaw = (i / count) * Math.PI * 2 + Math.sin(seed * 4.3 + i * 2.1) * 0.18;
     const pitch = (i % 2 === 0 ? 0.24 : -0.08) + Math.cos(seed * 2.7 + i) * 0.08;
     const sc = 0.88 + ((i + seed) % 3) * 0.08;
-    parts.push([frond, composeMat(0, 0, 0, 0, yaw, pitch, sc)]);
+    const ox = radialOffset ? Math.cos(yaw) * radialOffset : 0;
+    const oz = radialOffset ? -Math.sin(yaw) * radialOffset : 0;
+    parts.push([frond, composeMat(ox, 0, oz, 0, yaw, pitch, sc)]);
   }
   const merged = mergeStaticGeometry(parts);
   frond.dispose();
@@ -172,35 +174,51 @@ export function buildHangingLianas(specs) {
 }
 
 function buildVictoriaPad(radius, segs = 10, notchAngle = 0) {
-  const pos = [0, 0.04, 0];
-  const uvs = [0.5, 0.5];
+  const pos = [0, 0.04, 0, 0, 0.015, 0];
+  const uvs = [0.5, 0.5, 0.5, 0.5];
   const span = Math.PI * 2 - 0.38;
   for (let i = 0; i <= segs; i++) {
     const u = i / segs;
     const ang = notchAngle + 0.19 + u * span;
     const [ca, sa] = [Math.cos(ang), -Math.sin(ang)];
-    pos.push(ca * radius * 0.9, 0.045, sa * radius * 0.9);
-    pos.push(ca * radius, 0.09, sa * radius);
-    uvs.push(0.5 + ca * 0.44, 0.5 + sa * 0.44, 0.5 + ca * 0.5, 0.5 + sa * 0.5);
+    pos.push(
+      ca * radius * 0.9,
+      0.045,
+      sa * radius * 0.9,
+      ca * radius,
+      0.09,
+      sa * radius,
+      ca * radius * 0.9,
+      0.015,
+      sa * radius * 0.9
+    );
+    uvs.push(0.5 + ca * 0.44, 0.5 + sa * 0.44, 0.5 + ca * 0.5, 0.5 + sa * 0.5, 0.5 + ca * 0.44, 0.5 + sa * 0.44);
   }
   const idx = [];
   for (let i = 0; i < segs; i++) {
-    const a = 1 + i * 2;
-    const b = a + 2;
-    idx.push(0, a, b, a, a + 1, b + 1, a, b + 1, b);
+    const a = 2 + i * 3;
+    const b = a + 3;
+    idx.push(0, a, b, a, a + 1, b + 1, a, b + 1, b, b + 1, a + 1, a + 2, b + 1, a + 2, b + 2, 1, b + 2, a + 2);
   }
+  const s0 = 2;
+  const s1 = 2 + segs * 3;
+  idx.push(0, 1, s0 + 2, 0, s0 + 2, s0 + 1, 0, s0 + 1, s0);
+  idx.push(0, s1, s1 + 1, 0, s1 + 1, s1 + 2, 0, s1 + 2, 1);
   return makeIndexedGeo(pos, uvs, idx);
 }
 
 function buildLotusBlossom() {
   const petal = makeIndexedGeo(
-    [0, 0, 0, 0.12, 0.04, -0.055, 0.12, 0.04, 0.055, 0.25, 0.09, 0],
-    [0, 0.5, 0.5, 0, 0.5, 1, 1, 0.5],
-    [0, 1, 3, 0, 3, 2, 0, 3, 1, 0, 2, 3]
+    [0, 0, 0, 0.12, 0.045, -0.055, 0.12, 0.045, 0.055, 0.25, 0.09, 0, 0.12, 0.025, 0],
+    [0, 0.5, 0.5, 0, 0.5, 1, 1, 0.5, 0.5, 0.5],
+    [0, 3, 1, 0, 2, 3, 0, 1, 4, 4, 1, 3, 0, 4, 2, 4, 3, 2]
   );
   const stamen = oct(0.055, 0);
   const parts = [[stamen, [0, 0.03, 0]]];
-  for (let i = 0; i < 5; i++) parts.push([petal, [0, 0, 0], [0, (i / 5) * Math.PI * 2, 0.18]]);
+  for (let i = 0; i < 5; i++) {
+    const yaw = (i / 5) * Math.PI * 2;
+    parts.push([petal, [Math.cos(yaw) * 0.06, 0, -Math.sin(yaw) * 0.06], [0, yaw, 0.18]]);
+  }
   const merged = mergeStaticGeometry(parts);
   petal.dispose();
   stamen.dispose();
@@ -210,24 +228,24 @@ function buildLotusBlossom() {
 /** Builds sculpted Victoria amazonica rimmed lily pads + water hyacinth rosette + lotus blossoms. */
 export function buildFloatingLilyGeos(seed = 0) {
   const padSpecs = [
-    [0.0, 0.0, 0.72, 0.4],
-    [-1.05, 0.65, 0.64, 2.1],
-    [0.95, 0.78, 0.58, 4.2],
-    [-0.95, -0.82, 0.52, 1.3],
-    [0.85, -0.95, 0.48, 3.6],
-    [1.65, -0.15, 0.42, 5.1],
-    [-1.62, -0.05, 0.38, 2.8],
+    [0.0, 0.0, 0.7, 0.4],
+    [-1.16, 0.72, 0.62, 2.1],
+    [1.06, 0.84, 0.56, 4.2],
+    [-0.95, -0.86, 0.52, 1.3],
+    [0.88, -0.96, 0.48, 3.6],
+    [1.68, -0.15, 0.42, 5.1],
+    [-1.78, -0.16, 0.38, 2.8],
   ];
   const padParts = padSpecs.map(([x, z, r, na]) => [buildVictoriaPad(r, 10, na + seed * 0.7), [x, 0, z]]);
-  const rosette = buildPalmCrownCluster(0.46, seed + 2, 6);
-  padParts.push([rosette, [0.35, 0.04, -0.32]]);
+  const rosette = buildPalmCrownCluster(0.38, seed + 2, 6, 2, 0.06);
+  padParts.push([rosette, [0.0, 0.05, 1.18]]);
   const padGeo = mergeStaticGeometry(padParts);
   padParts.forEach(([g]) => g.dispose());
 
   const flower = buildLotusBlossom();
   const blossomGeo = mergeStaticGeometry([
     [flower, [0.12, 0.08, -0.08]],
-    [flower, [-1.02, 0.08, 0.62], [0, 0.8, 0]],
+    [flower, [-1.12, 0.08, 0.68], [0, 0.8, 0]],
   ]);
   flower.dispose();
   return { padGeo, blossomGeo };

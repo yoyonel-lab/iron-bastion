@@ -7,6 +7,8 @@ Laboratoire WebGL2 interactif exécutant directement les constructeurs géométr
 > Chaque banc ci-dessous inclut un **environnement IBL Studio PBR (`PMREMGenerator` 4 softboxes + dôme horizon)**, un éclairage 3-points + **Bloom HDR sélectif** (`seuil > 1.02`, activables en direct via `IBL Studio` et `Bloom HDR`), un **sélecteur Ambient Occlusion live (`Full (PBR) / Off / Carte AO (Debug)`)**, un slider `Intensité` (`0..1.5`) et la télémétrie en temps réel de l'attribut baké `aAoOcc`.
 >
 > En sélectionnant **`G-Rings (Standard & Upgrade)`** dans la section 4, inspectez le tore **Or 24K / Titane-Cyan** avec champ magnétique interne réactif à la proximité (`Proximité Vaisseau 0–100 %`), la sphère de collecte SSOT (`r = 3.6 u`) et déclenchez en direct la séquence d'**activation magnétique + contraction d'aura** (`Or`, `Or + Réparation Aile`, `Cyan`). Dans la section 1 (**Arwing MK-IV**), testez également la **coque électrique/magnétique conforme** (`Infusion Bouclier (Or)`, `Infusion Laser (Cyan)` et `Réparer (+G-Ring)`).
+>
+> Inclut également le toggle **« Inspection Topologique »** (`showTopology`, `modelTopologyOverlay.js` + `src/core/meshTopology.js`) : overlay 3D live sur les 29 modèles et entités du jeu mettant en évidence les boucles de bord ouvertes `∂M` (**rouge**), arêtes non-manifold et sommets _bow-tie_ (**jaune**), conflits d'orientation / winding / shells inversés (**magenta**), auto-intersections BVH (**violet**), ainsi qu'un badge live de Watertight (`WATERTIGHT (∂M = ∅)` / `PATHOLOGIES TOPO`).
 
 ## 1. Banc CAD, Décomposition Structurale & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
 
@@ -20,7 +22,7 @@ Testez en direct le **démembrement pré-mort** (`✂` par membre `LIMB` avec ma
 
 <ThreeModelViewer initial-model="cayman" :height="460" />
 
-## 3. Bosses Multi-Phases (*Iron Bastion*, *Canyon Goliath*, *Mecha-Boa*)
+## 3. Bosses Multi-Phases (_Iron Bastion_, _Canyon Goliath_, _Mecha-Boa_)
 
 <ThreeModelViewer initial-model="boa" :height="460" />
 

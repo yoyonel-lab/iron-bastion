@@ -76,6 +76,7 @@ jobs:
           task ao:bake:check
           task tex:bake:check
           task bake:water-shadows:check
+          task audit:topology
 
   qa-unit:
     name: Tests Unitaires & Couverture >= 80%

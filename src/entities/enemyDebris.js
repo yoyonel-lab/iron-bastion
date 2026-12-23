@@ -287,7 +287,7 @@ function buildSector3GroundAndBossDebris(g) {
     g,
     'bastion',
     [[1.55, 0.14, 8, 16], 0xf2b73b],
-    [null, 0x5c6b7e, RX_H],
+    [[1.88, 0.11, 8, 16], 0x5c6b7e, RX_H],
     [[1.15, 0], 0x45e8ff],
     [[1.3, 1.75, 1.4, 10], 0x5c6b7e, [0, -0.2, 0]],
     [[0.16, 0.22, 3.2, 8], 0x262c36, [0.42, 0.2, -1.5]]
