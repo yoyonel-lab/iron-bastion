@@ -59,7 +59,7 @@ export const ARWING_NOZZLE_MASK = Object.freeze({
 });
 
 /**
- * Returns true when triangle `(a, b, c)` has near-zero cross-product area (degenerate crease strip).
+ * Returns true when triangle `(a, b, c)` has near-zero cross-product area (degenerate crease strip at Arwing meter scale).
  * @param {number[]} pos Flat XYZ vertex positions.
  * @param {number} a
  * @param {number} b
@@ -75,7 +75,7 @@ const isZeroAreaTri = (pos, a, b, c) => {
 };
 
 /**
- * Splits sharp profile corners (`> 45°`) into duplicated vertices so machined rims keep crisp normals.
+ * Splits sharp profile corners (`dot < 0.7`, i.e. `> 45.6°`) into duplicated vertices so machined rims keep crisp normals.
  * @param {number[]} flat Interleaved `[radius, y]` pairs.
  * @returns {THREE.Vector2[]}
  */
