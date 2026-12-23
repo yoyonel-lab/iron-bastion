@@ -1610,8 +1610,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatProjectiles.js",
-          "line": 94,
-          "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
+          "line": 14,
+          "expr": "const PLAYER_LASER_SPEED = 198;"
         },
         "value": 198
       },
@@ -1619,8 +1619,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatProjectiles.js",
-          "line": 177,
-          "expr": "state.fireCooldown = 0.105;"
+          "line": 16,
+          "expr": "const PLAYER_LASER_COOLDOWN_SEC = 0.105;"
         },
         "value": 0.105
       },
@@ -1628,7 +1628,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatProjectiles.js",
-          "line": 126,
+          "line": 185,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1637,8 +1637,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatProjectiles.js",
-          "line": 127,
-          "expr": "acquireBolt(projectilePool, boltVariants.enemy, fromPos, false, false, false, null, 11, 3.2)"
+          "line": 28,
+          "expr": "const ENEMY_BOLT_DAMAGE = 11; const ENEMY_BOLT_LIFE_SEC = 3.2;"
         },
         "damage": 11,
         "life": 3.2
@@ -1648,8 +1648,8 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatProjectiles.js",
-            "line": 198,
-            "expr": "_vA.sub(p.currPos).normalize().multiplyScalar(145)"
+            "line": 21,
+            "expr": "const HOMING_STEER_SPEED = 145;"
           },
           "value": 145
         },
@@ -1657,8 +1657,8 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatProjectiles.js",
-            "line": 101,
-            "expr": "acquireBolt( projectilePool, boltVariants.homing, _vA.copy(kin.shipPos).add(_vC.set(0, -0.2, -2.6)), true, false, true, targetObj, 48, 2.2 )"
+            "line": 22,
+            "expr": "const HOMING_BOLT_DAMAGE = 48; const HOMING_BOLT_LIFE_SEC = 2.2;"
           },
           "damage": 48,
           "life": 2.2
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 154,
+        "line": 184,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 155,
+        "line": 185,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2694,7 +2694,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 205,
+          "line": 261,
           "expr": "alpha = 1 - Math.exp(-9.5 * (perf ? perf.dampingMul : 1) * dt)"
         },
         "value": 9.5
@@ -2703,7 +2703,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 223,
+          "line": 279,
           "expr": "kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jY, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2751,8 +2751,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 257,
-          "expr": "t > 2.2 + state.waveCursor * 4.0"
+          "line": 24,
+          "expr": "const PHASE1_WAVE_START_SEC = 2.2; const PHASE1_WAVE_INTERVAL_SEC = 4.0;"
         },
         "t0": 2.2,
         "period": 4
@@ -2761,8 +2761,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 257,
-          "expr": "state.waveCursor < 11"
+          "line": 26,
+          "expr": "const PHASE1_MAX_WAVES = 11;"
         },
         "value": 11
       },
@@ -2770,8 +2770,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 263,
-          "expr": "t > 6.5 + state.ringCursor * 8.5"
+          "line": 27,
+          "expr": "const PHASE1_RING_START_SEC = 6.5; const PHASE1_RING_INTERVAL_SEC = 8.5;"
         },
         "t0": 6.5,
         "period": 8.5
@@ -2780,8 +2780,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 263,
-          "expr": "state.ringCursor < 5"
+          "line": 29,
+          "expr": "const PHASE1_MAX_RINGS = 5;"
         },
         "value": 5
       },
@@ -2789,8 +2789,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 267,
-          "expr": "t >= state.phase1Duration - 3.0"
+          "line": 30,
+          "expr": "const PHASE1_APPROACH_LEAD_SEC = 3.0;"
         },
         "value": 3
       },
@@ -2798,8 +2798,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 85,
-          "expr": "resetJungleCorridor(plateauHeight = 14.0)"
+          "line": 21,
+          "expr": "const WATERFALL_DROP_HEIGHT = 14.0;"
         },
         "value": 14
       }
@@ -2808,8 +2808,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 237,
-        "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
+        "line": 25,
+        "expr": "const ENEMY_SCREEN_MIN_Z = -155; const ENEMY_SCREEN_MAX_Z = -2;"
       },
       "zMin": -155,
       "zMax": -2
@@ -2818,8 +2818,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 237,
-        "expr": "Math.abs(e.currPos.x) <= 30"
+        "line": 27,
+        "expr": "const ENEMY_SCREEN_HALF_X = 30;"
       },
       "value": 30
     }
@@ -2837,8 +2837,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 246,
-        "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
+        "line": 29,
+        "expr": "const ENEMY_RAM_DAMAGE = 18;"
       },
       "value": 18
     },
@@ -2862,8 +2862,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatPlayerDamage.js",
-        "line": 175,
-        "expr": "state.invulnTimer = 0.65;"
+        "line": 14,
+        "expr": "const COMBAT_INVULN_SEC = 0.65;"
       },
       "value": 0.65
     },
@@ -2879,8 +2879,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 172,
-        "expr": "(e.hp -= 120)"
+        "line": 21,
+        "expr": "const NOVA_BOMB_ENEMY_DAMAGE = 120;"
       },
       "value": 120
     },
@@ -2888,8 +2888,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 193,
-        "expr": "damageBossArea(55);"
+        "line": 22,
+        "expr": "const NOVA_BOMB_BOSS_DAMAGE = 55;"
       },
       "value": 55
     },
@@ -2897,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 187,
+        "line": 250,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2906,7 +2906,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatVfx.js",
-        "line": 189,
+        "line": 247,
         "expr": "const life = big ? 0.8 : silent ? 0.34 : 0.55;"
       },
       "big": 0.8,
@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 485,
+        "line": 577,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
@@ -3007,7 +3007,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 15,
+        "line": 30,
         "expr": "const SPREAD_ANGLES = [-0.14, 0, 0.14]"
       },
       "values": [
@@ -3029,8 +3029,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 93,
-        "expr": "b.beamHitCooldown = 0.35;"
+        "line": 19,
+        "expr": "const BEAM_HIT_COOLDOWN_SEC = 0.35;"
       },
       "value": 0.35
     },
@@ -3038,7 +3038,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 92,
+        "line": 125,
         "expr": "damagePlayer(16); b.beamHitCooldown"
       },
       "value": 16
@@ -3047,7 +3047,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 249,
+        "line": 283,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 1.15 : 1.25) : 1.55;"
       },
       "standard": 1.55
@@ -3056,7 +3056,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 249,
+        "line": 283,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 1.15 : 1.25) : 1.55;"
       },
       "phaseB": 1.15,
@@ -3066,7 +3066,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 232,
+        "line": 266,
         "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
       },
       "serpentine": 1,
@@ -3076,7 +3076,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 77,
+        "line": 110,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 0.55 : 0.85) : b.subPhase === 'B' ? 3.6 : 4.8;"
       },
       "phaseB": 3.6,
@@ -3086,7 +3086,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 77,
+        "line": 110,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 0.55 : 0.85) : b.subPhase === 'B'"
       },
       "phaseB": 0.55,
@@ -3096,7 +3096,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 112,
+        "line": 146,
         "expr": "bar.fireCooldown = (state.level >= 2 ? 1.35 : 1.85)"
       },
       "lvl2": 1.35,
@@ -3106,7 +3106,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 112,
+        "line": 146,
         "expr": "bar.fireCooldown = (state.level >= 2 ? 1.35 : 1.85) + nextGameplayRandom(state) * 0.9;"
       },
       "value": 0.9
@@ -3115,8 +3115,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 107,
-        "expr": "bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;"
+        "line": 24,
+        "expr": "const BARBETTE_TELEGRAPH_WINDOW_SEC = 0.55;"
       },
       "value": 0.55
     },
@@ -3124,7 +3124,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 115,
+        "line": 149,
         "expr": "spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54)"
       },
       "lvl2": 60,
@@ -3134,7 +3134,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 213,
+        "line": 247,
         "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
       },
       "aerial": 1.2,
@@ -3144,7 +3144,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 219,
+        "line": 253,
         "expr": "spawnEnemyBolt(_vA, _vC.copy(_vB).applyAxisAngle(_up, SPREAD_ANGLES[ai]), b.isAerial ? 64 : 58"
       },
       "aerial": 64,
@@ -3154,7 +3154,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 47,
+        "line": 80,
         "expr": "const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;"
       },
       "lvl3": 105,
@@ -3165,7 +3165,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 155,
+        "line": 202,
         "expr": "b.coreMaxHp = b.coreHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,
@@ -3176,7 +3176,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 19,
+        "line": 35,
         "expr": "STALK: { next: 'WINDUP', dur: 1.05, enrageDur: 0.88 }"
       },
       "dur": 1.05,
@@ -3186,7 +3186,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 20,
+        "line": 36,
         "expr": "WINDUP: { next: 'LUNGE', dur: 0.72, enrageDur: 0.62 }"
       },
       "dur": 0.72,
@@ -3196,7 +3196,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 21,
+        "line": 37,
         "expr": "LUNGE: { next: 'CONSTRICT', dur: 3.4, enrageDur: 3.8 }"
       },
       "dur": 3.4,
@@ -3206,7 +3206,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 22,
+        "line": 38,
         "expr": "CONSTRICT: { next: 'STALK', dur: 3.4, enrageDur: 2.85 }"
       },
       "dur": 3.4,

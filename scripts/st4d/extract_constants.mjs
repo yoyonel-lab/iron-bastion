@@ -728,41 +728,37 @@ function scanStageAndHitboxes() {
         formula: 'CORRIDOR_MAX_Z - CORRIDOR_MIN_Z',
       },
       waveSchedule: {
-        firstWaveAt: scanLit('src/gameplay/sector.js', /t > ([\d.]+) \+ state\.waveCursor \* ([\d.]+)/, [
-          't0',
-          'period',
-        ]),
-        maxWaves: scanLit('src/gameplay/sector.js', /state\.waveCursor < (\d+)/),
-        ringAt: scanLit('src/gameplay/sector.js', /t > ([\d.]+) \+ state\.ringCursor \* ([\d.]+)/, [
-          't0',
-          'period',
-        ]),
-        maxRings: scanLit('src/gameplay/sector.js', /state\.ringCursor < (\d+)/),
-        bossApproachLead: scanLit(
+        firstWaveAt: scanLitM(
           'src/gameplay/sector.js',
-          /(?:state\.phaseTimer|t) >= state\.phase1Duration - ([\d.]+)/
+          /const PHASE1_WAVE_START_SEC = ([\d.]+);\nconst PHASE1_WAVE_INTERVAL_SEC = ([\d.]+);/,
+          ['t0', 'period']
         ),
-        junglePlateau: scanLit('src/gameplay/sector.js', /resetJungleCorridor\(plateauHeight = ([\d.]+)\)/),
+        maxWaves: scanLit('src/gameplay/sector.js', /const PHASE1_MAX_WAVES = (\d+);/),
+        ringAt: scanLitM(
+          'src/gameplay/sector.js',
+          /const PHASE1_RING_START_SEC = ([\d.]+);\nconst PHASE1_RING_INTERVAL_SEC = ([\d.]+);/,
+          ['t0', 'period']
+        ),
+        maxRings: scanLit('src/gameplay/sector.js', /const PHASE1_MAX_RINGS = (\d+);/),
+        bossApproachLead: scanLit('src/gameplay/sector.js', /const PHASE1_APPROACH_LEAD_SEC = ([\d.]+);/),
+        junglePlateau: scanLit('src/gameplay/sector.js', /const WATERFALL_DROP_HEIGHT = ([\d.]+);/),
       },
-      enemyScreenWindow: scanLit(
+      enemyScreenWindow: scanLitM(
         'src/gameplay/combatSystem.js',
-        /const inScr = e\.currPos\.z >= (-?[\d.]+) && e\.currPos\.z <= (-?[\d.]+)/,
+        /const ENEMY_SCREEN_MIN_Z = (-?[\d.]+);\nconst ENEMY_SCREEN_MAX_Z = (-?[\d.]+);/,
         ['zMin', 'zMax']
       ),
-      enemyScreenXAbs: scanLit('src/gameplay/combatSystem.js', /Math\.abs\(e\.currPos\.x\) <= ([\d.]+)/),
+      enemyScreenXAbs: scanLit('src/gameplay/combatSystem.js', /const ENEMY_SCREEN_HALF_X = ([\d.]+);/),
     },
     hitboxes: {
       boltVsPlayer: probe(COMBAT_HITBOX.enemyBoltRadius, 'COMBAT_HITBOX.enemyBoltRadius'),
-      shipRamDamage: scanLitM(
-        'src/gameplay/combatSystem.js',
-        /damagePlayer\((\d+)\);\n\s+detonateEnemy\(pool, e, 'ram'\);/
-      ),
+      shipRamDamage: scanLit('src/gameplay/combatSystem.js', /const ENEMY_RAM_DAMAGE = (\d+);/),
       ringCollect: probe(COMBAT_HITBOX.ringCollectRadius, 'COMBAT_HITBOX.ringCollectRadius'),
       ringHalfZ: probe(COMBAT_HITBOX.ringHalfZ, 'COMBAT_HITBOX.ringHalfZ'),
-      invulnAfterHit: scanLit('src/gameplay/combatPlayerDamage.js', /state\.invulnTimer = ([\d.]+);/),
+      invulnAfterHit: scanLit('src/gameplay/combatPlayerDamage.js', /const COMBAT_INVULN_SEC = ([\d.]+);/),
       boltVsEnemyMargin: probe(COMBAT_HITBOX.playerBoltEnemyMargin, 'COMBAT_HITBOX.playerBoltEnemyMargin'),
-      novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /\(e\.hp -= (\d+)\)/),
-      novaBossDamage: scanLit('src/gameplay/combatSystem.js', /damageBossArea\((\d+)\);/),
+      novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /const NOVA_BOMB_ENEMY_DAMAGE = (\d+);/),
+      novaBossDamage: scanLit('src/gameplay/combatSystem.js', /const NOVA_BOMB_BOSS_DAMAGE = (\d+);/),
       novaDetonationZ: scanLit(
         'src/gameplay/combatSystem.js',
         /_vC\.copy\(kin\.shipPos\)\.add\(_vA\.set\(0, 0, (-?[\d.]+)\)\)/
@@ -779,7 +775,7 @@ function scanStageAndHitboxes() {
         { standard: BOSS_BEAM_SPEC.goliath.hitRadius, serpentine: BOSS_BEAM_SPEC.boa.hitRadius },
         'BOSS_BEAM_SPEC.{goliath,boa}.hitRadius'
       ),
-      beamHitCooldown: scanLit('src/gameplay/bossSystem.js', /b\.beamHitCooldown = (0\.[\d]+);/),
+      beamHitCooldown: scanLit('src/gameplay/bossSystem.js', /const BEAM_HIT_COOLDOWN_SEC = (0\.[\d]+);/),
       beamDamage: scanLitM('src/gameplay/bossSystem.js', /damagePlayer\((\d+)\);\n\s+b\.beamHitCooldown/),
       beamChargeDuration: scanLit(
         'src/gameplay/bossSystem.js',
@@ -815,10 +811,7 @@ function scanStageAndHitboxes() {
         'src/gameplay/bossSystem.js',
         /bar\.fireCooldown = \(state\.level >= 2 \? [\d.]+ : [\d.]+\) \+ nextGameplayRandom\(state\) \* ([\d.]+);/
       ),
-      barbetteTelegraph: scanLit(
-        'src/gameplay/bossSystem.js',
-        /bar\.fireCooldown > 0 && bar\.fireCooldown <= ([\d.]+);/
-      ),
+      barbetteTelegraph: scanLit('src/gameplay/bossSystem.js', /const BARBETTE_TELEGRAPH_WINDOW_SEC = ([\d.]+);/),
       barbetteBoltSpeed: scanLit(
         'src/gameplay/bossSystem.js',
         /spawnEnemyBolt\(_vA, _vB, state\.level >= 2 \? (\d+) : (\d+)\)/,
@@ -888,25 +881,22 @@ function scanObstacles() {
 
 function scanWeaponsFallback() {
   return {
-    speed: scanLit('src/gameplay/combatProjectiles.js', /p\.vel\.copy\(_vDir\)\.multiplyScalar\(([\d.]+)\)/),
-    cooldown: scanLit('src/gameplay/combatProjectiles.js', /state\.fireCooldown = ([\d.]+);/),
+    speed: scanLit('src/gameplay/combatProjectiles.js', /const PLAYER_LASER_SPEED = ([\d.]+);/),
+    cooldown: scanLit('src/gameplay/combatProjectiles.js', /const PLAYER_LASER_COOLDOWN_SEC = ([\d.]+);/),
     enemyBoltDefaultSpeed: scanLit(
       'src/gameplay/combatProjectiles.js',
       /function spawnEnemyBolt\(fromPos, dirVec, speed = ([\d.]+), silent = false\)/
     ),
-    enemyBoltDamageLife: scanLit(
+    enemyBoltDamageLife: scanLitM(
       'src/gameplay/combatProjectiles.js',
-      /acquireBolt\(projectilePool, boltVariants\.enemy, fromPos, false, false, false, null, ([\d.]+), ([\d.]+)\)/,
+      /const ENEMY_BOLT_DAMAGE = ([\d.]+);\nconst ENEMY_BOLT_LIFE_SEC = ([\d.]+);/,
       ['damage', 'life']
     ),
     homing: {
-      steerSpeed: scanLit(
-        'src/gameplay/combatProjectiles.js',
-        /_vA\.sub\(p\.currPos\)\.normalize\(\)\.multiplyScalar\((\d+)\)/
-      ),
+      steerSpeed: scanLit('src/gameplay/combatProjectiles.js', /const HOMING_STEER_SPEED = (\d+);/),
       damage: scanLitM(
         'src/gameplay/combatProjectiles.js',
-        /acquireBolt\(\s*projectilePool,\s*boltVariants\.homing,[\s\S]*?targetObj,\s*(\d+),\s*([\d.]+)\s*\)/,
+        /const HOMING_BOLT_DAMAGE = (\d+);\nconst HOMING_BOLT_LIFE_SEC = ([\d.]+);/,
         ['damage', 'life']
       ),
     },
