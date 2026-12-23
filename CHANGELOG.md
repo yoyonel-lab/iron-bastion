@@ -2,6 +2,13 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.39.1] - 2026-12-23
+
+### Bug Fixes
+
+- **geometry/s1-enemies**: watertight S1 structures/S2 bridge & Rule #6 Goliath/enemies/debris (#216) (#222) (`98e5598`)
+- **geometry/s3**: PR-B — Watertight 2-Manifold Flore & Décors S3 Amazonie (F4/F5) + rebake AO (#215) (#221) (`a0b4e37`)
+- **geometry/arwing**: PR-A — Watertight 2-Manifold Arwing MK-IV (F1/F2) + rebake AO (#214) (#220) (`8a40a23`)
 ## [0.39.0] - 2026-12-23
 
 ### Features
