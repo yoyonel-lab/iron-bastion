@@ -8,9 +8,9 @@
       "degenerateTris": 0,
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 48,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 96,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
       "selfIntersectingPairs": 93
@@ -32,12 +32,12 @@
       "degenerateTris": 0,
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 24,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 48,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 144
+      "selfIntersectingPairs": 0
     },
     "arwing::arwing_yellowTipMat:MeshStandardMaterial": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -66,19 +66,19 @@
     "arwing::arwing_frameMat:MeshStandardMaterial": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 112,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 24,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 48,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 1111
+      "selfIntersectingPairs": 425
     },
     "arwing::arwing_hdrCyanMat:MeshBasicMaterial": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 4,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
       "pinchVertices": 0,
@@ -356,9 +356,9 @@
       "degenerateTris": 0,
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 48,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 96,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
       "selfIntersectingPairs": 267
@@ -404,12 +404,12 @@
       "degenerateTris": 0,
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 24,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 48,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 83
+      "selfIntersectingPairs": 11
     },
     "arwing_debris::wing_tip_l:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -440,12 +440,12 @@
       "degenerateTris": 0,
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
-      "nonManifoldEdges": 24,
+      "nonManifoldEdges": 0,
       "pinchVertices": 0,
-      "windingConflicts": 48,
+      "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 83
+      "selfIntersectingPairs": 11
     },
     "arwing_debris::wing_tip_r:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
