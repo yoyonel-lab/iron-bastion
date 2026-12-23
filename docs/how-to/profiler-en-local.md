@@ -130,6 +130,12 @@ task audit:gpu
 # Audit WebGL2 Vulkan headless des appels GL/frame (?glAudit=1 : useProgram, bindTexture, bindVAO, uniform*, draw*) + gate UBO N2
 task audit:gl-calls
 
+# Audit hybride de visibilité géométrique S1–S3 (PVS BVH analytique < 3 s + ID-Buffer GPU Vulkan sur replays/campaign.ibr2)
+task audit:visibility:check          # Verrou CI 6/6 régimes (--bvh --fail-on-dead, exit 2 si DEAD > 0)
+task audit:visibility -- --bvh
+task audit:visibility -- --all --fail-on-dead
+task audit:visibility -- --bvh --sector 3 --regime boss
+
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop
 
@@ -180,6 +186,9 @@ task play:water-shadows
 task play:water-reflections
 task play:water-penetration
 ```
+
+> [!TIP]
+> **Lecture de `task audit:visibility`** : la Voie A (`--bvh`) évalue en `< 3 s` (Node headless) l'occlusion analytique `src/core/visibilityPvs.js` sur le volume caméra `Ω_cam` + `Ω_photo`, tandis que la Voie B (`--gpu`) rend un **ID-Buffer** 24-bit sur l'intégralité de `replays/campaign.ibr2` (`--step 12` par défaut) sous Chromium Vulkan. Chaque entité reçoit une classe (`DEAD`, `PHOTO_ONLY`, `SECONDARY` ombre/reflet uniquement, `LOW_ROI` < 0,3 % écran pour `> 2000` tris, `HERO`) et un score de gaspillage `wasteScore = tris × (1 - max(pvsPrimary, 0.5·pvsShadow, 0.5·pvsRefl))`. La cible **`task audit:visibility:check`** (`--bvh --fail-on-dead`) agit comme **verrou CI/QA 6/6 régimes** (échoue si `DEAD > 0`).
 
 > [!TIP]
 > En vol, combinez **`F2`** (_Hardware Profiler_ : `Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`, `GPU VRAM Est.`) et **`F6`** (_Shadow Inspector_ : vue `Rôles Ombres`, recensement par passe, `Depth PiP`, `Micro-Patchs`). Pour le guide illustré complet des codes couleurs, des réglages `F6` et du rapprochement `F2` ↔ `F6`, consultez [Ombres Portées & Shadow Inspector](../explanation/static-shadows.md).

@@ -683,6 +683,16 @@ tasks:
     cmds:
       - node ./scripts/audit_gl_calls.mjs {{.CLI_ARGS}}
 
+  audit:visibility:
+    desc: Auditer la visibilité globale S1-S3 (PVS BVH analytique --bvh sur Ω_cam + GPU ID-Buffer --gpu sur campaign.ibr2)
+    cmds:
+      - node ./scripts/audit_visibility.mjs {{.CLI_ARGS}}
+
+  audit:visibility:check:
+    desc: Verrou CI PVS BVH 6/6 régimes (échoue si DEAD > 0 ou BVH > 5000 ms)
+    cmds:
+      - node ./scripts/audit_visibility.mjs --bvh --fail-on-dead --max-wall-ms 5000
+
   perf:shadow-cache:
     desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
     cmds:
@@ -809,13 +819,14 @@ tasks:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, typecheck, cve, test:unit)
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, typecheck, cve, audit:visibility:check, test:unit)
     cmds:
       - task: format:check
       - task: lint
       - task: lint:python
       - task: typecheck
       - task: cve
+      - task: audit:visibility:check
       - task: test:unit
 
   qa:fast:

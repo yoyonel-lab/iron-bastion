@@ -8,6 +8,17 @@ import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
 const FLYBY_KINDS = new Set(['bastion', 'butte', 'islet', 'snag', 'carbet', 'raft']);
+/**
+ * SSOT back-cull planes for Phase 2 Boss arenas.
+ * Level 3 (`-140`) is calibrated 1m in front of `bossBackdrop` opaque tepui rock wall
+ * (`z = -148`, front face `z = -141`, volume `z ∈ [-146, -141]`, see #201/#205).
+ * Recalibrate immediately if `bossBackdrop` moves:
+ *   `task audit:visibility -- --bvh --sector 3 --regime boss --fail-on-dead`
+ */
+export const BOSS_BACKDROP_CULL_Z = Object.freeze({ 3: -140, DEFAULT: -180 });
+export const getBossBackdropCullZ = (level) => BOSS_BACKDROP_CULL_Z[level] ?? BOSS_BACKDROP_CULL_Z.DEFAULT;
+const isBehindBossBackdrop = (s, level) =>
+  s.kind === 'waterfall' || s.currPos.z < getBossBackdropCullZ(level) || s.currPos.z > 14;
 const WAVE_COMMS = {
   2: [280, 'PEPPY // VETERAN', 'Do a Barrel Roll (Q/E) to deflect incoming plasma fire!', '#ffbe4d'],
   5: [330, 'FALCO // WING', 'Heavy Crimson Frigate ahead! Hold RMB/K for Homing Lock-On!', '#57e6ff'],
@@ -101,13 +112,21 @@ export function createSectorController(cfg) {
       }
     }
   }
+  function cullBossArenaObstaclesOnly() {
+    clearApproachLane((z) => z > -160);
+    if (state.level !== 3) return;
+    const active = getActiveScenery();
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
+      if (isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
+    }
+  }
   function cullBossArenaScenery() {
     const active = getActiveScenery();
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < 42;
-      if (s.kind === 'waterfall' || inArena || s.currPos.z < -180 || s.currPos.z > 14)
-        s.mesh.visible = s.inScreen = false;
+      if (inArena || isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
       if (state.level === 3 && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
     }
   }
@@ -256,7 +275,7 @@ export function createSectorController(cfg) {
     resetJungleCorridor,
     setFlightAltitude,
     beginBossApproachClear: () => clearApproachLane((z) => z <= -255),
-    cullBossArenaObstaclesOnly: () => clearApproachLane((z) => z > -160),
+    cullBossArenaObstaclesOnly,
     cullBossArenaScenery,
     stepScenery,
     stepPhase1Director,

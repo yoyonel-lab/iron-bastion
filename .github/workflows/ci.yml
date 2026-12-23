@@ -62,6 +62,7 @@ jobs:
       - name: Verify 3D world invariants, gameplay feasibility & headless replay parity
         run: |
           task test:world:invariants
+          task audit:visibility:check
           task test:gameplay:feasibility
           task replay:check
 

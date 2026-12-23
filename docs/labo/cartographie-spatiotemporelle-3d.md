@@ -26,7 +26,19 @@ La timeline inférieure (courbe de densité `P(t)`) pilote la tranche active et 
 
 - **Caméra `Orbite`** : clic gauche pour orbiter autour du curseur de profondeur, clic droit / `Maj`+glisser pour pan 1:1, molette pour zoomer vers le curseur, double-clic 3D pour recentrer sur une trajectoire ou un portique, bouton **Recadrer** pour réinitialiser la vue globale.
 - **Caméra `Vol`** : suit le vaisseau projeté le long de `Ω` au rythme de `t`.
-- **Couches & légende interactive** : active/désactive trajectoires (avec filtrage par type `xfoil`, `skimmer`, `frigate`, `boss` ; dégradé clair spawn → sombre fin), obstacles décor (AABox réelles tabliers + pieds), tirs ennemis, voiles et télégraphies de laser boss, **Densité (isosurface)** (2 coques Surface Nets ambre/rouge sans saturation additive), **Zones mortes (≥ 8 s)**, **Contours volumes (isolignes)** (coupes temporelles `Z`, nervures d'altitude `Y` et silhouettes Fresnel), ruban vaisseau + ellipse d'atteignabilité `Δt`, **`Probes GI (5×4×32 · C8 BVH)`** (maillage volumique GI Option A résolu contre les vrais triangles Three.js) et **`Debug BVH & Émissifs GI`** (maillages Three.js réels, boîtes feuilles BVH dans $\Omega$ et balises émissives HDR SSOT).
+- **Couches & légende interactive** : active/désactive trajectoires (avec filtrage par type `xfoil`, `skimmer`, `frigate`, `boss` ; dégradé clair spawn → sombre fin), obstacles décor (AABox réelles tabliers + pieds), tirs ennemis, voiles et télégraphies de laser boss, **Densité (isosurface)** (2 coques Surface Nets ambre/rouge sans saturation additive), **Zones mortes (≥ 8 s)**, **Contours volumes (isolignes)** (coupes temporelles `Z`, nervures d'altitude `Y` et silhouettes Fresnel), ruban vaisseau + ellipse d'atteignabilité `Δt`, **`Probes GI (5×4×32 · C8 BVH)`** (maillage volumique GI Option A résolu contre les vrais triangles Three.js), **`Debug BVH & Émissifs GI`** (maillages Three.js réels, boîtes feuilles BVH dans $\Omega$ et balises émissives HDR SSOT) et **`Couche Visibilité PVS`** (audit géométrique des décors couloir P1 + arène Boss P2).
+
+### Couche `Couche Visibilité PVS` & Infobulle au survol
+
+La case **`Couche Visibilité PVS`** projette dans $\Omega$ chaque entité extraite du secteur actif (couloir `Phase 1` à son instant de passage et arène `Phase 2 Boss` sur $[t_{P2}, T]$) selon son utilité géométrique calculée par `evaluateScenePvs` (`src/core/visibilityPvs.js`) :
+
+| Couleur | Classes PVS | Signification |
+| :--- | :--- | :--- |
+| **Vert** (`#22c55e`) | `HERO` / `LOW_ROI` | Entité directement visible depuis le volume caméra `Ω_cam`. |
+| **Ambre** (`#f59e0b`) | `SECONDARY` / `PHOTO_ONLY` | Jamais vue en direct (`0 %`), mais justifiée par son ombre portée, son reflet eau planaire ou le Mode Photo `Ω_photo`. |
+| **Rouge** (`#ef4444`) | `DEAD` | **0 %** sur les trois canaux primaires/ombre/reflet (géométrie intégralement gaspillée). |
+
+Le survol à la souris affiche une infobulle temps réel (`entityId`, `kind`/`regime`, badge de classe, `PVS Primary / Shadow / Refl`, `Triangles` et `WasteScore`) tout en respectant les plans de coupe temporels actifs.
 
 ### Couches `Probes GI (5×4×32 · C8 BVH)` & `Debug BVH & Émissifs GI`
 
