@@ -59,7 +59,7 @@ export const ARWING_NOZZLE_MASK = Object.freeze({
 });
 
 /**
- * Builds a Z-aligned `LatheGeometry` from interleaved `[radius, z, ...]` pairs.
+ * Builds a watertight Z-aligned `LatheGeometry` with closed end-caps (when endpoint radius `> 1e-6`) from interleaved `[radius, y, ...]` pairs.
  * @param {number[]} flat Interleaved `[radius, y]` points rotated around Z after `+90°` X rotation.
  * @param {number} seg Radial segments.
  * @returns {THREE.BufferGeometry}

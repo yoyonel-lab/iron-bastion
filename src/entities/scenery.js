@@ -93,6 +93,14 @@ function clampRadomeVertex(v, radius, cutY, rimR) {
   return [v[0] * s, cutY, v[2] * s];
 }
 
+/**
+ * Builds a watertight geodesic radome clipped at `cutY` with a flat `-Y` base cap.
+ * @param {number} radius Sphere radius (m).
+ * @param {number} detail Icosahedron subdivision detail.
+ * @param {number} cutY Horizontal clip plane Y (m).
+ * @param {Vec3Tuple} offset World translation offset `[x, y, z]` (m).
+ * @returns {THREE.BufferGeometry}
+ */
 function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
   const src = new THREE.IcosahedronGeometry(radius, detail);
   const sp = src.attributes.position;

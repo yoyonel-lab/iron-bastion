@@ -346,7 +346,7 @@ function buildTreehouseTimberParts(m) {
     [2.1, 7.55, -1.7],
     [-2.0, 7.55, 1.7],
     [2.1, 7.55, 1.7],
-  ].map((dst) =>
+  ]).map((dst) =>
     buildArchingTube([[0.15 + Math.sign(dst[0]) * 0.28, 5.0, -0.1 + Math.sign(dst[2]) * 0.28], dst], 0.14, 0.12, 4)
   );
   const trunkGeo = applyMetricBoxUvs(

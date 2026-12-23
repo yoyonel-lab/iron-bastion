@@ -55,7 +55,7 @@ export const TRI_FLAG_EMISSIVE = 2;
 const EPS = 1e-7;
 const RAY_STACK_CAPACITY = 96;
 const RAY_MIN_T = 1e-4;
-// Keep /* @__PURE__ */ so Rolldown preserves tree-shaking/chunking when capacity is a named constant.
+// Keep /* @__PURE__ */ on top-level `new TypedArray(CONST)` (and lazy-chunk `Object.freeze(...)`) so Rolldown preserves chunking.
 const _rayStack = /* @__PURE__ */ new Int32Array(RAY_STACK_CAPACITY);
 const invDir = (d) => (Math.abs(d) > 1e-12 ? 1 / d : 1e12);
 

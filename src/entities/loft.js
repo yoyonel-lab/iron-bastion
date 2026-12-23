@@ -511,7 +511,7 @@ export const RENDER_ORDER = Object.freeze({
  */
 export function addPart(parent, geo, mat, pos, rot, scale) {
   const m = new THREE.Mesh(geo, mat);
-  const singleMat = /** @type {THREE.Material} */ (mat);
+  const singleMat = /** @type {Partial<THREE.Material>} */ (mat);
   if (singleMat?.transparent && singleMat.blending === THREE.AdditiveBlending && singleMat.depthWrite === false) {
     m.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
   }
