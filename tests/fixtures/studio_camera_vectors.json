@@ -1,0 +1,85 @@
+{
+  "axisRoundTrips": [
+    {
+      "three": [12.5, 6.25, -44],
+      "blender": [12.5, 44, 6.25]
+    },
+    {
+      "three": [-8.25, 0, 19.5],
+      "blender": [-8.25, -19.5, 0]
+    },
+    {
+      "three": [0, 14, 0],
+      "blender": [0, 0, 14]
+    }
+  ],
+  "effectiveVerticalFov": [
+    {
+      "label": "default_auto_16_9_22mm",
+      "lensMm": 22,
+      "sensorFit": "AUTO",
+      "sensorWidthMm": 36,
+      "sensorHeightMm": 24,
+      "aspect": 1.7777777777777777,
+      "expectedVHeightMm": 20.25,
+      "expectedFovDeg": 49.42635376093179
+    },
+    {
+      "label": "default_auto_16_9_48mm",
+      "lensMm": 48,
+      "sensorFit": "AUTO",
+      "sensorWidthMm": 36,
+      "sensorHeightMm": 24,
+      "aspect": 1.7777777777777777,
+      "expectedVHeightMm": 20.25,
+      "expectedFovDeg": 23.82243086394319
+    },
+    {
+      "label": "vertical_24mm_22mm",
+      "lensMm": 22,
+      "sensorFit": "VERTICAL",
+      "sensorWidthMm": 36,
+      "sensorHeightMm": 24,
+      "aspect": 1.7777777777777777,
+      "expectedVHeightMm": 24,
+      "expectedFovDeg": 57.22091933193043
+    },
+    {
+      "label": "horizontal_16_9_35mm",
+      "lensMm": 35,
+      "sensorFit": "HORIZONTAL",
+      "sensorWidthMm": 36,
+      "sensorHeightMm": 24,
+      "aspect": 1.7777777777777777,
+      "expectedVHeightMm": 20.25,
+      "expectedFovDeg": 32.26880217111643
+    },
+    {
+      "label": "auto_portrait_9_16_35mm",
+      "lensMm": 35,
+      "sensorFit": "AUTO",
+      "sensorWidthMm": 36,
+      "sensorHeightMm": 24,
+      "aspect": 0.5625,
+      "expectedVHeightMm": 36,
+      "expectedFovDeg": 54.43222311461495
+    }
+  ],
+  "rollRoundTrips": [
+    {
+      "pos": [0, 8, 14],
+      "target": [0, 8, -20],
+      "rollRad": 0
+    },
+    {
+      "pos": [10, 12, 18],
+      "target": [-4, 6, -32],
+      "rollRad": 0.4363323129985824
+    },
+    {
+      "pos": [-15, 5, -8],
+      "target": [12, 16, -45],
+      "rollRad": -0.6108652381980153
+    }
+  ]
+}

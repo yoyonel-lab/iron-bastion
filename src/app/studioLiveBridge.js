@@ -1,8 +1,11 @@
 // @ts-check
 import { shouldExposeDebugApi } from '../core/debugGate.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import {
   STUDIO_MSG_TYPE,
   STUDIO_ROLE,
+  computeCameraRollRad,
+  computeCameraUpFromRoll,
   createStudioMessage,
   fovDegToFocalMm,
   normalizeCameraSyncPayload,
@@ -12,8 +15,22 @@ import {
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
+const ROLL_EPS = 1e-4;
 
-/** Extracts a Three.js camera pose + target suitable for `camera.sync`. */
+/**
+ * Extracts world up vector `[ux, uy, uz]` from a Three.js camera quaternion (`q * (0,1,0)`).
+ * @param {any} camera
+ * @returns {[number, number, number] | null}
+ */
+function extractCameraWorldUp(camera) {
+  const q = camera?.quaternion;
+  if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y) || !Number.isFinite(q.z) || !Number.isFinite(q.w)) {
+    return null;
+  }
+  return [2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.y * q.z + q.w * q.x)];
+}
+
+/** Extracts a Three.js camera pose + target + true roll suitable for `camera.sync`. */
 export function extractGameCameraPayload(camera, orbitControls = null) {
   if (!camera?.position) return null;
   const p = camera.position;
@@ -46,43 +63,97 @@ export function extractGameCameraPayload(camera, orbitControls = null) {
     }
   }
   const fovDeg = Number.isFinite(camera.fov) ? camera.fov : 60;
+  const worldUp = extractCameraWorldUp(camera);
+  const rollRad = worldUp
+    ? computeCameraRollRad([tx - p.x, ty - p.y, tz - p.z], worldUp)
+    : Number.isFinite(camera.rotation?.z)
+      ? camera.rotation.z
+      : 0;
   return {
     pos: [p.x, p.y, p.z],
     target: [tx, ty, tz],
     fovDeg,
     focalMm: fovDegToFocalMm(fovDeg),
-    rollRad: camera.rotation?.z || 0,
+    rollRad,
     space: 'three',
     source: STUDIO_ROLE.GAME,
   };
 }
 
-/** Applies a normalized `camera.sync` pose onto the live Three.js camera + orbit target. */
+/**
+ * Installs a reversible `orbitControls.update` guard so dutch-angle roll (`rollRad != 0`)
+ * is preserved across paused render frames until the user manually orbits or the bridge disposes.
+ * @param {any} oc
+ * @param {any} cam
+ */
+function ensureRollGuard(oc, cam) {
+  if (!oc || typeof oc.update !== 'function' || oc._ibStudioOrigUpdate) return;
+  const origUpdate = oc.update.bind(oc);
+  const onStart = () => {
+    oc._ibStudioRollLocked = false;
+    cam?.up?.set?.(0, 1, 0);
+  };
+  oc._ibStudioOrigUpdate = origUpdate;
+  oc._ibStudioOnStart = onStart;
+  oc._ibStudioRollLocked = false;
+  oc.addEventListener?.('start', onStart);
+  oc.update = (...args) => (oc._ibStudioRollLocked ? false : origUpdate(...args));
+}
+
+/** @param {any} oc @param {any} cam */
+function restoreRollGuard(oc, cam) {
+  if (!oc?._ibStudioOrigUpdate) return;
+  oc.removeEventListener?.('start', oc._ibStudioOnStart);
+  oc.update = oc._ibStudioOrigUpdate;
+  delete oc._ibStudioOrigUpdate;
+  delete oc._ibStudioOnStart;
+  delete oc._ibStudioRollLocked;
+  cam?.up?.set?.(0, 1, 0);
+}
+
+/**
+ * Applies a normalized `camera.sync` pose onto the live Three.js camera + orbit target,
+ * preserving full vertical `fovDeg` and `rollRad`. Returns `{ applied, enteredPhoto }`.
+ */
 export function applyCameraSyncToGame(api, pose) {
   const cam = api?.camera;
-  if (!cam?.position || !pose) return false;
+  if (!cam?.position || !pose) return { applied: false, enteredPhoto: false };
   const fsmState = api.getFsmState?.() ?? api.state?.fsm?.current ?? null;
-  if ((fsmState === 'CORRIDOR_PLAY' || fsmState === 'BOSS_COMBAT') && typeof api.togglePhotoMode === 'function') {
-    api.togglePhotoMode();
+  let enteredPhoto = false;
+  if (
+    fsmState &&
+    getStateCaps(fsmState).cameraMode !== 'PHOTO_ORBIT' &&
+    typeof api.togglePhotoMode === 'function'
+  ) {
+    enteredPhoto = Boolean(api.togglePhotoMode());
   }
   cam.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
   const oc = api.orbitControls;
   if (oc?.target?.set) {
     oc.target.set(pose.target[0], pose.target[1], pose.target[2]);
   }
-  if (typeof cam.lookAt === 'function') cam.lookAt(pose.target[0], pose.target[1], pose.target[2]);
-  if (Number.isFinite(pose.fovDeg) && Math.abs((cam.fov || 60) - pose.fovDeg) > 1e-3) {
-    cam.fov = pose.fovDeg;
-    cam.updateProjectionMatrix?.();
-  }
+  const hasRoll = Math.abs(pose.rollRad || 0) > ROLL_EPS;
+  if (oc) ensureRollGuard(oc, cam);
   if (oc && typeof oc.update === 'function') {
+    oc._ibStudioRollLocked = false;
     const prevDamp = oc.enableDamping;
     oc.enableDamping = false;
     oc.update();
     oc.enableDamping = prevDamp;
   }
+  const up = computeCameraUpFromRoll(
+    [pose.target[0] - pose.pos[0], pose.target[1] - pose.pos[1], pose.target[2] - pose.pos[2]],
+    pose.rollRad || 0
+  );
+  cam.up?.set?.(up[0], up[1], up[2]);
+  if (typeof cam.lookAt === 'function') cam.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+  if (oc) oc._ibStudioRollLocked = hasRoll;
+  if (Number.isFinite(pose.fovDeg) && Math.abs((cam.fov || 60) - pose.fovDeg) > 1e-3) {
+    cam.fov = pose.fovDeg;
+    cam.updateProjectionMatrix?.();
+  }
   api.getLoopRef?.()?.requestPausedRender?.();
-  return true;
+  return { applied: true, enteredPhoto };
 }
 
 /**
@@ -115,6 +186,7 @@ export function createStudioLiveBridge({
   let closed = false;
   let retryMs = RECONNECT_MIN_MS;
   let retryTimer = null;
+  let autoEnteredPhoto = false;
 
   const send = (type, payload = {}, id = null) => {
     if (!ws || ws.readyState !== 1) return false;
@@ -132,7 +204,7 @@ export function createStudioLiveBridge({
     send(STUDIO_MSG_TYPE.STATE_SNAPSHOT, {
       level: api?.state?.level ?? 1,
       phase: api?.state?.fsm?.activePhase ?? 1,
-      fsmState: api?.fsm?.getState?.() ?? null,
+      fsmState: api?.getFsmState?.() ?? api?.fsm?.getState?.() ?? null,
       camera: extractGameCameraPayload(api?.camera, api?.orbitControls),
     });
 
@@ -162,7 +234,10 @@ export function createStudioLiveBridge({
     }
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC && msg.role !== STUDIO_ROLE.GAME) {
       const pose = normalizeCameraSyncPayload(msg.payload);
-      if (pose) applyCameraSyncToGame(api, pose);
+      if (pose) {
+        const resApply = applyCameraSyncToGame(api, pose);
+        if (resApply.enteredPhoto) autoEnteredPhoto = true;
+      }
       return;
     }
     onPatch?.(msg);
@@ -218,6 +293,14 @@ export function createStudioLiveBridge({
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
+      restoreRollGuard(api?.orbitControls, api?.camera);
+      if (autoEnteredPhoto) {
+        autoEnteredPhoto = false;
+        const cur = api?.getFsmState?.() ?? api?.state?.fsm?.current ?? null;
+        if (cur === GAME_STATE.PAUSED_PHOTO && typeof api?.togglePhotoMode === 'function') {
+          api.togglePhotoMode();
+        }
+      }
       try {
         ws?.close?.();
       } catch {

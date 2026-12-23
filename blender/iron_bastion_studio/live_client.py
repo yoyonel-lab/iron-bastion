@@ -2,13 +2,15 @@ import base64
 import hashlib
 import json
 import os
-import queue
 import socket
 import struct
 import threading
 import time
+from collections import deque
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_FRAME_BYTES = 4 * 1024 * 1024
+MAX_INCOMING_QUEUE = 256
 
 
 class StudioLiveClient:
@@ -20,7 +22,7 @@ class StudioLiveClient:
         self.sock = None
         self.running = False
         self.recv_thread = None
-        self.incoming_queue = queue.Queue()
+        self.incoming_queue = deque(maxlen=MAX_INCOMING_QUEUE)
         self.stats = {"sent": 0, "received": 0, "errors": 0, "rtt_ms": None, "peers": {}}
         self.lock = threading.RLock()
 
@@ -68,7 +70,7 @@ class StudioLiveClient:
                     sock.close()
                     return False
 
-                sock.settimeout(None)
+                sock.settimeout(0.5)
                 self.sock = sock
                 self.running = True
                 self.recv_thread = threading.Thread(target=self._recv_loop, args=(leftover,), daemon=True)
@@ -90,15 +92,25 @@ class StudioLiveClient:
             self.running = False
             sock = self.sock
             self.sock = None
-            if sock:
-                try:
-                    sock.sendall(self._encode_frame(b"", opcode=0x8))
-                except OSError:
-                    pass
-                try:
-                    sock.close()
-                except OSError:
-                    pass
+        if sock:
+            try:
+                sock.sendall(self._encode_frame(struct.pack("!H", 1000), opcode=0x8))
+            except OSError:
+                pass
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+        t = self.recv_thread
+        if t and t is not threading.current_thread():
+            try:
+                t.join(timeout=2.0)
+            except OSError:
+                pass
 
     def send_message(self, msg_type, payload=None, msg_id=None):
         envelope = {
@@ -126,13 +138,10 @@ class StudioLiveClient:
         return self.send_message("ping", {"seq": seq, "sentAt": int(time.time() * 1000)}, msg_id=f"ping-{seq}")
 
     def poll_incoming(self):
-        out = []
-        while True:
-            try:
-                out.append(self.incoming_queue.get_nowait())
-            except queue.Empty:
-                break
-        return out
+        with self.lock:
+            out = list(self.incoming_queue)
+            self.incoming_queue.clear()
+            return out
 
     def get_stats(self):
         with self.lock:
@@ -156,6 +165,21 @@ class StudioLiveClient:
         frame.extend(payload[i] ^ mask_key[i & 3] for i in range(length))
         return bytes(frame)
 
+    def _enqueue_incoming(self, obj):
+        if not isinstance(obj, dict):
+            return
+        m_type = obj.get("type")
+        with self.lock:
+            if m_type == "camera.sync":
+                # Latest-wins coalescing for queued camera.sync
+                for i, item in enumerate(self.incoming_queue):
+                    if isinstance(item, dict) and item.get("type") == "camera.sync":
+                        self.incoming_queue[i] = obj
+                        return
+            if len(self.incoming_queue) >= MAX_INCOMING_QUEUE:
+                self.incoming_queue.popleft()
+            self.incoming_queue.append(obj)
+
     def _handle_text_frame(self, text: str):
         try:
             obj = json.loads(text)
@@ -169,13 +193,16 @@ class StudioLiveClient:
                 self.stats["rtt_ms"] = max(0.0, time.time() * 1000.0 - float(payload["sentAt"]))
             elif m_type == "ack" and isinstance(payload.get("peers"), dict):
                 self.stats["peers"] = dict(payload["peers"])
-        self.incoming_queue.put(obj)
+        self._enqueue_incoming(obj)
 
     @staticmethod
     def _pop_frame(buf: bytearray):
         if len(buf) < 2:
             return None
         b0, b1 = buf[0], buf[1]
+        rsv = b0 & 0x70
+        if rsv != 0:
+            raise ValueError("ws_rsv_nonzero")
         opcode = b0 & 0x0F
         masked = (b1 & 0x80) != 0
         plen = b1 & 0x7F
@@ -190,6 +217,8 @@ class StudioLiveClient:
                 return None
             plen = struct.unpack("!Q", buf[2:10])[0]
             hdr = 10
+        if plen > MAX_FRAME_BYTES:
+            raise ValueError("ws_frame_too_large")
         mask_off = hdr
         if masked:
             hdr += 4
@@ -200,38 +229,81 @@ class StudioLiveClient:
             mk = buf[mask_off : mask_off + 4]
             raw = bytes(raw[i] ^ mk[i & 3] for i in range(plen))
         del buf[: hdr + plen]
-        return opcode, raw
+        fin = (b0 & 0x80) != 0
+        return fin, opcode, raw
 
     def _recv_loop(self, initial_bytes=b""):
         buf = bytearray(initial_bytes)
-        while self.running:
-            try:
-                while True:
-                    frame = self._pop_frame(buf)
-                    if frame is None:
-                        break
-                    opcode, raw = frame
-                    if opcode == 0x8:
-                        self.running = False
-                        break
-                    if opcode == 0x9:
-                        with self.lock:
-                            if self.sock:
-                                self.sock.sendall(self._encode_frame(raw, opcode=0xA))
-                    elif opcode == 0x1:
-                        self._handle_text_frame(raw.decode("utf-8", errors="ignore"))
+        fragment_opcode = None
+        fragment_buffer = bytearray()
+        close_status = 1000
+
+        try:
+            while self.running:
+                try:
+                    while True:
+                        res = self._pop_frame(buf)
+                        if res is None:
+                            break
+                        fin, opcode, raw = res
+                        if opcode == 0x8:
+                            self.running = False
+                            break
+                        elif opcode == 0x9:
+                            with self.lock:
+                                if self.sock:
+                                    self.sock.sendall(self._encode_frame(raw, opcode=0xA))
+                        elif opcode == 0xA:
+                            pass
+                        elif opcode in (0x1, 0x2):
+                            if not fin:
+                                fragment_opcode = opcode
+                                fragment_buffer = bytearray(raw)
+                            elif opcode == 0x1:
+                                self._handle_text_frame(raw.decode("utf-8", errors="ignore"))
+                        elif opcode == 0x0 and fragment_opcode is not None:
+                            fragment_buffer.extend(raw)
+                            if len(fragment_buffer) > MAX_FRAME_BYTES:
+                                raise ValueError("ws_frame_too_large")
+                            if fin:
+                                f_op = fragment_opcode
+                                f_data = bytes(fragment_buffer)
+                                fragment_opcode = None
+                                fragment_buffer = bytearray()
+                                if f_op == 0x1:
+                                    self._handle_text_frame(f_data.decode("utf-8", errors="ignore"))
+                except ValueError as exc:
+                    close_status = 1009 if str(exc) == "ws_frame_too_large" else 1002
+                    self.running = False
+                    with self.lock:
+                        if self.sock:
+                            try:
+                                self.sock.sendall(self._encode_frame(struct.pack("!H", close_status), opcode=0x8))
+                            except OSError:
+                                pass
+                    break
 
                 if not self.running:
                     break
+                try:
+                    sock = self.sock
+                    if not sock:
+                        break
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+        finally:
+            with self.lock:
                 sock = self.sock
-                if not sock:
-                    break
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                buf.extend(chunk)
-            except OSError:
-                break
-        with self.lock:
-            self.sock = None
-            self.running = False
+                self.sock = None
+                self.running = False
+            if sock:
+                try:
+                    sock.close()
+                except OSError:
+                    pass

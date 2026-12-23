@@ -59,7 +59,10 @@ function createPlugins(bgmSource) {
       name: 'iron-bastion-resolve',
       resolveId(source, importer) {
         if (source === VIRTUAL_BGM_ID) return VIRTUAL_BGM_ID;
-        if (source === './studioLiveBridge.js' && importer?.endsWith('debugWiring.js')) {
+        if (
+          source === './studioLiveBridge.js' &&
+          importer?.replaceAll('\\', '/').endsWith('/src/app/debugWiring.js')
+        ) {
           return VIRTUAL_STUDIO_NOOP_ID;
         }
         if (source === 'three') return path.join(REPO_ROOT, 'vendor/three/build/three.module.js');

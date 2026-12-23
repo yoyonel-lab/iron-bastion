@@ -212,6 +212,24 @@ export default [
     },
   },
   {
+    files: ['src/**/*.js'],
+    ignores: ['src/app/debugWiring.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['*studioLiveBridge*'],
+              message:
+                'src/app/studioLiveBridge.js is dev-only and may only be lazily imported by src/app/debugWiring.js (stubbed noop in prod).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['scripts/**/*.mjs', 'tests/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2024,

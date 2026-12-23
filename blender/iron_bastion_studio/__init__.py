@@ -1,21 +1,15 @@
+import math
+import traceback
+
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
 from . import blender_compat
 from .live_client import StudioLiveClient
 
-bl_info = {
-    "name": "Iron Bastion Studio",
-    "author": "Iron Bastion Team",
-    "version": (0, 1, 0),
-    "blender": (4, 2, 0),
-    "location": "View3D > Sidebar > Iron Bastion",
-    "description": "Live-Sync & Authoring Studio for Iron Bastion",
-    "category": "Development",
-}
-
 _live_client = None
 _last_pushed_pose = None
+_last_timer_error = None
 
 
 def get_client():
@@ -28,23 +22,14 @@ def get_client():
     return _live_client
 
 
-class IBStudioSettings(bpy.types.PropertyGroup):
-    bridge_host: StringProperty(name="Host", default="127.0.0.1", description="Studio Bridge WebSocket Host")
-    bridge_port: IntProperty(
-        name="Port", default=4174, min=1024, max=65535, description="Studio Bridge WebSocket Port"
-    )
-    auto_sync_camera: BoolProperty(
-        name="Auto-Sync Camera", default=False, description="Automatically push Blender camera changes"
-    )
-    sync_interval_s: FloatProperty(name="Sync Interval (s)", default=0.033, min=0.016, max=2.0)
-
-
 class IB_OT_Connect(bpy.types.Operator):
     bl_idname = "ib_studio.connect"
     bl_label = "Connect / Disconnect"
     bl_description = "Connect or disconnect from Iron Bastion Studio Bridge"
 
     def execute(self, context):
+        global _last_timer_error
+        _last_timer_error = None
         client = get_client()
         client.host = context.scene.ib_bridge_host
         client.port = context.scene.ib_bridge_port
@@ -117,6 +102,12 @@ class IB_PT_StudioMain(bpy.types.Panel):
         connected = client.is_connected()
         stats = client.get_stats()
 
+        global _last_timer_error
+        if _last_timer_error:
+            err_box = layout.box()
+            err_box.alert = True
+            err_box.label(text="Sync Error (see console)", icon="ERROR")
+
         box = layout.box()
         box.label(text=f"Status: {'LIVE' if connected else 'OFFLINE'}", icon="WORLD" if connected else "BLANK1")
         box.prop(scene, "ib_bridge_host", text="Host")
@@ -132,6 +123,7 @@ class IB_PT_StudioMain(bpy.types.Panel):
             cam_box = layout.box()
             cam_box.label(text="Camera Sync (Live)", icon="CAMERA_DATA")
             cam_box.prop(scene, "ib_auto_sync_camera", text="Auto-Sync Camera")
+            cam_box.prop(scene, "ib_sync_interval_s", text="Sync Interval")
             row = cam_box.row(align=True)
             row.operator("ib_studio.push_camera", icon="EXPORT")
             row.operator("ib_studio.pull_camera", icon="IMPORT")
@@ -142,31 +134,62 @@ class IB_PT_StudioMain(bpy.types.Panel):
             rm.label(text=label, icon="DOT")
 
 
+def _is_vec3(v):
+    return (
+        isinstance(v, (list, tuple))
+        and len(v) == 3
+        and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in v)
+    )
+
+
 def _timer_pump():
-    global _last_pushed_pose
-    client = get_client()
-    if client.is_connected():
-        for msg in client.poll_incoming():
-            m_type = msg.get("type")
-            payload = msg.get("payload") or {}
-            if m_type == "camera.sync" and msg.get("role") != "blender":
-                pos, target = payload.get("pos"), payload.get("target")
-                if pos and target:
-                    blender_compat.apply_camera_pose(bpy.context, pos, target, payload.get("focalMm", 24.0))
-            elif m_type == "camera.request":
-                client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
+    global _last_pushed_pose, _last_timer_error
+    interval = 0.033
+    try:
         scene = getattr(bpy.context, "scene", None)
-        if scene and getattr(scene, "ib_auto_sync_camera", False):
-            pose = blender_compat.get_active_camera_pose(bpy.context)
-            key = (tuple(round(v, 3) for v in pose["pos"]), tuple(round(v, 3) for v in pose["target"]), round(pose["focalMm"], 2))
-            if key != _last_pushed_pose:
-                _last_pushed_pose = key
-                client.send_message("camera.sync", pose)
-    return 0.033
+        if scene and hasattr(scene, "ib_sync_interval_s"):
+            interval = max(0.016, min(2.0, float(scene.ib_sync_interval_s)))
+
+        client = get_client()
+        if client.is_connected():
+            for msg in client.poll_incoming():
+                m_type = msg.get("type")
+                payload = msg.get("payload") or {}
+                if m_type == "camera.sync" and msg.get("role") != "blender":
+                    pos, target = payload.get("pos"), payload.get("target")
+                    if _is_vec3(pos) and _is_vec3(target):
+                        blender_compat.apply_camera_pose(
+                            bpy.context,
+                            pos,
+                            target,
+                            focal_mm=payload.get("focalMm", 24.0),
+                            fov_deg=payload.get("fovDeg"),
+                            roll_rad=payload.get("rollRad", 0.0),
+                        )
+                elif m_type == "camera.request":
+                    client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
+            if scene and getattr(scene, "ib_auto_sync_camera", False):
+                pose = blender_compat.get_active_camera_pose(bpy.context)
+                key = (
+                    tuple(round(v, 3) for v in pose["pos"]),
+                    tuple(round(v, 3) for v in pose["target"]),
+                    round(pose["focalMm"], 2),
+                    round(pose.get("fovDeg", 24.0), 2),
+                    round(pose.get("rollRad", 0.0), 3),
+                )
+                if key != _last_pushed_pose:
+                    _last_pushed_pose = key
+                    client.send_message("camera.sync", pose)
+    except Exception as exc:
+        err_str = str(exc)
+        if err_str != _last_timer_error:
+            _last_timer_error = err_str
+            print(f"[IronBastionStudio] Timer pump error: {exc}")
+            traceback.print_exc()
+    return interval
 
 
 classes = (
-    IBStudioSettings,
     IB_OT_Connect,
     IB_OT_Ping,
     IB_OT_PushCamera,
@@ -178,14 +201,17 @@ classes = (
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
-    bpy.types.Scene.ib_bridge_host = StringProperty(default="127.0.0.1")
-    bpy.types.Scene.ib_bridge_port = IntProperty(default=4174, min=1024, max=65535)
-    bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False)
+    bpy.types.Scene.ib_bridge_host = StringProperty(default="127.0.0.1", name="Host")
+    bpy.types.Scene.ib_bridge_port = IntProperty(default=4174, min=1024, max=65535, name="Port")
+    bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False, name="Auto-Sync Camera")
+    bpy.types.Scene.ib_sync_interval_s = FloatProperty(default=0.033, min=0.016, max=2.0, name="Sync Interval (s)")
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1)
 
 
 def unregister():
+    global _last_timer_error
+    _last_timer_error = None
     if bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.unregister(_timer_pump)
     global _live_client, _last_pushed_pose
@@ -193,6 +219,8 @@ def unregister():
         _live_client.disconnect()
         _live_client = None
     _last_pushed_pose = None
+    if hasattr(bpy.types.Scene, "ib_sync_interval_s"):
+        del bpy.types.Scene.ib_sync_interval_s
     if hasattr(bpy.types.Scene, "ib_auto_sync_camera"):
         del bpy.types.Scene.ib_auto_sync_camera
     if hasattr(bpy.types.Scene, "ib_bridge_port"):

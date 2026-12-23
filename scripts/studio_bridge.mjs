@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isLocalOrLanHost } from '../src/core/debugGate.js';
 import {
   STUDIO_CACHE_REL_DIR,
   STUDIO_DEFAULT_HOST,
@@ -22,60 +23,95 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+export const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const VALID_OPCODES = new Set([0x0, 0x1, 0x2, 0x8, 0x9, 0xa]);
 
 /** Encodes a single RFC 6455 unmasked server frame (opcode 0x1 text / 0x8 close / 0xa pong). */
-export function encodeWsFrame(payloadBuf, opcode = 0x1) {
+export function encodeWsFrame(payloadBuf, opcode = 0x1, fin = true) {
   const len = payloadBuf.length;
+  const firstByte = (fin ? 0x80 : 0x00) | (opcode & 0x0f);
   let header;
   if (len < 126) {
     header = Buffer.allocUnsafe(2);
-    header[0] = 0x80 | (opcode & 0x0f);
+    header[0] = firstByte;
     header[1] = len;
   } else if (len < 65536) {
     header = Buffer.allocUnsafe(4);
-    header[0] = 0x80 | (opcode & 0x0f);
+    header[0] = firstByte;
     header[1] = 126;
     header.writeUInt16BE(len, 2);
   } else {
     header = Buffer.allocUnsafe(10);
-    header[0] = 0x80 | (opcode & 0x0f);
+    header[0] = firstByte;
     header[1] = 127;
     header.writeBigUInt64BE(BigInt(len), 2);
   }
   return Buffer.concat([header, payloadBuf]);
 }
 
-function parseWsFrameHeader(buf, off) {
+/** Encodes an RFC 6455 Close frame carrying a 2-byte big-endian status code. */
+export function encodeWsCloseFrame(code = 1000) {
+  const body = Buffer.allocUnsafe(2);
+  body.writeUInt16BE(code, 0);
+  return encodeWsFrame(body, 0x8, true);
+}
+
+/** @param {number} code @param {string} msg */
+function wsProtoError(code, msg) {
+  const err = /** @type {Error & { wsCloseCode?: number }} */ (new Error(msg));
+  err.wsCloseCode = code;
+  return err;
+}
+
+/**
+ * Validates HTTP Origin header for WebSocket upgrade against local/LAN allowlist (CSWSH guard).
+ * Non-browser peers (Blender Python, local CLI) may omit `Origin`; browser origins must be local/LAN.
+ */
+export function isAllowedWsOrigin(originHeader) {
+  if (!originHeader) return true;
+  try {
+    const u = new URL(String(originHeader));
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    return isLocalOrLanHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function readExtendedLen(buf, off, lenCode) {
+  if (lenCode < 126) return { len: lenCode, hdr: 2 };
+  if (lenCode === 126) return off + 4 > buf.length ? null : { len: buf.readUInt16BE(off + 2), hdr: 4 };
+  if (off + 10 > buf.length) return null;
+  const big = buf.readBigUInt64BE(off + 2);
+  if (big > BigInt(MAX_FRAME_BYTES)) throw wsProtoError(1009, 'ws_frame_too_large');
+  return { len: Number(big), hdr: 10 };
+}
+
+function parseWsFrameHeader(buf, off, requireMasked) {
   const b0 = buf[off];
   const b1 = buf[off + 1];
+  const fin = (b0 & 0x80) !== 0;
   const opcode = b0 & 0x0f;
   const masked = (b1 & 0x80) !== 0;
-  let len = b1 & 0x7f;
-  let hdr = 2;
-  if (len === 126) {
-    if (off + 4 > buf.length) return null;
-    len = buf.readUInt16BE(off + 2);
-    hdr = 4;
-  } else if (len === 127) {
-    if (off + 10 > buf.length) return null;
-    const big = buf.readBigUInt64BE(off + 2);
-    if (big > BigInt(MAX_FRAME_BYTES)) throw new Error('ws_frame_too_large');
-    len = Number(big);
-    hdr = 10;
-  }
+  if ((b0 & 0x70) !== 0) throw wsProtoError(1002, 'ws_rsv_nonzero');
+  if (!VALID_OPCODES.has(opcode)) throw wsProtoError(1002, 'ws_unknown_opcode');
+  if (requireMasked && !masked) throw wsProtoError(1002, 'ws_client_unmasked');
+  const ext = readExtendedLen(buf, off, b1 & 0x7f);
+  if (!ext) return null;
+  if (ext.len > MAX_FRAME_BYTES) throw wsProtoError(1009, 'ws_frame_too_large');
+  if (opcode >= 0x8 && (!fin || ext.len > 125)) throw wsProtoError(1002, 'ws_invalid_control_frame');
   const maskLen = masked ? 4 : 0;
-  const total = hdr + maskLen + len;
+  const total = ext.hdr + maskLen + ext.len;
   if (off + total > buf.length) return null;
-  return { opcode, masked, len, hdr, dataStart: off + hdr + maskLen, total };
+  return { fin, opcode, masked, len: ext.len, hdr: ext.hdr, dataStart: off + ext.hdr + maskLen, total };
 }
 
 /** Decodes complete RFC 6455 frames from a stream buffer. Returns `{ frames, rest }`. */
-export function decodeWsFrames(buf) {
+export function decodeWsFrames(buf, { requireMasked = false } = {}) {
   const frames = [];
   let off = 0;
   while (off + 2 <= buf.length) {
-    const meta = parseWsFrameHeader(buf, off);
+    const meta = parseWsFrameHeader(buf, off, requireMasked);
     if (!meta) break;
     const payload = Buffer.allocUnsafe(meta.len);
     if (meta.masked) {
@@ -84,7 +120,7 @@ export function decodeWsFrames(buf) {
     } else {
       buf.copy(payload, 0, meta.dataStart, meta.dataStart + meta.len);
     }
-    frames.push({ opcode: meta.opcode, payload });
+    frames.push({ fin: meta.fin, opcode: meta.opcode, payload });
     off += meta.total;
   }
   return { frames, rest: off === 0 ? buf : buf.subarray(off) };
@@ -97,6 +133,54 @@ function countRoles(clients) {
     else counts.unknown += 1;
   }
   return counts;
+}
+
+/** @param {any} req @param {any} socket */
+function rejectUpgrade(socket, statusLine) {
+  try {
+    socket.end(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  } catch {
+    socket.destroy();
+  }
+}
+
+/** Validates HTTP Upgrade request headers & origin; returns `Sec-WebSocket-Key` or `null` after rejecting. */
+function validateUpgradeRequest(req, socket) {
+  const urlPath = (req.url || '/').split('?')[0];
+  if (urlPath !== '/') return (rejectUpgrade(socket, '404 Not Found'), null);
+  const upgrade = String(req.headers.upgrade || '').toLowerCase();
+  const wsVer = String(req.headers['sec-websocket-version'] || '');
+  const key = req.headers['sec-websocket-key'];
+  if (upgrade !== 'websocket' || wsVer !== '13' || !key || typeof key !== 'string') {
+    return (rejectUpgrade(socket, '400 Bad Request'), null);
+  }
+  if (!isAllowedWsOrigin(req.headers.origin)) {
+    return (rejectUpgrade(socket, '403 Forbidden'), null);
+  }
+  return key;
+}
+
+/** Reassembles fragmented data frames (`0x1` + `0x0`...) per RFC 6455 §5.4. */
+function consumeDataFrame(client, frame) {
+  if (frame.opcode === 0x2) throw wsProtoError(1003, 'ws_binary_unsupported');
+  if (frame.opcode === 0x0) {
+    if (client.fragOpcode === null) throw wsProtoError(1002, 'ws_unexpected_continuation');
+    client.fragBytes += frame.payload.length;
+    if (client.fragBytes > MAX_FRAME_BYTES) throw wsProtoError(1009, 'ws_message_too_large');
+    client.fragChunks.push(frame.payload);
+    if (!frame.fin) return null;
+    const full = Buffer.concat(client.fragChunks, client.fragBytes);
+    client.fragOpcode = null;
+    client.fragChunks = [];
+    client.fragBytes = 0;
+    return full.toString('utf8');
+  }
+  if (client.fragOpcode !== null) throw wsProtoError(1002, 'ws_interleaved_data_frame');
+  if (frame.fin) return frame.payload.toString('utf8');
+  client.fragOpcode = frame.opcode;
+  client.fragChunks = [frame.payload];
+  client.fragBytes = frame.payload.length;
+  return null;
 }
 
 /** Starts the Studio Live-Sync Bridge server. */
@@ -132,6 +216,15 @@ export function createStudioBridgeServer({
     }
   };
 
+  const pinOrCheckRole = (client, msg) => {
+    if (msg.role === STUDIO_ROLE.BRIDGE) return 'reserved_role';
+    if (client.role === 'unknown') {
+      client.role = msg.role;
+      return null;
+    }
+    return client.role === msg.role ? null : 'role_mismatch';
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
@@ -146,8 +239,12 @@ export function createStudioBridgeServer({
       return;
     }
     const msg = check.value;
+    const roleErr = pinOrCheckRole(client, msg);
+    if (roleErr) {
+      sendJson(client, createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: roleErr }));
+      return;
+    }
     state.rxCount += 1;
-    client.role = msg.role;
     if (msg.type === STUDIO_MSG_TYPE.HELLO) {
       sendJson(
         client,
@@ -212,11 +309,8 @@ export function createStudioBridgeServer({
   });
 
   server.on('upgrade', (req, socket) => {
-    const key = req.headers['sec-websocket-key'];
-    if (!key || typeof key !== 'string') {
-      socket.destroy();
-      return;
-    }
+    const key = validateUpgradeRequest(req, socket);
+    if (!key) return;
     const accept = crypto
       .createHash('sha1')
       .update(key + WS_GUID)
@@ -232,30 +326,63 @@ export function createStudioBridgeServer({
       ].join('\r\n')
     );
 
-    const client = { socket, role: 'unknown', buf: Buffer.alloc(0) };
+    const client = {
+      socket,
+      role: 'unknown',
+      chunks: [],
+      bufBytes: 0,
+      fragOpcode: null,
+      fragChunks: [],
+      fragBytes: 0,
+    };
     clients.add(client);
 
     const cleanup = () => clients.delete(client);
+    const closeWithCode = (code) => {
+      try {
+        socket.end(encodeWsCloseFrame(code));
+      } catch {
+        socket.destroy();
+      }
+      cleanup();
+    };
     socket.on('close', cleanup);
     socket.on('error', cleanup);
     socket.on('data', (chunk) => {
-      client.buf = Buffer.concat([client.buf, chunk]);
-      let decoded;
-      try {
-        decoded = decodeWsFrames(client.buf);
-      } catch {
-        socket.destroy();
+      client.chunks.push(chunk);
+      client.bufBytes += chunk.length;
+      if (client.bufBytes > MAX_FRAME_BYTES + 1024) {
+        closeWithCode(1009);
         return;
       }
-      client.buf = decoded.rest;
+      const combined =
+        client.chunks.length === 1 ? client.chunks[0] : Buffer.concat(client.chunks, client.bufBytes);
+      let decoded;
+      try {
+        decoded = decodeWsFrames(combined, { requireMasked: true });
+      } catch (err) {
+        closeWithCode(/** @type {any} */ (err)?.wsCloseCode || 1002);
+        return;
+      }
+      client.chunks = decoded.rest.length > 0 ? [decoded.rest] : [];
+      client.bufBytes = decoded.rest.length;
       for (const f of decoded.frames) {
         if (f.opcode === 0x8) {
-          socket.end(encodeWsFrame(Buffer.alloc(0), 0x8));
-          cleanup();
+          closeWithCode(1000);
           return;
         }
-        if (f.opcode === 0x9) socket.write(encodeWsFrame(f.payload, 0xa));
-        else if (f.opcode === 0x1) handleTextMessage(client, f.payload.toString('utf8'));
+        if (f.opcode === 0x9) {
+          socket.write(encodeWsFrame(f.payload, 0xa));
+          continue;
+        }
+        if (f.opcode === 0xa) continue;
+        try {
+          const text = consumeDataFrame(client, f);
+          if (text !== null) handleTextMessage(client, text);
+        } catch (err) {
+          closeWithCode(/** @type {any} */ (err)?.wsCloseCode || 1002);
+          return;
+        }
       }
     });
   });
