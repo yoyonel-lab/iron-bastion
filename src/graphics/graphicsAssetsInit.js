@@ -204,6 +204,13 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   };
 }
 
+/**
+ * Preloads pre-baked procedural `.ibtx` texture packs during boot (`wave 1` only by default, or `wave 1 + 2`
+ * in `instantMode` with a 1200 ms timeout). Returns `null` when unavailable so runtime synthesis takes over.
+ * @param {boolean} instantMode - True when booting directly into Sector 3 / instant replay showcase.
+ * @param {import('../core/types.js').WindowExtended} [win=globalThis.window]
+ * @returns {Promise<Record<string, any> | null>}
+ */
 export async function loadBootPrebakedTextures(instantMode, win = globalThis.window) {
   const procTexSize = resolvePrefetchProcTexSize(win);
   if (!instantMode) return loadPrebakedProceduralTextures({ size: procTexSize, wave: 1, timeoutMs: 200 });
@@ -214,8 +221,30 @@ export async function loadBootPrebakedTextures(instantMode, win = globalThis.win
   return w1 || w2 ? { ...w1, ...w2, _prebakedSize: procTexSize } : null;
 }
 
+/**
+ * Initializes the WebGL2 GPU profile, procedural & photogrammetry texture pipelines, PBR material library,
+ * and Sector 1/2/3 hydration/anisotropy controllers.
+ * @param {import('three').WebGLRenderer} renderer
+ * @param {import('../core/types.js').Settings & Record<string, any>} settings
+ * @param {Record<string, any>} cfg
+ * @param {boolean} deferSecondaryBootAssets - Defers Sector 3 procedural textures and triggers background wave-2 `.ibtx` prefetch.
+ * @returns {{
+ *   gpuProfile: import('../core/types.js').GpuProfile,
+ *   textures: import('../core/types.js').TextureRegistry,
+ *   materials: import('../core/types.js').MaterialLibrary,
+ *   reliefSharedScale: { value: number },
+ *   syncSectorPhotogrammetry: (level: number) => boolean,
+ *   setOnAssetHydrated: (fn: (() => void) | null) => void,
+ *   hydrateCanyonPhotogrammetry: () => boolean,
+ *   hydrateJunglePhotogrammetry: () => boolean,
+ *   bindArwingPbrAndAo: (arwing: any, gpuManager?: any) => Promise<boolean>,
+ *   syncAnisotropy: (nextSettings: import('../core/types.js').Settings) => boolean,
+ *   hydrateDeferredTextures: () => boolean,
+ *   hydrateDeferredTextureStep: () => { hydrated: boolean, done: boolean },
+ * }}
+ */
 export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAssets) {
-  const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
+  const gpuProfile = probeWebGLGpuProfile(/** @type {WebGL2RenderingContext} */ (renderer.getContext()));
   const isCoarse = isCoarsePointer();
   const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarse);
   const rockSize = resolveRockTextureSize(settings, gpuProfile, isCoarse);
@@ -388,6 +417,26 @@ function visitCompileGraph(spec, envParts, onObj, onInst, { revealMode = false }
   else if (typeof incVista === 'number') onObj(envParts.vistaRings?.[incVista]);
 }
 
+/**
+ * Creates synchronous (`renderer.compile`) and time-sliced asynchronous (`KHR_parallel_shader_compile` or
+ * frame-budgeted) shader precompilers targeting the HDR main render target to prevent first-frame pipeline stalls.
+ * @param {import('three').WebGLRenderer} renderer
+ * @param {import('three').Scene} scene
+ * @param {import('three').Camera} camera
+ * @param {{ getHdrRenderTarget?: () => import('three').WebGLRenderTarget | null } | null | undefined} postfx
+ * @param {Record<string, any>} envParts - Environment renderable references (`skyDome`, `oceanMesh`, `waterVfx`, `vistaRings`, etc.).
+ * @returns {{
+ *   precompileSceneShaders: (spec: Record<string, any>) => void,
+ *   precompileSceneShadersAsync: (spec: Record<string, any>, opts?: {
+ *     batchSize?: number,
+ *     yieldMs?: number,
+ *     syncBudgetMs?: number,
+ *     maxItemsPerSlice?: number,
+ *     expandLeaves?: boolean,
+ *     nowFn?: () => number,
+ *   }) => Promise<void>,
+ * }}
+ */
 export function createShaderPrecompilers(renderer, scene, camera, postfx, envParts) {
   const withHdrCompileTarget = (fn) => {
     const hdrRt = postfx?.getHdrRenderTarget?.();

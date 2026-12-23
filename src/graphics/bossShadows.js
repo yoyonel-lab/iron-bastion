@@ -3,24 +3,32 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { projectBoxCornersLight } from '../core/shadowFrustumObb.js';
 
+const BOSS_HORIZON_FADE_START_M = 240;
+const BOSS_HORIZON_FADE_SPAN_M = 66;
+const BOA_MAX_INSTANCES = 20;
 const [_tmpMat4, _localMat4, _basisMat4, _heroBaseMat4, _heroTransMat4] = [
-  new THREE.Matrix4(),
-  new THREE.Matrix4(),
-  new THREE.Matrix4(),
-  new THREE.Matrix4(),
-  new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Matrix4(),
 ];
 const [_scaleVec, _posVec, _quat, _euler] = [
-  new THREE.Vector3(),
-  new THREE.Vector3(),
-  new THREE.Quaternion(),
-  new THREE.Euler(),
+  /* @__PURE__ */ new THREE.Vector3(),
+  /* @__PURE__ */ new THREE.Vector3(),
+  /* @__PURE__ */ new THREE.Quaternion(),
+  /* @__PURE__ */ new THREE.Euler(),
 ];
 const MAT_KEY_IDX = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14];
 const triCount = (g) => Math.round((g.index ? g.index.count : g.attributes.position.count) / 3);
 
+/**
+ * Computes smooth cubic horizon fade `[0, 1]` for distant bosses beyond `240 m` (`-worldZ`).
+ * @param {number} worldZ - Boss world Z coordinate (`m`).
+ * @returns {number} Shadow opacity fade multiplier in `[0, 1]`.
+ */
 export function computeBossHorizonFade(worldZ) {
-  const t = clamp((Math.max(0, -worldZ) - 240) / 66, 0, 1);
+  const t = clamp((Math.max(0, -worldZ) - BOSS_HORIZON_FADE_START_M) / BOSS_HORIZON_FADE_SPAN_M, 0, 1);
   return 1.0 - t * t * (3 - 2 * t);
 }
 function appendGeo(geo, pos, idx, p, r, vOff) {
@@ -47,6 +55,13 @@ function buildProxyGeo(pos, idx) {
   geo.computeBoundingSphere();
   return geo;
 }
+/**
+ * Builds an inset merged box proxy `BufferGeometry` from `autoHitboxes.armor` for fast shadow-map casting.
+ * @param {any} autoHitboxes - Boss hitbox descriptor (`armor` boxes).
+ * @param {string | null | undefined} nodeKey - Optional bone/node filter (`'carrierHull'`, `'hullRig'`, etc.).
+ * @param {number} [inset=0.9] - Half-extent scale inset to avoid shadow self-acne.
+ * @returns {THREE.BufferGeometry | null} Merged proxy geometry or `null` if no matching boxes exist.
+ */
 export function buildShadowProxyFromAutoHitboxes(autoHitboxes, nodeKey, inset = 0.9) {
   const boxes = (autoHitboxes?.armor || []).filter((b) => !nodeKey || b.nodeKey === nodeKey);
   if (!boxes.length) return null;
@@ -65,6 +80,11 @@ export function buildShadowProxyFromAutoHitboxes(autoHitboxes, nodeKey, inset = 
 const IRON_BOXES = [
   17.4, 8, 34, 0, 4, 2, 9.2, 6.6, 12.5, 0, 3.5, -19.5, 5, 5.2, 12, 3.2, 11.1, 16.5, 3.6, 3.8, 6.4, 3.2, 15.6, 16,
 ];
+/**
+ * Builds the Sector 1 Iron Bastion carrier shadow proxy geometry (prefers `autoHitboxes`, falls back to `IRON_BOXES`).
+ * @param {any} [boss=null] - Optional Iron Bastion boss instance.
+ * @returns {THREE.BufferGeometry} Merged shadow caster geometry.
+ */
 export function buildIronBastionShadowProxyGeometry(boss = null) {
   const auto = buildShadowProxyFromAutoHitboxes(boss?.autoHitboxes, 'carrierHull', 0.9);
   if (auto) return auto;
@@ -86,6 +106,11 @@ export function buildIronBastionShadowProxyGeometry(boss = null) {
 }
 const GOLIATH_BOXES = [8.6, 7.6, 13.8, 0, 0, 1.5, 20.5, 1.9, 2.9, 0, 0, 0, 1.9, 16.6, 2.9, 0, 0, 0];
 const GOLIATH_PODS = [-9.5, 0, 9.5, 0, 0, 7.2, 0, -5.8];
+/**
+ * Builds the Sector 2 Goliath gunship shadow proxy geometry (prefers `autoHitboxes`, falls back to `GOLIATH_BOXES`/`GOLIATH_PODS`).
+ * @param {any} [boss=null] - Optional Goliath boss instance.
+ * @returns {THREE.BufferGeometry} Merged shadow caster geometry.
+ */
 export function buildGoliathShadowProxyGeometry(boss = null) {
   const auto = buildShadowProxyFromAutoHitboxes(boss?.autoHitboxes, 'hullRig', 0.9);
   if (auto) return auto;
@@ -119,6 +144,10 @@ export function buildGoliathShadowProxyGeometry(boss = null) {
   }
   return buildProxyGeo(pos, idx);
 }
+/**
+ * Builds a unit Z-aligned 8-sided cylinder proxy geometry instanced for Sector 3 Mecha-Boa head/spine segments.
+ * @returns {THREE.BufferGeometry} Reusable segment proxy geometry.
+ */
 export function buildBoaShadowProxyGeometry() {
   const geo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, false).rotateX(Math.PI / 2);
   const clean = new THREE.BufferGeometry().setAttribute(
@@ -217,6 +246,30 @@ const cacheKeyFor = (lvl, sz, py, fit, m) =>
     ? `${lvl}|${sz}|${Math.round(py * 100)}|${Math.round(fit.texelU * 1000)}|${Math.round(fit.texelV * 1000)}|${MAT_KEY_IDX.map((k) => Math.round(m.elements[k] * 100)).join(',')}`
     : null;
 
+/**
+ * Creates the dynamic boss & Phase 1 hero-scenery shadow-map pass (`uBossShadowMap`, `uBossShadowMatrix`).
+ * Alternates between active boss proxy rendering (S1/S2 rigid hulls, S3 instanced Boa) and Z-scrolling
+ * hero landmark focus (`updateHeroFocus`) using texel-snapped orthographic light frustums.
+ * @param {{
+ *   renderer: THREE.WebGLRenderer,
+ *   depthMat: THREE.Material,
+ *   basis: { uRight: THREE.Vector3, vUp: THREE.Vector3, zBack: THREE.Vector3 },
+ *   fallbackTex: THREE.Texture,
+ *   uniforms: Record<string, { value: any }>,
+ *   createRenderTarget: (w: number, h: number, mips: boolean) => THREE.WebGLRenderTarget,
+ *   buildMergedGeometry?: ((node: THREE.Object3D) => THREE.BufferGeometry | null) | null,
+ * }} opts - Shadow pass dependencies.
+ * @returns {{
+ *   update: (cfg: Record<string, any>) => Record<string, any>,
+ *   updateHeroFocus: (cfg: Record<string, any>) => Record<string, any>,
+ *   fadeOutHeroFocus: (currentZ?: number) => Record<string, any>,
+ *   deactivate: () => Record<string, any>,
+ *   getHeroSlot: () => any,
+ *   dispose: () => void,
+ *   syncSize: (size: number) => void,
+ *   getDebugState: () => Record<string, any>,
+ * }} Boss/hero shadow pass controller.
+ */
 export function createBossShadowPass({
   renderer,
   depthMat,
@@ -239,7 +292,7 @@ export function createBossShadowPass({
   const ironSlot = mkSlot(buildIronBastionShadowProxyGeometry());
   const goliathSlot = mkSlot(buildGoliathShadowProxyGeometry());
   const boaGeo = buildBoaShadowProxyGeometry();
-  const boaInst = Object.assign(new THREE.InstancedMesh(boaGeo, depthMat, 20), {
+  const boaInst = Object.assign(new THREE.InstancedMesh(boaGeo, depthMat, BOA_MAX_INSTANCES), {
     count: 0,
     visible: false,
     frustumCulled: false,

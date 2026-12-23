@@ -2,6 +2,12 @@
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
+const KAWASE_MIP1_DIV = 4;
+const KAWASE_MIP2_DIV = 8;
+const KAWASE_DEFAULT_STRENGTH = 0.64;
+const KAWASE_DEFAULT_THRESHOLD = 1.05;
+const KAWASE_WIDE_WEIGHT = 1.15;
+
 const KAWASE_VERT = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
 const KAWASE_DOWN1_FRAG = `uniform sampler2D tDiffuse;uniform vec2 uSrcTexelSize,uViewportUvScale,uMaxSrcUv;uniform float uThreshold;varying vec2 vUv;
 vec3 extractBright(vec3 c){vec3 s=min(max(c,vec3(0.0)),vec3(18.0));float pk=max(s.r,max(s.g,s.b)),sf=clamp(pk-(uThreshold-0.24),0.0,0.48);return s*max(max((sf*sf)/0.96001,pk-uThreshold)/max(pk,1e-4),0.0);}
@@ -39,13 +45,29 @@ function createKawaseMaterial(fragmentShader, uniforms, cacheKey, extra = {}) {
   return mat;
 }
 
+/**
+ * Dual-filter Kawase HDR bloom pass using two `HalfFloatType` render targets (`1/4` and `1/8` resolution).
+ * Replaces 11-pass `UnrealBloomPass` with 3 fullscreen draws (`down1` bright-extract -> `down2` -> additive `up`),
+ * supporting dynamic resolution scaling (DRS) sub-viewport UV clamping on `mip1`.
+ */
 export class KawaseBloomPass extends Pass {
-  constructor(width, height, strength = 0.64, threshold = 1.05) {
+  /**
+   * @param {number} width - Allocated render width in px.
+   * @param {number} height - Allocated render height in px.
+   * @param {number} [strength=0.64] - Bloom intensity multiplier exposed to downstream composite.
+   * @param {number} [threshold=1.05] - Soft HDR bright-pass knee threshold in linear luminance units.
+   */
+  constructor(width, height, strength = KAWASE_DEFAULT_STRENGTH, threshold = KAWASE_DEFAULT_THRESHOLD) {
     super();
     this.strength = strength;
     this.threshold = threshold;
     this.needsSwap = this.renderToScreen = false;
-    const [w1, h1, w2, h2] = [mipDim(width, 4), mipDim(height, 4), mipDim(width, 8), mipDim(height, 8)];
+    const [w1, h1, w2, h2] = [
+      mipDim(width, KAWASE_MIP1_DIV),
+      mipDim(height, KAWASE_MIP1_DIV),
+      mipDim(width, KAWASE_MIP2_DIV),
+      mipDim(height, KAWASE_MIP2_DIV),
+    ];
     const [iw, ih] = [1 / Math.max(1, width), 1 / Math.max(1, height)];
     this.mip1 = createBloomRT(w1, h1);
     this.mip2 = createBloomRT(w2, h2);
@@ -72,7 +94,7 @@ export class KawaseBloomPass extends Pass {
       {
         tDiffuse: { value: null },
         uTexelSize: { value: new THREE.Vector2(1 / w2, 1 / h2) },
-        uWideWeight: { value: 1.15 },
+        uWideWeight: { value: KAWASE_WIDE_WEIGHT },
       },
       'kawase-bloom-up-v1',
       { transparent: true, blending: THREE.AdditiveBlending }
@@ -80,6 +102,14 @@ export class KawaseBloomPass extends Pass {
     this.fsQuad = new FullScreenQuad(this.down1Mat);
   }
 
+  /**
+   * Updates source texel size and DRS active sub-rect UV bounds so `down1` never bleeds outside the scaled viewport.
+   * @param {number} uvX - Active width / allocated width in `(0, 1]`.
+   * @param {number} uvY - Active height / allocated height in `(0, 1]`.
+   * @param {number} maxW - Allocated source width in px.
+   * @param {number} maxH - Allocated source height in px.
+   * @returns {void}
+   */
   setViewportUvScale(uvX, uvY, maxW, maxH) {
     const [invW, invH] = [1 / Math.max(1, maxW), 1 / Math.max(1, maxH)];
     const u = this.down1Mat.uniforms;
@@ -88,18 +118,37 @@ export class KawaseBloomPass extends Pass {
     u.uMaxSrcUv.value.set(Math.max(0, uvX - invW * 0.5), Math.max(0, uvY - invH * 0.5));
   }
 
+  /**
+   * Resizes the `1/4` and `1/8` render targets and updates `down2`/`up` texel size uniforms.
+   * @param {number} width - Allocated width in px.
+   * @param {number} height - Allocated height in px.
+   * @returns {void}
+   */
   setSize(width, height) {
-    const [w1, h1, w2, h2] = [mipDim(width, 4), mipDim(height, 4), mipDim(width, 8), mipDim(height, 8)];
+    const [w1, h1, w2, h2] = [
+      mipDim(width, KAWASE_MIP1_DIV),
+      mipDim(height, KAWASE_MIP1_DIV),
+      mipDim(width, KAWASE_MIP2_DIV),
+      mipDim(height, KAWASE_MIP2_DIV),
+    ];
     if (this.mip1.width !== w1 || this.mip1.height !== h1) this.mip1.setSize(w1, h1);
     if (this.mip2.width !== w2 || this.mip2.height !== h2) this.mip2.setSize(w2, h2);
     this.down2Mat.uniforms.uTexelSize.value.set(1 / w1, 1 / h1);
     this.upMat.uniforms.uTexelSize.value.set(1 / w2, 1 / h2);
   }
 
+  /**
+   * Returns the upsampled bloom output texture (`mip1.texture`) for composite sampling.
+   * @returns {THREE.Texture}
+   */
   getOutputTexture() {
     return this.mip1.texture;
   }
 
+  /**
+   * Returns render target descriptors for VRAM/GPU audit registration.
+   * @returns {Array<{ name: string, rt: THREE.WebGLRenderTarget, role: string }>}
+   */
   getRenderTargets() {
     return [
       { name: 'kawase_mip1', rt: this.mip1, role: 'postfx_2d' },
@@ -107,6 +156,12 @@ export class KawaseBloomPass extends Pass {
     ];
   }
 
+  /**
+   * @param {THREE.WebGLRenderer} renderer
+   * @param {THREE.ShaderMaterial} mat
+   * @param {THREE.Texture} srcTex
+   * @param {THREE.WebGLRenderTarget} dstRt
+   */
   _runPass(renderer, mat, srcTex, dstRt) {
     mat.uniforms.tDiffuse.value = srcTex;
     renderer.setRenderTarget(dstRt);
@@ -114,6 +169,13 @@ export class KawaseBloomPass extends Pass {
     this.fsQuad.render(renderer);
   }
 
+  /**
+   * Executes the 3-step Kawase bloom chain and restores `renderer.autoClear` and active render target.
+   * @param {THREE.WebGLRenderer} renderer
+   * @param {THREE.WebGLRenderTarget} _writeBuffer
+   * @param {THREE.WebGLRenderTarget} readBuffer
+   * @returns {void}
+   */
   render(renderer, _writeBuffer, readBuffer) {
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -128,6 +190,10 @@ export class KawaseBloomPass extends Pass {
     }
   }
 
+  /**
+   * Releases both `WebGLRenderTarget`s, all three shader materials, and the fullscreen quad.
+   * @returns {void}
+   */
   dispose() {
     for (const r of [this.mip1, this.mip2, this.down1Mat, this.down2Mat, this.upMat, this.fsQuad]) r.dispose();
   }

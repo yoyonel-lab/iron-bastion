@@ -6,7 +6,9 @@ import { applyReliefMapping } from './reliefPomShader.js';
 import { applyAmbientOcclusion, applyLambertGi } from './aoLightingShader.js';
 import { applyHorizonDissolve, createJungleMistMat, createJungleFoliageCardMat } from './surfaceFxShader.js';
 
+/** Re-exported relief/POM scale, shared uniforms, and shader injector from `reliefPomShader.js`. */
 export { DEFAULT_POM_SCALE, SHARED_RELIEF_UNIFORMS, applyReliefMapping } from './reliefPomShader.js';
+/** Re-exported AO, GTSO specular occlusion, multi-bounce AO, and GI shader helpers from `aoLightingShader.js`. */
 export {
   SPECULAR_OCCLUSION_SPEC,
   GTSO_SPEC,
@@ -23,6 +25,7 @@ export {
   applyAmbientOcclusion,
   applyLambertGi,
 } from './aoLightingShader.js';
+/** Re-exported horizon dissolve, waterline, and river mist uniform helpers from `surfaceFxShader.js`. */
 export {
   SHARED_HORIZON_UNIFORMS,
   SHARED_WATERLINE_UNIFORMS,
@@ -36,6 +39,10 @@ const NULL_TEX_KEYS =
   'rockMap rockNormalMap rockHeightMap rockOrmhMap armorMap armorNormalMap armorHeightMap armorOrmhMap armorRoughMap radomeMap radomeNormalMap radomeOrmhMap oceanNormalMap oceanFoamMap foliageMap foliageNormalMap foliageHeightMap foliageOrmhMap barkMap barkHeightMap barkOrmhMap boaScaleMap boaScaleNormalMap boaScaleHeightMap boaScaleOrmhMap'.split(
     ' '
   );
+/**
+ * Builds an all-`null` texture registry stub matching every procedural slot consumed by `createMaterialLibrary`.
+ * @returns {import('../core/types.js').TextureRegistry}
+ */
 export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k) => [k, null]));
 
 // [key, surfaceKey, texSet, roughness, metalness, aoMapIntensity, emissiveKey, relief, wet, giV, sector, pbrPack]
@@ -266,10 +273,19 @@ const PBR_SPECS = [
   ],
 ];
 
-/** Deterministic SSOT lookup of material keys bound to a given photogrammetry `pbrPack`. */
+/**
+ * Deterministic SSOT lookup of material keys bound to a given photogrammetry `pbrPack`.
+ * @param {string} pack - Photogrammetry pack prefix (e.g. `'rock_s1'`, `'oilrig_s1'`).
+ * @returns {string[]}
+ */
 export const getMatKeysByPack = (pack) => PBR_SPECS.filter((s) => s[11] === pack).map((s) => s[0]);
 
-/** Deterministic SSOT lookup of material keys belonging to `sector` (`1 | 2 | 3`), optionally filtered by `texSet`. */
+/**
+ * Deterministic SSOT lookup of material keys belonging to `sector` (`1 | 2 | 3`), optionally filtered by `texSet`.
+ * @param {number} sector - Sector index (`1 | 2 | 3`).
+ * @param {string | null} [texSet=null] - Optional procedural texture set filter.
+ * @returns {string[]}
+ */
 export const getMatKeysBySector = (sector, texSet = null) =>
   PBR_SPECS.filter((s) => s[10] === sector && (texSet === null || s[2] === texSet)).map((s) => s[0]);
 
@@ -363,6 +379,13 @@ function applyPbrExtras(mat, key) {
   if (ex.envMapIntensity !== undefined) mat.envMapIntensity = ex.envMapIntensity;
 }
 
+/**
+ * Builds the game's shared PBR, water collar, emissive HDR, and foliage material library from `PBR_SPECS`,
+ * wiring POM relief mapping, AO/wetness/GI hooks, and horizon dissolve onto each material.
+ * @param {import('../core/types.js').TextureRegistry} [t=createNullTextures()]
+ * @param {{ value: number }} [reliefScaleUniform={ value: 0 }] - Shared POM depth scale uniform.
+ * @returns {import('../core/types.js').MaterialLibrary}
+ */
 export function createMaterialLibrary(t = createNullTextures(), reliefScaleUniform = { value: 0 }) {
   const rockO = t.rockOrmhMap || t.rockHeightMap || null;
   const armO = t.armorOrmhMap || t.armorHeightMap || null;
@@ -462,6 +485,13 @@ function bindMaterialMaps(mat, maps) {
   if (defineChanged) mat.needsUpdate = true;
 }
 
+/**
+ * Rebinds Sector 3 procedural textures (`foliage`, `bark`, `boa`) onto Sector 3 materials after deferred hydration,
+ * updating `reliefHeightUniform` and flagging `needsUpdate` only when a map slot transitions from `null`.
+ * @param {import('../core/types.js').MaterialLibrary | null | undefined} mats
+ * @param {import('../core/types.js').TextureRegistry | null | undefined} t
+ * @returns {boolean} `true` if at least one Sector 3 texture family was bound.
+ */
 export function rebindSector3MaterialTextures(mats, t) {
   if (!mats || !t) return false;
   const fO = t.foliageOrmhMap || t.foliageHeightMap || null;

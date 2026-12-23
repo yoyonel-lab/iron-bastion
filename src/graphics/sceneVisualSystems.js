@@ -40,6 +40,12 @@ const sampleSwell = (x, z, t, c) =>
     c?.swellHeight ?? 1.0
   );
 
+/**
+ * Advances waterfall shader `uTime` and instanced mist puff billboard transforms in place (0-GC).
+ * @param {Record<string, any>} ud - Waterfall mesh/backdrop `userData`.
+ * @param {number} t - Live visual clock in s.
+ * @returns {void}
+ */
 export function updateWaterfallVisuals(ud, t) {
   if (ud.waterfallMat) ud.waterfallMat.uniforms.uTime.value = t;
   if (ud.mistMat?.uniforms?.uTime) {
@@ -56,6 +62,16 @@ export function updateWaterfallVisuals(ud, t) {
   ud.mistInst.instanceMatrix.needsUpdate = true;
 }
 
+/**
+ * Emits unified pyro flames, smoke trails, and sparks for an oil-rig flare stack when within visible corridor Z.
+ * Hides legacy mesh flare/puff stand-ins while delegating to `arenas` continuous pyro pools.
+ * @param {Record<string, any>} s - Scenery slot object (`mesh`, `kind`, etc.).
+ * @param {number} t - Live visual clock in s.
+ * @param {Record<string, any> | null | undefined} arenas - Arena pools providing `pushPyroFlame`/`emitPyroSmoke`/`emitPyroSparks`.
+ * @param {number} dt - Render delta time in s.
+ * @param {boolean} frozen - `true` when simulation is paused/frozen (suppresses new smoke/spark emissions).
+ * @returns {void}
+ */
 export function emitOilRigPyro(s, t, arenas, dt, frozen) {
   const ud = s.mesh.userData;
   const sc = s.mesh.scale.x || 1;
@@ -79,6 +95,15 @@ export function emitOilRigPyro(s, t, arenas, dt, frozen) {
   arenas.emitPyroSparks?.(_pyroPos, 1, sp);
 }
 
+/**
+ * Updates oil-rig beacon strobe visibility and flare VFX (delegates to `emitOilRigPyro` when unified pyro is active).
+ * @param {Record<string, any>} s - Scenery slot object.
+ * @param {number} t - Live visual clock in s.
+ * @param {Record<string, any> | null | undefined} arenas
+ * @param {number} dt - Render delta time in s.
+ * @param {boolean} frozen
+ * @returns {void}
+ */
 export function updateOilRigVisuals(s, t, arenas, dt, frozen) {
   const ud = s.mesh.userData;
   ud.strobe.visible = Math.sin(t * 4.5 + s.mesh.position.x) > 0.35;
@@ -92,6 +117,13 @@ export function updateOilRigVisuals(s, t, arenas, dt, frozen) {
   }
 }
 
+/**
+ * Applies ocean/river swell heave & slope tilt (or gentle jungle river bobbing when `jungleMix >= 0.999`) to a raft prop.
+ * @param {Record<string, any>} s - Raft scenery slot object.
+ * @param {number} t - Live visual clock in s.
+ * @param {{ scrollZ: number, biomeMix: number, jungleMix: number, swellTime: number, swellHeight: number } | null | undefined} wCtx
+ * @returns {void}
+ */
 export function animateRaftBuoyancy(s, t, wCtx) {
   if ((wCtx?.jungleMix ?? 0) < 0.999) {
     sampleSwell(s.mesh.position.x, s.mesh.position.z, t, wCtx);
@@ -104,6 +136,16 @@ export function animateRaftBuoyancy(s, t, wCtx) {
   s.mesh.rotation.z = Math.sin(t * 1.9 + s.currPos.z * 0.05) * 0.055 + (s.physTiltZ || 0);
 }
 
+/**
+ * Dispatches per-frame visual animation for an individual scenery prop (`oilrig`, `bastion`, `waterfall`, `raft`, or tilted physics prop).
+ * @param {Record<string, any>} s - Scenery slot object.
+ * @param {number} t - Live visual clock in s.
+ * @param {Record<string, any> | null | undefined} arenas
+ * @param {number} dt - Render delta time in s.
+ * @param {boolean} frozen
+ * @param {{ scrollZ: number, biomeMix: number, jungleMix: number, swellTime: number, swellHeight: number } | null | undefined} wCtx
+ * @returns {void}
+ */
 export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
   if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, t, arenas, dt, frozen);
@@ -114,6 +156,20 @@ export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) s.mesh.rotation.x = s.mesh.rotation.z = 0;
 }
 
+/**
+ * Interpolates active scenery positions (`prevPos` -> `currPos`), animates visible props and boss backdrops,
+ * and synchronizes instanced scenery matrices for the active camera and phase.
+ * @param {any[] & { bossBackdrop?: any, syncInstances?: (opts: any) => void }} list
+ * @param {number} alpha - Sub-tick interpolation factor in `[0, 1]`.
+ * @param {number} t - Live visual clock in s.
+ * @param {THREE.Camera} cam
+ * @param {(import('../core/types.js').SimState & Record<string, any>) | null | undefined} state
+ * @param {Record<string, any> | null | undefined} arenas
+ * @param {number} dt - Render delta time in s.
+ * @param {boolean} frozen
+ * @param {{ scrollZ: number, biomeMix: number, jungleMix: number, swellTime: number, swellHeight: number }} wCtx
+ * @returns {void}
+ */
 export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, frozen, wCtx) {
   const [phase, scrolling, thirdCam] = [
     state?.fsm?.activePhase ?? 1,
@@ -260,6 +316,14 @@ function syncSingleBossIngress(b, key, revealing, revealT) {
   }
 }
 
+/**
+ * Restores boss `root.position` offsets mutated during boss-reveal ingress or anchored approach interpolation.
+ * Called on reset/seek or before clean state capture so simulation positions remain unpolluted.
+ * @param {any} [boss=null]
+ * @param {any} [canyonBoss=null]
+ * @param {any} [boaBoss=null]
+ * @returns {void}
+ */
 export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBoss = null) {
   for (const b of [boss, canyonBoss, boaBoss]) {
     const ud = b?.root?.userData;
@@ -325,6 +389,12 @@ function syncBossesAndPyro(state, alpha, t, dt, frozen, arenas, boss, canyonBoss
   }
 }
 
+/**
+ * Applies interpolated render poses (`alpha` in `[0, 1]`) across Arwing, camera, speed lines, active sector
+ * scenery, bosses, continuous pyro, projectiles, enemies, G-Rings, and debris (0-GC hot frame path).
+ * @param {Record<string, any>} a - Frame render context bundle (`alpha`, `liveTime`, `renderDt`, `state`, `kin`, `arwing`, `camera`, `orbitControls`, `sceneryList`, `speedLines`, `arenas`, etc.).
+ * @returns {any} Active sector scenery list updated this frame.
+ */
 export function applyInterpolatedTransforms(a) {
   const { alpha, liveTime, state, kin, arwing, camera, orbitControls, sceneryList, speedLines, arenas } = a;
   const [dt, rCam] = [a.renderDt || 0, a.renderCamera || camera];

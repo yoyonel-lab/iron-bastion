@@ -1,4 +1,12 @@
 // @ts-check
+/**
+ * Static shadow map geometry & frustum builders: corridor light basis, texel-snapped ortho fitting,
+ * 2D min-area OBB arena camera fitting, merged opaque caster geometry, periodic ghost wrapping,
+ * and hero-focus candidate scoring.
+ *
+ * @module graphics/staticShadowGeometry
+ */
+
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
@@ -22,19 +30,35 @@ const RIGHT_OUTER_SKIP_X = 48;
 const HERO_HYSTERESIS_MUL = 1.15;
 const HERO_SHADOW_MARGIN_M = 12;
 const HERO_MAX_DIST_M = 200;
+const HERO_MIN_FADE_WEIGHT = 0.005;
+const HERO_MIN_RADIUS_M = 4;
+const ARENA_BAKE_MIN_Z_M = -185;
+const ARENA_BAKE_MAX_Z_M = 40;
 
-export const HERO_FOCUS_KINDS = new Set(['oilrig', 'bastion', 'bridge', 'carbet', 'junglearch']);
+/** Scenery entity kinds eligible for high-resolution Hero Focus shadow pass. */
+export const HERO_FOCUS_KINDS = /* @__PURE__ */ new Set(['oilrig', 'bastion', 'bridge', 'carbet', 'junglearch']);
 
-const _tmpVec = new THREE.Vector3();
-const _camFwd = new THREE.Vector3();
-const [_tmpMat4, _ghostMat4] = [new THREE.Matrix4(), new THREE.Matrix4()];
-const _zeroMat4 = new THREE.Matrix4().makeScale(0, 0, 0);
+const _tmpVec = /* @__PURE__ */ new THREE.Vector3();
+const _camFwd = /* @__PURE__ */ new THREE.Vector3();
+const [_tmpMat4, _ghostMat4] = [/* @__PURE__ */ new THREE.Matrix4(), /* @__PURE__ */ new THREE.Matrix4()];
+const _zeroMat4 = /* @__PURE__ */ new THREE.Matrix4().makeScale(0, 0, 0);
 
 const _sstep = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
 
+/**
+ * Scores a scenery slot for Hero Focus shadow selection based on screen footprint, frustum cone weight, and hysteresis.
+ *
+ * @param {{
+ *   sx: number, sy?: number, sz: number, radius: number,
+ *   camX: number, camY: number, camZ: number,
+ *   fx: number, fy: number, fz: number,
+ *   tanHalfH: number, isPrev: boolean,
+ * }} args - Candidate position (`m`), bounding radius (`m`), camera pose/direction, horizontal half-FOV tangent, and previous-slot flag.
+ * @returns {{ score: number, rawScore: number, footprint: number, frustumWeight: number, dist: number } | null} Candidate score or `null` if culled.
+ */
 export function scoreHeroFocusCandidate({
   sx,
   sy = 0,
@@ -49,7 +73,7 @@ export function scoreHeroFocusCandidate({
   tanHalfH,
   isPrev,
 }) {
-  const r = Math.max(4, radius || 10);
+  const r = Math.max(HERO_MIN_RADIUS_M, radius || 10);
   const shadowR = r + HERO_SHADOW_MARGIN_M;
   const [dx, dy, dz] = [sx - camX, sy - camY, sz - camZ];
   const fwd = dx * fx + dy * fy + dz * fz;
@@ -61,7 +85,7 @@ export function scoreHeroFocusCandidate({
   const inFront = _sstep(-shadowR, r * 0.35, fwd);
   const inCone = 1 - _sstep(coneR * 0.75, coneR * 1.15, lat);
   const frustumWeight = inFront * inCone;
-  if (frustumWeight <= 0.005) return null;
+  if (frustumWeight <= HERO_MIN_FADE_WEIGHT) return null;
   const footprint = r / Math.max(dist, r * 0.75);
   const rawScore = footprint * frustumWeight;
   return {
@@ -73,6 +97,12 @@ export function scoreHeroFocusCandidate({
   };
 }
 
+/**
+ * Builds the orthonormal light-space basis `(uRight, vUp, zBack)` aligned with corridor Z from `shadowSunDir`.
+ *
+ * @param {THREE.Vector3} [shadowSunDir=SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value] - Normalized direction toward the sun.
+ * @returns {{ uRight: THREE.Vector3, vUp: THREE.Vector3, zBack: THREE.Vector3 }} Light basis vectors.
+ */
 export function buildCorridorLightBasis(shadowSunDir = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value) {
   const zBack = shadowSunDir.clone().normalize();
   const vUp = new THREE.Vector3(-zBack.z * zBack.x, -zBack.z * zBack.y, 1 - zBack.z * zBack.z);
@@ -81,6 +111,12 @@ export function buildCorridorLightBasis(shadowSunDir = SHARED_STATIC_SHADOW_UNIF
   return { uRight: new THREE.Vector3().crossVectors(vUp, zBack).normalize(), vUp, zBack };
 }
 
+/**
+ * Wraps world Z (`m`) periodically into `[CORRIDOR_SHADOW_MIN_Z, CORRIDOR_SHADOW_MAX_Z)`.
+ *
+ * @param {number} z - World Z coordinate in meters (`m`).
+ * @returns {number} Wrapped corridor Z coordinate in meters (`m`).
+ */
 export const wrapCorridorZ = (z) =>
   ((((z - CORRIDOR_SHADOW_MIN_Z) % CORRIDOR_SHADOW_SPAN) + CORRIDOR_SHADOW_SPAN) % CORRIDOR_SHADOW_SPAN) +
   CORRIDOR_SHADOW_MIN_Z;
@@ -121,6 +157,16 @@ function pushBoxCorners(box, b, uvPts, zBnd) {
   }
 }
 
+/**
+ * Fits an orthographic shadow camera tightly around arena `worldBoxes` using a 2D min-area OBB in light UV space
+ * and snaps the camera center to the shadow texel lattice.
+ *
+ * @param {THREE.OrthographicCamera} camera - Shadow orthographic camera updated in place.
+ * @param {{ uRight: THREE.Vector3, vUp: THREE.Vector3, zBack: THREE.Vector3 }} basis - Unrotated light basis.
+ * @param {THREE.Box3[]} worldBoxes - World-space caster bounding boxes.
+ * @param {{ mapWidth?: number, mapHeight?: number, floorY?: number }} [opts={}] - Map resolution (`px`) and receiver floor (`m`).
+ * @returns {{ texelU: number, texelV: number, spanU: number, spanV: number, obbAngleDeg: number, obbEfficiency: number }} Fit metrics.
+ */
 export function fitOrientedArenaOrthoCamera(
   camera,
   basis,
@@ -143,6 +189,14 @@ export function fitOrientedArenaOrthoCamera(
   return { texelU, texelV, spanU, spanV, obbAngleDeg: (obb.angle * 180) / Math.PI, obbEfficiency };
 }
 
+/**
+ * Fits an orthographic shadow camera to axis-aligned corridor bounds `b` and snaps its center to texels.
+ *
+ * @param {THREE.OrthographicCamera} camera - Shadow orthographic camera updated in place.
+ * @param {{ uRight: THREE.Vector3, vUp: THREE.Vector3, zBack: THREE.Vector3 }} basis - Corridor light basis.
+ * @param {{ minX: number, maxX: number, minY: number, maxY: number, minZ: number, maxZ: number, casterPadSun?: number, receiverPadFar?: number, mapWidth?: number, mapHeight?: number }} b - Corridor bounds (`m`) and map dimensions (`px`).
+ * @returns {{ spanU: number, spanV: number, texelU: number, texelV: number, far: number }} Fitted orthographic metrics.
+ */
 export function fitCorridorOrthoCamera(camera, basis, b) {
   const { casterPadSun = 6, receiverPadFar = 6, mapWidth = 512, mapHeight = 2048 } = b;
   const [[uMin, uMax], [vMin, vMax], [zMin, zMax]] = [
@@ -156,13 +210,21 @@ export function fitCorridorOrthoCamera(camera, basis, b) {
   return { spanU, spanV, texelU, texelV, far: camera.far };
 }
 
+/**
+ * Merges all opaque shadow-caster meshes under `root` into a position-only indexed `BufferGeometry`
+ * in `root` local space (strictly `position` attribute only for zero extra shadow-pass VBO overhead).
+ *
+ * @param {THREE.Object3D | null} root - Caster hierarchy root.
+ * @param {{ skipMaterials?: Set<THREE.Material> | null }} [opts={}] - Optional excluded materials set.
+ * @returns {THREE.BufferGeometry | null} Merged position-only caster geometry or `null` if empty.
+ */
 export function buildMergedShadowGeometry(root, { skipMaterials = null } = {}) {
   if (!root) return null;
   root.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const entries = [];
   let [vTot, iTot] = [0, 0];
-  root.traverse((o) => {
+  root.traverse((/** @type {any} */ o) => {
     if (!isOpaqueCasterMaterial(o, skipMaterials)) return;
     const { position: pos } = o.geometry.attributes;
     const idx = o.geometry.index;
@@ -189,6 +251,12 @@ export function buildMergedShadowGeometry(root, { skipMaterials = null } = {}) {
   return geo;
 }
 
+/**
+ * Selects a primary and maximally separated secondary scenery slot for periodic corridor scroll anchor tracking.
+ *
+ * @param {any[]} sceneryList - Sector scenery slot list.
+ * @returns {[any, any]} `[primary, secondary]` anchor pair (`[null, null]` if empty).
+ */
 export function pickPhaseAnchorPair(sceneryList) {
   if (!Array.isArray(sceneryList)) return [null, null];
   const [outer, side, any] = [[], [], []];
@@ -212,9 +280,22 @@ export function pickPhaseAnchorPair(sceneryList) {
   return [primary, secondary];
 }
 
+/**
+ * Reads interpolated slot Z position (`m`) between `prevPos` and `currPos` at render interpolation factor `a`.
+ *
+ * @param {any} s - Scenery slot object.
+ * @param {number} a - Fixed-step interpolation alpha `[0..1]`.
+ * @returns {number} Interpolated Z coordinate in meters (`m`).
+ */
 export const readSlotZ = (s, a) =>
   !s ? 0 : s.prevPos && s.currPos ? lerp(s.prevPos.z, s.currPos.z, a) : (s.currPos?.z ?? s.mesh?.position?.z ?? 0);
 
+/**
+ * Checks whether an anchor slot is safely inside corridor wrap bounds and did not wrap during the current tick.
+ *
+ * @param {any} s - Candidate anchor slot.
+ * @returns {boolean} `true` when safe for continuous `scrollDeltaZ` computation.
+ */
 export const isSafeAnchor = (s) => {
   if (!s?.currPos || s.approachCleared) return false;
   const z = s.currPos.z;
@@ -222,17 +303,34 @@ export const isSafeAnchor = (s) => {
   return z > CORRIDOR_SHADOW_MIN_Z + 12 && z < CORRIDOR_SHADOW_MAX_Z - 12 && !wrapped;
 };
 
+/**
+ * Determines whether a scenery slot should be baked into the static shadow map for periodic or arena passes.
+ *
+ * @param {any} s - Scenery slot.
+ * @param {boolean} per - `true` for periodic corridor bake, `false` for arena one-shot bake.
+ * @returns {boolean} `true` if slot participates in the bake.
+ */
 export const shouldBakeSlot = (s, per) => {
   if (!s?.mesh || s.approachCleared || s.kind === 'waterfall') return false;
   if (s.kind === 'junglebank' && (s.currPos?.x ?? 0) > RIGHT_OUTER_SKIP_X) return false;
   if (per) return true;
   if (!s.mesh.visible) return false;
   const z = s.currPos?.z ?? s.mesh.position?.z ?? 0;
-  return z >= -185 && z <= 40;
+  return z >= ARENA_BAKE_MIN_Z_M && z <= ARENA_BAKE_MAX_Z_M;
 };
 
 const geoTris = (g) => (g ? Math.round((g.index ? g.index.count : g.attributes?.position?.count || 0) / 3) : 0);
 
+/**
+ * Builds instanced shadow batches, extra static caster meshes, and canonical scroll anchors for a sector.
+ *
+ * @param {number} level - Sector index (`1..3`).
+ * @param {any} sceneryList - Scenery array/descriptor containing `shadowBatches`.
+ * @param {Array<{ root: THREE.Object3D, sourceVisibility?: THREE.Object3D, phase2Only?: boolean, includeWhenScrolling?: boolean, scrollMinZ?: number }>} extraStaticMeshes - Non-batched static casters.
+ * @param {Set<THREE.Material> | null} skipMaterials - Excluded materials set.
+ * @param {THREE.ShaderMaterial} depthMat - Shared depth-only shadow caster material.
+ * @returns {Record<string, any>} Built sector shadow record.
+ */
 export function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMaterials, depthMat) {
   const batches = [];
   for (const src of sceneryList?.shadowBatches || []) {
@@ -294,6 +392,13 @@ const pushArenaBox = (boxes, localBox, mat) => {
   if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
 };
 
+/**
+ * Collects world-space bounding boxes (`Box3`) of active arena shadow casters within `[-165, 34]` m.
+ *
+ * @param {any} rec - Sector shadow record.
+ * @param {number} py - Fallback plateau elevation in meters (`m`).
+ * @returns {THREE.Box3[]} Active caster bounding boxes.
+ */
 export function collectArenaTightWorldBoxes(rec, py) {
   const boxes = [];
   for (const b of rec.batches) {
@@ -317,6 +422,15 @@ export function collectArenaTightWorldBoxes(rec, py) {
   );
 }
 
+/**
+ * Computes clamped world-space corridor shadow bounds (`m`) and map dimensions (`px`) for periodic baking.
+ *
+ * @param {any} rec - Sector shadow record.
+ * @param {number} py - Current plateau elevation in meters (`m`).
+ * @param {{ width: number, height: number }} rt - Shadow render target dimensions (`px`).
+ * @param {number} [level=1] - Sector index (`1..3`).
+ * @returns {{ minX: number, maxX: number, minY: number, maxY: number, minZ: number, maxZ: number, casterPadSun: number, receiverPadFar: number, mapWidth: number, mapHeight: number }} Tight corridor bounds.
+ */
 export function collectPeriodicTightBounds(rec, py, rt, level = 1) {
   let [minX, maxX, minY, maxY] = [-36, 36, py - 1, py + 12];
   for (const b of rec.batches) {
@@ -352,6 +466,14 @@ function composeSlotShadowMatrix(slot, periodic, alpha, out) {
   return out;
 }
 
+/**
+ * Populates instanced matrices (including periodic `-CORRIDOR_SHADOW_SPAN` ghost wraps) for a shadow batch.
+ *
+ * @param {any} batch - Sector shadow batch record.
+ * @param {boolean} periodic - Whether periodic corridor wrapping is enabled.
+ * @param {number} alpha - Fixed-step interpolation factor `[0..1]`.
+ * @returns {number} Active instance count uploaded to `batch.inst`.
+ */
 export function populateBatchInstances(batch, periodic, alpha) {
   const { inst, slots, maxCount, slotInstIdx, slotBakeZ } = batch;
   slotInstIdx?.clear();
@@ -382,6 +504,14 @@ export function populateBatchInstances(batch, periodic, alpha) {
   return count;
 }
 
+/**
+ * Quantizes Sector 3 lower-basin slot count into coarse buckets to throttle shadow re-bakes during descent.
+ *
+ * @param {number} level - Sector index (`1..3`).
+ * @param {boolean} periodic - Whether corridor scrolling is active.
+ * @param {any[]} sceneryList - Sector scenery slot list.
+ * @returns {number} Coarse bucket ID (`0`, `1..N`, or `LOWER_BASIN_ALL_BUCKET`).
+ */
 export function resolveLowerBasinBucket(level, periodic, sceneryList) {
   if (level !== 3 || !periodic || !Array.isArray(sceneryList)) return 0;
   let [lower, total] = [0, 0];
@@ -394,6 +524,15 @@ export function resolveLowerBasinBucket(level, periodic, sceneryList) {
   return lower >= total ? LOWER_BASIN_ALL_BUCKET : 1 + Math.floor((lower - 1) / LOWER_BASIN_BUCKET_SIZE);
 }
 
+/**
+ * Quantizes cleared approach slot count into coarse buckets to avoid per-slot shadow re-bakes during boss approach.
+ *
+ * @param {any[]} sceneryList - Sector scenery slot list.
+ * @param {boolean} periodic - Whether corridor scrolling is active.
+ * @param {string} fsmState - Active FSM state name.
+ * @param {boolean} approach - Whether boss approach mode is active.
+ * @returns {number} Coarse cleared-slot bucket ID.
+ */
 export function resolveClearedBucket(sceneryList, periodic, fsmState, approach) {
   if (!periodic || (!approach && fsmState !== 'BOSS_APPROACH' && fsmState !== 'BOSS_REVEAL')) return 0;
   let c = 0;
@@ -401,6 +540,14 @@ export function resolveClearedBucket(sceneryList, periodic, fsmState, approach) 
   return !c ? 0 : 1 + Math.floor((c - 1) / CLEARED_BUCKET_SIZE);
 }
 
+/**
+ * Computes smooth spatial fade-in/out weight `[0..1]` for the Hero Focus shadow pass near corridor wrap boundaries and max range.
+ *
+ * @param {number} sz - Hero slot world Z in meters (`m`).
+ * @param {number} dist - Distance from camera in meters (`m`).
+ * @param {number} frustumWeight - Camera frustum cone weight `[0..1]`.
+ * @returns {number} Spatial blend factor `[0..1]`.
+ */
 export function computeHeroSpatialFade(sz, dist, frustumWeight) {
   const farIn = _sstep(CORRIDOR_SHADOW_MIN_Z + 5, CORRIDOR_SHADOW_MIN_Z + 25, sz);
   const nearOut = 1 - _sstep(CORRIDOR_SHADOW_MAX_Z - 14, CORRIDOR_SHADOW_MAX_Z - 2, sz);
@@ -440,6 +587,15 @@ function evalHeroSlotCandidate(slot, batch, camCtx, alpha, prevSlot, best) {
     });
 }
 
+/**
+ * Selects the highest-scoring Hero Focus shadow target among visible `HERO_FOCUS_KINDS` slots in `rec`.
+ *
+ * @param {any} rec - Sector shadow record.
+ * @param {THREE.PerspectiveCamera | null} camera - Active scene camera.
+ * @param {number} alpha - Fixed-step interpolation alpha `[0..1]`.
+ * @param {any} prevSlot - Previously focused slot (receives hysteresis boost).
+ * @returns {{ heroSlot: any, heroBatch: any, currentZ: number, dist: number, frustumWeight: number, score: number } | null} Best candidate or `null`.
+ */
 export function pickHeroFocusTarget(rec, camera, alpha, prevSlot) {
   const camCtx = {
     camX: 0,

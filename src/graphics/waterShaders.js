@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Procedural GLSL water swell evaluator, foam collar shader, wake ribbon shader,
+ * and re-exports of shared water uniform synchronization helpers.
+ *
+ * @module graphics/waterShaders
+ */
+
 import * as THREE from 'three';
 import { WATER_SWELL_SPEC } from '../core/waterSurface.js';
 import {
@@ -14,6 +21,7 @@ import {
   syncWaterShaderUniforms,
 } from './waterUniforms.js';
 
+/** Re-exported shared water uniform bindings and frame-sync helpers from `graphics/waterUniforms`. */
 export {
   SHARED_WATER_UNIFORMS,
   WATER_SWELL_TIME_WRAP,
@@ -22,9 +30,18 @@ export {
   syncWaterShaderUniforms,
 };
 
+const DEFAULT_FOAM_COLOR_HEX = 0xe8f7ff;
+const DEFAULT_SHALLOW_COLOR_HEX = 0x168d96;
+const DEFAULT_WAKE_FOAM_COLOR_HEX = 0xeaf8ff;
+const DEFAULT_WAKE_SHALLOW_COLOR_HEX = 0x2299a8;
+
 const emitWaveGlsl = (w, body) =>
   `{const vec2 d=vec2(${w.dx.toFixed(4)},${w.dz.toFixed(4)});const float k=${w.k.toFixed(4)},spd=${w.speed.toFixed(4)};float amp=mix(${w.amp1.toFixed(4)},${w.amp2.toFixed(4)},bMix)*fade,ph=k*(d.x*wx+d.y*wzLocal)-mod(k*d.y*scrollZ,6.2831853)-mod(spd*swellT,6.2831853);${body}}`;
 
+/**
+ * Generated GLSL snippet defining `WaterSwellSample`, `evalWaterSwellFade`, `evalWaterSwell`,
+ * and `evalWaterSwellHeight` derived from `WATER_SWELL_SPEC` SSOT.
+ */
 export const WATER_SWELL_GLSL = (() => {
   const wFull = WATER_SWELL_SPEC.waves
     .map((w, i) =>
@@ -109,20 +126,23 @@ function createWaterSurfaceMat(
 }
 
 /**
+ * Creates a transparent, depth-write-disabled GLSL ShaderMaterial for shoreline/obstacle foam collars.
+ *
  * @param {{
- *   foamTex?: any,
+ *   foamTex?: THREE.Texture | null,
  *   foamColor?: number,
  *   shallowColor?: number,
  *   surgeSpeed?: number,
  *   currentStretch?: number,
  *   shallowStrength?: number,
  *   opacity?: number,
- * }} [opts]
+ * }} [opts={}] - Collar shading and foam animation options.
+ * @returns {THREE.ShaderMaterial} Configured collar shader material (`water-collar-surf-v1`).
  */
 export const createWaterCollarMaterial = ({
   foamTex,
-  foamColor = 0xe8f7ff,
-  shallowColor = 0x168d96,
+  foamColor = DEFAULT_FOAM_COLOR_HEX,
+  shallowColor = DEFAULT_SHALLOW_COLOR_HEX,
   surgeSpeed = 2.6,
   currentStretch = 0.25,
   shallowStrength = 0.85,
@@ -145,17 +165,20 @@ export const createWaterCollarMaterial = ({
   );
 
 /**
+ * Creates a transparent, depth-write-disabled GLSL ShaderMaterial for linear wake foam ribbons.
+ *
  * @param {{
- *   foamTex?: any,
+ *   foamTex?: THREE.Texture | null,
  *   foamColor?: number,
  *   shallowColor?: number,
  *   opacity?: number,
- * }} [opts]
+ * }} [opts={}] - Wake ribbon tint and opacity options.
+ * @returns {THREE.ShaderMaterial} Configured wake ribbon material (`water-wake-ribbon-v1`).
  */
 export const createWakeRibbonMaterial = ({
   foamTex,
-  foamColor = 0xeaf8ff,
-  shallowColor = 0x2299a8,
+  foamColor = DEFAULT_WAKE_FOAM_COLOR_HEX,
+  shallowColor = DEFAULT_WAKE_SHALLOW_COLOR_HEX,
   opacity = 0.88,
 } = {}) =>
   createWaterSurfaceMat(

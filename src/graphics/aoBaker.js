@@ -9,7 +9,16 @@ const _nMat = new THREE.Matrix3();
 const _aoOut = { structAo: 1, hemiAo: 1, groundAo: 1, finalAo: 1 };
 const bakeStats = { assembliesBaked: 0, meshesBaked: 0, vertsBaked: 0, totalMs: 0, bufferBytes: 0 };
 
+/**
+ * Returns a shallow snapshot of cumulative vertex AO baking counters (`assembliesBaked`, `meshesBaked`, `vertsBaked`, `totalMs`, `bufferBytes`).
+ * @returns {{ assembliesBaked: number, meshesBaked: number, vertsBaked: number, totalMs: number, bufferBytes: number }} Bake statistics snapshot.
+ */
 export const getAoBakeStats = () => ({ ...bakeStats });
+
+/**
+ * Resets all cumulative vertex AO baking counters to zero.
+ * @returns {void}
+ */
 export function resetAoBakeStats() {
   Object.assign(bakeStats, { assembliesBaked: 0, meshesBaked: 0, vertsBaked: 0, totalMs: 0, bufferBytes: 0 });
 }
@@ -138,6 +147,9 @@ function buildDiscBuffer(normalized, maxOccluders) {
  * - `48` (default): fast boot budget for standard corridor props/enemies (`< 1 ms` per assembly).
  * - `96`: medium architectural junctions (`createCanyonBridge` piers/deck contact in `canyonScenery.js`).
  * - `512`: hero assemblies (`createOilRig` / `createRadarBastion` SBX-1 in `scenery.js`) & ray inspector.
+ * @param {Array<any>} entries - Geometries or mesh/matrix descriptors to bake together.
+ * @param {Record<string, any>} [options={}] - Occlusion baking parameters.
+ * @returns {{ meshes: number, verts: number, ms: number }} Baked mesh/vertex counts and duration (`ms`).
  */
 export function bakeAssemblyVertexAO(entries, options = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -163,12 +175,19 @@ export function bakeAssemblyVertexAO(entries, options = {}) {
   bakeStats.bufferBytes += verts;
   return { meshes: normalized.length, verts, ms };
 }
+/**
+ * Traverses a Three.js `Object3D` hierarchy, deduplicates shared geometries, and bakes per-vertex `aAoOcc`
+ * in `root`-local space via `bakeAssemblyVertexAO`.
+ * @param {THREE.Object3D | null | undefined} root - Hierarchy root.
+ * @param {Record<string, any> & { skipMaterials?: Iterable<THREE.Material>, includeTransparent?: boolean }} [options={}] - Traversal & bake options.
+ * @returns {{ meshes: number, verts: number, ms: number }} Baked mesh/vertex counts and duration (`ms`).
+ */
 export function bakeGroupVertexAO(root, options = {}) {
   if (!root) return { meshes: 0, verts: 0, ms: 0 };
   root.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const [entries, seen, skip] = [[], new Set(), options.skipMaterials ? new Set(options.skipMaterials) : null];
-  root.traverse((o) => {
+  root.traverse((/** @type {any} */ o) => {
     const m = o.material;
     const bad =
       !o.isMesh ||
@@ -255,10 +274,12 @@ function collectDiscOcclusionRays(discs, len, vtx, radius) {
   return { rays, occSum };
 }
 
-/** Diagnostic read-only inspector: returns exact Bunnell disc occlusion rays for the nearest vertex to `worldPoint`.
- * @param {THREE.Object3D} root
- * @param {THREE.Vector3} worldPoint
- * @param {Record<string, any>} [options]
+/**
+ * Diagnostic read-only inspector: returns exact Bunnell disc occlusion rays for the nearest vertex to `worldPoint`.
+ * @param {THREE.Object3D} root - Target assembly root.
+ * @param {THREE.Vector3} worldPoint - World-space inspection point (`m`).
+ * @param {Record<string, any>} [options={}] - Inspection & Bunnell model overrides.
+ * @returns {Record<string, any> | null} Ray occlusion diagnostic payload or `null` if no opaque vertices exist.
  */
 export function inspectGroupVertexAO(root, worldPoint, options = {}) {
   /** @type {Record<string, any>} */
@@ -390,7 +411,11 @@ export const BAKED_AO_MODEL_PARAMS = Object.freeze({
 
 const _inspectBvhCache = new WeakMap();
 
-/** SSOT golden-angle cosine-weighted hemisphere ray directions shared by offline baker and live BVH inspector. */
+/**
+ * SSOT golden-angle cosine-weighted hemisphere ray directions shared by offline baker and live BVH inspector.
+ * @param {number} nRays - Number of hemisphere sample directions.
+ * @returns {Float32Array} Packed local tangent-space unit vectors (`nRays * 3`).
+ */
 export function buildCosineHemisphereDirs(nRays) {
   const dirs = new Float32Array(nRays * 3);
   const phi = Math.PI * (3 - Math.sqrt(5));
@@ -405,7 +430,15 @@ export function buildCosineHemisphereDirs(nRays) {
   return dirs;
 }
 
-/** SSOT structural + hemispherical AO evaluation curve shared by offline baker and live BVH inspector. */
+/**
+ * SSOT structural + hemispherical AO evaluation curve shared by offline baker and live BVH inspector.
+ * @param {number} occBroadSum - Sum of broad-range occlusion weights across `nRays`.
+ * @param {number} occContactSum - Sum of close-contact occlusion weights across `nRays`.
+ * @param {number} ny - Surface normal Y component in `[-1, 1]`.
+ * @param {number} nRays - Total ray count.
+ * @param {typeof BAKED_AO_MODEL_PARAMS} [params=BAKED_AO_MODEL_PARAMS] - AO curve parameters.
+ * @returns {{ structAo: number, hemiAo: number, finalAo: number }} Component and clamped `[minAo, 1]` AO values.
+ */
 export function evalBakedAoFromSums(occBroadSum, occContactSum, ny, nRays, params = BAKED_AO_MODEL_PARAMS) {
   const structAo = Math.exp(
     -((occBroadSum / nRays) * params.broadWeight + (occContactSum / nRays) * params.contactWeight)
@@ -414,10 +447,12 @@ export function evalBakedAoFromSums(occBroadSum, occContactSum, ny, nRays, param
   return { structAo, hemiAo, finalAo: Math.min(1, Math.max(params.minAo, structAo * hemiAo)) };
 }
 
-/** Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`).
- * @param {THREE.Object3D} root
- * @param {THREE.Vector3} worldPoint
- * @param {Record<string, any>} [options]
+/**
+ * Diagnostic read-only inspector: traces 64 cosine-weighted hemisphere BVH rays at exact `worldPoint` (matches `bake_ao_atlases.mjs`).
+ * @param {THREE.Object3D} root - Target assembly root.
+ * @param {THREE.Vector3} worldPoint - World-space inspection point (`m`).
+ * @param {Record<string, any>} [options={}] - Ray count, distance, and ground plane overrides.
+ * @returns {Record<string, any> | null} BVH raytrace diagnostic payload or `null`.
  */
 export function inspectGroupBakedAoRays(root, worldPoint, options = {}) {
   /** @type {typeof BAKED_AO_MODEL_PARAMS & Record<string, any>} */

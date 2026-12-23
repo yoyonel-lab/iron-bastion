@@ -5,6 +5,10 @@ import { getMatKeysByPack } from './materials.js';
 import { bindParallaxAtlas } from './parallaxState.js';
 import { bindWaterfallAssets } from './waterfallState.js';
 
+const DEFAULT_PHOTO_BASE_URL = 'assets/textures/';
+const DEFAULT_PHOTO_ANISOTROPY = 4;
+
+/** Canonical list of sector photogrammetry pack prefixes (`rock_s1`..`wood_s3`). */
 export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'rock_s1',
   'rock_s1_dark',
@@ -17,6 +21,14 @@ export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
   'wood_s3',
 ]);
 
+/**
+ * Loads a WebP texture via `THREE.TextureLoader` with mipmaps, linear filtering, and clamped anisotropy.
+ * Resolves to `null` (never rejects) on load failure so procedural fallbacks remain intact.
+ * @param {THREE.TextureLoader} loader
+ * @param {string} url
+ * @param {{ srgb?: boolean, anisotropy?: number, clamp?: boolean }} [opts]
+ * @returns {Promise<THREE.Texture | null>}
+ */
 export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1, clamp = false } = {}) {
   return new Promise((resolve) => {
     loader.load(
@@ -56,8 +68,8 @@ async function hydratePbrTriple(
   {
     useLite = false,
     urls = null,
-    baseUrl = 'assets/textures/',
-    anisotropy = 4,
+    baseUrl = DEFAULT_PHOTO_BASE_URL,
+    anisotropy = DEFAULT_PHOTO_ANISOTROPY,
     loader = null,
     isStale = null,
   } = {}
@@ -147,6 +159,23 @@ async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoI
   return ok;
 }
 
+/**
+ * @typedef {Object} PhotogrammetryHydrateOptions
+ * @property {boolean} [useLite=false] - Load `-lite.webp` half-res assets for low-VRAM/mobile presets.
+ * @property {{ albedo: string, normal: string, ormh: string } | null} [urls=null]
+ * @property {string} [baseUrl='assets/textures/']
+ * @property {number} [anisotropy=4]
+ * @property {THREE.TextureLoader | null} [loader=null]
+ * @property {(() => boolean) | null} [isStale=null] - Cancellation predicate checked after async image decode.
+ */
+
+/**
+ * Lazy-hydrates Sector 1 coastal cliff photogrammetry (`rock_s1`) and shares maps across bound materials.
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>} `true` on hydration success, `false` if stale or failed.
+ */
 export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -160,6 +189,13 @@ export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 1 dark basalt photogrammetry (`rock_s1_dark`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryRockDarkTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -186,9 +222,12 @@ function resetMaterialFallback(mat, fallback) {
 }
 
 /**
+ * Disposes textures belonging to a sector photogrammetry pack and restores procedural fallback maps on
+ * associated materials (`matKeys` or `getMatKeysByPack(prefix)`).
  * @param {Record<string, any> | null} textures
  * @param {Record<string, any> | null} materials
  * @param {{ prefix?: string, texKeys?: string[], matKeys?: string[] | null, fallback?: Record<string, any> | null }} [opts]
+ * @returns {number} Count of unique disposed GPU texture objects.
  */
 export function disposePhotogrammetryPack(
   textures,
@@ -214,11 +253,24 @@ export function disposePhotogrammetryPack(
   return disposed.size;
 }
 
-/** Lazy-hydrates the Sector 3 RGBA botanical foliage card atlas (1024² full / 512² -lite). */
+/**
+ * Lazy-hydrates the Sector 3 RGBA botanical foliage card atlas (1024² full / 512² -lite).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {{ useLite?: boolean, url?: string | null, baseUrl?: string, anisotropy?: number, loader?: THREE.TextureLoader | null, isStale?: (() => boolean) | null }} [opts]
+ * @returns {Promise<boolean>}
+ */
 export async function hydratePhotogrammetryFoliageAtlas(
   textures,
   materials,
-  { useLite = false, url = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, isStale = null } = {}
+  {
+    useLite = false,
+    url = null,
+    baseUrl = DEFAULT_PHOTO_BASE_URL,
+    anisotropy = DEFAULT_PHOTO_ANISOTROPY,
+    loader = null,
+    isStale = null,
+  } = {}
 ) {
   const mat = materials?.jungleFoliageCardMat;
   if ((!loader && typeof Image === 'undefined') || !mat) return false;
@@ -242,7 +294,13 @@ export async function hydratePhotogrammetryFoliageAtlas(
   return true;
 }
 
-/** Lazy-hydrates a biome 2.5D double-parallax RGBA curtain atlas (1024² full / 512² -lite). */
+/**
+ * Lazy-hydrates a biome 2.5D double-parallax RGBA curtain atlas (1024² full / 512² -lite).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} _materials
+ * @param {{ sector?: number, prefix?: string, texKey?: string, useLite?: boolean, url?: string | null, baseUrl?: string, anisotropy?: number, loader?: THREE.TextureLoader | null, isStale?: (() => boolean) | null }} [opts]
+ * @returns {Promise<boolean>}
+ */
 export async function hydratePhotogrammetryParallaxAtlas(
   textures,
   _materials,
@@ -252,8 +310,8 @@ export async function hydratePhotogrammetryParallaxAtlas(
     texKey = 'parallaxS3AtlasMap',
     useLite = false,
     url = null,
-    baseUrl = 'assets/textures/',
-    anisotropy = 4,
+    baseUrl = DEFAULT_PHOTO_BASE_URL,
+    anisotropy = DEFAULT_PHOTO_ANISOTROPY,
     loader = null,
     isStale = null,
   } = {}
@@ -281,11 +339,21 @@ export async function hydratePhotogrammetryParallaxAtlas(
 /**
  * Lazy-hydrates Sector 3 waterfall VFX RGBA (512²/256²) & 2.5D tepui gorge backdrop (1024×576 / 512×288).
  * Returns true whenever at least one map binds (keeping 2×2 fallback for any missing map so paused view redraws).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} _materials
+ * @param {{ useLite?: boolean, baseUrl?: string, anisotropy?: number, loader?: THREE.TextureLoader | null, isStale?: (() => boolean) | null }} [opts]
+ * @returns {Promise<boolean>}
  */
 export async function hydratePhotogrammetryWaterfallAssets(
   textures,
   _materials,
-  { useLite = false, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, isStale = null } = {}
+  {
+    useLite = false,
+    baseUrl = DEFAULT_PHOTO_BASE_URL,
+    anisotropy = DEFAULT_PHOTO_ANISOTROPY,
+    loader = null,
+    isStale = null,
+  } = {}
 ) {
   if (!loader && typeof Image === 'undefined') return false;
   const sfx = useLite ? '-lite' : '';
@@ -319,6 +387,13 @@ export async function hydratePhotogrammetryWaterfallAssets(
   return true;
 }
 
+/**
+ * Lazy-hydrates Sector 1 oil-rig steel photogrammetry (`oilrig_s1`) and cross-shares maps to `bridge_s2` until S2 loads.
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
   const [primary, ...shared] = getMatKeysByPack('oilrig_s1');
   const ok = await hydratePbrTriple(
@@ -342,6 +417,13 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
   return ok;
 }
 
+/**
+ * Lazy-hydrates Sector 2 canyon sandstone photogrammetry (`rock_s2`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -355,6 +437,13 @@ export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 3 rainforest bark photogrammetry (`bark_s3`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryBarkTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -368,6 +457,13 @@ export const hydratePhotogrammetryBarkTextures = (textures, materials, opts) =>
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 3 mossy rock photogrammetry (`mossrock_s3`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -381,6 +477,13 @@ export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts)
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 3 corrugated tin-roof photogrammetry (`tinroof_s3`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -394,6 +497,13 @@ export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) 
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 3 weathered timber photogrammetry (`wood_s3`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -407,6 +517,13 @@ export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
     opts
   );
 
+/**
+ * Lazy-hydrates Sector 2 stone bridge photogrammetry (`bridge_s2`).
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {import('../core/types.js').MaterialLibrary | null} materials
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>}
+ */
 export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, opts) =>
   hydratePackWithShares(
     textures,
@@ -420,6 +537,13 @@ export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, op
     opts
   );
 
+/**
+ * Lazy-hydrates G-Ring gold (`stdMat`) and silver (`upgMat`) metallic PBR textures and tunes roughness/metalness.
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {{ stdMat?: THREE.MeshStandardMaterial, upgMat?: THREE.MeshStandardMaterial } | null} gringMats
+ * @param {PhotogrammetryHydrateOptions} [opts]
+ * @returns {Promise<boolean>} `true` only when both gold and silver triples hydrated.
+ */
 export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   if (!gringMats?.stdMat || !gringMats?.upgMat) return false;
   const [goldOk, silverOk] = await Promise.all([
@@ -467,10 +591,29 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
   return goldOk && silverOk;
 }
 
+/**
+ * Lazy-hydrates Arwing mechanical frame and slate PBR normal/ORMH maps (`2x2` repeat) with cache reuse.
+ * @param {import('../core/types.js').TextureRegistry | null} textures
+ * @param {{ setMechanicalPbr?: (maps: Record<string, THREE.Texture>) => void } | null} arwing
+ * @param {{
+ *   useLite?: boolean,
+ *   baseUrl?: string,
+ *   anisotropy?: number,
+ *   loader?: THREE.TextureLoader | null,
+ *   onLoad?: ((tex: THREE.Texture, key: string) => void) | null,
+ * }} [opts]
+ * @returns {Promise<boolean>}
+ */
 export async function hydrateArwingMechanicalPbr(
   textures,
   arwing,
-  { useLite = false, baseUrl = 'assets/textures/', anisotropy = 4, loader = null, onLoad = null } = {}
+  {
+    useLite = false,
+    baseUrl = DEFAULT_PHOTO_BASE_URL,
+    anisotropy = DEFAULT_PHOTO_ANISOTROPY,
+    loader = null,
+    onLoad = null,
+  } = {}
 ) {
   if ((!loader && typeof Image === 'undefined') || !arwing?.setMechanicalPbr) return false;
   if (
@@ -504,12 +647,12 @@ export async function hydrateArwingMechanicalPbr(
     textures.arwingSlateNormalMap = slateNormal;
     textures.arwingSlateOrmhMap = slateOrmh;
   }
-  for (const [k, t] of [
+  for (const [k, t] of /** @type {Array<[string, THREE.Texture]>} */ ([
     ['arwing_frame_normal', frameNormal],
     ['arwing_frame_ormh', frameOrmh],
     ['arwing_slate_normal', slateNormal],
     ['arwing_slate_ormh', slateOrmh],
-  ])
+  ]))
     onLoad?.(t, k);
   return true;
 }

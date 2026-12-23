@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Orchestrates static corridor/arena depth shadow baking, periodic Z-scroll anchor tracking,
+ * dynamic boss/hero-focus shadow passes, pre-baked R8 water soft shadows, and runtime tuning.
+ *
+ * @module graphics/staticShadows
+ */
+
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
@@ -32,6 +39,7 @@ import {
   pickHeroFocusTarget,
 } from './staticShadowGeometry.js';
 
+/** Re-exported static shadow shader constants, uniforms, GLSL snippets, and quality resolvers. */
 export {
   CORRIDOR_SHADOW_MIN_Z,
   CORRIDOR_SHADOW_MAX_Z,
@@ -46,6 +54,7 @@ export {
   syncStaticShadowUniforms,
 } from './staticShadowShader.js';
 
+/** Re-exported static shadow geometry, OBB fitting, and hero-focus selection helpers. */
 export {
   HERO_FOCUS_KINDS,
   scoreHeroFocusCandidate,
@@ -59,6 +68,9 @@ export {
 
 const S3_PLATEAU_Y = CORRIDOR_BOUNDS.plateauY;
 const S3_PLATEAU_MID_Y = S3_PLATEAU_Y * 0.5;
+const MIN_SUN_ELEVATION_DEG = 8;
+const MAX_SUN_ELEVATION_DEG = 70;
+const WATERFALL_EDGE_BAND_M = 2.2;
 const U = SHARED_STATIC_SHADOW_UNIFORMS;
 
 const ZERO_STATS =
@@ -66,6 +78,30 @@ const ZERO_STATS =
     ' '
   );
 
+/**
+ * Creates the static, hero-focus, boss, and water soft-shadow orchestrator.
+ *
+ * @param {any} renderer - Three.js WebGLRenderer (or headless mock).
+ * @param {(import('../core/types.js').Settings & Record<string, any>) | null} settings - Active user settings.
+ * @param {{ gpuManager?: any, waterShadowLoader?: ((url: string) => Promise<THREE.Texture | null>) | { load: Function } | null }} [opts={}] - GPU manager and optional water shadow loader.
+ * @returns {{
+ *   registerSectorCasters: (opts: { level: number, sceneryList: any, extraStaticMeshes?: any[], skipMaterials?: Set<THREE.Material> | null }) => { batches: number, extras: number },
+ *   syncSettings: (cfg?: any) => void,
+ *   setDebug: (en: boolean) => any,
+ *   setDeferredBake: (f?: number) => void,
+ *   invalidate: () => void,
+ *   resetState: () => void,
+ *   setTuning: (p?: { normalOffset?: number | null, depthBias?: number | null, pcfRadiusMul?: number, pcf?: number | null, sunElevationDeg?: number }) => void,
+ *   resetTuning: () => void,
+ *   getTuning: () => { normalOffset: number, depthBias: number, pcfRadiusMul: number, sunElevationDeg: number },
+ *   update: (args: { state: any, boss?: any, canyonBoss?: any, boaBoss?: any, camera?: THREE.PerspectiveCamera | null, alpha?: number, dtSec?: number, forceBake?: boolean }) => boolean,
+ *   dispose: () => void,
+ *   whenWaterSoftShadowReady: () => Promise<boolean>,
+ *   setWaterSoftShadowEnabled: (en: boolean) => void,
+ *   getStats: () => Record<string, any>,
+ *   getDebugState: () => Record<string, any>,
+ * }} Static shadow system controller.
+ */
 export function createStaticShadowSystem(
   renderer,
   settings,
@@ -109,6 +145,7 @@ export function createStaticShadowSystem(
     pcfOverride: null,
     sunElevationDeg: /** @type {number} */ (STATIC_SHADOW_SPEC.elevationDeg),
   };
+  /** @type {Record<string, any>} */
   const stats = Object.fromEntries(ZERO_STATS.map((k) => [k, 0]));
   const syncSpecStats = (sp) => {
     Object.assign(stats, { enabled: sp.enabled, width: sp.width, height: sp.height, depth24: sp.depth24 });
@@ -221,7 +258,11 @@ export function createStaticShadowSystem(
     });
   }
   function applySunElevation(deg) {
-    const cDeg = clamp(Number(deg) || STATIC_SHADOW_SPEC.elevationDeg, 8, 70);
+    const cDeg = clamp(
+      Number(deg) || STATIC_SHADOW_SPEC.elevationDeg,
+      MIN_SUN_ELEVATION_DEG,
+      MAX_SUN_ELEVATION_DEG
+    );
     if (Math.abs(cDeg - tuning.sunElevationDeg) < 0.01) return;
     tuning.sunElevationDeg = cDeg;
     const nextSun = computeShadowSunDirection(SUN_DIR, (cDeg * Math.PI) / 180);
@@ -350,7 +391,7 @@ export function createStaticShadowSystem(
       dtSec > 0 ? dtSec : lastWaterUpdateMs > 0 ? Math.max(0, (nowMs - lastWaterUpdateMs) / 1000) : 0;
     lastWaterUpdateMs = nowMs;
     const rawPy = state?.plateauY || 0;
-    const dropEdge = 2.2;
+    const dropEdge = WATERFALL_EDGE_BAND_M;
     const waterWeight =
       level === 3 && rawPy > 0.05 && rawPy < S3_PLATEAU_Y - 0.05
         ? Math.max(1 - clamp(rawPy / dropEdge, 0, 1), clamp((rawPy - (S3_PLATEAU_Y - dropEdge)) / dropEdge, 0, 1))

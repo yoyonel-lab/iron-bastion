@@ -1,8 +1,29 @@
 // @ts-check
+/**
+ * Procedural radial and rock-silhouette waterline foam collar geometry builders (local XY for `RX_NEG` placement).
+ *
+ * @module graphics/waterCollar
+ */
+
 import * as THREE from 'three';
 
+const MIN_RADIAL_SEGS = 8;
+const MIN_FOOTPRINT_RADIAL_SEGS = 12;
+const CONTOUR_SMOOTH_NEIGHBOR_WEIGHT = 0.18;
+const CONTOUR_SMOOTH_CENTER_WEIGHT = 0.64;
+const COLLAR_UV_TILE_METERS = 9.5;
+
+/**
+ * Builds a flat circular annulus geometry in local XY (`+Z` normal) for generic obstacle waterline collars.
+ *
+ * @param {number} innerR - Inner radius in meters (`m`).
+ * @param {number} outerR - Outer radius in meters (`m`).
+ * @param {number} [radialSegs=20] - Circumferential subdivisions (clamped >= 8).
+ * @param {number} [ringSegs=2] - Radial subdivisions (clamped >= 1).
+ * @returns {THREE.BufferGeometry} Indexed collar BufferGeometry (`position`, `normal`, `uv`).
+ */
 export function createRadialCollarGeometry(innerR, outerR, radialSegs = 20, ringSegs = 2) {
-  const segR = Math.max(8, radialSegs | 0);
+  const segR = Math.max(MIN_RADIAL_SEGS, radialSegs | 0);
   const segT = Math.max(1, ringSegs | 0);
   const vertCount = (segR + 1) * (segT + 1);
   const pos = new Float32Array(vertCount * 3);
@@ -111,7 +132,10 @@ function sampleOuterContourRadii(segs, cx, cy, segR, fallbackR) {
   }
   const smooth = new Float32Array(segR);
   for (let ia = 0; ia < segR; ia++) {
-    smooth[ia] = radii[(ia - 1 + segR) % segR] * 0.18 + radii[ia] * 0.64 + radii[(ia + 1) % segR] * 0.18;
+    smooth[ia] =
+      radii[(ia - 1 + segR) % segR] * CONTOUR_SMOOTH_NEIGHBOR_WEIGHT +
+      radii[ia] * CONTOUR_SMOOTH_CENTER_WEIGHT +
+      radii[(ia + 1) % segR] * CONTOUR_SMOOTH_NEIGHBOR_WEIGHT;
   }
   return smooth;
 }
@@ -120,12 +144,23 @@ function sampleOuterContourRadii(segs, cx, cy, segR, fallbackR) {
  * Builds a contour-hugging waterline foam collar derived directly from `rockGeo`'s horizontal
  * cross-section at `waterY` (in local XY for `RX_NEG` placement). Automatically adapts to
  * irregular fractured multi-block rock silhouettes with zero extra draw calls or shaders.
+ *
+ * @param {THREE.BufferGeometry | null} rockGeo - Source rock mesh geometry in local space.
+ * @param {{
+ *   waterY?: number,
+ *   innerInset?: number,
+ *   outerBand?: number,
+ *   radialSegs?: number,
+ *   ringSegs?: number,
+ *   fallbackR?: number,
+ * }} [opts={}] - Cross-section sampling and collar band dimensions in meters (`m`).
+ * @returns {THREE.BufferGeometry} Indexed contour collar geometry (falls back to radial collar if no waterline intersection).
  */
 export function createFootprintCollarGeometry(
   rockGeo,
   { waterY = 0.08, innerInset = 0.55, outerBand = 4.2, radialSegs = 32, ringSegs = 2, fallbackR = 3.0 } = {}
 ) {
-  const segR = Math.max(12, radialSegs | 0);
+  const segR = Math.max(MIN_FOOTPRINT_RADIAL_SEGS, radialSegs | 0);
   const segT = Math.max(1, ringSegs | 0);
   const { segs, cx, cy } = extractWaterlineSegments(rockGeo, waterY);
   if (!segs.length) return createRadialCollarGeometry(fallbackR, fallbackR + outerBand, segR, segT);
@@ -141,7 +176,7 @@ export function createFootprintCollarGeometry(
     perim += Math.hypot(Math.cos(a1) * r1 - Math.cos(a0) * r0, Math.sin(a1) * r1 - Math.sin(a0) * r0);
     arcU[ia + 1] = perim;
   }
-  const uTiles = Math.max(2, Math.round(perim / 9.5));
+  const uTiles = Math.max(2, Math.round(perim / COLLAR_UV_TILE_METERS));
   const invPerim = perim > 1e-4 ? 1 / perim : 1;
 
   const vertCount = (segR + 1) * (segT + 1);

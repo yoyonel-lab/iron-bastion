@@ -29,6 +29,15 @@ function putRgba(d, o, r, g, b, a = 255) {
   d[o + 3] = a;
 }
 
+/**
+ * Generates a tileable tangent-space Sobel `normalMap` (and optional `heightMap`) from a `[0, 1]` height field.
+ * Uses bitwise masking when `size` is a power of two for fast wrap-around sampling.
+ * @param {Float32Array} hF - Normalized height field (`size * size`).
+ * @param {number} size - Square texture dimension in px.
+ * @param {number} [strength=2.4] - Sobel gradient slope multiplier.
+ * @param {{ includeHeight?: boolean }} [opts]
+ * @returns {{ normalMap: THREE.DataTexture, heightMap: THREE.DataTexture | null }}
+ */
 export function createSobelTextures(hF, size, strength = 2.4, { includeHeight = true } = {}) {
   const normData = new Uint8Array(size * size * 4);
   const hData = includeHeight ? new Uint8Array(size * size * 4) : null;
@@ -138,6 +147,13 @@ const WHITE_PANELS = [14, 14, 228, 112, 268, 140, 230, 118, 24, 280, 210, 198, 2
 const WHITE_HATCHES = [48, 36, 304, 164, 72, 320, 320, 352];
 const HATCH_POLY = [62, 0, 76, 16, 76, 54, 0, 54];
 
+/**
+ * Synthesizes procedural white Arwing hull maps (`arwingWhiteMap`, `arwingWhiteOrmhMap`, `arwingWhiteNormalMap`).
+ * Reuses pre-baked ORMH/normal maps when supplied to skip CPU height-field AO & Sobel computation.
+ * @param {number} [sz=256] - ORMH/normal map resolution in px (canvas albedo stays 512 px).
+ * @param {{ arwingWhiteOrmhMap: THREE.Texture, arwingWhiteNormalMap: THREE.Texture } | null} [prebaked=null]
+ * @returns {{ arwingWhiteMap: THREE.CanvasTexture, arwingWhiteOrmhMap: THREE.Texture, arwingWhiteNormalMap: THREE.Texture }}
+ */
 export function buildArwingWhiteMaps(sz = 256, prebaked = null) {
   const [c, ctx] = makeCanvas(512, [0, '#ffffff', 0.5, '#f4f4f4', 1, '#eaeaea']);
   ctx.fillStyle = 'rgba(180, 180, 180, 0.22)';
@@ -194,6 +210,12 @@ function evalBlueWingSample(sx, py64) {
   return [h, clamp((inRib ? 0.74 : 0.92) + (1 - h) * 0.36, 0.72, 1.0)];
 }
 
+/**
+ * Synthesizes procedural blue Arwing wing maps (`arwingBlueMap`, `arwingBlueOrmhMap`, `arwingBlueNormalMap`).
+ * @param {number} [sz=256] - ORMH/normal map resolution in px.
+ * @param {{ arwingBlueOrmhMap: THREE.Texture, arwingBlueNormalMap: THREE.Texture } | null} [prebaked=null]
+ * @returns {{ arwingBlueMap: THREE.CanvasTexture, arwingBlueOrmhMap: THREE.Texture, arwingBlueNormalMap: THREE.Texture }}
+ */
 export function buildArwingBlueMaps(sz = 256, prebaked = null) {
   const [c, ctx] = makeCanvas(256, [0, '#f5f5f5', 0.5, '#dedede', 1, '#c8c8c8']);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
@@ -248,6 +270,17 @@ function fillArmorRow(y, sz, fbm8_4, hF, rF, data) {
   }
 }
 
+/**
+ * Synthesizes tileable metallic armor plate PBR maps (`map`, `ormh`, `rough`, `normal`, `height`) with `2x` repeat.
+ * @param {number} sz - Square texture dimension in px.
+ * @returns {{
+ *   armorMap: THREE.DataTexture,
+ *   armorOrmhMap: THREE.DataTexture,
+ *   armorRoughMap: THREE.DataTexture,
+ *   armorNormalMap: THREE.DataTexture | null,
+ *   armorHeightMap: THREE.DataTexture,
+ * }}
+ */
 export function buildArmorMaps(sz) {
   const fbm8_4 = buildTileFbm2DField(sz, 8, 4);
   const b = buildSurfaceBundle(
@@ -269,6 +302,11 @@ export function buildArmorMaps(sz) {
   };
 }
 
+/**
+ * Synthesizes geodesic radome panel PBR maps (`radomeMap`, `radomeNormalMap`, `radomeOrmhMap`), capped at 128 px.
+ * @param {number} sz - Requested square texture dimension in px (clamped to `<= 128`).
+ * @returns {{ radomeMap: THREE.DataTexture, radomeNormalMap: THREE.DataTexture, radomeOrmhMap: THREE.DataTexture }}
+ */
 export function buildRadomeMaps(sz) {
   const s = Math.min(128, sz);
   const fbm = buildTileFbm2DField(s, 6, 3);
@@ -301,6 +339,18 @@ export function buildRadomeMaps(sz) {
   return { radomeMap: map, radomeNormalMap: normalMap, radomeOrmhMap: ormhMap };
 }
 
+/**
+ * Synthesizes stratified cliff/rock PBR maps (`rockMap`, `rockNormalMap`, `rockOrmhMap`, `rockHeightMap`).
+ * Reuses a precomputed `fbm6_3` tileable FBM field when its length matches `sz * sz`.
+ * @param {number} sz - Square texture dimension in px.
+ * @param {Float32Array | null} [fbm6_3] - Optional precomputed 6-cell 3-octave FBM field.
+ * @returns {{
+ *   rockMap: THREE.DataTexture,
+ *   rockNormalMap: THREE.DataTexture | null,
+ *   rockOrmhMap: THREE.DataTexture,
+ *   rockHeightMap: THREE.DataTexture,
+ * }}
+ */
 export function buildRockMaps(sz, fbm6_3) {
   const fbm6 = fbm6_3?.length === sz * sz ? fbm6_3 : buildTileFbm2DField(sz, 6, 3);
   const fbm10_4 = buildTileFbm2DField(sz, 10, 4);
@@ -327,6 +377,12 @@ export function buildRockMaps(sz, fbm6_3) {
   return { rockMap: b.map, rockNormalMap: b.normalMap, rockOrmhMap: b.ormhMap, rockHeightMap: b.heightMap };
 }
 
+/**
+ * Synthesizes Venom/enemy dark energy panel maps (`venomMap`, `venomOrmhMap`), reusing `prebakedOrmh` when provided.
+ * @param {number} [sz=256] - Square texture dimension in px.
+ * @param {THREE.Texture | null} [prebakedOrmh=null]
+ * @returns {{ venomMap: THREE.CanvasTexture, venomOrmhMap: THREE.Texture }}
+ */
 export function buildVenomMaps(sz = 256, prebakedOrmh = null) {
   const sc = 256 / sz;
   const [c, ctx] = makeCanvas(sz);
@@ -358,4 +414,5 @@ export function buildVenomMaps(sz = 256, prebakedOrmh = null) {
   return { venomMap: makeCanvasTexture(c), venomOrmhMap };
 }
 
+/** Internal procedural surface map primitives shared with `proceduralTextures.js`. */
 export { makeDataTex, putRgba, buildSurfaceBundle, mkAoOpts, u8 };

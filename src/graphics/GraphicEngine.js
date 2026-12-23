@@ -14,6 +14,7 @@ import { applyInterpolatedTransforms, restoreBossIngressVisuals } from './sceneV
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
 import { createGlAuditController } from './glAudit.js';
 
+/** Re-exported runtime render-loop helpers and prebaked texture boot loader. */
 export {
   applyInterpolatedTransforms,
   loadBootPrebakedTextures,
@@ -92,6 +93,29 @@ function syncEnvUniforms(skyUniforms, oceanUniforms, s) {
     oceanUniforms.uWaterQuality.value = s.preset === 'MOBILE' || s.preset === 'PERFORMANCE' ? 0.0 : 1.0;
 }
 
+/**
+ * Applies graphics settings across renderer exposure, scene IBL, POM relief defines, AO/GI/shadow/water/cloud
+ * subsystems, post-FX uniforms, and optionally rebuilds composer render targets.
+ * @param {{
+ *   settings: Record<string, any>,
+ *   renderer?: THREE.WebGLRenderer,
+ *   scene?: THREE.Scene,
+ *   reliefSharedScale?: { value: number },
+ *   skyUniforms?: Record<string, { value: any }>,
+ *   oceanUniforms?: Record<string, { value: any }>,
+ *   postfx?: any,
+ *   rebuildTarget?: boolean,
+ *   syncAo?: (s: any) => void,
+ *   syncAnisotropy?: (s: any) => void,
+ *   syncPrecomputedGi?: (s: any) => void,
+ *   syncStaticShadows?: (s: any) => void,
+ *   syncWaterReflections?: (s: any) => void,
+ *   syncShipReflections?: (s: any) => void,
+ *   syncVolumetricClouds?: (s: any) => void,
+ *   syncOceanDetail?: (s: any) => void,
+ * }} opts - Engine setting targets and subsystem sync callbacks.
+ * @returns {void}
+ */
 export function applyGraphicSettings(opts) {
   const {
     settings: s,
@@ -127,6 +151,12 @@ export function applyGraphicSettings(opts) {
   syncPostfxAa(postfx, s);
 }
 
+/**
+ * Instantiates the Three.js WebGL2 renderer, scene, camera, environment, assets, subsystems, and post-FX pipeline,
+ * returning the unified GraphicEngine facade consumed by the game loop and UI.
+ * @param {Record<string, any>} cfg - Engine initialization configuration.
+ * @returns {Record<string, any>} GraphicEngine public API handle.
+ */
 export function createGraphicEngine(cfg) {
   const {
     settings,

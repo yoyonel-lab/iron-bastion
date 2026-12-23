@@ -1,4 +1,12 @@
 // @ts-check
+/**
+ * Multi-tier planar water reflection system: renders mirrored proxy scene to RGBA8 RT,
+ * computes 2x/4x contact-hardening blur chain, shares reflection scene with ship cubemap pass,
+ * and re-exports reflection shader/geometry contracts.
+ *
+ * @module graphics/waterReflections
+ */
+
 import * as THREE from 'three';
 import { getStateCaps } from '../core/gameFsm.js';
 import {
@@ -29,6 +37,12 @@ import {
   syncDynamicReflProxies,
 } from './waterReflectionProxies.js';
 
+const S3_PLATEAU_THRESHOLD_Y_M = 7;
+const S3_PLATEAU_WATER_Y_M = 14.0;
+const REFL_PASS_BLUR_DRAW_CALLS = 3;
+const REFL_PASS_BLUR_TRIANGLES = 6;
+
+/** Re-exported planar reflection specs, GLSL snippets, uniforms, and camera/geometry helpers. */
 export {
   WATER_OPTICS_SPECS,
   WATER_REFL_HEIGHT_SPEC,
@@ -45,6 +59,30 @@ export {
   evalWaterPlanarSunOcclusion,
 };
 
+/**
+ * Instantiates the planar water reflection system managing offscreen RTs, blur passes, sector proxy scenes, and VRAM accounting.
+ *
+ * @param {{
+ *   renderer: any,
+ *   skyMat?: THREE.ShaderMaterial | null,
+ *   settings?: import('../core/types.js').Settings | Record<string, any> | null,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ * }} opts - Renderer, optional sky material, settings, and GPU profile.
+ * @returns {{
+ *   registerSectorProxies: (opts: { level: number, sceneryList: any, extraStaticMeshes?: any[], skipMaterials?: Set<THREE.Material> | null }) => { batches: number, extras: number },
+ *   registerArwingProxy: (arwing: any) => boolean,
+ *   prepareExternalProxyScene: (args: Record<string, any>) => { scene: THREE.Scene, drawCalls: number, triangles: number, restore: () => void },
+ *   syncSettings: (nextSettings: any) => ReturnType<typeof resolveWaterReflectionSpec>,
+ *   update: (args: Record<string, any>) => void,
+ *   compileTargets: THREE.Object3D[],
+ *   setDebug: (en: boolean) => void,
+ *   setDeferredRender: (f?: number) => void,
+ *   dispose: () => void,
+ *   getStats: () => Record<string, any>,
+ *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLRenderTarget, role: string }>,
+ *   getDebugState: () => Record<string, any>,
+ * }} Water reflection controller.
+ */
 export function createWaterReflectionSystem({ renderer, skyMat = null, settings = null, gpuProfile = null }) {
   const fallbackTex = new THREE.DataTexture(new Uint8Array([92, 134, 176, 255]), 1, 1, THREE.RGBAFormat);
   Object.assign(fallbackTex, {
@@ -252,8 +290,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     Object.assign(stats, {
       planarActive: true,
-      lastDrawCalls: secCounts.drawCalls + dynCounts.drawCalls + 3,
-      lastTriangles: secCounts.triangles + dynCounts.triangles + 6,
+      lastDrawCalls: secCounts.drawCalls + dynCounts.drawCalls + REFL_PASS_BLUR_DRAW_CALLS,
+      lastTriangles: secCounts.triangles + dynCounts.triangles + REFL_PASS_BLUR_TRIANGLES,
       lastPassMs: ms,
     });
     needsInitialRender = false;
@@ -261,7 +299,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
 
   function update(args) {
     const { camera, state, forceRender = false } = args;
-    const waterY = (state?.plateauY || 0) >= 7 ? 14.0 : 0.0;
+    const waterY = (state?.plateauY || 0) >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0;
     SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x = waterY;
     if (waterY !== lastWaterY) [lastWaterY, needsInitialRender] = [waterY, true];
     if (!activeSpec.planar || !renderTarget || !camera) return clearPlanarInactive();

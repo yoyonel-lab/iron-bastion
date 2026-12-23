@@ -58,6 +58,12 @@ function readSearchParam(paramName, search) {
   }
 }
 
+/**
+ * Returns `true` when the WebGL2 call/uniform audit probe is explicitly enabled via `opts.enabled`
+ * or `?glAudit=1` query parameter. Disabled by default so production incurs zero wrapper overhead.
+ * @param {{ enabled?: boolean, search?: string }} [opts]
+ * @returns {boolean}
+ */
 export function isGlAuditEnabled(opts) {
   if (opts?.enabled === false) return false;
   if (opts?.enabled === true) return true;
@@ -106,10 +112,42 @@ function buildMethodBreakdown(counts) {
 }
 
 /**
+ * @typedef {Object} GlAuditSnapshotMetrics
+ * @property {number} useProgram
+ * @property {number} bindTexture
+ * @property {number} bindVertexArray
+ * @property {number} uniform
+ * @property {number} uniformMatrix
+ * @property {number} uniformScalar
+ * @property {number} draw
+ * @property {number} uniformMs - Measured uniform upload CPU time in ms (when `timeUniforms` is enabled).
+ * @property {number} frameCpuMs - Total `beginFrame..endFrame` CPU duration in ms.
+ */
+
+/**
  * Create a per-frame WebGL2 call & uniform audit probe attached to a single `gl` instance.
  * Returns `null` (pure no-op, zero wrapper, zero prod overhead) unless `?glAudit=1` or `{ enabled: true }`.
+ * Hot-loop counters use pre-allocated typed arrays and scalar counters (zero per-frame heap allocations).
  * @param {any} gl
  * @param {{ enabled?: boolean, search?: string, timeUniforms?: boolean, now?: () => number }} [opts]
+ * @returns {{
+ *   beginFrame: () => void,
+ *   endFrame: () => void,
+ *   getSnapshot: () => {
+ *     enabled: boolean,
+ *     active: boolean,
+ *     timeUniforms: boolean,
+ *     windowSize: number,
+ *     samples: number,
+ *     totalFrames: number,
+ *     last: GlAuditSnapshotMetrics,
+ *     avg: GlAuditSnapshotMetrics,
+ *     p95: GlAuditSnapshotMetrics,
+ *     lastByMethod: Record<string, number>,
+ *   },
+ *   setTimeUniforms: (enabled: boolean) => boolean,
+ *   dispose: () => void,
+ * } | null}
  */
 export function createGlAuditController(gl, opts = undefined) {
   if (!isGlAuditEnabled(opts) || !gl || typeof gl !== 'object') return null;

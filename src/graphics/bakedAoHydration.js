@@ -4,7 +4,11 @@ import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
 
-/** @type {readonly (readonly [string, string, readonly string[], boolean])[]} */
+/**
+ * Per-atlas scenery baked AO hydration specs `[id, texProp, matKeys, mipmaps]` derived from `AO_ATLAS_LAYOUT`.
+ * Phase 1 strict 1-map-per-entity baseline.
+ * @type {readonly (readonly [string, string, readonly string[], boolean])[]}
+ */
 export const BAKED_AO_SCENERY_SPECS = Object.freeze(
   AO_ATLAS_LAYOUT.filter((a) => a.sector > 0 && a.members.some((m) => m.matKeys?.length)).map((a) =>
     Object.freeze(
@@ -27,12 +31,23 @@ const buildSectorEnemySpecs = (sector) =>
       )
   );
 
+/**
+ * Per-sector enemy baked AO hydration specs `[id, texProp, enemyGroups]` keyed by sector (`1 | 2 | 3`).
+ * @type {Readonly<{ 1: readonly any[], 2: readonly any[], 3: readonly any[] }>}
+ */
 export const BAKED_AO_ENEMY_SPECS = Object.freeze({
   1: buildSectorEnemySpecs(1),
   2: buildSectorEnemySpecs(2),
   3: buildSectorEnemySpecs(3),
 });
 
+/**
+ * Loads a raw linear WebP AO atlas texture (non-sRGB). Returns `null` in headless/SSR environments without `loader` or `Image`.
+ * @param {string} url - WebP texture URL.
+ * @param {THREE.TextureLoader | null | undefined} loader - Optional Three.js loader instance.
+ * @param {{ mipmaps?: boolean }} [opts] - Controls anisotropic filtering (`4` when mipmapped, `1` otherwise).
+ * @returns {Promise<THREE.Texture | null>} Loaded RGBA texture or `null`.
+ */
 export async function loadBakedAoRawTexture(url, loader, { mipmaps = true } = {}) {
   if (!loader && typeof Image === 'undefined') return null;
   return loadWebpTexture(loader || new THREE.TextureLoader(), url, {
@@ -41,6 +56,14 @@ export async function loadBakedAoRawTexture(url, loader, { mipmaps = true } = {}
   });
 }
 
+/**
+ * Extracts the red channel from `raw` into a compact R8 `DataTexture`, disposes the source RGBA texture if replaced,
+ * and tags `userData.bakedAo = true`.
+ * @param {THREE.Texture | null} raw - Source RGBA texture.
+ * @param {string} [name='baked-ao-r8'] - Diagnostic texture name (must match `aoAtlasId` for binding validation).
+ * @param {{ mipmaps?: boolean }} [opts] - Enables/disables capped R8 mipmap generation.
+ * @returns {THREE.Texture | null} Finalized R8 atlas texture or `null`.
+ */
 export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = true } = {}) {
   if (!raw) return null;
   const r8 = extractRedR8FromTexture(raw, { mipmaps });
@@ -51,6 +74,14 @@ export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = tr
   return atlas;
 }
 
+/**
+ * Convenience loader combining `loadBakedAoRawTexture` and `finalizeBakedAoAtlasR8`.
+ * @param {string} url - WebP texture URL.
+ * @param {THREE.TextureLoader | null | undefined} loader - Optional loader instance.
+ * @param {string} [name='baked-ao-r8'] - Diagnostic texture name.
+ * @param {{ mipmaps?: boolean }} [opts] - Mipmap toggle.
+ * @returns {Promise<THREE.Texture | null>} Finalized R8 atlas texture or `null`.
+ */
 export async function loadBakedAoAtlasR8(url, loader, name = 'baked-ao-r8', { mipmaps = true } = {}) {
   const raw = await loadBakedAoRawTexture(url, loader, { mipmaps });
   return finalizeBakedAoAtlasR8(raw, name, { mipmaps });
@@ -115,19 +146,43 @@ const hydrateEnemySpecs = (
     { loader, onLoad }
   );
 
-/** Compact 128² enemy atlases disable mipmaps (bilinear only) to prevent mip 2-3 cross-chart bleeding and save 25% VRAM. */
+/**
+ * Hydrates Sector 1 enemy baked AO R8 atlases (mipmaps disabled to prevent cross-chart bleeding and save 25% VRAM).
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry.
+ * @param {Record<string, THREE.Material[]>} enemyMats - Enemy material groups keyed by `enemyGroup`.
+ * @param {{ urls?: Record<string, string> | null, baseUrl?: string, loader?: THREE.TextureLoader | null, onLoad?: ((tex: THREE.Texture, id: string) => void) | null }} [opts]
+ * @returns {Promise<boolean>} True if all targeted enemy atlases hydrated successfully.
+ */
 export const hydrateS1EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
   hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[1], textures, enemyMats, opts);
 
+/**
+ * Hydrates Sector 2 enemy baked AO R8 atlases (mipmaps disabled).
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry.
+ * @param {Record<string, THREE.Material[]>} enemyMats - Enemy material groups keyed by `enemyGroup`.
+ * @param {{ urls?: Record<string, string> | null, baseUrl?: string, loader?: THREE.TextureLoader | null, onLoad?: ((tex: THREE.Texture, id: string) => void) | null }} [opts]
+ * @returns {Promise<boolean>} True if all targeted enemy atlases hydrated successfully.
+ */
 export const hydrateS2EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
   hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[2], textures, enemyMats, opts);
 
+/**
+ * Hydrates Sector 3 enemy baked AO R8 atlases (mipmaps disabled).
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry.
+ * @param {Record<string, THREE.Material[]>} enemyMats - Enemy material groups keyed by `enemyGroup`.
+ * @param {{ urls?: Record<string, string> | null, baseUrl?: string, loader?: THREE.TextureLoader | null, onLoad?: ((tex: THREE.Texture, id: string) => void) | null }} [opts]
+ * @returns {Promise<boolean>} True if all targeted enemy atlases hydrated successfully.
+ */
 export const hydrateS3EnemyBakedAoAtlases = (textures, enemyMats, opts) =>
   hydrateEnemySpecs(BAKED_AO_ENEMY_SPECS[3], textures, enemyMats, opts);
 
 /**
  * Hydrates per-entity S1/S2/S3 R8 baked AO atlases in parallel.
  * Returns `true` only when every targeted atlas succeeds; on partial failure, atlases that succeeded remain bound.
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry.
+ * @param {import('../core/types.js').MaterialLibrary} materials - Shared material library.
+ * @param {{ urls?: Record<string, string> | null, baseUrl?: string, loader?: THREE.TextureLoader | null, onLoad?: ((tex: THREE.Texture, id: string) => void) | null }} [opts]
+ * @returns {Promise<boolean>} True if every targeted scenery atlas succeeded.
  */
 export async function hydrateBakedAoAtlases(
   textures,
@@ -147,6 +202,13 @@ export async function hydrateBakedAoAtlases(
   );
 }
 
+/**
+ * Hydrates and binds the player Arwing Mk4 baked AO R8 atlas (`arwing_mk4_ao.webp`).
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry (`arwingAoMap`).
+ * @param {{ setBakedAoAtlas?: (tex: THREE.Texture) => void }} arwing - Arwing visual rig exposing `setBakedAoAtlas`.
+ * @param {{ urls?: Record<string, string> | null, baseUrl?: string, loader?: THREE.TextureLoader | null, onLoad?: ((tex: THREE.Texture, id: string) => void) | null }} [opts]
+ * @returns {Promise<boolean>} True when the Arwing atlas is bound.
+ */
 export async function hydrateArwingBakedAoAtlas(
   textures,
   arwing,

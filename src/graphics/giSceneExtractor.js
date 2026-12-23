@@ -9,6 +9,7 @@ import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../core/worldSpec
 import { wrapCorridorZ } from './giBinary.js';
 import { BIOME_LIGHTING_PALETTE, SURFACE_HEX } from './palette.js';
 
+/** Re-exported corridor Z periodic wrapper (`[CORRIDOR_MIN_Z, CORRIDOR_MAX_Z)`). */
 export { wrapCorridorZ };
 
 const PORTAL_KINDS = new Set(['oilrig', 'bridge', 'junglearch']);
@@ -40,6 +41,11 @@ const mkBiome = (lvl, name, c, extra) => {
   );
   return Object.freeze(b);
 };
+/**
+ * Single Source of Truth (SSOT) lighting, sky-dome, water/land floor, and sun parameters per biome (`1 | 2 | 3`)
+ * shared between the offline GI BVH baker and runtime verification.
+ * @type {Readonly<{ 1: Readonly<Record<string, any>>, 2: Readonly<Record<string, any>>, 3: Readonly<Record<string, any>> }>}
+ */
 export const BIOME_GI_SSOT = Object.freeze({
   1: mkBiome(
     1,
@@ -68,6 +74,15 @@ export const BIOME_GI_SSOT = Object.freeze({
   ),
 });
 
+/**
+ * Evaluates procedural sky/horizon/abyss radiance along unit ray `(dx, dy, dz)` for a `BIOME_GI_SSOT` entry.
+ * Mirrors the procedural sky gradient & Mie sun halo in `environment.js`.
+ * @param {number} dx - Ray direction X.
+ * @param {number} dy - Ray direction Y.
+ * @param {number} dz - Ray direction Z.
+ * @param {Readonly<Record<string, any>>} b - Biome GI descriptor from `BIOME_GI_SSOT`.
+ * @returns {number[]} Linear RGB radiance `[r, g, b]`.
+ */
 export function evalSkyRadiance(dx, dy, dz, b) {
   const y = clamp(dy, -0.2, 1.0);
   const posY = Math.max(y, 0.0);
@@ -81,6 +96,14 @@ export function evalSkyRadiance(dx, dy, dz, b) {
     return tAb ? v + (b.skyAbyss[i] - v) * tAb : v;
   });
 }
+/**
+ * Evaluates water or Amazon riverbank floor radiance at `(x, z)` under sunlit or shadowed state.
+ * @param {number} x - World X coordinate (`m`).
+ * @param {number} z - Canonical corridor Z coordinate (`m`).
+ * @param {Readonly<Record<string, any>>} biome - Biome GI descriptor from `BIOME_GI_SSOT`.
+ * @param {boolean} shadowed - True if sun visibility is occluded at `(x, 0, z)`.
+ * @returns {number[]} Linear RGB floor bounce radiance `[r, g, b]`.
+ */
 export function evalFloorRadiance(x, z, biome, shadowed) {
   const wc = shadowed ? biome.waterShadow : biome.waterLit;
   if (!biome.isJungle) return wc;
@@ -296,6 +319,32 @@ const ACC_KEYS =
   'v0 v1 v2 norm albedo emissive metalness flags kindId matId kindNames matNames emissiveEmitters'.split(' ');
 const F32_KEYS = 'v0 v1 v2 norm albedo emissive metalness'.split(' ');
 
+/**
+ * Extracts all opaque shadow-casting triangles and HDR emissive emitters from `sceneryList.shadowBatches`,
+ * wraps them periodically along Z with optional ghost margins (`±CORRIDOR_SPAN`), and builds a triangle BVH.
+ * @param {any} sceneryList - Sector scenery descriptor containing `shadowBatches`.
+ * @param {{
+ *   level?: number,
+ *   floorY?: number,
+ *   ghostMargin?: number,
+ *   zOffset?: number,
+ *   forceZeroY?: boolean,
+ *   useSlotY?: boolean,
+ *   arenaOnly?: boolean,
+ *   excludeCleared?: boolean,
+ *   visibleOnly?: boolean,
+ *   canonicalPosMap?: Map<any, { x: number, y: number, z: number }> | null,
+ *   includeGhostWraps?: boolean,
+ * }} [rawOpts={}] - Extraction & coordinate normalization options.
+ * @returns {{
+ *   level: number,
+ *   biome: Readonly<Record<string, any>>,
+ *   bvh: ReturnType<typeof buildTriangleBvh>,
+ *   emissiveEmitters: Array<Record<string, any>>,
+ *   portals: Array<{ kind: string, x: number, z: number, halfZ: number, deckY: number, spanX: number }>,
+ *   stats: Record<string, number>,
+ * }} Extracted BVH scene, portals sorted by Z, emitters, and build stats.
+ */
 export function extractSectorTriangleScene(sceneryList, rawOpts = {}) {
   const t0 = performance.now();
   const o = { level: 1, floorY: 0, ghostMargin: 55, zOffset: 0, forceZeroY: false, useSlotY: false };

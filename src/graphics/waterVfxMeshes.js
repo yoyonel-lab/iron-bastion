@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Instanced mesh pools, twin-wake geometries, splash column geometries, and GLSL shaders
+ * for player V-wakes, enemy surface wakes, ballistic mist puffs, and splash columns/rings.
+ *
+ * @module graphics/waterVfxMeshes
+ */
+
 import * as THREE from 'three';
 import { ENEMY_HITBOXES } from '../physics/enemyHitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
@@ -6,9 +13,18 @@ import { WATER_SWELL_GLSL } from './waterShaders.js';
 import { createRadialCollarGeometry } from './waterCollar.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 
+/** Fixed capacity of instanced mist puff slots. */
 export const MAX_MIST_SLOTS = 96;
+/** Fixed capacity of instanced water splash column/ring slots. */
 export const MAX_SPLASH_SLOTS = 24;
+/** Fixed capacity of instanced enemy wake slots. */
 export const MAX_ENEMY_WAKES = 24;
+
+const ARWING_WAKE_RENDER_ORDER = 4;
+const ENEMY_WAKE_RENDER_ORDER = 3;
+const MIST_RENDER_ORDER = 5;
+const SPLASH_COL_RENDER_ORDER = 4;
+const SPLASH_RING_RENDER_ORDER = 3;
 
 function enemyHalfSpanFromHitbox(key, factor = 0.85) {
   const hb = ENEMY_HITBOXES[key];
@@ -18,6 +34,7 @@ function enemyHalfSpanFromHitbox(key, factor = 0.85) {
   return Number((maxX * factor).toFixed(2));
 }
 
+/** Per-enemy-kind wake geometry and spray emission parameters derived from `ENEMY_HITBOXES`. */
 export const ENEMY_WAKE_SPECS = Object.fromEntries(
   'skimmer,1,1.05,14.5,18;crawler,1,1.02,15.5,20;piranha,1,0.82,15,19;xfoil,0,0.82,12,10;interceptor,0,0.95,12,10;frigate,0,0.92,17.5,15;gunship,0,0.82,16.5,17;wasp_toucan,0,0.85,12.5,10;wasp_macaw,0,0.85,13.5,11;cayman,0,0.98,14.5,12'
     .split(';')
@@ -195,6 +212,13 @@ function sharedSwellUniforms(foamTex, extra = {}) {
   };
 }
 
+/**
+ * Updates active instance count, visibility, and partial `DynamicDrawUsage` GPU upload ranges (zero-GC).
+ *
+ * @param {{ inst: THREE.InstancedMesh, attr: THREE.InstancedBufferAttribute }} layer - Instanced VFX layer handle.
+ * @param {number} count - Active instance count for the current frame.
+ * @returns {void}
+ */
 export function uploadInstancedMeta({ inst, attr }, count) {
   inst.count = count;
   inst.visible = count > 0;
@@ -207,6 +231,21 @@ export function uploadInstancedMeta({ inst, attr }, count) {
   attr.needsUpdate = true;
 }
 
+/**
+ * Allocates and registers all five water VFX meshes/instanced layers in `scene` with explicit `renderOrder` layering.
+ *
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {THREE.Texture | null} foamTex - Shared RGBA8 foam/noise texture.
+ * @returns {{
+ *   wakeMesh: THREE.Mesh,
+ *   wakeUniforms: Record<string, { value: any }>,
+ *   enemyWake: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
+ *   mist: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
+ *   splashBiomeUniform: { value: number },
+ *   splashCol: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
+ *   splashRing: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
+ * }} Allocated water VFX mesh handles and instance buffers.
+ */
 export function createWaterVfxMeshes(scene, foamTex) {
   const wakeUniforms = sharedSwellUniforms(foamTex, {
     uOriginL: { value: new THREE.Vector3(-3.5, 0, 1.5) },
@@ -223,7 +262,7 @@ export function createWaterVfxMeshes(scene, foamTex) {
     makeWaterVfxMat(wakeUniforms, VWAKE_VERT, VWAKE_FRAG, 'arwing-vwake-v2', { polyOff: true })
   );
   wakeMesh.frustumCulled = wakeMesh.visible = false;
-  wakeMesh.renderOrder = 4;
+  wakeMesh.renderOrder = ARWING_WAKE_RENDER_ORDER;
   scene.add(wakeMesh);
 
   const enemyWake = makeInstLayer(
@@ -234,7 +273,7 @@ export function createWaterVfxMeshes(scene, foamTex) {
     makeWaterVfxMat(sharedSwellUniforms(foamTex), ENEMY_WAKE_VERT, ENEMY_WAKE_FRAG, 'enemy-vwake-inst-v2', {
       polyOff: true,
     }),
-    3
+    ENEMY_WAKE_RENDER_ORDER
   );
   const mist = makeInstLayer(
     scene,
@@ -253,7 +292,7 @@ export function createWaterVfxMeshes(scene, foamTex) {
       'water-mist-puff-v2',
       { doubleSide: false }
     ),
-    5
+    MIST_RENDER_ORDER
   );
   const splashBiomeUniform = { value: 0 };
   const splashCol = makeInstLayer(
@@ -267,7 +306,7 @@ export function createWaterVfxMeshes(scene, foamTex) {
       SPLASH_COL_FRAG,
       'water-splash-col-v2'
     ),
-    4
+    SPLASH_COL_RENDER_ORDER
   );
   const splashRing = makeInstLayer(
     scene,
@@ -277,7 +316,7 @@ export function createWaterVfxMeshes(scene, foamTex) {
     makeWaterVfxMat(sharedSwellUniforms(foamTex), SPLASH_RING_VERT, SPLASH_RING_FRAG, 'water-splash-ring-v2', {
       polyOff: true,
     }),
-    3
+    SPLASH_RING_RENDER_ORDER
   );
   return { wakeMesh, wakeUniforms, enemyWake, mist, splashBiomeUniform, splashCol, splashRing };
 }

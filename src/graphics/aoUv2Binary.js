@@ -4,12 +4,17 @@
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
  */
 
+/** Little-endian magic number `'IBUV'` (`0x56554249`). */
 export const AO_UV2_MAGIC = 0x56554249; // 'IBUV' little-endian
+/** Binary format version for `IBUV` UV2 archives. */
 export const AO_UV2_VERSION = 1;
+/** Default runtime asset URL for precomputed Baked AO UV2 buffers. */
 export const AO_UV2_URL = 'assets/ao/uv2.bin';
 
 const HEADER_BYTES = 12;
 const MIN_ENTRY_BYTES = 12;
+/** Default boot race timeout (`ms`) before falling back to runtime unwrap. */
+const DEFAULT_PREBAKED_TIMEOUT_MS = 1200;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -35,7 +40,20 @@ function measureEntryBytes(entry, idBytes) {
   return align4(metaSize) + totalFloats * 4;
 }
 
-/** Encodes precomputed per-entity Float32 UV2 buffers into a deterministic `IBUV` v1 ArrayBuffer. */
+/**
+ * @typedef {Object} AoUv2Entry
+ * @property {string} entityId - Unique entity/atlas identifier.
+ * @property {string | number} geomHash - FNV-1a geometry hash (`0x...` hex or uint32).
+ * @property {number} ppm - Packed texels per meter.
+ * @property {Uint32Array} [vertCounts] - Vertex counts per geometry slot.
+ * @property {Float32Array[]} uvArrays - Packed UV2 coordinates `[u, v, ...]` per geometry slot.
+ */
+
+/**
+ * Encodes precomputed per-entity Float32 UV2 buffers into a deterministic `IBUV` v1 ArrayBuffer.
+ * @param {AoUv2Entry[]} entries - Ordered entity UV2 entries.
+ * @returns {ArrayBuffer} 4-byte aligned `IBUV` binary buffer.
+ */
 export function encodeAoUv2Binary(entries) {
   const encodedIds = entries.map((e) => textEncoder.encode(e.entityId));
   let totalBytes = HEADER_BYTES;
@@ -79,7 +97,11 @@ export function encodeAoUv2Binary(entries) {
   return buf;
 }
 
-/** Decodes an `IBUV` v1 ArrayBuffer into a Map keyed by `entityId` with zero-copy Float32Array views. */
+/**
+ * Decodes an `IBUV` v1 ArrayBuffer into a Map keyed by `entityId` with zero-copy `Float32Array` views.
+ * @param {ArrayBuffer | ArrayBufferView} buffer - Raw `IBUV` payload.
+ * @returns {Map<string, AoUv2Entry>} Decoded entity UV2 map.
+ */
 export function decodeAoUv2Binary(buffer) {
   if (!buffer || buffer.byteLength < HEADER_BYTES) {
     throw new Error('[aoUv2Binary] Buffer too small for IBUV header');
@@ -128,16 +150,30 @@ export function decodeAoUv2Binary(buffer) {
   return map;
 }
 
+/**
+ * Installs (or clears when non-Map) the in-memory precomputed UV2 cache.
+ * @param {Map<string, AoUv2Entry> | null} map - Decoded `IBUV` map.
+ * @returns {void}
+ */
 export const setPrecomputedAoUv2Map = (map) => {
   precomputedMap = map instanceof Map ? map : null;
 };
 
+/**
+ * Resets the precomputed UV2 map, in-flight fetch promise, and warning flag.
+ * @returns {void}
+ */
 export const clearPrecomputedAoUv2Map = () => {
   precomputedMap = null;
   inFlightPromise = null;
   warnedLoadFailure = false;
 };
 
+/**
+ * Retrieves a cached precomputed UV2 entry by `entityId`, or `null` if unavailable.
+ * @param {string | null | undefined} entityId - Entity/atlas identifier.
+ * @returns {AoUv2Entry | null} Cached entry or `null`.
+ */
 export const getPrecomputedAoUv2 = (entityId) =>
   entityId && precomputedMap ? precomputedMap.get(entityId) || null : null;
 
@@ -145,11 +181,15 @@ export const getPrecomputedAoUv2 = (entityId) =>
  * Loads & installs the precomputed `assets/ao/uv2.bin` cache (deduplicated).
  * Races against `timeoutMs` so slow networks fall back to 1B (`hintPpm`) without blocking boot,
  * while still installing the decoded map if the fetch completes later for S2/S3.
+ * @param {string} [url=AO_UV2_URL] - Binary asset URL.
+ * @param {typeof fetch} [fetchImpl=globalThis.fetch] - Fetch implementation (injectable for tests).
+ * @param {{ timeoutMs?: number }} [opts] - Race timeout in milliseconds (`<= 0` awaits unbounded).
+ * @returns {Promise<Map<string, AoUv2Entry> | null>} Decoded cache map or `null` on timeout/failure.
  */
 export async function loadPrecomputedAoUv2(
   url = AO_UV2_URL,
   fetchImpl = globalThis.fetch,
-  { timeoutMs = 1200 } = {}
+  { timeoutMs = DEFAULT_PREBAKED_TIMEOUT_MS } = {}
 ) {
   if (precomputedMap) return precomputedMap;
   if (!inFlightPromise) {

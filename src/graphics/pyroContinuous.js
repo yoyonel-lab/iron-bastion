@@ -1,10 +1,46 @@
 // @ts-check
 import { clamp } from '../core/math.js';
 
+/** Maximum pooled continuous sparks capacity across presets. */
 export const PYRO_MAX_SPARKS = 192;
+/** Maximum pooled continuous smoke trail puffs capacity across presets. */
 export const PYRO_MAX_TRAIL_PUFFS = 160;
+/** Maximum per-frame continuous procedural flame billboards capacity across presets. */
 export const PYRO_MAX_FLAMES = 64;
 
+const PYRO_DEFAULT_SEED = 0x1a2b3c4d;
+const MAX_STEP_DT_S = 0.05;
+
+/**
+ * @typedef {Object} PyroBudgetLike
+ * @property {number} [maxSparks]
+ * @property {number} [maxTrailPuffs]
+ * @property {number} [maxFlames]
+ * @property {number} [sparkBurstMul]
+ */
+
+/**
+ * @typedef {Object} PyroContinuousState
+ * @property {number} cosmeticSeed
+ * @property {number} simClock - Elapsed simulation time in s.
+ * @property {number} maxSparks
+ * @property {number} maxTrailPuffs
+ * @property {number} maxFlames
+ * @property {number} sparkCursor
+ * @property {number} trailCursor
+ * @property {number} activeSparkCount
+ * @property {number} activeTrailCount
+ * @property {number} flameCount
+ * @property {Array<Record<string, any>>} sparks
+ * @property {Array<Record<string, any>>} trails
+ * @property {Array<Record<string, any>>} flames
+ */
+
+/**
+ * Deterministic Mulberry32 cosmetic PRNG (never mutates gameplay RNG).
+ * @param {PyroContinuousState} sys
+ * @returns {number} Uniform sample in `[0, 1)`.
+ */
 function rnd(sys) {
   const s = (sys.cosmeticSeed + 0x6d2b79f5) | 0;
   sys.cosmeticSeed = s;
@@ -16,13 +52,18 @@ function rnd(sys) {
 const mkPool = (n, keys, defaults) =>
   Array.from({ length: n }, () => Object.assign(Object.fromEntries(keys.split(' ').map((k) => [k, 0])), defaults));
 
+/**
+ * Pre-allocates the 0-GC continuous pyro particle pools (sparks, smoke trail puffs, procedural flames).
+ * @param {{ maxSparks?: number, maxTrailPuffs?: number, maxFlames?: number }} [opts]
+ * @returns {PyroContinuousState}
+ */
 export function createPyroContinuousState({
   maxSparks = PYRO_MAX_SPARKS,
   maxTrailPuffs = PYRO_MAX_TRAIL_PUFFS,
   maxFlames = PYRO_MAX_FLAMES,
 } = {}) {
   return {
-    cosmeticSeed: 0x1a2b3c4d,
+    cosmeticSeed: PYRO_DEFAULT_SEED,
     simClock: 0,
     maxSparks,
     maxTrailPuffs,
@@ -59,9 +100,14 @@ export function createPyroContinuousState({
   };
 }
 
+/**
+ * Resets all continuous pyro cursors, clocks, seed, and active particle flags in place (0-GC).
+ * @param {PyroContinuousState | null | undefined} sys
+ * @returns {void}
+ */
 export function resetPyroContinuousState(sys) {
   if (!sys) return;
-  sys.cosmeticSeed = 0x1a2b3c4d;
+  sys.cosmeticSeed = PYRO_DEFAULT_SEED;
   sys.simClock =
     sys.sparkCursor =
     sys.trailCursor =
@@ -73,6 +119,25 @@ export function resetPyroContinuousState(sys) {
   for (let i = 0; i < sys.maxTrailPuffs; i++) sys.trails[i].active = false;
 }
 
+/**
+ * Emits a ring-buffered burst of ballistic sparks into `sys.sparks` scaled by `budget.sparkBurstMul`.
+ * @param {PyroContinuousState | null | undefined} sys
+ * @param {{ x: number, y: number, z: number }} pos - World origin in m.
+ * @param {number} count - Nominal spark count prior to quality budget multiplier.
+ * @param {{
+ *   speed?: number,
+ *   spread?: number,
+ *   upward?: number,
+ *   life?: number,
+ *   length?: number,
+ *   width?: number,
+ *   jitter?: number,
+ *   hot?: boolean,
+ *   inheritVel?: { x?: number, y?: number, z?: number },
+ * }} [opts]
+ * @param {PyroBudgetLike | null} [budget=null]
+ * @returns {void}
+ */
 export function emitSparkBurst(sys, pos, count, opts = {}, budget = null) {
   if (!sys || !pos || count <= 0) return;
   const cap = Math.min(sys.maxSparks, budget?.maxSparks ?? sys.maxSparks);
@@ -111,6 +176,27 @@ export function emitSparkBurst(sys, pos, count, opts = {}, budget = null) {
   }
 }
 
+/**
+ * Emits a ring-buffered smoke trail puff into `sys.trails` with optional heat tint and scroll advection.
+ * @param {PyroContinuousState | null | undefined} sys
+ * @param {{ x: number, y: number, z: number }} pos - World origin in m.
+ * @param {{
+ *   jitter?: number,
+ *   spread?: number,
+ *   vx?: number,
+ *   vy?: number,
+ *   vz?: number,
+ *   life?: number,
+ *   size?: number,
+ *   growRate?: number,
+ *   heat?: number,
+ *   alphaMul?: number,
+ *   erosionScale?: number,
+ *   scrollMul?: number,
+ * }} [opts]
+ * @param {PyroBudgetLike | null} [budget=null]
+ * @returns {void}
+ */
 export function emitSmokeTrailPuff(sys, pos, opts = {}, budget = null) {
   if (!sys || !pos) return;
   const cap = Math.min(sys.maxTrailPuffs, budget?.maxTrailPuffs ?? sys.maxTrailPuffs);
@@ -139,6 +225,23 @@ export function emitSmokeTrailPuff(sys, pos, opts = {}, budget = null) {
   p.seed = rnd(sys);
 }
 
+/**
+ * Appends one per-frame procedural billboard flame entry into `sys.flames` (capped by `budget.maxFlames`).
+ * @param {PyroContinuousState | null | undefined} sys
+ * @param {{ x: number, y: number, z: number }} pos - World base position in m.
+ * @param {{
+ *   width?: number,
+ *   height?: number,
+ *   phase?: number,
+ *   intensity?: number,
+ *   tiltX?: number,
+ *   tiltZ?: number,
+ *   heatTint?: number,
+ *   alphaMul?: number,
+ * }} [opts]
+ * @param {PyroBudgetLike | null} [budget=null]
+ * @returns {void}
+ */
 export function pushContinuousFlame(sys, pos, opts = {}, budget = null) {
   if (!sys || !pos || sys.flameCount >= Math.min(sys.maxFlames, budget?.maxFlames ?? sys.maxFlames)) return;
   const fl = sys.flames[sys.flameCount++];
@@ -155,9 +258,17 @@ export function pushContinuousFlame(sys, pos, opts = {}, budget = null) {
   fl.alphaMul = opts.alphaMul ?? 0.92;
 }
 
+/**
+ * Advances continuous sparks and smoke trail puffs in place (0-GC, clamped to `MAX_STEP_DT_S = 0.05` s).
+ * @param {PyroContinuousState | null | undefined} sys
+ * @param {number} dt - Render/frame delta time in s.
+ * @param {number} [worldSpeed=30] - Corridor scroll speed in m/s.
+ * @param {number} [waterY=0] - Water surface elevation in m (sparks extinguish below `waterY - 0.15`).
+ * @returns {void}
+ */
 export function stepPyroContinuousState(sys, dt, worldSpeed = 30, waterY = 0) {
   if (!sys || dt <= 0) return;
-  const d = Math.min(0.05, dt);
+  const d = Math.min(MAX_STEP_DT_S, dt);
   sys.simClock += d;
   const sD = Math.exp(-2.3 * d);
   const tD = Math.exp(-1.5 * d);
@@ -199,6 +310,16 @@ export function stepPyroContinuousState(sys, dt, worldSpeed = 30, waterY = 0) {
   sys.activeTrailCount = aT;
 }
 
+/**
+ * Copies active smoke trail puffs into the shared `sortScratch` array for unified back-to-front sorting.
+ * @param {PyroContinuousState | null | undefined} sys
+ * @param {{ x: number, y: number, z: number }} camPos - Active camera world position in m.
+ * @param {Array<Record<string, any>>} sortScratch - Pre-allocated scratch buffer shared with `syncPyroBatches`.
+ * @param {number} startIdx - Write cursor offset inside `sortScratch`.
+ * @param {number} maxPuffs - Hard cap on total puff entries.
+ * @param {number} [puffSizeMul=1.0] - Preset puff size scale multiplier.
+ * @returns {number} Updated `sortScratch` count after appending trail puffs.
+ */
 export function appendTrailPuffsToSort(sys, camPos, sortScratch, startIdx, maxPuffs, puffSizeMul = 1.0) {
   if (!sys || sys.activeTrailCount <= 0) return startIdx;
   let count = startIdx;

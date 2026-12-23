@@ -4,7 +4,10 @@ import { clamp, lerp, SUN_DIR } from '../core/math.js';
 
 const TAU = Math.PI * 2;
 const SUN_AZ = Math.atan2(SUN_DIR.x, -SUN_DIR.z);
-const _px = new Float32Array(4);
+const DEFAULT_HORIZON_WIDTH_PX = 1024;
+const DEFAULT_HORIZON_STRIP_HEIGHT_PX = 128;
+const DEFAULT_VISTA_RING_RADIUS_M = 368;
+const _px = /* @__PURE__ */ new Float32Array(4);
 const byte255 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 const smoothstep = (e0, e1, x) => {
@@ -161,7 +164,20 @@ function fillHorizonStrip(data, width, stripHeight, strip) {
   for (let x = 0; x < width; x++) writer(data, width, stripHeight, yBase, x, (x / width - 0.5) * TAU, invH);
 }
 
-export function buildHorizonPanoramaTexture(width = 1024, stripHeight = 128, { deferBiomeStrips = false } = {}) {
+/**
+ * Generates the 3-biome 360° horizon panorama `RGBA8` `DataTexture` (Ocean, Red Canyon, Guiana Amazon stacked strips).
+ * When `deferBiomeStrips` is true, only Strip 0 (Ocean) is rasterized at boot and `userData.hydrateStrip(1|2)`
+ * rasterizes S2/S3 on demand.
+ * @param {number} [width=DEFAULT_HORIZON_WIDTH_PX] - Panorama width in texels (`px`).
+ * @param {number} [stripHeight=DEFAULT_HORIZON_STRIP_HEIGHT_PX] - Single biome strip height in texels (`px`; total height = `3 * stripHeight`).
+ * @param {{ deferBiomeStrips?: boolean }} [opts] - Deferred S2/S3 strip rasterization toggle.
+ * @returns {THREE.DataTexture} Repeating horizontal / clamped vertical `RGBA8` panorama texture.
+ */
+export function buildHorizonPanoramaTexture(
+  width = DEFAULT_HORIZON_WIDTH_PX,
+  stripHeight = DEFAULT_HORIZON_STRIP_HEIGHT_PX,
+  { deferBiomeStrips = false } = {}
+) {
   const data = new Uint8Array(width * stripHeight * 12);
   fillHorizonStrip(data, width, stripHeight, 0);
   const hydrated = [true, !deferBiomeStrips, !deferBiomeStrips];
@@ -295,7 +311,7 @@ const RING_BUILDERS = [
   },
 ];
 
-function buildVistaRing(idx, radius = 368) {
+function buildVistaRing(idx, radius = DEFAULT_VISTA_RING_RADIUS_M) {
   const b = RING_BUILDERS[idx];
   const buf = { pos: [], col: [] };
   for (let i = 0; i < b.n; i++) {
@@ -339,6 +355,18 @@ function syncSingleRing(ring, weight, yOffset) {
   }
 }
 
+/**
+ * Builds and manages the 360° low-poly distant biome vista rings (`renderOrder = 40`, radius `368 m`)
+ * with lazy S2/S3 geometry hydration and smooth cross-fade opacity/elevation updates.
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {{ deferBiomeRings?: boolean }} [opts] - Defer building S2/S3 vista ring geometries until needed.
+ * @returns {{
+ *   rings: Array<THREE.Mesh | null>,
+ *   hydrateRing: (idx: number) => boolean,
+ *   hydrateRings: () => boolean,
+ *   update: (canyonMix?: number, jungleMix?: number, plateauY?: number) => void,
+ * }} Vista rings controller.
+ */
 export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
   const oceanRing = buildVistaRing(0);
   scene.add(oceanRing);
