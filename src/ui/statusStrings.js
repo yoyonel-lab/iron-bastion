@@ -291,7 +291,7 @@ export function formatPhotoBannerHint({ isGamepad = false, gamepadFamily = 'xbox
     const g = getGamepadGlyphs(gamepadFamily);
     return `[L/R STICK] ORBIT · [${g.lt}/${g.rt}] ZOOM · [${g.alt}] TARGET · [${g.lock}] RESET · [${g.select}] HIDE UI · [${g.cancel}/${g.start}] RESUME`;
   }
-  return `[LMB/${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [SHIFT+LMB/MMB] PAN · [WHEEL/+/-] ZOOM · [TAB] TARGET · [R] RESET · [H] HIDE UI · [P/ESC] RESUME`;
+  return `[${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [+/-] ZOOM · [TAB] TARGET · [R] RESET · [H] HIDE UI · [P/ESC] RESUME`;
 }
 
 /**

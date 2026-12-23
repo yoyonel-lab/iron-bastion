@@ -217,11 +217,8 @@ test('GraphicEngine and createGraphicEngine initialize cleanly with mock WebGLRe
       minDistance: 0,
       maxDistance: 0,
       enabled: false,
-      mouseButtons: { LEFT: 0, MIDDLE: 1, RIGHT: 2 },
     }),
   });
-  assert.equal(gfx.orbitControls.mouseButtons.MIDDLE, THREE.MOUSE.PAN);
-  assert.equal(gfx.orbitControls.mouseButtons.RIGHT, THREE.MOUSE.PAN);
   assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx && gfx.staticShadows && gfx.gpuManager);
   assert.ok(gfx.gpuManager.collectRenderTargets().length >= 2);
   assert.deepEqual(

@@ -559,29 +559,3 @@ test('T5 (#89): steer/boost/brake & keyboardMouse honor remapped bindings, legac
   window.dispatchEvent({ type: 'keydown', code: 'BracketLeft', repeat: false, preventDefault() {} });
   assert.equal(calls.skips, 0, 'Policy 1A: keyboard inputs never skip cinematic transitions');
 });
-
-test('PAUSED_PHOTO suppresses middle-mouse autoscroll/X11 auxclick without firing Nova Bomb', () => {
-  createDomMock();
-  const { state, kin, keys } = createGameState();
-  forceGameState(state, GAME_STATE.PAUSED_PHOTO);
-  const domListeners = {};
-  const renderer = { domElement: { addEventListener: (t, fn) => (domListeners[t] = fn) } };
-  let novaCount = 0;
-  bindInputHandlers({
-    state,
-    kin,
-    keys,
-    renderer,
-    sound: { init() {} },
-    sim: { triggerNovaBomb: () => novaCount++ },
-    photo: { togglePhotoMode() {} },
-    win: window,
-  });
-  let mdPrevented = false;
-  let auxPrevented = false;
-  domListeners.mousedown({ button: 1, preventDefault: () => (mdPrevented = true) });
-  domListeners.auxclick({ button: 1, preventDefault: () => (auxPrevented = true) });
-  assert.equal(mdPrevented, true, 'mousedown button 1 must call preventDefault in PAUSED_PHOTO');
-  assert.equal(auxPrevented, true, 'auxclick button 1 must call preventDefault in PAUSED_PHOTO');
-  assert.equal(novaCount, 0, 'middle-mouse pan in PAUSED_PHOTO must never trigger Nova Bomb');
-});
