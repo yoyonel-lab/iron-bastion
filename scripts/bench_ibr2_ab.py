@@ -21,6 +21,10 @@ FIXTURES = (
     "replays/sector3.ibr2",
 )
 
+DEFAULT_WARMUP = 5
+DEFAULT_RUNS = 30
+P95_PCT = 95.0
+
 MEM_PEAK_RE = re.compile(r"Memory peak:\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG]?)\b", re.IGNORECASE)
 
 
@@ -67,6 +71,17 @@ def measure_cgroup_peak_kb(cmd: list[str]) -> int | None:
 
 
 def percentile(sorted_vals: list[float], pct: float) -> float:
+    """Return the nearest-rank percentile from a pre-sorted list of floats.
+
+    Returns `0.0` when `sorted_vals` is empty; caller must sort beforehand.
+
+    Args:
+        sorted_vals: Values sorted in ascending order.
+        pct: Percentile in `[0, 100]`.
+
+    Returns:
+        Element at the rounded percentile index, or `0.0` if empty.
+    """
     if not sorted_vals:
         return 0.0
     idx = min(len(sorted_vals) - 1, round((pct / 100.0) * (len(sorted_vals) - 1)))
@@ -74,6 +89,20 @@ def percentile(sorted_vals: list[float], pct: float) -> float:
 
 
 def bench_cmd(cmd: list[str], warmup: int, runs: int) -> dict[str, float | int | str]:
+    """Run warmup + timed iterations of `cmd` and summarize latency and peak memory.
+
+    Prefers an isolated kernel cgroup v2 `MemoryPeak` probe (via `systemd-run`)
+    to avoid parent-fork RSS inflation; falls back to median `wait4` `ru_maxrss`.
+
+    Args:
+        cmd: Executable and arguments to benchmark.
+        warmup: Unmeasured runs executed first to warm OS/file caches.
+        runs: Number of measured iterations.
+
+    Returns:
+        Dict with `median_ms`, `p95_ms`, `mem_kb`, and `mem_src`
+        (`"cgroup-peak"` or `"wait4-rss"`).
+    """
     for _ in range(warmup):
         run_timed(cmd)
     times: list[float] = []
@@ -86,16 +115,25 @@ def bench_cmd(cmd: list[str], warmup: int, runs: int) -> dict[str, float | int |
     cg_kb = measure_cgroup_peak_kb(cmd)
     return {
         "median_ms": statistics.median(times),
-        "p95_ms": percentile(times, 95.0),
+        "p95_ms": percentile(times, P95_PCT),
         "mem_kb": cg_kb if cg_kb is not None else int(statistics.median(rss_vals)),
         "mem_src": "cgroup-peak" if cg_kb is not None else "wait4-rss",
     }
 
 
 def main() -> int:
+    """CLI entry point comparing Node `inspect_ibr2.mjs` vs Rust `ib-ibr2` in a Markdown table.
+
+    Measures an empty `node -e ''` startup baseline, then benchmarks each fixture in
+    `FIXTURES` across `summary` and `domain` modes, followed by a single-process
+    Rust batch `--check` over all four fixtures.
+
+    Returns:
+        `0` on success, `1` if the release binary passed via `--bin` is missing.
+    """
     parser = argparse.ArgumentParser(description="Benchmark Node inspect_ibr2 vs Rust ib-ibr2")
-    parser.add_argument("--warmup", type=int, default=5)
-    parser.add_argument("--runs", type=int, default=30)
+    parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
     parser.add_argument("--bin", default="tools/target/release/ib-ibr2")
     args = parser.parse_args()
 

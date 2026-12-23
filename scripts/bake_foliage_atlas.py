@@ -367,6 +367,14 @@ def _tile_coverage(img: Image.Image) -> list[float]:
 
 
 def main() -> None:
+    """Assemble and export the S3 botanical foliage atlas in full (1024^2) and lite (512^2) WebP.
+
+    Renders the four procedural leaf tiles (T0..T3) onto a 2048^2 RGBA master canvas,
+    downscales with Lanczos, applies RGB color-bleed dilation under transparent pixels
+    (more passes on full than lite) to prevent dark/white mipmap fringes, writes
+    `foliage_s3_atlas.webp` and `foliage_s3_atlas-lite.webp`, and prints per-tile
+    opaque coverage (`alpha >= 112`).
+    """
     hi = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
     hi.paste(_build_tile_t0_hero_leaf(), (0, 0))
     hi.paste(_build_tile_t1_stem_spray(), (TILE, 0))

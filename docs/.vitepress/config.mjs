@@ -306,6 +306,10 @@ export default withMermaid(
               text: 'ADR-0021 · Graphe Cohérence Topologique IBCG',
               link: '/adr/0021-topological-coherence-graph-ibcg',
             },
+            {
+              text: 'ADR-0022 · Google Style Guides (Sélectif)',
+              link: '/adr/0022-selective-google-style-conventions',
+            },
           ],
         },
         {

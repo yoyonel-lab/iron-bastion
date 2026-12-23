@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""
-Extracts the 13 curated Iron Bastion BGM instrument patches from the MIT-licensed
-FluidR3_GM.sf2 SoundFont into a compact, sample-exact IMA-ADPCM binary pack:
+"""Pack Iron Bastion BGM instrument patches from FluidR3_GM.sf2 into IBSF v1.
+
+Extracts the 13 curated patches into a compact, sample-exact IMA-ADPCM binary pack:
 `assets/audio/bgm-bank.ibsf.bin` (IBSF v1).
 
 Why IMA-ADPCM (4-bit) with native SF2 loop points?
@@ -150,8 +150,35 @@ IMA_STEP_TABLE = (
     32767,
 )
 
+# SoundFont 2.01 generator opcodes & sample types
+SF2_GEN_INSTRUMENT = 41
+SF2_GEN_KEY_RANGE = 43
+SF2_GEN_COARSE_TUNE = 51
+SF2_GEN_FINE_TUNE = 52
+SF2_GEN_SAMPLE_ID = 53
+SF2_GEN_SAMPLE_MODES = 54
+SF2_GEN_OVERRIDING_ROOT_KEY = 58
+SF2_SAMPLE_TYPES_MONO_OR_LEFT = (1, 4)
+MIN_LOOP_SAMPLES = 32
+
+# Signed PCM16 & IMA-ADPCM bounds
+PCM16_MIN = -32768
+PCM16_MAX = 32767
+SILENCE_PEAK_THRESHOLD = 64
+IMA_MAX_STEP_INDEX = 88
+
+# IBSF v1 binary container layout
+IBSF_MAGIC = b"IBSF"
+IBSF_VERSION = 1
+IBSF_HEADER_SIZE = 12
+IBSF_ENTRY_SIZE = 32
+
 
 def iter_riff_chunks(buf: bytes, start: int, end: int):
+    """Yield `(chunk_id, data_start, data_end)` tuples for RIFF chunks in `buf[start:end]`.
+
+    Honors RIFF's 2-byte word alignment padding (`sz & 1`) between chunks.
+    """
     pos = start
     while pos + 8 <= end:
         cid = buf[pos : pos + 4]
@@ -161,6 +188,11 @@ def iter_riff_chunks(buf: bytes, start: int, end: int):
 
 
 def load_sf2(path: Path):
+    """Parse a SoundFont 2 (`RIFF`/`sfbk`) binary into unpacked preset, instrument, and sample tables.
+
+    Raises:
+        ValueError: If the file lacks the `RIFF` / `sfbk` header signatures.
+    """
     data = path.read_bytes()
     if data[:4] != b"RIFF" or data[8:12] != b"sfbk":
         raise ValueError(f"Not a valid SF2 file: {path}")
@@ -190,6 +222,12 @@ def load_sf2(path: Path):
 
 
 def extract_preset_zones(sf2, bank: int, preset: int):
+    """Extract mono/left sample zones for one SF2 `(bank, preset)` with effective tuning in cents.
+
+    Applies preset and instrument global-zone defaults before local overrides, skips
+    right-channel stereo duplicates (`*R`), and converts sample/loop indices from
+    global `smpl` offsets to zone-relative offsets.
+    """
     phdrs, pbags, pgens = sf2["phdrs"], sf2["pbags"], sf2["pgens"]
     insts, ibags, igens, shdrs = sf2["insts"], sf2["ibags"], sf2["igens"], sf2["shdrs"]
     results = []
@@ -203,36 +241,36 @@ def extract_preset_zones(sf2, bank: int, preset: int):
         p_glob: dict[int, int] = {}
         for b in range(bag0, bag1):
             gens = dict(pgens[pbags[b][0] : pbags[b + 1][0]])
-            if 41 not in gens:
+            if SF2_GEN_INSTRUMENT not in gens:
                 p_glob = gens
                 continue
-            iid = gens[41]
+            iid = gens[SF2_GEN_INSTRUMENT]
             if iid in seen_inst:
                 continue
             seen_inst.add(iid)
-            p_ct = gens.get(51, p_glob.get(51, 0))
-            p_ft = gens.get(52, p_glob.get(52, 0))
+            p_ct = gens.get(SF2_GEN_COARSE_TUNE, p_glob.get(SF2_GEN_COARSE_TUNE, 0))
+            p_ft = gens.get(SF2_GEN_FINE_TUNE, p_glob.get(SF2_GEN_FINE_TUNE, 0))
             ib0, ib1 = insts[iid][1], insts[iid + 1][1]
             i_glob: dict[int, int] = {}
             for ib in range(ib0, ib1):
                 ig = dict(igens[ibags[ib][0] : ibags[ib + 1][0]])
-                if 53 not in ig:
+                if SF2_GEN_SAMPLE_ID not in ig:
                     i_glob = ig
                     continue
-                sh = shdrs[ig[53]]
+                sh = shdrs[ig[SF2_GEN_SAMPLE_ID]]
                 # Prefer mono (1) or left channel (4); skip right channel duplicates (2)
-                if sh[9] not in (1, 4):
+                if sh[9] not in SF2_SAMPLE_TYPES_MONO_OR_LEFT:
                     continue
                 sname = sh[0].split(b"\0")[0].decode("latin1").strip()
                 if sname.endswith("R"):
                     continue
-                kr_raw = ig.get(43, i_glob.get(43, 0x7F00))
+                kr_raw = ig.get(SF2_GEN_KEY_RANGE, i_glob.get(SF2_GEN_KEY_RANGE, 0x7F00))
                 k_lo, k_hi = kr_raw & 0xFF, (kr_raw >> 8) & 0xFF
-                root = ig.get(58, i_glob.get(58, sh[6]))
-                ct = ig.get(51, i_glob.get(51, 0)) + p_ct
-                ft = ig.get(52, i_glob.get(52, 0)) + p_ft + sh[7]
+                root = ig.get(SF2_GEN_OVERRIDING_ROOT_KEY, i_glob.get(SF2_GEN_OVERRIDING_ROOT_KEY, sh[6]))
+                ct = ig.get(SF2_GEN_COARSE_TUNE, i_glob.get(SF2_GEN_COARSE_TUNE, 0)) + p_ct
+                ft = ig.get(SF2_GEN_FINE_TUNE, i_glob.get(SF2_GEN_FINE_TUNE, 0)) + p_ft + sh[7]
                 eff_root_cents = round((root - ct) * 100 - ft)
-                loop_mode = ig.get(54, i_glob.get(54, 0))
+                loop_mode = ig.get(SF2_GEN_SAMPLE_MODES, i_glob.get(SF2_GEN_SAMPLE_MODES, 0))
                 s_start, s_end, l_start, l_end, sr = sh[1], sh[2], sh[3], sh[4], sh[5]
                 results.append(
                     {
@@ -240,7 +278,7 @@ def extract_preset_zones(sf2, bank: int, preset: int):
                         "key_lo": k_lo,
                         "key_hi": k_hi,
                         "root_cents": eff_root_cents,
-                        "looped": (loop_mode & 1) == 1 and l_end > l_start + 32,
+                        "looped": (loop_mode & 1) == 1 and l_end > l_start + MIN_LOOP_SAMPLES,
                         "sr": sr,
                         "s_start": s_start,
                         "s_end": s_end,
@@ -252,12 +290,14 @@ def extract_preset_zones(sf2, bank: int, preset: int):
 
 
 def read_pcm_mono(sf2, s_start: int, s_end: int) -> list[int]:
+    """Read signed 16-bit little-endian mono PCM samples `[s_start:s_end)` from `sdta/smpl`."""
     count = s_end - s_start
     byte_off = sf2["smpl_start"] + s_start * 2
     return list(struct.unpack_from(f"<{count}h", sf2["data"], byte_off))
 
 
 def downsample_linear(samples: list[int], src_sr: int, dst_sr: int) -> list[int]:
+    """Downsample PCM samples using linear interpolation, returning input unchanged if `dst_sr >= src_sr`."""
     if dst_sr >= src_sr:
         return samples
     ratio = src_sr / dst_sr
@@ -270,19 +310,21 @@ def downsample_linear(samples: list[int], src_sr: int, dst_sr: int) -> list[int]
         frac = pos - idx
         s0 = samples[idx]
         s1 = samples[idx + 1] if idx < n_minus_1 else s0
-        out[i] = max(-32768, min(32767, round(s0 + (s1 - s0) * frac)))
+        out[i] = max(PCM16_MIN, min(PCM16_MAX, round(s0 + (s1 - s0) * frac)))
     return out
 
 
 def normalize_pcm(samples: list[int], target_peak: float = 0.88) -> list[int]:
+    """Peak-normalize PCM16 samples to `target_peak` of full scale unless near-silent (`peak < SILENCE_PEAK_THRESHOLD`)."""
     peak = max((abs(s) for s in samples), default=0)
-    if peak < 64:
+    if peak < SILENCE_PEAK_THRESHOLD:
         return samples
-    scale = (target_peak * 32767.0) / peak
-    return [max(-32768, min(32767, round(s * scale))) for s in samples]
+    scale = (target_peak * float(PCM16_MAX)) / peak
+    return [max(PCM16_MIN, min(PCM16_MAX, round(s * scale))) for s in samples]
 
 
 def apply_fadeout(samples: list[int], fade_samples: int) -> list[int]:
+    """Apply a quadratic fade-out over the last `fade_samples` samples (returns a copy)."""
     n = len(samples)
     f = min(fade_samples, n)
     if f <= 1:
@@ -296,6 +338,12 @@ def apply_fadeout(samples: list[int], fade_samples: int) -> list[int]:
 
 
 def encode_ima_adpcm(samples: list[int]) -> bytes:
+    """Encode signed PCM16 samples into 4-bit IMA-ADPCM bytes with a 4-byte state header.
+
+    Header layout: `<hBB` (`initial_predictor`, `initial_step_index=0`, `reserved=0`).
+    Remaining samples are packed two 4-bit nibbles per byte (low nibble first).
+    Returns `b""` for empty input.
+    """
     if not samples:
         return b""
     predictor = samples[0]
@@ -327,8 +375,8 @@ def encode_ima_adpcm(samples: list[int]) -> bytes:
             predictor -= delta
         else:
             predictor += delta
-        predictor = max(-32768, min(32767, predictor))
-        step_idx = max(0, min(88, step_idx + IMA_INDEX_TABLE[nib]))
+        predictor = max(PCM16_MIN, min(PCM16_MAX, predictor))
+        step_idx = max(0, min(IMA_MAX_STEP_INDEX, step_idx + IMA_INDEX_TABLE[nib]))
         nibbles.append(nib)
     for i in range(0, len(nibbles), 2):
         lo = nibbles[i]
@@ -338,6 +386,7 @@ def encode_ima_adpcm(samples: list[int]) -> bytes:
 
 
 def pick_zone(zones, match_fn):
+    """Return the first zone matching `match_fn`, raising `RuntimeError` if none matches."""
     for z in zones:
         if match_fn(z):
             return z
@@ -345,7 +394,7 @@ def pick_zone(zones, match_fn):
 
 
 def build_curated_zones(sf2):
-    """Curated 27-zone selection balancing orchestral fidelity and ~360 KB total size."""
+    """Curated 28-zone selection balancing orchestral fidelity and ~360 KB total size."""
     p_trumpet = extract_preset_zones(sf2, 0, 56)
     p_strings = extract_preset_zones(sf2, 0, 48)
     p_bass = extract_preset_zones(sf2, 0, 33)
@@ -620,10 +669,18 @@ def build_curated_zones(sf2):
 
 
 def write_ibsf(zones, out_path: Path):
-    header_size = 12
-    entry_size = 32
-    table_end = header_size + len(zones) * entry_size
-    out = bytearray(struct.pack("<4sHHI", b"IBSF", 1, len(zones), 0))
+    """Serialize packed zones into an `IBSF v1` binary bank with 4-byte-aligned payloads.
+
+    Binary layout:
+    - 12-byte header: `<4sHHI` (`IBSF_MAGIC`, `IBSF_VERSION`, `zone_count`, `reserved=0`).
+    - 32-byte entry per zone: `<BBBBhHIIIIII` metadata + byte offset/length.
+    - Concatenated ADPCM payloads, each zero-padded to a 4-byte boundary.
+
+    Returns:
+        Total file size written in bytes.
+    """
+    table_end = IBSF_HEADER_SIZE + len(zones) * IBSF_ENTRY_SIZE
+    out = bytearray(struct.pack("<4sHHI", IBSF_MAGIC, IBSF_VERSION, len(zones), 0))
     payload = bytearray()
 
     for z in zones:
@@ -657,6 +714,7 @@ def write_ibsf(zones, out_path: Path):
 
 
 def main():
+    """CLI entry point packing `[sf2_path] [out_path]` into `assets/audio/bgm-bank.ibsf.bin` and printing a zone table."""
     sf2_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SF2
     out_path = Path(sys.argv[2]) if len(sys.argv) > 2 else DEFAULT_OUT
     sf2 = load_sf2(sf2_path)

@@ -16,6 +16,19 @@ import tempfile
 import time
 from pathlib import Path
 
+DEFAULT_WARMUP = 3
+DEFAULT_RUNS = 15
+DEFAULT_CYCLES = 1000
+P95_PCT = 95.0
+
+SYNTHETIC_EPOCH_SEC = 1_765_000_000
+CYCLE_STRIDE_SEC = 120
+
+SOUNDBANK_WARMUP = 1
+SOUNDBANK_MIN_RUNS = 3
+SOUNDBANK_RUN_DIVISOR = 3
+PROCEDURAL_WAV_RUNS = 5
+
 MEM_PEAK_RE = re.compile(r"Memory peak:\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG]?)\b", re.IGNORECASE)
 
 
@@ -62,6 +75,17 @@ def measure_cgroup_peak_kb(cmd: list[str]) -> int | None:
 
 
 def percentile(sorted_vals: list[float], pct: float) -> float:
+    """Return the nearest-rank percentile from a pre-sorted list of floats.
+
+    Returns `0.0` when `sorted_vals` is empty; caller must sort beforehand.
+
+    Args:
+        sorted_vals: Values sorted in ascending order.
+        pct: Percentile in `[0, 100]`.
+
+    Returns:
+        Element at the rounded percentile index, or `0.0` if empty.
+    """
     if not sorted_vals:
         return 0.0
     idx = min(len(sorted_vals) - 1, round((pct / 100.0) * (len(sorted_vals) - 1)))
@@ -69,6 +93,20 @@ def percentile(sorted_vals: list[float], pct: float) -> float:
 
 
 def bench_cmd(cmd: list[str], warmup: int, runs: int) -> dict[str, float | int | str]:
+    """Run warmup + timed iterations of `cmd` and summarize latency and peak memory.
+
+    Prefers an isolated kernel cgroup v2 `MemoryPeak` probe (via `systemd-run`)
+    to avoid parent-fork RSS inflation; falls back to median `wait4` `ru_maxrss`.
+
+    Args:
+        cmd: Executable and arguments to benchmark.
+        warmup: Unmeasured runs executed first to warm OS/file caches.
+        runs: Number of measured iterations.
+
+    Returns:
+        Dict with `median_ms`, `p95_ms`, `mem_kb`, and `mem_src`
+        (`"cgroup-peak"` or `"wait4-rss"`).
+    """
     for _ in range(warmup):
         run_timed(cmd)
     times: list[float] = []
@@ -81,20 +119,30 @@ def bench_cmd(cmd: list[str], warmup: int, runs: int) -> dict[str, float | int |
     cg_kb = measure_cgroup_peak_kb(cmd)
     return {
         "median_ms": statistics.median(times),
-        "p95_ms": percentile(times, 95.0),
+        "p95_ms": percentile(times, P95_PCT),
         "mem_kb": cg_kb if cg_kb is not None else int(statistics.median(rss_vals)),
         "mem_src": "cgroup-peak" if cg_kb is not None else "wait4-rss",
     }
 
 
 def generate_synthetic_transcript(path: Path, cycles: int) -> None:
+    """Write a deterministic synthetic agent transcript JSONL for `ib-postmortem` benchmarks.
+
+    Each cycle emits 4 ordered events (user prompt with image, tool-call turn,
+    failing command result, completion reply) anchored to `SYNTHETIC_EPOCH_SEC`
+    with `CYCLE_STRIDE_SEC` spacing so runs stay reproducible across machines.
+
+    Args:
+        path: Destination `.jsonl` file path.
+        cycles: Number of 4-event conversation cycles to emit.
+    """
     lines: list[str] = []
-    ts_base = 1765000000
     for i in range(cycles):
-        t0 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts_base + i * 120))
-        t1 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts_base + i * 120 + 5))
-        t2 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts_base + i * 120 + 25))
-        t3 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts_base + i * 120 + 40))
+        base = SYNTHETIC_EPOCH_SEC + i * CYCLE_STRIDE_SEC
+        t0 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(base))
+        t1 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(base + 5))
+        t2 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(base + 25))
+        t3 = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(base + 40))
         lines.append(
             json.dumps(
                 {
@@ -152,10 +200,20 @@ def generate_synthetic_transcript(path: Path, cycles: int) -> None:
 
 
 def main() -> int:
+    """CLI entry point benchmarking Rust Wave 2 tools against their Python/Node counterparts.
+
+    Requires release builds of `ib-poller`, `ib-postmortem`, and `ib-soundbank`.
+    Verifies output parity for `ib-postmortem` (JSON fields) and `ib-soundbank`
+    (SHA-256 of `.ibsf.bin`) when `FluidR3_GM.sf2` is installed, falling back to
+    a procedural WAV benchmark otherwise.
+
+    Returns:
+        `0` on success, `1` if any required release binary is missing.
+    """
     parser = argparse.ArgumentParser(description="Benchmark Wave 2 Rust tools vs Python/Node")
-    parser.add_argument("--warmup", type=int, default=3)
-    parser.add_argument("--runs", type=int, default=15)
-    parser.add_argument("--cycles", type=int, default=1000)
+    parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
+    parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
+    parser.add_argument("--cycles", type=int, default=DEFAULT_CYCLES)
     args = parser.parse_args()
 
     node_exe = shutil.which("node") or "node"
@@ -240,8 +298,9 @@ def main() -> int:
             subprocess.check_call(rs_sb_cmd, stdout=subprocess.DEVNULL)
             py_sha = hashlib.sha256(py_out.read_bytes()).hexdigest()
             rs_sha = hashlib.sha256(rs_out.read_bytes()).hexdigest()
-            s_py = bench_cmd(py_sb_cmd, 1, max(3, args.runs // 3))
-            s_rs = bench_cmd(rs_sb_cmd, 1, max(3, args.runs // 3))
+            sb_runs = max(SOUNDBANK_MIN_RUNS, args.runs // SOUNDBANK_RUN_DIVISOR)
+            s_py = bench_cmd(py_sb_cmd, SOUNDBANK_WARMUP, sb_runs)
+            s_rs = bench_cmd(rs_sb_cmd, SOUNDBANK_WARMUP, sb_runs)
             print(
                 f"[ib-soundbank] SF2->IBSF 28 zones | "
                 f"Python: {s_py['median_ms']:.2f} ms (p95 {s_py['p95_ms']:.2f}), {s_py['mem_kb']} KB ({s_py['mem_src']}) | "
@@ -251,8 +310,8 @@ def main() -> int:
             wav_dir = tmp / "wavs"
             wav_res = bench_cmd(
                 [str(soundbank_bin), "--out", str(rs_out), "--wav-dir", str(wav_dir)],
-                1,
-                max(3, args.runs // 3),
+                SOUNDBANK_WARMUP,
+                sb_runs,
             )
             print(
                 f"[ib-soundbank] IBSF->28 WAVs | "
@@ -260,7 +319,11 @@ def main() -> int:
             )
         else:
             wav_dir = tmp / "proc-wavs"
-            wav_res = bench_cmd([str(soundbank_bin), "--procedural", "--wav-dir", str(wav_dir)], 1, 5)
+            wav_res = bench_cmd(
+                [str(soundbank_bin), "--procedural", "--wav-dir", str(wav_dir)],
+                SOUNDBANK_WARMUP,
+                PROCEDURAL_WAV_RUNS,
+            )
             print(
                 f"[ib-soundbank] Procedural WAV (SF2 absent): {wav_res['median_ms']:.2f} ms, {wav_res['mem_kb']} KB"
             )
