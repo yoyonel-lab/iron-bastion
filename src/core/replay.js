@@ -2,7 +2,10 @@
 import { IBR2_MAX_TICKS, LIVE_FLAG, dequantizeAxis, quantizeAxis } from './replayFormat.js';
 import { applyCanonicalReplayFrame } from './tickInputQueue.js';
 
+/** Schema identifier for JSON v1 keyframe-compressed replay payloads. */
 export const REPLAY_SCHEMA = 'iron-bastion.replay.v1';
+
+/** 7-bit action bitmask stored per keyframe in JSON v1 replays and live analysis traces (`0x7f`). */
 export const REPLAY_FLAG = Object.freeze({
   FIRE: 1,
   BOOST: 2,
@@ -12,6 +15,7 @@ export const REPLAY_FLAG = Object.freeze({
   ROLL_R: 32,
   BOMB: 64,
 });
+const REPLAY_FLAG_MASK = 0x7f;
 const PULSE_MASK = REPLAY_FLAG.ROLL_L | REPLAY_FLAG.ROLL_R | REPLAY_FLAG.BOMB;
 const HELD_MASK = REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.BRAKE | REPLAY_FLAG.LOCK;
 const FLAG_MAP = [
@@ -21,6 +25,12 @@ const FLAG_MAP = [
   [REPLAY_FLAG.ROLL_R, LIVE_FLAG.ROLL_R],
   [REPLAY_FLAG.BOMB, LIVE_FLAG.BOMB],
 ];
+
+/**
+ * Default biomechanical plausibility thresholds enforced by {@link validateHumanReplay}.
+ * `maxStickRate` is in normalized stick units/s (`+0.05` tolerance), `maxReversalHz` is axis sign flips per 1 s window,
+ * `minLockHoldSec`/`minRollGapSec` are in seconds, and `fixedDt` assumes 60 Hz (`1 / 60` s).
+ */
 export const DEFAULT_HUMAN_PROFILE = Object.freeze({
   reactionMs: 200,
   maxStickRate: 6.0,
@@ -77,6 +87,21 @@ function applyDiscrete(flags, isKeyframe, state, sim, prevLock) {
   return lockNow;
 }
 
+/**
+ * @typedef {Object} ReplayPlayer
+ * @property {(keys: Set<string> | null | undefined, state: Record<string, any>, sim: Record<string, any>) => boolean} applyTick Advances playback by one 60 Hz tick; returns `false` once finished.
+ * @property {(nextTick: number, nextPrevLock?: boolean) => void} seekCursor Repositions the playback cursor for checkpoint/scrubbed resume.
+ * @property {() => boolean} getPrevLock Returns the previous tick's homing-lock state.
+ * @property {() => { tick: number, totalTicks: number, done: boolean, progress: number }} getStatus Returns current playback progress (`progress` in `[0, 1]`).
+ * @property {() => void} reset Rewinds playback to tick `0`.
+ */
+
+/**
+ * Creates a playback controller for JSON `iron-bastion.replay.v1` keyframe timelines,
+ * linearly interpolating stick axes `[-100, 100]` between keyframes and triggering rolls/bombs only on exact keyframe ticks.
+ * @param {{ events: Array<[number, number, number, number]>, totalTicks: number }} replayData Validated JSON v1 replay payload.
+ * @returns {ReplayPlayer}
+ */
 export function createReplayPlayer(replayData) {
   const { events, totalTicks } = replayData;
   const sample = { sx: 0, sy: 0, flags: 0, isKeyframe: false };
@@ -139,6 +164,12 @@ export function createReplayPlayer(replayData) {
   };
 }
 
+/**
+ * Creates a per-tick playback controller for decoded binary `IBR2` columnar replays,
+ * delegating each tick to {@link applyCanonicalReplayFrame}.
+ * @param {{ totalTicks?: number, sx?: Int16Array, sy?: Int16Array, boost?: Uint8Array, brake?: Uint8Array, flags?: Uint16Array } | null | undefined} decoded Decoded `IBR2` payload.
+ * @returns {ReplayPlayer}
+ */
 export function createIbr2Player(decoded) {
   const totalTicks = decoded?.totalTicks ?? 0;
   const { sx, sy, boost, brake, flags } = decoded || {};
@@ -194,6 +225,12 @@ function remapFlags(bits, fromIdx, toIdx) {
   return out;
 }
 
+/**
+ * Converts per-tick `{ sx, sy, flags }` frames (using {@link REPLAY_FLAG}) into quantized `IBR2` typed-array columns
+ * (`Int16Array` axes scaled by `32767`, `Uint8Array` `0`/`255` boost/brake, `Uint16Array` {@link LIVE_FLAG} bits).
+ * @param {Array<{ sx?: number, sy?: number, flags?: number }> | null | undefined} frames Per-tick recorded frames.
+ * @returns {{ totalTicks: number, sx: Int16Array, sy: Int16Array, boost: Uint8Array, brake: Uint8Array, flags: Uint16Array }}
+ */
 export function replayFramesToIbr2Columns(frames) {
   const n = Array.isArray(frames) ? frames.length : 0;
   const sx = new Int16Array(n),
@@ -225,7 +262,7 @@ function validateStructure(d, v) {
     const [t, sxQ, syQ, flags] = ev;
     if (!Number.isInteger(t) || t <= prev || t >= d.totalTicks) return fail(`non_monotonic_tick_${i}`);
     if (sxQ < -100 || sxQ > 100 || syQ < -100 || syQ > 100) return fail(`stick_out_of_range_${i}`);
-    if ((flags & ~0x7f) !== 0) return fail(`unknown_flags_${i}`);
+    if ((flags & ~REPLAY_FLAG_MASK) !== 0) return fail(`unknown_flags_${i}`);
     prev = t;
   }
   return true;
@@ -301,6 +338,25 @@ function collectViolations(profile, peakStickRate, peakReversalHz, tr, v) {
     v.push(`roll_gap_short:${tr.minRollGapSec.toFixed(3)}`);
 }
 
+/**
+ * @typedef {Object} HumanAuditMetrics
+ * @property {number} totalTicks
+ * @property {number} keyframes
+ * @property {number} peakStickRate
+ * @property {number} peakReversalHz
+ * @property {number} lockCount
+ * @property {number | null} minLockHoldSec
+ * @property {number} rollCount
+ * @property {number | null} minRollGapSec
+ * @property {number} bombsUsed
+ */
+
+/**
+ * Validates structural integrity and biomechanical human plausibility for either JSON `replay.v1` or binary `IBR2` payloads.
+ * @param {Record<string, any> | null | undefined} replayData JSON v1 or decoded `IBR2` replay object.
+ * @param {Partial<typeof DEFAULT_HUMAN_PROFILE> | null} [profileOverride=null] Optional threshold overrides.
+ * @returns {{ ok: boolean, violations: string[], metrics: HumanAuditMetrics | null }}
+ */
 export function validateHumanReplay(replayData, profileOverride = null) {
   const violations = [];
   const isIbr2 = replayData?.format === 'IBR2';
@@ -388,6 +444,13 @@ function simplifyChunk(q, i0, i1, tolQ, keep) {
   }
 }
 
+/**
+ * Compresses per-tick frames into sparse `[tick, sxQ, syQ, flags]` keyframes (`sxQ`/`syQ` in `[-100, 100]`)
+ * using Ramer-Douglas-Peucker simplification while pinning all discrete pulse ticks and held-flag edges.
+ * @param {Array<{ sx?: number, sy?: number, flags?: number }> | null | undefined} frames Dense per-tick input frames.
+ * @param {number} [tolQ=1] Maximum stick interpolation error in quantized units (`1` = `0.01` stick unit).
+ * @returns {number[][]}
+ */
 export function compressStickTimeline(frames, tolQ = 1) {
   if (!Array.isArray(frames) || !frames.length) return [];
   const n = frames.length;
@@ -409,6 +472,12 @@ export function compressStickTimeline(frames, tolQ = 1) {
   return q.filter((_, i) => keep[i]);
 }
 
+/**
+ * Formats a Markdown summary block (French labels) describing replay mode, duration, score/combat stats, and optional human audit.
+ * @param {Record<string, any>} replayData JSON v1 or decoded `IBR2` replay object.
+ * @param {{ ok: boolean, metrics: HumanAuditMetrics | null } | null} [audit=null] Optional output of {@link validateHumanReplay}.
+ * @returns {string}
+ */
 export function formatReplaySummary(replayData, audit = null) {
   const meta = replayData?.meta || {};
   const e = {

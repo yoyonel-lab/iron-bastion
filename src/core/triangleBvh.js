@@ -1,9 +1,62 @@
 // @ts-check
+/**
+ * Packed SOA triangle soup consumed by {@link buildTriangleBvh}.
+ * Vertex, normal, and flag buffers are indexed per triangle (`0 .. count - 1`).
+ * @typedef {Object} TriangleSoup
+ * @property {number} count Number of triangles.
+ * @property {Float32Array} v0 Vertex 0 XYZ positions (`length >= count * 3`).
+ * @property {Float32Array} v1 Vertex 1 XYZ positions (`length >= count * 3`).
+ * @property {Float32Array} v2 Vertex 2 XYZ positions (`length >= count * 3`).
+ * @property {Float32Array} norm Unit face normals XYZ (`length >= count * 3`).
+ * @property {Uint8Array} flags Per-triangle bitmask ({@link TRI_FLAG_SOLID}, {@link TRI_FLAG_EMISSIVE}).
+ */
+
+/**
+ * Flat typed-array AABB BVH structure built by {@link buildTriangleBvh}.
+ * @typedef {Object} TriangleBvh
+ * @property {TriangleSoup} tris Source triangle soup reference.
+ * @property {Int32Array} order Reordered triangle indices (`length === tris.count`).
+ * @property {number} nodeCount Total allocated BVH nodes (`0` when empty).
+ * @property {Float32Array} bounds Flat node AABBs `[minX, minY, minZ, maxX, maxY, maxZ]` (`6` floats/node).
+ * @property {Int32Array} leftOrStart Left child node index (internal) or start offset into `order` (leaf).
+ * @property {Int32Array} rightOrCount Right child node index (internal) or triangle count (leaf).
+ * @property {Uint8Array} isLeaf `1` for leaf nodes, `0` for internal nodes.
+ */
+
+/**
+ * Closest ray-triangle intersection record returned by {@link raycastBvh}.
+ * @typedef {Object} RayHit
+ * @property {number} t Parametric distance along `(dx, dy, dz)` (meters when direction is unit-length).
+ * @property {number} triIdx Index into `bvh.tris` buffers.
+ * @property {number} nx Face normal X.
+ * @property {number} ny Face normal Y.
+ * @property {number} nz Face normal Z.
+ * @property {boolean} backface `true` if `dot(rayDir, faceNormal) > 0`.
+ */
+
+/**
+ * Nearest-point surface query result returned by {@link nearestTriangleBvh}.
+ * @typedef {Object} NearestHit
+ * @property {number} dist Euclidean distance from query point to closest triangle point (meters).
+ * @property {number} triIdx Index into `bvh.tris` buffers.
+ * @property {number} cx Closest point X (meters).
+ * @property {number} cy Closest point Y (meters).
+ * @property {number} cz Closest point Z (meters).
+ * @property {number} nx Face normal X.
+ * @property {number} ny Face normal Y.
+ * @property {number} nz Face normal Z.
+ */
+
+/** Triangle flag bit indicating an opaque/solid occluder included in `solidOnly` queries. */
 export const TRI_FLAG_SOLID = 1;
+/** Triangle flag bit indicating an emissive surface. */
 export const TRI_FLAG_EMISSIVE = 2;
 
 const EPS = 1e-7;
-const _rayStack = new Int32Array(96);
+const RAY_STACK_CAPACITY = 96;
+const RAY_MIN_T = 1e-4;
+// Keep /* @__PURE__ */ on top-level `new TypedArray(CONST)` (and lazy-chunk `Object.freeze(...)`) so Rolldown preserves chunking.
+const _rayStack = /* @__PURE__ */ new Int32Array(RAY_STACK_CAPACITY);
 const invDir = (d) => (Math.abs(d) > 1e-12 ? 1 / d : 1e12);
 
 function computeTriBounds(v0, v1, v2, count) {
@@ -81,12 +134,19 @@ function partitionRange(order, start, end, centArr, splitPos) {
   return i;
 }
 
+/**
+ * Builds a flat typed-array AABB BVH over `tris` using longest-centroid-extent midpoint partitioning.
+ * Leaf triangle order is stored indirectly in `order`; source buffers in `tris` are never mutated.
+ * @param {TriangleSoup | Record<string, any>} tris Source SOA triangle soup.
+ * @param {{ maxLeafTris?: number }} [options={}]
+ * @returns {TriangleBvh}
+ */
 export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
   const count = tris.count | 0;
   const order = Int32Array.from({ length: count }, (_, i) => i);
   if (!count) {
     return {
-      tris,
+      tris: /** @type {TriangleSoup} */ (tris),
       order,
       nodeCount: 0,
       bounds: new Float32Array(0),
@@ -138,7 +198,7 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
 
   buildNode(0, count);
   return {
-    tris,
+    tris: /** @type {TriangleSoup} */ (tris),
     order,
     nodeCount,
     bounds: bounds.subarray(0, nodeCount * 6),
@@ -188,7 +248,7 @@ function rayTriangleT(tris, triIdx, ox, oy, oz, dx, dy, dz, maxT) {
   const v = (dx * qx + dy * qy + dz * qz) * invDet;
   if (v < 0 || u + v > 1) return -1;
   const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
-  return t > 1e-4 && t < maxT ? t : -1;
+  return t > RAY_MIN_T && t < maxT ? t : -1;
 }
 
 function pushPairOrdered(l, r, dl, dr, limit, stack, sp) {
@@ -216,6 +276,22 @@ function pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, stack, sp) {
   );
 }
 
+/**
+ * Traces a ray against `bvh` and returns the closest hit in `(1e-4, maxT)` or `null` if none.
+ * When `(dx, dy, dz)` is unit-length, `t` and `maxT` are Euclidean distances in meters.
+ * Uses a shared module traversal stack (`96` entries max): non-reentrant.
+ * Note: defaults `solidOnly = false` (unlike {@link anyHitBvh} and {@link nearestTriangleBvh}).
+ * @param {TriangleBvh | null | undefined} bvh
+ * @param {number} ox Ray origin X (meters).
+ * @param {number} oy Ray origin Y (meters).
+ * @param {number} oz Ray origin Z (meters).
+ * @param {number} dx Ray direction X.
+ * @param {number} dy Ray direction Y.
+ * @param {number} dz Ray direction Z.
+ * @param {number} [maxT=100.0] Exclusive upper parametric bound.
+ * @param {boolean} [solidOnly=false] When `true`, skips triangles lacking {@link TRI_FLAG_SOLID}.
+ * @returns {RayHit | null}
+ */
 export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = false) {
   if (!bvh || !bvh.nodeCount) return null;
   const ix = invDir(dx),
@@ -251,6 +327,20 @@ export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly 
   return { t: bestT, triIdx: bestTri, nx, ny, nz, backface: dx * nx + dy * ny + dz * nz > 0 };
 }
 
+/**
+ * Fast occlusion check returning `true` as soon as any triangle intersects the ray segment `(1e-4, maxT)`.
+ * Uses the shared module traversal stack (`96` entries max): non-reentrant.
+ * @param {TriangleBvh | null | undefined} bvh
+ * @param {number} ox Ray origin X (meters).
+ * @param {number} oy Ray origin Y (meters).
+ * @param {number} oz Ray origin Z (meters).
+ * @param {number} dx Ray direction X.
+ * @param {number} dy Ray direction Y.
+ * @param {number} dz Ray direction Z.
+ * @param {number} [maxT=100.0] Exclusive upper parametric bound.
+ * @param {boolean} [solidOnly=true] When `true`, tests only triangles with {@link TRI_FLAG_SOLID}.
+ * @returns {boolean}
+ */
 export function anyHitBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = true) {
   if (!bvh || !bvh.nodeCount) return false;
   const ix = invDir(dx),
@@ -392,6 +482,17 @@ function scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st) {
   }
 }
 
+/**
+ * Finds the closest point on `bvh` within `maxDist` (exclusive) of `(px, py, pz)`.
+ * Uses the shared module traversal stack (`96` entries max): non-reentrant.
+ * @param {TriangleBvh | null | undefined} bvh
+ * @param {number} px Query point X (meters).
+ * @param {number} py Query point Y (meters).
+ * @param {number} pz Query point Z (meters).
+ * @param {number} [maxDist=Infinity] Maximum search radius (meters).
+ * @param {boolean} [solidOnly=true] When `true`, tests only triangles with {@link TRI_FLAG_SOLID}.
+ * @returns {NearestHit | null}
+ */
 export function nearestTriangleBvh(bvh, px, py, pz, maxDist = Infinity, solidOnly = true) {
   if (!bvh || !bvh.nodeCount) return null;
   const st = { bestDistSq: maxDist * maxDist, bestTri: -1, cx: 0, cy: 0, cz: 0, tmp: { cx: 0, cy: 0, cz: 0 } };

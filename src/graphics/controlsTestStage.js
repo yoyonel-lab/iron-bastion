@@ -16,6 +16,8 @@ const STUDIO_PANELS = [
   [0x52c8ff, -7, 4.5, -6],
 ];
 const LASER_POOL_SIZE = 10;
+const LASER_SPEED_MPS = 58;
+const LASER_CULL_Z_M = -48;
 const ROLL_DURATION = 0.44;
 const NOVA_DURATION = 0.7;
 const FIRE_COOLDOWN = 0.13;
@@ -83,7 +85,42 @@ void main() {
   gl_FragColor = vec4(col * 1.4, a);
 }`;
 
-/** Pure deterministic state for the Star Wing Controls Test-Flight 3D sandbox. */
+/**
+ * @typedef {Object} ControlsTestSim
+ * @property {number} x
+ * @property {number} y
+ * @property {number} z
+ * @property {number} pitch
+ * @property {number} yaw
+ * @property {number} rollAngle
+ * @property {number} bankAngle
+ * @property {number} rollTimer
+ * @property {number} rollDir
+ * @property {number} boostMix
+ * @property {number} brakeMix
+ * @property {number} fireCooldown
+ * @property {number} fireFlash
+ * @property {number} lockCharge
+ * @property {boolean} lockHolding
+ * @property {number} homingWave
+ * @property {number} novaTimer
+ * @property {number} commsPulse
+ * @property {number} gridOffset
+ * @property {number} elapsed
+ * @property {number} lasersFired
+ * @property {number} homingFired
+ * @property {number} novasFired
+ * @property {string | null} demoAction
+ * @property {number} demoTimer
+ * @property {number} lastLaserSide
+ * @property {number} steerX
+ * @property {number} steerY
+ */
+
+/**
+ * Pure deterministic state for the Star Wing Controls Test-Flight 3D sandbox.
+ * @returns {ControlsTestSim} Initialized zeroed simulation snapshot.
+ */
 export function createControlsTestSim() {
   return {
     x: 0,
@@ -130,6 +167,12 @@ function applyDemoOverride(sim, out) {
   else if (a === 'brake') out.brake = 1;
 }
 
+/**
+ * Triggers a scripted `0.72 s` showcase demo action (`'steer' | 'fire' | 'lock' | 'boost' | 'brake' | 'roll' | 'nova' | 'comms'`).
+ * @param {ControlsTestSim | null | undefined} sim - Sandbox simulation state.
+ * @param {string | null | undefined} action - Demo action identifier.
+ * @returns {boolean} True if triggered.
+ */
 export function triggerControlsTestDemo(sim, action) {
   if (!sim || !action) return false;
   sim.demoAction = action;
@@ -170,7 +213,17 @@ function stepWeapons(sim, inp, stepDt) {
   return { spawnedLaser, releasedHoming };
 }
 
-/** Pure step function (0 allocations): updates Arwing attitude, roll, boost, lasers, homing & nova. */
+/**
+ * Pure step function (0 allocations): updates Arwing attitude, roll, boost, lasers, homing & nova.
+ * @param {ControlsTestSim} sim - Mutable sandbox state.
+ * @param {{
+ *   steerX?: number, steerY?: number, bank?: number, boost?: number, brake?: number,
+ *   fire?: boolean, lock?: boolean, rollDir?: number, nova?: boolean, comms?: boolean,
+ * } | null} [rawInput=null] - Normalized control inputs.
+ * @param {number} [dt=1/60] - Step duration (`s`, clamped `[0.001, 0.05]`).
+ * @param {{ reduceMotion?: boolean }} [opts={}] - Accessibility motion reduction flag.
+ * @returns {{ spawnedLaser: boolean, releasedHoming: boolean }} Weapon edge events for VFX pool emission.
+ */
 export function stepControlsTestSim(sim, rawInput = null, dt = 1 / 60, { reduceMotion = false } = {}) {
   const stepDt = clamp(Number.isFinite(dt) ? dt : 1 / 60, 0.001, 0.05);
   sim.elapsed += stepDt;
@@ -471,7 +524,9 @@ function updateArwingSubsystems(arwing, sim) {
   }
 }
 
-/** Lazy WebGL2 3D Star Wing Test-Flight stage inside Controls Showcase.
+/**
+ * Lazy WebGL2 3D Star Wing Test-Flight stage inside Controls Showcase.
+ * Manages studio PMREM lighting, analytical grid, star streaks, weapon VFX pools, and `webglcontextlost` recovery.
  * @param {{
  *   canvas?: HTMLCanvasElement | null,
  *   container?: HTMLElement | null,
@@ -480,7 +535,21 @@ function updateArwingSubsystems(arwing, sim) {
  *   gpuProfile?: import('../core/types.js').GpuProfile | null,
  *   createRenderer?: (c: HTMLCanvasElement) => THREE.WebGLRenderer,
  *   win?: Window & typeof globalThis,
- * }} [opts]
+ * }} [opts={}] - Stage DOM, factory, and settings hooks.
+ * @returns {{
+ *   setActive: (next: boolean) => void,
+ *   isActive: () => boolean,
+ *   isLoopRunning: () => boolean,
+ *   setInputProvider: (fn: ((dt: number) => any) | null) => void,
+ *   setOnFrame: (fn: ((sim: ControlsTestSim) => void) | null) => void,
+ *   toggleCamera: () => 'chase' | 'hero',
+ *   getCameraMode: () => 'chase' | 'hero',
+ *   triggerDemo: (action: string) => boolean,
+ *   syncLivery: (settings: import('../core/types.js').Settings) => void,
+ *   getSimSnapshot: () => ControlsTestSim,
+ *   resize: () => void,
+ *   dispose: () => void,
+ * }} Controls test stage controller.
  */
 export function createControlsTestStage({
   canvas,
@@ -501,6 +570,7 @@ export function createControlsTestStage({
   let contextLost = false;
   let rafId = 0;
   let lastTs = 0;
+  /** @type {'chase' | 'hero'} */
   let camMode = 'chase';
   let inputProvider = null;
   let onFrame = null;
@@ -568,9 +638,9 @@ export function createControlsTestStage({
 
     for (const slot of rig.lasers) {
       if (!slot.active) continue;
-      slot.z -= 58 * dt;
+      slot.z -= LASER_SPEED_MPS * dt;
       slot.mesh.position.z = slot.z;
-      if (slot.z < -48) {
+      if (slot.z < LASER_CULL_Z_M) {
         slot.active = false;
         slot.mesh.visible = false;
       }

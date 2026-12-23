@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS, computeRingProximity } from '../core/worldSpecs.js';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
@@ -38,6 +39,7 @@ import {
   pushStrut,
 } from './sceneryProps.js';
 
+/** Re-exported offshore oil rig and sea-stack builders from `sceneryProps.js` / `seaStackScenery.js`. */
 export {
   OILRIG_LAYOUTS,
   createOffshoreOilRig,
@@ -45,6 +47,25 @@ export {
   getOilRigBakedAoGeometries,
   getSeaStackBakedAoGeometries,
 };
+
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./loft.js').ColoredPartEntry} ColoredPartEntry
+ * @typedef {import('./sceneryLod.js').ScenerySlot} ScenerySlot
+ * @typedef {import('./sceneryProps.js').ModuleBoundEntry} ModuleBoundEntry
+ * @typedef {{
+ *   radarBastionMat?: THREE.Material,
+ *   radomeMat?: THREE.Material,
+ *   oilRigMat?: THREE.Material,
+ *   reliefArmorMat: THREE.Material,
+ *   reliefRockMat: THREE.Material,
+ *   reliefRockDarkMat?: THREE.Material,
+ *   foamCollarMat: THREE.Material,
+ *   hdrFlareMat: THREE.Material,
+ *   hdrStrobeMat: THREE.Material
+ * }} S1SceneryMaterials
+ */
 
 const RADAR_BASTION_PAL = {
   hullDark: 0x26313d,
@@ -59,6 +80,11 @@ const RADAR_BASTION_PAL = {
 };
 
 const RADOME_TRI_UVS = [0.06, 0.06, 0.94, 0.06, 0.5, 0.8221];
+const BASTION_UV_TILE_M = 4.0;
+const DISH_UV_TILE_M = 1.0;
+const GRING_TORUS_RADIUS = 3.3;
+const GRING_FIELD_RADIUS = 2.86;
+const SPEED_LINE_DEFAULT_COUNT = 68;
 
 function clampRadomeVertex(v, radius, cutY, rimR) {
   if (v[1] >= cutY) return v;
@@ -67,12 +93,25 @@ function clampRadomeVertex(v, radius, cutY, rimR) {
   return [v[0] * s, cutY, v[2] * s];
 }
 
+/**
+ * Builds a watertight geodesic radome clipped at `cutY` with a flat `-Y` base cap.
+ * @param {number} radius Sphere radius (m).
+ * @param {number} detail Icosahedron subdivision detail.
+ * @param {number} cutY Horizontal clip plane Y (m).
+ * @param {Vec3Tuple} offset World translation offset `[x, y, z]` (m).
+ * @returns {THREE.BufferGeometry}
+ */
 function buildGeodesicRadomeGeo(radius, detail, cutY, offset) {
   const src = new THREE.IcosahedronGeometry(radius, detail);
   const sp = src.attributes.position;
   const rimR = Math.sqrt(Math.max(0, radius * radius - cutY * cutY));
   const [ox, oy, oz] = offset;
-  const [pos, norm, uv, col] = [[], [], [], []];
+  const [pos, norm, uv, col] = [
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+  ];
   const minPeak = cutY + 0.04 * radius;
   for (let t = 0; t < sp.count; t += 3) {
     const raw = [
@@ -141,6 +180,7 @@ function buildPontoonCollarGeo() {
 }
 
 function buildSbxSubstructureParts(deckY, P) {
+  /** @type {ColoredPartEntry[]} */
   const parts = [];
   const pontoon = box(2.68, 1.52, 15.8);
   // Deliberate 2 cm retraction at both ends (pontoon top 1.38, deck bottom deckY) prevents coplanar cap Z-fighting.
@@ -155,6 +195,7 @@ function buildSbxSubstructureParts(deckY, P) {
     pushStrut(parts, [-3.3, 2.35, bz], [-0.24, deckY, bz], 0.22, P.deckDark, 3, 0.35);
     pushStrut(parts, [3.3, 2.35, bz], [0.24, deckY, bz], 0.22, P.deckDark, 3, 0.35);
   }
+  /** @type {ColoredPartEntry[]} */
   const deckParts = [
     [box(11.4, 2.2, 14.8), P.steelMid, [0, deckY + 1.1, 0]],
     [box(10.8, 14.4, 0.01), P.deckDark, [0, deckY + 2.21, 0], RX_NEG],
@@ -165,6 +206,7 @@ function buildSbxSubstructureParts(deckY, P) {
 function buildSbxDeckModules(y0, P) {
   const quad = (w, h) => box(w, h, 0.008);
   const helipadY = y0 + 0.78;
+  /** @type {ColoredPartEntry[]} */
   const craneParts = [
     [cyl(0.32, 0.4, 0.68, 3, 1, false), P.deckDark, [-5.08, y0 + 0.36, 0]],
     [box(0.8, 0.9, 1.38), P.safetyYellow, [-5.08, y0 + 1.17, 0.16]],
@@ -174,11 +216,13 @@ function buildSbxDeckModules(y0, P) {
     [oct(0.22, 0), P.lifeboatOrange, [-6.99, y0 + 2.8, -0.15]],
   ];
 
+  /** @type {Array<[string, number, number]>} */
   const auxPos = [
     ['auxRadomeFL', -4.25, -5.85],
     ['auxRadomeAL', -4.25, 5.85],
     ['auxRadomeAR', 4.25, 5.85],
   ];
+  /** @type {Record<string, { support: string, parts: ColoredPartEntry[] }>} */
   const modules = {
     radomePedestal: {
       support: 'deck',
@@ -234,6 +278,7 @@ function buildSbxDeckModules(y0, P) {
 /** Minimum horizontal clearance (m) between S1 Radar Bastions and Sea Stacks. */
 export const S1_BASTION_SEASTACK_MIN_CLEARANCE = 22;
 
+/** @type {any} */
 let sharedRadarBastionGeos = null;
 
 function getRadarBastionPartGeos() {
@@ -242,31 +287,38 @@ function getRadarBastionPartGeos() {
   const [deckY, y0] = [9.2, 11.41];
   const { parts: hullParts, deckOnlyBox } = buildSbxSubstructureParts(deckY, P);
   const { modules, auxPos } = buildSbxDeckModules(y0, P);
+  /** @type {Record<string, ModuleBoundEntry>} */
   const moduleBounds = { deck: { support: null, box: deckOnlyBox } };
   for (const [key, { support, parts }] of Object.entries(modules)) {
     hullParts.push(...parts);
     moduleBounds[key] = { support, box: computePartsBounds(parts) };
   }
 
-  const hullGeo = mergeColoredGeometry(hullParts, 4.0, 0.04);
+  const hullGeo = mergeColoredGeometry(hullParts, BASTION_UV_TILE_M, 0.04);
   const mainRadome = buildGeodesicRadomeGeo(4.35, 2, -2.2, [0, y0 + 3.77, 0]);
-  moduleBounds.mainRadome = { support: 'radomePedestal', box: mainRadome.boundingBox.clone() };
+  moduleBounds.mainRadome = {
+    support: 'radomePedestal',
+    box: /** @type {THREE.Box3} */ (mainRadome.boundingBox).clone(),
+  };
+  /** @type {StaticPartEntry[]} */
   const domeGeos = [[mainRadome]];
   for (const [key, ax, az] of auxPos) {
     const aux = buildGeodesicRadomeGeo(0.78, 0, -0.18, [ax, y0 + 1.06, az]);
-    moduleBounds[key] = { support: `${key}Ped`, box: aux.boundingBox.clone() };
+    moduleBounds[key] = { support: `${key}Ped`, box: /** @type {THREE.Box3} */ (aux.boundingBox).clone() };
     domeGeos.push([aux]);
   }
   const radomeGeo = mergeStaticGeometry(domeGeos);
   for (const [g] of domeGeos) g.dispose();
   const aoBakeOpts = bakeAndUnwrapRadarBastion(hullGeo, radomeGeo);
 
+  /** @type {Vec3Tuple} */
   const dishPos = [0, y0 + 2.92, -5.85];
+  /** @type {ColoredPartEntry[]} */
   const dishParts = [
     [cyl(0.18, 0.22, 0.24, 3, 1, false), P.deckDark, [0, 0.12, 0]],
     [box(2.45, 0.22, 0.26), P.markingWhite, [0, 0.36, 0]],
   ];
-  const radarDishGeo = bakeModuleVertexAo(mergeColoredGeometry(dishParts, 1.0, 0.04));
+  const radarDishGeo = bakeModuleVertexAo(mergeColoredGeometry(dishParts, DISH_UV_TILE_M, 0.04));
   moduleBounds.radarDish = {
     support: 'bridge',
     box: computePartsBounds(dishParts).translate(new THREE.Vector3(...dishPos)),
@@ -284,6 +336,11 @@ function getRadarBastionPartGeos() {
   return sharedRadarBastionGeos;
 }
 
+/**
+ * Builds an S1 SBX-1 offshore radar bastion platform with rotating radar dish, geodesic radomes, and pontoon collars.
+ * @param {S1SceneryMaterials} m
+ * @returns {THREE.Group}
+ */
 export function createRadarBastion(m) {
   const geos = getRadarBastionPartGeos();
   const g = new THREE.Group();
@@ -335,7 +392,14 @@ const GF_F = /* glsl */ `
 `;
 
 const gRingTimeUniform = { value: 0 };
+/** @type {any} */
 let gRingShared = null;
+
+/**
+ * Advances the shared G-Ring pulse/field animation clock (s).
+ * @param {number} t Elapsed simulation/render time (s).
+ * @returns {void}
+ */
 export const updateGRingAnimations = (t) => {
   gRingTimeUniform.value = t || 0;
 };
@@ -345,42 +409,51 @@ export { computeRingProximity };
 
 function getGRingShared() {
   if (gRingShared) return gRingShared;
-  const torusGeo = tor(3.3, 0.34, 18, 44);
+  const torusGeo = tor(GRING_TORUS_RADIUS, 0.34, 18, 44);
   const uv = torusGeo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 8, uv.getY(i));
   bakeGRingTorusAo(torusGeo);
   return (gRingShared = {
     torusGeo,
-    innerGeo: tor(2.86, 0.1, 10, 32),
-    fieldGeo: new THREE.CircleGeometry(2.86, 32),
+    innerGeo: tor(GRING_FIELD_RADIUS, 0.1, 10, 32),
+    fieldGeo: new THREE.CircleGeometry(GRING_FIELD_RADIUS, 32),
     stdMat: buildGRingPbrMaterial(0xffd24c, 0x995800, 0.34, 0.94, 1.85),
     upgMat: buildGRingPbrMaterial(0x4ee0ff, 0x0b6b9e, 0.42, 0.92, 1.75),
   });
 }
 
+/**
+ * Returns the shared PBR outer-torus materials (`{ stdMat, upgMat }`) used by G-Rings.
+ * @returns {{ stdMat: THREE.MeshStandardMaterial, upgMat: THREE.MeshStandardMaterial }}
+ */
 export function getGRingMaterials() {
   const sh = getGRingShared();
   return { stdMat: sh.stdMat, upgMat: sh.upgMat };
 }
 
+/**
+ * Builds a collectible G-Ring gate (gold standard or cyan laser-upgrade) with proximity-driven shader uniforms.
+ * @param {boolean} [isUpgrade=false]
+ * @returns {THREE.Group}
+ */
 export function createGRing(isUpgrade = false) {
   const sh = getGRingShared();
   const prox = { value: 0 };
-  const [cB, cH, fI, fR] = (
-    isUpgrade
-      ? [
-          [0.42, 2.2, 3.45],
-          [1.4, 3.45, 4.35],
-          [0.22, 1.15, 1.9],
-          [0.65, 2.55, 3.6],
-        ]
-      : [
-          [2.4, 1.6, 0.24],
-          [3.9, 2.95, 1],
-          [1.1, 0.72, 0.14],
-          [2.4, 1.8, 0.45],
-        ]
-  ).map((c) => new THREE.Color(...c));
+  /** @type {Vec3Tuple[]} */
+  const palette = isUpgrade
+    ? [
+        [0.42, 2.2, 3.45],
+        [1.4, 3.45, 4.35],
+        [0.22, 1.15, 1.9],
+        [0.65, 2.55, 3.6],
+      ]
+    : [
+        [2.4, 1.6, 0.24],
+        [3.9, 2.95, 1],
+        [1.1, 0.72, 0.14],
+        [2.4, 1.8, 0.45],
+      ];
+  const [cB, cH, fI, fR] = palette.map((c) => new THREE.Color(...c));
   const shared = { uTime: gRingTimeUniform, uProximity: prox };
   const coreMat = mkShaderMat(
     GC_V,
@@ -412,6 +485,7 @@ export function createGRing(isUpgrade = false) {
     inner,
     field,
     proximityUniform: prox,
+    /** @param {number} v */
     setProximity: (v) => {
       prox.value = Math.max(0, Math.min(1, v || 0));
     },
@@ -419,8 +493,11 @@ export function createGRing(isUpgrade = false) {
   return freezeStaticMatrices(g);
 }
 
+/** Minimum scrolling corridor Z bound (m). */
 export const CORRIDOR_MIN_Z = CORRIDOR_BOUNDS.minZ;
+/** Maximum scrolling corridor Z bound (m). */
 export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
+/** Total scrolling corridor Z span (m). */
 export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
 
 function resolveSeaStackBatch(batches, tall, i) {
@@ -460,27 +537,42 @@ function spawnCorridorSeaStacks(list, lodSys, mats, bastionSpots) {
   }
 }
 
-/** Populates the offshore corridor with oil rigs, radar bastions, and instanced sea-stacks. */
+/**
+ * Populates the S1 offshore corridor with instanced oil rigs, hero-horizon radar bastions, and instanced sea-stacks.
+ * @param {THREE.Group} worldPropsGroup
+ * @param {S1SceneryMaterials} mats
+ */
 export function spawnCorridorScenery(worldPropsGroup, mats) {
-  const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
+  /** @type {ScenerySlot[]} */
+  const list = [];
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
   const rigTpl = createOffshoreOilRig(mats, 0);
   const { lod0Root, flareFlame, strobe, puffs } = rigTpl.userData;
   lod0Root.remove(flareFlame, strobe, puffs[0].parent);
   const rigB = lodSys.registerInstancedGroup(rigTpl, 4);
   const bastB = lodSys.registerHeroHorizonGroup(createRadarBastion(mats), 4);
+  /**
+   * @param {THREE.Object3D} mesh
+   * @param {string} kind
+   * @param {import('./sceneryLod.js').LodBatch} batch
+   * @param {THREE.Matrix4[] | null} [partMats=null]
+   */
   const addItem = (mesh, kind, batch, partMats = null) => {
+    /** @type {ScenerySlot} */
     const it = makeScenerySlot(mesh, kind);
     if (partMats) it.partMats = partMats;
     list.push(it);
     batch.slots.push(it);
   };
 
-  for (const [idx, [x, z]] of [
+  /** @type {Array<[number, number]>} */
+  const rigSpots = [
     [0, -72],
     [-16, -158],
     [15, -236],
     [0, -302],
-  ].entries()) {
+  ];
+  for (const [idx, [x, z]] of rigSpots.entries()) {
     const rig = createOffshoreOilRig(mats, idx, { instancedStatic: true });
     rig.scale.setScalar(1.32);
     rig.userData.legSpanX *= 1.32;
@@ -510,8 +602,12 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
 const SL_V = /* glsl */ `attribute vec2 aStreakMeta; uniform float uScrollPhase, uStreakLenScale, uYOff; void main(){ float zH = mod(mod(position.z + uScrollPhase * 1.45, 135.0) + 135.0, 135.0) - 125.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position.x, position.y + uYOff, zH - aStreakMeta.y * aStreakMeta.x * uStreakLenScale, 1.0); }`;
 const SL_F = /* glsl */ `uniform vec3 uColor; uniform float uOpacity; void main(){ gl_FragColor = vec4(uColor, uOpacity); }`;
 
-/** Single-draw-call peripheral slipstream air streaks animated 100% in the vertex shader. */
-export function createSpeedLines(scene, count = 68) {
+/**
+ * Builds single-draw-call peripheral slipstream air streaks animated 100% in the vertex shader.
+ * @param {THREE.Scene} scene
+ * @param {number} [count=68]
+ */
+export function createSpeedLines(scene, count = SPEED_LINE_DEFAULT_COUNT) {
   const [positions, streakMeta] = [new Float32Array(count * 6), new Float32Array(count * 4)];
   for (let i = 0; i < count; i++) {
     const ang = (i * 2.39996) % (Math.PI * 2);

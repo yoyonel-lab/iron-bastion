@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Phase 2 boss AI, barbettes, central beams, Goliath/Mecha-Boa water interactions, and sinking sequences.
+ * @module gameplay/bossSystem
+ */
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic } from '../core/math.js';
 import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
@@ -8,6 +13,16 @@ import { computeSplashProfile } from '../core/waterSurface.js';
 import { resetBoaDeathState, stepBoaDeathCollapse, stepBoaKinematics } from '../physics/boaKinematics.js';
 import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
 
+/** Hit-flash decay duration (s) shared by boss shield generators, barbettes, and core. */
+const HIT_FLASH_DURATION_SEC = 0.09;
+/** Cooldowns (s) between consecutive boss beam ticks and Mecha-Boa body ramming hits. */
+const BEAM_HIT_COOLDOWN_SEC = 0.35;
+const BOA_BODY_HIT_COOLDOWN_SEC = 0.55;
+/** Goliath base airborne hover height in world units. */
+const GOLIATH_BASE_HOVER_Y = 9.8;
+/** Barbette muzzle telegraph window (s) prior to firing. */
+const BARBETTE_TELEGRAPH_WINDOW_SEC = 0.55;
+
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -15,12 +30,14 @@ const _up = new THREE.Vector3(0, 1, 0);
 const SPREAD_ANGLES = [-0.14, 0, 0.14];
 const BOA_BREACH_SEGS = [2, 5, 8, 11, 14];
 const BOA_DEATH_SEGS = [0, 2, 4, 6, 8, 10, 12, 14];
+/** @type {Record<string, { next: string, dur: number, enrageDur: number }>} */
 const BOA_ATK_FLOW = {
   STALK: { next: 'WINDUP', dur: 1.05, enrageDur: 0.88 },
   WINDUP: { next: 'LUNGE', dur: 0.72, enrageDur: 0.62 },
   LUNGE: { next: 'CONSTRICT', dur: 3.4, enrageDur: 3.8 },
   CONSTRICT: { next: 'STALK', dur: 3.4, enrageDur: 2.85 },
 };
+/** @type {Record<number, [string, string]>} */
 const BOSS_INTRO = {
   1: ['IRON COMMANDER', 'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!'],
   2: ['CANYON COMMANDER', 'You made it through Red Canyon! Face the Goliath Crusher!'],
@@ -32,8 +49,24 @@ const setVis = (arr, v) => {
 };
 const stepFlash = (o, dt, amp) => {
   if (o.hitFlash > 0) o.hitFlash = Math.max(0, o.hitFlash - dt);
-  return o.hitFlash > 0 ? 1 + (o.hitFlash / 0.09) * amp : 1;
+  return o.hitFlash > 0 ? 1 + (o.hitFlash / HIT_FLASH_DURATION_SEC) * amp : 1;
 };
+
+/**
+ * Boss combat subsystem public API.
+ * @typedef {Object} BossSystem
+ * @property {(b: Record<string, any>, lvl: number) => void} resetBossSubparts
+ * @property {(lvl: number) => void} pushBossIntroComms
+ * @property {(b: Record<string, any>) => void} resetBossBeam
+ * @property {(dt: number) => void} stepAnchoredBossApproach
+ * @property {(dt: number) => void} stepPhase2Boss
+ */
+
+/**
+ * Creates the Phase 2 boss combat system controlling Bastion, Goliath, and Mecha-Boa encounters.
+ * @param {Record<string, any>} cfg Boss system dependencies (`state`, `kin`, `outbox`, `physicsEngine`, `getActiveBoss`, `getBossBackdrop`, `spawnEnemyBolt`, `spawnFireball`, `damagePlayer`).
+ * @returns {BossSystem}
+ */
 export function createBossSystem(cfg) {
   const { state, kin, outbox, physicsEngine, getActiveBoss, spawnEnemyBolt, spawnFireball, damagePlayer } = cfg;
   const getBossBackdrop = cfg.getBossBackdrop || (() => null);
@@ -90,7 +123,7 @@ export function createBossSystem(cfg) {
       if (!physicsEngine.intersectsBossBeamPlayer(orig, b.beamTarget, b.isSerpentine)) continue;
       damagePlayer.setNext?.('boss_beam', orig);
       damagePlayer(16);
-      b.beamHitCooldown = 0.35;
+      b.beamHitCooldown = BEAM_HIT_COOLDOWN_SEC;
       return;
     }
   }
@@ -104,9 +137,10 @@ export function createBossSystem(cfg) {
     if (b._matricesSynced) bar.group.updateMatrixWorld(true);
     bar.fireCooldown -= dt;
     if (bar.muzzle) {
-      const tele = b.subPhase !== 'SINKING' && bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;
+      const tele =
+        b.subPhase !== 'SINKING' && bar.fireCooldown > 0 && bar.fireCooldown <= BARBETTE_TELEGRAPH_WINDOW_SEC;
       bar.muzzle.visible = tele;
-      if (tele) bar.muzzle.scale.setScalar(0.35 + (1 - bar.fireCooldown / 0.55) * 1.15);
+      if (tele) bar.muzzle.scale.setScalar(0.35 + (1 - bar.fireCooldown / BARBETTE_TELEGRAPH_WINDOW_SEC) * 1.15);
     }
     if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
       bar.fireCooldown = (state.level >= 2 ? 1.35 : 1.85) + nextGameplayRandom(state) * 0.9;
@@ -208,7 +242,7 @@ export function createBossSystem(cfg) {
     b.shutterR.position.x = lerp(b.shutterR.position.x, 3.4, k);
     b.coreSphere.rotation.y += 2.2 * dt;
     if (b.coreHitFlash > 0) b.coreHitFlash = Math.max(0, b.coreHitFlash - dt);
-    b.coreSphere.scale.setScalar(b.coreHitFlash > 0 ? 1 + (b.coreHitFlash / 0.09) * 0.22 : 1);
+    b.coreSphere.scale.setScalar(b.coreHitFlash > 0 ? 1 + (b.coreHitFlash / HIT_FLASH_DURATION_SEC) * 0.22 : 1);
     if ((b.coreFireTimer -= dt) > 0) return;
     b.coreFireTimer = b.isAerial ? 1.2 : 1.55;
     const emitters = b.isSerpentine && b.eyeSockets ? b.eyeSockets : [b.bridgeCoreGroup];
@@ -296,7 +330,7 @@ export function createBossSystem(cfg) {
     const dy = kin.shipPos.y - _vA.y;
     kin.shipVel.x += clamp((dx >= 0 ? 1 : -1) * Math.max(14, Math.abs(dx) * 4.5), -24, 24);
     kin.shipVel.y += clamp((dy >= 0 ? 1 : -1) * Math.max(8, Math.abs(dy) * 3.5), -16, 16);
-    b.bodyHitCooldown = 0.55;
+    b.bodyHitCooldown = BOA_BODY_HIT_COOLDOWN_SEC;
   }
   function stepBossRotors(b, dt) {
     for (let i = 0; i < b.shieldGens.length; i++) {
@@ -328,7 +362,7 @@ export function createBossSystem(cfg) {
   }
   function stepGoliathHover(b, dt) {
     b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
-    b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
+    b.carrierHull.position.y = GOLIATH_BASE_HOVER_Y + Math.cos(state.phaseTimer * 1.1) * 1.0;
     b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
     invalidateBossMatrices(b);
     stepGoliathWaterInteraction(b, dt);

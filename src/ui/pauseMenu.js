@@ -1,3 +1,4 @@
+// @ts-check
 import { blurActiveControl } from '../core/keyBindings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE, getSessionCaps, syncLegacySessionFlags } from '../core/sessionFsm.js';
@@ -10,23 +11,42 @@ import {
   getVisibleDialogControls,
 } from './menuNav.js';
 
+/** Ordered list of Screen 06 Pause/Settings tab identifiers. */
 export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'ship', 'system']);
 
-/** Screen 06 — Pause & Tabbed Settings Modal Controller. */
-export function createPauseMenuController({
-  state,
-  sessionFsm = null,
-  sound = null,
-  doc = globalThis.document,
-  win = globalThis.window,
-  onPauseEnter = () => {},
-  onPauseExit = () => {},
-  onRestartSector = () => {},
-  onAbortMission = () => {},
-  onToggleFullscreen = () => {},
-  onOpenSettings = () => {},
-  onTabChange = () => {},
-} = {}) {
+/**
+ * Screen 06 — Pause & Tabbed Settings Modal Controller.
+ * @param {object} opts Controller dependencies.
+ * @param {any} opts.state Mutable simulation state.
+ * @param {any} [opts.sessionFsm=null] Optional session FSM (`LIVE_PLAY`/`LIVE_PAUSED`/replay).
+ * @param {any} [opts.sound=null] Optional audio controller.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host.
+ * @param {() => void} [opts.onPauseEnter] Hook invoked when entering pause mode.
+ * @param {() => void} [opts.onPauseExit] Hook invoked when leaving pause mode.
+ * @param {() => void} [opts.onRestartSector] Hook invoked on Restart Sector click.
+ * @param {() => void} [opts.onAbortMission] Hook invoked on confirmed Abort/Exit Replay.
+ * @param {() => void} [opts.onToggleFullscreen] Hook invoked on Fullscreen button or `F11`.
+ * @param {() => void} [opts.onOpenSettings] Hook invoked whenever the modal opens.
+ * @param {(open: boolean, activeTab: string) => void} [opts.onTabChange] Hook invoked on tab switch or modal close.
+ * @returns {object} Pause/Settings modal controller API.
+ */
+export function createPauseMenuController(
+  {
+    state,
+    sessionFsm = null,
+    sound = null,
+    doc = globalThis.document,
+    win = globalThis.window,
+    onPauseEnter = () => {},
+    onPauseExit = () => {},
+    onRestartSector = () => {},
+    onAbortMission = () => {},
+    onToggleFullscreen = () => {},
+    onOpenSettings = () => {},
+    onTabChange = () => {},
+  } = /** @type {any} */ ({})
+) {
   const $ = (id) => doc.getElementById(id);
   let open = false,
     mode = 'pause',
@@ -106,7 +126,7 @@ export function createPauseMenuController({
   function selectTab(tabId) {
     if (!PAUSE_TABS.includes(tabId)) return activeTab;
     activeTab = tabId;
-    for (const tab of doc.querySelectorAll('.pause-tab')) {
+    for (const tab of /** @type {Iterable<HTMLElement>} */ (doc.querySelectorAll('.pause-tab'))) {
       const on = tab.dataset.tab === tabId;
       tab.classList.toggle('on', on);
       tab.setAttribute('aria-selected', String(on));
@@ -120,7 +140,7 @@ export function createPauseMenuController({
   function cycleTab(dir) {
     const next = PAUSE_TABS[(PAUSE_TABS.indexOf(activeTab) + dir + PAUSE_TABS.length) % PAUSE_TABS.length];
     selectTab(next);
-    doc.querySelector?.(`.pause-tab[data-tab="${next}"]`)?.focus();
+    /** @type {HTMLElement|null} */ (doc.querySelector?.(`.pause-tab[data-tab="${next}"]`))?.focus();
     return next;
   }
 
@@ -231,7 +251,8 @@ export function createPauseMenuController({
       sound?.setPauseDuck?.(false);
       onPauseExit();
     }
-    if (restoreFocus && returnFocusEl && returnFocusEl !== doc.body) returnFocusEl.focus();
+    if (restoreFocus && returnFocusEl && returnFocusEl !== doc.body)
+      /** @type {HTMLElement} */ (returnFocusEl).focus();
     else blurActiveControl();
     returnFocusEl = null;
     return false;
@@ -253,7 +274,7 @@ export function createPauseMenuController({
     if (!open) openModal(canPauseCurrentState() ? 'pause' : 'settings');
     else selectTab(activeTab);
     const panel = $(`pause-tab-${activeTab}`);
-    const preferred = focusId ? $(focusId) : null;
+    const preferred = /** @type {HTMLButtonElement|null} */ (focusId ? $(focusId) : null);
     const target =
       preferred && !preferred.disabled && !preferred.classList?.contains?.('is-hidden')
         ? preferred
@@ -303,7 +324,7 @@ export function createPauseMenuController({
   }
 
   function bindEvents() {
-    for (const tab of doc.querySelectorAll('.pause-tab'))
+    for (const tab of /** @type {Iterable<HTMLElement>} */ (doc.querySelectorAll('.pause-tab')))
       tab.addEventListener('click', () => selectTab(tab.dataset.tab));
     elBtnResume.addEventListener('click', () => closeModal());
     elBtnRestart.addEventListener('click', () => {
@@ -332,12 +353,12 @@ export function createPauseMenuController({
       sound?.playUiClick?.(620);
       return true;
     }
-    const openDetails = doc
-      .getElementById?.(`pause-tab-${activeTab}`)
-      ?.querySelector?.('details.adv-details[open]');
+    const openDetails = /** @type {HTMLDetailsElement|null} */ (
+      doc.getElementById?.(`pause-tab-${activeTab}`)?.querySelector?.('details.adv-details[open]')
+    );
     if (openDetails) {
       openDetails.open = false;
-      openDetails.querySelector?.('summary')?.focus?.();
+      /** @type {HTMLElement|null} */ (openDetails.querySelector?.('summary'))?.focus?.();
       sound?.playUiClick?.(620);
       return true;
     }
@@ -362,7 +383,7 @@ export function createPauseMenuController({
       open ? stepDialogGamepad(dx, dy, { container: elCard, doc, cycleTab, sound }) : false,
     activateGamepad: () => {
       if (!open) return false;
-      const active = doc?.activeElement || null;
+      const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
       return active && getVisibleDialogControls(elCard, doc).includes(active)
         ? activateDialogControl(active, sound)
         : false;

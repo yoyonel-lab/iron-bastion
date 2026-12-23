@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clipTrianglesByPlaneY, fitMultiObbFromTriangles, fitObbFromPoints } from '../core/obbFitter.js';
 import {
@@ -18,15 +19,44 @@ import {
   roundN,
 } from './hitboxExtractUtils.js';
 
+/**
+ * @typedef {import('./hitboxExtractUtils.js').TriTuple} TriTuple
+ * @typedef {import('./hitboxExtractUtils.js').ObbSpec} ObbSpec
+ * @typedef {import('./enemies.js').EnemyTextures} EnemyTextures
+ * @typedef {Object} EnemyHitboxPartSpec
+ * @property {string} id
+ * @property {'weakpoint' | 'body' | 'limb'} role
+ * @property {number} cx
+ * @property {number} cy
+ * @property {number} cz
+ * @property {number} hx
+ * @property {number} hy
+ * @property {number} hz
+ * @property {number} rx
+ * @property {number} ry
+ * @property {number} rz
+ * @property {number} [detachBit]
+ * @property {number} [wingSide]
+ * @property {number} [pivotX]
+ * @property {number} [pivotY]
+ * @property {number} [pivotZ]
+ * @property {boolean} [spiderLeg]
+ *
+ * @typedef {Object} EnemyHitboxProfile
+ * @property {number} broadRadius Bounding sphere radius (m).
+ * @property {readonly EnemyHitboxPartSpec[]} parts
+ */
+
+const BROAD_RADIUS_PAD_M = 0.25;
+const SPIDER_LEG_SPLIT_Y = 0.52;
+
+/** @param {THREE.Object3D} obj */
 function isSolidEnemyMesh(obj) {
-  if (!obj.isMesh || !obj.visible || !obj.geometry?.attributes?.position) return false;
-  if (obj.userData?.isWake || obj.userData?.isVfx || obj.material?.blending === THREE.AdditiveBlending)
-    return false;
-  return !(
-    obj.material?.transparent &&
-    obj.material?.depthWrite === false &&
-    obj.geometry?.type === 'PlaneGeometry'
-  );
+  const m = /** @type {THREE.Mesh} */ (obj);
+  if (!m.isMesh || !m.visible || !m.geometry?.attributes?.position) return false;
+  const mat = /** @type {THREE.Material | undefined} */ (m.material);
+  if (m.userData?.isWake || m.userData?.isVfx || mat?.blending === THREE.AdditiveBlending) return false;
+  return !(mat?.transparent && mat?.depthWrite === false && m.geometry?.type === 'PlaneGeometry');
 }
 
 function findAnimTag(node, anim) {
@@ -38,8 +68,16 @@ function findAnimTag(node, anim) {
   return '';
 }
 
+/**
+ * @param {THREE.Group} root
+ * @returns {Map<string, TriTuple[]>}
+ */
 function collectEnemyMeshBuckets(root) {
-  const [anim, buckets, tagCache] = [root.userData?.anim || null, new Map(), new Map()];
+  const anim = root.userData?.anim || null;
+  /** @type {Map<string, TriTuple[]>} */
+  const buckets = new Map();
+  /** @type {Map<THREE.Object3D, string>} */
+  const tagCache = new Map();
   collectMeshTriangles(root, isSolidEnemyMesh, (tri, obj, i0) => {
     let tag = tagCache.get(obj);
     if (tag === undefined) tagCache.set(obj, (tag = findAnimTag(obj, anim)));
@@ -52,7 +90,20 @@ function collectEnemyMeshBuckets(root) {
   return buckets;
 }
 
+/**
+ * @param {Map<string, TriTuple[]>} b
+ * @param {string[]} keys
+ * @returns {TriTuple[]}
+ */
 const mergeB = (b, keys) => keys.flatMap((k) => b.get(k) || []);
+
+/**
+ * @param {string} id
+ * @param {'weakpoint' | 'body' | 'limb'} role
+ * @param {ObbSpec} o
+ * @param {Partial<EnemyHitboxPartSpec>} [extra]
+ * @returns {Readonly<EnemyHitboxPartSpec>}
+ */
 const mkPart = (id, role, o, extra) =>
   Object.freeze({
     id,
@@ -69,9 +120,19 @@ const mkPart = (id, role, o, extra) =>
     ...extra,
   });
 const fb = (minHalf, extra) => ({ fitYaw: false, minHalf, ...extra });
+
+/**
+ * @param {Map<string, TriTuple[]>} b
+ * @param {Array<[string, 'weakpoint' | 'body' | 'limb', string | TriTuple[], Record<string, any>, Partial<EnemyHitboxPartSpec>?]>} specs
+ */
 const fitSimple = (b, specs) =>
   specs.map(([id, role, src, opts, extra]) =>
-    mkPart(id, role, fitTriBox(typeof src === 'string' ? b.get(src) : src, opts), extra)
+    mkPart(
+      id,
+      role,
+      /** @type {ObbSpec} */ (fitTriBox(typeof src === 'string' ? b.get(src) || [] : src, opts)),
+      extra
+    )
   );
 const fitMulti = (tris, axis, maxBoxes, ratio, minHalf, extra) =>
   fitMultiObbFromTriangles(tris || [], {
@@ -89,7 +150,7 @@ function computeBroadRadius(parts, buckets) {
   for (const tris of buckets.values())
     for (const t of tris) for (let j = 0; j < 3; j++) maxR = Math.max(maxR, Math.hypot(...t[j]));
   for (const p of parts) maxR = Math.max(maxR, Math.hypot(p.cx, p.cy, p.cz) + Math.hypot(p.hx, p.hy, p.hz));
-  return Math.ceil((maxR + 0.25) * 20) / 20;
+  return Math.ceil((maxR + BROAD_RADIUS_PAD_M) * 20) / 20;
 }
 
 const fitXFoil = (b) =>
@@ -166,9 +227,11 @@ function fitBird(root, b, headId, headZCut) {
     mkPart(
       headId,
       'weakpoint',
-      fitTriBox(
-        filterTris(bodyAll, (_x, _y, z) => z >= headZCut),
-        fb(0.34)
+      /** @type {ObbSpec} */ (
+        fitTriBox(
+          filterTris(bodyAll, (_x, _y, z) => z >= headZCut),
+          fb(0.34)
+        )
       )
     ),
     ...fitMulti(
@@ -190,9 +253,11 @@ function fitPiranha(b) {
     mkPart(
       'jaw_head',
       'weakpoint',
-      fitTriBox(
-        filterTris(headAll, (_x, _y, z) => z >= 0.9),
-        fb(0.4)
+      /** @type {ObbSpec} */ (
+        fitTriBox(
+          filterTris(headAll, (_x, _y, z) => z >= 0.9),
+          fb(0.4)
+        )
       )
     ),
     ...fitMulti(
@@ -212,45 +277,64 @@ function fitPiranha(b) {
 function fitCayman(b) {
   const bodyAll = mergeB(b, ['bit0', 'bit-1']);
   const out = [
-    mkPart('core', 'weakpoint', fitTriBox(b.get('coreSpinner:bit-1'), fb(0.6))),
+    mkPart('core', 'weakpoint', /** @type {ObbSpec} */ (fitTriBox(b.get('coreSpinner:bit-1') || [], fb(0.6)))),
     mkPart(
       'chassis',
       'body',
-      fitObbFromPoints(
-        flattenTris(bodyAll).filter(([, y, z]) => y <= 1 && z <= 1.85),
-        fb(0.4)
+      /** @type {ObbSpec} */ (
+        fitObbFromPoints(
+          flattenTris(bodyAll).filter(([, y, z]) => y <= 1 && z <= 1.85),
+          fb(0.4)
+        )
       )
     ),
     mkPart(
       'mandibles',
       'body',
-      fitTriBox(
-        filterTris(bodyAll, (_x, _y, z) => z > 1.65),
-        fb(0.35)
+      /** @type {ObbSpec} */ (
+        fitTriBox(
+          filterTris(bodyAll, (_x, _y, z) => z > 1.65),
+          fb(0.35)
+        )
       )
     ),
   ];
   for (let i = 0; i < 4; i++) {
     const bit = i + 1;
-    const [lower, upper] = clipTrianglesByPlaneY(b.get(`legsPivot:bit${bit}`) || [], 0.52);
+    const [lower, upper] = clipTrianglesByPlaneY(b.get(`legsPivot:bit${bit}`) || [], SPIDER_LEG_SPLIT_Y);
     out.push(
-      mkPart(`leg_upper_${i}`, 'limb', fitTriBox(upper, { fitYaw: true, fitRoll: true, minHalf: 0.2 }), {
-        detachBit: bit,
-        spiderLeg: true,
-      }),
-      mkPart(`leg_lower_${i}`, 'limb', fitTriBox(lower, { fitYaw: true, fitRoll: true, minHalf: 0.22 }), {
-        detachBit: bit,
-        spiderLeg: true,
-      })
+      mkPart(
+        `leg_upper_${i}`,
+        'limb',
+        /** @type {ObbSpec} */ (fitTriBox(upper, { fitYaw: true, fitRoll: true, minHalf: 0.2 })),
+        {
+          detachBit: bit,
+          spiderLeg: true,
+        }
+      ),
+      mkPart(
+        `leg_lower_${i}`,
+        'limb',
+        /** @type {ObbSpec} */ (fitTriBox(lower, { fitYaw: true, fitRoll: true, minHalf: 0.22 })),
+        {
+          detachBit: bit,
+          spiderLeg: true,
+        }
+      )
     );
   }
   return out;
 }
 
-/** Computes geometry-derived multi-OBB hitbox profiles for ALL 10 enemy classes from live Three.js rigs. */
+/**
+ * Computes geometry-derived multi-OBB hitbox profiles for ALL 10 enemy classes from live Three.js rigs.
+ * @param {EnemyTextures | null} [textures=null]
+ * @returns {Readonly<Record<string, Readonly<EnemyHitboxProfile>>>}
+ */
 export function computeAllEnemyHitboxProfiles(textures = null) {
   const dummy = new THREE.DataTexture(new Uint8Array(64).fill(200), 4, 4);
   const tex = textures || { venomMap: dummy, armorMap: dummy };
+  /** @type {Array<[string, () => THREE.Group, (r: THREE.Group, b: Map<string, TriTuple[]>) => Readonly<EnemyHitboxPartSpec>[]]>} */
   const builders = [
     ['xfoil', () => createXFoilMesh(tex), (_r, b) => fitXFoil(b)],
     ['skimmer', () => createHydroSkimmerMesh(tex), (_r, b) => fitSkimmer(b)],
@@ -263,6 +347,7 @@ export function computeAllEnemyHitboxProfiles(textures = null) {
     ['piranha', () => createPiranhaMesh(tex), (_r, b) => fitPiranha(b)],
     ['cayman', () => createCaymanMesh(tex), (_r, b) => fitCayman(b)],
   ];
+  /** @type {Record<string, Readonly<EnemyHitboxProfile>>} */
   const profiles = {};
   for (const [key, makeMesh, fitFn] of builders) {
     const root = makeMesh();

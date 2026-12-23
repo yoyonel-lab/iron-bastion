@@ -1,8 +1,13 @@
 // @ts-check
 import { SUN_DIR, clamp } from '../core/math.js';
 
+/** Default parallax occlusion mapping (POM) UV displacement depth scale in UV units. */
 export const DEFAULT_POM_SCALE = 0.042;
 
+/**
+ * Single Source of Truth (SSOT) relief/POM fade & LOD parameters shared between GLSL shader injection
+ * and pure JS parity evaluators (`evalRelief*`). Distance fields are in m; `lodRefSize` is in px.
+ */
 export const RELIEF_POM_SPEC = Object.freeze({
   distFadeStartM: 185.0,
   distFadeEndM: 255.0,
@@ -23,40 +28,67 @@ const smoothstep = (e0, e1, x) => {
   return t * t * (3 - 2 * t);
 };
 
-/** Pure JS mirror of `_rLod = log2(min(length(_rDdx), length(_rDdy)) * 512.0 + 1e-6)`. */
+/**
+ * Pure JS mirror of `_rLod = log2(min(length(_rDdx), length(_rDdy)) * 512.0 + 1e-6)`.
+ * @param {number} ddxLen - Screen-space `dFdx(uv)` length.
+ * @param {number} ddyLen - Screen-space `dFdy(uv)` length.
+ * @returns {number}
+ */
 export function evalReliefLod(ddxLen, ddyLen) {
   const ddx = Number.isFinite(ddxLen) ? Math.max(0, ddxLen) : 0;
   const ddy = Number.isFinite(ddyLen) ? Math.max(0, ddyLen) : 0;
   return Math.log2(Math.min(ddx, ddy) * S.lodRefSize + 1e-6);
 }
 
-/** Pure JS mirror of `_rFade = vReliefFade * (1.0 - smoothstep(6.0, 8.0, _rLod))` from `(distM, rLod)`. */
+/**
+ * Pure JS mirror of `_rFade = vReliefFade * (1.0 - smoothstep(6.0, 8.0, _rLod))` from `(distM, rLod)`.
+ * @param {number} distM - Camera distance in m.
+ * @param {number} rLod - Mip LOD value from `evalReliefLod`.
+ * @returns {number} Fade weight in `[0, 1]`.
+ */
 export function evalReliefFadeFromLod(distM, rLod) {
   const d = Number.isFinite(distM) ? Math.max(0, distM) : 0;
   const l = Number.isFinite(rLod) ? rLod : 0;
   return (1 - smoothstep(S.distFadeStartM, S.distFadeEndM, d)) * (1 - smoothstep(S.lodFadeStart, S.lodFadeEnd, l));
 }
 
-/** Pure JS mirror of `_rFade` from view distance `distM` and screen-space UV gradient lengths `(ddxLen, ddyLen)`. */
+/**
+ * Pure JS mirror of `_rFade` from view distance `distM` and screen-space UV gradient lengths `(ddxLen, ddyLen)`.
+ * @param {number} distM - Camera distance in m.
+ * @param {number} ddxLen - Screen-space `dFdx(uv)` length.
+ * @param {number} ddyLen - Screen-space `dFdy(uv)` length.
+ * @returns {number} Fade weight in `[0, 1]`.
+ */
 export function evalReliefFade(distM, ddxLen, ddyLen) {
   return evalReliefFadeFromLod(distM, evalReliefLod(ddxLen, ddyLen));
 }
 
-/** Pure JS mirror of `_sFade = smoothstep(0.05, 0.65, _rFade)` (exact 0 at/below 0.05 -> zero shadow POP). */
+/**
+ * Pure JS mirror of `_sFade = smoothstep(0.05, 0.65, _rFade)` (exact `0` at/below `0.05` -> zero shadow pop).
+ * @param {number} rFade - Relief fade weight in `[0, 1]`.
+ * @returns {number} Self-shadow blend weight in `[0, 1]`.
+ */
 export function evalReliefShadowWeight(rFade) {
   const f = Number.isFinite(rFade) ? rFade : 0;
   return f > S.shadowFadeStart ? smoothstep(S.shadowFadeStart, S.shadowFadeEnd, f) : 0;
 }
 
-/** Pure JS mirror of `_dFade = (1.0 - smoothstep(140.0, 220.0, distM)) * 0.30` with cutoff `0.002`. */
+/**
+ * Pure JS mirror of `_dFade = (1.0 - smoothstep(140.0, 220.0, distM)) * 0.30` with cutoff `0.002`.
+ * @param {number} distM - Camera distance in m.
+ * @returns {number} Micro-detail normal blend weight in `[0, 0.30]`.
+ */
 export function evalReliefDetailFade(distM) {
   const d = Number.isFinite(distM) ? Math.max(0, distM) : 0;
   const f = (1 - smoothstep(S.detailFadeStartM, S.detailFadeEndM, d)) * S.detailStrength;
   return f > S.detailCutoff ? f : 0;
 }
 
+/**
+ * Shared uniform block supplying the world-space directional sun vector (`uReliefSunDir`) for POM self-shadowing.
+ */
 export const SHARED_RELIEF_UNIFORMS = {
-  uReliefSunDir: { value: SUN_DIR.clone() },
+  uReliefSunDir: { value: /* @__PURE__ */ SUN_DIR.clone() },
 };
 
 const RELIEF_FRAG_PARS = `#include <common>
@@ -123,6 +155,17 @@ normal=normalize(tbn*mapN);
 #endif
 #endif`;
 
+/**
+ * Injects parallax occlusion mapping (POM) + self-shadowing into a `MeshStandardMaterial` via `onBeforeCompile`.
+ * Sets `USE_RELIEF` define when `sharedScaleUniform.value > 0.0001` and registers `customProgramCacheKey`.
+ * Note: mutates `material.onBeforeCompile` directly; wrap before `applyAmbientOcclusion`/`applyHorizonDissolve`.
+ * @template {import('three').MeshStandardMaterial} T
+ * @param {T} material - Target PBR material.
+ * @param {import('three').Texture | null} heightMap - R8/grayscale height map sampled in `traceReliefUv`.
+ * @param {{ value: number }} sharedScaleUniform - Global POM scale uniform (`0` disables `USE_RELIEF`).
+ * @param {{ scaleMult?: number, detailNormal?: boolean }} [opts]
+ * @returns {T} The mutated `material`.
+ */
 export function applyReliefMapping(
   material,
   heightMap,

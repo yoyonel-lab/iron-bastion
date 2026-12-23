@@ -1,3 +1,11 @@
+// @ts-check
+/**
+ * Application bootstrap entrypoint: initializes settings, audio/UI chrome, WebGL2 graphics engine,
+ * sector world entities, fixed-timestep simulation runtime, replay/telemetry wiring, and initial mode launch.
+ *
+ * @module main
+ */
+
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
@@ -46,6 +54,15 @@ import {
   wrapSimLifecycle,
 } from './app/gameplayWiring.js';
 
+/**
+ * Synchronizes persisted user graphics settings with the detected GPU profile on boot.
+ *
+ * @param {import('./core/types.js').Settings} settings - Mutable active settings object.
+ * @param {any} settingsStore - Reactive settings store.
+ * @param {import('./core/types.js').GpuProfile | null} gpuProfile - Detected GPU profile.
+ * @param {boolean} hadSavedSettings - Whether persisted user settings existed prior to boot.
+ * @returns {void}
+ */
 function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSettings) {
   if (!gpuProfile) return;
   if (!hadSavedSettings || (settings.gpuProfileId && settings.gpuProfileId !== gpuProfile.id))
@@ -56,6 +73,11 @@ function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSetting
   }
 }
 
+/**
+ * Executes the sequential browser boot sequence from splash display to game/attract launch.
+ *
+ * @returns {Promise<void>}
+ */
 async function boot() {
   const getVersionInfo = initBootUiChrome();
   const splash = createBootSplash();
@@ -147,6 +169,7 @@ async function boot() {
     replayCloudMod,
   });
 
+  /** @type {Record<string, any>} */
   const b = {
     splash,
     urlParams,

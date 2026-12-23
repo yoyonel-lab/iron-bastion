@@ -1,11 +1,25 @@
 // @ts-check
+/**
+ * Dynamic ship environment cubemap reflection system: renders amortized 1-face/frame (or full 6-face)
+ * PMREM-compatible cubemap around the Arwing using `waterReflections.prepareExternalProxyScene`,
+ * plus optional debug cross overlay (mode >= 2) and 3D world cube (mode == 3).
+ *
+ * @module graphics/shipReflections
+ */
+
 import * as THREE from 'three';
 import { resolveShipReflectionBudget } from '../core/gpuBudgets.js';
 import { getStateCaps } from '../core/gameFsm.js';
 
-const _probePos = new THREE.Vector3();
-const _savedViewport = new THREE.Vector4();
-const _savedScissor = new THREE.Vector4();
+const PROBE_HEIGHT_OFFSET_M = 0.35;
+const CUBE_CLIP_NEAR_M = 0.4;
+const CUBE_CLIP_FAR_M = 520;
+const DEBUG_WORLD_CUBE_SIZE_M = 7.4;
+const MAX_DEBUG_MODE = 3;
+
+const _probePos = /* @__PURE__ */ new THREE.Vector3();
+const _savedViewport = /* @__PURE__ */ new THREE.Vector4();
+const _savedScissor = /* @__PURE__ */ new THREE.Vector4();
 const CUBE_TONEMAP = `vec3 cR=uHasCube>0.5?textureLod(uCubeMap,normalize(dir),0.0).rgb:vec3(0.08,0.12,0.18);cR=pow(clamp(cR/(vec3(1.0)+cR),0.0,1.0),vec3(1.0/2.2));`;
 const CUBE_CROSS_VERT = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`;
 const CUBE_CROSS_FRAG = `uniform samplerCube uCubeMap;uniform float uHasCube;varying vec2 vUv;void main(){float cx=vUv.x*4.0,cy=(1.0-vUv.y)*3.0;int col=int(floor(cx)),row=int(floor(cy));vec2 f=vec2(fract(cx),fract(cy))*2.0-1.0;bool ok=true;vec3 dir=vec3(0.0,1.0,0.0);if(row==0&&col==1)dir=vec3(f.x,1.0,f.y);else if(row==1&&col==0)dir=vec3(-1.0,-f.y,f.x);else if(row==1&&col==1)dir=vec3(f.x,-f.y,1.0);else if(row==1&&col==2)dir=vec3(1.0,-f.y,-f.x);else if(row==1&&col==3)dir=vec3(-f.x,-f.y,-1.0);else if(row==2&&col==1)dir=vec3(f.x,-1.0,-f.y);else ok=false;if(!ok){gl_FragColor=vec4(0.04,0.07,0.12,0.45);return;}if(max(abs(f.x),abs(f.y))>0.96){gl_FragColor=vec4(0.22,0.74,0.97,0.95);return;}${CUBE_TONEMAP}gl_FragColor=vec4(cR,1.0);}`;
@@ -31,7 +45,7 @@ function createDebugCrossOverlay() {
 }
 
 function createDebugWorldCube(targetScene) {
-  const geo = new THREE.BoxGeometry(7.4, 7.4, 7.4);
+  const geo = new THREE.BoxGeometry(DEBUG_WORLD_CUBE_SIZE_M, DEBUG_WORLD_CUBE_SIZE_M, DEBUG_WORLD_CUBE_SIZE_M);
   const edgeGeo = new THREE.EdgesGeometry(geo);
   geo.deleteAttribute('normal');
   geo.deleteAttribute('uv');
@@ -66,6 +80,12 @@ function createDebugWorldCube(targetScene) {
   return { group, geo, mat, edgeGeo, wireMat, uniforms };
 }
 
+/**
+ * Computes PMREM mipmap descriptor dimensions (`width`, `height`) down to 2x2 from base face size (`px`).
+ *
+ * @param {number} size - Cubemap base face dimension in pixels (`px`, clamped >= 8).
+ * @returns {Array<{ width: number, height: number }>} Mip descriptor array in descending LOD order.
+ */
 export function buildCubeMipDescriptors(size) {
   const s = Math.max(8, size | 0);
   const levels = Math.max(2, Math.floor(Math.log2(s)));
@@ -79,6 +99,29 @@ const canUseHalfFloatCube = (r) => Boolean(r?.extensions?.has?.('EXT_color_buffe
 const estimateCubeVramKB = (size, hf) =>
   !size ? 0 : Math.round((Math.round(size * size * 6 * (hf ? 8 : 4) * (4 / 3)) + size * size * 24) / 1024);
 
+/**
+ * Creates the Arwing dynamic cubemap reflection system with amortized face capture and debug inspectors.
+ *
+ * @param {{
+ *   renderer: any,
+ *   scene?: THREE.Scene | null,
+ *   waterReflections?: any,
+ *   settings?: import('../core/types.js').Settings | Record<string, any> | null,
+ * }} opts - Renderer, main scene, planar reflection proxy provider, and active settings.
+ * @returns {{
+ *   syncSettings: (cfg: any) => void,
+ *   bindArwing: (arwing: any) => boolean,
+ *   setDebug: (mode: number | string) => void,
+ *   setDeferredCapture: (frames?: number) => void,
+ *   getDebugMode: () => number,
+ *   renderDebugOverlay: (rend?: any) => void,
+ *   update: (args: { state: any, arwing?: any, forceFull?: boolean, matrixFrameId?: number }) => void,
+ *   dispose: () => void,
+ *   getStats: () => Record<string, any>,
+ *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLCubeRenderTarget, role: string }>,
+ *   getDebugState: () => Record<string, any>,
+ * }} Ship reflection controller.
+ */
 export function createShipReflectionSystem({ renderer, scene = null, waterReflections = null, settings = null }) {
   let activeSpec = resolveShipReflectionBudget(settings);
   let cubeRT = null;
@@ -146,7 +189,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     cubeRT.texture.name = 'ship_refl_cube';
     cubeRT.texture.colorSpace = THREE.LinearSRGBColorSpace;
     cubeRT.texture.mipmapsAutoUpdate = false;
-    cubeCam = new THREE.CubeCamera(0.4, 520, cubeRT);
+    cubeCam = new THREE.CubeCamera(CUBE_CLIP_NEAR_M, CUBE_CLIP_FAR_M, cubeRT);
     cubeCam.coordinateSystem = renderer?.coordinateSystem ?? THREE.WebGLCoordinateSystem;
     cubeCam.updateCoordinateSystem();
     nextFace = framesSinceFace = 0;
@@ -186,7 +229,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     if (!(matrixFrameId > 0 && arwing?.shipRoot?.userData?._matrixFrameId === matrixFrameId))
       node.updateMatrixWorld(true);
     _probePos.setFromMatrixPosition(node.matrixWorld);
-    _probePos.y += 0.35;
+    _probePos.y += PROBE_HEIGHT_OFFSET_M;
     return true;
   }
 
@@ -326,7 +369,10 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     syncSettings,
     bindArwing,
     setDebug: (mode) => {
-      debugMode = stats.debug = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+      debugMode = stats.debug = Math.max(
+        0,
+        Math.min(MAX_DEBUG_MODE, Number.parseInt(/** @type {any} */ (mode), 10) || 0)
+      );
       boundArwing?.setReflectionDebug?.(debugMode >= 1);
       syncDebugWorldCube(boundArwing);
     },

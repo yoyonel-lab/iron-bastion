@@ -1,11 +1,14 @@
+// @ts-check
 import { deriveReplaySurfaceAlphas } from '../core/settingsSpecs.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 import { clampReplayOpacity } from './replaySettingsMenu.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Ordered sector jump button levels rendered in the replay deck. */
 export const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round' };
 
+/** @type {Record<string, [string, ...Array<[string, Record<string, string>]>]>} */
 const ICON_SPECS = {
   play: ['▶', ['polygon', { points: '4,2.5 13.5,8 4,13.5', fill: 'currentColor' }]],
   pause: [
@@ -79,6 +82,16 @@ const AUDIO_BTN_STYLES = {
   running: ['volumeOn', 'Mute replay audio', 'rgba(87,230,255,0.42)', '#7de3ff'],
 };
 
+/**
+ * Creates a DOM element with optional id, inline `cssText`, and initial `textContent`.
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {Document} doc DOM document.
+ * @param {K} tag HTML tag name.
+ * @param {string} id Element id (empty to omit).
+ * @param {string} css Inline CSS string (`px` units).
+ * @param {string} [text=''] Initial text content.
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 export const mk = (doc, tag, id, css, text = '') => {
   const n = doc.createElement(tag);
   if (id) n.id = id;
@@ -87,26 +100,36 @@ export const mk = (doc, tag, id, css, text = '') => {
   return n;
 };
 
+/**
+ * Replaces button contents with an inline SVG icon (falling back to Unicode glyph in headless mocks).
+ * @param {Document} doc DOM document.
+ * @param {HTMLElement} btn Target button element.
+ * @param {string} iconKey Icon key from `ICON_SPECS`.
+ * @param {number} [size=14] Icon viewport width/height in pixels.
+ * @returns {void}
+ */
 export function setButtonIcon(doc, btn, iconKey, size = 14) {
   const spec = ICON_SPECS[iconKey];
   if (!spec) return;
   if (btn.dataset) btn.dataset.icon = iconKey;
   if (typeof doc.createElementNS !== 'function' || typeof btn.replaceChildren !== 'function') {
-    btn.textContent = spec[0];
+    btn.textContent = /** @type {string} */ (spec[0]);
     return;
   }
   const svg = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of [
+  /** @type {ReadonlyArray<[string, string|number]>} */
+  const svgAttrs = [
     ['viewBox', '0 0 16 16'],
     ['width', size],
     ['height', size],
     ['aria-hidden', 'true'],
-  ]) {
+  ];
+  for (const [k, v] of svgAttrs) {
     svg.setAttribute(k, String(v));
   }
   svg.style.display = 'block';
   for (let i = 1; i < spec.length; i++) {
-    const [tag, attrs] = spec[i];
+    const [tag, attrs] = /** @type {[string, Record<string, string>]} */ (spec[i]);
     const node = doc.createElementNS(SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     svg.appendChild(node);
@@ -114,6 +137,19 @@ export function setButtonIcon(doc, btn, iconKey, size = 14) {
   btn.replaceChildren(svg);
 }
 
+/**
+ * Builds a translucent replay deck button with consistent styling and auto-blur on click.
+ * @param {Document} doc DOM document.
+ * @param {object} spec Button configuration.
+ * @param {string} [spec.id=''] Element id.
+ * @param {string} [spec.label=''] Text label when `icon` is omitted.
+ * @param {string|null} [spec.icon=null] Icon key from `ICON_SPECS`.
+ * @param {string} [spec.title=''] Tooltip and `aria-label`.
+ * @param {boolean} [spec.primary=false] Uses larger primary button dimensions when true.
+ * @param {number} [spec.size=14] Icon size in pixels.
+ * @param {() => void} onClick Click handler.
+ * @returns {HTMLButtonElement}
+ */
 export function makeDeckBtn(
   doc,
   { id = '', label = '', icon = null, title = '', primary = false, size = 14 },
@@ -154,17 +190,36 @@ const makeDivider = (doc) => {
   return sep;
 };
 
+/**
+ * Applies active/warm-accent border, background, and text colors to a replay deck button.
+ * @param {HTMLElement} btn Target button.
+ * @param {boolean} active Active highlight state.
+ * @param {boolean} [warmAccent=false] Cached-checkpoint green accent when inactive.
+ * @returns {void}
+ */
 export function styleBtnActive(btn, active, warmAccent = false) {
   btn.style.borderColor = active ? '#57e6ff' : warmAccent ? 'rgba(68,245,154,0.68)' : 'rgba(87,230,255,0.28)';
   btn.style.background = active ? 'rgba(26,74,98,0.72)' : 'rgba(12,24,38,var(--replay-btn-alpha,0.32))';
   btn.style.color = active ? '#ffffff' : warmAccent ? '#9ffad0' : '#eaf4ff';
 }
 
+/**
+ * Formats simulation tick count into `MM:SS` at `tickHz` (default 60 Hz).
+ * @param {number} ticks Elapsed tick count.
+ * @param {number} [tickHz=60] Simulation tick rate in Hz.
+ * @returns {string}
+ */
 export function formatReplayTime(ticks, tickHz = 60) {
   const totalSec = Math.max(0, Math.floor((Number(ticks) || 0) / (tickHz > 0 ? tickHz : 60)));
   return `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
 }
 
+/**
+ * Formats the BGM audio/sync telemetry line displayed below the replay deck controls.
+ * @param {any} bgm BGM state snapshot from audio engine.
+ * @param {boolean} paused Whether replay playback is paused.
+ * @returns {string}
+ */
 export function formatReplayAudioBadge(bgm, paused) {
   if (!bgm) return 'BGM --';
   const base = `BGM ${bgm.trackKey || 'idle'} · sim ${Number.isFinite(bgm.songTimeSec) ? `${bgm.songTimeSec.toFixed(2)}s` : '--'}`;
@@ -177,6 +232,16 @@ export function formatReplayAudioBadge(bgm, paused) {
   return `${base} · ctx ${ctxStr} · Δ ${drift} · ${r}`;
 }
 
+/**
+ * Creates the replay timeline scrubber row (`00:00` — range input — `00:00`).
+ * @param {Document} doc DOM document.
+ * @param {object} opts Timeline callbacks.
+ * @param {() => void} opts.unlockAudio Unlocks suspended WebAudio context on user scrub.
+ * @param {any} opts.controller Replay playback controller exposing `seekToTick`.
+ * @param {(active: boolean, previewTick: number) => void} opts.onScrubStateChange Scrub state notifier.
+ * @param {() => void} opts.onSync Deck sync callback.
+ * @returns {{ row: HTMLDivElement, curTimeEl: HTMLSpanElement, scrubber: HTMLInputElement, totalTimeEl: HTMLSpanElement }}
+ */
 export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateChange, onSync }) {
   const row = mk(doc, 'div', 'replay-timeline-row', 'display:flex;align-items:center;gap:7px;width:100%;');
   const curTimeEl = mk(
@@ -214,6 +279,17 @@ export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateCh
   return { row, curTimeEl, scrubber, totalTimeEl };
 }
 
+/**
+ * Synchronizes scrubber bounds/value, time readouts, and sector jump button highlights with current timeline state.
+ * @param {{ curTimeEl: HTMLElement, scrubber: HTMLInputElement, totalTimeEl: HTMLElement }|null} tl Timeline row refs.
+ * @param {HTMLElement[]} sectorBtns Sector S1..S3 jump buttons.
+ * @param {HTMLElement|null} prevBtn Previous sector button.
+ * @param {HTMLElement|null} nextBtn Next sector button.
+ * @param {any} timeline Active replay timeline snapshot.
+ * @param {boolean} isScrubbing True while user is dragging the scrubber.
+ * @param {number} scrubPreviewTick Preview tick position while scrubbing.
+ * @returns {void}
+ */
 export function syncTimelineRow(tl, sectorBtns, prevBtn, nextBtn, timeline, isScrubbing, scrubPreviewTick) {
   if (!tl || !timeline) return;
   const totalTicks = Math.max(0, timeline.totalTicks || 0);
@@ -238,6 +314,14 @@ export function syncTimelineRow(tl, sectorBtns, prevBtn, nextBtn, timeline, isSc
   if (nextBtn) nextBtn.style.opacity = curLvl < maxLvl ? '1' : '0.45';
 }
 
+/**
+ * Updates the replay deck speaker button icon, tooltip, and color state.
+ * @param {Document} doc DOM document.
+ * @param {HTMLElement} audioBtn Target speaker button.
+ * @param {any} bgm BGM state snapshot.
+ * @param {any} audio Audio controller.
+ * @returns {void}
+ */
 export function syncAudioButton(doc, audioBtn, bgm, audio) {
   const locked = bgm?.audioCtxState !== 'running';
   const key = locked ? 'locked' : audio?.isMuted?.() && !audio?.isBgmEnabled?.() ? 'muted' : 'running';
@@ -252,6 +336,18 @@ export function syncAudioButton(doc, audioBtn, bgm, audio) {
   audioBtn.style.color = color;
 }
 
+/**
+ * Builds the left transport button cluster (Play/Pause, Prev/Next sector, Stop/Exit, Restart, S1..S3).
+ * @param {Document} doc DOM document.
+ * @param {object} opts Transport callbacks.
+ * @param {any} opts.controller Replay playback controller.
+ * @param {() => void} opts.onTogglePause Play/Pause click handler.
+ * @param {(delta: number) => void} opts.onJumpSector Sector step handler (`-1` or `+1`).
+ * @param {(() => void)|null} opts.onExit Stop & Exit callback.
+ * @param {() => void} opts.onRestart Restart from `00:00` callback.
+ * @param {() => void} opts.onSync Deck sync callback.
+ * @returns {{ group: HTMLDivElement, pauseBtn: HTMLButtonElement, prevSectorBtn: HTMLButtonElement|null, exitBtn: HTMLButtonElement|null, nextSectorBtn: HTMLButtonElement|null, restartBtn: HTMLButtonElement, sectorBtns: HTMLButtonElement[] }}
+ */
 export function createTransportGroup(doc, { controller, onTogglePause, onJumpSector, onExit, onRestart, onSync }) {
   const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;');
   const pauseBtn = makeDeckBtn(
@@ -299,6 +395,19 @@ export function createTransportGroup(doc, { controller, onTogglePause, onJumpSec
   return { group, pauseBtn, prevSectorBtn, exitBtn, nextSectorBtn, restartBtn, sectorBtns };
 }
 
+/**
+ * Builds the right utility cluster (speed pill, settings gear, `.ibr2` export/import, audio toggle).
+ * @param {Document} doc DOM document.
+ * @param {object} opts Utility callbacks.
+ * @param {any} opts.controller Replay playback controller.
+ * @param {() => void} opts.unlockAudio Unlocks suspended WebAudio context.
+ * @param {() => void} opts.onAudioClick Audio toggle click handler.
+ * @param {() => void} opts.onSpeedPillClick Speed pill click handler.
+ * @param {() => void} opts.onSettingsClick Settings gear click handler.
+ * @param {(msg: string, ms?: number) => void} opts.showNotice Status banner notifier.
+ * @param {() => void} opts.onSync Deck sync callback.
+ * @returns {{ group: HTMLDivElement, speedPillBtn: HTMLButtonElement, settingsBtn: HTMLButtonElement, exportBtn: HTMLButtonElement|null, importBtn: HTMLButtonElement|null, audioBtn: HTMLButtonElement }}
+ */
 export function createRightUtilityGroup(
   doc,
   { controller, unlockAudio, onAudioClick, onSpeedPillClick, onSettingsClick, showNotice, onSync }
@@ -346,7 +455,7 @@ export function createRightUtilityGroup(
       onError: () => showNotice('Could not read file'),
     });
     importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
-      importInput.click?.()
+      /** @type {HTMLInputElement} */ (importInput).click?.()
     );
     for (const c of [exportBtn, importBtn, importInput]) group.appendChild(c);
   }
@@ -359,6 +468,12 @@ export function createRightUtilityGroup(
   return { group, speedPillBtn, settingsBtn, exportBtn, importBtn, audioBtn };
 }
 
+/**
+ * Applies `--replay-bg-alpha`, `--replay-btn-alpha`, and `--replay-popover-alpha` CSS variables to `:root`.
+ * @param {Document|null|undefined} doc DOM document.
+ * @param {number} opacity Replay surface opacity (`0..0.95`).
+ * @returns {void}
+ */
 export function applyReplayOpacityVars(doc, opacity) {
   const rs = doc?.documentElement?.style;
   if (!rs?.setProperty) return;

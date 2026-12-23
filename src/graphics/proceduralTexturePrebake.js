@@ -9,8 +9,13 @@ import {
   decodeIbtxPack,
 } from './proceduralTextureSpecs.js';
 
+const DEFAULT_PREBAKE_TIMEOUT_MS = 200;
 const bitmapCache = new Map();
 
+/**
+ * Clears the module-level pre-baked procedural texture `Promise` cache (primarily for tests/reloads).
+ * @returns {void}
+ */
 export function clearPrebakedProceduralTextureCache() {
   bitmapCache.clear();
 }
@@ -43,6 +48,18 @@ async function decodePackBuffer(buf, wave, decodeBitmap) {
   return map;
 }
 
+/**
+ * Fetches and decodes an `.ibtx` pre-baked procedural texture pack for `(size, wave)`, deduplicating
+ * concurrent requests in `bitmapCache`. Returns `null` if `size` is unsupported or decoding APIs are unavailable.
+ * @param {number} size - Target procedural texture dimension in px (`128 | 256`).
+ * @param {number} [wave=1] - Boot wave (`1` = boot critical, `2` = deferred Sector 3).
+ * @param {{
+ *   baseUrl?: string,
+ *   fetchImpl?: typeof globalThis.fetch,
+ *   decodeBitmap?: ((blob: Blob | Uint8Array, opts: { flipY: boolean }) => Promise<ImageBitmap | null>) | null,
+ * }} [opts]
+ * @returns {Promise<Map<string, { spec: any, bitmap: ImageBitmap }>> | null}
+ */
 export function prefetchPrebakedProceduralWave(
   size,
   wave = 1,
@@ -111,8 +128,6 @@ function raceWithTimeout(promise, timeoutMs) {
  * window reference once consumed so `ImageBitmap` handles become GC-eligible after WebGL upload.
  * Design tradeoff: bounded `timeoutMs` (200 ms) avoids post-material texture swaps / shader rebinds; on
  * slow networks exceeding the budget, the Option C 0-GC procedural fallback runs deterministically.
- */
-/**
  * @param {{
  *   size?: number,
  *   wave?: number,
@@ -122,11 +137,12 @@ function raceWithTimeout(promise, timeoutMs) {
  *   decodeBitmap?: any,
  *   win?: import('../core/types.js').WindowExtended,
  * }} [opts]
+ * @returns {Promise<Record<string, any> | null>}
  */
 export async function loadPrebakedProceduralTextures({
   size = 256,
   wave = 1,
-  timeoutMs = 200,
+  timeoutMs = DEFAULT_PREBAKE_TIMEOUT_MS,
   baseUrl = PROC_TEX_BASE_URL,
   fetchImpl = globalThis.fetch,
   decodeBitmap = null,

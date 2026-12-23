@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Combat orchestrator composing VFX, debris, player damage, projectiles, enemies, and G-Rings.
+ * @module gameplay/combatSystem
+ */
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { nextGameplayRandom } from '../core/rng.js';
@@ -12,12 +17,70 @@ import { createCombatDebris, anchorWorld } from './combatDebris.js';
 import { createCombatPlayerDamage } from './combatPlayerDamage.js';
 import { createCombatProjectiles } from './combatProjectiles.js';
 
+/** Nova bomb enemy/boss damage and forward Z range. */
+const NOVA_BOMB_ENEMY_DAMAGE = 120;
+const NOVA_BOMB_BOSS_DAMAGE = 55;
+const NOVA_BOMB_MIN_Z = -160;
+/** Enemy active-screen bounds and minimum firing distance from player. */
+const ENEMY_SCREEN_MIN_Z = -155;
+const ENEMY_SCREEN_MAX_Z = -2;
+const ENEMY_SCREEN_HALF_X = 30;
+const ENEMY_FIRE_MAX_Z = -12;
+const ENEMY_RAM_DAMAGE = 18;
+/** Corridor rear despawn Z limit for enemies and G-Rings. */
+const CORRIDOR_EXIT_Z = 14;
+/** G-Ring collection score, shield heal, and visual rotation rate (rad/s). */
+const RING_SCORE_VAL = 500;
+const RING_SHIELD_RESTORE = 28;
+const RING_ROTATION_SPEED = 2.2;
+const RING_SCREEN_MIN_Z = -165;
+
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
 const _vVel = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _qStep = new THREE.Quaternion();
 
+/**
+ * Combat system public API.
+ * @typedef {Object} CombatSystem
+ * @property {() => void} resetInternalState
+ * @property {() => number} getDamageVfxTimer
+ * @property {(val: number) => void} setDamageVfxTimer
+ * @property {(h: Record<string, any>) => void} bindCollisionHooks
+ * @property {import('./combatVfx.js').CombatVfx['spawnFireball']} spawnFireball
+ * @property {import('./combatVfx.js').CombatVfx['spawnRicochet']} spawnRicochet
+ * @property {(kind: string, startX: number, startY: number, startZ: number, patternOffset?: number, pattern?: string) => void} spawnEnemy
+ * @property {(x: number, y: number, z: number, isUpgrade?: boolean) => void} spawnRing
+ * @property {() => void} spawnPlayerLaser
+ * @property {(targetObj: Record<string, any> | null) => void} spawnHomingBolt
+ * @property {() => void} releaseHomingLock
+ * @property {(fromPos: THREE.Vector3, dirVec: THREE.Vector3, speed?: number, silent?: boolean) => void} spawnEnemyBolt
+ * @property {() => void} triggerNovaBomb
+ * @property {import('./combatPlayerDamage.js').DamagePlayerFn} damagePlayer
+ * @property {import('./combatPlayerDamage.js').CombatPlayerDamage['damageShipPart']} damageShipPart
+ * @property {import('./combatPlayerDamage.js').CombatPlayerDamage['repairShipPartsAction']} repairShipPartsAction
+ * @property {() => void} explodeRemainingShipParts
+ * @property {import('./combatDebris.js').CombatDebris['spawnShearedEnemyParts']} spawnShearedEnemyParts
+ * @property {import('./combatDebris.js').CombatDebris['spawnBossSubpartDebris']} spawnBossSubpartDebris
+ * @property {(e: Record<string, any>, hitSide?: number) => void} startEnemyAgony
+ * @property {(pool: Record<string, any>, e: Record<string, any>, cause?: string) => void} detonateEnemy
+ * @property {(e: Record<string, any>, partId: string, dmg?: number) => string[]} damageEnemyPart
+ * @property {(e: Record<string, any>, mode?: string) => boolean} shatterEnemy
+ * @property {(dt: number) => void} stepWeaponsAndLock
+ * @property {(dt: number) => void} stepEnemies
+ * @property {(dt: number) => void} stepRings
+ * @property {(dt: number) => void} stepProjectiles
+ * @property {(dt: number) => void} stepFireballs
+ * @property {(dt: number) => void} stepDebris
+ * @property {(dt: number) => void} stepAirframeDamageVfx
+ */
+
+/**
+ * Instantiates the combat system bridging enemy/ring pools, weapons, debris, and player damage.
+ * @param {Record<string, any>} cfg Simulation dependencies (`state`, `kin`, `fsm`, `arenas`, `outbox`, `physicsEngine`, `getActiveBoss`, `getWaterfallFloorY`, `settings`).
+ * @returns {CombatSystem}
+ */
 export function createCombatSystem(cfg) {
   const {
     state,
@@ -72,7 +135,7 @@ export function createCombatSystem(cfg) {
     e.pattern = pattern;
     e.fleeing = false;
     e.fireTimer = 0.85 + nextGameplayRandom(state) * 0.9;
-    e.inScreen = startZ >= -155 && startZ <= -2;
+    e.inScreen = startZ >= ENEMY_SCREEN_MIN_Z && startZ <= ENEMY_SCREEN_MAX_Z;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
     if (state.runStats) state.runStats.enemiesSpawned++;
   }
@@ -82,7 +145,7 @@ export function createCombatSystem(cfg) {
     copyPos(r, _vA.set(x, y, z));
     r.mesh.rotation.z = r.age = 0;
     r.mesh.visible = r.spawnIngress = true;
-    r.inScreen = z >= -170 && z <= 14;
+    r.inScreen = z >= -170 && z <= CORRIDOR_EXIT_Z;
     r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
     if (state.runStats) state.runStats.ringsSpawned++;
   }
@@ -169,7 +232,7 @@ export function createCombatSystem(cfg) {
   function novaPool(pool) {
     for (let i = pool.activeCount - 1; i >= 0; i--) {
       const e = pool.slots[pool.activeIndices[i]];
-      if (e.dying || e.currPos.z <= -160 || (e.hp -= 120) > 0) continue;
+      if (e.dying || e.currPos.z <= NOVA_BOMB_MIN_Z || (e.hp -= NOVA_BOMB_ENEMY_DAMAGE) > 0) continue;
       state.score += e.scoreVal;
       outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
       if (state.runStats) state.runStats.enemiesKilled++;
@@ -190,7 +253,7 @@ export function createCombatSystem(cfg) {
       if (!p.fromPlayer) projectilePool.releaseSlotIndex(p.poolIdx);
     }
     for (let pi = 0; pi < enemyPoolList.length; pi++) novaPool(enemyPoolList[pi]);
-    if (caps.bossVulnerable && getActiveBoss().root.visible) damageBossArea(55);
+    if (caps.bossVulnerable && getActiveBoss().root.visible) damageBossArea(NOVA_BOMB_BOSS_DAMAGE);
   }
 
   function stepDyingEnemy(pool, e, dt) {
@@ -229,23 +292,26 @@ export function createCombatSystem(cfg) {
     if (e.fleeing) {
       e.currPos.z += Math.max(state.worldSpeed * 1.8, 120) * dt;
       e.currPos.y += 14 * dt;
-      e.inScreen = e.currPos.z >= -155 && e.currPos.z <= -2;
-      if (e.currPos.z > 14) pool.releaseSlotIndex(e.poolIdx);
+      e.inScreen = e.currPos.z >= ENEMY_SCREEN_MIN_Z && e.currPos.z <= ENEMY_SCREEN_MAX_Z;
+      if (e.currPos.z > CORRIDOR_EXIT_Z) pool.releaseSlotIndex(e.poolIdx);
       return;
     }
     stepAliveEnemyKinematics(e, dt);
-    const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 30;
+    const inScr =
+      e.currPos.z >= ENEMY_SCREEN_MIN_Z &&
+      e.currPos.z <= ENEMY_SCREEN_MAX_Z &&
+      Math.abs(e.currPos.x) <= ENEMY_SCREEN_HALF_X;
     e.inScreen = inScr;
     e.lifeState = inScr ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
-    if ((e.fireTimer -= dt) <= 0 && inScr && e.currPos.z < -12) {
+    if ((e.fireTimer -= dt) <= 0 && inScr && e.currPos.z < ENEMY_FIRE_MAX_Z) {
       PAT.fireEnemyAttack(e, kin.shipPos, proj.spawnEnemyBolt);
       if (e.fireRateMul && e.fireRateMul !== 1) e.fireTimer *= e.fireRateMul;
     }
     if (physicsEngine.intersectsEnemyPlayer(e)) {
       playerDmg.damagePlayer.setNext('enemy', e.currPos);
-      playerDmg.damagePlayer(18);
+      playerDmg.damagePlayer(ENEMY_RAM_DAMAGE);
       detonateEnemy(pool, e, 'ram');
-    } else if (e.currPos.z > 14) pool.releaseSlotIndex(e.poolIdx);
+    } else if (e.currPos.z > CORRIDOR_EXIT_Z) pool.releaseSlotIndex(e.poolIdx);
   }
 
   function stepEnemies(dt) {
@@ -261,10 +327,10 @@ export function createCombatSystem(cfg) {
     const ry = r.currPos.y;
     const rz = r.currPos.z;
     pool.releaseSlotIndex(r.poolIdx);
-    state.score += 500;
-    outbox.emit(SIM_EVENT.SCORE_POP, 500, rx, ry + 1.8, rz);
+    state.score += RING_SCORE_VAL;
+    outbox.emit(SIM_EVENT.SCORE_POP, RING_SCORE_VAL, rx, ry + 1.8, rz);
     if (state.runStats) state.runStats.ringsCollected++;
-    state.shield = Math.min(100, state.shield + 28);
+    state.shield = Math.min(100, state.shield + RING_SHIELD_RESTORE);
     const repaired = playerDmg.repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);
     outbox.emit(SIM_EVENT.VFX_RING_COLLECT, rx, ry, rz, isUpg ? 1 : 0, '', '', '', repaired.length);
     if (!isUpg || state.weaponTier >= 3) {
@@ -288,11 +354,11 @@ export function createCombatSystem(cfg) {
         const r = pool.slots[pool.activeIndices[i]];
         r.age = (r.age || 0) + dt;
         r.currPos.z += state.worldSpeed * dt;
-        r.mesh.rotation.z += 2.2 * dt;
-        r.inScreen = r.currPos.z >= -165 && r.currPos.z <= 14;
+        r.mesh.rotation.z += RING_ROTATION_SPEED * dt;
+        r.inScreen = r.currPos.z >= RING_SCREEN_MIN_Z && r.currPos.z <= CORRIDOR_EXIT_Z;
         r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
         if (!state.dying && !state.ended && physicsEngine.intersectsRingPlayer(r)) collectGRing(pool, r);
-        else if (r.currPos.z > 14) pool.releaseSlotIndex(r.poolIdx);
+        else if (r.currPos.z > CORRIDOR_EXIT_Z) pool.releaseSlotIndex(r.poolIdx);
       }
     }
   }

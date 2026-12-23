@@ -1,3 +1,5 @@
+// @ts-check
+/** Multi-sector MIDI BGM sequencer, simTime sync, crossfade, score cache, and logical snapshots. */
 import { clamp } from '../core/math.js';
 import { BGM_SCORE_KEYS } from './bgmRegistry.js';
 import {
@@ -8,8 +10,36 @@ import {
   wrapCircularDrift,
 } from './audioSynthPrimitives.js';
 
-/** Multi-sector MIDI BGM sequencer, simTime sync, crossfade, score cache, and logical snapshots. */
+/** @typedef {import('./audioSynthPrimitives.js').SoundEngineContext} SoundEngineContext */
+/** @typedef {import('./audioSynthPrimitives.js').BgmScoreState} BgmScoreState */
+/** @typedef {import('./audioSynthPrimitives.js').BgmLogicalState} BgmLogicalState */
+/** @typedef {import('./audioSynthPrimitives.js').BgmTrackMix} BgmTrackMix */
+/** @typedef {import('./midiParser.js').MidiScore} MidiScore */
+
+const SIM_SPEED_MIN = 0.05;
+const SIM_SPEED_MAX = 8;
+const FAST_FORWARD_MUTE_THRESHOLD = 2.001;
+const BGM_EQ_DB_LIMIT = 12;
+const BGM_PAN_CLAMP = 0.95;
+const BGM_LOOKAHEAD_MIN_SEC = 0.12;
+const BGM_LOOKAHEAD_GECKO_MIN_SEC = 0.16;
+const BGM_LOOKAHEAD_MAX_SEC = 0.25;
+const BGM_LATE_NOTE_CUTOFF_SEC = 0.05;
+const BGM_MIN_NOTE_DUR_SEC = 0.06;
+const BGM_DRIFT_RESYNC_SEC = 0.045;
+const BGM_XFADE_MIN_GAIN = 0.04;
+const MIDI_VELOCITY_MAX = 127;
+
+/**
+ * Mixin methods mounted on `SoundEngine.prototype` managing multi-sector BGM sequencing,
+ * `simTime` lockstep synchronization, crossfades, lazy MIDI/IBSF loading, and replay snapshots.
+ * @type {Record<string, any> & ThisType<SoundEngineContext>}
+ */
 export const BGM_SEQUENCER_METHODS = {
+  /**
+   * @param {MidiScore} score
+   * @returns {BgmScoreState}
+   */
   _makeScoreState(score) {
     return {
       score,
@@ -28,12 +58,19 @@ export const BGM_SEQUENCER_METHODS = {
       })),
     };
   },
+  /**
+   * Resolve the {@link BgmScoreState} container by string track key or `(isBoss, level)` pair.
+   * @param {boolean | string} [isBoss=false] Boss flag or explicit score key (`'phase1'`, `'boss2'`, ...).
+   * @param {number} [level=1] Sector index (`1..3`).
+   * @returns {BgmScoreState} Score playback state.
+   */
   getScoreState(isBoss = false, level = 1) {
     if (typeof isBoss === 'string' && SCORE_KEY_PROP[isBoss]) return this[SCORE_KEY_PROP[isBoss]];
     if (level === 3) return isBoss ? this.boss3State : this.level3State;
     if (level === 2) return isBoss ? this.boss2State : this.level2State;
     return isBoss ? this.bossState : this.phase1State;
   },
+  /** Stop active BGM playback, disconnect score track buses, and reset logical/cursor state. */
   resetBgm() {
     this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek, fadeSec: 0 });
     if (this._connectedScoreState) this._setScoreBusConnected(this._connectedScoreState, false);
@@ -49,11 +86,24 @@ export const BGM_SEQUENCER_METHODS = {
     if (this.bgmXfadeGain?.gain && this.ctx) rampLinear(this.bgmXfadeGain.gain, this.ctx.currentTime, 1, 0, 1);
     this._resetScoreStates(false);
   },
+  /**
+   * Set 3-band BGM mastering EQ gains in dB (`±12 dB`).
+   * @param {number} lowDb Low-shelf gain at `120 Hz` in dB.
+   * @param {number} midDb Peaking gain at `1200 Hz` in dB.
+   * @param {number} highDb High-shelf gain at `4800 Hz` in dB.
+   */
   setBgmEq(lowDb, midDb, highDb) {
-    if (this.bgmEqLow?.gain) this.bgmEqLow.gain.value = clamp(lowDb, -12, 12);
-    if (this.bgmEqMid?.gain) this.bgmEqMid.gain.value = clamp(midDb, -12, 12);
-    if (this.bgmEqHigh?.gain) this.bgmEqHigh.gain.value = clamp(highDb, -12, 12);
+    if (this.bgmEqLow?.gain) this.bgmEqLow.gain.value = clamp(lowDb, -BGM_EQ_DB_LIMIT, BGM_EQ_DB_LIMIT);
+    if (this.bgmEqMid?.gain) this.bgmEqMid.gain.value = clamp(midDb, -BGM_EQ_DB_LIMIT, BGM_EQ_DB_LIMIT);
+    if (this.bgmEqHigh?.gain) this.bgmEqHigh.gain.value = clamp(highDb, -BGM_EQ_DB_LIMIT, BGM_EQ_DB_LIMIT);
   },
+  /**
+   * Patch mute, linear gain (`0..2`), and stereo pan (`-1..+1`) for one track in a score.
+   * @param {number} idx Track index in `score.tracks`.
+   * @param {{ mute?: boolean, gain?: number, pan?: number }} patch Track mix overrides.
+   * @param {boolean | string} [isBoss=false] Boss flag or explicit score key.
+   * @param {number} [level=1] Sector index (`1..3`).
+   */
   setTrackState(idx, patch, isBoss = false, level = 1) {
     const tr = this.getScoreState(isBoss, level).trackMix[idx];
     if (!tr) return;
@@ -61,11 +111,16 @@ export const BGM_SEQUENCER_METHODS = {
     if (patch.gain !== undefined) tr.gain = clamp(patch.gain, 0, 2);
     if (patch.pan !== undefined) tr.pan = clamp(patch.pan, -1, 1);
     if (tr.gainNode) tr.gainNode.gain.value = tr.mute ? 0 : tr.gain;
-    if (tr.panNode) tr.panNode.pan.value = clamp(tr.pan, -0.95, 0.95);
+    if (tr.panNode) tr.panNode.pan.value = clamp(tr.pan, -BGM_PAN_CLAMP, BGM_PAN_CLAMP);
   },
+  /**
+   * Update simulation playback speed multiplier (`0.05..8`). Speeds `> 2×` mute BGM/engine for fast-forward.
+   * @param {number} [speedMul=1] Simulation speed multiplier.
+   * @returns {number} Clamped simulation speed applied.
+   */
   setSimSpeed(speedMul = 1) {
-    const next = Number.isFinite(Number(speedMul)) ? clamp(Number(speedMul), 0.05, 8) : 1;
-    const wantFf = next > 2.001,
+    const next = Number.isFinite(Number(speedMul)) ? clamp(Number(speedMul), SIM_SPEED_MIN, SIM_SPEED_MAX) : 1;
+    const wantFf = next > FAST_FORWARD_MUTE_THRESHOLD,
       changed = Math.abs(next - this._simSpeed) > 1e-4;
     this._simSpeed = next;
     if (wantFf && !this._fastForwardMuted) {
@@ -79,6 +134,11 @@ export const BGM_SEQUENCER_METHODS = {
     } else if (changed && !wantFf) this._bgmResyncPending = true;
     return next;
   },
+  /**
+   * Toggle silent replay-seek suppression (mutes BGM & engine without losing logical BGM phase).
+   * @param {boolean} active `true` while seeking silently.
+   * @returns {boolean} Updated silent-seek flag.
+   */
   setSilentSeek(active) {
     const next = Boolean(active);
     if (next === this._silentSeek) return next;
@@ -88,6 +148,10 @@ export const BGM_SEQUENCER_METHODS = {
     else if (!this._fastForwardMuted) this._setBgmSyncGate(1, 0.02);
     return next;
   },
+  /**
+   * Force cursor/anchor resynchronization of active BGM to `simTimeSec` and flush stale voices.
+   * @param {number | null} [simTimeSec=null] Current simulation time in seconds.
+   */
   resyncBgm(simTimeSec = null) {
     this._bgmResyncPending = true;
     if (Number.isFinite(simTimeSec) && this._bgmLogical?.playing && this._bgmLogical.trackKey)
@@ -96,8 +160,22 @@ export const BGM_SEQUENCER_METHODS = {
   },
   _resolveBgmLookaheadSec() {
     const lat = (this.ctx?.baseLatency || 0) + (this.ctx?.outputLatency || 0);
-    return clamp(lat * 2, this._isGecko ? 0.16 : 0.12, 0.25);
+    return clamp(
+      lat * 2,
+      this._isGecko ? BGM_LOOKAHEAD_GECKO_MIN_SEC : BGM_LOOKAHEAD_MIN_SEC,
+      BGM_LOOKAHEAD_MAX_SEC
+    );
   },
+  /**
+   * @param {Int32Array | number[][]} evs
+   * @param {number} cur
+   * @param {BgmTrackMix} mixEntry
+   * @param {number} loopStart
+   * @param {number} now
+   * @param {number} secPerTick
+   * @param {number} winEndTick
+   * @returns {number}
+   */
   _scheduleTrackWindow(evs, cur, mixEntry, loopStart, now, secPerTick, winEndTick) {
     const isFlat = evs instanceof Int32Array,
       count = isFlat ? evs.length >>> 2 : evs.length;
@@ -110,7 +188,7 @@ export const BGM_SEQUENCER_METHODS = {
         velRaw = isFlat ? evs[off + 3] : evs[cur][3];
       cur++;
       const noteTime = loopStart + tk * secPerTick;
-      if (noteTime < now - 0.05) {
+      if (noteTime < now - BGM_LATE_NOTE_CUTOFF_SEC) {
         this.lateSkippedBgmNotes++;
         continue;
       }
@@ -118,12 +196,18 @@ export const BGM_SEQUENCER_METHODS = {
         mixEntry,
         Math.max(now, noteTime),
         midi,
-        Math.max(0.06, durTk * secPerTick),
-        velRaw / 127
+        Math.max(BGM_MIN_NOTE_DUR_SEC, durTk * secPerTick),
+        velRaw / MIDI_VELOCITY_MAX
       );
     }
     return cur;
   },
+  /**
+   * @param {BgmScoreState} st
+   * @param {number} now
+   * @param {number} secPerTick
+   * @param {number} winEndTick
+   */
   _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
     for (let i = 0; i < st.score.tracks.length; i++)
       st.cursors[i] = this._scheduleTrackWindow(
@@ -136,6 +220,12 @@ export const BGM_SEQUENCER_METHODS = {
         winEndTick
       );
   },
+  /**
+   * @param {BgmScoreState} st
+   * @param {number} now
+   * @param {number} stepSecPerTick
+   * @param {number} stepLoopDur
+   */
   _advanceScore(st, now, stepSecPerTick, stepLoopDur) {
     const lookAhead = now + this._resolveBgmLookaheadSec();
     if (lookAhead >= st.loopStart + stepLoopDur) {
@@ -145,6 +235,7 @@ export const BGM_SEQUENCER_METHODS = {
     }
     this._scheduleScoreWindow(st, now, stepSecPerTick, (lookAhead - st.loopStart) / stepSecPerTick);
   },
+  /** @param {BgmScoreState} st */
   _updateSyncedMidiScore(st) {
     const now = this.ctx.currentTime,
       { score } = st;
@@ -157,7 +248,8 @@ export const BGM_SEQUENCER_METHODS = {
     let needResync = this._bgmResyncPending || st.loopStart === null || st.syncedSpeed !== speedMul;
     if (!needResync) {
       const raw = ((((now - st.loopStart) * speedMul) % loopDur) + loopDur) % loopDur;
-      if (Math.abs(wrapCircularDrift(raw - songTimeSec, loopDur)) / speedMul > 0.045) needResync = true;
+      if (Math.abs(wrapCircularDrift(raw - songTimeSec, loopDur)) / speedMul > BGM_DRIFT_RESYNC_SEC)
+        needResync = true;
     }
     if (needResync) {
       if (st.loopStart !== null) this.flushBgmVoices({ keepMuted: false });
@@ -172,6 +264,7 @@ export const BGM_SEQUENCER_METHODS = {
     st.lastTickTime = now;
     this._advanceScore(st, now, secPerTick / speedMul, loopDur / speedMul);
   },
+  /** @param {BgmScoreState} st */
   _updateMidiScore(st) {
     const now = this.ctx.currentTime,
       { score } = st;
@@ -184,9 +277,15 @@ export const BGM_SEQUENCER_METHODS = {
     st.lastTickTime = now;
     this._advanceScore(st, now, secPerTick, loopDur);
   },
+  /** Temporarily duck BGM to `62%` gain for incoming dialogue comms. */
   duckForComms() {
     this._duckMix(0.62, 0.12, 0.55);
   },
+  /**
+   * Schedule a BGM dip-and-swell crossfade over `durSec` seconds (synchronized to `simTimeSec` when finite).
+   * @param {number} [durSec=0.8] Total crossfade duration in seconds.
+   * @param {number | null} [simTimeSec=null] Simulation time anchor in seconds.
+   */
   crossfadeBgm(durSec = 0.8, simTimeSec = null) {
     const half = Math.max(0.12, durSec * 0.45),
       total = Math.max(0.25, durSec),
@@ -199,10 +298,16 @@ export const BGM_SEQUENCER_METHODS = {
       rate = synced ? this._simSpeed || 1 : 1,
       wallHalf = half / rate,
       g = this.bgmXfadeGain.gain;
-    rampLinear(g, now, 0.04, wallHalf, clamp(g.value, 0.04, 1));
+    rampLinear(g, now, BGM_XFADE_MIN_GAIN, wallHalf, clamp(g.value, BGM_XFADE_MIN_GAIN, 1));
     this._bgmSwitchAt = now + wallHalf;
     this._bgmXfadeEnd = now + total / rate;
   },
+  /**
+   * @param {BgmLogicalState} lg
+   * @param {MidiScore | null | undefined} score
+   * @param {string} trackKey
+   * @param {number | null} t
+   */
   _syncLogicalSongTime(lg, score, trackKey, t) {
     const loopDur = (lg.loopDurSec = resolveScoreLoopDurSec(score, trackKey));
     if (Number.isFinite(t)) {
@@ -210,6 +315,10 @@ export const BGM_SEQUENCER_METHODS = {
       lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
     }
   },
+  /**
+   * @param {BgmScoreState} target
+   * @param {MidiScore} score
+   */
   _hydrateScoreState(target, score) {
     const fresh = this._makeScoreState(score);
     Object.assign(target, {
@@ -227,6 +336,14 @@ export const BGM_SEQUENCER_METHODS = {
     if (lg?.trackKey && this.getScoreState(lg.trackKey) === target)
       (this._syncLogicalSongTime(lg, score, lg.trackKey, lg.lastSimTime), (this._bgmResyncPending = true));
   },
+  /**
+   * Deduplicate concurrent async loaders (`box[key]`), clearing the slot on rejection for retryability.
+   * @param {boolean} done Already-loaded flag.
+   * @param {Record<string, any>} box Host object storing the in-flight promise.
+   * @param {string} key Promise property key on `box`.
+   * @param {() => Promise<void>} fn Async loader callback.
+   * @returns {Promise<boolean>} `true` when loaded, `false` on error.
+   */
   _loadCached(done, box, key, fn) {
     return done
       ? Promise.resolve(true)
@@ -235,6 +352,11 @@ export const BGM_SEQUENCER_METHODS = {
           () => ((box[key] = null), false)
         ));
   },
+  /**
+   * Ensure the MIDI score for `key` (`'phase1'|'level1'|'boss1'|'level2'|'boss2'|'level3'|'boss3'`) is loaded.
+   * @param {string} key Score key or `'level1'` alias.
+   * @returns {Promise<boolean>} `true` if loaded cleanly.
+   */
   ensureScore(key) {
     const k = key === 'level1' ? 'phase1' : key;
     if (k === 'boss1') return this.ensureBoss1Score();
@@ -245,6 +367,10 @@ export const BGM_SEQUENCER_METHODS = {
       this._scoreLoaded[k] = true;
     });
   },
+  /**
+   * Load Sector 1 corridor MIDI score (`phase1`).
+   * @returns {Promise<boolean>} `true` when ready.
+   */
   ensurePhase1Score() {
     return this.ensureScore('phase1');
   },
@@ -254,12 +380,20 @@ export const BGM_SEQUENCER_METHODS = {
   get _level2ScoresLoaded() {
     return Boolean(this._scoreLoaded?.level2 && this._scoreLoaded?.boss2);
   },
+  /**
+   * Load Sector 1 boss MIDI score (`boss1`).
+   * @returns {Promise<boolean>} `true` when ready.
+   */
   ensureBoss1Score() {
     return this._loadCached(this._boss1ScoreLoaded, this, '_boss1ScorePromise', async () => {
       this._hydrateScoreState(this.bossState, await this._loadBoss1Module());
       this._scoreLoaded.boss1 = true;
     });
   },
+  /**
+   * Load Sector 2 corridor (`level2`) and boss (`boss2`) MIDI scores in parallel.
+   * @returns {Promise<boolean>} `true` when both are ready.
+   */
   ensureLevel2Scores() {
     return this._loadCached(this._level2ScoresLoaded, this, '_level2ScoresPromise', async () => {
       const { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } = await this._loadLevel2Module();
@@ -268,20 +402,34 @@ export const BGM_SEQUENCER_METHODS = {
       this._scoreLoaded.level2 = this._scoreLoaded.boss2 = true;
     });
   },
+  /**
+   * Load Sector 3 corridor (`level3`) and boss (`boss3`) MIDI scores in parallel.
+   * @returns {Promise<boolean>} `true` when both are ready.
+   */
   ensureLevel3Scores() {
     return Promise.all([this.ensureScore('level3'), this.ensureScore('boss3')]).then(([a, b]) => Boolean(a && b));
   },
+  /**
+   * Load and parse the `IBSF` v1 orchestral sound bank (`bgm-bank.ibsf.bin`).
+   * @returns {Promise<boolean>} `true` when ready.
+   */
   ensureSoundBank() {
     return this._loadCached(this._soundBankLoaded, this, '_soundBankPromise', async () => {
       this._soundBank = await this._loadSoundBank();
       this._soundBankLoaded = true;
     });
   },
+  /** @param {boolean} isOrch */
   _syncFormants(isOrch) {
     for (const st of this._getScoreStates())
       for (const tr of st.trackMix)
         if (tr.formantNode) tr.formantNode.gain.value = isOrch ? 0 : tr.kind === 'trumpet' ? 3.2 : 2.8;
   },
+  /**
+   * Switch BGM synthesis backend between `'ORCHESTRAL'` (IBSF sampler) and `'SYNTH'` (procedural).
+   * @param {'ORCHESTRAL' | 'SYNTH' | string} mode Target synthesis mode.
+   * @returns {'ORCHESTRAL' | 'SYNTH'} Normalized active mode.
+   */
   setBgmSynthMode(mode) {
     const next = mode === 'SYNTH' ? 'SYNTH' : 'ORCHESTRAL',
       isOrch = next === 'ORCHESTRAL';
@@ -293,12 +441,21 @@ export const BGM_SEQUENCER_METHODS = {
     if (isOrch && !this._soundBankLoaded) this.ensureSoundBank();
     return next;
   },
+  /**
+   * Preload all 6 MIDI scores across Sectors 1–3 (plus the IBSF sound bank when in `'ORCHESTRAL'` mode).
+   * @returns {Promise<boolean>} `true` if all assets resolved cleanly.
+   */
   ensureAllScores() {
     return Promise.all([
       ...BGM_SCORE_KEYS.map((k) => this.ensureScore(k)),
       this.bgmSynthMode === 'ORCHESTRAL' ? this.ensureSoundBank() : Promise.resolve(true),
     ]).then((res) => res.every(Boolean));
   },
+  /**
+   * @param {boolean | string} isBoss
+   * @param {number} level
+   * @returns {string}
+   */
   _resolveBgmTrackKey(isBoss, level) {
     if (typeof isBoss === 'string') return isBoss;
     return level === 3
@@ -313,6 +470,12 @@ export const BGM_SEQUENCER_METHODS = {
           ? 'boss1'
           : 'phase1';
   },
+  /**
+   * @param {boolean} isPlaying
+   * @param {boolean | string} isBoss
+   * @param {number} level
+   * @param {number | null} simTimeSec
+   */
   _updateLogicalBgm(isPlaying, isBoss, level, simTimeSec) {
     const lg = this._bgmLogical;
     if (!lg) return;
@@ -333,6 +496,10 @@ export const BGM_SEQUENCER_METHODS = {
     const activeKey = lg.trackKey || nextKey;
     this._syncLogicalSongTime(lg, this.getScoreState(activeKey)?.score, activeKey, t);
   },
+  /**
+   * @param {BgmScoreState | null} st
+   * @returns {{ audioCtxSongTimeSec: number | null, driftMs: number | null }}
+   */
   _computeAudioCtxSongTime(st) {
     const inv =
       !this.ctx ||
@@ -351,6 +518,10 @@ export const BGM_SEQUENCER_METHODS = {
         : null;
     return { audioCtxSongTimeSec, driftMs };
   },
+  /**
+   * Capture a deterministic logical BGM snapshot for replay checkpoints / silent seek restoration.
+   * @returns {Partial<BgmLogicalState> | null} Logical snapshot object, or `null` if uninitialized.
+   */
   getBgmLogicalSnapshot() {
     const lg = this._bgmLogical;
     if (!lg) return null;
@@ -361,6 +532,11 @@ export const BGM_SEQUENCER_METHODS = {
       xfadeDurSec: lg.xfadeDurSec || 0,
     });
   },
+  /**
+   * Restore logical BGM phase from a snapshot captured by {@link getBgmLogicalSnapshot} and mark resync pending.
+   * @param {Partial<BgmLogicalState> | null} snap Saved logical snapshot.
+   * @param {number | null} [simTimeSec=null] Target simulation time in seconds.
+   */
   restoreBgmLogicalSnapshot(snap, simTimeSec = null) {
     const lg = this._bgmLogical;
     if (!lg || !snap) return;
@@ -380,6 +556,10 @@ export const BGM_SEQUENCER_METHODS = {
     this._bgmResyncPending = true;
     this.flushBgmVoices({ keepMuted: false });
   },
+  /**
+   * Return live BGM sequencer, drift, speed, synth-mode, and score-load status for HUD/replay diagnostics.
+   * @returns {Record<string, any>} BGM state telemetry object.
+   */
   getBgmState() {
     const lg = this._bgmLogical,
       { audioCtxSongTimeSec, driftMs } = this._computeAudioCtxSongTime(this.activeScoreState);
@@ -413,11 +593,20 @@ export const BGM_SEQUENCER_METHODS = {
       level3ScoresLoaded: Boolean(this._scoreLoaded?.level3 && this._scoreLoaded?.boss3),
     });
   },
+  /**
+   * @param {number} now
+   * @param {number} [fadeInSec=0.12]
+   */
   _finishXfadeRamp(now, fadeInSec = 0.12) {
     this._bgmSwitchAt = 0;
     if (this.bgmXfadeGain?.gain)
-      rampLinear(this.bgmXfadeGain.gain, now, 1, Math.max(fadeInSec, this._bgmXfadeEnd - now), 0.04);
+      rampLinear(this.bgmXfadeGain.gain, now, 1, Math.max(fadeInSec, this._bgmXfadeEnd - now), BGM_XFADE_MIN_GAIN);
   },
+  /**
+   * @param {BgmScoreState} nextSt
+   * @param {boolean | string} isBoss
+   * @param {boolean} synced
+   */
   _activateScoreState(nextSt, isBoss, synced) {
     if (this.activeScoreState === nextSt) return;
     if (this.activeScoreState) this.flushBgmVoices({ keepMuted: false });
@@ -429,6 +618,11 @@ export const BGM_SEQUENCER_METHODS = {
     nextSt.cursors.fill(0);
     if (synced) this._bgmResyncPending = true;
   },
+  /**
+   * @param {boolean | string} isBoss
+   * @param {number} level
+   * @param {number | null} simTimeSec
+   */
   _stepBgm(isBoss, level, simTimeSec) {
     const synced = Number.isFinite(simTimeSec),
       now = this.ctx.currentTime,
@@ -451,6 +645,10 @@ export const BGM_SEQUENCER_METHODS = {
     if (synced) this._updateSyncedMidiScore(nextSt);
     else this._updateMidiScore(nextSt);
   },
+  /**
+   * @param {boolean | string} isBoss
+   * @param {number} level
+   */
   _preloadUpcomingScores(isBoss, level) {
     if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
     const targetKey = this._resolveBgmTrackKey(isBoss, level);
@@ -460,6 +658,14 @@ export const BGM_SEQUENCER_METHODS = {
     if (level === 2 && isBoss === true && (!this._scoreLoaded.level3 || !this._scoreLoaded.boss3))
       this.ensureLevel3Scores();
   },
+  /**
+   * Advance BGM sequencer state for the current frame, preloading upcoming scores and scheduling MIDI events
+   * within the adaptive lookahead window (or updating logical clock only when muted/silent-seeking).
+   * @param {boolean} isPlaying Whether BGM should be actively playing.
+   * @param {boolean | string} [isBoss=false] Boss flag or explicit score key.
+   * @param {number} [level=1] Current sector index (`1..3`).
+   * @param {number | null} [simTimeSec=null] Simulation clock in seconds (`null` for free-running preview mode).
+   */
   updateBGM(isPlaying, isBoss = false, level = 1, simTimeSec = null) {
     this._updateLogicalBgm(isPlaying, isBoss, level, simTimeSec);
     if (isPlaying) this._preloadUpcomingScores(isBoss, level);

@@ -1,11 +1,42 @@
+// @ts-check
 import * as THREE from 'three';
 import { applyMetricBoxUvs, addPart, freezeStaticMatrices } from './loft.js';
 import { buildClusterGeometry, computeCreasedNormals } from './fracturedRock.js';
 import { createFootprintCollarGeometry } from '../graphics/waterCollar.js';
 import { bakeSeaStackRockAo, tagSceneryAoMesh, unwrapSeaStackAtlas } from './sceneryAoBind.js';
 
-const RX_NEG = [-Math.PI / 2, 0, 0];
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./fracturedRock.js').ClusterPartSpec} ClusterPartSpec
+ * @typedef {{
+ *   tall: boolean,
+ *   w: number,
+ *   h: number,
+ *   seed: number,
+ *   fallbackR: number,
+ *   parts: ClusterPartSpec[]
+ * }} SeaStackVariantSpec
+ * @typedef {{
+ *   reliefRockMat: THREE.Material,
+ *   reliefRockDarkMat?: THREE.Material,
+ *   foamCollarMat: THREE.Material
+ * }} SeaStackMaterials
+ */
 
+/** @type {Vec3Tuple} */
+const RX_NEG = [-Math.PI / 2, 0, 0];
+const SEA_STACK_BASE_Y = -1.2;
+const SEA_STACK_CREASE_DEG = 32;
+const SEA_STACK_UV_TILE_M = 5.2;
+
+/**
+ * Paints procedural coastal rock vertex colors (`color` attribute) with wet tidal darkening,
+ * overhang shading, and salt-ledge highlights.
+ * @param {THREE.BufferGeometry} geo Target geometry (mutated in place).
+ * @param {number} maxH Reference height (m) for vertical gradient normalization.
+ * @param {number} [seed=1.0] Deterministic wave phase seed.
+ * @returns {THREE.BufferGeometry}
+ */
 export function paintCoastalRockColors(geo, maxH, seed = 1.0) {
   const pos = geo.attributes.position;
   const norm = geo.attributes.normal;
@@ -121,6 +152,7 @@ const UNDERCUT_CLIFF_RINGS = [
   { t: 1.0, sx: 0.44, sz: 0.38, cx: 0.0, cz: -0.01, tier: 4, twist: 0.09 },
 ];
 
+/** @type {SeaStackVariantSpec[]} */
 const VARIANT_SPECS = [
   {
     tall: true,
@@ -356,16 +388,17 @@ const VARIANT_SPECS = [
   },
 ];
 
+/** @type {{ rockGeos: THREE.BufferGeometry[], collarGeos: THREE.BufferGeometry[] } | null} */
 let sharedSeaStackCache = null;
 
 function getSeaStackCache() {
   if (sharedSeaStackCache) return sharedSeaStackCache;
   const rockGeos = VARIANT_SPECS.map((spec) => {
-    const rawGeo = buildClusterGeometry(spec.parts, spec.w, spec.h, spec.seed, -1.2);
+    const rawGeo = buildClusterGeometry(spec.parts, spec.w, spec.h, spec.seed, SEA_STACK_BASE_Y);
     const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
     if (geo !== rawGeo) rawGeo.dispose();
-    computeCreasedNormals(geo, 32);
-    applyMetricBoxUvs(geo, 5.2, 0.04);
+    computeCreasedNormals(geo, SEA_STACK_CREASE_DEG);
+    applyMetricBoxUvs(geo, SEA_STACK_UV_TILE_M, 0.04);
     paintCoastalRockColors(geo, spec.h, spec.seed);
     return bakeSeaStackRockAo(geo);
   });
@@ -384,10 +417,22 @@ function getSeaStackCache() {
   return sharedSeaStackCache;
 }
 
+/**
+ * Returns the 4 process-cached baked-AO coastal sea-stack rock geometries (`s1_sea_stacks`).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getSeaStackBakedAoGeometries() {
   return getSeaStackCache().rockGeos;
 }
 
+/**
+ * Builds an S1 coastal sea-stack monolith + shoreline foam collar group.
+ * @param {SeaStackMaterials} m
+ * @param {boolean} [tall=true]
+ * @param {number} [variant=0] Even => headland/reef; odd => monolith/undercut.
+ * @param {boolean} [dark=false] Use `reliefRockDarkMat` when available.
+ * @returns {THREE.Group}
+ */
 export function createSeaStack(m, tall = true, variant = 0, dark = false) {
   const idx = variant & 1 ? (tall ? 2 : 3) : tall ? 0 : 1;
   const { rockGeos, collarGeos } = getSeaStackCache();

@@ -1,4 +1,16 @@
 // @ts-check
+/**
+ * Shadow casting and receiving flags for a logical scene category.
+ * @typedef {Object} ShadowPolicyEntry
+ * @property {string} id Unique policy identifier.
+ * @property {string} category Logical bucket (`player`, `boss`, `enemy`, `collectible`, `vfx`, `environment`, `scenery`).
+ * @property {string} label Human-readable description of covered meshes/materials.
+ * @property {boolean} castStatic Whether geometry contributes to static/baked shadow maps.
+ * @property {boolean} castBoss Whether geometry casts dynamic boss shadow-map depth.
+ * @property {boolean} castContactAo Whether entity projects ground/water contact AO blobs.
+ * @property {boolean} receiveShadow Whether surfaces sample incoming shadow maps.
+ */
+
 // Format per line: "id|category|mask|label" where mask bits: 1=receiveShadow, 2=castContactAo, 4=castBoss, 8=castStatic
 const RAW_POLICY = `
 arwing_hull|player|3|Arwing MK-IV (coque, ailes, G-Diffusers, gouvernes, fractureStubs)
@@ -27,6 +39,10 @@ s3_waterfall_chutes|scenery|0|S3 Chutes eau animées (waterfallMat sur waterfall
 s3_boss_backdrop_rock|scenery|9|S3 Cascade de fond Boss (bossBackdrop : falaises + canopée opaques uniquement)
 `.trim();
 
+/**
+ * Authoritative frozen list of shadow-casting/receiving rules across all scene object categories.
+ * @type {readonly ShadowPolicyEntry[]}
+ */
 export const SHADOW_POLICY_MATRIX = Object.freeze(
   RAW_POLICY.split('\n').map((line) => {
     const [id, category, m, label] = line.split('|');
@@ -43,8 +59,21 @@ export const SHADOW_POLICY_MATRIX = Object.freeze(
   })
 );
 
+/**
+ * Lookup dictionary mapping each shadow policy `id` to its frozen {@link ShadowPolicyEntry}.
+ * @type {Readonly<Record<string, ShadowPolicyEntry>>}
+ */
 export const SHADOW_POLICY_BY_ID = Object.freeze(Object.fromEntries(SHADOW_POLICY_MATRIX.map((e) => [e.id, e])));
 
+/**
+ * Checks whether a Three.js mesh is an eligible opaque shadow caster.
+ * Excludes non-meshes, missing positions, `userData.shadowCaster === false`, `MeshBasicMaterial`,
+ * `ShaderMaterial`, transparent/translucent (`opacity < 0.99`) materials, and `skipMaterials`.
+ * For multi-material meshes, only `mesh.material[0]` is inspected.
+ * @param {any} mesh Candidate Three.js mesh or object.
+ * @param {Set<any> | null} [skipMaterials=null] Optional set of excluded material instances.
+ * @returns {boolean}
+ */
 export function isOpaqueCasterMaterial(mesh, skipMaterials = null) {
   if (!mesh?.isMesh || !mesh.geometry?.attributes?.position || mesh.userData?.shadowCaster === false) return false;
   const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;

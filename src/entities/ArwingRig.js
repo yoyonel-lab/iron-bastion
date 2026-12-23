@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { RCS_JET_SPECS } from '../core/worldSpecs.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -35,8 +36,34 @@ import {
   applyArwingBakedAoUvs,
 } from './arwingAppearance.js';
 
+/** Re-exported Arwing part-index constants and debris geometry builder from `arwingGeometry.js`. */
 export { ARWING_PART_INDEX, ARWING_NOZZLE_MASK, createArwingDebrisGeometries } from './arwingGeometry.js';
+/** Re-exported RCS thruster nozzle specs from `arwingAppearance.js`. */
 export { RCS_JET_SPECS };
+
+/**
+ * @typedef {import('./arwingAppearance.js').ArwingTextures} ArwingTextures
+ * @typedef {Object} ArwingRigOptions
+ * @property {string} [preset] Graphics quality preset (`'MOBILE'`, `'PERFORMANCE'`, `'HIGH'`, etc.).
+ * @property {boolean} [usePhysicalHull] Override physical clearcoat/iridescence toggle.
+ *
+ * @typedef {Object} RcsAcc
+ * @property {number[]} pos
+ * @property {number[]} norm
+ * @property {number[]} uv
+ * @property {number[]} jetIdx
+ * @property {number[]} jetOrigin
+ * @property {number[]} jetAxis
+ * @property {number[]} jetLayer
+ *
+ * @typedef {Object} PlumeAcc
+ * @property {number[]} pos
+ * @property {number[]} norm
+ * @property {number[]} uv
+ * @property {number[]} part
+ * @property {number[]} layer
+ * @property {number[]} origin
+ */
 
 const ROLL_DISC_V = /* glsl */ `varying vec2 vLocalPos; void main(){ vLocalPos = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const ROLL_DISC_F = /* glsl */ `
@@ -63,6 +90,7 @@ const ROLL_SHROUD_F = /* glsl */ `
     float a = clamp(mix(rm, pm, uPhaseMode) * (0.38 + uDeflectFlash * 0.52) * uOpacity, 0.0, 1.0); if (a < 0.008) discard; gl_FragColor = vec4(col * a, a);
   }
 `;
+/** @type {THREE.ShaderMaterialParameters} */
 const ADD_DBL = { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide };
 
 function buildBarrelRollVortex(attitudePivot) {
@@ -169,10 +197,12 @@ const [_rcsUp, _rcsFlip, _rcsDir, _rcsQuat, _rcsMat] = [
 
 function appendRcsCone(acc, coneGeo, spec, jetIdx, layerVal) {
   const g = coneGeo.clone().scale(spec.radMul || 1, spec.lenMul || 1, spec.radMul || 1);
-  _rcsDir.set(...spec.dir).normalize();
+  _rcsDir.set(.../** @type {[number, number, number]} */ (spec.dir)).normalize();
   if (_rcsDir.y < -0.999) _rcsQuat.setFromAxisAngle(_rcsFlip, Math.PI);
   else _rcsQuat.setFromUnitVectors(_rcsUp, _rcsDir);
-  g.applyMatrix4(_rcsMat.makeRotationFromQuaternion(_rcsQuat)).translate(...spec.origin);
+  g.applyMatrix4(_rcsMat.makeRotationFromQuaternion(_rcsQuat)).translate(
+    .../** @type {[number, number, number]} */ (spec.origin)
+  );
   pushGeoVerts(acc, g, (a) => {
     a.jetIdx.push(jetIdx);
     a.jetOrigin.push(...spec.origin);
@@ -185,6 +215,7 @@ function appendRcsCone(acc, coneGeo, spec, jetIdx, layerVal) {
 function buildWingRcsThrusters(rollSpinPivot) {
   const outer = cyl(0.26, 0.042, 1, 10, 1, true).translate(0, 0.5, 0);
   const inner = cyl(0.088, 0.028, 0.54, 8, 1, true).translate(0, 0.27, 0);
+  /** @type {RcsAcc} */
   const acc = { pos: [], norm: [], uv: [], jetIdx: [], jetOrigin: [], jetAxis: [], jetLayer: [] };
   RCS_JET_SPECS.forEach((s, i) => (appendRcsCone(acc, outer, s, i, 0), appendRcsCone(acc, inner, s, i, 1)));
   disposeAll(outer, inner);
@@ -246,17 +277,21 @@ const PLUME_F = /* glsl */ `
 `;
 
 function buildTriPlumeAssembly(rollSpinPivot, uPartHealth, uBoostMix = U(0)) {
+  /** @type {PlumeAcc} */
   const acc = { pos: [], norm: [], uv: [], part: [], layer: [], origin: [] };
   const cz = (rt, rb, l, seg, tz) =>
     cyl(rt, rb, l, seg, 1, true)
       .rotateX(Math.PI / 2)
       .translate(0, 0, tz);
-  for (const [origin, pid, r, l] of [
+  /** @type {Array<[[number, number, number], number, number, number]>} */
+  const plumeSpecs = [
     [[0, 0.03, 2.34], ARWING_PART_INDEX.core, 0.3, 3.35],
     [[-0.88, -0.02, 2.3], ARWING_PART_INDEX.gdiff_l, 0.23, 2.95],
     [[0.88, -0.02, 2.3], ARWING_PART_INDEX.gdiff_r, 0.23, 2.95],
-  ]) {
-    for (const [g, lv] of [
+  ];
+  for (const [origin, pid, r, l] of plumeSpecs) {
+    /** @type {Array<[THREE.BufferGeometry, number]>} */
+    const layers = [
       [cz(r * 0.03, r * 1.32, l, 16, l * 0.5), 0],
       [cz(r * 0.02, r * 0.86, l * 0.84, 16, l * 0.42), 1],
       [cz(r * 0.02, r * 0.64, l * 0.44, 14, l * 0.22), 2],
@@ -266,7 +301,8 @@ function buildTriPlumeAssembly(rollSpinPivot, uPartHealth, uBoostMix = U(0)) {
           .translate(0, 0, r * 0.55),
         2,
       ],
-    ]) {
+    ];
+    for (const [g, lv] of layers) {
       g.translate(...origin);
       pushGeoVerts(acc, g, (a) => (a.part.push(pid), a.layer.push(lv), a.origin.push(...origin)));
       g.dispose();
@@ -297,7 +333,12 @@ function buildTriPlumeAssembly(rollSpinPivot, uPartHealth, uBoostMix = U(0)) {
   return { plumeGroup, shockDiamond, uniforms };
 }
 
-/** 3-tier hierarchical Star Fox Arwing MK-IV rig: shipRoot -> attitudePivot -> rollSpinPivot. */
+/**
+ * Creates the 3-tier hierarchical Star Fox Arwing MK-IV rig (`shipRoot -> attitudePivot -> rollSpinPivot`),
+ * complete with GPU part damage masking, fracture stubs, tri-plume exhaust, wing RCS jets, barrel-roll vortex, and PBR/AO controller.
+ * @param {ArwingTextures} [textures={}]
+ * @param {ArwingRigOptions} [opts={}]
+ */
 export function createArwingRig(textures = {}, opts = {}) {
   const shipRoot = new THREE.Group();
   const attitudePivot = addGroup(shipRoot);
@@ -309,7 +350,7 @@ export function createArwingRig(textures = {}, opts = {}) {
   const usePhysicalHull = opts.usePhysicalHull ?? !lowPreset;
   const partDepthMat = createArwingDepthMaterial(uHP);
   const mats = createArwingMaterials(textures, uHP, { usePhysicalHull, uBoostHeat: uBoostMix });
-  const buckets = Array.from({ length: 7 }, () => []);
+  const buckets = /** @type {import('./loft.js').StaticPartEntry[][]} */ (Array.from({ length: 7 }, () => []));
 
   const { canopyMesh, pilotVisor } = buildFuselageAndCanopy(buckets, mats);
   const rudders = buildGDiffuserBlades(rollSpinPivot, buckets, mats);
@@ -321,6 +362,7 @@ export function createArwingRig(textures = {}, opts = {}) {
   // Preserve exact first-9 child order [white..cyan, pilotVisor, canopyMesh] for ThreeArwingInspector CAD explode
   for (const ch of [...rudders, ...ailerons]) rollSpinPivot.remove(ch);
   const matKeys = [...ARWING_BAKED_AO_MAT_KEYS, 'hdrCyanMat'];
+  /** @type {THREE.Mesh[]} */
   const bakedAoHullMeshes = [];
   matKeys.forEach((mk, i) => {
     const mesh = mergeStaticParts(buckets[i], mats[mk], { withPartId: true });
@@ -346,7 +388,7 @@ export function createArwingRig(textures = {}, opts = {}) {
   const rollVortex = buildBarrelRollVortex(attitudePivot);
   const energyShell = buildArwingEnergyShell(
     rollSpinPivot,
-    [0, 1, 3].map((i) => rollSpinPivot.children[i]),
+    [0, 1, 3].map((i) => /** @type {THREE.Mesh} */ (rollSpinPivot.children[i])),
     uHP
   );
   freezeStaticMatrices(rollSpinPivot, [
@@ -358,6 +400,11 @@ export function createArwingRig(textures = {}, opts = {}) {
     energyShell.mesh,
   ]);
 
+  /**
+   * Synchronizes GPU part health uniforms, control surface visibility, wingtip contrails, and charred fracture stubs.
+   * @param {{ parts?: Record<string, { hp: number, maxHp: number, detached?: boolean }> } | null | undefined} shipDamage
+   * @returns {void}
+   */
   const syncDamageVisuals = (shipDamage) => {
     const parts = shipDamage?.parts;
     if (!parts) {
@@ -374,7 +421,7 @@ export function createArwingRig(textures = {}, opts = {}) {
     [rudders[0].visible, rudders[1].visible] = [!parts.gdiff_l?.detached, !parts.gdiff_r?.detached];
     [contrails[0].visible, contrails[1].visible] = [!parts.wing_tip_l?.detached, !parts.wing_tip_r?.detached];
     for (const [id, stub] of Object.entries(fractureStubs)) {
-      const pid = STUB_PARENTS[id];
+      const pid = STUB_PARENTS[/** @type {keyof typeof STUB_PARENTS} */ (id)];
       stub.visible = Boolean(parts[id]?.detached && (!pid || !parts[pid]?.detached));
     }
   };
@@ -412,6 +459,7 @@ export function createArwingRig(textures = {}, opts = {}) {
     partHealthArr,
     fractureStubs,
     syncDamageVisuals,
+    /** Returns the 6 baked-AO Arwing hull geometries in material-bucket order. @returns {THREE.BufferGeometry[]} */
     getBakedAoGeometries: () => bakedAoHullMeshes.map((m) => m.geometry),
     ...pbrCtrl,
   };

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { resolveArwingLivery } from '../core/arwingLiveries.js';
@@ -9,6 +10,26 @@ import { SHIP_EXPLO_LIGHT_FRAG_PARS, bindShipExploLightUniforms } from '../graph
 import { mkAdditiveMat } from './loft.js';
 import { ARWING_NOZZLE_MASK } from './arwingGeometry.js';
 
+/**
+ * @typedef {Object} ArwingTextures
+ * @property {THREE.Texture} [arwingWhiteMap]
+ * @property {THREE.Texture} [arwingBlueMap]
+ * @property {THREE.Texture} [arwingWhiteOrmhMap]
+ * @property {THREE.Texture} [arwingBlueOrmhMap]
+ * @property {THREE.Texture} [arwingWhiteNormalMap]
+ * @property {THREE.Texture} [arwingBlueNormalMap]
+ * @property {THREE.Texture} [arwingFrameNormalMap]
+ * @property {THREE.Texture} [arwingFrameOrmhMap]
+ * @property {THREE.Texture} [arwingSlateNormalMap]
+ * @property {THREE.Texture} [arwingSlateOrmhMap]
+ * @property {THREE.Texture} [arwingAoMap]
+ */
+
+/**
+ * Returns true when the graphics preset requires low-cost materials (no physical clearcoat/iridescence).
+ * @param {string | null | undefined} preset
+ * @returns {boolean}
+ */
 export const isLowPreset = (preset) => preset === 'MOBILE' || preset === 'PERFORMANCE';
 
 const CLEARCOAT_BY_FINISH = Object.freeze({
@@ -17,6 +38,7 @@ const CLEARCOAT_BY_FINISH = Object.freeze({
   METALLIC: Object.freeze([1.0, 0.03]),
 });
 
+/** Material keys in `createArwingMaterials` order that receive baked AO UV2 bindings (0..5). */
 export const ARWING_BAKED_AO_MAT_KEYS = Object.freeze([
   'whiteMat',
   'blueMat',
@@ -26,6 +48,13 @@ export const ARWING_BAKED_AO_MAT_KEYS = Object.freeze([
   'frameMat',
 ]);
 
+/**
+ * Injects per-part GPU detachment discard (`uPartHealth < 0`) and damage scorching onto an Arwing material.
+ * @template {THREE.Material} T
+ * @param {T} mat
+ * @param {THREE.IUniform<Float32Array>} uPartHealth 7-element part health array (`[0..1]`, `< 0` = detached).
+ * @returns {T}
+ */
 function applyArwingDamageShader(mat, uPartHealth) {
   const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
   mat.onBeforeCompile = (sh, r) => {
@@ -55,6 +84,13 @@ function applyArwingDamageShader(mat, uPartHealth) {
   return mat;
 }
 
+/**
+ * Patches PBR hull materials to sample dynamic ship explosion specular reflections.
+ * @template {THREE.Material} T
+ * @param {T} mat
+ * @param {string} cacheKey
+ * @returns {T}
+ */
 function applyShipHullExploReflection(mat, cacheKey) {
   const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
   mat.onBeforeCompile = (sh, r) => {
@@ -71,6 +107,11 @@ function applyShipHullExploReflection(mat, cacheKey) {
   return mat;
 }
 
+/**
+ * Patches the translucent canopy material to evaluate dynamic explosion reflections in world space.
+ * @param {THREE.MeshPhysicalMaterial} mat
+ * @returns {THREE.MeshPhysicalMaterial}
+ */
 function applyCanopyExploReflection(mat) {
   mat.onBeforeCompile = (sh) => {
     bindShipExploLightUniforms(sh.uniforms);
@@ -98,6 +139,11 @@ function applyCanopyExploReflection(mat) {
   return mat;
 }
 
+/**
+ * Builds a shadow-map depth material matching GPU part detachment (`uPartHealth < 0` clipped out of shadow frustum).
+ * @param {THREE.IUniform<Float32Array>} uPartHealth
+ * @returns {THREE.MeshDepthMaterial}
+ */
 export function createArwingDepthMaterial(uPartHealth) {
   const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depthMat.onBeforeCompile = (sh) => {
@@ -113,6 +159,12 @@ export function createArwingDepthMaterial(uPartHealth) {
   return depthMat;
 }
 
+/**
+ * Injects boost-heat glow and blue-to-amber oxidation tinting on the main thruster nozzle skirt (`frameMat`).
+ * @param {THREE.MeshStandardMaterial} mat
+ * @param {THREE.IUniform<number>} uBoostHeat
+ * @returns {THREE.MeshStandardMaterial}
+ */
 function applyNozzleThermalShader(mat, uBoostHeat) {
   const prev = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
   const { Z_MIN, Z_MAX, R_MIN, R_MAX, OX_Z_MIN, OX_Z_MAX, LIP_Z_MIN, LIP_Z_MAX } = ARWING_NOZZLE_MASK;
@@ -133,7 +185,9 @@ function applyNozzleThermalShader(mat, uBoostHeat) {
   return mat;
 }
 
+/** @type {THREE.DataTexture | null} */
 let neutralNormalTex = null;
+/** @type {THREE.DataTexture | null} */
 let neutralOrmhTex = null;
 function getNeutralMetalDefaults() {
   if (!neutralNormalTex) {
@@ -147,9 +201,17 @@ function getNeutralMetalDefaults() {
   return [neutralNormalTex, neutralOrmhTex];
 }
 
+/**
+ * Instantiates a hull PBR material from a tuple spec and chains damage, AO, and explosion-reflection shaders.
+ * @param {any[]} spec
+ * @param {THREE.IUniform<Float32Array>} uPartHealth
+ * @param {boolean} usePhysicalHull
+ * @returns {THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial}
+ */
 function buildArwingHullMaterial(spec, uPartHealth, usePhysicalHull) {
   const [color, roughness, metalness, em, env, map, ormh, ao, norm, nSc, phys, metalMap] = spec;
   const usePhys = Boolean(phys && usePhysicalHull);
+  /** @type {THREE.MeshPhysicalMaterialParameters} */
   const o = { color, roughness, metalness };
   if (em != null) o.emissive = em;
   if (env != null) o.envMapIntensity = env;
@@ -165,6 +227,30 @@ function buildArwingHullMaterial(spec, uPartHealth, usePhysicalHull) {
   );
 }
 
+/**
+ * Creates the full material palette for the Arwing MK-IV rig (hull PBR, nozzle thermal, canopy glass, VFX).
+ * @param {ArwingTextures} tex
+ * @param {THREE.IUniform<Float32Array>} uPartHealth
+ * @param {{ usePhysicalHull?: boolean, uBoostHeat?: THREE.IUniform<number> | null }} [opts={}]
+ * @returns {Record<string, any> & {
+ *   whiteMat: THREE.MeshStandardMaterial,
+ *   blueMat: THREE.MeshStandardMaterial,
+ *   slateMat: THREE.MeshStandardMaterial,
+ *   yellowTipMat: THREE.MeshStandardMaterial,
+ *   redTrimMat: THREE.MeshStandardMaterial,
+ *   frameMat: THREE.MeshStandardMaterial,
+ *   plainSlateMat: THREE.MeshStandardMaterial,
+ *   plainBlueMat: THREE.MeshStandardMaterial,
+ *   plainRedMat: THREE.MeshStandardMaterial,
+ *   charredStubMat: THREE.MeshStandardMaterial,
+ *   stubEmberMat: THREE.MeshBasicMaterial,
+ *   glassMat: THREE.MeshPhysicalMaterial,
+ *   hdrCyanMat: THREE.MeshBasicMaterial,
+ *   plainCyanMat: THREE.MeshBasicMaterial,
+ *   hdrMachMat: THREE.MeshBasicMaterial,
+ *   contrailMat: THREE.MeshBasicMaterial
+ * }}
+ */
 export function createArwingMaterials(tex = {}, uPartHealth, { usePhysicalHull = true, uBoostHeat = null } = {}) {
   const [wMap, bMap, wOrmh, bOrmh, wNorm, bNorm] = [
     tex.arwingWhiteMap || null,
@@ -177,8 +263,10 @@ export function createArwingMaterials(tex = {}, uPartHealth, { usePhysicalHull =
   const [nNormPh, nOrmhPh] = getNeutralMetalDefaults();
   const [fNorm, fOrmh] = [tex.arwingFrameNormalMap || nNormPh, tex.arwingFrameOrmhMap || nOrmhPh];
   const [sNorm, sOrmh] = [tex.arwingSlateNormalMap || nNormPh, tex.arwingSlateOrmhMap || nOrmhPh];
+  /** @type {Record<string, any>} */
   const mats = {};
-  for (const [k, ...spec] of [
+  /** @type {Array<[string, ...any[]]>} */
+  const specs = [
     ['whiteMat', 0xeef3fa, 0.34, 0.24, null, 1.15, wMap, wOrmh, 0.78, wNorm, 0.78, true],
     ['blueMat', 0x1640c4, 0.32, 0.78, 0x05144a, 1.1, bMap, bOrmh, 0.88, bNorm, 0.85, true],
     ['slateMat', 0x738298, 0.36, 0.8, null, 1.1, null, sOrmh, 0.4, sNorm, 0.35, false, sOrmh],
@@ -198,38 +286,41 @@ export function createArwingMaterials(tex = {}, uPartHealth, { usePhysicalHull =
       0.9,
     ],
     ['plainRedMat', SURFACE_HEX.arwingRed, 0.3, 0.14, SURFACE_HEX.arwingRedEmissive],
-  ]) {
+  ];
+  for (const [k, ...spec] of specs) {
     mats[k] = buildArwingHullMaterial(spec, uPartHealth, usePhysicalHull);
   }
   if (uBoostHeat) applyNozzleThermalShader(mats.frameMat, uBoostHeat);
   const engCol = hdrColor(FACTION_ENERGY.arwingEngine);
-  return Object.assign(mats, {
-    charredStubMat: applyAmbientOcclusion(
-      new THREE.MeshStandardMaterial({ color: 0x161b24, emissive: 0x3b1204, roughness: 0.85, metalness: 0.55 })
-    ),
-    stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
-    glassMat: applyCanopyExploReflection(
-      new THREE.MeshPhysicalMaterial({
-        color: SURFACE_HEX.arwingGlass,
-        roughness: 0.05,
-        metalness: usePhysicalHull ? 0.48 : 0.14,
-        clearcoat: 1,
-        clearcoatRoughness: 0.03,
-        iridescence: usePhysicalHull ? 1.0 : 0,
-        iridescenceIOR: 1.62,
-        iridescenceThicknessMinimum: 240,
-        iridescenceThicknessMaximum: 520,
-        envMapIntensity: usePhysicalHull ? 2.35 : 1.6,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      })
-    ),
-    hdrCyanMat: applyArwingDamageShader(new THREE.MeshBasicMaterial({ color: engCol }), uPartHealth),
-    plainCyanMat: new THREE.MeshBasicMaterial({ color: engCol }),
-    hdrMachMat: mkAdditiveMat(hdrColor(FACTION_ENERGY.arwingMach), 0.86, { side: THREE.DoubleSide }),
-    contrailMat: mkAdditiveMat(SURFACE_HEX.arwingVapor, 0.14, { side: THREE.DoubleSide }),
-  });
+  return /** @type {any} */ (
+    Object.assign(mats, {
+      charredStubMat: applyAmbientOcclusion(
+        new THREE.MeshStandardMaterial({ color: 0x161b24, emissive: 0x3b1204, roughness: 0.85, metalness: 0.55 })
+      ),
+      stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
+      glassMat: applyCanopyExploReflection(
+        new THREE.MeshPhysicalMaterial({
+          color: SURFACE_HEX.arwingGlass,
+          roughness: 0.05,
+          metalness: usePhysicalHull ? 0.48 : 0.14,
+          clearcoat: 1,
+          clearcoatRoughness: 0.03,
+          iridescence: usePhysicalHull ? 1.0 : 0,
+          iridescenceIOR: 1.62,
+          iridescenceThicknessMinimum: 240,
+          iridescenceThicknessMaximum: 520,
+          envMapIntensity: usePhysicalHull ? 2.35 : 1.6,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+        })
+      ),
+      hdrCyanMat: applyArwingDamageShader(new THREE.MeshBasicMaterial({ color: engCol }), uPartHealth),
+      plainCyanMat: new THREE.MeshBasicMaterial({ color: engCol }),
+      hdrMachMat: mkAdditiveMat(hdrColor(FACTION_ENERGY.arwingMach), 0.86, { side: THREE.DoubleSide }),
+      contrailMat: mkAdditiveMat(SURFACE_HEX.arwingVapor, 0.14, { side: THREE.DoubleSide }),
+    })
+  );
 }
 
 const PBR_KEYS =
@@ -272,11 +363,26 @@ function bindMechMaterial(mat, normalMap, ormhMap, aoMapIntensity, metalness, en
   if (!had) mat.needsUpdate = true;
 }
 
+/**
+ * Builds runtime controller methods for Arwing liveries, quality presets, mechanical PBR textures, IBL envMaps, and baked AO atlas.
+ * @param {Record<string, any>} mats
+ * @param {{ lowPreset?: boolean, uBoostMix?: THREE.IUniform<number> | null }} [opts={}]
+ */
 export function createPbrController(mats, { lowPreset = false, uBoostMix = null } = {}) {
   const reflMats = REFL_MAT_KEYS.map((k) => mats[k]);
-  let [curEnv, curLod, dbg, saved, low, lastFinishKey] = [null, -1, false, null, Boolean(lowPreset), 'SATIN'];
+  let [curEnv, curLod, dbg, saved, low, lastFinishKey] = [
+    /** @type {THREE.Texture | null} */ (null),
+    -1,
+    false,
+    /** @type {Record<string, any>[] | null} */ (null),
+    Boolean(lowPreset),
+    'SATIN',
+  ];
   const syncPhysicalQuality = () => {
-    const [cc, ccr] = low ? [0, 0.45] : CLEARCOAT_BY_FINISH[lastFinishKey] || CLEARCOAT_BY_FINISH.SATIN;
+    const [cc, ccr] = low
+      ? [0, 0.45]
+      : CLEARCOAT_BY_FINISH[/** @type {keyof typeof CLEARCOAT_BY_FINISH} */ (lastFinishKey)] ||
+        CLEARCOAT_BY_FINISH.SATIN;
     for (const m of [mats.whiteMat, mats.blueMat]) {
       if (!m?.isMeshPhysicalMaterial) continue;
       m.clearcoat = cc;
@@ -309,7 +415,7 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
   const restore = () => {
     if (!saved) return;
     reflMats.forEach((m, i) => {
-      const s = saved[i];
+      const s = /** @type {Record<string, any>[]} */ (saved)[i];
       const c =
         m.map !== s.map ||
         m.roughnessMap !== s.roughnessMap ||
@@ -335,7 +441,8 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
     const liv = inLiv?.finish ? inLiv : resolveArwingLivery(inLiv);
     const f = liv.finish;
     lastFinishKey = liv.finishKey || 'SATIN';
-    for (const [m, c, em, r, mt, env] of [
+    /** @type {Array<[THREE.MeshStandardMaterial, THREE.ColorRepresentation, number, number?, number?, number?]>} */
+    const entries = [
       [
         mats.whiteMat,
         liv.primary,
@@ -363,7 +470,8 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
       [mats.yellowTipMat, liv.accent, 0.26, f.accentRoughness, f.accentMetalness],
       [mats.redTrimMat, liv.trim, 0.2, f.accentRoughness + 0.03, f.accentMetalness],
       [mats.glassMat, liv.canopy, 0.35],
-    ]) {
+    ];
+    for (const [m, c, em, r, mt, env] of entries) {
       m.color.set(c);
       if (em) m.emissive.set(c).multiplyScalar(em);
       if (r !== undefined) m.roughness = r;
@@ -374,22 +482,27 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
     return liv;
   };
   return {
+    /** Applies an Arwing livery ID or spec object to hull/trim/canopy materials. @param {any} inLiv */
     applyLivery: (inLiv) => withDbgWrap(() => applyCore(inLiv)),
+    /** Toggles physical clearcoat/iridescence when switching quality presets. @param {string} preset */
     setQualityPreset(preset) {
       const nextLow = isLowPreset(preset);
       if (nextLow === low) return;
       low = nextLow;
       withDbgWrap(syncPhysicalQuality);
     },
+    /** Late-binds mechanical normal/ORMH maps to frame and slate materials. */
     setMechanicalPbr({ frameNormal = null, frameOrmh = null, slateNormal = null, slateOrmh = null } = {}) {
       withDbgWrap(() => {
         bindMechMaterial(mats.frameMat, frameNormal, frameOrmh, 0.45, 0.92, 1.25);
         bindMechMaterial(mats.slateMat, slateNormal, slateOrmh, 0.4, 0.8, 1.1);
       });
     },
+    /** Updates normalized nozzle boost heat `[0, 1]`. @param {number} v */
     setBoostHeat(v) {
       if (uBoostMix) uBoostMix.value = Math.max(0, Math.min(1, Number(v) || 0));
     },
+    /** Toggles mirror-chrome debug mode across reflective materials. @param {boolean} enabled */
     setReflectionDebug(enabled) {
       const w = Boolean(enabled);
       if (w === dbg) return;
@@ -399,6 +512,7 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
         chrome();
       } else restore();
     },
+    /** Assigns or clears the IBL environment map on all reflective materials. @param {THREE.Texture | null} envTex @param {number} [maxLod=0] */
     setEnvMap(envTex, maxLod = 0) {
       const [nt, nl] = [envTex || null, envTex ? maxLod : -1];
       if (nt === curEnv && nl === curLod) return;
@@ -409,6 +523,7 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
         if (chg) m.needsUpdate = true;
       }
     },
+    /** Binds the baked AO atlas texture to the 6 Arwing hull material keys. @param {THREE.Texture | null} atlasTex */
     setBakedAoAtlas: (atlasTex) =>
       bindBakedAoAtlasToMaterials(
         ARWING_BAKED_AO_MAT_KEYS.map((k) => mats[k]),
@@ -418,9 +533,16 @@ export function createPbrController(mats, { lowPreset = false, uBoostMix = null 
 }
 
 /** Shared read-only Float32Array UV2 & Int16Array Bent Normal caches across Arwing rig instances (do not mutate in-place). */
+/** @type {THREE.TypedArray[] | null} */
 let arwingAoUvCache = null;
+/** @type {(THREE.TypedArray | null)[] | null} */
 let arwingAoBentCache = null;
 
+/**
+ * Unwraps (once) and binds cached UV2 (`aAoUv`) and bent normal (`aBentOct`) attributes onto Arwing hull meshes.
+ * @param {THREE.Mesh[]} hullMeshes
+ * @returns {void}
+ */
 export function applyArwingBakedAoUvs(hullMeshes) {
   const hullGeos = hullMeshes.map((m) => m.geometry);
   if (!arwingAoUvCache) {

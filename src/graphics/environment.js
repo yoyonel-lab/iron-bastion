@@ -10,6 +10,7 @@ import { syncRiverMistUniforms, syncWaterlineUniforms } from './surfaceFxShader.
 import { SHARED_CLOUD_UNIFORMS, CLOUD_PANO_SKY_GLSL } from './cloudSky.js';
 import { buildOceanSurfaceGeometry, createOceanEnvironment, syncOceanMeshDetail } from './environmentWater.js';
 
+/** Re-exported ocean surface mesh builder and LOD detail sync helper. */
 export { buildOceanSurfaceGeometry, syncOceanMeshDetail };
 
 function buildPeriodicGradTable(period) {
@@ -123,8 +124,11 @@ function buildCloudNoiseTexture(size = 512) {
 }
 
 /**
- * @param {() => Promise<{ update: (...args: any[]) => boolean, dispose?: () => void }>} loadFn
- * @param {{ onLoaded?: (() => void) | null, label?: string, now?: () => number, maxRetries?: number }} [opts]
+ * Wraps an asynchronous biome feature factory (`loadFn`) with lazy on-demand instantiation,
+ * exponential retry backoff (`2 s` -> `6 s`, up to `maxRetries`), and safe disposal during in-flight loads.
+ * @param {() => Promise<{ update: (...args: any[]) => boolean, dispose?: () => void }>} loadFn - Async feature factory.
+ * @param {{ onLoaded?: (() => void) | null, label?: string, now?: () => number, maxRetries?: number }} [opts] - Lifecycle options.
+ * @returns {{ update: (shouldLoad: boolean, ...args: any[]) => boolean, hide: () => void, dispose: () => void }} Lazy feature wrapper.
  */
 export function createLazyBiomeFeature(
   loadFn,
@@ -173,6 +177,10 @@ export function createLazyBiomeFeature(
   };
 }
 
+/**
+ * Analytical sun disc & Mie corona rendering constants (`radiusRad = 0.0215 rad` ~ `1.23°`, HDR cap `3.4`).
+ * @type {Readonly<{ radiusRad: number, coronaMinDot: number, horizonMinY: number, aaScale: number, aaMin: number, aaMax: number, hdrCap: number }>}
+ */
 export const SUN_OPTICS_SPEC = Object.freeze({
   radiusRad: 0.0215,
   coronaMinDot: 0.94,
@@ -255,6 +263,37 @@ function bakePmremEnvironment(
   return envRT;
 }
 
+/**
+ * Creates the full 360° procedural sky dome (`renderOrder = 50`), PMREM IBL environment map,
+ * sun/hemisphere lights, ocean surface, biome vista rings, and lazy Sector 3 parallax/wildlife features.
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {THREE.WebGLRenderer} renderer - Active WebGL2 renderer (used for PMREM baking).
+ * @param {import('../core/types.js').TextureRegistry} textures - Shared texture registry.
+ * @param {import('../core/types.js').Settings} settings - Active graphics settings.
+ * @param {import('../core/types.js').GpuProfile | null} [gpuProfile=null] - Active GPU profile.
+ * @param {{
+ *   deferBiomeStrips?: boolean,
+ *   onPmremBake?: ((tex: THREE.Texture | undefined, biomeId: number) => void) | null,
+ *   onAssetHydrated?: (() => void) | null,
+ * }} [opts] - Deferred hydration and PMREM callbacks.
+ * @returns {{
+ *   skyUniforms: Record<string, { value: any }>,
+ *   oceanUniforms: Record<string, { value: any }>,
+ *   oceanMat: THREE.MeshStandardMaterial,
+ *   skyMat: THREE.RawShaderMaterial,
+ *   sunLight: THREE.DirectionalLight,
+ *   hemiLight: THREE.HemisphereLight,
+ *   skyDome: THREE.Mesh,
+ *   oceanMesh: THREE.Mesh,
+ *   vistaRings: Array<THREE.Mesh | null>,
+ *   parallaxCurtains: { update: (...args: any[]) => boolean, dispose: () => void },
+ *   jungleWildlife: { update: (...args: any[]) => boolean, dispose: () => void },
+ *   updateBiome: (canyonMix: number, jungleMix?: number, plateauY?: number, activePhase?: number) => void,
+ *   hydrateHorizonStrips: (strip?: number, part?: string) => boolean,
+ *   getActivePmremBiome: () => number,
+ *   disposePmrem: () => void,
+ * }} Environment subsystem handles.
+ */
 export function createEnvironment(
   scene,
   renderer,

@@ -8,17 +8,84 @@ import {
   resolveRunMode,
 } from './transitionContract.js';
 
+/**
+ * @typedef {Object} GameStateCapabilities
+ * @property {1 | 2 | null} phase Active mission phase (`1` = corridor, `2` = boss, `null` = preserve/ended).
+ * @property {boolean} started True once a mission has started.
+ * @property {boolean} ended True in terminal or dying states (`DYING_*`, `GAME_OVER`, `VICTORY`).
+ * @property {boolean} dying True during `DYING_DIVE` and `DYING_DETONATE`.
+ * @property {boolean} shipVisible Whether the player Arwing mesh is rendered.
+ * @property {boolean} plumeVisible Whether engine thruster plumes are rendered.
+ * @property {boolean} hudVisible Whether the flight HUD is visible.
+ * @property {boolean} simFrozen True when simulation time is paused (`PAUSED_PHOTO`).
+ * @property {'IDLE' | 'PLAY' | 'DYING' | 'ENDED_AMBIENT' | 'FROZEN'} worldTick World scroll/tick mode.
+ * @property {'CHASE' | 'ORBIT_BOSS' | 'DEATH_CAM' | 'ENDED_AMBIENT' | 'PHOTO_ORBIT'} cameraMode Active camera rig mode.
+ * @property {boolean} canSteer Whether player flight steering input is accepted.
+ * @property {boolean} canFire Whether primary laser firing is permitted.
+ * @property {boolean} canRoll Whether barrel rolls/banking are permitted.
+ * @property {boolean} canBomb Whether Nova Bomb deployment is permitted.
+ * @property {boolean} canLock Whether homing target lock-on is permitted.
+ * @property {boolean} canPausePhoto Whether toggling Photo Mode is permitted.
+ * @property {boolean} canSkipTransition Reserved for unit tests/probes (`sim.skipTransition()`); never player-bound.
+ * @property {boolean} canRetrySector Whether sector retry is permitted (`GAME_OVER`).
+ * @property {boolean} invulnerable Whether player hull damage is suppressed.
+ * @property {boolean} freezePhaseInvuln Preserves invulnerability during `TITLE`/`STAGE_INTRO`.
+ * @property {boolean} bossAiActive Whether boss combat AI updates.
+ * @property {boolean} bossVulnerable Whether boss hitboxes take damage.
+ * @property {boolean} isTransition True for timed transition/cinematic states.
+ * @property {string | null} transitionSeqId Transition sequence identifier (`'missionIntro'`, `'bossApproach'`, `'bossVictory'`, `'playerDeath'`, or `null`).
+ * @property {number} duration Nominal duration in seconds (`0` for non-timed states).
+ */
+
+/**
+ * @typedef {{ from: string | null, to: string | null, event: string | null, simTime: number }} FsmHistoryEntry
+ */
+
+/**
+ * @typedef {Object} GameFsmInternalState
+ * @property {string} current Current `GAME_STATE` ID.
+ * @property {string | null} prev Previous `GAME_STATE` ID.
+ * @property {string | null} returnState Saved state to restore on `RESUME_PHOTO`.
+ * @property {number} activePhase Current mission phase (`1` or `2`).
+ * @property {number} stateTime Elapsed simulation seconds spent in `current`.
+ * @property {number} transitionCount Total transitions recorded since creation.
+ * @property {FsmHistoryEntry[]} history Pre-allocated 16-slot ring buffer of recent transitions.
+ * @property {number} historyHead Next write index into `history`.
+ * @property {ReturnType<typeof createTransitionLedger>} ledger Transition contract audit ledger.
+ */
+
 const enumObj = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((n) => [n, n])));
 
+/**
+ * Top-level gameplay Finite State Machine (FSM) state identifiers:
+ * `TITLE`, `STAGE_INTRO`, `CORRIDOR_PLAY`, `BOSS_APPROACH`, `BOSS_REVEAL`, `BOSS_COMBAT`,
+ * `BOSS_DEFEATED`, `STAGE_WARP`, `DYING_DIVE`, `DYING_DETONATE`, `GAME_OVER`, `VICTORY`, `PAUSED_PHOTO`.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const GAME_STATE = enumObj(
   'TITLE STAGE_INTRO CORRIDOR_PLAY BOSS_APPROACH BOSS_REVEAL BOSS_COMBAT BOSS_DEFEATED STAGE_WARP DYING_DIVE DYING_DETONATE GAME_OVER VICTORY PAUSED_PHOTO'
 );
+
+/**
+ * Gameplay FSM transition trigger event identifiers:
+ * `START_MISSION`, `RETRY_SECTOR`, `INTRO_COMPLETE`, `PHASE1_COMPLETE`, `APPROACH_COMPLETE`,
+ * `BOSS_ARMED`, `BOSS_CORE_DESTROYED`, `BOSS_SUNK_NEXT_STAGE`, `BOSS_SUNK_FINAL`, `WARP_COMPLETE`,
+ * `SHIELD_DEPLETED`, `DEATH_IMPACT`, `DEATH_COMPLETE`, `PAUSE_PHOTO`, `RESUME_PHOTO`,
+ * `SKIP_TRANSITION`, `ENTER_BOSS_DIRECT`, `ENTER_SECTOR_DIRECT`.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const GAME_EVENT = enumObj(
   'START_MISSION RETRY_SECTOR INTRO_COMPLETE PHASE1_COMPLETE APPROACH_COMPLETE BOSS_ARMED BOSS_CORE_DESTROYED BOSS_SUNK_NEXT_STAGE BOSS_SUNK_FINAL WARP_COMPLETE SHIELD_DEPLETED DEATH_IMPACT DEATH_COMPLETE PAUSE_PHOTO RESUME_PHOTO SKIP_TRANSITION ENTER_BOSS_DIRECT ENTER_SECTOR_DIRECT'
 );
 
 const S = GAME_STATE;
 const E = GAME_EVENT;
+
+/**
+ * Nominal dwell durations in seconds (`s`) for each timed transition and death state.
+ * Must stay synchronized with `MIN_TRANSITION_DWELL_SEC` in `transitionContract.js` (`task st4d:sync`).
+ * @type {Readonly<Record<string, number>>}
+ */
 export const FSM_DURATIONS = Object.freeze({
   [S.STAGE_INTRO]: 0.55,
   [S.BOSS_APPROACH]: 3.0,
@@ -91,6 +158,10 @@ const ENDED = {
   canSteer: false,
 };
 
+/**
+ * Capability and presentation matrix keyed by `GAME_STATE`.
+ * @type {Readonly<Record<string, GameStateCapabilities>>}
+ */
 export const STATE_SPEC = Object.freeze({
   [S.TITLE]: sp({
     started: false,
@@ -132,6 +203,11 @@ const GLOBAL_RESET = {
 };
 const tr = (pairs = []) => Object.freeze(Object.assign({}, GLOBAL_RESET, Object.fromEntries(pairs)));
 
+/**
+ * Gameplay FSM transition table mapping `[fromState][event]` to a target `GAME_STATE` or
+ * `(fsm, payload) => nextState`. Every state inherits global reset/direct-entry events.
+ * @type {Readonly<Record<string, Readonly<Record<string, string | ((fsm: GameFsmInternalState, payload: any) => string)>>>>}
+ */
 export const TRANSITIONS = Object.freeze({
   [S.TITLE]: tr(),
   [S.STAGE_INTRO]: tr([
@@ -178,9 +254,25 @@ export const TRANSITIONS = Object.freeze({
   [S.PAUSED_PHOTO]: tr([[E.RESUME_PHOTO, (fsm) => fsm.returnState || S.CORRIDOR_PLAY]]),
 });
 
+/**
+ * @typedef {Omit<import('./types.js').SimState, 'fsm'> & { fsm?: GameFsmInternalState, [k: string]: any }} GameSimState
+ */
+
 const HISTORY_CAP = 16;
+
+/**
+ * Returns the `GameStateCapabilities` descriptor for `id`, falling back to `STATE_SPEC.TITLE`.
+ * @param {string} id `GAME_STATE` identifier.
+ * @returns {any} Frozen `GameStateCapabilities` specification.
+ */
 export const getStateCaps = (id) => STATE_SPEC[id] || STATE_SPEC[S.TITLE];
 
+/**
+ * Allocates an initial `GameFsmInternalState` with a pre-allocated 16-slot ring buffer
+ * and a `transitionContract` audit ledger.
+ * @param {string} [initial=GAME_STATE.TITLE] Initial `GAME_STATE`.
+ * @returns {GameFsmInternalState} Mutable FSM state container attached to `state.fsm`.
+ */
 export function createFsmState(initial = S.TITLE) {
   const history = Array.from({ length: HISTORY_CAP }, () => ({ from: null, to: null, event: null, simTime: 0 }));
   return {
@@ -196,6 +288,13 @@ export function createFsmState(initial = S.TITLE) {
   };
 }
 
+/**
+ * Synchronizes legacy flat properties on `state` (`started`, `ended`, `dying`, `shipDestroyed`,
+ * `canRetrySector`, `phase`, `simPaused`, `weaponsHold`, `cinematicCam`) and `state.transition`
+ * from `state.fsm.current` capabilities.
+ * @param {GameSimState} state Simulation state owning `state.fsm`.
+ * @returns {void}
+ */
 export function syncStateFromFsm(state) {
   const fsm = state.fsm;
   const c = getStateCaps(fsm.current);
@@ -221,6 +320,14 @@ export function syncStateFromFsm(state) {
   }
 }
 
+/**
+ * Imperatively forces `state.fsm` into `nextState` (resetting `stateTime = 0`), optionally
+ * overriding `activePhase` (`1` or `2`) or `returnState`, and re-syncs flat flags on `state`.
+ * @param {GameSimState} state Simulation state.
+ * @param {string} nextState Target `GAME_STATE` identifier.
+ * @param {{ activePhase?: 1 | 2 | null, returnState?: string | null }} [options] Optional overrides.
+ * @returns {void}
+ */
 export function forceGameState(state, nextState, { activePhase = null, returnState = null } = {}) {
   state.fsm ||= createFsmState(nextState);
   state.fsm.prev = state.fsm.current;
@@ -236,6 +343,14 @@ const resolveTarget = (fsm, ev, p) => {
   return !e ? null : typeof e === 'function' ? e(fsm, p) : e;
 };
 
+/**
+ * Creates the gameplay FSM controller bound to `state.fsm` with transition lifecycle hooks
+ * and automatic `transitionContract` ledger auditing.
+ * @param {Object} params Controller configuration.
+ * @param {GameSimState} params.state Mutable simulation state.
+ * @param {((from: string, to: string, event: string, payload: any) => void) | null} [params.onExit=null] Hook invoked immediately before state change.
+ * @param {((to: string, from: string, event: string, payload: any) => void) | null} [params.onEnter=null] Hook invoked immediately after state change and flat-flag sync.
+ */
 export function createGameFsm({ state, onExit = null, onEnter = null }) {
   state.fsm ||= createFsmState(S.TITLE);
   state.fsm.ledger ||= createTransitionLedger();

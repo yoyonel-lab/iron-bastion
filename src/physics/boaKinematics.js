@@ -1,5 +1,60 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
+
+/** Lateral aim fraction held during the Mecha-Boa windup coil before lunging. */
+const BOA_COIL_AIM_SCALE = 0.35;
+/** Exponential damping rate (s^-1) for Mecha-Boa death-collapse jaw/pitch/water settling. */
+const BOA_DEATH_DAMP_RATE = 5.0;
+/** Maximum allowed distance (units) between adjacent spine coils during ragdoll collapse. */
+const BOA_SPINE_MAX_SEG_DIST = 3.15;
+
+/**
+ * @typedef {Object} BoaSpineSegment
+ * @property {THREE.Object3D} group Spine segment scene node.
+ * @property {number} girth Radial thickness multiplier.
+ */
+
+/**
+ * @typedef {Object} BoaDeathCollapseState
+ * @property {number} headVy Head vertical velocity (units/s).
+ * @property {number} headVx Head lateral velocity (units/s).
+ * @property {number} headVz Head forward velocity (units/s).
+ * @property {Float32Array} segVy Per-segment vertical velocities (units/s).
+ * @property {Float32Array} segSprawlX Per-segment lateral sprawl velocities (units/s).
+ * @property {Float32Array} segDelay Per-segment collapse start delays (s).
+ */
+
+/**
+ * @typedef {Object} BoaBoss
+ * @property {boolean} isSerpentine
+ * @property {string} [subPhase]
+ * @property {string} [atkState]
+ * @property {number} [atkDur]
+ * @property {number} [atkTimer]
+ * @property {number} [strikeAimX]
+ * @property {number} [strikeAimY]
+ * @property {string} [beamState]
+ * @property {number} [sinkTimer]
+ * @property {THREE.Object3D} root
+ * @property {THREE.Object3D} carrierHull
+ * @property {THREE.Object3D} headGroup
+ * @property {THREE.Object3D} lowerJaw
+ * @property {THREE.Object3D} upperJaw
+ * @property {BoaSpineSegment[]} [spineSegments]
+ * @property {THREE.InstancedMesh[]} [spineInsts]
+ * @property {BoaDeathCollapseState | null} [_deathCollapse]
+ */
+
+/**
+ * @typedef {Object} BoaPoseTarget
+ * @property {number} tx Target local X (units).
+ * @property {number} ty Target local Y (units).
+ * @property {number} tz Target local Z (units).
+ * @property {number} jaw Target lower-jaw opening angle (rad).
+ * @property {number} waveAmp Serpentine wave amplitude (units).
+ * @property {number} pitchSpd Serpentine phase speed (rad/s).
+ */
 
 const _boaTarget = new THREE.Vector3();
 const _boaPrev = new THREE.Vector3();
@@ -11,6 +66,8 @@ const _boaUp = new THREE.Vector3(0, 1, 0);
 /**
  * Syncs the 4 shared InstancedMeshes (armor, saddle, belly, conduit) to all 16 articulated
  * spine segment transforms in a single pass (64 meshes -> 4 draw calls, zero allocations).
+ * @param {BoaBoss} b Mecha-Boa boss state.
+ * @returns {void}
  */
 export function syncBoaSpineInstances(b) {
   const insts = b?.spineInsts;
@@ -29,6 +86,13 @@ export function syncBoaSpineInstances(b) {
   }
 }
 
+/**
+ * Resolves the target stalk pose when the boss is not executing a strike or constrict pattern.
+ * @param {BoaBoss} b
+ * @param {number} t Elapsed time (s).
+ * @param {boolean} enrage Whether sub-phase B enrage is active.
+ * @returns {BoaPoseTarget}
+ */
 function resolveStalkPose(b, t, enrage) {
   const hx = Math.sin(t * (enrage ? 1.05 : 0.78)) * (enrage ? 13.0 : 15.0);
   const hy = (enrage ? 10.8 : 9.4) + Math.sin(t * (enrage ? 1.75 : 1.44)) * 3.4;
@@ -39,18 +103,32 @@ function resolveStalkPose(b, t, enrage) {
   return { tx: hx, ty: hy, tz: hz, jaw, waveAmp: 6.2, pitchSpd: 2.2 };
 }
 
+/**
+ * Resolves the target head pose and sinusoidal wave parameters from the active attack state.
+ * @param {BoaBoss} b
+ * @param {number} t Elapsed time (s).
+ * @param {boolean} enrage
+ * @returns {BoaPoseTarget}
+ */
 function resolveSnakePoseTarget(b, t, enrage) {
   const st = b.atkState || 'STALK';
   const u = b.atkDur > 0 ? clamp(1 - b.atkTimer / b.atkDur, 0, 1) : 0;
   if (st === 'WINDUP') {
     const coilY = 12.2 + Math.sin(u * Math.PI) * 2.2;
-    return { tx: b.strikeAimX * 0.35, ty: coilY, tz: 4.0, jaw: 0.85, waveAmp: 8.5, pitchSpd: 2.8 };
+    return {
+      tx: b.strikeAimX * BOA_COIL_AIM_SCALE,
+      ty: coilY,
+      tz: 4.0,
+      jaw: 0.85,
+      waveAmp: 8.5,
+      pitchSpd: 2.8,
+    };
   }
   if (st === 'LUNGE') {
     const thrust = u < 0.45 ? Math.sin((u / 0.45) * Math.PI * 0.5) : 1 - (u - 0.45) / 0.55;
     const snap = u > 0.36 && u < 0.58 ? 0.1 : 0.78;
     return {
-      tx: lerp(b.strikeAimX * 0.35, b.strikeAimX, thrust),
+      tx: lerp(b.strikeAimX * BOA_COIL_AIM_SCALE, b.strikeAimX, thrust),
       ty: lerp(11.5, b.strikeAimY, thrust),
       tz: lerp(4.0, 56.8, thrust),
       jaw: snap,
@@ -102,7 +180,12 @@ function updateBoaSpine(b, t, hx, hy, hz, waveAmp, pitchSpd) {
 
 /**
  * Updates the Mecha-Boa's 3D sinusoidal serpentine body, animalistic strike/constrict
- * positioning, head tracking, and hinged jaws.
+ * positioning, head tracking, and hinged jaws. Uses module scratch vectors (non-reentrant).
+ * @param {BoaBoss} b Mecha-Boa boss state.
+ * @param {number} t Elapsed simulation/animation time (s).
+ * @param {THREE.Vector3 | null} [shipPos=null] Player ship world position for head tracking.
+ * @param {number} [dt=1/60] Time step (s); `<= 0` snaps instantaneously.
+ * @returns {void}
  */
 export function stepBoaKinematics(b, t, shipPos = null, dt = 1 / 60) {
   if (!b.isSerpentine) return;
@@ -119,7 +202,11 @@ export function stepBoaKinematics(b, t, shipPos = null, dt = 1 / 60) {
   syncBoaSpineInstances(b);
 }
 
-/** Resets cached articulated death-collapse state when restarting or spawning S3 Mecha-Boa. */
+/**
+ * Resets cached articulated death-collapse state when restarting or spawning S3 Mecha-Boa.
+ * @param {BoaBoss | null | undefined} b Mecha-Boa boss state.
+ * @returns {void}
+ */
 export function resetBoaDeathState(b) {
   if (!b) return;
   b._deathCollapse = null;
@@ -151,7 +238,7 @@ function stepBoaDeathHead(b, st, dt) {
   const hp = b.headGroup.position;
   const inWater = hp.y <= 0.5;
   if (inWater) {
-    st.headVy = lerp(st.headVy, -1.45, 1 - Math.exp(-5.0 * dt));
+    st.headVy = lerp(st.headVy, -1.45, 1 - Math.exp(-BOA_DEATH_DAMP_RATE * dt));
     st.headVx *= Math.exp(-3.0 * dt);
     st.headVz *= Math.exp(-3.0 * dt);
   } else {
@@ -164,11 +251,11 @@ function stepBoaDeathHead(b, st, dt) {
   // Lifeless nose-down plunge + jaws dropping slackly open
   const pitchTarget = inWater ? 0.42 : clamp(-st.headVy * 0.048, -0.35, 1.0);
   const rollTarget = st.headVx >= 0 ? 0.36 : -0.36;
-  const rotBlend = 1 - Math.exp(-5.0 * dt);
+  const rotBlend = 1 - Math.exp(-BOA_DEATH_DAMP_RATE * dt);
   b.headGroup.rotation.x = lerp(b.headGroup.rotation.x, pitchTarget, rotBlend);
   b.headGroup.rotation.z = lerp(b.headGroup.rotation.z, rollTarget, rotBlend);
-  b.lowerJaw.rotation.x = lerp(b.lowerJaw.rotation.x, 0.96, 1 - Math.exp(-5.0 * dt));
-  b.upperJaw.rotation.x = lerp(b.upperJaw.rotation.x, -0.22, 1 - Math.exp(-5.0 * dt));
+  b.lowerJaw.rotation.x = lerp(b.lowerJaw.rotation.x, 0.96, 1 - Math.exp(-BOA_DEATH_DAMP_RATE * dt));
+  b.upperJaw.rotation.x = lerp(b.upperJaw.rotation.x, -0.22, 1 - Math.exp(-BOA_DEATH_DAMP_RATE * dt));
 }
 
 function stepBoaDeathSegment(seg, idx, st, sinkTimer, dt) {
@@ -187,8 +274,8 @@ function stepBoaDeathSegment(seg, idx, st, sinkTimer, dt) {
   // Soft chain constraint keeps the 16 armored coils seamlessly linked while collapsing limp
   _boaDelta.subVectors(p, _boaPrev);
   const dist = _boaDelta.length();
-  if (dist > 3.15 && dist > 1e-4) {
-    _boaDelta.multiplyScalar(3.15 / dist);
+  if (dist > BOA_SPINE_MAX_SEG_DIST && dist > 1e-4) {
+    _boaDelta.multiplyScalar(BOA_SPINE_MAX_SEG_DIST / dist);
     p.copy(_boaPrev).add(_boaDelta);
   }
   _boaMat4.lookAt(_boaPrev, p, _boaUp);
@@ -199,7 +286,10 @@ function stepBoaDeathSegment(seg, idx, st, sinkTimer, dt) {
 /**
  * Articulated ragdoll death collapse for S3 Mecha-Boa: loses power, jaw drops open,
  * head crashes nose-first into the lagoon, and all 16 spine coils cascade limp into the river
- * instead of tilting rigidly sideways like a ship hull.
+ * instead of tilting rigidly sideways like a ship hull. Uses module scratch vectors (non-reentrant).
+ * @param {BoaBoss} b Mecha-Boa boss state.
+ * @param {number} dt Time step (s).
+ * @returns {void}
  */
 export function stepBoaDeathCollapse(b, dt) {
   if (!b?.isSerpentine || dt <= 0) return;

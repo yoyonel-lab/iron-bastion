@@ -1,3 +1,4 @@
+// @ts-check
 import {
   SECTOR_CHECKPOINT_BYTES,
   base64ToCheckpointBytes,
@@ -6,21 +7,63 @@ import {
 } from '../core/sectorCheckpoint.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 
+/** Default per-frame CPU budget for time-sliced replay seeking (ms). */
 const DEFAULT_CHUNK_BUDGET_MS = 10;
+/** Hard cap on simulation ticks simulated per yield slice during seek. */
 const DEFAULT_MAX_TICKS_PER_CHUNK = 360;
+/** Lowest campaign sector index supported by checkpoint seek. */
+const MIN_SECTOR_LEVEL = 1;
+/** Highest campaign sector index supported by checkpoint seek. */
+const MAX_SECTOR_LEVEL = 3;
 
+/**
+ * @typedef {Object} CheckpointEntry
+ * @property {number} level Sector index (`1..3`).
+ * @property {number} tick Simulation tick recorded at sector entry.
+ * @property {Uint8Array} bytes Binary sector checkpoint payload (`SECTOR_CHECKPOINT_BYTES`).
+ */
+
+/**
+ * Creates a bounded per-sector (`1..3`) checkpoint store used for instant backward/forward
+ * replay seeking without re-simulating earlier sectors from tick 0.
+ *
+ * @returns {{
+ *   clear: () => void,
+ *   set: (level: number, bytes: Uint8Array, opts?: { maxTick?: number, minLevel?: number }) => CheckpointEntry | null,
+ *   get: (lvl: number) => CheckpointEntry | null,
+ *   has: (lvl: number) => boolean,
+ *   list: () => Array<{ level: number, tick: number, bytes: number }>,
+ *   findBestForTick: (targetTick: number, currentTick: number) => { kind: 'checkpoint', entry: CheckpointEntry } | { kind: 'current' | 'restart', tick: number },
+ *   exportBase64Map: () => Record<string, string> | null,
+ *   importBase64Map: (map: Record<string, string> | null | undefined, opts?: { maxTick?: number, minLevel?: number }) => number
+ * }} Checkpoint store controller.
+ */
 export function createCheckpointStore() {
+  /** @type {Map<number, CheckpointEntry>} */
   const byLevel = new Map();
-  function set(level, bytes, { maxTick = Infinity, minLevel = 1 } = {}) {
+  function set(level, bytes, { maxTick = Infinity, minLevel = MIN_SECTOR_LEVEL } = {}) {
     if (!bytes || bytes.byteLength !== SECTOR_CHECKPOINT_BYTES) return null;
     const snap = decodeSectorCheckpoint(bytes);
     const lvl = level || snap.level;
-    if (lvl < 1 || lvl > 3 || lvl !== snap.level || lvl < minLevel || snap.tick > maxTick) return null;
+    if (
+      lvl < MIN_SECTOR_LEVEL ||
+      lvl > MAX_SECTOR_LEVEL ||
+      lvl !== snap.level ||
+      lvl < minLevel ||
+      snap.tick > maxTick
+    )
+      return null;
     const entry = { level: lvl, tick: snap.tick, bytes: new Uint8Array(bytes) };
     byLevel.set(lvl, entry);
     return entry;
   }
+  /**
+   * @param {number} targetTick
+   * @param {number} currentTick
+   * @returns {{ kind: 'checkpoint', entry: CheckpointEntry } | { kind: 'current' | 'restart', tick: number }}
+   */
   function findBestForTick(targetTick, currentTick) {
+    /** @type {CheckpointEntry | null} */
     let best = null;
     for (const e of byLevel.values()) if (e.tick <= targetTick && (!best || e.tick > best.tick)) best = e;
     if (targetTick >= currentTick)
@@ -52,6 +95,7 @@ export function createCheckpointStore() {
     findBestForTick,
     exportBase64Map: () => {
       if (!byLevel.size) return null;
+      /** @type {Record<string, string>} */
       const out = {};
       for (const [lvl, e] of byLevel.entries()) out[String(lvl)] = checkpointBytesToBase64(e.bytes);
       return out;
@@ -77,6 +121,13 @@ function runChunkSlice(o) {
   return ticks;
 }
 
+/**
+ * Creates a frame-budgeted async replay seeker that locks simulation/audio during seeking,
+ * yields between slices to keep UI responsive, and cancels superseded seek jobs cleanly.
+ *
+ * @param {Record<string, any>} cfg State, simulation, scene, session FSM, and audio/loop callbacks.
+ * @returns {{ run: (opts: Record<string, any>) => Promise<Record<string, any>>, cancel: () => void, isSeeking: () => boolean }} Chunked seeker handle.
+ */
 export function createChunkedSeeker(cfg) {
   const { state, sim, scene = null, sessionFsm = null, onBeforeSeek = null } = cfg;
   const {
@@ -85,10 +136,12 @@ export function createChunkedSeeker(cfg) {
     onCutSeeked = () => {},
     getLoopRef = () => null,
   } = cfg;
-  let activeJobId = 0,
-    seeking = false,
-    savedUserPaused = null,
-    savedDebugPaused = null;
+  let activeJobId = 0;
+  let seeking = false;
+  /** @type {boolean | null} */
+  let savedUserPaused = null;
+  /** @type {boolean | null} */
+  let savedDebugPaused = null;
 
   function beginSeekLock(keepPaused = false) {
     onBeforeSeek?.();
@@ -195,10 +248,22 @@ export function createChunkedSeeker(cfg) {
   };
 }
 
+/**
+ * Shared tick-seek and sector-seek operations parameterized over `replayController` or `replayRecorder`.
+ * Uses `checkpoints.findBestForTick` to jump from the closest checkpoint or restart from tick 0.
+ *
+ * @param {Record<string, any>} cfg Seeker, checkpoint store, and controller-specific step/reset hooks.
+ * @returns {{ seekToTick: (targetTick: number, opts?: Record<string, any>) => Promise<Record<string, any>>, seekToSector: (targetLevel: number, opts?: Record<string, any>) => Promise<Record<string, any>> }} Shared seek operations.
+ */
 export function createReplaySeekOps(cfg) {
   const { state, sim, checkpoints, seeker, notReadyReason, isReady, isEnded, getCurrentTick, getMaxTicks } = cfg;
   const { getStartLevel, stepOneTick, onReactivate, resetToZero, restoreEntry, onAfterTickSeek = null } = cfg;
 
+  /**
+   * @param {Record<string, any>} opts
+   * @param {Record<string, any>} extra
+   * @returns {Record<string, any>}
+   */
   const baseOpts = (opts, extra) => ({
     getCurrentTick,
     stepOneTick,
@@ -250,7 +315,7 @@ export function createReplaySeekOps(cfg) {
 
   async function seekToSector(targetLevel, opts = {}) {
     if (!isReady()) return { ok: false, reason: notReadyReason };
-    const lvl = Math.max(1, Math.min(3, targetLevel | 0));
+    const lvl = Math.max(MIN_SECTOR_LEVEL, Math.min(MAX_SECTOR_LEVEL, targetLevel | 0));
     const baseLvl = getStartLevel();
     if (lvl <= baseLvl) return seekToTick(0, opts);
     const useCp = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';

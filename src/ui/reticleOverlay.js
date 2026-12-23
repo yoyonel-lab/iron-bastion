@@ -1,9 +1,11 @@
+// @ts-check
 import * as THREE from 'three';
 import { getStateCaps } from '../core/gameFsm.js';
 
 const _nearWorld = new THREE.Vector3();
 const _farWorld = new THREE.Vector3();
 const CX = 110;
+const HIT_FLASH_DURATION_SEC = 0.12;
 const FAR_SVG =
   '<svg viewBox="0 0 28 28" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 5 L23 14 L14 23 L5 14 Z" stroke="#ffbe4d" stroke-width="1.0"/><circle cx="14" cy="14" r="1.2" fill="#ffbe4d"/></svg>';
 
@@ -51,7 +53,11 @@ function mountSvgMarkup(container, svgMarkup) {
   container.dataset = { ...(container.dataset || {}), svgMounted: '1' };
 }
 
-/** Razor-sharp 1:1 SVG vector aiming reticle projected from 3D laser aim ray. */
+/**
+ * Razor-sharp 1:1 SVG vector aiming reticle projected from 3D laser aim ray.
+ * Falls back to a no-op `{ update() {} }` when DOM or `#hud` is unavailable.
+ * @returns {{ update: (arwing: any, camera: THREE.Camera|null|undefined, state: any) => void }}
+ */
 export function createReticleOverlay() {
   if (typeof document === 'undefined') return { update() {} };
   const hudEl = document.getElementById?.('hud');
@@ -81,7 +87,7 @@ export function createReticleOverlay() {
   root.appendChild?.(nearEl);
   hudEl.appendChild(root);
 
-  const amberSegEls = [...(nearEl.querySelectorAll?.('#ret-amber-segs path') || [])];
+  const amberSegEls = /** @type {SVGElement[]} */ ([...(nearEl.querySelectorAll?.('#ret-amber-segs path') || [])]);
   let lastBoostLit = -1,
     visible = false;
 
@@ -106,7 +112,7 @@ export function createReticleOverlay() {
 
     const w = window.innerWidth,
       h = window.innerHeight;
-    const hitU = Math.min(1, Math.max(0, (state.reticleHitTimer || 0) / 0.12));
+    const hitU = Math.min(1, Math.max(0, (state.reticleHitTimer || 0) / HIT_FLASH_DURATION_SEC));
     const hasLock = Boolean(state.lockedTarget?.alive);
     const scale = hitU > 0 ? (state.reticleHitKind === 'armor' ? 1 - 0.1 * hitU : 1 + 0.1 * hitU) : 1;
     nearEl.style.transform = `translate3d(${((_nearWorld.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_nearWorld.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;

@@ -1,9 +1,11 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/keyBindings.js';
 import { CMD } from '../core/commandBus.js';
 import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 
+/** Focusable Start Screen button IDs for legacy linear focus cycling. */
 export const START_BTNS = Object.freeze([
   'btn-play',
   'btn-start-level1',
@@ -16,6 +18,7 @@ export const START_BTNS = Object.freeze([
   'btn-import-replay',
   'btn-my-replays',
 ]);
+/** Focusable End Screen button IDs for focus cycling. */
 export const END_BTNS = Object.freeze([
   'btn-retry-sector',
   'btn-replay',
@@ -26,6 +29,7 @@ export const END_BTNS = Object.freeze([
   'btn-end-import-ibr2',
   'btn-end-my-replays',
 ]);
+/** Focusable Pause Modal footer button IDs. */
 export const PAUSE_BTNS = Object.freeze([
   'btn-pause-resume',
   'btn-pause-restart',
@@ -92,9 +96,29 @@ function applyControlsKeyLabels(doc, isAzerty, keyBindings = DEFAULT_KEY_BINDING
   setKbdBadges(doc, 'ctrl-photo-kbd', b.photoRef);
 }
 
-/** Unified DOM UI Shell: menu/HUD button bindings, focus cycling, HUD status pills & commandBus dispatch. */
+/**
+ * Unified DOM UI Shell: menu/HUD button bindings, focus cycling, HUD status pills & commandBus dispatch.
+ * @param {object} [opts] Shell dependencies and lazy controller attachments.
+ * @param {any} [opts.commandBus] Command dispatcher.
+ * @param {any} [opts.settingsPanel=null] Settings/profiler controller.
+ * @param {any} [opts.pauseMenu=null] Pause/Settings modal controller.
+ * @param {any} [opts.startScreen=null] Start Screen controller.
+ * @param {any} [opts.endScreen=null] End Screen controller.
+ * @param {any} [opts.sectorBanner=null] Sector banner/transition veil controller.
+ * @param {any} [opts.photoOverlay=null] Photo Mode overlay controller.
+ * @param {any} [opts.comms=null] Radio comms controller.
+ * @param {() => boolean} [opts.isShadowInspectorOpen] Shadow Inspector open predicate.
+ * @param {() => boolean} [opts.isGiInspectorOpen] GI Inspector open predicate.
+ * @param {() => boolean} [opts.isAnalysisOpen] F5 Analysis Overlay open predicate.
+ * @param {() => boolean} [opts.isSt4dOpen] F4 ST4D Debug open predicate.
+ * @param {() => boolean} [opts.isRevealOpen] Reveal Inspector open predicate.
+ * @param {() => void} [opts.exitReveal] Exits Reveal Inspector.
+ * @param {Document|null} [opts.doc] DOM document (defaults to global `document` when available).
+ * @param {Navigator} [opts.nav=globalThis.navigator] Navigator host.
+ * @returns {object} Unified UI Shell facade.
+ */
 export function createUiShell({
-  commandBus,
+  commandBus = null,
   settingsPanel = null,
   pauseMenu = null,
   startScreen = null,
@@ -136,7 +160,7 @@ export function createUiShell({
 
   function activateFocusedButton(scope) {
     const ids = SCOPE_BTNS[scope];
-    const activeEl = doc?.activeElement;
+    const activeEl = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     if (!ids || !activeEl || !ids.includes(activeEl.id) || !isFocusableVisible(activeEl)) return false;
     activeEl.click?.();
     return true;
@@ -170,7 +194,7 @@ export function createUiShell({
     const openImportPicker = () => doc.getElementById('input-import-replay')?.click?.();
     bindClick('btn-import-replay', openImportPicker);
     bindClick('btn-end-import-ibr2', openImportPicker);
-    bindReplayFileInput(doc.getElementById('input-import-replay'), {
+    bindReplayFileInput(/** @type {HTMLInputElement|null} */ (doc.getElementById('input-import-replay')), {
       onBytes: (bytes, filename) => commandBus.dispatch(CMD.REPLAY_IMPORT_BYTES, { bytes, filename }),
       onError: () => boundStartScreen?.showReplayNotice?.('REPLAY IMPORT FAILED — COULD NOT READ FILE'),
     });

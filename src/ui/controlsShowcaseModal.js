@@ -1,3 +1,4 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { blurActiveControl } from '../core/keyBindings.js';
 import {
@@ -10,12 +11,29 @@ import {
   resolveKeyAction,
 } from './controlsShowcaseRender.js';
 
+/** Re-exported tab constants and default-tab resolver from `controlsShowcaseRender.js`. */
 export { SHOWCASE_TABS, resolveDefaultShowcaseTab };
 
+/** @type {Record<string, number>} */
 const DIGIT_TAB_INDEX = Object.freeze({ Digit1: 0, Digit2: 1, Digit3: 2 });
 const ROLL_DOUBLE_TAP_MS = 280;
 
-/** Star Wing-inspired Interactive Controls Showcase & Live 3D Arwing Test-Flight Modal. */
+/**
+ * Star Wing-inspired Interactive Controls Showcase & Live 3D Arwing Test-Flight Modal.
+ * @param {object} [opts] Modal dependencies.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Navigator} [opts.nav=globalThis.navigator] Navigator host.
+ * @param {any} [opts.sound=null] UI audio feedback player.
+ * @param {any} [opts.testStage=null] Lazy 3D Arwing test-flight stage.
+ * @param {() => Record<string, any>} [opts.getSettings] Settings reader callback.
+ * @param {() => boolean} [opts.isTouchEnabled] Touch mode predicate.
+ * @param {() => boolean} [opts.isGamepadActive] Gamepad active predicate.
+ * @param {() => string} [opts.getGamepadFamily] Gamepad family getter.
+ * @param {() => boolean} [opts.getGamepadGeneric] Generic USB adapter predicate.
+ * @param {() => void} [opts.onOpenRemap] Callback invoked when user clicks Remap button.
+ * @param {() => void} [opts.onClose] Callback invoked when modal closes.
+ * @returns {object} Controls showcase modal controller API.
+ */
 export function createControlsShowcaseModal({
   doc = globalThis.document,
   nav = globalThis.navigator,
@@ -41,9 +59,11 @@ export function createControlsShowcaseModal({
 
   let open = false;
   let activeTab = 'keyboard';
+  /** @type {HTMLElement|null} */
   let returnFocusEl = null;
   let isAzerty = isAzertyLocale(nav);
   let keyBindings = { ...DEFAULT_KEY_BINDINGS, ...(getSettings()?.keyBindings || {}) };
+  /** @type {string} */
   let gamepadFamily = getGamepadFamily() || 'xbox';
   let gamepadGeneric = Boolean(getGamepadGeneric());
   let hoverAction = null;
@@ -94,8 +114,11 @@ export function createControlsShowcaseModal({
     };
   };
 
+  /** @returns {HTMLElement[]} */
   const getTabButtons = () =>
-    elOverlay?.querySelectorAll ? [...elOverlay.querySelectorAll('.cs-tab[data-cs-tab]')] : [];
+    elOverlay?.querySelectorAll
+      ? /** @type {HTMLElement[]} */ ([...elOverlay.querySelectorAll('.cs-tab[data-cs-tab]')])
+      : [];
   const getActivePanel = () => $(`cs-panel-${activeTab}`);
 
   function recordBankTap(dir) {
@@ -230,7 +253,7 @@ export function createControlsShowcaseModal({
   function openModal({ tab = null } = {}) {
     if (!elOverlay) return false;
     view.mountDiagrams();
-    if (!open) returnFocusEl = doc?.activeElement || null;
+    if (!open) returnFocusEl = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     open = true;
     resetLiveInputs();
     const targetTab =
@@ -261,7 +284,7 @@ export function createControlsShowcaseModal({
     if (restoreFocus && returnFocusEl && returnFocusEl !== doc?.body && returnFocusEl.isConnected !== false) {
       returnFocusEl.focus?.();
     } else if (doc?.activeElement && doc.activeElement !== doc.body) {
-      doc.activeElement.blur?.();
+      /** @type {HTMLElement} */ (doc.activeElement).blur?.();
     } else {
       blurActiveControl();
     }
@@ -310,7 +333,7 @@ export function createControlsShowcaseModal({
 
   function activateGamepad() {
     if (!open || !navFocusArmed) return false;
-    const el = doc?.activeElement;
+    const el = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     if (!el || !elOverlay?.contains?.(el) || typeof el.click !== 'function') return false;
     el.click();
     return true;

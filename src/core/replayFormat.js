@@ -1,23 +1,60 @@
 // @ts-check
 /** Compact versioned binary replay format (`IBR2` — Iron Bastion Replay v2, see docs/specs/ibr2.ksy). */
+/** 32-bit little-endian `IBR2` file magic (`"IBR2"` = `0x32524249`). */
 export const IBR2_MAGIC = 0x32524249;
+
+/** Binary format version (`2`). */
 export const IBR2_VERSION = 2;
+
+/** Simulation determinism compatibility version bumped whenever 60 Hz physics/AI changes break replay parity. */
 export const SIM_COMPAT_VERSION = 1;
+
+/** Canonical simulation and replay tick rate in Hz (`60`). */
 export const IBR2_TICK_HZ = 60;
+
+/** Fixed `IBR2` header size in bytes (`32` B little-endian). */
 export const IBR2_HEADER_BYTES = 32;
+
+/** Uncompressed per-tick column footprint (`8` B: `sx` 2B + `sy` 2B + `boost` 1B + `brake` 1B + `flags` 2B). */
 export const IBR2_BYTES_PER_TICK = 8;
+
+/** Maximum UTF-8 JSON metadata block size (`16 KiB`). */
 export const IBR2_MAX_META_BYTES = 16384;
+
+/** Maximum replay length in ticks (`432,000` ticks = 2 hours at 60 Hz). */
 export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2;
+
+/** Safety cap on decompressed `IBR2` payload bytes (`16 MiB`, anti-gzip-bomb limit). */
 export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
+
+/** Maximum accepted raw/base64-imported replay file size (`4 MiB`). */
 export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+
+/** Maximum gzipped payload size allowed for cloud replay uploads (`512 KiB`). */
 export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024;
+
+/** Maximum allowed JSON nesting depth when sanitizing `IBR2` metadata. */
 export const IBR2_MAX_META_DEPTH = 6;
+
+/** Maximum keys per object or elements per array when sanitizing `IBR2` metadata. */
 export const IBR2_MAX_META_KEYS = 64;
+
+/** `localStorage` key storing the most recent base64-gzipped `IBR2` run. */
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
+
+/** Minimum recorded ticks (`300` = 5 s at 60 Hz) before an interrupted run qualifies for cloud upload. */
 export const MIN_INTERRUPTED_UPLOAD_TICKS = 300;
+
+/** Maximum raw byte budget (`56 KiB`) for `fetch(..., { keepalive: true })` / `sendBeacon` unload uploads (under 64 KiB browser cap). */
 export const KEEPALIVE_MAX_RAW_BYTES = 56 * 1024;
+
+/** Default periodic local checkpoint interval in ticks (`1200` = 20 s at 60 Hz). */
 export const PERIODIC_CHECKPOINT_INTERVAL_TICKS = 1200;
+
+/** Signed 16-bit symmetric fixed-point scale (`32767`) for stick axes `[-1, 1]` (`-32768` unused). */
 export const AXIS_SCALE = 32767;
+
+/** Unsigned 8-bit fixed-point scale (`255`) for normalized `[0, 1]` analog triggers (`boost`/`brake`). */
 export const UNIT_SCALE = 255;
 
 const CLOUD_REPLAY_ID_RE = /^[a-f0-9]{16,32}$/;
@@ -25,13 +62,20 @@ const DANGEROUS_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const _enc = new TextEncoder();
 const _dec = new TextDecoder('utf-8', { fatal: true });
 
+/** Header flag bits stored in byte `5` of the `IBR2` header. */
 export const IBR2_HEADER_FLAG = Object.freeze({
   MOBILE_DEBRIS: 1 << 0,
   JUMP_TO_BOSS: 1 << 1,
   FIXED_VISUAL_STEP: 1 << 2,
 });
+
+/** Valid bitmask (`0x7`) for {@link IBR2_HEADER_FLAG}. */
 export const IBR2_HEADER_FLAG_MASK = 0x7;
 
+/**
+ * 12-bit per-tick command bitmask stored in the `flags` `Uint16` column of `IBR2` replays.
+ * Bits `6`, `9`, and `10` are lifecycle/bypass flags scanned by {@link scanReplayLifecycleFlags}.
+ */
 export const LIVE_FLAG = Object.freeze({
   FIRE: 1 << 0,
   LOCK: 1 << 1,
@@ -46,6 +90,8 @@ export const LIVE_FLAG = Object.freeze({
   BOSS_DEBUG_JUMP: 1 << 10,
   CANCEL_INPUTS: 1 << 11,
 });
+
+/** Valid 12-bit mask (`0xfff`) for {@link LIVE_FLAG}. */
 export const LIVE_FLAG_MASK = 0xfff;
 
 const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, i) => {
@@ -54,6 +100,11 @@ const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, i) => {
   return c >>> 0;
 });
 
+/**
+ * Parses a `?replay=cloud:<hexId>` query value and returns the lowercase 16–32 char hex ID, or `null` if invalid.
+ * @param {unknown} raw Raw `replay` URL parameter value.
+ * @returns {string | null}
+ */
 export function parseCloudReplayParam(raw) {
   if (typeof raw !== 'string') return null;
   const t = raw.trim();
@@ -62,6 +113,12 @@ export function parseCloudReplayParam(raw) {
   return CLOUD_REPLAY_ID_RE.test(id) ? id : null;
 }
 
+/**
+ * Evaluates whether a replay's `simVersion` matches `current` simulation physics/AI compatibility.
+ * @param {any} simVersion Replay `simVersion` (numeric or string, invalid/missing defaults to `1`).
+ * @param {number} [current=SIM_COMPAT_VERSION] Active runtime compatibility version.
+ * @returns {{ compatible: boolean, replaySimVersion: number, currentSimVersion: number, badge: string, warning: string }}
+ */
 export function checkSimVersionCompat(simVersion, current = SIM_COMPAT_VERSION) {
   const cur = Number.isInteger(current) && current > 0 ? current : SIM_COMPAT_VERSION;
   const parsed = Number.parseInt(simVersion, 10);
@@ -76,6 +133,11 @@ export function checkSimVersionCompat(simVersion, current = SIM_COMPAT_VERSION) 
   };
 }
 
+/**
+ * Safely checks whether a non-empty local `IBR2` replay is stored in `localStorage` (swallows storage security errors).
+ * @param {Pick<Storage, 'getItem'> | null | undefined} [storage] Storage object (defaults to `globalThis.localStorage`).
+ * @returns {boolean}
+ */
 export function hasSavedLocalReplay(storage = globalThis.localStorage) {
   try {
     return Boolean(storage?.getItem?.(LAST_REPLAY_STORAGE_KEY));
@@ -84,6 +146,11 @@ export function hasSavedLocalReplay(storage = globalThis.localStorage) {
   }
 }
 
+/**
+ * Creates a periodic tick tracker that fires once every `intervalTicks` recorded ticks and resets automatically on rewind.
+ * @param {number} [intervalTicks=PERIODIC_CHECKPOINT_INTERVAL_TICKS] Minimum tick delta between checkpoints (`>= 1`).
+ * @returns {{ shouldCheckpoint: (recordedTicks: number) => boolean, reset: () => void }}
+ */
 export function createPeriodicCheckpointTracker(intervalTicks = PERIODIC_CHECKPOINT_INTERVAL_TICKS) {
   const step = Math.max(1, intervalTicks | 0);
   let lastCpTicks = 0;
@@ -101,12 +168,24 @@ export function createPeriodicCheckpointTracker(intervalTicks = PERIODIC_CHECKPO
   };
 }
 
+/**
+ * Computes standard IEEE 802.3 CRC-32 (`0xedb88320` reflected polynomial) over `bytes[start..end)`.
+ * @param {Uint8Array} bytes Input byte buffer.
+ * @param {number} [start=0] Inclusive start offset.
+ * @param {number} [end=bytes.length] Exclusive end offset.
+ * @returns {number} Unsigned 32-bit CRC.
+ */
 export function computeCrc32(bytes, start = 0, end = bytes.length) {
   let crc = 0xffffffff;
   for (let i = start; i < end; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * Computes a 32-bit FNV-1a hash of an ASCII build tag / commit short string (`0` if empty or non-string).
+ * @param {unknown} tag Build tag or short commit SHA.
+ * @returns {number} Unsigned 32-bit hash.
+ */
 export function hashBuildTag(tag) {
   if (typeof tag !== 'string' || !tag.length) return 0;
   let h = 0x811c9dc5;
@@ -115,11 +194,41 @@ export function hashBuildTag(tag) {
 }
 
 const clampRange = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+/**
+ * Quantizes a normalized signed axis value in `[-1, 1]` into symmetric `int16` range `[-32767, 32767]`.
+ * Non-finite/falsy inputs coerce to `0` via `|| 0`.
+ * @param {number} v Normalized axis value.
+ * @returns {number}
+ */
 export const quantizeAxis = (v) => Math.round(clampRange(v || 0, -1, 1) * AXIS_SCALE);
+
+/**
+ * Dequantizes a signed 16-bit axis integer `[-32767, 32767]` back to `[-1, 1]` (normalizing `-0` to `+0`).
+ * @param {number} q Quantized `int16` axis value.
+ * @returns {number}
+ */
 export const dequantizeAxis = (q) => clampRange(q | 0, -AXIS_SCALE, AXIS_SCALE) / AXIS_SCALE + 0;
+
+/**
+ * Quantizes a normalized unsigned analog trigger `[0, 1]` into `[0, 255]`.
+ * @param {number} v Normalized unit input.
+ * @returns {number}
+ */
 export const quantizeUnit = (v) => Math.round(clampRange(v || 0, 0, 1) * UNIT_SCALE);
+
+/**
+ * Dequantizes an unsigned 8-bit trigger `[0, 255]` back to `[0, 1]`.
+ * @param {number} q Quantized `uint8` value.
+ * @returns {number}
+ */
 export const dequantizeUnit = (q) => clampRange(q | 0, 0, UNIT_SCALE) / UNIT_SCALE;
 
+/**
+ * Normalizes an `ArrayBuffer` or any `ArrayBufferView` into a zero-copy `Uint8Array` view.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Binary buffer or typed-array view.
+ * @returns {Uint8Array}
+ */
 export function toUint8View(input) {
   if (input instanceof Uint8Array) return input;
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
@@ -127,6 +236,11 @@ export function toUint8View(input) {
   throw new Error('Expected ArrayBuffer or TypedArray');
 }
 
+/**
+ * Checks whether `input` starts with the two-byte gzip magic header (`0x1f 0x8b`).
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw binary bytes.
+ * @returns {boolean}
+ */
 export function isGzipBytes(input) {
   const b = toUint8View(input);
   return b.byteLength >= 2 && b[0] === 0x1f && b[1] === 0x8b;
@@ -144,6 +258,29 @@ function write16Planes(out, offset, arr, count, delta) {
   return offset + count * 2;
 }
 
+/**
+ * @overload
+ * @param {Uint8Array} bytes
+ * @param {number} offset
+ * @param {number} count
+ * @param {true} delta
+ * @returns {Int16Array}
+ */
+/**
+ * @overload
+ * @param {Uint8Array} bytes
+ * @param {number} offset
+ * @param {number} count
+ * @param {false} delta
+ * @returns {Uint16Array}
+ */
+/**
+ * @param {Uint8Array} bytes
+ * @param {number} offset
+ * @param {number} count
+ * @param {boolean} delta
+ * @returns {Int16Array | Uint16Array}
+ */
 function read16Planes(bytes, offset, count, delta) {
   const out = delta ? new Int16Array(count) : new Uint16Array(count);
   let prev = 0;
@@ -166,6 +303,31 @@ function encodeMetaBytes(meta) {
   return raw;
 }
 
+/**
+ * @typedef {Object} Ibr2Recording
+ * @property {number} [totalTicks] Tick count (`<= IBR2_MAX_TICKS`); defaults to `sx.length`.
+ * @property {number} [seed=1] Deterministic `uint32` RNG seed.
+ * @property {number} [startLevel=1] Starting sector (`1`, `2`, or `3`).
+ * @property {number} [tickHz=60] Simulation tick rate in Hz.
+ * @property {number} [buildHash] 32-bit FNV-1a build tag hash; derived from `meta.commitShort` when omitted.
+ * @property {'desktop' | 'mobile'} [debrisBudgetMode='desktop'] Active debris budget mode.
+ * @property {boolean} [jumpToBoss=false] Whether Boss Direct Drop was enabled.
+ * @property {boolean} [fixedVisualStep=false] Whether fixed visual step was active.
+ * @property {Record<string, any>} [meta] Optional JSON metadata object (`<= 16 KiB` UTF-8).
+ * @property {Int16Array} sx Quantized steering X column (`[-32767, 32767]`).
+ * @property {Int16Array} sy Quantized steering Y column (`[-32767, 32767]`).
+ * @property {Uint8Array} boost Quantized boost trigger `[0, 255]`.
+ * @property {Uint8Array} brake Quantized brake trigger `[0, 255]`.
+ * @property {Uint16Array} flags Per-tick {@link LIVE_FLAG} bitmask column.
+ */
+
+/**
+ * Serializes an {@link Ibr2Recording} into an uncompressed `IBR2` binary buffer:
+ * 32-byte LE header (CRC32 over bytes `[32..end)`), UTF-8 JSON `meta`, big-endian planar byte-split delta-coded
+ * `sx`/`sy` `int16` streams, raw `uint8` `boost`/`brake`, and planar byte-split `flags` `uint16`.
+ * @param {Ibr2Recording} rec Recording payload to encode.
+ * @returns {Uint8Array}
+ */
 export function encodeReplayBinary(rec) {
   if (!rec || typeof rec !== 'object') throw new Error('Invalid IBR2 recording payload');
   const n = rec.totalTicks ?? rec.sx?.length ?? 0;
@@ -258,6 +420,12 @@ function validateReplayHeader(bytes, view) {
   return { version, headerFlags, startLevel, tickHz, seed, totalTicks, buildHash, metaLen };
 }
 
+/**
+ * Validates and decodes an uncompressed `IBR2` binary payload (header bounds, CRC32, exact length,
+ * and prototype-pollution/depth-capped JSON metadata) into typed-array columns.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw uncompressed `IBR2` buffer.
+ * @returns {Ibr2Recording & { format: 'IBR2', version: number, seed: number, startLevel: number, tickHz: number, totalTicks: number, buildHash: number, debrisBudgetMode: 'desktop' | 'mobile', jumpToBoss: boolean, fixedVisualStep: boolean, meta: Record<string, any> }}
+ */
 export function decodeReplayBinary(input) {
   const bytes = toUint8View(input);
   if (bytes.byteLength > IBR2_MAX_DECOMPRESSED_BYTES) {
@@ -332,6 +500,12 @@ async function pipeThroughCapped(stream, bytes, maxBytes) {
   return out;
 }
 
+/**
+ * Compresses raw bytes with `CompressionStream('gzip')`, capping output at `max(byteLength + 4096, 65536)` bytes.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} raw Uncompressed input bytes.
+ * @param {{ CompressionStreamCtor?: typeof CompressionStream }} [opts] Optional `CompressionStream` override.
+ * @returns {Promise<Uint8Array>}
+ */
 export async function gzipBytes(raw, { CompressionStreamCtor = globalThis.CompressionStream } = {}) {
   const bytes = toUint8View(raw);
   if (typeof CompressionStreamCtor !== 'function')
@@ -339,6 +513,13 @@ export async function gzipBytes(raw, { CompressionStreamCtor = globalThis.Compre
   return pipeThroughCapped(new CompressionStreamCtor('gzip'), bytes, Math.max(bytes.byteLength + 4096, 65536));
 }
 
+/**
+ * Decompresses gzipped bytes via `DecompressionStream('gzip')` (or passes through uncompressed bytes)
+ * while enforcing `maxBytes` as an anti-decompression-bomb safety limit.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw or gzipped bytes.
+ * @param {{ DecompressionStreamCtor?: typeof DecompressionStream, maxBytes?: number }} [opts] Stream override and output cap.
+ * @returns {Promise<Uint8Array>}
+ */
 export async function gunzipBytes(
   input,
   { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
@@ -353,14 +534,31 @@ export async function gunzipBytes(
   return pipeThroughCapped(new DecompressionStreamCtor('gzip'), bytes, maxBytes);
 }
 
+/**
+ * Encodes an `IBR2` recording via {@link encodeReplayBinary} and gzip-compresses the result.
+ * @param {Ibr2Recording} recording Recording payload.
+ * @param {{ CompressionStreamCtor?: typeof CompressionStream }} [opts] Optional `CompressionStream` override.
+ * @returns {Promise<Uint8Array>}
+ */
 export async function compressReplayBinary(recording, opts) {
   return gzipBytes(encodeReplayBinary(recording), opts);
 }
 
+/**
+ * Decompresses (if gzipped) and decodes an `IBR2` binary replay via {@link gunzipBytes} + {@link decodeReplayBinary}.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw or gzipped `IBR2` payload.
+ * @param {{ DecompressionStreamCtor?: typeof DecompressionStream, maxBytes?: number }} [opts] Optional decompression options.
+ * @returns {Promise<ReturnType<typeof decodeReplayBinary>>}
+ */
 export async function decompressReplayBinary(input, opts) {
   return decodeReplayBinary(await gunzipBytes(input, opts));
 }
 
+/**
+ * Encodes arbitrary binary bytes to a standard base64 string using 8 KiB chunks to avoid call-stack limits.
+ * @param {Uint8Array} bytes Input bytes.
+ * @returns {string}
+ */
 export function bytesToBase64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.byteLength; i += 8192) {
@@ -369,6 +567,12 @@ export function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
+/**
+ * Decodes a base64 string into a `Uint8Array`, enforcing `maxBytes` and returning `null` on invalid/oversized input.
+ * @param {unknown} b64 Base64 string.
+ * @param {number} [maxBytes=IBR2_MAX_IMPORT_BYTES] Maximum decoded byte length.
+ * @returns {Uint8Array | null}
+ */
 export function base64ToBytes(b64, maxBytes = IBR2_MAX_IMPORT_BYTES) {
   if (typeof b64 !== 'string' || !b64.length || b64.length > Math.ceil((maxBytes * 4) / 3) + 16) return null;
   try {
@@ -382,6 +586,13 @@ export function base64ToBytes(b64, maxBytes = IBR2_MAX_IMPORT_BYTES) {
   }
 }
 
+/**
+ * Generates `byteLen` random bytes formatted as lowercase hexadecimal (`2 * byteLen` chars),
+ * using `crypto.getRandomValues` when available and falling back to `Math.random`.
+ * @param {number} byteLen Number of random bytes to generate.
+ * @param {{ getRandomValues?: (arr: any) => any } | null} [cryptoObj] Optional Web Crypto interface.
+ * @returns {string}
+ */
 export function randomHex(byteLen, cryptoObj = globalThis.crypto) {
   if (typeof cryptoObj?.getRandomValues === 'function') {
     const buf = new Uint8Array(byteLen);
@@ -396,6 +607,11 @@ export function randomHex(byteLen, cryptoObj = globalThis.crypto) {
   return out.slice(0, byteLen * 2);
 }
 
+/**
+ * Generates a unique run identifier (`run_<base36Timestamp>_<16HexChars>`, capped at 48 chars).
+ * @param {{ getRandomValues?: (arr: any) => any } | null} [cryptoObj] Optional Web Crypto interface.
+ * @returns {string}
+ */
 export function generateRunId(cryptoObj = globalThis.crypto) {
   return `run_${Date.now().toString(36)}_${randomHex(8, cryptoObj)}`.slice(0, 48);
 }
@@ -403,6 +619,9 @@ export function generateRunId(cryptoObj = globalThis.crypto) {
 /**
  * Pure static binary tick-flag scanner counting transition skip, debug jump, and retry ticks.
  * Matches server-side PHP `ib_scan_ibr2_lifecycle_flags()` bit-for-bit.
+ * @param {ArrayLike<number> | null | undefined} flagsCol `IBR2` `flags` column (`Uint16Array`).
+ * @param {number} [totalTicks] Number of ticks to scan (defaults to `flagsCol.length`).
+ * @returns {{ skipTicks: number, debugJumpTicks: number, retryTicks: number }}
  */
 export function scanReplayLifecycleFlags(flagsCol, totalTicks = flagsCol?.length ?? 0) {
   const n = Math.min(totalTicks | 0, flagsCol?.length ?? 0);

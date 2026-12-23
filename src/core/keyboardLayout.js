@@ -3,6 +3,40 @@ import { DEFAULT_KEY_BINDINGS, isBindableKeyCode } from './keyBindings.js';
 
 export { DEFAULT_KEY_BINDINGS, isBindableKeyCode };
 
+/**
+ * @typedef {Object} KeyBindingSpec
+ * @property {import('./keyBindings.js').KeyBindingAction} action Binding action identifier.
+ * @property {string} label Full human-readable action label for the controls modal.
+ * @property {string} shortLabel Compact uppercase label for badges/HUD.
+ * @property {string} defaultCode Default physical `KeyboardEvent.code`.
+ */
+
+/**
+ * @typedef {Object} KeyBindingConflicts
+ * @property {boolean} hasConflicts True when two or more actions share the same key code.
+ * @property {Record<string, string[]>} byCode Map from colliding `KeyboardEvent.code` to conflicting action names.
+ * @property {Record<string, string[]>} byAction Map from each colliding action to the other actions sharing its key.
+ */
+
+/**
+ * @typedef {Object} ControlKeyBadges
+ * @property {string[]} steer Key badge chips for steering.
+ * @property {string} steerText Formatted steering summary text.
+ * @property {string[]} roll Key badge chips for barrel roll / bank.
+ * @property {string} rollText Formatted roll summary text.
+ * @property {string[]} fireRef Key badge chips for firing/locking in the reference modal.
+ * @property {string[]} fireStart Key badge chips for firing/locking on the start screen.
+ * @property {string[]} boost Key badge chips for boost and air brake.
+ * @property {string[]} novaRef Key badge chips for Nova Bomb / comms in the reference modal.
+ * @property {string[]} novaStart Key badge chips for Nova Bomb on the start screen.
+ * @property {string[]} photoRef Key badge chips for Photo Mode / pause in the reference modal.
+ * @property {string[]} photoStart Key badge chips for Photo Mode / Share on the start screen.
+ */
+
+/**
+ * Ordered UI metadata descriptors for all 14 rebindable keyboard actions.
+ * @type {readonly KeyBindingSpec[]}
+ */
 export const KEY_BINDING_SPECS = Object.freeze([
   Object.freeze({ action: 'steerUp', label: 'Steer Up', shortLabel: 'UP', defaultCode: 'KeyW' }),
   Object.freeze({ action: 'steerDown', label: 'Steer Down', shortLabel: 'DOWN', defaultCode: 'KeyS' }),
@@ -73,6 +107,13 @@ const COMMON_CODE_LABELS = Object.freeze({
   NumpadDecimal: 'NUM .',
 });
 
+/**
+ * Formats a physical `KeyboardEvent.code` into a short display keycap label.
+ * Remaps letter/punctuation positions to AZERTY keycaps when `isAzerty` is `true`.
+ * @param {unknown} code Physical `KeyboardEvent.code` (e.g. `'KeyW'`, `'Space'`, `'ArrowUp'`).
+ * @param {boolean} [isAzerty=false] Whether to apply French AZERTY keycap remapping.
+ * @returns {string} Compact display key label, or `'—'` for empty/non-string inputs.
+ */
 export function formatKeyCode(code, isAzerty = false) {
   if (typeof code !== 'string' || !code) return '—';
   if (isAzerty && Object.hasOwn(AZERTY_CODE_LABELS, code)) return AZERTY_CODE_LABELS[code];
@@ -83,6 +124,11 @@ export function formatKeyCode(code, isAzerty = false) {
   return code.toUpperCase();
 }
 
+/**
+ * Detects duplicate `KeyboardEvent.code` assignments across all 14 `KEY_BINDING_SPECS` actions.
+ * @param {Partial<import('./keyBindings.js').KeyBindingMap> | null | undefined} bindings Active key bindings map.
+ * @returns {KeyBindingConflicts} Conflict flag and lookup maps indexed by code and by action.
+ */
 export function detectKeyBindingConflicts(bindings) {
   const src = bindings || DEFAULT_KEY_BINDINGS;
   const groups = new Map();
@@ -108,6 +154,11 @@ export function detectKeyBindingConflicts(bindings) {
   return { hasConflicts, byCode, byAction };
 }
 
+/**
+ * Checks whether all 14 actions in `bindings` match their default `KeyboardEvent.code`.
+ * @param {Partial<import('./keyBindings.js').KeyBindingMap> | null | undefined} bindings Active key bindings map (nullish counts as default).
+ * @returns {boolean} True if no action diverges from `KEY_BINDING_SPECS` defaults.
+ */
 export function isDefaultKeyBindings(bindings) {
   if (!bindings) return true;
   for (let i = 0; i < KEY_BINDING_SPECS.length; i++) {
@@ -144,6 +195,12 @@ function buildRollText(b, roll, isAzerty) {
   return isAzerty ? 'A / E (AZERTY) [Hold / 2\u00d7]' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]';
 }
 
+/**
+ * Builds formatted keycap badge arrays and summary strings for HUD, Start Screen, and Controls Reference.
+ * @param {Partial<import('./keyBindings.js').KeyBindingMap>} [bindings=DEFAULT_KEY_BINDINGS] Active key bindings map.
+ * @param {boolean} [isAzerty=false] Whether to display AZERTY keycap labels.
+ * @returns {ControlKeyBadges} Formatted control badge chips and text lines.
+ */
 export function buildControlKeyBadges(bindings = DEFAULT_KEY_BINDINGS, isAzerty = false) {
   const b = { ...DEFAULT_KEY_BINDINGS, ...(bindings || {}) };
   const fmt = (code) => formatKeyCode(code, isAzerty);
@@ -173,12 +230,20 @@ export function buildControlKeyBadges(bindings = DEFAULT_KEY_BINDINGS, isAzerty 
   };
 }
 
+/**
+ * Synchronous heuristic checking whether `nav.language` uses a French locale (`'fr*'`).
+ * @param {import('./types.js').NavigatorExtended} [nav=globalThis.navigator] Navigator instance.
+ * @returns {boolean} True when browser language starts with `'fr'`.
+ */
 export const isAzertyLocale = (nav = globalThis.navigator) =>
   Boolean(nav?.language?.toLowerCase?.().startsWith('fr'));
 
 /**
- * @param {import('./types.js').NavigatorExtended} [nav]
- * @param {(isAzerty: boolean) => void} [onDetected]
+ * Probes the Keyboard Layout Map API (`KeyW === 'z'` or `KeyQ === 'a'`) to detect an AZERTY
+ * physical layout, falling back to `isAzertyLocale(nav)` when unsupported or rejected.
+ * @param {import('./types.js').NavigatorExtended} [nav] Navigator with optional `keyboard.getLayoutMap`.
+ * @param {(isAzerty: boolean) => void} [onDetected] Callback invoked when layout detection completes.
+ * @returns {Promise<boolean>} Resolves to `true` when an AZERTY layout is detected.
  */
 export function detectAzertyLayout(nav = globalThis.navigator, onDetected = () => {}) {
   const kbd = nav?.keyboard;

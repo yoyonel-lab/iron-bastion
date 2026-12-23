@@ -8,6 +8,19 @@ const FLASH_DUR = 0.28;
 const TOTAL_DUR = 0.78;
 const LOOP_STAGGER = 0.065;
 const LOOP_DUR = 0.62;
+const INFUSION_DELAY_S = 0.22;
+
+/**
+ * @typedef {Object} RingInfusionState
+ * @property {number} alpha - Shroud envelope alpha in `[0, 1]`.
+ * @property {number} progress - Normalized infusion progress in `[0, 1]`.
+ * @property {number} innerR - Linear HDR inner core red component.
+ * @property {number} innerG - Linear HDR inner core green component.
+ * @property {number} innerB - Linear HDR inner core blue component.
+ * @property {number} outerR - Linear HDR outer shroud red component.
+ * @property {number} outerG - Linear HDR outer shroud green component.
+ * @property {number} outerB - Linear HDR outer shroud blue component.
+ */
 
 const PALETTE = Object.freeze({
   gold: Object.freeze({
@@ -122,11 +135,25 @@ function updateSlotVisuals(slot, age, targetPos) {
 }
 
 function evalInfusionEnvelope(age) {
-  if (age < 0.22 || age > TOTAL_DUR) return 0;
-  const u = (age - 0.22) / (TOTAL_DUR - 0.22);
+  if (age < INFUSION_DELAY_S || age > TOTAL_DUR) return 0;
+  const u = (age - INFUSION_DELAY_S) / (TOTAL_DUR - INFUSION_DELAY_S);
   return Math.sin(u * Math.PI) * Math.pow(1 - u * 0.35, 0.6);
 }
 
+/**
+ * Creates a pooled 3-slot additive G-Ring collection VFX system (`renderOrder = 11`, zero per-frame allocations).
+ * Each slot animates an expanding flash torus and 3 staggered energy loops that converge onto the ship,
+ * returning a reusable `RingInfusionState` object from `update()`.
+ * @param {THREE.Object3D | null | undefined} parentGroup - Scene group receiving `gring-collect-vfx`.
+ * @returns {{
+ *   rootGroup: THREE.Group,
+ *   slots: Array<any>,
+ *   trigger: (x: number, y: number, z: number, isUpgrade?: boolean, repairedCount?: number) => void,
+ *   clear: () => void,
+ *   update: (dt: number, targetPos?: THREE.Vector3 | null) => RingInfusionState,
+ *   dispose: () => void,
+ * }}
+ */
 export function createRingCollectVfx(parentGroup) {
   const rootGroup = new THREE.Group();
   rootGroup.name = 'gring-collect-vfx';
@@ -187,7 +214,7 @@ export function createRingCollectVfx(parentGroup) {
     if (bestSlot && bestEnv > 0.005) {
       const pal = bestSlot.isUpgrade ? PALETTE.cyan : bestSlot.repairedCount > 0 ? PALETTE.repair : PALETTE.gold;
       infusion.alpha = bestEnv;
-      infusion.progress = clamp((bestSlot.age - 0.22) / (TOTAL_DUR - 0.22), 0, 1);
+      infusion.progress = clamp((bestSlot.age - INFUSION_DELAY_S) / (TOTAL_DUR - INFUSION_DELAY_S), 0, 1);
       [infusion.innerR, infusion.innerG, infusion.innerB] = pal.shroudInner;
       [infusion.outerR, infusion.outerG, infusion.outerB] = pal.shroudOuter;
     }

@@ -1,4 +1,13 @@
+// @ts-check
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
+
+/**
+ * @typedef {object} EndScreenController
+ * @property {(opts: { victory: boolean, showRetry: boolean, report: any }) => void} show Renders victory or defeat report card, binds action buttons, and moves focus.
+ * @property {() => void} hide Hides `#end-screen` (`aria-hidden="true"`) and retry button.
+ * @property {(forceHasReplay?: boolean) => void} syncReplayButtons Toggles Watch/Save `.ibr2` buttons based on local replay availability.
+ * @property {(syncState: { status?: string, offline?: boolean }|null|undefined) => void} syncCloudStatus Updates cloud replay sync status badge.
+ */
 
 const setTexts = (doc, pairs) => {
   for (const [id, text] of pairs) {
@@ -48,7 +57,14 @@ function updateEndScreenButtons(doc, showRetry, report) {
   }
 }
 
-/** Exclusive DOM owner for Screens 07 & 08 (Mission Victory / Defeat Reports). */
+/**
+ * Exclusive DOM owner for Screens 07 & 08 (Mission Victory / Defeat Reports).
+ * @param {object} [opts] Controller dependencies.
+ * @param {Document|null} [opts.doc] DOM document (defaults to global `document` when available).
+ * @param {Storage} [opts.storage=globalThis.localStorage] Local storage for saved replay detection.
+ * @param {() => boolean} [opts.hasSavedReplay] Predicate checking whether a local replay is available.
+ * @returns {EndScreenController}
+ */
 export function createEndScreenController({
   doc = typeof document !== 'undefined' ? document : null,
   storage = globalThis.localStorage,

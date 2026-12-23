@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Pure simulation composition root: FSM, physics engine, transitions, combat, sector, boss, and checkpoints.
+ * @module gameplay/physics
+ */
 import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
 import { GAME_STATE, createGameFsm, getStateCaps } from '../core/gameFsm.js';
@@ -13,8 +18,60 @@ import { createBossSystem } from './bossSystem.js';
 import { createMissionDirector } from './missionDirector.js';
 import { createSectorCheckpointRuntime } from './sectorCheckpointRuntime.js';
 
+/** Low-shield alarm threshold percentage. */
+const LOW_SHIELD_THRESHOLD = 25;
+/** Amazon plateau height above river basin in world units. */
+const AMAZON_PLATEAU_Y = 14.0;
+/** Boss reveal/arming initial timers and invulnerability (s). */
+const BARBETTE_INITIAL_COOLDOWN_SEC = 2.6;
+const BOSS_INITIAL_BEAM_TIMER_SEC = 4.2;
+const BOSS_ARM_INVULN_SEC = 1.5;
+/** Dying/ended speed decay rates and clamps. */
+const DYING_WORLD_DECAY_RATE = 7.5;
+const DYING_MIN_SPEED = 0.25;
+const ENDED_WORLD_DECAY_RATE = 1.5;
+const ENDED_MIN_SPEED = 18;
+
 const _vA = new THREE.Vector3();
 const dec = (v, d) => (v > 0 ? Math.max(0, v - d) : v);
+
+/**
+ * Complete simulation API exposed to the app runtime and deterministic tests/replays.
+ * @typedef {Object} SimulationApi
+ * @property {ReturnType<typeof createOutbox>} outbox
+ * @property {ReturnType<typeof createGameFsm>} fsm
+ * @property {ReturnType<typeof createPhysicsEngine>} physicsEngine
+ * @property {() => void} savePrevState
+ * @property {(dt: number) => void} stepPhysics
+ * @property {() => void} syncActiveBossMatrices
+ * @property {import('./missionDirector.js').MissionDirector['startMission']} startMission
+ * @property {() => void} retrySector
+ * @property {() => void} enterLevel2
+ * @property {() => void} enterLevel3
+ * @property {(levelOverride?: number) => void} enterPhase2Boss
+ * @property {(levelOverride?: number) => void} startBossReveal
+ * @property {() => void} skipTransition
+ * @property {() => any} getTransitionAudit
+ * @property {() => any} getTransitionLedger
+ * @property {(enabled: boolean) => void} setStrictTransitions
+ * @property {(targetObj: Record<string, any> | null) => void} spawnHomingBolt
+ * @property {() => void} releaseHomingLock
+ * @property {(dir?: number) => boolean} triggerBarrelRoll
+ * @property {() => void} triggerNovaBomb
+ * @property {import('./combatPlayerDamage.js').CombatPlayerDamage['damageShipPart']} damageShipPart
+ * @property {import('./combatPlayerDamage.js').CombatPlayerDamage['repairShipPartsAction']} repairShipParts
+ * @property {import('./combatSystem.js').CombatSystem['damageEnemyPart']} damageEnemyPart
+ * @property {import('./combatSystem.js').CombatSystem['shatterEnemy']} shatterEnemy
+ * @property {import('./sectorCheckpointRuntime.js').SectorCheckpointRuntime['capture']} captureSectorCheckpoint
+ * @property {import('./sectorCheckpointRuntime.js').SectorCheckpointRuntime['restore']} restoreSectorCheckpoint
+ */
+
+/**
+ * Composes and wires the pure gameplay simulation subsystems.
+ * Emits all audio/UI/VFX presentation events exclusively via `outbox`.
+ * @param {Record<string, any>} cfg Simulation wiring (`state`, `kin`, `keys`, `arwing`, bosses, `arenas`, scenery lists, `camera`, `orbitControls`, `settings`, `outbox`, `resolveLocationHash`).
+ * @returns {SimulationApi}
+ */
 export function createSimulation(cfg) {
   const { state, kin, keys, arwing, boss, canyonBoss = null, boaBoss = null, arenas, sceneryList } = cfg;
   const { canyonSceneryList = [], jungleSceneryList = [], camera, orbitControls, settings = null } = cfg;
@@ -27,7 +84,7 @@ export function createSimulation(cfg) {
   const getWaterfallFloorY = (z) => {
     if (state.level !== 3 || getStateCaps(state.fsm.current).phase !== 1) return 0;
     const wf = jungleSceneryList.waterfallRig;
-    return wf && z >= wf.currPos.z ? 14.0 : 0.0;
+    return wf && z >= wf.currPos.z ? AMAZON_PLATEAU_Y : 0.0;
   };
   const hasNextStage = () =>
     (state.level === 1 && canyonSceneryList.length > 0) || (state.level === 2 && jungleSceneryList.length > 0);
@@ -67,8 +124,8 @@ export function createSimulation(cfg) {
         state.bossRevealScrollRem = Math.max(0, state.bossApproachTargetScrollZ - state.worldScrollZ);
       } else b = missionApi.spawnBossForPhase2(state.level, false);
       b.root.scale.setScalar(b.isSerpentine ? 0.84 : 1);
-      for (let i = 0; i < b.barbettes.length; i++) b.barbettes[i].fireCooldown = 2.6;
-      b.beamTimer = 4.2;
+      for (let i = 0; i < b.barbettes.length; i++) b.barbettes[i].fireCooldown = BARBETTE_INITIAL_COOLDOWN_SEC;
+      b.beamTimer = BOSS_INITIAL_BEAM_TIMER_SEC;
       outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.8);
     },
     onBossArm: () => {
@@ -84,7 +141,7 @@ export function createSimulation(cfg) {
         b.carrierHull.position.y = b.carrierHull.rotation.z = 0;
       if (wasAnchored) sector.cullBossArenaObstaclesOnly();
       state.invulnTimer = state.trauma = 0;
-      state.phaseInvulnTimer = 1.5;
+      state.phaseInvulnTimer = BOSS_ARM_INVULN_SEC;
       bossSysApi.pushBossIntroComms(state.level);
     },
     onVictoryCue: () => outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'victory'),
@@ -169,8 +226,8 @@ export function createSimulation(cfg) {
   function stepDyingWorld(dt) {
     const simDt = dt * (state.timeScale ?? 1);
     if (state.fsm.current === GAME_STATE.DYING_DETONATE) {
-      state.worldSpeed *= Math.exp(-7.5 * dt);
-      if (state.worldSpeed < 0.25) state.worldSpeed = 0;
+      state.worldSpeed *= Math.exp(-DYING_WORLD_DECAY_RATE * dt);
+      if (state.worldSpeed < DYING_MIN_SPEED) state.worldSpeed = 0;
     }
     if (state.fsm.activePhase === 1 && state.worldSpeed > 0) state.worldScrollZ += state.worldSpeed * simDt;
     if (state.worldSpeed > 0) sector.stepScenery(simDt);
@@ -188,7 +245,7 @@ export function createSimulation(cfg) {
       combat.stepEnemies(dt);
       combat.stepProjectiles(dt);
     } else {
-      state.worldSpeed = Math.max(18, state.worldSpeed * Math.exp(-1.5 * dt));
+      state.worldSpeed = Math.max(ENDED_MIN_SPEED, state.worldSpeed * Math.exp(-ENDED_WORLD_DECAY_RATE * dt));
       if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
       sector.stepScenery(dt * 0.55);
     }
@@ -206,7 +263,7 @@ export function createSimulation(cfg) {
     state.rollDeflectFlash = dec(state.rollDeflectFlash, simDt);
     if (state.shipDamage?.commsCooldown > 0)
       state.shipDamage.commsCooldown = Math.max(0, state.shipDamage.commsCooldown - simDt);
-    if (state.shield > 0 && state.shield <= 25) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
+    if (state.shield > 0 && state.shield <= LOW_SHIELD_THRESHOLD) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
   }
   function stepPhysics(dt) {
     state.simTime += dt;

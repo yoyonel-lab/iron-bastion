@@ -23,8 +23,23 @@ const GI_VOLUME_3D_U16 = GI_GRID_NX * GI_GRID_NY * GI_VOLUME_3D_DEPTH * 4;
 const GI_SLICE_LUT_LIN_WIDTH = GI_SLICE_LUT_SIZE + 2;
 const { toHalfFloat: toHalf, fromHalfFloat: fromHalf } = THREE.DataUtils;
 
+/**
+ * Resolves the active GI shader evaluation mode (`'off' | 'debug' | 'frag' | 'vertex'`).
+ * @param {number} [mode=2] - GI mode (`0` off, `1` 1-bounce, `2` 2-bounce).
+ * @param {number} [quality=2] - GI quality (`1` vertex, `2` fragment).
+ * @param {number} [debugMode=0] - F7 GI debug mode (`> 0` forces `'debug'`).
+ * @returns {'off' | 'debug' | 'frag' | 'vertex'} Resolved shader mode.
+ */
 export const resolveGiShaderMode = (mode = 2, quality = 2, debugMode = 0) =>
   mode <= 0 ? 'off' : debugMode > 0 ? 'debug' : quality >= 2 ? 'frag' : 'vertex';
+
+/**
+ * Copies a 6-face half-float GI volume (`32` Z-slices/face) into a padded `Data3DTexture` buffer (`33` Z-slices/face)
+ * by repeating slice `0` as slice `32` on each face for seamless hardware periodic linear filtering.
+ * @param {Uint16Array} volHalf - Source half-float volume (`GI_VOLUME_U16`).
+ * @param {Uint16Array} [out] - Optional reusable destination buffer (`GI_VOLUME_3D_U16`).
+ * @returns {Uint16Array} Padded 3D texture half-float buffer.
+ */
 export function packGiVolume3dWithWrap(volHalf, out = new Uint16Array(GI_VOLUME_3D_U16)) {
   const [slice, srcFace, dstFace] = [
     GI_GRID_NX * GI_GRID_NY * 4,
@@ -37,6 +52,13 @@ export function packGiVolume3dWithWrap(volHalf, out = new Uint16Array(GI_VOLUME_
   }
   return out;
 }
+/**
+ * Unwraps periodic `uZ` coordinates across `[0, 1)` and pads 1-texel wrap borders at index `0` and `N+1`
+ * (`258` texels total) for artifact-free hardware bilinear sampling of the slice LUT.
+ * @param {Uint16Array} lutHalf - Source half-float slice LUT (`GI_SLICE_LUT_U16`).
+ * @param {Uint16Array} [out] - Optional reusable destination buffer (`(GI_SLICE_LUT_SIZE + 2) * 4`).
+ * @returns {Uint16Array} Padded half-float slice LUT buffer.
+ */
 export function packLinearSliceLutHalf(lutHalf, out = new Uint16Array(GI_SLICE_LUT_LIN_WIDTH * 4)) {
   const n = GI_SLICE_LUT_SIZE;
   const u = new Float32Array(n);
@@ -76,25 +98,48 @@ const _dummyVolData = Uint16Array.from({ length: GI_VOLUME_3D_DEPTH * 4 }, (_, i
   toHalf(i % 4 === 3 ? 1 : 0.45)
 );
 const DUMMY_GI_VOLUME = initHalfTex(
-  new THREE.Data3DTexture(_dummyVolData, 1, 1, GI_VOLUME_3D_DEPTH),
+  /* @__PURE__ */ new THREE.Data3DTexture(_dummyVolData, 1, 1, GI_VOLUME_3D_DEPTH),
   'gi_volume_dummy',
   true
 );
 const _dummyLutData = new Uint16Array([0, 0, 14, 22].map(toHalf));
 const DUMMY_GI_SLICE_LUT = initHalfTex(
-  new THREE.DataTexture(_dummyLutData, 1, 1, THREE.RGBAFormat, THREE.HalfFloatType),
+  /* @__PURE__ */ new THREE.DataTexture(_dummyLutData, 1, 1, THREE.RGBAFormat, THREE.HalfFloatType),
   'gi_slice_lut_dummy'
 );
+
+/**
+ * Shared global uniforms for the active precomputed 3D GI volume, slice LUT, profile parameters, scroll Z, and debug mode.
+ * @type {{
+ *   uGiVolume: { value: THREE.Data3DTexture },
+ *   uGiSliceLut: { value: THREE.DataTexture },
+ *   uGiParams: { value: THREE.Vector4 },
+ *   uGiYParams: { value: THREE.Vector4 },
+ *   uGiScrollZ: { value: number },
+ *   uGiDebug: { value: number },
+ * }}
+ */
 export const SHARED_GI_UNIFORMS = {
   uGiVolume: { value: DUMMY_GI_VOLUME },
   uGiSliceLut: { value: DUMMY_GI_SLICE_LUT },
-  uGiParams: { value: new THREE.Vector4(1, GI_DEFAULT_MIX, 0, 0) },
-  uGiYParams: { value: new THREE.Vector4(4.5, 0.58, 1.4, 20.5) },
+  uGiParams: { value: /* @__PURE__ */ new THREE.Vector4(1, GI_DEFAULT_MIX, 0, 0) },
+  uGiYParams: { value: /* @__PURE__ */ new THREE.Vector4(4.5, 0.58, 1.4, 20.5) },
   uGiScrollZ: { value: 0 },
   uGiDebug: { value: 0 },
 };
 const U = SHARED_GI_UNIFORMS;
+
+/**
+ * Aliases `SHARED_GI_UNIFORMS` onto a target shader `uniforms` dictionary.
+ * @param {Record<string, { value: any }>} uniforms - Target shader uniforms map.
+ * @returns {Record<string, { value: any }>} The mutated uniforms map.
+ */
 export const bindGiUniforms = (uniforms) => Object.assign(uniforms, U);
+
+/**
+ * GLSL snippet declaring `uGiVolume`/`uGiSliceLut` samplers and `evalPrecomputedGi(worldPos, worldNormal)`.
+ * @type {string}
+ */
 export const PRECOMPUTED_GI_SAMPLE_PARS = /* glsl */ `
 uniform highp sampler3D uGiVolume; uniform highp sampler2D uGiSliceLut;
 uniform vec4 uGiParams; uniform vec4 uGiYParams; uniform float uGiScrollZ;
@@ -113,6 +158,10 @@ vec3 evalPrecomputedGi( vec3 worldPos, vec3 worldNormal ) {
        + textureLod( uGiVolume, vec3( uX, uY, ( ( n.y >= 0.0 ? 66.5 : 99.5 ) + izF ) * INV_D ), 0.0 ).rgb * n2.y
        + textureLod( uGiVolume, vec3( uX, uY, ( ( n.z >= 0.0 ? 132.5 : 165.5 ) + izF ) * INV_D ), 0.0 ).rgb * n2.z;
 }`;
+/**
+ * GLSL snippet declaring `uGiDebug` and `evalGiDebugColor(...)` for F7 GI inspection modes (`1..4`).
+ * @type {string}
+ */
 export const PRECOMPUTED_GI_DEBUG_PARS = /* glsl */ `
 uniform float uGiDebug;
 vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndirect, vec3 diffuseAlbedo ) {
@@ -124,9 +173,20 @@ vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndire
   }
   return abs( giIrrad * diffuseAlbedo - flatIndirect ) * 2.5;
 }`;
+/**
+ * Combined GLSL GI sampling + debug visualization chunk.
+ * @type {string}
+ */
 export const PRECOMPUTED_GI_FRAG_PARS = `${PRECOMPUTED_GI_SAMPLE_PARS}\n${PRECOMPUTED_GI_DEBUG_PARS}`;
 
 const slotBaseZ = (s) => (s.currPos ? s.currPos.z : s.mesh.position.z);
+
+/**
+ * Selects a maximally separated primary/secondary scenery anchor pair from `sceneryList`
+ * so GI scroll tracking remains continuous when the primary anchor wraps across `CORRIDOR_MIN_Z`.
+ * @param {any[]} sceneryList - Registered sector scenery slots.
+ * @returns {[any, any]} Primary and antipodal backup anchor slots (`[null, null]` if empty).
+ */
 export function pickGiPhaseAnchorPair(sceneryList) {
   const [outer, any] = [[], []];
   for (const s of sceneryList) {
@@ -151,6 +211,13 @@ const isSafeAnchor = (s) => {
   const wrapped = s.wrappedThisTick || (s.prevPos && Math.abs(z - s.prevPos.z) > CORRIDOR_SPAN * 0.5);
   return z > CORRIDOR_MIN_Z + 12 && z < CORRIDOR_MAX_Z - 12 && !wrapped;
 };
+/**
+ * Determines whether the current simulation state should sample `'corridor'` or `'arena'` GI volumes.
+ * During `BOSS_APPROACH`, stays in `'corridor'` while uncleared portal landmarks remain ahead (`z < 10 m`).
+ * @param {any} state - Current simulation state.
+ * @param {any[] | null} [sceneryList=null] - Active sector scenery slots.
+ * @returns {'corridor' | 'arena'} Resolved GI regime.
+ */
 export function resolveGiRegime(state, sceneryList = null) {
   if (!state) return 'corridor';
   const cur = state.fsm?.current || '';
@@ -186,6 +253,33 @@ async function fetchDefaultPrebakedBuffer() {
   }
 }
 
+/**
+ * Creates the precomputed curvilinear 3D GI system (`0` draw calls/frame, `~74 KiB` resident VRAM per active sector).
+ * Reuses preallocated `volScratch`/`lutScratch` buffers across sector/regime/bounce swaps for zero-GC updates.
+ * @param {{
+ *   settings?: import('../core/types.js').Settings | null,
+ *   gpuManager?: any,
+ *   autoLoad?: boolean,
+ *   prebakedBuffer?: ArrayBuffer | ArrayBufferView | null,
+ *   onShaderModeChange?: ((mode: string) => void) | null,
+ * }} [cfg={}] - System configuration.
+ * @returns {{
+ *   readyPromise: Promise<boolean>,
+ *   loadPrebakedBuffer: (buf: ArrayBuffer | ArrayBufferView) => boolean,
+ *   registerSector: (args: { level: number, sceneryList: any[], floorY?: number }) => void,
+ *   getRegisteredSector: (level: number) => any,
+ *   activateSector: (level: number, regime?: string) => any,
+ *   syncSettings: (c: import('../core/types.js').Settings) => void,
+ *   setDebugMode: (nextMode: any) => void,
+ *   getDebugMode: () => number,
+ *   getShaderMode: () => 'off' | 'debug' | 'frag' | 'vertex',
+ *   update: (opts?: { state?: import('../core/types.js').SimState, alpha?: number }) => void,
+ *   getActiveSectorData: () => any,
+ *   evalCpuAt: (wp: readonly number[], wn: readonly number[]) => number[],
+ *   getStats: () => Record<string, any>,
+ *   dispose: () => void,
+ * }} Precomputed GI controller.
+ */
 export function createPrecomputedGiSystem(cfg = {}) {
   const {
     settings = null,

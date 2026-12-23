@@ -264,7 +264,12 @@ function appendShoreMidAndReeds(acc, rng, variant) {
   }
 }
 
-/** Builds organic 3D volumetric broadleaf rosettes (outer drooping, inner arching), sprays & irregular fine reeds. */
+/**
+ * Builds organic 3D volumetric broadleaf rosettes (outer drooping, inner arching), sprays & irregular fine reeds.
+ * @param {number} [seed=818]
+ * @param {number} [variant=0]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildBotanicalShoreWallGeo(seed = 818, variant = 0) {
   const rng = createPrng(seed + variant * 97);
   const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
@@ -276,7 +281,12 @@ export function buildBotanicalShoreWallGeo(seed = 818, variant = 0) {
   return finalizeCardGeometry(acc);
 }
 
-/** Builds grounded 3D dome-shaped tree-canopy branchlets anchored over mid-story (zero floating flat slices). */
+/**
+ * Builds grounded 3D dome-shaped tree-canopy branchlets anchored over mid-story (zero floating flat slices).
+ * @param {number} [seed=919]
+ * @param {number} [variant=0]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildBotanicalCanopyGeo(seed = 919, variant = 0) {
   const rng = createPrng(seed + variant * 113);
   const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
@@ -441,7 +451,11 @@ function appendBossShoreStation(acc, rng, side, z, skipFront = false) {
   }
 }
 
-/** Builds dense 3-tier 3D botanical riverbank & waterfall-ledge foliage framing the S3 Mecha-Boa Boss basin. */
+/**
+ * Builds dense 3-tier 3D botanical riverbank & waterfall-ledge foliage framing the S3 Mecha-Boa Boss basin.
+ * @param {number} [seed=1337]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildBossBasinFoliageGeo(seed = 1337) {
   const rng = createPrng(seed);
   const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
@@ -513,12 +527,29 @@ function wrapFoliageCardGroup(geo, mats, height) {
   return g;
 }
 
+/**
+ * Creates a botanical shore wall `Group` (`shadowCaster = false`) for instanced S3 riverbank foliage.
+ * @param {{ jungleFoliageCardMat: THREE.Material }} mats
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export const createJungleFoliageWall = (mats, variant = 0) =>
   wrapFoliageCardGroup(buildBotanicalShoreWallGeo(818, variant), mats, 7.2);
 
+/**
+ * Creates a botanical canopy branchlet `Group` (`shadowCaster = false`) for instanced S3 mid-story canopies.
+ * @param {{ jungleFoliageCardMat: THREE.Material }} mats
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export const createJungleFoliageCanopy = (mats, variant = 0) =>
   wrapFoliageCardGroup(buildBotanicalCanopyGeo(919, variant), mats, 11.4);
 
+/**
+ * Creates a low-poly planar-reflection proxy `Group` replacing alpha-tested foliage cards in water reflections.
+ * @param {{ jungleCanopyDeepMat: THREE.Material }} mats
+ * @returns {THREE.Group}
+ */
 export function createJungleFoliageReflectionProxy(mats) {
   const g = new THREE.Group();
   const bush = ico(4.2, 0).scale(0.85, 0.58, 1.35);

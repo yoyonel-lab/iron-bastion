@@ -16,6 +16,7 @@ import {
   u8,
 } from './proceduralSurfaceMaps.js';
 
+/** Re-exported Sobel height-to-normal generator from `proceduralSurfaceMaps.js`. */
 export { createSobelTextures };
 
 function buildOceanNormalMap(sz) {
@@ -200,6 +201,13 @@ function buildBoaScaleMaps(sz, fbm6_2) {
   };
 }
 
+/**
+ * Applies `anisotropy` to every texture in `textures` except baked AO maps (`userData.bakedAo` or `*_ao` names).
+ * Also updates `textures._meta` so deferred Sector 3 textures receive the same anisotropy upon hydration.
+ * @param {import('../core/types.js').TextureRegistry | null | undefined} textures
+ * @param {number} [anisotropy=1] - Desired anisotropic filtering level (clamped to `>= 1`).
+ * @returns {void}
+ */
 export function applyTextureAnisotropy(textures, anisotropy = 1) {
   if (!textures) return;
   const level = Math.max(1, Math.round(anisotropy));
@@ -227,6 +235,18 @@ const FOLIAGE_KEYS = ['foliageMap', 'foliageNormalMap', 'foliageOrmhMap', 'folia
 const BARK_KEYS = ['barkMap', 'barkOrmhMap', 'barkHeightMap'];
 const BOA_KEYS = ['boaScaleMap', 'boaScaleNormalMap', 'boaScaleOrmhMap', 'boaScaleHeightMap'];
 
+/**
+ * Builds the procedural texture registry (`Arwing`, `armor`, `radome`, `rock`, `ocean`, `venom`, `contactAoMap`,
+ * plus Sector 3 `foliage`, `bark`, `boaScale`). Reuses matching `prebaked` `.ibtx` textures when `size` aligns,
+ * and defers Sector 3 generation when `deferSector3` is `true` for fast boot.
+ * @param {{
+ *   size?: number,
+ *   rockSize?: number,
+ *   deferSector3?: boolean,
+ *   prebaked?: Record<string, any> | null,
+ * }} [opts]
+ * @returns {import('../core/types.js').TextureRegistry}
+ */
 export function buildTextures({ size = 256, rockSize = size, deferSector3 = false, prebaked = null } = {}) {
   const prebakedSizeMismatch = Boolean(prebaked?._prebakedSize && prebaked._prebakedSize !== size);
   const pb = prebaked && !prebakedSizeMismatch ? prebaked : null;
@@ -298,8 +318,25 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
   return textures;
 }
 
+/**
+ * Attaches pre-baked Sector 3 `.ibtx` textures onto an existing texture registry before deferred hydration runs.
+ * @param {import('../core/types.js').TextureRegistry | null | undefined} t
+ * @param {Record<string, any> | null | undefined} maps
+ * @returns {void}
+ */
 export const attachPrebakedSector3Textures = (t, maps) => t?._meta?.setPrebakedSector3?.(maps);
 
+/**
+ * Hydrates a single deferred Sector 3 texture family (`foliage`, then `bark`, then `boaScale`) per step.
+ * @param {import('../core/types.js').TextureRegistry | null | undefined} t
+ * @returns {{ hydrated: boolean, done: boolean }}
+ */
 export const hydrateDeferredTextureStep = (t) =>
   t?._meta?.hydrateSector3Step?.() || { hydrated: false, done: true };
+
+/**
+ * Synchronously hydrates all remaining deferred Sector 3 procedural textures.
+ * @param {import('../core/types.js').TextureRegistry | null | undefined} t
+ * @returns {boolean} `true` if any Sector 3 texture group was hydrated.
+ */
 export const hydrateDeferredTextures = (t) => Boolean(t?._meta?.hydrateSector3?.());

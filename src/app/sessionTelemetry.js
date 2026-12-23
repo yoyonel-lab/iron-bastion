@@ -1,3 +1,4 @@
+// @ts-check
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { auditTransitionLedger } from '../core/transitionContract.js';
 import { SESSION_STATE, getSessionCaps } from '../core/sessionFsm.js';
@@ -13,9 +14,22 @@ import { randomHex } from '../core/replayFormat.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const REF_PATTERN = /^[a-zA-Z0-9_-]{1,24}$/;
+/** Minimum elapsed time between non-forced telemetry beacons (ms). */
 const MIN_BEACON_INTERVAL_MS = 1500;
-const num = (v, fb = 0) => Number(v) || fb;
-const trunc = (v, n) =>
+/** Default delay after boot ready before sending the initial `boot_ready` beacon (ms). */
+const DEFAULT_BOOT_DELAY_MS = 1800;
+/** Upper dt bound counted toward active gameplay duration to exclude background tab pauses (ms). */
+const MAX_PLAYING_FRAME_DT_MS = 1000;
+/** Bytes per mebibyte conversion divisor for JS heap reporting. */
+const BYTES_PER_MIB = 1048576;
+/** Milliseconds per second conversion factor. */
+const MS_PER_SEC = 1000;
+/** Maximum length stored for `errors.lastError` (chars). */
+const MAX_ERROR_MSG_LEN = 160;
+/** Minimum short-edge screen dimension classifying a coarse-pointer device as `'tablet'` (px). */
+const TABLET_MIN_SCREEN_PX = 600;
+const num = (/** @type {any} */ v, fb = 0) => Number(v) || fb;
+const trunc = (/** @type {any} */ v, /** @type {number} */ n) =>
   typeof v === 'string'
     ? v
         .replace(/[\r\n\t]+/g, ' ')
@@ -25,8 +39,22 @@ const trunc = (v, n) =>
 const generateSessionId = (c = globalThis.crypto) =>
   typeof c?.randomUUID === 'function' ? c.randomUUID() : `ib_${randomHex(12, c)}`.slice(0, 32);
 
+/**
+ * Validates and trims an optional `?ref=` campaign/attribution tag (`[a-zA-Z0-9_-]{1,24}`).
+ *
+ * @param {any} raw Raw query string value.
+ * @returns {string} Sanitized ref tag or `''`.
+ */
 export const sanitizeRefTag = (raw) => (typeof raw === 'string' && REF_PATTERN.test(raw.trim()) ? raw.trim() : '');
 
+/**
+ * Determines whether anonymous session telemetry is enabled for the current environment.
+ * Respects user opt-out, disables during capture/replay/reveal/webdriver runs unless `?telemetry=1`,
+ * and suppresses automatic beacons on `file:` or loopback hosts.
+ *
+ * @param {{ settings?: Record<string, any> | null, win?: any, nav?: any, urlParams?: URLSearchParams | null }} [opts] Environment descriptors.
+ * @returns {boolean} `true` if telemetry collection/beacons are permitted.
+ */
 export function shouldEnableTelemetry({
   settings,
   win = globalThis.window,
@@ -77,6 +105,13 @@ function readWebGlProfile(renderer) {
   return p;
 }
 
+/**
+ * Collects synchronous WebGL2 capabilities, GPU profile classification, screen/viewport metrics,
+ * UA/browser metadata, and network hints for the telemetry hardware payload.
+ *
+ * @param {{ renderer?: any, postfx?: any, win?: any, nav?: any }} [opts] Renderer and browser globals.
+ * @returns {Record<string, any>} Mutable hardware profile object (later enriched asynchronously).
+ */
 export function detectHardwareProfile({
   renderer,
   postfx,
@@ -102,7 +137,7 @@ export function detectHardwareProfile({
     gpuProfileArch: trunc(String(gp?.architecture || ''), 16),
     gpuProfileSource: trunc(String(gp?.source || ''), 16),
     hasMultisampledRtt: Boolean(gp?.hasMultisampledRTT),
-    deviceType: mobile ? (Math.min(sw, sh) >= 600 ? 'tablet' : 'mobile') : 'desktop',
+    deviceType: mobile ? (Math.min(sw, sh) >= TABLET_MIN_SCREEN_PX ? 'tablet' : 'mobile') : 'desktop',
     platform,
     platformVersion: trunc(plat.platformVersion, 24),
     deviceModel: inferAppleDeviceModel(sw, sh, dpr, platform),
@@ -122,8 +157,11 @@ export function detectHardwareProfile({
     coarsePointer: isCoarsePointer(win),
     netType: trunc(String(conn?.effectiveType || ''), 12),
     netRttMs: typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? Math.round(conn.rtt) : null,
+    /** @type {number | null} */
     batteryPct: null,
+    /** @type {boolean | null} */
     batteryCharging: null,
+    /** @type {number | null} */
     jsHeapMb: null,
   };
 }
@@ -139,6 +177,14 @@ async function applyBatteryHints(profile, nav) {
   } catch {}
 }
 
+/**
+ * Asynchronously enriches `profile` with `navigator.userAgentData.getHighEntropyValues`
+ * (`model`, `platform`, `platformVersion`, `cpuArch`) and `navigator.getBattery()` when available.
+ *
+ * @param {Record<string, any>} profile Mutable profile returned by `detectHardwareProfile`.
+ * @param {any} [nav] Navigator object override.
+ * @returns {Promise<Record<string, any>>} Enriched profile reference.
+ */
 export async function enrichHighEntropyHints(profile, nav = globalThis.navigator) {
   const fn = nav?.userAgentData?.getHighEntropyValues;
   if (typeof fn === 'function') {
@@ -205,6 +251,14 @@ function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
   return false;
 }
 
+/**
+ * Creates the session telemetry collector tracking frame/GPU histograms (separating active gameplay
+ * from attract/menu frames), gameplay milestones, transition anomalies, JS/WebGL errors, and
+ * rate-limited `sendBeacon`/`keepalive` POST flushes to `api/telemetry.php`.
+ *
+ * @param {Record<string, any>} [cfg] Simulation state, settings, graphics, audio, splash, and transport overrides.
+ * @returns {Record<string, any>} Session telemetry controller API.
+ */
 export function createSessionTelemetry(cfg = {}) {
   const {
     state,
@@ -218,7 +272,7 @@ export function createSessionTelemetry(cfg = {}) {
   } = cfg;
   const {
     endpoint = './api/telemetry.php',
-    bootDelayMs = 1800,
+    bootDelayMs = DEFAULT_BOOT_DELAY_MS,
     win = globalThis.window,
     doc = globalThis.document,
   } = cfg;
@@ -235,6 +289,7 @@ export function createSessionTelemetry(cfg = {}) {
   const hardware = detectHardwareProfile({ renderer, postfx, win, nav });
   const [playAcc, menuAcc] = [createPerfAccumulator(), createPerfAccumulator()];
   const [presetInit, resScaleInit] = [trunc(String(settings?.preset || 'HIGH'), 24), num(settings?.resScale, 100)];
+  /** @type {Record<string, any>} */
   const st = {
     playingSec: 0,
     runsStarted: 0,
@@ -327,7 +382,7 @@ export function createSessionTelemetry(cfg = {}) {
       r?.triangles ?? 0
     );
     if (active) {
-      if (dtMs > 0 && dtMs < 1000) st.playingSec += dtMs / 1000;
+      if (dtMs > 0 && dtMs < MAX_PLAYING_FRAME_DT_MS) st.playingSec += dtMs / MS_PER_SEC;
       const sc = num(settings.resScale, 100);
       if (sc < st.resScaleMin) st.resScaleMin = sc;
       if (sc < st.lastResScale) st.resScaleDrops++;
@@ -340,9 +395,9 @@ export function createSessionTelemetry(cfg = {}) {
   function buildPayload(reason = 'update') {
     const fbo = postfx?.getInternalSize?.();
     if (fbo?.width > 0) ((hardware.fboW = Math.round(fbo.width)), (hardware.fboH = Math.round(fbo.height)));
-    const heapBytes = perf?.memory?.usedJSHeapSize;
+    const heapBytes = /** @type {any} */ (perf)?.memory?.usedJSHeapSize;
     if (typeof heapBytes === 'number' && heapBytes > 0)
-      hardware.jsHeapMb = Math.round((heapBytes / 1048576) * 10) / 10;
+      hardware.jsHeapMb = Math.round((heapBytes / BYTES_PER_MIB) * 10) / 10;
     const usePlay = playAcc.getFrames() > 0;
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
     if (boot && st.firstPlayClickMs !== null) boot.firstPlayClickMs = st.firstPlayClickMs;
@@ -436,7 +491,11 @@ export function createSessionTelemetry(cfg = {}) {
     return ok;
   }
 
-  const noteErr = (msg) => (st.jsErrors++, (st.lastError ||= trunc(String(msg), 160)));
+  const noteErr = (/** @type {any} */ msg) => (
+    st.jsErrors++,
+    (st.lastError ||= trunc(String(msg), MAX_ERROR_MSG_LEN))
+  );
+  /** @type {Array<[any, string, (ev?: any) => any, AddEventListenerOptions?]>} */
   const handlers = [
     [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flush('hidden', { force: true })],
     [win, 'pagehide', () => flush('pagehide', { force: true })],
@@ -477,10 +536,10 @@ export function createSessionTelemetry(cfg = {}) {
       if (st.bootTimer !== null) clearTimeout(st.bootTimer);
       st.bootTimer = setTimeout(() => ((st.bootTimer = null), flush('boot_ready', { force: true })), bootDelayMs);
     },
-    noteInputMode: (m) => {
+    noteInputMode: (/** @type {string} */ m) => {
       if (m === 'touch' || m === 'keyboard' || m === 'gamepad') st[m] = true;
     },
-    noteUiOpen: (k) => {
+    noteUiOpen: (/** @type {string} */ k) => {
       if (k === 'photo') st.photoOpened++;
       else if (k === 'settings') st.settingsOpened++;
     },

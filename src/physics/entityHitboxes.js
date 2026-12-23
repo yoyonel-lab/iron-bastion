@@ -1,5 +1,84 @@
+// @ts-check
 import * as THREE from 'three';
 import { HIT_ZONE_ROLE, setObbAxesFromQuat } from './enemyHitboxes.js';
+
+/**
+ * @typedef {Object} ShipHitboxPartSpec
+ * @property {string} id Sub-part identifier.
+ * @property {string} group Structural assembly group name.
+ * @property {boolean} critical True if part belongs to the critical core.
+ * @property {number} damageScale Multiplier applied to incoming damage on this part.
+ * @property {number} cx Local X center (units).
+ * @property {number} cy Local Y center (units).
+ * @property {number} cz Local Z center (units).
+ * @property {number} hx Local X half-extent (units).
+ * @property {number} hy Local Y half-extent (units).
+ * @property {number} hz Local Z half-extent (units).
+ * @property {number} rx Local Euler X rotation (rad).
+ * @property {number} ry Local Euler Y rotation (rad).
+ * @property {number} rz Local Euler Z rotation (rad).
+ *
+ * @typedef {Object} BossLocalBox
+ * @property {number} lx Local X offset (units).
+ * @property {number} ly Local Y offset (units).
+ * @property {number} lz Local Z offset (units).
+ * @property {number} hx Local X half-extent (units).
+ * @property {number} hy Local Y half-extent (units).
+ * @property {number} hz Local Z half-extent (units).
+ * @property {number} rotZ Local Z roll angle (rad).
+ *
+ * @typedef {BossLocalBox & { nodeKey: string, id: string }} BossArmorBox
+ *
+ * @typedef {Object} BossBoaAutoParts
+ * @property {Readonly<BossLocalBox>} skull
+ * @property {Readonly<BossLocalBox>} upperJaw
+ * @property {Readonly<BossLocalBox>} lowerJaw
+ * @property {Readonly<BossLocalBox>} spineProto
+ *
+ * @typedef {Object} BossAutoHitboxes
+ * @property {readonly Readonly<BossLocalBox>[]} shieldGens
+ * @property {readonly Readonly<BossLocalBox>[]} barbettes
+ * @property {Readonly<BossLocalBox>} core
+ * @property {Readonly<BossLocalBox>} shutterL
+ * @property {Readonly<BossLocalBox>} shutterR
+ * @property {readonly Readonly<BossArmorBox>[]} armor
+ * @property {Readonly<BossBoaAutoParts> | null} boaParts
+ *
+ * @typedef {Object} BossHitMeta
+ * @property {string} id Hitbox identifier.
+ * @property {string} kind Zone category (`shield_gen`, `barbette`, `core`, `armor`, `boa_head`, `boa_spine`).
+ * @property {import('./enemyHitboxes.js').HitZoneRole} role Semantic hit-zone role.
+ * @property {object | null} targetRef Target sub-component or boss reference for weakpoints.
+ * @property {boolean} physical True if the volume exerts physical ship collision.
+ * @property {number} damageMul Damage multiplier (`0` for armor, `1` for vulnerable zones).
+ *
+ * @typedef {Object} BossNodeEntry
+ * @property {THREE.Object3D} group
+ * @property {boolean} alive
+ *
+ * @typedef {Object} BossSpineSegment
+ * @property {THREE.Object3D} group
+ * @property {number} [girth]
+ *
+ * @typedef {Object} BossEntity
+ * @property {THREE.Object3D} [root]
+ * @property {THREE.Object3D} [carrierHull]
+ * @property {THREE.Object3D} [hullRig]
+ * @property {THREE.Object3D} [bridgeCoreGroup]
+ * @property {THREE.Object3D} [shutterL]
+ * @property {THREE.Object3D} [shutterR]
+ * @property {THREE.Object3D} [headGroup]
+ * @property {THREE.Object3D} [upperJaw]
+ * @property {THREE.Object3D} [lowerJaw]
+ * @property {BossNodeEntry[]} [shieldGens]
+ * @property {BossNodeEntry[]} [barbettes]
+ * @property {BossSpineSegment[]} [spineSegments]
+ * @property {string} [subPhase]
+ * @property {boolean} [isSerpentine]
+ * @property {boolean} [_matricesSynced]
+ * @property {boolean} [_matrixCacheTickActive]
+ * @property {BossAutoHitboxes} [autoHitboxes]
+ */
 
 const sp = (id, group, critical, damageScale, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0) =>
   Object.freeze({ id, group, critical, damageScale, cx, cy, cz, hx, hy, hz, rx, ry, rz });
@@ -12,9 +91,10 @@ const R_W = HIT_ZONE_ROLE.WEAKPOINT;
 const R_A = HIT_ZONE_ROLE.ARMOR;
 
 /**
- * 8-OBB compound airframe decomposition of the Arwing MK-IV (matching `createArwingRig()` scaled `0.68`).
- * Replaces the monolithic 63.6 u^3 brick with ~11 u^3 of tight oriented sub-volumes,
- * reporting exact struck parts (`id`, `group`) and supporting future progressive wing detachment via `active`.
+ * Multi-OBB compound airframe decomposition of the Arwing MK-IV (14 sub-boxes across 8 logical parts,
+ * matching `createArwingRig()` scaled `0.68`). Replaces the monolithic 63.6 u^3 brick with ~11 u^3
+ * of tight oriented sub-volumes, reporting struck parts (`id`, `group`) and progressive detachment.
+ * @type {readonly Readonly<ShipHitboxPartSpec>[]}
  */
 export const SHIP_HITBOX_PARTS = Object.freeze([
   sp('nose', 'core', true, 1, 0, 0.006, -2.841, 0.364, 0.265, 1.273),
@@ -34,6 +114,7 @@ export const SHIP_HITBOX_PARTS = Object.freeze([
 ]);
 
 const _axisZ = new THREE.Vector3(0, 0, 1);
+/** @type {import('./enemyHitboxes.js').EnemyObb} */
 const _bossObb = {
   center: new THREE.Vector3(),
   axes: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)],
@@ -157,6 +238,9 @@ function emitAutoBossHitboxes(b, emit) {
  * Synchronizes a boss's world-matrix hierarchy at most once while its per-tick
  * matrix cache is clean. Returns true when an actual `updateMatrixWorld(true)`
  * traversal ran, false on cache hit or missing root.
+ * @param {BossEntity | null | undefined} b Boss state.
+ * @param {boolean} [force=false] Bypass clean cache and force traversal.
+ * @returns {boolean} True if matrices were updated.
  */
 export function syncBossMatrices(b, force = false) {
   if (!b?.root) return false;
@@ -166,15 +250,22 @@ export function syncBossMatrices(b, force = false) {
   return true;
 }
 
-/** Marks a boss's cached world matrices dirty after any transform mutation. */
+/**
+ * Marks a boss's cached world matrices dirty after any transform mutation.
+ * @param {BossEntity | null | undefined} b Boss state.
+ * @returns {void}
+ */
 export function invalidateBossMatrices(b) {
   if (b) b._matricesSynced = false;
 }
 
 /**
- * Unified declarative SSOT boss hitbox emitter (zero allocations) covering
- * Iron Bastion (S1), Canyon Goliath (S2), and Amazon Mecha-Boa (S3):
- * uses dynamically geometry-derived `b.autoHitboxes` when attached, with static fallback.
+ * Unified declarative SSOT boss hitbox emitter (zero allocations, non-reentrant) covering
+ * Iron Bastion (S1), Canyon Goliath (S2), and Amazon Mecha-Boa (S3) via `b.autoHitboxes`.
+ * Yields shared scratch objects `_bossObb` and `_bossMeta` that MUST NOT be retained across calls.
+ * @param {BossEntity | null | undefined} b Boss state.
+ * @param {(obb: import('./enemyHitboxes.js').EnemyObb, meta: BossHitMeta) => void} emit Visitor callback.
+ * @returns {void}
  */
 export function forEachBossHitbox(b, emit) {
   if (!b?.root || !b.autoHitboxes) return;
@@ -188,6 +279,7 @@ export function forEachBossHitbox(b, emit) {
 /**
  * Geometry-derived node-local multi-OBB tables for all 3 bosses (auto-synced by `task hitboxes:sync`
  * directly from live Three.js boss rigs via `attachBossAutoHitboxes()`, zero boot OBB-fitting cost).
+ * @type {Readonly<{ ironBastion: Readonly<BossAutoHitboxes>, canyonGoliath: Readonly<BossAutoHitboxes>, amazonBoa: Readonly<BossAutoHitboxes> }>}
  */
 export const BOSS_AUTO_HITBOXES = Object.freeze({
   ironBastion: Object.freeze({

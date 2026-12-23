@@ -1,10 +1,61 @@
+// @ts-check
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { BOSS_BEAM_SPEC, GRING_SPEC } from '../core/worldSpecs.js';
 import { SHIP_HITBOX_PARTS } from './entityHitboxes.js';
 import { emitSceneryHitboxes } from './sceneryHitboxSpecs.js';
 
+/**
+ * @typedef {Object} OOBBox
+ * @property {THREE.Vector3} center World-space center.
+ * @property {THREE.Quaternion} quat World orientation quaternion.
+ * @property {THREE.Vector3[]} axes Orthonormal local axes `[X, Y, Z]`.
+ * @property {number[]} half Half-extents `[hx, hy, hz]` (units).
+ *
+ * @typedef {Object} AABox
+ * @property {number} cx Center X (units).
+ * @property {number} cy Center Y (units).
+ * @property {number} cz Center Z (units).
+ * @property {number} hx Half-extent X (units).
+ * @property {number} hy Half-extent Y (units).
+ * @property {number} hz Half-extent Z (units).
+ *
+ * @typedef {Object} SatMtv
+ * @property {number} bestScore Best SAT axis score (penetration + edge bias).
+ * @property {number} minPen Minimum penetration depth tracked during OBB-AABB checks (units).
+ * @property {number} pen Resolved penetration depth (units).
+ * @property {number} nx Separation normal X.
+ * @property {number} ny Separation normal Y.
+ * @property {number} nz Separation normal Z.
+ * @property {boolean} isEdge True if winning axis is a cross-product edge axis.
+ *
+ * @typedef {Object} ShipCompoundPart
+ * @property {string} id Part identifier.
+ * @property {string} group Structural group name.
+ * @property {boolean} critical Critical core flag.
+ * @property {number} damageScale Damage multiplier for this part.
+ * @property {boolean} active Whether the part is currently attached and collidable.
+ * @property {import('./entityHitboxes.js').ShipHitboxPartSpec} spec Static spec reference.
+ * @property {THREE.Quaternion} localQuat Precomputed local rotation quaternion.
+ * @property {OOBBox} localObb Ship-local oriented bounding box.
+ * @property {OOBBox} obb World-space oriented bounding box.
+ *
+ * @typedef {Object} ShipCompoundObb
+ * @property {OOBBox} broad World-space broadphase OBB enclosing all active parts.
+ * @property {AABox} broadLocal Ship-local broadphase bounds enclosing all active parts.
+ * @property {ShipCompoundPart[]} parts Compiled sub-part OBBs.
+ */
+
+/**
+ * Fallback monolithic Arwing MK-IV hitbox dimensions (units) in ship-local space.
+ * @type {Readonly<AABox>}
+ */
 export const SHIP_HITBOX = Object.freeze({ cx: 0, cy: 0.51, cz: -0.74, hx: 2.75, hy: 0.9, hz: 3.37 });
+
+/**
+ * Canonical combat collision radii and beam extents (units) derived from SSOT world specs.
+ * @type {Readonly<{ enemyBoltRadius: number, playerBoltEnemyMargin: number, ringCollectRadius: number, ringHalfZ: number, beamLength: number, beamRadiusStandard: number, beamRadiusSerpentine: number }>}
+ */
 export const COMBAT_HITBOX = Object.freeze({
   enemyBoltRadius: 0.45,
   playerBoltEnemyMargin: 1.15,
@@ -18,6 +69,15 @@ export const COMBAT_HITBOX = Object.freeze({
 const SAT_EPS = 1e-6;
 const CROSS_LEN_SQ_MIN = 1e-8;
 const EDGE_BIAS = 1e-4;
+/** Minimum half-extent (units) assigned to `broad` when all compound ship parts are inactive. */
+const MIN_EMPTY_BROAD_HALF = 0.01;
+/** Ray direction magnitude epsilon along an OBB axis for slab intersection. */
+const RAY_DIR_EPS = 1e-8;
+/** Minimum squared segment length (units^2) before treating segment as degenerate point. */
+const SEG_LEN_SQ_MIN = 1e-10;
+/** Yaw angle threshold (rad) below which a yaw-rotated box uses the fast AABB path. */
+const YAW_ZERO_EPS = 1e-4;
+
 const _qComb = new THREE.Quaternion();
 const _qPart = new THREE.Quaternion();
 const _vLoc = new THREE.Vector3();
@@ -31,20 +91,58 @@ const setAxes = (axes, q) => {
   axes[1].set(0, 1, 0).applyQuaternion(q);
   axes[2].set(0, 0, 1).applyQuaternion(q);
 };
+
+/**
+ * Allocates an axis-aligned oriented bounding box initialized at the origin.
+ * @param {number} [hx=SHIP_HITBOX.hx] Half-extent X (units).
+ * @param {number} [hy=SHIP_HITBOX.hy] Half-extent Y (units).
+ * @param {number} [hz=SHIP_HITBOX.hz] Half-extent Z (units).
+ * @returns {OOBBox}
+ */
 export const createOOBBox = (hx = SHIP_HITBOX.hx, hy = SHIP_HITBOX.hy, hz = SHIP_HITBOX.hz) => ({
   center: v3(),
   quat: new THREE.Quaternion(),
   axes: [v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1)],
   half: [hx, hy, hz],
 });
+
+/**
+ * Allocates a single monolithic OBB sized to {@link SHIP_HITBOX}.
+ * @returns {OOBBox}
+ */
 export const createShipObb = () => createOOBBox(SHIP_HITBOX.hx, SHIP_HITBOX.hy, SHIP_HITBOX.hz);
+
+/**
+ * Allocates a center/half-extents axis-aligned box record.
+ * @param {number} [cx=0]
+ * @param {number} [cy=0]
+ * @param {number} [cz=0]
+ * @param {number} [hx=0.5]
+ * @param {number} [hy=0.5]
+ * @param {number} [hz=0.5]
+ * @returns {AABox}
+ */
 export const createAABox = (cx = 0, cy = 0, cz = 0, hx = 0.5, hy = 0.5, hz = 0.5) => ({ cx, cy, cz, hx, hy, hz });
+
+/**
+ * Projects an OBB onto world X/Y/Z axes to compute its tight AABB half-extents (zero allocations).
+ * @param {OOBBox} obb Source OBB.
+ * @param {number[]} out Output 3-element `[ex, ey, ez]` buffer.
+ * @returns {number[]} The `out` buffer.
+ */
 export function computeOobAabbExtents({ axes: [u0, u1, u2], half: [hx, hy, hz] }, out) {
   out[0] = Math.abs(u0.x) * hx + Math.abs(u1.x) * hy + Math.abs(u2.x) * hz;
   out[1] = Math.abs(u0.y) * hx + Math.abs(u1.y) * hy + Math.abs(u2.y) * hz;
   out[2] = Math.abs(u0.z) * hx + Math.abs(u1.z) * hy + Math.abs(u2.z) * hz;
   return out;
 }
+
+/**
+ * Recomputes `c.broadLocal` and `c.broad.half` to enclose all currently active compound parts.
+ * Uses module scratch `_tmpExt` (non-reentrant).
+ * @param {ShipCompoundObb} c Compound ship OBB.
+ * @returns {ShipCompoundObb} The mutated compound OBB.
+ */
 export function recomputeShipBroadBounds(c) {
   let [minX, minY, minZ, maxX, maxY, maxZ, any] = [
     Infinity,
@@ -71,9 +169,9 @@ export function recomputeShipBroadBounds(c) {
   b.cx = any ? (minX + maxX) * 0.5 : SHIP_HITBOX.cx;
   b.cy = any ? (minY + maxY) * 0.5 : SHIP_HITBOX.cy;
   b.cz = any ? (minZ + maxZ) * 0.5 : SHIP_HITBOX.cz;
-  c.broad.half[0] = b.hx = any ? (maxX - minX) * 0.5 : 0.01;
-  c.broad.half[1] = b.hy = any ? (maxY - minY) * 0.5 : 0.01;
-  c.broad.half[2] = b.hz = any ? (maxZ - minZ) * 0.5 : 0.01;
+  c.broad.half[0] = b.hx = any ? (maxX - minX) * 0.5 : MIN_EMPTY_BROAD_HALF;
+  c.broad.half[1] = b.hy = any ? (maxY - minY) * 0.5 : MIN_EMPTY_BROAD_HALF;
+  c.broad.half[2] = b.hz = any ? (maxZ - minZ) * 0.5 : MIN_EMPTY_BROAD_HALF;
   return c;
 }
 function compileShipPart(spec) {
@@ -96,6 +194,12 @@ function compileShipPart(spec) {
     obb: createOOBBox(hx, hy, hz),
   };
 }
+
+/**
+ * Builds a compiled compound OBB airframe from part specs (defaults to {@link SHIP_HITBOX_PARTS}).
+ * @param {readonly import('./entityHitboxes.js').ShipHitboxPartSpec[]} [specs=SHIP_HITBOX_PARTS]
+ * @returns {ShipCompoundObb}
+ */
 export function createShipCompoundObb(specs = SHIP_HITBOX_PARTS) {
   const src = Array.isArray(specs) && specs.length > 0 ? specs : SHIP_HITBOX_PARTS;
   return recomputeShipBroadBounds({
@@ -104,12 +208,27 @@ export function createShipCompoundObb(specs = SHIP_HITBOX_PARTS) {
     parts: src.map(compileShipPart),
   });
 }
+
+/**
+ * Replaces the active part specs on an existing compound OBB and refreshes broad bounds.
+ * @param {ShipCompoundObb} c Target compound OBB.
+ * @param {readonly import('./entityHitboxes.js').ShipHitboxPartSpec[]} specs New part specs.
+ * @returns {ShipCompoundObb}
+ */
 export function setShipCompoundSpecs(c, specs) {
   if (!c || !Array.isArray(specs) || !specs.length) return c;
   c.parts.length = 0;
   for (const s of specs) c.parts.push(compileShipPart(s));
   return recomputeShipBroadBounds(c);
 }
+
+/**
+ * Toggles collision participation for parts matching `idOrGroup` and updates broad bounds if changed.
+ * @param {ShipCompoundObb} c Target compound OBB.
+ * @param {string} idOrGroup Part `id` or structural `group` name.
+ * @param {boolean} active New active state.
+ * @returns {boolean} True if any part state changed.
+ */
 export function setShipCompoundPartActive(c, idOrGroup, active) {
   const next = Boolean(active);
   let changed = false;
@@ -119,10 +238,27 @@ export function setShipCompoundPartActive(c, idOrGroup, active) {
   if (changed) recomputeShipBroadBounds(c);
   return changed;
 }
+
+/**
+ * Re-enables every part in a compound ship OBB and recomputes broadphase bounds.
+ * @param {ShipCompoundObb} c Target compound OBB.
+ * @returns {ShipCompoundObb}
+ */
 export function resetShipCompoundParts(c) {
   for (const p of c.parts) p.active = true;
   return recomputeShipBroadBounds(c);
 }
+
+/**
+ * Updates an OBB's world center, normalized quaternion, and orthonormal axes (zero allocations).
+ * @param {OOBBox} out Target OBB.
+ * @param {THREE.Vector3} pos World origin position.
+ * @param {THREE.Quaternion | null | undefined} quat World rotation quaternion.
+ * @param {number} [cx=0] Local offset X (units).
+ * @param {number} [cy=0] Local offset Y (units).
+ * @param {number} [cz=0] Local offset Z (units).
+ * @returns {OOBBox}
+ */
 export function updateOOBBoxFromQuat(out, pos, quat, cx = 0, cy = 0, cz = 0) {
   if (quat) out.quat.copy(quat).normalize();
   else out.quat.identity();
@@ -135,8 +271,26 @@ function combineShipQuats(att, roll) {
   if (att && roll) return _qComb.copy(att).multiply(roll).normalize();
   return att ? _qComb.copy(att).normalize() : roll ? _qComb.copy(roll).normalize() : _qComb.identity();
 }
+
+/**
+ * Updates a monolithic ship OBB from attitude and barrel-roll quaternions (zero allocations).
+ * @param {OOBBox} out Target ship OBB.
+ * @param {THREE.Vector3} pos Ship world position.
+ * @param {THREE.Quaternion | null | undefined} att Ship attitude quaternion.
+ * @param {THREE.Quaternion | null | undefined} roll Ship roll-spin quaternion.
+ * @returns {OOBBox}
+ */
 export const updateShipObbFromQuats = (out, pos, att, roll) =>
   updateOOBBoxFromQuat(out, pos, combineShipQuats(att, roll), SHIP_HITBOX.cx, SHIP_HITBOX.cy, SHIP_HITBOX.cz);
+
+/**
+ * Updates the broadphase OBB and all active sub-part OBBs of a compound ship airframe (zero allocations).
+ * @param {ShipCompoundObb} c Compound ship OBB.
+ * @param {THREE.Vector3} pos Ship world position.
+ * @param {THREE.Quaternion | null | undefined} att Ship attitude quaternion.
+ * @param {THREE.Quaternion | null | undefined} roll Ship roll-spin quaternion.
+ * @returns {ShipCompoundObb}
+ */
 export function updateShipCompoundFromQuats(c, pos, att, roll) {
   const qShip = combineShipQuats(att, roll);
   const bl = c.broadLocal;
@@ -207,6 +361,19 @@ function populateAxisMtv(m, ox, oy, oz, dx, dy, dz) {
   if (oy <= oz) return setMtvAxis(m, oy, 0, dy >= 0 ? -1 : 1, 0);
   setMtvAxis(m, oz, 0, 0, dz >= 0 ? -1 : 1);
 }
+/**
+ * 15-axis SAT overlap test between an OBB and an AABB (zero allocations, non-reentrant).
+ * Optionally populates `outMtv` with the Minimum Translation Vector pushing `obb` out of the AABB.
+ * @param {OOBBox} obb Source OBB.
+ * @param {number} cx AABB center X.
+ * @param {number} cy AABB center Y.
+ * @param {number} cz AABB center Z.
+ * @param {number} bhx AABB half-extent X.
+ * @param {number} bhy AABB half-extent Y.
+ * @param {number} bhz AABB half-extent Z.
+ * @param {SatMtv | null} [outMtv=null] Optional output MTV record.
+ * @returns {boolean} True if overlapping.
+ */
 export function obbIntersectsAabb(obb, cx, cy, cz, bhx, bhy, bhz, outMtv = null) {
   const [dx, dy, dz] = [cx - obb.center.x, cy - obb.center.y, cz - obb.center.z];
   computeOobAabbExtents(obb, _tmpExt);
@@ -233,6 +400,14 @@ export function obbIntersectsAabb(obb, cx, cy, cz, bhx, bhy, bhz, outMtv = null)
 }
 const testObbAxis = (d, a, b, ax, ay, az, isEdge, st) =>
   applySatAxis(d, obbRad(a, ax, ay, az) + obbRad(b, ax, ay, az), ax, ay, az, isEdge, st, false);
+
+/**
+ * 15-axis SAT overlap test between two OBBs (zero allocations, non-reentrant).
+ * @param {OOBBox} obbA First OBB.
+ * @param {OOBBox} obbB Second OBB.
+ * @param {SatMtv | null} [outMtv=null] Optional MTV record pushing `obbA` out of `obbB`.
+ * @returns {boolean} True if overlapping.
+ */
 export function obbIntersectsObb(obbA, obbB, outMtv = null) {
   _satD.x = obbB.center.x - obbA.center.x;
   _satD.y = obbB.center.y - obbA.center.y;
@@ -259,6 +434,13 @@ export function obbIntersectsObb(obbA, obbB, outMtv = null) {
   }
   return true;
 }
+/**
+ * Overlap test between two AABBs, optionally computing the MTV pushing `a` out of `b`.
+ * @param {AABox} a First AABB.
+ * @param {AABox} b Second AABB.
+ * @param {SatMtv | null} [outMtv=null] Optional output MTV record.
+ * @returns {boolean} True if overlapping.
+ */
 export function aabbIntersectsAabb(a, b, outMtv = null) {
   const [dx, dy, dz] = [b.cx - a.cx, b.cy - a.cy, b.cz - a.cz];
   const ox = a.hx + b.hx - Math.abs(dx);
@@ -270,6 +452,16 @@ export function aabbIntersectsAabb(a, b, outMtv = null) {
   if (outMtv) populateAxisMtv(outMtv, ox, oy, oz, dx, dy, dz);
   return true;
 }
+
+/**
+ * Closest-point overlap test between an OBB and a sphere (zero allocations).
+ * @param {OOBBox} obb Source OBB.
+ * @param {number} sx Sphere center X.
+ * @param {number} sy Sphere center Y.
+ * @param {number} sz Sphere center Z.
+ * @param {number} radius Sphere radius (units).
+ * @returns {boolean} True if intersecting.
+ */
 export function obbIntersectsSphere({ center, axes: [u0, u1, u2], half: [hx, hy, hz] }, sx, sy, sz, radius) {
   const [dx, dy, dz] = [sx - center.x, sy - center.y, sz - center.z];
   const [lx, ly, lz] = [
@@ -280,6 +472,20 @@ export function obbIntersectsSphere({ center, axes: [u0, u1, u2], half: [hx, hy,
   const [rx, ry, rz] = [lx - clamp(lx, -hx, hx), ly - clamp(ly, -hy, hy), lz - clamp(lz, -hz, hz)];
   return rx * rx + ry * ry + rz * rz <= radius * radius + SAT_EPS;
 }
+
+/**
+ * Kayjiya-Kay slab intersection returning entry parameter `t in [0, 1]` along segment `[p0, p1]`
+ * against an OBB inflated by `radius`, or `-1` on miss (zero allocations).
+ * @param {OOBBox} obb Target OBB.
+ * @param {number} p0x Segment start X.
+ * @param {number} p0y Segment start Y.
+ * @param {number} p0z Segment start Z.
+ * @param {number} p1x Segment end X.
+ * @param {number} p1y Segment end Y.
+ * @param {number} p1z Segment end Z.
+ * @param {number} [radius=0] Minkowski inflation radius (units).
+ * @returns {number} Normalized entry `t in [0, 1]`, or `-1` if disjoint.
+ */
 export function obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
   const [s0x, s0y, s0z, abx, aby, abz] = [
     p0x - obb.center.x,
@@ -293,7 +499,7 @@ export function obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius 
   for (let i = 0; i < 3; i++) {
     const [u, halfE] = [obb.axes[i], obb.half[i] + radius];
     const [orig, dir] = [s0x * u.x + s0y * u.y + s0z * u.z, abx * u.x + aby * u.y + abz * u.z];
-    if (Math.abs(dir) < 1e-8) {
+    if (Math.abs(dir) < RAY_DIR_EPS) {
       if (orig < -halfE - SAT_EPS || orig > halfE + SAT_EPS) return -1;
       continue;
     }
@@ -304,18 +510,62 @@ export function obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius 
   }
   return tMin <= 1 + SAT_EPS && tMax >= -SAT_EPS ? clamp(tMin, 0, 1) : -1;
 }
+
+/**
+ * Boolean segment-vs-inflated-OBB intersection wrapper around {@link obbIntersectsSegmentT}.
+ * @param {OOBBox} obb Target OBB.
+ * @param {number} p0x Segment start X.
+ * @param {number} p0y Segment start Y.
+ * @param {number} p0z Segment start Z.
+ * @param {number} p1x Segment end X.
+ * @param {number} p1y Segment end Y.
+ * @param {number} p1z Segment end Z.
+ * @param {number} [r=0] Inflation radius (units).
+ * @returns {boolean}
+ */
 export const obbIntersectsSegment = (obb, p0x, p0y, p0z, p1x, p1y, p1z, r = 0) =>
   obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, r) >= 0;
+
+/**
+ * Swept-point / segment-vs-sphere distance test (zero allocations).
+ * @param {number} p0x Segment start X.
+ * @param {number} p0y Segment start Y.
+ * @param {number} p0z Segment start Z.
+ * @param {number} p1x Segment end X.
+ * @param {number} p1y Segment end Y.
+ * @param {number} p1z Segment end Z.
+ * @param {number} cx Sphere center X.
+ * @param {number} cy Sphere center Y.
+ * @param {number} cz Sphere center Z.
+ * @param {number} radius Sphere radius (units).
+ * @returns {boolean} True if segment passes within `radius` of sphere center.
+ */
 export function segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, cx, cy, cz, radius) {
   const [abx, aby, abz] = [p1x - p0x, p1y - p0y, p1z - p0z];
   const abLenSq = abx * abx + aby * aby + abz * abz;
-  const t = abLenSq > 1e-10 ? clamp(((cx - p0x) * abx + (cy - p0y) * aby + (cz - p0z) * abz) / abLenSq, 0, 1) : 0;
+  const t =
+    abLenSq > SEG_LEN_SQ_MIN ? clamp(((cx - p0x) * abx + (cy - p0y) * aby + (cz - p0z) * abz) / abLenSq, 0, 1) : 0;
   const [dx, dy, dz] = [p0x + abx * t - cx, p0y + aby * t - cy, p0z + abz * t - cz];
   return dx * dx + dy * dy + dz * dz <= radius * radius + SAT_EPS;
 }
 const _yawObb = createOOBBox(1, 1, 1);
+
+/**
+ * Tests an OBB against a Y-axis-rotated box (`rotY` rad), taking the fast AABB path when `|rotY| < 1e-4`.
+ * Uses module scratch `_yawObb` (non-reentrant).
+ * @param {OOBBox} obb Target OBB.
+ * @param {number} cx Box center X.
+ * @param {number} cy Box center Y.
+ * @param {number} cz Box center Z.
+ * @param {number} hx Box half-extent X.
+ * @param {number} hy Box half-extent Y.
+ * @param {number} hz Box half-extent Z.
+ * @param {number} [rotY=0] Yaw angle around +Y (rad).
+ * @param {SatMtv | null} [outMtv=null] Optional MTV pushing `obb` out of the yaw box.
+ * @returns {boolean} True if overlapping.
+ */
 export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMtv = null) {
-  if (!rotY || Math.abs(rotY) < 1e-4) return obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, outMtv);
+  if (!rotY || Math.abs(rotY) < YAW_ZERO_EPS) return obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, outMtv);
   const [c, s] = [Math.cos(rotY), Math.sin(rotY)];
   _yawObb.center.set(cx, cy, cz);
   _yawObb.axes[0].set(c, 0, -s);
@@ -324,4 +574,12 @@ export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMt
   ((_yawObb.half[0] = hx), (_yawObb.half[1] = hy), (_yawObb.half[2] = hz));
   return obbIntersectsObb(obb, _yawObb, outMtv);
 }
+
+/**
+ * Delegates world-space obstacle hitbox enumeration to {@link emitSceneryHitboxes}.
+ * @param {import('./sceneryHitboxSpecs.js').SceneryPropLike} s Scenery prop.
+ * @param {import('./sceneryHitboxSpecs.js').SceneryHitboxEmitFn} emit Box visitor callback.
+ * @param {{ x: number, y: number, z: number }} [pos=s?.currPos] Optional world position override.
+ * @returns {void}
+ */
 export const forEachObstacleHitbox = (s, emit, pos = s?.currPos) => emitSceneryHitboxes(s, emit, pos);

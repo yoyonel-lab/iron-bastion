@@ -1,3 +1,4 @@
+// @ts-check
 import { computeStick } from './steer.js';
 import { clamp } from '../core/math.js';
 import { isTouchPreferred } from '../core/device.js';
@@ -17,12 +18,45 @@ import {
 } from './actions.js';
 import { NOOP_HAPTICS } from './haptics.js';
 
+/** Base virtual joystick radius (px) before `settings.touchScale` multiplier. */
 export const STICK_RADIUS_PX = 56;
+/** Minimum horizontal swipe travel (px) on the action zone to trigger a barrel roll. */
 export const SWIPE_MIN_PX = 56;
+/** Maximum swipe duration (ms) for a gesture on the action zone to count as a barrel-roll swipe. */
 export const SWIPE_MAX_MS = 600;
 const SWIPE_AXIS_RATIO = 1.5;
+/** Radial dead-zone fraction applied to the floating touch joystick. */
+const TOUCH_STICK_DEADZONE = 0.14;
 
-/** Touch controller: floating virtual joystick, action buttons, lateral-swipe roll & Photo bar. */
+/**
+ * @typedef {Object} TouchControls
+ * @property {() => void} enable Enables touch overlay and syncs CSS/autoFire settings.
+ * @property {() => void} disable Disables touch overlay and releases all held virtual pointers.
+ * @property {(active: boolean) => void} setGamepadOverride Disables touch overlay while a gamepad is active.
+ * @property {() => void} applySettings Applies CSS scale/opacity/handedness and autoFire state.
+ * @property {() => void} releaseAll Releases joystick, swipe, bank holds, and all pressed action buttons.
+ * @property {() => boolean} isEnabled Returns true when touch mode is currently active.
+ */
+
+/**
+ * Touch controller: floating virtual joystick, action buttons, lateral-swipe roll & Photo bar.
+ * @param {{
+ *   state: any,
+ *   kin: any,
+ *   keys: Set<string>,
+ *   sound: any,
+ *   sim: any,
+ *   photo: any,
+ *   ui?: any,
+ *   commandBus?: any,
+ *   tickInputQueue?: any,
+ *   settings: any,
+ *   haptics?: import('./haptics.js').HapticsFacade,
+ *   onTouchWake?: (() => void) | null,
+ *   win?: Window & typeof globalThis,
+ * }} deps
+ * @returns {TouchControls}
+ */
 export function createTouchControls({
   state,
   kin,
@@ -60,7 +94,7 @@ export function createTouchControls({
   };
 
   function updateStick(e) {
-    computeStick(e.clientX - stick.ox, e.clientY - stick.oy, radius(), 0.14, out);
+    computeStick(e.clientX - stick.ox, e.clientY - stick.oy, radius(), TOUCH_STICK_DEADZONE, out);
     state.touchX = out.x;
     state.touchY = out.y;
     stickKnob.style.transform = `translate(${out.knobX}px, ${out.knobY}px)`;

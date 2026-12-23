@@ -1,14 +1,18 @@
+// @ts-check
 import { el, mkBtn, mkBtnGroup, mkSlider, setBtnActive, mkSectionTitle, mkRow } from './inspectorDom.js';
 
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const MODE_SPECS = [
   [0, 'Off'],
   [1, '1-Bounce'],
   [2, '2-Bounce'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const QUAL_SPECS = [
   [1, 'Vertex'],
   [2, 'Frag 4F'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const DBG_SPECS = [
   [0, 'PBR Final'],
   [1, 'Irradiance'],
@@ -16,17 +20,29 @@ const DBG_SPECS = [
   [3, 'Slice Grid'],
   [4, 'Δ vs Hemi'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const OV_SPECS = [
   [0, 'Hidden'],
   [1, 'Irradiance'],
   [2, 'Roles'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const BVH_SPECS = [
   [0, 'Hidden'],
   [1, 'BVH Auto'],
   [2, 'BVH + Emit'],
   [3, 'All Leaves'],
 ];
+const DELTA_E_SAMPLE_RAYS = 64;
+
+/**
+ * @typedef {object} GiInspectorPanelController
+ * @property {() => boolean} isOpen Returns whether the GI inspector dock is visible.
+ * @property {(nextOpen: boolean) => boolean} setOpen Shows or hides the GI inspector dock (building DOM lazily on first open).
+ * @property {() => boolean} toggle Toggles inspector open state.
+ * @property {() => void} syncUi Syncs button active states, intensity slider, and telemetry readout.
+ * @property {() => void} renderTelemetry Updates the live telemetry `<pre>` block when open.
+ */
 
 function formatGiTelemetry(stats, deltaE) {
   const lines = [
@@ -47,7 +63,18 @@ function formatGiTelemetry(stats, deltaE) {
   return lines.join('\n');
 }
 
-/** Lazy floating GI Inspector HUD (`F7`, `?giInspector=1`). Zero DOM until first open. */
+/**
+ * Lazy floating GI Inspector HUD (`F7`, `?giInspector=1`). Zero DOM until first open.
+ * @param {object} opts Panel dependencies.
+ * @param {any} opts.giInspector 3D GI inspector helper.
+ * @param {any} opts.precomputedGi Precomputed GI runtime controller.
+ * @param {Record<string, any>} opts.settings Mutable settings object fallback when `settingsStore` is absent.
+ * @param {any} [opts.settingsStore=null] Reactive settings store.
+ * @param {(rebuild?: boolean) => void} [opts.applySettings] Fallback settings applier.
+ * @param {() => void} [opts.onVisualChange] Callback invoked when debug visual modes change.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @returns {GiInspectorPanelController}
+ */
 export function createGiInspectorPanel({
   giInspector,
   precomputedGi,
@@ -126,8 +153,8 @@ export function createGiInspectorPanel({
     const dbg = addSection('Shader Debug View', DBG_SPECS, (m) => precomputedGi.setDebugMode(m));
     const ov = addSection('3D Probe Lattice Overlay', OV_SPECS, (m) => giInspector.setOverlayMode(m));
     ov.row.appendChild(
-      mkBtn(doc, 'Sample ΔE (64r)', () => {
-        giInspector.sampleDeltaENow(64);
+      mkBtn(doc, `Sample ΔE (${DELTA_E_SAMPLE_RAYS}r)`, () => {
+        giInspector.sampleDeltaENow(DELTA_E_SAMPLE_RAYS);
         renderTelemetry();
       })
     );

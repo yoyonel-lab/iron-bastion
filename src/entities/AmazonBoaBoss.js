@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
@@ -28,11 +29,33 @@ import {
   cone,
 } from './loft.js';
 
+/** Re-exported deterministic boa spline kinematics helper from `amazonBoaKinematics.js`. */
 export { stepBoaKinematics };
 
-const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao'; // s3_boss_amazon_boa
+/**
+ * @typedef {{ geometry: THREE.BufferGeometry, matrix?: THREE.Matrix4 }} BoaAoGeoEntry
+ * @typedef {{
+ *   boaArmorMat: THREE.Material,
+ *   boaSaddleMat: THREE.Material,
+ *   boaBellyMat: THREE.Material
+ * }} AmazonBoaMaterials
+ */
 
+const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao'; // s3_boss_amazon_boa
+const BOA_INIT_Z = -60;
+const BOA_SPINE_SEG_COUNT = 16;
+const SHIELD_GEN_MAX_HP = 105;
+const BARBETTE_MAX_HP = 95;
+const CORE_MAX_HP = 320;
+
+/** @type {BoaAoGeoEntry[] | null} */
 let cachedAmazonBoaGeos = null;
+
+/**
+ * Returns process-cached vertex-AO-baked & UV2-unwrapped geometry entries (5 head + 3 spine segment parts)
+ * for `s3_boss_amazon_boa`.
+ * @returns {BoaAoGeoEntry[]}
+ */
 export function getAmazonBoaBakedAoGeometries() {
   if (cachedAmazonBoaGeos) return cachedAmazonBoaGeos;
   const skullRaw = loft('-2.4 2.1 1.85 .15 -1.5 .68; .4 3.1 2.35 .25 -1.8 .72');
@@ -71,6 +94,7 @@ export function getAmazonBoaBakedAoGeometries() {
   const mUpper = new THREE.Matrix4().makeTranslation(0, 0.35, -0.2);
   const mLower = new THREE.Matrix4().makeTranslation(0, -0.55, 0);
   const mCollar = new THREE.Matrix4().makeTranslation(0, -0.1, 3.4);
+  /** @type {BoaAoGeoEntry[]} */
   const entries = [
     { geometry: skullGeo },
     { geometry: upperJawGeo, matrix: mUpper },
@@ -93,12 +117,12 @@ function createBoaSpineCoilPod(domeMat, sh, yOffset) {
   const g = addGroup(null, [0, yOffset, 0]);
   const rotor = addGroup(g);
   addPart(rotor, sh.coreGeo, sh.coreMat);
-  addPart(rotor, sh.ringGeo, sh.ringMat, null, [Math.PI / 2, 0, 0]);
-  addPart(rotor, sh.outerRingGeo, sh.outerRingMat, null, [Math.PI * 0.28, 0, 0]);
+  addPart(rotor, sh.ringGeo, sh.ringMat, undefined, [Math.PI / 2, 0, 0]);
+  addPart(rotor, sh.outerRingGeo, sh.outerRingMat, undefined, [Math.PI * 0.28, 0, 0]);
   freezeStaticMatrices(rotor);
   const dome = addPart(g, sh.domeGeo, domeMat);
   freezeStaticMatrices(g, [rotor, dome]);
-  return { group: g, rotor, dome, alive: true, hp: 105, maxHp: 105 };
+  return { group: g, rotor, dome, alive: true, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP };
 }
 
 function createBoaBarbette(m, sh, side, yOffset) {
@@ -110,7 +134,7 @@ function createBoaBarbette(m, sh, side, yOffset) {
     visible: false,
   });
   freezeStaticMatrices(barrelPivot, [muzzle]);
-  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: 95, fireCooldown: 1.4, recoil: 0 };
+  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: BARBETTE_MAX_HP, fireCooldown: 1.4, recoil: 0 };
 }
 
 function buildBoaHead(m, sh, boaGeos) {
@@ -188,9 +212,13 @@ function buildBoaShared(boaGeos) {
   };
 }
 
-/** Level 3 Boss: Giant Articulated Mechanical Amazonian Boa Constrictor ("MECHA-BOA"). */
+/**
+ * Builds the Level 3 Boss: Giant Articulated Mechanical Amazonian Boa Constrictor (`"MECHA-BOA"`),
+ * with articulated skull/jaws, 16-segment `InstancedMesh` spine, 4 spine coil pods, 4 barbettes, and dual eye beams.
+ * @param {AmazonBoaMaterials} mats
+ */
 export function createAmazonBoaBoss(mats) {
-  const root = Object.assign(addGroup(null, [0, 0, -60]), { visible: false });
+  const root = Object.assign(addGroup(null, [0, 0, BOA_INIT_Z]), { visible: false });
   const boaGeos = getAmazonBoaBakedAoGeometries();
   const [carrierHull, sh] = [addGroup(root), buildBoaShared(boaGeos)];
   const head = buildBoaHead(mats, sh, boaGeos);
@@ -210,7 +238,7 @@ export function createAmazonBoaBoss(mats) {
   const collarMesh = freezeOne(addPart(bridgeCoreGroup, boaGeos[4].geometry, mats.boaSaddleMat, [0, 0, 0.2]));
   tagAoEntityUserData(collarMesh, 's3_boss_amazon_boa');
 
-  const [domeMat, SEG_COUNT] = [applyHorizonDissolve(mkAdditiveMat([0.5, 3.8, 1.4], 0.42)), 16];
+  const [domeMat, SEG_COUNT] = [applyHorizonDissolve(mkAdditiveMat([0.5, 3.8, 1.4], 0.42)), BOA_SPINE_SEG_COUNT];
   const spineSegments = Array.from({ length: SEG_COUNT }, (_, i) => ({
     group: addGroup(carrierHull),
     girth:
@@ -218,12 +246,14 @@ export function createAmazonBoaBoss(mats) {
         ? 0.72 + i * 0.14
         : Math.max(0.24, 1.05 * Math.sin((1 - (i / (SEG_COUNT - 1)) * 0.88) * Math.PI * 0.62)),
   }));
-  const spineInsts = [
+  /** @type {Array<[THREE.BufferGeometry, THREE.Material, string | null]>} */
+  const spineInstSpecs = [
     [sh.segBodyGeo, mats.boaArmorMat, AMAZON_BOA_AO_ATLAS_ID],
     [sh.segSaddleGeo, mats.boaSaddleMat, AMAZON_BOA_AO_ATLAS_ID],
     [sh.segBellyGeo, mats.boaBellyMat, AMAZON_BOA_AO_ATLAS_ID],
     [sh.segConduitGeo, sh.conduitMat, null],
-  ].map(([geo, mat, atlasId]) => {
+  ];
+  const spineInsts = spineInstSpecs.map(([geo, mat, atlasId]) => {
     const inst = Object.assign(new THREE.InstancedMesh(geo, mat, SEG_COUNT), { frustumCulled: false });
     if (atlasId) inst.userData.aoAtlasId = atlasId;
     carrierHull.add(inst);
@@ -250,6 +280,7 @@ export function createAmazonBoaBoss(mats) {
   );
 
   const bb = BOSS_BEAM_SPEC.boa;
+  /** @type {Parameters<typeof buildBossBeam>[1]} */
   const bSpec = {
     telR: 0.12,
     telCol: [4.6, 0.65, 0.28],
@@ -285,8 +316,8 @@ export function createAmazonBoaBoss(mats) {
     eyeTelegraphs: [left.pivot, right.pivot],
     eyeBeams: [left.beamGroup, right.beamGroup],
     subPhase: 'A',
-    coreHp: 320,
-    coreMaxHp: 320,
+    coreHp: CORE_MAX_HP,
+    coreMaxHp: CORE_MAX_HP,
     sinkTimer: 0,
     coreFireTimer: 1.2,
     beamState: 'IDLE',
@@ -304,8 +335,10 @@ export function createAmazonBoaBoss(mats) {
     bodyHitCooldown: 0,
     isAerial: true,
     isSerpentine: true,
+    /** @type {import('./bossHitboxes.js').BossAutoHitboxes | null} */
+    autoHitboxes: null,
   };
   stepBoaKinematics(boa, 0, null, 0);
-  boa.autoHitboxes = BOSS_AUTO_HITBOXES.amazonBoa;
+  boa.autoHitboxes = /** @type {any} */ (BOSS_AUTO_HITBOXES.amazonBoa);
   return boa;
 }

@@ -4,12 +4,17 @@
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
  */
 
+/** Little-endian magic number `'IBBN'` (`0x4e424249`). */
 export const AO_BENT_MAGIC = 0x4e424249; // 'IBBN' little-endian
+/** Binary format version for `IBBN` bent-normal archives. */
 export const AO_BENT_VERSION = 1;
+/** Default runtime asset URL for precomputed Baked Bent Normals. */
 export const AO_BENT_URL = 'assets/ao/bent.bin';
 
 const HEADER_BYTES = 12;
 const MIN_ENTRY_BYTES = 12;
+/** Default boot race timeout (`ms`) before falling back to geometric vertex normals. */
+const DEFAULT_PREBAKED_TIMEOUT_MS = 1200;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -27,7 +32,24 @@ const parseGeomHashU32 = (h) => {
 
 const formatGeomHashHex = (u32) => `0x${(u32 >>> 0).toString(16).padStart(8, '0')}`;
 
-/** Encodes a 3D unit vector into signed-normalized 16-bit octahedral coordinates (reserving `(0,0)` as unbound sentinel). */
+/**
+ * @typedef {Object} AoBentEntry
+ * @property {string} entityId - Unique entity/atlas identifier.
+ * @property {string | number} geomHash - FNV-1a geometry hash (`0x...` hex or uint32).
+ * @property {Uint32Array} [vertCounts] - Vertex counts per geometry slot.
+ * @property {Int16Array[]} bentArrays - SNorm16x2 octahedral bent normals `[ix, iy, ...]` per geometry slot.
+ */
+
+/**
+ * Encodes a 3D unit vector into signed-normalized 16-bit octahedral coordinates (reserving `(0,0)` as unbound sentinel).
+ * Writes in-place into `outArr` when provided, and always returns `[ix, iy]`.
+ * @param {number} nx - Normal X component.
+ * @param {number} ny - Normal Y component.
+ * @param {number} nz - Normal Z component.
+ * @param {Int16Array | number[] | null} [outArr=null] - Optional destination typed array.
+ * @param {number} [outOffset=0] - Destination index offset in `outArr`.
+ * @returns {[number, number]} Quantized signed 16-bit octahedral coordinates in `[-32767, 32767]`.
+ */
 export function encodeOctahedralI16(nx, ny, nz, outArr = null, outOffset = 0) {
   const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
   if (l1 <= 1e-8) {
@@ -57,7 +79,12 @@ export function encodeOctahedralI16(nx, ny, nz, outArr = null, outOffset = 0) {
   return [ix, iy];
 }
 
-/** Decodes signed-normalized 16-bit octahedral coordinates back into a unit 3D vector. */
+/**
+ * Decodes signed-normalized 16-bit octahedral coordinates back into a unit 3D vector.
+ * @param {number} ix - Quantized octahedral X in `[-32767, 32767]`.
+ * @param {number} iy - Quantized octahedral Y in `[-32767, 32767]`.
+ * @returns {[number, number, number]} Normalized 3D direction `[nx, ny, nz]`.
+ */
 export function decodeOctahedralI16(ix, iy) {
   const x = ix / 32767;
   const y = iy / 32767;
@@ -77,7 +104,11 @@ function measureEntryBytes(entry, idBytes) {
   return align4(metaSize) + align4(totalShorts * 2);
 }
 
-/** Encodes precomputed per-entity Int16 octahedral bent normals into a deterministic `IBBN` v1 ArrayBuffer. */
+/**
+ * Encodes precomputed per-entity Int16 octahedral bent normals into a deterministic `IBBN` v1 ArrayBuffer.
+ * @param {AoBentEntry[]} entries - Ordered entity bent-normal entries.
+ * @returns {ArrayBuffer} 4-byte aligned `IBBN` binary buffer.
+ */
 export function encodeAoBentBinary(entries) {
   const encodedIds = entries.map((e) => textEncoder.encode(e.entityId));
   let totalBytes = HEADER_BYTES;
@@ -119,7 +150,11 @@ export function encodeAoBentBinary(entries) {
   return buf;
 }
 
-/** Decodes an `IBBN` v1 ArrayBuffer into a Map keyed by `entityId` with zero-copy Int16Array views. */
+/**
+ * Decodes an `IBBN` v1 ArrayBuffer into a Map keyed by `entityId` with zero-copy `Int16Array` views.
+ * @param {ArrayBuffer | ArrayBufferView} buffer - Raw `IBBN` payload.
+ * @returns {Map<string, AoBentEntry>} Decoded entity bent-normal map.
+ */
 export function decodeAoBentBinary(buffer) {
   if (!buffer || buffer.byteLength < HEADER_BYTES) {
     throw new Error('[aoBentBinary] Buffer too small for IBBN header');
@@ -169,16 +204,30 @@ export function decodeAoBentBinary(buffer) {
   return map;
 }
 
+/**
+ * Installs (or clears when non-Map) the in-memory precomputed bent-normal cache.
+ * @param {Map<string, AoBentEntry> | null} map - Decoded `IBBN` map.
+ * @returns {void}
+ */
 export const setPrecomputedAoBentMap = (map) => {
   precomputedBentMap = map instanceof Map ? map : null;
 };
 
+/**
+ * Resets the precomputed bent-normal map, in-flight fetch promise, and warning flag.
+ * @returns {void}
+ */
 export const clearPrecomputedAoBentMap = () => {
   precomputedBentMap = null;
   inFlightPromise = null;
   warnedLoadFailure = false;
 };
 
+/**
+ * Retrieves a cached precomputed bent-normal entry by `entityId`, or `null` if unavailable.
+ * @param {string | null | undefined} entityId - Entity/atlas identifier.
+ * @returns {AoBentEntry | null} Cached entry or `null`.
+ */
 export const getPrecomputedAoBent = (entityId) =>
   entityId && precomputedBentMap ? precomputedBentMap.get(entityId) || null : null;
 
@@ -186,11 +235,15 @@ export const getPrecomputedAoBent = (entityId) =>
  * Loads & installs the precomputed `assets/ao/bent.bin` cache (deduplicated).
  * Races against `timeoutMs` so slow networks fall back cleanly to geometric normals (`aBentOct` absent)
  * without blocking boot.
+ * @param {string} [url=AO_BENT_URL] - Binary asset URL.
+ * @param {typeof fetch} [fetchImpl=globalThis.fetch] - Fetch implementation (injectable for tests).
+ * @param {{ timeoutMs?: number }} [opts] - Race timeout in milliseconds (`<= 0` awaits unbounded).
+ * @returns {Promise<Map<string, AoBentEntry> | null>} Decoded cache map or `null` on timeout/failure.
  */
 export async function loadPrecomputedAoBent(
   url = AO_BENT_URL,
   fetchImpl = globalThis.fetch,
-  { timeoutMs = 1200 } = {}
+  { timeoutMs = DEFAULT_PREBAKED_TIMEOUT_MS } = {}
 ) {
   if (precomputedBentMap) return precomputedBentMap;
   if (!inFlightPromise) {

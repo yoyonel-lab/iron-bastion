@@ -1,3 +1,4 @@
+// @ts-check
 import { SESSION_STATE, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import {
   clampReplayOpacity,
@@ -19,9 +20,26 @@ import {
   syncTimelineRow,
 } from './replayBarControls.js';
 
+/** Re-exported audio/time formatters from `replayBarControls.js`. */
 export { formatReplayAudioBadge, formatReplayTime };
 
-/** YouTube-inspired translucent media transport deck mounted lazily during replay playback. */
+const DEFAULT_NOTICE_MS = 3200;
+const RENDER_THROTTLE_MS = 100;
+const DEFAULT_REPLAY_OPACITY = 0.25;
+
+/**
+ * YouTube-inspired translucent media transport deck mounted lazily during replay playback.
+ * @param {object} opts Deck dependencies.
+ * @param {any} opts.state Mutable simulation state.
+ * @param {any} opts.audio Audio controller.
+ * @param {any} [opts.settingsStore=null] Reactive settings store (persists replay opacity).
+ * @param {() => any} [opts.getLoopRef] Returns main game loop handle for clock flush on resume/seek.
+ * @param {(() => any)|null} [opts.onRestart=null] Fallback restart callback when controller lacks `restart()`.
+ * @param {(() => void)|null} [opts.onExit=null] Exit replay callback.
+ * @param {any} [opts.controller=null] Replay playback controller.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @returns {object} Replay bar controller API.
+ */
 export function createReplayBar({
   state,
   audio,
@@ -40,7 +58,7 @@ export function createReplayBar({
     statusNotice = '',
     statusNoticeUntil = 0,
     lastDeckBtn = null;
-  let localOpacity = clampReplayOpacity(settingsStore?.get?.()?.replayBgOpacity ?? 0.25);
+  let localOpacity = clampReplayOpacity(settingsStore?.get?.()?.replayBgOpacity ?? DEFAULT_REPLAY_OPACITY);
 
   const bar = mk(
     doc,
@@ -51,7 +69,7 @@ export function createReplayBar({
   bar.setAttribute?.('role', 'region');
   bar.setAttribute?.('aria-label', 'Replay Media Player');
 
-  const showNotice = (msg, ms = 3200) => {
+  const showNotice = (msg, ms = DEFAULT_NOTICE_MS) => {
     statusNotice = msg;
     statusNoticeUntil = performance.now() + ms;
     syncControls();
@@ -152,19 +170,21 @@ export function createReplayBar({
   const isVisibleCtrl = (el) =>
     Boolean(el && !el.disabled && el.style?.display !== 'none' && !el.classList?.contains?.('is-hidden'));
   const getVisibleDeckButtons = () =>
-    [
-      transport.pauseBtn,
-      transport.prevSectorBtn,
-      transport.exitBtn,
-      transport.nextSectorBtn,
-      transport.restartBtn,
-      ...transport.sectorBtns,
-      rightUtils.speedPillBtn,
-      rightUtils.settingsBtn,
-      rightUtils.exportBtn,
-      rightUtils.importBtn,
-      rightUtils.audioBtn,
-    ].filter(isVisibleCtrl);
+    /** @type {HTMLElement[]} */ (
+      [
+        transport.pauseBtn,
+        transport.prevSectorBtn,
+        transport.exitBtn,
+        transport.nextSectorBtn,
+        transport.restartBtn,
+        ...transport.sectorBtns,
+        rightUtils.speedPillBtn,
+        rightUtils.settingsBtn,
+        rightUtils.exportBtn,
+        rightUtils.importBtn,
+        rightUtils.audioBtn,
+      ].filter(isVisibleCtrl)
+    );
   const scrubStep = (dir) => {
     const tl = controller?.getTimelineState?.();
     const total = Math.max(0, tl?.totalTicks || 0);
@@ -206,7 +226,7 @@ export function createReplayBar({
     if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.navigateGamepad?.(dx, dy));
     const btns = getVisibleDeckButtons();
     const scrubber = isVisibleCtrl(timelineUi?.scrubber) ? timelineUi.scrubber : null;
-    const btnIdx = btns.indexOf(doc?.activeElement || null);
+    const btnIdx = btns.indexOf(/** @type {HTMLElement} */ (doc?.activeElement || null));
     if (dy !== 0) return stepDeckVertical(btns, btnIdx, scrubber);
     return dx !== 0 ? stepDeckHorizontal(btns, btnIdx, scrubber, dx) : false;
   };
@@ -214,7 +234,7 @@ export function createReplayBar({
     if (disposed) return false;
     if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.activateGamepad?.());
     const btns = getVisibleDeckButtons();
-    const active = doc?.activeElement || null;
+    const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     if (!active || !btns.includes(active)) return false;
     lastDeckBtn = active;
     active.click?.();
@@ -377,7 +397,7 @@ export function createReplayBar({
   }
 
   function render(nowMs = performance.now()) {
-    if (disposed || (lastRenderMs >= 0 && nowMs - lastRenderMs < 100)) return;
+    if (disposed || (lastRenderMs >= 0 && nowMs - lastRenderMs < RENDER_THROTTLE_MS)) return;
     lastRenderMs = nowMs;
     syncControls();
   }

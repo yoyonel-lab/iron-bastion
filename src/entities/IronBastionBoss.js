@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
@@ -25,14 +26,37 @@ import {
   sph,
 } from './loft.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {{
+ *   darkDeckMat: THREE.Material,
+ *   reliefArmorMat: THREE.Material,
+ *   yellowModuleMat: THREE.Material,
+ *   foamCollarMat?: THREE.Material | null
+ * }} IronBastionMaterials
+ */
+
+const BOSS_INIT_Z = -58;
+const BOSS_INIT_YAW_DEG = 22;
+const SHIELD_GEN_MAX_HP = 100;
+const BARBETTE_MAX_HP = 75;
+const CORE_MAX_HP = 260;
+
+/** @type {Vec3Tuple[]} */
 const GEN_POSITIONS = [
   [-4.4, 9, -9.5],
   [4.4, 9, -9.5],
   [-1.5, 9.2, 2.5],
 ];
 /** Process-lifetime cached static geometries (mirrors sharedOilRigGeos/sharedSeaStackGeos; never disposed between waves). */
+/** @type {THREE.BufferGeometry[] | null} */
 let sharedBossStaticGeos = null;
 
+/**
+ * Returns process-cached UV2-unwrapped geometries (`[hullGeo, armorGeo, yellowGeo]`) for `s1_boss_iron_bastion`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getIronBastionBakedAoGeometries() {
   if (sharedBossStaticGeos) return sharedBossStaticGeos;
   const hullRaw = loft(
@@ -44,10 +68,11 @@ export function getIronBastionBakedAoGeometries() {
   const yellowRaw = loft('12.5 1.9 17.6 15.8 13.6 .82; 19.5 2.2 17.8 15.9 13.6 .82');
 
   const hullGeo = mergeStaticGeometry([[hullRaw]]);
+  /** @type {StaticPartEntry[]} */
   const armorParts = [
     [armorRaw, [3.2, 0, 0]],
     [mastRaw, [3.2, 20.6, 17]],
-    ...GEN_POSITIONS.map(([x, y, z]) => [pedRaw, [x, y + 0.55, z]]),
+    ...GEN_POSITIONS.map(([x, y, z]) => /** @type {StaticPartEntry} */ ([pedRaw, [x, y + 0.55, z]])),
   ];
   const armorGeo = mergeStaticGeometry(armorParts);
   const yellowGeo = mergeStaticGeometry([[yellowRaw, [3.2, 0, 0]]]);
@@ -73,11 +98,18 @@ const FRESNEL_F = /* glsl */ `
   }
 `;
 
-/** Phase 2 Dreadnought Carrier "IRON BASTION" at Z = -58, yawed 22 deg. */
+/**
+ * Builds the Phase 2 Dreadnought Carrier boss `"IRON BASTION"` at `Z = -58 m`, yawed `22 deg`,
+ * with 3 shield generators, 4 twin-barrel barbettes, shuttered bridge core, and baked AO.
+ * @param {IronBastionMaterials} m
+ */
 export function createIronBastionBoss(m) {
-  const root = Object.assign(addGroup(null, [0, 0, -58], [0, THREE.MathUtils.degToRad(22), 0]), {
-    visible: false,
-  });
+  const root = Object.assign(
+    addGroup(null, [0, 0, BOSS_INIT_Z], [0, THREE.MathUtils.degToRad(BOSS_INIT_YAW_DEG), 0]),
+    {
+      visible: false,
+    }
+  );
   const carrierHull = addGroup(root);
   const [hullGeo, armorGeo, bridgeYellowGeo] = getIronBastionBakedAoGeometries();
   tagAoEntityUserData(addPart(carrierHull, hullGeo, m.darkDeckMat), 's1_boss_iron_bastion');
@@ -119,12 +151,12 @@ export function createIronBastionBoss(m) {
     const rotor = addGroup(group, [0, 2.2, 0]);
     addPart(rotor, coreGeo, coreMat);
     addPart(rotor, ringGeo, m.yellowModuleMat);
-    addPart(rotor, ringGeo, m.reliefArmorMat, null, [Math.PI / 2, 0, 0]);
+    addPart(rotor, ringGeo, m.reliefArmorMat, undefined, [Math.PI / 2, 0, 0]);
     freezeStaticMatrices(rotor);
     const dome = addPart(group, domeGeo, fresnelDomeMat, [0, 0.85, 0]);
     dome.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
     freezeStaticMatrices(group, [rotor]);
-    return { id, group, rotor, dome, hp: 100, maxHp: 100, alive: true };
+    return { id, group, rotor, dome, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP, alive: true };
   });
 
   const [turGeo, singleBar, muzGeo, muzMat] = [
@@ -135,18 +167,29 @@ export function createIronBastionBoss(m) {
   ];
   const twinBar = mergeStaticGeometry(sym2(singleBar, [0.42, 0, -1.5], [Math.PI / 2, 0, 0]));
   singleBar.dispose();
-  const barbettes = [
+  /** @type {Vec3Tuple[]} */
+  const barbettePositions = [
     [-8.2, 9, -3.5],
     [8.2, 9, -3.5],
     [-7.6, 9.1, 12.5],
     [7.6, 9.1, 12.5],
-  ].map((pos, id) => {
+  ];
+  const barbettes = barbettePositions.map((pos, id) => {
     const group = addGroup(carrierHull, pos);
     freezeOne(addPart(group, turGeo, m.reliefArmorMat, [0, 0.7, 0]));
     const barrelPivot = addGroup(group, [0, 1.1, 0]);
     freezeOne(addPart(barrelPivot, twinBar, m.darkDeckMat));
     const muzzle = Object.assign(addPart(barrelPivot, muzGeo, muzMat, [0, 0.08, -2.9]), { visible: false });
-    return { id, group, barrelPivot, muzzle, recoil: 0, fireCooldown: 1.4 + id * 0.55, hp: 75, alive: true };
+    return {
+      id,
+      group,
+      barrelPivot,
+      muzzle,
+      recoil: 0,
+      fireCooldown: 1.4 + id * 0.55,
+      hp: BARBETTE_MAX_HP,
+      alive: true,
+    };
   });
 
   const bridgeCoreGroup = addGroup(carrierHull, [0, 13.5, 9.2]);
@@ -189,8 +232,8 @@ export function createIronBastionBoss(m) {
     shutterL,
     shutterR,
     subPhase: 'A',
-    coreHp: 260,
-    coreMaxHp: 260,
+    coreHp: CORE_MAX_HP,
+    coreMaxHp: CORE_MAX_HP,
     coreFireTimer: 1.5,
     sinkTimer: 0,
     autoHitboxes: BOSS_AUTO_HITBOXES.ironBastion,

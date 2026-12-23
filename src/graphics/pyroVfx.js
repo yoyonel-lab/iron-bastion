@@ -16,9 +16,14 @@ import {
   stepPyroContinuousState,
 } from './pyroContinuous.js';
 
+/** Circumscribed regular octagon radius (`1 / cos(pi / 8)`) enclosing the unit pyro circle. */
 export const PYRO_OCTAGON_RADIUS = 1.082392;
+/** Maximum dynamic explosion point-light slots evaluated in pyro/ocean/ship shaders. */
 export const PYRO_MAX_LIGHTS = 2;
+/** Pyro color palette enum (`KEROSENE = 0`, `NOVA_CYAN = 1`, `BOSS_CRIMSON = 2`). */
 export const PYRO_PALETTE = Object.freeze({ KEROSENE: 0, NOVA_CYAN: 1, BOSS_CRIMSON: 2 });
+
+const PYRO_TEX_DEFAULT_SIZE = 128;
 
 const PALETTE_COLORS = Object.freeze({
   core: [new THREE.Color(3.6, 2.2, 0.65), new THREE.Color(1.4, 3.2, 4.2), new THREE.Color(3.6, 0.9, 2.4)],
@@ -30,6 +35,10 @@ const PALETTE_COLORS = Object.freeze({
   ],
 });
 
+/**
+ * Shared screen-space blast-wave shock state updated by `syncPyroBatches` for post-FX refraction.
+ * @type {{ active: boolean, x: number, y: number, z: number, progress: number, strength: number }}
+ */
 export const SHARED_BLAST_WAVE_STATE = { active: false, x: 0, y: 0, z: 0, progress: 0, strength: 0 };
 
 const makeLightUniformPair = (posKey, colKey) => ({
@@ -37,17 +46,42 @@ const makeLightUniformPair = (posKey, colKey) => ({
   [colKey]: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
 });
 
-export const SHARED_EXPLO_LIGHT_UNIFORMS = makeLightUniformPair('uExploLightPosRad', 'uExploLightCol');
-export const SHARED_SHIP_EXPLO_LIGHT_UNIFORMS = makeLightUniformPair('uShipExploPosRad', 'uShipExploCol');
+/** Shared 2-slot explosion point-light uniforms (`uExploLightPosRad`, `uExploLightCol`) for water shading. */
+export const SHARED_EXPLO_LIGHT_UNIFORMS = /* @__PURE__ */ makeLightUniformPair(
+  'uExploLightPosRad',
+  'uExploLightCol'
+);
+/** Shared 2-slot explosion point-light uniforms (`uShipExploPosRad`, `uShipExploCol`) for ship/boss PBR lighting. */
+export const SHARED_SHIP_EXPLO_LIGHT_UNIFORMS = /* @__PURE__ */ makeLightUniformPair(
+  'uShipExploPosRad',
+  'uShipExploCol'
+);
+/**
+ * Merges `SHARED_EXPLO_LIGHT_UNIFORMS` onto a shader material uniform map.
+ * @param {Record<string, any> | null | undefined} u
+ * @returns {Record<string, any> | null | undefined}
+ */
 export const bindExploLightUniforms = (u) => u && Object.assign(u, SHARED_EXPLO_LIGHT_UNIFORMS);
+/**
+ * Merges `SHARED_SHIP_EXPLO_LIGHT_UNIFORMS` onto a ship/boss material uniform map.
+ * @param {Record<string, any> | null | undefined} u
+ * @returns {Record<string, any> | null | undefined}
+ */
 export const bindShipExploLightUniforms = (u) => u && Object.assign(u, SHARED_SHIP_EXPLO_LIGHT_UNIFORMS);
 
+/** GLSL fragment snippet (`evalShipExploPbrLight`) evaluating 2 dynamic explosion PBR lights on metallic/rough hulls. */
 export const SHIP_EXPLO_LIGHT_FRAG_PARS = /* glsl */ `uniform vec4 uShipExploPosRad[2];uniform vec3 uShipExploCol[2];
 vec3 evalShipExploPbrLight(vec3 worldPos,vec3 surfN,vec3 viewDir,vec3 albedo,float metalness,float roughness,float ao){if(uShipExploPosRad[0].w<=0.01)return vec3(0.0);vec3 acc=vec3(0.0),diffCol=albedo*(1.0-metalness),specF0=mix(vec3(0.04),albedo,metalness);float r=clamp(roughness,0.06,1.0),shin=mix(96.0,6.0,r*r),sNorm=mix(1.55,0.24,r);for(int i=0;i<2;i++){float rad=uShipExploPosRad[i].w;if(rad<=0.01)break;vec3 toL=uShipExploPosRad[i].xyz-worldPos;float d2=dot(toL,toL);if(d2>=rad*rad)continue;float invD=inversesqrt(max(0.001,d2));vec3 L=toL*invD;float att=clamp(1.0-d2*invD/rad,0.0,1.0);att*=att;float ndl=max(dot(surfN,L),0.0),wNdl=clamp((dot(surfN,L)+0.18)/1.18,0.0,1.0);if(wNdl<=0.001)continue;vec3 H=normalize(L+viewDir);float nh=max(dot(surfN,H),0.0),f=1.0-max(dot(viewDir,H),0.0),f2=f*f;vec3 F=specF0+(1.0-specF0)*(f2*f2*f);acc+=uShipExploCol[i]*att*(diffCol*(0.62*ao*wNdl)+F*(pow(nh,shin)*sNorm*ndl));}return acc;}`;
 
+/** GLSL fragment snippet (`evalExploSurfaceLight`) evaluating 2 dynamic explosion lights on ocean/river surfaces. */
 export const EXPLO_LIGHT_FRAG_PARS = /* glsl */ `uniform vec4 uExploLightPosRad[2];uniform vec3 uExploLightCol[2];
 vec3 evalExploSurfaceLight(vec3 worldPos,vec3 surfN,vec3 viewDir,float landMask){if(uExploLightPosRad[0].w<=0.01||landMask>0.88)return vec3(0.0);vec3 acc=vec3(0.0);float ww=1.0-landMask;for(int i=0;i<2;i++){float rad=uExploLightPosRad[i].w;if(rad<=0.01)break;vec3 toL=uExploLightPosRad[i].xyz-worldPos;float d2=dot(toL,toL);if(d2>=rad*rad)continue;float invD=inversesqrt(max(0.001,d2));vec3 L=toL*invD;float att=clamp(1.0-d2*invD/rad,0.0,1.0);att*=att;float ndl=max(dot(surfN,L),0.0),nh=max(dot(surfN,normalize(L+viewDir)),0.0),nh2=nh*nh,nh4=nh2*nh2;acc+=uExploLightCol[i]*att*(ndl*0.28+nh4*nh4*nh4*ww*0.85);}return acc;}`;
 
+/**
+ * Resolves the pyro VFX budget (`maxPuffsPerExplosion`, `maxRenderedPuffs`, `maxSparks`, etc.) for a quality preset.
+ * @param {string} [presetName='HIGH']
+ * @returns {ReturnType<typeof resolvePyroBudget>}
+ */
 export const resolvePyroQuality = (presetName = 'HIGH') => resolvePyroBudget(presetName);
 
 const OCT_FLAT = [
@@ -95,6 +129,11 @@ const evalTileableFbm4 = (u, v) =>
   0.15 * periodicValueNoise(u + 0.43, v + 0.11, 16) +
   0.09 * periodicValueNoise(u + 0.71, v + 0.59, 32);
 
+/**
+ * Builds a 9-vertex, 8-triangle circumscribed regular octagon billboard `BufferGeometry` (`zero` normal attr,
+ * `position` + `uv` only to trim fragment overdraw vs a square quad).
+ * @returns {THREE.BufferGeometry}
+ */
 export function createPyroOctagonGeometry() {
   const positions = new Float32Array(27);
   const uvs = new Float32Array(18);
@@ -138,7 +177,12 @@ function finalizePyroDataTex(data, size, format, colorSpace, wrap, label) {
   return tagGpuResource(tex, { owner: 'pyroVfx', label });
 }
 
-export function createPyroCloudTexture(size = 128) {
+/**
+ * Synthesizes a multi-lobe cumulus RGBA8 `DataTexture` (`sRGB`, clamped edges) for pyro smoke clouds.
+ * @param {number} [size=128] - Square texture dimension in px.
+ * @returns {THREE.DataTexture}
+ */
+export function createPyroCloudTexture(size = PYRO_TEX_DEFAULT_SIZE) {
   const data = new Uint8Array(size * size * 4);
   const inv = 1 / size;
   for (let y = 0; y < size; y++) {
@@ -178,7 +222,12 @@ export function createPyroCloudTexture(size = 128) {
 
 const evalCurlPsi = (u, v) => periodicValueNoise(u, v, 4) * 0.65 + periodicValueNoise(u + 0.3, v + 0.2, 8) * 0.35;
 
-export function createPyroFlowTexture(size = 128) {
+/**
+ * Synthesizes a tileable 2D curl-noise flowmap (`RGFormat` `DataTexture`) for smoke advection.
+ * @param {number} [size=128] - Square texture dimension in px.
+ * @returns {THREE.DataTexture}
+ */
+export function createPyroFlowTexture(size = PYRO_TEX_DEFAULT_SIZE) {
   const data = new Uint8Array(size * size * 2);
   const eps = 1 / size;
   const sc = 0.11 / eps;
@@ -205,7 +254,12 @@ export function createPyroFlowTexture(size = 128) {
   );
 }
 
-export function createPyroNoiseR8Texture(size = 128) {
+/**
+ * Synthesizes a tileable 4-octave FBM erosion mask (`RedFormat` R8 `DataTexture`).
+ * @param {number} [size=128] - Square texture dimension in px.
+ * @returns {THREE.DataTexture}
+ */
+export function createPyroNoiseR8Texture(size = PYRO_TEX_DEFAULT_SIZE) {
   const data = new Uint8Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -222,7 +276,12 @@ export function createPyroNoiseR8Texture(size = 128) {
   );
 }
 
-export const createPyroTextures = (size = 128) => ({
+/**
+ * Allocates the three compact procedural pyro textures (`cloudTex`, `flowTex`, `noiseTex`, < 200 KB total VRAM).
+ * @param {number} [size=128] - Square texture dimension in px.
+ * @returns {{ cloudTex: THREE.DataTexture, flowTex: THREE.DataTexture, noiseTex: THREE.DataTexture }}
+ */
+export const createPyroTextures = (size = PYRO_TEX_DEFAULT_SIZE) => ({
   cloudTex: createPyroCloudTexture(size),
   flowTex: createPyroFlowTexture(size),
   noiseTex: createPyroNoiseR8Texture(size),
@@ -246,6 +305,13 @@ if(effF>0.022){vec2 fl=(texture2D(uFlowMap,vUV+vec2(sO*0.53,sO*0.29)).rg*2.0-1.0
 float zN=sqrt(max(0.0,1.0-d2));vec3 hL=normalize(vec3(vNormOffset,max(0.001,zN))),wN=normalize(vCamRight*hL.x+vCamUp*hL.y+vCamFwd*hL.z);float wD=pow(clamp((dot(wN,uSunDir)+0.50)/1.50,0.0,1.0),1.15),skyE=clamp(wN.y*0.5+0.5,0.0,1.0),rel=mix(1.0,mix(1.0,mix(0.55*mix(0.62,1.0,skyE),1.38,wD),smoothstep(0.0,0.52,zN)),clamp(uWrapRelief/0.35,0.0,1.0)),cH=clamp(hB*pow(clamp(1.0-age*1.48,0.0,1.0),1.38)*(0.40+zN*0.62+(1.0-nV)*0.38),0.0,1.0),aF=smoothstep(0.0,mix(0.16,0.04,smoothstep(0.25,0.75,hB)),age)*(1.0-smoothstep(0.68,1.0,age)),fA=clamp(smT.a*aM*mix(uSmokeOpacity,max(uSmokeOpacity,0.85),smoothstep(0.35,0.78,cH))*(1.0+0.38*zN)*aF*smoothstep(0.96,0.54,rD)*eF*smoothstep(uWaterY-0.1,uWaterY+1.35,vWorldY),0.0,1.0);if(fA<=0.004)discard;
 vec3 sC=smT.rgb*uSmokeTint*rel+vec3(0.035,0.06,0.10)*skyE*smT.a;sC+=(sC+vec3(0.14,0.055,0.02))*clamp(vScatteredLight*0.36,vec3(0.0),vec3(1.5));vec3 fC=mix(sC,evalPyroPalette(cH,mF),smoothstep(0.15,0.45,cH)),eC=mF>2.5?vec3(1.8,0.25,0.85):mF>1.5?vec3(0.28,1.35,2.2):vec3(1.6,0.42,0.06);gl_FragColor=vec4(fC+eC*(smoothstep(0.55,0.18,age)*hB*(1.0-eF)*smT.a*0.55),fA);}`;
 
+/**
+ * Marks a `DynamicDrawUsage` `InstancedBufferAttribute` dirty only across `[0, count * itemSize)` floats.
+ * @param {THREE.InstancedBufferAttribute | null | undefined} attr
+ * @param {number} count - Active instance count.
+ * @param {number} itemSize - Scalar components per instance (`3` or `4`).
+ * @returns {void}
+ */
 export function uploadInstancedAttrRange(attr, count, itemSize) {
   if (!attr || count <= 0) return;
   attr.clearUpdateRanges?.();
@@ -302,8 +368,15 @@ function makeUnifiedBatch(
   return { inst, centerArr, metaArr, styleArr, centerAttr, metaAttr, styleAttr, uniforms: mat.uniforms };
 }
 
+/**
+ * Allocates the 5 unified `InstancedMesh` pyro render batches (`flash`, `shock`, `cloud`, `sparks`, `flames`),
+ * shared pre-allocated `sortScratch` buffer, and continuous pyro particle pools under `dynamicGroup` (0-GC).
+ * @param {THREE.Object3D} dynamicGroup - Parent group receiving the 5 instanced batches.
+ * @param {{ maxFireballs?: number, maxPuffsPerFireball?: number }} [opts]
+ * @returns {Record<string, any>}
+ */
 export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPerFireball = 10 } = {}) {
-  const pyroTextures = createPyroTextures(128);
+  const pyroTextures = createPyroTextures(PYRO_TEX_DEFAULT_SIZE);
   const octGeo = createPyroOctagonGeometry();
   const shared = {
     uSunDir: { value: SUN_DIR.clone() },
@@ -348,6 +421,12 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
   };
 }
 
+/**
+ * Switches the pyro quality preset (`MOBILE..ULTRA`), updating `uFlowSinglePhase` and budget caps when changed.
+ * @param {Record<string, any>} pyro
+ * @param {string} [presetName='HIGH']
+ * @returns {ReturnType<typeof resolvePyroBudget>}
+ */
 export function setPyroPreset(pyro, presetName = 'HIGH') {
   const key = String(presetName || 'HIGH').toUpperCase();
   if (pyro.activePreset === key) return pyro.quality;
@@ -359,10 +438,45 @@ export function setPyroPreset(pyro, presetName = 'HIGH') {
   return quality;
 }
 
+/**
+ * Emits a spark burst into `pyro.continuous` respecting `pyro.quality` budget.
+ * @param {Record<string, any> | null | undefined} p
+ * @param {{ x: number, y: number, z: number }} pos - World position in m.
+ * @param {number} n - Nominal spark count.
+ * @param {Record<string, any>} [o={}]
+ * @returns {void}
+ */
 export const emitPyroSparks = (p, pos, n, o = {}) => emitSparkBurst(p?.continuous, pos, n, o, p?.quality);
+/**
+ * Emits a continuous smoke trail puff into `pyro.continuous` respecting `pyro.quality` budget.
+ * @param {Record<string, any> | null | undefined} p
+ * @param {{ x: number, y: number, z: number }} pos - World position in m.
+ * @param {Record<string, any>} [o={}]
+ * @returns {void}
+ */
 export const emitPyroSmoke = (p, pos, o = {}) => emitSmokeTrailPuff(p?.continuous, pos, o, p?.quality);
+/**
+ * Queues a single-frame continuous procedural flame into `pyro.continuous` respecting `pyro.quality` budget.
+ * @param {Record<string, any> | null | undefined} p
+ * @param {{ x: number, y: number, z: number }} pos - World base position in m.
+ * @param {Record<string, any>} [o={}]
+ * @returns {void}
+ */
 export const pushPyroFlame = (p, pos, o = {}) => pushContinuousFlame(p?.continuous, pos, o, p?.quality);
+/**
+ * Advances continuous sparks and smoke trails by `dt` s at corridor speed `ws` m/s above `wy` m.
+ * @param {Record<string, any> | null | undefined} p
+ * @param {number} dt - Delta time in s.
+ * @param {number} [ws=30] - World scroll speed in m/s.
+ * @param {number} [wy=0] - Water surface elevation in m.
+ * @returns {void}
+ */
 export const stepPyroContinuous = (p, dt, ws = 30, wy = 0) => stepPyroContinuousState(p?.continuous, dt, ws, wy);
+/**
+ * Resets continuous sparks, smoke trails, and flame counts on `pyro.continuous`.
+ * @param {Record<string, any> | null | undefined} p
+ * @returns {void}
+ */
 export const resetPyroContinuous = (p) => resetPyroContinuousState(p?.continuous);
 
 const _defaultCamPos = new THREE.Vector3(0, 12, 26);
@@ -576,16 +690,41 @@ function uploadFlameBatch(batch, sys, cap) {
   uploadUnifiedBatch(batch);
 }
 
+/**
+ * Updates `uSmokeTint` (cool-biased RGB multiplier) clamped to `[0.05, 0.95]`.
+ * @param {Record<string, any> | null | undefined} pyro
+ * @param {number} [brightness=0.4]
+ * @returns {void}
+ */
 export function setPyroSmokeBrightness(pyro, brightness = 0.4) {
   const b = clamp(Number.isFinite(Number(brightness)) ? Number(brightness) : 0.4, 0.05, 0.95);
   pyro?.fbPuffBatch?.uniforms?.uSmokeTint?.value?.set(b, b * 1.025, b * 1.1);
 }
 
+/**
+ * Updates `uSmokeOpacity` multiplier clamped to `[0.25, 1.4]`.
+ * @param {Record<string, any> | null | undefined} pyro
+ * @param {number} [opacity=1.0]
+ * @returns {void}
+ */
 export function setPyroSmokeOpacity(pyro, opacity = 1.0) {
   const o = clamp(Number.isFinite(Number(opacity)) ? Number(opacity) : 1.0, 0.25, 1.4);
   if (pyro?.fbPuffBatch?.uniforms?.uSmokeOpacity) pyro.fbPuffBatch.uniforms.uSmokeOpacity.value = o;
 }
 
+/**
+ * Packs active fireballs, ricochets, continuous trails, sparks, and flames into the 5 instanced GPU buffers,
+ * sorts smoke puffs back-to-front via Shellsort (0-GC), and publishes top-2 explosion lights & blast wave state.
+ * @param {Record<string, any>} pyro
+ * @param {{ activeCount: number, activeIndices: Int16Array | Int32Array | number[], slots: Array<Record<string, any>> }} fireballPool
+ * @param {Record<string, THREE.Color>} colors
+ * @param {THREE.Camera | null} [camera=null]
+ * @param {number} [waterY=0] - Water surface elevation in m.
+ * @param {string | null} [presetName=null]
+ * @param {number | null} [smokeBrightness=null]
+ * @param {number | null} [smokeOpacity=null]
+ * @returns {void}
+ */
 export function syncPyroBatches(
   pyro,
   fireballPool,

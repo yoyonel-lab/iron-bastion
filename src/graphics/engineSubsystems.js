@@ -13,11 +13,36 @@ import { createVolumetricCloudSystem } from './cloudSky.js';
 import { createWaterPenetrationSystem } from './waterPenetration.js';
 import { createPostFX } from './postfx.js';
 
+/** Re-exported GI shader mode resolver (`'off' | 'debug' | 'frag' | 'vertex'`). */
 export { resolveGiShaderMode };
 
+/**
+ * Resolves the per-frame baked AO R8 atlas upload budget to avoid frame-time spikes on TBDR mobile GPUs.
+ * @param {import('../core/types.js').QualityPreset | string | undefined} preset - Active quality preset.
+ * @returns {number} Maximum number of AO atlas textures finalized/uploaded per frame.
+ */
 export const resolveAoUploadBudget = (preset) => (preset === 'MOBILE' ? 1 : 2);
+
+/**
+ * Checks whether the static shadow diagnostic debug overlay is active (`uStaticShadowParams.w > 0.5`).
+ * @returns {boolean} True when debug visualization is enabled.
+ */
 export const isStaticShadowDebugActive = () => SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5;
 
+/**
+ * Tags global environment/VFX GPU resources and registers render-target & pass-scene providers with `gpuManager`.
+ * @param {any} gm - Active GPU resource manager.
+ * @param {{
+ *   env: any,
+ *   scene: import('three').Scene,
+ *   ringCollectVfx: ReturnType<typeof createRingCollectVfx>,
+ *   postfx: ReturnType<typeof createPostFX>,
+ *   waterReflections: ReturnType<typeof createWaterReflectionSystem>,
+ *   shipReflections: ReturnType<typeof createShipReflectionSystem>,
+ *   staticShadows: ReturnType<typeof createStaticShadowSystem>,
+ * }} c - Engine subsystem bundle.
+ * @returns {void}
+ */
 export function registerEngineGpuResources(gm, c) {
   for (const r of [c.env.skyDome, c.env.oceanMesh, c.scene.environment, ...(c.env.vistaRings || [])])
     if (r) gm.tagResource(r, { owner: 'environment', scope: 'global' });
@@ -49,6 +74,37 @@ export function registerEngineGpuResources(gm, c) {
   for (const [k, fn, scope] of passes) gm.registerPassScene(k, fn, { ...GPU_PASS_CONTRACTS[k], scope });
 }
 
+/**
+ * Instantiates all auxiliary rendering subsystems (clouds, water VFX/reflections, AO, GI, shadows, post-FX),
+ * wires GPU resource tracking, and activates Sector 1 baked AO hydration.
+ * @param {{
+ *   scene: import('three').Scene,
+ *   renderer: import('three').WebGLRenderer,
+ *   camera: import('three').PerspectiveCamera,
+ *   textures: import('../core/types.js').TextureRegistry,
+ *   materials: import('../core/types.js').MaterialLibrary,
+ *   env: any,
+ *   settings: import('../core/types.js').Settings,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ *   isProfilerOpen?: () => boolean,
+ *   onGiShaderModeChange?: (mode: string) => void,
+ * }} params - Graphic engine initialization dependencies.
+ * @returns {{
+ *   volumetricClouds: ReturnType<typeof createVolumetricCloudSystem>,
+ *   waterVfx: ReturnType<typeof createWaterVfx>,
+ *   ringCollectVfx: ReturnType<typeof createRingCollectVfx>,
+ *   waterPenetration: ReturnType<typeof createWaterPenetrationSystem>,
+ *   waterReflections: ReturnType<typeof createWaterReflectionSystem>,
+ *   shipReflections: ReturnType<typeof createShipReflectionSystem>,
+ *   contactAo: ReturnType<typeof createContactAoSystem>,
+ *   gpuManager: ReturnType<typeof createGpuResourceManager>,
+ *   staticShadows: ReturnType<typeof createStaticShadowSystem>,
+ *   bakedAoManager: ReturnType<typeof createBakedAoSectorManager>,
+ *   postfx: ReturnType<typeof createPostFX>,
+ *   precomputedGi: ReturnType<typeof createPrecomputedGiSystem>,
+ *   envParts: Record<string, any>,
+ * }} Initialized subsystem handles and precompiler `envParts` bundle.
+ */
 export function createEngineSubsystems({
   scene,
   renderer,

@@ -1,3 +1,4 @@
+// @ts-check
 import { createIbr2Player, createReplayPlayer } from '../core/replay.js';
 import {
   IBR2_BYTES_PER_TICK,
@@ -31,10 +32,25 @@ import {
   packDriverFlags,
 } from './replayEncoder.js';
 
+/** Re-exported `localStorage` key for the latest saved IBR2 replay. */
 export { LAST_REPLAY_STORAGE_KEY };
 
+/** Fixed 60 Hz simulation step duration (s). */
 const FIXED_DT = 1 / 60;
+/** Microseconds per millisecond conversion factor for capture perf reporting. */
+const US_PER_MS = 1000;
+/** Bytes per mebibyte conversion divisor for optional `performance.memory` readout. */
+const BYTES_PER_MIB = 1048576;
 
+/**
+ * Creates the canonical IBR2 replay recorder and player controller.
+ * Captures quantized per-tick player inputs in a zero-GC SoA typed-array store,
+ * records sector-entry checkpoints, and delegates persistence and time-sliced seek
+ * to `replayEncoder.js` and `replaySeek.js`.
+ *
+ * @param {Record<string, any>} cfg Simulation, state, loop, session FSM, and persistence callbacks.
+ * @returns {Record<string, any>} Replay recorder and playback controller API.
+ */
 export function createReplayRecorder(cfg) {
   const { state, keys, sim, rawStartMission, scene = null, sessionFsm = null } = cfg;
   const tickInputQueue = cfg.tickInputQueue || createTickInputQueue();
@@ -55,6 +71,7 @@ export function createReplayRecorder(cfg) {
   const _sample = { sxQ: 0, syQ: 0, boostQ: 0, brakeQ: 0, flags: 0 };
   const _commitArgs = { steerX: 0, steerY: 0, bank: 0, boost: 0, brake: 0, state, sim, out: _sample };
   const perf = { ticksMeasured: 0, totalCaptureMs: 0, maxCaptureMs: 0 };
+  /** @type {Record<string, any>} */
   const r = { mode: 'idle', tick: 0, totalTargetTicks: 0, seed: 1, startLevel: 1, jumpToBoss: false };
   Object.assign(r, {
     debrisBudgetMode: 'desktop',
@@ -88,6 +105,7 @@ export function createReplayRecorder(cfg) {
   function buildMeta(extra = {}) {
     const v = cfg.getVersionInfo?.();
     const gp = typeof cfg.getGpuProfile === 'function' ? String(cfg.getGpuProfile() || '') : '';
+    /** @type {Record<string, any>} */
     const m = {
       simVersion: SIM_COMPAT_VERSION,
       buildVersion: v?.version || 'dev',
@@ -142,6 +160,7 @@ export function createReplayRecorder(cfg) {
     store.push(sxQ, syQ, boostQ, brakeQ, packDriverFlags(state, rollDir, bombPulse, bank));
   }
 
+  /** @type {any} */
   let lastReplayTransitionAudit = null;
 
   function markReplayDone() {
@@ -308,6 +327,7 @@ export function createReplayRecorder(cfg) {
     return { ok: true, mode, seed, startLevel, jumpToBoss, totalTargetTicks, debrisBudgetMode, fixedVisualStep };
   }
 
+  /** @param {boolean | Record<string, any>} [opts] @param {Record<string, any>} [extraMeta] */
   function beginHumanRun(opts = false, extraMeta = {}) {
     const isObj = typeof opts === 'object' && opts !== null;
     const normLvl = isObj && (opts.startLevel === 2 || opts.startLevel === 3) ? opts.startLevel : 1;
@@ -321,11 +341,12 @@ export function createReplayRecorder(cfg) {
       startLevel: normLvl,
       lastTrackedLevel: normLvl,
     });
+    const optObj = isObj ? opts : null;
     Object.assign(r, {
-      seed: opts?.seed !== undefined ? opts.seed >>> 0 : generateRunSeed(),
-      jumpToBoss: Boolean(isObj ? opts.jumpToBoss : opts),
-      debrisBudgetMode: opts?.debrisBudgetMode || resolveDefaultDebrisMode(),
-      fixedVisualStep: Boolean(opts?.fixedVisualStep ?? false),
+      seed: optObj?.seed !== undefined ? optObj.seed >>> 0 : generateRunSeed(),
+      jumpToBoss: Boolean(optObj ? optObj.jumpToBoss : opts),
+      debrisBudgetMode: optObj?.debrisBudgetMode || resolveDefaultDebrisMode(),
+      fixedVisualStep: Boolean(optObj?.fixedVisualStep ?? false),
       recordedMeta: buildMeta(extraMeta),
     });
     state.debrisBudgetMode = r.debrisBudgetMode;
@@ -341,6 +362,7 @@ export function createReplayRecorder(cfg) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function startRecording(opts = {}) {
     resetCommon('record', true);
     const drv = opts.driveFromReplayData || null;
@@ -362,6 +384,7 @@ export function createReplayRecorder(cfg) {
     return launchSession(SESSION_EVENT.LAUNCH_MISSION, Boolean(drv));
   }
 
+  /** @param {any} payload @param {Record<string, any>} [opts] */
   function startReplay(payload, opts = {}) {
     const decoded = decodeSyncOrDecoded(payload);
     resetCommon('replay', false);
@@ -431,9 +454,10 @@ export function createReplayRecorder(cfg) {
   }
 
   function getStatus() {
-    const mem = globalThis.performance?.memory;
+    const mem = /** @type {any} */ (globalThis.performance)?.memory;
     const recTicks = store.getLength();
     const simVer = isReplayMode() ? (r.replayData.meta?.simVersion ?? 1) : SIM_COMPAT_VERSION;
+    /** @type {Record<string, any>} */
     const out = {
       mode: r.mode,
       runId: r.currentRunId,
@@ -470,8 +494,9 @@ export function createReplayRecorder(cfg) {
     });
     out.perf = {
       ...perf,
-      avgCaptureUs: perf.ticksMeasured > 0 ? +((perf.totalCaptureMs * 1000) / perf.ticksMeasured).toFixed(2) : 0,
-      heapUsedMb: mem ? +(mem.usedJSHeapSize / 1048576).toFixed(2) : null,
+      avgCaptureUs:
+        perf.ticksMeasured > 0 ? +((perf.totalCaptureMs * US_PER_MS) / perf.ticksMeasured).toFixed(2) : 0,
+      heapUsedMb: mem ? +(mem.usedJSHeapSize / BYTES_PER_MIB).toFixed(2) : null,
     };
     return out;
   }
@@ -516,7 +541,8 @@ export function createReplayRecorder(cfg) {
       clearTickInputOverride();
       cfg.onAudioResync?.(state.simTime);
     },
-    setAfterTickCallback: (fn) => (r.afterTickCb = typeof fn === 'function' ? fn : null),
+    setAfterTickCallback: (/** @type {((tick: number, mode: string) => void) | null} */ fn) =>
+      (r.afterTickCb = typeof fn === 'function' ? fn : null),
     isRecording: () => r.mode === 'record',
     isReplaying: () => r.mode === 'replay',
     getTickInputQueue: () => tickInputQueue,

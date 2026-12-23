@@ -1,4 +1,57 @@
+// @ts-check
+/** Lazy-loading Audio Engine facade routing `SIM_EVENT.AUDIO_*` outbox slots to {@link SoundEngine}. */
 import { SIM_EVENT } from '../core/outbox.js';
+
+/**
+ * @typedef {import('../core/types.js').Settings} Settings
+ * @typedef {import('./SoundEngine.js').SoundEngine} SoundEngine
+ * @typedef {'ORCHESTRAL' | 'SYNTH'} BgmSynthMode
+ * @typedef {{
+ *   readonly sound: any,
+ *   readonly ctx: AudioContext | null,
+ *   muted: boolean,
+ *   bgmEnabled: boolean,
+ *   ensureLoaded: () => Promise<any>,
+ *   init: () => any,
+ *   processOutboxEvent: (slot: any, simTime?: number | null) => boolean,
+ *   applySettings: () => void,
+ *   syncSettings: () => void,
+ *   isBgmEnabled: () => boolean,
+ *   isMuted: () => boolean,
+ *   prewarmBuffers: (sr?: number) => any,
+ *   prewarmBuffersAsync: (sr?: number, opts?: { yieldMs?: number, irChunkSamples?: number }) => Promise<boolean>,
+ *   setBgmSynthMode: (mode: BgmSynthMode) => BgmSynthMode,
+ *   getBgmSynthMode: () => BgmSynthMode,
+ *   toggleBgm: () => boolean,
+ *   toggleMute: () => boolean,
+ *   getAudioState: () => { bgmEnabled: boolean, muted: boolean },
+ *   setPauseDuck: (active: boolean) => boolean,
+ *   setSimSpeed: (speedMul: number) => number,
+ *   setSilentSeek: (active: boolean) => boolean,
+ *   flushBgmVoices: (opts?: { keepMuted?: boolean, fadeSec?: number }) => number,
+ *   resyncBgm: (simTimeSec?: number | null) => void,
+ *   restoreBgmLogicalSnapshot: (snap: any, simTimeSec?: number | null) => void,
+ *   ensureScore: (key: string) => Promise<boolean>,
+ *   ensurePhase1Score: () => Promise<boolean>,
+ *   ensureBoss1Score: () => Promise<boolean>,
+ *   ensureLevel2Scores: () => Promise<boolean>,
+ *   ensureLevel3Scores: () => Promise<boolean>,
+ *   ensureAllScores: () => Promise<boolean>,
+ *   ensureSoundBank: () => Promise<boolean>,
+ *   syncPresetGraph: () => void,
+ *   applyVolumes: () => void,
+ *   silenceEngine: () => void,
+ *   playUiClick: (pitch?: number) => void,
+ *   playBarrelRoll: () => void,
+ *   duckForComms: () => void,
+ *   playCommsChirp: (speaker?: string) => void,
+ *   playVoiceBleep: (pitchBase?: number) => void,
+ *   dispose: () => void,
+ *   getBgmLogicalSnapshot: () => any,
+ *   getBgmState: () => any,
+ *   getStats: () => any
+ * }} AudioEngine
+ */
 
 const FF_ALLOWED = new Set([
   SIM_EVENT.AUDIO_RESET_BGM,
@@ -17,6 +70,7 @@ const VOID_METHODS = (
 ).split(' ');
 const NULL_METHODS = 'getBgmLogicalSnapshot getBgmState getStats'.split(' ');
 
+/** @type {Array<(e: any, t?: number | null) => any[]>} */
 const ARG_FNS = [
   () => [],
   (e) => [e.a],
@@ -31,6 +85,7 @@ const ARG_FNS = [
   (e, t) => [Boolean(e.a), Boolean(e.b), e.c, t],
 ];
 
+/** @type {Map<number, [string, (e: any, t?: number | null) => any[]]>} */
 const ROUTE_MAP = new Map(
   (
     'AUDIO_RESET_BGM:resetBgm:0|AUDIO_UI_CLICK:playUiClick:1|AUDIO_THRUST:setThrust:3|AUDIO_BOOST:playBoost:0|' +
@@ -50,17 +105,26 @@ const ROUTE_MAP = new Map(
     })
 );
 
-/** Centralized Audio Engine facade: lazy-loads SoundEngine and routes SIM_EVENT.AUDIO_* slots. */
+/**
+ * Create the centralized Audio Engine facade. Defers importing and instantiating `SoundEngine` until
+ * `init()`, `ensureLoaded()`, or an async loader method is invoked, buffering pending flags until loaded.
+ * @param {Settings | null | undefined} settings User/preset audio configuration object.
+ * @param {any} [sound] Optional pre-constructed `SoundEngine` instance (used for tests/direct injection).
+ * @param {{ loadSoundEngine?: () => Promise<{ SoundEngine?: any }> }} [deps] Optional dynamic loader override.
+ * @returns {AudioEngine} Facade API consumed by `outboxConsumer`, `appController`, and UI controls.
+ */
 export function createAudioEngine(
   settings,
   sound = null,
   { loadSoundEngine = () => import('./SoundEngine.js') } = {}
 ) {
   let activeSound = sound || null;
+  /** @type {Promise<any> | null} */
   let loadPromise = null;
   const pending = {
     muted: false,
     bgmEnabled: true,
+    /** @type {BgmSynthMode} */
     bgmSynthMode: settings?.bgmOrchestral === false ? 'SYNTH' : 'ORCHESTRAL',
     simSpeed: 1,
     silentSeek: false,
@@ -127,7 +191,7 @@ export function createAudioEngine(
   const isBgmEnabled = () => (activeSound ? activeSound.bgmEnabled !== false : pending.bgmEnabled);
   const setFlag = (key, method, val) => ((pending[key] = val), activeSound?.[method]?.(val) ?? val);
 
-  const api = {
+  const api = /** @type {AudioEngine} */ ({
     get sound() {
       return activeSound;
     },
@@ -168,7 +232,7 @@ export function createAudioEngine(
     flushBgmVoices: (opts) => activeSound?.flushBgmVoices?.(opts) ?? 0,
     resyncBgm: (t = null) => activeSound?.resyncBgm?.(t),
     restoreBgmLogicalSnapshot: (snap, t = null) => activeSound?.restoreBgmLogicalSnapshot?.(snap, t),
-  };
+  });
   for (const m of LOADED_METHODS) api[m] = (...a) => withLoaded((s) => s[m]?.(...a) ?? false, false);
   for (const m of VOID_METHODS) api[m] = (...a) => activeSound?.[m]?.(...a);
   for (const m of NULL_METHODS) api[m] = () => activeSound?.[m]?.() ?? null;

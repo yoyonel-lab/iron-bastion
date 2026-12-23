@@ -1,4 +1,8 @@
 // @ts-check
+/**
+ * SSOT gate policy controlling exposure of runtime debug hooks and inspector overlays.
+ * Any loopback/LAN host or an explicit query flag unlocks the debug API; public production hosts stay locked by default.
+ */
 export const DEBUG_API_GATE_SPEC = Object.freeze({
   loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']),
   truthyQueryFlags: Object.freeze([
@@ -18,6 +22,12 @@ export const DEBUG_API_GATE_SPEC = Object.freeze({
 const RFC1918_HOST_RE =
   /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})$/;
 
+/**
+ * Returns `true` when `hostname` resolves to loopback, `.local`/`.localhost` mDNS suffixes,
+ * or an RFC 1918 private IPv4 address (`10/8`, `192.168/16`, `172.16/12`).
+ * @param {string} [hostname=''] Hostname without port (case-insensitive, trimmed).
+ * @returns {boolean}
+ */
 export function isLocalOrLanHost(hostname = '') {
   const host = String(hostname || '')
     .trim()
@@ -31,6 +41,11 @@ export function isLocalOrLanHost(hostname = '') {
   );
 }
 
+/**
+ * Checks strictly for `?debug=1` in the provided location search string.
+ * @param {{ search?: string } | null} [locationLike] Browser `Location`-like object (defaults to `window.location`).
+ * @returns {boolean}
+ */
 export function hasExplicitDebugFlag(locationLike = globalThis.window?.location) {
   if (!locationLike) return false;
   const search = String(locationLike.search || '');
@@ -38,6 +53,12 @@ export function hasExplicitDebugFlag(locationLike = globalThis.window?.location)
   return new URLSearchParams(search).get('debug') === '1';
 }
 
+/**
+ * Determines whether the global debug API should be attached for the current host and URL query flags.
+ * Passes for any local/LAN host, any `truthyQueryFlags` entry equal to `'1'`, or any non-empty `nonEmptyQueryFlags` entry.
+ * @param {{ hostname?: string, search?: string } | null} [locationLike] Browser `Location`-like object (defaults to `window.location`).
+ * @returns {boolean}
+ */
 export function shouldExposeDebugApi(locationLike = globalThis.window?.location) {
   if (!locationLike) return false;
   if (isLocalOrLanHost(locationLike.hostname)) return true;

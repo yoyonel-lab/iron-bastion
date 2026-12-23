@@ -1,14 +1,41 @@
+// @ts-check
 import { GAME_STATE } from '../core/gameFsm.js';
 import { el, mkBtn } from './inspectorDom.js';
 
 const SPEEDS = [0.25, 0.5, 1];
+/** @type {ReadonlyArray<[number, string]>} */
 const BOSS_LABELS = [
   [1, 'S1 Bastion'],
   [2, 'S2 Goliath'],
   [3, 'S3 Boa'],
 ];
+const REVEAL_INVULN_HOLD_SEC = 9999;
+const COMBAT_LOOP_HOLD_SEC = 1.6;
 
-/** Lightweight ingame Boss Reveal Inspector bar mounted ONLY when `?reveal=1|2|3` is passed. */
+/**
+ * @typedef {object} RevealInspectorController
+ * @property {(lvl: number) => void} triggerLevel Restarts boss reveal cinematic for sector level 1..3.
+ * @property {(dt: number) => void} tick Advances combat-hold loop timer and refreshes telemetry readout.
+ * @property {() => void} render Updates telemetry readout from active boss root transform.
+ * @property {() => void} destroy Removes keyboard listener and inspector bar DOM node.
+ * @property {HTMLDivElement} bar Root inspector bar element.
+ * @property {HTMLButtonElement[]} buttons Mounted control buttons.
+ */
+
+/**
+ * Lightweight ingame Boss Reveal Inspector bar mounted ONLY when `?reveal=1|2|3` is passed.
+ * @param {object} opts Inspector dependencies.
+ * @param {any} opts.state Mutable simulation state.
+ * @param {any} opts.sim Simulation controller exposing `startBossReveal(level)`.
+ * @param {any} opts.boss Sector 1 boss instance.
+ * @param {any} opts.canyonBoss Sector 2 boss instance.
+ * @param {any} opts.boaBoss Sector 3 boss instance.
+ * @param {number} [opts.initialLevel=1] Initial boss sector (`1`, `2`, or `3`).
+ * @param {(() => void)|null} [opts.onExit=null] Optional callback when exiting inspector via button or `Escape`.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host for hotkey listener.
+ * @returns {RevealInspectorController}
+ */
 export function createRevealInspector({
   state,
   sim,
@@ -38,7 +65,7 @@ export function createRevealInspector({
   const triggerLevel = (lvl) => {
     activeLevel = lvl;
     combatHoldSec = 0;
-    state.invulnTimer = 9999;
+    state.invulnTimer = REVEAL_INVULN_HOLD_SEC;
     sim.startBossReveal(lvl);
     syncButtons();
   };
@@ -112,8 +139,8 @@ export function createRevealInspector({
 
   function tick(dt) {
     if (state.fsm?.current === GAME_STATE.BOSS_COMBAT) {
-      state.invulnTimer = 9999;
-      if (loopEnabled && (combatHoldSec += dt) >= 1.6) return triggerLevel(activeLevel);
+      state.invulnTimer = REVEAL_INVULN_HOLD_SEC;
+      if (loopEnabled && (combatHoldSec += dt) >= COMBAT_LOOP_HOLD_SEC) return triggerLevel(activeLevel);
     } else combatHoldSec = 0;
     renderTelemetry();
   }

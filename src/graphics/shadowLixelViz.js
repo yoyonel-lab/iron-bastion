@@ -243,6 +243,18 @@ function createRawDepthSamplerBinder() {
   };
 }
 
+/**
+ * Creates the F6 micro-patch shadow lixel raymarch & surface overlay (`mode 1 = surface`, `2 = 3D voxels`,
+ * `3 = hybrid`). Builds a 2-level coarse `RG16F` min/max depth pyramid (`4x4` then `4x4`) and binds a
+ * raw `WebGLSampler` (`COMPARE_NONE`, `NEAREST`) to sample shadow/scene depth buffers without hardware PCF.
+ * @returns {{
+ *   render: (renderer: THREE.WebGLRenderer, cfg: Record<string, any>) => void,
+ *   releaseDepthRT: () => void,
+ *   dispose: () => void,
+ *   isDepthAllocated: () => boolean,
+ *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLRenderTarget, role: string }>,
+ * }}
+ */
 export function createMicroPatchOverlay() {
   const rawSampler = createRawDepthSamplerBinder();
   const [fsScene, reduceScene] = [new THREE.Scene(), new THREE.Scene()];
@@ -392,6 +404,14 @@ export function createMicroPatchOverlay() {
   };
 }
 
+/**
+ * Creates the corner depth-map PiP overlay displaying the static shadow map (plus active boss/hero focus
+ * shadow map) with Turbo colormap, analytical texel grid, and projected player camera frustum wireframe.
+ * @returns {{
+ *   render: (renderer: THREE.WebGLRenderer, opts: { debugState: any, stats: any, playerCam: THREE.Camera, turbo?: boolean }) => void,
+ *   dispose: () => void,
+ * }}
+ */
 export function createDepthPipOverlay() {
   const rawSampler = createRawDepthSamplerBinder();
   const [pipScene, pipCam] = [new THREE.Scene(), new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)];

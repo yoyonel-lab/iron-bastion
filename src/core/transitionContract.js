@@ -8,6 +8,9 @@
  * state and transition across S1, S2, and S3 with valid dwell durations and zero illegal bypasses.
  */
 
+/**
+ * Canonical run-mode classifications determining which lifecycle milestones are required by {@link auditTransitionLedger}.
+ */
 export const RUN_MODE = Object.freeze({
   CAMPAIGN: 'campaign',
   SECTOR: 'sector',
@@ -15,6 +18,9 @@ export const RUN_MODE = Object.freeze({
   DEBUG: 'debug',
 });
 
+/**
+ * 10-bit per-sector progression milestone bitmask (`0x3ff`) stored per sector in `ledger.levelMasks[0..2]`.
+ */
 export const LEVEL_MILESTONE = Object.freeze({
   STAGE_INTRO: 1 << 0,
   STAGE_WARP_IN: 1 << 1,
@@ -28,7 +34,10 @@ export const LEVEL_MILESTONE = Object.freeze({
   FINAL_VICTORY: 1 << 9,
 });
 
-/** @type {readonly [number, string][]} */
+/**
+ * Ordered `[bit, name]` lookup table for decoding 10-bit {@link LEVEL_MILESTONE} masks into readable names.
+ * @type {readonly [number, string][]}
+ */
 export const LEVEL_MILESTONE_NAMES = Object.freeze([
   [LEVEL_MILESTONE.STAGE_INTRO, 'STAGE_INTRO'],
   [LEVEL_MILESTONE.STAGE_WARP_IN, 'STAGE_WARP_IN'],
@@ -42,6 +51,9 @@ export const LEVEL_MILESTONE_NAMES = Object.freeze([
   [LEVEL_MILESTONE.FINAL_VICTORY, 'FINAL_VICTORY'],
 ]);
 
+/**
+ * 4-bit death-sequence milestone bitmask (`0xf`) tracked in `ledger.deathMask`.
+ */
 export const DEATH_MILESTONE = Object.freeze({
   DYING_DIVE: 1 << 0,
   DYING_DETONATE: 1 << 1,
@@ -49,6 +61,10 @@ export const DEATH_MILESTONE = Object.freeze({
   RETRY_SECTOR: 1 << 3,
 });
 
+/**
+ * Canonical transition-audit anomaly codes shared across `transitionContract`, FSM guards, and replay validators.
+ * (`ILLEGAL_DISPATCH` and `META_MISMATCH` are emitted by external FSM/replay callers against this taxonomy.)
+ */
 export const TRANSITION_ANOMALY = Object.freeze({
   ILLEGAL_DISPATCH: 'ILLEGAL_DISPATCH',
   TRANSITION_SKIPPED: 'TRANSITION_SKIPPED',
@@ -60,8 +76,13 @@ export const TRANSITION_ANOMALY = Object.freeze({
   META_MISMATCH: 'META_MISMATCH',
 });
 
+/** Schema version integer (`1`) emitted in transition audit reports and `IBR2` metadata summaries. */
 export const TRANSITION_AUDIT_SCHEMA = 1;
+
+/** Fixed capacity (`96` slots) of the zero-GC transition ring in {@link createTransitionLedger}. */
 export const LEDGER_CAP = 96;
+
+/** Fixed capacity (`16` slots) of the pre-allocated anomaly ring in {@link createTransitionLedger}. */
 export const ANOMALY_CAP = 16;
 
 /**
@@ -128,18 +149,31 @@ const NORMAL_COMPLETION_EVENTS = new Set([
 
 const BYPASS_EVENTS = new Set(['ENTER_BOSS_DIRECT', 'ENTER_SECTOR_DIRECT']);
 
+/**
+ * Clamps a sector number to an integer in `[1, 3]`.
+ * @param {unknown} lvl Candidate sector index.
+ * @returns {number} `1`, `2`, or `3`.
+ */
 export function clampLevel(lvl) {
   const n = Number(lvl) | 0;
   return n < 1 ? 1 : n > 3 ? 3 : n;
 }
 
+/**
+ * Resolves the canonical {@link RUN_MODE} from launch options (`debugMode` > `jumpToBoss` > `startLevel === 1`).
+ * @param {{ startLevel?: number, jumpToBoss?: boolean, debugMode?: boolean }} [opts] Launch configuration.
+ * @returns {string} One of {@link RUN_MODE}.
+ */
 export function resolveRunMode({ startLevel = 1, jumpToBoss = false, debugMode = false } = {}) {
   if (debugMode) return RUN_MODE.DEBUG;
   if (jumpToBoss) return RUN_MODE.BOSS_DIRECT;
   return clampLevel(startLevel) === 1 ? RUN_MODE.CAMPAIGN : RUN_MODE.SECTOR;
 }
 
-/** Pre-allocated zero-GC ledger container stored on `state.fsm.ledger`. */
+/**
+ * Pre-allocated zero-GC ledger container stored on `state.fsm.ledger`.
+ * @returns {Record<string, any>}
+ */
 export function createTransitionLedger() {
   const entries = new Array(LEDGER_CAP);
   for (let i = 0; i < LEDGER_CAP; i++) {
@@ -175,7 +209,12 @@ export function createTransitionLedger() {
   };
 }
 
-/** Resets a ledger in place without allocating new arrays or entry slots. */
+/**
+ * Resets a ledger in place without allocating new arrays or entry slots.
+ * @param {Record<string, any> | null | undefined} ledger Ledger created by {@link createTransitionLedger}.
+ * @param {{ runMode?: string, startLevel?: number, strictMode?: boolean }} [opts] Run initialization overrides.
+ * @returns {void}
+ */
 export function resetTransitionLedger(
   ledger,
   { runMode = RUN_MODE.CAMPAIGN, startLevel = 1, strictMode = ledger?.strictMode ?? false } = {}
@@ -197,7 +236,15 @@ export function resetTransitionLedger(
   ledger.strictMode = Boolean(strictMode);
 }
 
-/** Records a structured anomaly in the pre-allocated anomaly ring (throws in strictMode). */
+/**
+ * Records a structured anomaly in the pre-allocated anomaly ring (throws in strictMode).
+ * @param {Record<string, any> | null | undefined} ledger Target transition ledger.
+ * @param {string} code Anomaly code from {@link TRANSITION_ANOMALY}.
+ * @param {string} [detail=''] Diagnostic detail string.
+ * @param {number} [level=1] Sector index (`1..3`).
+ * @param {number} [simTime=0] Simulation timestamp in seconds.
+ * @returns {void}
+ */
 export function recordTransitionAnomaly(ledger, code, detail = '', level = 1, simTime = 0) {
   if (!ledger) return;
   const idx = ledger.anomalyCount;
@@ -279,7 +326,12 @@ function checkTransitionInvariants(ledger, from, to, event, fromLevel, toLevel, 
   }
 }
 
-/** Records a committed FSM transition into `ledger` (zero allocations). */
+/**
+ * Records a committed FSM transition into `ledger` (zero allocations).
+ * @param {Record<string, any> | null | undefined} ledger Target transition ledger.
+ * @param {{ from: string | null, to: string | null, event: string | null, fromLevel: number, toLevel: number, simTime: number, dwellSec: number }} tx Transition event payload.
+ * @returns {void}
+ */
 export function recordLedgerTransition(ledger, { from, to, event, fromLevel, toLevel, simTime, dwellSec }) {
   if (!ledger) return;
   const fLvl = clampLevel(fromLevel);
@@ -299,7 +351,14 @@ export function recordLedgerTransition(ledger, { from, to, event, fromLevel, toL
   checkTransitionInvariants(ledger, from, to, event, fLvl, tLvl, simTime, dwellSec);
 }
 
-/** Records an internal boss combat sub-phase progression (`A` -> `B` -> `SINKING`). */
+/**
+ * Records an internal boss combat sub-phase progression (`A` -> `B` -> `SINKING`).
+ * @param {Record<string, any> | null | undefined} ledger Target transition ledger.
+ * @param {number} level Sector index (`1..3`).
+ * @param {string} subPhase Boss combat sub-phase (`'A'`, `'B'`, or `'SINKING'`).
+ * @param {number} [simTime=0] Simulation timestamp in seconds.
+ * @returns {void}
+ */
 export function recordBossSubPhaseTransition(ledger, level, subPhase, simTime = 0) {
   if (!ledger) return;
   const lvl = clampLevel(level);
@@ -318,6 +377,11 @@ export function recordBossSubPhaseTransition(ledger, level, subPhase, simTime = 
   );
 }
 
+/**
+ * Expands a 10-bit {@link LEVEL_MILESTONE} bitmask into an ordered array of milestone name strings.
+ * @param {number} mask Bitmask for a single sector.
+ * @returns {string[]}
+ */
 export function decodeLevelMask(mask) {
   const names = [];
   for (let i = 0; i < LEVEL_MILESTONE_NAMES.length; i++) {
@@ -327,6 +391,11 @@ export function decodeLevelMask(mask) {
   return names;
 }
 
+/**
+ * Formats the 3-sector 10-bit milestone masks (`masks[0..2] & 0x3ff`) as a compact `XXX-YYY-ZZZ` hex string.
+ * @param {ArrayLike<number> | null | undefined} masks Array or `Uint16Array` of length `>= 3`.
+ * @returns {string}
+ */
 export function formatLevelMasksHex(masks) {
   const m0 = (masks?.[0] ?? 0) & 0x3ff;
   const m1 = (masks?.[1] ?? 0) & 0x3ff;
@@ -352,7 +421,14 @@ function computePrefixMask(order, mask, entryBit) {
   return req;
 }
 
-/** Computes the exact bitmask required for `level` given run mode, start level, and terminal state. */
+/**
+ * Computes the exact bitmask required for `level` given run mode, start level, and terminal state.
+ * Returns `0` when `level` is outside `[startLevel, endLevel]` or equals `endLevel` for a non-`VICTORY` terminal state
+ * (handled dynamically via prefix check in `auditSingleLevel`).
+ * @param {number} level Target sector (`1..3`).
+ * @param {{ runMode: string, startLevel: number, endLevel: number, endState: string }} ctx Run bounds & terminal state.
+ * @returns {number} Required {@link LEVEL_MILESTONE} bitmask (`0` if deferred to prefix check).
+ */
 export function getRequiredLevelMask(level, { runMode, startLevel, endLevel, endState }) {
   const lvl = clampLevel(level);
   const sLvl = clampLevel(startLevel);
@@ -407,6 +483,9 @@ function collectLedgerAnomalies(ledger) {
 /**
  * Evaluates a transition ledger against the SSOT lifecycle contract across S1..S3.
  * Returns a complete audit report suitable for CI gates, replay metadata, and telemetry.
+ * @param {Record<string, any> | null | undefined} ledger Transition ledger (returns failed report if falsy).
+ * @param {{ endState?: string | null, endLevel?: number | null }} [opts] Terminal state/level overrides.
+ * @returns {Record<string, any>}
  */
 export function auditTransitionLedger(ledger, { endState = null, endLevel = null } = {}) {
   if (!ledger) {
@@ -494,7 +573,11 @@ export function auditTransitionLedger(ledger, { endState = null, endLevel = null
   };
 }
 
-/** Compact JSON-safe summary embedded inside IBR2 replay metadata (~180 bytes). */
+/**
+ * Compact JSON-safe summary embedded inside IBR2 replay metadata (~180 bytes).
+ * @param {Record<string, any> | null | undefined} audit Output of {@link auditTransitionLedger}.
+ * @returns {Record<string, any> | null}
+ */
 export function summarizeTransitionAuditForMeta(audit) {
   if (!audit) return null;
   return {
@@ -517,6 +600,9 @@ export function summarizeTransitionAuditForMeta(audit) {
 /**
  * Cross-checks declared IBR2 metadata `transitionAudit` against the authoritative live audit
  * recomputed from deterministic 60 Hz playback. Detects tampered or desynced replay metadata.
+ * @param {Record<string, any>} liveAudit Authoritative audit produced by replaying `IBR2` ticks.
+ * @param {Record<string, any> | null | undefined} metaAudit Unverified audit summary from `IBR2.meta.transitionAudit`.
+ * @returns {{ checked: boolean, ok: boolean, mismatches: string[] }}
  */
 export function verifyTransitionMetaConsistency(liveAudit, metaAudit) {
   if (!metaAudit || typeof metaAudit !== 'object') {
@@ -541,8 +627,9 @@ export function verifyTransitionMetaConsistency(liveAudit, metaAudit) {
 /**
  * Minimum canonical tick count (at 60 Hz) required to legally reach VICTORY from `startLevel`
  * without skipping any transition or corridor (used by both JS and PHP server validators).
- * @param {number} [startLevel]
- * @param {string} [runMode]
+ * @param {number} [startLevel=1] Starting sector (`1..3`).
+ * @param {string} [runMode=RUN_MODE.CAMPAIGN] Canonical {@link RUN_MODE}.
+ * @returns {number} Minimum tick count at 60 Hz.
  */
 export function getMinCanonicalVictoryTicks(startLevel = 1, runMode = RUN_MODE.CAMPAIGN) {
   const sLvl = clampLevel(startLevel);

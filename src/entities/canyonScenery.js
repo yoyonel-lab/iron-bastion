@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
@@ -23,7 +24,31 @@ import {
 import { createSceneryLodSystem } from './sceneryLod.js';
 import { computeCreasedNormals, buildClusterGeometry } from './fracturedRock.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./sceneryLod.js').ScenerySlot} ScenerySlot
+ * @typedef {import('./fracturedRock.js').ClusterPartSpec} ClusterPartSpec
+ * @typedef {{
+ *   canyonRockMat: THREE.Material,
+ *   canyonButteMat?: THREE.Material,
+ *   canyonBridgeMat: THREE.Material,
+ *   canyonBridgeStoneMat?: THREE.Material,
+ *   canyonBridgeYellowMat?: THREE.Material,
+ *   canyonBoulderMat?: THREE.Material,
+ *   oilRigMat?: THREE.Material,
+ *   yellowModuleMat?: THREE.Material,
+ *   riverFoamMat: THREE.Material,
+ *   hdrStrobeMat: THREE.Material
+ * }} CanyonSceneryMaterials
+ */
+
+/** @type {Vec3Tuple} */
 const RX_NEG = [-Math.PI / 2, 0, 0];
+const CLIFF_BASE_Y = -1.2;
+const BUTTE_BOULDER_BASE_Y = -0.9;
+const BRIDGE_PIER_X = 17.5;
+const BRIDGE_DECK_Y = 14.5;
 
 function paintCanyonRockColors(geo, maxH, seed = 0) {
   const pos = geo.attributes.position;
@@ -139,6 +164,7 @@ const BOULDER_SPLINTER_RINGS = [
 ];
 
 // 3 iconic multi-block cliff clusters (ArtStation modular fractured granite/sandstone)
+/** @type {ClusterPartSpec[][]} */
 const CLIFF_CLUSTERS = [
   // v0: Double-Tower Split Monolith (deep vertical cleft + stepped front bastion + talus bench)
   [
@@ -331,6 +357,7 @@ const CLIFF_CLUSTERS = [
   ],
 ];
 
+/** @type {ClusterPartSpec[][]} */
 const BUTTE_CLUSTERS = [
   // tall: Split Needle Spire (hero mid-river silhouette with flanking shard & cleft)
   [
@@ -430,6 +457,7 @@ const BUTTE_CLUSTERS = [
   ],
 ];
 
+/** @type {ClusterPartSpec[]} */
 const BOULDER_CLUSTER = [
   {
     rScale: 0.84,
@@ -463,14 +491,20 @@ const BOULDER_CLUSTER = [
   },
 ];
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedCanyonCliffGeos = null;
+
+/**
+ * Returns the 3 process-cached, UV2-unwrapped sandstone cliff geometries (`s2_canyon_cliff`).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getCanyonCliffBakedAoGeometries() {
   if (cachedCanyonCliffGeos) return cachedCanyonCliffGeos;
   const geos = [0, 1, 2].map((variant) => {
     const h = 24 + (variant % 3) * 6;
     const w = 11 + (variant % 2) * 3;
     const seed = 0.7 + variant * 1.9;
-    const merged = buildClusterGeometry(CLIFF_CLUSTERS[variant], w, h, seed, -1.2);
+    const merged = buildClusterGeometry(CLIFF_CLUSTERS[variant], w, h, seed, CLIFF_BASE_Y);
     const geo = finalizeCanyonRockGeo(merged, h, 8.2, seed, 34);
     bakeAssemblyVertexAO([geo], {
       radius: 6.5,
@@ -488,14 +522,20 @@ export function getCanyonCliffBakedAoGeometries() {
   return geos;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedDesertButteGeos = null;
+
+/**
+ * Returns the 2 process-cached desert butte geometries (`[tall, short]`) for `s2_desert_butte`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getDesertButteBakedAoGeometries() {
   if (cachedDesertButteGeos) return cachedDesertButteGeos;
   const geos = [true, false].map((tall, idx) => {
     const h = tall ? 23 : 13;
     const w = tall ? 4.2 : 5.4;
     const seed = tall ? 1.4 : 3.1;
-    const merged = buildClusterGeometry(BUTTE_CLUSTERS[idx], w, h, seed, -0.9);
+    const merged = buildClusterGeometry(BUTTE_CLUSTERS[idx], w, h, seed, BUTTE_BOULDER_BASE_Y);
     const geo = finalizeCanyonRockGeo(merged, h, 6.8, seed, 34);
     bakeAssemblyVertexAO([geo], {
       radius: 5.5,
@@ -513,10 +553,16 @@ export function getDesertButteBakedAoGeometries() {
   return geos;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedRiverBoulderGeos = null;
+
+/**
+ * Returns the process-cached river boulder geometry (`[geo]`) for `s2_river_boulder`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getRiverBoulderBakedAoGeometries() {
   if (cachedRiverBoulderGeos) return cachedRiverBoulderGeos;
-  const merged = buildClusterGeometry(BOULDER_CLUSTER, 3.2, 2.75, 2.3, -0.9);
+  const merged = buildClusterGeometry(BOULDER_CLUSTER, 3.2, 2.75, 2.3, BUTTE_BOULDER_BASE_Y);
   const geo = finalizeCanyonRockGeo(merged, 2.8, 4.6, 2.3, 32);
   const geos = [geo];
   bakeAssemblyVertexAO(geos, {
@@ -533,10 +579,16 @@ export function getRiverBoulderBakedAoGeometries() {
   return geos;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedCanyonBridgeGeos = null;
+
+/**
+ * Returns the 3 process-cached bridge geometries (`[deckGeo, piersGeo, pylonsGeo]`) for `s2_canyon_bridge`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getCanyonBridgeBakedAoGeometries() {
   if (cachedCanyonBridgeGeos) return cachedCanyonBridgeGeos;
-  const [px, dy] = [17.5, 14.5];
+  const [px, dy] = [BRIDGE_PIER_X, BRIDGE_DECK_Y];
   const deckRaw = applyMetricBoxUvs(
     loft(
       [-36, -24, -19.5, -17.5, -15.5, -8, 0, 8, 15.5, 17.5, 19.5, 24, 36].map((sx) => [
@@ -591,7 +643,12 @@ export function getCanyonBridgeBakedAoGeometries() {
   return geos;
 }
 
-/** Stepped Arizona sandstone canyon wall flanking the river corridor (single manifold mesa). */
+/**
+ * Builds a stepped Arizona sandstone canyon cliff flanking the river corridor (single manifold mesa).
+ * @param {CanyonSceneryMaterials} m
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export function createCanyonCliff(m, variant = 0) {
   const g = new THREE.Group();
   const geos = getCanyonCliffBakedAoGeometries();
@@ -618,7 +675,12 @@ export function createCanyonCliff(m, variant = 0) {
   return g;
 }
 
-/** Tall desert rock spire / butte rising out of the river (single manifold sandstone spire). */
+/**
+ * Builds a tall desert rock spire / butte rising out of the river (single manifold sandstone spire).
+ * @param {CanyonSceneryMaterials} m
+ * @param {boolean} [tall=true]
+ * @returns {THREE.Group}
+ */
 export function createDesertButte(m, tall = true) {
   const g = new THREE.Group();
   const geos = getDesertButteBakedAoGeometries();
@@ -667,10 +729,14 @@ function scaleCylUvs(geo, uTiles, vTiles) {
 const mkBox3 = (cx, cy, cz, hx, hy, hz) =>
   new THREE.Box3(new THREE.Vector3(cx - hx, cy - hy, cz - hz), new THREE.Vector3(cx + hx, cy + hy, cz + hz));
 
-/** Steel & concrete canyon river bridge spanning across the flight corridor. */
+/**
+ * Builds the steel & concrete canyon river bridge spanning across the flight corridor (`x = ±17.5 m`, deck `y = 14.5 m`).
+ * @param {CanyonSceneryMaterials} m
+ * @returns {THREE.Group}
+ */
 export function createCanyonBridge(m) {
   const g = new THREE.Group();
-  const [lod0Root, px, dy] = [addGroup(g), 17.5, 14.5];
+  const [lod0Root, px, dy] = [addGroup(g), BRIDGE_PIER_X, BRIDGE_DECK_Y];
   const [deckGeo, piersGeo, pylonsGeo] = getCanyonBridgeBakedAoGeometries();
 
   tagAoEntityUserData(addPart(lod0Root, deckGeo, m.canyonBridgeMat), 's2_canyon_bridge');
@@ -679,7 +745,7 @@ export function createCanyonBridge(m) {
     's2_canyon_bridge'
   );
   tagAoEntityUserData(
-    addPart(lod0Root, pylonsGeo, m.canyonBridgeYellowMat || m.yellowModuleMat),
+    addPart(lod0Root, pylonsGeo, /** @type {THREE.Material} */ (m.canyonBridgeYellowMat || m.yellowModuleMat)),
     's2_canyon_bridge'
   );
 
@@ -706,7 +772,11 @@ export function createCanyonBridge(m) {
   return g;
 }
 
-/** Low rocky river sandbar / boulder islet (indexed smooth-shaded manifold river rock). */
+/**
+ * Builds a low rocky river sandbar / boulder islet (non-indexed creased-normal manifold river rock).
+ * @param {CanyonSceneryMaterials} m
+ * @returns {THREE.Group}
+ */
 export function createRiverBoulder(m) {
   const g = new THREE.Group();
   const geos = getRiverBoulderBakedAoGeometries();
@@ -731,9 +801,15 @@ export function createRiverBoulder(m) {
   return g;
 }
 
-/** Populates the Level 2 Arizona Red Canyon corridor with instanced cliffs, buttes, boulders, and hero bridges. */
+/**
+ * Populates the Level 2 Arizona Red Canyon corridor with instanced cliffs, buttes, boulders, and hero bridges.
+ * @param {THREE.Group} worldPropsGroup
+ * @param {CanyonSceneryMaterials} mats
+ */
 export function spawnCanyonScenery(worldPropsGroup, mats) {
-  const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
+  /** @type {ScenerySlot[]} */
+  const list = [];
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
   const cliffB = [0, 1, 2].map((v) => lodSys.registerInstancedGroup(createCanyonCliff(mats, v), 6));
   const [bTall, bShort, bldB, brB] = [
     lodSys.registerInstancedGroup(createDesertButte(mats, true), 4),
@@ -741,7 +817,7 @@ export function spawnCanyonScenery(worldPropsGroup, mats) {
     lodSys.registerInstancedGroup(createRiverBoulder(mats), 8),
     lodSys.registerHeroHorizonGroup(createCanyonBridge(mats), 2),
   ];
-  const [tau, side] = [Math.PI * 2, (i) => (i % 2 === 0 ? -1 : 1)];
+  const [tau, side] = [Math.PI * 2, /** @param {number} i */ (i) => (i % 2 === 0 ? -1 : 1)];
   for (let i = 0; i < 16; i++)
     pushInstancedSlot(
       list,

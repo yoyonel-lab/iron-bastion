@@ -1,8 +1,18 @@
+// @ts-check
 import { formatCloudReplayFilename } from '../ui/replayFileIo.js';
 import { createArwingRig } from '../entities/ArwingRig.js';
 
+/**
+ * Deduplicates an async factory into a cached `{ ensure, get }` handle.
+ *
+ * @template T
+ * @param {() => Promise<T>} load Async initializer.
+ * @returns {{ ensure: () => Promise<T>, get: () => T | null }} Cached lazy handle.
+ */
 function makeLazy(load) {
+  /** @type {T | null} */
   let real = null;
+  /** @type {Promise<T> | null} */
   let pending = null;
   const ensure = () =>
     real
@@ -13,9 +23,19 @@ function makeLazy(load) {
   return { ensure, get: () => real };
 }
 
+/**
+ * Creates a lazy proxy for `replayCloud` that queues boot-ready signals, outbox syncs,
+ * and pending flushes until the real client module finishes loading.
+ *
+ * @param {Record<string, any>} factoryOpts Options forwarded to `createReplayCloudClient`.
+ * @param {{ loadModule?: () => Promise<any> }} [loader] Optional dynamic import override for tests.
+ * @returns {Record<string, any>} Proxy matching the `createReplayCloudClient` API surface plus `ensureLoaded`.
+ */
 export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('./replayCloud.js') } = {}) {
   let bootReadyPending = false;
+  /** @type {{ keepalive: boolean } | false | null} */
   let flushPending = false;
+  /** @type {any[]} */
   const queuedSyncs = [];
   const { ensure, get } = makeLazy(() =>
     Promise.resolve()
@@ -54,7 +74,7 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
     flushPendingSync: (opts) =>
       get()
         ? (get().flushPendingSync?.(opts) ?? false)
-        : ((flushPending = { keepalive: Boolean(flushPending?.keepalive || opts?.keepalive) }),
+        : ((flushPending = { keepalive: Boolean((flushPending && flushPending.keepalive) || opts?.keepalive) }),
           ensure().catch(() => {}),
           true),
     flushOutbox: (o) => ensure().then((c) => c.flushOutbox(o)),
@@ -67,6 +87,15 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
   };
 }
 
+/**
+ * Creates a lazy proxy for `replaySession` actions (`watchLastReplay`, `saveReplayIbr2`,
+ * `importReplayBytes`, `playCloudReplay`, `downloadCloudReplay`, `exitReplay`) that awaits
+ * both `replaySession.js` and `ensureReplayRecorder()` before first invocation.
+ *
+ * @param {Record<string, any>} factoryOpts Options forwarded to `createReplaySessionActions`.
+ * @param {{ loadSession?: () => Promise<any>, ensureReplayRecorder?: (() => Promise<any>) | null }} [loader] Optional module/recorder loaders for tests.
+ * @returns {Record<string, any>} Proxy for replay session menu/bar actions.
+ */
 export function createLazyReplaySessionActions(
   factoryOpts,
   { loadSession = () => import('./replaySession.js'), ensureReplayRecorder = null } = {}
@@ -98,6 +127,14 @@ export function createLazyReplaySessionActions(
   };
 }
 
+/**
+ * Creates a lazy proxy for the My Replays history modal (`replayHistoryModal.js`),
+ * deferring DOM/modal initialization until the user opens or toggles the modal.
+ *
+ * @param {Record<string, any>} factoryOpts Options forwarded to `createReplayHistoryModal`.
+ * @param {{ loadModule?: () => Promise<any> }} [loader] Optional dynamic import override for tests.
+ * @returns {Record<string, any>} Proxy matching the `createReplayHistoryModal` API surface.
+ */
 export function createLazyReplaysModal(
   factoryOpts,
   { loadModule = () => import('../ui/replayHistoryModal.js') } = {}
@@ -122,12 +159,22 @@ export function createLazyReplaysModal(
   };
 }
 
+/**
+ * Creates a lazy proxy for the 3D Arwing livery preview stage in the Ship settings tab,
+ * caching pending livery/preset camera state until `setActive(true)` triggers loading.
+ *
+ * @param {() => Record<string, any>} getInitOpts Lazy options thunk providing canvas/DOM elements and settings getter.
+ * @param {{ loadModule?: () => Promise<any> }} [loader] Optional dynamic import override for tests.
+ * @returns {Record<string, any>} Proxy matching the `createShipPreview` API surface.
+ */
 export function createLazyShipPreview(
   getInitOpts,
   { loadModule = () => import('../graphics/shipPreview.js') } = {}
 ) {
   let pendingActive = false;
+  /** @type {any} */
   let pendingLivery = null;
+  /** @type {any} */
   let pendingPresetCam = null;
   const { ensure, get } = makeLazy(() =>
     Promise.resolve()
@@ -163,13 +210,24 @@ export function createLazyShipPreview(
   };
 }
 
+/**
+ * Creates a lazy proxy for the 3D interactive controls test stage inside the Controls Showcase modal,
+ * caching input provider, frame listener, and ship livery until activated.
+ *
+ * @param {() => Record<string, any>} getInitOpts Lazy options thunk providing stage DOM elements and settings getter.
+ * @param {{ loadModule?: () => Promise<any> }} [loader] Optional dynamic import override for tests.
+ * @returns {Record<string, any>} Proxy matching the `createControlsTestStage` API surface.
+ */
 export function createLazyControlsTestStage(
   getInitOpts,
   { loadModule = () => import('../graphics/controlsTestStage.js') } = {}
 ) {
   let pendingActive = false;
+  /** @type {any} */
   let pendingLivery = null;
+  /** @type {any} */
   let pendingProvider = null;
+  /** @type {any} */
   let pendingOnFrame = null;
   const { ensure, get } = makeLazy(() =>
     Promise.resolve()
@@ -211,13 +269,24 @@ export function createLazyControlsTestStage(
   };
 }
 
+/**
+ * Creates a lazy proxy for `sessionTelemetry` that buffers early `noteBootReady`, `noteUiOpen`,
+ * `noteRunStart`, and `noteInputMode` events until `sessionTelemetry.js` is loaded.
+ *
+ * @param {Record<string, any>} factoryOpts Options forwarded to `createSessionTelemetry`.
+ * @param {{ loadModule?: () => Promise<any> }} [loader] Optional dynamic import override for tests.
+ * @returns {Record<string, any>} Proxy matching the `createSessionTelemetry` API surface.
+ */
 export function createLazySessionTelemetry(
   factoryOpts,
   { loadModule = () => import('./sessionTelemetry.js') } = {}
 ) {
   let bootReady = false;
+  /** @type {any[]} */
   const qUi = [];
+  /** @type {any[]} */
   const qRun = [];
+  /** @type {any[]} */
   const qInp = [];
   const { ensure, get } = makeLazy(() =>
     Promise.resolve()

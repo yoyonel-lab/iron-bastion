@@ -154,7 +154,19 @@ function createSunbeamMotes(seed = 9001) {
   return { points: pts, material: mat, uniforms };
 }
 
-/** Creates 100% GPU-animated S3 Amazonian ambient wildlife (butterflies, soaring macaws/egrets, golden motes). */
+/**
+ * Creates 100% GPU-animated S3 Amazonian ambient wildlife (42 butterflies + 28 soaring macaws/egrets
+ * in 1 instanced draw call, plus 64 additive golden sunbeam motes in 1 `THREE.Points` draw call,
+ * zero texture samplers and zero per-frame JS allocations).
+ * @param {THREE.Scene | null | undefined} scene - Target scene receiving wildlife and mote nodes.
+ * @returns {{
+ *   mesh: THREE.Mesh,
+ *   motes: THREE.Points,
+ *   material: THREE.MeshLambertMaterial,
+ *   update: (jungleMix?: number, plateauY?: number, activePhase?: number) => boolean,
+ *   dispose: () => void,
+ * }}
+ */
 export function createJungleWildlife(scene) {
   const geo = buildWingedCreatureGeo();
   const creatureCount = populateWingedCreatures(geo);

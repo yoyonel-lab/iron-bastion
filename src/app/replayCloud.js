@@ -1,3 +1,4 @@
+// @ts-check
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   IBR2_MAX_IMPORT_BYTES,
@@ -12,8 +13,11 @@ import {
   randomHex,
 } from '../core/replayFormat.js';
 
+/** Re-exported cloud replay size/duration constants and unique run-ID generator. */
 export { KEEPALIVE_MAX_RAW_BYTES, MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
+/** `localStorage` key storing the persistent anonymous 64-hex-char player identity token. */
 export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
+/** `localStorage` key storing the write-ahead JSON queue of pending IBR2 uploads. */
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
@@ -23,7 +27,22 @@ const [PLAYER_TOKEN_RE, REPLAY_ID_RE, RUN_ID_RE] = [
   /^[a-zA-Z0-9_-]{8,64}$/,
 ];
 const [MAX_OUTBOX_ITEMS, MAX_OUTBOX_TOTAL_B64, MAX_ATTEMPTS, BOOT_FLUSH_DELAY_MS] = [6, 900_000, 8, 2200];
+/** Maximum replays returned per `listMyReplays` API query. */
+const REPLAY_LIST_MAX_LIMIT = 20;
+/** Canonical tick rate for duration estimation in run summaries (Hz). */
+const DEFAULT_TICK_HZ = 60;
+/** Milliseconds per second conversion factor. */
+const MS_PER_SEC = 1000;
+/** HTTP 413 Payload Too Large status code returned on oversized replay uploads/downloads. */
+const HTTP_PAYLOAD_TOO_LARGE = 413;
 
+/**
+ * Reads an existing validated player token from `storage`, or generates and persists a new
+ * 64-hex-char token on first launch.
+ *
+ * @param {{ storage?: Storage | null, cryptoObj?: Crypto }} [opts] Optional storage and crypto overrides.
+ * @returns {string} Player identity token.
+ */
 export function getOrCreatePlayerToken({ storage = globalThis.localStorage, cryptoObj = globalThis.crypto } = {}) {
   try {
     const ex = storage?.getItem?.(PLAYER_TOKEN_STORAGE_KEY);
@@ -36,6 +55,14 @@ export function getOrCreatePlayerToken({ storage = globalThis.localStorage, cryp
   return token;
 }
 
+/**
+ * Determines whether automatic replay cloud sync/upload is enabled for the current environment.
+ * Respects user opt-out, disables during capture/replay/reveal/webdriver runs unless `?replayCloud=1`,
+ * and suppresses automatic uploads on `file:` or loopback hosts.
+ *
+ * @param {{ settings?: Record<string, any> | null, win?: any, nav?: any, urlParams?: URLSearchParams | null }} [opts] Environment descriptors.
+ * @returns {boolean} `true` if automatic cloud uploads are permitted.
+ */
 export function shouldEnableReplayCloud({
   settings,
   win = globalThis.window,
@@ -94,6 +121,12 @@ function writeOutbox(storage, items) {
   return false;
 }
 
+/**
+ * @param {Record<string, any>} entry
+ * @param {Uint8Array} bytes
+ * @param {string} token
+ * @returns {FormData}
+ */
 function buildUploadForm(entry, bytes, token) {
   const form = new FormData();
   form.set('player_token', token);
@@ -105,7 +138,11 @@ function buildUploadForm(entry, bytes, token) {
     ['gpuProfile', 'gpu_profile'],
   ])
     if (entry[k]) form.set(f, entry[k]);
-  form.set('replay', new Blob([bytes], { type: 'application/octet-stream' }), `${entry.runId}.ibr2`);
+  form.set(
+    'replay',
+    new Blob([/** @type {any} */ (bytes)], { type: 'application/octet-stream' }),
+    `${entry.runId}.ibr2`
+  );
   return form;
 }
 
@@ -119,7 +156,7 @@ function buildSummary(rec, runId) {
     seed: rec?.seed || 0,
     sector_id: rec?.startLevel || 1,
     total_ticks: ticks,
-    duration_ms: Math.round((ticks * 1000) / (rec?.tickHz || 60)),
+    duration_ms: Math.round((ticks * MS_PER_SEC) / (rec?.tickHz || DEFAULT_TICK_HZ)),
     score: Number(m.finalScore) || 0,
     outcome: String(m.endFsm || 'UNKNOWN').toUpperCase(),
     sim_version: Number(m.simVersion) || SIM_COMPAT_VERSION,
@@ -129,6 +166,13 @@ function buildSummary(rec, runId) {
   };
 }
 
+/**
+ * Creates the replay cloud sync client backed by a quota-bounded `localStorage` write-ahead
+ * outbox, hybrid `fetch(..., { keepalive: true })` exit checkpoints, and `api/replays.php` CRUD.
+ *
+ * @param {Record<string, any>} [cfg] Client options (`settings`, `endpoint`, `getUploadContext`, `getActiveRunId`, `urlParams`, `bootDelayMs`, `win`, `nav`, `storage`, `fetchFn`, `onSyncStatusChange`).
+ * @returns {Record<string, any>} Cloud replay client API.
+ */
 export function createReplayCloudClient(cfg = {}) {
   const {
     settings = null,
@@ -143,11 +187,18 @@ export function createReplayCloudClient(cfg = {}) {
     nav = globalThis.navigator,
   } = cfg;
   const { storage = globalThis.localStorage, fetchFn = globalThis.fetch, onSyncStatusChange = null } = cfg;
-  const [cryptoObj, inFlight, scheduled] = [win?.crypto || globalThis.crypto, new Set(), new Map()];
-  let cachedToken = null,
-    flushing = false,
-    bootTimer = null,
-    disposed = false;
+  const cryptoObj = win?.crypto || globalThis.crypto;
+  /** @type {Set<string>} */
+  const inFlight = new Set();
+  /** @type {Map<string, any>} */
+  const scheduled = new Map();
+  /** @type {string | null} */
+  let cachedToken = null;
+  let flushing = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let bootTimer = null;
+  let disposed = false;
+  /** @type {{ status: string, pending: number, lastReplay: any, [k: string]: any }} */
   let lastSync = { status: 'idle', pending: readOutbox(storage).length, lastReplay: null };
 
   const resolveToken = () => (cachedToken ||= getOrCreatePlayerToken({ storage, cryptoObj }));
@@ -195,7 +246,7 @@ export function createReplayCloudClient(cfg = {}) {
     if (!isApi()) return { ok: false, retryable: true, status: 0, error: 'fetch_unavailable' };
     if (nav?.onLine === false) return { ok: false, retryable: true, status: 0, error: 'offline' };
     if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES)
-      return { ok: false, retryable: false, status: 413, error: 'payload_too_large' };
+      return { ok: false, retryable: false, status: HTTP_PAYLOAD_TOO_LARGE, error: 'payload_too_large' };
     try {
       const res = await fetchFn(endpoint, {
         method: 'POST',
@@ -290,6 +341,7 @@ export function createReplayCloudClient(cfg = {}) {
     return { ok: queued || keepaliveSent, queued, keepaliveSent, runId: id, bytes: bytes.byteLength };
   }
 
+  /** @param {{ recording?: any, compressedBytes?: Uint8Array | null, runId?: string | null, bypassAutoCheck?: boolean }} [opts] */
   async function uploadNow({ recording, compressedBytes = null, runId = null, bypassAutoCheck = false } = {}) {
     if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
     if ((!recording && !compressedBytes) || (recording && (recording.totalTicks ?? 0) <= 0))
@@ -311,7 +363,7 @@ export function createReplayCloudClient(cfg = {}) {
         scheduled.delete(id);
         removeEntry(id);
         emitSync('rejected', { runId: id, error: 'payload_too_large' });
-        return { ok: false, status: 413, error: 'payload_too_large' };
+        return { ok: false, status: HTTP_PAYLOAD_TOO_LARGE, error: 'payload_too_large' };
       }
       const entry = buildEntry(recording, id, bytes);
       enqueueEntry(entry);
@@ -350,9 +402,9 @@ export function createReplayCloudClient(cfg = {}) {
 
   async function drainQueue(queue, activeRunId) {
     const nextQueue = [];
-    let flushed = 0,
-      deferred = 0,
-      lastOffline = true;
+    let flushed = 0;
+    let deferred = 0;
+    let lastOffline = true;
     for (let i = 0; i < queue.length; i++) {
       const it = queue[i];
       if ((activeRunId && it.runId === activeRunId) || inFlight.has(it.runId) || scheduled.has(it.runId)) {
@@ -398,8 +450,12 @@ export function createReplayCloudClient(cfg = {}) {
   const listPendingOutbox = () =>
     readOutbox(storage).map((it) => ({ id: it.runId, run_id: it.runId, pending: true, ...(it.summary || {}) }));
 
-  async function listMyReplays({ limit = 20, offset = 0 } = {}) {
+  async function listMyReplays({ limit = REPLAY_LIST_MAX_LIMIT, offset = 0 } = {}) {
     const pending = listPendingOutbox();
+    /**
+     * @param {string} error
+     * @param {Record<string, any>} [extra]
+     */
     const fail = (error, extra = {}) => ({
       ok: false,
       offline: true,
@@ -413,7 +469,7 @@ export function createReplayCloudClient(cfg = {}) {
     if (nav?.onLine === false) return fail('offline');
     try {
       const res = await fetchFn(
-        `${endpoint}?action=list&limit=${Math.max(1, Math.min(20, limit | 0))}&offset=${Math.max(0, offset | 0)}`,
+        `${endpoint}?action=list&limit=${Math.max(1, Math.min(REPLAY_LIST_MAX_LIMIT, limit | 0))}&offset=${Math.max(0, offset | 0)}`,
         {
           method: 'GET',
           headers: { 'X-IB-Player-Token': resolveToken() },
@@ -456,7 +512,7 @@ export function createReplayCloudClient(cfg = {}) {
         };
       const buf = await res.arrayBuffer();
       if (!buf.byteLength || buf.byteLength > IBR2_MAX_IMPORT_BYTES)
-        return { ok: false, status: 413, error: 'payload_size_out_of_bounds' };
+        return { ok: false, status: HTTP_PAYLOAD_TOO_LARGE, error: 'payload_size_out_of_bounds' };
       const sv = Number.parseInt(res.headers?.get?.('X-IB-Replay-Sim-Version') || '', 10);
       return {
         ok: true,

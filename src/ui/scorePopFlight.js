@@ -1,10 +1,15 @@
+// @ts-check
 import * as THREE from 'three';
 import { writeTextInPlace } from './domFast.js';
 
 const _proj = new THREE.Vector3();
+/** Duration (s) of initial upward hover lift before homing toward `#score-val`. */
 export const SCORE_POP_HOLD_SEC = 0.34;
+/** Duration (s) of quadratic Bezier magnetic flight into `#score-val`. */
 export const SCORE_POP_FLIGHT_SEC = 0.58;
+/** Total score popup lifetime (s) in normal motion mode. */
 export const SCORE_POP_TOTAL_SEC = SCORE_POP_HOLD_SEC + SCORE_POP_FLIGHT_SEC;
+/** Total score popup lifetime (s) when reduced motion is active. */
 export const SCORE_POP_REDUCED_SEC = 0.95;
 
 const HOVER_LIFT_PX = 20;
@@ -12,13 +17,43 @@ const EDGE_PAD_X = 56;
 const EDGE_PAD_TOP = 64;
 const EDGE_PAD_BOT = 78;
 const MAX_QUEUE = 16;
+const DEFAULT_TARGET_X_PX = 1160;
+const DEFAULT_TARGET_Y_PX = 88;
+const OVERLAP_RADIUS_PX = 44;
+
+/**
+ * @typedef {object} ScoreFlightPoint
+ * @property {number} x
+ * @property {number} y
+ */
+
+/**
+ * @typedef {object} ScoreFlightEval
+ * @property {number} x
+ * @property {number} y
+ * @property {number} scale
+ * @property {number} opacity
+ * @property {boolean} homing
+ * @property {boolean} done
+ */
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const rmCls = (el, ...cls) => {
   const cl = el?.classList;
   if (cl) for (let i = 0; i < cls.length; i++) cl.remove(cls[i]);
 };
 
-/** Projects a 3D world kill/pickup position into safe clamped 2D viewport pixel coordinates. */
+/**
+ * Projects a 3D world kill/pickup position into safe clamped 2D viewport pixel coordinates (zero-alloc via `out`).
+ * @param {number} wx World X (m).
+ * @param {number} wy World Y (m).
+ * @param {number} wz World Z (m).
+ * @param {THREE.Camera} camera Active projection camera.
+ * @param {number} w Viewport width (px).
+ * @param {number} h Viewport height (px).
+ * @param {ScoreFlightPoint} out Mutated output `{ x, y }` in pixels.
+ * @returns {ScoreFlightPoint}
+ */
 export function projectScoreOrigin(wx, wy, wz, camera, w, h, out) {
   _proj.set(wx, wy, wz).project(camera);
   let nx = _proj.x,
@@ -33,7 +68,14 @@ export function projectScoreOrigin(wx, wy, wz, camera, w, h, out) {
   return out;
 }
 
-/** Evaluates the 3-phase magnetic flight curve in-place into `out` (zero heap allocations). */
+/**
+ * Evaluates the 3-phase magnetic flight curve in-place into `out` (zero heap allocations).
+ * @param {{ sx: number, sy: number, p0x: number, p0y: number, cx: number, cy: number, tx: number, ty: number }} slot Pooled popup slot.
+ * @param {number} elapsed Elapsed time since spawn (s).
+ * @param {boolean} reducedMotion Whether `prefers-reduced-motion` or `body.reduce-motion` is active.
+ * @param {ScoreFlightEval} out Mutated evaluation result.
+ * @returns {ScoreFlightEval}
+ */
 export function evaluateScoreFlight(slot, elapsed, reducedMotion, out) {
   if (reducedMotion) {
     const p = clamp(elapsed / SCORE_POP_REDUCED_SEC, 0, 1);
@@ -83,7 +125,15 @@ function computeBezierControl(p0x, p0y, tx, ty, sideSign, out) {
   out.cy = (p0y + ty) * 0.5 + ny * arc;
 }
 
-/** Pooled, zero-GC, zero-layout-reflow world-to-HUD magnetic score popup driver. */
+/**
+ * Pooled, zero-GC, zero-layout-reflow world-to-HUD magnetic score popup driver.
+ * @param {object} [opts] Driver dependencies.
+ * @param {HTMLElement[]} [opts.popPool=[]] Pre-allocated DOM nodes inside `#score-pop-layer`.
+ * @param {HTMLElement|null} [opts.elScoreVal=null] Target `#score-val` absorption element.
+ * @param {HTMLElement|null} [opts.elScoreBox=null] Target `.score-box` pulse container.
+ * @param {Window} [opts.win=globalThis.window] Window host used for viewport metrics and reduced-motion query.
+ * @returns {{ enqueue: (delta: number, wx?: number, wy?: number, wz?: number, hasWorld?: boolean) => void, step: (dt: number, camera: THREE.Camera|null|undefined) => void, reset: () => void, getActiveCount: () => number }}
+ */
 export function createScorePopFlight({
   popPool = [],
   elScoreVal = null,
@@ -119,8 +169,8 @@ export function createScorePopFlight({
   let absorbAlt = false,
     cachedW = -1,
     cachedH = -1,
-    targetX = 1160,
-    targetY = 88;
+    targetX = DEFAULT_TARGET_X_PX,
+    targetY = DEFAULT_TARGET_Y_PX;
   const _pt = { x: 0, y: 0 };
   const _ctrl = { cx: 0, cy: 0 };
   const _eval = { x: 0, y: 0, scale: 1, opacity: 0, homing: false, done: false };
@@ -140,7 +190,7 @@ export function createScorePopFlight({
       hits = 0;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
-      if (!s.active || s.t > 0.24 || Math.hypot(s.sx - ox, s.sy - oy) >= 44) continue;
+      if (!s.active || s.t > 0.24 || Math.hypot(s.sx - ox, s.sy - oy) >= OVERLAP_RADIUS_PX) continue;
       hits++;
       ox = clamp(ox + (hits % 2 === 1 ? 32 : -32), EDGE_PAD_X, Math.max(EDGE_PAD_X, w - EDGE_PAD_X));
       oy = clamp(oy - 20, EDGE_PAD_TOP, Math.max(EDGE_PAD_TOP, h - EDGE_PAD_BOT));

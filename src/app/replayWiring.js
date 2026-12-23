@@ -1,3 +1,4 @@
+// @ts-check
 import { isCoarsePointer } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
@@ -15,18 +16,35 @@ import { createReplayController } from './replayController.js';
 import { createLazyReplayCloud, createLazyReplaysModal, createLazySessionTelemetry } from './lazyBootAdapters.js';
 import { scheduleSecondaryPrecompile } from './sectorLifecycle.js';
 
+/** Re-exported predicate checking whether a local IBR2 replay is saved in `localStorage`. */
 export { hasSavedLocalReplay };
 
 const ATTRACT_REPLAY_URL = 'replays/campaign.ibr2';
+/** Progress stage percentage when loading the attract-mode campaign demo (%). */
+const ATTRACT_LOAD_STAGE_PCT = 92;
+/** Progress stage percentage when first frame is ready and menu reveals (%). */
+const LAUNCH_READY_STAGE_PCT = 100;
+/** Staggered first-frame deferral counts on boot/mobile for shadows, water reflections, and ship reflections (frames). */
+const BOOT_DEFER_SHADOW_FRAMES = 1;
+const BOOT_DEFER_WATER_REFL_FRAMES = 2;
+const BOOT_DEFER_SHIP_REFL_FRAMES = 3;
+
 const clearVeil = (b) => {
   b?.setTransitionVeil?.(0, '#ffffff');
   b?.hideBanner?.();
 };
 
+/**
+ * Resolves and decompresses the attract-mode campaign replay, consuming any early
+ * `<head>` `window.__CAMPAIGN_REPLAY_PROMISE__` prefetch or falling back to `fetch`.
+ *
+ * @returns {Promise<any | null>} Decoded IBR2 attract replay payload or `null` if unavailable.
+ */
 export async function resolveAttractReplayData() {
   try {
-    const raw = window.__CAMPAIGN_REPLAY_PROMISE__
-      ? await window.__CAMPAIGN_REPLAY_PROMISE__
+    const prefetched = /** @type {any} */ (window).__CAMPAIGN_REPLAY_PROMISE__;
+    const raw = prefetched
+      ? await prefetched
       : await fetch(ATTRACT_REPLAY_URL).then((r) => (r.ok ? r.arrayBuffer() : null));
     return raw ? await decompressReplayBinary(raw) : null;
   } catch {
@@ -34,6 +52,14 @@ export async function resolveAttractReplayData() {
   }
 }
 
+/**
+ * Lazily imports `replaySession.js`, builds a `createReplayBarAdapter`, and mounts the replay bar.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {any} replayRecorder Replay recorder instance.
+ * @param {'ibr2' | 'json'} initialKind Active replay backend kind.
+ * @returns {Promise<void>}
+ */
 export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
   const { createReplayBarAdapter } = await import('./replaySession.js');
   const o = {
@@ -48,6 +74,18 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
   await b.mountReplayBar(() => ctrl.restart(), ctrl);
 }
 
+/**
+ * Executes an IBR2 replay bootstrap runner (cloud or `'last'`), mounting the replay bar on success,
+ * starting the game loop (unless `captureMode`), and falling back to the start menu on failure.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {any} replayRecorder Replay recorder instance.
+ * @param {boolean} captureMode Whether headless screenshot capture mode is active.
+ * @param {() => Promise<any>} runner Async replay starter returning `{ ok, error }`.
+ * @param {string} warnMsg Warning message logged when `runner` returns non-ok.
+ * @param {string} errMsg Error message logged when `runner` throws.
+ * @returns {Promise<void>}
+ */
 export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner, warnMsg, errMsg) {
   let started = false;
   try {
@@ -62,6 +100,15 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
   if (!started) b.splash.revealStartMenu();
 }
 
+/**
+ * Bootstraps direct replay launch from `?replay=<cloudId|last|url>`, dismissing the splash,
+ * ensuring the recorder and audio scores are loaded, and mounting the replay bar.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {string} replayUrl Query parameter value from `?replay=`.
+ * @param {boolean} captureMode Whether headless screenshot capture mode is active.
+ * @returns {Promise<void>}
+ */
 export async function launchReplayMode(b, replayUrl, captureMode) {
   b.splash.dismissImmediate();
   const rec = (await b.refs.ensureReplayRecorder?.()) || b.refs.replayRecorder;
@@ -107,6 +154,14 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
   if (!captureMode) b.refs.loop.start();
 }
 
+/**
+ * Selects and launches the initial boot mode (`?reveal=`, `?replay=`, `?capture=1`, or live
+ * title + attract-mode demo), staggers deferred shadow/reflection passes, reveals the start menu,
+ * and kicks off wave-2 shader precompilation.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @returns {Promise<void>}
+ */
 export async function launchInitialMode(b) {
   const { urlParams, splash, gfx, settings, refs } = b;
   const captureMode = urlParams.get('capture') === '1';
@@ -128,7 +183,7 @@ export async function launchInitialMode(b) {
     return void (await b.exposeDebugApi());
   }
   if (urlParams.get('noattract') !== '1') {
-    splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
+    splash.setStage(ATTRACT_LOAD_STAGE_PCT, 'Starting live campaign demo…', 'attractLoadStartMs');
     const attractData = await (b.attractDataPromise || resolveAttractReplayData());
     if (attractData) {
       try {
@@ -140,19 +195,26 @@ export async function launchInitialMode(b) {
     }
   }
   const debugDeps = await b.exposeDebugApi({ preloadOnly: true });
-  gfx.staticShadows?.setDeferredBake?.(1);
+  gfx.staticShadows?.setDeferredBake?.(BOOT_DEFER_SHADOW_FRAMES);
   if (settings?.preset === 'MOBILE' || gfx.gpuProfile?.isMobile) {
-    gfx.waterReflections?.setDeferredRender?.(2);
-    gfx.shipReflections?.setDeferredCapture?.(3);
+    gfx.waterReflections?.setDeferredRender?.(BOOT_DEFER_WATER_REFL_FRAMES);
+    gfx.shipReflections?.setDeferredCapture?.(BOOT_DEFER_SHIP_REFL_FRAMES);
   }
   refs.loop.start();
   await splash.yieldToPaint();
-  splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
+  splash.setStage(LAUNCH_READY_STAGE_PCT, 'Ready for launch', 'firstFrameReadyMs');
   splash.revealStartMenu();
   b.exposeDebugApi({ preloaded: debugDeps });
   scheduleSecondaryPrecompile(b);
 }
 
+/**
+ * Snapshots an active human run above `MIN_INTERRUPTED_UPLOAD_TICKS` and queues or uploads it
+ * marked `INTERRUPTED` via keepalive sync, async gzip checkpoint, or idle scheduled upload.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {{ keepalive?: boolean, schedule?: boolean, asyncGzip?: boolean }} [opts] Checkpoint transport mode.
+ */
 export function checkpointActiveRun(b, { keepalive = false, schedule = false, asyncGzip = false } = {}) {
   const { isActiveLiveRun, replayCloud, refs } = b;
   if (!isActiveLiveRun()) return;
@@ -165,20 +227,29 @@ export function checkpointActiveRun(b, { keepalive = false, schedule = false, as
   else replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS, keepalive });
 }
 
+/**
+ * Builds the lazy My Replays history modal wired to local `replayRecorder` summaries,
+ * `replayCloud` outbox/API actions, and `commandBus` playback/export commands.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {Record<string, any>} replayMenuActions Replay session actions controller.
+ * @param {typeof createLazyReplaysModal} [createModal] Optional modal factory override for tests.
+ * @returns {ReturnType<typeof createLazyReplaysModal>} Lazy replay history modal handle.
+ */
 export function buildReplaysModal(b, replayMenuActions, createModal = createLazyReplaysModal) {
   const { audio, replayCloud, commandBus, settings, refs } = b;
   const modal = createModal({
     sound: audio,
-    listReplays: (o) => replayCloud.listMyReplays(o),
+    listReplays: (/** @type {any} */ o) => replayCloud.listMyReplays(o),
     getLocalReplay: () => refs.replayRecorder?.readLastReplaySummary?.() ?? null,
-    flushOutbox: (o) => replayCloud.flushOutbox(o),
+    flushOutbox: (/** @type {any} */ o) => replayCloud.flushOutbox(o),
     isCloudEnabled: () => settings.replayCloud !== false,
-    onPlayReplay: (row) => {
+    onPlayReplay: (/** @type {any} */ row) => {
       if (row.local) return (modal.close({ restoreFocus: false }), commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
       commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
     },
-    onDownloadReplay: (row) => {
+    onDownloadReplay: (/** @type {any} */ row) => {
       if (row.local) return commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
       const pb = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
       replayMenuActions.downloadCloudRow(row, pb).catch(() => {});
@@ -187,7 +258,7 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       const payload = await refs.replayRecorder?.readLastReplayForUpload?.();
       return payload ? replayCloud.uploadNow({ ...payload, bypassAutoCheck: true }) : { ok: false };
     },
-    onDeleteReplay: async (row) => {
+    onDeleteReplay: async (/** @type {any} */ row) => {
       const ls = await refs.replayRecorder?.readLastReplaySummary?.().catch(() => null);
       const same =
         ls &&
@@ -202,11 +273,19 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       return row.local ? { ok: true, localOnly: true } : replayCloud.deleteReplay(row.id);
     },
     onOpenImport: () => (modal.close({ restoreFocus: false }), refs.uiShell.openImportPicker?.()),
-    onCountChange: (c) => refs.uiShell.syncCloudBadge?.(c),
+    onCountChange: (/** @type {number} */ c) => refs.uiShell.syncCloudBadge?.(c),
   });
   return modal;
 }
 
+/**
+ * Returns an async mounter that disposes any existing replay bar, lazy-loads `ui/replayBar.js`,
+ * and attaches the new bar onto `b.refs.uiShell`.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {() => Promise<any>} [loadBar] Optional dynamic import override for tests.
+ * @returns {(onRestart: () => void, controller?: any) => Promise<any>} Async replay bar mounter.
+ */
 export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBar.js')) {
   const { state, audio, settingsStore, commandBus, refs } = b;
   return async (onRestart, controller = null) => {
@@ -221,6 +300,13 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
   };
 }
 
+/**
+ * Instantiates the lazy `sessionTelemetry` and `replayCloud` adapters, linking cloud sync
+ * status badges and subscribing to `settingsStore` UI changes to flush the outbox when enabled.
+ *
+ * @param {Record<string, any>} opts Boot state, settings, graphics, audio, splash, and preloaded modules.
+ * @returns {{ isActiveLiveRun: () => boolean, replayCloud: ReturnType<typeof createLazyReplayCloud> }} Active-run predicate and lazy cloud client.
+ */
 export function createTelemetryAndCloud(opts) {
   const { state, settings, settingsStore, gfx, audio, splash, urlParams, refs, getVersionInfo } = opts;
   const { telemetryMod, replayCloudMod } = opts;
@@ -240,7 +326,7 @@ export function createTelemetryAndCloud(opts) {
       urlParams,
       getUploadContext: () => refs.telemetry?.getUploadContext?.() ?? null,
       getActiveRunId: () => (isActiveLiveRun() ? refs.replayRecorder?.getStatus?.().runId || '' : ''),
-      onSyncStatusChange: (st) => {
+      onSyncStatusChange: (/** @type {any} */ st) => {
         refs.uiShell?.syncCloudStatus?.(st);
         if (st.status === 'synced' || st.status === 'queued') {
           replayCloud
@@ -259,6 +345,14 @@ export function createTelemetryAndCloud(opts) {
   return { isActiveLiveRun, replayCloud };
 }
 
+/**
+ * Wires the main `createGameLoop`, `createReplayController`, periodic interrupted-run checkpointing,
+ * and the lazy `ensureReplayRecorder` initializer onto `b.refs`.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {(opts?: any) => any} rawStartMission Unwrapped mission starter for deterministic replay resets.
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ */
 export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
   const { state, kin, keys, gfx, world, sim, settings, audio, sessionFsm, outboxConsumer, refs } = b;
   const { endScreen, sectorBanner, comms, tickInputQueue } = b;
@@ -269,18 +363,18 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
   };
   const loopCfg = { state, kin, ...world, ...gfx, sim, hud: refs.hud, settings };
   Object.assign(loopCfg, {
-    pollInputs: (dt) => (refs.gamepad.poll(dt), refs.photo.stepKeyboardOrbit(keys, dt)),
+    pollInputs: (/** @type {number} */ dt) => (refs.gamepad.poll(dt), refs.photo.stepKeyboardOrbit(keys, dt)),
     onPhysicsTick: () => (
       refs.dbg.refs.analysis?.recordTick(),
       refs.dbg.refs.debugClock?.recordFrame(),
       maybePeriodicCheckpoint()
     ),
-    onAfterPhysics: (dt) => {
+    onAfterPhysics: (/** @type {number} */ dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
       refs.dbg.refs.reveal?.tick(dt);
     },
-    onAfterInterpolate: (z) => {
+    onAfterInterpolate: (/** @type {number} */ z) => {
       const r = refs.dbg.refs;
       r.st4d?.update(z);
       r.shadowDebugger?.update();
@@ -291,11 +385,12 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       r.reveal?.render();
       refs.replayBar?.render();
     },
-    onPostRender: (rend) => (
+    onPostRender: (/** @type {any} */ rend) => (
       refs.dbg.refs.shadowDebugger?.renderOverlay(rend),
       gfx.shipReflections?.renderDebugOverlay?.(rend)
     ),
-    onFrameTelemetry: (rawDtMs, stats) => refs.telemetry?.recordFrame(rawDtMs, stats),
+    onFrameTelemetry: (/** @type {number} */ rawDtMs, /** @type {any} */ stats) =>
+      refs.telemetry?.recordFrame(rawDtMs, stats),
     isPaused: () => refs.pauseMenu.isPaused(),
     isModalSuspended: () => Boolean(refs.uiShell?.isModalOpen?.()),
     isSecondaryActive: () => Boolean(refs.uiShell?.isSecondaryStageActive?.()),
@@ -313,10 +408,11 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
     preloadAudioScores: () => audio.ensureAllScores(),
-    setSilentSeek: (a) => audio.setSilentSeek(a),
-    onAudioResync: (t) => audio.resyncBgm(t),
+    setSilentSeek: (/** @type {boolean} */ a) => audio.setSilentSeek(a),
+    onAudioResync: (/** @type {number} */ t) => audio.resyncBgm(t),
     getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
-    restoreBgmLogicalSnapshot: (s, t) => audio.restoreBgmLogicalSnapshot(s, t),
+    restoreBgmLogicalSnapshot: (/** @type {any} */ s, /** @type {number} */ t) =>
+      audio.restoreBgmLogicalSnapshot(s, t),
     onCutSeeked: () => {
       endScreen.hide();
       clearVeil(sectorBanner);
@@ -330,14 +426,15 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
   refs.replay = (deps.createReplayController || createReplayController)({
     ...shared,
     startMissionImpl: rawStartMission,
-    setBeforePhysicsStep: (fn) => refs.loop.setBeforePhysicsStep?.(fn),
-    onReplayChange: ({ active, replayUrl }) => {
+    setBeforePhysicsStep: (/** @type {any} */ fn) => refs.loop.setBeforePhysicsStep?.(fn),
+    onReplayChange: (/** @type {{ active: boolean, replayUrl?: string | null }} */ { active, replayUrl }) => {
       if (active) refs.replayRecorder?.stop?.();
       refs.dbg.refs.analysis?.reset();
       if (refs.dbg.refs.analysis?.isEnabled() && active && replayUrl)
         refs.dbg.refs.analysis.loadTraceForReplayUrl(replayUrl);
     },
   });
+  /** @type {Promise<any> | null} */
   let recPromise = null;
   refs.ensureReplayRecorder = () => {
     if (refs.replayRecorder) return Promise.resolve(refs.replayRecorder);

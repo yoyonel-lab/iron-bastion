@@ -1,4 +1,9 @@
 // @ts-check
+/**
+ * @typedef {{ browser: string, browserVersion: string }} BrowserInfo
+ * @typedef {{ platform: string, platformVersion: string }} PlatformInfo
+ */
+
 const IOS_MODEL_MAP = Object.freeze({
   '440x956@3': 'iPhone 16 Pro Max',
   '402x874@3': 'iPhone 16 Pro',
@@ -22,6 +27,14 @@ const BROWSER_REGEXES = Object.freeze([
   ['Safari', /Version\/(\d+(?:\.\d+)?).*Safari/i],
 ]);
 
+/**
+ * Extracts browser name and major.minor version from a User-Agent string.
+ * Disambiguates Brave from Chrome via `nav.brave` or masked `'Brave'` WebGL renderer string.
+ * @param {unknown} ua `navigator.userAgent` string.
+ * @param {import('./types.js').NavigatorExtended | null} [nav=null] Optional Navigator object for `nav.brave` check.
+ * @param {string} [gpuRenderer=''] Optional unmasked/masked WebGL `RENDERER` string.
+ * @returns {BrowserInfo} Detected browser name (`'unknown'` when `ua` is empty) and version string.
+ */
 export function parseBrowserInfo(ua, nav = null, gpuRenderer = '') {
   const s = typeof ua === 'string' ? ua : '';
   const isBrave = Boolean(nav?.brave) || gpuRenderer === 'Brave';
@@ -43,6 +56,11 @@ const PLATFORM_RULES = [
   ['Linux', null, /Linux/i, false],
 ];
 
+/**
+ * Extracts OS platform name and normalized dot-separated version from a User-Agent string.
+ * @param {unknown} ua `navigator.userAgent` string.
+ * @returns {PlatformInfo} OS name (`Android`, `iOS`, `Windows`, `macOS`, `Linux`, `Other`, or `unknown`) and version.
+ */
 export function parsePlatformInfo(ua) {
   const s = typeof ua === 'string' ? ua : '';
   if (!s) return { platform: 'unknown', platformVersion: '' };
@@ -54,6 +72,15 @@ export function parsePlatformInfo(ua) {
   return { platform: 'Other', platformVersion: '' };
 }
 
+/**
+ * Infers an approximate Apple iOS device model from CSS logical screen dimensions and DPR.
+ * Orientation-independent (`min x max`); returns `''` on non-iOS platforms or non-positive sizes.
+ * @param {number} screenW `screen.width` in CSS pixels.
+ * @param {number} screenH `screen.height` in CSS pixels.
+ * @param {number} dpr `window.devicePixelRatio`.
+ * @param {string} platform Parsed OS platform name (only `'iOS'` is matched).
+ * @returns {string} Known iPhone model label, generic `'iPad'/'iPhone (WxH@Nx)'` string, or `''`.
+ */
 export function inferAppleDeviceModel(screenW, screenH, dpr, platform) {
   if (platform !== 'iOS') return '';
   const lo = Math.round(Math.min(screenW || 0, screenH || 0));
@@ -63,6 +90,13 @@ export function inferAppleDeviceModel(screenW, screenH, dpr, platform) {
   return IOS_MODEL_MAP[`${lo}x${hi}@${sc}`] || `${lo >= 744 ? 'iPad' : 'iPhone'} (${lo}x${hi}@${sc}x)`;
 }
 
+/**
+ * Formats User-Agent Client Hints CPU architecture and bitness into canonical tokens
+ * (`'arm64'`, `'x86_64'`, or `'<arch>_<bitness>'`).
+ * @param {unknown} arch Client Hints `architecture` value (e.g. `'arm'`, `'x86'`).
+ * @param {unknown} bitness Client Hints `bitness` value (e.g. `'64'`, `'32'`).
+ * @returns {string} Normalized architecture string, or `''` when `arch` is empty.
+ */
 export function formatCpuArch(arch, bitness) {
   const a = typeof arch === 'string' ? arch.trim().toLowerCase() : '';
   const b = typeof bitness === 'string' ? bitness.trim() : '';

@@ -4,6 +4,8 @@ import { clamp } from '../core/math.js';
 import { BAKED_AO_MIP_LEVELS } from '../core/aoAtlasLayout.js';
 
 const RING_DIRS = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, -1, 1, 1, -1, -1, -1];
+/** Default radial contact AO decal texture resolution (`px`). */
+const DEFAULT_CONTACT_AO_SIZE_PX = 64;
 const toByte = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0);
 function buildTapOffsets(radius) {
   const [r, rd] = [Math.max(1, Math.round(radius)), Math.max(1, Math.round(radius * 0.7071))];
@@ -31,6 +33,13 @@ function sampleRingMod(hf, size, x, h, dx, rows) {
   }
   return sum * 0.125;
 }
+/**
+ * Computes two-ring horizon-based ambient occlusion over a square heightfield.
+ * @param {Float32Array | number[]} hf - Normalized heightfield values in `[0, 1]`.
+ * @param {number} size - Grid width/height in texels.
+ * @param {{ innerRadius?: number, outerRadius?: number, strength?: number, minAo?: number, bias?: number }} [opts]
+ * @returns {Float32Array} Ambient occlusion values in `[minAo, 1]`.
+ */
 export function computeHeightFieldAO(hf, size, opts = {}) {
   const { innerRadius = 2, outerRadius = 5, strength = 2.6, minAo = 0.28, bias = 0.02 } = opts;
   const ao = new Float32Array(size * size);
@@ -70,6 +79,15 @@ const makeDataTex = (data, size, wrap, repeat = 1) => {
   if (repeat !== 1) tex.repeat.set(repeat, repeat);
   return tex;
 };
+/**
+ * Packs AO (`R`), roughness (`G`), metalness (`B`), and height (`A`) fields into a repeating `RGBA8` `DataTexture`.
+ * @param {Float32Array | number[]} aoField - Ambient occlusion field in `[0, 1]`.
+ * @param {Float32Array | number[] | null} roughField - Optional roughness field in `[0, 1]`.
+ * @param {Float32Array | number[] | null} heightField - Optional height field in `[0, 1]`.
+ * @param {number} size - Texture width/height in texels.
+ * @param {{ repeat?: number, defaultRoughness?: number, metalnessByte?: number }} [opts]
+ * @returns {THREE.DataTexture} Mipmapped `RGBA8` ORMH texture (`channel = 0`).
+ */
 export function packOrmhTexture(aoField, roughField, heightField, size, opts = {}) {
   const { repeat = 1, defaultRoughness = 0.72, metalnessByte = 255 } = opts;
   const [count, data, defR] = [size * size, new Uint8Array(size * size * 4), toByte(defaultRoughness)];
@@ -82,7 +100,14 @@ export function packOrmhTexture(aoField, roughField, heightField, size, opts = {
   }
   return Object.assign(makeDataTex(data, size, THREE.RepeatWrapping, repeat), { channel: 0 });
 }
-/** Builds a deterministic 2x2 box-filtered R8 mip chain capped at `maxLevels` (locks WebGL2 texStorage2D levels). */
+/**
+ * Builds a deterministic 2x2 box-filtered R8 mip chain capped at `maxLevels` (locks WebGL2 `texStorage2D` levels).
+ * @param {Uint8Array} data - Base mip level 0 R8 bytes (`w * h`).
+ * @param {number} w - Base width in texels.
+ * @param {number} h - Base height in texels.
+ * @param {number} [maxLevels=BAKED_AO_MIP_LEVELS] - Maximum mipmap levels to generate.
+ * @returns {Array<{ data: Uint8Array, width: number, height: number }>} Mip chain from level 0 upward.
+ */
 export function buildCappedR8Mipmaps(data, w, h, maxLevels = BAKED_AO_MIP_LEVELS) {
   const cap = Math.max(1, Math.floor(maxLevels));
   const mips = [{ data, width: w, height: h }];
@@ -131,6 +156,13 @@ function makeR8DataTex(data, w, h, opts = {}) {
   }
   return tex;
 }
+/**
+ * Packs a normalized scalar heightfield into a single-channel `R8` (`RedFormat`) `DataTexture` with capped mipmaps.
+ * @param {Float32Array | number[] | null} heightField - Normalized height values in `[0, 1]` (fills `128` if null).
+ * @param {number} size - Texture width/height in texels.
+ * @param {{ flipY?: boolean, repeat?: number | THREE.Vector2, mipmaps?: boolean, mipLevels?: number }} [opts]
+ * @returns {THREE.DataTexture} Single-channel R8 height texture.
+ */
 export function packHeightR8Texture(heightField, size, opts = {}) {
   const count = size * size;
   const data = new Uint8Array(count);
@@ -221,7 +253,19 @@ function extractChannelR8(tex, ch, extraOpts = {}) {
     mipLevels: extraOpts.mipLevels,
   });
 }
+/**
+ * Extracts the alpha channel (index `3`) from an RGBA height/ORMH texture into a mipmapped `R8` `DataTexture`.
+ * @param {THREE.Texture | null | undefined} tex - Source RGBA or R8 texture.
+ * @returns {THREE.DataTexture | THREE.Texture | null} Extracted R8 height texture or `null` if unavailable.
+ */
 export const extractHeightR8FromTexture = (tex) => extractChannelR8(tex, 3, { mipmaps: true, mipLevels: 3 });
+
+/**
+ * Extracts the red channel (index `0`) from a baked AO texture into a clamped `R8` `DataTexture` (`flipY = true`, `unpackAlignment = 1`).
+ * @param {THREE.Texture | null | undefined} tex - Source RGBA or R8 texture.
+ * @param {{ mipmaps?: boolean, mipLevels?: number }} [opts] - Mipmap toggle and WebGL2 level cap.
+ * @returns {THREE.DataTexture | THREE.Texture | null} Extracted R8 AO atlas or `null`.
+ */
 export const extractRedR8FromTexture = (tex, { mipmaps = true, mipLevels = BAKED_AO_MIP_LEVELS } = {}) =>
   extractChannelR8(tex, 0, {
     wrapS: THREE.ClampToEdgeWrapping,
@@ -231,6 +275,11 @@ export const extractRedR8FromTexture = (tex, { mipmaps = true, mipLevels = BAKED
     mipLevels: mipmaps ? mipLevels : 0,
     repeat: 1,
   });
+
+/**
+ * Creates a `1x1` pure-white (`255`) `R8` fallback `DataTexture` (`ClampToEdgeWrapping`, no mipmaps).
+ * @returns {THREE.DataTexture} 1x1 white R8 texture.
+ */
 export const createFallbackWhiteR8Texture = () =>
   makeR8DataTex(new Uint8Array([255]), 1, 1, {
     wrapS: THREE.ClampToEdgeWrapping,
@@ -238,10 +287,17 @@ export const createFallbackWhiteR8Texture = () =>
     mipmaps: false,
   });
 
+/** Shared 1x1 white R8 fallback texture bound when no sector baked AO atlas is active. */
 export const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
 FALLBACK_BAKED_AO_R8.userData.bakedAo = true;
 
-/** Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (+0 shader, +0 draw call). */
+/**
+ * Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (`+0` shader, `+0` draw call).
+ * @param {Array<THREE.Material | null | undefined> | null | undefined} materialsList - Target materials.
+ * @param {THREE.Texture | null} atlasTex - Baked AO R8 atlas, or `null` to bind `FALLBACK_BAKED_AO_R8`.
+ * @param {number} [weight] - Blend weight in `[0, 1]` (defaults to `1.0` when `atlasTex` is provided, `0.0` otherwise).
+ * @returns {number} Number of materials updated.
+ */
 export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = atlasTex ? 1.0 : 0.0) {
   let bound = 0;
   const tex = atlasTex || FALLBACK_BAKED_AO_R8;
@@ -256,7 +312,12 @@ export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = at
   return bound;
 }
 
-/** Updates only `uBakedAoWeight` (clamped `[0, 1]`) across bound materials during render-only anti-pop-in ramp. */
+/**
+ * Updates only `uBakedAoWeight` (clamped `[0, 1]`) across bound materials during render-only anti-pop-in ramp.
+ * @param {Array<THREE.Material | null | undefined> | null | undefined} materialsList - Target materials.
+ * @param {number} weight - Target blend weight in `[0, 1]`.
+ * @returns {number} Number of materials updated.
+ */
 export function setBakedAoMaterialsWeight(materialsList, weight) {
   const w = clamp(Number.isFinite(weight) ? weight : 0.0, 0, 1);
   let updated = 0;
@@ -269,11 +330,15 @@ export function setBakedAoMaterialsWeight(materialsList, weight) {
   return updated;
 }
 
-/** Dev/audit guard: verifies every mesh carrying `aAoUv` on a hydrated baked-AO material declares a matching `aoAtlasId`. */
+/**
+ * Dev/audit guard: verifies every mesh carrying `aAoUv` on a hydrated baked-AO material declares a matching `aoAtlasId`.
+ * @param {THREE.Object3D | null | undefined} root - Scene or object subtree root to traverse.
+ * @returns {string[]} List of human-readable mismatch diagnostics (empty when valid).
+ */
 export function validateBakedAoBindings(root) {
   const mismatches = [];
   if (typeof root?.traverse !== 'function') return mismatches;
-  root.traverse((obj) => {
+  root.traverse((/** @type {any} */ obj) => {
     if (!obj.isMesh || !obj.geometry?.attributes?.aAoUv) return;
     const expected = obj.userData?.aoAtlasId || obj.geometry.userData?.aoAtlasId || null;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -292,7 +357,12 @@ export function validateBakedAoBindings(root) {
   });
   return mismatches;
 }
-export function buildRadialContactAoTexture(size = 64) {
+/**
+ * Builds an `RGBA8` radial Gaussian-like contact AO decal texture (white RGB, soft falloff alpha).
+ * @param {number} [size=DEFAULT_CONTACT_AO_SIZE_PX] - Square texture dimension in texels (`px`).
+ * @returns {THREE.DataTexture} Clamped mipmapped contact AO texture.
+ */
+export function buildRadialContactAoTexture(size = DEFAULT_CONTACT_AO_SIZE_PX) {
   const [data, invHalf] = [new Uint8Array(size * size * 4), 2 / (size - 1)];
   for (let y = 0; y < size; y++) {
     const dy = y * invHalf - 1;

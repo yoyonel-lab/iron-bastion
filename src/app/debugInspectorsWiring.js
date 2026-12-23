@@ -1,10 +1,33 @@
+// @ts-check
 import { stepEnemyMotion } from '../gameplay/patterns.js';
 
+/**
+ * @typedef {Object} LazyDebugToolsHandle
+ * @property {Record<string, any>} refs Mutable cache of instantiated debug inspector objects.
+ * @property {() => any} auditVram Runs the VRAM audit synchronously if already loaded, else `null`.
+ * @property {() => Promise<any>} ensureSt4dDebug Lazily loads and instantiates the ST4D spacetime overlay.
+ * @property {() => Promise<any>} ensureAnalysisOverlay Lazily loads and instantiates the replay analysis overlay.
+ * @property {() => Promise<any>} ensureShadowTools Lazily loads DebugClock, ShadowDebugger, and ShadowInspectorPanel.
+ * @property {() => Promise<any>} ensureGiTools Lazily loads GiInspector and GiInspectorPanel.
+ * @property {() => Promise<any>} ensureVramAudit Lazily loads `vramAudit` and executes an immediate audit.
+ * @property {(lvl: number, onExit?: (() => void) | null) => Promise<void>} startRevealMode Launches the boss reveal inspector for sector `lvl`.
+ */
+
+/**
+ * Creates lazy-loading debug tool adapters so heavy inspector UIs, ST4D overlays,
+ * shadow/GI debuggers, and VRAM audit modules stay out of the critical boot bundle.
+ * Deduplicates concurrent `ensure*` calls via an in-flight promise cache.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @returns {LazyDebugToolsHandle} Lazy debug tools handle.
+ */
 export function createLazyDebugTools(b) {
   const { gfx, world, state, kin, keys, sim, settings, settingsStore, audio, outboxConsumer, refs } = b;
   const { scene, renderer, camera, postfx, staticShadows, precomputedGi, contactAo, waterReflections } = gfx;
+  /** @type {Record<string, any>} */
   const dr = { st4d: null, analysis: null, debugClock: null, shadowDebugger: null, shadowInspector: null };
   Object.assign(dr, { giInspector: null, giInspectorPanel: null, reveal: null, auditGpuResources: null });
+  /** @type {Record<string, Promise<any>>} */
   const pending = {};
   const once = (k, ready, load) => () => (ready() ? Promise.resolve(ready()) : (pending[k] ??= load()));
 

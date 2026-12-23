@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SURFACE_HEX } from '../graphics/palette.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
@@ -14,6 +15,16 @@ import {
   oct,
 } from './loft.js';
 
+/**
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {Object} GeoVertAcc
+ * @property {number[]} pos
+ * @property {number[]} norm
+ * @property {number[]} uv
+ */
+
+const DEFAULT_WORLD_SCALE = 0.68;
+
 /** Matches `SHIP_PART_SPECS[id].shaderIdx` for zero-draw-call GPU part masking & scorch shading. */
 export const ARWING_PART_INDEX = Object.freeze({
   core: 0,
@@ -25,6 +36,7 @@ export const ARWING_PART_INDEX = Object.freeze({
   wing_tip_r: 6,
 });
 
+/** Parent assembly mapping used to show charred fracture stubs only on the outermost detached link. */
 export const STUB_PARENTS = Object.freeze({
   gdiff_l: 'core',
   gdiff_r: 'core',
@@ -34,7 +46,7 @@ export const STUB_PARENTS = Object.freeze({
   wing_tip_r: 'wing_inner_r',
 });
 
-// Coupled to rig geometry: nozzle lathe (z=1.96) + thruster petals (z=2.44), excluding swept wing RCS (|x|=2.86).
+/** Local-space mask coupled to rig geometry: nozzle lathe (`z=1.96 m`) + thruster petals (`z=2.44 m`), excluding swept wing RCS (`|x|=2.86 m`). */
 export const ARWING_NOZZLE_MASK = Object.freeze({
   Z_MIN: 1.92,
   Z_MAX: 2.52,
@@ -46,6 +58,12 @@ export const ARWING_NOZZLE_MASK = Object.freeze({
   LIP_Z_MAX: 2.64,
 });
 
+/**
+ * Builds a watertight Z-aligned `LatheGeometry` with closed end-caps (when endpoint radius `> 1e-6`) from interleaved `[radius, y, ...]` pairs.
+ * @param {number[]} flat Interleaved `[radius, y]` points rotated around Z after `+90°` X rotation.
+ * @param {number} seg Radial segments.
+ * @returns {THREE.BufferGeometry}
+ */
 export const toLathe = (flat, seg) => {
   const pts = [];
   for (let i = 0; i < flat.length; i += 2) pts.push(new THREE.Vector2(flat[i], flat[i + 1]));
@@ -76,11 +94,25 @@ export const toLathe = (flat, seg) => {
   return geo.rotateX(Math.PI / 2);
 };
 
+/**
+ * Attaches multiple `Float32BufferAttribute` entries onto `geo`.
+ * @param {THREE.BufferGeometry} geo
+ * @param {Array<[string, number[], number]>} list `[attributeName, flatValues, itemSize]` tuples.
+ * @returns {THREE.BufferGeometry}
+ */
 export const setFloatAttrs = (geo, list) => (
   list.forEach(([k, a, sz]) => geo.setAttribute(k, new THREE.Float32BufferAttribute(a, sz))),
   geo
 );
 
+/**
+ * Appends non-indexed `position`, `normal`, and `uv` vertices of `src` into accumulator `acc`, invoking `onVert(acc)` per vertex.
+ * @template {GeoVertAcc} T
+ * @param {T} acc
+ * @param {THREE.BufferGeometry} src
+ * @param {(acc: T) => void} onVert
+ * @returns {void}
+ */
 export const pushGeoVerts = (acc, src, onVert) => {
   const g = src.index ? src.toNonIndexed() : src;
   const { position: p, normal: n, uv } = g.attributes;
@@ -93,6 +125,20 @@ export const pushGeoVerts = (acc, src, onVert) => {
   if (g !== src) g.dispose();
 };
 
+/**
+ * Appends a collar ring and radial thruster exhaust petals around `(cx, cy, zStart)` into `frameParts` and `slateParts`.
+ * @param {StaticPartEntry[]} frameParts
+ * @param {StaticPartEntry[]} slateParts
+ * @param {number} cx Center X (m).
+ * @param {number} cy Center Y (m).
+ * @param {number} zStart Petal base Z (m).
+ * @param {number} r Ring radius (m).
+ * @param {number} len Petal length (m).
+ * @param {number} count Petal count.
+ * @param {number} pid `aPartId` value.
+ * @param {number} [collarZ=zStart - 0.05] Collar ring center Z (m).
+ * @returns {void}
+ */
 export function appendThrusterPetals(
   frameParts,
   slateParts,
@@ -126,9 +172,16 @@ export function appendThrusterPetals(
   }
 }
 
+/**
+ * Populates the fuselage, nose, spine, intakes, cockpit canopy mesh, and pilot visor into material bucket arrays `B`.
+ * @param {StaticPartEntry[][]} B 7 material bucket arrays matching `[white, blue, slate, yellow, red, frame, cyan]`.
+ * @param {{ glassMat: THREE.Material, plainRedMat: THREE.Material }} mats
+ * @returns {{ canopyMesh: THREE.Mesh, pilotVisor: THREE.Mesh }}
+ */
 export function buildFuselageAndCanopy(B, mats) {
   const [W, , S, Y, R, F, C] = B;
-  for (const [b, spec] of [
+  /** @type {Array<[StaticPartEntry[], string]>} */
+  const centerSpecs = [
     [
       S,
       '-6.05 .01 -.05 -.06 -.07 .34 .34; -5.45 .085 0 -.04 -.08 .36 .38; -4.85 .17 .06 -.02 -.1 .38 .42; -4.3 .25 .13 0 -.13 .4 .44',
@@ -148,8 +201,9 @@ export function buildFuselageAndCanopy(B, mats) {
     [S, '1.72 .48 .38 .05 -.26 .52 .5; 2.36 .41 .32 .04 -.23 .54 .52'],
     [F, '-1.92 .028 .42 .39 .36; -1.05 .032 .77 .74 .71; -.12 .032 .87 .84 .81; .44 .028 .85 .82 .79'],
     [W, '-.68 .13 .62 .52 .42; -.44 .16 .67 .55 .4; -.2 .12 .6 .5 .4'],
-  ])
-    b.push([loft(spec)]);
+  ];
+  for (const [b, spec] of centerSpecs) b.push([loft(spec)]);
+  /** @type {Array<[StaticPartEntry[], string, number, number, number]>} */
   const sideSpecs = [
     [
       W,
@@ -178,6 +232,13 @@ export function buildFuselageAndCanopy(B, mats) {
   };
 }
 
+/**
+ * Populates left/right G-Diffuser blades, laser cannons, side turbines, and animated rudder pivots.
+ * @param {THREE.Group} rollSpinPivot
+ * @param {StaticPartEntry[][]} B
+ * @param {{ plainBlueMat: THREE.Material }} mats
+ * @returns {THREE.Group[]} Left and right rudder control pivots.
+ */
 export function buildGDiffuserBlades(rollSpinPivot, B, mats) {
   const [, BL, SL, , , FR, CY] = B;
   const gBlade = loft(
@@ -229,10 +290,18 @@ export function buildGDiffuserBlades(rollSpinPivot, B, mats) {
   });
 }
 
+/**
+ * Populates cranked main wings, strakes, RCS pods, wingtips, and animated aileron pivots.
+ * @param {THREE.Group} rollSpinPivot
+ * @param {StaticPartEntry[][]} B
+ * @param {{ plainSlateMat: THREE.Material }} mats
+ * @returns {THREE.Group[]} Left and right aileron control pivots.
+ */
 export function buildCrankedMainWings(rollSpinPivot, B, mats) {
   const [W, , S, Y, , F] = B;
   const [rcsC, brkC] = [cyl(0.062, 0.08, 0.052, 10), cyl(0.058, 0.08, 0.11, 10)];
   const strakeGeo = loft('1.05 .03 -.08 -.18 -.26 .45; 2.05 .02 -.09 -.2 -.3 .35; 2.58 .01 -.12 -.19 -.24 .3');
+  /** @type {Array<[StaticPartEntry[], Array<[number, number, number, number, number]>, number]>} */
   const foilStrips = [
     [
       W,
@@ -263,6 +332,7 @@ export function buildCrankedMainWings(rollSpinPivot, B, mats) {
       0,
     ],
   ];
+  /** @type {Array<[StaticPartEntry[], number, number, number, number, number, number, number, number, number, number, number]>} */
   const foils = [
     [F, 1.32, -0.14, 0.65, 1.42, 0.15, 2.18, -0.18, 1.38, 1.04, 0.11, 0],
     [S, 1.46, -0.19, 1.02, 0.86, 0.07, 2.08, -0.22, 1.6, 0.62, 0.052, 0],
@@ -307,13 +377,24 @@ export function buildCrankedMainWings(rollSpinPivot, B, mats) {
   });
 }
 
+/**
+ * Builds hidden charred + glowing ember stubs shown at shear points when wings/G-diffusers detach.
+ * @param {THREE.Group} rollSpinPivot
+ * @param {{ charredStubMat: THREE.Material, stubEmberMat: THREE.Material }} mats
+ * @returns {Record<string, THREE.Group>} Map keyed by part ID (`gdiff_l`, `wing_inner_r`, etc.).
+ */
 export function buildFractureStubs(rollSpinPivot, mats) {
-  const [stubs, stubGeo, emberGeo] = [{}, new THREE.DodecahedronGeometry(0.18, 0), oct(0.095, 0)];
-  for (const [id, x, y, z, sx, sy, sz] of [
+  /** @type {Record<string, THREE.Group>} */
+  const stubs = {};
+  const stubGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  const emberGeo = oct(0.095, 0);
+  /** @type {Array<[string, number, number, number, number, number, number]>} */
+  const stubSpecs = [
     ['gdiff', 0.94, 0.04, 0.35, 1.05, 0.95, 2.4],
     ['wing_inner', 1.22, 0.04, 0.65, 0.8, 0.62, 2.1],
     ['wing_tip', 2.88, 0.06, 2.08, 0.6, 0.4, 1.35],
-  ]) {
+  ];
+  for (const [id, x, y, z, sx, sy, sz] of stubSpecs) {
     for (const s of [-1, 1]) {
       const grp = addGroup(rollSpinPivot, [s * x, y, z]);
       freezeOne(addPart(grp, stubGeo, mats.charredStubMat, null, null, [sx, sy, sz]));
@@ -325,15 +406,23 @@ export function buildFractureStubs(rollSpinPivot, mats) {
   return stubs;
 }
 
-/** Builds pre-centered, world-scaled (0.68x) vertex-colored BufferGeometries for the 6 detachable Arwing assemblies. */
-export function createArwingDebrisGeometries(worldScale = 0.68) {
+/**
+ * Builds pre-centered, world-scaled (`0.68x` default) vertex-colored `BufferGeometry` debris chunks
+ * with baked vertex AO for the 6 detachable Arwing assemblies.
+ * @param {number} [worldScale=0.68]
+ * @returns {Record<string, THREE.BufferGeometry>}
+ */
+export function createArwingDebrisGeometries(worldScale = DEFAULT_WORLD_SCALE) {
   const gBlade = loft(
     '-3.65 .015 -.02 -.05 -.08 .25 .25; -2.45 .16 .34 .02 -.26 .22 .28; -.95 .25 .82 .06 -.5 .2 .24; .55 .24 1.34 .1 -.64 .18 .22; 1.88 .16 1.78 .16 -.34 .16 .24; 2.38 .05 .34 .02 -.1 .25 .35'
   );
   const barrel = cyl(0.042, 0.058, 2.45, 8).rotateX(Math.PI / 2);
+  /** @type {Record<string, THREE.BufferGeometry>} */
   const geos = {};
+  /** @param {import('./loft.js').ColoredPartEntry[]} parts */
   const mk = (parts) => mergeColoredGeometry(parts).scale(worldScale, worldScale, worldScale);
   for (const s of [-1, 1]) {
+    /** @type {[string, import('./loft.js').Vec3Tuple]} */
     const [suf, off] = [s < 0 ? 'l' : 'r', [-s * 1.95, 0, -0.85]];
     geos[`gdiff_${suf}`] = mk([
       [gBlade, SURFACE_HEX.arwingCobalt, [0, 0, 0], [0, 0, -s * 0.22]],
@@ -373,6 +462,11 @@ export function createArwingDebrisGeometries(worldScale = 0.68) {
   return geos;
 }
 
+/**
+ * Merges indexed or non-indexed Arwing hull geometries into a single indexed shell carrying `position`, `normal`, and `aPartId`.
+ * @param {THREE.BufferGeometry[]} geos
+ * @returns {THREE.BufferGeometry}
+ */
 export function mergeConformalShellGeometries(geos) {
   const valid = geos.filter((g) => g?.attributes?.position && g.attributes.normal);
   const tv = valid.reduce((s, g) => s + g.attributes.position.count, 0);

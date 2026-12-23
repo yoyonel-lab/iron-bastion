@@ -11,6 +11,8 @@ import { quantizeMsaaDrsScale } from '../core/gpuBudgets.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
 const KAWASE_BLOOM_GAIN = 1.15;
+const MIN_VIEWPORT_W_PX = 320;
+const MIN_VIEWPORT_H_PX = 180;
 const isSunFlareTier = (s) => Boolean(s) && resolveSunMode(s) >= 2;
 const uVal = (value) => ({ value });
 const uVec4 = (x, y, z, w) => ({ value: new THREE.Vector4(x, y, z, w) });
@@ -19,6 +21,8 @@ const uVec4 = (x, y, z, w) => ({ value: new THREE.Vector4(x, y, z, w) });
  * Detects browser page zoom-out (< 100%) on HiDPI viewports where `innerWidth/Height`
  * exceed the physical CSS screen dimensions while `devicePixelRatio` shrinks proportionally.
  * Returns a factor in `(0, 1]` so numeric `dprCap` stays invariant to zoom-out inflation.
+ * @param {Window | null | undefined} [win=globalThis.window]
+ * @returns {number} Scale factor in `(0, 1]`.
  */
 export function resolveZoomOutScale(win = globalThis.window) {
   const dpr = Number(win?.devicePixelRatio) || 1;
@@ -216,8 +220,47 @@ const makeHdrRt = (w, h, depth, samples) =>
     samples,
   });
 
+/**
+ * Creates the HDR `EffectComposer` post-processing pipeline (`RenderPass` + optional `UnrealBloomPass` or
+ * `KawaseBloomPass` + `CinematicLensShader` with AgX tonemapping, FXAA, roll/RCS air-warp, blast wave, and
+ * WebGL2 `ANY_SAMPLES_PASSED_CONSERVATIVE` sun lens-flare occlusion probe).
+ * Tracks `EXT_disjoint_timer_query_webgl2` per-pass GPU timings and handles `webglcontextlost`/`restored`.
+ * @param {{
+ *   renderer: THREE.WebGLRenderer,
+ *   scene: THREE.Scene,
+ *   camera: any,
+ *   settings: import('../core/types.js').Settings & Record<string, any>,
+ *   isProfilerOpen: () => boolean,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ * }} opts
+ * @returns {{
+ *   render: () => void,
+ *   setCamera: (nextCam: THREE.Camera | null) => void,
+ *   getCamera: () => THREE.Camera,
+ *   buildComposer: () => void,
+ *   resizeRenderer: () => void,
+ *   syncBloomMode: (cfg?: Record<string, any>) => void,
+ *   pollGpuQueries: () => void,
+ *   gpuTimesMs: { scene: number | null, bloom: number | null, grade: number | null },
+ *   setDynamicScale: (resScale: number) => void,
+ *   updateSunFlare: (opts?: Record<string, any>) => void,
+ *   getSunFlareState: () => Record<string, any>,
+ *   getBloomMode: () => string,
+ *   getBloomPass: () => any,
+ *   getCinematicPass: () => ShaderPass | null,
+ *   setAaDebugMode: (mode: number | string) => void,
+ *   getAaDebugMode: () => number,
+ *   getGpuProfile: () => import('../core/types.js').GpuProfile | null,
+ *   getEffectiveMsaa: () => number,
+ *   getHdrRenderTarget: () => THREE.WebGLRenderTarget | null,
+ *   getInternalSize: () => { width: number, height: number },
+ *   getAllocatedSize: () => { width: number, height: number },
+ *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLRenderTarget | null, role: string, usesStencil?: boolean }>,
+ *   dispose: () => void,
+ * }}
+ */
 export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile = null }) {
-  const gl = renderer.getContext();
+  const gl = /** @type {WebGL2RenderingContext} */ (renderer.getContext());
   let timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const sunProbe = createSunOcclusionProbe(gl);
   const gpuTimesMs = { scene: null, bloom: null, grade: null };
@@ -312,6 +355,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   let composer = null;
   let hdrRenderTarget = null;
   let renderPass = null;
+  /** @type {THREE.Camera} */
   let activeCamera = camera;
   let bloomPass = null;
   let bloomOrigSetSize = null;
@@ -408,8 +452,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   function applyDynamicViewport(resScale = settings.resScale) {
     const ceilingPct = getCeilingScalePct();
     const ratio = Math.max(25, Math.min(ceilingPct, Number(resScale) || ceilingPct)) / ceilingPct;
-    activeInternalW = Math.min(activeMaxW, Math.max(320, Math.round(activeMaxW * ratio)));
-    activeInternalH = Math.min(activeMaxH, Math.max(180, Math.round(activeMaxH * ratio)));
+    activeInternalW = Math.min(activeMaxW, Math.max(MIN_VIEWPORT_W_PX, Math.round(activeMaxW * ratio)));
+    activeInternalH = Math.min(activeMaxH, Math.max(MIN_VIEWPORT_H_PX, Math.round(activeMaxH * ratio)));
     const uvX = activeInternalW / Math.max(1, activeMaxW);
     const uvY = activeInternalH / Math.max(1, activeMaxH);
 
@@ -443,8 +487,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   function resizeRenderer() {
     activeMsaaScaleBucket = isMsaaActive() ? quantizeMsaaDrsScale(settings.resScale) : null;
     const ceilDpr = getCeilingDpr();
-    activeMaxW = Math.max(320, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = Math.max(180, Math.round(window.innerHeight * ceilDpr));
+    activeMaxW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * ceilDpr));
+    activeMaxH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * ceilDpr));
     camera.aspect = window.innerWidth / window.innerHeight;
     if (camera.userData?._appliedFocal !== undefined && typeof camera.setFocalLength === 'function') {
       camera.setFocalLength(camera.userData._appliedFocal);
@@ -482,8 +526,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   function buildComposer() {
     const ceilDpr = getCeilingDpr();
-    activeMaxW = activeInternalW = Math.max(320, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = activeInternalH = Math.max(180, Math.round(window.innerHeight * ceilDpr));
+    activeMaxW = activeInternalW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * ceilDpr));
+    activeMaxH = activeInternalH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * ceilDpr));
     disposeComposerPasses();
 
     hdrRenderTarget = makeHdrRt(activeMaxW, activeMaxH, true, resolveEffectiveMsaaSamples(settings, gpuProfile));
@@ -546,7 +590,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     getBloomPass: () => kawaseBloom || bloomPass || noopBloomStub,
     getCinematicPass: () => cinematicPass,
     setAaDebugMode: (mode) => {
-      aaDebugMode = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+      aaDebugMode = Math.max(0, Math.min(3, Number.parseInt(/** @type {string} */ (mode), 10) || 0));
       if (cinematicPass?.uniforms?.uFxaaMode) cinematicPass.uniforms.uFxaaMode.value = resolveFxaaModeValue();
     },
     getAaDebugMode: () => aaDebugMode,

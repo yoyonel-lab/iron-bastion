@@ -1,3 +1,4 @@
+// @ts-check
 import { ARWING_LIVERIES, SHIP_TACTICAL_SWATCHES } from '../core/arwingLiveries.js';
 import { KEY_BINDING_SPECS, formatKeyCode } from '../core/keyboardLayout.js';
 import { buildGamepadSvg, renderGamepadCompatGrid } from './controlsDiagrams.js';
@@ -8,6 +9,8 @@ import {
   SHIP_COLOR_ZONES,
   SHIP_HSL_SLIDERS,
 } from './settingsSchema.js';
+
+const PERCENT_SCALE = 100;
 
 const mk = (doc, tag, cls = '', text = '', attrs = null) => {
   const n = doc.createElement(tag);
@@ -350,40 +353,65 @@ function renderSpecialItem(doc, item) {
   return item.liveries ? renderLiveries(doc) : renderShipColors(doc);
 }
 
+/**
+ * Updates a paired input/select value element and its formatted readout label element.
+ * @param {string} ctrlId Control element id.
+ * @param {string} valId Readout element id.
+ * @param {string|number} value Raw control value.
+ * @param {string} label Formatted display label (also written to `aria-valuetext` when `isRange` is true).
+ * @param {boolean} [isRange=false] Whether the control is a range slider needing `aria-valuetext`.
+ * @returns {void}
+ */
 export function setControlPair(ctrlId, valId, value, label, isRange = false) {
-  const ctrl = document.getElementById(ctrlId);
+  const ctrl = /** @type {HTMLInputElement|HTMLSelectElement|null} */ (document.getElementById(ctrlId));
   if (ctrl) {
-    ctrl.value = value;
+    ctrl.value = String(value);
     if (isRange) ctrl.setAttribute?.('aria-valuetext', String(label));
   }
   const lbl = document.getElementById(valId);
   if (lbl) lbl.textContent = label;
 }
 
+/**
+ * Resolves the `<label for="...">` text for a settings control, falling back to `fallback`.
+ * @param {string} id Target control element id.
+ * @param {string} fallback Fallback label string.
+ * @returns {string}
+ */
 export function getControlLabel(id, fallback) {
   const lbl = typeof document.querySelector === 'function' ? document.querySelector(`label[for="${id}"]`) : null;
   return lbl?.textContent?.trim() || fallback;
 }
 
+/**
+ * Synchronizes CSS `--slider-pct` fill variables across all `.d1-slider` wrappers.
+ * @returns {void}
+ */
 export function syncD1Sliders() {
-  for (const wrap of document.querySelectorAll('.d1-slider')) {
-    const input = wrap.querySelector('input[type="range"]');
+  for (const wrap of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.d1-slider'))) {
+    const input = /** @type {HTMLInputElement|null} */ (wrap.querySelector('input[type="range"]'));
     if (!input) continue;
     const [min, max, val] = [
       Number.parseFloat(input.min),
       Number.parseFloat(input.max),
       Number.parseFloat(input.value),
     ];
-    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    const pct = max > min ? Math.max(0, Math.min(PERCENT_SCALE, ((val - min) / (max - min)) * PERCENT_SCALE)) : 0;
     wrap.style.setProperty('--slider-pct', `${pct.toFixed(1)}%`);
   }
 }
 
-/** Populates `[data-settings-mount]` slots in `index.html` in-place via pure DOM nodes. */
+/**
+ * Populates `[data-settings-mount]` slots in `index.html` in-place via pure DOM nodes.
+ * @param {Document} [doc=globalThis.document] DOM document.
+ * @returns {number} Number of mounted section slots.
+ */
 export function mountSettingsDom(doc = globalThis.document) {
   if (!doc?.querySelectorAll || typeof doc.createElement !== 'function') return 0;
   let mounted = 0;
-  for (const slot of Array.from(doc.querySelectorAll('[data-settings-mount]'))) {
+  for (const slot of Array.from(
+    /** @type {Iterable<HTMLElement>} */ (doc.querySelectorAll('[data-settings-mount]'))
+  )) {
     const items = SETTINGS_SECTIONS[slot.dataset?.settingsMount];
     const parent = slot.parentNode;
     if (!items || !parent) continue;

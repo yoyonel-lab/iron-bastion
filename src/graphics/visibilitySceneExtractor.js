@@ -1,26 +1,42 @@
 // @ts-check
+/**
+ * Extracts world-space target triangles and a strict-opaque occluder BVH from sector scenery,
+ * backdrops, and bosses for offline/CI visibility and dead-geometry auditing.
+ *
+ * @module graphics/visibilitySceneExtractor
+ */
+
 import * as THREE from 'three';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { buildTriangleBvh, TRI_FLAG_SOLID } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 
+const MIN_OPAQUE_OPACITY = 0.99;
+const DEGENERATE_TRI_AREA2_EPS = 1e-8;
+const DEFAULT_GHOST_MARGIN_M = 55;
+
 const wrapCorridorZ = (z) =>
   ((((z - CORRIDOR_MIN_Z) % CORRIDOR_SPAN) + CORRIDOR_SPAN) % CORRIDOR_SPAN) + CORRIDOR_MIN_Z;
 
-const [_va, _vb, _vc, _e1, _e2, _fn] = Array.from({ length: 6 }, () => new THREE.Vector3());
-const [_mSlot, _mWorld, _mShift, _mInst] = Array.from({ length: 4 }, () => new THREE.Matrix4());
-const _tmpPos = new THREE.Vector3();
+const [_va, _vb, _vc, _e1, _e2, _fn] = Array.from({ length: 6 }, () => /* @__PURE__ */ new THREE.Vector3());
+const [_mSlot, _mWorld, _mShift, _mInst] = Array.from({ length: 4 }, () => /* @__PURE__ */ new THREE.Matrix4());
+const _tmpPos = /* @__PURE__ */ new THREE.Vector3();
 
 /**
  * Strict opaque occluder gate (Issue #202 §2.2): excludes alpha-test foliage, curtains, mist, and water.
  * Note: multi-material meshes are classified using `material[0]` (no mixed opaque+alphaTest meshes exist in S1-S3).
+ *
+ * @param {any} mesh - Candidate Three.js mesh object.
+ * @param {any} [mat=null] - Optional pre-resolved primary material.
+ * @returns {boolean} `true` if the mesh acts as a solid opaque occluder.
  */
 export function isStrictOpaqueOccluderMaterial(mesh, mat = null) {
   if (!mesh?.isMesh || !mesh.geometry?.attributes?.position) return false;
   if (mesh.userData?.shadowCaster === false || mesh.userData?.isParallaxCurtain === true) return false;
   const m = mat ?? (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material);
   if (!m || m.userData?.shadowCaster === false || m.isMeshBasicMaterial || m.isShaderMaterial) return false;
-  if ((m.alphaTest ?? 0) > 0 || m.transparent || (m.opacity !== undefined && m.opacity < 0.99)) return false;
+  if ((m.alphaTest ?? 0) > 0 || m.transparent || (m.opacity !== undefined && m.opacity < MIN_OPAQUE_OPACITY))
+    return false;
   return isOpaqueCasterMaterial({
     isMesh: true,
     geometry: mesh.geometry,
@@ -85,7 +101,7 @@ function appendGeoTriangles(buf, geo, mat4, bounds) {
     _vc.fromBufferAttribute(pos, i2).applyMatrix4(mat4);
     _fn.crossVectors(_e1.subVectors(_vb, _va), _e2.subVectors(_vc, _va));
     const area2 = _fn.length();
-    if (area2 < 1e-8) continue;
+    if (area2 < DEGENERATE_TRI_AREA2_EPS) continue;
     _fn.multiplyScalar(1 / area2);
     buf.v0.push(_va.x, _va.y, _va.z);
     buf.v1.push(_vb.x, _vb.y, _vb.z);
@@ -224,7 +240,31 @@ function extractSceneryList(ctx, sceneryList, isCorridor) {
   }
 }
 
-/** Extracts target entity triangles and strict-opaque occluder BVH for visibility auditing. */
+/**
+ * Extracts target entity triangles and strict-opaque occluder BVH for visibility auditing.
+ *
+ * @param {any} sceneryList - Sector scenery slot list with optional `shadowBatches` and `bossBackdrop`.
+ * @param {{
+ *   level?: number,
+ *   regime?: 'corridor' | 'boss' | string,
+ *   floorY?: number,
+ *   visibleOnly?: boolean,
+ *   includeBackdrop?: boolean,
+ *   includeBoss?: any,
+ *   extraEntities?: Array<{ object3D: THREE.Object3D, entityId: string, kind?: string, isOccluder?: boolean }>,
+ *   includeGhostWraps?: boolean,
+ *   ghostMargin?: number,
+ * }} [opts={}] - Extraction regime and wrap parameters (`m`).
+ * @returns {{
+ *   level: number,
+ *   regime: string,
+ *   floorY: number,
+ *   targetTris: { v0: Float32Array, v1: Float32Array, v2: Float32Array, norm: Float32Array, count: number },
+ *   occluderBvh: ReturnType<typeof buildTriangleBvh>,
+ *   entities: Array<Record<string, any>>,
+ *   stats: { entityCount: number, targetTriangles: number, occluderTriangles: number, nonOccluderEntities: number, bvhNodes: number, buildMs: number },
+ * }} Extracted visibility scene and BVH.
+ */
 export function extractVisibilityScene(sceneryList, opts = {}) {
   const t0 = performance.now();
   const {
@@ -236,7 +276,7 @@ export function extractVisibilityScene(sceneryList, opts = {}) {
     includeBoss = null,
     extraEntities = [],
     includeGhostWraps = regime === 'corridor',
-    ghostMargin = 55,
+    ghostMargin = DEFAULT_GHOST_MARGIN_M,
   } = opts;
   const ctx = {
     level,

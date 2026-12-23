@@ -4,25 +4,49 @@ import { clamp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 
+/** Little-endian magic number `'IBGI'` (`0x49474249`). */
 export const GI_BIN_MAGIC = 0x49474249;
+/** Binary format version for `IBGI` prebaked GI probe archives. */
 export const GI_BIN_VERSION = 2;
+/** Numeric regime ID for Phase 1 scrolling corridor GI volumes. */
 export const GI_REGIME_CORRIDOR = 0;
+/** Numeric regime ID for Phase 2 boss arena GI volumes. */
 export const GI_REGIME_ARENA = 1;
+/** Canonical regime labels indexed by `GI_REGIME_CORRIDOR` / `GI_REGIME_ARENA`. */
 export const GI_REGIME_NAMES = Object.freeze(['corridor', 'arena']);
+/** Fixed `IBGI` file header size (`bytes`). */
 export const GI_BIN_HEADER_BYTES = 24;
+/** Fixed per-sector directory entry size (`bytes`) in `IBGI` v2. */
 export const GI_BIN_ENTRY_BYTES = 80;
+/** Probe lattice X column count across corridor width. */
 export const GI_GRID_NX = 5;
+/** Probe lattice Y height stratum count. */
 export const GI_GRID_NY = 4;
+/** Probe lattice Z adaptive slice count along corridor period. */
 export const GI_GRID_NZ = 32;
+/** Ambient-cube directional face count (`+X, -X, +Y, -Y, +Z, -Z`). */
 export const GI_FACE_COUNT = 6;
+/** Total 3D texture depth layers without wrap padding (`GI_FACE_COUNT * GI_GRID_NZ`). */
 export const GI_VOLUME_LAYERS = GI_FACE_COUNT * GI_GRID_NZ;
+/** 1D slice LUT sample count along canonical Z (`[-310 m, +45 m)`). */
 export const GI_SLICE_LUT_SIZE = 256;
+/** Number of `Uint16` half-float scalars in one slice LUT (`GI_SLICE_LUT_SIZE * 4`). */
 export const GI_SLICE_LUT_U16 = GI_SLICE_LUT_SIZE * 4;
+/** Number of `Uint16` half-float scalars in one 6-face 3D ambient-cube volume. */
 export const GI_VOLUME_U16 = GI_GRID_NX * GI_GRID_NY * GI_VOLUME_LAYERS * 4;
+/** Estimated per-sector GPU texture footprint (`KiB`) for one RGBA16F volume + LUT pair. */
 export const GI_SECTOR_VRAM_KIB = ((GI_VOLUME_U16 + GI_SLICE_LUT_U16) * 2) / 1024;
+/** Default runtime asset URL for prebaked GI sector data. */
 export const GI_PREBAKED_URL = 'assets/gi/sectors.gi.bin';
 const GI_MAX_SECTORS = 64;
 
+/**
+ * SSOT BVH raytracing & multi-bounce baking parameters hashed into `IBGI` `sourceHash`.
+ * @type {Readonly<{
+ *   rays: number, bounceHemiMix: number, bounceGiMix: number, surfaceBounceScale: number,
+ *   emissiveMaxDist: number, emissiveNeeMaxSolidAngle: number, emissiveNeeGain: number, primarySolidOnly: boolean,
+ * }>}
+ */
 export const GI_BAKE_PARAMS = Object.freeze({
   rays: 64,
   bounceHemiMix: 0.35,
@@ -59,16 +83,40 @@ const giProf = (
     zCfg: Object.freeze({ baseW, edgeSig, edgeAmp, midAmp, maxW }),
   });
 
+/**
+ * Curvilinear lattice & adaptive Z-slicing profiles per sector landmark archetype (`oilrig`, `bridge`, `junglearch`).
+ * @type {Readonly<Record<string, Readonly<Record<string, any>>>>}
+ */
 export const SECTOR_GI_PROFILES = Object.freeze({
   oilrig: giProf(1.48, 24.0, 0.5, 4.5, 0.58, 1.4, 20.5, 0.55, 4.8, 9.5, 2.8, 9.0),
   bridge: giProf(1.38, 24.5, 1.0, 4.5, 0.58, 2.0, 18.5, 0.18, 3.2, 6.5, 2.8, 9.0),
   junglearch: giProf(1.32, 22.0, 1.0, 4.5, 0.65, 1.4, 18.5, 0.55, 3.2, 6.5, 2.8, 9.0),
 });
 
+/** Maps level numbers (`1 | 2 | 3`) to `SECTOR_GI_PROFILES` keys. */
 export const LEVEL_GI_PROFILE_KEYS = Object.freeze({ 1: 'oilrig', 2: 'bridge', 3: 'junglearch' });
+
+/**
+ * Resolves the `SECTOR_GI_PROFILES` entry for a given campaign level (`1..3`), defaulting to `'bridge'`.
+ * @param {number} level - Sector level (`1 | 2 | 3`).
+ * @returns {Readonly<Record<string, any>>} Frozen sector GI profile.
+ */
 export const getGiProfileForLevel = (level) => SECTOR_GI_PROFILES[LEVEL_GI_PROFILE_KEYS[level] || 'bridge'];
+
+/**
+ * Normalizes a regime name or numeric ID to `GI_REGIME_CORRIDOR` (`0`) or `GI_REGIME_ARENA` (`1`).
+ * @param {number | string} r - Regime ID or label.
+ * @returns {0 | 1} Normalized regime ID.
+ */
 export const normalizeGiRegimeId = (r) =>
   r === GI_REGIME_ARENA || r === 'arena' ? GI_REGIME_ARENA : GI_REGIME_CORRIDOR;
+
+/**
+ * Formats the composite variant map key `'<level>:<regime>'`.
+ * @param {number} level - Sector level.
+ * @param {number | string} [regime='corridor'] - Regime ID or label.
+ * @returns {string} Variant lookup key.
+ */
 export const giRegimeKey = (level, regime = 'corridor') =>
   `${level}:${GI_REGIME_NAMES[normalizeGiRegimeId(regime)]}`;
 
@@ -84,6 +132,14 @@ const computePayloadFnv1a = (u8, start = GI_BIN_HEADER_BYTES) => {
   return h;
 };
 
+/**
+ * Computes a deterministic 32-bit FNV-1a source hash over bake params, profiles, and canonical sector scenery layouts.
+ * Used by CI freshness checks to verify `assets/gi/sectors.gi.bin` matches current geometry/parameters.
+ * @param {Array<{ level: number, floorY?: number, sceneryList?: any[] }>} sectorSpecs - Sector scenery definitions.
+ * @param {typeof GI_BAKE_PARAMS} [bp=GI_BAKE_PARAMS] - Bake parameters.
+ * @param {typeof SECTOR_GI_PROFILES} [profiles=SECTOR_GI_PROFILES] - Sector curvilinear profiles.
+ * @returns {number} Unsigned 32-bit FNV-1a hash.
+ */
 export function computeGiSourceHash(sectorSpecs, bp = GI_BAKE_PARAMS, profiles = SECTOR_GI_PROFILES) {
   let h = fnvNum(fnvInt(2166136261 >>> 0, GI_BIN_VERSION), ARENA_CLEAR_HALF_X);
   h = fnvInt(h, bp.rays);
@@ -154,6 +210,11 @@ function forEachGiCell(cb) {
   }
 }
 
+/**
+ * Packs Float32 ambient cubes (`[probes * 18]`) into a half-float `Uint16Array` laid out by `[face][iz][iy][ix][rgba]`.
+ * @param {Float32Array} cubes - Source linear RGB ambient cubes (`5 * 4 * 32 * 6 * 3`).
+ * @returns {Uint16Array} Packed `RGBA16F` half-float texels (`GI_VOLUME_U16`).
+ */
 export function packGiVolumeHalfFloat(cubes) {
   const out = new Uint16Array(GI_VOLUME_U16);
   const oneHalf = THREE.DataUtils.toHalfFloat(1.0);
@@ -166,6 +227,11 @@ export function packGiVolumeHalfFloat(cubes) {
   return out;
 }
 
+/**
+ * Unpacks a half-float `RGBA16F` GI volume back into flat Float32 ambient cubes (`[probes * 18]`).
+ * @param {Uint16Array | null | undefined} volHalf - Packed `RGBA16F` volume texels.
+ * @returns {Float32Array} Unpacked linear RGB ambient cubes (`5 * 4 * 32 * 6 * 3`).
+ */
 export function unpackGiVolumeHalfFloatToCubes(volHalf) {
   const out = new Float32Array(GI_GRID_NX * GI_GRID_NY * GI_GRID_NZ * GI_FACE_COUNT * 3);
   if (!volHalf) return out;
@@ -177,12 +243,24 @@ export function unpackGiVolumeHalfFloatToCubes(volHalf) {
   return out;
 }
 
+/**
+ * Packs Float32 curvilinear slice LUT data (`[uZ, cx, deckY, halfW]` × `256`) into IEEE-754 half-float `Uint16Array`.
+ * @param {Float32Array} sliceLutData - Source slice LUT floats (`GI_SLICE_LUT_U16`).
+ * @returns {Uint16Array} Half-float encoded slice LUT (`GI_SLICE_LUT_U16`).
+ */
 export function packGiSliceLutHalfFloat(sliceLutData) {
   const out = new Uint16Array(GI_SLICE_LUT_U16);
   for (let i = 0; i < out.length; i++) out[i] = THREE.DataUtils.toHalfFloat(clamp(sliceLutData[i], -65000, 65000));
   return out;
 }
 
+/**
+ * Encodes baked GI sector variants (1-bounce & 2-bounce half-float volumes + slice LUTs) into an `IBGI` v2 buffer
+ * with FNV-1a payload checksum.
+ * @param {Array<Record<string, any>>} sectors - Baked sector/regime entries.
+ * @param {number} [sourceHash=0] - 32-bit FNV-1a hash from `computeGiSourceHash`.
+ * @returns {Uint8Array} Serialized `IBGI` v2 binary payload.
+ */
 export function encodePrebakedGiBinary(sectors, sourceHash = 0) {
   const count = sectors.length;
   const lutBytes = GI_SLICE_LUT_U16 * 2;
@@ -290,6 +368,18 @@ function validateIbgiHeader(dv, buf, byteOffset, byteLength) {
   return { version, count, headerAndTable, sourceHash };
 }
 
+/**
+ * Parses and validates an `IBGI` v2 binary buffer (magic, version, bounds, and optional FNV-1a payload checksum)
+ * into zero-copy `Uint16Array` views indexed by `sectors` (level) and `variants` (`'<level>:<regime>'`).
+ * @param {ArrayBuffer | ArrayBufferView} input - Raw `IBGI` payload.
+ * @returns {{
+ *   version: number,
+ *   sourceHash: number,
+ *   byteLength: number,
+ *   sectors: Map<number, Record<string, any>>,
+ *   variants: Map<string, Record<string, any>>,
+ * }} Parsed GI archive descriptor.
+ */
 export function parsePrebakedGiBinary(input) {
   const isAB = input instanceof ArrayBuffer;
   const buf = isAB ? input : input?.buffer;
@@ -312,6 +402,11 @@ export function parsePrebakedGiBinary(input) {
   return { version, sourceHash, byteLength, sectors, variants };
 }
 
+/**
+ * Wraps a world Z coordinate (`m`) periodically into the canonical corridor interval `[CORRIDOR_MIN_Z, CORRIDOR_MAX_Z)`.
+ * @param {number} z - Unwrapped Z coordinate (`m`).
+ * @returns {number} Canonical wrapped Z (`m`).
+ */
 export const wrapCorridorZ = (z) =>
   ((((z - CORRIDOR_MIN_Z) % CORRIDOR_SPAN) + CORRIDOR_SPAN) % CORRIDOR_SPAN) + CORRIDOR_MIN_Z;
 
@@ -359,6 +454,17 @@ function sampleVolumeFaceHalf(volHalf, face, iz, fx, fy) {
   );
 }
 
+/**
+ * CPU reference mirror of GPU `evalPrecomputedGi` GLSL: evaluates trilinearly interpolated curvilinear half-float GI
+ * irradiance `[r, g, b]` at `worldPos` along `worldNormal`.
+ * @param {Record<string, any>} sectorEntry - Parsed `IBGI` sector entry.
+ * @param {number} bounces - Bounce count (`1` or `2`).
+ * @param {readonly number[]} worldPos - Query world position `[x, y, z]` (`m`).
+ * @param {readonly number[]} worldNormal - Query world normal `[nx, ny, nz]`.
+ * @param {number} [scrollZ=0] - Active GI anchor Z offset (`m`).
+ * @param {number} [floorY=0] - Active sector floor elevation (`m`).
+ * @returns {number[]} Linear RGB indirect irradiance `[r, g, b]`.
+ */
 export function evalCpuCurvilinearGiHalf(sectorEntry, bounces, worldPos, worldNormal, scrollZ = 0, floorY = 0) {
   const volHalf = bounces >= 2 ? sectorEntry?.vol2bHalf : sectorEntry?.vol1bHalf;
   if (!sectorEntry?.sliceLutHalf || !volHalf) return [0, 0, 0];

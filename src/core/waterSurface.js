@@ -2,9 +2,14 @@
 import { clamp } from './math.js';
 
 const TWO_PI = Math.PI * 2;
+const WAKE_MIN_SPEED = 4;
 const wave = (dx, dz, k, amp1, amp2, speed, horizRatio) =>
   Object.freeze({ dx, dz, k, amp1, amp2, speed, horizRatio });
 
+/**
+ * Shared CPU/shader ocean swell specification (4 directional wave harmonics, radial fade distances in meters).
+ * @readonly
+ */
 export const WATER_SWELL_SPEC = Object.freeze({
   fadeStartMeters: 145.0,
   fadeEndMeters: 275.0,
@@ -24,6 +29,14 @@ const wrapPhaseRad = (v) => {
   return r < 0 ? r + TWO_PI : r;
 };
 
+/**
+ * Evaluates the smooth radial ocean swell attenuation mask in `[0, 1]` around `(0, focusZ)`,
+ * fading to `0` at `fadeEndMeters` and suppressed linearly by `jungleMix`.
+ * @param {number} wx World X coordinate (meters).
+ * @param {number} [wzLocal=0] Camera-local Z coordinate (meters).
+ * @param {number} [jungleMix=0] Sector-3 jungle blend factor in `[0, 1]`.
+ * @returns {number}
+ */
 export function evalWaterSwellFade(wx, wzLocal = 0, jungleMix = 0) {
   const jMask = clamp(1 - (jungleMix || 0), 0, 1);
   if (jMask <= 0.0001) return 0;
@@ -37,6 +50,20 @@ export function evalWaterSwellFade(wx, wzLocal = 0, jungleMix = 0) {
   return jMask * (1 - t * t * (3 - 2 * t));
 }
 
+/**
+ * Samples the 4-wave ocean swell displacement (`dx, dy, dz` in meters), surface slopes (`slopeX, slopeZ`),
+ * and normalized whitecap crest intensity (`crest` in `[0, 1]`).
+ * Defaults `out` to a shared module scratch object (0-GC, non-reentrant across back-to-back calls).
+ * @param {number} wx World X coordinate (meters).
+ * @param {number} wzWorld World Z coordinate including scroll (meters).
+ * @param {number} [swellTime=0] Elapsed swell clock (seconds).
+ * @param {number} [biomeMix=0] Sector-1/2 wave amplitude interpolation factor in `[0, 1]`.
+ * @param {number} [jungleMix=0] Sector-3 jungle suppression factor in `[0, 1]`.
+ * @param {number} [wzLocal=0] Unscrolled local Z coordinate (meters).
+ * @param {{ dx: number, dy: number, dz: number, slopeX: number, slopeZ: number, crest: number }} [out] Mutable output struct.
+ * @param {number} [heightScale=1.0] Amplitude scale clamped to `[0, 2.5]`.
+ * @returns {{ dx: number, dy: number, dz: number, slopeX: number, slopeZ: number, crest: number }}
+ */
 export function sampleWaterSwell(
   wx,
   wzWorld,
@@ -88,6 +115,11 @@ export function sampleWaterSwell(
 }
 
 const _boundsScratch = { center: 0, halfWidth: 15.5 };
+
+/**
+ * Sector-3 Amazon river meandering centerline frequencies (rad/m) and half-width parameters (meters).
+ * @readonly
+ */
 export const AMAZON_RIVER_SPEC = Object.freeze({
   sinFreq: 0.014,
   sinAmp: 7.5,
@@ -98,6 +130,13 @@ export const AMAZON_RIVER_SPEC = Object.freeze({
   widthFreq: 0.043,
 });
 
+/**
+ * Evaluates the Amazon river centerline X (`center`) and `halfWidth` (meters) at world `zWorld`.
+ * Defaults `out` to a shared module scratch object (0-GC, non-reentrant).
+ * @param {number} zWorld World Z coordinate (meters).
+ * @param {{ center: number, halfWidth: number }} [out] Mutable output struct.
+ * @returns {{ center: number, halfWidth: number }}
+ */
 export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
   const R = AMAZON_RIVER_SPEC;
   out.center = Math.sin(zWorld * R.sinFreq) * R.sinAmp + Math.cos(zWorld * R.cosFreq) * R.cosAmp;
@@ -105,6 +144,15 @@ export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
   return out;
 }
 
+/**
+ * Returns `[0..1]` water coverage at `(x, zWorld)`: `1` in open ocean (S1/S2) or river channel,
+ * smoothly blending to `0` on S3 jungle riverbanks.
+ * @param {number} x World X coordinate (meters).
+ * @param {number} zWorld World Z coordinate (meters).
+ * @param {number} [level=1] 1-based sector index (`3` forces river mask).
+ * @param {number} [jungleMix=0] Jungle biome transition blend in `[0, 1]`.
+ * @returns {number}
+ */
 export function getWaterSurfaceFactor(x, zWorld, level = 1, jungleMix = 0) {
   const jMix = level === 3 ? Math.max(jungleMix, 1) : clamp(jungleMix, 0, 1);
   if (jMix <= 0.001) return 1;
@@ -113,6 +161,15 @@ export function getWaterSurfaceFactor(x, zWorld, level = 1, jungleMix = 0) {
   return 1 - jMix + jMix * (1 - t * t * (3 - 2 * t));
 }
 
+/**
+ * Returns `true` if `(x, zWorld)` lies over open water (or inside the S3 river channel inset by `margin` meters).
+ * @param {number} x World X coordinate (meters).
+ * @param {number} zWorld World Z coordinate (meters).
+ * @param {number} [level=1] 1-based sector index.
+ * @param {number} [jungleMix=0] Jungle biome blend in `[0, 1]`.
+ * @param {number} [margin=0.6] Inward riverbank safety margin (meters).
+ * @returns {boolean}
+ */
 export function isOverWater(x, zWorld, level = 1, jungleMix = 0, margin = 0.6) {
   if (level !== 3 && jungleMix <= 0.35) return true;
   const { center, halfWidth } = getAmazonRiverBounds(zWorld, _boundsScratch);
@@ -120,6 +177,11 @@ export function isOverWater(x, zWorld, level = 1, jungleMix = 0, margin = 0.6) {
 }
 
 const _splashProfileScratch = { width: 1, height: 1 };
+
+/**
+ * Dimensionless shape constants governing water-impact splash column and expanding surface ring curves.
+ * @readonly
+ */
 export const SPLASH_ENVELOPE = Object.freeze({
   colSpreadBase: 0.65,
   colSpreadGrow: 0.55,
@@ -134,6 +196,15 @@ export const SPLASH_ENVELOPE = Object.freeze({
   ringPow: 0.58,
 });
 
+/**
+ * Computes peak splash plume `{ width, height }` (meters) from impactor radius, vertical speed, and density.
+ * Defaults `out` to a shared module scratch object (0-GC, non-reentrant).
+ * @param {number} [objRadius=1.5] Impactor radius (meters, clamped `[0.2, 22.0]`).
+ * @param {number} [impactVy=16.0] Vertical impact speed (m/s).
+ * @param {number} [densityMul=1.0] Material/water density multiplier (clamped `[0.5, 1.8]`).
+ * @param {{ width: number, height: number }} [out] Mutable output struct.
+ * @returns {{ width: number, height: number }}
+ */
 export function computeSplashProfile(
   objRadius = 1.5,
   impactVy = 16.0,
@@ -150,6 +221,18 @@ export function computeSplashProfile(
 
 const _liveEnvScratch = { colRadius: 0, colHeight: 0, ringRadius: 0, colAlive: false, ringAlive: false };
 
+/**
+ * Evaluates instantaneous splash plume dimensions (`colRadius`, `colHeight`, `ringRadius` in meters)
+ * and liveness flags at elapsed `age` (seconds).
+ * Defaults `out` to a shared module scratch object (0-GC, non-reentrant).
+ * @param {number} age Elapsed time since water impact (seconds).
+ * @param {number} colLife Plume column lifetime (seconds, floored at `0.1`).
+ * @param {number} ringLife Surface ring lifetime (seconds, floored at `0.1`).
+ * @param {number} widthScale Peak plume width scale (meters).
+ * @param {number} heightScale Peak plume height scale (meters).
+ * @param {{ colRadius: number, colHeight: number, ringRadius: number, colAlive: boolean, ringAlive: boolean }} [out] Mutable output struct.
+ * @returns {{ colRadius: number, colHeight: number, ringRadius: number, colAlive: boolean, ringAlive: boolean }}
+ */
 export function evalSplashLiveEnvelope(age, colLife, ringLife, widthScale, heightScale, out = _liveEnvScratch) {
   const safeAge = Math.max(0, age || 0);
   const cLife = Math.max(0.1, colLife || 0.8);
@@ -172,12 +255,19 @@ export function evalSplashLiveEnvelope(age, colLife, ringLife, widthScale, heigh
 
 const _wakeSpeedScratch = { ratio: 0, intensity: 0, widthMul: 0, heightMul: 0, lengthMul: 0 };
 
+/**
+ * Computes water-wake scaling factors from craft `forwardSpeed` (m/s), returning zeros at or below `4` m/s.
+ * Defaults `out` to a shared module scratch object (0-GC, non-reentrant).
+ * @param {number} [forwardSpeed=0] Forward airspeed over water (m/s).
+ * @param {{ ratio: number, intensity: number, widthMul: number, heightMul: number, lengthMul: number }} [out] Mutable output struct.
+ * @returns {{ ratio: number, intensity: number, widthMul: number, heightMul: number, lengthMul: number }}
+ */
 export function computeWakeSpeedProfile(forwardSpeed = 0, out = _wakeSpeedScratch) {
-  if (forwardSpeed <= 4) {
+  if (forwardSpeed <= WAKE_MIN_SPEED) {
     out.ratio = out.intensity = out.widthMul = out.heightMul = out.lengthMul = 0;
     return out;
   }
-  const s = clamp((forwardSpeed - 4) / 68, 0, 1.85);
+  const s = clamp((forwardSpeed - WAKE_MIN_SPEED) / 68, 0, 1.85);
   out.ratio = s;
   out.intensity = clamp(Math.pow(s, 0.85), 0, 1.35);
   out.widthMul = clamp(0.45 + 0.55 * s, 0, 1.48);

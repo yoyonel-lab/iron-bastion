@@ -6,8 +6,11 @@
  */
 import { resolveProceduralTextureSize } from '../core/gpuBudgets.js';
 
+/** Base relative URL for pre-baked `.ibtx` procedural texture packs. */
 export const PROC_TEX_BASE_URL = 'assets/textures/proc/';
+/** Supported pre-baked procedural texture resolutions in px. */
 export const PROC_TEX_SIZES = Object.freeze([256, 128]);
+/** Binary `.ibtx` container format version checked by encoder/decoder. */
 export const PROC_TEX_PIPELINE_VERSION = 1;
 
 /**
@@ -238,12 +241,29 @@ export const PROC_TEX_SPECS = Object.freeze([
   }),
 ]);
 
+/**
+ * Filters `PROC_TEX_SPECS` to entries belonging to boot `wave` (`1` = boot critical, `2` = deferred S3).
+ * @param {number} wave
+ * @returns {Array<(typeof PROC_TEX_SPECS)[number]>}
+ */
 export const getProcTexSpecsForWave = (wave) => PROC_TEX_SPECS.filter((s) => s.wave === wave);
 
+/**
+ * Formats the `.ibtx` asset URL for `(wave, size, baseUrl)`.
+ * @param {number} wave
+ * @param {number} size - Texture size in px.
+ * @param {string} [baseUrl=PROC_TEX_BASE_URL]
+ * @returns {string}
+ */
 export const buildProcTexPackUrl = (wave, size, baseUrl = PROC_TEX_BASE_URL) => `${baseUrl}w${wave}-${size}.ibtx`;
 
 const IBTX_MAGIC = [0x49, 0x42, 0x54, 0x58]; // "IBTX"
 
+/**
+ * Encodes `{ key, bytes }` entries into a little-endian `.ibtx` binary pack (`IBTX` magic + u16 version + u16 count).
+ * @param {Array<{ key: string, bytes: Uint8Array }>} entries
+ * @returns {Uint8Array}
+ */
 export function encodeIbtxPack(entries) {
   const enc = new TextEncoder();
   const encoded = entries.map(({ key, bytes }) => ({ keyBytes: enc.encode(key), bytes }));
@@ -268,6 +288,12 @@ export function encodeIbtxPack(entries) {
   return out;
 }
 
+/**
+ * Decodes an `.ibtx` binary buffer into a `Map<key, Uint8Array>` of zero-copy slice views.
+ * Returns `null` on invalid magic, version mismatch, or truncated payload bounds.
+ * @param {ArrayBuffer | Uint8Array} raw
+ * @returns {Map<string, Uint8Array> | null}
+ */
 export function decodeIbtxPack(raw) {
   const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
   if (bytes.byteLength < 8) return null;
@@ -298,6 +324,9 @@ export function decodeIbtxPack(raw) {
  * Single-SSOT prefetch size resolver delegating to `resolveProceduralTextureSize()` in `gpuBudgets.js`.
  * Note: runs in `<head>` before WebGL2 context exists (`gpuProfile = null`), so fine-pointer TBDR devices
  * may still fall back cleanly if `GraphicEngine` resolves `128` (logged via `prebakedSizeMismatch`).
+ * @param {Window | null | undefined} [win=globalThis.window]
+ * @param {string} [storageKey='iron_bastion_v6_settings']
+ * @returns {number} Target procedural texture resolution in px (`128 | 256`).
  */
 export function resolvePrefetchProcTexSize(win = globalThis.window, storageKey = 'iron_bastion_v6_settings') {
   if (!win) return 256;
