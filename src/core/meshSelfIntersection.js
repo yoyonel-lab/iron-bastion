@@ -277,8 +277,11 @@ function buildBvhInputs(triA, triB, triC, weldedPos) {
 
 /**
  * Dual-tree BVH self-intersection pass in O(F log F).
- * @param {Int32Array} triA @param {Int32Array} triB @param {Int32Array} triC
- * @param {Float64Array} weldedPos @param {number} epsilon
+ * @param {Int32Array} triA First vertex index per triangle.
+ * @param {Int32Array} triB Second vertex index per triangle.
+ * @param {Int32Array} triC Third vertex index per triangle.
+ * @param {Float64Array} weldedPos Welded flat XYZ positions.
+ * @param {number} epsilon Coplanarity/tolerance scale.
  */
 export function detectSelfIntersections(triA, triB, triC, weldedPos, epsilon) {
   const count = triA.length;

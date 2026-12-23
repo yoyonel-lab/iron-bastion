@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import globals from 'globals';
 import sonarjs from 'eslint-plugin-sonarjs';
+import jsdoc from 'eslint-plugin-jsdoc';
 
 export default [
   {
@@ -18,6 +19,12 @@ export default [
     },
     plugins: {
       sonarjs,
+      jsdoc,
+    },
+    settings: {
+      jsdoc: {
+        mode: 'typescript',
+      },
     },
     rules: {
       'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }],
@@ -29,6 +36,30 @@ export default [
       'sonarjs/no-identical-functions': 'error',
       'sonarjs/no-collapsible-if': 'warn',
       'sonarjs/no-duplicated-branches': 'error',
+      'jsdoc/require-jsdoc': [
+        'error',
+        {
+          publicOnly: true,
+          checkGetters: false,
+          checkSetters: false,
+          require: {
+            FunctionDeclaration: true,
+            ClassDeclaration: true,
+            ArrowFunctionExpression: false,
+            FunctionExpression: false,
+            MethodDefinition: false,
+          },
+          contexts: [
+            'ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > ArrowFunctionExpression',
+            'ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > FunctionExpression',
+            'ExportDefaultDeclaration > ArrowFunctionExpression',
+            'ExportDefaultDeclaration > FunctionExpression',
+          ],
+        },
+      ],
+      'jsdoc/check-param-names': ['error', { checkDestructured: false }],
+      'jsdoc/check-tag-names': ['error', { definedTags: ['ts-check', 'remarks', 'internal'] }],
+      'jsdoc/require-returns-check': 'error',
     },
   },
   {

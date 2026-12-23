@@ -22,6 +22,7 @@
     "@eslint/js": "^10.0.1",
     "@types/three": "^0.187.0",
     "eslint": "^10.17.0",
+    "eslint-plugin-jsdoc": "^65.9.3",
     "eslint-plugin-sonarjs": "^4.2.3",
     "fast-check": "^4.11.0",
     "globals": "^17.14.0",

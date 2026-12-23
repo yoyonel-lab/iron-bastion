@@ -29,3 +29,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^scripts/.*\.sh$
+      - id: python-lint
+        name: Python Ruff & Google pydocstyle check
+        entry: task lint:python
+        language: system
+        pass_filenames: false
+        files: ^(scripts/.*\.py|ruff\.toml)$
+      - id: typecheck
+        name: JS/JSDoc TypeScript check (checkJs)
+        entry: task typecheck
+        language: system
+        pass_filenames: false
+        files: ^(src/.*\.js|jsconfig\.json)$
