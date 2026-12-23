@@ -823,6 +823,28 @@ html.doc-lightbox-open {
   height: auto;
 }
 
+mjx-container[jax='SVG'] {
+  direction: ltr;
+  display: inline-block;
+}
+
+mjx-container[jax='SVG'] > svg {
+  overflow: visible;
+  min-height: 1px;
+  min-width: 1px;
+}
+
+mjx-container[jax='SVG'] path[data-c],
+mjx-container[jax='SVG'] use[data-c] {
+  stroke-width: 3;
+}
+
+mjx-container[jax='SVG'][display='true'] {
+  display: block;
+  text-align: center;
+  margin: 1em 0;
+}
+
 .vp-doc :not(pre) > code {
   padding: 0.12rem 0.36rem;
   font-size: 0.86em;
