@@ -59,27 +59,75 @@ export const ARWING_NOZZLE_MASK = Object.freeze({
 });
 
 /**
+ * Returns true when triangle `(a, b, c)` has near-zero cross-product area (degenerate crease strip at Arwing meter scale).
+ * @param {number[]} pos Flat XYZ vertex positions.
+ * @param {number} a
+ * @param {number} b
+ * @param {number} c
+ * @returns {boolean}
+ */
+const isZeroAreaTri = (pos, a, b, c) => {
+  const [ax, ay, az] = [pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2]];
+  const [ux, uy, uz] = [pos[b * 3] - ax, pos[b * 3 + 1] - ay, pos[b * 3 + 2] - az];
+  const [vx, vy, vz] = [pos[c * 3] - ax, pos[c * 3 + 1] - ay, pos[c * 3 + 2] - az];
+  const [cx, cy, cz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  return cx * cx + cy * cy + cz * cz < 1e-14;
+};
+
+/**
+ * Splits sharp profile corners (`dot < 0.7`, i.e. `> 45.6°`) into duplicated vertices so machined rims keep crisp normals.
+ * @param {number[]} flat Interleaved `[radius, y]` pairs.
+ * @returns {THREE.Vector2[]}
+ */
+const splitSharpLathePts = (flat) => {
+  const raw = [];
+  for (let i = 0; i < flat.length; i += 2) raw.push(new THREE.Vector2(flat[i], flat[i + 1]));
+  const pts = [raw[0]];
+  for (let i = 1; i < raw.length - 1; i++) {
+    const [p0, p1, p2] = [raw[i - 1], raw[i], raw[i + 1]];
+    const [ax, ay, bx, by] = [p1.x - p0.x, p1.y - p0.y, p2.x - p1.x, p2.y - p1.y];
+    const dot = (ax * bx + ay * by) / Math.max(1e-8, Math.hypot(ax, ay) * Math.hypot(bx, by));
+    pts.push(p1);
+    if (dot < 0.7) pts.push(p1.clone());
+  }
+  if (raw.length > 1) pts.push(raw[raw.length - 1]);
+  return pts;
+};
+
+/**
  * Builds a watertight Z-aligned `LatheGeometry` with closed end-caps (when endpoint radius `> 1e-6`) from interleaved `[radius, y, ...]` pairs.
  * @param {number[]} flat Interleaved `[radius, y]` points rotated around Z after `+90°` X rotation.
  * @param {number} seg Radial segments.
  * @returns {THREE.BufferGeometry}
  */
 export const toLathe = (flat, seg) => {
-  const pts = [];
-  for (let i = 0; i < flat.length; i += 2) pts.push(new THREE.Vector2(flat[i], flat[i + 1]));
+  const pts = splitSharpLathePts(flat);
   const base = new THREE.LatheGeometry(pts, seg);
   const pos = [...base.attributes.position.array];
   const uv = [...base.attributes.uv.array];
-  const idx = [...base.index.array];
+  const rawIdx = /** @type {THREE.BufferAttribute} */ (base.index).array;
+  const idx = [];
+  for (let i = 0; i < rawIdx.length; i += 3) {
+    if (!isZeroAreaTri(pos, rawIdx[i], rawIdx[i + 1], rawIdx[i + 2])) {
+      idx.push(rawIdx[i], rawIdx[i + 1], rawIdx[i + 2]);
+    }
+  }
   const nPts = pts.length;
+  // Duplicate rim vertices per cap so cap fans get flat axial normals (0° lip softening) while staying position-watertight.
   const addCap = (ptIdx, flip) => {
     const [r, y] = [pts[ptIdx].x, pts[ptIdx].y];
     if (r <= 1e-6) return;
     const cIdx = pos.length / 3;
     pos.push(0, y, 0);
     uv.push(0.5, 0.5);
+    const ringBase = pos.length / 3;
+    for (let i = 0; i <= seg; i++) {
+      const s = (i * nPts + ptIdx) * 3;
+      pos.push(pos[s], pos[s + 1], pos[s + 2]);
+      uv.push(0.5 + 0.5 * Math.cos((i / seg) * Math.PI * 2), 0.5 + 0.5 * Math.sin((i / seg) * Math.PI * 2));
+    }
     for (let i = 0; i < seg; i++) {
-      const [a, b] = [i * nPts + ptIdx, (i + 1) * nPts + ptIdx];
+      const [a, b] = [ringBase + i, ringBase + i + 1];
       idx.push(cIdx, flip ? b : a, flip ? a : b);
     }
   };
@@ -136,7 +184,7 @@ export const pushGeoVerts = (acc, src, onVert) => {
  * @param {number} len Petal length (m).
  * @param {number} count Petal count.
  * @param {number} pid `aPartId` value.
- * @param {number} [collarZ=zStart - 0.05] Collar ring center Z (m).
+ * @param {number | null} [collarZ=zStart - 0.05] Collar ring center Z (m), or `null` when enclosed by an outer nozzle shell.
  * @returns {void}
  */
 export function appendThrusterPetals(
@@ -155,12 +203,14 @@ export function appendThrusterPetals(
   const petal = loft(
     `0 ${w * 0.82} .032 .012 -.022 .72; ${len * 0.55} ${w * 0.72} .024 .008 -.018 .68; ${len} ${w * 0.46} .012 0 -.012 .6`
   );
-  slateParts.push([
-    cyl(r * 1.08, r * 1.15, 0.14, Math.max(14, count * 2), 1, false).rotateX(Math.PI / 2),
-    [cx, cy, collarZ],
-    null,
-    pid,
-  ]);
+  if (collarZ !== null) {
+    slateParts.push([
+      cyl(r * 1.08, r * 1.15, 0.14, Math.max(14, count * 2), 1, false).rotateX(Math.PI / 2),
+      [cx, cy, collarZ],
+      null,
+      pid,
+    ]);
+  }
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2;
     frameParts.push([
