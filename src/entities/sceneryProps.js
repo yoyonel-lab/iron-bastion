@@ -64,14 +64,15 @@ const _strutDir = new THREE.Vector3();
 const _strutQuat = new THREE.Quaternion();
 const _strutEuler = new THREE.Euler();
 
-export function pushStrut(parts, p0, p1, radius, hex, segs = 4) {
+/** Connects virtual endpoints `p0 -> p1` with a capped strut shortened by `inset` at each end to avoid joint overlap. */
+export function pushStrut(parts, p0, p1, radius, hex, segs = 4, inset = 0) {
   _strutDir.set(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
   const len = _strutDir.length();
   if (len < 0.001) return;
   _strutQuat.setFromUnitVectors(_strutUp, _strutDir.divideScalar(len));
   _strutEuler.setFromQuaternion(_strutQuat);
   parts.push([
-    cyl(radius, radius, len, segs, 1, true),
+    cyl(radius, radius, Math.max(0.01, len - inset * 2), segs, 1, false),
     hex,
     [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5, (p0[2] + p1[2]) * 0.5],
     [_strutEuler.x, _strutEuler.y, _strutEuler.z],
@@ -162,10 +163,10 @@ function pushDerrickLattice(parts, cx, baseY, cz, redHex) {
     const [tPrev, tCur] = [levels[lv - 1], levels[lv]];
     for (let i = 0; i < 4; i++) {
       const ni = (i + 1) % 4;
-      pushStrut(parts, cornerAt(tCur, i), cornerAt(tCur, ni), 0.11, redHex, 4);
+      pushStrut(parts, cornerAt(tCur, i), cornerAt(tCur, ni), 0.11, redHex, 4, 0.12);
       const diagA = lv % 2 === 0 ? cornerAt(tPrev, i) : cornerAt(tPrev, ni);
       const diagB = lv % 2 === 0 ? cornerAt(tCur, ni) : cornerAt(tCur, i);
-      pushStrut(parts, diagA, diagB, 0.08, OILRIG_PAL.steelDark, 4);
+      pushStrut(parts, diagA, diagB, 0.08, OILRIG_PAL.steelDark, 4, 0.14);
     }
   }
   parts.push([box(1.55, 0.45, 1.55), redHex, [cx, baseY + h + 0.15, cz]]);
@@ -206,10 +207,10 @@ function getOilRigPartGeos() {
   const [legSpanX, legSpanZ, deckY, red] = [10.5, 7.5, 12.2, OILRIG_PAL.hullRed];
   const y0 = deckY + 1.51;
   const [leg, caisson, collar, brace] = [
-    cyl(0.95, 1.15, deckY + 1, 10, 1, true),
+    cyl(0.95, 1.15, deckY + 1, 10, 1, false),
     cyl(1.55, 1.85, 2.2, 10),
     createRadialCollarGeometry(1.6, 4.1, 18, 2),
-    cyl(0.18, 0.18, 17.2, 6, 1, true),
+    cyl(0.18, 0.18, 17.2, 6, 1, false),
   ];
   const [hullParts, deckParts, collars] = [[], [], []];
   for (const sx of [-1, 1]) {
@@ -250,22 +251,22 @@ function getOilRigPartGeos() {
   ];
   const tankParts = [
     [sph(2.05, 10, 7), OILRIG_PAL.cabinWhite, [0, 2.35, 0]],
-    [cyl(1.45, 1.75, 0.62, 8, 1, true), OILRIG_PAL.steelDark, [0, 0.31, 0]],
+    [cyl(1.45, 1.75, 0.56, 8, 1, false), OILRIG_PAL.steelDark, [0, 0.3, 0]],
     [tor(2.14, 0.065, 4, 12), red, [0, 2.35, 0], RX_NEG],
   ];
   const craneParts = [
-    [cyl(0.85, 1.05, 1.85, 8, 1, true), OILRIG_PAL.safetyYellow, [0, 0.925, 0]],
+    [cyl(0.85, 1.05, 1.81, 8, 1, false), OILRIG_PAL.safetyYellow, [0, 0.925, 0]],
     [box(1.9, 1.4, 1.9), OILRIG_PAL.safetyYellow, [0, 2.55, 0]],
     [box(0.05, 0.52, 1.4), OILRIG_PAL.windowDark, [0.975, 2.75, 0]],
   ];
-  pushStrut(craneParts, [0.95, 2.72, 0], [6.4, 12.82, 0], 0.24, OILRIG_PAL.steelDark, 6);
+  pushStrut(craneParts, [0.95, 2.72, 0], [6.4, 12.82, 0], 0.24, OILRIG_PAL.steelDark, 6, 0.12);
   const flareParts = [
-    [cyl(0.42, 0.58, 3.0, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.5, 0]],
+    [cyl(0.42, 0.58, 2.86, 6, 1, false), OILRIG_PAL.steelDark, [0, 1.45, 0]],
     [cyl(0.36, 0.24, 0.7, 6), red, [5.56, 12.64, 0], [0, 0, -0.52]],
   ];
-  pushStrut(flareParts, [0, 2.92, 0], [5.56, 12.64, 0], 0.22, OILRIG_PAL.steelDark, 6);
+  pushStrut(flareParts, [0, 2.92, 0], [5.56, 12.64, 0], 0.22, OILRIG_PAL.steelDark, 6, 0.25);
   const helipadParts = [
-    [cyl(0.65, 0.85, 3.6, 6, 1, true), OILRIG_PAL.steelDark, [0, 1.8, 0]],
+    [cyl(0.65, 0.85, 3.54, 6, 1, false), OILRIG_PAL.steelDark, [0, 1.8, 0]],
     [cyl(3.8, 3.6, 0.36, 8), OILRIG_PAL.steelDark, [0, 3.78, 0]],
     [tor(2.4, 0.1, 4, 14), OILRIG_PAL.safetyYellow, [0, 4.0, 0], RX_NEG],
     [box(0.34, 0.04, 2.2), OILRIG_PAL.safetyYellow, [-0.7, 3.98, 0]],

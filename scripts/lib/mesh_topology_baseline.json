@@ -865,7 +865,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 253
+      "selfIntersectingPairs": 0
     },
     "boss_goliath::canyonCliffMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2113,7 +2113,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 44
+      "selfIntersectingPairs": 0
     },
     "enemy_xfoil::MeshBasicMaterial": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -2185,7 +2185,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 38
+      "selfIntersectingPairs": 0
     },
     "enemy_skimmer::MeshBasicMaterial": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2209,7 +2209,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 32
+      "selfIntersectingPairs": 0
     },
     "enemy_interceptor::MeshBasicMaterial": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -2257,7 +2257,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 28
+      "selfIntersectingPairs": 0
     },
     "enemy_crawler::MeshBasicMaterial": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2281,7 +2281,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 26
+      "selfIntersectingPairs": 0
     },
     "enemy_gunship::MeshStandardMaterial#1": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2305,7 +2305,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 60
+      "selfIntersectingPairs": 0
     },
     "enemy_gunship::MeshBasicMaterial#1": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -2317,7 +2317,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 60
+      "selfIntersectingPairs": 0
     },
     "enemy_gunship::MeshBasicMaterial#2": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2581,7 +2581,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 53
+      "selfIntersectingPairs": 51
     },
     "enemy_piranha::MeshStandardMaterial#3": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2713,7 +2713,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 24
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::xfoil_spar:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2725,7 +2725,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 38
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::skimmer_bridge:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2737,7 +2737,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 6
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::skimmer_pontoon:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2821,7 +2821,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 116
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::crawler_hull_l:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2857,7 +2857,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 25
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::gunship_wing_l:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2905,7 +2905,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 60
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::interceptor_core:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2953,7 +2953,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 52
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::toucan_wing_l:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2965,7 +2965,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 24
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::toucan_wing_r:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2977,7 +2977,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 26
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::macaw_body:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -2989,7 +2989,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 40
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::macaw_wing_l:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3001,7 +3001,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 33
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::macaw_wing_r:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3013,7 +3013,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 33
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::piranha_torso:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3073,7 +3073,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 23
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::cayman_dome:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3097,7 +3097,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 30
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::bastion_gen_ring:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3133,7 +3133,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 36
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::goliath_gen_ring:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3169,7 +3169,7 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 28
+      "selfIntersectingPairs": 0
     },
     "enemy_debris::boa_gen_ring:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -3205,12 +3205,12 @@
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 28
+      "selfIntersectingPairs": 0
     },
     "s1_oilrig_v0::oilRigMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 224,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
       "pinchVertices": 0,
@@ -3222,14 +3222,14 @@
     "s1_oilrig_v0::oilRigMat#1": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 224,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
-      "pinchVertices": 24,
+      "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 1066
+      "selfIntersectingPairs": 724
     },
     "s1_oilrig_v0::foamCollarMat": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -3318,7 +3318,7 @@
     "s1_oilrig_v1::oilRigMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 224,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
       "pinchVertices": 0,
@@ -3330,14 +3330,14 @@
     "s1_oilrig_v1::oilRigMat#1": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 224,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
-      "pinchVertices": 24,
+      "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 1066
+      "selfIntersectingPairs": 724
     },
     "s1_oilrig_v1::foamCollarMat": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -3426,19 +3426,19 @@
     "s1_radar::radarBastionMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 242,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
-      "pinchVertices": 4,
+      "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 335
+      "selfIntersectingPairs": 16
     },
     "s1_radar::radomeMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 44,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
       "pinchVertices": 0,
@@ -3450,14 +3450,14 @@
     "s1_radar::oilRigMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 8,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
       "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 12
+      "selfIntersectingPairs": 0
     },
     "s1_radar::foamCollarMat": {
       "assetClass": "OPEN_MANIFOLD_SHEET",
@@ -3705,11 +3705,11 @@
       "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
-      "pinchVertices": 2,
+      "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 44
+      "selfIntersectingPairs": 0
     },
     "s2_bridge::canyonBridgeYellowMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
@@ -5034,14 +5034,14 @@
     "proxy_reflection_oilrig::geo:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
-      "boundaryEdges": 448,
+      "boundaryEdges": 0,
       "boundaryEdgesAboveCutoff": 0,
       "nonManifoldEdges": 0,
-      "pinchVertices": 24,
+      "pinchVertices": 0,
       "windingConflicts": 0,
       "invertedShells": 0,
       "zeroVolumeShells": 0,
-      "selfIntersectingPairs": 1818
+      "selfIntersectingPairs": 1488
     },
     "proxy_reflection_boss_wf::geo:solidGeo": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",

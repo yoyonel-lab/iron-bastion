@@ -69,8 +69,8 @@ function getEnemyAssets(t) {
       dmgKey
     );
   }
-  const [gunWL, gunWR] = symFoil(0.8, 0.25, -0.8, 1.8, 0.18, 3.8, 0.45, -0.2, 1.1, 0.14);
-  const [intWL, intWR] = symFoil(0.32, 0.02, 0.9, 1.45, 0.09, 2.4, -0.18, -1.15, 0.38, 0.04);
+  const [gunWL, gunWR] = symFoil(1.46, 0.25, -0.8, 1.8, 0.18, 3.8, 0.45, -0.2, 1.1, 0.14);
+  const [intWL, intWR] = symFoil(0.53, 0.02, 0.9, 1.45, 0.09, 2.4, -0.18, -1.15, 0.38, 0.04);
   const basic = (k) => applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY[k]) }));
   return (enemyAssetCache = Object.assign(a, {
     xfoilEnergyMat: applyEnemyDamageShader(
@@ -90,7 +90,7 @@ function getEnemyAssets(t) {
     crawlerVisorMat: basic('crawlerVisor'),
     xfoilCoreGeo: loft('-2.2 .04 .04 0 -.04; -.8 .42 .32 .02 -.26; .9 .36 .28 .02 -.22; 2 .16 .14 0 -.14'),
     xfoilEyeGeo: oct(0.16, 0),
-    xfoilSparGeo: foil([0.25, 0, -0.35], 0.95, 0.1, [2.75, 0, 0.55], 0.32, 0.05),
+    xfoilSparGeo: foil([0.44, 0, -0.3], 0.95, 0.1, [2.75, 0, 0.55], 0.32, 0.05),
     xfoilSegGeos: [0, 1, 2].map((s) => new THREE.PlaneGeometry(0.62, 0.42 - s * 0.08)),
     frigateHullGeo: loft(
       '-4.8 1.6 .35 0 -.35 .58; -2.2 4.4 .92 .05 -.78 .62; 1.4 3.9 .88 .05 -.72 .56; 4.6 1.8 .45 0 -.45 .45'
@@ -100,11 +100,11 @@ function getEnemyAssets(t) {
     frigatePodGeo: loft('-.6 .48 .42 0 -.42; 2.6 .44 .38 0 -.38'),
     frigateNozzleGeo: new THREE.CircleGeometry(0.35, 12),
     skimmerPontGeo: loft('-2.4 .04 .12 0 -.15; -.5 .36 .38 .06 -.18; 1.9 .3 .3 .04 -.16'),
-    skimmerBridgeGeo: foil([-0.9, 0.22, -0.6], 1.7, 0.22, [0.9, 0.22, -0.6], 1.7, 0.22),
+    skimmerBridgeGeo: foil([-0.58, 0.22, -0.6], 1.7, 0.22, [0.58, 0.22, -0.6], 1.7, 0.22),
     skimmerCanopyGeo: oct(0.28, 0),
     crawlerHullGeo: loft('-2.3 .9 .45 .15 -.25 .72; -.3 1.85 .85 .3 -.35 .78; 2.1 1.55 .72 .22 -.32 .7'),
     crawlerTurretGeo: loft('-1 .65 1.35 1.05 .82; 1.1 .82 1.28 1.02 .82'),
-    crawlerBarrelGeo: cyl(0.11, 0.13, 2, 6),
+    crawlerBarrelGeo: cyl(0.11, 0.13, 1.72, 6),
     crawlerVisorGeo: box(0.85, 0.2, 0.22),
     gunshipHullGeo: loft(
       '-3.6 .45 .4 .05 -.38; -1.1 1.45 1.1 .15 -.72 .62; 1.8 1.15 .88 .1 -.58; 3.8 .35 .42 .05 -.3'
@@ -178,7 +178,7 @@ function buildS2EnemyGeos(a) {
   a.crawlerMergedHullGeo = mergeP([[a.crawlerHullGeo, null, null, 0]]);
   a.crawlerMergedDarkGeo = mergeP([
     [a.crawlerTurretGeo, null, null, 0],
-    ...sym2(a.crawlerBarrelGeo, [0.32, 1.08, -1.75], [Math.PI / 2, 0, 0], 0),
+    ...sym2(a.crawlerBarrelGeo, [0.32, 1.08, -1.89], [Math.PI / 2, 0, 0], 0),
   ]);
   a.gunshipMergedBodyGeo = mergeP([
     [a.gunshipHullGeo, null, null, 0],
@@ -189,7 +189,11 @@ function buildS2EnemyGeos(a) {
     [a.gunshipNacelleGeo, [-3.8, 0.55, -0.2], null, 3],
     [a.gunshipNacelleGeo, [3.8, 0.55, -0.2], null, 4],
   ]);
-  a.gunshipRotorSpinGeo = mergeP([[a.gunshipRotorGeo], [a.gunshipBladeGeoA], [a.gunshipBladeGeoB]]);
+  a.gunshipRotorSpinGeo = mergeP([
+    [a.gunshipRotorGeo],
+    [a.gunshipBladeGeoA, [0, 0, 0.03]],
+    [a.gunshipBladeGeoB, [0, 0, -0.03]],
+  ]);
   a.interceptorMergedBodyGeo = mergeP([
     [a.interceptorCoreGeo, null, null, 0],
     [a.interceptorWingLGeo, null, null, 1],

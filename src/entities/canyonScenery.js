@@ -556,7 +556,7 @@ export function getCanyonBridgeBakedAoGeometries() {
   deckRaw.dispose();
 
   const pierBaseGeo = paintUniformColor(scaleCylUvs(cyl(2.05, 2.4, 4.0, 6), 3, 1.0), 0.28, 0.64, 0.58);
-  const pierShaftGeo = paintUniformColor(scaleCylUvs(cyl(1.65, 1.98, 9.8, 6), 3, 2.45), 0.96, 0.89, 0.74);
+  const pierShaftGeo = paintUniformColor(scaleCylUvs(cyl(1.65, 1.98, 9.76, 6), 3, 2.45), 0.96, 0.89, 0.74);
   const pierCapGeo = paintUniformColor(applyMetricBoxUvs(box(4.8, 1.1, 4.4), 4.0, 0.04), 0.88, 0.48, 0.24);
   const pylonBaseGeo = paintUniformColor(applyMetricBoxUvs(box(1.4, 1.4, 1.4), 3.0, 0.04), 0.28, 0.64, 0.58);
   const pylonMastGeo = applyMetricBoxUvs(box(1.06, 3.0, 1.06), 3.0, 0.04);

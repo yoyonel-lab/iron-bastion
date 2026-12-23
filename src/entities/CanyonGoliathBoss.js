@@ -42,13 +42,18 @@ export function getCanyonGoliathBakedAoGeometries() {
   hullRaw.dispose();
 
   const bladeGeo = foil([2.8, 0, -1.2], 4.2, 0.48, [13.5, 0, 1.4], 1.6, 0.22);
-  const ribGeo = box(10.5, 0.55, 0.9);
+  const ribGeo = box(9.8, 0.55, 0.9);
   const housingGeo = cyl(2.2, 2.7, 4.4, 8);
   const collarGeo = tor(2.35, 0.24, 8, 16);
 
-  const beamH = box(22.5, 2.2, 3.4);
+  const beamH = box(10.1, 2.2, 3.4);
   const beamV = box(2.2, 18.5, 3.4);
-  const darkParts = [[beamH], [beamV], ...POD_COORDS.map(([px, py]) => [collarGeo, [px, py, -1.6]])];
+  const darkParts = [
+    [beamH, [-6.17, 0, 0]],
+    [beamH, [6.17, 0, 0]],
+    [beamV],
+    ...POD_COORDS.map(([px, py]) => [collarGeo, [px, py, -1.96]]),
+  ];
 
   const [cliffParts, mRot, mRib] = [[], new THREE.Matrix4(), new THREE.Matrix4()];
   for (const k of FIN_ANGLES) {
@@ -58,7 +63,7 @@ export function getCanyonGoliathBakedAoGeometries() {
       ribGeo,
       mRib
         .makeRotationZ(ang)
-        .setPosition(Math.cos(ang) * 7.8, Math.sin(ang) * 7.8, 0)
+        .setPosition(Math.cos(ang) * 8.15, Math.sin(ang) * 8.15, 0)
         .clone(),
     ]);
   }

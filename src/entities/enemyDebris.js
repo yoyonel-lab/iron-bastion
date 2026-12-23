@@ -125,15 +125,15 @@ const l1 = (spec, hex, pos, rot) => md([loft(spec), hex, pos, rot]);
 function buildSector1Debris(g) {
   g.xfoil_core = md(
     [loft('-2 .08 .06 0 -.06; -.7 .42 .32 .02 -.26; .9 .36 .28 .02 -.22; 1.9 .16 .14 0 -.14'), 0x3b4456],
-    [oct(0.18, 0), 0xff5a2a, [0, 0.06, -1.65]]
+    [oct(0.16, 0), 0xff5a2a, [0, 0.06, -2.18]]
   );
   g.xfoil_spar = md(
     [foil([0.25, 0, -0.35], 0.95, 0.1, [2.75, 0, 0.55], 0.32, 0.05), 0x3b4456, [-1.45, 0, -0.15]],
-    [box(1.7, 0.06, 0.42), 0xff6b2b, [0.05, 0, 0.25]]
+    [box(1.7, 0.06, 0.42), 0xff6b2b, [0.05, 0.12, 0.72]]
   );
   g.skimmer_bridge = md(
     [foil([-0.9, 0, -0.4], 1.6, 0.22, [0.9, 0, -0.4], 1.6, 0.22), SURFACE_HEX.skimmerSlate],
-    [oct(0.3, 0), 0x38d9ff, [0, 0.26, 0.1]]
+    [oct(0.28, 0), 0x38d9ff, [0, 0.42, 0.1]]
   );
   g.skimmer_pontoon = l1(
     '-2.2 .06 .12 0 -.15; -.4 .36 .38 .06 -.18; 1.9 .3 .3 .04 -.16',
@@ -148,16 +148,16 @@ function buildSector1Debris(g) {
 
 function buildSector2Debris(g) {
   const [bar, vis, tur, half] = [
-    cyl(0.11, 0.13, 1.9, 6),
+    cyl(0.11, 0.13, 1.56, 6),
     box(0.84, 0.2, 0.22),
     loft('-1 .65 .32 .02 -.22; 1.1 .82 .26 0 -.22'),
     loft('-2.2 .55 .42 .12 -.25; -.2 .92 .78 .26 -.34; 2 .78 .66 .18 -.3'),
   ];
   g.crawler_turret = mergeColoredGeometry([
     [tur, SURFACE_HEX.crawlerDark],
-    [bar, SURFACE_HEX.crawlerDark, [-0.32, 0.02, -1.65], RX_H],
-    [bar, SURFACE_HEX.crawlerDark, [0.32, 0.02, -1.65], RX_H],
-    [vis, 0xffae2b, [0, 0.02, -1.04]],
+    [bar, SURFACE_HEX.crawlerDark, [-0.32, 0.02, -1.82], RX_H],
+    [bar, SURFACE_HEX.crawlerDark, [0.32, 0.02, -1.82], RX_H],
+    [vis, 0xffae2b, [0, 0.44, -0.82]],
   ]);
   g.crawler_hull_l = mergeColoredGeometry([[half, SURFACE_HEX.crawlerSand]]);
   g.crawler_hull_r = mergeColoredGeometry([[half, SURFACE_HEX.crawlerSand]]);
@@ -166,7 +166,7 @@ function buildSector2Debris(g) {
       loft('-3.5 .45 .4 .05 -.38; -1 1.42 1.08 .15 -.7; 1.8 1.12 .86 .1 -.56; 3.6 .35 .4 .05 -.28'),
       SURFACE_HEX.gunshipHull,
     ],
-    [vis, 0xffae2b, [0, 0.52, -2.5]]
+    [vis, 0xffae2b, [0, 0.85, -2.5]]
   );
   disposeAll(bar, tur, half);
   g.gunship_wing_l = md([
@@ -183,8 +183,8 @@ function buildSector2Debris(g) {
   const rxN = [-Math.PI / 2, 0, 0];
   g.gunship_rotor = md(
     [new THREE.RingGeometry(0.55, 1.25, 12), 0xff6b2b, null, rxN],
-    [box(2.35, 0.16, 0.05), 0xff8c3a, null, rxN],
-    [box(0.16, 2.35, 0.05), 0xff8c3a, null, rxN]
+    [box(2.35, 0.16, 0.05), 0xff8c3a, [0, 0.04, 0], rxN],
+    [box(0.16, 2.35, 0.05), 0xff8c3a, [0, -0.04, 0], rxN]
   );
   g.interceptor_core = l1(
     '-2.3 .06 .06 0 -.06; -.4 .52 .34 .04 -.22; 1.8 .36 .26 .02 -.18',
@@ -204,9 +204,14 @@ function buildSector2Debris(g) {
 
 function buildSector3BirdsDebris(g) {
   g.toucan_body = md(
-    [loft('-.9 .22 .48 .1 -.32; .2 .72 .62 .08 -.52; 1.8 .42 .35 0 -.3; 3 .16 .16 0 -.14'), 0x2a3140, null, RY_PI],
-    [loft('-3.1 .22 .24 0 -.18; -2 .36 .52 .12 -.14; -.95 .42 .56 .16 -.12'), 0xff7c18, null, RY_PI],
-    [loft('-1.1 .48 .42 .05 -.45; -.25 .62 .36 -.05 -.58'), 0xf4f8ff, null, RY_PI]
+    [
+      loft('-.88 .22 .48 .1 -.32; .2 .72 .62 .08 -.52; 1.8 .42 .35 0 -.3; 3 .16 .16 0 -.14'),
+      0x2a3140,
+      null,
+      RY_PI,
+    ],
+    [loft('-3.1 .22 .24 0 -.18; -2 .36 .52 .12 -.14; -1.16 .42 .56 .16 -.12'), 0xff7c18, null, RY_PI],
+    [loft('-1.12 .48 .42 .05 -.45; -.91 .52 .36 -.05 -.54'), 0xf4f8ff, null, RY_PI]
   );
   for (const [k, s] of [
     ['toucan_wing_l', 1],
@@ -214,12 +219,12 @@ function buildSector3BirdsDebris(g) {
   ]) {
     g[k] = md(
       [foil([0, 0, 0], 1.35, 0.12, [s * 2.85, 0.34, 0.85], 0.36, 0.05), 0x2a3140, [s * 1.4, -0.16, 0.4], RY_PI],
-      [box(1.15, 0.08, 0.36), 0x38b6ff, [0, 0.02, -0.05], [0, s * 0.28, -s * 0.14]]
+      [box(1.15, 0.08, 0.36), 0x38b6ff, [0, 0.14, -0.05], [0, s * 0.28, -s * 0.14]]
     );
   }
   g.macaw_body = md(
     [loft('-1.5 .28 .42 .12 -.2; -.1 .66 .56 .08 -.42; 1.7 .36 .32 .02 -.24'), 0xff4234, null, RY_PI],
-    [loft('-1.1 .42 .18 -.05 -.44; .4 .52 .14 -.08 -.48'), 0xffbc28, null, RY_PI]
+    [loft('-1.1 .36 -.44 -.52 -.6; .4 .42 -.44 -.54 -.62'), 0xffbc28, null, RY_PI]
   );
   for (const [k, s] of [
     ['macaw_wing_l', 1],
@@ -228,8 +233,8 @@ function buildSector3BirdsDebris(g) {
     const off = [s * 1.75, 0.05, 0.6];
     g[k] = md(
       [foil([0, 0, 0], 1.35, 0.11, [s * 1.5, 0.2, 0.45], 1.15, 0.09), 0xff4234, off, RY_PI],
-      [foil([s * 1.4, 0.18, 0.4], 1.15, 0.09, [s * 2.4, 0.04, 0.75], 0.85, 0.07), 0x4ee048, off, RY_PI],
-      [foil([s * 2.3, 0.02, 0.7], 0.88, 0.07, [s * 3.7, -0.52, 1.55], 0.22, 0.04), 0x2c86ff, off, RY_PI]
+      [foil([s * 1.52, 0.2, 0.45], 1.15, 0.09, [s * 2.4, 0.04, 0.75], 0.85, 0.07), 0x4ee048, off, RY_PI],
+      [foil([s * 2.42, 0.04, 0.75], 0.85, 0.07, [s * 3.7, -0.52, 1.55], 0.22, 0.04), 0x2c86ff, off, RY_PI]
     );
   }
 }
@@ -275,13 +280,13 @@ function buildSector3GroundAndBossDebris(g) {
   ]);
   g.cayman_chassis = md(
     [loft('-2 .72 .72 .18 -.42; -.2 1.55 1.28 .25 -.62; 1.8 1.15 .96 .2 -.45'), 0xffde96, null, RY_PI],
-    [cyl(1.15, 1.38, 0.62, 8), 0x2c74ff, [0, 1.18, 0.15]]
+    [cyl(1.15, 1.38, 0.62, 8), 0x2c74ff, [0, 1.62, 0.15]]
   );
   g.cayman_dome = md([sph(0.68, 10, 8), 0x45e8ff], [tor(0.88, 0.1, 6, 12), 0x2c74ff, [0, -0.05, 0], RX_H]);
   g.cayman_leg = md(
     [loft('-.42 .38 .42 0 -.36; .42 .34 .38 0 -.32'), 0xffde96, [-0.55, 0.55, 0]],
     [loft('-.5 .26 .5 .1 -.22; 0 .36 .42 .06 -.3; .5 .22 .22 0 -.22'), 0x2c74ff, [0.35, 0.78, 0]],
-    [cyl(0.24, 0.12, 2.7, 6), 0xffde96, [0.85, -0.5, 0], [0, 0, 0.38]]
+    [cyl(0.24, 0.12, 1.9, 6), 0xffde96, [0.95, -0.78, 0], [0, 0, 0.38]]
   );
   addBossDebris(
     g,
@@ -290,7 +295,7 @@ function buildSector3GroundAndBossDebris(g) {
     [[1.88, 0.11, 8, 16], 0x5c6b7e, RX_H],
     [[1.15, 0], 0x45e8ff],
     [[1.3, 1.75, 1.4, 10], 0x5c6b7e, [0, -0.2, 0]],
-    [[0.16, 0.22, 3.2, 8], 0x262c36, [0.42, 0.2, -1.5]]
+    [[0.16, 0.22, 1.55, 8], 0x262c36, [0.42, 0.2, -2.35]]
   );
   addBossDebris(
     g,
@@ -299,7 +304,7 @@ function buildSector3GroundAndBossDebris(g) {
     [[3.15, 0.14, 8, 18], 0xb8299e, [0.45, 0.3, 0]],
     [[1.5, 1], 0xff6ee2],
     [[0.9, 1.15, 1.1, 8], 0xa84c28],
-    [[0.22, 0.28, 2.6, 6], 0x2b303a, [0.36, 0.15, -1.2]]
+    [[0.22, 0.28, 1.4, 6], 0x2b303a, [0.36, 0.15, -1.8]]
   );
   addBossDebris(
     g,
@@ -308,7 +313,7 @@ function buildSector3GroundAndBossDebris(g) {
     [[2.75, 0.13, 8, 18], 0xe8a825, [0.4, 0.35, 0]],
     [[1.3, 1], 0x4ef786],
     [[0.85, 1.05, 1, 8], 0x3f6a34],
-    [[0.2, 0.26, 2.4, 6], 0xc49830, [0.34, 0.14, -1.1]]
+    [[0.2, 0.26, 1.3, 6], 0xc49830, [0.34, 0.14, -1.65]]
   );
 }
 
