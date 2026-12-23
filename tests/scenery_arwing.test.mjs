@@ -43,7 +43,7 @@ test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs,
       : m.material.isMeshPhysicalMaterial
         ? 'arwing-part-dmg-v2-explo-v1-phys'
         : m.name === 'arwing_frameMat'
-          ? 'arwing-part-dmg-v2-explo-v1-nozzle-v2'
+          ? 'arwing-part-dmg-v2-explo-v1-nozzle-v1'
           : 'arwing-part-dmg-v2-explo-v1';
     assert.equal(m.material.customProgramCacheKey(), expectedKey);
     if (m.name === 'arwing_frameMat') assert.ok(sh.fragmentShader.includes('uBoostHeat'));

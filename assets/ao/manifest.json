@@ -2,11 +2,11 @@
   "version": 1,
   "pipelineVersion": 6,
   "uv2File": "uv2.bin",
-  "uv2Bytes": 593100,
-  "uv2Sha256": "36b7dc54d9419f362c045155e3b1978690d9dbae72fcc58c54fb12aa7c6f0044",
+  "uv2Bytes": 595980,
+  "uv2Sha256": "021eb62c413e591b44445b7c055698b33a7d66506b272de220921e4e3e413768",
   "bentFile": "bent.bin",
-  "bentBytes": 297068,
-  "bentSha256": "8e265501acbcfb1f32ebca510149088f1a3749ead3d237a4b7d95b3cffcc5aae",
+  "bentBytes": 298508,
+  "bentSha256": "3d8a8ff30c6e2f01e0a44fc94aa63c75552a5e86c944df0992ac7f11187a4312",
   "atlases": [
     {
       "id": "arwing_mk4",
@@ -15,12 +15,12 @@
       "size": 256,
       "mipmaps": true,
       "mipLevels": 3,
-      "charts": 580,
-      "tris": 5400,
-      "cmPerPx": 7.5,
-      "fillPct": 42.8,
+      "charts": 587,
+      "tris": 5520,
+      "cmPerPx": 7.6,
+      "fillPct": 42.9,
       "vramR8KB": 84,
-      "geomHash": "0x3d01a9a4",
+      "geomHash": "0x8960dfcd",
       "paramsHash": "62f4f239a3c1901e",
       "members": [
         {
@@ -36,16 +36,16 @@
           "maxDist": 3.2,
           "gutterPx": 2,
           "groundPlane": null,
-          "charts": 580,
-          "tris": 5400,
-          "cmPerPx": 7.5,
-          "geomHash": "0xb73fee0e",
+          "charts": 587,
+          "tris": 5520,
+          "cmPerPx": 7.6,
+          "geomHash": "0x4922ef6c",
           "paramsHash": "d96fac3d49291bf2",
-          "fillPct": 42.8
+          "fillPct": 42.9
         }
       ],
-      "webpKB": 26.9,
-      "webpSha256": "5c8352606fb5d1a4e958320b3ba2ccef1c8217c9864b6dd4807ba615efb9bf3d"
+      "webpKB": 27.2,
+      "webpSha256": "257fd91d400224e1f3ec553ee5969a389088e4be989372e158a8ef51e8e4a2e5"
     },
     {
       "id": "s1_world",

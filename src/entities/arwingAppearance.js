@@ -178,10 +178,10 @@ function applyNozzleThermalShader(mat, uBoostHeat) {
       .replace('#include <common>', '#include <common>\nuniform float uBoostHeat;\nvarying vec3 vNozzlePos;')
       .replace(
         '#include <opaque_fragment>',
-        `float _nz = smoothstep(${Z_MIN}, ${Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\nif (_nz > 0.001) {\n  float _ox = smoothstep(${OX_Z_MIN}, ${OX_Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\n  outgoingLight += mix(vec3(0.18, 0.30, 0.62), vec3(0.42, 0.26, 0.14), _ox * _ox) * _ox * 0.055;\n  float _heat = _nz * clamp(uBoostHeat, 0.0, 1.0);\n  float _lip = smoothstep(${LIP_Z_MIN}, ${LIP_Z_MAX}, vNozzlePos.z);\n  outgoingLight += mix(vec3(1.25, 0.36, 0.05), vec3(2.2, 0.92, 0.32), _lip) * _heat * _heat * 1.25;\n}\n#include <opaque_fragment>`
+        `float _nz = smoothstep(${Z_MIN}, ${Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\nif (_nz > 0.001) {\n  float _ox = smoothstep(${OX_Z_MIN}, ${OX_Z_MAX}, vNozzlePos.z) * (1.0 - smoothstep(${R_MIN}, ${R_MAX}, length(vNozzlePos.xy)));\n  outgoingLight += mix(vec3(0.28, 0.44, 0.88), vec3(0.74, 0.42, 0.16), _ox) * _ox * 0.22;\n  float _heat = _nz * clamp(uBoostHeat, 0.0, 1.0);\n  float _lip = smoothstep(${LIP_Z_MIN}, ${LIP_Z_MAX}, vNozzlePos.z);\n  outgoingLight += mix(vec3(1.25, 0.36, 0.05), vec3(2.2, 0.92, 0.32), _lip) * _heat * _heat * 1.25;\n}\n#include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'arwing-part-dmg-v2-explo-v1-nozzle-v2';
+  mat.customProgramCacheKey = () => 'arwing-part-dmg-v2-explo-v1-nozzle-v1';
   return mat;
 }
 

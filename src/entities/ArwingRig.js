@@ -355,9 +355,9 @@ export function createArwingRig(textures = {}, opts = {}) {
   const { canopyMesh, pilotVisor } = buildFuselageAndCanopy(buckets, mats);
   const rudders = buildGDiffuserBlades(rollSpinPivot, buckets, mats);
   const ailerons = buildCrankedMainWings(rollSpinPivot, buckets, mats);
-  const nozzle = toLathe([0.24, 0, 0.41, 0.14, 0.43, 0.44, 0.34, 0.62, 0.28, 0.62, 0.26, 0.18], 18);
+  const nozzle = toLathe([0.24, 0, 0.41, 0.14, 0.43, 0.44, 0.34, 0.62, 0.28, 0.62, 0.26, 0.18], 20);
   buckets[5].push([nozzle, [0, 0.03, 1.96], null, ARWING_PART_INDEX.core]);
-  appendThrusterPetals(buckets[5], buckets[2], 0, 0.03, 2.585, 0.31, 0.173, 12, ARWING_PART_INDEX.core, null);
+  appendThrusterPetals(buckets[5], buckets[2], 0, 0.03, 2.585, 0.31, 0.173, 12, ARWING_PART_INDEX.core, 2.44);
 
   // Preserve exact first-9 child order [white..cyan, pilotVisor, canopyMesh] for ThreeArwingInspector CAD explode
   for (const ch of [...rudders, ...ailerons]) rollSpinPivot.remove(ch);

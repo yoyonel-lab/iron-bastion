@@ -252,7 +252,7 @@ export const AO_ATLAS_BY_ID = new Map(AO_ATLAS_LAYOUT.map((a) => [a.id, a]));
 
 /** Precomputed exact MaxRects ppm per entity (1-shot fallback when `assets/ao/uv2.bin` is unavailable; verified by `ao:bake:check`). */
 export const AO_ENTITY_HINT_PPM = Object.freeze({
-  arwing_mk4: 13.270480036735535,
+  arwing_mk4: 13.230336427688599,
   s1_radar_bastion: 4.526970386505127,
   s1_oil_rig: 3.1481380462646484,
   s1_sea_stacks: 3.322601318359375,
