@@ -54,10 +54,12 @@ function createVfxSlot(flashGeo, loopGeo, rootGroup) {
   group.visible = false;
   const flashMat = createAuraMaterial();
   const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+  flashMesh.renderOrder = 11; // Additive energy FX slot: strictly above waterfalls(-3..-1), waterVfx(3..5), pyro_cloud(10)
   group.add(flashMesh);
   const loops = Array.from({ length: LOOP_COUNT }, (_, i) => {
     const mat = createAuraMaterial();
     const mesh = new THREE.Mesh(loopGeo, mat);
+    mesh.renderOrder = 11;
     group.add(mesh);
     return {
       mesh,

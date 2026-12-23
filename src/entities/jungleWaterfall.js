@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyMetricBoxUvs, makeIndexedGeo, mergeStaticGeometry, mkShaderMat } from './loft.js';
+import { applyMetricBoxUvs, makeIndexedGeo, mergeStaticGeometry, mkShaderMat, RENDER_ORDER } from './loft.js';
 import { buildFracturedMonolith, computeCreasedNormals } from './fracturedRock.js';
 import { SHARED_WATERFALL_UNIFORMS, WATERFALL_ALPHA_FLOOR } from '../graphics/waterfallState.js';
 import { bindGiUniforms, PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS } from '../graphics/giSystem.js';
@@ -277,7 +277,7 @@ export function buildGpuMistInstanced(specs, mistMat) {
   geo.setAttribute('aMist', new THREE.InstancedBufferAttribute(aMist, 4));
   inst.instanceMatrix.needsUpdate = true;
   inst.frustumCulled = false;
-  inst.renderOrder = 3; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
+  inst.renderOrder = RENDER_ORDER.WATERFALL_MIST; // renderOrder contract: gorge(-3) < chutes(-2) < mist(-1) < default(0..10) < additiveFX(11+)
   inst.userData = { reflectionExclude: true, shadowCaster: false };
   return inst;
 }
@@ -547,7 +547,7 @@ export function createGorgeBackdropMesh() {
   );
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 's3-gorge-backdrop-25d';
-  mesh.renderOrder = 1; // renderOrder contract: gorge(1) < chutes(2) < mist(3)
+  mesh.renderOrder = RENDER_ORDER.GORGE_BACKDROP; // renderOrder contract: gorge(-3) < chutes(-2) < mist(-1) < default(0..10) < additiveFX(11+)
   mesh.frustumCulled = false;
   mesh.userData = { reflectionExclude: true, shadowCaster: false };
   return mesh;

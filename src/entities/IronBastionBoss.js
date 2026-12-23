@@ -16,6 +16,7 @@ import {
   sym2,
   mkAdditiveMat,
   mkShaderMat,
+  RENDER_ORDER,
   box,
   cyl,
   ico,
@@ -121,6 +122,7 @@ export function createIronBastionBoss(m) {
     addPart(rotor, ringGeo, m.reliefArmorMat, null, [Math.PI / 2, 0, 0]);
     freezeStaticMatrices(rotor);
     const dome = addPart(group, domeGeo, fresnelDomeMat, [0, 0.85, 0]);
+    dome.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
     freezeStaticMatrices(group, [rotor]);
     return { id, group, rotor, dome, hp: 100, maxHp: 100, alive: true };
   });

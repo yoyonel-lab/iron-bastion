@@ -149,6 +149,7 @@ function createSunbeamMotes(seed = 9001) {
   pts.name = 's3-jungle-motes';
   pts.visible = false;
   pts.frustumCulled = false;
+  pts.renderOrder = 11; // Additive energy/ambient FX slot: strictly above waterfalls(-3..-1) & waterVfx(3..5)
   pts.userData = { shadowCaster: false, gpuOwner: 'environment' };
   return { points: pts, material: mat, uniforms };
 }
