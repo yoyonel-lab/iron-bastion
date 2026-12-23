@@ -2,6 +2,25 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.40.0] - 2026-12-23
+
+### Features
+
+- **studio**: Phase 0 — Blender 5.3.0 extension & live WebSocket bridge (#236) (`3e92d28`)
+
+### Bug Fixes
+
+- **dev**: disable browser caching in local Docker Apache dev server (task play) (`64020eb`)
+
+### Documentation
+
+- **src**: complete JSDoc, enable @ts-check (244/245) and extract magic constants (#210) (#218) (`9b3e322`)
+- **standards**: enforce Python Google pydocstyle, Rust missing_docs & add ADR-0022 (#210) (#211) (`fc1337f`)
+
+### Other Changes
+
+- **standards**: enforce checkJs, eslint-plugin-jsdoc & pre-commit doc guards (#210) (#239) (`946f7fd`)
+
 ## [0.39.1] - 2026-12-23
 
 ### Bug Fixes
@@ -9,6 +28,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 - **geometry/s1-enemies**: watertight S1 structures/S2 bridge & Rule #6 Goliath/enemies/debris (#216) (#222) (`98e5598`)
 - **geometry/s3**: PR-B — Watertight 2-Manifold Flore & Décors S3 Amazonie (F4/F5) + rebake AO (#215) (#221) (`a0b4e37`)
 - **geometry/arwing**: PR-A — Watertight 2-Manifold Arwing MK-IV (F1/F2) + rebake AO (#214) (#220) (`8a40a23`)
+
 ## [0.39.0] - 2026-12-23
 
 ### Features
@@ -18,6 +38,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Bug Fixes
 
 - **graphics/vfx**: enforce transparent renderOrder contract for S3 backdrops and additive energy FX (#213) (`a5c5714`)
+
 ## [0.38.0] - 2026-12-23
 
 ### Features
@@ -27,17 +48,20 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Bug Fixes
 
 - **deps/docs**: replace markdown-it-mathjax3 with direct mathjax-full SVG plugin to eliminate domutils CVEs (#209) (`3d35df5`)
+
 ## [0.37.0] - 2026-12-22
 
 ### Features
 
 - **s3**: refonte photoréaliste cascade Boss S3 — Tépuys 3D étanches + FX RGBA + gorge 2.5D (#201) (#205) (`f61dc46`)
+
 ## [0.36.2] - 2026-12-22
 
 ### Other Changes
 
 - **deps**: bump typescript from 5.9.3 to 6.0.3 (#204) (`234fc32`)
 - **ci**: ignore typescript >=7.0.0 in Dependabot (`d22d4a8`)
+
 ## [0.36.1] - 2026-12-22
 
 ### Other Changes
@@ -45,16 +69,19 @@ All notable changes to **Iron Bastion** are documented in this file.
 - **deps**: bump prettier from 3.10.1 to 3.10.3 (#107) (`a3670c9`)
 - **deps**: bump mermaid from 12.4.0 to 12.4.1 (#108) (`7f71900`)
 - **deps**: bump eslint from 10.16.0 to 10.17.0 (#193) (`499af87`)
+
 ## [0.36.0] - 2026-12-22
 
 ### Features
 
 - **s3**: dense Amazonia overhaul, 3D foliage cards, 2.5D impostor forest, GPU wildlife & VRAM hardening (#199) (`f21b0d8`)
+
 ## [0.35.0] - 2026-12-21
 
 ### Features
 
 - **s1**: fractured coastal sea-stacks (4 variants), dual 1024px PBR & 3-sector VRAM lifecycle (#196) (`4f46324`)
+
 ## [0.34.0] - 2026-12-20
 
 ### Features
