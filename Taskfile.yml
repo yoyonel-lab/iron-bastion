@@ -1391,3 +1391,41 @@ tasks:
     desc: Audit topologique rapide Stage 0+1 sans BVH (< 0.9 s, ratchet anti-régression câblé dans qa/CI)
     cmds:
       - node ./scripts/audit_mesh_topology.mjs --fast {{.CLI_ARGS}}
+
+  blender:bridge:
+    desc: Lancer le serveur local Studio Live-Sync WebSocket (ws://127.0.0.1:4174, cache .cache/studio/)
+    cmds:
+      - node ./scripts/studio_bridge.mjs {{.CLI_ARGS}}
+
+  blender:check:
+    desc: Valider le contrat Studio (Node WS + Blender 5.3.0 Flatpak/natif headless + E2E cross-process)
+    cmds:
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs
+      - |
+        ROOT="$(pwd)"
+        BLENDER_BIN="$(command -v blender || echo 'flatpak run org.blender.Blender')"
+        $BLENDER_BIN --factory-startup --background --python-exit-code 1 --python "$ROOT/tests/blender/test_addon_suite.py"
+
+  blender:install-ext:
+    desc: Construire et installer l'extension Iron Bastion Studio dans Blender 5.3.0 (Flatpak ou natif)
+    cmds:
+      - |
+        ROOT="$(pwd)"
+        mkdir -p "$ROOT/.cache/studio"
+        BLENDER_BIN="$(command -v blender || echo 'flatpak run org.blender.Blender')"
+        $BLENDER_BIN --command extension build --source-dir "$ROOT/blender/iron_bastion_studio" --output-filepath "$ROOT/.cache/studio/iron_bastion_studio.zip"
+        $BLENDER_BIN --command extension install-file --repo user_default --enable "$ROOT/.cache/studio/iron_bastion_studio.zip"
+
+  blender:studio:
+    desc: Démarrer le Studio complet (serveur HTTP dev + Studio Bridge WS + Blender 5.3.0 avec l'extension chargée)
+    cmds:
+      - |
+        ROOT="$(pwd)"
+        BLENDER_BIN="$(command -v blender || echo 'flatpak run org.blender.Blender')"
+        node "$ROOT/scripts/studio_bridge.mjs" &
+        BRIDGE_PID=$!
+        "$ROOT/scripts/serve.sh" &
+        SERVE_PID=$!
+        trap 'kill $BRIDGE_PID $SERVE_PID 2>/dev/null || true' EXIT INT TERM
+        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1"
+        $BLENDER_BIN --python-expr "import sys; sys.path.insert(0, '$ROOT/blender'); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}

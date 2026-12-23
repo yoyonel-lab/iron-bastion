@@ -26,6 +26,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const VIRTUAL_BGM_ID = '\0virtual:bgm-entry';
+const VIRTUAL_STUDIO_NOOP_ID = '\0virtual:studio-bridge-prod-noop';
 
 function copyDirRecursive(src, dest, filter = null) {
   if (!fs.existsSync(src)) return;
@@ -58,6 +59,9 @@ function createPlugins(bgmSource) {
       name: 'iron-bastion-resolve',
       resolveId(source, importer) {
         if (source === VIRTUAL_BGM_ID) return VIRTUAL_BGM_ID;
+        if (source === './studioLiveBridge.js' && importer?.endsWith('debugWiring.js')) {
+          return VIRTUAL_STUDIO_NOOP_ID;
+        }
         if (source === 'three') return path.join(REPO_ROOT, 'vendor/three/build/three.module.js');
         if (source.startsWith('three/addons/')) {
           return path.join(REPO_ROOT, 'vendor/three/examples/jsm', source.slice('three/addons/'.length));
@@ -69,6 +73,7 @@ function createPlugins(bgmSource) {
       },
       load(id) {
         if (id === VIRTUAL_BGM_ID) return bgmSource;
+        if (id === VIRTUAL_STUDIO_NOOP_ID) return 'export const createStudioLiveBridge = () => null;\n';
         return null;
       },
     },

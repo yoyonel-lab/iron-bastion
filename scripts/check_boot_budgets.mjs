@@ -47,6 +47,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/replayRecorder.js',
     'src/app/replaySession.js',
     'src/app/sessionTelemetry.js',
+    'src/app/studioLiveBridge.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),
@@ -152,6 +153,18 @@ function measureProcTexBudgets(failures) {
   return procW1KB;
 }
 
+function checkDynamicChunks(byName, failures) {
+  for (const dynName of BOOT_BUDGETS.requiredDynamicChunks) {
+    const chunk = byName.get(dynName);
+    if (!chunk || !chunk.isDynamicEntry) {
+      failures.push(`lazy chunk '${dynName}' missing or statically merged into main bundle`);
+    }
+  }
+  if (byName.has('studioLiveBridge')) {
+    failures.push("dev-only chunk 'studioLiveBridge' leaked into production dist bundle");
+  }
+}
+
 function checkDistManifestBudgets(failures) {
   const manifestPath = path.join(ROOT, 'dist/manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -175,12 +188,7 @@ function checkDistManifestBudgets(failures) {
   for (const [label, actual, limit] of ceilings) {
     if (actual > limit) failures.push(`${label} ${actual} KB > budget ${limit} KB`);
   }
-  for (const dynName of BOOT_BUDGETS.requiredDynamicChunks) {
-    const chunk = byName.get(dynName);
-    if (!chunk || !chunk.isDynamicEntry) {
-      failures.push(`lazy chunk '${dynName}' missing or statically merged into main bundle`);
-    }
-  }
+  checkDynamicChunks(byName, failures);
   const { bgmBankBrKB, bgmMidiBrKB } = measureBgmAssetBudgets(failures);
   const uv2BrPath = path.join(ROOT, 'dist/assets/ao/uv2.bin.br');
   let aoUv2BrKB = 0;

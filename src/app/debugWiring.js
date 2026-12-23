@@ -46,6 +46,7 @@ export function createDebugApiMounter(b) {
     ]);
     return { createDebugApi, replayRecorder, realTelemetry, realReplayCloud };
   };
+  let studioBridgeRef = null;
   const mountSync = (deps) => {
     if (deps) {
       const { createDebugApi, replayRecorder, realTelemetry, realReplayCloud } = deps;
@@ -67,6 +68,7 @@ export function createDebugApiMounter(b) {
         getGiInspector: () => d.refs.giInspector,
         getGiInspectorPanel: () => d.refs.giInspectorPanel,
         getSt4dDebug: () => d.refs.st4d,
+        getStudioBridge: () => studioBridgeRef,
         auditVram: () => d.auditVram(),
         ensureVramAudit: () => d.ensureVramAudit(),
         ensureShadowTools: () => d.ensureShadowTools(),
@@ -88,6 +90,16 @@ export function createDebugApiMounter(b) {
         flushOutbox: () => b.outboxConsumer.flush(b.sim.outbox),
       });
       window.__IRON_BASTION__ = createDebugApi(cfg);
+      if (b.urlParams?.get('studio') === '1') {
+        import('./studioLiveBridge.js')
+          .then(({ createStudioLiveBridge }) => {
+            studioBridgeRef = createStudioLiveBridge({
+              api: window.__IRON_BASTION__,
+              urlParams: b.urlParams,
+            });
+          })
+          .catch((err) => console.warn('[studio] Live bridge failed to load:', err?.message || err));
+      }
     }
     b.splash.mark('apiReadyMs');
   };
