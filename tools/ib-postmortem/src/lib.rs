@@ -478,12 +478,16 @@ pub fn redact_local_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < bytes.len() {
-        let file_home = ["file:", "//home"].concat();
-        let home_prefix = ["/", "home"].concat();
+        let file_home = ["file:", "///home/"].concat();
+        let home_prefix = ["/", "home/"].concat();
         let has_file_prefix = text[i..].starts_with(&file_home);
         let has_home_prefix = text[i..].starts_with(&home_prefix);
         if has_file_prefix || has_home_prefix {
-            let prefix_len = if has_file_prefix { 13 } else { 6 };
+            let prefix_len = if has_file_prefix {
+                file_home.len()
+            } else {
+                home_prefix.len()
+            };
             let mut j = i + prefix_len;
             while j < bytes.len() {
                 let b = bytes[j];
@@ -494,7 +498,8 @@ pub fn redact_local_paths(text: &str) -> String {
             }
             if j > i + prefix_len {
                 if has_file_prefix {
-                    out.push_str("file:~");
+                    out.push_str("file:");
+                    out.push_str("//~");
                 } else {
                     out.push('~');
                 }
@@ -1161,6 +1166,7 @@ struct CycleTracker {
     cycle_index: usize,
     started_at: String,
     start_ms: f64,
+    start_ms_valid: bool,
     last_model_ms: f64,
     last_visible_ms: f64,
     first_visible_ms: Option<f64>,
@@ -1202,12 +1208,14 @@ impl CycleTracker {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        let start_ms = parse_ts_ms(&started_at).unwrap_or(0.0);
+        let parsed_start = parse_ts_ms(&started_at);
+        let start_ms = parsed_start.unwrap_or(0.0);
         let prompt_eval = score_user_prompt(&prompt_text, media_count);
         Self {
             cycle_index,
             started_at,
             start_ms,
+            start_ms_valid: parsed_start.is_some(),
             last_model_ms: start_ms,
             last_visible_ms: start_ms,
             first_visible_ms: None,
@@ -1298,11 +1306,22 @@ impl CycleTracker {
     }
 
     fn process_step(&mut self, step: &Value) {
-        let ts_ms = step
+        let parsed_ts = step
             .get("created_at")
             .and_then(Value::as_str)
-            .and_then(parse_ts_ms)
-            .unwrap_or(self.last_model_ms);
+            .and_then(parse_ts_ms);
+        let ts_ms = match parsed_ts {
+            Some(ms) => {
+                if !self.start_ms_valid {
+                    self.start_ms = ms;
+                    self.last_model_ms = ms;
+                    self.last_visible_ms = ms;
+                    self.start_ms_valid = true;
+                }
+                ms
+            }
+            None => self.last_model_ms,
+        };
         self.step_ms = ts_ms;
         if ts_ms > self.last_model_ms {
             self.last_model_ms = ts_ms;
@@ -1935,13 +1954,14 @@ pub fn format_postmortem_markdown(report: &PostmortemReport) -> String {
             )
         ),
         format!(
-            "| Vitesse récupération après incident (`MTTR`) | ↓ | `{}s` ({}/{} récup., `{}` tours) | `≤ {MTTR_SLA_SEC}s` | **{}** |",
-            s.mttr_sec.map_or_else(|| "0".to_owned(), fmt_js_num),
+            "| Vitesse récupération après incident (`MTTR`) | ↓ | `{}` ({}/{} récup., `{}` tours) | `≤ {MTTR_SLA_SEC}s` | **{}** |",
+            s.mttr_sec
+                .map_or_else(|| "N/A".to_owned(), |v| format!("{}s", fmt_js_num(v))),
             s.recovered_count,
             s.failure_count,
             s.avg_recovery_steps
-                .map_or_else(|| "0".to_owned(), fmt_js_num),
-            verdict(Some(s.mttr_sec.unwrap_or(0.0)), MTTR_SLA_SEC, true)
+                .map_or_else(|| "N/A".to_owned(), fmt_js_num),
+            verdict(s.mttr_sec, MTTR_SLA_SEC, true)
         ),
         format!(
             "| Recadrages utilisateur détectés | ↓ | `{}` | `{TARGET_REDIRECT_COUNT}` | **{}** |",

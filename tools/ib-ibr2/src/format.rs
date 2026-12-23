@@ -572,16 +572,16 @@ pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
             got: rec.total_ticks,
         });
     }
-    if rec.sx.len() < n
-        || rec.sy.len() < n
-        || rec.boost.len() < n
-        || rec.brake.len() < n
-        || rec.flags.len() < n
-    {
-        return Err(Ibr2Error::LengthMismatch {
-            got: rec.sx.len(),
-            expected: n,
-        });
+    for got in [
+        rec.sx.len(),
+        rec.sy.len(),
+        rec.boost.len(),
+        rec.brake.len(),
+        rec.flags.len(),
+    ] {
+        if got != n {
+            return Err(Ibr2Error::LengthMismatch { got, expected: n });
+        }
     }
     let meta_bytes = if rec.meta.is_empty() {
         Vec::new()

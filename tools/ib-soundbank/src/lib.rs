@@ -602,7 +602,7 @@ fn read_pcm_mono(sf2: &Sf2Data<'_>, s_start: u32, s_end: u32) -> Result<Vec<i16>
 /// Returns an unmodified copy when `dst_sr >= src_sr` or `samples` is empty.
 /// Uses IEEE round-ties-to-even to match Python/NumPy rounding parity.
 pub fn downsample_linear(samples: &[i16], src_sr: u32, dst_sr: u32) -> Vec<i16> {
-    if dst_sr >= src_sr || samples.is_empty() {
+    if dst_sr >= src_sr || samples.len() <= 1 {
         return samples.to_vec();
     }
     let ratio = src_sr as f64 / dst_sr as f64;
@@ -1315,7 +1315,9 @@ pub fn decode_ibsf_zones(bytes: &[u8]) -> Result<Vec<DecodedIbsfZone>, Soundbank
             data_bytes: read_u32_le(bytes, off + 28)?,
         };
         let end = (z.data_offset as usize).saturating_add(z.data_bytes as usize);
-        if z.sr == 0
+        if z.kind_id as usize >= IBSF_KINDS.len()
+            || (z.data_offset as usize) < table_end
+            || z.sr == 0
             || z.num_samples == 0
             || z.data_bytes < IMA_ADPCM_HEADER_BYTES as u32
             || end > bytes.len()

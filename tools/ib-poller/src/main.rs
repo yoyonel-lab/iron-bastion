@@ -649,7 +649,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &mkdir_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &mkdir_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -703,7 +710,14 @@ fn deploy_run(
     );
     let prev_link_target = run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &readlink_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &readlink_cmd,
+        ],
         None,
         true,
         cfg.cmd_timeout_sec,
@@ -732,7 +746,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &switch_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &switch_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -759,7 +780,14 @@ fn deploy_run(
                 );
                 let _ = run_cmd(
                     "ssh",
-                    &["-o", "BatchMode=yes", &cfg.ssh_host, &rollback_cmd],
+                    &[
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        SSH_CONNECT_TIMEOUT_OPT,
+                        &cfg.ssh_host,
+                        &rollback_cmd,
+                    ],
                     None,
                     false,
                     cfg.cmd_timeout_sec,
@@ -789,7 +817,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &prune_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &prune_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -817,7 +852,10 @@ fn deploy_run(
     if let Some(parent) = cfg.state_file.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(&cfg.state_file, format!("{sha}\n"));
+    let tmp_state = cfg.state_file.with_extension("tmp");
+    if fs::write(&tmp_state, format!("{sha}\n")).is_ok() {
+        let _ = fs::rename(&tmp_state, &cfg.state_file);
+    }
     post_commit_status(
         cfg,
         sha,
