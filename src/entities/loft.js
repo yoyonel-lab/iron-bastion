@@ -131,19 +131,20 @@ export function applyMetricBoxUvs(geo, tileMeters = 8, offset = 0.04) {
   return geo;
 }
 
-/** Builds a swept, tapered airfoil wing blade between two 3D airfoil chords. */
-export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChord, tipThick) {
-  const prof = ([x, y, z], c, t) => [
-    [x, y, z],
-    [x, y + t * 0.52, z + c * 0.28],
-    [x, y + t * 0.18, z + c * 0.72],
-    [x, y, z + c],
-    [x, y - t * 0.14, z + c * 0.72],
-    [x, y - t * 0.42, z + c * 0.28],
-  ];
-  const r0 = prof(rootPos, rootChord, rootThick);
-  const r1 = prof(tipPos, tipChord, tipThick);
-  const [flip, pos, uvs, idx] = [tipPos[0] < rootPos[0], [], [], []];
+const AIRFOIL_PROFILE = ([x, y, z], c, t) => [
+  [x, y, z],
+  [x, y + t * 0.52, z + c * 0.28],
+  [x, y + t * 0.18, z + c * 0.72],
+  [x, y, z + c],
+  [x, y - t * 0.14, z + c * 0.72],
+  [x, y - t * 0.42, z + c * 0.28],
+];
+
+/** Builds a continuous watertight multi-station swept airfoil (end-caps at root & tip only, zero internal bulkheads). */
+export function buildSweptAirfoilStrip(stations) {
+  const rings = stations.map(([p, c, t]) => AIRFOIL_PROFILE(p, c, t));
+  const last = stations.length - 1;
+  const [flip, pos, uvs, idx] = [stations[last][0][0] < stations[0][0][0], [], [], []];
   let vOff = 0;
   const tri = (a, b, c, ua, va, ub, vb, uc, vc) => {
     const [p1, p2] = flip ? [c, b] : [b, c];
@@ -152,16 +153,32 @@ export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChor
     idx.push(vOff, vOff + 1, vOff + 2);
     vOff += 3;
   };
-  const rc = [rootPos[0], rootPos[1], rootPos[2] + rootChord * 0.45];
-  const tc = [tipPos[0], tipPos[1], tipPos[2] + tipChord * 0.45];
+  for (let k = 0; k < last; k++) {
+    const [r0, r1, u0, u1] = [rings[k], rings[k + 1], k / last, (k + 1) / last];
+    for (let i = 0; i < 6; i++) {
+      const inx = (i + 1) % 6;
+      tri(r0[i], r0[inx], r1[inx], u0, i / 6, u0, (i + 1) / 6, u1, (i + 1) / 6);
+      tri(r0[i], r1[inx], r1[i], u0, i / 6, u1, (i + 1) / 6, u1, i / 6);
+    }
+  }
+  const [rp, rch] = stations[0];
+  const [tp, tch] = stations[last];
+  const rc = [rp[0], rp[1], rp[2] + rch * 0.45];
+  const tc = [tp[0], tp[1], tp[2] + tch * 0.45];
   for (let i = 0; i < 6; i++) {
     const inx = (i + 1) % 6;
-    tri(r0[i], r0[inx], r1[inx], 0, i / 6, 0, (i + 1) / 6, 1, (i + 1) / 6);
-    tri(r0[i], r1[inx], r1[i], 0, i / 6, 1, (i + 1) / 6, 1, i / 6);
-    tri(rc, r0[inx], r0[i], 0, 0.5, 0, (i + 1) / 6, 0, i / 6);
-    tri(tc, r1[i], r1[inx], 1, 0.5, 1, i / 6, 1, (i + 1) / 6);
+    tri(rc, rings[0][inx], rings[0][i], 0, 0.5, 0, (i + 1) / 6, 0, i / 6);
+    tri(tc, rings[last][i], rings[last][inx], 1, 0.5, 1, i / 6, 1, (i + 1) / 6);
   }
   return makeIndexedGeo(pos, uvs, idx);
+}
+
+/** Builds a swept, tapered airfoil wing blade between two 3D airfoil chords. */
+export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChord, tipThick) {
+  return buildSweptAirfoilStrip([
+    [rootPos, rootChord, rootThick],
+    [tipPos, tipChord, tipThick],
+  ]);
 }
 
 export const symFoil = (x0, y0, z0, rc, rt, x1, y1, z1, tc, tt) => [

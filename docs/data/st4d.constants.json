@@ -2191,7 +2191,7 @@
       "batching": "Fusionné (aPartId)",
       "visibleMeshes": 16,
       "totalMeshes": 32,
-      "triangles": 6314,
+      "triangles": 6340,
       "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
       "provenance": "probe"
     },

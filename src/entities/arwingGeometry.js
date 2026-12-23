@@ -4,6 +4,7 @@ import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import {
   buildLoftedHull as loft,
   buildSweptAirfoil as foil,
+  buildSweptAirfoilStrip as foilStrip,
   mergeColoredGeometry,
   freezeOne,
   addPart,
@@ -48,7 +49,31 @@ export const ARWING_NOZZLE_MASK = Object.freeze({
 export const toLathe = (flat, seg) => {
   const pts = [];
   for (let i = 0; i < flat.length; i += 2) pts.push(new THREE.Vector2(flat[i], flat[i + 1]));
-  return new THREE.LatheGeometry(pts, seg).rotateX(Math.PI / 2);
+  const base = new THREE.LatheGeometry(pts, seg);
+  const pos = [...base.attributes.position.array];
+  const uv = [...base.attributes.uv.array];
+  const idx = [...base.index.array];
+  const nPts = pts.length;
+  const addCap = (ptIdx, flip) => {
+    const [r, y] = [pts[ptIdx].x, pts[ptIdx].y];
+    if (r <= 1e-6) return;
+    const cIdx = pos.length / 3;
+    pos.push(0, y, 0);
+    uv.push(0.5, 0.5);
+    for (let i = 0; i < seg; i++) {
+      const [a, b] = [i * nPts + ptIdx, (i + 1) * nPts + ptIdx];
+      idx.push(cIdx, flip ? b : a, flip ? a : b);
+    }
+  };
+  addCap(0, true);
+  addCap(nPts - 1, false);
+  base.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo.rotateX(Math.PI / 2);
 };
 
 export const setFloatAttrs = (geo, list) => (
@@ -68,14 +93,25 @@ export const pushGeoVerts = (acc, src, onVert) => {
   if (g !== src) g.dispose();
 };
 
-export function appendThrusterPetals(frameParts, slateParts, cx, cy, zStart, r, len, count, pid) {
+export function appendThrusterPetals(
+  frameParts,
+  slateParts,
+  cx,
+  cy,
+  zStart,
+  r,
+  len,
+  count,
+  pid,
+  collarZ = zStart - 0.05
+) {
   const w = (Math.PI * r) / count;
   const petal = loft(
     `0 ${w * 0.82} .032 .012 -.022 .72; ${len * 0.55} ${w * 0.72} .024 .008 -.018 .68; ${len} ${w * 0.46} .012 0 -.012 .6`
   );
   slateParts.push([
     cyl(r * 1.08, r * 1.15, 0.14, Math.max(14, count * 2), 1, false).rotateX(Math.PI / 2),
-    [cx, cy, zStart - 0.05],
+    [cx, cy, collarZ],
     null,
     pid,
   ]);
@@ -130,7 +166,7 @@ export function buildFuselageAndCanopy(B, mats) {
     for (const [b, spec, x, y, rz] of sideSpecs) b.push([loft(spec), [s * x, y, 0], [0, 0, s * rz]]);
   for (const cz of [-1.05, -0.15, 0.38])
     F.push([loft(`${cz - 0.032} .43 .84 .56 .34 .42; ${cz + 0.032} .43 .84 .56 .34 .42`)]);
-  C.push([new THREE.PlaneGeometry(0.25, 0.12), [0, 0.54, -0.88], [-0.36, 0, 0]]);
+  C.push([new THREE.BoxGeometry(0.25, 0.12, 0.012), [0, 0.54, -0.88], [-0.36, 0, 0]]);
   return {
     canopyMesh: new THREE.Mesh(
       loft(
@@ -153,7 +189,7 @@ export function buildGDiffuserBlades(rollSpinPivot, B, mats) {
   const ventShroud = loft(
     '.75 .26 -.1 -.24 -.36 .65 .38; 1.55 .29 -.08 -.25 -.39 .62 .34; 2.25 .25 -.14 -.29 -.43 .5 .26; 2.95 .14 -.24 -.36 -.48 .34 .18; 3.62 .018 -.36 -.42 -.48 .2 .16'
   );
-  const upperRib = loft('.85 .18 .34 .24 .14 .55; 1.85 .2 .32 .22 .12 .52; 2.42 .14 .22 .15 .08 .46');
+  const upperRib = loft('.85 .18 .34 .24 .14 .55; 1.75 .2 .32 .22 .12 .52; 2.23 .14 .22 .15 .08 .46');
   const cyanStrip = loft('-2.2 .024 .3 .25 .2; 1.15 .026 .74 .68 .62');
   const rudderGeo = loft('-.16 .035 .38 0 -.32; .16 .012 .26 0 -.22');
   const barrel = cyl(0.042, 0.058, 2.45, 10).rotateX(Math.PI / 2);
@@ -186,7 +222,7 @@ export function buildGDiffuserBlades(rollSpinPivot, B, mats) {
     );
     SL.push([muzzle, [sx + s * 0.21, sy + 0.14, 0], null, pid], [upperRib, [nx, ny, 0], null, pid]);
     CY.push([cyanStrip, [sx + s * 0.19, sy, 0], [0, 0, cant], pid]);
-    appendThrusterPetals(FR, SL, nx, ny, 2.36, 0.23, 0.28, 10, pid);
+    appendThrusterPetals(FR, SL, nx, ny, 2.445, 0.23, 0.195, 10, pid, 2.31);
     const piv = addGroup(rollSpinPivot, [sx + s * 0.12, sy + 0.55, 2.12]);
     freezeOne(addPart(piv, rudderGeo, mats.plainBlueMat, null, [0, 0, cant]));
     return piv;
@@ -197,16 +233,39 @@ export function buildCrankedMainWings(rollSpinPivot, B, mats) {
   const [W, , S, Y, , F] = B;
   const [rcsC, brkC] = [cyl(0.062, 0.08, 0.052, 10), cyl(0.058, 0.08, 0.11, 10)];
   const strakeGeo = loft('1.05 .03 -.08 -.18 -.26 .45; 2.05 .02 -.09 -.2 -.3 .35; 2.58 .01 -.12 -.19 -.24 .3');
+  const foilStrips = [
+    [
+      W,
+      [
+        [1.04, 0.06, -0.15, 2.58, 0.23],
+        [1.72, -0.04, 0.42, 2.04, 0.18],
+        [2.38, -0.08, 1.08, 1.44, 0.125],
+        [2.92, 0.04, 1.78, 0.94, 0.08],
+      ],
+      0,
+    ],
+    [
+      S,
+      [
+        [1.3, 0.07, 0.74, 0.9, 0.03],
+        [2.02, -0.025, 1.24, 0.72, 0.024],
+        [2.58, 0.03, 1.72, 0.48, 0.018],
+      ],
+      0,
+    ],
+    [
+      F,
+      [
+        [1.38, 0.032, 1.56, 0.2, 0.036],
+        [2.02, -0.04, 1.9, 0.16, 0.028],
+        [2.64, 0.024, 2.26, 0.13, 0.022],
+      ],
+      0,
+    ],
+  ];
   const foils = [
-    [W, 1.04, 0.06, -0.15, 2.58, 0.23, 1.72, -0.04, 0.42, 2.04, 0.18, 0],
-    [W, 1.72, -0.04, 0.42, 2.04, 0.18, 2.38, -0.08, 1.08, 1.44, 0.125, 0],
-    [W, 2.38, -0.08, 1.08, 1.44, 0.125, 2.92, 0.04, 1.78, 0.94, 0.08, 0],
     [F, 1.32, -0.14, 0.65, 1.42, 0.15, 2.18, -0.18, 1.38, 1.04, 0.11, 0],
     [S, 1.46, -0.19, 1.02, 0.86, 0.07, 2.08, -0.22, 1.6, 0.62, 0.052, 0],
-    [S, 1.3, 0.07, 0.74, 0.9, 0.03, 2.02, -0.025, 1.24, 0.72, 0.024, 0],
-    [S, 2.02, -0.025, 1.24, 0.72, 0.024, 2.58, 0.03, 1.72, 0.48, 0.018, 0],
-    [F, 1.38, 0.032, 1.56, 0.2, 0.036, 2.02, -0.04, 1.9, 0.16, 0.028, 0],
-    [F, 2.02, -0.04, 1.9, 0.16, 0.028, 2.64, 0.024, 2.26, 0.13, 0.022, 0],
     [Y, 2.88, 0.05, 1.76, 0.96, 0.082, 3.85, 0.36, 3.52, 0.16, 0.024, 1],
   ];
   const strakes = [
@@ -219,6 +278,8 @@ export function buildCrankedMainWings(rollSpinPivot, B, mats) {
       s < 0
         ? [ARWING_PART_INDEX.wing_inner_l, ARWING_PART_INDEX.wing_tip_l]
         : [ARWING_PART_INDEX.wing_inner_r, ARWING_PART_INDEX.wing_tip_r];
+    for (const [b, st, isTip] of foilStrips)
+      b.push([foilStrip(st.map(([x, y, z, c, t]) => [[s * x, y, z], c, t])), null, null, isTip ? tipId : inId]);
     for (const [b, x0, y0, z0, rc, rt, x1, y1, z1, tc, tt, isTip] of foils)
       b.push([foil([s * x0, y0, z0], rc, rt, [s * x1, y1, z1], tc, tt), null, null, isTip ? tipId : inId]);
     for (const [x0, y0, z0, x1, y1, z1, ch, th] of strakes)
@@ -280,22 +341,20 @@ export function createArwingDebrisGeometries(worldScale = 0.68) {
     ]);
     geos[`wing_inner_${suf}`] = mk([
       [
-        foil([s * 1.04, 0.06, -0.15], 2.58, 0.23, [s * 2.02, -0.06, 0.72], 1.72, 0.15),
+        foilStrip([
+          [[s * 1.04, 0.06, -0.15], 2.58, 0.23],
+          [[s * 2.02, -0.06, 0.72], 1.72, 0.15],
+          [[s * 2.92, 0.04, 1.78], 0.94, 0.08],
+        ]),
         SURFACE_HEX.arwingWhite,
         off,
       ],
       [
-        foil([s * 2.02, -0.06, 0.72], 1.72, 0.15, [s * 2.92, 0.04, 1.78], 0.94, 0.08),
-        SURFACE_HEX.arwingWhite,
-        off,
-      ],
-      [
-        foil([s * 1.3, 0.07, 0.74], 0.9, 0.03, [s * 2.02, -0.025, 1.24], 0.72, 0.024),
-        SURFACE_HEX.arwingSlate,
-        off,
-      ],
-      [
-        foil([s * 2.02, -0.025, 1.24], 0.72, 0.024, [s * 2.58, 0.03, 1.72], 0.48, 0.018),
+        foilStrip([
+          [[s * 1.3, 0.07, 0.74], 0.9, 0.03],
+          [[s * 2.02, -0.025, 1.24], 0.72, 0.024],
+          [[s * 2.58, 0.03, 1.72], 0.48, 0.018],
+        ]),
         SURFACE_HEX.arwingSlate,
         off,
       ],
