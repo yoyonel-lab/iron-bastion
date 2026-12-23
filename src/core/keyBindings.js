@@ -96,6 +96,7 @@ export function sanitizeKeyBindings(raw) {
  * @returns {void}
  */
 export const blurActiveControl = () => {
+  if (typeof document === 'undefined') return;
   if (document.activeElement && document.activeElement !== document.body)
     /** @type {HTMLElement} */ (document.activeElement).blur();
 };

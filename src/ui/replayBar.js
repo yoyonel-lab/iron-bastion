@@ -80,12 +80,7 @@ export function createReplayBar({
   };
   const isReplayEnded = () => {
     const tl = controller?.getTimelineState?.();
-    return Boolean(
-      !tl?.seeking &&
-      (tl?.ended ||
-        state.session?.current === SESSION_STATE.REPLAY_ENDED ||
-        (!state.userPaused && state.debugClockPaused))
-    );
+    return Boolean(!tl?.seeking && (tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED));
   };
   const applyPauseState = (paused) =>
     typeof controller?.setPaused === 'function'

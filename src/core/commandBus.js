@@ -55,7 +55,10 @@ export function createCommandBus() {
   function dispatch(cmd, payload) {
     const result = handlers.get(cmd)?.(payload);
     const list = listeners.get(cmd);
-    if (list) for (let i = 0; i < list.length; i++) list[i](payload, result);
+    if (list && list.length) {
+      const snap = list.length === 1 ? [list[0]] : list.slice();
+      for (let i = 0; i < snap.length; i++) snap[i](payload, result);
+    }
     return result;
   }
 

@@ -45,6 +45,9 @@ const TALL_BUTTE_HEIGHT_THRESHOLD = 18;
  * @property {boolean} [physActive] True while dynamic recoil animation is active.
  * @property {boolean} [_reachCached] Cached corridor-reachability result.
  * @property {number} [_reachCacheX] Cached prop X coordinate at evaluation time.
+ * @property {number} [_reachCacheY] Cached prop Y coordinate at evaluation time.
+ * @property {number} [_reachCacheScale] Cached prop X scale at evaluation time.
+ * @property {number} [_reachCacheRotY] Cached prop Y rotation at evaluation time.
  * @property {{ x: number, y: number, z: number }} [currPos] Current world position.
  * @property {{ position?: { x: number, y: number, z: number }, scale?: { x?: number }, rotation?: { y?: number }, userData?: Record<string, any> }} [mesh]
  */
@@ -357,12 +360,24 @@ export function hasReachableObstacleHitbox(s) {
   if (!s || !COLLIDABLE_SCENERY_KINDS.has(s.kind)) return false;
   const pos = s.currPos || s.mesh?.position;
   if (!pos) return false;
-  if (!s.physActive && s._reachCached !== undefined && s._reachCacheX === pos.x) {
+  const scaleX = s.mesh?.scale?.x ?? 1;
+  const rotY = s.mesh?.rotation?.y ?? 0;
+  if (
+    !s.physActive &&
+    s._reachCached !== undefined &&
+    s._reachCacheX === pos.x &&
+    s._reachCacheY === pos.y &&
+    s._reachCacheScale === scaleX &&
+    s._reachCacheRotY === rotY
+  ) {
     return s._reachCached;
   }
   _reachProbeFound = false;
   if (Math.abs(pos.x) <= CORRIDOR_BOUND_X) emitSceneryHitboxes(s, markReachProbe, pos);
   s._reachCacheX = pos.x;
+  s._reachCacheY = pos.y;
+  s._reachCacheScale = scaleX;
+  s._reachCacheRotY = rotY;
   s._reachCached = _reachProbeFound;
   return _reachProbeFound;
 }

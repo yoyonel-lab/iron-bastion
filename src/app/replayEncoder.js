@@ -316,7 +316,7 @@ export function createReplayPersistenceOps({
     try {
       storage?.removeItem?.(LAST_REPLAY_STORAGE_KEY);
     } catch {}
-    if (r.mode !== 'recording' && r.mode !== 'replay') {
+    if (r.mode !== 'record' && r.mode !== 'replay') {
       store.reset();
       r.currentRunId = null;
       if (r.mode === 'replay_done') ((r.replayData = null), (r.mode = 'idle'));

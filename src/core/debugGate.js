@@ -20,7 +20,7 @@ export const DEBUG_API_GATE_SPEC = Object.freeze({
 });
 
 const RFC1918_HOST_RE =
-  /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})$/;
+  /^(?:10(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}|192\.168(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){2}|172\.(?:1[6-9]|2\d|3[0-1])(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){2})$/;
 
 /**
  * Returns `true` when `hostname` resolves to loopback, `.local`/`.localhost` mDNS suffixes,

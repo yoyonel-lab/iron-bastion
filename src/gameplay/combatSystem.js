@@ -281,7 +281,8 @@ export function createCombatSystem(cfg) {
       e.prevWingFlap = e.wingFlap ?? 0;
       e.wingFlap = computeEnemyWingFlap(e, state.simTime);
     }
-    const bankZ = clamp(-((e.currPos.x - prevX) / dt) * 0.045 + (e.rollBias || 0), -0.95, 0.95);
+    const bankZ =
+      dt > 0 ? clamp(-((e.currPos.x - prevX) / dt) * 0.045 + (e.rollBias || 0), -0.95, 0.95) : e.rollBias || 0;
     e.currQuat.setFromEuler(_euler.set(e.animPitch || 0, 0, bankZ, 'YXZ'));
   }
 
@@ -293,7 +294,10 @@ export function createCombatSystem(cfg) {
       e.currPos.z += Math.max(state.worldSpeed * 1.8, 120) * dt;
       e.currPos.y += 14 * dt;
       e.inScreen = e.currPos.z >= ENEMY_SCREEN_MIN_Z && e.currPos.z <= ENEMY_SCREEN_MAX_Z;
-      if (e.currPos.z > CORRIDOR_EXIT_Z) pool.releaseSlotIndex(e.poolIdx);
+      if (e.currPos.z > CORRIDOR_EXIT_Z) {
+        ED.resetEnemyDamageState(e, e.maxHp);
+        pool.releaseSlotIndex(e.poolIdx);
+      }
       return;
     }
     stepAliveEnemyKinematics(e, dt);
@@ -311,7 +315,10 @@ export function createCombatSystem(cfg) {
       playerDmg.damagePlayer.setNext('enemy', e.currPos);
       playerDmg.damagePlayer(ENEMY_RAM_DAMAGE);
       detonateEnemy(pool, e, 'ram');
-    } else if (e.currPos.z > CORRIDOR_EXIT_Z) pool.releaseSlotIndex(e.poolIdx);
+    } else if (e.currPos.z > CORRIDOR_EXIT_Z) {
+      ED.resetEnemyDamageState(e, e.maxHp);
+      pool.releaseSlotIndex(e.poolIdx);
+    }
   }
 
   function stepEnemies(dt) {
