@@ -13,6 +13,7 @@ import {
   perturbGeo,
   cyl,
   ico,
+  oct,
   cone,
 } from './loft.js';
 import {
@@ -63,13 +64,14 @@ export function appendPalmCrown(parts, [ox, oy, oz], frondGeo, count = 7, scale 
   const [m, mS, mT] = [
     new THREE.Matrix4(),
     new THREE.Matrix4().makeScale(scale, scale, scale),
-    new THREE.Matrix4().makeTranslation(ox, oy, oz),
+    new THREE.Matrix4(),
   ];
-  for (let i = 0; i < count; i++)
-    parts.push([
-      frondGeo,
-      new THREE.Matrix4().multiplyMatrices(mT, m.makeRotationY((i / count) * Math.PI * 2 + 0.2)).multiply(mS),
-    ]);
+  const rOff = 0.008 * scale;
+  for (let i = 0; i < count; i++) {
+    const yaw = (i / count) * Math.PI * 2 + 0.2;
+    mT.makeTranslation(ox + Math.cos(yaw) * rOff, oy, oz - Math.sin(yaw) * rOff);
+    parts.push([frondGeo, new THREE.Matrix4().multiplyMatrices(mT, m.makeRotationY(yaw)).multiply(mS)]);
+  }
 }
 
 export const buildFrond = () =>
@@ -272,11 +274,11 @@ function buildBankOuterCanopies(s, hs, variant) {
 }
 
 function addBankProxy(g, m, s, hs, outerTerrain) {
-  const palm = cyl(0.24, 0.48, 12.5 * hs, 4, 1, true);
-  const kapok = cyl(0.68, 1.45, 17.5 * hs, 5, 1, true);
+  const palm = cyl(0.24, 0.48, 12.5 * hs, 3, 1, false);
+  const kapok = cyl(0.68, 1.45, 17.5 * hs, 4, 1, false);
   const umbrella = ico(6.8, 0).scale(1.55, 0.38, 1.45);
   const bush = ico(5.2, 0).scale(1.3, 0.56, 1.35);
-  const pc = ico(4.2, 0).scale(1.22, 0.28, 1.22);
+  const pc = oct(4.2, 0).scale(1.22, 0.28, 1.22);
   if (outerTerrain) {
     addM(g, m.jungleTrunkMat, [kapok, [s * 2.2, 8.5 * hs, -1.5]]);
     addM(g, m.jungleCanopyDeepMat, [umbrella, [s * 2, 11.5 * hs, -1.5]], [bush, [0, 7.6 * hs, 1.4]]);
@@ -443,18 +445,18 @@ function buildSnagGeometry(h) {
   const roots = buildMangroveRootCage(
     [
       [
-        [-0.28, 2.1, -0.2],
-        [-0.62, 1.05, -0.45],
+        [-0.58, 1.85, -0.4],
+        [-0.72, 0.95, -0.54],
         [-0.84, -0.2, -0.68],
       ],
       [
-        [-0.22, 1.9, -0.14],
-        [0.08, 1.0, 0.12],
+        [0.06, 1.75, 0.06],
+        [0.2, 0.88, 0.2],
         [0.32, -0.2, 0.32],
       ],
       [
-        [2.08, 1.85, -1.2],
-        [2.22, 0.95, -0.55],
+        [2.24, 1.65, -0.82],
+        [2.28, 0.8, -0.35],
         [2.32, -0.1, 0.15],
       ],
     ],
@@ -515,23 +517,23 @@ function buildIsletOrganicGeos(height = 9.6) {
   const propRoots = buildMangroveRootCage(
     [
       [
-        [0.14, 2.8, -0.34],
-        [-0.3, 1.6, -0.06],
+        [-0.22, 2.35, -0.12],
+        [-0.38, 1.35, 0.02],
         [-0.51, 0.15, 0.17],
       ],
       [
-        [0.18, 2.7, -0.32],
-        [0.58, 1.5, -0.03],
+        [0.54, 2.25, -0.1],
+        [0.68, 1.25, 0.04],
         [0.79, 0.15, 0.19],
       ],
       [
-        [0.14, 2.9, -0.36],
-        [-0.28, 1.65, -0.69],
+        [-0.22, 2.45, -0.56],
+        [-0.38, 1.4, -0.72],
         [-0.51, 0.15, -0.88],
       ],
       [
-        [0.18, 2.6, -0.35],
-        [0.56, 1.45, -0.67],
+        [0.54, 2.15, -0.54],
+        [0.68, 1.2, -0.7],
         [0.78, 0.15, -0.86],
       ],
     ],
@@ -624,7 +626,7 @@ function buildJungleIsletCore(m, variant, isProxy) {
   if (isProxy) {
     const bush = ico(2.6, 0).scale(1.25, 0.62, 1.25);
     if (earthM) addM(g, earthM, [cyl(4.4, 6, 1.35, 6, 1), [0, 0.48, 0]]);
-    addM(g, trunkM, [cyl(0.22, 0.46, 9.6 + (variant % 2) * 2.5, 4, 1, true), [0.3, 4.8, -0.2], [0.06, 0, -0.1]]);
+    addM(g, trunkM, [cyl(0.22, 0.46, 9.6 + (variant % 2) * 2.5, 4, 1, false), [0.3, 4.8, -0.2], [0.06, 0, -0.1]]);
     addM(
       g,
       deepM,

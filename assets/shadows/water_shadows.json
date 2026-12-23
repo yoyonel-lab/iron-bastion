@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceHash": "766ef08042e5e63d",
+  "sourceHash": "5e28f5af5b058310",
   "spec": {
     "width": 1024,
     "height": 2048,
@@ -79,25 +79,25 @@
       "file": "s3_p1_water_shadow.webp",
       "sector": 3,
       "phase": 1,
-      "bytes": 173794,
-      "webpSha256": "6907a6cf5ad4076e8ebceb1cdd4d2109a6090c351da3af65fd06728105e4bc72",
-      "r8Sha256": "ef0f719fceb5c05b",
-      "solidTris": 167198,
+      "bytes": 174416,
+      "webpSha256": "2e45e65e9a33abd7aae972e547bab1ad6b5edc5cc07225f46a308d5ec3f4ce70",
+      "r8Sha256": "20b61b4720c7a932",
+      "solidTris": 175662,
       "shadowPct": 80.87,
-      "penumbraPct": 15.96,
-      "seamMae": 2.81
+      "penumbraPct": 16.03,
+      "seamMae": 2.84
     },
     "s3_p2": {
       "file": "s3_p2_water_shadow.webp",
       "sector": 3,
       "phase": 2,
-      "bytes": 250760,
-      "webpSha256": "4648851d0d59c7a0f143d1d3934fb6aaf41843072e8b7eec7e4ab7d9049c5d74",
-      "r8Sha256": "c4a12d8f75d9012c",
-      "solidTris": 24080,
-      "shadowPct": 71.62,
+      "bytes": 250946,
+      "webpSha256": "10b7557a69eaeb7b2dcdf8cbb6cfe2d469527794eb8bcf4a2fe51798c125f1d7",
+      "r8Sha256": "c53fa004ed8b92f9",
+      "solidTris": 25360,
+      "shadowPct": 71.6,
       "penumbraPct": 26.71,
-      "seamMae": 2.43
+      "seamMae": 2.42
     }
   }
 }

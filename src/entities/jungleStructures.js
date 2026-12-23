@@ -292,7 +292,9 @@ function buildTreehouseTimberParts(m) {
     [2.1, 7.55, -1.7],
     [-2.0, 7.55, 1.7],
     [2.1, 7.55, 1.7],
-  ].map((dst) => buildArchingTube([[0.15, 5.0, -0.1], dst], 0.14, 0.12, 4));
+  ].map((dst) =>
+    buildArchingTube([[0.15 + Math.sign(dst[0]) * 0.28, 5.0, -0.1 + Math.sign(dst[2]) * 0.28], dst], 0.14, 0.12, 4)
+  );
   const trunkGeo = applyMetricBoxUvs(
     mergeStaticGeometry([[trunk], [roots], [boughL], [boughR], ...struts.map((s) => [s])]),
     2.8
@@ -356,7 +358,7 @@ export function createJungleTreehouse(m) {
   const boughDeep = buildLushCanopyBough(6.8, 3.0, 3, { detail: 1, fronds: 6, frondSegs: 2 });
   const bushBase = buildLushCanopyBough(4.8, 2.4, 19, { detail: 0, fronds: 5, frondSegs: 2 });
   const lianas = buildHangingLianas([
-    { x: -3.2, y: 13.6, z: 1.3, len: 5.0, swayX: -0.3, swayZ: 0.25 },
+    { x: -3.2, y: 12.0, z: 1.3, len: 3.4, swayX: -0.3, swayZ: 0.25 },
     { x: 3.4, y: 14.0, z: -1.6, len: 4.6, swayX: 0.35, swayZ: -0.2 },
     { x: 0.5, y: 12.6, z: 2.1, len: 4.2, swayX: 0.2, swayZ: 0.3 },
   ]);

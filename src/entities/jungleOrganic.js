@@ -14,13 +14,13 @@ function composeMat(px, py, pz, rx = 0, ry = 0, rz = 0, sc = 1) {
   return _mat4.compose(_pos.set(px, py, pz), _quat, _scale).clone();
 }
 
-/** Builds a curved Catmull-Rom tube linearly tapered from `r0` to `r1`. */
+/** Builds a watertight curved Catmull-Rom tube linearly tapered from `r0` to `r1` with closed end-caps. */
 export function buildArchingTube(pts, r0, r1, radialSegs = 5) {
   const vecs = pts.map((p) => (p.isVector3 ? p : new THREE.Vector3(p[0], p[1], p[2])));
   const curve = new THREE.CatmullRomCurve3(vecs);
   const tubularSegs = Math.max(3, Math.min(6, pts.length));
-  const geo = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
-  const pos = geo.attributes.position;
+  const base = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
+  const bPos = base.attributes.position;
   const stride = radialSegs + 1;
   for (let i = 0; i <= tubularSegs; i++) {
     const t = i / tubularSegs;
@@ -28,22 +28,36 @@ export function buildArchingTube(pts, r0, r1, radialSegs = 5) {
     curve.getPointAt(t, _pos);
     for (let j = 0; j < stride; j++) {
       const vi = i * stride + j;
-      pos.setXYZ(
+      bPos.setXYZ(
         vi,
-        _pos.x + (pos.getX(vi) - _pos.x) * r,
-        _pos.y + (pos.getY(vi) - _pos.y) * r,
-        _pos.z + (pos.getZ(vi) - _pos.z) * r
+        _pos.x + (bPos.getX(vi) - _pos.x) * r,
+        _pos.y + (bPos.getY(vi) - _pos.y) * r,
+        _pos.z + (bPos.getZ(vi) - _pos.z) * r
       );
     }
   }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
+  const pos = [...bPos.array];
+  const uv = [...base.attributes.uv.array];
+  const idx = [...base.index.array];
+  const addCap = (t, ringBase, flip) => {
+    curve.getPointAt(t, _pos);
+    const cIdx = pos.length / 3;
+    pos.push(_pos.x, _pos.y, _pos.z);
+    uv.push(t, 0.5);
+    for (let j = 0; j < radialSegs; j++) {
+      const [a, b] = [ringBase + j, ringBase + j + 1];
+      idx.push(cIdx, flip ? b : a, flip ? a : b);
+    }
+  };
+  addCap(0, 0, false);
+  addCap(1, tubularSegs * stride, true);
+  base.dispose();
+  return makeIndexedGeo(pos, uv, idx);
 }
 
-/** Builds a sculpted arched tropical leaf frond with curved droop. */
-export function buildOrganicFrond(len = 4.6, width = 1.05, arch = 1.15, segs = 2) {
-  const pos = [0, 0, 0];
+/** Builds a sculpted arched tropical leaf frond with curved droop (`startX > 0` insets stem apex to prevent pinch). */
+export function buildOrganicFrond(len = 4.6, width = 1.05, arch = 1.15, segs = 2, startX = 0) {
+  const pos = [startX, 0, 0];
   const uvs = [0, 0.5];
   const steps = segs + 1;
   for (let s = 1; s <= segs; s++) {
@@ -130,13 +144,15 @@ export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts 
   return merged;
 }
 
-/** Builds a radiating arched tropical palm frond crown cluster. */
+/** Builds a radiating arched tropical palm frond crown cluster (stem inset prevents apex pinch with zero bbox drift). */
 export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSegs = 2, radialOffset = 0) {
-  const frond = buildOrganicFrond(radius, radius * 0.19, radius * 0.26, frondSegs);
+  const startX = radialOffset ? 0 : Math.min(0.32, radius * 0.14);
+  const frond = buildOrganicFrond(radius, radius * 0.19, radius * 0.26, frondSegs, startX);
   const parts = [];
   for (let i = 0; i < count; i++) {
     const yaw = (i / count) * Math.PI * 2 + Math.sin(seed * 4.3 + i * 2.1) * 0.18;
-    const pitch = (i % 2 === 0 ? 0.24 : -0.08) + Math.cos(seed * 2.7 + i) * 0.08;
+    const basePitch = i === count - 1 && count % 2 === 1 ? 0.04 : i % 2 === 0 ? 0.24 : -0.08;
+    const pitch = basePitch + Math.cos(seed * 2.7 + i) * 0.08;
     const sc = 0.88 + ((i + seed) % 3) * 0.08;
     const ox = radialOffset ? Math.cos(yaw) * radialOffset : 0;
     const oz = radialOffset ? -Math.sin(yaw) * radialOffset : 0;
