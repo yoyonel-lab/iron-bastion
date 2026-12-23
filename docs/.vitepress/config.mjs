@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
+import { useMathjaxSvg } from './mathjaxPlugin.mjs';
 import { collectBuildVersion } from '../../scripts/lib/build_version.mjs';
 
 const DOCS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,9 +62,16 @@ export default withMermaid(
     title: 'IRON BASTION',
     description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',
     cleanUrls: true,
+    vue: {
+      template: {
+        compilerOptions: {
+          isCustomElement: (tag) => tag.startsWith('mjx-'),
+        },
+      },
+    },
     markdown: {
-      math: true,
       config(md) {
+        useMathjaxSvg(md);
         rewriteRepoSourceLinks(md);
       },
     },
@@ -206,7 +214,10 @@ export default withMermaid(
             },
             { text: 'Démarrage Progressif & Audit Boot', link: '/explanation/demarrage-progressif-et-boot' },
             { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
-            { text: 'Architecture 9 Couches & Communications', link: '/explanation/architecture-couches-et-communications' },
+            {
+              text: 'Architecture 9 Couches & Communications',
+              link: '/explanation/architecture-couches-et-communications',
+            },
             { text: 'Cohérence Topologique & Dette (IBCG)', link: '/explanation/coherence-topologique-et-dette' },
           ],
         },
