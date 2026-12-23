@@ -143,6 +143,7 @@ test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hi
   assert.ok(formatPhotoBannerHint({ isGamepad: true, gamepadFamily: 'playstation' }).includes('[SHARE]'));
   assert.ok(formatPhotoBannerHint({ isGamepad: false, isAzerty: true }).includes('ARROWS/ZQSD'));
   assert.ok(formatPhotoBannerHint({ isGamepad: false, isAzerty: false }).includes('ARROWS/WASD'));
+  assert.ok(formatPhotoBannerHint({ isGamepad: false, isAzerty: false }).includes('[SHIFT+LMB/MMB] PAN'));
   const bossCoreHints = resolveFlightHints({ isBoss: true, isCoreExposed: true });
   assert.ok(bossCoreHints[0].label.includes('Nova bomb'));
   const bossGenHints = resolveFlightHints({ isBoss: true, isCoreExposed: false });

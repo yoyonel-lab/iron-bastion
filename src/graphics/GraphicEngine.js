@@ -193,6 +193,10 @@ export function createGraphicEngine(cfg) {
     maxDistance: 95,
     enabled: false,
   });
+  if (orbitControls.mouseButtons) {
+    orbitControls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
+    orbitControls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+  }
 
   const assets = initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAssets);
   const { gpuProfile, textures, materials, reliefSharedScale } = assets;
