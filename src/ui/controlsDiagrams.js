@@ -9,7 +9,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @param {Document} doc DOM document.
  * @param {string} tag SVG element tag name.
  * @param {Record<string, string|number>|null} [attrs=null] Optional attribute map.
- * @param {string} [text=''] Optional `textContent`.
+ * @param {string | number} [text=''] Optional `textContent`.
  * @returns {SVGElement}
  */
 export function mkSvg(doc, tag, attrs = null, text = '') {
@@ -17,7 +17,7 @@ export function mkSvg(doc, tag, attrs = null, text = '') {
     typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag)
   );
   if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  if (text) n.textContent = text;
+  if (text) n.textContent = /** @type {string} */ (text);
   return n;
 }
 

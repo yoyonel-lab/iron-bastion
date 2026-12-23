@@ -386,7 +386,7 @@ if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vLgWPos,_lgGi,$
  *   vertWeight?: number,
  *   wetnessWeight?: number,
  *   giPreferVertex?: boolean,
- *   sharedBakedAoUniforms?: { uBakedAoMap: { value: any }, uBakedAoWeight: { value: number } } | null,
+ *   sharedBakedAoUniforms?: Record<string, any> | null,
  * }} [opts] - Shader injection options.
  * @returns {any} The mutated material.
  */

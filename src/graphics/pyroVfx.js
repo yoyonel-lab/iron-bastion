@@ -716,7 +716,7 @@ export function setPyroSmokeOpacity(pyro, opacity = 1.0) {
  * Packs active fireballs, ricochets, continuous trails, sparks, and flames into the 5 instanced GPU buffers,
  * sorts smoke puffs back-to-front via Shellsort (0-GC), and publishes top-2 explosion lights & blast wave state.
  * @param {Record<string, any>} pyro
- * @param {{ activeCount: number, activeIndices: Int32Array | number[], slots: Array<Record<string, any>> }} fireballPool
+ * @param {{ activeCount: number, activeIndices: Int16Array | Int32Array | number[], slots: Array<Record<string, any>> }} fireballPool
  * @param {Record<string, THREE.Color>} colors
  * @param {THREE.Camera | null} [camera=null]
  * @param {number} [waterY=0] - Water surface elevation in m.

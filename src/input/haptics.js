@@ -78,7 +78,7 @@ function rumblePads(nav, fx) {
 /**
  * Creates a haptics controller dispatching to `navigator.vibrate` (gated on user activation)
  * and connected W3C Gamepad vibration/haptic actuators when `settings.haptics` is enabled.
- * @param {{ haptics: boolean }} settings User settings object.
+ * @param {Record<string, any>} settings User settings object.
  * @param {any} [nav=globalThis.navigator] Navigator-like object providing `vibrate` and `getGamepads`.
  * @returns {HapticsFacade}
  */

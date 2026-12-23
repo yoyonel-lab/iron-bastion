@@ -331,7 +331,7 @@ export function getAoEntityUnwrapOpts(entityId) {
 
 /**
  * Stamps `aoAtlasId` and `aoEntityId` onto a Three.js-compatible object's `userData` bag and returns `target`.
- * @template {{ userData?: Record<string, any> } | null | undefined} T
+ * @template {any} T
  * @param {T} target Mesh or Group whose `userData` should be tagged.
  * @param {string} entityId Entity key registered in {@link AO_ENTITY_LAYOUT}.
  * @returns {T}
@@ -339,15 +339,16 @@ export function getAoEntityUnwrapOpts(entityId) {
 export function tagAoEntityUserData(target, entityId) {
   if (!target) return target;
   const spec = getAoEntitySpec(entityId);
-  if (!target.userData) target.userData = {};
-  target.userData.aoAtlasId = spec.atlasId;
-  target.userData.aoEntityId = spec.entityId;
+  const obj = /** @type {any} */ (target);
+  if (!obj.userData) obj.userData = {};
+  obj.userData.aoAtlasId = spec.atlasId;
+  obj.userData.aoEntityId = spec.entityId;
   return target;
 }
 
 /**
  * Propagates `aoAtlasId` and `aoEntityId` from `src.userData` to `dst.userData` when present (no-op if null/absent).
- * @template {{ userData?: Record<string, any> } | null | undefined} T
+ * @template {any} T
  * @param {T} dst Destination object.
  * @param {{ userData?: Record<string, any> } | null | undefined} src Source object.
  * @returns {T}
@@ -355,9 +356,10 @@ export function tagAoEntityUserData(target, entityId) {
 export function copyAoUserData(dst, src) {
   const ud = src?.userData;
   if (!dst || !ud) return dst;
-  if (!dst.userData) dst.userData = {};
-  if (ud.aoAtlasId) dst.userData.aoAtlasId = ud.aoAtlasId;
-  if (ud.aoEntityId) dst.userData.aoEntityId = ud.aoEntityId;
+  const obj = /** @type {any} */ (dst);
+  if (!obj.userData) obj.userData = {};
+  if (ud.aoAtlasId) obj.userData.aoAtlasId = ud.aoAtlasId;
+  if (ud.aoEntityId) obj.userData.aoEntityId = ud.aoEntityId;
   return dst;
 }
 

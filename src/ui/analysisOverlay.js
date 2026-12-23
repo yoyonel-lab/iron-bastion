@@ -299,7 +299,7 @@ const formatTargetPill = (d) =>
  * Creates the F5 SF6-style Live Analysis Overlay controller.
  * @param {object} opts Overlay dependencies.
  * @param {any} opts.state Mutable simulation state.
- * @param {Record<string, boolean>} opts.keys Held keyboard state map.
+ * @param {Set<string> | null | undefined} opts.keys Held keyboard state set.
  * @param {() => { active?: boolean, replayUrl?: string, tick?: number }|null} [opts.getReplayStatus] Active replay timeline status provider.
  * @param {Document} [opts.doc=globalThis.document] DOM document.
  * @param {Window} [opts.win=globalThis.window] Window host.

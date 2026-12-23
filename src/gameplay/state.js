@@ -115,7 +115,7 @@ export function createGameState() {
   for (const k of S_0) state[k] = 0;
   for (const k of S_F) state[k] = false;
   for (const k of S_N) state[k] = null;
-  syncStateFromFsm(state);
+  syncStateFromFsm(/** @type {any} */ (state));
   /** @type {Record<string, any>} */
   const kin = {
     shipPos: new THREE.Vector3(0, INITIAL_SHIP_Y, 0),

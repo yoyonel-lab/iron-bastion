@@ -123,7 +123,7 @@ export function prefetchBootAssets(
                 const slice = slices.get(spec.key);
                 if (!slice) return null;
                 return win
-                  .createImageBitmap(new Blob([slice], { type: 'image/webp' }), {
+                  .createImageBitmap(new Blob([/** @type {BlobPart} */ (slice)], { type: 'image/webp' }), {
                     premultiplyAlpha: 'none',
                     colorSpaceConversion: 'none',
                     imageOrientation: spec.flipY ? 'flipY' : 'none',

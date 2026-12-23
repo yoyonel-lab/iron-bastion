@@ -499,7 +499,7 @@ function tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize) {
  * @param {Array<THREE.BufferGeometry | { geometry: THREE.BufferGeometry, matrix?: THREE.Matrix4 | null }>} geos - Non-indexed input geometries.
  * @param {{
  *   size?: number, gutterPx?: number, flatDot?: number, patchDot?: number, maxPatchTris?: number,
- *   subRect?: [number, number, number, number] | null, entityId?: string | null,
+ *   subRect?: readonly number[] | null, entityId?: string | null,
  *   hintPpm?: number | null, skipUv2Cache?: boolean,
  * }} [opts={}] - Unwrap, gutter, and precomputed cache options.
  * @returns {{

@@ -164,7 +164,7 @@ export function createPerfAccumulator() {
  * Extracts key startup phase durations and milestone timestamps (rounded to `0.1` ms) from boot performance marks.
  * Returns `null` when `marks` is missing or not an object.
  * @param {Record<string, unknown> | null | undefined} marks Raw boot timing map (`gfxStartMs`, `gfxEndMs`, `worldStartMs`, `worldEndMs`, `menuRevealedMs`, `wave2CompileEndMs`).
- * @returns {{ gfxMs: number | null, worldMs: number | null, menuRevealedMs: number | null, wave2CompileEndMs: number | null } | null}
+ * @returns {{ gfxMs: number | null, worldMs: number | null, menuRevealedMs: number | null, wave2CompileEndMs: number | null, firstPlayClickMs?: number | null } | null}
  */
 export function summarizeBootMetrics(marks) {
   if (!marks || typeof marks !== 'object') return null;
