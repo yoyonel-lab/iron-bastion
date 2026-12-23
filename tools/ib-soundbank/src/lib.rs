@@ -1,3 +1,10 @@
+//! Pure-Rust SF2 to IBSF v1 IMA-ADPCM soundbank packer and WAV pre-renderer.
+//!
+//! Parses SoundFont 2 (`RIFF`/`sfbk`) sample headers and preset/instrument bags, extracts the
+//! 28 curated Iron Bastion BGM zones, downsamples and peak-normalizes mono 16-bit PCM, encodes
+//! 4-bit IMA-ADPCM payloads into the little-endian `IBSF` v1 binary format, and optionally
+//! renders 16-bit mono PCM WAV files (decoded from IBSF or synthesized procedurally).
+
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -7,11 +14,20 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
+/// Four-byte magic identifier at the start of every IBSF container (`b"IBSF"`).
 pub const IBSF_MAGIC: &[u8; 4] = b"IBSF";
+/// Supported IBSF binary format version (`1`).
 pub const IBSF_VERSION: u16 = 1;
+/// Size in bytes of the fixed IBSF file header (`magic[4] + version[2] + zone_count[2] + reserved[4]`).
 pub const IBSF_HEADER_BYTES: usize = 12;
+/// Size in bytes of each zone descriptor record in the IBSF zone table.
 pub const IBSF_ENTRY_BYTES: usize = 32;
+/// Zone flag bit (`0x01`) indicating the zone loops between `loop_start` and `loop_end`.
+pub const IBSF_FLAG_LOOPED: u8 = 1;
+/// Zone flag bit (`0x02`) indicating an unpitched percussion zone.
+pub const IBSF_FLAG_PERCUSSION: u8 = 2;
 
+/// Ordered table of canonical instrument/percussion names indexed by `kind_id` (`0..13`).
 pub const IBSF_KINDS: [&str; 13] = [
     "trumpet",
     "strings",
@@ -28,6 +44,56 @@ pub const IBSF_KINDS: [&str; 13] = [
     "pan_flute",
 ];
 
+const RIFF_HEADER_BYTES: usize = 12;
+const RIFF_CHUNK_HEADER_BYTES: usize = 8;
+const SF2_PHDR_BYTES: usize = 38;
+const SF2_PBAG_BYTES: usize = 4;
+const SF2_PGEN_BYTES: usize = 4;
+const SF2_INST_BYTES: usize = 22;
+const SF2_IBAG_BYTES: usize = 4;
+const SF2_IGEN_BYTES: usize = 4;
+const SF2_SHDR_BYTES: usize = 46;
+const SF2_NAME_BYTES: usize = 20;
+
+const SF2_GEN_INSTRUMENT: u16 = 41;
+const SF2_GEN_KEY_RANGE: u16 = 43;
+const SF2_GEN_COARSE_TUNE: u16 = 51;
+const SF2_GEN_FINE_TUNE: u16 = 52;
+const SF2_GEN_SAMPLE_ID: u16 = 53;
+const SF2_GEN_SAMPLE_MODES: u16 = 54;
+const SF2_GEN_OVERRIDING_ROOT_KEY: u16 = 58;
+const SF2_SAMPLE_TYPE_MONO: u16 = 1;
+const SF2_SAMPLE_TYPE_LEFT: u16 = 4;
+const SF2_DEFAULT_KEY_RANGE: u16 = 0x7F00;
+const SF2_MIN_LOOP_SAMPLES: u32 = 32;
+const SEMITONE_CENTS: i32 = 100;
+
+const PCM_I16_MIN_F64: f64 = -32_768.0;
+const PCM_I16_MAX_F64: f64 = 32_767.0;
+const PCM_I16_MIN_I32: i32 = -32_768;
+const PCM_I16_MAX_I32: i32 = 32_767;
+const MIN_NORMALIZE_PEAK: i32 = 64;
+
+const IMA_ADPCM_HEADER_BYTES: usize = 4;
+const IMA_STEP_INDEX_MAX: i32 = 88;
+
+const CURATED_ZONE_COUNT: usize = 28;
+const CURATED_TARGET_PEAK: f64 = 0.88;
+const CURATED_FADEOUT_SEC: f64 = 0.08;
+const LOOP_TAIL_GUARD_SAMPLES: usize = 8;
+
+const WAV_HEADER_BYTES: usize = 44;
+const WAV_RIFF_SIZE_OVERHEAD: u32 = 36;
+const WAV_FMT_CHUNK_BYTES: u32 = 16;
+const WAV_FORMAT_PCM: u16 = 1;
+const WAV_CHANNELS_MONO: u16 = 1;
+const WAV_BITS_PER_SAMPLE: u16 = 16;
+const WAV_BLOCK_ALIGN_MONO16: u16 = 2;
+
+const PROCEDURAL_DECAY_RATE: f64 = 6.0;
+const PROCEDURAL_HARMONIC2_GAIN: f64 = 0.35;
+const PROCEDURAL_AMP: f64 = 24_000.0;
+
 const IMA_INDEX_TABLE: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
 const IMA_STEP_TABLE: [i32; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
@@ -37,12 +103,17 @@ const IMA_STEP_TABLE: [i32; 89] = [
     10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 ];
 
+/// Errors returned while parsing SF2/IBSF binaries, encoding ADPCM, or reading/writing files.
 #[derive(Debug)]
 pub enum SoundbankError {
+    /// Filesystem I/O failure associated with `path`.
     Io {
+        /// Display path involved in the failing filesystem operation.
         path: String,
+        /// Underlying OS I/O error.
         source: std::io::Error,
     },
+    /// Structural, magic/version, or bounds error in SF2, IBSF, or IMA-ADPCM data.
     Format(String),
 }
 
@@ -64,50 +135,88 @@ impl Error for SoundbankError {
     }
 }
 
+/// Metadata for a single mono or left-channel zone extracted from an SF2 preset.
 #[derive(Debug, Clone)]
 pub struct Sf2ZoneMeta {
+    /// Sample header name (`shdr.achSampleName`, trimmed Latin-1).
     pub name: String,
+    /// Lowest MIDI key number (`0..=127`) mapped to this zone.
     pub key_lo: u8,
+    /// Highest MIDI key number (`0..=127`) mapped to this zone.
     pub key_hi: u8,
+    /// Effective root pitch in cents (`(overridingRootKey - coarseTune) * 100 - fineTune`).
     pub root_cents: i16,
+    /// Whether SF2 `sampleModes` bit 0 is set and loop length exceeds 32 samples.
     pub looped: bool,
+    /// Sample rate in Hz from the SF2 sample header.
     pub sr: u32,
+    /// Start sample index inside the SF2 `sdta/smpl` chunk.
     pub s_start: u32,
+    /// Exclusive end sample index inside the SF2 `sdta/smpl` chunk.
     pub s_end: u32,
+    /// Loop start offset in samples relative to `s_start`.
     pub loop_start: u32,
+    /// Loop end offset in samples relative to `s_start`.
     pub loop_end: u32,
 }
 
+/// Processed and IMA-ADPCM-encoded zone ready for serialization into an IBSF v1 container.
 #[derive(Debug, Clone)]
 pub struct PackedZone {
+    /// Canonical instrument/percussion name matching [`IBSF_KINDS`].
     pub kind: &'static str,
+    /// Index into [`IBSF_KINDS`] written into the IBSF zone table.
     pub kind_id: u8,
+    /// Lowest MIDI key number (`0..=127`) mapped to this zone.
     pub key_lo: u8,
+    /// Highest MIDI key number (`0..=127`) mapped to this zone.
     pub key_hi: u8,
+    /// Bitmask combining [`IBSF_FLAG_LOOPED`] (`1`) and [`IBSF_FLAG_PERCUSSION`] (`2`).
     pub flags: u8,
+    /// Effective root pitch in cents (see [`Sf2ZoneMeta::root_cents`]).
     pub root_cents: i16,
+    /// Playback gain multiplier scaled by `1000` (e.g., `920` = `0.92`).
     pub gain_x1000: u16,
+    /// Output sample rate in Hz after optional linear downsampling.
     pub sr: u32,
+    /// Total number of decoded PCM samples contained in `adpcm`.
     pub num_samples: u32,
+    /// Loop start offset in samples (`0` when unlooped).
     pub loop_start: u32,
+    /// Loop end offset in samples (`0` when unlooped).
     pub loop_end: u32,
+    /// IMA-ADPCM encoded payload (4-byte header `[predictor_i16_le, step_idx_u8, 0]` + packed nibbles).
     pub adpcm: Vec<u8>,
+    /// Original SF2 sample header name used to populate this zone.
     pub src_name: String,
 }
 
+/// Zone entry parsed from a serialized IBSF v1 byte buffer.
 #[derive(Debug, Clone)]
 pub struct DecodedIbsfZone {
+    /// Index into [`IBSF_KINDS`] (`0..13`).
     pub kind_id: u8,
+    /// Lowest MIDI key number (`0..=127`).
     pub key_lo: u8,
+    /// Highest MIDI key number (`0..=127`).
     pub key_hi: u8,
+    /// Bitmask combining [`IBSF_FLAG_LOOPED`] (`1`) and [`IBSF_FLAG_PERCUSSION`] (`2`).
     pub flags: u8,
+    /// Effective root pitch in cents.
     pub root_cents: i16,
+    /// Playback gain multiplier scaled by `1000`.
     pub gain_x1000: u16,
+    /// Sample rate in Hz.
     pub sr: u32,
+    /// Total PCM sample count to decode from `adpcm`.
     pub num_samples: u32,
+    /// Loop start offset in samples (`0` when unlooped).
     pub loop_start: u32,
+    /// Loop end offset in samples (`0` when unlooped).
     pub loop_end: u32,
+    /// Byte offset of this zone's IMA-ADPCM block from the start of the IBSF buffer.
     pub data_offset: u32,
+    /// Unpadded byte length of this zone's IMA-ADPCM block.
     pub data_bytes: u32,
 }
 
@@ -136,6 +245,7 @@ struct Shdr {
     sample_type: u16,
 }
 
+/// Parsed SoundFont 2 (`RIFF`/`sfbk`) directory tables borrowing the underlying `smpl` PCM slice.
 #[derive(Debug)]
 pub struct Sf2Data<'a> {
     raw: &'a [u8],
@@ -179,11 +289,11 @@ fn decode_latin1_trimmed(bytes: &[u8]) -> String {
 fn iter_riff_chunks(buf: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize, usize)> {
     let mut chunks = Vec::new();
     let mut pos = start;
-    while pos + 8 <= end {
+    while pos + RIFF_CHUNK_HEADER_BYTES <= end {
         let cid = [buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]];
         let sz =
             u32::from_le_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize;
-        let payload_start = pos + 8;
+        let payload_start = pos + RIFF_CHUNK_HEADER_BYTES;
         let Some(payload_end) = payload_start.checked_add(sz) else {
             break;
         };
@@ -200,8 +310,16 @@ fn iter_riff_chunks(buf: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize
     chunks
 }
 
+/// Parses a SoundFont 2 (`RIFF`/`sfbk`) binary buffer into [`Sf2Data`].
+///
+/// Validates the RIFF header and indexes `sdta/smpl` along with all seven required `pdta` sub-chunks.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Format`] if the buffer is not a valid `RIFF`/`sfbk` container,
+/// is missing any required `sdta`/`pdta` chunk, or ends unexpectedly inside a record.
 pub fn load_sf2(data: &[u8]) -> Result<Sf2Data<'_>, SoundbankError> {
-    if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"sfbk" {
+    if data.len() < RIFF_HEADER_BYTES || &data[..4] != b"RIFF" || &data[8..12] != b"sfbk" {
         return Err(SoundbankError::Format(
             "Not a valid SF2 RIFF/sfbk file".to_owned(),
         ));
@@ -216,7 +334,7 @@ pub fn load_sf2(data: &[u8]) -> Result<Sf2Data<'_>, SoundbankError> {
     let mut igen_range: Option<(usize, usize)> = None;
     let mut shdr_range: Option<(usize, usize)> = None;
 
-    for (cid, s, e) in iter_riff_chunks(data, 12, data.len()) {
+    for (cid, s, e) in iter_riff_chunks(data, RIFF_HEADER_BYTES, data.len()) {
         if &cid == b"LIST" && s + 4 <= e {
             let ltype = [data[s], data[s + 1], data[s + 2], data[s + 3]];
             for (c2, s2, e2) in iter_riff_chunks(data, s + 4, e) {
@@ -252,69 +370,69 @@ pub fn load_sf2(data: &[u8]) -> Result<Sf2Data<'_>, SoundbankError> {
     let (ss, se) = shdr_range
         .ok_or_else(|| SoundbankError::Format("SF2 missing pdta/shdr chunk".to_owned()))?;
 
-    let mut phdrs = Vec::with_capacity((pe - ps) / 38);
-    for p in (ps..pe).step_by(38) {
-        if p + 38 > pe {
+    let mut phdrs = Vec::with_capacity((pe - ps) / SF2_PHDR_BYTES);
+    for p in (ps..pe).step_by(SF2_PHDR_BYTES) {
+        if p + SF2_PHDR_BYTES > pe {
             break;
         }
         phdrs.push(Phdr {
-            preset: read_u16_le(data, p + 20)?,
-            bank: read_u16_le(data, p + 22)?,
-            bag_ndx: read_u16_le(data, p + 24)?,
+            preset: read_u16_le(data, p + SF2_NAME_BYTES)?,
+            bank: read_u16_le(data, p + SF2_NAME_BYTES + 2)?,
+            bag_ndx: read_u16_le(data, p + SF2_NAME_BYTES + 4)?,
         });
     }
 
-    let mut pbag_gen_ndx = Vec::with_capacity((pbe - pbs) / 4);
-    for p in (pbs..pbe).step_by(4) {
-        if p + 4 > pbe {
+    let mut pbag_gen_ndx = Vec::with_capacity((pbe - pbs) / SF2_PBAG_BYTES);
+    for p in (pbs..pbe).step_by(SF2_PBAG_BYTES) {
+        if p + SF2_PBAG_BYTES > pbe {
             break;
         }
         pbag_gen_ndx.push(read_u16_le(data, p)?);
     }
 
-    let mut pgens = Vec::with_capacity((pge - pgs) / 4);
-    for p in (pgs..pge).step_by(4) {
-        if p + 4 > pge {
+    let mut pgens = Vec::with_capacity((pge - pgs) / SF2_PGEN_BYTES);
+    for p in (pgs..pge).step_by(SF2_PGEN_BYTES) {
+        if p + SF2_PGEN_BYTES > pge {
             break;
         }
         pgens.push((read_u16_le(data, p)?, read_i16_le(data, p + 2)?));
     }
 
-    let mut insts = Vec::with_capacity((ie - is_) / 22);
-    for p in (is_..ie).step_by(22) {
-        if p + 22 > ie {
+    let mut insts = Vec::with_capacity((ie - is_) / SF2_INST_BYTES);
+    for p in (is_..ie).step_by(SF2_INST_BYTES) {
+        if p + SF2_INST_BYTES > ie {
             break;
         }
         insts.push(Inst {
-            bag_ndx: read_u16_le(data, p + 20)?,
+            bag_ndx: read_u16_le(data, p + SF2_NAME_BYTES)?,
         });
     }
 
-    let mut ibag_gen_ndx = Vec::with_capacity((ibe - ibs) / 4);
-    for p in (ibs..ibe).step_by(4) {
-        if p + 4 > ibe {
+    let mut ibag_gen_ndx = Vec::with_capacity((ibe - ibs) / SF2_IBAG_BYTES);
+    for p in (ibs..ibe).step_by(SF2_IBAG_BYTES) {
+        if p + SF2_IBAG_BYTES > ibe {
             break;
         }
         ibag_gen_ndx.push(read_u16_le(data, p)?);
     }
 
-    let mut igens = Vec::with_capacity((ige - igs) / 4);
-    for p in (igs..ige).step_by(4) {
-        if p + 4 > ige {
+    let mut igens = Vec::with_capacity((ige - igs) / SF2_IGEN_BYTES);
+    for p in (igs..ige).step_by(SF2_IGEN_BYTES) {
+        if p + SF2_IGEN_BYTES > ige {
             break;
         }
         igens.push((read_u16_le(data, p)?, read_i16_le(data, p + 2)?));
     }
 
-    let mut shdrs = Vec::with_capacity((se - ss) / 46);
-    for p in (ss..se).step_by(46) {
-        if p + 46 > se {
+    let mut shdrs = Vec::with_capacity((se - ss) / SF2_SHDR_BYTES);
+    for p in (ss..se).step_by(SF2_SHDR_BYTES) {
+        if p + SF2_SHDR_BYTES > se {
             break;
         }
         let pitch_corr_byte = data[p + 41];
         shdrs.push(Shdr {
-            name: decode_latin1_trimmed(&data[p..p + 20]),
-            start: read_u32_le(data, p + 20)?,
+            name: decode_latin1_trimmed(&data[p..p + SF2_NAME_BYTES]),
+            start: read_u32_le(data, p + SF2_NAME_BYTES)?,
             end: read_u32_le(data, p + 24)?,
             loop_start: read_u32_le(data, p + 28)?,
             loop_end: read_u32_le(data, p + 32)?,
@@ -345,6 +463,10 @@ fn find_gen(gens: &[(u16, i16)], oper: u16) -> Option<i16> {
         .map(|&(_, amt)| amt)
 }
 
+/// Extracts all mono and left-channel zones for a given MIDI `(bank, preset)` pair.
+///
+/// Resolves preset/instrument global zones, `keyRange`, `overridingRootKey`, `coarseTune`,
+/// `fineTune`, and `sampleModes`, skipping right-channel stereo mates (`sample_type == 2` or trailing `'R'`).
 pub fn extract_preset_zones(sf2: &Sf2Data<'_>, bank: u16, preset: u16) -> Vec<Sf2ZoneMeta> {
     let mut results = Vec::new();
     let mut seen_inst = Vec::new();
@@ -372,7 +494,7 @@ pub fn extract_preset_zones(sf2: &Sf2Data<'_>, bank: u16, preset: u16) -> Vec<Sf
                 continue;
             }
             let gens = &sf2.pgens[g0..g1];
-            let Some(iid_raw) = find_gen(gens, 41) else {
+            let Some(iid_raw) = find_gen(gens, SF2_GEN_INSTRUMENT) else {
                 p_glob = gens;
                 continue;
             };
@@ -382,11 +504,11 @@ pub fn extract_preset_zones(sf2: &Sf2Data<'_>, bank: u16, preset: u16) -> Vec<Sf
             }
             seen_inst.push(iid);
 
-            let p_ct = find_gen(gens, 51)
-                .or_else(|| find_gen(p_glob, 51))
+            let p_ct = find_gen(gens, SF2_GEN_COARSE_TUNE)
+                .or_else(|| find_gen(p_glob, SF2_GEN_COARSE_TUNE))
                 .unwrap_or(0) as i32;
-            let p_ft = find_gen(gens, 52)
-                .or_else(|| find_gen(p_glob, 52))
+            let p_ft = find_gen(gens, SF2_GEN_FINE_TUNE)
+                .or_else(|| find_gen(p_glob, SF2_GEN_FINE_TUNE))
                 .unwrap_or(0) as i32;
             let ib0 = sf2.insts[iid].bag_ndx as usize;
             let ib1 = sf2.insts[iid + 1].bag_ndx as usize;
@@ -402,7 +524,7 @@ pub fn extract_preset_zones(sf2: &Sf2Data<'_>, bank: u16, preset: u16) -> Vec<Sf
                     continue;
                 }
                 let ig = &sf2.igens[ig0..ig1];
-                let Some(sid_raw) = find_gen(ig, 53) else {
+                let Some(sid_raw) = find_gen(ig, SF2_GEN_SAMPLE_ID) else {
                     i_glob = ig;
                     continue;
                 };
@@ -410,35 +532,37 @@ pub fn extract_preset_zones(sf2: &Sf2Data<'_>, bank: u16, preset: u16) -> Vec<Sf
                 let Some(sh) = sf2.shdrs.get(sid) else {
                     continue;
                 };
-                if sh.sample_type != 1 && sh.sample_type != 4 {
+                if sh.sample_type != SF2_SAMPLE_TYPE_MONO && sh.sample_type != SF2_SAMPLE_TYPE_LEFT
+                {
                     continue;
                 }
                 if sh.name.ends_with('R') {
                     continue;
                 }
-                let kr_raw = find_gen(ig, 43)
-                    .or_else(|| find_gen(i_glob, 43))
-                    .unwrap_or(0x7F00) as u16;
+                let kr_raw = find_gen(ig, SF2_GEN_KEY_RANGE)
+                    .or_else(|| find_gen(i_glob, SF2_GEN_KEY_RANGE))
+                    .unwrap_or(SF2_DEFAULT_KEY_RANGE as i16) as u16;
                 let k_lo = (kr_raw & 0xFF) as u8;
                 let k_hi = ((kr_raw >> 8) & 0xFF) as u8;
-                let root = find_gen(ig, 58)
-                    .or_else(|| find_gen(i_glob, 58))
+                let root = find_gen(ig, SF2_GEN_OVERRIDING_ROOT_KEY)
+                    .or_else(|| find_gen(i_glob, SF2_GEN_OVERRIDING_ROOT_KEY))
                     .map(|v| v as i32)
                     .unwrap_or(sh.original_pitch as i32);
-                let ct = find_gen(ig, 51)
-                    .or_else(|| find_gen(i_glob, 51))
+                let ct = find_gen(ig, SF2_GEN_COARSE_TUNE)
+                    .or_else(|| find_gen(i_glob, SF2_GEN_COARSE_TUNE))
                     .unwrap_or(0) as i32
                     + p_ct;
-                let ft = find_gen(ig, 52)
-                    .or_else(|| find_gen(i_glob, 52))
+                let ft = find_gen(ig, SF2_GEN_FINE_TUNE)
+                    .or_else(|| find_gen(i_glob, SF2_GEN_FINE_TUNE))
                     .unwrap_or(0) as i32
                     + p_ft
                     + sh.pitch_correction as i32;
-                let eff_root_cents = ((root - ct) * 100 - ft) as i16;
-                let loop_mode = find_gen(ig, 54)
-                    .or_else(|| find_gen(i_glob, 54))
+                let eff_root_cents = ((root - ct) * SEMITONE_CENTS - ft) as i16;
+                let loop_mode = find_gen(ig, SF2_GEN_SAMPLE_MODES)
+                    .or_else(|| find_gen(i_glob, SF2_GEN_SAMPLE_MODES))
                     .unwrap_or(0);
-                let looped = (loop_mode & 1) == 1 && sh.loop_end > sh.loop_start + 32;
+                let looped =
+                    (loop_mode & 1) == 1 && sh.loop_end > sh.loop_start + SF2_MIN_LOOP_SAMPLES;
                 results.push(Sf2ZoneMeta {
                     name: sh.name.clone(),
                     key_lo: k_lo,
@@ -473,6 +597,10 @@ fn read_pcm_mono(sf2: &Sf2Data<'_>, s_start: u32, s_end: u32) -> Result<Vec<i16>
     Ok(out)
 }
 
+/// Linearly downsamples mono 16-bit PCM from `src_sr` Hz to `dst_sr` Hz.
+///
+/// Returns an unmodified copy when `dst_sr >= src_sr` or `samples` is empty.
+/// Uses IEEE round-ties-to-even to match Python/NumPy rounding parity.
 pub fn downsample_linear(samples: &[i16], src_sr: u32, dst_sr: u32) -> Vec<i16> {
     if dst_sr >= src_sr || samples.is_empty() {
         return samples.to_vec();
@@ -493,28 +621,32 @@ pub fn downsample_linear(samples: &[i16], src_sr: u32, dst_sr: u32) -> Vec<i16> 
         };
         let v = (s0 + (s1 - s0) * frac)
             .round_ties_even()
-            .clamp(-32768.0, 32767.0);
+            .clamp(PCM_I16_MIN_F64, PCM_I16_MAX_F64);
         out.push(v as i16);
     }
     out
 }
 
+/// Peak-normalizes mono 16-bit PCM so its absolute maximum reaches `target_peak` of full scale.
+///
+/// Samples whose peak amplitude is below `64` are returned unchanged to avoid amplifying near-silence.
 pub fn normalize_pcm(samples: &[i16], target_peak: f64) -> Vec<i16> {
     let peak = samples.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
-    if peak < 64 {
+    if peak < MIN_NORMALIZE_PEAK {
         return samples.to_vec();
     }
-    let scale = (target_peak * 32767.0) / peak as f64;
+    let scale = (target_peak * PCM_I16_MAX_F64) / peak as f64;
     samples
         .iter()
         .map(|&s| {
             ((s as f64) * scale)
                 .round_ties_even()
-                .clamp(-32768.0, 32767.0) as i16
+                .clamp(PCM_I16_MIN_F64, PCM_I16_MAX_F64) as i16
         })
         .collect()
 }
 
+/// Applies a quadratic `(1 - i / (f - 1))^2` fade-out across the final `fade_samples` samples.
 pub fn apply_fadeout(samples: &[i16], fade_samples: usize) -> Vec<i16> {
     let n = samples.len();
     let f = fade_samples.min(n);
@@ -530,13 +662,16 @@ pub fn apply_fadeout(samples: &[i16], fade_samples: usize) -> Vec<i16> {
     out
 }
 
+/// Encodes mono 16-bit PCM into a 4-byte header (`predictor_i16_le`, `step_idx_u8`, `0`) plus packed 4-bit IMA-ADPCM nibbles.
+///
+/// Low nibble carries the even sample delta and high nibble carries the odd sample delta.
 pub fn encode_ima_adpcm(samples: &[i16]) -> Vec<u8> {
     if samples.is_empty() {
         return Vec::new();
     }
     let mut predictor = samples[0] as i32;
     let mut step_idx: i32 = 0;
-    let mut out = Vec::with_capacity(4 + samples.len().div_ceil(2));
+    let mut out = Vec::with_capacity(IMA_ADPCM_HEADER_BYTES + samples.len().div_ceil(2));
     out.extend_from_slice(&(predictor as i16).to_le_bytes());
     out.push(step_idx as u8);
     out.push(0);
@@ -572,8 +707,8 @@ pub fn encode_ima_adpcm(samples: &[i16]) -> Vec<u8> {
         } else {
             predictor += delta;
         }
-        predictor = predictor.clamp(-32768, 32767);
-        step_idx = (step_idx + IMA_INDEX_TABLE[nib as usize]).clamp(0, 88);
+        predictor = predictor.clamp(PCM_I16_MIN_I32, PCM_I16_MAX_I32);
+        step_idx = (step_idx + IMA_INDEX_TABLE[nib as usize]).clamp(0, IMA_STEP_INDEX_MAX);
         if let Some(lo) = pending_lo.take() {
             out.push(lo | (nib << 4));
         } else {
@@ -586,21 +721,27 @@ pub fn encode_ima_adpcm(samples: &[i16]) -> Vec<u8> {
     out
 }
 
+/// Decodes `num_samples` mono 16-bit PCM samples from an IMA-ADPCM block written by [`encode_ima_adpcm`].
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Format`] if `num_samples > 0` and `data` is shorter than the 4-byte header
+/// or runs out of nibble bytes before `num_samples` are produced.
 pub fn decode_ima_adpcm(data: &[u8], num_samples: usize) -> Result<Vec<i16>, SoundbankError> {
     if num_samples == 0 {
         return Ok(Vec::new());
     }
-    if data.len() < 4 {
+    if data.len() < IMA_ADPCM_HEADER_BYTES {
         return Err(SoundbankError::Format(
             "Truncated IMA-ADPCM header (< 4 bytes)".to_owned(),
         ));
     }
     let mut predictor = i16::from_le_bytes([data[0], data[1]]) as i32;
-    let mut step_idx = (data[2] as i32).clamp(0, 88);
+    let mut step_idx = (data[2] as i32).clamp(0, IMA_STEP_INDEX_MAX);
     let mut out = Vec::with_capacity(num_samples);
     out.push(predictor as i16);
 
-    let payload = &data[4..];
+    let payload = &data[IMA_ADPCM_HEADER_BYTES..];
     for i in 1..num_samples {
         let byte_idx = (i - 1) / 2;
         let Some(&b) = payload.get(byte_idx) else {
@@ -629,8 +770,8 @@ pub fn decode_ima_adpcm(data: &[u8], num_samples: usize) -> Result<Vec<i16>, Sou
         } else {
             predictor += diff;
         }
-        predictor = predictor.clamp(-32768, 32767);
-        step_idx = (step_idx + IMA_INDEX_TABLE[nib as usize]).clamp(0, 88);
+        predictor = predictor.clamp(PCM_I16_MIN_I32, PCM_I16_MAX_I32);
+        step_idx = (step_idx + IMA_INDEX_TABLE[nib as usize]).clamp(0, IMA_STEP_INDEX_MAX);
         out.push(predictor as i16);
     }
     Ok(out)
@@ -656,7 +797,7 @@ fn kind_id_of(kind: &str) -> u8 {
 }
 
 fn curated_specs() -> Vec<ZoneSpec> {
-    let mut specs = Vec::with_capacity(28);
+    let mut specs = Vec::with_capacity(CURATED_ZONE_COUNT);
     let mut push = |kind: &'static str,
                     k_lo: u8,
                     k_hi: u8,
@@ -971,6 +1112,15 @@ fn curated_specs() -> Vec<ZoneSpec> {
     specs
 }
 
+/// Extracts, trims, normalizes, and ADPCM-encodes the 28 curated Iron Bastion BGM zones in parallel.
+///
+/// Looped zones are truncated to `loop_end + 8` guard samples; unlooped one-shots are optionally
+/// downsampled and faded out over the final 80 ms before `0.88` peak normalization.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Format`] if any curated sample name is missing from its preset
+/// or if its PCM slice lies outside the SF2 `sdta/smpl` bounds.
 pub fn build_curated_zones(sf2: &Sf2Data<'_>) -> Result<Vec<PackedZone>, SoundbankError> {
     let presets = [
         ((0u16, 56u16), extract_preset_zones(sf2, 0, 56)),
@@ -1014,7 +1164,7 @@ pub fn build_curated_zones(sf2: &Sf2Data<'_>) -> Result<Vec<PackedZone>, Soundba
             let mut loop_end = if looped { z.loop_end } else { 0 };
 
             if looped {
-                let keep_len = pcm.len().min((loop_end as usize) + 8);
+                let keep_len = pcm.len().min((loop_end as usize) + LOOP_TAIL_GUARD_SAMPLES);
                 pcm.truncate(keep_len);
                 if !pcm.is_empty() {
                     loop_end = loop_end.min((pcm.len() - 1) as u32);
@@ -1029,19 +1179,20 @@ pub fn build_curated_zones(sf2: &Sf2Data<'_>) -> Result<Vec<PackedZone>, Soundba
                 if let Some(max_sec) = spec.max_sec {
                     let max_len = (sr as f64 * max_sec) as usize;
                     if pcm.len() > max_len {
-                        let fade_samples = (sr as f64 * 0.08) as usize;
+                        let fade_samples = (sr as f64 * CURATED_FADEOUT_SEC) as usize;
                         pcm = apply_fadeout(&pcm[..max_len], fade_samples);
                     }
                 }
             }
 
-            let pcm = normalize_pcm(&pcm, 0.88);
+            let pcm = normalize_pcm(&pcm, CURATED_TARGET_PEAK);
             let adpcm = encode_ima_adpcm(&pcm);
             let is_perc = matches!(
                 spec.kind,
                 "snare" | "snare_ghost" | "bongo_hi" | "bongo_lo" | "shaker"
             );
-            let flags = (u8::from(looped)) | (if is_perc { 2 } else { 0 });
+            let flags = if looped { IBSF_FLAG_LOOPED } else { 0 }
+                | if is_perc { IBSF_FLAG_PERCUSSION } else { 0 };
 
             Ok(PackedZone {
                 kind: spec.kind,
@@ -1064,6 +1215,7 @@ pub fn build_curated_zones(sf2: &Sf2Data<'_>) -> Result<Vec<PackedZone>, Soundba
     packed
 }
 
+/// Serializes `zones` into an IBSF v1 byte buffer (`12`-byte header, `32`-byte entries, 4-byte-aligned ADPCM data).
 pub fn encode_ibsf(zones: &[PackedZone]) -> Vec<u8> {
     let table_end = IBSF_HEADER_BYTES + zones.len() * IBSF_ENTRY_BYTES;
     let mut out =
@@ -1097,6 +1249,11 @@ pub fn encode_ibsf(zones: &[PackedZone]) -> Vec<u8> {
     out
 }
 
+/// Encodes `zones` via [`encode_ibsf`] and writes the resulting IBSF v1 file to `out_path`, returning byte count.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Io`] if creating parent directories or writing `out_path` fails.
 pub fn write_ibsf(zones: &[PackedZone], out_path: &Path) -> Result<usize, SoundbankError> {
     let bytes = encode_ibsf(zones);
     if let Some(parent) = out_path.parent()
@@ -1114,6 +1271,12 @@ pub fn write_ibsf(zones: &[PackedZone], out_path: &Path) -> Result<usize, Soundb
     Ok(bytes.len())
 }
 
+/// Parses and validates an IBSF v1 header and zone table without decoding ADPCM audio payloads.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Format`] if the magic/version is invalid, the buffer is truncated,
+/// or any zone has `sr == 0`, `num_samples == 0`, `data_bytes < 4`, or an out-of-bounds data slice.
 pub fn decode_ibsf_zones(bytes: &[u8]) -> Result<Vec<DecodedIbsfZone>, SoundbankError> {
     if bytes.len() < IBSF_HEADER_BYTES {
         return Err(SoundbankError::Format("IBSF buffer too small".to_owned()));
@@ -1152,7 +1315,11 @@ pub fn decode_ibsf_zones(bytes: &[u8]) -> Result<Vec<DecodedIbsfZone>, Soundbank
             data_bytes: read_u32_le(bytes, off + 28)?,
         };
         let end = (z.data_offset as usize).saturating_add(z.data_bytes as usize);
-        if z.sr == 0 || z.num_samples == 0 || z.data_bytes < 4 || end > bytes.len() {
+        if z.sr == 0
+            || z.num_samples == 0
+            || z.data_bytes < IMA_ADPCM_HEADER_BYTES as u32
+            || end > bytes.len()
+        {
             return Err(SoundbankError::Format(format!("Invalid IBSF zone #{i}")));
         }
         zones.push(z);
@@ -1160,22 +1327,23 @@ pub fn decode_ibsf_zones(bytes: &[u8]) -> Result<Vec<DecodedIbsfZone>, Soundbank
     Ok(zones)
 }
 
+/// Wraps mono 16-bit PCM samples into a canonical 44-byte RIFF/WAVE file buffer at `sample_rate` Hz.
 pub fn encode_wav_pcm16(samples: &[i16], sample_rate: u32) -> Vec<u8> {
     let data_bytes = (samples.len() * 2) as u32;
-    let riff_size = 36 + data_bytes;
-    let byte_rate = sample_rate * 2;
-    let mut out = Vec::with_capacity(44 + data_bytes as usize);
+    let riff_size = WAV_RIFF_SIZE_OVERHEAD + data_bytes;
+    let byte_rate = sample_rate * u32::from(WAV_BLOCK_ALIGN_MONO16);
+    let mut out = Vec::with_capacity(WAV_HEADER_BYTES + data_bytes as usize);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&riff_size.to_le_bytes());
     out.extend_from_slice(b"WAVE");
     out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&WAV_FMT_CHUNK_BYTES.to_le_bytes());
+    out.extend_from_slice(&WAV_FORMAT_PCM.to_le_bytes());
+    out.extend_from_slice(&WAV_CHANNELS_MONO.to_le_bytes());
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&byte_rate.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes()); // block align
-    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(&WAV_BLOCK_ALIGN_MONO16.to_le_bytes());
+    out.extend_from_slice(&WAV_BITS_PER_SAMPLE.to_le_bytes());
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_bytes.to_le_bytes());
     for &s in samples {
@@ -1184,6 +1352,11 @@ pub fn encode_wav_pcm16(samples: &[i16], sample_rate: u32) -> Vec<u8> {
     out
 }
 
+/// Decodes every zone in `ibsf_bytes` in parallel and writes `<idx>_<kind>_<lo>_<hi>.wav` into `out_dir`.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Format`] if IBSF or ADPCM decoding fails, or [`SoundbankError::Io`] on directory/file write errors.
 pub fn render_ibsf_to_wav_dir(ibsf_bytes: &[u8], out_dir: &Path) -> Result<usize, SoundbankError> {
     let zones = decode_ibsf_zones(ibsf_bytes)?;
     fs::create_dir_all(out_dir).map_err(|source| SoundbankError::Io {
@@ -1219,6 +1392,11 @@ pub fn render_ibsf_to_wav_dir(ibsf_bytes: &[u8], out_dir: &Path) -> Result<usize
     Ok(files.len())
 }
 
+/// Synthesizes 5 procedural exponentially decaying 16-bit mono WAV probes into `out_dir` at `sample_rate` Hz.
+///
+/// # Errors
+///
+/// Returns [`SoundbankError::Io`] if creating `out_dir` or writing any output WAV file fails.
 pub fn synth_procedural_wav_bank(
     out_dir: &Path,
     sample_rate: u32,
@@ -1241,12 +1419,12 @@ pub fn synth_procedural_wav_bank(
             let mut pcm = Vec::with_capacity(n);
             for i in 0..n {
                 let t = i as f64 / sample_rate as f64;
-                let env = (-t * 6.0).exp();
+                let env = (-t * PROCEDURAL_DECAY_RATE).exp();
                 let sig = (2.0 * std::f64::consts::PI * freq * t).sin()
-                    + 0.35 * (4.0 * std::f64::consts::PI * freq * t).sin();
-                let sample = (sig * env * 24000.0)
+                    + PROCEDURAL_HARMONIC2_GAIN * (4.0 * std::f64::consts::PI * freq * t).sin();
+                let sample = (sig * env * PROCEDURAL_AMP)
                     .round_ties_even()
-                    .clamp(-32768.0, 32767.0);
+                    .clamp(PCM_I16_MIN_F64, PCM_I16_MAX_F64);
                 pcm.push(sample as i16);
             }
             (name, encode_wav_pcm16(&pcm, sample_rate))

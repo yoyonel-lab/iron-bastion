@@ -1,3 +1,22 @@
+//! Pure-Rust, zero-`unsafe` 5-axis Antigravity (AGY) transcript post-mortem analyzer.
+//!
+//! Parses `transcript.jsonl` event sequences into user-prompt cycles and evaluates five
+//! empirical engineering-efficiency axes with JSON/Markdown parity against
+//! `scripts/lib/postmortem_analyzer.mjs`:
+//!
+//! 1. **Feedback speed & actionability**: Time to First Feedback (`TTFF`, target <= 60 s),
+//!    longest silent gap without visible output (target <= 90 s), and visible checkpoint count.
+//! 2. **Domain context acquisition**: Per-domain breakdown across [`DOMAINS`] based on touched
+//!    file paths (+3 weight) and prompt keywords (+2 weight).
+//! 3. **Cold-start / ramp-up profile**: Tool parallelism across the first 3 non-empty
+//!    `PLANNER_RESPONSE` steps (target >= 2.0), sliced-vs-full `read_file` efficiency (target
+//!    >= 60%), and premature full-suite QA detection before the first edit.
+//! 4. **Error & recovery velocity**: Incident count, Mean Time To Recovery (`MTTR`, target
+//!    <= 45 s), recovery planner turns, and user course-correction (redirect) detection.
+//! 5. **Prompt leverage & topological coherence**: Objective 20..=100 prompt clarity score
+//!    (target >= 70) and optional coupling with `coherence_graph` (`delta_c_struct`,
+//!    `delta_walk_cost_touched`, SCC cycles, DAG leaks).
+
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, HashMap};
@@ -5,14 +24,94 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
+/// Tolerance for serializing whole-valued `f64` metrics as integers to match JS `JSON.stringify`.
+const JS_INT_EPSILON: f64 = 1e-9;
+/// Milliseconds per second for timestamp delta conversions.
+const MS_PER_SEC: f64 = 1000.0;
+/// Rounding precision (decimal places) for duration metrics in seconds.
+const SEC_DECIMALS: u32 = 1;
+/// Rounding precision (decimal places) for early-turn parallelism ratios.
+const PARALLELISM_DECIMALS: u32 = 2;
+/// Rounding precision (decimal places) for touched-module walk-cost deltas.
+const WALK_COST_DECIMALS: u32 = 3;
+/// Rounding precision (decimal places) for structural coherence (`C_struct`) deltas.
+const COHERENCE_DECIMALS: u32 = 4;
+
+/// Fallback domain assigned when neither file paths nor prompt keywords match [`DOMAINS`].
+const DEFAULT_DOMAIN: &str = "CORE/TECH";
+/// Domain classification score increment per matching touched file path rule.
+const DOMAIN_PATH_WEIGHT: i32 = 3;
+/// Domain classification score increment per matching prompt keyword rule.
+const DOMAIN_PROMPT_WEIGHT: i32 = 2;
+
+/// Baseline prompt leverage score before adding clarity/context signal bonuses.
+const PROMPT_BASE_SCORE: u32 = 20;
+/// Prompt leverage bonus when visual attachments (`media_count > 0`) are included.
+const PROMPT_VISUAL_WEIGHT: u32 = 25;
+/// Prompt leverage bonus when a numbered or bulleted action list is present.
+const PROMPT_NUMBERED_LIST_WEIGHT: u32 = 20;
+/// Prompt leverage bonus when at least one explicit engineering domain keyword matches.
+const PROMPT_DOMAIN_WEIGHT: u32 = 15;
+/// Prompt leverage bonus when hardware, viewport, preset, or IP/port constraints are stated.
+const PROMPT_ENV_WEIGHT: u32 = 10;
+/// Prompt leverage bonus when explicit action/completion scope verbs are present.
+const PROMPT_ACTION_WEIGHT: u32 = 10;
+/// Upper saturation bound for the prompt leverage score.
+const PROMPT_MAX_SCORE: u32 = 100;
+
+/// Maximum Unicode scalar values retained in [`FailureEntry::detail`].
+const FAILURE_DETAIL_MAX_CHARS: usize = 120;
+/// Maximum Unicode scalar values retained in [`CycleReport::prompt_preview`].
+const PROMPT_PREVIEW_MAX_CHARS: usize = 110;
+/// Number of initial non-empty `PLANNER_RESPONSE` tool-call steps averaged for ramp-up parallelism.
+const FIRST_STEPS_PARALLEL_WINDOW: usize = 3;
+/// Pre-edit full-file read count threshold that triggers the `EXCESSIVE_FULL_READS` anti-pattern.
+const EXCESSIVE_FULL_READS_THRESHOLD: usize = 5;
+/// Minimum sampled tool-call steps required before flagging `SERIAL_DISCOVERY`.
+const SERIAL_DISCOVERY_MIN_STEPS: usize = 2;
+/// Minimum early-turn tool parallelism required to avoid `SERIAL_DISCOVERY`.
+const SERIAL_DISCOVERY_MIN_PARALLELISM: f64 = 1.8;
+
+/// SLA target (seconds) for Time to First Useful Feedback (`TTFF`).
+const TTFF_SLA_SEC: f64 = 60.0;
+/// Target (seconds) for Time to First Edit (`TTFE`).
+const TTFE_SLA_SEC: f64 = 60.0;
+/// Hard SLA ceiling (seconds) for maximum silent gap without visible user feedback.
+const SILENT_GAP_SLA_SEC: f64 = 90.0;
+/// Target Mean Time To Recovery (`MTTR`, seconds) after an error or CI/tool failure.
+const MTTR_SLA_SEC: f64 = 45.0;
+/// Target mean tools-per-step parallelism across the first three active steps.
+const TARGET_FIRST3_PARALLELISM: f64 = 2.0;
+/// Target percentage of sliced (`StartLine`/`EndLine`) reads vs total file reads.
+const TARGET_READ_EFFICIENCY_PCT: f64 = 60.0;
+/// Fallback read-efficiency percentage when a cycle or session performed zero `read_file` calls.
+const DEFAULT_READ_EFFICIENCY_PCT: u32 = 100;
+/// Target number of user course-correction / redirect prompts per session.
+const TARGET_REDIRECT_COUNT: f64 = 0.0;
+/// Target average prompt leverage score on the 0..=100 scale.
+const TARGET_PROMPT_LEVERAGE_SCORE: f64 = 70.0;
+/// Target prompt cache hit ratio (`cache_read / (input + cache_read)` percentage).
+const TARGET_CACHE_HIT_PCT: f64 = 80.0;
+
+/// Minimum `delta_c_struct` drop below which borrowed-speed decoherence is flagged.
+const COHERENCE_REGRESSION_THRESHOLD: f64 = -0.02;
+/// Minimum `delta_c_struct` gain required to report positive topological progression.
+const COHERENCE_PROGRESSION_THRESHOLD: f64 = 0.005;
+/// Maximum acceptable increase in `delta_walk_cost_touched` before regression verdict.
+const WALK_COST_REGRESSION_THRESHOLD: f64 = 0.05;
+/// Prefix length of session IDs rendered in multi-session history Markdown tables.
+const SHORT_SESSION_ID_CHARS: usize = 8;
+
+/// Serializes `val` as an integer when within [`JS_INT_EPSILON`] of a whole number (JS parity).
 fn serialize_js_f64<S: Serializer>(val: &f64, s: S) -> Result<S::Ok, S::Error> {
-    if val.is_finite() && (*val - val.round()).abs() < 1e-9 {
+    if val.is_finite() && (*val - val.round()).abs() < JS_INT_EPSILON {
         s.serialize_i64(val.round() as i64)
     } else {
         s.serialize_f64(*val)
     }
 }
 
+/// Serializes an optional `f64` using [`serialize_js_f64`] when `Some`.
 fn serialize_opt_js_f64<S: Serializer>(val: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
     match val {
         Some(v) => serialize_js_f64(v, s),
@@ -20,6 +119,10 @@ fn serialize_opt_js_f64<S: Serializer>(val: &Option<f64>, s: S) -> Result<S::Ok,
     }
 }
 
+/// Canonical engineering domains recognized by the Iron Bastion post-mortem classifier.
+///
+/// Used by [`classify_domains`] and [`score_user_prompt`] to group cycle metrics and compute
+/// per-domain understanding and execution breakdowns.
 pub const DOMAINS: [&str; 9] = [
     "UI/UX",
     "CORE/TECH",
@@ -32,206 +135,326 @@ pub const DOMAINS: [&str; 9] = [
     "DOCS",
 ];
 
+/// Binary clarity and context signals extracted from a user prompt (prose outside code fences).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptSignals {
+    /// True when at least one image or media attachment accompanied the prompt (`+25` pts).
     pub has_visual: bool,
+    /// True when the prompt contains a numbered (`1.` / `1)`) or bulleted (`-` / `*`) list (`+20` pts).
     pub has_numbered_list: bool,
+    /// True when at least one keyword from [`DOMAINS`] appears in the prose (`+15` pts).
     pub has_explicit_domain: bool,
+    /// True when device/environment constraints (e.g. IP:port, `120Hz`, mobile, preset) appear (`+10` pts).
     pub has_constraints_or_env: bool,
+    /// True when action/completion scope keywords (e.g. `fix`, `test`, `commit`, `pr`) appear (`+10` pts).
     pub has_action_scope: bool,
 }
 
+/// Evaluation of a single user prompt's leverage score and redirect status.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptEval {
+    /// Composite prompt clarity score on `20..=100` (base `20` plus weighted [`PromptSignals`]).
     pub score: u32,
+    /// Whitespace-delimited word count of the prompt prose with fenced code blocks stripped.
     pub word_count: usize,
+    /// Number of media attachments supplied with the `USER_INPUT` step.
     pub media_count: usize,
+    /// Individual boolean signals contributing to [`Self::score`].
     pub signals: PromptSignals,
+    /// True when the prompt matches user course-correction / frustration phrases (e.g. `stop`, `wrong`).
     pub is_redirect: bool,
 }
 
+/// Recorded tool, command, or CI failure inside a cycle and its measured recovery.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FailureEntry {
+    /// Failure category: `"tool_error"`, `"ci_fail"`, or `"cmd_fail"`.
     pub kind: String,
+    /// Redacted summary snippet of the error or exit code, truncated to 120 characters.
     pub detail: String,
+    /// UTC timestamp in milliseconds since Unix epoch when the failure step occurred.
     #[serde(serialize_with = "serialize_js_f64")]
     pub at_ms: f64,
+    /// Elapsed seconds from [`Self::at_ms`] until the next recognized success step, if recovered.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub recovery_sec: Option<f64>,
+    /// Number of `PLANNER_RESPONSE` steps executed while this failure remained open.
     pub recovery_steps: usize,
 }
 
+/// Token consumption and prompt-cache efficiency counters for a single prompt cycle.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CycleTokens {
+    /// Uncached input tokens billed across all `PLANNER_RESPONSE` steps in the cycle.
     pub input: u64,
+    /// Prompt-cache read tokens served across all `PLANNER_RESPONSE` steps in the cycle.
     pub cache_read: u64,
+    /// Generated output tokens across all `PLANNER_RESPONSE` steps in the cycle.
     pub output: u64,
+    /// Percentage of total context tokens served from cache (`cache_read / (input + cache_read) * 100`).
     #[serde(serialize_with = "serialize_js_f64")]
     pub cache_hit_pct: f64,
 }
 
+/// Per-cycle 5-axis telemetry produced for one `USER_INPUT` turn and its subsequent model steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CycleReport {
+    /// 1-based ordinal index of the cycle within the session transcript.
     pub cycle_index: usize,
+    /// Raw ISO-8601 `created_at` timestamp string from the initiating `USER_INPUT` step.
     pub started_at: String,
+    /// Path-redacted, whitespace-normalized preview of the user prompt (max 110 characters).
     pub prompt_preview: String,
+    /// Prompt leverage score and signal breakdown from [`score_user_prompt`].
     pub prompt_eval: PromptEval,
+    /// Highest-ranked domain from [`Self::domains`], defaulting to `"CORE/TECH"`.
     pub primary_domain: String,
+    /// All matched domains sorted by descending classification score, then alphabetically.
     pub domains: Vec<String>,
+    /// Total active cycle duration in seconds from prompt start to the latest step timestamp.
     #[serde(serialize_with = "serialize_js_f64")]
     pub active_sec: f64,
+    /// Time to First Useful Feedback in seconds (first non-empty reply, or [`Self::active_sec`] if none).
     #[serde(serialize_with = "serialize_js_f64")]
     pub ttff_sec: f64,
+    /// Longest interval in seconds between consecutive visible `PLANNER_RESPONSE` text replies.
     #[serde(serialize_with = "serialize_js_f64")]
     pub longest_silent_gap_sec: f64,
+    /// Count of `PLANNER_RESPONSE` steps that emitted non-empty visible text to the user.
     pub visible_replies: usize,
+    /// Elapsed seconds from cycle start to the first file-mutating tool call, if any edit occurred.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub time_to_first_edit_sec: Option<f64>,
+    /// Total file-editing tool calls (`edit_file`, `write_file`, `replace_symbol_source`, `add_field_to_model`).
     pub edits: usize,
+    /// Total tool invocations across all `PLANNER_RESPONSE` steps in the cycle.
     pub total_tools: usize,
+    /// Total `PLANNER_RESPONSE` steps in the cycle.
     pub planner_steps: usize,
+    /// Number of `read_file` calls issued before the first edit.
     pub pre_edit_reads: usize,
+    /// Number of unbounded (`read_file` without `StartLine`/`EndLine`) calls before the first edit.
     pub pre_edit_full_reads: usize,
+    /// Number of line-bounded (`StartLine` or `EndLine`) `read_file` calls before the first edit.
     pub pre_edit_sliced_reads: usize,
+    /// Number of `run_command` calls issued before the first edit.
     pub pre_edit_commands: usize,
+    /// Mean tool calls per step across the first 3 non-empty tool-calling steps (target >= 2.0).
     #[serde(serialize_with = "serialize_js_f64")]
     pub first3_parallelism: f64,
+    /// Percentage of sliced `read_file` calls out of all reads (`100` when zero reads occurred).
     pub read_efficiency_pct: u32,
+    /// Triggered workflow anti-pattern codes (`PREMATURE_FULL_QA`, `EXCESSIVE_FULL_READS`, `SERIAL_DISCOVERY`, `LONG_SILENCE_BEFORE_FEEDBACK`).
     pub anti_patterns: Vec<String>,
+    /// Chronological list of tool, command, and CI failures detected in this cycle.
     pub failures: Vec<FailureEntry>,
+    /// Mean Time To Recovery in seconds across recovered failures in this cycle, if any.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub mttr_sec: Option<f64>,
+    /// Aggregated token counts and cache hit rate for this cycle.
     pub tokens: CycleTokens,
 }
 
+/// Session-wide token totals, cache hit ratio, and output tokens per edit.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTokens {
+    /// Sum of uncached input tokens across all cycles in the session.
     pub input: u64,
+    /// Sum of cache-read tokens across all cycles in the session.
     pub cache_read: u64,
+    /// Sum of generated output tokens across all cycles in the session.
     pub output: u64,
+    /// Session-wide cache hit percentage (`cache_read / (input + cache_read) * 100`).
     #[serde(serialize_with = "serialize_js_f64")]
     pub cache_hit_pct: f64,
+    /// Rounded ratio of output tokens per file edit (`None` when `total_edits == 0`).
     pub output_per_edit: Option<u64>,
 }
 
+/// Session-level 5-axis KPI summary aggregated across all cycles in a transcript.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    /// Identifier of the analyzed session (folder UUID or parent dir name).
     pub session_id: String,
+    /// Total number of user-prompt cycles found in the transcript.
     pub cycle_count: usize,
+    /// Number of cycles whose user prompt was flagged as a redirect / course-correction.
     pub redirect_count: usize,
+    /// Sum of active durations in seconds across all cycles.
     #[serde(serialize_with = "serialize_js_f64")]
     pub total_active_sec: f64,
+    /// Mean Time to First Useful Feedback in seconds across all cycles (SLA <= 60 s).
     #[serde(serialize_with = "serialize_js_f64")]
     pub avg_ttff_sec: f64,
+    /// Maximum `longest_silent_gap_sec` observed in any cycle (SLA <= 90 s).
     #[serde(serialize_with = "serialize_js_f64")]
     pub max_silent_gap_sec: f64,
+    /// Mean Time to First Edit in seconds over cycles that performed at least one edit.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub avg_time_to_first_edit_sec: Option<f64>,
+    /// Mean of per-cycle `first3_parallelism` scores (target >= 2.0).
     #[serde(serialize_with = "serialize_js_f64")]
     pub avg_first3_parallelism: f64,
+    /// Rounded mean read-efficiency percentage across cycles (`100` if no cycles).
     pub avg_read_efficiency_pct: u32,
+    /// Total file-editing tool calls across the session.
     pub total_edits: usize,
+    /// Total tool invocations across the session.
     pub total_tools: usize,
+    /// Total detected failure events across the session.
     pub failure_count: usize,
+    /// Number of failures followed by a recognized recovery step before cycle end.
     pub recovered_count: usize,
+    /// Mean Time To Recovery in seconds across all recovered failures (target <= 45 s).
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub mttr_sec: Option<f64>,
+    /// Mean `PLANNER_RESPONSE` steps taken per recovered failure.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub avg_recovery_steps: Option<f64>,
+    /// Rounded mean prompt leverage score (0..=100, target >= 70) across cycles.
     pub avg_prompt_leverage_score: u32,
+    /// Aggregated token usage and cache hit metrics for the session.
     pub tokens: SessionTokens,
 }
 
+/// Aggregated understanding, execution, and failure metrics for one primary domain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainStats {
+    /// Engineering domain name from [`DOMAINS`].
     pub domain: String,
+    /// Number of cycles whose `primary_domain` matched this domain.
     pub cycles: usize,
+    /// Mean Time to First Useful Feedback in seconds for cycles in this domain.
     #[serde(serialize_with = "serialize_js_f64")]
     pub avg_ttff_sec: f64,
+    /// Mean Time to First Edit in seconds across edit-producing cycles in this domain.
     #[serde(serialize_with = "serialize_opt_js_f64")]
     pub avg_time_to_first_edit_sec: Option<f64>,
+    /// Mean active duration in seconds per cycle in this domain.
     #[serde(serialize_with = "serialize_js_f64")]
     pub avg_active_sec: f64,
+    /// Total file edits performed in cycles attributed to this domain.
     pub edits: usize,
+    /// Total tool calls invoked in cycles attributed to this domain.
     pub tools: usize,
+    /// Total failure entries recorded in cycles attributed to this domain.
     pub failures: usize,
 }
 
+/// Actionable improvement recommendations split by agent behavior and user prompting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Recommendations {
+    /// Concrete workflow/tooling recommendations targeting agent execution and recovery.
     pub agent_tips: Vec<String>,
+    /// Concrete prompt-engineering recommendations targeting user request clarity.
     pub user_tips: Vec<String>,
 }
 
+/// Coupling between agent execution velocity and topological structural coherence (`C_struct`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoherenceCoupling {
+    /// Structural coherence score before the session edits, if present in the diff payload.
     pub c_before: Option<f64>,
+    /// Structural coherence score after the session edits, if present in the diff payload.
     pub c_after: Option<f64>,
+    /// Signed change in structural coherence (`c_after - c_before`), rounded to 4 decimals.
     pub delta_c_struct: f64,
+    /// Change in average graph walk cost across touched modules, rounded to 3 decimals.
     pub delta_walk_cost_touched: f64,
+    /// Count of strongly connected component (SCC) dependency cycles after edits.
     pub scc_after: i64,
+    /// Count of architectural DAG layer violations after edits.
     pub dag_after: i64,
+    /// Number of modified modules reported by the coherence diff.
     pub touched_count: usize,
+    /// Total file edits from [`SessionSummary::total_edits`] crossed with coherence.
     pub total_edits: usize,
+    /// Session mean Time to First Edit in seconds from [`SessionSummary`].
     pub avg_time_to_first_edit_sec: Option<f64>,
+    /// True when `delta_c_struct < -0.02`, indicating speed borrowed at the cost of decoherence.
     pub borrowed_speed_alert: bool,
+    /// Human-readable French classification of the velocity/coherence coupling state.
     pub status: String,
+    /// Standard project verdict (`"Progression (+)"`, `"Neutre (=)"`, or `"Régression (-)"`).
     pub verdict: String,
 }
 
+/// Complete single-session post-mortem report ready for JSON serialization or Markdown rendering.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PostmortemReport {
+    /// Session-wide 5-axis KPI summary.
     pub summary: SessionSummary,
+    /// Per-domain breakdown in order of first appearance among cycles.
     pub domain_breakdown: Vec<DomainStats>,
+    /// Chronological telemetry for each analyzed user-prompt cycle.
     pub cycles: Vec<CycleReport>,
+    /// Targeted agent and user improvement tips derived from session telemetry.
     pub recommendations: Recommendations,
+    /// Optional topological coherence coupling when a coherence diff was supplied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coherence: Option<CoherenceCoupling>,
 }
 
+/// Multi-session aggregate KPIs computed across active sessions (`cycle_count > 0`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryAggregate {
+    /// Number of active sessions included in the aggregate.
     pub session_count: usize,
+    /// Sum of cycles across all active sessions.
     pub total_cycles: usize,
+    /// Unweighted mean of per-session `avg_ttff_sec` in seconds across active sessions.
     pub avg_ttff_sec: f64,
+    /// Unweighted mean of per-session `avg_time_to_first_edit_sec` in seconds, if any.
     pub avg_time_to_first_edit_sec: Option<f64>,
+    /// Unweighted mean of per-session `mttr_sec` in seconds, if any session recorded recoveries.
     pub avg_mttr_sec: Option<f64>,
+    /// Domain breakdown recalculated across all cycles from all active sessions.
     pub domain_breakdown: Vec<DomainStats>,
 }
 
+/// Combined JSON payload emitted by `--history --json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryOutput {
+    /// Multi-session aggregate KPIs and cumulative domain breakdown.
     pub agg: HistoryAggregate,
+    /// Individual session reports included in the history window.
     pub reports: Vec<PostmortemReport>,
 }
 
+/// Rounds `val` to `digits` decimal places, normalizing `-0.0` to `0.0`.
 fn round_to(val: f64, digits: u32) -> f64 {
     let factor = 10_f64.powi(digits as i32);
     let r = (val * factor).round() / factor;
     if r == -0.0 { 0.0 } else { r }
 }
 
+/// Formats `val` using JavaScript-like float formatting (no `.0` on whole numbers, max 4 decimals).
 fn fmt_js_num(val: f64) -> String {
-    if (val - val.round()).abs() < 1e-9 {
+    if (val - val.round()).abs() < JS_INT_EPSILON {
         format!("{}", val.round() as i64)
     } else {
-        let s = format!("{val:.4}");
+        let s = format!("{val:.*}", COHERENCE_DECIMALS as usize);
         s.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
 }
 
+/// Unwraps JSON-stringified tool arguments emitted by compact AGY transcripts.
+///
+/// If `raw` is a JSON string whose trimmed text looks like a quoted string (`"..."`) or object
+/// (`{...}`), parses one JSON layer and returns the inner [`Value`]; otherwise returns a clone of
+/// `raw` unchanged (including when inner JSON parsing fails).
 pub fn unwrap_arg(raw: &Value) -> Value {
     let Some(s) = raw.as_str() else {
         return raw.clone();
@@ -246,6 +469,10 @@ pub fn unwrap_arg(raw: &Value) -> Value {
     }
 }
 
+/// Replaces machine-local home directory prefixes in `text` with `~` for privacy-safe reports.
+///
+/// Rewrites both raw home-root segments and `file:` URI home-root segments up to the next `/`,
+/// whitespace, or quote delimiter.
 pub fn redact_local_paths(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -293,6 +520,13 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Parses an ISO-8601 timestamp string into milliseconds since the Unix epoch.
+///
+/// Supports `T`/`t`/space separators, optional sub-second fractional digits (up to 9 digits),
+/// `Z`/`z`, and `+HH:MM`/`-HH:MM` or `+HHMM`/`-HHMM` timezone offsets. Returns `None` on
+/// malformed syntax or out-of-range fields (`month` outside `1..=12`, `day` outside `1..=31`,
+/// `hour > 23`, `min > 59`, `sec > 60`). Note: per-month day counts (e.g. Feb 30) are not
+/// rejected and roll forward via civil-calendar conversion.
 pub fn parse_ts_ms(iso: &str) -> Option<f64> {
     let s = iso.trim();
     if s.len() < 19 {
@@ -325,7 +559,7 @@ pub fn parse_ts_ms(iso: &str) -> Option<f64> {
         if digits_len > 0 {
             let frac_str = &after_dot[..digits_len.min(9)];
             let val: f64 = frac_str.parse().ok()?;
-            frac_ms = val * 1000.0 / 10_f64.powi(frac_str.len() as i32);
+            frac_ms = val * MS_PER_SEC / 10_f64.powi(frac_str.len() as i32);
             rest = &after_dot[digits_len..];
         }
     }
@@ -352,7 +586,7 @@ pub fn parse_ts_ms(iso: &str) -> Option<f64> {
 
     let days = days_from_civil(year, month, day);
     let epoch_sec = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_sec;
-    Some((epoch_sec as f64) * 1000.0 + frac_ms)
+    Some((epoch_sec as f64) * MS_PER_SEC + frac_ms)
 }
 
 fn extract_user_text(raw_content: &str) -> String {
@@ -512,6 +746,11 @@ fn matches_domain_prompt(domain: &str, text_lower: &str) -> bool {
     }
 }
 
+/// Classifies a cycle's engineering domains from touched file paths and user prompt text.
+///
+/// Each matching file-path prefix rule adds `+3` and each matching keyword rule across
+/// [`DOMAINS`] adds `+2`. Returns matched domain names sorted by descending score (tie-breaking
+/// alphabetically), or `["CORE/TECH"]` when no rule matches.
 pub fn classify_domains(file_paths: &[String], prompt_text: &str) -> Vec<String> {
     let mut scores: HashMap<&'static str, i32> = HashMap::new();
     let mut bump = |dom: &'static str, w: i32| {
@@ -521,25 +760,25 @@ pub fn classify_domains(file_paths: &[String], prompt_text: &str) -> Vec<String>
     for fp in file_paths {
         let low = fp.to_lowercase();
         if has_segment_prefix_ci(&low, &["src/ui/", "styles/", "index.html"]) {
-            bump("UI/UX", 3);
+            bump("UI/UX", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(&low, &["src/graphics/", "src/entities/"]) {
-            bump("RENDERER", 3);
+            bump("RENDERER", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(&low, &["src/gameplay/", "src/physics/"]) {
-            bump("GAMEPLAY", 3);
+            bump("GAMEPLAY", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(&low, &["src/audio/", "bgm.html"]) {
-            bump("AUDIO", 3);
+            bump("AUDIO", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(
             &low,
             &["src/core/", "src/app/", "src/input/", "src/main.js"],
         ) {
-            bump("CORE/TECH", 3);
+            bump("CORE/TECH", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(&low, &["docs/design/", "scripts/st4d/"]) {
-            bump("DESIGN", 3);
+            bump("DESIGN", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(
             &low,
@@ -551,7 +790,7 @@ pub fn classify_domains(file_paths: &[String], prompt_text: &str) -> Vec<String>
                 "scripts/verify_live_replay",
             ],
         ) {
-            bump("REPLAY/CLI", 3);
+            bump("REPLAY/CLI", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(
             &low,
@@ -565,22 +804,22 @@ pub fn classify_domains(file_paths: &[String], prompt_text: &str) -> Vec<String>
                 "scripts/ci",
             ],
         ) {
-            bump("CI/INFRA/ADB", 3);
+            bump("CI/INFRA/ADB", DOMAIN_PATH_WEIGHT);
         }
         if has_segment_prefix_ci(&low, &["docs/", "readme.md", "gemini.md"]) {
-            bump("DOCS", 3);
+            bump("DOCS", DOMAIN_PATH_WEIGHT);
         }
     }
 
     let prompt_low = prompt_text.to_lowercase();
     for &dom in &DOMAINS {
         if matches_domain_prompt(dom, &prompt_low) {
-            bump(dom, 2);
+            bump(dom, DOMAIN_PROMPT_WEIGHT);
         }
     }
 
     if scores.is_empty() {
-        return vec!["CORE/TECH".to_owned()];
+        return vec![DEFAULT_DOMAIN.to_owned()];
     }
     let mut pairs: Vec<(&'static str, i32)> = scores.into_iter().collect();
     pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
@@ -735,6 +974,11 @@ fn is_redirect_prompt(prose_lower: &str) -> bool {
     false
 }
 
+/// Evaluates user prompt leverage (`20..=100`) and redirect status from prose and media count.
+///
+/// Strips fenced code blocks before inspecting signals: base `20` + visual (`+25`) +
+/// numbered/bulleted list (`+20`) + explicit domain (`+15`) + constraints/env (`+10`) +
+/// action scope (`+10`), capped at `100`.
 pub fn score_user_prompt(prompt_text: &str, media_count: usize) -> PromptEval {
     let text = prompt_text.trim();
     let prose_only = strip_code_fences(text);
@@ -748,21 +992,21 @@ pub fn score_user_prompt(prompt_text: &str, media_count: usize) -> PromptEval {
     let has_env = has_constraints_or_env(&prose_lower);
     let has_act = has_action_scope(&prose_lower);
 
-    let mut score: u32 = 20;
+    let mut score: u32 = PROMPT_BASE_SCORE;
     if has_visual {
-        score += 25;
+        score += PROMPT_VISUAL_WEIGHT;
     }
     if has_num {
-        score += 20;
+        score += PROMPT_NUMBERED_LIST_WEIGHT;
     }
     if has_dom {
-        score += 15;
+        score += PROMPT_DOMAIN_WEIGHT;
     }
     if has_env {
-        score += 10;
+        score += PROMPT_ENV_WEIGHT;
     }
     if has_act {
-        score += 10;
+        score += PROMPT_ACTION_WEIGHT;
     }
     let word_count = if prose_only.is_empty() {
         0
@@ -770,7 +1014,7 @@ pub fn score_user_prompt(prompt_text: &str, media_count: usize) -> PromptEval {
         prose_only.split_whitespace().count()
     };
     PromptEval {
-        score: score.min(100),
+        score: score.min(PROMPT_MAX_SCORE),
         word_count,
         media_count,
         signals: PromptSignals {
@@ -802,11 +1046,17 @@ fn detect_failure_in_step(step: &Value) -> Option<(String, String)> {
             Value::String(v) => v.clone(),
             other => other.to_string(),
         };
-        return Some(("tool_error".to_owned(), truncate_chars(&s, 120)));
+        return Some((
+            "tool_error".to_owned(),
+            truncate_chars(&s, FAILURE_DETAIL_MAX_CHARS),
+        ));
     }
     let low = txt.to_lowercase();
     if low.contains("encountered error in tool execution") {
-        return Some(("tool_error".to_owned(), truncate_chars(txt, 120)));
+        return Some((
+            "tool_error".to_owned(),
+            truncate_chars(txt, FAILURE_DETAIL_MAX_CHARS),
+        ));
     }
     if low.contains("failed checks:") || has_nonzero_ci_fail(&low) {
         return Some(("ci_fail".to_owned(), "CI check failed".to_owned()));
@@ -825,7 +1075,10 @@ fn detect_failure_in_step(step: &Value) -> Option<(String, String)> {
         || txt.contains("TypeError:")
         || txt.contains("AssertionError")
     {
-        return Some(("cmd_fail".to_owned(), truncate_chars(txt, 120)));
+        return Some((
+            "cmd_fail".to_owned(),
+            truncate_chars(txt, FAILURE_DETAIL_MAX_CHARS),
+        ));
     }
     None
 }
@@ -1071,7 +1324,7 @@ impl CycleTracker {
                 .unwrap_or(0);
 
             if let Some(tcs) = step.get("tool_calls").and_then(Value::as_array) {
-                if self.first3_tool_counts.len() < 3 && !tcs.is_empty() {
+                if self.first3_tool_counts.len() < FIRST_STEPS_PARALLEL_WINDOW && !tcs.is_empty() {
                     self.first3_tool_counts.push(tcs.len());
                 }
                 for tc in tcs {
@@ -1082,7 +1335,7 @@ impl CycleTracker {
             if let Some(txt) = step.get("content").and_then(Value::as_str)
                 && !txt.trim().is_empty()
             {
-                let gap_sec = ((ts_ms - self.last_visible_ms) / 1000.0).max(0.0);
+                let gap_sec = ((ts_ms - self.last_visible_ms) / MS_PER_SEC).max(0.0);
                 if gap_sec > self.longest_silent_gap_sec {
                     self.longest_silent_gap_sec = gap_sec;
                 }
@@ -1112,45 +1365,53 @@ impl CycleTracker {
         if let Some(idx) = self.open_failure_idx
             && is_success_output(step)
         {
-            let rec_sec = round_to(((ts_ms - self.failures[idx].at_ms) / 1000.0).max(0.0), 1);
+            let rec_sec = round_to(
+                ((ts_ms - self.failures[idx].at_ms) / MS_PER_SEC).max(0.0),
+                SEC_DECIMALS,
+            );
             self.failures[idx].recovery_sec = Some(rec_sec);
             self.open_failure_idx = None;
         }
     }
 
     fn finalize(self) -> CycleReport {
-        let active_sec = ((self.last_model_ms - self.start_ms) / 1000.0).max(0.0);
+        let active_sec = ((self.last_model_ms - self.start_ms) / MS_PER_SEC).max(0.0);
         let ttff_sec = match self.first_visible_ms {
-            Some(v) => ((v - self.start_ms) / 1000.0).max(0.0),
+            Some(v) => ((v - self.start_ms) / MS_PER_SEC).max(0.0),
             None => active_sec,
         };
         let time_to_first_edit_sec = self
             .first_edit_ms
-            .map(|e| round_to(((e - self.start_ms) / 1000.0).max(0.0), 1));
+            .map(|e| round_to(((e - self.start_ms) / MS_PER_SEC).max(0.0), SEC_DECIMALS));
         let avg_first3_parallel = if self.first3_tool_counts.is_empty() {
             0.0
         } else {
             let sum: usize = self.first3_tool_counts.iter().sum();
-            round_to(sum as f64 / self.first3_tool_counts.len() as f64, 2)
+            round_to(
+                sum as f64 / self.first3_tool_counts.len() as f64,
+                PARALLELISM_DECIMALS,
+            )
         };
         let total_reads = self.full_reads + self.sliced_reads;
         let read_efficiency_pct = if total_reads > 0 {
             ((self.sliced_reads as f64 / total_reads as f64) * 100.0).round() as u32
         } else {
-            100
+            DEFAULT_READ_EFFICIENCY_PCT
         };
 
         let mut anti_patterns = Vec::new();
         if self.premature_full_qa {
             anti_patterns.push("PREMATURE_FULL_QA".to_owned());
         }
-        if self.pre_edit_full_reads >= 5 {
+        if self.pre_edit_full_reads >= EXCESSIVE_FULL_READS_THRESHOLD {
             anti_patterns.push("EXCESSIVE_FULL_READS".to_owned());
         }
-        if self.first3_tool_counts.len() >= 2 && avg_first3_parallel < 1.8 {
+        if self.first3_tool_counts.len() >= SERIAL_DISCOVERY_MIN_STEPS
+            && avg_first3_parallel < SERIAL_DISCOVERY_MIN_PARALLELISM
+        {
             anti_patterns.push("SERIAL_DISCOVERY".to_owned());
         }
-        if ttff_sec > 90.0 {
+        if ttff_sec > SILENT_GAP_SLA_SEC {
             anti_patterns.push("LONG_SILENCE_BEFORE_FEEDBACK".to_owned());
         }
 
@@ -1158,7 +1419,7 @@ impl CycleTracker {
         let primary_domain = domains
             .first()
             .cloned()
-            .unwrap_or_else(|| "CORE/TECH".to_owned());
+            .unwrap_or_else(|| DEFAULT_DOMAIN.to_owned());
 
         let recovered: Vec<f64> = self
             .failures
@@ -1170,7 +1431,7 @@ impl CycleTracker {
         } else {
             Some(round_to(
                 recovered.iter().sum::<f64>() / recovered.len() as f64,
-                1,
+                SEC_DECIMALS,
             ))
         };
 
@@ -1178,7 +1439,7 @@ impl CycleTracker {
         let cache_hit_pct = if total_ctx > 0 {
             round_to(
                 (self.cache_read_tokens as f64 / total_ctx as f64) * 100.0,
-                1,
+                SEC_DECIMALS,
             )
         } else {
             0.0
@@ -1192,13 +1453,13 @@ impl CycleTracker {
         CycleReport {
             cycle_index: self.cycle_index,
             started_at: self.started_at,
-            prompt_preview: truncate_chars(&preview_clean, 110),
+            prompt_preview: truncate_chars(&preview_clean, PROMPT_PREVIEW_MAX_CHARS),
             prompt_eval: self.prompt_eval,
             primary_domain,
             domains,
-            active_sec: round_to(active_sec, 1),
-            ttff_sec: round_to(ttff_sec, 1),
-            longest_silent_gap_sec: round_to(self.longest_silent_gap_sec, 1),
+            active_sec: round_to(active_sec, SEC_DECIMALS),
+            ttff_sec: round_to(ttff_sec, SEC_DECIMALS),
+            longest_silent_gap_sec: round_to(self.longest_silent_gap_sec, SEC_DECIMALS),
             visible_replies: self.visible_replies,
             time_to_first_edit_sec,
             edits: self.edits,
@@ -1270,13 +1531,13 @@ fn aggregate_by_domain(cycles: &[CycleReport]) -> Vec<DomainStats> {
             Some(DomainStats {
                 domain: dom,
                 cycles: b.cycles,
-                avg_ttff_sec: round_to(b.ttff_sum / b.cycles as f64, 1),
+                avg_ttff_sec: round_to(b.ttff_sum / b.cycles as f64, SEC_DECIMALS),
                 avg_time_to_first_edit_sec: if b.edit_cycles > 0 {
-                    Some(round_to(b.ttfe_sum / b.edit_cycles as f64, 1))
+                    Some(round_to(b.ttfe_sum / b.edit_cycles as f64, SEC_DECIMALS))
                 } else {
                     None
                 },
-                avg_active_sec: round_to(b.active_sum / b.cycles as f64, 1),
+                avg_active_sec: round_to(b.active_sum / b.cycles as f64, SEC_DECIMALS),
                 edits: b.edits,
                 tools: b.tools,
                 failures: b.failures,
@@ -1330,7 +1591,10 @@ fn build_session_summary(session_id: &str, cycles: &[CycleReport]) -> SessionSum
 
     let total_ctx = total_in + total_cache;
     let cache_hit_pct = if total_ctx > 0 {
-        round_to((total_cache as f64 / total_ctx as f64) * 100.0, 1)
+        round_to(
+            (total_cache as f64 / total_ctx as f64) * 100.0,
+            SEC_DECIMALS,
+        )
     } else {
         0.0
     };
@@ -1339,18 +1603,19 @@ fn build_session_summary(session_id: &str, cycles: &[CycleReport]) -> SessionSum
         session_id: session_id.to_owned(),
         cycle_count: cycles.len(),
         redirect_count: cycles.iter().filter(|c| c.prompt_eval.is_redirect).count(),
-        total_active_sec: round_to(cycles.iter().map(|c| c.active_sec).sum(), 1),
-        avg_ttff_sec: avg_of(&ttff_vals, 1).unwrap_or(0.0),
-        max_silent_gap_sec: round_to(max_silent_gap_sec, 1),
-        avg_time_to_first_edit_sec: avg_of(&edit_times, 1),
-        avg_first3_parallelism: avg_of(&par_vals, 2).unwrap_or(0.0),
-        avg_read_efficiency_pct: avg_of(&read_vals, 0).map_or(100, |v| v as u32),
+        total_active_sec: round_to(cycles.iter().map(|c| c.active_sec).sum(), SEC_DECIMALS),
+        avg_ttff_sec: avg_of(&ttff_vals, SEC_DECIMALS).unwrap_or(0.0),
+        max_silent_gap_sec: round_to(max_silent_gap_sec, SEC_DECIMALS),
+        avg_time_to_first_edit_sec: avg_of(&edit_times, SEC_DECIMALS),
+        avg_first3_parallelism: avg_of(&par_vals, PARALLELISM_DECIMALS).unwrap_or(0.0),
+        avg_read_efficiency_pct: avg_of(&read_vals, 0)
+            .map_or(DEFAULT_READ_EFFICIENCY_PCT, |v| v as u32),
         total_edits,
         total_tools: cycles.iter().map(|c| c.total_tools).sum(),
         failure_count: all_failures.len(),
         recovered_count: recovered.len(),
-        mttr_sec: avg_of(&rec_secs, 1),
-        avg_recovery_steps: avg_of(&rec_steps, 1),
+        mttr_sec: avg_of(&rec_secs, SEC_DECIMALS),
+        avg_recovery_steps: avg_of(&rec_steps, SEC_DECIMALS),
         avg_prompt_leverage_score: avg_of(&score_vals, 0).map_or(0, |v| v as u32),
         tokens: SessionTokens {
             input: total_in,
@@ -1386,14 +1651,14 @@ fn build_recommendations(summary: &SessionSummary, cycles: &[CycleReport]) -> Re
             "Remplacer les lectures complètes de gros fichiers (`read_file` sans bornes) par `rg -n` + tranches `StartLine/EndLine` (cible ≥ 60 % lectures ciblées).".to_owned(),
         );
     }
-    if summary.max_silent_gap_sec > 90.0 {
+    if summary.max_silent_gap_sec > SILENT_GAP_SLA_SEC {
         agent_tips.push(format!(
-            "SLA Feedback dépassé (silence max {}s > 90s) : envoyer un point d’étape factuel dès 45–60 s avant de lancer un job long.",
+            "SLA Feedback dépassé (silence max {}s > {SILENT_GAP_SLA_SEC}s) : envoyer un point d’étape factuel dès 45–60 s avant de lancer un job long.",
             fmt_js_num(summary.max_silent_gap_sec)
         ));
     }
     if let Some(mttr) = summary.mttr_sec
-        && mttr > 45.0
+        && mttr > MTTR_SLA_SEC
     {
         agent_tips.push(format!(
             "MTTR élevé ({}s) : vérifier la signature exacte des helpers (`rg` 1 s) avant d’exécuter des sondes CDP/ADB.",
@@ -1442,6 +1707,12 @@ fn build_recommendations(summary: &SessionSummary, cycles: &[CycleReport]) -> Re
     }
 }
 
+/// Couples session velocity metrics with an optional topological coherence diff payload.
+///
+/// Extracts `C_struct`, `Cycles_SCC`, `DAG_Violations`, `deltaCStruct`, `deltaWalkCostTouched`,
+/// and `touchedCount` from `coherence_diff`. Flags `borrowed_speed_alert` when
+/// `delta_c_struct < -0.02`, reports `"Progression (+)"` when `> 0.005`, and `"Neutre (=)"`
+/// otherwise. Returns `None` if `coherence_diff` is `None`.
 pub fn build_coherence_coupling(
     coherence_diff: Option<&Value>,
     summary: &SessionSummary,
@@ -1477,23 +1748,23 @@ pub fn build_coherence_coupling(
             .and_then(Value::as_f64)
             .or(c_delta)
             .unwrap_or(0.0),
-        4,
+        COHERENCE_DECIMALS,
     );
     let delta_walk_cost_touched = round_to(
         diff.get("deltaWalkCostTouched")
             .and_then(Value::as_f64)
             .unwrap_or(0.0),
-        3,
+        WALK_COST_DECIMALS,
     );
     let touched_count = diff
         .get("touchedCount")
         .and_then(Value::as_u64)
         .unwrap_or(0) as usize;
 
-    let borrowed_speed_alert = delta_c_struct < -0.02;
+    let borrowed_speed_alert = delta_c_struct < COHERENCE_REGRESSION_THRESHOLD;
     let (status, verdict) = if borrowed_speed_alert {
         ("vitesse empruntée à la décohérence", "Régression (-)")
-    } else if delta_c_struct > 0.005 {
+    } else if delta_c_struct > COHERENCE_PROGRESSION_THRESHOLD {
         ("vélocité cohérente", "Progression (+)")
     } else {
         ("topologie stable", "Neutre (=)")
@@ -1515,6 +1786,11 @@ pub fn build_coherence_coupling(
     })
 }
 
+/// Analyzes an Antigravity `transcript.jsonl` record slice into a 5-axis [`PostmortemReport`].
+///
+/// Splits `records` at each `source == "USER_EXPLICIT"` and `type == "USER_INPUT"` boundary,
+/// ignoring non-object entries and events preceding the first user prompt. Optionally attaches
+/// [`CoherenceCoupling`] and appends a decoherence tip when `delta_c_struct < -0.02`.
 pub fn analyze_transcript(
     records: &[Value],
     session_id: &str,
@@ -1568,6 +1844,10 @@ pub fn analyze_transcript(
     }
 }
 
+/// Aggregates multiple [`PostmortemReport`] instances into a multi-session [`HistoryAggregate`].
+///
+/// Filters out empty sessions (`cycle_count == 0`) before computing unweighted per-session means
+/// for `TTFF`, `TTFE`, and `MTTR` and recalculating cumulative [`DomainStats`] over all cycles.
 pub fn aggregate_sessions(reports: &[PostmortemReport]) -> HistoryAggregate {
     let active: Vec<&PostmortemReport> = reports
         .iter()
@@ -1586,9 +1866,9 @@ pub fn aggregate_sessions(reports: &[PostmortemReport]) -> HistoryAggregate {
     HistoryAggregate {
         session_count: active.len(),
         total_cycles: all_cycles.len(),
-        avg_ttff_sec: avg_of(&ttffs, 1).unwrap_or(0.0),
-        avg_time_to_first_edit_sec: avg_of(&ttfes, 1),
-        avg_mttr_sec: avg_of(&mttrs, 1),
+        avg_ttff_sec: avg_of(&ttffs, SEC_DECIMALS).unwrap_or(0.0),
+        avg_time_to_first_edit_sec: avg_of(&ttfes, SEC_DECIMALS),
+        avg_mttr_sec: avg_of(&mttrs, SEC_DECIMALS),
         domain_breakdown,
     }
 }
@@ -1609,6 +1889,12 @@ fn verdict(val: Option<f64>, good_threshold: f64, lower_is_better: bool) -> &'st
     }
 }
 
+/// Renders a single-session [`PostmortemReport`] as a French Markdown report.
+///
+/// Includes the 5-axis KPI table with direction/target verdicts (`TTFF <= 60 s`,
+/// `max_silent_gap <= 90 s`, `TTFE <= 60 s`, `parallelism >= 2.0`, `read_efficiency >= 60%`,
+/// `MTTR <= 45 s`, `redirects == 0`, `prompt_score >= 70`, `cache_hit >= 80%`), per-domain
+/// stats, per-cycle chronology, agent/user tips, and optional topological coherence section.
 pub fn format_postmortem_markdown(report: &PostmortemReport) -> String {
     let s = &report.summary;
     let mut lines = vec![
@@ -1619,56 +1905,64 @@ pub fn format_postmortem_markdown(report: &PostmortemReport) -> String {
         "| Métrique | Direction | Mesure | Cible | Verdict |".to_owned(),
         "| :--- | :---: | :---: | :---: | :---: |".to_owned(),
         format!(
-            "| Temps avant 1er feedback utile (`TTFF` moyen) | ↓ | `{}s` | `≤ 60s` | **{}** |",
+            "| Temps avant 1er feedback utile (`TTFF` moyen) | ↓ | `{}s` | `≤ {TTFF_SLA_SEC}s` | **{}** |",
             fmt_js_num(s.avg_ttff_sec),
-            verdict(Some(s.avg_ttff_sec), 60.0, true)
+            verdict(Some(s.avg_ttff_sec), TTFF_SLA_SEC, true)
         ),
         format!(
-            "| Plus long silence sans retour utilisateur | ↓ | `{}s` | `≤ 90s` | **{}** |",
+            "| Plus long silence sans retour utilisateur | ↓ | `{}s` | `≤ {SILENT_GAP_SLA_SEC}s` | **{}** |",
             fmt_js_num(s.max_silent_gap_sec),
-            verdict(Some(s.max_silent_gap_sec), 90.0, true)
+            verdict(Some(s.max_silent_gap_sec), SILENT_GAP_SLA_SEC, true)
         ),
         format!(
-            "| Temps compréhension → 1er edit (`TTFE` moyen) | ↓ | `{}s` | `≤ 60s` | **{}** |",
+            "| Temps compréhension → 1er edit (`TTFE` moyen) | ↓ | `{}s` | `≤ {TTFE_SLA_SEC}s` | **{}** |",
             s.avg_time_to_first_edit_sec
                 .map_or_else(|| "N/A".to_owned(), fmt_js_num),
-            verdict(s.avg_time_to_first_edit_sec, 60.0, true)
+            verdict(s.avg_time_to_first_edit_sec, TTFE_SLA_SEC, true)
         ),
         format!(
-            "| Parallélisme démarrage (tools/step, 3 premiers tours) | ↑ | `{}` | `≥ 2.0` | **{}** |",
+            "| Parallélisme démarrage (tools/step, 3 premiers tours) | ↑ | `{}` | `≥ {TARGET_FIRST3_PARALLELISM:.1}` | **{}** |",
             fmt_js_num(s.avg_first3_parallelism),
-            verdict(Some(s.avg_first3_parallelism), 2.0, false)
+            verdict(Some(s.avg_first3_parallelism), TARGET_FIRST3_PARALLELISM, false)
         ),
         format!(
-            "| Lectures ciblées vs fichiers entiers | ↑ | `{}%` | `≥ 60%` | **{}** |",
+            "| Lectures ciblées vs fichiers entiers | ↑ | `{}%` | `≥ {TARGET_READ_EFFICIENCY_PCT}%` | **{}** |",
             s.avg_read_efficiency_pct,
-            verdict(Some(f64::from(s.avg_read_efficiency_pct)), 60.0, false)
+            verdict(
+                Some(f64::from(s.avg_read_efficiency_pct)),
+                TARGET_READ_EFFICIENCY_PCT,
+                false
+            )
         ),
         format!(
-            "| Vitesse récupération après incident (`MTTR`) | ↓ | `{}s` ({}/{} récup., `{}` tours) | `≤ 45s` | **{}** |",
+            "| Vitesse récupération après incident (`MTTR`) | ↓ | `{}s` ({}/{} récup., `{}` tours) | `≤ {MTTR_SLA_SEC}s` | **{}** |",
             s.mttr_sec.map_or_else(|| "0".to_owned(), fmt_js_num),
             s.recovered_count,
             s.failure_count,
             s.avg_recovery_steps
                 .map_or_else(|| "0".to_owned(), fmt_js_num),
-            verdict(Some(s.mttr_sec.unwrap_or(0.0)), 45.0, true)
+            verdict(Some(s.mttr_sec.unwrap_or(0.0)), MTTR_SLA_SEC, true)
         ),
         format!(
-            "| Recadrages utilisateur détectés | ↓ | `{}` | `0` | **{}** |",
+            "| Recadrages utilisateur détectés | ↓ | `{}` | `{TARGET_REDIRECT_COUNT}` | **{}** |",
             s.redirect_count,
-            verdict(Some(s.redirect_count as f64), 0.0, true)
+            verdict(Some(s.redirect_count as f64), TARGET_REDIRECT_COUNT, true)
         ),
         format!(
-            "| Score levier des prompts utilisateur | ↑ | `{}/100` | `≥ 70` | **{}** |",
+            "| Score levier des prompts utilisateur | ↑ | `{}/100` | `≥ {TARGET_PROMPT_LEVERAGE_SCORE}` | **{}** |",
             s.avg_prompt_leverage_score,
-            verdict(Some(f64::from(s.avg_prompt_leverage_score)), 70.0, false)
+            verdict(
+                Some(f64::from(s.avg_prompt_leverage_score)),
+                TARGET_PROMPT_LEVERAGE_SCORE,
+                false
+            )
         ),
         format!(
-            "| Taux de cache prompt (efficience tokens) | ↑ | `{}%` (`{}` out / `{}` edits) | `≥ 80%` | **{}** |",
+            "| Taux de cache prompt (efficience tokens) | ↑ | `{}%` (`{}` out / `{}` edits) | `≥ {TARGET_CACHE_HIT_PCT}%` | **{}** |",
             fmt_js_num(s.tokens.cache_hit_pct),
             s.tokens.output,
             s.total_edits,
-            verdict(Some(s.tokens.cache_hit_pct), 80.0, false)
+            verdict(Some(s.tokens.cache_hit_pct), TARGET_CACHE_HIT_PCT, false)
         ),
         String::new(),
         "## 2. Temps de compréhension & exécution par domaine".to_owned(),
@@ -1781,7 +2075,11 @@ pub fn format_postmortem_markdown(report: &PostmortemReport) -> String {
                 "| `ΔWalkCost_touched` (`{}` modules) | ↓ | `{w_sign}{}` | **{}** |",
                 co.touched_count,
                 fmt_js_num(co.delta_walk_cost_touched),
-                verdict(Some(co.delta_walk_cost_touched), 0.05, true)
+                verdict(
+                    Some(co.delta_walk_cost_touched),
+                    WALK_COST_REGRESSION_THRESHOLD,
+                    true
+                )
             ),
             format!(
                 "| Cycles SCC / Fuites DAG | ↓ | `{}` SCC · `{}` DAG | **{}** |",
@@ -1795,7 +2093,7 @@ pub fn format_postmortem_markdown(report: &PostmortemReport) -> String {
         ]);
         if co.borrowed_speed_alert {
             lines.push(format!(
-                "> **Alerte** : vitesse empruntée à la décohérence (`ΔC_struct = {} < -0.02`). Vérifier `task coherence:diff:svg` avant commit.",
+                "> **Alerte** : vitesse empruntée à la décohérence (`ΔC_struct = {} < {COHERENCE_REGRESSION_THRESHOLD}`). Vérifier `task coherence:diff:svg` avant commit.",
                 fmt_js_num(co.delta_c_struct)
             ));
             lines.push(String::new());
@@ -1812,6 +2110,10 @@ fn fmt_sec_md(val: Option<f64>) -> String {
     }
 }
 
+/// Renders a multi-session [`HistoryAggregate`] and its active [`PostmortemReport`] list as Markdown.
+///
+/// Inactive sessions (`cycle_count == 0`) are excluded from the session table, and session IDs are
+/// abbreviated to their first 8 characters.
 pub fn format_history_markdown(agg: &HistoryAggregate, reports: &[PostmortemReport]) -> String {
     let active: Vec<&PostmortemReport> = reports
         .iter()
@@ -1859,7 +2161,12 @@ pub fn format_history_markdown(agg: &HistoryAggregate, reports: &[PostmortemRepo
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |".to_owned(),
     ]);
     for r in active {
-        let short_id: String = r.summary.session_id.chars().take(8).collect();
+        let short_id: String = r
+            .summary
+            .session_id
+            .chars()
+            .take(SHORT_SESSION_ID_CHARS)
+            .collect();
         lines.push(format!(
             "| `{}` | {} | {} | {} | {} | {} | {} | `{}/100` |",
             short_id,

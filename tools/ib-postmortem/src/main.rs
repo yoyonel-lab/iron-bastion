@@ -1,3 +1,9 @@
+//! CLI entrypoint for the Iron Bastion 5-axis AGY transcript post-mortem analyzer.
+//!
+//! Discovers local Antigravity `transcript.jsonl` logs (or reads an explicit file),
+//! delegates 5-axis scoring and topological coherence coupling to [`ib_postmortem`],
+//! and emits Markdown or JSON reports to stdout and an optional output path.
+
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -14,24 +20,45 @@ use ib_postmortem::{
     format_history_markdown, format_postmortem_markdown,
 };
 
+/// Default path to the pre-prompt topological coherence snapshot JSON.
 const DEFAULT_COHERENCE_PRE: &str = "/tmp/iron-bastion-coherence-pre.json";
+/// Default maximum number of active sessions aggregated in `--history` mode.
+const DEFAULT_HISTORY_LIMIT: usize = 15;
+/// Prefix window (64 KiB) scanned in each `transcript.jsonl` when matching the repo hint.
+const REPO_HINT_SCAN_BYTES: usize = 65_536;
+/// POSIX-style exit code returned when CLI argument parsing fails.
+const CLI_USAGE_EXIT_CODE: u8 = 2;
 
+/// Parsed command-line options for `ib-postmortem`.
 #[derive(Debug)]
 struct CliOpts {
+    /// Explicit path to a single `transcript.jsonl` file (`--file` or positional arg).
     file: Option<String>,
+    /// Session ID prefix filter under `brain_dir` (`--id`).
     id: Option<String>,
+    /// Optional output file path where the rendered report is also written (`--out`).
     out: Option<String>,
+    /// Emit structured JSON instead of Markdown (`--json`).
     json: bool,
+    /// Aggregate metrics across multiple workspace sessions (`--history` / `--all`).
     history: bool,
+    /// Maximum number of active sessions to include in `--history` mode (`--limit`).
     limit: usize,
+    /// Root directory holding Antigravity session folders (`--brain-dir` or `$AGY_BRAIN_DIR`).
     brain_dir: PathBuf,
+    /// Force topological coherence diff computation even without an existing pre-snapshot.
     with_coherence: bool,
+    /// Path to the pre-prompt coherence snapshot JSON (`--coherence-pre`).
     coherence_pre: String,
+    /// Path to a pre-computed coherence diff JSON file (`--coherence-diff`).
     coherence_diff_path: Option<String>,
+    /// Workspace root override used to locate `scripts/coherence_graph.mjs` (`--root`).
     root: Option<String>,
+    /// Print CLI usage help and exit immediately (`-h` / `--help`).
     show_help: bool,
 }
 
+/// Resolves the Antigravity brain root from `$AGY_BRAIN_DIR` or `$HOME/.gemini/antigravity-cli/brain`.
 fn default_brain_dir() -> PathBuf {
     if let Ok(val) = env::var("AGY_BRAIN_DIR")
         && !val.is_empty()
@@ -45,13 +72,22 @@ fn default_brain_dir() -> PathBuf {
         .join("brain")
 }
 
+/// Parses command-line arguments into [`CliOpts`].
+///
+/// Invalid `--limit` values silently fall back to [`DEFAULT_HISTORY_LIMIT`] (clamped to `>= 1`)
+/// to preserve parity with `scripts/postmortem.mjs`.
+///
+/// # Errors
+///
+/// Returns an error message if a flag requires a value that is missing, an unknown `-` flag is
+/// passed, or more than one positional path argument is supplied.
 fn parse_args(args: &[String]) -> Result<CliOpts, String> {
     let mut file = None;
     let mut id = None;
     let mut out = None;
     let mut json = false;
     let mut history = false;
-    let mut limit = 15usize;
+    let mut limit = DEFAULT_HISTORY_LIMIT;
     let mut brain_dir = None;
     let mut with_coherence = false;
     let mut coherence_pre = DEFAULT_COHERENCE_PRE.to_owned();
@@ -95,7 +131,7 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
                 let v = args
                     .get(i)
                     .ok_or_else(|| "missing value for --limit".to_owned())?;
-                limit = v.parse::<usize>().unwrap_or(15).max(1);
+                limit = v.parse::<usize>().unwrap_or(DEFAULT_HISTORY_LIMIT).max(1);
             }
             "--brain-dir" => {
                 i += 1;
@@ -150,6 +186,7 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
     })
 }
 
+/// Prints CLI flags and usage information to stdout.
 fn print_help() {
     println!(
         "ib-postmortem — Pure-Rust 5-axis AGY transcript post-mortem analyzer\n\
@@ -161,7 +198,7 @@ fn print_help() {
            --file <PATH>           Analyze a specific transcript.jsonl file\n\
            --id <PREFIX>           Select session ID prefix under brain dir\n\
            --history | --all       Aggregate across workspace sessions\n\
-           --limit <N>             Max sessions in --history (default: 15)\n\
+           --limit <N>             Max sessions in --history (default: {DEFAULT_HISTORY_LIMIT})\n\
            --brain-dir <DIR>       Override AGY brain root\n\
            --json                  Output structured JSON\n\
            --out <PATH>            Write report to file\n\
@@ -173,6 +210,14 @@ fn print_help() {
     );
 }
 
+/// Reads a newline-delimited JSON transcript (`transcript.jsonl`), skipping blank or malformed lines.
+///
+/// Malformed lines (such as a partially flushed trailing record) are silently ignored; read I/O
+/// errors after opening stop iteration early for parity with streaming transcript tailing.
+///
+/// # Errors
+///
+/// Returns an error if `path` cannot be opened.
 fn parse_jsonl_file(path: &Path) -> Result<Vec<Value>, String> {
     let file =
         fs::File::open(path).map_err(|e| format!("failed to open {}: {e}", path.display()))?;
@@ -193,13 +238,21 @@ fn parse_jsonl_file(path: &Path) -> Result<Vec<Value>, String> {
     Ok(records)
 }
 
+/// Metadata for a discovered Antigravity session transcript on disk.
 #[derive(Debug)]
 struct TranscriptFile {
+    /// Session folder name (UUID or identifier) under `brain_dir`.
     id: String,
+    /// Full path to `.system_generated/logs/transcript.jsonl`.
     path: PathBuf,
+    /// File modification timestamp used to sort newest sessions first.
     mtime: SystemTime,
 }
 
+/// Discovers non-empty workspace transcripts under `brain_dir`, sorted newest first.
+///
+/// When `repo_hint` is non-empty, inspects the first [`REPO_HINT_SCAN_BYTES`] bytes of each
+/// transcript for `repo_hint`, `"iron-bastion"`, or `"Iron Bastion"`.
 fn discover_repo_transcripts(brain_dir: &Path, repo_hint: &str) -> Vec<TranscriptFile> {
     let Ok(entries) = fs::read_dir(brain_dir) else {
         return Vec::new();
@@ -228,7 +281,7 @@ fn discover_repo_transcripts(brain_dir: &Path, repo_hint: &str) -> Vec<Transcrip
             let Ok(mut f) = fs::File::open(&tp) else {
                 continue;
             };
-            let mut buf = vec![0u8; 65_536];
+            let mut buf = vec![0u8; REPO_HINT_SCAN_BYTES];
             let n = f.read(&mut buf).unwrap_or(0);
             let head = String::from_utf8_lossy(&buf[..n]);
             if !head.contains(repo_hint)
@@ -248,6 +301,10 @@ fn discover_repo_transcripts(brain_dir: &Path, repo_hint: &str) -> Vec<Transcrip
     hits
 }
 
+/// Resolves an optional topological coherence diff JSON payload for the current session.
+///
+/// Prefers `--coherence-diff` when readable; otherwise invokes `node scripts/coherence_graph.mjs`
+/// if `--with-coherence` is set or `--coherence-pre` exists on disk. Returns `None` on failure.
 fn resolve_coherence_diff(opts: &CliOpts) -> Option<Value> {
     if let Some(diff_path) = &opts.coherence_diff_path
         && let Ok(raw) = fs::read_to_string(diff_path)
@@ -284,6 +341,11 @@ fn resolve_coherence_diff(opts: &CliOpts) -> Option<Value> {
     val.get("diff").cloned().or(Some(val))
 }
 
+/// Prints `content` to stdout and optionally persists it to `out_path`, creating parent dirs.
+///
+/// # Errors
+///
+/// Returns an error if parent directory creation or writing `out_path` fails.
 fn write_output(out_path: Option<&str>, content: &str) -> Result<(), String> {
     if let Some(p) = out_path {
         let path = Path::new(p);
@@ -299,6 +361,12 @@ fn write_output(out_path: Option<&str>, content: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Executes the requested analysis mode (`--file`, `--history`, `--id`, or latest session).
+///
+/// # Errors
+///
+/// Returns an error if no matching transcripts are found, transcript reading fails, JSON
+/// serialization fails, or writing `--out` fails.
 fn run(opts: CliOpts) -> Result<(), String> {
     let coherence_diff = resolve_coherence_diff(&opts);
 
@@ -382,7 +450,7 @@ fn main() -> ExitCode {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("ib-postmortem: {msg}");
-            return ExitCode::from(2);
+            return ExitCode::from(CLI_USAGE_EXIT_CODE);
         }
     };
     if opts.show_help {
