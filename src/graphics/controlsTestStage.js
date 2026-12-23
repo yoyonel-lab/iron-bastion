@@ -459,6 +459,7 @@ function buildTestScene(arwing, renderer) {
   scene.add(arwing.shipRoot);
   return {
     scene,
+    envRT,
     skyUniforms,
     gridUniforms,
     streaks,
@@ -780,6 +781,12 @@ export function createControlsTestStage({
       setActive(false);
       canvas?.removeEventListener?.('webglcontextlost', onContextLost);
       canvas?.removeEventListener?.('webglcontextrestored', onContextRestored);
+      rig?.envRT?.dispose?.();
+      rig?.scene?.traverse?.((o) => {
+        o.geometry?.dispose?.();
+        [o.material].flat().forEach((m) => m?.dispose?.());
+      });
+      rig = null;
       renderer?.dispose?.();
       renderer = null;
     },

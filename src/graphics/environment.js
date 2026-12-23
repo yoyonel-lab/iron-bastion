@@ -246,21 +246,27 @@ function bakePmremEnvironment(
   envSea.position.y = -2;
   envScene.add(new THREE.Mesh(envDomeGeo, skyMat), envSea);
   let envRT;
-  if (useCompactPmrem) {
-    const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
-    new THREE.CubeCamera(0.1, 120, cubeRT).update(renderer, envScene);
-    envRT = pmremGen.fromCubemap(cubeRT.texture);
-    cubeRT.dispose();
-  } else envRT = pmremGen.fromScene(envScene, 0.015);
-  scene.environment = envRT.texture;
-  scene.environmentIntensity = settings.ibl;
-  prevEnvRT?.dispose?.();
-  for (const r of [envDomeGeo, envSeaGeo, envSeaMat, pmremGen]) r.dispose();
-  SHARED_CLOUD_UNIFORMS.uCloudMode.value = prevCloudMode;
-  skyUniforms.uBiomeMix.value = prevBiomeMix;
-  skyUniforms.uJungleMix.value = prevJungleMix;
-  skyUniforms.uSunDiscScale.value = prevSunDisc;
-  return envRT;
+  try {
+    if (useCompactPmrem) {
+      const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+      try {
+        new THREE.CubeCamera(0.1, 120, cubeRT).update(renderer, envScene);
+        envRT = pmremGen.fromCubemap(cubeRT.texture);
+      } finally {
+        cubeRT.dispose();
+      }
+    } else envRT = pmremGen.fromScene(envScene, 0.015);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = settings.ibl;
+    prevEnvRT?.dispose?.();
+    return envRT;
+  } finally {
+    for (const r of [envDomeGeo, envSeaGeo, envSeaMat, pmremGen]) r.dispose();
+    SHARED_CLOUD_UNIFORMS.uCloudMode.value = prevCloudMode;
+    skyUniforms.uBiomeMix.value = prevBiomeMix;
+    skyUniforms.uJungleMix.value = prevJungleMix;
+    skyUniforms.uSunDiscScale.value = prevSunDisc;
+  }
 }
 
 /**

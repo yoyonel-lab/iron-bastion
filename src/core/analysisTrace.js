@@ -152,8 +152,15 @@ export function encodeDecisionTraceBinary(trace) {
   if (n > IBT1_MAX_ENTRIES) throw new Error(`IBT1 entry count exceeds limit: ${n}`);
 
   const metaBytes = _enc.encode(JSON.stringify({ mode: trace?.mode || '', strategy: trace?.strategy || '' }));
+  if (metaBytes.byteLength > 65535) throw new Error('IBT1 meta exceeds uint16 limit');
   const { list: strList, indices: targetIdx } = buildTargetStringTable(entries);
-  const strBytes = strList.reduce((s, b) => s + 1 + Math.min(255, b.byteLength), 2);
+  if (strList.length > 65535) throw new Error('IBT1 string table exceeds uint16 limit');
+  const strLens = strList.map((b) => {
+    let e = Math.min(255, b.byteLength);
+    if (b.byteLength > 255) while (e > 0 && (b[e] & 0xc0) === 0x80) e--;
+    return e;
+  });
+  const strBytes = strLens.reduce((s, len) => s + 1 + len, 2);
   const totalBytes = IBT1_HEADER_BYTES + 2 + metaBytes.byteLength + strBytes + n * IBT1_BYTES_PER_ENTRY;
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
@@ -163,10 +170,10 @@ export function encodeDecisionTraceBinary(trace) {
   out.set(metaBytes, (off += 2));
   view.setUint16((off += metaBytes.byteLength), strList.length, true);
   off += 2;
-  for (const b of strList) {
-    const len = Math.min(255, b.byteLength);
+  for (let i = 0; i < strList.length; i++) {
+    const len = strLens[i];
     out[off++] = len;
-    out.set(b.subarray(0, len), off);
+    out.set(strList[i].subarray(0, len), off);
     off += len;
   }
 

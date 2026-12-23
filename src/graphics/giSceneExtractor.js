@@ -239,12 +239,14 @@ function collectHeroSlotParts(mesh) {
   mesh.position.set(0, 0, 0);
   mesh.quaternion.identity();
   mesh.scale.set(1, 1, 1);
-  const collected = collectGroupMeshes(mesh);
-  mesh.position.copy(p);
-  mesh.quaternion.copy(q);
-  mesh.scale.copy(s);
-  mesh.updateMatrixWorld(true);
-  return collected;
+  try {
+    return collectGroupMeshes(mesh);
+  } finally {
+    mesh.position.copy(p);
+    mesh.quaternion.copy(q);
+    mesh.scale.copy(s);
+    mesh.updateMatrixWorld(true);
+  }
 }
 const shouldSkipSlot = (slot, o, cPos) =>
   !slot?.mesh ||

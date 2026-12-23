@@ -344,12 +344,11 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   function computeWingTipWorld(arwing, parts, side, out) {
     const s = side < 0 ? 'l' : 'r';
-    const a =
-      !parts || !parts[`wing_tip_${s}`]?.detached
-        ? ARWING_ANCHORS.wingTip
-        : parts[`wing_inner_${s}`]?.detached
-          ? ARWING_ANCHORS.coreStub
-          : ARWING_ANCHORS.wingInnerKink;
+    const a = parts?.[`wing_inner_${s}`]?.detached
+      ? ARWING_ANCHORS.coreStub
+      : parts?.[`wing_tip_${s}`]?.detached
+        ? ARWING_ANCHORS.wingInnerKink
+        : ARWING_ANCHORS.wingTip;
     out.set(side * a[0], a[1], a[2]);
     _qShip.copy(arwing.attitudePivot.quaternion).multiply(arwing.rollSpinPivot.quaternion);
     return out.multiplyScalar(ARWING_SCALE).applyQuaternion(_qShip).add(arwing.shipRoot.position);

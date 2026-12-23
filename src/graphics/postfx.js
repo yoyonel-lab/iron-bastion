@@ -194,6 +194,14 @@ function createSunOcclusionProbe(gl) {
     activeQuery = null;
   }
 
+  function dispose() {
+    flushQueries({ deleteHandles: !isLost() });
+    mesh.parent?.remove(mesh);
+    mesh.visible = false;
+    geo.dispose();
+    /** @type {THREE.Material} */ (mesh.material).dispose();
+  }
+
   return {
     update,
     attachInlineForPass,
@@ -201,6 +209,7 @@ function createSunOcclusionProbe(gl) {
     pollQueries,
     flushQueries,
     setContextLost,
+    dispose,
     getState: () => ({
       ...state,
       pendingCount: pending.length,
@@ -620,6 +629,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
       resetGpuQueries({ deleteHandles: !isContextLost() });
       disposeComposerPasses();
+      sunProbe.dispose();
     },
   };
 }

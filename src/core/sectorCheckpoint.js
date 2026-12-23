@@ -146,7 +146,7 @@ export function encodeSectorCheckpoint(snap) {
   out[1] = level;
   out[2] = fsmIdx;
   out[3] = clampInt(snap.bombs ?? 3, 255);
-  out[4] = clampInt(snap.weaponTier ?? 1, 255);
+  out[4] = Math.max(1, clampInt(snap.weaponTier ?? 1, 3));
   out[5] = packFlags(snap);
   out[6] = Math.max(0, CHECKPOINT_BGM_TRACKS.indexOf(snap.bgm?.trackKey ?? null));
   out[7] = (snap.shipDetachedMask || 0) & 0x7f;
