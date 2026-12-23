@@ -55,7 +55,8 @@ export const TRI_FLAG_EMISSIVE = 2;
 const EPS = 1e-7;
 const RAY_STACK_CAPACITY = 96;
 const RAY_MIN_T = 1e-4;
-const _rayStack = new Int32Array(RAY_STACK_CAPACITY);
+// Keep /* @__PURE__ */ so Rolldown preserves tree-shaking/chunking when capacity is a named constant.
+const _rayStack = /* @__PURE__ */ new Int32Array(RAY_STACK_CAPACITY);
 const invDir = (d) => (Math.abs(d) > 1e-12 ? 1 / d : 1e12);
 
 function computeTriBounds(v0, v1, v2, count) {
