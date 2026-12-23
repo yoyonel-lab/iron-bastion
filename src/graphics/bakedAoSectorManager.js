@@ -3,24 +3,39 @@ import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsW
 import { getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
 
+/** Default progressive anti-pop-in blend duration (`ms`) when a baked AO atlas becomes resident. */
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;
-/** Caps single-frame ramp progress so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */
+/** Caps single-frame ramp progress (`s`) so GC hitches or tab-resume gaps never snap `0 -> 1` in one frame. */
 export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
 
 /**
+ * Creates the per-sector baked AO R8 atlas lifecycle manager (async WebP fetch, generation cancellation,
+ * per-frame upload budget, GPU disposal of inactive sectors, and progressive `0 -> 1` anti-pop-in blend).
  * @param {{
  *   textures?: import('../core/types.js').TextureRegistry,
  *   materials?: import('../core/types.js').MaterialLibrary,
  *   gpuManager?: any,
  *   loader?: any,
  *   baseUrl?: string,
- *   urls?: any,
+ *   urls?: Record<string, string> | null,
  *   maxUploadsPerFrame?: number,
  *   blendDurationMs?: number,
- *   onLoad?: any,
- *   onDispose?: any,
- *   onError?: any,
- * }} [opts]
+ *   onLoad?: ((tex: import('three').Texture, id: string, sector: number) => void) | null,
+ *   onDispose?: ((tex: import('three').Texture, id: string, sector: number) => void) | null,
+ *   onError?: ((id: string, sector: number, reason: string) => void) | null,
+ * }} [opts] - Manager configuration and callbacks.
+ * @returns {{
+ *   setActiveSector: (level: number) => boolean,
+ *   registerEnemyMaterials: (sectorLevel: number, enemyMats: Record<string, any[]>) => Promise<boolean>,
+ *   stepUploads: (budget?: number, opts?: { instant?: boolean }) => number,
+ *   stepBlend: (dtSec: number) => number,
+ *   completeBlends: () => void,
+ *   flushUploads: (opts?: { instant?: boolean }) => number,
+ *   whenReady: (opts?: { timeoutMs?: number, instant?: boolean }) => Promise<Record<string, any>>,
+ *   setMaxUploadsPerFrame: (n: number) => void,
+ *   getStats: () => Record<string, any>,
+ *   disposeAll: () => void,
+ * }} Sector baked AO lifecycle controller.
  */
 export function createBakedAoSectorManager({
   textures,

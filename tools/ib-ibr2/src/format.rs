@@ -1,3 +1,17 @@
+//! Binary `IBR2` v2 replay codec, gzip envelope unpacker, CRC32, and tick bitflags.
+//!
+//! ## Binary Layout (`IBR2` v2)
+//! - **Header (`32` bytes, little-endian)**:
+//!   - `0..4`: `magic` (`0x3252_4249`, ASCII `"IBR2"`)
+//!   - `4`: `version` (`2`), `5`: `header_flags`, `6`: `start_level` (`1..=3`), `7`: `tick_hz` (`60`)
+//!   - `8..12`: `seed` (`u32`), `12..16`: `total_ticks` (`u32`), `16..20`: `build_hash` (`u32`)
+//!   - `20..24`: `meta_len` (`u32`, `<= 16_384`), `24..28`: `crc32` over `[32..]`, `28..32`: `reserved` (`0`)
+//! - **Metadata (`meta_len` bytes)**: UTF-8 JSON object (`<= IBR2_MAX_META_DEPTH` nesting,
+//!   `<= IBR2_MAX_META_KEYS` items per container, prototype-pollution keys stripped).
+//! - **SoA Tick Streams (`total_ticks × 8` bytes)**:
+//!   `sx_hi`, `sx_lo`, `sy_hi`, `sy_lo` (16-bit big-endian wrapping delta planes),
+//!   `boost` (`u8`), `brake` (`u8`), `flags_hi`, `flags_lo` (raw big-endian `u16` planes).
+
 use std::io::Read;
 
 use flate2::read::GzDecoder;
@@ -6,40 +20,98 @@ use serde_json::{Map, Value};
 
 use crate::error::Ibr2Error;
 
+/// Little-endian `u32` representation of ASCII `"IBR2"` (`0x3252_4249`).
 pub const IBR2_MAGIC: u32 = 0x3252_4249;
+/// Supported `IBR2` binary format version (`2`).
 pub const IBR2_VERSION: u8 = 2;
+/// Fixed simulation tick rate in Hz (`60`).
 pub const IBR2_TICK_HZ: u8 = 60;
+/// Fixed `IBR2` binary header size in bytes (`32`).
 pub const IBR2_HEADER_BYTES: usize = 32;
+/// Uncompressed Structure-of-Arrays (SoA) footprint per simulation tick in bytes (`8`).
 pub const IBR2_BYTES_PER_TICK: usize = 8;
+/// Maximum allowed UTF-8 JSON metadata block size in bytes (`16 KiB`).
 pub const IBR2_MAX_META_BYTES: usize = 16_384;
+/// Maximum allowed simulation length in ticks (`2` hours at `60` Hz = `432_000` ticks).
 pub const IBR2_MAX_TICKS: u32 = 60 * 60 * 60 * 2;
+/// Hard ceiling on uncompressed `IBR2` payload size in bytes (`16 MiB`).
 pub const IBR2_MAX_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum imported replay file size enforced by the web client (`4 MiB`).
 pub const IBR2_MAX_IMPORT_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum JSON metadata object/array nesting depth (`6`).
 pub const IBR2_MAX_META_DEPTH: usize = 6;
+/// Maximum number of keys per JSON object or elements per JSON array in metadata (`64`).
 pub const IBR2_MAX_META_KEYS: usize = 64;
+/// Signed 16-bit full-scale denominator used to dequantize steering axes to `[-1.0, 1.0]`.
 pub const AXIS_SCALE: f64 = 32_767.0;
+/// Unsigned 8-bit full-scale denominator used to dequantize `boost`/`brake` to `[0.0, 1.0]`.
 pub const UNIT_SCALE: f64 = 255.0;
 
+/// Header flag bit indicating mobile debris budget mode (`0x01`).
 pub const IBR2_HEADER_FLAG_MOBILE_DEBRIS: u8 = 1 << 0;
+/// Header flag bit indicating the run jumped directly to the boss encounter (`0x02`).
 pub const IBR2_HEADER_FLAG_JUMP_TO_BOSS: u8 = 1 << 1;
+/// Header flag bit indicating fixed visual simulation step mode (`0x04`).
 pub const IBR2_HEADER_FLAG_FIXED_VISUAL_STEP: u8 = 1 << 2;
+/// Bitmask of all defined `IBR2` header flag bits (`0x07`).
 pub const IBR2_HEADER_FLAG_MASK: u8 = 0x7;
 
+/// Per-tick 16-bit input and lifecycle bitflags stored in `DecodedReplay::flags`.
 pub mod live_flag {
+    /// Primary weapon fire held (`bit 0`).
     pub const FIRE: u16 = 1 << 0;
+    /// Target lock / charged beam held (`bit 1`).
     pub const LOCK: u16 = 1 << 1;
+    /// Barrel roll left triggered/held (`bit 2`).
     pub const ROLL_L: u16 = 1 << 2;
+    /// Barrel roll right triggered/held (`bit 3`).
     pub const ROLL_R: u16 = 1 << 3;
+    /// Smart bomb input (`bit 4`).
     pub const BOMB: u16 = 1 << 4;
+    /// Auto-fire toggle active (`bit 5`).
     pub const AUTO_FIRE: u16 = 1 << 5;
+    /// Sector intro/warp transition skipped (`bit 6`).
     pub const SKIP_TRANSITION: u16 = 1 << 6;
+    /// Left wing bank input held (`bit 7`).
     pub const BANK_L: u16 = 1 << 7;
+    /// Right wing bank input held (`bit 8`).
     pub const BANK_R: u16 = 1 << 8;
+    /// Sector retry triggered (`bit 9`).
     pub const RETRY_SECTOR: u16 = 1 << 9;
+    /// Debug jump-to-boss shortcut triggered (`bit 10`).
     pub const BOSS_DEBUG_JUMP: u16 = 1 << 10;
+    /// All active inputs cancelled on this tick (`bit 11`).
     pub const CANCEL_INPUTS: u16 = 1 << 11;
 }
+/// Bitmask covering all 12 defined [`live_flag`] bits (`0x0fff`).
 pub const LIVE_FLAG_MASK: u16 = 0x0fff;
+
+/// IEEE-802.3 reflected CRC32 polynomial (`0xedb8_8320`).
+const CRC32_POLYNOMIAL: u32 = 0xedb8_8320;
+/// 32-bit FNV-1a offset basis used by [`hash_build_tag`].
+const FNV1A_32_OFFSET_BASIS: u32 = 0x811c_9dc5;
+/// 32-bit FNV-1a prime used by [`hash_build_tag`].
+const FNV1A_32_PRIME: u32 = 0x0100_0193;
+/// Symmetric clamp bound for signed 16-bit steering axes (`32_767`, clamping `i16::MIN` to `-1.0`).
+const AXIS_CLAMP_MAX: i32 = 32_767;
+/// RFC 1952 gzip 2-byte magic signature (`0x1f, 0x8b`).
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+/// Minimum valid starting sector level (`S1`).
+const MIN_START_LEVEL: u8 = 1;
+/// Maximum valid starting sector level (`S3`).
+const MAX_START_LEVEL: u8 = 3;
+
+/// Header byte offsets within the 32-byte `IBR2` v2 header.
+const HDR_OFF_VERSION: usize = 4;
+const HDR_OFF_FLAGS: usize = 5;
+const HDR_OFF_START_LEVEL: usize = 6;
+const HDR_OFF_TICK_HZ: usize = 7;
+const HDR_OFF_SEED: usize = 8;
+const HDR_OFF_TOTAL_TICKS: usize = 12;
+const HDR_OFF_BUILD_HASH: usize = 16;
+const HDR_OFF_META_LEN: usize = 20;
+const HDR_OFF_CRC32: usize = 24;
+const HDR_OFF_RESERVED: usize = 28;
 
 const CRC32_TABLE: [u32; 256] = {
     let mut table = [0u32; 256];
@@ -49,7 +121,7 @@ const CRC32_TABLE: [u32; 256] = {
         let mut k = 0;
         while k < 8 {
             c = if (c & 1) != 0 {
-                0xedb8_8320 ^ (c >> 1)
+                CRC32_POLYNOMIAL ^ (c >> 1)
             } else {
                 c >> 1
             };
@@ -71,37 +143,53 @@ pub fn compute_crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// FNV-1a 32-bit hash matching `hashBuildTag` in `src/core/replayFormat.js`.
+/// Computes the 32-bit FNV-1a hash matching `hashBuildTag` in `src/core/replayFormat.js`.
+///
+/// Returns `0` for an empty `tag`. Iterates UTF-16 code units masked to `& 0xff` to stay
+/// bit-identical with JS `charCodeAt(i) & 0xff`.
 #[must_use]
 pub fn hash_build_tag(tag: &str) -> u32 {
     if tag.is_empty() {
         return 0;
     }
-    let mut h = 0x811c_9dc5u32;
+    let mut h = FNV1A_32_OFFSET_BASIS;
     for ch in tag.encode_utf16() {
-        h = (h ^ u32::from(ch & 0xff)).wrapping_mul(0x0100_0193);
+        h = (h ^ u32::from(ch & 0xff)).wrapping_mul(FNV1A_32_PRIME);
     }
     h
 }
 
+/// Dequantizes a signed 16-bit steering axis sample into `[-1.0, 1.0]`.
+///
+/// Clamps `q` to `[-32_767, 32_767]` before dividing by [`AXIS_SCALE`] and normalizes `-0.0`
+/// to `+0.0`.
 #[must_use]
 pub fn dequantize_axis(q: i16) -> f64 {
-    let clamped = i32::from(q).clamp(-32_767, 32_767);
+    let clamped = i32::from(q).clamp(-AXIS_CLAMP_MAX, AXIS_CLAMP_MAX);
     let val = f64::from(clamped) / AXIS_SCALE;
     if val == 0.0 { 0.0 } else { val }
 }
 
+/// Dequantizes an unsigned 8-bit `boost` or `brake` sample into `[0.0, 1.0]`.
 #[must_use]
 pub fn dequantize_unit(q: u8) -> f64 {
     f64::from(q) / UNIT_SCALE
 }
 
+/// Returns `true` if `bytes` begins with the RFC 1952 gzip magic header (`0x1f 0x8b`).
 #[must_use]
 pub fn is_gzip_bytes(bytes: &[u8]) -> bool {
-    bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b
+    bytes.len() >= GZIP_MAGIC.len() && bytes[0] == GZIP_MAGIC[0] && bytes[1] == GZIP_MAGIC[1]
 }
 
-/// Bounded RFC 1952 gzip decompression with strict anti-zip-bomb ceiling.
+/// Decompresses an RFC 1952 gzip payload (or passes raw bytes through) up to `max_bytes`.
+///
+/// Returns `(payload, was_gzip)`.
+///
+/// # Errors
+/// Returns [`Ibr2Error::PayloadTooLarge`] if `input.len() > max_bytes` or the decompressed
+/// stream exceeds `max_bytes` (anti-zip-bomb guard), or [`Ibr2Error::GzipDecompress`] if the
+/// gzip stream is corrupt.
 pub fn gunzip_bytes(input: &[u8], max_bytes: usize) -> Result<(Vec<u8>, bool), Ibr2Error> {
     if input.len() > max_bytes {
         return Err(Ibr2Error::PayloadTooLarge { limit: max_bytes });
@@ -122,44 +210,74 @@ pub fn gunzip_bytes(input: &[u8], max_bytes: usize) -> Result<(Vec<u8>, bool), I
     Ok((out, true))
 }
 
+/// Decoded `IBR2` v2 replay header, sanitized metadata, and per-tick input streams.
 #[derive(Debug, Clone)]
 pub struct DecodedReplay {
+    /// Format version byte (`2`).
     pub version: u8,
+    /// Bitfield of [`IBR2_HEADER_FLAG_MOBILE_DEBRIS`], [`IBR2_HEADER_FLAG_JUMP_TO_BOSS`], and
+    /// [`IBR2_HEADER_FLAG_FIXED_VISUAL_STEP`].
     pub header_flags: u8,
+    /// Deterministic PRNG run seed (`u32`).
     pub seed: u32,
+    /// Starting sector index (`1..=3`).
     pub start_level: u8,
+    /// Simulation tick frequency in Hz (`60`).
     pub tick_hz: u8,
+    /// Total recorded simulation ticks (`<= IBR2_MAX_TICKS`).
     pub total_ticks: u32,
+    /// 32-bit FNV-1a hash of the commit/build tag from [`hash_build_tag`].
     pub build_hash: u32,
+    /// Byte length of the raw UTF-8 JSON metadata block (`<= IBR2_MAX_META_BYTES`).
     pub meta_len: usize,
+    /// Header CRC32 checksum computed over `[IBR2_HEADER_BYTES..]`.
     pub crc32: u32,
+    /// Derived debris budget label (`"mobile"` or `"desktop"`).
     pub debris_budget_mode: &'static str,
+    /// Whether the replay starts with a debug/direct jump to boss.
     pub jump_to_boss: bool,
+    /// Whether fixed visual stepping was enabled during capture.
     pub fixed_visual_step: bool,
+    /// Sanitized JSON metadata object (`Map::new()` when `meta_len == 0`).
     pub meta: Map<String, Value>,
+    /// Quantized X steering stream (`total_ticks` entries, `[-32768, 32767]`).
     pub sx: Vec<i16>,
+    /// Quantized Y steering stream (`total_ticks` entries, `[-32768, 32767]`).
     pub sy: Vec<i16>,
+    /// Quantized boost throttle stream (`total_ticks` entries, `0..=255`).
     pub boost: Vec<u8>,
+    /// Quantized brake throttle stream (`total_ticks` entries, `0..=255`).
     pub brake: Vec<u8>,
+    /// Per-tick [`live_flag`] bitmasks (`total_ticks` entries).
     pub flags: Vec<u16>,
 }
 
+/// Container holding both the raw `IBR2` bytes and the decoded replay state.
 #[derive(Debug, Clone)]
 pub struct UnpackedReplay {
+    /// Uncompressed raw `IBR2` byte buffer.
     pub raw: Vec<u8>,
+    /// Decoded header, metadata, and input streams.
     pub decoded: DecodedReplay,
+    /// Original byte size before optional gzip decompression.
     pub packed_bytes: usize,
+    /// `true` if the input payload was RFC 1952 gzip-compressed.
     pub was_gzip: bool,
 }
 
+/// Total tick counts (level-based, not edge-triggered) for lifecycle control flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LifecycleFlagCounts {
+    /// Number of ticks with [`live_flag::SKIP_TRANSITION`] set.
     pub skip_ticks: u32,
+    /// Number of ticks with [`live_flag::BOSS_DEBUG_JUMP`] set.
     pub debug_jump_ticks: u32,
+    /// Number of ticks with [`live_flag::RETRY_SECTOR`] set.
     pub retry_ticks: u32,
 }
 
+/// Counts per-tick occurrences of lifecycle flags across a `flags` stream.
 #[must_use]
 pub fn scan_lifecycle_flags(flags: &[u16]) -> LifecycleFlagCounts {
     let mut skip_ticks = 0u32;
@@ -264,7 +382,21 @@ fn slice_checked(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], Ibr2E
     })
 }
 
-/// Decodes and strictly validates raw (uncompressed) `IBR2` bytes without panicking on any input.
+/// Decodes and strictly validates raw (uncompressed) `IBR2` bytes without panicking.
+///
+/// Enforces exact 32-byte header invariants, length arithmetic, IEEE-802.3 CRC32 verification,
+/// UTF-8 JSON object parsing, prototype-pollution key stripping, and SoA stream unpacking.
+///
+/// # Errors
+/// Returns [`Ibr2Error::PayloadTooLarge`], [`Ibr2Error::TruncatedHeader`],
+/// [`Ibr2Error::InvalidMagic`], [`Ibr2Error::UnsupportedVersion`],
+/// [`Ibr2Error::InvalidHeaderFlags`], [`Ibr2Error::InvalidStartLevel`],
+/// [`Ibr2Error::InvalidTickHz`], [`Ibr2Error::InvalidReserved`],
+/// [`Ibr2Error::MetaTooLarge`], [`Ibr2Error::TotalTicksOutOfBounds`],
+/// [`Ibr2Error::LengthMismatch`], [`Ibr2Error::Crc32Mismatch`],
+/// [`Ibr2Error::InvalidMetaUtf8`], [`Ibr2Error::InvalidMetaJson`],
+/// [`Ibr2Error::MetaNotObject`], [`Ibr2Error::MetaDepthExceeded`], or
+/// [`Ibr2Error::MetaContainerTooLarge`] on any format or integrity violation.
 pub fn decode_replay_binary(bytes: &[u8]) -> Result<DecodedReplay, Ibr2Error> {
     if bytes.len() > IBR2_MAX_DECOMPRESSED_BYTES {
         return Err(Ibr2Error::PayloadTooLarge {
@@ -279,29 +411,29 @@ pub fn decode_replay_binary(bytes: &[u8]) -> Result<DecodedReplay, Ibr2Error> {
     if magic != IBR2_MAGIC {
         return Err(Ibr2Error::InvalidMagic { got: magic });
     }
-    let version = bytes[4];
+    let version = bytes[HDR_OFF_VERSION];
     if version != IBR2_VERSION {
         return Err(Ibr2Error::UnsupportedVersion { got: version });
     }
-    let header_flags = bytes[5];
+    let header_flags = bytes[HDR_OFF_FLAGS];
     if (header_flags & !IBR2_HEADER_FLAG_MASK) != 0 {
         return Err(Ibr2Error::InvalidHeaderFlags { got: header_flags });
     }
-    let start_level = bytes[6];
-    if !(1..=3).contains(&start_level) {
+    let start_level = bytes[HDR_OFF_START_LEVEL];
+    if !(MIN_START_LEVEL..=MAX_START_LEVEL).contains(&start_level) {
         return Err(Ibr2Error::InvalidStartLevel { got: start_level });
     }
-    let tick_hz = bytes[7];
+    let tick_hz = bytes[HDR_OFF_TICK_HZ];
     if tick_hz != IBR2_TICK_HZ {
         return Err(Ibr2Error::InvalidTickHz { got: tick_hz });
     }
 
-    let seed = read_u32_le(bytes, 8)?;
-    let total_ticks = read_u32_le(bytes, 12)?;
-    let build_hash = read_u32_le(bytes, 16)?;
-    let meta_len_u32 = read_u32_le(bytes, 20)?;
-    let expected_crc = read_u32_le(bytes, 24)?;
-    let reserved = read_u32_le(bytes, 28)?;
+    let seed = read_u32_le(bytes, HDR_OFF_SEED)?;
+    let total_ticks = read_u32_le(bytes, HDR_OFF_TOTAL_TICKS)?;
+    let build_hash = read_u32_le(bytes, HDR_OFF_BUILD_HASH)?;
+    let meta_len_u32 = read_u32_le(bytes, HDR_OFF_META_LEN)?;
+    let expected_crc = read_u32_le(bytes, HDR_OFF_CRC32)?;
+    let reserved = read_u32_le(bytes, HDR_OFF_RESERVED)?;
 
     if reserved != 0 {
         return Err(Ibr2Error::InvalidReserved { got: reserved });
@@ -391,7 +523,11 @@ pub fn decode_replay_binary(bytes: &[u8]) -> Result<DecodedReplay, Ibr2Error> {
     })
 }
 
-/// Auto-detects gzip vs raw IBR2, decompresses with 16 MiB cap, and decodes.
+/// Auto-detects gzip vs raw `IBR2`, decompresses up to [`IBR2_MAX_DECOMPRESSED_BYTES`], and decodes.
+///
+/// # Errors
+/// Propagates any decompression error from [`gunzip_bytes`] or binary validation error from
+/// [`decode_replay_binary`].
 pub fn unpack_ibr2_bytes(input: &[u8]) -> Result<UnpackedReplay, Ibr2Error> {
     let (raw, was_gzip) = gunzip_bytes(input, IBR2_MAX_DECOMPRESSED_BYTES)?;
     let decoded = decode_replay_binary(&raw)?;
@@ -403,11 +539,19 @@ pub fn unpack_ibr2_bytes(input: &[u8]) -> Result<UnpackedReplay, Ibr2Error> {
     })
 }
 
-/// Encodes a `DecodedReplay` into valid raw `IBR2` bytes using strict header invariants.
+/// Encodes a [`DecodedReplay`] into valid raw `IBR2` v2 bytes using strict header invariants.
 ///
-/// Note: `meta` JSON key order and float formatting follow `serde_json` (`BTreeMap`) rather than
-/// JS `JSON.stringify` insertion order, so re-encoding a decoded JS replay is semantically equal
-/// but not guaranteed byte-identical when `meta` keys are unsorted or contain floats.
+/// Recomputes `meta_len` and `crc32` from `rec.meta` and the encoded SoA payload (`rec.meta_len`
+/// and `rec.crc32` fields on the input struct are ignored). Note that `meta` JSON key order and
+/// float formatting follow `serde_json` (`BTreeMap`) rather than JS `JSON.stringify` insertion
+/// order, so re-encoding a decoded JS replay is semantically equal but not guaranteed
+/// byte-identical when `meta` keys are unsorted or contain floats.
+///
+/// # Errors
+/// Returns [`Ibr2Error::InvalidHeaderFlags`], [`Ibr2Error::InvalidStartLevel`],
+/// [`Ibr2Error::InvalidTickHz`], [`Ibr2Error::TotalTicksOutOfBounds`],
+/// [`Ibr2Error::LengthMismatch`] (if any stream is shorter than `total_ticks`),
+/// [`Ibr2Error::InvalidMetaJson`], or [`Ibr2Error::MetaTooLarge`].
 pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
     let n = rec.total_ticks as usize;
     if (rec.header_flags & !IBR2_HEADER_FLAG_MASK) != 0 {
@@ -415,7 +559,7 @@ pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
             got: rec.header_flags,
         });
     }
-    if !(1..=3).contains(&rec.start_level) {
+    if !(MIN_START_LEVEL..=MAX_START_LEVEL).contains(&rec.start_level) {
         return Err(Ibr2Error::InvalidStartLevel {
             got: rec.start_level,
         });
@@ -466,17 +610,17 @@ pub fn encode_replay_binary(rec: &DecodedReplay) -> Result<Vec<u8>, Ibr2Error> {
     write_16_planes_raw(&mut out, off, &rec.flags[..n]);
 
     let crc = compute_crc32(&out[IBR2_HEADER_BYTES..]);
-    out[0..4].copy_from_slice(&IBR2_MAGIC.to_le_bytes());
-    out[4] = IBR2_VERSION;
-    out[5] = rec.header_flags;
-    out[6] = rec.start_level;
-    out[7] = rec.tick_hz;
-    out[8..12].copy_from_slice(&rec.seed.to_le_bytes());
-    out[12..16].copy_from_slice(&rec.total_ticks.to_le_bytes());
-    out[16..20].copy_from_slice(&rec.build_hash.to_le_bytes());
-    out[20..24].copy_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
-    out[24..28].copy_from_slice(&crc.to_le_bytes());
-    out[28..32].copy_from_slice(&0u32.to_le_bytes());
+    out[0..HDR_OFF_VERSION].copy_from_slice(&IBR2_MAGIC.to_le_bytes());
+    out[HDR_OFF_VERSION] = IBR2_VERSION;
+    out[HDR_OFF_FLAGS] = rec.header_flags;
+    out[HDR_OFF_START_LEVEL] = rec.start_level;
+    out[HDR_OFF_TICK_HZ] = rec.tick_hz;
+    out[HDR_OFF_SEED..HDR_OFF_TOTAL_TICKS].copy_from_slice(&rec.seed.to_le_bytes());
+    out[HDR_OFF_TOTAL_TICKS..HDR_OFF_BUILD_HASH].copy_from_slice(&rec.total_ticks.to_le_bytes());
+    out[HDR_OFF_BUILD_HASH..HDR_OFF_META_LEN].copy_from_slice(&rec.build_hash.to_le_bytes());
+    out[HDR_OFF_META_LEN..HDR_OFF_CRC32].copy_from_slice(&(meta_bytes.len() as u32).to_le_bytes());
+    out[HDR_OFF_CRC32..HDR_OFF_RESERVED].copy_from_slice(&crc.to_le_bytes());
+    out[HDR_OFF_RESERVED..IBR2_HEADER_BYTES].copy_from_slice(&0u32.to_le_bytes());
     Ok(out)
 }
 

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
@@ -17,9 +18,31 @@ import {
   cone,
 } from './loft.js';
 import { bakeAndUnwrapOilRig, tagSceneryAoMesh } from './sceneryAoBind.js';
+/** Re-exported Sector 1 sea-stack builder and AO-baked geometry cache from `seaStackScenery.js`. */
 export { createSeaStack, getSeaStackBakedAoGeometries } from './seaStackScenery.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./loft.js').ColoredPartEntry} ColoredPartEntry
+ * @typedef {{ support: string | null, box: THREE.Box3 }} ModuleBoundEntry
+ * @typedef {{
+ *   oilRigMat?: THREE.Material,
+ *   reliefArmorMat: THREE.Material,
+ *   foamCollarMat: THREE.Material,
+ *   hdrFlareMat: THREE.Material,
+ *   hdrStrobeMat: THREE.Material
+ * }} OilRigMaterials
+ */
+
+/** Shared `-90 deg` X rotation tuple aligning XY radial collars onto the horizontal XZ water plane. */
+/** @type {Vec3Tuple} */
 export const RX_NEG = [-Math.PI / 2, 0, 0];
+
+const RIG_LEG_SPAN_X = 10.5;
+const RIG_LEG_SPAN_Z = 7.5;
+const RIG_DECK_Y = 12.2;
+const RIG_UV_TILE_M = 4.0;
 
 function createSoftSmokeMaterial() {
   const mat = new THREE.MeshStandardMaterial({
@@ -64,7 +87,17 @@ const _strutDir = new THREE.Vector3();
 const _strutQuat = new THREE.Quaternion();
 const _strutEuler = new THREE.Euler();
 
-/** Connects virtual endpoints `p0 -> p1` with a capped strut shortened by `inset` at each end to avoid joint overlap. */
+/**
+ * Appends an oriented, capped cylindrical structural strut spanning virtual endpoints `p0 -> p1` (m) into `parts`, shortened by `inset` at each end to avoid joint overlap.
+ * @param {ColoredPartEntry[]} parts
+ * @param {Vec3Tuple} p0 Start endpoint (m).
+ * @param {Vec3Tuple} p1 End endpoint (m).
+ * @param {number} radius Strut cylinder radius (m).
+ * @param {number} hex Vertex color hex.
+ * @param {number} [segs=4] Radial segment count.
+ * @param {number} [inset=0] Retraction applied to each end (m).
+ * @returns {void}
+ */
 export function pushStrut(parts, p0, p1, radius, hex, segs = 4, inset = 0) {
   _strutDir.set(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
   const len = _strutDir.length();
@@ -79,6 +112,7 @@ export function pushStrut(parts, p0, p1, radius, hex, segs = 4, inset = 0) {
   ]);
 }
 
+/** Deck module placement presets for S1 offshore oil rigs. */
 export const OILRIG_LAYOUTS = Object.freeze([
   {
     cabin: [-5.1, -0.5],
@@ -126,6 +160,11 @@ export const OILRIG_LAYOUTS = Object.freeze([
   },
 ]);
 
+/**
+ * Computes the union `Box3` bounds across a `ColoredPartEntry[]` list (`pos` must be a `Vec3Tuple`).
+ * @param {ColoredPartEntry[]} partList
+ * @returns {THREE.Box3}
+ */
 export function computePartsBounds(partList) {
   const b = new THREE.Box3();
   const v = new THREE.Vector3();
@@ -135,7 +174,8 @@ export function computePartsBounds(partList) {
   const posV = new THREE.Vector3();
   const one = new THREE.Vector3(1, 1, 1);
   for (const [geo, , pos, rot] of partList) {
-    posV.set(pos ? pos[0] : 0, pos ? pos[1] : 0, pos ? pos[2] : 0);
+    const pVec = /** @type {Vec3Tuple | undefined} */ (pos);
+    posV.set(pVec ? pVec[0] : 0, pVec ? pVec[1] : 0, pVec ? pVec[2] : 0);
     if (rot) quat.setFromEuler(eul.set(rot[0], rot[1], rot[2]));
     else quat.identity();
     mat.compose(posV, quat, one);
@@ -145,6 +185,7 @@ export function computePartsBounds(partList) {
   return b;
 }
 
+/** @param {ColoredPartEntry[]} parts */
 function pushDerrickLattice(parts, cx, baseY, cz, redHex) {
   const [h, r0, r1] = [15.8, 1.75, 0.62];
   const signs = [
@@ -153,6 +194,7 @@ function pushDerrickLattice(parts, cx, baseY, cz, redHex) {
     [1, 1],
     [-1, 1],
   ];
+  /** @returns {Vec3Tuple} */
   const cornerAt = (t, i) => {
     const r = r0 + (r1 - r0) * t;
     return [cx + signs[i][0] * r, baseY + h * t, cz + signs[i][1] * r];
@@ -172,6 +214,7 @@ function pushDerrickLattice(parts, cx, baseY, cz, redHex) {
   parts.push([box(1.55, 0.45, 1.55), redHex, [cx, baseY + h + 0.15, cz]]);
 }
 
+/** @type {any} */
 let sharedOilRigGeos = null;
 const _partOffV = new THREE.Vector3();
 const _partOffQ = new THREE.Quaternion();
@@ -185,6 +228,12 @@ const mkMat4 = (x, y, z, rotY = 0) =>
     new THREE.Vector3(1, 1, 1)
   );
 
+/**
+ * @param {ColoredPartEntry[]} dst
+ * @param {ColoredPartEntry[]} parts
+ * @param {Vec3Tuple} pos
+ * @param {number} [rotY=0]
+ */
 function pushPlacedParts(dst, parts, pos, rotY = 0) {
   const modMat = mkMat4(pos[0], pos[1], pos[2], rotY);
   const localMat = new THREE.Matrix4();
@@ -196,7 +245,10 @@ function pushPlacedParts(dst, parts, pos, rotY = 0) {
       if (r[1]) localMat.premultiply(rotMat.makeRotationY(r[1]));
       if (r[2]) localMat.premultiply(rotMat.makeRotationZ(r[2]));
     }
-    if (p) localMat.premultiply(rotMat.makeTranslation(p[0] || 0, p[1] || 0, p[2] || 0));
+    if (p) {
+      const pv = /** @type {Vec3Tuple} */ (p);
+      localMat.premultiply(rotMat.makeTranslation(pv[0] || 0, pv[1] || 0, pv[2] || 0));
+    }
     dst.push([geo, hex, modMat.clone().multiply(localMat)]);
   }
 }
@@ -204,7 +256,7 @@ function pushPlacedParts(dst, parts, pos, rotY = 0) {
 function getOilRigPartGeos() {
   if (sharedOilRigGeos) return sharedOilRigGeos;
   const lay = OILRIG_LAYOUTS[0];
-  const [legSpanX, legSpanZ, deckY, red] = [10.5, 7.5, 12.2, OILRIG_PAL.hullRed];
+  const [legSpanX, legSpanZ, deckY, red] = [RIG_LEG_SPAN_X, RIG_LEG_SPAN_Z, RIG_DECK_Y, OILRIG_PAL.hullRed];
   const y0 = deckY + 1.51;
   const [leg, caisson, collar, brace] = [
     cyl(0.95, 1.15, deckY + 1, 10, 1, false),
@@ -212,7 +264,12 @@ function getOilRigPartGeos() {
     createRadialCollarGeometry(1.6, 4.1, 18, 2),
     cyl(0.18, 0.18, 17.2, 6, 1, false),
   ];
-  const [hullParts, deckParts, collars] = [[], [], []];
+  /** @type {ColoredPartEntry[]} */
+  const hullParts = [];
+  /** @type {ColoredPartEntry[]} */
+  const deckParts = [];
+  /** @type {StaticPartEntry[]} */
+  const collars = [];
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       const [lx, lz] = [sx * legSpanX, sz * legSpanZ];
@@ -238,6 +295,7 @@ function getOilRigPartGeos() {
   );
   hullParts.push(...deckParts);
 
+  /** @type {ColoredPartEntry[]} */
   const cabinParts = [
     [box(4.2, 2.42, 5.8), OILRIG_PAL.cabinWhite, [0, 1.21, 0]],
     [box(0.05, 0.52, 4.8), OILRIG_PAL.windowDark, [2.125, 1.66, 0]],
@@ -249,22 +307,26 @@ function getOilRigPartGeos() {
     [cyl(0.48, 0.58, 0.65, 8), OILRIG_PAL.cabinWhite, [0, 5.105, 0]],
     [cyl(0.08, 0.1, 2.2, 6), red, [0, 6.43, 0]],
   ];
+  /** @type {ColoredPartEntry[]} */
   const tankParts = [
     [sph(2.05, 10, 7), OILRIG_PAL.cabinWhite, [0, 2.35, 0]],
     [cyl(1.45, 1.75, 0.56, 8, 1, false), OILRIG_PAL.steelDark, [0, 0.3, 0]],
     [tor(2.14, 0.065, 4, 12), red, [0, 2.35, 0], RX_NEG],
   ];
+  /** @type {ColoredPartEntry[]} */
   const craneParts = [
     [cyl(0.85, 1.05, 1.81, 8, 1, false), OILRIG_PAL.safetyYellow, [0, 0.925, 0]],
     [box(1.9, 1.4, 1.9), OILRIG_PAL.safetyYellow, [0, 2.55, 0]],
     [box(0.05, 0.52, 1.4), OILRIG_PAL.windowDark, [0.975, 2.75, 0]],
   ];
   pushStrut(craneParts, [0.95, 2.72, 0], [6.4, 12.82, 0], 0.24, OILRIG_PAL.steelDark, 6, 0.12);
+  /** @type {ColoredPartEntry[]} */
   const flareParts = [
     [cyl(0.42, 0.58, 2.86, 6, 1, false), OILRIG_PAL.steelDark, [0, 1.45, 0]],
     [cyl(0.36, 0.24, 0.7, 6), red, [5.56, 12.64, 0], [0, 0, -0.52]],
   ];
   pushStrut(flareParts, [0, 2.92, 0], [5.56, 12.64, 0], 0.22, OILRIG_PAL.steelDark, 6, 0.25);
+  /** @type {ColoredPartEntry[]} */
   const helipadParts = [
     [cyl(0.65, 0.85, 3.54, 6, 1, false), OILRIG_PAL.steelDark, [0, 1.8, 0]],
     [cyl(3.8, 3.6, 0.36, 8), OILRIG_PAL.steelDark, [0, 3.78, 0]],
@@ -277,6 +339,7 @@ function getOilRigPartGeos() {
   const [flX, flZ, flDir] = lay.flare;
   const [crX, crZ, crDir] = lay.crane;
   const [derX, derZ] = lay.derrick;
+  /** @type {Array<[string, ColoredPartEntry[], Vec3Tuple, number]>} */
   const placedModules = [
     ['cabin', cabinParts, [lay.cabin[0], y0, lay.cabin[1]], 0],
     ['tankA', tankParts, [lay.tanks[0][0], y0, lay.tanks[0][1]], 0],
@@ -286,6 +349,7 @@ function getOilRigPartGeos() {
     ['helipad', helipadParts, [lay.helipad[0], y0, lay.helipad[1]], 0],
   ];
   const deckOnlyBox = computePartsBounds(deckParts);
+  /** @type {Record<string, ModuleBoundEntry>} */
   const baseModuleBounds = { deck: { support: null, box: deckOnlyBox } };
   for (const [key, parts, pos, rotY] of placedModules) {
     pushPlacedParts(hullParts, parts, pos, rotY);
@@ -293,19 +357,23 @@ function getOilRigPartGeos() {
     baseModuleBounds[key] = { support: 'deck', box: computePartsBounds(parts).applyMatrix4(_partOffM) };
   }
 
+  /** @type {ColoredPartEntry[]} */
   const derrickParts = [];
   pushDerrickLattice(derrickParts, derX, y0, derZ, red);
   baseModuleBounds.derrick = { support: 'deck', box: computePartsBounds(derrickParts) };
 
-  const hullGeo = mergeColoredGeometry(hullParts, 4.0, 0.04);
-  const derrickGeo = mergeColoredGeometry(derrickParts, 4.0, 0.04);
+  const hullGeo = mergeColoredGeometry(hullParts, RIG_UV_TILE_M, 0.04);
+  const derrickGeo = mergeColoredGeometry(derrickParts, RIG_UV_TILE_M, 0.04);
   const aoBakeOpts = bakeAndUnwrapOilRig(hullGeo, derrickGeo);
 
   const collarGeo = mergeStaticParts(collars, null).geometry;
   collarGeo.computeBoundingBox();
 
+  /** @type {Vec3Tuple} */
   const flamePos = [flX + flDir * 5.75, deckY + 15.85, flZ];
+  /** @type {Vec3Tuple} */
   const strobePos = [derX, deckY + 17.75, derZ];
+  /** @type {Vec3Tuple} */
   const smokePos = [flamePos[0], deckY + 17.4, flZ];
 
   sharedOilRigGeos = {
@@ -322,28 +390,45 @@ function getOilRigPartGeos() {
   return sharedOilRigGeos;
 }
 
+/**
+ * Returns the cached `{ hullGeo, derrickGeo }` pair for `s1_oil_rig` baked AO atlas hydration.
+ * @returns {{ hullGeo: THREE.BufferGeometry, derrickGeo: THREE.BufferGeometry }}
+ */
 export function getOilRigBakedAoGeometries() {
   const { hullGeo, derrickGeo } = getOilRigPartGeos();
   return { hullGeo, derrickGeo };
 }
 
+/**
+ * Builds an S1 Offshore Oil Rig prop (optionally omitting static meshes when rendered via `InstancedMesh`).
+ * @param {OilRigMaterials} m
+ * @param {number} [variant=0] Odd variants flip `180 deg` around Y.
+ * @param {{ instancedStatic?: boolean }} [opts={}]
+ * @returns {THREE.Group}
+ */
 export function createOffshoreOilRig(m, variant = 0, { instancedStatic = false } = {}) {
   const flip = (variant | 0) & 1;
   const rotY = flip ? Math.PI : 0;
   const rotMat = mkMat4(0, 0, 0, rotY);
+  /**
+   * @param {Vec3Tuple} pt
+   * @returns {Vec3Tuple}
+   */
   const rotPt = ([x, y, z]) => (flip ? [-x, y, -z] : [x, y, z]);
   const geos = getOilRigPartGeos();
   const rig = new THREE.Group();
   const lod0Root = addGroup(rig);
-  const [legSpanX, legSpanZ, deckY] = [10.5, 7.5, 12.2];
+  const [legSpanX, legSpanZ, deckY] = [RIG_LEG_SPAN_X, RIG_LEG_SPAN_Z, RIG_DECK_Y];
   const rigMat = m.oilRigMat || m.reliefArmorMat;
   const partMats = [rotMat, rotMat, rotMat];
+  /** @type {Record<string, ModuleBoundEntry>} */
   const moduleBounds = {};
-  for (const [k, v] of Object.entries(geos.baseModuleBounds)) {
+  for (const [k, v] of Object.entries(/** @type {Record<string, ModuleBoundEntry>} */ (geos.baseModuleBounds))) {
     moduleBounds[k] = { support: v.support, box: flip ? v.box.clone().applyMatrix4(rotMat) : v.box.clone() };
   }
 
   if (!instancedStatic) {
+    /** @type {Array<[THREE.BufferGeometry, THREE.Material, string | null]>} */
     const staticSpecs = [
       [geos.hullGeo, rigMat, 's1_oil_rig'],
       [geos.derrickGeo, rigMat, null],

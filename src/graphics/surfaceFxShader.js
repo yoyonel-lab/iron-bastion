@@ -1,31 +1,80 @@
 // @ts-check
+/**
+ * Shared atmospheric and surface shader injections: IGN horizon dissolve, waterline wetness,
+ * Sector 3 river mist, soft jungle mist materials, and Lambert foliage card shaders.
+ *
+ * @module graphics/surfaceFxShader
+ */
+
 import * as THREE from 'three';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 
+const DEFAULT_HORIZON_FADE_START_M = 240;
+const DEFAULT_HORIZON_FADE_END_M = 306;
+const S3_PLATEAU_THRESHOLD_Y_M = 7;
+const S3_PLATEAU_WATER_Y_M = 14.0;
+const JUNGLE_MIST_OPACITY = 0.44;
+const FOLIAGE_ALPHA_TEST = 0.44;
+
+/** Uniform disabling IGN horizon dissolve (`1.0` in photo/debug views). */
 export const SHARED_HORIZON_UNIFORMS = { uHorizonDissolveDisable: { value: 0.0 } };
-export const SHARED_WATERLINE_UNIFORMS = { uWaterlineParams: { value: new THREE.Vector4(0.0, 1.75, 0.56, 0.22) } };
-export const SHARED_RIVER_MIST_UNIFORMS = {
-  uRiverMistParams: { value: new THREE.Vector4(0.0, 14.0, 4.4, 30.0) },
-  uRiverMistFade: { value: new THREE.Vector4(165.0, 0.28, 22.0, 0.0) },
-  uRiverMistColor: { value: new THREE.Color(0xd4e6d8) },
+
+/** Shared waterline wetness band parameters `(waterY, heightM, strength, foamBoost)`. */
+export const SHARED_WATERLINE_UNIFORMS = {
+  uWaterlineParams: { value: /* @__PURE__ */ new THREE.Vector4(0.0, 1.75, 0.56, 0.22) },
 };
 
+/** Shared Sector 3 river mist parameters, distance fade, and tint color. */
+export const SHARED_RIVER_MIST_UNIFORMS = {
+  uRiverMistParams: { value: /* @__PURE__ */ new THREE.Vector4(0.0, S3_PLATEAU_WATER_Y_M, 4.4, 30.0) },
+  uRiverMistFade: { value: /* @__PURE__ */ new THREE.Vector4(165.0, 0.28, 22.0, 0.0) },
+  uRiverMistColor: { value: /* @__PURE__ */ new THREE.Color(0xd4e6d8) },
+};
+
+/**
+ * Updates shared waterline wetness elevation based on current sector plateau altitude (`m`).
+ *
+ * @param {number} [plateauY=0] - Current water/plateau altitude in meters (`m`).
+ * @returns {void}
+ */
 export function syncWaterlineUniforms(plateauY = 0) {
-  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x = plateauY >= 7 ? 14.0 : 0.0;
+  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x =
+    plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0;
 }
 
+/**
+ * Updates Sector 3 river mist intensity and base water elevation (`m`).
+ *
+ * @param {number} [jungleMix=0] - Sector 3 jungle blend factor `[0..1]`.
+ * @param {number} [plateauY=0] - Current water/plateau altitude in meters (`m`).
+ * @returns {void}
+ */
 export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0) {
   const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
     j > 0.001 ? j * 0.56 : 0.0,
-    plateauY >= 7 ? 14.0 : 0.0,
+    plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0,
     4.4,
     30.0
   );
 }
 
-export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
+/**
+ * Patches a Three.js material's `onBeforeCompile` with interleaved-gradient-noise horizon dissolve
+ * and Sector 3 river-mist height/distance blending.
+ *
+ * @template {THREE.Material} T
+ * @param {T} material - Target material to patch in place.
+ * @param {number} [fadeStart=240] - Dissolve start view-space distance in meters (`m`).
+ * @param {number} [fadeEnd=306] - Full discard view-space distance in meters (`m`).
+ * @returns {T} The same `material` instance for chaining.
+ */
+export function applyHorizonDissolve(
+  material,
+  fadeStart = DEFAULT_HORIZON_FADE_START_M,
+  fadeEnd = DEFAULT_HORIZON_FADE_END_M
+) {
   const hasCustom = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prev = hasCustom ? material.onBeforeCompile : null;
   const sLit = fadeStart.toFixed(1);
@@ -61,11 +110,16 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
   return material;
 }
 
+/**
+ * Builds the view-angle soft-edged translucent material for Sector 3 atmospheric jungle mist volumes.
+ *
+ * @returns {THREE.MeshBasicMaterial} Configured transparent mist material (`depthWrite: false`).
+ */
 export function createJungleMistMat() {
   const mat = new THREE.MeshBasicMaterial({
     color: SURFACE_HEX.jungleMist,
     transparent: true,
-    opacity: 0.44,
+    opacity: JUNGLE_MIST_OPACITY,
     depthWrite: false,
   });
   mat.onBeforeCompile = (shader) => {
@@ -94,12 +148,18 @@ function createFoliageCardFallbackTexture() {
   return tex;
 }
 
-/** Alpha-cutout 3D botanical foliage card material (Lambert: zero GGX Fresnel whiteout + low overdraw cost). */
+/**
+ * Creates an alpha-cutout 3D botanical foliage card material (Lambert: zero GGX Fresnel whiteout + low overdraw cost)
+ * with vertex wind sway, sun backlighting, and horizon dissolve.
+ *
+ * @param {THREE.Texture | null} [map=null] - Optional RGBA foliage atlas texture; uses a 2x2 sRGB fallback when omitted.
+ * @returns {THREE.MeshLambertMaterial} Configured double-sided alpha-cutout foliage material.
+ */
 export function createJungleFoliageCardMat(map = null) {
   const fallbackMap = map || createFoliageCardFallbackTexture();
   const mat = new THREE.MeshLambertMaterial({
     map: fallbackMap,
-    alphaTest: 0.44,
+    alphaTest: FOLIAGE_ALPHA_TEST,
     side: THREE.DoubleSide,
     vertexColors: true,
   });

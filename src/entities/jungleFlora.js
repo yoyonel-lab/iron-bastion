@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
@@ -24,14 +25,56 @@ import {
   buildHangingLianas,
 } from './jungleOrganic.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {NonNullable<Parameters<typeof bakeAssemblyVertexAO>[1]>} VertexAoOptions
+ * @typedef {{
+ *   jungleTrunkMat: THREE.Material,
+ *   jungleGrassMat?: THREE.Material,
+ *   jungleEarthMat?: THREE.Material,
+ *   jungleCanopyDeepMat: THREE.Material,
+ *   jungleCanopyMidMat: THREE.Material,
+ *   jungleCanopySunMat: THREE.Material,
+ *   tropicalFlowerMat?: THREE.Material,
+ *   jungleSnagMat: THREE.Material,
+ *   jungleWaterFoamMat: THREE.Material,
+ *   isletEarthMat?: THREE.Material,
+ *   isletTrunkMat?: THREE.Material,
+ *   isletGrassMat?: THREE.Material,
+ *   isletCanopyDeepMat?: THREE.Material,
+ *   isletCanopyMidMat?: THREE.Material,
+ *   isletCanopySunMat?: THREE.Material
+ * }} JungleFloraMaterials
+ */
+
+/** Shared `-90 deg` X rotation tuple aligning radial water-foam collars onto the XZ plane. */
+/** @type {Vec3Tuple} */
 export const RX_NEG = [-Math.PI / 2, 0, 0];
 
+/**
+ * Adds a mesh for `geo`/`mat` into group `g` and tags its baked AO `entityId` (stripping any `_ao` suffix).
+ * @param {THREE.Object3D} g
+ * @param {THREE.BufferGeometry} geo
+ * @param {THREE.Material} mat
+ * @param {string} id
+ * @returns {THREE.Mesh}
+ */
 export const addTagged = (g, geo, mat, id) => {
   const m = addPart(g, geo, mat);
   tagAoEntityUserData(m, id.replace('_ao', ''));
   return m;
 };
 
+/**
+ * Bakes vertex AO, unwraps UV2 atlas coordinates, and tags `entityId` on all `geos`.
+ * @param {THREE.BufferGeometry[]} geos
+ * @param {VertexAoOptions} aoOpts
+ * @param {number} _size Unused legacy atlas size hint.
+ * @param {number} _gutterPx Unused legacy gutter hint.
+ * @param {string} id Entity atlas ID (optional `_ao` suffix stripped).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export const finalizeAoGeos = (geos, aoOpts, _size, _gutterPx, id) => {
   const entityId = id.replace('_ao', '');
   bakeAssemblyVertexAO(geos, aoOpts);
@@ -40,6 +83,13 @@ export const finalizeAoGeos = (geos, aoOpts, _size, _gutterPx, id) => {
   return geos;
 };
 
+/**
+ * Applies sinusoidal lobe perturbation to a spherical/icosahedral canopy geometry.
+ * @param {THREE.BufferGeometry} geo
+ * @param {number} [amp=0.22]
+ * @param {number} [freq=0.85]
+ * @returns {THREE.BufferGeometry}
+ */
 export const perturbCanopy = (geo, amp = 0.22, freq = 0.85) =>
   perturbGeo(geo, (pos, i, x, y, z) => {
     const lobe = 1 + Math.sin(x * freq + y * 1.15) * Math.cos(z * freq - y * 0.9) * amp;
@@ -49,6 +99,17 @@ export const perturbCanopy = (geo, amp = 0.22, freq = 0.85) =>
 const buildRuffledMound = (r, h, _seed, sx = 1.0, sz = 1.1) =>
   perturbCanopy(ico(r, 0), 0.24, 0.72).scale(sx, h / Math.max(1, r * 1.4), sz);
 
+/**
+ * Bakes vertex AO across a jungle assembly group `g` with `groundY: 0`.
+ * @param {THREE.Object3D} g
+ * @param {number} radius
+ * @param {number} strength
+ * @param {number} hemiWeight
+ * @param {number} groundHeight
+ * @param {number} groundStrength
+ * @param {Set<THREE.Material> | THREE.Material[]} [skipMaterials]
+ * @returns {ReturnType<typeof bakeGroupVertexAO>}
+ */
 export const bakeJungleAO = (g, radius, strength, hemiWeight, groundHeight, groundStrength, skipMaterials) =>
   bakeGroupVertexAO(g, {
     radius,
@@ -60,6 +121,15 @@ export const bakeJungleAO = (g, radius, strength, hemiWeight, groundHeight, grou
     ...(skipMaterials ? { skipMaterials } : {}),
   });
 
+/**
+ * Appends `count` radially distributed palm frond instances around `[ox, oy, oz]` into `parts`.
+ * @param {StaticPartEntry[]} parts
+ * @param {Vec3Tuple} origin
+ * @param {THREE.BufferGeometry} frondGeo
+ * @param {number} [count=7]
+ * @param {number} [scale=1.0]
+ * @returns {void}
+ */
 export function appendPalmCrown(parts, [ox, oy, oz], frondGeo, count = 7, scale = 1.0) {
   const [m, mS, mT] = [
     new THREE.Matrix4(),
@@ -74,6 +144,10 @@ export function appendPalmCrown(parts, [ox, oy, oz], frondGeo, count = 7, scale 
   }
 }
 
+/**
+ * Builds a low-poly arched palm frond blade (`BufferGeometry`) oriented along `+X`.
+ * @returns {THREE.BufferGeometry}
+ */
 export const buildFrond = () =>
   makeIndexedGeo(
     [
@@ -115,6 +189,7 @@ function buildBankTrunkParts(s, hs, outerTerrain) {
     0.2,
     4
   );
+  /** @type {StaticPartEntry[]} */
   const parts = [[kapok], [palmA], [palmB]];
   const disposables = [kapok, palmA, palmB];
   if (!outerTerrain) {
@@ -232,7 +307,10 @@ function buildBankInnerCanopies(s, hs, variant) {
       [-s * 4.6, 2.9, 1.6],
       [-s * 4.2, 2.7, -3.6],
     ].flatMap(([cx, cy, cz]) =>
-      bloomOffsets.map(([dx, dy, dz, rx, ry, rz]) => [fl, [cx + dx, cy + dy, cz + dz], [rx, ry, rz]])
+      bloomOffsets.map(
+        ([dx, dy, dz, rx, ry, rz]) =>
+          /** @type {StaticPartEntry} */ ([fl, [cx + dx, cy + dy, cz + dz], [rx, ry, rz]])
+      )
     )
   );
   fl.dispose();
@@ -314,7 +392,7 @@ function addBankProxy(g, m, s, hs, outerTerrain) {
     g,
     m.jungleCanopySunMat,
     [umbrella, [s * 2.2, 17.5 * hs, -1.6]],
-    [pc, [-s * 5.2, 11.8 * hs, 2.8], [0, 0, 0], [0.76, 0.76, 0.76]]
+    [pc, [-s * 5.2, 11.8 * hs, 2.8], [0, 0, 0], /** @type {any} */ ([0.76, 0.76, 0.76])]
   );
   freezeStaticMatrices(g);
   return g;
@@ -355,7 +433,13 @@ function buildJungleBankCore(m, variant, outerTerrain, isProxy) {
   return g;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedJungleBankGeos = null;
+
+/**
+ * Returns the 12 process-cached baked-AO geometries (variants 0 and 1, 6 layers each) for `s3_jungle_bank`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getJungleBankBakedAoGeometries() {
   if (cachedJungleBankGeos) return cachedJungleBankGeos;
   const aoOpts = {
@@ -376,6 +460,13 @@ export function getJungleBankBakedAoGeometries() {
   return all;
 }
 
+/**
+ * Builds an S3 jungle riverbank tree/canopy cluster (using cached UV2-unwrapped AO for inner variants 0/1).
+ * @param {JungleFloraMaterials} mats
+ * @param {number} [variant=0]
+ * @param {boolean} [outerTerrain=false]
+ * @returns {THREE.Group}
+ */
 export function createJungleBank(mats, variant = 0, outerTerrain = false) {
   if (outerTerrain || (variant !== 0 && variant !== 1))
     return buildJungleBankCore(mats, variant, outerTerrain, false);
@@ -396,6 +487,13 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
   return g;
 }
 
+/**
+ * Builds a low-poly planar-reflection proxy for a jungle riverbank cluster.
+ * @param {JungleFloraMaterials} mats
+ * @param {number} [variant=0]
+ * @param {boolean} [outerTerrain=false]
+ * @returns {THREE.Group}
+ */
 export const createJungleBankReflectionProxy = (mats, variant = 0, outerTerrain = false) =>
   buildJungleBankCore(mats, variant, outerTerrain, true);
 
@@ -469,7 +567,13 @@ function buildSnagGeometry(h) {
   return snagGeo;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedFloodedSnagsGeos = null;
+
+/**
+ * Returns the process-cached baked-AO geometry (`[snagGeo]`) for `s3_flooded_snags`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getFloodedSnagsBakedAoGeometries() {
   if (cachedFloodedSnagsGeos) return cachedFloodedSnagsGeos;
   cachedFloodedSnagsGeos = finalizeAoGeos(
@@ -482,7 +586,12 @@ export function getFloodedSnagsBakedAoGeometries() {
   return cachedFloodedSnagsGeos;
 }
 
-/** Petit-Saut style pale flooded dead tree snags standing out of calm river water. */
+/**
+ * Builds Petit-Saut style pale flooded dead tree snags standing out of calm river water.
+ * @param {JungleFloraMaterials} m
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export function createFloodedSnags(m, variant = 0) {
   const [g, h, col] = [new THREE.Group(), 11 + (variant % 3) * 3.5, createRadialCollarGeometry(0.55, 1.95, 14, 2)];
   if (variant === 0) {
@@ -576,7 +685,13 @@ function buildIsletOrganicGeos(height = 9.6) {
   return [earthG, trunkG, grassG, deepG, midG, sunG];
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedJungleIsletGeos = null;
+
+/**
+ * Returns the 6 process-cached baked-AO geometries (`[earthG, trunkG, grassG, deepG, midG, sunG]`) for `s3_jungle_islet`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getJungleIsletBakedAoGeometries() {
   if (cachedJungleIsletGeos) return cachedJungleIsletGeos;
   cachedJungleIsletGeos = finalizeAoGeos(
@@ -664,5 +779,18 @@ function buildJungleIsletCore(m, variant, isProxy) {
   return g;
 }
 
+/**
+ * Builds an S3 river mangrove/palm islet with shoreline foam collar (`variant % 2 === 0` uses cached baked AO).
+ * @param {JungleFloraMaterials} mats
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export const createJungleIslet = (mats, variant = 0) => buildJungleIsletCore(mats, variant, false);
+
+/**
+ * Builds a low-poly planar-reflection proxy for a river islet.
+ * @param {JungleFloraMaterials} mats
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export const createJungleIsletReflectionProxy = (mats, variant = 0) => buildJungleIsletCore(mats, variant, true);

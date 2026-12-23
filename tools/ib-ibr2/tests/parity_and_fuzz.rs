@@ -1,3 +1,5 @@
+//! Integration parity and fuzz/corruption tests for `ib-ibr2`.
+
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

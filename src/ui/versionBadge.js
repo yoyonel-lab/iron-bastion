@@ -1,3 +1,4 @@
+// @ts-check
 import {
   DEFAULT_VERSION_INFO,
   formatShortUtcDate,
@@ -11,6 +12,8 @@ import {
   normalizeVersionInfo,
 } from '../core/buildVersion.js';
 
+/** Default feedback label reset duration (ms) on the `#btn-copy-version` button. */
+const DEFAULT_COPY_RESET_MS = 1500;
 const copyStateByButton = new WeakMap();
 
 const setText = (doc, id, text) => {
@@ -19,7 +22,7 @@ const setText = (doc, id, text) => {
   return el;
 };
 
-function flashButtonLabel(btn, label, resetMs = 1500) {
+function flashButtonLabel(btn, label, resetMs = DEFAULT_COPY_RESET_MS) {
   btn.textContent = label;
   const entry = copyStateByButton.get(btn);
   if (entry?.timer) clearTimeout(entry.timer);
@@ -29,7 +32,7 @@ function flashButtonLabel(btn, label, resetMs = 1500) {
   if (entry) entry.timer = timer;
 }
 
-function bindCopyButton(doc, info, nav, resetMs = 1500) {
+function bindCopyButton(doc, info, nav, resetMs = DEFAULT_COPY_RESET_MS) {
   const btn = doc?.getElementById?.('btn-copy-version');
   if (!btn) return;
   const payload = formatVersionCopyText(info);
@@ -47,10 +50,24 @@ function bindCopyButton(doc, info, nav, resetMs = 1500) {
   });
 }
 
-/** Populates version badges in start screen, splash, F2 profiler, F3 settings, and console. */
+/**
+ * Populates version badges in start screen, splash, F2 profiler, F3 settings, and console.
+ * @param {any} rawInfo Raw build/release version payload normalized via `normalizeVersionInfo`.
+ * @param {object} [opts] Rendering host overrides.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Navigator} [opts.nav=globalThis.navigator] Navigator providing `clipboard.writeText`.
+ * @param {Console} [opts.logger=globalThis.console] Logger receiving the formatted build line.
+ * @param {number} [opts.copyResetMs=1500] Reset delay (ms) after clipboard feedback text.
+ * @returns {ReturnType<typeof normalizeVersionInfo>} Normalized build version object.
+ */
 export function renderVersionUi(
   rawInfo,
-  { doc = globalThis.document, nav = globalThis.navigator, logger = globalThis.console, copyResetMs = 1500 } = {}
+  {
+    doc = globalThis.document,
+    nav = globalThis.navigator,
+    logger = globalThis.console,
+    copyResetMs = DEFAULT_COPY_RESET_MS,
+  } = {}
 ) {
   const info = normalizeVersionInfo(rawInfo);
   const badgeText = formatVersionBadge(info);
@@ -85,7 +102,13 @@ export function renderVersionUi(
   return info;
 }
 
-/** Non-blocking hook that resolves `versionPromise` and paints all runtime version indicators. */
+/**
+ * Non-blocking hook that resolves `versionPromise` and paints all runtime version indicators.
+ * Falls back to `DEFAULT_VERSION_INFO` if `versionPromise` rejects.
+ * @param {Promise<any>|any} versionPromise Promise or value resolving to build version metadata.
+ * @param {Parameters<typeof renderVersionUi>[1]} [opts={}] Rendering host overrides passed to `renderVersionUi`.
+ * @returns {Promise<ReturnType<typeof normalizeVersionInfo>>}
+ */
 export const mountVersionUi = (versionPromise, opts = {}) =>
   Promise.resolve(versionPromise)
     .then((info) => renderVersionUi(info, opts))

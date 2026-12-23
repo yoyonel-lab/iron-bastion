@@ -1,11 +1,62 @@
+// @ts-check
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { SHIP_HITBOX_PARTS } from './entityHitboxes.js';
+
+/** Lateral margin (units) beyond `CORRIDOR_BOUND_X` used when clipping wide scenery boxes. */
+const CORRIDOR_CLIP_PAD_X = 8.0;
+/** Minimum surviving box extent (units) after clipping against corridor bounds. */
+const MIN_CLIP_EXTENT = 0.05;
+/** Default butte height (units) when `userData.height` is unset. */
+const DEFAULT_BUTTE_HEIGHT = 13;
+/** Height threshold (units) separating `butte_short` from `butte_tall`. */
+const TALL_BUTTE_HEIGHT_THRESHOLD = 18;
+
+/**
+ * @typedef {'heavy_structure' | 'rock_terrain' | 'timber_structure' | 'floating_vessel' | 'foliage_canopy'} ObstacleClass
+ * @typedef {'static' | 'sway' | 'buoyant_push'} ObstacleDynamicReaction
+ *
+ * @typedef {Object} ObstacleClassSpec
+ * @property {number} reboundScale Ship rebound velocity multiplier.
+ * @property {number} traumaScale Camera trauma multiplier.
+ * @property {number} joltScale Camera jolt multiplier.
+ * @property {number} partDamageSeverity Structural part damage severity multiplier.
+ * @property {ObstacleDynamicReaction} dynamicReaction Prop reaction behavior on impact.
+ * @property {number} debugHex F4 debug wireframe color hex.
+ *
+ * @typedef {Object} SceneryHitboxBox
+ * @property {number} cx Local X center (units).
+ * @property {number} cy Local Y center (units).
+ * @property {number} cz Local Z center (units).
+ * @property {number} hx Local X half-extent (units).
+ * @property {number} hy Local Y half-extent (units).
+ * @property {number} hz Local Z half-extent (units).
+ * @property {number} dmg Base collision damage.
+ * @property {ObstacleClass} obsClass Obstacle material class.
+ * @property {string} [part] Optional explicit part tag.
+ *
+ * @typedef {Object} SceneryBroadphasePadding
+ * @property {number} rx Horizontal broadphase radius (units).
+ * @property {number} rz Z broadphase radius (units).
+ *
+ * @typedef {(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, dmg: number, rotY: number, obsClass: ObstacleClass | null, partId: string | null) => void} SceneryHitboxEmitFn
+ *
+ * @typedef {Object} SceneryPropLike
+ * @property {string} kind Scenery prototype kind.
+ * @property {boolean} [physActive] True while dynamic recoil animation is active.
+ * @property {boolean} [_reachCached] Cached corridor-reachability result.
+ * @property {number} [_reachCacheX] Cached prop X coordinate at evaluation time.
+ * @property {{ x: number, y: number, z: number }} [currPos] Current world position.
+ * @property {{ position?: { x: number, y: number, z: number }, scale?: { x?: number }, rotation?: { y?: number }, userData?: Record<string, any> }} [mesh]
+ */
 
 const obs = (reboundScale, traumaScale, joltScale, partDamageSeverity, dynamicReaction, debugHex) =>
   Object.freeze({ reboundScale, traumaScale, joltScale, partDamageSeverity, dynamicReaction, debugHex });
 const sb = (cx, cy, cz, hx, hy, hz, dmg, obsClass) => Object.freeze({ cx, cy, cz, hx, hy, hz, dmg, obsClass });
 
-/** Canonical physical material/behavior classes for corridor scenery obstacles. */
+/**
+ * Canonical physical material/behavior classes for corridor scenery obstacles.
+ * @type {Readonly<{ HEAVY_STRUCTURE: 'heavy_structure', ROCK_TERRAIN: 'rock_terrain', TIMBER_STRUCTURE: 'timber_structure', FLOATING_VESSEL: 'floating_vessel', FOLIAGE_CANOPY: 'foliage_canopy' }>}
+ */
 export const OBSTACLE_CLASS = Object.freeze({
   HEAVY_STRUCTURE: 'heavy_structure',
   ROCK_TERRAIN: 'rock_terrain',
@@ -15,6 +66,10 @@ export const OBSTACLE_CLASS = Object.freeze({
 });
 const OC = OBSTACLE_CLASS;
 
+/**
+ * Physical impact and visual response profiles keyed by {@link OBSTACLE_CLASS}.
+ * @type {Readonly<Record<ObstacleClass, Readonly<ObstacleClassSpec>>>}
+ */
 export const OBSTACLE_CLASS_SPEC = Object.freeze({
   [OC.HEAVY_STRUCTURE]: obs(1.0, 1.0, 1.0, 1.0, 'static', 0xfb923c),
   [OC.ROCK_TERRAIN]: obs(0.95, 0.95, 0.95, 0.9, 'static', 0xea580c),
@@ -23,7 +78,11 @@ export const OBSTACLE_CLASS_SPEC = Object.freeze({
   [OC.FOLIAGE_CANOPY]: obs(0.22, 0.3, 0.32, 0.05, 'sway', 0x4ade80),
 });
 
-/** Resolves the frozen physical response profile for an obstacle class (defaults to HEAVY_STRUCTURE). */
+/**
+ * Resolves the frozen physical response profile for an obstacle class (defaults to `HEAVY_STRUCTURE`).
+ * @param {string | null | undefined} obsClass Obstacle class identifier.
+ * @returns {Readonly<ObstacleClassSpec>}
+ */
 export function getObstacleClassSpec(obsClass) {
   return OBSTACLE_CLASS_SPEC[obsClass] || OBSTACLE_CLASS_SPEC[OBSTACLE_CLASS.HEAVY_STRUCTURE];
 }
@@ -31,6 +90,7 @@ export function getObstacleClassSpec(obsClass) {
 /**
  * All corridor scenery kinds that carry solid player collision volumes.
  * Bank/framing scenery (`bastion`, `seastack`, `canyoncliff`, `junglebank`) is pure visual (0 hitbox).
+ * @type {Readonly<Set<string>>}
  */
 export const COLLIDABLE_SCENERY_KINDS = Object.freeze(
   new Set(['oilrig', 'bridge', 'butte', 'boulder', 'junglearch', 'raft', 'snag', 'islet', 'carbet', 'waterfall'])
@@ -51,16 +111,38 @@ function computeShipEnvelopeFromParts(parts) {
 
 const _shipEnv = computeShipEnvelopeFromParts(SHIP_HITBOX_PARTS);
 
-/** Playable rail corridor lateral half-width (`x ∈ [-26, +26]`). Props centered outside are pure visual framing. */
+/**
+ * Playable rail corridor lateral half-width (`x in [-26, +26]` units). Props centered outside are pure visual framing.
+ * @type {number}
+ */
 export const CORRIDOR_BOUND_X = CORRIDOR_BOUNDS.boundX;
-/** Max lateral reach of the Arwing wingtip derived from `CORRIDOR_BOUNDS.boundX + max(|cx|+hx)`. */
+/**
+ * Max lateral reach of the Arwing wingtip (units) derived from `CORRIDOR_BOUNDS.boundX + max(|cx|+hx)`.
+ * @type {number}
+ */
 export const CORRIDOR_REACH_X = Number((CORRIDOR_BOUND_X + _shipEnv.maxAbsX).toFixed(2));
-/** Min altitude above floor reachable by the Arwing lower hull derived from `CORRIDOR_BOUNDS.minY + min(cy-hy)`. */
+/**
+ * Min altitude above floor reachable by the Arwing lower hull (units) derived from `CORRIDOR_BOUNDS.minY + min(cy-hy)`.
+ * @type {number}
+ */
 export const CORRIDOR_MIN_REACH_Y = Number((CORRIDOR_BOUNDS.minY + _shipEnv.minY).toFixed(2));
-/** Max altitude above floor reachable by the Arwing upper canopy derived from `CORRIDOR_BOUNDS.maxY + max(cy+hy)`. */
+/**
+ * Max altitude above floor reachable by the Arwing upper canopy (units) derived from `CORRIDOR_BOUNDS.maxY + max(cy+hy)`.
+ * @type {number}
+ */
 export const CORRIDOR_MAX_REACH_Y = Number((CORRIDOR_BOUNDS.maxY + _shipEnv.maxY).toFixed(2));
 
-/** Returns true iff a world obstacle box intersects the playable flight corridor Ω (X, floor, and ceiling). */
+/**
+ * Returns true iff a world obstacle box intersects the playable flight corridor Omega (X, floor, and ceiling).
+ * @param {number} cx Box center X (units).
+ * @param {number} cy Box center Y (units).
+ * @param {number} hx Box half-extent X (units).
+ * @param {number} hy Box half-extent Y (units).
+ * @param {number} [hz=0] Box half-extent Z (units).
+ * @param {number} [rotY=0] Box yaw rotation around +Y (rad).
+ * @param {number} [baseY=0] Corridor floor elevation Y (units).
+ * @returns {boolean}
+ */
 export function isObstacleBoxReachable(cx, cy, hx, hy, hz = 0, rotY = 0, baseY = 0) {
   const ex = rotY ? hx * Math.abs(Math.cos(rotY)) + hz * Math.abs(Math.sin(rotY)) : hx;
   const relY = cy - baseY;
@@ -69,7 +151,10 @@ export function isObstacleBoxReachable(cx, cy, hx, hy, hz = 0, rotY = 0, baseY =
   );
 }
 
-/** Approximate horizontal & Z broadphase reject padding per scenery kind. */
+/**
+ * Approximate horizontal & Z broadphase reject padding (units) per scenery kind.
+ * @type {Readonly<Record<string, Readonly<SceneryBroadphasePadding>>>}
+ */
 export const SCENERY_BROADPHASE = Object.freeze({
   oilrig: Object.freeze({ rx: 21, rz: 16 }),
   bridge: Object.freeze({ rx: 29, rz: 6 }),
@@ -89,7 +174,10 @@ function rotXZ(lx, lz, rotY) {
   return [lx * c + lz * s, -lx * s + lz * c];
 }
 
-/** Geometry-derived local multi-OBB profiles for all 12 collidable scenery prototypes (auto-synced by `task hitboxes:sync`). */
+/**
+ * Geometry-derived local multi-OBB profiles for all 12 collidable scenery prototypes (auto-synced by `task hitboxes:sync`).
+ * @type {Readonly<Record<string, readonly Readonly<SceneryHitboxBox>[]>>}
+ */
 export const SCENERY_HITBOX_PROFILES = Object.freeze({
   oilrig: Object.freeze([
     sb(0, 13.9, 0, 13, 1.7, 9.5, 16, OC.HEAVY_STRUCTURE),
@@ -162,7 +250,8 @@ export const SCENERY_HITBOX_PROFILES = Object.freeze({
 
 function resolveSceneryProfileKey(kind, ud) {
   if (kind === 'raft') return ud.isPirogue ? 'pirogue' : 'raft';
-  if (kind === 'butte') return (ud.height || 13) > 18 ? 'butte_tall' : 'butte_short';
+  if (kind === 'butte')
+    return (ud.height || DEFAULT_BUTTE_HEIGHT) > TALL_BUTTE_HEIGHT_THRESHOLD ? 'butte_tall' : 'butte_short';
   return kind;
 }
 
@@ -197,14 +286,14 @@ function emitProfileSceneryBoxes(px, py, pz, boxes, sc, rotY, emit, kind) {
 let _emitTarget = null;
 let _emitBaseY = 0;
 
-const CORRIDOR_CLIP_X = CORRIDOR_BOUND_X + 8.0;
+const CORRIDOR_CLIP_X = CORRIDOR_BOUND_X + CORRIDOR_CLIP_PAD_X;
 
 function emitIfReachable(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = null, partId = null) {
   if (!isObstacleBoxReachable(cx, cy, hx, hy, hz, rotY, _emitBaseY)) return;
   const maxTop = _emitBaseY + CORRIDOR_MAX_REACH_Y;
   const bot = cy - hy;
   const top = Math.min(cy + hy, maxTop);
-  if (top - bot <= 0.05) return;
+  if (top - bot <= MIN_CLIP_EXTENT) return;
   let outCx = cx;
   let outHx = hx;
   let outHz = hz;
@@ -213,7 +302,7 @@ function emitIfReachable(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = null,
   if (Math.abs(cx) + ex > CORRIDOR_CLIP_X) {
     const x0 = Math.max(-CORRIDOR_CLIP_X, cx - ex);
     const x1 = Math.min(CORRIDOR_CLIP_X, cx + ex);
-    if (x1 - x0 <= 0.05) return;
+    if (x1 - x0 <= MIN_CLIP_EXTENT) return;
     outCx = (x0 + x1) * 0.5;
     outHx = (x1 - x0) * 0.5;
     if (rotY) {
@@ -229,6 +318,11 @@ function emitIfReachable(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = null,
  * `emit(cx, cy, cz, hx, hy, hz, dmg, rotY, obsClass, partId)`.
  * Uses geometry-derived `SCENERY_HITBOX_PROFILES` (auto-synced from 3D prototypes).
  * Bank props centered outside `CORRIDOR_BOUND_X` (`|x| > 26`) are pure visual framing (0 boxes).
+ * Reentrant (saves/restores module target stack).
+ * @param {SceneryPropLike | null | undefined} s Scenery prop.
+ * @param {SceneryHitboxEmitFn} emit Box visitor callback.
+ * @param {{ x: number, y: number, z: number } | null | undefined} pos Prop world base position.
+ * @returns {void}
  */
 export function emitSceneryHitboxes(s, emit, pos) {
   const ud = s?.mesh?.userData;
@@ -254,7 +348,10 @@ function markReachProbe() {
 
 /**
  * O(1) cached SSOT check: returns true iff scenery prop `s` is centered in the playable corridor
- * (`|x| <= 26`) and emits at least one collision box intersecting Ω.
+ * (`|x| <= 26`) and emits at least one collision box intersecting Omega.
+ * Non-reentrant via `_reachProbeFound`.
+ * @param {SceneryPropLike | null | undefined} s Scenery prop.
+ * @returns {boolean}
  */
 export function hasReachableObstacleHitbox(s) {
   if (!s || !COLLIDABLE_SCENERY_KINDS.has(s.kind)) return false;
@@ -270,4 +367,8 @@ export function hasReachableObstacleHitbox(s) {
   return _reachProbeFound;
 }
 
+/**
+ * Alias for {@link hasReachableObstacleHitbox}.
+ * @type {typeof hasReachableObstacleHitbox}
+ */
 export { hasReachableObstacleHitbox as isObstacleReachable };

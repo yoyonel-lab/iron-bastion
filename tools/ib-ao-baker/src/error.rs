@@ -1,39 +1,67 @@
+//! Error definitions for `IBAO` protocol decoding, baking, and atlas I/O.
+
 use std::fmt;
 
+/// Errors raised while decoding `IBAO` batches, baking atlases, or writing outputs.
 #[derive(Debug)]
 pub enum BakerError {
+    /// Filesystem or standard-input I/O failure.
     Io {
+        /// File path or `"<stdin>"` associated with the failed operation.
         path: String,
+        /// Underlying OS I/O error.
         source: std::io::Error,
     },
+    /// Binary `IBAO` payload ended before reading the expected field.
     Truncated {
+        /// Protocol field or section being decoded when EOF occurred.
         context: &'static str,
+        /// Number of bytes required by the field.
         need: usize,
+        /// Number of unread bytes left in the payload.
         remaining: usize,
     },
+    /// Four-byte file signature did not match `IBAO`.
     InvalidMagic {
+        /// Actual 4-byte magic sequence encountered at offset 0.
         got: [u8; 4],
     },
+    /// Protocol version number is not supported by this baker.
     UnsupportedVersion {
+        /// Unsupported `IBAO` version header value.
         got: u32,
     },
+    /// Length-prefixed identifier contained non-UTF-8 bytes.
     InvalidUtf8 {
+        /// Identifier field name where UTF-8 validation failed.
         context: &'static str,
     },
+    /// Numeric field or item count exceeded the protocol safety limit.
     OutOfBounds {
+        /// Name of the out-of-range protocol field.
         field: &'static str,
+        /// Actual parsed value.
         value: usize,
+        /// Inclusive upper bound enforced by the protocol.
         limit: usize,
     },
+    /// Field failed domain validation (non-finite float, invalid flag, path traversal, or overflow).
     InvalidValue {
+        /// Name of the invalid field.
         field: &'static str,
+        /// Human-readable validation failure reason.
         reason: &'static str,
     },
+    /// Payload contained unconsumed bytes after the final atlas record.
     TrailingBytes {
+        /// Number of unconsumed trailing bytes.
         remaining: usize,
     },
+    /// Lossless WebP encoder rejected the image buffer or parameters.
     WebpEncode(String),
+    /// Rayon custom thread pool construction failed.
     ThreadPool(String),
+    /// JSON serialization of the bake report failed.
     Json(String),
 }
 

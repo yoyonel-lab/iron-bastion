@@ -1,10 +1,20 @@
+// @ts-check
 import { parseAaUrlOverride } from '../core/gpuProfile.js';
 import { shouldExposeDebugApi } from '../core/debugGate.js';
 
+/** @type {Record<string, number>} */
 const CLOUD_DEBUG_MAP = { 1: 1, sky: 1, bands: 1, 2: 2, shadows: 2, ocean: 2, 3: 3, split: 3, ab: 3 };
+/** @type {Record<string, number>} */
 const AA_DEBUG_MAP = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
 const clampInt = (raw, lo, hi, fb = 0) => Math.max(lo, Math.min(hi, Number.parseInt(raw, 10) || fb));
 
+/**
+ * Starts dynamic imports for debug/recorder/telemetry/cloud modules only when `shouldExposeDebugApi(loc)`
+ * allows exposing the debug API, preventing unnecessary chunk fetches on public hosts.
+ *
+ * @param {Location | any} loc Window location (or mock) checked against `DEBUG_API_GATE_SPEC`.
+ * @returns {{ debugApiMod: Promise<any> | null, replayRecorderMod: Promise<any> | null, telemetryMod: Promise<any> | null, replayCloudMod: Promise<any> | null }} Pending module promises or `null` stubs.
+ */
 export function preloadDebugModules(loc) {
   if (!shouldExposeDebugApi(loc)) {
     return { debugApiMod: null, replayRecorderMod: null, telemetryMod: null, replayCloudMod: null };
@@ -17,6 +27,16 @@ export function preloadDebugModules(loc) {
   };
 }
 
+/**
+ * Eagerly initializes any debug inspectors or overlays requested via URL flags
+ * (`?capture=1`, `?shadowInspector=1`, `?giInspector=1`, `?vramAudit=1`, `?st4d=1`, `?analysis=1`).
+ *
+ * @param {URLSearchParams} urlParams Parsed page query parameters.
+ * @param {any} dbg Lazy debug tools handle from `createLazyDebugTools`.
+ * @param {any} precomputedGi Precomputed GI subsystem (awaited if GI tools are requested).
+ * @param {any} uiShell Root UI shell used to sync ST4D open state.
+ * @returns {Promise<void>}
+ */
 export async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell) {
   const cap = urlParams.get('capture') === '1';
   const has = (k) => urlParams.get(k) === '1';
@@ -34,6 +54,13 @@ export async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, 
   if (has('giInspector')) dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
+/**
+ * Builds the two-phase `exposeDebugApi` mounter supporting preloading async chunks before
+ * first frame and synchronously mounting `window.__IRON_BASTION__` afterwards.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @returns {(opts?: { preloadOnly?: boolean, preloaded?: any }) => Promise<any> | null} Debug API mounter.
+ */
 export function createDebugApiMounter(b) {
   const { refs, gfx, world, replayCloud } = b;
   const loadDeps = async () => {
@@ -89,12 +116,12 @@ export function createDebugApiMounter(b) {
         getVersionInfo: b.getVersionInfo,
         flushOutbox: () => b.outboxConsumer.flush(b.sim.outbox),
       });
-      window.__IRON_BASTION__ = createDebugApi(cfg);
+      /** @type {any} */ (window).__IRON_BASTION__ = createDebugApi(cfg);
       if (b.urlParams?.get('studio') === '1') {
         import('./studioLiveBridge.js')
           .then(({ createStudioLiveBridge }) => {
             studioBridgeRef = createStudioLiveBridge({
-              api: window.__IRON_BASTION__,
+              api: /** @type {any} */ (window).__IRON_BASTION__,
               urlParams: b.urlParams,
             });
           })
@@ -107,6 +134,15 @@ export function createDebugApiMounter(b) {
     preloadOnly ? loadDeps() : preloaded !== undefined ? (mountSync(preloaded), null) : loadDeps().then(mountSync);
 }
 
+/**
+ * Applies URL query overrides for graphics debug views and quality modes
+ * (`aoDebug`, `shadowDebug`, `waterReflDebug`, `waterPenDebug`, `giMode`, `giDebug`,
+ * `cloudMode`, `cloudDebug`, `shipRefl`, `shipReflDebug`, `aa`, `aaDebug`, `fxaaDebug`, `specAaDebug`).
+ *
+ * @param {URLSearchParams} urlParams Parsed page query parameters.
+ * @param {Record<string, any>} settings Active mutable settings object.
+ * @param {Record<string, any>} gfx Initialized graphics engine API.
+ */
 export function applyUrlGraphicOverrides(urlParams, settings, gfx) {
   const g = (k) => urlParams.get(k);
   if (g('aoDebug') === '1') gfx.setAoDebug(true);

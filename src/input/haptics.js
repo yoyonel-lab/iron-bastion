@@ -1,5 +1,30 @@
-/** Vibration feedback facade. Safe no-op where the Vibration API is missing (e.g. iOS Safari). */
+// @ts-check
+/**
+ * Vibration feedback facade. Safe no-op where the Vibration API is missing (e.g. iOS Safari).
+ */
 
+/**
+ * @typedef {Object} HapticsFacade
+ * @property {boolean} supported True when `navigator.vibrate` is available.
+ * @property {() => void} damage
+ * @property {() => void} impact
+ * @property {() => void} shear
+ * @property {() => void} explosion
+ * @property {() => void} bomb
+ * @property {() => void} roll
+ * @property {() => void} lock
+ *
+ * @typedef {Object} HapticEffectSpec
+ * @property {number | number[]} vibe `navigator.vibrate` pattern (ms).
+ * @property {number} duration Gamepad dual-rumble duration (ms).
+ * @property {number} weakMagnitude High-frequency motor strength in `[0, 1]`.
+ * @property {number} strongMagnitude Low-frequency motor strength in `[0, 1]`.
+ */
+
+/**
+ * Inert haptics facade used when haptics are disabled or in headless/test environments.
+ * @type {Readonly<HapticsFacade>}
+ */
 export const NOOP_HAPTICS = Object.freeze({
   supported: false,
   damage() {},
@@ -50,6 +75,13 @@ function rumblePads(nav, fx) {
   }
 }
 
+/**
+ * Creates a haptics controller dispatching to `navigator.vibrate` (gated on user activation)
+ * and connected W3C Gamepad vibration/haptic actuators when `settings.haptics` is enabled.
+ * @param {Record<string, any>} settings User settings object.
+ * @param {any} [nav=globalThis.navigator] Navigator-like object providing `vibrate` and `getGamepads`.
+ * @returns {HapticsFacade}
+ */
 export function createHaptics(settings, nav = globalThis.navigator) {
   const supported = typeof nav?.vibrate === 'function';
   const pulse = (key) => {

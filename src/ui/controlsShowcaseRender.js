@@ -1,3 +1,4 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import {
@@ -11,14 +12,23 @@ import {
   syncKeyboardMouseSvg,
 } from './controlsDiagrams.js';
 
+/** Ordered list of input modality tabs in the Controls Showcase modal. */
 export const SHOWCASE_TABS = Object.freeze(['keyboard', 'gamepad', 'touch']);
 
+/**
+ * Resolves the initial Controls Showcase tab from active input mode flags.
+ * @param {object} [opts] Active device flags.
+ * @param {boolean} [opts.isTouch=false] True when touch mode is active.
+ * @param {boolean} [opts.isGamepad=false] True when a gamepad is active.
+ * @returns {'touch'|'gamepad'|'keyboard'}
+ */
 export function resolveDefaultShowcaseTab({ isTouch = false, isGamepad = false } = {}) {
   if (isTouch) return 'touch';
   if (isGamepad) return 'gamepad';
   return 'keyboard';
 }
 
+/** @type {Record<string, string>} */
 const ARROW_STEER = Object.freeze({
   ArrowUp: 'steerUp',
   ArrowDown: 'steerDown',
@@ -34,6 +44,11 @@ const mk = (doc, tag, cls = '', text = '', attrs = null) => {
   return el;
 };
 
+/**
+ * Checks whether a focusable element inside the showcase modal is visible and enabled.
+ * @param {any} el Candidate DOM element.
+ * @returns {boolean}
+ */
 export const isVisibleFocusEl = (el) =>
   Boolean(
     el &&
@@ -43,6 +58,12 @@ export const isVisibleFocusEl = (el) =>
     !el.closest?.('.is-hidden')
   );
 
+/**
+ * Maps a `KeyboardEvent.code` to a showcase flight action using arrow fallback + active `keyBindings`.
+ * @param {string|null|undefined} code KeyboardEvent `code`.
+ * @param {Record<string, string>|null|undefined} bindings Active key binding map.
+ * @returns {string|null} Flight action key or `null` if unbound.
+ */
 export function resolveKeyAction(code, bindings) {
   if (!code) return null;
   if (code in ARROW_STEER) return ARROW_STEER[code];
@@ -68,6 +89,7 @@ export function resolveKeyAction(code, bindings) {
 }
 
 const formatAxis = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`;
+/** @type {ReadonlyArray<[(i: any, s: any) => boolean, (i: any, s: any) => string]>} */
 const HUD_RULES = [
   [(i, s) => s?.rollTimer > 0, (_i, s) => `BARREL ROLL ${s.rollDir > 0 ? 'RIGHT' : 'LEFT'} · 360° DEFLECT`],
   [(_i, s) => s?.novaTimer > 0, () => 'NOVA BOMB · SHOCKWAVE DETONATED'],
@@ -82,6 +104,12 @@ const HUD_RULES = [
   ],
 ];
 
+/**
+ * Formats the live test-flight telemetry HUD status line from merged inputs and simulation snapshot.
+ * @param {any} input Merged flight input state.
+ * @param {any} sim Test-flight simulation snapshot.
+ * @returns {string}
+ */
 export function formatTelemetryHud(input, sim) {
   for (let idx = 0; idx < HUD_RULES.length; idx++) {
     if (HUD_RULES[idx][0](input, sim)) return HUD_RULES[idx][1](input, sim);
@@ -89,6 +117,12 @@ export function formatTelemetryHud(input, sim) {
   return 'LIVE TEST READY · PRESS FLIGHT CONTROLS OR CLICK ANY MANEUVER';
 }
 
+/**
+ * Collects the set of active maneuver IDs (`steer`, `roll`, `boost`, `brake`, `fire`, `lock`, `nova`, `comms`) for SVG/row highlighting.
+ * @param {any} inp Merged flight input state.
+ * @param {any} sim Test-flight simulation snapshot.
+ * @returns {Set<string>}
+ */
 export function collectActiveActions(inp, sim) {
   const set = new Set();
   if (Math.abs(inp.steerX) > 0.08 || Math.abs(inp.steerY) > 0.08) set.add('steer');
@@ -102,11 +136,23 @@ export function collectActiveActions(inp, sim) {
   return set;
 }
 
+/**
+ * Sums three input axes and clamps to `[-1, 1]`.
+ * @param {number} a Keyboard axis.
+ * @param {number} b Gamepad axis.
+ * @param {number} c Touch/mouse axis.
+ * @returns {number}
+ */
 export function mergeAxis(a, b, c) {
   const v = a + b + c;
   return v < -1 ? -1 : v > 1 ? 1 : v;
 }
 
+/**
+ * Creates the DOM view renderer and SVG/canvas/grid interaction bindings for the Controls Showcase modal.
+ * @param {object} opts View dependencies and callbacks.
+ * @returns {object} Showcase view controller.
+ */
 export function createShowcaseView({
   doc,
   elOverlay,

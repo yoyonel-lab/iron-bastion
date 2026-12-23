@@ -1,6 +1,13 @@
 // @ts-check
 import * as THREE from 'three';
 
+/**
+ * Parses a compact whitespace-delimited `key:value` string into a frozen lookup map.
+ * @template T
+ * @param {string} s
+ * @param {(raw: string) => T} fn
+ * @returns {Readonly<Record<string, T>>}
+ */
 const parseMap = (s, fn) =>
   Object.freeze(
     Object.fromEntries(
@@ -14,6 +21,10 @@ const parseMap = (s, fn) =>
     )
   );
 
+/**
+ * Linear HDR RGB intensity triples (`[r, g, b]` > 1.0 for bloom-driving emissives) keyed by VFX/actor role.
+ * @type {Readonly<Record<string, number[]>>}
+ */
 export const FACTION_ENERGY = parseMap(
   `playerBolt:0.4,2.8,1.3 hyperBolt:0.5,2.4,3.6 homingBolt:3.2,2.1,0.4 enemyBolt:3.4,0.65,0.3
   arwingEngine:0.45,2.3,3.2 arwingMach:0.75,2.7,3.8 arwingHexShield:0.35,1.9,2.8
@@ -25,6 +36,10 @@ export const FACTION_ENERGY = parseMap(
   (v) => v.split(',').map(Number)
 );
 
+/**
+ * Base sRGB-authored surface material hex colors (`0xRRGGBB` integers) keyed by surface identifier.
+ * @type {Readonly<Record<string, number>>}
+ */
 export const SURFACE_HEX = parseMap(
   `arwingWhite:f8faff arwingCobalt:1e5cff arwingCobaltEmissive:082688 arwingSlate:90a0b8
   arwingYellow:ffd800 arwingYellowEmissive:6e5000 arwingRed:e61e2a arwingRedEmissive:380508
@@ -43,10 +58,27 @@ export const SURFACE_HEX = parseMap(
   (v) => Number.parseInt(v, 16)
 );
 
+/**
+ * @typedef {Object} BiomeLightingEntry
+ * @property {number} fog - Hex color (`0xRRGGBB`) for scene linear/exp fog.
+ * @property {number} sun - Hex color (`0xRRGGBB`) for primary directional sunlight.
+ * @property {number} hemiSky - Hex color (`0xRRGGBB`) for hemisphere sky fill.
+ * @property {number} hemiGround - Hex color (`0xRRGGBB`) for hemisphere ground bounce.
+ */
+
+/**
+ * Per-sector (`1` = Ocean/Bastion, `2` = Canyon, `3` = Jungle) atmospheric lighting palettes.
+ * @type {Readonly<Record<number, Readonly<BiomeLightingEntry>>>}
+ */
 export const BIOME_LIGHTING_PALETTE = Object.freeze({
   1: Object.freeze({ fog: 0x98a6be, sun: 0xffcf94, hemiSky: 0x8bb6e0, hemiGround: 0x223a4e }),
   2: Object.freeze({ fog: 0xc49470, sun: 0xffbe76, hemiSky: 0x9ac2eb, hemiGround: 0x6b3e24 }),
   3: Object.freeze({ fog: 0x9bcac4, sun: 0xffe8b8, hemiSky: 0x6ec3ff, hemiGround: 0x215829 }),
 });
 
+/**
+ * Instantiates a `THREE.Color` from a linear HDR `[r, g, b]` triple (preserves values > 1.0 for bloom).
+ * @param {readonly number[]} rgb - Linear RGB components `[r, g, b]`.
+ * @returns {THREE.Color}
+ */
 export const hdrColor = (rgb) => new THREE.Color(rgb[0], rgb[1], rgb[2]);

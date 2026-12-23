@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * FSM-driven cinematic transitions (intro, boss approach/reveal, victory warp, death dive/detonate).
+ * @module gameplay/transitionDirector
+ */
 import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
@@ -6,15 +11,51 @@ import { SHIP_HITBOX } from '../physics/geometry.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 
+/** Default and boss-approach fog near distances in world units. */
+const DEFAULT_FOG_NEAR = 95;
+const APPROACH_FOG_NEAR_ANCHORED = 76;
+const APPROACH_FOG_NEAR_LEGACY = 64;
+/** Post-FX exposure / desaturation peaks during transitions. */
+const WARP_MAX_EXPOSURE = 0.45;
+const DETONATE_MAX_EXPOSURE = 0.38;
+const FINAL_DEATH_DESATURATE = 0.56;
+/** Death dive ballistic parameters. */
+const DEATH_DIVE_GRAVITY = 20.0;
+const DEATH_DIVE_BACK_SPEED = 14.0;
+const DEATH_DIVE_FLOOR_OFFSET = 0.5;
+const DEATH_DETONATE_END_SPEED = 18;
+
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const noop = () => {};
+
+/**
+ * Total durations in seconds for each multi-state transition sequence.
+ * @type {Readonly<{ bossApproach: number, bossVictory: number, playerDeath: number, missionIntro: number }>}
+ */
 export const SEQ_DURATIONS = Object.freeze({
   bossApproach: FSM_DURATIONS[GAME_STATE.BOSS_APPROACH] + FSM_DURATIONS[GAME_STATE.BOSS_REVEAL],
   bossVictory: FSM_DURATIONS[GAME_STATE.BOSS_DEFEATED] + FSM_DURATIONS[GAME_STATE.STAGE_WARP],
   playerDeath: FSM_DURATIONS[GAME_STATE.DYING_DIVE] + FSM_DURATIONS[GAME_STATE.DYING_DETONATE],
   missionIntro: FSM_DURATIONS[GAME_STATE.STAGE_INTRO],
 });
+
+/**
+ * Transition director public API.
+ * @typedef {Object} TransitionDirector
+ * @property {(to: string) => void} onEnterState
+ * @property {(from: string, to: string) => void} onExitState
+ * @property {(dt: number) => void} update
+ * @property {() => void} skip
+ * @property {() => void} cancel
+ * @property {() => boolean} isActive
+ */
+
+/**
+ * Creates the transition director wired to `createGameFsm` enter/exit hooks and per-tick steppers.
+ * @param {Record<string, any>} cfg Transition configuration (`state`, `kin`, `fsm`, `outbox`, `hasNextStage`, lifecycle callbacks).
+ * @returns {TransitionDirector}
+ */
 export function createTransitionDirector(cfg) {
   const { state, kin, fsm, outbox = null, hasNextStage = () => false } = cfg;
   const { onBossApproachStart = noop, onBossSpawn = noop, onBossArm = noop } = cfg;
@@ -42,17 +83,17 @@ export function createTransitionDirector(cfg) {
     emitBanner(false);
     emitExposure(0);
     if (clearDesat) emitDesaturate(0);
-    emitFogNear(95);
+    emitFogNear(DEFAULT_FOG_NEAR);
   }
   function stepDeathDiveKinematics(t, dt) {
     state.timeScale = t < 0.35 ? 0.45 : lerp(0.45, 0.82, clamp((t - 0.35) / 1.3, 0, 1));
     const simDt = dt * state.timeScale;
     state.worldSpeed = lerp(state.worldSpeed, 14, 1 - Math.exp(-3.0 * dt));
-    kin.shipVel.y -= 20.0 * simDt;
+    kin.shipVel.y -= DEATH_DIVE_GRAVITY * simDt;
     kin.shipVel.x *= Math.exp(-0.9 * simDt);
     kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * simDt, -24, 24);
-    kin.shipPos.z -= 14.0 * simDt;
-    const floorY = (state.plateauY || 0) + 0.5;
+    kin.shipPos.z -= DEATH_DIVE_BACK_SPEED * simDt;
+    const floorY = (state.plateauY || 0) + DEATH_DIVE_FLOOR_OFFSET;
     kin.shipPos.y = Math.max(floorY, kin.shipPos.y + kin.shipVel.y * simDt);
     kin.pitch = clamp(kin.pitch + kin.deathPitchVel * simDt, -1.05, 0.35);
     kin.yaw = clamp(kin.yaw + kin.deathYawVel * simDt, -0.6, 0.6);
@@ -97,6 +138,7 @@ export function createTransitionDirector(cfg) {
     );
     outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, clamp(p.x / 18, -1, 1), 6, clamp(prof.width / 2.2, 1.0, 3.0));
   }
+  /** @type {Record<string, () => void>} */
   const ENTER_HOOKS = {
     [GAME_STATE.STAGE_INTRO]: () => emitVeil('#050a12', 0.85),
     [GAME_STATE.BOSS_APPROACH]: () => onBossApproachStart(),
@@ -109,7 +151,7 @@ export function createTransitionDirector(cfg) {
         state.level === 3 ? 'SECTOR 03 // GUIANA AMAZON' : 'SECTOR 02 // RED CANYON'
       );
       emitVeil('#ffffff', 1);
-      emitExposure(0.45);
+      emitExposure(WARP_MAX_EXPOSURE);
       state.warpLinesBoost = 1;
     },
     [GAME_STATE.DYING_DIVE]: () => {
@@ -126,16 +168,17 @@ export function createTransitionDirector(cfg) {
     [GAME_STATE.DYING_DETONATE]: () => {
       state.timeScale = 0.65;
       onDeathDetonate();
-      emitExposure(0.38);
+      emitExposure(DETONATE_MAX_EXPOSURE);
       emitDeathSplash();
     },
   };
+  /** @type {Record<string, (to: string) => void>} */
   const EXIT_HOOKS = {
     [GAME_STATE.STAGE_INTRO]: () => emitVeil('#ffffff', 0),
     [GAME_STATE.BOSS_APPROACH]: (to) => to !== GAME_STATE.BOSS_REVEAL && resetVisuals(true),
     [GAME_STATE.BOSS_REVEAL]: (to) => {
       state.bossRevealT = 1;
-      emitFogNear(95);
+      emitFogNear(DEFAULT_FOG_NEAR);
       emitExposure(0);
       if (to === GAME_STATE.BOSS_COMBAT) onBossArm();
       else resetVisuals(true);
@@ -157,10 +200,11 @@ export function createTransitionDirector(cfg) {
     [GAME_STATE.DYING_DETONATE]: (to) => {
       state.timeScale = 1;
       emitExposure(0);
-      if (to === GAME_STATE.GAME_OVER) (emitDesaturate(0.56), onDeathEnd());
+      if (to === GAME_STATE.GAME_OVER) (emitDesaturate(FINAL_DEATH_DESATURATE), onDeathEnd());
       else resetVisuals(true);
     },
   };
+  /** @type {Record<string, (t: number, dt: number) => void>} */
   const STEPPERS = {
     [GAME_STATE.STAGE_INTRO]: (t) => {
       const dur = FSM_DURATIONS[GAME_STATE.STAGE_INTRO];
@@ -171,7 +215,13 @@ export function createTransitionDirector(cfg) {
       const dur = FSM_DURATIONS[GAME_STATE.BOSS_APPROACH];
       const u = clamp(t / dur, 0, 1);
       if (!state.bossApproachActive) state.worldSpeed = lerp(state.worldSpeed, 58, 1 - Math.exp(-3.5 * dt));
-      emitFogNear(lerp(95, state.bossApproachActive ? 76 : 64, easeInOutCubic(u)));
+      emitFogNear(
+        lerp(
+          DEFAULT_FOG_NEAR,
+          state.bossApproachActive ? APPROACH_FOG_NEAR_ANCHORED : APPROACH_FOG_NEAR_LEGACY,
+          easeInOutCubic(u)
+        )
+      );
       emitExposure(0.12 * u);
       if (t >= dur) fsm.dispatch(GAME_EVENT.APPROACH_COMPLETE);
     },
@@ -179,7 +229,13 @@ export function createTransitionDirector(cfg) {
       const dur = FSM_DURATIONS[GAME_STATE.BOSS_REVEAL];
       state.bossRevealT = clamp(t / BOSS_REVEAL_BRAKE_DUR, 0, 1);
       const u = clamp(t / dur, 0, 1);
-      emitFogNear(lerp(state.bossApproachActive ? 76 : 64, 95, easeInOutCubic(u)));
+      emitFogNear(
+        lerp(
+          state.bossApproachActive ? APPROACH_FOG_NEAR_ANCHORED : APPROACH_FOG_NEAR_LEGACY,
+          DEFAULT_FOG_NEAR,
+          easeInOutCubic(u)
+        )
+      );
       emitExposure(0.12 * (1 - u));
       if (t >= dur) fsm.dispatch(GAME_EVENT.BOSS_ARMED);
     },
@@ -189,7 +245,7 @@ export function createTransitionDirector(cfg) {
         if (!victoryCued) ((victoryCued = true), onVictoryCue());
         const u = clamp((t - 2.3) / 0.5, 0, 1);
         emitVeil('#ffffff', easeInOutCubic(u));
-        emitExposure(0.45 * u);
+        emitExposure(WARP_MAX_EXPOSURE * u);
       }
       if (t >= FSM_DURATIONS[GAME_STATE.BOSS_DEFEATED]) {
         fsm.dispatch(hasNextStage() ? GAME_EVENT.BOSS_SUNK_NEXT_STAGE : GAME_EVENT.BOSS_SUNK_FINAL);
@@ -199,7 +255,7 @@ export function createTransitionDirector(cfg) {
       const dur = FSM_DURATIONS[GAME_STATE.STAGE_WARP];
       const u = clamp(t / dur, 0, 1);
       emitVeil('#ffffff', 1 - easeInOutCubic(u));
-      emitExposure(0.45 * (1 - u));
+      emitExposure(WARP_MAX_EXPOSURE * (1 - u));
       state.warpLinesBoost = 1 - u;
       if (t >= dur) fsm.dispatch(GAME_EVENT.WARP_COMPLETE);
     },
@@ -210,10 +266,10 @@ export function createTransitionDirector(cfg) {
     [GAME_STATE.DYING_DETONATE]: (t, dt) => {
       const dur = FSM_DURATIONS[GAME_STATE.DYING_DETONATE];
       const u = clamp(t / dur, 0, 1);
-      state.worldSpeed = lerp(state.worldSpeed, 18, 1 - Math.exp(-2.5 * dt));
+      state.worldSpeed = lerp(state.worldSpeed, DEATH_DETONATE_END_SPEED, 1 - Math.exp(-2.5 * dt));
       state.timeScale = lerp(0.65, 0.9, u);
-      emitExposure(0.38 * (1 - easeInOutCubic(u)));
-      emitDesaturate(lerp(0.28, 0.56, easeInOutCubic(u)));
+      emitExposure(DETONATE_MAX_EXPOSURE * (1 - easeInOutCubic(u)));
+      emitDesaturate(lerp(0.28, FINAL_DEATH_DESATURATE, easeInOutCubic(u)));
       if (t >= dur) fsm.dispatch(GAME_EVENT.DEATH_COMPLETE);
     },
   };

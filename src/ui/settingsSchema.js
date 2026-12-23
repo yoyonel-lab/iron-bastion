@@ -1,11 +1,26 @@
+// @ts-check
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { resolveSunMode } from '../core/settingsSpecs.js';
 
+/** Default HUD text shadow applied when HUD background opacity is translucent. */
 export const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
+/**
+ * Formats a normalized `[0..1]` scalar as an integer percentage string.
+ * @param {number|string} v Scalar value.
+ * @returns {string}
+ */
 export const fmtPct = (v) => `${Math.round(Number(v) * 100)}%`;
+/**
+ * Formats a number with 2 decimal digits.
+ * @param {number|string} v Numeric value.
+ * @returns {string}
+ */
 export const fmtFixed2 = (v) => Number(v).toFixed(2);
 
-// [slug, key, fmt, flags(c=markCustom,t=markThemeCustom), def]
+/**
+ * Declarative slider definitions: `[slug, settingKey, formatter, flags('c'=markCustom, 't'=markThemeCustom), optionalDefault]`.
+ * @type {ReadonlyArray<[string, string, (v: number) => string, string, number?]>}
+ */
 export const SLIDER_DEFS = [
   ['res-scale', 'resScale', (v) => `${v}%`, 'c'],
   ['ao-int', 'aoIntensity', fmtFixed2, 'c'],
@@ -40,6 +55,10 @@ export const SLIDER_DEFS = [
   ['replay-opacity', 'replayBgOpacity', fmtPct, 't', 0.25],
 ];
 
+/**
+ * Declarative select definitions: `[slug, settingKey, formatter, flags, optionalDefault, optionalReader]`.
+ * @type {ReadonlyArray<[string, string, (v: number) => string, string, number?, ((s: Record<string, any>) => number)?]>}
+ */
 export const SELECT_DEFS = [
   ['pom', 'pomMode', (v) => (v == 0 ? 'Off' : 'On'), 'c'],
   ['ao-mode', 'aoMode', (v) => ['Off', 'Baked', 'Full'][v] || 'Full', 'c'],
@@ -74,11 +93,11 @@ export const SELECT_DEFS = [
   ['aud-voices', 'audioMaxVoices', (v) => String(v), ''],
 ];
 
-// Declarative section schema (mount slot -> row specs):
-// sl:  "sl|slug|TITLE|min,max,step,val,initLbl|desc|last?"
-// sel: "sel|slug|TITLE|val:Label;...|selVal,initLbl|last?"
-// tog: "tog|TITLE|aria|attrs(k=v;...)|desc|extra(last,descId=...)"
-// seg: "seg|TITLE|aria|val:Label*;...|attrs(k=v;...)|desc|extra(cls=...,btnCls=...,attr=...)"
+/**
+ * Declarative Settings Drawer section schemas mounted into `[data-settings-mount]` slots.
+ * Row micro-syntax: `sl|...`, `sel|...`, `tog|...`, `seg|...`, `btns|...`, or special object descriptors.
+ * @type {Record<string, Array<string|Record<string, any>>>}
+ */
 export const SETTINGS_SECTIONS = {
   graphics: [
     'sl|res-scale|RESOLUTION SCALE|65,150,5,100,100%|Internal render — direct FPS impact',
@@ -182,6 +201,9 @@ export const SETTINGS_SECTIONS = {
   ],
 };
 
+/** Short display names for Arwing livery preset buttons keyed by `ARWING_LIVERIES` key.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const LIVERY_SHORT_NAMES = Object.freeze({
   CORNERIA: 'Corneria',
   STAR_WOLF: 'Star Wolf',
@@ -191,6 +213,7 @@ export const LIVERY_SHORT_NAMES = Object.freeze({
   EMERALD_VIPER: 'Emerald',
 });
 
+/** Compact flight-control reminder rows rendered in Settings -> Controls. */
 export const FLIGHT_REF_SPECS = Object.freeze([
   'STEER|WASD;ZQSD;ARROWS|ctrl-steer-kbd',
   'FIRE / LOCK|LMB;J;RMB hold|ctrl-fire-kbd',
@@ -201,6 +224,10 @@ export const FLIGHT_REF_SPECS = Object.freeze([
   'GAMEPAD|A B X Y;LB RB LT RT;VIEW / MENU|ctrl-gamepad-ref|wide',
 ]);
 
+/**
+ * Editable Arwing paint & canopy zones: `[slug, settingKey, label, defaultHex]`.
+ * @type {ReadonlyArray<[string, string, string, string]>}
+ */
 export const SHIP_COLOR_ZONES = Object.freeze([
   ['primary', 'shipPrimary', 'PRIMARY HULL', '#eef3fa'],
   ['secondary', 'shipSecondary', 'G-DIFFUSERS', '#1640c4'],
@@ -209,10 +236,18 @@ export const SHIP_COLOR_ZONES = Object.freeze([
   ['canopy', 'shipCanopy', 'CANOPY TINT', '#081a38'],
 ]);
 
+/**
+ * Lookup map from Arwing paint setting key (e.g. `'shipPrimary'`) to human-readable zone title.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const SHIP_ZONE_LABEL = Object.freeze(
   Object.fromEntries(SHIP_COLOR_ZONES.map(([, key, lbl]) => [key, lbl]))
 );
 
+/**
+ * HSL slider specifications: `[channel, label, min, max, gamepadStep, unit]`.
+ * @type {ReadonlyArray<['h'|'s'|'l', string, string, string, string, string]>}
+ */
 export const SHIP_HSL_SLIDERS = Object.freeze([
   ['h', 'HUE', '0', '360', '5', '°'],
   ['s', 'SAT', '0', '100', '2', '%'],

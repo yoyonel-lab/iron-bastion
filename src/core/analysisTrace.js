@@ -3,16 +3,29 @@
 import { REPLAY_FLAG } from './replay.js';
 import { computeCrc32, gunzipBytes, gzipBytes, toUint8View } from './replayFormat.js';
 
+/** JSON schema identifier embedded in decoded `IBT1` trace objects. */
 export const TRACE_SCHEMA = 'iron-bastion.trace.v1';
+
+/** 32-bit little-endian file magic (`"IBT1"` = `0x31544249`). */
 export const IBT1_MAGIC = 0x31544249;
+
+/** Binary format major version for `IBT1` traces. */
 export const IBT1_VERSION = 1;
+
+/** Fixed `IBT1` binary header size in bytes (magic, version, reserved, seed, totalTicks, count, CRC32). */
 export const IBT1_HEADER_BYTES = 24;
+
+/** Maximum allowed decision entries in a single `IBT1` payload (anti-OOM guard). */
 export const IBT1_MAX_ENTRIES = 500000;
+
+/** Maximum decompressed `IBT1` payload size in bytes (`8 MiB`, gzip-bomb cap). */
 export const IBT1_MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024;
+const IBT1_BYTES_PER_ENTRY = 14;
 const _enc = new TextEncoder();
 const _dec = new TextDecoder('utf-8', { fatal: true });
 const SAFE_TRACE_PATH = /^[a-zA-Z0-9_./-]+\.trace\.bin$/;
 
+/** Ordered AI/pilot decision branch labels indexed by `DECISION_BRANCH` (`0..7`). */
 export const BRANCH_NAMES = Object.freeze([
   'HUMAN',
   'RING',
@@ -23,7 +36,11 @@ export const BRANCH_NAMES = Object.freeze([
   'BOSS_CORE',
   'TRANSITION',
 ]);
+
+/** Maps each {@link BRANCH_NAMES} key to its `uint8` branch ID (`0..7`). */
 export const DECISION_BRANCH = Object.freeze(Object.fromEntries(BRANCH_NAMES.map((k, i) => [k, i])));
+
+/** 7-bit decision modifier bitmask packed into byte `6` of each `IBT1` entry. */
 export const DECISION_FLAG = Object.freeze({
   AVOID_OBS: 1,
   DODGE_BOLT: 2,
@@ -33,6 +50,8 @@ export const DECISION_FLAG = Object.freeze({
   VANTAGE_OFFSET: 32,
   MOTOR_CLAMP: 64,
 });
+
+/** Frame Meter state tags (`0..9`) stored in the `Uint8Array` ring buffer of {@link createAnalysisBuffer}. */
 export const FRAME_TAG = Object.freeze({
   IDLE: 0,
   CORRIDOR: 1,
@@ -46,11 +65,24 @@ export const FRAME_TAG = Object.freeze({
   TRANSITION: 9,
 });
 
+/**
+ * Quantizes a 2D analog stick vector `(sx, sy)` into an 8-way directional code (`1..8` CCW from +X),
+ * returning `0` (neutral) when magnitude is strictly below `deadzone`.
+ * @param {number} sx Horizontal stick axis in `[-1, 1]`.
+ * @param {number} sy Vertical stick axis in `[-1, 1]`.
+ * @param {number} [deadzone=0.16] Radial deadzone threshold.
+ * @returns {number} Integer in `0..8`.
+ */
 export function quantize8Dir(sx, sy, deadzone = 0.16) {
   if (Math.hypot(sx, sy) < deadzone) return 0;
   return (((Math.round((Math.atan2(sy, sx) * 4) / Math.PI) % 8) + 8) % 8) + 1;
 }
 
+/**
+ * Validates that `urlPath` is a relative `.trace.bin` path with no traversal (`..`), leading `/`, or URL scheme (`://`).
+ * @param {unknown} urlPath Candidate trace file path.
+ * @returns {boolean}
+ */
 export function isSafeTracePath(urlPath) {
   return (
     typeof urlPath === 'string' &&
@@ -62,6 +94,11 @@ export function isSafeTracePath(urlPath) {
   );
 }
 
+/**
+ * Derives a validated `.trace.bin` sidecar URL from a `.ibr2` replay URL, or returns `null` if unsafe/non-`.ibr2`.
+ * @param {unknown} replayUrl Source `.ibr2` replay path.
+ * @returns {string | null}
+ */
 export function deriveTraceUrl(replayUrl) {
   if (typeof replayUrl !== 'string' || !replayUrl.endsWith('.ibr2')) return null;
   const candidate = replayUrl.slice(0, -5) + '.trace.bin';
@@ -85,6 +122,30 @@ function buildTargetStringTable(entries) {
   return { list, indices };
 }
 
+/**
+ * @typedef {Array<any>} DecisionTraceTuple
+ * Compact 7-element tuple `[tick, branch, target, hp, aimX10, aimY10, reasons]`, where `aimX10`/`aimY10` are
+ * quantized in tenths of world/stick units and `hp` is rounded integer (or `-1` if absent).
+ */
+
+/**
+ * @typedef {Object} DecisionTracePayload
+ * @property {string} [schema] Expected to match {@link TRACE_SCHEMA}.
+ * @property {string} [format] `'IBT1'` when decoded from binary.
+ * @property {string} [mode] Replay/bot mode label.
+ * @property {number} [seed] Deterministic RNG seed (`uint32`).
+ * @property {string} [strategy] Strategy identifier.
+ * @property {number} [totalTicks] Total simulation ticks (`uint32`).
+ * @property {DecisionTraceTuple[]} [entries] Monotonically ordered decision tuples.
+ */
+
+/**
+ * Encodes a decision trace payload into the `IBT1` columnar binary format with a 24-byte LE header
+ * (CRC32 over payload after header), deduplicated `uint8`-length target string table, and `14 B/entry`
+ * planar arrays (delta `uint32` tick, `uint8` branch, `uint16` string index, 3×`int16` `hp`/`aimX10`/`aimY10`, `uint8` reasons).
+ * @param {DecisionTracePayload | null | undefined} trace Trace payload to serialize.
+ * @returns {Uint8Array}
+ */
 export function encodeDecisionTraceBinary(trace) {
   const entries = Array.isArray(trace?.entries) ? trace.entries : [];
   const n = entries.length;
@@ -93,7 +154,7 @@ export function encodeDecisionTraceBinary(trace) {
   const metaBytes = _enc.encode(JSON.stringify({ mode: trace?.mode || '', strategy: trace?.strategy || '' }));
   const { list: strList, indices: targetIdx } = buildTargetStringTable(entries);
   const strBytes = strList.reduce((s, b) => s + 1 + Math.min(255, b.byteLength), 2);
-  const totalBytes = IBT1_HEADER_BYTES + 2 + metaBytes.byteLength + strBytes + n * 14;
+  const totalBytes = IBT1_HEADER_BYTES + 2 + metaBytes.byteLength + strBytes + n * IBT1_BYTES_PER_ENTRY;
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
   let off = IBT1_HEADER_BYTES;
@@ -137,6 +198,11 @@ export function encodeDecisionTraceBinary(trace) {
   return out;
 }
 
+/**
+ * Decodes and validates an uncompressed `IBT1` binary trace buffer (header magic/version, entry cap, CRC32, exact byte length).
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw `IBT1` bytes.
+ * @returns {DecisionTracePayload}
+ */
 export function decodeDecisionTraceBinary(input) {
   const bytes = toUint8View(input);
   if (bytes.byteLength < IBT1_HEADER_BYTES) throw new Error('IBT1 payload truncated (header)');
@@ -164,7 +230,7 @@ export function decodeDecisionTraceBinary(input) {
     off += len;
     return s;
   });
-  if (bytes.byteLength !== off + n * 14) throw new Error('IBT1 length mismatch');
+  if (bytes.byteLength !== off + n * IBT1_BYTES_PER_ENTRY) throw new Error('IBT1 length mismatch');
 
   const [tOff, bOff, sOff, hOff, xOff, yOff, rOff] = [
     off,
@@ -200,21 +266,42 @@ export function decodeDecisionTraceBinary(input) {
   };
 }
 
+/**
+ * Encodes `trace` as `IBT1` binary and compresses it with gzip.
+ * @param {DecisionTracePayload | null | undefined} trace Trace payload to encode.
+ * @param {{ CompressionStreamCtor?: typeof CompressionStream }} [opts] Optional `CompressionStream` override.
+ * @returns {Promise<Uint8Array>}
+ */
 export async function compressDecisionTraceBinary(trace, opts) {
   return gzipBytes(encodeDecisionTraceBinary(trace), opts);
 }
 
+/**
+ * Gunzips (if gzipped, capped at {@link IBT1_MAX_DECOMPRESSED_BYTES}) and decodes an `IBT1` decision trace.
+ * @param {Uint8Array | ArrayBuffer | ArrayBufferView} input Raw or gzipped `IBT1` bytes.
+ * @param {{ DecompressionStreamCtor?: typeof DecompressionStream, maxBytes?: number }} [opts] Optional decompression limits/stream override.
+ * @returns {Promise<DecisionTracePayload>}
+ */
 export async function decompressDecisionTraceBinary(input, opts = {}) {
   return decodeDecisionTraceBinary(await gunzipBytes(input, { maxBytes: IBT1_MAX_DECOMPRESSED_BYTES, ...opts }));
 }
 
+/**
+ * RLE-deduplicates per-tick decision records into sparse {@link DecisionTraceTuple} rows,
+ * emitting a new row only when `branch`, `target`, `hp`, or `reasons` changes, or quantized `aimX`/`aimY` shifts by `> 1.0` (`> 10` tenths).
+ * @param {Array<{ branch?: number, target?: string, hp?: number, aimX?: number, aimY?: number, reasons?: number } | null | undefined>} rawDecisions Per-tick decision array indexed by simulation tick.
+ * @returns {DecisionTraceTuple[]}
+ */
 export function compressDecisionTrace(rawDecisions) {
   if (!Array.isArray(rawDecisions) || !rawDecisions.length) return [];
+  /** @type {DecisionTraceTuple[]} */
   const out = [];
+  /** @type {DecisionTraceTuple | null} */
   let prev = null;
   for (let tick = 0; tick < rawDecisions.length; tick++) {
     const d = rawDecisions[tick];
     if (!d) continue;
+    /** @type {DecisionTraceTuple} */
     const row = [
       tick,
       d.branch ?? DECISION_BRANCH.TRANSITION,
@@ -240,6 +327,23 @@ export function compressDecisionTrace(rawDecisions) {
   return out;
 }
 
+/**
+ * @typedef {Object} DecisionTraceSample
+ * @property {number} tick
+ * @property {number} branch
+ * @property {string} target
+ * @property {number} hp
+ * @property {number} aimX Unscaled aim X (`aimX10 / 10`).
+ * @property {number} aimY Unscaled aim Y (`aimY10 / 10`).
+ * @property {number} reasons `DECISION_FLAG` bitmask.
+ */
+
+/**
+ * Creates a zero-allocation streaming cursor over decoded `IBT1` trace entries;
+ * `sampleAtTick(tick)` reuses a single mutable {@link DecisionTraceSample} object and rewinds automatically on backward seeks.
+ * @param {DecisionTracePayload | null | undefined} traceData Decoded trace object.
+ * @returns {{ reset: () => void, getLength: () => number, sampleAtTick: (tick: number) => DecisionTraceSample | null }}
+ */
 export function createDecisionTraceCursor(traceData) {
   const entries = traceData?.schema === TRACE_SCHEMA && Array.isArray(traceData.entries) ? traceData.entries : [];
   let idx = 0;
@@ -272,6 +376,13 @@ export function createDecisionTraceCursor(traceData) {
 const keyAxis = (keys, posA, posB, negA, negB) =>
   keys ? (keys.has(posA) || keys.has(posB) ? 1 : 0) - (keys.has(negA) || keys.has(negB) ? 1 : 0) : 0;
 
+/**
+ * Samples the player's current live input snapshot (`sx`, `sy`, and {@link REPLAY_FLAG} bitmask)
+ * with whole-vector priority fallback (`keyboard` -> `touch` -> `pad` -> `mouseAim * 1.35`).
+ * @param {Record<string, any>} state Mutable game/input state.
+ * @param {Set<string> | null | undefined} keys Currently pressed `KeyboardEvent.code` set.
+ * @returns {{ sx: number, sy: number, flags: number }}
+ */
 export function sampleLiveInputState(state, keys) {
   let sx = keyAxis(keys, 'KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft');
   let sy = keyAxis(keys, 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown');
@@ -293,6 +404,13 @@ export function sampleLiveInputState(state, keys) {
 const AVOID_MASK = DECISION_FLAG.AVOID_OBS | DECISION_FLAG.DODGE_BEAM | DECISION_FLAG.DODGE_BOA;
 const TRANS_STATES = new Set(['STAGE_INTRO', 'BOSS_APPROACH', 'BOSS_REVEAL', 'STAGE_WARP']);
 
+/**
+ * Classifies the active simulation tick into a single {@link FRAME_TAG} by priority
+ * (`GUARD_CORE > ROLL > AVOID > LOCK > INVULN > BOSS_A/B > CORRIDOR > TRANSITION > IDLE`).
+ * @param {Record<string, any>} state Simulation state (`fsm`, `rollTimer`, `lockedTarget`, timers).
+ * @param {{ reasons?: number } | null | undefined} [decision] Optional sampled AI decision for the tick.
+ * @returns {number} One of {@link FRAME_TAG}.
+ */
 export function classifyFrameTag(state, decision) {
   const fsm = state.fsm?.current || '';
   if (decision && (decision.reasons & DECISION_FLAG.GUARD_CORE) !== 0) return FRAME_TAG.GUARD_CORE;
@@ -305,6 +423,24 @@ export function classifyFrameTag(state, decision) {
   return TRANS_STATES.has(fsm) ? FRAME_TAG.TRANSITION : FRAME_TAG.IDLE;
 }
 
+/**
+ * @typedef {Object} AnalysisBuffer
+ * @property {() => void} reset Clears both ring buffers and zeroes counters in place.
+ * @property {(sx: number, sy: number, flags: number, frameTag: number) => void} pushTick Appends one tick (coalescing identical `(dir, flags)` up to `99` frames).
+ * @property {(cb: (slot: { dir: number, flags: number, frames: number }, index: number) => void) => void} forEachHistory Iterates Input History newest-to-oldest.
+ * @property {(cb: (tag: number, index: number, capacity: number) => void) => void} forEachMeter Iterates Frame Meter oldest-to-newest.
+ * @property {() => { sx: number, sy: number, dir: number, flags: number }} getLastInput Returns the reusable last-input snapshot.
+ * @property {() => number} getHistoryCount
+ * @property {() => number} getMeterCount
+ * @property {() => number} getTotalTicks
+ */
+
+/**
+ * Allocates fixed-capacity SF6-style Input History (`historyCap`) and Frame Meter (`meterCap`) ring buffers.
+ * @param {number} [historyCap=20] Maximum coalesced input history entries.
+ * @param {number} [meterCap=90] Frame Meter ring capacity in ticks (`90` = 1.5 s at 60 Hz).
+ * @returns {AnalysisBuffer}
+ */
 export function createAnalysisBuffer(historyCap = 20, meterCap = 90) {
   const history = Array.from({ length: historyCap }, () => ({ dir: 0, flags: 0, frames: 0 }));
   const meter = new Uint8Array(meterCap);

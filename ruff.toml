@@ -16,6 +16,7 @@ select = [
   "RUF",  # ruff-specific rules
   "EXE",  # executable shebang hygiene
   "C90",  # McCabe complexity
+  "D",    # pydocstyle (Google convention, full enforcement across scripts/*.py)
 ]
 ignore = [
   "E501", # line length enforced by `ruff format` without breaking long literal URLs/shell strings
@@ -25,6 +26,9 @@ ignore = [
 
 [lint.mccabe]
 max-complexity = 15
+
+[lint.pydocstyle]
+convention = "google"
 
 [format]
 quote-style = "double"

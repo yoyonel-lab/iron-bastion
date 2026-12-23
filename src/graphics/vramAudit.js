@@ -1,10 +1,22 @@
 // @ts-check
+/**
+ * GPU VRAM, render-target, geometry VBO, pass attribute, and compiled GLSL shader duplicate auditor.
+ * Inspects scene, render targets, shadow/reflection pass scenes, and `renderer.info.programs`.
+ *
+ * @module graphics/vramAudit
+ */
+
 import * as THREE from 'three';
 import { GPU_SHADER_BUDGET } from '../core/gpuBudgets.js';
 import { inspectBasicMaterialAttrWaste } from './gpuResourceManager.js';
 
-const toKB = (b) => Math.round(b / 1024);
-const toMB = (b) => +(b / 1048576).toFixed(2);
+const BYTES_PER_KB = 1024;
+const BYTES_PER_MB = 1048576;
+const BASIC_ATTR_WASTE_THRESHOLD_BYTES = 2048;
+const TOP_RESOURCES_LIMIT = 10;
+
+const toKB = (b) => Math.round(b / BYTES_PER_KB);
+const toMB = (b) => +(b / BYTES_PER_MB).toFixed(2);
 const warn = (ws, code, name, message, wastedKB = 0, severity = 'error') =>
   ws.push({ code, severity, name, wastedKB, message });
 
@@ -29,6 +41,13 @@ function sumManualMipPixels(mipmaps, defaultDepth) {
   return total;
 }
 
+/**
+ * Estimates GPU texture memory footprint (`bytes`) accounting for pixel format, channel type,
+ * manual mip storage vs `generateMipmaps` 4/3 factor, 3D depth, and cubemap 6 faces.
+ *
+ * @param {(THREE.Texture & Record<string, any>) | null | undefined} tex - Three.js texture.
+ * @returns {number} Estimated VRAM size in bytes (`bytes`).
+ */
 export function estimateTextureBytes(tex) {
   if (!tex) return 0;
   const img = tex.image;
@@ -49,6 +68,12 @@ export function estimateTextureBytes(tex) {
   return Math.round(w * h * depth * bpp * faces * (tex.generateMipmaps ? 4 / 3 : 1));
 }
 
+/**
+ * Estimates GPU render-target memory footprint (`bytes`) across color, MSAA resolve, mipmaps, and depth buffers.
+ *
+ * @param {(THREE.WebGLRenderTarget & Record<string, any>) | null | undefined} rt - Three.js render target (2D or cubemap).
+ * @returns {{ total: number, color: number, depth: number }} Byte breakdown (`bytes`).
+ */
 export function estimateRenderTargetBytes(rt) {
   if (!rt || rt.width <= 0 || rt.height <= 0) return { total: 0, color: 0, depth: 0 };
   const px = rt.width * rt.height * (rt.isWebGLCubeRenderTarget ? 6 : 1);
@@ -71,6 +96,12 @@ export function estimateRenderTargetBytes(rt) {
   return { total: color + depth, color, depth };
 }
 
+/**
+ * Sums vertex attribute and index typed-array byte lengths (`bytes`) for a `BufferGeometry`.
+ *
+ * @param {THREE.BufferGeometry | null | undefined} geo - Geometry to measure.
+ * @returns {number} Total VBO + IBO size in bytes (`bytes`).
+ */
 export function estimateGeometryBytes(geo) {
   if (!geo?.attributes) return 0;
   let bytes = geo.index?.array?.byteLength || 0;
@@ -134,7 +165,7 @@ function auditBasicAttrWaste(scene, ws) {
     }
   }
   const kb = toKB(bytes);
-  if (bytes >= 2048)
+  if (bytes >= BASIC_ATTR_WASTE_THRESHOLD_BYTES)
     warn(
       ws,
       'BASIC_MAT_UNUSED_ATTRS',
@@ -381,8 +412,43 @@ const topRes = (entries) =>
   entries
     .map((e) => ({ name: e.name, owner: e.owner, kb: toKB(e.bytes) }))
     .sort((a, b) => b.kb - a.kb)
-    .slice(0, 10);
+    .slice(0, TOP_RESOURCES_LIMIT);
 
+/**
+ * Runs a full VRAM, render-target waste, pass-attribute, and shader-program audit across the engine.
+ *
+ * @param {{
+ *   scene?: THREE.Scene | null,
+ *   renderer?: any,
+ *   gpuManager?: any,
+ *   postfx?: any,
+ *   staticShadows?: any,
+ *   shadowDebugger?: any,
+ *   waterReflections?: any,
+ *   enforceShaderBudgets?: boolean,
+ * }} [opts={}] - Engine subsystems to inspect.
+ * @returns {{
+ *   totalKB: number,
+ *   totalMB: number,
+ *   rtKB: number,
+ *   rtMB: number,
+ *   texKB: number,
+ *   texMB: number,
+ *   geoKB: number,
+ *   geoMB: number,
+ *   wastedKB: number,
+ *   ok: boolean,
+ *   warnings: Array<{ code: string, severity: string, name: string, wastedKB: number, message: string }>,
+ *   shaders: Record<string, any>,
+ *   passes: Array<Record<string, any>>,
+ *   byOwner: Record<string, { rtKB: number, texKB: number, geoKB: number, totalKB: number }>,
+ *   counts: Record<string, number>,
+ *   registry: any,
+ *   renderTargets: Array<Record<string, any>>,
+ *   topTextures: Array<{ name: string, owner: string, kb: number }>,
+ *   topGeometries: Array<{ name: string, owner: string, kb: number }>,
+ * }} Structured VRAM & shader audit report.
+ */
 export function auditGpuResources({
   scene = null,
   renderer = null,

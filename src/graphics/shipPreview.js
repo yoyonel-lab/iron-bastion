@@ -1,9 +1,25 @@
 // @ts-check
+/**
+ * Isolated 3D studio preview renderer for the Arwing customization modal:
+ * 30 FPS auto-spin pacing, PMREM studio environment, pointer/pinch/wheel/gamepad orbit,
+ * and WebGL context loss/restoration handling.
+ *
+ * @module graphics/shipPreview
+ */
+
 import * as THREE from 'three';
 
 const AUTO_SPIN_FPS = 30;
 const AUTO_SPIN_INTERVAL_MS = 1000 / AUTO_SPIN_FPS;
 const SPIN_PACING_EPSILON_MS = 1.5;
+const AUTO_SPIN_RAD_PER_SEC = 0.42;
+const IDLE_HOVER_FREQ_RAD_S = 2.1;
+const IDLE_HOVER_AMP_M = 0.055;
+const MIN_ORBIT_DIST_M = 3.8;
+const MAX_ORBIT_DIST_M = 15.0;
+const MIN_ORBIT_PITCH_RAD = -0.45;
+const MAX_ORBIT_PITCH_RAD = 1.42;
+const SHIP_ROOT_PREVIEW_SCALE = 0.68;
 const CAMERA_PRESETS = Object.freeze({
   hero: Object.freeze({ yaw: -2.42, pitch: 0.34, dist: 8.2, lookY: 0.25 }),
   top: Object.freeze({ yaw: 0.0, pitch: 1.44, dist: 11.4, lookY: 0.0 }),
@@ -78,7 +94,7 @@ function buildStudioScene(arwing, renderer = null) {
   );
   ring.position.set(0, -0.78, -0.45);
   scene.add(ring);
-  arwing.shipRoot.scale.setScalar(0.68);
+  arwing.shipRoot.scale.setScalar(SHIP_ROOT_PREVIEW_SCALE);
   arwing.shipRoot.position.set(0, 0.1, 0.35);
   if (arwing.reticleNear) arwing.reticleNear.visible = false;
   if (arwing.reticleFar) arwing.reticleFar.visible = false;
@@ -87,6 +103,30 @@ function buildStudioScene(arwing, renderer = null) {
   return scene;
 }
 
+/**
+ * Creates a lazily initialized 3D Arwing hangar preview controller bound to a modal `<canvas>`.
+ *
+ * @param {{
+ *   canvas: HTMLCanvasElement,
+ *   container?: HTMLElement | null,
+ *   getSettings: () => import('../core/types.js').Settings,
+ *   createArwingRig: (opts: Record<string, any>) => any,
+ *   gpuProfile?: import('../core/types.js').GpuProfile | null,
+ *   createRenderer?: ((opts: THREE.WebGLRendererParameters) => THREE.WebGLRenderer) | null,
+ *   win?: Window & typeof globalThis,
+ * }} opts - Canvas element, rig factory, settings getter, and optional renderer factory.
+ * @returns {{
+ *   setActive: (next: boolean) => void,
+ *   syncLivery: (settings: import('../core/types.js').Settings) => void,
+ *   setPresetView: (name: 'hero' | 'top' | 'rear') => void,
+ *   orbitGamepad: (rx: number, ry: number, zoom?: number, dt?: number) => boolean,
+ *   getCameraState: () => { yaw: number, pitch: number, dist: number, autoSpin: boolean },
+ *   getRenderCount: () => number,
+ *   isLoopRunning: () => boolean,
+ *   isActive: () => boolean,
+ *   dispose: () => void,
+ * }} Ship preview controller.
+ */
 export function createShipPreview({
   canvas,
   container = null,
@@ -108,7 +148,7 @@ export function createShipPreview({
   let renderCount = 0;
   /** @type {{ yaw: number, pitch: number, dist: number, lookY: number, autoSpin: boolean, dragging: boolean, lastX: number, lastY: number }} */
   const cam = { ...CAMERA_PRESETS.hero, autoSpin: true, dragging: false, lastX: 0, lastY: 0 };
-  const clampDist = (next) => Math.max(3.8, Math.min(15.0, next));
+  const clampDist = (next) => Math.max(MIN_ORBIT_DIST_M, Math.min(MAX_ORBIT_DIST_M, next));
 
   function resize() {
     if (!renderer || !camera || !canvas) return;
@@ -146,7 +186,7 @@ export function createShipPreview({
     if (contextLost || !renderer || !scene || !camera || !arwing) return;
     renderCount++;
     elapsed += dt;
-    if (cam.autoSpin && !cam.dragging) cam.yaw += dt * 0.42;
+    if (cam.autoSpin && !cam.dragging) cam.yaw += dt * AUTO_SPIN_RAD_PER_SEC;
     const cp = Math.cos(cam.pitch);
     camera.position.set(
       Math.sin(cam.yaw) * cp * cam.dist,
@@ -154,7 +194,7 @@ export function createShipPreview({
       Math.cos(cam.yaw) * cp * cam.dist
     );
     camera.lookAt(0, cam.lookY, 0);
-    arwing.attitudePivot.position.y = Math.sin(elapsed * 2.1) * 0.055;
+    arwing.attitudePivot.position.y = Math.sin(elapsed * IDLE_HOVER_FREQ_RAD_S) * IDLE_HOVER_AMP_M;
     const u = arwing.triPlumeUniforms;
     if (u) {
       u.uTime.value = elapsed;
@@ -238,7 +278,7 @@ export function createShipPreview({
       cam.autoSpin = false;
       stopLoop();
       cam.yaw -= ox * 2.4 * stepDt;
-      cam.pitch = Math.max(-0.45, Math.min(1.42, cam.pitch + oy * 1.8 * stepDt));
+      cam.pitch = Math.max(MIN_ORBIT_PITCH_RAD, Math.min(MAX_ORBIT_PITCH_RAD, cam.pitch + oy * 1.8 * stepDt));
     }
     if (oz !== 0) cam.dist = clampDist(cam.dist * Math.exp(oz * 1.4 * stepDt));
     renderFrame(0.001);
@@ -277,7 +317,10 @@ export function createShipPreview({
       }
       if (!cam.dragging) return;
       cam.yaw -= (e.clientX - cam.lastX) * 0.011;
-      cam.pitch = Math.max(-0.45, Math.min(1.42, cam.pitch + (e.clientY - cam.lastY) * 0.009));
+      cam.pitch = Math.max(
+        MIN_ORBIT_PITCH_RAD,
+        Math.min(MAX_ORBIT_PITCH_RAD, cam.pitch + (e.clientY - cam.lastY) * 0.009)
+      );
       cam.lastX = e.clientX;
       cam.lastY = e.clientY;
       redraw();

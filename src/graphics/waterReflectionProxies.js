@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Low-poly reflection proxy geometry builders and per-frame instanced transform sync
+ * for sector scenery, enemies, bosses, sky dome, and ship reflection water floor.
+ *
+ * @module graphics/waterReflectionProxies
+ */
+
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
@@ -13,20 +20,58 @@ import {
   SHIP_WATER_FLOOR_FRAG,
 } from './waterReflectionShaders.js';
 
+const JUNGLE_BANK_SKIP_HALF_X_M = 42;
+const ENEMY_REFL_MIN_Z_M = -190;
+const ENEMY_REFL_MAX_Z_M = 28;
+const ENEMY_REFL_MAX_HEIGHT_M = 28;
+const REFLECTION_SKY_RADIUS_M = 460;
+const REFLECTION_FLOOR_SIZE_M = 920;
+
+/** Fixed instanced proxy capacities for enemies and Sector 3 Boa articulated segments. */
 export const [MAX_ENEMY_REFL_SLOTS, MAX_BOA_REFL_SLOTS] = [32, 20];
 
-const [_tmpVec, _tmpNorm, _tmpPos, _tmpScale] = Array.from({ length: 4 }, () => new THREE.Vector3());
-const [_tmpMat4, _localMat4, _zeroMat4] = [0, 0, 0].map(() => new THREE.Matrix4());
+const [_tmpVec, _tmpNorm, _tmpPos, _tmpScale] = Array.from(
+  { length: 4 },
+  () => /* @__PURE__ */ new THREE.Vector3()
+);
+const [_tmpMat4, _localMat4, _zeroMat4] = [0, 0, 0].map(() => /* @__PURE__ */ new THREE.Matrix4());
 _zeroMat4.makeScale(0, 0, 0);
-const [_tmpQuat, _normMat3, _tmpColor] = [new THREE.Quaternion(), new THREE.Matrix3(), new THREE.Color()];
+const [_tmpQuat, _normMat3, _tmpColor] = [
+  /* @__PURE__ */ new THREE.Quaternion(),
+  /* @__PURE__ */ new THREE.Matrix3(),
+  /* @__PURE__ */ new THREE.Color(),
+];
 
 const packS8 = (v) => Math.max(-127, Math.min(127, Math.round(v * 127)));
 const packU8 = (v) => Math.max(0, Math.min(255, Math.round(clamp(v, 0, 1) * 255)));
 
+/**
+ * Counts triangles in an indexed or non-indexed `BufferGeometry`.
+ *
+ * @param {THREE.BufferGeometry | null | undefined} g - Geometry to inspect.
+ * @returns {number} Triangle count.
+ */
 export const countTris = (g) =>
   g ? Math.round((g.index ? g.index.count : g.attributes?.position?.count || 0) / 3) : 0;
+
+/**
+ * Creates a hidden, non-culled, manual-matrix reflection proxy `Mesh`.
+ *
+ * @param {THREE.BufferGeometry} g - Merged reflection proxy geometry.
+ * @param {THREE.Material} m - Reflection proxy material.
+ * @returns {THREE.Mesh} Configured proxy mesh.
+ */
 export const makeProxyMesh = (g, m) =>
   Object.assign(new THREE.Mesh(g, m), { visible: false, frustumCulled: false, matrixAutoUpdate: false });
+
+/**
+ * Creates a hidden, non-culled `InstancedMesh` with `count = 0` for reflection proxies.
+ *
+ * @param {THREE.BufferGeometry} g - Proxy geometry.
+ * @param {THREE.Material} m - Reflection proxy material.
+ * @param {number} n - Maximum instance capacity.
+ * @returns {THREE.InstancedMesh} Configured instanced proxy mesh.
+ */
 export const makeProxyInst = (g, m, n) =>
   Object.assign(new THREE.InstancedMesh(g, m, n), { count: 0, visible: false, frustumCulled: false });
 
@@ -84,6 +129,14 @@ function copyReflectionEntryVertices(entry, vOff, positions, normals, colors) {
   }
 }
 
+/**
+ * Traverses `root`, merges all opaque reflection-eligible meshes into a compact `BufferGeometry`
+ * with Float32 positions, packed Int8 normals, and Uint8 `aReflColor` (including emissive lift).
+ *
+ * @param {THREE.Object3D | null} root - Template or rig root object.
+ * @param {{ skipMaterials?: Set<THREE.Material> | null, defaultColor?: number }} [opts={}] - Material filter and fallback color hex.
+ * @returns {THREE.BufferGeometry | null} Merged reflection geometry or `null` if no opaque vertices exist.
+ */
 export function buildMergedReflectionGeometry(root, { skipMaterials = null, defaultColor = 0x7e8a9a } = {}) {
   if (!root) return null;
   root.updateMatrixWorld(true);
@@ -117,6 +170,14 @@ export function buildMergedReflectionGeometry(root, { skipMaterials = null, defa
   return geo;
 }
 
+/**
+ * Converts a low-poly boss/enemy proxy geometry into reflection-shader format (`Int8` normals, `Uint8` `aReflColor`)
+ * and disposes `srcGeo`.
+ *
+ * @param {THREE.BufferGeometry} srcGeo - Source proxy geometry (disposed after packing).
+ * @param {number} hexColor - Uniform proxy base color hex.
+ * @returns {THREE.BufferGeometry} Packed proxy geometry.
+ */
 export function decorateLowPolyProxyGeometry(srcGeo, hexColor) {
   srcGeo.computeVertexNormals();
   const [pos, srcNorm] = [srcGeo.attributes.position, srcGeo.attributes.normal];
@@ -156,7 +217,7 @@ function commitInstanceRange(inst, count, zeroOnEmpty = false) {
 
 function isSlotInReflectionRange(slot, phase, scrolling, thirdCam) {
   if (!slot?.mesh || slot.approachCleared || slot.kind === 'waterfall') return false;
-  if (slot.kind === 'junglebank' && Math.abs(slot.currPos?.x ?? 0) > 42) return false;
+  if (slot.kind === 'junglebank' && Math.abs(slot.currPos?.x ?? 0) > JUNGLE_BANK_SKIP_HALF_X_M) return false;
   if (phase === 1 || scrolling) {
     const z = slot.currPos?.z ?? slot.mesh.position.z;
     return z > EXTENDED_SCENERY_MIN_Z && z < (thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z);
@@ -180,6 +241,14 @@ function syncSectorBatchInstances(batch, phase, scrolling, thirdCam) {
   return commitInstanceRange(batch.inst, count, true);
 }
 
+/**
+ * Syncs instanced proxy matrices for Sector 3 Boa head and above-water spine segments.
+ *
+ * @param {any} boa - Boa boss rig containing `root`, `headGroup`, and `spineSegments`.
+ * @param {THREE.InstancedMesh} inst - Target Boa proxy `InstancedMesh`.
+ * @param {number} waterY - Active water plane elevation in meters (`m`).
+ * @returns {number} Active proxy instance count.
+ */
 export function syncBoaReflInstances(boa, inst, waterY) {
   if (!boa?.root?.visible) return commitInstanceRange(inst, 0);
   boa.root.updateWorldMatrix(true, false, true);
@@ -200,6 +269,14 @@ export function syncBoaReflInstances(boa, inst, waterY) {
   return commitInstanceRange(inst, count);
 }
 
+/**
+ * Syncs instanced proxy matrices for visible enemies within reflection elevation and Z bounds (`m`).
+ *
+ * @param {any} arenas - Arena manager holding `enemyPoolList`.
+ * @param {THREE.InstancedMesh} inst - Target enemy proxy `InstancedMesh`.
+ * @param {number} waterY - Active water plane elevation in meters (`m`).
+ * @returns {number} Active enemy proxy instance count.
+ */
 export function syncEnemyReflInstances(arenas, inst, waterY) {
   const pools = arenas?.enemyPoolList;
   if (!pools) return commitInstanceRange(inst, 0);
@@ -209,7 +286,14 @@ export function syncEnemyReflInstances(arenas, inst, waterY) {
     for (let i = 0; i < pool.activeCount && count < MAX_ENEMY_REFL_SLOTS; i++) {
       const e = pool.slots[pool.activeIndices[i]];
       const p = e?.mesh?.position;
-      if (!e?.mesh?.visible || p.y < waterY - 0.5 || p.y > waterY + 28 || p.z < -190 || p.z > 28) continue;
+      if (
+        !e?.mesh?.visible ||
+        p.y < waterY - 0.5 ||
+        p.y > waterY + ENEMY_REFL_MAX_HEIGHT_M ||
+        p.z < ENEMY_REFL_MIN_Z_M ||
+        p.z > ENEMY_REFL_MAX_Z_M
+      )
+        continue;
       e.mesh.updateMatrix();
       inst.setMatrixAt(count++, e.mesh.matrix);
     }
@@ -217,6 +301,13 @@ export function syncEnemyReflInstances(arenas, inst, waterY) {
   return commitInstanceRange(inst, count);
 }
 
+/**
+ * Updates all instanced scenery batches and extra static proxy meshes for a sector reflection record.
+ *
+ * @param {any} rec - Built sector reflection record.
+ * @param {any} state - Simulation state (`fsm`, `bossApproachActive`, `debugThirdCamActive`).
+ * @returns {{ drawCalls: number, triangles: number }} Estimated draw calls and triangle count.
+ */
 export function syncSectorReflProxies(rec, state) {
   let [drawCalls, triangles] = [0, 0];
   if (!rec) return { drawCalls, triangles };
@@ -244,8 +335,15 @@ export function syncSectorReflProxies(rec, state) {
   return { drawCalls, triangles };
 }
 
+/**
+ * Builds the 920x920 m attribute-stripped water floor mesh used by the ship reflection cubemap pass (`renderOrder = -5`).
+ *
+ * @param {THREE.ShaderMaterial | null} skyMat - Shared sky material providing biome mix uniforms.
+ * @param {Record<string, THREE.IUniform>} pu - Proxy lighting/fog uniforms.
+ * @returns {{ mesh: THREE.Mesh, geo: THREE.PlaneGeometry, mat: THREE.ShaderMaterial }} Water floor mesh and resources.
+ */
 export function createShipWaterFloorMesh(skyMat, pu) {
-  const geo = new THREE.PlaneGeometry(920, 920);
+  const geo = new THREE.PlaneGeometry(REFLECTION_FLOOR_SIZE_M, REFLECTION_FLOOR_SIZE_M);
   geo.rotateX(-Math.PI / 2);
   geo.deleteAttribute('uv');
   geo.deleteAttribute('normal');
@@ -274,6 +372,14 @@ export function createShipWaterFloorMesh(skyMat, pu) {
   return { mesh, geo, mat };
 }
 
+/**
+ * Allocates shared proxy material, sky sphere (`renderOrder = -10`), water floor, boss proxies, and enemy proxies
+ * inside `reflectionScene`.
+ *
+ * @param {THREE.ShaderMaterial | null} skyMat - Optional sky dome material.
+ * @param {THREE.Scene} reflectionScene - Dedicated offscreen reflection scene.
+ * @returns {Record<string, any>} Static reflection scene assets and triangle counts.
+ */
 export function createReflectionStaticAssets(skyMat, reflectionScene) {
   const proxyUniforms = {
     uWaterY: { value: 0.0 },
@@ -290,7 +396,7 @@ export function createReflectionStaticAssets(skyMat, reflectionScene) {
   });
   let reflSkyMesh = null;
   if (skyMat) {
-    const g = new THREE.SphereGeometry(460, 16, 10);
+    const g = new THREE.SphereGeometry(REFLECTION_SKY_RADIUS_M, 16, 10);
     g.deleteAttribute('uv');
     g.deleteAttribute('normal');
     reflSkyMesh = Object.assign(new THREE.Mesh(g, skyMat), {
@@ -335,6 +441,13 @@ export function createReflectionStaticAssets(skyMat, reflectionScene) {
   };
 }
 
+/**
+ * Lazily compiles merged instanced batches and static extra meshes for a registered sector record.
+ *
+ * @param {any} rec - Mutable sector reflection record (`built` flag updated in place).
+ * @param {THREE.Material} proxyMat - Shared reflection proxy material.
+ * @returns {void}
+ */
 export function buildSectorReflRecord(rec, proxyMat) {
   if (!rec || rec.built) return;
   for (const src of rec.sceneryList?.shadowBatches || []) {
@@ -370,6 +483,13 @@ const syncMatrixTarget = (mesh, src) => {
   mesh.visible = true;
 };
 
+/**
+ * Updates active boss and enemy proxy meshes/instances for the current sector and returns draw/triangle counts.
+ *
+ * @param {Record<string, any>} assets - Reflection static assets returned by `createReflectionStaticAssets`.
+ * @param {{ level: number, arenas: any, boss: any, canyonBoss: any, boaBoss: any, waterY: number }} args - Frame entities and water elevation (`m`).
+ * @returns {{ drawCalls: number, triangles: number }} Dynamic proxy draw/triangle counts.
+ */
 export function syncDynamicReflProxies(assets, args) {
   const { level, arenas, boss, canyonBoss, boaBoss, waterY } = args;
   const { reflSkyMesh, ironMesh, goliathMesh, boaInst, enemyInst, ironTris, goliathTris, boaSegTris, enemyTris } =

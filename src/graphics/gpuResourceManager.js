@@ -1,4 +1,25 @@
 // @ts-check
+/**
+ * @typedef {Object} GpuTagOptions
+ * @property {string} [owner='unknown']
+ * @property {string} [scope='global']
+ * @property {string | null} [label=null]
+ */
+
+/**
+ * @typedef {Object} BasicMaterialAttrWaste
+ * @property {import('three').BufferGeometry} geo
+ * @property {boolean} dropNormal
+ * @property {boolean} dropUv
+ * @property {number} normalBytes - Unused normal attribute buffer size in bytes.
+ * @property {number} uvBytes - Unused UV attribute buffer size in bytes.
+ */
+
+/**
+ * Safely disposes a Three.js GPU resource and any attached `depthTexture`.
+ * @param {any} resource
+ * @returns {boolean} True when `.dispose()` was invoked.
+ */
 function safeDispose(resource) {
   if (!resource) return false;
   resource.depthTexture?.dispose?.();
@@ -7,33 +28,57 @@ function safeDispose(resource) {
   return true;
 }
 
+/**
+ * Attaches `gpuOwner`, `gpuScope`, and an optional fallback `.name` to a Three.js GPU resource `userData`.
+ * @template T
+ * @param {T} resource
+ * @param {GpuTagOptions} [opts]
+ * @returns {T}
+ */
 export function tagGpuResource(resource, { owner = 'unknown', scope = 'global', label = null } = {}) {
   if (!resource || typeof resource !== 'object') return resource;
-  if (!resource.userData || typeof resource.userData !== 'object') resource.userData = {};
-  resource.userData.gpuOwner = owner;
-  resource.userData.gpuScope = scope;
-  if (label && !resource.name) resource.name = label;
+  const r = /** @type {any} */ (resource);
+  if (!r.userData || typeof r.userData !== 'object') r.userData = {};
+  r.userData.gpuOwner = owner;
+  r.userData.gpuScope = scope;
+  if (label && !r.name) r.name = label;
   return resource;
 }
 
+/**
+ * Traverses a Three.js scene graph and maps each `BufferGeometry` to the `Set` of materials bound to it.
+ * @param {import('three').Object3D | null | undefined} root
+ * @returns {Map<import('three').BufferGeometry, Set<import('three').Material>>}
+ */
 export function collectGeometryMaterialMap(root) {
   const geoMats = new Map();
   root?.traverse?.((obj) => {
-    if (!obj.geometry?.attributes || !obj.material) return;
-    let entry = geoMats.get(obj.geometry);
-    if (!entry) geoMats.set(obj.geometry, (entry = new Set()));
-    for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) if (m) entry.add(m);
+    const o = /** @type {any} */ (obj);
+    if (!o.geometry?.attributes || !o.material) return;
+    let entry = geoMats.get(o.geometry);
+    if (!entry) geoMats.set(o.geometry, (entry = new Set()));
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m) entry.add(m);
   });
   return geoMats;
 }
 
+/**
+ * Returns `true` when a material binds any UV-sampled texture slot (`map`, `alphaMap`, `aoMap`, `lightMap`, `specularMap`).
+ * @param {any} mat
+ * @returns {boolean}
+ */
 export const materialNeedsUv = (mat) =>
   Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
 
+/**
+ * Inspects a scene graph for `MeshBasicMaterial`-only geometries that carry unused `normal` or `uv` attributes.
+ * @param {import('three').Object3D | null | undefined} root
+ * @returns {BasicMaterialAttrWaste[]}
+ */
 export function inspectBasicMaterialAttrWaste(root) {
   const items = [];
   for (const [geo, matSet] of collectGeometryMaterialMap(root).entries()) {
-    const mats = [...matSet];
+    const mats = /** @type {any[]} */ ([...matSet]);
     if (!mats.length || !mats.every((m) => m.isMeshBasicMaterial)) continue;
     const dropNormal = !mats.some((m) => Boolean(m.envMap)) && Boolean(geo.attributes.normal);
     const dropUv = !mats.some(materialNeedsUv) && Boolean(geo.attributes.uv);
@@ -49,6 +94,11 @@ export function inspectBasicMaterialAttrWaste(root) {
   return items;
 }
 
+/**
+ * Deletes unused `normal` and `uv` vertex attributes on `MeshBasicMaterial`-only geometries under `root`.
+ * @param {import('three').Object3D | null | undefined} root
+ * @returns {{ strippedGeos: number, freedBytes: number }} Count of trimmed geometries and reclaimed bytes.
+ */
 export function stripUnusedBasicAttributes(root) {
   const waste = inspectBasicMaterialAttrWaste(root);
   let freedBytes = 0;
@@ -65,6 +115,10 @@ export function stripUnusedBasicAttributes(root) {
   return { strippedGeos: waste.length, freedBytes };
 }
 
+/**
+ * Creates a centralized GPU resource registry tracking scoped disposables, render targets, pass scenes,
+ * and shared materials for VRAM governance and deterministic scope teardown (`disposeScope('all')`).
+ */
 export function createGpuResourceManager() {
   const rtProviders = new Map();
   const staticRts = new Map();

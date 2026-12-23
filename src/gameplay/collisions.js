@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Player projectile collision resolution against enemies and boss sub-parts.
+ * @module gameplay/collisions
+ */
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
@@ -5,6 +10,18 @@ import { getStateCaps } from '../core/gameFsm.js';
 import { COMBAT_HITBOX } from '../physics/geometry.js';
 import { HIT_ZONE_ROLE } from '../physics/enemyHitboxes.js';
 import { ENEMY_DEATH_MODE, applyEnemyPartHit, resolveEnemyDeathMode } from './enemyDamage.js';
+
+/** Score awards for destroying boss sub-assemblies. */
+const SCORE_SHIELD_GEN = 1200;
+const SCORE_BARBETTE = 600;
+/** Reticle hit-marker and entity hit-flash durations in seconds. */
+const RETICLE_HIT_FLASH_SEC = 0.11;
+const RETICLE_ARMOR_FLASH_SEC = 0.12;
+const PART_HIT_FLASH_SEC = 0.09;
+const WEAKPOINT_HIT_FLASH_SEC = 0.12;
+/** Spatial audio stereo pan normalization width and cap. */
+const PAN_HALF_WIDTH = 18;
+const MAX_AUDIO_PAN = 0.85;
 
 const _vA = new THREE.Vector3();
 const _enemyHit = {
@@ -29,6 +46,20 @@ const _bossHit = {
   hitZ: 0,
 };
 const resolveBossKey = (b) => (b?.isSerpentine ? 'boa' : b?.isAerial ? 'goliath' : 'bastion');
+
+/**
+ * Projectile collision system public API.
+ * @typedef {Object} CollisionSystem
+ * @property {(gen: Record<string, any>) => void} destroyShieldGen
+ * @property {(p: Record<string, any>) => boolean} resolvePlayerHitEnemies
+ * @property {(p: Record<string, any>) => boolean} resolvePlayerHitBoss
+ */
+
+/**
+ * Creates the collision resolver handling enemy hits, part shearing, and boss phase A/B impacts.
+ * @param {Record<string, any>} cfg Collision dependencies (`state`, `kin`, `arenas`, `physicsEngine`, `getActiveBoss`, `outbox`, callbacks).
+ * @returns {CollisionSystem}
+ */
 export function createCollisionSystem(cfg) {
   const { state, kin, arenas, physicsEngine, getActiveBoss, outbox, spawnFireball, triggerBossVictory } = cfg;
   const { spawnRicochet = null, spawnShearedEnemyParts = null, spawnBossSubpartDebris = null } = cfg;
@@ -38,7 +69,7 @@ export function createCollisionSystem(cfg) {
     outbox.emit(
       SIM_EVENT.AUDIO_HIT,
       h,
-      clamp((pos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      clamp((pos.x - kin.shipPos.x) / PAN_HALF_WIDTH, -MAX_AUDIO_PAN, MAX_AUDIO_PAN),
       pos.distanceTo(kin.shipPos)
     );
   function destroyShieldGen(gen) {
@@ -48,8 +79,8 @@ export function createCollisionSystem(cfg) {
     gen.group.getWorldPosition(_vA);
     spawnFireball(_vA, 2.2, true);
     spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
-    state.score += 1200;
-    outbox.emit(SIM_EVENT.SCORE_POP, 1200, _vA.x, _vA.y, _vA.z);
+    state.score += SCORE_SHIELD_GEN;
+    outbox.emit(SIM_EVENT.SCORE_POP, SCORE_SHIELD_GEN, _vA.x, _vA.y, _vA.z);
     if (state.runStats) state.runStats.gensDestroyed++;
     let rem = 0;
     for (let i = 0; i < b.shieldGens.length; i++) if (b.shieldGens[i].alive) rem++;
@@ -90,13 +121,13 @@ export function createCollisionSystem(cfg) {
   function hitEnemySlot(pool, e, p, hit) {
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
-    state.reticleHitTimer = 0.11;
+    state.reticleHitTimer = RETICLE_HIT_FLASH_SEC;
     state.reticleHitKind = 'hit';
     if (e.hp <= 0) return killEnemySlot(pool, e, p, hit);
     const sheared = applyEnemyPartHit(e, hit?.partId, dmg);
     if (sheared.length > 0 && spawnShearedEnemyParts) spawnShearedEnemyParts(e, sheared);
     const isWeak = hit?.role === HIT_ZONE_ROLE.WEAKPOINT;
-    e.hitFlash = isWeak ? 0.12 : 0.09;
+    e.hitFlash = isWeak ? WEAKPOINT_HIT_FLASH_SEC : PART_HIT_FLASH_SEC;
     emitSpatialHit(isWeak || e.kind === 'frigate' ? 1 : 0, e.currPos);
     _vA.set(hit ? hit.hitX : p.currPos.x, hit ? hit.hitY : p.currPos.y, hit ? hit.hitZ : p.currPos.z);
     spawnFireball(_vA, isWeak ? 0.65 : hit?.role === HIT_ZONE_ROLE.LIMB ? 0.34 : 0.45, false);
@@ -120,7 +151,7 @@ export function createCollisionSystem(cfg) {
     return false;
   }
   function markBossPartHit(hitPos, fbSc, spatial) {
-    state.reticleHitTimer = 0.11;
+    state.reticleHitTimer = RETICLE_HIT_FLASH_SEC;
     state.reticleHitKind = 'hit';
     if (spatial) emitSpatialHit(1, hitPos);
     else outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
@@ -128,14 +159,14 @@ export function createCollisionSystem(cfg) {
   }
   function applyBossBarbetteHit(bar, p, hitPos) {
     bar.hp -= p.damage;
-    bar.hitFlash = 0.09;
+    bar.hitFlash = PART_HIT_FLASH_SEC;
     markBossPartHit(hitPos, 0.5, true);
     if (bar.hp > 0) return;
     bar.alive = bar.group.visible = false;
-    state.score += 600;
+    state.score += SCORE_BARBETTE;
     if (state.runStats) state.runStats.barbettesDestroyed++;
     bar.group.getWorldPosition(_vA);
-    outbox.emit(SIM_EVENT.SCORE_POP, 600, _vA.x, _vA.y, _vA.z);
+    outbox.emit(SIM_EVENT.SCORE_POP, SCORE_BARBETTE, _vA.x, _vA.y, _vA.z);
     spawnFireball(_vA, 1.6, false);
     spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
   }
@@ -148,19 +179,19 @@ export function createCollisionSystem(cfg) {
     if (_bossHit.kind === 'shield_gen') {
       const g = _bossHit.targetRef;
       g.hp -= p.damage;
-      g.hitFlash = 0.09;
+      g.hitFlash = PART_HIT_FLASH_SEC;
       markBossPartHit(_vA, 0.55, true);
       if (g.hp <= 0) destroyShieldGen(g);
     } else if (_bossHit.kind === 'barbette') applyBossBarbetteHit(_bossHit.targetRef, p, _vA);
     else if (_bossHit.kind === 'core') {
       b.coreHp -= p.damage;
-      b.coreHitFlash = 0.09;
+      b.coreHitFlash = PART_HIT_FLASH_SEC;
       markBossPartHit(_vA, 0.7, false);
       if (b.coreHp <= 0) (spawnBossSubpartDebris?.(_vA, 'core', resolveBossKey(b)), triggerBossVictory());
     } else {
-      state.reticleHitTimer = 0.12;
+      state.reticleHitTimer = RETICLE_ARMOR_FLASH_SEC;
       state.reticleHitKind = 'armor';
-      const pan = clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85);
+      const pan = clamp((_vA.x - kin.shipPos.x) / PAN_HALF_WIDTH, -MAX_AUDIO_PAN, MAX_AUDIO_PAN);
       outbox.emit(SIM_EVENT.AUDIO_ARMOR_RICOCHET, pan, _vA.distanceTo(kin.shipPos));
       spawnRicochet?.(_vA);
     }

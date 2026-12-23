@@ -1,4 +1,8 @@
+// @ts-check
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
+
+/** Minimum tick count heuristic indicating a full 3-sector campaign IBR2 replay (60s at 60 Hz). */
+const CAMPAIGN_FULL_MIN_TICKS = 3600;
 
 function readTimeline(kind, replay, replayRecorder, state) {
   const isIbr2 = kind === 'ibr2';
@@ -13,9 +17,12 @@ function readTimeline(kind, replay, replayRecorder, state) {
     checkpoints: cps,
   };
   if (isIbr2) {
-    const maxCpLvl = cps.reduce((m, c) => (c.level > m ? c.level : m), startLvl);
+    const maxCpLvl = cps.reduce(
+      (/** @type {number} */ m, /** @type {any} */ c) => (c.level > m ? c.level : m),
+      startLvl
+    );
     return Object.assign(base, {
-      maxLevel: st.totalTicks >= 3600 ? 3 : Math.max(maxCpLvl, state.level || startLvl),
+      maxLevel: st.totalTicks >= CAMPAIGN_FULL_MIN_TICKS ? 3 : Math.max(maxCpLvl, state.level || startLvl),
       ended: Boolean(st.ended || st.mode === 'replay_done'),
       canExportIbr2: Boolean(st.totalTicks > 0),
       simCompat: st.simCompat || null,
@@ -28,6 +35,14 @@ function readTimeline(kind, replay, replayRecorder, state) {
   });
 }
 
+/**
+ * Creates a unified replay transport adapter for the bottom `replayBar` UI,
+ * delegating timeline reads, play/pause, restart, seek, and `.ibr2` import/export
+ * to either `replayRecorder` (`'ibr2'`) or `replayController` (`'json'`).
+ *
+ * @param {Record<string, any>} cfg Adapter configuration (`initialKind`, `replay`, `replayRecorder`, `state`, `sessionFsm`, `photo`, `onExitPhoto`).
+ * @returns {Record<string, any>} Replay bar controller adapter.
+ */
 export function createReplayBarAdapter({
   initialKind,
   replay,
@@ -42,11 +57,11 @@ export function createReplayBarAdapter({
     onExitPhoto?.(),
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false })
   );
-  const seekToTick = (tick, opts) => (
+  const seekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
     exitPhoto(),
     kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
   );
-  const seekToSector = (lvl, opts) => (
+  const seekToSector = (/** @type {number} */ lvl, /** @type {Record<string, any>} */ opts) => (
     exitPhoto(),
     kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts)
   );
@@ -54,9 +69,9 @@ export function createReplayBarAdapter({
     exitPhoto(),
     (state.debugClockPaused = false),
     sessionFsm?.dispatch?.(SESSION_EVENT.RESTART_REPLAY),
-    seekToTick(0)
+    seekToTick(0, undefined)
   );
-  const setPaused = (paused) => {
+  const setPaused = (/** @type {boolean} */ paused) => {
     if (!sessionFsm) return;
     if (paused) return void sessionFsm.dispatch(SESSION_EVENT.PAUSE);
     if (sessionFsm.getState() === SESSION_STATE.REPLAY_ENDED) return void restart();
@@ -75,7 +90,7 @@ export function createReplayBarAdapter({
       const bytes = await replayRecorder.exportCompressed().catch(() => replayRecorder.exportBinary());
       return { bytes, filename: `iron-bastion-${st.seed || 0}-${st.totalTicks || 0}t.ibr2` };
     },
-    importIbr2: async (bytes) => {
+    importIbr2: async (/** @type {any} */ bytes) => {
       const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
       exitPhoto();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
@@ -85,6 +100,13 @@ export function createReplayBarAdapter({
   };
 }
 
+/**
+ * Creates user-facing replay session actions wired to UI modals, end screen, and cloud client
+ * (`watchLastReplay`, `saveReplayIbr2`, `importReplayBytes`, `playCloudReplay`, `downloadCloudReplay`, `exitReplay`).
+ *
+ * @param {Record<string, any>} cfg State, session FSM, audio, UI shell, and lazy getters.
+ * @returns {Record<string, any>} Replay session actions controller.
+ */
 export function createReplaySessionActions(cfg) {
   const { state, sessionFsm = null, audio, uiShell, photo = null, getReplay, getReplayRecorder } = cfg;
   const { getReplayCloud = () => null, getAppController, getLoopRef, mountReplayBar, disposeReplayBar } = cfg;

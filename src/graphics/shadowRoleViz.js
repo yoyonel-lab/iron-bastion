@@ -9,10 +9,13 @@ const ROLE_ROWS = [
   ['receiver_only', 'Receiver Seul', 0x06b6d4, '#06b6d4'],
   ['none', 'Hors Ombres', 0x475569, '#64748b'],
 ];
+/** Frozen lookup of shadow participation role metadata (`id`, UI `label`, hex color, CSS color). */
 export const SHADOW_ROLE_DEFS = Object.freeze(
   Object.fromEntries(ROLE_ROWS.map(([id, label, hex, css]) => [id, Object.freeze({ id, label, hex, css })]))
 );
+/** Canonical display order of shadow role identifiers. */
 export const SHADOW_ROLE_ORDER = Object.freeze(ROLE_ROWS.map((r) => r[0]));
+/** Uniform enum values for `uStaticShadowDebugOpt.w` (`0=off`, `1=all`, `2=occluders`, `3=receivers`). */
 export const ROLE_VIEW_MODE_UNIFORM = Object.freeze({ off: 0, all: 1, occluders: 2, receivers: 3 });
 
 const mkShadedMat = (hex, em = 0.42) => {
@@ -119,6 +122,18 @@ function buildContactAoSummary(contactAo) {
   return Object.assign(out, { enemies: st.enemyCount || 0, bosses: st.bossCount || 0 });
 }
 
+/**
+ * Creates the shadow participation role visualizer for the F6 Shadow Inspector.
+ * Temporarily swaps mesh materials to role-coded debug shaders during overlay renders and computes
+ * per-role draw call / instance / triangle participation reports without mutating scene state on exit.
+ * @param {Record<string, any>} cfg - Scene, shadow systems, actor registries, and state references.
+ * @returns {{
+ *   applyOverrides: (mode: 'off' | 'all' | 'occluders' | 'receivers') => void,
+ *   restoreOverrides: () => void,
+ *   computeParticipationReport: () => Record<string, any>,
+ *   dispose: () => void,
+ * }}
+ */
 export function createShadowRoleVisualizer(cfg) {
   const {
     scene,

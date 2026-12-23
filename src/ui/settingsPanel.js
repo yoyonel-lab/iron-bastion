@@ -1,3 +1,4 @@
+// @ts-check
 import { blurActiveControl } from '../core/keyBindings.js';
 import { deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settingsSpecs.js';
 import { CMD } from '../core/commandBus.js';
@@ -11,7 +12,10 @@ import {
   syncShipColorControls,
 } from './settingsWidgets.js';
 
+/** Re-exported declarative schema and DOM mounter for `uiWiring.js` and tests. */
 export { SETTINGS_SECTIONS, mountSettingsDom };
+
+const HUD_TEXT_SHADOW_THRESHOLD = 0.78;
 
 const parseSettingValue = (raw, type) =>
   type === 'int'
@@ -49,7 +53,7 @@ function syncUiThemeVars(settings) {
       ['--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px'],
       ['--ui-blur', blurOn ? '10px' : '0px'],
       ['--ui-scale', String(sanitizeUiScale(settings.uiScale))],
-      ['--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none'],
+      ['--hud-text-shadow', hudOp < HUD_TEXT_SHADOW_THRESHOLD ? HUD_TRANSLUCENT_SHADOW : 'none'],
     ];
     for (const [k, v] of props) rs.setProperty(k, v);
   }
@@ -58,15 +62,15 @@ function syncUiThemeVars(settings) {
 }
 
 function syncGroupsAndToggles(settings) {
-  for (const grp of document.querySelectorAll('[data-setting]')) {
+  for (const grp of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting]'))) {
     const curVal = String(settings[grp.dataset.setting]);
-    for (const btn of grp.querySelectorAll('button[data-val]')) {
+    for (const btn of /** @type {Iterable<HTMLElement>} */ (grp.querySelectorAll('button[data-val]'))) {
       const on = btn.dataset.val === curVal;
       btn.classList.toggle('on', on);
       btn.setAttribute?.('aria-pressed', String(on));
     }
   }
-  for (const btn of document.querySelectorAll('[data-setting-bool]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting-bool]'))) {
     const on = settings[btn.dataset.settingBool] !== false;
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-checked', String(on));
@@ -77,7 +81,7 @@ function syncGroupsAndToggles(settings) {
     giTog.classList.toggle('on', on);
     giTog.setAttribute?.('aria-checked', String(on));
   }
-  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.livery-btn[data-livery]'))) {
     const on = btn.dataset.livery === settings.shipLivery;
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-pressed', String(on));
@@ -89,7 +93,7 @@ function bindDeclarativeControls(settingsStore, announcer) {
   const say = (label, value) => announcer?.announce?.(`${label}: ${value}`);
   for (const [slug, key, fmt, flags] of SLIDER_DEFS) {
     document.getElementById(`set-${slug}`)?.addEventListener('input', (e) => {
-      const val = Number.parseFloat(e.target.value);
+      const val = Number.parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
       settingsStore.patch(
         { [key]: val },
         { markCustom: flags.includes('c'), markThemeCustom: flags.includes('t') }
@@ -99,15 +103,15 @@ function bindDeclarativeControls(settingsStore, announcer) {
   }
   for (const [slug, key, fmt, flags] of SELECT_DEFS) {
     document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
-      const val = Number.parseInt(e.target.value, 10);
+      const val = Number.parseInt(/** @type {HTMLSelectElement} */ (e.target).value, 10);
       settingsStore.patch({ [key]: val }, { markCustom: flags.includes('c') });
       say(getControlLabel(`set-${slug}`, key), fmt(val));
     });
   }
-  for (const grp of document.querySelectorAll('[data-setting]')) {
+  for (const grp of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting]'))) {
     const { setting: key, type, custom, rebuild } = grp.dataset;
     const grpLabel = grp.getAttribute?.('aria-label') || key;
-    for (const btn of grp.querySelectorAll('button[data-val]')) {
+    for (const btn of /** @type {Iterable<HTMLElement>} */ (grp.querySelectorAll('button[data-val]'))) {
       btn.addEventListener('click', () => {
         if (type === 'theme') settingsStore.applyThemePreset(btn.dataset.val);
         else
@@ -119,7 +123,7 @@ function bindDeclarativeControls(settingsStore, announcer) {
       });
     }
   }
-  for (const btn of document.querySelectorAll('[data-setting-bool]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting-bool]'))) {
     const { settingBool: key, custom, themeCustom } = btn.dataset;
     btn.addEventListener('click', () => {
       const next = settingsStore.get()[key] === false;
@@ -135,7 +139,29 @@ function bindDeclarativeControls(settingsStore, announcer) {
   return bindShipControls(settingsStore, say);
 }
 
-/** Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer. */
+/**
+ * Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer.
+ * @param {object} opts Controller dependencies.
+ * @param {any} opts.settingsStore Reactive settings store.
+ * @param {any} [opts.commandBus=null] Command bus for developer inspector actions.
+ * @param {((on: boolean) => void)|null} [opts.setAoDebug=null] AO debug view setter.
+ * @param {() => boolean} [opts.getAoDebug] AO debug view getter.
+ * @param {((mode: number) => void)|null} [opts.setWaterDebug=null] Water debug mode setter.
+ * @param {() => number} [opts.getWaterDebug] Water debug mode getter.
+ * @param {((mode: number) => void)|null} [opts.setShipReflDebug=null] Ship reflection debug mode setter.
+ * @param {() => number} [opts.getShipReflDebug] Ship reflection debug mode getter.
+ * @param {((mode: number) => void)|null} [opts.setCloudDebug=null] Cloud debug mode setter.
+ * @param {() => number} [opts.getCloudDebug] Cloud debug mode getter.
+ * @param {((mode: number) => void)|null} [opts.setAaDebug=null] Anti-aliasing debug mode setter.
+ * @param {() => number} [opts.getAaDebug] Anti-aliasing debug mode getter.
+ * @param {((on: boolean) => void)|null} [opts.setWireframe=null] Wireframe toggle setter.
+ * @param {() => boolean} [opts.getWireframe] Wireframe toggle getter.
+ * @param {() => any} [opts.getGpuProfile] Detected GPU profile getter.
+ * @param {() => number|null} [opts.getEffectiveMsaa] Active MSAA sample count getter.
+ * @param {() => string} [opts.getBloomMode] Active bloom resolution label getter.
+ * @param {(() => void)|null} [opts.onSettingsOpen=null] Callback when settings drawer opens without PauseMenu.
+ * @returns {object} Settings and profiler UI controller API.
+ */
 export function initSettingsAndProfiler({
   settingsStore,
   commandBus = null,
@@ -166,6 +192,7 @@ export function initSettingsAndProfiler({
   let settingsOpen = false;
   let pauseMenu = null;
 
+  /** @type {ReadonlyArray<[string, () => number, (v: string) => void, string[]]>} */
   const debugSelects = [
     ['ao-debug', () => (getAoDebug() ? 1 : 0), (v) => setAoDebug?.(v === '1'), ['Off', 'Debug']],
     [
@@ -209,7 +236,7 @@ export function initSettingsAndProfiler({
     drawer?.classList?.toggle('open', settingsOpen);
     if (settingsOpen) {
       if (!prev) onSettingsOpen?.();
-      drawer?.querySelector?.('.preset-btn, input, select')?.focus?.();
+      /** @type {HTMLElement|null} */ (drawer?.querySelector?.('.preset-btn, input, select'))?.focus?.();
     } else {
       blurActiveControl();
     }
@@ -238,7 +265,7 @@ export function initSettingsAndProfiler({
       getEffectiveMsaa?.() ?? null,
       getBloomMode?.() ?? ''
     );
-    for (const b of document.querySelectorAll('.preset-btn')) {
+    for (const b of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.preset-btn'))) {
       const on = b.dataset.preset === settings.preset;
       b.classList.toggle('active', on);
       b.classList.toggle('on', on);
@@ -265,7 +292,7 @@ export function initSettingsAndProfiler({
     const gp = getGpuProfile?.();
     if (gp) settingsStore.applyGpuProfileDefaults(gp);
   });
-  for (const btn of document.querySelectorAll('.preset-btn')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.preset-btn'))) {
     btn.addEventListener('click', () => {
       settingsStore.applyPreset(btn.dataset.preset);
       announcer.announce(`Quality Preset: ${btn.textContent?.trim() || btn.dataset.preset}`);
@@ -273,9 +300,10 @@ export function initSettingsAndProfiler({
   }
   for (const [slug, , set, labels] of debugSelects) {
     document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
-      set(e.target.value);
+      const val = /** @type {HTMLSelectElement} */ (e.target).value;
+      set(val);
       syncSettingsUI();
-      announcer.announce(`${getControlLabel(`set-${slug}`, slug)}: ${labels[Number(e.target.value)] || 'Off'}`);
+      announcer.announce(`${getControlLabel(`set-${slug}`, slug)}: ${labels[Number(val)] || 'Off'}`);
     });
   }
 
@@ -283,6 +311,7 @@ export function initSettingsAndProfiler({
   settingsStore.subscribe('all', syncSettingsUI);
   syncSettingsUI();
 
+  /** @type {any} */
   const api = {
     toggleProfiler,
     toggleSettings,
@@ -304,7 +333,7 @@ export function initSettingsAndProfiler({
       container: document.getElementById('ship-preview-wrap'),
     }),
     bindShipPreviewControls: (onCamPreset) => {
-      const btns = document.querySelectorAll('.ship-cam-btn[data-cam]');
+      const btns = /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.ship-cam-btn[data-cam]'));
       for (const btn of btns) {
         btn.addEventListener('click', () => {
           for (const b of btns) b.classList.toggle('on', b === btn);
@@ -315,6 +344,7 @@ export function initSettingsAndProfiler({
   };
 
   const dispatchOr = (cmd, fb) => (commandBus?.hasHandler?.(cmd) ? commandBus.dispatch(cmd) : fb());
+  /** @type {ReadonlyArray<[string, number, () => void, boolean]>} */
   const dbgBtns = [
     ['btn-dbg-profiler', CMD.DEBUG_TOGGLE_PROFILER, () => toggleProfiler(), false],
     ['btn-dbg-st4d', CMD.DEBUG_TOGGLE_ST4D, () => api.toggleSt4dDebug?.(), false],

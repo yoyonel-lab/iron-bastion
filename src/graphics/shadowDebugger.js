@@ -70,6 +70,30 @@ function updateFrustumWire(helper, cam, farCap = null) {
   helper.lines.visible = true;
 }
 
+/**
+ * Creates the lazy-allocated F6 Shadow Debugger & Lixel Inspector controller.
+ * Allocates debug camera (`OrbitControls`), frustum/corridor wireframes, micro-patch raymarch overlay,
+ * depth PiP panels, and participation role visualizer only upon first enable (`setEnabled(true)`).
+ * Preserves scene fog/visibility/camera state when disabled or during Player PiP render passes.
+ * @param {Record<string, any>} cfg - Scene, renderer, player camera, postfx, shadow system, bosses, scenery lists, and state.
+ * @returns {{
+ *   setEnabled: (next: boolean) => boolean,
+ *   toggle: () => boolean,
+ *   isEnabled: () => boolean,
+ *   isAllocated: () => boolean,
+ *   setOption: (key: string, value: any) => void,
+ *   setPhotoSuspend: (suspended: boolean) => void,
+ *   applyCameraPreset: (preset: string) => void,
+ *   getOptions: () => Record<string, any>,
+ *   getState: () => { enabled: boolean, allocated: boolean, useThirdCam: boolean, photoSuspended: boolean, debugOrbitEnabled: boolean },
+ *   getDebugCamera: () => THREE.PerspectiveCamera | null,
+ *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLRenderTarget, role: string }>,
+ *   getParticipationReport: () => Record<string, any> | null,
+ *   update: () => void,
+ *   renderOverlay: (rend: THREE.WebGLRenderer) => void,
+ *   dispose: () => void,
+ * }}
+ */
 export function createShadowDebugger(cfg) {
   const { scene, renderer, playerCamera, postfx, staticShadows, boss, canyonBoss, boaBoss, state } = cfg;
   let [enabled, allocated, photoSuspended, savedFogFar] = [false, false, false, null];

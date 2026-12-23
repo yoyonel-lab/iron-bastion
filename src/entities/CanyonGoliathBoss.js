@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
@@ -23,6 +24,26 @@ import {
   sph,
 } from './loft.js';
 
+/**
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {{
+ *   goliathArmorMat?: THREE.Material,
+ *   canyonBridgeMat: THREE.Material,
+ *   goliathDeckMat?: THREE.Material,
+ *   darkDeckMat: THREE.Material,
+ *   goliathYellowMat?: THREE.Material,
+ *   yellowModuleMat: THREE.Material,
+ *   canyonCliffMat: THREE.Material,
+ *   canyonMesaMat: THREE.Material
+ * }} CanyonGoliathMaterials
+ */
+
+const BOSS_INIT_Z = -60;
+const SHIELD_GEN_MAX_HP = 120;
+const BARBETTE_MAX_HP = 90;
+const CORE_MAX_HP = 280;
+
+/** @type {Array<[number, number]>} */
 const POD_COORDS = [
   [-9.5, 0],
   [9.5, 0],
@@ -31,7 +52,14 @@ const POD_COORDS = [
 ];
 const FIN_ANGLES = [0.25, 0.75, -0.25, -0.75];
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedCanyonGoliathGeos = null;
+
+/**
+ * Returns process-cached UV2-unwrapped geometries (`[hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo]`)
+ * for `s2_boss_canyon_goliath`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getCanyonGoliathBakedAoGeometries() {
   if (cachedCanyonGoliathGeos) return cachedCanyonGoliathGeos;
 
@@ -48,14 +76,17 @@ export function getCanyonGoliathBakedAoGeometries() {
 
   const beamH = box(10.1, 2.2, 3.4);
   const beamV = box(2.2, 18.5, 3.4);
+  /** @type {StaticPartEntry[]} */
   const darkParts = [
     [beamH, [-6.17, 0, 0]],
     [beamH, [6.17, 0, 0]],
     [beamV],
-    ...POD_COORDS.map(([px, py]) => [collarGeo, [px, py, -1.96]]),
+    ...POD_COORDS.map(([px, py]) => /** @type {StaticPartEntry} */ ([collarGeo, [px, py, -1.96]])),
   ];
 
-  const [cliffParts, mRot, mRib] = [[], new THREE.Matrix4(), new THREE.Matrix4()];
+  /** @type {StaticPartEntry[]} */
+  const cliffParts = [];
+  const [mRot, mRib] = [new THREE.Matrix4(), new THREE.Matrix4()];
   for (const k of FIN_ANGLES) {
     const ang = Math.PI * k;
     cliffParts.push([bladeGeo, mRot.makeRotationZ(ang).clone()]);
@@ -91,11 +122,11 @@ function createArmPod(domeMat, sh, x, y) {
   const rotor = addGroup(g, [0, 0, -2.2]);
   addPart(rotor, sh.coreGeo, sh.coreMat);
   addPart(rotor, sh.ringGeo, sh.ringMat);
-  addPart(rotor, sh.outerRingGeo, sh.outerRingMat, null, [Math.PI * 0.22, 0, 0]);
+  addPart(rotor, sh.outerRingGeo, sh.outerRingMat, undefined, [Math.PI * 0.22, 0, 0]);
   freezeStaticMatrices(rotor);
   const dome = addPart(g, sh.domeGeo, domeMat, [0, 0, -2]);
   freezeStaticMatrices(g, [rotor, dome]);
-  return { group: g, rotor, dome, alive: true, hp: 120, maxHp: 120 };
+  return { group: g, rotor, dome, alive: true, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP };
 }
 
 function createBarbetteTurret(m, sh, x, y) {
@@ -107,18 +138,22 @@ function createBarbetteTurret(m, sh, x, y) {
     visible: false,
   });
   freezeStaticMatrices(barrelPivot, [muzzle]);
-  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: 90, fireCooldown: 1.4, recoil: 0 };
+  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: BARBETTE_MAX_HP, fireCooldown: 1.4, recoil: 0 };
 }
 
-/** Level 2 Aerial Fortress Boss "CANYON GOLIATH" hovering above the Red Canyon river. */
+/**
+ * Builds the Level 2 Aerial Fortress Boss `"CANYON GOLIATH"` hovering above the Red Canyon river,
+ * featuring 4 radial arm shield pods, 4 barbettes, diagonal rock-clad fins, and a central beam cannon.
+ * @param {CanyonGoliathMaterials} m
+ */
 export function createCanyonGoliathBoss(m) {
   const armorMat = m.goliathArmorMat || m.canyonBridgeMat;
   const deckMat = m.goliathDeckMat || m.darkDeckMat;
   const yellowMat = m.goliathYellowMat || m.yellowModuleMat;
 
-  const root = Object.assign(addGroup(null, [0, 0, -60]), { visible: false });
+  const root = Object.assign(addGroup(null, [0, 0, BOSS_INIT_Z]), { visible: false });
   const carrierHull = addGroup(root, [0, 9.8, 0]);
-  const hullRig = freezeOne(addGroup(carrierHull, null, [0, Math.PI, 0]));
+  const hullRig = freezeOne(addGroup(carrierHull, undefined, [0, Math.PI, 0]));
 
   const [hullGeo, darkGeo, cliffGeo, mesaGeo, yellowCollarGeo] = getCanyonGoliathBakedAoGeometries();
 
@@ -237,8 +272,8 @@ export function createCanyonGoliathBoss(m) {
     beamOrigin: new THREE.Vector3(),
     beamTarget: new THREE.Vector3(),
     subPhase: 'A',
-    coreHp: 280,
-    coreMaxHp: 280,
+    coreHp: CORE_MAX_HP,
+    coreMaxHp: CORE_MAX_HP,
     coreFireTimer: 0,
     sinkTimer: 0,
     autoHitboxes: BOSS_AUTO_HITBOXES.canyonGoliath,

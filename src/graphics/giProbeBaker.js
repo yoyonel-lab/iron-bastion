@@ -15,6 +15,7 @@ import {
 } from './giBinary.js';
 import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
 
+/** Re-exported GI grid dimensions, LUT size, bake parameters, and sector profiles from `giBinary.js`. */
 export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, GI_BAKE_PARAMS, SECTOR_GI_PROFILES };
 
 /** @type {Record<string, any>} */
@@ -51,6 +52,18 @@ Object.assign(_specBase, {
   pinchDhOffsets: Object.freeze([0, -1.5, -3, -4.5, 1.5]),
   pinchDcxOffsets: Object.freeze([0, -1.5, 1.5, -3, 3]),
 });
+/**
+ * Probe placement, clearance, backface-audit, pinching, and adaptive Z-slicing specification constants.
+ * @type {{
+ *   minClear: number, targetClear: number, blockedDist: number, backfaceThreshold: number,
+ *   nearClearanceMax: number, pinchHalfWMin: number, pinchHalfWMax: number, pinchMinClearBias: number,
+ *   omegaMarginX: number, omegaMarginYMin: number, omegaMarginYMax: number, y2MinGap: number,
+ *   portalHoldMarginZ: number, defaultDeckY: number, defaultSpanX: number, defaultOuterMult: number,
+ *   defaultAxisFollow: number, defaultY0: number, defaultY1Frac: number, defaultUnderDeckMargin: number,
+ *   zBaseW: number, zEdgeSig: number, zEdgeAmp: number, zMidAmp: number, zMaxW: number,
+ *   pinchDhOffsets: readonly number[], pinchDcxOffsets: readonly number[]
+ * }}
+ */
 export const GI_PLACEMENT_SPEC = Object.freeze(
   /** @type {{
    *   minClear: number, targetClear: number, blockedDist: number, backfaceThreshold: number,
@@ -69,6 +82,11 @@ const ESCAPE_OFFSETS = [
   0.707, -0.707, 0.707, -0.707, 0, -0.707, -0.707, 0,
 ];
 
+/**
+ * Generates `count` quasi-uniform unit vectors over the unit sphere using the golden-angle Fibonacci spiral.
+ * @param {number} count - Number of directions to generate.
+ * @returns {Array<[number, number, number]>} Array of `[dx, dy, dz]` unit vectors.
+ */
 export function buildFibonacciSphereDirs(count) {
   const golden = Math.PI * (3 - Math.sqrt(5));
   return Array.from({ length: count }, (_, i) => {
@@ -78,12 +96,26 @@ export function buildFibonacciSphereDirs(count) {
   });
 }
 const [AUDIT_DIRS_24, BAKE_DIRS_32, BAKE_DIRS_64] = [24, 32, 64].map(buildFibonacciSphereDirs);
+
+/**
+ * Computes signed shortest periodic distance `a - b` (`m`) across the `CORRIDOR_SPAN` loop.
+ * @param {number} a - Target Z (`m`).
+ * @param {number} b - Reference Z (`m`).
+ * @returns {number} Signed shortest delta in `[-CORRIDOR_SPAN/2, CORRIDOR_SPAN/2]`.
+ */
 export function periodicDeltaZ(a, b) {
   let d = a - b;
   if (d > CORRIDOR_SPAN * 0.5) d -= CORRIDOR_SPAN;
   else if (d < -CORRIDOR_SPAN * 0.5) d += CORRIDOR_SPAN;
   return d;
 }
+
+/**
+ * Builds `GI_GRID_NZ` (`32`) adaptive Z-slice centers concentrated near portal boundaries via Gaussian density CDF inversion.
+ * @param {Array<{ z: number, halfZ: number }>} portals - Sorted sector portal descriptors.
+ * @param {{ baseW?: number, edgeSig?: number, edgeAmp?: number, midAmp?: number, maxW?: number }} [zCfg={}] - Density weights.
+ * @returns {{ zSlices: Float32Array, cdf: Float64Array }} Slice center Z positions (`m`) and normalized LUT CDF.
+ */
 export function buildAdaptiveZSlices(portals, zCfg = {}) {
   const bins = GI_SLICE_LUT_SIZE;
   const w = new Float32Array(bins).fill(zCfg.baseW ?? S.zBaseW);
@@ -116,6 +148,12 @@ export function buildAdaptiveZSlices(portals, zCfg = {}) {
   }
   return { zSlices: Float32Array.from({ length: GI_GRID_NZ }, (_, iz) => 0.5 * (edges[iz] + edges[iz + 1])), cdf };
 }
+/**
+ * Smoothstep-interpolates corridor centerline `cx`, `deckY`, and `spanX` (`m`) between adjacent portals at canonical `z`.
+ * @param {Array<any>} portals - Sorted portals.
+ * @param {number} z - Canonical corridor Z (`m`).
+ * @returns {{ cx: number, deckY: number, spanX: number }} Interpolated corridor axis dimensions (`m`).
+ */
 export function evalPortalAxis(portals, z) {
   const n = portals.length;
   if (!n) return { cx: 0, deckY: S.defaultDeckY, spanX: S.defaultSpanX };
@@ -138,6 +176,15 @@ export function evalPortalAxis(portals, z) {
     spanX: a.spanX + (b.spanX - a.spanX) * sm,
   };
 }
+/**
+ * Computes the fraction of rays from `(x, y, z)` that hit triangle backfaces (detects probes trapped inside meshes).
+ * @param {any} bvh - Sector triangle BVH.
+ * @param {number} x - World X (`m`).
+ * @param {number} y - World Y (`m`).
+ * @param {number} z - Canonical Z (`m`).
+ * @param {Array<[number, number, number]>} [dirs=AUDIT_DIRS_24] - Unit probe directions.
+ * @returns {number} Backface hit ratio in `[0, 1]`.
+ */
 export function probeBackfaceRatio(bvh, x, y, z, dirs = AUDIT_DIRS_24) {
   let backHits = 0;
   for (const d of dirs) if (raycastBvh(bvh, x, y, z, d[0], d[1], d[2], 32, true)?.backface) backHits++;
@@ -149,6 +196,15 @@ function probeTriClearance(bvh, x, y, z, minClear = 0.35) {
   const bf = dist < 3.5 ? probeBackfaceRatio(bvh, x, y, z, AUDIT_DIRS_24) : 0;
   return { dist, bf, bad: dist < minClear || bf > 0.25, near };
 }
+
+/**
+ * Constructs a single curvilinear Z-slice grid (`cx`, `halfW`, `deckY`, `yLvls`) anchored to nearby portals.
+ * @param {Array<Record<string, any>>} portals - Sorted sector portals.
+ * @param {number} z - Slice Z coordinate (`m`).
+ * @param {Record<string, any>} p - Sector GI profile.
+ * @param {{ clampInsideOmega?: boolean, ny?: number }} [options={}] - Grid bounds options.
+ * @returns {{ cx: number, halfW: number, deckY: number, yLvls: number[] }} Slice grid parameters.
+ */
 export function buildCurvilinearSliceGrid(portals, z, p, options = {}) {
   const ax = evalPortalAxis(portals, z);
   const rawHw = (p.outerMult ?? S.defaultOuterMult) * ax.spanX;
@@ -161,6 +217,14 @@ export function buildCurvilinearSliceGrid(portals, z, p, options = {}) {
   const yLvls = (options.ny ?? GI_GRID_NY) === 4 ? [y0, y1, y2, p.yTop ?? CORRIDOR_BOUNDS.maxY] : [y0, y1, y2];
   return { cx, halfW, deckY: ax.deckY, yLvls };
 }
+
+/**
+ * Searches `pinchDhOffsets` × `pinchDcxOffsets` to shrink/shift a slice grid away from solid obstacle intersections.
+ * @param {{ cx: number, halfW: number, deckY: number, yLvls: number[] }} slice - Initial slice grid.
+ * @param {(cx: number, hw: number) => { bad: number, minD: number }} scoreGrid - Clearance evaluator callback.
+ * @param {{ minClearBias?: number }} [options={}] - Tie-break clearance margin (`m`).
+ * @returns {{ cx: number, halfW: number, deckY: number, yLvls: number[] }} Pinched slice grid.
+ */
 export function pinchSliceGrid(slice, scoreGrid, options = {}) {
   const bias = options.minClearBias ?? S.pinchMinClearBias;
   let [bestCx, bestHw, bestSc] = [slice.cx, slice.halfW, scoreGrid(slice.cx, slice.halfW)];
@@ -242,6 +306,14 @@ function locatePeriodicZSlice(zSlices, z) {
   }
   return [iz0, iz1, clamp((zw - z0) / Math.max(1e-4, z1 - z0), 0, 1)];
 }
+/**
+ * Builds a CPU trilinear interpolation locator returning the 8 surrounding `(probeIndex, weight)` pairs for `(x, y, z)`.
+ * @param {Float32Array} zSlices - Adaptive Z-slice centers (`m`).
+ * @param {Array<{ cx: number, halfW: number, deckY: number, yLvls: number[] }>} sliceGrids - Per-slice curvilinear grids.
+ * @param {number} [nx=GI_GRID_NX] - X column count.
+ * @param {number} [ny=GI_GRID_NY] - Y stratum count.
+ * @returns {(x: number, y: number, zRaw: number) => number[][]} Trilinear probe-weight locator.
+ */
 export function buildTrilinearSliceLocator(zSlices, sliceGrids, nx = GI_GRID_NX, ny = GI_GRID_NY) {
   return (x, y, zRaw) => {
     const [iz0, iz1, tz] = locatePeriodicZSlice(zSlices, wrapCorridorZ(zRaw));
@@ -270,6 +342,12 @@ export function buildTrilinearSliceLocator(zSlices, sliceGrids, nx = GI_GRID_NX,
     return out;
   };
 }
+/**
+ * Packs `GI_SLICE_LUT_SIZE` (`256`) uniform canonical Z samples `[uZ, cx, deckY, halfW]` into a `Float32Array` (`1024` floats).
+ * @param {Float32Array} zSlices - Adaptive Z-slice centers (`m`).
+ * @param {Array<{ cx: number, halfW: number, deckY: number }>} sliceGrids - Per-slice curvilinear grids.
+ * @returns {Float32Array} Packed Float32 slice LUT (`GI_SLICE_LUT_SIZE * 4`).
+ */
 export function packGiSliceLut(zSlices, sliceGrids) {
   const lut = new Float32Array(GI_SLICE_LUT_SIZE * 4);
   for (let i = 0; i < GI_SLICE_LUT_SIZE; i++) {
@@ -298,6 +376,13 @@ function pushSliceProbes(iz, z, g, bvh, resolveTriangles, minClear, probes) {
   }
   return relocated;
 }
+/**
+ * Constructs the full `5 × 4 × 32` (`640`) curvilinear probe lattice for a sector BVH scene,
+ * pinching slice widths and relocating probes trapped inside solid geometry when `resolveTriangles` is true.
+ * @param {Record<string, any>} bvhScene - Output of `extractSectorTriangleScene`.
+ * @param {{ profile?: Record<string, any>, resolveTriangles?: boolean, minClear?: number }} [options={}] - Lattice options.
+ * @returns {Record<string, any>} Built probe lattice with `probes`, `sliceGrids`, `sliceLutData`, and `locate`.
+ */
 export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
   const portals = bvhScene.portals || [];
   const profile = options.profile || SECTOR_GI_PROFILES[portals[0]?.kind] || getGiProfileForLevel(bvhScene.level);
@@ -327,6 +412,11 @@ export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
     locate: buildTrilinearSliceLocator(zSlices, sliceGrids, GI_GRID_NX, GI_GRID_NY),
   });
 }
+/**
+ * Checks whether a probe position `(x, y)` lies outside the playable corridor envelope `Omega`.
+ * @param {{ x: number, y: number }} pr - Probe position (`m`).
+ * @returns {boolean} True if outside `Omega` bounds.
+ */
 export const isOutsideOmega = (pr) =>
   pr.x < -(CORRIDOR_BOUNDS.boundX + S.omegaMarginX) ||
   pr.x > CORRIDOR_BOUNDS.boundX + S.omegaMarginX ||
@@ -339,6 +429,15 @@ const makeOffender = (pr, dist, bf, near, tris) => {
     : ['none', 'none'];
   return Object.assign(o, { dist: +dist.toFixed(3), backfaceRatio: +bf.toFixed(3), hitKind, hitMat });
 };
+
+/**
+ * Audits every probe in `lattice` against `bvhScene.bvh` for blocked clearance, excessive backface ratio,
+ * near-surface proximity, and out-of-`Omega` coordinates.
+ * @param {Record<string, any>} lattice - Built probe lattice.
+ * @param {Record<string, any>} bvhScene - Sector BVH scene.
+ * @param {{ rays?: number }} [opts={}] - Audit sphere ray count.
+ * @returns {Record<string, any>} Audit summary and `offendingProbes` list.
+ */
 export function auditLatticeAgainstTriangles(lattice, bvhScene, { rays = 48 } = {}) {
   const dirs = buildFibonacciSphereDirs(rays);
   const { bvh } = bvhScene;
@@ -447,6 +546,7 @@ const resolveTraceDirs = (o) =>
       : o.rays && o.rays !== 64
         ? buildFibonacciSphereDirs(o.rays)
         : BAKE_DIRS_64);
+/** @returns {[number[], number]} */
 function evalSingleRay(x, y, z, dx, dy, dz, bvhScene, options) {
   const { bvh, biome } = bvhScene;
   const hit = raycastBvh(bvh, x, y, z, dx, dy, dz, 75, GI_BAKE_PARAMS.primarySolidOnly);
@@ -462,6 +562,22 @@ function evalSingleRay(x, y, z, dx, dy, dz, bvhScene, options) {
     ];
   return [evalSkyRadiance(dx, dy, dz, biome), 0];
 }
+/**
+ * Integrates a 6-face Ambient Cube at `(x, y, z)` via BVH raycasting against sky, floor, solid geometry,
+ * optional multi-bounce `prevCubes`, and HDR emissive next-event estimation (NEE).
+ * @param {number} x - Probe X (`m`).
+ * @param {number} y - Probe Y (`m`).
+ * @param {number} z - Probe canonical Z (`m`).
+ * @param {Record<string, any>} bvhScene - Sector BVH scene.
+ * @param {{
+ *   rays?: number,
+ *   dirs?: Array<[number, number, number]>,
+ *   prevCubes?: Float32Array | null,
+ *   locate?: ((x: number, y: number, z: number) => Array<[number, number]>) | null,
+ *   includeEmissive?: boolean,
+ * }} [options={}] - Raytracing & bounce options.
+ * @returns {{ cube: Float32Array, backfaceRatio: number, emissiveContrib: number }} 18-float ambient cube and diagnostics.
+ */
 export function traceAmbientCubeBvh(x, y, z, bvhScene, options = {}) {
   const dirs = resolveTraceDirs(options);
   const [sum, wArr] = [new Float64Array(18), new Float64Array(6)];
@@ -479,6 +595,13 @@ export function traceAmbientCubeBvh(x, y, z, bvhScene, options = {}) {
   const emissiveContrib = options.includeEmissive !== false ? addEmissiveNee(cube, x, y, z, bvhScene) : 0;
   return { cube, backfaceRatio: backHits / dirs.length, emissiveContrib };
 }
+/**
+ * Bakes multi-bounce `RGBA16F`-ready ambient cubes across the entire curvilinear `lattice` using `bounces` iterative passes.
+ * @param {Record<string, any>} lattice - Built probe lattice (`probes`, `sliceLutData`, `locate`).
+ * @param {Record<string, any>} bvhScene - Sector BVH scene.
+ * @param {{ rays?: number, bounces?: number }} [opts={}] - Rays per probe and bounce count.
+ * @returns {{ cubes: Float32Array, cubeRgba: Float32Array, sliceLutData: Float32Array, stats: Record<string, any> }} Baked GI volume data and stats.
+ */
 export function bakeGiProbeVolume(lattice, bvhScene, { rays = 64, bounces = 2 } = {}) {
   const t0 = performance.now();
   const dirs = rays === 64 ? BAKE_DIRS_64 : buildFibonacciSphereDirs(rays);

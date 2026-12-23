@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Runtime water surface VFX controller: player wingtip V-wakes & spray, enemy horizontal wakes,
+ * pooled ballistic mist puffs, and splash columns/rings with zero per-frame allocations in hot loops.
+ *
+ * @module graphics/waterVfx
+ */
+
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
@@ -13,21 +20,46 @@ import {
   createWaterVfxMeshes,
 } from './waterVfxMeshes.js';
 
-const _qShip = new THREE.Quaternion();
-const _tipL = new THREE.Vector3();
-const _tipR = new THREE.Vector3();
-const _dummyMat = new THREE.Matrix4();
-const _posVec = new THREE.Vector3();
-const _scaleVec = new THREE.Vector3();
-const _identQuat = new THREE.Quaternion();
-const _yawQuat = new THREE.Quaternion();
-const _upAxis = new THREE.Vector3(0, 1, 0);
+const MAX_WAKE_ALTITUDE_M = 7.8;
+const PEAK_WAKE_ALTITUDE_M = 1.6;
+const MIN_WAKE_INTENSITY = 0.015;
+const SCROLL_RESET_DELTA_M = 60;
 
-const smoothProx = (alt, maxA = 7.8, peakA = 1.6) => {
+const _qShip = /* @__PURE__ */ new THREE.Quaternion();
+const _tipL = /* @__PURE__ */ new THREE.Vector3();
+const _tipR = /* @__PURE__ */ new THREE.Vector3();
+const _dummyMat = /* @__PURE__ */ new THREE.Matrix4();
+const _posVec = /* @__PURE__ */ new THREE.Vector3();
+const _scaleVec = /* @__PURE__ */ new THREE.Vector3();
+const _identQuat = /* @__PURE__ */ new THREE.Quaternion();
+const _yawQuat = /* @__PURE__ */ new THREE.Quaternion();
+const _upAxis = /* @__PURE__ */ new THREE.Vector3(0, 1, 0);
+
+const smoothProx = (alt, maxA = MAX_WAKE_ALTITUDE_M, peakA = PEAK_WAKE_ALTITUDE_M) => {
   const t = clamp((maxA - alt) / (maxA - peakA), 0, 1);
   return t * t * (3 - 2 * t);
 };
 
+/**
+ * Creates the pooled water VFX system managing Arwing V-wakes, enemy wakes, mist puffs, and splash columns/rings.
+ *
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {import('../core/types.js').TextureRegistry} textures - Texture registry providing `oceanFoamMap` / `oceanNormalMap`.
+ * @param {import('../core/types.js').Settings | null} [settings=null] - Active user settings for quality scaling.
+ * @returns {{
+ *   wakeMesh: THREE.Mesh,
+ *   enemyWakeInst: THREE.InstancedMesh,
+ *   mistInst: THREE.InstancedMesh,
+ *   splashColInst: THREE.InstancedMesh,
+ *   splashRingInst: THREE.InstancedMesh,
+ *   compileTargets: THREE.Object3D[],
+ *   update: (args: { dt?: number, state: any, arwing: any, arenas?: any, renderScrollZ?: number }) => void,
+ *   spawnMistPuff: (opts: { x: number, y: number, z: number, vx: number, vy: number, vz: number, scale0?: number, scale1?: number, life?: number, alphaMax?: number, gravity?: number, tint?: number }) => void,
+ *   spawnSplash: (x: number, y: number, z: number, widthScale?: number, heightScale?: number, biomeMix?: number, scrollZ0?: number) => void,
+ *   reset: () => void,
+ *   getStats: () => Record<string, any>,
+ * }} Water VFX controller.
+ */
 export function createWaterVfx(scene, textures, settings = null) {
   const foamTex = textures?.oceanFoamMap || textures?.oceanNormalMap || null;
   const { wakeMesh, wakeUniforms, enemyWake, mist, splashBiomeUniform, splashCol, splashRing } =
@@ -413,7 +445,8 @@ export function createWaterVfx(scene, textures, settings = null) {
       ? getStateCaps(state.fsm.current)
       : { shipVisible: true, simFrozen: false, ended: false };
     const level = state.level || 1;
-    if (lastLevel !== -1 && (level !== lastLevel || Math.abs(renderScrollZ - lastScrollZ) > 60)) reset();
+    if (lastLevel !== -1 && (level !== lastLevel || Math.abs(renderScrollZ - lastScrollZ) > SCROLL_RESET_DELTA_M))
+      reset();
     lastLevel = level;
     lastScrollZ = renderScrollZ;
     const waterY = state.plateauY || 0;
@@ -454,7 +487,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     wakeUniforms.uSpeedWidth.value = speedProf.widthMul;
     wakeUniforms.uSpeedHeight.value = speedProf.heightMul;
     wakeUniforms.uSpeedLength.value = speedProf.lengthMul;
-    wakeMesh.visible = intL > 0.015 || intR > 0.015;
+    wakeMesh.visible = intL > MIN_WAKE_INTENSITY || intR > MIN_WAKE_INTENSITY;
     if (simDt > 0 && activeOk) {
       const bMix = state.biomeMix || 0;
       emitAccumL = emitWingSpray(-1, _tipL, intL, waterY, forwardSpeed, speedProf, bMix, simDt);

@@ -1,3 +1,8 @@
+// @ts-check
+/**
+ * Arwing flight rig, thrust/boost speed envelope, barrel roll kinematics, and camera coupling.
+ * @module gameplay/cameraRig
+ */
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring as stepSpring, perlin1D } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
@@ -7,11 +12,50 @@ import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bos
 import { resolveSteerInput, resolveBankInput, resolveBoostInput, resolveBrakeInput } from '../input/steer.js';
 import { createCameraDirector } from './cameraDirector.js';
 
+/** Maximum manual bank tilt angle in radians. */
 export const BANK_TILT_ANGLE = 1.42;
+/** Lateral velocity multiplier when steering into a manual bank turn. */
 export const BANK_TURN_BOOST = 1.32;
+
+/** Forward speed constants in world units/s. */
+const BASE_CRUISE_SPEED = 72;
+const MAX_BOOST_SPEED = 126;
+const BRAKE_TARGET_SPEED = 34;
+/** Boost fuel drain/regen rates (percentage points/s) and engagement threshold. */
+const BOOST_DRAIN_PER_SEC = 26;
+const BRAKE_BOOST_REGEN_PER_SEC = 16;
+const CRUISE_BOOST_REGEN_PER_SEC = 18;
+const MIN_BOOST_TO_ENGAGE = 2;
+const THRUST_ACTIVE_THRESHOLD = 0.05;
+/** Default barrel-roll kinematics when `shipDamage.perf` is unavailable. */
+const DEFAULT_ROLL_DURATION_SEC = 0.42;
+const DEFAULT_ROLL_COOLDOWN_SEC = 0.14;
+const DEFAULT_ROLL_IMPULSE = 14.5;
+const ROLL_BUFFER_WINDOW_SEC = 0.12;
+/** Lateral and vertical flight speeds and soft border cushions in world units. */
+const MAX_LATERAL_SPEED = 26.0;
+const MAX_VERTICAL_SPEED = 19.5;
+const CORRIDOR_CUSHION_X = 2.8;
+const CORRIDOR_CUSHION_Y = 2.6;
+
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _brakeOut = { dist: 0, speed: 0 };
+
+/**
+ * Flight rig and camera orchestration API.
+ * @typedef {Object} CameraRig
+ * @property {() => void} savePrevState Snapshot current world/entity poses before stepping `dt`.
+ * @property {(dt: number) => { boostOffsetZ: number, targetFocal: number, scrollDelta?: number }} stepThrustAndSpeed
+ * @property {(dt: number) => void} stepShipRig
+ * @property {(dt: number, boostOffsetZ?: number, targetFocal?: number) => void} stepCorridorCamera
+ * @property {(dt: number) => void} stepDeathCamera
+ * @property {(dt: number) => void} stepEndedCamera
+ * @property {(floorY?: number, focal?: number) => void} snapCameraToPose
+ * @property {import('./cameraDirector.js').CameraDirector} cameraDirector
+ * @property {(dir?: number) => boolean} triggerBarrelRoll
+ */
+
 function applyBorderCushion(val, pos, minB, maxB, cushion) {
   let dist = -1;
   if (pos > maxB - cushion && val > 0) dist = maxB - pos;
@@ -20,6 +64,7 @@ function applyBorderCushion(val, pos, minB, maxB, cushion) {
   const t = clamp(dist / cushion, 0, 1);
   return val * t * t * (3 - 2 * t);
 }
+
 function copyPoolPrev(pool, withQuat) {
   for (let i = 0; i < pool.activeCount; i++) {
     const it = pool.slots[pool.activeIndices[i]];
@@ -27,12 +72,19 @@ function copyPoolPrev(pool, withQuat) {
     if (withQuat) it.prevQuat.copy(it.currQuat);
   }
 }
+
 function readThrustControl(keys, state) {
   const boost = resolveBoostInput(keys, state);
   const brake = resolveBrakeInput(keys, state);
-  const boostAmt = state.boost > 2 ? clamp(boost, 0, 1) : 0;
-  return { boostAmt, brakeAmt: boostAmt > 0.05 ? 0 : clamp(brake, 0, 1) };
+  const boostAmt = state.boost > MIN_BOOST_TO_ENGAGE ? clamp(boost, 0, 1) : 0;
+  return { boostAmt, brakeAmt: boostAmt > THRUST_ACTIVE_THRESHOLD ? 0 : clamp(brake, 0, 1) };
 }
+
+/**
+ * Creates the Arwing flight rig and couples it to `createCameraDirector`.
+ * @param {Record<string, any>} cfg Rig dependencies (`state`, `kin`, `keys`, `arwing`, `arenas`, `outbox`, `getActiveScenery`, etc.).
+ * @returns {CameraRig}
+ */
 export function createCameraRig(cfg) {
   const { state, kin, keys, arwing, arenas, outbox, getActiveScenery } = cfg;
   const getActiveBoss = cfg.getActiveBoss || (() => null);
@@ -87,9 +139,12 @@ export function createCameraRig(cfg) {
   }
   function computeThrustTargets(boostAmt, brakeAmt, baseCruise, perf, dt) {
     const regenMul = perf ? perf.boostRegenMul : 1;
-    if (boostAmt > 0.05) {
-      const maxBoost = perf ? 126 * perf.boostSpeedMul : 126;
-      state.boost = Math.max(0, state.boost - (perf ? 26 * perf.boostDrainMul : 26) * boostAmt * dt);
+    if (boostAmt > THRUST_ACTIVE_THRESHOLD) {
+      const maxBoost = perf ? MAX_BOOST_SPEED * perf.boostSpeedMul : MAX_BOOST_SPEED;
+      state.boost = Math.max(
+        0,
+        state.boost - (perf ? BOOST_DRAIN_PER_SEC * perf.boostDrainMul : BOOST_DRAIN_PER_SEC) * boostAmt * dt
+      );
       outbox.emit(SIM_EVENT.AUDIO_THRUST, boostAmt, 0);
       return {
         targetSpeed: lerp(baseCruise, maxBoost, boostAmt),
@@ -97,32 +152,32 @@ export function createCameraRig(cfg) {
         targetFocal: lerp(20, 16, boostAmt),
       };
     }
-    if (brakeAmt > 0.05) {
-      state.boost = Math.min(100, state.boost + 16 * regenMul * dt);
+    if (brakeAmt > THRUST_ACTIVE_THRESHOLD) {
+      state.boost = Math.min(100, state.boost + BRAKE_BOOST_REGEN_PER_SEC * regenMul * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4 * brakeAmt, 0);
       return {
-        targetSpeed: lerp(baseCruise, 34, brakeAmt),
+        targetSpeed: lerp(baseCruise, BRAKE_TARGET_SPEED, brakeAmt),
         boostOffsetZ: -1.2 * brakeAmt,
         targetFocal: lerp(20, 25, brakeAmt),
       };
     }
-    state.boost = Math.min(100, state.boost + 18 * regenMul * dt);
+    state.boost = Math.min(100, state.boost + CRUISE_BOOST_REGEN_PER_SEC * regenMul * dt);
     outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
     return { targetSpeed: baseCruise, boostOffsetZ: 0, targetFocal: 20 };
   }
   function stepThrustAndSpeed(dt) {
     const perf = state.shipDamage?.perf;
-    const baseCruise = perf ? 72 * perf.cruiseSpeedMul : 72;
+    const baseCruise = perf ? BASE_CRUISE_SPEED * perf.cruiseSpeedMul : BASE_CRUISE_SPEED;
     const cur = state.fsm.current;
     if (state.bossApproachActive && (cur === GAME_STATE.BOSS_APPROACH || cur === GAME_STATE.BOSS_REVEAL)) {
       state.wasBoosting = state.wasBraking = false;
       return stepAnchoredApproachThrust(dt, baseCruise);
     }
     const { boostAmt, brakeAmt } = readThrustControl(keys, state);
-    if (boostAmt > 0.05 && !state.wasBoosting) outbox.emit(SIM_EVENT.AUDIO_BOOST);
-    if (brakeAmt > 0.05 && !state.wasBraking) outbox.emit(SIM_EVENT.AUDIO_BRAKE);
-    state.wasBoosting = boostAmt > 0.05;
-    state.wasBraking = brakeAmt > 0.05;
+    if (boostAmt > THRUST_ACTIVE_THRESHOLD && !state.wasBoosting) outbox.emit(SIM_EVENT.AUDIO_BOOST);
+    if (brakeAmt > THRUST_ACTIVE_THRESHOLD && !state.wasBraking) outbox.emit(SIM_EVENT.AUDIO_BRAKE);
+    state.wasBoosting = boostAmt > THRUST_ACTIVE_THRESHOLD;
+    state.wasBraking = brakeAmt > THRUST_ACTIVE_THRESHOLD;
     const { targetSpeed, boostOffsetZ, targetFocal } = computeThrustTargets(
       boostAmt,
       brakeAmt,
@@ -141,9 +196,9 @@ export function createCameraRig(cfg) {
   function activateRoll(rollDir, perf) {
     state.rollBufferTimer = 0;
     state.rollDir = rollDir;
-    state.rollDuration = state.rollTimer = perf?.rollDuration ?? 0.42;
-    state.rollCooldown = perf?.rollCooldown ?? 0.14;
-    kin.shipVel.x += -rollDir * (perf?.rollImpulse ?? 14.5);
+    state.rollDuration = state.rollTimer = perf?.rollDuration ?? DEFAULT_ROLL_DURATION_SEC;
+    state.rollCooldown = perf?.rollCooldown ?? DEFAULT_ROLL_COOLDOWN_SEC;
+    kin.shipVel.x += -rollDir * (perf?.rollImpulse ?? DEFAULT_ROLL_IMPULSE);
     outbox.emit(SIM_EVENT.AUDIO_ROLL);
     outbox.emit(SIM_EVENT.HAPTIC_ROLL);
   }
@@ -154,7 +209,8 @@ export function createCameraRig(cfg) {
   function stepShipRoll(dt, perf) {
     if (state.rollTimer > 0) {
       state.rollTimer = Math.max(0, state.rollTimer - dt);
-      const progress = 1.0 - state.rollTimer / (state.rollDuration || perf?.rollDuration || 0.42);
+      const progress =
+        1.0 - state.rollTimer / (state.rollDuration || perf?.rollDuration || DEFAULT_ROLL_DURATION_SEC);
       kin.rollAngle = state.rollDir * easeInOutCubic(progress) * Math.PI * 2;
       const flicker = perf && perf.lostGdiffs >= 2 ? 0.55 + 0.45 * Math.sin(state.simTime * 55) : 1;
       setRollVisuals(Math.sin(progress * Math.PI) * 0.65 * flicker, state.rollTimer > 0);
@@ -192,15 +248,15 @@ export function createCameraRig(cfg) {
     const perf = state.shipDamage?.perf;
     const floor = state.plateauY || 0;
     const bX = CORRIDOR_BOUNDS.boundX;
-    const rawVx = steer.x * 26.0 * (perf ? perf.steerXMul : 1) + (perf ? perf.driftX : 0);
-    const baseVx = applyBorderCushion(rawVx, kin.shipPos.x, -bX, bX, 2.8);
+    const rawVx = steer.x * MAX_LATERAL_SPEED * (perf ? perf.steerXMul : 1) + (perf ? perf.driftX : 0);
+    const baseVx = applyBorderCushion(rawVx, kin.shipPos.x, -bX, bX, CORRIDOR_CUSHION_X);
     const desVx = bankInput !== 0 && steer.x * -bankInput > 0 ? baseVx * BANK_TURN_BOOST : baseVx;
     const desVy = applyBorderCushion(
-      steer.y * 19.5 * (perf ? perf.steerYMul : 1),
+      steer.y * MAX_VERTICAL_SPEED * (perf ? perf.steerYMul : 1),
       kin.shipPos.y - floor,
       CORRIDOR_BOUNDS.minY,
       CORRIDOR_BOUNDS.maxY,
-      2.6
+      CORRIDOR_CUSHION_Y
     );
     const alpha = 1 - Math.exp(-9.5 * (perf ? perf.dampingMul : 1) * dt);
     const prevVx = kin.shipVel.x;
@@ -229,7 +285,7 @@ export function createCameraRig(cfg) {
     if (!getStateCaps(state.fsm.current).canRoll) return false;
     const rollDir = dir >= 0 ? 1 : -1;
     if (state.rollTimer > 0 || state.rollCooldown > 0) {
-      state.rollBufferTimer = 0.12;
+      state.rollBufferTimer = ROLL_BUFFER_WINDOW_SEC;
       state.rollBufferDir = rollDir;
       return false;
     }

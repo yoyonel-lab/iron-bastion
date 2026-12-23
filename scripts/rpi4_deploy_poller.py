@@ -32,6 +32,14 @@ HISTORY_MAX = 20
 LOG_TAIL_MAX_CHARS = 4096
 HISTORY_LOG_TAIL_MAX_CHARS = 1024
 STATUS_MAX_JSON_BYTES = 96 * 1024
+POLLER_SHA_PREFIX_LEN = 12
+COMMIT_SHA_SHORT_LEN = 7
+SSH_CONNECT_TIMEOUT_SEC = 15
+SSH_PUSH_TIMEOUT_SEC = 30
+GH_STATUS_DESC_MAX_CHARS = 135
+GH_RUNS_PER_PAGE = 30
+HTTP_TIMEOUT_SEC = 10
+ERROR_MESSAGE_MAX_CHARS = 300
 
 HOME = Path.home()
 BASE_DIR = HOME / "iron-bastion-cd"
@@ -49,14 +57,25 @@ CMD_TIMEOUT_SEC = int(os.environ.get("IB_CD_CMD_TIMEOUT_SEC", "300"))
 
 
 def utc_now():
+    """Return the current timezone-aware UTC `datetime`."""
     return datetime.datetime.now(datetime.timezone.utc)
 
 
 def utc_iso(dt=None):
+    """Format `dt` (or current UTC time) as an ISO-8601 `Z` timestamp string."""
     return (dt or utc_now()).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC, input_text=None):
+    """Execute a subprocess command with optional streaming, stdin, and timeout.
+
+    When `capture` is `False`, replays captured stdout/stderr directly to the
+    current process streams and flushes immediately for systemd journal visibility.
+
+    Raises:
+        subprocess.CalledProcessError: If `check` is `True` and exit code is non-zero.
+        subprocess.TimeoutExpired: If the command exceeds `timeout` seconds.
+    """
     proc = subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
@@ -79,6 +98,11 @@ def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC, input
 
 
 def collect_host_metrics():
+    """Sample best-effort host telemetry from Linux sysfs/procfs (`load1m`, `cpuTempC`, `ramUsedPct`, `diskUsedPct`).
+
+    Missing or unreadable metrics are silently omitted so the poller degrades cleanly
+    on non-RPi4 hosts.
+    """
     metrics = {}
     try:
         load1 = float(Path("/proc/loadavg").read_text(encoding="utf-8").split()[0])
@@ -114,9 +138,10 @@ def collect_host_metrics():
 
 
 def collect_poller_meta():
+    """Return static poller identity metadata including hostname, Python version, and script SHA-256 prefix."""
     sha_short = ""
     try:
-        sha_short = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+        sha_short = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:POLLER_SHA_PREFIX_LEN]
     except OSError:
         pass
     return {
@@ -128,6 +153,7 @@ def collect_poller_meta():
 
 
 def load_status_cache():
+    """Load the persisted local status JSON cache, returning `{}` if missing or corrupt."""
     if not STATUS_CACHE_FILE.is_file():
         return {}
     try:
@@ -138,6 +164,7 @@ def load_status_cache():
 
 
 def save_status_cache(payload):
+    """Atomically write `payload` to `STATUS_CACHE_FILE` via a `.json.tmp` rename."""
     STATUS_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = STATUS_CACHE_FILE.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -162,6 +189,7 @@ def _cap_tail(text, max_chars):
 
 
 def format_exception_tail(exc):
+    """Format an exception (plus subprocess cmd/stdout/stderr when present) capped to `LOG_TAIL_MAX_CHARS`."""
     parts = []
     if isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
         parts.append(f"cmd: {exc.cmd}")
@@ -207,6 +235,11 @@ def _enforce_status_byte_budget(payload):
 
 
 def push_cd_status(payload):
+    """Atomically upload `cd_status.json` outside webroot (`0600`) on `SSH_HOST` via stdin.
+
+    Strips private `_`-prefixed keys before upload, enforces `umask 077`, and
+    returns `False` (logging a warning) on SSH failure without aborting the poller.
+    """
     body = _wire_json_text(payload)
     remote_cmd = (
         "set -euo pipefail; "
@@ -219,9 +252,17 @@ def push_cd_status(payload):
     )
     try:
         run(
-            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, remote_cmd],
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SEC}",
+                SSH_HOST,
+                remote_cmd,
+            ],
             capture=True,
-            timeout=30,
+            timeout=SSH_PUSH_TIMEOUT_SEC,
             input_text=body,
         )
         return True
@@ -231,6 +272,7 @@ def push_cd_status(payload):
 
 
 def should_send_heartbeat(cache, now_ts):
+    """Return `True` if status should be pushed now (never pushed, prior status non-`ok`, or interval elapsed)."""
     last_sent = cache.get("_lastPushEpoch")
     if not isinstance(last_sent, (int, float)):
         return True
@@ -240,6 +282,12 @@ def should_send_heartbeat(cache, now_ts):
 
 
 def build_status_payload(cache, status, now_dt, latest_run=None, deploy_entry=None, error_info=None):
+    """Assemble the `cd_status.json` v1 payload, prepend optional history entry, and enforce byte budget.
+
+    Updates `lastDeploy` only on successful deploys, caps `logTail` inside history rows
+    to `HISTORY_LOG_TAIL_MAX_CHARS`, trims history to `HISTORY_MAX`, and sheds older
+    tails/rows via `_enforce_status_byte_budget` to stay under `STATUS_MAX_JSON_BYTES`.
+    """
     raw_history = cache.get("history") if isinstance(cache.get("history"), list) else []
     history = [dict(row) if isinstance(row, dict) else row for row in raw_history]
     last_deploy = cache.get("lastDeploy")
@@ -276,11 +324,17 @@ def build_status_payload(cache, status, now_dt, latest_run=None, deploy_entry=No
 
 
 def gh_json(endpoint):
+    """Call `gh api <endpoint>` and parse its JSON response."""
     out = run(["gh", "api", endpoint], capture=True).stdout
     return json.loads(out)
 
 
 def post_commit_status(sha, state, description):
+    """Publish a best-effort `o2switch-deploy (RPi4)` commit status on GitHub.
+
+    Truncates `description` to `GH_STATUS_DESC_MAX_CHARS` (margin below GitHub's
+    140-char limit) and logs a warning instead of raising on failure.
+    """
     try:
         run(
             [
@@ -294,7 +348,7 @@ def post_commit_status(sha, state, description):
                 "-f",
                 "context=o2switch-deploy (RPi4)",
                 "-f",
-                f"description={description[:135]}",
+                f"description={description[:GH_STATUS_DESC_MAX_CHARS]}",
                 "-f",
                 f"target_url={BASE_URL}",
             ],
@@ -302,11 +356,16 @@ def post_commit_status(sha, state, description):
             capture=True,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        print(f"WARN: unable to post commit status for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
+        print(
+            f"WARN: unable to post commit status for {sha[:COMMIT_SHA_SHORT_LEN]}: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def find_latest_green_main_run():
-    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page=30")
+    """Return the newest completed green `WORKFLOW_NAME` run on `main`, or `None` if absent."""
+    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page={GH_RUNS_PER_PAGE}")
     for r in data.get("workflow_runs", []):
         if r.get("name") == WORKFLOW_NAME and r.get("conclusion") == "success":
             return r
@@ -314,6 +373,11 @@ def find_latest_green_main_run():
 
 
 def ensure_repo_at_sha(sha):
+    """Shallow-clone (if missing) and force-checkout `REPO_DIR` at the exact commit `sha`.
+
+    Raises:
+        RuntimeError: If `git rev-parse HEAD` does not match `sha` after checkout.
+    """
     if not (REPO_DIR / ".git").is_dir():
         run(["gh", "repo", "clone", REPO, str(REPO_DIR), "--", "--depth", "1", "--branch", "main"])
     run(["git", "fetch", "--depth", "1", "origin", sha], cwd=REPO_DIR)
@@ -324,12 +388,13 @@ def ensure_repo_at_sha(sha):
 
 
 def build_version_payload(sha, release_id, deployed_at):
+    """Build the `version.json` metadata dict from `package.json` and git commit info."""
     pkg = json.loads((REPO_DIR / "package.json").read_text(encoding="utf-8"))
     commit_date = run(["git", "show", "-s", "--format=%cI", sha], cwd=REPO_DIR, capture=True).stdout.strip()
     try:
         desc = run(["git", "describe", "--tags", "--always"], cwd=REPO_DIR, capture=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        desc = sha[:7]
+        desc = sha[:COMMIT_SHA_SHORT_LEN]
     return {
         "name": pkg.get("name", "iron-bastion"),
         "version": pkg.get("version", "0.0.0"),
@@ -337,7 +402,7 @@ def build_version_payload(sha, release_id, deployed_at):
         "releaseId": release_id,
         "deployedAt": deployed_at,
         "commitSha": sha,
-        "commitShort": sha[:7],
+        "commitShort": sha[:COMMIT_SHA_SHORT_LEN],
         "commitDate": commit_date,
         "branch": "main",
         "gitDescribe": desc,
@@ -346,17 +411,33 @@ def build_version_payload(sha, release_id, deployed_at):
 
 
 def http_status(url):
+    """Perform a validated HTTP(S) GET and return `(status_code, body_bytes)`.
+
+    Returns `(error.code, b"")` on `HTTPError` instead of raising so negative
+    checks (401/403/405) can be asserted cleanly.
+
+    Raises:
+        ValueError: If `url` does not use `http://` or `https://`.
+    """
     if not url.startswith(("https://", "http://")):
         raise ValueError(f"Unsupported URL scheme: {url}")
     req = urllib.request.Request(url, method="GET")  # noqa: S310 — scheme validated above
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 — scheme validated above
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:  # noqa: S310 — scheme validated above
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, b""
 
 
 def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="styles/main.css"):
+    """Run post-deploy HTTP smoke & isolation checks against `BASE_URL` and assert `version.json` SHA.
+
+    Verifies both public assets (`200`) and restricted backend/source paths
+    (`401`/`403`/`405`).
+
+    Raises:
+        RuntimeError: On any unexpected HTTP status or `commitSha` mismatch.
+    """
     checks = {
         "index": (BASE_URL, 200),
         "bgm": (f"{BASE_URL}bgm.html", 200),
@@ -396,6 +477,23 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
 
 
 def deploy_run(run_info, stage_ref=None):
+    """Atomically download, rsync, migrate, swap, verify, and prune one green CI release.
+
+    Downloads `docs-dist` and `game-dist` artifacts, writes `version.json`, syncs to
+    an off-webroot release directory, runs `api/migrate.php up`, swaps the symlink
+    atomically (`ln -sfn` + `mv -Tf`), reloads `lsphp`, and runs `verify_live_http`.
+    Rolls back the symlink automatically if post-swap HTTP verification fails, then
+    prunes old releases (keeping `KEEP_RELEASES`) and asserts legacy `.releases/`
+    returns 403/404.
+
+    Args:
+        run_info: GitHub Actions run dict containing `id` and `head_sha`.
+        stage_ref: Optional mutable dict updated with the active stage name for error reporting.
+
+    Returns:
+        Deploy history entry dict recording release metadata, duration, and smoke summary.
+    """
+
     def set_stage(name):
         if stage_ref is not None:
             stage_ref["stage"] = name
@@ -410,11 +508,21 @@ def deploy_run(run_info, stage_ref=None):
     rel_target = posixpath.relpath(remote_release, posixpath.dirname(REMOTE_PUBLIC_HTML) or ".")
     legacy_webroot_releases = f"{REMOTE_PUBLIC_HTML}.releases"
 
-    print(f"Deploying main@{sha[:7]} (CI run {run_id}) -> {remote_release}", flush=True)
+    print(f"Deploying main@{sha[:COMMIT_SHA_SHORT_LEN]} (CI run {run_id}) -> {remote_release}", flush=True)
     set_stage("git_checkout")
     ensure_repo_at_sha(sha)
     set_stage("ssh_check")
-    run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, "true"])
+    run(
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SEC}",
+            SSH_HOST,
+            "true",
+        ]
+    )
 
     main_js_path = "src/main.js"
     main_css_path = "styles/main.css"
@@ -548,7 +656,7 @@ def deploy_run(run_info, stage_ref=None):
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
     duration_sec = round(time.monotonic() - t0, 1)
-    print(f"Deploy complete: main@{sha[:7]} ({release_id}) in {duration_sec}s", flush=True)
+    print(f"Deploy complete: main@{sha[:COMMIT_SHA_SHORT_LEN]} ({release_id}) in {duration_sec}s", flush=True)
     return {
         "releaseId": release_id,
         "version": version_payload.get("version", ""),
@@ -577,6 +685,12 @@ def _emit_status(cache, status, latest_run=None, deploy_entry=None, error_info=N
 
 
 def main():
+    """Acquire non-blocking flock, poll CI (or send heartbeat), deploy new green SHA, and push status.
+
+    Supports `--force` (redeploy even if `head_sha == last_sha`) and
+    `--heartbeat-only` (push current `ok` telemetry without polling GitHub).
+    Exits silently if another instance already holds `LOCK_FILE`.
+    """
     force = "--force" in sys.argv
     heartbeat_only = "--heartbeat-only" in sys.argv
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -601,7 +715,7 @@ def main():
                     "commitSha": "",
                     "ciRunId": "",
                     "stage": "github_poll",
-                    "message": str(exc)[:300],
+                    "message": str(exc)[:ERROR_MESSAGE_MAX_CHARS],
                     "logTail": format_exception_tail(exc),
                 },
             )
@@ -621,13 +735,13 @@ def main():
             entry = deploy_run(latest, stage_ref=stage_ref)
         except Exception as exc:  # noqa: BLE001 — top-level poller boundary must report failure status
             duration_sec = round(time.monotonic() - t0, 1)
-            print(f"DEPLOY ERROR for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
+            print(f"DEPLOY ERROR for {sha[:COMMIT_SHA_SHORT_LEN]}: {exc}", file=sys.stderr, flush=True)
             post_commit_status(
                 sha,
                 "failure",
                 f"RPi4 deploy failed at stage={stage_ref['stage']} ({type(exc).__name__})",
             )
-            err_msg = str(exc)[:300]
+            err_msg = str(exc)[:ERROR_MESSAGE_MAX_CHARS]
             log_tail = format_exception_tail(exc)
             _emit_status(
                 cache,

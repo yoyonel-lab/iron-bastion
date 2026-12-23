@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * ST4D (Space-Time 4D, F4) debug visualizer: renders compound ship OBBs, enemy/boss/obstacle hitboxes,
+ * temporal enemy & boss trajectory tubes with Bishop-frame cross-sections, boss beams, and water splash footprints.
+ *
+ * @module graphics/st4dDebugOverlay
+ */
+
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import {
@@ -15,6 +22,10 @@ import { HIT_ZONE_SPEC, forEachEnemyHitbox } from '../physics/enemyHitboxes.js';
 import { getObstacleClassSpec, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { FIXED_DT, clamp } from '../core/math.js';
 import { createWaterFootprintDebug } from './waterFootprintDebug.js';
+
+const GHOST_BOX_OPACITY = 0.22;
+const DEFAULT_LINE_OPACITY = 0.9;
+const BOSS_TRAIL_MIN_STEP_M = 0.35;
 
 const KIND_HEX = {
   xfoil: 0xf59e0b,
@@ -34,24 +45,34 @@ const KIND_HEX = {
 const [MAX_OBS_BOXES, MAX_LINE_VERTS, TUBE_RAD_SEGS, MAX_TUBE_RINGS, MAX_TIPS, BOSS_TRAIL_CAP, MAX_PREDICT_TICKS] =
   [512, 24000, 8, 8191, 192, 72, 600];
 const MAX_TUBE_VERTS = MAX_TUBE_RINGS * TUBE_RAD_SEGS;
-const RING_COS = Float32Array.from({ length: TUBE_RAD_SEGS }, (_, i) =>
+const RING_COS = /* @__PURE__ */ Float32Array.from({ length: TUBE_RAD_SEGS }, (_, i) =>
   Math.cos((i / TUBE_RAD_SEGS) * Math.PI * 2)
 );
-const RING_SIN = Float32Array.from({ length: TUBE_RAD_SEGS }, (_, i) =>
+const RING_SIN = /* @__PURE__ */ Float32Array.from({ length: TUBE_RAD_SEGS }, (_, i) =>
   Math.sin((i / TUBE_RAD_SEGS) * Math.PI * 2)
 );
 
+/**
+ * Computes temporal trajectory tube opacity `[0.10..0.88]` from time offset `dt` (`s`; `< 0` = past trail, `>= 0` = future path).
+ *
+ * @param {number} dt - Time offset relative to current entity age in seconds (`s`).
+ * @returns {number} Normalized tube alpha.
+ */
 export const computeTemporalTubeAlpha = (dt) =>
   dt < 0 ? 0.88 - 0.78 * clamp(-dt / 0.18, 0, 1) : 0.88 - 0.74 * clamp(dt / 2.8, 0, 1);
 
-const _m4 = new THREE.Matrix4();
-const _qSeg = new THREE.Quaternion();
-const [_up, _refX] = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0)];
+const _m4 = /* @__PURE__ */ new THREE.Matrix4();
+const _qSeg = /* @__PURE__ */ new THREE.Quaternion();
+const [_up, _refX] = [/* @__PURE__ */ new THREE.Vector3(0, 1, 0), /* @__PURE__ */ new THREE.Vector3(1, 0, 0)];
 const [_vBoss, _vMid, _vDir, _vScale, _tCurr, _tPrev, _tNext, _nVec, _bVec, _predPos] = Array.from(
   { length: 10 },
-  () => new THREE.Vector3()
+  () => /* @__PURE__ */ new THREE.Vector3()
 );
-const [_cA, _cB, _cWhite] = [new THREE.Color(), new THREE.Color(), new THREE.Color(0xffffff)];
+const [_cA, _cB, _cWhite] = [
+  /* @__PURE__ */ new THREE.Color(),
+  /* @__PURE__ */ new THREE.Color(),
+  /* @__PURE__ */ new THREE.Color(0xffffff),
+];
 const _predSim = {
   kind: 'xfoil',
   pattern: 'weave',
@@ -273,7 +294,10 @@ function updateBossTrail(bossTrail, level, pos) {
     bossTrail.pts.length = 0;
   }
   const last = bossTrail.pts[bossTrail.pts.length - 1];
-  if (!last || Math.abs(last[0] - pos.x) + Math.abs(last[1] - pos.y) + Math.abs(last[2] - pos.z) > 0.35) {
+  if (
+    !last ||
+    Math.abs(last[0] - pos.x) + Math.abs(last[1] - pos.y) + Math.abs(last[2] - pos.z) > BOSS_TRAIL_MIN_STEP_M
+  ) {
     bossTrail.pts.push([pos.x, pos.y, pos.z]);
     if (bossTrail.pts.length > BOSS_TRAIL_CAP) bossTrail.pts.shift();
   }
@@ -367,6 +391,40 @@ function renderBossBeams(b, tb, startInst, endInst, tipCounter) {
   }
 }
 
+/**
+ * Creates the ST4D 4D hitbox/trajectory/water-footprint debug overlay attached to `scene`.
+ *
+ * @param {{
+ *   scene: THREE.Scene,
+ *   state: any,
+ *   kin?: any,
+ *   arwing?: any,
+ *   physicsEngine?: any,
+ *   arenas: any,
+ *   sceneryList: any[],
+ *   canyonSceneryList?: any[],
+ *   jungleSceneryList?: any[],
+ *   boss?: any,
+ *   canyonBoss?: any,
+ *   boaBoss?: any,
+ *   stepEnemyMotion?: Function | null,
+ * }} opts - Scene, state, entity lists, and optional motion predictor.
+ * @returns {{
+ *   root: THREE.Group,
+ *   tubeMesh: THREE.Mesh,
+ *   shipBoxMesh: THREE.Mesh,
+ *   shipPartsInst: THREE.InstancedMesh,
+ *   shipObb: any,
+ *   shipCompound: any,
+ *   isEnabled: () => boolean,
+ *   setEnabled: (next: boolean) => boolean,
+ *   toggle: () => boolean,
+ *   update: (renderScrollZ?: number) => void,
+ *   getStaticTrajectory: (e: any) => number[][],
+ *   recordWaterEntry: (x: number, waterY: number, z: number, wS: number, hS: number, hx: number, hz: number, tag: string) => void,
+ *   getWaterFootprints: () => Array<Record<string, any>>,
+ * }} ST4D debug overlay controller.
+ */
 export function createSt4dDebugOverlay({
   scene,
   state,
@@ -391,7 +449,7 @@ export function createSt4dDebugOverlay({
   const ghostMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.22,
+    opacity: GHOST_BOX_OPACITY,
     depthWrite: false,
   });
   const tipMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -425,7 +483,7 @@ export function createSt4dDebugOverlay({
   lineGeo.setDrawRange(0, 0);
   const lines = new THREE.LineSegments(
     lineGeo,
-    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })
+    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: DEFAULT_LINE_OPACITY })
   );
   lines.frustumCulled = false;
   root.add(obsInst, tubeMesh, startInst, endInst, lines, shipBoxMesh, shipPartsInst);

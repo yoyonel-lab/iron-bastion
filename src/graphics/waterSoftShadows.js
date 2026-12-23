@@ -1,9 +1,20 @@
 // @ts-check
+/**
+ * Pre-baked 32-ray R8 soft shadow maps for S1/S2/S3 water surfaces with Phase 1<->2 crossfading,
+ * automatic PCF fallback during loading/errors, and exponential-backoff retry.
+ *
+ * @module graphics/waterSoftShadows
+ */
+
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
 
+const WATER_SHADOW_MAX_RETRIES = 3;
+const WATER_SHADOW_BASE_RETRY_MS = 500;
+
+/** Canonical water soft-shadow map dimensions, corridor bounds (`m`), and crossfade timings (`s`). */
 export const WATER_SHADOW_SPEC = Object.freeze({
   width: 1024,
   height: 2048,
@@ -20,27 +31,74 @@ export const WATER_SHADOW_SPEC = Object.freeze({
   assetDir: 'assets/shadows/',
 });
 
+/**
+ * Clamps sector index to supported water shadow sectors (`1`, `2`, or `3`).
+ *
+ * @param {number} level - Raw sector/level number.
+ * @returns {1 | 2 | 3} Normalized sector index.
+ */
 export const normalizeWaterShadowSector = (level) => (level === 2 ? 2 : level === 3 ? 3 : 1);
+
+/**
+ * Normalizes phase index to `1` (corridor) or `2` (boss arena).
+ *
+ * @param {number} phase - Raw phase index.
+ * @returns {1 | 2} Normalized phase index.
+ */
 export const normalizeWaterShadowPhase = (phase) => (phase === 2 ? 2 : 1);
+
+/**
+ * Builds the asset key (e.g. `s1_p1`) for a sector/phase water soft-shadow map.
+ *
+ * @param {number} level - Sector index (`1..3`).
+ * @param {number} phase - Phase index (`1..2`).
+ * @returns {string} Asset key string.
+ */
 export const getWaterShadowAssetKey = (level, phase) =>
   `s${normalizeWaterShadowSector(level)}_p${normalizeWaterShadowPhase(phase)}`;
+
+/**
+ * Resolves the `.webp` asset URL for a sector/phase water soft-shadow map.
+ *
+ * @param {number} level - Sector index (`1..3`).
+ * @param {number} phase - Phase index (`1..2`).
+ * @param {string} [baseUrl=WATER_SHADOW_SPEC.assetDir] - Directory URL prefix.
+ * @returns {string} Full asset path/URL.
+ */
 export const getWaterShadowAssetUrl = (level, phase, baseUrl = WATER_SHADOW_SPEC.assetDir) =>
   `${baseUrl}${getWaterShadowAssetKey(level, phase)}_water_shadow.webp`;
 
-export const FALLBACK_WATER_SHADOW_R8 = createFallbackWhiteR8Texture();
+/** Shared 1x1 white R8 fallback texture bound when water soft shadows are disabled or still loading. */
+export const FALLBACK_WATER_SHADOW_R8 = /* @__PURE__ */ createFallbackWhiteR8Texture();
 FALLBACK_WATER_SHADOW_R8.name = 'water_shadow_fallback_r8';
 
+/**
+ * Shared water soft-shadow shader uniforms (`uWaterShadowParams`: `x`=active, `y`=P1<->P2 crossfade, `z`=scrollDeltaZ, `w`=waterWeight blend).
+ */
 export const SHARED_WATER_SHADOW_UNIFORMS = {
   uWaterShadowMap: { value: FALLBACK_WATER_SHADOW_R8 },
   uWaterShadowMapAlt: { value: FALLBACK_WATER_SHADOW_R8 },
-  // x: active (0=PCF fallback, 1=R8 1-tap), y: P1<->P2 crossfade mix [0..1], z: scrollDeltaZ, w: reserved
-  uWaterShadowParams: { value: new THREE.Vector4(0, 0, 0, 0) },
+  // x: active (0=PCF fallback, 1=R8 1-tap), y: P1<->P2 crossfade mix [0..1], z: scrollDeltaZ, w: waterWeight blend
+  uWaterShadowParams: { value: /* @__PURE__ */ new THREE.Vector4(0, 0, 0, 0) },
 };
 
 const WU = SHARED_WATER_SHADOW_UNIFORMS;
 
+/**
+ * Attaches `SHARED_WATER_SHADOW_UNIFORMS` entries to a material uniform dictionary.
+ *
+ * @param {Record<string, { value: any }>} uniforms - Target uniform dictionary.
+ * @returns {Record<string, { value: any }>} Mutated uniform dictionary.
+ */
 export const bindWaterSoftShadowUniforms = (uniforms) => Object.assign(uniforms, WU);
 
+/**
+ * Generates the GLSL fragment helper `evalWaterSoftShadowFactor(worldPos, horizonDist)` sampling
+ * pre-baked R8 corridor maps with dynamic Phase 2 boss shadow compositing and 3D PCF fallback.
+ *
+ * @param {{ distFadeStartM?: number, distFadeEndM?: number, minStrengthEps?: number }} [opts={}] - Distance fade (`m`) and epsilon thresholds.
+ * @returns {string} GLSL uniform declarations and `evalWaterSoftShadowFactor` function.
+ */
 export function buildWaterSoftShadowFragPars({
   distFadeStartM = 140,
   distFadeEndM = 215,
@@ -131,6 +189,30 @@ function disposeTex(tex) {
   if (tex && tex !== FALLBACK_WATER_SHADOW_R8) tex.dispose?.();
 }
 
+/**
+ * Creates the lazy-loading R8 water soft-shadow manager with crossfade, retry backoff, and VRAM tracking.
+ *
+ * @param {{
+ *   loader?: ((url: string) => Promise<THREE.Texture | null>) | { load: Function } | null,
+ *   baseUrl?: string,
+ *   urls?: Record<string, string> | null,
+ *   gpuManager?: any,
+ *   crossfadeSec?: number,
+ *   enabled?: boolean,
+ *   onLoad?: ((tex: THREE.Texture, key: string, sector: number, phase: number) => void) | null,
+ *   onDispose?: ((tex: THREE.Texture, key: string, sector: number, phase: number) => void) | null,
+ *   onError?: ((key: string, sector: number, phase: number, reason: string) => void) | null,
+ * }} [opts={}] - Loader, GPU resource manager, timing, and lifecycle callbacks.
+ * @returns {{
+ *   setTarget: (level: number, phase?: number, opts?: { scrollDeltaZ?: number, dtSec?: number, instant?: boolean, weight?: number }) => boolean,
+ *   setEnabled: (nextEnabled: boolean) => void,
+ *   whenReady: () => Promise<boolean>,
+ *   dispose: () => void,
+ *   getStats: () => Record<string, any>,
+ *   getActiveTexture: () => THREE.Texture | null,
+ *   getSecondaryTexture: () => THREE.Texture | null,
+ * }} Water soft-shadow manager instance.
+ */
 export function createWaterSoftShadowManager({
   loader = null,
   baseUrl = WATER_SHADOW_SPEC.assetDir,
@@ -153,8 +235,8 @@ export function createWaterSoftShadowManager({
   let crossfadeMix = 0;
   const inFlight = new Map(); // key -> { gen, promise }
   let failState = new Map(); // key -> { attempts, nextRetryMs }
-  const MAX_RETRIES = 3;
-  const BASE_RETRY_MS = 500;
+  const MAX_RETRIES = WATER_SHADOW_MAX_RETRIES;
+  const BASE_RETRY_MS = WATER_SHADOW_BASE_RETRY_MS;
   const stats = {
     enabled: isEnabled,
     activeSector: 0,

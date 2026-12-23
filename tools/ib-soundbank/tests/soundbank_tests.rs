@@ -1,3 +1,5 @@
+//! Integration tests for `ib-soundbank` SF2 parsing, ADPCM coding, IBSF v1, and WAV export.
+
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

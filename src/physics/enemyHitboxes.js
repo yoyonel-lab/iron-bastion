@@ -1,8 +1,74 @@
+// @ts-check
 import * as THREE from 'three';
+
+/** Fallback broadphase collision sphere radius (units) when an enemy lacks a profile. */
+const DEFAULT_ENEMY_BROADPHASE_RADIUS = 2.4;
+/** Angular pitch scale (rad) applied to spider-robot legs per unit of hop lift. */
+const SPIDER_LEG_PITCH_SCALE = 0.24;
+/** Vertical drop scale (units) applied to spider-robot legs per unit of hop lift. */
+const SPIDER_LEG_DROP_SCALE = 0.26;
+
+/**
+ * @typedef {'weakpoint' | 'body' | 'limb' | 'armor'} HitZoneRole
+ * @typedef {Object} HitZoneSpec
+ * @property {number} damageMul Damage multiplier for hits on this zone.
+ * @property {number | null} debugHex F4 debug wireframe color hex, or `null` for default.
+ *
+ * @typedef {Object} EnemyHitboxPart
+ * @property {string} id Part identifier.
+ * @property {HitZoneRole} role Semantic hit-zone role.
+ * @property {number} damageMul Damage multiplier.
+ * @property {number} cx Local X center (units).
+ * @property {number} cy Local Y center (units).
+ * @property {number} cz Local Z center (units).
+ * @property {number} hx Local X half-extent (units).
+ * @property {number} hy Local Y half-extent (units).
+ * @property {number} hz Local Z half-extent (units).
+ * @property {number} rx Local Euler X rotation (rad).
+ * @property {number} ry Local Euler Y rotation (rad).
+ * @property {number} rz Local Euler Z rotation (rad).
+ * @property {boolean} hasRot Whether local Euler rotation is non-zero.
+ * @property {THREE.Quaternion} localQuat Precomputed local rotation quaternion.
+ * @property {number} detachBit Bit index in `e.detachedMask` (0 = non-detachable).
+ * @property {boolean} spiderLeg True for animated spider-robot leg parts.
+ * @property {number} wingSide Wing flap sign (`-1` left, `+1` right, `0` none).
+ * @property {number} pivotX Wing flap local pivot X (units).
+ * @property {number} pivotY Wing flap local pivot Y (units).
+ * @property {number} pivotZ Wing flap local pivot Z (units).
+ *
+ * @typedef {Object} EnemyHitboxProfile
+ * @property {number} broadRadius Unscaled broadphase radius (units).
+ * @property {readonly EnemyHitboxPart[]} parts Frozen part list.
+ *
+ * @typedef {Object} EnemyObb
+ * @property {THREE.Vector3} center World-space OBB center.
+ * @property {THREE.Vector3[]} axes Orthonormal local axes in world space `[X, Y, Z]`.
+ * @property {number[]} half Scaled half-extents `[hx, hy, hz]` (units).
+ * @property {THREE.Quaternion} quat World orientation quaternion.
+ *
+ * @typedef {Object} EnemyEntityLike
+ * @property {string} [kind]
+ * @property {number} [variant]
+ * @property {number} [radius]
+ * @property {number} [baseScale]
+ * @property {number} [age]
+ * @property {number} [patternOffset]
+ * @property {boolean} [isDiving]
+ * @property {THREE.Vector3} [currPos]
+ * @property {THREE.Quaternion} [currQuat]
+ * @property {number} [wingFlap]
+ * @property {number} [renderWingFlap]
+ * @property {number} [spiderLift]
+ * @property {number} [renderSpiderLift]
+ * @property {number} [detachedMask]
+ */
 
 const ep = (broadRadius, parts) => Object.freeze({ broadRadius, parts: Object.freeze(parts) });
 
-/** Semantic hit-zone roles shared by enemies and bosses (SSOT for damage multipliers & F4 debug colors). */
+/**
+ * Semantic hit-zone roles shared by enemies and bosses (SSOT for damage multipliers & F4 debug colors).
+ * @type {Readonly<{ WEAKPOINT: 'weakpoint', BODY: 'body', LIMB: 'limb', ARMOR: 'armor' }>}
+ */
 export const HIT_ZONE_ROLE = Object.freeze({
   WEAKPOINT: 'weakpoint',
   BODY: 'body',
@@ -14,6 +80,10 @@ const R_B = HIT_ZONE_ROLE.BODY;
 const R_L = HIT_ZONE_ROLE.LIMB;
 const R_A = HIT_ZONE_ROLE.ARMOR;
 
+/**
+ * Damage multiplier and F4 debug color metadata keyed by {@link HIT_ZONE_ROLE}.
+ * @type {Readonly<Record<HitZoneRole, Readonly<HitZoneSpec>>>}
+ */
 export const HIT_ZONE_SPEC = Object.freeze({
   [R_W]: Object.freeze({ damageMul: 1.5, debugHex: 0xfde047 }),
   [R_B]: Object.freeze({ damageMul: 1.0, debugHex: null }),
@@ -23,6 +93,22 @@ export const HIT_ZONE_SPEC = Object.freeze({
 
 const _partEuler = new THREE.Euler();
 
+/**
+ * Constructs a frozen enemy hit-zone part specification.
+ * @param {string} id
+ * @param {HitZoneRole} role
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} cz
+ * @param {number} hx
+ * @param {number} hy
+ * @param {number} hz
+ * @param {number} [rx=0]
+ * @param {number} [ry=0]
+ * @param {number} [rz=0]
+ * @param {number | number[]} [meta=0] Detach bit index, or `[detachBit, spiderLeg, wingSide, pivotX, pivotY, pivotZ]`.
+ * @returns {Readonly<EnemyHitboxPart>}
+ */
 function dp(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, meta = 0) {
   const hasRot = Boolean(rx || ry || rz);
   const localQuat = hasRot
@@ -54,7 +140,12 @@ function dp(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, meta = 0) 
   });
 }
 
-/** Deterministic wing-flap angle (rad) shared by 60Hz physics hitboxes and 120Hz bird animation. */
+/**
+ * Deterministic wing-flap angle (rad) shared by 60Hz physics hitboxes and 120Hz bird animation.
+ * @param {EnemyEntityLike | null | undefined} e Enemy instance.
+ * @param {number} timeSec Elapsed game time (s).
+ * @returns {number} Flap angle (rad).
+ */
 export function computeEnemyWingFlap(e, timeSec) {
   if (e?.isDiving) return -0.24 + Math.sin(timeSec * 4.5) * 0.05;
   return Math.sin(timeSec * 11.5 + (e?.age || 0) * 3.0 + (e?.patternOffset || 0)) * 0.48;
@@ -63,6 +154,7 @@ export function computeEnemyWingFlap(e, timeSec) {
 /**
  * Multi-zone OBB collision & hurtbox profiles for all 9 enemy craft classes (plus Toucan/Macaw variants).
  * Auto-derived from real 3D meshes by `task hitboxes:sync` (`src/entities/enemyHitboxes.js`).
+ * @type {Readonly<Record<string, Readonly<EnemyHitboxProfile>>>}
  */
 export const ENEMY_HITBOXES = Object.freeze({
   xfoil: ep(3.5, [
@@ -143,15 +235,25 @@ export const ENEMY_HITBOXES = Object.freeze({
   ]),
 });
 
+/**
+ * Resolves the multi-zone hitbox profile for an enemy entity, mapping `wasp` variants to Toucan/Macaw.
+ * @param {EnemyEntityLike | null | undefined} e Enemy entity.
+ * @returns {Readonly<EnemyHitboxProfile> | null} Profile or `null` if unknown.
+ */
 export function getEnemyHitboxProfile(e) {
   if (!e) return null;
   if (e.kind === 'wasp') return e.variant % 2 === 1 ? ENEMY_HITBOXES.wasp_macaw : ENEMY_HITBOXES.wasp_toucan;
   return ENEMY_HITBOXES[e.kind] || null;
 }
 
+/**
+ * Computes the scaled broadphase collision radius (units) for an enemy entity.
+ * @param {EnemyEntityLike | null | undefined} e Enemy entity.
+ * @returns {number} Scaled broadphase radius (units).
+ */
 export function getEnemyBroadphaseRadius(e) {
   const profile = getEnemyHitboxProfile(e);
-  if (!profile) return e?.radius || 2.4;
+  if (!profile) return e?.radius || DEFAULT_ENEMY_BROADPHASE_RADIUS;
   return profile.broadRadius * (e.baseScale || 1);
 }
 
@@ -183,12 +285,12 @@ function applyPartAnimation(p, wingFlap, spiderLift, baseQuat) {
     _animQuat.setFromAxisAngle(_axisZ, ang);
     hasAnimQuat = true;
   } else if (p.spiderLeg && spiderLift) {
-    const ang = -spiderLift * 0.24;
+    const ang = -spiderLift * SPIDER_LEG_PITCH_SCALE;
     const c = Math.cos(ang);
     const s = Math.sin(ang);
     const ry = ly * c - lz * s;
     const rz = ly * s + lz * c;
-    ly = ry - spiderLift * 0.26;
+    ly = ry - spiderLift * SPIDER_LEG_DROP_SCALE;
     lz = rz;
     _animQuat.setFromAxisAngle(_axisX, ang);
     hasAnimQuat = true;
@@ -204,6 +306,12 @@ function applyPartAnimation(p, wingFlap, spiderLift, baseQuat) {
   }
 }
 
+/**
+ * Updates an OBB's three orthonormal `axes` vectors directly from a unit quaternion (zero allocations).
+ * @param {{ axes: THREE.Vector3[] }} obb Target OBB whose `axes` are mutated.
+ * @param {THREE.Quaternion} q Unit rotation quaternion.
+ * @returns {void}
+ */
 export function setObbAxesFromQuat(obb, q) {
   const x = q.x;
   const y = q.y;
@@ -227,9 +335,16 @@ export function setObbAxesFromQuat(obb, q) {
 }
 
 /**
- * Iterates every oriented hit-zone OBB of an enemy craft (zero allocations),
+ * Iterates every oriented hit-zone OBB of an enemy craft (zero allocations, non-reentrant),
  * tracking articulated sub-part animations (bird wing flap, spider leg hop).
+ * Yields a shared scratch `_enemyObb` that MUST NOT be retained across iterations.
  * `emit(obb, part)` may return `true` to short-circuit iteration.
+ * @param {EnemyEntityLike} e Enemy entity.
+ * @param {(obb: EnemyObb, part: EnemyHitboxPart) => boolean | void} emit Visitor callback.
+ * @param {THREE.Vector3 | null} [posOverride=null] Optional world position override.
+ * @param {THREE.Quaternion | null} [quatOverride=null] Optional orientation override.
+ * @param {boolean} [useRenderAnim=false] Use interpolated render animation values instead of sim values.
+ * @returns {boolean} `true` if `emit` short-circuited iteration.
  */
 export function forEachEnemyHitbox(e, emit, posOverride = null, quatOverride = null, useRenderAnim = false) {
   const profile = getEnemyHitboxProfile(e);

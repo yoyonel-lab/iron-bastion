@@ -1,24 +1,33 @@
 // @ts-check
+/**
+ * ST4D F4 debug helper visualizing physical water splash footprints, vertical column rulers,
+ * expanding ripple rings, and rotating debris XZ bounding footprints.
+ *
+ * @module graphics/waterFootprintDebug
+ */
+
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SPLASH_ENVELOPE, evalSplashLiveEnvelope } from '../core/waterSurface.js';
 
 const MAX_FOOTPRINTS = 24;
-const FOOTPRINT_TTL = 2.2;
+const FOOTPRINT_TTL_S = 2.2;
 const SEGS = 20;
-const COS = new Float32Array(SEGS + 1);
-const SIN = new Float32Array(SEGS + 1);
+const FOOTPRINT_CORRIDOR_MAX_Z_M = 32;
+const FOOTPRINT_CORRIDOR_MIN_Z_M = -220;
+const COS = /* @__PURE__ */ new Float32Array(SEGS + 1);
+const SIN = /* @__PURE__ */ new Float32Array(SEGS + 1);
 for (let i = 0; i <= SEGS; i++) {
   const a = (i / SEGS) * Math.PI * 2;
   COS[i] = Math.cos(a);
   SIN[i] = Math.sin(a);
 }
 
-const _cObj = new THREE.Color(0xff00ff);
-const _cCol = new THREE.Color(0x22d3ee);
-const _cRing = new THREE.Color(0xfacc15);
-const _cDebris = new THREE.Color(0xfbbf24);
-const _mRot = new THREE.Matrix4();
+const _cObj = /* @__PURE__ */ new THREE.Color(0xff00ff);
+const _cCol = /* @__PURE__ */ new THREE.Color(0x22d3ee);
+const _cRing = /* @__PURE__ */ new THREE.Color(0xfacc15);
+const _cDebris = /* @__PURE__ */ new THREE.Color(0xfbbf24);
+const _mRot = /* @__PURE__ */ new THREE.Matrix4();
 const _env = { colRadius: 0, colHeight: 0, ringRadius: 0, colAlive: false, ringAlive: false };
 const _fp = { hx: 0.5, hz: 0.5 };
 const r2 = (v) => Number(v.toFixed(2));
@@ -79,6 +88,13 @@ function pushRectAndRuler(v, c, s, z, age) {
   if (env.ringAlive) pushEllipseXZ(v, c, x, y + 0.16, z, env.ringRadius, env.ringRadius, _cRing);
 }
 
+/**
+ * Computes the world-space axis-aligned XZ half-extents (`m`) of a potentially rotated debris slot into `out` (zero-GC).
+ *
+ * @param {{ mesh?: { geometry?: THREE.BufferGeometry }, scale?: number, currQuat?: THREE.Quaternion } | null} d - Debris slot.
+ * @param {{ hx: number, hz: number }} out - Pre-allocated XZ half-extent struct.
+ * @returns {{ hx: number, hz: number }} Populated `out` struct.
+ */
 export function computeDebrisFootprintXZ(d, out) {
   const geo = d?.mesh?.geometry;
   const sc = d?.scale || 1;
@@ -113,6 +129,16 @@ function drawDebrisBoxes(verts, cols, pool, pushBoxEdges) {
   }
 }
 
+/**
+ * Creates the ring-buffered water footprint debug recorder and wireframe renderer for ST4D overlay mode.
+ *
+ * @returns {{
+ *   record: (x: number, waterY: number, z: number, widthScale: number, heightScale: number, objHx: number, objHz: number, tag: string, scrollZ: number, simTime: number) => void,
+ *   clear: () => void,
+ *   render: (verts: { arr: Float32Array, count: number, max: number }, cols: { arr: Float32Array }, arenas: any, state: any, pushBoxEdges: Function, renderScrollZ?: number) => void,
+ *   getSnapshot: (state: any, renderScrollZ?: number) => Array<Record<string, any>>,
+ * }} Water footprint debug controller.
+ */
 export function createWaterFootprintDebug() {
   const ringMax0 = SPLASH_ENVELOPE.ringR0 + SPLASH_ENVELOPE.ringGrow;
   const slots = Array.from({ length: MAX_FOOTPRINTS }, () => ({
@@ -165,12 +191,12 @@ export function createWaterFootprintDebug() {
       for (const s of slots) {
         if (!s.active) continue;
         const age = now - s.simTime0;
-        if (age < -0.05 || age > FOOTPRINT_TTL) {
+        if (age < -0.05 || age > FOOTPRINT_TTL_S) {
           s.active = false;
           continue;
         }
         const curZ = s.z + (scrollZ - s.scrollZ0);
-        if (curZ > 32 || curZ < -220) continue;
+        if (curZ > FOOTPRINT_CORRIDOR_MAX_Z_M || curZ < FOOTPRINT_CORRIDOR_MIN_Z_M) continue;
         if (!latest || s.simTime0 >= latest.simTime0) latest = s;
         pushRectAndRuler(verts, cols, s, curZ, age);
       }
@@ -187,7 +213,7 @@ export function createWaterFootprintDebug() {
       const out = [];
       for (const s of slots) {
         const age = now - s.simTime0;
-        if (!s.active || age < -0.05 || age > FOOTPRINT_TTL) continue;
+        if (!s.active || age < -0.05 || age > FOOTPRINT_TTL_S) continue;
         const env = evalSplashLiveEnvelope(age, s.colLife, s.ringLife, s.widthScale, s.heightScale, _env);
         out.push({
           tag: s.tag,

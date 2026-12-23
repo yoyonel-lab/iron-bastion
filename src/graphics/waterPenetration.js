@@ -1,4 +1,11 @@
 // @ts-check
+/**
+ * Water penetration effects: stencil-gated underwater refraction overlays for Arwing & debris,
+ * wingtip rooster-tail water slices, slice spray mist, and analytical water surface ripple normals.
+ *
+ * @module graphics/waterPenetration
+ */
+
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
@@ -9,30 +16,50 @@ import { WATER_SWELL_GLSL } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
+/** Maximum simultaneous analytical ripple rings (`slot 0` = Arwing wingtip wake, `1..3` = impact splashes). */
 export const WATER_RIPPLE_SLOTS = 4;
 const MAX_SUBMERGED_DEBRIS = 12;
-const _tipL = new THREE.Vector3();
-const _tipR = new THREE.Vector3();
-const _qShip = new THREE.Quaternion();
-const _worldMat = new THREE.Matrix4();
-const _tmpVec = new THREE.Vector3();
-const _tmpNorm = new THREE.Vector3();
-const _tmpNormMat = new THREE.Matrix3();
-const _tmpCol = new THREE.Color();
+const MIN_WING_PENETRATION_M = 0.02;
+const MAX_DEBRIS_SUBMERGE_DEPTH_M = 4.3;
+const MIN_RIPPLE_WEIGHT = 0.005;
+const MAX_RIPPLE_AGE_S = 2.6;
+const _tipL = /* @__PURE__ */ new THREE.Vector3();
+const _tipR = /* @__PURE__ */ new THREE.Vector3();
+const _qShip = /* @__PURE__ */ new THREE.Quaternion();
+const _worldMat = /* @__PURE__ */ new THREE.Matrix4();
+const _tmpVec = /* @__PURE__ */ new THREE.Vector3();
+const _tmpNorm = /* @__PURE__ */ new THREE.Vector3();
+const _tmpNormMat = /* @__PURE__ */ new THREE.Matrix3();
+const _tmpCol = /* @__PURE__ */ new THREE.Color();
 
+/**
+ * Shared water ripple uniforms: `uWaterRipples` `(wx, wzWorld, ageSec, strength)` array and enable/debug flags.
+ */
 export const SHARED_WATER_PENETRATION_UNIFORMS = {
-  uWaterRipples: { value: Array.from({ length: WATER_RIPPLE_SLOTS }, () => new THREE.Vector4(0, 0, 99, 0)) },
+  uWaterRipples: {
+    value: Array.from({ length: WATER_RIPPLE_SLOTS }, () => /* @__PURE__ */ new THREE.Vector4(0, 0, 99, 0)),
+  },
   uWaterRippleEnabled: { value: 1.0 },
   uWaterPenDebug: { value: 0.0 },
 };
 
+/**
+ * GLSL fragment snippet exposing `evalWaterRipplesSlope(wx, wzW)` and `evalWaterPenDebugColor(wx, wzW)`.
+ */
 export const WATER_RIPPLE_FRAG_PARS = `${ANALYTICAL_GRID_FRAG_PARS}
 uniform vec4 uWaterRipples[${WATER_RIPPLE_SLOTS}];uniform float uWaterRippleEnabled,uWaterPenDebug;
 vec2 evalWaterRipplesSlope(float wx,float wzW){if(uWaterRippleEnabled<0.5)return vec2(0.0);vec2 sl=vec2(0.0);for(int i=0;i<${WATER_RIPPLE_SLOTS};i++){vec4 rp=uWaterRipples[i];if(rp.w<=0.005||rp.z>2.6)continue;vec2 d=vec2(wx-rp.x,wzW-rp.y);float r2=dot(d,d);if(r2>360.0)continue;float r=sqrt(r2+0.04),wf=rp.z*9.5,rw=cos((r-wf)*4.4)*exp(-pow((r-wf)/(1.35+rp.z*1.15),2.0))*exp(-rp.z*1.35)*rp.w,ch=i==0?sin(r*6.5-uTime*18.0)*exp(-r*0.42)*rp.w*0.46:0.0;sl+=(d/r)*(rw*0.36+ch);}return clamp(sl,vec2(-0.65),vec2(0.65));}
 vec3 evalWaterPenDebugColor(float wx,float wzW){vec2 g=vec2(wx,wzW)*0.25;vec3 b=mix(vec3(0.11,0.17,0.24),vec3(0.05,0.09,0.14),evalPristineGrid(g,evalGridDeriv(g),0.06));float m=clamp(length(evalWaterRipplesSlope(wx,wzW))*2.2,0.0,1.0);return mix(b,mix(vec3(0.0,0.85,1.0),vec3(1.0,0.42,0.12),m),smoothstep(0.04,0.65,m));}`;
 
+/**
+ * Attaches `SHARED_WATER_PENETRATION_UNIFORMS` entries to a material uniform dictionary.
+ *
+ * @param {Record<string, { value: any }>} uniforms - Target uniform dictionary.
+ * @returns {Record<string, { value: any }>} Mutated uniform dictionary.
+ */
 export function bindWaterRippleUniforms(uniforms) {
   Object.assign(uniforms, SHARED_WATER_PENETRATION_UNIFORMS);
+  return uniforms;
 }
 
 const SUBMERGED_VERT = `attribute vec3 color;uniform float uTime,uScrollZ,uSwellTime,uSwellHeight,uWaterY,uBiomeMix,uJungleMix;varying vec3 vColor,vWorldPos,vWorldNormal;varying float vHorizonDist;
@@ -205,6 +232,28 @@ function createRoosterMesh(geo, foamTex, side) {
   return { mesh: makeHiddenMesh(geo, mat, 5), uniforms, mat };
 }
 
+/**
+ * Creates the stencil-gated submerged refraction, rooster-tail, and surface ripple system.
+ * Dynamically toggles `oceanMat.stencilWrite` only while submerged meshes are visible to avoid overhead in flight.
+ *
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {import('../core/types.js').TextureRegistry} textures - Texture registry providing `oceanFoamMap`.
+ * @param {import('../core/types.js').Settings | null} [settings=null] - Active user settings (`MOBILE` disables ripples).
+ * @param {THREE.Material | null} [oceanMat=null] - Main ocean material whose `stencilWrite` flag is toggled dynamically.
+ * @returns {{
+ *   arwingSubMesh: THREE.Mesh,
+ *   debrisOverlays: THREE.Mesh[],
+ *   roosterL: THREE.Mesh,
+ *   roosterR: THREE.Mesh,
+ *   compileTargets: THREE.Mesh[],
+ *   registerSplashRipple: (x: number, zWorld: number, widthScale?: number) => void,
+ *   setDebug: (enabled: boolean) => void,
+ *   update: (args: { dt?: number, state: any, arwing: any, arenas?: any, renderScrollZ?: number, waterVfx?: any, matrixFrameId?: number }) => void,
+ *   reset: () => void,
+ *   dispose: () => void,
+ *   getStats: () => Record<string, any>,
+ * }} Water penetration controller.
+ */
 export function createWaterPenetrationSystem(scene, textures, settings = null, oceanMat = null) {
   const foamTex = textures.oceanFoamMap;
   const submergedUniforms = basePenUniforms(foamTex, {
@@ -284,7 +333,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
 
   function updateRoosterSide(rooster, shipPos, tip, waterY, overWater, speedMul, bMix, jMix) {
     const pen = waterY - tip.y;
-    if (pen <= 0.02 || overWater <= 0.1 || speedMul <= 0.12) {
+    if (pen <= MIN_WING_PENETRATION_M || overWater <= 0.1 || speedMul <= 0.12) {
       rooster.mesh.visible = false;
       return { pen: 0, cutX: tip.x, cutZ: tip.z };
     }
@@ -354,7 +403,13 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       const m = pool.slots[pool.activeIndices[i]].mesh;
       if (!m?.visible) continue;
       const py = m.position.y;
-      if (py > waterY + 0.9 || py < waterY - 4.3 || m.position.z < -95 || m.position.z > 24) continue;
+      if (
+        py > waterY + 0.9 ||
+        py < waterY - MAX_DEBRIS_SUBMERGE_DEPTH_M ||
+        m.position.z < -95 ||
+        m.position.z > 24
+      )
+        continue;
       if (getWaterSurfaceFactor(m.position.x, m.position.z - renderScrollZ, level, jMix) <= 0.1) continue;
       const ov = debrisOverlays[activeOv++];
       ov.geometry = m.geometry;
@@ -390,7 +445,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     const overR = getWaterSurfaceFactor(_tipR.x, _tipR.z - renderScrollZ, level, jMix);
     const rL = updateRoosterSide(roosterL, arwing.shipRoot.position, _tipL, waterY, overL, speedMul, bMix, jMix);
     const rR = updateRoosterSide(roosterR, arwing.shipRoot.position, _tipR, waterY, overR, speedMul, bMix, jMix);
-    if (rL.pen <= 0.02 && rR.pen <= 0.02) {
+    if (rL.pen <= MIN_WING_PENETRATION_M && rR.pen <= MIN_WING_PENETRATION_M) {
       arwingSubMesh.visible = false;
       return { penL: rL.pen, penR: rR.pen, sliceCut: null };
     }
@@ -421,15 +476,15 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
         0.12,
         clamp(0.45 + sliceCut.pen * 0.7, 0.45, 1.35)
       );
-    else if (ripples[0].w > 0.005) {
+    else if (ripples[0].w > MIN_RIPPLE_WEIGHT) {
       ripples[0].z += simDt;
       ripples[0].w = Math.max(0, ripples[0].w - simDt * 1.4);
     }
-    let active = ripples[0].w > 0.005 ? 1 : 0;
+    let active = ripples[0].w > MIN_RIPPLE_WEIGHT ? 1 : 0;
     for (let i = 1; i < WATER_RIPPLE_SLOTS; i++) {
-      if (ripples[i].w > 0.005 && ripples[i].z < 2.6) {
+      if (ripples[i].w > MIN_RIPPLE_WEIGHT && ripples[i].z < MAX_RIPPLE_AGE_S) {
         ripples[i].z += simDt;
-        if (ripples[i].z >= 2.6) ripples[i].w = 0;
+        if (ripples[i].z >= MAX_RIPPLE_AGE_S) ripples[i].w = 0;
         else active++;
       }
     }

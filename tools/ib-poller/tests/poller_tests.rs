@@ -1,3 +1,5 @@
+//! Integration tests for `ib-poller` status payloads, locking, and POSIX helpers.
+
 #![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

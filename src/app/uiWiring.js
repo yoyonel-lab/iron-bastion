@@ -1,3 +1,4 @@
+// @ts-check
 import { createLazyShipPreview } from './lazyBootAdapters.js';
 import {
   bindViewportEvents,
@@ -8,6 +9,7 @@ import {
   wireMobileAndControlsOverlays,
 } from './uiOverlaysWiring.js';
 
+/** Re-exported comms and viewport layout primitives used by `main.js`. */
 export { createComms, fitCanvasToViewport };
 import { createUiShell } from '../ui/uiShell.js';
 import { initSettingsAndProfiler, mountSettingsDom } from '../ui/settingsPanel.js';
@@ -15,11 +17,31 @@ import { createPauseMenuController } from '../ui/pauseMenu.js';
 import { createHudController } from '../ui/hud.js';
 import { createStartScreenController } from '../ui/startScreen.js';
 
+/** Comms voice frequency (Hz) for critical shield warnings. */
+const CRITICAL_SHIELD_TONE_HZ = 380;
+/** Comms voice frequency (Hz) for critical airframe hull warnings. */
+const CRITICAL_HULL_TONE_HZ = 410;
+/** Comms toast display duration for critical hull/shield alerts (s). */
+const CRITICAL_COMMS_DURATION_SEC = 5.0;
+
+/**
+ * Mounts the settings DOM template and initializes the asynchronous version badge.
+ *
+ * @returns {ReturnType<typeof initBootVersionChrome>} Synchronous build-version getter.
+ */
 export function initBootUiChrome() {
   mountSettingsDom();
   return initBootVersionChrome();
 }
 
+/**
+ * Initializes the settings & HUD profiler panel and binds viewport resize handlers
+ * so FBO dimensions, AA debug uniforms, and paused renders stay in sync.
+ *
+ * @param {Record<string, any>} bootRefs Boot references (`gfx`, `settingsStore`, `commandBus`, `refs`).
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ * @returns {any} Initialized settings panel controller.
+ */
 export function mountBootSettingsPanel({ gfx, settingsStore, commandBus, refs }, deps = {}) {
   const initSp = deps.initSettingsAndProfiler || initSettingsAndProfiler;
   const bindVp = deps.bindViewportEvents || bindViewportEvents;
@@ -49,6 +71,15 @@ export function mountBootSettingsPanel({ gfx, settingsStore, commandBus, refs },
   return refs.settingsPanel;
 }
 
+/**
+ * Creates overlay controllers (end screen, sector banner, photo overlay) and mounts the root UI shell
+ * with modal/inspector state predicates for Escape unwind and keyboard isolation.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {() => boolean} hasSavedReplay Callback checking if a local replay exists.
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ * @returns {{ endScreen: any, sectorBanner: any, photoOverlay: any, uiShell: any }} Created UI controllers and shell.
+ */
 export function createUiScreensAndShell(b, hasSavedReplay, deps = {}) {
   const { commandBus, comms, refs } = b;
   const { endScreen, sectorBanner, photoOverlay } = createOverlayControllers(b, hasSavedReplay, deps);
@@ -70,6 +101,14 @@ export function createUiScreensAndShell(b, hasSavedReplay, deps = {}) {
   return { endScreen, sectorBanner, photoOverlay, uiShell };
 }
 
+/**
+ * Wires the flight HUD, start screen, replay history modal, mobile/controls overlays,
+ * lazy ship-livery preview stage, and pause menu onto `uiShell` and `b.refs`.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {{ profilerProvider: any, hasSavedReplay: () => boolean, replayMenuActions: any, replaysModal: any }} uiCtx Runtime UI dependencies.
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ */
 export function createHudAndAttachUi(
   b,
   { profilerProvider, hasSavedReplay, replayMenuActions, replaysModal },
@@ -92,8 +131,8 @@ export function createHudAndAttachUi(
             ? 'Your G-Diffuser is critical — break off and recharge!'
             : 'Airframe critical — fall back and hold air-brake!',
           '#ff4d5e',
-          k === 'shield' ? 380 : 410,
-          5.0
+          k === 'shield' ? CRITICAL_SHIELD_TONE_HZ : CRITICAL_HULL_TONE_HZ,
+          CRITICAL_COMMS_DURATION_SEC
         ),
     })
   );
@@ -125,6 +164,17 @@ export function createHudAndAttachUi(
   uiShell.attachShipPreview(shipPreview);
 }
 
+/**
+ * Creates the pause menu controller and attaches `pagehide`/`visibilitychange` background
+ * persistence hooks so in-progress recordings and replay outbox entries flush safely on tab hide.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {Record<string, any>} replayMenuActions Replay session actions controller.
+ * @param {Record<string, any>} mobileShell Mobile shell controller.
+ * @param {Record<string, any>} shipPreview Lazy ship preview stage handle.
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ * @returns {any} Created pause menu controller.
+ */
 export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, deps = {}) {
   const { state, keys, sim, sessionFsm, audio, replayCloud, clearInputs, refs } = b;
   const pauseMenu = (deps.createPauseMenuController || createPauseMenuController)({

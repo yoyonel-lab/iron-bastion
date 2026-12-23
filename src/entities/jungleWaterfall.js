@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { applyMetricBoxUvs, makeIndexedGeo, mergeStaticGeometry, mkShaderMat, RENDER_ORDER } from './loft.js';
 import { buildFracturedMonolith, computeCreasedNormals } from './fracturedRock.js';
@@ -5,8 +6,20 @@ import { SHARED_WATERFALL_UNIFORMS, WATERFALL_ALPHA_FLOOR } from '../graphics/wa
 import { bindGiUniforms, PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS } from '../graphics/giSystem.js';
 import { SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from '../graphics/surfaceFxShader.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./fracturedRock.js').MonolithRingSpec} MonolithRingSpec
+ * @typedef {{ x: number, y: number, z: number, size: number, phase: number, rise: number, speed: number }} MistSpec
+ */
+
 const WF_ALPHA_FLOOR_GLSL = WATERFALL_ALPHA_FLOOR.toFixed(6);
 const WF_ALPHA_INV_SPAN_GLSL = (1 / (1 - WATERFALL_ALPHA_FLOOR)).toFixed(6);
+/**
+ * @param {number} near
+ * @param {number} far
+ * @returns {string}
+ */
 const hFadeGlsl = (near, far) =>
   `uHorizonDissolveDisable > 0.5 ? 1.0 : 1.0 - smoothstep(${near.toFixed(1)}, ${far.toFixed(1)}, vDist)`;
 
@@ -202,6 +215,10 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+/**
+ * Creates the custom animated waterfall chute `ShaderMaterial` (`s3-waterfall-chute-v2`) with precomputed GI & river mist bindings.
+ * @returns {THREE.ShaderMaterial}
+ */
 export const createWaterfallMaterial = () =>
   mkShaderMat(
     WF_V,
@@ -221,6 +238,10 @@ export const createWaterfallMaterial = () =>
     { transparent: true, depthWrite: false, side: THREE.DoubleSide }
   );
 
+/**
+ * Creates the GPU-billboard waterfall mist plume `ShaderMaterial` (`s3-waterfall-mist-v1`).
+ * @returns {THREE.ShaderMaterial}
+ */
 export const createWaterfallMistMaterial = () =>
   mkShaderMat(
     MIST_V,
@@ -235,8 +256,21 @@ export const createWaterfallMistMaterial = () =>
     { transparent: true, depthWrite: false, side: THREE.DoubleSide }
   );
 
+/**
+ * Builds a parabolic waterfall chute sheet (`width` × `height`, `forwardDrop` in m).
+ * @param {number} [width=36]
+ * @param {number} [height=14.2]
+ * @param {number} [forwardDrop=22]
+ * @param {number} [segX=12]
+ * @param {number} [segY=10]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildChute(width = 36, height = 14.2, forwardDrop = 22, segX = 12, segY = 10) {
-  const [pos, uvs, idx] = [[], [], []];
+  const [pos, uvs, idx] = [
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+  ];
   for (let iy = 0; iy <= segY; iy++) {
     const [v, t] = [iy / segY, 1 - iy / segY];
     for (let ix = 0; ix <= segX; ix++) {
@@ -258,6 +292,12 @@ export function buildChute(width = 36, height = 14.2, forwardDrop = 22, segX = 1
   return makeIndexedGeo(pos, uvs, idx);
 }
 
+/**
+ * Builds a single-draw-call `InstancedMesh` of GPU-animated waterfall mist puffs (`RENDER_ORDER.WATERFALL_MIST`).
+ * @param {MistSpec[]} specs
+ * @param {THREE.Material} mistMat
+ * @returns {THREE.InstancedMesh}
+ */
 export function buildGpuMistInstanced(specs, mistMat) {
   const geo = new THREE.PlaneGeometry(1, 1);
   const aMist = new Float32Array(specs.length * 4);
@@ -282,6 +322,10 @@ export function buildGpuMistInstanced(specs, mistMat) {
   return inst;
 }
 
+/**
+ * Returns the 14 mist emitter descriptors along the S3 corridor waterfall plunge line.
+ * @returns {MistSpec[]}
+ */
 export function buildCorridorMistSpecs() {
   return Array.from({ length: 14 }, (_, i) => ({
     x: -17.5 + (i / 13) * 35.0,
@@ -299,6 +343,10 @@ function mistJitter(index, salt) {
   return s - Math.floor(s);
 }
 
+/**
+ * Returns the 22 mist emitter descriptors (16 base plunge + 6 stepped ledge plumes) for the S3 Boss waterfall basin.
+ * @returns {MistSpec[]}
+ */
 export function buildBossMistSpecs() {
   // Strictly in front of waterfall plunge line (+9.4..+11.2) and well inside flanking buttresses (x = +-26)
   const specs = Array.from({ length: 16 }, (_, i) => ({
@@ -348,12 +396,30 @@ const SPUR_RINGS = Object.freeze([
   { t: 1.0, sx: 0.42, sz: 0.38, tier: 3 },
 ]);
 
+/**
+ * @param {{
+ *   rBot: number,
+ *   h: number,
+ *   radSegs?: number,
+ *   rings?: readonly MonolithRingSpec[],
+ *   seed: number,
+ *   pos: Vec3Tuple,
+ *   rot?: Vec3Tuple,
+ *   planes?: number,
+ *   cracks?: number,
+ *   dipX?: number,
+ *   dipZ?: number,
+ *   tiltX?: number,
+ *   tiltZ?: number
+ * }} cfg
+ * @returns {{ geo: THREE.BufferGeometry, entry: StaticPartEntry }}
+ */
 function makeMonolithEntry(cfg) {
   const geo = buildFracturedMonolith({
     rBot: cfg.rBot,
     h: cfg.h,
     radSegs: cfg.radSegs ?? 10,
-    rings: cfg.rings || TEPUI_RINGS,
+    rings: /** @type {MonolithRingSpec[]} */ (cfg.rings || TEPUI_RINGS),
     seed: cfg.seed,
     planeCount: cfg.planes ?? 6,
     crackCount: cfg.cracks ?? 3,
@@ -405,7 +471,11 @@ function evalEscarpmentFrontZ(x) {
 function buildContinuousEscarpmentGeo() {
   const cols = ESCARPMENT_XS.length;
   const rows = ESCARPMENT_TY.length;
-  const [pos, uvs, idx] = [[], [], []];
+  const [pos, uvs, idx] = [
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+  ];
   const depth = 16.0;
   // Front stratified cliff face (rows 0..rows-1) + top plateau back edge (row rows) + rear bottom (row rows+1).
   // Note: initial strip UVs satisfy makeIndexedGeo and are replaced by applyMetricBoxUvs in buildBossTepuiRockGeos.
@@ -454,8 +524,13 @@ function buildContinuousEscarpmentGeo() {
   return computeCreasedNormals(makeIndexedGeo(pos, uvs, idx), 34);
 }
 
-/** Builds watertight 3D Guiana tepui escarpment (reflection proxy) + rooted foreground wet rock details. */
+/**
+ * Builds watertight 3D Guiana tepui escarpment (`mainGeo`, reflection proxy) + rooted foreground wet rock details (`detailGeo`).
+ * @param {StaticPartEntry[]} [shoreRocks=[]]
+ * @returns {{ mainGeo: THREE.BufferGeometry, detailGeo: THREE.BufferGeometry }}
+ */
 export function buildBossTepuiRockGeos(shoreRocks = []) {
+  /** @type {Parameters<typeof makeMonolithEntry>[0][]} */
   const detailSpecs = [
     // Prominent dark wet rock spur rooted deep in cove wall, splitting the twin main plunges cleanly
     {
@@ -488,8 +563,12 @@ export function buildBossTepuiRockGeos(shoreRocks = []) {
   return { mainGeo, detailGeo };
 }
 
-/** Builds 7 tiered parabolic waterfalls pouring flush from the continuous escarpment lip with zero clip. */
+/**
+ * Builds 7 tiered parabolic waterfalls pouring flush from the continuous escarpment lip with zero clip.
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildBossWaterfallChutesGeo() {
+  /** @type {StaticPartEntry[]} */
   const parts = [
     // Twin main plunges arching cleanly out of recessed cove (top z=-5.8 -> plunge z=+9.4)
     [buildChute(15.5, 26.8, -15.2, 10, 10), [-10.4, 0, -5.8]],
@@ -508,14 +587,22 @@ export function buildBossWaterfallChutesGeo() {
   return merged;
 }
 
-/** Curved 2.5D Guiana Highlands tepui gorge arc (~28 tris, 1 DC) positioned ~54 m behind the 3D cliff. */
+/**
+ * Builds a curved 2.5D Guiana Highlands tepui gorge backdrop arc (~28 tris, 1 draw call, `RENDER_ORDER.GORGE_BACKDROP`)
+ * positioned ~54 m behind the 3D cliff.
+ * @returns {THREE.Mesh}
+ */
 export function createGorgeBackdropMesh() {
   const segX = 14;
   const radius = 210;
   const centerZ = 156;
   const halfAngle = (38 * Math.PI) / 180;
   const [yBot, yTop] = [-20, 106];
-  const [pos, uvs, idx] = [[], [], []];
+  const [pos, uvs, idx] = [
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+    /** @type {number[]} */ ([]),
+  ];
   for (let i = 0; i <= segX; i++) {
     const u = i / segX;
     const theta = (u - 0.5) * 2 * halfAngle;

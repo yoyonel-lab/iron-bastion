@@ -13,9 +13,13 @@ import {
   unregisterParallaxMaterial,
 } from './parallaxState.js';
 
+/** Re-exported parallax atlas state uniforms and atlas bind/clear helpers from `parallaxState.js`. */
 export { SHARED_PARALLAX_UNIFORMS, bindParallaxAtlas, clearParallaxAtlas };
 
-/** Biome-generic 2.5D depth-staggered photorealistic impostor forest specs (8 tiles 4x2; S1/S2 pluggable). */
+/**
+ * Biome-generic 2.5D depth-staggered photorealistic impostor forest specs (`8` tiles `4x2`; S1/S2 pluggable).
+ * Distance/height fields in m; `nearTint`/`farTint` are hex colors (`0xRRGGBB`).
+ */
 export const BIOME_PARALLAX_SPECS = Object.freeze({
   3: Object.freeze({
     id: 's3',
@@ -218,7 +222,20 @@ function resolveActiveParallaxSector(canyonMix, jungleMix) {
   return { sector: 0, mix: 0.0 };
 }
 
-/** Creates biome-generic 2.5D staggered photorealistic impostor forest + zero-pinhole occlusion backwall. */
+/**
+ * Creates biome-generic 2.5D staggered photorealistic impostor forest (4 depth belts, 208 crossed-quad
+ * instances in 1 draw call) plus a 4-tri deep-forest occlusion backwall behind Belt 4.
+ * Registers the impostor material with `parallaxState.js` for hot-swap atlas hydration.
+ * @param {THREE.Scene | null | undefined} scene
+ * @returns {{
+ *   mesh: THREE.Mesh,
+ *   backWallMesh: THREE.Mesh,
+ *   material: THREE.MeshLambertMaterial,
+ *   uniforms: Record<string, { value: any }>,
+ *   update: (canyonMix?: number, jungleMix?: number, plateauY?: number, activePhase?: number, fog?: THREE.Fog | null) => boolean,
+ *   dispose: () => void,
+ * }}
+ */
 export function createBiomeParallaxCurtains(scene) {
   const defaultSpec = BIOME_PARALLAX_SPECS[3];
   const geo = buildCrossedImpostorGeo();

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';
 import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
@@ -11,6 +12,16 @@ const HINT_FADE_SEC = 20.0;
 const COMBO_WINDOW_SEC = 3.5;
 const CRIT_COMMS_COOLDOWN_SEC = 12.0;
 const EDGE_MARGIN_PX = 24;
+const COMBO_HOT_THRESHOLD = 4;
+const SHIELD_CRITICAL_PCT = 30;
+
+/**
+ * @typedef {object} HudOverlaysController
+ * @property {(opts: { state: any, arenas: any, activeBoss: any, camera: THREE.Camera|null|undefined, sectorTagKey: string, isBossUi: boolean, isBossCombat: boolean, isCoreExposed: boolean, isCritical?: boolean, visualDt?: number }) => void} update Steps combo, sector chip fade, critical alerts, flight hints, and off-screen chevrons.
+ * @property {(delta: number, wx: number, wy: number, wz: number) => void} enqueueScorePop Spawns a world-projected score popup and advances combo state.
+ * @property {(state: any) => void} resetRunTrackers Resets run metrics, combo timers, critical overlays, and popup pool.
+ * @property {() => { bestCombo: number, damageTaken: number }} getRunMetrics Returns peak combo and rounded cumulative shield damage.
+ */
 
 function renderHintChildren(doc, container, items) {
   if (!container) return;
@@ -77,6 +88,15 @@ function collectOffscreenPoints(arenas, activeBoss, isBossCombat) {
 /**
  * Manages transient, zero-layout-thrash HUD overlays (D3):
  * score delta popups, combo multiplier, sector chip auto-fade, contextual hints & off-screen chevrons.
+ * @param {object} [opts] Controller dependencies.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host.
+ * @param {Navigator} [opts.nav=globalThis.navigator] Navigator for AZERTY layout detection.
+ * @param {() => boolean} [opts.isGamepadActive] Returns whether a gamepad is currently active.
+ * @param {() => string} [opts.getGamepadFamily] Returns active gamepad glyph family (`'xbox'` | `'playstation'`).
+ * @param {((kind: 'shield'|'airframe') => void)|null} [opts.onCriticalAlert=null] Optional throttled alert callback on critical entry.
+ * @param {((isCritical: boolean) => void)|null} [opts.onCriticalChange=null] Optional callback when critical state flips.
+ * @returns {HudOverlaysController}
  */
 export function createHudOverlays({
   doc = globalThis.document,
@@ -91,7 +111,7 @@ export function createHudOverlays({
   const elSectorChip = $('hud-sector-chip'),
     elScoreCombo = $('score-combo'),
     elScoreVal = $('score-val'),
-    elScoreBox = doc?.querySelector?.('.score-box') || null;
+    elScoreBox = /** @type {HTMLElement|null} */ (doc?.querySelector?.('.score-box') || null);
   const elPopLayer = $('score-pop-layer'),
     elOffscreenLayer = $('offscreen-layer'),
     elHints = $('hud-hints');
@@ -100,8 +120,8 @@ export function createHudOverlays({
     elCritBanner = $('crit-banner'),
     elCritBannerText = $('crit-banner-text');
 
-  const popPool = elPopLayer?.children ? [...elPopLayer.children] : [];
-  const chevPool = elOffscreenLayer?.children ? [...elOffscreenLayer.children] : [];
+  const popPool = /** @type {HTMLElement[]} */ (elPopLayer?.children ? [...elPopLayer.children] : []);
+  const chevPool = /** @type {HTMLElement[]} */ (elOffscreenLayer?.children ? [...elOffscreenLayer.children] : []);
   const domCache = Object.create(null);
   const popFlight = createScorePopFlight({ popPool, elScoreVal, elScoreBox, win });
   const chevTfCache = new Array(chevPool.length).fill('');
@@ -178,7 +198,7 @@ export function createHudOverlays({
     setCls(elScoreCombo, 'comboHide', 'is-hidden', !showCombo);
     if (showCombo) {
       setCachedText(domCache, elScoreCombo, 'comboTxt', `\u00d7${comboCount} COMBO`);
-      setCls(elScoreCombo, 'comboHot', 'is-hot', comboCount >= 4);
+      setCls(elScoreCombo, 'comboHot', 'is-hot', comboCount >= COMBO_HOT_THRESHOLD);
     }
   }
 
@@ -218,7 +238,7 @@ export function createHudOverlays({
       onCriticalChange?.(isCritical);
       if (isCritical && critCommsCooldown === 0) {
         critCommsCooldown = CRIT_COMMS_COOLDOWN_SEC;
-        onCriticalAlert?.(sh <= 30 ? 'shield' : 'airframe');
+        onCriticalAlert?.(sh <= SHIELD_CRITICAL_PCT ? 'shield' : 'airframe');
       }
     }
     wasCritical = isCritical;

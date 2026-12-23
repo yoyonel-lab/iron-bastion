@@ -1,3 +1,4 @@
+// @ts-check
 import { createIbr2Player } from '../core/replay.js';
 import {
   IBR2_MAX_TICKS,
@@ -10,12 +11,24 @@ import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } from './replaySeek.js';
 
 const SAFE_REPLAY_PATH = /^[a-zA-Z0-9][a-zA-Z0-9_./-]*\.ibr2$/;
+/** Maximum allowed relative replay path length (chars). */
+const MAX_REPLAY_PATH_LEN = 256;
+/** Fixed 60 Hz simulation step duration (s). */
 const FIXED_DT = 1 / 60;
+/** Fallback PRNG seed when a replay payload omits `seed`. */
+const DEFAULT_REPLAY_SEED = 0xc0ffee;
 
+/**
+ * Validates that a replay URL/path is a safe relative `.ibr2` asset path without
+ * directory traversal (`..`), protocol schemes (`://`), or double slashes (`//`).
+ *
+ * @param {any} p Candidate replay path.
+ * @returns {boolean} `true` if `p` is a safe relative `.ibr2` path.
+ */
 export const isSafeReplayPath = (p) =>
   typeof p === 'string' &&
   p.length > 0 &&
-  p.length <= 256 &&
+  p.length <= MAX_REPLAY_PATH_LEN &&
   !p.includes('..') &&
   !p.includes('//') &&
   !p.includes('://') &&
@@ -33,6 +46,13 @@ function resolveIbr2Payload(payload) {
   return d;
 }
 
+/**
+ * Creates the IBR2 replay playback controller driving attract-mode demos, benchmark cuts,
+ * URL replays, cloud replay handoff, and checkpointed time-sliced seeking.
+ *
+ * @param {Record<string, any>} cfg Simulation, state, scene, session FSM, and audio/loop callbacks.
+ * @returns {Record<string, any>} Replay playback controller API.
+ */
 export function createReplayController(cfg) {
   const { state, keys, sim, startMissionImpl = null, scene = null, sessionFsm = null, onBeforeSeek = null } = cfg;
   const {
@@ -54,8 +74,11 @@ export function createReplayController(cfg) {
     setBeforePhysicsStep = () => {},
     onReplayChange = () => {},
   } = cfg;
-  const fetchImpl = cfg.fetchImpl ?? (typeof fetch === 'function' ? (...a) => fetch(...a) : null);
+  const fetchImpl =
+    cfg.fetchImpl ??
+    (typeof fetch === 'function' ? (/** @type {[RequestInfo | URL, RequestInit?]} */ ...a) => fetch(...a) : null);
 
+  /** @type {Map<string, any>} */
   const replayCache = new Map();
   const checkpoints = createCheckpointStore();
   const seeker = createChunkedSeeker({
@@ -69,6 +92,7 @@ export function createReplayController(cfg) {
     onCutSeeked,
     getLoopRef,
   });
+  /** @type {Record<string, any>} */
   const c = {
     player: null,
     replayData: null,
@@ -132,7 +156,7 @@ export function createReplayController(cfg) {
       pendingSnap: false,
       finalActual: null,
     });
-    installDeterministicRng(state, c.replayData.seed ?? 0xc0ffee);
+    installDeterministicRng(state, c.replayData.seed ?? DEFAULT_REPLAY_SEED);
     (startMissionImpl || sim.startMission)({ startLevel: c.replayData.startLevel || 1 });
     clearOverrides();
     drainSilent();
@@ -266,7 +290,7 @@ export function createReplayController(cfg) {
     });
     if (sessionFsm) sessionFsm.dispatch(c.attract ? SESSION_EVENT.START_ATTRACT : SESSION_EVENT.START_REPLAY);
     else syncLegacySessionFlags(state, { attractMode: c.attract });
-    installDeterministicRng(state, data.seed ?? 0xc0ffee);
+    installDeterministicRng(state, data.seed ?? DEFAULT_REPLAY_SEED);
     (startMissionImpl || sim.startMission)({ startLevel: data.startLevel || 1 });
     clearOverrides();
     if (cutStart > 0) {
@@ -285,7 +309,7 @@ export function createReplayController(cfg) {
     return {
       ok: true,
       mode: mode || 'custom',
-      seed: data.seed ?? 0xc0ffee,
+      seed: data.seed ?? DEFAULT_REPLAY_SEED,
       totalTicks: data.totalTicks,
       startTick: c.cutStart,
       endTick: c.cutEnd,
@@ -344,13 +368,17 @@ export function createReplayController(cfg) {
     return data;
   }
 
+  /**
+   * @param {string} cloudId
+   * @param {{ replayCloud?: any, replayRecorder?: any, scope?: string, fixedVisualStep?: boolean, bytesOverride?: any }} [opts]
+   */
   async function loadCloudReplay(
     cloudId,
     { replayCloud, replayRecorder, scope = 'player', fixedVisualStep = false, bytesOverride = null } = {}
   ) {
     if (!replayRecorder) return { ok: false, error: 'missing_recorder' };
-    let bytes = bytesOverride,
-      headerSimVer = null;
+    let bytes = bytesOverride;
+    let headerSimVer = null;
     if (!bytes) {
       if (!replayCloud?.downloadReplay) return { ok: false, error: 'missing_cloud_client' };
       const dl = await replayCloud.downloadReplay(cloudId, { scope });
@@ -396,12 +424,15 @@ export function createReplayController(cfg) {
 
   return {
     loadReplay,
-    loadReplayFromUrl: async (u, o = {}) => (
+    loadReplayFromUrl: async (/** @type {string} */ u, o = {}) => (
       preloadAudioScores && (await preloadAudioScores()),
       loadReplay(await fetchCached(u, false), { ...o, replayUrl: u })
     ),
     loadCloudReplay,
-    playReplayCut: async (u, { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}) => (
+    playReplayCut: async (
+      /** @type {string} */ u,
+      { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}
+    ) => (
       preloadAudioScores && (await preloadAudioScores()),
       loadReplay(await fetchCached(u, true), { replayUrl: u, startTick, endTick, loop, attractMode })
     ),

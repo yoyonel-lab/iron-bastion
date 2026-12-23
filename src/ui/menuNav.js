@@ -1,5 +1,7 @@
+// @ts-check
 /** Pure 100% keyboard & gamepad navigation helpers for Start Screen, Pause/Settings Modal & Reports. */
 
+/** 2D row layout of Start Screen interactive control IDs for arrow/gamepad navigation. */
 export const START_NAV_ROWS = Object.freeze([
   ['bf-bgm-chip', 'bf-sfx-chip', 'bf-settings-chip', 'bf-input-chip'],
   ['btn-play'],
@@ -8,6 +10,7 @@ export const START_NAV_ROWS = Object.freeze([
   ['btn-watch-last-replay', 'btn-import-replay', 'btn-my-replays', 'bf-controls-showcase'],
 ]);
 
+/** Flattened tuple of all navigable Start Screen element IDs. */
 export const START_ALL_IDS = Object.freeze(START_NAV_ROWS.flat());
 const ARROW_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', 'password']);
@@ -69,6 +72,15 @@ function stepStartArrow(rows, pos, active, code, sound) {
   return focusControl(nextRow[Math.min(nextRow.length - 1, Math.round(ratio * (nextRow.length - 1)))], sound);
 }
 
+/**
+ * Handles 2D grid navigation (`Tab`, `Home`, `End`, and arrow keys) on the Start Screen.
+ * @param {Document} doc DOM document.
+ * @param {string} code KeyboardEvent `code`.
+ * @param {object} [opts] Navigation options.
+ * @param {boolean} [opts.shiftKey=false] Reverse `Tab` direction when true.
+ * @param {any} [opts.sound=null] Optional UI sound player exposing `playUiClick`.
+ * @returns {HTMLElement|null} Newly focused control, or `null` if key is unhandled/no visible targets.
+ */
 export function navigateStartGrid(doc, code, { shiftKey = false, sound = null } = {}) {
   const rows = getVisibleStartRows(doc);
   if (rows.length === 0) return null;
@@ -85,11 +97,19 @@ export function navigateStartGrid(doc, code, { shiftKey = false, sound = null } 
   return stepStartArrow(rows, pos, active, code, sound);
 }
 
+/**
+ * Collects visible, enabled, non-debug-gated controls inside a modal/drawer container.
+ * @param {Element|null|undefined} container Dialog container element.
+ * @param {Document} doc DOM document (checks `body.debug-unlocked`).
+ * @returns {HTMLElement[]}
+ */
 export function getVisibleDialogControls(container, doc) {
   if (!container?.querySelectorAll) return [];
   const unlocked = Boolean(doc?.body?.classList?.contains?.('debug-unlocked'));
-  return [...container.querySelectorAll('button, input, select, summary, [tabindex]:not([tabindex="-1"])')].filter(
-    (el) => isVisibleControl(el) && (unlocked || !el.closest?.('.debug-only'))
+  return /** @type {HTMLElement[]} */ (
+    [...container.querySelectorAll('button, input, select, summary, [tabindex]:not([tabindex="-1"])')].filter(
+      (el) => isVisibleControl(el) && (unlocked || !el.closest?.('.debug-only'))
+    )
   );
 }
 
@@ -217,6 +237,17 @@ function resolveTabCycleDir(code, active, isAbortConfirming) {
   return 0;
 }
 
+/**
+ * Handles keyboard navigation (`Tab` trap, `Q`/`E`/`PageUp`/`PageDown`/`[`/`]`, Arrows, `Home`/`End`) inside the Pause/Settings modal.
+ * @param {KeyboardEvent} e Keydown event.
+ * @param {object} opts Navigation context.
+ * @param {Element|null|undefined} opts.container Modal root container.
+ * @param {Document} opts.doc DOM document.
+ * @param {(dir: number) => void} opts.cycleTab Callback to cycle modal tabs.
+ * @param {boolean} [opts.isAbortConfirming=false] Preserves `Q` key for abort confirmation when true.
+ * @param {any} [opts.sound=null] Optional UI audio feedback provider.
+ * @returns {boolean} `true` if key was consumed.
+ */
 export function navigateDialogKey(e, { container, doc, cycleTab, isAbortConfirming = false, sound = null }) {
   const controls = getVisibleDialogControls(container, doc);
   if (controls.length === 0) return false;
@@ -276,27 +307,41 @@ function adjustSelectControl(el, dir, sound) {
   return true;
 }
 
+/**
+ * Nudges a focused `<input type="range">` or `<select>` control horizontally by `dir` (`-1` | `+1`).
+ * @param {Element|null|undefined} el Focused dialog control.
+ * @param {number} dir Step direction (`-1` or `+1`).
+ * @param {any} [sound=null] Optional UI audio feedback provider.
+ * @returns {boolean} `true` if adjusted.
+ */
 export function adjustDialogControl(el, dir, sound = null) {
   if (!el || !dir) return false;
   const tag = el.tagName?.toUpperCase?.();
-  if (tag === 'INPUT' && el.type === 'range') return adjustRangeSlider(el, dir, sound);
+  if (tag === 'INPUT' && /** @type {HTMLInputElement} */ (el).type === 'range')
+    return adjustRangeSlider(el, dir, sound);
   return tag === 'SELECT' ? adjustSelectControl(el, dir, sound) : false;
 }
 
+/**
+ * Activates a focused dialog control (cycles `<select>`, toggles `<details>`, or clicks button).
+ * @param {Element|null|undefined} el Focused dialog control.
+ * @param {any} [sound=null] Optional UI audio feedback provider.
+ * @returns {boolean} `true` if activated.
+ */
 export function activateDialogControl(el, sound = null) {
   if (!el) return false;
   const tag = el.tagName?.toUpperCase?.();
   if (tag === 'SELECT') return adjustSelectControl(el, 1, sound);
   if (tag === 'SUMMARY') {
-    const details = el.closest?.('details') || el.parentElement;
+    const details = /** @type {HTMLDetailsElement|null} */ (el.closest?.('details') || el.parentElement);
     if (details && typeof details.open === 'boolean') {
       details.open = !details.open;
       sound?.playUiClick?.(760);
       return true;
     }
   }
-  if (typeof el.click === 'function') {
-    el.click();
+  if (typeof (/** @type {HTMLElement} */ (el).click) === 'function') {
+    /** @type {HTMLElement} */ (el).click();
     sound?.playUiClick?.(780);
     return true;
   }
@@ -310,6 +355,17 @@ function stepSelectRowVertical(dirY, active, controls, sound) {
   return true;
 }
 
+/**
+ * Drives 2D gamepad D-pad/stick navigation and range/select adjustments inside the Pause/Settings modal.
+ * @param {number} dirX Horizontal step (`-1`, `0`, `+1`).
+ * @param {number} dirY Vertical step (`-1`, `0`, `+1`).
+ * @param {object} opts Navigation context.
+ * @param {Element|null|undefined} opts.container Modal root container.
+ * @param {Document} opts.doc DOM document.
+ * @param {(dir: number) => void} opts.cycleTab Callback to cycle modal tabs.
+ * @param {any} [opts.sound=null] Optional UI audio feedback provider.
+ * @returns {boolean} `true` if gamepad step moved focus or adjusted a control.
+ */
 export function stepDialogGamepad(dirX, dirY, { container, doc, cycleTab, sound = null }) {
   const controls = getVisibleDialogControls(container, doc);
   if (controls.length === 0) return false;

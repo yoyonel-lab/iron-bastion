@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import {
@@ -15,6 +16,9 @@ import { createReticleOverlay } from './reticleOverlay.js';
 import { setCachedText, setCachedStyle, setCachedClass } from './domFast.js';
 
 const _lockPos = new THREE.Vector3();
+const SORT_SCRATCH_CAP = 120;
+const TELEMETRY_UPDATE_MS = 200;
+const MAX_BOMB_SLOTS = 3;
 const AIRFRAME_PART_IDS = [
   'core',
   'gdiff_l',
@@ -97,7 +101,27 @@ function writeProfList(pairs, snap) {
   for (const [el, key] of pairs) if (el && snap[key] != null) el.textContent = snap[key];
 }
 
-/** Updates HUD bars, score, mission clock, lock-on reticle, boss plate, off-screen chevrons, telemetry & F2 profiler. */
+/**
+ * Updates HUD bars, score, mission clock, lock-on reticle, boss plate, off-screen chevrons, telemetry & F2 profiler.
+ * Uses pre-allocated `Float64Array` scratch and `domCache` to keep hot frames zero-GC and zero-layout-thrash.
+ * @param {object} opts HUD controller dependencies.
+ * @param {any} opts.state Mutable simulation state.
+ * @param {any} [opts.arwing=null] Player Arwing rig (for reticle/aim transforms).
+ * @param {any} opts.boss Sector 1 boss instance.
+ * @param {any} [opts.canyonBoss=null] Sector 2 boss instance.
+ * @param {any} [opts.boaBoss=null] Sector 3 boss instance.
+ * @param {any} opts.arenas Active sector arena slots.
+ * @param {THREE.Camera} opts.camera Active Three.js render camera.
+ * @param {Record<string, any>} opts.settings Live settings object.
+ * @param {{ read?: (nowMs: number, loopStats: any) => any }|null} [opts.profilerProvider=null] F2 profiler snapshot provider.
+ * @param {((fps: number, activePlay: boolean, low1: number) => void)|null} [opts.onFpsSample=null] Telemetry FPS callback.
+ * @param {() => boolean} [opts.isProfilerOpen] Predicate returning whether F2 profiler is open.
+ * @param {() => boolean} [opts.isGamepadActive] Predicate returning whether gamepad input is active.
+ * @param {() => string} [opts.getGamepadFamily] Returns active gamepad glyph family.
+ * @param {((kind: 'shield'|'airframe') => void)|null} [opts.onCriticalAlert=null] Throttled critical alert callback.
+ * @param {((isCritical: boolean) => void)|null} [opts.onCriticalChange=null] Critical state change callback.
+ * @returns {{ updateHud: (nowMs: number, loopStats: any) => void, enqueueScorePop: (delta: number, x: number, y: number, z: number) => void, getRunMetrics: () => { bestCombo: number, damageTaken: number } }}
+ */
 export function createHudController({
   state,
   arwing = null,
@@ -117,7 +141,9 @@ export function createHudController({
 }) {
   let lastTelUpdate = performance.now(),
     prevHudMs = lastTelUpdate;
-  const [sortScratch, domCache] = [new Float64Array(120), Object.create(null)];
+  const sortScratch = new Float64Array(SORT_SCRATCH_CAP);
+  /** @type {Record<string, any>} */
+  const domCache = Object.create(null);
   const overlayArgs = {
     state,
     arenas,
@@ -385,7 +411,7 @@ export function createHudController({
   }
 
   function updateTelemetryHud(nowMs, loopStats) {
-    if (nowMs - lastTelUpdate < 200) return;
+    if (nowMs - lastTelUpdate < TELEMETRY_UPDATE_MS) return;
     const { frameHistoryMs, frameCount } = loopStats;
     let sum = 0;
     const n = frameCount || 1;
@@ -447,7 +473,7 @@ export function createHudController({
     );
     setStyle(elWeaponTier, 'opacity', 'wpnOp', !caps.canFire ? '0.55' : '1');
     if (domCache.bombs !== state.bombs)
-      syncPipStrip(elBombPips, Math.max(0, (domCache.bombs = state.bombs) | 0), 3);
+      syncPipStrip(elBombPips, Math.max(0, (domCache.bombs = state.bombs) | 0), MAX_BOMB_SLOTS);
     syncClockAndScore();
     const inTransition = fsmCur === GAME_STATE.STAGE_WARP;
     if (inTransition) {

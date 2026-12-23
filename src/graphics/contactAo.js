@@ -7,8 +7,16 @@ import { ENEMY_HITBOXES } from '../physics/enemyHitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 
 const MAX_SLOTS = 44;
-const [_mat4, _pos, _scale] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Vector3()];
-const [_quat, _upAxis] = [new THREE.Quaternion(), new THREE.Vector3(0, 1, 0)];
+/** Vertical lift (`m`) above ground/water plane to prevent z-fighting alongside `polygonOffset`. */
+const CONTACT_AO_ELEVATION_M = 0.06;
+/** Maximum altitude (`m`) at which the player Arwing projects a contact AO blob. */
+const ARWING_CONTACT_MAX_ALT_M = 18.5;
+const [_mat4, _pos, _scale] = [
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Vector3(),
+  /* @__PURE__ */ new THREE.Vector3(),
+];
+const [_quat, _upAxis] = [/* @__PURE__ */ new THREE.Quaternion(), /* @__PURE__ */ new THREE.Vector3(0, 1, 0)];
 /** @type {Array<[string, number, number]>} */
 const SPEC_ROWS = [
   ['skimmer', 10, 0.56],
@@ -52,6 +60,22 @@ const frozenKeyOf = (mode, intensity, shadows, state, arwing) => {
   return `${mode}|${Math.round(intensity * 1000)}|${+shadows}|${state.level || 1}|${Math.round((state.plateauY || 0) * 100)}|${pk}`;
 };
 
+/**
+ * Creates the instanced projected ground/water contact AO decal system (`MAX_SLOTS = 44`, `renderOrder = 1`).
+ * Projects elliptical soft-falloff AO blobs beneath the player Arwing and active corridor enemies along `SUN_DIR`.
+ * @param {THREE.Scene} scene - Target scene receiving the `InstancedMesh`.
+ * @param {THREE.Texture | null} contactAoMap - Radial alpha-falloff contact AO texture.
+ * @param {Record<string, any>} settings - Graphics settings (`aoMode`, `aoIntensity`).
+ * @returns {{
+ *   mesh: THREE.InstancedMesh,
+ *   compileTargets: THREE.Object3D[],
+ *   update: (args: { arwing: any, arenas: any, state: any, shadowsEnabled?: boolean }) => void,
+ *   getStats: () => {
+ *     activeCount: number, arwingActive: boolean, arwingAlt: number, arwingOpacity: number,
+ *     enemyCount: number, bossCount: number, globalScale: number,
+ *   },
+ * }} Contact AO controller.
+ */
 export function createContactAoSystem(scene, contactAoMap, settings) {
   const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
   const metaArray = new Float32Array(MAX_SLOTS * 4);
@@ -105,7 +129,11 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const idx = inst.count++;
     inst.setMatrixAt(
       idx,
-      _mat4.compose(_pos.set(x, sy + 0.06, z), _quat.setFromAxisAngle(_upAxis, yaw), _scale.set(rx, 1, rz))
+      _mat4.compose(
+        _pos.set(x, sy + CONTACT_AO_ELEVATION_M, z),
+        _quat.setFromAxisAngle(_upAxis, yaw),
+        _scale.set(rx, 1, rz)
+      )
     );
     metaArray.set([op, 0, 0, 0], idx * 4);
     return true;
@@ -122,7 +150,7 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     if (dropFade <= 0.01) return;
     const raw = sp.y - sy;
     const sf = subFadeOf(raw);
-    if (sf <= 0.01 || raw > 18.5) return;
+    if (sf <= 0.01 || raw > ARWING_CONTACT_MAX_ALT_M) return;
     const alt = Math.max(0, raw);
     const spR = 1 + alt * 0.085;
     const atten = Math.exp(-alt * 0.13) * (1 - clamp((alt - 13.5) / 5, 0, 1)) * sf * dropFade;

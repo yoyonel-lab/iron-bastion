@@ -1,5 +1,12 @@
+// @ts-check
 import * as THREE from 'three';
 import { makeIndexedGeo, mergeStaticGeometry, ico, oct } from './loft.js';
+
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {{ x: number, y: number, z: number, len?: number, swayX?: number, swayZ?: number }} LianaSpec
+ */
 
 const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
@@ -14,9 +21,24 @@ function composeMat(px, py, pz, rx = 0, ry = 0, rz = 0, sc = 1) {
   return _mat4.compose(_pos.set(px, py, pz), _quat, _scale).clone();
 }
 
-/** Builds a watertight curved Catmull-Rom tube linearly tapered from `r0` to `r1` with closed end-caps. */
+/**
+ * Builds a watertight curved Catmull-Rom tube linearly tapered from radius `r0` to `r1` (m) with closed end-caps.
+ * @param {Array<THREE.Vector3 | Vec3Tuple>} pts Control points (m).
+ * @param {number} r0 Start radius (m).
+ * @param {number} r1 End radius (m).
+ * @param {number} [radialSegs=5]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildArchingTube(pts, r0, r1, radialSegs = 5) {
-  const vecs = pts.map((p) => (p.isVector3 ? p : new THREE.Vector3(p[0], p[1], p[2])));
+  const vecs = pts.map((p) =>
+    /** @type {{ isVector3?: boolean }} */ (p).isVector3
+      ? /** @type {THREE.Vector3} */ (p)
+      : new THREE.Vector3(
+          /** @type {Vec3Tuple} */ (p)[0],
+          /** @type {Vec3Tuple} */ (p)[1],
+          /** @type {Vec3Tuple} */ (p)[2]
+        )
+  );
   const curve = new THREE.CatmullRomCurve3(vecs);
   const tubularSegs = Math.max(3, Math.min(6, pts.length));
   const base = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
@@ -55,7 +77,15 @@ export function buildArchingTube(pts, r0, r1, radialSegs = 5) {
   return makeIndexedGeo(pos, uv, idx);
 }
 
-/** Builds a sculpted arched tropical leaf frond with curved droop (`startX > 0` insets stem apex to prevent pinch). */
+/**
+ * Builds a sculpted arched tropical leaf frond with curved droop.
+ * @param {number} [len=4.6] Frond length (m).
+ * @param {number} [width=1.05] Half-width (m).
+ * @param {number} [arch=1.15] Arch height (m).
+ * @param {number} [segs=2] Span subdivisions.
+ * @param {number} [startX=0] Stem apex X inset (m); `> 0` prevents center pinch.
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildOrganicFrond(len = 4.6, width = 1.05, arch = 1.15, segs = 2, startX = 0) {
   const pos = [startX, 0, 0];
   const uvs = [0, 0.5];
@@ -113,7 +143,14 @@ function ruffleLobe(geo, amp, freq, phase) {
   return geo;
 }
 
-/** Builds an irregular ruffled multi-lobe canopy core with radiating serrated fronds. */
+/**
+ * Builds an irregular ruffled multi-lobe canopy core with radiating serrated fronds.
+ * @param {number} [radius=4.0] Horizontal canopy radius (m).
+ * @param {number} [height=2.0] Vertical canopy thickness (m).
+ * @param {number} [seed=1] Deterministic phase seed.
+ * @param {{ detail?: number, fronds?: number, frondSegs?: number } | null} [opts=null]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts = null) {
   const detail = opts?.detail ?? 0;
   const fronds = opts?.fronds ?? 5;
@@ -125,6 +162,7 @@ export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts 
   const frond = buildOrganicFrond(radius * 0.72, radius * 0.18, height * 0.38, frondSegs);
   const a1 = seed * 2.1;
   const a2 = a1 + 2.35;
+  /** @type {StaticPartEntry[]} */
   const parts = [
     [core, [0, 0, 0]],
     [lobeA, [Math.cos(a1) * radius * 0.36, height * 0.12, Math.sin(a1) * radius * 0.34]],
@@ -144,10 +182,19 @@ export function buildLushCanopyBough(radius = 4.0, height = 2.0, seed = 1, opts 
   return merged;
 }
 
-/** Builds a radiating arched tropical palm frond crown cluster (stem inset prevents apex pinch with zero bbox drift). */
+/**
+ * Builds a radiating arched tropical palm frond crown cluster (stem inset prevents apex pinch with zero bbox drift).
+ * @param {number} [radius=3.8] Crown radius (m).
+ * @param {number} [seed=0] Deterministic seed.
+ * @param {number} [count=8] Frond count.
+ * @param {number} [frondSegs=2] Frond span subdivisions.
+ * @param {number} [radialOffset=0] Optional radial offset from origin (m).
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSegs = 2, radialOffset = 0) {
   const startX = radialOffset ? 0 : Math.min(0.32, radius * 0.14);
   const frond = buildOrganicFrond(radius, radius * 0.19, radius * 0.26, frondSegs, startX);
+  /** @type {StaticPartEntry[]} */
   const parts = [];
   for (let i = 0; i < count; i++) {
     const yaw = (i / count) * Math.PI * 2 + Math.sin(seed * 4.3 + i * 2.1) * 0.18;
@@ -163,28 +210,39 @@ export function buildPalmCrownCluster(radius = 3.8, seed = 0, count = 8, frondSe
   return merged;
 }
 
-/** Merges arched paletuvier mangrove stilt-root curves into one BufferGeometry. */
+/**
+ * Merges arched paletuvier mangrove stilt-root curves into one `BufferGeometry`.
+ * @param {Array<Array<THREE.Vector3 | Vec3Tuple>>} rootCurves
+ * @param {number} [r0=0.28] Base radius (m).
+ * @param {number} [r1=0.11] Tip radius (m).
+ * @param {number} [radialSegs=4]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildMangroveRootCage(rootCurves, r0 = 0.28, r1 = 0.11, radialSegs = 4) {
   const tubes = rootCurves.map((pts) => buildArchingTube(pts, r0, r1, radialSegs));
-  const merged = mergeStaticGeometry(tubes.map((t) => [t]));
+  const merged = mergeStaticGeometry(tubes.map((t) => /** @type {StaticPartEntry} */ ([t])));
   tubes.forEach((t) => t.dispose());
   return merged;
 }
 
-/** Merges slender hanging vine curves draping beneath canopy boughs. */
+/**
+ * Merges slender hanging vine curves draping beneath canopy boughs.
+ * @param {Array<Array<THREE.Vector3 | Vec3Tuple> | LianaSpec>} specs
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildHangingLianas(specs) {
   const curves = specs.map((s) =>
     Array.isArray(s)
       ? s
-      : [
+      : /** @type {Vec3Tuple[]} */ ([
           [s.x, s.y, s.z],
           [s.x + (s.swayX ?? 0.3) * 0.4, s.y - (s.len ?? 4.2) * 0.34, s.z - (s.swayZ ?? 0.2) * 0.3],
           [s.x - (s.swayX ?? 0.3) * 0.25, s.y - (s.len ?? 4.2) * 0.68, s.z + (s.swayZ ?? 0.2) * 0.45],
           [s.x + (s.swayX ?? 0.3) * 0.35, s.y - (s.len ?? 4.2), s.z + (s.swayZ ?? 0.2) * 0.15],
-        ]
+        ])
   );
   const tubes = curves.map((pts) => buildArchingTube(pts, 0.055, 0.025, 3));
-  const merged = mergeStaticGeometry(tubes.map((t) => [t]));
+  const merged = mergeStaticGeometry(tubes.map((t) => /** @type {StaticPartEntry} */ ([t])));
   tubes.forEach((t) => t.dispose());
   return merged;
 }
@@ -230,6 +288,7 @@ function buildLotusBlossom() {
     [0, 3, 1, 0, 2, 3, 0, 1, 4, 4, 1, 3, 0, 4, 2, 4, 3, 2]
   );
   const stamen = oct(0.055, 0);
+  /** @type {StaticPartEntry[]} */
   const parts = [[stamen, [0, 0.03, 0]]];
   for (let i = 0; i < 5; i++) {
     const yaw = (i / 5) * Math.PI * 2;
@@ -241,7 +300,11 @@ function buildLotusBlossom() {
   return merged;
 }
 
-/** Builds sculpted Victoria amazonica rimmed lily pads + water hyacinth rosette + lotus blossoms. */
+/**
+ * Builds sculpted Victoria amazonica rimmed lily pads + water hyacinth rosette (`padGeo`) and lotus blossoms (`blossomGeo`).
+ * @param {number} [seed=0]
+ * @returns {{ padGeo: THREE.BufferGeometry, blossomGeo: THREE.BufferGeometry }}
+ */
 export function buildFloatingLilyGeos(seed = 0) {
   const padSpecs = [
     [0.0, 0.0, 0.7, 0.4],
@@ -252,6 +315,7 @@ export function buildFloatingLilyGeos(seed = 0) {
     [1.68, -0.15, 0.42, 5.1],
     [-1.78, -0.16, 0.38, 2.8],
   ];
+  /** @type {StaticPartEntry[]} */
   const padParts = padSpecs.map(([x, z, r, na]) => [buildVictoriaPad(r, 10, na + seed * 0.7), [x, 0, z]]);
   const rosette = buildPalmCrownCluster(0.38, seed + 2, 6, 2, 0.06);
   padParts.push([rosette, [0.0, 0.05, 1.18]]);

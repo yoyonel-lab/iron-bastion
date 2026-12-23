@@ -9,6 +9,10 @@ import {
   quantizeUnit,
 } from './replayFormat.js';
 
+/**
+ * 4-bit device-source mask used by {@link createTickInputQueue} to reference-count concurrent
+ * held inputs (fire/lock) across keyboard, mouse, touch, and gamepad without premature release.
+ */
 export const INPUT_SOURCE = Object.freeze({ KB: 1 << 0, MOUSE: 1 << 1, TOUCH: 1 << 2, PAD: 1 << 3 });
 const ROLL_DOUBLE_TAP_WINDOW_SEC = 0.28;
 
@@ -35,6 +39,20 @@ function clearTransientCombatState(state) {
   state.lockedTarget = null;
 }
 
+/**
+ * Applies one quantized `IBR2` tick identically for deterministic replay playback and verification.
+ * Writes `state.tickInput` (`sx`/`sy` in `[-1, 1]`, `boost`/`brake` in `[0, 1]`, `bank` in `{-1, 0, 1}`),
+ * executes lifecycle/combat pulses from `rawFlags`, and returns the new `prevLock` state for the next tick.
+ * @param {number} sxQ Quantized steering X (`int16` in `[-32767, 32767]`).
+ * @param {number} syQ Quantized steering Y (`int16` in `[-32767, 32767]`).
+ * @param {number} boostQ Quantized boost trigger (`uint8` in `[0, 255]`).
+ * @param {number} brakeQ Quantized brake trigger (`uint8` in `[0, 255]`).
+ * @param {number} rawFlags Raw 12-bit {@link LIVE_FLAG} bitmask.
+ * @param {Record<string, any>} state Mutable simulation state.
+ * @param {Record<string, any>} sim Simulation action callbacks (`retrySector`, `enterPhase2Boss`, `skipTransition`, `releaseHomingLock`, `triggerBarrelRoll`, `triggerNovaBomb`).
+ * @param {boolean} prevLock Previous tick's homing-lock active state.
+ * @returns {boolean} Updated `lockNow` state to pass as `prevLock` on the next tick.
+ */
 export function applyCanonicalReplayFrame(sxQ, syQ, boostQ, brakeQ, rawFlags, state, sim, prevLock) {
   const flags = (rawFlags | 0) & LIVE_FLAG_MASK;
   const bank = flags & LIVE_FLAG.BANK_L ? 1 : flags & LIVE_FLAG.BANK_R ? -1 : 0;
@@ -82,6 +100,37 @@ function resolveBankTapDir(state, dir, canRoll) {
   return 0;
 }
 
+/**
+ * @typedef {Object} TickInputQuantizedOut
+ * @property {number} sxQ
+ * @property {number} syQ
+ * @property {number} boostQ
+ * @property {number} brakeQ
+ * @property {number} flags `LIVE_FLAG` bitmask emitted for this tick.
+ */
+
+/**
+ * @typedef {Object} TickInputQueue
+ * @property {(bit: number, on: boolean) => number} setFire Sets or clears an {@link INPUT_SOURCE} bit for primary fire.
+ * @property {(bit: number) => void} beginLock Activates an {@link INPUT_SOURCE} bit for homing lock-on.
+ * @property {(bit: number, opts?: { bombOnShortTap?: boolean }) => void} releaseLock Releases a lock source; when the last source releases with `bombOnShortTap`, triggers a Nova Bomb if held under `min(0.22, lockChargeSec)` without a lock target.
+ * @property {(dir: number) => void} queueBankTap Records a discrete bank tap (`>= 0` -> `+1`, `< 0` -> `-1`), triggering a barrel roll if tapped twice in the same direction within `0.28` s (up to 2 taps/tick).
+ * @property {(dir: number) => number} queueBarrelRoll Queues an explicit barrel roll (`+1` left, `-1` right) for the next tick.
+ * @property {() => boolean} queueNovaBomb Queues a Nova Bomb pulse for the next tick.
+ * @property {() => boolean} queueSkipTransition Queues a transition-skip pulse (gated by `caps.canSkipTransition`).
+ * @property {() => boolean} queueRetrySector Queues a sector-retry lifecycle pulse.
+ * @property {() => boolean} markRetryAlreadyApplied Records `LIVE_FLAG.RETRY_SECTOR` in the replay stream without re-invoking `sim.retrySector()`.
+ * @property {() => boolean} queueBossDebugJump Queues a boss phase-2 debug jump pulse.
+ * @property {(opts?: { recordCancel?: boolean }) => void} clear Resets all pending input masks/pulses; optionally emits `LIVE_FLAG.CANCEL_INPUTS`.
+ * @property {(opts: { steerX?: number, steerY?: number, bank?: number, boost?: number, brake?: number, state: Record<string, any>, sim: Record<string, any>, out?: TickInputQuantizedOut | null }) => number} commitLiveTick Quantizes live inputs, dispatches queued pulses onto `state`/`sim`, and returns the emitted {@link LIVE_FLAG} bitmask.
+ * @property {() => { fireMask: number, lockMask: number, bankTapCount: number, pendingRollDir: number, pendingBomb: boolean, pendingSkip: boolean, pendingRetry: boolean }} getPendingState Inspects currently queued masks/pulses before commit.
+ */
+
+/**
+ * Creates a deterministic per-tick input coalescing queue that buffers asynchronous DOM/gamepad events
+ * between fixed 60 Hz simulation ticks and emits canonical quantized `IBR2` columns on `commitLiveTick`.
+ * @returns {TickInputQueue}
+ */
 export function createTickInputQueue() {
   const q = {
     fireMask: 0,

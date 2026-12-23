@@ -1,19 +1,43 @@
+// @ts-check
 import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi } from '../core/debugGate.js';
 
+/** Re-exported host/query gate helpers controlling `window.__IRON_BASTION__` exposure. */
 export { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi };
 
-export const BENCHMARK_REPLAY_CUTS = Object.freeze(
-  [
-    ['1_sector1_corridor', 'Sector 01: Offshore Corridor (Replay 6s-21s)', 'replays/sector1.ibr2', 360, 1260],
-    ['2_boss1_iron_bastion', 'Sector 01 Boss: Iron Bastion (Replay 52s-64s)', 'replays/sector1.ibr2', 3120, 3840],
-    ['3_sector2_canyon', 'Sector 02: Red Canyon (Replay 6s-21s)', 'replays/sector2.ibr2', 360, 1260],
-    ['4_boss2_goliath', 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)', 'replays/sector2.ibr2', 3120, 4020],
-    ['5_sector3_amazon', 'Sector 03: Guiana Amazon (Replay 6s-21s)', 'replays/sector3.ibr2', 360, 1260],
-    ['6_boss3_mecha_boa', 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)', 'replays/sector3.ibr2', 3120, 4020],
-  ].map(([id, label, replayUrl, startTick, endTick]) =>
-    Object.freeze({ id, label, replayUrl, startTick, endTick })
+/**
+ * @typedef {Object} BenchmarkReplayCut
+ * @property {string} id Stable cut identifier.
+ * @property {string} label Human-readable scene description.
+ * @property {string} replayUrl Relative `.ibr2` replay asset path.
+ * @property {number} startTick First simulation tick (60 Hz) of the benchmark window.
+ * @property {number} endTick Last simulation tick (60 Hz) of the benchmark window.
+ */
+
+/**
+ * Canonical 6-cut GPU/CPU benchmark suite covering S1, S2, S3 corridors and bosses.
+ *
+ * @type {readonly BenchmarkReplayCut[]}
+ */
+export const BENCHMARK_REPLAY_CUTS = /** @type {readonly BenchmarkReplayCut[]} */ (
+  Object.freeze(
+    [
+      ['1_sector1_corridor', 'Sector 01: Offshore Corridor (Replay 6s-21s)', 'replays/sector1.ibr2', 360, 1260],
+      [
+        '2_boss1_iron_bastion',
+        'Sector 01 Boss: Iron Bastion (Replay 52s-64s)',
+        'replays/sector1.ibr2',
+        3120,
+        3840,
+      ],
+      ['3_sector2_canyon', 'Sector 02: Red Canyon (Replay 6s-21s)', 'replays/sector2.ibr2', 360, 1260],
+      ['4_boss2_goliath', 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)', 'replays/sector2.ibr2', 3120, 4020],
+      ['5_sector3_amazon', 'Sector 03: Guiana Amazon (Replay 6s-21s)', 'replays/sector3.ibr2', 360, 1260],
+      ['6_boss3_mecha_boa', 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)', 'replays/sector3.ibr2', 3120, 4020],
+    ].map(([id, label, replayUrl, startTick, endTick]) =>
+      Object.freeze({ id, label, replayUrl, startTick, endTick })
+    )
   )
 );
 
@@ -61,6 +85,14 @@ const CTL_FWDS = [
   ['toggleGiInspector', 'toggleGiInspector'],
 ];
 
+/**
+ * Builds the frozen `window.__IRON_BASTION__` debug/automation facade exposed only on
+ * authorized local/LAN hosts or explicit query-flag opt-ins.
+ * Wraps simulation mutations with automatic `flushOutbox()` and exposes lazy inspector getters.
+ *
+ * @param {Record<string, any>} c Combined graphics, world, simulation, UI, and replay dependencies.
+ * @returns {Readonly<Record<string, any>>} Frozen debug API object.
+ */
 export function createDebugApi(c) {
   const {
     state,
@@ -93,6 +125,7 @@ export function createDebugApi(c) {
     return m === 'replay' || m === 'replay_done';
   };
 
+  /** @type {Record<string, any>} */
   const api = Object.assign(
     { state, kin, arwing, boss, canyonBoss, boaBoss, arenas, enemies: arenas.allEnemySlots },
     { sceneryList, canyonSceneryList, jungleSceneryList, camera, orbitControls, settings, postfx, renderer },

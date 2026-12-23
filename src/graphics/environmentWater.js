@@ -19,6 +19,13 @@ import { EXPLO_LIGHT_FRAG_PARS, bindExploLightUniforms } from './pyroVfx.js';
 import { OCEAN_CLOUD_SHADOW_FRAG_PARS, bindOceanCloudShadowUniforms } from './cloudSky.js';
 import { SHARED_RIVER_MIST_UNIFORMS } from './surfaceFxShader.js';
 
+/**
+ * Builds the non-uniformly subdivided ocean/river surface mesh (concentrated near the center corridor `±460 m`).
+ * Local coordinates lie on XY with `+Z` normal, expecting a `-90°` X rotation (`renderOrder = 10`).
+ * @param {import('../core/types.js').QualityPreset | string} [preset='HIGH'] - Quality preset controlling grid density.
+ * @param {import('../core/types.js').GpuProfile | null} [gpuProfile=null] - Optional GPU profile tier override.
+ * @returns {THREE.BufferGeometry} Indexed surface geometry tagged with `userData.swellTier`.
+ */
 export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
   const { key: tierKey, segX, segZ } = resolveOceanGridTier(preset, gpuProfile);
   const cols = segX + 1;
@@ -75,6 +82,14 @@ export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
   return geo;
 }
 
+/**
+ * Rebuilds and swaps `oceanMesh.geometry` if the resolved ocean grid tier changed for `preset`/`gpuProfile`.
+ * Disposes the previous `BufferGeometry` on swap.
+ * @param {THREE.Mesh | null | undefined} oceanMesh - Active ocean surface mesh.
+ * @param {import('../core/types.js').QualityPreset | string} [preset='HIGH'] - Quality preset.
+ * @param {import('../core/types.js').GpuProfile | null} [gpuProfile=null] - Optional GPU profile.
+ * @returns {boolean} True if geometry was regenerated.
+ */
 export function syncOceanMeshDetail(oceanMesh, preset = 'HIGH', gpuProfile = null) {
   if (!oceanMesh?.geometry) return false;
   if (oceanMesh.geometry.userData?.swellTier === resolveOceanGridTier(preset, gpuProfile).key) return false;
@@ -132,6 +147,19 @@ if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _ov=clamp(_oSV/0.16,0.0,1.0
 if(uCloudDebug>0.5&&uCloudDebug<1.5)gl_FragColor.rgb*=0.35;else if(uCloudDebug>1.5&&uCloudDebug<2.5)gl_FragColor.rgb=mix(evalOceanCloudShadowDebugColor(oceanCloudCovCached,uCloudShadowStrength*_wSh),gl_FragColor.rgb,jLM);else if(uCloudDebug>2.5&&abs(gl_FragCoord.x-uCloudDebugSplitPx)<1.5)gl_FragColor.rgb=vec3(0.22,0.85,1.00);
 #include <dithering_fragment>`;
 
+/**
+ * Creates the ocean & Sector 3 Amazon river surface mesh (`renderOrder = 10`, `matrixAutoUpdate = false`)
+ * with custom GGX swell, planar reflection, cloud shadow, ripple, and river mist `onBeforeCompile` hooks.
+ * @param {THREE.Scene} scene - Target Three.js scene.
+ * @param {import('../core/types.js').TextureRegistry} textures - Registry containing `oceanNormalMap` and optional `oceanFoamMap`.
+ * @param {import('../core/types.js').Settings} settings - Active graphics settings.
+ * @param {import('../core/types.js').GpuProfile | null} [gpuProfile=null] - Optional GPU profile.
+ * @returns {{
+ *   oceanUniforms: Record<string, { value: any }>,
+ *   oceanMat: THREE.MeshStandardMaterial,
+ *   oceanMesh: THREE.Mesh,
+ * }} Ocean uniform dictionary, material, and static scene mesh.
+ */
 export function createOceanEnvironment(scene, textures, settings, gpuProfile = null) {
   syncWaterSwellSettings(settings);
   const oceanUniforms = {

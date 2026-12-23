@@ -5,6 +5,11 @@ import { GAME_STATE, FSM_DURATIONS, getStateCaps } from './gameFsm.js';
 const mk = (keys, vals, base = {}) =>
   Object.freeze(Object.assign({}, base, Object.fromEntries(keys.split(' ').map((k, i) => [k, vals[i]]))));
 
+/**
+ * Active camera behavior mode derived from FSM state or explicit override.
+ * @readonly
+ * @enum {string}
+ */
 export const CAMERA_MODE = Object.freeze({
   CHASE: 'CHASE',
   ORBIT_BOSS: 'ORBIT_BOSS',
@@ -12,10 +17,21 @@ export const CAMERA_MODE = Object.freeze({
   ENDED_AMBIENT: 'ENDED_AMBIENT',
   PHOTO_ORBIT: 'PHOTO_ORBIT',
 });
+
+/**
+ * Global camera frustum, focal length (mm, 35mm-equiv), clearance (meters), and roll (rad) safety limits.
+ * @readonly
+ */
 export const CAMERA_LIMITS = mk(
   'bootFovDeg near far minFocal maxFocal minFloorClearance minShipClearance minShipBackZ maxLateralAbs maxRollRad focalUpdateEps',
   [61.9, 0.3, 620, 14, 48, 2.2, 7.5, 6.8, 38.0, 0.14, 1e-4]
 );
+
+/**
+ * Baseline corridor/boss-combat chase camera tuning (distances/offsets in meters, stiffness `omega*` in rad/s,
+ * focal lengths in mm, sympathetic roll & trauma angles in radians).
+ * @readonly
+ */
 export const CHASE_CAMERA_SPEC = mk(
   'followX followY baseY neutralY baseZ diveSlopeCamY lookX lookY lookBaseY lookZ bossCombatLookZ diveSlopeLookY omegaPos omegaLook omegaFocal omegaRoll focalCruise focalBoost focalBrake sympRollGain sympRollMax traumaMaxRad traumaDecay traumaFreq traumaGain',
   [
@@ -23,6 +39,11 @@ export const CHASE_CAMERA_SPEC = mk(
     0.078, 0.031416, 1.35, 26.0, 1.45,
   ]
 );
+
+/**
+ * Normalized `[0..1]` ramp timings and spring stiffness (`omega*` in rad/s) for `GAME_STATE.BOSS_APPROACH`.
+ * @readonly
+ */
 export const BOSS_APPROACH_CAMERA_SPEC = mk(
   'latRampStart latRampEnd fwdRampStart fwdRampEnd lookBlend omegaPos omegaLook',
   [0.35, 0.85, 0.62, 1.0, 0.72, 6.0, 6.8]
@@ -31,30 +52,62 @@ export const BOSS_APPROACH_CAMERA_SPEC = mk(
 const REV_COLS =
   'id offsetX offsetY camZ driftX lookY lookZMin lookZMax focalPeak approachY approachZ approachFocal';
 const REV_BASE = { rollMul: 0.12, omegaPos: 6.0, omegaPosReturn: 6.8, omegaLook: 7.2 };
+
+/**
+ * Per-sector (`1 | 2 | 3`) cinematic reveal camera poses (meters, mm focal, rad/s spring stiffness).
+ * @readonly
+ */
 export const BOSS_REVEAL_PROFILES = Object.freeze({
   1: mk(REV_COLS, ['iron_bastion', 16.5, 6.2, -14.5, 4.5, 12.2, -125, -66, 35.0, 7.4, 1.5, 25.5], REV_BASE),
   2: mk(REV_COLS, ['canyon_goliath', -16.0, 5.0, -15.5, -4.5, 14.5, -125, -68, 37.0, 6.4, 1.5, 26.0], REV_BASE),
   3: mk(REV_COLS, ['mecha_boa', 15.5, 4.6, -13.5, 4.0, 9.8, -115, -64, 34.0, 6.0, 2.0, 25.0], REV_BASE),
 });
 
+/**
+ * Death-cam framing parameters (meters, rad/s spring rates, mm focal).
+ * @readonly
+ */
 export const DEATH_CAMERA_SPEC = mk(
   'followX minFloorY shipOffsetY camZ omegaPosXY omegaPosZ omegaLook focal',
   [0.35, 7.5, 3.2, 18.5, 3.6, 3.2, 6.5, 24]
 );
+
+/**
+ * Ambient swaying camera spec for `GAME_STATE.GAME_OVER` (meters, rad/s sway frequency & springs, mm focal).
+ * @readonly
+ */
 export const GAME_OVER_CAMERA_SPEC = mk(
   'followX swayAmp swayFreq minFloorY shipOffsetY camZ lookXMul lookFloorY lookZOffset omegaPos omegaLook focal',
   [0.35, 0.45, 0.22, 8.5, 4.5, 19.0, 0.6, 2.8, -8.0, 2.0, 2.4, 23]
 );
+
+/**
+ * Ambient swaying camera spec for `GAME_STATE.VICTORY` (meters, rad/s sway frequency & springs, mm focal).
+ * @readonly
+ */
 export const VICTORY_CAMERA_SPEC = mk(
   'swayAmp swayFreq camFloorY camZ lookXMul lookFloorY lookZ omegaPos omegaLook focal',
   [3.5, 0.25, 11.2, 19.0, 0.3, 6.0, -52.0, 1.8, 2.2, 22]
 );
 
+/**
+ * Ken Perlin C2 quintic smootherstep (`6t^5 - 15t^4 + 10t^3`) clamped to `[0, 1]`.
+ * Guards `e1 - e0` with `1e-6` minimum span to avoid division by zero.
+ * @param {number} e0 Lower edge.
+ * @param {number} e1 Upper edge.
+ * @param {number} x Input value.
+ * @returns {number}
+ */
 export function smootherstep(e0, e1, x) {
   const t = clamp((x - e0) / Math.max(e1 - e0, 1e-6), 0, 1);
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
+/**
+ * Evaluates normalized `[0..1]` blending envelopes for the `BOSS_REVEAL` camera sweep.
+ * @param {number} u Normalized state progress in `[0, 1]`.
+ * @returns {{ weight: number, weightLat: number, weightEntry: number, drift: number }}
+ */
 export function evalBossRevealEnvelope(u) {
   const c = clamp(u, 0, 1);
   const zIn = smootherstep(0.0, 0.28, c);
@@ -67,6 +120,10 @@ export function evalBossRevealEnvelope(u) {
   };
 }
 
+/**
+ * Returns the boss reveal camera profile for sector `lvl`, defaulting to sector `1` (`iron_bastion`).
+ * @param {number} lvl 1-based sector level.
+ */
 export const getBossRevealProfile = (lvl) => BOSS_REVEAL_PROFILES[lvl] || BOSS_REVEAL_PROFILES[1];
 
 function resolveHeroFlankX(p, shipPos) {
@@ -81,6 +138,33 @@ function resolveHeroFlankX(p, shipPos) {
 const resolveBossZ = (b, p) =>
   b ? clamp(b.currRootZ ?? b.root?.position?.z ?? p.lookZMax, p.lookZMin, p.lookZMax) : p.lookZMax;
 
+/**
+ * Mutable world-space camera target pose produced by {@link computeDesiredCameraPose}.
+ * @typedef {Object} CameraTargetPose
+ * @property {number} camX Camera world X (meters).
+ * @property {number} camY Camera world Y (meters).
+ * @property {number} camZ Camera world Z (meters).
+ * @property {number} lookX Look-at world X (meters).
+ * @property {number} lookY Look-at world Y (meters).
+ * @property {number} lookZ Look-at world Z (meters).
+ * @property {number} omegaPosXY Lateral/vertical spring stiffness (rad/s).
+ * @property {number} omegaPosZ Depth spring stiffness (rad/s).
+ * @property {number} omegaLook Look-at spring stiffness (rad/s).
+ * @property {number} focal 35mm-equivalent focal length (mm).
+ * @property {number} rollMul Multiplier applied to sympathetic camera roll.
+ * @property {boolean} enforceShipClearance Whether {@link applyCameraSafetyBounds} pushes camera away from ship.
+ */
+
+/**
+ * Enforces minimum floor clearance (`baseFloor + minFloorClearance`) and spherical ship clearance
+ * (`minShipClearance`), pushing laterally along X (clamped to `maxLateralAbs`) then `+Z` if needed.
+ * Mutates and returns `out`.
+ * @param {CameraTargetPose} out Mutable camera pose.
+ * @param {{ x: number, y: number, z: number } | null | undefined} shipPos Player ship world position (meters).
+ * @param {number} baseFloor Active ground/plateau height `Y` (meters).
+ * @param {number} [preferSign=1] Preferred lateral escape sign (`>= 0` -> `+X`, `< 0` -> `-X`) when centered on ship.
+ * @returns {CameraTargetPose}
+ */
 export function applyCameraSafetyBounds(out, shipPos, baseFloor, preferSign = 1) {
   out.camY = Math.max(out.camY, baseFloor + CAMERA_LIMITS.minFloorClearance);
   if (!shipPos) return out;
@@ -100,6 +184,10 @@ export function applyCameraSafetyBounds(out, shipPos, baseFloor, preferSign = 1)
   return out;
 }
 
+/**
+ * Allocates a reusable {@link CameraTargetPose} initialized to baseline chase defaults for zero-GC updates.
+ * @returns {CameraTargetPose}
+ */
 export const createCameraTargetOut = () => ({
   camX: 0,
   camY: CHASE_CAMERA_SPEC.baseY,
@@ -196,6 +284,19 @@ function writeEndedPose(out, state, baseFloor, shipPos) {
   out.enforceShipClearance = false;
 }
 
+/**
+ * Evaluates the desired world-space camera pose and spring parameters for the current FSM state.
+ * Pass a pre-allocated `out` via {@link createCameraTargetOut} for zero-GC per-tick invocation.
+ * @param {Object} params
+ * @param {any} params.state Simulation state (`fsm.current`, `fsm.stateTime`, `level`, `plateauY`, `simTime`).
+ * @param {{ x: number, y: number, z: number }} params.shipPos Player ship world position (meters).
+ * @param {any} [params.activeBoss=null] Active boss entity used to resolve `lookZ` during approach/reveal.
+ * @param {number} [params.boostOffsetZ=0] Camera Z offset (meters) driven by boost/brake speed.
+ * @param {number} [params.targetFocal=CHASE_CAMERA_SPEC.focalCruise] Desired focal length (mm) before clamping.
+ * @param {string | null} [params.modeOverride=null] Optional {@link CAMERA_MODE} override.
+ * @param {CameraTargetPose} [params.out] Reusable output pose object.
+ * @returns {CameraTargetPose}
+ */
 export function computeDesiredCameraPose({
   state,
   shipPos,

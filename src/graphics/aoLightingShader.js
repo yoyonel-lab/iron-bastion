@@ -34,16 +34,29 @@ function applyGiDefinesToMaterial(mat, shaderMode) {
   return Boolean(changed);
 }
 
+/**
+ * Updates the module-level active GI shader mode (`'off' | 'debug' | 'frag' | 'vertex'`)
+ * applied to subsequently compiled materials.
+ * @param {string} [shaderMode='frag'] - Target GI shader mode.
+ * @returns {void}
+ */
 export function setActiveGiShaderMode(shaderMode = 'frag') {
   activeGiShaderMode = shaderMode;
 }
 
+/**
+ * Traverses `scene` and updates `USE_GI_VERTEX` / `USE_GI_FRAG` / `USE_GI_DEBUG` defines
+ * on all `userData.giManaged` materials, flagging changed materials for recompilation.
+ * @param {import('three').Object3D | null | undefined} scene - Scene or subtree root.
+ * @param {string} [shaderMode='frag'] - Target GI shader mode.
+ * @returns {number} Number of unique materials whose defines changed.
+ */
 export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
   activeGiShaderMode = shaderMode;
   if (typeof scene?.traverse !== 'function') return 0;
   let updated = 0;
   const seen = new Set();
-  scene.traverse((obj) => {
+  scene.traverse((/** @type {any} */ obj) => {
     if (!obj.material) return;
     for (const m of Array.isArray(obj.material) ? obj.material : [obj.material]) {
       if (!m || seen.has(m)) continue;
@@ -54,8 +67,16 @@ export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
   return updated;
 }
 
+/**
+ * Minimum indirect specular floor multiplier when a surface is fully occluded from direct sun.
+ * @type {Readonly<{ shadowIndirectSpecFloor: number }>}
+ */
 export const SPECULAR_OCCLUSION_SPEC = Object.freeze({ shadowIndirectSpecFloor: 0.52 });
 
+/**
+ * Ground-Truth Specular Occlusion (GTSO) analytical cone-cone intersection constants (ATVI-TR-19-01 App. C).
+ * @type {Readonly<{ formula: string, percentileU: number, sqrtOneMinusUOverU: number, minConeAngleRad: number }>}
+ */
 export const GTSO_SPEC = Object.freeze({
   formula: 'ATVI-TR-19-01 App.C Eq.34-35 (analytical cone-cone)',
   percentileU: 0.01,
@@ -75,6 +96,11 @@ function smoothConeOverlap(d, r1, r2) {
 /**
  * Pure JS reference mirror of `evalGtsoSpecularOcclusion` GLSL (ATVI-TR-19-01 App. C Eq. 34-35).
  * Analytically intersects the bent-normal visibility cone (`acos(sqrt(1-ao))`) with the GGX specular lobe cone.
+ * @param {number} nDotV - Clamped `dot(N, V)` in `[0, 1]`.
+ * @param {number} bentDotR - `dot(bentNormal, R)` in `[-1, 1]`.
+ * @param {number} ao - Ambient occlusion visibility in `[0, 1]`.
+ * @param {number} roughness - Material roughness in `[0.0525, 1]`.
+ * @returns {number} Specular occlusion factor in `[0, 1]`.
  */
 export function evalGtsoSpecularOcclusion(nDotV, bentDotR, ao, roughness) {
   const a = Math.min(1, Math.max(0, Number.isFinite(ao) ? ao : 1));
@@ -98,6 +124,10 @@ export function evalGtsoSpecularOcclusion(nDotV, bentDotR, ao, roughness) {
 const GTSO_GLSL = `float _gtsoConeOverlap(float d,float r1,float r2){if(r1<=1e-5)return 0.0;float _mr=r1>=r2?1.0:min(1.0,(1.0-cos(r1))/max(1.0-cos(r2),1e-4));float _t=clamp(1.0-max(0.0,d-abs(r1-r2))/(2.0*min(r1,r2)+1e-5),0.0,1.0);return _t*_t*(3.0-2.0*_t)*_mr;}
 float evalGtsoSpecularOcclusion(float nDotV,float bentDotR,float ao,float rough){float _a=clamp(ao,0.0,1.0);if(_a<=0.0)return 0.0;float _r=clamp(rough,0.0525,1.0),_nv=clamp(nDotV,0.0,1.0),_br0=clamp(bentDotR,-1.0,1.0);float _br=mix(_br0,max(_br0,_nv),smoothstep(0.95,1.0,_a));float _tv=acos(sqrt(max(0.0,1.0-_a))),_tr=clamp(atan(_r*_r*${GTSO_SPEC.sqrtOneMinusUOverU.toFixed(6)}),${GTSO_SPEC.minConeAngleRad.toFixed(4)},1.5698);return clamp(_gtsoConeOverlap(acos(_br),_tv,_tr)/max(_gtsoConeOverlap(acos(_nv),1.5707963,_tr),1e-4),0.0,1.0);}`;
 
+/**
+ * 3-bounce Monte Carlo cubic polynomial coefficients for colored multi-bounce AO (ATVI-TR-19-01 Eq. 33).
+ * @type {Readonly<{ formula: string, aMul: number, aAdd: number, bMul: number, bAdd: number, cMul: number, cAdd: number }>}
+ */
 export const MULTI_BOUNCE_AO_SPEC = Object.freeze({
   formula: 'ATVI-TR-19-01 Eq.33 (3-bounce MC cubic)',
   aMul: 2.0404,
@@ -124,6 +154,9 @@ const MULTI_BOUNCE_AO_GLSL = `vec3 evalMultiBounceAo(float vis,vec3 albedo){floa
  * Pure JS reference mirror of `evalMultiBounceAo` GLSL (ATVI-TR-19-01 Eq. 33).
  * Note: JS explicitly guards `NaN` (`vis -> 1`, `rho -> 0`) for unit-test safety;
  * in GLSL, runtime inputs are guaranteed finite (`ambientOcclusion` clamped `[0.14, 1.0]`).
+ * @param {number} visibility - Scalar ambient visibility in `[0, 1]`.
+ * @param {number[] | { r?: number, g?: number, b?: number }} albedoRgb - Linear diffuse albedo RGB.
+ * @returns {[number, number, number]} Colored multi-bounce AO RGB in `[visibility, 1]`.
  */
 export function evalMultiBounceAo(visibility, albedoRgb) {
   const v = Math.min(1, Math.max(0, Number.isFinite(visibility) ? visibility : 1));
@@ -133,24 +166,44 @@ export function evalMultiBounceAo(visibility, albedoRgb) {
   return [evalMultiBounceChannel(v, r), evalMultiBounceChannel(v, g), evalMultiBounceChannel(v, b)];
 }
 
+/**
+ * Evaluates indirect specular attenuation factor from direct sun visibility (`[shadowIndirectSpecFloor, 1]`).
+ * @param {number} directSunVis - Direct sun visibility in `[0, 1]`.
+ * @returns {number} Indirect specular multiplier.
+ */
 export function evalShadowIndirectSpecularFactor(directSunVis) {
   const v = Math.min(1, Math.max(0, Number.isFinite(directSunVis) ? directSunVis : 1));
   const f = SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor;
   return f + (1 - f) * v;
 }
 
+/**
+ * Shared global uniforms controlling vertex AO, AO-map strength, and F6 AO debug mode.
+ * @type {{ uVertAoIntensity: { value: number }, uAoMapStrength: { value: number }, uAoDebug: { value: number } }}
+ */
 export const SHARED_AO_UNIFORMS = {
   uVertAoIntensity: { value: 1.0 },
   uAoMapStrength: { value: 1.0 },
   uAoDebug: { value: 0.0 },
 };
 
+/**
+ * Shared global uniforms controlling Kaplanyan Specular Anti-Aliasing and split-screen debug visualization.
+ * @type {{ uSpecularAA: { value: number }, uSpecularAaDebug: { value: number }, uSpecularAaSplitPx: { value: number } }}
+ */
 export const SHARED_SPECULAR_AA_UNIFORMS = {
   uSpecularAA: { value: 1.0 },
   uSpecularAaDebug: { value: 0.0 },
   uSpecularAaSplitPx: { value: 640.0 },
 };
 
+/**
+ * Syncs specular anti-aliasing uniforms (`uSpecularAA`, `uSpecularAaDebug`, `uSpecularAaSplitPx`).
+ * @param {import('../core/types.js').Settings | null | undefined} settings - Active graphics settings.
+ * @param {number | null} [aaDebugMode=null] - AA debug mode (`2` = split view, `3` = roughness variance heatmap).
+ * @param {number | null} [splitPx=null] - Split-line X coordinate in internal framebuffer pixels (`px`).
+ * @returns {void}
+ */
 export function syncSpecularAaUniforms(settings, aaDebugMode = null, splitPx = null) {
   SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA.value = settings?.specularAA !== false ? 1.0 : 0.0;
   if (aaDebugMode !== null)
@@ -158,6 +211,12 @@ export function syncSpecularAaUniforms(settings, aaDebugMode = null, splitPx = n
   if (Number.isFinite(splitPx) && splitPx > 0) SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaSplitPx.value = splitPx;
 }
 
+/**
+ * Syncs `SHARED_AO_UNIFORMS` from `settings.aoMode` / `settings.aoIntensity` and optional AO debug toggle.
+ * @param {Record<string, any> | null | undefined} settings - Active graphics settings.
+ * @param {boolean | null} [aoDebug=null] - Optional AO debug heatmap override.
+ * @returns {void}
+ */
 export function syncAoUniforms(settings, aoDebug = null) {
   const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
   const active = mode > 0 ? (Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1.0) : 0.0;
@@ -278,7 +337,12 @@ ${PRECOMPUTED_GI_DEBUG_PARS}
 #endif
 #endif`;
 
-/** Injects vertex-evaluated Precomputed GI + F7 GI Debug view into lightweight MeshLambertMaterial shaders. */
+/**
+ * Injects vertex-evaluated Precomputed GI + F7 GI Debug view into lightweight `MeshLambertMaterial` shaders.
+ * @param {import('three').MeshLambertMaterial} material - Target Lambert material.
+ * @param {{ giMixExpr?: string, aoExpr?: string }} [opts] - GLSL expressions for GI blend weight and debug AO term.
+ * @returns {import('three').MeshLambertMaterial} The mutated material (for chaining).
+ */
 export function applyLambertGi(material, { giMixExpr = '1.0', aoExpr = '1.0' } = {}) {
   if (!material?.isMeshLambertMaterial) return material;
   const prev = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile') ? material.onBeforeCompile : null;
@@ -313,6 +377,19 @@ if(uGiDebug>0.5&&uGiParams.w>0.5){outgoingLight=evalGiDebugColor(vLgWPos,_lgGi,$
   return material;
 }
 
+/**
+ * Injects vertex/baked R8 AO, bent-normal GTSO specular occlusion, multi-bounce AO, static shadows,
+ * precomputed GI, waterline wetness, and specular AA into a `MeshStandardMaterial` or `MeshPhysicalMaterial`.
+ * Preserves any existing `onBeforeCompile` hook and sets `customProgramCacheKey` when none existed.
+ * @param {any} material - Target PBR material (`MeshStandardMaterial` or `MeshPhysicalMaterial`).
+ * @param {{
+ *   vertWeight?: number,
+ *   wetnessWeight?: number,
+ *   giPreferVertex?: boolean,
+ *   sharedBakedAoUniforms?: Record<string, any> | null,
+ * }} [opts] - Shader injection options.
+ * @returns {any} The mutated material.
+ */
 export function applyAmbientOcclusion(
   material,
   { vertWeight = 1.0, wetnessWeight = 0.0, giPreferVertex = false, sharedBakedAoUniforms = null } = {}

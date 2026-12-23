@@ -1,13 +1,22 @@
+// @ts-check
 import { createLiveAnnouncer } from './a11yAnnouncer.js';
 
+/** Minimum replay playback multiplier (`0.25x`). */
 export const REPLAY_SPEED_MIN = 0.25;
+/** Maximum replay playback multiplier (`4x`). */
 export const REPLAY_SPEED_MAX = 4;
+/** Replay speed fine-tuning step (`0.05x`). */
 export const REPLAY_SPEED_STEP = 0.05;
+/** Quick speed preset multipliers. */
 export const REPLAY_SPEED_PRESETS = Object.freeze([0.25, 0.5, 1, 1.5, 2, 4]);
 
+/** Minimum replay deck background opacity (`0`). */
 export const REPLAY_OPACITY_MIN = 0;
+/** Maximum replay deck background opacity (`0.95`). */
 export const REPLAY_OPACITY_MAX = 0.95;
+/** Replay background opacity fine-tuning step (`0.05`). */
 export const REPLAY_OPACITY_STEP = 0.05;
+/** Quick replay opacity preset chips. */
 export const REPLAY_OPACITY_PRESETS = Object.freeze([
   Object.freeze({ value: 0.1, label: '10%', caption: 'Clear' }),
   Object.freeze({ value: 0.2, label: '20%', caption: 'Glass' }),
@@ -19,14 +28,40 @@ const snap20 = (raw, min, max, fb) => {
   const n = Number(raw);
   return Number.isFinite(n) ? Math.round(Math.max(min, Math.min(max, n)) * 20) / 20 : fb;
 };
+/**
+ * Clamps and quantizes replay playback speed to `0.05` increments within `[0.25, 4]`.
+ * @param {unknown} raw Raw speed value.
+ * @returns {number}
+ */
 export const clampReplaySpeed = (raw) => snap20(raw, REPLAY_SPEED_MIN, REPLAY_SPEED_MAX, 1);
+/**
+ * Clamps and quantizes replay deck background opacity to `0.05` increments within `[0, 0.95]`.
+ * @param {unknown} raw Raw opacity value.
+ * @param {number} [fallback=0.25] Fallback opacity when `raw` is non-finite.
+ * @returns {number}
+ */
 export const clampReplayOpacity = (raw, fallback = 0.25) =>
   snap20(raw, REPLAY_OPACITY_MIN, REPLAY_OPACITY_MAX, fallback);
+/**
+ * Formats speed readout with two decimals (e.g. `'1.00x'`).
+ * @param {number} speed Speed multiplier.
+ * @returns {string}
+ */
 export const formatReplaySpeedReadout = (speed) => `${clampReplaySpeed(speed).toFixed(2)}x`;
+/**
+ * Formats compact replay speed pill badge (e.g. `'1x'`, `'1.5x'`, `'0.25x'`).
+ * @param {number} speed Speed multiplier.
+ * @returns {string}
+ */
 export const formatReplaySpeedBadge = (speed) =>
   `${clampReplaySpeed(speed)
     .toFixed(2)
     .replace(/\.?0+$/, '')}x`;
+/**
+ * Formats main menu row summary (`'Normal'` near `1x`, otherwise compact speed badge).
+ * @param {number} speed Speed multiplier.
+ * @returns {string}
+ */
 export const formatReplaySpeedSummary = (speed) =>
   Math.abs(clampReplaySpeed(speed) - 1) < 0.005 ? 'Normal' : formatReplaySpeedBadge(speed);
 
@@ -121,14 +156,24 @@ function makeMainRow(doc, { id, label, valId, onClick }) {
   return { btn, valEl };
 }
 
-/** YouTube-inspired floating Settings Popover mounted inside `#replay-playback-bar`. */
+/**
+ * YouTube-inspired floating Settings Popover mounted inside `#replay-playback-bar`.
+ * @param {object} opts Popover callbacks and host.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {() => number} [opts.getSpeed] Speed getter.
+ * @param {(speed: number) => void} [opts.onSpeedChange] Speed change handler.
+ * @param {() => number} [opts.getOpacity] Opacity getter.
+ * @param {(opacity: number) => void} [opts.onOpacityChange] Opacity change handler.
+ * @param {(isOpen: boolean) => void} [opts.onOpenChange] Open-state listener.
+ * @returns {object} Replay settings popover API.
+ */
 export function createReplaySettingsMenu({
   doc = globalThis.document,
   getSpeed = () => 1,
-  onSpeedChange = () => {},
+  onSpeedChange = (_v) => {},
   getOpacity = () => 0.25,
-  onOpacityChange = () => {},
-  onOpenChange = () => {},
+  onOpacityChange = (_v) => {},
+  onOpenChange = (_isOpen) => {},
 }) {
   let open = false,
     view = 'main',
@@ -309,7 +354,7 @@ export function createReplaySettingsMenu({
   }
   function activateGamepad() {
     if (!open) return false;
-    const active = doc?.activeElement || null;
+    const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     const flat = getPaneRows().flat();
     if (!active || !flat.includes(active)) return Boolean(focusSafe(defaultControlFor(view)));
     if (active.tagName?.toUpperCase?.() === 'INPUT') return true;

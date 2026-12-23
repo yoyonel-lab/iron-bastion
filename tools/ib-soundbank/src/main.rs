@@ -1,3 +1,5 @@
+//! CLI frontend for `ib-soundbank`: packs SF2 into IBSF v1, renders WAVs, and verifies archives.
+
 #![forbid(unsafe_code)]
 
 use std::env;
@@ -6,12 +8,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ib_soundbank::{
-    SoundbankError, build_curated_zones, decode_ibsf_zones, decode_ima_adpcm, load_sf2,
-    render_ibsf_to_wav_dir, synth_procedural_wav_bank, write_ibsf,
+    IBSF_FLAG_LOOPED, SoundbankError, build_curated_zones, decode_ibsf_zones, decode_ima_adpcm,
+    load_sf2, render_ibsf_to_wav_dir, synth_procedural_wav_bank, write_ibsf,
 };
 
 const DEFAULT_SF2: &str = "/usr/share/sounds/sf2/FluidR3_GM.sf2";
 const DEFAULT_OUT: &str = "assets/audio/bgm-bank.ibsf.bin";
+const DEFAULT_SAMPLE_RATE: u32 = 22_050;
+const EXIT_USAGE: u8 = 2;
 
 #[derive(Debug)]
 enum Mode {
@@ -45,7 +49,7 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
     let mut wav_dir: Option<PathBuf> = None;
     let mut verify_path: Option<PathBuf> = None;
     let mut procedural = false;
-    let mut sample_rate: u32 = 22050;
+    let mut sample_rate: u32 = DEFAULT_SAMPLE_RATE;
     let mut quiet = false;
     let mut positional: Vec<String> = Vec::new();
     let mut show_help = false;
@@ -194,7 +198,7 @@ fn run_cli(opts: CliOpts) -> Result<(), SoundbankError> {
             let total_bytes = write_ibsf(&zones, &out_path)?;
             if !quiet {
                 for z in &zones {
-                    let loop_str = if (z.flags & 1) != 0 {
+                    let loop_str = if (z.flags & IBSF_FLAG_LOOPED) != 0 {
                         format!("loop={}..{}", z.loop_start, z.loop_end)
                     } else {
                         "oneshot".to_owned()
@@ -272,7 +276,7 @@ fn main() -> ExitCode {
         Ok(o) => o,
         Err(msg) => {
             eprintln!("ib-soundbank: {msg}");
-            return ExitCode::from(2);
+            return ExitCode::from(EXIT_USAGE);
         }
     };
     if opts.show_help {

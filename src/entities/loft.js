@@ -1,4 +1,41 @@
+// @ts-check
 import * as THREE from 'three';
+
+/**
+ * @typedef {Object} LoftStation
+ * @property {number} z Longitudinal Z coordinate (m).
+ * @property {number} hw Half-width at chine (m).
+ * @property {number} topY Dorsal ridge Y coordinate (m).
+ * @property {number} chineY Lateral chine Y coordinate (m).
+ * @property {number} botY Ventral keel Y coordinate (m).
+ * @property {number} [deckFrac=0.34] Upper deck shoulder fraction.
+ * @property {number} [keelFrac=0.42] Lower keel shoulder fraction.
+ *
+ * @typedef {Object} LoftHullOptions
+ * @property {boolean} [creased=true] Use split per-triangle normals/UVs instead of smooth rings.
+ * @property {number} [uScale=1] Circumferential UV scale.
+ * @property {number} [vScale=1] Longitudinal UV scale.
+ * @property {boolean} [closedEnds=true] Cap front and rear station rings (creased mode).
+ *
+ * @typedef {[number, number, number]} Vec3Tuple
+ * @typedef {[THREE.BufferGeometry, (Vec3Tuple | THREE.Matrix4)?, Vec3Tuple?, number?]} StaticPartEntry
+ * @typedef {[THREE.BufferGeometry, number, (Vec3Tuple | THREE.Matrix4)?, Vec3Tuple?]} ColoredPartEntry
+ *
+ * @typedef {Object} ScenerySlotBase
+ * @property {THREE.Object3D} mesh
+ * @property {THREE.Vector3} prevPos
+ * @property {THREE.Vector3} currPos
+ * @property {string} kind
+ * @property {boolean} flybyDone
+ * @property {boolean} inScreen
+ */
+
+const RING_VERTEX_COUNT = 8;
+const DEFAULT_DECK_FRAC = 0.34;
+const DEFAULT_KEEL_FRAC = 0.42;
+const CHINE_BLEND_FRAC = 0.28;
+const DEFAULT_TILE_METERS = 8;
+const DEFAULT_UV_OFFSET = 0.04;
 
 const numOrUndef = (t) => (t === '_' || t === undefined ? undefined : Number(t));
 const normStation = (s) =>
@@ -15,10 +52,10 @@ const parseStations = (raw) =>
     : raw.map(normStation);
 
 function buildStationRing(s) {
-  const df = s.deckFrac ?? 0.34;
-  const kf = s.keelFrac ?? 0.42;
-  const tm = s.topY + (s.chineY - s.topY) * 0.28;
-  const bm = s.botY + (s.chineY - s.botY) * 0.28;
+  const df = s.deckFrac ?? DEFAULT_DECK_FRAC;
+  const kf = s.keelFrac ?? DEFAULT_KEEL_FRAC;
+  const tm = s.topY + (s.chineY - s.topY) * CHINE_BLEND_FRAC;
+  const bm = s.botY + (s.chineY - s.botY) * CHINE_BLEND_FRAC;
   const { z, hw, topY, chineY, botY } = s;
   return [
     [0, topY, z],
@@ -32,6 +69,13 @@ function buildStationRing(s) {
   ];
 }
 
+/**
+ * Creates an indexed `BufferGeometry` from flat position/UV arrays and triangle indices, then computes vertex normals.
+ * @param {number[]} pos Flat XYZ coordinates.
+ * @param {number[]} uvs Flat UV coordinates.
+ * @param {number[]} indices Triangle index list.
+ * @returns {THREE.BufferGeometry}
+ */
 export function makeIndexedGeo(pos, uvs, indices) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -42,7 +86,7 @@ export function makeIndexedGeo(pos, uvs, indices) {
 }
 
 function appendCreasedHull(st, rings, { uScale, vScale, closedEnds }, pos, uvs, indices) {
-  const [rc, n, zMin] = [st.length, 8, st[0].z];
+  const [rc, n, zMin] = [st.length, RING_VERTEX_COUNT, st[0].z];
   const zSpan = Math.max(0.001, st[rc - 1].z - zMin);
   let vOff = 0;
   const tri = (a, b, c, ua, va, ub, vb, uc, vc) => {
@@ -75,7 +119,7 @@ function appendCreasedHull(st, rings, { uScale, vScale, closedEnds }, pos, uvs, 
 }
 
 function appendSmoothHull(st, rings, { uScale, vScale }, pos, uvs, indices) {
-  const [rc, n, zMin] = [st.length, 8, st[0].z];
+  const [rc, n, zMin] = [st.length, RING_VERTEX_COUNT, st[0].z];
   const zSpan = Math.max(0.001, st[rc - 1].z - zMin);
   for (let r = 0; r < rc; r++) {
     const v = ((st[r].z - zMin) / zSpan) * vScale;
@@ -91,7 +135,12 @@ function appendSmoothHull(st, rings, { uScale, vScale }, pos, uvs, indices) {
     }
 }
 
-/** Skins longitudinal aerospace stations (objects, tuples, or `;`-delimited spec string) into a BufferGeometry. */
+/**
+ * Skins longitudinal aerospace stations (objects, tuples, or `;`-delimited spec string) into a `BufferGeometry`.
+ * @param {string | Array<LoftStation | number[]>} rawStations
+ * @param {LoftHullOptions} [options={}]
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildLoftedHull(rawStations, options = {}) {
   const { creased = true, uScale = 1, vScale = 1, closedEnds = true } = options;
   const stations = parseStations(rawStations);
@@ -101,8 +150,14 @@ export function buildLoftedHull(rawStations, options = {}) {
   return makeIndexedGeo(pos, uvs, indices);
 }
 
-/** Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`). */
-export function applyMetricBoxUvs(geo, tileMeters = 8, offset = 0.04) {
+/**
+ * Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`).
+ * @param {THREE.BufferGeometry} geo Target geometry (mutated in place).
+ * @param {number} [tileMeters=8] Metric repeat period per UV unit (m).
+ * @param {number} [offset=0.04] UV origin bias to avoid exact seam wrap.
+ * @returns {THREE.BufferGeometry}
+ */
+export function applyMetricBoxUvs(geo, tileMeters = DEFAULT_TILE_METERS, offset = DEFAULT_UV_OFFSET) {
   const pos = geo.attributes.position;
   let uv = geo.attributes.uv;
   if (!uv) {
@@ -131,6 +186,13 @@ export function applyMetricBoxUvs(geo, tileMeters = 8, offset = 0.04) {
   return geo;
 }
 
+/**
+ * Evaluates a 6-point asymmetric airfoil cross-section ring at leading-edge origin `[x, y, z]`.
+ * @param {Vec3Tuple} origin Leading-edge origin `[x, y, z]` (m).
+ * @param {number} c Chord length along +Z (m).
+ * @param {number} t Max thickness along Y (m).
+ * @returns {Vec3Tuple[]}
+ */
 const AIRFOIL_PROFILE = ([x, y, z], c, t) => [
   [x, y, z],
   [x, y + t * 0.52, z + c * 0.28],
@@ -140,7 +202,11 @@ const AIRFOIL_PROFILE = ([x, y, z], c, t) => [
   [x, y - t * 0.42, z + c * 0.28],
 ];
 
-/** Builds a continuous watertight multi-station swept airfoil (end-caps at root & tip only, zero internal bulkheads). */
+/**
+ * Builds a continuous watertight multi-station swept 6-point airfoil (end-caps at root and tip only, zero internal bulkheads; automatically preserves outward winding).
+ * @param {Array<[Vec3Tuple, number, number]>} stations Ordered `[leadingEdgePos, chord, thickness]` stations (m).
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildSweptAirfoilStrip(stations) {
   const rings = stations.map(([p, c, t]) => AIRFOIL_PROFILE(p, c, t));
   const last = stations.length - 1;
@@ -173,7 +239,16 @@ export function buildSweptAirfoilStrip(stations) {
   return makeIndexedGeo(pos, uvs, idx);
 }
 
-/** Builds a swept, tapered airfoil wing blade between two 3D airfoil chords. */
+/**
+ * Builds a swept, tapered 6-point airfoil blade between two 3D airfoil chords (automatically preserves outward winding for left/right spans).
+ * @param {Vec3Tuple} rootPos Root leading-edge position (m).
+ * @param {number} rootChord Root chord length along +Z (m).
+ * @param {number} rootThick Root max thickness along Y (m).
+ * @param {Vec3Tuple} tipPos Tip leading-edge position (m).
+ * @param {number} tipChord Tip chord length along +Z (m).
+ * @param {number} tipThick Tip max thickness along Y (m).
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChord, tipThick) {
   return buildSweptAirfoilStrip([
     [rootPos, rootChord, rootThick],
@@ -181,6 +256,20 @@ export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChor
   ]);
 }
 
+/**
+ * Builds a mirrored `[-X, +X]` pair of swept airfoils.
+ * @param {number} x0 Root |X| (m).
+ * @param {number} y0 Root Y (m).
+ * @param {number} z0 Root Z (m).
+ * @param {number} rc Root chord (m).
+ * @param {number} rt Root thickness (m).
+ * @param {number} x1 Tip |X| (m).
+ * @param {number} y1 Tip Y (m).
+ * @param {number} z1 Tip Z (m).
+ * @param {number} tc Tip chord (m).
+ * @param {number} tt Tip thickness (m).
+ * @returns {[THREE.BufferGeometry, THREE.BufferGeometry]}
+ */
 export const symFoil = (x0, y0, z0, rc, rt, x1, y1, z1, tc, tt) => [
   buildSweptAirfoil([-x0, y0, z0], rc, rt, [-x1, y1, z1], tc, tt),
   buildSweptAirfoil([x0, y0, z0], rc, rt, [x1, y1, z1], tc, tt),
@@ -188,13 +277,18 @@ export const symFoil = (x0, y0, z0, rc, rt, x1, y1, z1, tc, tt) => [
 
 function cloneAndTransformGeo(src, posOrMat, rot) {
   const g = src.index ? src.toNonIndexed() : src.clone();
-  if (posOrMat?.isMatrix4) return g.applyMatrix4(posOrMat);
+  if (/** @type {{ isMatrix4?: boolean } | undefined} */ (posOrMat)?.isMatrix4) {
+    return g.applyMatrix4(/** @type {THREE.Matrix4} */ (posOrMat));
+  }
   if (rot) {
     if (rot[0]) g.rotateX(rot[0]);
     if (rot[1]) g.rotateY(rot[1]);
     if (rot[2]) g.rotateZ(rot[2]);
   }
-  if (posOrMat) g.translate(posOrMat[0] || 0, posOrMat[1] || 0, posOrMat[2] || 0);
+  if (posOrMat) {
+    const p = /** @type {Vec3Tuple} */ (posOrMat);
+    g.translate(p[0] || 0, p[1] || 0, p[2] || 0);
+  }
   return g;
 }
 
@@ -210,7 +304,13 @@ function copyMergedGeoAttrs(g, partId, off, { posArr, normArr, uvArr, partIdArr,
   return off + cnt;
 }
 
-/** Merges static [geometry, posOrMatrix4, rot, partId?] parts into one BufferGeometry. */
+/**
+ * Merges static `[geometry, posOrMatrix4?, rot?, partId?]` parts into one non-indexed `BufferGeometry`,
+ * preserving optional `aPartId`, `aAoOcc`, and `color` attributes.
+ * @param {StaticPartEntry[]} parts
+ * @param {{ withPartId?: boolean }} [options={}]
+ * @returns {THREE.BufferGeometry}
+ */
 export function mergeStaticGeometry(parts, options = {}) {
   const emitPartId = Boolean(options.withPartId || parts.some((p) => p[3] !== undefined));
   const geos = parts.map(([s, p, r, partId = 0]) => ({ g: cloneAndTransformGeo(s, p, r), partId }));
@@ -243,7 +343,7 @@ function scaleWrapUvs(g, uTiles, vTiles) {
 }
 
 function applyMetricPartUvs(src, g, tileMeters, offset) {
-  const p = src.parameters;
+  const p = /** @type {Record<string, any> | undefined} */ (/** @type {any} */ (src).parameters);
   if (src.type === 'CylinderGeometry' && p) {
     const avgR = ((p.radiusTop ?? 1) + (p.radiusBottom ?? 1)) * 0.5;
     scaleWrapUvs(
@@ -269,8 +369,15 @@ function applyMetricPartUvs(src, g, tileMeters, offset) {
   }
 }
 
-/** Merges static [geometry, hexColor, pos?, rot?] parts into a single vertex-colored BufferGeometry. */
-export function mergeColoredGeometry(parts, tileMeters = 0, offset = 0.04) {
+/**
+ * Merges static `[geometry, hexColor, pos?, rot?]` parts into a single vertex-colored `BufferGeometry`,
+ * optionally projecting metric UVs when `tileMeters > 0`. Disposes cloned intermediate geometries (not caller `src`).
+ * @param {ColoredPartEntry[]} parts
+ * @param {number} [tileMeters=0] Metric UV tile size (m); `<= 0` omits UVs.
+ * @param {number} [offset=0.04] Box UV origin offset.
+ * @returns {THREE.BufferGeometry}
+ */
+export function mergeColoredGeometry(parts, tileMeters = 0, offset = DEFAULT_UV_OFFSET) {
   const color = new THREE.Color();
   const geos = parts.map(([src, hex, pos, rot]) => {
     const g = cloneAndTransformGeo(src, pos, rot);
@@ -304,21 +411,86 @@ export function mergeColoredGeometry(parts, tileMeters = 0, offset = 0.04) {
   return merged;
 }
 
+/**
+ * Shorthand factory for `THREE.BoxGeometry`.
+ * @param {ConstructorParameters<typeof THREE.BoxGeometry>} a
+ * @returns {THREE.BoxGeometry}
+ */
 export const box = (...a) => new THREE.BoxGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.CylinderGeometry`.
+ * @param {ConstructorParameters<typeof THREE.CylinderGeometry>} a
+ * @returns {THREE.CylinderGeometry}
+ */
 export const cyl = (...a) => new THREE.CylinderGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.IcosahedronGeometry`.
+ * @param {ConstructorParameters<typeof THREE.IcosahedronGeometry>} a
+ * @returns {THREE.IcosahedronGeometry}
+ */
 export const ico = (...a) => new THREE.IcosahedronGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.OctahedronGeometry`.
+ * @param {ConstructorParameters<typeof THREE.OctahedronGeometry>} a
+ * @returns {THREE.OctahedronGeometry}
+ */
 export const oct = (...a) => new THREE.OctahedronGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.TorusGeometry`.
+ * @param {ConstructorParameters<typeof THREE.TorusGeometry>} a
+ * @returns {THREE.TorusGeometry}
+ */
 export const tor = (...a) => new THREE.TorusGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.SphereGeometry`.
+ * @param {ConstructorParameters<typeof THREE.SphereGeometry>} a
+ * @returns {THREE.SphereGeometry}
+ */
 export const sph = (...a) => new THREE.SphereGeometry(...a);
+
+/**
+ * Shorthand factory for `THREE.ConeGeometry`.
+ * @param {ConstructorParameters<typeof THREE.ConeGeometry>} a
+ * @returns {THREE.ConeGeometry}
+ */
 export const cone = (...a) => new THREE.ConeGeometry(...a);
+
+/**
+ * Merges static parts into a single `THREE.Mesh` bound to `material`.
+ * @param {StaticPartEntry[]} parts
+ * @param {THREE.Material | THREE.Material[] | null} material
+ * @param {{ withPartId?: boolean }} [options]
+ * @returns {THREE.Mesh}
+ */
 export const mergeStaticParts = (parts, material, options) =>
-  new THREE.Mesh(mergeStaticGeometry(parts, options), material);
+  new THREE.Mesh(mergeStaticGeometry(parts, options), /** @type {THREE.Material | THREE.Material[]} */ (material));
+
+/**
+ * Freezes an Object3D's local matrix updates and computes its matrix once.
+ * @template {THREE.Object3D} T
+ * @param {T} obj
+ * @returns {T}
+ */
 export const freezeOne = (obj) => ((obj.matrixAutoUpdate = false), obj.updateMatrix(), obj);
+
+/**
+ * Freezes direct children of `root` except those listed in `animated`.
+ * @template {THREE.Object3D} T
+ * @param {T} root
+ * @param {THREE.Object3D[]} [animated=[]]
+ * @returns {T}
+ */
 export const freezeStaticMatrices = (root, animated = []) => {
   const skip = new Set(animated);
   for (const ch of root.children) if (!skip.has(ch)) freezeOne(ch);
   return root;
 };
+
 /** Canonical transparent render-order slots: distant backdrops (-3..-1) < entity/water VFX (0..10) < additive energy FX (11..13). */
 export const RENDER_ORDER = Object.freeze({
   GORGE_BACKDROP: -3,
@@ -327,9 +499,20 @@ export const RENDER_ORDER = Object.freeze({
   ADDITIVE_ENERGY_FX: 11,
 });
 
+/**
+ * Creates a `THREE.Mesh`, optionally attaches it to `parent`, and routes additive energy materials to `RENDER_ORDER.ADDITIVE_ENERGY_FX`.
+ * @param {THREE.Object3D | null | undefined} parent
+ * @param {THREE.BufferGeometry} geo
+ * @param {THREE.Material | THREE.Material[]} mat
+ * @param {Vec3Tuple} [pos] Local position (m).
+ * @param {Vec3Tuple} [rot] Local Euler XYZ rotation (rad).
+ * @param {Vec3Tuple} [scale] Local scale vector.
+ * @returns {THREE.Mesh}
+ */
 export function addPart(parent, geo, mat, pos, rot, scale) {
   const m = new THREE.Mesh(geo, mat);
-  if (mat?.transparent && mat.blending === THREE.AdditiveBlending && mat.depthWrite === false) {
+  const singleMat = /** @type {Partial<THREE.Material>} */ (mat);
+  if (singleMat?.transparent && singleMat.blending === THREE.AdditiveBlending && singleMat.depthWrite === false) {
     m.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
   }
   if (pos) m.position.set(...pos);
@@ -338,6 +521,14 @@ export function addPart(parent, geo, mat, pos, rot, scale) {
   if (parent) parent.add(m);
   return m;
 }
+
+/**
+ * Creates a `THREE.Group` with optional local position/rotation and attaches it to `parent`.
+ * @param {THREE.Object3D | null | undefined} parent
+ * @param {Vec3Tuple} [pos]
+ * @param {Vec3Tuple} [rot]
+ * @returns {THREE.Group}
+ */
 export function addGroup(parent, pos, rot) {
   const g = new THREE.Group();
   if (pos) g.position.set(...pos);
@@ -345,16 +536,63 @@ export function addGroup(parent, pos, rot) {
   if (parent) parent.add(g);
   return g;
 }
+
+/**
+ * Merges static `parts` with `mat` and attaches the resulting mesh to `parent`.
+ * @param {THREE.Object3D} parent
+ * @param {StaticPartEntry[]} parts
+ * @param {THREE.Material | THREE.Material[]} mat
+ * @param {{ withPartId?: boolean }} [opts]
+ * @returns {THREE.Mesh}
+ */
 export const addMerged = (parent, parts, mat, opts) => {
   const m = mergeStaticParts(parts, mat, opts);
   parent.add(m);
   return m;
 };
+
+/**
+ * Variadic shorthand for `addMerged(parent, parts, mat)`.
+ * @param {THREE.Object3D} parent
+ * @param {THREE.Material | THREE.Material[]} mat
+ * @param {...StaticPartEntry} parts
+ * @returns {THREE.Mesh}
+ */
 export const addM = (parent, mat, ...parts) => addMerged(parent, parts, mat);
+
+/**
+ * Duplicates a static part entry across `[-x, +x]` symmetry.
+ * @param {THREE.BufferGeometry} geo
+ * @param {Vec3Tuple} pos
+ * @param {Vec3Tuple} [rot]
+ * @param {number} [pid] Optional `aPartId`.
+ * @returns {StaticPartEntry[]}
+ */
 export const sym2 = (geo, [x, y, z], rot, pid) =>
   [-1, 1].map((s) => (pid === undefined ? [geo, [s * x, y, z], rot] : [geo, [s * x, y, z], rot, pid]));
+
+/**
+ * Wraps a uniform value as `{ value }`.
+ * @template T
+ * @param {T} value
+ * @returns {{ value: T }}
+ */
 export const U = (value) => ({ value });
+
+/**
+ * Wraps each own enumerable property of `obj` into a Three.js uniform `{ value }` map.
+ * @param {Record<string, any>} obj
+ * @returns {Record<string, THREE.IUniform>}
+ */
 export const mkUniforms = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, { value: v }]));
+
+/**
+ * Builds an additive, non-depth-writing `MeshBasicMaterial` for energy/FX meshes.
+ * @param {THREE.ColorRepresentation | Vec3Tuple} color
+ * @param {number} opacity
+ * @param {THREE.MeshBasicMaterialParameters} [extra]
+ * @returns {THREE.MeshBasicMaterial}
+ */
 export const mkAdditiveMat = (color, opacity, extra) =>
   new THREE.MeshBasicMaterial({
     color: Array.isArray(color) ? new THREE.Color(...color) : color,
@@ -364,17 +602,47 @@ export const mkAdditiveMat = (color, opacity, extra) =>
     depthWrite: false,
     ...extra,
   });
+
+/**
+ * Builds a `THREE.ShaderMaterial` with an explicit `customProgramCacheKey` for WebGLProgram reuse.
+ * @param {string} vertexShader
+ * @param {string} fragmentShader
+ * @param {Record<string, THREE.IUniform>} uniforms
+ * @param {string} cacheKey
+ * @param {THREE.ShaderMaterialParameters} [extra]
+ * @returns {THREE.ShaderMaterial}
+ */
 export const mkShaderMat = (vertexShader, fragmentShader, uniforms, cacheKey, extra) =>
   Object.assign(new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, ...extra }), {
     customProgramCacheKey: () => cacheKey,
   });
+
+/**
+ * Disposes every `BufferGeometry` passed as rest arguments.
+ * @param {...THREE.BufferGeometry} geos
+ * @returns {void}
+ */
 export const disposeAll = (...geos) => geos.forEach((g) => g.dispose());
+
+/**
+ * Mutates every vertex of `geo` via `fn(posAttr, index, x, y, z)` and recomputes vertex normals.
+ * @param {THREE.BufferGeometry} geo
+ * @param {(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, x: number, y: number, z: number) => void} fn
+ * @returns {THREE.BufferGeometry}
+ */
 export function perturbGeo(geo, fn) {
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) fn(pos, i, pos.getX(i), pos.getY(i), pos.getZ(i));
   geo.computeVertexNormals();
   return geo;
 }
+
+/**
+ * Creates a tracked scenery slot wrapper around a mesh or instanced proxy Object3D.
+ * @param {THREE.Object3D} mesh
+ * @param {string} kind
+ * @returns {ScenerySlotBase}
+ */
 export const makeScenerySlot = (mesh, kind) => ({
   mesh,
   prevPos: mesh.position.clone(),
@@ -383,6 +651,21 @@ export const makeScenerySlot = (mesh, kind) => ({
   flybyDone: false,
   inScreen: false,
 });
+
+/**
+ * Allocates an instanced proxy `Object3D` slot, appends it to `list` and `batch.slots`, and returns the slot.
+ * @param {ScenerySlotBase[]} list
+ * @param {{ slots: ScenerySlotBase[] }} batch
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {string} kind
+ * @param {number} sc Uniform scale.
+ * @param {number} rotY Yaw angle (rad).
+ * @param {Record<string, any>} userData
+ * @param {boolean} [visible=false]
+ * @returns {ScenerySlotBase}
+ */
 export function pushInstancedSlot(list, batch, x, y, z, kind, sc, rotY, userData, visible = false) {
   const proxy = Object.assign(new THREE.Object3D(), { visible, userData });
   proxy.position.set(x, y, z);
@@ -393,6 +676,14 @@ export function pushInstancedSlot(list, batch, x, y, z, kind, sc, rotY, userData
   batch.slots.push(item);
   return item;
 }
+
+/**
+ * Attaches LOD/instancing control hooks onto a biome scenery slot array.
+ * @template {ScenerySlotBase[]} T
+ * @param {T} list
+ * @param {{ instancedMeshes: THREE.InstancedMesh[], batches: any[], sync: (ctx?: any) => void, getLodStats: () => any }} lodSys
+ * @returns {T & { instancedMeshes: THREE.InstancedMesh[], shadowBatches: any[], syncInstances: (ctx?: any) => void, getLodStats: () => any }}
+ */
 export const attachLodApi = (list, lodSys) =>
   Object.assign(list, {
     instancedMeshes: lodSys.instancedMeshes,
@@ -401,8 +692,32 @@ export const attachLodApi = (list, lodSys) =>
     getLodStats: lodSys.getLodStats,
   });
 
+/**
+ * Builds the shared boss telegraph + beam core/halo hierarchy under `root` (+Z forward).
+ * @param {THREE.Object3D} root
+ * @param {{
+ *   len: number,
+ *   telR: number,
+ *   telCol: THREE.ColorRepresentation | Vec3Tuple,
+ *   telOp: number,
+ *   coreR: number,
+ *   coreSegs: number,
+ *   coreCol: Vec3Tuple,
+ *   haloR: number,
+ *   haloSegs: number,
+ *   haloCol: THREE.ColorRepresentation | Vec3Tuple,
+ *   haloOp: number,
+ *   haloExtra?: THREE.MeshBasicMaterialParameters
+ * }} s
+ * @returns {{ pivot: THREE.Group, beamGroup: THREE.Group }}
+ */
 export function buildBossBeam(root, s) {
-  const [rx, pivot, beamGroup, half] = [[Math.PI / 2, 0, 0], addGroup(root), addGroup(root), s.len * 0.5];
+  const [rx, pivot, beamGroup, half] = [
+    /** @type {Vec3Tuple} */ ([Math.PI / 2, 0, 0]),
+    addGroup(root),
+    addGroup(root),
+    s.len * 0.5,
+  ];
   pivot.visible = beamGroup.visible = false;
   freezeOne(
     addPart(pivot, cyl(s.telR, s.telR, 120, 8, 1, true), mkAdditiveMat(s.telCol, s.telOp), [0, 0, 60], rx)

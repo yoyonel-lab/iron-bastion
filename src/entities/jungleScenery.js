@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
@@ -61,6 +62,7 @@ import {
   createJungleArch,
 } from './jungleStructures.js';
 
+/** Re-exported Sector 3 flora, foliage-card, and structure builders for the unified jungle scenery barrel. */
 export {
   getJungleBankBakedAoGeometries,
   createJungleBank,
@@ -83,10 +85,33 @@ export {
   createJungleArch,
 };
 
+/**
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./sceneryLod.js').ScenerySlot} ScenerySlot
+ * @typedef {import('./sceneryLod.js').LodBatch} LodBatch
+ * @typedef {import('./jungleFlora.js').JungleFloraMaterials & import('./jungleStructures.js').JungleStructureMaterials & {
+ *   waterfallRockMat?: THREE.Material,
+ *   waterfallCanopyDeepMat?: THREE.Material,
+ *   waterfallCanopyMidMat?: THREE.Material,
+ *   waterfallCanopySunMat?: THREE.Material,
+ *   jungleFoliageCardMat: THREE.Material
+ * }} JungleSceneryMaterials
+ */
+
+const WATERFALL_PLATEAU_HEIGHT_M = 14;
+const WATERFALL_CORRIDOR_Z = -1480;
+const BOSS_BACKDROP_Z = -148;
+
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedWaterfallPlateauGeos = null;
+
+/**
+ * Returns the 4 process-cached baked-AO geometries (`[rockG, deepG, midG, sunG]`) for `s3_waterfall_plateau`.
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getWaterfallPlateauBakedAoGeometries() {
   if (cachedWaterfallPlateauGeos) return cachedWaterfallPlateauGeos;
-  const h = 14;
+  const h = WATERFALL_PLATEAU_HEIGHT_M;
   const buttress = perturbCanopy(cyl(4.5, 7.8, h + 1.4, 7, 2), 0.18, 0.5);
   const crown = perturbCanopy(ico(6.4, 1), 0.24, 0.72).scale(1.45, 0.52, 1.35);
   const [cliffWall, cliffBack] = [box(180, h + 1, 22), box(44, h + 0.2, 4)];
@@ -118,9 +143,16 @@ export function getWaterfallPlateauBakedAoGeometries() {
   return cachedWaterfallPlateauGeos;
 }
 
-/** Giant Kaieteur-style Guiana plateau escarpment + animated multi-sheet waterfall and Upper Plateau surface. */
+/**
+ * Builds the Kaieteur-style Guiana plateau escarpment, animated multi-sheet waterfall chutes, GPU mist, and upper river plane (`y = 14 m`).
+ * @param {JungleSceneryMaterials} m
+ * @param {THREE.Material | null} [oceanMat=null]
+ * @param {THREE.Material | null} [sharedWfMat=null]
+ * @param {THREE.Material | null} [sharedMistMat=null]
+ * @returns {THREE.Group}
+ */
 export function createWaterfallPlateau(m, oceanMat = null, sharedWfMat = null, sharedMistMat = null) {
-  const [g, h] = [new THREE.Group(), 14];
+  const [g, h] = [new THREE.Group(), WATERFALL_PLATEAU_HEIGHT_M];
   const upperRiverMesh = freezeOne(
     addPart(
       g,
@@ -159,15 +191,25 @@ export function createWaterfallPlateau(m, oceanMat = null, sharedWfMat = null, s
   return g;
 }
 
-/** Distant monumental Guiana waterfall backdrop & lush riverbank amphitheater framing the Level 3 Boss arena. */
+/**
+ * Builds the distant monumental Guiana waterfall backdrop and riverbank amphitheater framing the Level 3 Boss arena (`Z = -148 m`).
+ * @param {JungleSceneryMaterials} m
+ * @param {THREE.Material | null} [sharedWfMat=null]
+ * @param {THREE.Material | null} [sharedMistMat=null]
+ * @returns {THREE.Group}
+ */
 export function createBossWaterfallBackdrop(m, sharedWfMat = null, sharedMistMat = null) {
-  const g = addGroup(null, [0, 0, -148]);
+  const g = addGroup(null, [0, 0, BOSS_BACKDROP_Z]);
   g.visible = false;
   const shoreRock = perturbCanopy(ico(3.2, 0), 0.28, 0.35).scale(1.4, 0.68, 1.6);
   const driftLog = cyl(0.26, 0.42, 6.2, 5, 1);
+  /** @type {StaticPartEntry[]} */
   const shoreRocks = [];
+  /** @type {StaticPartEntry[]} */
   const shoreLogs = [];
+  /** @type {StaticPartEntry[]} */
   const shoreLilies = [];
+  /** @type {StaticPartEntry[]} */
   const shoreFlowers = [];
   const lilyPad = cyl(1.3, 1.2, 0.08, 7, 1);
   const lotus = ico(0.3, 0).scale(1.1, 0.65, 1.1);
@@ -192,6 +234,7 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null, sharedMistMat
   const pirogueHull = applyMetricBoxUvs(box(1.5, 0.45, 5.2), 1.8);
   const [hx, hz] = [23.2, 88];
   const shoreMound = perturbCanopy(ico(6.2, 0), 0.24, 0.35).scale(1.65, 0.28, 2.35);
+  /** @type {StaticPartEntry[]} */
   const shoreMounds = [];
   for (let i = 0; i < 10; i++) {
     const s = i % 2 === 0 ? -1 : 1;
@@ -212,17 +255,17 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null, sharedMistMat
   );
   addM(
     g,
-    m.woodPlankMat,
+    /** @type {THREE.Material} */ (m.woodPlankMat),
     [hutDeck, [hx - 0.6, 2.15, hz]],
     [hutWall, [hx + 0.4, 3.45, hz]],
     [pirogueHull, [-16.2, 0.22, 104], [0, 0.26, 0]]
   );
-  addM(g, m.thatchRoofMat, [hutRoof, [hx + 0.2, 4.95, hz], [0, 0, -0.18]]);
+  addM(g, /** @type {THREE.Material} */ (m.thatchRoofMat), [hutRoof, [hx + 0.2, 4.95, hz], [0, 0, -0.18]]);
   for (const lowMesh of [
     logsMesh,
-    addM(g, m.jungleEarthMat, ...shoreMounds),
-    addM(g, m.jungleGrassMat, ...shoreLilies),
-    addM(g, m.tropicalFlowerMat, ...shoreFlowers),
+    addM(g, /** @type {THREE.Material} */ (m.jungleEarthMat), ...shoreMounds),
+    addM(g, /** @type {THREE.Material} */ (m.jungleGrassMat), ...shoreLilies),
+    addM(g, /** @type {THREE.Material} */ (m.tropicalFlowerMat), ...shoreFlowers),
   ])
     lowMesh.userData.reflectionExclude = true;
   const waterfallMat = sharedWfMat || createWaterfallMaterial();
@@ -255,6 +298,7 @@ export function createBossWaterfallBackdrop(m, sharedWfMat = null, sharedMistMat
   return g;
 }
 
+/** Deterministic S3 hero structure placements (`carbets`, `treehouses`, `arches`) used for bank exclusion zones. */
 export const S3_HERO_LAYOUT = Object.freeze({
   carbets: Object.freeze(
     Array.from({ length: 6 }, (_, i) => {
@@ -284,6 +328,12 @@ const HARD_STRUCTURE_EXCLUSIONS = Object.freeze([
     Object.freeze([Object.freeze([a.z, -1, a.padZ]), Object.freeze([a.z, 1, a.padZ])])
   ),
 ]);
+/**
+ * @param {number} s
+ * @param {number} z
+ * @param {number} [pad]
+ * @returns {boolean}
+ */
 const isNearJungleHero = (s, z, pad) =>
   HARD_STRUCTURE_EXCLUSIONS.some(([hz, hs, ez]) => hs === s && Math.abs(z - hz) < (pad ?? ez));
 
@@ -334,9 +384,23 @@ function populateJungleDecor(pushInst, b, side, tau) {
   }
 }
 
-/** Populates the Level 3 Guiana/Amazonia corridor using instanced full-corridor batches (0 LOD swap). */
+/**
+ * Populates the Level 3 Guiana/Amazonia corridor using instanced full-corridor batches (0 LOD swap),
+ * attaching the waterfall plateau rig (`list.waterfallRig`) and boss backdrop (`list.bossBackdrop`).
+ * @param {THREE.Group} worldPropsGroup
+ * @param {JungleSceneryMaterials} mats
+ * @param {THREE.Material | null} [oceanMat=null]
+ * @param {{ getOrCreateMaterial?: (key: string, factory: () => THREE.Material, meta?: any) => THREE.Material } | null} [gpuManager=null]
+ */
 export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuManager = null) {
-  const [list, lodSys] = [[], createSceneryLodSystem(worldPropsGroup)];
+  /** @type {ScenerySlot[] & { waterfallRig?: ScenerySlot, bossBackdrop?: THREE.Group }} */
+  const list = [];
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+  /**
+   * @param {THREE.Object3D} tpl
+   * @param {number} cap
+   * @param {THREE.Object3D} refl
+   */
   const withRefl = (tpl, cap, refl) =>
     Object.assign(lodSys.registerInstancedGroup(tpl, cap), { reflectionTemplateGroup: refl });
   const b = {
@@ -359,13 +423,32 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
       createFloatingLilyPatch(mats, 0),
       28,
       freezeStaticMatrices(
-        addM(new THREE.Group(), mats.jungleGrassMat, [ico(1.6, 0).scale(1.1, 0.08, 1.1), [0, 0.08, 0]])
+        addM(new THREE.Group(), /** @type {THREE.Material} */ (mats.jungleGrassMat), [
+          ico(1.6, 0).scale(1.1, 0.08, 1.1),
+          [0, 0.08, 0],
+        ])
       )
     ),
     arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), 2),
   };
+  /**
+   * @param {LodBatch} batch
+   * @param {number} x
+   * @param {number} z
+   * @param {string} kind
+   * @param {number} sc
+   * @param {number} rotY
+   * @param {Record<string, any>} ud
+   */
   const pushInst = (batch, x, z, kind, sc, rotY, ud) =>
-    pushInstancedSlot(list, batch, x, 14, z, kind, sc, rotY, ud);
+    pushInstancedSlot(list, batch, x, WATERFALL_PLATEAU_HEIGHT_M, z, kind, sc, rotY, ud);
+  /**
+   * @param {THREE.Object3D} mesh
+   * @param {number} y
+   * @param {number} z
+   * @param {string} kind
+   * @param {LodBatch | null} [batch=null]
+   */
   const pushHero = (mesh, y, z, kind, batch = null) => {
     mesh.position.set(0, y, z);
     mesh.visible = false;
@@ -374,7 +457,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     list.push(item);
     if (batch) batch.slots.push(item);
   };
-  const [tau, side] = [Math.PI * 2, (i) => (i % 2 === 0 ? -1 : 1)];
+  const [tau, side] = [Math.PI * 2, /** @param {number} i */ (i) => (i % 2 === 0 ? -1 : 1)];
   for (let i = 0; i < 32; i++) {
     const [s, z] = [side(i), -14 - i * 10.8];
     pushInst(
@@ -428,7 +511,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
     });
   populateJungleDecor(pushInst, b, side, tau);
   for (let i = 0; i < S3_HERO_LAYOUT.arches.length; i++) {
-    pushHero(createJungleArch(mats), 14, S3_HERO_LAYOUT.arches[i].z, 'junglearch', b.arch);
+    pushHero(createJungleArch(mats), WATERFALL_PLATEAU_HEIGHT_M, S3_HERO_LAYOUT.arches[i].z, 'junglearch', b.arch);
   }
   const wfMat = gpuManager?.getOrCreateMaterial
     ? gpuManager.getOrCreateMaterial('s3-waterfall-chute-v2', createWaterfallMaterial, {
@@ -442,7 +525,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
         scope: 'sector-3',
       })
     : createWaterfallMistMaterial();
-  pushHero(createWaterfallPlateau(mats, oceanMat, wfMat, mistMat), 0, -1480, 'waterfall');
+  pushHero(createWaterfallPlateau(mats, oceanMat, wfMat, mistMat), 0, WATERFALL_CORRIDOR_Z, 'waterfall');
   list.waterfallRig = list[list.length - 1];
   list.bossBackdrop = createBossWaterfallBackdrop(mats, wfMat, mistMat);
   worldPropsGroup.add(list.bossBackdrop);

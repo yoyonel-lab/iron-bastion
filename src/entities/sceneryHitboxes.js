@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { clipTrianglesByPlaneY, fitMultiObbFromTriangles } from '../core/obbFitter.js';
 import { CORRIDOR_MAX_REACH_Y } from '../physics/sceneryHitboxSpecs.js';
@@ -13,16 +14,39 @@ import {
 } from './jungleScenery.js';
 import { collectMeshTriangles, filterTris, fitTriBox, roundN } from './hitboxExtractUtils.js';
 
-const NON_SOLID_MAT_RE = /foam|flare|strobe|mist|lantern|water(?!fall(?:Rock|Canopy))/i;
+/**
+ * @typedef {import('./hitboxExtractUtils.js').TriTuple} TriTuple
+ * @typedef {import('./hitboxExtractUtils.js').ObbSpec} ObbSpec
+ * @typedef {Object} SceneryHitboxBox
+ * @property {number} cx
+ * @property {number} cy
+ * @property {number} cz
+ * @property {number} hx
+ * @property {number} hy
+ * @property {number} hz
+ * @property {number} dmg
+ * @property {string} obsClass
+ */
 
+const NON_SOLID_MAT_RE = /foam|flare|strobe|mist|lantern|water(?!fall(?:Rock|Canopy))/i;
+const SCENERY_BOX_ROUND_SCALE = 100;
+
+/** @param {THREE.Object3D} obj */
 function isSolidSceneryMesh(obj) {
-  if (!obj.isMesh || !obj.geometry?.attributes?.position || obj.material?.blending === THREE.AdditiveBlending)
-    return false;
-  if (NON_SOLID_MAT_RE.test(String(obj.material?.name || ''))) return false;
-  return Boolean(obj.material?.name || !obj.position || obj.position.y <= 25);
+  const m = /** @type {THREE.Mesh} */ (obj);
+  const mat = /** @type {THREE.Material | undefined} */ (m.material);
+  if (!m.isMesh || !m.geometry?.attributes?.position || mat?.blending === THREE.AdditiveBlending) return false;
+  if (NON_SOLID_MAT_RE.test(String(mat?.name || ''))) return false;
+  return Boolean(mat?.name || !m.position || m.position.y <= 25);
 }
 
+/**
+ * @param {THREE.Object3D} root
+ * @param {((obj: THREE.Object3D) => boolean) | null} [filterFn=null]
+ * @returns {TriTuple[]}
+ */
 function collectSolidTriangles(root, filterFn = null) {
+  /** @type {TriTuple[]} */
   const tris = [];
   collectMeshTriangles(
     root,
@@ -32,21 +56,47 @@ function collectSolidTriangles(root, filterFn = null) {
   return tris;
 }
 
+/**
+ * @param {ObbSpec} o
+ * @param {number} dmg
+ * @param {string} obsClass
+ * @returns {Readonly<SceneryHitboxBox>}
+ */
 const toBox = (o, dmg, obsClass) =>
   Object.freeze({
-    cx: roundN(o.cx, 100),
-    cy: roundN(o.cy, 100),
-    cz: roundN(o.cz, 100),
-    hx: roundN(o.hx, 100),
-    hy: roundN(o.hy, 100),
-    hz: roundN(o.hz, 100),
+    cx: roundN(o.cx, SCENERY_BOX_ROUND_SCALE),
+    cy: roundN(o.cy, SCENERY_BOX_ROUND_SCALE),
+    cz: roundN(o.cz, SCENERY_BOX_ROUND_SCALE),
+    hx: roundN(o.hx, SCENERY_BOX_ROUND_SCALE),
+    hy: roundN(o.hy, SCENERY_BOX_ROUND_SCALE),
+    hz: roundN(o.hz, SCENERY_BOX_ROUND_SCALE),
     dmg,
     obsClass,
   });
-const fitOne = (tris, dmg, cls, minHalf = 0.25) =>
-  tris?.length ? toBox(fitTriBox(tris, { fitYaw: false, fitRoll: false, minHalf }), dmg, cls) : null;
+
+/**
+ * @param {TriTuple[]} tris
+ * @param {number} dmg
+ * @param {string} cls
+ * @param {number} [minHalf=0.25]
+ * @returns {Readonly<SceneryHitboxBox> | null}
+ */
+const fitOne = (tris, dmg, cls, minHalf = 0.25) => {
+  const obb = tris?.length ? fitTriBox(tris, { fitYaw: false, fitRoll: false, minHalf }) : null;
+  return obb ? toBox(obb, dmg, cls) : null;
+};
+
+/**
+ * @param {TriTuple[]} tris
+ * @param {(cx: number, cy: number, cz: number) => boolean} pred
+ * @param {number} dmg
+ * @param {string} cls
+ * @param {number} [minHalf=0.25]
+ */
 const fitPred = (tris, pred, dmg, cls, minHalf = 0.25) => fitOne(filterTris(tris, pred), dmg, cls, minHalf);
-const compact = (...list) => list.filter(Boolean);
+
+/** @param {...(Readonly<SceneryHitboxBox> | null)} list */
+const compact = (...list) => /** @type {Readonly<SceneryHitboxBox>[]} */ (list.filter(Boolean));
 
 function fitOilRig(mesh) {
   const [tris, deckY, legZMin] = [
@@ -103,7 +153,11 @@ function fitPortalBridge(mesh, cls) {
     )
   );
   if (isRock) {
-    const canopy = collectSolidTriangles(mesh, (o) => String(o.material?.name || '').includes('Canopy'));
+    const canopy = collectSolidTriangles(mesh, (o) =>
+      String(
+        /** @type {THREE.Material | undefined} */ (/** @type {THREE.Mesh} */ (o).material)?.name || ''
+      ).includes('Canopy')
+    );
     const [clipped] = clipTrianglesByPlaneY(
       clipTrianglesByPlaneY(canopy, deckY + 0.5)[1],
       CORRIDOR_MAX_REACH_Y + 1
@@ -113,6 +167,10 @@ function fitPortalBridge(mesh, cls) {
   return boxes;
 }
 
+/**
+ * @param {THREE.Object3D} mesh
+ * @param {Array<[number, number, number, string]>} bands
+ */
 const fitLayeredColumn = (mesh, bands) => {
   const tris = collectSolidTriangles(mesh);
   return compact(
@@ -138,7 +196,13 @@ const fitSnag = (mesh) =>
   }).map((o) => toBox(o, 12, 'timber_structure'));
 
 function fitIslet(mesh) {
-  const byMat = (re) => collectSolidTriangles(mesh, (o) => re.test(String(o.material?.name || '')));
+  /** @param {RegExp} re */
+  const byMat = (re) =>
+    collectSolidTriangles(mesh, (o) =>
+      re.test(
+        String(/** @type {THREE.Material | undefined} */ (/** @type {THREE.Mesh} */ (o).material)?.name || '')
+      )
+    );
   return compact(
     fitOne(byMat(/Earth|Grass/), 16, 'rock_terrain', 0.5),
     fitOne(clipTrianglesByPlaneY(byMat(/Trunk/), 8.2)[0], 12, 'timber_structure', 0.45),
@@ -157,7 +221,11 @@ function fitCarbet(mesh) {
 }
 
 function fitWaterfall(mesh) {
-  const tris = collectSolidTriangles(mesh, (o) => /Rock|Earth|Cliff/.test(String(o.material?.name || '')));
+  const tris = collectSolidTriangles(mesh, (o) =>
+    /Rock|Earth|Cliff/.test(
+      String(/** @type {THREE.Material | undefined} */ (/** @type {THREE.Mesh} */ (o).material)?.name || '')
+    )
+  );
   const inZ = (y, z) => z >= -24 && z <= 6 && y <= CORRIDOR_MAX_REACH_Y + 0.5;
   return compact(
     fitPred(tris, (x, y, z) => x <= -16.5 && x >= -30 && inZ(y, z), 18, 'rock_terrain', 1.5),
@@ -165,6 +233,10 @@ function fitWaterfall(mesh) {
   );
 }
 
+/**
+ * @param {readonly SceneryHitboxBox[]} boxes
+ * @param {number} [maxScale=1.45]
+ */
 function computeBroadFromBoxes(boxes, maxScale = 1.45) {
   let [rx, rz] = [4, 4];
   for (const b of boxes) {
@@ -174,9 +246,17 @@ function computeBroadFromBoxes(boxes, maxScale = 1.45) {
   return Object.freeze({ rx: Math.ceil(rx + 2), rz: Math.ceil(rz + 2) });
 }
 
-/** Derives geometry-fitted local multi-OBB profiles + broadphase radii for all 12 collidable scenery prototypes. */
+/**
+ * Derives geometry-fitted local multi-OBB profiles and broadphase radii for all 12 collidable scenery prototypes.
+ * @returns {Readonly<{
+ *   profiles: Readonly<Record<string, readonly Readonly<SceneryHitboxBox>[]>>,
+ *   broadphase: Readonly<Record<string, Readonly<{ rx: number, rz: number }>>>
+ * }>}
+ */
 export function computeAllSceneryHitboxProfiles() {
-  const mats = new Proxy({}, { get: (_t, k) => new THREE.MeshBasicMaterial({ name: String(k) }) });
+  const mats = /** @type {any} */ (
+    new Proxy({}, { get: (_t, k) => new THREE.MeshBasicMaterial({ name: String(k) }) })
+  );
   const p = {
     oilrig: Object.freeze(fitOilRig(createOffshoreOilRig(mats))),
     bridge: Object.freeze(fitPortalBridge(createCanyonBridge(mats), 'heavy_structure')),
@@ -203,6 +283,7 @@ export function computeAllSceneryHitboxProfiles() {
     carbet: Object.freeze(fitCarbet(createRiversideCarbet(mats, 0))),
     waterfall: Object.freeze(fitWaterfall(createWaterfallPlateau(mats))),
   };
+  /** @type {Array<[string, readonly SceneryHitboxBox[], number]>} */
   const bpSpecs = [
     ['oilrig', p.oilrig, 1.45],
     ['bridge', p.bridge, 1.1],

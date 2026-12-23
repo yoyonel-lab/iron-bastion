@@ -1,4 +1,8 @@
 // @ts-check
+/**
+ * 1-based integer command identifiers routed through {@link createCommandBus}.
+ * Values start at `1` (never `0`) so truthy command checks stay unambiguous across UI, input, and replay bridges.
+ */
 export const CMD = Object.freeze(
   Object.fromEntries(
     (
@@ -14,6 +18,19 @@ export const CMD = Object.freeze(
   )
 );
 
+/**
+ * @typedef {Object} CommandBus
+ * @property {(cmd: number, fn: (payload?: any) => any) => () => void} handle Registers the single exclusive handler for `cmd` and returns an idempotent unregister callback.
+ * @property {(cmd: number, fn: (payload?: any, result?: any) => void) => () => void} on Subscribes a post-dispatch listener invoked after the primary handler and returns an unsubscribe callback.
+ * @property {(cmd: number, payload?: any) => any} dispatch Executes the registered handler (if any), notifies all listeners with `(payload, result)`, and returns the handler result.
+ * @property {(cmd: number) => boolean} hasHandler Returns `true` when an exclusive handler is currently registered for `cmd`.
+ */
+
+/**
+ * Creates an in-process command bus separating single-owner command handlers (`handle`)
+ * from broadcast observers (`on`) across decoupled HUD, input, audio, and simulation modules.
+ * @returns {CommandBus}
+ */
 export function createCommandBus() {
   const handlers = new Map();
   const listeners = new Map();

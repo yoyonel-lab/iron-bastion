@@ -58,6 +58,12 @@ function appendGeoTriangles(tris, gi, geo, matrix, scratch) {
   }
 }
 
+/**
+ * Extracts world/local-transformed non-indexed triangles (`p[3]`, `n[3]`, face normal `fn`, `area`)
+ * from an array of geometries or `{ geometry, matrix }` entries for UV2 chart unwrapping.
+ * @param {Array<THREE.BufferGeometry | { geometry: THREE.BufferGeometry, matrix?: THREE.Matrix4 | null }>} geos - Non-indexed geometries.
+ * @returns {Array<{ gi: number, vi: number, p: THREE.Vector3[], n: THREE.Vector3[], fn: THREE.Vector3, area: number }>} Extracted triangle records.
+ */
 export function extractAtlasTriangles(geos) {
   const tris = [];
   const scratch = [...Array.from({ length: 6 }, () => new THREE.Vector3()), new THREE.Matrix3()];
@@ -382,7 +388,12 @@ function packChartsMaxRects(charts, size, gutterPx, hintPpm = null) {
   return { placed: best, ppm: bestPpm };
 }
 
-/** Fast deterministic FNV-1a hash of geometry positions, normals, and target atlas size (CI freshness lock). */
+/**
+ * Fast deterministic FNV-1a hash of geometry positions, normals, and target atlas size (CI freshness lock).
+ * @param {Array<THREE.BufferGeometry | { geometry: THREE.BufferGeometry, matrix?: THREE.Matrix4 | null }>} geos - Input geometries.
+ * @param {number} [size=256] - Target atlas dimension in texels (`px`).
+ * @returns {string} Zero-padded 32-bit hex hash (`'0x...'`).
+ */
 export function hashAoAtlasGeometry(geos, size = 256) {
   let h = 0x811c9dc5 ^ (size | 0);
   const mix = (v) => {
@@ -485,6 +496,16 @@ function tryApplyPrecomputedAoUv2(geos, normGeos, entityId, size, packSize) {
  * Groups coplanar faces AND smooth curved patches (geodesic domes/cylinders) to maximize texel density.
  * Uses precomputed `IBUV` binary UV2 cache when loaded (`fromCache: true`, `tris/charts/placed` are `null`;
  * pass `{ skipUv2Cache: true }` when chart geometry is needed, e.g. offline baker or debug inspectors).
+ * @param {Array<THREE.BufferGeometry | { geometry: THREE.BufferGeometry, matrix?: THREE.Matrix4 | null }>} geos - Non-indexed input geometries.
+ * @param {{
+ *   size?: number, gutterPx?: number, flatDot?: number, patchDot?: number, maxPatchTris?: number,
+ *   subRect?: readonly number[] | null, entityId?: string | null,
+ *   hintPpm?: number | null, skipUv2Cache?: boolean,
+ * }} [opts={}] - Unwrap, gutter, and precomputed cache options.
+ * @returns {{
+ *   tris: any[] | null, charts: any[] | null, placed: Map<number, any> | null,
+ *   size: number, ppm: number, exactPpm: number, cmPerPx: number, geomHash: string, fromCache: boolean,
+ * }} Unwrap packing metrics and optional chart topology.
  */
 export function unwrapAoAtlasGeometries(
   geos,

@@ -1,13 +1,26 @@
+//! Domain telemetry aggregation, stick kinematics, checkpoint verification, and formatters.
+//!
+//! Produces [`ReplayAnalysis`] reports paritaire with the JS reference inspectors
+//! (`scripts/inspect_ibr2.mjs` and `ibr2_domain_analysis.mjs`), offering both strict
+//! (`--check` via [`analyze_replay`]) and tolerant (`--summary`/`--domain`/`--json` via
+//! [`inspect_replay`]) checkpoint validation modes.
+
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::checkpoint::{SectorCheckpoint, base64_to_checkpoint_bytes, decode_sector_checkpoint};
 use crate::error::Ibr2Error;
 use crate::format::{
-    IBR2_BYTES_PER_TICK, IBR2_HEADER_BYTES, LifecycleFlagCounts, UnpackedReplay, dequantize_axis,
-    live_flag, scan_lifecycle_flags,
+    IBR2_BYTES_PER_TICK, IBR2_HEADER_BYTES, IBR2_TICK_HZ, LifecycleFlagCounts, UnpackedReplay,
+    dequantize_axis, live_flag, scan_lifecycle_flags,
 };
 
+/// Floating-point rounding epsilon added before truncating centiseconds in [`format_timestamp`].
+const CS_ROUND_EPS: f64 = 1e-6;
+/// Kibibyte divisor (`1024.0`) used when formatting byte sizes in [`format_domain_summary`].
+const BYTES_PER_KIB: f64 = 1024.0;
+
+/// Maps a sector number (`1..=3`) to its canonical display name (`"S?"` otherwise).
 #[must_use]
 pub fn sector_name(level: u8) -> &'static str {
     match level {
@@ -18,171 +31,279 @@ pub fn sector_name(level: u8) -> &'static str {
     }
 }
 
+/// Formats a simulation `tick` count into `MM:SS.cc` using `tick_hz` (defaults to `60` Hz if `0`).
 #[must_use]
 pub fn format_timestamp(tick: u32, tick_hz: u8) -> String {
-    let hz = f64::from(if tick_hz > 0 { tick_hz } else { 60 });
+    let hz = f64::from(if tick_hz > 0 { tick_hz } else { IBR2_TICK_HZ });
     let sec_total = f64::from(tick) / hz;
     let mins = (sec_total / 60.0).floor() as u32;
     let secs = (sec_total % 60.0).floor() as u32;
-    let cs = ((sec_total - sec_total.floor()) * 100.0 + 1e-6).floor() as u32;
+    let cs = ((sec_total - sec_total.floor()) * 100.0 + CS_ROUND_EPS).floor() as u32;
     format!("{mins:02}:{secs:02}.{:02}", cs.min(99))
 }
 
+/// Formats a `u32` value as a zero-padded lowercase `0x` hexadecimal string (`0x00000000`).
 #[must_use]
 pub fn format_hex32(val: u32) -> String {
     format!("0x{val:08x}")
 }
 
+/// Origin metadata describing where the analyzed replay payload was loaded from.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
+    /// Source category (e.g. `"file"`).
     pub kind: String,
+    /// Display path or identifier of the replay source.
     pub path: String,
 }
 
+/// Human- and JSON-friendly summary of the 32-byte `IBR2` replay header.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeaderSummary {
+    /// Constant signature string (`"IBR2"`).
     pub magic: &'static str,
+    /// Format version (`2`).
     pub version: u8,
+    /// Deterministic PRNG run seed.
     pub seed: u32,
+    /// Lowercase hex string of `seed`.
     pub seed_hex: String,
+    /// Starting sector level (`1..=3`).
     pub start_level: u8,
+    /// Canonical starting sector label from [`sector_name`].
     pub sector_name: &'static str,
+    /// Simulation tick frequency in Hz (`60`).
     pub tick_hz: u8,
+    /// Total recorded simulation ticks.
     pub total_ticks: u32,
+    /// Total replay duration in seconds (`total_ticks / tick_hz`).
     pub duration_sec: f64,
+    /// Formatted `MM:SS.cc` duration string.
     pub duration: String,
+    /// 32-bit FNV-1a build tag hash.
     pub build_hash: u32,
+    /// Lowercase hex string of `build_hash`.
     pub build_hash_hex: String,
+    /// Debris budget mode (`"mobile"` or `"desktop"`).
     pub debris_budget_mode: &'static str,
+    /// Whether the run started with boss jump enabled.
     pub jump_to_boss: bool,
+    /// Whether fixed visual stepping was enabled.
     pub fixed_visual_step: bool,
 }
 
+/// Extracted metadata fields from the optional JSON metadata object.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetaSummary {
+    /// Semantic build version string (defaults to `"?"` when absent).
     pub build_version: String,
+    /// Short Git commit hash (defaults to `"dev"` when absent).
     pub commit_short: String,
+    /// ISO-8601 recording timestamp (defaults to `"n/a"` when absent).
     pub recorded_at: String,
+    /// Input device label (defaults to `"n/a"` when absent).
     pub input_device: String,
+    /// Recorded final run score if present as an integer in metadata.
     pub final_score: Option<i64>,
+    /// Final FSM state string at run end if present in metadata.
     pub end_fsm: Option<String>,
 }
 
+/// CRC32 integrity verification status reported inside [`StorageSummary`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Crc32Status {
+    /// Whether CRC32 verification was performed (`true`).
     pub verified: bool,
+    /// Whether the computed CRC32 matched the header checksum (`true`).
     pub valid: bool,
+    /// Lowercase hex string of the verified CRC32 checksum.
     pub hex: String,
 }
 
+/// Byte footprint, gzip compression ratio, and integrity metadata for a replay container.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageSummary {
+    /// Input payload size in bytes (compressed if gzip, otherwise equal to `raw_bytes`).
     pub packed_bytes: usize,
+    /// Uncompressed raw `IBR2` payload size in bytes.
     pub raw_bytes: usize,
+    /// Header size in bytes (`32`).
     pub header_bytes: usize,
+    /// Metadata JSON block size in bytes.
     pub meta_bytes: usize,
+    /// Structure-of-Arrays tick payload size in bytes (`total_ticks * 8`).
     pub soa_bytes: usize,
+    /// `true` when the input container was RFC 1952 gzip-compressed.
     pub was_gzip: bool,
+    /// Expansion ratio `raw_bytes / packed_bytes` (`1.0` if `packed_bytes == 0`).
     pub compression_ratio: f64,
+    /// Average packed container bytes per tick (`0.0` if `total_ticks == 0`).
     pub bytes_per_tick_packed: f64,
+    /// Average uncompressed bytes per tick (`0.0` if `total_ticks == 0`).
     pub bytes_per_tick_raw: f64,
+    /// CRC32 checksum verification status.
     pub crc32: Crc32Status,
 }
 
+/// Min/max/RMS statistics for a single normalized steering axis in `[-1.0, 1.0]`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AxisRange {
+    /// Minimum sample value observed (`0.0` if empty).
     pub min: f64,
+    /// Maximum sample value observed (`0.0` if empty).
     pub max: f64,
+    /// Root-mean-square sample magnitude (`0.0` if empty).
     pub rms: f64,
 }
 
+/// Steering excursion and discrete deflection velocity metrics across a replay.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StickMetrics {
+    /// Horizontal steering axis range (`[-1.0, 1.0]`).
     pub steer_x: AxisRange,
+    /// Vertical steering axis range (`[-1.0, 1.0]`).
     pub steer_y: AxisRange,
+    /// Peak per-axis X deflection speed in normalized units per second.
     pub peak_speed_x: f64,
+    /// Peak per-axis Y deflection speed in normalized units per second.
     pub peak_speed_y: f64,
+    /// Peak 2D Euclidean deflection speed (`hypot(dx, dy)`) in units per second.
     pub peak_speed: f64,
+    /// 1-based tick index where `peak_speed` occurred (`0` if fewer than 2 ticks).
     pub peak_speed_tick: usize,
 }
 
+/// Rising-edge action counts extracted from the per-tick `flags` bitfield.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionCounts {
+    /// Rising-edge left barrel roll activations.
     pub roll_l: u32,
+    /// Rising-edge right barrel roll activations.
     pub roll_r: u32,
+    /// Sum of `roll_l + roll_r`.
     pub rolls_total: u32,
+    /// Rising-edge smart bomb activations.
     pub bombs: u32,
+    /// Falling-edge lock releases not preceded on the same tick by reset flags (`CANCEL_INPUTS`,
+    /// `RETRY_SECTOR`, `BOSS_DEBUG_JUMP`).
     pub lock_releases: u32,
+    /// Rising-edge sector retry triggers.
     pub retry_sector: u32,
+    /// Rising-edge transition skip triggers.
     pub skip_transition: u32,
+    /// Rising-edge debug boss jump triggers.
     pub boss_debug_jump: u32,
 }
 
+/// Aggregated player input duty cycles, edge action counts, and stick kinematics.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetrySummary {
+    /// Percentage of ticks with primary fire held (`0.0..=100.0`).
     pub fire_pct: f64,
+    /// Percentage of ticks with auto-fire active (`0.0..=100.0`).
     pub auto_fire_pct: f64,
+    /// Percentage of ticks with lock held (`0.0..=100.0`).
     pub lock_pct: f64,
+    /// Percentage of ticks with `boost > 0` (`0.0..=100.0`).
     pub boost_pct: f64,
+    /// Percentage of ticks with `brake > 0` (`0.0..=100.0`).
     pub brake_pct: f64,
+    /// Percentage of ticks with left bank held (`0.0..=100.0`).
     pub bank_l_pct: f64,
+    /// Percentage of ticks with right bank held (`0.0..=100.0`).
     pub bank_r_pct: f64,
+    /// Percentage of ticks with input cancellation active (`0.0..=100.0`).
     pub cancel_inputs_pct: f64,
+    /// Rising-edge action and falling-edge lock-release counts.
     pub counts: ActionCounts,
+    /// Level-triggered lifecycle flag tick counts.
     pub lifecycle: LifecycleFlagCounts,
+    /// Normalized steering axis ranges and peak deflection velocities.
     pub stick: StickMetrics,
+    /// Input device label copied from metadata.
     pub input_device: String,
+    /// Debris budget mode copied from header flags (`"mobile"` or `"desktop"`).
     pub debris_budget_mode: &'static str,
 }
 
+/// Compact summary of a decoded 192-byte sector-boundary checkpoint.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointSummary {
+    /// Sector key parsed from `meta.sectorCheckpoints`.
     pub sector: u8,
+    /// Sector level stored inside the binary checkpoint (`1..=3`).
     pub level: u8,
+    /// Canonical sector display name from [`sector_name`].
     pub sector_name: &'static str,
+    /// Checkpoint tick index.
     pub tick: u32,
+    /// Formatted `MM:SS.cc` timestamp at `tick`.
     pub timestamp: String,
+    /// Active FSM state at checkpoint capture.
     pub fsm_state: &'static str,
+    /// Cumulative score at checkpoint capture.
     pub score: u32,
+    /// Shield gauge at checkpoint capture.
     pub shield: f32,
+    /// Minimum shield recorded up to this checkpoint.
     pub min_shield: u8,
+    /// Boost gauge at checkpoint capture.
     pub boost: f32,
+    /// Remaining smart bombs at checkpoint capture.
     pub bombs: u8,
+    /// Active weapon tier (`1..=3`).
     pub weapon_tier: u8,
+    /// 7-bit detached ship part mask (`0` when intact).
     pub detached_mask: u8,
+    /// Cumulative enemies destroyed.
     pub enemies_killed: u16,
+    /// Cumulative enemies spawned.
     pub enemies_spawned: u16,
+    /// Active BGM track key (`None` if silent).
     pub bgm_track_key: Option<&'static str>,
+    /// Lowercase hex representation of the gameplay PRNG state.
     pub rng_hex: String,
+    /// Lowercase hex representation of the VFX PRNG state.
     pub vfx_rng_hex: String,
 }
 
+/// Non-fatal checkpoint decoding error recorded during tolerant [`inspect_replay`] runs.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointError {
+    /// Sector key from `meta.sectorCheckpoints`.
     pub sector: String,
+    /// Human-readable validation error message.
     pub error: String,
 }
 
+/// Complete JSON-serializable replay inspection and validation report.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplayAnalysis {
+    /// Origin kind and display path.
     pub source: SourceInfo,
+    /// Decoded header summary.
     pub header: HeaderSummary,
+    /// Extracted metadata summary.
     pub meta: MetaSummary,
+    /// Container size, gzip ratio, and CRC32 verification status.
     pub storage: StorageSummary,
+    /// Input duty cycles, edge counts, and stick kinematics.
     pub telemetry: TelemetrySummary,
+    /// Validated sector checkpoints ordered by sector key.
     pub checkpoints: Vec<CheckpointSummary>,
+    /// Checkpoint validation errors collected in tolerant mode (omitted from JSON when empty).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checkpoint_errors: Vec<CheckpointError>,
 }
@@ -385,7 +506,14 @@ fn decode_and_verify_checkpoints(
     Ok((out, errors))
 }
 
-/// Strict domain analysis + inline 192 B checkpoint & monotonicity validation (used by `--check`).
+/// Computes a strict domain analysis with inline 192 B checkpoint and monotonicity validation.
+///
+/// Used by CLI `--check`: aborts on the first corrupt, out-of-bounds, or non-monotonic
+/// sector checkpoint inside `meta.sectorCheckpoints`.
+///
+/// # Errors
+/// Returns [`Ibr2Error::InvalidCheckpoint`], [`Ibr2Error::CheckpointTickOutOfBounds`], or
+/// [`Ibr2Error::NonMonotonicCheckpoint`] when any embedded checkpoint fails validation.
 pub fn analyze_replay(
     unpacked: &UnpackedReplay,
     source_kind: &str,
@@ -394,8 +522,15 @@ pub fn analyze_replay(
     analyze_replay_inner(unpacked, source_kind, source_path, true)
 }
 
-/// Tolerant inspector analysis matching Node `decodeInlineCheckpoints` (records corrupt checkpoints
-/// in `checkpoint_errors` instead of aborting — used by `--summary`, `--domain`, `--json`).
+/// Computes a tolerant replay inspection matching Node `decodeInlineCheckpoints`.
+///
+/// Corrupt or out-of-bounds sector checkpoints are appended to
+/// [`ReplayAnalysis::checkpoint_errors`] instead of failing the call (used by `--summary`,
+/// `--domain`, and `--json`).
+///
+/// # Errors
+/// Currently infallible for valid [`UnpackedReplay`] inputs; returns `Result` for symmetry
+/// with [`analyze_replay`].
 pub fn inspect_replay(
     unpacked: &UnpackedReplay,
     source_kind: &str,
@@ -600,7 +735,7 @@ fn analyze_replay_inner(
     })
 }
 
-/// Human summary paritaire with `scripts/inspect_ibr2.mjs --view none`.
+/// Formats a compact multi-line human summary matching `scripts/inspect_ibr2.mjs --view none`.
 #[must_use]
 pub fn format_short_summary(a: &ReplayAnalysis) -> String {
     let score = a
@@ -654,7 +789,7 @@ pub fn format_short_summary(a: &ReplayAnalysis) -> String {
     lines.join("\n")
 }
 
-/// Domain summary tree paritaire with `scripts/inspect_ibr2.mjs --view domain`.
+/// Formats a detailed domain inspection tree matching `scripts/inspect_ibr2.mjs --view domain`.
 #[must_use]
 pub fn format_domain_summary(a: &ReplayAnalysis) -> String {
     let score = a
@@ -675,9 +810,9 @@ pub fn format_domain_summary(a: &ReplayAnalysis) -> String {
         format!(
             "│  ├─ Payload  : {} o ({:.1} Ko) packed -> {} o ({:.1} Ko) raw ({enc}, ratio {:.2}×)",
             a.storage.packed_bytes,
-            a.storage.packed_bytes as f64 / 1024.0,
+            a.storage.packed_bytes as f64 / BYTES_PER_KIB,
             a.storage.raw_bytes,
-            a.storage.raw_bytes as f64 / 1024.0,
+            a.storage.raw_bytes as f64 / BYTES_PER_KIB,
             a.storage.compression_ratio
         ),
         format!(

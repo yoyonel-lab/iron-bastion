@@ -1,4 +1,67 @@
 // @ts-check
+/**
+ * Axis-percentile outlier trimming configuration (fractions in `[0, 0.5)`) applied before fitting.
+ * @typedef {Object} ObbTrimOptions
+ * @property {number} [xLow=0]
+ * @property {number} [xHigh=0]
+ * @property {number} [yLow=0]
+ * @property {number} [yHigh=0]
+ * @property {number} [zLow=0]
+ * @property {number} [zHigh=0]
+ */
+
+/**
+ * 2D minimum-area bounding rectangle returned by {@link minAreaRect2D}.
+ * @typedef {Object} MinAreaRect2D
+ * @property {number} centerU Rectangle center X in input 2D space.
+ * @property {number} centerV Rectangle center Y in input 2D space.
+ * @property {number} halfU Half-extent along local U axis.
+ * @property {number} halfV Half-extent along local V axis.
+ * @property {number} angle Orientation angle in radians (`atan2(sinA, cosA)`).
+ * @property {number} area Bounding rectangle area (`4 * halfU * halfV`).
+ * @property {number} hullArea Convex hull area.
+ * @property {number} fillRatio `hullArea / area` in `(0, 1]`, or `1` if degenerate.
+ */
+
+/**
+ * 3D Oriented Bounding Box (yaw-then-roll Euler `'YXZ'` with `rx = 0`), rounded to 3 decimal places.
+ * @typedef {Object} ObbBox
+ * @property {number} cx Center X (meters).
+ * @property {number} cy Center Y (meters).
+ * @property {number} cz Center Z (meters).
+ * @property {number} hx Half-extent along local X (`>= minHalf`, meters).
+ * @property {number} hy Half-extent along local Y (`>= minHalf`, meters).
+ * @property {number} hz Half-extent along local Z (`>= minHalf`, meters).
+ * @property {number} rx Pitch angle in radians (always `0`).
+ * @property {number} ry Yaw angle in radians.
+ * @property {number} rz Roll angle in radians.
+ * @property {number} fillRatio XZ hull-to-box fill ratio in `[0, 1]`.
+ * @property {number} xzArea Footprint area `4 * hx * hz` (m^2).
+ * @property {number} volume Bounding volume `8 * hx * hy * hz` (m^3).
+ */
+
+/**
+ * Options for {@link fitObbFromPoints}.
+ * @typedef {Object} FitObbOptions
+ * @property {boolean} [fitYaw=true] Fit yaw (`ry`) via rotating calipers on XZ projection.
+ * @property {boolean} [fitRoll=false] Fit roll (`rz`) in the yaw-aligned XY plane.
+ * @property {number | null} [fixedRy=null] Override yaw (radians) when finite.
+ * @property {number | null} [fixedRz=null] Override roll (radians) when finite.
+ * @property {number} [minHalf=0.04] Minimum half-extent floor (meters).
+ * @property {number} [pad=0] Uniform padding added to half-extents (meters).
+ * @property {ObbTrimOptions | null} [trim=null] Optional quantile outlier trimming.
+ */
+
+/**
+ * Options for multi-OBB partitioning ({@link fitMultiObbFromPoints} and {@link fitMultiObbFromTriangles}).
+ * @typedef {FitObbOptions & { maxBoxes?: number, splitAxis?: number, orientedSplit?: boolean, targetFillRatio?: number, minGain?: number, overlap?: number, splitSamples?: number }} FitMultiObbOptions
+ */
+
+/**
+ * 3D triangle represented as three `[x, y, z]` vertex tuples.
+ * @typedef {[[number, number, number], [number, number, number], [number, number, number]]} Triangle3D
+ */
+
 const EPS = 1e-9;
 const cross2D = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 const round3 = (v) => {
@@ -6,6 +69,12 @@ const round3 = (v) => {
   return Object.is(r, -0) ? 0 : r;
 };
 
+/**
+ * Computes the counter-clockwise 2D convex hull of `[x, y]` tuples using Andrew's monotone chain.
+ * Collinear interior points are pruned (`cross2D <= 0`).
+ * @param {Array<[number, number]>} points
+ * @returns {Array<[number, number]>}
+ */
 export function convexHull2D(points) {
   if (!points || points.length <= 1) return points ? points.slice() : [];
   const sorted = points.slice().sort((a, b) => (Math.abs(a[0] - b[0]) > EPS ? a[0] - b[0] : a[1] - b[1]));
@@ -26,6 +95,11 @@ export function convexHull2D(points) {
   return lower.concat(upper);
 }
 
+/**
+ * Computes the unsigned area of a 2D polygon using the shoelace formula (`0` if fewer than 3 vertices).
+ * @param {Array<[number, number]>} hull Ordered polygon vertices.
+ * @returns {number}
+ */
 export function polygonArea2D(hull) {
   if (!hull || hull.length < 3) return 0;
   let sum = 0;
@@ -52,6 +126,11 @@ function projectHull(hull, cosA, sinA) {
   return { minU, maxU, minV, maxV };
 }
 
+/**
+ * Finds the minimum-area oriented 2D bounding rectangle of `points` via rotating calipers over convex hull edges.
+ * @param {Array<[number, number]>} points
+ * @returns {MinAreaRect2D}
+ */
 export function minAreaRect2D(points) {
   const hull = convexHull2D(points);
   if (!hull.length)
@@ -172,6 +251,13 @@ function projectPointsOnBasis(points, ry, rz) {
   };
 }
 
+/**
+ * Fits a single yaw/roll-oriented 3D bounding box ({@link ObbBox}) to a point cloud.
+ * Output coordinates and metrics are rounded to 3 decimal places (`mm` precision).
+ * @param {Array<[number, number, number]>} points Input 3D vertices `[x, y, z]` (meters).
+ * @param {FitObbOptions} [options={}]
+ * @returns {ObbBox}
+ */
 export function fitObbFromPoints(points, options = {}) {
   const {
     fitYaw = true,
@@ -266,6 +352,13 @@ function clipTrianglesByPlaneXZ(tris, nx, nz, cutVal) {
   return [left, right];
 }
 
+/**
+ * Clips a 3D triangle list against the horizontal plane `y = cutY` into `[below, above]` triangle lists.
+ * Quads produced by plane intersections are fan-triangulated into 2 triangles.
+ * @param {Triangle3D[]} tris Input triangles.
+ * @param {number} cutY Clipping plane height `Y` (meters).
+ * @returns {[Triangle3D[], Triangle3D[]]} `[below, above]`.
+ */
 export function clipTrianglesByPlaneY(tris, cutY) {
   const below = [],
     above = [];
@@ -350,8 +443,11 @@ function runObbTree(items, single, cleanOpts, cfg, splitFn, minLeaf, minHalf, to
 }
 
 /**
- * @param {Array<[number, number, number]>} points
- * @param {Record<string, any>} [options]
+ * Partitions a 3D point cloud into up to `maxBoxes` OBBs by greedily splitting the lowest-fill-ratio leaf
+ * until `targetFillRatio` is reached or volume gain falls below `minGain`.
+ * @param {Array<[number, number, number]>} points Input 3D points `[x, y, z]` (meters).
+ * @param {FitMultiObbOptions} [options={}]
+ * @returns {ObbBox[]} Sorted OBBs (along Z when `splitAxis === 2`, else by `|cx|`).
  */
 export function fitMultiObbFromPoints(points, options = {}) {
   const {
@@ -419,8 +515,11 @@ function filterTrianglesByBounds(tris, trim) {
 }
 
 /**
- * @param {Array<[Array<number>, Array<number>, Array<number>]>} triangles
- * @param {Record<string, any>} [options]
+ * Partitions a 3D triangle soup into up to `maxBoxes` OBBs by clipping triangles across XZ split planes
+ * until `targetFillRatio` is reached or volume gain falls below `minGain`.
+ * @param {Triangle3D[]} triangles Input 3D triangles (meters).
+ * @param {FitMultiObbOptions} [options={}]
+ * @returns {ObbBox[]} Sorted OBBs (along Z when `splitAxis === 2`, else by `|cx|`).
  */
 export function fitMultiObbFromTriangles(triangles, options = {}) {
   const {
@@ -449,4 +548,9 @@ export function fitMultiObbFromTriangles(triangles, options = {}) {
   );
 }
 
+/**
+ * Mirrors an {@link ObbBox} across the YZ symmetry plane (`x = 0`), negating `cx`, `ry`, and `rz`.
+ * @param {ObbBox} obb
+ * @returns {ObbBox}
+ */
 export const mirrorObbX = (obb) => ({ ...obb, cx: round3(-obb.cx), ry: round3(-obb.ry), rz: round3(-obb.rz) });

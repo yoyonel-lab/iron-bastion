@@ -1,7 +1,23 @@
+//! SAH-partitioned triangle Bounding Volume Hierarchy (BVH) for raytraced AO.
+//!
+//! Uses a surface-area heuristic (SAH) with 8 bins per axis, compact preorder node
+//! layout (left child at `idx + 1`, right child stored inline), and Möller-Trumbore
+//! ray-triangle intersection.
+
+/// Parallel-ray determinant epsilon for Möller-Trumbore triangle intersection.
 const EPS: f32 = 1e-7;
+/// Minimum hit distance along a ray to suppress surface self-intersection.
 const MIN_HIT_T: f32 = 1e-4;
+/// Maximum number of triangles stored in a single BVH leaf node.
 const MAX_LEAF_TRIS: usize = 4;
+/// Number of spatial histogram bins per axis when evaluating SAH splits.
 const SAH_BINS: usize = 8;
+/// Minimum direction component magnitude before clamping its reciprocal in slab tests.
+const INV_DIR_EPS: f32 = 1e-12;
+/// Fallback reciprocal magnitude used when a ray direction component is near zero.
+const INV_DIR_FALLBACK: f32 = 1e12;
+/// Minimum centroid bounding span along an axis required to consider an SAH split.
+const SAH_MIN_EXTENT: f32 = 1e-6;
 
 #[inline(always)]
 fn fmin(a: f32, b: f32) -> f32 {
@@ -36,6 +52,7 @@ struct BvhNode {
     tri_count: u32,
 }
 
+/// Compact SAH-accelerated triangle BVH for closest-hit occlusion raycasts.
 #[derive(Debug, Clone)]
 pub struct TriangleBvh {
     tris: Vec<PackedTri>,
@@ -44,7 +61,11 @@ pub struct TriangleBvh {
 
 #[inline(always)]
 fn inv_dir(d: f32) -> f32 {
-    if d.abs() > 1e-12 { 1.0 / d } else { 1e12 }
+    if d.abs() > INV_DIR_EPS {
+        1.0 / d
+    } else {
+        INV_DIR_FALLBACK
+    }
 }
 
 #[inline(always)]
@@ -160,7 +181,7 @@ fn find_best_sah_split(
         let cmin = cbounds[axis];
         let cmax = cbounds[axis + 3];
         let extent = cmax - cmin;
-        if extent <= 1e-6 {
+        if extent <= SAH_MIN_EXTENT {
             continue;
         }
         let scale = (SAH_BINS as f32) / extent;
@@ -273,6 +294,9 @@ fn build_node(
 }
 
 impl TriangleBvh {
+    /// Builds an SAH-partitioned BVH from an array of triangle vertex triples `[v0, v1, v2]`.
+    ///
+    /// Returns an empty BVH (`node_count() == 0`) when `raw_tris` is empty.
     pub fn build(raw_tris: &[[[f32; 3]; 3]]) -> Self {
         let count = raw_tris.len();
         if count == 0 {
@@ -320,10 +344,17 @@ impl TriangleBvh {
         Self { tris, nodes }
     }
 
+    /// Returns the total number of internal and leaf BVH nodes.
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Traces a ray against the BVH and returns the closest hit distance in `(1e-4, max_t)`.
+    ///
+    /// `origin` and `dir` are world/object-space vectors; `dir` need not be unit length
+    /// (returned `t` is measured in multiples of `dir`). Caller-provided `stack` is cleared
+    /// and reused across queries to avoid per-ray allocations. Returns `None` if the BVH is
+    /// empty or no triangle is hit within `(MIN_HIT_T, max_t)`.
     pub fn raycast_t(
         &self,
         origin: [f32; 3],

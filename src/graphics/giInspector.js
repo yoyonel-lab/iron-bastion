@@ -13,9 +13,15 @@ import {
 } from './giBinary.js';
 import { SHARED_GI_UNIFORMS } from './giSystem.js';
 
-const [_mat4, _pos, _quat] = [new THREE.Matrix4(), new THREE.Vector3(), new THREE.Quaternion()];
-const [_scale, _col] = [new THREE.Vector3(1, 1, 1), new THREE.Color()];
+const [_mat4, _pos, _quat] = [
+  /* @__PURE__ */ new THREE.Matrix4(),
+  /* @__PURE__ */ new THREE.Vector3(),
+  /* @__PURE__ */ new THREE.Quaternion(),
+];
+const [_scale, _col] = [/* @__PURE__ */ new THREE.Vector3(1, 1, 1), /* @__PURE__ */ new THREE.Color()];
 const [MAX_AUTO_BVH_BOXES, VISIBLE_BVH_MIN_Z, VISIBLE_BVH_MAX_Z, VERTS_PER_BOX] = [1200, -265, 32, 24];
+/** Throttle interval (`ms`) between automatic live Delta-E ground-truth probes. */
+const DELTA_E_SAMPLE_INTERVAL_MS = 280;
 const NORMALS_6 = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
 const AABB_EDGES = [
   -1, -1, -1, 1, -1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, 1, -1, -1, 1, -1, -1, -1, -1, 1, -1, 1, 1, -1, 1,
@@ -148,6 +154,34 @@ const dropMesh = (m) => {
   m.material?.dispose?.();
 };
 
+/**
+ * Creates the F7 GI diagnostic inspector controller: renders 3D probe sphere clouds, BVH wireframe boxes,
+ * HDR emissive emitter spheres, and computes live sMAPE Delta-E comparisons against BVH ground truth.
+ * @param {{
+ *   scene: THREE.Scene,
+ *   precomputedGi: ReturnType<import('./giSystem.js').createPrecomputedGiSystem>,
+ *   arwing: any,
+ *   state: any,
+ *   gpuManager?: any,
+ * }} opts - Inspector scene and subsystem dependencies.
+ * @returns {{
+ *   isOpen: () => boolean,
+ *   setOpen: (nextOpen: boolean) => boolean,
+ *   toggle: () => boolean,
+ *   getOverlayMode: () => number,
+ *   setOverlayMode: (m: any) => number,
+ *   getBvhMode: () => number,
+ *   setBvhMode: (m: any) => number,
+ *   getBvhLeafCount: () => number,
+ *   getLiveBvhPack: () => any,
+ *   getDebugBvhForActive: () => any,
+ *   sampleDeltaENow: (rays?: number) => Record<string, any> | null,
+ *   getLastDeltaE: () => Record<string, any> | null,
+ *   invalidate: () => void,
+ *   update: (overrideDeltaZ?: number | null) => void,
+ *   dispose: () => void,
+ * }} GI inspector controller.
+ */
 export function createGiInspector({ scene, precomputedGi, arwing, state, gpuManager = null }) {
   const canonicalCache = new Map();
   const tag = (res) => gpuManager?.tagResource?.(res, { owner: 'giInspector', scope: 'debug-f7' });
@@ -389,7 +423,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
         updateBvhLayer(sec, deltaZ, floorY);
       }
     }
-    if (!s.lastDeltaE || performance.now() - s.lastDeltaMs >= 280) sampleDeltaENow(32);
+    if (!s.lastDeltaE || performance.now() - s.lastDeltaMs >= DELTA_E_SAMPLE_INTERVAL_MS) sampleDeltaENow(32);
   }
 
   return {

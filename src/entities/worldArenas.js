@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
 import { getEnemyBroadphaseRadius } from '../physics/enemyHitboxes.js';
@@ -30,8 +31,46 @@ import {
   syncPyroBatches,
 } from '../graphics/pyroVfx.js';
 
+/**
+ * @typedef {import('./enemies.js').EnemyTextures} EnemyTextures
+ * @typedef {Object} ProjectileSlot
+ * @property {THREE.Object3D & { material: THREE.Material }} mesh
+ * @property {THREE.Vector3} prevPos
+ * @property {THREE.Vector3} currPos
+ * @property {THREE.Vector3} vel
+ * @property {boolean} fromPlayer
+ * @property {boolean} isRicochet
+ * @property {boolean} homing
+ * @property {any} target
+ * @property {number} damage
+ * @property {number} life
+ * @property {boolean} inScreen
+ *
+ * @typedef {Object} RingSlot
+ * @property {THREE.Group} mesh
+ * @property {THREE.Vector3} prevPos
+ * @property {THREE.Vector3} currPos
+ * @property {boolean} isUpgrade
+ * @property {number} age
+ * @property {boolean} spawnIngress
+ * @property {boolean} inScreen
+ */
+
+const PROJECTILE_POOL_CAP = 180;
+const FIREBALL_POOL_CAP = 40;
+const FIREBALL_MAX_PUFFS = 10;
+const DEBRIS_POOL_CAP = 36;
+const RING_POOL_CAP = 5;
+
 const [v3, q4] = [() => new THREE.Vector3(), () => new THREE.Quaternion()];
-const zeros = (ks, extra) => Object.assign(Object.fromEntries(ks.split(' ').map((k) => [k, 0])), extra);
+/**
+ * @template {Record<string, any>} T
+ * @param {string} ks
+ * @param {T} extra
+ * @returns {Record<string, number> & T}
+ */
+const zeros = (ks, extra) =>
+  /** @type {any} */ (Object.assign(Object.fromEntries(ks.split(' ').map((k) => [k, 0])), extra));
 
 const ENEMY_DEFAULTS = zeros(
   'baseX baseY hp detachedMask scorch agonyTimer agonyDur agonySparkTimer agonyVelX agonyVelY agonyVelZ agonyRoll agonyPitch rollBias age patternOffset fireTimer',
@@ -49,7 +88,7 @@ const ENEMY_DEFAULTS = zeros(
   }
 );
 const DEBRIS_DEFAULTS = zeros('age sparkTimer', {
-  partId: null,
+  partId: /** @type {string | null} */ (null),
   scale: 1,
   baseScale: 1,
   mass: 1,
@@ -113,21 +152,30 @@ function createFireballSlot(maxPuffs) {
   return { ...FB_DEFAULTS, group, puffs, shockQuat: q4() };
 }
 
-/** Pre-allocates ALL gameplay entities (projectiles, enemies, G-rings, fireballs, debris) once at boot. */
+/**
+ * Pre-allocates ALL gameplay entity pools (projectiles, enemies, G-rings, fireballs, debris)
+ * once at boot (with optional lazy sector hydration via `deferSectors`) for zero runtime allocations.
+ * @param {THREE.Group} dynamicGroup
+ * @param {EnemyTextures} textures
+ * @param {{ deferSectors?: boolean }} [opts={}]
+ */
 export function createWorldArenas(dynamicGroup, textures, { deferSectors = false } = {}) {
   const pGeo = cyl(0.11, 0.11, 3.2, 6).rotateX(Math.PI / 2);
   const rGeo = cyl(0.065, 0.065, 2.1, 5).rotateX(Math.PI / 2);
+  /** @type {Record<string, { geo: THREE.BufferGeometry, mat: THREE.MeshBasicMaterial, inst: THREE.InstancedMesh }>} */
   const boltVariants = {};
   const matToVariant = new Map();
-  for (const [k, geo, energy] of [
-    ['single', pGeo, FACTION_ENERGY.playerBolt],
-    ['hyper', pGeo, FACTION_ENERGY.hyperBolt],
-    ['homing', oct(0.45, 0), FACTION_ENERGY.homingBolt],
-    ['enemy', ico(0.36, 0), FACTION_ENERGY.enemyBolt],
-    ['ricochet', rGeo, FACTION_ENERGY.ricochetBolt],
-  ]) {
-    const mat = new THREE.MeshBasicMaterial({ color: hdrColor(energy) });
-    const inst = Object.assign(new THREE.InstancedMesh(geo, mat, 180), {
+  /** @type {Array<[string, THREE.BufferGeometry, keyof typeof FACTION_ENERGY]>} */
+  const boltSpecs = [
+    ['single', pGeo, 'playerBolt'],
+    ['hyper', pGeo, 'hyperBolt'],
+    ['homing', oct(0.45, 0), 'homingBolt'],
+    ['enemy', ico(0.36, 0), 'enemyBolt'],
+    ['ricochet', rGeo, 'ricochetBolt'],
+  ];
+  for (const [k, geo, energyKey] of boltSpecs) {
+    const mat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY[energyKey]) });
+    const inst = Object.assign(new THREE.InstancedMesh(geo, mat, PROJECTILE_POOL_CAP), {
       count: 0,
       visible: false,
       frustumCulled: false,
@@ -141,7 +189,8 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
     new THREE.Matrix4(),
     new THREE.Vector3(1, 1, 1),
   ];
-  const projectilePool = new ArenaPool(180, () => {
+  /** @type {ArenaPool} */
+  const projectilePool = new ArenaPool(PROJECTILE_POOL_CAP, () => {
     const mesh = Object.assign(new THREE.Object3D(), { visible: false, material: boltVariants.single.mat });
     return {
       mesh,
@@ -158,48 +207,57 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
     };
   });
 
+  /** @type {ReturnType<typeof createEnemySlot>[]} */
   const allEnemySlots = [];
+  /** @param {ReturnType<typeof createEnemySlot>[]} slots */
   const onHydrate = (slots) => slots.forEach((s) => allEnemySlots.push(s));
   const [eager, lazy] = [{ onHydrate }, { lazy: Boolean(deferSectors), onHydrate }];
+  /** @type {Array<[string, number, (i: number) => THREE.Group, number, { lazy?: boolean, onHydrate: typeof onHydrate }, boolean?]>} */
+  const enemyPoolSpecs = [
+    ['xfoil', 14, () => createXFoilMesh(textures), 250, eager],
+    ['skimmer', 6, () => createHydroSkimmerMesh(textures), 350, eager],
+    ['frigate', 4, () => createFrigateMesh(textures), 800, eager],
+    ['crawler', 8, () => createCrawlerMesh(textures), 380, lazy],
+    ['gunship', 6, () => createGunshipMesh(textures), 620, lazy],
+    ['interceptor', 14, () => createInterceptorMesh(textures), 300, lazy],
+    ['wasp', 12, (i) => createWaspMesh(textures, i), 320, lazy, true],
+    ['piranha', 8, () => createPiranhaMesh(textures), 400, lazy],
+    ['cayman', 6, () => createCaymanMesh(textures), 680, lazy],
+  ];
   const enemyPools = Object.fromEntries(
-    [
-      ['xfoil', 14, () => createXFoilMesh(textures), 250, eager],
-      ['skimmer', 6, () => createHydroSkimmerMesh(textures), 350, eager],
-      ['frigate', 4, () => createFrigateMesh(textures), 800, eager],
-      ['crawler', 8, () => createCrawlerMesh(textures), 380, lazy],
-      ['gunship', 6, () => createGunshipMesh(textures), 620, lazy],
-      ['interceptor', 14, () => createInterceptorMesh(textures), 300, lazy],
-      ['wasp', 12, (i) => createWaspMesh(textures, i), 320, lazy, true],
-      ['piranha', 8, () => createPiranhaMesh(textures), 400, lazy],
-      ['cayman', 6, () => createCaymanMesh(textures), 680, lazy],
-    ].map(([k, cap, mk, score, opts, hasVar]) => [
+    enemyPoolSpecs.map(([k, cap, mk, score, opts, hasVar]) => [
       k,
       new ArenaPool(cap, (i) => createEnemySlot(dynamicGroup, k, mk(i), score, hasVar ? i % 2 : 0), opts),
     ])
   );
   const enemyPoolList = Object.values(enemyPools);
 
+  /** @param {boolean} isUpgrade @returns {RingSlot} */
   const mkRing = (isUpgrade) => {
     const mesh = Object.assign(createGRing(isUpgrade), { visible: false });
     dynamicGroup.add(mesh);
     return { mesh, prevPos: v3(), currPos: v3(), isUpgrade, age: 0, spawnIngress: false, inScreen: false };
   };
   const ringPools = {
-    standard: new ArenaPool(5, () => mkRing(false)),
-    upgrade: new ArenaPool(5, () => mkRing(true)),
+    standard: new ArenaPool(RING_POOL_CAP, () => mkRing(false)),
+    upgrade: new ArenaPool(RING_POOL_CAP, () => mkRing(true)),
   };
   const ringPoolList = [ringPools.standard, ringPools.upgrade];
   const allRingSlots = [...ringPools.standard.slots, ...ringPools.upgrade.slots];
 
-  const pyroBatches = createPyroBatches(dynamicGroup, { maxFireballs: 40, maxPuffsPerFireball: 10 });
+  const pyroBatches = createPyroBatches(dynamicGroup, {
+    maxFireballs: FIREBALL_POOL_CAP,
+    maxPuffsPerFireball: FIREBALL_MAX_PUFFS,
+  });
   const pyroColors = {
     fbCore: hdrColor(FACTION_ENERGY.fbCore),
     fbShock: hdrColor(FACTION_ENERGY.fbShock),
     ricCore: hdrColor(FACTION_ENERGY.ricochetCore),
     ricShock: hdrColor(FACTION_ENERGY.ricochetShock),
   };
-  const fireballPool = new ArenaPool(40, () => createFireballSlot(10));
+  const fireballPool = new ArenaPool(FIREBALL_POOL_CAP, () => createFireballSlot(FIREBALL_MAX_PUFFS));
 
+  /** @type {Record<string, THREE.BufferGeometry>} */
   const rawDebrisGeos = {};
   let debrisHydrated = false;
   const ensureDebrisGeos = () => {
@@ -212,7 +270,7 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
   };
   if (!deferSectors) ensureDebrisGeos();
   const debrisGeos = new Proxy(rawDebrisGeos, {
-    get: (t, p) => (ensureDebrisGeos(), t[p]),
+    get: (t, p) => (ensureDebrisGeos(), t[/** @type {string} */ (p)]),
     has: (t, p) => (ensureDebrisGeos(), p in t),
     ownKeys: (t) => (ensureDebrisGeos(), Reflect.ownKeys(t)),
     getOwnPropertyDescriptor: (t, p) => (ensureDebrisGeos(), Reflect.getOwnPropertyDescriptor(t, p)),
@@ -221,7 +279,7 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.34 })
   );
   const debrisPool = new ArenaPool(
-    36,
+    DEBRIS_POOL_CAP,
     () => {
       const mesh = Object.assign(new THREE.Mesh(ensureDebrisGeos().wing_tip_r, debrisMat), { visible: false });
       dynamicGroup.add(mesh);
@@ -239,7 +297,9 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
     { lazy: deferSectors }
   );
 
+  /** @type {ArenaPool[]} */
   const allPools = [projectilePool, ...enemyPoolList, ...ringPoolList, fireballPool, debrisPool];
+  /** @param {'releaseAll' | 'resetDeterministic'} m */
   const runPools = (m) => {
     allPools.forEach((p) => p[m]());
     resetPyroContinuous(pyroBatches);
@@ -260,9 +320,12 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
     fireballPool,
     debrisPool,
     debrisGeos,
+    /** @param {string} k */
     acquireEnemy: (k) => (enemyPools[k] || enemyPools.xfoil).acquire(),
+    /** @param {boolean} u */
     acquireRing: (u) => (u ? ringPools.upgrade : ringPools.standard).acquire(),
     hydrateDebrisPool,
+    /** @param {number} [level=0] */
     hydrateSectorPools(level = 0) {
       const keys =
         level === 2
@@ -308,12 +371,18 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
         inst.instanceMatrix.needsUpdate = true;
       }
     },
+    /** @type {(cam?: THREE.Camera | null, wy?: number, pre?: any, sb?: any, so?: any) => void} */
     syncFireballInstances: (cam = null, wy = 0, pre = null, sb = null, so = null) =>
       syncPyroBatches(pyroBatches, fireballPool, pyroColors, cam, wy, pre, sb, so),
+    /** @param {string} p */
     setPyroPreset: (p) => setPyroPreset(pyroBatches, p),
+    /** @param {THREE.Vector3} p @param {number} c @param {any} o */
     emitPyroSparks: (p, c, o) => emitPyroSparks(pyroBatches, p, c, o),
+    /** @param {THREE.Vector3} p @param {any} o */
     emitPyroSmoke: (p, o) => emitPyroSmoke(pyroBatches, p, o),
+    /** @param {THREE.Vector3} p @param {any} o */
     pushPyroFlame: (p, o) => pushPyroFlame(pyroBatches, p, o),
+    /** @param {number} dt @param {number} ws @param {number} wy */
     stepPyroContinuous: (dt, ws, wy) => stepPyroContinuous(pyroBatches, dt, ws, wy),
     resetPyroContinuous: () => resetPyroContinuous(pyroBatches),
   };
