@@ -1,3 +1,4 @@
+// @ts-check
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from '../core/sessionFsm.js';
 import { createOutbox } from '../core/outbox.js';
 import { createAppController } from './appController.js';
@@ -6,10 +7,23 @@ import { createOutboxConsumer } from './outboxConsumer.js';
 import { createLazyReplaySessionActions } from './lazyBootAdapters.js';
 import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInputs } from './inputWiring.js';
 
+/** Re-exported haptics factory for `main.js` boot wiring. */
 export { createHaptics };
 import { createGameState } from '../gameplay/state.js';
 import { createSimulation } from '../gameplay/physics.js';
 
+/** Fixed-capacity ring buffer size for simulation-to-presentation outbox events. */
+const DEFAULT_OUTBOX_CAPACITY = 256;
+/** Default corridor fog-near distance restored when returning to title idle (m). */
+const DEFAULT_FOG_NEAR = 95;
+
+/**
+ * Creates mutable gameplay state, input queue, session FSM (owning photo/pause/veil transitions),
+ * and the pure physics/gameplay simulation instance.
+ *
+ * @param {{ gfx: Record<string, any>, world: Record<string, any>, settings: Record<string, any>, refs: Record<string, any> }} cfg Runtime dependencies.
+ * @returns {{ state: any, kin: any, keys: any, tickInputQueue: any, clearInputs: (keys: any, state: any) => void, disposeReplayBar: () => void, sessionFsm: any, sim: any }} Core runtime simulation objects.
+ */
 export function createRuntimeSimulation({ gfx, world, settings, refs }) {
   const { state, kin, keys } = createGameState();
   const { tickInputQueue, clearInputs } = createInputQueueAndClearer();
@@ -32,17 +46,25 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
       else if (to === SESSION_STATE.TITLE_IDLE) {
         gfx.setDesaturate(0);
         gfx.setExposurePulse(0);
-        gfx.setFogNear(95);
+        gfx.setFogNear(DEFAULT_FOG_NEAR);
         refs.sectorBanner?.setTransitionVeil?.(0, '#ffffff');
         refs.sectorBanner?.setDamageVignette?.(0);
       }
     },
   });
   const simCfg = { state, kin, keys, ...world, camera: gfx.camera, orbitControls: gfx.orbitControls };
-  const sim = createSimulation(Object.assign(simCfg, { outbox: createOutbox(256), settings }));
+  const sim = createSimulation(Object.assign(simCfg, { outbox: createOutbox(DEFAULT_OUTBOX_CAPACITY), settings }));
   return { state, kin, keys, tickInputQueue, clearInputs, disposeReplayBar, sessionFsm, sim };
 }
 
+/**
+ * Wraps `sim.startMission`, `sim.retrySector`, `sim.enterLevel2`, and `sim.enterLevel3` with
+ * lazy sector hydration, baked-AO synchronization, shadow state resets, session FSM transitions,
+ * and replay/telemetry recording lifecycle hooks.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @returns {(opts?: any) => any} Unwrapped `rawStartMission` for deterministic replay restarts.
+ */
 export function wrapSimLifecycle(b) {
   const { sim, gfx, world, state, sessionFsm, audio, refs } = b;
   const resetLive = () => {
@@ -120,6 +142,15 @@ export function wrapSimLifecycle(b) {
   return rawStartMission;
 }
 
+/**
+ * Connects outbox event consumer, profiler provider, photo/input controllers,
+ * lazy replay session actions, and the root `appController`.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {{ uiShell: any, endScreen: any, sectorBanner: any, photoOverlay: any, dbg: any }} uiRefs UI and debug controllers.
+ * @param {Record<string, any>} [deps] Optional factory overrides for unit tests.
+ * @returns {{ profilerProvider: ReturnType<typeof createProfilerProvider>, replayMenuActions: ReturnType<typeof createLazyReplaySessionActions> }} Profiler provider and replay menu actions.
+ */
 export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, photoOverlay, dbg }, deps = {}) {
   const { state, keys, gfx, world, sim, audio, comms, haptics } = b;
   const { commandBus, sessionFsm, clearInputs, replayCloud, refs } = b;

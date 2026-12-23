@@ -1,3 +1,4 @@
+// @ts-check
 import { FIXED_DT, lerp } from '../core/math.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { getSessionCaps } from '../core/sessionFsm.js';
@@ -10,10 +11,54 @@ import { advanceWaterSwellTime } from '../graphics/waterUniforms.js';
 import { syncEnemyDamageVisuals as defaultSyncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { updateGRingAnimations as defaultUpdateGRingAnimations } from '../entities/scenery.js';
 
+/** Ring buffer capacity for recent rendered frame durations (frames). */
 const FRAME_CAP = 120;
+/** Timing slack subtracted from `1000 / fpsCap` to avoid beating rAF jitter (ms). */
 const FPS_CAP_EPSILON_MS = 1.5;
+/** Maximum real-time delta clamped when polling inputs or advancing shader time (s). */
+const MAX_STEP_DT_SEC = 0.05;
+/** Maximum real-time delta fed into the fixed-step simulation accumulator (s). */
+const MAX_ACCUMULATOR_DT_SEC = 0.1;
+/** Milliseconds per second conversion factor. */
+const MS_PER_SEC = 1000;
+/** Fallback smoke brightness factor when `settings.smokeBrightness` is unset. */
+const DEFAULT_SMOKE_BRIGHTNESS = 0.4;
 const noop = () => {};
 
+/**
+ * @typedef {Object} GameLoopStats
+ * @property {Float64Array} frameHistoryMs Circular buffer of raw frame delta durations (ms).
+ * @property {number} frameCount Number of populated entries in `frameHistoryMs` (up to 120).
+ * @property {number} renderCount Total `renderFrame` executions.
+ * @property {number} skippedPausedFrames Frames skipped while paused/modal/secondary-stage suspended.
+ * @property {number} pausedRenderRequests Coalesced one-shot render requests while suspended.
+ * @property {number} lastSimCpuMs CPU duration of the most recent simulation step (ms).
+ * @property {number} lastPrepCpuMs CPU duration of scene/uniform/matrix preparation (ms).
+ * @property {number} lastSubCpuMs CPU duration of WebGL draw submission (ms).
+ */
+
+/**
+ * @typedef {Object} GameLoopController
+ * @property {() => void} start Starts the `requestAnimationFrame` loop and visibility listener.
+ * @property {() => void} stop Cancels `requestAnimationFrame` and removes the visibility listener.
+ * @property {() => void} flushResumeClock Resets frame clock and accumulator after pause/tab resume.
+ * @property {(fn: (() => void) | null) => void} setTickInputHandler Registers pre-physics deterministic tick input callback.
+ * @property {(fn: (() => void) | null) => void} setBeforePhysicsStep Registers hook invoked before each fixed physics tick.
+ * @property {(fn: (() => void) | null) => void} setAfterPhysicsTick Registers hook invoked after each fixed physics tick.
+ * @property {(ticks?: number, shouldRender?: boolean, forceStep?: boolean) => void} stepDeterministicFrame Advances N fixed 60 Hz ticks deterministically and optionally renders.
+ * @property {() => boolean} requestPausedRender Requests a single coalesced render frame while suspended.
+ * @property {() => void} renderCurrentFrame Renders the current simulation state immediately (`alpha = 1`).
+ * @property {() => GameLoopStats} getStats Returns the live mutable loop performance statistics object.
+ */
+
+/**
+ * Creates the fixed-60 Hz simulation + variable-Hz interpolated WebGL2 render loop.
+ * Pre-allocates reusable argument bags (`interpArgs`, `waterVfxArgs`, `staticShadowArgs`, etc.)
+ * to maintain zero per-frame JS heap allocations in the hot `animate`/`renderFrame` path.
+ *
+ * @param {Record<string, any>} cfg World, graphics, simulation, HUD, and lifecycle hook callbacks.
+ * @returns {GameLoopController} Game loop controller.
+ */
 export function createGameLoop(cfg) {
   const {
     state,
@@ -47,13 +92,30 @@ export function createGameLoop(cfg) {
   } = cfg;
 
   const frameHistoryMs = new Float64Array(FRAME_CAP);
-  let [frameHead, frameCount, renderMatrixFrameId, accumulator, frozenAlpha, liveShaderTime] = [
-    0, 0, 0, 0, 1.0, 0,
-  ];
-  let [lastFrameTime, lastRenderTimeMs, pendingRenderDt, pendingRawDtMs] = [performance.now(), -Infinity, 0, 0];
-  let [rafId, running, tickInputHandler, beforePhysicsStep, afterPhysicsTick] = [null, false, null, null, null];
-  let [pausedRenderRequested, wasSecondaryActive, wasSuspended] = [false, false, false];
+  let frameHead = 0;
+  let frameCount = 0;
+  let renderMatrixFrameId = 0;
+  let accumulator = 0;
+  let frozenAlpha = 1.0;
+  let liveShaderTime = 0;
+  let lastFrameTime = performance.now();
+  let lastRenderTimeMs = -Infinity;
+  let pendingRenderDt = 0;
+  let pendingRawDtMs = 0;
+  /** @type {number | null} */
+  let rafId = null;
+  let running = false;
+  /** @type {(() => void) | null} */
+  let tickInputHandler = null;
+  /** @type {(() => void) | null} */
+  let beforePhysicsStep = null;
+  /** @type {(() => void) | null} */
+  let afterPhysicsTick = null;
+  let pausedRenderRequested = false;
+  let wasSecondaryActive = false;
+  let wasSuspended = false;
 
+  /** @type {GameLoopStats} */
   const loopStats = {
     frameHistoryMs,
     frameCount: 0,
@@ -65,13 +127,14 @@ export function createGameLoop(cfg) {
     lastSubCpuMs: 0,
   };
   const frameParams = { effAlpha: 1.0, effShaderTime: 0, effRenderDt: FIXED_DT, effNowMs: 0 };
+  /** @type {Record<string, any>} */
   const interpArgs = Object.assign(
     { alpha: 1.0, liveTime: 0, state, kin, arwing, boss, canyonBoss, boaBoss, camera, renderCamera: camera },
     { orbitControls, sceneryList, canyonSceneryList, jungleSceneryList, speedLines, arenas, ringCollectVfx },
     {
       renderDt: FIXED_DT,
       preset: settings?.preset || 'HIGH',
-      smokeBrightness: settings?.smokeBrightness ?? 0.4,
+      smokeBrightness: settings?.smokeBrightness ?? DEFAULT_SMOKE_BRIGHTNESS,
       smokeOpacity: settings?.smokeOpacity ?? 1.0,
       syncEnemyDamageVisuals: cfg.syncEnemyDamageVisuals ?? defaultSyncEnemyDamageVisuals,
       updateGRingAnimations: cfg.updateGRingAnimations ?? defaultUpdateGRingAnimations,
@@ -80,12 +143,15 @@ export function createGameLoop(cfg) {
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
   const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx, matrixFrameId: 0 };
   const contactAoArgs = { arwing, arenas, state, shadowsEnabled: false };
+  /** @type {Record<string, any>} */
   const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0, dtSec: 0, forceBake: false };
   const precomputedGiArgs = { state, alpha: 1.0 };
+  /** @type {Record<string, any>} */
   const waterReflArgs = Object.assign(
     { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight },
     { matrixFrameId: 0, forceRender: false, forceFull: false }
   );
+  /** @type {Record<string, any>} */
   const cloudArgs = {
     time: 0,
     scrollZ: 0,
@@ -115,7 +181,7 @@ export function createGameLoop(cfg) {
     interpArgs.renderCamera = activeCamera;
     interpArgs.renderDt = dt;
     interpArgs.preset = settings?.preset || 'HIGH';
-    interpArgs.smokeBrightness = settings?.smokeBrightness ?? 0.4;
+    interpArgs.smokeBrightness = settings?.smokeBrightness ?? DEFAULT_SMOKE_BRIGHTNESS;
     interpArgs.smokeOpacity = settings?.smokeOpacity ?? 1.0;
     applyInterpolatedTransforms(interpArgs);
   }
@@ -147,7 +213,7 @@ export function createGameLoop(cfg) {
     updateWaterAndFlare(FIXED_DT, state.worldScrollZ || 0, state.biomeMix || 0, state.jungleMix || 0, false);
     if (getStateCaps(state.fsm.current).started && !state.attractMode) {
       loopStats.frameCount = frameCount;
-      hud.updateHud(t * 1000, loopStats);
+      hud.updateHud(t * MS_PER_SEC, loopStats);
     }
   }
 
@@ -176,10 +242,10 @@ export function createGameLoop(cfg) {
 
   function stepSimulation(realDt) {
     const simStart = performance.now();
-    pollInputs(Math.min(realDt, 0.05));
+    pollInputs(Math.min(realDt, MAX_STEP_DT_SEC));
     const userPaused = Boolean(state.userPaused || isPaused());
     if (!isSimFrozen()) {
-      accumulator += Math.min(realDt, 0.1) * (state.debugSpeedMul ?? 1);
+      accumulator += Math.min(realDt, MAX_ACCUMULATOR_DT_SEC) * (state.debugSpeedMul ?? 1);
       if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
       while (accumulator >= FIXED_DT && !isSimFrozen()) {
         executeSingleTick(false);
@@ -248,7 +314,7 @@ export function createGameLoop(cfg) {
     shaderTime,
     nowMs,
     renderDt = FIXED_DT,
-    rawDtMs = renderDt * 1000,
+    rawDtMs = renderDt * MS_PER_SEC,
     forceSync = false
   ) {
     const prepStart = performance.now();
@@ -258,7 +324,7 @@ export function createGameLoop(cfg) {
     frameParams.effAlpha = fixed ? 1.0 : alpha;
     frameParams.effShaderTime = fixed ? t : shaderTime;
     frameParams.effRenderDt = fixed ? 0 : renderDt;
-    frameParams.effNowMs = fixed ? t * 1000 : nowMs;
+    frameParams.effNowMs = fixed ? t * MS_PER_SEC : nowMs;
     const { effAlpha, effShaderTime, effRenderDt, effNowMs } = frameParams;
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, effAlpha);
     const [biomeMix, jungleMix] = [state.biomeMix || 0, state.jungleMix || 0];
@@ -307,9 +373,9 @@ export function createGameLoop(cfg) {
     }
     loopStats.lastSimCpuMs = performance.now() - simStart;
     liveShaderTime = state.simTime;
-    pushFrameMs(FIXED_DT * n * 1000);
+    pushFrameMs(FIXED_DT * n * MS_PER_SEC);
     if (shouldRender)
-      renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n, FIXED_DT * n * 1000, true);
+      renderFrame(1.0, liveShaderTime, state.simTime * MS_PER_SEC, FIXED_DT * n, FIXED_DT * n * MS_PER_SEC, true);
   }
 
   function isAnimatedNonCombatState() {
@@ -362,18 +428,18 @@ export function createGameLoop(cfg) {
   function animate(now) {
     if (!running) return;
     rafId = requestAnimationFrame(animate);
-    const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
+    const realDt = Math.max(0.0001, (now - lastFrameTime) / MS_PER_SEC);
     lastFrameTime = now;
     stepSimulation(realDt);
     if (tryStepSuspendedTick(now)) return;
-    const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, 0.05);
+    const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, MAX_STEP_DT_SEC);
     liveShaderTime += stepDt;
     const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
     pendingRenderDt += stepDt;
-    pendingRawDtMs += realDt * 1000;
-    if (fpsCap > 0 && now - lastRenderTimeMs < 1000 / fpsCap - FPS_CAP_EPSILON_MS) return;
+    pendingRawDtMs += realDt * MS_PER_SEC;
+    if (fpsCap > 0 && now - lastRenderTimeMs < MS_PER_SEC / fpsCap - FPS_CAP_EPSILON_MS) return;
     lastRenderTimeMs = now;
-    const [effRenderDt, effRawDtMs] = [Math.min(pendingRenderDt, 0.05), pendingRawDtMs];
+    const [effRenderDt, effRawDtMs] = [Math.min(pendingRenderDt, MAX_STEP_DT_SEC), pendingRawDtMs];
     pendingRenderDt = pendingRawDtMs = 0;
     pushFrameMs(effRawDtMs);
     renderFrame(frozenAlpha, liveShaderTime, now, effRenderDt, effRawDtMs);

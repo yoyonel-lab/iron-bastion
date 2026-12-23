@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { SURFACE_HEX } from '../graphics/palette.js';
 import { applyAmbientOcclusion } from '../graphics/aoLightingShader.js';
@@ -14,11 +15,44 @@ import {
   sph,
 } from './loft.js';
 
-const SHARED_ZERO = Object.freeze({ value: 0 });
-const RY_PI = [0, Math.PI, 0];
-const RX_H = [Math.PI / 2, 0, 0];
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').ColoredPartEntry} ColoredPartEntry
+ * @typedef {Object} EnemyDamageBinding
+ * @property {THREE.Mesh} mesh
+ * @property {THREE.Material} baseMat
+ * @property {THREE.Material} dmgMat
+ *
+ * @typedef {Object} EnemyDamageRig
+ * @property {{ value: number }} uPartMask
+ * @property {{ value: number }} uScorch
+ * @property {{ value: number }} uHitFlash
+ * @property {EnemyDamageBinding[]} bindings
+ * @property {Record<string, THREE.Object3D | null> | null} nodeMap
+ * @property {boolean} usingDamagedMats
+ */
 
-/** Injects zero-draw-call GPU bitmask part hiding, arcade impact flash, and critical ember fissures. */
+const SHARED_ZERO = Object.freeze({ value: 0 });
+/** @type {Vec3Tuple} */
+const RY_PI = [0, Math.PI, 0];
+/** @type {Vec3Tuple} */
+const RX_H = [Math.PI / 2, 0, 0];
+const CRITICAL_SCORCH_THRESHOLD = 0.62;
+const HIT_FLASH_DURATION_S = 0.1;
+const HIT_FLASH_EPS = 0.01;
+
+/**
+ * Injects zero-draw-call GPU bitmask part hiding (`aPartId`), arcade impact flash (`uHitFlash`),
+ * and critical ember fissures (`uScorch > 0.62`), then wraps with AO and horizon dissolve.
+ * @template {THREE.Material} T
+ * @param {T} mat
+ * @param {{ value: number } | null} [uPartMask]
+ * @param {{ value: number } | null} [uScorch]
+ * @param {string} [_keySuffix='']
+ * @param {{ value: number } | null} [uHitFlash=null]
+ * @param {Record<string, THREE.IUniform> | null} [sharedBakedAoUniforms=null]
+ * @returns {T}
+ */
 export function applyEnemyDamageShader(
   mat,
   uPartMask,
@@ -59,7 +93,14 @@ export function applyEnemyDamageShader(
   );
 }
 
-/** Attaches a lazy-swap damage rig to an enemy root group. */
+/**
+ * Attaches a lazy-swap damage rig to an enemy root `Group`, cloning `baseMat` into `dmgMat` variants.
+ * @template {THREE.Object3D} T
+ * @param {T} root
+ * @param {Array<[THREE.Mesh, THREE.Material, string]>} entries `[mesh, baseMat, keySuffix]` bindings.
+ * @param {Record<string, THREE.Object3D | null> | null} [nodeMap=null] Optional bit-index-to-child-node visibility map.
+ * @returns {T}
+ */
 export function attachEnemyDamageRig(root, entries, nodeMap = null) {
   const [uPartMask, uScorch, uHitFlash] = [{ value: 0 }, { value: 0 }, { value: 0 }];
   const bindings = entries.map(([mesh, baseMat, key]) => ({
@@ -74,7 +115,8 @@ export function attachEnemyDamageRig(root, entries, nodeMap = null) {
       baseMat.userData?.bakedAoUniforms || null
     ),
   }));
-  root.userData.damageRig = {
+  /** @type {EnemyDamageRig} */
+  const damageRig = {
     uPartMask,
     uScorch,
     uHitFlash,
@@ -82,6 +124,7 @@ export function attachEnemyDamageRig(root, entries, nodeMap = null) {
     nodeMap: nodeMap || null,
     usingDamagedMats: false,
   };
+  root.userData.damageRig = damageRig;
   return root;
 }
 
@@ -90,37 +133,56 @@ function syncRigNodes(nodeMap, mask) {
   for (const [b, node] of Object.entries(nodeMap)) if (node) node.visible = (mask & (1 << Number(b))) === 0;
 }
 
-/** Synchronizes GPU bitmask, hit flash, critical scorch uniform, material swap, and limb visibility. */
+/**
+ * Synchronizes GPU bitmask, hit flash, critical scorch uniform, lazy material swap, and limb visibility for an enemy entity.
+ * @param {{
+ *   mesh?: THREE.Object3D | null,
+ *   detachedMask?: number,
+ *   scorch?: number,
+ *   hitFlash?: number,
+ *   _hadHitFlash?: boolean,
+ *   dmgVisualDirty?: boolean
+ * } | null | undefined} e
+ * @returns {void}
+ */
 export function syncEnemyDamageVisuals(e) {
-  const rig = e?.mesh?.userData?.damageRig;
+  const rig = /** @type {EnemyDamageRig | undefined} */ (e?.mesh?.userData?.damageRig);
   if (!rig) {
     if (e) e.dmgVisualDirty = false;
     return;
   }
+  const src = /** @type {NonNullable<typeof e>} */ (e);
   const [mask, scorch, flash] = [
-    e.detachedMask || 0,
-    e.scorch || 0,
-    e.hitFlash > 0 ? Math.min(1, e.hitFlash / 0.1) : 0,
+    src.detachedMask || 0,
+    src.scorch || 0,
+    (src.hitFlash ?? 0) > 0 ? Math.min(1, /** @type {number} */ (src.hitFlash) / HIT_FLASH_DURATION_S) : 0,
   ];
-  const needDmg = mask !== 0 || scorch > 0.62 || flash > 0.01;
+  const needDmg = mask !== 0 || scorch > CRITICAL_SCORCH_THRESHOLD || flash > HIT_FLASH_EPS;
   rig.uPartMask.value = mask;
   rig.uScorch.value = scorch;
   rig.uHitFlash.value = flash;
-  e._hadHitFlash = flash > 0.01;
+  src._hadHitFlash = flash > HIT_FLASH_EPS;
   if (needDmg !== rig.usingDamagedMats) {
     rig.usingDamagedMats = needDmg;
     for (const b of rig.bindings) b.mesh.material = needDmg ? b.dmgMat : b.baseMat;
   }
   syncRigNodes(rig.nodeMap, mask);
-  e.dmgVisualDirty = false;
+  src.dmgVisualDirty = false;
 }
 
+/** @param {...ColoredPartEntry} parts */
 function md(...parts) {
   const out = mergeColoredGeometry(parts);
   for (const g of new Set(parts.map((p) => p[0]))) g.dispose();
   return out;
 }
-const l1 = (spec, hex, pos, rot) => md([loft(spec), hex, pos, rot]);
+/**
+ * @param {string} spec
+ * @param {number} hex
+ * @param {Vec3Tuple | null} [pos]
+ * @param {Vec3Tuple | null} [rot]
+ */
+const l1 = (spec, hex, pos, rot) => md([loft(spec), hex, pos || undefined, rot || undefined]);
 
 function buildSector1Debris(g) {
   g.xfoil_core = md(
@@ -180,9 +242,10 @@ function buildSector2Debris(g) {
     [-2.35, -0.35, 0.45],
   ]);
   g.gunship_nacelle = md([cyl(0.68, 0.72, 1.5, 10), SURFACE_HEX.crawlerDark]);
+  /** @type {Vec3Tuple} */
   const rxN = [-Math.PI / 2, 0, 0];
   g.gunship_rotor = md(
-    [new THREE.RingGeometry(0.55, 1.25, 12), 0xff6b2b, null, rxN],
+    [new THREE.RingGeometry(0.55, 1.25, 12), 0xff6b2b, undefined, rxN],
     [box(2.35, 0.16, 0.05), 0xff8c3a, [0, 0.04, 0], rxN],
     [box(0.16, 2.35, 0.05), 0xff8c3a, [0, -0.04, 0], rxN]
   );
@@ -207,29 +270,34 @@ function buildSector3BirdsDebris(g) {
     [
       loft('-.88 .22 .48 .1 -.32; .2 .72 .62 .08 -.52; 1.8 .42 .35 0 -.3; 3 .16 .16 0 -.14'),
       0x2a3140,
-      null,
+      undefined,
       RY_PI,
     ],
-    [loft('-3.1 .22 .24 0 -.18; -2 .36 .52 .12 -.14; -1.16 .42 .56 .16 -.12'), 0xff7c18, null, RY_PI],
-    [loft('-1.12 .48 .42 .05 -.45; -.91 .52 .36 -.05 -.54'), 0xf4f8ff, null, RY_PI]
+    [loft('-3.1 .22 .24 0 -.18; -2 .36 .52 .12 -.14; -1.16 .42 .56 .16 -.12'), 0xff7c18, undefined, RY_PI],
+    [loft('-1.12 .48 .42 .05 -.45; -.91 .52 .36 -.05 -.54'), 0xf4f8ff, undefined, RY_PI]
   );
-  for (const [k, s] of [
+  /** @type {Array<[string, number]>} */
+  const toucanWings = [
     ['toucan_wing_l', 1],
     ['toucan_wing_r', -1],
-  ]) {
+  ];
+  for (const [k, s] of toucanWings) {
     g[k] = md(
       [foil([0, 0, 0], 1.35, 0.12, [s * 2.85, 0.34, 0.85], 0.36, 0.05), 0x2a3140, [s * 1.4, -0.16, 0.4], RY_PI],
       [box(1.15, 0.08, 0.36), 0x38b6ff, [0, 0.14, -0.05], [0, s * 0.28, -s * 0.14]]
     );
   }
   g.macaw_body = md(
-    [loft('-1.5 .28 .42 .12 -.2; -.1 .66 .56 .08 -.42; 1.7 .36 .32 .02 -.24'), 0xff4234, null, RY_PI],
-    [loft('-1.1 .36 -.44 -.52 -.6; .4 .42 -.44 -.54 -.62'), 0xffbc28, null, RY_PI]
+    [loft('-1.5 .28 .42 .12 -.2; -.1 .66 .56 .08 -.42; 1.7 .36 .32 .02 -.24'), 0xff4234, undefined, RY_PI],
+    [loft('-1.1 .36 -.44 -.52 -.6; .4 .42 -.44 -.54 -.62'), 0xffbc28, undefined, RY_PI]
   );
-  for (const [k, s] of [
+  /** @type {Array<[string, number]>} */
+  const macawWings = [
     ['macaw_wing_l', 1],
     ['macaw_wing_r', -1],
-  ]) {
+  ];
+  for (const [k, s] of macawWings) {
+    /** @type {Vec3Tuple} */
     const off = [s * 1.75, 0.05, 0.6];
     g[k] = md(
       [foil([0, 0, 0], 1.35, 0.11, [s * 1.5, 0.2, 0.45], 1.15, 0.09), 0xff4234, off, RY_PI],
@@ -239,12 +307,21 @@ function buildSector3BirdsDebris(g) {
   }
 }
 
+/**
+ * @param {Record<string, THREE.BufferGeometry>} g
+ * @param {string} pfx
+ * @param {[ConstructorParameters<typeof THREE.TorusGeometry>, number]} rSpec
+ * @param {[ConstructorParameters<typeof THREE.TorusGeometry> | number, ...any[]]} oSpec
+ * @param {[ConstructorParameters<typeof THREE.OctahedronGeometry>, number]} cSpec
+ * @param {[ConstructorParameters<typeof THREE.CylinderGeometry>, number, Vec3Tuple?]} tSpec
+ * @param {[ConstructorParameters<typeof THREE.CylinderGeometry>, number, Vec3Tuple]} bSpec
+ */
 function addBossDebris(g, pfx, rSpec, oSpec, cSpec, tSpec, bSpec) {
   const ring = tor(...rSpec[0]);
-  const outer = oSpec[0] ? tor(...oSpec[0]) : ring;
+  const outer = Array.isArray(oSpec[0]) ? tor(...oSpec[0]) : ring;
   const bar = cyl(...bSpec[0]);
   const [bx, by, bz] = bSpec[2];
-  g[`${pfx}_gen_ring`] = md([ring, rSpec[1]], [outer, oSpec[1], null, oSpec[2]]);
+  g[`${pfx}_gen_ring`] = md([ring, rSpec[1]], [outer, oSpec[1], undefined, oSpec[2]]);
   g[`${pfx}_gen_core`] = md([oct(...cSpec[0]), cSpec[1]]);
   g[`${pfx}_barbette`] = md(
     [cyl(...tSpec[0]), tSpec[1], tSpec[2]],
@@ -279,7 +356,7 @@ function buildSector3GroundAndBossDebris(g) {
     RY_PI,
   ]);
   g.cayman_chassis = md(
-    [loft('-2 .72 .72 .18 -.42; -.2 1.55 1.28 .25 -.62; 1.8 1.15 .96 .2 -.45'), 0xffde96, null, RY_PI],
+    [loft('-2 .72 .72 .18 -.42; -.2 1.55 1.28 .25 -.62; 1.8 1.15 .96 .2 -.45'), 0xffde96, undefined, RY_PI],
     [cyl(1.15, 1.38, 0.62, 8), 0x2c74ff, [0, 1.62, 0.15]]
   );
   g.cayman_dome = md([sph(0.68, 10, 8), 0x45e8ff], [tor(0.88, 0.1, 6, 12), 0x2c74ff, [0, -0.05, 0], RX_H]);
@@ -317,8 +394,12 @@ function buildSector3GroundAndBossDebris(g) {
   );
 }
 
-/** Builds all pre-centered vertex-colored BufferGeometries for the 9 enemy classes and 3 boss subpart fragments. */
+/**
+ * Builds all pre-centered vertex-colored `BufferGeometry` debris chunks for the 9 enemy classes and 3 boss subpart fragments.
+ * @returns {Record<string, THREE.BufferGeometry>}
+ */
 export function createEnemyDebrisGeometries() {
+  /** @type {Record<string, THREE.BufferGeometry>} */
   const geos = {};
   buildSector1Debris(geos);
   buildSector2Debris(geos);

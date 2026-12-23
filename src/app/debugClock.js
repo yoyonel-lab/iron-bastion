@@ -1,12 +1,24 @@
+// @ts-check
 import { clamp } from '../core/math.js';
 import { installDeterministicRng, clearDeterministicRng } from '../core/rng.js';
 import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../core/debugClockSpecs.js';
 import { captureCameraSnapshot, restoreCameraSnapshot } from '../gameplay/cameraDirector.js';
 
+/** Re-exported debug clock playback speed multipliers and deterministic scene presets. */
 export { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS };
 
+/** Live-play rewind ring buffer capacity (simulation ticks, 3s at 60 Hz). */
 const RING_CAP = 180;
+/** Fixed PRNG seed installed when initializing deterministic debug scene presets. */
 const PRESET_SEED = 0x5a0d0001;
+/** Invulnerability timer applied during debug presets to prevent accidental deaths (s). */
+const PRESET_INVULN_SEC = 9999;
+/** Minimum allowed debug time-scale multiplier. */
+const MIN_SPEED_MUL = 0.05;
+/** Maximum allowed debug time-scale multiplier. */
+const MAX_SPEED_MUL = 4;
+/** World Z coordinate placing the Sector 03 waterfall rig directly ahead in the preset (m). */
+const WATERFALL_PRESET_Z = -340;
 
 const SNAP_STATE_KEYS = (
   'level simTime phaseTimer worldScrollZ prevWorldScrollZ worldSpeed plateauY ' +
@@ -104,6 +116,7 @@ function restoreBossSnapshot(b, snap) {
   b.root.updateMatrixWorld(true);
 }
 
+/** @type {Record<string, (sim: any, st: any, j?: any) => void>} */
 const PRESET_RUNNERS = {
   s1_corridor: (sim) => sim.startMission({ startLevel: 1, jumpToBoss: false }),
   s1_boss_entry: (sim) => sim.startBossReveal(1),
@@ -115,7 +128,7 @@ const PRESET_RUNNERS = {
     st.biomeMix = 0;
     st.jungleMix = 1;
     const wf = j?.waterfallRig;
-    if (wf) wf.currPos.z = wf.prevPos.z = wf.mesh.position.z = -340;
+    if (wf) wf.currPos.z = wf.prevPos.z = wf.mesh.position.z = WATERFALL_PRESET_Z;
   },
   s3_boss_entry: (sim, st) => (sim.startBossReveal(3), (st.biomeMix = 0), (st.jungleMix = 1)),
   s3_boss_combat: (sim, st) => (sim.enterPhase2Boss(3), (st.biomeMix = 0), (st.jungleMix = 1)),
@@ -123,13 +136,35 @@ const PRESET_RUNNERS = {
 
 function runScenePreset(presetId, { state, sim, jungleSceneryList, flushOutbox }) {
   installDeterministicRng(state, PRESET_SEED);
-  state.invulnTimer = 9999;
+  state.invulnTimer = PRESET_INVULN_SEC;
   PRESET_RUNNERS[presetId]?.(sim, state, jungleSceneryList);
-  state.invulnTimer = 9999;
+  state.invulnTimer = PRESET_INVULN_SEC;
   state.phaseInvulnTimer = 0;
   flushOutbox?.();
 }
 
+/**
+ * @typedef {Object} DebugClockController
+ * @property {(next: boolean) => boolean} setActive Enables or disables debug clock capture/stepping.
+ * @property {(next: boolean) => boolean} setPaused Pauses or resumes simulation stepping and syncs audio.
+ * @property {() => boolean} togglePause Toggles pause state.
+ * @property {(mul: number) => number} setSpeed Sets clamped simulation speed multiplier (`0.05`..`4`).
+ * @property {(presetId: string, opts?: { startPaused?: boolean, initialTick?: number }) => boolean} loadPreset Initializes a deterministic scene preset and steps to `initialTick`.
+ * @property {(targetTick: number) => boolean} seekToTick Seeks forward or resets-and-steps within an active preset.
+ * @property {(ticks?: number) => boolean} stepForward Steps forward N deterministic ticks while paused.
+ * @property {(ticks?: number) => boolean} stepBackward Steps backward N ticks via preset re-sim or live ring snapshot.
+ * @property {() => void} recordFrame Records one live-play rewind snapshot (or advances preset tick counter).
+ * @property {() => void} clearPreset Clears the active preset binding without deactivating the clock.
+ * @property {() => Record<string, any>} getStatus Returns current clock, preset, tick, FSM, and `simTime` state.
+ */
+
+/**
+ * Creates the F6 debug timeline/clock controller supporting pause, speed scaling (`0.05x..4x`),
+ * 180-tick live rewind ring snapshots, and deterministic scene preset scrubbing.
+ *
+ * @param {Record<string, any>} cfg Simulation, world, loop, and audio/shadow callbacks.
+ * @returns {DebugClockController} Debug clock controller.
+ */
 export function createDebugClock(cfg) {
   const { state, kin, sim, sceneryList, canyonSceneryList, jungleSceneryList, boss, canyonBoss, boaBoss } = cfg;
   const { getLoopRef, staticShadows = null, onTimelineSeek = null, onAudioSpeedChange = null } = cfg;
@@ -140,7 +175,14 @@ export function createDebugClock(cfg) {
   ];
 
   const ring = new Array(RING_CAP);
-  let [active, paused, speedMul, activePreset, presetTick, ringHead, ringLen] = [false, false, 1, null, 0, 0, 0];
+  let active = false;
+  let paused = false;
+  let speedMul = 1;
+  /** @type {(typeof DEBUG_SCENE_PRESETS)[number] | null} */
+  let activePreset = null;
+  let presetTick = 0;
+  let ringHead = 0;
+  let ringLen = 0;
   const clearRing = () => ((ringHead = ringLen = 0), ring.fill(null));
 
   function recordFrame() {
@@ -195,7 +237,7 @@ export function createDebugClock(cfg) {
 
   function setSpeed(mul) {
     const v = Number(mul);
-    speedMul = Number.isFinite(v) ? clamp(v, 0.05, 4) : 1;
+    speedMul = Number.isFinite(v) ? clamp(v, MIN_SPEED_MUL, MAX_SPEED_MUL) : 1;
     state.debugSpeedMul = speedMul;
     onAudioSpeedChange?.(speedMul);
     return speedMul;

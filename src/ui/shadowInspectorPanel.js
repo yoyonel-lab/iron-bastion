@@ -1,5 +1,9 @@
+// @ts-check
 import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../core/debugClockSpecs.js';
 import { el, mkBtn, mkBtnGroup, mkSlider, setBtnActive, mkSectionTitle, mkRow } from './inspectorDom.js';
+
+const CENSUS_THROTTLE_MS = 220;
+const DEFAULT_SCRUB_MAX_TICKS = 360;
 
 const ROLE_LEGEND_ITEMS = [
   ['#f97316', 'Static SM+Recv'],
@@ -9,6 +13,7 @@ const ROLE_LEGEND_ITEMS = [
   ['#22c55e', 'Cast+Recv (mode Recv)'],
   ['#64748b', 'Hors Ombres'],
 ];
+/** @type {ReadonlyArray<[number, string]>} */
 const STEPS = [
   [-30, '-30f'],
   [-5, '-5f'],
@@ -17,29 +22,34 @@ const STEPS = [
   [5, '+5f'],
   [30, '+30f'],
 ];
+/** @type {ReadonlyArray<[string, string, string?]>} */
 const CAM_PRESETS = [
   ['overview', 'Overview 355m'],
   ['side', 'Side Z/Y'],
   ['light_eye', 'Light Eye'],
   ['boss_focus', 'Boss Focus'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const SURF_SPECS = [
   [0, 'Mat: Off'],
   [1, 'Mat: Static 1:1', '#4ade80'],
   [2, 'Mat: Boss 1:1', '#ec4899'],
 ];
+/** @type {ReadonlyArray<[number, string, string?]>} */
 const PATCH_SPECS = [
   [0, 'Patch: Off'],
   [1, 'Projeté', '#38bdf8'],
   [2, 'Micro-Patchs', '#f59e0b'],
   [3, 'Patchs + Sol', '#4ade80'],
 ];
+/** @type {ReadonlyArray<[string, string, string?]>} */
 const ROLE_SPECS = [
   ['off', 'Rôles: Off', '#57e6ff'],
   ['all', 'Tous', '#f97316'],
   ['occluders', 'Occluders', '#ec4899'],
   ['receivers', 'Receivers', '#06b6d4'],
 ];
+/** @type {Record<number, number>} */
 const GRID_CYCLE = { 16: 8, 8: 4, 4: 2, 2: 1 };
 const fmtK = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0));
 
@@ -59,7 +69,18 @@ function formatParticipationLines(rep) {
   ].join('\n');
 }
 
-/** Floating Shadow Inspector Dock (`F6`, `?shadowInspector=1`). Lazy DOM on first open. */
+/**
+ * Floating Shadow Inspector Dock (`F6`, `?shadowInspector=1`). Lazy DOM on first open.
+ * @param {object} opts Panel dependencies.
+ * @param {any} opts.debugClock Deterministic 60 Hz timeline clock controller.
+ * @param {any} opts.shadowDebugger 3D shadow debugger overlay controller.
+ * @param {any} opts.staticShadows Static/cascaded shadow pass controller.
+ * @param {any} opts.renderer WebGL renderer exposing `info.memory`.
+ * @param {() => void} [opts.onVisualChange] Callback invoked after visual debug option/tuning changes.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host for `Space`/`[`/`]` hotkeys.
+ * @returns {object} Shadow inspector panel controller API.
+ */
 export function createShadowInspectorPanel({
   debugClock,
   shadowDebugger,
@@ -110,8 +131,13 @@ export function createShadowInspectorPanel({
     container.appendChild(spdRow);
     const scrubWrap = el(doc, 'div', 'display:flex;align-items:center;gap:6px;margin:3px 0;');
     const scrub = el(doc, 'input', 'flex:1;accent-color:#f59e0b;cursor:pointer;');
-    Object.assign(scrub, { type: 'range', min: '0', max: '360', value: '0' });
-    const scrubVal = el(doc, 'span', 'min-width:68px;text-align:right;color:#fcd34d;', '0/360');
+    Object.assign(scrub, { type: 'range', min: '0', max: String(DEFAULT_SCRUB_MAX_TICKS), value: '0' });
+    const scrubVal = el(
+      doc,
+      'span',
+      'min-width:68px;text-align:right;color:#fcd34d;',
+      `0/${DEFAULT_SCRUB_MAX_TICKS}`
+    );
     scrub.addEventListener('input', () => {
       debugClock.setPaused(true);
       debugClock.seekToTick(Number(scrub.value));
@@ -222,18 +248,20 @@ export function createShadowInspectorPanel({
       pcfRadiusMul: 1.0,
       sunElevationDeg: 26,
     };
-    const sliders = [
+    /** @type {ReadonlyArray<[string, string, number, number, number, (v: number) => string]>} */
+    const sliderSpecs = [
       ['normalOffset', 'Normal Bias', 0, 1.2, 0.02, (v) => v.toFixed(2)],
       ['depthBias', 'Depth Bias', 0, 0.006, 0.0001, (v) => v.toFixed(4)],
       ['pcfRadiusMul', 'Poisson Rad', 0.25, 3.5, 0.05, (v) => `${v.toFixed(2)}x (~${(v * 2.35).toFixed(1)}tx)`],
       ['sunElevationDeg', 'Sun Elev', 10, 65, 1, (v) => `${Math.round(v)}°`],
-    ].map(([key, lbl, min, max, step, fmt]) => {
+    ];
+    const sliders = sliderSpecs.map(([key, lbl, min, max, step, fmt]) => {
       const s = mkSlider(doc, lbl, min, max, step, cur[key], fmt, (v) => {
         staticShadows?.setTuning?.({ [key]: v });
         onVisualChange();
       });
       container.appendChild(s.wrap);
-      return [key, s];
+      return /** @type {const} */ ([key, s]);
     });
     const resetRow = mkRow(doc);
     resetRow.appendChild(
@@ -317,7 +345,7 @@ export function createShadowInspectorPanel({
       `Static: ${st.lastBakeMode} | bakes=${st.bakesTotal} | dZ=${(st.scrollDeltaZ || 0).toFixed(1)}m | tex=${(st.texelU || 0).toFixed(2)}x${(st.texelV || 0).toFixed(2)}m\n` +
       `${slotTxt} | Mem: tex=${mem.textures} geo=${mem.geometries}`;
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    if (lastCensusMs < 0 || now - lastCensusMs >= 220) {
+    if (lastCensusMs < 0 || now - lastCensusMs >= CENSUS_THROTTLE_MS) {
       lastCensusMs = now;
       refs.censusEl.textContent = formatParticipationLines(shadowDebugger.getParticipationReport?.());
     }

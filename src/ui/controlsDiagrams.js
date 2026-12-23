@@ -1,10 +1,21 @@
+// @ts-check
 import { DEFAULT_KEY_BINDINGS, formatKeyCode } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+/**
+ * Creates an SVG namespaced element (falling back to `doc.createElement` in headless mocks), sets attributes, and optional text.
+ * @param {Document} doc DOM document.
+ * @param {string} tag SVG element tag name.
+ * @param {Record<string, string|number>|null} [attrs=null] Optional attribute map.
+ * @param {string} [text=''] Optional `textContent`.
+ * @returns {SVGElement}
+ */
 export function mkSvg(doc, tag, attrs = null, text = '') {
-  const n = typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
+  const n = /** @type {SVGElement} */ (
+    typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag)
+  );
   if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
   if (text) n.textContent = text;
   return n;
@@ -27,6 +38,7 @@ const shortKey = (code, isAzerty) => {
  * Shared DualShock / Xbox CAD Gamepad Diagram (T8 #92 SSOT + Star Wing links)
  * ─────────────────────────────────────────────────────────────────────────── */
 
+/** @type {ReadonlyArray<[string, Record<string, string|number>]>} */
 const PAD_SVG_SHAPES = Object.freeze([
   ['path', { d: 'M242 54 C244 43 272 43 276 54 Z', class: 'pad-trig', 'data-action': 'brake' }],
   ['path', { d: 'M404 54 C408 43 436 43 438 54 Z', class: 'pad-trig', 'data-action': 'boost' }],
@@ -80,6 +92,7 @@ const PAD_SVG_SHAPES = Object.freeze([
   ['circle', { cx: 340, cy: 134, r: 5.5, class: 'pad-meta' }],
 ]);
 
+/** @type {ReadonlyArray<[string, number, number, string, string, string, string, string, string?]>} */
 const PAD_SVG_CALLOUTS = Object.freeze([
   [
     'M174 34 H259 V47',
@@ -110,6 +123,7 @@ const PAD_SVG_CALLOUTS = Object.freeze([
   ['M506 132 H390', 514, 135, 'start', 'R-STICK / R3', 'Photo Orbit · Reset View', '', 'photo'],
 ]);
 
+/** Native vs USB Adapter gamepad compatibility matrix cards (T8 SSOT). */
 export const PAD_COMPAT_CARDS = Object.freeze([
   {
     cls: 'pad-compat-card is-native',
@@ -131,6 +145,11 @@ export const PAD_COMPAT_CARDS = Object.freeze([
   },
 ]);
 
+/**
+ * Renders the two-card Native vs USB Adapter gamepad compatibility grid.
+ * @param {Document} doc DOM document.
+ * @returns {HTMLDivElement}
+ */
 export function renderGamepadCompatGrid(doc) {
   const grid = mk(doc, 'div', 'pad-compat-grid');
   for (const cardSpec of PAD_COMPAT_CARDS) {
@@ -148,6 +167,15 @@ export function renderGamepadCompatGrid(doc) {
   return grid;
 }
 
+/**
+ * Builds the DualShock/Xbox CAD technical SVG diagram with dynamic face-button glyphs and deadzone readout.
+ * @param {Document} doc DOM document.
+ * @param {object} [opts] Diagram options.
+ * @param {string} [opts.dzId='pad-svg-dz-label'] ID assigned to the stick deadzone label `<text>` element.
+ * @param {string} [opts.family='playstation'] Gamepad glyph family (`'xbox'` | `'playstation'`).
+ * @param {number} [opts.stickDeadzone=0.18] Radial stick deadzone (`0..1`).
+ * @returns {SVGElement}
+ */
 export function buildGamepadSvg(
   doc,
   { dzId = 'pad-svg-dz-label', family = 'playstation', stickDeadzone = 0.18 } = {}
@@ -186,9 +214,18 @@ export function buildGamepadSvg(
   return svg;
 }
 
+/**
+ * Updates face-button glyphs and stick deadzone percentage inside an existing Gamepad CAD SVG.
+ * @param {SVGElement|null|undefined} svg Target gamepad SVG element.
+ * @param {object} [opts] Sync options.
+ * @param {string} [opts.family='xbox'] Active gamepad family.
+ * @param {number} [opts.stickDeadzone=0.18] Radial stick deadzone (`0..1`).
+ * @returns {void}
+ */
 export function syncGamepadSvg(svg, { family = 'xbox', stickDeadzone = 0.18 } = {}) {
   if (!svg?.querySelectorAll) return;
   const g = getGamepadGlyphs(family);
+  /** @type {Record<string, string>} */
   const map = { fire: g.fire, bomb: g.bomb, lock: g.lock, alt: g.alt };
   for (const el of svg.querySelectorAll('[data-pad-glyph]')) {
     const role = el.getAttribute('data-pad-glyph');
@@ -202,6 +239,7 @@ export function syncGamepadSvg(svg, { family = 'xbox', stickDeadzone = 0.18 } = 
  * Keyboard & Mouse CAD Blueprint SVG (live T5 #89 bindings + AZERTY/QWERTY)
  * ─────────────────────────────────────────────────────────────────────────── */
 
+/** @type {ReadonlyArray<[number, number, number, number, string, string|null, string, string?]>} */
 const KBD_KEYCAPS = Object.freeze([
   // [x, y, w, h, action, bindKey, accentCls]
   [36, 46, 36, 22, 'pause', 'pause', ''],
@@ -225,6 +263,7 @@ const KBD_KEYCAPS = Object.freeze([
   [398, 158, 26, 22, 'steer', null, 'cad-key-dim', '→'],
 ]);
 
+/** @type {ReadonlyArray<[string, number, number, string, string, string, string, string]>} */
 const KBD_CALLOUTS = Object.freeze([
   ['M54 46 V22 H112', 118, 24, 'start', 'PAUSE', 'Menu · Esc', '', 'pause'],
   ['M147 74 V42 H214', 220, 44, 'start', 'FLIGHT STEER', '4-Way + Arrows', 'pad-k-cy', 'steer'],
@@ -235,6 +274,15 @@ const KBD_CALLOUTS = Object.freeze([
   ['M557 180 V201 H514', 508, 200, 'end', 'MOUSE AIM [M]', 'Reticle Steer', '', 'steer'],
 ]);
 
+/**
+ * Builds the Keyboard & Tactical Mouse CAD SVG blueprint bound to current keybindings and AZERTY/QWERTY layout.
+ * @param {Document} doc DOM document.
+ * @param {object} [opts] Blueprint options.
+ * @param {Record<string, string>} [opts.keyBindings=DEFAULT_KEY_BINDINGS] Active keybindings.
+ * @param {boolean} [opts.isAzerty=false] Whether AZERTY labels are active.
+ * @param {boolean} [opts.mouseAim=false] Whether mouse reticle aim is enabled.
+ * @returns {SVGElement}
+ */
 export function buildKeyboardMouseSvg(
   doc,
   { keyBindings = DEFAULT_KEY_BINDINGS, isAzerty = false, mouseAim = false } = {}
@@ -336,6 +384,15 @@ export function buildKeyboardMouseSvg(
   return svg;
 }
 
+/**
+ * Updates keycap labels, AZERTY/QWERTY board tag, and mouse aim status in an existing Keyboard/Mouse SVG.
+ * @param {SVGElement|null|undefined} svg Target keyboard/mouse SVG element.
+ * @param {object} [opts] Sync options.
+ * @param {Record<string, string>} [opts.keyBindings=DEFAULT_KEY_BINDINGS] Active keybindings.
+ * @param {boolean} [opts.isAzerty=false] Whether AZERTY labels are active.
+ * @param {boolean} [opts.mouseAim=false] Whether mouse reticle aim is enabled.
+ * @returns {void}
+ */
 export function syncKeyboardMouseSvg(
   svg,
   { keyBindings = DEFAULT_KEY_BINDINGS, isAzerty = false, mouseAim = false } = {}
@@ -357,6 +414,14 @@ export function syncKeyboardMouseSvg(
  * Landscape Smartphone Touch CAD Blueprint SVG (live handedness & auto-fire)
  * ─────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * Builds the landscape smartphone touch cockpit SVG blueprint.
+ * @param {Document} doc DOM document.
+ * @param {object} [opts] Layout options.
+ * @param {boolean} [opts.leftHanded=false] Mirrors virtual stick and action buttons when true.
+ * @param {boolean} [opts.autoFire=true] Reflects auto-fire vs manual fire labels.
+ * @returns {SVGElement}
+ */
 export function buildTouchSvg(doc, { leftHanded = false, autoFire = true } = {}) {
   const svg = mkSvg(doc, 'svg', {
     viewBox: '0 0 680 212',
@@ -368,6 +433,15 @@ export function buildTouchSvg(doc, { leftHanded = false, autoFire = true } = {})
   return svg;
 }
 
+/**
+ * Re-populates `svg` in-place with mirrored or standard touch cockpit controls and callouts.
+ * @param {SVGElement|null|undefined} svg Target touch SVG element.
+ * @param {Document} doc DOM document.
+ * @param {object} [opts] Layout options.
+ * @param {boolean} [opts.leftHanded=false] Mirrors virtual stick and action buttons when true.
+ * @param {boolean} [opts.autoFire=true] Reflects auto-fire vs manual fire labels.
+ * @returns {void}
+ */
 export function populateTouchSvg(svg, doc, { leftHanded = false, autoFire = true } = {}) {
   if (!svg) return;
   if (typeof svg.replaceChildren === 'function') svg.replaceChildren();
@@ -437,6 +511,7 @@ export function populateTouchSvg(svg, doc, { leftHanded = false, autoFire = true
 
   // Callout lines (left & right outer margins)
   const leftSide = leftHanded ? 'actions' : 'stick';
+  /** @type {ReadonlyArray<[string, number, number, string, string, string, string, string]>} */
   const callouts =
     leftSide === 'stick'
       ? [
@@ -513,6 +588,12 @@ export function populateTouchSvg(svg, doc, { leftHanded = false, autoFire = true
  * Uniform 8-row Maneuver Legend Specs (constant height across all 3 tabs)
  * ─────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * Returns the 8-row maneuver specification table for a showcase tab (`'keyboard' | 'gamepad' | 'touch'`).
+ * @param {'keyboard'|'gamepad'|'touch'|string} tab Active controls tab.
+ * @param {object} [ctx={}] Layout, bindings, gamepad, and touch settings context.
+ * @returns {Array<{ action: string, title: string, keys: string[], detail: string }>}
+ */
 export function buildManeuverSpecs(tab, ctx = {}) {
   const b = { ...DEFAULT_KEY_BINDINGS, ...(ctx.keyBindings || {}) };
   const isAz = Boolean(ctx.isAzerty);

@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 
 import { ARWING_SCALE } from '../core/worldSpecs.js';
@@ -15,6 +16,7 @@ import {
   updateGRingAnimations,
 } from './sectorEntitiesRegistry.js';
 
+/** Re-exported sector entity manifest, AO loaders, geometry helpers, and VFX updaters. */
 export {
   SECTOR_MANIFEST,
   getGRingMaterials,
@@ -25,6 +27,25 @@ export {
   updateGRingAnimations,
 };
 
+/** Initial Arwing spawn elevation above the corridor floor (m). */
+const ARWING_SPAWN_Y = 6.5;
+/** Delay before warming up replay recorder, telemetry, and audio buffers post-boot (ms). */
+const PREWARM_DELAY_MS = 40;
+/** Delay before loading the lazy replay-cloud module post-boot (ms). */
+const CLOUD_PRELOAD_DELAY_MS = 1200;
+/** Delay before starting wave-2 sector hydration and shader precompilation (ms). */
+const PRECOMPILE_START_DELAY_MS = 160;
+/** Frame-yielding gap between incremental wave-2 hydration steps on mobile (ms). */
+const PRECOMPILE_GAP_MOBILE_MS = 20;
+/** Frame-yielding gap between incremental wave-2 hydration steps on desktop (ms). */
+const PRECOMPILE_GAP_DESKTOP_MS = 18;
+/** Sync compile time-slice budget per yield on mobile (ms). */
+const PRECOMPILE_BUDGET_MOBILE_MS = 2.5;
+/** Sync compile time-slice budget per yield on desktop (ms). */
+const PRECOMPILE_BUDGET_DESKTOP_MS = 4;
+/** Shader batch size per precompilation slice. */
+const PRECOMPILE_BATCH_SIZE = 4;
+
 const SCENERY_META_KEYS = Object.freeze([
   'instancedMeshes',
   'shadowBatches',
@@ -34,6 +55,14 @@ const SCENERY_META_KEYS = Object.freeze([
   'waterfallRig',
 ]);
 
+/**
+ * Tags all scenery meshes, instanced meshes, and boss backdrop under `owner`/`scope` in `gpuManager`.
+ *
+ * @param {any} gm GPU resource manager instance (nullable).
+ * @param {any} list Scenery array with optional `bossBackdrop` and `instancedMeshes` properties.
+ * @param {string} owner Resource owner identifier.
+ * @param {string} scope Resource scope identifier.
+ */
 export function tagSceneryOwner(gm, list, owner, scope) {
   if (!gm || !list) return;
   if (list.bossBackdrop) gm.tagResource(list.bossBackdrop, { owner, scope });
@@ -41,6 +70,16 @@ export function tagSceneryOwner(gm, list, owner, scope) {
   list.instancedMeshes?.forEach((m) => gm.tagResource(m, { owner, scope }));
 }
 
+/**
+ * Copies built scenery items and metadata properties into `target`, tags GPU resources,
+ * strips unused basic geometry attributes, and hides meshes until scrolled into view.
+ *
+ * @param {any} target Destination mutable scenery list array.
+ * @param {any} built Newly spawned scenery array with metadata properties.
+ * @param {any} gm GPU resource manager instance (nullable).
+ * @param {string} owner Resource owner identifier.
+ * @param {string} scope Resource scope identifier.
+ */
 export function finalizeScenery(target, built, gm, owner, scope) {
   target.length = 0;
   for (let i = 0; i < built.length; i++) target.push(built[i]);
@@ -58,6 +97,16 @@ export function finalizeScenery(target, built, gm, owner, scope) {
   target.instancedMeshes?.forEach((m) => (m.visible = false));
 }
 
+/**
+ * Hides a boss rig root, tags it in `gpuManager`, and mounts it onto the Three.js scene.
+ *
+ * @param {THREE.Scene} scene Target Three.js scene.
+ * @param {any} gm GPU resource manager instance (nullable).
+ * @param {any} bossObj Boss rig object containing `root`.
+ * @param {string} owner Resource owner identifier.
+ * @param {string} scope Resource scope identifier.
+ * @returns {any} The mounted `bossObj`.
+ */
 export function addBoss(scene, gm, bossObj, owner, scope) {
   bossObj.root.visible = false;
   gm?.tagResource(bossObj.root, { owner, scope });
@@ -65,15 +114,25 @@ export function addBoss(scene, gm, bossObj, owner, scope) {
   return bossObj;
 }
 
+/**
+ * Instantiates the player Arwing rig, all three sector bosses, Sector 01 scenery, speed lines,
+ * and enemy/projectile arenas, plus lazy S2/S3 hydration helpers (`hydrateSector`, `ensureAllSectorsHydrated`).
+ *
+ * @param {Record<string, any>} gfx Initialized graphics engine subsystems.
+ * @param {boolean} [deferSectors] When `true`, defers S2/S3 scenery, pools, and registrations until needed.
+ * @param {string} [preset] Graphics preset name passed to `createArwingRig`.
+ * @returns {Record<string, any>} World entity handles and sector hydration methods.
+ */
 export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   const { scene, textures, materials, oceanMat, gpuManager: gm } = gfx;
   const { staticShadows, precomputedGi, waterReflections, shipReflections } = gfx;
+  /** @type {any} */
   const arwing = createArwingRig(textures, { preset });
   arwing.shipRoot.scale.setScalar(ARWING_SCALE);
   arwing.hitboxParts = SHIP_HITBOX_PARTS;
   gm?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
-  arwing.shipRoot.position.set(0, 6.5, 0);
+  arwing.shipRoot.position.set(0, ARWING_SPAWN_Y, 0);
 
   const s1 = SECTOR_MANIFEST[1];
   const s2 = SECTOR_MANIFEST[2];
@@ -85,8 +144,11 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   const worldPropsGroup = new THREE.Group();
   scene.add(worldPropsGroup);
   const sceneryList = s1.spawnScenery(worldPropsGroup, materials);
+  /** @type {any} */
   const canyonSceneryList = [];
+  /** @type {any} */
   const jungleSceneryList = [];
+  /** @type {Record<number, any>} */
   const listsByLevel = { 1: sceneryList, 2: canyonSceneryList, 3: jungleSceneryList };
 
   tagSceneryOwner(gm, sceneryList, s1.owner, s1.scope);
@@ -104,8 +166,9 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   const arenas = createWorldArenas(dynamicGroup, textures, { deferSectors });
   s1.bindEnemyAo(gfx, s1.getEnemyAoMaterials(textures));
 
+  /** @type {Record<string, boolean>} */
   const done = { s2: false, s2r: false, s3: false, s3r: false };
-  const spawnSec = (lvl) => {
+  const spawnSec = (/** @type {1 | 2 | 3} */ lvl) => {
     const spec = SECTOR_MANIFEST[lvl];
     if (!spec?.lazy || done[spec.key]) return false;
     done[spec.key] = true;
@@ -115,7 +178,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     finalizeScenery(listsByLevel[lvl], built, gm, spec.owner, spec.scope);
     return true;
   };
-  const regSec = (lvl) => {
+  const regSec = (/** @type {1 | 2 | 3} */ lvl) => {
     const spec = SECTOR_MANIFEST[lvl];
     const regKey = spec ? `${spec.key}r` : '';
     if (!spec?.lazy || done[regKey]) return false;
@@ -126,7 +189,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     precomputedGi?.registerSector?.({ level: lvl, sceneryList: list, floorY: spec.floorY });
     return true;
   };
-  const hydrateSector = (lvl, { pools = true, register = true } = {}) => {
+  const hydrateSector = (/** @type {1 | 2 | 3} */ lvl, { pools = true, register = true } = {}) => {
     if (!SECTOR_MANIFEST[lvl]?.lazy) return false;
     const a = spawnSec(lvl);
     const b = register ? regSec(lvl) : false;
@@ -144,6 +207,12 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   return Object.assign(w, { speedLines, arenas, hydrateSector, ensureAllSectorsHydrated });
 }
 
+/**
+ * Schedules staggered, frame-budgeted background warmup of secondary modules, deferred S2/S3
+ * textures/scenery/pools, and wave-2 shader precompilation after the first frame is interactive.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ */
 export function scheduleSecondaryPrecompile(b) {
   const { gfx, world, splash, settings, audio, replayCloud, refs } = b;
   const isMobile = settings?.preset === 'MOBILE';
@@ -152,11 +221,11 @@ export function scheduleSecondaryPrecompile(b) {
     refs.ensureReplayRecorder?.().catch(() => {});
     refs.telemetry?.ensureLoaded?.().catch(() => {});
     audio?.prewarmBuffersAsync?.();
-  }, 40);
-  setTimeout(() => replayCloud?.ensureLoaded?.().catch(() => {}), 1200);
+  }, PREWARM_DELAY_MS);
+  setTimeout(() => replayCloud?.ensureLoaded?.().catch(() => {}), CLOUD_PRELOAD_DELAY_MS);
   setTimeout(async () => {
     try {
-      const gap = isMobile ? 20 : 18;
+      const gap = isMobile ? PRECOMPILE_GAP_MOBILE_MS : PRECOMPILE_GAP_DESKTOP_MS;
       const steps = [
         () => gfx.hydrateDeferredEnv?.(1, 'tex'),
         () => gfx.hydrateDeferredEnv?.(1, 'ring'),
@@ -186,9 +255,14 @@ export function scheduleSecondaryPrecompile(b) {
           includeEnv: true,
           includeVistaRings: true,
         },
-        { batchSize: 4, maxItemsPerSlice: isMobile ? 1 : 2, syncBudgetMs: isMobile ? 2.5 : 4, yieldMs: gap }
+        {
+          batchSize: PRECOMPILE_BATCH_SIZE,
+          maxItemsPerSlice: isMobile ? 1 : 2,
+          syncBudgetMs: isMobile ? PRECOMPILE_BUDGET_MOBILE_MS : PRECOMPILE_BUDGET_DESKTOP_MS,
+          yieldMs: gap,
+        }
       );
       splash.mark('wave2CompileEndMs');
     } catch {}
-  }, 160);
+  }, PRECOMPILE_START_DELAY_MS);
 }

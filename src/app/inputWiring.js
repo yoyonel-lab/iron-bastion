@@ -1,3 +1,4 @@
+// @ts-check
 import { createTickInputQueue } from '../core/tickInputQueue.js';
 import { createPhotoController } from '../gameplay/photoMode.js';
 import { bindInputHandlers, clearTransientInputs } from '../input/keyboardMouse.js';
@@ -5,19 +6,39 @@ import { createHaptics } from '../input/haptics.js';
 import { createTouchControls } from '../input/touchControls.js';
 import { createGamepadController } from '../input/gamepad.js';
 
+/** Re-exported haptics controller factory for runtime boot wiring. */
 export { createHaptics };
 
+/**
+ * Clears any active sector-transition white/color veil and hides the sector banner.
+ *
+ * @param {any} b Sector banner controller instance.
+ */
 export const clearVeil = (b) => {
   b?.setTransitionVeil?.(0, '#ffffff');
   b?.hideBanner?.();
 };
 
+/**
+ * Creates the canonical per-tick input queue and a bound transient-input clearer helper.
+ *
+ * @returns {{ tickInputQueue: ReturnType<typeof createTickInputQueue>, clearInputs: (keys: any, state: any) => void }} Input queue and clearer helper.
+ */
 export function createInputQueueAndClearer() {
   const tickInputQueue = createTickInputQueue();
   const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
   return { tickInputQueue, clearInputs };
 }
 
+/**
+ * Wires photo-mode controller, touch controls, gamepad polling, and keyboard/mouse handlers.
+ * Mutates `b.refs` (`photo`, `state`, `touch`, `gamepad`) in place during boot assembly.
+ *
+ * @param {any} b Shared boot context bundle.
+ * @param {{ uiShell: any, sectorBanner: any, photoOverlay: any, dbg: any }} uiRefs UI and debug references.
+ * @param {{ createPhotoController?: typeof createPhotoController, createTouchControls?: typeof createTouchControls, createGamepadController?: typeof createGamepadController }} [deps] Optional factory overrides for unit tests.
+ * @returns {any} Created photo-mode controller.
+ */
 export function wirePhotoAndInputs(b, { uiShell, sectorBanner, photoOverlay, dbg }, deps = {}) {
   const { state, kin, keys, gfx, world, sim, settings, audio, haptics } = b;
   const { commandBus, tickInputQueue, sessionFsm, clearInputs, refs } = b;

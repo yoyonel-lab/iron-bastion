@@ -1,3 +1,4 @@
+// @ts-check
 /** Street Fighter VI-style Live Replay & Bot Decision Analysis Overlay (F5 / ?analysis=1). */
 import { REPLAY_FLAG } from '../core/replay.js';
 import {
@@ -12,6 +13,11 @@ import {
   deriveTraceUrl,
   sampleLiveInputState,
 } from '../core/analysisTrace.js';
+
+const ANALYSIS_HISTORY_CAP = 20;
+const ANALYSIS_METER_CAP = 90;
+const MAX_CANVAS_DPR = 1.5;
+const DEFAULT_HIST_TOP_PX = 268;
 
 const DIR_ANGLES = [
   null,
@@ -36,6 +42,7 @@ const METER_COLORS = [
   '#e879f9',
   '#64748b',
 ];
+/** @type {ReadonlyArray<[number, string, string, string]>} */
 const BUTTON_SPECS = [
   [REPLAY_FLAG.FIRE, 'F', 'FIRE', '#38bdf8'],
   [REPLAY_FLAG.LOCK, 'L', 'LOCK', '#818cf8'],
@@ -45,6 +52,7 @@ const BUTTON_SPECS = [
   [REPLAY_FLAG.ROLL_R, 'RR', 'ROLL R', '#2dd4bf'],
   [REPLAY_FLAG.BOMB, 'N', 'NOVA', '#f43f5e'],
 ];
+/** @type {ReadonlyArray<[number, string]>} */
 const REASON_LABELS = [
   [DF.GUARD_CORE, 'GUARD CORE'],
   [DF.VANTAGE_OFFSET, 'VANTAGE'],
@@ -54,6 +62,7 @@ const REASON_LABELS = [
   [DF.DODGE_BOLT, 'DODGE BOLT'],
   [DF.MOTOR_CLAMP, 'MOTOR CAP'],
 ];
+/** @type {ReadonlyArray<[string, number]>} */
 const METER_LEGEND = [
   ['CORR', FT.CORRIDOR],
   ['BOSS-A', FT.BOSS_A],
@@ -91,6 +100,11 @@ const GRAPH_NODES = [
   'an-mod-motor|264|144|72|22|300|158|4. MOTOR',
 ];
 
+/**
+ * Lazily populates `#analysis-graph-svg` with the pipeline decision graph nodes and edges (idempotent).
+ * @param {Document|null|undefined} doc DOM document.
+ * @returns {void}
+ */
 export function mountAnalysisGraphSvg(doc) {
   const svg = doc?.getElementById?.('analysis-graph-svg');
   if (!svg || svg.childElementCount > 0 || typeof doc.createElementNS !== 'function') return;
@@ -281,17 +295,31 @@ const formatTargetPill = (d) =>
     ? 'PILOT: HUMAN LIVE'
     : `${BRANCH_NAMES[d.branch] || 'BOT'}: ${d.target || '—'}${d.hp >= 0 ? ` (${d.hp} HP)` : ''} @ (${d.aimX.toFixed(1)}, ${d.aimY.toFixed(1)})`;
 
-/** Creates the F5 SF6-style Live Analysis Overlay controller. */
+/**
+ * Creates the F5 SF6-style Live Analysis Overlay controller.
+ * @param {object} opts Overlay dependencies.
+ * @param {any} opts.state Mutable simulation state.
+ * @param {Record<string, boolean>} opts.keys Held keyboard state map.
+ * @param {() => { active?: boolean, replayUrl?: string, tick?: number }|null} [opts.getReplayStatus] Active replay timeline status provider.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host.
+ * @param {((input: RequestInfo|URL, init?: RequestInit) => Promise<Response>)|null} [opts.fetchImpl] Optional fetch implementation for `.trace.bin` loading.
+ * @returns {object} Analysis overlay controller API.
+ */
 export function createAnalysisOverlay({
   state,
   keys,
   getReplayStatus = () => null,
   doc = globalThis.document,
   win = globalThis.window,
-  fetchImpl = typeof fetch === 'function' ? (...a) => fetch(...a) : null,
+  fetchImpl = typeof fetch === 'function' ? (input, init) => fetch(input, init) : null,
 }) {
   const $ = (id) => doc?.getElementById?.(id) || null;
-  const [buf, traceCache, inFlight] = [createAnalysisBuffer(20, 90), new Map(), new Map()];
+  const [buf, traceCache, inFlight] = [
+    createAnalysisBuffer(ANALYSIS_HISTORY_CAP, ANALYSIS_METER_CAP),
+    new Map(),
+    new Map(),
+  ];
   let enabled = false,
     activeTraceUrl = null,
     activeCursor = null,
@@ -304,12 +332,12 @@ export function createAnalysisOverlay({
     canvasW = 0,
     canvasH = 0,
     canvasDpr = 1,
-    cachedHistTop = 268;
+    cachedHistTop = DEFAULT_HIST_TOP_PX;
 
   mountAnalysisGraphSvg(doc);
   const dom = {
     root: $('analysis-overlay'),
-    canvas: $('analysis-canvas'),
+    canvas: /** @type {HTMLCanvasElement|null} */ ($('analysis-canvas')),
     pill: $('analysis-pill'),
     hudTopLeft: doc?.querySelector?.('.hud-top-left') || null,
     fsmEl: $('an-fsm-pill'),
@@ -331,12 +359,16 @@ export function createAnalysisOverlay({
 
   function syncCanvasSize() {
     if (!dom.canvas || !win) return;
-    const [w, h, dpr] = [win.innerWidth || 1280, win.innerHeight || 720, Math.min(win.devicePixelRatio || 1, 1.5)];
+    const [w, h, dpr] = [
+      win.innerWidth || 1280,
+      win.innerHeight || 720,
+      Math.min(win.devicePixelRatio || 1, MAX_CANVAS_DPR),
+    ];
     if (w === canvasW && h === canvasH && dpr === canvasDpr) return;
     [canvasW, canvasH, canvasDpr] = [w, h, dpr];
     [dom.canvas.width, dom.canvas.height] = [Math.round(w * dpr), Math.round(h * dpr)];
     const rect = dom.hudTopLeft?.getBoundingClientRect?.();
-    cachedHistTop = rect && rect.bottom > 0 ? Math.round(rect.bottom + 10) : 268;
+    cachedHistTop = rect && rect.bottom > 0 ? Math.round(rect.bottom + 10) : DEFAULT_HIST_TOP_PX;
   }
 
   async function loadTraceForReplayUrl(replayUrl) {

@@ -1,9 +1,16 @@
+// @ts-check
 import { checkSimVersionCompat } from '../core/replayFormat.js';
 import { blurActiveControl } from '../core/keyBindings.js';
 
+/** @type {Record<number, string>} */
 const SECTOR_SHORT = Object.freeze({ 1: 'SEC-01 · CORRIDOR', 2: 'SEC-02 · CANYON', 3: 'SEC-03 · AMAZON' });
 const pad2 = (n) => String(n).padStart(2, '0');
 
+/**
+ * Formats an ISO timestamp string into `DD/MM HH:MM`, or `'--/-- --:--'` if invalid.
+ * @param {string|null|undefined} iso ISO-8601 date string.
+ * @returns {string}
+ */
 export function formatReplayDate(iso) {
   if (!iso || typeof iso !== 'string') return '--/-- --:--';
   const d = new Date(iso);
@@ -11,14 +18,25 @@ export function formatReplayDate(iso) {
     ? '--/-- --:--'
     : `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
+/**
+ * Formats replay duration in milliseconds as `MM:SS`.
+ * @param {number|null|undefined} ms Duration in milliseconds.
+ * @returns {string}
+ */
 export function formatReplayDurationMs(ms) {
   const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
   return `${pad2(Math.floor(sec / 60))}:${pad2(sec % 60)}`;
 }
+/**
+ * Formats a replay score as a 6-digit zero-padded string.
+ * @param {number|null|undefined} score Score value.
+ * @returns {string}
+ */
 export const formatReplayScore = (score) => String(Math.max(0, Math.floor(Number(score) || 0))).padStart(6, '0');
 
 function blurSafe(doc) {
-  if (doc?.activeElement && doc.activeElement !== doc.body) doc.activeElement.blur();
+  if (doc?.activeElement && doc.activeElement !== doc.body)
+    /** @type {HTMLElement} */ (doc.activeElement).blur();
   else if (typeof document !== 'undefined') blurActiveControl();
 }
 
@@ -132,7 +150,23 @@ function buildReplayRow(doc, row, handlers) {
   return item;
 }
 
-/** Exclusive DOM controller for the « My Replays » modal overlay (0 innerHTML). */
+/**
+ * Exclusive DOM controller for the « My Replays » modal overlay (0 `innerHTML`).
+ * @param {object} [opts] Modal dependencies.
+ * @param {Document|null} [opts.doc] DOM document (defaults to global `document` when available).
+ * @param {any} [opts.sound=null] UI sound player.
+ * @param {((opts: { limit: number, offset: number }) => Promise<any>)|null} [opts.listReplays=null] Cloud/outbox replay lister.
+ * @param {(() => Promise<any>)|null} [opts.getLocalReplay=null] Local saved replay metadata reader.
+ * @param {((opts?: { force?: boolean }) => Promise<any>)|null} [opts.flushOutbox=null] Pending upload outbox flusher.
+ * @param {(() => boolean)|null} [opts.isCloudEnabled=null] Predicate checking if cloud replay sync is enabled.
+ * @param {((row: any) => void)|null} [opts.onPlayReplay=null] Play action callback.
+ * @param {((row: any) => void)|null} [opts.onDownloadReplay=null] Download `.ibr2` action callback.
+ * @param {((row: any) => Promise<any>)|null} [opts.onAutoSyncLocal=null] Transparent upload hook for unsynced local runs.
+ * @param {((row: any) => Promise<any>)|null} [opts.onDeleteReplay=null] Delete action callback.
+ * @param {(() => void)|null} [opts.onOpenImport=null] Import `.ibr2` button callback.
+ * @param {((count: number) => void)|null} [opts.onCountChange=null] Total listed replay count listener.
+ * @returns {object} Replay history modal controller API.
+ */
 export function createReplayHistoryModal({
   doc = typeof document !== 'undefined' ? document : null,
   sound = null,
@@ -257,7 +291,7 @@ export function createReplayHistoryModal({
         emptyEl?.classList.add('is-hidden');
         const handleDelete = onDeleteReplay
           ? async (r) => {
-              const prevRows = [...(listEl.children || [])];
+              const prevRows = /** @type {HTMLElement[]} */ ([...(listEl.children || [])]);
               const rowIdx = prevRows.findIndex((el) => el.dataset?.replayId === String(r.id));
               sound?.playUiClick(640);
               await onDeleteReplay(r);
@@ -265,7 +299,9 @@ export function createReplayHistoryModal({
               if (!open) return;
               const nextRows = [...(listEl.children || [])];
               const targetRow = nextRows[Math.min(Math.max(0, rowIdx), nextRows.length - 1)];
-              const nextBtn = targetRow?.querySelectorAll?.('button')?.[0] || closeBtn;
+              const nextBtn = /** @type {HTMLElement|null} */ (
+                targetRow?.querySelectorAll?.('button')?.[0] || closeBtn
+              );
               nextBtn?.focus?.();
             }
           : null;
@@ -302,7 +338,7 @@ export function createReplayHistoryModal({
     open = false;
     overlay?.classList.remove('active');
     overlay?.setAttribute('aria-hidden', 'true');
-    if (restoreFocus && returnFocusEl) returnFocusEl.focus();
+    if (restoreFocus && returnFocusEl) /** @type {HTMLElement} */ (returnFocusEl).focus();
     returnFocusEl = null;
     return true;
   }
@@ -310,12 +346,16 @@ export function createReplayHistoryModal({
   const isVisibleBtn = (b) =>
     Boolean(b && !b.disabled && !b.classList?.contains?.('is-hidden') && b.style?.display !== 'none');
 
+  /** @returns {HTMLElement[][]} */
   function getModalRows() {
+    /** @type {HTMLElement[][]} */
     const rows = [];
-    const head = [refreshBtn, importBtn, closeBtn].filter(isVisibleBtn);
+    const head = /** @type {HTMLElement[]} */ ([refreshBtn, importBtn, closeBtn].filter(isVisibleBtn));
     if (head.length) rows.push(head);
     for (const rowEl of listEl?.children || []) {
-      const btns = [...(rowEl.querySelectorAll?.('button') || [])].filter(isVisibleBtn);
+      const btns = /** @type {HTMLElement[]} */ (
+        [...(rowEl.querySelectorAll?.('button') || [])].filter(isVisibleBtn)
+      );
       if (btns.length) rows.push(btns);
     }
     return rows;
@@ -361,7 +401,7 @@ export function createReplayHistoryModal({
     if (!open) return false;
     const rows = getModalRows();
     const flat = rows.flat();
-    const active = doc?.activeElement || null;
+    const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     if (!active || !flat.includes(active)) return focusModalBtn(rows[rows.length > 1 ? 1 : 0]?.[0], true);
     active.click?.();
     if (open && isVisibleBtn(active) && overlay?.contains?.(active)) active.focus?.();
@@ -375,14 +415,17 @@ export function createReplayHistoryModal({
     return true;
   }
 
+  /** @type {Record<string, [number, number]>} */
   const KEY_GRID_DIR = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
   function getFlatButtons() {
     const flat = getModalRows().flat();
     return flat.length
       ? flat
-      : [...overlay.querySelectorAll('button:not([disabled])')].filter(
-          (el) => !el.classList.contains('is-hidden')
+      : /** @type {HTMLElement[]} */ (
+          [...overlay.querySelectorAll('button:not([disabled])')].filter(
+            (el) => !el.classList.contains('is-hidden')
+          )
         );
   }
 
@@ -395,7 +438,7 @@ export function createReplayHistoryModal({
       e.preventDefault();
       if (e.code === 'Home') return focusModalBtn(items[0]);
       if (e.code === 'End') return focusModalBtn(items[items.length - 1]);
-      const idx = items.indexOf(doc?.activeElement);
+      const idx = items.indexOf(/** @type {HTMLElement} */ (doc?.activeElement));
       return focusModalBtn(items[idx === -1 ? 0 : (idx + (e.shiftKey ? -1 : 1) + items.length) % items.length]);
     }
     const delta = KEY_GRID_DIR[e.code];
@@ -409,7 +452,8 @@ export function createReplayHistoryModal({
   refreshBtn?.addEventListener('click', () => (blurSafe(doc), sound?.playUiClick(720), refresh().catch(() => {})));
   importBtn?.addEventListener('click', () => (blurSafe(doc), onOpenImport?.()));
   overlay?.addEventListener('click', (e) => {
-    if (e.target === overlay || e.target?.classList?.contains('my-rep-backdrop')) handleEscape();
+    if (e.target === overlay || /** @type {Element|null} */ (e.target)?.classList?.contains('my-rep-backdrop'))
+      handleEscape();
   });
 
   return {

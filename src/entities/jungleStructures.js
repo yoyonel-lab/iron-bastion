@@ -1,3 +1,4 @@
+// @ts-check
 import * as THREE from 'three';
 import { createFootprintCollarGeometry, createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
@@ -34,16 +35,54 @@ import {
   buildFloatingLilyGeos,
 } from './jungleOrganic.js';
 
+/**
+ * @typedef {import('./loft.js').Vec3Tuple} Vec3Tuple
+ * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
+ * @typedef {import('./jungleFlora.js').JungleFloraMaterials & {
+ *   carbetEarthMat?: THREE.Material,
+ *   carbetGrassMat?: THREE.Material,
+ *   carbetTrunkMat?: THREE.Material,
+ *   woodPlankMat?: THREE.Material,
+ *   thatchRoofMat?: THREE.Material,
+ *   cabinDarkMat?: THREE.Material,
+ *   cabinLanternMat?: THREE.Material,
+ *   raftTrunkMat?: THREE.Material,
+ *   raftPlankMat?: THREE.Material,
+ *   raftThatchMat?: THREE.Material,
+ *   raftDarkMat?: THREE.Material,
+ *   jungleMossRockMat: THREE.Material,
+ *   archCanopyDeepMat?: THREE.Material,
+ *   archCanopyMidMat?: THREE.Material,
+ *   archCanopySunMat?: THREE.Material,
+ *   hdrFlareMat: THREE.Material
+ * }} JungleStructureMaterials
+ * @typedef {[number, number, number, Vec3Tuple?]} SymZRow
+ */
+
+const ARCH_PIER_X = 17.5;
+const ARCH_DECK_Y = 14.5;
+
+/**
+ * Mirrors `[x, y, z, rot]` part entries across the local Z=0 plane.
+ * @param {THREE.BufferGeometry} geo
+ * @param {SymZRow[]} rows
+ * @returns {StaticPartEntry[]}
+ */
 const symZ = (geo, rows) =>
   rows.flatMap(([x, y, z, rot]) => [
     [geo, [x, y, -z], rot],
     [geo, [x, y, z], rot],
   ]);
 
+/**
+ * Builds the pitched corrugated iron roof + porch overhang geometry (m).
+ * @returns {THREE.BufferGeometry}
+ */
 function buildCarbetCorrugatedRoof() {
   const sheet = box(1.5, 0.12, 6.6);
   const porchSheet = box(1.42, 0.11, 5.2);
   const ridge = cyl(0.14, 0.14, 6.8, 5);
+  /** @type {StaticPartEntry[]} */
   const parts = [];
   for (let i = 0; i < 3; i++) {
     const step = i * 1.1;
@@ -61,7 +100,12 @@ function buildCarbetCorrugatedRoof() {
   return thatchG;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedRiversideCarbetGeos = null;
+/**
+ * Builds and caches AO-baked geometries `[earthG, grassG, trunkG, plankG, thatchG, darkG]` for the riverside carbet (`s3_riverside_carbet_ao`).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getRiversideCarbetBakedAoGeometries() {
   if (cachedRiversideCarbetGeos) return cachedRiversideCarbetGeos;
   const earthRaw = perturbCanopy(cyl(4.6, 6.2, 1.4, 8, 1), 0.15, 0.7);
@@ -185,7 +229,12 @@ export function getRiversideCarbetBakedAoGeometries() {
   return cachedRiversideCarbetGeos;
 }
 
-/** Guiana/Amazonia wooden stilt hut (carbet / payote) with corrugated iron roof and waterfront timber dock. */
+/**
+ * Creates a Guiana/Amazonia wooden stilt hut (carbet / payote) with corrugated iron roof, waterfront timber dock, and foam collars.
+ * @param {JungleStructureMaterials} m
+ * @param {number} [variant=0] Even/odd flips lantern Z offset.
+ * @returns {THREE.Group}
+ */
 export function createRiversideCarbet(m, variant = 0) {
   const g = new THREE.Group();
   const [earthG, grassG, trunkG, plankG, thatchG, darkG] = getRiversideCarbetBakedAoGeometries();
@@ -223,6 +272,11 @@ export function createRiversideCarbet(m, variant = 0) {
   return freezeStaticMatrices(g);
 }
 
+/**
+ * Builds the Kapok trunk, buttress roots, timber platform, ladder, and pitched roof geometries for the treehouse.
+ * @param {JungleStructureMaterials} m
+ * @returns {{ trunkGeo: THREE.BufferGeometry, plankGeo: THREE.BufferGeometry, roofGeo: THREE.BufferGeometry, trunkM: THREE.Material, plankM: THREE.Material }}
+ */
 function buildTreehouseTimberParts(m) {
   const trunk = buildArchingTube(
     [
@@ -287,7 +341,7 @@ function buildTreehouseTimberParts(m) {
     0.15,
     4
   );
-  const struts = [
+  const struts = /** @type {Vec3Tuple[]} */ ([
     [-2.0, 7.55, -1.7],
     [2.1, 7.55, -1.7],
     [-2.0, 7.55, 1.7],
@@ -296,7 +350,13 @@ function buildTreehouseTimberParts(m) {
     buildArchingTube([[0.15 + Math.sign(dst[0]) * 0.28, 5.0, -0.1 + Math.sign(dst[2]) * 0.28], dst], 0.14, 0.12, 4)
   );
   const trunkGeo = applyMetricBoxUvs(
-    mergeStaticGeometry([[trunk], [roots], [boughL], [boughR], ...struts.map((s) => [s])]),
+    mergeStaticGeometry([
+      [trunk],
+      [roots],
+      [boughL],
+      [boughR],
+      ...struts.map((s) => /** @type {StaticPartEntry} */ ([s])),
+    ]),
     2.8
   );
   [trunk, roots, boughL, boughR, ...struts].forEach((x) => x.dispose());
@@ -309,6 +369,7 @@ function buildTreehouseTimberParts(m) {
     cyl(0.055, 0.055, 6.4, 4),
     cyl(0.04, 0.04, 0.72, 4),
   ];
+  /** @type {StaticPartEntry[]} */
   const plankParts = [
     [deck, [0.1, 7.6, 0]],
     [walls, [-0.3, 8.85, 0]],
@@ -338,7 +399,11 @@ function buildTreehouseTimberParts(m) {
   return { trunkGeo, plankGeo, roofGeo, trunkM: m.jungleTrunkMat, plankM: m.woodPlankMat || m.jungleTrunkMat };
 }
 
-/** Perched corrugated-iron + weathered wood treehouse in a giant buttressed Kapok tree (pure visual decor, 0 hitbox). */
+/**
+ * Creates a perched corrugated-iron and weathered wood treehouse in a giant buttressed Kapok tree (pure visual decor, 0 hitbox).
+ * @param {JungleStructureMaterials} m
+ * @returns {THREE.Group}
+ */
 export function createJungleTreehouse(m) {
   const g = new THREE.Group();
   const { trunkGeo, plankGeo, roofGeo, trunkM, plankM } = buildTreehouseTimberParts(m);
@@ -376,7 +441,12 @@ export function createJungleTreehouse(m) {
   return g;
 }
 
-/** Instanced floating Victoria amazonica water lily patch with lotus blossoms (pure visual decor, 0 hitbox). */
+/**
+ * Creates an instanced floating Victoria amazonica water lily patch with lotus blossoms (pure visual decor, 0 hitbox).
+ * @param {JungleStructureMaterials} m
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export function createFloatingLilyPatch(m, variant = 0) {
   const g = new THREE.Group();
   const { padGeo, blossomGeo } = buildFloatingLilyGeos(variant);
@@ -388,7 +458,12 @@ export function createFloatingLilyPatch(m, variant = 0) {
   return g;
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedRiverRaftGeos = null;
+/**
+ * Builds and caches AO-baked geometries `[raftTrunk, raftPlank, raftRoof, pirogueHull, pirogueDark, pirogueCargo, pirogueOar]` (`s3_river_raft`).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getRiverRaftBakedAoGeometries() {
   if (cachedRiverRaftGeos) return cachedRiverRaftGeos;
   const [log, bat, pole, rCan, rBox] = [
@@ -438,7 +513,12 @@ export function getRiverRaftBakedAoGeometries() {
   return cachedRiverRaftGeos;
 }
 
-/** Makeshift Amazonian river watercraft (lashed wooden log raft or dugout pirogue). */
+/**
+ * Creates a makeshift Amazonian river watercraft (even `variant`: lashed wooden log raft; odd `variant`: dugout pirogue) with water foam collar.
+ * @param {JungleStructureMaterials} m
+ * @param {number} [variant=0]
+ * @returns {THREE.Group}
+ */
 export function createRiverRaft(m, variant = 0) {
   const g = new THREE.Group();
   const isPirogue = variant % 2 === 1;
@@ -463,10 +543,15 @@ export function createRiverRaft(m, variant = 0) {
   return freezeStaticMatrices(g);
 }
 
+/** @type {THREE.BufferGeometry[] | null} */
 let cachedJungleArchGeos = null;
+/**
+ * Builds and caches AO-baked geometries `[rockG, deepG, midG, sunG]` for the overgrown jungle stone arch (`s3_jungle_arch`).
+ * @returns {THREE.BufferGeometry[]}
+ */
 export function getJungleArchBakedAoGeometries() {
   if (cachedJungleArchGeos) return cachedJungleArchGeos;
-  const [px, dy] = [17.5, 14.5];
+  const [px, dy] = [ARCH_PIER_X, ARCH_DECK_Y];
   const bush = perturbCanopy(ico(2.9, 1), 0.24, 0.85).scale(1.3, 0.65, 1.2);
   const [frond, vine, span, pier] = [
     buildFrond(),
@@ -474,6 +559,7 @@ export function getJungleArchBakedAoGeometries() {
     loft(`-3.6 38 ${dy + 2.1} ${dy + 1} ${dy} .9 .92; 3.6 38 ${dy + 2.1} ${dy + 1} ${dy} .9 .92`),
     cyl(2.1, 3, dy + 1.2, 8),
   ];
+  /** @type {StaticPartEntry[]} */
   const deep = [
     ...sym2(bush, [12, dy + 2.4, 0]),
     [vine, [-px + 1.9, dy - 3.2, 0.4]],
@@ -505,11 +591,15 @@ export function getJungleArchBakedAoGeometries() {
   return cachedJungleArchGeos;
 }
 
-/** Overgrown Guiana stone temple / mossy tepui arch crowned with palms and hanging lianas. */
+/**
+ * Creates an overgrown Guiana stone temple / mossy tepui arch crowned with palms and hanging lianas (`lod0Root` in `userData`).
+ * @param {JungleStructureMaterials} m
+ * @returns {THREE.Group}
+ */
 export function createJungleArch(m) {
   const g = new THREE.Group();
   const lod0Root = addGroup(g);
-  const [px, dy] = [17.5, 14.5];
+  const [px, dy] = [ARCH_PIER_X, ARCH_DECK_Y];
   const [rockG, deepG, midG, sunG] = getJungleArchBakedAoGeometries();
   const id = 's3_jungle_arch';
   addTagged(lod0Root, rockG, m.jungleMossRockMat, id);

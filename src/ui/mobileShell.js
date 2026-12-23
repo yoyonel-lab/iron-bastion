@@ -1,4 +1,20 @@
-/** Mobile browser shell helpers: fullscreen, landscape lock, wake-lock & gesture suppression. */
+// @ts-check
+/**
+ * @typedef {object} MobileShellController
+ * @property {() => Promise<{ fullscreen: boolean, orientationLock: boolean, wakeLock: boolean }>} enterImmersive Requests fullscreen, landscape lock, and screen wake lock when touch mode is active.
+ * @property {(ids: string[]) => void} bindTriggers Binds click listeners on launch button ids to trigger `enterImmersive`.
+ * @property {() => void} suppressGestures Prevents pinch-zoom gesture events and double-tap zoom on the document.
+ * @property {() => Promise<boolean>} toggleFullscreen Toggles document fullscreen (with landscape orientation lock on entry).
+ * @property {(id: string) => void} bindFullscreenButton Wires a HUD button id to `toggleFullscreen`.
+ */
+
+/**
+ * Mobile browser shell helpers: fullscreen, landscape lock, wake-lock & gesture suppression.
+ * @param {object} opts Mobile shell dependencies.
+ * @param {Window} [opts.win=globalThis.window] Window host providing `document`, `screen`, and `navigator.wakeLock`.
+ * @param {() => boolean} opts.isTouchEnabled Predicate returning whether touch mode is active.
+ * @returns {MobileShellController}
+ */
 export function createMobileShell({ win = globalThis.window, isTouchEnabled }) {
   const doc = win.document;
   let wakeLock = null;

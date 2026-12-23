@@ -1,7 +1,30 @@
+// @ts-check
 import { parseCommsSpeaker, sanitizeCommsText } from './statusStrings.js';
 import { writeTextInPlace } from './domFast.js';
 
-/** Squadron / Boss Radio Comms widget (Screens 02 & 04). */
+const DEFAULT_COMMS_COLOR = '#38d6ff';
+const DEFAULT_COMMS_PITCH_HZ = 360;
+const DEFAULT_COMMS_DURATION_SEC = 4.2;
+const URGENT_LOCK_MAX_SEC = 3.0;
+const TYPEWRITER_CHAR_INTERVAL_SEC = 0.026;
+const TYPEWRITER_CHARS_PER_STEP = 2;
+const VOICE_BLEEP_CHAR_STRIDE = 4;
+
+/**
+ * @typedef {object} CommsController
+ * @property {(speaker: string, text: string, color?: string, pitch?: number, duration?: number) => void} pushComms Displays a squadron/boss radio transmission unless blocked by an urgent lock.
+ * @property {(dt: number) => void} updateComms Advances typewriter reveal and auto-dismiss timers by `dt` seconds.
+ * @property {() => boolean} dismissComms Dismisses the active transmission; returns `true` if one was active.
+ * @property {(active: boolean) => boolean|void} setCriticalMode Toggles persistent urgent badge styling while vitals are critical.
+ * @property {() => boolean} isCommsActive Returns whether a comms box transmission is currently displayed.
+ */
+
+/**
+ * Squadron / Boss Radio Comms widget (Screens 02 & 04).
+ * Mutates text nodes in-place via `writeTextInPlace` to avoid HUD GC churn.
+ * @param {any} [sound] Optional audio controller exposing `duckForComms`, `playCommsChirp`, and `playVoiceBleep`.
+ * @returns {CommsController}
+ */
 export function createComms(sound) {
   const $ = (id) => document.getElementById(id);
   const commsBox = $('comms-box'),
@@ -16,8 +39,8 @@ export function createComms(sound) {
     fullText: '',
     shownChars: 0,
     charTimer: 0,
-    pitch: 360,
-    color: '#38d6ff',
+    pitch: DEFAULT_COMMS_PITCH_HZ,
+    color: DEFAULT_COMMS_COLOR,
     speaker: 'FOX',
     baseTag: 'WINGMAN',
     baseCrit: false,
@@ -50,7 +73,13 @@ export function createComms(sound) {
     if (s.active) syncCommsTone();
   }
 
-  function pushComms(speaker, text, color = '#38d6ff', pitch = 360, duration = 4.2) {
+  function pushComms(
+    speaker,
+    text,
+    color = DEFAULT_COMMS_COLOR,
+    pitch = DEFAULT_COMMS_PITCH_HZ,
+    duration = DEFAULT_COMMS_DURATION_SEC
+  ) {
     const parsed = parseCommsSpeaker(speaker, color);
     if (s.urgentLockTimer > 0 && parsed.tone !== 'crit') return;
     Object.assign(s, {
@@ -65,7 +94,7 @@ export function createComms(sound) {
       baseTag: parsed.tag,
       baseCrit: parsed.tone === 'crit',
     });
-    if (parsed.tag === 'URGENT') s.urgentLockTimer = Math.min(duration, 3.0);
+    if (parsed.tag === 'URGENT') s.urgentLockTimer = Math.min(duration, URGENT_LOCK_MAX_SEC);
     if (commsAvatar) writeTextInPlace(commsAvatar, parsed.initial);
     if (commsSpeaker) writeTextInPlace(commsSpeaker, parsed.name);
     if (commsText) {
@@ -86,11 +115,11 @@ export function createComms(sound) {
     s.timer -= dt;
     if (s.shownChars < s.fullText.length) {
       s.charTimer += dt;
-      if (s.charTimer >= 0.026) {
+      if (s.charTimer >= TYPEWRITER_CHAR_INTERVAL_SEC) {
         s.charTimer = 0;
-        s.shownChars = Math.min(s.fullText.length, s.shownChars + 2);
+        s.shownChars = Math.min(s.fullText.length, s.shownChars + TYPEWRITER_CHARS_PER_STEP);
         if (commsText) writeTextInPlace(commsText, s.fullText.slice(0, s.shownChars));
-        if (s.shownChars % 4 === 0) sound?.playVoiceBleep?.(s.pitch);
+        if (s.shownChars % VOICE_BLEEP_CHAR_STRIDE === 0) sound?.playVoiceBleep?.(s.pitch);
         if (s.shownChars >= s.fullText.length) commsText?.classList?.remove('is-typing');
       }
     }

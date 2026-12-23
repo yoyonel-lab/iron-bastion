@@ -1,3 +1,4 @@
+// @ts-check
 import {
   spawnCorridorScenery,
   createSpeedLines,
@@ -12,8 +13,38 @@ import { getS3EnemyBakedAoMaterials } from '../entities/amazonEnemies.js';
 import { createCanyonGoliathBoss } from '../entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../entities/AmazonBoaBoss.js';
 
+/** World elevation (m) of the Sector 03 Guiana Amazon plateau/riverbed for GI probing. */
+const S3_FLOOR_Y = 14;
+/** Minimum scroll-Z (m) beyond which the S3 boss backdrop participates in static shadow bakes. */
+const S3_BACKDROP_SCROLL_MIN_Z = -265;
+
+/** Re-exported Sector 01 scenery speed-lines and G-Ring animation helpers. */
 export { createSpeedLines, getGRingMaterials, updateGRingAnimations };
 
+/**
+ * @typedef {Object} SectorEntitySpec
+ * @property {1 | 2 | 3} level Numeric sector index.
+ * @property {string} key Short sector key (`s1` | `s2` | `s3`).
+ * @property {string} owner GPU resource owner tag for scenery meshes.
+ * @property {string} scope GPU resource scope tag.
+ * @property {string} bossOwner GPU resource owner tag for the sector boss root.
+ * @property {number} floorY Base floor elevation (m) for precomputed GI sector registration.
+ * @property {boolean} lazy Whether scenery/pools may be deferred past initial boot.
+ * @property {(materials: any) => any} createBoss Factory instantiating the sector boss rig.
+ * @property {(group: any, materials: any, oceanMat?: any, gm?: any) => any} spawnScenery Factory spawning sector scenery props.
+ * @property {((gfx: any) => void) | null} hydrateTextures Optional deferred photogrammetry/texture hydration hook.
+ * @property {(textures: any) => any} getEnemyAoMaterials Returns baked-AO material slots for sector enemies.
+ * @property {(gfx: any, mats: any) => void} bindEnemyAo Binds baked AO maps onto sector enemy materials.
+ * @property {(list: any, boss?: any, oceanMat?: any) => any} buildShadowRegistration Builds `staticShadows.registerSectorCasters` payload.
+ * @property {(list: any, oceanMat?: any) => any} buildReflectionRegistration Builds `waterReflections.registerSectorProxies` payload.
+ */
+
+/**
+ * Declarative registry mapping sectors 1..3 to their boss factories, scenery spawners,
+ * baked-AO bindings, and shadow/reflection registration descriptors.
+ *
+ * @type {Readonly<Record<1 | 2 | 3, SectorEntitySpec>>}
+ */
 export const SECTOR_MANIFEST = Object.freeze({
   1: Object.freeze({
     level: 1,
@@ -57,7 +88,7 @@ export const SECTOR_MANIFEST = Object.freeze({
     owner: 'sceneryS3',
     scope: 'sector-3',
     bossOwner: 'boss3',
-    floorY: 14,
+    floorY: S3_FLOOR_Y,
     lazy: true,
     createBoss: createAmazonBoaBoss,
     spawnScenery: (group, materials, oceanMat, gm) => spawnJungleScenery(group, materials, oceanMat, gm),
@@ -73,7 +104,13 @@ export const SECTOR_MANIFEST = Object.freeze({
         level: 3,
         sceneryList: list,
         extraStaticMeshes: [
-          { root: bd, sourceVisibility: bd, phase2Only: true, includeWhenScrolling: true, scrollMinZ: -265 },
+          {
+            root: bd,
+            sourceVisibility: bd,
+            phase2Only: true,
+            includeWhenScrolling: true,
+            scrollMinZ: S3_BACKDROP_SCROLL_MIN_Z,
+          },
         ],
         skipMaterials: oceanMat ? new Set([oceanMat]) : null,
       };

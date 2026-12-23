@@ -1,3 +1,4 @@
+// @ts-check
 import {
   IBR2_MAX_IMPORT_BYTES,
   LAST_REPLAY_STORAGE_KEY,
@@ -13,27 +14,68 @@ import {
 } from '../core/replayFormat.js';
 import { summarizeTransitionAuditForMeta } from '../core/transitionContract.js';
 
+/** Re-exported `localStorage` key for the latest saved IBR2 replay. */
 export { LAST_REPLAY_STORAGE_KEY };
 
+/** Default pre-allocated SoA ring capacity (ticks; 120s at 60 Hz). */
 export const INITIAL_CAPACITY = 7200;
 
+/** Floor on initial SoA typed-array capacity (ticks). */
+const MIN_SOA_CAPACITY = 64;
+/** Canonical fixed simulation tick rate encoded in IBR2 payloads (Hz). */
+const DEFAULT_TICK_HZ = 60;
+/** Milliseconds per second conversion factor. */
+const MS_PER_SEC = 1000;
+/** GZIP header magic bytes (`0x1F 0x8B`) used to detect already-compressed local payloads. */
+const GZIP_MAGIC_B0 = 0x1f;
+const GZIP_MAGIC_B1 = 0x8b;
+
+/**
+ * Decodes a stored base64 IBR2 string strictly within `IBR2_MAX_IMPORT_BYTES`.
+ *
+ * @param {string} b64 Base64-encoded IBR2 payload.
+ * @returns {Uint8Array} Decoded binary bytes.
+ * @throws {Error} When input is missing, invalid base64, or exceeds the size limit.
+ */
 export function decodeB64Strict(b64) {
   const bytes = base64ToBytes(b64, IBR2_MAX_IMPORT_BYTES);
   if (!bytes) throw new Error('Stored IBR2 base64 payload missing or exceeds safety limit');
   return bytes;
 }
 
+/**
+ * @typedef {Object} SoaInputStore
+ * @property {(vx: number, vy: number, vb: number, vbr: number, vf: number) => void} push Appends one quantized tick sample (doubling capacity on overflow).
+ * @property {() => void} reset Resets length to 0 without deallocating typed buffers.
+ * @property {() => number} getLength Returns recorded tick count.
+ * @property {() => number} getCapacity Returns current typed-array capacity (ticks).
+ * @property {() => { totalTicks: number, sx: Int16Array, sy: Int16Array, boost: Uint8Array, brake: Uint8Array, flags: Uint16Array }} snapshotViews Returns subarray views over the recorded prefix.
+ */
+
+/**
+ * Creates a Struct-of-Arrays (SoA) typed-array store for per-tick quantized player inputs.
+ * Avoids per-tick object allocations during live recording; doubles backing buffers on growth.
+ *
+ * @param {number} [initialCap] Initial capacity in ticks (clamped to `>= 64`).
+ * @returns {SoaInputStore} SoA input buffer store.
+ */
 export function createSoaStore(initialCap = INITIAL_CAPACITY) {
-  let cap = Math.max(64, initialCap | 0);
+  let cap = Math.max(MIN_SOA_CAPACITY, initialCap | 0);
   let len = 0;
   let sx = new Int16Array(cap);
   let sy = new Int16Array(cap);
   let boost = new Uint8Array(cap);
   let brake = new Uint8Array(cap);
   let flags = new Uint16Array(cap);
+  /**
+   * @template {Int16Array | Uint8Array | Uint16Array} T
+   * @param {T} a
+   * @param {new (length: number) => T} C
+   * @returns {T}
+   */
   const grow = (a, C) => {
     const n = new C(cap);
-    n.set(a);
+    n.set(/** @type {any} */ (a));
     return n;
   };
   return {
@@ -67,6 +109,13 @@ export function createSoaStore(initialCap = INITIAL_CAPACITY) {
   };
 }
 
+/**
+ * Synchronously validates a pre-decoded IBR2 object or decodes a raw `ArrayBuffer`/view.
+ *
+ * @param {any} payload Decoded IBR2 replay object or raw uncompressed binary buffer.
+ * @returns {any} Validated decoded IBR2 payload.
+ * @throws {Error} On missing or unsupported payload.
+ */
 export function decodeSyncOrDecoded(payload) {
   if (!payload) throw new Error('Missing replay payload');
   if (payload.format === 'IBR2' && payload.sx && payload.sy && payload.flags) return payload;
@@ -74,9 +123,22 @@ export function decodeSyncOrDecoded(payload) {
   throw new Error('Unsupported replay payload (expected IBR2 decoded object or binary buffer)');
 }
 
+/**
+ * Asynchronously decompresses and decodes raw (or gzip-wrapped) IBR2 replay bytes,
+ * passing through an already-decoded IBR2 object unchanged.
+ *
+ * @param {any} bytes Raw bytes, `ArrayBuffer`, or pre-decoded IBR2 object.
+ * @returns {Promise<any>} Decoded IBR2 payload.
+ */
 export const decodeReplayBytes = async (bytes) =>
   bytes?.format === 'IBR2' && bytes.sx && bytes.sy && bytes.flags ? bytes : decompressReplayBinary(bytes);
 
+/**
+ * Builds a My Replays list summary record from a decoded local IBR2 payload.
+ *
+ * @param {any} payload Decoded IBR2 replay object.
+ * @returns {Record<string, any> | null} Summary record or `null` when empty.
+ */
 export function buildLocalSummary(payload) {
   if (!payload || (payload.totalTicks ?? 0) <= 0) return null;
   const meta = payload.meta || {};
@@ -91,7 +153,7 @@ export function buildLocalSummary(payload) {
   };
   const stats = {
     total_ticks: totalTicks,
-    duration_ms: Math.round((totalTicks * 1000) / (payload.tickHz || 60)),
+    duration_ms: Math.round((totalTicks * MS_PER_SEC) / (payload.tickHz || DEFAULT_TICK_HZ)),
     score: Number(meta.finalScore) || 0,
   };
   const ver = { outcome: String(meta.endFsm || 'LOCAL').toUpperCase(), sim_version: Number(meta.simVersion) || 1 };
@@ -102,6 +164,15 @@ export function buildLocalSummary(payload) {
   });
 }
 
+/**
+ * Packs live ship action/bank states into the 16-bit `LIVE_FLAG` bitmask for one tick.
+ *
+ * @param {Record<string, any>} state Mutable gameplay state (`fireHeld`, `rmbHeld`, `autoFire`).
+ * @param {number} rollDir Barrel roll trigger direction (`1` left, `-1` right, `0` none).
+ * @param {boolean} bombPulse Whether a Nova Bomb fired on this tick.
+ * @param {number} bank Wing bank state (`1` left, `-1` right, `0` level).
+ * @returns {number} Packed `LIVE_FLAG` bitmask.
+ */
 export function packDriverFlags(state, rollDir, bombPulse, bank) {
   let f = 0;
   if (state.fireHeld) f |= LIVE_FLAG.FIRE;
@@ -115,6 +186,13 @@ export function packDriverFlags(state, rollDir, bombPulse, bank) {
   return f;
 }
 
+/**
+ * Creates export, compression, `localStorage` persistence, and summary helpers bound to a
+ * `replayRecorder` state bag and SoA store.
+ *
+ * @param {{ r: Record<string, any>, state: Record<string, any>, sim: any, store: SoaInputStore, checkpoints: any, isReplayMode: () => boolean, hasLiveRecording: () => boolean, maybeCaptureSectorBoundary: (ticks: number) => void }} ctx Recorder internals.
+ * @returns {Record<string, any>} Replay persistence operations.
+ */
 export function createReplayPersistenceOps({
   r,
   state,
@@ -129,6 +207,7 @@ export function createReplayPersistenceOps({
     if (r.mode === 'record') maybeCaptureSectorBoundary(r.tick);
     const scp = checkpoints.exportBase64Map();
     const transitionAudit = summarizeTransitionAuditForMeta(sim?.getTransitionAudit?.() ?? null);
+    /** @type {Record<string, any>} */
     const meta = {
       ...r.recordedMeta,
       simVersion: r.recordedMeta.simVersion ?? SIM_COMPAT_VERSION,
@@ -145,7 +224,7 @@ export function createReplayPersistenceOps({
       jumpToBoss: r.jumpToBoss,
       debrisBudgetMode: r.debrisBudgetMode,
       fixedVisualStep: r.fixedVisualStep,
-      tickHz: 60,
+      tickHz: DEFAULT_TICK_HZ,
       meta,
       ...store.snapshotViews(),
     };
@@ -225,7 +304,7 @@ export function createReplayPersistenceOps({
       const dec = await decompressReplayBinary(raw);
       return {
         recording: dec,
-        compressedBytes: raw.byteLength >= 2 && raw[0] === 0x1f && raw[1] === 0x8b ? raw : null,
+        compressedBytes: raw.byteLength >= 2 && raw[0] === GZIP_MAGIC_B0 && raw[1] === GZIP_MAGIC_B1 ? raw : null,
         runId: dec?.meta?.runId || null,
       };
     } catch {

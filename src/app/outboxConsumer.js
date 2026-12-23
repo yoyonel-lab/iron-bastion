@@ -1,3 +1,4 @@
+// @ts-check
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE } from '../core/gameFsm.js';
 import { getSessionCaps } from '../core/sessionFsm.js';
@@ -6,6 +7,12 @@ import { computeMissionReport } from '../ui/statusStrings.js';
 import { createEndScreenController } from '../ui/endScreen.js';
 import { createSectorBannerController } from '../ui/sectorBanner.js';
 
+/** Default shield percentage baseline when `runStats.minShield` is absent (%). */
+const DEFAULT_MIN_SHIELD_PCT = 100;
+/** Default combo multiplier reported when HUD run metrics are unavailable. */
+const DEFAULT_BEST_COMBO = 1;
+
+/** Events permitted during attract-mode playback (visual VFX only; audio/UI/haptics suppressed). */
 const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.EXPOSURE_PULSE,
   SIM_EVENT.DESATURATE,
@@ -13,6 +20,8 @@ const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.VFX_WATER_SPLASH,
   SIM_EVENT.VFX_RING_COLLECT,
 ]);
+
+/** BGM state-sync events still processed while silently seeking a replay timeline. */
 const SILENT_SEEK_BGM_EVENTS = new Set([
   SIM_EVENT.AUDIO_RESET_BGM,
   SIM_EVENT.AUDIO_UPDATE_BGM,
@@ -26,6 +35,20 @@ function resolveUiScreens(uiScreens, doc) {
   return { endScreen: createEndScreenController(opts), sectorBanner: createSectorBannerController(opts) };
 }
 
+/**
+ * @typedef {Object} OutboxConsumer
+ * @property {(outbox: any) => void} flush Drains all pending simulation events and syncs audio speed.
+ * @property {(outbox: any) => void} flushSilentBgm Drains only BGM state-tracking events during silent replay seeks.
+ * @property {(slot: any) => void} handle Dispatches a single simulation outbox slot.
+ */
+
+/**
+ * Creates the presentation-side outbox consumer bridging pure simulation events to
+ * AudioEngine, haptics, comms, post-FX, water VFX, and mission UI screens.
+ *
+ * @param {Record<string, any>} [cfg] Consumer dependencies and event callbacks.
+ * @returns {OutboxConsumer} Outbox consumer controller.
+ */
 export function createOutboxConsumer(cfg = {}) {
   const {
     sound = null,
@@ -53,16 +76,19 @@ export function createOutboxConsumer(cfg = {}) {
       level: e.d || state?.level || 1,
       runStats: state?.runStats || null,
       runTimeSec: simNow >= tracker.startSimTime ? simNow - tracker.startSimTime : simNow,
-      bestCombo: m.bestCombo || 1,
+      bestCombo: m.bestCombo || DEFAULT_BEST_COMBO,
       shotsFired: tracker.shotsFired,
       shotsHit: tracker.shotsHit,
-      damageTaken: m.damageTaken ?? Math.max(0, 100 - (state?.runStats?.minShield ?? 100)),
+      damageTaken:
+        m.damageTaken ??
+        Math.max(0, DEFAULT_MIN_SHIELD_PCT - (state?.runStats?.minShield ?? DEFAULT_MIN_SHIELD_PCT)),
       bombsLeft: state?.bombs ?? 0,
       impactType: state?.shipDamage?.lastEvent?.impactType || null,
       phase: state?.fsm?.activePhase || state?.phase || 1,
     });
   }
 
+  /** @type {Record<number, (e: any) => void>} */
   const handlers = {
     [SIM_EVENT.HAPTIC_EXPLOSION]: () => haptics?.explosion?.(),
     [SIM_EVENT.HAPTIC_BOMB]: () => haptics?.bomb?.(),

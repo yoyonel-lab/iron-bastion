@@ -1,7 +1,41 @@
+// @ts-check
 import { CMD } from '../core/commandBus.js';
 import { GAME_STATE, forceGameState } from '../core/gameFsm.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 
+/** Default corridor fog-near distance restored on mission-select reset (m). */
+const DEFAULT_FOG_NEAR = 95;
+/** UI click tone frequency on photo-mode toggle (Hz). */
+const PHOTO_TOGGLE_CLICK_HZ = 760;
+/** UI click tone frequency on cycling photo subject (Hz). */
+const PHOTO_NEXT_CLICK_HZ = 980;
+/** UI click tone frequency on resetting photo view (Hz). */
+const PHOTO_RESET_CLICK_HZ = 820;
+
+/**
+ * @typedef {Object} AppController
+ * @property {() => void} returnToMissionSelect Aborts active run/replay/photo overlays and returns cleanly to title select.
+ * @property {(force?: boolean) => any} toggleProfiler Toggles HUD profiler and ensures lazy VRAM audit is loaded.
+ * @property {(force?: boolean) => any} toggleSettings Toggles settings panel visibility.
+ * @property {(force?: boolean) => any} togglePause Toggles pause menu visibility.
+ * @property {(force?: boolean) => boolean} toggleSt4dDebug Toggles ST4D spacetime debug overlay (lazy-loaded on enable).
+ * @property {(force?: boolean) => boolean} toggleAnalysis Toggles replay analysis overlay (lazy-loaded on enable).
+ * @property {(force?: boolean) => boolean} toggleShadowInspector Toggles F6 shadow inspector panel (lazy-loaded on enable).
+ * @property {(force?: boolean) => boolean} toggleGiInspector Toggles GI inspector panel (lazy-loaded on enable).
+ * @property {() => any} toggleBgm Toggles BGM playback and syncs UI audio pills.
+ * @property {() => any} toggleMute Toggles master mute and syncs UI audio pills.
+ * @property {() => boolean} toggleMouseAim Toggles mouse-aim steering mode and syncs input pill.
+ * @property {() => any} getAnalysisSnapshot Returns the latest analysis overlay snapshot or `null`.
+ * @property {() => any} getPauseMenu Returns the pause menu controller or `null`.
+ */
+
+/**
+ * Creates the top-level application command controller and registers all `CMD.*` handlers
+ * on `commandBus` (mission lifecycle, pause/settings, photo mode, audio, debug tools, replays).
+ *
+ * @param {Record<string, any>} cfg Application subsystem dependencies and callbacks.
+ * @returns {AppController} Application controller API.
+ */
 export function createAppController(cfg) {
   const { commandBus, state, keys, sim, world, audio, photo, uiShell } = cfg;
   const {
@@ -31,7 +65,7 @@ export function createAppController(cfg) {
     audio?.silenceEngine?.();
     gfx?.setDesaturate?.(0);
     gfx?.setExposurePulse?.(0);
-    gfx?.setFogNear?.(95);
+    gfx?.setFogNear?.(DEFAULT_FOG_NEAR);
     uiShell?.comms?.dismissComms?.();
     world?.arenas?.releaseAll?.();
     for (const b of [world?.boss, world?.canyonBoss, world?.boaBoss]) if (b?.root) b.root.visible = false;
@@ -88,6 +122,7 @@ export function createAppController(cfg) {
     state.mouseAim
   );
 
+  /** @type {Array<[number, (payload?: any) => any]>} */
   const bindings = [
     [CMD.MISSION_START, (o) => sim.startMission(o)],
     [CMD.MISSION_RETRY, () => sim.retrySector?.()],
@@ -98,7 +133,7 @@ export function createAppController(cfg) {
     [
       CMD.PHOTO_TOGGLE,
       () => {
-        audio?.playUiClick?.(760);
+        audio?.playUiClick?.(PHOTO_TOGGLE_CLICK_HZ);
         photo?.togglePhotoMode?.();
       },
     ],
@@ -106,14 +141,14 @@ export function createAppController(cfg) {
       CMD.PHOTO_NEXT_TARGET,
       () => {
         state.photoTargetIndex++;
-        audio?.playUiClick?.(980);
+        audio?.playUiClick?.(PHOTO_NEXT_CLICK_HZ);
         photo?.focusPhotoSubject?.(true);
       },
     ],
     [
       CMD.PHOTO_RESET_VIEW,
       () => {
-        audio?.playUiClick?.(820);
+        audio?.playUiClick?.(PHOTO_RESET_CLICK_HZ);
         photo?.focusPhotoSubject?.(true);
       },
     ],

@@ -1,3 +1,4 @@
+// @ts-check
 import {
   ARWING_LIVERIES,
   DEFAULT_SHIP_COLOR,
@@ -18,6 +19,8 @@ import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
 import { SHIP_HSL_SLIDERS, SHIP_ZONE_LABEL } from './settingsSchema.js';
 import { setControlPair, syncD1Sliders } from './settingsDomBuilder.js';
 
+const DEFAULT_DEADZONE_RATIO = 0.18;
+
 function parseShipHexInput(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -26,15 +29,24 @@ function parseShipHexInput(raw) {
 }
 
 function syncShipHexField(inp, upper) {
-  const hexEl = inp.id ? document.getElementById(inp.id.replace('set-', 'hex-')) : null;
+  const hexEl = /** @type {HTMLInputElement|null} */ (
+    inp.id ? document.getElementById(inp.id.replace('set-', 'hex-')) : null
+  );
   if (!hexEl || document.activeElement === hexEl) return;
   if (hexEl.value !== upper) hexEl.value = upper;
   hexEl.classList?.remove?.('is-invalid');
   hexEl.setAttribute?.('aria-invalid', 'false');
 }
 
+/**
+ * Synchronizes all ship color picker inputs, hex text fields, and screen-reader readouts from `settings`.
+ * @param {Record<string, any>} settings Active settings object.
+ * @returns {void}
+ */
 export function syncShipColorControls(settings) {
-  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+  for (const inp of /** @type {Iterable<HTMLInputElement>} */ (
+    document.querySelectorAll('input[data-ship-color]')
+  )) {
     const hex = settings[inp.dataset.shipColor];
     if (typeof hex !== 'string') continue;
     if (inp.value.toLowerCase() !== hex.toLowerCase()) inp.value = hex;
@@ -52,7 +64,9 @@ function createShipColorEditor(settingsStore, say) {
   const hsl = { h: 0, s: 0, l: 50 };
 
   function syncChipStates() {
-    for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+    for (const inp of /** @type {Iterable<HTMLInputElement>} */ (
+      document.querySelectorAll('input[data-ship-color]')
+    )) {
       const on = open && inp.dataset.shipColor === activeKey;
       inp.dataset.hslActive = String(on);
       inp.closest?.('.color-chip')?.classList?.toggle?.('is-editing', on);
@@ -84,7 +98,9 @@ function createShipColorEditor(settingsStore, say) {
     for (const [ch, , , , , unit] of SHIP_HSL_SLIDERS) {
       setControlPair(`set-ship-hsl-${ch}`, `val-ship-hsl-${ch}`, hsl[ch], `${hsl[ch]}${unit}`, true);
     }
-    for (const btn of document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')) {
+    for (const btn of /** @type {Iterable<HTMLElement>} */ (
+      document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')
+    )) {
       const match = btn.dataset.shipSwatch?.toLowerCase() === hex;
       btn.classList?.toggle?.('on', match);
       btn.setAttribute?.('aria-pressed', String(match));
@@ -130,13 +146,15 @@ function createShipColorEditor(settingsStore, say) {
   for (const [ch, lbl, , , , unit] of SHIP_HSL_SLIDERS) {
     document.getElementById(`set-ship-hsl-${ch}`)?.addEventListener('input', (e) => {
       if (!open || !activeKey) return;
-      hsl[ch] = Math.round(Number.parseFloat(e.target.value) || 0);
+      hsl[ch] = Math.round(Number.parseFloat(/** @type {HTMLInputElement} */ (e.target).value) || 0);
       const hex = hslToHex(hsl.h, hsl.s, hsl.l);
       settingsStore.patch({ [activeKey]: hex }, { markShipCustom: true });
       say(`${SHIP_ZONE_LABEL[activeKey] || activeKey} ${lbl}`, `${hsl[ch]}${unit} (${hex.toUpperCase()})`);
     });
   }
-  for (const btn of document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (
+    document.querySelectorAll('.ship-hsl-swatch[data-ship-swatch]')
+  )) {
     btn.addEventListener('click', () => {
       if (!open || !activeKey) return;
       const hex = normalizeHexColor(btn.dataset.shipSwatch, null);
@@ -155,7 +173,9 @@ function createShipColorEditor(settingsStore, say) {
 }
 
 function bindShipHexInputs(settingsStore, say) {
-  for (const inp of document.querySelectorAll('input[data-ship-hex]')) {
+  for (const inp of /** @type {Iterable<HTMLInputElement>} */ (
+    document.querySelectorAll('input[data-ship-hex]')
+  )) {
     const key = inp.dataset.shipHex;
     const label = inp.getAttribute?.('aria-label') || key;
     const setInvalid = (bad) => {
@@ -191,15 +211,23 @@ function bindShipHexInputs(settingsStore, say) {
   }
 }
 
+/**
+ * Binds Arwing livery presets, color inputs, hex text fields, and the accessible HSL color editor.
+ * @param {any} settingsStore Reactive settings store.
+ * @param {(label: string, value: string) => void} say Screen-reader announcement helper.
+ * @returns {ReturnType<typeof createShipColorEditor>} HSL color editor handle.
+ */
 export function bindShipControls(settingsStore, say) {
   const shipColorEditor = createShipColorEditor(settingsStore, say);
-  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.livery-btn[data-livery]'))) {
     btn.addEventListener('click', () => {
       settingsStore.applyShipLiveryPreset(btn.dataset.livery);
       say('Arwing Livery', btn.textContent?.trim() || btn.dataset.livery);
     });
   }
-  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+  for (const inp of /** @type {Iterable<HTMLInputElement>} */ (
+    document.querySelectorAll('input[data-ship-color]')
+  )) {
     const key = inp.dataset.shipColor;
     inp.addEventListener('click', (e) => {
       if (document.body?.classList?.contains?.('gamepad-nav')) {
@@ -214,17 +242,26 @@ export function bindShipControls(settingsStore, say) {
       }
     });
     inp.addEventListener('input', (e) => {
-      settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true });
+      const val = /** @type {HTMLInputElement} */ (e.target).value;
+      settingsStore.patch({ [key]: val }, { markShipCustom: true });
       if (shipColorEditor.isOpen() && shipColorEditor.getActiveKey() !== key) {
         shipColorEditor.openFor(key, inp, { focusSlider: false });
       }
-      say(inp.getAttribute?.('aria-label') || key, String(e.target.value).toUpperCase());
+      say(inp.getAttribute?.('aria-label') || key, String(val).toUpperCase());
     });
   }
   bindShipHexInputs(settingsStore, say);
   return shipColorEditor;
 }
 
+/**
+ * Evaluates and renders the GPU hardware profile recommendation banner in Settings -> Graphics.
+ * @param {Record<string, any>} settings Current settings object.
+ * @param {any} gpuProfile Detected GPU profile object or `null`.
+ * @param {number|null} effectiveMsaa Active WebGL2 MSAA sample count.
+ * @param {string} bloomMode Active bloom mode description.
+ * @returns {ReturnType<typeof evaluateGpuSettingsAdvice>}
+ */
 export function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
   const advice = evaluateGpuSettingsAdvice(settings, gpuProfile, { effectiveMsaa, bloomMode });
   const banner = document.getElementById('gpu-profile-banner');
@@ -280,6 +317,12 @@ function syncRemapButton(btn, bindings, conflicts, capturingAction, isAzerty) {
   btn.title = peerNames ? `Conflict with ${peerNames}` : `Remap ${spec.label}`;
 }
 
+/**
+ * Creates the interactive keyboard remapping & conflict-detection controller in Settings -> Controls.
+ * @param {any} settingsStore Reactive settings store.
+ * @param {{ announce?: (text: string) => boolean }|null} [announcer] Optional screen-reader live announcer.
+ * @returns {{ syncUI: (settings?: Record<string, any>) => void, cancelKeyCapture: () => boolean, handleCaptureKeydown: (e: KeyboardEvent) => boolean, isCapturingKey: () => boolean }}
+ */
 export function createKeyRemapController(settingsStore, announcer) {
   let capturingAction = null;
   let isAzerty = isAzertyLocale(globalThis.navigator);
@@ -303,11 +346,13 @@ export function createKeyRemapController(settingsStore, announcer) {
     }
     const resetBtn = document.getElementById('btn-reset-keybindings');
     resetBtn?.classList?.toggle?.('cy', !isDefaultKeyBindings(bindings));
-    for (const btn of document.querySelectorAll('.remap-btn[data-remap-action]'))
+    for (const btn of /** @type {Iterable<HTMLElement>} */ (
+      document.querySelectorAll('.remap-btn[data-remap-action]')
+    ))
       syncRemapButton(btn, bindings, conflicts, capturingAction, isAzerty);
     const dzSvg = document.getElementById('pad-svg-dz-label');
     if (dzSvg)
-      dzSvg.textContent = `Flight Steer (DZ ${Math.round((settings?.gamepadStickDeadzone ?? 0.18) * 100)}%)`;
+      dzSvg.textContent = `Flight Steer (DZ ${Math.round((settings?.gamepadStickDeadzone ?? DEFAULT_DEADZONE_RATIO) * 100)}%)`;
   }
 
   function cancelKeyCapture() {
@@ -367,7 +412,9 @@ export function createKeyRemapController(settingsStore, announcer) {
     return true;
   }
 
-  for (const btn of document.querySelectorAll('.remap-btn[data-remap-action]')) {
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (
+    document.querySelectorAll('.remap-btn[data-remap-action]')
+  )) {
     btn.addEventListener('click', () => startCapture(btn.dataset.remapAction));
   }
   document.getElementById('btn-reset-keybindings')?.addEventListener('click', () => {

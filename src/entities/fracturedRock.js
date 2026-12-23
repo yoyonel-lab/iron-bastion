@@ -1,9 +1,65 @@
+// @ts-check
 import * as THREE from 'three';
 import { mergeStaticGeometry } from './loft.js';
 
+/**
+ * @typedef {Object} MonolithRingSpec
+ * @property {number} t Normalized height fraction `[0, 1]`.
+ * @property {number} tier Discrete strata tier index.
+ * @property {number} sx Local X radius scale.
+ * @property {number} sz Local Z radius scale.
+ * @property {number} [cx=0] Center X offset factor relative to `rBot`.
+ * @property {number} [cz=0] Center Z offset factor relative to `rBot`.
+ * @property {number} [twist=0] Angular twist offset (rad).
+ *
+ * @typedef {Object} FracturedMonolithOptions
+ * @property {number} rBot Base radius (m).
+ * @property {number} h Total monolith height (m).
+ * @property {number} radSegs Radial segment count around perimeter.
+ * @property {MonolithRingSpec[]} rings Bottom-to-top ring profiles.
+ * @property {number} seed Deterministic pseudo-random seed.
+ * @property {number} [planeCount=5] Number of planar fracture cleavage cuts.
+ * @property {number} [crackCount=2] Number of vertical crack grooves.
+ * @property {number} [dipX=0.11] Strata dip slope along X.
+ * @property {number} [dipZ=-0.07] Strata dip slope along Z.
+ * @property {number} [tiltX=0.09] Top cap bevel slope along X.
+ * @property {number} [tiltZ=-0.05] Top cap bevel slope along Z.
+ * @property {number} [baseY=-1.2] Base skirt Y coordinate (m).
+ * @property {number} [tierShiftAmp=0.16] Per-tier cleavage plane shift amplitude.
+ * @property {number} [jitAmpScale=0.28] Intermediate ring vertical jitter amplitude (m).
+ *
+ * @typedef {Object} ClusterPartSpec
+ * @property {number} rScale Base radius multiplier relative to cluster `w`.
+ * @property {number} hScale Height multiplier relative to cluster `h`.
+ * @property {number} radSegs Radial segment count.
+ * @property {MonolithRingSpec[]} rings Ring profile array.
+ * @property {number} [planes] Fracture plane count override.
+ * @property {number} [cracks] Crack groove count override.
+ * @property {number} [dipX]
+ * @property {number} [dipZ]
+ * @property {number} [tiltX]
+ * @property {number} [tiltZ]
+ * @property {number} [baseY]
+ * @property {number} [tierShiftAmp]
+ * @property {number} [jitAmpScale]
+ * @property {number} ox Normalized X offset relative to `w`.
+ * @property {number} [oy=0] Normalized Y offset relative to `h`.
+ * @property {number} oz Normalized Z offset relative to `w`.
+ * @property {number} [rotX=0] Euler X rotation (rad).
+ * @property {number} [rotY=0] Euler Y rotation (rad).
+ * @property {number} [rotZ=0] Euler Z rotation (rad).
+ */
+
 const TAU = Math.PI * 2;
+const HASH_MOD_SCALE = 43758.5453;
+const DEFAULT_BASE_Y = -1.2;
+const DEFAULT_CREASE_DEG = 32;
+const VERTEX_WELD_QUANT = 200;
+const FRACTURE_MAX_RADIUS = 1.4;
+const FRACTURE_MIN_COS = 0.22;
+
 const fracHash = (x) => {
-  const s = Math.sin(x * 127.1 + 311.7) * 43758.5453;
+  const s = Math.sin(x * 127.1 + 311.7) * HASH_MOD_SCALE;
   return s - Math.floor(s);
 };
 const wrapAngleDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
@@ -27,13 +83,13 @@ function buildFractureProfile(seed, planeCount = 5, crackCount = 2) {
 }
 
 function evalFracturedRadius(ang, profile, tierIdx, seed, tierShiftAmp = 0.16) {
-  let r = 1.4;
+  let r = FRACTURE_MAX_RADIUS;
   const planes = profile.planes;
   for (let k = 0; k < planes.length; k++) {
     const p = planes[k];
     const shift = (fracHash(seed * 5.1 + tierIdx * 17.3 + k * 3.7) - 0.5) * tierShiftAmp;
     const c = Math.cos(ang - p.ang);
-    if (c > 0.22) r = Math.min(r, (p.dist + shift) / c);
+    if (c > FRACTURE_MIN_COS) r = Math.min(r, (p.dist + shift) / c);
   }
   r = Math.max(0.5, Math.min(1.2, r));
   for (let i = 0; i < profile.cracks.length; i++) {
@@ -79,6 +135,11 @@ function pushMonolithCaps(pos, uvs, idx, rings, rBot, radSegs, h, baseY, slopeX,
   }
 }
 
+/**
+ * Builds a closed, indexed fractured rock monolith geometry with planar cleavage cuts and strata dip.
+ * @param {FracturedMonolithOptions} opts
+ * @returns {THREE.BufferGeometry}
+ */
 export function buildFracturedMonolith({
   rBot,
   h,
@@ -91,7 +152,7 @@ export function buildFracturedMonolith({
   dipZ = -0.07,
   tiltX = 0.09,
   tiltZ = -0.05,
-  baseY = -1.2,
+  baseY = DEFAULT_BASE_Y,
   tierShiftAmp = 0.16,
   jitAmpScale = 0.28,
 }) {
@@ -129,7 +190,7 @@ export function buildFracturedMonolith({
 }
 
 const vertexBucketKey = (pos, vi) =>
-  `${Math.round(pos.getX(vi) * 200)},${Math.round(pos.getY(vi) * 200)},${Math.round(pos.getZ(vi) * 200)}`;
+  `${Math.round(pos.getX(vi) * VERTEX_WELD_QUANT)},${Math.round(pos.getY(vi) * VERTEX_WELD_QUANT)},${Math.round(pos.getZ(vi) * VERTEX_WELD_QUANT)}`;
 
 function collectFaceNormals(pos, triCount) {
   const faceN = new Float32Array(triCount * 3);
@@ -193,7 +254,14 @@ function writeCreasedVertexNormal(outN, vi, fx, fy, fz, cosLimit, faceN, faceW, 
   outN[vi * 3 + 2] = sz / nLen;
 }
 
-export function computeCreasedNormals(geo, creaseDeg = 32) {
+/**
+ * Recomputes area-weighted creased vertex normals on a non-indexed triangle soup `BufferGeometry`.
+ * Faces within `creaseDeg` degrees are smoothed; sharper edges remain hard-faceted.
+ * @param {THREE.BufferGeometry} geo Non-indexed geometry (mutated in place).
+ * @param {number} [creaseDeg=32] Maximum dihedral angle (deg) smoothed across shared vertices.
+ * @returns {THREE.BufferGeometry}
+ */
+export function computeCreasedNormals(geo, creaseDeg = DEFAULT_CREASE_DEG) {
   const pos = geo.attributes.position;
   const vCount = pos.count;
   const triCount = Math.floor(vCount / 3);
@@ -214,7 +282,17 @@ export function computeCreasedNormals(geo, creaseDeg = 32) {
   return geo;
 }
 
-export function buildClusterGeometry(parts, w, h, seed, baseY = -1.2) {
+/**
+ * Builds and merges a multi-monolith rock cluster geometry and disposes intermediate parts.
+ * @param {ClusterPartSpec[]} parts Sub-monolith specs.
+ * @param {number} w Reference horizontal cluster width (m).
+ * @param {number} h Reference cluster height (m).
+ * @param {number} seed Base deterministic seed.
+ * @param {number} [baseY=-1.2] Default skirt base Y coordinate (m).
+ * @returns {THREE.BufferGeometry} Merged non-indexed geometry.
+ */
+export function buildClusterGeometry(parts, w, h, seed, baseY = DEFAULT_BASE_Y) {
+  /** @type {import('./loft.js').StaticPartEntry[]} */
   const entries = [];
   const rawGeos = [];
   for (let i = 0; i < parts.length; i++) {

@@ -1,3 +1,4 @@
+// @ts-check
 import { CMD } from '../core/commandBus.js';
 import { DEFAULT_KEY_BINDINGS } from '../core/keyBindings.js';
 import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
@@ -6,7 +7,21 @@ import { hasSavedLocalReplay } from '../core/replayFormat.js';
 import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
+/** @type {Record<number, string>} */
 const SECTOR_TITLES = { 1: 'THE CORRIDOR', 2: 'RED CANYON', 3: 'GUIANA AMAZON' };
+
+/**
+ * @typedef {object} StartProgressLastRun
+ * @property {string} outcome
+ * @property {number} level
+ * @property {number} score
+ */
+
+/**
+ * @typedef {object} StartProgress
+ * @property {StartProgressLastRun|null} lastRun
+ * @property {number[]} clearedSectors
+ */
 const parseSegs = (s) =>
   Object.freeze(
     s
@@ -150,6 +165,11 @@ function sanitizeProgress(raw) {
   return { lastRun, clearedSectors };
 }
 
+/**
+ * Loads and sanitizes persistent mission progress from `localStorage` (fails soft on corrupt JSON or unavailable storage).
+ * @param {Storage} [storage=globalThis.localStorage] Storage backend.
+ * @returns {StartProgress}
+ */
 export function loadStartProgress(storage = globalThis.localStorage) {
   try {
     const raw = storage?.getItem?.(STORAGE_KEY);
@@ -159,6 +179,12 @@ export function loadStartProgress(storage = globalThis.localStorage) {
   }
 }
 
+/**
+ * Sanitizes and persists mission progress to `localStorage`.
+ * @param {Partial<StartProgress>|null|undefined} progress Progress object to persist.
+ * @param {Storage} [storage=globalThis.localStorage] Storage backend.
+ * @returns {StartProgress} Sanitized progress object.
+ */
 export function saveStartProgress(progress, storage = globalThis.localStorage) {
   const clean = sanitizeProgress(progress);
   try {
@@ -167,6 +193,11 @@ export function saveStartProgress(progress, storage = globalThis.localStorage) {
   return clean;
 }
 
+/**
+ * Formats the Start Screen `#last-run-note` status line from the most recent sortie summary.
+ * @param {StartProgressLastRun|null|undefined} lastRun Last run summary.
+ * @returns {string}
+ */
 export function formatLastRunNote(lastRun) {
   if (!lastRun) return 'READY FOR SORTIE · SECTOR 01 CORRIDOR';
   if (lastRun.outcome === 'defeat')
@@ -174,6 +205,11 @@ export function formatLastRunNote(lastRun) {
   return `LAST RUN — SECTOR 0${lastRun.level} CLEARED · SCORE ${String(Math.max(0, Math.floor(lastRun.score || 0))).padStart(6, '0')}`;
 }
 
+/**
+ * Picks the lowest uncleared sector (`1..3`), defaulting to `1` once all sectors are cleared.
+ * @param {number[]|null|undefined} clearedSectors Cleared sector numbers.
+ * @returns {number} Recommended sector level (`1..3`).
+ */
 export function resolveRecommendedSector(clearedSectors) {
   const cleared = new Set(clearedSectors || []);
   return [1, 2, 3].find((lvl) => !cleared.has(lvl)) ?? 1;
@@ -202,6 +238,13 @@ function renderRichSegments(doc, container, segments) {
   container.textContent = segments.map(([, text]) => text).join('');
 }
 
+/**
+ * Updates Start Screen `<kbd>` keycap badges for steer, fire, roll, boost, nova, and photo bindings.
+ * @param {Document} doc DOM document.
+ * @param {boolean} isAzerty Whether AZERTY labels should be rendered.
+ * @param {typeof DEFAULT_KEY_BINDINGS} [keyBindings=DEFAULT_KEY_BINDINGS] Active key binding map.
+ * @returns {void}
+ */
 export function applyStartKeycaps(doc, isAzerty, keyBindings = DEFAULT_KEY_BINDINGS) {
   const b = buildControlKeyBadges(keyBindings, isAzerty);
   setKbdGroup(doc, 'bf-steer-keys', b.steer);
@@ -212,6 +255,24 @@ export function applyStartKeycaps(doc, isAzerty, keyBindings = DEFAULT_KEY_BINDI
   setKbdGroup(doc, 'bf-photo-keys', b.photoStart);
 }
 
+/**
+ * Screen 01 — Start Screen briefing, audio/input chips, mission progress & 2D keyboard/gamepad navigation controller.
+ * @param {object} [opts] Controller dependencies.
+ * @param {Document} [opts.doc=globalThis.document] DOM document.
+ * @param {Window} [opts.win=globalThis.window] Window host.
+ * @param {Navigator} [opts.nav=globalThis.navigator] Navigator host.
+ * @param {Storage} [opts.storage=globalThis.localStorage] Progress/replay storage.
+ * @param {any} [opts.state=null] Mutable app state.
+ * @param {any} [opts.sound=null] Audio controller.
+ * @param {any} [opts.ui=null] UI shell / modal fallback.
+ * @param {any} [opts.commandBus=null] Command dispatcher.
+ * @param {() => boolean} [opts.isTouchEnabled] Touch mode predicate.
+ * @param {() => boolean} [opts.isGamepadActive] Gamepad active predicate.
+ * @param {() => string} [opts.getGamepadFamily] Gamepad family getter.
+ * @param {() => boolean} [opts.getGamepadGeneric] Generic USB adapter predicate.
+ * @param {() => boolean} [opts.hasSavedReplay] Saved local replay predicate.
+ * @returns {object} Start Screen controller API.
+ */
 export function createStartScreenController({
   doc = globalThis.document,
   win = globalThis.window,
@@ -354,7 +415,12 @@ export function createStartScreenController({
     selectBriefingTarget(selectedBriefId);
   }
 
-  function recordMissionEnd({ victory, level = 1, score = 0 } = {}) {
+  /**
+   * Records mission outcome into persistent progress and refreshes Start Screen badges.
+   * @param {{ victory?: boolean, level?: number, score?: number }} [opts={}] Mission end summary.
+   * @returns {StartProgress}
+   */
+  function recordMissionEnd({ victory = false, level = 1, score = 0 } = {}) {
     const lvl = level === 2 || level === 3 ? level : 1;
     const cleared = new Set(progress.clearedSectors);
     if (victory) cleared.add(lvl);
@@ -367,7 +433,7 @@ export function createStartScreenController({
   }
 
   function activateFocusedStart() {
-    const active = doc?.activeElement;
+    const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
     if (!active || !START_ALL_IDS.includes(active.id) || typeof active.click !== 'function') return false;
     active.click();
     return true;

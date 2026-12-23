@@ -1,6 +1,14 @@
-/** Throttled aria-live="polite" announcer shared by Settings Panel & Replay Popover. */
+// @ts-check
+/** Throttled `aria-live="polite"` announcer shared by Settings Panel & Replay Popover. */
 
 const DEFAULT_MIN_INTERVAL_MS = 200;
+
+/**
+ * @typedef {object} LiveAnnouncer
+ * @property {HTMLElement|null} element Screen-reader live region node.
+ * @property {(rawText: string) => boolean} announce Flushes immediately if outside throttle window, else coalesces latest text.
+ * @property {() => void} dispose Clears any pending scheduled flush timer.
+ */
 
 function ensureLiveNode(doc, id, host) {
   let el = id && typeof doc?.getElementById === 'function' ? doc.getElementById(id) : null;
@@ -21,6 +29,18 @@ function ensureLiveNode(doc, id, host) {
   return el;
 }
 
+/**
+ * Creates or reuses an `aria-live="polite"` status node with leading+trailing throttle semantics.
+ * @param {Document} [doc=globalThis.document] DOM document used to locate/create the live region.
+ * @param {object} [opts] Configuration options.
+ * @param {string} [opts.id='ui-live-announcer'] Element id for the live region.
+ * @param {Element|null} [opts.host=null] Optional parent element; defaults to `doc.body`.
+ * @param {number} [opts.minIntervalMs=200] Minimum interval (ms) between consecutive screen-reader commits.
+ * @param {() => number} [opts.now] Clock source in milliseconds.
+ * @param {(fn: () => void, ms: number) => any} [opts.schedule] Timer scheduler.
+ * @param {(handle: any) => void} [opts.clear] Timer canceller.
+ * @returns {LiveAnnouncer}
+ */
 export function createLiveAnnouncer(
   doc = globalThis.document,
   {
