@@ -3423,7 +3423,7 @@
       "zeroVolumeShells": 0,
       "selfIntersectingPairs": 0
     },
-    "s1_radar::radarBastionMat": {
+    "s1_radar::bastion_hull:radarBastionMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
       "boundaryEdges": 0,
@@ -3435,7 +3435,7 @@
       "zeroVolumeShells": 0,
       "selfIntersectingPairs": 16
     },
-    "s1_radar::radomeMat": {
+    "s1_radar::bastion_radome:radomeMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
       "boundaryEdges": 0,
@@ -3447,7 +3447,7 @@
       "zeroVolumeShells": 0,
       "selfIntersectingPairs": 0
     },
-    "s1_radar::oilRigMat": {
+    "s1_radar::bastion_dish:oilRigMat": {
       "assetClass": "STRICT_CLOSED_2_MANIFOLD",
       "degenerateTris": 0,
       "boundaryEdges": 0,
