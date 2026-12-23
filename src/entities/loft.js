@@ -302,8 +302,19 @@ export const freezeStaticMatrices = (root, animated = []) => {
   for (const ch of root.children) if (!skip.has(ch)) freezeOne(ch);
   return root;
 };
+/** Canonical transparent render-order slots: distant backdrops (-3..-1) < entity/water VFX (0..10) < additive energy FX (11..13). */
+export const RENDER_ORDER = Object.freeze({
+  GORGE_BACKDROP: -3,
+  WATERFALL_CHUTES: -2,
+  WATERFALL_MIST: -1,
+  ADDITIVE_ENERGY_FX: 11,
+});
+
 export function addPart(parent, geo, mat, pos, rot, scale) {
   const m = new THREE.Mesh(geo, mat);
+  if (mat?.transparent && mat.blending === THREE.AdditiveBlending && mat.depthWrite === false) {
+    m.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
+  }
   if (pos) m.position.set(...pos);
   if (rot) m.rotation.set(...rot);
   if (scale) m.scale.set(...scale);

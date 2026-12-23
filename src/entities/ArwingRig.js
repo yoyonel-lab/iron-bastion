@@ -8,6 +8,7 @@ import {
   addGroup,
   mkShaderMat,
   disposeAll,
+  RENDER_ORDER,
   U,
   cyl,
   ico,
@@ -122,7 +123,7 @@ function buildArwingEnergyShell(rollSpinPivot, sourceMeshes, uPartHealth) {
     visible: false,
     castShadow: false,
     receiveShadow: false,
-    renderOrder: 4,
+    renderOrder: RENDER_ORDER.ADDITIVE_ENERGY_FX,
     userData: { isEnergyShell: true },
   });
   return { mesh, mat, uniforms };
