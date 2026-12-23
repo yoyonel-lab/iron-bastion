@@ -207,7 +207,7 @@ async function main() {
   const vhostPath = path.join(tmpDir, '000-default.conf');
   const portsPath = path.join(tmpDir, 'ports.conf');
   const versionPath = path.join(tmpDir, 'version.json');
-  fs.writeFileSync(vhostPath, buildApacheVhostConf({ listenAddr }));
+  fs.writeFileSync(vhostPath, buildApacheVhostConf({ listenAddr, disableCache: opts.docroot === REPO_ROOT }));
   fs.writeFileSync(portsPath, buildApachePortsConf({ managedByVhost: useHostNet }));
   fs.writeFileSync(
     versionPath,

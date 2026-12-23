@@ -23,9 +23,19 @@ export function buildApachePortsConf({ listenPort = APACHE_NONROOT_PORT, managed
   return managedByVhost ? '# Managed by 000-default.conf\n' : `Listen ${listenPort}\n`;
 }
 
-export function buildApacheVhostConf({ listenAddr = null, listenPort = APACHE_NONROOT_PORT } = {}) {
+export function buildApacheVhostConf({
+  listenAddr = null,
+  listenPort = APACHE_NONROOT_PORT,
+  disableCache = false,
+} = {}) {
   const listenLine = listenAddr ? `Listen ${listenAddr}\n` : '';
   const vhostBind = listenAddr || `*:${listenPort}`;
+  const noCacheBlock = disableCache
+    ? `  <Location "/">
+    Header set Cache-Control "no-store, no-cache, must-revalidate"
+  </Location>
+`
+    : '';
   return `${listenLine}ServerName localhost
 <VirtualHost ${vhostBind}>
   DocumentRoot /var/www/html
@@ -38,7 +48,7 @@ export function buildApacheVhostConf({ listenAddr = null, listenPort = APACHE_NO
     AllowOverride All
     Require all granted
   </Directory>
-</VirtualHost>
+${noCacheBlock}</VirtualHost>
 `;
 }
 

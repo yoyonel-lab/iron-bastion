@@ -58,7 +58,12 @@ test('docker_apache: exec args, ports.conf and vhost.conf stay non-root', () => 
   assert.equal(buildApachePortsConf(), `Listen ${APACHE_NONROOT_PORT}\n`);
   assert.match(buildApachePortsConf({ managedByVhost: true }), /^# Managed by 000-default\.conf/);
   assert.match(buildApacheVhostConf(), new RegExp(`<VirtualHost \\*:${APACHE_NONROOT_PORT}>`));
+  assert.doesNotMatch(buildApacheVhostConf(), /<Location "\/">/);
   assert.match(buildApacheVhostConf({ listenAddr: '127.0.0.1:8088' }), /^Listen 127\.0\.0\.1:8088\n/);
+  assert.match(
+    buildApacheVhostConf({ disableCache: true }),
+    /<Location "\/">\n\s+Header set Cache-Control "no-store, no-cache, must-revalidate"/
+  );
 });
 
 test('check_docker_nonroot static guardrail passes on entire repo', () => {
