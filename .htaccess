@@ -7,6 +7,7 @@ AddType application/javascript .js .mjs
 AddType text/css .css
 AddType application/json .json
 AddType application/octet-stream .bin .ibr2 .ibtx
+AddType model/gltf-binary .glb
 AddType audio/midi .mid
 AddType application/wasm .wasm
 
@@ -45,7 +46,7 @@ RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history|coherence-history)\
 RewriteCond %{HTTP:Accept-Encoding} br [NC]
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME}.br -f
-RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
+RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|glb|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
 
 # o2switch-PowerBoost-v3 edge proxy strips Accept-Encoding before Apache/LiteSpeed (%{HTTP:Accept-Encoding} is empty),
 # causing .bin/.mid to be served uncompressed and .js/.css to be re-compressed at Brotli-4 (~+50% wire).
@@ -55,13 +56,13 @@ RewriteCond %{HTTPS}:%{HTTP:Accept-Encoding}:%{HTTP:Sec-Fetch-Dest} ^on::.+$ [NC
 RewriteCond %{HTTPS}:%{HTTP:Accept-Encoding}:%{HTTP:User-Agent} ^on::.*Mozilla/ [NC]
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME}.br -f
-RewriteRule ^(.+\.(?:js|mjs|css|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
+RewriteRule ^(.+\.(?:js|mjs|css|bin|glb|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
 
 # Fallback: pre-compressed Gzip (.gz) static assets
 RewriteCond %{HTTP:Accept-Encoding} gzip
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME}.gz -f
-RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|svg|mid))$ $1.gz [L,E=no-gzip:1,E=no-brotli:1]
+RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|glb|svg|mid))$ $1.gz [L,E=no-gzip:1,E=no-brotli:1]
 
 # Extensionless HTML routes (e.g. /bgm -> /bgm.html)
 RewriteCond %{REQUEST_FILENAME} !-f
@@ -87,6 +88,9 @@ RewriteRule ^(.+?)/?$ $1.html [L]
 </FilesMatch>
 <FilesMatch "\.bin\.(br|gz)$">
   ForceType application/octet-stream
+</FilesMatch>
+<FilesMatch "\.glb\.(br|gz)$">
+  ForceType model/gltf-binary
 </FilesMatch>
 <FilesMatch "\.svg\.(br|gz)$">
   ForceType image/svg+xml

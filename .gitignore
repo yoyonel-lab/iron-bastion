@@ -14,6 +14,8 @@ repomix-*.md
 artifacts/
 .telemetry/
 .cache/studio/
+*.blend1
+*.blend2
 /version.json
 __pycache__/
 *.pyc

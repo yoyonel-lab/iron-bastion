@@ -48,6 +48,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/replaySession.js',
     'src/app/sessionTelemetry.js',
     'src/app/studioLiveBridge.js',
+    'src/entities/meshOverrideLoader.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),

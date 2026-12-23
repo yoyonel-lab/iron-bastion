@@ -190,7 +190,8 @@ export function createStudioBridgeServer({
   repoRoot = REPO_ROOT,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
-  fs.mkdirSync(cacheDir, { recursive: true });
+  const liveDir = path.join(cacheDir, 'live');
+  fs.mkdirSync(liveDir, { recursive: true });
 
   const clients = new Set();
   const state = {
@@ -302,6 +303,30 @@ export function createStudioBridgeServer({
           lastSnapshot: state.lastSnapshot,
         })
       );
+      return;
+    }
+    if (urlPath.startsWith('/live/')) {
+      const origin = req.headers.origin;
+      if (origin && !isAllowedWsOrigin(origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'forbidden_origin' }));
+        return;
+      }
+      const corsHeaders = origin ? { 'Access-Control-Allow-Origin': String(origin), Vary: 'Origin' } : {};
+      const name = path.basename(urlPath.slice('/live/'.length));
+      const filePath = path.join(liveDir, name);
+      if (!/^[a-zA-Z0-9._-]+\.(?:glb|json)$/.test(name) || !fs.existsSync(filePath)) {
+        res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+        res.end(JSON.stringify({ error: 'live_asset_not_found' }));
+        return;
+      }
+      const ctype = name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json';
+      res.writeHead(200, {
+        'Content-Type': ctype,
+        'Cache-Control': 'no-store',
+        ...corsHeaders,
+      });
+      res.end(fs.readFileSync(filePath));
       return;
     }
     res.writeHead(404, { 'Content-Type': 'application/json' });

@@ -347,10 +347,13 @@ export function createRadarBastion(m) {
   const lod0Root = addGroup(g);
   const hullMat = m.radarBastionMat || m.oilRigMat || m.reliefArmorMat;
   const radomeMat = m.radomeMat || hullMat;
-  tagSceneryAoMesh(addPart(lod0Root, geos.hullGeo, hullMat), 's1_radar_bastion');
-  tagSceneryAoMesh(addPart(lod0Root, geos.radomeGeo, radomeMat), 's1_radar_bastion');
+  const hullMesh = tagSceneryAoMesh(addPart(lod0Root, geos.hullGeo, hullMat), 's1_radar_bastion');
+  hullMesh.name = 'bastion_hull';
+  const radomeMesh = tagSceneryAoMesh(addPart(lod0Root, geos.radomeGeo, radomeMat), 's1_radar_bastion');
+  radomeMesh.name = 'bastion_radome';
   const radarDish = addGroup(lod0Root, geos.dishPos);
-  freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
+  const dishMesh = freezeOne(addPart(radarDish, geos.radarDishGeo, m.oilRigMat || hullMat));
+  dishMesh.name = 'bastion_dish';
   addPart(lod0Root, geos.collarsGeo, m.foamCollarMat);
   freezeStaticMatrices(lod0Root, [radarDish]);
   freezeOne(lod0Root);

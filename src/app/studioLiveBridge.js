@@ -240,6 +240,25 @@ export function createStudioLiveBridge({
       }
       return;
     }
+    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && msg.payload?.entityId && msg.payload?.url) {
+      const entityId = String(msg.payload.entityId);
+      const glbUrl = String(msg.payload.url);
+      import('../entities/meshOverrideLoader.js')
+        .then(async ({ collectEntityMeshTargets, loadAndApplyGlbOverride }) => {
+          const targets = collectEntityMeshTargets(api, entityId);
+          const result = await loadAndApplyGlbOverride(glbUrl, targets);
+          api?.getLoopRef?.()?.requestPausedRender?.();
+          send(STUDIO_MSG_TYPE.ACK, { entityId, ...result }, msg.id);
+        })
+        .catch((err) =>
+          send(
+            STUDIO_MSG_TYPE.ERROR,
+            { code: 'mesh_reload_failed', entityId, message: err?.message || String(err) },
+            msg.id
+          )
+        );
+      return;
+    }
     onPatch?.(msg);
   };
 
@@ -265,8 +284,8 @@ export function createStudioLiveBridge({
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
       send(STUDIO_MSG_TYPE.HELLO, {
-        clientVersion: 'phase0',
-        capabilities: ['camera.sync', 'state.snapshot', 'ping'],
+        clientVersion: 'phase05',
+        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload'],
       });
       pushSnapshot();
     };
