@@ -4,9 +4,12 @@
  *
  * Zero Three.js runtime dependency (accepts BufferGeometry-like objects or `{ positions, indices }`).
  * Pipeline:
- *   - Stage 0 O(V + F): integer spatial vertex welding + degenerate triangle sanitation
+ *   - Stage 0 O(V + F): integer cell vertex welding (`round(coord / eps)`) + degenerate triangle sanitation
+ *                       Note: cell-grid quantization welds exact duplicates (e.g. creased normals / UV seams)
+ *                       deterministically; real merge distance lies in `[0, sqrt(3) * eps]` depending on cell offset.
  *   - Stage 1 O(F): half-edge manifold audit (boundary loops dM, non-manifold edges, 1-ring pinch vertices,
- *                   winding conflicts, edge-connected shells, Euler chi, genus g, signed volume V_signed)
+ *                   winding conflicts [note: deg>=3 edges inevitably induce >=1 conflict by pigeonhole],
+ *                   edge-connected shells, Euler chi, genus g, signed volume V_signed)
  *   - Stage 2 O(F log F): delegated to `./meshSelfIntersection.js` (dual-tree BVH tri-tri intersection)
  */
 import { detectSelfIntersections } from './meshSelfIntersection.js';
@@ -32,6 +35,12 @@ function extractMeshArrays(input) {
   return { positions, indices, rawVertices, rawTris };
 }
 
+/**
+ * Integer-cell spatial welding (`round(coord / epsilon)`):
+ * - Bit-identical duplicated vertices (creased normals, UV seams, static merges) always weld into 1 vertex.
+ * - Because welding uses a uniform cell grid rather than Euclidean radius clustering, merge distance ranges
+ *   from `0` (adjacent cells across a boundary) up to `sqrt(3) * epsilon` (cell diagonal).
+ */
 function weldVertices(positions, rawVertices, epsilon) {
   const invEps = 1 / epsilon;
   const weldMap = new Map();
@@ -228,6 +237,10 @@ function pickNextBoundaryEdge(outAdj, visited, v) {
   return -1;
 }
 
+/**
+ * Heuristic localization of a boundary loop starting at `startEid` (arbitrary branch choice at pinched boundary
+ * vertices; exact boundary counts rely on `boundaryEdges` / `boundaryEdgesAboveCutoff`, not loop segmentation).
+ */
 function traceBoundaryLoop(graph, outAdj, visited, startEid, weldedPos) {
   const startV = graph.edgeDirU[startEid];
   let curEid = startEid;
@@ -420,6 +433,12 @@ function stampOnce(stamp, idx, shellId) {
   return 1;
 }
 
+function recordShellVertex(vertStamp, isPinchVert, v, shellId, acc) {
+  if (!stampOnce(vertStamp, v, shellId)) return;
+  acc.vCount++;
+  if (isPinchVert[v]) acc.pinchVertices++;
+}
+
 function recordShellEdge(graph, edgeStamp, eid, shellId, acc) {
   if (!stampOnce(edgeStamp, eid, shellId)) return;
   acc.eCount++;
@@ -429,21 +448,30 @@ function recordShellEdge(graph, edgeStamp, eid, shellId, acc) {
 }
 
 function traceShell(seed, shellId, ctx) {
-  const { triA, triB, triC, weldedPos, graph, faceShell, vertStamp, edgeStamp } = ctx;
+  const { triA, triB, triC, weldedPos, graph, faceShell, vertStamp, edgeStamp, isPinchVert } = ctx;
   faceShell[seed] = shellId;
   const queue = [seed];
   const ox = weldedPos[triA[seed] * 3];
   const oy = weldedPos[triA[seed] * 3 + 1];
   const oz = weldedPos[triA[seed] * 3 + 2];
-  const acc = { vCount: 0, eCount: 0, boundaryEdges: 0, nonManifoldEdges: 0, windingConflictFaces: 0, vol6: 0 };
+  const acc = {
+    vCount: 0,
+    eCount: 0,
+    boundaryEdges: 0,
+    nonManifoldEdges: 0,
+    pinchVertices: 0,
+    windingConflictFaces: 0,
+    vol6: 0,
+  };
 
   for (let qHead = 0; qHead < queue.length; qHead++) {
     const t = queue[qHead];
     const a = triA[t];
     const b = triB[t];
     const c = triC[t];
-    acc.vCount +=
-      stampOnce(vertStamp, a, shellId) + stampOnce(vertStamp, b, shellId) + stampOnce(vertStamp, c, shellId);
+    recordShellVertex(vertStamp, isPinchVert, a, shellId, acc);
+    recordShellVertex(vertStamp, isPinchVert, b, shellId, acc);
+    recordShellVertex(vertStamp, isPinchVert, c, shellId, acc);
     acc.windingConflictFaces += graph.windingConflictTriFlags[t];
     acc.vol6 += triSignedVol6(weldedPos, a, b, c, ox, oy, oz);
     const eo = t * 3;
@@ -458,7 +486,8 @@ function traceShell(seed, shellId, ctx) {
   const euler = acc.vCount - acc.eCount + faceCount;
   const isClosed = acc.boundaryEdges === 0;
   const isClosedOrientable = isClosed && acc.nonManifoldEdges === 0 && acc.windingConflictFaces === 0;
-  const genus = isClosedOrientable && (2 - euler) % 2 === 0 && 2 - euler >= 0 ? (2 - euler) / 2 : null;
+  const isClosedManifold = isClosedOrientable && acc.pinchVertices === 0;
+  const genus = isClosedManifold && (2 - euler) % 2 === 0 && 2 - euler >= 0 ? (2 - euler) / 2 : null;
   const signedVolume = isClosed ? acc.vol6 / 6 : 0;
   return {
     queue,
@@ -469,6 +498,7 @@ function traceShell(seed, shellId, ctx) {
       faces: faceCount,
       boundaryEdges: acc.boundaryEdges,
       nonManifoldEdges: acc.nonManifoldEdges,
+      pinchVertices: acc.pinchVertices,
       euler,
       genus,
       isClosed,
@@ -479,9 +509,11 @@ function traceShell(seed, shellId, ctx) {
   };
 }
 
-function extractShells(triA, triB, triC, weldedPos, graph) {
+function extractShells(triA, triB, triC, weldedPos, graph, pinchIds) {
   const validTris = triA.length;
   const faceShell = new Int32Array(validTris).fill(-1);
+  const isPinchVert = new Uint8Array(weldedPos.length / 3);
+  for (let i = 0; i < pinchIds.length; i++) isPinchVert[pinchIds[i]] = 1;
   const ctx = {
     triA,
     triB,
@@ -491,6 +523,7 @@ function extractShells(triA, triB, triC, weldedPos, graph) {
     faceShell,
     vertStamp: new Int32Array(weldedPos.length / 3).fill(-1),
     edgeStamp: new Int32Array(graph.edgeTotal).fill(-1),
+    isPinchVert,
   };
   const shells = [];
   const invertedTriFlags = new Uint8Array(validTris);
@@ -570,6 +603,7 @@ function buildEmptyReport(
     validTris: 0,
     degenerateTris,
     edgeCount: 0,
+    groundCutoff: null,
     boundaryEdges: 0,
     boundaryEdgesAboveCutoff: 0,
     maxBoundaryY: null,
@@ -643,7 +677,7 @@ export function analyzeMeshTopology(
   const graph = buildHalfEdgeGraph(s.triA, s.triB, s.triC, w.weldedVertexCount);
   const boundary = extractBoundaryLoops(graph, w.weldedPos, groundCutoff);
   const { pinchIds, usedVertices } = findPinchVertices(s.triA, s.triB, s.triC, w.weldedVertexCount);
-  const shellData = extractShells(s.triA, s.triB, s.triC, w.weldedPos, graph);
+  const shellData = extractShells(s.triA, s.triB, s.triC, w.weldedPos, graph, pinchIds);
   const selfData = checkSelfIntersections
     ? detectSelfIntersections(s.triA, s.triB, s.triC, w.weldedPos, epsilon)
     : null;
@@ -662,6 +696,7 @@ export function analyzeMeshTopology(
     validTris: s.validTris,
     degenerateTris: s.degenerateTris,
     edgeCount: graph.edgeTotal,
+    groundCutoff,
     boundaryEdges: graph.boundaryEdges,
     boundaryEdgesAboveCutoff: boundary.boundaryEdgesAboveCutoff,
     maxBoundaryY: boundary.maxBoundaryY,
@@ -719,7 +754,9 @@ export function evaluateTopologyPolicy(report, { assetClass, groundCutoff = null
       [report.zeroVolumeShells > 0, `zeroVolumeShells=${report.zeroVolumeShells}`]
     );
   } else if (assetClass === TOPOLOGY_CLASS.TERRAIN_SKIRT_OPEN_BOTTOM) {
-    const above = groundCutoff !== null ? report.boundaryEdgesAboveCutoff : report.boundaryEdges;
+    const effectiveCutoff = groundCutoff !== null ? groundCutoff : (report.groundCutoff ?? null);
+    const hasMatchingCutoff = effectiveCutoff !== null && report.groundCutoff === effectiveCutoff;
+    const above = hasMatchingCutoff ? report.boundaryEdgesAboveCutoff : report.boundaryEdges;
     checks.push(
       [report.invertedShells > 0, `invertedShells=${report.invertedShells}`],
       [above > 0, `boundaryEdgesAboveCutoff=${above}`]

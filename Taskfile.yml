@@ -819,7 +819,7 @@ tasks:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, typecheck, cve, audit:visibility:check, test:unit)
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, typecheck, cve, audit:visibility:check, test:unit, audit:topology)
     cmds:
       - task: format:check
       - task: lint
@@ -828,7 +828,7 @@ tasks:
       - task: cve
       - task: audit:visibility:check
       - task: test:unit
-      - task: audit:topology:fast
+      - task: audit:topology
 
   qa:fast:
     desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, typecheck, test:unit:fast, audit:topology:fast)

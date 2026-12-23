@@ -51,9 +51,17 @@ test('2. Canonical (b) open mesh / missing face', () => {
   assert.equal(res.boundaryLoops.length, 1);
   assert.equal(res.isClosed, false);
   assert.equal(res.isWatertight, false);
-  assert.ok(typeof res.boundaryLoops[0].minY === 'number');
-  assert.ok(typeof res.boundaryLoops[0].maxY === 'number');
-  assert.ok(res.boundaryLoops[0].centroid);
+  const loop = res.boundaryLoops[0];
+  assert.equal(loop.edgeCount, 4);
+  assert.equal(loop.isClosed, true);
+  assert.ok(Math.abs(loop.minY - -1) < 1e-5);
+  assert.ok(Math.abs(loop.maxY - 1) < 1e-5);
+  assert.ok(Math.abs(loop.minZ - -1) < 1e-5 && Math.abs(loop.maxZ - -1) < 1e-5);
+  assert.ok(
+    Math.abs(loop.centroid[0]) < 1e-5 &&
+      Math.abs(loop.centroid[1]) < 1e-5 &&
+      Math.abs(loop.centroid[2] - -1) < 1e-5
+  );
 });
 
 test('3. Canonical (c) non-manifold edge (deg >= 3)', () => {
@@ -138,6 +146,8 @@ test('4. Canonical (d) pinch / bow-tie vertex', () => {
   assert.equal(res.pinchVertices, 1);
   assert.equal(res.shellCount, 2);
   assert.equal(res.isManifold, false);
+  assert.equal(res.genus, null);
+  assert.ok(res.shells.every((s) => s.genus === null && s.pinchVertices === 1));
   assert.equal(res.isWatertight, false);
 });
 
@@ -248,12 +258,31 @@ test('11. Sanitation & empty inputs', () => {
 
 test('12. Policies & simulated cliff seam regression', () => {
   const prism = new THREE.CylinderGeometry(2, 2, 4, 8, 1, true);
-  const res = analyzeMeshTopology(prism);
-  const policyPass = evaluateTopologyPolicy(res, {
+  // Open cylinder spans y in [-2, +2]: 8 boundary edges at y=-2 (base skirt) + 8 at y=+2 (visible open top).
+  const resAbove = analyzeMeshTopology(prism, { groundCutoff: -1.9 });
+  assert.equal(resAbove.boundaryEdges, 16);
+  assert.equal(resAbove.boundaryEdgesAboveCutoff, 8);
+  const policyFail = evaluateTopologyPolicy(resAbove, {
     assetClass: TOPOLOGY_CLASS.TERRAIN_SKIRT_OPEN_BOTTOM,
-    groundCutoff: -2.1,
+    groundCutoff: -1.9,
   });
-  assert.ok(typeof policyPass.topologicalPass === 'boolean');
+  assert.equal(policyFail.topologicalPass, false);
+
+  const resCleanSkirt = analyzeMeshTopology(prism, { groundCutoff: 2.1 });
+  assert.equal(resCleanSkirt.boundaryEdgesAboveCutoff, 0);
+  const policyPass = evaluateTopologyPolicy(resCleanSkirt, {
+    assetClass: TOPOLOGY_CLASS.TERRAIN_SKIRT_OPEN_BOTTOM,
+    groundCutoff: 2.1,
+  });
+  assert.equal(policyPass.topologicalPass, true);
+
+  // Guard: calling evaluateTopologyPolicy with a cutoff not computed during analyzeMeshTopology must fail conservatively.
+  const resNoCut = analyzeMeshTopology(prism);
+  const policyUncomputed = evaluateTopologyPolicy(resNoCut, {
+    assetClass: TOPOLOGY_CLASS.TERRAIN_SKIRT_OPEN_BOTTOM,
+    groundCutoff: -1.9,
+  });
+  assert.equal(policyUncomputed.topologicalPass, false);
 
   const plane = new THREE.PlaneGeometry(4, 4, 2, 2);
   const planeRes = analyzeMeshTopology(plane);

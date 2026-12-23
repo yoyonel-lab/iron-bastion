@@ -141,6 +141,8 @@ task audit:topology
 task audit:topology:fast
 CLI_ARGS="--markdown" task audit:topology
 CLI_ARGS="--write-baseline" task audit:topology
+# Note : THREE.InstancedMesh est audité sur sa géométrie prototype uniquement (placements inter-instances non expansés).
+# Note : renommer un matériau peut déplacer un mesh entre STRICT et SHEET (heuristique nom) — relancer `task audit:topology` et revoir `--write-baseline` si volontaire.
 
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop

@@ -24,6 +24,10 @@ function isEffectivelyVisible(obj, root) {
   return Boolean(obj.visible);
 }
 
+/**
+ * Extracts mesh geometry in world space (accounting for negative-determinant mirrors).
+ * Note: for `THREE.InstancedMesh`, only the prototype geometry is extracted (`instanceMatrix` placements are not expanded).
+ */
 function extractWorldMeshData(THREE, mesh) {
   const geo = mesh.geometry;
   const posAttr = geo?.attributes?.position;

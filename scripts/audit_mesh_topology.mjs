@@ -6,7 +6,7 @@
  * S1/S2/S3 scenery, reflection/shadow proxies, and environment sheets via `createDomMock` + real material library.
  *
  * Usage:
- *   node scripts/audit_mesh_topology.mjs [--fast] [--json] [--markdown] [--write-baseline] [--report-only] [--filter <re>]
+ *   node scripts/audit_mesh_topology.mjs [--fast] [--json] [--markdown] [--write-baseline] [--report-only] [--filter <tok1|tok2>]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,17 +104,27 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === '--') continue;
     if (a === '--fast') opts.fast = true;
     else if (a === '--json') opts.json = true;
     else if (a === '--markdown') opts.markdown = true;
     else if (a === '--write-baseline') opts.writeBaseline = true;
     else if (a === '--report-only') opts.reportOnly = true;
-    else if (a === '--filter' && argv[i + 1]) {
-      opts.filter = argv[++i]
+    else if (a === '--filter') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--')) {
+        console.error(
+          '[audit:topology] --filter requires a pipe-delimited substring token (e.g. --filter arwing|boa).'
+        );
+        process.exit(1);
+      }
+      opts.filter = val
         .toLowerCase()
         .split('|')
         .map((s) => s.trim())
         .filter(Boolean);
+    } else {
+      console.warn(`[audit:topology] WARN: ignoring unknown argument "${a}"`);
     }
   }
   return opts;
@@ -136,6 +146,8 @@ function installSeededRandom(seed = 0xc0ffee) {
 
 /**
  * Transforms a mesh's BufferGeometry into root-relative world space (accounting for negative-det mirrors).
+ * Note: for `THREE.InstancedMesh`, audits the prototype geometry only (`instanceMatrix` placements are not
+ * expanded, so inter-instance overlaps are out of scope for the generator topology audit).
  * @param {THREE.Mesh} mesh
  * @param {THREE.Matrix4} invRoot
  */
@@ -948,6 +960,10 @@ function formatSummary(results, summary, elapsedMs, opts, ratchet) {
   } else if (ratchet.hasBaseline) {
     lines.push(`[ratchet] OK (0 regressions vs baseline; ${ratchet.improvements.length} improvements)`);
   }
+  if (ratchet.staleKeys.length > 0) {
+    const sample = ratchet.staleKeys.slice(0, 5).join(', ');
+    lines.push(`[ratchet] WARN (${ratchet.staleKeys.length} stale baseline keys absent from audit): ${sample}`);
+  }
   return lines.join('\n');
 }
 
@@ -989,15 +1005,45 @@ function writeBaselineFile(results, opts) {
   );
 }
 
-function evaluateRatchet(results, fast) {
-  const hasBaseline = fs.existsSync(BASELINE_PATH);
-  const ratchet = { hasBaseline, regressions: [], improvements: [] };
-  if (!hasBaseline) return ratchet;
-  const baselineData = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8')).meshes;
+function loadBaselineMeshes(opts) {
+  if (!fs.existsSync(BASELINE_PATH)) {
+    if (!opts.reportOnly) {
+      console.error(
+        `[ratchet] FAIL: baseline introuvable (${path.relative(ROOT_DIR, BASELINE_PATH)}). Le gate exige un baseline committé.`
+      );
+      process.exit(1);
+    }
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
+  } catch (err) {
+    console.error(`[ratchet] FAIL: baseline JSON illisible (${err.message})`);
+    process.exit(1);
+  }
+  if (parsed?.schemaVersion !== 1 || !parsed?.meshes || typeof parsed.meshes !== 'object') {
+    console.error(`[ratchet] FAIL: baseline invalide (schemaVersion=${parsed?.schemaVersion}, attendu=1).`);
+    process.exit(1);
+  }
+  return parsed.meshes;
+}
+
+function evaluateRatchet(results, opts) {
+  const baselineData = loadBaselineMeshes(opts);
+  const ratchet = { hasBaseline: baselineData !== null, regressions: [], improvements: [], staleKeys: [] };
+  if (!baselineData) return ratchet;
+  const seenKeys = new Set();
   for (const r of results) {
-    const chk = checkRatchetEntry(r, baselineData, fast);
+    seenKeys.add(r.key);
+    const chk = checkRatchetEntry(r, baselineData, opts.fast);
     if (chk.regressions.length > 0) ratchet.regressions.push({ key: r.key, details: chk.regressions });
     if (chk.improvements.length > 0) ratchet.improvements.push({ key: r.key, details: chk.improvements });
+  }
+  if (!opts.filter) {
+    for (const key of Object.keys(baselineData)) {
+      if (!seenKeys.has(key)) ratchet.staleKeys.push(key);
+    }
   }
   return ratchet;
 }
@@ -1025,7 +1071,7 @@ function main() {
     return;
   }
 
-  const ratchet = evaluateRatchet(results, opts.fast);
+  const ratchet = evaluateRatchet(results, opts);
   if (opts.json) {
     console.log(JSON.stringify({ elapsedMs: Number(elapsedMs.toFixed(1)), summary, ratchet, results }, null, 2));
   } else {

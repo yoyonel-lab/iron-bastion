@@ -315,11 +315,23 @@ export function detectSelfIntersections(triA, triB, triC, weldedPos, epsilon) {
   };
 
   const { bounds, leftOrStart, rightOrCount, isLeaf } = bvh;
+  // buildTriangleBvh stores node AABBs in Float32Array (1 ULP ~= 1.19e-7 * |coord|).
+  // Pad coarse BVH overlap tests by >= 16 ULPs of max coordinate to eliminate Float32 culling false negatives
+  // on large world-space meshes (200 m+ sheets) while keeping exact Float64 `triBounds` + `planeEps` in testTriPair.
+  const bvhMaxCoord = Math.max(
+    Math.abs(bounds[0]),
+    Math.abs(bounds[1]),
+    Math.abs(bounds[2]),
+    Math.abs(bounds[3]),
+    Math.abs(bounds[4]),
+    Math.abs(bounds[5])
+  );
+  const bvhPad = planeEps + Math.max(1, bvhMaxCoord) * 2e-6;
   push(0, 0);
   while (sp > 0) {
     const nodeB = stack[--sp];
     const nodeA = stack[--sp];
-    if (nodeA !== nodeB && !aabbOverlap(bounds, nodeA, nodeB, planeEps)) continue;
+    if (nodeA !== nodeB && !aabbOverlap(bounds, nodeA, nodeB, bvhPad)) continue;
     const leafA = isLeaf[nodeA];
     const leafB = isLeaf[nodeB];
     if (leafA && leafB) {
