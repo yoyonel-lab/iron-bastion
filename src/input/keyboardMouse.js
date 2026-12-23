@@ -503,6 +503,10 @@ export function bindInputHandlers({
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
+    if (e.button === 1 && state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
+      e.preventDefault();
+      return;
+    }
     const caps = getStateCaps(state.fsm.current);
     if (
       !caps.started ||
@@ -516,6 +520,9 @@ export function bindInputHandlers({
     sound.init();
     blurActiveControl();
     handleMouseDownButton(e, state, sim, tickInputQueue);
+  });
+  renderer.domElement.addEventListener('auxclick', (e) => {
+    if (e.button === 1 && state.fsm.current === GAME_STATE.PAUSED_PHOTO) e.preventDefault();
   });
 
   win.addEventListener('mouseup', (e) => handleMouseUpButton(e, state, sim, tickInputQueue));
