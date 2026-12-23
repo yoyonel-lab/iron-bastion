@@ -13,6 +13,7 @@ benchmarks/runs/*/screenshots/
 repomix-*.md
 artifacts/
 .telemetry/
+.cache/studio/
 /version.json
 __pycache__/
 *.pyc

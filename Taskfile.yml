@@ -1391,3 +1391,73 @@ tasks:
     desc: Audit topologique rapide Stage 0+1 sans BVH (< 0.9 s, ratchet anti-régression câblé dans qa/CI)
     cmds:
       - node ./scripts/audit_mesh_topology.mjs --fast {{.CLI_ARGS}}
+
+  blender:bridge:
+    desc: Lancer le serveur local Studio Live-Sync WebSocket (ws://127.0.0.1:4174, cache .cache/studio/)
+    cmds:
+      - node ./scripts/studio_bridge.mjs {{.CLI_ARGS}}
+
+  blender:check:
+    desc: Valider le contrat Studio (Node WS + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
+    cmds:
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        BRIDGE_PORT="$(node -e "const net=require('net'); const s=net.createServer(); s.listen(0,'127.0.0.1',()=>{console.log(s.address().port); s.close();});")"
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" >/dev/null 2>&1 &
+        BRIDGE_PID=$!
+        trap 'kill "$BRIDGE_PID" 2>/dev/null || true' EXIT
+        for _ in $(seq 1 30); do
+          if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then break; fi
+          sleep 0.1
+        done
+        curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null
+        IB_TEST_BRIDGE_PORT="$BRIDGE_PORT" run_blender --factory-startup --background --python-exit-code 1 --python "$ROOT/tests/blender/test_addon_suite.py"
+
+  blender:install-ext:
+    desc: Construire et installer l'extension Iron Bastion Studio dans Blender 5.3.0 (Flatpak ou natif)
+    cmds:
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        mkdir -p "$ROOT/.cache/studio"
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        run_blender --command extension build --source-dir "$ROOT/blender/iron_bastion_studio" --output-filepath "$ROOT/.cache/studio/iron_bastion_studio.zip"
+        run_blender --command extension install-file --repo user_default --enable "$ROOT/.cache/studio/iron_bastion_studio.zip"
+
+  blender:studio:
+    desc: Démarrer le Studio complet (serveur HTTP dev + Studio Bridge WS + Blender 5.3.0 avec l'extension chargée)
+    cmds:
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        BRIDGE_PORT="${STUDIO_BRIDGE_PORT:-4174}"
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then
+          echo "[studio] ERROR: port $BRIDGE_PORT already serves a Studio Bridge. Stop the existing bridge or set STUDIO_BRIDGE_PORT." >&2
+          exit 1
+        fi
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" &
+        BRIDGE_PID=$!
+        "$ROOT/scripts/serve.sh" &
+        SERVE_PID=$!
+        trap 'kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true' EXIT
+        READY=0
+        for _ in $(seq 1 30); do
+          if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then READY=1; break; fi
+          sleep 0.1
+        done
+        if [ "$READY" -ne 1 ]; then
+          echo "[studio] ERROR: Studio Bridge failed to become healthy on 127.0.0.1:$BRIDGE_PORT" >&2
+          exit 1
+        fi
+        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT"
+        IB_ROOT="$ROOT" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}

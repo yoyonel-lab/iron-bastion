@@ -1,0 +1,350 @@
+import base64
+import hashlib
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+import time
+import unittest
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+sys.path.insert(0, os.path.join(REPO_ROOT, "blender"))
+
+import bpy  # noqa: E402
+import iron_bastion_studio  # noqa: E402
+from iron_bastion_studio import blender_compat  # noqa: E402
+from iron_bastion_studio.live_client import WS_GUID, StudioLiveClient  # noqa: E402
+
+
+class MockWebSocketServer(threading.Thread):
+    def __init__(self, port=0, fragment_frames=False, oversized=False):
+        super().__init__(daemon=True)
+        self.server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server_sock.bind(("127.0.0.1", port))
+        self.port = self.server_sock.getsockname()[1]
+        self.running = True
+        self.received_messages = []
+        self.fragment_frames = fragment_frames
+        self.oversized = oversized
+
+    @staticmethod
+    def _recv_exact(conn, buf, n):
+        while len(buf) < n:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf.extend(chunk)
+        out = bytes(buf[:n])
+        del buf[:n]
+        return out
+
+    @staticmethod
+    def _encode_server_text(data: bytes, fin=True, opcode=0x1) -> bytes:
+        b0 = (0x80 if fin else 0x00) | (opcode & 0x0F)
+        n = len(data)
+        if n < 126:
+            return bytes([b0, n]) + data
+        elif n < 65536:
+            return bytes([b0, 126]) + struct.pack("!H", n) + data
+        else:
+            return bytes([b0, 127]) + struct.pack("!Q", n) + data
+
+    def run(self):
+        self.server_sock.listen(1)
+        while self.running:
+            try:
+                self.server_sock.settimeout(0.5)
+                conn, _ = self.server_sock.accept()
+            except OSError:
+                continue
+            buf = bytearray()
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(2048)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            sep = buf.find(b"\r\n\r\n")
+            if sep == -1:
+                conn.close()
+                continue
+            req = buf[:sep].decode("utf-8", errors="ignore")
+            del buf[: sep + 4]
+            key = ""
+            for line in req.splitlines():
+                if line.lower().startswith("sec-websocket-key:"):
+                    key = line.split(":", 1)[1].strip()
+            accept = base64.b64encode(
+                hashlib.sha1((key + WS_GUID).encode("ascii"), usedforsecurity=False).digest()
+            ).decode("ascii")
+            conn.sendall(
+                (
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                ).encode("ascii")
+            )
+
+            if self.oversized:
+                # Send frame header with length > MAX_FRAME_BYTES (e.g. 5 MB)
+                huge_len = 5 * 1024 * 1024
+                hdr = bytes([0x81, 127]) + struct.pack("!Q", huge_len)
+                conn.sendall(hdr)
+
+            while self.running:
+                try:
+                    hdr = self._recv_exact(conn, buf, 2)
+                    if not hdr:
+                        break
+                    opcode = hdr[0] & 0x0F
+                    if opcode == 0x8:
+                        break
+                    plen = hdr[1] & 0x7F
+                    if plen == 126:
+                        plen = struct.unpack("!H", self._recv_exact(conn, buf, 2))[0]
+                    elif plen == 127:
+                        plen = struct.unpack("!Q", self._recv_exact(conn, buf, 8))[0]
+                    mask = self._recv_exact(conn, buf, 4)
+                    payload = self._recv_exact(conn, buf, plen)
+                    if mask is None or payload is None:
+                        break
+                    msg = json.loads(bytes(payload[i] ^ mask[i & 3] for i in range(plen)).decode("utf-8"))
+                    self.received_messages.append(msg)
+
+                    if self.fragment_frames:
+                        full_txt = json.dumps({"v": 1, "type": "pong", "role": "bridge", "ts": 123}).encode("utf-8")
+                        mid = len(full_txt) // 2
+                        conn.sendall(self._encode_server_text(full_txt[:mid], fin=False, opcode=0x1))
+                        conn.sendall(self._encode_server_text(full_txt[mid:], fin=True, opcode=0x0))
+                    else:
+                        reply_type = "pong" if msg.get("type") == "ping" else "ack"
+                        reply = json.dumps(
+                            {
+                                "v": 1,
+                                "type": reply_type,
+                                "role": "bridge",
+                                "ts": int(time.time() * 1000),
+                                "payload": msg.get("payload", {}),
+                            }
+                        ).encode("ascii")
+                        conn.sendall(self._encode_server_text(reply, fin=True, opcode=0x1))
+                except OSError:
+                    break
+            conn.close()
+
+    def stop(self):
+        self.running = False
+        try:
+            self.server_sock.close()
+        except OSError:
+            pass
+
+
+class TestAddonSuite(unittest.TestCase):
+    def test_01_blender_compat_vectors_and_fov(self):
+        self.assertTrue(blender_compat.get_blender_version() >= (4, 2, 0))
+        self.assertTrue(blender_compat.has_gltf_io())
+
+        # Load fixtures
+        fixture_path = os.path.join(REPO_ROOT, "tests", "fixtures", "studio_camera_vectors.json")
+        with open(fixture_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        # axisRoundTrips
+        for item in data["axisRoundTrips"]:
+            t_three = item["three"]
+            t_bl = item["blender"]
+            self.assertEqual(list(blender_compat.three_to_blender(t_three)), t_bl)
+            self.assertEqual(list(blender_compat.blender_to_three(t_bl)), t_three)
+
+        # effectiveVerticalFov
+        for item in data["effectiveVerticalFov"]:
+            eff_h = blender_compat.effective_vertical_sensor_mm(
+                item["sensorFit"], item["sensorWidthMm"], item["sensorHeightMm"], item["aspect"]
+            )
+            self.assertAlmostEqual(eff_h, item["expectedVHeightMm"], places=4)
+            fov = blender_compat.focal_mm_to_fov_deg(item["lensMm"], eff_h)
+            self.assertAlmostEqual(fov, item["expectedFovDeg"], places=3)
+
+        # rollRoundTrips
+        for item in data["rollRoundTrips"]:
+            pos = item["pos"]
+            target = item["target"]
+            expected_roll = item["rollRad"]
+            # Apply pose with roll
+            iron_bastion_studio.register()
+            try:
+                blender_compat.apply_camera_pose(bpy.context, pos, target, roll_rad=expected_roll)
+                pose = blender_compat.get_active_camera_pose(bpy.context)
+                self.assertAlmostEqual(pose["rollRad"], expected_roll, places=4)
+            finally:
+                iron_bastion_studio.unregister()
+
+    def test_02_default_camera_and_non_destructive(self):
+        iron_bastion_studio.register()
+        try:
+            scene = bpy.context.scene
+            # Create a user production camera
+            user_cam_data = bpy.data.cameras.new("User_Cam")
+            user_cam_obj = bpy.data.objects.new("User_Cam", user_cam_data)
+            scene.collection.objects.link(user_cam_obj)
+            scene.camera = user_cam_obj
+
+            # Set render resolution for default AUTO fit 16:9, lens 22mm
+            scene.render.resolution_x = 1280
+            scene.render.resolution_y = 720
+            user_cam_data.sensor_width = 36.0
+            user_cam_data.sensor_height = 24.0
+            user_cam_data.sensor_fit = "AUTO"
+            user_cam_data.lens = 22.0
+
+            pose = blender_compat.get_active_camera_pose(bpy.context)
+            self.assertAlmostEqual(pose["fovDeg"], 49.42635, places=3)
+
+            # Now apply studio pose -> should create/use IB_Studio_Cam without mutating user's camera
+            blender_compat.apply_camera_pose(bpy.context, (0.0, 8.0, 14.0), (0.0, 8.0, -20.0), focal_mm=24.0)
+            self.assertEqual(scene.camera.name, "IB_Studio_Cam")
+            self.assertEqual(scene.get("ib_prev_camera"), "User_Cam")
+            self.assertEqual(user_cam_data.sensor_fit, "AUTO")
+            self.assertAlmostEqual(user_cam_data.lens, 22.0, places=4)
+            self.assertAlmostEqual(user_cam_data.sensor_width, 36.0, places=4)
+        finally:
+            iron_bastion_studio.unregister()
+
+    def test_03_camera_pose_roundtrip_with_roll(self):
+        iron_bastion_studio.register()
+        try:
+            pos = (10.0, 12.0, 18.0)
+            target = (-4.0, 6.0, -32.0)
+            roll = 0.436332
+            blender_compat.apply_camera_pose(bpy.context, pos, target, focal_mm=35.0, roll_rad=roll)
+            pose = blender_compat.get_active_camera_pose(bpy.context)
+            self.assertAlmostEqual(pose["rollRad"], roll, places=3)
+            self.assertAlmostEqual(pose["focalMm"], 35.0, places=3)
+            for a, b in zip(pose["pos"], pos):
+                self.assertAlmostEqual(a, b, places=2)
+            # target derived in get_active_camera_pose is pos + fwd * 20
+            # Let's check pos and focal/roll roundtrip
+            for a, b in zip(pose["pos"], pos):
+                self.assertAlmostEqual(a, b, places=2)
+        finally:
+            iron_bastion_studio.unregister()
+
+    def test_04_websocket_client_roundtrip_and_disconnect(self):
+        ext_port = os.environ.get("IB_TEST_BRIDGE_PORT")
+        server = None
+        if ext_port:
+            port = int(ext_port)
+        else:
+            server = MockWebSocketServer(port=0)
+            server.start()
+            port = server.port
+        try:
+            client = StudioLiveClient(host="127.0.0.1", port=port)
+            self.assertTrue(client.connect(timeout=2.0))
+            self.assertTrue(client.ping(seq=7))
+            self.assertTrue(
+                client.send_message(
+                    "camera.sync",
+                    {"pos": [1.0, 8.0, 14.0], "target": [0.0, 6.0, -40.0], "focalMm": 24.0, "space": "three", "source": "blender"},
+                )
+            )
+            deadline = time.time() + 2.0
+            got_pong = False
+            while time.time() < deadline and not got_pong:
+                for m in client.poll_incoming():
+                    if m.get("type") == "pong":
+                        got_pong = True
+                time.sleep(0.02)
+            self.assertTrue(got_pong, "Expected PONG reply")
+            thread_ref = client.recv_thread
+            client.disconnect()
+            self.assertFalse(client.is_connected())
+            if thread_ref:
+                thread_ref.join(timeout=1.0)
+                self.assertFalse(thread_ref.is_alive())
+        finally:
+            if server:
+                server.stop()
+
+    def test_05_raw_frame_fragmentation_and_coalescing(self):
+        server = MockWebSocketServer(port=0, fragment_frames=True)
+        server.start()
+        try:
+            client = StudioLiveClient(host="127.0.0.1", port=server.port)
+            self.assertTrue(client.connect(timeout=2.0))
+            # Send rapid camera.sync frames to test coalescing
+            for i in range(5):
+                client._enqueue_incoming({
+                    "v": 1,
+                    "type": "camera.sync",
+                    "role": "game",
+                    "payload": {"pos": [float(i), 0.0, 0.0], "target": [0.0, 0.0, -10.0]}
+                })
+            # Also send ping to trigger fragmented pong from mock server
+            client.ping(seq=1)
+            time.sleep(0.2)
+            incoming = client.poll_incoming()
+            sync_items = [m for m in incoming if m.get("type") == "camera.sync"]
+            pong_items = [m for m in incoming if m.get("type") == "pong"]
+            self.assertEqual(len(sync_items), 1)
+            self.assertEqual(sync_items[0]["payload"]["pos"][0], 4.0)
+            self.assertGreaterEqual(len(pong_items), 1, "Expected reassembled fragmented PONG")
+            client.disconnect()
+        finally:
+            server.stop()
+
+    def test_05b_oversized_frame_disconnect(self):
+        server = MockWebSocketServer(port=0, oversized=True)
+        server.start()
+        try:
+            client = StudioLiveClient(host="127.0.0.1", port=server.port)
+            self.assertTrue(client.connect(timeout=2.0))
+            time.sleep(0.2)
+            self.assertFalse(client.is_connected())
+            client.disconnect()
+        finally:
+            server.stop()
+
+    def test_06_timer_pump_resilience(self):
+        iron_bastion_studio.register()
+        orig_apply = blender_compat.apply_camera_pose
+        try:
+            client = iron_bastion_studio.get_client()
+            client.is_connected = lambda: True
+            # 1. Malformed payload is safely ignored
+            client._enqueue_incoming({
+                "v": 1,
+                "type": "camera.sync",
+                "role": "game",
+                "payload": {"pos": "bad", "target": "bad"},
+            })
+            interval = iron_bastion_studio._timer_pump()
+            self.assertIsInstance(interval, float)
+            self.assertGreaterEqual(interval, 0.016)
+            # 2. Internal exception is caught, recorded, and timer stays alive
+            def _boom(*_a, **_kw):
+                raise RuntimeError("injected_timer_boom")
+
+            blender_compat.apply_camera_pose = _boom
+            client._enqueue_incoming({
+                "v": 1,
+                "type": "camera.sync",
+                "role": "game",
+                "payload": {"pos": [1.0, 2.0, 3.0], "target": [0.0, 0.0, -10.0]},
+            })
+            interval2 = iron_bastion_studio._timer_pump()
+            self.assertIsInstance(interval2, float)
+            self.assertEqual(iron_bastion_studio._last_timer_error, "injected_timer_boom")
+        finally:
+            blender_compat.apply_camera_pose = orig_apply
+            iron_bastion_studio.unregister()
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)

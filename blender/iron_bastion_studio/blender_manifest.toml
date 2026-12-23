@@ -1,0 +1,12 @@
+schema_version = "1.0.0"
+id = "iron_bastion_studio"
+version = "0.1.0"
+name = "Iron Bastion Studio"
+tagline = "Live-Sync & Authoring Studio for Iron Bastion"
+maintainer = "Iron Bastion Team"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+network = "Connect to local Iron Bastion Studio bridge (127.0.0.1)"
