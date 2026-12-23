@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.39.0] - 2026-12-23
+
+### Features
+
+- **qa/labo**: global watertight 2-manifold & BVH topology evaluator + Labo 3D overlay (#203) (#208) (`6ca095b`)
+
+### Bug Fixes
+
+- **graphics/vfx**: enforce transparent renderOrder contract for S3 backdrops and additive energy FX (#213) (`a5c5714`)
 ## [0.38.0] - 2026-12-23
 
 ### Features
