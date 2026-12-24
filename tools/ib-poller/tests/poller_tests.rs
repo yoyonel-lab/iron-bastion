@@ -144,3 +144,24 @@ fn unit_heartbeat_payload_history_cap_and_byte_budget() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn issue_240_write_file_atomic_overwrites_and_preserves_on_error() {
+    let tmp = std::env::temp_dir().join(format!("ib-poller-atomic-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let target = tmp.join("last_sha.txt");
+
+    ib_poller::write_file_atomic(&target, "sha_old\n").unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "sha_old\n");
+    assert!(!target.with_extension("tmp").exists());
+
+    ib_poller::write_file_atomic(&target, "sha_new\n").unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "sha_new\n");
+
+    // Failing write into a directory-named target preserves existing directory / returns Err
+    let dir_target = tmp.join("cannot_rename_over_dir");
+    fs::create_dir_all(&dir_target).unwrap();
+    assert!(ib_poller::write_file_atomic(&dir_target, "bad\n").is_err());
+
+    let _ = fs::remove_dir_all(&tmp);
+}

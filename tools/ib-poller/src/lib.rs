@@ -837,3 +837,16 @@ pub fn posix_relpath(target: &str, start: &str) -> String {
         out.join("/")
     }
 }
+
+/// Atomically writes `content` to `path` via a sibling `.tmp` file and `fs::rename`.
+///
+/// Ensures parent directories exist before writing so an interrupted write never leaves
+/// a partially written target file behind.
+pub fn write_file_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, path)
+}

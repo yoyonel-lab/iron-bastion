@@ -73,3 +73,126 @@ test('Issue #240 #22: encodeSectorCheckpoint clamps weaponTier to decode-valid 1
   const decHigh = decodeSectorCheckpoint(encodeSectorCheckpoint({ ...base, weaponTier: 99 }));
   assert.equal(decHigh.weaponTier, 3);
 });
+
+test('Issue #240 #14: shipPreview.dispose removes all pointer/wheel/context listeners and disposes scene resources', async () => {
+  const { createShipPreview } = await import('../src/graphics/shipPreview.js');
+  const { createArwingRig } = await import('../src/entities/ArwingRig.js');
+  const listeners = new Map();
+  const canvas = {
+    getBoundingClientRect: () => ({ width: 560, height: 176 }),
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, new Set());
+      listeners.get(ev).add(fn);
+    },
+    removeEventListener: (ev, fn) => listeners.get(ev)?.delete(fn),
+    setPointerCapture() {},
+  };
+  let rendererDisposed = false;
+  const preview = createShipPreview({
+    canvas,
+    win: {
+      devicePixelRatio: 1,
+      addEventListener() {},
+      removeEventListener() {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+    },
+    getSettings: () => ({ livery: 'default' }),
+    createArwingRig,
+    createRenderer: () => ({
+      setPixelRatio() {},
+      setSize() {},
+      setClearColor() {},
+      render() {},
+      dispose: () => (rendererDisposed = true),
+    }),
+  });
+  preview.setActive(true);
+  for (const ev of [
+    'pointerdown',
+    'pointermove',
+    'pointerup',
+    'pointercancel',
+    'wheel',
+    'webglcontextlost',
+    'webglcontextrestored',
+  ]) {
+    assert.equal(listeners.get(ev)?.size, 1, `expected ${ev} listener attached`);
+  }
+  preview.dispose();
+  for (const ev of [
+    'pointerdown',
+    'pointermove',
+    'pointerup',
+    'pointercancel',
+    'wheel',
+    'webglcontextlost',
+    'webglcontextrestored',
+  ]) {
+    assert.equal(listeners.get(ev)?.size, 0, `expected ${ev} listener removed`);
+  }
+  assert.equal(rendererDisposed, true);
+  // Double dispose must be idempotent
+  assert.doesNotThrow(() => preview.dispose());
+});
+
+test('Issue #240 #19: waterVfx resolves wing_inner-only detached to coreStub (parity with waterPenetration)', async () => {
+  const THREE = await import('three');
+  const { createWaterVfx } = await import('../src/graphics/waterVfx.js');
+  const scene = new THREE.Scene();
+  const vfx = createWaterVfx(
+    scene,
+    { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) },
+    { preset: 'HIGH' }
+  );
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  arwing.shipRoot.position.set(0, 2.4, 0);
+  const state = {
+    level: 1,
+    biomeMix: 0,
+    jungleMix: 0,
+    worldSpeed: 72,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR_PLAY },
+    shipDamage: {
+      parts: {
+        wing_tip_l: { detached: false },
+        wing_inner_l: { detached: false },
+        wing_tip_r: { detached: false },
+        wing_inner_r: { detached: true },
+      },
+    },
+  };
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 10 });
+  const s = vfx.getStats();
+  assert.ok(Math.abs(s.tipR[0]) < 1.2, `Expected coreStub x < 1.2, got ${s.tipR[0]}`);
+});
+
+test('Issue #240 #20: giSceneExtractor restores hero mesh transform even when traversal throws', async () => {
+  const THREE = await import('three');
+  const { extractSectorTriangleScene } = await import('../src/graphics/giSceneExtractor.js');
+  const badMesh = new THREE.Group();
+  badMesh.position.set(12, 34, -56);
+  badMesh.scale.set(2, 3, 4);
+  badMesh.traverse = () => {
+    throw new Error('simulated traverse failure');
+  };
+  assert.throws(
+    () =>
+      extractSectorTriangleScene(
+        {
+          shadowBatches: [
+            { mode: 'heroHorizon', slots: [{ kind: 'oilrig', mesh: badMesh, currPos: badMesh.position }] },
+          ],
+        },
+        { level: 1 }
+      ),
+    /simulated traverse failure/
+  );
+  assert.deepEqual(badMesh.position.toArray(), [12, 34, -56]);
+  assert.deepEqual(badMesh.scale.toArray(), [2, 3, 4]);
+});

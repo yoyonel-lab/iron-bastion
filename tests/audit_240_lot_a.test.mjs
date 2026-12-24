@@ -172,3 +172,127 @@ test('Issue #240 #12 & #13: mobileShell guards missing DOM nodes and wirePauseAn
     globalThis.window = prevWin;
   }
 });
+
+test('Issue #240 #2a/#2b: combatSystem guards dt === 0 without NaN and resets enemy damage state on despawn', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const game = createHeadlessGame({ startLevel: 1 });
+  game.sim.startMission({ startLevel: 1 });
+  game.sim.skipTransition();
+  for (let i = 0; i < 60 && !game.arenas.enemyPoolList.some((p) => p.activeCount > 0); i++) {
+    game.sim.stepPhysics(1 / 60);
+  }
+  const pool = game.arenas.enemyPoolList.find((p) => p.activeCount > 0);
+  assert.ok(pool, 'expected at least one active enemy');
+  const e = pool.slots[pool.activeIndices[0]];
+  e.currPos.x += 5;
+  game.sim.stepPhysics(0);
+  assert.equal(Number.isFinite(e.currQuat.x) && Number.isFinite(e.currQuat.z), true);
+
+  // Mark damaged & move past corridor exit -> despawn must reset damage state
+  e.detachedMask = 3;
+  e.currPos.z = 999;
+  game.sim.stepPhysics(1 / 60);
+  assert.equal(e.detachedMask, 0);
+});
+
+test('Issue #240 #3: combatProjectiles invalidates bossGenProxy lock on gen death/swap and subPhase change', async () => {
+  const THREE = await import('three');
+  const { createCombatProjectiles } = await import('../src/gameplay/combatProjectiles.js');
+  const { GAME_STATE } = await import('../src/core/gameFsm.js');
+  const gen0 = { alive: true, dome: new THREE.Object3D(), group: new THREE.Object3D() };
+  const gen1 = { alive: true, dome: new THREE.Object3D(), group: new THREE.Object3D() };
+  gen0.dome.position.set(-20, 10, -80);
+  gen1.dome.position.set(20, 10, -80);
+  gen0.dome.updateMatrixWorld(true);
+  gen1.dome.updateMatrixWorld(true);
+  const boss = {
+    root: { visible: true },
+    subPhase: 'A',
+    shieldGens: [gen0, gen1],
+    bridgeCoreGroup: new THREE.Object3D(),
+  };
+  const slot = {
+    poolIdx: 0,
+    fromPlayer: true,
+    isRicochet: false,
+    homing: false,
+    target: null,
+    targetGenId: 0,
+    damage: 10,
+    life: 5,
+    currPos: new THREE.Vector3(),
+    prevPos: new THREE.Vector3(),
+    vel: new THREE.Vector3(0, 0, -100),
+    mesh: {
+      visible: true,
+      position: new THREE.Vector3(),
+      quaternion: new THREE.Quaternion(),
+      geometry: null,
+      material: null,
+    },
+  };
+  const projectilePool = {
+    slots: [slot],
+    activeIndices: [],
+    activeCount: 0,
+    acquire() {
+      this.activeIndices = [0];
+      this.activeCount = 1;
+      return slot;
+    },
+    releaseSlotIndex() {
+      this.activeIndices = [];
+      this.activeCount = 0;
+    },
+  };
+  const state = {
+    fsm: { current: GAME_STATE.BOSS_COMBAT },
+    fireCooldown: 0,
+    reticleHitTimer: 0,
+    fireHeld: false,
+    autoFire: false,
+    rmbHeld: true,
+    rmbHoldTime: 2,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+  };
+  const proj = createCombatProjectiles({
+    state,
+    kin: { shipPos: new THREE.Vector3(0, 0, 0), aimDir: new THREE.Vector3(0, 0, -1) },
+    arenas: {
+      projectilePool,
+      boltVariants: {
+        homing: { geo: null, mat: null },
+        player: { geo: null, mat: null },
+        enemy: { geo: null, mat: null },
+      },
+      enemyPoolList: [],
+    },
+    outbox: { emit() {} },
+    physicsEngine: { intersectsEnemyBoltPlayer: () => false },
+    getActiveBoss: () => boss,
+    damagePlayer() {},
+  });
+  proj.stepWeaponsAndLock(0.1);
+  assert.ok(state.lockedTarget?.isBossGen);
+  const firstGenId = state.lockedTarget.genId;
+  proj.releaseHomingLock();
+  assert.equal(slot.targetGenId, firstGenId);
+
+  // Kill gen0 -> steerHoming must stop steering; locking gen1 bumps genId
+  gen0.alive = false;
+  const velBefore = slot.vel.clone();
+  proj.stepProjectiles(0.05);
+  assert.deepEqual(slot.vel.toArray(), velBefore.toArray());
+
+  state.lockedTarget = null;
+  state.rmbHeld = true;
+  state.rmbHoldTime = 2;
+  proj.stepWeaponsAndLock(0.1);
+  assert.equal(state.lockedTarget.gen, gen1);
+  assert.ok(state.lockedTarget.genId > firstGenId);
+  // Stale missile targetGenId no longer matches proxy genId
+  const velBefore2 = slot.vel.clone();
+  proj.stepProjectiles(0.05);
+  assert.deepEqual(slot.vel.toArray(), velBefore2.toArray());
+});

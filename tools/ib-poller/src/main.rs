@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use ib_poller::{
     CmdFailure, PollerConfig, StatusArgs, acquire_lock, build_status_payload, format_release_id,
     format_utc_iso, http_status, load_status_cache, now_epoch_sec, posix_relpath, run_cmd,
-    save_status_cache, shell_quote, should_send_heartbeat, wire_json_text,
+    save_status_cache, shell_quote, should_send_heartbeat, wire_json_text, write_file_atomic,
 };
 
 const DEFAULT_DAEMON_INTERVAL_SEC: u64 = 60;
@@ -849,13 +849,7 @@ fn deploy_run(
         }
     }
 
-    if let Some(parent) = cfg.state_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp_state = cfg.state_file.with_extension("tmp");
-    if fs::write(&tmp_state, format!("{sha}\n")).is_ok() {
-        let _ = fs::rename(&tmp_state, &cfg.state_file);
-    }
+    let _ = write_file_atomic(&cfg.state_file, &format!("{sha}\n"));
     post_commit_status(
         cfg,
         sha,

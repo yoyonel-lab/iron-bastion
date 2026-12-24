@@ -94,8 +94,16 @@ fn parity_sf2_matches_committed_ibsf_byte_for_byte() {
 
 #[test]
 fn issue_240_downsample_single_sample_and_ibsf_zone_bounds() {
-    // len == 1 && dst_sr < src_sr must not panic
+    // len <= 1 and 2 <= len <= ratio must never panic with OOB
     assert_eq!(downsample_linear(&[1234], 48_000, 24_000), vec![1234]);
+    assert_eq!(
+        downsample_linear(&[100, 200], 48_000, 24_000),
+        vec![100, 200]
+    );
+    assert_eq!(
+        downsample_linear(&[100, 200, 300], 48_000, 16_000),
+        vec![100, 300]
+    );
 
     let mut bad_offset = vec![0u8; 8 + 32 + 8];
     bad_offset[0..4].copy_from_slice(IBSF_MAGIC);
