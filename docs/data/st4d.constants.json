@@ -3046,7 +3046,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 285,
+        "line": 287,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 1.15 : 1.25) : 1.55;"
       },
       "standard": 1.55
@@ -3055,7 +3055,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 285,
+        "line": 287,
         "expr": "b.beamTimer = b.isSerpentine ? (b.subPhase === 'B' ? 1.15 : 1.25) : 1.55;"
       },
       "phaseB": 1.15,
@@ -3065,7 +3065,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 268,
+        "line": 270,
         "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
       },
       "serpentine": 1,
@@ -3133,7 +3133,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 249,
+        "line": 251,
         "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
       },
       "aerial": 1.2,
@@ -3143,7 +3143,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 255,
+        "line": 257,
         "expr": "spawnEnemyBolt(_vA, _vC.copy(_vB).applyAxisAngle(_up, SPREAD_ANGLES[ai]), b.isAerial ? 64 : 58"
       },
       "aerial": 64,

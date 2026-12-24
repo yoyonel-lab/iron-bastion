@@ -107,7 +107,7 @@ async function bundleJs(bgmSource) {
         },
         {
           name: 'levels-data',
-          test: /(?:core[\\/](?:level(?:sBuiltin|Schema)|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+          test: /(?:core[\\/](?:level(?:sBuiltin|Schema)|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
         },
       ],
     },
