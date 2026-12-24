@@ -4,14 +4,15 @@ import { SIM_EVENT } from '../core/outbox.js';
 
 /**
  * @typedef {import('../core/types.js').Settings} Settings
+ * @typedef {import('./audioSynthPrimitives.js').SoundEngineContext} SoundEngineContext
  * @typedef {import('./SoundEngine.js').SoundEngine} SoundEngine
  * @typedef {'ORCHESTRAL' | 'SYNTH'} BgmSynthMode
  * @typedef {{
- *   readonly sound: any,
+ *   readonly sound: SoundEngineContext | null,
  *   readonly ctx: AudioContext | null,
  *   muted: boolean,
  *   bgmEnabled: boolean,
- *   ensureLoaded: () => Promise<any>,
+ *   ensureLoaded: () => Promise<SoundEngineContext | null>,
  *   init: () => any,
  *   processOutboxEvent: (slot: any, simTime?: number | null) => boolean,
  *   applySettings: () => void,
@@ -109,8 +110,8 @@ const ROUTE_MAP = new Map(
  * Create the centralized Audio Engine facade. Defers importing and instantiating `SoundEngine` until
  * `init()`, `ensureLoaded()`, or an async loader method is invoked, buffering pending flags until loaded.
  * @param {Settings | null | undefined} settings User/preset audio configuration object.
- * @param {any} [sound] Optional pre-constructed `SoundEngine` instance (used for tests/direct injection).
- * @param {{ loadSoundEngine?: () => Promise<{ SoundEngine?: any }> }} [deps] Optional dynamic loader override.
+ * @param {SoundEngineContext | null} [sound] Optional pre-constructed `SoundEngine` instance (used for tests/direct injection).
+ * @param {{ loadSoundEngine?: () => Promise<{ SoundEngine?: new (settings: Settings | null | undefined) => SoundEngine }> }} [deps] Optional dynamic loader override.
  * @returns {AudioEngine} Facade API consumed by `outboxConsumer`, `appController`, and UI controls.
  */
 export function createAudioEngine(
@@ -118,8 +119,9 @@ export function createAudioEngine(
   sound = null,
   { loadSoundEngine = () => import('./SoundEngine.js') } = {}
 ) {
+  /** @type {SoundEngineContext | null} */
   let activeSound = sound || null;
-  /** @type {Promise<any> | null} */
+  /** @type {Promise<SoundEngineContext | null> | null} */
   let loadPromise = null;
   const pending = {
     muted: false,
@@ -152,7 +154,7 @@ export function createAudioEngine(
       .then(() => loadSoundEngine())
       .then((mod) => {
         if (!activeSound && mod?.SoundEngine) {
-          activeSound = new mod.SoundEngine(settings);
+          activeSound = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (new mod.SoundEngine(settings)));
           syncPendingToSound(activeSound);
         }
         return activeSound;

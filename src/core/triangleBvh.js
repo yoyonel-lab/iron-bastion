@@ -7,20 +7,31 @@
  * @property {Float32Array} v0 Vertex 0 XYZ positions (`length >= count * 3`).
  * @property {Float32Array} v1 Vertex 1 XYZ positions (`length >= count * 3`).
  * @property {Float32Array} v2 Vertex 2 XYZ positions (`length >= count * 3`).
- * @property {Float32Array} norm Unit face normals XYZ (`length >= count * 3`).
- * @property {Uint8Array} flags Per-triangle bitmask ({@link TRI_FLAG_SOLID}, {@link TRI_FLAG_EMISSIVE}).
+ * @property {Float32Array} [norm] Optional unit face normals XYZ (`length >= count * 3`).
+ * @property {Uint8Array} [flags] Optional per-triangle bitmask ({@link TRI_FLAG_SOLID}, {@link TRI_FLAG_EMISSIVE}).
+ */
+
+/**
+ * Full triangle soup carrying precomputed face normals and solid/emissive flags for ray/nearest queries.
+ * @typedef {TriangleSoup & { norm: Float32Array, flags: Uint8Array }} QueryableTriangleSoup
  */
 
 /**
  * Flat typed-array AABB BVH structure built by {@link buildTriangleBvh}.
+ * @template {TriangleSoup} [T=TriangleSoup]
  * @typedef {Object} TriangleBvh
- * @property {TriangleSoup} tris Source triangle soup reference.
+ * @property {T} tris Source triangle soup reference.
  * @property {Int32Array} order Reordered triangle indices (`length === tris.count`).
  * @property {number} nodeCount Total allocated BVH nodes (`0` when empty).
  * @property {Float32Array} bounds Flat node AABBs `[minX, minY, minZ, maxX, maxY, maxZ]` (`6` floats/node).
  * @property {Int32Array} leftOrStart Left child node index (internal) or start offset into `order` (leaf).
  * @property {Int32Array} rightOrCount Right child node index (internal) or triangle count (leaf).
  * @property {Uint8Array} isLeaf `1` for leaf nodes, `0` for internal nodes.
+ */
+
+/**
+ * BVH guaranteed at type level to carry face normals and solid/emissive flags for ray/nearest queries.
+ * @typedef {TriangleBvh<QueryableTriangleSoup>} QueryableTriangleBvh
  */
 
 /**
@@ -137,16 +148,17 @@ function partitionRange(order, start, end, centArr, splitPos) {
 /**
  * Builds a flat typed-array AABB BVH over `tris` using longest-centroid-extent midpoint partitioning.
  * Leaf triangle order is stored indirectly in `order`; source buffers in `tris` are never mutated.
- * @param {TriangleSoup | Record<string, any>} tris Source SOA triangle soup.
+ * @template {TriangleSoup} T
+ * @param {T} tris Source SOA triangle soup.
  * @param {{ maxLeafTris?: number }} [options={}]
- * @returns {TriangleBvh}
+ * @returns {TriangleBvh<T>}
  */
 export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
   const count = tris.count | 0;
   const order = Int32Array.from({ length: count }, (_, i) => i);
   if (!count) {
     return {
-      tris: /** @type {TriangleSoup} */ (tris),
+      tris,
       order,
       nodeCount: 0,
       bounds: new Float32Array(0),
@@ -198,7 +210,7 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
 
   buildNode(0, count);
   return {
-    tris: /** @type {TriangleSoup} */ (tris),
+    tris,
     order,
     nodeCount,
     bounds: bounds.subarray(0, nodeCount * 6),
@@ -276,12 +288,40 @@ function pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, stack, sp) {
   );
 }
 
+function readTriNormal(tris, ti, out) {
+  const no = ti * 3;
+  if (tris.norm) {
+    out.nx = tris.norm[no];
+    out.ny = tris.norm[no + 1];
+    out.nz = tris.norm[no + 2];
+    return;
+  }
+  const { v0, v1, v2 } = tris;
+  const e1x = v1[no] - v0[no],
+    e1y = v1[no + 1] - v0[no + 1],
+    e1z = v1[no + 2] - v0[no + 2];
+  const e2x = v2[no] - v0[no],
+    e2y = v2[no + 1] - v0[no + 1],
+    e2z = v2[no + 2] - v0[no + 2];
+  const cx = e1y * e2z - e1z * e2y,
+    cy = e1z * e2x - e1x * e2z,
+    cz = e1x * e2y - e1y * e2x;
+  const len = Math.hypot(cx, cy, cz);
+  const inv = len > EPS ? 1 / len : 0;
+  out.nx = cx * inv;
+  out.ny = cy * inv;
+  out.nz = cz * inv;
+}
+
+const _normTmp = { nx: 0, ny: 0, nz: 0 };
+const resolveSolidFlags = (tris, solidOnly) => (solidOnly ? tris.flags || null : null);
+
 /**
  * Traces a ray against `bvh` and returns the closest hit in `(1e-4, maxT)` or `null` if none.
  * When `(dx, dy, dz)` is unit-length, `t` and `maxT` are Euclidean distances in meters.
  * Uses a shared module traversal stack (`96` entries max): non-reentrant.
  * Note: defaults `solidOnly = false` (unlike {@link anyHitBvh} and {@link nearestTriangleBvh}).
- * @param {TriangleBvh | null | undefined} bvh
+ * @param {QueryableTriangleBvh | null | undefined} bvh
  * @param {number} ox Ray origin X (meters).
  * @param {number} oy Ray origin Y (meters).
  * @param {number} oz Ray origin Z (meters).
@@ -303,6 +343,7 @@ export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly 
   let sp = 0;
   _rayStack[sp++] = 0;
   const { tris, order, leftOrStart, rightOrCount, isLeaf } = bvh;
+  const flags = resolveSolidFlags(tris, solidOnly);
   while (sp > 0) {
     const node = _rayStack[--sp];
     if (!isLeaf[node]) {
@@ -311,7 +352,7 @@ export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly 
     }
     for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
       const ti = order[i];
-      if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
+      if (flags && !(flags[ti] & TRI_FLAG_SOLID)) continue;
       const t = rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, bestT);
       if (t > 0) {
         bestT = t;
@@ -320,17 +361,15 @@ export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly 
     }
   }
   if (bestTri < 0) return null;
-  const no = bestTri * 3;
-  const nx = tris.norm[no],
-    ny = tris.norm[no + 1],
-    nz = tris.norm[no + 2];
+  readTriNormal(tris, bestTri, _normTmp);
+  const { nx, ny, nz } = _normTmp;
   return { t: bestT, triIdx: bestTri, nx, ny, nz, backface: dx * nx + dy * ny + dz * nz > 0 };
 }
 
 /**
  * Fast occlusion check returning `true` as soon as any triangle intersects the ray segment `(1e-4, maxT)`.
  * Uses the shared module traversal stack (`96` entries max): non-reentrant.
- * @param {TriangleBvh | null | undefined} bvh
+ * @param {QueryableTriangleBvh | null | undefined} bvh
  * @param {number} ox Ray origin X (meters).
  * @param {number} oy Ray origin Y (meters).
  * @param {number} oz Ray origin Z (meters).
@@ -350,6 +389,7 @@ export function anyHitBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly =
   let sp = 0;
   _rayStack[sp++] = 0;
   const { tris, order, leftOrStart, rightOrCount, isLeaf } = bvh;
+  const flags = resolveSolidFlags(tris, solidOnly);
   while (sp > 0) {
     const node = _rayStack[--sp];
     if (!isLeaf[node]) {
@@ -358,7 +398,7 @@ export function anyHitBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly =
     }
     for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
       const ti = order[i];
-      if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
+      if (flags && !(flags[ti] & TRI_FLAG_SOLID)) continue;
       if (rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, maxT) > 0) return true;
     }
   }
@@ -468,9 +508,10 @@ function closestPointOnTriSq(tris, triIdx, px, py, pz, out) {
 
 function scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st) {
   const { tris, order, leftOrStart, rightOrCount } = bvh;
+  const flags = resolveSolidFlags(tris, solidOnly);
   for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
     const ti = order[i];
-    if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
+    if (flags && !(flags[ti] & TRI_FLAG_SOLID)) continue;
     const dSq = closestPointOnTriSq(tris, ti, px, py, pz, st.tmp);
     if (dSq < st.bestDistSq) {
       st.bestDistSq = dSq;
@@ -485,7 +526,7 @@ function scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st) {
 /**
  * Finds the closest point on `bvh` within `maxDist` (exclusive) of `(px, py, pz)`.
  * Uses the shared module traversal stack (`96` entries max): non-reentrant.
- * @param {TriangleBvh | null | undefined} bvh
+ * @param {QueryableTriangleBvh | null | undefined} bvh
  * @param {number} px Query point X (meters).
  * @param {number} py Query point Y (meters).
  * @param {number} pz Query point Z (meters).
@@ -519,15 +560,15 @@ export function nearestTriangleBvh(bvh, px, py, pz, maxDist = Infinity, solidOnl
     }
   }
   if (st.bestTri < 0) return null;
-  const no = st.bestTri * 3;
+  readTriNormal(tris, st.bestTri, _normTmp);
   return {
     dist: Math.sqrt(st.bestDistSq),
     triIdx: st.bestTri,
     cx: st.cx,
     cy: st.cy,
     cz: st.cz,
-    nx: tris.norm[no],
-    ny: tris.norm[no + 1],
-    nz: tris.norm[no + 2],
+    nx: _normTmp.nx,
+    ny: _normTmp.ny,
+    nz: _normTmp.nz,
   };
 }

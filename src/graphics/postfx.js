@@ -506,7 +506,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     renderer.setPixelRatio(1);
     renderer.setSize(activeMaxW, activeMaxH, false);
     composer.setSize(activeMaxW, activeMaxH);
-    const bDiv = parseInt(settings.bloomDiv, 10) || 2;
+    const bDiv = parseInt(String(settings.bloomDiv), 10) || 2;
     if (bloomPass && bloomOrigSetSize)
       bloomOrigSetSize(Math.max(2, Math.floor(activeMaxW / bDiv)), Math.max(2, Math.floor(activeMaxH / bDiv)));
     kawaseBloom?.setSize(activeMaxW, activeMaxH);

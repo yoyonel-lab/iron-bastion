@@ -1,4 +1,5 @@
 // @ts-check
+import { MS_PER_SEC } from '../core/time.js';
 import {
   IBR2_MAX_IMPORT_BYTES,
   LAST_REPLAY_STORAGE_KEY,
@@ -24,8 +25,6 @@ export const INITIAL_CAPACITY = 7200;
 const MIN_SOA_CAPACITY = 64;
 /** Canonical fixed simulation tick rate encoded in IBR2 payloads (Hz). */
 const DEFAULT_TICK_HZ = 60;
-/** Milliseconds per second conversion factor. */
-const MS_PER_SEC = 1000;
 /** GZIP header magic bytes (`0x1F 0x8B`) used to detect already-compressed local payloads. */
 const GZIP_MAGIC_B0 = 0x1f;
 const GZIP_MAGIC_B1 = 0x8b;

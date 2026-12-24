@@ -3,6 +3,7 @@
  * Compact binary codec (`IBBN` v1) & runtime cache for precomputed Baked Bent Normals (`aBentOct`, SNorm16x2).
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
  */
+import { DEFAULT_PREBAKED_TIMEOUT_MS } from '../core/time.js';
 
 /** Little-endian magic number `'IBBN'` (`0x4e424249`). */
 export const AO_BENT_MAGIC = 0x4e424249; // 'IBBN' little-endian
@@ -13,8 +14,6 @@ export const AO_BENT_URL = 'assets/ao/bent.bin';
 
 const HEADER_BYTES = 12;
 const MIN_ENTRY_BYTES = 12;
-/** Default boot race timeout (`ms`) before falling back to geometric vertex normals. */
-const DEFAULT_PREBAKED_TIMEOUT_MS = 1200;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 

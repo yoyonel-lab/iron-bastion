@@ -175,7 +175,7 @@ vec3 evalWaterWaveSss(vec3 wn,vec3 vD,vec3 sD,float bM,float jM,float shF){float
  * @returns {{ mode: number, planar: boolean, width: number, height: number, interval: number }} Planar RT spec.
  */
 export function resolveWaterReflectionSpec(settings, gpuProfile = null) {
-  const mode = clamp(Number.parseInt(settings?.waterReflectionMode ?? 2, 10) || 0, 0, 2);
+  const mode = clamp(Number.parseInt(String(settings?.waterReflectionMode ?? 2), 10) || 0, 0, 2);
   if (mode <= 0) return { mode: 0, planar: false, width: 0, height: 0, interval: 0 };
   if (mode === 1)
     return { mode: 1, planar: true, width: LOW_REFL_WIDTH_PX, height: LOW_REFL_HEIGHT_PX, interval: 2 };

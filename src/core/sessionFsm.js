@@ -17,18 +17,8 @@
  */
 
 /**
- * @typedef {{ from: string | null, to: string | null, event: string | null, simTime: number }} SessionHistoryEntry
- */
-
-/**
- * @typedef {Object} SessionFsmInternalState
- * @property {string} current Current `SESSION_STATE` ID.
- * @property {string | null} prev Previous `SESSION_STATE` ID.
- * @property {string | null} returnSession Saved state restored on `EXIT_PHOTO` (`VALID_PHOTO_RETURNS`).
- * @property {string | null} preSeekSession Replay playback state (`REPLAY_PLAY` or `REPLAY_PAUSED`) saved prior to `REPLAY_SEEKING`.
- * @property {number} transitionCount Total transitions recorded since creation.
- * @property {SessionHistoryEntry[]} history Pre-allocated 16-slot ring buffer of recent transitions.
- * @property {number} historyHead Next write index into `history`.
+ * @typedef {import('./types.js').FsmHistoryEntry} SessionHistoryEntry
+ * @typedef {import('./types.js').SessionState} SessionFsmInternalState
  */
 
 const enumObj = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((n) => [n, n])));

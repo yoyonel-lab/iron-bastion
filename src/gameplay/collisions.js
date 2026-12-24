@@ -15,7 +15,7 @@ import { ENEMY_DEATH_MODE, applyEnemyPartHit, resolveEnemyDeathMode } from './en
 const SCORE_SHIELD_GEN = 1200;
 const SCORE_BARBETTE = 600;
 /** Reticle hit-marker and entity hit-flash durations in seconds. */
-const RETICLE_HIT_FLASH_SEC = 0.11;
+const COLLISION_RETICLE_HIT_FLASH_SEC = 0.11;
 const RETICLE_ARMOR_FLASH_SEC = 0.12;
 const PART_HIT_FLASH_SEC = 0.09;
 const WEAKPOINT_HIT_FLASH_SEC = 0.12;
@@ -121,7 +121,7 @@ export function createCollisionSystem(cfg) {
   function hitEnemySlot(pool, e, p, hit) {
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
-    state.reticleHitTimer = RETICLE_HIT_FLASH_SEC;
+    state.reticleHitTimer = COLLISION_RETICLE_HIT_FLASH_SEC;
     state.reticleHitKind = 'hit';
     if (e.hp <= 0) return killEnemySlot(pool, e, p, hit);
     const sheared = applyEnemyPartHit(e, hit?.partId, dmg);
@@ -151,7 +151,7 @@ export function createCollisionSystem(cfg) {
     return false;
   }
   function markBossPartHit(hitPos, fbSc, spatial) {
-    state.reticleHitTimer = RETICLE_HIT_FLASH_SEC;
+    state.reticleHitTimer = COLLISION_RETICLE_HIT_FLASH_SEC;
     state.reticleHitKind = 'hit';
     if (spatial) emitSpatialHit(1, hitPos);
     else outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
