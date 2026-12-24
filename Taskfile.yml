@@ -147,11 +147,12 @@ tasks:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
 
   deps:sync:
-    desc: Synchroniser automatiquement node_modules avec package-lock.json (no-op si déjà aligné)
+    desc: Synchroniser automatiquement node_modules + vendor GLTFLoader avec package-lock.json (no-op si déjà aligné)
     status:
       - node ./scripts/check_deps_sync.mjs
     cmds:
       - npm ci
+      - mkdir -p vendor/three/examples/jsm/loaders && cp node_modules/three/examples/jsm/loaders/GLTFLoader.js vendor/three/examples/jsm/loaders/GLTFLoader.js
 
   format:
     desc: Formater le code (Prettier)
@@ -1398,9 +1399,9 @@ tasks:
       - node ./scripts/studio_bridge.mjs {{.CLI_ARGS}}
 
   blender:check:
-    desc: Valider le contrat Studio (Node WS + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
+    desc: Valider le contrat Studio (Node WS + overrides + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
     cmds:
-      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs
       - |
         set -euo pipefail
         ROOT="$(pwd)"
@@ -1410,7 +1411,7 @@ tasks:
         BRIDGE_PORT="$(node -e "const net=require('net'); const s=net.createServer(); s.listen(0,'127.0.0.1',()=>{console.log(s.address().port); s.close();});")"
         STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" >/dev/null 2>&1 &
         BRIDGE_PID=$!
-        trap 'kill "$BRIDGE_PID" 2>/dev/null || true' EXIT
+        trap 'kill "$BRIDGE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
         for _ in $(seq 1 30); do
           if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then break; fi
           sleep 0.1
@@ -1450,7 +1451,7 @@ tasks:
         BRIDGE_PID=$!
         "$ROOT/scripts/serve.sh" &
         SERVE_PID=$!
-        trap 'kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true' EXIT
+        trap 'kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
         READY=0
         for _ in $(seq 1 30); do
           if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then READY=1; break; fi
@@ -1460,8 +1461,26 @@ tasks:
           echo "[studio] ERROR: Studio Bridge failed to become healthy on 127.0.0.1:$BRIDGE_PORT" >&2
           exit 1
         fi
+        # Resolve relative file arguments against $ROOT (required for Flatpak CWD /app/blender)
+        BLENDER_FILES=()
+        BLENDER_FLAGS=()
+        set -- {{.CLI_ARGS}}
+        for arg in "$@"; do
+          if [[ "$arg" != -* && "$arg" != /* && -e "$ROOT/$arg" ]]; then
+            BLENDER_FILES+=("$ROOT/$arg")
+          elif [[ "$arg" != -* && "$arg" == *.blend ]]; then
+            BLENDER_FILES+=("$arg")
+          else
+            BLENDER_FLAGS+=("$arg")
+          fi
+        done
         echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT&studioToken=$STUDIO_TOKEN"
-        IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}
+        BOOT_PY="import os, sys, bpy; root=os.environ['IB_ROOT']; sys.path.insert(0, os.path.join(root, 'blender')); import iron_bastion_studio; (not hasattr(bpy.types.Scene, 'ib_asset_entity_id')) and iron_bastion_studio.register(); s=bpy.context.scene; s.ib_asset_repo_root=root; eid=s.get('ib_entity_id'); (eid and hasattr(s, 'ib_asset_entity_id')) and setattr(s, 'ib_asset_entity_id', eid); fp=bpy.context.preferences.filepaths; lib_dir=os.path.join(root, 'assets-src', 'blender'); lib=next((l for l in fp.asset_libraries if l.name=='Iron Bastion'), None); (fp.asset_libraries.new(name='Iron Bastion', directory=lib_dir) if lib is None else setattr(lib, 'path', lib_dir))"
+        CMD_ARGS=()
+        if [ "${#BLENDER_FILES[@]}" -gt 0 ]; then CMD_ARGS+=("${BLENDER_FILES[@]}"); fi
+        CMD_ARGS+=(--python-expr "$BOOT_PY")
+        if [ "${#BLENDER_FLAGS[@]}" -gt 0 ]; then CMD_ARGS+=("${BLENDER_FLAGS[@]}"); fi
+        IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender "${CMD_ARGS[@]}"
 
   blender:seed:spike:
     desc: Exporter arwing_mk4 + radar_bastion procéduraux en .glb seed puis générer les .blend éditables (Phase 0.5)
@@ -1494,3 +1513,42 @@ tasks:
       - task blender:seed:spike
       - task blender:export:spike
       - node ./scripts/verify_phase05_spike.mjs {{.CLI_ARGS}}
+
+  blender:seed:all:
+    desc: Générer les 31 .blend compressés + catalogue Asset Browser (Player, 9 ennemis, 3 boss, 18 décors S1–S3)
+    cmds:
+      - node ./scripts/export_procedural_to_glb.mjs --all
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        trap 'flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        run_blender --factory-startup --background --python-exit-code 1 --python "$ROOT/scripts/blender/seed_blend_scenes.py" -- --all --seed-dir "$ROOT/.cache/studio/seeds" --out-dir "$ROOT/assets-src/blender"
+
+  blender:export:all:
+    desc: Valider et ré-exporter en batch les 31 .blend vers .cache/studio/live/*.glb via Blender 5.3.0 headless
+    cmds:
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        mkdir -p "$ROOT/.cache/studio/live"
+        trap 'flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        run_blender --factory-startup --background --python-exit-code 1 --python "$ROOT/scripts/blender/export_glb.py" -- --batch --blend-dir "$ROOT/assets-src/blender" --out-dir "$ROOT/.cache/studio/live"
+
+  blender:compile:meshes:
+    desc: Compiler et valider en batch les .glb Studio (parité runtime, OBB, Rust ib-ao-baker strict, topologie, VRAM, budgets)
+    cmds:
+      - node ./scripts/compile_studio_meshes.mjs {{.CLI_ARGS}}
+
+  blender:phase1:verify:
+    desc: Porte de validation complète Phase 1 (#227 — seed 31 .blend + export batch + compile + blender:check)
+    cmds:
+      - task blender:seed:all
+      - task blender:export:all
+      - task blender:compile:meshes
+      - task blender:check

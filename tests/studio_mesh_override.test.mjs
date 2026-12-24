@@ -284,12 +284,19 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
 test('entity_registry.json matches JS STUDIO_ENTITY_SPECS 1:1 and validateStudioMeshReloadUrl blocks untrusted URLs', () => {
   const regPath = path.resolve('blender/iron_bastion_studio/entity_registry.json');
   const pyReg = JSON.parse(fs.readFileSync(regPath, 'utf8')).entities;
+  assert.equal(Object.keys(STUDIO_ENTITY_SPECS).length, 31);
   assert.deepEqual(Object.keys(pyReg).sort(), Object.keys(STUDIO_ENTITY_SPECS).sort());
   for (const [id, spec] of Object.entries(STUDIO_ENTITY_SPECS)) {
     assert.equal(isAllowedStudioEntityId(id), true);
+    assert.equal(pyReg[id].category, spec.category);
+    assert.equal(pyReg[id].sector, spec.sector);
     assert.equal(pyReg[id].meshPrefix, spec.meshPrefix);
+    assert.equal(pyReg[id].maxTris, spec.maxTris);
+    assert.equal(pyReg[id].uv2Required ?? true, spec.uv2Required);
     assert.deepEqual(pyReg[id].uv2Exempt, [...spec.uv2Exempt]);
     assert.deepEqual(pyReg[id].requiredEmpties, [...spec.requiredEmpties]);
+    assert.deepEqual(pyReg[id].requiredAttrs, [...spec.requiredAttrs]);
+    if ('uv2Meshes' in spec) assert.deepEqual(pyReg[id].uv2Meshes, [...spec.uv2Meshes]);
   }
   assert.equal(isAllowedStudioEntityId('../escape'), false);
 
@@ -505,4 +512,83 @@ test('studio_bridge /live/* enforces sessionToken, O_NOFOLLOW symlink block, HEA
     await srv.stop();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('collectEntityMeshTargets covers enemies (with lazy hydration), bosses, instanced scenery, gring, and boss_backdrop', () => {
+  const mat = new THREE.MeshStandardMaterial();
+  const mkMesh = (name = '', targetName = '') => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+    if (name) m.name = name;
+    if (targetName) m.userData.ibTargetName = targetName;
+    return m;
+  };
+
+  // Lazy enemy pool hydration
+  const enemyGrp = new THREE.Group();
+  enemyGrp.add(mkMesh(), mkMesh('', 'xfoil_custom'));
+  let hydrated = false;
+  const lazyPool = {
+    slots: [],
+    hydrate() {
+      hydrated = true;
+      this.slots.push({ kind: 'xfoil', mesh: enemyGrp });
+    },
+  };
+  const enemyTargets = collectEntityMeshTargets({ arenas: { enemyPools: { xfoil: lazyPool } } }, 'xfoil');
+  assert.equal(hydrated, true);
+  assert.ok(enemyTargets.has('xfoil_m00'));
+  assert.ok(enemyTargets.has('xfoil_custom'));
+
+  // Fallback api.enemies array when arenas.enemyPools absent
+  const enemyFallback = collectEntityMeshTargets({ enemies: [{ kind: 'frigate', mesh: enemyGrp }] }, 'frigate');
+  assert.ok(enemyFallback.has('frigate_m00'));
+
+  // Boss root collection
+  const bossRoot = new THREE.Group();
+  bossRoot.add(mkMesh(), mkMesh());
+  const bossTargets = collectEntityMeshTargets({ boss: { root: bossRoot } }, 'iron_bastion');
+  assert.equal(bossTargets.size, 2);
+  assert.ok(bossTargets.has('iron_bastion_m00'));
+
+  // Instanced scenery batch (oilrig)
+  const inst0 = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, 2);
+  const inst1 = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, 2);
+  const rigList = [{ kind: 'oilrig', mesh: new THREE.Group() }];
+  rigList.lodSys = { batches: [{ mode: 'instanced', slots: rigList, parts: [{ inst: inst0 }, { inst: inst1 }] }] };
+  const rigTargets = collectEntityMeshTargets({ sceneryList: rigList }, 'oilrig');
+  assert.equal(rigTargets.size, 2);
+  assert.equal(rigTargets.get('oilrig_m00')?.[0], inst0);
+
+  // G-Ring pools
+  const ringGrp = new THREE.Group();
+  ringGrp.add(mkMesh());
+  const ringTargets = collectEntityMeshTargets(
+    { arenas: { ringPools: { standard: { slots: [{ mesh: ringGrp }] }, upgrade: { slots: [] } } } },
+    'gring'
+  );
+  assert.ok(ringTargets.has('gring_m00'));
+
+  // Boss backdrop sceneryProp
+  const bd = new THREE.Group();
+  bd.add(mkMesh());
+  const jList = [];
+  jList.bossBackdrop = bd;
+  const bdTargets = collectEntityMeshTargets({ jungleSceneryList: jList }, 'boss_backdrop');
+  assert.ok(bdTargets.has('boss_backdrop_m00'));
+});
+
+test('export_procedural_to_glb normalizes Uint8 normalized aAoOcc to [0, 1] float range', async () => {
+  const { buildEntityExportScene } = await import('../scripts/export_procedural_to_glb.mjs');
+  const { root } = buildEntityExportScene('canyon_goliath');
+  let checked = 0;
+  root.traverse((o) => {
+    const attr = /** @type {any} */ (o)?.geometry?.attributes?._ib_ao_occ;
+    if (!attr) return;
+    checked += 1;
+    for (let i = 0; i < attr.count; i++) {
+      const v = attr.getX(i);
+      assert.ok(v >= 0 && v <= 1, `Expected normalized _ib_ao_occ in [0,1], got ${v}`);
+    }
+  });
+  assert.ok(checked > 0, 'Expected at least one mesh with _ib_ao_occ on canyon_goliath');
 });

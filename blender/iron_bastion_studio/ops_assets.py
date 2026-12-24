@@ -10,6 +10,9 @@ from bpy.props import EnumProperty, StringProperty
 
 _ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+$")
 _REGISTRY_PATH = Path(__file__).with_name("entity_registry.json")
+_UV2_GRID = 32
+_UV2_SHRINK = 0.015
+_MAX_OVERLAP_SAMPLE = 50
 
 
 def load_entity_registry():
@@ -40,8 +43,103 @@ def resolve_confined_live_glb(repo_root, entity_id):
     return out_glb
 
 
-def validate_active_entity(context, entity_id):
-    """Validate active scene meshes, UV2 layers, and required empties against the registry."""
+def _mesh_requires_uv2(base_name, spec):
+    """Return True when `base_name` must carry UV2 `UVMap_AO` according to registry rules."""
+    if spec.get("uv2Required", True) is False:
+        return False
+    uv2_meshes = spec.get("uv2Meshes")
+    if isinstance(uv2_meshes, list):
+        return base_name in uv2_meshes
+    return base_name not in set(spec.get("uv2Exempt", []))
+
+
+def _shrink_tri_2d(a, b, c):
+    cx = (a[0] + b[0] + c[0]) / 3.0
+    cy = (a[1] + b[1] + c[1]) / 3.0
+    k = 1.0 - _UV2_SHRINK
+    return (
+        (cx + (a[0] - cx) * k, cy + (a[1] - cy) * k),
+        (cx + (b[0] - cx) * k, cy + (b[1] - cy) * k),
+        (cx + (c[0] - cx) * k, cy + (c[1] - cy) * k),
+    )
+
+
+def _tris_overlap_2d(t1, t2):
+    """Separating Axis Theorem test for two 2D triangles."""
+    for tri in (t1, t2):
+        for i in range(3):
+            p1, p2 = tri[i], tri[(i + 1) % 3]
+            nx, ny = -(p2[1] - p1[1]), p2[0] - p1[0]
+            if nx * nx + ny * ny < 1e-18:
+                continue
+            d1 = [nx * q[0] + ny * q[1] for q in t1]
+            d2 = [nx * q[0] + ny * q[1] for q in t2]
+            if max(d1) <= min(d2) or max(d2) <= min(d1):
+                return False
+    return True
+
+
+def count_uv2_overlaps(mesh):
+    """Count non-adjacent triangle overlap pairs on UV layer 1 (`UVMap_AO`)."""
+    if len(mesh.uv_layers) < 2:
+        return 0
+    uv_data = mesh.uv_layers[1].data
+    verts = mesh.vertices
+    mesh.calc_loop_triangles()
+    entries = []
+    grid = {}
+    for tri in mesh.loop_triangles:
+        l0, l1, l2 = tri.loops
+        p0, p1, p2 = uv_data[l0].uv, uv_data[l1].uv, uv_data[l2].uv
+        a, b, c = (p0.x, p0.y), (p1.x, p1.y), (p2.x, p2.y)
+        area2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(area2) < 1e-10:
+            continue
+        st = _shrink_tri_2d(a, b, c)
+        min_x = min(st[0][0], st[1][0], st[2][0])
+        max_x = max(st[0][0], st[1][0], st[2][0])
+        min_y = min(st[0][1], st[1][1], st[2][1])
+        max_y = max(st[0][1], st[1][1], st[2][1])
+        v3_keys = {
+            (round(verts[vi].co.x * 1000), round(verts[vi].co.y * 1000), round(verts[vi].co.z * 1000))
+            for vi in tri.vertices
+        }
+        idx = len(entries)
+        entries.append((st, (min_x, min_y, max_x, max_y), v3_keys))
+        gx0, gx1 = int(min_x * _UV2_GRID), int(max_x * _UV2_GRID)
+        gy0, gy1 = int(min_y * _UV2_GRID), int(max_y * _UV2_GRID)
+        for gx in range(gx0, gx1 + 1):
+            for gy in range(gy0, gy1 + 1):
+                grid.setdefault((gx, gy), []).append(idx)
+
+    seen_pairs = set()
+    overlaps = 0
+    for cell in grid.values():
+        if len(cell) < 2:
+            continue
+        for i_pos in range(len(cell)):
+            ia = cell[i_pos]
+            ta, ba, va = entries[ia]
+            for j_pos in range(i_pos + 1, len(cell)):
+                ib = cell[j_pos]
+                pair = (ia, ib) if ia < ib else (ib, ia)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                tb, bb, vb = entries[ib]
+                if va & vb:
+                    continue
+                if ba[2] <= bb[0] or bb[2] <= ba[0] or ba[3] <= bb[1] or bb[3] <= ba[1]:
+                    continue
+                if _tris_overlap_2d(ta, tb):
+                    overlaps += 1
+                    if overlaps >= _MAX_OVERLAP_SAMPLE:
+                        return overlaps
+    return overlaps
+
+
+def validate_active_entity(context, entity_id, check_uv2_overlap=True):
+    """Validate active scene meshes, tri budget, UV2 layers/overlaps, and required empties."""
     if entity_id not in ENTITY_REGISTRY:
         return (
             False,
@@ -50,41 +148,63 @@ def validate_active_entity(context, entity_id):
         )
 
     spec = ENTITY_REGISTRY[entity_id]
-    uv2_exempt = set(spec.get("uv2Exempt", []))
     required_empties = set(spec.get("requiredEmpties", []))
+    max_tris = spec.get("maxTris")
     scene = context.scene
     meshes = []
     total_tris = 0
     uv2_ok = True
+    uv2_overlap_pairs = 0
     errors = []
 
     for obj in scene.objects:
-        if obj.type == "MESH":
-            meshes.append(obj.name)
-            mesh = obj.data
-            base_name = obj.name.split(".")[0]
-            if base_name not in uv2_exempt and len(mesh.uv_layers) < 2:
+        if obj.type != "MESH":
+            continue
+        meshes.append(obj.name)
+        mesh = obj.data
+        base_name = obj.name.split(".")[0]
+        if _mesh_requires_uv2(base_name, spec):
+            if len(mesh.uv_layers) < 2:
                 uv2_ok = False
                 errors.append(f"Mesh {obj.name} lacks UVMap_AO (uv_layers < 2)")
-            mesh.calc_loop_triangles()
-            total_tris += len(mesh.loop_triangles)
+            elif check_uv2_overlap:
+                ov = count_uv2_overlaps(mesh)
+                uv2_overlap_pairs += ov
+                if ov > 0:
+                    uv2_ok = False
+                    errors.append(f"Mesh {obj.name} has {ov} overlapping UVMap_AO tri pairs")
+        mesh.calc_loop_triangles()
+        total_tris += len(mesh.loop_triangles)
+
+    budget_ok = True
+    if isinstance(max_tris, int) and total_tris > max_tris:
+        budget_ok = False
+        errors.append(f"Triangle budget exceeded: {total_tris} > {max_tris}")
 
     empties_ok = True
+    missing_empties = []
     if required_empties:
         existing = {obj.name for obj in scene.objects if obj.type == "EMPTY"}
-        missing = sorted(required_empties - existing)
-        if missing:
+        missing_empties = sorted(required_empties - existing)
+        if missing_empties:
             empties_ok = False
-            errors.append(f"Missing required Empties: {missing}")
+            errors.append(f"Missing required Empties: {missing_empties}")
 
-    ok = len(meshes) > 0 and uv2_ok and empties_ok
+    if not meshes:
+        errors.append("Scene contains 0 mesh objects")
+
+    ok = len(meshes) > 0 and uv2_ok and budget_ok and empties_ok
     summary = {
         "ok": ok,
         "entityId": entity_id,
         "meshes": meshes,
         "totalTris": total_tris,
+        "maxTris": max_tris,
+        "budgetOk": budget_ok,
         "uv2Ok": uv2_ok,
+        "uv2OverlapPairs": uv2_overlap_pairs,
         "emptiesOk": empties_ok,
+        "missingEmpties": missing_empties,
     }
     return ok, summary, errors
 
@@ -115,11 +235,11 @@ def export_entity_glb(context, entity_id, out_path):
 
 
 class IB_OT_ValidateAsset(bpy.types.Operator):
-    """Operator validating meshes, UV2 maps, and required empties."""
+    """Operator validating meshes, tri budgets, UV2 maps/overlaps, and required empties."""
 
     bl_idname = "ib_studio.validate_asset"
     bl_label = "Validate Asset"
-    bl_description = "Validate meshes, UV2 maps, and required Empties for active entity"
+    bl_description = "Validate meshes, triangle budget, UV2 maps, and required Empties for active entity"
 
     def execute(self, context):
         """Run validation and update scene status."""
@@ -127,7 +247,8 @@ class IB_OT_ValidateAsset(bpy.types.Operator):
         entity_id = getattr(scene, "ib_asset_entity_id", "arwing_mk4")
         ok, summary, errors = validate_active_entity(context, entity_id)
         if ok:
-            msg = f"Validation OK: {len(summary['meshes'])} meshes, {summary['totalTris']} tris"
+            cap = f"/{summary['maxTris']}" if summary.get("maxTris") else ""
+            msg = f"Validation OK: {len(summary['meshes'])} meshes, {summary['totalTris']}{cap} tris"
             scene.ib_asset_status = msg
             self.report({"INFO"}, msg)
         else:

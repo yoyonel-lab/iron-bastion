@@ -136,6 +136,7 @@ export default withMermaid(
             { text: 'Post-Mortem Efficacité Agent', link: '/how-to/postmortem-efficacite-agent' },
             { text: 'Prompter efficacement par domaine', link: '/how-to/prompter-efficacement-par-domaine' },
             { text: 'Évaluer la Cohérence PR (IBCG)', link: '/how-to/evaluer-coherence-pr' },
+            { text: 'Blender 5.3.0 Studio (Authoring 3D)', link: '/how-to/blender-studio-authoring-3d' },
           ],
         },
         {
@@ -219,6 +220,7 @@ export default withMermaid(
               link: '/explanation/architecture-couches-et-communications',
             },
             { text: 'Cohérence Topologique & Dette (IBCG)', link: '/explanation/coherence-topologique-et-dette' },
+            { text: 'Blender 5.3.0 Studio & Pipeline 3D', link: '/explanation/blender-studio-pipeline-3d' },
           ],
         },
         {
@@ -309,6 +311,10 @@ export default withMermaid(
             {
               text: 'ADR-0022 · Google Style Guides (Sélectif)',
               link: '/adr/0022-selective-google-style-conventions',
+            },
+            {
+              text: 'ADR-0023 · Blender 5.3.0 Studio & Pipeline 3D',
+              link: '/adr/0023-blender-5-3-studio-live-sync-and-3d-assets-pipeline',
             },
           ],
         },

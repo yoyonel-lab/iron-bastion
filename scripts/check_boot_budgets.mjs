@@ -27,6 +27,8 @@ export const BOOT_BUDGETS = Object.freeze({
   aoBentBinBrotliMaxKB: 172,
   procTexWave1_256MaxKB: 490,
   procTexWave1_128MaxKB: 200,
+  studioBlendTotalMaxMB: 8.0,
+  studioDistGlbMaxKB: 450,
   totalBrotliMaxKB: 1410,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
@@ -164,6 +166,58 @@ function checkDynamicChunks(byName, failures) {
   if (byName.has('studioLiveBridge')) {
     failures.push("dev-only chunk 'studioLiveBridge' leaked into production dist bundle");
   }
+  if (byName.has('meshOverrideLoader')) {
+    failures.push("dev-only chunk 'meshOverrideLoader' leaked into production dist bundle");
+  }
+}
+
+function measureStudioAssetBudgets(failures, checkDist) {
+  const blendDir = path.join(ROOT, 'assets-src/blender');
+  let blendBytes = 0;
+  let blendCount = 0;
+  if (fs.existsSync(blendDir)) {
+    const walk = (d) => {
+      for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, ent.name);
+        if (ent.isDirectory()) walk(full);
+        else if (ent.name.endsWith('.blend')) {
+          blendCount += 1;
+          blendBytes += fs.statSync(full).size;
+        } else if (/\.blend\d+$/.test(ent.name)) {
+          failures.push(`stale Blender backup file found in assets-src/blender: ${ent.name}`);
+        }
+      }
+    };
+    walk(blendDir);
+  }
+  const studioBlendMB = Number((blendBytes / (1024 * 1024)).toFixed(2));
+  if (studioBlendMB > BOOT_BUDGETS.studioBlendTotalMaxMB) {
+    failures.push(
+      `assets-src/blender total ${studioBlendMB} MB > budget ${BOOT_BUDGETS.studioBlendTotalMaxMB} MB`
+    );
+  }
+  let distGlbBrKB = 0;
+  if (checkDist && fs.existsSync(path.join(ROOT, 'dist'))) {
+    const walkDist = (d) => {
+      for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, ent.name);
+        if (ent.isDirectory()) walkDist(full);
+        else if (ent.name.endsWith('.blend')) {
+          failures.push(`source .blend leaked into production dist/: ${path.relative(ROOT, full)}`);
+        } else if (ent.name.endsWith('.glb.br')) {
+          const kb = Number((fs.statSync(full).size / 1024).toFixed(1));
+          distGlbBrKB += kb;
+          if (kb > BOOT_BUDGETS.studioDistGlbMaxKB) {
+            failures.push(
+              `dist GLB ${path.relative(ROOT, full)} ${kb} KB > budget ${BOOT_BUDGETS.studioDistGlbMaxKB} KB`
+            );
+          }
+        }
+      }
+    };
+    walkDist(path.join(ROOT, 'dist'));
+  }
+  return { studioBlendCount: blendCount, studioBlendMB, distGlbBrKB: Number(distGlbBrKB.toFixed(1)) };
 }
 
 function checkDistManifestBudgets(failures) {
@@ -231,8 +285,9 @@ function checkDistManifestBudgets(failures) {
 export function auditBootBudgets({ checkDist = true } = {}) {
   const failures = [];
   const staticBootModules = checkStaticBootGraph(failures);
+  const studioStats = measureStudioAssetBudgets(failures, checkDist);
   const distStats = checkDist ? checkDistManifestBudgets(failures) : {};
-  return { ok: failures.length === 0, failures, summary: { staticBootModules, ...distStats } };
+  return { ok: failures.length === 0, failures, summary: { staticBootModules, ...studioStats, ...distStats } };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

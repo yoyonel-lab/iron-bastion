@@ -30,6 +30,12 @@ function isSynced(rootDir = process.cwd()) {
     if (!wantVer || wantVer !== gotVer) return false;
     if (!fs.existsSync(path.join(rootDir, key, 'package.json'))) return false;
   }
+  const srcGltf = path.join(rootDir, 'node_modules/three/examples/jsm/loaders/GLTFLoader.js');
+  const vendGltf = path.join(rootDir, 'vendor/three/examples/jsm/loaders/GLTFLoader.js');
+  if (fs.existsSync(srcGltf)) {
+    if (!fs.existsSync(vendGltf)) return false;
+    if (!fs.readFileSync(srcGltf).equals(fs.readFileSync(vendGltf))) return false;
+  }
   return true;
 }
 
