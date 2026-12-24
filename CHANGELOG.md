@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.42.0] - 2026-12-24
+
+### Features
+
+- **studio**: Phase 1 — Blender 5.3.0 3D assets pipeline for all 31 entities (#227) (#244) (`5abddd4`)
+
+### Bug Fixes
+
+- **audit-210**: Wave 3-4 P1 bugs (FSM, telemetry, cloud proxy, debugApi, VRAM SSOT & GPU scopes) (#243) (`74d78df`)
 ## [0.41.1] - 2026-12-24
 
 ### Bug Fixes
