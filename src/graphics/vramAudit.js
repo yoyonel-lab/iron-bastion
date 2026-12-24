@@ -232,7 +232,12 @@ function auditTrackedRts(trackedRts, seenTex, rtEntries, byOwner, ws) {
   for (const entry of trackedRts) {
     if (!entry?.rt || seenRt.has(entry.rt)) continue;
     seenRt.add(entry.rt);
-    if (entry.rt.texture) seenTex.add(entry.rt.texture);
+    const rtTextures = Array.isArray(entry.rt.textures)
+      ? entry.rt.textures
+      : entry.rt.texture
+        ? [entry.rt.texture]
+        : [];
+    for (const tex of rtTextures) if (tex) seenTex.add(tex);
     if (entry.rt.depthTexture) seenTex.add(entry.rt.depthTexture);
     const est = estimateRenderTargetBytes(entry.rt);
     const owner = entry.owner || 'renderTarget';

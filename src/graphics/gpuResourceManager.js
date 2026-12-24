@@ -169,7 +169,10 @@ export function createGpuResourceManager() {
     },
     unregisterRenderTarget: (id) => staticRts.delete(id),
     registerRenderTargetProvider: (id, getEntries, { owner = id, scope = 'global' } = {}) => {
-      if (id && typeof getEntries === 'function') rtProviders.set(id, { id, owner, scope, getEntries });
+      if (id && typeof getEntries === 'function') {
+        disposedScopes.delete(scope);
+        rtProviders.set(id, { id, owner, scope, getEntries });
+      }
     },
     registerPassScene: (
       id,
@@ -177,6 +180,7 @@ export function createGpuResourceManager() {
       { owner = id, scope = 'global', maxTris = null, allowedAttrs = null } = {}
     ) => {
       if (!id || !sceneOrGetter) return;
+      disposedScopes.delete(scope);
       passScenes.set(id, {
         id,
         owner,

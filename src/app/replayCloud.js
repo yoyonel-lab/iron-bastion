@@ -108,9 +108,15 @@ function writeOutbox(storage, items) {
   while (list.length > 1 && total > MAX_OUTBOX_TOTAL_B64) total -= list.shift()?.bytesB64?.length || 0;
   if (!list.length) {
     try {
-      storage.removeItem?.(REPLAY_OUTBOX_STORAGE_KEY);
-    } catch {}
-    return true;
+      if (typeof storage.removeItem === 'function') {
+        storage.removeItem(REPLAY_OUTBOX_STORAGE_KEY);
+        return true;
+      }
+      storage.setItem(REPLAY_OUTBOX_STORAGE_KEY, '[]');
+      return true;
+    } catch {
+      return false;
+    }
   }
   for (let cand = list; cand.length > 0; cand = cand.slice(1)) {
     try {
@@ -586,7 +592,7 @@ export function createReplayCloudClient(cfg = {}) {
       const queue = readOutbox(storage);
       const next = queue.filter((it) => it.runId !== id);
       if (next.length === queue.length) return false;
-      writeOutbox(storage, next);
+      if (!writeOutbox(storage, next)) return false;
       emitSync(next.length ? 'queued' : 'idle');
       return true;
     },

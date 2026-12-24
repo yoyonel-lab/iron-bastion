@@ -7,6 +7,28 @@
 
 import * as THREE from 'three';
 
+function textureBpp(tex) {
+  if (tex.format === THREE.DepthFormat) return tex.type === THREE.UnsignedShortType ? 2 : 4;
+  if (tex.format === THREE.DepthStencilFormat) return tex.type === THREE.FloatType ? 8 : 4;
+  return channelCount(tex.format) * bytesPerChannel(tex.type);
+}
+
+function extractImageDims(img) {
+  const w =
+    img?.naturalWidth ||
+    img?.width ||
+    img?.videoWidth ||
+    (Array.isArray(img) ? img[0]?.naturalWidth || img[0]?.width : 0) ||
+    0;
+  const h =
+    img?.naturalHeight ||
+    img?.height ||
+    img?.videoHeight ||
+    (Array.isArray(img) ? img[0]?.naturalHeight || img[0]?.height : 0) ||
+    0;
+  return [w, h];
+}
+
 /**
  * Returns the GPU byte width per pixel channel for a Three.js texture data type.
  *
@@ -50,32 +72,27 @@ function sumManualMipPixels(mipmaps, defaultDepth) {
  */
 export function estimateTextureBytes(tex) {
   if (!tex) return 0;
-  const img = tex.image;
-  const w =
-    img?.width ||
-    img?.naturalWidth ||
-    img?.videoWidth ||
-    (Array.isArray(img) ? img[0]?.width || img[0]?.naturalWidth : 0) ||
-    0;
-  const h =
-    img?.height ||
-    img?.naturalHeight ||
-    img?.videoHeight ||
-    (Array.isArray(img) ? img[0]?.height || img[0]?.naturalHeight : 0) ||
-    0;
+  const [w, h] = extractImageDims(tex.image);
   if (w <= 0 || h <= 0) return 0;
-  const bpp =
-    tex.format === THREE.DepthFormat
-      ? tex.type === THREE.UnsignedShortType
-        ? 2
-        : 4
-      : channelCount(tex.format) * bytesPerChannel(tex.type);
-  const depth = Math.max(1, img?.depth || 1);
+  const bpp = textureBpp(tex);
+  const depth = Math.max(1, tex.image?.depth || 1);
   const faces = tex.isCubeTexture ? 6 : 1;
-  const hasManualMipStorage = (tex.isDataTexture || tex.isCompressedTexture) && !tex.generateMipmaps;
+  const hasManualMipStorage =
+    (tex.isDataTexture || tex.isCompressedTexture) && Array.isArray(tex.mipmaps) && tex.mipmaps.length > 0;
   const mipPx = hasManualMipStorage ? sumManualMipPixels(tex.mipmaps, depth) : 0;
   if (mipPx > 0) return Math.round(mipPx * bpp * faces);
   return Math.round(w * h * depth * bpp * faces * (tex.generateMipmaps ? 4 / 3 : 1));
+}
+
+function estimateRtColorBytes(rt, px, msaa) {
+  const textures = Array.isArray(rt.textures) ? rt.textures : rt.texture ? [rt.texture] : [];
+  const sampleMul = msaa > 1 ? msaa + 1 : 1;
+  let color = 0;
+  for (const tex of textures) {
+    if (!tex) continue;
+    color += Math.round(px * textureBpp(tex) * sampleMul * (tex.generateMipmaps ? 4 / 3 : 1));
+  }
+  return color;
 }
 
 /**
@@ -88,20 +105,9 @@ export function estimateRenderTargetBytes(rt) {
   if (!rt || rt.width <= 0 || rt.height <= 0) return { total: 0, color: 0, depth: 0 };
   const px = rt.width * rt.height * (rt.isWebGLCubeRenderTarget ? 6 : 1);
   const msaa = Math.max(1, rt.samples || 0);
-  const tex = rt.texture;
-  const color = Math.round(
-    px *
-      (tex ? channelCount(tex.format) * bytesPerChannel(tex.type) : 0) *
-      (msaa > 1 ? msaa + 1 : 1) *
-      (tex?.generateMipmaps ? 4 / 3 : 1)
-  );
-  const dBpp = rt.depthTexture
-    ? rt.depthTexture.type === THREE.UnsignedShortType
-      ? 2
-      : 4
-    : rt.depthBuffer
-      ? 4
-      : 0;
-  const depth = Math.round(px * dBpp * msaa);
+  const color = estimateRtColorBytes(rt, px, msaa);
+  const dBpp = rt.depthTexture ? textureBpp(rt.depthTexture) : rt.depthBuffer ? 4 : 0;
+  const depthMul = rt.depthTexture ? (msaa > 1 ? msaa + 1 : 1) : msaa;
+  const depth = Math.round(px * dBpp * depthMul);
   return { total: color + depth, color, depth };
 }

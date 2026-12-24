@@ -411,6 +411,12 @@ test('gpuResourceManager centralizes RTs, pass scenes, shared materials, owner t
   const disposedCount = mgr.disposeScope('temp-scope');
   assert.ok(disposedCount >= 2);
   assert.ok(mgr.getSnapshot().disposedScopes.includes('temp-scope'));
+
+  // Test re-registering provider and pass scene clears disposedScopes for that scope
+  mgr.registerRenderTargetProvider('prov2', () => [], { scope: 'temp-scope' });
+  mgr.registerPassScene('pass2', new THREE.Scene(), { scope: 'temp-scope' });
+  assert.equal(mgr.getSnapshot().disposedScopes.includes('temp-scope'), false);
+
   mgr.trackDisposable('extra', { dispose() {} }, { owner: 'extra' });
   assert.equal(mgr.disposeScope('all'), 1);
   heavyGeo.dispose();
@@ -455,4 +461,46 @@ test('stripUnusedBasicAttributes and auditGpuResources detect and strip dead Mes
   sharedGeo.dispose();
   texturedGeo.dispose();
   tex.dispose();
+});
+
+test('vramEstimate independent numeric reference matrix (DepthStencil, MRT, MSAA+depthTexture, manual mipmaps, HTMLImageElement)', () => {
+  // 1. DepthTexture 64x64 UnsignedInt248Type with DepthStencilFormat === 64 * 64 * 4 (16384)
+  const dt = new THREE.DepthTexture(64, 64, THREE.UnsignedInt248Type);
+  dt.format = THREE.DepthStencilFormat;
+  assert.equal(estimateTextureBytes(dt), 16384);
+
+  // 2. WebGLRenderTarget 32x32 count: 2 (MRT), depthBuffer: false === 32 * 32 * 4 * 2 (8192)
+  const rt2 = new THREE.WebGLRenderTarget(32, 32, { count: 2, depthBuffer: false });
+  assert.equal(estimateRenderTargetBytes(rt2).total, 8192);
+
+  // 3. WebGLRenderTarget 32x32 samples: 4, depthBuffer: true, depthTexture UnsignedShortType
+  const rt3 = new THREE.WebGLRenderTarget(32, 32, {
+    samples: 4,
+    depthBuffer: true,
+    depthTexture: new THREE.DepthTexture(32, 32, THREE.UnsignedShortType),
+  });
+  const est3 = estimateRenderTargetBytes(rt3);
+  assert.equal(est3.depth, 10240); // 32 * 32 * 2 * (4 + 1)
+  assert.equal(est3.color, 20480); // 32 * 32 * 4 * (4 + 1)
+
+  // 4. DataTexture explicit mipmaps even with generateMipmaps = true === (4096 + 256 + 16) * 4 (17472)
+  const dtMips = new THREE.DataTexture(new Uint8Array(64 * 64 * 4), 64, 64, THREE.RGBAFormat);
+  dtMips.generateMipmaps = true;
+  dtMips.mipmaps = [
+    { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) },
+    { width: 16, height: 16, data: new Uint8Array(16 * 16 * 4) },
+    { width: 4, height: 4, data: new Uint8Array(4 * 4 * 4) },
+  ];
+  assert.equal(estimateTextureBytes(dtMips), 17472);
+
+  // 5. HTMLImageElement-shaped object prioritizes naturalWidth/naturalHeight over layout width/height
+  const imgTex = new THREE.Texture({ width: 128, height: 64, naturalWidth: 1024, naturalHeight: 512 });
+  imgTex.generateMipmaps = false;
+  assert.equal(estimateTextureBytes(imgTex), 2097152); // 1024 * 512 * 4
+
+  dt.dispose();
+  rt2.dispose();
+  rt3.depthTexture.dispose();
+  rt3.dispose();
+  dtMips.dispose();
 });

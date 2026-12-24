@@ -14,13 +14,36 @@ function makeLazy(load) {
   let real = null;
   /** @type {Promise<T> | null} */
   let pending = null;
-  const ensure = () =>
-    real
-      ? Promise.resolve(real)
-      : (pending ??= Promise.resolve()
-          .then(load)
-          .then((r) => (real = r)));
+  const ensure = () => {
+    if (real) return Promise.resolve(real);
+    if (!pending) {
+      const req = Promise.resolve()
+        .then(load)
+        .then((r) => {
+          real = r;
+          return r;
+        })
+        .catch((err) => {
+          if (pending === req) pending = null;
+          throw err;
+        });
+      pending = req;
+    }
+    return pending;
+  };
   return { ensure, get: () => real };
+}
+
+function dropQueuedById(list, id, getArgs, onDrop = null) {
+  let removed = false;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const args = getArgs(list[i]);
+    if ((args?.runId || args?.recording?.meta?.runId) !== id) continue;
+    const [dropped] = list.splice(i, 1);
+    onDrop?.(dropped);
+    removed = true;
+  }
+  return removed;
 }
 
 /**
@@ -37,6 +60,8 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
   let flushPending = false;
   /** @type {any[]} */
   const queuedSyncs = [];
+  /** @type {Array<{ args: any, resolve: (v: any) => void, reject: (e: any) => void }>} */
+  const queuedSchedules = [];
   const { ensure, get } = makeLazy(() =>
     Promise.resolve()
       .then(() => loadModule())
@@ -49,6 +74,15 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
         while (queuedSyncs.length) {
           const item = queuedSyncs.shift();
           real.enqueueSync?.(item);
+        }
+        while (queuedSchedules.length) {
+          const entry = queuedSchedules.shift();
+          if (!entry) continue;
+          try {
+            Promise.resolve(real.scheduleRunUpload?.(entry.args)).then(entry.resolve, entry.reject);
+          } catch (err) {
+            entry.reject(err);
+          }
         }
         if (flushPending) {
           const fpOpts = flushPending;
@@ -66,11 +100,31 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
     getPlayerToken: () => get()?.getPlayerToken?.() ?? '',
     isAutoUploadEnabled: autoDef,
     isEnabled: autoDef,
-    getSyncState: () =>
-      get()?.getSyncState?.() ?? { status: queuedSyncs.length ? 'queued' : 'idle', pending: queuedSyncs.length },
+    getSyncState: () => {
+      const real = get();
+      if (real?.getSyncState) return real.getSyncState();
+      const pending = queuedSyncs.length + queuedSchedules.length;
+      return { status: pending ? 'queued' : 'idle', pending };
+    },
     listPendingOutbox: () => get()?.listPendingOutbox?.() ?? [],
     readPendingOutboxBytes: (id) => get()?.readPendingOutboxBytes?.(id) ?? null,
-    removePendingOutbox: (id) => get()?.removePendingOutbox?.(id) ?? false,
+    removePendingOutbox: (id) => {
+      const real = get();
+      if (real) return real.removePendingOutbox?.(id) ?? false;
+      if (!id) return false;
+      const droppedSync = dropQueuedById(queuedSyncs, id, (it) => it);
+      const droppedSched = dropQueuedById(
+        queuedSchedules,
+        id,
+        (e) => e?.args,
+        (e) => {
+          try {
+            e.resolve({ ok: false, cancelled: true });
+          } catch {}
+        }
+      );
+      return droppedSync || droppedSched;
+    },
     enqueueSync: (args) =>
       get() ? (get().enqueueSync?.(args) ?? false) : (queuedSyncs.push(args), ensure().catch(() => {}), true),
     checkpointAsync: (args) => ensure().then((c) => c.checkpointAsync(args)),
@@ -78,11 +132,21 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
       if (get()) return get().flushPendingSync?.(opts) ?? 0;
       flushPending = { keepalive: Boolean((flushPending && flushPending.keepalive) || opts?.keepalive) };
       ensure().catch(() => {});
-      return queuedSyncs.length;
+      return queuedSyncs.length + queuedSchedules.length;
     },
     flushOutbox: (o) => ensure().then((c) => c.flushOutbox(o)),
     listMyReplays: (o) => ensure().then((c) => c.listMyReplays(o)),
-    scheduleRunUpload: (a) => ensure().then((c) => c.scheduleRunUpload(a)),
+    scheduleRunUpload: (a) => {
+      if (get()) return get().scheduleRunUpload(a);
+      return new Promise((resolve, reject) => {
+        queuedSchedules.push({ args: a, resolve, reject });
+        ensure().catch((err) => {
+          const idx = queuedSchedules.findIndex((e) => e.resolve === resolve);
+          if (idx >= 0) queuedSchedules.splice(idx, 1);
+          reject(err);
+        });
+      });
+    },
     uploadNow: (a) => ensure().then((c) => c.uploadNow(a)),
     downloadReplay: (id, o) => ensure().then((c) => c.downloadReplay(id, o)),
     deleteReplay: (id, o) => ensure().then((c) => c.deleteReplay(id, o)),
