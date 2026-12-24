@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.41.1] - 2026-12-24
+
+### Bug Fixes
+
+- **audit-210**: Lots A-C bug fixes, GPU/listener disposals & Rust bounds (#240) (#241) (`00f5e27`)
 ## [0.41.0] - 2026-12-24
 
 ### Features
