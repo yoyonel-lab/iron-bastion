@@ -1445,7 +1445,8 @@ tasks:
           echo "[studio] ERROR: port $BRIDGE_PORT already serves a Studio Bridge. Stop the existing bridge or set STUDIO_BRIDGE_PORT." >&2
           exit 1
         fi
-        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" &
+        STUDIO_TOKEN="${STUDIO_BRIDGE_TOKEN:-$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")}"
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" node "$ROOT/scripts/studio_bridge.mjs" &
         BRIDGE_PID=$!
         "$ROOT/scripts/serve.sh" &
         SERVE_PID=$!
@@ -1459,5 +1460,37 @@ tasks:
           echo "[studio] ERROR: Studio Bridge failed to become healthy on 127.0.0.1:$BRIDGE_PORT" >&2
           exit 1
         fi
-        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT"
-        IB_ROOT="$ROOT" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}
+        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT&studioToken=$STUDIO_TOKEN"
+        IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}
+
+  blender:seed:spike:
+    desc: Exporter arwing_mk4 + radar_bastion procéduraux en .glb seed puis générer les .blend éditables (Phase 0.5)
+    cmds:
+      - node ./scripts/export_procedural_to_glb.mjs
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        run_blender --factory-startup --background --python-exit-code 1 --python "$ROOT/scripts/blender/seed_blend_scenes.py" -- --seed-dir "$ROOT/.cache/studio/seeds" --out-dir "$ROOT/assets-src/blender"
+
+  blender:export:spike:
+    desc: Ré-exporter arwing_mk4.blend + radar_bastion.blend vers .cache/studio/live/*.glb via Blender 5.3.0 headless
+    cmds:
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        mkdir -p "$ROOT/.cache/studio/live"
+        run_blender() {
+          if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
+        }
+        run_blender --factory-startup --background "$ROOT/assets-src/blender/ships/arwing_mk4.blend" --python-exit-code 1 --python "$ROOT/scripts/blender/export_glb.py" -- --entity arwing_mk4 --out "$ROOT/.cache/studio/live/arwing_mk4.glb"
+        run_blender --factory-startup --background "$ROOT/assets-src/blender/scenery/radar_bastion.blend" --python-exit-code 1 --python "$ROOT/scripts/blender/export_glb.py" -- --entity radar_bastion --out "$ROOT/.cache/studio/live/radar_bastion.glb"
+
+  blender:spike:verify:
+    desc: Exécuter la porte Go/No-Go Phase 0.5 (OBB hitboxes + Rust ib-ao-baker + Brotli + parité round-trip)
+    cmds:
+      - task blender:seed:spike
+      - task blender:export:spike
+      - node ./scripts/verify_phase05_spike.mjs {{.CLI_ARGS}}

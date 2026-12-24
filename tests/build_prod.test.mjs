@@ -237,6 +237,7 @@ describe('build_prod_helpers', () => {
 
     assert.equal(isCompressiblePath('assets/main-12345678.js'), true);
     assert.equal(isCompressiblePath('assets/gi/sectors.gi.bin'), true);
+    assert.equal(isCompressiblePath('assets/studio/arwing_mk4.glb'), true);
     assert.equal(isCompressiblePath('assets/bgm/level1.mid'), true);
     assert.equal(isCompressiblePath('replays/campaign.ibr2'), false);
     assert.equal(isCompressiblePath('assets/icon.png'), false);
@@ -351,7 +352,7 @@ describe('buildProd end-to-end', () => {
       'dist/.htaccess must include o2switch-PowerBoost-v3 HTTPS empty-Accept-Encoding browser .br fallback'
     );
     assert.ok(
-      htaccess.includes('RewriteRule ^(.+\\.(?:js|mjs|css|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]'),
+      htaccess.includes('RewriteRule ^(.+\\.(?:js|mjs|css|bin|glb|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]'),
       'PowerBoost empty-Accept-Encoding .br fallback must stay scoped to static code/binary assets (excluding html/json)'
     );
     assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
