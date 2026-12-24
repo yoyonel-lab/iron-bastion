@@ -7,6 +7,7 @@
  */
 
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
+import { loadLevelsFromIndexUrl } from './gameplay/levelLoader.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
 import { createBootSplash } from './app/bootSplash.js';
@@ -215,6 +216,14 @@ async function boot() {
     replayCloud.ensureLoaded().catch(() => {});
   }
   b.exposeDebugApi = createDebugApiMounter(b);
+  const hash = typeof window !== 'undefined' ? window.location.hash : '';
+  if (
+    /^#(?:level|boss|s)(?:[4-9]|\d{2,})$/i.test(hash) ||
+    urlParams.get('studio') === '1' ||
+    urlParams.get('levels') === 'all'
+  ) {
+    await loadLevelsFromIndexUrl().catch(() => {});
+  }
   await launchInitialMode(b);
   refs.telemetry?.noteBootReady?.();
   replayCloud.noteBootReady();

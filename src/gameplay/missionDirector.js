@@ -11,7 +11,8 @@ import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { RUN_MODE, resolveRunMode } from '../core/transitionContract.js';
 import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
-import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
+import { spawnLevelWave } from './patterns.js';
+import { getCompiledBezierCurve, getLevel, getNextLevelId, resolveLevelFromHash } from './levelLoader.js';
 import { resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { resetRunStats } from './state.js';
@@ -32,9 +33,6 @@ const INITIAL_WORLD_SPEED = 72;
 const INITIAL_CAMERA_FOCAL_MM = 20;
 
 const _vA = new THREE.Vector3();
-const LVL3_H = new Set(['#level3', '#amazon', '#jungle', '#guyane', '#boss3', '#boa']);
-const LVL2_H = new Set(['#level2', '#canyon', '#boss2']);
-const BOSS_H = new Set(['#boss', '#boss2', '#boss3', '#boa']);
 const SAN_S0 =
   'endScreenGuardTimer invulnTimer phaseInvulnTimer terrainInvulnTimer trauma damageFlashTimer rollTimer rollBufferTimer bankTapTimer bankTapDir rollDeflectFlash padBank touchBank rmbHoldTime lockedTargetGen'.split(
     ' '
@@ -46,25 +44,6 @@ const FRESH_S0 =
   'simTime traumaTime fireCooldown fireHoldTime reticleHitTimer phaseTimer worldScrollZ prevWorldScrollZ bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost score waveCursor ringCursor'.split(
     ' '
   );
-/** @type {Record<number, [string, string, number]>} */
-const SECTOR_ENTRY = {
-  2: [
-    'Iron Bastion down! Entering Red Canyon river sector — watch for ground crawlers and rock spires!',
-    '#57e6ff',
-    6.2,
-  ],
-  3: [
-    'Goliath crushed! Climbing onto the Guiana Amazon plateau — brace for the great waterfall drop!',
-    '#44f59a',
-    20.2,
-  ],
-};
-/** @type {Record<number, [number, string, string]>} */
-const START_COMMS = {
-  1: [4.4, 'All wings report in! Thread the oil-rig legs and watch for X-Foils!', '#57e6ff'],
-  2: [4.6, 'Entering Red Canyon river! Dodge the sandstone spires and intercept ground crawlers!', '#57e6ff'],
-  3: [4.6, 'Entering Guiana Amazon plateau! Skim the emerald canopy and brace for the waterfall drop!', '#44f59a'],
-};
 const setBossZ = (b, z) => ((b.currRootZ = b.prevRootZ = b.root.position.z = z), b);
 const setBackdropZ = (bd, z) => (bd.userData.currZ = bd.userData.prevZ = bd.position.z = z);
 
@@ -79,6 +58,7 @@ const setBackdropZ = (bd, z) => (bd.userData.currZ = bd.userData.prevZ = bd.posi
  * @property {(nextState: string) => void} performVictoryAdvance
  * @property {() => void} triggerBossVictory
  * @property {(victory: boolean, showRetry?: boolean) => void} finalizeEndMission
+ * @property {(lvl: number) => void} enterSector
  * @property {() => void} enterLevel2
  * @property {() => void} enterLevel3
  * @property {(levelOverride?: number) => void} enterPhase2Boss
@@ -94,9 +74,21 @@ const setBackdropZ = (bd, z) => (bd.userData.currZ = bd.userData.prevZ = bd.posi
  */
 export function createMissionDirector(cfg) {
   const { state, kin, fsm, boss, canyonBoss, boaBoss, arenas, canyonSceneryList, jungleSceneryList } = cfg;
+  const { extraSceneryLists = null, onEnsureSectorHydrated = null } = cfg;
   const { orbitControls, outbox, physicsEngine = null, director, sector, bossSys, combat } = cfg;
   const { getActiveBoss, resolveLocationHash } = cfg;
   const { enemyPoolList, ringPoolList } = arenas;
+  const getBackdropForLevel = (lvl) => {
+    const active = extraSceneryLists?.[lvl] || (lvl === 3 ? jungleSceneryList : null);
+    return active?.bossBackdrop || (getLevel(lvl)?.bossArena?.hasBackdrop ? jungleSceneryList.bossBackdrop : null);
+  };
+  const hasSceneryForLevel = (lvl) => {
+    if (extraSceneryLists?.[lvl]?.length > 0) return true;
+    if (lvl === 1) return true;
+    if (lvl === 2) return canyonSceneryList.length > 0;
+    if (lvl === 3) return jungleSceneryList.length > 0;
+    return Boolean(getLevel(lvl));
+  };
   const emitComms = (p, d, spk, msg, c) => outbox.emit(SIM_EVENT.COMMS_PUSH, p, d, 0, 0, spk, msg, c);
   const releaseAllEnemies = () => enemyPoolList.forEach((p) => p.releaseAll());
   const releaseAllRings = () => ringPoolList.forEach((p) => p.releaseAll());
@@ -162,36 +154,39 @@ export function createMissionDirector(cfg) {
     b.bridgeCoreGroup.getWorldPosition(_vA);
     outbox.emit(SIM_EVENT.SCORE_POP, BOSS_VICTORY_SCORE, _vA.x, _vA.y, _vA.z);
     combat.spawnFireball(_vA, 3.8, true, false, null, b.isSerpentine ? 2 : 0);
-    const spk = b.isSerpentine ? 'BOA COMMANDER' : b.isAerial ? 'CANYON COMMANDER' : 'IRON COMMANDER';
-    const msg = b.isSerpentine
-      ? 'Impossible! Mecha-Boa spine coils overloaded... plunging into the Guiana lagoon!'
-      : b.isAerial
-        ? 'No! Goliath core critical... crashing into the canyon!'
-        : 'Impossible! Carrier hull breached... abandoning bridge!';
+    const ba = getLevel(state.level)?.bossArena;
+    const spk = ba?.defeatSpeaker || 'HOSTILE COMMANDER';
+    const msg = ba?.defeatMsg || 'Hostile carrier hull breached!';
     emitComms(190, 4.5, spk, msg, '#ff4c65');
     fsm.recordBossSubPhase?.('SINKING');
     fsm.dispatch(GAME_EVENT.BOSS_CORE_DESTROYED);
   }
   function setupSectorScene(lvl) {
+    onEnsureSectorHydrated?.(lvl);
     resetAirframe();
     sector.applyBiomeTargets(lvl, false);
+    const lvlDef = getLevel(lvl);
+    const plateauY = lvlDef?.corridor?.plateauY ?? (lvl === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
     state.phaseTimer = state.waveCursor = state.ringCursor = state.invulnTimer = state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = SECTOR_ADVANCE_INVULN_SEC;
     state.shield = Math.min(100, state.shield + SECTOR_CLEAR_SHIELD_BONUS);
-    if (lvl === 3) {
-      sector.resetJungleCorridor(CORRIDOR_BOUNDS.plateauY);
-      sector.setFlightAltitude(CORRIDOR_BOUNDS.plateauY);
+    if (lvlDef?.waterfall && plateauY > 0) {
+      sector.resetJungleCorridor(plateauY);
+      sector.setFlightAltitude(plateauY);
     } else {
-      state.plateauY = 0;
-      resetCameraKinematics(kin, 0);
+      state.plateauY = plateauY;
+      resetCameraKinematics(kin, plateauY);
     }
     hideAllBosses();
     releaseAllEnemies();
     releaseAllRings();
     sector.syncSceneryVisibility();
-    const [msg, color, ringY] = SECTOR_ENTRY[lvl];
+    const ec = lvlDef?.entryComms;
+    const msg = ec?.msg || `Entering ${lvlDef?.name || `Sector ${lvl}`} — stay sharp!`;
+    const color = ec?.color || '#57e6ff';
+    const ringY = ec?.ringY ?? plateauY + 6.2;
     combat.spawnRing(0, ringY, -62, true);
-    emitComms(360, 4.8, 'FOX // LEADER', msg, color);
+    emitComms(ec?.freq ?? 360, ec?.duration ?? 4.8, ec?.speaker || 'FOX // LEADER', msg, color);
   }
   function initBossCombatState(b, lvl) {
     if (b.baseRootZ === undefined) b.baseRootZ = b.root.position.z;
@@ -199,7 +194,8 @@ export function createMissionDirector(cfg) {
     b.root.visible = true;
     b.root.scale.setScalar(1);
     b.subPhase = 'A';
-    b.coreMaxHp = b.coreHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;
+    const fallbackHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;
+    b.coreMaxHp = b.coreHp = getLevel(lvl)?.bossArena?.coreHp ?? fallbackHp;
     b.coreFireTimer = b.isSerpentine ? 1.2 : b.isAerial ? 0 : 1.5;
     b.coreSphere.visible = false;
     b.shutterL.position.x = -1.2;
@@ -216,9 +212,11 @@ export function createMissionDirector(cfg) {
   }
   function prepareAnchoredBossApproach(lvl) {
     let b = null;
-    if (lvl === 3) {
+    const lvlDef = getLevel(lvl);
+    const hasBd = Boolean(lvlDef?.bossArena?.hasBackdrop);
+    if (hasBd && !lvlDef?.bossArena?.anchoredBoss) {
       hideAllBosses();
-      const bd = jungleSceneryList.bossBackdrop;
+      const bd = getBackdropForLevel(lvl);
       if (bd) {
         if (bd.userData.baseZ === undefined) bd.userData.baseZ = bd.position.z;
         setBackdropZ(bd, bd.userData.baseZ - ANCHORED_BOSS_APPROACH_DIST);
@@ -237,8 +235,8 @@ export function createMissionDirector(cfg) {
   function revealAnchoredBoa() {
     clampShipFloor();
     const b = getActiveBoss();
-    const bd = jungleSceneryList.bossBackdrop;
-    initBossCombatState(b, 3);
+    const bd = getBackdropForLevel(state.level);
+    initBossCombatState(b, state.level);
     if (bd) bd.visible = true;
     setBossZ(b, b.baseRootZ);
     releaseAllRings();
@@ -255,7 +253,7 @@ export function createMissionDirector(cfg) {
     if (releaseEnemies) releaseAllEnemies();
     releaseAllRings();
     sector.cullBossArenaScenery();
-    const bd = lvl === 3 ? jungleSceneryList.bossBackdrop : null;
+    const bd = getLevel(lvl)?.bossArena?.hasBackdrop ? getBackdropForLevel(lvl) : null;
     if (bd) {
       if (bd.userData.baseZ !== undefined) setBackdropZ(bd, bd.userData.baseZ);
       bd.visible = true;
@@ -263,12 +261,9 @@ export function createMissionDirector(cfg) {
     return b;
   }
   function performVictoryAdvance(nextState) {
-    const nextLvl =
-      nextState === GAME_STATE.STAGE_WARP && state.level === 1 && canyonSceneryList.length > 0
-        ? 2
-        : nextState === GAME_STATE.STAGE_WARP && state.level === 2 && jungleSceneryList.length > 0
-          ? 3
-          : 0;
+    if (nextState !== GAME_STATE.STAGE_WARP) return finalizeEndMission(true, false);
+    const candidate = getNextLevelId(state.level);
+    const nextLvl = candidate && hasSceneryForLevel(candidate) ? candidate : 0;
     if (!nextLvl) return finalizeEndMission(true, false);
     setupSectorScene(nextLvl);
     outbox.emit(SIM_EVENT.AUDIO_FANFARE, 1);
@@ -279,8 +274,10 @@ export function createMissionDirector(cfg) {
     sanitizeCombatState();
     state.timeScale = state.bossRevealT = 1;
     state.warpLinesBoost = 0;
-    if (levelOverride === 1 || levelOverride === 2 || levelOverride === 3)
+    if (Number.isInteger(levelOverride) && levelOverride >= 1 && getLevel(levelOverride)) {
+      onEnsureSectorHydrated?.(levelOverride);
       sector.applyBiomeTargets(levelOverride, true);
+    }
     fsm.dispatch(GAME_EVENT.ENTER_BOSS_DIRECT);
     spawnBossForPhase2(state.level, true);
     resetCameraKinematics(kin, 0);
@@ -289,23 +286,34 @@ export function createMissionDirector(cfg) {
     outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.6);
   }
   function spawnInitialSectorEncounter(startLvl) {
-    if (startLvl === 3) {
-      spawnLevel3Wave(0, combat.spawnEnemy, outbox, CORRIDOR_BOUNDS.plateauY);
-      state.waveCursor = 1;
-      combat.spawnRing(0, 20.0, -58, true);
-    } else if (startLvl === 2) {
-      spawnLevel2Wave(0, combat.spawnEnemy, outbox);
-      state.waveCursor = 1;
-      combat.spawnRing(0, 6.0, -58, true);
-    } else {
-      combat.spawnEnemy('xfoil', -7, 8.5, -72, 0);
-      combat.spawnEnemy('xfoil', 7, 7.0, -80, 1.5);
-      combat.spawnRing(0, 5.2, -56, true);
+    const lvlDef = getLevel(startLvl);
+    const init = lvlDef?.initialEncounter;
+    const plateauY = lvlDef?.corridor?.plateauY ?? 0;
+    if (init && Number.isInteger(init.useWaveIndex)) {
+      spawnLevelWave(startLvl, init.useWaveIndex, combat.spawnEnemy, outbox, plateauY);
+      state.waveCursor = init.waveCursorStart ?? init.useWaveIndex + 1;
+    } else if (init && Array.isArray(init.enemies)) {
+      for (const en of init.enemies) {
+        const curve =
+          en.pattern === 'bezier' && en.bezierCurveId ? getCompiledBezierCurve(startLvl, en.bezierCurveId) : null;
+        combat.spawnEnemy(en.kind, en.x, en.y, en.z, en.patternOffset ?? 0, en.pattern ?? 'weave', curve);
+      }
+      state.waveCursor = init.waveCursorStart ?? 0;
     }
-    const [dur, msg, color] = START_COMMS[startLvl] || START_COMMS[1];
-    emitComms(360, dur, 'FOX // LEADER', msg, color);
+    if (init?.ring) {
+      combat.spawnRing(init.ring.x, init.ring.y, init.ring.z, Boolean(init.ring.isUpgrade));
+    }
+    const sc = init?.startComms;
+    emitComms(
+      sc?.freq ?? 360,
+      sc?.duration ?? 4.4,
+      sc?.speaker || 'FOX // LEADER',
+      sc?.msg || `Entering ${lvlDef?.name || `Sector ${startLvl}`}!`,
+      sc?.color || '#57e6ff'
+    );
   }
   function prepareFreshRunState(startLvl, jumpToBoss, { preserveHistory = false } = {}) {
+    onEnsureSectorHydrated?.(startLvl);
     director.cancel();
     outbox.emit(SIM_EVENT.AUDIO_INIT);
     outbox.emit(SIM_EVENT.AUDIO_RESET_BGM);
@@ -327,15 +335,17 @@ export function createMissionDirector(cfg) {
     else arenas.releaseAll();
     combat.resetInternalState?.();
     sector.resetAllCorridorScenery?.();
-    if (startLvl === 3 && !jumpToBoss) {
-      sector.resetJungleCorridor(14.0);
-      sector.setFlightAltitude(14.0);
-    } else if (startLvl === 3 && jumpToBoss) {
+    const lvlDef = getLevel(startLvl);
+    const plateauY = lvlDef?.corridor?.plateauY ?? 0;
+    if (lvlDef?.waterfall && !jumpToBoss) {
+      sector.resetJungleCorridor(plateauY);
+      sector.setFlightAltitude(plateauY);
+    } else if (lvlDef?.waterfall && jumpToBoss) {
       sector.resetJungleCorridor(0);
       sector.setFlightAltitude(0);
     } else {
-      state.plateauY = 0;
-      sector.setFlightAltitude(0);
+      state.plateauY = plateauY;
+      sector.setFlightAltitude(plateauY);
     }
     hideAllBosses();
     sector.syncSceneryVisibility();
@@ -345,9 +355,9 @@ export function createMissionDirector(cfg) {
   /** @param {boolean | { startLevel?: number, jumpToBoss?: boolean }} [options=false] */
   function startMission(options = false) {
     const opts = typeof options === 'object' && options !== null ? options : { jumpToBoss: Boolean(options) };
-    const hash = resolveLocationHash();
-    const startLvl = opts.startLevel || (LVL3_H.has(hash) ? 3 : LVL2_H.has(hash) ? 2 : 1);
-    const jumpToBoss = Boolean(opts.jumpToBoss || BOSS_H.has(hash));
+    const hashRes = resolveLevelFromHash(resolveLocationHash());
+    const startLvl = opts.startLevel || hashRes.levelId;
+    const jumpToBoss = Boolean(opts.jumpToBoss || hashRes.jumpToBoss);
     prepareFreshRunState(startLvl, jumpToBoss);
     const runMode = resolveRunMode({ startLevel: startLvl, jumpToBoss });
     if (jumpToBoss) {
@@ -373,9 +383,12 @@ export function createMissionDirector(cfg) {
   }
   function startBossReveal(levelOverride) {
     const lvl =
-      levelOverride === 1 || levelOverride === 2 || levelOverride === 3 ? levelOverride : state.level || 1;
+      Number.isInteger(levelOverride) && levelOverride >= 1 && getLevel(levelOverride)
+        ? levelOverride
+        : state.level || 1;
     startMission({ startLevel: lvl, jumpToBoss: true });
   }
+  const enterSector = (lvl) => (fsm.dispatch(GAME_EVENT.ENTER_SECTOR_DIRECT), setupSectorScene(lvl));
   return {
     fleeActiveEnemies,
     releaseAllRings,
@@ -385,8 +398,9 @@ export function createMissionDirector(cfg) {
     performVictoryAdvance,
     triggerBossVictory,
     finalizeEndMission,
-    enterLevel2: () => (fsm.dispatch(GAME_EVENT.ENTER_SECTOR_DIRECT), setupSectorScene(2)),
-    enterLevel3: () => (fsm.dispatch(GAME_EVENT.ENTER_SECTOR_DIRECT), setupSectorScene(3)),
+    enterSector,
+    enterLevel2: () => enterSector(2),
+    enterLevel3: () => enterSector(3),
     enterPhase2Boss,
     startBossReveal,
     startMission,

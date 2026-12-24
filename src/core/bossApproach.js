@@ -11,18 +11,20 @@ export const ARENA_CLEAR_HALF_X = 42;
 export const BOA_REVEAL_OFFSET = Object.freeze({ y: -24, z: -110 });
 
 /**
- * Returns `true` for sectors where boss combat remains anchored in world space (S1 Iron Bastion, S2 Canyon Goliath).
+ * Returns `true` for sectors where boss combat remains anchored in world space (S1 Iron Bastion, S2 Canyon Goliath, or any custom non-boa sector).
  * @param {number} level 1-based sector/level index.
+ * @param {string | null} [bossArchetype=null] Optional boss archetype override.
  * @returns {boolean}
  */
-export const isAnchoredBossLevel = (level) => level === 1 || level === 2;
+export const isAnchoredBossLevel = (level, bossArchetype = null) =>
+  bossArchetype ? bossArchetype !== 'mecha_boa' : level === 1 || level === 2;
 
 /**
- * Returns `true` for sectors that execute the anchored approach kinematics phase (S1, S2, and S3).
+ * Returns `true` for sectors that execute the anchored approach kinematics phase (`level >= 1`).
  * @param {number} level 1-based sector/level index.
  * @returns {boolean}
  */
-export const hasAnchoredApproach = (level) => level === 1 || level === 2 || level === 3;
+export const hasAnchoredApproach = (level) => Number.isInteger(level) && level >= 1;
 
 /**
  * Evaluates a zero-GC cubic Hermite braking curve from `entrySpeed` down to `0` m/s over `brakeDur`.

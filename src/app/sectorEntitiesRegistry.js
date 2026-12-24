@@ -7,6 +7,7 @@ import {
 } from '../entities/scenery.js';
 import { spawnCanyonScenery } from '../entities/canyonScenery.js';
 import { spawnJungleScenery } from '../entities/jungleScenery.js';
+import { getLevel } from '../gameplay/levelLoader.js';
 import { createIronBastionBoss } from '../entities/IronBastionBoss.js';
 import { getS1EnemyBakedAoMaterials, getS2EnemyBakedAoMaterials } from '../entities/enemies.js';
 import { getS3EnemyBakedAoMaterials } from '../entities/amazonEnemies.js';
@@ -31,7 +32,7 @@ export { createSpeedLines, getGRingMaterials, updateGRingAnimations };
  * @property {number} floorY Base floor elevation (m) for precomputed GI sector registration.
  * @property {boolean} lazy Whether scenery/pools may be deferred past initial boot.
  * @property {(materials: any) => any} createBoss Factory instantiating the sector boss rig.
- * @property {(group: any, materials: any, oceanMat?: any, gm?: any) => any} spawnScenery Factory spawning sector scenery props.
+ * @property {(group: any, materials: any, oceanMat?: any, gm?: any, levelDef?: any) => any} spawnScenery Factory spawning sector scenery props.
  * @property {((gfx: any) => void) | null} hydrateTextures Optional deferred photogrammetry/texture hydration hook.
  * @property {(textures: any) => any} getEnemyAoMaterials Returns baked-AO material slots for sector enemies.
  * @property {(gfx: any, mats: any) => void} bindEnemyAo Binds baked AO maps onto sector enemy materials.
@@ -55,7 +56,8 @@ export const SECTOR_MANIFEST = Object.freeze({
     floorY: 0,
     lazy: false,
     createBoss: createIronBastionBoss,
-    spawnScenery: (group, materials) => spawnCorridorScenery(group, materials),
+    spawnScenery: (group, materials, _oceanMat, _gm, levelDef) =>
+      spawnCorridorScenery(group, materials, levelDef || getLevel(1)),
     hydrateTextures: null,
     getEnemyAoMaterials: getS1EnemyBakedAoMaterials,
     bindEnemyAo: (gfx, mats) => gfx.bindS1EnemiesBakedAo?.(mats),
@@ -75,7 +77,8 @@ export const SECTOR_MANIFEST = Object.freeze({
     floorY: 0,
     lazy: true,
     createBoss: createCanyonGoliathBoss,
-    spawnScenery: (group, materials) => spawnCanyonScenery(group, materials),
+    spawnScenery: (group, materials, _oceanMat, _gm, levelDef) =>
+      spawnCanyonScenery(group, materials, levelDef || getLevel(2)),
     hydrateTextures: (gfx) => gfx.hydrateCanyonPhotogrammetry?.(),
     getEnemyAoMaterials: getS2EnemyBakedAoMaterials,
     bindEnemyAo: (gfx, mats) => gfx.bindS2EnemiesBakedAo?.(mats),
@@ -91,7 +94,8 @@ export const SECTOR_MANIFEST = Object.freeze({
     floorY: S3_FLOOR_Y,
     lazy: true,
     createBoss: createAmazonBoaBoss,
-    spawnScenery: (group, materials, oceanMat, gm) => spawnJungleScenery(group, materials, oceanMat, gm),
+    spawnScenery: (group, materials, oceanMat, gm, levelDef) =>
+      spawnJungleScenery(group, materials, oceanMat, gm, levelDef || getLevel(3)),
     hydrateTextures: (gfx) => {
       gfx.hydrateDeferredTextures?.();
       gfx.hydrateJunglePhotogrammetry?.();
@@ -126,3 +130,36 @@ export const SECTOR_MANIFEST = Object.freeze({
     },
   }),
 });
+
+/**
+ * Resolves a dynamic sector entity spec for any registered level (`S1..SN`, including `S4+`)
+ * by mapping `levelDef.biome` (`ocean | canyon | jungle`) onto the matching template pipeline.
+ * @param {number} levelId
+ * @returns {SectorEntitySpec | null}
+ */
+export function resolveSectorEntitySpec(levelId) {
+  if (SECTOR_MANIFEST[levelId]) return SECTOR_MANIFEST[levelId];
+  const lvl = getLevel(levelId);
+  if (!lvl) return null;
+  const tplId = lvl.biome === 'jungle' ? 3 : lvl.biome === 'canyon' ? 2 : 1;
+  const tpl = SECTOR_MANIFEST[tplId];
+  return Object.freeze({
+    ...tpl,
+    level: /** @type {any} */ (levelId),
+    key: lvl.key || `s${levelId}`,
+    owner: `sceneryS${levelId}`,
+    scope: `sector-${levelId}`,
+    floorY: lvl.corridor?.plateauY ?? 0,
+    lazy: true,
+    spawnScenery: (group, materials, oceanMat, gm, overrideDef) =>
+      tpl.spawnScenery(group, materials, oceanMat, gm, overrideDef || getLevel(levelId)),
+    buildShadowRegistration: (list, boss, oceanMat) => ({
+      ...tpl.buildShadowRegistration(list, boss, oceanMat),
+      level: levelId,
+    }),
+    buildReflectionRegistration: (list, oceanMat) => ({
+      ...tpl.buildReflectionRegistration(list, oceanMat),
+      level: levelId,
+    }),
+  });
+}

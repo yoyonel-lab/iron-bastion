@@ -1,0 +1,2586 @@
+{
+  "schemaVersion": 1,
+  "id": 3,
+  "key": "s3",
+  "name": "SECTOR 03 // GUIANA AMAZON",
+  "biome": "jungle",
+  "bossArchetype": "mecha_boa",
+  "hashes": [
+    "#level3",
+    "#amazon",
+    "#jungle",
+    "#guyane",
+    "#boss3",
+    "#boa"
+  ],
+  "corridor": {
+    "boundX": 26,
+    "minY": 2.2,
+    "maxY": 20.5,
+    "minZ": -310,
+    "maxZ": 45,
+    "spanZ": 355,
+    "plateauY": 14
+  },
+  "pacing": {
+    "phase1DurationSec": 50,
+    "waveStartSec": 2.2,
+    "waveIntervalSec": 4,
+    "maxWaves": 11,
+    "ringStartSec": 6.5,
+    "ringIntervalSec": 8.5,
+    "maxRings": 5,
+    "approachLeadSec": 3
+  },
+  "bossArena": {
+    "backdropCullZ": -140,
+    "clearHalfX": 42,
+    "anchoredApproach": true,
+    "anchoredBoss": false,
+    "hasBackdrop": true,
+    "coreHp": 320,
+    "introSpeaker": "BOA COMMANDER",
+    "introMsg": "You survived the Guiana falls... now be crushed by the Mecha-Boa Constrictor!",
+    "defeatSpeaker": "BOA COMMANDER",
+    "defeatMsg": "Impossible! Mecha-Boa spine coils overloaded... plunging into the Guiana lagoon!"
+  },
+  "waterfall": {
+    "startZ": -1480,
+    "dropHeight": 14,
+    "visMaxZ": 46,
+    "commsZ": -165,
+    "commsSpeaker": "SLIPPY // TECH",
+    "commsMsg": "Giant Guiana waterfall lip dead ahead! Ride the cascade down to the lower basin!",
+    "commsColor": "#44f59a",
+    "commsFreq": 460
+  },
+  "entryComms": {
+    "freq": 360,
+    "duration": 4.8,
+    "speaker": "FOX // LEADER",
+    "msg": "Goliath crushed! Climbing onto the Guiana Amazon plateau — brace for the great waterfall drop!",
+    "color": "#44f59a",
+    "ringY": 20.2
+  },
+  "initialEncounter": {
+    "useWaveIndex": 0,
+    "waveCursorStart": 1,
+    "ring": {
+      "x": 0,
+      "y": 20,
+      "z": -58,
+      "isUpgrade": true
+    },
+    "startComms": {
+      "freq": 360,
+      "duration": 4.6,
+      "speaker": "FOX // LEADER",
+      "msg": "Entering Guiana Amazon plateau! Skim the emerald canopy and brace for the waterfall drop!",
+      "color": "#44f59a"
+    }
+  },
+  "bezierCurves": [],
+  "waves": [
+    {
+      "index": 0,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "wasp",
+          "x": -15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": -1.1,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": -7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": -0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 18,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": 0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": 1.1,
+          "pattern": "canopy_dive"
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "piranha",
+          "x": -12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "wasp",
+          "x": -11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "canopy_dive"
+        }
+      ],
+      "comms": {
+        "freq": 460,
+        "duration": 4,
+        "speaker": "SLIPPY // TECH",
+        "msg": "Mecha-Caimans stalking beneath the water! Pull up before they breach!",
+        "color": "#44f59a"
+      }
+    },
+    {
+      "index": 2,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "cayman",
+          "x": -14,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "cayman",
+          "x": 14,
+          "y": 14,
+          "z": -154,
+          "patternOffset": 1.5707963267948966,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "caiman_stalk"
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -143,
+          "patternOffset": 0.45,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -152,
+          "patternOffset": 0.9,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -161,
+          "patternOffset": 1.35,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "cayman",
+          "x": 12,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 3,
+          "pattern": "spider_pounce"
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "wasp",
+          "x": -15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": -1.1,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": -7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": -0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 18,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": 0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": 1.1,
+          "pattern": "canopy_dive"
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "piranha",
+          "x": -12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "wasp",
+          "x": -11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "canopy_dive"
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "cayman",
+          "x": -14,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "cayman",
+          "x": 14,
+          "y": 14,
+          "z": -154,
+          "patternOffset": 1.5707963267948966,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "caiman_stalk"
+        }
+      ],
+      "comms": {
+        "freq": 330,
+        "duration": 4,
+        "speaker": "FALCO // WING",
+        "msg": "Hover-Spiders vaulting between banks! Watch their X-web crossfire!",
+        "color": "#57e6ff"
+      }
+    },
+    {
+      "index": 7,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -143,
+          "patternOffset": 0.45,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -152,
+          "patternOffset": 0.9,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 11.5,
+          "z": -161,
+          "patternOffset": 1.35,
+          "pattern": "macaw_flock"
+        },
+        {
+          "kind": "cayman",
+          "x": 12,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 7,
+          "pattern": "spider_pounce"
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "wasp",
+          "x": -15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": -1.1,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": -7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": -0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 0,
+          "y": 18,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 7.5,
+          "y": 16.6,
+          "z": -141,
+          "patternOffset": 0.55,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 15,
+          "y": 15.2,
+          "z": -148,
+          "patternOffset": 1.1,
+          "pattern": "canopy_dive"
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "piranha",
+          "x": -12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "piranha",
+          "x": 12,
+          "y": 0.35,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "caiman_stalk"
+        },
+        {
+          "kind": "wasp",
+          "x": -11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "canopy_dive"
+        },
+        {
+          "kind": "wasp",
+          "x": 11,
+          "y": 17,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "canopy_dive"
+        }
+      ]
+    },
+    {
+      "index": 10,
+      "relativeToFloor": true,
+      "enemies": [
+        {
+          "kind": "cayman",
+          "x": -14,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "cayman",
+          "x": 14,
+          "y": 14,
+          "z": -154,
+          "patternOffset": 1.5707963267948966,
+          "pattern": "spider_pounce"
+        },
+        {
+          "kind": "piranha",
+          "x": 0,
+          "y": 0.35,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "caiman_stalk"
+        }
+      ]
+    }
+  ],
+  "rings": [
+    {
+      "x": -10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 14.9,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    }
+  ],
+  "scenery": {
+    "props": [
+      {
+        "kind": "junglebank",
+        "x": -26.5,
+        "y": 14,
+        "z": -14,
+        "scale": 1.32,
+        "rotY": 0,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 31.5,
+        "y": 14,
+        "z": -24.8,
+        "scale": 1.4000000000000001,
+        "rotY": 0.85,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -40,
+        "y": 14,
+        "z": -35.6,
+        "scale": 1.48,
+        "rotY": 1.7,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 27.5,
+        "y": 14,
+        "z": -46.400000000000006,
+        "scale": 1.32,
+        "rotY": 2.55,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -32.5,
+        "y": 14,
+        "z": -57.2,
+        "scale": 1.4000000000000001,
+        "rotY": 3.4,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 30.5,
+        "y": 14,
+        "z": -68,
+        "scale": 1.48,
+        "rotY": 4.25,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39,
+        "y": 14,
+        "z": -78.80000000000001,
+        "scale": 1.32,
+        "rotY": 5.1,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 37,
+        "y": 14,
+        "z": -89.60000000000001,
+        "scale": 1.4000000000000001,
+        "rotY": 5.95,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -42,
+        "y": 14,
+        "z": -100.4,
+        "scale": 1.48,
+        "rotY": 0.5168146928204136,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 40,
+        "y": 14,
+        "z": -111.2,
+        "scale": 1.32,
+        "rotY": 1.3668146928204132,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38,
+        "y": 14,
+        "z": -122,
+        "scale": 1.4000000000000001,
+        "rotY": 2.2168146928204138,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 32.5,
+        "y": 14,
+        "z": -132.8,
+        "scale": 1.48,
+        "rotY": 3.0668146928204134,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -41,
+        "y": 14,
+        "z": -143.60000000000002,
+        "scale": 1.32,
+        "rotY": 3.916814692820413,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 28.5,
+        "y": 14,
+        "z": -154.4,
+        "scale": 1.4000000000000001,
+        "rotY": 4.766814692820413,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -26.5,
+        "y": 14,
+        "z": -165.20000000000002,
+        "scale": 1.48,
+        "rotY": 5.616814692820414,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 31.5,
+        "y": 14,
+        "z": -176,
+        "scale": 1.32,
+        "rotY": 0.18362938564082754,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -29.5,
+        "y": 14,
+        "z": -186.8,
+        "scale": 1.4000000000000001,
+        "rotY": 1.0336293856408272,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 38,
+        "y": 14,
+        "z": -197.60000000000002,
+        "scale": 1.48,
+        "rotY": 1.8836293856408268,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -32.5,
+        "y": 14,
+        "z": -208.4,
+        "scale": 1.32,
+        "rotY": 2.7336293856408265,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 41,
+        "y": 14,
+        "z": -219.20000000000002,
+        "scale": 1.4000000000000001,
+        "rotY": 3.583629385640826,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -28.5,
+        "y": 14,
+        "z": -230,
+        "scale": 1.48,
+        "rotY": 4.4336293856408275,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 26.5,
+        "y": 14,
+        "z": -240.8,
+        "scale": 1.32,
+        "rotY": 5.283629385640825,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -42,
+        "y": 14,
+        "z": -251.60000000000002,
+        "scale": 1.4000000000000001,
+        "rotY": 6.133629385640827,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 40,
+        "y": 14,
+        "z": -262.4,
+        "scale": 1.48,
+        "rotY": 0.700444078461242,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38,
+        "y": 14,
+        "z": -273.20000000000005,
+        "scale": 1.32,
+        "rotY": 1.5504440784612399,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 32.5,
+        "y": 14,
+        "z": -284,
+        "scale": 1.4000000000000001,
+        "rotY": 2.4004440784612413,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -30.5,
+        "y": 14,
+        "z": -294.8,
+        "scale": 1.48,
+        "rotY": 3.250444078461239,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 39,
+        "y": 14,
+        "z": -305.6,
+        "scale": 1.32,
+        "rotY": 4.100444078461241,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -37,
+        "y": 14,
+        "z": -316.40000000000003,
+        "scale": 1.4000000000000001,
+        "rotY": 4.950444078461242,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 31.5,
+        "y": 14,
+        "z": -327.20000000000005,
+        "scale": 1.48,
+        "rotY": 5.80044407846124,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -29.5,
+        "y": 14,
+        "z": -338,
+        "scale": 1.32,
+        "rotY": 0.36725877128165507,
+        "variant": "inner_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 27.5,
+        "y": 14,
+        "z": -348.8,
+        "scale": 1.4000000000000001,
+        "rotY": 1.217258771281653,
+        "variant": "inner_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -41,
+        "y": 14,
+        "z": -18,
+        "scale": 1.78,
+        "rotY": 0,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 48,
+        "y": 14,
+        "z": -35.5,
+        "scale": 1.9,
+        "rotY": 1.3,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -44,
+        "y": 14,
+        "z": -53,
+        "scale": 2.02,
+        "rotY": 2.6,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 51,
+        "y": 14,
+        "z": -70.5,
+        "scale": 1.78,
+        "rotY": 3.9000000000000004,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -47,
+        "y": 14,
+        "z": -88,
+        "scale": 1.9,
+        "rotY": 5.2,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 43,
+        "y": 14,
+        "z": -105.5,
+        "scale": 2.02,
+        "rotY": 0.21681469282041377,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -50,
+        "y": 14,
+        "z": -123,
+        "scale": 1.78,
+        "rotY": 1.5168146928204145,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 46,
+        "y": 14,
+        "z": -140.5,
+        "scale": 1.9,
+        "rotY": 2.8168146928204134,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -42,
+        "y": 14,
+        "z": -158,
+        "scale": 2.02,
+        "rotY": 4.116814692820414,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 49,
+        "y": 14,
+        "z": -175.5,
+        "scale": 1.78,
+        "rotY": 5.416814692820415,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -45,
+        "y": 14,
+        "z": -193,
+        "scale": 1.9,
+        "rotY": 0.43362938564082754,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 41,
+        "y": 14,
+        "z": -210.5,
+        "scale": 2.02,
+        "rotY": 1.7336293856408282,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -48,
+        "y": 14,
+        "z": -228,
+        "scale": 1.78,
+        "rotY": 3.033629385640829,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 44,
+        "y": 14,
+        "z": -245.5,
+        "scale": 1.9,
+        "rotY": 4.33362938564083,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -51,
+        "y": 14,
+        "z": -263,
+        "scale": 2.02,
+        "rotY": 5.633629385640827,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 47,
+        "y": 14,
+        "z": -280.5,
+        "scale": 1.78,
+        "rotY": 0.6504440784612413,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -43,
+        "y": 14,
+        "z": -298,
+        "scale": 1.9,
+        "rotY": 1.950444078461242,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 50,
+        "y": 14,
+        "z": -315.5,
+        "scale": 2.02,
+        "rotY": 3.2504440784612427,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -46,
+        "y": 14,
+        "z": -333,
+        "scale": 1.78,
+        "rotY": 4.550444078461243,
+        "variant": "outer_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 42,
+        "y": 14,
+        "z": -350.5,
+        "scale": 1.9,
+        "rotY": 5.850444078461241,
+        "variant": "outer_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": -21,
+        "y": 14,
+        "z": -40,
+        "scale": 1.2,
+        "rotY": 0.22,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": 22.8,
+        "y": 14,
+        "z": -94,
+        "scale": 1.2,
+        "rotY": 2.921592653589793,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": -21,
+        "y": 14,
+        "z": -148,
+        "scale": 1.2,
+        "rotY": 0.22,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": 22.8,
+        "y": 14,
+        "z": -202,
+        "scale": 1.2,
+        "rotY": 2.921592653589793,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": -21,
+        "y": 14,
+        "z": -256,
+        "scale": 1.2,
+        "rotY": 0.22,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "carbet",
+        "x": 22.8,
+        "y": 14,
+        "z": -310,
+        "scale": 1.2,
+        "rotY": 2.921592653589793,
+        "meta": {
+          "type": "carbet",
+          "height": 6
+        }
+      },
+      {
+        "kind": "raft",
+        "x": -7.2,
+        "y": 14,
+        "z": -28,
+        "scale": 1.32,
+        "rotY": -0.42000000000000004,
+        "variant": 0,
+        "meta": {
+          "type": "raft",
+          "isPirogue": false,
+          "height": 2.7
+        }
+      },
+      {
+        "kind": "raft",
+        "x": 10.2,
+        "y": 14,
+        "z": -82,
+        "scale": 1.32,
+        "rotY": 0.22,
+        "variant": 1,
+        "meta": {
+          "type": "raft",
+          "isPirogue": true,
+          "height": 2.8
+        }
+      },
+      {
+        "kind": "raft",
+        "x": -8.2,
+        "y": 14,
+        "z": -136,
+        "scale": 1.32,
+        "rotY": -0.01999999999999999,
+        "variant": 0,
+        "meta": {
+          "type": "raft",
+          "isPirogue": false,
+          "height": 2.7
+        }
+      },
+      {
+        "kind": "raft",
+        "x": 11.2,
+        "y": 14,
+        "z": -190,
+        "scale": 1.32,
+        "rotY": 0.01999999999999999,
+        "variant": 1,
+        "meta": {
+          "type": "raft",
+          "isPirogue": true,
+          "height": 2.8
+        }
+      },
+      {
+        "kind": "raft",
+        "x": -9.2,
+        "y": 14,
+        "z": -244,
+        "scale": 1.32,
+        "rotY": -0.22,
+        "variant": 0,
+        "meta": {
+          "type": "raft",
+          "isPirogue": false,
+          "height": 2.7
+        }
+      },
+      {
+        "kind": "raft",
+        "x": 7.2,
+        "y": 14,
+        "z": -298,
+        "scale": 1.32,
+        "rotY": 0.42000000000000004,
+        "variant": 1,
+        "meta": {
+          "type": "raft",
+          "isPirogue": true,
+          "height": 2.8
+        }
+      },
+      {
+        "kind": "islet",
+        "x": -16,
+        "y": 14,
+        "z": -58,
+        "scale": 1.18,
+        "rotY": 0,
+        "meta": {
+          "type": "islet",
+          "height": 11.2
+        }
+      },
+      {
+        "kind": "islet",
+        "x": 20,
+        "y": 14,
+        "z": -120,
+        "scale": 1.18,
+        "rotY": 1.2,
+        "meta": {
+          "type": "islet",
+          "height": 11.2
+        }
+      },
+      {
+        "kind": "islet",
+        "x": -17,
+        "y": 14,
+        "z": -182,
+        "scale": 1.18,
+        "rotY": 2.4,
+        "meta": {
+          "type": "islet",
+          "height": 11.2
+        }
+      },
+      {
+        "kind": "islet",
+        "x": 21,
+        "y": 14,
+        "z": -244,
+        "scale": 1.18,
+        "rotY": 3.5999999999999996,
+        "meta": {
+          "type": "islet",
+          "height": 11.2
+        }
+      },
+      {
+        "kind": "islet",
+        "x": -18,
+        "y": 14,
+        "z": -306,
+        "scale": 1.18,
+        "rotY": 4.8,
+        "meta": {
+          "type": "islet",
+          "height": 11.2
+        }
+      },
+      {
+        "kind": "snag",
+        "x": -13,
+        "y": 14,
+        "z": -74,
+        "scale": 1.16,
+        "rotY": 0,
+        "meta": {
+          "type": "snag",
+          "height": 11
+        }
+      },
+      {
+        "kind": "snag",
+        "x": 16,
+        "y": 14,
+        "z": -132,
+        "scale": 1.16,
+        "rotY": 0.95,
+        "meta": {
+          "type": "snag",
+          "height": 14.5
+        }
+      },
+      {
+        "kind": "snag",
+        "x": -13,
+        "y": 14,
+        "z": -190,
+        "scale": 1.16,
+        "rotY": 1.9,
+        "meta": {
+          "type": "snag",
+          "height": 18
+        }
+      },
+      {
+        "kind": "snag",
+        "x": 16,
+        "y": 14,
+        "z": -248,
+        "scale": 1.16,
+        "rotY": 2.8499999999999996,
+        "meta": {
+          "type": "snag",
+          "height": 11
+        }
+      },
+      {
+        "kind": "snag",
+        "x": -13,
+        "y": 14,
+        "z": -306,
+        "scale": 1.16,
+        "rotY": 3.8,
+        "meta": {
+          "type": "snag",
+          "height": 14.5
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -17.6,
+        "y": 14,
+        "z": -4,
+        "scale": 1.12,
+        "rotY": 2.721592653589793,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -14.312535777584843,
+        "scale": 1.36,
+        "rotY": -0.28,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -26.927093283354807,
+        "scale": 1.32,
+        "rotY": 3.001592653589793,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 19.55,
+        "y": 14,
+        "z": -33.62839987465925,
+        "scale": 1.4400000000000002,
+        "rotY": 0,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38.6,
+        "y": 14,
+        "z": -47.34089062013131,
+        "scale": 1.4,
+        "rotY": 3.2815926535897932,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -57.36800673738265,
+        "scale": 1.12,
+        "rotY": 0.28,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -18.900000000000002,
+        "y": 14,
+        "z": -64.30154428710206,
+        "scale": 1.36,
+        "rotY": 3.561592653589793,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 19.55,
+        "y": 14,
+        "z": -77.6403482944672,
+        "scale": 1.2000000000000002,
+        "rotY": -0.42000000000000004,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -84.18942092897235,
+        "scale": 1.56,
+        "rotY": 2.861592653589793,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 37.5,
+        "y": 14,
+        "z": -92.53304283794473,
+        "scale": 1.4,
+        "rotY": -0.14,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38.6,
+        "y": 14,
+        "z": -105.20759458020176,
+        "scale": 1.24,
+        "rotY": 3.141592653589793,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 39.7,
+        "y": 14,
+        "z": -111.05162411906885,
+        "scale": 1.48,
+        "rotY": 0.14,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -37.5,
+        "y": 14,
+        "z": -122.96161054553369,
+        "scale": 1.32,
+        "rotY": 3.4215926535897934,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -135.04537254075814,
+        "scale": 1.4400000000000002,
+        "rotY": 0.42000000000000004,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -141.91811538440228,
+        "scale": 1.4,
+        "rotY": 2.721592653589793,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 19.55,
+        "y": 14,
+        "z": -155.9484156983579,
+        "scale": 1.12,
+        "rotY": -0.28,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -17.6,
+        "y": 14,
+        "z": -165.21211472727572,
+        "scale": 1.36,
+        "rotY": 3.001592653589793,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -172.54840401707244,
+        "scale": 1.2000000000000002,
+        "rotY": 0,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -18.900000000000002,
+        "y": 14,
+        "z": -185.7870490315897,
+        "scale": 1.4400000000000002,
+        "rotY": 3.2815926535897932,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 38.6,
+        "y": 14,
+        "z": -191.81785278937923,
+        "scale": 1.4,
+        "rotY": 0.28,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -17.6,
+        "y": 14,
+        "z": -200.86348176691578,
+        "scale": 1.12,
+        "rotY": 3.561592653589793,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 37.5,
+        "y": 14,
+        "z": -213.221627101857,
+        "scale": 1.48,
+        "rotY": -0.42000000000000004,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -18.900000000000002,
+        "y": 14,
+        "z": -219.04230392406487,
+        "scale": 1.2000000000000002,
+        "rotY": 2.861592653589793,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 19.55,
+        "y": 14,
+        "z": -231.62811615574725,
+        "scale": 1.4400000000000002,
+        "rotY": -0.14,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -37.5,
+        "y": 14,
+        "z": -243.1257050253692,
+        "scale": 1.4,
+        "rotY": 3.141592653589793,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -250.26130923452283,
+        "scale": 1.12,
+        "rotY": 0.14,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -264.4995287184785,
+        "scale": 1.48,
+        "rotY": 3.4215926535897934,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 37.5,
+        "y": 14,
+        "z": -273.0190159282738,
+        "scale": 1.32,
+        "rotY": 0.42000000000000004,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -17.6,
+        "y": 14,
+        "z": -280.8260220266304,
+        "scale": 1.4400000000000002,
+        "rotY": 2.721592653589793,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -293.86327283667623,
+        "scale": 1.28,
+        "rotY": -0.28,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -37.5,
+        "y": 14,
+        "z": -299.4733291134975,
+        "scale": 1.24,
+        "rotY": 3.001592653589793,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 38.6,
+        "y": 14,
+        "z": -309.23477082985636,
+        "scale": 1.48,
+        "rotY": 0,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -321.2009949505796,
+        "scale": 1.32,
+        "rotY": 3.2815926535897932,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 18.25,
+        "y": 14,
+        "z": -327.1100684095241,
+        "scale": 1.4400000000000002,
+        "rotY": 0.28,
+        "variant": "foliageWall_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -18.900000000000002,
+        "y": 14,
+        "z": -340.29952085658,
+        "scale": 1.28,
+        "rotY": 3.561592653589793,
+        "variant": "foliageWall_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 19.55,
+        "y": 14,
+        "z": -351.17247308510554,
+        "scale": 1.12,
+        "rotY": -0.42000000000000004,
+        "variant": "foliageWall_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -21.4,
+        "y": 14,
+        "z": -8.2,
+        "scale": 1.08,
+        "rotY": 0,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 24.099999999999998,
+        "y": 14,
+        "z": -26.48854412055114,
+        "scale": 1.35,
+        "rotY": 2.39996,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -40.9,
+        "y": 14,
+        "z": -42.38137626002703,
+        "scale": 1.26,
+        "rotY": 4.79992,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 22.299999999999997,
+        "y": 14,
+        "z": -52.41280420245035,
+        "scale": 1.1700000000000002,
+        "rotY": 0.916694692820414,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -21.4,
+        "y": 14,
+        "z": -68.62980577410302,
+        "scale": 1.08,
+        "rotY": 3.316654692820414,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 40.9,
+        "y": 14,
+        "z": -86.70874870401653,
+        "scale": 1.35,
+        "rotY": 5.716614692820414,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38.5,
+        "y": 14,
+        "z": -97.3982255742259,
+        "scale": 1.26,
+        "rotY": 1.833389385640828,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 39.7,
+        "y": 14,
+        "z": -111.00363564976307,
+        "scale": 1.1700000000000002,
+        "rotY": 4.233349385640828,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -40.9,
+        "y": 14,
+        "z": -130.11313021909768,
+        "scale": 1.08,
+        "rotY": 0.35012407846124205,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 24.099999999999998,
+        "y": 14,
+        "z": -142.74786539914473,
+        "scale": 1.35,
+        "rotY": 2.750084078461242,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -154.06496040241066,
+        "scale": 1.26,
+        "rotY": 5.150044078461242,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 22.299999999999997,
+        "y": 14,
+        "z": -172.7087734390312,
+        "scale": 1.1700000000000002,
+        "rotY": 1.266818771281656,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -21.4,
+        "y": 14,
+        "z": -187.9329236533644,
+        "scale": 1.08,
+        "rotY": 3.666778771281656,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 39.7,
+        "y": 14,
+        "z": -198.04143845961596,
+        "scale": 1.35,
+        "rotY": 6.066738771281656,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -23.2,
+        "y": 14,
+        "z": -214.87727919877557,
+        "scale": 1.26,
+        "rotY": 2.18351346410207,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 22.299999999999997,
+        "y": 14,
+        "z": -232.47900677201784,
+        "scale": 1.1700000000000002,
+        "rotY": 4.58347346410207,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -39.7,
+        "y": 14,
+        "z": -242.858201966638,
+        "scale": 1.08,
+        "rotY": 0.7002481569224841,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 40.9,
+        "y": 14,
+        "z": -257.1414490558602,
+        "scale": 1.35,
+        "rotY": 3.100208156922484,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -38.5,
+        "y": 14,
+        "z": -276.1229500316675,
+        "scale": 1.26,
+        "rotY": 5.500168156922484,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 22.299999999999997,
+        "y": 14,
+        "z": -288.162606184855,
+        "scale": 1.1700000000000002,
+        "rotY": 1.6169428497428981,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -40.9,
+        "y": 14,
+        "z": -299.9924604633343,
+        "scale": 1.08,
+        "rotY": 4.016902849742898,
+        "variant": "foliageCanopy_2",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 38.5,
+        "y": 14,
+        "z": -318.8998130788364,
+        "scale": 1.35,
+        "rotY": 0.1336775425633121,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -23.2,
+        "y": 14,
+        "z": -333.44080482534025,
+        "scale": 1.26,
+        "rotY": 2.533637542563312,
+        "variant": "foliageCanopy_1",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 22.299999999999997,
+        "y": 14,
+        "z": -343.7274960630376,
+        "scale": 1.1700000000000002,
+        "rotY": 4.933597542563312,
+        "variant": "foliageCanopy_0",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -23.5,
+        "y": 14,
+        "z": -92,
+        "scale": 1.05,
+        "rotY": 0.25,
+        "variant": "treehouse",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": 23.5,
+        "y": 14,
+        "z": -206,
+        "scale": 1.05,
+        "rotY": 2.891592653589793,
+        "variant": "treehouse",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "junglebank",
+        "x": -23.5,
+        "y": 14,
+        "z": -312,
+        "scale": 1.05,
+        "rotY": 0.25,
+        "variant": "treehouse",
+        "meta": {
+          "type": "junglebank"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -18,
+        "scale": 0.9,
+        "rotY": 0,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -29.8,
+        "scale": 1.06,
+        "rotY": 1.45,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -41.6,
+        "scale": 1.22,
+        "rotY": 2.9,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -53.400000000000006,
+        "scale": 0.9,
+        "rotY": 4.35,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -65.2,
+        "scale": 1.06,
+        "rotY": 5.8,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -77,
+        "scale": 1.22,
+        "rotY": 0.9668146928204138,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -88.80000000000001,
+        "scale": 0.9,
+        "rotY": 2.416814692820413,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -100.60000000000001,
+        "scale": 1.06,
+        "rotY": 3.866814692820414,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -112.4,
+        "scale": 1.22,
+        "rotY": 5.316814692820413,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -124.2,
+        "scale": 0.9,
+        "rotY": 0.48362938564082647,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -136,
+        "scale": 1.06,
+        "rotY": 1.9336293856408275,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -147.8,
+        "scale": 1.22,
+        "rotY": 3.383629385640827,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -159.60000000000002,
+        "scale": 0.9,
+        "rotY": 4.833629385640826,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -171.4,
+        "scale": 1.06,
+        "rotY": 0.0004440784612391724,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -183.20000000000002,
+        "scale": 1.22,
+        "rotY": 1.450444078461242,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -195,
+        "scale": 0.9,
+        "rotY": 2.9004440784612413,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -206.8,
+        "scale": 1.06,
+        "rotY": 4.350444078461241,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -218.60000000000002,
+        "scale": 1.22,
+        "rotY": 5.80044407846124,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -230.4,
+        "scale": 0.9,
+        "rotY": 0.9672587712816529,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -242.20000000000002,
+        "scale": 1.06,
+        "rotY": 2.417258771281656,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -254,
+        "scale": 1.22,
+        "rotY": 3.867258771281655,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -265.8,
+        "scale": 0.9,
+        "rotY": 5.317258771281654,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -277.6,
+        "scale": 1.06,
+        "rotY": 0.4840734641020674,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -289.40000000000003,
+        "scale": 1.22,
+        "rotY": 1.9340734641020703,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -9.2,
+        "y": 14,
+        "z": -301.20000000000005,
+        "scale": 0.9,
+        "rotY": 3.384073464102066,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 10.25,
+        "y": 14,
+        "z": -313,
+        "scale": 1.06,
+        "rotY": 4.834073464102069,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": -11.299999999999999,
+        "y": 14,
+        "z": -324.8,
+        "scale": 1.22,
+        "rotY": 0.0008881569224783448,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "lilies",
+        "x": 12.35,
+        "y": 14,
+        "z": -336.6,
+        "scale": 0.9,
+        "rotY": 1.4508881569224812,
+        "meta": {
+          "type": "lilies"
+        }
+      },
+      {
+        "kind": "junglearch",
+        "x": 0,
+        "y": 14,
+        "z": -115,
+        "scale": 1,
+        "rotY": 0
+      },
+      {
+        "kind": "junglearch",
+        "x": 0,
+        "y": 14,
+        "z": -265,
+        "scale": 1,
+        "rotY": 0
+      },
+      {
+        "kind": "waterfall",
+        "x": 0,
+        "y": 0,
+        "z": -1480,
+        "scale": 1,
+        "rotY": 0
+      }
+    ]
+  }
+}

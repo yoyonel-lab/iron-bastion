@@ -2,6 +2,13 @@
 import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi } from '../core/debugGate.js';
+import {
+  getAllLevels,
+  getLevel,
+  loadLevelsFromIndexUrl,
+  patchLevel,
+  registerLevel,
+} from '../gameplay/levelLoader.js';
 
 /** Re-exported host/query gate helpers controlling `window.__IRON_BASTION__` exposure. */
 export { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi };
@@ -106,6 +113,9 @@ export function createDebugApi(c) {
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
+    extraSceneryLists = null,
+    hydrateSector = null,
+    rebuildSectorScenery = null,
   } = c;
   const { camera, orbitControls, settings, postfx, renderer, touch, gamepad, haptics, sim, photo, getLoopRef } = c;
   const { replay = null, replayRecorder = null, replayCloud = null, telemetry = null, sessionFsm = null } = c;
@@ -129,7 +139,17 @@ export function createDebugApi(c) {
   /** @type {Record<string, any>} */
   const api = Object.assign(
     { state, kin, arwing, boss, canyonBoss, boaBoss, arenas, enemies: arenas.allEnemySlots },
-    { sceneryList, canyonSceneryList, jungleSceneryList, camera, orbitControls, settings, postfx, renderer },
+    {
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      extraSceneryLists,
+      camera,
+      orbitControls,
+      settings,
+      postfx,
+      renderer,
+    },
     { touch, gamepad, haptics, replayRecorder, replayCloud, telemetry, sessionFsm },
     { fsm: sim.fsm || null, physicsEngine: sim.physicsEngine || null, togglePhotoMode: photo.togglePhotoMode },
     {
@@ -156,8 +176,28 @@ export function createDebugApi(c) {
     },
     { getAnalysisSnapshot: () => ctl.getAnalysisSnapshot?.() ?? null, getShipDamageState: () => state.shipDamage },
     {
+      enterSector: liveCall((lvl) => sim.enterSector?.(lvl)),
       enterLevel2: liveCall((...a) => sim.enterLevel2(...a)),
       enterLevel3: liveCall((...a) => sim.enterLevel3(...a)),
+      teleportToZ: (z) => {
+        sim.teleportToZ?.(z);
+        getLoopRef()?.requestPausedRender?.();
+      },
+      hydrateSector: (lvl, opts) => hydrateSector?.(lvl, opts) ?? false,
+      rebuildSectorScenery: (lvl) => {
+        const ok = rebuildSectorScenery?.(lvl) ?? false;
+        if (ok) {
+          sim.resetAllCorridorScenery?.();
+          sim.syncSceneryVisibility?.();
+          getLoopRef()?.requestPausedRender?.();
+        }
+        return ok;
+      },
+      getLevel,
+      getAllLevels,
+      registerLevel,
+      patchLevel,
+      loadLevelsFromIndexUrl,
     },
     {
       enterPhase2Boss: liveCall((...a) => sim.enterPhase2Boss(...a)),

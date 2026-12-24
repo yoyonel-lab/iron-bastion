@@ -70,7 +70,16 @@ export function createGameLoop(cfg) {
     orbitControls,
     syncBakedAoSector = noop,
   } = cfg;
-  const { sceneryList, canyonSceneryList = [], jungleSceneryList = [], speedLines, arenas, sim, hud } = cfg;
+  const {
+    sceneryList,
+    canyonSceneryList = [],
+    jungleSceneryList = [],
+    extraSceneryLists = null,
+    speedLines,
+    arenas,
+    sim,
+    hud,
+  } = cfg;
   const { skyUniforms, oceanUniforms, renderer, postfx, settings = null, sunLight = null, hemiLight = null } = cfg;
   const { waterVfx = null, ringCollectVfx = null, waterPenetration = null, waterReflections = null } = cfg;
   const {
@@ -129,7 +138,16 @@ export function createGameLoop(cfg) {
   /** @type {Record<string, any>} */
   const interpArgs = Object.assign(
     { alpha: 1.0, liveTime: 0, state, kin, arwing, boss, canyonBoss, boaBoss, camera, renderCamera: camera },
-    { orbitControls, sceneryList, canyonSceneryList, jungleSceneryList, speedLines, arenas, ringCollectVfx },
+    {
+      orbitControls,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      extraSceneryLists,
+      speedLines,
+      arenas,
+      ringCollectVfx,
+    },
     {
       renderDt: FIXED_DT,
       preset: settings?.preset || 'HIGH',

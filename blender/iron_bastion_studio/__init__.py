@@ -4,7 +4,7 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
-from . import blender_compat, ops_assets
+from . import blender_compat, ops_assets, ops_level
 from .live_client import StudioLiveClient
 
 _live_client = None
@@ -129,10 +129,11 @@ class IB_PT_StudioMain(bpy.types.Panel):
             row.operator("ib_studio.pull_camera", icon="IMPORT")
 
         ops_assets.draw_assets_panel(layout, context, connected)
+        ops_level.draw_level_editor_panel(layout, context, connected)
 
         rm = layout.box()
         rm.label(text="Studio Modules (Roadmap)", icon="PRESET")
-        for label in ("Level Editor (Phase 2)", "Biomes (Phase 3)", "Cinematics (Phase 4)", "FX & Post-FX (Phase 5)"):
+        for label in ("Biomes (Phase 3)", "Cinematics (Phase 4)", "FX & Post-FX (Phase 5)"):
             rm.label(text=label, icon="DOT")
 
 
@@ -172,6 +173,26 @@ def _timer_pump():
                     client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
                 elif m_type == "ack" and payload.get("swapped") and scene:
                     scene.ib_asset_status = f"Live Swap OK (rev {payload.get('rev', '—')})"
+                elif m_type == "ack" and payload.get("action") in ("replace", "patch", "teleport") and scene:
+                    pending_id = scene.get("ib_level_pending_id")
+                    if pending_id and msg.get("id") and msg.get("id") != pending_id:
+                        continue
+                    scene["ib_level_pending_id"] = ""
+                    act = payload.get("action")
+                    if act == "teleport":
+                        scene.ib_level_status = f"Live Teleport OK (S{payload.get('levelId', '?')} Z={payload.get('z', 0)})"
+                    else:
+                        scene.ib_level_status = f"Live Level OK (S{payload.get('levelId', '?')}, {payload.get('props', '—')} props)"
+                elif m_type == "error" and scene:
+                    code = str(payload.get("code", "rejected"))
+                    reason = payload.get("reason")
+                    detail = f"{code} ({reason})" if reason else code
+                    pending_id = scene.get("ib_level_pending_id")
+                    if (pending_id and msg.get("id") == pending_id) or code.startswith("level_"):
+                        scene["ib_level_pending_id"] = ""
+                        scene.ib_level_status = f"Live Error: {detail}"
+                    elif code.startswith("mesh_"):
+                        scene.ib_asset_status = f"Live Error: {detail}"
             if scene and getattr(scene, "ib_auto_sync_camera", False):
                 pose = blender_compat.get_active_camera_pose(bpy.context)
                 key = (
@@ -207,11 +228,14 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_assets.CLASSES:
         bpy.utils.register_class(cls)
+    for cls in ops_level.CLASSES:
+        bpy.utils.register_class(cls)
     bpy.types.Scene.ib_bridge_host = StringProperty(default="127.0.0.1", name="Host")
     bpy.types.Scene.ib_bridge_port = IntProperty(default=4174, min=1024, max=65535, name="Port")
     bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False, name="Auto-Sync Camera")
     bpy.types.Scene.ib_sync_interval_s = FloatProperty(default=0.033, min=0.016, max=2.0, name="Sync Interval (s)")
     ops_assets.register_props()
+    ops_level.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1)
 
@@ -226,6 +250,10 @@ def unregister():
         _live_client.disconnect()
         _live_client = None
     _last_pushed_pose = None
+    ops_level.unregister_props()
+    for cls in reversed(ops_level.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
     ops_assets.unregister_props()
     for cls in reversed(ops_assets.CLASSES):
         if getattr(cls, "is_registered", False):

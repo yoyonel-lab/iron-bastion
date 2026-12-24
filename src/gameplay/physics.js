@@ -17,6 +17,7 @@ import { createSectorController } from './sector.js';
 import { createBossSystem } from './bossSystem.js';
 import { createMissionDirector } from './missionDirector.js';
 import { createSectorCheckpointRuntime } from './sectorCheckpointRuntime.js';
+import { getBossArchetype, getLevel, getNextLevelId } from './levelLoader.js';
 
 /** Low-shield alarm threshold percentage. */
 const LOW_SHIELD_THRESHOLD = 25;
@@ -46,10 +47,14 @@ const dec = (v, d) => (v > 0 ? Math.max(0, v - d) : v);
  * @property {() => void} syncActiveBossMatrices
  * @property {import('./missionDirector.js').MissionDirector['startMission']} startMission
  * @property {() => void} retrySector
+ * @property {(lvl: number) => void} enterSector
  * @property {() => void} enterLevel2
  * @property {() => void} enterLevel3
  * @property {(levelOverride?: number) => void} enterPhase2Boss
  * @property {(levelOverride?: number) => void} startBossReveal
+ * @property {(targetZ: number) => void} teleportToZ
+ * @property {() => void} syncSceneryVisibility
+ * @property {() => void} resetAllCorridorScenery
  * @property {() => void} skipTransition
  * @property {() => any} getTransitionAudit
  * @property {() => any} getTransitionLedger
@@ -74,20 +79,44 @@ const dec = (v, d) => (v > 0 ? Math.max(0, v - d) : v);
  */
 export function createSimulation(cfg) {
   const { state, kin, keys, arwing, boss, canyonBoss = null, boaBoss = null, arenas, sceneryList } = cfg;
-  const { canyonSceneryList = [], jungleSceneryList = [], camera, orbitControls, settings = null } = cfg;
+  const {
+    canyonSceneryList = [],
+    jungleSceneryList = [],
+    extraSceneryLists = null,
+    onEnsureSectorHydrated = null,
+  } = cfg;
+  const { camera, orbitControls, settings = null } = cfg;
   const outbox = cfg.outbox || createOutbox(256);
   const resolveLocationHash =
     cfg.resolveLocationHash || (() => (typeof window !== 'undefined' ? window.location.hash : ''));
-  const getActiveBoss = () =>
-    state.level === 3 && boaBoss ? boaBoss : state.level === 2 && canyonBoss ? canyonBoss : boss;
-  const getBossBackdrop = () => (state.level === 3 ? jungleSceneryList.bossBackdrop || null : null);
-  const getWaterfallFloorY = (z) => {
-    if (state.level !== 3 || getStateCaps(state.fsm.current).phase !== 1) return 0;
-    const wf = jungleSceneryList.waterfallRig;
-    return wf && z >= wf.currPos.z ? AMAZON_PLATEAU_Y : 0.0;
+  const getActiveBoss = () => {
+    const arch = getBossArchetype(state.level);
+    if (arch === 'mecha_boa' && boaBoss) return boaBoss;
+    if (arch === 'canyon_goliath' && canyonBoss) return canyonBoss;
+    return boss;
   };
-  const hasNextStage = () =>
-    (state.level === 1 && canyonSceneryList.length > 0) || (state.level === 2 && jungleSceneryList.length > 0);
+  const getBossBackdrop = () => {
+    const lvlDef = getLevel(state.level);
+    if (!lvlDef?.bossArena?.hasBackdrop) return null;
+    const extra = extraSceneryLists?.[state.level];
+    return extra?.bossBackdrop || jungleSceneryList.bossBackdrop || null;
+  };
+  const getWaterfallFloorY = (z) => {
+    if (getStateCaps(state.fsm.current).phase !== 1) return 0;
+    const lvlDef = getLevel(state.level);
+    if (!lvlDef?.waterfall) return 0;
+    const active = extraSceneryLists?.[state.level] || jungleSceneryList;
+    const wf = active?.waterfallRig;
+    return wf && z >= wf.currPos.z ? (lvlDef.waterfall.dropHeight ?? AMAZON_PLATEAU_Y) : 0.0;
+  };
+  const hasNextStage = () => {
+    const nextId = getNextLevelId(state.level);
+    if (!nextId) return false;
+    if (extraSceneryLists?.[nextId]?.length > 0) return true;
+    if (nextId === 2) return canyonSceneryList.length > 0;
+    if (nextId === 3) return jungleSceneryList.length > 0;
+    return Boolean(getLevel(nextId));
+  };
   let missionApi = null;
   let bossSysApi = null;
   let directorApi = null;
@@ -118,7 +147,8 @@ export function createSimulation(cfg) {
       let b;
       if (state.bossApproachActive) {
         state.phaseTimer = 0;
-        b = state.level === 3 ? missionApi.revealAnchoredBoa() : getActiveBoss();
+        const lvlDef = getLevel(state.level);
+        b = lvlDef?.bossArena?.anchoredBoss === false ? missionApi.revealAnchoredBoa() : getActiveBoss();
         state.bossRevealStartScrollZ = state.worldScrollZ;
         state.bossRevealEntrySpeed = state.worldSpeed;
         state.bossRevealScrollRem = Math.max(0, state.bossApproachTargetScrollZ - state.worldScrollZ);
@@ -168,6 +198,7 @@ export function createSimulation(cfg) {
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
+    extraSceneryLists,
     spawnEnemy: combat.spawnEnemy,
     spawnRing: combat.spawnRing,
     damagePlayer: combat.damagePlayer,
@@ -186,6 +217,8 @@ export function createSimulation(cfg) {
     boaBoss,
     canyonSceneryList,
     jungleSceneryList,
+    extraSceneryLists,
+    onEnsureSectorHydrated,
     orbitControls,
     director: directorApi,
     sector,
@@ -218,6 +251,7 @@ export function createSimulation(cfg) {
     canyonBoss,
     boaBoss,
     jungleSceneryList,
+    extraSceneryLists,
     director: directorApi,
     sector,
     combat,
@@ -315,10 +349,14 @@ export function createSimulation(cfg) {
     },
     startMission: missionApi.startMission,
     retrySector: missionApi.retrySector,
+    enterSector: missionApi.enterSector,
     enterLevel2: missionApi.enterLevel2,
     enterLevel3: missionApi.enterLevel3,
     enterPhase2Boss: missionApi.enterPhase2Boss,
     startBossReveal: missionApi.startBossReveal,
+    teleportToZ: sector.teleportToZ,
+    syncSceneryVisibility: sector.syncSceneryVisibility,
+    resetAllCorridorScenery: sector.resetAllCorridorScenery,
     skipTransition: () => directorApi.skip(),
     getTransitionAudit: () => fsm.getTransitionAudit(),
     getTransitionLedger: () => fsm.getLedger(),

@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS, computeRingProximity } from '../core/worldSpecs.js';
+import { getBuiltinLevel } from '../core/levelsBuiltin.js';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
   mergeColoredGeometry,
@@ -503,57 +504,64 @@ export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 /** Total scrolling corridor Z span (m). */
 export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
 
-function resolveSeaStackBatch(batches, tall, i) {
-  if (tall) return i % 2 === 1 ? batches.tallMonolith : batches.tallHeadland;
-  return i % 2 === 0 ? batches.shortReef : batches.shortUndercut;
-}
-
-function spawnCorridorSeaStacks(list, lodSys, mats, bastionSpots) {
+function spawnCorridorSeaStacks(list, lodSys, mats, stacks) {
+  const counts = { tallHeadland: 0, tallMonolith: 0, shortReef: 0, shortUndercut: 0 };
+  for (const p of stacks) {
+    const key = p.variant in counts ? p.variant : 'shortReef';
+    counts[key]++;
+  }
   const batches = {
-    tallHeadland: lodSys.registerInstancedGroup(createSeaStack(mats, true, 0, false), 4),
-    tallMonolith: lodSys.registerInstancedGroup(createSeaStack(mats, true, 1, true), 3),
-    shortReef: lodSys.registerInstancedGroup(createSeaStack(mats, false, 0, true), 6),
-    shortUndercut: lodSys.registerInstancedGroup(createSeaStack(mats, false, 1, false), 5),
+    tallHeadland: lodSys.registerInstancedGroup(
+      createSeaStack(mats, true, 0, false),
+      Math.max(1, counts.tallHeadland)
+    ),
+    tallMonolith: lodSys.registerInstancedGroup(
+      createSeaStack(mats, true, 1, true),
+      Math.max(1, counts.tallMonolith)
+    ),
+    shortReef: lodSys.registerInstancedGroup(createSeaStack(mats, false, 0, true), Math.max(1, counts.shortReef)),
+    shortUndercut: lodSys.registerInstancedGroup(
+      createSeaStack(mats, false, 1, false),
+      Math.max(1, counts.shortUndercut)
+    ),
   };
-  for (let i = 0; i < 14; i++) {
-    const tall = i % 3 === 0;
-    let sx = (i % 2 === 0 ? -1 : 1) * (32 + ((i * 7) % 24));
-    const sz = -25 - i * 21;
-    if (bastionSpots.some(([bx, bz]) => Math.hypot(sx - bx, sz - bz) < S1_BASTION_SEASTACK_MIN_CLEARANCE))
-      sx = -sx;
-    const batch = resolveSeaStackBatch(batches, tall, i);
-    const rotY = (i * 0.9) % (Math.PI * 2);
-    const w = tall ? 4.8 : 6.2;
-    const h = tall ? 22 : 14;
+  for (const p of stacks) {
+    const key = p.variant in batches ? p.variant : 'shortReef';
+    const meta = p.meta || { type: 'seastack', radius: 5.27, height: 14 };
     pushInstancedSlot(
       list,
-      batch,
-      sx,
-      0,
-      sz,
+      batches[key],
+      p.x,
+      p.y ?? 0,
+      p.z,
       'seastack',
-      1.38,
-      rotY,
-      { type: 'seastack', radius: w * 0.85, height: h },
+      p.scale ?? 1.38,
+      p.rotY ?? 0,
+      meta,
       true
     );
   }
 }
 
 /**
- * Populates the S1 offshore corridor with instanced oil rigs, hero-horizon radar bastions, and instanced sea-stacks.
+ * Populates the S1 (or custom ocean biome) corridor from a JSON-First `levelDef` SSOT.
  * @param {THREE.Group} worldPropsGroup
  * @param {S1SceneryMaterials} mats
+ * @param {Record<string, any> | null} [levelDef]
  */
-export function spawnCorridorScenery(worldPropsGroup, mats) {
+export function spawnCorridorScenery(worldPropsGroup, mats, levelDef = getBuiltinLevel(1)) {
   /** @type {ScenerySlot[]} */
   const list = [];
+  const props = levelDef?.scenery?.props || [];
+  const rigs = props.filter((p) => p.kind === 'oilrig');
+  const bastions = props.filter((p) => p.kind === 'bastion');
+  const stacks = props.filter((p) => p.kind === 'seastack');
   const lodSys = createSceneryLodSystem(worldPropsGroup);
   const rigTpl = createOffshoreOilRig(mats, 0);
   const { lod0Root, flareFlame, strobe, puffs } = rigTpl.userData;
   lod0Root.remove(flareFlame, strobe, puffs[0].parent);
-  const rigB = lodSys.registerInstancedGroup(rigTpl, 4);
-  const bastB = lodSys.registerHeroHorizonGroup(createRadarBastion(mats), 4);
+  const rigB = lodSys.registerInstancedGroup(rigTpl, Math.max(1, rigs.length));
+  const bastB = lodSys.registerHeroHorizonGroup(createRadarBastion(mats), Math.max(1, bastions.length));
   /**
    * @param {THREE.Object3D} mesh
    * @param {string} kind
@@ -568,37 +576,28 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     batch.slots.push(it);
   };
 
-  /** @type {Array<[number, number]>} */
-  const rigSpots = [
-    [0, -72],
-    [-16, -158],
-    [15, -236],
-    [0, -302],
-  ];
-  for (const [idx, [x, z]] of rigSpots.entries()) {
-    const rig = createOffshoreOilRig(mats, idx, { instancedStatic: true });
-    rig.scale.setScalar(1.32);
-    rig.userData.legSpanX *= 1.32;
-    rig.userData.legSpanZ *= 1.32;
-    rig.userData.deckY *= 1.32;
-    rig.position.set(x, 0, z);
+  for (let idx = 0; idx < rigs.length; idx++) {
+    const p = rigs[idx];
+    const sc = p.scale ?? 1.32;
+    const rig = createOffshoreOilRig(mats, p.variant ?? idx % 4, { instancedStatic: true });
+    rig.scale.setScalar(sc);
+    rig.userData.legSpanX *= sc;
+    rig.userData.legSpanZ *= sc;
+    rig.userData.deckY *= sc;
+    rig.position.set(p.x, p.y ?? 0, p.z);
+    if (p.rotY) rig.rotation.y = p.rotY;
     worldPropsGroup.add(rig);
     addItem(rig, 'oilrig', rigB, rig.userData.partMats);
   }
-  const bastionSpots = [
-    [-34, -48],
-    [35, -124],
-    [-37, -200],
-    [33, -274],
-  ];
-  for (const [x, z] of bastionSpots) {
+  for (const p of bastions) {
     const b = createRadarBastion(mats);
-    b.scale.setScalar(1.35);
-    b.position.set(x, 0, z);
+    b.scale.setScalar(p.scale ?? 1.35);
+    b.position.set(p.x, p.y ?? 0, p.z);
+    if (p.rotY) b.rotation.y = p.rotY;
     worldPropsGroup.add(b);
     addItem(b, 'bastion', bastB);
   }
-  spawnCorridorSeaStacks(list, lodSys, mats, bastionSpots);
+  spawnCorridorSeaStacks(list, lodSys, mats, stacks);
   return attachLodApi(list, lodSys);
 }
 

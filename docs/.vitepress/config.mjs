@@ -137,6 +137,7 @@ export default withMermaid(
             { text: 'Prompter efficacement par domaine', link: '/how-to/prompter-efficacement-par-domaine' },
             { text: 'Évaluer la Cohérence PR (IBCG)', link: '/how-to/evaluer-coherence-pr' },
             { text: 'Blender 5.3.0 Studio (Authoring 3D)', link: '/how-to/blender-studio-authoring-3d' },
+            { text: 'Blender 5.3.0 Studio (Level Editor S1–S4+)', link: '/how-to/blender-studio-level-editor' },
           ],
         },
         {

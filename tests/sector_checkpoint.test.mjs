@@ -203,8 +203,11 @@ test('sectorCheckpoint: 192B (< 200B) binary round-trip, base64, and strict vali
   badMagic[0] = 0x00;
   assert.throws(() => decodeSectorCheckpoint(badMagic), /magic/);
   const badLevel = new Uint8Array(bytes);
-  badLevel[1] = 9;
+  badLevel[1] = 100;
   assert.throws(() => decodeSectorCheckpoint(badLevel), /header/);
+  const s4Bytes = new Uint8Array(bytes);
+  s4Bytes[1] = 4;
+  assert.equal(decodeSectorCheckpoint(s4Bytes).level, 4);
   const badTrack = new Uint8Array(bytes);
   badTrack[6] = 99;
   assert.throws(() => decodeSectorCheckpoint(badTrack), /BGM track/);

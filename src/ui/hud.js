@@ -297,8 +297,12 @@ export function createHudController({
     if (driftLabel) setText(elDriftChip, 'driftTxt', driftLabel);
   }
 
-  const resolveActiveBoss = () =>
-    state.level === 3 && boaBoss ? boaBoss : state.level === 2 && canyonBoss ? canyonBoss : boss;
+  const resolveActiveBoss = () => {
+    if (boaBoss?.root?.visible) return boaBoss;
+    if (canyonBoss?.root?.visible) return canyonBoss;
+    if (boss?.root?.visible) return boss;
+    return state.level === 3 && boaBoss ? boaBoss : state.level === 2 && canyonBoss ? canyonBoss : boss;
+  };
 
   function updateLockHud() {
     const tgt = state.lockedTarget;
@@ -381,7 +385,15 @@ export function createHudController({
   }
 
   function updateBossHud(clockStr, shieldPulsing, isCritical) {
-    const meta = LEVEL_HUD_META[state.level] || LEVEL_HUD_META[1];
+    const fallbackIdx = boaBoss?.root?.visible ? 3 : canyonBoss?.root?.visible ? 2 : 1;
+    const meta =
+      LEVEL_HUD_META[state.level] ||
+      Object.assign({}, LEVEL_HUD_META[fallbackIdx], {
+        sectorCode: `SECTOR ${String(state.level).padStart(2, '0')}`,
+        sectorName: 'CUSTOM SECTOR',
+        p1Tag: `S${state.level} // CORRIDOR`,
+        p2Tag: `S${state.level} // BOSS`,
+      });
     if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical, clockStr);
     setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
     setText(elBossClock, 'bossClk', clockStr);

@@ -21,6 +21,7 @@ import {
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
+import { validateLevelPatchPayload } from '../src/core/levelSchema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -264,6 +265,7 @@ export function createStudioBridgeServer({
   port = STUDIO_DEFAULT_PORT,
   repoRoot = REPO_ROOT,
   sessionToken = '',
+  levelPatchMaxPerSec = 25,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
   const liveDir = path.join(cacheDir, 'live');
@@ -337,6 +339,19 @@ export function createStudioBridgeServer({
     );
   };
 
+  const validateLevelPatchMsg = (client, msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    const maxPerSec = Number(levelPatchMaxPerSec) || 25;
+    if (!client.levelPatchTimes) client.levelPatchTimes = [];
+    while (client.levelPatchTimes.length > 0 && now - client.levelPatchTimes[0] >= 1000)
+      client.levelPatchTimes.shift();
+    if (client.levelPatchTimes.length >= maxPerSec) return { ok: false, error: 'level_patch_rate_limited' };
+    client.levelPatchTimes.push(now);
+    return validateLevelPatchPayload(msg.payload);
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
@@ -383,6 +398,22 @@ export function createStudioBridgeServer({
         createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
       );
       return;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
+      const lvlCheck = validateLevelPatchMsg(client, msg);
+      if (!lvlCheck.ok) {
+        sendJson(
+          client,
+          createStudioMessage(
+            STUDIO_MSG_TYPE.ERROR,
+            STUDIO_ROLE.BRIDGE,
+            { code: 'level_patch_rejected', reason: lvlCheck.error },
+            msg.id
+          )
+        );
+        return;
+      }
+      state.lastLevelPatch = lvlCheck.value;
     }
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC) state.lastCamera = msg.payload;
     if (msg.type === STUDIO_MSG_TYPE.STATE_SNAPSHOT) state.lastSnapshot = msg.payload;

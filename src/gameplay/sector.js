@@ -10,7 +10,8 @@ import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { resetCameraKinematics } from './cameraDirector.js';
-import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
+import { spawnLevelWave } from './patterns.js';
+import { getBiomeForLevel, getBossBackdropCullZForLevel, getLevel } from './levelLoader.js';
 
 /** Biome mix blend rate (1/s) toward target sector mix. */
 const BIOME_MIX_RATE = 0.28;
@@ -43,18 +44,14 @@ export const BOSS_BACKDROP_CULL_Z = Object.freeze({ 3: -140, DEFAULT: -180 });
 
 /**
  * Returns the Z back-cull threshold behind which scenery is hidden during a Phase 2 boss fight.
- * @param {number} level Sector index (`1 | 2 | 3`).
+ * Reads from the JSON-First `levelLoader` SSOT (supports dynamic `S4+` sectors).
+ * @param {number} level Sector index (`1..N`).
  * @returns {number} Cull Z coordinate in world units.
  */
-export const getBossBackdropCullZ = (level) => BOSS_BACKDROP_CULL_Z[level] ?? BOSS_BACKDROP_CULL_Z.DEFAULT;
+export const getBossBackdropCullZ = (level) => getBossBackdropCullZForLevel(level);
 
 const isBehindBossBackdrop = (s, level) =>
   s.kind === 'waterfall' || s.currPos.z < getBossBackdropCullZ(level) || s.currPos.z > 14;
-/** @type {Record<number, [number, string, string, string]>} */
-const WAVE_COMMS = {
-  2: [280, 'PEPPY // VETERAN', 'Do a Barrel Roll (Q/E) to deflect incoming plasma fire!', '#ffbe4d'],
-  5: [330, 'FALCO // WING', 'Heavy Crimson Frigate ahead! Hold RMB/K for Homing Lock-On!', '#57e6ff'],
-};
 const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * BIOME_MIX_RATE, 0, 1));
 
 /**
@@ -72,6 +69,7 @@ const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * B
  * @property {() => void} cullBossArenaScenery
  * @property {(dt: number, scrollDeltaOverride?: number | null) => void} stepScenery
  * @property {(dt: number) => void} stepPhase1Director
+ * @property {(targetZ: number) => void} teleportToZ
  */
 
 /**
@@ -80,29 +78,45 @@ const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * B
  * @returns {SectorController}
  */
 export function createSectorController(cfg) {
-  const { state, kin, fsm, sceneryList, canyonSceneryList, jungleSceneryList } = cfg;
+  const { state, kin, fsm, sceneryList, canyonSceneryList, jungleSceneryList, extraSceneryLists = null } = cfg;
   const { outbox, physicsEngine, spawnEnemy, spawnRing, damagePlayer } = cfg;
-  const lists = [sceneryList, canyonSceneryList, jungleSceneryList];
-  const initPos = lists.map((list) => list.map((s) => (s?.currPos ? s.currPos.clone() : null)));
-  const getActiveScenery = () =>
-    state.level === 3 && jungleSceneryList.length > 0
+  const baseLists = [sceneryList, canyonSceneryList, jungleSceneryList];
+  /** @type {Map<any, any[]>} */
+  const initPosMap = new Map();
+  const getAllLists = () => (extraSceneryLists ? [...baseLists, ...Object.values(extraSceneryLists)] : baseLists);
+  const ensureInitPos = (list) => {
+    const prev = initPosMap.get(list);
+    if (!prev || prev.length !== list.length) {
+      const snap = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
+      initPosMap.set(list, snap);
+      return snap;
+    }
+    return prev;
+  };
+  for (const list of baseLists) ensureInitPos(list);
+  const getActiveScenery = () => {
+    const extra = extraSceneryLists?.[state.level];
+    if (extra && extra.length > 0) return extra;
+    return state.level === 3 && jungleSceneryList.length > 0
       ? jungleSceneryList
       : state.level === 2 && canyonSceneryList.length > 0
         ? canyonSceneryList
         : sceneryList;
+  };
   const getWaterfallFloorY = (z) => {
-    if (state.level !== 3 || state.fsm.activePhase !== 1) return 0;
-    const wf = jungleSceneryList.waterfallRig;
-    return wf && z >= wf.currPos.z ? WATERFALL_DROP_HEIGHT : 0.0;
+    if (state.fsm.activePhase !== 1) return 0;
+    const lvl = getLevel(state.level);
+    if (!lvl?.waterfall) return 0;
+    const active = getActiveScenery();
+    const wf = active?.waterfallRig;
+    return wf && z >= wf.currPos.z ? (lvl.waterfall.dropHeight ?? WATERFALL_DROP_HEIGHT) : 0.0;
   };
   function resetAllCorridorScenery() {
-    for (let li = 0; li < lists.length; li++) {
-      const list = lists[li];
-      if (initPos[li].length !== list.length)
-        initPos[li] = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
+    for (const list of getAllLists()) {
+      const snap = ensureInitPos(list);
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
-        const p0 = initPos[li][i];
+        const p0 = snap[i];
         if (!s || !p0) continue;
         s.currPos.copy(p0);
         s.prevPos.copy(p0);
@@ -115,12 +129,13 @@ export function createSectorController(cfg) {
   }
   function syncSceneryVisibility() {
     const active = getActiveScenery();
-    for (const list of lists) {
+    for (const list of getAllLists()) {
       if (list === active) continue;
       for (let i = 0; i < list.length; i++) list[i].inScreen = list[i].mesh.visible = false;
       list.syncInstances?.();
     }
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
+    if (active?.bossBackdrop) active.bossBackdrop.visible = false;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       s.approachCleared = s.flybyDone = false;
@@ -131,9 +146,10 @@ export function createSectorController(cfg) {
     }
   }
   function applyBiomeTargets(level, instant = false) {
+    const biome = getBiomeForLevel(level);
     state.level = level;
-    state.targetBiomeMix = level === 2 ? 1 : 0;
-    state.targetJungleMix = level === 3 ? 1 : 0;
+    state.targetBiomeMix = biome === 'canyon' ? 1 : 0;
+    state.targetJungleMix = biome === 'jungle' ? 1 : 0;
     if (instant) {
       state.biomeMix = state.targetBiomeMix;
       state.jungleMix = state.targetJungleMix;
@@ -142,10 +158,13 @@ export function createSectorController(cfg) {
   function resetJungleCorridor(plateauHeight = WATERFALL_DROP_HEIGHT) {
     state.plateauY = plateauHeight;
     const post = plateauHeight <= 0;
-    for (let i = 0; i < jungleSceneryList.length; i++) {
-      const s = jungleSceneryList[i];
+    const active = getActiveScenery();
+    const list = active?.waterfallRig ? active : jungleSceneryList;
+    const wfStartZ = getLevel(state.level)?.waterfall?.startZ ?? -1480;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
       if (s.kind === 'waterfall') {
-        s.currPos.set(0, 0, post ? 80 : -1480);
+        s.currPos.set(0, 0, post ? 80 : wfStartZ);
         s.prevPos.copy(s.currPos);
         s.inScreen = s.mesh.visible = !post;
         s.diveCommsSent = post;
@@ -171,7 +190,7 @@ export function createSectorController(cfg) {
   }
   function cullBossArenaObstaclesOnly() {
     clearApproachLane((z) => z > -160);
-    if (state.level !== 3) return;
+    if (!getLevel(state.level)?.bossArena?.hasBackdrop) return;
     const active = getActiveScenery();
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
@@ -180,11 +199,13 @@ export function createSectorController(cfg) {
   }
   function cullBossArenaScenery() {
     const active = getActiveScenery();
+    const clearX = getLevel(state.level)?.bossArena?.clearHalfX ?? ARENA_CLEAR_HALF_X;
+    const hasWf = Boolean(getLevel(state.level)?.waterfall);
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < 42;
+      const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < clearX;
       if (inArena || isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
-      if (state.level === 3 && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
+      if (hasWf && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
     }
   }
   function applyObstacleDamage(s) {
@@ -221,15 +242,29 @@ export function createSectorController(cfg) {
     if (bp && Math.abs(rz) <= bp.rz && Math.abs(rx) <= bp.rx) applyObstacleDamage(s);
   }
   function stepWaterfallDrop(wf, dt) {
+    const wfCfg = getLevel(state.level)?.waterfall;
+    const dropH = wfCfg?.dropHeight ?? WATERFALL_DROP_HEIGHT;
+    const visMaxZ = wfCfg?.visMaxZ ?? WATERFALL_VIS_MAX_Z;
+    const commsZ = wfCfg?.commsZ ?? WATERFALL_COMMS_Z;
     wf.currPos.z += state.worldSpeed * dt;
-    const vis = wf.currPos.z <= WATERFALL_VIS_MAX_Z;
+    const vis = wf.currPos.z <= visMaxZ;
     if (wf.inScreen !== vis) wf.inScreen = wf.mesh.visible = vis;
-    if (!wf.diveCommsSent && wf.currPos.z > WATERFALL_COMMS_Z) {
+    if (!wf.diveCommsSent && wf.currPos.z > commsZ) {
       wf.diveCommsSent = true;
-      const msg = 'Giant Guiana waterfall lip dead ahead! Ride the cascade down to the lower basin!';
-      outbox.emit(SIM_EVENT.COMMS_PUSH, 460, 4.4, 0, 0, 'SLIPPY // TECH', msg, '#44f59a');
+      const msg =
+        wfCfg?.commsMsg || 'Giant Guiana waterfall lip dead ahead! Ride the cascade down to the lower basin!';
+      outbox.emit(
+        SIM_EVENT.COMMS_PUSH,
+        wfCfg?.commsFreq ?? 460,
+        4.4,
+        0,
+        0,
+        wfCfg?.commsSpeaker || 'SLIPPY // TECH',
+        msg,
+        wfCfg?.commsColor || '#44f59a'
+      );
     }
-    const nextY = WATERFALL_DROP_HEIGHT * (1 - easeInOutCubic(clamp((wf.currPos.z + 12) / 42, 0, 1)));
+    const nextY = dropH * (1 - easeInOutCubic(clamp((wf.currPos.z + 12) / 42, 0, 1)));
     const dY = nextY - state.plateauY;
     state.plateauY = nextY;
     kin.shipPos.y += dY;
@@ -260,8 +295,8 @@ export function createSectorController(cfg) {
       s.physActive = false;
       s.physVelX = s.physTiltX = s.physTiltZ = 0;
     }
-    if (state.level === 3) {
-      const wf = jungleSceneryList.waterfallRig;
+    if (getLevel(state.level)?.waterfall) {
+      const wf = getActiveScenery()?.waterfallRig;
       if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank' && s.kind !== 'carbet')
         s.currPos.z -= 30;
       s.currPos.y = getWaterfallFloorY(s.currPos.z);
@@ -290,44 +325,64 @@ export function createSectorController(cfg) {
     const active = getActiveScenery();
     for (let i = 0; i < active.length; i++) stepItem(active[i], dt, dz, inPhase1);
   }
-  function spawnPhase1Wave(w) {
-    if (w % 3 === 0) {
-      for (let i = -1; i <= 1; i++)
-        spawnEnemy('xfoil', i * 12.5, 7.5 + Math.abs(i) * 4.5, -135 - Math.abs(i) * 8, i);
-    } else if (w % 3 === 1) {
-      spawnEnemy('skimmer', -15, 0.55, -140, 0);
-      spawnEnemy('skimmer', 15, 0.55, -150, 2);
-      spawnEnemy('xfoil', 0, 15.5, -138, 1);
-    } else {
-      spawnEnemy('frigate', w % 2 === 0 ? -11 : 11, 12.0, -150, w);
-      spawnEnemy('xfoil', -18, 6.5, -138, 0);
-      spawnEnemy('xfoil', 18, 15.5, -138, 3);
-    }
-    const c = WAVE_COMMS[w];
-    if (c) outbox.emit(SIM_EVENT.COMMS_PUSH, c[0], 4.0, 0, 0, c[1], c[2], c[3]);
-  }
   function stepPhase1Director(dt) {
     state.biomeMix = rampMix(state.biomeMix, state.targetBiomeMix, dt);
     state.jungleMix = rampMix(state.jungleMix || 0, state.targetJungleMix || 0, dt);
     const t = (state.phaseTimer += dt);
     if (state.fsm.current === GAME_STATE.BOSS_APPROACH) return;
-    if (
-      t > PHASE1_WAVE_START_SEC + state.waveCursor * PHASE1_WAVE_INTERVAL_SEC &&
-      state.waveCursor < PHASE1_MAX_WAVES
-    ) {
+    const lvl = getLevel(state.level);
+    const pac = lvl?.pacing;
+    const waveStart = pac?.waveStartSec ?? PHASE1_WAVE_START_SEC;
+    const waveInterval = pac?.waveIntervalSec ?? PHASE1_WAVE_INTERVAL_SEC;
+    const maxWaves = pac?.maxWaves ?? PHASE1_MAX_WAVES;
+    const ringStart = pac?.ringStartSec ?? PHASE1_RING_START_SEC;
+    const ringInterval = pac?.ringIntervalSec ?? PHASE1_RING_INTERVAL_SEC;
+    const maxRings = pac?.maxRings ?? PHASE1_MAX_RINGS;
+    const approachLead = pac?.approachLeadSec ?? PHASE1_APPROACH_LEAD_SEC;
+    if (t > waveStart + state.waveCursor * waveInterval && state.waveCursor < maxWaves) {
       const w = state.waveCursor++;
-      if (state.level === 3) spawnLevel3Wave(w, spawnEnemy, outbox, getWaterfallFloorY(-142));
-      else if (state.level === 2) spawnLevel2Wave(w, spawnEnemy, outbox);
-      else spawnPhase1Wave(w);
+      spawnLevelWave(state.level, w, spawnEnemy, outbox, getWaterfallFloorY(-142));
     }
-    if (
-      t > PHASE1_RING_START_SEC + state.ringCursor * PHASE1_RING_INTERVAL_SEC &&
-      state.ringCursor < PHASE1_MAX_RINGS
-    ) {
+    if (t > ringStart + state.ringCursor * ringInterval && state.ringCursor < maxRings) {
       const r = state.ringCursor++;
-      spawnRing(r % 2 === 0 ? -10.5 : 10.5, getWaterfallFloorY(-155) + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
+      const rd = lvl?.rings?.[r];
+      if (rd) {
+        const yOff = rd.relativeToFloor !== false ? getWaterfallFloorY(rd.z) : 0;
+        spawnRing(rd.x, yOff + rd.y, rd.z, Boolean(rd.isUpgrade));
+      } else {
+        spawnRing(r % 2 === 0 ? -10.5 : 10.5, getWaterfallFloorY(-155) + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
+      }
     }
-    if (t >= state.phase1Duration - PHASE1_APPROACH_LEAD_SEC) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
+    if (t >= state.phase1Duration - approachLead) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
+  }
+  function teleportToZ(targetZ) {
+    if (!Number.isFinite(targetZ)) return;
+    const clampedZ = clamp(targetZ, -2500, 200);
+    const scrollShift = Math.max(0, -clampedZ);
+    state.worldScrollZ = state.prevWorldScrollZ = scrollShift;
+    const active = getActiveScenery();
+    const snap = ensureInitPos(active);
+    const span = CORRIDOR_SPAN;
+    const minZ = CORRIDOR_MAX_Z - span;
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
+      const p0 = snap[i];
+      if (!s || !p0) continue;
+      if (s.kind === 'waterfall') {
+        s.currPos.set(p0.x, p0.y, p0.z + scrollShift);
+      } else {
+        const z = minZ + ((((p0.z + scrollShift - minZ) % span) + span) % span);
+        s.currPos.set(p0.x, p0.y, z);
+      }
+      s.prevPos.copy(s.currPos);
+      s.mesh.position.copy(s.currPos);
+      s.approachCleared = false;
+      s.inScreen = s.mesh.visible =
+        s.kind === 'waterfall'
+          ? s.currPos.z <= WATERFALL_VIS_MAX_Z
+          : s.currPos.z > SCENERY_VIS_MIN_Z && s.currPos.z < SCENERY_VIS_MAX_Z;
+    }
+    active.syncInstances?.();
   }
   return {
     getActiveScenery,
@@ -342,5 +397,6 @@ export function createSectorController(cfg) {
     cullBossArenaScenery,
     stepScenery,
     stepPhase1Director,
+    teleportToZ,
   };
 }

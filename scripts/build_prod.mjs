@@ -105,6 +105,10 @@ async function bundleJs(bgmSource) {
           name: 'vendor-three',
           test: /vendor[\\/]three/,
         },
+        {
+          name: 'levels-data',
+          test: /(?:core[\\/](?:level(?:sBuiltin|Schema)|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+        },
       ],
     },
   });
@@ -234,7 +238,21 @@ export async function buildProd({ silent = false } = {}) {
   fs.writeFileSync(path.join(DIST_DIR, 'index.html'), indexOut, 'utf8');
   fs.writeFileSync(path.join(DIST_DIR, 'bgm.html'), bgmOut, 'utf8');
 
-  copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'));
+  copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'), (srcPath, name) => {
+    // S1-S3 JSON levels are pre-bundled in src/core/levelsBuiltin.js; ship index.json + dynamic S4+ only.
+    if (srcPath.replaceAll('\\', '/').includes('/assets/studio/levels/') && /^sector_0[123]\.json$/.test(name)) {
+      return false;
+    }
+    return true;
+  });
+  const distLevelsDir = path.join(DIST_DIR, 'assets/studio/levels');
+  if (fs.existsSync(distLevelsDir)) {
+    for (const f of fs.readdirSync(distLevelsDir)) {
+      if (!f.endsWith('.json')) continue;
+      const p = path.join(distLevelsDir, f);
+      fs.writeFileSync(p, JSON.stringify(JSON.parse(fs.readFileSync(p, 'utf8'))), 'utf8');
+    }
+  }
   copyDirRecursive(path.join(REPO_ROOT, 'replays'), path.join(DIST_DIR, 'replays'), (_p, name) =>
     name.endsWith('.ibr2')
   );

@@ -50,7 +50,7 @@ const _qStep = new THREE.Quaternion();
  * @property {(h: Record<string, any>) => void} bindCollisionHooks
  * @property {import('./combatVfx.js').CombatVfx['spawnFireball']} spawnFireball
  * @property {import('./combatVfx.js').CombatVfx['spawnRicochet']} spawnRicochet
- * @property {(kind: string, startX: number, startY: number, startZ: number, patternOffset?: number, pattern?: string) => void} spawnEnemy
+ * @property {(kind: string, startX: number, startY: number, startZ: number, patternOffset?: number, pattern?: string, bezierCurve?: any) => void} spawnEnemy
  * @property {(x: number, y: number, z: number, isUpgrade?: boolean) => void} spawnRing
  * @property {() => void} spawnPlayerLaser
  * @property {(targetObj: Record<string, any> | null) => void} spawnHomingBolt
@@ -118,7 +118,7 @@ export function createCombatSystem(cfg) {
     onBossVictory = h.triggerBossVictory;
   }
 
-  function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave') {
+  function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave', bezierCurve = null) {
     const e = arenas.acquireEnemy(kind);
     const floorY = getWaterfallFloorY(startZ);
     const y = PAT.getEnemyStartY(kind, startY, floorY);
@@ -133,6 +133,7 @@ export function createCombatSystem(cfg) {
     e.age = e.hitFlash = 0;
     e.patternOffset = patternOffset;
     e.pattern = pattern;
+    e.bezierCurve = bezierCurve;
     e.fleeing = false;
     e.fireTimer = 0.85 + nextGameplayRandom(state) * 0.9;
     e.inScreen = startZ >= ENEMY_SCREEN_MIN_Z && startZ <= ENEMY_SCREEN_MAX_Z;

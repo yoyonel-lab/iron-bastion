@@ -1,5 +1,6 @@
 // @ts-check
 import * as THREE from 'three';
+import { getBuiltinLevel } from '../core/levelsBuiltin.js';
 import { createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
   applyMetricBoxUvs,
@@ -321,107 +322,64 @@ export const S3_HERO_LAYOUT = Object.freeze({
   arches: Object.freeze([-115, -265].map((z) => Object.freeze({ z, padZ: 12.0 }))),
 });
 
-const HARD_STRUCTURE_EXCLUSIONS = Object.freeze([
-  ...S3_HERO_LAYOUT.carbets.map((c) => Object.freeze([c.z, c.side, c.padZ])),
-  ...S3_HERO_LAYOUT.treehouses.map((t) => Object.freeze([t.z, t.side, t.padZ])),
-  ...S3_HERO_LAYOUT.arches.flatMap((a) =>
-    Object.freeze([Object.freeze([a.z, -1, a.padZ]), Object.freeze([a.z, 1, a.padZ])])
-  ),
-]);
-/**
- * @param {number} s
- * @param {number} z
- * @param {number} [pad]
- * @returns {boolean}
- */
-const isNearJungleHero = (s, z, pad) =>
-  HARD_STRUCTURE_EXCLUSIONS.some(([hz, hs, ez]) => hs === s && Math.abs(z - hz) < (pad ?? ez));
-
-function populateJungleDecor(pushInst, b, side, tau) {
-  // Single full-corridor mesh per cluster (ZERO geometry LOD swap, ZERO z-cut popping: smooth IGN dissolve 240-306m!)
-  for (let i = 0; i < 36; i++) {
-    const s = side(i);
-    const z = Math.max(
-      -358,
-      Math.min(-4, -6 - (i / 36) * 354 + Math.sin(i * 2.3 + 0.7) * 2.2 + Math.cos(i * 5.7) * 1.45)
-    );
-    const nearHard = isNearJungleHero(s, z);
-    const v = (i * 7 + (i >> 2)) % 3;
-    const x = s * (nearHard ? 37.5 + (i % 3) * 1.1 : 17.6 + ((i * 5) % 4) * 0.65);
-    const rotY = (s > 0 ? 0 : Math.PI) + ((i % 7) - 3) * 0.14;
-    const sc = (nearHard ? 1.24 : 1.12) + ((i * 3) % 5) * 0.08;
-    pushInst(b.foliageWall[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
-  }
-  for (let i = 0; i < 24; i++) {
-    const s = side(i);
-    const z = -11 - (i / 24) * 350 + Math.cos(i * 1.9) * 2.8;
-    const nearHard = isNearJungleHero(s, z, 16.0);
-    const v = (i * 5 + (i >> 1)) % 3;
-    const x = s * (nearHard ? 38.5 + (i % 3) * 1.2 : 21.4 + ((i * 7) % 4) * 0.9);
-    const rotY = (i * 2.39996) % tau;
-    const sc = 1.08 + ((i * 3) % 4) * 0.09;
-    pushInst(b.foliageCanopy[v], x, z, 'junglebank', sc, rotY, { type: 'junglebank' });
-  }
-  for (let i = 0; i < S3_HERO_LAYOUT.treehouses.length; i++) {
-    const th = S3_HERO_LAYOUT.treehouses[i];
-    pushInst(b.treehouse, th.x, th.z, 'junglebank', 1.05, th.rotY, {
-      type: 'junglebank',
-    });
-  }
-  for (let i = 0; i < 28; i++) {
-    const s = side(i);
-    pushInst(
-      b.lilies,
-      s * (9.2 + (i % 4) * 1.05),
-      -18 - i * 11.8,
-      'lilies',
-      0.9 + (i % 3) * 0.16,
-      (i * 1.45) % tau,
-      {
-        type: 'lilies',
-      }
-    );
-  }
+function resolveJungleBatchKey(p) {
+  if (p.kind === 'junglebank') return typeof p.variant === 'string' ? p.variant : 'inner_0';
+  if (p.kind === 'raft') return `raft_${Number(p.variant) === 1 ? 1 : 0}`;
+  return p.kind;
 }
 
-/**
- * Populates the Level 3 Guiana/Amazonia corridor using instanced full-corridor batches (0 LOD swap),
- * attaching the waterfall plateau rig (`list.waterfallRig`) and boss backdrop (`list.bossBackdrop`).
- * @param {THREE.Group} worldPropsGroup
- * @param {JungleSceneryMaterials} mats
- * @param {THREE.Material | null} [oceanMat=null]
- * @param {{ getOrCreateMaterial?: (key: string, factory: () => THREE.Material, meta?: any) => THREE.Material } | null} [gpuManager=null]
- */
-export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuManager = null) {
-  /** @type {ScenerySlot[] & { waterfallRig?: ScenerySlot, bossBackdrop?: THREE.Group }} */
-  const list = [];
-  const lodSys = createSceneryLodSystem(worldPropsGroup);
-  /**
-   * @param {THREE.Object3D} tpl
-   * @param {number} cap
-   * @param {THREE.Object3D} refl
-   */
+function createJungleBatches(lodSys, mats, counts) {
   const withRefl = (tpl, cap, refl) =>
-    Object.assign(lodSys.registerInstancedGroup(tpl, cap), { reflectionTemplateGroup: refl });
-  const b = {
-    inner: [0, 1].map((v) =>
-      withRefl(createJungleBank(mats, v, false), 16, createJungleBankReflectionProxy(mats, v, false))
+    Object.assign(lodSys.registerInstancedGroup(tpl, Math.max(1, cap)), { reflectionTemplateGroup: refl });
+  const c = (k) => Math.max(1, counts[k] || 0);
+  return {
+    inner_0: withRefl(
+      createJungleBank(mats, 0, false),
+      c('inner_0'),
+      createJungleBankReflectionProxy(mats, 0, false)
     ),
-    outer: [1, 2].map((v) =>
-      withRefl(createJungleBank(mats, v, true), 10, createJungleBankReflectionProxy(mats, v, true))
+    inner_1: withRefl(
+      createJungleBank(mats, 1, false),
+      c('inner_1'),
+      createJungleBankReflectionProxy(mats, 1, false)
     ),
-    foliageWall: [0, 1, 2].map((v) =>
-      withRefl(createJungleFoliageWall(mats, v), 14, createJungleFoliageReflectionProxy(mats))
+    outer_0: withRefl(
+      createJungleBank(mats, 1, true),
+      c('outer_0'),
+      createJungleBankReflectionProxy(mats, 1, true)
     ),
-    foliageCanopy: [0, 1, 2].map((v) => lodSys.registerInstancedGroup(createJungleFoliageCanopy(mats, v), 10)),
-    carbet: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), 6),
-    raft: [0, 1].map((v) => lodSys.registerInstancedGroup(createRiverRaft(mats, v), 3)),
-    islet: withRefl(createJungleIslet(mats, 0), 5, createJungleIsletReflectionProxy(mats, 0)),
-    snag: lodSys.registerInstancedGroup(createFloodedSnags(mats, 0), 5),
-    treehouse: lodSys.registerInstancedGroup(createJungleTreehouse(mats), 3),
+    outer_1: withRefl(
+      createJungleBank(mats, 2, true),
+      c('outer_1'),
+      createJungleBankReflectionProxy(mats, 2, true)
+    ),
+    foliageWall_0: withRefl(
+      createJungleFoliageWall(mats, 0),
+      c('foliageWall_0'),
+      createJungleFoliageReflectionProxy(mats)
+    ),
+    foliageWall_1: withRefl(
+      createJungleFoliageWall(mats, 1),
+      c('foliageWall_1'),
+      createJungleFoliageReflectionProxy(mats)
+    ),
+    foliageWall_2: withRefl(
+      createJungleFoliageWall(mats, 2),
+      c('foliageWall_2'),
+      createJungleFoliageReflectionProxy(mats)
+    ),
+    foliageCanopy_0: lodSys.registerInstancedGroup(createJungleFoliageCanopy(mats, 0), c('foliageCanopy_0')),
+    foliageCanopy_1: lodSys.registerInstancedGroup(createJungleFoliageCanopy(mats, 1), c('foliageCanopy_1')),
+    foliageCanopy_2: lodSys.registerInstancedGroup(createJungleFoliageCanopy(mats, 2), c('foliageCanopy_2')),
+    carbet: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), c('carbet')),
+    raft_0: lodSys.registerInstancedGroup(createRiverRaft(mats, 0), c('raft_0')),
+    raft_1: lodSys.registerInstancedGroup(createRiverRaft(mats, 1), c('raft_1')),
+    islet: withRefl(createJungleIslet(mats, 0), c('islet'), createJungleIsletReflectionProxy(mats, 0)),
+    snag: lodSys.registerInstancedGroup(createFloodedSnags(mats, 0), c('snag')),
+    treehouse: lodSys.registerInstancedGroup(createJungleTreehouse(mats), c('treehouse')),
     lilies: withRefl(
       createFloatingLilyPatch(mats, 0),
-      28,
+      c('lilies'),
       freezeStaticMatrices(
         addM(new THREE.Group(), /** @type {THREE.Material} */ (mats.jungleGrassMat), [
           ico(1.6, 0).scale(1.1, 0.08, 1.1),
@@ -429,90 +387,11 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
         ])
       )
     ),
-    arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), 2),
+    arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), c('junglearch')),
   };
-  /**
-   * @param {LodBatch} batch
-   * @param {number} x
-   * @param {number} z
-   * @param {string} kind
-   * @param {number} sc
-   * @param {number} rotY
-   * @param {Record<string, any>} ud
-   */
-  const pushInst = (batch, x, z, kind, sc, rotY, ud) =>
-    pushInstancedSlot(list, batch, x, WATERFALL_PLATEAU_HEIGHT_M, z, kind, sc, rotY, ud);
-  /**
-   * @param {THREE.Object3D} mesh
-   * @param {number} y
-   * @param {number} z
-   * @param {string} kind
-   * @param {LodBatch | null} [batch=null]
-   */
-  const pushHero = (mesh, y, z, kind, batch = null) => {
-    mesh.position.set(0, y, z);
-    mesh.visible = false;
-    worldPropsGroup.add(mesh);
-    const item = makeScenerySlot(mesh, kind);
-    list.push(item);
-    if (batch) batch.slots.push(item);
-  };
-  const [tau, side] = [Math.PI * 2, /** @param {number} i */ (i) => (i % 2 === 0 ? -1 : 1)];
-  for (let i = 0; i < 32; i++) {
-    const [s, z] = [side(i), -14 - i * 10.8];
-    pushInst(
-      b.inner[i % 2],
-      s * (26.5 + ((i * 5) % 7) + (isNearJungleHero(s, z, 14.5) ? 10.5 : 0)),
-      z,
-      'junglebank',
-      1.32 + (i % 3) * 0.08,
-      (i * 0.85) % tau,
-      { type: 'junglebank' }
-    );
-  }
-  for (let i = 0; i < 20; i++)
-    pushInst(
-      b.outer[i % 2],
-      side(i) * (41 + ((i * 7) % 11)),
-      -18 - i * 17.5,
-      'junglebank',
-      1.78 + (i % 3) * 0.12,
-      (i * 1.3) % tau,
-      { type: 'junglebank' }
-    );
-  for (let i = 0; i < S3_HERO_LAYOUT.carbets.length; i++) {
-    const c = S3_HERO_LAYOUT.carbets[i];
-    pushInst(b.carbet, c.x, c.z, 'carbet', 1.2, c.rotY, {
-      type: 'carbet',
-      height: 6,
-    });
-  }
-  for (let i = 0; i < 6; i++) {
-    const [s, isPirogue] = [side(i), i % 2 === 1];
-    pushInst(
-      b.raft[i % 2],
-      s * (7.2 + ((i * 3) % 5)),
-      -28 - i * 54,
-      'raft',
-      1.32,
-      s * 0.22 + ((i % 3) - 1) * 0.2,
-      { type: 'raft', isPirogue, height: isPirogue ? 2.8 : 2.7 }
-    );
-  }
-  for (let i = 0; i < 5; i++)
-    pushInst(b.islet, side(i) * (16 + ((i * 4) % 7)), -58 - i * 62, 'islet', 1.18, (i * 1.2) % tau, {
-      type: 'islet',
-      height: 11.2,
-    });
-  for (let i = 0; i < 5; i++)
-    pushInst(b.snag, side(i) * (13 + ((i * 3) % 6)), -74 - i * 58, 'snag', 1.16, (i * 0.95) % tau, {
-      type: 'snag',
-      height: 11 + (i % 3) * 3.5,
-    });
-  populateJungleDecor(pushInst, b, side, tau);
-  for (let i = 0; i < S3_HERO_LAYOUT.arches.length; i++) {
-    pushHero(createJungleArch(mats), WATERFALL_PLATEAU_HEIGHT_M, S3_HERO_LAYOUT.arches[i].z, 'junglearch', b.arch);
-  }
+}
+
+function resolveWaterfallMaterials(gpuManager) {
   const wfMat = gpuManager?.getOrCreateMaterial
     ? gpuManager.getOrCreateMaterial('s3-waterfall-chute-v2', createWaterfallMaterial, {
         owner: 'sceneryS3',
@@ -525,9 +404,87 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuMa
         scope: 'sector-3',
       })
     : createWaterfallMistMaterial();
-  pushHero(createWaterfallPlateau(mats, oceanMat, wfMat, mistMat), 0, WATERFALL_CORRIDOR_Z, 'waterfall');
-  list.waterfallRig = list[list.length - 1];
-  list.bossBackdrop = createBossWaterfallBackdrop(mats, wfMat, mistMat);
-  worldPropsGroup.add(list.bossBackdrop);
+  return { wfMat, mistMat };
+}
+
+function pushJungleHero(list, worldPropsGroup, mesh, x, y, z, kind, batch = null) {
+  mesh.position.set(x, y, z);
+  mesh.visible = false;
+  worldPropsGroup.add(mesh);
+  const item = makeScenerySlot(mesh, kind);
+  list.push(item);
+  if (batch) batch.slots.push(item);
+}
+
+/**
+ * Populates the Level 3 (or custom jungle biome) corridor from a JSON-First `levelDef` SSOT.
+ * @param {THREE.Group} worldPropsGroup
+ * @param {JungleSceneryMaterials} mats
+ * @param {THREE.Material | null} [oceanMat=null]
+ * @param {{ getOrCreateMaterial?: (key: string, factory: () => THREE.Material, meta?: any) => THREE.Material } | null} [gpuManager=null]
+ * @param {Record<string, any> | null} [levelDef]
+ */
+export function spawnJungleScenery(
+  worldPropsGroup,
+  mats,
+  oceanMat = null,
+  gpuManager = null,
+  levelDef = getBuiltinLevel(3)
+) {
+  /** @type {ScenerySlot[] & { waterfallRig?: ScenerySlot, bossBackdrop?: THREE.Group }} */
+  const list = [];
+  const props = levelDef?.scenery?.props || [];
+  const plateauY = levelDef?.corridor?.plateauY ?? WATERFALL_PLATEAU_HEIGHT_M;
+  const counts = /** @type {Record<string, number>} */ ({});
+  for (const p of props) {
+    const k = resolveJungleBatchKey(p);
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+  const batches = createJungleBatches(lodSys, mats, counts);
+
+  let wfProp = null;
+  for (const p of props) {
+    if (p.kind === 'waterfall') {
+      wfProp = p;
+    } else if (p.kind === 'junglearch') {
+      const arch = createJungleArch(mats);
+      if (p.scale && p.scale !== 1) arch.scale.setScalar(p.scale);
+      if (p.rotY) arch.rotation.y = p.rotY;
+      pushJungleHero(list, worldPropsGroup, arch, p.x ?? 0, p.y ?? plateauY, p.z, 'junglearch', batches.arch);
+    } else {
+      const batch = batches[resolveJungleBatchKey(p)] || batches.inner_0;
+      pushInstancedSlot(
+        list,
+        batch,
+        p.x,
+        p.y ?? plateauY,
+        p.z,
+        p.kind,
+        p.scale ?? 1.0,
+        p.rotY ?? 0,
+        p.meta || { type: p.kind }
+      );
+    }
+  }
+
+  const { wfMat, mistMat } = resolveWaterfallMaterials(gpuManager);
+  if (wfProp || levelDef?.waterfall) {
+    const wfZ = wfProp?.z ?? levelDef?.waterfall?.startZ ?? WATERFALL_CORRIDOR_Z;
+    pushJungleHero(
+      list,
+      worldPropsGroup,
+      createWaterfallPlateau(mats, oceanMat, wfMat, mistMat),
+      wfProp?.x ?? 0,
+      wfProp?.y ?? 0,
+      wfZ,
+      'waterfall'
+    );
+    list.waterfallRig = list[list.length - 1];
+  }
+  if (levelDef?.bossArena?.hasBackdrop !== false) {
+    list.bossBackdrop = createBossWaterfallBackdrop(mats, wfMat, mistMat);
+    worldPropsGroup.add(list.bossBackdrop);
+  }
   return attachLodApi(list, lodSys);
 }

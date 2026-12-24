@@ -391,6 +391,105 @@ class TestAddonSuite(unittest.TestCase):
         with self.assertRaises(ValueError):
             ops_assets.resolve_confined_live_glb(REPO_ROOT, "../escape")
 
+    def test_08_phase2_level_editor_guides_bezier_s4_and_live_patch(self):
+        import tempfile
+        from pathlib import Path
+        from iron_bastion_studio import gizmos_corridor, ops_level
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        server = MockWebSocketServer()
+        server.start()
+        try:
+            scene = bpy.context.scene
+            scene.ib_level_repo_root = REPO_ROOT
+
+            # 1. Load Sector 1 JSON -> verify corridor cage, BOSS_BACKDROP_CULL_Z, ARENA_CLEAR_HALF_X & 22 props
+            res_load = bpy.ops.ib_studio.level_load(sector_id=1)
+            self.assertEqual(res_load, {"FINISHED"})
+            guides_col = bpy.data.collections.get(gizmos_corridor.GUIDE_COLLECTION_NAME)
+            self.assertIsNotNone(guides_col)
+            guide_names = {o.name for o in guides_col.objects}
+            self.assertIn("IB_Guide_CorridorCage", guide_names)
+            self.assertIn("IB_Guide_BossCullPlane", guide_names)
+            self.assertIn("IB_Guide_ArenaClear_L", guide_names)
+            self.assertIn("IB_Guide_ArenaClear_R", guide_names)
+            props_col = bpy.data.collections.get(ops_level.PROPS_COL)
+            self.assertEqual(len(props_col.objects), 22)
+
+            # 2. Add Prop + G-Ring + Bézier Wave Curve -> serialize back to valid Level Schema v1
+            scene.cursor.location = (6.0, 120.0, 9.0)  # Blender Z-up -> Three (6, 9, -120)
+            self.assertEqual(bpy.ops.ib_studio.level_add_prop(), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.level_add_ring(), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.level_add_bezier_wave(), {"FINISHED"})
+            doc = ops_level.serialize_scene_to_level_doc(bpy.context)
+            self.assertEqual(len(doc["scenery"]["props"]), 23)
+            self.assertEqual(len(doc["rings"]), 6)
+            self.assertEqual(len(doc["bezierCurves"]), 1)
+            self.assertEqual(len(doc["bezierCurves"][0]["points"]), 3)
+
+            # 3. 1-click New Sector S4+ inside isolated temp dir (zero pollution to committed repo)
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "assets" / "studio" / "levels").mkdir(parents=True)
+                scene.ib_level_repo_root = tmp
+                scene.ib_level_biome = "canyon"
+                scene.ib_level_boss = "canyon_goliath"
+                self.assertEqual(bpy.ops.ib_studio.level_new_sector(sector_id=4), {"FINISHED"})
+                s4_path = Path(tmp) / "assets" / "studio" / "levels" / "sector_04.json"
+                self.assertTrue(s4_path.exists())
+                s4_doc = json.loads(s4_path.read_text(encoding="utf-8"))
+                self.assertEqual(s4_doc["id"], 4)
+                self.assertEqual(s4_doc["biome"], "canyon")
+                self.assertGreaterEqual(len(s4_doc["bezierCurves"]), 2)
+                self.assertGreaterEqual(len(s4_doc["scenery"]["props"]), 10)
+
+            # 4. Live-Sync level.patch + Teleport Game to Blender Z over real WebSocket
+            scene.ib_bridge_host = "127.0.0.1"
+            scene.ib_bridge_port = server.port
+            self.assertEqual(bpy.ops.ib_studio.connect(), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.level_push_live(), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.level_teleport_z(z_override=-142.5), {"FINISHED"})
+            deadline = time.monotonic() + 3.0
+            while len(server.received_messages) < 3 and time.monotonic() < deadline:
+                iron_bastion_studio._timer_pump()
+            types = [m.get("type") for m in server.received_messages]
+            self.assertIn("level.patch", types)
+            level_msgs = [m for m in server.received_messages if m.get("type") == "level.patch"]
+            actions = [m.get("payload", {}).get("action") for m in level_msgs]
+            self.assertIn("replace", actions)
+            self.assertIn("teleport", actions)
+            tp = [m for m in level_msgs if m["payload"].get("action") == "teleport"][0]
+            self.assertAlmostEqual(tp["payload"]["z"], -142.5, places=2)
+
+            # 5. R247-05: failed send_message reports CANCELLED & bridge ERROR updates ib_level_status
+            client = iron_bastion_studio.get_client()
+            pending = scene.get("ib_level_pending_id")
+            client._enqueue_incoming({
+                "v": 1,
+                "type": "error",
+                "role": "bridge",
+                "id": pending,
+                "payload": {"code": "level_patch_rejected", "reason": "level_patch_rate_limited"},
+            })
+            iron_bastion_studio._timer_pump()
+            self.assertIn("Live Error:", scene.ib_level_status)
+            self.assertIn("level_patch_rate_limited", scene.ib_level_status)
+
+            orig_send = client.send_message
+            client.send_message = lambda *_a, **_kw: False
+            try:
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_push_live()
+                self.assertIn("failed", scene.ib_level_status)
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_teleport_z(z_override=-50.0)
+                self.assertIn("failed", scene.ib_level_status)
+            finally:
+                client.send_message = orig_send
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)

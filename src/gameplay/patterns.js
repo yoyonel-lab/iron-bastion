@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { evaluateBezierCurve, getCompiledBezierCurve, getLevel } from './levelLoader.js';
 
 /** Airborne lateral clamp in world units. */
 const BOUND_X_AIR = 24.5;
@@ -23,10 +24,6 @@ const BOLT_SPEED_FAST = 60;
 const BOLT_SPEED_SPIDER = 58;
 const BOLT_SPEED_STANDARD = 56;
 
-/** @type {[string, string, number]} */
-const SLIP = ['SLIPPY // TECH', '#44f59a', 460];
-/** @type {[string, string, number]} */
-const FALC = ['FALCO // WING', '#57e6ff', 330];
 const pushWaveComms = (sink, [spk, color, freq], msg) =>
   sink?.emit
     ? sink.emit(SIM_EVENT.COMMS_PUSH, freq, 4.0, 0, 0, spk, msg, color)
@@ -35,6 +32,8 @@ const _aimDir = new THREE.Vector3();
 const _spreadDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _sideAxis = new THREE.Vector3(1, 0, 0);
+const _bezPos = { x: 0, y: 0, z: 0 };
+const _bezTan = { x: 0, y: 0, z: 0 };
 const GUNSHIP_SPREAD = [-0.16, 0, 0.16];
 const SPIDER_WEB = [
   [-0.14, -0.07],
@@ -63,7 +62,7 @@ const SINGLE_CD = { frigate: 1.25, wasp: 1.35, interceptor: 1.45 };
 
 /**
  * Callback signature for spawning an enemy slot in wave scripts.
- * @typedef {(kind: string, x: number, y: number, z: number, patternOffset?: number, pattern?: string) => void} SpawnEnemyFn
+ * @typedef {(kind: string, x: number, y: number, z: number, patternOffset?: number, pattern?: string, bezierCurve?: any) => void} SpawnEnemyFn
  */
 
 /**
@@ -198,6 +197,26 @@ const PATTERN_STEPS = {
     if (!isSurfaceEnemy(e.kind))
       e.currPos.y = clamp(e.baseY + Math.cos(e.age * 1.8 + e.patternOffset) * 3.4, minY, minY + 17);
   },
+  bezier(e, dt, zSpd, minY, maxY) {
+    const curve = e.bezierCurve;
+    if (!curve) return void PATTERN_STEPS.weave(e, dt, zSpd, minY, maxY);
+    const dur = curve.durationSec || 4.0;
+    const u = e.age / dur;
+    if (u <= 1) {
+      evaluateBezierCurve(curve, u, _bezPos, _bezTan);
+      e.currPos.x = clamp(_bezPos.x, -BOUND_X_AIR, BOUND_X_AIR);
+      const yOff = curve.relativeToFloor ? e.floorY || 0 : 0;
+      e.currPos.y = clamp(yOff + _bezPos.y, minY, maxY);
+      e.currPos.z = _bezPos.z;
+      const horiz = Math.max(0.001, Math.hypot(_bezTan.x, _bezTan.z));
+      e.animPitch = clamp(Math.atan2(_bezTan.y, horiz), -0.6, 0.6);
+      return;
+    }
+    evaluateBezierCurve(curve, 1, _bezPos, _bezTan);
+    const tLen = Math.hypot(_bezTan.x, _bezTan.y, _bezTan.z);
+    const dz = tLen > 1e-4 && _bezTan.z > 0.2 * tLen ? (_bezTan.z / tLen) * zSpd : zSpd;
+    e.currPos.z += dz * dt;
+  },
 };
 
 /**
@@ -257,46 +276,33 @@ export function fireEnemyAttack(e, shipPos, spawnEnemyBolt) {
   spawnEnemyBolt(e.currPos, _aimDir, fast ? BOLT_SPEED_FAST : BOLT_SPEED_STANDARD, false);
 }
 
-/** @type {Record<number, [[string, string, number], string]>} */
-const L2_COMMS = {
-  1: [SLIP, 'Armored River Crawlers on the water! Watch their twin plasma turrets!'],
-  4: [FALC, 'Canyon Gunships strafing in formation! Thread the bridges and lock on!'],
-};
-/** @type {Record<number, [[string, string, number], string]>} */
-const L3_COMMS = {
-  1: [SLIP, 'Mecha-Caimans stalking beneath the water! Pull up before they breach!'],
-  6: [FALC, 'Hover-Spiders vaulting between banks! Watch their X-web crossfire!'],
-};
-/** @type {Record<number, [string, number, number, number, number, string][]>} */
-const L2_STATIC = {
-  1: [
-    ['crawler', -16, 0.85, -138, 0, 'hover_turret'],
-    ['crawler', 0, 0.85, -148, 1.4, 'hover_turret'],
-    ['crawler', 16, 0.85, -138, 2.8, 'hover_turret'],
-    ['interceptor', -11, 16.5, -145, 0.5, 'ambush'],
-    ['interceptor', 11, 16.5, -145, 2.0, 'ambush'],
-  ],
-  2: [
-    ['gunship', -12, 10.5, -146, 0, 'strafe'],
-    ['gunship', 12, 15.0, -154, Math.PI, 'strafe'],
-    ['crawler', 0, 0.85, -136, 0.8, 'hover_turret'],
-  ],
-};
-/** @type {Record<number, [string, number, number, number, number, string][]>} */
-const L3_STATIC = {
-  1: [
-    ['piranha', -12, 0.35, -138, 0, 'caiman_stalk'],
-    ['piranha', 0, 0.35, -148, 1.4, 'caiman_stalk'],
-    ['piranha', 12, 0.35, -138, 2.8, 'caiman_stalk'],
-    ['wasp', -11, 17.0, -145, 0.5, 'canopy_dive'],
-    ['wasp', 11, 17.0, -145, 2.0, 'canopy_dive'],
-  ],
-  2: [
-    ['cayman', -14, 10.5, -146, 0, 'spider_pounce'],
-    ['cayman', 14, 14.0, -154, Math.PI * 0.5, 'spider_pounce'],
-    ['piranha', 0, 0.35, -136, 0.8, 'caiman_stalk'],
-  ],
-};
+/**
+ * Spawns a data-driven wave `w` for `levelId` from the JSON-First `levelLoader` registry,
+ * resolving any `bezierCurveId` references and emitting wave comms if configured.
+ * @param {number} levelId 1-based sector index (`1..N`).
+ * @param {number} w Zero-based wave cursor index.
+ * @param {SpawnEnemyFn} spawnEnemy Enemy spawner callback.
+ * @param {Record<string, any> | null | undefined} comms Outbox or comms sink.
+ * @param {number} [floorY=0] Local corridor floor altitude at spawn Z.
+ * @returns {boolean} `true` if the wave existed and was spawned.
+ */
+export function spawnLevelWave(levelId, w, spawnEnemy, comms, floorY = 0) {
+  const lvl = getLevel(levelId);
+  const wave = lvl?.waves?.[w];
+  if (!wave) return false;
+  const fy = wave.relativeToFloor ? floorY : 0;
+  for (let i = 0; i < wave.enemies.length; i++) {
+    const en = wave.enemies[i];
+    const curve =
+      en.pattern === 'bezier' && en.bezierCurveId ? getCompiledBezierCurve(levelId, en.bezierCurveId) : null;
+    spawnEnemy(en.kind, en.x, fy + en.y, en.z, en.patternOffset ?? 0, en.pattern ?? 'weave', curve);
+  }
+  if (wave.comms) {
+    const c = wave.comms;
+    pushWaveComms(comms, [c.speaker, c.color || '#57e6ff', c.freq ?? 360], c.msg);
+  }
+  return true;
+}
 
 /**
  * Spawns a Sector 2 (Red Canyon) enemy wave and emits wave comms callouts when applicable.
@@ -306,21 +312,7 @@ const L3_STATIC = {
  * @returns {void}
  */
 export function spawnLevel2Wave(w, spawnEnemy, comms) {
-  const m = w % 4;
-  if (m === 0) {
-    for (let i = -2; i <= 2; i++) {
-      const a = Math.abs(i);
-      spawnEnemy('interceptor', i * 8, 14.5 - a * 1.8, -134 - a * 7, i * 0.7, 'corkscrew');
-    }
-  } else if (L2_STATIC[m]) {
-    for (const [k, x, y, z, o, p] of L2_STATIC[m]) spawnEnemy(k, x, y, z, o, p);
-  } else {
-    spawnEnemy('gunship', w % 2 === 0 ? -9 : 9, 12.0, -150, w, 'strafe');
-    spawnEnemy('interceptor', -18, 7.5, -136, 0, 'corkscrew');
-    spawnEnemy('interceptor', 18, 16.5, -136, 1.6, 'corkscrew');
-    spawnEnemy('crawler', -10, 0.85, -144, 2.2, 'hover_turret');
-  }
-  if (L2_COMMS[w]) pushWaveComms(comms, L2_COMMS[w][0], L2_COMMS[w][1]);
+  spawnLevelWave(2, w, spawnEnemy, comms, 0);
 }
 
 /**
@@ -332,17 +324,5 @@ export function spawnLevel2Wave(w, spawnEnemy, comms) {
  * @returns {void}
  */
 export function spawnLevel3Wave(w, spawnEnemy, comms, floorY = 0) {
-  const m = w % 4;
-  if (m === 0) {
-    for (let i = -2; i <= 2; i++) {
-      const a = Math.abs(i);
-      spawnEnemy('wasp', i * 7.5, floorY + 18 - a * 1.4, -134 - a * 7, i * 0.55, 'canopy_dive');
-    }
-  } else if (L3_STATIC[m]) {
-    for (const [k, x, y, z, o, p] of L3_STATIC[m]) spawnEnemy(k, x, floorY + y, z, o, p);
-  } else {
-    for (let i = 0; i < 4; i++) spawnEnemy('wasp', 0, floorY + 11.5, -134 - i * 9, i * 0.45, 'macaw_flock');
-    spawnEnemy('cayman', w % 2 === 0 ? -12 : 12, floorY + 12.0, -150, w, 'spider_pounce');
-  }
-  if (L3_COMMS[w]) pushWaveComms(comms, L3_COMMS[w][0], L3_COMMS[w][1]);
+  spawnLevelWave(3, w, spawnEnemy, comms, floorY);
 }

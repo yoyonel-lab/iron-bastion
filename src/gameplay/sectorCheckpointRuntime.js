@@ -15,6 +15,7 @@ import {
 } from '../core/sectorCheckpoint.js';
 import { SHIP_PART_IDS, recomputeHandlingProfile, resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
+import { getLevel } from './levelLoader.js';
 
 /** Fallback barrel-roll duration in seconds if checkpoint field is zero/unset. */
 const DEFAULT_ROLL_DURATION_SEC = 0.42;
@@ -120,7 +121,7 @@ function applyKinematics(kin, snap) {
  * @returns {SectorCheckpointRuntime}
  */
 export function createSectorCheckpointRuntime(cfg) {
-  const { state, kin, boss, canyonBoss, boaBoss, arenas, jungleSceneryList } = cfg;
+  const { state, kin, boss, canyonBoss, boaBoss, arenas, jungleSceneryList, extraSceneryLists = null } = cfg;
   const { outbox, physicsEngine, director, sector, combat, savePrevState } = cfg;
   function capture({ tick = 0, replayPrevLock = false, bgm = null } = {}) {
     const payload = {
@@ -143,6 +144,17 @@ export function createSectorCheckpointRuntime(cfg) {
     for (const k of K_COPY) payload[k] = kin[k];
     return encodeSectorCheckpoint(payload);
   }
+  const hideBackdropsAndBosses = () => {
+    boss.root.visible = false;
+    if (canyonBoss) canyonBoss.root.visible = false;
+    if (boaBoss) boaBoss.root.visible = false;
+    if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
+    if (extraSceneryLists) {
+      for (const k of Object.keys(extraSceneryLists)) {
+        if (extraSceneryLists[k]?.bossBackdrop) extraSceneryLists[k].bossBackdrop.visible = false;
+      }
+    }
+  };
   function restore(bytes) {
     /** @type {Record<string, any>} */
     const snap = decodeSectorCheckpoint(/** @type {any} */ (bytes));
@@ -150,15 +162,13 @@ export function createSectorCheckpointRuntime(cfg) {
     arenas.resetDeterministic();
     combat.resetInternalState();
     sector.resetAllCorridorScenery();
-    boss.root.visible = false;
-    if (canyonBoss) canyonBoss.root.visible = false;
-    if (boaBoss) boaBoss.root.visible = false;
-    if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
+    hideBackdropsAndBosses();
     outbox.clear();
     sector.applyBiomeTargets(snap.level, false);
-    const floorY = snap.level === 3 ? CORRIDOR_BOUNDS.plateauY : 0;
-    if (snap.level === 3) sector.resetJungleCorridor(floorY);
-    else state.plateauY = 0;
+    const lvlDef = getLevel(snap.level);
+    const floorY = lvlDef?.corridor?.plateauY ?? (snap.level === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
+    if (lvlDef?.waterfall && floorY > 0) sector.resetJungleCorridor(floorY);
+    else state.plateauY = floorY;
     resetCameraKinematics(kin, floorY);
     sector.syncSceneryVisibility();
     state.fsm.prev = snap.level > 1 ? GAME_STATE.BOSS_DEFEATED : GAME_STATE.TITLE;

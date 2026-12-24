@@ -1,0 +1,733 @@
+{
+  "schemaVersion": 1,
+  "id": 1,
+  "key": "s1",
+  "name": "SECTOR 01 // IRON BASTION",
+  "biome": "ocean",
+  "bossArchetype": "iron_bastion",
+  "hashes": [
+    "#level1",
+    "#ocean",
+    "#boss",
+    "#boss1"
+  ],
+  "corridor": {
+    "boundX": 26,
+    "minY": 2.2,
+    "maxY": 20.5,
+    "minZ": -310,
+    "maxZ": 45,
+    "spanZ": 355,
+    "plateauY": 0
+  },
+  "pacing": {
+    "phase1DurationSec": 50,
+    "waveStartSec": 2.2,
+    "waveIntervalSec": 4,
+    "maxWaves": 11,
+    "ringStartSec": 6.5,
+    "ringIntervalSec": 8.5,
+    "maxRings": 5,
+    "approachLeadSec": 3
+  },
+  "bossArena": {
+    "backdropCullZ": -180,
+    "clearHalfX": 42,
+    "anchoredApproach": true,
+    "anchoredBoss": true,
+    "hasBackdrop": false,
+    "coreHp": 220,
+    "introSpeaker": "IRON COMMANDER",
+    "introMsg": "Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!",
+    "defeatSpeaker": "IRON COMMANDER",
+    "defeatMsg": "Impossible! Carrier hull breached... abandoning bridge!"
+  },
+  "waterfall": null,
+  "entryComms": null,
+  "initialEncounter": {
+    "waveCursorStart": 0,
+    "enemies": [
+      {
+        "kind": "xfoil",
+        "x": -7,
+        "y": 8.5,
+        "z": -72,
+        "patternOffset": 0,
+        "pattern": "weave"
+      },
+      {
+        "kind": "xfoil",
+        "x": 7,
+        "y": 7,
+        "z": -80,
+        "patternOffset": 1.5,
+        "pattern": "weave"
+      }
+    ],
+    "ring": {
+      "x": 0,
+      "y": 5.2,
+      "z": -56,
+      "isUpgrade": true
+    },
+    "startComms": {
+      "freq": 360,
+      "duration": 4.4,
+      "speaker": "FOX // LEADER",
+      "msg": "All wings report in! Thread the oil-rig legs and watch for X-Foils!",
+      "color": "#57e6ff"
+    }
+  },
+  "bezierCurves": [],
+  "waves": [
+    {
+      "index": 0,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "xfoil",
+          "x": -12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": -1,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 7.5,
+          "z": -135,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "skimmer",
+          "x": -15,
+          "y": 0.55,
+          "z": -140,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "skimmer",
+          "x": 15,
+          "y": 0.55,
+          "z": -150,
+          "patternOffset": 2,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "frigate",
+          "x": -11,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 2,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": -18,
+          "y": 6.5,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 18,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 3,
+          "pattern": "weave"
+        }
+      ],
+      "comms": {
+        "freq": 280,
+        "duration": 4,
+        "speaker": "PEPPY // VETERAN",
+        "msg": "Do a Barrel Roll (Q/E) to deflect incoming plasma fire!",
+        "color": "#ffbe4d"
+      }
+    },
+    {
+      "index": 3,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "xfoil",
+          "x": -12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": -1,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 7.5,
+          "z": -135,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "skimmer",
+          "x": -15,
+          "y": 0.55,
+          "z": -140,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "skimmer",
+          "x": 15,
+          "y": 0.55,
+          "z": -150,
+          "patternOffset": 2,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "frigate",
+          "x": 11,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 5,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": -18,
+          "y": 6.5,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 18,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 3,
+          "pattern": "weave"
+        }
+      ],
+      "comms": {
+        "freq": 330,
+        "duration": 4,
+        "speaker": "FALCO // WING",
+        "msg": "Heavy Crimson Frigate ahead! Hold RMB/K for Homing Lock-On!",
+        "color": "#57e6ff"
+      }
+    },
+    {
+      "index": 6,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "xfoil",
+          "x": -12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": -1,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 7.5,
+          "z": -135,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "skimmer",
+          "x": -15,
+          "y": 0.55,
+          "z": -140,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "skimmer",
+          "x": 15,
+          "y": 0.55,
+          "z": -150,
+          "patternOffset": 2,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "frigate",
+          "x": -11,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 8,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": -18,
+          "y": 6.5,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 18,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 3,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "xfoil",
+          "x": -12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": -1,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 7.5,
+          "z": -135,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 12.5,
+          "y": 12,
+          "z": -143,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 10,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "skimmer",
+          "x": -15,
+          "y": 0.55,
+          "z": -140,
+          "patternOffset": 0,
+          "pattern": "weave"
+        },
+        {
+          "kind": "skimmer",
+          "x": 15,
+          "y": 0.55,
+          "z": -150,
+          "patternOffset": 2,
+          "pattern": "weave"
+        },
+        {
+          "kind": "xfoil",
+          "x": 0,
+          "y": 15.5,
+          "z": -138,
+          "patternOffset": 1,
+          "pattern": "weave"
+        }
+      ]
+    }
+  ],
+  "rings": [
+    {
+      "x": -10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 14.9,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    }
+  ],
+  "scenery": {
+    "props": [
+      {
+        "kind": "oilrig",
+        "x": 0,
+        "y": 0,
+        "z": -72,
+        "scale": 1.32,
+        "rotY": 0,
+        "variant": 0
+      },
+      {
+        "kind": "oilrig",
+        "x": -16,
+        "y": 0,
+        "z": -158,
+        "scale": 1.32,
+        "rotY": 0,
+        "variant": 1
+      },
+      {
+        "kind": "oilrig",
+        "x": 15,
+        "y": 0,
+        "z": -236,
+        "scale": 1.32,
+        "rotY": 0,
+        "variant": 2
+      },
+      {
+        "kind": "oilrig",
+        "x": 0,
+        "y": 0,
+        "z": -302,
+        "scale": 1.32,
+        "rotY": 0,
+        "variant": 3
+      },
+      {
+        "kind": "bastion",
+        "x": -34,
+        "y": 0,
+        "z": -48,
+        "scale": 1.35,
+        "rotY": 0
+      },
+      {
+        "kind": "bastion",
+        "x": 35,
+        "y": 0,
+        "z": -124,
+        "scale": 1.35,
+        "rotY": 0
+      },
+      {
+        "kind": "bastion",
+        "x": -37,
+        "y": 0,
+        "z": -200,
+        "scale": 1.35,
+        "rotY": 0
+      },
+      {
+        "kind": "bastion",
+        "x": 33,
+        "y": 0,
+        "z": -274,
+        "scale": 1.35,
+        "rotY": 0
+      },
+      {
+        "kind": "seastack",
+        "x": -32,
+        "y": 0,
+        "z": -25,
+        "scale": 1.38,
+        "rotY": 0,
+        "variant": "tallHeadland",
+        "meta": {
+          "type": "seastack",
+          "radius": 4.08,
+          "height": 22
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 39,
+        "y": 0,
+        "z": -46,
+        "scale": 1.38,
+        "rotY": 0.9,
+        "variant": "shortUndercut",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -46,
+        "y": 0,
+        "z": -67,
+        "scale": 1.38,
+        "rotY": 1.8,
+        "variant": "shortReef",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 53,
+        "y": 0,
+        "z": -88,
+        "scale": 1.38,
+        "rotY": 2.7,
+        "variant": "tallMonolith",
+        "meta": {
+          "type": "seastack",
+          "radius": 4.08,
+          "height": 22
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -36,
+        "y": 0,
+        "z": -109,
+        "scale": 1.38,
+        "rotY": 3.6,
+        "variant": "shortReef",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -43,
+        "y": 0,
+        "z": -130,
+        "scale": 1.38,
+        "rotY": 4.5,
+        "variant": "shortUndercut",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -50,
+        "y": 0,
+        "z": -151,
+        "scale": 1.38,
+        "rotY": 5.4,
+        "variant": "tallHeadland",
+        "meta": {
+          "type": "seastack",
+          "radius": 4.08,
+          "height": 22
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 33,
+        "y": 0,
+        "z": -172,
+        "scale": 1.38,
+        "rotY": 0.01681469282041359,
+        "variant": "shortUndercut",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 40,
+        "y": 0,
+        "z": -193,
+        "scale": 1.38,
+        "rotY": 0.916814692820414,
+        "variant": "shortReef",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 47,
+        "y": 0,
+        "z": -214,
+        "scale": 1.38,
+        "rotY": 1.8168146928204134,
+        "variant": "tallMonolith",
+        "meta": {
+          "type": "seastack",
+          "radius": 4.08,
+          "height": 22
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -54,
+        "y": 0,
+        "z": -235,
+        "scale": 1.38,
+        "rotY": 2.7168146928204138,
+        "variant": "shortReef",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -37,
+        "y": 0,
+        "z": -256,
+        "scale": 1.38,
+        "rotY": 3.616814692820414,
+        "variant": "shortUndercut",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": -44,
+        "y": 0,
+        "z": -277,
+        "scale": 1.38,
+        "rotY": 4.5168146928204145,
+        "variant": "tallHeadland",
+        "meta": {
+          "type": "seastack",
+          "radius": 4.08,
+          "height": 22
+        }
+      },
+      {
+        "kind": "seastack",
+        "x": 51,
+        "y": 0,
+        "z": -298,
+        "scale": 1.38,
+        "rotY": 5.416814692820415,
+        "variant": "shortUndercut",
+        "meta": {
+          "type": "seastack",
+          "radius": 5.27,
+          "height": 14
+        }
+      }
+    ]
+  }
+}

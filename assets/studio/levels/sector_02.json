@@ -1,0 +1,1022 @@
+{
+  "schemaVersion": 1,
+  "id": 2,
+  "key": "s2",
+  "name": "SECTOR 02 // RED CANYON",
+  "biome": "canyon",
+  "bossArchetype": "canyon_goliath",
+  "hashes": [
+    "#level2",
+    "#canyon",
+    "#boss2"
+  ],
+  "corridor": {
+    "boundX": 26,
+    "minY": 2.2,
+    "maxY": 20.5,
+    "minZ": -310,
+    "maxZ": 45,
+    "spanZ": 355,
+    "plateauY": 0
+  },
+  "pacing": {
+    "phase1DurationSec": 50,
+    "waveStartSec": 2.2,
+    "waveIntervalSec": 4,
+    "maxWaves": 11,
+    "ringStartSec": 6.5,
+    "ringIntervalSec": 8.5,
+    "maxRings": 5,
+    "approachLeadSec": 3
+  },
+  "bossArena": {
+    "backdropCullZ": -180,
+    "clearHalfX": 42,
+    "anchoredApproach": true,
+    "anchoredBoss": true,
+    "hasBackdrop": false,
+    "coreHp": 280,
+    "introSpeaker": "CANYON COMMANDER",
+    "introMsg": "You made it through Red Canyon! Face the Goliath Crusher!",
+    "defeatSpeaker": "CANYON COMMANDER",
+    "defeatMsg": "No! Goliath core critical... crashing into the canyon!"
+  },
+  "waterfall": null,
+  "entryComms": {
+    "freq": 360,
+    "duration": 4.8,
+    "speaker": "FOX // LEADER",
+    "msg": "Iron Bastion down! Entering Red Canyon river sector — watch for ground crawlers and rock spires!",
+    "color": "#57e6ff",
+    "ringY": 6.2
+  },
+  "initialEncounter": {
+    "useWaveIndex": 0,
+    "waveCursorStart": 1,
+    "ring": {
+      "x": 0,
+      "y": 6,
+      "z": -58,
+      "isUpgrade": true
+    },
+    "startComms": {
+      "freq": 360,
+      "duration": 4.6,
+      "speaker": "FOX // LEADER",
+      "msg": "Entering Red Canyon river! Dodge the sandstone spires and intercept ground crawlers!",
+      "color": "#57e6ff"
+    }
+  },
+  "bezierCurves": [],
+  "waves": [
+    {
+      "index": 0,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": -1.4,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": -8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": -0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 0,
+          "y": 14.5,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": 0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "corkscrew"
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "crawler",
+          "x": -16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "interceptor",
+          "x": -11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "ambush"
+        },
+        {
+          "kind": "interceptor",
+          "x": 11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "ambush"
+        }
+      ],
+      "comms": {
+        "freq": 460,
+        "duration": 4,
+        "speaker": "SLIPPY // TECH",
+        "msg": "Armored River Crawlers on the water! Watch their twin plasma turrets!",
+        "color": "#44f59a"
+      }
+    },
+    {
+      "index": 2,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": -12,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "gunship",
+          "x": 12,
+          "y": 15,
+          "z": -154,
+          "patternOffset": 3.141592653589793,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "hover_turret"
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": 9,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 3,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "interceptor",
+          "x": -18,
+          "y": 7.5,
+          "z": -136,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 18,
+          "y": 16.5,
+          "z": -136,
+          "patternOffset": 1.6,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "crawler",
+          "x": -10,
+          "y": 0.85,
+          "z": -144,
+          "patternOffset": 2.2,
+          "pattern": "hover_turret"
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": -1.4,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": -8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": -0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 0,
+          "y": 14.5,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": 0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "corkscrew"
+        }
+      ],
+      "comms": {
+        "freq": 330,
+        "duration": 4,
+        "speaker": "FALCO // WING",
+        "msg": "Canyon Gunships strafing in formation! Thread the bridges and lock on!",
+        "color": "#57e6ff"
+      }
+    },
+    {
+      "index": 5,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "crawler",
+          "x": -16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "interceptor",
+          "x": -11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "ambush"
+        },
+        {
+          "kind": "interceptor",
+          "x": 11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "ambush"
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": -12,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "gunship",
+          "x": 12,
+          "y": 15,
+          "z": -154,
+          "patternOffset": 3.141592653589793,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "hover_turret"
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": 9,
+          "y": 12,
+          "z": -150,
+          "patternOffset": 7,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "interceptor",
+          "x": -18,
+          "y": 7.5,
+          "z": -136,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 18,
+          "y": 16.5,
+          "z": -136,
+          "patternOffset": 1.6,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "crawler",
+          "x": -10,
+          "y": 0.85,
+          "z": -144,
+          "patternOffset": 2.2,
+          "pattern": "hover_turret"
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": -1.4,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": -8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": -0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 0,
+          "y": 14.5,
+          "z": -134,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 8,
+          "y": 12.7,
+          "z": -141,
+          "patternOffset": 0.7,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 16,
+          "y": 10.9,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "corkscrew"
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "crawler",
+          "x": -16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 0,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -148,
+          "patternOffset": 1.4,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "crawler",
+          "x": 16,
+          "y": 0.85,
+          "z": -138,
+          "patternOffset": 2.8,
+          "pattern": "hover_turret"
+        },
+        {
+          "kind": "interceptor",
+          "x": -11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 0.5,
+          "pattern": "ambush"
+        },
+        {
+          "kind": "interceptor",
+          "x": 11,
+          "y": 16.5,
+          "z": -145,
+          "patternOffset": 2,
+          "pattern": "ambush"
+        }
+      ]
+    },
+    {
+      "index": 10,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": -12,
+          "y": 10.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "gunship",
+          "x": 12,
+          "y": 15,
+          "z": -154,
+          "patternOffset": 3.141592653589793,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "crawler",
+          "x": 0,
+          "y": 0.85,
+          "z": -136,
+          "patternOffset": 0.8,
+          "pattern": "hover_turret"
+        }
+      ]
+    }
+  ],
+  "rings": [
+    {
+      "x": -10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 14.9,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 10.5,
+      "y": 6.5,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.5,
+      "y": 10.7,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    }
+  ],
+  "scenery": {
+    "props": [
+      {
+        "kind": "canyoncliff",
+        "x": -42,
+        "y": 0,
+        "z": -20,
+        "scale": 1.45,
+        "rotY": 0,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 47,
+        "y": 0,
+        "z": -41,
+        "scale": 1.45,
+        "rotY": 0.7,
+        "variant": 1,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 30
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -52,
+        "y": 0,
+        "z": -62,
+        "scale": 1.45,
+        "rotY": 1.4,
+        "variant": 2,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 36
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 45,
+        "y": 0,
+        "z": -83,
+        "scale": 1.45,
+        "rotY": 2.0999999999999996,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -50,
+        "y": 0,
+        "z": -104,
+        "scale": 1.45,
+        "rotY": 2.8,
+        "variant": 1,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 30
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 43,
+        "y": 0,
+        "z": -125,
+        "scale": 1.45,
+        "rotY": 3.5,
+        "variant": 2,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 36
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -48,
+        "y": 0,
+        "z": -146,
+        "scale": 1.45,
+        "rotY": 4.199999999999999,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 53,
+        "y": 0,
+        "z": -167,
+        "scale": 1.45,
+        "rotY": 4.8999999999999995,
+        "variant": 1,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 30
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -46,
+        "y": 0,
+        "z": -188,
+        "scale": 1.45,
+        "rotY": 5.6,
+        "variant": 2,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 36
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 51,
+        "y": 0,
+        "z": -209,
+        "scale": 1.45,
+        "rotY": 0.01681469282041359,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -44,
+        "y": 0,
+        "z": -230,
+        "scale": 1.45,
+        "rotY": 0.7168146928204138,
+        "variant": 1,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 30
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 49,
+        "y": 0,
+        "z": -251,
+        "scale": 1.45,
+        "rotY": 1.416814692820413,
+        "variant": 2,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 36
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -42,
+        "y": 0,
+        "z": -272,
+        "scale": 1.45,
+        "rotY": 2.1168146928204123,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 47,
+        "y": 0,
+        "z": -293,
+        "scale": 1.45,
+        "rotY": 2.8168146928204134,
+        "variant": 1,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 30
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -52,
+        "y": 0,
+        "z": -314,
+        "scale": 1.45,
+        "rotY": 3.5168146928204127,
+        "variant": 2,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 36
+        }
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 45,
+        "y": 0,
+        "z": -335,
+        "scale": 1.45,
+        "rotY": 4.216814692820414,
+        "variant": 0,
+        "meta": {
+          "type": "canyoncliff",
+          "height": 24
+        }
+      },
+      {
+        "kind": "butte",
+        "x": -22,
+        "y": 0,
+        "z": -34,
+        "scale": 1.38,
+        "rotY": 0,
+        "variant": "tall",
+        "meta": {
+          "type": "butte",
+          "radius": 3.9899999999999998,
+          "height": 23
+        }
+      },
+      {
+        "kind": "butte",
+        "x": 28,
+        "y": 0,
+        "z": -67,
+        "scale": 1.38,
+        "rotY": 1.1,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": -23,
+        "y": 0,
+        "z": -100,
+        "scale": 1.38,
+        "rotY": 2.2,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": 29,
+        "y": 0,
+        "z": -133,
+        "scale": 1.38,
+        "rotY": 3.3000000000000003,
+        "variant": "tall",
+        "meta": {
+          "type": "butte",
+          "radius": 3.9899999999999998,
+          "height": 23
+        }
+      },
+      {
+        "kind": "butte",
+        "x": -24,
+        "y": 0,
+        "z": -166,
+        "scale": 1.38,
+        "rotY": 4.4,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": 30,
+        "y": 0,
+        "z": -199,
+        "scale": 1.38,
+        "rotY": 5.5,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": -25,
+        "y": 0,
+        "z": -232,
+        "scale": 1.38,
+        "rotY": 0.3168146928204143,
+        "variant": "tall",
+        "meta": {
+          "type": "butte",
+          "radius": 3.9899999999999998,
+          "height": 23
+        }
+      },
+      {
+        "kind": "butte",
+        "x": 31,
+        "y": 0,
+        "z": -265,
+        "scale": 1.38,
+        "rotY": 1.4168146928204148,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": -26,
+        "y": 0,
+        "z": -298,
+        "scale": 1.38,
+        "rotY": 2.5168146928204145,
+        "variant": "short",
+        "meta": {
+          "type": "butte",
+          "radius": 5.13,
+          "height": 13
+        }
+      },
+      {
+        "kind": "butte",
+        "x": 32,
+        "y": 0,
+        "z": -331,
+        "scale": 1.38,
+        "rotY": 3.616814692820414,
+        "variant": "tall",
+        "meta": {
+          "type": "butte",
+          "radius": 3.9899999999999998,
+          "height": 23
+        }
+      },
+      {
+        "kind": "bridge",
+        "x": 0,
+        "y": 0,
+        "z": -110,
+        "scale": 1,
+        "rotY": 0
+      },
+      {
+        "kind": "bridge",
+        "x": 0,
+        "y": 0,
+        "z": -255,
+        "scale": 1,
+        "rotY": 0
+      },
+      {
+        "kind": "boulder",
+        "x": -12,
+        "y": 0,
+        "z": -46,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": 17,
+        "y": 0,
+        "z": -86,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": -22,
+        "y": 0,
+        "z": -126,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": 15,
+        "y": 0,
+        "z": -166,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": -20,
+        "y": 0,
+        "z": -206,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": 13,
+        "y": 0,
+        "z": -246,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": -18,
+        "y": 0,
+        "z": -286,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      },
+      {
+        "kind": "boulder",
+        "x": 23,
+        "y": 0,
+        "z": -326,
+        "scale": 1.45,
+        "rotY": 0,
+        "meta": {
+          "type": "boulder"
+        }
+      }
+    ]
+  }
+}
