@@ -161,6 +161,10 @@ export function minAreaRect2D(points) {
       best = { cosA, sinA, ...proj, w, h, area: w * h };
     }
   }
+  if (!best) {
+    const p = hull[0];
+    return { centerU: p[0], centerV: p[1], halfU: 0, halfV: 0, angle: 0, area: 0, hullArea: 0, fillRatio: 1 };
+  }
   const [cu, cv] = [(best.minU + best.maxU) * 0.5, (best.minV + best.maxV) * 0.5];
   return {
     centerU: cu * best.cosA - cv * best.sinA,

@@ -68,13 +68,13 @@ export function createMobileShell({ win = globalThis.window, isTouchEnabled }) {
   return {
     enterImmersive,
     bindTriggers: (ids) => {
-      for (const id of ids) doc.getElementById(id).addEventListener('click', () => enterImmersive());
+      for (const id of ids) doc.getElementById?.(id)?.addEventListener?.('click', () => enterImmersive());
     },
     suppressGestures: () => {
       const stop = (e) => e.preventDefault();
       for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) doc.addEventListener(ev, stop);
     },
     toggleFullscreen,
-    bindFullscreenButton: (id) => doc.getElementById(id).addEventListener('click', () => toggleFullscreen()),
+    bindFullscreenButton: (id) => doc.getElementById?.(id)?.addEventListener?.('click', () => toggleFullscreen()),
   };
 }

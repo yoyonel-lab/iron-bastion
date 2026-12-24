@@ -97,6 +97,37 @@ export function encodeAoUv2Binary(entries) {
   return buf;
 }
 
+function ensureAoUv2Bounds(offset, need, total) {
+  if (offset + need > total) throw new Error('[aoUv2Binary] Truncated IBUV data');
+}
+
+function decodeAoUv2Entry(view, u8, buf, startOff, map) {
+  let off = align4(startOff);
+  ensureAoUv2Bounds(off, 2, buf.byteLength);
+  const idLen = view.getUint16(off, true);
+  off += 2;
+  ensureAoUv2Bounds(off, idLen + 10, buf.byteLength);
+  const entityId = textDecoder.decode(u8.subarray(off, off + idLen));
+  off += idLen;
+  const geomHash = formatGeomHashHex(view.getUint32(off, true));
+  const ppm = view.getFloat32(off + 4, true);
+  const geoCount = view.getUint16(off + 8, true);
+  off += 10;
+  ensureAoUv2Bounds(off, geoCount * 4, buf.byteLength);
+  const vertCounts = new Uint32Array(geoCount);
+  for (let g = 0; g < geoCount; g++) vertCounts[g] = view.getUint32(off + g * 4, true);
+  off = align4(off + geoCount * 4);
+  const uvArrays = new Array(geoCount);
+  for (let g = 0; g < geoCount; g++) {
+    const floats = vertCounts[g] * 2;
+    ensureAoUv2Bounds(off, floats * 4, buf.byteLength);
+    uvArrays[g] = new Float32Array(buf, off, floats);
+    off += floats * 4;
+  }
+  map.set(entityId, { entityId, geomHash, ppm, vertCounts, uvArrays });
+  return off;
+}
+
 /**
  * Decodes an `IBUV` v1 ArrayBuffer into a Map keyed by `entityId` with zero-copy `Float32Array` views.
  * @param {ArrayBuffer | ArrayBufferView} buffer - Raw `IBUV` payload.
@@ -121,32 +152,7 @@ export function decodeAoUv2Binary(buffer) {
 
   const map = new Map();
   let off = HEADER_BYTES;
-  for (let i = 0; i < count; i++) {
-    off = align4(off);
-    const idLen = view.getUint16(off, true);
-    off += 2;
-    const entityId = textDecoder.decode(u8.subarray(off, off + idLen));
-    off += idLen;
-    const geomHash = formatGeomHashHex(view.getUint32(off, true));
-    off += 4;
-    const ppm = view.getFloat32(off, true);
-    off += 4;
-    const geoCount = view.getUint16(off, true);
-    off += 2;
-    const vertCounts = new Uint32Array(geoCount);
-    for (let g = 0; g < geoCount; g++) {
-      vertCounts[g] = view.getUint32(off, true);
-      off += 4;
-    }
-    off = align4(off);
-    const uvArrays = new Array(geoCount);
-    for (let g = 0; g < geoCount; g++) {
-      const floats = vertCounts[g] * 2;
-      uvArrays[g] = new Float32Array(buf, off, floats);
-      off += floats * 4;
-    }
-    map.set(entityId, { entityId, geomHash, ppm, vertCounts, uvArrays });
-  }
+  for (let i = 0; i < count; i++) off = decodeAoUv2Entry(view, u8, buf, off, map);
   return map;
 }
 

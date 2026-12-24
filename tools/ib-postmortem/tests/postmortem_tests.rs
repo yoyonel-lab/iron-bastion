@@ -203,3 +203,50 @@ fn parity_against_node_postmortem_analyzer() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn issue_240_redact_and_mttr_and_invalid_start_regressions() {
+    let single_char_home = ["file", ":///home/a/x.md"].concat();
+    let expected_single = ["file", "://~/x.md"].concat();
+    assert_eq!(redact_local_paths(&single_char_home), expected_single);
+
+    let lookalike = ["/", "homefoo/bar.rs"].concat();
+    assert_eq!(redact_local_paths(&lookalike), lookalike);
+
+    let steps = vec![
+        json!({
+            "step_index": 0,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "created_at": "not-a-date",
+            "content": "<USER_REQUEST>test invalid start</USER_REQUEST>"
+        }),
+        json!({
+            "step_index": 1,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-01-01T00:00:10Z",
+            "content": "ok"
+        }),
+        json!({
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-01-01T00:00:25Z",
+            "content": "done"
+        }),
+    ];
+    let rep = analyze_transcript(&steps, "sess-240", None);
+    assert_eq!(rep.cycles.len(), 1);
+    assert!(
+        rep.cycles[0].active_sec < 60.0,
+        "active_sec wrapped: {}",
+        rep.cycles[0].active_sec
+    );
+    let md = format_postmortem_markdown(&rep);
+    assert!(md.contains("`N/A`"), "MTTR None should render N/A");
+    assert!(
+        md.contains("**Neutre (=)**"),
+        "MTTR None should render Neutre (=)"
+    );
+}

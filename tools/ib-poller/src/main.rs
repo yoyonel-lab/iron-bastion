@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use ib_poller::{
     CmdFailure, PollerConfig, StatusArgs, acquire_lock, build_status_payload, format_release_id,
     format_utc_iso, http_status, load_status_cache, now_epoch_sec, posix_relpath, run_cmd,
-    save_status_cache, shell_quote, should_send_heartbeat, wire_json_text,
+    save_status_cache, shell_quote, should_send_heartbeat, wire_json_text, write_file_atomic,
 };
 
 const DEFAULT_DAEMON_INTERVAL_SEC: u64 = 60;
@@ -649,7 +649,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &mkdir_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &mkdir_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -703,7 +710,14 @@ fn deploy_run(
     );
     let prev_link_target = run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &readlink_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &readlink_cmd,
+        ],
         None,
         true,
         cfg.cmd_timeout_sec,
@@ -732,7 +746,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &switch_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &switch_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -759,7 +780,14 @@ fn deploy_run(
                 );
                 let _ = run_cmd(
                     "ssh",
-                    &["-o", "BatchMode=yes", &cfg.ssh_host, &rollback_cmd],
+                    &[
+                        "-o",
+                        "BatchMode=yes",
+                        "-o",
+                        SSH_CONNECT_TIMEOUT_OPT,
+                        &cfg.ssh_host,
+                        &rollback_cmd,
+                    ],
                     None,
                     false,
                     cfg.cmd_timeout_sec,
@@ -789,7 +817,14 @@ fn deploy_run(
     );
     run_cmd(
         "ssh",
-        &["-o", "BatchMode=yes", &cfg.ssh_host, &prune_cmd],
+        &[
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            SSH_CONNECT_TIMEOUT_OPT,
+            &cfg.ssh_host,
+            &prune_cmd,
+        ],
         None,
         false,
         cfg.cmd_timeout_sec,
@@ -814,10 +849,7 @@ fn deploy_run(
         }
     }
 
-    if let Some(parent) = cfg.state_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(&cfg.state_file, format!("{sha}\n"));
+    let _ = write_file_atomic(&cfg.state_file, &format!("{sha}\n"));
     post_commit_status(
         cfg,
         sha,

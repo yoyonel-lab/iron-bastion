@@ -226,7 +226,13 @@ export function createCombatProjectiles({
     if (best || !caps.bossVulnerable || !b.root.visible) return best;
     if (b.subPhase === 'A') {
       const aliveGen = b.shieldGens.find((g) => g.alive);
-      if (aliveGen) return ((bossGenProxy.gen = aliveGen), bossGenProxy);
+      if (aliveGen) {
+        if (bossGenProxy.gen !== aliveGen) {
+          bossGenProxy.gen = aliveGen;
+          bossGenProxy.genId++;
+        }
+        return bossGenProxy;
+      }
     } else if (b.subPhase === 'B') return bossCoreProxy;
     return null;
   }
@@ -264,9 +270,16 @@ export function createCombatProjectiles({
 
   function steerHoming(p, dt) {
     if (!p.homing || !p.target?.alive || (p.target.genId || 0) !== p.targetGenId) return;
-    if (p.target.isBossGen) (p.target.gen.dome || p.target.gen.group).getWorldPosition(_vA);
-    else if (p.target.isBossCore) getActiveBoss().bridgeCoreGroup.getWorldPosition(_vA);
-    else _vA.copy(p.target.currPos);
+    if (p.target.isBossGen || p.target.isBossCore) {
+      const b = getActiveBoss();
+      if (p.target.isBossGen) {
+        if (b.subPhase !== 'A' || !p.target.gen?.alive) return;
+        (p.target.gen.dome || p.target.gen.group).getWorldPosition(_vA);
+      } else {
+        if (b.subPhase !== 'B') return;
+        b.bridgeCoreGroup.getWorldPosition(_vA);
+      }
+    } else _vA.copy(p.target.currPos);
     p.vel.lerp(
       _vA.sub(p.currPos).normalize().multiplyScalar(HOMING_STEER_SPEED),
       1 - Math.exp(-HOMING_TURN_RATE * dt)
@@ -307,6 +320,8 @@ export function createCombatProjectiles({
     stepProjectiles,
     resetProjectileState() {
       bossGenProxy.gen = null;
+      bossGenProxy.genId++;
+      bossCoreProxy.genId++;
     },
   };
 }

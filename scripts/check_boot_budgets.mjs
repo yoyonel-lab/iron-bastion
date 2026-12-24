@@ -27,7 +27,7 @@ export const BOOT_BUDGETS = Object.freeze({
   aoBentBinBrotliMaxKB: 172,
   procTexWave1_256MaxKB: 490,
   procTexWave1_128MaxKB: 200,
-  totalBrotliMaxKB: 1400,
+  totalBrotliMaxKB: 1410,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,

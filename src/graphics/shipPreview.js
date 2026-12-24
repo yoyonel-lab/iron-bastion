@@ -100,7 +100,7 @@ function buildStudioScene(arwing, renderer = null) {
   if (arwing.reticleFar) arwing.reticleFar.visible = false;
   for (const c of arwing.contrails) c.visible = false;
   scene.add(arwing.shipRoot);
-  return scene;
+  return { scene, envRT };
 }
 
 /**
@@ -138,6 +138,8 @@ export function createShipPreview({
 }) {
   let renderer = null;
   let scene = null;
+  let envRT = null;
+  let disposePointerOrbit = null;
   let camera = null;
   let arwing = null;
   let active = false;
@@ -177,7 +179,9 @@ export function createShipPreview({
     camera = new THREE.PerspectiveCamera(34, 560 / 176, 0.2, 60);
     arwing = createArwingRig({});
     arwing.applyLivery(getSettings());
-    scene = buildStudioScene(arwing, renderer);
+    const built = buildStudioScene(arwing, renderer);
+    scene = built.scene;
+    envRT = built.envRT;
     resize();
     return true;
   }
@@ -286,7 +290,7 @@ export function createShipPreview({
   }
 
   function bindPointerOrbit() {
-    if (!canvas) return;
+    if (!canvas) return null;
     const pointers = new Map();
     let pinchDist = 0;
     const getSpan = () => {
@@ -294,7 +298,7 @@ export function createShipPreview({
       return Math.hypot(a.x - b.x, a.y - b.y);
     };
     const redraw = () => active && renderFrame(0.001);
-    canvas.addEventListener('pointerdown', (e) => {
+    const onPointerDown = (e) => {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       cam.autoSpin = false;
       stopLoop();
@@ -303,8 +307,8 @@ export function createShipPreview({
       cam.lastY = e.clientY;
       if (pointers.size === 2) pinchDist = getSpan();
       canvas.setPointerCapture?.(e.pointerId);
-    });
-    canvas.addEventListener('pointermove', (e) => {
+    };
+    const onPointerMove = (e) => {
       if (!pointers.has(e.pointerId)) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2) {
@@ -324,7 +328,7 @@ export function createShipPreview({
       cam.lastX = e.clientX;
       cam.lastY = e.clientY;
       redraw();
-    });
+    };
     const endDrag = (e) => {
       pointers.delete(e.pointerId);
       cam.dragging = pointers.size === 1;
@@ -335,17 +339,24 @@ export function createShipPreview({
       }
       pinchDist = 0;
     };
-    canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
-    canvas.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        cam.dist = clampDist(cam.dist * Math.exp(Math.max(-120, Math.min(120, e.deltaY)) * 0.0016));
-        redraw();
-      },
-      { passive: false }
-    );
+    const onWheel = (e) => {
+      e.preventDefault();
+      cam.dist = clampDist(cam.dist * Math.exp(Math.max(-120, Math.min(120, e.deltaY)) * 0.0016));
+      redraw();
+    };
+    /** @type {Array<[string, EventListener, boolean]>} */
+    const handlers = [
+      ['pointerdown', onPointerDown, false],
+      ['pointermove', onPointerMove, false],
+      ['pointerup', endDrag, false],
+      ['pointercancel', endDrag, false],
+      ['wheel', onWheel, true],
+    ];
+    for (const [ev, fn, activeOpt] of handlers)
+      canvas.addEventListener(ev, fn, activeOpt ? { passive: false } : undefined);
+    return () => {
+      for (const [ev, fn] of handlers) canvas.removeEventListener?.(ev, fn);
+    };
   }
 
   const onResize = () => {
@@ -365,7 +376,7 @@ export function createShipPreview({
     renderFrame(0.001);
     ensureLoop();
   };
-  bindPointerOrbit();
+  disposePointerOrbit = bindPointerOrbit();
   canvas?.addEventListener?.('webglcontextlost', onContextLost);
   canvas?.addEventListener?.('webglcontextrestored', onContextRestored);
   win?.addEventListener?.('resize', onResize);
@@ -380,9 +391,18 @@ export function createShipPreview({
     isActive: () => active,
     dispose: () => {
       setActive(false);
+      disposePointerOrbit?.();
+      disposePointerOrbit = null;
       canvas?.removeEventListener?.('webglcontextlost', onContextLost);
       canvas?.removeEventListener?.('webglcontextrestored', onContextRestored);
       win?.removeEventListener?.('resize', onResize);
+      envRT?.dispose?.();
+      envRT = null;
+      scene?.traverse?.((o) => {
+        o.geometry?.dispose?.();
+        [o.material].flat().forEach((m) => m?.dispose?.());
+      });
+      scene = null;
       renderer?.dispose?.();
       renderer = null;
     },

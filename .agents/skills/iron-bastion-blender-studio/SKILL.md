@@ -54,3 +54,11 @@ Chaque lot Blender DOIT livrer un **rapport Markdown horodaté, simple, concis e
 - `task build:prod && task boot:budget` (`0 B` de fuite dev-only, budget Brotli respecté)
 - `task coherence:check` (`SCC=0`, `DAG=0`) et `task qa:fast` (coverage `≥ 80%`, `0` erreur ESLint/Ruff/tsc)
 - `flatpak ps | grep -i blender` → `0` processus résiduel.
+
+## 4. Synchronisation Obligatoire Board GitHub, Epic & Issues (Projet #2)
+
+À **chaque début de phase/lot** et à **chaque merge de PR** du chantier Blender Studio (`https://github.com/orgs/yoyonel-lab/projects/2`, **Epic `#234`**, issues `#225`–`#233`) :
+
+1. **Board Projet #2 (`PVT_kwDOEwM6NM4Bw6zS`)** : passer la carte de la phase active en `In Progress` au démarrage, puis en `Done` dès le merge de la PR (`gh project item-edit`). Garder `#234` en `In Progress` jusqu'à fermeture de la Phase 7 (`#233`).
+2. **Issue de la phase (`#225`–`#233`)** : cocher (`- [x]`) **uniquement** les livrables et portes Go/No-Go empiriquement livrés/validés avant fermeture (aucune case non cochée restante sur une issue fermée sans explication explicite).
+3. **Epic `#234`** : cocher (`- [x]`) la phase terminée dans la roadmap de `#234` dès le merge de sa PR.

@@ -359,8 +359,9 @@ function applyCoreShockSplash(ds, splashDmg, hitSide, simTime) {
   if (splashDmg <= 0) return;
   if (hitSide < 0 && !ds.parts.gdiff_l.detached) return applyDirectPartHit(ds, 'gdiff_l', splashDmg, simTime);
   if (hitSide > 0 && !ds.parts.gdiff_r.detached) return applyDirectPartHit(ds, 'gdiff_r', splashDmg, simTime);
-  applyDirectPartHit(ds, 'gdiff_l', splashDmg, simTime);
-  applyDirectPartHit(ds, 'gdiff_r', splashDmg, simTime);
+  const split = splashDmg * 0.5;
+  applyDirectPartHit(ds, 'gdiff_l', split, simTime);
+  applyDirectPartHit(ds, 'gdiff_r', split, simTime);
 }
 
 /**

@@ -226,10 +226,16 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
     refs.replayRecorder.saveLastReplay({ syncOnly: true });
     b.checkpointActiveRun?.(b, { keepalive });
   };
-  window.addEventListener('pagehide', () => persistOnBg(true));
-  window.document?.addEventListener?.(
-    'visibilitychange',
-    () => window.document.visibilityState === 'hidden' && persistOnBg(false)
-  );
+  const onHide = () => persistOnBg(true);
+  const onVis = () => window.document?.visibilityState === 'hidden' && persistOnBg(false);
+  window.addEventListener('pagehide', onHide);
+  window.document?.addEventListener?.('visibilitychange', onVis);
+  const prevDispose = pauseMenu?.dispose;
+  if (pauseMenu && typeof pauseMenu === 'object')
+    pauseMenu.dispose = () => (
+      window.removeEventListener('pagehide', onHide),
+      window.document?.removeEventListener?.('visibilitychange', onVis),
+      prevDispose?.()
+    );
   return pauseMenu;
 }

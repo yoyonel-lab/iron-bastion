@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use ib_soundbank::{
-    IBSF_MAGIC, IBSF_VERSION, apply_fadeout, build_curated_zones, decode_ibsf_zones,
+    IBSF_KINDS, IBSF_MAGIC, IBSF_VERSION, apply_fadeout, build_curated_zones, decode_ibsf_zones,
     decode_ima_adpcm, downsample_linear, encode_ibsf, encode_ima_adpcm, encode_wav_pcm16, load_sf2,
     normalize_pcm, render_ibsf_to_wav_dir, synth_procedural_wav_bank,
 };
@@ -90,4 +90,34 @@ fn parity_sf2_matches_committed_ibsf_byte_for_byte() {
         encoded, committed,
         "IBSF binary must be bit-for-bit identical"
     );
+}
+
+#[test]
+fn issue_240_downsample_single_sample_and_ibsf_zone_bounds() {
+    // len <= 1 and 2 <= len <= ratio must never panic with OOB
+    assert_eq!(downsample_linear(&[1234], 48_000, 24_000), vec![1234]);
+    assert_eq!(
+        downsample_linear(&[100, 200], 48_000, 24_000),
+        vec![100, 200]
+    );
+    assert_eq!(
+        downsample_linear(&[100, 200, 300], 48_000, 16_000),
+        vec![100, 300]
+    );
+
+    let mut bad_offset = vec![0u8; 8 + 32 + 8];
+    bad_offset[0..4].copy_from_slice(IBSF_MAGIC);
+    bad_offset[4..6].copy_from_slice(&IBSF_VERSION.to_le_bytes());
+    bad_offset[6..8].copy_from_slice(&1u16.to_le_bytes());
+    bad_offset[8] = 0; // valid kind_id
+    bad_offset[16..20].copy_from_slice(&22_050u32.to_le_bytes()); // sr
+    bad_offset[20..24].copy_from_slice(&16u32.to_le_bytes()); // num_samples
+    bad_offset[32..36].copy_from_slice(&4u32.to_le_bytes()); // data_offset < table_end (40)
+    bad_offset[36..40].copy_from_slice(&8u32.to_le_bytes()); // data_bytes
+    assert!(decode_ibsf_zones(&bad_offset).is_err());
+
+    let mut bad_kind = bad_offset.clone();
+    bad_kind[8] = IBSF_KINDS.len() as u8; // out-of-range kind_id
+    bad_kind[32..36].copy_from_slice(&40u32.to_le_bytes()); // valid offset
+    assert!(decode_ibsf_zones(&bad_kind).is_err());
 }

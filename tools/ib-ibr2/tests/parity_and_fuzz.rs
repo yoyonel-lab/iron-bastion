@@ -595,3 +595,35 @@ fn robustness_500_deterministic_random_buffers_never_panic() {
         let _ = unpack_ibr2_bytes(&buf);
     }
 }
+
+#[test]
+fn issue_240_encode_rejects_oversized_channel_and_reports_actual_len() {
+    let rec = DecodedReplay {
+        version: IBR2_VERSION,
+        header_flags: 0,
+        seed: 1,
+        start_level: 1,
+        tick_hz: IBR2_TICK_HZ,
+        total_ticks: 2,
+        build_hash: 0,
+        meta_len: 0,
+        crc32: 0,
+        debris_budget_mode: "desktop",
+        jump_to_boss: false,
+        fixed_visual_step: false,
+        meta: Map::new(),
+        sx: vec![0, 0],
+        sy: vec![0, 0, 0], // length 3 != expected 2
+        boost: vec![0, 0],
+        brake: vec![0, 0],
+        flags: vec![0, 0],
+    };
+    let err = encode_replay_binary(&rec).unwrap_err();
+    assert!(matches!(
+        err,
+        Ibr2Error::LengthMismatch {
+            got: 3,
+            expected: 2
+        }
+    ));
+}
