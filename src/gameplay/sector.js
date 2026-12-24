@@ -356,10 +356,14 @@ export function createSectorController(cfg) {
     if (t >= state.phase1Duration - approachLead) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
   }
   function teleportToZ(targetZ) {
-    const scrollShift = Math.max(0, -targetZ);
+    if (!Number.isFinite(targetZ)) return;
+    const clampedZ = clamp(targetZ, -2500, 200);
+    const scrollShift = Math.max(0, -clampedZ);
     state.worldScrollZ = state.prevWorldScrollZ = scrollShift;
     const active = getActiveScenery();
     const snap = ensureInitPos(active);
+    const span = CORRIDOR_SPAN;
+    const minZ = CORRIDOR_MAX_Z - span;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       const p0 = snap[i];
@@ -367,10 +371,7 @@ export function createSectorController(cfg) {
       if (s.kind === 'waterfall') {
         s.currPos.set(p0.x, p0.y, p0.z + scrollShift);
       } else {
-        const span = CORRIDOR_SPAN;
-        let z = p0.z + scrollShift;
-        while (z > CORRIDOR_MAX_Z) z -= span;
-        while (z < CORRIDOR_MAX_Z - span) z += span;
+        const z = minZ + ((((p0.z + scrollShift - minZ) % span) + span) % span);
         s.currPos.set(p0.x, p0.y, z);
       }
       s.prevPos.copy(s.currPos);

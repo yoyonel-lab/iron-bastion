@@ -174,11 +174,25 @@ def _timer_pump():
                 elif m_type == "ack" and payload.get("swapped") and scene:
                     scene.ib_asset_status = f"Live Swap OK (rev {payload.get('rev', '—')})"
                 elif m_type == "ack" and payload.get("action") in ("replace", "patch", "teleport") and scene:
+                    pending_id = scene.get("ib_level_pending_id")
+                    if pending_id and msg.get("id") and msg.get("id") != pending_id:
+                        continue
+                    scene["ib_level_pending_id"] = ""
                     act = payload.get("action")
                     if act == "teleport":
                         scene.ib_level_status = f"Live Teleport OK (S{payload.get('levelId', '?')} Z={payload.get('z', 0)})"
                     else:
                         scene.ib_level_status = f"Live Level OK (S{payload.get('levelId', '?')}, {payload.get('props', '—')} props)"
+                elif m_type == "error" and scene:
+                    code = str(payload.get("code", "rejected"))
+                    reason = payload.get("reason")
+                    detail = f"{code} ({reason})" if reason else code
+                    pending_id = scene.get("ib_level_pending_id")
+                    if (pending_id and msg.get("id") == pending_id) or code.startswith("level_"):
+                        scene["ib_level_pending_id"] = ""
+                        scene.ib_level_status = f"Live Error: {detail}"
+                    elif code.startswith("mesh_"):
+                        scene.ib_asset_status = f"Live Error: {detail}"
             if scene and getattr(scene, "ib_auto_sync_camera", False):
                 pose = blender_compat.get_active_camera_pose(bpy.context)
                 key = (

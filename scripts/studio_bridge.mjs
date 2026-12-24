@@ -265,6 +265,7 @@ export function createStudioBridgeServer({
   port = STUDIO_DEFAULT_PORT,
   repoRoot = REPO_ROOT,
   sessionToken = '',
+  levelPatchMaxPerSec = 25,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
   const liveDir = path.join(cacheDir, 'live');
@@ -338,9 +339,17 @@ export function createStudioBridgeServer({
     );
   };
 
-  const validateLevelPatchMsg = (msg) => {
+  const validateLevelPatchMsg = (client, msg) => {
     const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
-    return trusted ? validateLevelPatchPayload(msg.payload) : { ok: false, error: 'untrusted_role' };
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    const maxPerSec = Number(levelPatchMaxPerSec) || 25;
+    if (!client.levelPatchTimes) client.levelPatchTimes = [];
+    while (client.levelPatchTimes.length > 0 && now - client.levelPatchTimes[0] >= 1000)
+      client.levelPatchTimes.shift();
+    if (client.levelPatchTimes.length >= maxPerSec) return { ok: false, error: 'level_patch_rate_limited' };
+    client.levelPatchTimes.push(now);
+    return validateLevelPatchPayload(msg.payload);
   };
 
   const handleTextMessage = (client, rawText) => {
@@ -391,7 +400,7 @@ export function createStudioBridgeServer({
       return;
     }
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
-      const lvlCheck = validateLevelPatchMsg(msg);
+      const lvlCheck = validateLevelPatchMsg(client, msg);
       if (!lvlCheck.ok) {
         sendJson(
           client,

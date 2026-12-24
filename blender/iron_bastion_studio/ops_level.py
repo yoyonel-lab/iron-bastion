@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import time
 from pathlib import Path
 
 import bpy
@@ -899,8 +900,14 @@ class IB_OT_LevelPushLive(bpy.types.Operator):
             self.report({"WARNING"}, "Not connected to Studio Bridge")
             return {"CANCELLED"}
         doc = serialize_scene_to_level_doc(context)
-        client.send_message("level.patch", {"action": "replace", "level": doc})
-        context.scene.ib_level_status = f"Pushed live S{int(doc['id']):02d} ({len(doc['scenery']['props'])} props)"
+        msg_id = f"lvl-push-{int(time.time() * 1000)}"
+        sent = client.send_message("level.patch", {"action": "replace", "level": doc}, msg_id=msg_id)
+        if not sent:
+            context.scene.ib_level_status = f"Live Push failed S{int(doc['id']):02d} (socket error)"
+            self.report({"ERROR"}, context.scene.ib_level_status)
+            return {"CANCELLED"}
+        context.scene["ib_level_pending_id"] = msg_id
+        context.scene.ib_level_status = f"Sent live S{int(doc['id']):02d} ({len(doc['scenery']['props'])} props, awaiting ACK)"
         self.report({"INFO"}, context.scene.ib_level_status)
         return {"FINISHED"}
 
@@ -927,11 +934,18 @@ class IB_OT_LevelTeleportZ(bpy.types.Operator):
             src = obj.location if obj is not None else scene.cursor.location
             _, _, target_z = blender_compat.blender_to_three(src)
         target_z = max(-2400.0, min(100.0, float(target_z)))
-        client.send_message(
+        msg_id = f"lvl-tp-{int(time.time() * 1000)}"
+        sent = client.send_message(
             "level.patch",
             {"action": "teleport", "levelId": int(scene.ib_level_id), "z": round(target_z, 3)},
+            msg_id=msg_id,
         )
-        scene.ib_level_status = f"Teleported S{int(scene.ib_level_id):02d} -> Z={target_z:.1f}m"
+        if not sent:
+            scene.ib_level_status = f"Teleport failed S{int(scene.ib_level_id):02d} (socket error)"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
+        scene["ib_level_pending_id"] = msg_id
+        scene.ib_level_status = f"Teleport sent S{int(scene.ib_level_id):02d} -> Z={target_z:.1f}m (awaiting ACK)"
         self.report({"INFO"}, scene.ib_level_status)
         return {"FINISHED"}
 

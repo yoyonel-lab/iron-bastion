@@ -10,6 +10,7 @@ import {
   validateLevelDefinition,
   validateLevelPatchPayload,
   LEVEL_SCHEMA_VERSION,
+  LEVEL_LIMITS,
 } from '../src/core/levelSchema.js';
 import {
   compileBezierCurve,
@@ -38,6 +39,10 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { createDebugApi } from '../src/app/debugApi.js';
 import { createMissionDirector } from '../src/gameplay/missionDirector.js';
 import { createGameState } from '../src/gameplay/state.js';
+import { createSectorController } from '../src/gameplay/sector.js';
+import { createSectorCheckpointRuntime } from '../src/gameplay/sectorCheckpointRuntime.js';
+import { buildWorldEntities } from '../src/app/sectorLifecycle.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -304,6 +309,18 @@ test('5. Exhaustive schema error paths, Bézier edge cases, and loader fallbacks
   assert.equal(validateLevelPatchPayload({ action: 'teleport', z: NaN }).ok, false);
   assert.equal(validateLevelPatchPayload({ action: 'teleport', z: -10, levelId: 0 }).value?.levelId, null);
   assert.equal(validateLevelPatchPayload({ action: 'replace', level: badDef }).ok, false);
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 1,
+      props: 'bad',
+      waves: 'bad',
+      rings: 'bad',
+      bezierCurves: 'bad',
+      teleportZ: NaN,
+    }).ok,
+    false
+  );
   const stripped = validateLevelPatchPayload({
     action: 'patch',
     levelId: 1,
@@ -311,7 +328,6 @@ test('5. Exhaustive schema error paths, Bézier edge cases, and loader fallbacks
     waves: 'bad',
     rings: 'bad',
     bezierCurves: 'bad',
-    teleportZ: NaN,
   });
   assert.equal(stripped.ok, true);
   assert.equal(stripped.value?.props, undefined);
@@ -660,6 +676,215 @@ test('6. Multi-sector registry, custom canyon/jungle scenery, debugApi Phase 2 m
   state.level = 99;
   md.triggerBossVictory();
   assert.equal(boss.subPhase, 'SINKING');
+
+  resetBuiltinLevels();
+});
+
+test('7. PR #247 review regressions (R247-01..04): teleportZ bounds/O(1), rebuild GPU dispose, quotas, S4+ plateau restore', () => {
+  resetBuiltinLevels();
+
+  // R247-01: extreme finite teleportZ rejected by schema & safe O(1) modular wrap in sector.teleportToZ
+  assert.equal(validateLevelPatchPayload({ action: 'patch', levelId: 1, teleportZ: -1e308 }).ok, false);
+  assert.equal(validateLevelPatchPayload({ action: 'patch', levelId: 1, teleportZ: 5000 }).ok, false);
+  const { state, kin } = createGameState();
+  state.level = 1;
+  const dummyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  dummyMesh.position.set(0, 0, -40);
+  const s1List = [
+    {
+      kind: 'oilrig',
+      mesh: dummyMesh,
+      currPos: new THREE.Vector3(0, 0, -40),
+      prevPos: new THREE.Vector3(0, 0, -40),
+    },
+  ];
+  const sec = createSectorController({
+    state,
+    kin,
+    fsm: { dispatch: () => {} },
+    scene: new THREE.Scene(),
+    sceneryList: s1List,
+    canyonSceneryList: [],
+    jungleSceneryList: [],
+    outbox: { emit: () => {} },
+    env: { applyBiomeTargets: () => {} },
+    spawnEnemy: () => {},
+    spawnRing: () => {},
+  });
+  sec.teleportToZ(NaN);
+  assert.equal(state.worldScrollZ, 0);
+  sec.teleportToZ(-1e308);
+  assert.equal(state.worldScrollZ, 2500);
+  assert.ok(Number.isFinite(s1List[0].currPos.z));
+
+  // R247-03: cardinality quotas reject oversized payloads before LUT compilation
+  const tooManyProps = Array.from({ length: LEVEL_LIMITS.maxProps + 1 }, () => ({ kind: 'oilrig', x: 0, z: -20 }));
+  assert.equal(
+    validateLevelPatchPayload({ action: 'patch', levelId: 1, props: tooManyProps }).error,
+    'quota_exceeded:props'
+  );
+  const hugeCurve = {
+    id: 'big',
+    durationSec: 4,
+    points: Array.from({ length: LEVEL_LIMITS.maxPointsPerCurve + 1 }, (_, i) => ({
+      co: [0, 5, -i],
+      handleLeft: [0, 5, -i],
+      handleRight: [0, 5, -i],
+    })),
+  };
+  const overDef = {
+    schemaVersion: LEVEL_SCHEMA_VERSION,
+    id: 7,
+    key: 'over7',
+    name: 'X'.repeat(500),
+    biome: 'ocean',
+    bossArchetype: 'iron_bastion',
+    bezierCurves: [hugeCurve],
+    scenery: { props: tooManyProps },
+    waves: Array.from({ length: LEVEL_LIMITS.maxWaves + 1 }, () => ({
+      enemies: [{ kind: 'xfoil', x: 0, y: 5, z: -20 }],
+    })),
+    rings: Array.from({ length: LEVEL_LIMITS.maxRings + 1 }, () => ({ x: 0, y: 5, z: -20 })),
+  };
+  const overRes = validateLevelDefinition(overDef);
+  assert.equal(overRes.ok, false);
+  assert.ok(overRes.errors.includes('scenery.props:quota'));
+  assert.ok(overRes.errors.includes('waves'));
+  assert.ok(overRes.errors.includes('rings'));
+  const manyCurves = Array.from({ length: LEVEL_LIMITS.maxCurves + 1 }, (_, i) => ({
+    id: `c${i}`,
+    durationSec: 2,
+    points: [
+      { co: [0, 5, 0], handleLeft: [0, 5, 0], handleRight: [0, 5, 0] },
+      { co: [1, 5, -10], handleLeft: [1, 5, -10], handleRight: [1, 5, -10] },
+    ],
+  }));
+  assert.equal(
+    validateLevelDefinition({
+      ...overDef,
+      bezierCurves: manyCurves,
+      scenery: { props: [] },
+      waves: [{ enemies: [] }],
+      rings: [],
+    }).ok,
+    false
+  );
+  const tooManyEnemies = Array.from({ length: 10 }, () => ({
+    enemies: Array.from({ length: 30 }, () => ({ kind: 'xfoil', x: 0, y: 5, z: -20 })),
+  }));
+  const teRes = validateLevelDefinition({
+    ...overDef,
+    bezierCurves: [],
+    scenery: { props: [] },
+    waves: tooManyEnemies,
+    rings: [],
+  });
+  assert.equal(teRes.ok, false);
+  assert.ok(teRes.errors.includes('waves.totalEnemies'));
+
+  // R247-04: checkpoint restore on S4+ with jungle plateauY & waterfall + extra backdrop hidden
+  registerLevel({
+    schemaVersion: LEVEL_SCHEMA_VERSION,
+    id: 4,
+    key: 's4_jungle',
+    name: 'S4 Jungle',
+    biome: 'jungle',
+    bossArchetype: 'mecha_boa',
+    corridor: { plateauY: 12.5 },
+    waterfall: { startZ: -900, dropHeight: 12.5 },
+    scenery: { props: [] },
+    waves: [{ enemies: [{ kind: 'xfoil', x: 0, y: 8, z: -50 }] }],
+    rings: [],
+  });
+  const cpState = createGameState();
+  cpState.state.level = 4;
+  cpState.state.fsm = {
+    current: GAME_STATE.CORRIDOR_PLAY,
+    prev: GAME_STATE.TITLE,
+    stateTime: 0,
+    activePhase: 1,
+    returnState: null,
+  };
+  cpState.state.rngState = 12345;
+  cpState.state.vfxRngState = 54321;
+  let resetJungleFloor = -1;
+  const s4Backdrop = new THREE.Group();
+  s4Backdrop.visible = true;
+  const cpRt = createSectorCheckpointRuntime({
+    state: cpState.state,
+    kin: cpState.kin,
+    boss: { root: new THREE.Group() },
+    canyonBoss: { root: new THREE.Group() },
+    boaBoss: { root: new THREE.Group() },
+    arenas: { resetDeterministic: () => {} },
+    jungleSceneryList: [],
+    extraSceneryLists: { 4: Object.assign([], { bossBackdrop: s4Backdrop }) },
+    outbox: { clear: () => {} },
+    physicsEngine: { resetShipParts: () => {} },
+    director: { cancel: () => {} },
+    sector: {
+      resetAllCorridorScenery: () => {},
+      applyBiomeTargets: () => {},
+      resetJungleCorridor: (fy) => {
+        resetJungleFloor = fy;
+      },
+      syncSceneryVisibility: () => {},
+    },
+    combat: { resetInternalState: () => {}, getDamageVfxTimer: () => 0, setDamageVfxTimer: () => {} },
+    savePrevState: () => {},
+  });
+  const bytes = cpRt.capture({ tick: 100 });
+  cpRt.restore(bytes);
+  assert.equal(resetJungleFloor, 12.5);
+  assert.equal(s4Backdrop.visible, false);
+
+  // R247-02: rebuildSectorScenery disposes old InstancedMesh & exclusive non-cached geometries, never process-cached AO geos
+  const baseMat = new THREE.MeshBasicMaterial();
+  const mats = new Proxy({}, { get: () => baseMat });
+  const scene = new THREE.Scene();
+  const world = buildWorldEntities({
+    scene,
+    materials: mats,
+    textures: mats,
+    gfx: {
+      gpuResourceManager: { tagResource: () => {} },
+      staticShadows: { registerSectorCasters: () => {} },
+      waterReflections: { registerArwingProxy: () => {}, registerSectorProxies: () => {} },
+      shipReflections: { bindArwing: () => {} },
+      precomputedGi: { registerSector: () => {} },
+      bindArwingBakedAo: () => {},
+      bindS1EnemiesBakedAo: () => {},
+      bindS2EnemiesBakedAo: () => {},
+      bindS3EnemiesBakedAo: () => {},
+    },
+    deferSectors: true,
+  });
+  let disposedInstanced = 0;
+  let disposedExclusiveGeo = 0;
+  let disposedCachedAoGeo = 0;
+  const exclusiveGeo = new THREE.BoxGeometry(1, 1, 1);
+  exclusiveGeo.dispose = () => {
+    disposedExclusiveGeo += 1;
+  };
+  const cachedAoGeo = new THREE.BoxGeometry(1, 1, 1);
+  cachedAoGeo.userData = { aoEntityId: 's1_oil_rig' };
+  cachedAoGeo.dispose = () => {
+    disposedCachedAoGeo += 1;
+  };
+  const exMesh = new THREE.Mesh(exclusiveGeo, baseMat);
+  const aoMesh = new THREE.Mesh(cachedAoGeo, baseMat);
+  world.sceneryList.push({ mesh: exMesh }, { mesh: aoMesh });
+  for (const im of world.sceneryList.instancedMeshes || []) {
+    const orig = im.dispose.bind(im);
+    im.dispose = () => {
+      disposedInstanced += 1;
+      orig();
+    };
+  }
+  assert.equal(world.rebuildSectorScenery(1), true);
+  assert.ok(disposedInstanced > 0, 'Expected old InstancedMesh buffers disposed on rebuild');
+  assert.equal(disposedExclusiveGeo, 1, 'Expected exclusive non-cached geometry disposed');
+  assert.equal(disposedCachedAoGeo, 0, 'Process-cached AO geometry must NOT be disposed');
 
   resetBuiltinLevels();
 });

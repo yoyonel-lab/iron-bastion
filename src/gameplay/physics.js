@@ -251,6 +251,7 @@ export function createSimulation(cfg) {
     canyonBoss,
     boaBoss,
     jungleSceneryList,
+    extraSceneryLists,
     director: directorApi,
     sector,
     combat,

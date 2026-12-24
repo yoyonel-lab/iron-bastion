@@ -460,6 +460,32 @@ class TestAddonSuite(unittest.TestCase):
             self.assertIn("teleport", actions)
             tp = [m for m in level_msgs if m["payload"].get("action") == "teleport"][0]
             self.assertAlmostEqual(tp["payload"]["z"], -142.5, places=2)
+
+            # 5. R247-05: failed send_message reports CANCELLED & bridge ERROR updates ib_level_status
+            client = iron_bastion_studio.get_client()
+            pending = scene.get("ib_level_pending_id")
+            client._enqueue_incoming({
+                "v": 1,
+                "type": "error",
+                "role": "bridge",
+                "id": pending,
+                "payload": {"code": "level_patch_rejected", "reason": "level_patch_rate_limited"},
+            })
+            iron_bastion_studio._timer_pump()
+            self.assertIn("Live Error:", scene.ib_level_status)
+            self.assertIn("level_patch_rate_limited", scene.ib_level_status)
+
+            orig_send = client.send_message
+            client.send_message = lambda *_a, **_kw: False
+            try:
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_push_live()
+                self.assertIn("failed", scene.ib_level_status)
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_teleport_z(z_override=-50.0)
+                self.assertIn("failed", scene.ib_level_status)
+            finally:
+                client.send_message = orig_send
         finally:
             iron_bastion_studio.unregister()
             server.stop()

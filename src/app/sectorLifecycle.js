@@ -171,12 +171,25 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
 
   /** @type {Record<string, boolean>} */
   const done = { s2: false, s2r: false, s3: false, s3r: false };
-  const clearSceneryListFromGroup = (list) => {
-    if (!list) return;
-    if (list.bossBackdrop?.parent) list.bossBackdrop.parent.remove(list.bossBackdrop);
-    list.instancedMeshes?.forEach((m) => m.parent?.remove(m));
-    for (const item of list) if (item?.mesh?.parent) item.mesh.parent.remove(item.mesh);
-    list.length = 0;
+  const collectGeos = (roots, out) => {
+    for (const r of roots) {
+      r?.traverse?.((o) => {
+        if (o?.geometry) out.add(o.geometry);
+      });
+    }
+  };
+  const detachAndDisposeOldScenery = (oldSnap, liveGeos) => {
+    const oldGeos = new Set();
+    const roots = [];
+    if (oldSnap.bossBackdrop) roots.push(oldSnap.bossBackdrop);
+    if (oldSnap.instancedMeshes) roots.push(...oldSnap.instancedMeshes);
+    for (const item of oldSnap.items) if (item?.mesh) roots.push(item.mesh);
+    collectGeos(roots, oldGeos);
+    for (const r of roots) r?.parent?.remove(r);
+    oldSnap.instancedMeshes?.forEach((m) => m?.dispose?.());
+    for (const g of oldGeos) {
+      if (!liveGeos.has(g) && !g.userData?.aoEntityId) g.dispose?.();
+    }
   };
   const spawnSec = (/** @type {number} */ lvl, forceRebuild = false) => {
     const spec = resolveSectorEntitySpec(lvl);
@@ -189,9 +202,30 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       listsByLevel[lvl] = [];
       if (lvl >= 4) extraSceneryLists[lvl] = listsByLevel[lvl];
     }
-    if (forceRebuild) clearSceneryListFromGroup(listsByLevel[lvl]);
+    const target = listsByLevel[lvl];
+    const oldSnap = forceRebuild
+      ? {
+          bossBackdrop: target.bossBackdrop || null,
+          instancedMeshes: target.instancedMeshes ? [...target.instancedMeshes] : null,
+          items: [...target],
+        }
+      : null;
     const built = spec.spawnScenery(worldPropsGroup, materials, oceanMat, gm);
-    finalizeScenery(listsByLevel[lvl], built, gm, spec.owner, spec.scope);
+    if (oldSnap) {
+      const liveGeos = new Set();
+      const liveRoots = [
+        ...(built.bossBackdrop ? [built.bossBackdrop] : []),
+        ...(built.instancedMeshes || []),
+        ...built.map((it) => it?.mesh).filter(Boolean),
+      ];
+      collectGeos(liveRoots, liveGeos);
+      detachAndDisposeOldScenery(oldSnap, liveGeos);
+      target.length = 0;
+      target.bossBackdrop = null;
+      target.instancedMeshes = null;
+      target.syncInstances = null;
+    }
+    finalizeScenery(target, built, gm, spec.owner, spec.scope);
     return true;
   };
   const regSec = (/** @type {number} */ lvl, forceRebuild = false) => {

@@ -281,3 +281,32 @@ test('studio_bridge server broadcasts valid level.patch and rejects untrusted ro
     await (srv.stop?.() ?? new Promise((r) => srv.server.close(r)));
   }
 });
+
+test('studio_bridge enforces per-client level.patch rate limit (R247-03)', async () => {
+  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, sessionToken: 'rl', levelPatchMaxPerSec: 2 });
+  const { port } = await srv.start();
+  let cBlender = null;
+  try {
+    cBlender = await connectRawWs(port);
+    cBlender.sendJson({ v: 1, type: 'hello', role: 'blender', id: 'h1', ts: 1, payload: { token: 'rl' } });
+    assert.equal((await cBlender.nextMsg()).type, 'ack');
+
+    for (let i = 0; i < 3; i++) {
+      cBlender.sendJson({
+        v: 1,
+        type: STUDIO_MSG_TYPE.LEVEL_PATCH,
+        role: STUDIO_ROLE.BLENDER,
+        id: `rl-${i}`,
+        ts: i + 2,
+        payload: { action: 'teleport', levelId: 1, z: -20 - i },
+      });
+    }
+    const err = await cBlender.nextMsg();
+    assert.equal(err.type, STUDIO_MSG_TYPE.ERROR);
+    assert.equal(err.payload.code, 'level_patch_rejected');
+    assert.equal(err.payload.reason, 'level_patch_rate_limited');
+  } finally {
+    cBlender?.close();
+    await (srv.stop?.() ?? new Promise((r) => srv.server.close(r)));
+  }
+});

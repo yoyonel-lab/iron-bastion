@@ -118,7 +118,25 @@ function packVariant(v) {
   return v;
 }
 
-function packProp(p, defY) {
+function cleanMeta(meta) {
+  const out = {};
+  for (const [k, v] of Object.entries(meta)) out[k] = typeof v === 'number' ? r2(v) : v;
+  return out;
+}
+
+function internMeta(meta, metaTable, metaIdx) {
+  const cleaned = cleanMeta(meta);
+  const key = JSON.stringify(cleaned);
+  let idx = metaIdx.get(key);
+  if (idx === undefined) {
+    idx = metaTable.length;
+    metaTable.push(cleaned);
+    metaIdx.set(key, idx);
+  }
+  return idx;
+}
+
+function packProp(p, defY, metaTable, metaIdx) {
   const k = PROP_KINDS.indexOf(p.kind);
   const y = r2(p.y ?? defY);
   const rotY = r2(p.rotY ?? 0);
@@ -128,7 +146,7 @@ function packProp(p, defY) {
   const metaRedundant = p.meta && Object.keys(p.meta).length === 1 && p.meta.type === p.kind;
   const hasMeta = Boolean(p.meta && !metaRedundant);
   if (hasVar || hasMeta) t.push(hasVar ? packVariant(p.variant) : null);
-  if (hasMeta) t.push(p.meta);
+  if (hasMeta) t.push(internMeta(p.meta, metaTable, metaIdx));
   while (t.length > 3 && (t[t.length - 1] === null || t[t.length - 1] === 0)) t.pop();
   return t;
 }
@@ -143,7 +161,7 @@ function packEnemy(e) {
   return t;
 }
 
-function packLevel(lvl) {
+function packLevel(lvl, metaTable, metaIdx) {
   const {
     id,
     key,
@@ -176,14 +194,28 @@ function packLevel(lvl) {
     ...(entryComms ? { entryComms } : {}),
     ...(initialEncounter ? { initialEncounter } : {}),
     ...(bezierCurves.length ? { bezierCurves } : {}),
-    w: lvl.waves.map((w) => [w.enemies.map(packEnemy), w.relativeToFloor ? 1 : 0, ...(w.comms ? [w.comms] : [])]),
-    r: lvl.rings.map((r) => [r.x, r.y, r.z, r.isUpgrade ? 1 : 0, r.relativeToFloor === false ? 0 : 1]),
-    p: lvl.scenery.props.map((pr) => packProp(pr, defY)),
+    w: lvl.waves.map((w) =>
+      w.comms
+        ? [w.enemies.map(packEnemy), w.relativeToFloor ? 1 : 0, w.comms]
+        : w.relativeToFloor
+          ? [w.enemies.map(packEnemy), 1]
+          : [w.enemies.map(packEnemy)]
+    ),
+    r: lvl.rings.map((r) =>
+      r.relativeToFloor === false
+        ? [r.x, r.y, r.z, r.isUpgrade ? 1 : 0, 0]
+        : r.isUpgrade
+          ? [r.x, r.y, r.z, 1]
+          : [r.x, r.y, r.z]
+    ),
+    p: lvl.scenery.props.map((pr) => packProp(pr, defY, metaTable, metaIdx)),
   };
 }
 
 export function renderBuiltinLevelsModule({ levels, hashes }) {
-  const packed = levels.map(packLevel);
+  const metaTable = [];
+  const metaIdx = new Map();
+  const packed = levels.map((lvl) => packLevel(lvl, metaTable, metaIdx));
   const hashEntries = Object.entries(hashes)
     .map(([k, v]) => `  ${k}: '${v}',`)
     .join('\n');
@@ -199,6 +231,7 @@ export function renderBuiltinLevelsModule({ levels, hashes }) {
     `const EK = ${JSON.stringify(ENEMY_KINDS).replaceAll('"', "'")};`,
     `const PT = ${JSON.stringify(PATTERNS).replaceAll('"', "'")};`,
     `const VK = ${JSON.stringify(VARIANTS).replaceAll('"', "'")};`,
+    `const MK = ${JSON.stringify(metaTable)};`,
     'const DEF_CORR = { boundX: 26, minY: 2.2, maxY: 20.5, minZ: -310, maxZ: 45, spanZ: 355, plateauY: 0 };',
     'const DEF_PAC = {',
     '  phase1DurationSec: 50,',
@@ -222,7 +255,7 @@ export function renderBuiltinLevelsModule({ levels, hashes }) {
     '    rotY: t[4] || 0,',
     '  };',
     "  if (t.length > 6 && t[6] !== null) out.variant = typeof t[6] === 'number' && t[6] < 0 ? VK[-t[6] - 1] : t[6];",
-    '  out.meta = t.length > 7 ? t[7] : { type: kind };',
+    '  out.meta = t.length > 7 ? MK[t[7]] : { type: kind };',
     '  return out;',
     '}',
     '',
@@ -258,7 +291,7 @@ export function renderBuiltinLevelsModule({ levels, hashes }) {
     '      enemies: x[0].map(unpackEnemy),',
     '      ...(x[2] ? { comms: x[2] } : {}),',
     '    })),',
-    '    rings: r.map((x) => ({ x: x[0], y: x[1], z: x[2], isUpgrade: Boolean(x[3]), relativeToFloor: Boolean(x[4]) })),',
+    '    rings: r.map((x) => ({ x: x[0], y: x[1], z: x[2], isUpgrade: Boolean(x[3]), relativeToFloor: x[4] !== 0 })),',
     '    scenery: { props: p.map((pr) => unpackProp(pr, defY)) },',
     '  };',
     '}',
