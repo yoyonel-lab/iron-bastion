@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.43.1] - 2026-12-24
+
+### Bug Fixes
+
+- **graphics**: unpack indexed crease normals, align foliage normal repeat & sync Kawase threshold (#224) (#248) (`bc8c7be`)
 ## [0.43.0] - 2026-12-24
 
 ### Features
