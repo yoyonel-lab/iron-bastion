@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.42.1] - 2026-12-24
+
+### Refactoring
+
+- **typing**: Lot D — 100% ts-check, core/types sync & constant hygiene (#246) (`4549ee6`)
 ## [0.42.0] - 2026-12-24
 
 ### Features
