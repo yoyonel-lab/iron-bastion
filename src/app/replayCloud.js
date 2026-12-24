@@ -1,4 +1,5 @@
 // @ts-check
+import { MS_PER_SEC } from '../core/time.js';
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   IBR2_MAX_IMPORT_BYTES,
@@ -31,8 +32,6 @@ const [MAX_OUTBOX_ITEMS, MAX_OUTBOX_TOTAL_B64, MAX_ATTEMPTS, BOOT_FLUSH_DELAY_MS
 const REPLAY_LIST_MAX_LIMIT = 20;
 /** Canonical tick rate for duration estimation in run summaries (Hz). */
 const DEFAULT_TICK_HZ = 60;
-/** Milliseconds per second conversion factor. */
-const MS_PER_SEC = 1000;
 /** HTTP 413 Payload Too Large status code returned on oversized replay uploads/downloads. */
 const HTTP_PAYLOAD_TOO_LARGE = 413;
 

@@ -14,46 +14,55 @@
 
 /**
  * @typedef {Object} KeyBindings
- * @property {string} up
- * @property {string} down
- * @property {string} left
- * @property {string} right
+ * @property {string} steerUp
+ * @property {string} steerDown
+ * @property {string} steerLeft
+ * @property {string} steerRight
  * @property {string} fire
  * @property {string} lock
+ * @property {string} bankLeft
+ * @property {string} bankRight
  * @property {string} boost
  * @property {string} brake
- * @property {string} rollLeft
- * @property {string} rollRight
  * @property {string} nova
+ * @property {string} photo
+ * @property {string} comms
  * @property {string} pause
- * @property {string} camera
  */
 
 /**
  * @typedef {Object} Settings
- * @property {QualityPreset} [preset]
+ * @property {QualityPreset | 'CUSTOM'} [preset]
  * @property {number} [resScale]
  * @property {number} [resCeiling]
+ * @property {string} [dprCap]
  * @property {string | null} [gpuProfileId]
- * @property {boolean} [shadows]
- * @property {number} [shadowMapSize]
+ * @property {number} [msaa]
+ * @property {boolean} [fxaa]
+ * @property {boolean} [specularAA]
+ * @property {number} [pomMode]
  * @property {number} [aoMode]
  * @property {number} [aoIntensity]
  * @property {number} [giMode]
  * @property {number} [giQuality]
  * @property {number} [giIntensity]
+ * @property {number} [staticShadowMode]
+ * @property {number} [staticShadowStrength]
+ * @property {boolean} [waterSoftShadow]
+ * @property {boolean} [heroFocusShadow]
  * @property {number} [sunMode]
  * @property {number} [cloudMode]
  * @property {number} [waterShadowStrength]
- * @property {number} [waterReflMode]
+ * @property {number} [waterReflectionMode]
  * @property {number} [shipReflectionMode]
- * @property {boolean} [fxaa]
- * @property {boolean} [specularAA]
- * @property {number} [msaaSamples]
- * @property {number} [bloomMode]
- * @property {boolean} [bloom]
- * @property {boolean} [relief]
- * @property {number} [reliefScale]
+ * @property {'off' | 'fast' | 'kawase' | 'unreal' | string} [bloomMode]
+ * @property {number} [bloomStr]
+ * @property {number} [bloomDiv]
+ * @property {number} [grain]
+ * @property {number} [ca]
+ * @property {number} [ibl]
+ * @property {number} [exposure]
+ * @property {number} [fpsFloor]
  * @property {number} [smokeBrightness]
  * @property {number} [smokeOpacity]
  * @property {number} [waterSwellHeight]
@@ -70,6 +79,8 @@
  * @property {boolean} [audioDucking]
  * @property {boolean} [bgmOrchestral]
  * @property {number} [audioMaxVoices]
+ * @property {string | null} [soundBankUrl]
+ * @property {Record<string, string> | null} [midiUrls]
  * @property {number} [touchScale]
  * @property {number} [touchOpacity]
  * @property {boolean} [touchLeftHanded]
@@ -121,23 +132,31 @@
  */
 
 /**
+ * @typedef {{ from: string | null, to: string | null, event: string | null, simTime: number }} FsmHistoryEntry
+ */
+
+/**
  * @typedef {Object} GameFsmState
  * @property {string} current
- * @property {string | null} [prev]
- * @property {number} [activeLevel]
- * @property {number} [activePhase]
- * @property {number} [level]
- * @property {number} [phase]
- * @property {number} [timer]
+ * @property {string | null} prev
+ * @property {string | null} returnState
+ * @property {number} activePhase
+ * @property {number} stateTime
+ * @property {number} transitionCount
+ * @property {FsmHistoryEntry[]} history
+ * @property {number} historyHead
+ * @property {Record<string, any>} ledger
  */
 
 /**
  * @typedef {Object} SessionState
  * @property {string} current
- * @property {string | null} [prev]
- * @property {string | null} [returnSession]
- * @property {string | null} [preSeekSession]
- * @property {number} [transitionCount]
+ * @property {string | null} prev
+ * @property {string | null} returnSession
+ * @property {string | null} preSeekSession
+ * @property {number} transitionCount
+ * @property {FsmHistoryEntry[]} history
+ * @property {number} historyHead
  */
 
 /**

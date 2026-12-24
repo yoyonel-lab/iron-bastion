@@ -11,7 +11,7 @@ const ROLL_DEFLECT_FLASH_SEC = 0.18;
 const DEFAULT_SHIP_SCALE = 0.68;
 const RETICLE_NEAR_DIST_M = 30;
 const RETICLE_FAR_DIST_M = 65;
-const RETICLE_HIT_FLASH_SEC = 0.12;
+const ARWING_RETICLE_HIT_FLASH_SEC = 0.12;
 const [_aimDir, _warpProj, _rcsOrig, _rcsTip] = Array.from(
   { length: 4 },
   () => /* @__PURE__ */ new THREE.Vector3()
@@ -358,7 +358,7 @@ export function updateArwingReticles(arwing, kin, state, show) {
   const r = arwing.reticleNear;
   const t = state.reticleHitTimer || 0;
   if (t <= 0) return void (r.material?.color?.copy(_retBaseCol), r.scale.setScalar(1), (r.rotation.z = 0));
-  const u = clamp(t / RETICLE_HIT_FLASH_SEC, 0, 1);
+  const u = clamp(t / ARWING_RETICLE_HIT_FLASH_SEC, 0, 1);
   const arm = state.reticleHitKind === 'armor';
   r.material?.color?.copy(_retBaseCol).lerp(arm ? _retArmorCol : _retHitCol, u);
   r.scale.setScalar(arm ? 1 - 0.16 * u : 1 + 0.14 * u);

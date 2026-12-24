@@ -202,7 +202,7 @@ const mkSpec = (enabled, width, height, depth24, pcf, mode, bossMapSize) => ({
  * @returns {{ enabled: boolean, width: number, height: number, depth24: boolean, pcf: number, mode: number, bossMapSize: number }} Shadow budget spec.
  */
 export function resolveStaticShadowSpec(settings, win = globalThis.window) {
-  const mode = Number.parseInt(settings?.staticShadowMode ?? 2, 10);
+  const mode = Number.parseInt(String(settings?.staticShadowMode ?? 2), 10);
   if (mode <= 0) return mkSpec(false, 512, 1024, false, 0, 0, 0);
   const preset = settings?.preset || 'HIGH';
   if (mode === 1 || preset === 'MOBILE' || preset === 'PERFORMANCE')

@@ -44,9 +44,9 @@ export { stepBoaKinematics };
 const AMAZON_BOA_AO_ATLAS_ID = 's3_boss_amazon_boa_ao'; // s3_boss_amazon_boa
 const BOA_INIT_Z = -60;
 const BOA_SPINE_SEG_COUNT = 16;
-const SHIELD_GEN_MAX_HP = 105;
-const BARBETTE_MAX_HP = 95;
-const CORE_MAX_HP = 320;
+const BOA_SHIELD_GEN_MAX_HP = 105;
+const BOA_BARBETTE_MAX_HP = 95;
+const BOA_CORE_MAX_HP = 320;
 
 /** @type {BoaAoGeoEntry[] | null} */
 let cachedAmazonBoaGeos = null;
@@ -122,7 +122,7 @@ function createBoaSpineCoilPod(domeMat, sh, yOffset) {
   freezeStaticMatrices(rotor);
   const dome = addPart(g, sh.domeGeo, domeMat);
   freezeStaticMatrices(g, [rotor, dome]);
-  return { group: g, rotor, dome, alive: true, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP };
+  return { group: g, rotor, dome, alive: true, hp: BOA_SHIELD_GEN_MAX_HP, maxHp: BOA_SHIELD_GEN_MAX_HP };
 }
 
 function createBoaBarbette(m, sh, side, yOffset) {
@@ -134,7 +134,15 @@ function createBoaBarbette(m, sh, side, yOffset) {
     visible: false,
   });
   freezeStaticMatrices(barrelPivot, [muzzle]);
-  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: BARBETTE_MAX_HP, fireCooldown: 1.4, recoil: 0 };
+  return {
+    group: bGroup,
+    barrelPivot,
+    muzzle,
+    alive: true,
+    hp: BOA_BARBETTE_MAX_HP,
+    fireCooldown: 1.4,
+    recoil: 0,
+  };
 }
 
 function buildBoaHead(m, sh, boaGeos) {
@@ -316,8 +324,8 @@ export function createAmazonBoaBoss(mats) {
     eyeTelegraphs: [left.pivot, right.pivot],
     eyeBeams: [left.beamGroup, right.beamGroup],
     subPhase: 'A',
-    coreHp: CORE_MAX_HP,
-    coreMaxHp: CORE_MAX_HP,
+    coreHp: BOA_CORE_MAX_HP,
+    coreMaxHp: BOA_CORE_MAX_HP,
     sinkTimer: 0,
     coreFireTimer: 1.2,
     beamState: 'IDLE',
@@ -335,10 +343,10 @@ export function createAmazonBoaBoss(mats) {
     bodyHitCooldown: 0,
     isAerial: true,
     isSerpentine: true,
-    /** @type {import('./bossHitboxes.js').BossAutoHitboxes | null} */
+    /** @type {import('../physics/entityHitboxes.js').BossAutoHitboxes | null} */
     autoHitboxes: null,
   };
   stepBoaKinematics(boa, 0, null, 0);
-  boa.autoHitboxes = /** @type {any} */ (BOSS_AUTO_HITBOXES.amazonBoa);
+  boa.autoHitboxes = BOSS_AUTO_HITBOXES.amazonBoa;
   return boa;
 }

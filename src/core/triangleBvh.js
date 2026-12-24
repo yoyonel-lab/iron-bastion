@@ -7,8 +7,8 @@
  * @property {Float32Array} v0 Vertex 0 XYZ positions (`length >= count * 3`).
  * @property {Float32Array} v1 Vertex 1 XYZ positions (`length >= count * 3`).
  * @property {Float32Array} v2 Vertex 2 XYZ positions (`length >= count * 3`).
- * @property {Float32Array} norm Unit face normals XYZ (`length >= count * 3`).
- * @property {Uint8Array} flags Per-triangle bitmask ({@link TRI_FLAG_SOLID}, {@link TRI_FLAG_EMISSIVE}).
+ * @property {Float32Array} [norm] Optional unit face normals XYZ (`length >= count * 3`).
+ * @property {Uint8Array} [flags] Optional per-triangle bitmask ({@link TRI_FLAG_SOLID}, {@link TRI_FLAG_EMISSIVE}).
  */
 
 /**
@@ -137,7 +137,7 @@ function partitionRange(order, start, end, centArr, splitPos) {
 /**
  * Builds a flat typed-array AABB BVH over `tris` using longest-centroid-extent midpoint partitioning.
  * Leaf triangle order is stored indirectly in `order`; source buffers in `tris` are never mutated.
- * @param {TriangleSoup | Record<string, any>} tris Source SOA triangle soup.
+ * @param {TriangleSoup} tris Source SOA triangle soup.
  * @param {{ maxLeafTris?: number }} [options={}]
  * @returns {TriangleBvh}
  */
@@ -146,7 +146,7 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
   const order = Int32Array.from({ length: count }, (_, i) => i);
   if (!count) {
     return {
-      tris: /** @type {TriangleSoup} */ (tris),
+      tris,
       order,
       nodeCount: 0,
       bounds: new Float32Array(0),

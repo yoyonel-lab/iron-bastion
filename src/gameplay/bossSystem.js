@@ -14,7 +14,7 @@ import { resetBoaDeathState, stepBoaDeathCollapse, stepBoaKinematics } from '../
 import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
 
 /** Hit-flash decay duration (s) shared by boss shield generators, barbettes, and core. */
-const HIT_FLASH_DURATION_SEC = 0.09;
+const BOSS_HIT_FLASH_DURATION_SEC = 0.09;
 /** Cooldowns (s) between consecutive boss beam ticks and Mecha-Boa body ramming hits. */
 const BEAM_HIT_COOLDOWN_SEC = 0.35;
 const BOA_BODY_HIT_COOLDOWN_SEC = 0.55;
@@ -49,7 +49,7 @@ const setVis = (arr, v) => {
 };
 const stepFlash = (o, dt, amp) => {
   if (o.hitFlash > 0) o.hitFlash = Math.max(0, o.hitFlash - dt);
-  return o.hitFlash > 0 ? 1 + (o.hitFlash / HIT_FLASH_DURATION_SEC) * amp : 1;
+  return o.hitFlash > 0 ? 1 + (o.hitFlash / BOSS_HIT_FLASH_DURATION_SEC) * amp : 1;
 };
 
 /**
@@ -242,7 +242,9 @@ export function createBossSystem(cfg) {
     b.shutterR.position.x = lerp(b.shutterR.position.x, 3.4, k);
     b.coreSphere.rotation.y += 2.2 * dt;
     if (b.coreHitFlash > 0) b.coreHitFlash = Math.max(0, b.coreHitFlash - dt);
-    b.coreSphere.scale.setScalar(b.coreHitFlash > 0 ? 1 + (b.coreHitFlash / HIT_FLASH_DURATION_SEC) * 0.22 : 1);
+    b.coreSphere.scale.setScalar(
+      b.coreHitFlash > 0 ? 1 + (b.coreHitFlash / BOSS_HIT_FLASH_DURATION_SEC) * 0.22 : 1
+    );
     if ((b.coreFireTimer -= dt) > 0) return;
     b.coreFireTimer = b.isAerial ? 1.2 : 1.55;
     const emitters = b.isSerpentine && b.eyeSockets ? b.eyeSockets : [b.bridgeCoreGroup];

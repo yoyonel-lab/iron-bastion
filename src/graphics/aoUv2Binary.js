@@ -3,6 +3,7 @@
  * Compact binary codec (`IBUV` v1) & runtime cache for precomputed Baked AO UV2 buffers (`aAoUv`).
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
  */
+import { DEFAULT_PREBAKED_TIMEOUT_MS } from '../core/time.js';
 
 /** Little-endian magic number `'IBUV'` (`0x56554249`). */
 export const AO_UV2_MAGIC = 0x56554249; // 'IBUV' little-endian
@@ -13,8 +14,6 @@ export const AO_UV2_URL = 'assets/ao/uv2.bin';
 
 const HEADER_BYTES = 12;
 const MIN_ENTRY_BYTES = 12;
-/** Default boot race timeout (`ms`) before falling back to runtime unwrap. */
-const DEFAULT_PREBAKED_TIMEOUT_MS = 1200;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 

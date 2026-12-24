@@ -38,8 +38,8 @@ const RY_PI = [0, Math.PI, 0];
 /** @type {Vec3Tuple} */
 const RX_H = [Math.PI / 2, 0, 0];
 const CRITICAL_SCORCH_THRESHOLD = 0.62;
-const HIT_FLASH_DURATION_S = 0.1;
-const HIT_FLASH_EPS = 0.01;
+const DEBRIS_HIT_FLASH_DURATION_SEC = 0.1;
+const DEBRIS_HIT_FLASH_EPS = 0.01;
 
 /**
  * Injects zero-draw-call GPU bitmask part hiding (`aPartId`), arcade impact flash (`uHitFlash`),
@@ -155,13 +155,15 @@ export function syncEnemyDamageVisuals(e) {
   const [mask, scorch, flash] = [
     src.detachedMask || 0,
     src.scorch || 0,
-    (src.hitFlash ?? 0) > 0 ? Math.min(1, /** @type {number} */ (src.hitFlash) / HIT_FLASH_DURATION_S) : 0,
+    (src.hitFlash ?? 0) > 0
+      ? Math.min(1, /** @type {number} */ (src.hitFlash) / DEBRIS_HIT_FLASH_DURATION_SEC)
+      : 0,
   ];
-  const needDmg = mask !== 0 || scorch > CRITICAL_SCORCH_THRESHOLD || flash > HIT_FLASH_EPS;
+  const needDmg = mask !== 0 || scorch > CRITICAL_SCORCH_THRESHOLD || flash > DEBRIS_HIT_FLASH_EPS;
   rig.uPartMask.value = mask;
   rig.uScorch.value = scorch;
   rig.uHitFlash.value = flash;
-  src._hadHitFlash = flash > HIT_FLASH_EPS;
+  src._hadHitFlash = flash > DEBRIS_HIT_FLASH_EPS;
   if (needDmg !== rig.usingDamagedMats) {
     rig.usingDamagedMats = needDmg;
     for (const b of rig.bindings) b.mesh.material = needDmg ? b.dmgMat : b.baseMat;

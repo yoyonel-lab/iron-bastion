@@ -371,7 +371,9 @@ export function extractSectorTriangleScene(sceneryList, rawOpts = {}) {
     if (f & TRI_FLAG_SOLID) solidTriangles++;
     if (f & TRI_FLAG_EMISSIVE) emissiveTriangles++;
   }
-  const tris = Object.fromEntries(F32_KEYS.map((k) => [k, new Float32Array(acc[k])]));
+  const tris = /** @type {import('../core/triangleBvh.js').TriangleSoup & Record<string, any>} */ (
+    Object.fromEntries(F32_KEYS.map((k) => [k, new Float32Array(acc[k])]))
+  );
   Object.assign(tris, {
     count: acc.flags.length,
     flags: new Uint8Array(acc.flags),
