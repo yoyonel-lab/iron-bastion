@@ -212,21 +212,209 @@ export function normalizeCameraSyncPayload(payload) {
   };
 }
 
+const ent = (category, sector, meshPrefix, maxTris, extra = {}) =>
+  Object.freeze({
+    category,
+    sector,
+    meshPrefix,
+    maxTris,
+    uv2Required: extra.uv2Required ?? true,
+    ...(extra.uv2Meshes ? { uv2Meshes: Object.freeze(extra.uv2Meshes) } : {}),
+    uv2Exempt: Object.freeze(extra.uv2Exempt ?? []),
+    requiredEmpties: Object.freeze(extra.requiredEmpties ?? []),
+    requiredAttrs: Object.freeze(extra.requiredAttrs ?? ['aAoUv']),
+    ...(extra.enemyKind ? { enemyKind: extra.enemyKind } : {}),
+    ...(extra.bossKey ? { bossKey: extra.bossKey } : {}),
+    ...(extra.sceneryListKey ? { sceneryListKey: extra.sceneryListKey } : {}),
+    ...(extra.sceneryKind ? { sceneryKind: extra.sceneryKind } : {}),
+    ...(extra.sceneryProp ? { sceneryProp: extra.sceneryProp } : {}),
+    ...(extra.ringPool ? { ringPool: true } : {}),
+    ...(extra.namedOnly ? { namedOnly: true } : {}),
+  });
+
+const ENEMY_ATTRS = ['aPartId', 'aAoUv'];
+
 export const STUDIO_ENTITY_SPECS = Object.freeze({
-  arwing_mk4: Object.freeze({
-    category: 'ships',
-    meshPrefix: 'arwing_',
-    uv2Exempt: Object.freeze(['arwing_hdrCyanMat']),
-    requiredEmpties: Object.freeze(['anchor_muzzleCenter', 'rcs_BOOST_L']),
-    requiredAttrs: Object.freeze(['aPartId', 'aAoUv']),
+  arwing_mk4: ent('ships', 0, 'arwing_', 14000, {
+    uv2Exempt: ['arwing_hdrCyanMat'],
+    requiredEmpties: ['anchor_muzzleCenter', 'rcs_BOOST_L'],
+    requiredAttrs: ENEMY_ATTRS,
   }),
-  radar_bastion: Object.freeze({
-    category: 'scenery',
+  xfoil: ent('enemies', 1, 'xfoil_', 800, {
+    enemyKind: 'xfoil',
+    uv2Exempt: ['xfoil_m01', 'xfoil_m02'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  frigate: ent('enemies', 1, 'frigate_', 1000, {
+    enemyKind: 'frigate',
+    uv2Exempt: ['frigate_m02'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  skimmer: ent('enemies', 1, 'skimmer_', 600, {
+    enemyKind: 'skimmer',
+    uv2Exempt: ['skimmer_m01'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  crawler: ent('enemies', 2, 'crawler_', 700, {
+    enemyKind: 'crawler',
+    uv2Exempt: ['crawler_m02'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  interceptor: ent('enemies', 2, 'interceptor_', 600, {
+    enemyKind: 'interceptor',
+    uv2Exempt: ['interceptor_m01', 'interceptor_m02'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  gunship: ent('enemies', 2, 'gunship_', 1200, {
+    enemyKind: 'gunship',
+    uv2Exempt: ['gunship_m02', 'gunship_m03', 'gunship_m04'],
+    requiredEmpties: ['pivot_anim'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  wasp: ent('enemies', 3, 'wasp_', 1800, {
+    enemyKind: 'wasp',
+    uv2Exempt: ['wasp_m01', 'wasp_m03', 'wasp_m07'],
+    requiredEmpties: ['pivot_anim'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  piranha: ent('enemies', 3, 'piranha_', 1400, {
+    enemyKind: 'piranha',
+    uv2Exempt: ['piranha_m04'],
+    requiredEmpties: ['pivot_anim'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  cayman: ent('enemies', 3, 'cayman_', 2800, {
+    enemyKind: 'cayman',
+    uv2Exempt: ['cayman_m00', 'cayman_m07'],
+    requiredEmpties: ['pivot_anim'],
+    requiredAttrs: ENEMY_ATTRS,
+  }),
+  iron_bastion: ent('bosses', 1, 'iron_bastion_', 12000, {
+    bossKey: 'boss',
+    uv2Meshes: ['iron_bastion_m00', 'iron_bastion_m02', 'iron_bastion_m03'],
+    requiredEmpties: ['wp_core', 'wp_shieldGen_0'],
+  }),
+  canyon_goliath: ent('bosses', 2, 'canyon_goliath_', 18000, {
+    bossKey: 'canyonBoss',
+    uv2Meshes: [
+      'canyon_goliath_m00',
+      'canyon_goliath_m01',
+      'canyon_goliath_m02',
+      'canyon_goliath_m03',
+      'canyon_goliath_m40',
+    ],
+    requiredEmpties: ['wp_core', 'wp_shieldGen_0'],
+  }),
+  mecha_boa: ent('bosses', 3, 'mecha_boa_', 15000, {
+    bossKey: 'boaBoss',
+    uv2Meshes: [
+      'mecha_boa_m00',
+      'mecha_boa_m01',
+      'mecha_boa_m02',
+      'mecha_boa_m08',
+      'mecha_boa_m14',
+      'mecha_boa_m47',
+      'mecha_boa_m48',
+      'mecha_boa_m49',
+    ],
+    requiredEmpties: ['wp_head', 'wp_shieldGen_0'],
+  }),
+  oilrig: ent('scenery', 1, 'oilrig_', 5000, {
+    sceneryListKey: 'sceneryList',
+    sceneryKind: 'oilrig',
+    uv2Exempt: ['oilrig_m01', 'oilrig_m02'],
+    requiredEmpties: ['anchor_deckY', 'anchor_legSpan'],
+  }),
+  radar_bastion: ent('scenery', 1, 'bastion_', 2500, {
+    sceneryListKey: 'sceneryList',
     sceneryKind: 'bastion',
-    meshPrefix: 'bastion_',
-    uv2Exempt: Object.freeze(['bastion_dish']),
-    requiredEmpties: Object.freeze([]),
-    requiredAttrs: Object.freeze(['aAoUv']),
+    namedOnly: true,
+    uv2Exempt: ['bastion_dish'],
+  }),
+  sea_stack: ent('scenery', 1, 'seastack_', 1800, {
+    sceneryListKey: 'sceneryList',
+    sceneryKind: 'seastack',
+    uv2Exempt: ['seastack_m01'],
+  }),
+  gring: ent('scenery', 1, 'gring_', 4500, {
+    ringPool: true,
+    uv2Required: false,
+    requiredAttrs: [],
+  }),
+  canyon_cliff: ent('scenery', 2, 'canyon_cliff_', 2200, {
+    sceneryListKey: 'canyonSceneryList',
+    sceneryKind: 'canyoncliff',
+    uv2Exempt: ['canyon_cliff_m01'],
+  }),
+  canyon_butte: ent('scenery', 2, 'canyon_butte_', 1800, {
+    sceneryListKey: 'canyonSceneryList',
+    sceneryKind: 'butte',
+    uv2Exempt: ['canyon_butte_m01'],
+  }),
+  canyon_bridge: ent('scenery', 2, 'canyon_bridge_', 1800, {
+    sceneryListKey: 'canyonSceneryList',
+    sceneryKind: 'bridge',
+    uv2Exempt: ['canyon_bridge_m03', 'canyon_bridge_m04'],
+    requiredEmpties: ['anchor_deckY'],
+  }),
+  canyon_boulder: ent('scenery', 2, 'canyon_boulder_', 1200, {
+    sceneryListKey: 'canyonSceneryList',
+    sceneryKind: 'boulder',
+    uv2Exempt: ['canyon_boulder_m01'],
+  }),
+  jungle_bank: ent('scenery', 3, 'jungle_bank_', 3200, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'junglebank',
+  }),
+  jungle_islet: ent('scenery', 3, 'jungle_islet_', 2800, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'islet',
+    uv2Exempt: ['jungle_islet_m06'],
+  }),
+  jungle_carbet: ent('scenery', 3, 'jungle_carbet_', 2800, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'carbet',
+    uv2Exempt: ['jungle_carbet_m06', 'jungle_carbet_m07'],
+  }),
+  jungle_raft: ent('scenery', 3, 'jungle_raft_', 1200, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'raft',
+    uv2Exempt: ['jungle_raft_m03'],
+  }),
+  jungle_snags: ent('scenery', 3, 'jungle_snags_', 1200, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'snag',
+    uv2Exempt: ['jungle_snags_m01'],
+  }),
+  jungle_treehouse: ent('scenery', 3, 'jungle_treehouse_', 3600, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'treehouse',
+    uv2Required: false,
+    requiredAttrs: [],
+  }),
+  jungle_lily: ent('scenery', 3, 'jungle_lily_', 1600, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'lily',
+    uv2Required: false,
+    requiredAttrs: [],
+  }),
+  jungle_arch: ent('scenery', 3, 'jungle_arch_', 2400, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'junglearch',
+    uv2Exempt: ['jungle_arch_m04', 'jungle_arch_m05'],
+    requiredEmpties: ['anchor_deckY'],
+  }),
+  waterfall: ent('scenery', 3, 'waterfall_', 4200, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryKind: 'waterfall',
+    uv2Exempt: ['waterfall_m00', 'waterfall_m05', 'waterfall_m06', 'waterfall_m07'],
+    requiredEmpties: ['anchor_plateauY'],
+  }),
+  boss_backdrop: ent('scenery', 3, 'boss_backdrop_', 12000, {
+    sceneryListKey: 'jungleSceneryList',
+    sceneryProp: 'bossBackdrop',
+    uv2Required: false,
+    requiredAttrs: [],
   }),
 });
 

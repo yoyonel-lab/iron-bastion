@@ -24,6 +24,7 @@ class MockWebSocketServer(threading.Thread):
         self.server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.server_sock.bind(("127.0.0.1", port))
+        self.server_sock.listen(5)
         self.port = self.server_sock.getsockname()[1]
         self.running = True
         self.received_messages = []
@@ -53,7 +54,6 @@ class MockWebSocketServer(threading.Thread):
             return bytes([b0, 127]) + struct.pack("!Q", n) + data
 
     def run(self):
-        self.server_sock.listen(1)
         while self.running:
             try:
                 self.server_sock.settimeout(0.5)
@@ -342,6 +342,54 @@ class TestAddonSuite(unittest.TestCase):
         finally:
             blender_compat.apply_camera_pose = orig_apply
             iron_bastion_studio.unregister()
+
+    def test_07_phase1_asset_validator_budgets_uv2_overlap_and_catalog(self):
+        from pathlib import Path
+        from iron_bastion_studio import ops_assets
+
+        self.assertEqual(len(ops_assets.ENTITY_REGISTRY), 31)
+        cat_file = Path(REPO_ROOT) / "assets-src" / "blender" / "blender_assets.cats.txt"
+        self.assertTrue(cat_file.exists(), "Asset Browser catalog must exist")
+        self.assertIn("VERSION 1", cat_file.read_text(encoding="utf-8"))
+
+        # Validate seeded xfoil.blend passes cleanly AND carries a real non-empty 3D Asset Browser preview
+        xfoil_blend = Path(REPO_ROOT) / "assets-src" / "blender" / "enemies" / "xfoil.blend"
+        self.assertTrue(xfoil_blend.exists())
+        bpy.ops.wm.open_mainfile(filepath=str(xfoil_blend))
+        ok, summary, errors = ops_assets.validate_active_entity(bpy.context, "xfoil")
+        self.assertTrue(ok, f"Expected xfoil.blend valid, got errors={errors}")
+        self.assertTrue(summary["budgetOk"])
+        self.assertEqual(summary["uv2OverlapPairs"], 0)
+        xfoil_col = bpy.data.collections.get("IB_xfoil")
+        self.assertIsNotNone(xfoil_col, "Seeded Asset Collection IB_xfoil must exist")
+        self.assertIsNotNone(xfoil_col.asset_data, "IB_xfoil must be marked as Blender Asset")
+        self.assertIsNotNone(xfoil_col.preview, "IB_xfoil must include a generated 3D Asset Browser preview")
+        self.assertGreater(xfoil_col.preview.image_size[0], 0)
+        self.assertTrue(any(xfoil_col.preview.image_pixels), "IB_xfoil 3D preview must have non-zero pixels")
+
+        # Deliberately create 2 disconnected triangles stacked on the exact same UV2 coords -> must fail!
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        mesh_data = bpy.data.meshes.new("xfoil_m00")
+        mesh_data.from_pydata(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0), (5, 0, 0), (6, 0, 0), (5, 1, 0)],
+            [],
+            [(0, 1, 2), (3, 4, 5)],
+        )
+        mesh_data.uv_layers.new(name="UVMap")
+        uv2 = mesh_data.uv_layers.new(name="UVMap_AO")
+        coords = [(0.1, 0.1), (0.8, 0.1), (0.1, 0.8), (0.1, 0.1), (0.8, 0.1), (0.1, 0.8)]
+        for i, uv in enumerate(coords):
+            uv2.data[i].uv = uv
+        obj = bpy.data.objects.new("xfoil_m00", mesh_data)
+        bpy.context.scene.collection.objects.link(obj)
+        ok_ov, sum_ov, errs_ov = ops_assets.validate_active_entity(bpy.context, "xfoil")
+        self.assertFalse(ok_ov, "Stacked UV2 islands must fail validation")
+        self.assertGreater(sum_ov["uv2OverlapPairs"], 0)
+        self.assertTrue(any("overlapping UVMap_AO" in e for e in errs_ov))
+
+        # Path confinement check still blocks traversal
+        with self.assertRaises(ValueError):
+            ops_assets.resolve_confined_live_glb(REPO_ROOT, "../escape")
 
 
 if __name__ == "__main__":

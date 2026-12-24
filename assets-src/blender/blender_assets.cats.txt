@@ -1,0 +1,15 @@
+# Iron Bastion Studio — Blender Asset Browser Catalog Definition
+# Generated deterministically by scripts/blender/seed_blend_scenes.py
+
+VERSION 1
+
+31b667ae-a89c-5f10-9f81-e326eb31903e:Iron Bastion/Ships:Ships
+9bd85535-2429-57e1-b754-e19e81b82f65:Iron Bastion/Enemies/Sector 1:Enemies-S1
+c731bc80-639c-5ccd-8676-d21d2ce42fb5:Iron Bastion/Enemies/Sector 2:Enemies-S2
+f52f1ba9-ac84-5b59-aa43-7628cdb8793e:Iron Bastion/Enemies/Sector 3:Enemies-S3
+6789a0b0-fdee-5a4d-b3a0-302c98e89ea0:Iron Bastion/Bosses/Sector 1:Bosses-S1
+1c44af6c-2aaf-5d80-bc6f-52b22bc1bd3a:Iron Bastion/Bosses/Sector 2:Bosses-S2
+6c0fe1bb-943c-5a72-a6d0-8f28a4566e97:Iron Bastion/Bosses/Sector 3:Bosses-S3
+0b91dd49-75d5-5610-bca4-eacf4db4073e:Iron Bastion/Scenery/Sector 1:Scenery-S1
+57649865-1cb6-53aa-b858-8c06433a43ed:Iron Bastion/Scenery/Sector 2:Scenery-S2
+df86233b-6a3b-53a6-a960-e3efe310d969:Iron Bastion/Scenery/Sector 3:Scenery-S3

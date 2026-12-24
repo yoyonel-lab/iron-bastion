@@ -99,24 +99,81 @@ export function extractGlbMeshMap(gltfScene) {
   return map;
 }
 
+/** Resolves a deterministic Studio target name without mutating `mesh.name` (zero topology baseline drift). */
+export function resolveEntityMeshTargetName(mesh, prefix, index) {
+  const explicit = mesh?.userData?.ibTargetName;
+  if (typeof explicit === 'string' && explicit.length > 0) return explicit;
+  if (mesh?.name?.startsWith(prefix)) return mesh.name;
+  return `${prefix}m${String(index).padStart(2, '0')}`;
+}
+
 function collectPrefixedChildren(children, prefix, pushTarget) {
   for (const child of children) {
     if (child?.isMesh && child.name?.startsWith(prefix)) pushTarget(child.name, child);
   }
 }
 
-function collectSceneryTargets(sceneryList, sceneryKind, prefix, pushTarget) {
+function collectRootMeshes(root, prefix, pushTarget, { namedOnly = false } = {}) {
+  if (!root?.traverse) return;
+  let idx = 0;
+  root.traverse((obj) => {
+    const m = /** @type {any} */ (obj);
+    if (!m.isMesh || !m.geometry) return;
+    if (namedOnly && !m.name?.startsWith(prefix)) return;
+    pushTarget(resolveEntityMeshTargetName(m, prefix, idx), m);
+    idx += 1;
+  });
+}
+
+function collectEnemyTargets(api, enemyKind, prefix, pushTarget) {
+  const pool = api?.arenas?.enemyPools?.[enemyKind];
+  if (pool) {
+    if (pool.slots?.length === 0 && typeof pool.hydrate === 'function') pool.hydrate();
+    for (const slot of pool.slots || []) collectRootMeshes(slot?.mesh, prefix, pushTarget);
+    return;
+  }
+  if (!Array.isArray(api?.enemies)) return;
+  for (const slot of api.enemies) {
+    if (slot?.kind === enemyKind) collectRootMeshes(slot.mesh, prefix, pushTarget);
+  }
+}
+
+function collectInstancedSceneryBatches(sceneryList, sceneryKind, prefix, pushTarget) {
+  const batches = sceneryList?.lodSys?.batches;
+  if (!Array.isArray(batches)) return false;
+  let foundInstanced = false;
+  for (const batch of batches) {
+    if (!batch?.slots?.some((s) => s?.kind === sceneryKind)) continue;
+    if (batch.mode === 'instanced') foundInstanced = true;
+    const parts = batch.parts || [];
+    for (let i = 0; i < parts.length; i++) {
+      const inst = parts[i]?.inst;
+      if (inst?.isMesh) pushTarget(resolveEntityMeshTargetName(inst, prefix, i), inst);
+    }
+  }
+  return foundInstanced;
+}
+
+function collectSceneryTargets(sceneryList, sceneryKind, prefix, pushTarget, namedOnly = false) {
+  const hasInstanced = collectInstancedSceneryBatches(sceneryList, sceneryKind, prefix, pushTarget);
+  if (hasInstanced) return;
   for (const slot of sceneryList) {
     if (slot?.kind !== sceneryKind || !slot.mesh?.traverse) continue;
-    slot.mesh.traverse((obj) => {
-      if (obj?.isMesh && obj.name?.startsWith(prefix)) pushTarget(obj.name, obj);
-    });
+    collectRootMeshes(slot.mesh, prefix, pushTarget, { namedOnly });
+  }
+}
+
+function collectRingPoolTargets(api, prefix, pushTarget) {
+  const rp = api?.arenas?.ringPools;
+  if (!rp) return;
+  for (const pool of [rp.standard, rp.upgrade]) {
+    for (const slot of pool?.slots || []) collectRootMeshes(slot?.mesh, prefix, pushTarget);
   }
 }
 
 /**
- * Collects live Three.js target meshes in the running scene for a registered Studio entity ID.
- * Driven declaratively by `STUDIO_ENTITY_SPECS` (extensible to Phase 1+ multi-entity catalogs).
+ * Collects live Three.js target meshes (`Mesh` & `InstancedMesh`) in the running scene for any
+ * of the 31 registered Studio entities (`ships`, `enemies`, `bosses`, `scenery`).
  *
  * @param {any} api `window.__IRON_BASTION__` debug API handle.
  * @param {string} entityId Registered entity identifier.
@@ -126,7 +183,7 @@ export function collectEntityMeshTargets(api, entityId) {
   /** @type {Map<string, THREE.Mesh[]>} */
   const targets = new Map();
   if (!isAllowedStudioEntityId(entityId)) return targets;
-  const spec = STUDIO_ENTITY_SPECS[entityId];
+  const spec = /** @type {any} */ (STUDIO_ENTITY_SPECS[entityId]);
   const pushTarget = (name, mesh) => {
     if (!name || !mesh?.isMesh) return;
     let list = targets.get(name);
@@ -136,10 +193,24 @@ export function collectEntityMeshTargets(api, entityId) {
 
   if (spec.category === 'ships' && api?.arwing?.rollSpinPivot) {
     collectPrefixedChildren(api.arwing.rollSpinPivot.children, spec.meshPrefix, pushTarget);
-    return targets;
-  }
-  if (spec.category === 'scenery' && 'sceneryKind' in spec && Array.isArray(api?.sceneryList)) {
-    collectSceneryTargets(api.sceneryList, spec.sceneryKind, spec.meshPrefix, pushTarget);
+  } else if (spec.category === 'enemies' && spec.enemyKind) {
+    collectEnemyTargets(api, spec.enemyKind, spec.meshPrefix, pushTarget);
+  } else if (spec.category === 'bosses' && spec.bossKey) {
+    const boss = api?.[spec.bossKey];
+    collectRootMeshes(boss?.root || boss, spec.meshPrefix, pushTarget);
+  } else if (spec.category === 'scenery') {
+    if (spec.ringPool) collectRingPoolTargets(api, spec.meshPrefix, pushTarget);
+    else if (spec.sceneryProp && spec.sceneryListKey) {
+      collectRootMeshes(api?.[spec.sceneryListKey]?.[spec.sceneryProp], spec.meshPrefix, pushTarget);
+    } else if (spec.sceneryKind && Array.isArray(api?.[spec.sceneryListKey || 'sceneryList'])) {
+      collectSceneryTargets(
+        api[spec.sceneryListKey || 'sceneryList'],
+        spec.sceneryKind,
+        spec.meshPrefix,
+        pushTarget,
+        Boolean(spec.namedOnly)
+      );
+    }
   }
   return targets;
 }

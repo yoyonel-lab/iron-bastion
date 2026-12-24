@@ -322,6 +322,8 @@ export function createSceneryLodSystem(worldPropsGroup) {
       if (!(/** @type {THREE.Mesh} */ (child).isMesh)) return;
       const mesh = /** @type {THREE.Mesh} */ (child);
       const inst = new THREE.InstancedMesh(mesh.geometry, mesh.material, capacity);
+      inst.name = mesh.name;
+      if (mesh.userData?.ibTargetName) inst.userData.ibTargetName = mesh.userData.ibTargetName;
       copyAoUserData(inst, mesh);
       inst.count = 0;
       inst.visible = false;
