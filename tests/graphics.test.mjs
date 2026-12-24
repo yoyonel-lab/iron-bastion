@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { assertSameRef, assertNotSameRef } from './helpers/assertSameRef.mjs';
 import { SUN_DIR } from '../src/core/math.js';
+import { KawaseBloomPass } from '../src/graphics/kawaseBloom.js';
+import { PROC_TEX_SPECS } from '../src/graphics/proceduralTextureSpecs.js';
 import {
   buildTextures,
   applyTextureAnisotropy,
@@ -1502,4 +1504,23 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
     globalThis.Image = prevImage;
     THREE.TextureLoader.prototype.load = prevLoad;
   }
+});
+
+test('foliageNormalMap repeat=2 parity and KawaseBloomPass threshold setter sync', () => {
+  const foliageSpec = PROC_TEX_SPECS.find((s) => s.key === 'foliageNormalMap');
+  assert.ok(foliageSpec);
+  assert.equal(foliageSpec.repeat, 2);
+
+  const textures = buildTextures({ deferSector3: false });
+  assert.ok(textures.foliageNormalMap);
+  assert.equal(textures.foliageNormalMap.repeat.x, 2);
+  assert.equal(textures.foliageNormalMap.repeat.y, 2);
+
+  const bloomPass = new KawaseBloomPass(800, 600, 0.64, 1.05);
+  assert.equal(bloomPass.threshold, 1.05);
+  assert.equal(bloomPass.down1Mat.uniforms.uThreshold.value, 1.05);
+  bloomPass.threshold = 0.75;
+  assert.equal(bloomPass.threshold, 0.75);
+  assert.equal(bloomPass.down1Mat.uniforms.uThreshold.value, 0.75);
+  bloomPass.dispose();
 });

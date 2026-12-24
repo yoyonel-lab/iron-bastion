@@ -309,3 +309,38 @@ test('14. Real game reference cross-check', () => {
   assert.equal(res.genus, 0);
   assert.ok(res.signedVolume > 1000);
 });
+
+test('15. computeCreasedNormals indexed geometry and boss tepui rock compliance', () => {
+  const box = new THREE.BoxGeometry(2, 2, 2);
+  assert.ok(box.index !== null);
+  const creased = computeCreasedNormals(box, 32);
+  assert.equal(creased, box);
+  assert.equal(creased.index, null);
+  assert.equal(creased.groups.length, 6);
+  const normals = creased.attributes.normal;
+  assert.ok(normals);
+  for (let i = 0; i < normals.count; i++) {
+    const [nx, ny, nz] = [normals.getX(i), normals.getY(i), normals.getZ(i)];
+    assert.ok(Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz));
+    assert.ok(Math.abs(Math.hypot(nx, ny, nz) - 1) < 1e-4);
+    // 90° cube creases stay hard-faceted (axis-aligned normals)
+    assert.ok(Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) > 0.999);
+  }
+  box.dispose();
+
+  const geos = buildBossTepuiRockGeos();
+  const mainGeo = geos.mainGeo;
+  assert.equal(mainGeo.index, null);
+  const mainNormals = mainGeo.attributes.normal;
+  assert.ok(mainNormals);
+  for (let i = 0; i < mainNormals.count; i++) {
+    const [nx, ny, nz] = [mainNormals.getX(i), mainNormals.getY(i), mainNormals.getZ(i)];
+    assert.ok(Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nz));
+    assert.ok(Math.abs(Math.hypot(nx, ny, nz) - 1) < 1e-4);
+  }
+  const topRes = analyzeMeshTopology(mainGeo);
+  assert.equal(topRes.boundaryEdges, 0);
+  assert.equal(topRes.nonManifoldEdges, 0);
+  geos.mainGeo.dispose();
+  geos.detailGeo.dispose();
+});

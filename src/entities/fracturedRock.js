@@ -255,13 +255,27 @@ function writeCreasedVertexNormal(outN, vi, fx, fy, fz, cosLimit, faceN, faceW, 
 }
 
 /**
- * Recomputes area-weighted creased vertex normals on a non-indexed triangle soup `BufferGeometry`.
- * Faces within `creaseDeg` degrees are smoothed; sharper edges remain hard-faceted.
- * @param {THREE.BufferGeometry} geo Non-indexed geometry (mutated in place).
+ * Recomputes area-weighted creased vertex normals on a triangle soup `BufferGeometry`.
+ * If the geometry has an index (`geo.index`), it is unpacked in-place into a non-indexed
+ * geometry while preserving attributes and groups. Faces within `creaseDeg` degrees are smoothed;
+ * sharper edges remain hard-faceted.
+ * @param {THREE.BufferGeometry} geo Geometry (mutated in place, indexed geometries are unpacked in-place).
  * @param {number} [creaseDeg=32] Maximum dihedral angle (deg) smoothed across shared vertices.
  * @returns {THREE.BufferGeometry}
  */
 export function computeCreasedNormals(geo, creaseDeg = DEFAULT_CREASE_DEG) {
+  if (geo.index) {
+    const unpacked = geo.toNonIndexed();
+    geo.setIndex(null);
+    for (const name of Object.keys(unpacked.attributes)) {
+      geo.setAttribute(name, unpacked.attributes[name]);
+    }
+    if (unpacked.groups.length) {
+      geo.clearGroups();
+      for (const grp of unpacked.groups) geo.addGroup(grp.start, grp.count, grp.materialIndex);
+    }
+    unpacked.dispose();
+  }
   const pos = geo.attributes.position;
   const vCount = pos.count;
   const triCount = Math.floor(vCount / 3);

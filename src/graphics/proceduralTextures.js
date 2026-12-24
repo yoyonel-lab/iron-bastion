@@ -126,7 +126,7 @@ function buildFoliageMaps(sz, fbm6_3) {
     },
     2,
     3.0,
-    1,
+    2,
     mkAoOpts(2, 6, 4.0, 0.18)
   );
   return {

@@ -6,7 +6,7 @@ const KAWASE_MIP1_DIV = 4;
 const KAWASE_MIP2_DIV = 8;
 const KAWASE_DEFAULT_STRENGTH = 0.64;
 const KAWASE_DEFAULT_THRESHOLD = 1.05;
-const KAWASE_WIDE_WEIGHT = 1.15;
+const KAWASE_WIDE_WEIGHT = 1.15; // Weights wide 1/8 additive halo relative to core 1/4 (1.0), distinct from global KAWASE_BLOOM_GAIN in postfx.js
 
 const KAWASE_VERT = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
 const KAWASE_DOWN1_FRAG = `uniform sampler2D tDiffuse;uniform vec2 uSrcTexelSize,uViewportUvScale,uMaxSrcUv;uniform float uThreshold;varying vec2 vUv;
@@ -60,7 +60,7 @@ export class KawaseBloomPass extends Pass {
   constructor(width, height, strength = KAWASE_DEFAULT_STRENGTH, threshold = KAWASE_DEFAULT_THRESHOLD) {
     super();
     this.strength = strength;
-    this.threshold = threshold;
+    this._threshold = threshold;
     this.needsSwap = this.renderToScreen = false;
     const [w1, h1, w2, h2] = [
       mipDim(width, KAWASE_MIP1_DIV),
@@ -78,7 +78,7 @@ export class KawaseBloomPass extends Pass {
         uSrcTexelSize: { value: new THREE.Vector2(iw, ih) },
         uViewportUvScale: { value: new THREE.Vector2(1, 1) },
         uMaxSrcUv: { value: new THREE.Vector2(1 - 0.5 * iw, 1 - 0.5 * ih) },
-        uThreshold: { value: threshold },
+        uThreshold: { value: this._threshold },
       },
       'kawase-bloom-down1-v1',
       { blending: THREE.NoBlending }
@@ -135,6 +135,20 @@ export class KawaseBloomPass extends Pass {
     if (this.mip2.width !== w2 || this.mip2.height !== h2) this.mip2.setSize(w2, h2);
     this.down2Mat.uniforms.uTexelSize.value.set(1 / w1, 1 / h1);
     this.upMat.uniforms.uTexelSize.value.set(1 / w2, 1 / h2);
+  }
+
+  /**
+   * Soft HDR bright-pass knee threshold in linear luminance units (synced to `down1Mat.uniforms.uThreshold`).
+   * @returns {number}
+   */
+  get threshold() {
+    return this._threshold;
+  }
+
+  /** @param {number} v */
+  set threshold(v) {
+    this._threshold = v;
+    if (this.down1Mat) this.down1Mat.uniforms.uThreshold.value = v;
   }
 
   /**
