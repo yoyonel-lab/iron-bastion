@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.43.0] - 2026-12-24
+
+### Features
+
+- **studio**: Blender 5.3.0 Phase 2 — Level Editor 3D, JSON-First SSOT & S4+ (#228) (#247) (`c132763`)
 ## [0.42.1] - 2026-12-24
 
 ### Refactoring
