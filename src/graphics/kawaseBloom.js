@@ -6,7 +6,7 @@ const KAWASE_MIP1_DIV = 4;
 const KAWASE_MIP2_DIV = 8;
 const KAWASE_DEFAULT_STRENGTH = 0.64;
 const KAWASE_DEFAULT_THRESHOLD = 1.05;
-const KAWASE_WIDE_WEIGHT = 1.15;
+const KAWASE_WIDE_WEIGHT = 1.15; // Weights wide 1/8 additive halo relative to core 1/4 (1.0), distinct from global KAWASE_BLOOM_GAIN in postfx.js
 
 const KAWASE_VERT = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
 const KAWASE_DOWN1_FRAG = `uniform sampler2D tDiffuse;uniform vec2 uSrcTexelSize,uViewportUvScale,uMaxSrcUv;uniform float uThreshold;varying vec2 vUv;
@@ -18,6 +18,12 @@ const KAWASE_UP_FRAG = `uniform sampler2D tDiffuse;uniform vec2 uTexelSize;unifo
 void main(){vec2 h=uTexelSize*1.25;gl_FragColor=vec4(((texture2D(tDiffuse,vUv+vec2(-h.x*2.0,0.0)).rgb+texture2D(tDiffuse,vUv+vec2(-h.x,h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(0.0,h.y*2.0)).rgb+texture2D(tDiffuse,vUv+vec2(h.x,h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(h.x*2.0,0.0)).rgb+texture2D(tDiffuse,vUv+vec2(h.x,-h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(0.0,-h.y*2.0)).rgb+texture2D(tDiffuse,vUv+vec2(-h.x,-h.y)).rgb*2.0)/12.0)*uWideWeight,1.0);}`;
 
 const mipDim = (v, div) => Math.max(2, Math.floor(v / div));
+function validateThreshold(v) {
+  if (!Number.isFinite(v) || v < 0) {
+    throw new RangeError(`Threshold must be a finite number >= 0, got ${v}`);
+  }
+  return v;
+}
 const createBloomRT = (w, h) =>
   new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
@@ -56,11 +62,12 @@ export class KawaseBloomPass extends Pass {
    * @param {number} height - Allocated render height in px.
    * @param {number} [strength=0.64] - Bloom intensity multiplier exposed to downstream composite.
    * @param {number} [threshold=1.05] - Soft HDR bright-pass knee threshold in linear luminance units.
+   * @throws {RangeError} If threshold is not a finite number >= 0.
    */
   constructor(width, height, strength = KAWASE_DEFAULT_STRENGTH, threshold = KAWASE_DEFAULT_THRESHOLD) {
     super();
     this.strength = strength;
-    this.threshold = threshold;
+    this._threshold = validateThreshold(threshold);
     this.needsSwap = this.renderToScreen = false;
     const [w1, h1, w2, h2] = [
       mipDim(width, KAWASE_MIP1_DIV),
@@ -78,7 +85,7 @@ export class KawaseBloomPass extends Pass {
         uSrcTexelSize: { value: new THREE.Vector2(iw, ih) },
         uViewportUvScale: { value: new THREE.Vector2(1, 1) },
         uMaxSrcUv: { value: new THREE.Vector2(1 - 0.5 * iw, 1 - 0.5 * ih) },
-        uThreshold: { value: threshold },
+        uThreshold: { value: this._threshold },
       },
       'kawase-bloom-down1-v1',
       { blending: THREE.NoBlending }
@@ -135,6 +142,24 @@ export class KawaseBloomPass extends Pass {
     if (this.mip2.width !== w2 || this.mip2.height !== h2) this.mip2.setSize(w2, h2);
     this.down2Mat.uniforms.uTexelSize.value.set(1 / w1, 1 / h1);
     this.upMat.uniforms.uTexelSize.value.set(1 / w2, 1 / h2);
+  }
+
+  /**
+   * Soft HDR bright-pass knee threshold in linear luminance units (synced to `down1Mat.uniforms.uThreshold`).
+   * @returns {number}
+   */
+  get threshold() {
+    return this._threshold;
+  }
+
+  /**
+   * @param {number} v
+   * @throws {RangeError} If threshold is not a finite number >= 0.
+   */
+  set threshold(v) {
+    const next = validateThreshold(v);
+    this._threshold = next;
+    if (this.down1Mat) this.down1Mat.uniforms.uThreshold.value = next;
   }
 
   /**

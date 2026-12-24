@@ -101,13 +101,13 @@ const MIST_FRAG = `uniform sampler2D uFoamTex;uniform vec3 uFogColor;uniform flo
 ${STATIC_SHADOW_FRAG_PARS}
 void main(){if(vAlpha<=0.008)discard;vec4 d=texture2D(uFoamTex,vUv*2.35+vec2(vSeed,vSeed*0.618)),f=texture2D(uFoamTex,vUv*4.8-vec2(vSeed*0.7,vSeed*1.3));vec2 w=(vUv-0.5)*2.0+(vec2(d.r,d.g)-0.5)*0.78;float r=clamp(1.0-dot(w,w),0.0,1.0),alpha=clamp(r*smoothstep(0.22,0.84,r*0.62+d.g*0.42+f.r*0.46)*(0.45+0.55*smoothstep(0.16,0.72,d.r*0.55+f.g*0.55))*vAlpha*1.55,0.0,0.88);if(alpha<=0.014)discard;vec3 col=mix(mix(vec3(0.42,0.74,0.88),vec3(0.46,0.78,0.76),vTint),vec3(1.16,1.24,1.30),smoothstep(0.10,0.76,vUv.y*0.58+d.r*0.45+f.r*0.25));${VFX_SHADOW_FOG_TAIL}}`;
 
-const SPLASH_COL_VERT = `attribute vec4 aSplashMeta;attribute vec2 aSheetMeta;uniform float uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix;varying vec2 vUv;varying float vLife,vSeed,vHorizonDist;varying vec3 vWorldPos;
+const SPLASH_COL_VERT = `attribute vec4 aSplashMeta;attribute vec2 aSheetMeta;attribute float aSplashBiome;uniform float uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix;varying vec2 vUv;varying float vLife,vSeed,vBiome,vHorizonDist;varying vec3 vWorldPos;
 ${WATER_SWELL_GLSL}
-void main(){vUv=uv;float wS=aSplashMeta.y,hS=aSplashMeta.z,iS=aSplashMeta.w,u=clamp((aSplashMeta.x-aSheetMeta.y*0.35)/max(0.25,1.0-aSheetMeta.y*0.35),0.0,1.0),gD=pow(max(0.0,(u-0.22)/0.78),1.65),hM=max(0.04,sin(min(u/0.26,1.0)*1.5707963)*(1.0-gD*0.78))*hS,sM=(0.65+pow(u,0.58)*0.55)*wS,cy=cos(iS*6.2831853),sy=sin(iS*6.2831853);vSeed=fract(iS+aSheetMeta.x);vLife=u;vec2 rXZ=vec2(position.x*cy-position.z*sy,position.x*sy+position.z*cy);vec4 wp=modelMatrix*instanceMatrix*vec4(rXZ.x*sM,max(0.0,position.y*hM-gD*uv.y*uv.y*0.34*hS),rXZ.y*sM,1.0);vec3 bp=(modelMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0)).xyz;if(bp.y<7.0)wp.y+=evalWaterSwellHeight(bp.x,bp.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight);vWorldPos=wp.xyz;vec4 mv=viewMatrix*wp;vHorizonDist=length(mv.xyz);gl_Position=projectionMatrix*mv;}`;
+void main(){vUv=uv;vBiome=aSplashBiome;float wS=aSplashMeta.y,hS=aSplashMeta.z,iS=aSplashMeta.w,u=clamp((aSplashMeta.x-aSheetMeta.y*0.35)/max(0.25,1.0-aSheetMeta.y*0.35),0.0,1.0),gD=pow(max(0.0,(u-0.22)/0.78),1.65),hM=max(0.04,sin(min(u/0.26,1.0)*1.5707963)*(1.0-gD*0.78))*hS,sM=(0.65+pow(u,0.58)*0.55)*wS,cy=cos(iS*6.2831853),sy=sin(iS*6.2831853);vSeed=fract(iS+aSheetMeta.x);vLife=u;vec2 rXZ=vec2(position.x*cy-position.z*sy,position.x*sy+position.z*cy);vec4 wp=modelMatrix*instanceMatrix*vec4(rXZ.x*sM,max(0.0,position.y*hM-gD*uv.y*uv.y*0.34*hS),rXZ.y*sM,1.0);vec3 bp=(modelMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0)).xyz;if(bp.y<7.0)wp.y+=evalWaterSwellHeight(bp.x,bp.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight);vWorldPos=wp.xyz;vec4 mv=viewMatrix*wp;vHorizonDist=length(mv.xyz);gl_Position=projectionMatrix*mv;}`;
 
-const SPLASH_COL_FRAG = `uniform float uTime,uBiomeMix,uFogNear,uFogFar;uniform sampler2D uFoamTex;uniform vec3 uFogColor;varying vec2 vUv;varying float vLife,vSeed,vHorizonDist;varying vec3 vWorldPos;
+const SPLASH_COL_FRAG = `uniform float uTime,uFogNear,uFogFar;uniform sampler2D uFoamTex;uniform vec3 uFogColor;varying vec2 vUv;varying float vLife,vSeed,vBiome,vHorizonDist;varying vec3 vWorldPos;
 ${STATIC_SHADOW_FRAG_PARS}
-void main(){if(vLife<=0.004||vLife>=0.995)discard;float u=vUv.x,v=vUv.y;vec4 sM=texture2D(uFoamTex,vec2(u*1.45+vSeed*3.1,v*0.55-vLife*1.25)),sA=texture2D(uFoamTex,vec2(u*2.9+vSeed*2.3,v*0.82-vLife*1.75-uTime*0.35)),sB=texture2D(uFoamTex,vec2(u*5.6-vSeed*1.7,v*1.45-vLife*2.45)),dr=texture2D(uFoamTex,vec2(u*8.2+vSeed*4.1,v*5.8-vLife*3.2));float hL=0.40+(sM.g*0.55+sA.g*0.45)*0.58-vLife*0.26,jB=smoothstep(0.18,0.70,sA.g*0.62+sB.g*0.48)*smoothstep(0.24,0.72,sM.g*0.65+sA.r*0.48-v*0.24)*(1.0-v*0.26),fS=smoothstep(0.30,0.78,sB.r*0.65+dr.r*0.55)*(0.45+0.55*v),tD=smoothstep(0.54,0.84,dr.r*dr.g*2.2)*smoothstep(0.22,0.86,v)*(1.0-smoothstep(0.90,1.0,v)),alpha=clamp(clamp((jB*1.05+fS*0.76)*(1.0-smoothstep(hL-0.32,hL,v))+tD*0.92,0.0,1.0)*smoothstep(0.02,0.28,u)*(1.0-smoothstep(0.72,0.98,u))*smoothstep(0.0,0.09,v)*smoothstep(0.0,0.06,vLife)*(1.0-smoothstep(0.42,1.0,vLife))*1.52,0.0,0.95);if(alpha<=0.018)discard;float fL=clamp(v*0.58+fS*0.52+sA.r*0.35+tD*0.5,0.0,1.0);vec3 col=mix(mix(mix(vec3(0.07,0.42,0.56),vec3(0.09,0.52,0.48),uBiomeMix),mix(vec3(0.46,0.80,0.90),vec3(0.52,0.84,0.82),uBiomeMix),smoothstep(0.08,0.42,fL)),vec3(1.18,1.25,1.30),smoothstep(0.34,0.78,fL));${VFX_SHADOW_FOG_TAIL}}`;
+void main(){if(vLife<=0.004||vLife>=0.995)discard;float u=vUv.x,v=vUv.y;vec4 sM=texture2D(uFoamTex,vec2(u*1.45+vSeed*3.1,v*0.55-vLife*1.25)),sA=texture2D(uFoamTex,vec2(u*2.9+vSeed*2.3,v*0.82-vLife*1.75-uTime*0.35)),sB=texture2D(uFoamTex,vec2(u*5.6-vSeed*1.7,v*1.45-vLife*2.45)),dr=texture2D(uFoamTex,vec2(u*8.2+vSeed*4.1,v*5.8-vLife*3.2));float hL=0.40+(sM.g*0.55+sA.g*0.45)*0.58-vLife*0.26,jB=smoothstep(0.18,0.70,sA.g*0.62+sB.g*0.48)*smoothstep(0.24,0.72,sM.g*0.65+sA.r*0.48-v*0.24)*(1.0-v*0.26),fS=smoothstep(0.30,0.78,sB.r*0.65+dr.r*0.55)*(0.45+0.55*v),tD=smoothstep(0.54,0.84,dr.r*dr.g*2.2)*smoothstep(0.22,0.86,v)*(1.0-smoothstep(0.90,1.0,v)),alpha=clamp(clamp((jB*1.05+fS*0.76)*(1.0-smoothstep(hL-0.32,hL,v))+tD*0.92,0.0,1.0)*smoothstep(0.02,0.28,u)*(1.0-smoothstep(0.72,0.98,u))*smoothstep(0.0,0.09,v)*smoothstep(0.0,0.06,vLife)*(1.0-smoothstep(0.42,1.0,vLife))*1.52,0.0,0.95);if(alpha<=0.018)discard;float fL=clamp(v*0.58+fS*0.52+sA.r*0.35+tD*0.5,0.0,1.0);vec3 col=mix(mix(mix(vec3(0.07,0.42,0.56),vec3(0.09,0.52,0.48),vBiome),mix(vec3(0.46,0.80,0.90),vec3(0.52,0.84,0.82),vBiome),smoothstep(0.08,0.42,fL)),vec3(1.18,1.25,1.30),smoothstep(0.34,0.78,fL));${VFX_SHADOW_FOG_TAIL}}`;
 
 const SPLASH_RING_VERT = `attribute vec4 aRingMeta;uniform float uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix;varying vec2 vUv;varying float vLife,vSeed,vBiome,vHorizonDist;varying vec3 vWorldPos;
 ${WATER_SWELL_GLSL}
@@ -215,11 +215,11 @@ function sharedSwellUniforms(foamTex, extra = {}) {
 /**
  * Updates active instance count, visibility, and partial `DynamicDrawUsage` GPU upload ranges (zero-GC).
  *
- * @param {{ inst: THREE.InstancedMesh, attr: THREE.InstancedBufferAttribute }} layer - Instanced VFX layer handle.
+ * @param {{ inst: THREE.InstancedMesh, attr: THREE.InstancedBufferAttribute, biomeAttr?: THREE.InstancedBufferAttribute | null }} layer - Instanced VFX layer handle.
  * @param {number} count - Active instance count for the current frame.
  * @returns {void}
  */
-export function uploadInstancedMeta({ inst, attr }, count) {
+export function uploadInstancedMeta({ inst, attr, biomeAttr = null }, count) {
   inst.count = count;
   inst.visible = count > 0;
   if (count <= 0) return;
@@ -229,6 +229,11 @@ export function uploadInstancedMeta({ inst, attr }, count) {
   attr.clearUpdateRanges?.();
   attr.addUpdateRange?.(0, count * 4);
   attr.needsUpdate = true;
+  if (biomeAttr) {
+    biomeAttr.clearUpdateRanges?.();
+    biomeAttr.addUpdateRange?.(0, count);
+    biomeAttr.needsUpdate = true;
+  }
 }
 
 /**
@@ -241,8 +246,7 @@ export function uploadInstancedMeta({ inst, attr }, count) {
  *   wakeUniforms: Record<string, { value: any }>,
  *   enemyWake: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
  *   mist: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
- *   splashBiomeUniform: { value: number },
- *   splashCol: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
+ *   splashCol: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute, biomeArr: Float32Array, biomeAttr: THREE.InstancedBufferAttribute },
  *   splashRing: { inst: THREE.InstancedMesh, arr: Float32Array, attr: THREE.InstancedBufferAttribute },
  * }} Allocated water VFX mesh handles and instance buffers.
  */
@@ -294,20 +298,20 @@ export function createWaterVfxMeshes(scene, foamTex) {
     ),
     MIST_RENDER_ORDER
   );
-  const splashBiomeUniform = { value: 0 };
-  const splashCol = makeInstLayer(
+  const splashColBase = makeInstLayer(
     scene,
     buildSplashColumnGeometry(2, 5),
     'aSplashMeta',
     MAX_SPLASH_SLOTS,
-    makeWaterVfxMat(
-      sharedSwellUniforms(foamTex, { uBiomeMix: splashBiomeUniform }),
-      SPLASH_COL_VERT,
-      SPLASH_COL_FRAG,
-      'water-splash-col-v2'
-    ),
+    makeWaterVfxMat(sharedSwellUniforms(foamTex), SPLASH_COL_VERT, SPLASH_COL_FRAG, 'water-splash-col-v3'),
     SPLASH_COL_RENDER_ORDER
   );
+  const biomeArr = new Float32Array(MAX_SPLASH_SLOTS);
+  const biomeAttr = new THREE.InstancedBufferAttribute(biomeArr, 1);
+  biomeAttr.setUsage(THREE.DynamicDrawUsage);
+  splashColBase.inst.geometry.setAttribute('aSplashBiome', biomeAttr);
+  const splashCol = { ...splashColBase, biomeArr, biomeAttr };
+
   const splashRing = makeInstLayer(
     scene,
     createRadialCollarGeometry(0.02, 1.0, 24, 1),
@@ -318,5 +322,5 @@ export function createWaterVfxMeshes(scene, foamTex) {
     }),
     SPLASH_RING_RENDER_ORDER
   );
-  return { wakeMesh, wakeUniforms, enemyWake, mist, splashBiomeUniform, splashCol, splashRing };
+  return { wakeMesh, wakeUniforms, enemyWake, mist, splashCol, splashRing };
 }

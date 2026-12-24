@@ -183,7 +183,7 @@ export const PROC_TEX_SPECS = Object.freeze([
     encoding: 'lossless',
     srgb: false,
     flipY: false,
-    repeat: 1,
+    repeat: 2,
   }),
   Object.freeze({
     key: 'foliageOrmhMap',

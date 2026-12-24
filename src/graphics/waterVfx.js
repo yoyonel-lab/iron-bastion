@@ -62,8 +62,7 @@ const smoothProx = (alt, maxA = MAX_WAKE_ALTITUDE_M, peakA = PEAK_WAKE_ALTITUDE_
  */
 export function createWaterVfx(scene, textures, settings = null) {
   const foamTex = textures?.oceanFoamMap || textures?.oceanNormalMap || null;
-  const { wakeMesh, wakeUniforms, enemyWake, mist, splashBiomeUniform, splashCol, splashRing } =
-    createWaterVfxMeshes(scene, foamTex);
+  const { wakeMesh, wakeUniforms, enemyWake, mist, splashCol, splashRing } = createWaterVfxMeshes(scene, foamTex);
 
   const mistSlots = Array.from({ length: MAX_MIST_SLOTS }, () => ({
     active: false,
@@ -187,7 +186,6 @@ export function createWaterVfx(scene, textures, settings = null) {
   ) {
     const wSc = clamp(widthScale || 1.5, 0.35, 18.0);
     const hSc = clamp(heightScale || wSc * 1.4, 0.65, 26.0);
-    splashBiomeUniform.value = biomeMix;
     const s = splashSlots[splashCursor];
     splashCursor = (splashCursor + 1) % MAX_SPLASH_SLOTS;
     s.active = true;
@@ -327,6 +325,7 @@ export function createWaterVfx(scene, textures, settings = null) {
         splashCol.arr[off + 1] = s.widthScale;
         splashCol.arr[off + 2] = s.heightScale;
         splashCol.arr[off + 3] = s.seed;
+        splashCol.biomeArr[colCount] = s.biome;
         colCount++;
       }
       splashRing.inst.setMatrixAt(ringCount, _dummyMat);
@@ -454,7 +453,6 @@ export function createWaterVfx(scene, textures, settings = null) {
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);
     const speedProf = computeWakeSpeedProfile(forwardSpeed);
     const parts = state.shipDamage?.parts || null;
-    splashBiomeUniform.value = state.biomeMix || 0;
 
     computeWingTipWorld(arwing, parts, -1, _tipL);
     computeWingTipWorld(arwing, parts, 1, _tipR);

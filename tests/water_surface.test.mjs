@@ -1174,3 +1174,43 @@ test('applyInterpolatedTransforms applies visual Gerstner buoyancy to S1/S2 raft
   applyInterpolatedTransforms(makeArgs(3, 0, 1, piranha));
   assert.equal(piranha.mesh.position.y, 0.8);
 });
+
+test('waterVfx dual concurrent splashes preserve biomeMix without intra-sector ramping divergence', () => {
+  const scene = new THREE.Scene();
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  arwing.shipRoot.position.set(0, 14, 0);
+  const state = {
+    level: 1,
+    biomeMix: 0.15,
+    jungleMix: 0,
+    worldSpeed: 72,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR },
+    shipDamage: null,
+  };
+
+  vfx.spawnSplash(0, 0, -10, 1.5, 2.0, 0.15, 0);
+  vfx.spawnSplash(2, 0, -12, 1.5, 2.0, 0.85, 0);
+
+  // Update with state.biomeMix = 0.55 (different from individual splash biomeMixes)
+  state.biomeMix = 0.55;
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 0 });
+
+  const splashCol = vfx.splashColInst.geometry.attributes.aSplashBiome;
+  const splashRing = vfx.splashRingInst.geometry.attributes.aRingMeta;
+
+  assert.ok(splashCol);
+  assert.ok(splashRing);
+
+  assert.ok(Math.abs(splashCol.getX(0) - 0.15) < 1e-4);
+  assert.ok(Math.abs(splashCol.getX(1) - 0.85) < 1e-4);
+
+  assert.ok(Math.abs(splashRing.getW(0) - 0.15) < 1e-4);
+  assert.ok(Math.abs(splashRing.getW(1) - 0.85) < 1e-4);
+});
