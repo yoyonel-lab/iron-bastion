@@ -2,6 +2,7 @@
 import { FIXED_DT, lerp } from '../core/math.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { getSessionCaps } from '../core/sessionFsm.js';
+import { MS_PER_SEC } from '../core/time.js';
 import {
   applyInterpolatedTransforms,
   restoreBossIngressVisuals,
@@ -19,8 +20,6 @@ const FPS_CAP_EPSILON_MS = 1.5;
 const MAX_STEP_DT_SEC = 0.05;
 /** Maximum real-time delta fed into the fixed-step simulation accumulator (s). */
 const MAX_ACCUMULATOR_DT_SEC = 0.1;
-/** Milliseconds per second conversion factor. */
-const MS_PER_SEC = 1000;
 /** Fallback smoke brightness factor when `settings.smokeBrightness` is unset. */
 const DEFAULT_SMOKE_BRIGHTNESS = 0.4;
 const noop = () => {};

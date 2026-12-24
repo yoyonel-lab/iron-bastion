@@ -4,6 +4,7 @@ import { auditTransitionLedger } from '../core/transitionContract.js';
 import { SESSION_STATE, getSessionCaps } from '../core/sessionFsm.js';
 import { isCoarsePointer } from '../core/device.js';
 import { createPerfAccumulator, summarizeBootMetrics } from '../core/telemetryHistogram.js';
+import { MS_PER_SEC } from '../core/time.js';
 import {
   parseBrowserInfo,
   parsePlatformInfo,
@@ -22,8 +23,6 @@ const DEFAULT_BOOT_DELAY_MS = 1800;
 const MAX_PLAYING_FRAME_DT_MS = 1000;
 /** Bytes per mebibyte conversion divisor for JS heap reporting. */
 const BYTES_PER_MIB = 1048576;
-/** Milliseconds per second conversion factor. */
-const MS_PER_SEC = 1000;
 /** Maximum length stored for `errors.lastError` (chars). */
 const MAX_ERROR_MSG_LEN = 160;
 /** Minimum short-edge screen dimension classifying a coarse-pointer device as `'tablet'` (px). */

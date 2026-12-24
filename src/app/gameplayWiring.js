@@ -33,7 +33,7 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
     refs.uiShell?.attachReplayBar?.(null);
   };
   const sessionFsm = createSessionFsm({
-    state: /** @type {any} */ (state),
+    state,
     initial: SESSION_STATE.TITLE_IDLE,
     onExit: (from, to) => {
       if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT)

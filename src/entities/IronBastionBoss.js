@@ -37,11 +37,11 @@ import {
  * }} IronBastionMaterials
  */
 
-const BOSS_INIT_Z = -58;
+const IB_INIT_Z = -58;
 const BOSS_INIT_YAW_DEG = 22;
-const SHIELD_GEN_MAX_HP = 100;
-const BARBETTE_MAX_HP = 75;
-const CORE_MAX_HP = 260;
+const IB_SHIELD_GEN_MAX_HP = 100;
+const IB_BARBETTE_MAX_HP = 75;
+const IB_CORE_MAX_HP = 260;
 
 /** @type {Vec3Tuple[]} */
 const GEN_POSITIONS = [
@@ -105,7 +105,7 @@ const FRESNEL_F = /* glsl */ `
  */
 export function createIronBastionBoss(m) {
   const root = Object.assign(
-    addGroup(null, [0, 0, BOSS_INIT_Z], [0, THREE.MathUtils.degToRad(BOSS_INIT_YAW_DEG), 0]),
+    addGroup(null, [0, 0, IB_INIT_Z], [0, THREE.MathUtils.degToRad(BOSS_INIT_YAW_DEG), 0]),
     {
       visible: false,
     }
@@ -156,7 +156,7 @@ export function createIronBastionBoss(m) {
     const dome = addPart(group, domeGeo, fresnelDomeMat, [0, 0.85, 0]);
     dome.renderOrder = RENDER_ORDER.ADDITIVE_ENERGY_FX;
     freezeStaticMatrices(group, [rotor]);
-    return { id, group, rotor, dome, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP, alive: true };
+    return { id, group, rotor, dome, hp: IB_SHIELD_GEN_MAX_HP, maxHp: IB_SHIELD_GEN_MAX_HP, alive: true };
   });
 
   const [turGeo, singleBar, muzGeo, muzMat] = [
@@ -187,7 +187,7 @@ export function createIronBastionBoss(m) {
       muzzle,
       recoil: 0,
       fireCooldown: 1.4 + id * 0.55,
-      hp: BARBETTE_MAX_HP,
+      hp: IB_BARBETTE_MAX_HP,
       alive: true,
     };
   });
@@ -232,8 +232,8 @@ export function createIronBastionBoss(m) {
     shutterL,
     shutterR,
     subPhase: 'A',
-    coreHp: CORE_MAX_HP,
-    coreMaxHp: CORE_MAX_HP,
+    coreHp: IB_CORE_MAX_HP,
+    coreMaxHp: IB_CORE_MAX_HP,
     coreFireTimer: 1.5,
     sinkTimer: 0,
     autoHitboxes: BOSS_AUTO_HITBOXES.ironBastion,

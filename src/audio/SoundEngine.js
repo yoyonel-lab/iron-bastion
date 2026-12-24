@@ -1,4 +1,4 @@
-// @ts-nocheck -- Dynamic Object.defineProperties mixins trigger 19 TS2339; tracked in #219.
+// @ts-check
 /** Procedural Web Audio API synthesizer + FluidR3_GM IBSF orchestral sampler. */
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { BGM_SCORE_KEYS, loadMidiScore, readMidiScoreSyncNode } from './bgmRegistry.js';
@@ -34,6 +34,7 @@ import { BGM_SEQUENCER_METHODS } from './bgmSequencer.js';
 /** @typedef {import('./audioSynthPrimitives.js').FilterTuple} FilterTuple */
 /** @typedef {import('./audioSynthPrimitives.js').PrebakedAudioSpec} PrebakedAudioSpec */
 /** @typedef {import('./audioSynthPrimitives.js').RampSpec} RampSpec */
+/** @typedef {import('./audioSynthPrimitives.js').SoundEngineContext} SoundEngineContext */
 
 const PERIODIC_WAVE_HARMONICS = 24;
 const DEFAULT_SAMPLE_RATE = 48000;
@@ -54,7 +55,7 @@ export class SoundEngine {
    */
   constructor(settings) {
     this.settings = settings;
-    this._resetContextClocksAndNodes();
+    /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this))._resetContextClocksAndNodes();
     for (const k of INIT_NULLS) this[k] = null;
     for (const k of INIT_ZEROS) this[k] = 0;
     for (const k of INIT_FALSE) this[k] = false;
@@ -81,12 +82,15 @@ export class SoundEngine {
     this._scorePromises = {};
     for (const k of BGM_SCORE_KEYS) {
       const sync = k === 'phase1' || k === 'level3' || k === 'boss3' ? readMidiScoreSyncNode(k) : null;
-      this[SCORE_KEY_PROP[k]] = this._makeScoreState(sync || EMPTY_BGM_SCORE);
+      this[SCORE_KEY_PROP[k]] = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this))._makeScoreState(
+        sync || EMPTY_BGM_SCORE
+      );
       this._scoreLoaded[k] = Boolean(sync);
       this._scorePromises[k] = null;
     }
-    this.bgmTracks = this.phase1State.trackMix;
-    if (!this._scoreLoaded.phase1) this.ensurePhase1Score();
+    this.bgmTracks = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this)).phase1State.trackMix;
+    if (!this._scoreLoaded.phase1)
+      /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this)).ensurePhase1Score();
     this._bgmLogical = {
       trackKey: null,
       level: 1,
@@ -100,6 +104,7 @@ export class SoundEngine {
       xfadeDurSec: 0,
     };
   }
+  /** @this {SoundEngineContext} */
   _buildPeriodicWaves() {
     if (!this.ctx.createPeriodicWave) return;
     this.waves = Object.fromEntries(
@@ -111,12 +116,14 @@ export class SoundEngine {
       })
     );
   }
+  /** @this {SoundEngineContext} */
   _resolveReverbDurationSec() {
     if (!isCoarsePointer(globalThis.window))
       return isGeckoEngine(globalThis.window) ? REVERB_DUR_CONSERVATIVE_SEC : REVERB_DUR_DESKTOP_SEC;
     return this.settings?.preset === 'PERFORMANCE' ? REVERB_DUR_MOBILE_PERF_SEC : REVERB_DUR_CONSERVATIVE_SEC;
   }
   /**
+   * @this {SoundEngineContext}
    * @param {FilterTuple | null} filt
    * @param {number} t
    * @returns {BiquadFilterNode | null}
@@ -132,6 +139,7 @@ export class SoundEngine {
   }
   /**
    * Schedule a procedural oscillator voice with optional custom `@wave`, filter tuple, and end-disconnect nodes.
+   * @this {SoundEngineContext}
    * @param {AudioNode} dest Destination node.
    * @param {number} t Start time in `AudioContext` seconds.
    * @param {number} dur Duration in seconds.
@@ -159,6 +167,7 @@ export class SoundEngine {
   }
   /**
    * Shorthand to schedule a BGM-tracked oscillator voice without filter or custom disconnect targets.
+   * @this {SoundEngineContext}
    * @param {AudioNode} dest Destination node.
    * @param {number} t Start time in `AudioContext` seconds.
    * @param {number} dur Duration in seconds.
@@ -172,6 +181,7 @@ export class SoundEngine {
   }
   /**
    * Schedule a buffer-noise voice with optional filter, playback rate, BGM tracking, and random buffer offset.
+   * @this {SoundEngineContext}
    * @param {AudioNode} dest Destination node.
    * @param {number} t Start time in `AudioContext` seconds.
    * @param {number} dur Duration in seconds.
@@ -205,7 +215,9 @@ export class SoundEngine {
     return {
       sr,
       noiseDurSec: mob ? 1 : 2,
-      irSec: mob ? 0 : this._resolveReverbDurationSec(),
+      irSec: mob
+        ? 0
+        : /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this))._resolveReverbDurationSec(),
       noise: null,
       crackle: null,
       snareMain: null,
@@ -221,7 +233,8 @@ export class SoundEngine {
    * @param {number} [sr=48000] Target sample rate in Hz.
    */
   prewarmBuffers(sr = DEFAULT_SAMPLE_RATE) {
-    if (this._prebaked?.sr === sr && this._prebaked.complete) return;
+    const self = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this));
+    if (self._prebaked?.sr === sr && self._prebaked.complete) return;
     const p = this._makePrebakedSpec(sr);
     p.noise = synthesizeNoiseData(sr, p.noiseDurSec);
     p.crackle = synthesizeCrackleData(sr);
@@ -230,7 +243,7 @@ export class SoundEngine {
     p.lasers = synthesizeLaserVariantsData(sr);
     p.irChannels = p.irSec > 0 ? synthesizeReverbIrChannels(sr, p.irSec) : null;
     p.complete = true;
-    this._prebaked = p;
+    self._prebaked = p;
   }
   /**
    * @param {number} sr
@@ -260,10 +273,11 @@ export class SoundEngine {
    * @returns {Promise<boolean>} `true` if prewarm completed, `false` if already ready or aborted by `init()`.
    */
   async prewarmBuffersAsync(sr = DEFAULT_SAMPLE_RATE, { yieldMs = 16, irChunkSamples = 16384 } = {}) {
-    if (this.ctx || (this._prebaked?.sr === sr && this._prebaked.complete)) return false;
-    const pre = (this._prebaked = this._makePrebakedSpec(sr));
+    const self = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this));
+    if (self.ctx || (self._prebaked?.sr === sr && self._prebaked.complete)) return false;
+    const pre = (self._prebaked = this._makePrebakedSpec(sr));
     const pause = () => new Promise((r) => setTimeout(r, yieldMs));
-    const aborted = () => Boolean(this.ctx) || this._prebaked !== pre;
+    const aborted = () => Boolean(self.ctx) || self._prebaked !== pre;
     for (const step of [
       () => (pre.noise = synthesizeNoiseData(sr, pre.noiseDurSec)),
       () => (pre.crackle = synthesizeCrackleData(sr)),
@@ -289,7 +303,7 @@ for (const mixin of [AUDIO_GRAPH_METHODS, SFX_BANK_METHODS, BGM_VOICES_METHODS, 
   Object.defineProperties(SoundEngine.prototype, Object.getOwnPropertyDescriptors(mixin));
 }
 for (const name of Object.keys(SFX_PATCHES)) {
-  SoundEngine.prototype[name] = function () {
+  SoundEngine.prototype[name] = /** @this {SoundEngineContext} */ function () {
     this._runPatch(name);
   };
 }

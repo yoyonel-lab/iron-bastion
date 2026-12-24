@@ -38,10 +38,10 @@ import {
  * }} CanyonGoliathMaterials
  */
 
-const BOSS_INIT_Z = -60;
-const SHIELD_GEN_MAX_HP = 120;
-const BARBETTE_MAX_HP = 90;
-const CORE_MAX_HP = 280;
+const GOLIATH_INIT_Z = -60;
+const GOLIATH_SHIELD_GEN_MAX_HP = 120;
+const GOLIATH_BARBETTE_MAX_HP = 90;
+const GOLIATH_CORE_MAX_HP = 280;
 
 /** @type {Array<[number, number]>} */
 const POD_COORDS = [
@@ -126,7 +126,7 @@ function createArmPod(domeMat, sh, x, y) {
   freezeStaticMatrices(rotor);
   const dome = addPart(g, sh.domeGeo, domeMat, [0, 0, -2]);
   freezeStaticMatrices(g, [rotor, dome]);
-  return { group: g, rotor, dome, alive: true, hp: SHIELD_GEN_MAX_HP, maxHp: SHIELD_GEN_MAX_HP };
+  return { group: g, rotor, dome, alive: true, hp: GOLIATH_SHIELD_GEN_MAX_HP, maxHp: GOLIATH_SHIELD_GEN_MAX_HP };
 }
 
 function createBarbetteTurret(m, sh, x, y) {
@@ -138,7 +138,15 @@ function createBarbetteTurret(m, sh, x, y) {
     visible: false,
   });
   freezeStaticMatrices(barrelPivot, [muzzle]);
-  return { group: bGroup, barrelPivot, muzzle, alive: true, hp: BARBETTE_MAX_HP, fireCooldown: 1.4, recoil: 0 };
+  return {
+    group: bGroup,
+    barrelPivot,
+    muzzle,
+    alive: true,
+    hp: GOLIATH_BARBETTE_MAX_HP,
+    fireCooldown: 1.4,
+    recoil: 0,
+  };
 }
 
 /**
@@ -151,7 +159,7 @@ export function createCanyonGoliathBoss(m) {
   const deckMat = m.goliathDeckMat || m.darkDeckMat;
   const yellowMat = m.goliathYellowMat || m.yellowModuleMat;
 
-  const root = Object.assign(addGroup(null, [0, 0, BOSS_INIT_Z]), { visible: false });
+  const root = Object.assign(addGroup(null, [0, 0, GOLIATH_INIT_Z]), { visible: false });
   const carrierHull = addGroup(root, [0, 9.8, 0]);
   const hullRig = freezeOne(addGroup(carrierHull, undefined, [0, Math.PI, 0]));
 
@@ -272,8 +280,8 @@ export function createCanyonGoliathBoss(m) {
     beamOrigin: new THREE.Vector3(),
     beamTarget: new THREE.Vector3(),
     subPhase: 'A',
-    coreHp: CORE_MAX_HP,
-    coreMaxHp: CORE_MAX_HP,
+    coreHp: GOLIATH_CORE_MAX_HP,
+    coreMaxHp: GOLIATH_CORE_MAX_HP,
     coreFireTimer: 0,
     sinkTimer: 0,
     autoHitboxes: BOSS_AUTO_HITBOXES.canyonGoliath,
