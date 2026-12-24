@@ -148,6 +148,8 @@ export function createGpuResourceManager() {
       scopedDisposables.delete(sc);
     }
     purgeScope(staticRts, sc);
+    purgeScope(rtProviders, sc);
+    purgeScope(passScenes, sc);
     purgeScope(sharedMaterials, sc);
     disposedScopes.add(sc);
     return count;
@@ -212,7 +214,18 @@ export function createGpuResourceManager() {
       })),
     disposeScope: (scope) => {
       let count = 0;
-      for (const sc of scope === 'all' ? [...scopedDisposables.keys()] : [scope]) count += disposeSingleScope(sc);
+      const targetScopes =
+        scope === 'all'
+          ? (() => {
+              const u = new Set(scopedDisposables.keys());
+              for (const e of staticRts.values()) if (e.scope) u.add(e.scope);
+              for (const e of sharedMaterials.values()) if (e.scope) u.add(e.scope);
+              for (const e of rtProviders.values()) if (e.scope) u.add(e.scope);
+              for (const e of passScenes.values()) if (e.scope) u.add(e.scope);
+              return [...u];
+            })()
+          : [scope];
+      for (const sc of targetScopes) count += disposeSingleScope(sc);
       return count;
     },
     getSnapshot: () => {

@@ -632,6 +632,7 @@ test('createDebugApi delegates cleanly to appController, settingsStore, and opti
       toggleSt4dDebug: (f) => calls.push(['st4d', f]),
       toggleAnalysis: (f) => calls.push(['an', f]),
       toggleGiInspector: (f) => calls.push(['giPanel', f]),
+      toggleShadowInspector: (f) => calls.push(['shadowInspector', f]),
       getAnalysisSnapshot: () => ({ snap: 1 }),
     },
     getLoopRef: () => ({
@@ -660,6 +661,9 @@ test('createDebugApi delegates cleanly to appController, settingsStore, and opti
   api.toggleSt4dDebug(true);
   api.toggleAnalysisOverlay(true);
   api.toggleGiInspector(true);
+  assert.deepEqual(calls.pop(), ['giPanel', true]);
+  api.toggleShadowInspector(false);
+  assert.deepEqual(calls.pop(), ['shadowInspector', false]);
   assert.deepEqual(api.getAnalysisSnapshot(), { snap: 1 });
   api.setAoDebug(true);
   assert.deepEqual(api.getAoStats(), { ao: 1 });

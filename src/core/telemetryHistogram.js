@@ -16,7 +16,7 @@ const BUCKET_HI_MS = Object.freeze([...FRAME_BUCKET_EDGES_MS, 300]);
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 const dtToFps = (ms) => (ms > 0.5 ? r1(1000 / ms) : 0);
-const isValidMs = (v) => v >= 0 && v < MAX_FRAME_DT_MS;
+const isValidMs = (v) => v >= 0 && v <= MAX_FRAME_DT_MS;
 
 /**
  * Maps a frame delta time in milliseconds to its 0-based histogram bucket index in `[0, FRAME_BUCKET_COUNT - 1]`.

@@ -582,9 +582,13 @@ export function createReplayCloudClient(cfg = {}) {
       return h ? base64ToBytes(h.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES) : null;
     },
     removePendingOutbox: (id) => {
-      if (!id) return;
-      removeEntry(id);
-      emitSync(readOutbox(storage).length ? 'queued' : 'idle');
+      if (!id) return false;
+      const queue = readOutbox(storage);
+      const next = queue.filter((it) => it.runId !== id);
+      if (next.length === queue.length) return false;
+      writeOutbox(storage, next);
+      emitSync(next.length ? 'queued' : 'idle');
+      return true;
     },
     listMyReplays,
     downloadReplay,

@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
+import { estimateTextureBytes } from './vramEstimate.js';
 import { createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
 
 const WATER_SHADOW_MAX_RETRIES = 3;
@@ -253,19 +254,7 @@ export function createWaterSoftShadowManager({
   };
 
   function calcTexBytes(slot) {
-    const tex = slot?.tex;
-    if (!tex) return 0;
-    if (Array.isArray(tex.mipmaps) && tex.mipmaps.length > 0) {
-      let total = 0;
-      for (const mip of tex.mipmaps) {
-        total += mip?.data?.byteLength || (mip?.width || 0) * (mip?.height || 0);
-      }
-      if (total > 0) return total;
-    }
-    const img = tex.image;
-    const w = img?.width || img?.naturalWidth || 0;
-    const h = img?.height || img?.naturalHeight || 0;
-    return w > 0 && h > 0 ? w * h : 0;
+    return estimateTextureBytes(slot?.tex);
   }
 
   let waterWeight = 1;

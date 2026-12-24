@@ -50,7 +50,7 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
     checkpointAsync: async (args) => ({ checkpointed: args }),
     flushPendingSync: (opts) => {
       calls.push(['flushPendingSync', opts]);
-      return true;
+      return 1;
     },
     flushOutbox: async (opts) => ({ ok: true, opts }),
     listMyReplays: async (opts) => ({ rows: [], opts }),
@@ -85,8 +85,8 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   // Pre-load pagehide writes queue and trigger lazy load without dropping payload (OR-merging keepalive flag)
   assert.equal(lazy.enqueueSync({ id: 1 }), true);
   assert.deepEqual(lazy.getSyncState(), { status: 'queued', pending: 1 });
-  assert.equal(lazy.flushPendingSync({ keepalive: true }), true);
-  assert.equal(lazy.flushPendingSync({ keepalive: false }), true);
+  assert.equal(lazy.flushPendingSync({ keepalive: true }), 1);
+  assert.equal(lazy.flushPendingSync({ keepalive: false }), 1);
 
   // First async call loads once and flushes deferred noteBootReady + queued enqueueSync + flushPendingSync(keepalive:true)
   assert.deepEqual(await lazy.flushOutbox({ reason: 'test' }), { ok: true, opts: { reason: 'test' } });
@@ -110,7 +110,7 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   assert.equal(lazy.removePendingOutbox('r1'), true);
   assert.equal(lazy.enqueueSync({ id: 2 }), true);
   assert.deepEqual(await lazy.checkpointAsync({ id: 3 }), { checkpointed: { id: 3 } });
-  assert.equal(lazy.flushPendingSync(), true);
+  assert.equal(lazy.flushPendingSync(), 1);
   assert.deepEqual(await lazy.listMyReplays({ limit: 5 }), { rows: [], opts: { limit: 5 } });
   assert.deepEqual(await lazy.scheduleRunUpload('rec'), { scheduled: 'rec' });
   assert.deepEqual(await lazy.uploadNow('rec'), { uploaded: 'rec' });
@@ -124,6 +124,52 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   for (const key of Object.keys(fakeClient)) {
     assert.equal(typeof lazy[key], 'function', `createLazyReplayCloud missing API key: ${key}`);
   }
+});
+
+test('regression: symmetric return types for removePendingOutbox (boolean) and flushPendingSync (number) before and after lazy load', async () => {
+  const { createReplayCloudClient } = await import('../src/app/replayCloud.js');
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const realClient = createReplayCloudClient({ storage, fetchFn: null, win: null, apiBase: '' });
+  assert.equal(realClient.removePendingOutbox(''), false);
+  assert.equal(realClient.removePendingOutbox('missing'), false);
+  assert.equal(typeof realClient.flushPendingSync(), 'number');
+  assert.equal(realClient.flushPendingSync(), 0);
+  realClient.dispose();
+
+  const fakeClient = {
+    removePendingOutbox: (id) => Boolean(id === 'r1'),
+    flushPendingSync: (opts) => (opts?.keepalive ? 2 : 1),
+  };
+  const lazy = createLazyReplayCloud(
+    {},
+    {
+      loadModule: async () => ({ createReplayCloudClient: () => fakeClient }),
+    }
+  );
+
+  // Before load: removePendingOutbox returns false, flushPendingSync returns number of queuedSyncs (0 initially)
+  assert.equal(typeof lazy.removePendingOutbox('r1'), 'boolean');
+  assert.equal(lazy.removePendingOutbox('r1'), false);
+  assert.equal(typeof lazy.flushPendingSync(), 'number');
+  assert.equal(lazy.flushPendingSync(), 0);
+
+  // Queue item before load (even when fakeClient omits enqueueSync, drain must not loop infinitely)
+  lazy.enqueueSync({ runId: 'r1', bytesB64: 'abc' });
+  assert.equal(lazy.flushPendingSync({ keepalive: true }), 1);
+
+  // After lazy load: delegate to real client
+  await lazy.ensureLoaded();
+  assert.equal(lazy.removePendingOutbox('r1'), true);
+  assert.equal(lazy.removePendingOutbox('missing'), false);
+  assert.equal(typeof lazy.removePendingOutbox('r1'), 'boolean');
+  assert.equal(lazy.flushPendingSync({ keepalive: true }), 2);
+  assert.equal(lazy.flushPendingSync({ keepalive: false }), 1);
+  assert.equal(typeof lazy.flushPendingSync(), 'number');
 });
 
 test('createLazyReplaySessionActions loads session + recorder once and delegates 100% of API', async () => {

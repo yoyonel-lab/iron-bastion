@@ -12,6 +12,7 @@ import {
   projectBoxCornersLight,
 } from '../src/core/shadowFrustumObb.js';
 import { buildTextures } from '../src/graphics/textures.js';
+import { estimateRenderTargetBytes } from '../src/graphics/vramEstimate.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { createWaterReflectionSystem } from '../src/graphics/waterReflections.js';
 import { createWaterPenetrationSystem } from '../src/graphics/waterPenetration.js';
@@ -317,6 +318,14 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   assert.ok(!sys.getStats().heroFocusActive || sys.getStats().heroFocusFade < 1);
   assert.ok(sys.getStats().lastBakeTriangles > 0);
   assert.ok(sys.getStats().vramKB > 0);
+  const dbgSh = sys.getDebugState();
+  const expectedShadowKB =
+    Math.round(
+      (estimateRenderTargetBytes(dbgSh.renderTarget).total +
+        estimateRenderTargetBytes(dbgSh.boss?.renderTarget).total) /
+        1024
+    ) + (sys.getStats().waterSoftShadow?.vramKB || 0);
+  assert.equal(sys.getStats().vramKB, expectedShadowKB);
   assert.equal(sys.update({ state, boss: boss1 }), false);
   assert.equal(sys.getStats().frameDrawCalls, 0);
   state.bossApproachActive = false;

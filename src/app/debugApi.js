@@ -83,6 +83,7 @@ const CTL_FWDS = [
   ['toggleSt4dDebug', 'toggleSt4dDebug'],
   ['toggleAnalysisOverlay', 'toggleAnalysis'],
   ['toggleGiInspector', 'toggleGiInspector'],
+  ['toggleShadowInspector', 'toggleShadowInspector'],
 ];
 
 /**
