@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { assertSameRef, assertNotSameRef } from './helpers/assertSameRef.mjs';
 import { SUN_DIR } from '../src/core/math.js';
 import { KawaseBloomPass } from '../src/graphics/kawaseBloom.js';
+import { loadPrebakedProceduralTextures } from '../src/graphics/proceduralTexturePrebake.js';
 import { PROC_TEX_SPECS } from '../src/graphics/proceduralTextureSpecs.js';
 import {
   buildTextures,
@@ -65,6 +68,10 @@ function makeMockRenderer() {
     capabilities: { isWebGL2: true, maxTextureSize: 4096 },
     extensions: { has: () => true, get: () => ({}) },
     state: { buffers: { depth: { setMask() {} }, color: { setMask() {} } } },
+    getContext: () => ({ getExtension: () => null }),
+    getPixelRatio: () => 1,
+    setPixelRatio() {},
+    setSize() {},
     getRenderTarget: () => null,
     setRenderTarget() {},
     getActiveCubeFace: () => 0,
@@ -1395,6 +1402,16 @@ test('TBDR_MOBILE syncAnisotropy switches PBR maps 1x <-> 4x dynamically without
     assertSameRef(assets.materials.reliefRockMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.reliefRockDarkMat.map, assets.textures.rockMap);
     assertSameRef(assets.materials.oilRigMat.map, assets.textures.armorMap);
+    assertSameRef(assets.materials.radarBastionMat.map, assets.textures.armorMap);
+    assertSameRef(assets.materials.radarBastionMat.normalMap, assets.textures.armorNormalMap);
+    assertSameRef(assets.materials.radarBastionMat.aoMap, assets.textures.armorRoughMap);
+    assertSameRef(assets.materials.radarBastionMat.roughnessMap, assets.textures.armorRoughMap);
+    assertSameRef(assets.materials.oilRigMat.normalMap, assets.textures.armorNormalMap);
+    assertSameRef(assets.materials.oilRigMat.aoMap, assets.textures.armorRoughMap);
+    assertSameRef(assets.materials.oilRigMat.roughnessMap, assets.textures.armorRoughMap);
+    assertSameRef(assets.materials.canyonBridgeStoneMat.normalMap, assets.textures.armorNormalMap);
+    assertSameRef(assets.materials.canyonBridgeStoneMat.aoMap, assets.textures.armorRoughMap);
+    assertSameRef(assets.materials.canyonBridgeStoneMat.roughnessMap, assets.textures.armorRoughMap);
     let s2Disposed = 0;
     for (const k of ['rockS2AlbedoMap', 'bridgeS2AlbedoMap']) {
       assets.textures[k] = { dispose: () => s2Disposed++ };
@@ -1506,7 +1523,7 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
   }
 });
 
-test('foliageNormalMap repeat=2 parity and KawaseBloomPass threshold setter sync', () => {
+test('foliageNormalMap repeat=2 parity, wave 2 ibtx loading, and KawaseBloomPass threshold validation & postfx sync', async () => {
   const foliageSpec = PROC_TEX_SPECS.find((s) => s.key === 'foliageNormalMap');
   assert.ok(foliageSpec);
   assert.equal(foliageSpec.repeat, 2);
@@ -1515,12 +1532,78 @@ test('foliageNormalMap repeat=2 parity and KawaseBloomPass threshold setter sync
   assert.ok(textures.foliageNormalMap);
   assert.equal(textures.foliageNormalMap.repeat.x, 2);
   assert.equal(textures.foliageNormalMap.repeat.y, 2);
+  assert.ok(textures.foliageHeightMap);
+  assert.equal(textures.foliageHeightMap.repeat.x, 2);
+  assert.equal(textures.foliageHeightMap.repeat.y, 2);
+
+  // Wave 2 prebaked procedural textures loading via loadPrebakedProceduralTextures
+  const w2Path = path.resolve('assets/textures/proc/w2-256.ibtx');
+  if (fs.existsSync(w2Path)) {
+    const w2Buf = fs.readFileSync(w2Path);
+    const w2Res = await loadPrebakedProceduralTextures({
+      size: 256,
+      wave: 2,
+      fetchImpl: async () => ({
+        ok: true,
+        arrayBuffer: async () => w2Buf.buffer.slice(w2Buf.byteOffset, w2Buf.byteOffset + w2Buf.byteLength),
+      }),
+      decodeBitmap: async () => ({ width: 256, height: 256 }),
+    });
+    assert.ok(w2Res);
+    if (w2Res.foliageNormalMap) {
+      assert.equal(w2Res.foliageNormalMap.repeat.x, 2);
+      assert.equal(w2Res.foliageNormalMap.repeat.y, 2);
+    }
+    if (w2Res.foliageHeightMap) {
+      assert.equal(w2Res.foliageHeightMap.repeat.x, 2);
+      assert.equal(w2Res.foliageHeightMap.repeat.y, 2);
+    } else if (w2Res.foliageOrmhMap) {
+      assert.equal(w2Res.foliageOrmhMap.repeat.x, 2);
+      assert.equal(w2Res.foliageOrmhMap.repeat.y, 2);
+    }
+  }
 
   const bloomPass = new KawaseBloomPass(800, 600, 0.64, 1.05);
   assert.equal(bloomPass.threshold, 1.05);
   assert.equal(bloomPass.down1Mat.uniforms.uThreshold.value, 1.05);
+
+  bloomPass.threshold = 0;
+  assert.equal(bloomPass.threshold, 0);
+
+  for (const badVal of [NaN, Infinity, -0.1]) {
+    assert.throws(() => new KawaseBloomPass(800, 600, 0.64, badVal), RangeError);
+    assert.throws(() => {
+      bloomPass.threshold = badVal;
+    }, RangeError);
+  }
+
   bloomPass.threshold = 0.75;
   assert.equal(bloomPass.threshold, 0.75);
   assert.equal(bloomPass.down1Mat.uniforms.uThreshold.value, 0.75);
+
+  // Test createPostFX integration with kawase mode
+  const renderer = makeMockRenderer();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500);
+  const postFx = createPostFX({
+    renderer,
+    scene,
+    camera,
+    settings: {
+      bloomMode: 'kawase',
+      bloomStr: 0.64,
+      exposure: 1.0,
+      grain: 0,
+      ca: 0,
+      fxaa: 0,
+    },
+  });
+  const kawasePass = postFx.getBloomPass();
+  assert.ok(kawasePass);
+  kawasePass.threshold = 1.25;
+  assert.equal(kawasePass.threshold, 1.25);
+  assert.equal(kawasePass.down1Mat.uniforms.uThreshold.value, 1.25);
+
   bloomPass.dispose();
+  postFx.disposeComposerPasses?.();
 });

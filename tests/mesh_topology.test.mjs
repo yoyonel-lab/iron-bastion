@@ -312,11 +312,22 @@ test('14. Real game reference cross-check', () => {
 
 test('15. computeCreasedNormals indexed geometry and boss tepui rock compliance', () => {
   const box = new THREE.BoxGeometry(2, 2, 2);
+  box.computeBoundingBox();
+  box.computeBoundingSphere();
   assert.ok(box.index !== null);
   const creased = computeCreasedNormals(box, 32);
   assert.equal(creased, box);
   assert.equal(creased.index, null);
   assert.equal(creased.groups.length, 6);
+  for (let idx = 0; idx < creased.groups.length; idx++) {
+    const g = creased.groups[idx];
+    assert.equal(g.start, idx * 6);
+    assert.equal(g.count, 6);
+    assert.equal(g.materialIndex, idx);
+  }
+  assert.ok(creased.boundingBox !== null);
+  assert.ok(creased.boundingSphere !== null);
+
   const normals = creased.attributes.normal;
   assert.ok(normals);
   for (let i = 0; i < normals.count; i++) {
@@ -327,6 +338,19 @@ test('15. computeCreasedNormals indexed geometry and boss tepui rock compliance'
     assert.ok(Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) > 0.999);
   }
   box.dispose();
+
+  // Test indexed geometry with morphAttributes.position and morphTargetsRelative
+  const morphBox = new THREE.BoxGeometry(1, 1, 1);
+  const morphAttr = new THREE.BufferAttribute(new Float32Array(morphBox.attributes.position.count * 3), 3);
+  morphBox.morphAttributes.position = [morphAttr];
+  morphBox.morphTargetsRelative = true;
+  assert.ok(morphBox.index !== null);
+  const creasedMorph = computeCreasedNormals(morphBox, 32);
+  assert.equal(creasedMorph.index, null);
+  assert.ok(creasedMorph.morphAttributes.position);
+  assert.equal(creasedMorph.morphAttributes.position[0].count, creasedMorph.attributes.position.count);
+  assert.equal(creasedMorph.morphTargetsRelative, true);
+  morphBox.dispose();
 
   const geos = buildBossTepuiRockGeos();
   const mainGeo = geos.mainGeo;

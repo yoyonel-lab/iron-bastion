@@ -254,28 +254,37 @@ function writeCreasedVertexNormal(outN, vi, fx, fy, fz, cosLimit, faceN, faceW, 
   outN[vi * 3 + 2] = sz / nLen;
 }
 
+function unpackIndexedGeometryInPlace(geo) {
+  const unpacked = geo.toNonIndexed();
+  geo.setIndex(null);
+  for (const name of Object.keys(unpacked.attributes)) {
+    geo.setAttribute(name, unpacked.attributes[name]);
+  }
+  if (unpacked.groups.length) {
+    geo.clearGroups();
+    for (const grp of unpacked.groups) geo.addGroup(grp.start, grp.count, grp.materialIndex);
+  }
+  const morphKeys = Object.keys(unpacked.morphAttributes);
+  if (morphKeys.length) {
+    geo.morphAttributes = {};
+    for (const name of morphKeys) geo.morphAttributes[name] = unpacked.morphAttributes[name];
+    geo.morphTargetsRelative = unpacked.morphTargetsRelative;
+  }
+  unpacked.dispose();
+}
+
 /**
  * Recomputes area-weighted creased vertex normals on a triangle soup `BufferGeometry`.
  * If the geometry has an index (`geo.index`), it is unpacked in-place into a non-indexed
- * geometry while preserving attributes and groups. Faces within `creaseDeg` degrees are smoothed;
+ * geometry while preserving attributes, groups, and morph attributes. Pre-upload only (before first GPU upload)
+ * with in-place unpacking of attributes, groups, and morphAttributes. Faces within `creaseDeg` degrees are smoothed;
  * sharper edges remain hard-faceted.
  * @param {THREE.BufferGeometry} geo Geometry (mutated in place, indexed geometries are unpacked in-place).
  * @param {number} [creaseDeg=32] Maximum dihedral angle (deg) smoothed across shared vertices.
  * @returns {THREE.BufferGeometry}
  */
 export function computeCreasedNormals(geo, creaseDeg = DEFAULT_CREASE_DEG) {
-  if (geo.index) {
-    const unpacked = geo.toNonIndexed();
-    geo.setIndex(null);
-    for (const name of Object.keys(unpacked.attributes)) {
-      geo.setAttribute(name, unpacked.attributes[name]);
-    }
-    if (unpacked.groups.length) {
-      geo.clearGroups();
-      for (const grp of unpacked.groups) geo.addGroup(grp.start, grp.count, grp.materialIndex);
-    }
-    unpacked.dispose();
-  }
+  if (geo.index) unpackIndexedGeometryInPlace(geo);
   const pos = geo.attributes.position;
   const vCount = pos.count;
   const triCount = Math.floor(vCount / 3);

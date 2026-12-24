@@ -18,6 +18,12 @@ const KAWASE_UP_FRAG = `uniform sampler2D tDiffuse;uniform vec2 uTexelSize;unifo
 void main(){vec2 h=uTexelSize*1.25;gl_FragColor=vec4(((texture2D(tDiffuse,vUv+vec2(-h.x*2.0,0.0)).rgb+texture2D(tDiffuse,vUv+vec2(-h.x,h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(0.0,h.y*2.0)).rgb+texture2D(tDiffuse,vUv+vec2(h.x,h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(h.x*2.0,0.0)).rgb+texture2D(tDiffuse,vUv+vec2(h.x,-h.y)).rgb*2.0+texture2D(tDiffuse,vUv+vec2(0.0,-h.y*2.0)).rgb+texture2D(tDiffuse,vUv+vec2(-h.x,-h.y)).rgb*2.0)/12.0)*uWideWeight,1.0);}`;
 
 const mipDim = (v, div) => Math.max(2, Math.floor(v / div));
+function validateThreshold(v) {
+  if (!Number.isFinite(v) || v < 0) {
+    throw new RangeError(`Threshold must be a finite number >= 0, got ${v}`);
+  }
+  return v;
+}
 const createBloomRT = (w, h) =>
   new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
@@ -56,11 +62,12 @@ export class KawaseBloomPass extends Pass {
    * @param {number} height - Allocated render height in px.
    * @param {number} [strength=0.64] - Bloom intensity multiplier exposed to downstream composite.
    * @param {number} [threshold=1.05] - Soft HDR bright-pass knee threshold in linear luminance units.
+   * @throws {RangeError} If threshold is not a finite number >= 0.
    */
   constructor(width, height, strength = KAWASE_DEFAULT_STRENGTH, threshold = KAWASE_DEFAULT_THRESHOLD) {
     super();
     this.strength = strength;
-    this._threshold = threshold;
+    this._threshold = validateThreshold(threshold);
     this.needsSwap = this.renderToScreen = false;
     const [w1, h1, w2, h2] = [
       mipDim(width, KAWASE_MIP1_DIV),
@@ -145,10 +152,14 @@ export class KawaseBloomPass extends Pass {
     return this._threshold;
   }
 
-  /** @param {number} v */
+  /**
+   * @param {number} v
+   * @throws {RangeError} If threshold is not a finite number >= 0.
+   */
   set threshold(v) {
-    this._threshold = v;
-    if (this.down1Mat) this.down1Mat.uniforms.uThreshold.value = v;
+    const next = validateThreshold(v);
+    this._threshold = next;
+    if (this.down1Mat) this.down1Mat.uniforms.uThreshold.value = next;
   }
 
   /**
