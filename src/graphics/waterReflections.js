@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import { estimateRenderTargetBytes } from './vramEstimate.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import {
   WATER_OPTICS_SPECS,
@@ -170,7 +171,12 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     ];
     bindRTUniforms();
     SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel.value.set(1 / spec.width, 1 / spec.height);
-    stats.vramKB = Math.round((spec.width * spec.height * 6 + midW * midH * 4 + farW * farH * 8) / 1024);
+    stats.vramKB = Math.round(
+      [renderTarget, blurMidRT, blurFarTmpRT, blurFarRT].reduce(
+        (sum, rt) => sum + estimateRenderTargetBytes(rt).total,
+        0
+      ) / 1024
+    );
     needsInitialRender = true;
   }
 

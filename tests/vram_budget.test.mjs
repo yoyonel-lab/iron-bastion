@@ -153,6 +153,66 @@ test('vramAudit accurately estimates Texture, RenderTarget, Geometry bytes and c
   boxGeo.dispose();
 });
 
+test('regression: vramEstimate SSOT parity and gpuResourceManager disposeScope scope unions', async () => {
+  const { createWaterReflectionSystem } = await import('../src/graphics/waterReflections.js');
+  const { createWaterSoftShadowManager } = await import('../src/graphics/waterSoftShadows.js');
+  const tex = new THREE.DataTexture(new Uint8Array(16 * 16 * 4), 16, 16, THREE.RGBAFormat);
+  assert.equal(estimateTextureBytes(tex), 1024);
+  const naturalImgTex = new THREE.Texture({ naturalWidth: 64, naturalHeight: 32 });
+  naturalImgTex.format = THREE.RedFormat;
+  naturalImgTex.generateMipmaps = false;
+  assert.equal(estimateTextureBytes(naturalImgTex), 64 * 32);
+
+  // Parity: waterReflections stats.vramKB matches estimateRenderTargetBytes sum across its 4 planar RTs
+  const refl = createWaterReflectionSystem({
+    renderer: makeMockRenderer(),
+    settings: { ...PRESETS.high },
+    gpuProfile: { tier: 'desktop_high', maxPixelRatio: 2 },
+  });
+  const reflEntries = refl.getRenderTargets();
+  const expectedReflKB = Math.round(
+    reflEntries.reduce((sum, e) => sum + estimateRenderTargetBytes(e.rt).total, 0) / 1024
+  );
+  assert.equal(refl.getStats().vramKB, expectedReflKB);
+  assert.ok(expectedReflKB > 0);
+  refl.dispose();
+
+  // Parity: waterSoftShadows stats.vramKB matches estimateTextureBytes
+  const wsTex = new THREE.DataTexture(new Uint8Array(64 * 128), 64, 128, THREE.RedFormat, THREE.UnsignedByteType);
+  wsTex.generateMipmaps = false;
+  const wsMgr = createWaterSoftShadowManager({ loader: { load: (_u, onOk) => onOk(wsTex) } });
+  wsMgr.setTarget(1, 1, { instant: true });
+  await wsMgr.whenReady();
+  assert.equal(wsMgr.getStats().vramKB, Math.round(estimateTextureBytes(wsTex) / 1024));
+  wsMgr.dispose();
+
+  const rt = new THREE.WebGLRenderTarget(32, 32);
+  const mgr = createGpuResourceManager();
+  mgr.registerRenderTargetProvider('prov1', () => [{ rt, scope: 'sector1' }], { scope: 'sector1' });
+  mgr.registerPassScene('pass1', new THREE.Scene(), { scope: 'sector1' });
+  assert.deepEqual(mgr.getSnapshot().rtProviders, ['prov1']);
+  assert.deepEqual(mgr.getSnapshot().passScenes, ['pass1']);
+
+  // disposeScope('sector1') purges rtProviders and passScenes even with zero scopedDisposables entries
+  assert.equal(mgr.disposeScope('sector1'), 0);
+  assert.deepEqual(mgr.getSnapshot().rtProviders, []);
+  assert.deepEqual(mgr.getSnapshot().passScenes, []);
+  assert.deepEqual(mgr.collectRenderTargets(), []);
+  assert.deepEqual(mgr.collectPassScenes(), []);
+
+  // disposeScope('all') purges provider-only and passScene-only scopes as well as tracked disposables
+  mgr.registerRenderTargetProvider('prov2', () => [{ rt, scope: 'only-prov' }], { scope: 'only-prov' });
+  mgr.registerPassScene('pass2', new THREE.Scene(), { scope: 'only-pass' });
+  mgr.registerRenderTarget('rt1', new THREE.WebGLRenderTarget(16, 16), { scope: 'sector2' });
+  mgr.getOrCreateMaterial('mat1', () => new THREE.MeshBasicMaterial(), { scope: 'sector2' });
+  assert.equal(mgr.disposeScope('all'), 2);
+  assert.deepEqual(mgr.getSnapshot().rtProviders, []);
+  assert.deepEqual(mgr.getSnapshot().passScenes, []);
+  assert.deepEqual(mgr.getSnapshot().staticRenderTargets, []);
+  rt.dispose();
+  tex.dispose();
+});
+
 test('VRAM Governance Lock: real engine passes 0 waste warnings and stays strictly within per-preset VRAM budgets', () => {
   const renderer = makeMockRenderer();
   const scene = new THREE.Scene();
@@ -351,6 +411,12 @@ test('gpuResourceManager centralizes RTs, pass scenes, shared materials, owner t
   const disposedCount = mgr.disposeScope('temp-scope');
   assert.ok(disposedCount >= 2);
   assert.ok(mgr.getSnapshot().disposedScopes.includes('temp-scope'));
+
+  // Test re-registering provider and pass scene clears disposedScopes for that scope
+  mgr.registerRenderTargetProvider('prov2', () => [], { scope: 'temp-scope' });
+  mgr.registerPassScene('pass2', new THREE.Scene(), { scope: 'temp-scope' });
+  assert.equal(mgr.getSnapshot().disposedScopes.includes('temp-scope'), false);
+
   mgr.trackDisposable('extra', { dispose() {} }, { owner: 'extra' });
   assert.equal(mgr.disposeScope('all'), 1);
   heavyGeo.dispose();
@@ -395,4 +461,46 @@ test('stripUnusedBasicAttributes and auditGpuResources detect and strip dead Mes
   sharedGeo.dispose();
   texturedGeo.dispose();
   tex.dispose();
+});
+
+test('vramEstimate independent numeric reference matrix (DepthStencil, MRT, MSAA+depthTexture, manual mipmaps, HTMLImageElement)', () => {
+  // 1. DepthTexture 64x64 UnsignedInt248Type with DepthStencilFormat === 64 * 64 * 4 (16384)
+  const dt = new THREE.DepthTexture(64, 64, THREE.UnsignedInt248Type);
+  dt.format = THREE.DepthStencilFormat;
+  assert.equal(estimateTextureBytes(dt), 16384);
+
+  // 2. WebGLRenderTarget 32x32 count: 2 (MRT), depthBuffer: false === 32 * 32 * 4 * 2 (8192)
+  const rt2 = new THREE.WebGLRenderTarget(32, 32, { count: 2, depthBuffer: false });
+  assert.equal(estimateRenderTargetBytes(rt2).total, 8192);
+
+  // 3. WebGLRenderTarget 32x32 samples: 4, depthBuffer: true, depthTexture UnsignedShortType
+  const rt3 = new THREE.WebGLRenderTarget(32, 32, {
+    samples: 4,
+    depthBuffer: true,
+    depthTexture: new THREE.DepthTexture(32, 32, THREE.UnsignedShortType),
+  });
+  const est3 = estimateRenderTargetBytes(rt3);
+  assert.equal(est3.depth, 10240); // 32 * 32 * 2 * (4 + 1)
+  assert.equal(est3.color, 20480); // 32 * 32 * 4 * (4 + 1)
+
+  // 4. DataTexture explicit mipmaps even with generateMipmaps = true === (4096 + 256 + 16) * 4 (17472)
+  const dtMips = new THREE.DataTexture(new Uint8Array(64 * 64 * 4), 64, 64, THREE.RGBAFormat);
+  dtMips.generateMipmaps = true;
+  dtMips.mipmaps = [
+    { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) },
+    { width: 16, height: 16, data: new Uint8Array(16 * 16 * 4) },
+    { width: 4, height: 4, data: new Uint8Array(4 * 4 * 4) },
+  ];
+  assert.equal(estimateTextureBytes(dtMips), 17472);
+
+  // 5. HTMLImageElement-shaped object prioritizes naturalWidth/naturalHeight over layout width/height
+  const imgTex = new THREE.Texture({ width: 128, height: 64, naturalWidth: 1024, naturalHeight: 512 });
+  imgTex.generateMipmaps = false;
+  assert.equal(estimateTextureBytes(imgTex), 2097152); // 1024 * 512 * 4
+
+  dt.dispose();
+  rt2.dispose();
+  rt3.depthTexture.dispose();
+  rt3.dispose();
+  dtMips.dispose();
 });

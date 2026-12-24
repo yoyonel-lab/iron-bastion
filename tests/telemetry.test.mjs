@@ -206,6 +206,28 @@ test('telemetryHistogram buckets, quantiles, accumulator, and boot summary', () 
   });
 });
 
+test('regression: telemetryHistogram validates MAX_FRAME_DT_MS=5000 inclusive upper bound in recordFrame and isValidMs', () => {
+  const acc = createPerfAccumulator();
+  acc.recordFrame(5000, 5000, 5000, 5000, 5000);
+  let snap = acc.summarize();
+  assert.equal(snap.frames, 1);
+  assert.equal(snap.maxDtMs, 5000);
+  assert.equal(snap.cpuSimMaxMs, 5000);
+  assert.equal(snap.cpuPrepAvgMs, 5000);
+  assert.equal(snap.cpuSubAvgMs, 5000);
+  assert.equal(snap.gpuMaxMs, 5000);
+
+  acc.recordFrame(5000.1, 10, 10, 10, 10);
+  snap = acc.summarize();
+  assert.equal(snap.frames, 1);
+
+  acc.recordFrame(16, 5000.1, 5000.1, 5000.1, 5000.1);
+  snap = acc.summarize();
+  assert.equal(snap.frames, 2);
+  assert.equal(snap.cpuSimMaxMs, 5000);
+  assert.equal(snap.gpuMaxMs, 5000);
+});
+
 test('sanitizeRefTag & shouldEnableTelemetry respect env, webdriver, query flags, and opt-out', () => {
   assert.equal(sanitizeRefTag('alex_42-mob'), 'alex_42-mob');
   assert.equal(sanitizeRefTag('bad tag!'), '');

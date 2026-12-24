@@ -224,6 +224,21 @@ test('createFsmState, forceGameState, and createGameFsm tolerate bare state obje
   assert.equal(s3.weaponsHold, false);
 });
 
+test('regression: forceGameState validates invalid nextState and returnState', () => {
+  const state = {};
+  forceGameState(state, 'INVALID_STATE', { returnState: 'ALSO_INVALID' });
+  assert.equal(state.fsm.current, GAME_STATE.TITLE);
+  assert.equal(state.fsm.returnState, null);
+
+  forceGameState(state, GAME_STATE.PAUSED_PHOTO, { returnState: GAME_STATE.CORRIDOR_PLAY });
+  assert.equal(state.fsm.current, GAME_STATE.PAUSED_PHOTO);
+  assert.equal(state.fsm.returnState, GAME_STATE.CORRIDOR_PLAY);
+
+  forceGameState(state, 'BAD_STATE', { returnState: 'BAD_RETURN' });
+  assert.equal(state.fsm.current, GAME_STATE.TITLE);
+  assert.equal(state.fsm.returnState, null);
+});
+
 function walkJsFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);

@@ -7,6 +7,7 @@
  */
 
 import * as THREE from 'three';
+import { estimateRenderTargetBytes } from './vramEstimate.js';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { createBossShadowPass } from './bossShadows.js';
@@ -274,10 +275,7 @@ export function createStaticShadowSystem(
     basis.zBack.copy(nb.zBack);
     bakedKey = null;
   }
-  const rtBytes = (rt) =>
-    !rt
-      ? 0
-      : rt.width * rt.height * ((rt.texture ? 1 : 0) + (rt.depthTexture?.type === THREE.UnsignedIntType ? 4 : 2));
+  const rtBytes = (rt) => estimateRenderTargetBytes(rt).total;
   function recordBossStats(bRes, bakedNow = false) {
     const bRt = bossPass.getDebugState().renderTarget;
     const mainB = renderTarget && activeSpec.enabled ? rtBytes(renderTarget) : 0;

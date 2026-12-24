@@ -329,12 +329,15 @@ export function syncStateFromFsm(state) {
  * @returns {void}
  */
 export function forceGameState(state, nextState, { activePhase = null, returnState = null } = {}) {
-  state.fsm ||= createFsmState(nextState);
+  const safeNext = Object.hasOwn(STATE_SPEC, nextState) ? nextState : S.TITLE;
+  state.fsm ||= createFsmState(safeNext);
   state.fsm.prev = state.fsm.current;
-  state.fsm.current = nextState;
+  state.fsm.current = safeNext;
   state.fsm.stateTime = 0;
   if (activePhase === 1 || activePhase === 2) state.fsm.activePhase = activePhase;
-  if (returnState !== null) state.fsm.returnState = returnState;
+  if (returnState !== null) {
+    state.fsm.returnState = Object.hasOwn(STATE_SPEC, returnState) ? returnState : null;
+  }
   syncStateFromFsm(state);
 }
 

@@ -148,6 +148,8 @@ export function createGpuResourceManager() {
       scopedDisposables.delete(sc);
     }
     purgeScope(staticRts, sc);
+    purgeScope(rtProviders, sc);
+    purgeScope(passScenes, sc);
     purgeScope(sharedMaterials, sc);
     disposedScopes.add(sc);
     return count;
@@ -167,7 +169,10 @@ export function createGpuResourceManager() {
     },
     unregisterRenderTarget: (id) => staticRts.delete(id),
     registerRenderTargetProvider: (id, getEntries, { owner = id, scope = 'global' } = {}) => {
-      if (id && typeof getEntries === 'function') rtProviders.set(id, { id, owner, scope, getEntries });
+      if (id && typeof getEntries === 'function') {
+        disposedScopes.delete(scope);
+        rtProviders.set(id, { id, owner, scope, getEntries });
+      }
     },
     registerPassScene: (
       id,
@@ -175,6 +180,7 @@ export function createGpuResourceManager() {
       { owner = id, scope = 'global', maxTris = null, allowedAttrs = null } = {}
     ) => {
       if (!id || !sceneOrGetter) return;
+      disposedScopes.delete(scope);
       passScenes.set(id, {
         id,
         owner,
@@ -212,7 +218,18 @@ export function createGpuResourceManager() {
       })),
     disposeScope: (scope) => {
       let count = 0;
-      for (const sc of scope === 'all' ? [...scopedDisposables.keys()] : [scope]) count += disposeSingleScope(sc);
+      const targetScopes =
+        scope === 'all'
+          ? (() => {
+              const u = new Set(scopedDisposables.keys());
+              for (const e of staticRts.values()) if (e.scope) u.add(e.scope);
+              for (const e of sharedMaterials.values()) if (e.scope) u.add(e.scope);
+              for (const e of rtProviders.values()) if (e.scope) u.add(e.scope);
+              for (const e of passScenes.values()) if (e.scope) u.add(e.scope);
+              return [...u];
+            })()
+          : [scope];
+      for (const sc of targetScopes) count += disposeSingleScope(sc);
       return count;
     },
     getSnapshot: () => {
