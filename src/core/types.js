@@ -55,7 +55,7 @@
  * @property {number} [waterShadowStrength]
  * @property {number} [waterReflectionMode]
  * @property {number} [shipReflectionMode]
- * @property {'off' | 'fast' | 'kawase' | 'unreal' | string} [bloomMode]
+ * @property {'off' | 'fast' | 'kawase' | 'unreal'} [bloomMode]
  * @property {number} [bloomStr]
  * @property {number} [bloomDiv]
  * @property {number} [grain]
@@ -145,7 +145,7 @@
  * @property {number} transitionCount
  * @property {FsmHistoryEntry[]} history
  * @property {number} historyHead
- * @property {Record<string, any>} ledger
+ * @property {ReturnType<typeof import('./transitionContract.js').createTransitionLedger>} ledger
  */
 
 /**

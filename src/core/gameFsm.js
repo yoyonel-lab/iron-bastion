@@ -38,20 +38,8 @@ import {
  */
 
 /**
- * @typedef {{ from: string | null, to: string | null, event: string | null, simTime: number }} FsmHistoryEntry
- */
-
-/**
- * @typedef {Object} GameFsmInternalState
- * @property {string} current Current `GAME_STATE` ID.
- * @property {string | null} prev Previous `GAME_STATE` ID.
- * @property {string | null} returnState Saved state to restore on `RESUME_PHOTO`.
- * @property {number} activePhase Current mission phase (`1` or `2`).
- * @property {number} stateTime Elapsed simulation seconds spent in `current`.
- * @property {number} transitionCount Total transitions recorded since creation.
- * @property {FsmHistoryEntry[]} history Pre-allocated 16-slot ring buffer of recent transitions.
- * @property {number} historyHead Next write index into `history`.
- * @property {ReturnType<typeof createTransitionLedger>} ledger Transition contract audit ledger.
+ * @typedef {import('./types.js').FsmHistoryEntry} FsmHistoryEntry
+ * @typedef {import('./types.js').GameFsmState} GameFsmInternalState
  */
 
 const enumObj = (s) => Object.freeze(Object.fromEntries(s.split(' ').map((n) => [n, n])));

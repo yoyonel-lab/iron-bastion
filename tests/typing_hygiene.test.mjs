@@ -7,8 +7,21 @@ import { DEFAULT_KEY_BINDINGS } from '../src/core/keyBindings.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { createFsmState } from '../src/core/gameFsm.js';
 import { createSessionState } from '../src/core/sessionFsm.js';
+import { buildTriangleBvh, raycastBvh, anyHitBvh, nearestTriangleBvh } from '../src/core/triangleBvh.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+
+/** Optional Settings keys valid at runtime but intentionally absent from defaultSettings. */
+const SETTINGS_OPTIONAL_ONLY_KEYS = [
+  'resCeiling',
+  'gpuProfileId',
+  'waterSoftShadow',
+  'heroFocusShadow',
+  'bloomMode',
+  'soundBankUrl',
+  'midiUrls',
+  'label',
+];
 
 function walkJs(dir, out = []) {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -19,12 +32,31 @@ function walkJs(dir, out = []) {
   return out;
 }
 
+/**
+ * Extracts `@property` names from a JSDoc `@typedef {Object} <name>` block,
+ * handling arbitrarily nested `{ ... }` object/union type expressions.
+ */
 function extractTypedefProps(src, name) {
   const re = new RegExp(`@typedef \\{Object\\} ${name}\\b([\\s\\S]*?)\\*/`);
   const match = src.match(re);
   assert.ok(match, `Missing @typedef {Object} ${name} in src/core/types.js`);
+  const body = match[1];
   const props = new Set();
-  for (const m of match[1].matchAll(/@property \{[^}]+\} \[?([A-Za-z0-9_]+)\]?/g)) props.add(m[1]);
+  const tag = '@property';
+  let idx = 0;
+  while ((idx = body.indexOf(tag, idx)) !== -1) {
+    const open = body.indexOf('{', idx + tag.length);
+    if (open === -1) break;
+    let depth = 0;
+    let pos = open;
+    for (; pos < body.length; pos++) {
+      if (body[pos] === '{') depth++;
+      else if (body[pos] === '}' && --depth === 0) break;
+    }
+    const nameMatch = body.slice(pos + 1).match(/^\s*\[?([A-Za-z0-9_]+)/);
+    if (nameMatch) props.add(nameMatch[1]);
+    idx = pos + 1;
+  }
   return props;
 }
 
@@ -41,40 +73,47 @@ test('Lot D: zero @ts-nocheck directives remain anywhere in src/**/*.js', () => 
   assert.deepEqual(offenders, []);
 });
 
-test('Lot D: src/core/types.js stays 100% synced with runtime KeyBindings, Settings, GameFsmState, SessionState', () => {
+test('Lot D: src/core/types.js maintains exact bidirectional parity with runtime KeyBindings, Settings, GameFsmState, SessionState', () => {
   const typesSrc = fs.readFileSync(path.join(ROOT, 'src/core/types.js'), 'utf8');
 
-  const kbTyped = extractTypedefProps(typesSrc, 'KeyBindings');
-  assert.deepEqual([...kbTyped].sort(), Object.keys(DEFAULT_KEY_BINDINGS).sort());
+  assert.deepEqual(
+    [...extractTypedefProps(typesSrc, 'KeyBindings')].sort(),
+    Object.keys(DEFAULT_KEY_BINDINGS).sort()
+  );
 
-  const settingsTyped = extractTypedefProps(typesSrc, 'Settings');
-  for (const key of Object.keys(defaultSettings)) {
-    assert.ok(settingsTyped.has(key), `Settings typedef missing runtime key: ${key}`);
-  }
-  for (const obsolete of [
-    'shadows',
-    'shadowMapSize',
-    'waterReflMode',
-    'msaaSamples',
-    'bloom',
-    'relief',
-    'reliefScale',
-  ]) {
-    assert.ok(!settingsTyped.has(obsolete), `Settings typedef still contains obsolete key: ${obsolete}`);
-  }
-  for (const optKey of ['waterSoftShadow', 'heroFocusShadow', 'soundBankUrl', 'midiUrls']) {
-    assert.ok(settingsTyped.has(optKey), `Settings typedef missing optional runtime key: ${optKey}`);
-  }
+  const expectedSettingsKeys = [
+    ...new Set([...Object.keys(defaultSettings), ...SETTINGS_OPTIONAL_ONLY_KEYS]),
+  ].sort();
+  assert.deepEqual([...extractTypedefProps(typesSrc, 'Settings')].sort(), expectedSettingsKeys);
 
-  const fsmTyped = extractTypedefProps(typesSrc, 'GameFsmState');
-  for (const key of Object.keys(createFsmState())) {
-    assert.ok(fsmTyped.has(key), `GameFsmState typedef missing runtime key: ${key}`);
-  }
+  assert.deepEqual(
+    [...extractTypedefProps(typesSrc, 'GameFsmState')].sort(),
+    Object.keys(createFsmState()).sort()
+  );
+  assert.deepEqual(
+    [...extractTypedefProps(typesSrc, 'SessionState')].sort(),
+    Object.keys(createSessionState()).sort()
+  );
+});
 
-  const sessionTyped = extractTypedefProps(typesSrc, 'SessionState');
-  for (const key of Object.keys(createSessionState())) {
-    assert.ok(sessionTyped.has(key), `SessionState typedef missing runtime key: ${key}`);
-  }
+test('Lot D: triangleBvh ray/nearest queries handle minimal soups without norm or flags safely', () => {
+  const minimalSoup = {
+    count: 1,
+    v0: new Float32Array([0, 0, 0]),
+    v1: new Float32Array([2, 0, 0]),
+    v2: new Float32Array([0, 2, 0]),
+  };
+  const bvh = buildTriangleBvh(minimalSoup);
+  const hit = raycastBvh(/** @type {any} */ (bvh), 0.25, 0.25, 2, 0, 0, -1, 10, true);
+  assert.ok(hit);
+  assert.equal(hit.triIdx, 0);
+  assert.ok(Math.abs(hit.t - 2) < 1e-4);
+  assert.ok(Math.abs(hit.nz - 1) < 1e-4);
+  assert.equal(anyHitBvh(/** @type {any} */ (bvh), 0.25, 0.25, 2, 0, 0, -1, 10, true), true);
+  const near = nearestTriangleBvh(/** @type {any} */ (bvh), 0.25, 0.25, 1.5, 10, true);
+  assert.ok(near);
+  assert.ok(Math.abs(near.dist - 1.5) < 1e-4);
+  assert.ok(Math.abs(near.nz - 1) < 1e-4);
 });
 
 test('Lot D: zero homonymous unprefixed boss HP / hit-flash constants remain', () => {

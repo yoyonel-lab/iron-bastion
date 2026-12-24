@@ -207,7 +207,6 @@ export class SoundEngine {
     return src;
   }
   /**
-   * @this {SoundEngineContext}
    * @param {number} sr
    * @returns {PrebakedAudioSpec}
    */
@@ -216,7 +215,9 @@ export class SoundEngine {
     return {
       sr,
       noiseDurSec: mob ? 1 : 2,
-      irSec: mob ? 0 : this._resolveReverbDurationSec(),
+      irSec: mob
+        ? 0
+        : /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this))._resolveReverbDurationSec(),
       noise: null,
       crackle: null,
       snareMain: null,
@@ -229,11 +230,11 @@ export class SoundEngine {
   /**
    * Synchronously pre-synthesize noise, crackle, snare, laser, and reverb IR Float32 buffers off-context
    * before `init()` runs (safe to invoke during boot before user gesture).
-   * @this {SoundEngineContext}
    * @param {number} [sr=48000] Target sample rate in Hz.
    */
   prewarmBuffers(sr = DEFAULT_SAMPLE_RATE) {
-    if (this._prebaked?.sr === sr && this._prebaked.complete) return;
+    const self = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this));
+    if (self._prebaked?.sr === sr && self._prebaked.complete) return;
     const p = this._makePrebakedSpec(sr);
     p.noise = synthesizeNoiseData(sr, p.noiseDurSec);
     p.crackle = synthesizeCrackleData(sr);
@@ -242,7 +243,7 @@ export class SoundEngine {
     p.lasers = synthesizeLaserVariantsData(sr);
     p.irChannels = p.irSec > 0 ? synthesizeReverbIrChannels(sr, p.irSec) : null;
     p.complete = true;
-    this._prebaked = p;
+    self._prebaked = p;
   }
   /**
    * @param {number} sr
@@ -267,16 +268,16 @@ export class SoundEngine {
   }
   /**
    * Time-sliced asynchronous pre-synthesis of PCM buffers and reverb IR, aborting cleanly if `init()` starts mid-flight.
-   * @this {SoundEngineContext}
    * @param {number} [sr=48000] Target sample rate in Hz.
    * @param {{ yieldMs?: number, irChunkSamples?: number }} [opts] Time-slicing budget options.
    * @returns {Promise<boolean>} `true` if prewarm completed, `false` if already ready or aborted by `init()`.
    */
   async prewarmBuffersAsync(sr = DEFAULT_SAMPLE_RATE, { yieldMs = 16, irChunkSamples = 16384 } = {}) {
-    if (this.ctx || (this._prebaked?.sr === sr && this._prebaked.complete)) return false;
-    const pre = (this._prebaked = this._makePrebakedSpec(sr));
+    const self = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this));
+    if (self.ctx || (self._prebaked?.sr === sr && self._prebaked.complete)) return false;
+    const pre = (self._prebaked = this._makePrebakedSpec(sr));
     const pause = () => new Promise((r) => setTimeout(r, yieldMs));
-    const aborted = () => Boolean(this.ctx) || this._prebaked !== pre;
+    const aborted = () => Boolean(self.ctx) || self._prebaked !== pre;
     for (const step of [
       () => (pre.noise = synthesizeNoiseData(sr, pre.noiseDurSec)),
       () => (pre.crackle = synthesizeCrackleData(sr)),

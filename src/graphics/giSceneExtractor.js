@@ -319,7 +319,6 @@ function extractBatchSlots(acc, portals, batch, o) {
 
 const ACC_KEYS =
   'v0 v1 v2 norm albedo emissive metalness flags kindId matId kindNames matNames emissiveEmitters'.split(' ');
-const F32_KEYS = 'v0 v1 v2 norm albedo emissive metalness'.split(' ');
 
 /**
  * Extracts all opaque shadow-casting triangles and HDR emissive emitters from `sceneryList.shadowBatches`,
@@ -371,16 +370,33 @@ export function extractSectorTriangleScene(sceneryList, rawOpts = {}) {
     if (f & TRI_FLAG_SOLID) solidTriangles++;
     if (f & TRI_FLAG_EMISSIVE) emissiveTriangles++;
   }
-  const tris = /** @type {import('../core/triangleBvh.js').TriangleSoup & Record<string, any>} */ (
-    Object.fromEntries(F32_KEYS.map((k) => [k, new Float32Array(acc[k])]))
-  );
-  Object.assign(tris, {
+  /**
+   * @typedef {import('../core/triangleBvh.js').QueryableTriangleSoup & {
+   *   albedo: Float32Array,
+   *   emissive: Float32Array,
+   *   metalness: Float32Array,
+   *   kindId: Uint16Array,
+   *   matId: Uint16Array,
+   *   kindNames: string[],
+   *   matNames: string[]
+   * }} GiTriangleSoup
+   */
+  /** @type {GiTriangleSoup} */
+  const tris = {
+    v0: new Float32Array(acc.v0),
+    v1: new Float32Array(acc.v1),
+    v2: new Float32Array(acc.v2),
+    norm: new Float32Array(acc.norm),
+    albedo: new Float32Array(acc.albedo),
+    emissive: new Float32Array(acc.emissive),
+    metalness: new Float32Array(acc.metalness),
     count: acc.flags.length,
     flags: new Uint8Array(acc.flags),
     kindId: new Uint16Array(acc.kindId),
     matId: new Uint16Array(acc.matId),
-  });
-  Object.assign(tris, { kindNames: acc.kindNames, matNames: acc.matNames });
+    kindNames: acc.kindNames,
+    matNames: acc.matNames,
+  };
   const bvh = buildTriangleBvh(tris);
   portals.sort((a, b) => a.z - b.z);
   const stats = {
