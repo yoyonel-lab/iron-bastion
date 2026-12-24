@@ -2,6 +2,17 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.41.0] - 2026-12-24
+
+### Features
+
+- **studio**: Phase 0.5 — Blender 5.3.0 3D round-trip spike, live GLB hot-swap, instant procedural rollback, session-token auth & shared entity registry (#242, closes #226) (`a4344c2`)
+- **photo**: bind middle-mouse drag to pan with autoscroll guard and mouse hints (#238) (`51a468f`)
+
+### Bug Fixes
+
+- **arwing**: sharpen lathe nozzle rim normals and tone down idle thermal tint (#237) (`6802102`)
+
 ## [0.40.0] - 2026-12-23
 
 ### Features
