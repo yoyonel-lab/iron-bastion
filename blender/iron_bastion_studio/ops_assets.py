@@ -1,21 +1,63 @@
-"""Assets 3D live authoring and validation operators for Iron Bastion Studio."""
+"""Assets 3D live authoring, registry-driven validation, and rollback operators for Iron Bastion Studio."""
 
+import json
+import re
 import time
 from pathlib import Path
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import EnumProperty, StringProperty
+
+_ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+$")
+_REGISTRY_PATH = Path(__file__).with_name("entity_registry.json")
+
+
+def load_entity_registry():
+    """Load the single declarative entity registry packaged with the Studio extension."""
+    data = json.loads(_REGISTRY_PATH.read_text(encoding="utf-8"))
+    return data.get("entities", {})
+
+
+ENTITY_REGISTRY = load_entity_registry()
+
+
+def _entity_enum_items():
+    return [(eid, spec.get("label", eid), f"Target entity {eid}") for eid, spec in ENTITY_REGISTRY.items()]
+
+
+def resolve_confined_live_glb(repo_root, entity_id):
+    """Resolve and strictly confine `<repo_root>/.cache/studio/live/<entity_id>.glb` inside live dir."""
+    if (
+        not isinstance(entity_id, str)
+        or not _ENTITY_ID_RE.fullmatch(entity_id)
+        or entity_id not in ENTITY_REGISTRY
+    ):
+        raise ValueError(f"Unknown or disallowed entity_id: {entity_id!r}")
+    live_dir = (Path(repo_root).resolve() / ".cache" / "studio" / "live").resolve()
+    out_glb = (live_dir / f"{entity_id}.glb").resolve()
+    if not out_glb.is_relative_to(live_dir) or out_glb.parent != live_dir:
+        raise ValueError(f"Output path escapes live cache directory: {out_glb}")
+    return out_glb
 
 
 def validate_active_entity(context, entity_id):
-    """Validate active scene meshes, UV2 layers, and required empties."""
+    """Validate active scene meshes, UV2 layers, and required empties against the registry."""
+    if entity_id not in ENTITY_REGISTRY:
+        return (
+            False,
+            {"ok": False, "entityId": entity_id, "meshes": [], "totalTris": 0},
+            [f"Unknown entity: {entity_id}"],
+        )
+
+    spec = ENTITY_REGISTRY[entity_id]
+    uv2_exempt = set(spec.get("uv2Exempt", []))
+    required_empties = set(spec.get("requiredEmpties", []))
     scene = context.scene
     meshes = []
     total_tris = 0
     uv2_ok = True
     errors = []
 
-    uv2_exempt = {"arwing_hdrCyanMat", "bastion_dish"}
     for obj in scene.objects:
         if obj.type == "MESH":
             meshes.append(obj.name)
@@ -28,13 +70,12 @@ def validate_active_entity(context, entity_id):
             total_tris += len(mesh.loop_triangles)
 
     empties_ok = True
-    if entity_id == "arwing_mk4":
-        required = {"anchor_muzzleCenter", "rcs_BOOST_L"}
+    if required_empties:
         existing = {obj.name for obj in scene.objects if obj.type == "EMPTY"}
-        missing = required - existing
+        missing = sorted(required_empties - existing)
         if missing:
             empties_ok = False
-            errors.append(f"Missing required Empties: {list(missing)}")
+            errors.append(f"Missing required Empties: {missing}")
 
     ok = len(meshes) > 0 and uv2_ok and empties_ok
     summary = {
@@ -50,6 +91,7 @@ def validate_active_entity(context, entity_id):
 
 def export_entity_glb(context, entity_id, out_path):
     """Safely export scene to GLB using RNA-supported properties."""
+    _ = (context, entity_id)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -103,7 +145,7 @@ class IB_OT_ExportPushMesh(bpy.types.Operator):
     bl_description = "Validate, export GLB, and push live reload to Iron Bastion"
 
     def execute(self, context):
-        """Export active entity GLB and push reload event when connected."""
+        """Export active entity GLB into confined live dir and push reload event when connected."""
         scene = context.scene
         entity_id = getattr(scene, "ib_asset_entity_id", "arwing_mk4")
         ok, summary, errors = validate_active_entity(context, entity_id)
@@ -120,9 +162,8 @@ class IB_OT_ExportPushMesh(bpy.types.Operator):
                 if (cand / "Taskfile.yml").exists():
                     repo_str = str(cand)
                     break
-        repo_root = Path(repo_str or ".")
-        out_glb = repo_root / ".cache" / "studio" / "live" / f"{entity_id}.glb"
         try:
+            out_glb = resolve_confined_live_glb(repo_str or ".", entity_id)
             export_entity_glb(context, entity_id, out_glb)
         except (RuntimeError, OSError, ValueError) as e:
             msg = f"GLB export error: {e}"
@@ -130,14 +171,13 @@ class IB_OT_ExportPushMesh(bpy.types.Operator):
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
 
-        # Send via live client if connected
         from . import get_client
 
         client = get_client()
         rev = int(time.time() * 1000)
-        host = client.host
-        port = client.port
-        url = f"http://{host}:{port}/live/{entity_id}.glb?rev={rev}"
+        url = f"http://{client.host}:{client.port}/live/{entity_id}.glb?rev={rev}"
+        if client.token:
+            url = f"{url}&token={client.token}"
 
         if client.is_connected():
             client.send_message("mesh.reload", {"entityId": entity_id, "url": url, "rev": rev})
@@ -151,18 +191,47 @@ class IB_OT_ExportPushMesh(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class IB_OT_RollbackMesh(bpy.types.Operator):
+    """Operator restoring the runtime procedural mesh for the selected entity."""
+
+    bl_idname = "ib_studio.rollback_mesh"
+    bl_label = "Rollback Procedural"
+    bl_description = "Restore original procedural geometry in Iron Bastion for active entity"
+
+    def execute(self, context):
+        """Broadcast a rollback request over the live Studio bridge."""
+        scene = context.scene
+        entity_id = getattr(scene, "ib_asset_entity_id", "arwing_mk4")
+        if entity_id not in ENTITY_REGISTRY:
+            scene.ib_asset_status = f"Rollback blocked: unknown entity {entity_id}"
+            return {"CANCELLED"}
+        from . import get_client
+
+        client = get_client()
+        if not client.is_connected():
+            scene.ib_asset_status = "Rollback skipped (Offline)"
+            self.report({"WARNING"}, scene.ib_asset_status)
+            return {"CANCELLED"}
+        client.send_message("mesh.reload", {"entityId": entity_id, "rollback": True})
+        scene.ib_asset_status = f"Rollback requested ({entity_id})"
+        self.report({"INFO"}, scene.ib_asset_status)
+        return {"FINISHED"}
+
+
 CLASSES = (
     IB_OT_ValidateAsset,
     IB_OT_ExportPushMesh,
+    IB_OT_RollbackMesh,
 )
 
 
 def register_props():
     """Register scene properties for the 3D Assets live panel."""
-    bpy.types.Scene.ib_asset_entity_id = StringProperty(
+    bpy.types.Scene.ib_asset_entity_id = EnumProperty(
         name="Entity ID",
+        items=_entity_enum_items(),
         default="arwing_mk4",
-        description="Target Iron Bastion entity identifier",
+        description="Registered Iron Bastion entity identifier",
     )
     bpy.types.Scene.ib_asset_repo_root = StringProperty(
         name="Repo Root",
@@ -195,6 +264,7 @@ def draw_assets_panel(layout, context, connected):
     row = box.row(align=True)
     row.operator("ib_studio.validate_asset", icon="CHECKMARK")
     row.operator("ib_studio.export_push_mesh", icon="EXPORT")
+    box.operator("ib_studio.rollback_mesh", icon="LOOP_BACK")
 
     status = getattr(scene, "ib_asset_status", "Ready")
     box.label(text=f"Status: {status}", icon="INFO")

@@ -7,6 +7,14 @@ from pathlib import Path
 
 import bpy
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_REGISTRY_PATH = _REPO_ROOT / "blender" / "iron_bastion_studio" / "entity_registry.json"
+
+
+def load_entity_registry():
+    """Load the single declarative entity registry shared with the Blender add-on."""
+    return json.loads(_REGISTRY_PATH.read_text(encoding="utf-8")).get("entities", {})
+
 
 def parse_args():
     """Parse CLI arguments passed after `--`."""
@@ -18,15 +26,22 @@ def parse_args():
 
 
 def validate_and_export():
-    """Validate scene meshes, UV2 layers, and Empties, then export GLB."""
+    """Validate scene meshes, UV2 layers, and Empties against the shared registry, then export GLB."""
     args = parse_args()
     entity_id = args.entity
     out_path = Path(args.out)
+    registry = load_entity_registry()
+    if entity_id not in registry:
+        print(json.dumps({"ok": False, "error": f"Unknown entity_id: {entity_id}"}, indent=2))
+        sys.exit(1)
+
+    spec = registry[entity_id]
+    uv2_exempt = set(spec.get("uv2Exempt", []))
+    required_empties = set(spec.get("requiredEmpties", []))
 
     meshes = []
     total_tris = 0
     uv2_ok = True
-    uv2_exempt = {"arwing_hdrCyanMat", "bastion_dish"}
 
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH":
@@ -40,13 +55,12 @@ def validate_and_export():
 
     empties_ok = True
     missing_empties = []
-    if entity_id == "arwing_mk4":
-        required = {"anchor_muzzleCenter", "rcs_BOOST_L"}
+    if required_empties:
         existing = {obj.name for obj in bpy.context.scene.objects if obj.type == "EMPTY"}
-        missing = required - existing
+        missing = sorted(required_empties - existing)
         if missing:
             empties_ok = False
-            missing_empties = sorted(missing)
+            missing_empties = missing
 
     ok = len(meshes) > 0 and uv2_ok and empties_ok
     summary = {

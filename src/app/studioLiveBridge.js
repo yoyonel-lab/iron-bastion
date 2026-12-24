@@ -8,8 +8,11 @@ import {
   computeCameraUpFromRoll,
   createStudioMessage,
   fovDegToFocalMm,
+  isAllowedStudioEntityId,
   normalizeCameraSyncPayload,
+  resolveStudioBridgeToken,
   resolveStudioBridgeUrl,
+  validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../core/studioContracts.js';
 
@@ -172,6 +175,9 @@ export function createStudioLiveBridge({
   if (typeof WebSocketCtor !== 'function') return null;
 
   const url = resolveStudioBridgeUrl(urlParams, loc);
+  const authToken = resolveStudioBridgeToken(urlParams);
+  /** @type {Map<string, number>} */
+  const meshReloadGen = new Map();
   const stats = {
     url,
     connected: false,
@@ -208,6 +214,65 @@ export function createStudioLiveBridge({
       camera: extractGameCameraPayload(api?.camera, api?.orbitControls),
     });
 
+  const bumpReloadGen = (entityId) => {
+    const gen = (meshReloadGen.get(entityId) || 0) + 1;
+    meshReloadGen.set(entityId, gen);
+    return gen;
+  };
+
+  const handleMeshReload = (msg) => {
+    const payload = msg.payload || {};
+    const entityId = String(payload.entityId || '');
+    if (payload.rollback && !payload.url && isAllowedStudioEntityId(entityId)) {
+      if (msg.role !== STUDIO_ROLE.BLENDER) {
+        send(STUDIO_MSG_TYPE.ERROR, { code: 'mesh_reload_untrusted', entityId }, msg.id);
+        return true;
+      }
+      bumpReloadGen(entityId);
+      import('../entities/meshOverrideLoader.js')
+        .then(({ collectEntityMeshTargets, restoreProceduralEntity }) => {
+          const resRollback = restoreProceduralEntity(collectEntityMeshTargets(api, entityId));
+          api?.getLoopRef?.()?.requestPausedRender?.();
+          send(STUDIO_MSG_TYPE.ACK, { entityId, rollback: true, ...resRollback }, msg.id);
+        })
+        .catch((err) =>
+          send(
+            STUDIO_MSG_TYPE.ERROR,
+            { code: 'mesh_rollback_failed', entityId, message: err?.message || String(err) },
+            msg.id
+          )
+        );
+      return true;
+    }
+    if (!payload.entityId || !payload.url) return false;
+    const glbUrl = String(payload.url);
+    if (msg.role !== STUDIO_ROLE.BLENDER || !validateStudioMeshReloadUrl(glbUrl, url, entityId)) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'mesh_reload_untrusted', entityId }, msg.id);
+      return true;
+    }
+    const gen = bumpReloadGen(entityId);
+    const rev = payload.rev ?? gen;
+    const parsedUrl = new URL(glbUrl);
+    if (authToken && !parsedUrl.searchParams.has('token')) parsedUrl.searchParams.set('token', authToken);
+    import('../entities/meshOverrideLoader.js')
+      .then(async ({ collectEntityMeshTargets, loadAndApplyGlbOverride }) => {
+        const targets = collectEntityMeshTargets(api, entityId);
+        const result = await loadAndApplyGlbOverride(parsedUrl.toString(), targets, {
+          shouldApply: () => meshReloadGen.get(entityId) === gen,
+        });
+        if (!result.stale) api?.getLoopRef?.()?.requestPausedRender?.();
+        send(STUDIO_MSG_TYPE.ACK, { entityId, rev, ...result }, msg.id);
+      })
+      .catch((err) =>
+        send(
+          STUDIO_MSG_TYPE.ERROR,
+          { code: 'mesh_reload_failed', entityId, rev, message: err?.message || String(err) },
+          msg.id
+        )
+      );
+    return true;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -234,31 +299,10 @@ export function createStudioLiveBridge({
     }
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC && msg.role !== STUDIO_ROLE.GAME) {
       const pose = normalizeCameraSyncPayload(msg.payload);
-      if (pose) {
-        const resApply = applyCameraSyncToGame(api, pose);
-        if (resApply.enteredPhoto) autoEnteredPhoto = true;
-      }
+      if (pose && applyCameraSyncToGame(api, pose).enteredPhoto) autoEnteredPhoto = true;
       return;
     }
-    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && msg.payload?.entityId && msg.payload?.url) {
-      const entityId = String(msg.payload.entityId);
-      const glbUrl = String(msg.payload.url);
-      import('../entities/meshOverrideLoader.js')
-        .then(async ({ collectEntityMeshTargets, loadAndApplyGlbOverride }) => {
-          const targets = collectEntityMeshTargets(api, entityId);
-          const result = await loadAndApplyGlbOverride(glbUrl, targets);
-          api?.getLoopRef?.()?.requestPausedRender?.();
-          send(STUDIO_MSG_TYPE.ACK, { entityId, ...result }, msg.id);
-        })
-        .catch((err) =>
-          send(
-            STUDIO_MSG_TYPE.ERROR,
-            { code: 'mesh_reload_failed', entityId, message: err?.message || String(err) },
-            msg.id
-          )
-        );
-      return;
-    }
+    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && handleMeshReload(msg)) return;
     onPatch?.(msg);
   };
 
@@ -283,10 +327,12 @@ export function createStudioLiveBridge({
     ws.onopen = () => {
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
-      send(STUDIO_MSG_TYPE.HELLO, {
+      const helloPayload = {
         clientVersion: 'phase05',
         capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload'],
-      });
+      };
+      if (authToken) helloPayload.token = authToken;
+      send(STUDIO_MSG_TYPE.HELLO, helloPayload);
       pushSnapshot();
     };
     ws.onmessage = (ev) => handleMessage(ev?.data ?? '');

@@ -5,7 +5,15 @@ import path from 'node:path';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createStudioLiveBridge } from '../src/app/studioLiveBridge.js';
-import { STUDIO_MSG_TYPE, STUDIO_ROLE, createStudioMessage } from '../src/core/studioContracts.js';
+import {
+  STUDIO_ENTITY_SPECS,
+  STUDIO_MSG_TYPE,
+  STUDIO_ROLE,
+  createStudioMessage,
+  isAllowedStudioEntityId,
+  resolveStudioBridgeToken,
+  validateStudioMeshReloadUrl,
+} from '../src/core/studioContracts.js';
 import {
   applyEntityGlbOverride,
   collectEntityMeshTargets,
@@ -13,6 +21,7 @@ import {
   extractGlbMeshMap,
   loadAndApplyGlbOverride,
   normalizeStudioGeometry,
+  restoreProceduralEntity,
 } from '../src/entities/meshOverrideLoader.js';
 import {
   buildArwingExportScene,
@@ -230,7 +239,8 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
         sceneryList: [{ kind: 'bastion', mesh: bastionGroup }],
         getLoopRef: () => ({ requestPausedRender: () => (pausedRenderCalls += 1) }),
       },
-      loc: { hostname: '127.0.0.1', protocol: 'http:', search: '?studio=1' },
+      urlParams: new URLSearchParams(`studio=1&studioPort=${port}`),
+      loc: { hostname: '127.0.0.1', protocol: 'http:', search: `?studio=1&studioPort=${port}` },
       WebSocketCtor: FakeWs,
     });
     await new Promise((r) => setTimeout(r, 15));
@@ -240,8 +250,187 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
         createStudioMessage(
           STUDIO_MSG_TYPE.MESH_RELOAD,
           STUDIO_ROLE.BLENDER,
-          { entityId: 'radar_bastion', url: `${base}/live/radar_bastion.glb` },
+          { entityId: 'radar_bastion', url: `${base}/live/radar_bastion.glb`, rev: 7 },
           'req-ok'
+        )
+      ),
+    });
+    await new Promise((r) => setTimeout(r, 90));
+    fs.unlinkSync(path.join(liveDir, 'radar_bastion.glb'));
+    sock.onmessage({
+      data: JSON.stringify(
+        createStudioMessage(
+          STUDIO_MSG_TYPE.MESH_RELOAD,
+          STUDIO_ROLE.BLENDER,
+          { entityId: 'radar_bastion', url: `${base}/live/radar_bastion.glb?rev=8`, rev: 8 },
+          'req-err'
+        )
+      ),
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    const ack = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-ok');
+    const err = sent.find((m) => m.type === STUDIO_MSG_TYPE.ERROR && m.id === 'req-err');
+    assert.equal(ack?.payload?.swapped, 1);
+    assert.equal(ack?.payload?.rev, 7);
+    assert.equal(pausedRenderCalls, 1);
+    assert.equal(err?.payload?.code, 'mesh_reload_failed');
+    bridge.dispose();
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('entity_registry.json matches JS STUDIO_ENTITY_SPECS 1:1 and validateStudioMeshReloadUrl blocks untrusted URLs', () => {
+  const regPath = path.resolve('blender/iron_bastion_studio/entity_registry.json');
+  const pyReg = JSON.parse(fs.readFileSync(regPath, 'utf8')).entities;
+  assert.deepEqual(Object.keys(pyReg).sort(), Object.keys(STUDIO_ENTITY_SPECS).sort());
+  for (const [id, spec] of Object.entries(STUDIO_ENTITY_SPECS)) {
+    assert.equal(isAllowedStudioEntityId(id), true);
+    assert.equal(pyReg[id].meshPrefix, spec.meshPrefix);
+    assert.deepEqual(pyReg[id].uv2Exempt, [...spec.uv2Exempt]);
+    assert.deepEqual(pyReg[id].requiredEmpties, [...spec.requiredEmpties]);
+  }
+  assert.equal(isAllowedStudioEntityId('../escape'), false);
+
+  const wsUrl = 'ws://127.0.0.1:4174';
+  assert.equal(
+    validateStudioMeshReloadUrl('http://127.0.0.1:4174/live/arwing_mk4.glb?rev=42', wsUrl, 'arwing_mk4'),
+    true
+  );
+  assert.equal(
+    validateStudioMeshReloadUrl('https://evil.example/live/arwing_mk4.glb', wsUrl, 'arwing_mk4'),
+    false
+  );
+  assert.equal(
+    validateStudioMeshReloadUrl('http://127.0.0.1:9999/live/arwing_mk4.glb', wsUrl, 'arwing_mk4'),
+    false
+  );
+  assert.equal(validateStudioMeshReloadUrl('http://127.0.0.1:4174/live/other.glb', wsUrl, 'arwing_mk4'), false);
+  assert.equal(
+    validateStudioMeshReloadUrl('ftp://127.0.0.1:4174/live/arwing_mk4.glb', wsUrl, 'arwing_mk4'),
+    false
+  );
+  assert.equal(
+    validateStudioMeshReloadUrl('data:application/octet-stream;base64,AA==', wsUrl, 'arwing_mk4'),
+    false
+  );
+  assert.equal(validateStudioMeshReloadUrl('not-a-url', wsUrl, 'arwing_mk4'), false);
+  assert.equal(resolveStudioBridgeToken(new URLSearchParams('studioToken=abc123')), 'abc123');
+});
+
+test('restoreProceduralEntity performs real swap -> rollback -> identity verification without disposing _proceduralGeo', () => {
+  const mat = new THREE.MeshStandardMaterial();
+  const origGeo = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  let origDisposed = false;
+  origGeo.dispose = () => {
+    origDisposed = true;
+  };
+  const m1 = new THREE.Mesh(origGeo, mat);
+  const m2 = new THREE.Mesh(origGeo, mat);
+  m1.name = 'bastion_hull';
+  m2.name = 'bastion_hull';
+  const targets = new Map([['bastion_hull', [m1, m2]]]);
+
+  const gltfScene = new THREE.Group();
+  const rep = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), mat);
+  rep.name = 'bastion_hull';
+  gltfScene.add(rep);
+
+  applyEntityGlbOverride(targets, gltfScene);
+  assert.notEqual(m1.geometry, origGeo);
+  assert.equal(m1.geometry, m2.geometry);
+  let overrideDisposed = 0;
+  m1.geometry.dispose = () => {
+    overrideDisposed += 1;
+  };
+
+  const rb = restoreProceduralEntity(targets);
+  assert.deepEqual(rb, { restored: 1, unchanged: 0 });
+  assert.equal(m1.geometry, origGeo);
+  assert.equal(m2.geometry, origGeo);
+  assert.equal(origDisposed, false);
+  assert.equal(overrideDisposed, 1, 'Shared override geometry must be disposed exactly once');
+  assert.deepEqual(restoreProceduralEntity(targets), { restored: 0, unchanged: 1 });
+});
+
+test('concurrent mesh.reload race discards stale load, preserves newer rev, and rejects untrusted role/URL', async () => {
+  const { root } = buildRadarBastionExportScene();
+  const glbBuf = await exportSceneToGlbBuffer(root);
+  const ab = glbBuf.buffer.slice(glbBuf.byteOffset, glbBuf.byteOffset + glbBuf.byteLength);
+
+  const origFetch = globalThis.fetch;
+  let releaseSlow;
+  const slowGate = new Promise((r) => {
+    releaseSlow = r;
+  });
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('rev=100')) await slowGate;
+      return { ok: true, status: 200, arrayBuffer: async () => ab.slice(0) };
+    };
+
+    const sent = [];
+    let sock;
+    class FakeWs {
+      constructor() {
+        this.readyState = 1;
+        sock = this;
+        queueMicrotask(() => this.onopen?.());
+      }
+      send(raw) {
+        sent.push(JSON.parse(raw));
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const bastionGroup = new THREE.Group();
+    const origGeo = new THREE.BoxGeometry(1, 1, 1);
+    const hull = new THREE.Mesh(origGeo, new THREE.MeshStandardMaterial());
+    hull.name = 'bastion_hull';
+    bastionGroup.add(hull);
+
+    const bridge = createStudioLiveBridge({
+      api: { sceneryList: [{ kind: 'bastion', mesh: bastionGroup }] },
+      urlParams: new URLSearchParams('studio=1&studioPort=4174&studioToken=secret-tok'),
+      loc: { hostname: '127.0.0.1', protocol: 'http:', search: '?studio=1' },
+      WebSocketCtor: FakeWs,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    const hello = sent.find((m) => m.type === STUDIO_MSG_TYPE.HELLO);
+    assert.equal(hello?.payload?.token, 'secret-tok');
+
+    // Untrusted external URL & non-blender role must be rejected
+    sock.onmessage({
+      data: JSON.stringify(
+        createStudioMessage(
+          STUDIO_MSG_TYPE.MESH_RELOAD,
+          STUDIO_ROLE.BLENDER,
+          { entityId: 'radar_bastion', url: 'https://evil.example/live/radar_bastion.glb' },
+          'bad-url'
+        )
+      ),
+    });
+    sock.onmessage({
+      data: JSON.stringify(
+        createStudioMessage(
+          STUDIO_MSG_TYPE.MESH_RELOAD,
+          STUDIO_ROLE.CLI,
+          { entityId: 'radar_bastion', url: 'http://127.0.0.1:4174/live/radar_bastion.glb' },
+          'bad-role'
+        )
+      ),
+    });
+
+    // Launch slow rev=100, then fast rev=200 before rev=100 finishes
+    sock.onmessage({
+      data: JSON.stringify(
+        createStudioMessage(
+          STUDIO_MSG_TYPE.MESH_RELOAD,
+          STUDIO_ROLE.BLENDER,
+          { entityId: 'radar_bastion', url: 'http://127.0.0.1:4174/live/radar_bastion.glb?rev=100', rev: 100 },
+          'req-100'
         )
       ),
     });
@@ -250,18 +439,68 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
         createStudioMessage(
           STUDIO_MSG_TYPE.MESH_RELOAD,
           STUDIO_ROLE.BLENDER,
-          { entityId: 'radar_bastion', url: `${base}/live/missing.glb` },
-          'req-err'
+          { entityId: 'radar_bastion', url: 'http://127.0.0.1:4174/live/radar_bastion.glb?rev=200', rev: 200 },
+          'req-200'
         )
       ),
     });
-    await new Promise((r) => setTimeout(r, 120));
-    const ack = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-ok');
-    const err = sent.find((m) => m.type === STUDIO_MSG_TYPE.ERROR && m.id === 'req-err');
-    assert.equal(ack?.payload?.swapped, 1);
-    assert.equal(pausedRenderCalls, 1);
-    assert.equal(err?.payload?.code, 'mesh_reload_failed');
+    await new Promise((r) => setTimeout(r, 80));
+    const geoAfter200 = hull.geometry;
+    releaseSlow();
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.equal(hull.geometry, geoAfter200, 'Stale rev=100 must NOT overwrite rev=200 geometry');
+    const ack200 = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-200');
+    const ack100 = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-100');
+    assert.equal(ack200?.payload?.rev, 200);
+    assert.equal(ack200?.payload?.swapped, 1);
+    assert.equal(ack100?.payload?.stale, true);
+    assert.equal(sent.find((m) => m.id === 'bad-url')?.payload?.code, 'mesh_reload_untrusted');
+    assert.equal(sent.find((m) => m.id === 'bad-role')?.payload?.code, 'mesh_reload_untrusted');
+
+    // WS rollback restores exact origGeo
+    sock.onmessage({
+      data: JSON.stringify(
+        createStudioMessage(
+          STUDIO_MSG_TYPE.MESH_RELOAD,
+          STUDIO_ROLE.BLENDER,
+          { entityId: 'radar_bastion', rollback: true },
+          'req-rb'
+        )
+      ),
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(hull.geometry, origGeo);
+    assert.equal(sent.find((m) => m.id === 'req-rb')?.payload?.rollback, true);
     bridge.dispose();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('studio_bridge /live/* enforces sessionToken, O_NOFOLLOW symlink block, HEAD & 405 Method Not Allowed', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-studio-sec-'));
+  const liveDir = path.join(tmpRoot, '.cache', 'studio', 'live');
+  fs.mkdirSync(liveDir, { recursive: true });
+  const secretFile = path.join(tmpRoot, 'outside.glb');
+  fs.writeFileSync(secretFile, Buffer.from('glTF_outside'));
+  fs.writeFileSync(path.join(liveDir, 'valid.glb'), Buffer.from('glTF_valid_bytes'));
+  fs.symlinkSync(secretFile, path.join(liveDir, 'symlink.glb'));
+
+  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, repoRoot: tmpRoot, sessionToken: 's3cr3t' });
+  const { port } = await srv.start();
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    assert.equal((await fetch(`${base}/live/valid.glb`)).status, 401);
+    assert.equal((await fetch(`${base}/live/valid.glb?token=wrong`)).status, 401);
+    assert.equal((await fetch(`${base}/live/valid.glb?token=s3cr3t`, { method: 'POST' })).status, 405);
+    assert.equal((await fetch(`${base}/live/symlink.glb?token=s3cr3t`)).status, 404);
+    const headRes = await fetch(`${base}/live/valid.glb?token=s3cr3t`, { method: 'HEAD' });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('content-length'), String(Buffer.byteLength('glTF_valid_bytes')));
+    const getRes = await fetch(`${base}/live/valid.glb`, { headers: { 'X-Studio-Token': 's3cr3t' } });
+    assert.equal(getRes.status, 200);
+    assert.equal(await getRes.text(), 'glTF_valid_bytes');
   } finally {
     await srv.stop();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

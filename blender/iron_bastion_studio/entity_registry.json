@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "entities": {
+    "arwing_mk4": {
+      "label": "Arwing MK-IV (Player)",
+      "category": "ships",
+      "meshPrefix": "arwing_",
+      "uv2Exempt": ["arwing_hdrCyanMat"],
+      "requiredEmpties": ["anchor_muzzleCenter", "rcs_BOOST_L"],
+      "requiredAttrs": ["aPartId", "aAoUv"]
+    },
+    "radar_bastion": {
+      "label": "Radar Bastion (S1 Scenery)",
+      "category": "scenery",
+      "sceneryKind": "bastion",
+      "meshPrefix": "bastion_",
+      "uv2Exempt": ["bastion_dish"],
+      "requiredEmpties": [],
+      "requiredAttrs": ["aAoUv"]
+    }
+  }
+}

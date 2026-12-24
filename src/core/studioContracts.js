@@ -212,6 +212,58 @@ export function normalizeCameraSyncPayload(payload) {
   };
 }
 
+export const STUDIO_ENTITY_SPECS = Object.freeze({
+  arwing_mk4: Object.freeze({
+    category: 'ships',
+    meshPrefix: 'arwing_',
+    uv2Exempt: Object.freeze(['arwing_hdrCyanMat']),
+    requiredEmpties: Object.freeze(['anchor_muzzleCenter', 'rcs_BOOST_L']),
+    requiredAttrs: Object.freeze(['aPartId', 'aAoUv']),
+  }),
+  radar_bastion: Object.freeze({
+    category: 'scenery',
+    sceneryKind: 'bastion',
+    meshPrefix: 'bastion_',
+    uv2Exempt: Object.freeze(['bastion_dish']),
+    requiredEmpties: Object.freeze([]),
+    requiredAttrs: Object.freeze(['aAoUv']),
+  }),
+});
+
+/** @param {unknown} entityId @returns {entityId is keyof typeof STUDIO_ENTITY_SPECS} */
+export function isAllowedStudioEntityId(entityId) {
+  return typeof entityId === 'string' && Object.hasOwn(STUDIO_ENTITY_SPECS, entityId);
+}
+
+/**
+ * Validates that a `mesh.reload` URL strictly targets the connected local Studio Bridge's
+ * `/live/<entityId>.glb` endpoint (same host+port, HTTP(S) only, allowlisted entityId).
+ * Prevents SSRF / untrusted remote GLB loading from the live bridge.
+ *
+ * @param {unknown} rawUrl
+ * @param {string} bridgeWsUrl
+ * @param {unknown} entityId
+ * @returns {boolean}
+ */
+export function validateStudioMeshReloadUrl(rawUrl, bridgeWsUrl, entityId) {
+  if (!isAllowedStudioEntityId(entityId) || typeof rawUrl !== 'string') return false;
+  try {
+    const assetUrl = new URL(rawUrl);
+    const bridgeUrl = new URL(bridgeWsUrl);
+    if (assetUrl.protocol !== 'http:' && assetUrl.protocol !== 'https:') return false;
+    if (assetUrl.host !== bridgeUrl.host) return false;
+    return assetUrl.pathname === `/live/${entityId}.glb`;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves optional per-session Studio auth token from URL query params (`?studioToken=...`). */
+export function resolveStudioBridgeToken(urlParams) {
+  const raw = urlParams?.get?.('studioToken');
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 /** Resolves the dev-only Studio WebSocket URL from query params + current location (local/LAN hosts only). */
 export function resolveStudioBridgeUrl(urlParams, loc = null) {
   const paramHost = urlParams?.get?.('studioHost')?.trim() || '';

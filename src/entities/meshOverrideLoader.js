@@ -1,5 +1,6 @@
 // @ts-check
 import * as THREE from 'three';
+import { STUDIO_ENTITY_SPECS, isAllowedStudioEntityId } from '../core/studioContracts.js';
 
 /** @type {Promise<any> | null} */
 let gltfLoaderPromise = null;
@@ -98,17 +99,34 @@ export function extractGlbMeshMap(gltfScene) {
   return map;
 }
 
+function collectPrefixedChildren(children, prefix, pushTarget) {
+  for (const child of children) {
+    if (child?.isMesh && child.name?.startsWith(prefix)) pushTarget(child.name, child);
+  }
+}
+
+function collectSceneryTargets(sceneryList, sceneryKind, prefix, pushTarget) {
+  for (const slot of sceneryList) {
+    if (slot?.kind !== sceneryKind || !slot.mesh?.traverse) continue;
+    slot.mesh.traverse((obj) => {
+      if (obj?.isMesh && obj.name?.startsWith(prefix)) pushTarget(obj.name, obj);
+    });
+  }
+}
+
 /**
- * Collects live Three.js target meshes in the running scene for a given Studio entity ID.
- * Supports multi-instance scenery (e.g. every `radar_bastion` in `sceneryList`).
+ * Collects live Three.js target meshes in the running scene for a registered Studio entity ID.
+ * Driven declaratively by `STUDIO_ENTITY_SPECS` (extensible to Phase 1+ multi-entity catalogs).
  *
  * @param {any} api `window.__IRON_BASTION__` debug API handle.
- * @param {string} entityId `'arwing_mk4' | 'radar_bastion'`
+ * @param {string} entityId Registered entity identifier.
  * @returns {Map<string, THREE.Mesh[]>}
  */
 export function collectEntityMeshTargets(api, entityId) {
   /** @type {Map<string, THREE.Mesh[]>} */
   const targets = new Map();
+  if (!isAllowedStudioEntityId(entityId)) return targets;
+  const spec = STUDIO_ENTITY_SPECS[entityId];
   const pushTarget = (name, mesh) => {
     if (!name || !mesh?.isMesh) return;
     let list = targets.get(name);
@@ -116,27 +134,33 @@ export function collectEntityMeshTargets(api, entityId) {
     list.push(mesh);
   };
 
-  if (entityId === 'arwing_mk4' && api?.arwing?.rollSpinPivot) {
-    for (const child of api.arwing.rollSpinPivot.children) {
-      if (child?.isMesh && child.name?.startsWith('arwing_')) pushTarget(child.name, child);
-    }
+  if (spec.category === 'ships' && api?.arwing?.rollSpinPivot) {
+    collectPrefixedChildren(api.arwing.rollSpinPivot.children, spec.meshPrefix, pushTarget);
     return targets;
   }
-
-  if (entityId === 'radar_bastion' && Array.isArray(api?.sceneryList)) {
-    for (const slot of api.sceneryList) {
-      if (slot?.kind !== 'bastion' || !slot.mesh?.traverse) continue;
-      slot.mesh.traverse((obj) => {
-        if (obj?.isMesh && obj.name?.startsWith('bastion_')) pushTarget(obj.name, obj);
-      });
-    }
+  if (spec.category === 'scenery' && 'sceneryKind' in spec && Array.isArray(api?.sceneryList)) {
+    collectSceneryTargets(api.sceneryList, spec.sceneryKind, spec.meshPrefix, pushTarget);
   }
   return targets;
 }
 
+/** Disposes all geometries inside a parsed glTF scene (used when discarding stale/unused parses). */
+function disposeGltfSceneGeometries(gltfScene) {
+  if (!gltfScene?.traverse) return;
+  const seen = new Set();
+  gltfScene.traverse((obj) => {
+    const m = /** @type {any} */ (obj);
+    if (m?.isMesh && m.geometry && !seen.has(m.geometry)) {
+      seen.add(m.geometry);
+      m.geometry.dispose?.();
+    }
+  });
+}
+
 /**
  * Swaps geometries in-place onto live meshes (`+0` draw calls, `+0` shader recompile).
- * Preserves `userData._proceduralGeo` for instant rollback and disposes previous override geometries.
+ * Preserves `userData._proceduralGeo` for instant rollback and disposes previous override geometries
+ * safely (deduplicated across shared multi-instance targets).
  *
  * @param {Map<string, THREE.Mesh[]>} targetMap
  * @param {THREE.Object3D} gltfScene
@@ -149,6 +173,8 @@ export function applyEntityGlbOverride(targetMap, gltfScene) {
   let totalTriangles = 0;
   /** @type {string[]} */
   const meshNames = [];
+  /** @type {Set<THREE.BufferGeometry>} */
+  const toDispose = new Set();
 
   for (const [name, meshes] of targetMap.entries()) {
     const entry = glbMap.get(name);
@@ -163,28 +189,76 @@ export function applyEntityGlbOverride(targetMap, gltfScene) {
     for (const mesh of meshes) {
       if (!mesh.userData._proceduralGeo) mesh.userData._proceduralGeo = mesh.geometry;
       else if (mesh.geometry !== mesh.userData._proceduralGeo && mesh.geometry !== normalized) {
-        mesh.geometry.dispose();
+        toDispose.add(mesh.geometry);
       }
       mesh.geometry = normalized;
     }
     swapped += 1;
   }
+  for (const oldGeo of toDispose) oldGeo.dispose?.();
+  for (const entry of glbMap.values()) entry.geometry.dispose?.();
   return { swapped, skipped, totalTriangles, meshNames };
 }
 
 /**
+ * Instantly restores every overridden mesh back to its preserved `_proceduralGeo`
+ * and disposes any active override geometries (never disposing `_proceduralGeo`).
+ *
+ * @param {Map<string, THREE.Mesh[]>} targetMap
+ * @returns {{ restored: number, unchanged: number }}
+ */
+export function restoreProceduralEntity(targetMap) {
+  let restored = 0;
+  let unchanged = 0;
+  /** @type {Set<THREE.BufferGeometry>} */
+  const toDispose = new Set();
+
+  for (const meshes of targetMap.values()) {
+    let anyRestored = false;
+    for (const mesh of meshes) {
+      const orig = mesh.userData?._proceduralGeo;
+      if (orig && mesh.geometry !== orig) {
+        if (mesh.geometry) toDispose.add(mesh.geometry);
+        mesh.geometry = orig;
+        anyRestored = true;
+      }
+    }
+    if (anyRestored) restored += 1;
+    else unchanged += 1;
+  }
+  for (const oldGeo of toDispose) oldGeo.dispose?.();
+  return { restored, unchanged };
+}
+
+/**
  * Loads a `.glb` URL via lazy `GLTFLoader` and hot-swaps matching meshes on the live entity.
+ * Optional `shouldApply()` guard aborts stale concurrent loads cleanly before mutating scene meshes.
+ *
  * @param {string} url
  * @param {Map<string, THREE.Mesh[]>} targetMap
- * @returns {Promise<{ ok: boolean, swapped: number, skipped: number, totalTriangles: number, meshNames: string[], elapsedMs: number }>}
+ * @param {{ shouldApply?: () => boolean }} [opts]
+ * @returns {Promise<{ ok: boolean, stale?: boolean, swapped: number, skipped: number, totalTriangles: number, meshNames: string[], elapsedMs: number }>}
  */
-export async function loadAndApplyGlbOverride(url, targetMap) {
+export async function loadAndApplyGlbOverride(url, targetMap, { shouldApply = null } = {}) {
   const t0 = performance.now();
   const loader = await ensureGltfLoader();
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error(`glb_fetch_failed_${res.status}`);
   const buffer = await res.arrayBuffer();
   const gltf = await new Promise((resolve, reject) => loader.parse(buffer, '', resolve, reject));
+  if (shouldApply && !shouldApply()) {
+    disposeGltfSceneGeometries(gltf.scene);
+    return {
+      ok: false,
+      stale: true,
+      swapped: 0,
+      skipped: 0,
+      totalTriangles: 0,
+      meshNames: [],
+      elapsedMs: +(performance.now() - t0).toFixed(2),
+    };
+  }
   const stats = applyEntityGlbOverride(targetMap, gltf.scene);
+  disposeGltfSceneGeometries(gltf.scene);
   return { ok: stats.swapped > 0, ...stats, elapsedMs: +(performance.now() - t0).toFixed(2) };
 }

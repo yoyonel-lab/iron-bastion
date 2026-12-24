@@ -16,9 +16,10 @@ MAX_INCOMING_QUEUE = 256
 class StudioLiveClient:
     """Pure stdlib RFC 6455 WebSocket client for Iron Bastion Studio Bridge (no pip deps)."""
 
-    def __init__(self, host="127.0.0.1", port=4174):
+    def __init__(self, host="127.0.0.1", port=4174, token=None):
         self.host = host
         self.port = int(port)
+        self.token = os.environ.get("IB_STUDIO_TOKEN", "") if token is None else str(token)
         self.sock = None
         self.running = False
         self.recv_thread = None
@@ -84,7 +85,10 @@ class StudioLiveClient:
                         pass
                 return False
 
-        self.send_message("hello", {"clientVersion": "phase0", "capabilities": ["camera.sync", "ping"]})
+        hello_payload = {"clientVersion": "phase05", "capabilities": ["camera.sync", "ping", "mesh.reload"]}
+        if self.token:
+            hello_payload["token"] = self.token
+        self.send_message("hello", hello_payload)
         return True
 
     def disconnect(self):

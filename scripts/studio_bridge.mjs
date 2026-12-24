@@ -17,6 +17,8 @@ import {
   STUDIO_MSG_TYPE,
   STUDIO_ROLE,
   createStudioMessage,
+  isAllowedStudioEntityId,
+  validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
 
@@ -24,7 +26,80 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+export const MAX_LIVE_ASSET_BYTES = 32 * 1024 * 1024;
 const VALID_OPCODES = new Set([0x0, 0x1, 0x2, 0x8, 0x9, 0xa]);
+
+/** Constant-time string comparison for optional per-session bridge tokens. */
+function tokensMatch(expected, provided) {
+  if (typeof expected !== 'string' || typeof provided !== 'string') return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** Opens a live asset safely without following symlinks (`O_NOFOLLOW`), enforces regular file & size cap, and streams. */
+function serveLiveAsset(req, res, liveDir, urlPath, corsHeaders) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'GET, HEAD', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'method_not_allowed' }));
+    return;
+  }
+  const name = path.basename(urlPath.slice('/live/'.length));
+  if (!/^[a-zA-Z0-9._-]+\.(?:glb|json)$/.test(name)) {
+    res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'live_asset_not_found' }));
+    return;
+  }
+  const filePath = path.join(liveDir, name);
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  try {
+    fd = fs.openSync(filePath, flags);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'live_asset_not_found' }));
+    return;
+  }
+  let stat;
+  try {
+    stat = fs.fstatSync(fd);
+  } catch {
+    fs.closeSync(fd);
+    res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'live_asset_not_found' }));
+    return;
+  }
+  if (!stat.isFile()) {
+    fs.closeSync(fd);
+    res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'live_asset_not_regular_file' }));
+    return;
+  }
+  if (stat.size > MAX_LIVE_ASSET_BYTES) {
+    fs.closeSync(fd);
+    res.writeHead(413, { 'Content-Type': 'application/json', ...corsHeaders });
+    res.end(JSON.stringify({ error: 'live_asset_too_large' }));
+    return;
+  }
+  const ctype = name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json';
+  res.writeHead(200, {
+    'Content-Type': ctype,
+    'Content-Length': String(stat.size),
+    'Cache-Control': 'no-store',
+    ...corsHeaders,
+  });
+  if (req.method === 'HEAD') {
+    fs.closeSync(fd);
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(/** @type {any} */ (null), { fd, autoClose: true });
+  stream.on('error', () => {
+    if (!res.headersSent) res.writeHead(500);
+    res.destroy();
+  });
+  stream.pipe(res);
+}
 
 /** Encodes a single RFC 6455 unmasked server frame (opcode 0x1 text / 0x8 close / 0xa pong). */
 export function encodeWsFrame(payloadBuf, opcode = 0x1, fin = true) {
@@ -188,10 +263,12 @@ export function createStudioBridgeServer({
   host = STUDIO_DEFAULT_HOST,
   port = STUDIO_DEFAULT_PORT,
   repoRoot = REPO_ROOT,
+  sessionToken = '',
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
   const liveDir = path.join(cacheDir, 'live');
   fs.mkdirSync(liveDir, { recursive: true });
+  const requiredToken = typeof sessionToken === 'string' ? sessionToken.trim() : '';
 
   const clients = new Set();
   const state = {
@@ -226,6 +303,40 @@ export function createStudioBridgeServer({
     return client.role === msg.role ? null : 'role_mismatch';
   };
 
+  const isValidMeshReload = (msg) => {
+    const addr = server.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+    const bridgeWsUrl = `ws://${host}:${actualPort}`;
+    const entityId = msg.payload?.entityId;
+    const isRollback = Boolean(msg.payload?.rollback) && !msg.payload?.url;
+    return (
+      msg.role === STUDIO_ROLE.BLENDER &&
+      isAllowedStudioEntityId(entityId) &&
+      (isRollback || validateStudioMeshReloadUrl(msg.payload?.url, bridgeWsUrl, entityId))
+    );
+  };
+
+  const handleHelloMessage = (client, msg) => {
+    if (requiredToken && !tokensMatch(requiredToken, msg.payload?.token)) {
+      sendJson(
+        client,
+        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'unauthorized' }, msg.id)
+      );
+      if (client.socket.writable) client.socket.end(encodeWsCloseFrame(1008));
+      return;
+    }
+    client.authed = true;
+    sendJson(
+      client,
+      createStudioMessage(
+        STUDIO_MSG_TYPE.ACK,
+        STUDIO_ROLE.BRIDGE,
+        { peers: countRoles(clients), cacheDir: STUDIO_CACHE_REL_DIR },
+        msg.id
+      )
+    );
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
@@ -246,15 +357,11 @@ export function createStudioBridgeServer({
       return;
     }
     state.rxCount += 1;
-    if (msg.type === STUDIO_MSG_TYPE.HELLO) {
+    if (msg.type === STUDIO_MSG_TYPE.HELLO) return handleHelloMessage(client, msg);
+    if (requiredToken && !client.authed) {
       sendJson(
         client,
-        createStudioMessage(
-          STUDIO_MSG_TYPE.ACK,
-          STUDIO_ROLE.BRIDGE,
-          { peers: countRoles(clients), cacheDir: STUDIO_CACHE_REL_DIR },
-          msg.id
-        )
+        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'unauthenticated' }, msg.id)
       );
       return;
     }
@@ -264,12 +371,16 @@ export function createStudioBridgeServer({
         createStudioMessage(
           STUDIO_MSG_TYPE.PONG,
           STUDIO_ROLE.BRIDGE,
-          {
-            seq: msg.payload?.seq ?? 0,
-            sentAt: msg.payload?.sentAt ?? msg.ts,
-          },
+          { seq: msg.payload?.seq ?? 0, sentAt: msg.payload?.sentAt ?? msg.ts },
           msg.id
         )
+      );
+      return;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && !isValidMeshReload(msg)) {
+      sendJson(
+        client,
+        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
       );
       return;
     }
@@ -279,7 +390,8 @@ export function createStudioBridgeServer({
   };
 
   const server = http.createServer((req, res) => {
-    const urlPath = (req.url || '/').split('?')[0];
+    const rawUrl = req.url || '/';
+    const urlPath = rawUrl.split('?')[0];
     if (urlPath === '/health') {
       const body = JSON.stringify({
         ok: true,
@@ -313,20 +425,16 @@ export function createStudioBridgeServer({
         return;
       }
       const corsHeaders = origin ? { 'Access-Control-Allow-Origin': String(origin), Vary: 'Origin' } : {};
-      const name = path.basename(urlPath.slice('/live/'.length));
-      const filePath = path.join(liveDir, name);
-      if (!/^[a-zA-Z0-9._-]+\.(?:glb|json)$/.test(name) || !fs.existsSync(filePath)) {
-        res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(JSON.stringify({ error: 'live_asset_not_found' }));
-        return;
+      if (requiredToken) {
+        const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
+        const provided = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
+        if (!tokensMatch(requiredToken, provided)) {
+          res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+          res.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
+        }
       }
-      const ctype = name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json';
-      res.writeHead(200, {
-        'Content-Type': ctype,
-        'Cache-Control': 'no-store',
-        ...corsHeaders,
-      });
-      res.end(fs.readFileSync(filePath));
+      serveLiveAsset(req, res, liveDir, urlPath, corsHeaders);
       return;
     }
     res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -438,7 +546,8 @@ const isCliEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLT
 if (isCliEntry) {
   const host = process.env.STUDIO_BRIDGE_HOST || STUDIO_DEFAULT_HOST;
   const port = Number.parseInt(process.env.STUDIO_BRIDGE_PORT || String(STUDIO_DEFAULT_PORT), 10);
-  const bridge = createStudioBridgeServer({ host, port });
+  const sessionToken = process.env.STUDIO_BRIDGE_TOKEN || '';
+  const bridge = createStudioBridgeServer({ host, port, sessionToken });
   bridge
     .start()
     .then((info) => {

@@ -1445,7 +1445,8 @@ tasks:
           echo "[studio] ERROR: port $BRIDGE_PORT already serves a Studio Bridge. Stop the existing bridge or set STUDIO_BRIDGE_PORT." >&2
           exit 1
         fi
-        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" &
+        STUDIO_TOKEN="${STUDIO_BRIDGE_TOKEN:-$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")}"
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" node "$ROOT/scripts/studio_bridge.mjs" &
         BRIDGE_PID=$!
         "$ROOT/scripts/serve.sh" &
         SERVE_PID=$!
@@ -1459,8 +1460,8 @@ tasks:
           echo "[studio] ERROR: Studio Bridge failed to become healthy on 127.0.0.1:$BRIDGE_PORT" >&2
           exit 1
         fi
-        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT"
-        IB_ROOT="$ROOT" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}
+        echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT&studioToken=$STUDIO_TOKEN"
+        IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender --python-expr "import os, sys; sys.path.insert(0, os.path.join(os.environ['IB_ROOT'], 'blender')); import iron_bastion_studio; iron_bastion_studio.register()" {{.CLI_ARGS}}
 
   blender:seed:spike:
     desc: Exporter arwing_mk4 + radar_bastion procéduraux en .glb seed puis générer les .blend éditables (Phase 0.5)
