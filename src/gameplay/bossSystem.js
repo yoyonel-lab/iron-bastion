@@ -12,6 +12,7 @@ import { BOA_REVEAL_OFFSET } from '../core/bossApproach.js';
 import { computeSplashProfile } from '../core/waterSurface.js';
 import { resetBoaDeathState, stepBoaDeathCollapse, stepBoaKinematics } from '../physics/boaKinematics.js';
 import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
+import { getLevel } from './levelLoader.js';
 
 /** Hit-flash decay duration (s) shared by boss shield generators, barbettes, and core. */
 const HIT_FLASH_DURATION_SEC = 0.09;
@@ -95,7 +96,8 @@ export function createBossSystem(cfg) {
     }
   }
   function pushBossIntroComms(lvl) {
-    const [spk, msg] = BOSS_INTRO[lvl] || BOSS_INTRO[1];
+    const ba = getLevel(lvl)?.bossArena;
+    const [spk, msg] = ba?.introSpeaker ? [ba.introSpeaker, ba.introMsg] : BOSS_INTRO[lvl] || BOSS_INTRO[1];
     emitComms(200, 4.8, spk, msg, '#ff4c65');
   }
   function setBeamVis(b, orb, tele, fire) {

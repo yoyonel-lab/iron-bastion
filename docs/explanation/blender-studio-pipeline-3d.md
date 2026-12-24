@@ -1,6 +1,6 @@
 # Explication : Architecture Blender 5.3.0 Studio & Pipeline 3D Assets
 
-Cette page détaille l'architecture du chantier **Blender 5.3.0 Studio** (Phases 0, 0.5 et 1) reliant Blender au moteur WebGL2 Three.js d'Iron Bastion tout en préservant un coût de **`0 B`** dans le bundle de production (`dist/main`).
+Cette page détaille l'architecture du chantier **Blender 5.3.0 Studio** (Phases 0, 0.5, 1 et 2) reliant Blender au moteur WebGL2 Three.js d'Iron Bastion tout en préservant un coût de **`0 B`** pour le code dev-only dans le bundle de production (`dist/main`).
 
 ## Vue d'ensemble des flux
 
@@ -87,7 +87,17 @@ Sur les planches Tri-Part ci-dessous (`Gauche = Procédural | Centre = GLB Blend
 
 ![Parité Tri-Part Secteur 3 Boss — Mecha-Boa (57 meshes) et Boss Waterfall Backdrop en parité exacte](/images/studio/09-tripart-s3-boss.webp)
 
-## 5. Sécurité & Zéro Fuite Production
+## 5. Phase 2 — Architecture Niveaux JSON-First SSOT, `levelLoader` & Bézier `60 Hz`
+
+### Modèle hybride Sync Pre-Bundle (S1–S3) + Chargement Dynamique (`S4+`)
+
+- **Source de vérité unique (SSOT)** : chaque secteur est décrit en JSON strict validé par [levelSchema.js](../../src/core/levelSchema.js) (`schemaVersion: 1`) sous `assets/studio/levels/sector_01..0N.json` et référencé dans `assets/studio/levels/index.json` :
+  - `corridor` (`boundX`, `minY`, `maxY`, `minZ`, `maxZ`, `spanZ`, `plateauY`), `bossArena` (`backdropCullZ`, `clearHalfX`, `coreHp`, `hasBackdrop`, comms), `waterfall` (optionnel), `pacing` (vagues & G-Rings), `initialEncounter`, `bezierCurves[]`, `waves[]`, `rings[]`, `scenery.props[]`.
+- **Zéro RTT boot & 0 drift `IBR2`** : [compile_studio_levels.mjs](../../scripts/compile_studio_levels.mjs) valide les JSON et génère le pre-bundle synchrone `src/core/levelsBuiltin.js` (vérifié par SHA-256 via `task blender:levels:check`). S1 (`22` props), S2 (`36` props) et S3 (`168` props) tournent à **0 drift bit-à-bit** sur `replays/sector1..3.ibr2` et `replays/campaign.ibr2`.
+- **Secteurs dynamiques `S4+` sans éditer le JS** : [levelLoader.js](../../src/gameplay/levelLoader.js) supporte un nombre arbitraire de secteurs (`levels.length >= 3`), résout `#levelN` / `#bossN` / `#sN`, et charge à la volée les secteurs additionnels depuis `assets/studio/levels/index.json` (`builtin: false`) ou via `level.patch` en Live-Sync Studio. `campaignChain: false` par défaut protège la parité de la campagne S1→S3.
+- **Trajectoires Bézier déterministes `60 Hz`** : `compileBezierCurve()` pré-calcule une table cumulative de longueur d'arc (`Float64Array`, `64` échantillons/segment) à l'enregistrement du niveau ; `evaluateBezierCurve()` évalue position et tangente analytique en `O(log N)` avec **0 allocation heap** dans la boucle fixe `60 Hz` (`patterns.js` → `PATTERN_STEPS.bezier`), garantissant une vitesse constante fidèle aux courbes `BEZIER` Blender.
+
+## 6. Sécurité & Zéro Fuite Production
 
 - **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
 - **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` par un module virtuel noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.

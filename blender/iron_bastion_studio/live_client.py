@@ -19,7 +19,11 @@ class StudioLiveClient:
     def __init__(self, host="127.0.0.1", port=4174, token=None):
         self.host = host
         self.port = int(port)
-        self.token = os.environ.get("IB_STUDIO_TOKEN", "") if token is None else str(token)
+        self.token = (
+            (os.environ.get("IB_STUDIO_TOKEN") or os.environ.get("STUDIO_BRIDGE_TOKEN", ""))
+            if token is None
+            else str(token)
+        )
         self.sock = None
         self.running = False
         self.recv_thread = None
@@ -85,7 +89,10 @@ class StudioLiveClient:
                         pass
                 return False
 
-        hello_payload = {"clientVersion": "phase05", "capabilities": ["camera.sync", "ping", "mesh.reload"]}
+        hello_payload = {
+            "clientVersion": "phase2",
+            "capabilities": ["camera.sync", "ping", "mesh.reload", "level.patch"],
+        }
         if self.token:
             hello_payload["token"] = self.token
         self.send_message("hello", hello_payload)

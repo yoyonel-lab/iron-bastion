@@ -15,6 +15,7 @@ import {
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../core/studioContracts.js';
+import { validateLevelPatchPayload } from '../core/levelSchema.js';
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
@@ -273,6 +274,58 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const applyLevelReplace = (p, msg) => {
+    const reg = api?.registerLevel?.(p.level);
+    if (reg && !reg.ok) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'level_register_failed', errors: reg.errors }, msg.id);
+      return true;
+    }
+    const lid = p.level.id;
+    api?.hydrateSector?.(lid);
+    api?.rebuildSectorScenery?.(lid);
+    if (api?.state?.level !== lid) api?.enterSector?.(lid);
+    send(
+      STUDIO_MSG_TYPE.ACK,
+      {
+        action: 'replace',
+        levelId: lid,
+        props: p.level.scenery.props.length,
+        waves: p.level.waves.length,
+        curves: p.level.bezierCurves.length,
+      },
+      msg.id
+    );
+    return true;
+  };
+
+  const handleLevelPatch = (msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    const checked = trusted
+      ? validateLevelPatchPayload(msg.payload)
+      : { ok: false, value: null, error: 'level_patch_untrusted' };
+    if (!checked.ok || !checked.value) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || 'level_patch_rejected' }, msg.id);
+      return true;
+    }
+    const p = checked.value;
+    if (p.action === 'teleport') {
+      if (p.levelId && api?.state?.level !== p.levelId) api?.enterSector?.(p.levelId);
+      api?.teleportToZ?.(p.z);
+      send(STUDIO_MSG_TYPE.ACK, { action: 'teleport', levelId: api?.state?.level ?? p.levelId, z: p.z }, msg.id);
+      return true;
+    }
+    if (p.action === 'replace') return applyLevelReplace(p, msg);
+    const res = api?.patchLevel?.(p.levelId, p);
+    if (res && !res.ok) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'level_patch_failed', errors: res.errors }, msg.id);
+      return true;
+    }
+    if (p.props) api?.rebuildSectorScenery?.(p.levelId);
+    if (Number.isFinite(p.teleportZ)) api?.teleportToZ?.(p.teleportZ);
+    send(STUDIO_MSG_TYPE.ACK, { action: 'patch', levelId: p.levelId }, msg.id);
+    return true;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -303,6 +356,7 @@ export function createStudioLiveBridge({
       return;
     }
     if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && handleMeshReload(msg)) return;
+    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
     onPatch?.(msg);
   };
 
@@ -328,8 +382,8 @@ export function createStudioLiveBridge({
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
       const helloPayload = {
-        clientVersion: 'phase05',
-        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload'],
+        clientVersion: 'phase2',
+        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload', 'level.patch'],
       };
       if (authToken) helloPayload.token = authToken;
       send(STUDIO_MSG_TYPE.HELLO, helloPayload);
@@ -354,6 +408,7 @@ export function createStudioLiveBridge({
     pushSnapshot,
     ping: (seq = 1) => send(STUDIO_MSG_TYPE.PING, { seq, sentAt: Date.now() }),
     getStats: () => ({ ...stats }),
+    handleMessage,
     dispose() {
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);

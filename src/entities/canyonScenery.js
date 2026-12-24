@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { getAoEntityUnwrapOpts, tagAoEntityUserData } from '../core/aoAtlasLayout.js';
+import { getBuiltinLevel } from '../core/levelsBuiltin.js';
 import { unwrapAoAtlasGeometries } from '../graphics/aoAtlasUnwrapper.js';
 import { createFootprintCollarGeometry, createRadialCollarGeometry } from '../graphics/waterCollar.js';
 import {
@@ -801,60 +802,81 @@ export function createRiverBoulder(m) {
   return g;
 }
 
-/**
- * Populates the Level 2 Arizona Red Canyon corridor with instanced cliffs, buttes, boulders, and hero bridges.
- * @param {THREE.Group} worldPropsGroup
- * @param {CanyonSceneryMaterials} mats
- */
-export function spawnCanyonScenery(worldPropsGroup, mats) {
-  /** @type {ScenerySlot[]} */
-  const list = [];
-  const lodSys = createSceneryLodSystem(worldPropsGroup);
-  const cliffB = [0, 1, 2].map((v) => lodSys.registerInstancedGroup(createCanyonCliff(mats, v), 6));
-  const [bTall, bShort, bldB, brB] = [
-    lodSys.registerInstancedGroup(createDesertButte(mats, true), 4),
-    lodSys.registerInstancedGroup(createDesertButte(mats, false), 7),
-    lodSys.registerInstancedGroup(createRiverBoulder(mats), 8),
-    lodSys.registerHeroHorizonGroup(createCanyonBridge(mats), 2),
-  ];
-  const [tau, side] = [Math.PI * 2, /** @param {number} i */ (i) => (i % 2 === 0 ? -1 : 1)];
-  for (let i = 0; i < 16; i++)
-    pushInstancedSlot(
-      list,
-      cliffB[i % 3],
-      side(i) * (42 + ((i * 5) % 12)),
-      0,
-      -20 - i * 21,
-      'canyoncliff',
-      1.45,
-      (i * 0.7) % tau,
-      { type: 'canyoncliff', height: 24 + (i % 3) * 6 }
-    );
-  for (let i = 0; i < 10; i++) {
-    const t = i % 3 === 0;
-    pushInstancedSlot(
-      list,
-      t ? bTall : bShort,
-      side(i) * (22 + ((i * 6) % 11)),
-      0,
-      -34 - i * 33,
-      'butte',
-      1.38,
-      (i * 1.1) % tau,
-      { type: 'butte', radius: (t ? 4.2 : 5.4) * 0.95, height: t ? 23 : 13 }
-    );
-  }
-  for (const bz of [-110, -255]) {
+function spawnCanyonBridges(list, worldPropsGroup, mats, bridges, brB) {
+  for (const p of bridges) {
     const mesh = Object.assign(createCanyonBridge(mats), { visible: false });
-    mesh.position.set(0, 0, bz);
+    mesh.position.set(p.x ?? 0, p.y ?? 0, p.z);
+    if (p.scale && p.scale !== 1) mesh.scale.setScalar(p.scale);
+    if (p.rotY) mesh.rotation.y = p.rotY;
     worldPropsGroup.add(mesh);
     const it = makeScenerySlot(mesh, 'bridge');
     list.push(it);
     brB.slots.push(it);
   }
-  for (let i = 0; i < 8; i++)
-    pushInstancedSlot(list, bldB, side(i) * (12 + ((i * 5) % 12)), 0, -46 - i * 40, 'boulder', 1.45, 0, {
-      type: 'boulder',
-    });
+}
+
+/**
+ * Populates the Level 2 (or custom canyon biome) corridor from a JSON-First `levelDef` SSOT.
+ * @param {THREE.Group} worldPropsGroup
+ * @param {CanyonSceneryMaterials} mats
+ * @param {Record<string, any> | null} [levelDef]
+ */
+export function spawnCanyonScenery(worldPropsGroup, mats, levelDef = getBuiltinLevel(2)) {
+  /** @type {ScenerySlot[]} */
+  const list = [];
+  const props = levelDef?.scenery?.props || [];
+  const cliffs = props.filter((p) => p.kind === 'canyoncliff');
+  const buttes = props.filter((p) => p.kind === 'butte');
+  const bridges = props.filter((p) => p.kind === 'bridge');
+  const boulders = props.filter((p) => p.kind === 'boulder');
+  const cliffCounts = [0, 0, 0];
+  for (const p of cliffs) cliffCounts[(Number(p.variant) || 0) % 3]++;
+  const tallCount = buttes.filter((p) => p.variant === 'tall').length;
+
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+  const cliffB = [0, 1, 2].map((v) =>
+    lodSys.registerInstancedGroup(createCanyonCliff(mats, v), Math.max(1, cliffCounts[v]))
+  );
+  const [bTall, bShort, bldB, brB] = [
+    lodSys.registerInstancedGroup(createDesertButte(mats, true), Math.max(1, tallCount)),
+    lodSys.registerInstancedGroup(createDesertButte(mats, false), Math.max(1, buttes.length - tallCount)),
+    lodSys.registerInstancedGroup(createRiverBoulder(mats), Math.max(1, boulders.length)),
+    lodSys.registerHeroHorizonGroup(createCanyonBridge(mats), Math.max(1, bridges.length)),
+  ];
+
+  for (const p of cliffs) {
+    const v = (Number(p.variant) || 0) % 3;
+    const meta = p.meta || { type: 'canyoncliff', height: 24 + v * 6 };
+    pushInstancedSlot(list, cliffB[v], p.x, p.y ?? 0, p.z, 'canyoncliff', p.scale ?? 1.45, p.rotY ?? 0, meta);
+  }
+  for (const p of buttes) {
+    const isTall = p.variant === 'tall';
+    const meta = p.meta || { type: 'butte', radius: (isTall ? 4.2 : 5.4) * 0.95, height: isTall ? 23 : 13 };
+    pushInstancedSlot(
+      list,
+      isTall ? bTall : bShort,
+      p.x,
+      p.y ?? 0,
+      p.z,
+      'butte',
+      p.scale ?? 1.38,
+      p.rotY ?? 0,
+      meta
+    );
+  }
+  spawnCanyonBridges(list, worldPropsGroup, mats, bridges, brB);
+  for (const p of boulders) {
+    pushInstancedSlot(
+      list,
+      bldB,
+      p.x,
+      p.y ?? 0,
+      p.z,
+      'boulder',
+      p.scale ?? 1.45,
+      p.rotY ?? 0,
+      p.meta || { type: 'boulder' }
+    );
+  }
   return attachLodApi(list, lodSys);
 }

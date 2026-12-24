@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "levels": [
+    {
+      "id": 1,
+      "key": "s1",
+      "name": "SECTOR 01 // IRON BASTION",
+      "biome": "ocean",
+      "bossArchetype": "iron_bastion",
+      "file": "sector_01.json",
+      "builtin": true
+    },
+    {
+      "id": 2,
+      "key": "s2",
+      "name": "SECTOR 02 // RED CANYON",
+      "biome": "canyon",
+      "bossArchetype": "canyon_goliath",
+      "file": "sector_02.json",
+      "builtin": true
+    },
+    {
+      "id": 3,
+      "key": "s3",
+      "name": "SECTOR 03 // GUIANA AMAZON",
+      "biome": "jungle",
+      "bossArchetype": "mecha_boa",
+      "file": "sector_03.json",
+      "builtin": true
+    },
+    {
+      "id": 4,
+      "key": "s4",
+      "name": "SECTOR 04 // STUDIO GAUNTLET",
+      "biome": "canyon",
+      "bossArchetype": "canyon_goliath",
+      "file": "sector_04.json",
+      "builtin": false
+    }
+  ]
+}

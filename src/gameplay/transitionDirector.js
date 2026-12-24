@@ -10,6 +10,7 @@ import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gam
 import { SHIP_HITBOX } from '../physics/geometry.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
+import { getLevel } from './levelLoader.js';
 
 /** Default and boss-approach fog near distances in world units. */
 const DEFAULT_FOG_NEAR = 95;
@@ -145,11 +146,10 @@ export function createTransitionDirector(cfg) {
     [GAME_STATE.BOSS_REVEAL]: () => ((state.bossRevealT = 0), onBossSpawn()),
     [GAME_STATE.BOSS_DEFEATED]: () => (victoryCued = false),
     [GAME_STATE.STAGE_WARP]: () => {
-      emitBanner(
-        true,
-        'SECTOR CLEARED // WARP ENTRY',
-        state.level === 3 ? 'SECTOR 03 // GUIANA AMAZON' : 'SECTOR 02 // RED CANYON'
-      );
+      const lvlName =
+        getLevel(state.level)?.name ||
+        (state.level === 3 ? 'SECTOR 03 // GUIANA AMAZON' : 'SECTOR 02 // RED CANYON');
+      emitBanner(true, 'SECTOR CLEARED // WARP ENTRY', lvlName);
       emitVeil('#ffffff', 1);
       emitExposure(WARP_MAX_EXPOSURE);
       state.warpLinesBoost = 1;

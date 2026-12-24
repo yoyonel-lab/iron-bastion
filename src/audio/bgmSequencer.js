@@ -66,8 +66,9 @@ export const BGM_SEQUENCER_METHODS = {
    */
   getScoreState(isBoss = false, level = 1) {
     if (typeof isBoss === 'string' && SCORE_KEY_PROP[isBoss]) return this[SCORE_KEY_PROP[isBoss]];
-    if (level === 3) return isBoss ? this.boss3State : this.level3State;
-    if (level === 2) return isBoss ? this.boss2State : this.level2State;
+    const slot = level > 3 ? ((level - 1) % 3) + 1 : level;
+    if (slot === 3) return isBoss ? this.boss3State : this.level3State;
+    if (slot === 2) return isBoss ? this.boss2State : this.level2State;
     return isBoss ? this.bossState : this.phase1State;
   },
   /** Stop active BGM playback, disconnect score track buses, and reset logical/cursor state. */

@@ -11,6 +11,7 @@ import { createWorldArenas } from '../entities/worldArenas.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import {
   SECTOR_MANIFEST,
+  resolveSectorEntitySpec,
   createSpeedLines,
   getGRingMaterials,
   updateGRingAnimations,
@@ -149,6 +150,8 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   /** @type {any} */
   const jungleSceneryList = [];
   /** @type {Record<number, any>} */
+  const extraSceneryLists = {};
+  /** @type {Record<number, any>} */
   const listsByLevel = { 1: sceneryList, 2: canyonSceneryList, 3: jungleSceneryList };
 
   tagSceneryOwner(gm, sceneryList, s1.owner, s1.scope);
@@ -168,33 +171,58 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
 
   /** @type {Record<string, boolean>} */
   const done = { s2: false, s2r: false, s3: false, s3r: false };
-  const spawnSec = (/** @type {1 | 2 | 3} */ lvl) => {
-    const spec = SECTOR_MANIFEST[lvl];
-    if (!spec?.lazy || done[spec.key]) return false;
+  const clearSceneryListFromGroup = (list) => {
+    if (!list) return;
+    if (list.bossBackdrop?.parent) list.bossBackdrop.parent.remove(list.bossBackdrop);
+    list.instancedMeshes?.forEach((m) => m.parent?.remove(m));
+    for (const item of list) if (item?.mesh?.parent) item.mesh.parent.remove(item.mesh);
+    list.length = 0;
+  };
+  const spawnSec = (/** @type {number} */ lvl, forceRebuild = false) => {
+    const spec = resolveSectorEntitySpec(lvl);
+    if (!spec) return false;
+    if (!forceRebuild && (!spec.lazy || done[spec.key])) return false;
     done[spec.key] = true;
     spec.hydrateTextures?.(gfx);
     spec.bindEnemyAo(gfx, spec.getEnemyAoMaterials(textures));
+    if (!listsByLevel[lvl]) {
+      listsByLevel[lvl] = [];
+      if (lvl >= 4) extraSceneryLists[lvl] = listsByLevel[lvl];
+    }
+    if (forceRebuild) clearSceneryListFromGroup(listsByLevel[lvl]);
     const built = spec.spawnScenery(worldPropsGroup, materials, oceanMat, gm);
     finalizeScenery(listsByLevel[lvl], built, gm, spec.owner, spec.scope);
     return true;
   };
-  const regSec = (/** @type {1 | 2 | 3} */ lvl) => {
-    const spec = SECTOR_MANIFEST[lvl];
+  const regSec = (/** @type {number} */ lvl, forceRebuild = false) => {
+    const spec = resolveSectorEntitySpec(lvl);
     const regKey = spec ? `${spec.key}r` : '';
-    if (!spec?.lazy || done[regKey]) return false;
+    if (!spec || (!forceRebuild && (!spec.lazy || done[regKey]))) return false;
     done[regKey] = true;
     const list = listsByLevel[lvl];
-    staticShadows?.registerSectorCasters?.(spec.buildShadowRegistration(list, null, oceanMat));
+    staticShadows?.registerSectorCasters?.(spec.buildShadowRegistration(list, boss, oceanMat));
     waterReflections?.registerSectorProxies?.(spec.buildReflectionRegistration(list, oceanMat));
     precomputedGi?.registerSector?.({ level: lvl, sceneryList: list, floorY: spec.floorY });
     return true;
   };
-  const hydrateSector = (/** @type {1 | 2 | 3} */ lvl, { pools = true, register = true } = {}) => {
-    if (!SECTOR_MANIFEST[lvl]?.lazy) return false;
-    const a = spawnSec(lvl);
-    const b = register ? regSec(lvl) : false;
-    const c = pools ? Boolean(arenas.hydrateSectorPools?.(lvl)) : false;
+  const hydrateSector = (/** @type {number} */ lvl, { pools = true, register = true } = {}) => {
+    const spec = resolveSectorEntitySpec(lvl);
+    if (!spec) return false;
+    if (!spec.lazy && lvl <= 3) return false;
+    const a = spawnSec(lvl, false);
+    const b = register ? regSec(lvl, false) : false;
+    const poolLvl = lvl > 3 ? (spec.floorY > 0 ? 3 : 2) : lvl;
+    const c = pools ? Boolean(arenas.hydrateSectorPools?.(poolLvl)) : false;
+    if (lvl >= 4 && pools) {
+      arenas.hydrateSectorPools?.(2);
+      arenas.hydrateSectorPools?.(3);
+    }
     return a || b || c;
+  };
+  const rebuildSectorScenery = (/** @type {number} */ lvl) => {
+    const ok = spawnSec(lvl, true);
+    if (ok) regSec(lvl, true);
+    return ok;
   };
   const ensureAllSectorsHydrated = () => {
     gfx.hydrateDeferredEnv?.();
@@ -203,8 +231,23 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   };
   if (!deferSectors) ensureAllSectorsHydrated();
 
-  const w = { arwing, boss, canyonBoss, boaBoss, sceneryList, canyonSceneryList, jungleSceneryList };
-  return Object.assign(w, { speedLines, arenas, hydrateSector, ensureAllSectorsHydrated });
+  const w = {
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    extraSceneryLists,
+  };
+  return Object.assign(w, {
+    speedLines,
+    arenas,
+    hydrateSector,
+    rebuildSectorScenery,
+    ensureAllSectorsHydrated,
+  });
 }
 
 /**

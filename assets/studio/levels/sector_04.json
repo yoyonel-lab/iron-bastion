@@ -1,0 +1,510 @@
+{
+  "schemaVersion": 1,
+  "id": 4,
+  "key": "s4",
+  "name": "SECTOR 04 // STUDIO GAUNTLET",
+  "biome": "canyon",
+  "bossArchetype": "canyon_goliath",
+  "campaignChain": false,
+  "hashes": [
+    "#level4",
+    "#s4",
+    "#boss4"
+  ],
+  "corridor": {
+    "boundX": 26,
+    "minY": 2.2,
+    "maxY": 20.5,
+    "minZ": -310,
+    "maxZ": 45,
+    "spanZ": 355,
+    "plateauY": 0
+  },
+  "pacing": {
+    "phase1DurationSec": 34,
+    "waveStartSec": 2.0,
+    "waveIntervalSec": 4.2,
+    "maxWaves": 6,
+    "ringStartSec": 5.5,
+    "ringIntervalSec": 7.5,
+    "maxRings": 4,
+    "approachLeadSec": 3.0
+  },
+  "bossArena": {
+    "backdropCullZ": -180,
+    "clearHalfX": 42,
+    "anchoredApproach": true,
+    "anchoredBoss": true,
+    "hasBackdrop": false,
+    "coreHp": 260,
+    "introSpeaker": "S04 COMMANDER",
+    "introMsg": "Sector 04 custom dreadnought online! Prepare for combat!",
+    "defeatSpeaker": "S04 COMMANDER",
+    "defeatMsg": "Sector 04 core breached! Studio sector cleared!"
+  },
+  "waterfall": null,
+  "entryComms": {
+    "freq": 360,
+    "duration": 4.5,
+    "speaker": "FOX // LEADER",
+    "msg": "Entering SECTOR 04 // STUDIO GAUNTLET \u2014 custom Blender Studio sector!",
+    "color": "#57e6ff",
+    "ringY": 7.0
+  },
+  "initialEncounter": {
+    "useWaveIndex": 0,
+    "waveCursorStart": 1,
+    "ring": {
+      "x": 0,
+      "y": 7.2,
+      "z": -60,
+      "isUpgrade": true
+    },
+    "startComms": {
+      "freq": 360,
+      "duration": 4.4,
+      "speaker": "FOX // LEADER",
+      "msg": "Launching SECTOR 04 // STUDIO GAUNTLET \u2014 custom B\u00e9zier squadrons inbound!",
+      "color": "#57e6ff"
+    }
+  },
+  "bezierCurves": [
+    {
+      "id": "s4_s_swoop_l",
+      "closed": false,
+      "durationSec": 4.2,
+      "relativeToFloor": false,
+      "points": [
+        {
+          "co": [
+            -18.0,
+            15.0,
+            -148.0
+          ],
+          "handleLeft": [
+            -22.0,
+            16.0,
+            -162.0
+          ],
+          "handleRight": [
+            -10.0,
+            13.0,
+            -124.0
+          ]
+        },
+        {
+          "co": [
+            14.0,
+            7.2,
+            -74.0
+          ],
+          "handleLeft": [
+            2.0,
+            9.0,
+            -96.0
+          ],
+          "handleRight": [
+            20.0,
+            6.2,
+            -48.0
+          ]
+        },
+        {
+          "co": [
+            -8.0,
+            12.5,
+            16.0
+          ],
+          "handleLeft": [
+            6.0,
+            10.5,
+            -10.0
+          ],
+          "handleRight": [
+            -14.0,
+            13.5,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "s4_s_swoop_r",
+      "closed": false,
+      "durationSec": 4.2,
+      "relativeToFloor": false,
+      "points": [
+        {
+          "co": [
+            18.0,
+            15.0,
+            -148.0
+          ],
+          "handleLeft": [
+            22.0,
+            16.0,
+            -162.0
+          ],
+          "handleRight": [
+            10.0,
+            13.0,
+            -124.0
+          ]
+        },
+        {
+          "co": [
+            -14.0,
+            7.2,
+            -74.0
+          ],
+          "handleLeft": [
+            -2.0,
+            9.0,
+            -96.0
+          ],
+          "handleRight": [
+            -20.0,
+            6.2,
+            -48.0
+          ]
+        },
+        {
+          "co": [
+            8.0,
+            12.5,
+            16.0
+          ],
+          "handleLeft": [
+            -6.0,
+            10.5,
+            -10.0
+          ],
+          "handleRight": [
+            14.0,
+            13.5,
+            30.0
+          ]
+        }
+      ]
+    }
+  ],
+  "waves": [
+    {
+      "index": 0,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_l"
+        },
+        {
+          "kind": "interceptor",
+          "x": 18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0.5,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_r"
+        }
+      ],
+      "comms": {
+        "freq": 360,
+        "duration": 4.2,
+        "speaker": "FOX // LEADER",
+        "msg": "Blender Studio Sector 04 live! Watch the B\u00e9zier swoop formation!",
+        "color": "#57e6ff"
+      }
+    },
+    {
+      "index": 1,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": -10,
+          "y": 11.5,
+          "z": -146,
+          "patternOffset": 0,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "interceptor",
+          "x": 12,
+          "y": 13.5,
+          "z": -138,
+          "patternOffset": 1.2,
+          "pattern": "corkscrew"
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_l"
+        },
+        {
+          "kind": "interceptor",
+          "x": 18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_r"
+        },
+        {
+          "kind": "gunship",
+          "x": 0,
+          "y": 10.0,
+          "z": -152,
+          "patternOffset": 1.5,
+          "pattern": "weave"
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -14,
+          "y": 8.0,
+          "z": -136,
+          "patternOffset": 0,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 0,
+          "y": 14.0,
+          "z": -144,
+          "patternOffset": 0.9,
+          "pattern": "corkscrew"
+        },
+        {
+          "kind": "interceptor",
+          "x": 14,
+          "y": 8.0,
+          "z": -136,
+          "patternOffset": 1.8,
+          "pattern": "corkscrew"
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "gunship",
+          "x": -11,
+          "y": 12.0,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "strafe"
+        },
+        {
+          "kind": "gunship",
+          "x": 11,
+          "y": 14.0,
+          "z": -154,
+          "patternOffset": 2.4,
+          "pattern": "strafe"
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "relativeToFloor": false,
+      "enemies": [
+        {
+          "kind": "interceptor",
+          "x": -18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_l"
+        },
+        {
+          "kind": "interceptor",
+          "x": 18,
+          "y": 15,
+          "z": -148,
+          "patternOffset": 0,
+          "pattern": "bezier",
+          "bezierCurveId": "s4_s_swoop_r"
+        }
+      ]
+    }
+  ],
+  "rings": [
+    {
+      "x": -9.5,
+      "y": 7.5,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": 9.5,
+      "y": 11.5,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    },
+    {
+      "x": 0.0,
+      "y": 8.8,
+      "z": -155,
+      "isUpgrade": true,
+      "relativeToFloor": true
+    },
+    {
+      "x": -10.0,
+      "y": 13.0,
+      "z": -155,
+      "isUpgrade": false,
+      "relativeToFloor": true
+    }
+  ],
+  "scenery": {
+    "props": [
+      {
+        "kind": "canyoncliff",
+        "x": -44,
+        "y": 0,
+        "z": -28,
+        "scale": 1.45,
+        "rotY": 0.3,
+        "variant": 0
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 45,
+        "y": 0,
+        "z": -64,
+        "scale": 1.45,
+        "rotY": 1.0,
+        "variant": 1
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -46,
+        "y": 0,
+        "z": -108,
+        "scale": 1.45,
+        "rotY": 1.7,
+        "variant": 2
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 44,
+        "y": 0,
+        "z": -154,
+        "scale": 1.45,
+        "rotY": 2.4,
+        "variant": 0
+      },
+      {
+        "kind": "canyoncliff",
+        "x": -45,
+        "y": 0,
+        "z": -204,
+        "scale": 1.45,
+        "rotY": 3.1,
+        "variant": 1
+      },
+      {
+        "kind": "canyoncliff",
+        "x": 46,
+        "y": 0,
+        "z": -258,
+        "scale": 1.45,
+        "rotY": 3.8,
+        "variant": 2
+      },
+      {
+        "kind": "butte",
+        "x": -23,
+        "y": 0,
+        "z": -48,
+        "scale": 1.38,
+        "rotY": 0.5,
+        "variant": "tall"
+      },
+      {
+        "kind": "butte",
+        "x": 24,
+        "y": 0,
+        "z": -132,
+        "scale": 1.38,
+        "rotY": 1.4,
+        "variant": "short"
+      },
+      {
+        "kind": "butte",
+        "x": -22,
+        "y": 0,
+        "z": -212,
+        "scale": 1.38,
+        "rotY": 2.2,
+        "variant": "tall"
+      },
+      {
+        "kind": "butte",
+        "x": 23,
+        "y": 0,
+        "z": -286,
+        "scale": 1.38,
+        "rotY": 3.0,
+        "variant": "short"
+      },
+      {
+        "kind": "bridge",
+        "x": 0,
+        "y": 0,
+        "z": -106,
+        "scale": 1.0,
+        "rotY": 0
+      },
+      {
+        "kind": "bridge",
+        "x": 0,
+        "y": 0,
+        "z": -242,
+        "scale": 1.0,
+        "rotY": 0
+      },
+      {
+        "kind": "boulder",
+        "x": -13,
+        "y": 0,
+        "z": -74,
+        "scale": 1.45,
+        "rotY": 0
+      },
+      {
+        "kind": "boulder",
+        "x": 14,
+        "y": 0,
+        "z": -180,
+        "scale": 1.45,
+        "rotY": 0
+      }
+    ]
+  }
+}

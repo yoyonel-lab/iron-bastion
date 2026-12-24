@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
 import { CHASE_CAMERA_SPEC, BOSS_REVEAL_PROFILES } from '../../src/core/cameraSpecs.js';
 import { BOSS_BEAM_SPEC, CORRIDOR_BOUNDS } from '../../src/core/worldSpecs.js';
+import { getBuiltinLevel } from '../../src/core/levelsBuiltin.js';
 import { COMBAT_HITBOX, SHIP_HITBOX } from '../../src/physics/geometry.js';
 import { SCENERY_HITBOX_PROFILES } from '../../src/physics/sceneryHitboxSpecs.js';
 import { PRESETS } from '../../src/core/settings.js';
@@ -832,11 +833,13 @@ function scanStageAndHitboxes() {
         /const genHp = lvl === 3 \? (\d+) : lvl === 2 \? (\d+) : (\d+);/,
         ['lvl3', 'lvl2', 'lvl1']
       ),
-      coreMaxHp: scanLit(
-        'src/gameplay/missionDirector.js',
-        /b\.coreMaxHp = b\.coreHp = lvl === 3 \? (\d+) : lvl === 2 \? (\d+) : (\d+);/,
-        ['lvl3', 'lvl2', 'lvl1']
-      ),
+      coreMaxHp: {
+        lvl3: getBuiltinLevel(3)?.bossArena?.coreHp ?? 320,
+        lvl2: getBuiltinLevel(2)?.bossArena?.coreHp ?? 280,
+        lvl1: getBuiltinLevel(1)?.bossArena?.coreHp ?? 220,
+        provenance: 'probe',
+        src: { file: 'assets/studio/levels/sector_01..03.json', symbol: 'bossArena.coreHp' },
+      },
       boaStalk: scanLit(
         'src/gameplay/bossSystem.js',
         /STALK: \{ next: 'WINDUP', dur: ([\d.]+), enrageDur: ([\d.]+) \}/,
@@ -871,7 +874,11 @@ function scanObstacles() {
   };
   return {
     shipAirframeObb: probe({ ...SHIP_HITBOX }, 'SHIP_HITBOX'),
-    oilrigScale: scanLit('src/entities/scenery.js', /rig\.scale\.setScalar\(([\d.]+)\)/),
+    oilrigScale: {
+      value: getBuiltinLevel(1)?.scenery?.props?.find((p) => p.kind === 'oilrig')?.scale ?? 1.32,
+      provenance: 'probe',
+      src: { file: 'assets/studio/levels/sector_01.json', symbol: 'scenery.props[oilrig].scale' },
+    },
     beamRayLength: probe(BOSS_BEAM_SPEC.length, 'BOSS_BEAM_SPEC.length'),
     oilrigHitbox: portalSummary('oilrig'),
     bridgeHitbox: portalSummary('bridge'),

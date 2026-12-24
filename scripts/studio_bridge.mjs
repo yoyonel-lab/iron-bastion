@@ -21,6 +21,7 @@ import {
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
+import { validateLevelPatchPayload } from '../src/core/levelSchema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -337,6 +338,11 @@ export function createStudioBridgeServer({
     );
   };
 
+  const validateLevelPatchMsg = (msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    return trusted ? validateLevelPatchPayload(msg.payload) : { ok: false, error: 'untrusted_role' };
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
@@ -383,6 +389,22 @@ export function createStudioBridgeServer({
         createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
       );
       return;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
+      const lvlCheck = validateLevelPatchMsg(msg);
+      if (!lvlCheck.ok) {
+        sendJson(
+          client,
+          createStudioMessage(
+            STUDIO_MSG_TYPE.ERROR,
+            STUDIO_ROLE.BRIDGE,
+            { code: 'level_patch_rejected', reason: lvlCheck.error },
+            msg.id
+          )
+        );
+        return;
+      }
+      state.lastLevelPatch = lvlCheck.value;
     }
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC) state.lastCamera = msg.payload;
     if (msg.type === STUDIO_MSG_TYPE.STATE_SNAPSHOT) state.lastSnapshot = msg.payload;

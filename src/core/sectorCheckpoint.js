@@ -136,7 +136,7 @@ function packFlags(snap) {
  */
 export function encodeSectorCheckpoint(snap) {
   if (!snap || typeof snap !== 'object') throw new Error('Invalid sector checkpoint snapshot');
-  const level = snap.level === 2 || snap.level === 3 ? snap.level : 1;
+  const level = Math.max(1, Math.min(255, Math.floor(Number(snap.level) || 1)));
   const fsmIdx = CHECKPOINT_FSM_STATES.indexOf(snap.fsmState);
   if (fsmIdx < 0) throw new Error(`Unsupported checkpoint FSM state: ${snap.fsmState}`);
 
@@ -211,7 +211,7 @@ export function decodeSectorCheckpoint(input) {
   const bytes = readCheckedBytes(input);
   const level = bytes[1];
   const fsmState = CHECKPOINT_FSM_STATES[bytes[2]];
-  if (level < 1 || level > 3 || !fsmState) {
+  if (level < 1 || level > 99 || !fsmState) {
     throw new Error(`Invalid sector checkpoint header (level=${level}, fsmIdx=${bytes[2]})`);
   }
   const weaponTier = bytes[4];
