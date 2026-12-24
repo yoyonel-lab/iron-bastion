@@ -548,15 +548,27 @@ if (isCliEntry) {
   const port = Number.parseInt(process.env.STUDIO_BRIDGE_PORT || String(STUDIO_DEFAULT_PORT), 10);
   const sessionToken = process.env.STUDIO_BRIDGE_TOKEN || '';
   const bridge = createStudioBridgeServer({ host, port, sessionToken });
+  const readyFifo = process.env.STUDIO_READY_FIFO || '';
+  const notifyReady = (line) => {
+    if (!readyFifo) return;
+    try {
+      fs.writeFileSync(readyFifo, `${line}\n`);
+    } catch {
+      /* reader closed */
+    }
+  };
   bridge
     .start()
     .then((info) => {
       console.log(
         `[studio-bridge] Listening on ws://${info.host}:${info.port} (health: http://${info.host}:${info.port}/health, cache: ${STUDIO_CACHE_REL_DIR})`
       );
+      notifyReady(`OK:${info.port}`);
     })
     .catch((err) => {
+      const msg = err?.code || err?.message || String(err);
       console.error('[studio-bridge] Failed to start:', err?.message || err);
+      notifyReady(`ERR:${msg}`);
       process.exit(1);
     });
   const shutdown = () => bridge.stop().then(() => process.exit(0));

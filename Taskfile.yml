@@ -1408,16 +1408,24 @@ tasks:
         run_blender() {
           if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
         }
-        BRIDGE_PORT="$(node -e "const net=require('net'); const s=net.createServer(); s.listen(0,'127.0.0.1',()=>{console.log(s.address().port); s.close();});")"
-        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" node "$ROOT/scripts/studio_bridge.mjs" >/dev/null 2>&1 &
+        mkdir -p "$ROOT/.cache/studio"
+        READY_FIFO="$(mktemp -u "$ROOT/.cache/studio/ready-XXXXXX.fifo")"
+        mkfifo "$READY_FIFO"
+        STUDIO_BRIDGE_PORT=0 STUDIO_READY_FIFO="$READY_FIFO" node "$ROOT/scripts/studio_bridge.mjs" >/dev/null 2>&1 &
         BRIDGE_PID=$!
-        trap 'kill "$BRIDGE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
-        for _ in $(seq 1 30); do
-          if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then break; fi
-          sleep 0.1
-        done
-        curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null
+        trap 'rm -f "$READY_FIFO"; kill "$BRIDGE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
+        READY_MSG="$(timeout 12 head -n 1 "$READY_FIFO")" || { echo "[studio] Bridge readiness timeout" >&2; exit 1; }
+        case "$READY_MSG" in
+          OK:*) BRIDGE_PORT="${READY_MSG#OK:}" ;;
+          *) echo "[studio] Bridge failed to bind: $READY_MSG" >&2; exit 1 ;;
+        esac
         IB_TEST_BRIDGE_PORT="$BRIDGE_PORT" run_blender --factory-startup --background --python-exit-code 1 --python "$ROOT/tests/blender/test_addon_suite.py"
+      - |
+        set -euo pipefail
+        OUT="$(STUDIO_BRIDGE_PORT=0 task blender:studio -- assets-src/blender/enemies/xfoil.blend --background --python-exit-code 1 --python-expr "import bpy; s=bpy.context.scene; res=bpy.ops.ib_studio.validate_asset(); assert bpy.data.filepath.endswith('xfoil.blend') and s.ib_asset_entity_id=='xfoil' and 'Validation OK' in s.ib_asset_status and any(l.name=='Iron Bastion' for l in bpy.context.preferences.filepaths.asset_libraries); print('BLENDER_STUDIO_SMOKE_OK')" 2>&1)"
+        echo "$OUT" | grep -q "BLENDER_STUDIO_SMOKE_OK"
+        ! echo "$OUT" | grep -q "Cannot read file"
+        ! echo "$OUT" | grep -q "has been registered before"
 
   blender:install-ext:
     desc: Construire et installer l'extension Iron Bastion Studio dans Blender 5.3.0 (Flatpak ou natif)
@@ -1442,25 +1450,20 @@ tasks:
         run_blender() {
           if command -v blender >/dev/null 2>&1; then blender "$@"; else flatpak run org.blender.Blender "$@"; fi
         }
-        if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then
-          echo "[studio] ERROR: port $BRIDGE_PORT already serves a Studio Bridge. Stop the existing bridge or set STUDIO_BRIDGE_PORT." >&2
-          exit 1
-        fi
+        mkdir -p "$ROOT/.cache/studio"
+        READY_FIFO="$(mktemp -u "$ROOT/.cache/studio/ready-XXXXXX.fifo")"
+        mkfifo "$READY_FIFO"
         STUDIO_TOKEN="${STUDIO_BRIDGE_TOKEN:-$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")}"
-        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" node "$ROOT/scripts/studio_bridge.mjs" &
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" STUDIO_READY_FIFO="$READY_FIFO" node "$ROOT/scripts/studio_bridge.mjs" &
         BRIDGE_PID=$!
         "$ROOT/scripts/serve.sh" &
         SERVE_PID=$!
-        trap 'kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
-        READY=0
-        for _ in $(seq 1 30); do
-          if curl -fsS "http://127.0.0.1:$BRIDGE_PORT/health" >/dev/null 2>&1; then READY=1; break; fi
-          sleep 0.1
-        done
-        if [ "$READY" -ne 1 ]; then
-          echo "[studio] ERROR: Studio Bridge failed to become healthy on 127.0.0.1:$BRIDGE_PORT" >&2
-          exit 1
-        fi
+        trap 'rm -f "$READY_FIFO"; kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
+        READY_MSG="$(timeout 12 head -n 1 "$READY_FIFO")" || { echo "[studio] ERROR: Studio Bridge readiness timeout on 127.0.0.1:$BRIDGE_PORT" >&2; exit 1; }
+        case "$READY_MSG" in
+          OK:*) BRIDGE_PORT="${READY_MSG#OK:}" ;;
+          *) echo "[studio] ERROR: Studio Bridge failed to bind on 127.0.0.1:$BRIDGE_PORT ($READY_MSG). Stop the existing bridge or set STUDIO_BRIDGE_PORT." >&2; exit 1 ;;
+        esac
         # Resolve relative file arguments against $ROOT (required for Flatpak CWD /app/blender)
         BLENDER_FILES=()
         BLENDER_FLAGS=()
