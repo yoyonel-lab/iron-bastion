@@ -782,10 +782,39 @@ test('adb_cdp fetchBrowserWsUrl, findAndroidTarget, and closeStaleTabsOnPort use
 
 test('screencast captureStill({ holdMs }) encodes synthetic hold duration with zero wall-clock sleep', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-cast-unit-'));
+  const binDir = path.join(outDir, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
   const outPath = path.join(outDir, 'hold.mp4');
+  const manifestCopy = path.join(outDir, 'captured-manifest.txt');
+  fs.writeFileSync(
+    path.join(binDir, 'ffmpeg'),
+    `#!/usr/bin/env bash
+set -euo pipefail
+prev=""
+manifest=""
+out=""
+for arg in "$@"; do
+  if [[ "$prev" == "-i" ]]; then manifest="$arg"; fi
+  prev="$arg"
+  out="$arg"
+done
+cp "$manifest" "${manifestCopy}"
+printf 'fake-mp4-bytes' > "$out"
+`,
+    { mode: 0o755 }
+  );
+  fs.writeFileSync(
+    path.join(binDir, 'ffprobe'),
+    `#!/usr/bin/env bash
+printf '{"streams":[{"codec_name":"h264","width":64,"height":64,"avg_frame_rate":"30/1","nb_frames":"45"}],"format":{"duration":"1.50"}}'
+`,
+    { mode: 0o755 }
+  );
   // Valid 1x1 solid JPEG frame
   const tinyJpegB64 =
     '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${prevPath}`;
   try {
     const rec = createCdpVideoRecorder({ outPath, width: 64, height: 64 });
     const fakeCall = async (method) => (method === 'Page.captureScreenshot' ? { data: tinyJpegB64 } : {});
@@ -799,8 +828,12 @@ test('screencast captureStill({ holdMs }) encodes synthetic hold duration with z
     );
     const meta = await rec.finish();
     assert.equal(meta.ok, true);
-    assert.ok(meta.durationSec >= 1.3, `Expected synthetic >=1.3s MP4 duration, got ${meta.durationSec}s`);
+    assert.equal(meta.durationSec, 1.5);
+    const manifest = fs.readFileSync(manifestCopy, 'utf8');
+    assert.match(manifest, /duration 0\.8000/);
+    assert.match(manifest, /duration 0\.7000/);
   } finally {
+    process.env.PATH = prevPath;
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
