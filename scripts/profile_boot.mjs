@@ -18,15 +18,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, sleep, startStaticServerReady } from './lib/cdp.mjs';
+import {
+  createCdpClient,
+  getFreePort,
+  navigateAndWaitLoad,
+  openWebSocket,
+  startStaticServerReady,
+  waitUntil,
+} from './lib/cdp.mjs';
 import {
   adb,
   cleanupAdbTunnels,
   closeAllStaleAndroidTabs,
   closeStaleTabsOnPort,
   detectAdbSerial,
-  fetchJsonTimeout,
   fetchWithTimeout,
+  findAndroidTarget,
   launchAndroidBrowser,
 } from './lib/adb_cdp.mjs';
 
@@ -269,44 +276,17 @@ function summarizeFrames(frames, playClickedAtFrame) {
 }
 
 async function openCdpWs(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  await new Promise((r, j) => {
-    ws.addEventListener('open', r);
-    ws.addEventListener('error', j);
-  });
-  let seq = 1;
-  const pending = new Map();
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const cb = pending.get(msg.id);
-      pending.delete(msg.id);
-      cb(msg.result);
-    }
-  });
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = seq++;
-      pending.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const evalJS = async (expression) => {
-    const r = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    return r?.result?.value;
-  };
+  const ws = await openWebSocket(wsUrl);
+  const { call, evalJS } = createCdpClient(ws);
   return { ws, call, evalJS };
 }
 
 async function waitBootAndWave2(evalJS) {
-  for (let i = 0; i < 320; i++) {
-    const st = await evalJS(`(() => ({
-      tti: window.__BOOT_PROBE__?.ttiPlayableMs !== null,
-      w2: Boolean(window.__BOOT_METRICS__?.wave2CompileEndMs),
-      frames: window.__BOOT_PROBE__?.frames?.length || 0,
-    }))()`);
-    if (st?.tti && ((st.w2 && st.frames >= 48) || st.frames >= 95)) break;
-    await sleep(50);
-  }
+  await waitUntil(
+    evalJS,
+    "typeof window.__BOOT_PROBE__?.ttiPlayableMs === 'number' && ((Boolean(window.__BOOT_METRICS__?.wave2CompileEndMs) && (window.__BOOT_PROBE__?.frames?.length || 0) >= 48) || (window.__BOOT_PROBE__?.frames?.length || 0) >= 95)",
+    { timeoutMs: 20000, label: 'boot TTI & wave2' }
+  );
 }
 
 async function capturePlayClick(call, evalJS) {
@@ -317,13 +297,11 @@ async function capturePlayClick(call, evalJS) {
     p.playClickedAtMs = performance.now();
     document.getElementById('btn-play')?.click();
   })()`);
-  for (let i = 0; i < 120; i++) {
-    const done = await evalJS(
-      '(window.__BOOT_PROBE__?.frames?.length || 0) >= Math.min(128, (window.__BOOT_PROBE__?.playClickedAtFrame || 0) + 24)'
-    );
-    if (done) break;
-    await sleep(40);
-  }
+  await waitUntil(
+    evalJS,
+    '(window.__BOOT_PROBE__?.frames?.length || 0) >= Math.min(128, (window.__BOOT_PROBE__?.playClickedAtFrame || 0) + 24)',
+    { timeoutMs: 10000, label: 'play click +24 frames' }
+  );
   const playProf = await call('Profiler.stop');
   return summarizeProfile(playProf.profile, true, 12);
 }
@@ -342,7 +320,7 @@ async function runProfileFlow({ call, evalJS, target, warm, url, isReload, sampl
   await waitBootAndWave2(evalJS);
   const profRes = await call('Profiler.stop');
   const playHotspots = await capturePlayClick(call, evalJS);
-  const metrics = await evalJS(COLLECT_METRICS_EXPR);
+  const metrics = await evalJS(COLLECT_METRICS_EXPR, { awaitPromise: true });
   return {
     target,
     warm,
@@ -385,28 +363,41 @@ async function runDesktopProfile(targetUrl, warm) {
   );
 
   const cdpPort = await new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('Chrome DevTools watchdog')), 20000);
-    chrome.stderr.on('data', (c) => {
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      chrome.stderr.off('data', onData);
+      chrome.stderr.resume();
+      chrome.off('exit', onExit);
+      fn(val);
+    };
+    const onData = (c) => {
       const m = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(c.toString('utf8'));
-      if (m) {
-        clearTimeout(t);
-        resolve(Number(m[1]));
-      }
-    });
+      if (m) finish(resolve, Number(m[1]));
+    };
+    const onExit = (code) => finish(reject, new Error(`Chrome exited (code=${code}) before DevTools ready`));
+    const t = setTimeout(() => finish(reject, new Error('Chrome DevTools watchdog')), 20000);
+    chrome.stderr.on('data', onData);
+    chrome.once('exit', onExit);
   });
 
+  let ws = null;
   try {
     const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    const { ws, call, evalJS } = await openCdpWs(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
+    const conn = await openCdpWs(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
+    ws = conn.ws;
+    const { call, evalJS } = conn;
     if (warm) {
       await call('Page.enable');
+      await call('Runtime.enable');
       await call('Page.navigate', { url: targetUrl });
-      for (let i = 0; i < 160; i++) {
-        if (await evalJS('Boolean(window.__BOOT_METRICS__?.firstFrameReadyMs)')) break;
-        await sleep(50);
-      }
-      await call('Page.navigate', { url: 'about:blank' });
-      await sleep(150);
+      await waitUntil(evalJS, 'Boolean(window.__BOOT_METRICS__?.firstFrameReadyMs)', {
+        timeoutMs: 10000,
+        label: 'warm firstFrameReadyMs',
+      });
+      await navigateAndWaitLoad({ ws }, () => call('Page.navigate', { url: 'about:blank' }), { timeoutMs: 5000 });
     }
     const rep = await runProfileFlow({
       call,
@@ -417,9 +408,11 @@ async function runDesktopProfile(targetUrl, warm) {
       isReload: false,
       sampleIntervalUs: 250,
     });
-    ws.close();
     return rep;
   } finally {
+    try {
+      ws?.close();
+    } catch {}
     try {
       chrome.kill();
     } catch {}
@@ -443,17 +436,7 @@ async function runAndroidProfile(targetUrl, localPort, warm, browserPkg) {
     adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socket}`]);
     launchAndroidBrowser(serial, pkg, url);
 
-    let target = null;
-    for (let i = 0; i < 40; i++) {
-      await sleep(250);
-      try {
-        const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
-        target = pages.find((p) => p.type === 'page' && p.url?.includes('bootprof=1'));
-        if (target) break;
-      } catch {
-        // retry
-      }
-    }
+    const target = await findAndroidTarget(cdpPort, 'bootprof=1', { timeoutMs: 12000 }).catch(() => null);
     if (!target) throw new Error(`Android tab not found for ${pkg} (unlock screen or check DevTools)`);
     targetId = target.id;
 

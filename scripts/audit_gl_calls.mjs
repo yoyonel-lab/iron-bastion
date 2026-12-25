@@ -6,7 +6,7 @@
  * and evaluates the N2 UBO GO/NO-GO gate (`>= 2%` of measured submit CPU time).
  */
 import fs from 'node:fs';
-import { getFreePort, openSession, waitForGame, sleep, startStaticServerReady } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitUntil, startStaticServerReady } from './lib/cdp.mjs';
 
 const DEFAULT_PORT = Number(process.env.GL_AUDIT_PORT || 8091);
 const N2_THRESHOLD_PCT = 2.0;
@@ -114,7 +114,11 @@ async function applyPresetAndMetrics(session, profile) {
     document.getElementById('btn-play')?.click();
   })()`
   );
-  await sleep(500);
+  await waitUntil(
+    session.evalJS,
+    "window.__IRON_BASTION__?.getFsmState?.() !== 'TITLE' && (window.__IRON_BASTION__?.getLoopStats?.()?.renderCount || 0) >= 6",
+    { label: `${preset} playing + warm frames`, timeoutMs: 10000 }
+  );
 }
 
 async function sampleFrames(session, count) {

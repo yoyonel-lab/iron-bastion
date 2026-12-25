@@ -396,6 +396,70 @@ export function ensureSinkInputsFullVolume(sinkName) {
   return updated;
 }
 
+const PACTL_SINK_INPUT_EVENT_RE = /Event '(?:new|change)' on sink-input/i;
+
+/**
+ * Event-driven PulseAudio/PipeWire sink-input volume normalization using `pactl subscribe`
+ * (zero blind sleep; returns immediately if sink inputs already exist on `sinkName`,
+ * otherwise reacts to sink-input `new`/`change` events with a bounded non-fatal watchdog).
+ */
+export async function waitPulseAudioSinkInput(sinkName, { timeoutMs = 1500, signal = null } = {}) {
+  const pactl = resolveBin(null, 'pactl');
+  if (!pactl || !sinkName) return { updated: 0, timedOut: false, eventDriven: false };
+  const immediate = ensureSinkInputsFullVolume(sinkName);
+  if (immediate > 0) return { updated: immediate, timedOut: false, eventDriven: false };
+  if (signal?.aborted) return { updated: 0, timedOut: false, eventDriven: false };
+
+  return new Promise((resolve) => {
+    const sub = spawn(pactl, ['subscribe'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+    });
+    let settled = false;
+    let buf = '';
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      sub.stdout?.off('data', onData);
+      sub.off('exit', onExit);
+      sub.off('error', onError);
+      try {
+        sub.kill('SIGTERM');
+      } catch {}
+      resolve(res);
+    };
+    const onAbort = () => finish({ updated: 0, timedOut: false, eventDriven: true });
+    const onExit = () =>
+      finish({ updated: ensureSinkInputsFullVolume(sinkName), timedOut: false, eventDriven: true });
+    const onError = () => finish({ updated: 0, timedOut: false, eventDriven: false });
+    const onData = (chunk) => {
+      if (settled) return;
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() ?? '';
+      if (!lines.some((line) => PACTL_SINK_INPUT_EVENT_RE.test(line))) return;
+      const updated = ensureSinkInputsFullVolume(sinkName);
+      if (updated > 0) finish({ updated, timedOut: false, eventDriven: true });
+    };
+    const timer = setTimeout(
+      () => {
+        const updated = ensureSinkInputsFullVolume(sinkName);
+        finish({ updated, timedOut: updated === 0, eventDriven: true });
+      },
+      Math.max(1, timeoutMs)
+    );
+    timer.unref?.();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    sub.stdout?.on('data', onData);
+    sub.once('exit', onExit);
+    sub.once('error', onError);
+    const postSpawn = ensureSinkInputsFullVolume(sinkName);
+    if (postSpawn > 0) finish({ updated: postSpawn, timedOut: false, eventDriven: false });
+  });
+}
+
 export function createIsolatedAudioSink({ sinkName, monitor = false }) {
   const pactl = resolveBin(null, 'pactl');
   if (!pactl) throw new Error('pactl is required for isolated PipeWire/PulseAudio capture');

@@ -14,7 +14,7 @@ import {
   waitForGame,
   captureScreenshot,
   waitFrames,
-  sleep,
+  waitUntil,
   startStaticServerReady,
 } from './lib/cdp.mjs';
 import { createCdpVideoRecorder } from './lib/screencast.mjs';
@@ -301,7 +301,20 @@ async function main() {
       const valkBtn = document.querySelector('[data-livery="VALKYRIE"]');
       if (valkBtn) valkBtn.click();
     })()`);
-    await sleep(600);
+    await waitUntil(
+      evalJS,
+      `(() => {
+        const tab = document.getElementById('pause-tab-ship');
+        const cv = document.getElementById('ship-preview-canvas');
+        const valk = document.querySelector('[data-livery="VALKYRIE"]');
+        return Boolean(
+          tab && !tab.classList.contains('is-hidden') &&
+          cv && cv.width >= 240 && cv.height >= 120 && (cv.width !== 300 || cv.height !== 150) &&
+          valk?.classList.contains('on')
+        );
+      })()`,
+      { timeoutMs: 8000, label: 'ship hangar Studio IBL preview ready' }
+    );
     await waitFrames(call, 8);
     report.shots.hangar_ibl = await captureScreenshot(call, outDir, '08_hangar_studio_ibl.png');
 

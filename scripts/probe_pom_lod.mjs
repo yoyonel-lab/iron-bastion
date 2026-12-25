@@ -15,6 +15,7 @@ import {
   waitForGame,
   captureScreenshot,
   waitFrames,
+  waitUntil,
   sleep,
   startStaticServerReady,
 } from './lib/cdp.mjs';
@@ -236,7 +237,7 @@ function buildStripAndMp4(profDir, outMp4, outStrip, fps = 15) {
 
 async function setupS2CutAndHydrate(call, opts, prof) {
   const settingsJson = JSON.stringify(prof.settings);
-  const res = await evalAsync(
+  await evalAsync(
     call,
     `(async () => {
     const g = window.__IRON_BASTION__;
@@ -255,23 +256,29 @@ async function setupS2CutAndHydrate(call, opts, prof) {
     applyProf();
     g.state.invulnTimer = 9999;
     await g.whenBakedAoReady?.({ timeoutMs: 12000, instant: true }).catch(() => {});
-    const findRockMat = () => {
-      const list = g.canyonSceneryList?.instancedMeshes || [];
-      for (const ch of list) {
-        if (ch?.material?.userData?.reliefScaleUniform && (ch.userData?.aoAtlasId === 's2_canyon_cliff' || ch.geometry?.userData?.aoAtlasId === 's2_canyon_cliff')) {
-          return ch.material;
-        }
+  })()`
+  );
+  const findRockMatExpr = `(() => {
+    const g = window.__IRON_BASTION__;
+    const list = g.canyonSceneryList?.instancedMeshes || [];
+    for (const ch of list) {
+      if (ch?.material?.userData?.reliefScaleUniform && (ch.userData?.aoAtlasId === 's2_canyon_cliff' || ch.geometry?.userData?.aoAtlasId === 's2_canyon_cliff')) {
+        return ch.material;
       }
-      return list.find((ch) => ch?.material?.userData?.reliefScaleUniform)?.material || null;
-    };
-    const deadline = Date.now() + 8000;
-    while (Date.now() < deadline) {
-      const m = findRockMat();
-      if (m?.map?.image && (m.map.image.naturalWidth || m.map.image.width || 0) > 0) break;
-      await new Promise((r) => setTimeout(r, 80));
     }
+    return list.find((ch) => ch?.material?.userData?.reliefScaleUniform)?.material || null;
+  })()`;
+  await waitUntil(
+    (expr) => evalAsync(call, expr),
+    `(() => { const m = ${findRockMatExpr}; return Boolean(m?.map?.image && (m.map.image.naturalWidth || m.map.image.width || 0) > 0); })()`,
+    { timeoutMs: 8000, label: 'canyon rock diffuse texture loaded' }
+  ).catch(() => {});
+  return evalAsync(
+    call,
+    `(() => {
+    const g = window.__IRON_BASTION__;
     g.stepDeterministicFrame(1, true);
-    const m = findRockMat();
+    const m = ${findRockMatExpr};
     const img = m?.map?.image;
     const cv = g.renderer?.domElement;
     return {
@@ -296,7 +303,6 @@ async function setupS2CutAndHydrate(call, opts, prof) {
     };
   })()`
   );
-  return res;
 }
 
 async function runDesktopProfile(port, profName, opts) {
@@ -447,7 +453,7 @@ async function runAdbS2Screencast(opts) {
     for (const tag of selected) {
       const meta = await setupS2CutAndHydrate(session.call, opts, { settings: ADB_PRESET_MAP[tag] });
       await evalAsync(session.call, 'window.__IRON_BASTION__.startLoop()');
-      await sleep(durMs);
+      await sleep(durMs); // sleep-allow: bench-window (Android screenrecord --duration-sec wall-clock clip)
       const endMeta = await evalAsync(
         session.call,
         `(() => { const g = window.__IRON_BASTION__; const ls = g.getLoopStats?.(); return { simTime: +g.state.simTime.toFixed(2), fps: ls?.fps ?? null, frameMs: ls?.frameMs ?? null }; })()`

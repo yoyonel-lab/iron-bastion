@@ -6,10 +6,18 @@
  *
  * Usage: OUT_DIR=/tmp/iron-bastion-ao-probe node scripts/probe_ao.mjs
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  startStaticServerReady,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  waitSimDelta,
+  sleep,
+} from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession, startServeSh as startLanServeSh } from './lib/adb_cdp.mjs';
 import { createCdpVideoRecorder, startAndroidScreenrecord } from './lib/screencast.mjs';
 import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
@@ -20,22 +28,6 @@ const withVideo = isAdb || args.includes('--video');
 const browserPkg = process.env.ANDROID_BROWSER || 'com.brave.browser';
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-ao-probe';
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server listens
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed to start on port ${port}`);
-}
 
 async function setAoMode(evalJS, mode, debug = false, intensity = 1.0) {
   await evalJS(`(() => {
@@ -204,15 +196,15 @@ async function recordDesktopVideo(session) {
     g.startLoop?.();
   })()`);
   await rec.attach(session.ws, session.call);
-  await sleep(3000);
+  await waitSimDelta(session.evalJS, 3.0, { timeoutMs: 12000 });
   await session.evalJS(
     `(() => { const g = window.__IRON_BASTION__; g.enterLevel2(); g.state.invulnTimer = 9999; })()`
   );
-  await sleep(3000);
+  await waitSimDelta(session.evalJS, 3.0, { timeoutMs: 12000 });
   await session.evalJS(
     `(() => { const g = window.__IRON_BASTION__; g.enterLevel3(); g.state.invulnTimer = 9999; })()`
   );
-  await sleep(3000);
+  await waitSimDelta(session.evalJS, 3.0, { timeoutMs: 12000 });
   return rec.finish();
 }
 
@@ -267,15 +259,15 @@ async function runAndroidProbe() {
       g.state.invulnTimer = 9999;
       g.startLoop?.();
     })()`);
-    await sleep(3500);
+    await sleep(3500); // sleep-allow: bench-window (Android screenrecord S1 wall-clock clip)
     await session.evalJS(
       `(() => { const g = window.__IRON_BASTION__; g.enterLevel2(); g.state.invulnTimer = 9999; })()`
     );
-    await sleep(3500);
+    await sleep(3500); // sleep-allow: bench-window (Android screenrecord S2 wall-clock clip)
     await session.evalJS(
       `(() => { const g = window.__IRON_BASTION__; g.enterLevel3(); g.state.invulnTimer = 9999; })()`
     );
-    await sleep(3500);
+    await sleep(3500); // sleep-allow: bench-window (Android screenrecord S3 wall-clock clip)
     report.video = await rec.stop();
     report.aoStats = await session.evalJS('window.__IRON_BASTION__.getAoStats()');
     report.errors = [...session.errors];
@@ -295,7 +287,7 @@ async function main() {
     return;
   }
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   try {
     session = await openSession(`http://127.0.0.1:${port}/index.html?capture=1`, 'AO_PROBE', VIEWPORT, {

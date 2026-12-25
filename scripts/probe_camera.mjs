@@ -14,7 +14,7 @@ import {
   waitForGame,
   captureScreenshot,
   waitFrames,
-  sleep,
+  waitUntil,
   startStaticServerReady,
 } from './lib/cdp.mjs';
 
@@ -248,11 +248,10 @@ async function runProbe(session) {
     g.stepDeterministicFrame(60, true);
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F6', key: 'F6' }));
   })()`);
-  for (let i = 0; i < 40; i++) {
-    const ready = await evalJS('Boolean(window.__IRON_BASTION__.shadowDebugger)');
-    if (ready) break;
-    await sleep(50);
-  }
+  await waitUntil(evalJS, 'Boolean(window.__IRON_BASTION__.shadowDebugger)', {
+    timeoutMs: 5000,
+    label: 'F6 shadowDebugger lazy load',
+  });
   report.photoAndF6Arbitration = await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.shadowDebugger.setOption('useThirdCam', true);
