@@ -27,9 +27,19 @@ import {
   compressReplayBinary,
 } from '../src/core/replayFormat.js';
 import { MIN_INTERRUPTED_UPLOAD_TICKS, REPLAY_OUTBOX_STORAGE_KEY } from '../src/app/replayCloud.js';
-import { getFreePort, openSession, sleep, startStaticServer, waitForGame } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  navigateAndWaitLoad,
+  openSession,
+  startStaticServerReady,
+  waitForGame,
+  waitFrames,
+  waitUntil,
+} from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession, readAndroidTelemetry } from './lib/adb_cdp.mjs';
+import { waitIpv6DadSettled } from './lib/docker_apache.mjs';
 import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
+import { retryWithWakeup } from './lib/obs_ws.mjs';
 
 function readFlag(argv, flag, fallback) {
   const idx = argv.indexOf(flag);
@@ -94,26 +104,26 @@ async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
     await sess.evalJS(`(() => {
       localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
     })()`);
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(500);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }));
     await waitForGame(sess.evalJS);
-    await sleep(250);
+    await waitFrames(sess.call, 2);
 
+    const watchVisible = await sess.evalJS(
+      `!document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')`
+    );
+    await sess.evalJS(`document.getElementById('btn-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `(document.getElementById('my-replays-status-chip')?.textContent || '') === 'CLOUD · 1 / 20'`,
+      { timeoutMs: 6000, label: 'local replay auto-synced' }
+    );
     const check = await evalAsync(
       sess,
-      `(async () => {
-      const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
-      document.getElementById('btn-my-replays').click();
-      const deadline = performance.now() + 6000;
-      while (performance.now() < deadline) {
-        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
-        if (st === 'CLOUD · 1 / 20') break;
-        await new Promise((r) => setTimeout(r, 60));
-      }
+      `(() => {
       const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
       const badgeEl = document.getElementById('my-replays-badge');
       return {
-        watchVisible,
+        watchVisible: ${Boolean(watchVisible)},
         rowCount: rows.length,
         status: document.getElementById('my-replays-status-chip')?.textContent || '',
         hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
@@ -139,7 +149,7 @@ async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
     // Verify keyboard shortcuts (Digit2) do NOT start a mission behind the open modal
     await sess.call('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2' });
     await sess.call('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2' });
-    await sleep(120);
+    await waitFrames(sess.call, 3);
     const keyGuard = await sess.evalJS(`(() => ({
       fsm: window.__IRON_BASTION__.state.fsm.current,
       modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
@@ -148,22 +158,19 @@ async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
     assert.equal(keyGuard.modalOpen, true, 'Modal must stay open after swallowed menu shortcut');
 
     // Click player Delete (✕) -> hidden from player list + local slot cleared, while server preserves soft-deleted binary
+    await sess.evalJS(`document.querySelector('#my-replays-list .my-rep-del-btn').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `(document.getElementById('my-replays-status-chip')?.textContent || '') === 'CLOUD · 0 / 20'`,
+      { timeoutMs: 6000, label: 'deleted replay cleared' }
+    );
     const afterDelete = await evalAsync(
       sess,
-      `(async () => {
-      document.querySelector('#my-replays-list .my-rep-del-btn').click();
-      const deadline = performance.now() + 6000;
-      while (performance.now() < deadline) {
-        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
-        if (st === 'CLOUD · 0 / 20') break;
-        await new Promise((r) => setTimeout(r, 60));
-      }
-      return {
-        statusAfterDelete: document.getElementById('my-replays-status-chip')?.textContent || '',
-        rowCountAfterDelete: document.querySelectorAll('#my-replays-list .my-rep-row').length,
-        watchHiddenAfterDelete: Boolean(document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')),
-      };
-    })()`
+      `(() => ({
+      statusAfterDelete: document.getElementById('my-replays-status-chip')?.textContent || '',
+      rowCountAfterDelete: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+      watchHiddenAfterDelete: Boolean(document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')),
+    }))()`
     );
     assert.equal(afterDelete.statusAfterDelete, 'CLOUD · 0 / 20');
     assert.equal(afterDelete.rowCountAfterDelete, 0, 'Deleted replay must disappear from player My Replays');
@@ -229,7 +236,7 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
     if (!pre?.gameLoaded) {
       throw new Error(`Game did not load: pre=${JSON.stringify(pre)}, errors=${JSON.stringify(sess.errors)}`);
     }
-    await sleep(350);
+    await waitFrames(sess.call, 2);
 
     // 1) Start Screen
     const startCheck = await evalAsync(
@@ -298,18 +305,7 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
       }
       g.flushOutbox?.();
       for (let i = 0; i < 15; i++) await new Promise((r) => requestAnimationFrame(r));
-
-      // Wait for deferred cloud upload to complete
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        const st = g.replayCloud.getSyncState();
-        if (st.status === 'synced' || st.status === 'rejected' || st.status === 'queued') break;
-        await new Promise((r) => setTimeout(r, 40));
-      }
       return {
-        syncState: g.replayCloud.getSyncState(),
-        pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
-        endActive: document.getElementById('end-screen')?.classList.contains('active'),
         recordedTicks: g.replayRecorder.getStatus().recordedTicks,
         liveSnapshotMs: +liveSnapshotMs.toFixed(4),
         liveSyncEncodeMs: +liveSyncEncodeMs.toFixed(4),
@@ -317,6 +313,20 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
       };
     })()`
     );
+    await waitUntil(
+      sess.evalJS,
+      `['synced', 'rejected', 'queued'].includes(window.__IRON_BASTION__.replayCloud.getSyncState().status)`,
+      { timeoutMs: 8000, label: 'desktop cloud upload settled' }
+    );
+    const syncSnap = await evalAsync(
+      sess,
+      `(() => ({
+      syncState: window.__IRON_BASTION__.replayCloud.getSyncState(),
+      pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
+      endActive: document.getElementById('end-screen')?.classList.contains('active'),
+    }))()`
+    );
+    Object.assign(runInfo, syncSnap);
     assert.equal(runInfo.endActive, true, 'End screen must be active');
     assert.equal(
       runInfo.syncState.status,
@@ -324,15 +334,20 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
       `Expected synced cloud state, got ${JSON.stringify(runInfo.syncState)}`
     );
     assert.equal(runInfo.pillText, 'CLOUD SYNCED', 'End screen must display CLOUD SYNCED pill');
-    await sleep(150);
+    await waitFrames(sess.call, 2);
     await savePng(sess, outDir, '02_desktop_end_screen.png');
 
     // 3) Open My Replays modal from End Screen & inspect GLASS / MINIMAL / SOLID
+    await sess.evalJS(`document.getElementById('btn-end-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `document.getElementById('my-replays-modal')?.classList.contains('active') && document.querySelectorAll('#my-replays-list .my-rep-row').length >= 2`,
+      { timeoutMs: 6000, label: 'desktop end my-replays modal populated' }
+    );
+    await waitFrames(sess.call, 2);
     const modalCheck = await evalAsync(
       sess,
-      `(async () => {
-      document.getElementById('btn-end-my-replays').click();
-      await new Promise((r) => setTimeout(r, 350));
+      `(() => {
       const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
       const mismatchBadges = [...document.querySelectorAll('#my-replays-list [data-sim-mismatch="1"]')];
       return {
@@ -350,40 +365,25 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
     await savePng(sess, outDir, '03_desktop_my_replays_glass.png');
 
     // Switch HUD transparency via real Settings System segmented buttons (MINIMAL / SOLID / GLASS)
-    const themeCheck = await evalAsync(
-      sess,
-      `(async () => {
-      const readVars = () => {
-        const s = getComputedStyle(document.documentElement);
-        return {
-          modalAlpha: s.getPropertyValue('--ui-modal-alpha').trim(),
-          backdropAlpha: s.getPropertyValue('--ui-backdrop-alpha').trim(),
-          blur: s.getPropertyValue('--ui-blur').trim(),
-        };
-      };
-      const glassVars = readVars();
-      document.querySelector('[data-setting="hudStyle"] [data-val="MINIMAL"]')?.click();
-      await new Promise((r) => setTimeout(r, 80));
-      const minimalVars = readVars();
-      return { glassVars, minimalVars };
-    })()`
-    );
-    assert.equal(themeCheck.minimalVars.modalAlpha, '0.68', 'MINIMAL preset must apply --ui-modal-alpha=0.68');
-    await savePng(sess, outDir, '04_desktop_my_replays_minimal.png');
-
-    const solidVars = await evalAsync(
-      sess,
-      `(async () => {
-      document.querySelector('[data-setting="hudStyle"] [data-val="SOLID"]')?.click();
-      await new Promise((r) => setTimeout(r, 80));
+    const readVarsExpr = `(() => {
       const s = getComputedStyle(document.documentElement);
       return {
         modalAlpha: s.getPropertyValue('--ui-modal-alpha').trim(),
         backdropAlpha: s.getPropertyValue('--ui-backdrop-alpha').trim(),
         blur: s.getPropertyValue('--ui-blur').trim(),
       };
-    })()`
-    );
+    })()`;
+    const glassVars = await sess.evalJS(readVarsExpr);
+    await sess.evalJS(`document.querySelector('[data-setting="hudStyle"] [data-val="MINIMAL"]')?.click()`);
+    await waitFrames(sess.call, 2);
+    const minimalVars = await sess.evalJS(readVarsExpr);
+    const themeCheck = { glassVars, minimalVars };
+    assert.equal(themeCheck.minimalVars.modalAlpha, '0.68', 'MINIMAL preset must apply --ui-modal-alpha=0.68');
+    await savePng(sess, outDir, '04_desktop_my_replays_minimal.png');
+
+    await sess.evalJS(`document.querySelector('[data-setting="hudStyle"] [data-val="SOLID"]')?.click()`);
+    await waitFrames(sess.call, 2);
+    const solidVars = await sess.evalJS(readVarsExpr);
     assert.equal(solidVars.modalAlpha, '0.96', 'SOLID preset must apply --ui-modal-alpha=0.96');
     await savePng(sess, outDir, '05_desktop_my_replays_solid.png');
 
@@ -396,7 +396,11 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
     );
     await sess.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
     await sess.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
-    await sleep(120);
+    await waitUntil(sess.evalJS, "!document.getElementById('my-replays-modal')?.classList.contains('active')", {
+      label: 'escape closes my-replays-modal',
+      timeoutMs: 5000,
+    });
+    await waitFrames(sess.call, 2);
     const escState = await sess.evalJS(`(() => ({
       modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
       endActive: document.getElementById('end-screen')?.classList.contains('active'),
@@ -405,21 +409,22 @@ async function runDesktopFlow(baseUrl, outDir, gpu) {
     assert.equal(escState.endActive, true, 'Escape from my-replays-modal must NOT dismiss end-screen');
 
     // 4) Re-open My Replays & click 1-click PLAY on latest run
+    await sess.evalJS(`document.getElementById('btn-end-my-replays').click()`);
+    await waitUntil(sess.evalJS, `Boolean(document.querySelector('#my-replays-list .my-rep-play-btn'))`, {
+      timeoutMs: 6000,
+      label: 'desktop play button ready',
+    });
+    await sess.evalJS(`document.querySelector('#my-replays-list .my-rep-play-btn').click()`);
+    await waitUntil(sess.evalJS, `Boolean(document.getElementById('replay-playback-bar'))`, {
+      timeoutMs: 6000,
+      label: 'desktop cloud replayBar mounted',
+    });
+    await sess.evalJS(`window.__IRON_BASTION__.startLoop()`);
+    await waitFrames(sess.call, 6);
     const playCheck = await evalAsync(
       sess,
-      `(async () => {
-      document.getElementById('btn-end-my-replays').click();
-      await new Promise((r) => setTimeout(r, 300));
-      const playBtn = document.querySelector('#my-replays-list .my-rep-play-btn');
-      playBtn.click();
-      const deadline = performance.now() + 6000;
-      while (performance.now() < deadline) {
-        if (document.getElementById('replay-playback-bar')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
+      `(() => {
       const g = window.__IRON_BASTION__;
-      g.startLoop();
-      await new Promise((r) => setTimeout(r, 300));
       return {
         hasBar: Boolean(document.getElementById('replay-playback-bar')),
         modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
@@ -448,18 +453,18 @@ async function runDesktopMismatchDeepLink(baseUrl, playerToken, mismatchId, outD
   try {
     await waitForGame(sess.evalJS);
     await sess.evalJS(`localStorage.setItem('ib_player_token', ${JSON.stringify(playerToken)})`);
-    await sess.call('Page.navigate', { url: `${baseUrl}/index.html?replay=cloud:${mismatchId}&replayCloud=1` });
-    await sleep(600);
+    await navigateAndWaitLoad(sess, () =>
+      sess.call('Page.navigate', { url: `${baseUrl}/index.html?replay=cloud:${mismatchId}&replayCloud=1` })
+    );
     await waitForGame(sess.evalJS);
+    await waitUntil(
+      sess.evalJS,
+      `Boolean(document.getElementById('replay-audio-badge')?.textContent?.includes('DESYNC'))`,
+      { timeoutMs: 6000, label: 'mismatch DESYNC badge' }
+    );
     const info = await evalAsync(
       sess,
-      `(async () => {
-      const deadline = performance.now() + 6000;
-      while (performance.now() < deadline) {
-        const b = document.getElementById('replay-audio-badge');
-        if (b && b.textContent.includes('DESYNC')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
+      `(() => {
       const b = document.getElementById('replay-audio-badge');
       return {
         hasBar: Boolean(document.getElementById('replay-playback-bar')),
@@ -486,14 +491,19 @@ async function runMobileLandscapeFlow(baseUrl, playerToken, outDir, gpu) {
   try {
     await waitForGame(sess.evalJS);
     await sess.evalJS(`localStorage.setItem('ib_player_token', ${JSON.stringify(playerToken)})`);
-    await sleep(250);
+    await waitFrames(sess.call, 2);
     await savePng(sess, outDir, '08_mobile_start_screen.png');
 
+    await sess.evalJS(`document.getElementById('btn-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `document.getElementById('my-replays-modal')?.classList.contains('active') && document.querySelectorAll('#my-replays-list .my-rep-row').length >= 2`,
+      { timeoutMs: 6000, label: 'mobile my-replays populated' }
+    );
+    await waitFrames(sess.call, 2);
     const mobModal = await evalAsync(
       sess,
-      `(async () => {
-      document.getElementById('btn-my-replays').click();
-      await new Promise((r) => setTimeout(r, 400));
+      `(() => {
       const card = document.querySelector('.my-rep-card')?.getBoundingClientRect();
       const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
       return {
@@ -517,19 +527,15 @@ async function runMobileLandscapeFlow(baseUrl, playerToken, outDir, gpu) {
     await savePng(sess, outDir, '09_mobile_my_replays.png');
 
     // 1-click play on mobile landscape
-    const mobPlay = await evalAsync(
-      sess,
-      `(async () => {
-      document.querySelector('#my-replays-list .my-rep-play-btn').click();
-      const deadline = performance.now() + 6000;
-      while (performance.now() < deadline) {
-        if (document.getElementById('replay-playback-bar')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      await new Promise((r) => setTimeout(r, 300));
-      return { hasBar: Boolean(document.getElementById('replay-playback-bar')) };
-    })()`
-    );
+    await sess.evalJS(`document.querySelector('#my-replays-list .my-rep-play-btn').click()`);
+    await waitUntil(sess.evalJS, `Boolean(document.getElementById('replay-playback-bar'))`, {
+      timeoutMs: 6000,
+      label: 'mobile replayBar mounted',
+    });
+    await waitFrames(sess.call, 6);
+    const mobPlay = {
+      hasBar: Boolean(await sess.evalJS(`Boolean(document.getElementById('replay-playback-bar'))`)),
+    };
     assert.equal(mobPlay.hasBar, true, 'Mobile 1-click cloud replay must mount replayBar');
     await savePng(sess, outDir, '10_mobile_cloud_playback.png');
     assert.equal(sess.errors.length, 0, `Mobile console/network errors: ${sess.errors.join('; ')}`);
@@ -541,8 +547,7 @@ async function runMobileLandscapeFlow(baseUrl, playerToken, outDir, gpu) {
 
 async function runStaticOfflineResilienceCheck(gpu) {
   const port = await getFreePort();
-  const server = startStaticServer(port);
-  await sleep(600);
+  const server = await startStaticServerReady(port);
   const sess = await openSession(
     `http://127.0.0.1:${port}/index.html?noattract=1`,
     'static-offline',
@@ -557,17 +562,19 @@ async function runStaticOfflineResilienceCheck(gpu) {
   try {
     await waitForGame(sess.evalJS);
     // Open My Replays against static serve.sh (no PHP backend) -> graceful offline/empty handling
+    await sess.evalJS(`document.getElementById('btn-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `Boolean(document.getElementById('my-replays-modal')?.classList.contains('active') && !document.getElementById('my-replays-empty')?.classList.contains('is-hidden'))`,
+      { timeoutMs: 6000, label: 'offline my-replays empty state' }
+    );
     const res = await evalAsync(
       sess,
-      `(async () => {
-      document.getElementById('btn-my-replays').click();
-      await new Promise((r) => setTimeout(r, 350));
-      return {
-        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
-        status: document.getElementById('my-replays-status-chip')?.textContent || '',
-        emptyVisible: !document.getElementById('my-replays-empty')?.classList.contains('is-hidden'),
-      };
-    })()`
+      `(() => ({
+      open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+      status: document.getElementById('my-replays-status-chip')?.textContent || '',
+      emptyVisible: !document.getElementById('my-replays-empty')?.classList.contains('is-hidden'),
+    }))()`
     );
     assert.equal(res.open, true);
     assert.equal(res.emptyVisible, true);
@@ -595,7 +602,7 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
         `Redmi game did not load: pre=${JSON.stringify(pre)}, errors=${JSON.stringify(sess.errors)}`
       );
     }
-    await sleep(400);
+    await waitFrames(sess.call, 2);
     await savePng(sess, outDir, '11_redmi_start_screen.png');
 
     // 1) Pre-existing local replay consistency + 1-click Sync on real Redmi
@@ -604,26 +611,26 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
       localStorage.removeItem('ib_replay_outbox_v1');
       localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
     })()`);
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(1200);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }), { timeoutMs: 30000 });
     await waitForGame(sess.evalJS, 30000);
-    await sleep(350);
+    await waitFrames(sess.call, 2);
 
+    const watchVisible = await sess.evalJS(
+      `!document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')`
+    );
+    await sess.evalJS(`document.getElementById('btn-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `(document.getElementById('my-replays-status-chip')?.textContent || '') === 'CLOUD · 1 / 20'`,
+      { timeoutMs: 8000, label: 'redmi local replay auto-synced' }
+    );
     const localCheck = await evalAsync(
       sess,
-      `(async () => {
-      const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
-      document.getElementById('btn-my-replays').click();
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
-        if (st === 'CLOUD · 1 / 20') break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
+      `(() => {
       const card = document.querySelector('.my-rep-card')?.getBoundingClientRect();
       const badgeEl = document.getElementById('my-replays-badge');
       return {
-        watchVisible,
+        watchVisible: ${Boolean(watchVisible)},
         rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
         status: document.getElementById('my-replays-status-chip')?.textContent || '',
         hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
@@ -652,13 +659,11 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     assert.equal(localCheck.overflowX, false, 'Redmi MY REPLAYS must have zero horizontal overflow');
     assert.equal(localCheck.fitsViewport, true, `Redmi modal must fit viewport: ${JSON.stringify(localCheck)}`);
     await savePng(sess, outDir, '12_redmi_my_replays_local.png');
-    await evalAsync(
-      sess,
-      `(async () => {
-      document.getElementById('btn-my-replays-close')?.click();
-      await new Promise((r) => setTimeout(r, 150));
-    })()`
-    );
+    await sess.evalJS(`document.getElementById('btn-my-replays-close')?.click()`);
+    await waitUntil(sess.evalJS, `!document.getElementById('my-replays-modal')?.classList.contains('active')`, {
+      timeoutMs: 5000,
+      label: 'redmi modal closed',
+    });
     const syncCheck = {
       statusAfter: localCheck.status,
       rowCountAfter: localCheck.rowCount,
@@ -709,17 +714,7 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
       }
       g.flushOutbox?.();
       for (let i = 0; i < 15; i++) await new Promise((r) => requestAnimationFrame(r));
-
-      const deadline = performance.now() + 10000;
-      while (performance.now() < deadline) {
-        const st = g.replayCloud.getSyncState();
-        if (st.status === 'synced' || st.status === 'rejected' || st.status === 'queued') break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
       return {
-        syncStatus: g.replayCloud.getSyncState().status,
-        pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
-        endActive: document.getElementById('end-screen')?.classList.contains('active'),
         recordedTicks: g.replayRecorder.getStatus().recordedTicks,
         liveSnapshotMs: +liveSnapshotMs.toFixed(4),
         liveSyncEncodeMs: +liveSyncEncodeMs.toFixed(4),
@@ -727,38 +722,55 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
       };
     })()`
     );
+    await waitUntil(
+      sess.evalJS,
+      `['synced', 'rejected', 'queued'].includes(window.__IRON_BASTION__.replayCloud.getSyncState().status)`,
+      { timeoutMs: 10000, label: 'redmi cloud upload settled' }
+    );
+    Object.assign(
+      runInfo,
+      await evalAsync(
+        sess,
+        `(() => ({
+        syncStatus: window.__IRON_BASTION__.replayCloud.getSyncState().status,
+        pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
+        endActive: document.getElementById('end-screen')?.classList.contains('active'),
+      }))()`
+      )
+    );
     assert.equal(runInfo.endActive, true, 'Redmi end screen must be active');
     assert.equal(runInfo.syncStatus, 'synced', `Redmi expected synced, got ${JSON.stringify(runInfo)}`);
     assert.equal(runInfo.pillText, 'CLOUD SYNCED');
-    await sleep(200);
+    await waitFrames(sess.call, 2);
     await savePng(sess, outDir, '13_redmi_end_screen.png');
 
     // 3) Open My Replays from End Screen -> 2 cloud rows -> 1-click playback + real FPS probe
+    await sess.evalJS(`document.getElementById('btn-end-my-replays').click()`);
+    await waitUntil(
+      sess.evalJS,
+      `document.getElementById('my-replays-modal')?.classList.contains('active') && document.querySelectorAll('#my-replays-list .my-rep-row').length >= 2`,
+      { timeoutMs: 8000, label: 'redmi end my-replays populated' }
+    );
     const cloudModal = await evalAsync(
       sess,
-      `(async () => {
-      document.getElementById('btn-end-my-replays').click();
-      await new Promise((r) => setTimeout(r, 450));
-      return {
-        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
-        status: document.getElementById('my-replays-status-chip')?.textContent || '',
-        rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
-      };
-    })()`
+      `(() => ({
+      open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+      status: document.getElementById('my-replays-status-chip')?.textContent || '',
+      rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+    }))()`
     );
     assert.equal(cloudModal.open, true);
     assert.equal(cloudModal.rowCount, 2, `Redmi expected 2 cloud rows, got ${JSON.stringify(cloudModal)}`);
     await savePng(sess, outDir, '14_redmi_my_replays_cloud.png');
 
+    await sess.evalJS(`document.querySelector('#my-replays-list .my-rep-play-btn').click()`);
+    await waitUntil(sess.evalJS, `Boolean(document.getElementById('replay-playback-bar'))`, {
+      timeoutMs: 8000,
+      label: 'redmi replayBar mounted',
+    });
     const playback = await evalAsync(
       sess,
       `(async () => {
-      document.querySelector('#my-replays-list .my-rep-play-btn').click();
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        if (document.getElementById('replay-playback-bar')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
       const frames = [];
       let prev = performance.now();
       for (let i = 0; i < 60; i++) {
@@ -780,10 +792,14 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     await savePng(sess, outDir, '15_redmi_cloud_playback.png');
 
     // 4) Real Redmi ADB proof of Fix 3 (replay telemetry isolation -> SQLite), Fix 2 (INTERRUPTED pagehide -> reload -> SQLite), Fix 5 (WAL -> reload -> SQLite)
-    await sess.call('Page.navigate', {
-      url: `http://127.0.0.1:${sandbox.port}/index.html?replayCloud=1&telemetry=1&noattract=1`,
-    });
-    await sleep(1200);
+    await navigateAndWaitLoad(
+      sess,
+      () =>
+        sess.call('Page.navigate', {
+          url: `http://127.0.0.1:${sandbox.port}/index.html?replayCloud=1&telemetry=1&noattract=1`,
+        }),
+      { timeoutMs: 30000 }
+    );
     await waitForGame(sess.evalJS, 30000);
 
     const redmiReplayTel = await evalAsync(
@@ -832,8 +848,7 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     })()`
     );
     assert.equal(redmiInterrupted.queued, true, 'Redmi pagehide must enqueue INTERRUPTED run');
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(1200);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }), { timeoutMs: 30000 });
     await waitForGame(sess.evalJS, 30000);
     const redmiDbInterrupted = await verifyReplayBlobAndRow(
       sandbox,
@@ -860,8 +875,7 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     })()`
     );
     assert.equal(redmiWal.savedInOutbox, true, 'Redmi WAL flushPendingSync must save deferred end-of-run replay');
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(1200);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }), { timeoutMs: 30000 });
     await waitForGame(sess.evalJS, 30000);
     const redmiDbWal = await verifyReplayBlobAndRow(sandbox, redmiWal.runId, 'GAME_OVER', 120);
     assert.equal(redmiDbWal.device_type, 'mobile');
@@ -897,17 +911,27 @@ function querySqliteOne(dataDir, sql, params = []) {
 }
 
 async function waitForSqliteOne(dataDir, sql, params = [], timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const row = querySqliteOne(dataDir, sql, params);
-      if (row) return row;
-    } catch {
-      // Transient SQLite WAL lock during PHP write
-    }
-    await sleep(100);
+  try {
+    return await retryWithWakeup({
+      timeoutMs,
+      fallbackMs: 250,
+      attempt: () => {
+        const row = querySqliteOne(dataDir, sql, params);
+        if (!row) throw new Error('SQLite row not ready');
+        return row;
+      },
+      subscribeWakeup: (wake) => {
+        try {
+          const watcher = fs.watch(dataDir, () => wake());
+          return () => watcher.close();
+        } catch {
+          return null;
+        }
+      },
+    });
+  } catch {
+    return null;
   }
-  return null;
 }
 
 async function verifyReplayBlobAndRow(sandbox, runId, expectedOutcome, minTicks) {
@@ -1041,20 +1065,17 @@ async function runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu) {
     assert.equal(interruptedPrep.outboxOutcome, 'INTERRUPTED');
 
     // Reload tab -> boot flush must deliver the INTERRUPTED run to api/replays.php (HTTP 201) & clear outbox
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(500);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }));
     await waitForGame(sess.evalJS);
 
+    await waitUntil(sess.evalJS, `window.__IRON_BASTION__.replayCloud.listPendingOutbox().length === 0`, {
+      timeoutMs: 8000,
+      label: 'interrupted outbox flushed',
+    });
     const afterBootFlush = await evalAsync(
       sess,
       `(async () => {
       const g = window.__IRON_BASTION__;
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        const pending = g.replayCloud.listPendingOutbox().length;
-        if (pending === 0) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
       const listed = await g.replayCloud.listMyReplays({ limit: 20 });
       const match = (listed.replays || []).find((r) => r.run_id === ${JSON.stringify(interruptedPrep.runId)});
       return {
@@ -1103,19 +1124,17 @@ async function runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu) {
       'Write-ahead flushPendingSync on pagehide must save deferred end-of-run upload'
     );
 
-    await sess.call('Page.reload', { ignoreCache: true });
-    await sleep(500);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.reload', { ignoreCache: true }));
     await waitForGame(sess.evalJS);
 
+    await waitUntil(sess.evalJS, `window.__IRON_BASTION__.replayCloud.listPendingOutbox().length === 0`, {
+      timeoutMs: 8000,
+      label: 'wal outbox flushed',
+    });
     const walAfterReload = await evalAsync(
       sess,
       `(async () => {
       const g = window.__IRON_BASTION__;
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        if (g.replayCloud.listPendingOutbox().length === 0) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
       const listed = await g.replayCloud.listMyReplays({ limit: 20 });
       const match = (listed.replays || []).find((r) => r.run_id === ${JSON.stringify(walPrep.runId)});
       return {
@@ -1164,8 +1183,8 @@ async function main() {
     label: 'replay-cloud-e2e',
     env: { IB_REPLAY_UPLOAD_RATE_MAX: '60' },
   });
-  // Allow Linux Docker veth IPv6 DAD RTM_NEWADDR to settle before opening Chromium sessions
-  await sleep(2000);
+  // Wait for Linux Docker veth IPv6 DAD RTM_NEWADDR to settle before opening Chromium sessions
+  await waitIpv6DadSettled();
   try {
     if (only === 'reliability') {
       const reliability = await runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu);

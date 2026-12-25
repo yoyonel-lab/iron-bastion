@@ -8,11 +8,19 @@
  *  - Reproducible A/B seek latency (No Checkpoint vs 192 B Checkpoint) on Local Node, Desktop Vulkan, and Redmi Brave 120Hz
  *  - Interactive #replay-playback-bar (S1/S2/S3 buttons, scrubber, Export/Import .ibr2) + WebAudio drift < 35 ms post-seek
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  navigateAndWaitLoad,
+  openSession,
+  startStaticServerReady,
+  waitForGame,
+  waitFrames,
+  waitSimDelta,
+  waitUntil,
+} from './lib/cdp.mjs';
 import { adbCmd, detectAdbSerial, openAndroidSession, wakeAndroidDisplay120Hz } from './lib/adb_cdp.mjs';
 import { createHeadlessGame } from './st4d/bootstrap.mjs';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
@@ -78,21 +86,6 @@ function readFlag(argv, flag, fallback) {
   return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
 }
 
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh not ready on port ${port}`);
-}
-
 async function evalAsync(call, expression) {
   const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   if (res.exceptionDetails) {
@@ -122,7 +115,7 @@ async function ensureAudioUnlocked(call) {
     awaitPromise: true,
     userGesture: true,
   });
-  await sleep(120);
+  await waitFrames(call, 2);
 }
 
 async function runLocalHeadlessAb() {
@@ -215,10 +208,14 @@ async function runLocalHeadlessAb() {
   };
 }
 
-async function runLiveSeekScenarios(call, outDir, prefix) {
+async function runLiveSeekScenarios(call, evalJS, outDir, prefix) {
   await evalAsync(call, APPLY_ISO_HIGH_JS);
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.getReplayStatus()?.loaded === true', {
+    timeoutMs: 12000,
+    label: 'campaign replay loaded',
+  });
   await ensureAudioUnlocked(call);
-  await sleep(600);
+  await waitSimDelta(evalJS, 0.25, { timeoutMs: 12000 });
 
   const s1Snap = await evalAsync(call, READ_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_timeline_s1.png`));
@@ -231,7 +228,7 @@ async function runLiveSeekScenarios(call, outDir, prefix) {
       return await g.seekReplayToSector(3);
     })()`
   );
-  await sleep(500);
+  await waitSimDelta(evalJS, 0.25, { timeoutMs: 12000 });
   const s3Snap = await evalAsync(call, READ_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_timeline_s3.png`));
 
@@ -285,8 +282,8 @@ async function runLiveSeekScenarios(call, outDir, prefix) {
     })()`
   );
 
-  // Let S2 play briefly to confirm WebAudio resync on level2
-  await sleep(600);
+  // Let S2 render briefly after seek before capturing snapshot
+  await waitFrames(call, 8);
   const s2Snap = await evalAsync(call, READ_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_timeline_s2.png`));
 
@@ -328,21 +325,26 @@ async function verifyIbr2ExportImportFlow(port) {
   });
   try {
     await waitForGame(sess.evalJS);
+    await evalAsync(sess.call, 'window.__IRON_BASTION__.startMission({ startLevel: 1 })');
+    await waitSimDelta(sess.evalJS, 0.9, { timeoutMs: 12000 });
     const saved = await evalAsync(
       sess.call,
       `(async () => {
         const g = window.__IRON_BASTION__;
-        g.startMission({ startLevel: 1 });
-        await new Promise((r) => setTimeout(r, 900));
         const gz = await g.replayRecorder.exportCompressed();
         const savedRes = await g.replayRecorder.saveLastReplay();
         return { gzBytes: gz.byteLength, savedOk: Boolean(savedRes?.ok), ticks: savedRes?.ticks || 0 };
       })()`
     );
-    await sess.call('Page.navigate', { url: `http://127.0.0.1:${port}/index.html?replay=last` });
-    await sleep(600);
+    await navigateAndWaitLoad(sess, () =>
+      sess.call('Page.navigate', { url: `http://127.0.0.1:${port}/index.html?replay=last` })
+    );
     await waitForGame(sess.evalJS);
-    await sleep(400);
+    await waitUntil(
+      sess.evalJS,
+      `Boolean(document.getElementById('replay-playback-bar') && window.__IRON_BASTION__?.replayRecorder?.getStatus?.()?.totalTicks > 0)`,
+      { timeoutMs: 10000, label: 'replay=last mounted' }
+    );
     const replayCheck = await evalAsync(
       sess.call,
       `(async () => {
@@ -401,8 +403,7 @@ async function main() {
   const localAb = await runLocalHeadlessAb();
 
   const port = await getFreePort();
-  const server = startNoCacheServer(port);
-  await waitServerReady(port);
+  const server = await startStaticServerReady(port, ROOT);
 
   let desktop;
   let ibr2Flow;
@@ -418,7 +419,7 @@ async function main() {
     );
     try {
       await waitForGame(sess.evalJS);
-      desktop = await runLiveSeekScenarios(sess.call, outDir, 'desktop');
+      desktop = await runLiveSeekScenarios(sess.call, sess.evalJS, outDir, 'desktop');
       desktop.errors = sess.errors.slice();
     } finally {
       await sess.close();
@@ -439,7 +440,7 @@ async function main() {
       });
       try {
         await waitForGame(aSess.evalJS);
-        android = await runLiveSeekScenarios(aSess.call, outDir, 'redmi_brave');
+        android = await runLiveSeekScenarios(aSess.call, aSess.evalJS, outDir, 'redmi_brave');
         android.device = dev;
         android.errors = aSess.errors.slice();
       } finally {

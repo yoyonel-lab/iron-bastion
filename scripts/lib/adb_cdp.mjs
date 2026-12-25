@@ -2,8 +2,16 @@
  * Shared Android ADB + CDP + `./scripts/serve.sh` launcher for GPU A/B benchmarks
  * (`scripts/bench_gi_gpu.mjs`, `scripts/bench_sun_gpu.mjs`).
  */
-import { execFileSync, spawn } from 'node:child_process';
-import { getFreePort, sleep } from './cdp.mjs';
+import { execFileSync } from 'node:child_process';
+import {
+  createCdpClient,
+  getFreePort,
+  openWebSocket,
+  startStaticServerReady,
+  waitForPageTarget,
+  withTimeout,
+} from './cdp.mjs';
+import { retryWithWakeup } from './obs_ws.mjs';
 
 const DEFAULT_TEST_URL_PATTERNS = ['127.0.0.1:', 'index.html', 'bootprof=', 'replay='];
 
@@ -46,17 +54,57 @@ export function isTestTabUrl(url, extraPatterns = []) {
   return patterns.some((p) => p && url.includes(p));
 }
 
+export async function fetchBrowserWsUrl(cdpPort, timeoutMs = 2000) {
+  const ver = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json/version`, timeoutMs);
+  if (!ver?.webSocketDebuggerUrl) {
+    throw new Error(`CDP /json/version missing webSocketDebuggerUrl on port ${cdpPort}`);
+  }
+  const u = new URL(ver.webSocketDebuggerUrl);
+  u.hostname = '127.0.0.1';
+  u.port = String(cdpPort);
+  return u.toString();
+}
+
+async function closeTargetsViaBrowserWs(cdpPort, targetIds) {
+  const closedIds = new Set();
+  const wsUrl = await fetchBrowserWsUrl(cdpPort, 2000);
+  const ws = await openWebSocket(wsUrl, 2500);
+  const { call } = createCdpClient(ws);
+  try {
+    for (const targetId of targetIds) {
+      try {
+        const res = await withTimeout(call('Target.closeTarget', { targetId }), 2500);
+        if (res?.success !== false) closedIds.add(targetId);
+      } catch {
+        // Leave targetId unclosed so HTTP fallback can handle it
+      }
+    }
+  } finally {
+    try {
+      ws.close();
+    } catch {}
+  }
+  return closedIds;
+}
+
 export async function closeStaleTabsOnPort(cdpPort, extraPatterns = []) {
   let closed = 0;
   try {
     const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
-    for (const p of pages) {
-      if (p.type === 'page' && isTestTabUrl(p.url, extraPatterns)) {
-        await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`, 2500).catch(() => {});
-        closed++;
-      }
+    const staleIds = pages.filter((p) => p.type === 'page' && isTestTabUrl(p.url, extraPatterns)).map((p) => p.id);
+    if (staleIds.length === 0) return 0;
+    let closedViaWs = new Set();
+    try {
+      closedViaWs = await closeTargetsViaBrowserWs(cdpPort, staleIds);
+    } catch {
+      // Browser WS unavailable; fall back to HTTP close for all stale IDs
     }
-    if (closed > 0) await sleep(200);
+    closed = closedViaWs.size;
+    for (const id of staleIds) {
+      if (closedViaWs.has(id)) continue;
+      const res = await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${id}`, 2500).catch(() => null);
+      if (res?.ok) closed++;
+    }
   } catch {
     // Socket may be closed or inactive
   }
@@ -185,35 +233,28 @@ export function resolveBrowserActivity(serial, pkg) {
 }
 
 export async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server responds
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
+  return startStaticServerReady(port);
 }
 
-async function findAndroidTarget(cdpPort, httpPort) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const pages = await (
-        await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(3000) })
-      ).json();
-      const hit = pages.find((p) => p.type === 'page' && p.url.includes(`127.0.0.1:${httpPort}`));
-      if (hit) return hit;
-    } catch {
-      // retry until browser tab registers
-    }
-    await sleep(250);
+/**
+ * Event-driven Android CDP page target discovery via `/json/version` + `Target.setDiscoverTargets`
+ * (reuses `waitForPageTarget`, zero blind sleep polling).
+ */
+export async function findAndroidTarget(cdpPort, urlMatch, { timeoutMs = 12000, excludeIds = null } = {}) {
+  const matchStr = typeof urlMatch === 'number' ? `127.0.0.1:${urlMatch}` : String(urlMatch);
+  const t0 = Date.now();
+  try {
+    const browserWsUrl = await retryWithWakeup({
+      attempt: () => fetchBrowserWsUrl(cdpPort, 2000),
+      timeoutMs,
+      fallbackMs: 150,
+      timeoutError: () => new Error(`Android DevTools /json/version timeout on port ${cdpPort}`),
+    });
+    const remaining = Math.max(500, timeoutMs - (Date.now() - t0));
+    return await waitForPageTarget(browserWsUrl, cdpPort, 'android-adb', matchStr, remaining, { excludeIds });
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function readSysSetting(serial, key) {
@@ -322,34 +363,9 @@ async function cleanupAndroidPorts(serial, cdpPort, httpPort, deviceSnap = null)
 }
 
 function attachCdpSocket(ws) {
-  let seq = 1;
-  const pending = new Map();
-  const errors = [];
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(JSON.stringify(msg.params?.exceptionDetails || msg.params));
-    }
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message));
-      else resolve(msg.result);
-    }
-  });
-  const call = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = seq++;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    if (res?.exceptionDetails) {
-      throw new Error(res.exceptionDetails.exception?.description || JSON.stringify(res.exceptionDetails));
-    }
-    return res?.result?.value;
-  };
+  const { call, evalJS: baseEval, errors } = createCdpClient(ws, { throwOnException: true });
+  const evalJS = (expression, opts = {}) => baseEval(expression, { awaitPromise: true, ...opts });
+  for (const sym of Object.getOwnPropertySymbols(baseEval)) evalJS[sym] = baseEval[sym];
   return { call, evalJS, errors };
 }
 
@@ -402,8 +418,7 @@ export async function openAndroidSession({
     ? `http://127.0.0.1:${httpPort}${urlPath}`
     : `http://127.0.0.1:${httpPort}/index.html?${query}`;
   const activity = resolveBrowserActivity(serial, browser);
-  adbCmd(serial, ['shell', `am start -a android.intent.action.VIEW -d "${url}" -n "${activity}"`]);
-  await sleep(1800);
+  adbCmd(serial, ['shell', `am start -W -a android.intent.action.VIEW -d "${url}" -n "${activity}"`]);
   adbCmd(serial, ['forward', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
 
   const target = await findAndroidTarget(cdpPort, httpPort);
@@ -412,11 +427,7 @@ export async function openAndroidSession({
     throw new Error(`Android CDP target not found for ${browser} at ${url}`);
   }
 
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
+  const ws = await openWebSocket(target.webSocketDebuggerUrl, 10000);
 
   const { call, evalJS, errors } = attachCdpSocket(ws);
   await call('Runtime.enable');
@@ -428,6 +439,7 @@ export async function openAndroidSession({
   await evalJS(MUTE_HAPTICS_JS).catch(() => {});
   if (wakeDisplay) await wakeAndroidDisplay120Hz(call);
   return {
+    ws,
     call,
     evalJS,
     errors,
@@ -435,12 +447,13 @@ export async function openAndroidSession({
     targetId: target.id,
     close: async () => {
       if (savedLocalStorage !== null) {
-        await Promise.race([
+        await withTimeout(
           evalJS(
             `(() => { try { localStorage.clear(); for (const [k, v] of ${savedLocalStorage}) localStorage.setItem(k, v); } catch {} })()`
           ),
-          sleep(3000),
-        ]).catch(() => {});
+          3000,
+          () => null
+        ).catch(() => {});
       }
       try {
         ws.close();

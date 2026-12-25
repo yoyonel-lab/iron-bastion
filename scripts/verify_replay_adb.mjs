@@ -12,20 +12,26 @@
  * Usage:
  *   node scripts/verify_replay_adb.mjs [--only sector1|sector2|sector3|campaign] [--live] [--browser com.brave.browser]
  */
-import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
-import { getFreePort, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
+import {
+  createCdpClient,
+  getFreePort,
+  openWebSocket,
+  startStaticServerReady,
+  waitForGame,
+  waitUntil,
+} from './lib/cdp.mjs';
 import {
   adb,
   cleanupAdbTunnels as removeAdbTunnels,
   closeAllStaleAndroidTabs,
   closeStaleTabsOnPort,
   detectAdbSerial,
-  fetchJsonTimeout,
   fetchWithTimeout,
+  findAndroidTarget,
   launchAndroidBrowser,
 } from './lib/adb_cdp.mjs';
 
@@ -54,62 +60,17 @@ function readFlag(argv, flag, fallback) {
   return argv[idx + 1];
 }
 
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh did not become ready on port ${port}`);
-}
-
 async function connectAndroidTab(serial, cdpPort, browserPkg, url) {
   await closeStaleTabsOnPort(cdpPort, ['replay=']);
   launchAndroidBrowser(serial, browserPkg, url);
-  let target = null;
-  for (let i = 0; i < 40; i++) {
-    await sleep(250);
-    try {
-      const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
-      target = pages.find((p) => p.type === 'page' && p.url && p.url.includes('replay='));
-      if (target) break;
-    } catch {}
-  }
+  const target = await findAndroidTarget(cdpPort, 'replay=', { timeoutMs: 12000 });
   if (!target) throw new Error(`Android CDP tab not found for '${browserPkg}' (check screen unlocked)`);
 
   const wsUrl = target.webSocketDebuggerUrl.replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${cdpPort}`);
-  const ws = new WebSocket(wsUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
-
-  let seq = 1;
-  const listeners = new Map();
-  const errors = [];
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(msg.params.exceptionDetails));
-    if (msg.id && listeners.has(msg.id)) {
-      const cb = listeners.get(msg.id);
-      listeners.delete(msg.id);
-      cb(msg.result);
-    }
-  });
-
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = seq++;
-      listeners.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    return res?.result?.value;
-  };
+  const ws = await openWebSocket(wsUrl, 10000);
+  const { call, evalJS: baseEval, errors } = createCdpClient(ws);
+  const evalJS = (expression, opts = {}) => baseEval(expression, { awaitPromise: true, ...opts });
+  for (const sym of Object.getOwnPropertySymbols(baseEval)) evalJS[sym] = baseEval[sym];
   await call('Runtime.enable');
   await call('Page.enable');
   await call('Page.bringToFront');
@@ -141,7 +102,6 @@ async function runLiveReplay(evalJS, totalTicks) {
   })()`);
   await waitUntil(evalJS, 'window.__IRON_BASTION__.getReplayStatus()?.done === true', {
     timeoutMs,
-    pollMs: 250,
     label: 'live replay finish',
   });
   const wallSec = ((Date.now() - startWall) / 1000).toFixed(1);
@@ -232,9 +192,8 @@ async function main() {
   const serial = detectAdbSerial();
   const httpPort = await getFreePort();
   const cdpPort = await getFreePort();
-  const srv = startNoCacheServer(httpPort);
+  const srv = await startStaticServerReady(httpPort, ROOT);
   try {
-    await waitServerReady(httpPort);
     await closeAllStaleAndroidTabs(serial, { extraPatterns: ['replay='], preferredSocket: socket });
     adb(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
     adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socket}`]);

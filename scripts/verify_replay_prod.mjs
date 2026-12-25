@@ -10,12 +10,19 @@
  *     without page reload, and reveals `WATCH LAST REPLAY`.
  *  4. Direct `?replay=last` and `.ibr2` file import from `#start-screen` work end-to-end on `dist/` with 0 errors.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildProd } from './build_prod.mjs';
-import { getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  navigateAndWaitLoad,
+  openSession,
+  startStaticServerReady,
+  waitForGame,
+  waitFrames,
+  waitUntil,
+} from './lib/cdp.mjs';
 import { adbCmd, detectAdbSerial, openAndroidSession, wakeAndroidDisplay120Hz } from './lib/adb_cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -39,21 +46,6 @@ const APPLY_ISO_HIGH_JS = `(() => {
 function readFlag(argv, flag, fallback) {
   const idx = argv.indexOf(flag);
   return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
-}
-
-function startDistServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port), 'dist'], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh dist not ready on port ${port}`);
 }
 
 async function evalAsync(call, expression, userGesture = false) {
@@ -114,11 +106,10 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
       return true;
     })()`
   );
-  await call('Page.navigate', { url: `${baseUrl}/index.html?noattract=1` });
-  await sleep(250);
+  await navigateAndWaitLoad(sess, () => call('Page.navigate', { url: `${baseUrl}/index.html?noattract=1` }));
   await waitForGame(evalJS);
   await evalAsync(call, APPLY_ISO_HIGH_JS);
-  await sleep(300);
+  await waitFrames(call, 3);
 
   const bootState = await evalAsync(
     call,
@@ -138,7 +129,7 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
   await capturePng(call, path.join(outDir, `${prefix}_dist_start_empty.png`));
 
   // 2. Record a short real run -> finish to #end-screen -> verify End Screen buttons & SAVE .IBR2
-  const endState = await evalAsync(
+  await evalAsync(
     call,
     `(async () => {
       const g = window.__IRON_BASTION__;
@@ -166,7 +157,19 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
       for (let i = 0; i < 165; i++) g.stepPhysics(1 / 60);
       g.flushOutbox?.();
       for (let i = 0; i < 15; i++) await new Promise((r) => requestAnimationFrame(r));
-      await new Promise((r) => setTimeout(r, 250));
+      return true;
+    })()`,
+    true
+  );
+  await waitUntil(
+    evalJS,
+    `Boolean(document.getElementById('end-screen')?.classList?.contains('active') && localStorage.getItem('iron_bastion_last_replay_ibr2'))`,
+    { timeoutMs: 8000, label: 'end screen + last replay saved' }
+  );
+  const endState = await evalAsync(
+    call,
+    `(async () => {
+      const g = window.__IRON_BASTION__;
       const exported = await g.replayRecorder.exportLastReplayBytes();
       const b64 = exported ? btoa(String.fromCharCode(...exported.bytes)) : '';
       return {
@@ -185,15 +188,16 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
   await capturePng(call, path.join(outDir, `${prefix}_dist_end_screen.png`));
 
   // 3. Click WATCH REPLAY from #end-screen -> lazy-loads VLC replayBar -> seek -> Stop/Exit without reload
+  await evalAsync(call, `document.getElementById('btn-end-watch-replay')?.click()`, true);
+  await waitUntil(
+    evalJS,
+    `Boolean(document.getElementById('replay-playback-bar') && document.querySelector('#replay-btn-pause svg'))`,
+    { timeoutMs: 8000, label: 'lazy replayBar mounted' }
+  );
+  await waitFrames(call, 2);
   const vlcState = await evalAsync(
     call,
     `(async () => {
-      document.getElementById('btn-end-watch-replay')?.click();
-      for (let i = 0; i < 40; i++) {
-        if (document.getElementById('replay-playback-bar')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      await new Promise((r) => setTimeout(r, 350));
       const bar = document.getElementById('replay-playback-bar');
       const resources = performance.getEntriesByType('resource').map((r) => r.name);
       const seekRes = await window.__IRON_BASTION__.seekReplayToTick(15);
@@ -227,27 +231,36 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
   await capturePng(call, path.join(outDir, `${prefix}_dist_vlc_deck.png`));
 
   // 4. Click Stop/Exit (■) -> returns to #start-screen cleanly without reload, WATCH LAST REPLAY visible
+  await evalAsync(
+    call,
+    `(() => {
+      window.__NAV_TOKEN__ = 'no-reload-proof';
+      document.getElementById('replay-btn-exit')?.click();
+    })()`,
+    true
+  );
+  await waitUntil(
+    evalJS,
+    `Boolean(!document.getElementById('replay-playback-bar') && document.getElementById('start-screen')?.classList?.contains('active'))`,
+    { timeoutMs: 5000, label: 'exit replay to title' }
+  );
+  await waitFrames(call, 2);
   const exitState = await evalAsync(
     call,
-    `(async () => {
-      const navToken = (window.__NAV_TOKEN__ = 'no-reload-proof');
-      document.getElementById('replay-btn-exit')?.click();
-      await new Promise((r) => setTimeout(r, 250));
-      return {
-        noReload: window.__NAV_TOKEN__ === navToken,
-        barDisposed: !document.getElementById('replay-playback-bar'),
-        startActive: Boolean(document.getElementById('start-screen')?.classList?.contains('active')),
-        watchLastVisible: !document.getElementById('btn-watch-last-replay')?.classList?.contains('is-hidden'),
-      };
-    })()`,
+    `(() => ({
+      noReload: window.__NAV_TOKEN__ === 'no-reload-proof',
+      barDisposed: !document.getElementById('replay-playback-bar'),
+      startActive: Boolean(document.getElementById('start-screen')?.classList?.contains('active')),
+      watchLastVisible: !document.getElementById('btn-watch-last-replay')?.classList?.contains('is-hidden'),
+    }))()`,
     true
   );
   await capturePng(call, path.join(outDir, `${prefix}_dist_start_with_last.png`));
 
   // 5. Import exported .ibr2 via #input-import-replay directly from #start-screen
-  const importState = await evalAsync(
+  await evalAsync(
     call,
-    `(async () => {
+    `(() => {
       const b64 = ${JSON.stringify(endState.exportedB64)};
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
@@ -257,25 +270,30 @@ async function probeTarget(sess, { baseUrl, outDir, prefix, replayBarFile }) {
       const inp = document.getElementById('input-import-replay');
       inp.files = dt.files;
       inp.dispatchEvent(new Event('change'));
-      for (let i = 0; i < 40; i++) {
-        if (document.getElementById('replay-playback-bar')) break;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      const ok = Boolean(document.getElementById('replay-playback-bar') && window.__IRON_BASTION__.replayRecorder.isReplaying());
-      document.getElementById('replay-btn-exit')?.click();
-      await new Promise((r) => setTimeout(r, 150));
-      return { importFromTitleOk: ok };
     })()`,
     true
   );
+  await waitUntil(
+    evalJS,
+    `Boolean(document.getElementById('replay-playback-bar') && window.__IRON_BASTION__.replayRecorder.isReplaying())`,
+    { timeoutMs: 8000, label: 'import .ibr2 from title' }
+  );
+  const importState = { importFromTitleOk: true };
+  await evalAsync(call, `document.getElementById('replay-btn-exit')?.click()`, true);
+  await waitUntil(evalJS, `!document.getElementById('replay-playback-bar')`, {
+    timeoutMs: 5000,
+    label: 'exit imported replay',
+  });
 
   // 6. Direct ?replay=last on dist/
-  await call('Page.navigate', { url: `${baseUrl}/index.html?replay=last` });
-  await sleep(250);
+  await navigateAndWaitLoad(sess, () => call('Page.navigate', { url: `${baseUrl}/index.html?replay=last` }));
   await waitForGame(evalJS);
   await evalAsync(call, APPLY_ISO_HIGH_JS);
-  await sleep(300);
+  await waitUntil(evalJS, "Boolean(document.getElementById('replay-playback-bar'))", {
+    timeoutMs: 10000,
+    label: 'direct ?replay=last replayBar mounted',
+  });
+  await waitFrames(call, 2);
   const directLastState = await evalAsync(
     call,
     `(async () => {
@@ -400,9 +418,8 @@ async function main() {
   if (!bundle.replayBarLazy) throw new Error('replayBar must be a lazy dynamic chunk');
 
   const port = await getFreePort();
-  const srv = startDistServer(port);
+  const srv = await startStaticServerReady(port, DIST_DIR);
   try {
-    await waitServerReady(port);
     console.log(`[2/3] Running Desktop Vulkan prod dist/ probe on port ${port}...`);
     const desktop = await runDesktop(port, outDir, bundle.replayBar.file);
     console.log('Desktop prod checks:', JSON.stringify(desktop.checks), 'errors:', desktop.errors.length);

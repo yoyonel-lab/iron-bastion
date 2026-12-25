@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 
-import { sleep } from './cdp.mjs';
+import { waitProcessExit } from './cdp.mjs';
 
 function parseRationalFps(raw) {
   if (typeof raw !== 'string' || !raw.includes('/')) return Number(raw) || 0;
@@ -68,8 +68,13 @@ function buildConcatManifest(frames, tmpDir) {
   for (let i = 0; i < frames.length; i++) {
     const cur = frames[i];
     const next = frames[i + 1];
-    const rawDur = next ? (next.tsMs - cur.tsMs) / 1000 : 1.0;
-    const dur = Math.max(0.033, Math.min(2.5, rawDur));
+    const rawDur =
+      Number.isFinite(cur.holdMs) && cur.holdMs > 0
+        ? cur.holdMs / 1000
+        : next
+          ? (next.tsMs - cur.tsMs) / 1000
+          : 1.0;
+    const dur = Math.max(0.033, Math.min(5.0, rawDur));
     lines.push(`file '${cur.file.replace(/'/g, "'\\''")}'`);
     lines.push(`duration ${dur.toFixed(4)}`);
   }
@@ -92,11 +97,11 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
   let active = null;
   let frameSeq = 0;
 
-  const pushFrame = (b64Data) => {
+  const pushFrame = (b64Data, holdMs = null) => {
     if (!b64Data) return;
     const file = path.join(tmpDir, `f_${String(frameSeq++).padStart(6, '0')}.jpg`);
     fs.writeFileSync(file, Buffer.from(b64Data, 'base64'));
-    frames.push({ file, tsMs: Date.now() });
+    frames.push({ file, tsMs: Date.now(), holdMs });
   };
 
   async function detach() {
@@ -111,10 +116,10 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
     } catch {}
   }
 
-  async function captureStill(call) {
+  async function captureStill(call, { holdMs = null } = {}) {
     try {
       const shot = await call('Page.captureScreenshot', { format: 'jpeg', quality });
-      if (shot?.data) pushFrame(shot.data);
+      if (shot?.data) pushFrame(shot.data, holdMs);
     } catch {}
   }
 
@@ -237,15 +242,10 @@ export function startAndroidScreenrecord({
       });
     } catch {}
 
-    await Promise.race([
-      new Promise((resolve) => proc.once('exit', resolve)),
-      sleep(4500).then(() => {
-        try {
-          proc.kill();
-        } catch {}
-      }),
-    ]);
-    await sleep(600);
+    await waitProcessExit(proc, { timeoutMs: 4500, forceSignal: 'SIGTERM', reapGraceMs: 500 });
+    try {
+      execFileSync('adb', adbArgs(['shell', 'sync']), { stdio: 'ignore', timeout: 5000 });
+    } catch {}
 
     try {
       fs.mkdirSync(path.dirname(outPath), { recursive: true });

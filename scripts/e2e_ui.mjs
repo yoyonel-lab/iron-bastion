@@ -12,8 +12,7 @@ import {
   captureScreenshot,
   getFreePort,
   openSession,
-  sleep,
-  startStaticServer,
+  startStaticServerReady,
   waitForGame,
   waitFrames,
   waitUntil,
@@ -540,8 +539,7 @@ async function testInGamePause(ctx) {
     label: 'in-game pause open',
   });
   const tPaused1 = Number(await ctx.evalJS(`window.__IRON_BASTION__.state.simTime`));
-  await sleep(220);
-  await waitFrames(ctx.call, 3);
+  await waitFrames(ctx.call, 12);
   const tPaused2 = Number(await ctx.evalJS(`window.__IRON_BASTION__.state.simTime`));
   assert(Math.abs(tPaused2 - tPaused1) < 1e-4, `simTime not frozen while paused: ${tPaused1} -> ${tPaused2}`);
 
@@ -587,7 +585,7 @@ async function main() {
   const { outDir, rootDir, record } = parseCliArgs(process.argv.slice(2));
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const server = startStaticServer(port, rootDir);
+  const server = await startStaticServerReady(port, rootDir);
   const baseUrl = `http://127.0.0.1:${port}`;
   let session = null;
   let recorder = null;
@@ -605,7 +603,6 @@ async function main() {
   };
 
   try {
-    await sleep(600);
     session = await openSession(`${baseUrl}/index.html`, 'e2e:ui', VIEWPORT);
     const boot = await waitForGame(session.evalJS);
     assert(boot && boot.gameLoaded && boot.canvasW > 0, `Game failed to boot: ${JSON.stringify(boot)}`);
