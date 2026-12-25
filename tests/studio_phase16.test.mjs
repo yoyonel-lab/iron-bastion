@@ -377,12 +377,23 @@ test('createStudioWorkbench gating, lifecycle, selectEntity, presets, hitboxes, 
   ]);
   nonIndexedMesh.name = 'bastion_body';
   api.sceneryList.push({ kind: 'bastion', mesh: nonIndexedMesh });
-  // Empty scenery slot to trigger fallback target collection
-  api.sceneryList.lodSys = {
-    batches: [
-      { mode: 'instanced', slots: [{ kind: 'seastack' }], parts: [{ inst: makeBoxMesh('seastack_m00') }] },
-    ],
-  };
+  // Instanced shadowBatches + batchKind + localMat coverage
+  const matTrans = new THREE.Matrix4().makeTranslation(1, 2, 3);
+  api.sceneryList.shadowBatches = [
+    {
+      mode: 'instanced',
+      slots: [{ kind: 'seastack' }],
+      parts: [{ inst: makeBoxMesh('seastack_m00'), localMat: matTrans }],
+    },
+  ];
+  api.jungleSceneryList.shadowBatches = [
+    {
+      batchKind: 'treehouse',
+      slots: [],
+      parts: [{ inst: makeBoxMesh('jungle_treehouse_m00'), localMat: matTrans }],
+    },
+    { batchKind: 'lilies', slots: [], parts: [{ inst: makeBoxMesh('jungle_lily_m00') }] },
+  ];
   assert.equal(workbench.selectEntity('arwing_mk4'), true);
   assert.equal(workbench.selectEntity('xfoil'), true);
   assert.equal(workbench.selectEntity('crawler'), true);
@@ -392,6 +403,8 @@ test('createStudioWorkbench gating, lifecycle, selectEntity, presets, hitboxes, 
   assert.equal(workbench.selectEntity('sea_stack'), true);
   assert.equal(workbench.selectEntity('gring'), true);
   assert.equal(workbench.selectEntity('canyon_cliff'), true);
+  assert.equal(workbench.selectEntity('jungle_treehouse'), true);
+  assert.equal(workbench.selectEntity('jungle_lily'), true);
   assert.equal(workbench.selectEntity('boss_backdrop'), true);
   assert.equal(workbench.selectEntity('waterfall'), true); // empty -> empty Box3 fallback
   assert.equal(workbench.selectEntity('invalid_entity_slug'), false);
@@ -476,6 +489,25 @@ test('createStudioWorkbench gating, lifecycle, selectEntity, presets, hitboxes, 
   assert.equal(wb2.getState().entityId, 'xfoil');
   await wb2.setHitboxesVisible(true);
   wb2.dispose();
+
+  // Exercise non-ok HTTP hitbox_specs.json response + fallback lodSys without shadowBatches
+  delete api.sceneryList.shadowBatches;
+  api.sceneryList.lodSys = {
+    batches: [
+      { mode: 'instanced', slots: [{ kind: 'seastack' }], parts: [{ inst: makeBoxMesh('seastack_m00') }] },
+    ],
+  };
+  const wb3 = createStudioWorkbench({
+    doc,
+    win,
+    api,
+    urlParams: new URLSearchParams('studio=1&workbench=1&entity=sea_stack'),
+    loc: { hostname: '127.0.0.1', protocol: 'http:' },
+    fetchFn: async () => ({ ok: false, status: 500, json: async () => ({}) }),
+  });
+  assert.ok(wb3);
+  await wb3.setHitboxesVisible(true);
+  wb3.dispose();
 });
 
 test('debugWiring createDebugApiMounter lazily loads studioWorkbench when studio=1&workbench=1', async () => {
