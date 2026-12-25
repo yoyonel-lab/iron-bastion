@@ -48,7 +48,15 @@ export function createConditionWaiter(defaultTimeoutMs = 2000) {
         listeners.delete(check);
       };
       const check = () => {
-        if (!pred()) return;
+        let matched;
+        try {
+          matched = Boolean(pred());
+        } catch (err) {
+          cleanup();
+          reject(err);
+          return;
+        }
+        if (!matched) return;
         cleanup();
         resolve();
       };
