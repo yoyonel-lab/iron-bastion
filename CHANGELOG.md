@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.43.2] - 2026-12-25
+
+### Refactoring
+
+- **tests**: eliminate blind sleeps in tests/ + add check_blind_sleeps CI ratchet (#245 Lot 3) (#250) (`8508781`)
 ## [0.43.1] - 2026-12-24
 
 ### Bug Fixes
