@@ -17,7 +17,11 @@ import {
   resolveStudioBridgeToken,
   resolveStudioBridgeUrl,
 } from '../core/studioContracts.js';
-import { collectEntityMeshTargets, restoreProceduralEntity } from '../entities/meshOverrideLoader.js';
+import {
+  batchMatchesSceneryKind,
+  collectEntityMeshTargets,
+  restoreProceduralEntity,
+} from '../entities/meshOverrideLoader.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from '../graphics/analyticalGrid.js';
 
 const STYLE_ID = 'ib-studio-workbench-style';
@@ -232,10 +236,9 @@ function buildWorkbenchEnvironment(renderer) {
     envScene.add(p);
   }
   const pmrem = track(new THREE.PMREMGenerator(renderer));
-  pmrem.compileEquirectangularShader = () => {};
   const cubeRT = track(new THREE.WebGLCubeRenderTarget(64, { type: THREE.UnsignedByteType }));
-  cubeRT.texture = { isTexture: true, dispose: () => {} };
-  const envRT = { texture: cubeRT.texture, dispose: () => {} };
+  new THREE.CubeCamera(0.1, 50, cubeRT).update(renderer, envScene);
+  const envRT = pmrem.fromCubemap(cubeRT.texture);
   for (const r of disposables) r.dispose();
   return envRT;
 }
@@ -275,6 +278,8 @@ function appendRootMeshPairs(root, spec, group, pairs) {
   root.traverse((obj) => {
     const m = /** @type {any} */ (obj);
     if (!m.isMesh || !m.geometry) return;
+    if (m.userData?.isVfx || m.userData?.isWake) return;
+    if (!m.visible && !m.name?.startsWith(spec.meshPrefix)) return;
     if (spec.namedOnly && !m.name?.startsWith(spec.meshPrefix)) return;
     const disp = new THREE.Mesh(m.geometry, m.material);
     disp.name = m.name || `${spec.meshPrefix}m${pairs.length}`;
@@ -287,19 +292,12 @@ function appendRootMeshPairs(root, spec, group, pairs) {
   });
 }
 
-function batchMatchesKind(batch, kind) {
-  if (!batch) return false;
-  const alt = kind === 'lily' ? 'lilies' : null;
-  if (batch.batchKind === kind || (alt && batch.batchKind === alt)) return true;
-  return Boolean(batch.slots?.some?.((s) => s?.kind === kind || (alt && s?.kind === alt)));
-}
-
 function appendInstancedBatchPairs(api, spec, group, pairs) {
   if (spec.category !== 'scenery' || !spec.sceneryKind) return;
   const list = api?.[spec.sceneryListKey || 'sceneryList'];
   const batches = list?.shadowBatches || list?.lodSys?.batches;
   if (!Array.isArray(batches)) return;
-  const batch = batches.find((b) => batchMatchesKind(b, spec.sceneryKind));
+  const batch = batches.find((b) => batchMatchesSceneryKind(b, spec.sceneryKind));
   if (!batch?.parts?.length) return;
   for (let i = 0; i < batch.parts.length; i++) {
     const part = batch.parts[i];
@@ -334,8 +332,12 @@ function buildDisplayRigFromSource(api, entityId) {
   group.name = `wb_entity_${entityId}`;
   /** @type {Array<{ display: THREE.Mesh, src: THREE.Mesh }>} */
   const pairs = [];
-  appendRootMeshPairs(root, spec, group, pairs);
-  if (pairs.length === 0) appendInstancedBatchPairs(api, spec, group, pairs);
+  if (spec.category === 'scenery' && spec.sceneryKind) {
+    appendInstancedBatchPairs(api, spec, group, pairs);
+    if (pairs.length === 0) appendRootMeshPairs(root, spec, group, pairs);
+  } else {
+    appendRootMeshPairs(root, spec, group, pairs);
+  }
   if (pairs.length === 0) appendFallbackTargetPairs(api, entityId, group, pairs);
   if (entityId === 'arwing_mk4') group.scale.setScalar(ARWING_WORLD_SCALE);
   group.updateMatrixWorld(true);
@@ -375,7 +377,9 @@ function buildObbWireframeGroup(boxes, offset) {
   const grp = new THREE.Group();
   grp.name = 'wb_hitbox_obb';
   if (!Array.isArray(boxes) || boxes.length === 0) return grp;
-  const unitEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2));
+  const boxGeo = new THREE.BoxGeometry(2, 2, 2);
+  const unitEdges = new THREE.EdgesGeometry(boxGeo);
+  boxGeo.dispose();
   for (const b of boxes) {
     const col = OBB_ROLE_COLORS[b.role] ?? 0x33d9ff;
     const mat = new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthTest: false });
@@ -912,6 +916,11 @@ export function createStudioWorkbench({
     applyPbrPatch: (p) => applyWbPbrPatch(ctx, p),
     openInBlender: (o) => openWbInBlender(ctx, o),
     rollbackEntity: () => rollbackWbEntity(ctx),
+    handleBridgeMessage: (msg) => {
+      if (msg?.type === 'error' && msg.payload?.code === 'open_entity_blocked') {
+        setWbStatus(ctx, `Blender bloqué : ${msg.payload.reason || 'modifications non sauvegardées'}`);
+      }
+    },
   };
 
   let rafId = 0;

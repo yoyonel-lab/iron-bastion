@@ -124,6 +124,9 @@ function defaultSpawnBlender({ absBlendPath, entityId, repoRoot, host, port, tok
       IB_STUDIO_ENTITY: entityId,
     },
   });
+  child.on('error', (err) => {
+    console.warn('[studio-bridge] Failed to spawn Blender:', err?.message || err);
+  });
   child.unref?.();
   return { pid: child.pid ?? null, isFlatpak: launcher.isFlatpak, child };
 }
@@ -132,16 +135,20 @@ function readBoundedJsonBody(req, maxBytes = MAX_OPEN_BLEND_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
+        settled = true;
         reject(Object.assign(new Error('body_too_large'), { status: 413 }));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks, total).toString('utf8').trim();
         resolve(raw ? JSON.parse(raw) : {});
@@ -149,7 +156,11 @@ function readBoundedJsonBody(req, maxBytes = MAX_OPEN_BLEND_BODY_BYTES) {
         reject(Object.assign(new Error('invalid_json'), { status: 400 }));
       }
     });
-    req.on('error', () => reject(Object.assign(new Error('read_error'), { status: 400 })));
+    req.on('error', () => {
+      if (settled) return;
+      settled = true;
+      reject(Object.assign(new Error('read_error'), { status: 400 }));
+    });
   });
 }
 

@@ -154,7 +154,14 @@ function collectEnemyTargets(api, enemyKind, prefix, pushTarget) {
   }
 }
 
-function batchMatchesSceneryKind(batch, sceneryKind) {
+/**
+ * Returns `true` when an instanced scenery LOD batch matches `sceneryKind`
+ * (via explicit `batchKind` tag or any registered slot, including `'lily'` ↔ `'lilies'`).
+ * @param {any} batch
+ * @param {string} sceneryKind
+ * @returns {boolean}
+ */
+export function batchMatchesSceneryKind(batch, sceneryKind) {
   if (!batch) return false;
   const alt = sceneryKind === 'lily' ? 'lilies' : null;
   if (batch.batchKind === sceneryKind || (alt && batch.batchKind === alt)) return true;

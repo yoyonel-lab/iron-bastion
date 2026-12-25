@@ -571,7 +571,7 @@ class TestAddonSuite(unittest.TestCase):
                     ack_found = True
                     break
                 iron_bastion_studio._timer_pump()
-            self.assertTrue(ack_found or client.is_connected())
+            self.assertTrue(ack_found)
 
             # 5. ops_assets.trigger_auto_push_on_save debounce & push
             bpy.context.scene.ib_asset_auto_push_on_save = False

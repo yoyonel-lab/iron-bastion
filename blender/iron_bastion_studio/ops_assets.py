@@ -11,6 +11,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 _ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+$")
+_CUSTOM_PROP_ID_RE = re.compile(r"^custom:([a-z0-9_]{1,48})$")
 _REGISTRY_PATH = Path(__file__).with_name("entity_registry.json")
 _UV2_GRID = 32
 _UV2_SHRINK = 0.015
@@ -62,19 +63,34 @@ def detect_repo_root(scene=None):
     return ""
 
 
+def _load_custom_props(repo_root):
+    reg_path = Path(repo_root).resolve() / "assets" / "studio" / "entities" / "custom_props.json"
+    if not reg_path.exists():
+        return []
+    try:
+        doc = json.loads(reg_path.read_text(encoding="utf-8"))
+        return doc.get("props", []) if isinstance(doc, dict) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
 def resolve_entity_blend_path(repo_root, entity_id):
     """Resolve and strictly confine `<repo_root>/assets-src/blender/<category>/<entity_id>.blend`."""
-    if (
-        not isinstance(entity_id, str)
-        or not _ENTITY_ID_RE.fullmatch(entity_id)
-        or entity_id not in ENTITY_REGISTRY
-    ):
-        raise ValueError(f"Unknown or disallowed entity_id: {entity_id!r}")
-    category = str(ENTITY_REGISTRY[entity_id].get("category", "")).strip()
-    if not category or not _ENTITY_ID_RE.fullmatch(category):
-        raise ValueError(f"Invalid category for {entity_id!r}: {category!r}")
     blend_root = (Path(repo_root).resolve() / "assets-src" / "blender").resolve()
-    target = (blend_root / category / f"{entity_id}.blend").resolve()
+    if isinstance(entity_id, str) and _ENTITY_ID_RE.fullmatch(entity_id) and entity_id in ENTITY_REGISTRY:
+        category = str(ENTITY_REGISTRY[entity_id].get("category", "")).strip()
+        if not category or not _ENTITY_ID_RE.fullmatch(category):
+            raise ValueError(f"Invalid category for {entity_id!r}: {category!r}")
+        target = (blend_root / category / f"{entity_id}.blend").resolve()
+    elif isinstance(entity_id, str) and _CUSTOM_PROP_ID_RE.fullmatch(entity_id):
+        hit = next((p for p in _load_custom_props(repo_root) if isinstance(p, dict) and p.get("id") == entity_id), None)
+        if not hit:
+            raise ValueError(f"Unregistered custom prop: {entity_id!r}")
+        slug = entity_id.split(":", 1)[1]
+        rel = hit.get("blend") or f"assets-src/blender/custom/{slug}.blend"
+        target = (Path(repo_root).resolve() / rel).resolve()
+    else:
+        raise ValueError(f"Unknown or disallowed entity_id: {entity_id!r}")
     if not target.is_relative_to(blend_root) or target.suffix != ".blend":
         raise ValueError(f"Blend path escapes assets-src/blender: {target}")
     return target
@@ -122,7 +138,8 @@ def restore_session_state(scene=None):
 def load_entity_blend_in_window(context, entity_id, force=False):
     """Open `<entity_id>.blend` in the current Blender window while keeping the WS bridge alive."""
     scene = getattr(context, "scene", None)
-    if entity_id not in ENTITY_REGISTRY:
+    is_custom = isinstance(entity_id, str) and bool(_CUSTOM_PROP_ID_RE.fullmatch(entity_id))
+    if entity_id not in ENTITY_REGISTRY and not is_custom:
         return False, f"Unknown entity: {entity_id}"
     if bpy.data.is_dirty and not force:
         msg = "Unsaved changes — save (Ctrl+S) or retry with Force"

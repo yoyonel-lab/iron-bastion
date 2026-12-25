@@ -431,7 +431,7 @@ export const STUDIO_ENTITY_SPECS = Object.freeze({
 /** Ordered frozen list of all 31 registered Studio entity IDs. */
 export const STUDIO_ENTITY_IDS = Object.freeze(Object.keys(STUDIO_ENTITY_SPECS));
 
-const CUSTOM_PROP_ID_RE = /^[a-z0-9_]{1,64}$/;
+const CUSTOM_PROP_ID_RE = /^(?:[a-z0-9_]{1,64}|custom:[a-z0-9_]{1,48})$/;
 const SAFE_BLEND_REL_RE = /^assets-src\/blender\/[a-z0-9_]+\/[a-z0-9_]+\.blend$/;
 
 /** @param {unknown} entityId @returns {entityId is keyof typeof STUDIO_ENTITY_SPECS} */
@@ -445,7 +445,7 @@ export function isAllowedStudioEntityId(entityId) {
  * Returns `null` for unknown IDs or any unsafe/traversal path.
  *
  * @param {unknown} entityId
- * @param {Array<{ id?: string, blendRelPath?: string }> | null} [customProps]
+ * @param {Array<{ id?: string, blend?: string, blendRelPath?: string }> | null} [customProps]
  * @returns {string | null}
  */
 export function resolveStudioEntityBlendRelPath(entityId, customProps = null) {
@@ -457,17 +457,20 @@ export function resolveStudioEntityBlendRelPath(entityId, customProps = null) {
   if (!Array.isArray(customProps)) return null;
   const hit = customProps.find((p) => p && p.id === entityId);
   if (!hit) return null;
-  const rel =
-    typeof hit.blendRelPath === 'string' && hit.blendRelPath.length > 0
-      ? hit.blendRelPath
-      : `assets-src/blender/custom/${entityId}.blend`;
-  return SAFE_BLEND_REL_RE.test(rel) ? rel : null;
+  const slug = entityId.startsWith('custom:') ? entityId.slice('custom:'.length) : entityId;
+  const rawRel =
+    typeof hit.blend === 'string' && hit.blend.length > 0
+      ? hit.blend
+      : typeof hit.blendRelPath === 'string' && hit.blendRelPath.length > 0
+        ? hit.blendRelPath
+        : `assets-src/blender/custom/${slug}.blend`;
+  return SAFE_BLEND_REL_RE.test(rawRel) ? rawRel : null;
 }
 
 /**
  * Validates a `studio.open_entity` WebSocket or HTTP payload against the strict allowlist.
  * @param {unknown} raw
- * @param {Array<{ id?: string, blendRelPath?: string }> | null} [customProps]
+ * @param {Array<{ id?: string, blend?: string, blendRelPath?: string }> | null} [customProps]
  * @returns {{ ok: boolean, value: { entityId: string, force: boolean, blendRelPath: string } | null, error: string | null }}
  */
 export function validateOpenEntityPayload(raw, customProps = null) {

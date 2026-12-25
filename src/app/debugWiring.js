@@ -125,6 +125,7 @@ export function createDebugApiMounter(b) {
             studioBridgeRef = createStudioLiveBridge({
               api: /** @type {any} */ (window).__IRON_BASTION__,
               urlParams: b.urlParams,
+              onPatch: (msg) => studioWorkbenchRef?.handleBridgeMessage?.(msg),
             });
           })
           .catch((err) => console.warn('[studio] Live bridge failed to load:', err?.message || err));

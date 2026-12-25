@@ -22,9 +22,20 @@ test('STUDIO_ENTITY_IDS length is 31 and resolveStudioEntityBlendRelPath works c
     assert.ok(rel.endsWith('.blend'));
   }
 
-  // Custom props
-  const customProps = [{ id: 'my_prop', blendRelPath: 'assets-src/blender/custom/my_prop.blend' }];
-  assert.equal(resolveStudioEntityBlendRelPath('my_prop', customProps), 'assets-src/blender/custom/my_prop.blend');
+  // Custom props matching real ops_level.py custom_props.json schema (`id: "custom:<slug>"`, `blend`)
+  const customProps = [
+    { id: 'custom:my_prop', blend: 'assets-src/blender/custom/my_prop.blend' },
+    { id: 'custom:fallback_prop' },
+  ];
+  assert.equal(
+    resolveStudioEntityBlendRelPath('custom:my_prop', customProps),
+    'assets-src/blender/custom/my_prop.blend'
+  );
+  assert.equal(
+    resolveStudioEntityBlendRelPath('custom:fallback_prop', customProps),
+    'assets-src/blender/custom/fallback_prop.blend'
+  );
+  assert.equal(resolveStudioEntityBlendRelPath('custom:unknown', customProps), null);
   assert.equal(resolveStudioEntityBlendRelPath('unknown', customProps), null);
 
   // Invalid / traversal paths rejected
@@ -66,14 +77,27 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
     });
     assert.equal(resOptDenied.status, 403);
 
-    // 2. GET method -> 405
-    const resGet = await fetch(`${base}/studio/open-blend`, {
-      method: 'GET',
-    });
+    // 2. GET method -> 405 & POST without bridge sessionToken -> 403 session_token_required
+    const resGet = await fetch(`${base}/studio/open-blend`, { method: 'GET' });
     assert.equal(resGet.status, 405);
+    const resNoSessionTok = await fetch(`${base}/studio/open-blend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entityId: 'arwing_mk4' }),
+    });
+    assert.equal(resNoSessionTok.status, 403);
 
-    // 3. Bridge started with sessionToken requires token (401)
-    const tokenSrv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, sessionToken: 'secret123' });
+    // 3. Bridge started with sessionToken enforces auth, size cap, allowlist, spawn & ws_switch
+    let spawnedArgs = null;
+    const tokenSrv = createStudioBridgeServer({
+      host: '127.0.0.1',
+      port: 0,
+      sessionToken: 'secret123',
+      spawnBlender: (args) => {
+        spawnedArgs = args;
+        return { pid: 9999, isFlatpak: false };
+      },
+    });
     const tokenInfo = await tokenSrv.start();
     const tokenBase = `http://127.0.0.1:${tokenInfo.port}`;
 
@@ -92,6 +116,14 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
       });
       assert.equal(resBadToken.status, 401);
 
+      // Oversized body > 4096 B -> 413
+      const resTooLarge = await fetch(`${tokenBase}/studio/open-blend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'secret123' },
+        body: JSON.stringify({ entityId: 'xfoil', pad: 'a'.repeat(5000) }),
+      });
+      assert.equal(resTooLarge.status, 413);
+
       // Path traversal / unknown entityId -> 400
       const resTraversal = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
         method: 'POST',
@@ -108,12 +140,6 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
       assert.equal(resUnknown.status, 400);
 
       // Valid entity with NO Blender WS peer -> 200 mode: 'spawn'
-      let spawnedArgs = null;
-      tokenSrv.setSpawnBlenderFn((args) => {
-        spawnedArgs = args;
-        return { pid: 9999, isFlatpak: false };
-      });
-
       const resSpawn = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -126,6 +152,38 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
       assert.equal(spawnedArgs.entityId, 'xfoil');
       assert.equal(spawnedArgs.token, 'secret123');
       assert.ok(spawnedArgs.absBlendPath.endsWith('xfoil.blend'));
+
+      // Valid entity WITH connected authed Blender WS peer -> 200 mode: 'ws_switch' & WS receives studio.open_entity
+      const ws = new WebSocket(`ws://127.0.0.1:${tokenInfo.port}`);
+      const received = [];
+      await new Promise((resolve, reject) => {
+        ws.addEventListener('open', () => {
+          ws.send(JSON.stringify({ v: 1, type: 'hello', role: 'blender', payload: { token: 'secret123' } }));
+        });
+        ws.addEventListener('message', (ev) => {
+          const msg = JSON.parse(String(ev.data));
+          received.push(msg);
+          if (msg.type === 'ack') resolve();
+        });
+        ws.addEventListener('error', reject);
+      });
+      const openWait = new Promise((resolve) => {
+        ws.addEventListener('message', (ev) => {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.type === 'studio.open_entity') resolve(msg);
+        });
+      });
+      const resSwitch = await fetch(`${tokenBase}/studio/open-blend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'secret123' },
+        body: JSON.stringify({ entityId: 'iron_bastion', force: false }),
+      });
+      assert.equal(resSwitch.status, 200);
+      assert.equal((await resSwitch.json()).mode, 'ws_switch');
+      const wsMsg = await openWait;
+      assert.equal(wsMsg.payload.entityId, 'iron_bastion');
+      assert.equal(wsMsg.payload.force, false);
+      ws.close();
     } finally {
       await tokenSrv.stop();
     }
@@ -137,21 +195,15 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
 test('computeWorkbenchCameraPose and resolveBridgeHttpBase cover all presets and protocols', () => {
   const center = [10, 20, 30];
   const radius = 2.5;
-  const p1 = computeWorkbenchCameraPose('threeQuarter', center, radius);
-  assert.ok(p1.pos);
-  assert.ok(p1.target);
-
-  const p2 = computeWorkbenchCameraPose('cockpit', center, radius);
-  assert.ok(p2.pos);
-
-  const p3 = computeWorkbenchCameraPose('profile', center, radius);
-  assert.ok(p3.pos);
-
-  const p4 = computeWorkbenchCameraPose('top', center, radius);
-  assert.ok(p4.pos);
-
-  const p5 = computeWorkbenchCameraPose('reset', center, radius);
-  assert.ok(p5.pos);
+  for (const key of ['threeQuarter', 'cockpit', 'profile', 'top', 'reset']) {
+    const p = computeWorkbenchCameraPose(key, center, radius);
+    assert.equal(p.pos.length, 3);
+    assert.equal(p.target.length, 3);
+    assert.ok(p.pos.every((n) => Number.isFinite(n)));
+    assert.ok(p.target.every((n) => Number.isFinite(n)));
+  }
+  const topPose = computeWorkbenchCameraPose('top', center, radius);
+  assert.ok(topPose.pos[1] > center[1] + radius * 2);
 
   const pFallback = computeWorkbenchCameraPose('unknown', center, radius);
   assert.ok(pFallback.pos);
@@ -468,6 +520,13 @@ test('createStudioWorkbench gating, lifecycle, selectEntity, presets, hitboxes, 
   listeners.get('[data-wb="pbr-reset"]')?.dispatch('click');
   listeners.get('[data-wb="rollback"]')?.dispatch('click');
   listeners.get('[data-wb="edit-blender"]')?.dispatch('click');
+
+  // 8b. Surface Blender open_entity_blocked error via handleBridgeMessage
+  workbench.handleBridgeMessage({
+    type: 'error',
+    payload: { code: 'open_entity_blocked', reason: 'Unsaved changes' },
+  });
+  assert.ok(workbench.getState().status.includes('Unsaved changes'));
 
   // 9. Dispose + test hitbox fetch failure fallback on a second minimal instance
   workbench.dispose();
