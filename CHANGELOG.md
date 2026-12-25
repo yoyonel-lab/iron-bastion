@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.45.1] - 2026-12-25
+
+### Refactoring
+
+- **scripts**: eliminate blind sleeps in WebGL2 probes, boot profiler & OBS (Issue #245 Lot 2B) (#256) (`d23c672`)
 ## [0.45.0] - 2026-12-25
 
 ### Features
