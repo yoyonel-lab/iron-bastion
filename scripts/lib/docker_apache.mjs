@@ -5,6 +5,9 @@
  * and `--security-opt=no-new-privileges`, loading `mod_rewrite` + `mod_headers`
  * via `-C LoadModule` (zero `a2enmod`, zero port 80, zero `root`-owned files on bind-mounts).
  */
+import { spawn } from 'node:child_process';
+import { waitProcessExit, waitServerReady } from './cdp.mjs';
+
 export const APACHE_NONROOT_PORT = 8080;
 export const DEFAULT_PHP_APACHE_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
 
@@ -112,4 +115,43 @@ export function buildNonRootApacheRunArgs({
 
 export function buildNonRootExecArgs(containerName, cmdArgs) {
   return ['exec', '-u', getHostUserSpec().spec, containerName, ...cmdArgs];
+}
+
+/**
+ * Deterministic event-driven readiness for a `php:8.3-apache` Docker container:
+ * listens for Apache's `resuming normal operations` log line (from foreground `proc`
+ * or via `docker logs -f <containerName>`), fails fast on early exit, and verifies HTTP 405
+ * on `/api/telemetry.php` in a single request (zero blind polling sleep).
+ */
+export async function waitApacheDockerReady({ proc = null, containerName, baseUrl, timeoutMs = 20000 }) {
+  const url = `${baseUrl}/api/telemetry.php`;
+  const readyPattern = /resuming normal operations/i;
+  if (proc) {
+    return waitServerReady({
+      proc,
+      includeStderr: true,
+      readyPattern,
+      url,
+      expectStatus: 405,
+      timeoutMs,
+      label: containerName || baseUrl,
+    });
+  }
+  const logProc = spawn('docker', ['logs', '-f', containerName], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    return await waitServerReady({
+      proc: logProc,
+      includeStderr: true,
+      readyPattern,
+      url,
+      expectStatus: 405,
+      timeoutMs,
+      label: containerName,
+    });
+  } finally {
+    try {
+      logProc.kill('SIGTERM');
+    } catch {}
+    await waitProcessExit(logProc, { timeoutMs: 1000, forceSignal: 'SIGKILL' });
+  }
 }

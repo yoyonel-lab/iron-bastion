@@ -5,35 +5,19 @@
  * (`MOBILE`, `BALANCED`, `HIGH`, `ULTRA`) + `F6` Micro-Patchs open/closed, and exits non-zero
  * if ANY VRAM waste anti-pattern, budget overrun, or GPU memory leak is detected.
  */
-import { spawn } from 'node:child_process';
+
 import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
 import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../src/core/aoAtlasLayout.js';
-import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitFrames, startStaticServerReady } from './lib/cdp.mjs';
 import { GPU_AO_MIP_READPIXELS_EXPR } from './lib/gpu_ao_mip_probe.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
 const evalAsync = async (session, expression) =>
   (await session.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }))?.result?.value;
 
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // wait
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
-}
-
 async function main() {
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   let failed = false;
   try {

@@ -15,11 +15,18 @@
  *   node scripts/record_obs.mjs --mode replay --target sector1 --width 1920 --height 1080 --fps 60
  *   node scripts/record_obs.mjs --mode live --name demo --monitor-audio 1
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, openSession, sleep, waitForGame, waitUntil } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  sleep,
+  startStaticServerReady,
+  waitForGame,
+  waitProcessExit,
+  waitUntil,
+} from './lib/cdp.mjs';
 import {
   OBS_VIDEO_SOURCE_NAME,
   checkObsEnvironment,
@@ -35,7 +42,7 @@ import {
   sendWindowToBackground,
   spawnIsolatedObs,
 } from './lib/obs_env.mjs';
-import { connectObsWs } from './lib/obs_ws.mjs';
+import { connectObsWs, retryWithWakeup } from './lib/obs_ws.mjs';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -132,21 +139,6 @@ export function parseCli(argv) {
   };
 }
 
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh did not become ready on port ${port}`);
-}
-
 function resolveTargetFiles(target) {
   const files = fs
     .readdirSync(REPLAY_DIR)
@@ -191,27 +183,55 @@ async function shutdownObsProcess(obsWs, obsProc) {
   try {
     obsProc.kill('SIGTERM');
   } catch {}
-  for (let i = 0; i < 40 && obsProc.exitCode === null; i++) await sleep(100);
-  if (obsProc.exitCode === null) {
-    try {
-      obsProc.kill('SIGKILL');
-    } catch {}
-  }
+  await waitProcessExit(obsProc, { timeoutMs: 4000, forceSignal: 'SIGKILL' });
 }
 
-async function waitObsReady(obsWs, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = null;
-  while (Date.now() < deadline) {
-    try {
-      await obsWs.call('GetRecordStatus');
+/**
+ * Waits until OBS finishes initializing its scene collection (`GetRecordStatus` succeeds):
+ * re-probes immediately on any OBS WebSocket event (`onEvent`), fails fast on `obsProc` exit,
+ * with a bounded 150ms fallback timer if OBS emits no event during init.
+ */
+function waitObsReady(obsWs, obsProc = null, timeoutMs = 15000) {
+  return retryWithWakeup({
+    proc: obsProc,
+    timeoutMs,
+    fallbackMs: 150,
+    exitError: (code) => new Error(`OBS exited (code=${code}) before GetRecordStatus ready`),
+    timeoutError: () => new Error(`OBS did not become ready within ${timeoutMs}ms`),
+    attempt: () => obsWs.call('GetRecordStatus'),
+    subscribeWakeup: (wake) => obsWs.onEvent?.(() => wake()) || null,
+  });
+}
+
+function runPeriodicUntilDone({ intervalMs = 500, signal = null, onTick }) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let running = false;
+    let timer = null;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearInterval(timer);
+      signal?.removeEventListener('abort', onAbort);
+      fn(val);
+    };
+    const onAbort = () => finish(resolve);
+    if (signal?.aborted) {
+      finish(resolve);
       return;
-    } catch (err) {
-      lastErr = err;
-      await sleep(150);
     }
-  }
-  throw lastErr || new Error(`OBS did not become ready within ${timeoutMs}ms`);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setInterval(() => {
+      if (settled || running) return;
+      running = true;
+      Promise.resolve(onTick())
+        .then((done) => {
+          running = false;
+          if (done) finish(resolve);
+        })
+        .catch((err) => finish(reject, err));
+    }, intervalMs);
+  });
 }
 
 async function startObsHarness(opts, envCheck, audioDeviceId, winMeta) {
@@ -235,8 +255,13 @@ async function startObsHarness(opts, envCheck, audioDeviceId, winMeta) {
     wsPort,
   });
   const obsChild = spawnIsolatedObs({ obsBin: envCheck.obsBin, xdgConfigHome: obsCfg.xdgConfigHome });
-  const obsWs = await connectObsWs({ port: wsPort, password: obsCfg.password, timeoutMs: 20000 });
-  await waitObsReady(obsWs, 15000);
+  const obsWs = await connectObsWs({
+    port: wsPort,
+    password: obsCfg.password,
+    timeoutMs: 20000,
+    proc: obsChild.proc,
+  });
+  await waitObsReady(obsWs, obsChild.proc, 15000);
   const captureWindow = formatXcompositeCaptureWindow(winMeta);
   await obsWs.call('SetInputSettings', {
     inputName: OBS_VIDEO_SOURCE_NAME,
@@ -376,7 +401,16 @@ async function maybeCaptureScheduledSnapshots({
   }
 }
 
-async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, targetName, isAborted }) {
+async function monitorReplayRecording({
+  obsWs,
+  session,
+  data,
+  opts,
+  snapDir,
+  targetName,
+  isAborted,
+  abortSignal,
+}) {
   const snapThresholds = [
     { frac: 0.03, tag: '01_start', done: false },
     { frac: 0.35, tag: '02_corridor', done: false },
@@ -387,35 +421,38 @@ async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, tar
   let lastStats = null;
   let lastRec = null;
 
-  while (!isAborted()) {
-    await sleep(500);
-    if (isAborted()) break;
-    const [status, rec, stats] = await Promise.all([
-      session.evalJS('window.__IRON_BASTION__.getReplayStatus()'),
-      obsWs.call('GetRecordStatus'),
-      obsWs.call('GetStats'),
-    ]);
-    lastStats = stats;
-    lastRec = rec;
-    const tick = status?.tick ?? 0;
-    const total = data.totalTicks || 1;
-    const frac = Math.min(1, tick / total);
-    const pct = (frac * 100).toFixed(1).padStart(5);
-    logObsProgress('replay', rec, stats, `tick=${String(tick).padStart(5)}/${total} (${pct}%) `);
+  await runPeriodicUntilDone({
+    intervalMs: 500,
+    signal: abortSignal,
+    onTick: async () => {
+      if (isAborted()) return true;
+      const [status, rec, stats] = await Promise.all([
+        session.evalJS('window.__IRON_BASTION__.getReplayStatus()'),
+        obsWs.call('GetRecordStatus'),
+        obsWs.call('GetStats'),
+      ]);
+      lastStats = stats;
+      lastRec = rec;
+      const tick = status?.tick ?? 0;
+      const total = data.totalTicks || 1;
+      const frac = Math.min(1, tick / total);
+      const pct = (frac * 100).toFixed(1).padStart(5);
+      logObsProgress('replay', rec, stats, `tick=${String(tick).padStart(5)}/${total} (${pct}%) `);
 
-    await maybeCaptureScheduledSnapshots({
-      obsWs,
-      evalJS: session.evalJS,
-      snapDir,
-      targetName,
-      opts,
-      snapThresholds,
-      frac,
-      snapshots,
-    });
-    const elapsedSec = (Date.now() - startedAt) / 1000;
-    if (status?.done || (opts.maxSec > 0 && elapsedSec >= opts.maxSec)) break;
-  }
+      await maybeCaptureScheduledSnapshots({
+        obsWs,
+        evalJS: session.evalJS,
+        snapDir,
+        targetName,
+        opts,
+        snapThresholds,
+        frac,
+        snapshots,
+      });
+      const elapsedSec = (Date.now() - startedAt) / 1000;
+      return Boolean(status?.done || (opts.maxSec > 0 && elapsedSec >= opts.maxSec));
+    },
+  });
 
   if (!isAborted()) {
     await sleep(1500);
@@ -500,8 +537,10 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
   let obs = null;
   let recordingActive = false;
   let abortSignal = null;
+  const abortCtrl = new AbortController();
   const onSig = (sig) => {
     abortSignal = sig;
+    abortCtrl.abort();
   };
   process.once('SIGINT', onSig);
   process.once('SIGTERM', onSig);
@@ -529,7 +568,7 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
         emulateMetrics: false,
       }
     );
-    const winMeta = await findWindowByClass(windowClass, 15000);
+    const winMeta = await findWindowByClass(windowClass, 15000, { proc: session.chrome });
     if (opts.background) sendWindowToBackground(winMeta.wid, prevWin);
     await prepareGamePage(session, audio.sinkName);
     obs = await startObsHarness(opts, envCheck, audio.audioDeviceId, winMeta);
@@ -562,6 +601,7 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
       snapDir,
       targetName,
       isAborted: () => abortSignal !== null,
+      abortSignal: abortCtrl.signal,
     });
 
     const rawPath = await stopObsRecording(obs.obsWs);
@@ -615,10 +655,10 @@ async function runLiveRecording(port, opts, envCheck) {
   const audio = setupAudioSink(opts, 'live');
   let session = null;
   let obs = null;
-  let stopRequested = false;
+  const liveAbort = new AbortController();
 
   const onSig = () => {
-    stopRequested = true;
+    liveAbort.abort();
   };
   process.once('SIGINT', onSig);
   process.once('SIGTERM', onSig);
@@ -641,7 +681,7 @@ async function runLiveRecording(port, opts, envCheck) {
       }
     );
     await prepareGamePage(session, audio.sinkName);
-    const winMeta = await findWindowByClass(windowClass, 15000);
+    const winMeta = await findWindowByClass(windowClass, 15000, { proc: session.chrome });
     obs = await startObsHarness(opts, envCheck, audio.audioDeviceId, winMeta);
     await startObsRecording(obs.obsWs);
 
@@ -649,17 +689,23 @@ async function runLiveRecording(port, opts, envCheck) {
       `[OBS:live] Recording ${opts.width}x${opts.height}@${opts.fps} (${obs.encoder}, audio=${opts.audio}, monitor=${opts.monitorAudio ? 'on' : 'off'}). Close game window or press Ctrl+C to stop.`
     );
     const startedAt = Date.now();
-    let chromeClosed = false;
-    session.chrome.once('exit', () => {
-      chromeClosed = true;
-    });
-
-    while (!stopRequested && !chromeClosed) {
-      await sleep(500);
-      const [rec, stats] = await Promise.all([obs.obsWs.call('GetRecordStatus'), obs.obsWs.call('GetStats')]);
-      logObsProgress('live', rec, stats);
-      if (opts.maxSec > 0 && (Date.now() - startedAt) / 1000 >= opts.maxSec) break;
+    if (session.chrome.exitCode !== null || session.chrome.signalCode !== null) {
+      liveAbort.abort();
+    } else {
+      session.chrome.once('exit', () => {
+        liveAbort.abort();
+      });
     }
+
+    await runPeriodicUntilDone({
+      intervalMs: 500,
+      signal: liveAbort.signal,
+      onTick: async () => {
+        const [rec, stats] = await Promise.all([obs.obsWs.call('GetRecordStatus'), obs.obsWs.call('GetStats')]);
+        logObsProgress('live', rec, stats);
+        return opts.maxSec > 0 && (Date.now() - startedAt) / 1000 >= opts.maxSec;
+      },
+    });
     if (process.stdout.isTTY) process.stdout.write('\n');
 
     const rawPath = await stopObsRecording(obs.obsWs);
@@ -736,9 +782,8 @@ async function main() {
   }
 
   const port = await getFreePort();
-  const srv = startNoCacheServer(port);
+  const srv = await startStaticServerReady(port);
   try {
-    await waitServerReady(port);
     if (opts.mode === 'live') {
       await runLiveRecording(port, opts, envCheck);
       return;

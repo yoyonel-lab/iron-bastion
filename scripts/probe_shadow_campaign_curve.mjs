@@ -11,31 +11,14 @@
  *   OUT_DIR=/tmp/iron-bastion-shadow-curve node scripts/probe_shadow_campaign_curve.mjs
  *   STEP_TICKS=15 REPLAY=replays/campaign.ibr2 node scripts/probe_shadow_campaign_curve.mjs
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, startStaticServerReady } from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-shadow-curve';
 const REPLAY_URL = process.env.REPLAY || 'replays/campaign.ibr2';
 const STEP_TICKS = Math.max(1, Number.parseInt(process.env.STEP_TICKS || '15', 10) || 15);
 const VIEWPORT = { width: 960, height: 540, mobile: false, touch: false };
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server listens
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed to start on port ${port}`);
-}
 
 const PAGE_SAMPLER_JS = `(() => {
   if (window.__SHADOW_CURVE__) return true;
@@ -394,7 +377,7 @@ function buildSvgChart(samples, analysis, litRefLuma, shadowThreshold) {
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   try {
     session = await openSession(`http://127.0.0.1:${port}/index.html?capture=1`, 'SHADOW_CURVE', VIEWPORT, {

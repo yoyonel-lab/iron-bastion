@@ -7,29 +7,19 @@
  *
  * Usage: OUT_DIR=/tmp/iron-bastion-roll-probe node scripts/probe_barrel_roll.mjs
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  startStaticServerReady,
+} from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-roll-probe';
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server listens
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed to start on port ${port}`);
-}
 
 const SNAP_SHIP = `(() => {
   const g = window.__IRON_BASTION__;
@@ -329,7 +319,7 @@ function evaluateReport(r, errors) {
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const srv = await startServeSh(port);
+  const srv = await startStaticServerReady(port);
   try {
     const url = `http://127.0.0.1:${port}/index.html?noattract=1`;
     const session = await openSession(url, 'ROLL_PROBE', VIEWPORT);

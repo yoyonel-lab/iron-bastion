@@ -6,7 +6,7 @@
  * and evaluates the N2 UBO GO/NO-GO gate (`>= 2%` of measured submit CPU time).
  */
 import fs from 'node:fs';
-import { getFreePort, startStaticServer, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, sleep, startStaticServerReady } from './lib/cdp.mjs';
 
 const DEFAULT_PORT = Number(process.env.GL_AUDIT_PORT || 8091);
 const N2_THRESHOLD_PCT = 2.0;
@@ -21,20 +21,6 @@ const PROFILES = Object.freeze([
     viewport: Object.freeze({ width: 904, height: 407, dpr: 3, mobile: true, touch: true }),
   }),
 ]);
-
-async function waitForHttpReady(port, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return;
-    } catch {
-      // retry
-    }
-    await sleep(100);
-  }
-  throw new Error(`serve.sh failed on port ${port}`);
-}
 
 async function evalStrict(session, expr) {
   const res = await session.call('Runtime.evaluate', {
@@ -395,14 +381,11 @@ async function main() {
   let port = DEFAULT_PORT;
   let server = null;
   try {
-    server = startStaticServer(port);
     try {
-      await waitForHttpReady(port);
+      server = await startStaticServerReady(port);
     } catch {
-      server.kill();
       port = await getFreePort();
-      server = startStaticServer(port);
-      await waitForHttpReady(port);
+      server = await startStaticServerReady(port);
     }
 
     const overhead = await runOverheadCheck(port);

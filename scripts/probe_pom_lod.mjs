@@ -6,10 +6,18 @@
  * computes temporal cliff-ROI luminance deltas, builds H.264 MP4 + contact strip,
  * and optionally builds tri-part A/B comparison videos/plates (`--compare-dir`).
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  sleep,
+  startStaticServerReady,
+} from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession, startServeSh as startLanServeSh } from './lib/adb_cdp.mjs';
 import { probeVideoMetadata, startAndroidScreenrecord } from './lib/screencast.mjs';
 
@@ -93,20 +101,6 @@ function parseArgs(argv) {
     else if (VALUE_FLAGS[a] && argv[i + 1]) VALUE_FLAGS[a](opts, argv[++i]);
   }
   return opts;
-}
-
-async function startServeSh(port, cwd = process.cwd()) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore', cwd });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {}
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
 }
 
 function readPngRgb(pngPath) {
@@ -429,7 +423,9 @@ async function runAdbS2Screencast(opts) {
   const serial = detectAdbSerial(opts.serial);
   const httpPort = opts.port || (await getFreePort());
   const browser = process.env.ANDROID_BROWSER || 'com.brave.browser';
-  const serveProc = opts.serveCwd ? await startServeSh(httpPort, opts.serveCwd) : await startLanServeSh(httpPort);
+  const serveProc = opts.serveCwd
+    ? await startStaticServerReady(httpPort, opts.serveCwd)
+    : await startLanServeSh(httpPort);
   let session = null;
   let rec = null;
   const outMp4 = path.join(opts.outDir, opts.videoName || 'redmi_s2.mp4');
@@ -479,7 +475,7 @@ async function main() {
     return;
   }
   const port = opts.port || (await getFreePort());
-  const srv = await startServeSh(port, opts.serveCwd || process.cwd());
+  const srv = await startStaticServerReady(port, opts.serveCwd || process.cwd());
   const results = [];
   try {
     for (const p of opts.profiles) {

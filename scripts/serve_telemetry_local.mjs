@@ -19,6 +19,7 @@ import {
   buildNonRootApacheRunArgs,
   buildNonRootExecArgs,
   getHostUserSpec,
+  waitApacheDockerReady,
 } from './lib/docker_apache.mjs';
 
 export { buildApacheVhostConf };
@@ -153,18 +154,6 @@ function seedDemoSessions(containerName) {
   );
 }
 
-async function waitReady(url, timeoutMs = 15000) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try {
-      const r = await fetch(`${url}/api/telemetry.php`, { redirect: 'manual' });
-      if (r.status === 405) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`Local telemetry server failed to start at ${url}`);
-}
-
 function ensureDockerOrFallback(opts) {
   if (spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0) return;
   if (opts.fallbackStatic) {
@@ -259,14 +248,14 @@ async function main() {
       token: DEV_TOKEN,
       image: DOCKER_IMAGE,
     }),
-    { stdio: 'ignore' }
+    { stdio: ['ignore', 'pipe', 'pipe'] }
   );
 
   const probeHost = opts.host === '0.0.0.0' ? '127.0.0.1' : opts.host;
   const baseUrl = `http://${probeHost}:${opts.port}`;
   const gameUrl = `${baseUrl}/${opts.page.replace(/^\/+/, '')}`;
   try {
-    await waitReady(baseUrl);
+    await waitApacheDockerReady({ proc: child, containerName, baseUrl, timeoutMs: 15000 });
     ensureLocalDevSchemaCompat(containerName);
     if (opts.seed || !fs.existsSync(dbFile)) seedDemoSessions(containerName);
     console.log('\n=== IRON BASTION LOCAL SERVER (ISO PROD: PHP 8.3 + SQLITE + REPLAYS) ===');

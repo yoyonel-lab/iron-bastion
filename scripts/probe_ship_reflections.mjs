@@ -6,35 +6,26 @@
  * S1 Ocean, S2 Red Canyon (OFF vs Cube64), S3 Amazon Jungle, S1 Chase Satin, MOBILE Eco 32px,
  * Settings UI (`#set-ship-refl`), and Hangar Studio IBL, plus asserts live WebGL2 cubemap pixels.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  sleep,
+  startStaticServerReady,
+} from './lib/cdp.mjs';
 import { createCdpVideoRecorder } from './lib/screencast.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-ship-refl-probe';
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
 
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
-}
-
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   const videoPath = path.join(outDir, 'ship_reflections_e2e_desktop.mp4');
   const recorder = createCdpVideoRecorder({ outPath: videoPath, width: 1280, height: 720, quality: 84 });

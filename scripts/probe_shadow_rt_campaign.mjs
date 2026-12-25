@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildTriangleBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, startStaticServerReady } from './lib/cdp.mjs';
 import { packBvhToSharedBuffers, renderBvhShadowParallel, encodePngRgb } from './lib/bvhShadowRt.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-rt-campaign';
@@ -45,22 +45,6 @@ const WORKERS = Math.max(
 );
 const PANEL_SCALE = W >= 640 ? 1 : 2;
 const VIEWPORT = { width: Math.max(640, W), height: Math.max(360, H), mobile: false, touch: false };
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server listens
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed to start on port ${port}`);
-}
 
 const PAGE_HELPER_JS = `(() => {
   if (window.__RT_CAMP__) return true;
@@ -523,7 +507,7 @@ function maybeSaveDivergentPlate(isDivergent, frame, gray, rt, row, usedSpp, ctx
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   try {
     session = await openSession(`http://127.0.0.1:${port}/index.html?capture=1`, 'RT_CAMPAIGN', VIEWPORT, {

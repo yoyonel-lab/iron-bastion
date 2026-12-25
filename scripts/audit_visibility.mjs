@@ -20,7 +20,7 @@ import { createSectorController } from '../src/gameplay/sector.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
 import { extractVisibilityScene } from '../src/graphics/visibilitySceneExtractor.js';
 import { VIS_CLASS, classifyEntity, evaluateScenePvs } from '../src/core/visibilityPvs.js';
-import { getFreePort, startStaticServer, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, startStaticServerReady, openSession, waitForGame } from './lib/cdp.mjs';
 
 const DEFAULT_OUT = '/tmp/iron-bastion-visibility-audit.json';
 const GPU_VIEWPORT = Object.freeze({ width: 1280, height: 720, mobile: false, touch: false });
@@ -189,20 +189,6 @@ function runBvhAudit(regimes) {
     results.push({ ...pvs, stats: extracted.stats });
   }
   return { mode: 'bvh', wallMs: +(performance.now() - t0).toFixed(1), regimes: results };
-}
-
-async function waitForHttpReady(port, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return;
-    } catch {
-      // retry
-    }
-    await sleep(100);
-  }
-  throw new Error(`serve.sh failed on port ${port}`);
 }
 
 async function evalStrict(session, expression) {
@@ -495,10 +481,9 @@ function finalizeGpuRegimeStats(rawCounts, stepTicks, filterSet) {
 async function runGpuIdBufferAudit(regimes, stepTicks) {
   const t0 = performance.now();
   const port = await getFreePort();
-  const srv = startStaticServer(port);
+  const srv = await startStaticServerReady(port);
   let session = null;
   try {
-    await waitForHttpReady(port);
     const url = `http://127.0.0.1:${port}/index.html?replay=replays/campaign.ibr2&capture=1&audio=0`;
     session = await openSession(url, 'VIS-AUDIT-GPU', GPU_VIEWPORT, { gpu: 'vulkan' });
     const pre = await waitForGame(session.evalJS);
