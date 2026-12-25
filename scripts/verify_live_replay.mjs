@@ -8,11 +8,10 @@
  *  - `--mode cross-device` : Live touch/mobile run on Android Redmi (`com.brave.browser` 120Hz) -> IBR2+gzip -> Desktop x86_64 replay -> 0 divergence
  *  - `--mode all`          : Runs human + campaign (+ cross-device when `--adb` or device present)
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
+import { getFreePort, openSession, startStaticServerReady, waitForGame, waitUntil } from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession } from './lib/adb_cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -54,21 +53,6 @@ const TRACE_FIELDS = [
 function readFlag(argv, flag, fallback) {
   const idx = argv.indexOf(flag);
   return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
-}
-
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh not ready on port ${port}`);
 }
 
 const TRACE_INSTALL_JS = `(() => {
@@ -257,15 +241,10 @@ async function replayGzipInFreshSession(
     })()`
     );
 
-    const t0 = Date.now();
-    while (true) {
-      const st = await evalAsync(call, 'window.__IRON_BASTION__.replayRecorder.getStatus()');
-      if (st.mode === 'replay_done') break;
-      if (Date.now() - t0 > timeoutMs) {
-        throw new Error(`Replay timed out at tick ${st.tick}/${st.totalTargetTicks} (mode=${st.mode})`);
-      }
-      await sleep(40);
-    }
+    await waitUntil(evalJS, "window.__IRON_BASTION__.replayRecorder.getStatus().mode === 'replay_done'", {
+      timeoutMs,
+      label: 'replay_done',
+    });
     if (capturePath) {
       await evalAsync(
         call,
@@ -287,46 +266,49 @@ async function driveHumanLiveDomScript(call) {
     `(async () => {
     const g = window.__IRON_BASTION__;
     const canvas = g.renderer.domElement;
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const waitFramesMs = async (ms) => {
+      const n = Math.max(1, Math.round(ms / 16.667));
+      for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+    };
     const kd = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
     const ku = (code) => window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
 
     g.startMission({ startLevel: 1, fixedVisualStep: true });
-    await wait(200);
+    await waitFramesMs(200);
     kd('Space');
-    await wait(50);
+    await waitFramesMs(50);
     ku('Space');
     // Real mouse aim + LMB fire + WASD + bank double-tap + boost + pause/resume + RMB lock + RMB bomb
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: 820, clientY: 280, bubbles: true }));
     canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
     kd('KeyD');
-    await wait(450);
+    await waitFramesMs(450);
     ku('KeyD');
     kd('KeyQ');
-    await wait(35);
+    await waitFramesMs(35);
     ku('KeyQ');
-    await wait(45);
+    await waitFramesMs(45);
     kd('KeyQ');
-    await wait(35);
+    await waitFramesMs(35);
     ku('KeyQ');
     kd('Space');
     canvas.dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true }));
-    await wait(450);
+    await waitFramesMs(450);
     window.dispatchEvent(new MouseEvent('mouseup', { button: 2, bubbles: true }));
     ku('Space');
 
-    // Pause + wait 250ms while frozen + resume
+    // Pause + hold frames while frozen + resume
     g.togglePause(true);
-    await wait(250);
+    await waitFramesMs(250);
     g.togglePause(false);
 
     // RMB short-tap Nova Bomb + brake + left steer
     kd('KeyA');
     kd('KeyC');
     canvas.dispatchEvent(new MouseEvent('mousedown', { button: 2, bubbles: true }));
-    await wait(40);
+    await waitFramesMs(40);
     window.dispatchEvent(new MouseEvent('mouseup', { button: 2, bubbles: true }));
-    await wait(500);
+    await waitFramesMs(500);
     ku('KeyA');
     ku('KeyC');
     window.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true }));
@@ -405,15 +387,10 @@ async function runCampaignProof(url) {
       g.state.debugSpeedMul = 4;
     })()`
     );
-    const t0 = Date.now();
-    while (true) {
-      const st = await evalAsync(call, 'window.__IRON_BASTION__.replayRecorder.getStatus()');
-      if (st.mode === 'record_done') break;
-      if (Date.now() - t0 > 180000) {
-        throw new Error(`Campaign recording timed out at tick ${st.tick}/${st.totalTargetTicks}`);
-      }
-      await sleep(80);
-    }
+    await waitUntil(evalJS, "window.__IRON_BASTION__.replayRecorder.getStatus().mode === 'record_done'", {
+      timeoutMs: 180000,
+      label: 'campaign record_done',
+    });
     liveTraces = await evalAsync(call, 'window.__LIVE_TRACES__');
     exported = await exportGzipBase64(call);
   } finally {
@@ -472,40 +449,43 @@ async function runCrossDeviceProof(port, outDir) {
       call,
       `(async () => {
       const g = window.__IRON_BASTION__;
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFramesMs = async (ms) => {
+        const n = Math.max(1, Math.round(ms / 16.667));
+        for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+      };
       const pe = (type, extra = {}) =>
         new PointerEvent(type, { pointerId: 1, pointerType: 'touch', bubbles: true, cancelable: true, ...extra });
 
       g.startMission({ startLevel: 1, debrisBudgetMode: 'desktop', fixedVisualStep: true });
-      await wait(250);
+      await waitFramesMs(250);
       const boostBtn = document.getElementById('touch-btn-boost');
       const fireBtn = document.getElementById('touch-btn-fire');
       const bankL = document.getElementById('touch-btn-bank-l');
       const bombBtn = document.getElementById('touch-btn-bomb');
 
       boostBtn.dispatchEvent(pe('pointerdown', { pointerId: 1 }));
-      await wait(120);
+      await waitFramesMs(120);
       boostBtn.dispatchEvent(pe('pointerup', { pointerId: 1 }));
 
       fireBtn.dispatchEvent(pe('pointerdown', { pointerId: 2 }));
       g.state.touchX = 0.65;
       g.state.touchY = -0.35;
-      await wait(450);
+      await waitFramesMs(450);
       bankL.dispatchEvent(pe('pointerdown', { pointerId: 3 }));
-      await wait(35);
+      await waitFramesMs(35);
       bankL.dispatchEvent(pe('pointerup', { pointerId: 3 }));
-      await wait(50);
+      await waitFramesMs(50);
       bankL.dispatchEvent(pe('pointerdown', { pointerId: 4 }));
-      await wait(35);
+      await waitFramesMs(35);
       bankL.dispatchEvent(pe('pointerup', { pointerId: 4 }));
-      await wait(400);
+      await waitFramesMs(400);
       fireBtn.dispatchEvent(pe('pointerup', { pointerId: 2 }));
       bombBtn.dispatchEvent(pe('pointerdown', { pointerId: 5 }));
-      await wait(40);
+      await waitFramesMs(40);
       bombBtn.dispatchEvent(pe('pointerup', { pointerId: 5 }));
       g.state.touchX = -0.5;
       g.state.touchY = 0.4;
-      await wait(450);
+      await waitFramesMs(450);
       g.state.touchX = 0;
       g.state.touchY = 0;
       g.state.debugClockPaused = true;
@@ -563,8 +543,7 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   const port = await getFreePort();
-  const server = startNoCacheServer(port);
-  await waitServerReady(port);
+  const server = await startStaticServerReady(port, ROOT);
   const url = `http://127.0.0.1:${port}/index.html?noattract=1`;
   const results = {};
 

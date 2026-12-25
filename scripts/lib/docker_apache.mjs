@@ -5,7 +5,7 @@
  * and `--security-opt=no-new-privileges`, loading `mod_rewrite` + `mod_headers`
  * via `-C LoadModule` (zero `a2enmod`, zero port 80, zero `root`-owned files on bind-mounts).
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { waitProcessExit, waitServerReady } from './cdp.mjs';
 
 export const APACHE_NONROOT_PORT = 8080;
@@ -154,4 +154,51 @@ export async function waitApacheDockerReady({ proc = null, containerName, baseUr
     } catch {}
     await waitProcessExit(logProc, { timeoutMs: 1000, forceSignal: 'SIGKILL' });
   }
+}
+
+function hasTentativeIpv6() {
+  try {
+    return (
+      execFileSync('ip', ['-6', 'addr', 'show', 'tentative'], { encoding: 'utf8', timeout: 2000 }).trim().length >
+      0
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Event-driven Linux IPv6 DAD (`tentative` address) settlement waiter.
+ * Returns immediately (`0ms`) when no tentative IPv6 addresses exist; otherwise listens to
+ * `ip -6 monitor addr` until DAD clears so Chromium avoids transient `ERR_NETWORK_CHANGED`.
+ */
+export function waitIpv6DadSettled({ timeoutMs = 4000 } = {}) {
+  const t0 = Date.now();
+  if (process.platform !== 'linux' || !hasTentativeIpv6()) {
+    return Promise.resolve({ settled: true, waitedMs: 0 });
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const proc = spawn('ip', ['-6', 'monitor', 'addr'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    proc.unref?.();
+    const finish = (settled) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      proc.stdout?.off('data', onEvent);
+      try {
+        proc.kill('SIGTERM');
+      } catch {}
+      resolve({ settled, waitedMs: Date.now() - t0 });
+    };
+    const onEvent = () => {
+      if (!hasTentativeIpv6()) finish(true);
+    };
+    const timer = setTimeout(() => finish(!hasTentativeIpv6()), Math.max(1, timeoutMs));
+    timer.unref?.();
+    proc.stdout?.on('data', onEvent);
+    proc.once('error', () => finish(!hasTentativeIpv6()));
+    proc.once('exit', () => finish(!hasTentativeIpv6()));
+    onEvent();
+  });
 }

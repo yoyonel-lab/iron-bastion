@@ -21,11 +21,24 @@ import { LIVE_FLAG, SIM_COMPAT_VERSION, compressReplayBinary } from '../src/core
 import {
   adbCmd,
   detectAdbSerial,
+  fetchBrowserWsUrl,
   openAndroidSession,
   readAndroidTelemetry,
   wakeAndroidDisplay120Hz,
 } from './lib/adb_cdp.mjs';
-import { openSession, sleep, waitForGame } from './lib/cdp.mjs';
+import {
+  createCdpClient,
+  navigateAndWaitLoad,
+  openSession,
+  openWebSocket,
+  sleep,
+  waitCdpEvent,
+  waitForGame,
+  waitForPageTarget,
+  waitFrames,
+  waitUntil,
+} from './lib/cdp.mjs';
+import { waitIpv6DadSettled } from './lib/docker_apache.mjs';
 import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
 import { createCdpVideoRecorder, startAndroidScreenrecord } from './lib/screencast.mjs';
 
@@ -58,61 +71,13 @@ async function listPageIds(cdpPort) {
   return new Set(pages.filter((p) => p.type === 'page').map((p) => p.id));
 }
 
-function attachTabErrorListener(ws, errors) {
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(`EXCEPTION: ${JSON.stringify(msg.params.exceptionDetails)}`);
-    } else if (msg.method === 'Network.responseReceived') {
-      const resp = msg.params?.response;
-      if (resp && resp.status >= 400 && !resp.url?.endsWith('/favicon.ico')) {
-        errors.push(`HTTP ${resp.status}: ${resp.url}`);
-      }
-    } else if (msg.method === 'Log.entryAdded' && msg.params?.entry?.level === 'error') {
-      if (!msg.params.entry.url?.endsWith('/favicon.ico')) {
-        errors.push(`LOG_ERROR: ${msg.params.entry.text}`);
-      }
-    }
-  });
-}
-
 async function attachToNewTab(cdpPort, urlMatch, excludeIds, { emulateViewport = true, timeoutMs = 15000 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  let target = null;
-  while (Date.now() < deadline) {
-    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    target = pages.find((p) => p.type === 'page' && !excludeIds.has(p.id) && p.url.includes(urlMatch));
-    if (target?.webSocketDebuggerUrl) break;
-    await sleep(80);
-  }
-  if (!target?.webSocketDebuggerUrl) {
-    throw new Error(`New tab matching '${urlMatch}' did not open within ${timeoutMs}ms`);
-  }
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
-
-  let id = 1;
-  const errors = [];
-  attachTabErrorListener(ws, errors);
-
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const reqId = id++;
-      const handler = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.id === reqId) {
-          ws.removeEventListener('message', handler);
-          resolve(msg.result);
-        }
-      };
-      ws.addEventListener('message', handler);
-      ws.send(JSON.stringify({ id: reqId, method, params }));
-    });
-
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true });
-    return res?.result?.value;
-  };
+  const browserWsUrl = await fetchBrowserWsUrl(cdpPort, Math.min(timeoutMs, 4000));
+  const target = await waitForPageTarget(browserWsUrl, cdpPort, 'admin-watch-tab', urlMatch, timeoutMs, {
+    excludeIds,
+  });
+  const ws = await openWebSocket(target.webSocketDebuggerUrl, Math.min(timeoutMs, 10000));
+  const { call, evalJS, errors } = createCdpClient(ws);
 
   await call('Runtime.enable');
   await call('Page.enable');
@@ -322,7 +287,14 @@ async function verifyAnonymousBlocked(baseUrl, replayId, gpu) {
   );
   try {
     await waitForGame(sess.evalJS);
-    await sleep(700);
+    if (!sess.errors.some((e) => e.includes('api/replays.php'))) {
+      await waitCdpEvent(sess.ws, 'Network.responseReceived', {
+        predicate: (p) => Boolean(p?.response?.url?.includes('api/replays.php')),
+        timeoutMs: 8000,
+        label: 'anon replay 401 response',
+      });
+    }
+    await waitFrames(sess.call, 2);
     const state = await sess.evalJS(`(() => ({
       hasBar: Boolean(document.getElementById('replay-playback-bar')),
       startVisible: Boolean(document.getElementById('start-screen')?.classList.contains('active')),
@@ -340,38 +312,36 @@ async function verifyAnonymousBlocked(baseUrl, replayId, gpu) {
   }
 }
 
-async function loginViaDashboardForm(call, evalJS, token, recorder = null) {
+async function loginViaDashboardForm(sess, token, recorder = null) {
+  const { call, evalJS } = sess;
   const loginCheck = await evalJS(`(() => ({
     hasForm: Boolean(document.querySelector('form.login-form input[name="token"]')),
     title: document.title,
   }))()`);
   assert.equal(loginCheck.hasForm, true, 'Expected dashboard login form when unauthenticated');
   if (recorder) {
-    await recorder.captureStill(call);
-    await sleep(600);
+    await recorder.captureStill(call, { holdMs: 600 });
   }
 
-  await evalAsync(
-    call,
-    `(() => {
+  await navigateAndWaitLoad(
+    sess,
+    () =>
+      evalAsync(
+        call,
+        `(() => {
       const inp = document.querySelector('form.login-form input[name="token"]');
       inp.value = ${JSON.stringify(token)};
       document.querySelector('form.login-form').submit();
     })()`
+      ),
+    { timeoutMs: 12000, label: 'admin login redirect' }
   );
 
-  const deadline = Date.now() + 12000;
-  while (Date.now() < deadline) {
-    try {
-      const ready = await evalJS(
-        `(() => document.documentElement?.dataset?.dashReady === '1' && Boolean(document.getElementById('dash-tabs')))()`
-      );
-      if (ready) break;
-    } catch {
-      // Transient navigation/context swap during 302 login redirect
-    }
-    await sleep(100);
-  }
+  await waitUntil(
+    evalJS,
+    `document.documentElement?.dataset?.dashReady === '1' && Boolean(document.getElementById('dash-tabs'))`,
+    { timeoutMs: 12000, label: 'authenticated dashboard ready' }
+  );
   const authed = await evalJS(`(() => ({
     hasTabs: Boolean(document.getElementById('dash-tabs')),
     hasReplaysTable: Boolean(document.getElementById('replays-table')),
@@ -440,12 +410,28 @@ async function verifyCdTabFlow(call, evalJS, { outDir, pngName, recorder = null 
       await customElements.whenDefined('wa-tab-group');
       const pill = document.querySelector('[data-open-tab="cd"]');
       pill?.click();
-      await new Promise((r) => setTimeout(r, 400));
-      const logBtn = document.querySelector('wa-tab-panel[name="cd"] [data-toggle-detail="cd-log-0"]');
-      logBtn?.click();
-      await new Promise((r) => setTimeout(r, 250));
     })()`
   );
+  await waitUntil(evalJS, `document.getElementById('dash-tabs')?.active === 'cd'`, {
+    timeoutMs: 8000,
+    label: 'cd tab active',
+  });
+  await evalAsync(
+    call,
+    `(() => {
+      const logBtn = document.querySelector('wa-tab-panel[name="cd"] [data-toggle-detail="cd-log-0"]');
+      logBtn?.click();
+    })()`
+  );
+  await waitUntil(
+    evalJS,
+    `Boolean(document.getElementById('cd-log-0') && !document.getElementById('cd-log-0').hidden)`,
+    {
+      timeoutMs: 5000,
+      label: 'cd-log-0 expanded',
+    }
+  );
+  await waitFrames(call, 2);
   const cdCheck = await evalJS(`(() => {
     const panel = document.querySelector('wa-tab-panel[name="cd"]');
     const row = document.getElementById('cd-log-0');
@@ -467,13 +453,12 @@ async function verifyCdTabFlow(call, evalJS, { outDir, pngName, recorder = null 
   assert.equal(cdCheck.ariaControls, 'cd-log-0', 'Logs button must declare aria-controls');
   const pngPath = await savePng(call, outDir, pngName);
   if (recorder) {
-    await recorder.captureStill(call);
-    await sleep(700);
+    await recorder.captureStill(call, { holdMs: 700 });
   }
   return { ...cdCheck, pngPath };
 }
 
-async function switchToReplaysTab(call) {
+async function switchToReplaysTab(call, evalJS) {
   await evalAsync(
     call,
     `(async () => {
@@ -482,22 +467,24 @@ async function switchToReplaysTab(call) {
       if (tg?.updateComplete) await tg.updateComplete;
       const tab = document.querySelector('#dash-tabs wa-tab[panel="replays"]');
       tab?.click();
-      await new Promise((r) => setTimeout(r, 350));
     })()`
   );
+  await waitUntil(evalJS, `document.getElementById('dash-tabs')?.active === 'replays'`, {
+    timeoutMs: 8000,
+    label: 'replays tab active',
+  });
+  await waitFrames(call, 2);
 }
 
 async function waitReplayPlayback(tab, { minTicks, measureFps }) {
+  await waitUntil(
+    tab.evalJS,
+    `Boolean(document.getElementById('replay-playback-bar') && window.__IRON_BASTION__?.replayRecorder?.getStatus?.()?.mode === 'replay' && window.__IRON_BASTION__.replayRecorder.getStatus().tick >= ${minTicks})`,
+    { timeoutMs: 14000, label: `replay playback >= ${minTicks} ticks` }
+  );
   return evalAsync(
     tab.call,
     `(async () => {
-      const deadline = performance.now() + 14000;
-      while (performance.now() < deadline) {
-        const bar = document.getElementById('replay-playback-bar');
-        const st = window.__IRON_BASTION__?.replayRecorder?.getStatus?.();
-        if (bar && st && st.mode === 'replay' && st.tick >= ${minTicks}) break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
       let fpsAvg = null;
       let fpsLow1 = null;
       if (${Boolean(measureFps)}) {
@@ -581,8 +568,7 @@ async function openWatchTabAndVerify(
     assert.equal(tab.errors.length, 0, `Watch tab errors for ${replayId}: ${tab.errors.join('; ')}`);
     const pngPath = await savePng(tab.call, outDir, pngName);
     if (recorder) {
-      await recorder.captureStill(tab.call);
-      await sleep(300);
+      await recorder.captureStill(tab.call, { holdMs: 300 });
     }
     return { ...info, pngPath };
   } finally {
@@ -600,12 +586,16 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
     ? createCdpVideoRecorder({ outPath: path.join(outDir, 'desktop_admin_e2e.mp4'), width: 1600, height: 900 })
     : null;
   try {
-    await sleep(300);
+    await waitUntil(
+      sess.evalJS,
+      `document.readyState === 'complete' && Boolean(document.querySelector('form.login-form input[name="token"]') || document.getElementById('dash-tabs'))`,
+      { timeoutMs: 12000, label: 'desktop dashboard initial load' }
+    );
     sess.errors.length = 0;
     if (recorder) await recorder.attach(sess.ws, sess.call);
 
-    await loginViaDashboardForm(sess.call, sess.evalJS, adminToken, recorder);
-    await switchToReplaysTab(sess.call);
+    await loginViaDashboardForm(sess, adminToken, recorder);
+    await switchToReplaysTab(sess.call, sess.evalJS);
 
     const initialRows = await sess.evalJS(`(() => ({
       count: document.querySelectorAll('#replays-table tbody tr[data-replay-row]').length,
@@ -619,8 +609,7 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
     assert.equal(initialRows.sessionsBarHidden, true, 'Sessions filter bar must hide when Replays tab is active');
     const pngAdminAll = await savePng(sess.call, outDir, '01_admin_dashboard_replays.png');
     if (recorder) {
-      await recorder.captureStill(sess.call);
-      await sleep(800);
+      await recorder.captureStill(sess.call, { holdMs: 800 });
     }
     console.log(`✔ Desktop Admin Replays tab rendered (3 rows + mismatch badge) -> ${pngAdminAll}`);
 
@@ -638,7 +627,7 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
 
     if (recorder) {
       await recorder.attach(sess.ws, sess.call);
-      await sleep(500);
+      await recorder.captureStill(sess.call, { holdMs: 500 });
     }
 
     const watchB = await openWatchTabAndVerify(sess, seeded.replayB.id, {
@@ -652,8 +641,15 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
 
     if (recorder) await recorder.attach(sess.ws, sess.call);
     const filteredUrl = `${baseUrl}/api/dashboard.php?tab=replays&days=30&r_sector=1&r_min_score=10000&r_gpu=DGPU_DESKTOP&r_player=${seeded.playerAPrefix}#replays`;
-    await sess.call('Page.navigate', { url: filteredUrl });
-    await sleep(700);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.navigate', { url: filteredUrl }), {
+      timeoutMs: 12000,
+      label: 'desktop filtered replays load',
+    });
+    await waitUntil(
+      sess.evalJS,
+      `document.documentElement?.dataset?.dashReady === '1' && Boolean(document.getElementById('dash-tabs'))`,
+      { timeoutMs: 12000, label: 'desktop filtered replays ready' }
+    );
     const filteredCheck = await sess.evalJS(`(() => ({
       activeTab: document.getElementById('dash-tabs')?.active || '',
       rowIds: [...document.querySelectorAll('#replays-table tbody tr[data-replay-row]')].map((r) => r.dataset.replayRow),
@@ -662,8 +658,7 @@ async function runDesktopAdminFlow(baseUrl, adminToken, seeded, { outDir, gpu, r
     assert.deepEqual(filteredCheck.rowIds, [seeded.replayA.id]);
     const pngFiltered = await savePng(sess.call, outDir, '02_admin_dashboard_replays_filtered.png');
     if (recorder) {
-      await recorder.captureStill(sess.call);
-      await sleep(800);
+      await recorder.captureStill(sess.call, { holdMs: 800 });
     }
     console.log(`✔ Desktop Admin combined filters PASS -> ${pngFiltered}`);
     const cdDesktop = await verifyCdTabFlow(sess.call, sess.evalJS, {
@@ -696,7 +691,7 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
   try {
     adbCmd(serial, ['shell', 'wm user-rotation lock 1']);
   } catch {}
-  await sleep(600);
+  await sleep(600); // sleep-allow: frame-yield
 
   const screenrec = recordVideo
     ? startAndroidScreenrecord({
@@ -717,9 +712,13 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
   });
 
   try {
-    await sleep(400);
-    await loginViaDashboardForm(sess.call, sess.evalJS, adminToken);
-    await switchToReplaysTab(sess.call);
+    await waitUntil(
+      sess.evalJS,
+      `document.readyState === 'complete' && Boolean(document.querySelector('form.login-form input[name="token"]') || document.getElementById('dash-tabs'))`,
+      { timeoutMs: 12000, label: 'redmi dashboard initial load' }
+    );
+    await loginViaDashboardForm(sess, adminToken);
+    await switchToReplaysTab(sess.call, sess.evalJS);
 
     const rowsCheck = await sess.evalJS(`(() => ({
       count: document.querySelectorAll('#replays-table tbody tr[data-replay-row]').length,
@@ -730,9 +729,9 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
     assert.equal(rowsCheck.hasMismatchChip, true, 'Redmi expected SIM mismatch badge');
     assert.equal(rowsCheck.sessionsBarHidden, true, 'Redmi sessions filter bar must hide on Replays tab');
     await sess.evalJS(`document.getElementById('replays-table')?.scrollIntoView({ block: 'center' })`);
-    await sleep(250);
+    await waitFrames(sess.call, 2);
     const pngDash = await savePng(sess.call, outDir, '05_redmi_admin_dashboard_replays.png');
-    await sleep(800);
+    await sleep(800); // sleep-allow: bench-window
     console.log(`✔ Redmi ADB (${deviceInfo.model}, ${browser}) Admin Replays tab PASS -> ${pngDash}`);
 
     const watchA = await openWatchTabAndVerify(sess, seeded.replayA.id, {
@@ -759,8 +758,15 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
     console.log(`✔ Redmi ADB Watch mismatch replay PASS (${watchB.simCompat.warning}) -> ${watchB.pngPath}`);
 
     const filteredUrl = `http://127.0.0.1:${httpPort}/api/dashboard.php?tab=replays&days=30&r_sector=1&r_min_score=10000&r_gpu=DGPU_DESKTOP&r_player=${seeded.playerAPrefix}#replays`;
-    await sess.call('Page.navigate', { url: filteredUrl });
-    await sleep(900);
+    await navigateAndWaitLoad(sess, () => sess.call('Page.navigate', { url: filteredUrl }), {
+      timeoutMs: 12000,
+      label: 'redmi filtered replays load',
+    });
+    await waitUntil(
+      sess.evalJS,
+      `document.documentElement?.dataset?.dashReady === '1' && Boolean(document.getElementById('dash-tabs'))`,
+      { timeoutMs: 12000, label: 'redmi filtered replays ready' }
+    );
     const filteredCheck = await sess.evalJS(`(() => ({
       rowIds: [...document.querySelectorAll('#replays-table tbody tr[data-replay-row]')].map((r) => r.dataset.replayRow),
     }))()`);
@@ -772,7 +778,7 @@ async function runRedmiAdbAdminFlow(baseUrl, adminToken, seeded, { outDir, seria
     console.log(`✔ Redmi ADB Admin CD / RPi4 tab + Logs toggle PASS -> ${cdRedmi.pngPath}`);
     assert.equal(sess.errors.length, 0, `Redmi dashboard errors: ${sess.errors.join('; ')}`);
 
-    await sleep(600);
+    await sleep(600); // sleep-allow: bench-window
     const video = screenrec ? await screenrec.stop() : null;
     if (video) {
       assert.equal(video.ok, true, `Redmi screenrecord MP4 invalid: ${JSON.stringify(video)}`);
@@ -828,8 +834,8 @@ async function main() {
   });
 
   try {
-    // Allow ~2s post-container startup for Linux IPv6 DAD so Chromium avoids transient ERR_NETWORK_CHANGED
-    await sleep(2200);
+    // Wait for Linux Docker veth IPv6 DAD so Chromium avoids transient ERR_NETWORK_CHANGED
+    await waitIpv6DadSettled();
 
     const { baseUrl, token: adminToken, cookie: adminCookie } = sandbox;
     seedCdStatusFixture(sandbox.dataDir);

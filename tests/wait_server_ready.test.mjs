@@ -10,16 +10,27 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  attachEvalContext,
+  createCdpClient,
+  createContextTracker,
   getFreePort,
+  navigateAndWaitLoad,
+  openWebSocket,
   startStaticServer,
   startStaticServerReady,
+  waitCdpEvent,
+  waitForGame,
   waitForPageTarget,
   waitProcessExit,
   waitServerReady,
+  waitUntil,
+  withTimeout,
 } from '../scripts/lib/cdp.mjs';
+import { closeStaleTabsOnPort, fetchBrowserWsUrl, findAndroidTarget } from '../scripts/lib/adb_cdp.mjs';
 import { connectObsWs, retryWithWakeup } from '../scripts/lib/obs_ws.mjs';
 import { findWindowByClass } from '../scripts/lib/obs_env.mjs';
-import { waitApacheDockerReady } from '../scripts/lib/docker_apache.mjs';
+import { waitApacheDockerReady, waitIpv6DadSettled } from '../scripts/lib/docker_apache.mjs';
+import { createCdpVideoRecorder } from '../scripts/lib/screencast.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -571,5 +582,370 @@ test('play.sh FIFO readiness starts cleanly and fails fast on occupied port', as
   } finally {
     playProc.kill('SIGTERM');
     await waitProcessExit(playProc, { timeoutMs: 3000 });
+  }
+});
+
+test('withTimeout cancels deadline timer on fast settle and triggers fallback or rejects on timeout', async () => {
+  const fast = await withTimeout(Promise.resolve(42), 5000);
+  assert.equal(fast, 42);
+
+  const never = new Promise(() => {});
+  const fallback = await withTimeout(never, 20, () => 'timed-out');
+  assert.equal(fallback, 'timed-out');
+
+  await assert.rejects(() => withTimeout(never, 20), /Timeout after 20ms/);
+});
+
+test('waitCdpEvent and navigateAndWaitLoad match predicates, handle action errors, and fail fast on close', async () => {
+  const srv = await createMinimalWsServer((socket, send) => {
+    socket.on('data', (chunk) => {
+      const text = decodeWsClientFrame(chunk);
+      if (!text) return;
+      const msg = JSON.parse(text);
+      if (msg.method === 'Page.reload') {
+        send({ method: 'Network.responseReceived', params: { response: { url: 'http://127.0.0.1/other' } } });
+        send({
+          method: 'Network.responseReceived',
+          params: { response: { url: 'http://127.0.0.1/api/replays.php' } },
+        });
+        send({ method: 'Page.loadEventFired', params: { timestamp: 123.4 } });
+      }
+    });
+  });
+  const ws = new WebSocket(srv.url);
+  try {
+    await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+    const apiRespP = waitCdpEvent(ws, 'Network.responseReceived', {
+      predicate: (p) => p?.response?.url?.includes('api/replays.php'),
+      timeoutMs: 3000,
+    });
+    const loadParams = await navigateAndWaitLoad(
+      { ws },
+      () => ws.send(JSON.stringify({ id: 1, method: 'Page.reload' })),
+      { timeoutMs: 3000 }
+    );
+    assert.equal(loadParams.timestamp, 123.4);
+    const apiResp = await apiRespP;
+    assert.match(apiResp.response.url, /api\/replays\.php/);
+
+    await assert.rejects(
+      () =>
+        navigateAndWaitLoad(
+          { ws },
+          async () => {
+            throw new Error('action-boom');
+          },
+          { timeoutMs: 50 }
+        ),
+      /action-boom/
+    );
+  } finally {
+    ws.close();
+    await srv.close();
+  }
+});
+
+test('waitForPageTarget honors excludeIds and waitUntil/waitForGame recover cleanly across context destruction', async () => {
+  const srv = await createMinimalWsServer((socket, send) => {
+    socket.on('data', (chunk) => {
+      const text = decodeWsClientFrame(chunk);
+      if (text?.includes('Target.setDiscoverTargets')) {
+        send({
+          method: 'Target.targetCreated',
+          params: { targetInfo: { targetId: 'old-tab', type: 'page', url: 'http://127.0.0.1/replay=1' } },
+        });
+        send({
+          method: 'Target.targetCreated',
+          params: { targetInfo: { targetId: 'new-tab', type: 'page', url: 'http://127.0.0.1/replay=1' } },
+        });
+      }
+      if (text?.includes('emit-context')) {
+        send({ method: 'Runtime.executionContextCreated', params: { context: { id: 2 } } });
+      }
+    });
+  });
+  let ws = null;
+  try {
+    const target = await waitForPageTarget(srv.url, srv.port, 'excl-test', 'replay=1', 3000, {
+      excludeIds: new Set(['old-tab']),
+    });
+    assert.equal(target.id, 'new-tab');
+
+    ws = new WebSocket(srv.url);
+    await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+    const tracker = createContextTracker(ws);
+    let calls = 0;
+    const evalJS = attachEvalContext(
+      async (_expr, opts) => {
+        assert.equal(opts?.awaitPromise, true);
+        calls++;
+        if (calls === 1) {
+          ws.send(JSON.stringify({ id: 9, method: 'emit-context' }));
+          return undefined; // Simulate context destroyed mid-navigation
+        }
+        return { ok: true, value: { ready: 'complete', gameLoaded: true, canvasW: 1280, canvasH: 720 } };
+      },
+      { ws, ...tracker }
+    );
+    const boot = await waitForGame(evalJS, 3000);
+    assert.equal(calls, 2);
+    assert.equal(boot.gameLoaded, true);
+
+    assert.equal(await waitUntil(async () => true, 'true', { timeoutMs: 500 }), true);
+    await assert.rejects(
+      () =>
+        waitUntil(async () => ({ ok: false, timedOut: true }), 'false', { timeoutMs: 200, label: 'unit-cond' }),
+      /Timeout \(200ms\) waiting for unit-cond/
+    );
+  } finally {
+    ws?.close();
+    await srv.close();
+  }
+});
+
+test('adb_cdp fetchBrowserWsUrl, findAndroidTarget, and closeStaleTabsOnPort use CDP browser WS without sleep', async () => {
+  const closedIds = [];
+  const srv = http.createServer((req, res) => {
+    const port = srv.address().port;
+    if (req.url === '/json/version') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://localhost:9999/devtools/browser/fake` }));
+      return;
+    }
+    if (req.url === '/json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          { id: 'stale-1', type: 'page', url: `http://127.0.0.1:${port}/index.html?replay=1` },
+          { id: 'keep-1', type: 'page', url: 'https://example.com/' },
+        ])
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const sockets = new Set();
+  srv.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('data', (chunk) => {
+      const text = decodeWsClientFrame(chunk);
+      if (!text) return;
+      const msg = JSON.parse(text);
+      if (msg.method === 'Target.closeTarget') {
+        closedIds.push(msg.params.targetId);
+        socket.write(encodeWsTextFrame(JSON.stringify({ id: msg.id, result: { success: true } })));
+      } else if (msg.method === 'Target.setDiscoverTargets') {
+        socket.write(
+          encodeWsTextFrame(
+            JSON.stringify({
+              method: 'Target.targetCreated',
+              params: {
+                targetInfo: {
+                  targetId: 'adb-tab-1',
+                  type: 'page',
+                  url: 'http://127.0.0.1:8888/index.html?replay=1',
+                },
+              },
+            })
+          )
+        );
+      }
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  try {
+    const wsUrl = await fetchBrowserWsUrl(port, 2000);
+    assert.equal(wsUrl, `ws://127.0.0.1:${port}/devtools/browser/fake`);
+
+    const closed = await closeStaleTabsOnPort(port, ['replay=']);
+    assert.equal(closed, 1);
+    assert.deepEqual(closedIds, ['stale-1']);
+
+    const target = await findAndroidTarget(port, 8888, { timeoutMs: 3000 });
+    assert.equal(target?.id, 'adb-tab-1');
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('screencast captureStill({ holdMs }) encodes synthetic hold duration with zero wall-clock sleep', async () => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-cast-unit-'));
+  const outPath = path.join(outDir, 'hold.mp4');
+  // Valid 1x1 solid JPEG frame
+  const tinyJpegB64 =
+    '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+  try {
+    const rec = createCdpVideoRecorder({ outPath, width: 64, height: 64 });
+    const fakeCall = async (method) => (method === 'Page.captureScreenshot' ? { data: tinyJpegB64 } : {});
+    const t0 = performance.now();
+    await rec.captureStill(fakeCall, { holdMs: 800 });
+    await rec.captureStill(fakeCall, { holdMs: 700 });
+    const captureMs = performance.now() - t0;
+    assert.ok(
+      captureMs < 500,
+      `captureStill({ holdMs }) must not sleep wall-clock (took ${captureMs.toFixed(1)}ms)`
+    );
+    const meta = await rec.finish();
+    assert.equal(meta.ok, true);
+    assert.ok(meta.durationSec >= 1.3, `Expected synthetic >=1.3s MP4 duration, got ${meta.durationSec}s`);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test('waitIpv6DadSettled resolves immediately when no tentative IPv6 address exists and wakes on ip monitor', async () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-ip-dad-'));
+  const flagFile = path.join(binDir, 'tentative.flag');
+  fs.writeFileSync(flagFile, '1');
+  const ipShim = path.join(binDir, 'ip');
+  fs.writeFileSync(
+    ipShim,
+    `#!/usr/bin/env bash
+if [[ "$*" == *"addr show tentative"* ]]; then
+  if [[ -f "${flagFile}" ]]; then
+    echo "    inet6 fe80::1/64 scope link tentative"
+  fi
+  exit 0
+fi
+if [[ "$*" == *"monitor addr"* ]]; then
+  rm -f "${flagFile}"
+  echo "2: veth0 inet6 fe80::1/64 scope link"
+  trap 'exit 0' TERM INT
+  while true; do read -r _ || break; done
+fi
+`,
+    { mode: 0o755 }
+  );
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${prevPath}`;
+  try {
+    const res1 = await waitIpv6DadSettled({ timeoutMs: 3000 });
+    assert.equal(res1.settled, true);
+    assert.ok(res1.waitedMs < 2000, `Expected fast ip-monitor settle, got ${res1.waitedMs}ms`);
+
+    const res2 = await waitIpv6DadSettled({ timeoutMs: 3000 });
+    assert.equal(res2.settled, true);
+    assert.equal(res2.waitedMs, 0);
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('createCdpClient fails fast on JS exceptionDetails and socket close, retrying only on context-destroyed errors', async () => {
+  let evalCount = 0;
+  const srv = await createMinimalWsServer((socket, send) => {
+    socket.on('data', (chunk) => {
+      const text = decodeWsClientFrame(chunk);
+      if (!text) return;
+      const msg = JSON.parse(text);
+      if (msg.method === 'Runtime.evaluate') {
+        evalCount++;
+        if (msg.params?.expression?.includes('syntax_boom')) {
+          send({ id: msg.id, result: { exceptionDetails: { text: 'Uncaught SyntaxError: syntax_boom' } } });
+        } else if (evalCount === 2) {
+          send({ id: msg.id, error: { code: -32000, message: 'Execution context was destroyed.' } });
+          send({ method: 'Runtime.executionContextCreated', params: { context: { id: 3 } } });
+        } else {
+          send({ id: msg.id, result: { result: { value: { ok: true, value: true } } } });
+        }
+      } else if (msg.method === 'Page.hangThenClose') {
+        socket.end();
+      }
+    });
+  });
+  const ws = await openWebSocket(srv.url, 3000);
+  try {
+    const client = createCdpClient(ws);
+    const t0 = performance.now();
+    await assert.rejects(
+      () => waitUntil(client.evalJS, 'syntax_boom', { timeoutMs: 5000, label: 'syntax-fail-fast' }),
+      /SyntaxError: syntax_boom/
+    );
+    assert.ok(performance.now() - t0 < 1500, 'JS exceptionDetails must fail fast without waiting for timeoutMs');
+
+    const ok = await waitUntil(client.evalJS, 'window.ready', { timeoutMs: 3000, label: 'ctx-recover' });
+    assert.equal(ok, true);
+    assert.equal(evalCount, 3);
+
+    await assert.rejects(
+      () => client.call('Page.hangThenClose'),
+      /WebSocket (closed|error) while request pending/
+    );
+  } finally {
+    ws.close();
+    await srv.close();
+  }
+});
+
+test('closeStaleTabsOnPort falls back to HTTP /json/close only for unconfirmed WS target closures', async () => {
+  const httpClosed = [];
+  const srv = http.createServer((req, res) => {
+    const port = srv.address().port;
+    if (req.url === '/json/version') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/fake` }));
+      return;
+    }
+    if (req.url === '/json') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          { id: 'ws-ok', type: 'page', url: `http://127.0.0.1:${port}/index.html?replay=1` },
+          { id: 'ws-fail', type: 'page', url: `http://127.0.0.1:${port}/index.html?replay=2` },
+        ])
+      );
+      return;
+    }
+    if (req.url?.startsWith('/json/close/')) {
+      httpClosed.push(req.url.slice('/json/close/'.length));
+      res.writeHead(200);
+      res.end('Target is closing');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const sockets = new Set();
+  srv.on('upgrade', (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('data', (chunk) => {
+      const text = decodeWsClientFrame(chunk);
+      if (!text) return;
+      const msg = JSON.parse(text);
+      if (msg.method === 'Target.closeTarget') {
+        const ok = msg.params.targetId === 'ws-ok';
+        socket.write(encodeWsTextFrame(JSON.stringify({ id: msg.id, result: { success: ok } })));
+      }
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  try {
+    const count = await closeStaleTabsOnPort(port, ['replay=']);
+    assert.equal(count, 2);
+    assert.deepEqual(httpClosed, ['ws-fail']);
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((r) => srv.close(r));
   }
 });

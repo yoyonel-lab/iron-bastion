@@ -10,32 +10,16 @@
  *
  * Usage: node scripts/verify_replay_webgl.mjs [--only sector1|sector2|sector3|campaign]
  */
-import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, openSession, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, startStaticServerReady, waitForGame, waitUntil } from './lib/cdp.mjs';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const REPLAY_DIR = path.join(ROOT, 'replays');
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh did not become ready on port ${port}`);
-}
 
 const PARITY_KEYS = [
   'score',
@@ -110,9 +94,8 @@ async function main() {
   if (files.length === 0) throw new Error('No replay files selected');
 
   const port = await getFreePort();
-  const srv = startNoCacheServer(port);
+  const srv = await startStaticServerReady(port, ROOT);
   try {
-    await waitServerReady(port);
     let allOk = true;
     for (const f of files) {
       const res = await verifySingleReplay(port, f);

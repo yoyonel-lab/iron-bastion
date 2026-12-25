@@ -12,7 +12,15 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { getFreePort, openSession, waitForGame, waitFrames, captureScreenshot, waitUntil } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitCdpEvent,
+  waitForGame,
+  waitFrames,
+  captureScreenshot,
+  waitUntil,
+} from './lib/cdp.mjs';
 import { extractCspScriptSrc } from './lib/build_prod_helpers.mjs';
 import { collectBuildVersion } from './lib/build_version.mjs';
 import { buildApacheVhostConf } from './serve_telemetry_local.mjs';
@@ -788,8 +796,13 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   await waitFrames(s.call, 30);
   await s.evalJS('document.getElementById("btn-settings").click()');
   await waitFrames(s.call, 4);
+  const telResponse = waitCdpEvent(s.ws, 'Network.responseReceived', {
+    predicate: (p) => Boolean(p?.response?.url?.includes('api/telemetry.php')),
+    timeoutMs: 8000,
+    label: 'pagehide telemetry POST response',
+  });
   await s.evalJS('window.dispatchEvent(new Event("pagehide"))');
-  await new Promise((r) => setTimeout(r, 450));
+  await telResponse;
   const gameErrors = [...s.errors];
   await s.close();
   assert.equal(
@@ -845,10 +858,10 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   );
   await waitUntil(
     dash.evalJS,
-    'Boolean(customElements.get("wa-tab-group") && customElements.get("wa-select") && customElements.get("wa-button") && document.getElementById("dash-tabs"))',
+    'Boolean(customElements.get("wa-tab-group") && customElements.get("wa-select") && customElements.get("wa-button") && document.getElementById("dash-tabs") && document.querySelector("h1.dash-title")?.textContent?.trim())',
     { label: 'wa dash unlocked', timeoutMs: 10000 }
   );
-  await new Promise((r) => setTimeout(r, 300));
+  await waitFrames(dash.call, 2);
   const heading = await dash.evalJS('document.querySelector("h1.dash-title")?.textContent || ""');
   assert.match(heading, /Iron Bastion/);
 

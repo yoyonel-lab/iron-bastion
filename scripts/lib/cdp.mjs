@@ -324,7 +324,14 @@ function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
  * Event-driven CDP page target discovery via browser-level `Target.setDiscoverTargets`
  * (zero `/json` polling sleep; reacts immediately to `Target.targetCreated` / `targetInfoChanged`).
  */
-export function waitForPageTarget(browserWsUrl, cdpPort, label, urlMatch, watchdogMs = 15000) {
+export function waitForPageTarget(
+  browserWsUrl,
+  cdpPort,
+  label,
+  urlMatch,
+  watchdogMs = 15000,
+  { excludeIds = null } = {}
+) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(browserWsUrl);
     let settled = false;
@@ -358,6 +365,7 @@ export function waitForPageTarget(browserWsUrl, cdpPort, label, urlMatch, watchd
       }
       if (msg.method !== 'Target.targetCreated' && msg.method !== 'Target.targetInfoChanged') return;
       const info = msg.params?.targetInfo;
+      if (excludeIds?.has(info?.targetId)) return;
       if (info?.type === 'page' && typeof info.url === 'string' && info.url.includes(urlMatch)) {
         finish(resolve, {
           id: info.targetId,
@@ -373,6 +381,143 @@ export function waitForPageTarget(browserWsUrl, cdpPort, label, urlMatch, watchd
       finish(reject, new Error(`[${label}] Browser CDP WebSocket closed before target '${urlMatch}' ready`));
     });
   });
+}
+
+/** Races `promise` against a cancellable deadline watchdog (clears timer immediately on settle). */
+export function withTimeout(promise, timeoutMs, onTimeout = null) {
+  let timer = null;
+  const deadline = new Promise((resolve, reject) => {
+    timer = setTimeout(
+      () => {
+        if (typeof onTimeout === 'function') resolve(onTimeout());
+        else reject(new Error(`Timeout after ${timeoutMs}ms`));
+      },
+      Math.max(1, timeoutMs)
+    );
+    timer.unref?.();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+/** Event-driven single CDP protocol event waiter with cancellable watchdog and socket-close fail-fast. */
+export function waitCdpEvent(ws, method, { predicate = null, timeoutMs = 15000, label = method } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.removeEventListener('message', onMessage);
+      ws.removeEventListener('close', onClose);
+      ws.removeEventListener('error', onError);
+      fn(val);
+    };
+    const onMessage = (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
+      if (msg.method !== method) return;
+      if (predicate && !predicate(msg.params)) return;
+      finish(resolve, msg.params);
+    };
+    const onClose = () => finish(reject, new Error(`[cdp] WebSocket closed while waiting for ${label}`));
+    const onError = () => finish(reject, new Error(`[cdp] WebSocket error while waiting for ${label}`));
+    const timer = setTimeout(
+      () => finish(reject, new Error(`[cdp] Timeout (${timeoutMs}ms) waiting for ${label}`)),
+      Math.max(1, timeoutMs)
+    );
+    timer.unref?.();
+    ws.addEventListener('message', onMessage);
+    ws.addEventListener('close', onClose);
+    ws.addEventListener('error', onError);
+  });
+}
+
+/** Arms `Page.loadEventFired` BEFORE triggering `action` (`Page.reload` / `Page.navigate` / submit). */
+export async function navigateAndWaitLoad(
+  sess,
+  action,
+  { timeoutMs = 15000, label = 'Page.loadEventFired' } = {}
+) {
+  const loaded = waitCdpEvent(sess.ws, 'Page.loadEventFired', { timeoutMs, label });
+  try {
+    await action();
+  } catch (err) {
+    loaded.catch(() => {});
+    throw err;
+  }
+  return loaded;
+}
+
+const CDP_EVAL_CTX = Symbol('cdpEvalCtx');
+
+/** Tracks CDP execution context / load transitions on a page WebSocket for navigation-safe event waits. */
+export function createContextTracker(ws) {
+  let contextSeq = 0;
+  let closed = false;
+  const waiters = new Set();
+  const notifyAll = () => {
+    for (const w of [...waiters]) w.resolve();
+  };
+  const rejectAll = (reason) => {
+    closed = true;
+    for (const w of [...waiters]) w.reject(new Error(reason));
+  };
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(ev.data));
+    } catch {
+      return;
+    }
+    if (msg.method === 'Runtime.executionContextCreated' || msg.method === 'Page.loadEventFired') {
+      contextSeq++;
+      notifyAll();
+    }
+  });
+  ws.addEventListener('close', () => rejectAll('[cdp] WebSocket closed during context transition'));
+  ws.addEventListener('error', () => rejectAll('[cdp] WebSocket error during context transition'));
+
+  const waitNextContext = (sinceSeq, timeoutMs) => {
+    if (contextSeq > sinceSeq) return Promise.resolve();
+    if (closed) return Promise.reject(new Error('[cdp] WebSocket already closed'));
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const entry = {
+        resolve: () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          waiters.delete(entry);
+          resolve();
+        },
+        reject: (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          waiters.delete(entry);
+          reject(err);
+        },
+      };
+      const timer = setTimeout(
+        () => entry.reject(new Error(`[cdp] Timeout (${timeoutMs}ms) waiting for execution context`)),
+        Math.max(1, timeoutMs)
+      );
+      timer.unref?.();
+      waiters.add(entry);
+    });
+  };
+
+  return { getContextSeq: () => contextSeq, waitNextContext };
+}
+
+/** Attaches event-driven context metadata onto an `evalJS` helper so `waitUntil`/`waitForGame` recover cleanly across navigations. */
+export function attachEvalContext(evalJS, ctx) {
+  evalJS[CDP_EVAL_CTX] = ctx;
+  return evalJS;
 }
 
 function isRelevantConsoleError(params) {
@@ -457,32 +602,119 @@ function recordCdpError(msg, onConsole, errors, requestUrls) {
   }
 }
 
-function createCdpClient(ws, onConsole = null) {
+/** Opens a WebSocket with cancellable deadline watchdog and error/close fail-fast. */
+export function openWebSocket(url, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('error', onError);
+      ws.removeEventListener('close', onClose);
+      fn(val);
+    };
+    const onOpen = () => finish(resolve, ws);
+    const onError = () => finish(reject, new Error(`[cdp] WebSocket open error for ${url}`));
+    const onClose = () => finish(reject, new Error(`[cdp] WebSocket closed before open for ${url}`));
+    const timer = setTimeout(
+      () => {
+        try {
+          ws.close();
+        } catch {}
+        finish(reject, new Error(`[cdp] WebSocket open timeout (${timeoutMs}ms) for ${url}`));
+      },
+      Math.max(1, timeoutMs)
+    );
+    timer.unref?.();
+    ws.addEventListener('open', onOpen);
+    ws.addEventListener('error', onError);
+    ws.addEventListener('close', onClose);
+  });
+}
+
+const CONTEXT_DESTROYED_RE =
+  /Execution context was destroyed|Cannot find context|Inspected target navigated or closed/i;
+
+function makeCdpProtocolError(method, errObj) {
+  const msg = errObj?.message || JSON.stringify(errObj);
+  const err = new Error(`[cdp] ${method} failed: ${msg}`);
+  err.code = errObj?.code;
+  err.isContextDestroyed = CONTEXT_DESTROYED_RE.test(msg);
+  return err;
+}
+
+function makeCdpEvalError(details) {
+  const desc = details?.exception?.description || details?.text || JSON.stringify(details);
+  const err = new Error(`[cdp] Runtime.evaluate exception: ${desc}`);
+  err.isContextDestroyed = CONTEXT_DESTROYED_RE.test(desc);
+  return err;
+}
+
+/**
+ * Shared CDP page client over an open WebSocket: tracks console/network/runtime errors,
+ * rejects pending `call()`s on socket close/error or protocol error, and attaches event-driven
+ * context tracking onto `evalJS` for navigation-safe `waitForGame`/`waitUntil`.
+ */
+export function createCdpClient(ws, opts = null) {
+  const onConsole = typeof opts === 'function' ? opts : (opts?.onConsole ?? null);
+  const defaultThrowOnException =
+    typeof opts === 'object' && opts !== null ? Boolean(opts.throwOnException) : false;
   let id = 1;
+  let closed = false;
   const errors = [];
   const requestUrls = new Map();
-  ws.addEventListener('message', (ev) => {
-    recordCdpError(JSON.parse(ev.data), onConsole, errors, requestUrls);
-  });
+  const pending = new Map();
 
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
+  const rejectAllPending = (reason) => {
+    closed = true;
+    for (const [, entry] of pending) entry.reject(new Error(reason));
+    pending.clear();
+  };
+
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(ev.data));
+    } catch {
+      return;
+    }
+    if (msg.id && pending.has(msg.id)) {
+      const entry = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) entry.reject(makeCdpProtocolError(entry.method, msg.error));
+      else entry.resolve(msg.result);
+      return;
+    }
+    if (msg.method) recordCdpError(msg, onConsole, errors, requestUrls);
+  });
+  ws.addEventListener('close', () => rejectAllPending('[cdp] WebSocket closed while request pending'));
+  ws.addEventListener('error', () => rejectAllPending('[cdp] WebSocket error while request pending'));
+
+  const call = (method, params = {}) => {
+    if (closed) return Promise.reject(new Error(`[cdp] WebSocket already closed (${method})`));
+    return new Promise((resolve, reject) => {
       const reqId = id++;
-      const handler = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.id === reqId) {
-          ws.removeEventListener('message', handler);
-          resolve(msg.result);
-        }
-      };
-      ws.addEventListener('message', handler);
+      pending.set(reqId, { method, resolve, reject });
       ws.send(JSON.stringify({ id: reqId, method, params }));
     });
-
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true });
-    return res?.result?.value;
   };
+
+  const tracker = createContextTracker(ws);
+  const evalJS = attachEvalContext(
+    async (expression, { awaitPromise = false, throwOnException = defaultThrowOnException } = {}) => {
+      const res = await call('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        ...(awaitPromise ? { awaitPromise: true } : {}),
+      });
+      if (res?.exceptionDetails && throwOnException) throw makeCdpEvalError(res.exceptionDetails);
+      return res?.result?.value;
+    },
+    { ws, call, ...tracker }
+  );
 
   return { call, evalJS, errors };
 }
@@ -646,8 +878,7 @@ export async function openSession(
     cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
     throw err;
   }
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
+  const ws = await openWebSocket(target.webSocketDebuggerUrl, 10000);
   const client = createCdpClient(ws, onConsole);
 
   await client.call('Runtime.enable');
@@ -670,24 +901,101 @@ export async function openSession(
   return { ...client, ws, close, chrome, cdpPort };
 }
 
-export async function waitForGame(evalJS) {
-  let pre = null;
-  for (let i = 0; i < 150; i++) {
-    pre = await evalJS(`(() => {
-      const c = document.querySelector("canvas");
-      return {
-        ready: document.readyState,
-        gameLoaded: typeof window.__IRON_BASTION__ !== "undefined",
-        canvasW: c ? c.width : 0,
-        canvasH: c ? c.height : 0,
-        startVisible: document.getElementById("start-screen").classList.contains("active"),
-        attractMode: Boolean(window.__IRON_BASTION__?.state?.attractMode)
+function buildInPageWaitRunner({ checkCode, readFallbackCode = 'null', timeoutMs }) {
+  return `(async () => {
+    const tryCheck = () => { try { return (${checkCode}); } catch { return null; } };
+    const readFallback = () => { try { return (${readFallbackCode}); } catch { return null; } };
+    const immediate = tryCheck();
+    if (immediate) return { ok: true, value: immediate };
+    return await new Promise((resolve) => {
+      let settled = false;
+      let rafId = 0;
+      let obs = null;
+      const finish = (res) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (rafId) cancelAnimationFrame(rafId);
+        obs?.disconnect();
+        document.removeEventListener('readystatechange', onCheck);
+        window.removeEventListener('load', onCheck);
+        resolve(res);
       };
-    })()`);
-    if (pre && pre.ready === 'complete' && pre.gameLoaded && pre.canvasW > 0) break;
-    await new Promise((r) => setTimeout(r, 100));
+      const onCheck = () => {
+        const v = tryCheck();
+        if (v) finish({ ok: true, value: v });
+      };
+      const onFrame = () => {
+        if (settled) return;
+        onCheck();
+        if (!settled) rafId = requestAnimationFrame(onFrame);
+      };
+      const timer = setTimeout(() => finish({ ok: false, timedOut: true, value: readFallback() }), ${Math.max(1, Math.round(timeoutMs))});
+      try {
+        obs = new MutationObserver(onCheck);
+        obs.observe(document.documentElement || document, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
+        });
+      } catch {}
+      document.addEventListener('readystatechange', onCheck);
+      window.addEventListener('load', onCheck);
+      rafId = requestAnimationFrame(onFrame);
+    });
+  })()`;
+}
+
+function isContextDestroyedErr(err) {
+  return Boolean(err?.isContextDestroyed || CONTEXT_DESTROYED_RE.test(err?.message || ''));
+}
+
+async function runEventDrivenEval(evalJS, buildExpr, timeoutMs) {
+  const ctx = evalJS?.[CDP_EVAL_CTX] || null;
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const remaining = Math.max(1, deadline - Date.now());
+    const seqBefore = ctx ? ctx.getContextSeq() : 0;
+    let res;
+    try {
+      res = await evalJS(buildExpr(remaining), { awaitPromise: true, throwOnException: true });
+    } catch (err) {
+      if (!ctx || !isContextDestroyedErr(err) || Date.now() >= deadline) throw err;
+      await ctx.waitNextContext(seqBefore, Math.max(1, deadline - Date.now()));
+      continue;
+    }
+    if (res !== undefined) return res;
+    if (!ctx || Date.now() >= deadline) return undefined;
+    await ctx.waitNextContext(seqBefore, Math.max(1, deadline - Date.now()));
   }
-  return pre;
+}
+
+const READ_GAME_BOOT_STATE_CODE = `(() => {
+  const c = document.querySelector('canvas');
+  return {
+    ready: document.readyState,
+    gameLoaded: typeof window.__IRON_BASTION__ !== 'undefined',
+    canvasW: c ? c.width : 0,
+    canvasH: c ? c.height : 0,
+    startVisible: Boolean(document.getElementById('start-screen')?.classList.contains('active')),
+    attractMode: Boolean(window.__IRON_BASTION__?.state?.attractMode),
+  };
+})()`;
+
+/** Event-driven wait for Iron Bastion game boot (`readystatechange`/`load` + `MutationObserver` + `rAF`, zero blind sleep). */
+export async function waitForGame(evalJS, timeoutMs = 15000) {
+  const checkCode = `(() => {
+    const s = ${READ_GAME_BOOT_STATE_CODE};
+    return s.ready === 'complete' && s.gameLoaded && s.canvasW > 0 ? s : null;
+  })()`;
+  const res = await runEventDrivenEval(
+    evalJS,
+    (rem) => buildInPageWaitRunner({ checkCode, readFallbackCode: READ_GAME_BOOT_STATE_CODE, timeoutMs: rem }),
+    timeoutMs
+  );
+  if (res && typeof res === 'object' && 'ok' in res) return res.value;
+  return res ?? null;
 }
 
 export async function captureScreenshot(call, outDir, name) {
@@ -709,13 +1017,15 @@ export async function waitFrames(call, count = 2) {
   });
 }
 
-/** Polls a JS expression in the page until truthy or throws on timeout. */
-export async function waitUntil(evalJS, expression, { timeoutMs = 30000, pollMs = 50, label = 'condition' } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await evalJS(expression)) return true;
-    await sleep(pollMs);
-  }
+/** Event-driven wait until JS `expression` is truthy in-page (`MutationObserver` + `rAF`, zero Node sleep). */
+export async function waitUntil(evalJS, expression, { timeoutMs = 30000, label = 'condition' } = {}) {
+  const checkCode = `Boolean(${expression})`;
+  const res = await runEventDrivenEval(
+    evalJS,
+    (rem) => buildInPageWaitRunner({ checkCode, timeoutMs: rem }),
+    timeoutMs
+  );
+  if (res === true || (res && typeof res === 'object' && res.ok === true)) return true;
   throw new Error(`Timeout (${timeoutMs}ms) waiting for ${label}`);
 }
 
