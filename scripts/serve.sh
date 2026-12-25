@@ -80,5 +80,14 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
 
 http.server.ThreadingHTTPServer.allow_reuse_address = True
 with http.server.ThreadingHTTPServer((host, port), NoCacheHandler) as httpd:
+    actual_port = httpd.server_address[1]
+    ready_line = f"READY http://{host}:{actual_port}/\n"
+    sys.stdout.write(ready_line)
+    sys.stdout.flush()
+    ready_fifo = os.environ.get("SERVE_READY_FIFO", "")
+    if ready_fifo:
+        with open(ready_fifo, "w", encoding="utf-8") as fifo:
+            fifo.write(ready_line)
+            fifo.flush()
     httpd.serve_forever()
 PY

@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getFreePort, sleep } from './lib/cdp.mjs';
+import { getFreePort, sleep, startStaticServerReady } from './lib/cdp.mjs';
 import {
   adb,
   cleanupAdbTunnels,
@@ -32,21 +32,6 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-
-function startNoCacheServer(port, serveDir = ROOT) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port), serveDir], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh did not become ready on port ${port}`);
-}
 
 const BOOT_PROBE_SCRIPT = `
   try { navigator.vibrate = () => false; } catch {}
@@ -593,11 +578,10 @@ async function main() {
       throw new Error('dist/index.html missing. Run `task build:prod` first.');
     }
     port = await getFreePort();
-    srv = startNoCacheServer(port, serveDir);
+    srv = await startStaticServerReady(port, serveDir);
     targetUrl = `http://127.0.0.1:${port}/index.html`;
   }
   try {
-    if (srv) await waitServerReady(port);
     const reports = [];
     if (!opts.adbOnly) reports.push(await runDesktopProfile(targetUrl, opts.warm));
     if (opts.useAdb) reports.push(await runAndroidProfile(targetUrl, port, opts.warm, opts.browser));

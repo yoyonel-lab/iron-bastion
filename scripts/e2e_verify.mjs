@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   getFreePort,
-  startStaticServer,
+  startStaticServerReady,
   openSession,
   waitForGame,
   captureScreenshot,
@@ -211,32 +211,31 @@ async function runCasesConcurrent(selected, concurrency) {
 
 async function verifyVersionEndpoint(httpPort) {
   const url = `http://127.0.0.1:${httpPort}/version.json`;
-  for (let i = 0; i < 40; i++) {
-    try {
-      const headRes = await fetch(url, { method: 'HEAD' });
-      const getRes = await fetch(url, { cache: 'no-store' });
-      if (headRes.status === 200 && getRes.status === 200) {
-        const data = await getRes.json();
-        return {
-          ok: Boolean(
-            data.env === 'local' &&
-            /^\d+\.\d+\.\d+$/.test(data.version || '') &&
-            /^[0-9a-f]{7,}$/.test(data.commitShort || '')
-          ),
-          headStatus: headRes.status,
-          getStatus: getRes.status,
-          data,
-        };
-      }
-    } catch {}
-    await new Promise((r) => setTimeout(r, 50));
+  try {
+    const headRes = await fetch(url, { method: 'HEAD' });
+    const getRes = await fetch(url, { cache: 'no-store' });
+    if (headRes.status === 200 && getRes.status === 200) {
+      const data = await getRes.json();
+      return {
+        ok: Boolean(
+          data.env === 'local' &&
+          /^\d+\.\d+\.\d+$/.test(data.version || '') &&
+          /^[0-9a-f]{7,}$/.test(data.commitShort || '')
+        ),
+        headStatus: headRes.status,
+        getStatus: getRes.status,
+        data,
+      };
+    }
+    return { ok: false, headStatus: headRes.status, getStatus: getRes.status, data: null };
+  } catch {
+    return { ok: false, headStatus: 0, getStatus: 0, data: null };
   }
-  return { ok: false, headStatus: 0, getStatus: 0, data: null };
 }
 
 async function main() {
   const httpPort = await getFreePort();
-  const srv = startStaticServer(httpPort);
+  const srv = await startStaticServerReady(httpPort);
   try {
     const versionCheck = await verifyVersionEndpoint(httpPort);
     const base = `http://127.0.0.1:${httpPort}/index.html`;

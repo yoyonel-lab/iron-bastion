@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { getFreePort, openSession, sleep, waitUntil } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitServerReady, waitUntil } from './lib/cdp.mjs';
 
 const DOCS_VIEWPORT = { width: 1440, height: 900, mobile: false, touch: false };
 
@@ -67,30 +67,30 @@ function collectDocConsole(params, errors) {
   }
 }
 
-async function waitForHttpReady(url, getLogs, watchdogMs = 30000) {
-  const deadline = Date.now() + watchdogMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch (_) {}
-    await sleep(150);
-  }
-  const detail = getLogs ? `\nServer output:\n${getLogs()}` : '';
-  throw new Error(`VitePress server unreachable at ${url}${detail}`);
-}
-
 async function startVitepressServer(args, basePrefix) {
   const port = await getFreePort();
   const srv = spawn('./node_modules/.bin/vitepress', [...args, '--host', '127.0.0.1', '--port', String(port)], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, DOCS_BASE: basePrefix },
+    env: { ...process.env, DOCS_BASE: basePrefix, FORCE_COLOR: '0', NO_COLOR: '1' },
   });
   let logs = '';
   srv.stdout.on('data', (d) => (logs = (logs + d.toString()).slice(-2000)));
   srv.stderr.on('data', (d) => (logs = (logs + d.toString()).slice(-2000)));
   const baseUrl = `http://127.0.0.1:${port}${basePrefix}`;
-  await waitForHttpReady(`${baseUrl}${DOC_CHECKS[0].path}`, () => logs);
+  try {
+    await waitServerReady({
+      proc: srv,
+      includeStderr: true,
+      readyPattern: /(?:Local:|Built site served at)\s+https?:\/\/(?:127\.0\.0\.1|localhost):\d+/i,
+      url: `${baseUrl}${DOC_CHECKS[0].path}`,
+      timeoutMs: 30000,
+      label: `vitepress ${args[0]}`,
+      getLogs: () => logs,
+    });
+  } catch (err) {
+    srv.kill('SIGKILL');
+    throw err;
+  }
   return { baseUrl, stop: () => srv.kill('SIGKILL') };
 }
 

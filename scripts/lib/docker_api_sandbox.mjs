@@ -13,6 +13,7 @@ import {
   buildApachePortsConf,
   buildApacheVhostConf,
   buildNonRootApacheRunArgs,
+  waitApacheDockerReady,
 } from './docker_apache.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -20,20 +21,6 @@ const DOCKER_IMAGE = DEFAULT_PHP_APACHE_IMAGE;
 
 function execDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-}
-
-async function waitForHttpReady(baseUrl, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${baseUrl}/api/telemetry.php`, { redirect: 'manual' });
-      if (res.status === 405) return;
-    } catch {
-      // Container still booting
-    }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error(`Apache/PHP sandbox did not become ready at ${baseUrl}`);
 }
 
 async function seedSampleSessions(baseUrl) {
@@ -141,7 +128,7 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
       })
     );
 
-    await waitForHttpReady(baseUrl);
+    await waitApacheDockerReady({ containerName, baseUrl, timeoutMs: 20000 });
     await seedSampleSessions(baseUrl);
     const cookie = await loginDashboard(baseUrl, token);
 

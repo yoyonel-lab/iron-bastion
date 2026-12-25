@@ -18,20 +18,230 @@ export function getFreePort() {
   });
 }
 
+const READY_LOG_TAIL_LIMIT = 4096;
+const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+function stripAnsi(text) {
+  return text.replace(ANSI_ESCAPE_RE, '');
+}
+
+function appendTail(buf, chunk, limit = READY_LOG_TAIL_LIMIT) {
+  const next = buf + chunk;
+  return next.length > limit ? next.slice(-limit) : next;
+}
+
 export function startStaticServer(port, serveDir = REPO_ROOT) {
-  return spawn('bash', [path.join(REPO_ROOT, 'scripts/serve.sh'), '127.0.0.1', String(port), serveDir], {
+  const proc = spawn('bash', [path.join(REPO_ROOT, 'scripts/serve.sh'), '127.0.0.1', String(port), serveDir], {
     cwd: REPO_ROOT,
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  proc._ibStdoutTail = '';
+  proc._ibStderrTail = '';
+  proc.stdout?.on('data', (c) => {
+    proc._ibStdoutTail = appendTail(proc._ibStdoutTail, c.toString('utf8'));
+  });
+  proc.stderr?.on('data', (c) => {
+    proc._ibStderrTail = appendTail(proc._ibStderrTail, c.toString('utf8'));
+  });
+  return proc;
+}
+
+function waitNetServerListening(server, timeoutMs, label) {
+  if (server.listening) return Promise.resolve({ matchedLine: null, status: null });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      server.off('listening', onListening);
+      server.off('error', onError);
+      fn(val);
+    };
+    const onListening = () => finish(resolve, { matchedLine: null, status: null });
+    const onError = (err) => finish(reject, new Error(`[${label}] Server error before ready: ${err.message}`));
+    const timer = setTimeout(
+      () => finish(reject, new Error(`[${label}] Server listening timeout (${timeoutMs}ms)`)),
+      timeoutMs
+    );
+    timer.unref?.();
+    server.once('listening', onListening);
+    server.once('error', onError);
   });
 }
 
-async function fetchCdpTarget(cdpPort, urlMatch) {
-  try {
-    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    return pages.find((p) => p.type === 'page' && p.url.includes(urlMatch)) || null;
-  } catch {
-    return null;
+function buildReadyErrorDetail(getLogs, proc, localTail) {
+  const raw =
+    (getLogs ? getLogs() : '') || localTail || `${proc?._ibStdoutTail || ''}${proc?._ibStderrTail || ''}`;
+  const trimmed = raw.trim().slice(-600);
+  return trimmed ? `\nServer output:\n${trimmed}` : '';
+}
+
+function waitStreamPattern({ proc, stream, includeStderr, readyPattern, timeoutMs, label, getLogs }) {
+  const streams = [];
+  const mainStream = stream || proc?.stdout || null;
+  if (mainStream) streams.push(mainStream);
+  if (includeStderr && proc?.stderr && proc.stderr !== mainStream) streams.push(proc.stderr);
+
+  const cached = `${proc?._ibStdoutTail || ''}${includeStderr ? proc?._ibStderrTail || '' : ''}`;
+  const cachedMatch = cached && readyPattern.exec(cached);
+  if (cachedMatch) return Promise.resolve(cachedMatch[0]);
+
+  if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
+    const detail = buildReadyErrorDetail(getLogs, proc, cached);
+    return Promise.reject(
+      new Error(
+        `[${label}] Process exited before ready (code=${proc.exitCode}, signal=${proc.signalCode})${detail}`
+      )
+    );
   }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let buf = cached;
+    const cleanup = () => {
+      clearTimeout(timer);
+      for (const s of streams) s.off('data', onData);
+      proc?.off('exit', onExit);
+      proc?.off('error', onError);
+    };
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(val);
+    };
+    const onData = (chunk) => {
+      buf = appendTail(buf, stripAnsi(chunk.toString('utf8')));
+      const m = readyPattern.exec(buf);
+      if (m) {
+        for (const s of streams) s.resume?.();
+        finish(resolve, m[0]);
+      }
+    };
+    const onExit = (code, signal) => {
+      const detail = buildReadyErrorDetail(getLogs, proc, buf);
+      finish(
+        reject,
+        new Error(`[${label}] Process exited before ready (code=${code}, signal=${signal})${detail}`)
+      );
+    };
+    const onError = (err) => {
+      finish(reject, new Error(`[${label}] Process spawn error: ${err.message}`));
+    };
+    const timer = setTimeout(() => {
+      const detail = buildReadyErrorDetail(getLogs, proc, buf);
+      finish(reject, new Error(`[${label}] Server readiness timeout (${timeoutMs}ms)${detail}`));
+    }, timeoutMs);
+    timer.unref?.();
+    for (const s of streams) s.on('data', onData);
+    proc?.once('exit', onExit);
+    proc?.once('error', onError);
+  });
+}
+
+async function verifyHttpOnce(url, expectStatus, timeoutMs, label) {
+  const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(Math.min(timeoutMs, 5000)) });
+  const ok =
+    typeof expectStatus === 'function'
+      ? expectStatus(res.status)
+      : typeof expectStatus === 'number'
+        ? res.status === expectStatus
+        : res.status >= 200 && res.status < 400;
+  if (!ok) {
+    throw new Error(`[${label}] HTTP readiness check failed at ${url}: status=${res.status}`);
+  }
+  return res.status;
+}
+
+/**
+ * Deterministic, event-driven server readiness helper (zero blind sleep polling).
+ * Supports Node `http`/`net` servers (`server.once('listening')`), spawned child processes /
+ * readable streams (`readyPattern` + instant fail-fast on `proc.once('exit')`), and optional
+ * 1-shot HTTP status verification after the readiness signal.
+ */
+export async function waitServerReady({
+  proc = null,
+  server = null,
+  stream = null,
+  includeStderr = false,
+  readyPattern = null,
+  url = null,
+  expectStatus = null,
+  timeoutMs = 15000,
+  label = 'server',
+  getLogs = null,
+} = {}) {
+  let matchedLine = null;
+  if (server) {
+    await waitNetServerListening(server, timeoutMs, label);
+  } else if (readyPattern) {
+    matchedLine = await waitStreamPattern({
+      proc,
+      stream,
+      includeStderr,
+      readyPattern,
+      timeoutMs,
+      label,
+      getLogs,
+    });
+  }
+  const status = url ? await verifyHttpOnce(url, expectStatus, timeoutMs, label) : null;
+  return { matchedLine, status };
+}
+
+/**
+ * Spawns `./scripts/serve.sh` on `port` and waits deterministically for its `READY` stdout signal
+ * (instant fail-fast if `serve.sh` exits early). Kills the process on failure.
+ */
+export async function startStaticServerReady(port, serveDir = REPO_ROOT, opts = {}) {
+  const proc = startStaticServer(port, serveDir);
+  try {
+    await waitServerReady({
+      proc,
+      readyPattern: /^READY\s+http:\/\//m,
+      label: opts.label || `serve.sh:${port}`,
+      timeoutMs: opts.timeoutMs ?? 10000,
+      url: opts.verifyUrl || null,
+      expectStatus: opts.expectStatus ?? null,
+    });
+    return proc;
+  } catch (err) {
+    try {
+      proc.kill();
+    } catch {}
+    throw err;
+  }
+}
+
+/**
+ * Event-driven process exit waiter (`proc.once('exit')`) with optional SIGKILL watchdog.
+ */
+export function waitProcessExit(proc, { timeoutMs = 4000, forceSignal = 'SIGKILL' } = {}) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    return Promise.resolve(proc?.exitCode ?? null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      proc.off('exit', onExit);
+      resolve(code);
+    };
+    const onExit = (code) => finish(code);
+    const timer = setTimeout(() => {
+      if (forceSignal) {
+        try {
+          proc.kill(forceSignal);
+        } catch {}
+      }
+      finish(proc.exitCode);
+    }, timeoutMs);
+    timer.unref?.();
+    proc.once('exit', onExit);
+  });
 }
 
 /**
@@ -57,8 +267,8 @@ function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
     chrome.stderr?.on('data', (chunk) => {
       const text = chunk.toString('utf8');
       if (stderrChunks.length < 30) stderrChunks.push(text);
-      const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(text);
-      if (match) done(resolve, Number(match[1]));
+      const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[^\s]+)/.exec(text);
+      if (match) done(resolve, { browserWsUrl: match[1], cdpPort: Number(match[2]) });
     });
     chrome.once('exit', (code) => {
       const tail = stderrChunks.join('').trim().slice(-400);
@@ -70,14 +280,54 @@ function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
   });
 }
 
-async function waitForPageTarget(cdpPort, label, urlMatch, watchdogMs = 15000) {
-  const deadline = Date.now() + watchdogMs;
-  while (Date.now() < deadline) {
-    const target = await fetchCdpTarget(cdpPort, urlMatch);
-    if (target) return target;
-    await sleep(50);
-  }
-  throw new Error(`[${label}] CDP page target matching '${urlMatch}' not found on port ${cdpPort}`);
+/**
+ * Event-driven CDP page target discovery via browser-level `Target.setDiscoverTargets`
+ * (zero `/json` polling sleep; reacts immediately to `Target.targetCreated` / `targetInfoChanged`).
+ */
+export function waitForPageTarget(browserWsUrl, cdpPort, label, urlMatch, watchdogMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(browserWsUrl);
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {}
+      fn(val);
+    };
+    const timer = setTimeout(
+      () =>
+        finish(
+          reject,
+          new Error(`[${label}] CDP page target matching '${urlMatch}' not found on port ${cdpPort}`)
+        ),
+      watchdogMs
+    );
+    timer.unref?.();
+    ws.addEventListener('open', () => {
+      ws.send(JSON.stringify({ id: 1, method: 'Target.setDiscoverTargets', params: { discover: true } }));
+    });
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.method !== 'Target.targetCreated' && msg.method !== 'Target.targetInfoChanged') return;
+      const info = msg.params?.targetInfo;
+      if (info?.type === 'page' && typeof info.url === 'string' && info.url.includes(urlMatch)) {
+        finish(resolve, {
+          id: info.targetId,
+          url: info.url,
+          webSocketDebuggerUrl: `ws://127.0.0.1:${cdpPort}/devtools/page/${info.targetId}`,
+        });
+      }
+    });
+    ws.addEventListener('error', () => {
+      finish(reject, new Error(`[${label}] Browser CDP WebSocket error on port ${cdpPort}`));
+    });
+    ws.addEventListener('close', () => {
+      finish(reject, new Error(`[${label}] Browser CDP WebSocket closed before target '${urlMatch}' ready`));
+    });
+  });
 }
 
 function isRelevantConsoleError(params) {
@@ -344,8 +594,9 @@ export async function openSession(
   let target;
   let cdpPort;
   try {
-    cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
-    target = await waitForPageTarget(cdpPort, label, urlMatch);
+    const devTools = await waitDevToolsPort(chrome, label, stderrChunks);
+    cdpPort = devTools.cdpPort;
+    target = await waitForPageTarget(devTools.browserWsUrl, cdpPort, label, urlMatch);
   } catch (err) {
     cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
     throw err;

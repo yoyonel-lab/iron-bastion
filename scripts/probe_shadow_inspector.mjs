@@ -11,10 +11,16 @@
  *
  * Usage: OUT_DIR=/tmp/iron-bastion-shadow-inspector node scripts/probe_shadow_inspector.mjs
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  startStaticServerReady,
+} from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-shadow-inspector';
 const VIEWPORT = {
@@ -23,22 +29,6 @@ const VIEWPORT = {
   mobile: false,
   touch: false,
 };
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until server listens
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed to start on port ${port}`);
-}
 
 async function runProbe(session) {
   const { evalJS, call } = session;
@@ -389,7 +379,7 @@ async function runProbe(session) {
 async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   try {
     session = await openSession(

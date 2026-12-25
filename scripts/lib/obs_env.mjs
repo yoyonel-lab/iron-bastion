@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sleep } from './cdp.mjs';
 
 const OBS_PROFILE_NAME = 'IronBastion';
 const OBS_SCENE_NAME = 'Game';
@@ -467,26 +466,60 @@ export function sendWindowToBackground(wid, restoreWid = null) {
   }
 }
 
-export async function findWindowByClass(className, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const res = spawnSync('xdotool', ['search', '--onlyvisible', '--class', className], { encoding: 'utf8' });
-    if (res.status === 0) {
-      const ids = res.stdout
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const wid of ids.reverse()) {
-        const meta = readXpropWindowMeta(wid);
-        const geom = readWindowGeometry(wid);
-        if (meta && meta.title && geom && geom.width >= 320 && geom.height >= 240) {
-          return { ...meta, ...geom };
-        }
-      }
+function probeWindowByClass(className) {
+  const res = spawnSync('xdotool', ['search', '--onlyvisible', '--class', className], { encoding: 'utf8' });
+  if (res.status !== 0) return null;
+  const ids = res.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const wid of ids.reverse()) {
+    const meta = readXpropWindowMeta(wid);
+    const geom = readWindowGeometry(wid);
+    if (meta && meta.title && geom && geom.width >= 320 && geom.height >= 240) {
+      return { ...meta, ...geom };
     }
-    await sleep(150);
   }
-  throw new Error(`X11 window matching class '${className}' not found within ${timeoutMs}ms`);
+  return null;
+}
+
+/**
+ * Event-driven X11 window lookup using `xprop -root -spy _NET_CLIENT_LIST`
+ * (zero blind sleep polling; reacts immediately when the WM maps a window).
+ */
+export async function findWindowByClass(className, timeoutMs = 15000, { proc = null } = {}) {
+  const immediate = probeWindowByClass(className);
+  if (immediate) return immediate;
+
+  return new Promise((resolve, reject) => {
+    const spy = spawn('xprop', ['-root', '-spy', '_NET_CLIENT_LIST'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      proc?.off('exit', onProcExit);
+      try {
+        spy.kill('SIGTERM');
+      } catch {}
+      fn(val);
+    };
+    const check = () => {
+      const found = probeWindowByClass(className);
+      if (found) finish(resolve, found);
+    };
+    const onProcExit = (code) =>
+      finish(reject, new Error(`Process exited (code=${code}) before X11 window '${className}' appeared`));
+    const timer = setTimeout(
+      () => finish(reject, new Error(`X11 window matching class '${className}' not found within ${timeoutMs}ms`)),
+      timeoutMs
+    );
+    timer.unref?.();
+    spy.stdout?.on('data', check);
+    spy.once('error', (err) => finish(reject, new Error(`xprop spy failed for '${className}': ${err.message}`)));
+    proc?.once('exit', onProcExit);
+    check();
+  });
 }
 
 export function remuxToMp4(mkvPath, mp4Path) {

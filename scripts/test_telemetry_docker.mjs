@@ -22,6 +22,7 @@ import {
   buildApachePortsConf,
   buildNonRootApacheRunArgs,
   buildNonRootExecArgs,
+  waitApacheDockerReady,
 } from './lib/docker_apache.mjs';
 import { queryTelemetrySessions, summarizeTelemetrySessions, formatTelemetryReport } from './telemetry_report.mjs';
 
@@ -32,18 +33,6 @@ const SAMPLE_WRITE_KEY = crypto.randomBytes(16).toString('hex');
 
 function execDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-}
-
-async function waitForHttpReady(baseUrl, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`${baseUrl}/api/telemetry.php`, { redirect: 'manual' });
-      if (res.status === 405) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  throw new Error(`Apache/PHP container did not become ready at ${baseUrl}`);
 }
 
 function makeSamplePayload(overrides = {}) {
@@ -943,7 +932,7 @@ async function main() {
       })
     );
 
-    await waitForHttpReady(baseUrl);
+    await waitApacheDockerReady({ containerName, baseUrl, timeoutMs: 20000 });
     assertPhpLintInContainer(containerName);
     await assertHtaccessSecurity(baseUrl, containerName);
     await assertHtaccessPrecompressedNegotiation(baseUrl, docRoot);

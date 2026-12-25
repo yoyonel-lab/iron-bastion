@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { sleep } from './cdp.mjs';
 
 const OP_HELLO = 0;
 const OP_IDENTIFY = 1;
@@ -41,18 +40,48 @@ function tryOpenSocket(url, timeoutMs) {
   });
 }
 
-async function waitForSocketOpen(url, deadlineMs) {
-  let lastErr = null;
-  while (Date.now() < deadlineMs) {
-    const remaining = Math.max(250, Math.min(1500, deadlineMs - Date.now()));
-    try {
-      return await tryOpenSocket(url, remaining);
-    } catch (err) {
-      lastErr = err;
-      await sleep(200);
+function waitForSocketOpen(url, deadlineMs, proc = null) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let retryTimer = null;
+    let lastErr = null;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(retryTimer);
+      clearTimeout(watchdog);
+      proc?.off('exit', onExit);
+      fn(val);
+    };
+    const onExit = (code) => {
+      finish(reject, new Error(`OBS exited (code=${code}) before WebSocket became reachable at ${url}`));
+    };
+    const watchdog = setTimeout(
+      () => finish(reject, lastErr || new Error(`OBS WebSocket unreachable at ${url}`)),
+      Math.max(1, deadlineMs - Date.now())
+    );
+    watchdog.unref?.();
+    if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
+      onExit(proc.exitCode);
+      return;
     }
-  }
-  throw lastErr || new Error(`OBS WebSocket unreachable at ${url}`);
+    proc?.once('exit', onExit);
+
+    const attempt = () => {
+      if (settled) return;
+      const remaining = Math.max(250, Math.min(1500, deadlineMs - Date.now()));
+      tryOpenSocket(url, remaining).then(
+        (ws) => finish(resolve, ws),
+        (err) => {
+          if (settled) return;
+          lastErr = err;
+          retryTimer = setTimeout(attempt, 200);
+          retryTimer.unref?.();
+        }
+      );
+    };
+    attempt();
+  });
 }
 
 function performHandshake(ws, password, timeoutMs) {
@@ -173,10 +202,10 @@ function createClientHandle(ws, handshake) {
 /**
  * Connects and authenticates to an OBS WebSocket v5 server (zero external npm deps).
  */
-export async function connectObsWs({ host = '127.0.0.1', port, password = '', timeoutMs = 15000 }) {
+export async function connectObsWs({ host = '127.0.0.1', port, password = '', timeoutMs = 15000, proc = null }) {
   const url = `ws://${host}:${port}`;
   const deadline = Date.now() + timeoutMs;
-  const ws = await waitForSocketOpen(url, deadline);
+  const ws = await waitForSocketOpen(url, deadline, proc);
   const handshake = await performHandshake(ws, password, Math.max(2000, deadline - Date.now()));
   return createClientHandle(ws, handshake);
 }
