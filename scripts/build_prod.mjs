@@ -27,6 +27,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const VIRTUAL_BGM_ID = '\0virtual:bgm-entry';
 const VIRTUAL_STUDIO_NOOP_ID = '\0virtual:studio-bridge-prod-noop';
+const VIRTUAL_STUDIO_WORKBENCH_NOOP_ID = '\0virtual:studio-workbench-prod-noop';
 const VIRTUAL_PROD_MESH_OVERRIDE_ID = '\0virtual:prod-mesh-override';
 const VIRTUAL_CUSTOM_PROP_NOOP_ID = '\0virtual:custom-prop-spawner-noop';
 
@@ -95,6 +96,12 @@ function createPlugins(bgmSource, meshManifest) {
           return VIRTUAL_STUDIO_NOOP_ID;
         }
         if (
+          source === './studioWorkbench.js' &&
+          importer?.replaceAll('\\', '/').endsWith('/src/app/debugWiring.js')
+        ) {
+          return VIRTUAL_STUDIO_WORKBENCH_NOOP_ID;
+        }
+        if (
           source === './entities/prodMeshOverrideEntry.js' &&
           importer?.replaceAll('\\', '/').endsWith('/src/main.js')
         ) {
@@ -122,6 +129,7 @@ function createPlugins(bgmSource, meshManifest) {
       load(id) {
         if (id === VIRTUAL_BGM_ID) return bgmSource;
         if (id === VIRTUAL_STUDIO_NOOP_ID) return 'export const createStudioLiveBridge = () => null;\n';
+        if (id === VIRTUAL_STUDIO_WORKBENCH_NOOP_ID) return 'export const createStudioWorkbench = () => null;\n';
         if (id === VIRTUAL_CUSTOM_PROP_NOOP_ID) {
           return 'export const spawnCustomPropsForLevel = () => Promise.resolve({ spawnedKinds: [], totalInstances: 0, instancedMeshes: [] });\n';
         }

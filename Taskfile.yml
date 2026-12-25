@@ -1401,7 +1401,7 @@ tasks:
   blender:check:
     desc: Valider le contrat Studio (Node WS + overrides + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
     cmds:
-      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs ./tests/studio_phase15.test.mjs
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs ./tests/studio_phase15.test.mjs ./tests/studio_phase16.test.mjs
       - |
         set -euo pipefail
         ROOT="$(pwd)"
@@ -1478,12 +1478,44 @@ tasks:
           fi
         done
         echo "[studio] Open game with Live-Sync: http://127.0.0.1:8080/?studio=1&studioPort=$BRIDGE_PORT&studioToken=$STUDIO_TOKEN"
-        BOOT_PY="import os, sys, bpy; root=os.environ['IB_ROOT']; sys.path.insert(0, os.path.join(root, 'blender')); import iron_bastion_studio; (not hasattr(bpy.types.Scene, 'ib_asset_entity_id')) and iron_bastion_studio.register(); s=bpy.context.scene; s.ib_asset_repo_root=root; eid=s.get('ib_entity_id'); (eid and hasattr(s, 'ib_asset_entity_id')) and setattr(s, 'ib_asset_entity_id', eid); fp=bpy.context.preferences.filepaths; lib_dir=os.path.join(root, 'assets-src', 'blender'); lib=next((l for l in fp.asset_libraries if l.name=='Iron Bastion'), None); (fp.asset_libraries.new(name='Iron Bastion', directory=lib_dir) if lib is None else setattr(lib, 'path', lib_dir))"
+        echo "[studio] Open 1-Click Workbench:    http://127.0.0.1:8080/?studio=1&workbench=1&studioPort=$BRIDGE_PORT&studioToken=$STUDIO_TOKEN"
+        BOOT_PY="import os, sys, bpy; root=os.environ['IB_ROOT']; sys.path.insert(0, os.path.join(root, 'blender')); import iron_bastion_studio; (not hasattr(bpy.types.Scene, 'ib_asset_entity_id')) and iron_bastion_studio.register(); s=bpy.context.scene; s.ib_asset_repo_root=root; eid=s.get('ib_entity_id'); (eid and hasattr(s, 'ib_asset_entity_id')) and setattr(s, 'ib_asset_entity_id', eid); iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context); iron_bastion_studio.maybe_auto_connect(force=True); fp=bpy.context.preferences.filepaths; lib_dir=os.path.join(root, 'assets-src', 'blender'); lib=next((l for l in fp.asset_libraries if l.name=='Iron Bastion'), None); (fp.asset_libraries.new(name='Iron Bastion', directory=lib_dir) if lib is None else setattr(lib, 'path', lib_dir))"
         CMD_ARGS=()
         if [ "${#BLENDER_FILES[@]}" -gt 0 ]; then CMD_ARGS+=("${BLENDER_FILES[@]}"); fi
         CMD_ARGS+=(--python-expr "$BOOT_PY")
         if [ "${#BLENDER_FLAGS[@]}" -gt 0 ]; then CMD_ARGS+=("${BLENDER_FLAGS[@]}"); fi
-        IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender "${CMD_ARGS[@]}"
+        IB_ROOT="$ROOT" IB_STUDIO_AUTO_CONNECT=1 IB_STUDIO_PORT="$BRIDGE_PORT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender "${CMD_ARGS[@]}"
+
+  blender:workbench:
+    desc: Lancer le Studio Workbench 1-clic (serveur dev + bridge WS + navigateur sur /?studio=1&workbench=1, 0 copier-coller de token)
+    cmds:
+      - |
+        set -euo pipefail
+        ROOT="$(pwd)"
+        DEV_PORT="${PORT:-8080}"
+        BRIDGE_PORT="${STUDIO_BRIDGE_PORT:-4174}"
+        mkdir -p "$ROOT/.cache/studio"
+        READY_FIFO="$(mktemp -u "$ROOT/.cache/studio/ready-wb-XXXXXX.fifo")"
+        mkfifo "$READY_FIFO"
+        STUDIO_TOKEN="${STUDIO_BRIDGE_TOKEN:-$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")}"
+        STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" STUDIO_READY_FIFO="$READY_FIFO" node "$ROOT/scripts/studio_bridge.mjs" &
+        BRIDGE_PID=$!
+        "$ROOT/scripts/serve.sh" 127.0.0.1 "$DEV_PORT" &
+        SERVE_PID=$!
+        trap 'rm -f "$READY_FIFO"; kill "$BRIDGE_PID" "$SERVE_PID" 2>/dev/null || true; flatpak kill org.blender.Blender >/dev/null 2>&1 || true' EXIT
+        READY_MSG="$(timeout 12 head -n 1 "$READY_FIFO")" || { echo "[workbench] ERROR: Studio Bridge readiness timeout on 127.0.0.1:$BRIDGE_PORT" >&2; exit 1; }
+        case "$READY_MSG" in
+          OK:*) BRIDGE_PORT="${READY_MSG#OK:}" ;;
+          *) echo "[workbench] ERROR: Studio Bridge failed to bind ($READY_MSG)" >&2; exit 1 ;;
+        esac
+        ENTITY_Q=""
+        if [ -n "${ENTITY:-}" ]; then ENTITY_Q="&entity=${ENTITY}"; fi
+        WB_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&workbench=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}${ENTITY_Q}"
+        echo "[workbench] Studio Workbench 1-clic prêt : $WB_URL"
+        if [ "${NO_OPEN:-0}" != "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+          xdg-open "$WB_URL" >/dev/null 2>&1 &
+        fi
+        wait "$BRIDGE_PID"
 
   blender:textures:sync:
     desc: Décoder les packs IBTX procéduraux et générer .cache/studio/textures/manifest.json (liens PBR/AO externes, 0 B packé)
@@ -1590,6 +1622,11 @@ tasks:
     desc: Exécuter la preuve Split-Screen E2E Phase 1.5 (Blender 5.3.0 Material Preview + PBR/Livery/OBB | Iron Bastion WebGL2 Vulkan)
     cmds:
       - node ./scripts/verify_studio_phase15_e2e.mjs {{.CLI_ARGS}}
+
+  blender:phase16:e2e:
+    desc: Exécuter la preuve Split-Screen E2E Phase 1.6 (Workbench WebGL2 31 entités | Blender 5.3.0 GUI — Switch 1-clic, Auto-Connect & Ctrl+S Auto-Push)
+    cmds:
+      - node ./scripts/verify_studio_phase16_e2e.mjs {{.CLI_ARGS}}
 
   blender:phase2:e2e:
     desc: Exécuter la preuve Split-Screen E2E Phase 2 (Blender 5.3.0 GUI | Iron Bastion WebGL2 Vulkan — Lots 2B & 2C, S4+ jouable, PNG + MP4 ffprobe)

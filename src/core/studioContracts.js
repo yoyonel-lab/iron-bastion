@@ -33,6 +33,7 @@ export const STUDIO_MSG_TYPE = Object.freeze({
   FX_TRIGGER: 'fx.trigger',
   UI_PATCH: 'ui.patch',
   VIEWPORT_CAPTURE: 'viewport.capture',
+  OPEN_ENTITY: 'studio.open_entity',
 });
 
 const VALID_ROLES = new Set(/** @type {string[]} */ (Object.values(STUDIO_ROLE)));
@@ -427,9 +428,58 @@ export const STUDIO_ENTITY_SPECS = Object.freeze({
   }),
 });
 
+/** Ordered frozen list of all 31 registered Studio entity IDs. */
+export const STUDIO_ENTITY_IDS = Object.freeze(Object.keys(STUDIO_ENTITY_SPECS));
+
+const CUSTOM_PROP_ID_RE = /^[a-z0-9_]{1,64}$/;
+const SAFE_BLEND_REL_RE = /^assets-src\/blender\/[a-z0-9_]+\/[a-z0-9_]+\.blend$/;
+
 /** @param {unknown} entityId @returns {entityId is keyof typeof STUDIO_ENTITY_SPECS} */
 export function isAllowedStudioEntityId(entityId) {
   return typeof entityId === 'string' && Object.hasOwn(STUDIO_ENTITY_SPECS, entityId);
+}
+
+/**
+ * Resolves the canonical relative `.blend` path for any allowlisted Studio entity
+ * (31 built-in entities or explicitly registered custom props from `custom_props.json`).
+ * Returns `null` for unknown IDs or any unsafe/traversal path.
+ *
+ * @param {unknown} entityId
+ * @param {Array<{ id?: string, blendRelPath?: string }> | null} [customProps]
+ * @returns {string | null}
+ */
+export function resolveStudioEntityBlendRelPath(entityId, customProps = null) {
+  if (typeof entityId !== 'string' || !CUSTOM_PROP_ID_RE.test(entityId)) return null;
+  if (isAllowedStudioEntityId(entityId)) {
+    const spec = STUDIO_ENTITY_SPECS[entityId];
+    return `assets-src/blender/${spec.category}/${entityId}.blend`;
+  }
+  if (!Array.isArray(customProps)) return null;
+  const hit = customProps.find((p) => p && p.id === entityId);
+  if (!hit) return null;
+  const rel =
+    typeof hit.blendRelPath === 'string' && hit.blendRelPath.length > 0
+      ? hit.blendRelPath
+      : `assets-src/blender/custom/${entityId}.blend`;
+  return SAFE_BLEND_REL_RE.test(rel) ? rel : null;
+}
+
+/**
+ * Validates a `studio.open_entity` WebSocket or HTTP payload against the strict allowlist.
+ * @param {unknown} raw
+ * @param {Array<{ id?: string, blendRelPath?: string }> | null} [customProps]
+ * @returns {{ ok: boolean, value: { entityId: string, force: boolean, blendRelPath: string } | null, error: string | null }}
+ */
+export function validateOpenEntityPayload(raw, customProps = null) {
+  if (!raw || typeof raw !== 'object') return { ok: false, value: null, error: 'open_entity_not_object' };
+  const p = /** @type {Record<string, unknown>} */ (raw);
+  const blendRelPath = resolveStudioEntityBlendRelPath(p.entityId, customProps);
+  if (!blendRelPath) return { ok: false, value: null, error: 'open_entity_unknown_entity' };
+  return {
+    ok: true,
+    value: { entityId: /** @type {string} */ (p.entityId), force: Boolean(p.force), blendRelPath },
+    error: null,
+  };
 }
 
 /**

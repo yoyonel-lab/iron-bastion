@@ -4,6 +4,7 @@
  * Iron Bastion — Local Studio Live-Sync Bridge (WebSocket RFC 6455 + HTTP health/state).
  * Zero external npm dependencies. Uses `.cache/studio/` in repo root (NEVER `/tmp`, Flatpak-safe).
  */
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -19,6 +20,7 @@ import {
   createStudioMessage,
   isAllowedStudioEntityId,
   validateMaterialPatchPayload,
+  validateOpenEntityPayload,
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
@@ -37,6 +39,118 @@ function tokensMatch(expected, provided) {
   const a = Buffer.from(expected, 'utf8');
   const b = Buffer.from(provided, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const MAX_OPEN_BLEND_BODY_BYTES = 4096;
+const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+function isLoopbackRemote(req) {
+  const addr = String(req?.socket?.remoteAddress || '').trim();
+  return LOOPBACK_ADDRS.has(addr);
+}
+
+function loadCustomPropsAllowlist(repoRoot) {
+  const p = path.join(repoRoot, 'assets/studio/entities/custom_props.json');
+  if (!fs.existsSync(p)) return [];
+  try {
+    const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return Array.isArray(doc?.props) ? doc.props : [];
+  } catch {
+    return [];
+  }
+}
+
+function resolveConfinedBlendPath(repoRoot, blendRelPath) {
+  const blendRoot = path.resolve(repoRoot, 'assets-src/blender');
+  const absPath = path.resolve(repoRoot, blendRelPath);
+  if (!absPath.startsWith(blendRoot + path.sep) || !absPath.endsWith('.blend')) return null;
+  let stat;
+  try {
+    stat = fs.lstatSync(absPath);
+  } catch {
+    return null;
+  }
+  return stat.isFile() && !stat.isSymbolicLink() ? absPath : null;
+}
+
+function resolveBlenderLauncher() {
+  try {
+    execFileSync('which', ['blender'], { stdio: 'ignore' });
+    return { cmd: 'blender', prefixArgs: [], isFlatpak: false };
+  } catch {
+    return { cmd: 'flatpak', prefixArgs: ['run', 'org.blender.Blender'], isFlatpak: true };
+  }
+}
+
+const WORKBENCH_BLENDER_BOOT_PY = [
+  'import os, sys, bpy',
+  "root = os.environ['IB_ROOT']",
+  "sys.path.insert(0, os.path.join(root, 'blender'))",
+  'import iron_bastion_studio',
+  "if not hasattr(bpy.types.Scene, 'ib_asset_auto_push_on_save'):",
+  "  if hasattr(bpy.types.Scene, 'ib_asset_entity_id'):",
+  '    try: iron_bastion_studio.unregister()',
+  '    except Exception: pass',
+  '  iron_bastion_studio.register()',
+  's = bpy.context.scene',
+  's.ib_asset_repo_root = root',
+  "eid = os.environ.get('IB_STUDIO_ENTITY') or s.get('ib_entity_id')",
+  'if eid and eid in iron_bastion_studio.ops_assets.ENTITY_REGISTRY: s.ib_asset_entity_id = eid',
+  'iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context)',
+  'iron_bastion_studio.maybe_auto_connect(force=True)',
+  'for scr in bpy.data.screens:',
+  '  for area in scr.areas:',
+  "    if area.type == 'VIEW_3D':",
+  '      area.spaces.active.show_region_ui = True',
+  '      for reg in area.regions:',
+  "        if reg.type == 'UI': reg.active_panel_category = 'Iron Bastion'",
+].join('\n');
+
+function defaultSpawnBlender({ absBlendPath, entityId, repoRoot, host, port, token }) {
+  const launcher = resolveBlenderLauncher();
+  const args = [...launcher.prefixArgs, absBlendPath, '--python-expr', WORKBENCH_BLENDER_BOOT_PY];
+  const child = spawn(launcher.cmd, args, {
+    cwd: repoRoot,
+    detached: false,
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      IB_ROOT: repoRoot,
+      IB_STUDIO_AUTO_CONNECT: '1',
+      IB_STUDIO_WORKBENCH: '1',
+      IB_STUDIO_HOST: host,
+      IB_STUDIO_PORT: String(port),
+      IB_STUDIO_TOKEN: token,
+      IB_STUDIO_ENTITY: entityId,
+    },
+  });
+  child.unref?.();
+  return { pid: child.pid ?? null, isFlatpak: launcher.isFlatpak, child };
+}
+
+function readBoundedJsonBody(req, maxBytes = MAX_OPEN_BLEND_BODY_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(Object.assign(new Error('body_too_large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks, total).toString('utf8').trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(Object.assign(new Error('invalid_json'), { status: 400 }));
+      }
+    });
+    req.on('error', () => reject(Object.assign(new Error('read_error'), { status: 400 })));
+  });
 }
 
 /** Opens a live asset safely without following symlinks (`O_NOFOLLOW`), enforces regular file & size cap, and streams. */
@@ -267,6 +381,7 @@ export function createStudioBridgeServer({
   repoRoot = REPO_ROOT,
   sessionToken = '',
   levelPatchMaxPerSec = 25,
+  spawnBlender = defaultSpawnBlender,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
   const liveDir = path.join(cacheDir, 'live');
@@ -274,6 +389,8 @@ export function createStudioBridgeServer({
   const requiredToken = typeof sessionToken === 'string' ? sessionToken.trim() : '';
 
   const clients = new Set();
+  const spawnedChildren = new Set();
+  let spawnedFlatpak = false;
   const state = {
     startedAt: Date.now(),
     rxCount: 0,
@@ -404,6 +521,24 @@ export function createStudioBridgeServer({
       }
       state.lastLevelPatch = lvlCheck.value;
     }
+    if (msg.type === STUDIO_MSG_TYPE.OPEN_ENTITY) {
+      const trusted = msg.role === STUDIO_ROLE.CLI;
+      const openCheck = trusted
+        ? validateOpenEntityPayload(msg.payload, loadCustomPropsAllowlist(repoRoot))
+        : { ok: false, value: null, error: 'open_entity_untrusted' };
+      if (!openCheck.ok) {
+        sendJson(
+          client,
+          createStudioMessage(
+            STUDIO_MSG_TYPE.ERROR,
+            STUDIO_ROLE.BRIDGE,
+            { code: 'open_entity_rejected', reason: openCheck.error },
+            msg.id
+          )
+        );
+        return true;
+      }
+    }
     return false;
   };
 
@@ -453,10 +588,139 @@ export function createStudioBridgeServer({
     broadcast(msg, client);
   };
 
+  const handleOpenBlendHttp = (req, res, rawUrl) => {
+    const origin = req.headers.origin;
+    if (origin && !isAllowedWsOrigin(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'forbidden_origin' }));
+      return;
+    }
+    const corsHeaders = origin
+      ? {
+          'Access-Control-Allow-Origin': String(origin),
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Studio-Token',
+          Vary: 'Origin',
+        }
+      : {};
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'Content-Type': 'application/json', Allow: 'POST, OPTIONS', ...corsHeaders });
+      res.end(JSON.stringify({ error: 'method_not_allowed' }));
+      return;
+    }
+    if (!isLoopbackRemote(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
+      res.end(JSON.stringify({ error: 'loopback_only' }));
+      return;
+    }
+    if (!requiredToken) {
+      res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
+      res.end(JSON.stringify({ error: 'session_token_required' }));
+      return;
+    }
+    const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
+    const headerOrQueryToken = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
+    readBoundedJsonBody(req)
+      .then((body) => {
+        const provided = headerOrQueryToken || (typeof body?.token === 'string' ? body.token : '');
+        if (!tokensMatch(requiredToken, provided)) {
+          res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+          res.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
+        }
+        const check = validateOpenEntityPayload(body, loadCustomPropsAllowlist(repoRoot));
+        if (!check.ok || !check.value) {
+          res.writeHead(400, { 'Content-Type': 'application/json', ...corsHeaders });
+          res.end(JSON.stringify({ error: check.error || 'invalid_entity' }));
+          return;
+        }
+        const { entityId, force, blendRelPath } = check.value;
+        const absBlendPath = resolveConfinedBlendPath(repoRoot, blendRelPath);
+        if (!absBlendPath) {
+          res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
+          res.end(JSON.stringify({ error: 'blend_file_not_found', entityId }));
+          return;
+        }
+        const blenderClients = [...clients].filter(
+          (c) => c.role === STUDIO_ROLE.BLENDER && c.authed && c.socket.writable
+        );
+        if (blenderClients.length > 0) {
+          const msg = createStudioMessage(STUDIO_MSG_TYPE.OPEN_ENTITY, STUDIO_ROLE.BRIDGE, {
+            entityId,
+            force,
+          });
+          for (const bc of blenderClients) sendJson(bc, msg);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders });
+          res.end(JSON.stringify({ ok: true, mode: 'ws_switch', entityId, blendRelPath }));
+          return;
+        }
+        const addr = server.address();
+        const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+        const launched = customSpawnBlender({
+          absBlendPath,
+          entityId,
+          repoRoot,
+          host,
+          port: actualPort,
+          token: requiredToken,
+        });
+        if (launched?.child) {
+          spawnedChildren.add(launched.child);
+          launched.child.once?.('exit', () => spawnedChildren.delete(launched.child));
+        }
+        if (launched?.isFlatpak) spawnedFlatpak = true;
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            mode: 'spawn',
+            entityId,
+            blendRelPath,
+            pid: launched?.pid ?? null,
+          })
+        );
+      })
+      .catch((err) => {
+        const status = Number(err?.status) || 400;
+        res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
+        res.end(JSON.stringify({ error: err?.message || 'bad_request' }));
+      });
+  };
+
+  const handleLiveAssetHttp = (req, res, rawUrl, urlPath) => {
+    const origin = req.headers.origin;
+    if (origin && !isAllowedWsOrigin(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'forbidden_origin' }));
+      return;
+    }
+    const corsHeaders = origin ? { 'Access-Control-Allow-Origin': String(origin), Vary: 'Origin' } : {};
+    if (requiredToken) {
+      const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
+      const provided = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
+      if (!tokensMatch(requiredToken, provided)) {
+        res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+    }
+    serveLiveAsset(req, res, liveDir, urlPath, corsHeaders);
+  };
+
   const server = http.createServer((req, res) => {
     const rawUrl = req.url || '/';
     const urlPath = rawUrl.split('?')[0];
     if (urlPath === '/health') {
+      const origin = req.headers.origin;
+      const corsHeaders =
+        origin && isAllowedWsOrigin(origin)
+          ? { 'Access-Control-Allow-Origin': String(origin), Vary: 'Origin' }
+          : {};
       const body = JSON.stringify({
         ok: true,
         host,
@@ -466,10 +730,11 @@ export function createStudioBridgeServer({
         rxCount: state.rxCount,
         txCount: state.txCount,
       });
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders });
       res.end(body);
       return;
     }
+    if (urlPath === '/studio/open-blend') return handleOpenBlendHttp(req, res, rawUrl);
     if (urlPath === '/state') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(
@@ -481,26 +746,7 @@ export function createStudioBridgeServer({
       );
       return;
     }
-    if (urlPath.startsWith('/live/')) {
-      const origin = req.headers.origin;
-      if (origin && !isAllowedWsOrigin(origin)) {
-        res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'forbidden_origin' }));
-        return;
-      }
-      const corsHeaders = origin ? { 'Access-Control-Allow-Origin': String(origin), Vary: 'Origin' } : {};
-      if (requiredToken) {
-        const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
-        const provided = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
-        if (!tokensMatch(requiredToken, provided)) {
-          res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
-          res.end(JSON.stringify({ error: 'unauthorized' }));
-          return;
-        }
-      }
-      serveLiveAsset(req, res, liveDir, urlPath, corsHeaders);
-      return;
-    }
+    if (urlPath.startsWith('/live/')) return handleLiveAssetHttp(req, res, rawUrl, urlPath);
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'not_found' }));
   });
@@ -584,9 +830,13 @@ export function createStudioBridgeServer({
     });
   });
 
+  let customSpawnBlender = spawnBlender;
   return {
     server,
     cacheDir,
+    setSpawnBlenderFn: (fn) => {
+      customSpawnBlender = fn;
+    },
     start: () =>
       new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -600,6 +850,22 @@ export function createStudioBridgeServer({
       new Promise((resolve) => {
         for (const c of clients) c.socket.destroy();
         clients.clear();
+        for (const child of spawnedChildren) {
+          try {
+            child.kill?.('SIGTERM');
+          } catch {
+            /* ignore */
+          }
+        }
+        spawnedChildren.clear();
+        if (spawnedFlatpak) {
+          spawnedFlatpak = false;
+          try {
+            execFileSync('flatpak', ['kill', 'org.blender.Blender'], { stdio: 'ignore' });
+          } catch {
+            /* ignore */
+          }
+        }
         server.close(() => resolve());
       }),
     getStats: () => ({ peers: countRoles(clients), rxCount: state.rxCount, txCount: state.txCount }),
