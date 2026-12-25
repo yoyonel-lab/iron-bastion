@@ -5,6 +5,7 @@
  * Produces a timestamped Zed-compatible Markdown audit report in `--report-dir`.
  */
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -110,12 +111,31 @@ function measureThreeSourceStats(entityIds) {
   return out;
 }
 
+function waitTcpOpen(port, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+    const attempt = () => {
+      const sock = net.createConnection({ host: '127.0.0.1', port });
+      sock.once('connect', () => {
+        sock.destroy();
+        resolve();
+      });
+      sock.once('error', () => {
+        sock.destroy();
+        if (Date.now() >= deadline) return reject(new Error(`TCP 127.0.0.1:${port} readiness timeout`));
+        setImmediate(attempt);
+      });
+    };
+    attempt();
+  });
+}
+
 async function captureArwingGameCloseups(outDir) {
   const httpPort = await getFreePort();
   const httpProc = startStaticServer(httpPort, REPO_ROOT);
   let cdp = null;
   try {
-    await new Promise((r) => setTimeout(r, 350));
+    await waitTcpOpen(httpPort);
     const url = `http://127.0.0.1:${httpPort}/index.html?debug=1&noattract=1&preset=HIGH`;
     cdp = await openSession(
       url,

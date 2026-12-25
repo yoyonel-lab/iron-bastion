@@ -142,7 +142,7 @@ async function waitInBrowserRaf(call, predicateJs, timeoutMs = 20000) {
     const res = await call('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
     if (res?.exceptionDetails) throw new Error(`waitInBrowserRaf failed: ${JSON.stringify(res.exceptionDetails)}`);
     if (res?.result?.value) return res.result.value;
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setImmediate(r));
   }
   throw new Error('waitInBrowserRaf timed out');
 }
@@ -629,8 +629,16 @@ async function run() {
     composeSplitScreen(s3.shot, g3, p3);
 
     // Quit first Blender instance cleanly before opening radar_bastion.blend for Plate 4
+    const procExited = new Promise((resolve) => {
+      if (!blenderProc || blenderProc.exitCode !== null) return resolve();
+      const t = setTimeout(resolve, 2000);
+      blenderProc.once('exit', () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
     fs.writeFileSync(path.join(stepDir, 'quit.go'), 'quit');
-    await new Promise((r) => setTimeout(r, 800));
+    await procExited;
     killBlenderHard();
 
     // Plate 4: Offshore Oil Rig S1 Material Preview (photogrammetry + AO + 9 OBBs) | WebGL2 S1 Oil Rig
@@ -717,8 +725,9 @@ async function run() {
       blenderProc?.kill('SIGKILL');
     } catch {}
     killBlenderHard();
-    for (let i = 0; i < 15 && countBlenderFlatpakProcs() > 0; i++) {
-      await new Promise((r) => setTimeout(r, 200));
+    const killDeadline = Date.now() + 3000;
+    while (countBlenderFlatpakProcs() > 0 && Date.now() < killDeadline) {
+      await new Promise((r) => setImmediate(r));
       killBlenderHard();
     }
     const orphans = countBlenderFlatpakProcs();

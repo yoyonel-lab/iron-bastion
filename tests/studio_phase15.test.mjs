@@ -110,7 +110,7 @@ test('studio_bridge.mjs + studioLiveBridge.js live material.patch (livery, slide
     const start = Date.now();
     while (!pred()) {
       if (Date.now() - start > timeoutMs) throw new Error('waitFor_timeout');
-      await new Promise((r) => setTimeout(r, 15));
+      await new Promise((r) => setImmediate(r));
     }
   };
   await waitFor(() => gameBridge.getStats().connected);
