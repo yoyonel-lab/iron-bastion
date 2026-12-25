@@ -20,9 +20,20 @@ export function getFreePort() {
 
 const READY_LOG_TAIL_LIMIT = 4096;
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+const PROC_OUTPUT_TAILS = new WeakMap();
 
 function stripAnsi(text) {
   return text.replace(ANSI_ESCAPE_RE, '');
+}
+
+function matchStateless(re, text) {
+  if (re.sticky) throw new Error('waitServerReady does not support sticky (/y) readyPattern regexes');
+  if (re.global) re.lastIndex = 0;
+  try {
+    return re.exec(text);
+  } finally {
+    if (re.global) re.lastIndex = 0;
+  }
 }
 
 function appendTail(buf, chunk, limit = READY_LOG_TAIL_LIMIT) {
@@ -35,13 +46,13 @@ export function startStaticServer(port, serveDir = REPO_ROOT) {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  proc._ibStdoutTail = '';
-  proc._ibStderrTail = '';
+  const tails = { stdout: '', stderr: '' };
+  PROC_OUTPUT_TAILS.set(proc, tails);
   proc.stdout?.on('data', (c) => {
-    proc._ibStdoutTail = appendTail(proc._ibStdoutTail, c.toString('utf8'));
+    tails.stdout = appendTail(tails.stdout, c.toString('utf8'));
   });
   proc.stderr?.on('data', (c) => {
-    proc._ibStderrTail = appendTail(proc._ibStderrTail, c.toString('utf8'));
+    tails.stderr = appendTail(tails.stderr, c.toString('utf8'));
   });
   return proc;
 }
@@ -71,8 +82,8 @@ function waitNetServerListening(server, timeoutMs, label) {
 }
 
 function buildReadyErrorDetail(getLogs, proc, localTail) {
-  const raw =
-    (getLogs ? getLogs() : '') || localTail || `${proc?._ibStdoutTail || ''}${proc?._ibStderrTail || ''}`;
+  const tails = proc ? PROC_OUTPUT_TAILS.get(proc) : null;
+  const raw = (getLogs ? getLogs() : '') || localTail || `${tails?.stdout || ''}${tails?.stderr || ''}`;
   const trimmed = raw.trim().slice(-600);
   return trimmed ? `\nServer output:\n${trimmed}` : '';
 }
@@ -82,10 +93,21 @@ function waitStreamPattern({ proc, stream, includeStderr, readyPattern, timeoutM
   const mainStream = stream || proc?.stdout || null;
   if (mainStream) streams.push(mainStream);
   if (includeStderr && proc?.stderr && proc.stderr !== mainStream) streams.push(proc.stderr);
+  if (streams.length === 0) {
+    return Promise.reject(new Error(`[${label}] waitServerReady requires a readable stream or piped proc stdio`));
+  }
 
-  const cached = `${proc?._ibStdoutTail || ''}${includeStderr ? proc?._ibStderrTail || '' : ''}`;
-  const cachedMatch = cached && readyPattern.exec(cached);
-  if (cachedMatch) return Promise.resolve(cachedMatch[0]);
+  const tails = proc ? PROC_OUTPUT_TAILS.get(proc) : null;
+  const cachedParts = [];
+  if (tails?.stdout) cachedParts.push(tails.stdout);
+  if (includeStderr && tails?.stderr) cachedParts.push(tails.stderr);
+  const cached = stripAnsi(cachedParts.join('\n'));
+  const cachedMatch = cached && matchStateless(readyPattern, cached);
+  if (cachedMatch) {
+    // Keep draining piped stdout/stderr so long-lived children never block on full 64KB pipe buffers.
+    for (const s of streams) s.resume?.();
+    return Promise.resolve(cachedMatch[0]);
+  }
 
   if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
     const detail = buildReadyErrorDetail(getLogs, proc, cached);
@@ -113,8 +135,9 @@ function waitStreamPattern({ proc, stream, includeStderr, readyPattern, timeoutM
     };
     const onData = (chunk) => {
       buf = appendTail(buf, stripAnsi(chunk.toString('utf8')));
-      const m = readyPattern.exec(buf);
+      const m = matchStateless(readyPattern, buf);
       if (m) {
+        // Keep draining piped stdout/stderr after removing our listener so long-lived children never block on 64KB buffers.
         for (const s of streams) s.resume?.();
         finish(resolve, m[0]);
       }
@@ -172,6 +195,9 @@ export async function waitServerReady({
   label = 'server',
   getLogs = null,
 } = {}) {
+  if (!server && !readyPattern && !url) {
+    throw new Error(`[${label}] waitServerReady requires at least one of server, readyPattern, or url`);
+  }
   let matchedLine = null;
   if (server) {
     await waitNetServerListening(server, timeoutMs, label);
@@ -192,7 +218,7 @@ export async function waitServerReady({
 
 /**
  * Spawns `./scripts/serve.sh` on `port` and waits deterministically for its `READY` stdout signal
- * (instant fail-fast if `serve.sh` exits early). Kills the process on failure.
+ * (instant fail-fast if `serve.sh` exits early). Kills and reaps the process on failure.
  */
 export async function startStaticServerReady(port, serveDir = REPO_ROOT, opts = {}) {
   const proc = startStaticServer(port, serveDir);
@@ -210,34 +236,40 @@ export async function startStaticServerReady(port, serveDir = REPO_ROOT, opts = 
     try {
       proc.kill();
     } catch {}
+    await waitProcessExit(proc, { timeoutMs: 1000, forceSignal: 'SIGKILL' });
     throw err;
   }
 }
 
 /**
- * Event-driven process exit waiter (`proc.once('exit')`) with optional SIGKILL watchdog.
+ * Event-driven process exit waiter (`proc.once('exit')`) with optional SIGKILL escalation and reap grace.
  */
-export function waitProcessExit(proc, { timeoutMs = 4000, forceSignal = 'SIGKILL' } = {}) {
+export function waitProcessExit(proc, { timeoutMs = 4000, forceSignal = 'SIGKILL', reapGraceMs = 1000 } = {}) {
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
     return Promise.resolve(proc?.exitCode ?? null);
   }
   return new Promise((resolve) => {
     let settled = false;
+    let reapTimer = null;
     const finish = (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(reapTimer);
       proc.off('exit', onExit);
       resolve(code);
     };
     const onExit = (code) => finish(code);
     const timer = setTimeout(() => {
-      if (forceSignal) {
-        try {
-          proc.kill(forceSignal);
-        } catch {}
+      if (!forceSignal) {
+        finish(proc.exitCode);
+        return;
       }
-      finish(proc.exitCode);
+      try {
+        proc.kill(forceSignal);
+      } catch {}
+      reapTimer = setTimeout(() => finish(proc.exitCode), reapGraceMs);
+      reapTimer.unref?.();
     }, timeoutMs);
     timer.unref?.();
     proc.once('exit', onExit);
@@ -246,16 +278,34 @@ export function waitProcessExit(proc, { timeoutMs = 4000, forceSignal = 'SIGKILL
 
 /**
  * Event-driven Chrome DevTools readiness: listens for `DevTools listening on ws://...`
- * on stderr and fails fast if the browser exits prematurely (zero blind boot sleep).
+ * on stderr (buffered across chunk boundaries) and fails fast if the browser exits prematurely.
  */
 function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let buf = '';
     const done = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      chrome.stderr?.off('data', onData);
+      chrome.off('exit', onExit);
+      chrome.stderr?.resume?.();
       fn(val);
+    };
+    const onData = (chunk) => {
+      const text = chunk.toString('utf8');
+      if (stderrChunks.length < 30) stderrChunks.push(text);
+      buf = appendTail(buf, text);
+      const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[^\s]+)/.exec(buf);
+      if (match) done(resolve, { browserWsUrl: match[1], cdpPort: Number(match[2]) });
+    };
+    const onExit = (code) => {
+      const tail = stderrChunks.join('').trim().slice(-400);
+      done(
+        reject,
+        new Error(`[${label}] Chrome exited before DevTools ready (code=${code})${tail ? ` (${tail})` : ''}`)
+      );
     };
     const timer = setTimeout(() => {
       const tail = stderrChunks.join('').trim().slice(-400);
@@ -264,19 +314,9 @@ function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
         new Error(`[${label}] Chrome DevTools watchdog (${watchdogMs}ms) exceeded${tail ? ` (${tail})` : ''}`)
       );
     }, watchdogMs);
-    chrome.stderr?.on('data', (chunk) => {
-      const text = chunk.toString('utf8');
-      if (stderrChunks.length < 30) stderrChunks.push(text);
-      const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/[^\s]+)/.exec(text);
-      if (match) done(resolve, { browserWsUrl: match[1], cdpPort: Number(match[2]) });
-    });
-    chrome.once('exit', (code) => {
-      const tail = stderrChunks.join('').trim().slice(-400);
-      done(
-        reject,
-        new Error(`[${label}] Chrome exited before DevTools ready (code=${code})${tail ? ` (${tail})` : ''}`)
-      );
-    });
+    timer.unref?.();
+    chrome.stderr?.on('data', onData);
+    chrome.once('exit', onExit);
   });
 }
 
@@ -310,7 +350,12 @@ export function waitForPageTarget(browserWsUrl, cdpPort, label, urlMatch, watchd
       ws.send(JSON.stringify({ id: 1, method: 'Target.setDiscoverTargets', params: { discover: true } }));
     });
     ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
+      let msg;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
       if (msg.method !== 'Target.targetCreated' && msg.method !== 'Target.targetInfoChanged') return;
       const info = msg.params?.targetInfo;
       if (info?.type === 'page' && typeof info.url === 'string' && info.url.includes(urlMatch)) {

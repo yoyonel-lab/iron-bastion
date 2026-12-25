@@ -40,47 +40,114 @@ function tryOpenSocket(url, timeoutMs) {
   });
 }
 
-function waitForSocketOpen(url, deadlineMs, proc = null) {
+const OBS_WS_READY_LOG_RE = /obs-websocket.*(?:started|listening|port)|WebSocketServer::Start/i;
+
+/**
+ * Shared event-wakeup + bounded-retry + process-exit fail-fast state machine for external OBS IPC.
+ * Immediately wakes on `subscribeWakeup`, closes/cleans late in-flight results after settlement,
+ * and queues a wakeup received mid-attempt so it re-tries immediately on failure.
+ */
+export function retryWithWakeup({
+  attempt,
+  proc = null,
+  timeoutMs = 15000,
+  fallbackMs = 200,
+  exitError = (code) => new Error(`Process exited (code=${code}) before ready`),
+  timeoutError = () => new Error(`Readiness timeout (${timeoutMs}ms)`),
+  subscribeWakeup = null,
+  onLateResult = null,
+}) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let inFlight = false;
+    let retryQueued = false;
     let retryTimer = null;
     let lastErr = null;
+    let unsubWakeup = null;
     const finish = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(retryTimer);
       clearTimeout(watchdog);
+      unsubWakeup?.();
       proc?.off('exit', onExit);
       fn(val);
     };
-    const onExit = (code) => {
-      finish(reject, new Error(`OBS exited (code=${code}) before WebSocket became reachable at ${url}`));
-    };
-    const watchdog = setTimeout(
-      () => finish(reject, lastErr || new Error(`OBS WebSocket unreachable at ${url}`)),
-      Math.max(1, deadlineMs - Date.now())
-    );
+    const onExit = (code) => finish(reject, exitError(code));
+    const watchdog = setTimeout(() => finish(reject, lastErr || timeoutError()), Math.max(1, timeoutMs));
     watchdog.unref?.();
     if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
       onExit(proc.exitCode);
       return;
     }
-    proc?.once('exit', onExit);
 
-    const attempt = () => {
+    const trigger = () => {
       if (settled) return;
-      const remaining = Math.max(250, Math.min(1500, deadlineMs - Date.now()));
-      tryOpenSocket(url, remaining).then(
-        (ws) => finish(resolve, ws),
-        (err) => {
-          if (settled) return;
-          lastErr = err;
-          retryTimer = setTimeout(attempt, 200);
-          retryTimer.unref?.();
-        }
-      );
+      if (inFlight) {
+        retryQueued = true;
+        return;
+      }
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      inFlight = true;
+      retryQueued = false;
+      Promise.resolve()
+        .then(attempt)
+        .then(
+          (res) => {
+            inFlight = false;
+            if (settled) {
+              onLateResult?.(res);
+              return;
+            }
+            finish(resolve, res);
+          },
+          (err) => {
+            inFlight = false;
+            if (settled) return;
+            lastErr = err;
+            if (retryQueued) {
+              retryQueued = false;
+              trigger();
+              return;
+            }
+            retryTimer = setTimeout(trigger, fallbackMs);
+            retryTimer.unref?.();
+          }
+        );
     };
-    attempt();
+
+    unsubWakeup = subscribeWakeup?.(trigger) || null;
+    proc?.once('exit', onExit);
+    trigger();
+  });
+}
+
+function waitForSocketOpen(url, deadlineMs, proc = null) {
+  return retryWithWakeup({
+    proc,
+    timeoutMs: Math.max(1, deadlineMs - Date.now()),
+    fallbackMs: 200,
+    exitError: (code) => new Error(`OBS exited (code=${code}) before WebSocket became reachable at ${url}`),
+    timeoutError: () => new Error(`OBS WebSocket unreachable at ${url}`),
+    attempt: () => tryOpenSocket(url, Math.max(250, Math.min(1500, deadlineMs - Date.now()))),
+    onLateResult: (ws) => {
+      try {
+        ws?.close();
+      } catch {}
+    },
+    subscribeWakeup: (wake) => {
+      if (!proc) return null;
+      const onLog = (chunk) => {
+        if (OBS_WS_READY_LOG_RE.test(chunk.toString('utf8'))) wake();
+      };
+      proc.stdout?.on('data', onLog);
+      proc.stderr?.on('data', onLog);
+      return () => {
+        proc.stdout?.off('data', onLog);
+        proc.stderr?.off('data', onLog);
+      };
+    },
   });
 }
 
@@ -96,13 +163,20 @@ function performHandshake(ws, password, timeoutMs) {
       ws.removeEventListener('close', onClose);
       fn(val);
     };
-    const timer = setTimeout(
-      () => done(reject, new Error(`OBS WS handshake timeout (${timeoutMs}ms)`)),
-      timeoutMs
-    );
+    const timer = setTimeout(() => {
+      try {
+        ws.close();
+      } catch {}
+      done(reject, new Error(`OBS WS handshake timeout (${timeoutMs}ms)`));
+    }, timeoutMs);
     const onClose = (ev) => done(reject, new Error(`OBS WS closed during handshake (code=${ev.code})`));
     const onMsg = (ev) => {
-      const msg = JSON.parse(String(ev.data));
+      let msg;
+      try {
+        msg = JSON.parse(String(ev.data));
+      } catch {
+        return;
+      }
       if (msg.op === OP_HELLO) {
         helloInfo = msg.d;
         const identify = { rpcVersion: 1, eventSubscriptions: DEFAULT_EVENT_SUBS };
@@ -129,7 +203,12 @@ function createClientHandle(ws, handshake) {
   const listeners = new Set();
 
   ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(String(ev.data));
+    let msg;
+    try {
+      msg = JSON.parse(String(ev.data));
+    } catch {
+      return;
+    }
     if (msg.op === OP_REQUEST_RESPONSE) {
       const entry = pending.get(msg.d?.requestId);
       if (!entry) return;

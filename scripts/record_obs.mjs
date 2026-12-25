@@ -42,7 +42,7 @@ import {
   sendWindowToBackground,
   spawnIsolatedObs,
 } from './lib/obs_env.mjs';
-import { connectObsWs } from './lib/obs_ws.mjs';
+import { connectObsWs, retryWithWakeup } from './lib/obs_ws.mjs';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -186,40 +186,20 @@ async function shutdownObsProcess(obsWs, obsProc) {
   await waitProcessExit(obsProc, { timeoutMs: 4000, forceSignal: 'SIGKILL' });
 }
 
+/**
+ * Waits until OBS finishes initializing its scene collection (`GetRecordStatus` succeeds):
+ * re-probes immediately on any OBS WebSocket event (`onEvent`), fails fast on `obsProc` exit,
+ * with a bounded 150ms fallback timer if OBS emits no event during init.
+ */
 function waitObsReady(obsWs, obsProc = null, timeoutMs = 15000) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let retryTimer = null;
-    let lastErr = null;
-    const finish = (fn, val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(retryTimer);
-      clearTimeout(watchdog);
-      obsProc?.off('exit', onExit);
-      fn(val);
-    };
-    const onExit = (code) => finish(reject, new Error(`OBS exited (code=${code}) before GetRecordStatus ready`));
-    const watchdog = setTimeout(
-      () => finish(reject, lastErr || new Error(`OBS did not become ready within ${timeoutMs}ms`)),
-      timeoutMs
-    );
-    watchdog.unref?.();
-    obsProc?.once('exit', onExit);
-
-    const probe = () => {
-      if (settled) return;
-      obsWs.call('GetRecordStatus').then(
-        () => finish(resolve),
-        (err) => {
-          if (settled) return;
-          lastErr = err;
-          retryTimer = setTimeout(probe, 150);
-          retryTimer.unref?.();
-        }
-      );
-    };
-    probe();
+  return retryWithWakeup({
+    proc: obsProc,
+    timeoutMs,
+    fallbackMs: 150,
+    exitError: (code) => new Error(`OBS exited (code=${code}) before GetRecordStatus ready`),
+    timeoutError: () => new Error(`OBS did not become ready within ${timeoutMs}ms`),
+    attempt: () => obsWs.call('GetRecordStatus'),
+    subscribeWakeup: (wake) => obsWs.onEvent?.(() => wake()) || null,
   });
 }
 
@@ -227,10 +207,11 @@ function runPeriodicUntilDone({ intervalMs = 500, signal = null, onTick }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let running = false;
+    let timer = null;
     const finish = (fn, val) => {
       if (settled) return;
       settled = true;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       signal?.removeEventListener('abort', onAbort);
       fn(val);
     };
@@ -240,7 +221,7 @@ function runPeriodicUntilDone({ intervalMs = 500, signal = null, onTick }) {
       return;
     }
     signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       if (settled || running) return;
       running = true;
       Promise.resolve(onTick())
@@ -708,9 +689,13 @@ async function runLiveRecording(port, opts, envCheck) {
       `[OBS:live] Recording ${opts.width}x${opts.height}@${opts.fps} (${obs.encoder}, audio=${opts.audio}, monitor=${opts.monitorAudio ? 'on' : 'off'}). Close game window or press Ctrl+C to stop.`
     );
     const startedAt = Date.now();
-    session.chrome.once('exit', () => {
+    if (session.chrome.exitCode !== null || session.chrome.signalCode !== null) {
       liveAbort.abort();
-    });
+    } else {
+      session.chrome.once('exit', () => {
+        liveAbort.abort();
+      });
+    }
 
     await runPeriodicUntilDone({
       intervalMs: 500,

@@ -6,7 +6,7 @@
  * via `-C LoadModule` (zero `a2enmod`, zero port 80, zero `root`-owned files on bind-mounts).
  */
 import { spawn } from 'node:child_process';
-import { waitServerReady } from './cdp.mjs';
+import { waitProcessExit, waitServerReady } from './cdp.mjs';
 
 export const APACHE_NONROOT_PORT = 8080;
 export const DEFAULT_PHP_APACHE_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
@@ -152,5 +152,6 @@ export async function waitApacheDockerReady({ proc = null, containerName, baseUr
     try {
       logProc.kill('SIGTERM');
     } catch {}
+    await waitProcessExit(logProc, { timeoutMs: 1000, forceSignal: 'SIGKILL' });
   }
 }

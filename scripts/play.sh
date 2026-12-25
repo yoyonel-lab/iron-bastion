@@ -7,24 +7,32 @@ PORT="${2:-8080}"
 PAGE="${3:-index.html}"
 ROOT_DIR="${4:-.}"
 
-READY_FIFO="$(mktemp -u "${TMPDIR:-/tmp}/ib-play-ready-XXXXXX.fifo")"
-mkfifo "$READY_FIFO"
+READY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ib-play-ready-XXXXXX")"
+READY_FIFO="${READY_DIR}/ready.fifo"
 SRV_PID=""
 
 cleanup() {
-  rm -f "$READY_FIFO"
-  if [[ -n "$SRV_PID" ]]; then
-    kill "$SRV_PID" 2>/dev/null || true
+  local pid="$SRV_PID"
+  SRV_PID=""
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
   fi
+  exec 3>&- 2>/dev/null || true
+  rm -rf "$READY_DIR"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
 
+mkfifo -m 0600 "$READY_FIFO"
+exec 3<>"$READY_FIFO"
+
 (
+  exec 3>&-
   ec=0
   SERVE_READY_FIFO="$READY_FIFO" "${SCRIPT_DIR}/serve.sh" "${HOST}" "${PORT}" "${ROOT_DIR}" >/dev/null 2>&1 &
   child=$!
-  trap 'kill "$child" 2>/dev/null || true' TERM INT
+  trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 143' TERM INT
   wait "$child" || ec=$?
   if [[ -p "$READY_FIFO" ]]; then
     printf 'EXIT %d\n' "$ec" > "$READY_FIFO" 2>/dev/null || true
@@ -33,8 +41,9 @@ trap 'cleanup; exit 0' INT TERM
 ) &
 SRV_PID=$!
 
-READY_MSG="$(timeout 10 head -n 1 "$READY_FIFO" || true)"
-rm -f "$READY_FIFO"
+READY_MSG="$(timeout 10 head -n 1 <&3 || true)"
+exec 3>&- 2>/dev/null || true
+rm -rf "$READY_DIR"
 if [[ "$READY_MSG" != READY* ]]; then
   echo "ERREUR: impossible de démarrer le serveur sur ${HOST}:${PORT} (port déjà occupé ?)" >&2
   exit 1

@@ -468,7 +468,7 @@ export function sendWindowToBackground(wid, restoreWid = null) {
 
 function probeWindowByClass(className) {
   const res = spawnSync('xdotool', ['search', '--onlyvisible', '--class', className], { encoding: 'utf8' });
-  if (res.status !== 0) return null;
+  if (res.status !== 0) return { found: null, hasCandidate: false };
   const ids = res.stdout
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -477,27 +477,36 @@ function probeWindowByClass(className) {
     const meta = readXpropWindowMeta(wid);
     const geom = readWindowGeometry(wid);
     if (meta && meta.title && geom && geom.width >= 320 && geom.height >= 240) {
-      return { ...meta, ...geom };
+      return { found: { ...meta, ...geom }, hasCandidate: true };
     }
   }
-  return null;
+  return { found: null, hasCandidate: ids.length > 0 };
 }
 
 /**
  * Event-driven X11 window lookup using `xprop -root -spy _NET_CLIENT_LIST`
- * (zero blind sleep polling; reacts immediately when the WM maps a window).
+ * (zero blind sleep polling; reacts immediately when the WM maps a window, with a bounded
+ * re-probe only if a matching window ID exists while `_NET_WM_NAME`/geometry finishes settling).
  */
 export async function findWindowByClass(className, timeoutMs = 15000, { proc = null } = {}) {
   const immediate = probeWindowByClass(className);
-  if (immediate) return immediate;
+  if (immediate.found) return immediate.found;
+  if (proc && (proc.exitCode !== null || proc.signalCode !== null)) {
+    throw new Error(`Process exited (code=${proc.exitCode}) before X11 window '${className}' appeared`);
+  }
 
   return new Promise((resolve, reject) => {
     const spy = spawn('xprop', ['-root', '-spy', '_NET_CLIENT_LIST'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let settled = false;
+    let settleTimer = null;
     const finish = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(settleTimer);
+      spy.stdout?.off('data', check);
+      spy.off('exit', onSpyExit);
+      spy.off('error', onSpyError);
       proc?.off('exit', onProcExit);
       try {
         spy.kill('SIGTERM');
@@ -505,18 +514,33 @@ export async function findWindowByClass(className, timeoutMs = 15000, { proc = n
       fn(val);
     };
     const check = () => {
-      const found = probeWindowByClass(className);
-      if (found) finish(resolve, found);
+      if (settled) return;
+      const { found, hasCandidate } = probeWindowByClass(className);
+      if (found) {
+        finish(resolve, found);
+        return;
+      }
+      if (hasCandidate && !settleTimer) {
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          check();
+        }, 100);
+        settleTimer.unref?.();
+      }
     };
     const onProcExit = (code) =>
       finish(reject, new Error(`Process exited (code=${code}) before X11 window '${className}' appeared`));
+    const onSpyExit = (code) =>
+      finish(reject, new Error(`xprop spy exited prematurely (code=${code}) while waiting for '${className}'`));
+    const onSpyError = (err) => finish(reject, new Error(`xprop spy failed for '${className}': ${err.message}`));
     const timer = setTimeout(
       () => finish(reject, new Error(`X11 window matching class '${className}' not found within ${timeoutMs}ms`)),
       timeoutMs
     );
     timer.unref?.();
     spy.stdout?.on('data', check);
-    spy.once('error', (err) => finish(reject, new Error(`xprop spy failed for '${className}': ${err.message}`)));
+    spy.once('exit', onSpyExit);
+    spy.once('error', onSpyError);
     proc?.once('exit', onProcExit);
     check();
   });

@@ -73,9 +73,6 @@ async function startVitepressServer(args, basePrefix) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, DOCS_BASE: basePrefix, FORCE_COLOR: '0', NO_COLOR: '1' },
   });
-  let logs = '';
-  srv.stdout.on('data', (d) => (logs = (logs + d.toString()).slice(-2000)));
-  srv.stderr.on('data', (d) => (logs = (logs + d.toString()).slice(-2000)));
   const baseUrl = `http://127.0.0.1:${port}${basePrefix}`;
   try {
     await waitServerReady({
@@ -85,7 +82,6 @@ async function startVitepressServer(args, basePrefix) {
       url: `${baseUrl}${DOC_CHECKS[0].path}`,
       timeoutMs: 30000,
       label: `vitepress ${args[0]}`,
-      getLogs: () => logs,
     });
   } catch (err) {
     srv.kill('SIGKILL');
@@ -215,10 +211,17 @@ async function runSuiteInSession(mode, baseUrl) {
 }
 
 async function main() {
-  const [devSrv, prevSrv] = await Promise.all([
+  const results = await Promise.allSettled([
     startVitepressServer(['dev', 'docs'], '/'),
     startVitepressServer(['preview', 'docs', '--base', '/iron-bastion/docs/'], '/iron-bastion/docs/'),
   ]);
+  const started = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) {
+    for (const srv of started) srv.stop();
+    throw failed.reason;
+  }
+  const [devSrv, prevSrv] = started;
   try {
     const suites = await Promise.all([
       runSuiteInSession('dev', devSrv.baseUrl),
