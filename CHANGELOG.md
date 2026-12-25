@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.45.0] - 2026-12-25
+
+### Features
+
+- **studio**: Phase 1.6 — 1-Click 31-Entity WebGL2 Workbench, Blender Switch & Ctrl+S Auto-Push (#252) (#255) (`c764811`)
+- **scripts**: eliminate blind sleeps in Lot 2A CDP/E2E suites (#245) (#254) (`4b37bfe`)
 ## [0.44.1] - 2026-12-25
 
 ### Refactoring
