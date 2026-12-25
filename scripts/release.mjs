@@ -249,7 +249,7 @@ export function runReleaseCli(
   prependChangelog(repoRoot, section);
   logger.log(`\nUpdated package.json -> ${nextVersion} and CHANGELOG.md.`);
   logger.log('Review changes, then run manually after validation:');
-  logger.log('  git add package.json CHANGELOG.md');
+  logger.log('  git add package.json CHANGELOG.md docs/public/data/coherence-history.bin');
   logger.log(`  git commit -m "chore(release): v${nextVersion}"`);
   logger.log(`  git tag -a v${nextVersion} -m "Release v${nextVersion}"`);
   logger.log('  git push --follow-tags');
