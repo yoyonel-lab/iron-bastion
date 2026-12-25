@@ -90,8 +90,8 @@ class StudioLiveClient:
                 return False
 
         hello_payload = {
-            "clientVersion": "phase2",
-            "capabilities": ["camera.sync", "ping", "mesh.reload", "level.patch"],
+            "clientVersion": "phase1.6",
+            "capabilities": ["camera.sync", "ping", "mesh.reload", "material.patch", "level.patch", "studio.open_entity"],
         }
         if self.token:
             hello_payload["token"] = self.token

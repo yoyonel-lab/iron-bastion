@@ -332,7 +332,7 @@ function createJungleBatches(lodSys, mats, counts) {
   const withRefl = (tpl, cap, refl) =>
     Object.assign(lodSys.registerInstancedGroup(tpl, Math.max(1, cap)), { reflectionTemplateGroup: refl });
   const c = (k) => Math.max(1, counts[k] || 0);
-  return {
+  const batches = {
     inner_0: withRefl(
       createJungleBank(mats, 0, false),
       c('inner_0'),
@@ -389,6 +389,10 @@ function createJungleBatches(lodSys, mats, counts) {
     ),
     arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), c('junglearch')),
   };
+  for (const [k, b] of Object.entries(batches)) {
+    if (b) b.batchKind = k;
+  }
+  return batches;
 }
 
 function resolveWaterfallMaterials(gpuManager) {

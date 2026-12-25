@@ -154,12 +154,26 @@ function collectEnemyTargets(api, enemyKind, prefix, pushTarget) {
   }
 }
 
+/**
+ * Returns `true` when an instanced scenery LOD batch matches `sceneryKind`
+ * (via explicit `batchKind` tag or any registered slot, including `'lily'` ↔ `'lilies'`).
+ * @param {any} batch
+ * @param {string} sceneryKind
+ * @returns {boolean}
+ */
+export function batchMatchesSceneryKind(batch, sceneryKind) {
+  if (!batch) return false;
+  const alt = sceneryKind === 'lily' ? 'lilies' : null;
+  if (batch.batchKind === sceneryKind || (alt && batch.batchKind === alt)) return true;
+  return Boolean(batch.slots?.some((s) => s?.kind === sceneryKind || (alt && s?.kind === alt)));
+}
+
 function collectInstancedSceneryBatches(sceneryList, sceneryKind, prefix, pushTarget) {
-  const batches = sceneryList?.lodSys?.batches;
+  const batches = sceneryList?.shadowBatches || sceneryList?.lodSys?.batches;
   if (!Array.isArray(batches)) return false;
   let foundInstanced = false;
   for (const batch of batches) {
-    if (!batch?.slots?.some((s) => s?.kind === sceneryKind)) continue;
+    if (!batchMatchesSceneryKind(batch, sceneryKind)) continue;
     if (batch.mode === 'instanced') foundInstanced = true;
     const parts = batch.parts || [];
     for (let i = 0; i < parts.length; i++) {

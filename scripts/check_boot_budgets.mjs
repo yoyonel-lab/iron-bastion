@@ -50,6 +50,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/replaySession.js',
     'src/app/sessionTelemetry.js',
     'src/app/studioLiveBridge.js',
+    'src/app/studioWorkbench.js',
     'src/entities/meshOverrideLoader.js',
     'src/entities/prodMeshOverride.js',
     'src/entities/customPropSpawner.js',
@@ -191,6 +192,9 @@ function checkDynamicChunks(byName, failures) {
   }
   if (byName.has('studioLiveBridge')) {
     failures.push("dev-only chunk 'studioLiveBridge' leaked into production dist bundle");
+  }
+  if (byName.has('studioWorkbench')) {
+    failures.push("dev-only chunk 'studioWorkbench' leaked into production dist bundle");
   }
   const prodOverridesActive = hasPublishedProdMeshOverrides();
   const customPropsActive = hasRegisteredCustomProps();

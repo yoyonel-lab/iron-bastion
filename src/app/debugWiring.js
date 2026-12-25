@@ -74,6 +74,7 @@ export function createDebugApiMounter(b) {
     return { createDebugApi, replayRecorder, realTelemetry, realReplayCloud };
   };
   let studioBridgeRef = null;
+  let studioWorkbenchRef = null;
   const mountSync = (deps) => {
     if (deps) {
       const { createDebugApi, replayRecorder, realTelemetry, realReplayCloud } = deps;
@@ -96,6 +97,7 @@ export function createDebugApiMounter(b) {
         getGiInspectorPanel: () => d.refs.giInspectorPanel,
         getSt4dDebug: () => d.refs.st4d,
         getStudioBridge: () => studioBridgeRef,
+        getStudioWorkbench: () => studioWorkbenchRef,
         auditVram: () => d.auditVram(),
         ensureVramAudit: () => d.ensureVramAudit(),
         ensureShadowTools: () => d.ensureShadowTools(),
@@ -123,9 +125,21 @@ export function createDebugApiMounter(b) {
             studioBridgeRef = createStudioLiveBridge({
               api: /** @type {any} */ (window).__IRON_BASTION__,
               urlParams: b.urlParams,
+              onPatch: (msg) => studioWorkbenchRef?.handleBridgeMessage?.(msg),
             });
           })
           .catch((err) => console.warn('[studio] Live bridge failed to load:', err?.message || err));
+        if (b.urlParams?.get('workbench') === '1') {
+          b.splash?.dismissImmediate?.();
+          import('./studioWorkbench.js')
+            .then(({ createStudioWorkbench }) => {
+              studioWorkbenchRef = createStudioWorkbench({
+                api: /** @type {any} */ (window).__IRON_BASTION__,
+                urlParams: b.urlParams,
+              });
+            })
+            .catch((err) => console.warn('[studio] Workbench failed to load:', err?.message || err));
+        }
       }
     }
     b.splash.mark('apiReadyMs');

@@ -255,6 +255,11 @@ export default [
               message:
                 'src/app/studioLiveBridge.js is dev-only and may only be lazily imported by src/app/debugWiring.js (stubbed noop in prod).',
             },
+            {
+              group: ['*studioWorkbench*'],
+              message:
+                'src/app/studioWorkbench.js is dev-only and may only be lazily imported by src/app/debugWiring.js (stubbed noop in prod).',
+            },
           ],
         },
       ],

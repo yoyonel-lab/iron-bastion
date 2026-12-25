@@ -81,6 +81,7 @@ const LAZY_GETTERS = [
   ['giInspectorPanel', 'getGiInspectorPanel'],
   ['st4dDebug', 'getSt4dDebug'],
   ['studioBridge', 'getStudioBridge'],
+  ['studioWorkbench', 'getStudioWorkbench'],
 ];
 const CTL_FWDS = [
   ['togglePause', 'togglePause'],

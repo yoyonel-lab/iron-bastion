@@ -1,4 +1,5 @@
 import math
+import os
 import traceback
 
 import bpy
@@ -10,16 +11,62 @@ from .live_client import StudioLiveClient
 _live_client = None
 _last_pushed_pose = None
 _last_timer_error = None
+_auto_connect_attempted = False
+
+
+def _env_bridge_config():
+    host = os.environ.get("IB_STUDIO_HOST", "").strip() or "127.0.0.1"
+    raw_port = os.environ.get("IB_STUDIO_PORT") or os.environ.get("STUDIO_BRIDGE_PORT") or ""
+    try:
+        port = int(raw_port)
+    except ValueError:
+        port = 4174
+    if not (1024 <= port <= 65535):
+        port = 4174
+    token = os.environ.get("IB_STUDIO_TOKEN") or os.environ.get("STUDIO_BRIDGE_TOKEN") or ""
+    return host, port, token
 
 
 def get_client():
     global _live_client
     if _live_client is None:
         scene = getattr(bpy.context, "scene", None)
-        host = getattr(scene, "ib_bridge_host", "127.0.0.1") if scene else "127.0.0.1"
-        port = getattr(scene, "ib_bridge_port", 4174) if scene else 4174
-        _live_client = StudioLiveClient(host, port)
+        env_host, env_port, env_token = _env_bridge_config()
+        host = getattr(scene, "ib_bridge_host", env_host) if scene else env_host
+        port = getattr(scene, "ib_bridge_port", env_port) if scene else env_port
+        _live_client = StudioLiveClient(host, port, token=env_token)
     return _live_client
+
+
+def maybe_auto_connect(force=False):
+    """Auto-connect to the local Studio bridge when `IB_STUDIO_AUTO_CONNECT=1` is set."""
+    global _auto_connect_attempted
+    if os.environ.get("IB_STUDIO_AUTO_CONNECT") != "1":
+        return False
+    if _auto_connect_attempted and not force:
+        return get_client().is_connected()
+    _auto_connect_attempted = True
+    host, port, token = _env_bridge_config()
+    scene = getattr(bpy.context, "scene", None)
+    if scene is not None:
+        if hasattr(scene, "ib_bridge_host"):
+            scene.ib_bridge_host = host
+        if hasattr(scene, "ib_bridge_port"):
+            scene.ib_bridge_port = port
+        if hasattr(scene, "ib_asset_auto_push_on_save"):
+            scene.ib_asset_auto_push_on_save = True
+        repo_root = os.environ.get("IB_ROOT", "").strip()
+        if repo_root and hasattr(scene, "ib_asset_repo_root"):
+            scene.ib_asset_repo_root = repo_root
+        ops_assets.capture_session_state(scene)
+    client = get_client()
+    client.host = host
+    client.port = port
+    if token:
+        client.token = token
+    if client.is_connected():
+        return True
+    return client.connect()
 
 
 class IB_OT_Connect(bpy.types.Operator):
@@ -147,6 +194,24 @@ def _is_vec3(v):
     )
 
 
+def _handle_open_entity_msg(client, msg, payload):
+    eid = str(payload.get("entityId", "")).strip()
+    force = bool(payload.get("force", False))
+    ok, detail = ops_assets.load_entity_blend_in_window(bpy.context, eid, force=force)
+    if ok:
+        client.send_message(
+            "ack",
+            {"action": "studio.open_entity", "entityId": eid, "switched": True},
+            msg_id=msg.get("id"),
+        )
+    else:
+        client.send_message(
+            "error",
+            {"code": "open_entity_blocked", "entityId": eid, "reason": detail},
+            msg_id=msg.get("id"),
+        )
+
+
 def _timer_pump():
     global _last_pushed_pose, _last_timer_error
     interval = 0.033
@@ -155,11 +220,18 @@ def _timer_pump():
         if scene and hasattr(scene, "ib_sync_interval_s"):
             interval = max(0.016, min(2.0, float(scene.ib_sync_interval_s)))
 
+        if not _auto_connect_attempted and os.environ.get("IB_STUDIO_AUTO_CONNECT") == "1":
+            maybe_auto_connect()
+
         client = get_client()
         if client.is_connected():
             for msg in client.poll_incoming():
                 m_type = msg.get("type")
                 payload = msg.get("payload") or {}
+                if m_type == "studio.open_entity" and msg.get("role") != "blender":
+                    _handle_open_entity_msg(client, msg, payload)
+                    scene = getattr(bpy.context, "scene", None)
+                    break
                 if m_type == "camera.sync" and msg.get("role") != "blender":
                     pos, target = payload.get("pos"), payload.get("target")
                     if _is_vec3(pos) and _is_vec3(target):
@@ -242,8 +314,9 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_level.CLASSES:
         bpy.utils.register_class(cls)
-    bpy.types.Scene.ib_bridge_host = StringProperty(default="127.0.0.1", name="Host")
-    bpy.types.Scene.ib_bridge_port = IntProperty(default=4174, min=1024, max=65535, name="Port")
+    env_host, env_port, _ = _env_bridge_config()
+    bpy.types.Scene.ib_bridge_host = StringProperty(default=env_host, name="Host")
+    bpy.types.Scene.ib_bridge_port = IntProperty(default=env_port, min=1024, max=65535, name="Port")
     bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False, name="Auto-Sync Camera")
     bpy.types.Scene.ib_sync_interval_s = FloatProperty(default=0.033, min=0.016, max=2.0, name="Sync Interval (s)")
     ops_assets.register_props()
@@ -251,12 +324,13 @@ def register():
     ops_hitboxes.register_props()
     ops_level.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
-        bpy.app.timers.register(_timer_pump, first_interval=0.1)
+        bpy.app.timers.register(_timer_pump, first_interval=0.1, persistent=True)
 
 
 def unregister():
-    global _last_timer_error
+    global _last_timer_error, _auto_connect_attempted
     _last_timer_error = None
+    _auto_connect_attempted = False
     if bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.unregister(_timer_pump)
     global _live_client, _last_pushed_pose
