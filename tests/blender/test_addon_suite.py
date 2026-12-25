@@ -244,6 +244,15 @@ class TestAddonSuite(unittest.TestCase):
             port = server.port
         try:
             client = StudioLiveClient(host="127.0.0.1", port=port)
+            pong_ev = threading.Event()
+            orig_enqueue = client._enqueue_incoming
+
+            def _on_incoming(msg):
+                orig_enqueue(msg)
+                if msg.get("type") == "pong":
+                    pong_ev.set()
+
+            client._enqueue_incoming = _on_incoming
             self.assertTrue(client.connect(timeout=2.0))
             self.assertTrue(client.ping(seq=7))
             self.assertTrue(
@@ -252,14 +261,8 @@ class TestAddonSuite(unittest.TestCase):
                     {"pos": [1.0, 8.0, 14.0], "target": [0.0, 6.0, -40.0], "focalMm": 24.0, "space": "three", "source": "blender"},
                 )
             )
-            deadline = time.time() + 2.0
-            got_pong = False
-            while time.time() < deadline and not got_pong:
-                for m in client.poll_incoming():
-                    if m.get("type") == "pong":
-                        got_pong = True
-                time.sleep(0.02)
-            self.assertTrue(got_pong, "Expected PONG reply")
+            self.assertTrue(pong_ev.wait(timeout=2.0), "Expected PONG reply")
+            self.assertTrue(any(m.get("type") == "pong" for m in client.poll_incoming()))
             thread_ref = client.recv_thread
             client.disconnect()
             self.assertFalse(client.is_connected())
@@ -285,8 +288,17 @@ class TestAddonSuite(unittest.TestCase):
                     "payload": {"pos": [float(i), 0.0, 0.0], "target": [0.0, 0.0, -10.0]}
                 })
             # Also send ping to trigger fragmented pong from mock server
+            pong_ev = threading.Event()
+            orig_enqueue = client._enqueue_incoming
+
+            def _on_incoming(msg):
+                orig_enqueue(msg)
+                if msg.get("type") == "pong":
+                    pong_ev.set()
+
+            client._enqueue_incoming = _on_incoming
             client.ping(seq=1)
-            time.sleep(0.2)
+            self.assertTrue(pong_ev.wait(timeout=2.0), "Expected reassembled fragmented PONG")
             incoming = client.poll_incoming()
             sync_items = [m for m in incoming if m.get("type") == "camera.sync"]
             pong_items = [m for m in incoming if m.get("type") == "pong"]
@@ -303,7 +315,8 @@ class TestAddonSuite(unittest.TestCase):
         try:
             client = StudioLiveClient(host="127.0.0.1", port=server.port)
             self.assertTrue(client.connect(timeout=2.0))
-            time.sleep(0.2)
+            if client.recv_thread:
+                client.recv_thread.join(timeout=2.0)
             self.assertFalse(client.is_connected())
             client.disconnect()
         finally:

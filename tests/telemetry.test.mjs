@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 import {
@@ -538,7 +539,7 @@ test('createSessionTelemetry records gameplay lifecycle, flushes beacons, handle
   tel.dispose();
 });
 
-test('createSessionTelemetry fires delayed boot_ready timer and handles no-transport fallback', async () => {
+test('createSessionTelemetry fires delayed boot_ready timer and handles no-transport fallback', async (t) => {
   const env = makeEnv({ coarse: false });
   const state = { fsm: createFsmState(), attractMode: true, started: false, level: 1, score: 0 };
   const settings = { ...defaultSettings, telemetry: true };
@@ -555,8 +556,14 @@ test('createSessionTelemetry fires delayed boot_ready timer and handles no-trans
     perf: env.perf,
     fetchFn: null,
   });
-  tel.noteBootReady();
-  await new Promise((r) => setTimeout(r, 25));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    tel.noteBootReady();
+    t.mock.timers.tick(25);
+    await flushMicrotasks();
+  } finally {
+    t.mock.timers.reset();
+  }
   assert.equal(tel.getBeaconsSent(), 1);
   assert.equal(tel.buildPayload('no_audio').audio, null);
 

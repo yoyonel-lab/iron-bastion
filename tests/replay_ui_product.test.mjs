@@ -1,3 +1,4 @@
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -186,7 +187,7 @@ test('hasSavedLocalReplay & replayFileIo handle normal, empty, and error paths s
 
   input.files = [{ name: 'test.ibr2', arrayBuffer: async () => new Uint8Array([9, 8, 7]).buffer }];
   input.trigger('change');
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.deepEqual(received, { len: 3, name: 'test.ibr2' });
 
   input.files = [
@@ -198,7 +199,7 @@ test('hasSavedLocalReplay & replayFileIo handle normal, empty, and error paths s
     },
   ];
   input.trigger('change');
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(errCount, 1);
   unbind();
   assert.equal(typeof bindReplayFileInput(null), 'function');
@@ -308,14 +309,14 @@ test('VLC replayBar: SVG icons, Prev/Next sector, Stop/Exit, Speaker mute/unmute
   // Export/Import error feedback notice
   failExport = true;
   doc.getElementById('replay-btn-export').click();
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(badge.textContent, 'Export failed');
 
   failImport = true;
   const fileIn = doc.getElementById('replay-file-import');
   fileIn.files = [{ name: 'corrupt.ibr2', arrayBuffer: async () => new Uint8Array([0, 0]).buffer }];
   fileIn.trigger('change');
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(badge.textContent, 'Invalid .ibr2 file');
 
   // Stop & Exit button
@@ -427,7 +428,7 @@ test('Start/End screens, menuNav, uiShell, and appController wire product replay
     const fileIn = doc.getElementById('input-import-replay');
     fileIn.files = [{ name: 'run.ibr2', arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5]).buffer }];
     fileIn.trigger('change');
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
 
     commandBus.dispatch(CMD.REPLAY_EXIT);
     app.returnToMissionSelect();

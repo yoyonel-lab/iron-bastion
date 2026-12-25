@@ -1,3 +1,4 @@
+import { flushMicrotasks, createDeferred } from './helpers/asyncWait.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -637,7 +638,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   assert.equal(modal.isOpen(), true);
   assert.equal(overlay.classList.contains('active'), true);
 
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(flushCalls, 1, 'Pending outbox must flush transparently when opening modal');
   assert.equal(listEl.children.length, 3);
   assert.match(statusChip.textContent, /CLOUD · 2 \/ 20 · 1 QUEUED/);
@@ -651,7 +652,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   assert.deepEqual(downloaded, ['abcdef0123456789abcdef01']);
 
   rowButtons[2].click();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.deepEqual(deleted, ['abcdef0123456789abcdef01']);
   assert.equal(listEl.children.length, 2, 'Deleted row must disappear from player list');
 
@@ -701,7 +702,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   assert.equal(modal.navigateGamepad(1, 0), true);
   assert.equal(doc.activeElement, secondRowBtns[2], 'Right moves from Download to Delete');
   assert.equal(modal.activateGamepad(), true);
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(deleted.at(-1), 'abcdef0123456789abcdef02');
   assert.equal(doc.activeElement, listEl.children[0].querySelectorAll('button')[0], 'Focus recovers after delete');
   assert.equal(modal.backGamepad(), true);
@@ -713,7 +714,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   // Reopen & verify Escape closes modal & restores focus to triggerBtn
   triggerBtn.focus();
   modal.open();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(modal.handleKeydown({ code: 'Escape', preventDefault: () => {} }), true);
   assert.equal(modal.isOpen(), false);
   assert.equal(doc.activeElement, triggerBtn);
@@ -721,7 +722,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   // Offline empty state
   serverPayload = { ok: false, offline: true, total: 0, pending: [], replays: [] };
   modal.open();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(statusChip.textContent, 'OFFLINE');
   assert.equal(emptyEl.classList.contains('is-hidden'), false);
   assert.match(emptyEl.textContent, /offline/i);
@@ -898,7 +899,7 @@ test('End-of-run main-thread A/B microbenchmark: deferred snapshot+upload vs syn
   );
 });
 
-test('replayCloud edge cases: network throws, corrupt outbox, quota eviction, disabled/empty guards & boot flush', async () => {
+test('replayCloud edge cases: network throws, corrupt outbox, quota eviction, disabled/empty guards & boot flush', async (t) => {
   // Corrupt outbox JSON & invalid base64 item
   const storage = makeStorage({
     [REPLAY_OUTBOX_STORAGE_KEY]: '{not-json',
@@ -964,8 +965,14 @@ test('replayCloud edge cases: network throws, corrupt outbox, quota eviction, di
   assert.equal(flush429.remaining, 2);
 
   // Boot ready timer fires flushOutbox cleanly
-  cloud.noteBootReady();
-  await new Promise((r) => setTimeout(r, 15));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    cloud.noteBootReady();
+    t.mock.timers.tick(20);
+    await flushMicrotasks();
+  } finally {
+    t.mock.timers.reset();
+  }
 
   // Schedule via requestIdleCallback then dispose before callback fires
   const schedP = cloud.scheduleRunUpload({ recording: rec, runId: 'run_disposed_01' });
@@ -1018,14 +1025,14 @@ test('createReplayHistoryModal covers cloud-off, server error, empty ok, refresh
 
   // Cloud disabled state
   modal.open();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(statusChip.textContent, 'CLOUD OFF');
   assert.match(emptyEl.textContent, /disabled/i);
 
   // Enabled + empty ok
   cloudOn = true;
   refreshBtn.click();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(statusChip.textContent, 'CLOUD · 0 / 20');
   assert.match(emptyEl.textContent, /No cloud replays saved yet/i);
 
@@ -1083,7 +1090,7 @@ test('createReplayHistoryModal covers cloud-off, server error, empty ok, refresh
     }),
   });
   modal2.open();
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.equal(modal2.handleKeydown({ code: 'ArrowUp', preventDefault: () => {} }), true);
   assert.equal(modal2.handleKeydown({ code: 'Tab', shiftKey: false, preventDefault: () => {} }), true);
   list2.children[0].querySelectorAll('button')[0].click();
@@ -1236,7 +1243,7 @@ test('My Replays modal transparently auto-syncs local replay when cloud is onlin
 
   // Clicking Delete removes from player view
   rowButtons[2].click();
-  await new Promise((r) => setTimeout(r, 20));
+  await flushMicrotasks();
   assert.equal(deleted?.id, 'abcdef0123456789abcdef01');
   assert.equal(listEl.children.length, 0);
   assert.equal(statusEl.textContent, 'CLOUD · 0 / 20');
@@ -1636,6 +1643,7 @@ test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid
   let seenInOutboxDuringPost = false;
   let releasePost = null;
   let postCount = 0;
+  const postStarted = createDeferred();
   const inflightCloud = createReplayCloudClient({
     settings: { replayCloud: true },
     win,
@@ -1647,6 +1655,7 @@ test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid
       seenInOutboxDuringPost = stored.some((it) => it.runId === init.body.get('run_id'));
       await new Promise((resolve) => {
         releasePost = resolve;
+        postStarted.resolve();
       });
       return {
         ok: true,
@@ -1658,7 +1667,7 @@ test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid
 
   const rec = makeFakeRecording({ ticks: 120 });
   const uploadP = inflightCloud.uploadNow({ recording: rec, runId: 'run_wal_post_01' });
-  while (!releasePost) await new Promise((r) => setTimeout(r, 5));
+  await postStarted.promise;
   assert.equal(seenInOutboxDuringPost, true, 'Outbox must contain write-ahead entry BEFORE HTTP POST settles');
 
   // Concurrent flushOutbox while POST is in-flight must NOT double-POST the same runId

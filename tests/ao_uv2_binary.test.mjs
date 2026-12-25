@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -123,7 +124,7 @@ test('loadPrecomputedAoUv2 uses window.__AO_UV2_PROMISE__, fetchImpl fallback, a
   const timedOut = await loadPrecomputedAoUv2('slow.bin', slowFetch, { timeoutMs: 15 });
   assert.equal(timedOut, null);
   resolveSlow();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(getPrecomputedAoUv2('demo')?.ppm, 8);
   clearPrecomputedAoUv2Map();
 });

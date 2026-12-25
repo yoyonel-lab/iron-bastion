@@ -229,7 +229,7 @@ test('SoundEngine C2: steal-oldest voice policy, devicechange listener, and MOBI
   }
 });
 
-test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buses lazily, and defers convolver buffer safely', async () => {
+test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buses lazily, and defers convolver buffer safely', async (t) => {
   createDomMock();
   globalThis.window.AudioContext = createAudioContextMock();
   const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
@@ -238,23 +238,28 @@ test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buse
   assert.ok(sfx._prebaked?.noise instanceof Float32Array);
   assert.equal(sfx._prebaked.irChannels?.length, 2);
 
-  sfx.init();
-  assert.equal(sfx.phase1State._busesReady, true);
-  assert.equal(sfx.level2State._busesReady, undefined);
-  assert.equal(sfx.convolverConnected, true);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    sfx.init();
+    assert.equal(sfx.phase1State._busesReady, true);
+    assert.equal(sfx.level2State._busesReady, undefined);
+    assert.equal(sfx.convolverConnected, true);
 
-  // Lazy score loading + lazy bus creation triggers on sector 2 switch
-  assert.equal(sfx._level2ScoresLoaded, false);
-  sfx.updateBGM(true, false, 2);
-  await sfx.ensureLevel2Scores();
-  assert.equal(sfx._level2ScoresLoaded, true);
-  assert.ok(sfx.level2State.score.tracks.length > 0);
-  sfx.updateBGM(true, false, 2);
-  assert.equal(sfx.level2State._busesReady, true);
+    // Lazy score loading + lazy bus creation triggers on sector 2 switch
+    assert.equal(sfx._level2ScoresLoaded, false);
+    sfx.updateBGM(true, false, 2);
+    await sfx.ensureLevel2Scores();
+    assert.equal(sfx._level2ScoresLoaded, true);
+    assert.ok(sfx.level2State.score.tracks.length > 0);
+    sfx.updateBGM(true, false, 2);
+    assert.equal(sfx.level2State._busesReady, true);
 
-  // Deferred convolver IR buffer attaches asynchronously after init()
-  await new Promise((r) => setTimeout(r, 30));
-  assert.ok(sfx.convolver.buffer !== null);
+    // Deferred convolver IR buffer attaches asynchronously after init()
+    t.mock.timers.tick(50);
+    assert.ok(sfx.convolver.buffer !== null);
+  } finally {
+    t.mock.timers.reset();
+  }
 
   // Teardown cancels pending timer safely without throwing
   sfx._teardownContext();

@@ -66,7 +66,7 @@ function makeInstrumentedAudioContext({ sampleRate = 48000 } = {}) {
   };
 }
 
-test('Audio Budget Lock #1: _prebaked Float32Arrays are freed post-init (MOBILE, HIGH, and 44.1kHz SR mismatch) & PCM budgets respected', async () => {
+test('Audio Budget Lock #1: _prebaked Float32Arrays are freed post-init (MOBILE, HIGH, and 44.1kHz SR mismatch) & PCM budgets respected', async (t) => {
   createDomMock();
   globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
 
@@ -96,9 +96,14 @@ test('Audio Budget Lock #1: _prebaked Float32Arrays are freed post-init (MOBILE,
   desk.prewarmBuffers(48000);
   const preDesk = desk.getStats().prebakedBytes;
   assert.ok(preDesk > 1_000_000 && preDesk <= 1_200_000, `Desktop prebaked expected ~1.03 MiB, got ${preDesk}`);
-  desk.init();
-  assert.ok(desk.getStats().prebakedBytes < preDesk, 'Noise/percussion prebaked freed at init');
-  await new Promise((r) => setTimeout(r, 35));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    desk.init();
+    assert.ok(desk.getStats().prebakedBytes < preDesk, 'Noise/percussion prebaked freed at init');
+    t.mock.timers.tick(50);
+  } finally {
+    t.mock.timers.reset();
+  }
   const deskStats = desk.getStats();
   assert.equal(deskStats.prebakedBytes, 0, 'Desktop _prebaked must be 0 after reverb IR attach');
   assert.ok(deskStats.pcmBufferBytes > 1_000_000 && deskStats.pcmBufferBytes <= 1_200_000);
@@ -507,7 +512,7 @@ test('Audio Budget Lock #6: Gecko/Floorp explicit BiquadFilterNode channels, bal
   sfx.dispose();
 });
 
-test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and safely tolerates mid-flight init()', async () => {
+test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and safely tolerates mid-flight init()', async (t) => {
   const desk = new SoundEngine({ preset: 'HIGH', audioMode: 'FULL', muted: false });
   const completed = await desk.prewarmBuffersAsync(48000, { yieldMs: 0, irChunkSamples: 8192 });
   assert.equal(completed, true);
@@ -517,12 +522,18 @@ test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and sa
   desk.dispose();
 
   const race = new SoundEngine({ preset: 'HIGH', audioMode: 'FULL', muted: false });
-  const pending = race.prewarmBuffersAsync(48000, { yieldMs: 10, irChunkSamples: 8192 });
-  await new Promise((r) => setTimeout(r, 1));
-  createDomMock();
-  globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
-  race.init();
-  const res = await pending;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let res;
+  try {
+    const pending = race.prewarmBuffersAsync(48000, { yieldMs: 10, irChunkSamples: 8192 });
+    createDomMock();
+    globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
+    race.init();
+    t.mock.timers.tick(15);
+    res = await pending;
+  } finally {
+    t.mock.timers.reset();
+  }
   assert.equal(res, false, 'prewarmBuffersAsync must abort once AudioContext is created');
   assert.ok(race.noiseBuffer && race.crackleBuffer && race.snareMainBuf && race.snareGhostBuf);
   assert.equal(race.laserPlasmaBufs?.length, 3);
@@ -530,7 +541,7 @@ test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and sa
   race.dispose();
 });
 
-test('Lot P2 Audio: A4 prebaked laser buffers (0 osc/bolt), A3 priority BGM voice stealing, A6 saturation stealing & A11 idle engine stop/resume', async () => {
+test('Lot P2 Audio: A4 prebaked laser buffers (0 osc/bolt), A3 priority BGM voice stealing, A6 saturation stealing & A11 idle engine stop/resume', async (t) => {
   createDomMock();
   globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
   const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH', audioMaxVoices: 10 });
@@ -594,8 +605,13 @@ test('Lot P2 Audio: A4 prebaked laser buffers (0 osc/bolt), A3 priority BGM voic
   // A11: silenceEngine() stops DSP sources after idle delay; paused setThrust keeps stopped; active setThrust resumes cleanly
   assert.equal(sfx.getStats().engineGraphActive, true);
   sfx.ctx.currentTime = 10.0;
-  sfx.silenceEngine();
-  await new Promise((r) => setTimeout(r, 420));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    sfx.silenceEngine();
+    t.mock.timers.tick(500);
+  } finally {
+    t.mock.timers.reset();
+  }
   assert.equal(sfx.getStats().engineGraphActive, false, 'A11 must stop engine DSP sources after idle silence');
   assert.equal(sfx.engineOsc, null);
   assert.equal(sfx.jetNoiseSrc, null);

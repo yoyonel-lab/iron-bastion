@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDeferred } from './helpers/asyncWait.mjs';
 import * as THREE from 'three';
 
 import {
@@ -214,10 +215,8 @@ describe('proceduralTexturePrebake & Specs Unit Tests', () => {
     assert.equal(winW1.__PROC_TEX_W1_PROMISE__, undefined);
 
     clearPrebakedProceduralTextureCache();
-    const slowFetch = async () =>
-      new Promise((resolve) =>
-        setTimeout(() => resolve({ ok: true, arrayBuffer: async () => w1Pack.buffer }), 120)
-      );
+    const slowDeferred = createDeferred();
+    const slowFetch = async () => slowDeferred.promise;
     const resTimeout = await loadPrebakedProceduralTextures({
       size: 256,
       wave: 1,
