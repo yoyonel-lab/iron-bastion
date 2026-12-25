@@ -50,7 +50,12 @@ import {
 } from '../src/entities/jungleScenery.js';
 import { resolveEntityMeshTargetName } from '../src/entities/meshOverrideLoader.js';
 import { createGRing, createOffshoreOilRig, createRadarBastion, createSeaStack } from '../src/entities/scenery.js';
-import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
+import {
+  createMaterialLibrary,
+  createNullTextures,
+  getMatKeysByPack,
+  getMatKeysBySector,
+} from '../src/graphics/materials.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -128,15 +133,173 @@ function cloneGeoForGltf(srcGeo) {
   return geo;
 }
 
-function toExportMat(srcMat, name) {
-  const col = srcMat?.color?.isColor ? srcMat.color.clone() : new THREE.Color(0xc8d4e0);
-  return new THREE.MeshStandardMaterial({
+const PBR_PACK_NAMES = [
+  'rock_s1',
+  'rock_s1_dark',
+  'oilrig_s1',
+  'rock_s2',
+  'bridge_s2',
+  'bark_s3',
+  'mossrock_s3',
+  'wood_s3',
+  'tinroof_s3',
+];
+const TEX_SET_NAMES = [
+  'rock',
+  'armor',
+  'armorPainted',
+  'radome',
+  'armorNoRough',
+  'foliage',
+  'foliageNoRough',
+  'bark',
+  'barkNoRough',
+  'boa',
+];
+
+const ARWING_PART_TEX = Object.freeze({
+  arwing_whiteMat: {
+    procOrmh: 'arwingWhiteOrmhMap',
+    procNormal: 'arwingWhiteNormalMap',
+    liverySlot: 'primary',
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.05,
+  },
+  arwing_blueMat: {
+    procOrmh: 'arwingBlueOrmhMap',
+    procNormal: 'arwingBlueNormalMap',
+    liverySlot: 'secondary',
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.05,
+  },
+  arwing_slateMat: { pbrPack: 'arwing_slate', metallicMap: true, repeat: 2 },
+  arwing_frameMat: { pbrPack: 'arwing_frame', metallicMap: true, repeat: 2 },
+  arwing_yellowTipMat: { liverySlot: 'accent' },
+  arwing_redTrimMat: { liverySlot: 'trim' },
+  arwing_pilotVisor: { liverySlot: 'trim' },
+  arwing_glassMat: { liverySlot: 'canopy', isGlass: true, opacity: 0.52 },
+  arwing_rudder_L: { liverySlot: 'secondary', procOrmh: 'arwingBlueOrmhMap' },
+  arwing_rudder_R: { liverySlot: 'secondary', procOrmh: 'arwingBlueOrmhMap' },
+  arwing_aileron_L: {},
+  arwing_aileron_R: {},
+  arwing_hdrCyanMat: { factionEnergy: 'arwingEngine' },
+});
+
+/** Extra structural children `[7..12]` of `rollSpinPivot` (kept anonymous in `ArwingRig.js` for topology baseline parity). */
+export const ARWING_EXTRA_STRUCTURAL_NAMES = Object.freeze([
+  'arwing_pilotVisor',
+  'arwing_glassMat',
+  'arwing_rudder_L',
+  'arwing_rudder_R',
+  'arwing_aileron_L',
+  'arwing_aileron_R',
+]);
+
+/** Builds a reverse WeakMap from live `THREE.Material` instance -> Studio PBR texture/pack metadata. */
+function buildMaterialMetaLookup(mats) {
+  const map = new WeakMap();
+  const packByMatKey = new Map();
+  for (const pack of PBR_PACK_NAMES) {
+    for (const mk of getMatKeysByPack(pack)) packByMatKey.set(mk, pack);
+  }
+  const texSetByMatKey = new Map();
+  for (const sec of [1, 2, 3]) {
+    for (const ts of TEX_SET_NAMES) {
+      for (const mk of getMatKeysBySector(sec, ts)) texSetByMatKey.set(mk, ts);
+    }
+  }
+  for (const [matKey, mat] of Object.entries(mats || {})) {
+    if (!mat || typeof mat !== 'object') continue;
+    map.set(mat, {
+      matKey,
+      pbrPack: packByMatKey.get(matKey) || null,
+      texSet: texSetByMatKey.get(matKey) || null,
+    });
+  }
+  return map;
+}
+
+function extractEmissiveMeta(srcMat, col, isHdrBasic, maxRgb) {
+  if (isHdrBasic) {
+    return {
+      emissiveRgb: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)],
+      emissiveIntensity: +Math.max(1.2, maxRgb).toFixed(3),
+    };
+  }
+  const emCol = srcMat?.emissive?.isColor ? srcMat.emissive : null;
+  if (emCol && emCol.r + emCol.g + emCol.b > 1e-4) {
+    const eMax = Math.max(1, emCol.r, emCol.g, emCol.b);
+    const rawInt = Number.isFinite(srcMat?.emissiveIntensity) ? srcMat.emissiveIntensity : 1.0;
+    return {
+      emissiveRgb: [+(emCol.r / eMax).toFixed(4), +(emCol.g / eMax).toFixed(4), +(emCol.b / eMax).toFixed(4)],
+      emissiveIntensity: +(rawInt * eMax).toFixed(3),
+    };
+  }
+  if (srcMat?.isMeshBasicMaterial) {
+    return { emissiveRgb: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)], emissiveIntensity: 1.0 };
+  }
+  return { emissiveRgb: null, emissiveIntensity: 0 };
+}
+
+function resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive) {
+  if (arwingMeta.opacity !== undefined) return arwingMeta.opacity;
+  if (isShaderOrAdditive) return 0.35;
+  return Number.isFinite(srcMat?.opacity) ? +srcMat.opacity.toFixed(3) : 1.0;
+}
+
+function resolveExportClearcoat(arwingMeta, srcMat) {
+  if (arwingMeta.clearcoat !== undefined) return arwingMeta.clearcoat;
+  return srcMat?.isMeshPhysicalMaterial ? (srcMat.clearcoat ?? 0) : 0;
+}
+
+function toExportMat(srcMat, name, metaLookup = null, targetName = '', entityId = '') {
+  const rawCol = srcMat?.color?.isColor ? srcMat.color : new THREE.Color(0xc8d4e0);
+  const maxRgb = Math.max(rawCol.r, rawCol.g, rawCol.b);
+  const isHdrBasic = Boolean(srcMat?.isMeshBasicMaterial) && (maxRgb > 1.05 || name.includes('hdr'));
+  const col = isHdrBasic
+    ? new THREE.Color(rawCol.r / maxRgb, rawCol.g / maxRgb, rawCol.b / maxRgb)
+    : new THREE.Color(Math.min(1, rawCol.r), Math.min(1, rawCol.g), Math.min(1, rawCol.b));
+  const { emissiveRgb, emissiveIntensity } = extractEmissiveMeta(srcMat, col, isHdrBasic, maxRgb);
+
+  const libMeta = metaLookup?.get?.(srcMat) || {};
+  const arwingMeta = entityId === 'arwing_mk4' ? ARWING_PART_TEX[targetName] || {} : {};
+  const isEnemy =
+    STUDIO_ENTITY_SPECS[entityId]?.category === 'enemies' && !isHdrBasic && !srcMat?.isMeshBasicMaterial;
+  const isShaderOrAdditive = Boolean(srcMat?.isShaderMaterial || srcMat?.blending === THREE.AdditiveBlending);
+  const pbrMeta = {
+    matKey: libMeta.matKey || targetName || name,
+    pbrPack: arwingMeta.pbrPack || libMeta.pbrPack || (entityId === 'gring' ? 'gring_gold' : null),
+    texSet: libMeta.texSet || (isEnemy ? 'venom' : null),
+    procOrmh: arwingMeta.procOrmh || null,
+    procNormal: arwingMeta.procNormal || null,
+    repeat: arwingMeta.repeat ?? null,
+    liverySlot: arwingMeta.liverySlot || null,
+    metallicMap: Boolean(arwingMeta.metallicMap),
+    clearcoat: resolveExportClearcoat(arwingMeta, srcMat),
+    clearcoatRoughness: arwingMeta.clearcoatRoughness ?? srcMat?.clearcoatRoughness ?? 0.05,
+    isGlass: Boolean(arwingMeta.isGlass || (srcMat?.transparent && (srcMat?.opacity ?? 1) < 0.95)),
+    isVfxOverlay: isShaderOrAdditive,
+    opacity: resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive),
+    baseColor: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)],
+    roughness: Number.isFinite(srcMat?.roughness) ? +srcMat.roughness.toFixed(3) : 0.5,
+    metalness: Number.isFinite(srcMat?.metalness) ? +srcMat.metalness.toFixed(3) : 0.2,
+    normalScale: +Number(srcMat?.normalScale?.x ?? 1.0).toFixed(3),
+    aoIntensity: Number.isFinite(srcMat?.aoMapIntensity) ? +srcMat.aoMapIntensity.toFixed(3) : 0.85,
+    vertexColors: Boolean(srcMat?.vertexColors),
+    emissiveRgb,
+    emissiveIntensity,
+  };
+
+  const outMat = new THREE.MeshStandardMaterial({
     name,
     color: col,
-    roughness: Number.isFinite(srcMat?.roughness) ? srcMat.roughness : 0.5,
-    metalness: Number.isFinite(srcMat?.metalness) ? srcMat.metalness : 0.2,
-    vertexColors: Boolean(srcMat?.vertexColors),
+    roughness: pbrMeta.roughness,
+    metalness: pbrMeta.metalness,
+    vertexColors: pbrMeta.vertexColors,
+    ...(emissiveRgb ? { emissive: new THREE.Color(...emissiveRgb), emissiveIntensity } : {}),
   });
+  outMat.userData = { ibPbrJson: JSON.stringify(pbrMeta) };
+  return outMat;
 }
 
 function addAnchorEmpty(parent, name, pos, extra = {}) {
@@ -167,7 +330,11 @@ function getWorldPosTuple(obj) {
  * Non-identity mesh world transforms are lifted onto a parent pivot Group so mesh local matrix stays
  * identity — guaranteeing 0 double-transform on Blender -> GLB -> runtime hot-swap.
  */
-function packGenericEntity(entityId, srcRoot, { skipFn = null, extraEmpties = null, rootExtras = {} } = {}) {
+function packGenericEntity(
+  entityId,
+  srcRoot,
+  { skipFn = null, extraEmpties = null, rootExtras = {}, metaLookup = null } = {}
+) {
   const spec = /** @type {any} */ (STUDIO_ENTITY_SPECS[entityId]);
   const root = new THREE.Group();
   root.name = entityId;
@@ -183,15 +350,29 @@ function packGenericEntity(entityId, srcRoot, { skipFn = null, extraEmpties = nu
     const m = /** @type {any} */ (obj);
     if (!m.isMesh || !m.geometry) return;
     if (skipFn && skipFn(m)) return;
+    let restVisible = true;
+    for (let p = m; p && p !== srcRoot; p = p.parent) {
+      if (p.visible === false) {
+        restVisible = false;
+        break;
+      }
+    }
     const targetName = resolveEntityMeshTargetName(m, spec.meshPrefix, idx);
     idx += 1;
     const geo = cloneGeoForGltf(m.geometry);
     totalTris += geo.index
       ? Math.floor(geo.index.count / 3)
       : Math.floor((geo.attributes.position?.count || 0) / 3);
-    const mesh = new THREE.Mesh(geo, toExportMat(m.material, `mat_${targetName}`));
+    const mesh = new THREE.Mesh(
+      geo,
+      toExportMat(m.material, `mat_${targetName}`, metaLookup, targetName, entityId)
+    );
     mesh.name = targetName;
-    mesh.userData = { ibTargetName: targetName, ibEntityId: entityId };
+    mesh.userData = {
+      ibTargetName: targetName,
+      ibEntityId: entityId,
+      ...(restVisible ? {} : { ibHiddenRest: true }),
+    };
     relMat.multiplyMatrices(rootInv, m.matrixWorld);
     if (isMatrixIdentity(relMat)) {
       root.add(mesh);
@@ -222,15 +403,42 @@ export function buildArwingExportScene() {
 
   let totalTris = 0;
   let meshCount = 0;
-  for (const child of rig.rollSpinPivot.children) {
-    if (!child?.isMesh || !child.name?.startsWith('arwing_')) continue;
+  rig.rollSpinPivot.updateMatrixWorld(true);
+  const rootInv = rig.rollSpinPivot.matrixWorld.clone().invert();
+  const relMat = new THREE.Matrix4();
+
+  const appendPart = (child, targetName) => {
+    if (!child?.isMesh || !child.geometry) return;
     const geo = cloneGeoForGltf(child.geometry);
-    totalTris += Math.floor((geo.attributes.position?.count || 0) / 3);
+    totalTris += geo.index
+      ? Math.floor(geo.index.count / 3)
+      : Math.floor((geo.attributes.position?.count || 0) / 3);
     meshCount += 1;
-    const mesh = new THREE.Mesh(geo, toExportMat(child.material, `mat_${child.name}`));
-    mesh.name = child.name;
-    mesh.userData = { ibTargetName: child.name, ibEntityId: 'arwing_mk4' };
-    root.add(mesh);
+    const mesh = new THREE.Mesh(
+      geo,
+      toExportMat(child.material, `mat_${targetName}`, null, targetName, 'arwing_mk4')
+    );
+    mesh.name = targetName;
+    mesh.userData = { ibTargetName: targetName, ibEntityId: 'arwing_mk4' };
+    relMat.multiplyMatrices(rootInv, child.matrixWorld);
+    if (isMatrixIdentity(relMat)) {
+      root.add(mesh);
+    } else {
+      const piv = new THREE.Group();
+      piv.name = `piv_${targetName}`;
+      relMat.decompose(piv.position, piv.quaternion, piv.scale);
+      piv.add(mesh);
+      root.add(piv);
+    }
+  };
+
+  for (const child of rig.rollSpinPivot.children) {
+    if (child?.isMesh && child.name?.startsWith('arwing_')) appendPart(child, child.name);
+  }
+  for (let i = 0; i < ARWING_EXTRA_STRUCTURAL_NAMES.length; i++) {
+    const node = rig.rollSpinPivot.children[7 + i];
+    const meshNode = node?.isMesh ? node : node?.children?.find?.((c) => c?.isMesh);
+    appendPart(meshNode, ARWING_EXTRA_STRUCTURAL_NAMES[i]);
   }
   for (const [k, pos] of Object.entries(ARWING_ANCHORS)) {
     addAnchorEmpty(root, `anchor_${k}`, pos, { anchorKey: k });
@@ -242,9 +450,10 @@ export function buildArwingExportScene() {
 }
 
 /** Builds an exportable Three.js scene for S1 `radar_bastion` matching live mesh names & attributes. */
-export function buildRadarBastionExportScene(mats = null) {
+export function buildRadarBastionExportScene(mats = null, metaLookup = null) {
   ensureHeadlessDom();
   const mLib = mats || createMaterialLibrary(createNullTextures());
+  const lookup = metaLookup || buildMaterialMetaLookup(mLib);
   const bastion = createRadarBastion(mLib);
   const root = new THREE.Group();
   root.name = 'radar_bastion';
@@ -258,7 +467,7 @@ export function buildRadarBastionExportScene(mats = null) {
     const geo = cloneGeoForGltf(m.geometry);
     totalTris += Math.floor((geo.attributes.position?.count || 0) / 3);
     meshCount += 1;
-    const mesh = new THREE.Mesh(geo, toExportMat(m.material, `mat_${m.name}`));
+    const mesh = new THREE.Mesh(geo, toExportMat(m.material, `mat_${m.name}`, lookup, m.name, 'radar_bastion'));
     mesh.name = m.name;
     mesh.userData = { ibTargetName: m.name, ibEntityId: 'radar_bastion' };
     if (m.name === 'bastion_dish' && bastion.userData?.radarDish) {
@@ -305,11 +514,13 @@ function oilrigSkipVfx(rig) {
 }
 
 function createEntityBuilders(tex, mats) {
+  const metaLookup = buildMaterialMetaLookup(mats);
   const enemy =
     (id, fn, hasAnim = false) =>
     () => {
       const grp = fn();
       return packGenericEntity(id, grp, {
+        metaLookup,
         extraEmpties: hasAnim
           ? (r) => addAnchorEmpty(r, 'pivot_anim', [0, 0, 0], { animKeys: Object.keys(grp.userData?.anim || {}) })
           : null,
@@ -318,6 +529,7 @@ function createEntityBuilders(tex, mats) {
   const boss = (id, fn, primaryKey, getPrimary) => () => {
     const b = fn();
     return packGenericEntity(id, b.root, {
+      metaLookup,
       extraEmpties: (r) => addBossEmpties(r, b, primaryKey, getPrimary(b)),
     });
   };
@@ -325,7 +537,7 @@ function createEntityBuilders(tex, mats) {
     (id, fn, extra = {}) =>
     () => {
       const grp = fn();
-      return packGenericEntity(id, grp, extra);
+      return packGenericEntity(id, grp, { metaLookup, ...extra });
     };
   return {
     arwing_mk4: () => buildArwingExportScene(),
@@ -360,6 +572,7 @@ function createEntityBuilders(tex, mats) {
       const rig = createOffshoreOilRig(mats, 0);
       const { legSpanX = 10, legSpanZ = 10, deckY = 12 } = rig.userData || {};
       return packGenericEntity('oilrig', rig, {
+        metaLookup,
         skipFn: oilrigSkipVfx(rig),
         extraEmpties: (r) => {
           addAnchorEmpty(r, 'anchor_deckY', [0, deckY, 0], { deckY });
@@ -367,7 +580,7 @@ function createEntityBuilders(tex, mats) {
         },
       });
     },
-    radar_bastion: () => buildRadarBastionExportScene(mats),
+    radar_bastion: () => buildRadarBastionExportScene(mats, metaLookup),
     sea_stack: scenery('sea_stack', () => createSeaStack(mats, true, 0)),
     gring: scenery('gring', () => createGRing(false)),
     canyon_cliff: scenery('canyon_cliff', () => createCanyonCliff(mats, 0)),
@@ -376,6 +589,7 @@ function createEntityBuilders(tex, mats) {
       const br = createCanyonBridge(mats);
       const { deckY = 14, pierSpanX = 18, deckHalfZ = 6 } = br.userData || {};
       return packGenericEntity('canyon_bridge', br, {
+        metaLookup,
         extraEmpties: (r) => addAnchorEmpty(r, 'anchor_deckY', [0, deckY, 0], { deckY, pierSpanX, deckHalfZ }),
       });
     },
@@ -391,6 +605,7 @@ function createEntityBuilders(tex, mats) {
       const arch = createJungleArch(mats);
       const { deckY = 14, pierSpanX = 18, deckHalfZ = 6 } = arch.userData || {};
       return packGenericEntity('jungle_arch', arch, {
+        metaLookup,
         extraEmpties: (r) => addAnchorEmpty(r, 'anchor_deckY', [0, deckY, 0], { deckY, pierSpanX, deckHalfZ }),
       });
     },
@@ -398,6 +613,7 @@ function createEntityBuilders(tex, mats) {
       const wf = createWaterfallPlateau(mats);
       const plateauHeight = wf.userData?.plateauHeight ?? 14;
       return packGenericEntity('waterfall', wf, {
+        metaLookup,
         extraEmpties: (r) => addAnchorEmpty(r, 'anchor_plateauY', [0, plateauHeight, 0], { plateauHeight }),
       });
     },

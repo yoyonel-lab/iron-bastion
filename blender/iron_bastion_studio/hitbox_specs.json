@@ -1,0 +1,2454 @@
+{
+  "schemaVersion": 1,
+  "entityCount": 20,
+  "entities": {
+    "arwing_mk4": [
+      {
+        "id": "nose",
+        "role": "critical",
+        "group": "core",
+        "center": [
+          0,
+          0.006,
+          -2.841
+        ],
+        "half": [
+          0.364,
+          0.265,
+          1.273
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "fuselage",
+        "role": "critical",
+        "group": "core",
+        "center": [
+          0,
+          0.136,
+          0.154
+        ],
+        "half": [
+          0.694,
+          0.462,
+          1.722
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "gdiff_l",
+        "role": "body",
+        "group": "left_gdiff",
+        "center": [
+          -0.769,
+          0.249,
+          -1.411
+        ],
+        "half": [
+          0.168,
+          0.586,
+          1.139
+        ],
+        "rot": [
+          0,
+          0,
+          0.381
+        ]
+      },
+      {
+        "id": "gdiff_l",
+        "role": "body",
+        "group": "left_gdiff",
+        "center": [
+          -0.829,
+          0.509,
+          0.867
+        ],
+        "half": [
+          0.251,
+          0.874,
+          1.139
+        ],
+        "rot": [
+          0,
+          0,
+          0.389
+        ]
+      },
+      {
+        "id": "gdiff_r",
+        "role": "body",
+        "group": "right_gdiff",
+        "center": [
+          0.769,
+          0.249,
+          -1.411
+        ],
+        "half": [
+          0.168,
+          0.586,
+          1.139
+        ],
+        "rot": [
+          0,
+          0,
+          -0.381
+        ]
+      },
+      {
+        "id": "gdiff_r",
+        "role": "body",
+        "group": "right_gdiff",
+        "center": [
+          0.829,
+          0.509,
+          0.867
+        ],
+        "half": [
+          0.251,
+          0.874,
+          1.139
+        ],
+        "rot": [
+          0,
+          0,
+          -0.389
+        ]
+      },
+      {
+        "id": "wing_inner_l",
+        "role": "body",
+        "group": "left_wing",
+        "center": [
+          -0.945,
+          -0.034,
+          0.786
+        ],
+        "half": [
+          0.262,
+          0.111,
+          0.888
+        ],
+        "rot": [
+          0,
+          0,
+          0.18
+        ]
+      },
+      {
+        "id": "wing_inner_l",
+        "role": "body",
+        "group": "left_wing",
+        "center": [
+          -1.363,
+          -0.082,
+          1.017
+        ],
+        "half": [
+          0.182,
+          0.103,
+          0.738
+        ],
+        "rot": [
+          0,
+          0,
+          0.076
+        ]
+      },
+      {
+        "id": "wing_inner_l",
+        "role": "body",
+        "group": "left_wing",
+        "center": [
+          -1.768,
+          -0.011,
+          1.24
+        ],
+        "half": [
+          0.232,
+          0.054,
+          0.61
+        ],
+        "rot": [
+          0,
+          0,
+          -0.163
+        ]
+      },
+      {
+        "id": "wing_inner_r",
+        "role": "body",
+        "group": "right_wing",
+        "center": [
+          0.945,
+          -0.034,
+          0.786
+        ],
+        "half": [
+          0.262,
+          0.111,
+          0.888
+        ],
+        "rot": [
+          0,
+          0,
+          -0.18
+        ]
+      },
+      {
+        "id": "wing_inner_r",
+        "role": "body",
+        "group": "right_wing",
+        "center": [
+          1.363,
+          -0.082,
+          1.017
+        ],
+        "half": [
+          0.182,
+          0.103,
+          0.738
+        ],
+        "rot": [
+          0,
+          0,
+          -0.076
+        ]
+      },
+      {
+        "id": "wing_inner_r",
+        "role": "body",
+        "group": "right_wing",
+        "center": [
+          1.768,
+          -0.011,
+          1.24
+        ],
+        "half": [
+          0.232,
+          0.054,
+          0.61
+        ],
+        "rot": [
+          0,
+          0,
+          0.163
+        ]
+      },
+      {
+        "id": "wing_tip_l",
+        "role": "body",
+        "group": "left_wing_tip",
+        "center": [
+          -2.218,
+          0.075,
+          1.888
+        ],
+        "half": [
+          0.189,
+          0.099,
+          0.731
+        ],
+        "rot": [
+          0,
+          -0.504,
+          -0.676
+        ]
+      },
+      {
+        "id": "wing_tip_r",
+        "role": "body",
+        "group": "right_wing_tip",
+        "center": [
+          2.218,
+          0.075,
+          1.888
+        ],
+        "half": [
+          0.189,
+          0.099,
+          0.731
+        ],
+        "rot": [
+          0,
+          0.504,
+          0.676
+        ]
+      }
+    ],
+    "xfoil": [
+      {
+        "id": "eye",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.06,
+          -1.75
+        ],
+        "half": [
+          0.36,
+          0.36,
+          0.36
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "core",
+        "role": "body",
+        "center": [
+          0,
+          0.03,
+          -0.1
+        ],
+        "half": [
+          0.46,
+          0.33,
+          2.14
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "foil_diag_a",
+        "role": "limb",
+        "center": [
+          0,
+          0,
+          0.375
+        ],
+        "half": [
+          2.75,
+          0.14,
+          0.675
+        ],
+        "rot": [
+          0,
+          0,
+          0.63
+        ]
+      },
+      {
+        "id": "foil_diag_b",
+        "role": "limb",
+        "center": [
+          0,
+          0,
+          0.375
+        ],
+        "half": [
+          2.75,
+          0.14,
+          0.675
+        ],
+        "rot": [
+          0,
+          0,
+          -0.61
+        ]
+      }
+    ],
+    "frigate": [
+      {
+        "id": "dorsal_fin",
+        "role": "weakpoint",
+        "center": [
+          0,
+          1.996,
+          0.4
+        ],
+        "half": [
+          0.72,
+          1.204,
+          1.8
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull",
+        "role": "body",
+        "center": [
+          0,
+          0.155,
+          -0.1
+        ],
+        "half": [
+          4.4,
+          0.935,
+          4.7
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "ventral_fin",
+        "role": "limb",
+        "center": [
+          0,
+          -1.65,
+          0.45
+        ],
+        "half": [
+          0.6,
+          0.95,
+          1.45
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "pod_l",
+        "role": "limb",
+        "center": [
+          -3.8,
+          0.1,
+          1.01
+        ],
+        "half": [
+          0.48,
+          0.42,
+          1.61
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "pod_r",
+        "role": "limb",
+        "center": [
+          3.8,
+          0.1,
+          1.01
+        ],
+        "half": [
+          0.48,
+          0.42,
+          1.61
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "skimmer": [
+      {
+        "id": "canopy",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.42,
+          -0.2
+        ],
+        "half": [
+          0.4,
+          0.4,
+          0.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "bridge",
+        "role": "body",
+        "center": [
+          0,
+          0.231,
+          0.25
+        ],
+        "half": [
+          0.58,
+          0.18,
+          0.85
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "pontoon_l",
+        "role": "body",
+        "center": [
+          -0.945,
+          0.1,
+          -0.25
+        ],
+        "half": [
+          0.365,
+          0.28,
+          2.15
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "pontoon_r",
+        "role": "body",
+        "center": [
+          0.945,
+          0.1,
+          -0.25
+        ],
+        "half": [
+          0.365,
+          0.28,
+          2.15
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "crawler": [
+      {
+        "id": "visor",
+        "role": "weakpoint",
+        "center": [
+          0,
+          1.08,
+          -1.04
+        ],
+        "half": [
+          0.565,
+          0.34,
+          0.34
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "turret",
+        "role": "body",
+        "center": [
+          -0.311,
+          1.023,
+          -0.325
+        ],
+        "half": [
+          1.131,
+          0.327,
+          2.425
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull",
+        "role": "body",
+        "center": [
+          0,
+          0.267,
+          -0.1
+        ],
+        "half": [
+          1.85,
+          0.617,
+          2.2
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "interceptor": [
+      {
+        "id": "eye",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.12,
+          -1.55
+        ],
+        "half": [
+          0.32,
+          0.32,
+          0.32
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "core",
+        "role": "body",
+        "center": [
+          0,
+          0.06,
+          -0.275
+        ],
+        "half": [
+          0.553,
+          0.28,
+          2.125
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "wing_l",
+        "role": "limb",
+        "center": [
+          -0.787,
+          0,
+          1.343
+        ],
+        "half": [
+          0.257,
+          0.12,
+          1.007
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "wing_l",
+        "role": "limb",
+        "center": [
+          -1.551,
+          -0.096,
+          0.068
+        ],
+        "half": [
+          0.297,
+          0.12,
+          1.482
+        ],
+        "rot": [
+          0,
+          0.54,
+          0
+        ]
+      },
+      {
+        "id": "wing_r",
+        "role": "limb",
+        "center": [
+          0.787,
+          0,
+          1.343
+        ],
+        "half": [
+          0.257,
+          0.12,
+          1.007
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "wing_r",
+        "role": "limb",
+        "center": [
+          1.551,
+          -0.096,
+          0.068
+        ],
+        "half": [
+          0.297,
+          0.12,
+          1.482
+        ],
+        "rot": [
+          0,
+          -0.54,
+          0
+        ]
+      }
+    ],
+    "gunship": [
+      {
+        "id": "cockpit",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.52,
+          -2.55
+        ],
+        "half": [
+          0.585,
+          0.42,
+          0.42
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull",
+        "role": "body",
+        "center": [
+          0,
+          0.19,
+          0.1
+        ],
+        "half": [
+          1.45,
+          0.91,
+          3.7
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "wing_l",
+        "role": "limb",
+        "center": [
+          -2.961,
+          0.55,
+          0.026
+        ],
+        "half": [
+          1.541,
+          0.75,
+          0.909
+        ],
+        "rot": [
+          0,
+          -0.043,
+          0
+        ]
+      },
+      {
+        "id": "wing_r",
+        "role": "limb",
+        "center": [
+          2.961,
+          0.55,
+          0.026
+        ],
+        "half": [
+          1.541,
+          0.75,
+          0.909
+        ],
+        "rot": [
+          0,
+          0.043,
+          0
+        ]
+      },
+      {
+        "id": "rotor_l",
+        "role": "limb",
+        "center": [
+          -3.8,
+          1.32,
+          -0.2
+        ],
+        "half": [
+          1.25,
+          0.32,
+          1.25
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "rotor_r",
+        "role": "limb",
+        "center": [
+          3.8,
+          1.32,
+          -0.2
+        ],
+        "half": [
+          1.25,
+          0.32,
+          1.25
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "oilrig": [
+      {
+        "id": "oilrig_0",
+        "role": "heavy_structure",
+        "center": [
+          0,
+          13.9,
+          0
+        ],
+        "half": [
+          13,
+          1.7,
+          9.5
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_1",
+        "role": "heavy_structure",
+        "center": [
+          -10.5,
+          1.2,
+          -7.5
+        ],
+        "half": [
+          1.72,
+          1.2,
+          1.81
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_2",
+        "role": "heavy_structure",
+        "center": [
+          -10.5,
+          7.28,
+          -7.5
+        ],
+        "half": [
+          1.05,
+          4.88,
+          1.1
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_3",
+        "role": "heavy_structure",
+        "center": [
+          -10.5,
+          1.2,
+          7.5
+        ],
+        "half": [
+          1.72,
+          1.2,
+          1.81
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_4",
+        "role": "heavy_structure",
+        "center": [
+          -10.5,
+          7.28,
+          7.5
+        ],
+        "half": [
+          1.05,
+          4.88,
+          1.1
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_5",
+        "role": "heavy_structure",
+        "center": [
+          10.5,
+          1.2,
+          -7.5
+        ],
+        "half": [
+          1.72,
+          1.2,
+          1.81
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_6",
+        "role": "heavy_structure",
+        "center": [
+          10.5,
+          7.28,
+          -7.5
+        ],
+        "half": [
+          1.05,
+          4.88,
+          1.1
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_7",
+        "role": "heavy_structure",
+        "center": [
+          10.5,
+          1.2,
+          7.5
+        ],
+        "half": [
+          1.72,
+          1.2,
+          1.81
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "oilrig_8",
+        "role": "heavy_structure",
+        "center": [
+          10.5,
+          7.28,
+          7.5
+        ],
+        "half": [
+          1.05,
+          4.88,
+          1.1
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "canyon_butte": [
+      {
+        "id": "butte_short_0",
+        "role": "rock_terrain",
+        "center": [
+          -0.02,
+          1.7,
+          -0.02
+        ],
+        "half": [
+          5.16,
+          2.6,
+          5.29
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "butte_short_1",
+        "role": "rock_terrain",
+        "center": [
+          -0.44,
+          6.35,
+          0.35
+        ],
+        "half": [
+          4.69,
+          4.61,
+          4.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "butte_short_2",
+        "role": "rock_terrain",
+        "center": [
+          -0.14,
+          9.28,
+          0.38
+        ],
+        "half": [
+          4.4,
+          4.27,
+          3.61
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "canyon_bridge": [
+      {
+        "id": "bridge_0",
+        "role": "heavy_structure",
+        "center": [
+          0,
+          15.25,
+          0
+        ],
+        "half": [
+          24,
+          0.75,
+          3.6
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "bridge_1",
+        "role": "heavy_structure",
+        "center": [
+          -17.5,
+          7,
+          0
+        ],
+        "half": [
+          2.4,
+          7.4,
+          2.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "bridge_2",
+        "role": "heavy_structure",
+        "center": [
+          17.5,
+          7,
+          0
+        ],
+        "half": [
+          2.4,
+          7.4,
+          2.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "bridge_3",
+        "role": "heavy_structure",
+        "center": [
+          -17.5,
+          18.2,
+          0
+        ],
+        "half": [
+          0.7,
+          2.2,
+          0.7
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "bridge_4",
+        "role": "heavy_structure",
+        "center": [
+          17.5,
+          18.2,
+          0
+        ],
+        "half": [
+          0.7,
+          2.2,
+          0.7
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "canyon_boulder": [
+      {
+        "id": "boulder_0",
+        "role": "rock_terrain",
+        "center": [
+          0.09,
+          1.19,
+          -0.25
+        ],
+        "half": [
+          3.06,
+          2.09,
+          2.97
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "jungle_islet": [
+      {
+        "id": "islet_0",
+        "role": "rock_terrain",
+        "center": [
+          -0.09,
+          0.69,
+          -0.25
+        ],
+        "half": [
+          5.91,
+          0.89,
+          5.82
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "islet_1",
+        "role": "timber_structure",
+        "center": [
+          0.14,
+          4.09,
+          -0.34
+        ],
+        "half": [
+          0.72,
+          4.11,
+          0.6
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "islet_2",
+        "role": "foliage_canopy",
+        "center": [
+          0.83,
+          9.61,
+          0
+        ],
+        "half": [
+          4.49,
+          1.01,
+          4.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "jungle_carbet": [
+      {
+        "id": "carbet_0",
+        "role": "timber_structure",
+        "center": [
+          -1.49,
+          0.5,
+          -0.37
+        ],
+        "half": [
+          6.79,
+          1.3,
+          6.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "carbet_1",
+        "role": "timber_structure",
+        "center": [
+          1.15,
+          2.8,
+          0
+        ],
+        "half": [
+          4.15,
+          1,
+          2.9
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "carbet_2",
+        "role": "timber_structure",
+        "center": [
+          -0.38,
+          4.92,
+          0
+        ],
+        "half": [
+          3.25,
+          1.12,
+          3.4
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "jungle_raft": [
+      {
+        "id": "raft_0",
+        "role": "floating_vessel",
+        "center": [
+          0,
+          0.5,
+          0
+        ],
+        "half": [
+          1.9,
+          0.55,
+          3.92
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "raft_1",
+        "role": "floating_vessel",
+        "center": [
+          0,
+          1.88,
+          0.05
+        ],
+        "half": [
+          1.35,
+          0.83,
+          1.45
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "jungle_snags": [
+      {
+        "id": "snag_0",
+        "role": "timber_structure",
+        "center": [
+          -0.23,
+          5.28,
+          -0.18
+        ],
+        "half": [
+          0.7,
+          5.51,
+          0.57
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "snag_1",
+        "role": "timber_structure",
+        "center": [
+          0.85,
+          7.83,
+          0.1
+        ],
+        "half": [
+          0.38,
+          1.93,
+          0.3
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "snag_2",
+        "role": "timber_structure",
+        "center": [
+          -1.51,
+          7.5,
+          -0.37
+        ],
+        "half": [
+          0.58,
+          0.57,
+          0.3
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "snag_3",
+        "role": "timber_structure",
+        "center": [
+          1.85,
+          5,
+          -0.69
+        ],
+        "half": [
+          0.63,
+          5.13,
+          1
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "jungle_arch": [
+      {
+        "id": "junglearch_0",
+        "role": "rock_terrain",
+        "center": [
+          0,
+          15.99,
+          0.07
+        ],
+        "half": [
+          38,
+          1.49,
+          4.05
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_1",
+        "role": "rock_terrain",
+        "center": [
+          -17.5,
+          3.47,
+          0
+        ],
+        "half": [
+          3,
+          4.07,
+          3
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_2",
+        "role": "rock_terrain",
+        "center": [
+          17.5,
+          3.47,
+          0
+        ],
+        "half": [
+          3,
+          4.07,
+          3
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_3",
+        "role": "rock_terrain",
+        "center": [
+          -12.66,
+          10.97,
+          0
+        ],
+        "half": [
+          7.37,
+          3.43,
+          2.53
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_4",
+        "role": "rock_terrain",
+        "center": [
+          13.16,
+          10.97,
+          0
+        ],
+        "half": [
+          6.87,
+          3.43,
+          2.53
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_5",
+        "role": "rock_terrain",
+        "center": [
+          -14.01,
+          17.55,
+          0
+        ],
+        "half": [
+          4.75,
+          1.24,
+          3.64
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_6",
+        "role": "rock_terrain",
+        "center": [
+          13.8,
+          17.55,
+          0
+        ],
+        "half": [
+          4.96,
+          1.24,
+          3.64
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "junglearch_7",
+        "role": "foliage_canopy",
+        "center": [
+          0,
+          17.25,
+          0.07
+        ],
+        "half": [
+          18.76,
+          2.25,
+          4.05
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "waterfall": [
+      {
+        "id": "waterfall_0",
+        "role": "rock_terrain",
+        "center": [
+          -21.57,
+          6.48,
+          -11.23
+        ],
+        "half": [
+          9.43,
+          7.88,
+          15.23
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "waterfall_1",
+        "role": "rock_terrain",
+        "center": [
+          22.26,
+          6.52,
+          -10.47
+        ],
+        "half": [
+          8.74,
+          7.83,
+          14.47
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "iron_bastion": [
+      {
+        "id": "core",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          1.84,
+          1.84,
+          1.84
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          2.2,
+          0
+        ],
+        "half": [
+          1.69,
+          1.664,
+          1.664
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          2.2,
+          0
+        ],
+        "half": [
+          1.69,
+          1.664,
+          1.664
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          2.2,
+          0
+        ],
+        "half": [
+          1.69,
+          1.664,
+          1.664
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.7,
+          -0.675
+        ],
+        "half": [
+          1.664,
+          0.7,
+          2.425
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.7,
+          -0.675
+        ],
+        "half": [
+          1.664,
+          0.7,
+          2.425
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.7,
+          -0.675
+        ],
+        "half": [
+          1.664,
+          0.7,
+          2.425
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_3",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.7,
+          -0.675
+        ],
+        "half": [
+          1.664,
+          0.7,
+          2.425
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull_0",
+        "role": "armor",
+        "center": [
+          0,
+          3.779,
+          -25.774
+        ],
+        "half": [
+          15.581,
+          4.571,
+          10.346
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull_1",
+        "role": "armor",
+        "center": [
+          0,
+          4.075,
+          4.345
+        ],
+        "half": [
+          17.49,
+          4.875,
+          19.774
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "hull_2",
+        "role": "armor",
+        "center": [
+          0,
+          3.771,
+          31.62
+        ],
+        "half": [
+          13.919,
+          4.418,
+          7.5
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "superstructure_0",
+        "role": "armor",
+        "center": [
+          3.2,
+          16.275,
+          14.25
+        ],
+        "half": [
+          2.691,
+          7.325,
+          3.12
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "superstructure_1",
+        "role": "armor",
+        "center": [
+          3.2,
+          13.375,
+          20.75
+        ],
+        "half": [
+          2.852,
+          4.425,
+          3.12
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "canyon_goliath": [
+      {
+        "id": "core",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          1.978,
+          1.978,
+          1.978
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          -2
+        ],
+        "half": [
+          3.29,
+          2.85,
+          2.807
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          -2
+        ],
+        "half": [
+          3.29,
+          2.85,
+          2.807
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          -2
+        ],
+        "half": [
+          3.29,
+          2.85,
+          2.807
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_3",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          -2
+        ],
+        "half": [
+          3.29,
+          2.85,
+          2.807
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.015,
+          -0.675
+        ],
+        "half": [
+          1.15,
+          0.6,
+          1.825
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.015,
+          -0.675
+        ],
+        "half": [
+          1.15,
+          0.6,
+          1.825
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.015,
+          -0.675
+        ],
+        "half": [
+          1.15,
+          0.6,
+          1.825
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_3",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.015,
+          -0.675
+        ],
+        "half": [
+          1.15,
+          0.6,
+          1.825
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "core_hull",
+        "role": "armor",
+        "center": [
+          0,
+          -0.029,
+          4.15
+        ],
+        "half": [
+          4.6,
+          4.229,
+          6.35
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "arm_l",
+        "role": "armor",
+        "center": [
+          -8.4,
+          0,
+          1.65
+        ],
+        "half": [
+          3.8,
+          1.556,
+          3.85
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "arm_r",
+        "role": "armor",
+        "center": [
+          8.4,
+          0,
+          1.65
+        ],
+        "half": [
+          3.8,
+          1.556,
+          3.85
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "arm_top",
+        "role": "armor",
+        "center": [
+          0,
+          7.05,
+          1.65
+        ],
+        "half": [
+          1.782,
+          2.85,
+          3.85
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "arm_bot",
+        "role": "armor",
+        "center": [
+          0,
+          -6.175,
+          1.65
+        ],
+        "half": [
+          1.782,
+          3.075,
+          3.85
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "blade_0",
+        "role": "armor",
+        "center": [
+          6.57,
+          6.207,
+          2
+        ],
+        "half": [
+          0.5,
+          4.48,
+          3.5
+        ],
+        "rot": [
+          0,
+          0,
+          -0.722
+        ]
+      },
+      {
+        "id": "blade_1",
+        "role": "armor",
+        "center": [
+          -6.569,
+          6.206,
+          2
+        ],
+        "half": [
+          0.5,
+          4.48,
+          3.5
+        ],
+        "rot": [
+          0,
+          0,
+          0.722
+        ]
+      },
+      {
+        "id": "blade_2",
+        "role": "armor",
+        "center": [
+          -9.387,
+          -9.387,
+          1.275
+        ],
+        "half": [
+          0.5,
+          0.5,
+          1.725
+        ],
+        "rot": [
+          0,
+          0,
+          -0.785
+        ]
+      },
+      {
+        "id": "blade_3",
+        "role": "armor",
+        "center": [
+          9.387,
+          -9.387,
+          1.275
+        ],
+        "half": [
+          0.5,
+          0.5,
+          1.725
+        ],
+        "rot": [
+          0,
+          0,
+          0.785
+        ]
+      }
+    ],
+    "mecha_boa": [
+      {
+        "id": "core",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          2.42,
+          2.383,
+          2.291
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          2.88,
+          2.88,
+          2.88
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          2.88,
+          2.88,
+          2.88
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          2.88,
+          2.88,
+          2.88
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "shieldGens_3",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "half": [
+          2.88,
+          2.88,
+          2.88
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_0",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.005,
+          0.575
+        ],
+        "half": [
+          1.05,
+          0.6,
+          1.625
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_1",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.005,
+          0.575
+        ],
+        "half": [
+          1.05,
+          0.6,
+          1.625
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_2",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.005,
+          0.575
+        ],
+        "half": [
+          1.05,
+          0.6,
+          1.625
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "barbettes_3",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.005,
+          0.575
+        ],
+        "half": [
+          1.05,
+          0.6,
+          1.625
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "skull",
+        "role": "weakpoint",
+        "center": [
+          0,
+          0.025,
+          -1
+        ],
+        "half": [
+          2.542,
+          1.825,
+          1.148
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "upperJaw",
+        "role": "body",
+        "center": [
+          0,
+          0.825,
+          3.2
+        ],
+        "half": [
+          2.34,
+          0.786,
+          2.304
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "lowerJaw",
+        "role": "body",
+        "center": [
+          0,
+          -0.055,
+          3
+        ],
+        "half": [
+          1.944,
+          0.712,
+          2.16
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "id": "spineProto",
+        "role": "body",
+        "center": [
+          0,
+          -0.134,
+          0
+        ],
+        "half": [
+          2.107,
+          1.502,
+          2.05
+        ],
+        "rot": [
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

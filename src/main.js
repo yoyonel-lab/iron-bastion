@@ -8,6 +8,7 @@
 
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
 import { loadLevelsFromIndexUrl } from './gameplay/levelLoader.js';
+import { applyPublishedMeshOverrides } from './entities/prodMeshOverrideEntry.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
 import { createBootSplash } from './app/bootSplash.js';
@@ -224,6 +225,10 @@ async function boot() {
   ) {
     await loadLevelsFromIndexUrl().catch(() => {});
   }
+  world.setOnSceneryBuilt?.((lvl) => {
+    void applyPublishedMeshOverrides(world, { sector: lvl }).catch(() => {});
+  });
+  await applyPublishedMeshOverrides(world).catch(() => {});
   await launchInitialMode(b);
   refs.telemetry?.noteBootReady?.();
   replayCloud.noteBootReady();

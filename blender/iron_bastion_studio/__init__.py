@@ -4,7 +4,7 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
-from . import blender_compat, ops_assets, ops_level
+from . import blender_compat, ops_assets, ops_hitboxes, ops_level, ops_materials
 from .live_client import StudioLiveClient
 
 _live_client = None
@@ -129,6 +129,8 @@ class IB_PT_StudioMain(bpy.types.Panel):
             row.operator("ib_studio.pull_camera", icon="IMPORT")
 
         ops_assets.draw_assets_panel(layout, context, connected)
+        ops_materials.draw_materials_panel(layout, context, connected)
+        ops_hitboxes.draw_hitboxes_panel(layout, context)
         ops_level.draw_level_editor_panel(layout, context, connected)
 
         rm = layout.box()
@@ -171,6 +173,10 @@ def _timer_pump():
                         )
                 elif m_type == "camera.request":
                     client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
+                elif m_type == "ack" and payload.get("action") == "material.patch" and scene:
+                    scene.ib_mat_status = (
+                        f"Live Mat OK ({payload.get('livery') or payload.get('updated', 1)})"
+                    )
                 elif m_type == "ack" and payload.get("swapped") and scene:
                     scene.ib_asset_status = f"Live Swap OK (rev {payload.get('rev', '—')})"
                 elif m_type == "ack" and payload.get("action") in ("replace", "patch", "teleport") and scene:
@@ -193,6 +199,8 @@ def _timer_pump():
                         scene.ib_level_status = f"Live Error: {detail}"
                     elif code.startswith("mesh_"):
                         scene.ib_asset_status = f"Live Error: {detail}"
+                    elif code.startswith("material_"):
+                        scene.ib_mat_status = f"Live Error: {detail}"
             if scene and getattr(scene, "ib_auto_sync_camera", False):
                 pose = blender_compat.get_active_camera_pose(bpy.context)
                 key = (
@@ -228,6 +236,10 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_assets.CLASSES:
         bpy.utils.register_class(cls)
+    for cls in ops_materials.CLASSES:
+        bpy.utils.register_class(cls)
+    for cls in ops_hitboxes.CLASSES:
+        bpy.utils.register_class(cls)
     for cls in ops_level.CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.ib_bridge_host = StringProperty(default="127.0.0.1", name="Host")
@@ -235,6 +247,8 @@ def register():
     bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False, name="Auto-Sync Camera")
     bpy.types.Scene.ib_sync_interval_s = FloatProperty(default=0.033, min=0.016, max=2.0, name="Sync Interval (s)")
     ops_assets.register_props()
+    ops_materials.register_props()
+    ops_hitboxes.register_props()
     ops_level.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1)
@@ -252,6 +266,14 @@ def unregister():
     _last_pushed_pose = None
     ops_level.unregister_props()
     for cls in reversed(ops_level.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
+    ops_hitboxes.unregister_props()
+    for cls in reversed(ops_hitboxes.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
+    ops_materials.unregister_props()
+    for cls in reversed(ops_materials.CLASSES):
         if getattr(cls, "is_registered", False):
             bpy.utils.unregister_class(cls)
     ops_assets.unregister_props()

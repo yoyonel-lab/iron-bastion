@@ -5,8 +5,63 @@
  * @module gameplay/levelLoader
  */
 import { clamp } from '../core/math.js';
-import { validateLevelDefinition } from '../core/levelSchema.js';
 import { BUILTIN_LEVELS } from '../core/levelsBuiltin.js';
+
+/** @type {Promise<typeof import('../core/levelSchema.js')> | null} */
+let levelSchemaModPromise = null;
+
+/**
+ * Lazily loads `src/core/levelSchema.js` only when dynamically loading S4+ or Studio levels,
+ * keeping full schema validation out of the S1-S3 static boot bundle.
+ */
+export function loadLevelSchema() {
+  if (!levelSchemaModPromise) levelSchemaModPromise = import('../core/levelSchema.js');
+  return levelSchemaModPromise;
+}
+
+const VALID_BIOMES_FAST = new Set(['ocean', 'canyon', 'jungle']);
+const VALID_BOSSES_FAST = new Set(['iron_bastion', 'canyon_goliath', 'mecha_boa']);
+
+const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } : {});
+
+function normalizeQuickLevel(d) {
+  return {
+    schemaVersion: d.schemaVersion ?? 1,
+    id: d.id,
+    key: typeof d.key === 'string' && d.key ? d.key : `sector${d.id}`,
+    name: d.name.trim(),
+    hashes: Array.isArray(d.hashes) ? d.hashes : [`#level${d.id}`, `#s${d.id}`],
+    campaignChain: Boolean(d.campaignChain),
+    biome: d.biome,
+    bossArchetype: d.bossArchetype,
+    corridor: d.corridor && typeof d.corridor === 'object' ? d.corridor : {},
+    bossArena: d.bossArena && typeof d.bossArena === 'object' ? d.bossArena : {},
+    ...pickObj(d.pacing, 'pacing'),
+    ...pickObj(d.waterfall, 'waterfall'),
+    ...pickObj(d.entryComms, 'entryComms'),
+    ...pickObj(d.initialEncounter, 'initialEncounter'),
+    bezierCurves: Array.isArray(d.bezierCurves) ? d.bezierCurves : [],
+    scenery: d.scenery,
+    waves: d.waves,
+    rings: Array.isArray(d.rings) ? d.rings : [],
+  };
+}
+
+function quickValidateLevel(raw) {
+  if (!raw || typeof raw !== 'object') return { ok: false, value: null, errors: ['level_not_object'] };
+  const d = /** @type {Record<string, any>} */ (raw);
+  const checks = [
+    [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
+    [typeof d.name !== 'string' || !d.name.trim(), 'invalid_name'],
+    [!VALID_BIOMES_FAST.has(d.biome), 'invalid_biome'],
+    [!VALID_BOSSES_FAST.has(d.bossArchetype), 'invalid_boss'],
+    [!d.scenery || !Array.isArray(d.scenery.props), 'invalid_scenery'],
+    [!Array.isArray(d.waves) || d.waves.length === 0, 'invalid_waves'],
+  ];
+  const errors = checks.filter(([fail]) => fail).map(([, code]) => /** @type {string} */ (code));
+  if (errors.length) return { ok: false, value: null, errors };
+  return { ok: true, value: normalizeQuickLevel(d), errors: [] };
+}
 
 const DEFAULT_LUT_STEPS_PER_SEG = 64;
 const EPS_LEN = 1e-9;
@@ -198,11 +253,13 @@ resetBuiltinLevels();
 
 /**
  * Validates, compiles, and registers a sector level JSON dynamically (`S1..SN`, including `S4+`).
+ * Uses `validator` (e.g. lazy `validateLevelDefinition`) when provided, falling back to structural guard.
  * @param {unknown} rawJson
+ * @param {((raw: unknown) => { ok: boolean, value: any, errors: string[] }) | null} [validator=null]
  * @returns {{ ok: boolean, level: Record<string, any> | null, errors: string[] }}
  */
-export function registerLevel(rawJson) {
-  const res = validateLevelDefinition(rawJson);
+export function registerLevel(rawJson, validator = null) {
+  const res = typeof validator === 'function' ? validator(rawJson) : quickValidateLevel(rawJson);
   if (!res.ok || !res.value) return { ok: false, level: null, errors: res.errors };
   const compiled = compileLevelRecord(res.value);
   levelRegistry.set(compiled.id, compiled);
@@ -336,7 +393,8 @@ export async function loadLevelFromUrl(url, fetchImpl = globalThis.fetch) {
   const res = await fetchImpl(url, { cache: 'no-store' });
   if (!res.ok) return { ok: false, level: null, errors: [`http_${res.status}`] };
   const raw = await res.json();
-  return registerLevel(raw);
+  const { validateLevelDefinition } = await loadLevelSchema();
+  return registerLevel(raw, validateLevelDefinition);
 }
 
 /**

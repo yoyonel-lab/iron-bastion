@@ -22,13 +22,32 @@ import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { attachBossAutoHitboxes } from '../src/entities/bossHitboxes.js';
+import { fitMultiObbFromTriangles } from '../src/core/obbFitter.js';
+import { applyEntityGlbOverride, collectEntityMeshTargets } from '../src/entities/meshOverrideLoader.js';
+import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
+import { exportStudioHitboxSpecs } from './export_studio_hitboxes.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTITY_HITBOXES_PATH = path.join(ROOT, 'src/physics/entityHitboxes.js');
 const ENEMY_HITBOXES_PATH = path.join(ROOT, 'src/physics/enemyHitboxes.js');
 const SCENERY_HITBOXES_PATH = path.join(ROOT, 'src/physics/sceneryHitboxSpecs.js');
 const GEOMETRY_PATH = path.join(ROOT, 'src/physics/geometry.js');
+const STUDIO_MANIFEST_PATH = path.join(ROOT, 'assets/studio/meshes/manifest.json');
 const CHECK_ONLY = process.argv.includes('--check');
+const USE_STUDIO_OVERRIDES =
+  process.argv.includes('--studio-overrides') ||
+  (() => {
+    if (!fs.existsSync(STUDIO_MANIFEST_PATH)) return false;
+    try {
+      const m = JSON.parse(fs.readFileSync(STUDIO_MANIFEST_PATH, 'utf8'));
+      return Array.isArray(m?.overrides) && m.overrides.length > 0;
+    } catch {
+      return false;
+    }
+  })();
+const OBB_REPORT_IDX = process.argv.indexOf('--obb-report');
+const OBB_REPORT_PATH =
+  OBB_REPORT_IDX >= 0 && process.argv[OBB_REPORT_IDX + 1] ? path.resolve(process.argv[OBB_REPORT_IDX + 1]) : null;
 
 const OB_CLASS_ALIAS = {
   heavy_structure: 'OC.HEAVY_STRUCTURE',
@@ -140,13 +159,87 @@ function formatBossAutoHitboxesBlock(bossMap) {
   return `export const BOSS_AUTO_HITBOXES = Object.freeze({\n${entries.join('\n')}\n});`;
 }
 
-function computeAllBossAutoHitboxes() {
+const STUDIO_SCENERY_KEY_MAP = {
+  oilrig: 'oilrig',
+  radar_bastion: 'bastion',
+  sea_stack: 'seastack',
+  canyon_cliff: 'canyoncliff',
+  canyon_butte: 'butte_short',
+  canyon_bridge: 'bridge',
+  canyon_boulder: 'boulder',
+  jungle_bank: 'junglebank',
+  jungle_islet: 'islet',
+  jungle_carbet: 'carbet',
+  jungle_raft: 'raft',
+  jungle_snags: 'snag',
+  jungle_arch: 'junglearch',
+  waterfall: 'waterfall',
+};
+
+const STUDIO_ENEMY_KEY_MAP = {
+  xfoil: 'xfoil',
+  frigate: 'frigate',
+  skimmer: 'skimmer',
+  crawler: 'crawler',
+  interceptor: 'interceptor',
+  gunship: 'gunship',
+  wasp: 'toucan',
+  piranha: 'macaw',
+  cayman: 'caiman',
+};
+
+async function loadStudioGlbMap() {
+  /** @type {Map<string, THREE.Object3D>} */
+  const map = new Map();
+  if (!USE_STUDIO_OVERRIDES || !fs.existsSync(STUDIO_MANIFEST_PATH)) return map;
+  const manifest = JSON.parse(fs.readFileSync(STUDIO_MANIFEST_PATH, 'utf8'));
+  const loader = new GLTFLoader();
+  for (const ov of manifest?.overrides || []) {
+    const file = path.join(path.dirname(STUDIO_MANIFEST_PATH), ov.file || '');
+    if (!fs.existsSync(file)) continue;
+    const buf = fs.readFileSync(file);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    const gltf = await new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject));
+    map.set(ov.entityId, gltf.scene);
+  }
+  return map;
+}
+
+function loadObbReportMap() {
+  /** @type {Map<string, any[]>} */
+  const map = new Map();
+  if (!OBB_REPORT_PATH || !fs.existsSync(OBB_REPORT_PATH)) return map;
+  const rep = JSON.parse(fs.readFileSync(OBB_REPORT_PATH, 'utf8'));
+  for (const ent of rep?.entities || []) {
+    if (ent?.entityId && Array.isArray(ent.obbParts) && ent.obbParts.length > 0) {
+      map.set(ent.entityId, ent.obbParts);
+    }
+  }
+  return map;
+}
+
+async function computeAllBossAutoHitboxes(glbMap) {
   const dummyMat = new THREE.MeshStandardMaterial();
   const mats = new Proxy({}, { get: () => dummyMat });
+  const ib = createIronBastionBoss(mats);
+  const cg = createCanyonGoliathBoss(mats);
+  const ab = createAmazonBoaBoss(mats);
+  if (glbMap.has('iron_bastion')) {
+    applyEntityGlbOverride(collectEntityMeshTargets({ boss: ib }, 'iron_bastion'), glbMap.get('iron_bastion'));
+  }
+  if (glbMap.has('canyon_goliath')) {
+    applyEntityGlbOverride(
+      collectEntityMeshTargets({ canyonBoss: cg }, 'canyon_goliath'),
+      glbMap.get('canyon_goliath')
+    );
+  }
+  if (glbMap.has('mecha_boa')) {
+    applyEntityGlbOverride(collectEntityMeshTargets({ boaBoss: ab }, 'mecha_boa'), glbMap.get('mecha_boa'));
+  }
   return {
-    ironBastion: attachBossAutoHitboxes(createIronBastionBoss(mats)),
-    canyonGoliath: attachBossAutoHitboxes(createCanyonGoliathBoss(mats)),
-    amazonBoa: attachBossAutoHitboxes(createAmazonBoaBoss(mats)),
+    ironBastion: attachBossAutoHitboxes(ib),
+    canyonGoliath: attachBossAutoHitboxes(cg),
+    amazonBoa: attachBossAutoHitboxes(ab),
   };
 }
 
@@ -156,12 +249,122 @@ function replaceBlock(src, regex, replacement, label) {
 }
 
 const t0 = performance.now();
+const studioGlbMap = await loadStudioGlbMap();
+const obbReportMap = loadObbReportMap();
 const rig = createArwingRig();
+if (studioGlbMap.has('arwing_mk4')) {
+  applyEntityGlbOverride(collectEntityMeshTargets({ arwing: rig }, 'arwing_mk4'), studioGlbMap.get('arwing_mk4'));
+}
 const arwingParts = computeArwingHitboxParts(rig, 0.68);
 const arwingBroad = computeBroadphaseFromParts(arwingParts);
 const enemyProfiles = computeAllEnemyHitboxProfiles();
 const sceneryRes = computeAllSceneryHitboxProfiles();
-const bossProfiles = computeAllBossAutoHitboxes();
+function extractSceneTriangles(root) {
+  const tris = [];
+  const v = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const m = /** @type {any} */ (o);
+    if (!m.isMesh || !m.geometry?.attributes?.position) return;
+    const pos = m.geometry.attributes.position;
+    const idx = m.geometry.index;
+    const count = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const tri = [];
+      for (let k = 0; k < 3; k++) {
+        const vi = idx ? idx.getX(i + k) : i + k;
+        v.fromBufferAttribute(pos, vi).applyMatrix4(m.matrixWorld);
+        tri.push([v.x, v.y, v.z]);
+      }
+      tris.push(tri);
+    }
+  });
+  return tris;
+}
+
+function fitStudioParts(scene, entityId, isScenery) {
+  return fitMultiObbFromTriangles(extractSceneTriangles(scene), {
+    maxBoxes: 8,
+    fitYaw: !isScenery,
+  }).map((b, i) => ({
+    id: `${entityId}_obb_${i}`,
+    cx: +Number(b.cx ?? 0).toFixed(3),
+    cy: +Number(b.cy ?? 0).toFixed(3),
+    cz: +Number(b.cz ?? 0).toFixed(3),
+    hx: +Number(b.hx ?? 0.5).toFixed(3),
+    hy: +Number(b.hy ?? 0.5).toFixed(3),
+    hz: +Number(b.hz ?? 0.5).toFixed(3),
+    rx: isScenery ? 0 : +Number(b.rx ?? 0).toFixed(4),
+    ry: isScenery ? 0 : +Number(b.ry ?? 0).toFixed(4),
+    rz: isScenery ? 0 : +Number(b.rz ?? 0).toFixed(4),
+  }));
+}
+
+function matchExistingEnemyPartMeta(box, existingParts, fallbackIdx, enKey) {
+  if (!Array.isArray(existingParts) || existingParts.length === 0) {
+    return { id: box.id || `${enKey}_${fallbackIdx}`, role: fallbackIdx === 0 ? 'body' : 'armor' };
+  }
+  let best = existingParts[Math.min(fallbackIdx, existingParts.length - 1)];
+  let bestD2 = Infinity;
+  for (const p of existingParts) {
+    const dx = (p.cx || 0) - (box.cx || 0);
+    const dy = (p.cy || 0) - (box.cy || 0);
+    const dz = (p.cz || 0) - (box.cz || 0);
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = p;
+    }
+  }
+  const meta = { id: best.id || box.id || `${enKey}_${fallbackIdx}`, role: best.role || 'armor' };
+  for (const key of ['weakpoint', 'limb', 'detachBit', 'spiderLeg', 'wingSide']) {
+    if (best[key] !== undefined) meta[key] = best[key];
+  }
+  return meta;
+}
+
+for (const [studioId, glbScene] of studioGlbMap.entries()) {
+  const scKey = STUDIO_SCENERY_KEY_MAP[studioId];
+  const enKey = STUDIO_ENEMY_KEY_MAP[studioId];
+  const parts = obbReportMap.get(studioId) || fitStudioParts(glbScene, studioId, Boolean(scKey));
+  if (!parts || parts.length === 0) continue;
+  if (scKey && sceneryRes.profiles[scKey]) {
+    const template = sceneryRes.profiles[scKey][0] || { dmg: 24, obsClass: 'heavy_structure' };
+    sceneryRes.profiles[scKey] = parts.map((b) => ({
+      cx: b.cx,
+      cy: b.cy,
+      cz: b.cz,
+      hx: b.hx,
+      hy: b.hy,
+      hz: b.hz,
+      dmg: template.dmg,
+      obsClass: template.obsClass,
+    }));
+    const maxX = Math.max(...parts.map((b) => Math.abs(b.cx) + b.hx));
+    const maxZ = Math.max(...parts.map((b) => Math.abs(b.cz) + b.hz));
+    sceneryRes.broadphase[scKey] = { rx: +maxX.toFixed(2), rz: +maxZ.toFixed(2) };
+  }
+  if (enKey && enemyProfiles[enKey]) {
+    const prevParts = enemyProfiles[enKey].parts || [];
+    const broadR = Math.max(...parts.map((b) => Math.hypot(b.cx, b.cy, b.cz) + Math.hypot(b.hx, b.hy, b.hz)));
+    enemyProfiles[enKey] = {
+      broadRadius: +(broadR + 0.25).toFixed(2),
+      parts: parts.map((b, i) => ({
+        ...matchExistingEnemyPartMeta(b, prevParts, i, enKey),
+        cx: b.cx,
+        cy: b.cy,
+        cz: b.cz,
+        hx: b.hx,
+        hy: b.hy,
+        hz: b.hz,
+        rx: b.rx || 0,
+        ry: b.ry || 0,
+        rz: b.rz || 0,
+      })),
+    };
+  }
+}
+const bossProfiles = await computeAllBossAutoHitboxes(studioGlbMap);
 const elapsedMs = (performance.now() - t0).toFixed(1);
 
 let entitySrc = fs.readFileSync(ENTITY_HITBOXES_PATH, 'utf8');
@@ -268,6 +471,7 @@ if (entitySrc !== origEntitySrc) fs.writeFileSync(ENTITY_HITBOXES_PATH, entitySr
 if (scenerySrc !== origScenerySrc) fs.writeFileSync(SCENERY_HITBOXES_PATH, scenerySrc, 'utf8');
 if (enemySrc !== origEnemySrc) fs.writeFileSync(ENEMY_HITBOXES_PATH, enemySrc, 'utf8');
 if (nextGeoSrc !== geoSrc) fs.writeFileSync(GEOMETRY_PATH, nextGeoSrc, 'utf8');
+exportStudioHitboxSpecs();
 console.log(
-  `[hitboxes:sync] Synced ${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery + ${Object.keys(bossProfiles).length} boss multi-OBB profiles in ${elapsedMs} ms.`
+  `[hitboxes:sync] Synced ${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery + ${Object.keys(bossProfiles).length} boss multi-OBB profiles (+ Studio OBB specs) in ${elapsedMs} ms.`
 );

@@ -107,15 +107,41 @@ Le dossier `assets-src/blender/` contient le catalogue `blender_assets.cats.txt`
 
 ---
 
+## Étape 5b — Phase 1.5 : Rendu PBR `Material Preview`, Livrées Live, Sliders `material.patch` & Cages OBB
+
+Avant d'ouvrir un `.blend` sur un clone frais, décodez les packs procéduraux `IBTX` (zéro image packée dans Git ; tous les chemins restent relatifs `//../../../...` et les `31` `.blend` pèsent **`5.25 MB ≤ 8.0 MB`** ; l'Arwing MK-IV expose **`13/13`** meshes structurels dont verrière translucide `arwing_glassMat` et visière `arwing_pilotVisor`) :
+
+```bash
+task blender:textures:sync
+```
+
+1. **Viewport `Material Preview` par défaut** : chaque `.blend` câble automatiquement `Albedo × BaseColor × VertexColor × Baked AO R8 (UVMap_AO)` + `Normal Map` + `ORMH` (`Roughness`/`Metallic`) + `Emission` (`FACTION_ENERGY`) dans `Principled BSDF`.
+2. **Livrées Arwing & Sliders PBR live (`material.patch`, `< 16 ms`)** : depuis la section **`PBR Materials & Liveries (Live)`** du panneau `N`, changez de livrée (`Corneria`, `Star Wolf`, `Stealth`, `Valkyrie`, `Crimson Ace`, `Emerald Viper`) ou ajustez `Base Color`, `Roughness`, `Metalness`, `Emissive`, `Normal Scale` en direct dans WebGL2 (`0 B` en prod `dist/`).
+3. **Overlay OBB 1-clic (`IB_Hitbox_OBB`)** : activez **`Show IB_Hitbox_OBB`** dans **`Physics Hitboxes (OBB)`** pour afficher les cages multi-OBB issues de `src/physics/*Hitboxes*.js` (exclues automatiquement de la validation et des exports `.glb`).
+4. **Publication Prod Opt-In (`.glb` + Sync Hitboxes)** : `task blender:compile:meshes -- --publish radar_bastion --sync-hitboxes` publie le `.glb` dans `assets/studio/meshes/manifest.json` (`<= 450 KB` Br cumulé, `0 B` en `dist/` si vide) et resynchronise les hitboxes physiques.
+
+![Phase 1.5 — Arwing MK-IV en Material Preview Blender 5.3.0 (textures PBR externes + Baked AO R8) face au rendu WebGL2 Vulkan](/images/blender-studio/phase15-arwing-material-preview.webp)
+
+![Phase 1.5 — Changement de livrée Arwing en direct (Star Wolf Metallic via material.patch) synchronisé entre Blender 5.3.0 et WebGL2 Vulkan](/images/blender-studio/phase15-arwing-livery-live.webp)
+
+![Phase 1.5 — Sliders PBR live (coque dorée métallique) et 14 cages wireframe IB_Hitbox_OBB sur l'Arwing MK-IV](/images/blender-studio/phase15-pbr-sliders-obb.webp)
+
+![Phase 1.5 — Offshore Oil Rig S1 en Material Preview (photogrammétrie oilrig_s1 + Baked AO + 9 cages IB_Hitbox_OBB) face au Secteur 1 WebGL2](/images/blender-studio/phase15-oilrig-material-obb.webp)
+
+---
+
 ## Étape 6 — Chaîne CLI automatisée (Seed, Export, Compile, Verify)
 
 | Action | Commande |
 | :--- | :--- |
-| Re-générer les `31` `.blend` compressés + catalogue Asset Browser | `task blender:seed:all` |
+| Décoder les packs `IBTX` & générer `.cache/studio/textures/manifest.json` | `task blender:textures:sync` |
+| Re-générer les `31` `.blend` texturés PBR (`5.25 MB`) + catalogue Asset Browser | `task blender:seed:all` |
 | Valider (`maxTris`, Empties, UV2) & ré-exporter les `31` `.glb` | `task blender:export:all` |
-| Compiler & auditer les `.glb` (parité, OBB, Rust AO, topologie, VRAM, budgets) | `task blender:compile:meshes` |
+| Compiler, publier en prod (`--publish`) & synchroniser OBB (`--sync-hitboxes`) | `task blender:compile:meshes` |
 | Exécuter les tests contrat Node + Blender headless | `task blender:check` |
 | Porte complète Phase 1 (seed → export → compile → check) | `task blender:phase1:verify` |
+| Preuve Split-Screen E2E Phase 1.5 (Material Preview, PBR/Livery live, OBB) | `task blender:phase15:e2e` |
+| Audit formel multi-vues `31/31` entités (`3/4`, Front XZ, Side YZ, Top XY) | `task blender:audit:multiview` |
 
 ---
 

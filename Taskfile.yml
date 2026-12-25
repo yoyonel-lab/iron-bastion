@@ -1401,7 +1401,7 @@ tasks:
   blender:check:
     desc: Valider le contrat Studio (Node WS + overrides + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
     cmds:
-      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs ./tests/studio_phase15.test.mjs
       - |
         set -euo pipefail
         ROOT="$(pwd)"
@@ -1485,9 +1485,15 @@ tasks:
         if [ "${#BLENDER_FLAGS[@]}" -gt 0 ]; then CMD_ARGS+=("${BLENDER_FLAGS[@]}"); fi
         IB_ROOT="$ROOT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" run_blender "${CMD_ARGS[@]}"
 
+  blender:textures:sync:
+    desc: Décoder les packs IBTX procéduraux et générer .cache/studio/textures/manifest.json (liens PBR/AO externes, 0 B packé)
+    cmds:
+      - node ./scripts/export_studio_textures.mjs {{.CLI_ARGS}}
+
   blender:seed:spike:
     desc: Exporter arwing_mk4 + radar_bastion procéduraux en .glb seed puis générer les .blend éditables (Phase 0.5)
     cmds:
+      - task blender:textures:sync
       - node ./scripts/export_procedural_to_glb.mjs
       - |
         set -euo pipefail
@@ -1520,6 +1526,7 @@ tasks:
   blender:seed:all:
     desc: Générer les 31 .blend compressés + catalogue Asset Browser (Player, 9 ennemis, 3 boss, 18 décors S1–S3)
     cmds:
+      - task blender:textures:sync
       - node ./scripts/export_procedural_to_glb.mjs --all
       - |
         set -euo pipefail
@@ -1573,6 +1580,16 @@ tasks:
       - task audit:visibility:check
       - task st4d:sync
       - task replay:check
+
+  blender:audit:multiview:
+    desc: Générer le rapport d'audit formel 4 vues (3/4, Front XZ, Side YZ, Top XY) des 31 .blend + comparatif Arwing vs WebGL2
+    cmds:
+      - node ./scripts/audit_studio_31_entities_views.mjs {{.CLI_ARGS}}
+
+  blender:phase15:e2e:
+    desc: Exécuter la preuve Split-Screen E2E Phase 1.5 (Blender 5.3.0 Material Preview + PBR/Livery/OBB | Iron Bastion WebGL2 Vulkan)
+    cmds:
+      - node ./scripts/verify_studio_phase15_e2e.mjs {{.CLI_ARGS}}
 
   blender:phase2:e2e:
     desc: Exécuter la preuve Split-Screen E2E Phase 2 (Blender 5.3.0 GUI | Iron Bastion WebGL2 Vulkan — Lots 2B & 2C, S4+ jouable, PNG + MP4 ffprobe)

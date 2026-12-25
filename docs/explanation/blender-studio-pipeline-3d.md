@@ -1,6 +1,14 @@
 # Explication : Architecture Blender 5.3.0 Studio & Pipeline 3D Assets
 
-Cette page détaille l'architecture du chantier **Blender 5.3.0 Studio** (Phases 0, 0.5, 1 et 2) reliant Blender au moteur WebGL2 Three.js d'Iron Bastion tout en préservant un coût de **`0 B`** pour le code dev-only dans le bundle de production (`dist/main`).
+Cette page détaille l'architecture du chantier **Blender 5.3.0 Studio** (Phases 0, 0.5, 1, 1.5 et 2) reliant Blender au moteur WebGL2 Three.js d'Iron Bastion tout en préservant un coût de **`0 B`** pour le code dev-only dans le bundle de production (`dist/main`).
+
+### Compléments Phase 1.5 (`#249`)
+
+- **Textures PBR & AO liées externes (`0` image packée)** : `task blender:textures:sync` ([export_studio_textures.mjs](../../scripts/export_studio_textures.mjs)) décode les packs `IBTX` vers `.cache/studio/textures/proc/*.webp` et indexe `assets/textures/*.webp` + `assets/ao/*.webp` via liens relatifs `//../../../...` dans les `31` `.blend` (`5.25 MB ≤ 8.0 MB`, viewport `MATERIAL`).
+- **Route WS `material.patch`** : sliders PBR live (`baseColor`, `roughness`, `metalness`, `emissiveIntensity`, `bumpScale`) et sélecteur livrées Arwing (`ops_materials.py` → `studioLiveBridge.js`, `< 16 ms`, `0 B` en prod).
+- **Chargeur Prod Opt-In `.glb` & Lazy `levelSchema.js`** : `assets/studio/meshes/manifest.json` (`<= 450 KB` Br cumulé) compilé en noop `0 B` quand `overrides` est vide et chunk lazy `prodMeshOverride` dès `>= 1` override publié ; `src/core/levelSchema.js` passe en chunk dynamique `isDynamicEntry: true` (`0 B` boot S1–S3, `totalBr = 1403.3 KB ≤ 1405 KB`).
+- **OBB Gizmos & Sync Hitboxes** : overlay wireframe 1-clic `IB_Hitbox_OBB` (`ops_hitboxes.py`, `hitbox_specs.json`) + branchement `compile_studio_meshes.mjs --sync-hitboxes` → `scripts/sync_hitboxes.mjs --studio-overrides`.
+- **Props Custom (`custom:<id>`)** : registre `assets/studio/entities/custom_props.json` + validation `levelSchema.js` (`CUSTOM_PROP_KIND_RE`) + spawner `InstancedMesh` lazy (`src/entities/customPropSpawner.js`, `0 B` sans prop custom).
 
 ## Vue d'ensemble des flux
 

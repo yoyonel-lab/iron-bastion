@@ -158,7 +158,7 @@ def validate_active_entity(context, entity_id, check_uv2_overlap=True):
     errors = []
 
     for obj in scene.objects:
-        if obj.type != "MESH":
+        if obj.type != "MESH" or obj.get("ib_hitbox_obb"):
             continue
         meshes.append(obj.name)
         mesh = obj.data
@@ -209,28 +209,42 @@ def validate_active_entity(context, entity_id, check_uv2_overlap=True):
     return ok, summary, errors
 
 
-def export_entity_glb(context, entity_id, out_path):
-    """Safely export scene to GLB using RNA-supported properties."""
+def export_entity_glb(context, entity_id, out_path, include_materials=False):
+    """Safely export scene to GLB using RNA-supported properties (placeholder mats avoid texture bloat)."""
     _ = (context, entity_id)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     op_rna = bpy.ops.export_scene.gltf.get_rna_type()
+    obb_col = bpy.data.collections.get("IB_Hitbox_OBB")
+    hidden_obbs = []
+    if obb_col:
+        for o in obb_col.objects:
+            hidden_obbs.append((o, o.hide_viewport, o.hide_render))
+            o.hide_viewport = True
+            o.hide_render = True
     raw_kwargs = {
         "filepath": str(out_path),
         "export_format": "GLB",
         "export_apply": True,
         "export_texcoords": True,
         "export_normals": True,
-        "export_vertex_color": "MATERIAL",
+        "export_materials": "EXPORT" if include_materials else "PLACEHOLDER",
+        "export_vertex_color": "ACTIVE",
         "export_all_vertex_colors": True,
         "export_attributes": True,
         "export_extras": True,
         "export_yup": True,
+        "use_visible": True,
     }
     kwargs = {k: v for k, v in raw_kwargs.items() if k in op_rna.properties}
 
-    bpy.ops.export_scene.gltf(**kwargs)
+    try:
+        bpy.ops.export_scene.gltf(**kwargs)
+    finally:
+        for o, hv, hr in hidden_obbs:
+            o.hide_viewport = hv
+            o.hide_render = hr
     return out_path
 
 

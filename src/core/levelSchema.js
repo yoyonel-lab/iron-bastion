@@ -70,6 +70,10 @@ const BOSS_SET = new Set(LEVEL_BOSS_ARCHETYPES);
 const ENEMY_SET = new Set(LEVEL_ENEMY_KINDS);
 const PATTERN_SET = new Set(LEVEL_ENEMY_PATTERNS);
 const PROP_SET = new Set(LEVEL_PROP_KINDS);
+export const CUSTOM_PROP_KIND_RE = /^custom:[a-z0-9_]{1,48}$/;
+
+/** Returns true when `kind` is a registered extensible custom prop identifier (`custom:<id>`). */
+export const isCustomPropKind = (kind) => typeof kind === 'string' && CUSTOM_PROP_KIND_RE.test(kind);
 
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -129,7 +133,9 @@ function validateProp(raw, idx, errors) {
   const pfx = `scenery.props[${idx}]`;
   if (!isObj(raw)) return void errors.push(pfx);
   const p = /** @type {Record<string, any>} */ (raw);
-  if (typeof p.kind !== 'string' || !PROP_SET.has(p.kind)) errors.push(`${pfx}.kind`);
+  if (typeof p.kind !== 'string' || (!PROP_SET.has(p.kind) && !CUSTOM_PROP_KIND_RE.test(p.kind))) {
+    errors.push(`${pfx}.kind`);
+  }
   if (!isFin(p.x) || !isFin(p.z)) errors.push(`${pfx}.xz`);
   if (p.y !== undefined && !isFin(p.y)) errors.push(`${pfx}.y`);
   if (p.scale !== undefined && (!isFin(p.scale) || p.scale <= 0 || p.scale > 20)) errors.push(`${pfx}.scale`);

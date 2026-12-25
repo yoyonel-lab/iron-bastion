@@ -10,6 +10,7 @@
  *  5. Raw / Brotli-11 wire sizes, GPU vertex buffer VRAM audit, and `.blend` Git weight ceiling (`<= 8.0 MB`).
  */
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,7 @@ const DEFAULT_LIVE_DIR = path.join(REPO_ROOT, '.cache/studio/live');
 const DEFAULT_BLEND_DIR = path.join(REPO_ROOT, 'assets-src/blender');
 const DEFAULT_AO_OUT = path.join(REPO_ROOT, '.cache/studio/ao_compile');
 const DEFAULT_REPORT = path.join(REPO_ROOT, '.cache/studio/compile_report.json');
+const DEFAULT_PROD_MESH_DIR = path.join(REPO_ROOT, 'assets/studio/meshes');
 const RUST_BAKER_BIN = path.join(REPO_ROOT, 'tools/target/release/ib-ao-baker');
 
 export const STUDIO_COMPILE_BUDGETS = Object.freeze({
@@ -363,10 +365,25 @@ async function compileSingleEntity(entityId, { liveDir, tex, mats, aoQueue, fail
   const glbTopo = summarizeTopology(glbGeos);
   const vramKB = +(estimateGeoVramBytes(glbGeos) / 1024).toFixed(1);
 
-  const obbCount =
+  const obbParts =
     entityId === 'arwing_mk4' && arwing
-      ? computeArwingHitboxParts(arwing).length
-      : fitMultiObbFromTriangles(collectGeoTriangles(glbGeos), { maxParts: 8 }).length;
+      ? computeArwingHitboxParts(arwing)
+      : fitMultiObbFromTriangles(collectGeoTriangles(glbGeos), {
+          maxBoxes: 8,
+          fitYaw: spec.category !== 'scenery',
+        }).map((b, i) => ({
+          id: `${entityId}_obb_${i}`,
+          cx: +Number(b.cx ?? b.center?.[0] ?? 0).toFixed(3),
+          cy: +Number(b.cy ?? b.center?.[1] ?? 0).toFixed(3),
+          cz: +Number(b.cz ?? b.center?.[2] ?? 0).toFixed(3),
+          hx: +Number(b.hx ?? b.half?.[0] ?? 0.5).toFixed(3),
+          hy: +Number(b.hy ?? b.half?.[1] ?? 0.5).toFixed(3),
+          hz: +Number(b.hz ?? b.half?.[2] ?? 0.5).toFixed(3),
+          rx: +Number(b.rx ?? 0).toFixed(4),
+          ry: +Number(b.ry ?? 0).toFixed(4),
+          rz: +Number(b.rz ?? 0).toFixed(4),
+        }));
+  const obbCount = obbParts.length;
 
   if (spec.uv2Required !== false) {
     const aoGeos = glbGeos.filter((g) => Boolean(g.attributes?.aAoUv));
@@ -418,6 +435,7 @@ async function compileSingleEntity(entityId, { liveDir, tex, mats, aoQueue, fail
     brKB: parsed.brKB,
     vramKB,
     obbCount,
+    obbParts,
     topoOk,
     parityOk,
   };
@@ -440,12 +458,104 @@ function recordEntityFailures(failures, c) {
   }
 }
 
+function sha256Hex(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/**
+ * Publishes validated `.glb` overrides into `assets/studio/meshes/` and writes `manifest.json`
+ * enforcing cumulative Brotli budget (`<= entityGlbBrotliMaxKB`).
+ */
+export function publishProdMeshManifest(
+  publishIds,
+  { liveDir = DEFAULT_LIVE_DIR, prodMeshDir = DEFAULT_PROD_MESH_DIR } = {}
+) {
+  fs.mkdirSync(prodMeshDir, { recursive: true });
+  const overrides = [];
+  let totalBrKB = 0;
+
+  for (const entityId of publishIds) {
+    if (!Object.hasOwn(STUDIO_ENTITY_SPECS, entityId)) {
+      throw new Error(`Unknown entityId for --publish: ${entityId}`);
+    }
+    const src = path.join(liveDir, `${entityId}.glb`);
+    if (!fs.existsSync(src)) {
+      throw new Error(`Missing compiled GLB for --publish: ${src}`);
+    }
+    const buf = fs.readFileSync(src);
+    const brKB = brotliKB(buf);
+    totalBrKB = +(totalBrKB + brKB).toFixed(2);
+    const file = `${entityId}.glb`;
+    fs.copyFileSync(src, path.join(prodMeshDir, file));
+    overrides.push({
+      entityId,
+      file,
+      sha256: sha256Hex(buf),
+      rawKB: +(buf.length / 1024).toFixed(2),
+      brKB,
+    });
+  }
+  if (totalBrKB > STUDIO_COMPILE_BUDGETS.entityGlbBrotliMaxKB) {
+    throw new Error(
+      `Published GLB cumulative Brotli ${totalBrKB} KB > budget ${STUDIO_COMPILE_BUDGETS.entityGlbBrotliMaxKB} KB`
+    );
+  }
+  const manifest = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    totalBrKB,
+    budgetBrKB: STUDIO_COMPILE_BUDGETS.entityGlbBrotliMaxKB,
+    overrides,
+  };
+  const manifestPath = path.join(prodMeshDir, 'manifest.json');
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  return { manifestPath, manifest };
+}
+
+function attachAoResults(entityReports, aoResults, failures) {
+  for (const rep of entityReports) {
+    const ao = aoResults.get(rep.entityId);
+    if (!ao) continue;
+    rep.aoBake = ao;
+    if (!ao.ok) {
+      rep.ok = false;
+      failures.push(`${rep.entityId}: Rust ib-ao-baker failed WebP magic check`);
+    }
+  }
+}
+
+function summarizeCompileTotals(entityReports, aoResults) {
+  const sum = (k) => entityReports.reduce((s, e) => s + (e[k] || 0), 0);
+  return {
+    entities: entityReports.length,
+    passed: entityReports.filter((e) => e.ok).length,
+    totalTriangles: sum('totalTriangles'),
+    totalRawKB: +sum('rawKB').toFixed(1),
+    totalBrKB: +sum('brKB').toFixed(1),
+    totalVramKB: +sum('vramKB').toFixed(1),
+    aoBakedEntities: aoResults.size,
+  };
+}
+
+function maybePublishManifest(publishIds, liveDir, prodMeshDir, failures) {
+  if (!Array.isArray(publishIds) || failures.length > 0) return null;
+  try {
+    return publishProdMeshManifest(publishIds, { liveDir, prodMeshDir });
+  } catch (err) {
+    failures.push(err?.message || String(err));
+    return null;
+  }
+}
+
 export async function compileStudioMeshes({
   entityIds = Object.keys(STUDIO_ENTITY_SPECS),
   liveDir = DEFAULT_LIVE_DIR,
   blendDir = DEFAULT_BLEND_DIR,
   aoOutDir = DEFAULT_AO_OUT,
   reportPath = DEFAULT_REPORT,
+  publishIds = null,
+  prodMeshDir = DEFAULT_PROD_MESH_DIR,
+  syncHitboxes = false,
 } = {}) {
   ensureHeadlessDom();
   const tex = createNullTextures();
@@ -467,16 +577,7 @@ export async function compileStudioMeshes({
     }
   }
 
-  for (const rep of entityReports) {
-    const ao = aoResults.get(rep.entityId);
-    if (ao) {
-      rep.aoBake = ao;
-      if (!ao.ok) {
-        rep.ok = false;
-        failures.push(`${rep.entityId}: Rust ib-ao-baker failed WebP magic check`);
-      }
-    }
-  }
+  attachAoResults(entityReports, aoResults, failures);
 
   const blendAudit = auditBlendLibrary(blendDir);
   if (!blendAudit.ok) {
@@ -485,19 +586,25 @@ export async function compileStudioMeshes({
     );
   }
 
-  const totals = {
-    entities: entityReports.length,
-    passed: entityReports.filter((e) => e.ok).length,
-    totalTriangles: entityReports.reduce((s, e) => s + (e.totalTriangles || 0), 0),
-    totalRawKB: +entityReports.reduce((s, e) => s + (e.rawKB || 0), 0).toFixed(1),
-    totalBrKB: +entityReports.reduce((s, e) => s + (e.brKB || 0), 0).toFixed(1),
-    totalVramKB: +entityReports.reduce((s, e) => s + (e.vramKB || 0), 0).toFixed(1),
-    aoBakedEntities: aoResults.size,
+  const totals = summarizeCompileTotals(entityReports, aoResults);
+  const publishedManifest = maybePublishManifest(publishIds, liveDir, prodMeshDir, failures);
+
+  const report = {
+    ok: failures.length === 0,
+    totals,
+    blendAudit,
+    failures,
+    entities: entityReports,
+    ...(publishedManifest ? { prodManifest: publishedManifest.manifest } : {}),
   };
-  const report = { ok: failures.length === 0, totals, blendAudit, failures, entities: entityReports };
   if (reportPath) {
     fs.mkdirSync(path.dirname(reportPath), { recursive: true });
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
+  }
+  if (syncHitboxes && failures.length === 0) {
+    const syncArgs = [path.join(REPO_ROOT, 'scripts/sync_hitboxes.mjs'), '--studio-overrides'];
+    if (reportPath) syncArgs.push('--obb-report', reportPath);
+    execFileSync(process.execPath, syncArgs, { stdio: 'inherit' });
   }
   return report;
 }
@@ -520,12 +627,24 @@ function resolveCliOpts(argv) {
       .filter(([, s]) => s.category === catArg)
       .map(([id]) => id);
   }
+  const pubArg = getArg('--publish');
+  const publishIds = pubArg
+    ? pubArg === 'none'
+      ? []
+      : pubArg
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+    : null;
+  if (publishIds && publishIds.length > 0 && !entArg && !catArg) entityIds = publishIds;
   return {
     entityIds,
     liveDir: getArg('--live-dir') ? path.resolve(/** @type {string} */ (getArg('--live-dir'))) : DEFAULT_LIVE_DIR,
     blendDir: getArg('--blend-dir')
       ? path.resolve(/** @type {string} */ (getArg('--blend-dir')))
       : DEFAULT_BLEND_DIR,
+    publishIds,
+    syncHitboxes: argv.includes('--sync-hitboxes'),
   };
 }
 
