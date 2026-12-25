@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.44.1] - 2026-12-25
+
+### Refactoring
+
+- **scripts**: Issue #245 PR 2/5 (Lot 1) — event-driven server & IPC readiness (#253) (`7b5b709`)
 ## [0.44.0] - 2026-12-25
 
 ### Features
