@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.44.0] - 2026-12-25
+
+### Features
+
+- **studio**: Phase 1.5 — PBR Blender Materials, Live material.patch, Opt-In Prod GLB, OBB Gizmos & Custom Props (#249) (#251) (`419583e`)
 ## [0.43.2] - 2026-12-25
 
 ### Refactoring
