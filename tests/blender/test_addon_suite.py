@@ -500,10 +500,39 @@ class TestAddonSuite(unittest.TestCase):
         client._connected = True
 
         try:
+            # Verify livery switch updates Emission Color + rudder/pilotVisor materials
+            from iron_bastion_studio import ops_materials
+
+            for m_name in ("mat_arwing_blueMat", "mat_arwing_rudder_L", "mat_arwing_rudder_R", "mat_arwing_pilotVisor"):
+                mat = bpy.data.materials.new(name=m_name)
+                mat.use_nodes = True
+            self.assertEqual(ops_materials.apply_livery_to_blender_scene("CORNERIA", "SATIN"), 4)
+            blue_em_1 = tuple(bpy.data.materials["mat_arwing_blueMat"].node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value[:3])
+            self.assertEqual(ops_materials.apply_livery_to_blender_scene("STAR_WOLF", "METALLIC"), 4)
+            blue_em_2 = tuple(bpy.data.materials["mat_arwing_blueMat"].node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value[:3])
+            self.assertGreater(blue_em_2[0], blue_em_1[0] + 0.4)  # Corneria blue -> Star Wolf crimson emission
+            rudder_col = tuple(bpy.data.materials["mat_arwing_rudder_L"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value[:3])
+            self.assertGreater(rudder_col[0], 0.6)
+
             bpy.ops.ib_studio.set_material_preview()
             bpy.ops.ib_studio.apply_arwing_livery()
             bpy.ops.ib_studio.push_material_patch()
             bpy.ops.ib_studio.reset_material_patch()
+
+            # Verify IB_OT_RegisterCustomProp saves BOTH .glb and .blend in isolated temp dir
+            import tempfile
+            from pathlib import Path
+
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "assets" / "studio" / "levels").mkdir(parents=True)
+                bpy.ops.mesh.primitive_cube_add(size=2.0)
+                bpy.context.scene.ib_level_repo_root = tmp
+                bpy.context.scene.ib_custom_prop_slug = "test_pylon"
+                self.assertEqual(bpy.ops.ib_studio.register_custom_prop(), {"FINISHED"})
+                self.assertTrue((Path(tmp) / "assets" / "studio" / "entities" / "test_pylon.glb").exists())
+                self.assertTrue((Path(tmp) / "assets-src" / "blender" / "custom" / "test_pylon.blend").exists())
+                reg = json.loads((Path(tmp) / "assets" / "studio" / "entities" / "custom_props.json").read_text(encoding="utf-8"))
+                self.assertEqual(reg["props"][0]["id"], "custom:test_pylon")
 
             # Test hitbox OBB toggle
             bpy.context.scene.ib_asset_entity_id = "arwing_mk4"

@@ -8,10 +8,12 @@
 /**
  * Fetches `assets/studio/meshes/manifest.json` (dev) and lazily applies any published overrides.
  * @param {Record<string, any>} api
- * @param {typeof fetch} [fetchImpl]
+ * @param {typeof fetch | { fetchImpl?: typeof fetch, sector?: number | null }} [fetchOrOpts]
  * @returns {Promise<{ applied: string[], skipped: string[], totalSwapped: number }>}
  */
-export async function applyPublishedMeshOverrides(api, fetchImpl = globalThis.fetch) {
+export async function applyPublishedMeshOverrides(api, fetchOrOpts = globalThis.fetch) {
+  const fetchImpl = typeof fetchOrOpts === 'function' ? fetchOrOpts : (fetchOrOpts?.fetchImpl ?? globalThis.fetch);
+  const sector = typeof fetchOrOpts === 'object' && fetchOrOpts ? (fetchOrOpts.sector ?? null) : null;
   if (!api || typeof fetchImpl !== 'function') return { applied: [], skipped: [], totalSwapped: 0 };
   try {
     const res = await fetchImpl('assets/studio/meshes/manifest.json', { cache: 'no-store' });
@@ -21,7 +23,7 @@ export async function applyPublishedMeshOverrides(api, fetchImpl = globalThis.fe
       return { applied: [], skipped: [], totalSwapped: 0 };
     }
     const { applyProdMeshOverrides } = await import('./prodMeshOverride.js');
-    return await applyProdMeshOverrides(api, manifest);
+    return await applyProdMeshOverrides(api, manifest, { sector });
   } catch {
     return { applied: [], skipped: [], totalSwapped: 0 };
   }

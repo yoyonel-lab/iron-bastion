@@ -1001,9 +1001,16 @@ class IB_OT_RegisterCustomProp(bpy.types.Operator):
         ent_dir = repo_root / "assets" / "studio" / "entities"
         ent_dir.mkdir(parents=True, exist_ok=True)
         glb_path = ent_dir / f"{slug}.glb"
+        blend_dir = repo_root / "assets-src" / "blender" / "custom"
+        blend_dir.mkdir(parents=True, exist_ok=True)
+        blend_path = blend_dir / f"{slug}.blend"
         from . import ops_assets
 
         ops_assets.export_entity_glb(context, f"custom:{slug}", glb_path, include_materials=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), copy=True, compress=True)
+        for bak in (blend_path.with_suffix(".blend1"), blend_path.with_suffix(".blend2")):
+            if bak.exists():
+                bak.unlink()
         reg_path = ent_dir / "custom_props.json"
         doc = json.loads(reg_path.read_text(encoding="utf-8")) if reg_path.exists() else {"schemaVersion": 1, "props": []}
         cid = f"custom:{slug}"

@@ -225,6 +225,9 @@ async function boot() {
   ) {
     await loadLevelsFromIndexUrl().catch(() => {});
   }
+  world.setOnSceneryBuilt?.((lvl) => {
+    void applyPublishedMeshOverrides(world, { sector: lvl }).catch(() => {});
+  });
   await applyPublishedMeshOverrides(world).catch(() => {});
   await launchInitialMode(b);
   refs.telemetry?.noteBootReady?.();

@@ -368,7 +368,10 @@ async function compileSingleEntity(entityId, { liveDir, tex, mats, aoQueue, fail
   const obbParts =
     entityId === 'arwing_mk4' && arwing
       ? computeArwingHitboxParts(arwing)
-      : fitMultiObbFromTriangles(collectGeoTriangles(glbGeos), { maxParts: 8 }).map((b, i) => ({
+      : fitMultiObbFromTriangles(collectGeoTriangles(glbGeos), {
+          maxBoxes: 8,
+          fitYaw: spec.category !== 'scenery',
+        }).map((b, i) => ({
           id: `${entityId}_obb_${i}`,
           cx: +Number(b.cx ?? b.center?.[0] ?? 0).toFixed(3),
           cy: +Number(b.cy ?? b.center?.[1] ?? 0).toFixed(3),

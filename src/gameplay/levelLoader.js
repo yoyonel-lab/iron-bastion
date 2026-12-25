@@ -22,6 +22,8 @@ export function loadLevelSchema() {
 const VALID_BIOMES_FAST = new Set(['ocean', 'canyon', 'jungle']);
 const VALID_BOSSES_FAST = new Set(['iron_bastion', 'canyon_goliath', 'mecha_boa']);
 
+const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } : {});
+
 function normalizeQuickLevel(d) {
   return {
     schemaVersion: d.schemaVersion ?? 1,
@@ -34,7 +36,10 @@ function normalizeQuickLevel(d) {
     bossArchetype: d.bossArchetype,
     corridor: d.corridor && typeof d.corridor === 'object' ? d.corridor : {},
     bossArena: d.bossArena && typeof d.bossArena === 'object' ? d.bossArena : {},
-    ...(d.waterfall ? { waterfall: d.waterfall } : {}),
+    ...pickObj(d.pacing, 'pacing'),
+    ...pickObj(d.waterfall, 'waterfall'),
+    ...pickObj(d.entryComms, 'entryComms'),
+    ...pickObj(d.initialEncounter, 'initialEncounter'),
     bezierCurves: Array.isArray(d.bezierCurves) ? d.bezierCurves : [],
     scenery: d.scenery,
     waves: d.waves,

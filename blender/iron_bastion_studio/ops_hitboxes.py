@@ -28,12 +28,14 @@ _ROLE_COLORS = {
 
 
 def load_hitbox_specs() -> dict:
+    """Load pre-extracted physics OBB specs keyed by Studio entity ID."""
     if not _SPECS_PATH.exists():
         return {}
     return json.loads(_SPECS_PATH.read_text(encoding="utf-8")).get("entities", {})
 
 
 def clear_hitbox_obb_overlay():
+    """Remove the `IB_Hitbox_OBB` wireframe collection and orphan mesh datablocks."""
     col = bpy.data.collections.get(OBB_COL_NAME)
     if col is None:
         return 0
@@ -109,11 +111,14 @@ def _on_toggle_obb(self, context):
 
 
 class IB_OT_ToggleHitboxObb(bpy.types.Operator):
+    """Toggle wireframe physics OBB hitboxes (`IB_Hitbox_OBB`) for the active entity."""
+
     bl_idname = "ib_studio.toggle_hitbox_obb"
     bl_label = "Toggle OBB Hitboxes"
     bl_description = "Show or hide wireframe physics OBB hitboxes (`IB_Hitbox_OBB`) for active entity"
 
     def execute(self, context):
+        """Flip the `ib_show_hitbox_obb` scene toggle."""
         scene = context.scene
         scene.ib_show_hitbox_obb = not scene.ib_show_hitbox_obb
         return {"FINISHED"}
@@ -123,6 +128,7 @@ CLASSES = (IB_OT_ToggleHitboxObb,)
 
 
 def register_props():
+    """Register OBB overlay scene properties."""
     bpy.types.Scene.ib_show_hitbox_obb = BoolProperty(
         name="Show OBB Hitboxes",
         default=False,
@@ -132,12 +138,14 @@ def register_props():
 
 
 def unregister_props():
+    """Unregister OBB overlay scene properties."""
     for prop in ("ib_show_hitbox_obb", "ib_obb_status"):
         if hasattr(bpy.types.Scene, prop):
             delattr(bpy.types.Scene, prop)
 
 
 def draw_hitboxes_panel(layout, context):
+    """Draw the Physics Hitboxes (OBB) overlay section in the N-Panel."""
     scene = context.scene
     box = layout.box()
     box.label(text="Physics Hitboxes (OBB)", icon="CUBE")

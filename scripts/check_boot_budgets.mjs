@@ -171,6 +171,17 @@ function hasPublishedProdMeshOverrides() {
   }
 }
 
+function hasRegisteredCustomProps() {
+  const p = path.join(ROOT, 'assets/studio/entities/custom_props.json');
+  if (!fs.existsSync(p)) return false;
+  try {
+    const m = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return Array.isArray(m?.props) && m.props.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function checkDynamicChunks(byName, failures) {
   for (const dynName of BOOT_BUDGETS.requiredDynamicChunks) {
     const chunk = byName.get(dynName);
@@ -182,9 +193,10 @@ function checkDynamicChunks(byName, failures) {
     failures.push("dev-only chunk 'studioLiveBridge' leaked into production dist bundle");
   }
   const prodOverridesActive = hasPublishedProdMeshOverrides();
-  if (!prodOverridesActive && byName.has('meshOverrideLoader')) {
+  const customPropsActive = hasRegisteredCustomProps();
+  if (!prodOverridesActive && !customPropsActive && byName.has('meshOverrideLoader')) {
     failures.push(
-      "dev-only chunk 'meshOverrideLoader' leaked into production dist bundle (0 published overrides)"
+      "dev-only chunk 'meshOverrideLoader' leaked into production dist bundle (0 published overrides, 0 custom props)"
     );
   }
   if (prodOverridesActive) {

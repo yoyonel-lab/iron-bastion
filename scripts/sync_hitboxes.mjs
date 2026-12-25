@@ -22,6 +22,7 @@ import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { attachBossAutoHitboxes } from '../src/entities/bossHitboxes.js';
+import { fitMultiObbFromTriangles } from '../src/core/obbFitter.js';
 import { applyEntityGlbOverride, collectEntityMeshTargets } from '../src/entities/meshOverrideLoader.js';
 import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
 import { exportStudioHitboxSpecs } from './export_studio_hitboxes.mjs';
@@ -33,7 +34,17 @@ const SCENERY_HITBOXES_PATH = path.join(ROOT, 'src/physics/sceneryHitboxSpecs.js
 const GEOMETRY_PATH = path.join(ROOT, 'src/physics/geometry.js');
 const STUDIO_MANIFEST_PATH = path.join(ROOT, 'assets/studio/meshes/manifest.json');
 const CHECK_ONLY = process.argv.includes('--check');
-const USE_STUDIO_OVERRIDES = process.argv.includes('--studio-overrides');
+const USE_STUDIO_OVERRIDES =
+  process.argv.includes('--studio-overrides') ||
+  (() => {
+    if (!fs.existsSync(STUDIO_MANIFEST_PATH)) return false;
+    try {
+      const m = JSON.parse(fs.readFileSync(STUDIO_MANIFEST_PATH, 'utf8'));
+      return Array.isArray(m?.overrides) && m.overrides.length > 0;
+    } catch {
+      return false;
+    }
+  })();
 const OBB_REPORT_IDX = process.argv.indexOf('--obb-report');
 const OBB_REPORT_PATH =
   OBB_REPORT_IDX >= 0 && process.argv[OBB_REPORT_IDX + 1] ? path.resolve(process.argv[OBB_REPORT_IDX + 1]) : null;
@@ -248,10 +259,75 @@ const arwingParts = computeArwingHitboxParts(rig, 0.68);
 const arwingBroad = computeBroadphaseFromParts(arwingParts);
 const enemyProfiles = computeAllEnemyHitboxProfiles();
 const sceneryRes = computeAllSceneryHitboxProfiles();
-for (const [studioId] of studioGlbMap.entries()) {
-  const parts = obbReportMap.get(studioId);
-  if (!parts) continue;
+function extractSceneTriangles(root) {
+  const tris = [];
+  const v = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const m = /** @type {any} */ (o);
+    if (!m.isMesh || !m.geometry?.attributes?.position) return;
+    const pos = m.geometry.attributes.position;
+    const idx = m.geometry.index;
+    const count = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const tri = [];
+      for (let k = 0; k < 3; k++) {
+        const vi = idx ? idx.getX(i + k) : i + k;
+        v.fromBufferAttribute(pos, vi).applyMatrix4(m.matrixWorld);
+        tri.push([v.x, v.y, v.z]);
+      }
+      tris.push(tri);
+    }
+  });
+  return tris;
+}
+
+function fitStudioParts(scene, entityId, isScenery) {
+  return fitMultiObbFromTriangles(extractSceneTriangles(scene), {
+    maxBoxes: 8,
+    fitYaw: !isScenery,
+  }).map((b, i) => ({
+    id: `${entityId}_obb_${i}`,
+    cx: +Number(b.cx ?? 0).toFixed(3),
+    cy: +Number(b.cy ?? 0).toFixed(3),
+    cz: +Number(b.cz ?? 0).toFixed(3),
+    hx: +Number(b.hx ?? 0.5).toFixed(3),
+    hy: +Number(b.hy ?? 0.5).toFixed(3),
+    hz: +Number(b.hz ?? 0.5).toFixed(3),
+    rx: isScenery ? 0 : +Number(b.rx ?? 0).toFixed(4),
+    ry: isScenery ? 0 : +Number(b.ry ?? 0).toFixed(4),
+    rz: isScenery ? 0 : +Number(b.rz ?? 0).toFixed(4),
+  }));
+}
+
+function matchExistingEnemyPartMeta(box, existingParts, fallbackIdx, enKey) {
+  if (!Array.isArray(existingParts) || existingParts.length === 0) {
+    return { id: box.id || `${enKey}_${fallbackIdx}`, role: fallbackIdx === 0 ? 'body' : 'armor' };
+  }
+  let best = existingParts[Math.min(fallbackIdx, existingParts.length - 1)];
+  let bestD2 = Infinity;
+  for (const p of existingParts) {
+    const dx = (p.cx || 0) - (box.cx || 0);
+    const dy = (p.cy || 0) - (box.cy || 0);
+    const dz = (p.cz || 0) - (box.cz || 0);
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = p;
+    }
+  }
+  const meta = { id: best.id || box.id || `${enKey}_${fallbackIdx}`, role: best.role || 'armor' };
+  for (const key of ['weakpoint', 'limb', 'detachBit', 'spiderLeg', 'wingSide']) {
+    if (best[key] !== undefined) meta[key] = best[key];
+  }
+  return meta;
+}
+
+for (const [studioId, glbScene] of studioGlbMap.entries()) {
   const scKey = STUDIO_SCENERY_KEY_MAP[studioId];
+  const enKey = STUDIO_ENEMY_KEY_MAP[studioId];
+  const parts = obbReportMap.get(studioId) || fitStudioParts(glbScene, studioId, Boolean(scKey));
+  if (!parts || parts.length === 0) continue;
   if (scKey && sceneryRes.profiles[scKey]) {
     const template = sceneryRes.profiles[scKey][0] || { dmg: 24, obsClass: 'heavy_structure' };
     sceneryRes.profiles[scKey] = parts.map((b) => ({
@@ -268,14 +344,13 @@ for (const [studioId] of studioGlbMap.entries()) {
     const maxZ = Math.max(...parts.map((b) => Math.abs(b.cz) + b.hz));
     sceneryRes.broadphase[scKey] = { rx: +maxX.toFixed(2), rz: +maxZ.toFixed(2) };
   }
-  const enKey = STUDIO_ENEMY_KEY_MAP[studioId];
   if (enKey && enemyProfiles[enKey]) {
+    const prevParts = enemyProfiles[enKey].parts || [];
     const broadR = Math.max(...parts.map((b) => Math.hypot(b.cx, b.cy, b.cz) + Math.hypot(b.hx, b.hy, b.hz)));
     enemyProfiles[enKey] = {
       broadRadius: +(broadR + 0.25).toFixed(2),
       parts: parts.map((b, i) => ({
-        id: b.id || `${enKey}_${i}`,
-        role: i === 0 ? 'body' : 'armor',
+        ...matchExistingEnemyPartMeta(b, prevParts, i, enKey),
         cx: b.cx,
         cy: b.cy,
         cz: b.cz,

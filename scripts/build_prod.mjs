@@ -130,7 +130,7 @@ function createPlugins(bgmSource, meshManifest) {
             return 'export const applyPublishedMeshOverrides = () => Promise.resolve({ applied: [], skipped: [], totalSwapped: 0 });\n';
           }
           const json = JSON.stringify({ overrides: meshManifest.overrides });
-          return `const M = ${json};\nexport async function applyPublishedMeshOverrides(api) {\n  if (!api) return { applied: [], skipped: [], totalSwapped: 0 };\n  const { applyProdMeshOverrides } = await import('./src/entities/prodMeshOverride.js');\n  return applyProdMeshOverrides(api, M);\n}\n`;
+          return `const M = ${json};\nexport async function applyPublishedMeshOverrides(api, opts) {\n  if (!api) return { applied: [], skipped: [], totalSwapped: 0 };\n  const { applyProdMeshOverrides } = await import('./src/entities/prodMeshOverride.js');\n  const sector = typeof opts === 'object' && opts ? (opts.sector ?? null) : null;\n  return applyProdMeshOverrides(api, M, { sector });\n}\n`;
         }
         return null;
       },

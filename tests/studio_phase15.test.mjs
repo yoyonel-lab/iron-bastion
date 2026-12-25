@@ -278,11 +278,26 @@ test('applyProdMeshOverrides & applyPublishedMeshOverrides handle empty, valid G
     assert.ok(res.skipped.includes('bad_id'));
     assert.ok(res.skipped.includes('xfoil'));
 
+    // Sector-filtered lazy hydration override (skips S1 when sector=2, applies S1 when sector=1)
+    const sec2Res = await applyProdMeshOverrides(
+      api,
+      { overrides: [{ entityId: 'radar_bastion', file: 'radar_bastion.glb' }] },
+      { baseUrl, sector: 2 }
+    );
+    assert.deepEqual(sec2Res.applied, []);
+    const sec1Res = await applyProdMeshOverrides(
+      api,
+      { overrides: [{ entityId: 'radar_bastion', file: 'radar_bastion.glb' }] },
+      { baseUrl, sector: 1 }
+    );
+    assert.deepEqual(sec1Res.applied, ['radar_bastion']);
+
     // prodMeshOverrideEntry paths
     assert.equal((await applyPublishedMeshOverrides(null)).totalSwapped, 0);
     assert.equal((await applyPublishedMeshOverrides(api, /** @type {any} */ (null))).totalSwapped, 0);
     assert.equal(
-      (await applyPublishedMeshOverrides(api, async () => ({ ok: false, status: 404 }))).totalSwapped,
+      (await applyPublishedMeshOverrides(api, { fetchImpl: async () => ({ ok: false, status: 404 }), sector: 2 }))
+        .totalSwapped,
       0
     );
     assert.equal(
@@ -387,8 +402,32 @@ test('customPropSpawner & levelSchema custom:<id> validation + batched Instanced
   assert.equal(res.instancedMeshes.length, 2);
   assert.equal(res.instancedMeshes[0].count, 2);
   assert.equal(group.children.length, 2);
-  assert.equal(sceneryList.length, 1);
+  assert.equal(sceneryList.length, 2);
   assert.equal(sceneryList[0].isCustomProp, true);
+  assert.equal(sceneryList[0].currPos.y, 5);
+  assert.equal(sceneryList[0].prevPos.z, -40);
+  assert.equal(/** @type {any} */ (sceneryList).instancedMeshes.length, 2);
+  // Visibility & corridor sync: hidden initially -> visible on toggle -> syncInstances updates matrix
+  assert.equal(res.instancedMeshes[0].visible, false);
+  sceneryList[0].mesh.visible = true;
+  sceneryList[0].currPos.z = -12;
+  /** @type {any} */ (sceneryList).syncInstances();
+  assert.equal(res.instancedMeshes[0].visible, true);
+
+  // Stale async generation guard (isActive -> false) discards late spawn cleanly
+  const staleList = [];
+  const staleRes = await spawnCustomPropsForLevel(
+    new THREE.Group(),
+    staleList,
+    { scenery: { props: [{ kind: 'custom:beacon_pylon', x: 0, z: -20 }] } },
+    {
+      registry: regList,
+      isActive: () => false,
+      loadGlbScene: async () => new THREE.Group(),
+    }
+  );
+  assert.equal(staleRes.totalInstances, 0);
+  assert.equal(staleList.length, 0);
 
   // Exercise fetchImpl registry path (when registry option is omitted)
   const fetchSpawnRes = await spawnCustomPropsForLevel(
@@ -442,11 +481,17 @@ test('levelLoader lazy loadLevelSchema and quickValidateLevel rejection branches
     name: 'Zone 5',
     biome: 'canyon',
     bossArchetype: 'iron_bastion',
+    pacing: { targetMinDurationSec: 55, targetMaxDurationSec: 80 },
+    entryComms: { title: 'SECTOR 5', lines: ['GO'] },
+    initialEncounter: { kind: 'xfoil', count: 2 },
     waves: [{ enemies: [{ kind: 'xfoil', x: 0, y: 8, z: -50 }] }],
     rings: [],
     bezierCurves: [],
     scenery: { props: [] },
   });
   assert.equal(regOk.ok, true);
+  assert.deepEqual(regOk.level?.pacing, { targetMinDurationSec: 55, targetMaxDurationSec: 80 });
+  assert.deepEqual(regOk.level?.entryComms, { title: 'SECTOR 5', lines: ['GO'] });
+  assert.deepEqual(regOk.level?.initialEncounter, { kind: 'xfoil', count: 2 });
   resetBuiltinLevels();
 });

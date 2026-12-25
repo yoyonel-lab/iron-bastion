@@ -33,6 +33,7 @@ export { createSpeedLines, getGRingMaterials, updateGRingAnimations };
  * @property {boolean} lazy Whether scenery/pools may be deferred past initial boot.
  * @property {(materials: any) => any} createBoss Factory instantiating the sector boss rig.
  * @property {(group: any, materials: any, oceanMat?: any, gm?: any, levelDef?: any) => any} spawnScenery Factory spawning sector scenery props.
+ * @property {(targetList: any[], group: any, overrideDef?: any, gm?: any, isActive?: () => boolean) => void} [spawnCustomProps] Optional lazy spawner for `custom:<id>` props.
  * @property {((gfx: any) => void) | null} hydrateTextures Optional deferred photogrammetry/texture hydration hook.
  * @property {(textures: any) => any} getEnemyAoMaterials Returns baked-AO material slots for sector enemies.
  * @property {(gfx: any, mats: any) => void} bindEnemyAo Binds baked AO maps onto sector enemy materials.
@@ -153,20 +154,25 @@ export function resolveSectorEntitySpec(levelId) {
     lazy: true,
     spawnScenery: (group, materials, oceanMat, gm, overrideDef) => {
       const resolvedDef = overrideDef || getLevel(levelId);
-      const list = tpl.spawnScenery(group, materials, oceanMat, gm, resolvedDef);
+      return tpl.spawnScenery(group, materials, oceanMat, gm, resolvedDef);
+    },
+    spawnCustomProps: (targetList, group, overrideDef, gm, isActive) => {
+      const resolvedDef = overrideDef || getLevel(levelId);
       const hasCustom = resolvedDef?.scenery?.props?.some(
         (p) => typeof p?.kind === 'string' && p.kind.startsWith('custom:')
       );
-      if (hasCustom) {
-        import('../entities/customPropSpawner.js')
-          .then(({ spawnCustomPropsForLevel }) =>
-            spawnCustomPropsForLevel(group, list, resolvedDef, {
-              floorY: resolvedDef?.corridor?.plateauY ?? 0,
-            })
-          )
-          .catch(() => {});
-      }
-      return list;
+      if (!hasCustom) return;
+      import('../entities/customPropSpawner.js')
+        .then(({ spawnCustomPropsForLevel }) =>
+          spawnCustomPropsForLevel(group, targetList, resolvedDef, {
+            floorY: resolvedDef?.corridor?.plateauY ?? 0,
+            gm,
+            owner: `sceneryS${levelId}`,
+            scope: `sector-${levelId}`,
+            isActive,
+          })
+        )
+        .catch(() => {});
     },
     buildShadowRegistration: (list, boss, oceanMat) => ({
       ...tpl.buildShadowRegistration(list, boss, oceanMat),

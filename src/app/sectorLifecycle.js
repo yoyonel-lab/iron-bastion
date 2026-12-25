@@ -171,6 +171,10 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
 
   /** @type {Record<string, boolean>} */
   const done = { s2: false, s2r: false, s3: false, s3r: false };
+  /** @type {Record<number, number>} */
+  const customGen = {};
+  /** @type {((lvl: number) => void) | null} */
+  let onSceneryBuilt = null;
   const collectGeos = (roots, out) => {
     for (const r of roots) {
       r?.traverse?.((o) => {
@@ -226,6 +230,9 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       target.syncInstances = null;
     }
     finalizeScenery(target, built, gm, spec.owner, spec.scope);
+    const gen = (customGen[lvl] = (customGen[lvl] || 0) + 1);
+    spec.spawnCustomProps?.(target, worldPropsGroup, null, gm, () => customGen[lvl] === gen);
+    onSceneryBuilt?.(lvl);
     return true;
   };
   const regSec = (/** @type {number} */ lvl, forceRebuild = false) => {
@@ -281,6 +288,9 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     hydrateSector,
     rebuildSectorScenery,
     ensureAllSectorsHydrated,
+    setOnSceneryBuilt: (/** @type {((lvl: number) => void) | null} */ fn) => {
+      onSceneryBuilt = typeof fn === 'function' ? fn : null;
+    },
   });
 }
 
