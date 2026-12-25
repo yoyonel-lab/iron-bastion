@@ -1,3 +1,4 @@
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +21,7 @@ import {
   normalizeVersionInfo,
 } from '../src/core/buildVersion.js';
 import { mountVersionUi, renderVersionUi } from '../src/ui/versionBadge.js';
+
 import {
   collectBuildVersion,
   compareProductionUrl,
@@ -171,7 +173,7 @@ function makeFakeElement(id) {
   };
 }
 
-test('renderVersionUi & mountVersionUi update DOM, refresh clipboard payload on re-render, and reset label', async () => {
+test('renderVersionUi & mountVersionUi update DOM, refresh clipboard payload on re-render, and reset label', async (t) => {
   const ids = [
     'version-badge',
     'splash-version',
@@ -203,46 +205,51 @@ test('renderVersionUi & mountVersionUi update DOM, refresh clipboard payload on 
   assert.equal(map.get('prof-ver-release').textContent, 'local (dirty)');
   assert.equal(logs.length, 1);
 
-  // Re-render with prod sample updates clipboard payload cleanly (no stale closure)
-  renderVersionUi(PROD_SAMPLE, { doc, nav, logger, copyResetMs: 15 });
-  map.get('btn-copy-version').click();
-  await new Promise((r) => setTimeout(r, 5));
-  assert.match(copied, /Release: 20261126T170000Z/);
-  assert.equal(map.get('btn-copy-version').textContent, 'Copied!');
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(map.get('btn-copy-version').textContent, 'Copy');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // Re-render with prod sample updates clipboard payload cleanly (no stale closure)
+    renderVersionUi(PROD_SAMPLE, { doc, nav, logger, copyResetMs: 15 });
+    map.get('btn-copy-version').click();
+    await flushMicrotasks();
+    assert.match(copied, /Release: 20261126T170000Z/);
+    assert.equal(map.get('btn-copy-version').textContent, 'Copied!');
+    t.mock.timers.tick(25);
+    assert.equal(map.get('btn-copy-version').textContent, 'Copy');
 
-  // Rejected promise falls back cleanly & Unavailable resets back to Copy
-  const fallbackMap = new Map(ids.map((id) => [id, makeFakeElement(id)]));
-  const fallbackDoc = { getElementById: (id) => fallbackMap.get(id) || null };
-  const resFallback = await mountVersionUi(Promise.reject(new Error('net')), {
-    doc: fallbackDoc,
-    nav: {},
-    logger: { info: () => {} },
-    copyResetMs: 15,
-  });
-  assert.equal(resFallback.version, 'dev');
-  assert.equal(fallbackMap.get('prof-ver-release').textContent, '--');
-  fallbackMap.get('btn-copy-version').click();
-  assert.equal(fallbackMap.get('btn-copy-version').textContent, 'Unavailable');
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(fallbackMap.get('btn-copy-version').textContent, 'Copy');
+    // Rejected promise falls back cleanly & Unavailable resets back to Copy
+    const fallbackMap = new Map(ids.map((id) => [id, makeFakeElement(id)]));
+    const fallbackDoc = { getElementById: (id) => fallbackMap.get(id) || null };
+    const resFallback = await mountVersionUi(Promise.reject(new Error('net')), {
+      doc: fallbackDoc,
+      nav: {},
+      logger: { info: () => {} },
+      copyResetMs: 15,
+    });
+    assert.equal(resFallback.version, 'dev');
+    assert.equal(fallbackMap.get('prof-ver-release').textContent, '--');
+    fallbackMap.get('btn-copy-version').click();
+    assert.equal(fallbackMap.get('btn-copy-version').textContent, 'Unavailable');
+    t.mock.timers.tick(25);
+    assert.equal(fallbackMap.get('btn-copy-version').textContent, 'Copy');
 
-  // Clipboard rejection branch
-  const rejMap = new Map(ids.map((id) => [id, makeFakeElement(id)]));
-  const rejDoc = { getElementById: (id) => rejMap.get(id) || null };
-  renderVersionUi(PROD_SAMPLE, {
-    doc: rejDoc,
-    nav: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
-    logger: { info: () => {} },
-    copyResetMs: 15,
-  });
-  assert.equal(rejMap.get('prof-ver-release').textContent, '2026-11-26 17:00 UTC');
-  rejMap.get('btn-copy-version').click();
-  await new Promise((r) => setTimeout(r, 5));
-  assert.equal(rejMap.get('btn-copy-version').textContent, 'Unavailable');
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(rejMap.get('btn-copy-version').textContent, 'Copy');
+    // Clipboard rejection branch
+    const rejMap = new Map(ids.map((id) => [id, makeFakeElement(id)]));
+    const rejDoc = { getElementById: (id) => rejMap.get(id) || null };
+    renderVersionUi(PROD_SAMPLE, {
+      doc: rejDoc,
+      nav: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+      logger: { info: () => {} },
+      copyResetMs: 15,
+    });
+    assert.equal(rejMap.get('prof-ver-release').textContent, '2026-11-26 17:00 UTC');
+    rejMap.get('btn-copy-version').click();
+    await flushMicrotasks();
+    assert.equal(rejMap.get('btn-copy-version').textContent, 'Unavailable');
+    t.mock.timers.tick(25);
+    assert.equal(rejMap.get('btn-copy-version').textContent, 'Copy');
+  } finally {
+    t.mock.timers.reset();
+  }
 });
 
 test('scripts/lib/build_version.mjs covers collect, CLI flags, --out, and --compare-url/--compare-prod', async () => {

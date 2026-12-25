@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import { createGameState } from '../src/gameplay/state.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 import { createSessionFsm, SESSION_EVENT, SESSION_STATE } from '../src/core/sessionFsm.js';
@@ -240,7 +241,7 @@ test('Security #2: real 18 MiB gzip zip-bomb aborts mid-stream, and File I/O blo
   // Buffer size check when file.size is missing/spoofed
   fakeInput.files = [{ name: 'spoof.ibr2', arrayBuffer: async () => new ArrayBuffer(IBR2_MAX_IMPORT_BYTES + 1) }];
   listener();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.match(errors.at(-1), /buffer size out of bounds/);
 
   // Filename sanitization in triggerBinaryDownload

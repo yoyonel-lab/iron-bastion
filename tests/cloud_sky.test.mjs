@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import {
   CLOUD_MODE,
   CLOUD_MODE_SPECS,
@@ -259,7 +260,7 @@ test('cloudSky consumes window.__CLOUD_PANO_PRELOAD__ image directly when URL ma
   };
   const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 } });
   try {
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     assert.equal(sys.getStats().panoReady, true);
     assert.equal(globalThis.window.__CLOUD_PANO_PRELOAD__, null);
   } finally {

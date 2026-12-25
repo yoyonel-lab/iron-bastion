@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import path from 'node:path';
 import { createDomMock } from './helpers/mocks.mjs';
 import { buildTriangleBvh, TRI_FLAG_SOLID } from '../src/core/triangleBvh.js';
@@ -160,7 +161,7 @@ test('Water Soft Shadows Manager: Lazy loading, PCF fallback, 1-tap state, cross
   slowMgr.setTarget(2, 1);
   resolvers[0](new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType));
   resolvers[1](new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType));
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.ok(slowMgr.getStats().cancelled >= 1);
   assert.equal(slowMgr.getStats().activeSector, 2);
 
@@ -176,7 +177,7 @@ test('Water Soft Shadows Manager: Lazy loading, PCF fallback, 1-tap state, cross
   // Instant swap (crossfadeSec: 0)
   slowMgr.setTarget(2, 2);
   resolvers[2](new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType));
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(slowMgr.getStats().activePhase, 2);
 
   mgr.dispose();
@@ -236,12 +237,12 @@ test('Water Soft Shadows Manager: Error recovery, phase race guard & mipmap VRAM
   pending.get(p2Key)(
     new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType)
   );
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(raceMgr.getStats().activePhase, 2);
   pending.get(p1Key)(
     new THREE.DataTexture(new Uint8Array(8 * 16), 8, 16, THREE.RedFormat, THREE.UnsignedByteType)
   );
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(raceMgr.getStats().activePhase, 2);
   assert.equal(raceMgr.getStats().crossfading, false);
   assert.ok(raceMgr.getStats().cancelled >= 1);

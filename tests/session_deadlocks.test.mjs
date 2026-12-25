@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 
 import { createCommandBus } from '../src/core/commandBus.js';
 import { GAME_STATE, createGameFsm, forceGameState } from '../src/core/gameFsm.js';
@@ -229,7 +230,7 @@ test('Deadlock #2: clicking Play on VLC deck after replay_done restarts from tic
 
   // Clicking Play from REPLAY_ENDED must NOT deadlock: restarts at tick 0 in REPLAY_PLAY
   pauseBtn.click();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(sessionFsm.getState(), SESSION_STATE.REPLAY_PLAY);
   assert.equal(state.userPaused, false);
   assert.equal(state.debugClockPaused, false);

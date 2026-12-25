@@ -1,3 +1,4 @@
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -726,7 +727,7 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(vistaRings[2].material.transparent, false);
 
   updateBiome(0.0, 0.0, 0);
-  await new Promise((r) => setTimeout(r, 20));
+  await flushMicrotasks();
   updateBiome(0.0, 1.0, 14.0);
   jungleWildlife.dispose();
   assert.equal(skyUniforms.uBiomeMix.value, 0.0);
@@ -749,17 +750,17 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
       { label: 'test-fail', now: () => fakeNow, maxRetries: 2 }
     );
     assert.equal(failing.update(true, 1), false);
-    await new Promise((r) => setTimeout(r, 5));
+    await flushMicrotasks();
     assert.equal(loadAttempts, 1);
     assert.equal(failing.update(true, 1), false); // blocked by 2s backoff
     assert.equal(loadAttempts, 1);
     fakeNow += 2000;
     assert.equal(failing.update(true, 1), false);
-    await new Promise((r) => setTimeout(r, 5));
+    await flushMicrotasks();
     assert.equal(loadAttempts, 2);
     fakeNow += 6000;
     assert.equal(failing.update(true, 1), false);
-    await new Promise((r) => setTimeout(r, 5));
+    await flushMicrotasks();
     assert.equal(loadAttempts, 3);
     fakeNow += 60000;
     assert.equal(failing.update(true, 1), false); // retry cap exceeded
@@ -785,7 +786,7 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
     { onLoaded: () => loadedCount++, label: 'test-ok' }
   );
   assert.equal(okFeature.update(true, 1), false);
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(loadedCount, 1);
   assert.equal(okFeature.update(true, 1), true);
   okFeature.hide();
@@ -802,7 +803,7 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   await Promise.resolve();
   abortFeature.dispose();
   resolveInFlight({ update: () => true, dispose: () => inFlightDisposed++ });
-  await new Promise((r) => setTimeout(r, 5));
+  await flushMicrotasks();
   assert.equal(inFlightDisposed, 1);
 
   const mobEnv = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {

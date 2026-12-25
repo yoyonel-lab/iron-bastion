@@ -1,3 +1,4 @@
+import { flushMicrotasks, createConditionWaiter } from './helpers/asyncWait.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -216,6 +217,7 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
     // Drive studioLiveBridge MESH_RELOAD (ACK + ERROR paths) via fake WebSocket
     const sent = [];
     let sock;
+    const sentWaiter = createConditionWaiter();
     class FakeWs {
       constructor() {
         this.readyState = 1;
@@ -224,6 +226,7 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
       }
       send(raw) {
         sent.push(JSON.parse(raw));
+        sentWaiter.notify();
       }
       close() {
         this.readyState = 3;
@@ -243,7 +246,8 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
       loc: { hostname: '127.0.0.1', protocol: 'http:', search: `?studio=1&studioPort=${port}` },
       WebSocketCtor: FakeWs,
     });
-    await new Promise((r) => setTimeout(r, 15));
+    await flushMicrotasks();
+    await sentWaiter.waitFor(() => sent.some((m) => m.type === STUDIO_MSG_TYPE.HELLO));
 
     sock.onmessage({
       data: JSON.stringify(
@@ -255,7 +259,7 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
         )
       ),
     });
-    await new Promise((r) => setTimeout(r, 90));
+    await sentWaiter.waitFor(() => sent.some((m) => m.id === 'req-ok'));
     fs.unlinkSync(path.join(liveDir, 'radar_bastion.glb'));
     sock.onmessage({
       data: JSON.stringify(
@@ -267,7 +271,7 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
         )
       ),
     });
-    await new Promise((r) => setTimeout(r, 60));
+    await sentWaiter.waitFor(() => sent.some((m) => m.id === 'req-err'));
     const ack = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-ok');
     const err = sent.find((m) => m.type === STUDIO_MSG_TYPE.ERROR && m.id === 'req-err');
     assert.equal(ack?.payload?.swapped, 1);
@@ -379,6 +383,7 @@ test('concurrent mesh.reload race discards stale load, preserves newer rev, and 
 
     const sent = [];
     let sock;
+    const sentWaiter = createConditionWaiter();
     class FakeWs {
       constructor() {
         this.readyState = 1;
@@ -387,6 +392,7 @@ test('concurrent mesh.reload race discards stale load, preserves newer rev, and 
       }
       send(raw) {
         sent.push(JSON.parse(raw));
+        sentWaiter.notify();
       }
       close() {
         this.readyState = 3;
@@ -404,7 +410,8 @@ test('concurrent mesh.reload race discards stale load, preserves newer rev, and 
       loc: { hostname: '127.0.0.1', protocol: 'http:', search: '?studio=1' },
       WebSocketCtor: FakeWs,
     });
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
+    await sentWaiter.waitFor(() => sent.some((m) => m.type === STUDIO_MSG_TYPE.HELLO));
     const hello = sent.find((m) => m.type === STUDIO_MSG_TYPE.HELLO);
     assert.equal(hello?.payload?.token, 'secret-tok');
 
@@ -451,10 +458,10 @@ test('concurrent mesh.reload race discards stale load, preserves newer rev, and 
         )
       ),
     });
-    await new Promise((r) => setTimeout(r, 80));
+    await sentWaiter.waitFor(() => sent.some((m) => m.id === 'req-200'));
     const geoAfter200 = hull.geometry;
     releaseSlow();
-    await new Promise((r) => setTimeout(r, 80));
+    await sentWaiter.waitFor(() => sent.some((m) => m.id === 'req-100'));
 
     assert.equal(hull.geometry, geoAfter200, 'Stale rev=100 must NOT overwrite rev=200 geometry');
     const ack200 = sent.find((m) => m.type === STUDIO_MSG_TYPE.ACK && m.id === 'req-200');
@@ -476,7 +483,7 @@ test('concurrent mesh.reload race discards stale load, preserves newer rev, and 
         )
       ),
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await sentWaiter.waitFor(() => sent.some((m) => m.id === 'req-rb'));
     assert.equal(hull.geometry, origGeo);
     assert.equal(sent.find((m) => m.id === 'req-rb')?.payload?.rollback, true);
     bridge.dispose();

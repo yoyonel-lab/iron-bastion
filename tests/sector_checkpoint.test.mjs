@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 import { GAME_STATE } from '../src/core/gameFsm.js';
 import { createIbr2Player } from '../src/core/replay.js';
@@ -689,7 +690,7 @@ test('replayBar: timeline scrubber, S1/S2/S3 sector jumps, and IBR2 export/impor
   assert.equal(fileInput.clicked, 1);
   fileInput.files = [{ arrayBuffer: async () => new Uint8Array([10, 20, 30, 40]).buffer }];
   fileInput.trigger('change');
-  await new Promise((r) => setTimeout(r, 10));
+  await flushMicrotasks();
   assert.deepEqual(calls.imported, [4]);
 
   bar.dispose();

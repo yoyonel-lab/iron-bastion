@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { createConditionWaiter } from './helpers/asyncWait.mjs';
 import test from 'node:test';
 import { STUDIO_MSG_TYPE, STUDIO_ROLE, createStudioMessage } from '../src/core/studioContracts.js';
 import {
@@ -232,12 +233,14 @@ test('studio_bridge enforces Origin allowlist, upgrade validation, role pinning,
     const part1 = Buffer.from(helloStr.slice(0, 15), 'utf8');
     const part2 = Buffer.from(helloStr.slice(15), 'utf8');
     const receivedFrames = [];
+    const frameWaiter = createConditionWaiter(2000);
     let rxBuf = ok.rest;
     ok.sock.on('data', (c) => {
       rxBuf = Buffer.concat([rxBuf, c]);
       const dec = decodeWsFrames(rxBuf);
       rxBuf = dec.rest;
       receivedFrames.push(...dec.frames);
+      frameWaiter.notify();
     });
     ok.sock.write(
       Buffer.concat([
@@ -247,13 +250,7 @@ test('studio_bridge enforces Origin allowlist, upgrade validation, role pinning,
       ])
     );
 
-    const waitFrames = async (pred) => {
-      const dl = Date.now() + 2000;
-      while (!pred()) {
-        if (Date.now() > dl) throw new Error('frame_timeout');
-        await new Promise((r) => setTimeout(r, 10));
-      }
-    };
+    const waitFrames = (pred) => frameWaiter.waitFor(pred, 2000, 'frames');
     await waitFrames(
       () => receivedFrames.some((f) => f.opcode === 0xa) && receivedFrames.some((f) => f.opcode === 0x1)
     );
@@ -457,19 +454,33 @@ test('live loopback WebSocket round-trip: studio_bridge <-> game bridge <-> blen
 
   const { cam, orbitControls } = makeMockCamera();
   let pausedRenders = 0;
+  const stateWaiter = createConditionWaiter(2000);
   const api = {
     camera: cam,
     orbitControls,
     state: { level: 1, fsm: { activePhase: 1 } },
     getFsmState: () => 'PAUSED_PHOTO',
-    getLoopRef: () => ({ requestPausedRender: () => (pausedRenders += 1) }),
+    getLoopRef: () => ({
+      requestPausedRender: () => {
+        pausedRenders += 1;
+        stateWaiter.notify();
+      },
+    }),
   };
+
+  class NotifyingWebSocket extends globalThis.WebSocket {
+    constructor(url) {
+      super(url);
+      this.addEventListener('open', () => queueMicrotask(() => stateWaiter.notify()));
+      this.addEventListener('message', () => queueMicrotask(() => stateWaiter.notify()));
+    }
+  }
 
   const gameBridge = createStudioLiveBridge({
     api,
     urlParams: new URLSearchParams(`studio=1&studioHost=127.0.0.1&studioPort=${info.port}`),
     loc: { hostname: '127.0.0.1', protocol: 'http:', search: '?studio=1' },
-    WebSocketCtor: globalThis.WebSocket,
+    WebSocketCtor: NotifyingWebSocket,
   });
   assert.ok(gameBridge);
 
@@ -479,15 +490,12 @@ test('live loopback WebSocket round-trip: studio_bridge <-> game bridge <-> blen
     blenderWs.onopen = resolve;
     blenderWs.onerror = reject;
   });
-  blenderWs.onmessage = (ev) => rxBlender.push(JSON.parse(String(ev.data)));
-
-  const waitFor = async (pred, timeoutMs = 2000) => {
-    const start = Date.now();
-    while (!pred()) {
-      if (Date.now() - start > timeoutMs) throw new Error('waitFor_timeout');
-      await new Promise((r) => setTimeout(r, 15));
-    }
+  blenderWs.onmessage = (ev) => {
+    rxBlender.push(JSON.parse(String(ev.data)));
+    stateWaiter.notify();
   };
+
+  const waitFor = (pred, timeoutMs = 2000) => stateWaiter.waitFor(pred, timeoutMs, 'studio_loopback');
   await waitFor(() => gameBridge.getStats().connected);
 
   blenderWs.send(JSON.stringify(createStudioMessage(STUDIO_MSG_TYPE.HELLO, STUDIO_ROLE.BLENDER, {}, 'h1')));

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { flushMicrotasks } from './helpers/asyncWait.mjs';
 import {
   buildGamepadSvg,
   buildKeyboardMouseSvg,
@@ -819,7 +820,7 @@ test('Issue #84: controlsShowcaseModal edge branches (closed guards, backdrop, m
   doc.getElementById('cs-tab-keyboard').click();
   assert.equal(modal.getActiveTab(), 'keyboard');
   layoutResolve(new Map([['KeyW', 'z']]));
-  await new Promise((r) => setTimeout(r, 0));
+  await flushMicrotasks();
   assert.match(modeChip.textContent, /AZERTY/);
 
   const row = doc.getElementById('cs-grid-keyboard').querySelector('.cs-maneuver-row[data-action="fire"]');
