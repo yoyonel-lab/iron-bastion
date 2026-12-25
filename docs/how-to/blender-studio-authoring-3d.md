@@ -130,10 +130,27 @@ task blender:textures:sync
 
 ---
 
+## Étape 5c — Phase 1.6 : Studio Workbench 1-Clic (`task blender:workbench`), Switch `Load` & Auto-Push `Ctrl+S`
+
+Pour inspecter et éditer les **`31/31` entités** sans copier-coller de token ni relancer Blender (parcours illustré complet dans le [Tutoriel Quickstart 1-Clic](../tutoriels/blender-studio-quickstart.md)) :
+
+```bash
+task blender:workbench
+```
+
+1. **Plateau WebGL2 dédié (`/?studio=1&workbench=1`, `0 B` en `dist/`)** : grille analytique, sélecteur des `31` entités (`Ships`, `Enemies S1–S3`, `Bosses S1–S3`, `Scenery S1–S3`), presets caméras (`3/4`, `Cockpit`, `Profil`, `Top`, `Reset`), **`Hitboxes OBB`**, **`AO Debug`**, **Livrées Arwing**, **Sliders PBR live** et compteurs `Tris / Draw Calls / Meshes`.
+2. **Bouton `[Éditer dans Blender]` (`POST /studio/open-blend`)** : durci `127.0.0.1` loopback + `X-Studio-Token` constant-time + allowlist stricte des `31` entités et `custom_props.json` (`lstat` anti-symlink). Lance Blender auto-connecté (`IB_STUDIO_AUTO_CONNECT=1`) ou bascule instantanément la fenêtre déjà ouverte via `studio.open_entity` (`ws_switch`).
+3. **Switch in-window (`Load`) & Auto-Push `Ctrl+S` (`save_post`)** : dans le panneau `N` → `Assets 3D (Live)`, **`Load`** bascule de `.blend` en gardant la connexion WebSocket **`LIVE`** (bloqué si la scène est `is_dirty` non sauvegardée) et **`Auto-Push on Ctrl+S`** déclenche automatiquement `Validate Asset → Export & Push Mesh` à chaque sauvegarde (`debounce 0.75 s`).
+
+![Phase 1.6 — Split-Screen Workbench WebGL2 et Blender 5.3.0 GUI : hot-swap live automatique après Ctrl+S](/images/studio-quickstart/ctrl-s-live-autopush.webp)
+
+---
+
 ## Étape 6 — Chaîne CLI automatisée (Seed, Export, Compile, Verify)
 
 | Action | Commande |
 | :--- | :--- |
+| Lancer le Studio Workbench 1-clic (31 entités, 0 copier-coller token) | `task blender:workbench` |
 | Décoder les packs `IBTX` & générer `.cache/studio/textures/manifest.json` | `task blender:textures:sync` |
 | Re-générer les `31` `.blend` texturés PBR (`5.25 MB`) + catalogue Asset Browser | `task blender:seed:all` |
 | Valider (`maxTris`, Empties, UV2) & ré-exporter les `31` `.glb` | `task blender:export:all` |
@@ -141,6 +158,7 @@ task blender:textures:sync
 | Exécuter les tests contrat Node + Blender headless | `task blender:check` |
 | Porte complète Phase 1 (seed → export → compile → check) | `task blender:phase1:verify` |
 | Preuve Split-Screen E2E Phase 1.5 (Material Preview, PBR/Livery live, OBB) | `task blender:phase15:e2e` |
+| Preuve Split-Screen E2E Phase 1.6 (CLI Workbench, 31/31 entités, `Load`/`is_dirty`, `Ctrl+S`) | `task blender:phase16:e2e` |
 | Audit formel multi-vues `31/31` entités (`3/4`, Front XZ, Side YZ, Top XY) | `task blender:audit:multiview` |
 
 ---

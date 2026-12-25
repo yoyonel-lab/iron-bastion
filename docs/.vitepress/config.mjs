@@ -121,6 +121,7 @@ export default withMermaid(
           items: [
             { text: 'Premier vol et combat', link: '/tutoriels/premier-vol' },
             { text: 'Campagne benchmark ADB', link: '/tutoriels/campagne-benchmark-adb' },
+            { text: 'Blender Studio Quickstart (1-Clic)', link: '/tutoriels/blender-studio-quickstart' },
           ],
         },
         {
