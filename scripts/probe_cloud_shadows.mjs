@@ -7,7 +7,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  waitSimDelta,
+  waitUntil,
+  sleep,
+} from './lib/cdp.mjs';
 import { adbCmd, detectAdbSerial, openAndroidSession, startServeSh } from './lib/adb_cdp.mjs';
 import { createCdpVideoRecorder, startAndroidScreenrecord } from './lib/screencast.mjs';
 
@@ -252,7 +261,11 @@ async function runDesktop(opts) {
     await session.evalJS(
       `window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F3', key: 'F3', bubbles: true }));`
     );
-    await sleep(250);
+    await waitUntil(
+      session.evalJS,
+      "Boolean((document.getElementById('pause-screen')?.classList.contains('active') || document.getElementById('settings-drawer')?.classList.contains('open')) && document.getElementById('set-water-shadow-str'))",
+      { label: 'F3 settings panel open', timeoutMs: 5000 }
+    );
     const sliderCheck = await session.evalJS(`(() => {
       const g = window.__IRON_BASTION__;
       const inp = document.getElementById('set-water-shadow-str');
@@ -284,7 +297,6 @@ async function runDesktop(opts) {
         restoredVal: g.settings?.waterShadowStrength,
       };
     })()`);
-    await sleep(150);
     await waitFrames(session.call, 2);
     const uiSliderPath = await captureScreenshot(session.call, opts.outDir, `${opts.tag}_ui_slider.png`);
     await session.evalJS(
@@ -304,11 +316,12 @@ async function runDesktop(opts) {
       g.startLoop?.();
     })()`);
     await rec.attach(session.ws, session.call);
-    await sleep(Math.round(opts.videoSec * 550));
+    const clipTimeoutMs = Math.max(12000, opts.videoSec * 3000);
+    await waitSimDelta(session.evalJS, opts.videoSec * 0.55, { timeoutMs: clipTimeoutMs });
     await session.evalJS(
       `(() => { const g = window.__IRON_BASTION__; g.enterLevel2(); g.state.invulnTimer = 9999; })()`
     );
-    await sleep(Math.round(opts.videoSec * 450));
+    await waitSimDelta(session.evalJS, opts.videoSec * 0.45, { timeoutMs: clipTimeoutMs });
     results.video = await rec.finish();
     results.cloudStatsAfter = await session.evalJS('window.__IRON_BASTION__.getCloudStats?.() ?? null');
     results.errors = [...session.errors];
@@ -390,11 +403,11 @@ async function runAndroid(opts) {
       g.state.invulnTimer = 9999;
       g.startLoop?.();
     })()`);
-    await sleep(5000);
+    await sleep(5000); // sleep-allow: bench-window (Android screenrecord S1 wall-clock clip)
     await session.evalJS(
       `(() => { const g = window.__IRON_BASTION__; g.enterLevel2(); g.state.invulnTimer = 9999; })()`
     );
-    await sleep(3500);
+    await sleep(3500); // sleep-allow: bench-window (Android screenrecord S2 wall-clock clip)
     results.video = await rec.stop();
     results.cloudStats = await session.evalJS('window.__IRON_BASTION__.getCloudStats?.() ?? null');
     results.errors = [...session.errors];

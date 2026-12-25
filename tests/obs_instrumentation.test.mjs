@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { computeObsAuth } from '../scripts/lib/obs_ws.mjs';
 import { parseCli } from '../scripts/record_obs.mjs';
@@ -19,6 +20,7 @@ import {
   createIsolatedObsConfig,
   formatXcompositeCaptureWindow,
   resolveObsEncoderId,
+  waitPulseAudioSinkInput,
 } from '../scripts/lib/obs_env.mjs';
 
 test('computeObsAuth matches the official OBS WebSocket v5 SHA-256 vector', () => {
@@ -227,4 +229,115 @@ test('publish_youtube CLI, metadata, title sanitizer, and ffmpeg encode args mat
   assert.ok(ffArgs.includes('libx264'));
   assert.ok(ffArgs.includes('+faststart'));
   assert.equal(ffArgs[ffArgs.length - 1], 'out.mp4');
+});
+
+function withFakePactl(scriptBody, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-pactl-shim-'));
+  const shim = path.join(dir, 'pactl');
+  fs.writeFileSync(shim, `#!/bin/sh\n${scriptBody}\n`, { mode: 0o755 });
+  const prevPath = process.env.PATH || '';
+  process.env.PATH = `${dir}${path.delimiter}${prevPath}`;
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => {
+      process.env.PATH = prevPath;
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+}
+
+test('waitPulseAudioSinkInput returns immediately without subscribe when sink-input already exists', async () => {
+  await withFakePactl(
+    `
+LOG="$PACTL_SHIM_LOG"
+echo "$*" >> "$LOG"
+if [ "$1" = "list" ] && [ "$3" = "sinks" ]; then
+  printf '7\\tiron_rec_sink\\tmodule-null-sink.c\\ts16le 2ch 48000Hz\\tRUNNING\\n'
+elif [ "$1" = "list" ] && [ "$3" = "sink-inputs" ]; then
+  printf '42\\t7\\t100\\tprotocol-native.c\\tfloat32le 2ch 48000Hz\\n'
+fi
+`,
+    async (dir) => {
+      const logPath = path.join(dir, 'calls.log');
+      process.env.PACTL_SHIM_LOG = logPath;
+      try {
+        const res = await waitPulseAudioSinkInput('iron_rec_sink', { timeoutMs: 500 });
+        assert.deepEqual(res, { updated: 1, timedOut: false, eventDriven: false });
+        const log = fs.readFileSync(logPath, 'utf8');
+        assert.match(log, /set-sink-input-mute 42 0/);
+        assert.match(log, /set-sink-input-volume 42 100%/);
+        assert.doesNotMatch(log, /subscribe/);
+      } finally {
+        delete process.env.PACTL_SHIM_LOG;
+      }
+    }
+  );
+});
+
+test('waitPulseAudioSinkInput wakes on pactl subscribe sink-input event and normalizes volume', async () => {
+  await withFakePactl(
+    `
+LOG="$PACTL_SHIM_LOG"
+FLAG="$PACTL_SHIM_FLAG"
+echo "$*" >> "$LOG"
+if [ "$1" = "list" ] && [ "$3" = "sinks" ]; then
+  printf '9\\tiron_rec_delayed\\tmodule-null-sink.c\\ts16le 2ch 48000Hz\\tIDLE\\n'
+elif [ "$1" = "list" ] && [ "$3" = "sink-inputs" ]; then
+  if [ -f "$FLAG" ]; then
+    printf '88\\t9\\t101\\tprotocol-native.c\\tfloat32le 2ch 48000Hz\\n'
+  fi
+elif [ "$1" = "subscribe" ]; then
+  echo "env:LC_ALL=$LC_ALL:LANG=$LANG" >> "$LOG"
+  exec "${process.execPath}" -e "setTimeout(() => { require('node:fs').writeFileSync(process.env.PACTL_SHIM_FLAG, '1'); console.log(\\"Event 'new' on sink-input #88\\"); }, 35); setTimeout(() => {}, 5000);"
+fi
+`,
+    async (dir) => {
+      process.env.PACTL_SHIM_LOG = path.join(dir, 'calls.log');
+      process.env.PACTL_SHIM_FLAG = path.join(dir, 'ready.flag');
+      try {
+        const t0 = Date.now();
+        const res = await waitPulseAudioSinkInput('iron_rec_delayed', { timeoutMs: 2000 });
+        const elapsed = Date.now() - t0;
+        assert.deepEqual(res, { updated: 1, timedOut: false, eventDriven: true });
+        assert.ok(elapsed < 1500, `expected event wakeup <1500ms, got ${elapsed}ms`);
+        const log = fs.readFileSync(process.env.PACTL_SHIM_LOG, 'utf8');
+        assert.match(log, /subscribe/);
+        assert.match(log, /env:LC_ALL=C:LANG=C/);
+        assert.match(log, /set-sink-input-mute 88 0/);
+        assert.match(log, /set-sink-input-volume 88 100%/);
+      } finally {
+        delete process.env.PACTL_SHIM_LOG;
+        delete process.env.PACTL_SHIM_FLAG;
+      }
+    }
+  );
+});
+
+test('waitPulseAudioSinkInput handles timeout, AbortSignal, and missing pactl cleanly', async () => {
+  await withFakePactl(
+    `
+if [ "$1" = "list" ] && [ "$3" = "sinks" ]; then
+  printf '5\\tiron_rec_silent\\tmodule-null-sink.c\\ts16le 2ch 48000Hz\\tIDLE\\n'
+elif [ "$1" = "subscribe" ]; then
+  exec "${process.execPath}" -e "setTimeout(() => {}, 5000);"
+fi
+`,
+    async () => {
+      const timedOut = await waitPulseAudioSinkInput('iron_rec_silent', { timeoutMs: 80 });
+      assert.deepEqual(timedOut, { updated: 0, timedOut: true, eventDriven: true });
+
+      const ctrl = new AbortController();
+      ctrl.abort();
+      const aborted = await waitPulseAudioSinkInput('iron_rec_silent', { timeoutMs: 500, signal: ctrl.signal });
+      assert.deepEqual(aborted, { updated: 0, timedOut: false, eventDriven: false });
+    }
+  );
+
+  const prevPath = process.env.PATH || '';
+  process.env.PATH = '';
+  try {
+    const missing = await waitPulseAudioSinkInput('iron_rec_missing', { timeoutMs: 200 });
+    assert.deepEqual(missing, { updated: 0, timedOut: false, eventDriven: false });
+  } finally {
+    process.env.PATH = prevPath;
+  }
 });

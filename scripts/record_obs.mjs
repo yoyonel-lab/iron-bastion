@@ -32,7 +32,6 @@ import {
   checkObsEnvironment,
   createIsolatedAudioSink,
   createIsolatedObsConfig,
-  ensureSinkInputsFullVolume,
   findWindowByClass,
   formatXcompositeCaptureWindow,
   getActiveWindowId,
@@ -41,6 +40,7 @@ import {
   resolveVaapiDevice,
   sendWindowToBackground,
   spawnIsolatedObs,
+  waitPulseAudioSinkInput,
 } from './lib/obs_env.mjs';
 import { connectObsWs, retryWithWakeup } from './lib/obs_ws.mjs';
 import { readIbr2FileSync } from './lib/read_ibr2.mjs';
@@ -273,7 +273,7 @@ async function startObsHarness(opts, envCheck, audioDeviceId, winMeta) {
     },
     overlay: true,
   });
-  await sleep(300);
+  await sleep(300); // sleep-allow: frame-yield (OBS XComposite window texture bind settle)
   return { obsCfg, obsChild, obsWs, encoder };
 }
 
@@ -377,8 +377,7 @@ async function prepareGamePage(session, sinkName = null) {
     return Boolean(s?.ctx);
   })()`);
   if (sinkName) {
-    await sleep(150);
-    ensureSinkInputsFullVolume(sinkName);
+    await waitPulseAudioSinkInput(sinkName);
   }
 }
 
@@ -455,8 +454,8 @@ async function monitorReplayRecording({
   });
 
   if (!isAborted()) {
-    await sleep(1500);
-    if (opts.snapshots) {
+    await sleep(1500); // sleep-allow: bench-window (OBS post-replay outro hold; simTime stops after done)
+    if (!isAborted() && opts.snapshots) {
       snapshots.push(await captureFormalSnapshot(obsWs, session.evalJS, snapDir, targetName, '04_finish', opts));
     }
   }
@@ -589,8 +588,7 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
       returnByValue: true,
     });
     if (audio.sinkName) {
-      await sleep(150);
-      ensureSinkInputsFullVolume(audio.sinkName);
+      await waitPulseAudioSinkInput(audio.sinkName, { signal: abortCtrl.signal });
     }
 
     const { snapshots, lastStats, aborted } = await monitorReplayRecording({

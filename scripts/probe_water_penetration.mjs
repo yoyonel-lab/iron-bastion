@@ -8,28 +8,19 @@
  *  - F3 `#set-water-debug` mode switching and F2 profiler `#prof-w-refl` / `#prof-w-pen` readouts
  *  - Sector 3 Amazon murky river penetration
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  openSession,
+  startStaticServerReady,
+  waitForGame,
+  waitFrames,
+  waitUntil,
+} from './lib/cdp.mjs';
 
 const OUT_DIR = process.env.OUT_DIR || '/tmp/iron-bastion-water-penetration-probe';
 fs.mkdirSync(OUT_DIR, { recursive: true });
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  for (let i = 0; i < 60; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return proc;
-    } catch {
-      // wait
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
-}
 
 async function capturePng(call, filePath) {
   const { data } = await call('Page.captureScreenshot', { format: 'png' });
@@ -38,7 +29,7 @@ async function capturePng(call, filePath) {
 
 async function main() {
   const port = await getFreePort();
-  const server = await startServeSh(port);
+  const server = await startStaticServerReady(port);
   let session = null;
   try {
     session = await openSession(
@@ -54,7 +45,12 @@ async function main() {
       document.getElementById('btn-play')?.click();
       return true;
     })()`);
-    await sleep(900);
+    await waitUntil(
+      session.evalJS,
+      "window.__IRON_BASTION__?.getFsmState?.() !== 'TITLE' && (window.__IRON_BASTION__?.state?.simTime || 0) > 0",
+      { label: 'mission started', timeoutMs: 10000 }
+    );
+    await waitFrames(session.call, 2);
 
     // 1. S1 Ocean 82 deg banked wingtip chase view
     const s1 = await session.evalJS(`(() => {
@@ -83,7 +79,7 @@ async function main() {
       g.orbitControls.update();
       return g.getWaterPenetrationStats();
     })()`);
-    await sleep(120);
+    await waitFrames(session.call, 2);
     await capturePng(session.call, path.join(OUT_DIR, '01_wing_slice_s1_chase.png'));
 
     // 2. S1 Ocean Photo Orbit close-up on submerged refracted wing
@@ -94,7 +90,7 @@ async function main() {
       g.orbitControls.update();
       return true;
     })()`);
-    await sleep(120);
+    await waitFrames(session.call, 2);
     await capturePng(session.call, path.join(OUT_DIR, '02_wing_slice_s1_closeup.png'));
 
     // 3. S1 Submerged debris + Stencil anti-X-ray proof
@@ -140,7 +136,7 @@ async function main() {
       g.orbitControls.update();
       return g.getWaterPenetrationStats();
     })()`);
-    await sleep(120);
+    await waitFrames(session.call, 2);
     await capturePng(session.call, path.join(OUT_DIR, '03_debris_plunge_s1_stencil.png'));
 
     // 4. Water Penetration & Ripples Debug View (?waterPenDebug=1 via F3 select + F2 profiler readout)
@@ -162,7 +158,12 @@ async function main() {
         valWaterDebug: document.getElementById('val-water-debug')?.textContent,
       };
     })()`);
-    await sleep(300);
+    await waitUntil(
+      session.evalJS,
+      "(document.getElementById('prof-w-refl')?.textContent || '').includes('DC') && (document.getElementById('prof-w-pen')?.textContent || '').includes('sub:')",
+      { label: 'F2 water profiler readout', timeoutMs: 5000 }
+    );
+    await waitFrames(session.call, 2);
     const profText = await session.evalJS(`({
       refl: document.getElementById('prof-w-refl')?.textContent,
       pen: document.getElementById('prof-w-pen')?.textContent,
@@ -179,7 +180,11 @@ async function main() {
       g.enterLevel3();
       return true;
     })()`);
-    await sleep(750);
+    await waitUntil(session.evalJS, 'window.__IRON_BASTION__?.state?.level === 3', {
+      label: 'S3 Amazon entered',
+      timeoutMs: 8000,
+    });
+    await waitFrames(session.call, 3);
     const s3Stats = await session.evalJS(`(() => {
       const g = window.__IRON_BASTION__;
       g.togglePhotoMode();
@@ -207,7 +212,7 @@ async function main() {
       g.orbitControls.update();
       return g.getWaterPenetrationStats();
     })()`);
-    await sleep(120);
+    await waitFrames(session.call, 2);
     await capturePng(session.call, path.join(OUT_DIR, '05_wing_slice_s3_amazon.png'));
 
     const report = { s1, deb, dbg, profText, s3: s3 && s3Stats, errors: session.errors };
