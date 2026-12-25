@@ -1,18 +1,31 @@
 """Assets 3D live authoring, registry-driven validation, and rollback operators for Iron Bastion Studio."""
 
 import json
+import os
 import re
 import time
 from pathlib import Path
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.app.handlers import persistent
+from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 _ENTITY_ID_RE = re.compile(r"^[a-z0-9_]+$")
 _REGISTRY_PATH = Path(__file__).with_name("entity_registry.json")
 _UV2_GRID = 32
 _UV2_SHRINK = 0.015
 _MAX_OVERLAP_SAMPLE = 50
+_AUTO_PUSH_DEBOUNCE_S = 0.75
+
+_SESSION_STATE = {
+    "repo_root": "",
+    "bridge_host": "",
+    "bridge_port": 0,
+    "auto_push_on_save": None,
+    "pending_entity_id": "",
+    "last_auto_push_ts": 0.0,
+    "in_auto_push": False,
+}
 
 
 def load_entity_registry():
@@ -26,6 +39,210 @@ ENTITY_REGISTRY = load_entity_registry()
 
 def _entity_enum_items():
     return [(eid, spec.get("label", eid), f"Target entity {eid}") for eid, spec in ENTITY_REGISTRY.items()]
+
+
+def detect_repo_root(scene=None):
+    """Resolve repository root from scene prop, session cache, env `IB_ROOT`, or `.blend` parents."""
+    for cand in (
+        getattr(scene, "ib_asset_repo_root", "").strip() if scene else "",
+        _SESSION_STATE.get("repo_root", "").strip(),
+        os.environ.get("IB_ROOT", "").strip(),
+    ):
+        if cand and (Path(cand) / "Taskfile.yml").exists():
+            return str(Path(cand).resolve())
+    starts = []
+    if bpy.data.filepath:
+        starts.append(Path(bpy.data.filepath).resolve())
+    starts.append(Path.cwd())
+    starts.append(Path(__file__).resolve())
+    for start in starts:
+        for parent in (start, *start.parents):
+            if (parent / "Taskfile.yml").exists():
+                return str(parent.resolve())
+    return ""
+
+
+def resolve_entity_blend_path(repo_root, entity_id):
+    """Resolve and strictly confine `<repo_root>/assets-src/blender/<category>/<entity_id>.blend`."""
+    if (
+        not isinstance(entity_id, str)
+        or not _ENTITY_ID_RE.fullmatch(entity_id)
+        or entity_id not in ENTITY_REGISTRY
+    ):
+        raise ValueError(f"Unknown or disallowed entity_id: {entity_id!r}")
+    category = str(ENTITY_REGISTRY[entity_id].get("category", "")).strip()
+    if not category or not _ENTITY_ID_RE.fullmatch(category):
+        raise ValueError(f"Invalid category for {entity_id!r}: {category!r}")
+    blend_root = (Path(repo_root).resolve() / "assets-src" / "blender").resolve()
+    target = (blend_root / category / f"{entity_id}.blend").resolve()
+    if not target.is_relative_to(blend_root) or target.suffix != ".blend":
+        raise ValueError(f"Blend path escapes assets-src/blender: {target}")
+    return target
+
+
+def capture_session_state(scene=None, pending_entity_id=""):
+    """Snapshot transient Studio UI settings before `open_mainfile` replaces `bpy.context.scene`."""
+    if scene is not None:
+        repo_root = detect_repo_root(scene)
+        if repo_root:
+            _SESSION_STATE["repo_root"] = repo_root
+        _SESSION_STATE["bridge_host"] = getattr(scene, "ib_bridge_host", "127.0.0.1")
+        _SESSION_STATE["bridge_port"] = int(getattr(scene, "ib_bridge_port", 4174))
+        _SESSION_STATE["auto_push_on_save"] = bool(getattr(scene, "ib_asset_auto_push_on_save", False))
+    if pending_entity_id:
+        _SESSION_STATE["pending_entity_id"] = pending_entity_id
+
+
+def restore_session_state(scene=None):
+    """Re-apply preserved Studio bridge/repo/entity properties onto the newly loaded scene."""
+    if scene is None:
+        return
+    repo_root = _SESSION_STATE.get("repo_root") or detect_repo_root(scene)
+    if repo_root:
+        scene.ib_asset_repo_root = repo_root
+    host = _SESSION_STATE.get("bridge_host") or os.environ.get("IB_STUDIO_HOST", "")
+    if host and hasattr(scene, "ib_bridge_host"):
+        scene.ib_bridge_host = host
+    port = _SESSION_STATE.get("bridge_port") or int(os.environ.get("IB_STUDIO_PORT", "0") or 0)
+    if 1024 <= port <= 65535 and hasattr(scene, "ib_bridge_port"):
+        scene.ib_bridge_port = port
+    auto_push = _SESSION_STATE.get("auto_push_on_save")
+    if auto_push is None:
+        auto_push = _default_auto_push_on_save()
+    if hasattr(scene, "ib_asset_auto_push_on_save"):
+        scene.ib_asset_auto_push_on_save = bool(auto_push)
+    pending = _SESSION_STATE.pop("pending_entity_id", "") if "pending_entity_id" in _SESSION_STATE else ""
+    _SESSION_STATE["pending_entity_id"] = ""
+    eid = pending or scene.get("ib_entity_id") or ""
+    if eid in ENTITY_REGISTRY and hasattr(scene, "ib_asset_entity_id"):
+        scene.ib_asset_entity_id = eid
+        scene.ib_asset_status = f"Loaded {eid}.blend"
+
+
+def load_entity_blend_in_window(context, entity_id, force=False):
+    """Open `<entity_id>.blend` in the current Blender window while keeping the WS bridge alive."""
+    scene = getattr(context, "scene", None)
+    if entity_id not in ENTITY_REGISTRY:
+        return False, f"Unknown entity: {entity_id}"
+    if bpy.data.is_dirty and not force:
+        msg = "Unsaved changes — save (Ctrl+S) or retry with Force"
+        if scene is not None:
+            scene.ib_asset_status = msg
+        return False, msg
+    repo_root = detect_repo_root(scene)
+    if not repo_root:
+        msg = "Repo root not found (set Repo Root or IB_ROOT)"
+        if scene is not None:
+            scene.ib_asset_status = msg
+        return False, msg
+    try:
+        blend_path = resolve_entity_blend_path(repo_root, entity_id)
+    except ValueError as err:
+        if scene is not None:
+            scene.ib_asset_status = str(err)
+        return False, str(err)
+    if not blend_path.exists():
+        msg = f"Missing blend file: {blend_path.name}"
+        if scene is not None:
+            scene.ib_asset_status = msg
+        return False, msg
+
+    capture_session_state(scene, pending_entity_id=entity_id)
+    _SESSION_STATE["repo_root"] = repo_root
+    bpy.ops.wm.open_mainfile(filepath=str(blend_path), load_ui=False)
+    return True, str(blend_path)
+
+
+def _default_auto_push_on_save():
+    return os.environ.get("IB_STUDIO_AUTO_CONNECT") == "1" or os.environ.get("IB_STUDIO_WORKBENCH") == "1"
+
+
+def export_and_push_active_entity(context):
+    """Validate, export active entity GLB into confined live dir, and broadcast `mesh.reload`."""
+    scene = context.scene
+    entity_id = getattr(scene, "ib_asset_entity_id", "arwing_mk4")
+    ok, summary, errors = validate_active_entity(context, entity_id)
+    if not ok:
+        msg = f"Export blocked by validation: {'; '.join(errors)}"
+        scene.ib_asset_status = msg
+        return False, "ERROR", msg
+
+    repo_str = detect_repo_root(scene)
+    try:
+        out_glb = resolve_confined_live_glb(repo_str or ".", entity_id)
+        export_entity_glb(context, entity_id, out_glb)
+    except (RuntimeError, OSError, ValueError) as err:
+        msg = f"GLB export error: {err}"
+        scene.ib_asset_status = msg
+        return False, "ERROR", msg
+
+    from . import get_client
+
+    client = get_client()
+    rev = int(time.time() * 1000)
+    url = f"http://{client.host}:{client.port}/live/{entity_id}.glb?rev={rev}"
+    if client.token:
+        url = f"{url}&token={client.token}"
+
+    if client.is_connected():
+        client.send_message("mesh.reload", {"entityId": entity_id, "url": url, "rev": rev})
+        msg = f"Pushed {entity_id}.glb ({summary['totalTris']} tris, rev {rev})"
+        level = "INFO"
+    else:
+        msg = f"Exported locally (Offline): {entity_id}.glb ({summary['totalTris']} tris)"
+        level = "WARNING"
+
+    scene.ib_asset_status = msg
+    return True, level, msg
+
+
+def trigger_auto_push_on_save(context=None, bypass_debounce=False):
+    """Run debounced anti-loop auto-validate & push after `Ctrl+S` when opted in."""
+    if _SESSION_STATE["in_auto_push"]:
+        return False, "reentrant_skipped"
+    now = time.monotonic()
+    if not bypass_debounce and (now - _SESSION_STATE["last_auto_push_ts"]) < _AUTO_PUSH_DEBOUNCE_S:
+        return False, "debounced"
+    ctx = context or bpy.context
+    scene = getattr(ctx, "scene", None)
+    if scene is None or not getattr(scene, "ib_asset_auto_push_on_save", False):
+        return False, "disabled"
+    _SESSION_STATE["in_auto_push"] = True
+    _SESSION_STATE["last_auto_push_ts"] = now
+    try:
+        ok, _lvl, msg = export_and_push_active_entity(ctx)
+        return ok, msg
+    finally:
+        _SESSION_STATE["in_auto_push"] = False
+
+
+def _deferred_auto_push_timer():
+    trigger_auto_push_on_save(bpy.context)
+    return None
+
+
+@persistent
+def _on_save_post(_filepath):
+    """Blender `save_post` handler: schedule debounced Validate + Export & Push on `Ctrl+S`."""
+    scene = getattr(bpy.context, "scene", None)
+    if scene is None or not getattr(scene, "ib_asset_auto_push_on_save", False):
+        return
+    if _SESSION_STATE["in_auto_push"]:
+        return
+    if (time.monotonic() - _SESSION_STATE["last_auto_push_ts"]) < _AUTO_PUSH_DEBOUNCE_S:
+        return
+    if not bpy.app.timers.is_registered(_deferred_auto_push_timer):
+        bpy.app.timers.register(_deferred_auto_push_timer, first_interval=0.05)
+
+
+@persistent
+def _on_load_post(_filepath):
+    """Blender `load_post` handler: restore Studio session props and switch viewports to Material Preview."""
+    from . import ops_materials
+
+    scene = getattr(bpy.context, "scene", None)
+    restore_session_state(scene)
+    ops_materials.set_viewport_material_preview(bpy.context)
 
 
 def resolve_confined_live_glb(repo_root, entity_id):
@@ -272,6 +489,28 @@ class IB_OT_ValidateAsset(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class IB_OT_LoadEntityBlend(bpy.types.Operator):
+    """Operator loading any of the 31 entity .blend files in the same Blender window."""
+
+    bl_idname = "ib_studio.load_entity_blend"
+    bl_label = "Load"
+    bl_description = "Load selected entity .blend in current window (keeps Live-Sync connected)"
+
+    entity_id: StringProperty(name="Entity ID", default="")
+    force: BoolProperty(name="Force", default=False)
+
+    def execute(self, context):
+        """Open target entity `.blend` in Material Preview while preserving WS connection."""
+        scene = context.scene
+        eid = self.entity_id.strip() or getattr(scene, "ib_asset_entity_id", "arwing_mk4")
+        ok, detail = load_entity_blend_in_window(context, eid, force=self.force)
+        if not ok:
+            self.report({"WARNING"}, detail)
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Loaded {eid}.blend")
+        return {"FINISHED"}
+
+
 class IB_OT_ExportPushMesh(bpy.types.Operator):
     """Operator validating, exporting GLB, and broadcasting mesh.reload."""
 
@@ -281,49 +520,9 @@ class IB_OT_ExportPushMesh(bpy.types.Operator):
 
     def execute(self, context):
         """Export active entity GLB into confined live dir and push reload event when connected."""
-        scene = context.scene
-        entity_id = getattr(scene, "ib_asset_entity_id", "arwing_mk4")
-        ok, summary, errors = validate_active_entity(context, entity_id)
-        if not ok:
-            msg = f"Export blocked by validation: {'; '.join(errors)}"
-            scene.ib_asset_status = msg
-            self.report({"ERROR"}, msg)
-            return {"CANCELLED"}
-
-        repo_str = getattr(scene, "ib_asset_repo_root", "").strip()
-        if not repo_str:
-            blend_p = Path(bpy.data.filepath).resolve() if bpy.data.filepath else Path.cwd()
-            for cand in (blend_p, *blend_p.parents):
-                if (cand / "Taskfile.yml").exists():
-                    repo_str = str(cand)
-                    break
-        try:
-            out_glb = resolve_confined_live_glb(repo_str or ".", entity_id)
-            export_entity_glb(context, entity_id, out_glb)
-        except (RuntimeError, OSError, ValueError) as e:
-            msg = f"GLB export error: {e}"
-            scene.ib_asset_status = msg
-            self.report({"ERROR"}, msg)
-            return {"CANCELLED"}
-
-        from . import get_client
-
-        client = get_client()
-        rev = int(time.time() * 1000)
-        url = f"http://{client.host}:{client.port}/live/{entity_id}.glb?rev={rev}"
-        if client.token:
-            url = f"{url}&token={client.token}"
-
-        if client.is_connected():
-            client.send_message("mesh.reload", {"entityId": entity_id, "url": url, "rev": rev})
-            msg = f"Pushed {entity_id}.glb ({summary['totalTris']} tris, rev {rev})"
-            self.report({"INFO"}, msg)
-        else:
-            msg = f"Exported locally (Offline): {entity_id}.glb ({summary['totalTris']} tris)"
-            self.report({"WARNING"}, msg)
-
-        scene.ib_asset_status = msg
-        return {"FINISHED"}
+        ok, level, msg = export_and_push_active_entity(context)
+        self.report({level}, msg)
+        return {"FINISHED"} if ok else {"CANCELLED"}
 
 
 class IB_OT_RollbackMesh(bpy.types.Operator):
@@ -354,6 +553,7 @@ class IB_OT_RollbackMesh(bpy.types.Operator):
 
 
 CLASSES = (
+    IB_OT_LoadEntityBlend,
     IB_OT_ValidateAsset,
     IB_OT_ExportPushMesh,
     IB_OT_RollbackMesh,
@@ -361,7 +561,7 @@ CLASSES = (
 
 
 def register_props():
-    """Register scene properties for the 3D Assets live panel."""
+    """Register scene properties and persistent load/save handlers for the 3D Assets live panel."""
     bpy.types.Scene.ib_asset_entity_id = EnumProperty(
         name="Entity ID",
         items=_entity_enum_items(),
@@ -378,11 +578,31 @@ def register_props():
         default="Ready",
         description="Asset validation and export status",
     )
+    bpy.types.Scene.ib_asset_auto_push_on_save = BoolProperty(
+        name="Auto-Push on Ctrl+S",
+        default=_default_auto_push_on_save(),
+        description="Automatically validate, export GLB, and push live mesh reload on Ctrl+S",
+    )
+    if _on_save_post not in bpy.app.handlers.save_post:
+        bpy.app.handlers.save_post.append(_on_save_post)
+    if _on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_on_load_post)
 
 
 def unregister_props():
-    """Remove scene properties registered by this module."""
-    for prop in ("ib_asset_entity_id", "ib_asset_repo_root", "ib_asset_status"):
+    """Remove scene properties and handlers registered by this module."""
+    if _on_save_post in bpy.app.handlers.save_post:
+        bpy.app.handlers.save_post.remove(_on_save_post)
+    if _on_load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load_post)
+    if bpy.app.timers.is_registered(_deferred_auto_push_timer):
+        bpy.app.timers.unregister(_deferred_auto_push_timer)
+    for prop in (
+        "ib_asset_entity_id",
+        "ib_asset_repo_root",
+        "ib_asset_status",
+        "ib_asset_auto_push_on_save",
+    ):
         if hasattr(bpy.types.Scene, prop):
             delattr(bpy.types.Scene, prop)
 
@@ -393,7 +613,10 @@ def draw_assets_panel(layout, context, connected):
     scene = context.scene
     box = layout.box()
     box.label(text="Assets 3D (Live)", icon="MESH_DATA")
-    box.prop(scene, "ib_asset_entity_id", text="Entity")
+    ent_row = box.row(align=True)
+    ent_row.prop(scene, "ib_asset_entity_id", text="Entity")
+    ent_row.operator("ib_studio.load_entity_blend", text="Load", icon="FILE_FOLDER")
+    box.prop(scene, "ib_asset_auto_push_on_save", text="Auto-Push on Ctrl+S")
     box.prop(scene, "ib_asset_repo_root", text="Repo Root")
 
     row = box.row(align=True)

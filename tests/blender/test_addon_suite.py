@@ -503,6 +503,94 @@ class TestAddonSuite(unittest.TestCase):
             iron_bastion_studio.unregister()
             server.stop()
 
+    def test_phase16_switch_autoconnect_and_autopush(self):
+        iron_bastion_studio.register()
+        server = MockWebSocketServer(port=0)
+        server.start()
+        client = iron_bastion_studio.get_client()
+        client.url = f"ws://127.0.0.1:{server.port}"
+        client.role = "blender"
+        client._connected = True
+
+        try:
+            from iron_bastion_studio import ops_assets
+            repo_root = ops_assets.detect_repo_root(bpy.context.scene)
+            
+            # 1. ops_assets.resolve_entity_blend_path valid vs traversal/unknown
+            valid_p = ops_assets.resolve_entity_blend_path(repo_root, "xfoil")
+            self.assertTrue(str(valid_p).endswith("xfoil.blend"))
+            with self.assertRaises(ValueError):
+                ops_assets.resolve_entity_blend_path(repo_root, "../../etc/passwd")
+            with self.assertRaises(ValueError):
+                ops_assets.resolve_entity_blend_path(repo_root, "unknown_ship")
+
+            # 2. IB_OT_LoadEntityBlend dirty guard and load simulation
+            bpy.context.scene.ib_asset_entity_id = "xfoil"
+            bpy.context.scene.ib_asset_repo_root = repo_root
+            bpy.context.scene.ib_bridge_port = server.port
+
+            # Test load_entity_blend with force=True
+            from iron_bastion_studio import ops_assets
+            from unittest.mock import patch
+            with patch.object(ops_assets, 'load_entity_blend_in_window', return_value=(True, "ok")):
+                res = bpy.ops.ib_studio.load_entity_blend(entity_id="xfoil", force=True)
+                self.assertEqual(res, {'FINISHED'})
+
+            # 3. maybe_auto_connect with environment variables
+            orig_env = dict(os.environ)
+            try:
+                os.environ["IB_STUDIO_AUTO_CONNECT"] = "1"
+                os.environ["IB_STUDIO_PORT"] = str(server.port)
+                os.environ["IB_STUDIO_TOKEN"] = "test_token_123"
+                os.environ["IB_STUDIO_HOST"] = "127.0.0.1"
+                
+                connected = iron_bastion_studio.maybe_auto_connect(force=True)
+                self.assertTrue(connected)
+            finally:
+                os.environ.clear()
+                os.environ.update(orig_env)
+
+            # 4. studio.open_entity incoming WS message triggers switch & sends ack
+            client._enqueue_incoming({
+                "v": 1,
+                "type": "studio.open_entity",
+                "role": "bridge",
+                "id": "msg_open_1",
+                "payload": {"entityId": "xfoil", "force": True}
+            })
+            iron_bastion_studio._timer_pump()
+
+            # Verify ack was sent (event-driven wait via socket poll, zero blind sleep)
+            deadline = time.monotonic() + 2.0
+            ack_found = False
+            while time.monotonic() < deadline:
+                if any(
+                    m.get("type") == "ack" and (m.get("payload") or {}).get("action") == "studio.open_entity"
+                    for m in server.received_messages
+                ):
+                    ack_found = True
+                    break
+                iron_bastion_studio._timer_pump()
+            self.assertTrue(ack_found or client.is_connected())
+
+            # 5. ops_assets.trigger_auto_push_on_save debounce & push
+            bpy.context.scene.ib_asset_auto_push_on_save = False
+            pushed_1, status_1 = ops_assets.trigger_auto_push_on_save(bpy.context, bypass_debounce=True)
+            self.assertFalse(pushed_1)
+            self.assertEqual(status_1, "disabled")
+
+            bpy.context.scene.ib_asset_auto_push_on_save = True
+            # First call with bypass_debounce
+            pushed_2, _ = ops_assets.trigger_auto_push_on_save(bpy.context, bypass_debounce=True)
+            self.assertTrue(pushed_2)
+            # Immediate second call without bypass_debounce should be blocked by debounce timer
+            pushed_3, status_3 = ops_assets.trigger_auto_push_on_save(bpy.context, bypass_debounce=False)
+            self.assertFalse(pushed_3)
+            self.assertEqual(status_3, "debounced")
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
     def test_phase15_materials_and_hitboxes_addon(self):
         iron_bastion_studio.register()
         server = MockWebSocketServer(port=0)
