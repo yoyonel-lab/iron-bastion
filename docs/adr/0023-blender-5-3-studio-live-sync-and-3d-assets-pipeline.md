@@ -2,7 +2,7 @@
 
 - **Statut** : Accepté
 - **Date** : 2026-12-24
-- **Issues / PRs** : Epic `#234`, Phase 0 (`#225`, PR `#236`), Phase 0.5 (`#226`, PR `#242`), Phase 1 (`#227`)
+- **Issues / PRs** : Epic `#234`, Phase 0 (`#225`, PR `#236`), Phase 0.5 (`#226`, PR `#242`), Phase 1 (`#227`, PR `#244`), Phase 1.5 (`#249`)
 
 ## Contexte
 
@@ -56,3 +56,10 @@ Iron Bastion génère historiquement 100 % de ses `31` entités 3D (`1` Arwing j
 - `31 / 31` entités validées, compilées et réversibles (`53 512` tris, `4.64 MB` `.blend` avec miniatures 3D, `888.9 KB` `.glb` Brotli-11, `6 667.3 KB` VRAM estimée, `27 / 27` WebP AO Rust valides).
 - Parité visuelle Tri-Part S1–S3 validée (`0` diff géométrique/shading sur les `6` coupes S1–S3 en WebGL2 Vulkan).
 - `totalBr` production stable à `1400.2 KB` (`≤ 1410 KB`), `SCC = 0`, `DAG = 0`.
+
+## Amendement Phase 1.5 (`#249` — PBR liés, `material.patch`, Opt-In Prod `.glb`, OBB & `custom:<id>`)
+
+1. **Textures PBR & AO liées en externe (`0 B` packé)** : `task blender:textures:sync` (`scripts/export_studio_textures.mjs`) décode les `24` packs `IBTX` vers `.cache/studio/textures/` (gitignoré) et lie en chemins relatifs `//../../../...` les `13` packs photogrammétriques (`assets/textures/`) + `11` atlas AO R8 (`assets/ao/*.webp`, `UVMap_AO`) dans chaque `Principled BSDF` (`flipY` exact sur les `19` maps `IBTX`, `repeat=(2,2)` sur `arwing_frame`/`arwing_slate`, AO pondéré anti-écrasement `F0` métallique, `Coat Weight = 0.9`, verrière `arwing_glassMat` translucide `BLENDED`, HDRI `city.exr`). Les `31` `.blend` restent à **`5.25 MB ≤ 8.00 MB`** (`13/13` meshes structurels Arwing dont verrière & visière ; faisceaux VFX inactifs des bosses marqués `ibHiddenRest`).
+2. **Route WS `material.patch` (`< 16 ms`)** : livrées Arwing (`arwingLiveries.js`) et sliders PBR (`baseColor`, `roughness`, `metalness`, `emissiveIntensity`, `bumpScale`) appliqués en direct dans WebGL2 (`0 B` en `dist/`).
+3. **Chargeur prod opt-in `.glb` & lazy `levelSchema.js`** : `assets/studio/meshes/manifest.json` (`<= 450 KB` Br cumulé) + `src/entities/prodMeshOverride.js` stubbé `0 B` en `dist/` tant que `overrides: []` ; `src/core/levelSchema.js` chargé dynamiquement (`isDynamicEntry: true`) uniquement pour `S4+` / `?studio=1` (`totalBr = 1403.7 KB <= 1405 KB`).
+4. **Gizmos OBB & Props `custom:<id>`** : overlay wireframe 1-clic `IB_Hitbox_OBB` (`ops_hitboxes.py`, exclu de la validation et des exports `.glb`), `--sync-hitboxes` vers `sync_hitboxes.mjs`, et registre extensible `assets/studio/entities/custom_props.json` + spawner `InstancedMesh` (`src/entities/customPropSpawner.js`, `0 B` en `dist/` si vide).

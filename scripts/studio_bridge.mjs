@@ -18,6 +18,7 @@ import {
   STUDIO_ROLE,
   createStudioMessage,
   isAllowedStudioEntityId,
+  validateMaterialPatchPayload,
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
@@ -352,6 +353,60 @@ export function createStudioBridgeServer({
     return validateLevelPatchPayload(msg.payload);
   };
 
+  const validateMaterialPatchMsg = (client, msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    if (!client.matPatchTimes) client.matPatchTimes = [];
+    while (client.matPatchTimes.length > 0 && now - client.matPatchTimes[0] >= 1000) client.matPatchTimes.shift();
+    if (client.matPatchTimes.length >= 60) return { ok: false, error: 'material_patch_rate_limited' };
+    client.matPatchTimes.push(now);
+    return validateMaterialPatchPayload(msg.payload);
+  };
+
+  const rejectPatchIfInvalid = (client, msg) => {
+    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && !isValidMeshReload(msg)) {
+      sendJson(
+        client,
+        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
+      );
+      return true;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH) {
+      const matCheck = validateMaterialPatchMsg(client, msg);
+      if (!matCheck.ok) {
+        sendJson(
+          client,
+          createStudioMessage(
+            STUDIO_MSG_TYPE.ERROR,
+            STUDIO_ROLE.BRIDGE,
+            { code: 'material_patch_rejected', reason: matCheck.error },
+            msg.id
+          )
+        );
+        return true;
+      }
+      state.lastMaterialPatch = matCheck.value;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
+      const lvlCheck = validateLevelPatchMsg(client, msg);
+      if (!lvlCheck.ok) {
+        sendJson(
+          client,
+          createStudioMessage(
+            STUDIO_MSG_TYPE.ERROR,
+            STUDIO_ROLE.BRIDGE,
+            { code: 'level_patch_rejected', reason: lvlCheck.error },
+            msg.id
+          )
+        );
+        return true;
+      }
+      state.lastLevelPatch = lvlCheck.value;
+    }
+    return false;
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
@@ -392,29 +447,7 @@ export function createStudioBridgeServer({
       );
       return;
     }
-    if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && !isValidMeshReload(msg)) {
-      sendJson(
-        client,
-        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
-      );
-      return;
-    }
-    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
-      const lvlCheck = validateLevelPatchMsg(client, msg);
-      if (!lvlCheck.ok) {
-        sendJson(
-          client,
-          createStudioMessage(
-            STUDIO_MSG_TYPE.ERROR,
-            STUDIO_ROLE.BRIDGE,
-            { code: 'level_patch_rejected', reason: lvlCheck.error },
-            msg.id
-          )
-        );
-        return;
-      }
-      state.lastLevelPatch = lvlCheck.value;
-    }
+    if (rejectPatchIfInvalid(client, msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC) state.lastCamera = msg.payload;
     if (msg.type === STUDIO_MSG_TYPE.STATE_SNAPSHOT) state.lastSnapshot = msg.payload;
     broadcast(msg, client);

@@ -107,9 +107,25 @@ export function resolveEntityMeshTargetName(mesh, prefix, index) {
   return `${prefix}m${String(index).padStart(2, '0')}`;
 }
 
+const ARWING_EXTRA_TARGETS = [
+  'arwing_pilotVisor',
+  'arwing_glassMat',
+  'arwing_rudder_L',
+  'arwing_rudder_R',
+  'arwing_aileron_L',
+  'arwing_aileron_R',
+];
+
 function collectPrefixedChildren(children, prefix, pushTarget) {
   for (const child of children) {
     if (child?.isMesh && child.name?.startsWith(prefix)) pushTarget(child.name, child);
+  }
+  if (prefix === 'arwing_') {
+    for (let i = 0; i < ARWING_EXTRA_TARGETS.length; i++) {
+      const ch = children[7 + i];
+      const mesh = ch?.isMesh ? ch : ch?.children?.find?.((c) => c?.isMesh);
+      if (mesh?.isMesh && !mesh.name) pushTarget(ARWING_EXTRA_TARGETS[i], mesh);
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import {
   normalizeCameraSyncPayload,
   resolveStudioBridgeToken,
   resolveStudioBridgeUrl,
+  validateMaterialPatchPayload,
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../core/studioContracts.js';
@@ -160,6 +161,71 @@ export function applyCameraSyncToGame(api, pose) {
   return { applied: true, enteredPhoto };
 }
 
+function snapshotOrigPbr(mat) {
+  if (!mat.userData) mat.userData = {};
+  if (mat.userData._ibOrigPbr) return mat.userData._ibOrigPbr;
+  mat.userData._ibOrigPbr = {
+    color: mat.color?.isColor ? mat.color.getHex() : null,
+    emissive: mat.emissive?.isColor ? mat.emissive.getHex() : null,
+    roughness: mat.roughness,
+    metalness: mat.metalness,
+    emissiveIntensity: mat.emissiveIntensity,
+    normalScaleX: mat.normalScale?.x ?? null,
+    normalScaleY: mat.normalScale?.y ?? null,
+    bumpScale: mat.bumpScale,
+  };
+  return mat.userData._ibOrigPbr;
+}
+
+function restoreOrigPbr(mat, o) {
+  if (o.color !== null) mat.color?.setHex?.(o.color);
+  if (o.emissive !== null) mat.emissive?.setHex?.(o.emissive);
+  for (const k of ['roughness', 'metalness', 'emissiveIntensity', 'bumpScale']) {
+    if (o[k] !== undefined) mat[k] = o[k];
+  }
+  if (o.normalScaleX !== null) mat.normalScale?.set?.(o.normalScaleX, o.normalScaleY);
+}
+
+function applyPbrFields(mat, p) {
+  if (p.baseColor) mat.color?.set?.(p.baseColor);
+  if (p.emissiveColor) mat.emissive?.set?.(p.emissiveColor);
+  for (const k of ['roughness', 'metalness', 'emissiveIntensity']) {
+    if (p[k] !== undefined && k in mat) mat[k] = p[k];
+  }
+  if (p.emissiveIntensity > 0 && mat.emissive?.isColor && mat.emissive.getHex() === 0 && mat.color?.isColor) {
+    mat.emissive.copy(mat.color);
+  }
+  if (p.bumpScale !== undefined) {
+    mat.normalScale?.set?.(p.bumpScale, p.bumpScale);
+    if ('bumpScale' in mat) mat.bumpScale = p.bumpScale;
+  }
+}
+
+function patchSingleMaterial(mat, p) {
+  if (!mat) return false;
+  const orig = snapshotOrigPbr(mat);
+  if (p.reset) restoreOrigPbr(mat, orig);
+  else applyPbrFields(mat, p);
+  return true;
+}
+
+function pushMatchedMeshMaterials(seen, mesh, matchTarget, matName, cleanFilter) {
+  const mList = Array.isArray(mesh?.material) ? mesh.material : [mesh?.material];
+  for (const m of mList) {
+    if (m && (matchTarget || m.name === matName || m.name === cleanFilter)) seen.add(m);
+  }
+}
+
+function collectMatchedMaterials(targetMap, matName) {
+  const seen = new Set();
+  const cleanFilter = matName ? matName.replace(/^mat_/, '').replace(/\.\d{3}$/, '') : '';
+  for (const [tName, meshes] of targetMap.entries()) {
+    const matchTarget = !cleanFilter || tName === cleanFilter || `mat_${tName}` === matName;
+    for (const mesh of meshes) pushMatchedMeshMaterials(seen, mesh, matchTarget, matName, cleanFilter);
+  }
+  return Array.from(seen);
+}
+
 /**
  * Dev-only lazy WebSocket Live-Sync bridge connecting Iron Bastion runtime to `scripts/studio_bridge.mjs`.
  * Never statically imported in production boot; gated by `shouldExposeDebugApi()` + `?studio=1`.
@@ -298,6 +364,55 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const handleMaterialPatch = (msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    const checked = trusted
+      ? validateMaterialPatchPayload(msg.payload)
+      : { ok: false, value: null, error: 'material_patch_untrusted' };
+    if (!checked.ok || !checked.value) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || 'material_patch_rejected' }, msg.id);
+      return true;
+    }
+    const p = checked.value;
+    if (p.entityId === 'arwing_mk4' && (p.livery || p.finish)) {
+      const livPayload = {
+        ...(p.livery ? { shipLivery: p.livery } : {}),
+        ...(p.finish ? { shipFinish: p.finish } : {}),
+      };
+      api?.arwing?.applyLivery?.(livPayload);
+      api?.getLoopRef?.()?.requestPausedRender?.();
+      send(
+        STUDIO_MSG_TYPE.ACK,
+        { action: 'material.patch', entityId: p.entityId, livery: p.livery ?? null, finish: p.finish ?? null },
+        msg.id
+      );
+      return true;
+    }
+    import('../entities/meshOverrideLoader.js')
+      .then(({ collectEntityMeshTargets }) => {
+        const targets = collectEntityMeshTargets(api, p.entityId);
+        const mats = collectMatchedMaterials(targets, p.matName);
+        let updated = 0;
+        for (const m of mats) {
+          if (patchSingleMaterial(m, p)) updated += 1;
+        }
+        api?.getLoopRef?.()?.requestPausedRender?.();
+        send(
+          STUDIO_MSG_TYPE.ACK,
+          { action: 'material.patch', entityId: p.entityId, matName: p.matName ?? null, updated },
+          msg.id
+        );
+      })
+      .catch((err) =>
+        send(
+          STUDIO_MSG_TYPE.ERROR,
+          { code: 'material_patch_failed', entityId: p.entityId, message: err?.message || String(err) },
+          msg.id
+        )
+      );
+    return true;
+  };
+
   const handleLevelPatch = (msg) => {
     const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
     const checked = trusted
@@ -326,6 +441,27 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const dispatchControlMessage = (msg) => {
+    if (msg.type === STUDIO_MSG_TYPE.PING) {
+      send(STUDIO_MSG_TYPE.PONG, { seq: msg.payload?.seq ?? 0, sentAt: msg.payload?.sentAt ?? msg.ts }, msg.id);
+      return true;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.PONG && Number.isFinite(msg.payload?.sentAt)) {
+      stats.lastRttMs = Math.max(0, Date.now() - Number(msg.payload.sentAt));
+      return true;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.CAMERA_REQUEST) {
+      pushCamera();
+      return true;
+    }
+    if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC && msg.role !== STUDIO_ROLE.GAME) {
+      const pose = normalizeCameraSyncPayload(msg.payload);
+      if (pose && applyCameraSyncToGame(api, pose).enteredPhoto) autoEnteredPhoto = true;
+      return true;
+    }
+    return false;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -338,24 +474,9 @@ export function createStudioLiveBridge({
     const msg = res.value;
     stats.rxCount += 1;
     stats.lastMsgType = msg.type;
-    if (msg.type === STUDIO_MSG_TYPE.PING) {
-      send(STUDIO_MSG_TYPE.PONG, { seq: msg.payload?.seq ?? 0, sentAt: msg.payload?.sentAt ?? msg.ts }, msg.id);
-      return;
-    }
-    if (msg.type === STUDIO_MSG_TYPE.PONG && Number.isFinite(msg.payload?.sentAt)) {
-      stats.lastRttMs = Math.max(0, Date.now() - Number(msg.payload.sentAt));
-      return;
-    }
-    if (msg.type === STUDIO_MSG_TYPE.CAMERA_REQUEST) {
-      pushCamera();
-      return;
-    }
-    if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC && msg.role !== STUDIO_ROLE.GAME) {
-      const pose = normalizeCameraSyncPayload(msg.payload);
-      if (pose && applyCameraSyncToGame(api, pose).enteredPhoto) autoEnteredPhoto = true;
-      return;
-    }
+    if (dispatchControlMessage(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && handleMeshReload(msg)) return;
+    if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH && handleMaterialPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
     onPatch?.(msg);
   };
@@ -382,8 +503,8 @@ export function createStudioLiveBridge({
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
       const helloPayload = {
-        clientVersion: 'phase2',
-        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload', 'level.patch'],
+        clientVersion: 'phase1.5',
+        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload', 'material.patch', 'level.patch'],
       };
       if (authToken) helloPayload.token = authToken;
       send(STUDIO_MSG_TYPE.HELLO, helloPayload);

@@ -25,6 +25,7 @@ export const STUDIO_MSG_TYPE = Object.freeze({
   CAMERA_REQUEST: 'camera.request',
   STATE_SNAPSHOT: 'state.snapshot',
   MESH_RELOAD: 'mesh.reload',
+  MATERIAL_PATCH: 'material.patch',
   LEVEL_PATCH: 'level.patch',
   BIOME_PATCH: 'biome.patch',
   CINEMATIC_SCRUB: 'cinematic.scrub',
@@ -236,7 +237,15 @@ const ENEMY_ATTRS = ['aPartId', 'aAoUv'];
 
 export const STUDIO_ENTITY_SPECS = Object.freeze({
   arwing_mk4: ent('ships', 0, 'arwing_', 14000, {
-    uv2Exempt: ['arwing_hdrCyanMat'],
+    uv2Exempt: [
+      'arwing_hdrCyanMat',
+      'arwing_pilotVisor',
+      'arwing_glassMat',
+      'arwing_rudder_L',
+      'arwing_rudder_R',
+      'arwing_aileron_L',
+      'arwing_aileron_R',
+    ],
     requiredEmpties: ['anchor_muzzleCenter', 'rcs_BOOST_L'],
     requiredAttrs: ENEMY_ATTRS,
   }),
@@ -444,6 +453,72 @@ export function validateStudioMeshReloadUrl(rawUrl, bridgeWsUrl, entityId) {
   } catch {
     return false;
   }
+}
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const MAT_NAME_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+const LIVERY_KEY_RE = /^[A-Z0-9_]{2,32}$/;
+
+const VALID_FINISHES = new Set(['MATTE', 'SATIN', 'METALLIC']);
+/** @type {Array<[string, number, number]>} */
+const MAT_NUM_RANGES = [
+  ['roughness', 0, 1],
+  ['metalness', 0, 1],
+  ['emissiveIntensity', 0, 8],
+  ['bumpScale', 0, 4],
+];
+
+function parseMatIdentityFields(p, out) {
+  if (p.matName !== undefined && p.matName !== '') {
+    if (typeof p.matName !== 'string' || !MAT_NAME_RE.test(p.matName)) return 'material_patch_invalid_mat';
+    out.matName = p.matName;
+  }
+  if (p.reset === true) out.reset = true;
+  if (p.livery !== undefined && p.livery !== '') {
+    if (typeof p.livery !== 'string' || !LIVERY_KEY_RE.test(p.livery)) return 'material_patch_invalid_livery';
+    out.livery = p.livery;
+  }
+  if (p.finish !== undefined && p.finish !== '') {
+    if (!VALID_FINISHES.has(/** @type {string} */ (p.finish))) return 'material_patch_invalid_finish';
+    out.finish = p.finish;
+  }
+  return null;
+}
+
+function parseMatPbrFields(p, out) {
+  for (const ck of ['baseColor', 'emissiveColor']) {
+    if (p[ck] === undefined || p[ck] === '') continue;
+    if (typeof p[ck] !== 'string' || !HEX_COLOR_RE.test(p[ck])) return `material_patch_invalid_${ck}`;
+    out[ck] = p[ck].toLowerCase();
+  }
+  for (const [k, lo, hi] of MAT_NUM_RANGES) {
+    if (p[k] === undefined) continue;
+    if (!isFiniteNum(p[k])) return `material_patch_invalid_${k}`;
+    out[k] = Math.max(lo, Math.min(hi, p[k]));
+  }
+  return null;
+}
+
+/**
+ * Validates and normalizes a `material.patch` payload for live PBR tweaking & Arwing liveries.
+ * @param {unknown} raw
+ * @returns {{ ok: boolean, value: Record<string, any> | null, error: string | null }}
+ */
+export function validateMaterialPatchPayload(raw) {
+  if (!raw || typeof raw !== 'object') return { ok: false, value: null, error: 'material_patch_not_object' };
+  const p = /** @type {Record<string, unknown>} */ (raw);
+  if (!isAllowedStudioEntityId(p.entityId)) {
+    return { ok: false, value: null, error: 'material_patch_unknown_entity' };
+  }
+  /** @type {Record<string, any>} */
+  const out = { entityId: p.entityId };
+  const err = parseMatIdentityFields(p, out) || parseMatPbrFields(p, out);
+  if (err) return { ok: false, value: null, error: err };
+  const keyCount = Object.keys(out).length;
+  if (keyCount <= 1 || (keyCount === 2 && out.matName)) {
+    return { ok: false, value: null, error: 'material_patch_empty' };
+  }
+  return { ok: true, value: out, error: null };
 }
 
 /** Resolves optional per-session Studio auth token from URL query params (`?studioToken=...`). */

@@ -8,7 +8,15 @@
       "meshPrefix": "arwing_",
       "maxTris": 14000,
       "uv2Required": true,
-      "uv2Exempt": ["arwing_hdrCyanMat"],
+      "uv2Exempt": [
+        "arwing_hdrCyanMat",
+        "arwing_pilotVisor",
+        "arwing_glassMat",
+        "arwing_rudder_L",
+        "arwing_rudder_R",
+        "arwing_aileron_L",
+        "arwing_aileron_R"
+      ],
       "requiredEmpties": ["anchor_muzzleCenter", "rcs_BOOST_L"],
       "requiredAttrs": ["aPartId", "aAoUv"]
     },

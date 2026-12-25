@@ -27,6 +27,33 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const VIRTUAL_BGM_ID = '\0virtual:bgm-entry';
 const VIRTUAL_STUDIO_NOOP_ID = '\0virtual:studio-bridge-prod-noop';
+const VIRTUAL_PROD_MESH_OVERRIDE_ID = '\0virtual:prod-mesh-override';
+const VIRTUAL_CUSTOM_PROP_NOOP_ID = '\0virtual:custom-prop-spawner-noop';
+
+function hasRegisteredCustomProps() {
+  const p = path.join(REPO_ROOT, 'assets/studio/entities/custom_props.json');
+  if (!fs.existsSync(p)) return false;
+  try {
+    const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return Array.isArray(doc?.props) && doc.props.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function loadStudioMeshManifest() {
+  const manifestPath = path.join(REPO_ROOT, 'assets/studio/meshes/manifest.json');
+  if (!fs.existsSync(manifestPath)) return { schemaVersion: 1, overrides: [] };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return {
+      schemaVersion: parsed?.schemaVersion ?? 1,
+      overrides: Array.isArray(parsed?.overrides) ? parsed.overrides : [],
+    };
+  } catch {
+    return { schemaVersion: 1, overrides: [] };
+  }
+}
 
 function copyDirRecursive(src, dest, filter = null) {
   if (!fs.existsSync(src)) return;
@@ -53,7 +80,9 @@ function walkFiles(dir) {
   return out;
 }
 
-function createPlugins(bgmSource) {
+function createPlugins(bgmSource, meshManifest) {
+  const hasProdMeshOverrides = Array.isArray(meshManifest?.overrides) && meshManifest.overrides.length > 0;
+  const hasCustomProps = hasRegisteredCustomProps();
   return [
     {
       name: 'iron-bastion-resolve',
@@ -65,6 +94,19 @@ function createPlugins(bgmSource) {
         ) {
           return VIRTUAL_STUDIO_NOOP_ID;
         }
+        if (
+          source === './entities/prodMeshOverrideEntry.js' &&
+          importer?.replaceAll('\\', '/').endsWith('/src/main.js')
+        ) {
+          return VIRTUAL_PROD_MESH_OVERRIDE_ID;
+        }
+        if (
+          !hasCustomProps &&
+          source === '../entities/customPropSpawner.js' &&
+          importer?.replaceAll('\\', '/').endsWith('/src/app/sectorEntitiesRegistry.js')
+        ) {
+          return VIRTUAL_CUSTOM_PROP_NOOP_ID;
+        }
         if (source === 'three') return path.join(REPO_ROOT, 'vendor/three/build/three.module.js');
         if (source.startsWith('three/addons/')) {
           return path.join(REPO_ROOT, 'vendor/three/examples/jsm', source.slice('three/addons/'.length));
@@ -72,25 +114,38 @@ function createPlugins(bgmSource) {
         if (importer === VIRTUAL_BGM_ID && source.startsWith('./')) {
           return path.resolve(REPO_ROOT, source);
         }
+        if (importer === VIRTUAL_PROD_MESH_OVERRIDE_ID && source.startsWith('./')) {
+          return path.resolve(REPO_ROOT, source);
+        }
         return null;
       },
       load(id) {
         if (id === VIRTUAL_BGM_ID) return bgmSource;
         if (id === VIRTUAL_STUDIO_NOOP_ID) return 'export const createStudioLiveBridge = () => null;\n';
+        if (id === VIRTUAL_CUSTOM_PROP_NOOP_ID) {
+          return 'export const spawnCustomPropsForLevel = () => Promise.resolve({ spawnedKinds: [], totalInstances: 0, instancedMeshes: [] });\n';
+        }
+        if (id === VIRTUAL_PROD_MESH_OVERRIDE_ID) {
+          if (!hasProdMeshOverrides) {
+            return 'export const applyPublishedMeshOverrides = () => Promise.resolve({ applied: [], skipped: [], totalSwapped: 0 });\n';
+          }
+          const json = JSON.stringify({ overrides: meshManifest.overrides });
+          return `const M = ${json};\nexport async function applyPublishedMeshOverrides(api) {\n  if (!api) return { applied: [], skipped: [], totalSwapped: 0 };\n  const { applyProdMeshOverrides } = await import('./src/entities/prodMeshOverride.js');\n  return applyProdMeshOverrides(api, M);\n}\n`;
+        }
         return null;
       },
     },
   ];
 }
 
-async function bundleJs(bgmSource) {
+async function bundleJs(bgmSource, meshManifest) {
   const bundle = await rolldown({
     input: {
       main: path.join(REPO_ROOT, 'src/main.js'),
       'boot-prefetch': path.join(REPO_ROOT, 'src/app/bootPrefetch.js'),
       bgm: VIRTUAL_BGM_ID,
     },
-    plugins: createPlugins(bgmSource),
+    plugins: createPlugins(bgmSource, meshManifest),
   });
 
   const { output } = await bundle.write({
@@ -107,7 +162,7 @@ async function bundleJs(bgmSource) {
         },
         {
           name: 'levels-data',
-          test: /(?:core[\\/](?:level(?:sBuiltin|Schema)|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+          test: /(?:core[\\/](?:levelsBuiltin|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
         },
       ],
     },
@@ -220,8 +275,9 @@ export async function buildProd({ silent = false } = {}) {
   const indexHtmlRaw = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
   const bgmHtmlRaw = fs.readFileSync(path.join(REPO_ROOT, 'bgm.html'), 'utf8');
   const bgmSource = extractBgmInlineModule(bgmHtmlRaw);
+  const meshManifest = loadStudioMeshManifest();
 
-  const js = await bundleJs(bgmSource);
+  const js = await bundleJs(bgmSource, meshManifest);
   const css = buildCssBundle();
 
   const indexOut = rewriteIndexHtml(indexHtmlRaw, {
@@ -239,8 +295,17 @@ export async function buildProd({ silent = false } = {}) {
   fs.writeFileSync(path.join(DIST_DIR, 'bgm.html'), bgmOut, 'utf8');
 
   copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'), (srcPath, name) => {
+    const norm = srcPath.replaceAll('\\', '/');
     // S1-S3 JSON levels are pre-bundled in src/core/levelsBuiltin.js; ship index.json + dynamic S4+ only.
-    if (srcPath.replaceAll('\\', '/').includes('/assets/studio/levels/') && /^sector_0[123]\.json$/.test(name)) {
+    if (norm.includes('/assets/studio/levels/') && /^sector_0[123]\.json$/.test(name)) {
+      return false;
+    }
+    // Build/CI-only integrity manifests (zero runtime fetch callers).
+    if (
+      norm.endsWith('/assets/ao/manifest.json') ||
+      norm.endsWith('/assets/textures/proc/manifest.json') ||
+      norm.endsWith('/assets/textures/pbr-manifest.json')
+    ) {
       return false;
     }
     return true;

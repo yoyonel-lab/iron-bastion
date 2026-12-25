@@ -84,9 +84,15 @@ Cette commande exécute en séquence :
 | **3. Sync ST4D** | `task st4d:sync` | Met à jour le manifeste et la télémétrie ST4D |
 | **4. Parité 0-Drift `IBR2`** | `task replay:check` | Garantit `0` dérive sur `replays/sector1..3.ibr2` et `replays/campaign.ibr2` |
 
+### Props Custom Extensibles (`custom:<id>`) sans édition JS (Phase 1.5D)
+
+- Lors du chargement d'un secteur, `IB_Level_Editor` bascule automatiquement le viewport en **`Material Preview`** afin d'afficher les décors texturés.
+- Pour ajouter un nouveau décor custom dans `S4+` sans écrire de JS : ouvrez votre scène prop dans Blender, saisissez un identifiant dans **`Custom`** puis cliquez sur **`Register`** (`IB_OT_RegisterCustomProp`) — l'opérateur exporte `assets/studio/entities/<slug>.glb`, met à jour `assets/studio/entities/custom_props.json` et expose `custom:<slug>` dans le sélecteur **`+Prop`** (spawner générique `InstancedMesh` lazy dans `src/entities/customPropSpawner.js`, `0 B` au boot S1–S3).
+
 ### Vérification Split-Screen automatisée
 
 ```bash
 task blender:check
+task blender:phase15:e2e
 task blender:phase2:e2e
 ```

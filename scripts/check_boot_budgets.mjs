@@ -51,6 +51,9 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/sessionTelemetry.js',
     'src/app/studioLiveBridge.js',
     'src/entities/meshOverrideLoader.js',
+    'src/entities/prodMeshOverride.js',
+    'src/entities/customPropSpawner.js',
+    'src/core/levelSchema.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),
@@ -72,6 +75,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'replaySession',
     'sessionTelemetry',
     'shipPreview',
+    'levelSchema',
   ]),
 });
 
@@ -156,6 +160,17 @@ function measureProcTexBudgets(failures) {
   return procW1KB;
 }
 
+function hasPublishedProdMeshOverrides() {
+  const p = path.join(ROOT, 'assets/studio/meshes/manifest.json');
+  if (!fs.existsSync(p)) return false;
+  try {
+    const m = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return Array.isArray(m?.overrides) && m.overrides.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function checkDynamicChunks(byName, failures) {
   for (const dynName of BOOT_BUDGETS.requiredDynamicChunks) {
     const chunk = byName.get(dynName);
@@ -166,8 +181,17 @@ function checkDynamicChunks(byName, failures) {
   if (byName.has('studioLiveBridge')) {
     failures.push("dev-only chunk 'studioLiveBridge' leaked into production dist bundle");
   }
-  if (byName.has('meshOverrideLoader')) {
-    failures.push("dev-only chunk 'meshOverrideLoader' leaked into production dist bundle");
+  const prodOverridesActive = hasPublishedProdMeshOverrides();
+  if (!prodOverridesActive && byName.has('meshOverrideLoader')) {
+    failures.push(
+      "dev-only chunk 'meshOverrideLoader' leaked into production dist bundle (0 published overrides)"
+    );
+  }
+  if (prodOverridesActive) {
+    const pm = byName.get('prodMeshOverride');
+    if (!pm || !pm.isDynamicEntry) {
+      failures.push("published GLB overrides active but lazy chunk 'prodMeshOverride' missing or not dynamic");
+    }
   }
 }
 
@@ -216,6 +240,11 @@ function measureStudioAssetBudgets(failures, checkDist) {
       }
     };
     walkDist(path.join(ROOT, 'dist'));
+    if (distGlbBrKB > BOOT_BUDGETS.studioDistGlbMaxKB) {
+      failures.push(
+        `dist cumulative GLB Brotli ${distGlbBrKB.toFixed(1)} KB > budget ${BOOT_BUDGETS.studioDistGlbMaxKB} KB`
+      );
+    }
   }
   return { studioBlendCount: blendCount, studioBlendMB, distGlbBrKB: Number(distGlbBrKB.toFixed(1)) };
 }

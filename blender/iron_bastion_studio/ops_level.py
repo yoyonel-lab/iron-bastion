@@ -201,10 +201,39 @@ def _load_asset_mesh_template(repo_root, prop_kind):
     return mesh
 
 
+def _load_custom_props_registry(repo_root):
+    reg_path = Path(repo_root) / "assets" / "studio" / "entities" / "custom_props.json"
+    if not reg_path.exists():
+        return []
+    try:
+        doc = json.loads(reg_path.read_text(encoding="utf-8"))
+        return list(doc.get("props", []))
+    except Exception:
+        return []
+
+
+def _dynamic_prop_items(self, context):
+    items = list(PROP_ITEMS)
+    try:
+        repo_root = resolve_repo_root(context.scene) if context and getattr(context, "scene", None) else Path.cwd()
+        for entry in _load_custom_props_registry(repo_root):
+            cid = str(entry.get("id", "")).strip()
+            if cid.startswith("custom:"):
+                items.append((cid, str(entry.get("label", cid)), f"Custom prop {cid}"))
+    except Exception:
+        pass
+    return items
+
+
 def _spawn_prop_object(col, repo_root, prop, idx):
     kind = str(prop.get("kind", "oilrig"))
-    asset_info = PROP_KIND_TO_ASSET.get(kind)
-    asset_col = _load_asset_collection(repo_root, asset_info[0], asset_info[1]) if asset_info else None
+    asset_col = None
+    if kind.startswith("custom:"):
+        slug = kind.split(":", 1)[1]
+        asset_col = _load_asset_collection(repo_root, "custom", slug)
+    else:
+        asset_info = PROP_KIND_TO_ASSET.get(kind)
+        asset_col = _load_asset_collection(repo_root, asset_info[0], asset_info[1]) if asset_info else None
     if asset_col is not None:
         obj = bpy.data.objects.new(f"IB_Prop_{kind}_{idx:03d}", None)
         obj.instance_type = "COLLECTION"
@@ -332,6 +361,9 @@ def load_level_into_scene(context, level_doc, source_path=None):
     scene.ib_level_cull_z = float(level_doc.get("bossArena", {}).get("backdropCullZ", -180.0))
     if source_path:
         scene.ib_level_file = str(source_path)
+    from . import ops_materials
+
+    ops_materials.set_viewport_material_preview(context)
     scene.ib_level_status = (
         f"Loaded S{scene.ib_level_id:02d}: "
         f"{len(props_col.objects)} props, {len(rings_col.objects)} rings, "
@@ -950,6 +982,49 @@ class IB_OT_LevelTeleportZ(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class IB_OT_RegisterCustomProp(bpy.types.Operator):
+    """Export active Blender scene as a `custom:<slug>` GLB prop and register it without editing JS."""
+
+    bl_idname = "ib_studio.register_custom_prop"
+    bl_label = "Register Custom Prop"
+    bl_description = "Export active scene to assets/studio/entities/<slug>.glb and register custom:<slug>"
+
+    def execute(self, context):
+        import re as _re
+
+        scene = context.scene
+        slug = _re.sub(r"[^a-z0-9_]", "_", getattr(scene, "ib_custom_prop_slug", "").strip().lower()).strip("_")
+        if not slug:
+            scene.ib_level_status = "Custom prop slug required (a-z, 0-9, _)"
+            return {"CANCELLED"}
+        repo_root = resolve_repo_root(scene)
+        ent_dir = repo_root / "assets" / "studio" / "entities"
+        ent_dir.mkdir(parents=True, exist_ok=True)
+        glb_path = ent_dir / f"{slug}.glb"
+        from . import ops_assets
+
+        ops_assets.export_entity_glb(context, f"custom:{slug}", glb_path, include_materials=True)
+        reg_path = ent_dir / "custom_props.json"
+        doc = json.loads(reg_path.read_text(encoding="utf-8")) if reg_path.exists() else {"schemaVersion": 1, "props": []}
+        cid = f"custom:{slug}"
+        props = [p for p in doc.get("props", []) if p.get("id") != cid]
+        props.append(
+            {
+                "id": cid,
+                "label": f"Custom: {slug}",
+                "glb": f"assets/studio/entities/{slug}.glb",
+                "blend": f"assets-src/blender/custom/{slug}.blend",
+                "defaultScale": 1.0,
+                "obsClass": "heavy_structure",
+            }
+        )
+        doc["props"] = props
+        reg_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        scene.ib_level_status = f"Registered {cid} -> {glb_path.name}"
+        self.report({"INFO"}, scene.ib_level_status)
+        return {"FINISHED"}
+
+
 def draw_level_editor_panel(layout, context, connected):
     """Draw the Phase 2 Level Design Studio section in the Iron Bastion N-Panel."""
     scene = context.scene
@@ -970,6 +1045,10 @@ def draw_level_editor_panel(layout, context, connected):
     add_row = box.row(align=True)
     add_row.prop(scene, "ib_level_add_prop_kind", text="")
     add_row.operator("ib_studio.level_add_prop", text="+Prop", icon="ADD")
+
+    cust_row = box.row(align=True)
+    cust_row.prop(scene, "ib_custom_prop_slug", text="Custom")
+    cust_row.operator("ib_studio.register_custom_prop", text="Register", icon="ASSET_MANAGER")
 
     wave_row = box.row(align=True)
     wave_row.prop(scene, "ib_level_add_enemy_kind", text="")
@@ -999,6 +1078,7 @@ CLASSES = (
     IB_OT_LevelExportJson,
     IB_OT_LevelPushLive,
     IB_OT_LevelTeleportZ,
+    IB_OT_RegisterCustomProp,
 )
 
 
@@ -1008,7 +1088,8 @@ def register_props():
     bpy.types.Scene.ib_level_biome = EnumProperty(items=BIOME_ITEMS, default="ocean", name="Biome")
     bpy.types.Scene.ib_level_boss = EnumProperty(items=BOSS_ITEMS, default="iron_bastion", name="Boss Archetype")
     bpy.types.Scene.ib_level_cull_z = FloatProperty(default=-180.0, min=-400.0, max=0.0, name="Boss Backdrop Cull Z")
-    bpy.types.Scene.ib_level_add_prop_kind = EnumProperty(items=PROP_ITEMS, default="oilrig", name="Prop Kind")
+    bpy.types.Scene.ib_level_add_prop_kind = EnumProperty(items=_dynamic_prop_items, name="Prop Kind")
+    bpy.types.Scene.ib_custom_prop_slug = StringProperty(default="", name="Custom Prop ID")
     bpy.types.Scene.ib_level_add_enemy_kind = EnumProperty(items=ENEMY_ITEMS, default="interceptor", name="Enemy Kind")
     bpy.types.Scene.ib_level_file = StringProperty(default="", name="Level JSON Path")
     bpy.types.Scene.ib_level_repo_root = StringProperty(default="", name="Repo Root Override")
@@ -1022,6 +1103,7 @@ def unregister_props():
         "ib_level_file",
         "ib_level_add_enemy_kind",
         "ib_level_add_prop_kind",
+        "ib_custom_prop_slug",
         "ib_level_cull_z",
         "ib_level_boss",
         "ib_level_biome",

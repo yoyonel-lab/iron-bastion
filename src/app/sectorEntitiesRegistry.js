@@ -151,8 +151,23 @@ export function resolveSectorEntitySpec(levelId) {
     scope: `sector-${levelId}`,
     floorY: lvl.corridor?.plateauY ?? 0,
     lazy: true,
-    spawnScenery: (group, materials, oceanMat, gm, overrideDef) =>
-      tpl.spawnScenery(group, materials, oceanMat, gm, overrideDef || getLevel(levelId)),
+    spawnScenery: (group, materials, oceanMat, gm, overrideDef) => {
+      const resolvedDef = overrideDef || getLevel(levelId);
+      const list = tpl.spawnScenery(group, materials, oceanMat, gm, resolvedDef);
+      const hasCustom = resolvedDef?.scenery?.props?.some(
+        (p) => typeof p?.kind === 'string' && p.kind.startsWith('custom:')
+      );
+      if (hasCustom) {
+        import('../entities/customPropSpawner.js')
+          .then(({ spawnCustomPropsForLevel }) =>
+            spawnCustomPropsForLevel(group, list, resolvedDef, {
+              floorY: resolvedDef?.corridor?.plateauY ?? 0,
+            })
+          )
+          .catch(() => {});
+      }
+      return list;
+    },
     buildShadowRegistration: (list, boss, oceanMat) => ({
       ...tpl.buildShadowRegistration(list, boss, oceanMat),
       level: levelId,

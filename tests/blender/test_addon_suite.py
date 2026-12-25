@@ -490,6 +490,31 @@ class TestAddonSuite(unittest.TestCase):
             iron_bastion_studio.unregister()
             server.stop()
 
+    def test_phase15_materials_and_hitboxes_addon(self):
+        iron_bastion_studio.register()
+        server = MockWebSocketServer(port=0)
+        server.start()
+        client = iron_bastion_studio.get_client()
+        client.url = f"ws://127.0.0.1:{server.port}"
+        client.role = "blender"
+        client._connected = True
+
+        try:
+            bpy.ops.ib_studio.set_material_preview()
+            bpy.ops.ib_studio.apply_arwing_livery()
+            bpy.ops.ib_studio.push_material_patch()
+            bpy.ops.ib_studio.reset_material_patch()
+
+            # Test hitbox OBB toggle
+            bpy.context.scene.ib_asset_entity_id = "arwing_mk4"
+            bpy.ops.ib_studio.toggle_hitbox_obb()
+            self.assertTrue(any(obj.name.startswith("IB_Hitbox_OBB") or obj.name.startswith("IB_OBB") for obj in bpy.data.objects))
+            bpy.ops.ib_studio.toggle_hitbox_obb()
+            self.assertFalse(any(obj.name.startswith("IB_Hitbox_OBB") for obj in bpy.data.objects))
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)
