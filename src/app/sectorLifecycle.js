@@ -303,6 +303,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
 export function scheduleSecondaryPrecompile(b) {
   const { gfx, world, splash, settings, audio, replayCloud, refs } = b;
   const isMobile = settings?.preset === 'MOBILE';
+  // sleep-allow: frame-yield
   const yieldGap = (ms) => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
     refs.ensureReplayRecorder?.().catch(() => {});

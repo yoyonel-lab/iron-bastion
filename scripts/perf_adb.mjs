@@ -1,14 +1,24 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, startStaticServer, waitForGame, sleep } from './lib/cdp.mjs';
+import {
+  createCdpClient,
+  getFreePort,
+  openWebSocket,
+  sleep,
+  startStaticServerReady,
+  waitForGame,
+  waitFrames,
+  waitSimDelta,
+  waitUntil,
+} from './lib/cdp.mjs';
 import {
   adb,
   cleanupAdbTunnels,
   closeAllStaleAndroidTabs,
   closeStaleTabsOnPort,
   detectAdbSerial,
-  fetchJsonTimeout,
   fetchWithTimeout,
+  findAndroidTarget,
   launchAndroidBrowser,
   restoreAndroidRotation,
 } from './lib/adb_cdp.mjs';
@@ -31,51 +41,16 @@ async function connectAndroidBrowser(serial, cdpPort, url) {
   adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${CDP_SOCKET}`]);
   launchAndroidBrowser(serial, BROWSER_PKG, url);
 
-  let target = null;
-  for (let i = 0; i < 40; i++) {
-    await sleep(300);
-    try {
-      const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
-      target = pages.find((p) => p.type === 'page' && p.url && p.url.includes(url));
-      if (target) break;
-    } catch (_) {}
-  }
+  const target = await findAndroidTarget(cdpPort, url, { timeoutMs: 12000 });
   if (!target) {
     throw new Error(`Android CDP tab not found for '${BROWSER_PKG}' (is browser open & screen unlocked?)`);
   }
 
   const wsUrl = target.webSocketDebuggerUrl.replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${cdpPort}`);
-  const ws = new WebSocket(wsUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
-
-  let seq = 1;
-  const listeners = new Map();
-  const errors = [];
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push(JSON.stringify(msg.params.exceptionDetails));
-    }
-    if (msg.id) {
-      const cb = listeners.get(msg.id);
-      if (cb) {
-        listeners.delete(msg.id);
-        cb(msg.result);
-      }
-    }
-  });
-
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = seq++;
-      listeners.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    return res?.result?.value;
-  };
+  const ws = await openWebSocket(wsUrl);
+  const { call, evalJS: baseEval, errors } = createCdpClient(ws, { throwOnException: true });
+  const evalJS = (expression, opts = {}) => baseEval(expression, { awaitPromise: true, ...opts });
+  for (const sym of Object.getOwnPropertySymbols(baseEval)) evalJS[sym] = baseEval[sym];
 
   await call('Runtime.enable');
   await call('Page.enable');
@@ -89,7 +64,8 @@ async function connectAndroidBrowser(serial, cdpPort, url) {
       mobile: true,
       screenOrientation: { type: 'landscapePrimary', angle: 90 },
     });
-    await sleep(300);
+    await waitUntil(evalJS, 'window.innerWidth > window.innerHeight', { label: 'Android landscape metrics' });
+    await waitFrames(call, 2);
   }
   return { ws, call, evalJS, errors, targetId: target.id };
 }
@@ -172,13 +148,13 @@ async function sampleScenario(evalJS, label, durationMs) {
   })`);
 }
 
-async function applyPatch(evalJS, patch) {
+async function applyPatch(call, evalJS, patch) {
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     Object.assign(g.settings, ${JSON.stringify(patch)});
     g.applySettings(true);
   })()`);
-  await sleep(500);
+  await waitFrames(call, 8);
 }
 
 async function captureTrace(ws, call, durationMs = 1500) {
@@ -192,6 +168,7 @@ async function captureTrace(ws, call, durationMs = 1500) {
     categories: 'devtools.timeline,v8.execute,webaudio,gpu',
     transferMode: 'ReportEvents',
   });
+  // sleep-allow: bench-window
   await sleep(durationMs);
   const donePromise = new Promise((resolve) => {
     const waitDone = (ev) => {
@@ -241,7 +218,7 @@ async function runAdbSuite(ws, call, evalJS) {
   const results = [];
   results.push(await sampleScenario(evalJS, '1_device_initial', SAMPLE_MS));
 
-  await applyPatch(evalJS, {
+  await applyPatch(call, evalJS, {
     preset: 'MOBILE',
     resScale: 85,
     dprCap: '1.0',
@@ -252,7 +229,7 @@ async function runAdbSuite(ws, call, evalJS) {
   });
   results.push(await sampleScenario(evalJS, '2_old_mobile_b4', SAMPLE_MS));
 
-  await applyPatch(evalJS, {
+  await applyPatch(call, evalJS, {
     preset: 'MOBILE',
     resScale: 80,
     dprCap: '1.0',
@@ -277,11 +254,11 @@ async function runAdbSuite(ws, call, evalJS) {
   })()`);
   results.push(await sampleScenario(evalJS, '6_direct_no_composer', SAMPLE_MS));
 
-  await applyPatch(evalJS, { resScale: 65 });
+  await applyPatch(call, evalJS, { resScale: 65 });
   results.push(await sampleScenario(evalJS, '7_direct_res65', SAMPLE_MS));
 
   await evalJS(`window.__IRON_BASTION__.postfx.render = window.__ORIG_RENDER__`);
-  await applyPatch(evalJS, { resScale: 80, bloomDiv: 8, bloomStr: 0.16 });
+  await applyPatch(call, evalJS, { resScale: 80, bloomDiv: 8, bloomStr: 0.16 });
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     const p = g.postfx;
@@ -289,15 +266,15 @@ async function runAdbSuite(ws, call, evalJS) {
     p.getCinematicPass().enabled = true;
   })()`);
   await playBenchmarkCut(evalJS, '3_sector2_canyon');
-  await sleep(600);
+  await waitFrames(call, 12);
   results.push(await sampleScenario(evalJS, '8_level2_mobile', SAMPLE_MS));
 
   await playBenchmarkCut(evalJS, '2_boss1_iron_bastion');
-  await sleep(600);
+  await waitFrames(call, 12);
   results.push(await sampleScenario(evalJS, '9_boss1_mobile', SAMPLE_MS));
 
   await evalJS(`window.__IRON_BASTION__.toggleProfiler(false)`);
-  await sleep(300);
+  await waitFrames(call, 3);
   const trace = await captureTrace(ws, call, 1500);
   return { results, trace };
 }
@@ -309,7 +286,7 @@ async function main() {
   } catch (_) {}
   const port = await getFreePort();
   const cdpPort = await getFreePort();
-  const server = startStaticServer(port);
+  const server = await startStaticServerReady(port);
   adb(serial, ['reverse', `tcp:${port}`, `tcp:${port}`]);
   const url = `http://127.0.0.1:${port}/index.html`;
 
@@ -328,9 +305,11 @@ async function main() {
       type: 'touchStart',
       touchPoints: [{ id: 0, x: btn.x, y: btn.y }],
     });
-    await sleep(60);
+    await waitFrames(call, 2);
     await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await sleep(600);
+    await waitUntil(evalJS, 'window.__IRON_BASTION__?.getFsmState?.() !== "TITLE"', {
+      label: 'ADB game started',
+    });
 
     const t0 = await evalJS(`window.__IRON_BASTION__.state.simTime`);
     await evalJS(`(() => {
@@ -339,7 +318,8 @@ async function main() {
       g.sound.init();
     })()`);
     await playBenchmarkCut(evalJS, '1_sector1_corridor');
-    await sleep(800);
+    await waitSimDelta(evalJS, 0.25);
+    await waitFrames(call, 4);
 
     const envProbe = await evalJS(`(() => {
       const g = window.__IRON_BASTION__;

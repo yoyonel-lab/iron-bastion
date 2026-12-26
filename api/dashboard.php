@@ -68,6 +68,7 @@ try {
             header('Location: ' . $selfPath);
             exit;
         }
+        // sleep-allow: anti-bruteforce
         usleep(250000);
         $renderLogin(401, 'Invalid access token.');
     }
@@ -89,6 +90,7 @@ try {
             if (!ib_check_rate_limit($pdo, $dataDir . '|dash_auth', 15, 600)) {
                 $renderLogin(429, 'Too many authentication attempts. Try again later.', true);
             }
+            // sleep-allow: anti-bruteforce
             usleep(150000);
         }
         $renderLogin(401);

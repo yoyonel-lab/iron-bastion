@@ -85,6 +85,7 @@ export function createBootSplash({
       hideSplash();
     },
     yieldToPaint: () =>
+      // sleep-allow: frame-yield
       new Promise((r) =>
         typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)
       ),

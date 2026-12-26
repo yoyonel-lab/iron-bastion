@@ -413,6 +413,7 @@ def _mark_entity_asset_collection(entity_id: str, spec: dict, imported_objs: lis
     asset_col.asset_generate_preview()
     deadline = time.monotonic() + 8.0
     while bpy.app.is_job_running("RENDER_PREVIEW") and time.monotonic() < deadline:
+        # sleep-allow: blender-job-poll
         time.sleep(0.05)
 
 

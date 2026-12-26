@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getFreePort, openSession, sleep, startStaticServer, waitForGame } from './lib/cdp.mjs';
+import { getFreePort, openSession, startStaticServerReady, waitForGame } from './lib/cdp.mjs';
 import { openAndroidSession } from './lib/adb_cdp.mjs';
 
 const ARG_VALUE_HANDLERS = {
@@ -358,6 +358,8 @@ function buildProtocolAExpression(rounds) {
 
       let gpuTimerMs = null;
       if (q) {
+        // WebGL2 spec forbids QUERY_RESULT_AVAILABLE flipping in the same JS event-loop turn;
+        // 1ms macrotask yield keeps VSync-free bursts fast without waiting a 16ms rAF.
         for (let spin = 0; spin < 200; spin++) {
           if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
           await new Promise((r) => setTimeout(r, 1));
@@ -536,7 +538,7 @@ function buildProtocolBExpression(gameRounds, presetOverride = null, pcfSweep = 
        if (pBtn) pBtn.click();
        else if (g.settings) { g.settings.preset = ${JSON.stringify(presetOverride)}; g.applySettings?.(); }
        if (g.settings && 'haptics' in g.settings) g.settings.haptics = false;
-       await new Promise((r) => setTimeout(r, 250));`
+       for (let f = 0; f < 2; f++) await new Promise((r) => requestAnimationFrame(r));`
     : `if (g.settings && 'haptics' in g.settings) g.settings.haptics = false;`;
   const sweepLiteral = pcfSweep
     ? `[
@@ -593,6 +595,8 @@ function buildProtocolBExpression(gameRounds, presetOverride = null, pcfSweep = 
 
       let gpuTimerMs = null;
       if (q) {
+        // WebGL2 spec forbids QUERY_RESULT_AVAILABLE flipping in the same JS event-loop turn;
+        // 1ms macrotask yield keeps VSync-free bursts fast without waiting a 16ms rAF.
         for (let spin = 0; spin < 200; spin++) {
           if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
           await new Promise((r) => setTimeout(r, 1));
@@ -671,13 +675,12 @@ function buildProtocolBExpression(gameRounds, presetOverride = null, pcfSweep = 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const httpPort = await getFreePort();
-  const server = startStaticServer(httpPort);
+  const server = await startStaticServerReady(httpPort);
   let desktopSession = null;
   let androidSession = null;
   let serial = null;
 
   try {
-    await sleep(300);
     const queryPath = 'index.html?shadowInspector=1&noattract=1';
 
     let telemetryBefore = null;

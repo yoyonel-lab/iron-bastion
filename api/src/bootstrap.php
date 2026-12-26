@@ -55,9 +55,10 @@ function ib_mkdir_private(string $dir, string $errMsg): string {
     return $dir;
 }
 
-/** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction with bounded busy retry and guaranteed rollback on error. */
+/** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction relying on native C `busy_timeout` with guaranteed rollback on error. */
 function ib_tx(PDO $pdo, callable $fn) {
-    for ($attempt = 1; $attempt <= 6; $attempt++) {
+    $configuredBusyTimeout = false;
+    while (true) {
         $open = false;
         try {
             $pdo->exec('BEGIN IMMEDIATE');
@@ -71,12 +72,18 @@ function ib_tx(PDO $pdo, callable $fn) {
                 try { $pdo->exec('ROLLBACK'); } catch (Throwable $_) {}
             }
             $msg = strtolower($e->getMessage());
-            if ($attempt < 6 && $e instanceof PDOException && (str_contains($msg, 'locked') || str_contains($msg, 'busy'))) {
-                usleep(30000 * $attempt);
-                continue;
+            if (!$configuredBusyTimeout && $e instanceof PDOException && (str_contains($msg, 'locked') || str_contains($msg, 'busy'))) {
+                $configuredBusyTimeout = true;
+                $currentTimeout = 0;
+                try {
+                    $currentTimeout = (int) $pdo->query('PRAGMA busy_timeout')->fetchColumn();
+                } catch (Throwable $_) {}
+                if ($currentTimeout < 5000) {
+                    $pdo->exec('PRAGMA busy_timeout = 5000;');
+                    continue;
+                }
             }
             throw $e;
         }
     }
-    throw new RuntimeException('SQLite transaction retry exhausted');
 }

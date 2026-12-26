@@ -4,7 +4,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
+use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -162,6 +167,112 @@ fn issue_240_write_file_atomic_overwrites_and_preserves_on_error() {
     let dir_target = tmp.join("cannot_rename_over_dir");
     fs::create_dir_all(&dir_target).unwrap();
     assert!(ib_poller::write_file_atomic(&dir_target, "bad\n").is_err());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn lot4_run_cmd_drains_large_stdout_fast_and_enforces_timeout() {
+    // 1. >128 KiB stdout must drain concurrently without 64 KiB OS pipe deadlock
+    let t0 = Instant::now();
+    let big = run_cmd(
+        "sh",
+        &["-c", "head -c 131072 /dev/zero | tr '\\0' 'A'"],
+        None,
+        true,
+        10,
+        None,
+    )
+    .unwrap();
+    assert_eq!(big.len(), 131_072);
+    assert!(t0.elapsed() < Duration::from_secs(5));
+
+    // 2. Fast trivial command wakes via pipe EOF immediately (no 25ms sleep polling floor)
+    let t_fast = Instant::now();
+    let ok = run_cmd("sh", &["-c", "printf fast_ok"], None, true, 5, None).unwrap();
+    assert_eq!(ok, "fast_ok");
+    assert!(t_fast.elapsed() < Duration::from_secs(2));
+
+    // 3. Hanging subprocess hits 1s timeout cleanly and returns CmdFailure
+    let t_to = Instant::now();
+    let err = run_cmd("sh", &["-c", "exec sleep 30"], None, true, 1, None).unwrap_err();
+    assert!(err.short_msg.contains("timed out after 1s"));
+    assert!(t_to.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn lot4_daemon_exits_cleanly_on_sigterm_interrupting_interval_wait() {
+    let tmp = std::env::temp_dir().join(format!("ib-poller-sigterm-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let bin_dir = tmp.join("bin");
+    let runtime_dir = tmp.join("run");
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::create_dir_all(&runtime_dir).unwrap();
+
+    // Stub gh (fails immediately -> emits POLL ERROR) and ssh (succeeds -> writes cd_status.json)
+    let write_stub = |name: &str, body: &str| {
+        let p = bin_dir.join(name);
+        fs::write(&p, body).unwrap();
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&p, perms).unwrap();
+    };
+    write_stub("gh", "#!/bin/sh\nexit 1\n");
+    write_stub("ssh", "#!/bin/sh\ncat >/dev/null\nexit 0\n");
+
+    let base_path = std::env::var("PATH").unwrap_or_default();
+    let path_env = format!("{}:{base_path}", bin_dir.display());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ib-poller"))
+        .args(["--daemon", "--interval", "30"])
+        .env("HOME", &tmp)
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env("PATH", path_env)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stderr = child.stderr.take().unwrap();
+    let mut reader = BufReader::new(stderr);
+    let mut first_line = String::new();
+    let n = reader.read_line(&mut first_line).unwrap();
+    assert!(
+        n > 0 && first_line.contains("POLL ERROR"),
+        "got: {first_line}"
+    );
+
+    // Wait until tick 1 finishes writing cd_status.json & releases lock -> daemon is now sleeping 30s
+    let status_file = tmp.join(".local/state/iron-bastion-cd/cd_status.json");
+    let lock_file = runtime_dir.join("iron-bastion-deploy.lock");
+    let (_tx, rx) = mpsc::channel::<()>();
+    let wait_start = Instant::now();
+    while (!status_file.exists() || lock_file.exists())
+        && wait_start.elapsed() < Duration::from_secs(5)
+    {
+        let _ = rx.recv_timeout(Duration::from_millis(10));
+    }
+    assert!(status_file.exists(), "tick 1 did not emit cd_status.json");
+
+    // Send real SIGTERM; graceful handler must interrupt 30s wait immediately and exit 0
+    let t_term = Instant::now();
+    let kill_status = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill_status.success());
+
+    let exit_status = child.wait().unwrap();
+    let shutdown_elapsed = t_term.elapsed();
+    assert_eq!(
+        exit_status.code(),
+        Some(0),
+        "expected clean ExitCode::SUCCESS on SIGTERM, got {exit_status:?}"
+    );
+    assert!(
+        shutdown_elapsed < Duration::from_secs(2),
+        "SIGTERM took too long ({shutdown_elapsed:?}) — interval wait was not interrupted"
+    );
+    assert!(!lock_file.exists(), "lockfile leaked after SIGTERM");
 
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -14,6 +14,7 @@ license = "MIT"
 rust-version = "1.88"
 
 [workspace.dependencies]
+ctrlc = { version = "3", features = ["termination"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 image-webp = "0.2"
 rayon = "1"

@@ -276,6 +276,7 @@ export class SoundEngine {
     const self = /** @type {SoundEngineContext} */ (/** @type {unknown} */ (this));
     if (self.ctx || (self._prebaked?.sr === sr && self._prebaked.complete)) return false;
     const pre = (self._prebaked = this._makePrebakedSpec(sr));
+    // sleep-allow: frame-yield
     const pause = () => new Promise((r) => setTimeout(r, yieldMs));
     const aborted = () => Boolean(self.ctx) || self._prebaked !== pre;
     for (const step of [

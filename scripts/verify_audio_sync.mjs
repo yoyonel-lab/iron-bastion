@@ -11,18 +11,28 @@
  *  - Reproducible local A/B microbenchmark (free-running wall-clock vs Suite 3 simTime-synced)
  *  - Redmi Note 13 Pro+ 5G (`com.brave.browser` 120Hz, ISO HIGH) when ADB device is reachable
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
-import { adbCmd, detectAdbSerial, openAndroidSession, wakeAndroidDisplay120Hz } from './lib/adb_cdp.mjs';
+import {
+  getFreePort,
+  navigateAndWaitLoad,
+  openSession,
+  waitForGame,
+  waitFrames,
+  waitSimDelta,
+  waitUntil,
+} from './lib/cdp.mjs';
+import {
+  adbCmd,
+  detectAdbSerial,
+  openAndroidSession,
+  startServeSh,
+  wakeAndroidDisplay120Hz,
+} from './lib/adb_cdp.mjs';
 import { createDomMock, createAudioContextMock } from '../tests/helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '..');
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
 const DRIFT_LIMIT_MS = 35;
 
@@ -67,21 +77,6 @@ function readFlag(argv, flag, fallback) {
   return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
 }
 
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
-}
-
-async function waitServerReady(port) {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const r = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (r.ok) return;
-    } catch {}
-    await sleep(100);
-  }
-  throw new Error(`serve.sh not ready on port ${port}`);
-}
-
 async function evalAsync(call, expression) {
   const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   if (res.exceptionDetails) {
@@ -113,7 +108,10 @@ async function ensureAudioUnlocked(call) {
     awaitPromise: true,
     userGesture: true,
   });
-  await sleep(120);
+  await waitUntil((expr) => evalAsync(call, expr), 'window.__IRON_BASTION__?.sound?.ctx?.state === "running"', {
+    label: 'AudioContext running',
+  });
+  await waitFrames(call, 2);
 }
 
 async function clickReplayBtn(call, selector) {
@@ -130,42 +128,78 @@ async function clickReplayBtn(call, selector) {
 }
 
 async function runCoreAudioScenarios(call, outDir, prefix) {
+  const evalJS = (expr) => evalAsync(call, expr);
   await evalAsync(call, APPLY_ISO_HIGH_JS);
   await ensureAudioUnlocked(call);
-  await sleep(1100);
+  await waitSimDelta(evalJS, 1.0);
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__?.sound?.getBgmState?.()?.level2ScoresLoaded === true && (window.__IRON_BASTION__?.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0',
+    { label: 'steady 1x BGM voices & S2 preload' }
+  );
 
   const steady1x = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_replay_bar_1x.png`));
 
-  // Pause 650 ms -> check voices flushed to 0 -> Resume -> check resync
+  // Pause >= 550 ms on real AudioContext clock -> check voices flushed to 0 -> Resume -> check resync
   await clickReplayBtn(call, '#replay-btn-pause');
-  await sleep(120);
+  await waitUntil(
+    evalJS,
+    '(window.__IRON_BASTION__.state.userPaused || window.__IRON_BASTION__.state.debugClockPaused) && (window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? -1) === 0',
+    { label: 'paused & voices flushed' }
+  );
   const pausedSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
-  await sleep(550);
+  const pauseAudioT0 = Number((await evalJS('window.__IRON_BASTION__.sound?.ctx?.currentTime')) || 0);
+  await waitUntil(evalJS, `(window.__IRON_BASTION__.sound?.ctx?.currentTime ?? 0) >= ${pauseAudioT0 + 0.55}`, {
+    label: 'AudioContext pause gap >= 550ms',
+  });
   await clickReplayBtn(call, '#replay-btn-pause');
-  await sleep(450);
+  await waitUntil(
+    evalJS,
+    '!(window.__IRON_BASTION__.state.userPaused || window.__IRON_BASTION__.state.debugClockPaused) && (window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0',
+    { label: 'resumed BGM voices' }
+  );
+  await waitSimDelta(evalJS, 0.35);
   const resumedSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
 
   // 0.5x slow-motion audible synced
   await clickReplayBtn(call, '#replay-playback-bar button[data-speed="0.5"]');
-  await sleep(1100);
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.state.debugSpeedMul === 0.5', { label: 'speed 0.5x' });
+  await waitSimDelta(evalJS, 0.5);
+  await waitUntil(evalJS, '(window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0', {
+    label: '0.5x active BGM voices',
+  });
   const halfSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
 
   // 2x accelerated audible synced
   await clickReplayBtn(call, '#replay-playback-bar button[data-speed="2"]');
-  await sleep(900);
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.state.debugSpeedMul === 2', { label: 'speed 2x' });
+  await waitSimDelta(evalJS, 1.5);
+  await waitUntil(evalJS, '(window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0', {
+    label: '2x active BGM voices',
+  });
   const fast2xSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_replay_bar_2x.png`));
 
   // 4x fast-forward mute
   await clickReplayBtn(call, '#replay-playback-bar button[data-speed="4"]');
-  await sleep(650);
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__.state.debugSpeedMul === 4 && window.__IRON_BASTION__.sound?.getBgmState?.()?.fastForwardMuted === true && (window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? -1) === 0',
+    { label: '4x FF-mute clean' }
+  );
+  await waitSimDelta(evalJS, 1.5);
   const fast4xSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_replay_bar_4x_ffmute.png`));
 
   // Return to 1x -> instant resync
   await clickReplayBtn(call, '#replay-playback-bar button[data-speed="1"]');
-  await sleep(500);
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__.state.debugSpeedMul === 1 && window.__IRON_BASTION__.sound?.getBgmState?.()?.fastForwardMuted === false && (window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0',
+    { label: 'return 1x resync' }
+  );
+  await waitSimDelta(evalJS, 0.35);
   const back1xSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
 
   // Sector 2 Boss Cut Seek (startTick: 3120) -> 0ms S2 load drift + boss2 locked
@@ -177,7 +211,12 @@ async function runCoreAudioScenarios(call, outDir, prefix) {
       return true;
     })()`
   );
-  await sleep(500);
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__.sound?.getBgmState?.()?.trackKey === "boss2" && (window.__IRON_BASTION__.sound?.getStats?.()?.activeBgmVoices ?? 0) > 0',
+    { label: 'boss2 cut synced' }
+  );
+  await waitSimDelta(evalJS, 0.35);
   const s2BossCutSnap = await evalAsync(call, READ_AUDIO_SNAPSHOT_JS);
   await capturePng(call, path.join(outDir, `${prefix}_s2_boss_cut.png`));
 
@@ -245,14 +284,22 @@ async function runReplayLastFlow(port) {
         return true;
       })()`
     );
-    await sleep(1100);
+    await waitSimDelta(sess.evalJS, 1.0);
     const saved = await evalAsync(sess.call, `window.__IRON_BASTION__.replayRecorder.saveLastReplay()`);
-    await sess.call('Page.navigate', { url: 'about:blank' });
-    await sleep(150);
-    await sess.call('Page.navigate', { url: urlLast });
+    await navigateAndWaitLoad(sess, () => sess.call('Page.navigate', { url: 'about:blank' }), {
+      label: 'navigate about:blank',
+    });
+    await navigateAndWaitLoad(sess, () => sess.call('Page.navigate', { url: urlLast }), {
+      label: 'navigate ?replay=last',
+    });
     await waitForGame(sess.evalJS);
     await ensureAudioUnlocked(sess.call);
-    await sleep(600);
+    await waitSimDelta(sess.evalJS, 0.5);
+    await waitUntil(
+      sess.evalJS,
+      'Boolean(document.getElementById("replay-playback-bar")) && window.__IRON_BASTION__.sound?.getBgmState?.()?.audioCtxState === "running"',
+      { label: 'replay=last running' }
+    );
     const snap = await evalAsync(sess.call, READ_AUDIO_SNAPSHOT_JS);
     return {
       saved,
@@ -441,9 +488,8 @@ async function main() {
 
   const localAb = await runLocalAbBenchmark();
   const port = await getFreePort();
-  const server = startNoCacheServer(port);
+  const server = await startServeSh(port);
   try {
-    await waitServerReady(port);
     const url = `http://127.0.0.1:${port}/index.html?replay=replays/sector1.ibr2`;
     const sess = await openSession(url, 'audio-sync-desktop', VIEWPORT, {
       gpu: 'vulkan',

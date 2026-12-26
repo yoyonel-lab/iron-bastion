@@ -468,6 +468,55 @@ fi
   }
 });
 
+test('findWindowByClass drains stdout before close when xprop -spy exits immediately (no exit/stdout race)', async () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-shim-x11-race-'));
+  const stateFile = path.join(binDir, 'mapped');
+  const writeShim = (name, body) => fs.writeFileSync(path.join(binDir, name), body, { mode: 0o755 });
+
+  writeShim(
+    'xdotool',
+    `#!/usr/bin/env bash
+if [[ -f "${stateFile}" ]]; then
+  echo "0x01234567"
+  exit 0
+fi
+exit 1
+`
+  );
+  writeShim(
+    'xwininfo',
+    `#!/usr/bin/env bash
+echo "  Width: 1280"
+echo "  Height: 720"
+`
+  );
+  writeShim(
+    'xprop',
+    `#!/usr/bin/env bash
+if [[ "$*" == *"-spy"* ]]; then
+  exec "${process.execPath}" -e 'const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(stateFile)},"1");process.stdout.write("_NET_CLIENT_LIST(WINDOW): window id # 0x01234567\\n");'
+else
+  echo '_NET_WM_NAME(UTF8_STRING) = "Iron Bastion"'
+  echo 'WM_CLASS(STRING) = "ironbastion", "TestClass"'
+fi
+`
+  );
+
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${prevPath}`;
+  try {
+    for (let i = 0; i < 20; i++) {
+      fs.rmSync(stateFile, { force: true });
+      const win = await findWindowByClass('TestClass', 3000);
+      assert.equal(win.wid, 0x01234567);
+      assert.equal(win.title, 'Iron Bastion');
+    }
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
 test('waitForPageTarget discovers matching targetCreated / targetInfoChanged and fails fast on close or timeout', async () => {
   const createdSrv = await createMinimalWsServer((socket, send) => {
     socket.on('data', (chunk) => {

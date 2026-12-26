@@ -12,8 +12,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
-import { captureScreenshot, getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
+import { execFileSync } from 'node:child_process';
+import { captureScreenshot, getFreePort, openSession, startStaticServerReady, waitForGame } from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession, readAndroidBattery } from './lib/adb_cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -96,22 +96,7 @@ function parseCliArgs(argv) {
 }
 
 async function startServeAt(rootDir, port) {
-  const proc = spawn('bash', [path.join(rootDir, 'scripts/serve.sh'), '127.0.0.1', String(port)], {
-    cwd: rootDir,
-    stdio: 'ignore',
-  });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry until local static server is ready
-    }
-    await sleep(100);
-  }
-  proc.kill('SIGTERM');
-  throw new Error(`serve.sh failed on port ${port} for ${rootDir}`);
+  return startStaticServerReady(port, rootDir, { timeoutMs: 8000, label: `serve.sh:${port} (${rootDir})` });
 }
 
 async function applyPreset(evalJS, preset) {
