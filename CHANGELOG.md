@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.46.0] - 2026-12-26
+
+### Features
+
+- **studio**: Phase 3 Biomes & Environnements S1–S3 (Blender Biome Studio, synced GPU shadows & Terres+Eaux LUT) (#269) (`85246e3`)
+
+### Documentation
+
+- **level-design**: add Phase 1 audit, S3 plateauY proof, 60Hz pacing baseline & ADR-0024 (#263) (#268) (`f25c78c`)
 ## [0.45.3] - 2026-12-26
 
 ### Refactoring
