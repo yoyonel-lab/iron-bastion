@@ -77,12 +77,12 @@ task blender:bake:levels
 
 Cette commande exécute en séquence :
 
-| Étape | Commande | Rôle |
-| :--- | :--- | :--- |
+| Étape                          | Commande                      | Rôle                                                                                                                           |
+| :----------------------------- | :---------------------------- | :----------------------------------------------------------------------------------------------------------------------------- |
 | **1. Validation & Pre-Bundle** | `task blender:levels:compile` | Valide `assets/studio/levels/sector_*.json` (`levelSchema.js`) et compile le pre-bundle sync S1–S3 `src/core/levelsBuiltin.js` |
-| **2. Audit Visibilité BVH** | `task audit:visibility:check` | Vérifie qu'aucun décor déplacé n'introduit d'entité morte derrière `BOSS_BACKDROP_CULL_Z` |
-| **3. Sync ST4D** | `task st4d:sync` | Met à jour le manifeste et la télémétrie ST4D |
-| **4. Parité 0-Drift `IBR2`** | `task replay:check` | Garantit `0` dérive sur `replays/sector1..3.ibr2` et `replays/campaign.ibr2` |
+| **2. Audit Visibilité BVH**    | `task audit:visibility:check` | Vérifie qu'aucun décor déplacé n'introduit d'entité morte derrière `BOSS_BACKDROP_CULL_Z`                                      |
+| **3. Sync ST4D**               | `task st4d:sync`              | Met à jour le manifeste et la télémétrie ST4D                                                                                  |
+| **4. Parité 0-Drift `IBR2`**   | `task replay:check`           | Garantit `0` dérive sur `replays/sector1..3.ibr2` et `replays/campaign.ibr2`                                                   |
 
 ### Props Custom Extensibles (`custom:<id>`) sans édition JS (Phase 1.5D)
 
@@ -98,3 +98,26 @@ task blender:check
 task blender:phase15:e2e
 task blender:phase2:e2e
 ```
+
+---
+
+## Tester un secteur `schemaVersion: 2` (Rail 3D Bishop & Fourche réconvergente)
+
+Le moteur supporte nativement les niveaux JSON **`schemaVersion: 2`** (`corridorSpline` en repère Bishop / Parallel Transport Float64 `0-GC`, `segments` hybrides `s + segTimer + sWindow`, et `branch_split` réconvergents C¹ avec `telegraphLeadS >= 315 m`, voir [ADR-0024](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md)) tout en isolant `100 %` les secteurs `schemaVersion: 1` (`0 ULP` sur les replays `IBR2` S1–S3) :
+
+1. **Lancer le secteur vitrine interactif** (`src/core/v2DemoLevel.js`, chunk lazy `0 B` au boot S1–S3) :
+   ```bash
+   task play:v2
+   ```
+2. **Injecter ou tester un JSON `schemaVersion: 2` personnalisé** :
+   - Définissez `corridorSpline.points` (`co`, `handleLeft`, `handleRight`, `rollDeg`, `halfWidth`, `minY`, `maxY`, `speedMul`), `segments` (`corridor` ou `branch_split` avec `telegraphLeadS >= 315`, `gates`, `defaultBranchId`, `branches.<id>.splineDelta`) et `bossArena.anchorS`.
+   - Les décors ancrés sur l'eau (`canyoncliff`, `butte`, `boulder`, `bridge` avec `groundToWater: true`) conservent leurs colliers d'écume affleurants sur `waterFloorY = 0 m` et s'orientent automatiquement selon la tangente `yaw` de la courbe 3D.
+
+![Couloir courbe 3D Bishop avec pont aqueduc orienté selon la tangente et colliers d'écume sur Y = 0](/images/level-design/pr2b-01-corridor-scurve-3d.webp)
+
+![Reconvergence C1 post-fourche avec banking inversé avant l'arène Boss](/images/level-design/pr2b-04-reconvergence-c1.webp)
+
+3. **Visualiser les courbes, segments et portails en 3D in-game (`task play:v2:debug` / `F4` + `P`)** :
+   - `task play:v2:debug` active automatiquement l'overlay ST4D `F4` (`src/graphics/v2RailDebugViz.js`, chunk lazy `0 B` au boot) : tubes 3D colorés par segment/branche, sections `[±halfWidth, minY..maxY]` inclinées par `roll(s)`, portails `TELEGRAPH` / `FORK SPLIT` (`u = 0`) / `RECONVERGE C¹` / `BOSS ANCHOR`, et caméra libre 3D **`P`** étendue à `380 m` de rayon d'orbite.
+
+![Visualisation debug 3D in-game des trajectoires, segments et embranchements réconvergents (F4 + Orbite P)](/images/level-design/pr2b-05-debug-trajectories-3d.webp)
