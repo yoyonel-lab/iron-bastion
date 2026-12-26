@@ -105,10 +105,32 @@ Sur les planches Tri-Part ci-dessous (`Gauche = Procédural | Centre = GLB Blend
 - **Secteurs dynamiques `S4+` sans éditer le JS** : [levelLoader.js](../../src/gameplay/levelLoader.js) supporte un nombre arbitraire de secteurs (`levels.length >= 3`), résout `#levelN` / `#bossN` / `#sN`, et charge à la volée les secteurs additionnels depuis `assets/studio/levels/index.json` (`builtin: false`) ou via `level.patch` en Live-Sync Studio. `campaignChain: false` par défaut protège la parité de la campagne S1→S3.
 - **Trajectoires Bézier déterministes `60 Hz`** : `compileBezierCurve()` pré-calcule une table cumulative de longueur d'arc (`Float64Array`, `64` échantillons/segment) à l'enregistrement du niveau ; `evaluateBezierCurve()` évalue position et tangente analytique en `O(log N)` avec **0 allocation heap** dans la boucle fixe `60 Hz` (`patterns.js` → `PATTERN_STEPS.bezier`), garantissant une vitesse constante fidèle aux courbes `BEZIER` Blender.
 
+## 5bis. Phase 3 — Biomes S1–S3 JSON-First, Synchronisation Ombres Live & Terres+Eaux LUT R8
+
+### Architecture `biomeSpec` indexé (`0` alloc/frame, parité bit-exacte S1–S3)
+
+- **SSOT JSON-First + Pre-Bundle sync** : les 3 biomes officiels sont définis sous `assets/studio/biomes/{ocean,canyon,amazon}.json` (`index.json`) et validés par [biomeSchema.js](../../src/core/biomeSchema.js) (importé exclusivement en lazy `isDynamicEntry: true`, `0 B` dans le boot statique S1–S3). [compile_studio_biomes.mjs](../../scripts/compile_studio_biomes.mjs) génère le pre-bundle compact [biomesBuiltin.js](../../src/core/biomesBuiltin.js) (vérifié en CI par SHA-256 via `task blender:biomes:check`).
+- **Généralisation uniforme 0-GC (`biomeUniformSync.js`)** : les anciens coefficients codés en dur (`biomeMix` / `jungleMix`) dans `palette.js`, `environment.js`, `environmentWater.js`, `waterUniforms.js`, `waterReflectionShaders.js`, `backdrop.js`, `cloudSky.js`, `parallaxCurtains.js` et `surfaceFxShader.js` sont unifiés derrière `biomeRegistry.js` + `biomeUniformSync.js` (`uSkyC[13]` + `BIOME_WATER_UNIFORMS`). Un garde-fou *dirty-check* dans `updateBiome()` court-circuite les 35 mises à jour d'uniforms hors transition (`0,000 µs` en régime établi ; `2,32 µs` en transition) avec **parité 3D WebGL2 bit-exacte (`0` pixel d'écart sur 48 frames S1–S3 + 3 Bosses)**.
+- **Cohérence Ombres Live (`staticShadows.setSunDirectionOverride`)** : dès que `IB_Studio_Sun` quitte le vecteur canonique `SUN_DIR`, la base directionnelle des ombres GPU est reconstruite et re-bakée en temps réel, tandis que les shadowmaps eau pré-bakées (`s1..s3_p1.webp`, également désactivées sur `level > 3` pour éviter tout fantôme S1) basculent automatiquement sur le PCF dynamique ; `Reset` restaure instantanément le chemin canonique pré-baké.
+- **Terres+Eaux unifiés (LUT R8 `128×256`)** : `ops_biome.py` (`IB_PT_BiomeStudio`) rasterise les courbes Bézier rivière et meshes d'îlots Blender en LUT R8 `128×256` (`32 KiB`) prévisualisée en direct sur `IB_Biome_WaterFloor` dans Blender et poussée via `biome.patch`. La même LUT pilote simultanément le shader eau (`uLandWaterMode = 2`, `uLandWaterLut`), `isOverWater()` (`0,065 µs` par échantillon bilinéaire) et le masquage d'ombres dans `scripts/bake_water_shadows.mjs`.
+
+![Phase 3 — S1 Ocean : rotation IB_Studio_Sun et re-bake live des ombres statiques GPU](/images/studio-phase3/02_s1_sun_shadows_live.webp)
+
+![Phase 3 — S3 Guiana Amazon : rivière et berges prévisualisées dans Blender face au vrai Secteur 3 WebGL2](/images/studio-phase3/06_s3_amazon_live.webp)
+
+### Tradeoffs explicites Phase 3
+
+| Décision | Ce que l'on gagne | Prix payé / limite acceptée |
+| :--- | :--- | :--- |
+| **`biomeSpec` uniformes (`uSkyC[13]` + `biomeUniformSync.js`) vs constantes GLSL** | Édition live `< 16 ms` des 3 biomes S1–S3 sans recompiler les shaders, `0` alloc/frame, parité 3D bit-exacte S1–S3 | `+8,8 KB` Brotli total (`1412,4 KB`, plafond `totalBrotliMaxKB` relevé de `1410` à `1415 KB`) ; `biomeSchema.js` isolé en chunk lazy (`isDynamicEntry: true`) |
+| **Aperçu 3D World/WaterFloor Blender vs rendu GLSL WebGL2 côte à côte** | Visualisation immédiate du ciel, de la rivière/LUT et du soleil dans Blender (`MATERIAL`) + UI simple ISO Labo (`S1 \| S2 \| S3`, `Clouds`, `Shadows`, `Reset`) | Le viewport EEVEE reste un aperçu rapide (le rendu final pixel-exact `sky-dome-360-v3` / `ocean-ggx-v4-refl` reste la fenêtre WebGL2 live) |
+| **LUT R8 `128×256` Terres+Eaux vs formule analytique S3** | Rivières/îlots/berges arbitraires dessinables dans Blender, partagés 1:1 shader + `isOverWater()` (`0,065 µs`) + `bake_water_shadows.mjs` | Résolution spatiale discrète (`~1,87 m/px` en X, `~1,41 m/px` en Z, `32 KiB` RAM/VRAM) ; S3 garde le chemin analytique exact par défaut |
+| **`studioBiomePatch.js` séparé dev-only** | `0 B` de validateur WS dans `dist/` prod ; rate-limit `60/s` + role-check strict côté bridge et jeu | Un module supplémentaire à maintenir en miroir de `biomeSchema.js` |
+
 ## 6. Sécurité & Zéro Fuite Production
 
-- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
-- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
+- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 32 KiB` et URLs confinées), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
+- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
 
 ## Phase 1.6 — Architecture Workbench 1-Clic & Auto-Push `Ctrl+S`
 
