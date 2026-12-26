@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { BUILTIN_BIOMES } from '../core/biomesBuiltin.js';
 
 const LOW_REFL_WIDTH_PX = 256;
 const LOW_REFL_HEIGHT_PX = 144;
@@ -17,32 +18,11 @@ const ULTRA_REFL_WIDTH_PX = 384;
 const ULTRA_REFL_HEIGHT_PX = 216;
 const MIN_CAM_HEIGHT_FOR_REFL_M = 0.15;
 
-/** Per-biome physical water IOR, Fresnel F0, roughness, coherence, distortion, and blur parameters. */
+/** Per-biome physical water IOR, Fresnel F0, roughness, coherence, distortion, and blur parameters (SSOT). */
 export const WATER_OPTICS_SPECS = Object.freeze({
-  ocean: Object.freeze({
-    ior: 1.333,
-    f0: 0.0204,
-    roughness: 0.42,
-    coherence: 0.72,
-    distort: 0.068,
-    blurTexels: 2.4,
-  }),
-  canyon: Object.freeze({
-    ior: 1.34,
-    f0: 0.0211,
-    roughness: 0.64,
-    coherence: 0.62,
-    distort: 0.058,
-    blurTexels: 2.0,
-  }),
-  amazon: Object.freeze({
-    ior: 1.338,
-    f0: 0.0209,
-    roughness: 0.54,
-    coherence: 0.68,
-    distort: 0.032,
-    blurTexels: 1.3,
-  }),
+  ocean: Object.freeze({ ...BUILTIN_BIOMES[0].water.optics }),
+  canyon: Object.freeze({ ...BUILTIN_BIOMES[1].water.optics }),
+  amazon: Object.freeze({ ...BUILTIN_BIOMES[2].water.optics }),
 });
 
 const [_camX, _camY, _camZ, _reflX, _reflY, _reflZ] = Array.from(
@@ -62,6 +42,14 @@ export const SHARED_WATER_REFL_UNIFORMS = {
   },
   uWaterReflParams: { value: /* @__PURE__ */ new THREE.Vector4(1.0, 0.0, 0.068, 0.42) },
   uWaterReflMeta: { value: /* @__PURE__ */ new THREE.Vector4(0, 0, 0, 0) },
+  uWaterSssTint: {
+    value: /* @__PURE__ */ new THREE.Vector3(
+      BUILTIN_BIOMES[0].water.sssTint[0],
+      BUILTIN_BIOMES[0].water.sssTint[1],
+      BUILTIN_BIOMES[0].water.sssTint[2]
+    ),
+  },
+  uWaterSssScale: { value: BUILTIN_BIOMES[0].water.sssScale },
 };
 
 /**
@@ -158,14 +146,14 @@ export function decodeReflectionContact(alpha, camH = 8.8) {
  * GLSL fragment chunk providing `WaterPlanarSample`, `evalWaterFresnel`, `evalWaterPlanarReflection`,
  * `evalWaterPlanarWeight`, `evalWaterPlanarSunOcclusion`, and `evalWaterWaveSss`.
  */
-export const WATER_REFL_FRAG_PARS = `uniform sampler2D uWaterReflMap,uWaterReflMidMap,uWaterReflFarMap;uniform vec2 uWaterReflTexel;uniform vec4 uWaterReflParams,uWaterReflMeta;varying vec4 vOceanReflClip;
+export const WATER_REFL_FRAG_PARS = `uniform sampler2D uWaterReflMap,uWaterReflMidMap,uWaterReflFarMap;uniform vec2 uWaterReflTexel;uniform vec4 uWaterReflParams,uWaterReflMeta;uniform vec3 uWaterSssTint;uniform float uWaterSssScale;varying vec4 vOceanReflClip;
 struct WaterPlanarSample{vec3 rgb;float edge;float objMask;float clarity;float waveFacing;};
 float evalWaterFresnel(float ndotv,float r){float f0=0.0204;return f0+(max(f0,1.0-r)-f0)*pow(clamp(1.0-ndotv,0.0,1.0),5.0);}
 float evalWaterContactT(float a,float cH){if(a>=0.94)return 1.0;float hf=clamp(a/0.86,0.0,1.0),hm=22.0*hf*hf;return clamp((1.38*hm)/(hm+max(cH,3.5)),0.0,1.0);}
 WaterPlanarSample evalWaterPlanarReflection(vec3 wn,float cH,float bM,float jM){WaterPlanarSample res;res.rgb=vec3(0.0);res.edge=res.objMask=res.clarity=res.waveFacing=0.0;if(uWaterReflParams.y<0.5||vOceanReflClip.w<=0.001)return res;vec2 rUv=(vOceanReflClip.xy/max(vOceanReflClip.w,1e-4))*0.5+0.5,cR=clamp(rUv,vec2(0.006),vec2(0.994));float rA=texture2D(uWaterReflMap,cR).a,mA=texture2D(uWaterReflMidMap,cR).a,rCT=evalWaterContactT(min(rA,mA),cH);vec2 cRX=vec2(viewMatrix[0][0],viewMatrix[2][0]),cBX=vec2(viewMatrix[0][2],viewMatrix[2][2]);float rL=length(cRX),bL=length(cBX);cRX=rL>1e-4?cRX/rL:vec2(1.0,0.0);cBX=bL>1e-4?cBX/bL:vec2(0.0,1.0);float sU=dot(wn.xz,cRX),sV=dot(wn.xz,cBX);res.waveFacing=max(sV,0.0);vec2 uv=rUv+vec2(sU,sV*0.85)*mix(mix(uWaterReflParams.z,0.058,bM),0.032,jM)*mix(0.16,1.0,rCT);float edge=smoothstep(0.0,0.06,uv.x)*smoothstep(0.0,0.06,1.0-uv.x)*smoothstep(0.0,0.06,uv.y)*smoothstep(0.0,0.06,1.0-uv.y);if(edge<=0.001)return res;float bT=clamp(rCT*mix(mix(1.0,1.12,bM),0.80,jM),0.0,1.0);vec2 cU=clamp(uv,vec2(0.006),vec2(0.994));vec4 cM=texture2D(uWaterReflMidMap,cU),bl=bT<0.45?mix(texture2D(uWaterReflMap,cU),cM,smoothstep(0.0,0.45,bT)):mix(cM,texture2D(uWaterReflFarMap,cU),smoothstep(0.45,1.0,bT));res.rgb=bl.rgb;res.edge=edge;res.objMask=1.0-smoothstep(0.86,0.99,bl.a);res.clarity=pow(clamp(1.0-evalWaterContactT(min(rA,bl.a),cH),0.0,1.0),1.25);return res;}
 float evalWaterPlanarWeight(float pF,float wC,vec3 wn,float bM,WaterPlanarSample rs){float skyW=clamp(pF*wC*uWaterReflParams.x,0.0,mix(0.42,0.24,bM));if(rs.objMask<=0.001)return skyW*rs.edge;float cM=0.78+0.32*clamp((1.0-wn.y)*3.6+rs.waveFacing*1.15,0.0,1.0),oF=mix(mix(0.10,0.44,rs.clarity),mix(0.06,0.32,rs.clarity),bM);return mix(skyW,clamp(max(pF*mix(1.10,0.90,bM),oF)*cM*uWaterReflParams.x,0.0,mix(0.56,0.38,bM)),rs.objMask)*rs.edge;}
 float evalWaterPlanarSunOcclusion(WaterPlanarSample reflSample){return 1.0-clamp(smoothstep(${WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin.toFixed(2)},${WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax.toFixed(2)},reflSample.objMask)*reflSample.edge*${WATER_SPECULAR_OCCLUSION_SPEC.planarObjSunBlock.toFixed(2)},0.0,1.0);}
-vec3 evalWaterWaveSss(vec3 wn,vec3 vD,vec3 sD,float bM,float jM,float shF){float sS=uWaterReflParams.w;if(sS<=0.001)return vec3(0.0);return mix(mix(vec3(0.02,0.36,0.42),vec3(0.14,0.24,0.14),bM),vec3(0.04,0.20,0.13),jM)*((0.20+0.80*pow(clamp(dot(-vD,sD),0.0,1.0),3.0))*clamp((1.0-wn.y)*5.0,0.0,1.0)*(0.42+0.58*pow(1.0-max(dot(wn,vD),0.0),2.2))*sS*mix(mix(1.0,0.28,bM),0.22,jM)*shF);}`;
+vec3 evalWaterWaveSss(vec3 wn,vec3 vD,vec3 sD,float bM,float jM,float shF){float sS=uWaterReflParams.w;if(sS<=0.001)return vec3(0.0);return uWaterSssTint*((0.20+0.80*pow(clamp(dot(-vD,sD),0.0,1.0),3.0))*clamp((1.0-wn.y)*5.0,0.0,1.0)*(0.42+0.58*pow(1.0-max(dot(wn,vD),0.0),2.2))*sS*uWaterSssScale*shF);}`;
 
 /**
  * Resolves planar reflection render-target resolution (`px`) and cadence (`interval`) from settings and GPU policy.

@@ -1406,7 +1406,8 @@ tasks:
   blender:check:
     desc: Valider le contrat Studio (Node WS + overrides + Blender 5.3.0 Flatpak/natif headless contre vrai bridge Node)
     cmds:
-      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs ./tests/studio_phase15.test.mjs ./tests/studio_phase16.test.mjs
+      - node --test ./tests/studio_contracts.test.mjs ./tests/studio_bridge.test.mjs ./tests/studio_mesh_override.test.mjs ./tests/level_loader.test.mjs ./tests/studio_level_bridge.test.mjs ./tests/studio_phase15.test.mjs ./tests/studio_phase16.test.mjs ./tests/biome_phase3.test.mjs
+      - node ./scripts/compile_studio_biomes.mjs --check
       - |
         set -euo pipefail
         ROOT="$(pwd)"
@@ -1637,3 +1638,23 @@ tasks:
     desc: Exécuter la preuve Split-Screen E2E Phase 2 (Blender 5.3.0 GUI | Iron Bastion WebGL2 Vulkan — Lots 2B & 2C, S4+ jouable, PNG + MP4 ffprobe)
     cmds:
       - node ./scripts/verify_studio_phase2_e2e.mjs {{.CLI_ARGS}}
+
+  blender:biomes:compile:
+    desc: Valider les JSON-First biomes (assets/studio/biomes/*.json) et compiler src/core/biomesBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_biomes.mjs {{.CLI_ARGS}}
+
+  blender:biomes:check:
+    desc: Vérifier en CI la parité SHA-256 entre assets/studio/biomes/*.json et src/core/biomesBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_biomes.mjs --check
+
+  blender:biomes:bake:
+    desc: Baker 360° panoramas WebP (backdrop & cloudSky) depuis Blender 5.3.0 + chaînage GI (bake_gi_assets.mjs)
+    cmds:
+      - node ./scripts/bake_studio_biomes.mjs {{.CLI_ARGS}}
+
+  blender:phase3:e2e:
+    desc: Exécuter la preuve Split-Screen E2E Phase 3 S1–S3 (Blender 5.3.0 Biome Studio | Iron Bastion WebGL2 Vulkan — S1/S2/S3, Sun+Shadows, PBR, Terres+Eaux LUT, Labo Controls, Reset, PNG + MP4 ffprobe)
+    cmds:
+      - node ./scripts/verify_studio_phase3_e2e.mjs {{.CLI_ARGS}}

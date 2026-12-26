@@ -22,7 +22,8 @@ export const LEVEL_LIMITS = Object.freeze({
   maxStringLen: 256,
 });
 
-export const LEVEL_BIOMES = Object.freeze(['ocean', 'canyon', 'jungle']);
+export const LEVEL_BIOMES = Object.freeze(['ocean', 'canyon', 'jungle', 'amazon']);
+const CUSTOM_BIOME_RE = /^custom:[a-z0-9_]{1,24}$/;
 export const LEVEL_BOSS_ARCHETYPES = Object.freeze(['iron_bastion', 'canyon_goliath', 'mecha_boa']);
 export const LEVEL_ENEMY_KINDS = Object.freeze([
   'xfoil',
@@ -199,7 +200,8 @@ function validateLevelHeader(d, errors) {
   if (!Number.isInteger(d.id) || d.id < 1 || d.id > 99) errors.push('id');
   if (typeof d.key !== 'string' || !/^[a-z][a-z0-9_-]{1,23}$/.test(d.key)) errors.push('key');
   if (typeof d.name !== 'string' || !d.name.trim()) errors.push('name');
-  if (typeof d.biome !== 'string' || !BIOME_SET.has(d.biome)) errors.push('biome');
+  if (typeof d.biome !== 'string' || (!BIOME_SET.has(d.biome) && !CUSTOM_BIOME_RE.test(d.biome)))
+    errors.push('biome');
   if (typeof d.bossArchetype !== 'string' || !BOSS_SET.has(d.bossArchetype)) errors.push('bossArchetype');
 }
 

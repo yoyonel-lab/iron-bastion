@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
@@ -27,6 +27,7 @@ import {
   bakeWaterSoftShadowParallel,
   encodePngRgb,
 } from './lib/bvhShadowRt.mjs';
+import { decodeLandWaterLut, sampleLandWaterLut } from '../src/core/waterSurface.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -184,6 +185,35 @@ function summarizeR8Stats(r8, width, height) {
   };
 }
 
+/**
+ * Loads an optional Blender-authored Land+Water R8 LUT from `assets/studio/biomes/<biomeKey>.json`
+ * and applies it onto a baked water shadow R8 buffer (clamping land texels to 255 / unshadowed water mask).
+ */
+export function loadBiomeLandWaterLut(biomeKey, rootDir = ROOT) {
+  const p = path.join(rootDir, 'assets/studio/biomes', `${biomeKey}.json`);
+  if (!fs.existsSync(p)) return null;
+  const doc = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const lutSpec = doc?.water?.landWater?.mode === 'lut' ? doc.water.landWater.lut : null;
+  return lutSpec ? decodeLandWaterLut(lutSpec) : null;
+}
+
+export function maskWaterShadowWithLandLut(r8, width, height, spec, lut) {
+  if (!lut) return 0;
+  let masked = 0;
+  for (let y = 0; y < height; y++) {
+    const zWorld = spec.minZ + (y / Math.max(1, height - 1)) * spec.spanZ;
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const wx = spec.minX + (x / Math.max(1, width - 1)) * (spec.maxX - spec.minX);
+      if (sampleLandWaterLut(wx, zWorld, lut) < 0.5) {
+        r8[row + x] = 255;
+        masked += 1;
+      }
+    }
+  }
+  return masked;
+}
+
 async function bakeSectorPhase(sec, phase, ext) {
   const key = getWaterShadowAssetKey(sec.level, phase);
   const file = `${key}_water_shadow.webp`;
@@ -204,6 +234,9 @@ async function bakeSectorPhase(sec, phase, ext) {
     },
     { workers: WORKERS }
   );
+  const biomeLut = cliArgs.biome ? loadBiomeLandWaterLut(String(cliArgs.biome)) : null;
+  if (biomeLut)
+    maskWaterShadowWithLandLut(r8, WATER_SHADOW_SPEC.width, WATER_SHADOW_SPEC.height, WATER_SHADOW_SPEC, biomeLut);
   const bytes = encodeR8ToWebp(r8, WATER_SHADOW_SPEC.width, WATER_SHADOW_SPEC.height, outPath);
   const webpSha256 = crypto.createHash('sha256').update(fs.readFileSync(outPath)).digest('hex');
   const sha256 = crypto.createHash('sha256').update(r8).digest('hex').slice(0, 16);
@@ -305,7 +338,9 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

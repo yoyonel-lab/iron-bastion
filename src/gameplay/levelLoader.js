@@ -19,7 +19,8 @@ export function loadLevelSchema() {
   return levelSchemaModPromise;
 }
 
-const VALID_BIOMES_FAST = new Set(['ocean', 'canyon', 'jungle']);
+const VALID_BIOMES_FAST = new Set(['ocean', 'canyon', 'jungle', 'amazon']);
+const CUSTOM_BIOME_FAST_RE = /^custom:[a-z0-9_]{1,24}$/;
 const VALID_BOSSES_FAST = new Set(['iron_bastion', 'canyon_goliath', 'mecha_boa']);
 
 const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } : {});
@@ -53,7 +54,10 @@ function quickValidateLevel(raw) {
   const checks = [
     [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
     [typeof d.name !== 'string' || !d.name.trim(), 'invalid_name'],
-    [!VALID_BIOMES_FAST.has(d.biome), 'invalid_biome'],
+    [
+      typeof d.biome !== 'string' || (!VALID_BIOMES_FAST.has(d.biome) && !CUSTOM_BIOME_FAST_RE.test(d.biome)),
+      'invalid_biome',
+    ],
     [!VALID_BOSSES_FAST.has(d.bossArchetype), 'invalid_boss'],
     [!d.scenery || !Array.isArray(d.scenery.props), 'invalid_scenery'],
     [!Array.isArray(d.waves) || d.waves.length === 0, 'invalid_waves'],

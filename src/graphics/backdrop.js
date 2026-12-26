@@ -389,7 +389,13 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
     rings,
     hydrateRing,
     hydrateRings,
-    update(canyonMix = 0, jungleMix = 0, plateauY = 0) {
+    update(canyonMix = 0, jungleMix = 0, plateauY = 0, customBackdrop = null) {
+      if (customBackdrop?.panoUrl) {
+        syncSingleRing(oceanRing, 0, 0);
+        if (rings[1]) syncSingleRing(rings[1], 0, 0);
+        if (rings[2]) syncSingleRing(rings[2], 0, 0);
+        return;
+      }
       const c = clamp(canyonMix, 0, 1);
       const j = clamp(jungleMix, 0, 1);
       if (c > 0 && !rings[1]) hydrateRing(1);

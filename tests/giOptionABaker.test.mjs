@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import * as THREE from 'three';
+import { BUILTIN_BIOMES } from '../src/core/biomesBuiltin.js';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
@@ -58,18 +57,28 @@ test('giSceneExtractor: SSOT sky, floor, and periodic Z wrap behave accurately a
   assert.equal(wrapCorridorZ(-315), 40);
   assert.equal(wrapCorridorZ(50), -305);
 
-  // SSOT parity lock: sky GLSL literals in environment.js must match BIOME_GI_SSOT
-  const envSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/graphics/environment.js'), 'utf8');
+  // SSOT parity lock: BIOME_GI_SSOT must match JSON-First BUILTIN_BIOMES sky.proc & sky.nadir
+  const fieldMap = {
+    skyZenith: (spec) => spec.sky.proc.zenith,
+    skyMid: (spec) => spec.sky.proc.mid,
+    skyHorizon: (spec) => spec.sky.proc.horizon,
+    skyAbyss: (spec) => spec.sky.nadir,
+  };
   for (const lvl of [1, 2, 3]) {
     const b = BIOME_GI_SSOT[lvl];
-    for (const key of ['skyZenith', 'skyMid', 'skyHorizon', 'skyAbyss', 'haloTint']) {
-      const vec = `vec3(${b[key].map((v) => v.toFixed(2)).join(', ')})`;
-      const vecShort = `vec3(${b[key].map((v) => (Number.isInteger(v) ? v.toFixed(1) : v.toFixed(2))).join(', ')})`;
-      assert.ok(
-        envSrc.includes(vec) || envSrc.includes(vecShort),
-        `BIOME_GI_SSOT[${lvl}].${key} (${vec}) drifted from src/graphics/environment.js`
+    const spec = BUILTIN_BIOMES[lvl - 1];
+    for (const [key, getter] of Object.entries(fieldMap)) {
+      assert.deepEqual(
+        getter(spec).map((v) => Number(v.toFixed(3))),
+        b[key].map((v) => Number(v.toFixed(3))),
+        `BIOME_GI_SSOT[${lvl}].${key} drifted from BUILTIN_BIOMES[${lvl - 1}]`
       );
     }
+    const haloKey = b.haloTint.map((v) => Number(v.toFixed(3))).join(',');
+    assert.ok(
+      BUILTIN_BIOMES.some((s) => s.sky.proc.mieColor.map((v) => Number(v.toFixed(3))).join(',') === haloKey),
+      `BIOME_GI_SSOT[${lvl}].haloTint drifted from BUILTIN_BIOMES`
+    );
   }
 });
 

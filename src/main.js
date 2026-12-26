@@ -8,6 +8,7 @@
 
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
 import { loadLevelsFromIndexUrl } from './gameplay/levelLoader.js';
+import { loadDynamicBiomes } from './core/biomeRegistry.js';
 import { applyPublishedMeshOverrides } from './entities/prodMeshOverrideEntry.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
@@ -223,7 +224,7 @@ async function boot() {
     urlParams.get('studio') === '1' ||
     urlParams.get('levels') === 'all'
   ) {
-    await loadLevelsFromIndexUrl().catch(() => {});
+    await Promise.all([loadLevelsFromIndexUrl().catch(() => {}), loadDynamicBiomes().catch(() => {})]);
   }
   world.setOnSceneryBuilt?.((lvl) => {
     void applyPublishedMeshOverrides(world, { sector: lvl }).catch(() => {});

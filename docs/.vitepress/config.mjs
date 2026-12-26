@@ -139,6 +139,7 @@ export default withMermaid(
             { text: 'Évaluer la Cohérence PR (IBCG)', link: '/how-to/evaluer-coherence-pr' },
             { text: 'Blender 5.3.0 Studio (Authoring 3D)', link: '/how-to/blender-studio-authoring-3d' },
             { text: 'Blender 5.3.0 Studio (Level Editor S1–S4+)', link: '/how-to/blender-studio-level-editor' },
+            { text: 'Blender 5.3.0 Studio (Biomes & Environnements)', link: '/how-to/blender-studio-biome-editor' },
           ],
         },
         {
