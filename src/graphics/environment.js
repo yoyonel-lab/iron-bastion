@@ -325,7 +325,7 @@ function bakePmremEnvironment(
  *   vistaRings: Array<THREE.Mesh | null>,
  *   parallaxCurtains: { update: (...args: any[]) => boolean, dispose: () => void },
  *   jungleWildlife: { update: (...args: any[]) => boolean, dispose: () => void },
- *   updateBiome: (canyonMix: number, jungleMix?: number, plateauY?: number, activePhase?: number, biomeKey?: string | null) => void,
+ *   updateBiome: (canyonMix: number, jungleMix?: number, altitudeOrY?: import('../core/altitudeContract.js').AltitudeFrame | number, activePhase?: number, biomeKey?: string | null) => void,
  *   refreshActiveBiome: (opts?: { reBakePmrem?: boolean, spec?: any, swellHeight?: number, swellFoam?: number }) => any,
  *   applyLiveBiomeSpec: (spec: any, opts?: { reBakePmrem?: boolean }) => any,
  *   getBiomeRuntimeState: (scrollZ?: number, level?: number, jungleMix?: number) => Record<string, any>,
@@ -424,8 +424,8 @@ export function createEnvironment(
     { onLoaded: onAssetHydrated, label: 'parallax' }
   );
   const parallaxCurtains = {
-    update(canyonMix = 0, jungleMix = 0, plateauY = 0, activePhase = 1, fog = null) {
-      return parallaxLazy.update(jungleMix > 0.01, canyonMix, jungleMix, plateauY, activePhase, fog);
+    update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, activePhase = 1, fog = null) {
+      return parallaxLazy.update(jungleMix > 0.01, canyonMix, jungleMix, altitudeOrY, activePhase, fog);
     },
     dispose: () => parallaxLazy.dispose(),
   };
@@ -435,12 +435,12 @@ export function createEnvironment(
     { onLoaded: onAssetHydrated, label: 'wildlife' }
   );
   const jungleWildlife = {
-    update(jungleMix = 0, plateauY = 0, activePhase = 1) {
+    update(jungleMix = 0, altitudeOrY = 0, activePhase = 1) {
       if (settings?.preset === 'MOBILE') {
         wildlifeLazy.hide();
         return false;
       }
-      return wildlifeLazy.update(jungleMix > 0.001, jungleMix, plateauY, activePhase);
+      return wildlifeLazy.update(jungleMix > 0.001, jungleMix, altitudeOrY, activePhase);
     },
     dispose: () => wildlifeLazy.dispose(),
   };
@@ -502,7 +502,7 @@ export function createEnvironment(
     );
   }
 
-  function applyCustomLightingAndPano(spec, plateauY) {
+  function applyCustomLightingAndPano(spec, altitudeOrY) {
     const l = spec.lighting;
     if (scene.fog) {
       scene.fog.color.setHex(l.fog);
@@ -517,7 +517,7 @@ export function createEnvironment(
     oceanMat.color.setHex(spec.water.baseColor);
     syncBiomeSunDirection(l.sunDir, sunLight, skyUniforms, oceanUniforms);
     onSunDirChange?.(l.sunDir || null);
-    syncRiverMistUniforms(0, plateauY, spec.water.mist);
+    syncRiverMistUniforms(0, altitudeOrY, spec.water.mist);
     syncCustomHorizonPano(spec.backdrop?.panoUrl || spec.sky?.horizonPanoUrl || null);
     const cloudUrl = spec.clouds?.panoUrl || null;
     if (cloudUrl !== lastCustomCloudPanoUrl) {
@@ -553,7 +553,7 @@ export function createEnvironment(
     applySurfacePaletteOverrides(materials, b2.surfacePalette);
   }
 
-  function applyBiomeUniformsAndLighting(canyonMix, jungleMix, plateauY, regChanged, customSpec) {
+  function applyBiomeUniformsAndLighting(canyonMix, jungleMix, altitudeOrY, regChanged, customSpec) {
     const b0 = getBiomeSpec(0),
       b1 = getBiomeSpec(1),
       b2 = getBiomeSpec(2);
@@ -587,19 +587,19 @@ export function createEnvironment(
     skyUniforms.uBiomeMix.value = oceanUniforms.uBiomeMix.value = effC;
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = effJ;
     syncAllBiomeShaderUniforms(skyUniforms, b0, b1, b2, canyonMix, jungleMix, customSpec);
-    if (customSpec) applyCustomLightingAndPano(customSpec, plateauY);
+    if (customSpec) applyCustomLightingAndPano(customSpec, altitudeOrY);
     else applyBuiltinLighting(b0, b1, b2, canyonMix, jungleMix, regChanged);
     return { effC, effJ };
   }
 
-  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0, activePhase = 1, biomeKey = null) {
+  function updateBiome(canyonMix, jungleMix = 0, altitudeOrY = 0, activePhase = 1, biomeKey = null) {
     const regVer = getBiomeRegistryVersion();
     const regChanged = regVer !== lastSyncedRegistryVer;
     if (regChanged) syncLightingCacheFromRegistry();
 
     lastBiomeArgs.canyonMix = canyonMix;
     lastBiomeArgs.jungleMix = jungleMix;
-    lastBiomeArgs.plateauY = plateauY;
+    lastBiomeArgs.plateauY = altitudeOrY;
     lastBiomeArgs.activePhase = activePhase;
     lastBiomeArgs.biomeKey = biomeKey;
 
@@ -619,7 +619,13 @@ export function createEnvironment(
         (resolvedKey && resolvedKey !== 'ocean' && resolvedKey !== 'canyon' && resolvedKey !== 'amazon')
       );
       const customSpec = isCustom ? getBiomeSpec(resolvedKey) : null;
-      const { effC, effJ } = applyBiomeUniformsAndLighting(canyonMix, jungleMix, plateauY, regChanged, customSpec);
+      const { effC, effJ } = applyBiomeUniformsAndLighting(
+        canyonMix,
+        jungleMix,
+        altitudeOrY,
+        regChanged,
+        customSpec
+      );
       lastApplied.ver = regVer;
       lastApplied.c = canyonMix;
       lastApplied.j = jungleMix;
@@ -631,12 +637,12 @@ export function createEnvironment(
     }
 
     const { effC, effJ, customSpec } = lastApplied;
-    vistaBackdrop.update(effC, effJ, plateauY, customSpec?.backdrop || null);
-    syncWaterlineUniforms(plateauY);
-    if (customSpec) syncRiverMistUniforms(0, plateauY, customSpec.water.mist);
-    else syncRiverMistUniforms(jungleMix, plateauY);
-    parallaxCurtains.update(effC, effJ, plateauY, activePhase, scene.fog);
-    jungleWildlife.update(effJ, plateauY, activePhase);
+    vistaBackdrop.update(effC, effJ, altitudeOrY, customSpec?.backdrop || null);
+    syncWaterlineUniforms(altitudeOrY);
+    if (customSpec) syncRiverMistUniforms(0, altitudeOrY, customSpec.water.mist);
+    else syncRiverMistUniforms(jungleMix, altitudeOrY);
+    parallaxCurtains.update(effC, effJ, altitudeOrY, activePhase, scene.fog);
+    jungleWildlife.update(effJ, altitudeOrY, activePhase);
     syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog, effC, effJ);
   }
 

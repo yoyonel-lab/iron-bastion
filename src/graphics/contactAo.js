@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { ARWING_ANCHORS, ARWING_SCALE, CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
+import { resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { ENEMY_HITBOXES } from '../physics/enemyHitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 
@@ -54,10 +55,10 @@ const arwingHalfSpanX = (parts) => {
         : ARWING_ANCHORS.coreStub[0];
   return Math.max(1.2, (s('l') + s('r')) * 0.5 * ARWING_SCALE);
 };
-const frozenKeyOf = (mode, intensity, shadows, state, arwing) => {
+const frozenKeyOf = (mode, intensity, shadows, state, floorY, arwing) => {
   const p = arwing?.shipRoot?.position;
   const pk = p ? `${Math.round(p.x * 100)},${Math.round(p.y * 100)},${Math.round(p.z * 100)}` : 'none';
-  return `${mode}|${Math.round(intensity * 1000)}|${+shadows}|${state.level || 1}|${Math.round((state.plateauY || 0) * 100)}|${pk}`;
+  return `${mode}|${Math.round(intensity * 1000)}|${+shadows}|${state.level || 1}|${Math.round(floorY * 100)}|${pk}`;
 };
 
 /**
@@ -168,12 +169,16 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
       Object.assign(stats, { arwingActive: true, arwingAlt: alt, arwingOpacity: op });
     }
   }
-  function pushEnemy(e, sy) {
+  function pushEnemy(e, frame) {
     if (!e?.mesh?.visible) return;
     const key = e.kind === 'wasp' ? (e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan') : e.kind;
     const [spec, ep] = [ENEMY_CONTACT_SPECS[key], e.mesh.position];
     if (!spec || ep.z < -240 || ep.z > 24) return;
-    const floorY = Number.isFinite(e.floorY) ? e.floorY : sy;
+    const floorY = frame.isDualTierActive
+      ? frame.evalFloorYAtZ(ep.z)
+      : Number.isFinite(e.floorY)
+        ? e.floorY
+        : frame.renderFloorY;
     const raw = ep.y - floorY;
     const sf = subFadeOf(raw);
     if (sf <= 0.01 || raw > spec.maxAlt) return;
@@ -185,12 +190,13 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     if (pushBlob(ep.x + alt * shiftX, floorY, ep.z + alt * shiftZ, spec.rx * spR, spec.rz * spR, op))
       stats.enemyCount++;
   }
-  function update({ arwing, arenas, state, shadowsEnabled = false }) {
+  function update({ arwing, arenas, state, altitudeFrame = null, shadowsEnabled = false }) {
     const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
     const intensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1;
     const enabled = mode >= 2 && intensity > 0.01;
+    const frame = resolveAltitudeFrame(altitudeFrame || state);
     if (enabled && state?.fsm && getStateCaps(state.fsm.current).simFrozen) {
-      const fKey = frozenKeyOf(mode, intensity, shadowsEnabled, state, arwing);
+      const fKey = frozenKeyOf(mode, intensity, shadowsEnabled, state, frame.renderFloorY, arwing);
       if (frozenValid && fKey === lastFrozenKey) return;
       [frozenValid, lastFrozenKey] = [true, fKey];
     } else [frozenValid, lastFrozenKey] = [false, ''];
@@ -209,11 +215,10 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
       return;
     }
     stats.globalScale = mat.uniforms.uGlobalScale.value = clamp(intensity, 0, 1.5);
-    const sy = state?.plateauY || 0;
-    updateArwing(arwing, state, sy, shadowsEnabled);
+    updateArwing(arwing, state, frame.renderFloorY, shadowsEnabled);
     for (const pool of arenas?.enemyPoolList || []) {
       for (let i = 0; i < pool.activeCount && inst.count < MAX_SLOTS; i++)
-        pushEnemy(pool.slots[pool.activeIndices[i]], sy);
+        pushEnemy(pool.slots[pool.activeIndices[i]], frame);
     }
     stats.activeCount = inst.count;
     inst.visible = inst.count > 0;

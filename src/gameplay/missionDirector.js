@@ -97,7 +97,7 @@ export function createMissionDirector(cfg) {
     physicsEngine?.resetShipParts?.();
   };
   const clampShipFloor = () => {
-    state.plateauY = 0;
+    state.plateauY = state.prevPlateauY = 0;
     kin.shipPrevPos.y = kin.shipPos.y = clamp(kin.shipPos.y, CORRIDOR_BOUNDS.minY, CORRIDOR_BOUNDS.maxY);
   };
   function hideAllBosses() {
@@ -174,7 +174,7 @@ export function createMissionDirector(cfg) {
       sector.resetJungleCorridor(plateauY);
       sector.setFlightAltitude(plateauY);
     } else {
-      state.plateauY = plateauY;
+      state.plateauY = state.prevPlateauY = plateauY;
       resetCameraKinematics(kin, plateauY);
     }
     hideAllBosses();
@@ -344,7 +344,7 @@ export function createMissionDirector(cfg) {
       sector.resetJungleCorridor(0);
       sector.setFlightAltitude(0);
     } else {
-      state.plateauY = plateauY;
+      state.plateauY = state.prevPlateauY = plateauY;
       sector.setFlightAltitude(plateauY);
     }
     hideAllBosses();

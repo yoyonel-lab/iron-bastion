@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { resolveShipReflectionBudget } from '../core/gpuBudgets.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { resolveRenderFloorY } from '../core/altitudeContract.js';
 
 const PROBE_HEIGHT_OFFSET_M = 0.35;
 const CUBE_CLIP_NEAR_M = 0.4;
@@ -279,14 +280,14 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     stats.lastDrawCalls = stats.lastTriangles = stats.lastPassMs = 0;
   }
 
-  function decideCaptureMode(state, forceFull) {
+  function decideCaptureMode(state, altitudeFrame, forceFull) {
     const level = state?.level || 1;
-    const waterY = (state?.plateauY || 0) >= 7 ? 14.0 : 0.0;
-    if (level !== lastLevel || waterY !== lastWaterY) {
-      lastLevel = level;
-      lastWaterY = waterY;
+    const waterY = resolveRenderFloorY(altitudeFrame || state);
+    if (level !== lastLevel || (Number.isFinite(lastWaterY) && Math.abs(waterY - lastWaterY) > 6.0)) {
       needsFullCapture = true;
     }
+    lastLevel = level;
+    lastWaterY = waterY;
     const simFrozen = Boolean(getStateCaps(state?.fsm?.current).simFrozen);
     if (!simFrozen) frozenCaptured = false;
     const wantFull = forceFull || needsFullCapture || (simFrozen && !frozenCaptured);
@@ -310,7 +311,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
   }
 
   function update(args) {
-    const { state, arwing = null, forceFull = false, matrixFrameId = 0 } = args;
+    const { state, altitudeFrame = null, arwing = null, forceFull = false, matrixFrameId = 0 } = args;
     const targetArwing = arwing || boundArwing;
     if (!activeSpec.enabled || !cubeRT || !waterReflections?.prepareExternalProxyScene || !targetArwing)
       return resetIdleStats(false);
@@ -323,7 +324,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       return syncDebugWorldCube(targetArwing);
     }
     if (forceFull) deferredCaptureFrames = 0;
-    const plan = decideCaptureMode(state, forceFull);
+    const plan = decideCaptureMode(state, altitudeFrame, forceFull);
     if (plan.skip) {
       resetIdleStats(rtInitialized);
       return syncDebugWorldCube(targetArwing);

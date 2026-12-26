@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { resolveRenderFloorY } from '../core/altitudeContract.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../core/worldSpecs.js';
 import { extractSectorTriangleScene, wrapCorridorZ } from './giSceneExtractor.js';
 import { buildCurvilinearProbeLattice, traceAmbientCubeBvh } from './giProbeBaker.js';
@@ -412,7 +413,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
   function update(overrideDeltaZ = null) {
     if (!s.open) return;
     const sec = precomputedGi?.getActiveSectorData?.();
-    const [deltaZ, floorY] = [overrideDeltaZ ?? SHARED_GI_UNIFORMS.uGiScrollZ.value, state?.plateauY || 0];
+    const [deltaZ, floorY] = [overrideDeltaZ ?? SHARED_GI_UNIFORMS.uGiScrollZ.value, resolveRenderFloorY(state)];
     if (!sec) {
       if (s.root) s.root.visible = false;
     } else {

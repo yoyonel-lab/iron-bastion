@@ -4,6 +4,12 @@ import { clamp, lerp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../core/worldSpecs.js';
 import {
+  INACTIVE_TRANSITION_Z,
+  createAltitudeFrame,
+  resolveAltitudeFrame,
+  syncAltitudeFrame,
+} from '../core/altitudeContract.js';
+import {
   GI_GRID_NX,
   GI_GRID_NY,
   GI_GRID_NZ,
@@ -115,6 +121,7 @@ const DUMMY_GI_SLICE_LUT = initHalfTex(
  *   uGiSliceLut: { value: THREE.DataTexture },
  *   uGiParams: { value: THREE.Vector4 },
  *   uGiYParams: { value: THREE.Vector4 },
+ *   uGiAltProfile: { value: THREE.Vector4 },
  *   uGiScrollZ: { value: number },
  *   uGiDebug: { value: number },
  * }}
@@ -124,10 +131,12 @@ export const SHARED_GI_UNIFORMS = {
   uGiSliceLut: { value: DUMMY_GI_SLICE_LUT },
   uGiParams: { value: /* @__PURE__ */ new THREE.Vector4(1, GI_DEFAULT_MIX, 0, 0) },
   uGiYParams: { value: /* @__PURE__ */ new THREE.Vector4(4.5, 0.58, 1.4, 20.5) },
+  uGiAltProfile: { value: /* @__PURE__ */ new THREE.Vector4(0, 0, INACTIVE_TRANSITION_Z, 0) },
   uGiScrollZ: { value: 0 },
   uGiDebug: { value: 0 },
 };
 const U = SHARED_GI_UNIFORMS;
+const _localGiAltFrame = /* @__PURE__ */ createAltitudeFrame();
 
 /**
  * Aliases `SHARED_GI_UNIFORMS` onto a target shader `uniforms` dictionary.
@@ -142,12 +151,13 @@ export const bindGiUniforms = (uniforms) => Object.assign(uniforms, U);
  */
 export const PRECOMPUTED_GI_SAMPLE_PARS = /* glsl */ `
 uniform highp sampler3D uGiVolume; uniform highp sampler2D uGiSliceLut;
-uniform vec4 uGiParams; uniform vec4 uGiYParams; uniform float uGiScrollZ;
+uniform vec4 uGiParams; uniform vec4 uGiYParams; uniform vec4 uGiAltProfile; uniform float uGiScrollZ;
 vec4 _giSliceCoord( vec3 wp ) {
   float sCanon = fract( ( wp.z - uGiScrollZ + 310.0 ) * ( 1.0 / 355.0 ) );
   vec4 sl = textureLod( uGiSliceLut, vec2( ( sCanon * 256.0 + 1.0 ) * ( 1.0 / 258.0 ), 0.5 ), 0.0 );
   float uZ = fract( sl.r ), xNorm = clamp( ( wp.x - ( sl.g - sl.a ) ) / max( 2.0 * sl.a, 1.0 ), 0.0, 1.0 );
-  float yRel = wp.y - uGiParams.z, y0 = uGiYParams.x, y1 = sl.b * uGiYParams.y, y2 = max( y1 + 1.5, sl.b - uGiYParams.z );
+  float giFloorY = uGiAltProfile.w > 0.0 ? mix( uGiAltProfile.y, uGiAltProfile.x, smoothstep( uGiAltProfile.z - uGiAltProfile.w, uGiAltProfile.z, wp.z ) ) : uGiParams.z;
+  float yRel = wp.y - giFloorY, y0 = uGiYParams.x, y1 = sl.b * uGiYParams.y, y2 = max( y1 + 1.5, sl.b - uGiYParams.z );
   float yIdx = clamp( ( yRel - y0 ) / max( y1 - y0, 0.01 ), 0.0, 1.0 ) + clamp( ( yRel - y1 ) / max( y2 - y1, 0.01 ), 0.0, 1.0 ) + clamp( ( yRel - y2 ) / max( uGiYParams.w - y2, 0.01 ), 0.0, 1.0 );
   return vec4( xNorm, yIdx, uZ, mod( uZ * 32.0 + 31.5, 32.0 ) );
 }
@@ -443,13 +453,23 @@ export function createPrecomputedGiSystem(cfg = {}) {
     },
     getDebugMode: () => s.debugMode,
     getShaderMode,
-    /** @param {{ state?: import('../core/types.js').SimState, alpha?: number }} [opts] */
-    update({ state, alpha = 1 } = {}) {
+    /** @param {{ state?: import('../core/types.js').SimState, altitudeFrame?: import('../core/altitudeContract.js').AltitudeFrame, alpha?: number }} [opts] */
+    update({ state, altitudeFrame = null, alpha = 1 } = {}) {
       if (!state) return;
       const lvl = state.level || 1;
       const reg = registeredSectors.get(lvl);
       const nextRegime = resolveGiRegime(state, reg?.sceneryList);
-      U.uGiParams.value.z = state.plateauY || 0;
+      const frame =
+        altitudeFrame || state.altitudeFrame
+          ? resolveAltitudeFrame(altitudeFrame || state, alpha)
+          : syncAltitudeFrame(_localGiAltFrame, state, reg?.sceneryList, alpha);
+      U.uGiParams.value.z = frame.renderFloorY;
+      U.uGiAltProfile.value.set(
+        frame.upperFloorY,
+        frame.lowerFloorY,
+        frame.transitionZWorld,
+        frame.isDualTierActive ? frame.transitionSpanM : 0
+      );
       const entry = resolveVariant(lvl, nextRegime);
       if (!s.loaded || !isSamplingNeeded()) {
         if (U.uGiParams.value.w > 0.5) applyUniforms(null);
@@ -463,15 +483,18 @@ export function createPrecomputedGiSystem(cfg = {}) {
       U.uGiScrollZ.value = computeAnchorDeltaZ(reg, entry, alpha);
     },
     getActiveSectorData,
-    evalCpuAt: (wp, wn) =>
-      evalCpuCurvilinearGiHalf(
-        getActiveSectorData(),
-        s.mode >= 2 ? 2 : 1,
-        wp,
-        wn,
-        U.uGiScrollZ.value,
-        U.uGiParams.value.z
-      ),
+    evalCpuAt: (wp, wn) => {
+      const p = U.uGiAltProfile.value;
+      const wz = Array.isArray(wp) ? wp[2] : /** @type {any} */ (wp)?.z;
+      const fY =
+        p.w > 0 && Number.isFinite(wz)
+          ? (() => {
+              const t = clamp((wz - (p.z - p.w)) / p.w, 0, 1);
+              return lerp(p.y, p.x, t * t * (3 - 2 * t));
+            })()
+          : U.uGiParams.value.z;
+      return evalCpuCurvilinearGiHalf(getActiveSectorData(), s.mode >= 2 ? 2 : 1, wp, wn, U.uGiScrollZ.value, fY);
+    },
     getStats() {
       const st = getActiveSectorData()?.stats;
       const out = {

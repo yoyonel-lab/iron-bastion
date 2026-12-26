@@ -1,5 +1,10 @@
 // @ts-check
 import * as THREE from 'three';
+import {
+  DEFAULT_WATERFALL_TRANSITION_SPAN_M,
+  INACTIVE_TRANSITION_Z,
+  resolveAltitudeFrame,
+} from '../core/altitudeContract.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { applyHorizonDissolve, SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from './surfaceFxShader.js';
 
@@ -131,7 +136,9 @@ function createSunbeamMotes(seed = 9001) {
     uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
     uHorizonDissolveDisable: SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable,
     uRiverMistParams: SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams,
-    uFloorY: { value: 0.0 },
+    uAltParams: {
+      value: new THREE.Vector4(0.0, 0.0, INACTIVE_TRANSITION_Z, DEFAULT_WATERFALL_TRANSITION_SPAN_M),
+    },
     uMaxFarZ: { value: -290.0 },
     uOpacity: { value: 0.0 },
   };
@@ -140,10 +147,10 @@ function createSunbeamMotes(seed = 9001) {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec3 aMote;uniform float uTime,uScrollZ,uFloorY,uMaxFarZ;varying float vPulse,vDist;void main(){float t=uTime*aMote.y+aMote.x,wz=mod(position.z+uScrollZ+290.0,320.0)-290.0,vis=step(uMaxFarZ,wz);vec3 wp=vec3(position.x+sin(t*0.9)*1.4,position.y+uFloorY+cos(t*1.15)*0.65,wz);vec4 mv=viewMatrix*modelMatrix*vec4(wp,1.0);vDist=length(mv.xyz);vPulse=(0.35+0.65*(0.5+0.5*sin(uTime*2.2+aMote.x*3.0)))*vis;gl_PointSize=clamp(aMote.z*(44.0/max(vDist,6.0)),1.5,9.0)*vis;gl_Position=projectionMatrix*mv;}`,
+    vertexShader: `attribute vec3 aMote;uniform float uTime,uScrollZ,uMaxFarZ;uniform vec4 uAltParams;varying float vPulse,vDist;void main(){float t=uTime*aMote.y+aMote.x,wz=mod(position.z+uScrollZ+290.0,320.0)-290.0,vis=step(uMaxFarZ,wz),fy=mix(uAltParams.y,uAltParams.x,smoothstep(uAltParams.z-uAltParams.w,uAltParams.z,wz));vec3 wp=vec3(position.x+sin(t*0.9)*1.4,position.y+fy+cos(t*1.15)*0.65,wz);vec4 mv=viewMatrix*modelMatrix*vec4(wp,1.0);vDist=length(mv.xyz);vPulse=(0.35+0.65*(0.5+0.5*sin(uTime*2.2+aMote.x*3.0)))*vis;gl_PointSize=clamp(aMote.z*(44.0/max(vDist,6.0)),1.5,9.0)*vis;gl_Position=projectionMatrix*mv;}`,
     fragmentShader: `uniform float uOpacity;varying float vPulse,vDist;void main(){float d=length(gl_PointCoord-vec2(0.5))*2.0;if(d>1.0)discard;float s=pow(1.0-d,2.2),f=(1.0-smoothstep(130.0,220.0,vDist))*smoothstep(3.0,12.0,vDist);gl_FragColor=vec4(vec3(0.855,0.915,0.39)*s*vPulse*f*uOpacity*0.72,1.0);}`,
   });
-  mat.customProgramCacheKey = () => 's3-jungle-motes-v1';
+  mat.customProgramCacheKey = () => 's3-jungle-motes-v2';
   mat.userData = { shadowCaster: false };
   const pts = new THREE.Points(geo, mat);
   pts.name = 's3-jungle-motes';
@@ -163,7 +170,7 @@ function createSunbeamMotes(seed = 9001) {
  *   mesh: THREE.Mesh,
  *   motes: THREE.Points,
  *   material: THREE.MeshLambertMaterial,
- *   update: (jungleMix?: number, plateauY?: number, activePhase?: number) => boolean,
+ *   update: (jungleMix?: number, altitudeOrY?: import('../core/altitudeContract.js').AltitudeFrame | number, activePhase?: number) => boolean,
  *   dispose: () => void,
  * }}
  */
@@ -175,7 +182,9 @@ export function createJungleWildlife(scene) {
   const extraUniforms = {
     uWildTime: SHARED_WATER_UNIFORMS.uTime,
     uWildScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
-    uWildFloorY: { value: 0.0 },
+    uWildAltParams: {
+      value: new THREE.Vector4(0.0, 0.0, INACTIVE_TRANSITION_Z, DEFAULT_WATERFALL_TRANSITION_SPAN_M),
+    },
     uWildMaxFarZ: { value: -290.0 },
     uWildOpacity: { value: 0.0 },
   };
@@ -195,7 +204,7 @@ export function createJungleWildlife(scene) {
       .replace(
         '#include <common>',
         `#include <common>
-attribute vec2 aWingData;attribute vec4 aHome,aMotion,aStyle;attribute vec3 aColor;uniform float uWildTime,uWildScrollZ,uWildFloorY,uWildMaxFarZ;varying vec3 vWildCol;varying float vWildIridesce;`
+attribute vec2 aWingData;attribute vec4 aHome,aMotion,aStyle;attribute vec3 aColor;uniform float uWildTime,uWildScrollZ,uWildMaxFarZ;uniform vec4 uWildAltParams;varying vec3 vWildCol;varying float vWildIridesce;`
       )
       .replace(
         '#include <beginnormal_vertex>',
@@ -205,7 +214,7 @@ float _wT=uWildTime*aStyle.w+aMotion.w,_wFT=uWildTime*aMotion.z+aMotion.w*2.3,_w
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-float _wZ=mod(aHome.z+uWildScrollZ+290.0,320.0)-290.0,_wVis=step(uWildMaxFarZ,_wZ)*(aStyle.y>0.5?step(_wZ,-26.0):1.0);vec3 _wP=transformed;if(aStyle.y>0.5){if(abs(aWingData.x)>0.5){_wP.z=_wP.z*mix(0.46,0.14,aWingData.y)+aWingData.y*0.34;_wP.x*=1.32;}else{_wP.z*=_wP.z>0.0?1.65:1.15;_wP.x*=0.72;}}_wP.xy=vec2(_wP.x*_wCa-_wP.y*_wSa,_wP.x*_wSa+_wP.y*_wCa);_wP*=aStyle.x*_wVis;float _wDx=cos(_wT)*aMotion.x,_wM=aStyle.y>0.5?1.0:2.0,_wS=aStyle.y>0.5?0.75:0.6,_wDz=sin(_wT*_wM)*aMotion.x*_wS,_wVx=-sin(_wT)*aMotion.x,_wVz=cos(_wT*_wM)*aMotion.x*_wS*_wM,_wYaw=atan(_wVx,-_wVz),_wCy=cos(_wYaw),_wSy=sin(_wYaw);vec3 _wR=vec3(_wP.x*_wCy+_wP.z*_wSy,_wP.y,-_wP.x*_wSy+_wP.z*_wCy);float _wBob=-sin(_wFT)*(aStyle.y>0.5?0.16:0.08)*aStyle.x;transformed=vec3(aHome.x+_wDx+_wR.x,aHome.y+uWildFloorY+sin(_wT*1.7)*aMotion.y+_wBob+_wR.y,_wZ+_wDz+_wR.z);vWildCol=aColor*(0.78+0.22*aWingData.y);vWildIridesce=aStyle.z*aWingData.y*abs(sin(_wFT));`
+float _wZ=mod(aHome.z+uWildScrollZ+290.0,320.0)-290.0,_wVis=step(uWildMaxFarZ,_wZ)*(aStyle.y>0.5?step(_wZ,-26.0):1.0),_wFloorY=mix(uWildAltParams.y,uWildAltParams.x,smoothstep(uWildAltParams.z-uWildAltParams.w,uWildAltParams.z,_wZ));vec3 _wP=transformed;if(aStyle.y>0.5){if(abs(aWingData.x)>0.5){_wP.z=_wP.z*mix(0.46,0.14,aWingData.y)+aWingData.y*0.34;_wP.x*=1.32;}else{_wP.z*=_wP.z>0.0?1.65:1.15;_wP.x*=0.72;}}_wP.xy=vec2(_wP.x*_wCa-_wP.y*_wSa,_wP.x*_wSa+_wP.y*_wCa);_wP*=aStyle.x*_wVis;float _wDx=cos(_wT)*aMotion.x,_wM=aStyle.y>0.5?1.0:2.0,_wS=aStyle.y>0.5?0.75:0.6,_wDz=sin(_wT*_wM)*aMotion.x*_wS,_wVx=-sin(_wT)*aMotion.x,_wVz=cos(_wT*_wM)*aMotion.x*_wS*_wM,_wYaw=atan(_wVx,-_wVz),_wCy=cos(_wYaw),_wSy=sin(_wYaw);vec3 _wR=vec3(_wP.x*_wCy+_wP.z*_wSy,_wP.y,-_wP.x*_wSy+_wP.z*_wCy);float _wBob=-sin(_wFT)*(aStyle.y>0.5?0.16:0.08)*aStyle.x;transformed=vec3(aHome.x+_wDx+_wR.x,aHome.y+_wFloorY+sin(_wT*1.7)*aMotion.y+_wBob+_wR.y,_wZ+_wDz+_wR.z);vWildCol=aColor*(0.78+0.22*aWingData.y);vWildIridesce=aStyle.z*aWingData.y*abs(sin(_wFT));`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -224,7 +233,7 @@ if(uWildOpacity<0.02)discard;diffuseColor.rgb*=vWildCol;`
 #include <opaque_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 's3-jungle-wildlife-v1';
+  mat.customProgramCacheKey = () => 's3-jungle-wildlife-v2';
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 's3-jungle-wildlife';
@@ -234,7 +243,7 @@ if(uWildOpacity<0.02)discard;diffuseColor.rgb*=vWildCol;`
   scene?.add?.(mesh);
   scene?.add?.(motes.points);
 
-  const update = (jungleMix = 0, plateauY = 0, activePhase = 1) => {
+  const update = (jungleMix = 0, altitudeOrY = 0, activePhase = 1) => {
     if (jungleMix <= 0.02) {
       mesh.visible = false;
       motes.points.visible = false;
@@ -244,13 +253,19 @@ if(uWildOpacity<0.02)discard;diffuseColor.rgb*=vWildCol;`
     }
     mesh.visible = true;
     motes.points.visible = true;
+    const frame = resolveAltitudeFrame(altitudeOrY);
     const op = Math.max(0, Math.min(1, (jungleMix - 0.05) / 0.5));
     const maxFarZ = activePhase === 2 ? -144.0 : -290.0;
     extraUniforms.uWildOpacity.value = op;
-    extraUniforms.uWildFloorY.value = plateauY;
+    extraUniforms.uWildAltParams.value.set(
+      frame.upperFloorY,
+      frame.lowerFloorY,
+      frame.transitionZWorld,
+      frame.transitionSpanM
+    );
     extraUniforms.uWildMaxFarZ.value = maxFarZ;
     motes.uniforms.uOpacity.value = op;
-    motes.uniforms.uFloorY.value = plateauY;
+    motes.uniforms.uAltParams.value.copy(extraUniforms.uWildAltParams.value);
     motes.uniforms.uMaxFarZ.value = maxFarZ;
     return true;
   };

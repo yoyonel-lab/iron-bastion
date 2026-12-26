@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { clamp, lerp, SUN_DIR } from '../core/math.js';
+import { resolveAltitudeFrame } from '../core/altitudeContract.js';
 
 const TAU = Math.PI * 2;
 const SUN_AZ = Math.atan2(SUN_DIR.x, -SUN_DIR.z);
@@ -364,7 +365,7 @@ function syncSingleRing(ring, weight, yOffset) {
  *   rings: Array<THREE.Mesh | null>,
  *   hydrateRing: (idx: number) => boolean,
  *   hydrateRings: () => boolean,
- *   update: (canyonMix?: number, jungleMix?: number, plateauY?: number) => void,
+ *   update: (canyonMix?: number, jungleMix?: number, altitudeOrY?: import('../core/altitudeContract.js').AltitudeFrame | number) => void,
  * }} Vista rings controller.
  */
 export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
@@ -389,7 +390,7 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
     rings,
     hydrateRing,
     hydrateRings,
-    update(canyonMix = 0, jungleMix = 0, plateauY = 0, customBackdrop = null) {
+    update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, customBackdrop = null) {
       if (customBackdrop?.panoUrl) {
         syncSingleRing(oceanRing, 0, 0);
         if (rings[1]) syncSingleRing(rings[1], 0, 0);
@@ -400,9 +401,12 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
       const j = clamp(jungleMix, 0, 1);
       if (c > 0 && !rings[1]) hydrateRing(1);
       if (j > 0 && !rings[2]) hydrateRing(2);
+      const frame = resolveAltitudeFrame(altitudeOrY);
       syncSingleRing(oceanRing, (1 - c) * (1 - j), 0);
       if (rings[1]) syncSingleRing(rings[1], c * (1 - j), 0);
-      if (rings[2]) syncSingleRing(rings[2], j, plateauY);
+      // World-anchored horizon: distant 368m Tepuis stay fixed on the Guiana basin floor (`lowerFloorY`),
+      // eliminating vertical horizon sliding during the S3 waterfall plunge.
+      if (rings[2]) syncSingleRing(rings[2], j, frame.lowerFloorY);
     },
   };
 }

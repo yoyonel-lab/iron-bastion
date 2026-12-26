@@ -168,7 +168,7 @@ export function createSectorCheckpointRuntime(cfg) {
     const lvlDef = getLevel(snap.level);
     const floorY = lvlDef?.corridor?.plateauY ?? (snap.level === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
     if (lvlDef?.waterfall && floorY > 0) sector.resetJungleCorridor(floorY);
-    else state.plateauY = floorY;
+    else state.plateauY = state.prevPlateauY = floorY;
     resetCameraKinematics(kin, floorY);
     sector.syncSceneryVisibility();
     state.fsm.prev = snap.level > 1 ? GAME_STATE.BOSS_DEFEATED : GAME_STATE.TITLE;

@@ -2694,7 +2694,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 261,
+          "line": 262,
           "expr": "alpha = 1 - Math.exp(-9.5 * (perf ? perf.dampingMul : 1) * dt)"
         },
         "value": 9.5
@@ -2703,7 +2703,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 279,
+          "line": 280,
           "expr": "kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jY, -0.46, 0.46)"
         },
         "steerGain": 0.34,

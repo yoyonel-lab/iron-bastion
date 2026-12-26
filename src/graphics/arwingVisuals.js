@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { resolveRenderFloorY } from '../core/altitudeContract.js';
 import { RCS_JET_SPECS } from '../core/worldSpecs.js';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
@@ -438,7 +439,7 @@ export function updateSpeedLines(sl, state, t, alpha = 1, hideInPhoto = false) {
   setU(u, {
     uScrollPhase: scroll,
     uStreakLenScale: 0.75 + sf * 1.11 + warp * 2.4,
-    uYOff: state.plateauY || 0,
+    uYOff: resolveRenderFloorY(state, alpha),
     uOpacity: op,
   });
 }

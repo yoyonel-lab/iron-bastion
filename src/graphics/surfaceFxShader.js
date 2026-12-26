@@ -7,55 +7,83 @@
  */
 
 import * as THREE from 'three';
+import {
+  INACTIVE_TRANSITION_Z,
+  DEFAULT_WATERFALL_TRANSITION_SPAN_M,
+  resolveAltitudeFrame,
+} from '../core/altitudeContract.js';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 
 const DEFAULT_HORIZON_FADE_START_M = 240;
 const DEFAULT_HORIZON_FADE_END_M = 306;
-const S3_PLATEAU_THRESHOLD_Y_M = 7;
-const S3_PLATEAU_WATER_Y_M = 14.0;
 const JUNGLE_MIST_OPACITY = 0.44;
 const FOLIAGE_ALPHA_TEST = 0.44;
 
 /** Uniform disabling IGN horizon dissolve (`1.0` in photo/debug views). */
 export const SHARED_HORIZON_UNIFORMS = { uHorizonDissolveDisable: { value: 0.0 } };
 
-/** Shared waterline wetness band parameters `(waterY, heightM, strength, foamBoost)`. */
+/**
+ * Shared spatial water altitude profile `(upperWaterY, lowerWaterY, transitionZWorld, transitionSpanM)`.
+ * Evaluates exact per-pixel water elevation across multi-tier escarpments without binary `7 m` snaps.
+ */
+export const SHARED_ALTITUDE_UNIFORMS = {
+  uWaterAltProfile: {
+    value: /* @__PURE__ */ new THREE.Vector4(0.0, 0.0, INACTIVE_TRANSITION_Z, DEFAULT_WATERFALL_TRANSITION_SPAN_M),
+  },
+};
+
+/** Shared waterline wetness band parameters `(renderFloorY, heightM, strength, foamBoost)` + spatial altitude profile. */
 export const SHARED_WATERLINE_UNIFORMS = {
   uWaterlineParams: { value: /* @__PURE__ */ new THREE.Vector4(0.0, 1.75, 0.56, 0.22) },
+  uWaterlineAltProfile: SHARED_ALTITUDE_UNIFORMS.uWaterAltProfile,
 };
 
-/** Shared Sector 3 river mist parameters, distance fade, and tint color. */
+/** Shared Sector 3 river mist parameters, distance fade, spatial altitude profile, and tint color. */
 export const SHARED_RIVER_MIST_UNIFORMS = {
-  uRiverMistParams: { value: /* @__PURE__ */ new THREE.Vector4(0.0, S3_PLATEAU_WATER_Y_M, 4.4, 30.0) },
+  uRiverMistParams: { value: /* @__PURE__ */ new THREE.Vector4(0.0, 0.0, 4.4, 30.0) },
   uRiverMistFade: { value: /* @__PURE__ */ new THREE.Vector4(165.0, 0.28, 22.0, 0.0) },
   uRiverMistColor: { value: /* @__PURE__ */ new THREE.Color(0xd4e6d8) },
+  uRiverMistAltProfile: SHARED_ALTITUDE_UNIFORMS.uWaterAltProfile,
 };
 
-/**
- * Updates shared waterline wetness elevation based on current sector plateau altitude (`m`).
- *
- * @param {number} [plateauY=0] - Current water/plateau altitude in meters (`m`).
- * @returns {void}
- */
-export function syncWaterlineUniforms(plateauY = 0) {
-  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x =
-    plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0;
+function syncAltitudeProfileUniform(frame) {
+  SHARED_ALTITUDE_UNIFORMS.uWaterAltProfile.value.set(
+    frame.upperFloorY,
+    frame.lowerFloorY,
+    frame.transitionZWorld,
+    frame.transitionSpanM
+  );
 }
 
 /**
- * Updates Sector 3 river mist intensity and base water elevation (`m`).
+ * Updates shared waterline wetness elevation and spatial altitude profile from an `AltitudeFrame` or scalar height (`m`).
  *
- * @param {number} [jungleMix=0] - Sector 3 jungle blend factor `[0..1]`.
- * @param {number} [plateauY=0] - Current water/plateau altitude in meters (`m`).
+ * @param {import('../core/altitudeContract.js').AltitudeFrame | Record<string, any> | number} [altitudeOrY=0] - Active altitude frame or water height (`m`).
  * @returns {void}
  */
-export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0, customMist = null) {
+export function syncWaterlineUniforms(altitudeOrY = 0) {
+  const frame = resolveAltitudeFrame(altitudeOrY);
+  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x = frame.renderFloorY;
+  syncAltitudeProfileUniform(frame);
+}
+
+/**
+ * Updates Sector 3 (or custom biome) river mist intensity, interpolated floor elevation (`m`), and spatial altitude profile.
+ *
+ * @param {number} [jungleMix=0] - Sector 3 jungle blend factor `[0..1]`.
+ * @param {import('../core/altitudeContract.js').AltitudeFrame | Record<string, any> | number} [altitudeOrY=0] - Active altitude frame or water height (`m`).
+ * @param {{ density?: number, heightM?: number, nearM?: number, farM?: number, color?: number } | null} [customMist=null] - Optional Biome Studio mist override.
+ * @returns {void}
+ */
+export function syncRiverMistUniforms(jungleMix = 0, altitudeOrY = 0, customMist = null) {
+  const frame = resolveAltitudeFrame(altitudeOrY);
+  syncAltitudeProfileUniform(frame);
   if (customMist) {
     const dens = Math.max(0, Math.min(1, Number(customMist.density) || 0));
     SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
       dens,
-      plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0,
+      frame.renderFloorY,
       Number(customMist.heightM) || 4.4,
       Number(customMist.nearM) || 30.0
     );
@@ -65,12 +93,7 @@ export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0, customMist = 
     return;
   }
   const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
-  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
-    j > 0.001 ? j * 0.56 : 0.0,
-    plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0,
-    4.4,
-    30.0
-  );
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(j > 0.001 ? j * 0.56 : 0.0, frame.renderFloorY, 4.4, 30.0);
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = 165.0;
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(0xd4e6d8);
 }
@@ -100,6 +123,7 @@ export function applyHorizonDissolve(
     shader.uniforms.uRiverMistParams = SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams;
     shader.uniforms.uRiverMistFade = SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade;
     shader.uniforms.uRiverMistColor = SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor;
+    shader.uniforms.uRiverMistAltProfile = SHARED_RIVER_MIST_UNIFORMS.uRiverMistAltProfile;
     shader.uniforms.uRiverMistScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vHorizonDist;\nvarying vec3 vRiverMistWPos;')
@@ -110,7 +134,7 @@ export function applyHorizonDissolve(
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nuniform float uHorizonDissolveDisable,uRiverMistScrollZ;uniform vec4 uRiverMistParams,uRiverMistFade;uniform vec3 uRiverMistColor;varying float vHorizonDist;varying vec3 vRiverMistWPos;float horizonIgn(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}`
+        `#include <common>\nuniform float uHorizonDissolveDisable,uRiverMistScrollZ;uniform vec4 uRiverMistParams,uRiverMistFade,uRiverMistAltProfile;uniform vec3 uRiverMistColor;varying float vHorizonDist;varying vec3 vRiverMistWPos;float horizonIgn(vec2 p){return fract(52.9829189*fract(dot(p,vec2(0.06711056,0.00583715))));}`
       )
       .replace(
         '#include <clipping_planes_fragment>',
@@ -118,7 +142,7 @@ export function applyHorizonDissolve(
       )
       .replace(
         '#include <fog_fragment>',
-        `#include <fog_fragment>\nif(uRiverMistParams.x>0.001){float _rmD=length(cameraPosition-vRiverMistWPos),_rmH=max(0.0,vRiverMistWPos.y-uRiverMistParams.y),_rmHF=exp(-_rmH/max(uRiverMistParams.z,0.25)),_rmDF=smoothstep(uRiverMistParams.w,uRiverMistFade.x,_rmD),_rmZ=vRiverMistWPos.z-uRiverMistScrollZ,_rmW=0.78+uRiverMistFade.y*(sin(vRiverMistWPos.x*0.085+_rmZ*0.055)*cos(_rmZ*0.040-vRiverMistWPos.x*0.050)),_rmRB=1.0-0.32*smoothstep(14.0,34.0,abs(vRiverMistWPos.x));gl_FragColor.rgb=mix(gl_FragColor.rgb,uRiverMistColor,clamp(uRiverMistParams.x*_rmHF*_rmDF*_rmW*_rmRB,0.0,0.82));}`
+        `#include <fog_fragment>\nif(uRiverMistParams.x>0.001){float _rmWY=mix(uRiverMistAltProfile.y,uRiverMistAltProfile.x,smoothstep(uRiverMistAltProfile.z-uRiverMistAltProfile.w,uRiverMistAltProfile.z,vRiverMistWPos.z)),_rmD=length(cameraPosition-vRiverMistWPos),_rmH=max(0.0,vRiverMistWPos.y-_rmWY),_rmHF=exp(-_rmH/max(uRiverMistParams.z,0.25)),_rmDF=smoothstep(uRiverMistParams.w,uRiverMistFade.x,_rmD),_rmZ=vRiverMistWPos.z-uRiverMistScrollZ,_rmW=0.78+uRiverMistFade.y*(sin(vRiverMistWPos.x*0.085+_rmZ*0.055)*cos(_rmZ*0.040-vRiverMistWPos.x*0.050)),_rmRB=1.0-0.32*smoothstep(14.0,34.0,abs(vRiverMistWPos.x));gl_FragColor.rgb=mix(gl_FragColor.rgb,uRiverMistColor,clamp(uRiverMistParams.x*_rmHF*_rmDF*_rmW*_rmRB,0.0,0.82));}`
       );
   };
   if (!hasCustom) material.customProgramCacheKey = () => `horizon-dissolve-${sLit}-${eLit}`;

@@ -243,7 +243,7 @@ vGiIrrad=uGiParams.w>0.5?evalPrecomputedGi(vStaticShadowPos,vBentNormW):vec3(0.0
 #endif`;
 
 const AO_FRAG_PARS = `#include <common>
-uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm,vBentNormW;varying float vStaticShadowDist;
+uniform float uVertAoIntensity,uAoMapStrength,uAoDebug,uSpecularAA,uSpecularAaDebug,uSpecularAaSplitPx,uWaterScrollZ,uWetnessWeight,uBakedAoWeight;uniform sampler2D uBakedAoMap;uniform vec4 uWaterlineParams,uWaterlineAltProfile;varying float vVertAo;varying vec2 vAoUv;varying vec3 vStaticShadowPos,vStaticShadowNorm,vBentNormW;varying float vStaticShadowDist;
 ${MULTI_BOUNCE_AO_GLSL}
 ${GTSO_GLSL}
 ${STATIC_SHADOW_FRAG_PARS}
@@ -257,7 +257,7 @@ ${PRECOMPUTED_GI_DEBUG_PARS}
 #endif`;
 
 const AO_WETNESS_FRAG = `#include <metalnessmap_fragment>
-if(uWetnessWeight>0.01){float _wZ=vStaticShadowPos.z-uWaterScrollZ,_wH=(vStaticShadowPos.y-uWaterlineParams.x)+sin(vStaticShadowPos.x*1.15+_wZ*0.92)*0.16+cos(vStaticShadowPos.x*2.45-_wZ*1.85)*0.07,_wetMask=(1.0-smoothstep(-0.10,uWaterlineParams.y,_wH))*smoothstep(-1.8,-0.3,_wH)*uWetnessWeight;diffuseColor.rgb*=mix(1.0,uWaterlineParams.z,_wetMask);roughnessFactor=mix(roughnessFactor,min(roughnessFactor,uWaterlineParams.w),_wetMask*0.85);}`;
+if(uWetnessWeight>0.01){float _wZ=vStaticShadowPos.z-uWaterScrollZ,_wY=mix(uWaterlineAltProfile.y,uWaterlineAltProfile.x,smoothstep(uWaterlineAltProfile.z-uWaterlineAltProfile.w,uWaterlineAltProfile.z,vStaticShadowPos.z)),_wH=(vStaticShadowPos.y-_wY)+sin(vStaticShadowPos.x*1.15+_wZ*0.92)*0.16+cos(vStaticShadowPos.x*2.45-_wZ*1.85)*0.07,_wetMask=(1.0-smoothstep(-0.10,uWaterlineParams.y,_wH))*smoothstep(-1.8,-0.3,_wH)*uWetnessWeight;diffuseColor.rgb*=mix(1.0,uWaterlineParams.z,_wetMask);roughnessFactor=mix(roughnessFactor,min(roughnessFactor,uWaterlineParams.w),_wetMask*0.85);}`;
 
 const AO_SPECAA_FRAG = `#include <lights_physical_fragment>
 float _saaVarDbg=0.0;if((uSpecularAaDebug>1.5)?(gl_FragCoord.x<uSpecularAaSplitPx):(uSpecularAA>0.5||uSpecularAaDebug>0.5)){vec3 _saaDx=dFdx(normal),_saaDy=dFdy(normal);_saaVarDbg=min(max(dot(_saaDx,_saaDx),dot(_saaDy,_saaDy))*0.35,0.18);material.roughness=clamp(sqrt(material.roughness*material.roughness+_saaVarDbg),0.0525,1.0);}`;

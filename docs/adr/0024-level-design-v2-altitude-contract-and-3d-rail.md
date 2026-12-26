@@ -1,6 +1,6 @@
 # ADR-0024 — Level Design Non-Linéaire, Contrat d'Altitude Spatial Unifié & Schema v2
 
-- **Statut** : Accepté
+- **Statut** : Accepté (**PR 2A `#264` implémentée** — contrat d'altitude spatial/interpolé unifié & remédiation S3 ; **PR 2B** rail 3D `schemaVersion: 2` à suivre)
 - **Date** : 2026-12-26
 - **Issues / Epic** : Epic `#262` · Phase 1 `#263` (Audit, Pacing & ADR) · Débloque Phase 2 `#264` (**PR 2A** Gate Socle S3 + **PR 2B** Moteur v2), Phase 3 `#265` (Blender Studio v2) et Phase 4 `#266` (Contenu `sector_04` v2 & UX)
 
@@ -166,6 +166,34 @@ const altitudeFrame = {
 | **GI, Contact AO, VFX Eau & SpeedLines** | `src/graphics/giSystem.js`, `src/graphics/contactAo.js`, `src/graphics/waterVfx.js`, `src/graphics/waterPenetration.js`, `src/graphics/arwingVisuals.js`, `src/graphics/sceneVisualSystems.js` | `contactAo` et `waterVfx` (sillages ennemis) évaluent `evalFloorYAtZ(entity.z)` par entité (plus de projection sur le plateau `14 m` pour les ennemis du bassin bas) ; `arwingVisuals`, `waterPenetration`, `giSystem` et `sceneVisualSystems` consomment `renderFloorY` interpolé par `effAlpha` (et `giSystem` utilise le `worldY` local par zone sur dénivelé).                                             |
 
 **Critère de sortie PR 2A** : diff visuel tri-part (`LEGACY | APRÈS | DIFF ×4`) + vidéo `1920×1080` Vulkan sur la descente S3 montrant `0` snap `7 m`, `0` glissement de l'horizon/parallax, `0` lag `120 Hz` et **`0 ULP` sur `replays/campaign.ibr2` + `sector1..3.ibr2`** (la simulation `v1` garde exactement les mêmes valeurs `state.plateauY` par tick ; seul le rendu consomme `prevPlateauY`/`currPlateauY` + ancrage spatial).
+
+#### Validation Empirique Live — PR 2A (`1920×1080` Vulkan `HIGH`, `0` erreur console)
+
+Implémentée via [src/core/altitudeContract.js](../../src/core/altitudeContract.js) (`createAltitudeFrame`, `syncAltitudeFrame`, `evalFloorYAtZ`, `evalSmoothFloorYAtZ`, `computePlanarReflectionTransition`, `0-GC`, couverture `100 %` lignes / `92,3 %` branches), `state.prevPlateauY` dans `savePrevState()` (`0 ULP` vérifié sur `campaign.ibr2` & `sector1..3.ibr2`), purge du câblage mort `cloudArgs.plateauY`, et migration des `17` consommateurs graphiques actifs + `2` overlays debug (`shadowDebugger.js`, `giInspector.js`).
+
+| Instant clé S3 (`60 Hz`, `HIGH` Vulkan) | LEGACY (`plateauY` scalaire) | APRÈS PR 2A (`AltitudeFrame` unifié) | Verdict visuel & télémétrie |
+| :--- | :--- | :--- | :--- |
+| **Pré-lèvre (`wfZ = -43,6 m`, `py = 14 m`)** | Horizon Tepui à `14 m`, brume & waterline du pont bas bloquées à `14 m`, arc gorge 2.5D masqué hors arène Boss | Tepuis ancrés bassin (`0 m`), `uWaterAltProfile` & parallax évalués per-pixel/per-instance (`14 m` amont / `0 m` aval) + arc gorge 2.5D `gorgeBackdrop` actif sur tout S3 (`z = -252 m`, `scale 1,32`) | **Progression (+)** — amont cohérent, horizon continu sur tout S3 |
+| **Traversée `7 m` (`f56 → f57`, `7,95 → 6,80 m`)** | Snap `-14 m` sur brume/waterline/reflets, rebake forcé `staticShadows` (`6 → 7`), `1-tick MAE = 16,83` (`% > 16 = 43,30 %`) | **`0` snap `7 m`**, **`0` rebake `staticShadows`** (`6 → 6`), crossfade planaire fluide, `1-tick MAE = 13,29` (`-21,0 %`), `% > 16 = 33,43 %` (`-22,8 %`) | **Progression (+)** — zéro saut binaire |
+| **Bassin bas stabilisé (`wfZ = +36,8 m`, `py = 0 m`)** | Régime plat `0 m` sans arc gorge 2.5D | Régime plat `0 m` avec arc gorge 2.5D persistant dans l'axe du fleuve (glissant vers `z = -148 m / scale 1,0` à l'approche Boss) | **Progression (+)** — continuité paysagère S3 complète |
+
+![Couloir S3 plateau supérieur : arc gorge Tepui 2.5D persistant dès le début du secteur](/images/level-design/pr2a-s3-gorge-corridor.webp)
+_Couloir S3 (`SECTOR 03 // GUIANA AMAZON // PLATEAU`, `1920×1080` Vulkan `HIGH`) : l'imposteur panoramique 2.5D `s3-gorge-backdrop-25d` (`gorge_s3_backdrop.webp`, `28` tris, `0 o` VRAM additionnel) est désormais parenté sur `worldPropsGroup` (`list.gorgeBackdrop`), présent du début du plateau supérieur jusqu'au combat Boss (fondu `hFade 390–470 m`, glissement `z = -252 → -148 m`, `scale = 1,32 → 1,0`)._
+
+![Tri-Part PR 2A Pré-lèvre 14m : LEGACY | APRÈS | DIFF x4](/images/level-design/pr2a-tripart-pre-lip-14m.webp)
+_Pré-lèvre (`wfZ = -43,6 m`, `py = 14 m`, `LEGACY | APRÈS | DIFF ×4`) : le plateau supérieur est strictement identique (noir en diff), tandis que l'arc gorge Tepui 2.5D persistant, la canopée parallax et la brume du bassin bas s'ancrent exactement sur leur altitude réelle (`0 m`)._
+
+![Tri-Part PR 2A Avant seuil 7m (7.95m) : suppression du voile de brume 14m sur le pont bas](/images/level-design/pr2a-tripart-before-snap-7p95m.webp)
+_Frame 56 (`py = 7,95 m`, `LEGACY | APRÈS | DIFF ×4`) : à gauche (Legacy), la brume fluviale reste accrochée à `14 m` sur le tablier du pont ; au centre (PR 2A), la brume reste collée au fleuve (`0 m`) et la forêt parallax ne coule plus en bloc._
+
+![Tri-Part PR 2A Après seuil 7m (6.80m) : zéro snap et zéro rebake d'ombres](/images/level-design/pr2a-tripart-after-snap-6p80m.webp)
+_Frame 57 (`py = 6,80 m`, `+16,67 ms`) : continuité parfaite entre f56 et f57 sans téléportation `-14 m` ni rebake `staticShadows` (`bakes = 6 → 6`)._
+
+![Diff 1-tick PR 2A (f56 7.95m vs f57 6.80m) : seul le mouvement caméra/vaisseau apparaît](/images/level-design/pr2a-after-1tick-7m-diff4x.webp)
+_Comparatif inter-frames `PR 2A f56 (7,95 m) | PR 2A f57 (6,80 m) | DIFF 1-TICK ×4` : `MAE -21,0 %`, `% px Δ > 16 : -22,8 %`, zéro flash de brume sur le pont et zéro chute d'horizon._
+
+![Tri-Part PR 2A Bassin bas 0m : arc gorge 2.5D persistant dans l'axe du fleuve](/images/level-design/pr2a-tripart-lower-basin-0m.webp)
+_Bassin bas stabilisé (`wfZ = +36,8 m`, `py = 0 m`) : panneau `DIFF ×4` noir sur la scène de premier plan, tandis que l'arc gorge Tepui 2.5D apparaît continûment à travers l'arche du fleuve._
 
 ### 6.2 Schéma JSON `schemaVersion: 2` & Coexistence Stricte `v1` (`0 ULP`)
 

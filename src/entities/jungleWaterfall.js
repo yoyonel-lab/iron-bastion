@@ -41,7 +41,7 @@ void main() {
 const WF_F = /* glsl */ `
 uniform float uTime, uWaterfallFxReady, uHorizonDissolveDisable;
 uniform sampler2D uWaterfallFxMap;
-uniform vec4 uRiverMistParams, uRiverMistFade;
+uniform vec4 uRiverMistParams, uRiverMistFade, uRiverMistAltProfile;
 uniform vec3 uRiverMistColor, uFogColor;
 uniform vec2 uFogRange;
 varying vec2 vUv;
@@ -99,7 +99,8 @@ void main() {
   } else {
     col = mix(col, uFogColor, smoothstep(uFogRange.x, uFogRange.y, vDist) * 0.55);
     if (uRiverMistParams.x > 0.001) {
-      float rmH = exp(-max(0.0, vWPos.y - uRiverMistParams.y) / max(uRiverMistParams.z, 0.25));
+      float rmWY = mix(uRiverMistAltProfile.y, uRiverMistAltProfile.x, smoothstep(uRiverMistAltProfile.z - uRiverMistAltProfile.w, uRiverMistAltProfile.z, vWPos.z));
+      float rmH = exp(-max(0.0, vWPos.y - rmWY) / max(uRiverMistParams.z, 0.25));
       float rmD = smoothstep(uRiverMistParams.w, uRiverMistFade.x, vDist);
       col = mix(col, uRiverMistColor, clamp(uRiverMistParams.x * rmH * rmD * 0.55, 0.0, 0.55));
     }
@@ -184,7 +185,7 @@ void main() {
 const GORGE_F = /* glsl */ `
 uniform float uGorgeReady, uHorizonDissolveDisable;
 uniform sampler2D uGorgeMap;
-uniform vec4 uRiverMistParams, uRiverMistFade;
+uniform vec4 uRiverMistParams, uRiverMistFade, uRiverMistAltProfile;
 uniform vec3 uRiverMistColor, uFogColor;
 uniform vec2 uFogRange;
 varying vec2 vUv;
@@ -196,7 +197,7 @@ void main() {
   if (uGorgeReady < 0.5) discard;
   vec4 tex = texture2D(uGorgeMap, vUv);
   float edgeX = smoothstep(0.0, 0.06, vUv.x) * (1.0 - smoothstep(0.94, 1.0, vUv.x));
-  float hFade = ${hFadeGlsl(320, 410)};
+  float hFade = ${hFadeGlsl(390, 470)};
   float alpha = tex.a * edgeX * hFade;
   if (alpha < 0.03) discard;
   vec3 col = tex.rgb;
@@ -205,7 +206,8 @@ void main() {
   } else {
     col = mix(col, uFogColor, smoothstep(uFogRange.x, uFogRange.y, vDist) * 0.30);
     if (uRiverMistParams.x > 0.001) {
-      float rmH = exp(-max(0.0, vWPos.y - uRiverMistParams.y) / max(uRiverMistParams.z * 2.2, 1.0));
+      float rmWY = mix(uRiverMistAltProfile.y, uRiverMistAltProfile.x, smoothstep(uRiverMistAltProfile.z - uRiverMistAltProfile.w, uRiverMistAltProfile.z, vWPos.z));
+      float rmH = exp(-max(0.0, vWPos.y - rmWY) / max(uRiverMistParams.z * 2.2, 1.0));
       float rmD = smoothstep(uRiverMistParams.w, uRiverMistFade.x, vDist);
       col = mix(col, uRiverMistColor, clamp(uRiverMistParams.x * rmH * rmD * 0.42, 0.0, 0.42));
     }
@@ -231,6 +233,7 @@ export const createWaterfallMaterial = () =>
       uRiverMistParams: SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams,
       uRiverMistFade: SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade,
       uRiverMistColor: SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor,
+      uRiverMistAltProfile: SHARED_RIVER_MIST_UNIFORMS.uRiverMistAltProfile,
       uFogColor: { value: new THREE.Color(0x9ec8bc) },
       uFogRange: { value: new THREE.Vector2(95.0, 315.0) },
     }),
@@ -626,8 +629,9 @@ export function createGorgeBackdropMesh() {
       uRiverMistParams: SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams,
       uRiverMistFade: SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade,
       uRiverMistColor: SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor,
+      uRiverMistAltProfile: SHARED_RIVER_MIST_UNIFORMS.uRiverMistAltProfile,
       uFogColor: { value: new THREE.Color(0x9ec8bc) },
-      uFogRange: { value: new THREE.Vector2(145.0, 365.0) },
+      uFogRange: { value: new THREE.Vector2(145.0, 420.0) },
     }),
     's3-gorge-backdrop-v1',
     { transparent: true, depthWrite: false, side: THREE.DoubleSide }
