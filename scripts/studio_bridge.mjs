@@ -83,33 +83,10 @@ function resolveBlenderLauncher() {
   }
 }
 
-const WORKBENCH_BLENDER_BOOT_PY = [
-  'import os, sys, bpy',
-  "root = os.environ['IB_ROOT']",
-  "sys.path.insert(0, os.path.join(root, 'blender'))",
-  'import iron_bastion_studio',
-  "if not hasattr(bpy.types.Scene, 'ib_asset_auto_push_on_save'):",
-  "  if hasattr(bpy.types.Scene, 'ib_asset_entity_id'):",
-  '    try: iron_bastion_studio.unregister()',
-  '    except Exception: pass',
-  '  iron_bastion_studio.register()',
-  's = bpy.context.scene',
-  's.ib_asset_repo_root = root',
-  "eid = os.environ.get('IB_STUDIO_ENTITY') or s.get('ib_entity_id')",
-  'if eid and eid in iron_bastion_studio.ops_assets.ENTITY_REGISTRY: s.ib_asset_entity_id = eid',
-  'iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context)',
-  'iron_bastion_studio.maybe_auto_connect(force=True)',
-  'for scr in bpy.data.screens:',
-  '  for area in scr.areas:',
-  "    if area.type == 'VIEW_3D':",
-  '      area.spaces.active.show_region_ui = True',
-  '      for reg in area.regions:',
-  "        if reg.type == 'UI': reg.active_panel_category = 'Iron Bastion'",
-].join('\n');
-
 function defaultSpawnBlender({ absBlendPath, entityId, repoRoot, host, port, token }) {
   const launcher = resolveBlenderLauncher();
-  const args = [...launcher.prefixArgs, absBlendPath, '--python-expr', WORKBENCH_BLENDER_BOOT_PY];
+  const bootPy = path.join(repoRoot, 'scripts/blender/studio_boot.py');
+  const args = [...launcher.prefixArgs, absBlendPath, '--python', bootPy];
   const child = spawn(launcher.cmd, args, {
     cwd: repoRoot,
     detached: false,
@@ -117,6 +94,7 @@ function defaultSpawnBlender({ absBlendPath, entityId, repoRoot, host, port, tok
     env: {
       ...process.env,
       IB_ROOT: repoRoot,
+      IRON_BASTION_REPO_ROOT: repoRoot,
       IB_STUDIO_AUTO_CONNECT: '1',
       IB_STUDIO_WORKBENCH: '1',
       IB_STUDIO_HOST: host,

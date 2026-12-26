@@ -1,0 +1,109 @@
+"""Bootstrap Iron Bastion Studio addon from current repo/worktree `$IB_ROOT`.
+
+Always unloads any stale installed Blender extension copy (`bl_ext.user_default.iron_bastion_studio`
+or older `iron_bastion_studio`) before registering `$IB_ROOT/blender/iron_bastion_studio`, wires
+both `ib_asset_repo_root` and `ib_level_repo_root`, syncs the Asset Library, connects Live-Sync,
+and optionally opens a biome (`IB_AUTO_BIOME=ocean|canyon|amazon`) framed on `IB_Labo_Cam`.
+"""
+
+import contextlib
+import os
+import sys
+
+import bpy
+
+
+def _unload_stale_addon():
+    for mod_name in list(sys.modules):
+        is_root = mod_name in ("iron_bastion_studio", "bl_ext.user_default.iron_bastion_studio")
+        is_sub = mod_name.startswith(("iron_bastion_studio.", "bl_ext.user_default.iron_bastion_studio."))
+        if not (is_root or is_sub):
+            continue
+        mod = sys.modules.get(mod_name)
+        if is_root and hasattr(mod, "unregister"):
+            with contextlib.suppress(RuntimeError, AttributeError, ValueError, TypeError):
+                mod.unregister()
+        sys.modules.pop(mod_name, None)
+
+
+def _sync_asset_library(root):
+    fp = bpy.context.preferences.filepaths
+    lib_dir = os.path.join(root, "assets-src", "blender")
+    lib = next((item for item in fp.asset_libraries if item.name == "Iron Bastion"), None)
+    if lib is None:
+        fp.asset_libraries.new(name="Iron Bastion", directory=lib_dir)
+    else:
+        lib.path = lib_dir
+
+
+def _schedule_auto_biome(root, biome_key):
+    def _apply():
+        import iron_bastion_studio
+
+        scene = bpy.context.scene
+        for obj in list(bpy.data.objects):
+            if obj.name in ("Cube", "Light", "Camera"):
+                bpy.data.objects.remove(obj, do_unlink=True)
+        scene.ib_asset_repo_root = root
+        if hasattr(scene, "ib_level_repo_root"):
+            scene.ib_level_repo_root = root
+        scene.ib_biome_key = biome_key
+        scene.ib_biome_labo_stage = True
+        iron_bastion_studio.ops_biome.load_biome_json_into_scene(scene, biome_key, root)
+        iron_bastion_studio.biome_preview_stage.ensure_labo_camera(scene, activate_viewport=True)
+        for win in getattr(bpy.context.window_manager, "windows", ()):
+            for area in win.screen.areas:
+                if area.type != "VIEW_3D":
+                    continue
+                area.spaces.active.show_region_ui = True
+                win_reg = next((r for r in area.regions if r.type == "WINDOW"), None)
+                if win_reg is not None:
+                    with (
+                        contextlib.suppress(RuntimeError),
+                        bpy.context.temp_override(window=win, area=area, region=win_reg),
+                    ):
+                        bpy.ops.view3d.view_center_camera()
+                area.tag_redraw()
+        return None
+
+    bpy.app.timers.register(_apply, first_interval=0.2)
+
+
+def main():
+    """Register current repo's Iron Bastion Studio addon and configure scene/UI."""
+    root = os.environ.get("IB_ROOT", "").strip() or os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..")
+    )
+    os.environ["IB_ROOT"] = root
+    os.environ["IRON_BASTION_REPO_ROOT"] = root
+
+    _unload_stale_addon()
+    blender_dir = os.path.join(root, "blender")
+    if blender_dir not in sys.path:
+        sys.path.insert(0, blender_dir)
+
+    import iron_bastion_studio
+
+    iron_bastion_studio.register()
+
+    scene = bpy.context.scene
+    scene.ib_asset_repo_root = root
+    if hasattr(scene, "ib_level_repo_root"):
+        scene.ib_level_repo_root = root
+
+    eid = os.environ.get("IB_STUDIO_ENTITY") or scene.get("ib_entity_id")
+    if eid and hasattr(scene, "ib_asset_entity_id"):
+        with contextlib.suppress(TypeError, ValueError):
+            scene.ib_asset_entity_id = eid
+
+    _sync_asset_library(root)
+    iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context)
+    iron_bastion_studio.maybe_auto_connect(force=True)
+
+    auto_biome = os.environ.get("IB_AUTO_BIOME", "").strip().lower()
+    if auto_biome in ("ocean", "canyon", "amazon"):
+        _schedule_auto_biome(root, auto_biome)
+
+
+if __name__ == "__main__":
+    main()
