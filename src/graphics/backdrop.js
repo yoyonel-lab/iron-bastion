@@ -340,7 +340,7 @@ function buildVistaRing(idx, radius = DEFAULT_VISTA_RING_RADIUS_M) {
   return mesh;
 }
 
-function syncSingleRing(ring, weight, yOffset) {
+function syncSingleRing(ring, weight, yOffset, yaw = 0) {
   ring.visible = weight > 0.01;
   if (!ring.visible) return;
   const needBlend = weight < 0.99;
@@ -350,8 +350,9 @@ function syncSingleRing(ring, weight, yOffset) {
     ring.material.needsUpdate = true;
   }
   ring.material.opacity = weight;
-  if (ring.position.y !== yOffset) {
+  if (ring.position.y !== yOffset || ring.rotation.y !== yaw) {
     ring.position.y = yOffset;
+    ring.rotation.y = yaw;
     ring.updateMatrix();
   }
 }
@@ -390,11 +391,11 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
     rings,
     hydrateRing,
     hydrateRings,
-    update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, customBackdrop = null) {
+    update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, customBackdrop = null, headingYaw = 0) {
       if (customBackdrop?.panoUrl) {
-        syncSingleRing(oceanRing, 0, 0);
-        if (rings[1]) syncSingleRing(rings[1], 0, 0);
-        if (rings[2]) syncSingleRing(rings[2], 0, 0);
+        syncSingleRing(oceanRing, 0, 0, headingYaw);
+        if (rings[1]) syncSingleRing(rings[1], 0, 0, headingYaw);
+        if (rings[2]) syncSingleRing(rings[2], 0, 0, headingYaw);
         return;
       }
       const c = clamp(canyonMix, 0, 1);
@@ -402,11 +403,12 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
       if (c > 0 && !rings[1]) hydrateRing(1);
       if (j > 0 && !rings[2]) hydrateRing(2);
       const frame = resolveAltitudeFrame(altitudeOrY);
-      syncSingleRing(oceanRing, (1 - c) * (1 - j), 0);
-      if (rings[1]) syncSingleRing(rings[1], c * (1 - j), 0);
+      const yaw = headingYaw || frame.headingYaw || 0;
+      syncSingleRing(oceanRing, (1 - c) * (1 - j), 0, yaw);
+      if (rings[1]) syncSingleRing(rings[1], c * (1 - j), 0, yaw);
       // World-anchored horizon: distant 368m Tepuis stay fixed on the Guiana basin floor (`lowerFloorY`),
       // eliminating vertical horizon sliding during the S3 waterfall plunge.
-      if (rings[2]) syncSingleRing(rings[2], j, frame.lowerFloorY);
+      if (rings[2]) syncSingleRing(rings[2], j, frame.lowerFloorY, yaw);
     },
   };
 }

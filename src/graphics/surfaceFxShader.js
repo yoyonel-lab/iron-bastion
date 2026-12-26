@@ -64,7 +64,8 @@ function syncAltitudeProfileUniform(frame) {
  */
 export function syncWaterlineUniforms(altitudeOrY = 0) {
   const frame = resolveAltitudeFrame(altitudeOrY);
-  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x = frame.renderFloorY;
+  const waterY = frame.waterFloorY ?? frame.renderFloorY;
+  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x = waterY;
   syncAltitudeProfileUniform(frame);
 }
 
@@ -78,12 +79,13 @@ export function syncWaterlineUniforms(altitudeOrY = 0) {
  */
 export function syncRiverMistUniforms(jungleMix = 0, altitudeOrY = 0, customMist = null) {
   const frame = resolveAltitudeFrame(altitudeOrY);
+  const waterY = frame.waterFloorY ?? frame.renderFloorY;
   syncAltitudeProfileUniform(frame);
   if (customMist) {
     const dens = Math.max(0, Math.min(1, Number(customMist.density) || 0));
     SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
       dens,
-      frame.renderFloorY,
+      waterY,
       Number(customMist.heightM) || 4.4,
       Number(customMist.nearM) || 30.0
     );
@@ -93,7 +95,7 @@ export function syncRiverMistUniforms(jungleMix = 0, altitudeOrY = 0, customMist
     return;
   }
   const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
-  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(j > 0.001 ? j * 0.56 : 0.0, frame.renderFloorY, 4.4, 30.0);
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(j > 0.001 ? j * 0.56 : 0.0, waterY, 4.4, 30.0);
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = 165.0;
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(0xd4e6d8);
 }

@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
+import { resolveAltitudeFrame, resolveWaterFloorY } from '../core/altitudeContract.js';
 import { resolveSunMode } from '../core/settingsSpecs.js';
 import { getActiveLandWaterLut, isOverWater } from '../core/waterSurface.js';
 import { resolveCloudMode } from '../core/cloudBudgets.js';
@@ -637,12 +638,27 @@ export function createEnvironment(
     }
 
     const { effC, effJ, customSpec } = lastApplied;
-    vistaBackdrop.update(effC, effJ, altitudeOrY, customSpec?.backdrop || null);
+    const waterFloorY = resolveWaterFloorY(altitudeOrY);
+    const headingYaw = resolveAltitudeFrame(altitudeOrY).headingYaw || 0;
+    if (skyDome.rotation.y !== headingYaw) {
+      skyDome.rotation.y = headingYaw;
+      skyDome.updateMatrix();
+      if (!customSpec) {
+        const cy = Math.cos(headingYaw);
+        const sy = Math.sin(headingYaw);
+        sunLight.position.set(
+          (SUN_DIR.x * cy + SUN_DIR.z * sy) * 140,
+          SUN_DIR.y * 140,
+          (-SUN_DIR.x * sy + SUN_DIR.z * cy) * 140
+        );
+      }
+    }
+    vistaBackdrop.update(effC, effJ, waterFloorY, customSpec?.backdrop || null, headingYaw);
     syncWaterlineUniforms(altitudeOrY);
     if (customSpec) syncRiverMistUniforms(0, altitudeOrY, customSpec.water.mist);
     else syncRiverMistUniforms(jungleMix, altitudeOrY);
-    parallaxCurtains.update(effC, effJ, altitudeOrY, activePhase, scene.fog);
-    jungleWildlife.update(effJ, altitudeOrY, activePhase);
+    parallaxCurtains.update(effC, effJ, waterFloorY, activePhase, scene.fog);
+    jungleWildlife.update(effJ, waterFloorY, activePhase);
     syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog, effC, effJ);
   }
 

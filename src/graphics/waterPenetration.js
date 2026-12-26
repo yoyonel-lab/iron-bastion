@@ -513,7 +513,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       : { shipVisible: true, simFrozen: false, ended: false };
     const simDt = caps.simFrozen ? 0 : Math.min(Math.max(dt, 0), 0.05);
     const frame = resolveAltitudeFrame(altitudeFrame || state);
-    const waterY = frame.renderFloorY;
+    const waterY = frame.waterFloorY ?? frame.renderFloorY;
     const bMix = state.biomeMix || 0;
     const jMix = state.jungleMix || 0;
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);

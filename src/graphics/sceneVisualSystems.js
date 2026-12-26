@@ -1,7 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
-import { resolveRenderFloorY } from '../core/altitudeContract.js';
+import { resolveWaterFloorY } from '../core/altitudeContract.js';
 import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
@@ -193,7 +193,7 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
   ];
   const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
   for (const s of list) {
-    if (s.approachCleared) continue;
+    if (s.approachCleared || s.v2Culled) continue;
     const inExt =
       (phase === 1 || scrolling) &&
       s.kind !== 'waterfall' &&
@@ -201,6 +201,11 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
       s.currPos.z < maxZ;
     if (!s.mesh.visible && !inExt) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
+    if (s._v2RailInit) {
+      const pYaw = s.prevRailYaw ?? s.currRailYaw ?? 0;
+      const dYaw = (s.currRailYaw ?? 0) - pYaw;
+      s.mesh.rotation.y = (s.railBaseRotY || 0) + pYaw + Math.atan2(Math.sin(dYaw), Math.cos(dYaw)) * alpha;
+    }
     animateSceneryProp(s, t, arenas, dt, frozen, wCtx);
   }
   const bd = list.bossBackdrop;
@@ -383,18 +388,21 @@ function syncCameraFocal(cam, nextFocal) {
   if (cam.userData) Object.assign(cam.userData, { _appliedFocal: nextFocal, _appliedAspect: cam.aspect });
 }
 
+function interpolateApproachBoss(b, on, alpha) {
+  if (!b?.root || !on || !b.root.visible || b.currRootZ === undefined) return;
+  b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
+  b.root.userData._anchoredInterpApplied = true;
+}
+
 function syncBossesAndPyro(state, renderFloorY, alpha, t, dt, frozen, arenas, boss, canyonBoss, boaBoss) {
   const anc = Boolean(state.bossApproachActive);
-  for (const [b, on] of [
-    [boss, anc && state.level === 1],
-    [canyonBoss, anc && state.level === 2],
-  ]) {
-    if (b?.root && on && b.root.visible && b.currRootZ !== undefined) {
-      b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
-      b.root.userData._anchoredInterpApplied = true;
-    }
-  }
-  const rev = !state.debugBossIngressOff && state.fsm?.current === GAME_STATE.BOSS_REVEAL && state.level === 3;
+  const lvl = state.level;
+  interpolateApproachBoss(boss, anc && (lvl === 1 || lvl >= 4), alpha);
+  interpolateApproachBoss(canyonBoss, anc && (lvl === 2 || lvl >= 4), alpha);
+  const rev =
+    !state.debugBossIngressOff &&
+    state.fsm?.current === GAME_STATE.BOSS_REVEAL &&
+    (lvl === 3 || (lvl >= 4 && Boolean(boaBoss?.root?.visible)));
   syncSingleBossIngress(boaBoss, 'boa', rev, state.bossRevealT ?? 1);
   if (!frozen && dt > 0) arenas.stepPyroContinuous?.(dt, state.worldSpeed ?? 0, renderFloorY);
   if (!arenas?.pushPyroFlame) return;
@@ -442,16 +450,16 @@ export function applyInterpolatedTransforms(a) {
     swellTime: SHARED_WATER_UNIFORMS.uSwellTime.value || liveTime,
     swellHeight: SHARED_WATER_UNIFORMS.uSwellHeight.value,
   });
-  const renderFloorY = resolveRenderFloorY(a.altitudeFrame || state, alpha);
+  const waterFloorY = resolveWaterFloorY(a.altitudeFrame || state, alpha);
   updateSceneryVisuals(activeScenery, alpha, liveTime, rCam, state, arenas, dt, frozen, _waterCtx);
-  syncBossesAndPyro(state, renderFloorY, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
+  syncBossesAndPyro(state, waterFloorY, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
   interpolateArenas(
     arenas,
     alpha,
     liveTime,
     arwing?.shipRoot?.position || null,
     rCam,
-    renderFloorY,
+    waterFloorY,
     a.preset ?? null,
     a.smokeBrightness ?? null,
     a.smokeOpacity ?? null,

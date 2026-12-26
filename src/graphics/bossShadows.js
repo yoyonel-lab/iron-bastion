@@ -384,11 +384,11 @@ export function createBossShadowPass({
   }
   function prepareActive({ level, boss, canyonBoss, boaBoss, plateauY }) {
     ironSlot.mesh.visible = goliathSlot.mesh.visible = boaInst.visible = false;
-    if (level === 1 && boss?.root?.visible && boss?.carrierHull)
+    if ((level === 1 || level >= 4) && boss?.root?.visible && boss?.carrierHull)
       return prepareRigid(ironSlot, boss, 'carrierHull', 25, 1, plateauY);
-    if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig)
+    if ((level === 2 || level >= 4) && canyonBoss?.root?.visible && canyonBoss?.hullRig)
       return prepareRigid(goliathSlot, canyonBoss, 'hullRig', 12, 2, plateauY);
-    if (level === 3 && boaBoss?.root?.visible) {
+    if ((level === 3 || level >= 4) && boaBoss?.root?.visible) {
       const b = updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY);
       const fade = b.count > 0 ? computeBossHorizonFade(b.minWorldZ) : 0;
       if (fade <= 0.005) return null;
@@ -410,9 +410,11 @@ export function createBossShadowPass({
     const ok =
       enabled &&
       mapSize > 0 &&
-      ((level === 1 && boss?.root?.visible && boss?.carrierHull) ||
-        (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) ||
-        (level === 3 && boaBoss?.root?.visible));
+      Boolean(
+        ((level === 1 || level >= 4) && boss?.root?.visible && boss?.carrierHull) ||
+        ((level === 2 || level >= 4) && canyonBoss?.root?.visible && canyonBoss?.hullRig) ||
+        ((level === 3 || level >= 4) && boaBoss?.root?.visible)
+      );
     if (!ok) return idleOrDeactivate(cfg.preserveHeroFocus);
     const rt = ensureTarget(mapSize);
     if (!rt) return deactivate();
