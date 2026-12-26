@@ -2,6 +2,16 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.45.2] - 2026-12-26
+
+### Refactoring
+
+- **ci**: eliminate remaining 61 blind sleeps in Lot 4 (runtime, PHP, Rust, benches) + fix X11 close race (#261) (`2efbbb7`)
+
+### Other Changes
+
+- **agents**: add zero-code project planning skill and GEMINI guardrail (`3f4860d`)
+- **release**: sync coherence-history.bin through v0.45.1 and include it in release git-add hint (`d28f9be`)
 ## [0.45.1] - 2026-12-25
 
 ### Refactoring
