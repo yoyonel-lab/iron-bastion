@@ -12,6 +12,9 @@ const DL = [
   [0.26, 0.46, 0.14],
   [0.18, 0.14, 0.08],
 ];
+const DLG = { sunIntensity: 2.4, hemiIntensity: 0.55, fogNear: 95, fogFar: 315, sunDir: null };
+const DM = { color: 0xd4e6d8, heightM: 4.4, nearM: 30, farM: 165 };
+const DGI = { skyGain: 1, groundGain: 1, sunGain: 1, bounceGain: 1 };
 const ub = (a) => ({
   zenith: a.slice(0, 3),
   mid: a.slice(3, 6),
@@ -26,48 +29,45 @@ const up = ([index, key, name, l, s, c, w, px, surfacePalette, ex]) => {
   const o = w[12],
     f = w[13] || DF,
     lw = w[15],
-    lc = lw[2] || DL,
-    xm = x.m,
-    xg = x.gi;
+    lc = lw[2] || DL;
   return {
     index,
     key,
     name,
-    lighting: {
-      fog: l[0],
-      sun: l[1],
-      hemiSky: l[2],
-      hemiGround: l[3],
-      pmremGround: l[4],
-      sunIntensity: x.si ?? 2.4,
-      hemiIntensity: x.hi ?? 0.55,
-      fogNear: x.fn ?? 95,
-      fogFar: x.ff ?? 315,
-      sunDir: x.sd || null,
-    },
-    sky: {
-      pano: ub(s[0]),
-      proc: ub(s[1]),
-      nadir: s[2],
-      sunTint: s[3],
-      coronaTint: s[4],
-      horizonStripIndex: s[5],
-      horizonPanoUrl: x.hp || null,
-    },
-    clouds: {
-      procLow: c[0],
-      procHigh: c[1],
-      procThresh: c[2],
-      panoShadow: c[3],
-      panoMid: c[4],
-      panoLit: c[5],
-      panoSilver: c[6],
-      panoHorizon: c[7],
-      cirrusAlpha: c[8],
-      cirrusTint: c[9],
-      shadowAltitude: c[10],
-      panoUrl: x.cp || null,
-    },
+    lighting: Object.assign(
+      { fog: l[0], sun: l[1], hemiSky: l[2], hemiGround: l[3], pmremGround: l[4] },
+      DLG,
+      x.l
+    ),
+    sky: Object.assign(
+      {
+        pano: ub(s[0]),
+        proc: ub(s[1]),
+        nadir: s[2],
+        sunTint: s[3],
+        coronaTint: s[4],
+        horizonStripIndex: s[5],
+        horizonPanoUrl: null,
+      },
+      x.s
+    ),
+    clouds: Object.assign(
+      {
+        procLow: c[0],
+        procHigh: c[1],
+        procThresh: c[2],
+        panoShadow: c[3],
+        panoMid: c[4],
+        panoLit: c[5],
+        panoSilver: c[6],
+        panoHorizon: c[7],
+        cirrusAlpha: c[8],
+        cirrusTint: c[9],
+        shadowAltitude: c[10],
+        panoUrl: null,
+      },
+      x.c
+    ),
     water: {
       baseColor: w[0],
       riverTint: w[1],
@@ -83,24 +83,21 @@ const up = ([index, key, name, l, s, c, w, px, surfacePalette, ex]) => {
       reflTint: w[11],
       optics: { ior: o[0], f0: o[1], roughness: o[2], coherence: o[3], distort: o[4], blurTexels: o[5] },
       foam: { threshold: f[0], plumeTint: f[1], plumeMix: f[2], darkTint: f[3], litTint: f[4], laceTint: f[5] },
-      mist: {
-        density: w[14],
-        color: xm ? xm[0] : 0xd4e6d8,
-        heightM: xm ? xm[1] : 4.4,
-        nearM: xm ? xm[2] : 30,
-        farM: xm ? xm[3] : 165,
-      },
-      landWater: {
-        mode: lw[0] || 'open',
-        river: lw[1] || null,
-        lut: x.lut || null,
-        landDeep: lc[0],
-        landMid: lc[1],
-        landBank: lc[2],
-        landSoil: lc[3],
-      },
+      mist: Object.assign({ density: w[14] }, DM, x.m),
+      landWater: Object.assign(
+        {
+          mode: lw[0] || 'open',
+          river: lw[1] || null,
+          lut: null,
+          landDeep: lc[0],
+          landMid: lc[1],
+          landBank: lc[2],
+          landSoil: lc[3],
+        },
+        x.lw
+      ),
     },
-    backdrop: { stripIndex: s[5], panoUrl: x.bp || null, vistaRingIndex: s[5] },
+    backdrop: Object.assign({ stripIndex: s[5], panoUrl: null, vistaRingIndex: s[5] }, x.bd),
     parallax: px
       ? {
           enabled: true,
@@ -115,9 +112,7 @@ const up = ([index, key, name, l, s, c, w, px, surfacePalette, ex]) => {
           backWallTopCol: px[8],
         }
       : { enabled: false, sector: 0 },
-    gi: xg
-      ? { skyGain: xg[0], groundGain: xg[1], sunGain: xg[2], bounceGain: xg[3] }
-      : { skyGain: 1, groundGain: 1, sunGain: 1, bounceGain: 1 },
+    gi: Object.assign({}, DGI, x.gi),
     surfacePalette,
   };
 };
