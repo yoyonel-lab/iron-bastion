@@ -5,7 +5,7 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
-from . import blender_compat, ops_assets, ops_biome, ops_hitboxes, ops_level, ops_materials
+from . import blender_compat, ops_assets, ops_biome, ops_fx, ops_hitboxes, ops_level, ops_materials
 from .live_client import StudioLiveClient
 
 _live_client = None
@@ -212,6 +212,25 @@ def _handle_open_entity_msg(client, msg, payload):
         )
 
 
+_fx_game_connected = False
+
+
+def _sync_fx_game_flag(scene, connected, status_on_drop=None):
+    global _fx_game_connected
+    prev = _fx_game_connected
+    _fx_game_connected = bool(connected)
+    if scene and hasattr(scene, "ib_fx_game_connected"):
+        scene.ib_fx_game_connected = _fx_game_connected
+        if _fx_game_connected and scene.ib_fx_status in (
+            "FX Studio pret",
+            "Ouverture navigateur WebGL2...",
+            "Jeu WebGL2 deconnecte",
+        ):
+            scene.ib_fx_status = "Jeu WebGL2 LIVE"
+        elif prev and not _fx_game_connected and status_on_drop:
+            scene.ib_fx_status = status_on_drop
+
+
 def _timer_pump():
     global _last_pushed_pose, _last_timer_error
     interval = 0.033
@@ -224,10 +243,22 @@ def _timer_pump():
             maybe_auto_connect()
 
         client = get_client()
-        if client.is_connected():
+        if not client.is_connected():
+            _sync_fx_game_flag(scene, False)
+        else:
+            if scene and hasattr(scene, "ib_fx_game_connected"):
+                scene.ib_fx_game_connected = _fx_game_connected
             for msg in client.poll_incoming():
                 m_type = msg.get("type")
                 payload = msg.get("payload") or {}
+                if m_type == "ack" and isinstance(payload.get("peers"), dict):
+                    try:
+                        has_game = int(payload["peers"].get("game", 0) or 0) > 0
+                    except (TypeError, ValueError):
+                        has_game = False
+                    _sync_fx_game_flag(scene, has_game, status_on_drop="Jeu WebGL2 deconnecte")
+                if msg.get("role") == "game":
+                    _sync_fx_game_flag(scene, True)
                 if m_type == "studio.open_entity" and msg.get("role") != "blender":
                     _handle_open_entity_msg(client, msg, payload)
                     scene = getattr(bpy.context, "scene", None)
@@ -249,6 +280,18 @@ def _timer_pump():
                     scene.ib_biome_status = (
                         f"Live Biome OK ({payload.get('biomeKey', '?')} {payload.get('applyMs', '—')}ms)"
                     )
+                elif m_type == "ack" and str(payload.get("action", "")).startswith("fx.") and scene:
+                    act = payload.get("action")
+                    if act == "fx.patch":
+                        scene.ib_fx_status = f"FX OK ({payload.get('applyMs', '—')}ms)"
+                    elif act == "fx.reset":
+                        scene.ib_fx_status = f"Reset FX OK ({payload.get('applyMs', '—')}ms)"
+                    elif act == "fx.trigger":
+                        scene.ib_fx_status = f"Sandbox OK: {payload.get('effect', '?')} ({payload.get('timeScale', 1.0)}x)"
+                    elif act == "fx.timeScale":
+                        scene.ib_fx_status = f"Ralenti OK ({payload.get('timeScale', 1.0)}x)"
+                    elif act == "fx.fxaaSplit":
+                        scene.ib_fx_status = f"FXAA {payload.get('fxaaMode', 'on').upper()} OK"
                 elif m_type == "ack" and payload.get("action") == "material.patch" and scene:
                     scene.ib_mat_status = (
                         f"Live Mat OK ({payload.get('livery') or payload.get('updated', 1)})"
@@ -279,6 +322,8 @@ def _timer_pump():
                         scene.ib_mat_status = f"Live Error: {detail}"
                     elif code.startswith("biome_"):
                         scene.ib_biome_status = f"Live Error: {detail}"
+                    elif code.startswith("fx_"):
+                        scene.ib_fx_status = f"Live Error: {detail}"
             if scene:
                 ops_biome.sync_sun_lamp_live(scene, client)
             if scene and getattr(scene, "ib_auto_sync_camera", False):
@@ -324,6 +369,8 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_biome.CLASSES:
         bpy.utils.register_class(cls)
+    for cls in ops_fx.CLASSES:
+        bpy.utils.register_class(cls)
     env_host, env_port, _ = _env_bridge_config()
     bpy.types.Scene.ib_bridge_host = StringProperty(default=env_host, name="Host")
     bpy.types.Scene.ib_bridge_port = IntProperty(default=env_port, min=1024, max=65535, name="Port")
@@ -334,14 +381,16 @@ def register():
     ops_hitboxes.register_props()
     ops_level.register_props()
     ops_biome.register_props()
+    ops_fx.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1, persistent=True)
 
 
 def unregister():
-    global _last_timer_error, _auto_connect_attempted
+    global _last_timer_error, _auto_connect_attempted, _fx_game_connected
     _last_timer_error = None
     _auto_connect_attempted = False
+    _fx_game_connected = False
     if bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.unregister(_timer_pump)
     global _live_client, _last_pushed_pose
@@ -349,6 +398,10 @@ def unregister():
         _live_client.disconnect()
         _live_client = None
     _last_pushed_pose = None
+    ops_fx.unregister_props()
+    for cls in reversed(ops_fx.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
     ops_biome.unregister_props()
     for cls in reversed(ops_biome.CLASSES):
         if getattr(cls, "is_registered", False):

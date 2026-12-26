@@ -69,6 +69,47 @@ def _schedule_auto_biome(root, biome_key):
     bpy.app.timers.register(_apply, first_interval=0.2)
 
 
+def _schedule_auto_fx(root):
+    def _apply():
+        import iron_bastion_studio
+
+        scene = getattr(bpy.context, "scene", None)
+        if scene is None:
+            return None
+        scene.ib_asset_repo_root = root
+        if hasattr(scene, "ib_level_repo_root"):
+            scene.ib_level_repo_root = root
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.ops_fx.load_vfx_into_scene(scene, root, profile_key="canonical")
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context)
+        for win in getattr(bpy.context.window_manager, "windows", ()):
+            screen = getattr(win, "screen", None)
+            if screen is None:
+                continue
+            for area in screen.areas:
+                if area.type != "VIEW_3D":
+                    continue
+                active_space = getattr(area.spaces, "active", None)
+                if active_space is not None:
+                    active_space.show_region_ui = True
+                for reg in area.regions:
+                    if reg.type == "UI":
+                        with contextlib.suppress(AttributeError, RuntimeError):
+                            reg.active_panel_category = "IB FX"
+                win_reg = next((r for r in area.regions if r.type == "WINDOW"), None)
+                if win_reg is not None:
+                    with (
+                        contextlib.suppress(RuntimeError),
+                        bpy.context.temp_override(window=win, area=area, region=win_reg),
+                    ):
+                        bpy.ops.view3d.view_all(center=False)
+                area.tag_redraw()
+        return None
+
+    bpy.app.timers.register(_apply, first_interval=0.2)
+
+
 def main():
     """Register current repo's Iron Bastion Studio addon and configure scene/UI."""
     root = os.environ.get("IB_ROOT", "").strip() or os.path.abspath(
@@ -103,6 +144,8 @@ def main():
     auto_biome = os.environ.get("IB_AUTO_BIOME", "").strip().lower()
     if auto_biome in ("ocean", "canyon", "amazon"):
         _schedule_auto_biome(root, auto_biome)
+    elif os.environ.get("IB_AUTO_FX", "").strip() == "1":
+        _schedule_auto_fx(root)
 
 
 if __name__ == "__main__":

@@ -290,6 +290,7 @@ export function createReplayController(cfg) {
     });
     if (sessionFsm) sessionFsm.dispatch(c.attract ? SESSION_EVENT.START_ATTRACT : SESSION_EVENT.START_REPLAY);
     else syncLegacySessionFlags(state, { attractMode: c.attract });
+    state.fxTs = undefined;
     installDeterministicRng(state, data.seed ?? DEFAULT_REPLAY_SEED);
     (startMissionImpl || sim.startMission)({ startLevel: data.startLevel || 1 });
     clearOverrides();

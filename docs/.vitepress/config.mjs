@@ -140,6 +140,7 @@ export default withMermaid(
             { text: 'Blender 5.3.0 Studio (Authoring 3D)', link: '/how-to/blender-studio-authoring-3d' },
             { text: 'Blender 5.3.0 Studio (Level Editor S1–S4+)', link: '/how-to/blender-studio-level-editor' },
             { text: 'Blender 5.3.0 Studio (Biomes & Environnements)', link: '/how-to/blender-studio-biome-editor' },
+            { text: 'Blender 5.3.0 Studio (FX & Post-FX Studio)', link: '/how-to/blender-studio-fx-postfx' },
           ],
         },
         {

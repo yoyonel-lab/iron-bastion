@@ -108,4 +108,32 @@ Dans le panneau N **`Iron Bastion`** → **`Biome Studio (S1–S3)`** :
 
 ![Rendu Cycles Path-Traced GI HQ de S3 Guiana Amazon (1280×720, 64 spp, OpenImageDenoise, Transparent=32)](/images/studio-phase3/11_blender_s3_cycles_raytraced_hq.webp)
 
-> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).
+## 9. Régler les FX, Post-FX & Banc Sandbox 1-Clic (`task blender:fx:studio`)
+
+Ouvrez en **1 commande** la scène Arwing MK-IV dans Blender `5.3.0` (onglet dédié **`IB FX`**), le bridge WebSocket local et le **jeu WebGL2 automatiquement démarré en Mode Photo** (`?studio=1&fxStudio=1`, `0` clic dans le navigateur) :
+
+```sh
+task blender:fx:studio
+```
+
+1. **Vérifier le statut live** : l'en-tête **`IB FX`** affiche **`✓ FX OK (0.6ms)`** dès que le jeu WebGL2 est synchronisé (si vous fermez l'onglet du navigateur, le statut bascule en **`Jeu WebGL2 non connecte`** avec un bouton 1-clic **`Ouvrir Jeu WebGL2`**).
+
+![Étape 1 FX Studio — Blender 5.3.0 sur la scène Arwing MK-IV (onglet IB FX) synchronisé en direct avec Iron Bastion WebGL2 ouvert automatiquement en Mode Photo](/images/studio-phase5/01_canonical_live.webp)
+
+2. **Profils, sliders Post-FX & Couleurs HDR live (`< 1 ms`)** : choisissez un profil (`Canonical`, `Cinematic Warm`, `High Contrast Cyber`, `Clean HUD`), déplacez **Exposition AgX / Bloom Kawase / Ombres-Chaud / Roll-Blast** ou changez une couleur **`Role HDR`** (`Arwing Engine`, `Boss Muzzle`…).
+
+![Étape 2 FX Studio — Profil High Contrast Cyber, sliders AgX/Bloom/Grading et teinte HDR Arwing Engine répercutés instantanément dans WebGL2](/images/studio-phase5/02_postfx_cyber_hdr_live.webp)
+
+3. **Comparateur `FXAA Split-View` 1-clic** : cochez **`FXAA Split-View`** pour afficher la ligne cyan verticale comparant FXAA ON (gauche) vs OFF (droite) en direct.
+
+![Étape 3 FX Studio — Toggle FXAA Split-View actif avec ligne cyan verticale dans WebGL2](/images/studio-phase5/03_fxaa_split_view.webp)
+
+4. **Banc Sandbox 1-clic au ralenti (`0.25×`..`1.0×`)** : cliquez **`0.25x`** puis testez **`Fireball`**, **`Blast Wave`**, **`Roll Warp`**, **`Boss Beam`** et **`Water Splash`** (zéro effet de bord sur les replays `IBR2`), puis **`Save`** (écrit `assets/studio/vfx/*.json`) ou **`Reset`** (retour prod).
+
+![Étape 4 FX Studio — Trigger 1-clic Fireball PBR au ralenti 0.25x depuis Blender vers WebGL2](/images/studio-phase5/04_sandbox_fireball_025x.webp)
+
+![Étape 5 FX Studio — Trigger 1-clic Boss Beam HDR au ralenti 0.25x depuis Blender vers WebGL2](/images/studio-phase5/07_sandbox_boss_beam_025x.webp)
+
+![Étape 6 FX Studio — Sauvegarde JSON et Reset Canonique 1-clic restaurant l'état de production](/images/studio-phase5/09_save_reset_canonical.webp)
+
+> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, le guide détaillé des **9 étapes FX & Post-FX Studio + Sandbox** (Phase 5), les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md), [FX & Post-FX Studio](../how-to/blender-studio-fx-postfx.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).

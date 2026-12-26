@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, SUN_DIR } from '../core/math.js';
 import { resolvePyroBudget } from '../core/gpuBudgets.js';
+import { BUILTIN_PYRO_PACK } from '../core/vfxBuiltin.js';
 import { tagGpuResource } from './gpuResourceManager.js';
 import {
   PYRO_MAX_FLAMES,
@@ -17,7 +18,7 @@ import {
 } from './pyroContinuous.js';
 
 /** Circumscribed regular octagon radius (`1 / cos(pi / 8)`) enclosing the unit pyro circle. */
-export const PYRO_OCTAGON_RADIUS = 1.082392;
+export const PYRO_OCTAGON_RADIUS = BUILTIN_PYRO_PACK.r;
 /** Maximum dynamic explosion point-light slots evaluated in pyro/ocean/ship shaders. */
 export const PYRO_MAX_LIGHTS = 2;
 /** Pyro color palette enum (`KEROSENE = 0`, `NOVA_CYAN = 1`, `BOSS_CRIMSON = 2`). */
@@ -25,14 +26,11 @@ export const PYRO_PALETTE = Object.freeze({ KEROSENE: 0, NOVA_CYAN: 1, BOSS_CRIM
 
 const PYRO_TEX_DEFAULT_SIZE = 128;
 
-const PALETTE_COLORS = Object.freeze({
-  core: [new THREE.Color(3.6, 2.2, 0.65), new THREE.Color(1.4, 3.2, 4.2), new THREE.Color(3.6, 0.9, 2.4)],
-  shock: [new THREE.Color(3.2, 1.4, 0.35), new THREE.Color(0.55, 2.4, 3.8), new THREE.Color(3.1, 0.45, 1.85)],
-  lightRgb: [
-    [2.4, 0.85, 0.18],
-    [0.45, 1.95, 2.85],
-    [2.5, 0.35, 1.35],
-  ],
+const c3 = (a, o) => new THREE.Color(a[o], a[o + 1], a[o + 2]);
+export const PALETTE_COLORS = Object.freeze({
+  core: BUILTIN_PYRO_PACK.p.map((a) => c3(a, 0)),
+  shock: BUILTIN_PYRO_PACK.p.map((a) => c3(a, 3)),
+  lightRgb: BUILTIN_PYRO_PACK.p.map((a) => [a[6], a[7], a[8]]),
 });
 
 /**
@@ -84,10 +82,6 @@ vec3 evalExploSurfaceLight(vec3 worldPos,vec3 surfN,vec3 viewDir,float landMask)
  */
 export const resolvePyroQuality = (presetName = 'HIGH') => resolvePyroBudget(presetName);
 
-const OCT_FLAT = [
-  1.082392, 0, 0.765366, 0.765366, 0, 1.082392, -0.765366, 0.765366, -1.082392, 0, -0.765366, -0.765366, 0,
-  -1.082392, 0.765366, -0.765366,
-];
 const _pyroHashLuts = [];
 
 function getPyroHashLut(period) {
@@ -140,8 +134,9 @@ export function createPyroOctagonGeometry() {
   uvs[0] = uvs[1] = 0.5;
   const indices = [];
   for (let i = 0; i < 8; i++) {
-    const x = OCT_FLAT[i * 2];
-    const y = OCT_FLAT[i * 2 + 1];
+    const a = (i * Math.PI) / 4;
+    const x = Math.cos(a) * PYRO_OCTAGON_RADIUS;
+    const y = Math.sin(a) * PYRO_OCTAGON_RADIUS;
     positions[(i + 1) * 3] = x;
     positions[(i + 1) * 3 + 1] = y;
     uvs[(i + 1) * 2] = x * 0.5 + 0.5;
@@ -395,15 +390,20 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
   const fbSparkBatch = mk(3, THREE.AdditiveBlending, PYRO_MAX_SPARKS, 13, 'inst_pyro_sparks');
   const fbFlameBatch = mk(4, THREE.AdditiveBlending, PYRO_MAX_FLAMES, 11, 'inst_pyro_flames');
   octGeo.dispose();
-  const sortKeys = 'x y z age rot seed modeFlag distSq'.split(' ');
-  const sortScratch = Array.from({ length: maxPuffs }, () =>
-    Object.assign(Object.fromEntries(sortKeys.map((k) => [k, 0])), {
-      size: 1,
-      heat: 1,
-      alphaMul: 0.85,
-      erosionScale: 0.92,
-    })
-  );
+  const sortScratch = Array.from({ length: maxPuffs }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    size: 1,
+    age: 0,
+    rot: 0,
+    heat: 1,
+    alphaMul: 0.85,
+    erosionScale: 0.92,
+    seed: 0,
+    modeFlag: 0,
+    distSq: 0,
+  }));
   return {
     pyroTextures,
     maxPuffs,
@@ -559,30 +559,44 @@ function considerExplosionLight(f, gs, u) {
   } else if (str > _topLights[1].str) setLightSlot(_topLights[1], str, p, rad, pal);
 }
 
+function setLightUniform(pr, cl, i, l, r, g, b, rad, s) {
+  pr.value[i].set(l.x, l.y, l.z, rad);
+  cl.value[i].set(r * s, g * s, b * s);
+}
+
 function commitTopExplosionLights(uniforms, maxOceanLights = PYRO_MAX_LIGHTS) {
   const oceanCap = clamp(Math.floor(maxOceanLights), 0, PYRO_MAX_LIGHTS);
   for (let i = 0; i < PYRO_MAX_LIGHTS; i++) {
     const l = _topLights[i];
     const activeRad = l.str > 0.02 ? l.rad : 0;
-    const [lr, lg, lb] = PALETTE_COLORS.lightRgb[l.pal] || PALETTE_COLORS.lightRgb[0];
-    const [r, g, b] = [lr * l.str, lg * l.str, lb * l.str];
-    uniforms.uLightPosRad.value[i].set(l.x, l.y, l.z, activeRad);
-    uniforms.uLightCol.value[i].set(r, g, b);
+    const lc = PALETTE_COLORS.lightRgb[l.pal] || PALETTE_COLORS.lightRgb[0];
+    const r = lc[0] * l.str;
+    const g = lc[1] * l.str;
+    const b = lc[2] * l.str;
     const allow = i < oceanCap;
-    SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value[i].set(
-      l.x,
-      l.y,
-      l.z,
-      allow ? Math.min(24, activeRad * 1.25) : 0
+    setLightUniform(uniforms.uLightPosRad, uniforms.uLightCol, i, l, r, g, b, activeRad, 1);
+    setLightUniform(
+      SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad,
+      SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol,
+      i,
+      l,
+      r,
+      g,
+      b,
+      allow ? Math.min(24, activeRad * 1.25) : 0,
+      0.55
     );
-    SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value[i].set(r * 0.55, g * 0.55, b * 0.55);
-    SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad.value[i].set(
-      l.x,
-      l.y,
-      l.z,
-      allow ? Math.min(48, activeRad * 2.1) : 0
+    setLightUniform(
+      SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad,
+      SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol,
+      i,
+      l,
+      r,
+      g,
+      b,
+      allow ? Math.min(48, activeRad * 2.1) : 0,
+      1.25
     );
-    SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol.value[i].set(r * 1.25, g * 1.25, b * 1.25);
   }
 }
 
@@ -621,6 +635,13 @@ function writePuffSortEntry(dst, f, pf, pi, gs, ric, u, life, camPos, puffSizeMu
 const resolveBatchColor = (ric, pal, fallback, palList) =>
   !ric && (pal === 1 || pal === 2) ? palList[pal] : fallback;
 
+const pushBillboard = (batch, p, size, age, op, c) => {
+  const idx = batch.inst.count++;
+  set3(batch.centerArr, idx, p.x, p.y, p.z);
+  set4(batch.metaArr, idx, size, age, op, 0);
+  set4(batch.styleArr, idx, c.r, c.g, c.b, 0);
+};
+
 function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
   const { fbCoreBatch, fbShockBatch, sortScratch, maxPuffs, quality } = pyro;
   const gs = f.group.scale.x;
@@ -630,25 +651,24 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
   const u = clamp((f.age || 0) / life, 0, 1);
   const p = f.group.position;
   if ((f.coreOpacity || 0) > 0.004) {
-    const idx = fbCoreBatch.inst.count++;
-    const c = resolveBatchColor(ric, pal, ric ? colors.ricCore : colors.fbCore, PALETTE_COLORS.core);
-    set3(fbCoreBatch.centerArr, idx, p.x, p.y, p.z);
-    set4(fbCoreBatch.metaArr, idx, gs * (f.coreScale || 1) * 1.28, u, f.coreOpacity, 0);
-    set4(fbCoreBatch.styleArr, idx, c.r, c.g, c.b, 0);
+    pushBillboard(
+      fbCoreBatch,
+      p,
+      gs * (f.coreScale || 1) * 1.28,
+      u,
+      f.coreOpacity,
+      resolveBatchColor(ric, pal, ric ? colors.ricCore : colors.fbCore, PALETTE_COLORS.core)
+    );
   }
   if (!f.noShock && (f.shockOpacity || 0) > 0.004) {
-    const idx = fbShockBatch.inst.count++;
-    const c = resolveBatchColor(ric, pal, ric ? colors.ricShock : colors.fbShock, PALETTE_COLORS.shock);
-    set3(fbShockBatch.centerArr, idx, p.x, p.y, p.z);
-    set4(
-      fbShockBatch.metaArr,
-      idx,
+    pushBillboard(
+      fbShockBatch,
+      p,
       gs * (f.shockScale || 1) * 1.26,
       f.shockAge ?? clamp(u * 2.1, 0, 1),
       f.shockOpacity,
-      0
+      resolveBatchColor(ric, pal, ric ? colors.ricShock : colors.fbShock, PALETTE_COLORS.shock)
     );
-    set4(fbShockBatch.styleArr, idx, c.r, c.g, c.b, 0);
   }
   if (!ric) considerExplosionLight(f, gs, u);
   const cap = Math.min(maxPuffs, quality.maxRenderedPuffs ?? maxPuffs);

@@ -26,6 +26,13 @@ import {
 } from '../src/core/studioContracts.js';
 import { validateLevelPatchPayload } from '../src/core/levelSchema.js';
 import { validateBiomePatchPayload } from '../src/core/studioBiomePatch.js';
+import {
+  validateFxFxaaSplitPayload,
+  validateFxPatchPayload,
+  validateFxResetPayload,
+  validateFxTimeScalePayload,
+  validateFxTriggerPayload,
+} from '../src/core/studioVfxPatch.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -498,10 +505,47 @@ export function createStudioBridgeServer({
     return true;
   };
 
+  const makeRateValidator = (bucketKey, maxPerSec, errCode, validator) => (client, msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    if (!client[bucketKey]) client[bucketKey] = [];
+    const arr = client[bucketKey];
+    while (arr.length > 0 && now - arr[0] >= 1000) arr.shift();
+    if (arr.length >= maxPerSec) return { ok: false, error: errCode };
+    arr.push(now);
+    return validator(msg.payload);
+  };
+
   const PATCH_VALIDATORS = {
     [STUDIO_MSG_TYPE.MATERIAL_PATCH]: [validateMaterialPatchMsg, 'material_patch_rejected', 'lastMaterialPatch'],
     [STUDIO_MSG_TYPE.LEVEL_PATCH]: [validateLevelPatchMsg, 'level_patch_rejected', 'lastLevelPatch'],
     [STUDIO_MSG_TYPE.BIOME_PATCH]: [validateBiomePatchMsg, 'biome_patch_rejected', 'lastBiomePatch'],
+    [STUDIO_MSG_TYPE.FX_PATCH]: [
+      makeRateValidator('fxPatchTimes', 60, 'fx_patch_rate_limited', validateFxPatchPayload),
+      'fx_patch_rejected',
+      'lastFxPatch',
+    ],
+    [STUDIO_MSG_TYPE.FX_RESET]: [
+      makeRateValidator('fxResetTimes', 20, 'fx_reset_rate_limited', validateFxResetPayload),
+      'fx_reset_rejected',
+      'lastFxReset',
+    ],
+    [STUDIO_MSG_TYPE.FX_TRIGGER]: [
+      makeRateValidator('fxTriggerTimes', 15, 'fx_trigger_rate_limited', validateFxTriggerPayload),
+      'fx_trigger_rejected',
+      'lastFxTrigger',
+    ],
+    [STUDIO_MSG_TYPE.FX_TIMESCALE]: [
+      makeRateValidator('fxTimeScaleTimes', 30, 'fx_timescale_rate_limited', validateFxTimeScalePayload),
+      'fx_timescale_rejected',
+      'lastFxTimeScale',
+    ],
+    [STUDIO_MSG_TYPE.FX_FXAA_SPLIT]: [
+      makeRateValidator('fxFxaaTimes', 30, 'fx_fxaa_rate_limited', validateFxFxaaSplitPayload),
+      'fx_fxaa_rejected',
+      'lastFxFxaaSplit',
+    ],
   };
 
   const rejectPatchIfInvalid = (client, msg) => {
@@ -775,7 +819,20 @@ export function createStudioBridgeServer({
     };
     clients.add(client);
 
-    const cleanup = () => clients.delete(client);
+    const cleanup = () => {
+      if (!clients.delete(client)) return;
+      if (client.role && client.role !== 'unknown' && clients.size > 0) {
+        const leaveMsg = createStudioMessage(STUDIO_MSG_TYPE.ACK, STUDIO_ROLE.BRIDGE, {
+          action: 'peer.leave',
+          leftRole: client.role,
+          peers: countRoles(clients),
+        });
+        const frame = encodeWsFrame(Buffer.from(JSON.stringify(leaveMsg), 'utf8'));
+        for (const peer of clients) {
+          if (peer.socket.writable) peer.socket.write(frame);
+        }
+      }
+    };
     const closeWithCode = (code) => {
       try {
         socket.end(encodeWsCloseFrame(code));

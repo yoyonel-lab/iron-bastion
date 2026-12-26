@@ -57,6 +57,9 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/core/levelSchema.js',
     'src/core/biomeSchema.js',
     'src/core/studioBiomePatch.js',
+    'src/core/vfxSchema.js',
+    'src/core/studioVfxPatch.js',
+    'src/app/studioFxSandbox.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),
@@ -198,6 +201,11 @@ function checkDynamicChunks(byName, failures) {
   }
   if (byName.has('studioWorkbench')) {
     failures.push("dev-only chunk 'studioWorkbench' leaked into production dist bundle");
+  }
+  for (const devChunk of ['vfxSchema', 'studioVfxPatch', 'studioFxSandbox']) {
+    if (byName.has(devChunk)) {
+      failures.push(`dev-only chunk '${devChunk}' leaked into production dist bundle`);
+    }
   }
   const prodOverridesActive = hasPublishedProdMeshOverrides();
   const customPropsActive = hasRegisteredCustomProps();

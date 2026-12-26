@@ -96,23 +96,54 @@ fi
 if [ "$MODE" = "biome" ]; then
   export BIOME="${BIOME:-ocean}"
   mkdir -p "$ROOT/.cache/studio"
-  BLANK="$ROOT/.cache/studio/biome_blank.blend"
+  BLANK="$ROOT/.cache/studio/${MODE}_blank.blend"
   if [ ! -f "$BLANK" ]; then
     if command -v blender >/dev/null 2>&1; then
-      blender --background --factory-startup --python-expr \
-        "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath='$BLANK')"
+      IB_OUT_BLEND="$BLANK" blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
     else
-      flatpak run --filesystem="$ROOT" org.blender.Blender --background --factory-startup --python-expr \
-        "import bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath='$BLANK')"
+      IB_OUT_BLEND="$BLANK" flatpak run --filesystem="$ROOT" org.blender.Blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
     fi
   fi
   set -- "$BLANK" "$@"
+elif [ "$MODE" = "fx" ]; then
+  export IB_AUTO_FX="1"
+  mkdir -p "$ROOT/.cache/studio"
+  FX_STAGE="$ROOT/.cache/studio/fx_stage.blend"
+  ARWING_SRC="$ROOT/assets-src/blender/ships/arwing_mk4.blend"
+  if [ -f "$ARWING_SRC" ]; then
+    cp "$ARWING_SRC" "$FX_STAGE"
+  elif [ ! -f "$FX_STAGE" ]; then
+    if command -v blender >/dev/null 2>&1; then
+      IB_OUT_BLEND="$FX_STAGE" blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
+    else
+      IB_OUT_BLEND="$FX_STAGE" flatpak run --filesystem="$ROOT" org.blender.Blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
+    fi
+  fi
+  set -- "$FX_STAGE" "$@"
 fi
 
 start_bridge "ready"
-if ! (echo >/dev/tcp/127.0.0.1/"$DEV_PORT") 2>/dev/null; then
+HTTP_READY=0
+if (echo >/dev/tcp/127.0.0.1/"$DEV_PORT") 2>/dev/null; then
+  HTTP_READY=1
+else
   "$ROOT/scripts/serve.sh" 127.0.0.1 "$DEV_PORT" &
   SERVE_PID=$!
+  for _ in $(seq 1 40); do
+    if (echo >/dev/tcp/127.0.0.1/"$DEV_PORT") 2>/dev/null; then
+      HTTP_READY=1
+      break
+    fi
+    if ! kill -0 "$SERVE_PID" 2>/dev/null; then break; fi
+    sleep 0.1 # sleep-allow: blender-job-poll (wait local HTTP TCP bind before xdg-open)
+  done
+  if [ "$HTTP_READY" != "1" ]; then
+    echo "[studio] WARN: local HTTP server did not bind 127.0.0.1:${DEV_PORT}; skipping browser auto-open" >&2
+  fi
 fi
 if [ ! -f "$ROOT/.cache/studio/textures/manifest.json" ]; then
   node "$ROOT/scripts/export_studio_textures.mjs"
@@ -122,7 +153,9 @@ wait_bridge_ready "studio"
 # Resolve relative file arguments against $ROOT (required for Flatpak CWD /app/blender)
 BLENDER_FILES=()
 BLENDER_FLAGS=()
+IS_BACKGROUND=0
 for arg in "$@"; do
+  [ "$arg" = "--background" ] || [ "$arg" = "-b" ] && IS_BACKGROUND=1
   if [[ "$arg" != -* && "$arg" != /* && -e "$ROOT/$arg" ]]; then
     BLENDER_FILES+=("$ROOT/$arg")
   elif [[ "$arg" != -* && "$arg" == *.blend ]]; then
@@ -132,7 +165,15 @@ for arg in "$@"; do
   fi
 done
 
-echo "[studio] Open game with Live-Sync: http://127.0.0.1:${DEV_PORT}/?studio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
+GAME_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
+FX_GAME_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&fxStudio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
+echo "[studio] Open game with Live-Sync: $GAME_URL"
+if [ "$MODE" = "fx" ]; then
+  echo "[studio] Open FX & Post-FX Live:    $FX_GAME_URL"
+  if [ "$HTTP_READY" = "1" ] && [ "${NO_OPEN:-0}" != "1" ] && [ "$IS_BACKGROUND" = "0" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$FX_GAME_URL" >/dev/null 2>&1 &
+  fi
+fi
 echo "[studio] Open 1-Click Workbench:    http://127.0.0.1:${DEV_PORT}/?studio=1&workbench=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
 
 CMD_ARGS=()
@@ -141,8 +182,9 @@ CMD_ARGS+=(--python "$ROOT/scripts/blender/studio_boot.py")
 [ "${#BLENDER_FLAGS[@]}" -gt 0 ] && CMD_ARGS+=("${BLENDER_FLAGS[@]}")
 
 RC=0
-IB_ROOT="$ROOT" IRON_BASTION_REPO_ROOT="$ROOT" IB_AUTO_BIOME="${BIOME:-}" \
+IB_ROOT="$ROOT" IRON_BASTION_REPO_ROOT="$ROOT" IB_AUTO_BIOME="${BIOME:-}" IB_AUTO_FX="${IB_AUTO_FX:-}" \
   IB_STUDIO_AUTO_CONNECT=1 IB_STUDIO_PORT="$BRIDGE_PORT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" \
+  IB_FX_GAME_URL="$FX_GAME_URL" \
   run_blender "${CMD_ARGS[@]}" &
 BLENDER_PID=$!
 wait "$BLENDER_PID" || RC=$?
