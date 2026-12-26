@@ -17,6 +17,8 @@ import {
   validateStudioMessage,
 } from '../core/studioContracts.js';
 import { validateLevelPatchPayload } from '../core/levelSchema.js';
+import { applyBiomePatchToRegistry, validateBiomePatchPayload } from '../core/studioBiomePatch.js';
+import { resetBiomeRegistry } from '../core/biomeRegistry.js';
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
@@ -441,6 +443,74 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const applyBiomeDisplayOpts = (display) => {
+    if (!display || !api?.settings) return;
+    if (display.cloudMode !== undefined) {
+      api.settings.cloudMode = display.cloudMode;
+      api.volumetricClouds?.syncSettings?.(api.settings);
+    }
+    if (display.shadowStrength !== undefined) api.settings.staticShadowStrength = display.shadowStrength;
+    if (display.shadowMode !== undefined) {
+      api.settings.staticShadows = display.shadowMode > 0;
+      api.staticShadows?.syncSettings?.(api.settings);
+      api.setShadowDebug?.(display.shadowMode === 2);
+    } else if (display.shadowStrength !== undefined) {
+      api.staticShadows?.syncSettings?.(api.settings);
+    }
+  };
+
+  const applyBiomeMode = (p) => {
+    if (p.syncSector && api?.state?.level !== p.syncSector) {
+      api?.enterSector?.(p.syncSector);
+      api?.stepDeterministicFrame?.(2, true, false);
+    }
+    if (p.mode === 'reset') {
+      resetBiomeRegistry();
+      api?.setActiveBiomeOverride?.(null);
+      api?.refreshActiveBiome?.({ reBakePmrem: true, swellHeight: 1.0, swellFoam: 1.0 });
+      return;
+    }
+    if (p.mode === 'replace') {
+      api?.setActiveBiomeOverride?.(p.biomeKey);
+      api?.applyLiveBiomeSpec?.(p.biomeSpec, { reBakePmrem: true });
+      return;
+    }
+    if (p.mode === 'patch') {
+      api?.setActiveBiomeOverride?.(p.biomeKey);
+      const updated = applyBiomePatchToRegistry(p.biomeKey, p.patch);
+      api?.refreshActiveBiome?.({
+        reBakePmrem: p.reBakePmrem,
+        spec: updated,
+        swellHeight: p.patch?.water?.swellHeight,
+        swellFoam: p.patch?.water?.swellFoam,
+      });
+    }
+  };
+
+  const handleBiomePatch = (msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'biome_patch_untrusted' }, msg.id);
+      return true;
+    }
+    const t0 = performance.now();
+    const checked = validateBiomePatchPayload(msg.payload);
+    if (!checked.ok || !checked.value) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || 'biome_patch_rejected' }, msg.id);
+      return true;
+    }
+    const p = checked.value;
+    applyBiomeMode(p);
+    applyBiomeDisplayOpts(p.display);
+    api?.getLoopRef?.()?.requestPausedRender?.();
+    send(
+      STUDIO_MSG_TYPE.ACK,
+      { action: 'biome.patch', biomeKey: p.biomeKey, mode: p.mode, applyMs: +(performance.now() - t0).toFixed(2) },
+      msg.id
+    );
+    return true;
+  };
+
   const dispatchControlMessage = (msg) => {
     if (msg.type === STUDIO_MSG_TYPE.PING) {
       send(STUDIO_MSG_TYPE.PONG, { seq: msg.payload?.seq ?? 0, sentAt: msg.payload?.sentAt ?? msg.ts }, msg.id);
@@ -478,6 +548,7 @@ export function createStudioLiveBridge({
     if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && handleMeshReload(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH && handleMaterialPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
+    if (msg.type === STUDIO_MSG_TYPE.BIOME_PATCH && handleBiomePatch(msg)) return;
     onPatch?.(msg);
   };
 
@@ -503,8 +574,16 @@ export function createStudioLiveBridge({
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
       const helloPayload = {
-        clientVersion: 'phase1.5',
-        capabilities: ['camera.sync', 'state.snapshot', 'ping', 'mesh.reload', 'material.patch', 'level.patch'],
+        clientVersion: 'phase3',
+        capabilities: [
+          'camera.sync',
+          'state.snapshot',
+          'ping',
+          'mesh.reload',
+          'material.patch',
+          'level.patch',
+          'biome.patch',
+        ],
       };
       if (authToken) helloPayload.token = authToken;
       send(STUDIO_MSG_TYPE.HELLO, helloPayload);

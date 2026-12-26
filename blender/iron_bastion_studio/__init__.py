@@ -5,7 +5,7 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
-from . import blender_compat, ops_assets, ops_hitboxes, ops_level, ops_materials
+from . import blender_compat, ops_assets, ops_biome, ops_hitboxes, ops_level, ops_materials
 from .live_client import StudioLiveClient
 
 _live_client = None
@@ -182,7 +182,7 @@ class IB_PT_StudioMain(bpy.types.Panel):
 
         rm = layout.box()
         rm.label(text="Studio Modules (Roadmap)", icon="PRESET")
-        for label in ("Biomes (Phase 3)", "Cinematics (Phase 4)", "FX & Post-FX (Phase 5)"):
+        for label in ("Cinematics (Phase 4)", "FX & Post-FX (Phase 5)"):
             rm.label(text=label, icon="DOT")
 
 
@@ -245,6 +245,10 @@ def _timer_pump():
                         )
                 elif m_type == "camera.request":
                     client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
+                elif m_type == "ack" and payload.get("action") == "biome.patch" and scene:
+                    scene.ib_biome_status = (
+                        f"Live Biome OK ({payload.get('biomeKey', '?')} {payload.get('applyMs', '—')}ms)"
+                    )
                 elif m_type == "ack" and payload.get("action") == "material.patch" and scene:
                     scene.ib_mat_status = (
                         f"Live Mat OK ({payload.get('livery') or payload.get('updated', 1)})"
@@ -273,6 +277,10 @@ def _timer_pump():
                         scene.ib_asset_status = f"Live Error: {detail}"
                     elif code.startswith("material_"):
                         scene.ib_mat_status = f"Live Error: {detail}"
+                    elif code.startswith("biome_"):
+                        scene.ib_biome_status = f"Live Error: {detail}"
+            if scene:
+                ops_biome.sync_sun_lamp_live(scene, client)
             if scene and getattr(scene, "ib_auto_sync_camera", False):
                 pose = blender_compat.get_active_camera_pose(bpy.context)
                 key = (
@@ -314,6 +322,8 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_level.CLASSES:
         bpy.utils.register_class(cls)
+    for cls in ops_biome.CLASSES:
+        bpy.utils.register_class(cls)
     env_host, env_port, _ = _env_bridge_config()
     bpy.types.Scene.ib_bridge_host = StringProperty(default=env_host, name="Host")
     bpy.types.Scene.ib_bridge_port = IntProperty(default=env_port, min=1024, max=65535, name="Port")
@@ -323,6 +333,7 @@ def register():
     ops_materials.register_props()
     ops_hitboxes.register_props()
     ops_level.register_props()
+    ops_biome.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1, persistent=True)
 
@@ -338,6 +349,10 @@ def unregister():
         _live_client.disconnect()
         _live_client = None
     _last_pushed_pose = None
+    ops_biome.unregister_props()
+    for cls in reversed(ops_biome.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
     ops_level.unregister_props()
     for cls in reversed(ops_level.CLASSES):
         if getattr(cls, "is_registered", False):
