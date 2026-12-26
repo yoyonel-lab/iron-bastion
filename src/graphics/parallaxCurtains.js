@@ -5,6 +5,7 @@ import {
   INACTIVE_TRANSITION_Z,
   resolveAltitudeFrame,
 } from '../core/altitudeContract.js';
+import { BUILTIN_BIOMES } from '../core/biomesBuiltin.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { applyHorizonDissolve, SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from './surfaceFxShader.js';
 import { applyLambertGi } from './aoLightingShader.js';
@@ -21,9 +22,11 @@ import {
 /** Re-exported parallax atlas state uniforms and atlas bind/clear helpers from `parallaxState.js`. */
 export { SHARED_PARALLAX_UNIFORMS, bindParallaxAtlas, clearParallaxAtlas };
 
+const S3_PX = BUILTIN_BIOMES[2].parallax;
+
 /**
- * Biome-generic 2.5D depth-staggered photorealistic impostor forest specs (`8` tiles `4x2`; S1/S2 pluggable).
- * Distance/height fields in m; `nearTint`/`farTint` are hex colors (`0xRRGGBB`).
+ * Biome-generic 2.5D depth-staggered photorealistic impostor forest specs (`8` tiles `4x2`; S1/S2 pluggable),
+ * with colors/gains sourced from `assets/studio/biomes/amazon.json` SSOT.
  */
 export const BIOME_PARALLAX_SPECS = Object.freeze({
   3: Object.freeze({
@@ -34,19 +37,18 @@ export const BIOME_PARALLAX_SPECS = Object.freeze({
     spanZ: 360.0,
     minZ: -310.0,
     bossMaxFarZ: -146.0,
-    // Hybrid AB mood: shaded deep emerald understory near carbets -> soft humid emerald-teal aerial mist on 40-72m giants
-    gainNear: 0.56,
-    gainFar: 0.66,
+    gainNear: S3_PX.gainNear,
+    gainFar: S3_PX.gainFar,
     shadeVertLow: 0.44,
     shadeVertHigh: 0.88,
-    nearTint: 0x0b2111,
-    nearTintMix: 0.24,
-    farTint: 0x3b735d,
-    farTintMix: 0.52,
+    nearTint: S3_PX.nearTint,
+    nearTintMix: S3_PX.nearTintMix,
+    farTint: S3_PX.farTint,
+    farTintMix: S3_PX.farTintMix,
     backWallX: 126.0,
     backWallHeight: 52.0,
-    backWallBotCol: 0x0b2213,
-    backWallTopCol: 0x2c5c49,
+    backWallBotCol: S3_PX.backWallBotCol,
+    backWallTopCol: S3_PX.backWallTopCol,
     belts: Object.freeze([
       // [countPerSide, xMin, xMax, wMin, wMax, hMin, hMax, yBase, tiles, depthFactor]
       [32, 42.0, 55.0, 22.0, 32.0, 16.0, 30.0, -1.4, [5, 7, 4, 6, 5, 1, 7], 0.0],

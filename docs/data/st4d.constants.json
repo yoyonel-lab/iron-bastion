@@ -2751,7 +2751,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 25,
+          "line": 26,
           "expr": "const PHASE1_WAVE_START_SEC = 2.2; const PHASE1_WAVE_INTERVAL_SEC = 4.0;"
         },
         "t0": 2.2,
@@ -2761,7 +2761,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 27,
+          "line": 28,
           "expr": "const PHASE1_MAX_WAVES = 11;"
         },
         "value": 11
@@ -2770,7 +2770,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 28,
+          "line": 29,
           "expr": "const PHASE1_RING_START_SEC = 6.5; const PHASE1_RING_INTERVAL_SEC = 8.5;"
         },
         "t0": 6.5,
@@ -2780,7 +2780,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 30,
+          "line": 31,
           "expr": "const PHASE1_MAX_RINGS = 5;"
         },
         "value": 5
@@ -2789,7 +2789,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 31,
+          "line": 32,
           "expr": "const PHASE1_APPROACH_LEAD_SEC = 3.0;"
         },
         "value": 3
@@ -2798,7 +2798,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 22,
+          "line": 23,
           "expr": "const WATERFALL_DROP_HEIGHT = 14.0;"
         },
         "value": 14

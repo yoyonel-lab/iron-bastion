@@ -3,6 +3,14 @@ import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi } from '../core/debugGate.js';
 import {
+  getActiveBiomeOverride,
+  getBiomeRegistryVersion,
+  getBiomeSpec,
+  listBiomeSpecs,
+  loadDynamicBiomes,
+  setActiveBiomeOverride,
+} from '../core/biomeRegistry.js';
+import {
   getAllLevels,
   getLevel,
   loadLevelsFromIndexUrl,
@@ -199,6 +207,35 @@ export function createDebugApi(c) {
       registerLevel,
       patchLevel,
       loadLevelsFromIndexUrl,
+      refreshActiveBiome: (opts) => c.refreshActiveBiome?.(opts) ?? null,
+      applyLiveBiomeSpec: (spec, opts) => c.applyLiveBiomeSpec?.(spec, opts) ?? null,
+      setActiveBiomeOverride: (key) => {
+        setActiveBiomeOverride(key);
+        c.updateBiome?.(
+          state.biomeMix || 0,
+          state.jungleMix || 0,
+          state.plateauY || 0,
+          state.fsm?.activePhase || 1,
+          key
+        );
+        getLoopRef()?.requestPausedRender?.();
+      },
+      loadDynamicBiomes: () => loadDynamicBiomes(),
+      getBiomeState: () => {
+        const key = getActiveBiomeOverride() || state.activeBiome || 'ocean';
+        const spec = getBiomeSpec(key);
+        const envState =
+          c.getBiomeRuntimeState?.(state.worldScrollZ || 0, state.level || 1, state.jungleMix || 0) || {};
+        return {
+          activeKey: key,
+          overrideKey: getActiveBiomeOverride(),
+          registryVersion: getBiomeRegistryVersion(),
+          registeredKeys: listBiomeSpecs().map((b) => b.key),
+          lighting: spec.lighting,
+          landWaterMode: spec.water.landWater.mode,
+          ...envState,
+        };
+      },
     },
     {
       enterPhase2Boss: liveCall((...a) => sim.enterPhase2Boss(...a)),

@@ -144,9 +144,84 @@ export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
   return out;
 }
 
+const BASE64_LUT_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function decodeBase64Bytes(b64) {
+  if (typeof b64 !== 'string' || !b64.length || b64.length % 4 !== 0 || !BASE64_LUT_RE.test(b64)) return null;
+  const NodeBuf = globalThis.Buffer;
+  if (NodeBuf) {
+    const b = NodeBuf.from(b64, 'base64');
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  }
+  if (typeof atob !== 'function') return null;
+  try {
+    const s = atob(b64);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Decodes an R8 Land+Water LUT descriptor (`Uint8Array` or base64) into a normalized runtime LUT. */
+export function decodeLandWaterLut(spec) {
+  if (!spec || !Number.isInteger(spec.width) || !Number.isInteger(spec.height)) return null;
+  const data =
+    spec.data instanceof Uint8Array
+      ? spec.data
+      : typeof spec.dataBase64 === 'string'
+        ? decodeBase64Bytes(spec.dataBase64)
+        : null;
+  if (!data || data.length < spec.width * spec.height) return null;
+  const minX = Number.isFinite(spec.minX) ? spec.minX : -120;
+  const maxX = Number.isFinite(spec.maxX) ? spec.maxX : 120;
+  const minZ = Number.isFinite(spec.minZ) ? spec.minZ : -310;
+  const spanZ = Number.isFinite(spec.spanZ) && spec.spanZ > 1 ? spec.spanZ : 360;
+  return {
+    width: spec.width,
+    height: spec.height,
+    minX,
+    maxX,
+    invSpanX: 1 / Math.max(1e-4, maxX - minX),
+    minZ,
+    spanZ,
+    invSpanZ: 1 / spanZ,
+    data,
+  };
+}
+
+/** @type {ReturnType<typeof decodeLandWaterLut>} */
+let activeLandWaterLut = null;
+/** Installs or clears (`null`) the active runtime R8 Land+Water LUT. */
+export const setActiveLandWaterLut = (s = null) =>
+  (activeLandWaterLut = !s ? null : s.invSpanX !== undefined ? s : decodeLandWaterLut(s));
+/** Returns the currently active R8 Land+Water LUT (`null` if analytical/open mode). */
+export const getActiveLandWaterLut = () => activeLandWaterLut;
+
+/** Bilinearly samples the R8 Land+Water LUT at `(x, zWorld)`, returning water coverage `[0..1]`. */
+export function sampleLandWaterLut(x, zWorld, lut = activeLandWaterLut) {
+  if (!lut) return 1;
+  let v = ((zWorld - lut.minZ) * lut.invSpanZ) % 1;
+  if (v < 0) v += 1;
+  const fx = clamp((x - lut.minX) * lut.invSpanX, 0, 1) * (lut.width - 1);
+  const fy = v * (lut.height - 1);
+  const x0 = fx | 0,
+    y0 = fy | 0;
+  const x1 = x0 + 1 < lut.width ? x0 + 1 : x0;
+  const y1 = y0 + 1 < lut.height ? y0 + 1 : 0;
+  const tx = fx - x0,
+    ty = fy - y0,
+    d = lut.data,
+    r0 = y0 * lut.width,
+    r1 = y1 * lut.width;
+  const a = d[r0 + x0] + (d[r0 + x1] - d[r0 + x0]) * tx;
+  return (a + (d[r1 + x0] + (d[r1 + x1] - d[r1 + x0]) * tx - a) * ty) / 255;
+}
+
 /**
  * Returns `[0..1]` water coverage at `(x, zWorld)`: `1` in open ocean (S1/S2) or river channel,
- * smoothly blending to `0` on S3 jungle riverbanks.
+ * smoothly blending to `0` on S3 jungle riverbanks (or sampling the active Blender Land+Water LUT when enabled).
  * @param {number} x World X coordinate (meters).
  * @param {number} zWorld World Z coordinate (meters).
  * @param {number} [level=1] 1-based sector index (`3` forces river mask).
@@ -154,6 +229,7 @@ export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
  * @returns {number}
  */
 export function getWaterSurfaceFactor(x, zWorld, level = 1, jungleMix = 0) {
+  if (activeLandWaterLut) return sampleLandWaterLut(x, zWorld, activeLandWaterLut);
   const jMix = level === 3 ? Math.max(jungleMix, 1) : clamp(jungleMix, 0, 1);
   if (jMix <= 0.001) return 1;
   const { center, halfWidth } = getAmazonRiverBounds(zWorld, _boundsScratch);
@@ -162,7 +238,7 @@ export function getWaterSurfaceFactor(x, zWorld, level = 1, jungleMix = 0) {
 }
 
 /**
- * Returns `true` if `(x, zWorld)` lies over open water (or inside the S3 river channel inset by `margin` meters).
+ * Returns `true` if `(x, zWorld)` lies over open water (or inside the S3 river channel / active LUT water mask).
  * @param {number} x World X coordinate (meters).
  * @param {number} zWorld World Z coordinate (meters).
  * @param {number} [level=1] 1-based sector index.
@@ -171,6 +247,10 @@ export function getWaterSurfaceFactor(x, zWorld, level = 1, jungleMix = 0) {
  * @returns {boolean}
  */
 export function isOverWater(x, zWorld, level = 1, jungleMix = 0, margin = 0.6) {
+  if (activeLandWaterLut) {
+    const thresh = clamp(0.5 + margin * 0.08, 0.5, 0.9);
+    return sampleLandWaterLut(x, zWorld, activeLandWaterLut) >= thresh;
+  }
   if (level !== 3 && jungleMix <= 0.35) return true;
   const { center, halfWidth } = getAmazonRiverBounds(zWorld, _boundsScratch);
   return Math.abs(x - center) <= halfWidth - margin;

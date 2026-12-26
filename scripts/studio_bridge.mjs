@@ -25,6 +25,7 @@ import {
   validateStudioMessage,
 } from '../src/core/studioContracts.js';
 import { validateLevelPatchPayload } from '../src/core/levelSchema.js';
+import { validateBiomePatchPayload } from '../src/core/studioBiomePatch.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -492,45 +493,50 @@ export function createStudioBridgeServer({
     return validateMaterialPatchPayload(msg.payload);
   };
 
+  const validateBiomePatchMsg = (client, msg) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    if (!client.biomePatchTimes) client.biomePatchTimes = [];
+    while (client.biomePatchTimes.length > 0 && now - client.biomePatchTimes[0] >= 1000)
+      client.biomePatchTimes.shift();
+    if (client.biomePatchTimes.length >= 60) return { ok: false, error: 'biome_patch_rate_limited' };
+    client.biomePatchTimes.push(now);
+    if (msg.payload?.patch?.water?.landWaterLut !== undefined) {
+      if (!client.biomeLutTimes) client.biomeLutTimes = [];
+      while (client.biomeLutTimes.length > 0 && now - client.biomeLutTimes[0] >= 1000)
+        client.biomeLutTimes.shift();
+      if (client.biomeLutTimes.length >= 4) return { ok: false, error: 'biome_lut_rate_limited' };
+      client.biomeLutTimes.push(now);
+    }
+    return validateBiomePatchPayload(msg.payload);
+  };
+
+  const sendBridgeReject = (client, code, reason, id) => {
+    sendJson(
+      client,
+      createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, reason ? { code, reason } : { code }, id)
+    );
+    return true;
+  };
+
+  const PATCH_VALIDATORS = {
+    [STUDIO_MSG_TYPE.MATERIAL_PATCH]: [validateMaterialPatchMsg, 'material_patch_rejected', 'lastMaterialPatch'],
+    [STUDIO_MSG_TYPE.LEVEL_PATCH]: [validateLevelPatchMsg, 'level_patch_rejected', 'lastLevelPatch'],
+    [STUDIO_MSG_TYPE.BIOME_PATCH]: [validateBiomePatchMsg, 'biome_patch_rejected', 'lastBiomePatch'],
+  };
+
   const rejectPatchIfInvalid = (client, msg) => {
     if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && !isValidMeshReload(msg)) {
-      sendJson(
-        client,
-        createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'mesh_reload_rejected' }, msg.id)
-      );
-      return true;
+      return sendBridgeReject(client, 'mesh_reload_rejected', null, msg.id);
     }
-    if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH) {
-      const matCheck = validateMaterialPatchMsg(client, msg);
-      if (!matCheck.ok) {
-        sendJson(
-          client,
-          createStudioMessage(
-            STUDIO_MSG_TYPE.ERROR,
-            STUDIO_ROLE.BRIDGE,
-            { code: 'material_patch_rejected', reason: matCheck.error },
-            msg.id
-          )
-        );
-        return true;
-      }
-      state.lastMaterialPatch = matCheck.value;
-    }
-    if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH) {
-      const lvlCheck = validateLevelPatchMsg(client, msg);
-      if (!lvlCheck.ok) {
-        sendJson(
-          client,
-          createStudioMessage(
-            STUDIO_MSG_TYPE.ERROR,
-            STUDIO_ROLE.BRIDGE,
-            { code: 'level_patch_rejected', reason: lvlCheck.error },
-            msg.id
-          )
-        );
-        return true;
-      }
-      state.lastLevelPatch = lvlCheck.value;
+    const spec = PATCH_VALIDATORS[msg.type];
+    if (spec) {
+      const [fn, code, stateKey] = spec;
+      const check = fn(client, msg);
+      if (!check.ok) return sendBridgeReject(client, code, check.error, msg.id);
+      state[stateKey] = check.value;
+      return false;
     }
     if (msg.type === STUDIO_MSG_TYPE.OPEN_ENTITY) {
       const trusted = msg.role === STUDIO_ROLE.CLI;

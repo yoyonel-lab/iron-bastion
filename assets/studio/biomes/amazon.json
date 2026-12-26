@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "index": 2,
+  "key": "amazon",
+  "name": "SECTOR 03 // GUIANA AMAZON",
+  "lighting": {
+    "fog": 10209988,
+    "sun": 16771256,
+    "hemiSky": 7259135,
+    "hemiGround": 2185257,
+    "pmremGround": 1982496,
+    "sunIntensity": 2.4,
+    "hemiIntensity": 0.55,
+    "fogNear": 95,
+    "fogFar": 315,
+    "sunDir": null
+  },
+  "sky": {
+    "pano": {
+      "zenith": [0.005, 0.075, 0.44],
+      "mid": [0.02, 0.22, 0.72],
+      "horizon": [0.18, 0.52, 0.82],
+      "mieG": 0.7,
+      "mieScale": 0.17,
+      "mieHaloScale": 0.26,
+      "mieColor": [1.0, 0.9, 0.66]
+    },
+    "proc": {
+      "zenith": [0.03, 0.26, 0.76],
+      "mid": [0.11, 0.49, 0.92],
+      "horizon": [0.44, 0.77, 0.98],
+      "mieG": 0.67,
+      "mieScale": 0.26,
+      "mieHaloScale": 0.3,
+      "mieColor": [1.0, 0.92, 0.72]
+    },
+    "nadir": [0.07, 0.22, 0.24],
+    "sunTint": [1.0, 0.99, 0.94],
+    "coronaTint": [1.0, 0.92, 0.7],
+    "horizonStripIndex": 2,
+    "horizonPanoUrl": null
+  },
+  "clouds": {
+    "procLow": [0.55, 0.72, 0.9],
+    "procHigh": [1.0, 1.0, 1.0],
+    "procThresh": [0.56, 0.8],
+    "panoShadow": [0.05, 0.15, 0.3],
+    "panoMid": [0.32, 0.54, 0.72],
+    "panoLit": [1.12, 1.11, 1.06],
+    "panoSilver": [1.0, 0.95, 0.8],
+    "panoHorizon": [0.22, 0.56, 0.88],
+    "cirrusAlpha": 0.28,
+    "cirrusTint": [0.97, 0.99, 1.0],
+    "shadowAltitude": 85,
+    "panoUrl": null
+  },
+  "water": {
+    "baseColor": 2181990,
+    "riverTint": [0.05, 0.14, 0.12],
+    "riverMix": 0,
+    "normalAmp": 0.2,
+    "swellActive": 0,
+    "swellSlopeMul": 0,
+    "swellWaveAmps": [0, 0, 0, 0],
+    "swellCrestTint": [0.014, 0.088, 0.11],
+    "sparkleTint": [1.0, 0.94, 0.76],
+    "sssTint": [0.04, 0.2, 0.13],
+    "sssScale": 0.22,
+    "reflTint": [0.86, 0.92, 0.84],
+    "optics": {
+      "ior": 1.338,
+      "f0": 0.0209,
+      "roughness": 0.54,
+      "coherence": 0.68,
+      "distort": 0.032,
+      "blurTexels": 1.3
+    },
+    "foam": {
+      "threshold": 0.18,
+      "plumeTint": [0.09, 0.5, 0.6],
+      "plumeMix": 0.68,
+      "darkTint": [0.48, 0.66, 0.78],
+      "litTint": [0.98, 1.01, 1.03],
+      "laceTint": [0.7, 0.89, 0.96]
+    },
+    "mist": {
+      "density": 0.56,
+      "color": 13952728,
+      "heightM": 4.4,
+      "nearM": 30,
+      "farM": 165
+    },
+    "landWater": {
+      "mode": "analytical_river",
+      "river": {
+        "sinFreq": 0.014,
+        "sinAmp": 7.5,
+        "cosFreq": 0.031,
+        "cosAmp": 3.5,
+        "baseHalfW": 15.5,
+        "widthAmp": 2.2,
+        "widthFreq": 0.043
+      },
+      "landDeep": [0.06, 0.2, 0.07],
+      "landMid": [0.2, 0.4, 0.11],
+      "landBank": [0.26, 0.46, 0.14],
+      "landSoil": [0.18, 0.14, 0.08]
+    }
+  },
+  "backdrop": {
+    "stripIndex": 2,
+    "panoUrl": null,
+    "vistaRingIndex": 2
+  },
+  "parallax": {
+    "enabled": true,
+    "sector": 3,
+    "gainNear": 0.56,
+    "gainFar": 0.66,
+    "nearTint": 729361,
+    "nearTintMix": 0.24,
+    "farTint": 3896157,
+    "farTintMix": 0.52,
+    "backWallBotCol": 729619,
+    "backWallTopCol": 2907209
+  },
+  "gi": {
+    "skyGain": 1.0,
+    "groundGain": 1.0,
+    "sunGain": 1.0,
+    "bounceGain": 1.0
+  },
+  "surfacePalette": {
+    "jungleCanopyDeep": 1659426,
+    "jungleCanopyMid": 5228617,
+    "jungleCanopySun": 11922254,
+    "jungleEarth": 8150072,
+    "jungleGrass": 5676076
+  }
+}

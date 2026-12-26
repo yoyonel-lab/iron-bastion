@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "index": 0,
+  "key": "ocean",
+  "name": "SECTOR 01 // OCEAN BASTION",
+  "lighting": {
+    "fog": 10004158,
+    "sun": 16764820,
+    "hemiSky": 9156320,
+    "hemiGround": 2243150,
+    "pmremGround": 1851996,
+    "sunIntensity": 2.4,
+    "hemiIntensity": 0.55,
+    "fogNear": 95,
+    "fogFar": 315,
+    "sunDir": null
+  },
+  "sky": {
+    "pano": {
+      "zenith": [0.008, 0.085, 0.38],
+      "mid": [0.035, 0.24, 0.64],
+      "horizon": [0.24, 0.5, 0.74],
+      "mieG": 0.74,
+      "mieScale": 0.2,
+      "mieHaloScale": 0.32,
+      "mieColor": [1.0, 0.76, 0.42]
+    },
+    "proc": {
+      "zenith": [0.09, 0.29, 0.58],
+      "mid": [0.3, 0.54, 0.78],
+      "horizon": [0.58, 0.66, 0.77],
+      "mieG": 0.72,
+      "mieScale": 0.32,
+      "mieHaloScale": 0.36,
+      "mieColor": [1.0, 0.74, 0.42]
+    },
+    "nadir": [0.11, 0.24, 0.36],
+    "sunTint": [1.0, 0.96, 0.86],
+    "coronaTint": [1.0, 0.78, 0.44],
+    "horizonStripIndex": 0,
+    "horizonPanoUrl": null
+  },
+  "clouds": {
+    "procLow": [0.24, 0.31, 0.45],
+    "procHigh": [0.92, 0.87, 0.77],
+    "procThresh": [0.45, 0.72],
+    "panoShadow": [0.06, 0.13, 0.28],
+    "panoMid": [0.35, 0.46, 0.62],
+    "panoLit": [1.12, 1.08, 1.01],
+    "panoSilver": [1.0, 0.9, 0.68],
+    "panoHorizon": [0.28, 0.56, 0.82],
+    "cirrusAlpha": 0.34,
+    "cirrusTint": [0.96, 0.97, 0.98],
+    "shadowAltitude": 95,
+    "panoUrl": null
+  },
+  "water": {
+    "baseColor": 2181990,
+    "riverTint": [0.42, 0.29, 0.16],
+    "riverMix": 0,
+    "normalAmp": 0.46,
+    "swellActive": 1,
+    "swellSlopeMul": 1.55,
+    "swellWaveAmps": [0.24, 0.14, 0.07, 0.04],
+    "swellCrestTint": [0.014, 0.088, 0.11],
+    "sparkleTint": [1.0, 0.72, 0.32],
+    "sssTint": [0.02, 0.36, 0.42],
+    "sssScale": 1.0,
+    "reflTint": [0.84, 0.93, 1.0],
+    "optics": {
+      "ior": 1.333,
+      "f0": 0.0204,
+      "roughness": 0.42,
+      "coherence": 0.72,
+      "distort": 0.068,
+      "blurTexels": 2.4
+    },
+    "foam": {
+      "threshold": 0.18,
+      "plumeTint": [0.09, 0.5, 0.6],
+      "plumeMix": 0.68,
+      "darkTint": [0.48, 0.66, 0.78],
+      "litTint": [0.98, 1.01, 1.03],
+      "laceTint": [0.7, 0.89, 0.96]
+    },
+    "mist": {
+      "density": 0,
+      "color": 13952728,
+      "heightM": 4.4,
+      "nearM": 30,
+      "farM": 165
+    },
+    "landWater": {
+      "mode": "open",
+      "landDeep": [0.06, 0.2, 0.07],
+      "landMid": [0.2, 0.4, 0.11],
+      "landBank": [0.26, 0.46, 0.14],
+      "landSoil": [0.18, 0.14, 0.08]
+    }
+  },
+  "backdrop": {
+    "stripIndex": 0,
+    "panoUrl": null,
+    "vistaRingIndex": 0
+  },
+  "parallax": {
+    "enabled": false,
+    "sector": 0
+  },
+  "gi": {
+    "skyGain": 1.0,
+    "groundGain": 1.0,
+    "sunGain": 1.0,
+    "bounceGain": 1.0
+  },
+  "surfacePalette": {
+    "rock": 10134703,
+    "armor": 12766424,
+    "darkDeck": 6451330,
+    "foamCollar": 14676735
+  }
+}

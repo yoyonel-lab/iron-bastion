@@ -212,8 +212,15 @@ export function createGraphicEngine(cfg) {
       return res;
     };
   let wireframeEnabled = false;
+  /** @type {((url: string | null) => void) | null} */
+  let cloudPanoOverrideRef = null;
+  /** @type {((sunDir: number[] | null) => void) | null} */
+  let shadowSunDirRef = null;
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
+    materials,
+    onCloudPanoOverride: (url) => cloudPanoOverrideRef?.(url),
+    onSunDirChange: (sunDir) => shadowSunDirRef?.(sunDir),
     onPmremBake: (tex) => tex && gpuManagerRef?.tagResource(tex, { owner: 'environment', scope: 'global' }),
     onAssetHydrated: () => {
       if (wireframeEnabled) applyWireframeState(scene, materials, env, true);
@@ -234,7 +241,9 @@ export function createGraphicEngine(cfg) {
     onGiShaderModeChange: (m) => Mats.syncGiMaterialDefines(scene, m),
   });
   const { volumetricClouds, waterVfx, ringCollectVfx, waterPenetration, waterReflections, shipReflections } = subs;
+  cloudPanoOverrideRef = volumetricClouds.setBiomePanoOverride;
   const { contactAo, gpuManager, staticShadows, bakedAoManager, postfx, precomputedGi, envParts } = subs;
+  shadowSunDirRef = staticShadows.setSunDirectionOverride;
   gpuManagerRef = gpuManager;
   const glAudit = createGlAuditController(renderer.getContext?.(), cfg.glAudit);
   if (glAudit) {
@@ -310,6 +319,9 @@ export function createGraphicEngine(cfg) {
     sunLight: env.sunLight,
     hemiLight: env.hemiLight,
     updateBiome: env.updateBiome,
+    refreshActiveBiome: env.refreshActiveBiome,
+    applyLiveBiomeSpec: env.applyLiveBiomeSpec,
+    getBiomeRuntimeState: env.getBiomeRuntimeState,
     waterVfx,
     ringCollectVfx,
     waterPenetration,

@@ -69,17 +69,33 @@ export function syncWaterlineUniforms(altitudeOrY = 0) {
 }
 
 /**
- * Updates Sector 3 river mist intensity, interpolated floor elevation (`m`), and spatial altitude profile.
+ * Updates Sector 3 (or custom biome) river mist intensity, interpolated floor elevation (`m`), and spatial altitude profile.
  *
  * @param {number} [jungleMix=0] - Sector 3 jungle blend factor `[0..1]`.
  * @param {import('../core/altitudeContract.js').AltitudeFrame | Record<string, any> | number} [altitudeOrY=0] - Active altitude frame or water height (`m`).
+ * @param {{ density?: number, heightM?: number, nearM?: number, farM?: number, color?: number } | null} [customMist=null] - Optional Biome Studio mist override.
  * @returns {void}
  */
-export function syncRiverMistUniforms(jungleMix = 0, altitudeOrY = 0) {
-  const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
+export function syncRiverMistUniforms(jungleMix = 0, altitudeOrY = 0, customMist = null) {
   const frame = resolveAltitudeFrame(altitudeOrY);
-  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(j > 0.001 ? j * 0.56 : 0.0, frame.renderFloorY, 4.4, 30.0);
   syncAltitudeProfileUniform(frame);
+  if (customMist) {
+    const dens = Math.max(0, Math.min(1, Number(customMist.density) || 0));
+    SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
+      dens,
+      frame.renderFloorY,
+      Number(customMist.heightM) || 4.4,
+      Number(customMist.nearM) || 30.0
+    );
+    SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = Number(customMist.farM) || 165.0;
+    if (Number.isInteger(customMist.color))
+      SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(customMist.color);
+    return;
+  }
+  const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(j > 0.001 ? j * 0.56 : 0.0, frame.renderFloorY, 4.4, 30.0);
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = 165.0;
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(0xd4e6d8);
 }
 
 /**

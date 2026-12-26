@@ -82,4 +82,18 @@ Cliquez **`Rollback`** dans le Workbench (ou **`Rollback Procedural`** dans Blen
 
 ![Split-Screen Workbench WebGL2 et Blender GUI : Rollback procédural 1-clic restaurant la géométrie Arwing d'origine](/images/studio-quickstart/workbench-rollback-live.webp)
 
-> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).
+## 8. Visualiser & éditer les biomes S1–S3 en direct (`Biome Studio (S1–S3)`)
+
+Dans le panneau N **`Iron Bastion`** → **`Biome Studio (S1–S3)`** :
+
+1. Cliquez **`S1 Ocean`**, **`S2 Canyon`** ou **`S3 Amazon`** : Blender affiche en direct le ciel gradient + le plan d'eau/rivière couloir + **`IB_Studio_Sun`**, et WebGL2 saute dans le secteur correspondant.
+2. Tournez **`IB_Studio_Sun`** (`R`) : le soleil **et les ombres statiques GPU** se re-bakent en direct (`< 1 ms`), et les curseurs Ciel/Fog/Eau/PBR (`Rock`/`Cliff`) + contrôles Labo (`Clouds` / `Shadows`) s'appliquent instantanément.
+3. Cliquez **`Guides`** puis **`LUT Push`** pour sculpter une rivière Bézier + îlots en LUT R8 `128×256` visible dans Blender et WebGL2, puis **`Save JSON`** ou **`Reset`**.
+
+![Biome Studio S1–S3 : sliders coucher de soleil et palette PBR Rock en direct](/images/studio-phase3/03_s1_sunset_pbr_rock.webp)
+
+![Biome Studio S1–S3 : courbe Bézier et îlot compilés via LUT Push dans Blender et WebGL2](/images/studio-phase3/04_s1_landwater_lut.webp)
+
+![Biome Studio S1–S3 : bascule 1-clic vers S3 Amazon avec rivière prévisualisée dans Blender](/images/studio-phase3/06_s3_amazon_live.webp)
+
+> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).

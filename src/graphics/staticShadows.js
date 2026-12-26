@@ -105,6 +105,7 @@ const ZERO_STATS =
  *   update: (args: { state: any, boss?: any, canyonBoss?: any, boaBoss?: any, camera?: THREE.PerspectiveCamera | null, alpha?: number, dtSec?: number, forceBake?: boolean }) => boolean,
  *   dispose: () => void,
  *   whenWaterSoftShadowReady: () => Promise<boolean>,
+ *   setSunDirectionOverride: (sunDirTuple?: number[] | null) => boolean,
  *   setWaterSoftShadowEnabled: (en: boolean) => void,
  *   getStats: () => Record<string, any>,
  *   getDebugState: () => Record<string, any>,
@@ -118,6 +119,9 @@ export function createStaticShadowSystem(
   const shadowSunDir = computeShadowSunDirection(SUN_DIR, SHADOW_ELEVATION_RAD);
   U.uStaticShadowSunDir.value.copy(shadowSunDir);
   const basis = buildCorridorLightBasis(shadowSunDir);
+  /** @type {THREE.Vector3 | null} */
+  let customSunDir = null;
+  const _sunTmp = new THREE.Vector3();
   const depthMat = createShadowDepthMat();
   const shadowScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
@@ -265,6 +269,15 @@ export function createStaticShadowSystem(
       lastBakeMode: periodic ? 'periodic-355m' : 'arena-oneshot',
     });
   }
+  function applyLightBasis(nextSun) {
+    shadowSunDir.copy(nextSun);
+    U.uStaticShadowSunDir.value.copy(nextSun);
+    const nb = buildCorridorLightBasis(nextSun);
+    basis.uRight.copy(nb.uRight);
+    basis.vUp.copy(nb.vUp);
+    basis.zBack.copy(nb.zBack);
+    bakedKey = null;
+  }
   function applySunElevation(deg) {
     const cDeg = clamp(
       Number(deg) || STATIC_SHADOW_SPEC.elevationDeg,
@@ -273,14 +286,32 @@ export function createStaticShadowSystem(
     );
     if (Math.abs(cDeg - tuning.sunElevationDeg) < 0.01) return;
     tuning.sunElevationDeg = cDeg;
-    const nextSun = computeShadowSunDirection(SUN_DIR, (cDeg * Math.PI) / 180);
-    shadowSunDir.copy(nextSun);
-    U.uStaticShadowSunDir.value.copy(nextSun);
-    const nb = buildCorridorLightBasis(nextSun);
-    basis.uRight.copy(nb.uRight);
-    basis.vUp.copy(nb.vUp);
-    basis.zBack.copy(nb.zBack);
-    bakedKey = null;
+    customSunDir = null;
+    applyLightBasis(computeShadowSunDirection(SUN_DIR, (cDeg * Math.PI) / 180));
+  }
+  function setSunDirectionOverride(sunDirTuple = null) {
+    if (!Array.isArray(sunDirTuple) || sunDirTuple.length !== 3) {
+      if (!customSunDir) return false;
+      customSunDir = null;
+      applyLightBasis(computeShadowSunDirection(SUN_DIR, (tuning.sunElevationDeg * Math.PI) / 180));
+      return true;
+    }
+    const sx = Number(sunDirTuple[0]) || 0;
+    const sy = Number(sunDirTuple[1]) || 0;
+    const sz = Number(sunDirTuple[2]) || 0;
+    if (sx * sx + sy * sy + sz * sz <= 1e-6) return false;
+    _sunTmp.set(sx, Math.max(0.12, sy), sz).normalize();
+    if (_sunTmp.dot(SUN_DIR) >= 0.9995) {
+      if (!customSunDir) return false;
+      customSunDir = null;
+      applyLightBasis(computeShadowSunDirection(SUN_DIR, (tuning.sunElevationDeg * Math.PI) / 180));
+      return true;
+    }
+    if (customSunDir && customSunDir.dot(_sunTmp) >= 0.9999) return false;
+    customSunDir = (customSunDir || new THREE.Vector3()).copy(_sunTmp);
+    applyLightBasis(customSunDir);
+    waterSoft.setEnabled(false);
+    return true;
   }
   const rtBytes = (rt) => estimateRenderTargetBytes(rt).total;
   function recordBossStats(bRes, bakedNow = false) {
@@ -412,6 +443,9 @@ export function createStaticShadowSystem(
     const allowed =
       !urlWaterSoftOff &&
       settings?.waterSoftShadow !== false &&
+      level >= 1 &&
+      level <= 3 &&
+      !customSunDir &&
       Math.abs(tuning.sunElevationDeg - STATIC_SHADOW_SPEC.elevationDeg) < 0.05;
     waterSoft.setEnabled(allowed);
     if (!allowed) return;
@@ -575,6 +609,7 @@ export function createStaticShadowSystem(
       fallbackTex.dispose();
     },
     whenWaterSoftShadowReady: () => waterSoft.whenReady(),
+    setSunDirectionOverride,
     setWaterSoftShadowEnabled: (en) => {
       if (settings && typeof settings === 'object') settings.waterSoftShadow = Boolean(en);
       waterSoft.setEnabled(Boolean(en));
