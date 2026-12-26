@@ -237,10 +237,11 @@ export function createWaterVfx(scene, textures, settings = null) {
     }
   }
 
+  const resetMeshes = [mist, splashCol, splashRing, enemyWake];
   function reset() {
     for (let i = 0; i < MAX_MIST_SLOTS; i++) mistSlots[i].active = false;
     for (let i = 0; i < MAX_SPLASH_SLOTS; i++) splashSlots[i].active = false;
-    for (const m of [mist, splashCol, splashRing, enemyWake]) uploadInstancedMeta(m, 0);
+    for (let i = 0; i < resetMeshes.length; i++) uploadInstancedMeta(resetMeshes[i], 0);
     wakeMesh.visible = stats.wakeVisible = false;
     wakeUniforms.uIntensityL.value = wakeUniforms.uIntensityR.value = 0;
     emitAccumL = emitAccumR = enemySprayAccum = mistCursor = splashCursor = lastScrollZ = 0;

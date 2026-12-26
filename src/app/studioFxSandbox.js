@@ -80,6 +80,8 @@ function unpackPostfx(a) {
 }
 
 function isReplayActive(api) {
+  const fsm = api?.getFsmState?.() ?? api?.state?.fsm?.current ?? null;
+  if (fsm === 'ATTRACT') return true;
   const rSt = api?.getReplayStatus?.() ?? null;
   if (rSt && (rSt.active || rSt.seeking || rSt.mode === 'replay')) return true;
   const recSt = api?.replayRecorder?.getStatus?.() ?? null;
@@ -248,6 +250,7 @@ function spawnSandboxFireball(api, pos, scale, palette, big) {
   if (!pool) return false;
   const f = pool.acquire();
   if (!f) return false;
+  f.studioOwned = true;
   f.group.position.copy(pos);
   f.group.scale.setScalar(scale);
   f.group.visible = true;
@@ -299,6 +302,7 @@ function stepSingleFireballSlot(f, dt, pool, idx) {
     }
   }
   if (f.age >= f.life) {
+    f.studioOwned = false;
     f.group.visible = false;
     pool.releaseSlotIndex?.(idx);
   }
@@ -338,6 +342,9 @@ function spawnWaterSplashesSandbox(api, scale) {
   api?.waterVfx?.spawnSplash?.(base.x, wy, base.z - 15, 2.8 * scale, 4.6 * scale, bm, sz);
   api?.waterVfx?.spawnSplash?.(base.x - 6.5, wy, base.z - 20, 2.2 * scale, 3.8 * scale, bm, sz);
   api?.waterVfx?.spawnSplash?.(base.x + 6.5, wy, base.z - 20, 2.2 * scale, 3.8 * scale, bm, sz);
+  const curFsm = api?.getFsmState?.() ?? api?.state?.fsm?.current ?? null;
+  const simFrozen = !curFsm || curFsm === 'PAUSED_PHOTO' || curFsm === 'PAUSED';
+  if (!simFrozen) return;
   const playingState = api?.state ? { ...api.state, fsm: { current: 'PLAYING' } } : api?.state;
   for (let k = 0; k < 4; k++) {
     api?.waterVfx?.update?.({
@@ -386,7 +393,9 @@ export function createStudioFxSandbox(api) {
       for (let i = pool.activeCount - 1; i >= 0; i--) {
         const idx = pool.activeIndices[i];
         const f = pool.slots[idx];
-        if (f?.group) f.group.visible = false;
+        if (!f?.studioOwned) continue;
+        f.studioOwned = false;
+        if (f.group) f.group.visible = false;
         pool.releaseSlotIndex?.(idx);
       }
       const cam = api?.postfx?.getCamera?.() || api?.camera;
@@ -410,7 +419,7 @@ export function createStudioFxSandbox(api) {
       for (let i = pool.activeCount - 1; i >= 0; i--) {
         const idx = pool.activeIndices[i];
         const f = pool.slots[idx];
-        if (f?.group?.visible) stepSingleFireballSlot(f, dt, pool, idx);
+        if (f?.studioOwned && f.group?.visible) stepSingleFireballSlot(f, dt, pool, idx);
       }
       const waterY = api?.state?.altitudeFrame?.waterY ?? 0;
       api?.arenas?.syncPyro?.(cam, waterY, api?.settings?.preset || 'HIGH', smokeBrightness, smokeOpacity);
@@ -576,6 +585,14 @@ export function createStudioFxSandbox(api) {
     },
 
     applyFxaaSplit({ enabled, mode }) {
+      if (isReplayActive(api)) {
+        return {
+          fxaaMode,
+          fxaaSplit: fxaaMode === 'split',
+          aaDebugMode: FXAA_MODE_TO_DEBUG[fxaaMode] ?? 0,
+          ignored: 'replay_active',
+        };
+      }
       const resolved = mode || (enabled ? 'split' : 'on');
       fxaaMode = resolved;
       const dbg = FXAA_MODE_TO_DEBUG[resolved] ?? 0;

@@ -66,7 +66,7 @@ function makeMockApi({
   const bloomPass = { threshold: 1.05, radius: 0.32, upMat: { uniforms: { uWideWeight: { value: 1.15 } } } };
   let bloomMode = 'kawase';
 
-  const slot = {
+  const makeSlot = () => ({
     group: new THREE.Group(),
     age: 0,
     life: 1.2,
@@ -83,17 +83,23 @@ function makeMockApi({
       seed: 0,
       userData: { baseScale: 1, vel: new THREE.Vector3() },
     })),
-  };
+  });
+  const slots = [makeSlot(), makeSlot()];
   const fireballPool = {
-    slots: [slot],
+    slots,
     activeCount: 0,
-    activeIndices: [0],
+    activeIndices: [],
     acquire() {
-      this.activeCount = 1;
-      return slot;
+      const idx = slots.findIndex((_, i) => !this.activeIndices.includes(i));
+      if (idx < 0) return null;
+      this.activeIndices.push(idx);
+      this.activeCount = this.activeIndices.length;
+      return slots[idx];
     },
-    releaseSlotIndex() {
-      this.activeCount = 0;
+    releaseSlotIndex(idx) {
+      const pos = this.activeIndices.indexOf(idx);
+      if (pos >= 0) this.activeIndices.splice(pos, 1);
+      this.activeCount = this.activeIndices.length;
     },
   };
 
@@ -334,15 +340,38 @@ describe('Phase 5 — Zero-Alloc Sandbox & Replay Isolation', () => {
       const ignoredTrig = sbReplay.triggerEffect({ effect: 'roll_warp', scale: 2.0 });
       assert.equal(ignoredTrig.ignored, 'replay_active');
       assert.equal(replayApi.state.rollTimer, 0);
+      const ignoredFxaa = sbReplay.applyFxaaSplit({ enabled: true });
+      assert.equal(ignoredFxaa.ignored, 'replay_active');
       sbReplay.dispose();
     }
 
+    // ATTRACT demo state MUST also block Sandbox / FXAA split / slow-mo
+    const attractApi = makeMockApi();
+    attractApi.state.fsm = { current: 'ATTRACT' };
+    attractApi.getFsmState = () => 'ATTRACT';
+    const sbAttract = createStudioFxSandbox(attractApi);
+    assert.equal(sbAttract.applyFxaaSplit({ enabled: true }).ignored, 'replay_active');
+    assert.equal(sbAttract.triggerEffect({ effect: 'fireball' }).ignored, 'replay_active');
+    sbAttract.dispose();
+
     // Live interactive human session (mode='record', fixedVisualStep=false) MUST allow Sandbox & slow-mo
+    // AND MUST NOT step or release non-studioOwned gameplay fireball slots!
     const liveHumanApi = makeMockApi({ replayMode: 'record', fixedVisualStep: false });
+    liveHumanApi.state.fsm = { current: 'CORRIDOR_PLAY' };
+    liveHumanApi.getFsmState = () => 'CORRIDOR_PLAY';
+    const gameFb = liveHumanApi.arenas.fireballPool.acquire();
+    gameFb.group.visible = true;
+    gameFb.age = 0.1;
     const sbLive = createStudioFxSandbox(liveHumanApi);
     assert.equal(sbLive.applyTimeScale(0.25).ignored, null);
     assert.equal(liveHumanApi.state.fxTs, 0.25);
     assert.equal(sbLive.triggerEffect({ effect: 'fireball', scale: 1.5 }).ignored, undefined);
+    assert.equal(liveHumanApi.arenas.fireballPool.activeCount, 2);
+    sbLive.applyReset('all');
+    assert.equal(liveHumanApi.arenas.fireballPool.activeCount, 1);
+    assert.equal(gameFb.group.visible, true);
+    assert.equal(gameFb.age, 0.1);
+    assert.equal(sbLive.triggerEffect({ effect: 'water_splash', scale: 1.0 }).ignored, undefined);
     sbLive.dispose();
   });
 
@@ -410,6 +439,8 @@ describe('Phase 5 — Zero-Alloc Sandbox & Replay Isolation', () => {
     sbShip.triggerEffect({ effect: 'water_splash', scale: 1.2, duration: 0.4 });
     sbShip.dispose();
 
+    const validWater = validateFxPatchPayload({ water: { splashColLifeBase: 2.8, splashRingLifeBase: 3.5 } });
+    assert.equal(validWater.ok, true);
     const emptySb = createStudioFxSandbox(null);
     emptySb.applyPatch({ postfx: { exposure: 1.0 } });
     emptySb.applyTimeScale(0.5);

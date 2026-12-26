@@ -8,6 +8,7 @@ Follows Gate #0 UI/UX clarity:
 """
 
 import contextlib
+import copy
 import json
 import os
 import tempfile
@@ -262,7 +263,12 @@ def save_vfx_from_scene(scene, repo_root):
     profiles_doc, catalog_doc = _read_vfx_jsons(repo_root)
 
     pkey = str(scene.ib_fx_profile)
-    prof = profiles_doc.setdefault("profiles", {}).setdefault(pkey, {"label": pkey})
+    profiles_map = profiles_doc.setdefault("profiles", {})
+    if pkey not in profiles_map:
+        canon_tpl = profiles_map.get("canonical")
+        profiles_map[pkey] = copy.deepcopy(canon_tpl) if isinstance(canon_tpl, dict) else {}
+        profiles_map[pkey]["label"] = pkey
+    prof = profiles_map[pkey]
     patch = build_fx_patch_from_scene(scene, include_profile=False)
     pf = patch["postfx"]
     prof["exposure"] = pf["exposure"]
@@ -419,6 +425,8 @@ class IB_OT_FxReset(bpy.types.Operator):
         client = get_client()
         if client and client.is_connected():
             client.send_message("fx.reset", {"scope": "all"})
+            if root:
+                push_fx_patch_live(scene, client, force=True, include_profile=True)
             scene.ib_fx_status = "Reset canonique OK"
         else:
             scene.ib_fx_status = "Reset local OK (hors ligne)"

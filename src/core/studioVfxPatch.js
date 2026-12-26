@@ -12,6 +12,7 @@ import {
   PYRO_PALETTE_KEYS,
   SANDBOX_EFFECT_KEYS,
   VFX_LIMITS,
+  VFX_WATER_SPEC_STR,
 } from './vfxSchema.js';
 
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -37,9 +38,7 @@ const POSTFX_SECTIONS = {
   warps: parseSpec('rollStrength:n:0:3 rcsStrength:n:0:3 blastWaveStrength:n:0:3'),
 };
 
-const WATER_SPEC = parseSpec(
-  'maxWakeAltitudeM:n:1:25 peakWakeAltitudeM:n:0.2:10 minWakeIntensity:n:0.001:0.2 splashColLifeBase:n:0.1:2.5 splashRingLifeBase:n:0.2:3 sprayGravity:n:2:60 mistAlphaMax:n:0.05:1'
-);
+const WATER_SPEC = parseSpec(VFX_WATER_SPEC_STR);
 
 const PYRO_SPEC = parseSpec('smokeBrightness:n:0.05:0.95 smokeOpacity:n:0.25:1.4');
 

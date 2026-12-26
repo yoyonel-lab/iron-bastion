@@ -79,6 +79,9 @@ export function validatePostfxProfilesFile(raw) {
   return errs.length ? { ok: false, errors: errs, value: null } : { ok: true, errors: [], value: raw };
 }
 
+export const VFX_WATER_SPEC_STR =
+  'maxWakeAltitudeM:n:1:25 peakWakeAltitudeM:n:0.2:10 minWakeIntensity:n:0.001:0.2 scrollResetDeltaM:n:10:200 splashColLifeBase:n:0.1:3 splashRingLifeBase:n:0.2:4 sprayGravity:n:2:60 mistAlphaMax:n:0.05:1';
+
 function validateCatalogPyroAndWater(raw, errs) {
   chk(raw.pyro, 'pyro', 'octagonRadius:n:0.5:2 smokeBrightness:n:0.05:0.95 smokeOpacity:n:0.25:1.4', errs);
   if (!isObj(raw.pyro?.palettes)) errs.push('pyro.palettes');
@@ -92,12 +95,7 @@ function validateCatalogPyroAndWater(raw, errs) {
       );
     }
   }
-  chk(
-    raw.water,
-    'water',
-    'maxWakeAltitudeM:n:1:25 peakWakeAltitudeM:n:0.2:10 minWakeIntensity:n:0.001:0.2 scrollResetDeltaM:n:10:200 splashColLifeBase:n:0.1:3 splashRingLifeBase:n:0.2:4 sprayGravity:n:2:60 mistAlphaMax:n:0.05:1',
-    errs
-  );
+  chk(raw.water, 'water', VFX_WATER_SPEC_STR, errs);
   if (isObj(raw.water) && raw.water.peakWakeAltitudeM >= raw.water.maxWakeAltitudeM) {
     errs.push('water.peakWakeAltitudeM');
   }
