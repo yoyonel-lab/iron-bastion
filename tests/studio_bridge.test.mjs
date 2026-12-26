@@ -397,7 +397,7 @@ test('extractGameCameraPayload, roll lock, FSM photo-mode switch and auto-restor
     ),
   });
   sock.onmessage({
-    data: JSON.stringify(createStudioMessage(STUDIO_MSG_TYPE.FX_PATCH, STUDIO_ROLE.BLENDER, { exposure: 1.2 })),
+    data: JSON.stringify(createStudioMessage(STUDIO_MSG_TYPE.UI_PATCH, STUDIO_ROLE.BLENDER, { hudScale: 1.1 })),
   });
   assert.equal(patches.length, 1);
   assert.ok(bridge.getStats().lastRttMs >= 0);

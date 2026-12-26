@@ -19,6 +19,14 @@ import {
 import { validateLevelPatchPayload } from '../core/levelSchema.js';
 import { applyBiomePatchToRegistry, validateBiomePatchPayload } from '../core/studioBiomePatch.js';
 import { resetBiomeRegistry } from '../core/biomeRegistry.js';
+import {
+  validateFxFxaaSplitPayload,
+  validateFxPatchPayload,
+  validateFxResetPayload,
+  validateFxTimeScalePayload,
+  validateFxTriggerPayload,
+} from '../core/studioVfxPatch.js';
+import { createStudioFxSandbox } from './studioFxSandbox.js';
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
@@ -262,6 +270,7 @@ export function createStudioLiveBridge({
   let retryMs = RECONNECT_MIN_MS;
   let retryTimer = null;
   let autoEnteredPhoto = false;
+  let fxStageEntered = false;
 
   const send = (type, payload = {}, id = null) => {
     if (!ws || ws.readyState !== 1) return false;
@@ -532,6 +541,49 @@ export function createStudioLiveBridge({
     return false;
   };
 
+  const fxSandbox = createStudioFxSandbox(api);
+
+  const FX_ROUTES = {
+    [STUDIO_MSG_TYPE.FX_PATCH]: [validateFxPatchPayload, (v) => fxSandbox.applyPatch(v), 'fx_patch_rejected'],
+    [STUDIO_MSG_TYPE.FX_RESET]: [
+      validateFxResetPayload,
+      (v) => fxSandbox.applyReset(v.scope),
+      'fx_reset_rejected',
+    ],
+    [STUDIO_MSG_TYPE.FX_TRIGGER]: [
+      validateFxTriggerPayload,
+      (v) => fxSandbox.triggerEffect(v),
+      'fx_trigger_rejected',
+    ],
+    [STUDIO_MSG_TYPE.FX_TIMESCALE]: [
+      validateFxTimeScalePayload,
+      (v) => fxSandbox.applyTimeScale(v.timeScale),
+      'fx_timescale_rejected',
+    ],
+    [STUDIO_MSG_TYPE.FX_FXAA_SPLIT]: [
+      validateFxFxaaSplitPayload,
+      (v) => fxSandbox.applyFxaaSplit(v),
+      'fx_fxaa_rejected',
+    ],
+  };
+
+  const handleFxMessage = (msg) => {
+    const route = FX_ROUTES[msg.type];
+    if (!route) return false;
+    if (msg.role !== STUDIO_ROLE.BLENDER && msg.role !== STUDIO_ROLE.CLI) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'fx_untrusted' }, msg.id);
+      return true;
+    }
+    const [validate, apply, fallbackErr] = route;
+    const checked = validate(msg.payload);
+    if (!checked.ok) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || fallbackErr }, msg.id);
+      return true;
+    }
+    send(STUDIO_MSG_TYPE.ACK, { action: msg.type, ...apply(checked.value) }, msg.id);
+    return true;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -549,6 +601,7 @@ export function createStudioLiveBridge({
     if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH && handleMaterialPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.BIOME_PATCH && handleBiomePatch(msg)) return;
+    if (handleFxMessage(msg)) return;
     onPatch?.(msg);
   };
 
@@ -562,6 +615,32 @@ export function createStudioLiveBridge({
     retryMs = Math.min(RECONNECT_MAX_MS, Math.round(retryMs * 1.5));
   };
 
+  function dismissFxStudioOverlays() {
+    const doc = globalThis.document;
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    doc.getElementById('splash-screen')?.classList.add('instant', 'hidden');
+    doc.getElementById('start-screen')?.classList.remove('active');
+    doc.getElementById('hud')?.classList.add('visible');
+  }
+
+  function getFsmStateSafe(api) {
+    return typeof api?.getFsmState === 'function' ? api.getFsmState() : null;
+  }
+
+  function enterFxStudioStage(api) {
+    const cur = getFsmStateSafe(api);
+    if (cur !== GAME_STATE.PAUSED_PHOTO && cur !== GAME_STATE.CORRIDOR_PLAY) {
+      api.startMission?.({ startLevel: 1 });
+      dismissFxStudioOverlays();
+      api.stepDeterministicFrame?.(90, true, true);
+    }
+    const enteredPhoto =
+      getFsmStateSafe(api) !== GAME_STATE.PAUSED_PHOTO && typeof api.togglePhotoMode === 'function';
+    if (enteredPhoto) api.togglePhotoMode();
+    api.renderCurrentFrame?.();
+    return enteredPhoto;
+  }
+
   const connect = () => {
     if (closed) return;
     try {
@@ -574,7 +653,7 @@ export function createStudioLiveBridge({
       stats.connected = true;
       retryMs = RECONNECT_MIN_MS;
       const helloPayload = {
-        clientVersion: 'phase3',
+        clientVersion: 'phase5',
         capabilities: [
           'camera.sync',
           'state.snapshot',
@@ -583,10 +662,19 @@ export function createStudioLiveBridge({
           'material.patch',
           'level.patch',
           'biome.patch',
+          'fx.patch',
+          'fx.reset',
+          'fx.trigger',
+          'fx.timeScale',
+          'fx.fxaaSplit',
         ],
       };
       if (authToken) helloPayload.token = authToken;
       send(STUDIO_MSG_TYPE.HELLO, helloPayload);
+      if (urlParams?.get?.('fxStudio') === '1' && !fxStageEntered) {
+        fxStageEntered = true;
+        if (enterFxStudioStage(api)) autoEnteredPhoto = true;
+      }
       pushSnapshot();
     };
     ws.onmessage = (ev) => handleMessage(ev?.data ?? '');
@@ -608,16 +696,17 @@ export function createStudioLiveBridge({
     pushSnapshot,
     ping: (seq = 1) => send(STUDIO_MSG_TYPE.PING, { seq, sentAt: Date.now() }),
     getStats: () => ({ ...stats }),
+    getFxState: () => fxSandbox.getState(),
     handleMessage,
     dispose() {
       closed = true;
+      fxSandbox.dispose();
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
       restoreRollGuard(api?.orbitControls, api?.camera);
       if (autoEnteredPhoto) {
         autoEnteredPhoto = false;
-        const cur = api?.getFsmState?.() ?? api?.state?.fsm?.current ?? null;
-        if (cur === GAME_STATE.PAUSED_PHOTO && typeof api?.togglePhotoMode === 'function') {
+        if (getFsmStateSafe(api) === GAME_STATE.PAUSED_PHOTO && typeof api.togglePhotoMode === 'function') {
           api.togglePhotoMode();
         }
       }

@@ -133,10 +133,28 @@ Sur les planches Tri-Part ci-dessous (`Gauche = Procédural | Centre = GLB Blend
 | **LUT R8 `128×256` Terres+Eaux vs formule analytique S3** | Rivières/îlots/berges arbitraires dessinables dans Blender, partagés 1:1 shader + `isOverWater()` (`0,065 µs`) + `bake_water_shadows.mjs` | Résolution spatiale discrète (`~1,87 m/px` en X, `~1,41 m/px` en Z, `32 KiB` RAM/VRAM) ; S3 garde le chemin analytique exact par défaut |
 | **`studioBiomePatch.js` séparé dev-only** | `0 B` de validateur WS dans `dist/` prod ; rate-limit `60/s` + role-check strict côté bridge et jeu | Un module supplémentaire à maintenir en miroir de `biomeSchema.js` |
 
+## 5ter. Phase 5 — FX & Post-FX Studio JSON-First, HDR Live & Banc Sandbox (`#231`)
+
+- **SSOT JSON-First & Tree-Shaking Prod (`0 B` de fuite)** : `assets/studio/vfx/{postfx_profiles,vfx_catalog}.json` sont validés par `src/core/vfxSchema.js` (dev-only) et compilés par `scripts/compile_studio_vfx.mjs` en `src/core/vfxBuiltin.js` (parité `SHA-256` CI via `task blender:vfx:check`). Le runtime n'importe que les buffers plats zéro-allocation `ACTIVE_VFX.{p,w}` + `BUILTIN_PYRO_PACK` + `BUILTIN_FACTION_ENERGY_SPEC`, tandis que les profils non-canoniques, validateurs (`studioVfxPatch.js`) et le contrôleur Sandbox (`studioFxSandbox.js`) sont éliminés (`0 B` en `dist/`, budget Brotli `1415.0 KB <= 1415 KB`).
+- **Mutation in-place `0` alloc & `< 1 ms`** : `palette.js` enregistre les `THREE.Color` créés par `hdrColor(FACTION_ENERGY.*)` dans `HDR_COLOR_BINDINGS` (à l'initialisation uniquement, `0` coût/frame), permettant de recolorer en direct réacteurs, tirs, boss et flares sans recréer aucun matériau. `postfx.js` expose `uGrLo` (`coolTint` + `contrast`), `uGrHi` (`warmTint`), `uWpG` (`roll/rcs/blast/sunFlare`) et `uFxaaMode=3.0` (`FXAA Split-View`) sans recompilation shader.
+- **Banc Sandbox isolé (`0` drift `IBR2`)** : `studioFxSandbox.js` pilote les 5 déclencheurs 1-clic (`fireball`, `blast_wave`, `roll_warp`, `boss_beam`, `water_splash`) avec `timeScale` `0.1×..1.0×` (`state.fxTs`), strictement ignoré si un enregistrement ou replay `IBR2` est actif.
+
+![Phase 5 — FX & Post-FX Studio : profil High Contrast Cyber, sliders AgX/Kawase/Grading et HDR Arwing Engine live](/images/studio-phase5/02_postfx_cyber_hdr_live.webp)
+
+![Phase 5 — Banc Sandbox 1-clic : Blast Wave Nova Cyan au ralenti 0.25x synchronisé entre Blender et WebGL2](/images/studio-phase5/05_sandbox_blast_wave_025x.webp)
+
+### Tradeoffs explicites Phase 5
+
+| Décision | Ce que l'on gagne | Prix payé / limite acceptée |
+| :--- | :--- | :--- |
+| **Buffers plats `ACTIVE_VFX.{p,w}` + `/* @__PURE__ */` tree-shaking** | Budget Brotli `dist/` tenu strictement `<= 1415.0 KB` (`raw -0.6 KB` vs baseline) avec `0` alloc/frame et `+0` draw call | Nécessite une étape `task blender:vfx:compile` (verrouillée `SHA-256` en CI) après sauvegarde JSON |
+| **Uniforms Post-FX (`uGrLo`/`uGrHi`/`uWpG`) vs recompilation shader** | Live-sync `< 1 ms` sur AgX, Bloom Kawase, Grading, Vignette/CA/Grain, Sun Flare et Warps | `3` uniforms vec3/vec4 supplémentaires dans `CinematicLensShader` (coût GPU mesuré `Neutre (=)` à `1920×1080` Vulkan) |
+| **Onglet dédié Blender `IB FX` (`ops_fx.py`) en 4 blocs pliables** | Zéro scroll, zéro pollution des éditeurs Asset/Level/Biome, prise en main immédiate (bouton `Save`/`Reset` non tronqués) | Un onglet supplémentaire dans la barre latérale `N` à côté de `Iron Bastion` |
+
 ## 6. Sécurité & Zéro Fuite Production
 
 - **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 128 KiB`, défaut `128×256 = 32 KiB`, et URLs confinées), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
-- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
+- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `vfxSchema.js`, `studioVfxPatch.js`, `studioFxSandbox.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
 
 ## Phase 1.6 — Architecture Workbench 1-Clic & Auto-Push `Ctrl+S`
 

@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "defaultProfile": "canonical",
+  "profiles": {
+    "canonical": {
+      "label": "Canonical (Prod)",
+      "exposure": 1.0,
+      "bloom": {
+        "kawaseGain": 1.15,
+        "kawaseThreshold": 1.05,
+        "kawaseWideWeight": 1.15,
+        "fastBloomMul": 1.8,
+        "unrealRadius": 0.32,
+        "unrealThreshold": 1.08
+      },
+      "grading": {
+        "coolTint": [0.95, 0.98, 1.04],
+        "warmTint": [1.03, 1.0, 0.95],
+        "contrast": 0.14,
+        "desaturate": 0.0
+      },
+      "lens": {
+        "vignette": 0.18,
+        "ca": 0.0018,
+        "grain": 0.022
+      },
+      "sunFlare": {
+        "oceanTint": [1.0, 0.78, 0.48],
+        "canyonTint": [1.0, 0.64, 0.34],
+        "amazonTint": [1.0, 0.9, 0.7],
+        "intensity": 1.0
+      },
+      "warps": {
+        "rollStrength": 1.0,
+        "rcsStrength": 1.0,
+        "blastWaveStrength": 1.0
+      }
+    },
+    "cinematic_warm": {
+      "label": "Cinematic Warm",
+      "exposure": 1.08,
+      "bloom": {
+        "kawaseGain": 1.32,
+        "kawaseThreshold": 0.98,
+        "kawaseWideWeight": 1.25,
+        "fastBloomMul": 2.0,
+        "unrealRadius": 0.36,
+        "unrealThreshold": 1.02
+      },
+      "grading": {
+        "coolTint": [0.94, 0.96, 1.02],
+        "warmTint": [1.09, 1.01, 0.9],
+        "contrast": 0.18,
+        "desaturate": 0.0
+      },
+      "lens": {
+        "vignette": 0.22,
+        "ca": 0.0022,
+        "grain": 0.028
+      },
+      "sunFlare": {
+        "oceanTint": [1.0, 0.74, 0.42],
+        "canyonTint": [1.0, 0.58, 0.28],
+        "amazonTint": [1.0, 0.86, 0.6],
+        "intensity": 1.25
+      },
+      "warps": {
+        "rollStrength": 1.1,
+        "rcsStrength": 1.05,
+        "blastWaveStrength": 1.15
+      }
+    },
+    "high_contrast_cyber": {
+      "label": "High Contrast Cyber",
+      "exposure": 1.12,
+      "bloom": {
+        "kawaseGain": 1.4,
+        "kawaseThreshold": 0.92,
+        "kawaseWideWeight": 1.3,
+        "fastBloomMul": 2.15,
+        "unrealRadius": 0.38,
+        "unrealThreshold": 0.96
+      },
+      "grading": {
+        "coolTint": [0.88, 0.98, 1.1],
+        "warmTint": [1.06, 0.97, 0.98],
+        "contrast": 0.24,
+        "desaturate": 0.04
+      },
+      "lens": {
+        "vignette": 0.24,
+        "ca": 0.003,
+        "grain": 0.018
+      },
+      "sunFlare": {
+        "oceanTint": [0.9, 0.86, 1.0],
+        "canyonTint": [1.0, 0.62, 0.52],
+        "amazonTint": [0.88, 0.98, 0.92],
+        "intensity": 1.15
+      },
+      "warps": {
+        "rollStrength": 1.2,
+        "rcsStrength": 1.15,
+        "blastWaveStrength": 1.25
+      }
+    },
+    "clean_hud": {
+      "label": "Clean Neutral",
+      "exposure": 1.02,
+      "bloom": {
+        "kawaseGain": 0.95,
+        "kawaseThreshold": 1.15,
+        "kawaseWideWeight": 1.0,
+        "fastBloomMul": 1.4,
+        "unrealRadius": 0.28,
+        "unrealThreshold": 1.15
+      },
+      "grading": {
+        "coolTint": [0.98, 0.99, 1.01],
+        "warmTint": [1.01, 1.0, 0.99],
+        "contrast": 0.08,
+        "desaturate": 0.0
+      },
+      "lens": {
+        "vignette": 0.1,
+        "ca": 0.0005,
+        "grain": 0.006
+      },
+      "sunFlare": {
+        "oceanTint": [1.0, 0.82, 0.56],
+        "canyonTint": [1.0, 0.68, 0.4],
+        "amazonTint": [1.0, 0.92, 0.74],
+        "intensity": 0.8
+      },
+      "warps": {
+        "rollStrength": 0.85,
+        "rcsStrength": 0.85,
+        "blastWaveStrength": 0.85
+      }
+    }
+  }
+}

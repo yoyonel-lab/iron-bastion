@@ -303,7 +303,7 @@ export function createGameLoop(cfg) {
     pollInputs(Math.min(realDt, MAX_STEP_DT_SEC));
     const userPaused = Boolean(state.userPaused || isPaused());
     if (!isSimFrozen()) {
-      accumulator += Math.min(realDt, MAX_ACCUMULATOR_DT_SEC) * (state.debugSpeedMul ?? 1);
+      accumulator += Math.min(realDt, MAX_ACCUMULATOR_DT_SEC) * (state.debugSpeedMul ?? 1) * (state.fxTs ?? 1);
       if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
       while (accumulator >= FIXED_DT && !isSimFrozen()) {
         executeSingleTick(false);
@@ -490,7 +490,7 @@ export function createGameLoop(cfg) {
     lastFrameTime = now;
     stepSimulation(realDt);
     if (tryStepSuspendedTick(now)) return;
-    const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, MAX_STEP_DT_SEC);
+    const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, MAX_STEP_DT_SEC) * (state.fxTs ?? 1);
     liveShaderTime += stepDt;
     const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
     pendingRenderDt += stepDt;

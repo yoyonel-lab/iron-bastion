@@ -311,6 +311,9 @@ export async function buildProd({ silent = false } = {}) {
     if (norm.includes('/assets/studio/biomes/') && /^(?:ocean|canyon|amazon)\.json$/.test(name)) {
       return false;
     }
+    if (norm.includes('/assets/studio/vfx/') && name.endsWith('.json')) {
+      return false;
+    }
     // Build/CI-only integrity manifests (zero runtime fetch callers).
     if (
       norm.endsWith('/assets/ao/manifest.json') ||

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "factionEnergy": {
+    "playerBolt": [0.4, 2.8, 1.3],
+    "hyperBolt": [0.5, 2.4, 3.6],
+    "homingBolt": [3.2, 2.1, 0.4],
+    "enemyBolt": [3.4, 0.65, 0.3],
+    "arwingEngine": [0.45, 2.3, 3.2],
+    "arwingMach": [0.75, 2.7, 3.8],
+    "arwingHexShield": [0.35, 1.9, 2.8],
+    "bossBeacon": [3.8, 0.45, 3.2],
+    "bossMuzzle": [5.2, 2.2, 0.4],
+    "bossCoreCrimson": [3.4, 0.55, 1.65],
+    "xfoilEnergy": [0.45, 2.3, 3.0],
+    "xfoilEye": [2.8, 0.45, 2.2],
+    "skimmerCanopy": [2.5, 0.7, 0.3],
+    "crawlerVisor": [3.1, 1.35, 0.25],
+    "hdrFlare": [3.6, 1.45, 0.25],
+    "hdrStrobe": [3.2, 0.22, 0.18],
+    "cabinLantern": [2.4, 1.55, 0.55],
+    "fbCore": [3.6, 2.2, 0.65],
+    "fbShock": [3.2, 1.4, 0.35],
+    "fbPuff": [1.45, 0.42, 0.14],
+    "ricochetBolt": [1.5, 2.2, 3.2],
+    "ricochetCore": [2.6, 3.1, 3.8],
+    "ricochetShock": [1.1, 1.9, 3.0],
+    "ricochetSpark": [0.75, 1.15, 1.65]
+  },
+  "pyro": {
+    "octagonRadius": 1.082392,
+    "smokeBrightness": 0.4,
+    "smokeOpacity": 1.0,
+    "palettes": {
+      "kerosene": {
+        "core": [3.6, 2.2, 0.65],
+        "shock": [3.2, 1.4, 0.35],
+        "lightRgb": [2.4, 0.85, 0.18]
+      },
+      "nova_cyan": {
+        "core": [1.4, 3.2, 4.2],
+        "shock": [0.55, 2.4, 3.8],
+        "lightRgb": [0.45, 1.95, 2.85]
+      },
+      "boss_crimson": {
+        "core": [3.6, 0.9, 2.4],
+        "shock": [3.1, 0.45, 1.85],
+        "lightRgb": [2.5, 0.35, 1.35]
+      }
+    }
+  },
+  "water": {
+    "maxWakeAltitudeM": 7.8,
+    "peakWakeAltitudeM": 1.6,
+    "minWakeIntensity": 0.015,
+    "scrollResetDeltaM": 60,
+    "splashColLifeBase": 0.56,
+    "splashRingLifeBase": 0.88,
+    "sprayGravity": 22.0,
+    "mistAlphaMax": 0.74
+  },
+  "sandboxTriggers": {
+    "fireball": {
+      "label": "Fireball PBR",
+      "defaultScale": 2.4,
+      "defaultPalette": 0,
+      "defaultDuration": 1.4
+    },
+    "blast_wave": {
+      "label": "Blast Wave",
+      "defaultScale": 3.6,
+      "defaultPalette": 1,
+      "defaultDuration": 1.2
+    },
+    "roll_warp": {
+      "label": "Roll Warp",
+      "defaultScale": 1.0,
+      "defaultPalette": 0,
+      "defaultDuration": 1.1
+    },
+    "boss_beam": {
+      "label": "Boss Beam",
+      "defaultScale": 1.6,
+      "defaultPalette": 2,
+      "defaultDuration": 1.6
+    },
+    "water_splash": {
+      "label": "Water Splash",
+      "defaultScale": 3.2,
+      "defaultPalette": 0,
+      "defaultDuration": 1.5
+    }
+  }
+}

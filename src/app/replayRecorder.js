@@ -309,6 +309,7 @@ export function createReplayRecorder(cfg) {
     perf.ticksMeasured = perf.totalCaptureMs = perf.maxCaptureMs = 0;
     tickInputQueue.clear();
     clearTickInputOverride();
+    state.fxTs = undefined;
     Object.assign(r, { mode: nextMode, tick: 0, replayPrevLock: false, pendingPauseTick: null });
   }
 

@@ -834,6 +834,101 @@ class TestAddonSuite(unittest.TestCase):
             iron_bastion_studio.unregister()
             server.stop()
 
+    def test_phase5_fx_studio_operators_and_confinement(self):
+        import shutil
+        import tempfile
+
+        from iron_bastion_studio import ops_fx
+
+        server = MockWebSocketServer()
+        server.start()
+        try:
+            iron_bastion_studio.register()
+            scene = bpy.context.scene
+            scene.ib_asset_repo_root = REPO_ROOT
+            scene.ib_bridge_host = "127.0.0.1"
+            scene.ib_bridge_port = server.port
+
+            # Confinement checks
+            p_path = ops_fx.resolve_confined_vfx_json(REPO_ROOT, "postfx_profiles.json")
+            self.assertTrue(p_path.endswith(os.path.join("assets", "studio", "vfx", "postfx_profiles.json")))
+            with self.assertRaises(ValueError):
+                ops_fx.resolve_confined_vfx_json(REPO_ROOT, "../evil.json")
+            with self.assertRaises(ValueError):
+                ops_fx.resolve_confined_vfx_json(REPO_ROOT, "other.json")
+
+            # Load & Save round-trip on isolated temp repo copy
+            with tempfile.TemporaryDirectory() as tmp_root:
+                dst_vfx = os.path.join(tmp_root, "assets", "studio", "vfx")
+                shutil.copytree(os.path.join(REPO_ROOT, "assets", "studio", "vfx"), dst_vfx)
+                self.assertEqual(ops_fx.load_vfx_into_scene(scene, tmp_root, "cinematic_warm"), "cinematic_warm")
+                self.assertAlmostEqual(scene.ib_fx_exposure, 1.08, places=2)
+                scene.ib_fx_exposure = 1.27
+                # Multi-role HDR staging: edit playerBolt, switch to bossCoreCrimson & edit, then save
+                scene.ib_fx_energy_role = "playerBolt"
+                scene.ib_fx_energy_intensity = 3.25
+                scene.ib_fx_energy_role = "bossCoreCrimson"
+                scene.ib_fx_energy_intensity = 4.10
+                ops_fx.save_vfx_from_scene(scene, tmp_root)
+                with open(os.path.join(dst_vfx, "postfx_profiles.json"), encoding="utf-8") as fh:
+                    saved = json.load(fh)
+                with open(os.path.join(dst_vfx, "vfx_catalog.json"), encoding="utf-8") as fh:
+                    saved_cat = json.load(fh)
+                self.assertAlmostEqual(saved["profiles"]["cinematic_warm"]["exposure"], 1.27, places=2)
+                self.assertAlmostEqual(max(saved_cat["factionEnergy"]["playerBolt"]), 3.25, places=1)
+                self.assertAlmostEqual(max(saved_cat["factionEnergy"]["bossCoreCrimson"]), 4.10, places=1)
+
+            # Verify resolve_fx_game_url confinement (rejects userinfo bypass) + game_connected state transition
+            prev_fx_url = os.environ.get("IB_FX_GAME_URL")
+            try:
+                os.environ["IB_FX_GAME_URL"] = "http://127.0.0.1:8080@evil.com/?studio=1"
+                url = ops_fx.resolve_fx_game_url(scene)
+                self.assertNotIn("evil.com", url)
+                self.assertIn("studio=1&fxStudio=1", url)
+                self.assertIn(f"studioPort={server.port}", url)
+            finally:
+                if prev_fx_url is None:
+                    os.environ.pop("IB_FX_GAME_URL", None)
+                else:
+                    os.environ["IB_FX_GAME_URL"] = prev_fx_url
+            self.assertFalse(scene.ib_fx_game_connected)
+
+            # Live operators over real MockWebSocketServer
+            self.assertEqual(bpy.ops.ib_studio.connect(), {"FINISHED"})
+            ops_fx.load_vfx_into_scene(scene, REPO_ROOT, "canonical")
+            self.assertEqual(bpy.ops.ib_studio.fx_push(), {"FINISHED"})
+
+            # Trailing-edge timer flush when slider push is throttled
+            client = iron_bastion_studio.get_client()
+            ops_fx._last_live_push_s = time.monotonic() + 10.0
+            self.assertFalse(ops_fx.push_fx_patch_live(scene, client, force=False))
+            self.assertTrue(ops_fx._pending_trailing_push)
+            ops_fx._last_live_push_s = 0.0
+            self.assertIsNone(ops_fx._flush_trailing_push())
+            self.assertFalse(ops_fx._pending_trailing_push)
+            scene.ib_fx_fxaa_split = True
+            self.assertEqual(bpy.ops.ib_studio.fx_set_timescale(value=0.25), {"FINISHED"})
+            self.assertAlmostEqual(scene.ib_fx_time_scale, 0.25, places=2)
+            for eff in ("fireball", "blast_wave", "roll_warp", "boss_beam", "water_splash"):
+                self.assertEqual(bpy.ops.ib_studio.fx_trigger(effect=eff), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.fx_set_timescale(value=1.0), {"FINISHED"})
+            self.assertEqual(bpy.ops.ib_studio.fx_reset(), {"FINISHED"})
+
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                types = [m.get("type") for m in server.received_messages]
+                if types.count("fx.trigger") >= 5 and "fx.reset" in types and "fx.fxaaSplit" in types:
+                    break
+            types = [m.get("type") for m in server.received_messages]
+            self.assertIn("fx.patch", types)
+            self.assertIn("fx.fxaaSplit", types)
+            self.assertIn("fx.timeScale", types)
+            self.assertGreaterEqual(types.count("fx.trigger"), 5)
+            self.assertIn("fx.reset", types)
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)

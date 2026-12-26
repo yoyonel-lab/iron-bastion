@@ -12,6 +12,7 @@ import { getStateCaps } from '../core/gameFsm.js';
 import { resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+import { ACTIVE_VFX } from '../core/vfxBuiltin.js';
 import {
   MAX_MIST_SLOTS,
   MAX_SPLASH_SLOTS,
@@ -21,10 +22,26 @@ import {
   createWaterVfxMeshes,
 } from './waterVfxMeshes.js';
 
-const MAX_WAKE_ALTITUDE_M = 7.8;
-const PEAK_WAKE_ALTITUDE_M = 1.6;
-const MIN_WAKE_INTENSITY = 0.015;
-const SCROLL_RESET_DELTA_M = 60;
+const W = ACTIVE_VFX.w;
+const set4 = (a, i, x, y, z, w) => {
+  const o = i * 4;
+  a[o] = x;
+  a[o + 1] = y;
+  a[o + 2] = z;
+  a[o + 3] = w;
+};
+const smoothProx = (alt, maxA = W[0], peakA = W[1]) => {
+  const t = clamp((maxA - alt) / Math.max(0.01, maxA - peakA), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const evalTipInt = (activeOk, tip, alt, renderScrollZ, level, jungleMix, intensity) =>
+  activeOk
+    ? clamp(
+        smoothProx(alt) * getWaterSurfaceFactor(tip.x, tip.z - renderScrollZ, level, jungleMix) * intensity,
+        0,
+        1
+      )
+    : 0;
 
 const _qShip = /* @__PURE__ */ new THREE.Quaternion();
 const _tipL = /* @__PURE__ */ new THREE.Vector3();
@@ -32,14 +49,10 @@ const _tipR = /* @__PURE__ */ new THREE.Vector3();
 const _dummyMat = /* @__PURE__ */ new THREE.Matrix4();
 const _posVec = /* @__PURE__ */ new THREE.Vector3();
 const _scaleVec = /* @__PURE__ */ new THREE.Vector3();
+const _scaleOne = /* @__PURE__ */ new THREE.Vector3(1, 1, 1);
 const _identQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _yawQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _upAxis = /* @__PURE__ */ new THREE.Vector3(0, 1, 0);
-
-const smoothProx = (alt, maxA = MAX_WAKE_ALTITUDE_M, peakA = PEAK_WAKE_ALTITUDE_M) => {
-  const t = clamp((maxA - alt) / (maxA - peakA), 0, 1);
-  return t * t * (3 - 2 * t);
-};
 
 /**
  * Creates the pooled water VFX system managing Arwing V-wakes, enemy wakes, mist puffs, and splash columns/rings.
@@ -136,6 +149,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     simDt: 0,
   };
 
+  const isLowPreset = () => settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
   function nextRand() {
     prng = (Math.imul(prng ^ (prng >>> 15), 0x85ebca6b) + 0x6d2b79f5) >>> 0;
     return (prng & 0x00ffffff) / 0x01000000;
@@ -197,13 +211,12 @@ export function createWaterVfx(scene, textures, settings = null) {
     s.widthScale = wSc;
     s.heightScale = hSc;
     s.age = 0;
-    s.colLife = clamp(0.56 + Math.sqrt(hSc) * 0.14, 0.56, 1.25);
-    s.ringLife = clamp(0.88 + Math.sqrt(wSc) * 0.2, 0.88, 1.8);
+    s.colLife = clamp(W[4] + Math.sqrt(hSc) * 0.14, 0.25, 2.5);
+    s.ringLife = clamp(W[5] + Math.sqrt(wSc) * 0.2, 0.35, 3.0);
     s.seed = nextRand();
     s.biome = biomeMix;
     stats.splashTotal++;
-    const isLow = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
-    const droplets = isLow ? 3 : clamp(Math.round(3 + Math.sqrt(wSc) * 1.6), 3, 7);
+    const droplets = isLowPreset() ? 3 : clamp(Math.round(3 + Math.sqrt(wSc) * 1.6), 3, 7);
     for (let i = 0; i < droplets; i++) {
       const ang = (i / droplets) * Math.PI * 2 + nextRand() * 0.72;
       const radSpd = (0.42 + nextRand() * 0.68) * wSc;
@@ -217,20 +230,18 @@ export function createWaterVfx(scene, textures, settings = null) {
         scale0: (0.28 + nextRand() * 0.18) * wSc,
         scale1: (0.64 + nextRand() * 0.36) * wSc,
         life: clamp(0.22 + Math.sqrt(hSc) * 0.07, 0.22, 0.52),
-        alphaMax: 0.42,
-        gravity: 22.0,
+        alphaMax: Math.min(1, W[7] * 0.5675),
+        gravity: W[6],
         tint: biomeMix,
       });
     }
   }
 
+  const resetMeshes = [mist, splashCol, splashRing, enemyWake];
   function reset() {
     for (let i = 0; i < MAX_MIST_SLOTS; i++) mistSlots[i].active = false;
     for (let i = 0; i < MAX_SPLASH_SLOTS; i++) splashSlots[i].active = false;
-    uploadInstancedMeta(mist, 0);
-    uploadInstancedMeta(splashCol, 0);
-    uploadInstancedMeta(splashRing, 0);
-    uploadInstancedMeta(enemyWake, 0);
+    for (let i = 0; i < resetMeshes.length; i++) uploadInstancedMeta(resetMeshes[i], 0);
     wakeMesh.visible = stats.wakeVisible = false;
     wakeUniforms.uIntensityL.value = wakeUniforms.uIntensityR.value = 0;
     emitAccumL = emitAccumR = enemySprayAccum = mistCursor = splashCursor = lastScrollZ = 0;
@@ -247,10 +258,9 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   function emitWingSpray(side, tip, intensity, waterY, forwardSpeed, speedProf, biomeMix, dt) {
     if (intensity <= 0.04 || speedProf.intensity <= 0.02 || dt <= 0) return 0;
-    const isLow = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
     let accum =
       (side < 0 ? emitAccumL : emitAccumR) +
-      (isLow ? 30 : 52) * intensity * (0.65 + 0.35 * speedProf.intensity) * dt;
+      (isLowPreset() ? 30 : 52) * intensity * (0.65 + 0.35 * speedProf.intensity) * dt;
     for (let emitted = 0; accum >= 1 && emitted < 4; emitted++) {
       accum -= 1;
       const sz = clamp(0.62 + 0.38 * speedProf.widthMul, 0.55, 1.35);
@@ -293,12 +303,7 @@ export function createWaterVfx(scene, textures, settings = null) {
       const sc = s.scale0 + (s.scale1 - s.scale0) * Math.pow(u, 0.72);
       _dummyMat.compose(_posVec.set(s.x, s.y, s.z), _identQuat, _scaleVec.set(sc, sc * 0.88, 1));
       mist.inst.setMatrixAt(count, _dummyMat);
-      const off = count * 4;
-      mist.arr[off] = s.alphaMax * clamp(u / 0.14, 0, 1) * (1 - u * u);
-      mist.arr[off + 1] = s.rot;
-      mist.arr[off + 2] = s.seed;
-      mist.arr[off + 3] = s.tint;
-      count++;
+      set4(mist.arr, count++, s.alphaMax * clamp(u / 0.14, 0, 1) * (1 - u * u), s.rot, s.seed, s.tint);
     }
     stats.mistActive = count;
     uploadInstancedMeta(mist, count);
@@ -318,24 +323,14 @@ export function createWaterVfx(scene, textures, settings = null) {
         continue;
       }
       activeTotal++;
-      _dummyMat.compose(_posVec.set(s.x, s.y, s.z), _identQuat, _scaleVec.set(1, 1, 1));
+      _dummyMat.compose(_posVec.set(s.x, s.y, s.z), _identQuat, _scaleOne);
       if (s.age < s.colLife) {
         splashCol.inst.setMatrixAt(colCount, _dummyMat);
-        const off = colCount * 4;
-        splashCol.arr[off] = clamp(s.age / s.colLife, 0, 1);
-        splashCol.arr[off + 1] = s.widthScale;
-        splashCol.arr[off + 2] = s.heightScale;
-        splashCol.arr[off + 3] = s.seed;
-        splashCol.biomeArr[colCount] = s.biome;
-        colCount++;
+        set4(splashCol.arr, colCount, clamp(s.age / s.colLife, 0, 1), s.widthScale, s.heightScale, s.seed);
+        splashCol.biomeArr[colCount++] = s.biome;
       }
       splashRing.inst.setMatrixAt(ringCount, _dummyMat);
-      const rOff = ringCount * 4;
-      splashRing.arr[rOff] = clamp(s.age / s.ringLife, 0, 1);
-      splashRing.arr[rOff + 1] = s.widthScale;
-      splashRing.arr[rOff + 2] = s.seed;
-      splashRing.arr[rOff + 3] = s.biome;
-      ringCount++;
+      set4(splashRing.arr, ringCount++, clamp(s.age / s.ringLife, 0, 1), s.widthScale, s.seed, s.biome);
     }
     stats.splashActive = activeTotal;
     uploadInstancedMeta(splashCol, colCount);
@@ -398,14 +393,9 @@ export function createWaterVfx(scene, textures, settings = null) {
     const halfSpan = spec.halfSpan * sc;
     const vx = e.prevPos && e.currPos ? (e.currPos.x - e.prevPos.x) * 60 : 0;
     _yawQuat.setFromAxisAngle(_upAxis, clamp(-Math.atan2(vx, ctx.relSpeedZ), -0.42, 0.42));
-    _dummyMat.compose(_posVec.set(p.x, entityWaterY, p.z), _yawQuat, _scaleVec.set(1, 1, 1));
+    _dummyMat.compose(_posVec.set(p.x, entityWaterY, p.z), _yawQuat, _scaleOne);
     enemyWake.inst.setMatrixAt(ctx.count, _dummyMat);
-    const off = ctx.count * 4;
-    enemyWake.arr[off] = intensity;
-    enemyWake.arr[off + 1] = halfSpan;
-    enemyWake.arr[off + 2] = spec.length * (0.82 + 0.18 * sc);
-    enemyWake.arr[off + 3] = ctx.biomeMix;
-    ctx.count++;
+    set4(enemyWake.arr, ctx.count++, intensity, halfSpan, spec.length * (0.82 + 0.18 * sc), ctx.biomeMix);
     maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx, entityWaterY);
   }
 
@@ -417,7 +407,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     }
     const ctx = _enemyWakeCtx;
     ctx.count = ctx.sprayEmitted = 0;
-    ctx.sprayCap = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE' ? 1 : 2;
+    ctx.sprayCap = isLowPreset() ? 1 : 2;
     ctx.waterY = waterY;
     ctx.altitudeFrame = frame;
     ctx.relSpeedZ = Math.max(18, forwardSpeed > 4 ? forwardSpeed - 34 : 32);
@@ -439,6 +429,7 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const r2 = (v) => Math.round(v * 100) / 100;
+  const setTip = (d, v) => ((d[0] = r2(v.x)), (d[1] = r2(v.y)), (d[2] = r2(v.z)));
 
   function update({ dt = 0, state, altitudeFrame = null, arwing, arenas = null, renderScrollZ = 0 }) {
     if (!state || !arwing?.shipRoot) return;
@@ -446,8 +437,7 @@ export function createWaterVfx(scene, textures, settings = null) {
       ? getStateCaps(state.fsm.current)
       : { shipVisible: true, simFrozen: false, ended: false };
     const level = state.level || 1;
-    if (lastLevel !== -1 && (level !== lastLevel || Math.abs(renderScrollZ - lastScrollZ) > SCROLL_RESET_DELTA_M))
-      reset();
+    if (lastLevel !== -1 && (level !== lastLevel || Math.abs(renderScrollZ - lastScrollZ) > W[3])) reset();
     lastLevel = level;
     lastScrollZ = renderScrollZ;
     const frame = resolveAltitudeFrame(altitudeFrame || state);
@@ -462,24 +452,9 @@ export function createWaterVfx(scene, textures, settings = null) {
     computeWingTipWorld(arwing, parts, 1, _tipR);
     const altL = Math.max(0, _tipL.y - waterY);
     const altR = Math.max(0, _tipR.y - waterY);
-    const intL = activeOk
-      ? clamp(
-          smoothProx(altL) *
-            getWaterSurfaceFactor(_tipL.x, _tipL.z - renderScrollZ, level, state.jungleMix || 0) *
-            speedProf.intensity,
-          0,
-          1
-        )
-      : 0;
-    const intR = activeOk
-      ? clamp(
-          smoothProx(altR) *
-            getWaterSurfaceFactor(_tipR.x, _tipR.z - renderScrollZ, level, state.jungleMix || 0) *
-            speedProf.intensity,
-          0,
-          1
-        )
-      : 0;
+    const jMix = state.jungleMix || 0;
+    const intL = evalTipInt(activeOk, _tipL, altL, renderScrollZ, level, jMix, speedProf.intensity);
+    const intR = evalTipInt(activeOk, _tipR, altR, renderScrollZ, level, jMix, speedProf.intensity);
 
     wakeUniforms.uOriginL.value.set(_tipL.x, waterY, _tipL.z);
     wakeUniforms.uOriginR.value.set(_tipR.x, waterY, _tipR.z);
@@ -488,7 +463,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     wakeUniforms.uSpeedWidth.value = speedProf.widthMul;
     wakeUniforms.uSpeedHeight.value = speedProf.heightMul;
     wakeUniforms.uSpeedLength.value = speedProf.lengthMul;
-    wakeMesh.visible = intL > MIN_WAKE_INTENSITY || intR > MIN_WAKE_INTENSITY;
+    wakeMesh.visible = intL > W[2] || intR > W[2];
     if (simDt > 0 && activeOk) {
       const bMix = state.biomeMix || 0;
       emitAccumL = emitWingSpray(-1, _tipL, intL, waterY, forwardSpeed, speedProf, bMix, simDt);
@@ -505,13 +480,9 @@ export function createWaterVfx(scene, textures, settings = null) {
     stats.wakeHeightMul = r3(speedProf.heightMul);
     stats.altL = r2(altL);
     stats.altR = r2(altR);
-    stats.tipL[0] = r2(_tipL.x);
-    stats.tipL[1] = r2(_tipL.y);
-    stats.tipL[2] = r2(_tipL.z);
-    stats.tipR[0] = r2(_tipR.x);
-    stats.tipR[1] = r2(_tipR.y);
-    stats.tipR[2] = r2(_tipR.z);
     stats.wakeVisible = wakeMesh.visible;
+    setTip(stats.tipL, _tipL);
+    setTip(stats.tipR, _tipR);
   }
 
   return {
