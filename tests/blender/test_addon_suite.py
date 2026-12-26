@@ -646,6 +646,63 @@ class TestAddonSuite(unittest.TestCase):
             server.stop()
 
 
+    def test_phase3_biomes_addon(self):
+        iron_bastion_studio.register()
+        server = MockWebSocketServer(port=0)
+        server.start()
+        scene = bpy.context.scene
+        scene.ib_asset_repo_root = str(REPO_ROOT)
+        scene.ib_bridge_host = "127.0.0.1"
+        scene.ib_bridge_port = server.port
+        client = iron_bastion_studio.get_client()
+        client.host = "127.0.0.1"
+        client.port = server.port
+        self.assertTrue(client.connect())
+
+        try:
+            from iron_bastion_studio import ops_biome
+
+            scene.ib_biome_key = "ocean"
+            self.assertEqual(bpy.ops.ib_studio.biome_load(), {"FINISHED"})
+            sun_obj = bpy.data.objects.get(ops_biome.SUN_OBJ_NAME)
+            self.assertIsNotNone(sun_obj)
+
+            # Sun direction round-trip Three -> Blender Euler -> Three
+            target_dir = [0.44, 0.24, -0.865]
+            norm = (target_dir[0] ** 2 + target_dir[1] ** 2 + target_dir[2] ** 2) ** 0.5
+            expected = [v / norm for v in target_dir]
+            sun_obj.rotation_euler = ops_biome.three_sun_dir_to_blender_euler(expected)
+            bpy.context.view_layer.update()
+            roundtrip = ops_biome.blender_sun_dir_to_three(sun_obj)
+            for a, b in zip(expected, roundtrip, strict=True):
+                self.assertAlmostEqual(a, b, places=3)
+
+            # Build & push biome.patch live
+            payload = ops_biome.build_biome_patch_from_scene(scene)
+            self.assertEqual(payload["biomeKey"], "ocean")
+            self.assertIn("lighting", payload["patch"])
+            self.assertEqual(bpy.ops.ib_studio.biome_push(), {"FINISHED"})
+
+            # Terres+Eaux guides + 128x256 R8 LUT compilation & live push
+            self.assertEqual(bpy.ops.ib_studio.biome_create_landwater(), {"FINISHED"})
+            lut = ops_biome.compile_land_water_lut(scene)
+            self.assertEqual(lut["width"], 128)
+            self.assertEqual(lut["height"], 256)
+            self.assertGreater(lut["waterPct"], 5.0)
+            self.assertEqual(bpy.ops.ib_studio.biome_compile_lut(), {"FINISHED"})
+
+            # Wait briefly for mock WS server to record biome.patch messages
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                if sum(1 for m in server.received_messages if m.get("type") == "biome.patch") >= 2:
+                    break
+            biome_msgs = [m for m in server.received_messages if m.get("type") == "biome.patch"]
+            self.assertGreaterEqual(len(biome_msgs), 2)
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
