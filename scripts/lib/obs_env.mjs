@@ -569,7 +569,7 @@ export async function findWindowByClass(className, timeoutMs = 15000, { proc = n
       clearTimeout(timer);
       clearTimeout(settleTimer);
       spy.stdout?.off('data', check);
-      spy.off('exit', onSpyExit);
+      spy.off('close', onSpyExit);
       spy.off('error', onSpyError);
       proc?.off('exit', onProcExit);
       try {
@@ -603,7 +603,7 @@ export async function findWindowByClass(className, timeoutMs = 15000, { proc = n
     );
     timer.unref?.();
     spy.stdout?.on('data', check);
-    spy.once('exit', onSpyExit);
+    spy.once('close', onSpyExit);
     spy.once('error', onSpyError);
     proc?.once('exit', onProcExit);
     check();

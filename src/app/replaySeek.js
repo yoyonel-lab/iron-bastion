@@ -105,6 +105,7 @@ export function createCheckpointStore() {
 }
 
 const defaultYield = () =>
+  // sleep-allow: frame-yield
   new Promise((r) =>
     typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)
   );

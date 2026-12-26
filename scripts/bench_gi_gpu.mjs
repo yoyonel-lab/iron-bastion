@@ -11,7 +11,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitFrames, waitUntil } from './lib/cdp.mjs';
 import { detectAdbSerial, readAndroidTelemetry, startServeSh, openAndroidSession } from './lib/adb_cdp.mjs';
 import { GI_BENCH_SCHEDULE_SPEC, buildBenchSchedule, aggregateBenchRows } from './lib/gi_bench_schedule.mjs';
 
@@ -25,7 +25,7 @@ const GI_BENCH_SPEC = Object.freeze({
   ]),
   defaultPresets: Object.freeze(['MOBILE', 'HIGH']),
   defaultSampleMs: 2200,
-  settleMs: 350,
+  settleFrames: 12,
   desktopBurstIterations: 16,
   adbBurstIterations: 12,
 });
@@ -177,9 +177,11 @@ async function enterAndroidFullscreenGame(call) {
   );
   if (rect && rect.x > 0 && rect.y > 0) {
     await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rect.x, y: rect.y }] });
-    await sleep(40);
+    await waitFrames(call, 2);
     await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await sleep(600);
+    await waitUntil((expr) => evalAsync(call, expr), 'window.__IRON_BASTION__?.getFsmState?.() !== "TITLE"', {
+      label: 'Android game started',
+    });
   }
   await evalAsync(
     call,
@@ -191,7 +193,7 @@ async function enterAndroidFullscreenGame(call) {
       } catch {}
     })()`
   );
-  await sleep(450);
+  await waitFrames(call, 4);
 }
 
 async function readGpuInfo(call) {
@@ -238,7 +240,7 @@ async function runPresetCutMode(call, pass, opts) {
       return g.getGiStats();
     })()`
   );
-  await sleep(GI_BENCH_SPEC.settleMs);
+  await waitFrames(call, GI_BENCH_SPEC.settleFrames);
   const samples = await sampleCut(call, opts.sampleMs);
   const burstIters = opts.adb ? GI_BENCH_SPEC.adbBurstIterations : GI_BENCH_SPEC.desktopBurstIterations;
   const burstMs = await measureVsyncFreeBurstMs(call, burstIters);
@@ -316,7 +318,7 @@ async function main() {
 
     if (opts.adb && opts.shot) {
       await evalAsync(session.call, 'window.__IRON_BASTION__.toggleProfiler?.(false)');
-      await sleep(250);
+      await waitFrames(session.call, 3);
       const png = execFileSync('adb', ['-s', serial, 'exec-out', 'screencap', '-p'], {
         timeout: 15000,
         maxBuffer: 25 * 1024 * 1024,

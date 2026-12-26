@@ -8,9 +8,10 @@
 
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -629,36 +630,95 @@ pub fn run_cmd(
         let _ = stdin.write_all(text.as_bytes());
     }
 
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let (out_tx, out_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+    let (err_tx, err_rx) = mpsc::sync_channel::<Vec<u8>>(1);
+    let (eof_tx, eof_rx) = mpsc::channel::<()>();
+    let eof_out = eof_tx.clone();
+    let eof_err = eof_tx;
+
+    let out_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = out_tx.send(buf);
+        drop(eof_out);
+    });
+    let err_handle = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        let _ = err_tx.send(buf);
+        drop(eof_err);
+    });
+
     let start = Instant::now();
     let deadline = Duration::from_secs(timeout_sec.max(1));
     let mut timed_out = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if start.elapsed() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
+    let mut status = None;
+
+    if let Err(mpsc::RecvTimeoutError::Timeout) = eof_rx.recv_timeout(deadline) {
+        timed_out = true;
+        let _ = child.kill();
+    }
+
+    if !timed_out {
+        let (_park_tx, park_rx) = mpsc::channel::<()>();
+        loop {
+            match child.try_wait() {
+                Ok(Some(st)) => {
+                    status = Some(st);
                     break;
                 }
-                thread::sleep(Duration::from_millis(CMD_POLL_INTERVAL_MS));
-            }
-            Err(e) => {
-                return Err(CmdFailure {
-                    short_msg: format!("{program} wait error: {e}"),
-                    detail: format!("cmd: {program} {}\nwait error: {e}", args.join(" ")),
-                });
+                Ok(None) => {
+                    let Some(remaining) = deadline.checked_sub(start.elapsed()) else {
+                        timed_out = true;
+                        let _ = child.kill();
+                        break;
+                    };
+                    let step = remaining.min(Duration::from_millis(CMD_POLL_INTERVAL_MS));
+                    let _ = park_rx.recv_timeout(step);
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(CmdFailure {
+                        short_msg: format!("{program} wait error: {e}"),
+                        detail: format!("cmd: {program} {}\nwait error: {e}", args.join(" ")),
+                    });
+                }
             }
         }
     }
 
-    let output = child.wait_with_output().map_err(|e| CmdFailure {
-        short_msg: format!("{program} output error: {e}"),
-        detail: format!("cmd: {program} {}\noutput error: {e}", args.join(" ")),
-    })?;
+    let exit_status = match status {
+        Some(st) => st,
+        None => child.wait().map_err(|e| CmdFailure {
+            short_msg: format!("{program} output error: {e}"),
+            detail: format!("cmd: {program} {}\noutput error: {e}", args.join(" ")),
+        })?,
+    };
 
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let (out_bytes, err_bytes) = if timed_out {
+        let drain_grace = Duration::from_millis(200);
+        (
+            out_rx.recv_timeout(drain_grace).unwrap_or_default(),
+            err_rx.recv_timeout(drain_grace).unwrap_or_default(),
+        )
+    } else {
+        let _ = out_handle.join();
+        let _ = err_handle.join();
+        (
+            out_rx.recv().unwrap_or_default(),
+            err_rx.recv().unwrap_or_default(),
+        )
+    };
+
+    let stdout = String::from_utf8_lossy(&out_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&err_bytes).into_owned();
 
     if !capture {
         if !stdout.is_empty() {
@@ -686,8 +746,8 @@ pub fn run_cmd(
         });
     }
 
-    if !output.status.success() {
-        let code = output.status.code().unwrap_or(-1);
+    if !exit_status.success() {
+        let code = exit_status.code().unwrap_or(-1);
         let mut parts = vec![
             format!("cmd: {program} {}", args.join(" ")),
             format!("returncode: {code}"),

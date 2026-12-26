@@ -1,7 +1,18 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, startStaticServer, waitForGame, sleep } from './lib/cdp.mjs';
+import {
+  createCdpClient,
+  getFreePort,
+  openWebSocket,
+  sleep,
+  startStaticServerReady,
+  waitForGame,
+  waitForPageTarget,
+  waitFrames,
+  waitServerReady,
+  waitSimDelta,
+} from './lib/cdp.mjs';
 
 const CPU_RATE = Number(process.env.CPU_RATE || 4);
 const SAMPLE_MS = Number(process.env.SAMPLE_MS || 2200);
@@ -35,46 +46,21 @@ function buildChromeArgs(cdpPort, url) {
   return args;
 }
 
-async function connectCdp(cdpPort) {
-  let target = null;
-  for (let i = 0; i < 40; i++) {
-    await sleep(200);
-    try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-      target = pages.find((p) => p.url.includes('index.html'));
-      if (target) break;
-    } catch (_) {}
-  }
-  if (!target) throw new Error('Chrome CDP target not found');
-
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
-
-  let seq = 1;
-  const listeners = new Map();
-  ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id) {
-      const cb = listeners.get(msg.id);
-      if (cb) {
-        listeners.delete(msg.id);
-        cb(msg.result);
-      }
-    }
+async function connectCdp(cdpPort, chromeProc) {
+  const { matchedLine } = await waitServerReady({
+    proc: chromeProc,
+    stream: chromeProc.stderr,
+    readyPattern: /DevTools listening on (ws:\/\/\S+)/,
+    timeoutMs: 12000,
+    label: 'perf_mobile Chrome',
   });
-
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
-      const id = seq++;
-      listeners.set(id, resolve);
-      ws.send(JSON.stringify({ id, method, params }));
-    });
-
-  const evalJS = async (expression) => {
-    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-    return res?.result?.value;
-  };
-
+  const browserWsUrl = /DevTools listening on (ws:\/\/\S+)/.exec(matchedLine)?.[1];
+  if (!browserWsUrl) throw new Error(`Chrome DevTools WS URL missing in: ${matchedLine}`);
+  const target = await waitForPageTarget(browserWsUrl, cdpPort, 'perf_mobile', 'index.html', 12000);
+  const ws = await openWebSocket(target.webSocketDebuggerUrl);
+  const { call, evalJS: baseEval } = createCdpClient(ws, { throwOnException: true });
+  const evalJS = (expression, opts = {}) => baseEval(expression, { awaitPromise: true, ...opts });
+  for (const sym of Object.getOwnPropertySymbols(baseEval)) evalJS[sym] = baseEval[sym];
   return { ws, call, evalJS };
 }
 
@@ -191,13 +177,13 @@ async function sampleScenario(evalJS, label, durationMs) {
   })`);
 }
 
-async function applyPresetConfig(evalJS, patch) {
+async function applyPresetConfig(call, evalJS, patch) {
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     Object.assign(g.settings, ${JSON.stringify(patch)});
     g.applySettings(true);
   })()`);
-  await sleep(500);
+  await waitFrames(call, 8);
 }
 
 async function captureTrace(ws, call, durationMs = 1500) {
@@ -213,6 +199,7 @@ async function captureTrace(ws, call, durationMs = 1500) {
     categories: 'devtools.timeline,v8.execute,webaudio',
     transferMode: 'ReportEvents',
   });
+  // sleep-allow: bench-window
   await sleep(durationMs);
   const donePromise = new Promise((resolve) => {
     const waitDone = (ev) => {
@@ -262,7 +249,7 @@ async function runSuite(ws, call, evalJS) {
   const results = [];
   results.push(await sampleScenario(evalJS, '1_mobile_auto', SAMPLE_MS));
 
-  await applyPresetConfig(evalJS, {
+  await applyPresetConfig(call, evalJS, {
     preset: 'HIGH',
     resScale: 100,
     dprCap: '1.35',
@@ -273,7 +260,7 @@ async function runSuite(ws, call, evalJS) {
   });
   results.push(await sampleScenario(evalJS, '2_high_preset', SAMPLE_MS));
 
-  await applyPresetConfig(evalJS, {
+  await applyPresetConfig(call, evalJS, {
     preset: 'MOBILE',
     resScale: 80,
     dprCap: '1.0',
@@ -301,26 +288,26 @@ async function runSuite(ws, call, evalJS) {
 
   await evalJS(`window.__DIRECT_RENDER__ = false`);
   await playBenchmarkCut(evalJS, '3_sector2_canyon');
-  await sleep(600);
+  await waitFrames(call, 12);
   results.push(await sampleScenario(evalJS, '7_mobile_level2', SAMPLE_MS));
 
   await playBenchmarkCut(evalJS, '2_boss1_iron_bastion');
-  await sleep(600);
+  await waitFrames(call, 12);
   results.push(await sampleScenario(evalJS, '8_mobile_boss1', SAMPLE_MS));
 
   await playBenchmarkCut(evalJS, '4_boss2_goliath');
-  await sleep(600);
+  await waitFrames(call, 12);
   results.push(await sampleScenario(evalJS, '9_mobile_boss2', SAMPLE_MS));
 
   // Trace with F2 profiler CLOSED (normal gameplay) + audio ON vs OFF
   await evalJS(`window.__IRON_BASTION__.toggleProfiler(false)`);
-  await sleep(400);
+  await waitFrames(call, 4);
   const traceGameplay = await captureTrace(ws, call, 1500);
 
   await evalJS(
     `(() => { const s = window.__IRON_BASTION__.sound; s.muted = true; s.bgmEnabled = false; s.applyVolumes(); })()`
   );
-  await sleep(400);
+  await waitFrames(call, 4);
   const traceNoAudio = await captureTrace(ws, call, 1500);
 
   return { results, traceGameplay, traceNoAudio };
@@ -328,13 +315,15 @@ async function runSuite(ws, call, evalJS) {
 
 async function main() {
   const port = await getFreePort();
-  const server = startStaticServer(port);
+  const server = await startStaticServerReady(port);
   const url = `http://127.0.0.1:${port}/index.html?touch=1`;
   const cdpPort = await getFreePort();
-  const chrome = spawn('google-chrome', buildChromeArgs(cdpPort, url), { stdio: 'ignore' });
+  const chrome = spawn('google-chrome', buildChromeArgs(cdpPort, url), {
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
 
   try {
-    const { ws, call, evalJS } = await connectCdp(cdpPort);
+    const { ws, call, evalJS } = await connectCdp(cdpPort, chrome);
     await configureMobileTarget(call);
     await waitForGame(evalJS);
     await installPassProbe(evalJS);
@@ -345,7 +334,8 @@ async function main() {
       g.sound.init();
     })()`);
     await playBenchmarkCut(evalJS, '1_sector1_corridor');
-    await sleep(600);
+    await waitSimDelta(evalJS, 0.2);
+    await waitFrames(call, 4);
 
     const envProbe = await evalJS(`(() => {
       const g = window.__IRON_BASTION__;

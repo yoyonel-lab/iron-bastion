@@ -7,11 +7,12 @@
  * `matrix_flat.csv`, `summary.md`, `scenario.resolved.json`, and `traces/final.trace.json`
  * directly ingestible into `benchmarks/` + `docs/data/benchmarks-history.json`.
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitFrames, waitUntil, sleep } from './lib/cdp.mjs';
+import { startServeSh } from './lib/adb_cdp.mjs';
 import { MATRIX_CHECKPOINT_SPEC, writeFileAtomic, createMatrixCheckpointStore } from './lib/matrix_checkpoint.mjs';
 
 const DESKTOP_MATRIX_SPEC = Object.freeze({
@@ -80,21 +81,6 @@ function detectDesktopDevice() {
     physicalHeightPx: VIEWPORT.height,
     densityDpi: 96,
   };
-}
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      if ((await fetch(`http://127.0.0.1:${port}/index.html`)).ok) return proc;
-    } catch {
-      // retry
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
 }
 
 const GPU_EVENT_MAP = {
@@ -187,6 +173,7 @@ async function captureChromeTrace(ws, call, durationMs, rawTracePath, rawTraceRe
       categories: 'devtools.timeline,v8.execute,webaudio,gpu',
       transferMode: 'ReportEvents',
     });
+    // sleep-allow: bench-window
     await sleep(durationMs);
     const done = new Promise((r) => {
       doneResolve = r;
@@ -412,7 +399,10 @@ async function runDesktopPreset({
       g.toggleProfiler(true);
       g.sound.init();
     })()`);
-    await sleep(600);
+    await waitUntil(session.evalJS, 'window.__IRON_BASTION__?.getFsmState?.() !== "TITLE"', {
+      label: `Desktop ${preset} mission active`,
+    });
+    await waitFrames(session.call, 3);
 
     const envProbe = await evalAsync(`(() => {
       const g = window.__IRON_BASTION__;
@@ -438,6 +428,7 @@ async function runDesktopPreset({
         continue;
       }
       if (stage.setupJs) await evalAsync(stage.setupJs);
+      // sleep-allow: bench-window
       await sleep(warmupMs);
       if (shouldStop()) break;
       const m0 = metricsArrayToMap(await session.call('Performance.getMetrics'));
@@ -453,7 +444,7 @@ async function runDesktopPreset({
 
     if (!shouldStop() && captureFinalTrace && traceMs > 0) {
       await evalAsync(`window.__IRON_BASTION__.toggleProfiler(false)`);
-      await sleep(250);
+      await waitFrames(session.call, 3);
       const relTrace = path.join('traces', 'final.trace.json');
       const finalTrace = await captureChromeTrace(
         session.ws,

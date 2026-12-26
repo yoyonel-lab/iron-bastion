@@ -7,9 +7,9 @@
  *
  * Usage: node scripts/bench_water_reflections.mjs [--out /tmp/bench-water.json] [--ms 2200]
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitFrames, waitUntil } from './lib/cdp.mjs';
+import { startServeSh } from './lib/adb_cdp.mjs';
 
 const args = process.argv.slice(2);
 const outIdx = args.indexOf('--out');
@@ -22,22 +22,6 @@ const forceReflMode = modeIdx >= 0 ? Number(args[modeIdx + 1]) : null;
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
 const PRESETS = ['MOBILE', 'BALANCED', 'HIGH', 'ULTRA'];
 const CUTS = ['1_sector1_corridor', '3_sector2_canyon', '5_sector3_amazon', '6_boss3_mecha_boa'];
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // wait
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
-}
 
 function summarize(samples) {
   if (!samples.length) return null;
@@ -142,7 +126,10 @@ async function main() {
         else { g.settings.preset = '${preset}'; g.applySettings(true); }
         ${forceReflMode !== null ? `g.settings.waterReflectionMode = ${forceReflMode}; g.applySettings(false);` : ''}
       })()`);
-      await sleep(250);
+      await waitUntil(session.evalJS, `window.__IRON_BASTION__?.settings?.preset === ${JSON.stringify(preset)}`, {
+        label: `preset ${preset}`,
+      });
+      await waitFrames(session.call, 3);
 
       for (const cutId of CUTS) {
         await evalAsync(
@@ -153,7 +140,7 @@ async function main() {
           await g.playReplayCut(cut.replayUrl, { startTick: cut.startTick, endTick: cut.endTick, loop: true });
         })()`
         );
-        await sleep(350);
+        await waitFrames(session.call, 12);
         const raw = await sampleCut(session.call, sampleMs);
         const stats = summarize(raw);
         const vram = await evalAsync(session.call, 'window.__IRON_BASTION__.ensureVramAudit()');

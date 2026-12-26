@@ -1,24 +1,4 @@
 {
   "note": "Temporary Issue #245 quantitative per-file ratchet caps for Lots 1/2/4 (no line fingerprints; deleted in Lot 5). Unlisted files enforce strict 0.",
-  "caps": {
-    "api/dashboard.php": 2,
-    "api/src/bootstrap.php": 1,
-    "scripts/bench_gi_gpu.mjs": 5,
-    "scripts/bench_pyro_gpu.mjs": 1,
-    "scripts/bench_shadow_cache.mjs": 1,
-    "scripts/bench_ship_reflections.mjs": 2,
-    "scripts/bench_water_reflections.mjs": 3,
-    "scripts/blender/seed_blend_scenes.py": 1,
-    "scripts/perf_adb.mjs": 10,
-    "scripts/perf_desktop_matrix.mjs": 5,
-    "scripts/perf_mobile.mjs": 9,
-    "scripts/verify_audio_sync.mjs": 14,
-    "src/app/bootSplash.js": 1,
-    "src/app/replaySeek.js": 1,
-    "src/app/sectorLifecycle.js": 1,
-    "src/audio/SoundEngine.js": 1,
-    "src/graphics/graphicsAssetsInit.js": 1,
-    "tools/ib-poller/src/lib.rs": 1,
-    "tools/ib-poller/src/main.rs": 1
-  }
+  "caps": {}
 }

@@ -11,7 +11,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::thread;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -1035,8 +1035,23 @@ fn main() -> ExitCode {
         };
     }
 
+    let (shutdown_tx, shutdown_rx) = mpsc::sync_channel::<()>(1);
+    if let Err(err) = ctrlc::set_handler(move || {
+        let _ = shutdown_tx.try_send(());
+    }) {
+        eprintln!("ib-poller: failed to install signal handler: {err}");
+        return ExitCode::FAILURE;
+    }
+
+    let interval = Duration::from_secs(opts.interval_sec);
     let mut ticks = 0usize;
     loop {
+        if matches!(
+            shutdown_rx.try_recv(),
+            Ok(()) | Err(mpsc::TryRecvError::Disconnected)
+        ) {
+            break;
+        }
         let _ = run_tick(&cfg, &opts);
         ticks += 1;
         if let Some(max) = opts.max_ticks
@@ -1044,7 +1059,10 @@ fn main() -> ExitCode {
         {
             break;
         }
-        thread::sleep(Duration::from_secs(opts.interval_sec));
+        match shutdown_rx.recv_timeout(interval) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
     }
     ExitCode::SUCCESS
 }

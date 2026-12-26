@@ -330,6 +330,7 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
 }
 
 const yieldStep = (ms) => {
+  // sleep-allow: frame-yield
   if (ms <= 1 || typeof requestAnimationFrame !== 'function') return new Promise((r) => setTimeout(r, ms));
   return new Promise(
     /** @param {(v?: unknown) => void} res */ (res) => {

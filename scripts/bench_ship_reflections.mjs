@@ -5,9 +5,9 @@
  * vs each preset's active tier (`MOBILE` 32px Eco, `BALANCED` 64px 1/2, `HIGH` 64px Full, `ULTRA` 128px Full)
  * on live S1 Ocean & S3 Amazon flight cuts.
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { getFreePort, openSession, waitForGame, waitFrames, waitUntil } from './lib/cdp.mjs';
+import { startServeSh } from './lib/adb_cdp.mjs';
 
 const args = process.argv.slice(2);
 const outIdx = args.indexOf('--out');
@@ -22,22 +22,6 @@ const CASES = [
   { name: 'HIGH', preset: 'HIGH', onMode: 3 },
   { name: 'ULTRA', preset: 'ULTRA', onMode: 4 },
 ];
-
-async function startServeSh(port) {
-  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
-      if (res.ok) return proc;
-    } catch {
-      // retry
-    }
-    await sleep(100);
-  }
-  proc.kill();
-  throw new Error(`serve.sh failed on port ${port}`);
-}
 
 function summarize(samples) {
   if (!samples.length) return null;
@@ -128,7 +112,10 @@ async function main() {
           g.startMission({ startLevel: 1, jumpToBoss: false });
           g.state.invulnTimer = 9999;
         })()`);
-        await sleep(500);
+        await waitUntil(evalJS, 'window.__IRON_BASTION__?.getFsmState?.() !== "TITLE"', {
+          label: `${c.preset}/${tag} mission active`,
+        });
+        await waitFrames(call, 6);
         row[tag] = await sampleRun(call, sampleMs);
       }
       results.push(row);
