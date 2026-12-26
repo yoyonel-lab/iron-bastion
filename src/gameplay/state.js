@@ -35,7 +35,7 @@ const S_F =
   'sessionFrozen fixedVisualStep attractMode started ended dying shipDestroyed canRetrySector simPaused userPaused debugClockPaused debugThirdCamActive debugBossIngressOff mouseAim autoFire fireHeld rmbHeld wasBoosting wasBraking weaponsHold bossApproachActive photoUiHidden'.split(
     ' '
   );
-const S_N = 'session rng vfxRng debrisBudgetMode lockedTarget'.split(' ');
+const S_N = 'session rng vfxRng debrisBudgetMode lockedTarget v2Rail'.split(' ');
 const K_0 =
   'shipAccX shipAccY speedAcc aimYaw aimPitch pitch pitchVel yaw yawVel bank bankVel bankAcc rollAngle deathRollVel deathYawVel deathPitchVel camRoll camRollVel focalVel'.split(
     ' '
@@ -120,6 +120,7 @@ export function createGameState() {
   const kin = {
     shipPos: new THREE.Vector3(0, INITIAL_SHIP_Y, 0),
     shipPrevPos: new THREE.Vector3(0, INITIAL_SHIP_Y, 0),
+    shipLocal: { s: 0, u: 0, v: INITIAL_SHIP_Y },
     camPos: new THREE.Vector3(0, 8.8, 13.5),
     camPrevPos: new THREE.Vector3(0, 8.8, 13.5),
     lookPos: new THREE.Vector3(0, 7.4, -52.0),

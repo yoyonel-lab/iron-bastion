@@ -11,6 +11,7 @@ import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
 import { resolveSteerInput, resolveBankInput, resolveBoostInput, resolveBrakeInput } from '../input/steer.js';
 import { createCameraDirector } from './cameraDirector.js';
+import { copyCorridorFrame } from './v2RailRuntime.js';
 
 /** Maximum manual bank tilt angle in radians. */
 export const BANK_TILT_ANGLE = 1.42;
@@ -94,6 +95,7 @@ export function createCameraRig(cfg) {
   function savePrevState() {
     state.prevWorldScrollZ = state.worldScrollZ;
     state.prevPlateauY = state.plateauY || 0;
+    if (state.v2Rail) copyCorridorFrame(state.v2Rail.prevFrame, state.v2Rail.frame);
     const b = getActiveBoss();
     if (b?.root) b.prevRootZ = b.currRootZ ?? b.root.position.z;
     const bd = getBossBackdrop();
@@ -105,8 +107,10 @@ export function createCameraRig(cfg) {
     kin.shipPrevJolt?.copy(kin.shipJolt);
     const activeScenery = getActiveScenery();
     for (let i = 0; i < activeScenery.length; i++) {
-      activeScenery[i].prevPos.copy(activeScenery[i].currPos);
-      activeScenery[i].wrappedThisTick = false;
+      const s = activeScenery[i];
+      s.prevPos.copy(s.currPos);
+      if (s._v2RailInit) s.prevRailYaw = s.currRailYaw || 0;
+      s.wrappedThisTick = false;
     }
     for (let pi = 0; pi < enemyPoolList.length; pi++) copyPoolPrev(enemyPoolList[pi], true);
     copyPoolPrev(projectilePool, false);
@@ -138,10 +142,11 @@ export function createCameraRig(cfg) {
     outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, 1, state.level);
     return { boostOffsetZ: 0, targetFocal: 21, scrollDelta };
   }
-  function computeThrustTargets(boostAmt, brakeAmt, baseCruise, perf, dt) {
+  function computeThrustTargets(boostAmt, brakeAmt, baseCruise, perf, dt, v2SpeedMul = 1) {
     const regenMul = perf ? perf.boostRegenMul : 1;
     if (boostAmt > THRUST_ACTIVE_THRESHOLD) {
-      const maxBoost = perf ? MAX_BOOST_SPEED * perf.boostSpeedMul : MAX_BOOST_SPEED;
+      const rawMaxBoost = perf ? MAX_BOOST_SPEED * perf.boostSpeedMul : MAX_BOOST_SPEED;
+      const maxBoost = v2SpeedMul === 1 ? rawMaxBoost : rawMaxBoost * v2SpeedMul;
       state.boost = Math.max(
         0,
         state.boost - (perf ? BOOST_DRAIN_PER_SEC * perf.boostDrainMul : BOOST_DRAIN_PER_SEC) * boostAmt * dt
@@ -154,10 +159,11 @@ export function createCameraRig(cfg) {
       };
     }
     if (brakeAmt > THRUST_ACTIVE_THRESHOLD) {
+      const brakeSpd = v2SpeedMul === 1 ? BRAKE_TARGET_SPEED : BRAKE_TARGET_SPEED * v2SpeedMul;
       state.boost = Math.min(100, state.boost + BRAKE_BOOST_REGEN_PER_SEC * regenMul * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4 * brakeAmt, 0);
       return {
-        targetSpeed: lerp(baseCruise, BRAKE_TARGET_SPEED, brakeAmt),
+        targetSpeed: lerp(baseCruise, brakeSpd, brakeAmt),
         boostOffsetZ: -1.2 * brakeAmt,
         targetFocal: lerp(20, 25, brakeAmt),
       };
@@ -168,7 +174,9 @@ export function createCameraRig(cfg) {
   }
   function stepThrustAndSpeed(dt) {
     const perf = state.shipDamage?.perf;
-    const baseCruise = perf ? BASE_CRUISE_SPEED * perf.cruiseSpeedMul : BASE_CRUISE_SPEED;
+    const rawBaseCruise = perf ? BASE_CRUISE_SPEED * perf.cruiseSpeedMul : BASE_CRUISE_SPEED;
+    const v2SpeedMul = state.v2Rail && state.fsm.activePhase === 1 ? (state.v2Rail.frame?.speedMul ?? 1) : 1;
+    const baseCruise = v2SpeedMul === 1 ? rawBaseCruise : rawBaseCruise * v2SpeedMul;
     const cur = state.fsm.current;
     if (state.bossApproachActive && (cur === GAME_STATE.BOSS_APPROACH || cur === GAME_STATE.BOSS_REVEAL)) {
       state.wasBoosting = state.wasBraking = false;
@@ -184,7 +192,8 @@ export function createCameraRig(cfg) {
       brakeAmt,
       baseCruise,
       perf,
-      dt
+      dt,
+      v2SpeedMul
     );
     const prevSpeed = state.worldSpeed;
     state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
@@ -243,20 +252,40 @@ export function createCameraRig(cfg) {
     [kin.bank, kin.bankVel] = stepSpring(kin.bank, kin.bankVel, targetBank, bankOmega, dt);
     kin.currAttitudeQuat.setFromEuler(_euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ'));
   }
+  const _boundsScratch = {
+    floor: 0,
+    bX: CORRIDOR_BOUNDS.boundX,
+    minY: CORRIDOR_BOUNDS.minY,
+    maxY: CORRIDOR_BOUNDS.maxY,
+  };
+  function resolveFlightBounds() {
+    const rf = state.v2Rail?.frame;
+    _boundsScratch.floor = rf ? rf.floorY : state.plateauY || 0;
+    _boundsScratch.bX = rf ? rf.halfWidth : CORRIDOR_BOUNDS.boundX;
+    _boundsScratch.minY = rf ? rf.minY : CORRIDOR_BOUNDS.minY;
+    _boundsScratch.maxY = rf ? rf.maxY : CORRIDOR_BOUNDS.maxY;
+    return _boundsScratch;
+  }
+  function syncShipLocalPose(floor) {
+    if (!state.v2Rail) return;
+    if (!kin.shipLocal) kin.shipLocal = { s: 0, u: 0, v: 6.5 };
+    kin.shipLocal.s = state.worldScrollZ || 0;
+    kin.shipLocal.u = kin.shipPos.x;
+    kin.shipLocal.v = kin.shipPos.y - floor;
+  }
   function stepShipRig(dt) {
     const steer = resolveSteerInput(keys, state);
     const bankInput = resolveBankInput(keys, state);
     const perf = state.shipDamage?.perf;
-    const floor = state.plateauY || 0;
-    const bX = CORRIDOR_BOUNDS.boundX;
+    const { floor, bX, minY, maxY } = resolveFlightBounds();
     const rawVx = steer.x * MAX_LATERAL_SPEED * (perf ? perf.steerXMul : 1) + (perf ? perf.driftX : 0);
     const baseVx = applyBorderCushion(rawVx, kin.shipPos.x, -bX, bX, CORRIDOR_CUSHION_X);
     const desVx = bankInput !== 0 && steer.x * -bankInput > 0 ? baseVx * BANK_TURN_BOOST : baseVx;
     const desVy = applyBorderCushion(
       steer.y * MAX_VERTICAL_SPEED * (perf ? perf.steerYMul : 1),
       kin.shipPos.y - floor,
-      CORRIDOR_BOUNDS.minY,
-      CORRIDOR_BOUNDS.maxY,
+      minY,
+      maxY,
       CORRIDOR_CUSHION_Y
     );
     const alpha = 1 - Math.exp(-9.5 * (perf ? perf.dampingMul : 1) * dt);
@@ -268,11 +297,8 @@ export function createCameraRig(cfg) {
     kin.shipAccX = (kin.shipVel.x - prevVx) * invDt;
     kin.shipAccY = (kin.shipVel.y - prevVy) * invDt;
     kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -bX, bX);
-    kin.shipPos.y = clamp(
-      kin.shipPos.y + kin.shipVel.y * dt,
-      floor + CORRIDOR_BOUNDS.minY,
-      floor + CORRIDOR_BOUNDS.maxY
-    );
+    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, floor + minY, floor + maxY);
+    syncShipLocalPose(floor);
     const jit = perf ? perf.aimJitter : 0;
     const aimA = 1 - Math.exp(-12 * dt);
     const jY = jit > 0 ? perlin1D(state.simTime * 9.7 + 17.5) * jit : 0;

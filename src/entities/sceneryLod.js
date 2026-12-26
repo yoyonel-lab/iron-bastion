@@ -31,6 +31,7 @@ export { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z }
  * @property {boolean} flybyDone
  * @property {boolean} inScreen
  * @property {boolean} [approachCleared]
+ * @property {boolean} [v2Culled]
  * @property {THREE.Matrix4[] | null} [partMats]
  * @property {LodMatCache} [_lodMatCache]
  *
@@ -240,7 +241,7 @@ function pushSlotMatrices(batch, slot) {
  * @returns {'active' | 'lead' | 'hidden'}
  */
 function classifyHeroSlot(slot, phase, scrolling, thirdCam) {
-  if (slot.approachCleared) return 'hidden';
+  if (slot.approachCleared || slot.v2Culled) return 'hidden';
   if (slot.mesh.visible) return 'active';
   const z = slot.currPos.z;
   const inLead =
@@ -259,7 +260,7 @@ function classifyHeroSlot(slot, phase, scrolling, thirdCam) {
  * @returns {boolean}
  */
 function isInstancedActive(slot, phase, scrolling, thirdCam) {
-  if (slot.approachCleared) return false;
+  if (slot.approachCleared || slot.v2Culled) return false;
   if (phase === 1 || scrolling) {
     const z = slot.currPos.z;
     return z > EXTENDED_SCENERY_MIN_Z && z < (thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z);

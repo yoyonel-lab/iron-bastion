@@ -11,6 +11,22 @@
       "minimum": 1,
       "description": "Explicit simulation compatibility version (SIM_COMPAT_VERSION, ADR-0012 Option 4B)."
     },
+    "levelSchemaVersion": {
+      "type": "integer",
+      "enum": [1, 2],
+      "description": "Optional level schema version when recorded on a schemaVersion: 2 curved Bishop rail sector (ADR-0024 PR 2B)."
+    },
+    "levelId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99,
+      "description": "Logical sector ID (1..99) for schemaVersion: 2 dynamic levels while preserving binary header startLevel in [1..3]."
+    },
+    "levelHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$",
+      "description": "Deterministic 32-bit FNV-1a hex content hash of the compiled schemaVersion: 2 level definition."
+    },
     "runId": {
       "type": "string",
       "description": "Client-generated idempotency identifier for centralized replay upload deduplication."

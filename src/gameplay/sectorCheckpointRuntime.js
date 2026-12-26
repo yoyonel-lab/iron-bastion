@@ -16,6 +16,7 @@ import {
 import { SHIP_PART_IDS, recomputeHandlingProfile, resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { getLevel } from './levelLoader.js';
+import { createV2RailRuntime } from './v2RailRuntime.js';
 
 /** Fallback barrel-roll duration in seconds if checkpoint field is zero/unset. */
 const DEFAULT_ROLL_DURATION_SEC = 0.42;
@@ -166,9 +167,11 @@ export function createSectorCheckpointRuntime(cfg) {
     outbox.clear();
     sector.applyBiomeTargets(snap.level, false);
     const lvlDef = getLevel(snap.level);
-    const floorY = lvlDef?.corridor?.plateauY ?? (snap.level === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
-    if (lvlDef?.waterfall && floorY > 0) sector.resetJungleCorridor(floorY);
-    else state.plateauY = state.prevPlateauY = floorY;
+    state.v2Rail = createV2RailRuntime(lvlDef);
+    const basinY = lvlDef?.corridor?.plateauY ?? (snap.level === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
+    const floorY = state.v2Rail ? state.v2Rail.frame.floorY : basinY;
+    if (lvlDef?.waterfall && basinY > 0) sector.resetJungleCorridor(basinY);
+    else state.plateauY = state.prevPlateauY = basinY;
     resetCameraKinematics(kin, floorY);
     sector.syncSceneryVisibility();
     state.fsm.prev = snap.level > 1 ? GAME_STATE.BOSS_DEFEATED : GAME_STATE.TITLE;

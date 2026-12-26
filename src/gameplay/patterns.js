@@ -6,7 +6,12 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import { evaluateBezierCurve, getCompiledBezierCurve, getLevel } from './levelLoader.js';
+import {
+  evaluateBezierCurve,
+  getCompiledBezierCurve,
+  getLevel,
+  projectRailLocalToCameraFrame,
+} from './levelLoader.js';
 
 /** Airborne lateral clamp in world units. */
 const BOUND_X_AIR = 24.5;
@@ -221,11 +226,45 @@ const PATTERN_STEPS = {
 
 /**
  * Advances an active enemy slot's position and pitch according to its `pattern` (falls back to `weave`).
+ * On `schemaVersion: 2` levels (`e.v2Rail`), executes motion in local `(s, u, v)` coordinates and
+ * projects onto the active Bishop 3D rail frame without altering `v1` float order (`0 ULP`).
  * @param {Record<string, any>} e Enemy pool slot.
  * @param {number} dt Timestep in seconds.
  * @returns {void}
  */
 export function stepEnemyMotion(e, dt) {
+  if (e.v2Rail) {
+    const rail = e.v2Rail;
+    const rf = rail.frame;
+    const halfW = Math.max(6, rf.halfWidth - 1.5);
+    e.floorY = rf.floorY;
+    e.baseY = rf.floorY + (e.railBaseV ?? e.railLocalV);
+    e.animPitch = 0;
+    e.currPos.x = e.railLocalU;
+    e.currPos.y = rf.floorY + e.railLocalV;
+    e.currPos.z = e.railLocalZ;
+    (PATTERN_STEPS[e.pattern || 'weave'] || PATTERN_STEPS.weave)(
+      e,
+      dt,
+      Z_SPEEDS[e.kind] || DEFAULT_Z_SPEED,
+      rf.floorY + rf.minY,
+      rf.floorY + rf.maxY
+    );
+    e.railLocalU = clamp(e.currPos.x, -halfW, halfW);
+    e.railLocalV = clamp(e.currPos.y - rf.floorY, rf.minY, rf.maxY);
+    e.railLocalZ = e.currPos.z;
+    projectRailLocalToCameraFrame(
+      rail.spline,
+      rf,
+      rf.s - e.railLocalZ,
+      e.railLocalU,
+      e.railLocalV,
+      rail.activeBranchDelta,
+      e.currPos,
+      rail.scratchFrame
+    );
+    return;
+  }
   const fy = e.floorY || 0;
   e.animPitch = 0;
   (PATTERN_STEPS[e.pattern || 'weave'] || PATTERN_STEPS.weave)(

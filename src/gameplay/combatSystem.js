@@ -16,6 +16,7 @@ import { createCombatVfx, copyPos, copyQuat } from './combatVfx.js';
 import { createCombatDebris, anchorWorld } from './combatDebris.js';
 import { createCombatPlayerDamage } from './combatPlayerDamage.js';
 import { createCombatProjectiles } from './combatProjectiles.js';
+import { projectRailLocalToCameraFrame } from '../core/corridorSpline.js';
 
 /** Nova bomb enemy/boss damage and forward Z range. */
 const NOVA_BOMB_ENEMY_DAMAGE = 120;
@@ -118,16 +119,30 @@ export function createCombatSystem(cfg) {
     onBossVictory = h.triggerBossVictory;
   }
 
-  function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave', bezierCurve = null) {
+  function spawnEnemy(
+    kind,
+    startX,
+    startY,
+    startZ,
+    patternOffset = 0,
+    pattern = 'weave',
+    bezierCurve = null,
+    v2Meta = null
+  ) {
     const e = arenas.acquireEnemy(kind);
-    const floorY = getWaterfallFloorY(startZ);
+    const floorY = v2Meta?.v2Rail ? v2Meta.v2Rail.frame.floorY : getWaterfallFloorY(startZ);
     const y = PAT.getEnemyStartY(kind, startY, floorY);
     copyPos(e, _vA.set(startX, y, startZ));
     copyQuat(e, _qStep.identity());
     e.mesh.visible = e.spawnIngress = true;
-    e.baseX = startX;
-    e.baseY = y;
+    e.baseX = v2Meta?.v2Rail ? v2Meta.localU : startX;
+    e.baseY = v2Meta?.v2Rail ? floorY + v2Meta.localV : y;
     e.floorY = floorY;
+    e.v2Rail = v2Meta?.v2Rail || null;
+    e.railLocalU = v2Meta?.localU ?? startX;
+    e.railLocalV = v2Meta?.localV ?? y - floorY;
+    e.railBaseV = e.railLocalV;
+    e.railLocalZ = v2Meta?.localZ ?? startZ;
     e.hp = PAT.getEnemyMaxHp(kind);
     ED.resetEnemyDamageState(e, e.hp);
     e.age = e.hitFlash = 0;
@@ -141,9 +156,14 @@ export function createCombatSystem(cfg) {
     if (state.runStats) state.runStats.enemiesSpawned++;
   }
 
-  function spawnRing(x, y, z, isUpgrade = false) {
+  function spawnRing(x, y, z, isUpgrade = false, v2Meta = null) {
     const r = arenas.acquireRing(isUpgrade);
     copyPos(r, _vA.set(x, y, z));
+    r.v2Rail = v2Meta?.v2Rail || null;
+    r.railS = v2Meta?.railS ?? 0;
+    r.railU = v2Meta?.railU ?? x;
+    r.railV = v2Meta?.railV ?? y;
+    r.mesh.rotation.y = v2Meta?.yaw ?? 0;
     r.mesh.rotation.z = r.age = 0;
     r.mesh.visible = r.spawnIngress = true;
     r.inScreen = z >= -170 && z <= CORRIDOR_EXIT_Z;
@@ -355,13 +375,31 @@ export function createCombatSystem(cfg) {
     emitComms(460, 3.0, 'SLIPPY // TECH', `Laser upgraded to ${lbl}!`, '#44f59a');
   }
 
+  const _ringPose = { yaw: 0 };
+  function advanceRingPosition(r, dt) {
+    if (!r.v2Rail) return void (r.currPos.z += state.worldSpeed * dt);
+    projectRailLocalToCameraFrame(
+      r.v2Rail.spline,
+      r.v2Rail.frame,
+      r.railS,
+      r.railU,
+      r.railV,
+      r.v2Rail.activeBranchDelta,
+      r.currPos,
+      r.v2Rail.scratchFrame,
+      false,
+      _ringPose
+    );
+    r.mesh.rotation.y = _ringPose.yaw;
+  }
+
   function stepRings(dt) {
     for (let pi = 0; pi < ringPoolList.length; pi++) {
       const pool = ringPoolList[pi];
       for (let i = pool.activeCount - 1; i >= 0; i--) {
         const r = pool.slots[pool.activeIndices[i]];
         r.age = (r.age || 0) + dt;
-        r.currPos.z += state.worldSpeed * dt;
+        advanceRingPosition(r, dt);
         r.mesh.rotation.z += RING_ROTATION_SPEED * dt;
         r.inScreen = r.currPos.z >= RING_SCREEN_MIN_Z && r.currPos.z <= CORRIDOR_EXIT_Z;
         r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;

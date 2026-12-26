@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { clamp, stepCriticallyDampedSpring as stepSpring, perlin1D } from '../core/math.js';
+import { evaluateCorridorSpline } from '../core/corridorSpline.js';
 import {
   CAMERA_MODE,
   CAMERA_LIMITS,
@@ -166,7 +167,9 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     [kin.camPos.x, kin.camVel.x] = stepSpring(kin.camPos.x, kin.camVel.x, tgt.camX, tgt.omegaPosXY, dt);
     [kin.camPos.y, kin.camVel.y] = stepSpring(kin.camPos.y, kin.camVel.y, tgt.camY, tgt.omegaPosXY, dt);
     [kin.camPos.z, kin.camVel.z] = stepSpring(kin.camPos.z, kin.camVel.z, tgt.camZ, tgt.omegaPosZ, dt);
-    const floor = (state.plateauY || 0) + CAMERA_LIMITS.minFloorClearance;
+    const floorBase =
+      state.v2Rail && state.fsm?.activePhase !== 2 ? state.v2Rail.frame.floorY : state.plateauY || 0;
+    const floor = floorBase + CAMERA_LIMITS.minFloorClearance;
     if (kin.camPos.y < floor) {
       kin.camPos.y = floor;
       if (kin.camVel.y < 0) kin.camVel.y = 0;
@@ -174,6 +177,21 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     [kin.lookPos.x, kin.lookVel.x] = stepSpring(kin.lookPos.x, kin.lookVel.x, tgt.lookX, tgt.omegaLook, dt);
     [kin.lookPos.y, kin.lookVel.y] = stepSpring(kin.lookPos.y, kin.lookVel.y, tgt.lookY, tgt.omegaLook, dt);
     [kin.lookPos.z, kin.lookVel.z] = stepSpring(kin.lookPos.z, kin.lookVel.z, tgt.lookZ, tgt.omegaLook, dt);
+  }
+  function applyV2RailLookAnticipation(tgt) {
+    const rail = state.v2Rail;
+    if (!rail?.spline || state.fsm?.activePhase !== 1) return 0;
+    const f0 = rail.frame;
+    const fAhead = evaluateCorridorSpline(rail.spline, f0.s + 38, rail.lookFrame, rail.activeBranchDelta);
+    const hLen = Math.hypot(f0.tx, f0.tz);
+    const hTx = hLen > 1e-8 ? f0.tx / hLen : 0;
+    const hTz = hLen > 1e-8 ? f0.tz / hLen : -1;
+    const dx = fAhead.px - f0.px;
+    const dy = fAhead.py - f0.py;
+    const dz = fAhead.pz - f0.pz;
+    tgt.lookX += (-hTz * dx + hTx * dz) * 0.06;
+    tgt.lookY += dy * 0.18;
+    return clamp(f0.rollRad * 0.56, -0.32, 0.32);
   }
   function stepCamera(dt, boostOffsetZ = 0, targetFocal = SPEC.focalCruise, modeOverride = null) {
     const tgt = computeDesiredCameraPose({
@@ -185,12 +203,16 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
       modeOverride,
       out: targetOut,
     });
+    const railRoll = applyV2RailLookAnticipation(tgt);
     stepCameraSprings(dt, tgt);
-    const sympRoll = clamp(kin.bank * SPEC.sympRollGain * (tgt.rollMul ?? 1), -SPEC.sympRollMax, SPEC.sympRollMax);
+    const sympRoll =
+      clamp(kin.bank * SPEC.sympRollGain * (tgt.rollMul ?? 1), -SPEC.sympRollMax, SPEC.sympRollMax) + railRoll;
     [kin.camRoll, kin.camRollVel] = stepSpring(kin.camRoll, kin.camRollVel, sympRoll, SPEC.omegaRoll, dt);
     const tr = stepCameraShake(dt);
     computeLookQuaternion(kin.camPos, kin.lookPos, kin.camQuat);
-    const roll = clamp(kin.camRoll + tr.roll, -CAMERA_LIMITS.maxRollRad, CAMERA_LIMITS.maxRollRad);
+    const maxRoll =
+      railRoll !== 0 ? Math.max(CAMERA_LIMITS.maxRollRad, Math.abs(railRoll) + 0.14) : CAMERA_LIMITS.maxRollRad;
+    const roll = clamp(kin.camRoll + tr.roll, -maxRoll, maxRoll);
     kin.camQuat.multiply(_quat.setFromEuler(_euler.set(tr.pitch, tr.yaw, roll, 'YXZ')));
     [kin.focal, kin.focalVel] = stepSpring(kin.focal, kin.focalVel, tgt.focal, SPEC.omegaFocal, dt);
     kin.focal = clamp(kin.focal, CAMERA_LIMITS.minFocal, CAMERA_LIMITS.maxFocal);

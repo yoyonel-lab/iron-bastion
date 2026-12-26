@@ -373,7 +373,7 @@ export function createBossSystem(cfg) {
   }
   function stepAnchoredBossApproach(dt) {
     if (!state.bossApproachActive) return;
-    if (state.level === 3) return syncAnchoredBackdrop();
+    if (getLevel(state.level)?.bossArena?.anchoredBoss === false) return syncAnchoredBackdrop();
     const b = getActiveBoss();
     if (!b?.root?.visible) return;
     syncBossZ(b);

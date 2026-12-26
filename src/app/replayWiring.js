@@ -100,6 +100,22 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
   if (!started) b.splash.revealStartMenu();
 }
 
+async function ensureV2DemoLevelRegistered() {
+  const [
+    { V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel },
+    { validateLevelDefinition },
+    { getLevel, registerLevel },
+  ] = await Promise.all([
+    import('../core/v2DemoLevel.js'),
+    import('../core/levelSchema.js'),
+    import('../gameplay/levelLoader.js'),
+  ]);
+  if (!getLevel(V2_RAIL_DEMO_LEVEL_ID)) {
+    registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
+  }
+  return V2_RAIL_DEMO_LEVEL_ID;
+}
+
 /**
  * Bootstraps direct replay launch from `?replay=<cloudId|last|url>`, dismissing the splash,
  * ensuring the recorder and audio scores are loaded, and mounting the replay bar.
@@ -134,7 +150,10 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
     );
   }
   if (replayUrl === 'last') {
-    const run = () => rec?.replayLastRun?.({ fixedVisualStep: false });
+    const run = async () => {
+      await ensureV2DemoLevelRegistered();
+      return rec?.replayLastRun?.({ fixedVisualStep: false });
+    };
     return launchIbr2Bootstrap(
       b,
       rec,
@@ -155,8 +174,28 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
 }
 
 /**
- * Selects and launches the initial boot mode (`?reveal=`, `?replay=`, `?capture=1`, or live
- * title + attract-mode demo), staggers deferred shadow/reflection passes, reveals the start menu,
+ * Lazily registers and launches the playable `schemaVersion: 2` 3D Bishop rail & reconvergent fork
+ * sandbox (`?demo=v2-rail3d`, `task play:v2`) without adding a single byte to S1-S3 static boot.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {boolean} captureMode Whether headless capture mode is active.
+ * @returns {Promise<void>}
+ */
+export async function launchV2RailDemoMode(b, captureMode) {
+  b.splash.dismissImmediate();
+  const demoLevelId = await ensureV2DemoLevelRegistered();
+  await b.refs.ensureReplayRecorder?.();
+  await b.exposeDebugApi();
+  b.sim.startMission({ startLevel: demoLevelId, jumpToBoss: false });
+  if (!captureMode) {
+    b.refs.loop.start();
+    scheduleSecondaryPrecompile(b);
+  }
+}
+
+/**
+ * Selects and launches the initial boot mode (`?demo=v2-rail3d`, `?reveal=`, `?replay=`, `?capture=1`,
+ * or live title + attract-mode demo), staggers deferred shadow/reflection passes, reveals the start menu,
  * and kicks off wave-2 shader precompilation.
  *
  * @param {Record<string, any>} b Shared boot context bundle.
@@ -167,6 +206,7 @@ export async function launchInitialMode(b) {
   const captureMode = urlParams.get('capture') === '1';
   const replayUrl = urlParams.get('replay');
   const revealParam = urlParams.get('reveal');
+  if (urlParams.get('demo') === 'v2-rail3d') return launchV2RailDemoMode(b, captureMode);
   if (revealParam) {
     splash.dismissImmediate();
     await b.exposeDebugApi();

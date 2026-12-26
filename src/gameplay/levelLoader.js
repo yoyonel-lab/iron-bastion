@@ -6,6 +6,28 @@
  */
 import { clamp } from '../core/math.js';
 import { BUILTIN_LEVELS } from '../core/levelsBuiltin.js';
+import {
+  BISHOP_FRAME_MODE,
+  DANGEROUS_BRANCH_KEYS,
+  MIN_BRANCH_TELEGRAPH_LEAD_S,
+  compileBranchDelta,
+  compileCorridorSpline,
+  computeLevelContentHash,
+  createCorridorFrameOut,
+  evaluateCorridorSpline,
+  normalizeV2PropCoords,
+  projectRailLocalToCameraFrame,
+  resolveBranchGate,
+} from '../core/corridorSpline.js';
+
+export {
+  compileCorridorSpline,
+  evaluateCorridorSpline,
+  createCorridorFrameOut,
+  resolveBranchGate,
+  projectRailLocalToCameraFrame,
+  computeLevelContentHash,
+};
 
 /** @type {Promise<typeof import('../core/levelSchema.js')> | null} */
 let levelSchemaModPromise = null;
@@ -26,8 +48,9 @@ const VALID_BOSSES_FAST = new Set(['iron_bastion', 'canyon_goliath', 'mecha_boa'
 const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } : {});
 
 function normalizeQuickLevel(d) {
+  const isV2 = d.schemaVersion === 2;
   return {
-    schemaVersion: d.schemaVersion ?? 1,
+    schemaVersion: isV2 ? 2 : (d.schemaVersion ?? 1),
     id: d.id,
     key: typeof d.key === 'string' && d.key ? d.key : `sector${d.id}`,
     name: d.name.trim(),
@@ -41,16 +64,74 @@ function normalizeQuickLevel(d) {
     ...pickObj(d.waterfall, 'waterfall'),
     ...pickObj(d.entryComms, 'entryComms'),
     ...pickObj(d.initialEncounter, 'initialEncounter'),
+    ...(isV2 ? { corridorSpline: d.corridorSpline, segments: d.segments } : {}),
     bezierCurves: Array.isArray(d.bezierCurves) ? d.bezierCurves : [],
-    scenery: d.scenery,
-    waves: d.waves,
+    scenery: isV2 ? { ...d.scenery, props: normalizeV2PropCoords(d.scenery.props, true) } : d.scenery,
+    waves: Array.isArray(d.waves) ? d.waves : [],
     rings: Array.isArray(d.rings) ? d.rings : [],
   };
+}
+
+const isFinVec3 = (v) =>
+  Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
+
+function quickValidateBranchSplit(seg, idx, errors) {
+  if (!Number.isFinite(seg.startS) || !Number.isFinite(seg.reconvergeS) || seg.reconvergeS <= seg.startS) {
+    errors.push(`segments[${idx}].reconvergeS`);
+  }
+  if (!Number.isFinite(seg.telegraphLeadS) || seg.telegraphLeadS < MIN_BRANCH_TELEGRAPH_LEAD_S) {
+    errors.push(`segments[${idx}].telegraphLeadS`);
+  }
+  const hasBranches = Boolean(seg.branches) && typeof seg.branches === 'object' && !Array.isArray(seg.branches);
+  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length < 2) {
+    return void errors.push(`segments[${idx}].gates`);
+  }
+  for (let gi = 0; gi < seg.gates.length; gi++) {
+    const g = seg.gates[gi];
+    const okRange =
+      Array.isArray(g?.uRange) &&
+      g.uRange.length === 2 &&
+      Number.isFinite(g.uRange[0]) &&
+      Number.isFinite(g.uRange[1]) &&
+      g.uRange[0] < g.uRange[1];
+    if (
+      !g ||
+      typeof g.branchId !== 'string' ||
+      DANGEROUS_BRANCH_KEYS.has(g.branchId) ||
+      !Object.hasOwn(seg.branches, g.branchId) ||
+      !okRange
+    ) {
+      errors.push(`segments[${idx}].gates[${gi}]`);
+    }
+  }
+}
+
+function quickValidateV2Fields(d, errors) {
+  const cs = d.corridorSpline;
+  if (!cs || !Array.isArray(cs.points) || cs.points.length < 2) {
+    errors.push('invalid_corridor_spline');
+  } else {
+    for (let i = 0; i < cs.points.length; i++) {
+      const pt = cs.points[i];
+      if (!pt || !isFinVec3(pt.co) || !isFinVec3(pt.handleLeft) || !isFinVec3(pt.handleRight)) {
+        errors.push(`corridorSpline.points[${i}]`);
+        break;
+      }
+    }
+  }
+  if (cs?.frameMode !== undefined && cs.frameMode !== BISHOP_FRAME_MODE) errors.push('invalid_frame_mode');
+  if (!Array.isArray(d.segments) || d.segments.length === 0) return void errors.push('invalid_segments');
+  for (let i = 0; i < d.segments.length; i++) {
+    const seg = d.segments[i];
+    if (!seg || typeof seg !== 'object') errors.push(`segments[${i}]`);
+    else if (seg.kind === 'branch_split') quickValidateBranchSplit(seg, i, errors);
+  }
 }
 
 function quickValidateLevel(raw) {
   if (!raw || typeof raw !== 'object') return { ok: false, value: null, errors: ['level_not_object'] };
   const d = /** @type {Record<string, any>} */ (raw);
+  const isV2 = d.schemaVersion === 2;
   const checks = [
     [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
     [typeof d.name !== 'string' || !d.name.trim(), 'invalid_name'],
@@ -60,9 +141,10 @@ function quickValidateLevel(raw) {
     ],
     [!VALID_BOSSES_FAST.has(d.bossArchetype), 'invalid_boss'],
     [!d.scenery || !Array.isArray(d.scenery.props), 'invalid_scenery'],
-    [!Array.isArray(d.waves) || d.waves.length === 0, 'invalid_waves'],
+    [!isV2 && (!Array.isArray(d.waves) || d.waves.length === 0), 'invalid_waves'],
   ];
   const errors = checks.filter(([fail]) => fail).map(([, code]) => /** @type {string} */ (code));
+  if (isV2) quickValidateV2Fields(d, errors);
   if (errors.length) return { ok: false, value: null, errors };
   return { ok: true, value: normalizeQuickLevel(d), errors: [] };
 }
@@ -221,8 +303,48 @@ export function evaluateBezierCurve(curve, u, outPos, outTan = null) {
   return outPos;
 }
 
+function compileSegmentBranches(seg) {
+  /** @type {Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>} */
+  const branchMap = new Map();
+  for (const [bId, bDef] of Object.entries(seg.branches)) {
+    branchMap.set(bId, compileBranchDelta(bId, bDef, seg.startS, seg.reconvergeS));
+  }
+  return branchMap;
+}
+
 /**
- * Attaches compiled Bézier lookup map onto a validated level definition.
+ * Compiles v2 corridor spline, branch deltas, and content hash onto a validated v2 level definition.
+ * @param {Record<string, any>} def
+ * @returns {Record<string, any>}
+ */
+function compileV2Extensions(def) {
+  const compiledCorridorSpline = compileCorridorSpline(def.corridorSpline);
+  /** @type {Map<string, Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>>} */
+  const compiledBranches = new Map();
+  let lastEndS = compiledCorridorSpline.totalLength;
+  const segs = Array.isArray(def.segments) ? def.segments : [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const endS = seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
+    if (Number.isFinite(endS) && endS > 0) lastEndS = endS;
+    if (seg.kind === 'branch_split' && seg.branches) compiledBranches.set(seg.id, compileSegmentBranches(seg));
+  }
+  const ba = def.bossArena && typeof def.bossArena === 'object' ? { ...def.bossArena } : {};
+  if (!Number.isFinite(ba.anchorS) || ba.anchorS <= 0) ba.anchorS = lastEndS;
+  if (Number.isFinite(ba.backdropCullS) && ba.backdropCullS > 0 && !Number.isFinite(ba.backdropCullZ)) {
+    ba.backdropCullZ = -ba.backdropCullS;
+  }
+  return {
+    bossArena: ba,
+    compiledCorridorSpline,
+    compiledBranches,
+    levelHash: computeLevelContentHash(def),
+  };
+}
+
+/**
+ * Attaches compiled Bézier lookup map (and v2 Bishop corridor LUT when `schemaVersion === 2`)
+ * onto a validated level definition.
  * @param {Record<string, any>} def
  * @returns {Record<string, any>}
  */
@@ -234,7 +356,8 @@ function compileLevelRecord(def) {
     const c = compileBezierCurve(list[i]);
     compiledCurves.set(c.id, c);
   }
-  return { ...def, compiledCurves };
+  if (def.schemaVersion !== 2) return { ...def, compiledCurves };
+  return { ...def, ...compileV2Extensions(def), compiledCurves };
 }
 
 /** @type {Map<number, Record<string, any>>} */
@@ -282,11 +405,27 @@ export function patchLevel(levelId, patch) {
   const merged = {
     ...cur,
     compiledCurves: undefined,
+    compiledCorridorSpline: undefined,
+    compiledBranches: undefined,
     ...(Array.isArray(patch.bezierCurves) ? { bezierCurves: patch.bezierCurves } : {}),
     ...(Array.isArray(patch.waves) ? { waves: patch.waves } : {}),
     ...(Array.isArray(patch.rings) ? { rings: patch.rings } : {}),
+    ...(patch.corridorSpline && typeof patch.corridorSpline === 'object'
+      ? { corridorSpline: patch.corridorSpline }
+      : {}),
+    ...(Array.isArray(patch.segments) ? { segments: patch.segments } : {}),
     ...(patch.bossArena && typeof patch.bossArena === 'object'
-      ? { bossArena: { ...cur.bossArena, ...patch.bossArena } }
+      ? {
+          bossArena: {
+            ...cur.bossArena,
+            ...patch.bossArena,
+            ...(Number.isFinite(patch.bossArena.backdropCullS) &&
+            patch.bossArena.backdropCullS > 0 &&
+            patch.bossArena.backdropCullZ === undefined
+              ? { backdropCullZ: -patch.bossArena.backdropCullS }
+              : {}),
+          },
+        }
       : {}),
     ...(Array.isArray(patch.props) ? { scenery: { ...cur.scenery, props: patch.props } } : {}),
   };
@@ -376,6 +515,20 @@ export const getBossArchetype = (levelId) =>
  */
 export const getBossBackdropCullZForLevel = (levelId) =>
   levelRegistry.get(levelId)?.bossArena?.backdropCullZ ?? (levelId === 3 ? -140 : -180);
+
+/**
+ * Returns `true` when `levelId` is registered with `schemaVersion === 2`.
+ * @param {number} levelId
+ * @returns {boolean}
+ */
+export const isLevelV2 = (levelId) => levelRegistry.get(levelId)?.schemaVersion === 2;
+
+/**
+ * Returns the compiled Bishop 3D corridor spline for a `schemaVersion: 2` level (or `null` for `v1`).
+ * @param {number} levelId
+ * @returns {import('../core/corridorSpline.js').CompiledCorridorSpline | null}
+ */
+export const getCompiledCorridorSpline = (levelId) => levelRegistry.get(levelId)?.compiledCorridorSpline ?? null;
 
 /**
  * Looks up a compiled Bézier trajectory curve for `(levelId, curveId)`.

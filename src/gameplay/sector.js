@@ -7,12 +7,19 @@ import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
+import { EXTENDED_SCENERY_MAX_Z, EXTENDED_SCENERY_MIN_Z } from '../core/worldSpecs.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevelWave } from './patterns.js';
 import { hasBiomeSpec, loadDynamicBiomes, normalizeBiomeKey } from '../core/biomeRegistry.js';
-import { getBiomeForLevel, getBossBackdropCullZForLevel, getLevel } from './levelLoader.js';
+import {
+  getBiomeForLevel,
+  getBossBackdropCullZForLevel,
+  getLevel,
+  projectRailLocalToCameraFrame,
+} from './levelLoader.js';
+import { stepV2RailDirector, syncV2RailFrameForScroll } from './v2RailRuntime.js';
 
 /** Biome mix blend rate (1/s) toward target sector mix. */
 const BIOME_MIX_RATE = 0.28;
@@ -32,6 +39,17 @@ const PHASE1_MAX_RINGS = 5;
 const PHASE1_APPROACH_LEAD_SEC = 3.0;
 
 const FLYBY_KINDS = new Set(['bastion', 'butte', 'islet', 'snag', 'carbet', 'raft']);
+const WATER_GROUNDED_V2_KINDS = new Set(['canyoncliff', 'butte', 'boulder', 'bastion', 'islet', 'oilrig']);
+const _v2ProjPose = { yaw: 0 };
+
+function resolvePropBranchDelta(branchId, rail) {
+  if (!branchId || !rail?.compiledBranches) return null;
+  for (const map of rail.compiledBranches.values()) {
+    const bd = map.get(branchId);
+    if (bd) return bd;
+  }
+  return null;
+}
 
 /**
  * SSOT back-cull planes for Phase 2 Boss arenas.
@@ -122,8 +140,11 @@ export function createSectorController(cfg) {
         s.currPos.copy(p0);
         s.prevPos.copy(p0);
         s.mesh.position.copy(p0);
-        s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = false;
-        s.physTiltX = s.physTiltZ = 0;
+        if (s._v2RailInit && s.railBaseRotY !== undefined) s.mesh.rotation.y = s.railBaseRotY;
+        s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = s.v2Culled = false;
+        s.physTiltX = s.physTiltZ = s.prevRailYaw = s.currRailYaw = 0;
+        s.branchDelta = null;
+        s._v2RailInit = false;
       }
       list.syncInstances?.();
     }
@@ -141,7 +162,7 @@ export function createSectorController(cfg) {
     if (active?.gorgeBackdrop) active.gorgeBackdrop.visible = true;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      s.approachCleared = s.flybyDone = false;
+      s.approachCleared = s.flybyDone = s.v2Culled = false;
       s.inScreen = s.mesh.visible =
         s.kind === 'waterfall'
           ? s.currPos.z <= WATERFALL_VIS_MAX_Z
@@ -190,7 +211,8 @@ export function createSectorController(cfg) {
     const active = getActiveScenery();
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      if (s.kind !== 'waterfall' && Math.abs(s.baseX ?? s.currPos.x) < ARENA_CLEAR_HALF_X && checkZ(s.currPos.z)) {
+      const x = s._v2RailInit ? s.currPos.x : (s.baseX ?? s.currPos.x);
+      if (s.kind !== 'waterfall' && Math.abs(x) < ARENA_CLEAR_HALF_X && checkZ(s.currPos.z)) {
         s.approachCleared = true;
         s.inScreen = s.mesh.visible = false;
       }
@@ -198,8 +220,16 @@ export function createSectorController(cfg) {
   }
   function cullBossArenaObstaclesOnly() {
     clearApproachLane((z) => z > -160);
-    if (!getLevel(state.level)?.bossArena?.hasBackdrop) return;
     const active = getActiveScenery();
+    if (!getLevel(state.level)?.bossArena?.hasBackdrop) {
+      for (let i = 0; i < active.length; i++) {
+        const s = active[i];
+        if (!s._v2RailInit || s.approachCleared || s.v2Culled) continue;
+        const z = s.currPos.z;
+        s.inScreen = s.mesh.visible = z > EXTENDED_SCENERY_MIN_Z && z < EXTENDED_SCENERY_MAX_Z;
+      }
+      return;
+    }
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       if (isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
@@ -326,18 +356,106 @@ export function createSectorController(cfg) {
     if (s.inScreen !== vis) s.inScreen = s.mesh.visible = vis;
     if (inPhase1 && vis) handleSceneryInteraction(s);
   }
+  function initV2SceneryProp(s, rail) {
+    const defProp = s.mesh?.userData?.levelProp || null;
+    s.railU = Number.isFinite(defProp?.u) ? defProp.u : (s.baseX ?? s.currPos.x);
+    s.railV = Number.isFinite(defProp?.v) ? defProp.v : s.currPos.y;
+    s.railS = Number.isFinite(defProp?.s) ? defProp.s : Math.max(0, -s.currPos.z);
+    s.railWrap = !Number.isFinite(defProp?.s);
+    s.branchId = typeof defProp?.branchId === 'string' ? defProp.branchId : null;
+    s.branchDelta = resolvePropBranchDelta(s.branchId, rail);
+    s.exclusiveBranch = Boolean(defProp?.exclusiveBranch);
+    s.groundToWater =
+      defProp?.groundToWater !== undefined ? Boolean(defProp.groundToWater) : WATER_GROUNDED_V2_KINDS.has(s.kind);
+    s.railBaseRotY = s.mesh?.rotation?.y || 0;
+    s.prevRailYaw = s.currRailYaw = 0;
+    s.v2Culled = false;
+    s._v2RailInit = true;
+  }
+  function cullV2SceneryProp(s) {
+    s.v2Culled = true;
+    s.inScreen = s.mesh.visible = false;
+  }
+  function wrapV2SceneryProp(s, curS) {
+    if (state.bossApproachActive && Math.abs(s.railU) < ARENA_CLEAR_HALF_X) {
+      s.approachCleared = s.v2Culled = true;
+      s.inScreen = s.mesh.visible = false;
+      return false;
+    }
+    const steps = Math.floor((curS - CORRIDOR_MAX_Z - s.railS) / CORRIDOR_SPAN) + 1;
+    s.railS += steps * CORRIDOR_SPAN;
+    s.wrappedThisTick = true;
+    s.flybyDone = false;
+    return true;
+  }
+  function projectActiveV2Prop(s, rail, wasCulled) {
+    projectRailLocalToCameraFrame(
+      rail.spline,
+      rail.frame,
+      s.railS,
+      s.railU,
+      s.railV,
+      s.branchDelta,
+      s.currPos,
+      rail.scratchFrame,
+      s.groundToWater,
+      _v2ProjPose
+    );
+    s.currRailYaw = _v2ProjPose.yaw;
+    s.mesh.rotation.y = s.railBaseRotY + _v2ProjPose.yaw;
+    if (s.wrappedThisTick || wasCulled) {
+      s.prevPos.copy(s.currPos);
+      s.prevRailYaw = s.currRailYaw;
+    }
+  }
+  function stepV2SceneryItem(s, dt, rail, inPhase1) {
+    if (s.approachCleared) return;
+    const wasFresh = !s._v2RailInit;
+    if (wasFresh) initV2SceneryProp(s, rail);
+    const otherBranch = Boolean(s.branchId && rail.activeBranchId && s.branchId !== rail.activeBranchId);
+    if (otherBranch && s.exclusiveBranch) return cullV2SceneryProp(s);
+    stepReaction(s, dt);
+    const curS = rail.frame.s;
+    if (s.railWrap && s.railS < curS - CORRIDOR_MAX_Z && !wrapV2SceneryProp(s, curS)) return;
+    const ds = s.railS - curS;
+    if (ds >= -EXTENDED_SCENERY_MIN_Z || ds <= -EXTENDED_SCENERY_MAX_Z) return cullV2SceneryProp(s);
+    const snapInterp = s.v2Culled || wasFresh;
+    s.v2Culled = false;
+    projectActiveV2Prop(s, rail, snapInterp);
+    const vis = ds < -SCENERY_VIS_MIN_Z && ds > -SCENERY_VIS_MAX_Z;
+    if (s.inScreen !== vis) s.inScreen = s.mesh.visible = vis;
+    if (inPhase1 && vis && !otherBranch) handleSceneryInteraction(s);
+  }
   function stepScenery(dt, scrollDeltaOverride = null) {
     const inPhase1 = state.fsm.activePhase === 1;
     if (!inPhase1 && !(state.fsm.current === GAME_STATE.BOSS_REVEAL && state.bossApproachActive)) return;
-    const dz = scrollDeltaOverride !== null ? scrollDeltaOverride : state.worldSpeed * dt;
     const active = getActiveScenery();
+    if (state.v2Rail) {
+      syncV2RailFrameForScroll(state, kin);
+      for (let i = 0; i < active.length; i++) stepV2SceneryItem(active[i], dt, state.v2Rail, inPhase1);
+      return;
+    }
+    const dz = scrollDeltaOverride !== null ? scrollDeltaOverride : state.worldSpeed * dt;
     for (let i = 0; i < active.length; i++) stepItem(active[i], dt, dz, inPhase1);
+  }
+  function spawnPhase1Ring(lvl, r) {
+    const rd = lvl?.rings?.[r];
+    if (rd) {
+      const yOff = rd.relativeToFloor !== false ? getWaterfallFloorY(rd.z) : 0;
+      spawnRing(rd.x, yOff + rd.y, rd.z, Boolean(rd.isUpgrade));
+    } else {
+      spawnRing(r % 2 === 0 ? -10.5 : 10.5, getWaterfallFloorY(-155) + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
+    }
   }
   function stepPhase1Director(dt) {
     state.biomeMix = rampMix(state.biomeMix, state.targetBiomeMix, dt);
     state.jungleMix = rampMix(state.jungleMix || 0, state.targetJungleMix || 0, dt);
     const t = (state.phaseTimer += dt);
     if (state.fsm.current === GAME_STATE.BOSS_APPROACH) return;
+    if (state.v2Rail) {
+      stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outbox, fsm });
+      return;
+    }
     const lvl = getLevel(state.level);
     const pac = lvl?.pacing;
     const waveStart = pac?.waveStartSec ?? PHASE1_WAVE_START_SEC;
@@ -352,14 +470,7 @@ export function createSectorController(cfg) {
       spawnLevelWave(state.level, w, spawnEnemy, outbox, getWaterfallFloorY(-142));
     }
     if (t > ringStart + state.ringCursor * ringInterval && state.ringCursor < maxRings) {
-      const r = state.ringCursor++;
-      const rd = lvl?.rings?.[r];
-      if (rd) {
-        const yOff = rd.relativeToFloor !== false ? getWaterfallFloorY(rd.z) : 0;
-        spawnRing(rd.x, yOff + rd.y, rd.z, Boolean(rd.isUpgrade));
-      } else {
-        spawnRing(r % 2 === 0 ? -10.5 : 10.5, getWaterfallFloorY(-155) + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
-      }
+      spawnPhase1Ring(lvl, state.ringCursor++);
     }
     if (t >= state.phase1Duration - approachLead) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
   }

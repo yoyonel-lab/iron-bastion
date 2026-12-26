@@ -71,6 +71,7 @@ import { OBSTACLE_CLASS, getObstacleClassSpec } from './sceneryHitboxSpecs.js';
  * @property {THREE.Vector3} shipPos
  * @property {THREE.Vector3} shipPrevPos
  * @property {THREE.Vector3} shipVel
+ * @property {{ s: number, u: number, v: number }} [shipLocal]
  * @property {THREE.Quaternion} currAttitudeQuat
  * @property {THREE.Quaternion} prevAttitudeQuat
  * @property {THREE.Quaternion} currRollQuat
@@ -151,7 +152,7 @@ const makeObsHit = () => {
  * Creates the zero-GC collision & raycast engine for the player Arwing compound OBB,
  * scenery obstacles, multi-zone enemies, and bosses. Scratch buffers (`_sweptHit`, `_liveHit`,
  * `_ray`, `_boa`, `lastHitPart`) make query methods non-reentrant; callers must consume outputs immediately.
- * @param {{ state: { plateauY?: number }, kin: PhysicsKinematics, shipHitboxParts?: readonly import('./entityHitboxes.js').ShipHitboxPartSpec[] | null }} deps
+ * @param {{ state: { plateauY?: number, v2Rail?: any }, kin: PhysicsKinematics, shipHitboxParts?: readonly import('./entityHitboxes.js').ShipHitboxPartSpec[] | null }} deps
  * @returns {PhysicsEngine}
  */
 export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
@@ -236,9 +237,17 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     return _sep;
   }
   function applySeparationAndRebound(sepX, sepY, reb = 1.0) {
-    const floor = state.plateauY || 0;
-    kin.shipPos.x = clamp(kin.shipPos.x + sepX, -CORRIDOR_BOUNDS.boundX, CORRIDOR_BOUNDS.boundX);
-    kin.shipPos.y = clamp(kin.shipPos.y + sepY, floor + CORRIDOR_BOUNDS.minY, floor + CORRIDOR_BOUNDS.maxY);
+    const rf = state.v2Rail?.frame;
+    const floor = rf ? rf.floorY : state.plateauY || 0;
+    const boundX = rf ? rf.halfWidth : CORRIDOR_BOUNDS.boundX;
+    const minY = rf ? rf.minY : CORRIDOR_BOUNDS.minY;
+    const maxY = rf ? rf.maxY : CORRIDOR_BOUNDS.maxY;
+    kin.shipPos.x = clamp(kin.shipPos.x + sepX, -boundX, boundX);
+    kin.shipPos.y = clamp(kin.shipPos.y + sepY, floor + minY, floor + maxY);
+    if (kin.shipLocal && rf) {
+      kin.shipLocal.u = kin.shipPos.x;
+      kin.shipLocal.v = kin.shipPos.y - floor;
+    }
     const keep = 0.45 + 0.2 * reb;
     if (Math.abs(sepX) >= Math.abs(sepY))
       kin.shipVel.x = (sepX >= 0 ? 1 : -1) * Math.max(Math.abs(kin.shipVel.x) * keep, 26 * reb);

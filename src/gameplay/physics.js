@@ -169,6 +169,7 @@ export function createSimulation(cfg) {
       b.root.scale.setScalar(1);
       if (!b.isAerial && !b.isSerpentine && b.subPhase !== 'SINKING')
         b.carrierHull.position.y = b.carrierHull.rotation.z = 0;
+      if (state.v2Rail) missionApi.finalizeV2RailForBossCombat();
       if (wasAnchored) sector.cullBossArenaObstaclesOnly();
       state.invulnTimer = state.trauma = 0;
       state.phaseInvulnTimer = BOSS_ARM_INVULN_SEC;
