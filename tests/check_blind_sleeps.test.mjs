@@ -1,6 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALLOWED_CATEGORIES, scanSource } from '../scripts/check_blind_sleeps.mjs';
+import { ALLOWED_CATEGORIES, runAudit, runCli, scanSource } from '../scripts/check_blind_sleeps.mjs';
 import { createConditionWaiter } from './helpers/asyncWait.mjs';
 
 test('check_blind_sleeps: detects JS, Python, PHP, Rust, Shell blind sleeps and ignores non-blind patterns', () => {
@@ -45,11 +50,13 @@ test('check_blind_sleeps: detects JS, Python, PHP, Rust, Shell blind sleeps and 
   assert.equal(shRes.violations.length, 1);
   assert.equal(shRes.violations[0].kind, 'sh:sleep');
 
-  assert.equal(ALLOWED_CATEGORIES.has('anti-bruteforce'), true);
-  assert.equal(ALLOWED_CATEGORIES.has('bench-window'), true);
-  assert.equal(ALLOWED_CATEGORIES.has('blender-job-poll'), true);
-  assert.equal(ALLOWED_CATEGORIES.has('daemon-tick'), true);
-  assert.equal(ALLOWED_CATEGORIES.has('frame-yield'), true);
+  assert.deepEqual([...ALLOWED_CATEGORIES].sort(), [
+    'anti-bruteforce',
+    'bench-window',
+    'blender-job-poll',
+    'frame-yield',
+  ]);
+  assert.equal(ALLOWED_CATEGORIES.has('daemon-tick'), false);
 });
 
 test('check_blind_sleeps: blocks string-spoofed sleep-allow, multiline Promise, and timers/promises bypasses', () => {
@@ -105,4 +112,105 @@ test('createConditionWaiter cleans up and rejects cleanly if predicate throws in
   armThrow = true;
   waiter.notify();
   await assert.rejects(p, /pred_boom/);
+});
+
+test('runAudit enforces strict 0 without ratchet and rejects legacy ratchet reintroduction', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-blind-sleeps-'));
+  try {
+    const scriptsDir = path.join(tmpRoot, 'scripts');
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    fs.writeFileSync(path.join(scriptsDir, 'ok.mjs'), 'await sleep(500); // sleep-allow: bench-window\n');
+
+    const clean = runAudit(tmpRoot);
+    assert.equal(clean.failures.length, 0);
+    assert.equal(clean.totalUnannotated, 0);
+    assert.equal(clean.allowedTotal, 1);
+
+    // Unannotated blind sleep fails strict 0 immediately
+    fs.writeFileSync(path.join(scriptsDir, 'bad.mjs'), 'await sleep(25);\n');
+    const bad = runAudit(tmpRoot);
+    assert.equal(bad.totalUnannotated, 1);
+    assert.equal(bad.failures.length, 1);
+    assert.match(bad.failures[0], /strict 0 enforced/);
+
+    // Removed daemon-tick category fails immediately
+    fs.writeFileSync(path.join(scriptsDir, 'bad.mjs'), 'await sleep(25); // sleep-allow: daemon-tick\n');
+    const removedCat = runAudit(tmpRoot);
+    assert.equal(removedCat.failures.length, 1);
+    assert.match(removedCat.failures[0], /unknown sleep-allow category "daemon-tick"/);
+
+    // Reintroducing scripts/blind_sleeps_ratchet.json cannot grant a silent cap and fails audit directly
+    fs.writeFileSync(path.join(scriptsDir, 'bad.mjs'), 'await sleep(25);\n');
+    fs.writeFileSync(
+      path.join(scriptsDir, 'blind_sleeps_ratchet.json'),
+      JSON.stringify({ caps: { 'scripts/bad.mjs': 10 } })
+    );
+    const withRatchet = runAudit(tmpRoot);
+    assert.equal(withRatchet.totalUnannotated, 1);
+    assert.equal(withRatchet.failures.length, 2);
+    assert.ok(withRatchet.failures.some((f) => f.includes('blind_sleeps_ratchet.json')));
+    assert.ok(withRatchet.failures.some((f) => f.includes('scripts/bad.mjs')));
+
+    // Even a dangling symlink named blind_sleeps_ratchet.json is rejected (lstatSync)
+    fs.unlinkSync(path.join(scriptsDir, 'bad.mjs'));
+    fs.unlinkSync(path.join(scriptsDir, 'blind_sleeps_ratchet.json'));
+    fs.symlinkSync('/nonexistent/ratchet.json', path.join(scriptsDir, 'blind_sleeps_ratchet.json'));
+    const withSymlink = runAudit(tmpRoot);
+    assert.equal(withSymlink.failures.length, 1);
+    assert.match(withSymlink.failures[0], /blind_sleeps_ratchet\.json/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('runCli enforces --json exit codes (0 pass / 1 fail with valid JSON) and rejects unknown flags', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-blind-sleeps-cli-'));
+  try {
+    const scriptsDir = path.join(tmpRoot, 'scripts');
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    fs.writeFileSync(path.join(scriptsDir, 'bad.mjs'), 'await sleep(10);\n');
+
+    const logs = [];
+    const errs = [];
+    const io = { log: (m) => logs.push(m), error: (m) => errs.push(m) };
+
+    const jsonFailCode = runCli(['--json'], tmpRoot, io);
+    assert.equal(jsonFailCode, 1);
+    assert.equal(errs.length, 0);
+    const parsedFail = JSON.parse(logs.join('\n'));
+    assert.equal(parsedFail.totalUnannotated, 1);
+    assert.equal(parsedFail.failures.length, 1);
+
+    const badArgCode = runCli(['--write-ratchet'], tmpRoot, io);
+    assert.equal(badArgCode, 1);
+    assert.match(errs.join('\n'), /unsupported argument.*--write-ratchet/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('repository enforces strict 0 live and CLI process contract (--json pass, --write-ratchet exit 1)', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const scriptPath = path.join(repoRoot, 'scripts', 'check_blind_sleeps.mjs');
+  assert.equal(fs.existsSync(path.join(repoRoot, 'scripts', 'blind_sleeps_ratchet.json')), false);
+
+  const live = runAudit(repoRoot);
+  assert.equal(live.failures.length, 0);
+  assert.equal(live.totalUnannotated, 0);
+  assert.equal(Number.isInteger(live.allowedTotal), true);
+
+  const jsonOut = execFileSync(process.execPath, [scriptPath, '--json'], { encoding: 'utf8' });
+  const parsed = JSON.parse(jsonOut);
+  assert.equal(parsed.failures.length, 0);
+  assert.equal(parsed.totalUnannotated, 0);
+  assert.equal(parsed.allowedTotal, live.allowedTotal);
+
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, [scriptPath, '--write-ratchet'], {
+        stdio: 'pipe',
+      }),
+    (err) => err.status === 1 && /unsupported argument/.test(String(err.stderr))
+  );
+  assert.equal(fs.existsSync(path.join(repoRoot, 'scripts', 'blind_sleeps_ratchet.json')), false);
 });

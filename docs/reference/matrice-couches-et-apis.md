@@ -45,6 +45,17 @@ description: "Référence technique complète des 9 couches d'Iron Bastion, de l
 | **ESLint DAG & DOM** | `task lint` | Respect strict des restrictions d'import à 9 couches et du monopole de `document`. | **Bloquant CI** (`exit != 0`) |
 | **IBCG Topologie** | `task coherence:check` | Absence totale de cycles SCC et de fuites de DAG sur le graphe de dépendances. | **Bloquant CI** (`exit != 0`) |
 | **Contrats PBR & Hitboxes** | `task hitboxes:check` & tests unitaires `pbr-manifest` | Parité géométrie 3D ↔ multi-OBB (`scripts/sync_hitboxes.mjs --check`) et intégrité SHA-256 `assets/textures/pbr-manifest.json`. | **Bloquant CI** (`exit != 0`) |
+| **Anti-Blind-Sleeps (strict `0`)** | `task check` / `task check:fast` | [`scripts/check_blind_sleeps.mjs`](../../scripts/check_blind_sleeps.mjs) : strict `0` attente aveugle (`sleep`, `usleep`, `time.sleep`, `thread::sleep`, `new Promise(...setTimeout...)`, `timers/promises`) sur JS/MJS/TS/PY/PHP/RS/SH/YAML ; seules les 4 catégories lexicales `sleep-allow: <bench-window\|anti-bruteforce\|blender-job-poll\|frame-yield>` sont autorisées et tout fichier ratchet est interdit. | **Bloquant CI** (`exit != 0`) |
+
+### Primitives événementielles canoniques (zéro `sleep` aveugle)
+
+| Module | Primitives événementielles SSOT | Remplace |
+| :--- | :--- | :--- |
+| [`scripts/lib/cdp.mjs`](../../scripts/lib/cdp.mjs) | `waitServerReady`, `startStaticServerReady`, `waitProcessExit`, `waitForPageTarget`, `waitCdpEvent`, `navigateAndWaitLoad`, `waitFrames`, `waitUntil`, `waitSimDelta` | Boucles `sleep` bind HTTP, process exit, navigation & rendu WebGL2 |
+| [`scripts/lib/adb_cdp.mjs`](../../scripts/lib/adb_cdp.mjs) | `findAndroidTarget`, `wakeAndroidDisplay120Hz`, `openAndroidSession`, `startServeSh` | Attentes arbitraires ouverture onglet Brave ADB & DevTools |
+| [`scripts/lib/obs_env.mjs`](../../scripts/lib/obs_env.mjs) | `findWindowByClass` (`xprop -root -spy`), `waitPulseAudioSinkInput` (`pactl subscribe`) | Polling X11 fenêtre Chromium & attachement sink PulseAudio/PipeWire |
+| [`scripts/lib/docker_apache.mjs`](../../scripts/lib/docker_apache.mjs) | `waitApacheDockerReady`, `waitIpv6DadSettled` | Boucles `sleep` démarrage conteneur PHP 8.3/Apache & IPv6 DAD |
+| [`tests/helpers/asyncWait.mjs`](../../tests/helpers/asyncWait.mjs) | `flushMicrotasks`, `createDeferred`, `createConditionWaiter` | `setTimeout(..., 10..200)` dans les tests unitaires `node:test` |
 
 ---
 
