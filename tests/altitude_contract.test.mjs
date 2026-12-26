@@ -157,6 +157,24 @@ test('4. out-of-frustum, dual-tier, Phase 2, null/NaN edge cases', () => {
   dual.transitionZWorld = -20;
   dual.transitionSpanM = 0;
   assert.ok(dual.evalSmoothFloorYAtZ(-31) > 0 && dual.evalSmoothFloorYAtZ(-31) < 14);
+  assert.equal(dual.evalFloorYAtZ(NaN), dual.renderFloorY);
+  assert.equal(dual.evalSmoothFloorYAtZ(NaN), dual.renderFloorY);
+  // Non-finite waterfallRig.currPos.z falls back to finite prevPos.z or disables dual-tier cleanly (zero NaN leak)
+  syncAltitudeFrame(
+    dual,
+    { plateauY: 7, prevPlateauY: 7, fsm: { activePhase: 1 } },
+    { waterfallRig: { prevPos: { z: -40 }, currPos: { z: NaN } } },
+    0.5
+  );
+  assert.equal(dual.transitionZWorld, -40);
+  syncAltitudeFrame(
+    dual,
+    { plateauY: 7, prevPlateauY: 7, fsm: { activePhase: 1 } },
+    { waterfallRig: { prevPos: { z: NaN }, currPos: { z: NaN } } },
+    0.5
+  );
+  assert.equal(dual.isDualTierActive, false);
+  assert.equal(dual.transitionZWorld, INACTIVE_TRANSITION_Z);
   assert.equal(syncAltitudeFrame(dual, { plateauY: 4 }, null, NaN).renderFloorY, 4);
 });
 

@@ -55,7 +55,9 @@ const _smoothstep01 = (x) => {
  * @returns {number} Discrete floor altitude (`m`).
  */
 export function evalFloorYAtZ(frame, zWorld) {
-  if (!frame || frame.upperFloorY === frame.lowerFloorY) return frame ? frame.renderFloorY : 0;
+  if (!frame || frame.upperFloorY === frame.lowerFloorY || !Number.isFinite(zWorld)) {
+    return frame ? frame.renderFloorY : 0;
+  }
   return zWorld >= frame.transitionZWorld ? frame.upperFloorY : frame.lowerFloorY;
 }
 
@@ -67,7 +69,9 @@ export function evalFloorYAtZ(frame, zWorld) {
  * @returns {number} Smooth floor altitude (`m`).
  */
 export function evalSmoothFloorYAtZ(frame, zWorld) {
-  if (!frame || frame.upperFloorY === frame.lowerFloorY) return frame ? frame.renderFloorY : 0;
+  if (!frame || frame.upperFloorY === frame.lowerFloorY || !Number.isFinite(zWorld)) {
+    return frame ? frame.renderFloorY : 0;
+  }
   const span = frame.transitionSpanM > 1e-4 ? frame.transitionSpanM : DEFAULT_WATERFALL_TRANSITION_SPAN_M;
   const t = _smoothstep01((zWorld - (frame.transitionZWorld - span)) / span);
   return lerp(frame.lowerFloorY, frame.upperFloorY, t);
@@ -125,7 +129,12 @@ export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1)
 
   const phase = state?.fsm?.activePhase ?? 1;
   const wf = phase === 1 ? activeScenery?.waterfallRig || null : null;
-  if (!wf || !wf.currPos) {
+  const currWfZ = Number.isFinite(wf?.currPos?.z)
+    ? wf.currPos.z
+    : Number.isFinite(wf?.prevPos?.z)
+      ? wf.prevPos.z
+      : NaN;
+  if (!wf || !Number.isFinite(currWfZ)) {
     frame.upperFloorY = renderFloorY;
     frame.lowerFloorY = renderFloorY;
     frame.minFloorY = renderFloorY;
@@ -138,8 +147,8 @@ export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1)
   const dropH = Number.isFinite(wf.mesh?.userData?.plateauHeight)
     ? wf.mesh.userData.plateauHeight
     : CORRIDOR_BOUNDS.plateauY;
-  const wfPrevZ = Number.isFinite(wf.prevPos?.z) ? wf.prevPos.z : wf.currPos.z;
-  const wfZ = lerp(wfPrevZ, wf.currPos.z, a);
+  const wfPrevZ = Number.isFinite(wf.prevPos?.z) ? wf.prevPos.z : currWfZ;
+  const wfZ = lerp(wfPrevZ, currWfZ, a);
 
   frame.upperFloorY = dropH;
   frame.lowerFloorY = 0;
