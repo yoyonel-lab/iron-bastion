@@ -2,6 +2,16 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.47.0] - 2026-12-26
+
+### Features
+
+- **studio**: add 80% ISO Blender Biome Studio preview, S3 impostors, Cycles HQ and clean exit launcher (#271) (`83529c8`)
+
+### Refactoring
+
+- **altitude**: unify spatial/interpolated floor contract, fix S3 waterfall desync & persist S3 gorge backdrop (PR 2A / #264) (#270) (`a23c341`)
+
 ## [0.46.0] - 2026-12-26
 
 ### Features
@@ -11,6 +21,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Documentation
 
 - **level-design**: add Phase 1 audit, S3 plateauY proof, 60Hz pacing baseline & ADR-0024 (#263) (#268) (`f25c78c`)
+
 ## [0.45.3] - 2026-12-26
 
 ### Refactoring
