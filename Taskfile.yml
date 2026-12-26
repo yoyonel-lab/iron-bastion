@@ -1393,6 +1393,11 @@ tasks:
     cmds:
       - node ./scripts/audit_mesh_topology.mjs --fast {{.CLI_ARGS}}
 
+  audit:pacing:
+    desc: Auditer de manière déterministe (60 Hz) le pacing, les temps morts, la dérive phaseTimer/worldScrollZ et la diversité S1–S4
+    cmds:
+      - node ./scripts/audit_level_pacing.mjs {{.CLI_ARGS}}
+
   blender:bridge:
     desc: Lancer le serveur local Studio Live-Sync WebSocket (ws://127.0.0.1:4174, cache .cache/studio/)
     cmds:

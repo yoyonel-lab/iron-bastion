@@ -318,6 +318,10 @@ export default withMermaid(
               text: 'ADR-0023 · Blender 5.3.0 Studio & Pipeline 3D',
               link: '/adr/0023-blender-5-3-studio-live-sync-and-3d-assets-pipeline',
             },
+            {
+              text: 'ADR-0024 · Level Design v2 & Contrat Altitude',
+              link: '/adr/0024-level-design-v2-altitude-contract-and-3d-rail',
+            },
           ],
         },
         {
