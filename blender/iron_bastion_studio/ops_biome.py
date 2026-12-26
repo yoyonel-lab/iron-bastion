@@ -17,8 +17,11 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from mathutils import Vector
 
+from . import biome_preview_stage as _stage
+
 BIOME_DIR_REL = os.path.join("assets", "studio", "biomes")
 BIOME_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
+CANONICAL_SUN_DIR = list(_stage.CANONICAL_SUN_DIR)
 
 
 def resolve_confined_biome_json(repo_root, biome_key):
@@ -81,13 +84,13 @@ def _rgb01_to_hex(rgb):
 def blender_sun_dir_to_three(sun_obj):
     """Converts Blender SUN lamp forward (-Z emission -> +Z toward sun) from Z-up to Three.js Y-up unit vector."""
     if sun_obj is None:
-        return [0.4915, 0.3128, -0.8127]
+        return list(CANONICAL_SUN_DIR)
     rot = sun_obj.rotation_euler.to_matrix() if sun_obj.parent is None else sun_obj.matrix_world.to_3x3()
     toward_sun_b = (rot @ Vector((0.0, 0.0, 1.0))).normalized()
     tx, ty, tz = float(toward_sun_b.x), float(toward_sun_b.z), float(-toward_sun_b.y)
     length = math.sqrt(tx * tx + ty * ty + tz * tz)
     if length <= 1e-6:
-        return [0.4915, 0.3128, -0.8127]
+        return list(CANONICAL_SUN_DIR)
     return [round(tx / length, 5), round(ty / length, 5), round(tz / length, 5)]
 
 
@@ -96,7 +99,7 @@ def three_sun_dir_to_blender_euler(sun_dir):
     sx, sy, sz = float(sun_dir[0]), float(sun_dir[1]), float(sun_dir[2])
     vec = Vector((sx, -sz, sy))
     if vec.length <= 1e-6:
-        vec = Vector((0.4915, 0.8127, 0.3128))
+        vec = Vector((CANONICAL_SUN_DIR[0], -CANONICAL_SUN_DIR[2], CANONICAL_SUN_DIR[1]))
     vec.normalize()
     return vec.to_track_quat("Z", "Y").to_euler("XYZ")
 
@@ -111,6 +114,9 @@ def ensure_studio_sun_lamp(scene, sun_dir=None, sun_hex=0xFFCF94, energy=2.4):
     obj.data.type = "SUN"
     obj.data.energy = float(energy)
     obj.data.color = _hex_to_rgb01(sun_hex)
+    obj.data.angle = math.radians(1.5)
+    if hasattr(obj.data, "use_shadow"):
+        obj.data.use_shadow = True
     obj.location = (0.0, 40.0, 42.0)
     if sun_dir is not None:
         obj.rotation_euler = three_sun_dir_to_blender_euler(sun_dir)
@@ -118,144 +124,15 @@ def ensure_studio_sun_lamp(scene, sun_dir=None, sun_hex=0xFFCF94, energy=2.4):
 
 
 def _sync_blender_world_preview(scene):
-    """Builds/updates a live 3-stop Sky Gradient World shader in Blender matching Horizon/Mid/Zenith."""
-    world = scene.world
-    if world is None:
-        world = bpy.data.worlds.new("IB_Biome_World")
-        scene.world = world
-    world.use_nodes = True
-    nt = world.node_tree
-    if nt is None:
-        return
-    ramp = nt.nodes.get("IB_Sky_Ramp")
-    bg = nt.nodes.get("IB_Sky_BG")
-    if ramp is None or bg is None:
-        nt.nodes.clear()
-        tc = nt.nodes.new("ShaderNodeTexCoord")
-        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
-        ramp = nt.nodes.new("ShaderNodeValToRGB")
-        ramp.name = "IB_Sky_Ramp"
-        ramp.color_ramp.elements[0].position = 0.0
-        ramp.color_ramp.elements[1].position = 0.82
-        ramp.color_ramp.elements.new(0.24)
-        bg = nt.nodes.new("ShaderNodeBackground")
-        bg.name = "IB_Sky_BG"
-        out = nt.nodes.new("ShaderNodeOutputWorld")
-        nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
-        nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
-        nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
-        nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
-    hz = scene.ib_biome_sky_horizon
-    md = scene.ib_biome_sky_mid
-    zn = scene.ib_biome_sky_zenith
-    els = ramp.color_ramp.elements
-    els[0].color = (float(hz[0]), float(hz[1]), float(hz[2]), 1.0)
-    if len(els) >= 3:
-        els[1].color = (float(md[0]), float(md[1]), float(md[2]), 1.0)
-        els[2].color = (float(zn[0]), float(zn[1]), float(zn[2]), 1.0)
-    bg.inputs["Strength"].default_value = 1.15
-
-
-def _ensure_preview_collection(scene):
-    col = bpy.data.collections.get(PREVIEW_COL_NAME)
-    if col is None:
-        col = bpy.data.collections.new(PREVIEW_COL_NAME)
-        scene.collection.children.link(col)
-    return col
-
-
-def _update_water_preview_image(scene, lut_bytes=None):
-    """Generates/updates a 128x256 RGBA texture previewing water + Amazon/LUT riverbanks in Blender."""
-    img = bpy.data.images.get(LW_PREVIEW_IMG_NAME)
-    if img is None or img.size[0] != LUT_W or img.size[1] != LUT_H:
-        if img is not None:
-            bpy.data.images.remove(img)
-        img = bpy.data.images.new(LW_PREVIEW_IMG_NAME, width=LUT_W, height=LUT_H, alpha=False)
-    wr, wg, wb = [float(c) for c in scene.ib_biome_water_color]
-    lr, lg, lb = (0.12, 0.34, 0.11)
-    is_amazon = getattr(scene, "ib_biome_key", "ocean") == "amazon"
-    px = [0.0] * (LUT_W * LUT_H * 4)
-    idx = 0
-    for iy in range(LUT_H):
-        v = iy / max(1, LUT_H - 1)
-        z_world = LUT_MIN_Z + v * LUT_SPAN_Z
-        rc = math.sin(z_world * 0.017) * 14.0 + math.cos(z_world * 0.031) * 5.0
-        rhw = 18.0 + 4.0 * math.sin(z_world * 0.023)
-        for ix in range(LUT_W):
-            u = ix / max(1, LUT_W - 1)
-            if lut_bytes is not None:
-                wm = lut_bytes[iy * LUT_W + ix] / 255.0
-            elif is_amazon:
-                x = LUT_MIN_X + u * (LUT_MAX_X - LUT_MIN_X)
-                bd = abs(x - rc)
-                t = max(0.0, min(1.0, (bd - (rhw - 1.1)) / 3.3))
-                wm = 1.0 - (t * t * (3.0 - 2.0 * t))
-            else:
-                wm = 1.0
-            px[idx] = lr + (wr - lr) * wm
-            px[idx + 1] = lg + (wg - lg) * wm
-            px[idx + 2] = lb + (wb - lb) * wm
-            px[idx + 3] = 1.0
-            idx += 4
-    img.pixels.foreach_set(px)
-    img.pack()
-    return img
+    """Updates Blender World 3-stop Sky + 360° Clouds + Sun Disc aligned to `IB_Studio_Sun`."""
+    sun_obj = bpy.data.objects.get(SUN_OBJ_NAME)
+    sun_dir = blender_sun_dir_to_three(sun_obj) if sun_obj is not None else CANONICAL_SUN_DIR
+    _stage.sync_biome_world_preview(scene, _get_repo_root(), sun_dir_three=sun_dir)
 
 
 def ensure_biome_preview_stage(scene, lut_bytes=None):
-    """Creates/updates live Blender 3D corridor water/riverbank floor & corridor bounds."""
-    col = _ensure_preview_collection(scene)
-    floor_z = 14.0 if getattr(scene, "ib_biome_key", "ocean") == "amazon" else 0.0
-    plane = bpy.data.objects.get(WATER_PLANE_NAME)
-    if plane is None:
-        mesh = bpy.data.meshes.new(WATER_PLANE_NAME)
-        # Three (x, y, z) -> Blender (x, -z, y): z in [-310, 50] => y_b in [-50, 310]
-        verts = [
-            (LUT_MIN_X, -50.0, 0.0),
-            (LUT_MAX_X, -50.0, 0.0),
-            (LUT_MAX_X, 310.0, 0.0),
-            (LUT_MIN_X, 310.0, 0.0),
-        ]
-        mesh.from_pydata(verts, [], [(0, 1, 2, 3)])
-        uv = mesh.uv_layers.new(name="UVMap")
-        # y_b=310 corresponds to z_world=-310 (v=0); y_b=-50 to z_world=+50 (v=1)
-        uv_coords = [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
-        for i, loop in enumerate(uv.data):
-            loop.uv = uv_coords[i]
-        plane = bpy.data.objects.new(WATER_PLANE_NAME, mesh)
-        col.objects.link(plane)
-    plane.location = (0.0, 0.0, floor_z)
-
-    mat = bpy.data.materials.get("IB_Biome_WaterPreviewMat")
-    if mat is None:
-        mat = bpy.data.materials.new("IB_Biome_WaterPreviewMat")
-        mat.use_nodes = True
-        nt = mat.node_tree
-        bsdf = nt.nodes.get("Principled BSDF")
-        tex_node = nt.nodes.new("ShaderNodeTexImage")
-        tex_node.name = "IB_Water_Tex"
-        nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
-        bsdf.inputs["Roughness"].default_value = 0.22
-        bsdf.inputs["Specular IOR Level"].default_value = 0.8
-    img = _update_water_preview_image(scene, lut_bytes=lut_bytes)
-    tex_node = mat.node_tree.nodes.get("IB_Water_Tex")
-    if tex_node is not None:
-        tex_node.image = img
-    if plane.data.materials:
-        plane.data.materials[0] = mat
-    else:
-        plane.data.materials.append(mat)
-
-    rails = bpy.data.objects.get(CORRIDOR_RAILS_NAME)
-    if rails is None:
-        rm = bpy.data.meshes.new(CORRIDOR_RAILS_NAME)
-        rv = [(-26.0, -45.0, 0.4), (-26.0, 310.0, 0.4), (26.0, -45.0, 0.4), (26.0, 310.0, 0.4)]
-        rm.from_pydata(rv, [(0, 1), (2, 3), (0, 2), (1, 3)], [])
-        rails = bpy.data.objects.new(CORRIDOR_RAILS_NAME, rm)
-        rails.display_type = "WIRE"
-        col.objects.link(rails)
-    rails.location = (0.0, 0.0, floor_z)
-    return plane
+    """Creates/updates live Blender 3D corridor water/riverbank floor, rails & optional Labo stage."""
+    return _stage.ensure_biome_water_floor(scene, _get_repo_root(), lut_bytes=lut_bytes)
 
 
 def _enable_material_world_preview():
@@ -358,7 +235,7 @@ def push_biome_patch_live(scene, client, force=False, include_sector=False):
         sun_obj.data.color = tuple(float(c) for c in scene.ib_biome_sun_color)
     _sync_blender_world_preview(scene)
     if bpy.data.objects.get(WATER_PLANE_NAME) is not None:
-        _update_water_preview_image(scene)
+        _stage.update_water_preview_image(scene)
     if client is None or not client.is_connected():
         return False
     now = time.monotonic()
@@ -384,6 +261,7 @@ def sync_sun_lamp_live(scene, client):
         return False
     if sun_dir != _last_sun_dir:
         _last_sun_dir = sun_dir
+        _sync_blender_world_preview(scene)
         client.send_message(
             "biome.patch",
             {
@@ -402,11 +280,22 @@ def _on_biome_prop_changed(_self, context):
     if scene is None:
         return
     _sync_blender_world_preview(scene)
+    sun_obj = bpy.data.objects.get(SUN_OBJ_NAME)
+    if sun_obj is not None and sun_obj.type == "LIGHT":
+        sun_obj.data.color = tuple(float(c) for c in scene.ib_biome_sun_color)
+        sun_obj.data.energy = float(scene.ib_biome_sun_intensity)
     if not getattr(scene, "ib_biome_live_sync", False):
         return
     from . import get_client
 
     push_biome_patch_live(scene, get_client(), force=False)
+
+
+def _on_labo_stage_toggled(_self, context):
+    scene = getattr(context, "scene", None)
+    if scene is None:
+        return
+    _stage.sync_labo_demo_stage(scene, _get_repo_root(context))
 
 
 def _on_display_prop_changed(_self, context):
@@ -415,6 +304,7 @@ def _on_display_prop_changed(_self, context):
     scene = getattr(context, "scene", None)
     if scene is None:
         return
+    _sync_blender_world_preview(scene)
     from . import get_client
 
     client = get_client()
@@ -475,13 +365,13 @@ def load_biome_json_into_scene(scene, biome_key, repo_root):
         scene.ib_biome_pbr_cliff = _hex_to_rgb01(pal.get("canyonCliff", 0xC26E42))
     finally:
         _suppress_live_push = False
-    sun_dir = lig.get("sunDir") or [0.4915, 0.3128, -0.8127]
+    sun_dir = lig.get("sunDir") or CANONICAL_SUN_DIR
     sun_obj = ensure_studio_sun_lamp(
         scene, sun_dir=sun_dir, sun_hex=lig.get("sun", 0xFFCF94), energy=lig.get("sunIntensity", 2.4)
     )
     _last_sun_dir = tuple(round(v, 4) for v in blender_sun_dir_to_three(sun_obj))
-    _sync_blender_world_preview(scene)
-    ensure_biome_preview_stage(scene)
+    _stage.sync_biome_world_preview(scene, repo_root, sun_dir_three=blender_sun_dir_to_three(sun_obj))
+    _stage.ensure_biome_water_floor(scene, repo_root)
     _enable_material_world_preview()
     return True, f"Loaded {biome_key}.json"
 
@@ -838,6 +728,53 @@ class IB_OT_BiomeBakePano(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class IB_OT_BiomeLaboCam(bpy.types.Operator):
+    bl_idname = "ib_studio.biome_labo_cam"
+    bl_label = "Labo Cam"
+    bl_description = "Frame active 3D viewport to exact /labo/biomes-et-shaders camera (vFOV 60°)"
+
+    def execute(self, context):
+        cam = _stage.ensure_labo_camera(context.scene, activate_viewport=True)
+        context.scene.ib_biome_status = f"Framed {cam.name} (ISO Labo 60°)"
+        return {"FINISHED"}
+
+
+class IB_OT_BiomeCyclesPreset(bpy.types.Operator):
+    bl_idname = "ib_studio.biome_cycles_preset"
+    bl_label = "Cycles HQ"
+    bl_description = (
+        "Toggle Cycles Path-Traced GI HQ (64 spp, OpenImageDenoise, Transparent=32 for S3 impostors)"
+        " vs EEVEE Realtime"
+    )
+
+    mode: EnumProperty(
+        name="Mode",
+        items=[
+            ("TOGGLE", "Toggle", "Switch between Cycles HQ and EEVEE Realtime"),
+            ("CYCLES", "Cycles HQ", "Configure Cycles Path-Traced GI HQ"),
+            ("EEVEE", "EEVEE RT", "Restore interactive EEVEE viewport"),
+        ],
+        default="TOGGLE",
+    )
+
+    def execute(self, context):
+        scene = context.scene
+        want_cycles = (
+            scene.render.engine != "CYCLES" if self.mode == "TOGGLE" else self.mode == "CYCLES"
+        )
+        if want_cycles:
+            cfg = _stage.configure_cycles_hq(scene)
+            _stage.ensure_labo_camera(scene, activate_viewport=False)
+            scene.ib_biome_status = (
+                f"Cycles HQ ({cfg['samples']} spp, OIDN, T={cfg['transparent_max_bounces']}) — F12"
+            )
+        else:
+            _stage.configure_eevee_realtime(scene)
+            scene.ib_biome_status = "EEVEE Realtime active"
+        self.report({"INFO"}, scene.ib_biome_status)
+        return {"FINISHED"}
+
+
 def draw_biome_studio_panel(layout, context, connected):
     scene = context.scene
     box = layout.box()
@@ -861,6 +798,16 @@ def draw_biome_studio_panel(layout, context, connected):
     togs = box.row(align=True)
     togs.prop(scene, "ib_biome_live_sync", text="Live <16ms")
     togs.prop(scene, "ib_biome_sync_sector", text="Sync Sector")
+
+    stg = box.row(align=True)
+    stg.prop(scene, "ib_biome_labo_stage", text="Labo Stage", toggle=True)
+    stg.operator("ib_studio.biome_labo_cam", text="Labo Cam", icon="CAMERA_DATA")
+    is_cycles = scene.render.engine == "CYCLES"
+    stg.operator(
+        "ib_studio.biome_cycles_preset",
+        text="EEVEE RT" if is_cycles else "Cycles HQ",
+        icon="SHADING_RENDERED",
+    )
 
     # Labo-ISO display controls (Nuages 360° & Ombres Statiques)
     disp = box.box()
@@ -932,6 +879,8 @@ CLASSES = (
     IB_OT_BiomeCreateLandWater,
     IB_OT_BiomeCompileLut,
     IB_OT_BiomeBakePano,
+    IB_OT_BiomeLaboCam,
+    IB_OT_BiomeCyclesPreset,
     IB_PT_BiomeStudio,
 )
 
@@ -940,6 +889,12 @@ def register_props():
     bpy.types.Scene.ib_biome_key = EnumProperty(name="Biome", items=_list_biome_items)
     bpy.types.Scene.ib_biome_live_sync = BoolProperty(name="Live Biome Sync", default=True)
     bpy.types.Scene.ib_biome_sync_sector = BoolProperty(name="Sync Game Sector", default=True)
+    bpy.types.Scene.ib_biome_labo_stage = BoolProperty(
+        name="Labo Demo Stage",
+        description="Link PBR Arwing & S1-S3 Labo scenery collections into Blender preview",
+        default=True,
+        update=_on_labo_stage_toggled,
+    )
     bpy.types.Scene.ib_biome_status = StringProperty(name="Biome Status", default="")
     bpy.types.Scene.ib_biome_cloud_mode = EnumProperty(
         name="Clouds",
@@ -1108,6 +1063,7 @@ _PROP_NAMES = (
     "ib_biome_key",
     "ib_biome_live_sync",
     "ib_biome_sync_sector",
+    "ib_biome_labo_stage",
     "ib_biome_status",
     "ib_biome_cloud_mode",
     "ib_biome_shadow_mode",

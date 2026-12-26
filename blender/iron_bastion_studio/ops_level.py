@@ -76,13 +76,17 @@ ENEMY_ITEMS = [
 
 def resolve_repo_root(scene=None):
     """Resolve repository root from env, scene property, or addon path."""
-    env_root = os.environ.get("IRON_BASTION_REPO_ROOT")
-    if env_root and (Path(env_root) / "assets" / "studio" / "levels").exists():
-        return Path(env_root).resolve()
-    if scene and getattr(scene, "ib_level_repo_root", ""):
-        cand = Path(scene.ib_level_repo_root).expanduser()
-        if (cand / "assets" / "studio" / "levels").exists():
-            return cand.resolve()
+    for env_key in ("IRON_BASTION_REPO_ROOT", "IB_ROOT"):
+        env_root = os.environ.get(env_key, "").strip()
+        if env_root and (Path(env_root) / "assets" / "studio" / "levels").exists():
+            return Path(env_root).resolve()
+    if scene:
+        for prop in ("ib_level_repo_root", "ib_asset_repo_root"):
+            raw = getattr(scene, prop, "")
+            if raw:
+                cand = Path(raw).expanduser()
+                if (cand / "assets" / "studio" / "levels").exists():
+                    return cand.resolve()
     here = Path(__file__).resolve()
     for p in (here.parent.parent.parent, Path.cwd()):
         if (p / "assets" / "studio" / "levels").exists():

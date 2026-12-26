@@ -18,8 +18,10 @@ else
 fi
 
 exec python3 - "${PORT}" "${HOST}" "${REPO_ROOT}" "${SERVE_DIR}" <<'PY'
-import http.server, json, os, subprocess, sys
+import http.server, json, os, signal, subprocess, sys
 from urllib.parse import urlparse
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
 port, host, repo_root, serve_dir = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 os.chdir(serve_dir)
@@ -93,5 +95,8 @@ with http.server.ThreadingHTTPServer((host, port), NoCacheHandler) as httpd:
                 fifo.flush()
         except OSError:
             pass
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
 PY

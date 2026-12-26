@@ -720,6 +720,27 @@ class TestAddonSuite(unittest.TestCase):
             sun_obj = bpy.data.objects.get(ops_biome.SUN_OBJ_NAME)
             self.assertIsNotNone(sun_obj)
 
+            # Canonical SUN_DIR parity: sun shines from left-forward (X < 0, Y > 0, Z < 0)
+            init_sun = ops_biome.blender_sun_dir_to_three(sun_obj)
+            self.assertLess(init_sun[0], -0.45)
+            self.assertGreater(init_sun[1], 0.25)
+            self.assertLess(init_sun[2], -0.65)
+
+            # 80% ISO Labo stage + 360° clouds world + rippled water + Labo Cam
+            stage_col = bpy.data.collections.get("IB_Biome_LaboStage")
+            self.assertIsNotNone(stage_col)
+            self.assertGreaterEqual(len(stage_col.objects), 5)
+            self.assertIsNotNone(scene.world.node_tree.nodes.get("IB_Sky_CloudMix"))
+            self.assertIsNotNone(
+                bpy.data.materials["IB_Biome_WaterPreviewMat"].node_tree.nodes.get("IB_Water_Bump")
+            )
+            self.assertEqual(bpy.ops.ib_studio.biome_labo_cam(), {"FINISHED"})
+            self.assertEqual(scene.camera.name, "IB_Labo_Cam")
+            scene.ib_biome_labo_stage = False
+            self.assertEqual(len(stage_col.objects), 0)
+            scene.ib_biome_labo_stage = True
+            self.assertGreaterEqual(len(stage_col.objects), 5)
+
             # Sun direction round-trip Three -> Blender Euler -> Three
             target_dir = [0.44, 0.24, -0.865]
             norm = (target_dir[0] ** 2 + target_dir[1] ** 2 + target_dir[2] ** 2) ** 0.5
@@ -749,13 +770,58 @@ class TestAddonSuite(unittest.TestCase):
             self.assertIsNone(ops_biome.resolve_confined_biome_json(REPO_ROOT, "ocean/../../x"))
             self.assertIsNotNone(ops_biome.resolve_confined_biome_json(REPO_ROOT, "ocean"))
 
-            # Repeated load + LUT compile cycles keep bpy.data.images strictly bounded (N1)
-            img_count_0 = len(bpy.data.images)
+            # Repeated load + LUT compile cycles keep bpy.data.images strictly bounded (+0 leak after warmup)
+            for bkey in ("ocean", "canyon", "amazon"):
+                scene.ib_biome_key = bkey
+                self.assertEqual(bpy.ops.ib_studio.biome_load(), {"FINISHED"})
+            # Verify S3 Amazon builds side rainforest impostors, foliage cards, back-walls & gorge backdrop
+            s3_names = {o.name for o in stage_col.objects}
+            for req in ("IB_S3_ParallaxForest", "IB_S3_FoliageCards", "IB_S3_GorgeBackdrop", "IB_S3_BackWalls"):
+                self.assertIn(req, s3_names)
+            img_count_warm = len(bpy.data.images)
             for bkey in ("ocean", "canyon", "amazon", "ocean"):
                 scene.ib_biome_key = bkey
                 self.assertEqual(bpy.ops.ib_studio.biome_load(), {"FINISHED"})
                 ops_biome.ensure_biome_preview_stage(scene, lut_bytes=lut["rawBytes"])
-            self.assertLessEqual(len(bpy.data.images), img_count_0 + 1)
+            self.assertEqual(len(bpy.data.images), img_count_warm)
+            self.assertNotIn("IB_S3_ParallaxForest", {o.name for o in stage_col.objects})
+
+            # Cycles preset & render output confinement validation
+            self.assertEqual(bpy.ops.ib_studio.biome_cycles_preset(mode="CYCLES"), {"FINISHED"})
+            self.assertEqual(scene.render.engine, "CYCLES")
+            self.assertTrue(scene.cycles.use_denoising)
+            self.assertEqual(scene.cycles.transparent_max_bounces, 32)
+            self.assertEqual(scene.cycles.samples, 64)
+            self.assertEqual(bpy.ops.ib_studio.biome_cycles_preset(mode="EEVEE"), {"FINISHED"})
+            self.assertNotEqual(scene.render.engine, "CYCLES")
+
+            import importlib.util
+            import tempfile
+
+            render_spec = importlib.util.spec_from_file_location(
+                "render_biome_hq", os.path.join(REPO_ROOT, "scripts/blender/render_biome_hq.py")
+            )
+            render_biome_hq = importlib.util.module_from_spec(render_spec)
+            render_spec.loader.exec_module(render_biome_hq)
+
+            valid_repo_path = os.path.realpath(
+                os.path.join(REPO_ROOT, ".cache/studio/renders/test.png")
+            )
+            valid_tmp_path = os.path.realpath(
+                os.path.join(tempfile.gettempdir(), "test_biome_hq.png")
+            )
+            self.assertEqual(
+                render_biome_hq._confine_output_path(REPO_ROOT, valid_repo_path), valid_repo_path
+            )
+            self.assertEqual(
+                render_biome_hq._confine_output_path(REPO_ROOT, valid_tmp_path), valid_tmp_path
+            )
+            with self.assertRaises(ValueError):
+                render_biome_hq._confine_output_path(REPO_ROOT, "/etc/passwd")
+            with self.assertRaises(ValueError):
+                render_biome_hq._confine_output_path(
+                    REPO_ROOT, os.path.join(REPO_ROOT, "../outside.png")
+                )
 
             # Wait briefly for mock WS server to record biome.patch messages
             deadline = time.monotonic() + 2.0

@@ -84,16 +84,28 @@ Cliquez **`Rollback`** dans le Workbench (ou **`Rollback Procedural`** dans Blen
 
 ## 8. Visualiser & éditer les biomes S1–S3 en direct (`Biome Studio (S1–S3)`)
 
+Ouvrez directement un biome en **0 clic** (caméra Labo `60°`, nuages 360°, décors PBR + imposteurs S3, sans splash, sortie propre `exit 0` sur fermeture ou `Ctrl+C`) :
+
+```sh
+task blender:biome:s1   # S1 Ocean
+task blender:biome:s2   # S2 Red Canyon
+task blender:biome:s3   # S3 Guiana Amazon (imposteurs forêt/feuillages/gorge)
+```
+
+![Ouverture 0-clic S3 Guiana Amazon dans Blender 5.3.0 : caméra Labo 60°, imposteurs forêt S3 et panneau Iron Bastion](/images/studio-phase3/10_blender_biome_s3_0click_gui.webp)
+
 Dans le panneau N **`Iron Bastion`** → **`Biome Studio (S1–S3)`** :
 
-1. Cliquez **`S1 Ocean`**, **`S2 Canyon`** ou **`S3 Amazon`** : Blender affiche en direct le ciel gradient + le plan d'eau/rivière couloir + **`IB_Studio_Sun`**, et WebGL2 saute dans le secteur correspondant.
-2. Tournez **`IB_Studio_Sun`** (`R`) : le soleil **et les ombres statiques GPU** se re-bakent en direct (`< 1 ms`), et les curseurs Ciel/Fog/Eau/PBR (`Rock`/`Cliff`) + contrôles Labo (`Clouds` / `Shadows`) s'appliquent instantanément.
-3. Cliquez **`Guides`** puis **`LUT Push`** pour sculpter une rivière Bézier + îlots en LUT R8 `128×256` visible dans Blender et WebGL2, puis **`Save JSON`** ou **`Reset`**.
+1. Basculez en 1 clic **`S1 Ocean`**, **`S2 Canyon`** ou **`S3 Amazon`** (avec **`Labo Stage`** + **`Labo Cam`**), et tournez **`IB_Studio_Sun`** (`R`) pour re-baker les ombres statiques GPU en direct (`< 1 ms`).
+2. Ajustez les curseurs Ciel/Fog/Eau/PBR (`Rock`/`Cliff`), contrôles Labo (`Clouds` / `Shadows`), ou sculptez une rivière Bézier + îlots via **`Guides`** → **`LUT Push`**, puis **`Save JSON`** ou **`Reset`**.
+3. Pour un **rendu raytracé Cycles GI HQ**, cliquez **`Cycles HQ`** (`64 spp`, `OpenImageDenoise`, `Transparent = 32`) puis **`F12`**, ou lancez en CLI : `task blender:biome:render BIOME=amazon`.
 
 ![Biome Studio S1–S3 : sliders coucher de soleil et palette PBR Rock en direct](/images/studio-phase3/03_s1_sunset_pbr_rock.webp)
 
 ![Biome Studio S1–S3 : courbe Bézier et îlot compilés via LUT Push dans Blender et WebGL2](/images/studio-phase3/04_s1_landwater_lut.webp)
 
 ![Biome Studio S1–S3 : bascule 1-clic vers S3 Amazon avec rivière prévisualisée dans Blender](/images/studio-phase3/06_s3_amazon_live.webp)
+
+![Rendu Cycles Path-Traced GI HQ de S3 Guiana Amazon (1280×720, 64 spp, OpenImageDenoise, Transparent=32)](/images/studio-phase3/11_blender_s3_cycles_raytraced_hq.webp)
 
 > Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).
