@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "index": 1,
+  "key": "canyon",
+  "name": "SECTOR 02 // RED CANYON",
+  "lighting": {
+    "fog": 12883056,
+    "sun": 16760438,
+    "hemiSky": 10142443,
+    "hemiGround": 7028260,
+    "pmremGround": 8013868,
+    "sunIntensity": 2.4,
+    "hemiIntensity": 0.55,
+    "fogNear": 95,
+    "fogFar": 315,
+    "sunDir": null
+  },
+  "sky": {
+    "pano": {
+      "zenith": [0.015, 0.075, 0.28],
+      "mid": [0.08, 0.22, 0.46],
+      "horizon": [0.62, 0.34, 0.17],
+      "mieG": 0.78,
+      "mieScale": 0.3,
+      "mieHaloScale": 0.4,
+      "mieColor": [1.0, 0.62, 0.28]
+    },
+    "proc": {
+      "zenith": [0.06, 0.25, 0.57],
+      "mid": [0.32, 0.53, 0.79],
+      "horizon": [0.84, 0.63, 0.46],
+      "mieG": 0.77,
+      "mieScale": 0.42,
+      "mieHaloScale": 0.44,
+      "mieColor": [1.0, 0.65, 0.34]
+    },
+    "nadir": [0.34, 0.23, 0.14],
+    "sunTint": [1.0, 0.88, 0.68],
+    "coronaTint": [1.0, 0.68, 0.32],
+    "horizonStripIndex": 1,
+    "horizonPanoUrl": null
+  },
+  "clouds": {
+    "procLow": [0.46, 0.34, 0.3],
+    "procHigh": [0.98, 0.83, 0.68],
+    "procThresh": [0.45, 0.72],
+    "panoShadow": [0.2, 0.08, 0.06],
+    "panoMid": [0.6, 0.3, 0.17],
+    "panoLit": [1.14, 0.94, 0.72],
+    "panoSilver": [1.0, 0.72, 0.38],
+    "panoHorizon": [0.68, 0.38, 0.2],
+    "cirrusAlpha": 0.4,
+    "cirrusTint": [1.0, 0.88, 0.74],
+    "shadowAltitude": 120,
+    "panoUrl": null
+  },
+  "water": {
+    "baseColor": 2181990,
+    "riverTint": [0.42, 0.29, 0.16],
+    "riverMix": 1,
+    "normalAmp": 0.46,
+    "swellActive": 1,
+    "swellSlopeMul": 1.35,
+    "swellWaveAmps": [0.08, 0.055, 0.085, 0.05],
+    "swellCrestTint": [0.055, 0.048, 0.022],
+    "sparkleTint": [1.0, 0.78, 0.46],
+    "sssTint": [0.14, 0.24, 0.14],
+    "sssScale": 0.28,
+    "reflTint": [0.86, 0.76, 0.64],
+    "optics": {
+      "ior": 1.34,
+      "f0": 0.0211,
+      "roughness": 0.64,
+      "coherence": 0.62,
+      "distort": 0.058,
+      "blurTexels": 2.0
+    },
+    "foam": {
+      "threshold": 0.08,
+      "plumeTint": [0.56, 0.43, 0.26],
+      "plumeMix": 0.46,
+      "darkTint": [0.62, 0.54, 0.44],
+      "litTint": [0.96, 0.91, 0.81],
+      "laceTint": [0.84, 0.77, 0.66]
+    },
+    "mist": {
+      "density": 0,
+      "color": 13952728,
+      "heightM": 4.4,
+      "nearM": 30,
+      "farM": 165
+    },
+    "landWater": {
+      "mode": "open",
+      "landDeep": [0.06, 0.2, 0.07],
+      "landMid": [0.2, 0.4, 0.11],
+      "landBank": [0.26, 0.46, 0.14],
+      "landSoil": [0.18, 0.14, 0.08]
+    }
+  },
+  "backdrop": {
+    "stripIndex": 1,
+    "panoUrl": null,
+    "vistaRingIndex": 1
+  },
+  "parallax": {
+    "enabled": false,
+    "sector": 0
+  },
+  "gi": {
+    "skyGain": 1.0,
+    "groundGain": 1.0,
+    "sunGain": 1.0,
+    "bounceGain": 1.0
+  },
+  "surfacePalette": {
+    "canyonCliff": 12742210,
+    "canyonMesa": 9193259,
+    "canyonBridge": 14659670,
+    "riverFoam": 14469028
+  }
+}

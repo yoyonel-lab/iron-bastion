@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1410,
+  totalBrotliMaxKB: 1415,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -55,6 +55,8 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/entities/prodMeshOverride.js',
     'src/entities/customPropSpawner.js',
     'src/core/levelSchema.js',
+    'src/core/biomeSchema.js',
+    'src/core/studioBiomePatch.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),
@@ -77,6 +79,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'sessionTelemetry',
     'shipPreview',
     'levelSchema',
+    'biomeSchema',
   ]),
 });
 

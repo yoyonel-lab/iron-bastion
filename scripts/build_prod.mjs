@@ -170,7 +170,7 @@ async function bundleJs(bgmSource, meshManifest) {
         },
         {
           name: 'levels-data',
-          test: /(?:core[\\/](?:levelsBuiltin|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+          test: /(?:core[\\/](?:levelsBuiltin|biomesBuiltin|biomeRegistry|waterSurface|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
         },
       ],
     },
@@ -304,8 +304,11 @@ export async function buildProd({ silent = false } = {}) {
 
   copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'), (srcPath, name) => {
     const norm = srcPath.replaceAll('\\', '/');
-    // S1-S3 JSON levels are pre-bundled in src/core/levelsBuiltin.js; ship index.json + dynamic S4+ only.
+    // S1-S3 JSON levels & builtin biomes are pre-bundled in JS; ship index.json + dynamic S4+ only.
     if (norm.includes('/assets/studio/levels/') && /^sector_0[123]\.json$/.test(name)) {
+      return false;
+    }
+    if (norm.includes('/assets/studio/biomes/') && /^(?:ocean|canyon|amazon)\.json$/.test(name)) {
       return false;
     }
     // Build/CI-only integrity manifests (zero runtime fetch callers).
@@ -318,11 +321,12 @@ export async function buildProd({ silent = false } = {}) {
     }
     return true;
   });
-  const distLevelsDir = path.join(DIST_DIR, 'assets/studio/levels');
-  if (fs.existsSync(distLevelsDir)) {
-    for (const f of fs.readdirSync(distLevelsDir)) {
+  for (const sub of ['assets/studio/levels', 'assets/studio/biomes']) {
+    const dir = path.join(DIST_DIR, sub);
+    if (!fs.existsSync(dir)) continue;
+    for (const f of fs.readdirSync(dir)) {
       if (!f.endsWith('.json')) continue;
-      const p = path.join(distLevelsDir, f);
+      const p = path.join(dir, f);
       fs.writeFileSync(p, JSON.stringify(JSON.parse(fs.readFileSync(p, 'utf8'))), 'utf8');
     }
   }

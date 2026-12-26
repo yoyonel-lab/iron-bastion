@@ -11,6 +11,7 @@ import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevelWave } from './patterns.js';
+import { hasBiomeSpec, loadDynamicBiomes, normalizeBiomeKey } from '../core/biomeRegistry.js';
 import { getBiomeForLevel, getBossBackdropCullZForLevel, getLevel } from './levelLoader.js';
 
 /** Biome mix blend rate (1/s) toward target sector mix. */
@@ -147,9 +148,14 @@ export function createSectorController(cfg) {
   }
   function applyBiomeTargets(level, instant = false) {
     const biome = getBiomeForLevel(level);
+    const normBiome = normalizeBiomeKey(biome);
     state.level = level;
-    state.targetBiomeMix = biome === 'canyon' ? 1 : 0;
-    state.targetJungleMix = biome === 'jungle' ? 1 : 0;
+    state.activeBiome = normBiome;
+    state.targetBiomeMix = normBiome === 'canyon' ? 1 : 0;
+    state.targetJungleMix = normBiome === 'amazon' ? 1 : 0;
+    if (!hasBiomeSpec(normBiome)) {
+      loadDynamicBiomes().catch(() => {});
+    }
     if (instant) {
       state.biomeMix = state.targetBiomeMix;
       state.jungleMix = state.targetJungleMix;

@@ -1,5 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
+import { BUILTIN_BIOMES } from '../core/biomesBuiltin.js';
+import { getBiomeSpec } from '../core/biomeRegistry.js';
 
 /**
  * Parses a compact whitespace-delimited `key:value` string into a frozen lookup map.
@@ -67,14 +69,33 @@ export const SURFACE_HEX = parseMap(
  */
 
 /**
- * Per-sector (`1` = Ocean/Bastion, `2` = Canyon, `3` = Jungle) atmospheric lighting palettes.
+ * Per-sector (`1` = Ocean/Bastion, `2` = Canyon, `3` = Jungle/Amazon) atmospheric lighting palettes
+ * derived directly from the JSON-First SSOT (`assets/studio/biomes/*.json` -> `biomesBuiltin.js`).
  * @type {Readonly<Record<number, Readonly<BiomeLightingEntry>>>}
  */
 export const BIOME_LIGHTING_PALETTE = Object.freeze({
-  1: Object.freeze({ fog: 0x98a6be, sun: 0xffcf94, hemiSky: 0x8bb6e0, hemiGround: 0x223a4e }),
-  2: Object.freeze({ fog: 0xc49470, sun: 0xffbe76, hemiSky: 0x9ac2eb, hemiGround: 0x6b3e24 }),
-  3: Object.freeze({ fog: 0x9bcac4, sun: 0xffe8b8, hemiSky: 0x6ec3ff, hemiGround: 0x215829 }),
+  1: Object.freeze({
+    fog: BUILTIN_BIOMES[0].lighting.fog,
+    sun: BUILTIN_BIOMES[0].lighting.sun,
+    hemiSky: BUILTIN_BIOMES[0].lighting.hemiSky,
+    hemiGround: BUILTIN_BIOMES[0].lighting.hemiGround,
+  }),
+  2: Object.freeze({
+    fog: BUILTIN_BIOMES[1].lighting.fog,
+    sun: BUILTIN_BIOMES[1].lighting.sun,
+    hemiSky: BUILTIN_BIOMES[1].lighting.hemiSky,
+    hemiGround: BUILTIN_BIOMES[1].lighting.hemiGround,
+  }),
+  3: Object.freeze({
+    fog: BUILTIN_BIOMES[2].lighting.fog,
+    sun: BUILTIN_BIOMES[2].lighting.sun,
+    hemiSky: BUILTIN_BIOMES[2].lighting.hemiSky,
+    hemiGround: BUILTIN_BIOMES[2].lighting.hemiGround,
+  }),
 });
+
+/** Resolves lighting entry for any registered biome key or 0-based index (0-alloc). */
+export const resolveBiomeLighting = (biomeKeyOrIndex) => getBiomeSpec(biomeKeyOrIndex).lighting;
 
 /**
  * Instantiates a `THREE.Color` from a linear HDR `[r, g, b]` triple (preserves values > 1.0 for bloom).

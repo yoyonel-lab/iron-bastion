@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "biomes": [
+    {
+      "index": 0,
+      "key": "ocean",
+      "name": "SECTOR 01 // OCEAN BASTION",
+      "file": "ocean.json",
+      "builtin": true
+    },
+    {
+      "index": 1,
+      "key": "canyon",
+      "name": "SECTOR 02 // RED CANYON",
+      "file": "canyon.json",
+      "builtin": true
+    },
+    {
+      "index": 2,
+      "key": "amazon",
+      "name": "SECTOR 03 // GUIANA AMAZON",
+      "file": "amazon.json",
+      "builtin": true
+    }
+  ]
+}

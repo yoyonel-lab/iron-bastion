@@ -50,7 +50,20 @@ export function syncWaterlineUniforms(plateauY = 0) {
  * @param {number} [plateauY=0] - Current water/plateau altitude in meters (`m`).
  * @returns {void}
  */
-export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0) {
+export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0, customMist = null) {
+  if (customMist) {
+    const dens = Math.max(0, Math.min(1, Number(customMist.density) || 0));
+    SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
+      dens,
+      plateauY >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0,
+      Number(customMist.heightM) || 4.4,
+      Number(customMist.nearM) || 30.0
+    );
+    SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = Number(customMist.farM) || 165.0;
+    if (Number.isInteger(customMist.color))
+      SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(customMist.color);
+    return;
+  }
   const j = Math.max(0, Math.min(1, Number(jungleMix) || 0));
   SHARED_RIVER_MIST_UNIFORMS.uRiverMistParams.value.set(
     j > 0.001 ? j * 0.56 : 0.0,
@@ -58,6 +71,8 @@ export function syncRiverMistUniforms(jungleMix = 0, plateauY = 0) {
     4.4,
     30.0
   );
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistFade.value.x = 165.0;
+  SHARED_RIVER_MIST_UNIFORMS.uRiverMistColor.value.setHex(0xd4e6d8);
 }
 
 /**
