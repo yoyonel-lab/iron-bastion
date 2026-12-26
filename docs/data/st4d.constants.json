@@ -2694,7 +2694,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 262,
+          "line": 291,
           "expr": "alpha = 1 - Math.exp(-9.5 * (perf ? perf.dampingMul : 1) * dt)"
         },
         "value": 9.5
@@ -2703,7 +2703,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 280,
+          "line": 306,
           "expr": "kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jY, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2751,7 +2751,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 26,
+          "line": 33,
           "expr": "const PHASE1_WAVE_START_SEC = 2.2; const PHASE1_WAVE_INTERVAL_SEC = 4.0;"
         },
         "t0": 2.2,
@@ -2761,7 +2761,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 28,
+          "line": 35,
           "expr": "const PHASE1_MAX_WAVES = 11;"
         },
         "value": 11
@@ -2770,7 +2770,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 29,
+          "line": 36,
           "expr": "const PHASE1_RING_START_SEC = 6.5; const PHASE1_RING_INTERVAL_SEC = 8.5;"
         },
         "t0": 6.5,
@@ -2780,7 +2780,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 31,
+          "line": 38,
           "expr": "const PHASE1_MAX_RINGS = 5;"
         },
         "value": 5
@@ -2789,7 +2789,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 32,
+          "line": 39,
           "expr": "const PHASE1_APPROACH_LEAD_SEC = 3.0;"
         },
         "value": 3
@@ -2798,7 +2798,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 23,
+          "line": 30,
           "expr": "const WATERFALL_DROP_HEIGHT = 14.0;"
         },
         "value": 14
@@ -2808,7 +2808,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 25,
+        "line": 26,
         "expr": "const ENEMY_SCREEN_MIN_Z = -155; const ENEMY_SCREEN_MAX_Z = -2;"
       },
       "zMin": -155,
@@ -2818,7 +2818,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 27,
+        "line": 28,
         "expr": "const ENEMY_SCREEN_HALF_X = 30;"
       },
       "value": 30
@@ -2837,7 +2837,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 29,
+        "line": 30,
         "expr": "const ENEMY_RAM_DAMAGE = 18;"
       },
       "value": 18
@@ -2879,7 +2879,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 21,
+        "line": 22,
         "expr": "const NOVA_BOMB_ENEMY_DAMAGE = 120;"
       },
       "value": 120
@@ -2888,7 +2888,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 22,
+        "line": 23,
         "expr": "const NOVA_BOMB_BOSS_DAMAGE = 55;"
       },
       "value": 55
@@ -2897,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 251,
+        "line": 271,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
