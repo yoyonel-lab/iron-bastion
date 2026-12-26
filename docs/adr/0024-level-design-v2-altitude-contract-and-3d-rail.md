@@ -1,0 +1,281 @@
+# ADR-0024 — Level Design Non-Linéaire, Contrat d'Altitude Spatial Unifié & Schema v2
+
+- **Statut** : Accepté
+- **Date** : 2026-12-26
+- **Issues / Epic** : Epic `#262` · Phase 1 `#263` (Audit, Pacing & ADR) · Débloque Phase 2 `#264` (**PR 2A** Gate Socle S3 + **PR 2B** Moteur v2), Phase 3 `#265` (Blender Studio v2) et Phase 4 `#266` (Contenu `sector_04` v2 & UX)
+
+## Contexte & Audit Factuel de l'Existant (`S1–S4`)
+
+L'audit complet du code (`src/`, `assets/studio/levels/`, `blender/iron_bastion_studio/`), une capture live WebGL2 **Desktop `1920×1080` Vulkan** sur la descente cascade du Secteur 3 (`94` ticks consécutifs à `60 Hz`, `0` erreur console) et l'instrumentation déterministe du pacing (`task audit:pacing`) exposent **trois verrous structurels** qui empêchent toute évolution vers un level design non-linéaire tant qu'ils ne sont pas traités par contrat :
+
+1. **Couplage rigide au rail 1D rectiligne sur Z** (`CORRIDOR_SPAN = 355 m`, boîte constante `±26 m`, `z_ship = 0`).
+2. **Désynchronisation visuelle active sur S3 (`state.plateauY`)** : `128` occurrences dans `41` fichiers de `src/` (`302` occurrences dans `90` fichiers hors `docs/` et `dist/`), dont **18 consommateurs graphiques/rendu** appliquant quatre politiques incompatibles (translation monde en bloc, lag `60 Hz` non interpolé par `effAlpha`, snaps binaires à `7 m`, et hypothèse d'un unique plancher plat scalaire).
+3. **Découplage chronologique total `phaseTimer` vs `worldScrollZ`** : les vagues et G-Rings se déclenchent exclusivement au chronomètre (`state.phaseTimer`) tandis que les décors et set-pieces (cascade S3) avancent à `worldScrollZ`, créant un écart de distance parcourue de **`2,83×`** entre freinage et boost et une dérive de **`28,68 s`** (`61,0 %` de la Phase 1) sur le déclenchement de la chute S3.
+
+---
+
+## 1. Cartographie Sourcée des Couplages au Rail 1D Z
+
+| Domaine                       | Fichier & Lignes                                                                                                            | Symbole / Constante vérifiée                                                                                               | Couplage rectiligne / Contrainte v2                                                                                                                                               |
+| :---------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Bornes couloir SSOT**       | `src/core/worldSpecs.js` (`L33–L48`)                                                                                        | `CORRIDOR_BOUNDS` (`boundX: 26`, `minY: 2.2`, `maxY: 20.5`, `plateauY: 14`, `minZ: -310`, `maxZ: 45`, `spanZ: 355`)        | Boîte AABB constante alignée sur `-Z` ; recyclage modulo `355 m` incompatible avec des actes non périodiques ou courbes 3D sans repère curviligne.                                |
+| **Scrolling, wrap & cascade** | `src/gameplay/sector.js` (`L43, L106, L245–L365`)                                                                           | `BOSS_BACKDROP_CULL_Z` (`{ 3: -140, DEFAULT: -180 }`), `getWaterfallFloorY(z)`, `stepWaterfallDrop`, `stepPhase1Director`  | Décors translatés `+dz` puis recyclés `z -= 355` ; chute S3 unique hard-codée (`startZ = -1480`, `42 m`, `kin.shipPos.y += dY` cosmétique) ; vagues/rings sur `phaseTimer += dt`. |
+| **Trajectoires ennemies**     | `src/gameplay/patterns.js` (`L106–L210`)                                                                                    | `PATTERN_STEPS` (`10` patterns dont `bezier`)                                                                              | Clamp vertical `minY/maxY` sur plancher plat ; seul `pattern === 'bezier'` consomme `evaluateBezierCurve` (`0` courbe S1–S3, `2` en S4).                                          |
+| **Thrust & caméra**           | `src/gameplay/cameraRig.js` (`L20–L27, L192, L249–L273`)                                                                    | `BASE_CRUISE_SPEED = 72`, `MAX_BOOST_SPEED = 126`, `BRAKE_TARGET_SPEED = 34`, `worldScrollZ += worldSpeed * dt`            | Clamp joueur strict `±boundX` et `floor + [minY, maxY]` avec `floor = state.plateauY \|\| 0` ; zéro tangente/roll de centerline.                                                  |
+| **Physique & collisions**     | `src/physics/PhysicsEngine.js` (`L239–L241`)                                                                                | `clamp(kin.shipPos.x + sepX, ±boundX)`, `floor = state.plateauY \|\| 0`                                                    | Résolution OBB et clamp couloir exprimés en coordonnées cartésiennes globales `(x, y, z = 0)` autour d'un sol scalaire unique.                                                    |
+| **PVS analytique BVH**        | `src/core/visibilityPvs.js` (`L20, L145–L156, L359–L360`)                                                                   | `buildCameraVolumePoses` (`x ∈ [-26, 26]`, `y ∈ floorY + [2.2, 20.5]`, `z = 0`)                                            | Volume caméra `Ω_cam` échantillonné dans la boîte rectiligne ; occludeurs soleil supposés `< CORRIDOR_SPAN`.                                                                      |
+| **Ombres Hero Focus**         | `src/graphics/bossShadows.js` (`L598–L599`)                                                                                 | `_heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ))`                                                            | Commentaire invariant explicite : _« Phase 1 corridor scenery slots only scroll along Z (X/Y fixed between periodic bakes) »_.                                                    |
+| **FSM & transitions**         | `src/core/gameFsm.js` (`L76–L85`), `src/core/transitionContract.js`                                                         | `CORRIDOR_PLAY → BOSS_APPROACH (3.0 s) → BOSS_REVEAL (2.3 s) → BOSS_COMBAT`                                                | Séquence linéaire unique par secteur ; pas de notion d'acte/segment ni de bifurcation réconvergente.                                                                              |
+| **Replays binaires IBR2**     | `src/core/replayFormat.js` (`L7, L10, L13, L19`)                                                                            | `IBR2_VERSION = 2`, `SIM_COMPAT_VERSION = 1`, `IBR2_TICK_HZ = 60`, `8 B/tick`                                              | `replays/campaign.ibr2` et `sector1..3.ibr2` verrouillés à **`0 ULP`** : aucune dérive autorisée sur le chemin `schemaVersion: 1`.                                                |
+| **Schema & LUT Bézier**       | `src/core/levelSchema.js` (`L10, L83–L103`), `src/gameplay/levelLoader.js` (`L131–L180`)                                    | `LEVEL_SCHEMA_VERSION = 1` (`levelSchema.js`), `compileBezierCurve(def, 64)` (`levelLoader.js`, `Float64Array` zéro-alloc) | LUT arc-length déterministe déjà présent et prêt à être réutilisé pour une spline 3D de corridor en `v2`.                                                                         |
+| **Blender 5.3.0 Studio**      | `blender/iron_bastion_studio/ops_level.py` (`L691`), `blender/iron_bastion_studio/gizmos_corridor.py` (`L9–L11, L115–L123`) | `IB_Level_Guides` (cage rectiligne `±26 × [2.2..20.5] × [-310..45]`)                                                       | Exporte/live-sync `schemaVersion: 1` (`22 / 36 / 168 / 14` props pour S1–S4) ; aucune primitive spline couloir, acte ou gate.                                                     |
+
+---
+
+## 2. Audit Exhaustif des 18 Consommateurs Graphiques de `state.plateauY` (Bug S3)
+
+Les **4 classes de défauts** identifiées sur les 18 consommateurs graphiques/rendu (hors 2 inspecteurs debug `shadowDebugger.js` / `giInspector.js` et consommateurs simulation `sector.js`, `cameraRig.js`, `cameraDirector.js`, `cameraSpecs.js`, `PhysicsEngine.js`, `combatSystem.js`, `combatDebris.js`, `combatVfx.js`, `transitionDirector.js`, `missionDirector.js`, `sectorCheckpointRuntime.js`, `hud.js`) sont :
+
+- **(A) Décorrélation spatiale (translation monde en bloc)** : l'élément suit `state.plateauY` global alors que les props 3D physiques sont ancrés sur la marche spatiale binaire `getWaterfallFloorY(z) ∈ {14, 0}`.
+- **(B) Lag d'interpolation `60 Hz` vs `120+ Hz`** : `state.plateauY` est lu sans interpolation `effAlpha` dans `src/app/loop.js`, produisant des sauts discrets jusqu'à **`0,576 m` à `120 Hz`** (`0,863 m` à `240 Hz`) face au vaisseau/caméra interpolés.
+- **(C) Snap binaire brutal à `7 m` (et littéral `14.0`)** : bascule instantanée `14,0 m → 0,0 m` en 1 tick (`16,67 ms`) dès `plateauY < 7`.
+- **(D) Hypothèse de plancher plat scalaire unique** : shader/bake/AO/GI suppose une altitude unique pour toute la scène, incompatible avec un relief continu ou deux niveaux simultanément visibles.
+
+|  #  | Fichier & Lignes                                                    | Consommateur / Symbole                                        | Formule / Seuil vérifié                                                                          |    Défauts    |
+| :-: | :------------------------------------------------------------------ | :------------------------------------------------------------ | :----------------------------------------------------------------------------------------------- | :-----------: |
+|  1  | `src/app/loop.js` (`L309, L351`)                                    | Dispatch `updateBiome` & `volumetricClouds`                   | `state.plateauY \|\| 0` (non interpolé par `effAlpha`, contrairement à `renderScrollZ`)          |    **(B)**    |
+|  2  | `src/graphics/backdrop.js` (`L349, L392–L399`)                      | `vistaBackdrop` (`vista-ring-amazon`, `r = 368 m`)            | `rings[2].position.y = plateauY` (translation verticale en bloc de l'horizon 360°)               |  **(A)(B)**   |
+|  3  | `src/graphics/parallaxCurtains.js` (`L347, L351`)                   | `biome-parallax-impostors` & `backWall`                       | `uParallaxFloorY = plateauY`, `backWall.uFloorY = plateauY` (forêt lointaine translatée en bloc) |  **(A)(B)**   |
+|  4  | `src/graphics/jungleWildlife.js` (`L250, L253`)                     | `s3-jungle-wildlife` & `motes`                                | `uWildFloorY = plateauY`, `motes.uFloorY = plateauY` (nuées déplacées en bloc)                   |  **(A)(B)**   |
+|  5  | `src/graphics/cloudSky.js` (`L216`)                                 | `volumetricClouds.update` (via `loop.js:309`)                 | Câblage résiduel `cloudArgs.plateauY` vers `update: () => {}` (no-op depuis ADR-0016)            |   _(mort)_    |
+|  6  | `src/graphics/surfaceFxShader.js` (`L15–L16, L41–L43`)              | `syncWaterlineUniforms` (`uWaterlineParams.x`)                | `plateauY >= 7 ? 14.0 : 0.0` (bande mouillée capillaire snapée `14 → 0` en 1 tick)               |  **(C)(D)**   |
+|  7  | `src/graphics/surfaceFxShader.js` (`L53–L57`)                       | `syncRiverMistUniforms` (`uRiverMistParams.y`)                | `plateauY >= 7 ? 14.0 : 0.0` (brume fluviale téléportée de `14 m` sur les ponts/rives)           |  **(C)(D)**   |
+|  8  | `src/graphics/waterReflections.js` (`L41–L42, L308`)                | `waterReflections.update` (`uWaterReflMeta.x`)                | `waterY = plateauY >= 7 ? 14.0 : 0.0` + `needsInitialRender = true`                              |  **(C)(D)**   |
+|  9  | `src/graphics/shipReflections.js` (`L284`)                          | `shipReflections.decideCaptureMode`                           | `waterY = (state?.plateauY \|\| 0) >= 7 ? 14.0 : 0.0` (seuil littéral brut + recapture 6 faces)  |  **(C)(D)**   |
+| 10  | `src/graphics/staticShadows.js` (`L70–L71, L391, L442`)             | `staticShadows.update` & `syncWaterSoftShadow`                | `py = plateauY >= 7 ? 14 : 0` (rebake sec au seuil `7 m`) ; fondu eau sur `rawPy` non interpolé  | **(B)(C)(D)** |
+| 11  | `src/graphics/staticShadowGeometry.js` (`L23–L24, L450, L521`)      | `collectPeriodicTightBounds` & `resolveLowerBasinBucket`      | Constantes `S3_PLATEAU_Y = 14`, `S3_PLATEAU_MID_Y = 7`, buckets binaires haut/bas                |  **(C)(D)**   |
+| 12  | `src/graphics/bossShadows.js` (`L165, L202, L507, L582, L598–L599`) | `fitBossOrthoCamera`, `fitHeroFocusCamera`, `updateHeroFocus` | `rayDrop(maxY - plateauY)`, clé bake `round(plateauY*10)`, translation Hero Z-only (`ΔX=ΔY=0`)   |    **(D)**    |
+| 13  | `src/graphics/giSystem.js` (`L150, L452`)                           | `precomputedGi.update` (`U.uGiParams.value.z`)                | `uGiParams.z = state.plateauY \|\| 0` (plancher GI uniforme sur tout le frustum, non interpolé)  |  **(B)(D)**   |
+| 14  | `src/graphics/contactAo.js` (`L60, L144, L212`)                     | `contactAo.update` (Arwing + tous ennemis)                    | `sy = state?.plateauY \|\| 0` (projette les ennemis du bassin bas sur `y = 14 m` avant la chute) |  **(B)(D)**   |
+| 15  | `src/graphics/waterVfx.js` (`L450, L480–L495`)                      | `waterVfx.update` (sillages, spray, brume)                    | `waterY = state.plateauY \|\| 0` (hauteur unique pour joueur + ennemis à des Z différents)       |  **(B)(D)**   |
+| 16  | `src/graphics/waterPenetration.js` (`L512, L517`)                   | `waterPenetration.update` (`uWaterY`)                         | `waterY = state.plateauY \|\| 0` (plan de coupe immergé global non interpolé)                    |  **(B)(D)**   |
+| 17  | `src/graphics/arwingVisuals.js` (`L441`)                            | `updateSpeedLines` (`uYOff`)                                  | `uYOff: state.plateauY \|\| 0` (lignes de vitesse en marches `60 Hz`)                            |    **(B)**    |
+| 18  | `src/graphics/sceneVisualSystems.js` (`L383, L437`)                 | `stepPyroContinuous` & `interpolateArenas`                    | Passe `state.plateauY \|\| 0` brut aux boules de feu/reflets eau pyrotechnie                     |  **(B)(D)**   |
+
+> **Note debug (`+2` visualizers)** : `src/graphics/shadowDebugger.js` (`L171, L270, L282`) et `src/graphics/giInspector.js` (`L415`) consomment également `state.plateauY` pour l'overlay F6/F7 et seront alignés sur le même contrat en PR 2A.
+
+---
+
+## 3. Preuve Empirique Live — Descente Cascade S3 (`1920×1080` Vulkan)
+
+Capturée en WebGL2 natif Vulkan (`./scripts/serve.sh`, preset `HIGH`, `0` erreur console, `94` ticks consécutifs `60 Hz` de `wfZ = -60,4 m` à `+50,0 m`) :
+
+| Instant clé | `simTime` | `wfZ` | `plateauY` | `vistaRing` / `backWall` / `motes` / `GI` | `waterline` / `mist` / `waterRefl` / `shipRefl` / `staticShad` | Props visibles (`y=14` / `y=0`) | `|ΔY|` tick (`lag 120 Hz`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Pré-lèvre** | `19,950 s` | `-43,6 m` | `14,000 m` | **`14,000 m`** | **`14,000 m`** | `22` haut / **`106` bas** | `0,000 m` (`0,000 m`) |
+| **2. Avant snap `7 m`** | `20,667 s` | `+8,0 m` | **`7,953 m`** | **`7,953 m`** _(dérive)_ | **`14,000 m`** _(figé haut)_ | `4` haut / **`133` bas** | `1,025 m` (`0,512 m`) |
+| **3. Après snap `7 m` (+1 tick)** | `20,683 s` | `+9,2 m` | **`6,802 m`** | **`6,802 m`** _(dérive)_ | **`0,000 m`** _(SNAP `-14 m`)_ | `2` haut / **`133` bas** | **`1,151 m` (`0,576 m`)** |
+| **4. Bassin bas stabilisé** | `21,067 s` | `+36,8 m` | `0,000 m` | `0,000 m` | `0,000 m` | `0` haut / `138` bas | `0,000 m` (`0,000 m`) |
+
+![S3 pré-lèvre : plateauY = 14 m, 106 props du bassin bas déjà visibles sous un horizon/parallax/brume verrouillé à 14 m](/images/level-design/s3-waterfall-01-pre-lip-14m.webp)
+_1. Pré-lèvre (`t = 19,950 s`, `wfZ = -43,6 m`, `plateauY = 14,0 m`) : `106` props du bassin inférieur (`y = 0 m`, dont l'arche de pierre) sont déjà visibles dans le frustum pendant que `vista-ring-amazon`, `parallaxCurtains`, la brume fluviale et les ombres restent verrouillés à `14,0 m`._
+
+![S3 1 tick avant snap 7 m : plateauY = 7,953 m, vista/parallax glissent tandis que brume/waterline/reflets restent à 14 m](/images/level-design/s3-waterfall-02-before-snap-7p95m.webp)
+_2. Frame 57 (`t = 20,667 s`, `wfZ = +8,0 m`, `plateauY = 7,953 m`) : les montagnes Tepui et rideaux parallax ont chuté de `6,05 m` en bloc tandis que la brume fluviale et la bande mouillée restent accrochées à `14,0 m` en haut des piliers du pont._
+
+![S3 1 tick après snap 7 m : plateauY = 6,802 m, téléportation instantanée -14 m de la brume/waterline/reflets/ombres](/images/level-design/s3-waterfall-03-after-snap-6p80m.webp)
+_3. Frame 58 (`t = 20,683 s`, `16,67 ms` plus tard, `plateauY = 6,802 m`) : passage sous le seuil `7 m` — saut binaire instantané `-14,0 m` de la brume fluviale (le haut du pont s'éclaircit brutalement, le fleuve en bas se voile), de la bande mouillée, des reflets et du rebake `staticShadows`, plus décrochage `-1,151 m` de l'horizon et du vaisseau._
+
+![Différence tri-part Frame 57 vs Frame 58 amplifiée x4 mettant en évidence la chute de l'horizon et le snap -14 m](/images/level-design/s3-waterfall-snap-7m-diff4x.webp)
+_Preuve tri-part `Frame 57 (7,953 m) | Frame 58 (6,802 m) | DIFF ×4` sur `16,67 ms` : les contours lumineux orange/magenta sur tout l'horizon Tepui (`vista-ring-amazon`), la canopée `parallaxCurtains` et le voile de brume autour du pont confirment visuellement la double désynchronisation (glissement continu + snap `-14 m`)._
+
+![S3 bassin inférieur stabilisé à 0 m avec vagues chronologiques en plein rétablissement](/images/level-design/s3-waterfall-04-lower-basin-0m.webp)
+_4. Bassin bas (`t = 21,067 s`, `wfZ = +36,8 m`, `plateauY = 0,0 m`) : retour en régime plat, mais la vague chronologique `phaseTimer` traverse la caméra en pleine récupération post-cascade._
+
+---
+
+## 4. Baseline Chiffrée Pacing & Rejouabilité (`S1–S4`, `task audit:pacing`)
+
+Mesurée de façon 100 % déterministe à `60 Hz` par [scripts/audit_level_pacing.mjs](../../scripts/audit_level_pacing.mjs) (`task audit:pacing`, répliquant l'intégrateur de poussée/carburant de `src/gameplay/cameraRig.js` et le directeur Phase 1 de `src/gameplay/sector.js`) :
+
+| Secteur           | Schema | Durée active (s) | Évén./s | Ennemis/s | Gap max / Tail idle (s) | `worldScrollZ` Brake / Cruise / Boost (m) | Ratio Boost/Brake | Wraps `355 m` (Cruise) | Patterns (`H` bits) | Ennemis (`H` bits) | Bézier % | Branches |
+| :---------------- | :----: | :--------------: | :-----: | :-------: | :---------------------: | :---------------------------------------: | :---------------: | :--------------------: | :-----------------: | :----------------: | :------: | :------: |
+| **S1 (`ocean`)**  |  `v1`  |     `47,017`     | `0,340` |  `0,702`  |      `4,80 / 4,80`      |        `1603,3 / 3385,2 / 4541,4`         |   **`2,833×`**    |        `9,54×`         |    `1` (`0,000`)    |   `3` (`1,200`)    | `0,0 %`  |   `1`    |
+| **S2 (`canyon`)** |  `v1`  |     `47,017`     | `0,340` |  `1,000`  |      `4,80 / 4,80`      |        `1603,3 / 3385,2 / 4541,4`         |   **`2,833×`**    |        `9,54×`         |    `4` (`1,863`)    |   `3` (`1,440`)    | `0,0 %`  |   `1`    |
+| **S3 (`jungle`)** |  `v1`  |     `47,017`     | `0,362` |  `1,042`  |      `4,80 / 4,80`      |        `1603,3 / 3385,2 / 4541,4`         |   **`2,833×`**    |        `9,54×`         |    `4` (`1,875`)    |   `3` (`1,372`)    | `0,0 %`  |   `1`    |
+| **S4 (`canyon`)** |  `v1`  |     `31,017`     | `0,322` |  `0,451`  |      `5,00 / 3,00`      |        `1059,3 / 2233,2 / 3036,0`         |   **`2,866×`**    |        `6,29×`         |    `4` (`1,788`)    |   `2` (`0,863`)    | `42,9 %` |   `1`    |
+
+### Enseignements quantitatifs clés
+
+1. **Dérive set-piece S3 (`Δ = 28,68 s`)** : la chute cascade (`startZ = -1480`) se déclenche à **`t = 14,37 s`** en boost, **`20,40 s`** en cruise et **`43,05 s`** en freinage — elle entre en collision aléatoire avec les vagues `3`, `5` ou `10` (à `3,95 s` du boss en brake !).
+2. **Monotonie spatiale & chronologique** : les 3 secteurs campagne ont **exactement la même grille temporelle** (`47,0 s`, `11` vagues toutes les `4,0 s`, `5` G-Rings toutes les `8,5 s`, `4,8 s` de temps mort final avant le boss), `9,54` boucles identiques du même ruban de `355 m`, `0` embranchement (`branchCount = 1`) et `0,0 rad/m` de courbure. En S1, `100 %` des ennemis utilisent un unique pattern (`H = 0,000 bits`).
+
+---
+
+## 5. Étude Comparative Chiffrée — Scénarios A / B / C & Arbitrage Déclenchement
+
+### 5.1 Comparatif Architectural (Scénarios A, B, C)
+
+| Critère (Direction optimale)                          | **Scénario A (Retenu)** : Rail 3D curviligne + embranchements locaux réconvergents                                                                                                               | **Scénario B** : Graphe macro DAG (sous-secteurs & boss alternatifs)                                             | **Scénario C** : Hybride Rail + Arènes semi-ouvertes (All-Range 360°)                                        |
+| :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **Ce qu'on achète (Gains)**                           | Actes nommés, spline 3D `(x(s), y(s), roll(s))`, profils continus d'altitude/largeur/vitesse, `2–3` gates risque/récompense réconvergeant avant le boss. Réutilise `compileBezierCurve` Float64. | Rejouabilité macro forte (routes menant à des biomes/boss distincts).                                            | Liberté spatiale 360° sur certaines phases, sensations dogfight libre.                                       |
+| **Prix exact (Coûts / Limites)**                      | Reste un rail-shooter (pas de demi-tour libre) ; impose un repère curviligne sans torsion et la migration PVS/culling/ombres sur `s`.                                                            | Multiplication `×2–3` des assets 3D, biomes, boss et matrices QA/replays.                                        | Refonte majeure de `PhysicsEngine`, `patterns`, `cameraRig`, PVS 3D, HUD radar et IA 360°.                   |
+| **Complexité moteur/physique (`↓`)**                  | **Modérée** (repère Bishop `(s, u, v)` ; OBB/clamps inchangés en repère local `(u, v)`).                                                                                                         | **Élevée** (multi-FSM, transitions dynamiques multi-boss, préchargement inter-secteurs).                         | **Très élevée** (changement de paradigme physique, caméra 6-DOF, ciblage hors-frustum).                      |
+| **Surcoût Sim CPU / frame (`↓`)**                     | **`≤ +0,10 ms`** (1 lookup LUT Float64 `O(log N)` + interpolation Bishop zéro-alloc par tick).                                                                                                   | `+0,15 à +0,30 ms` (gestion pools multi-biomes).                                                                 | `+0,60 à +1,50 ms` (broadphase 3D non-structurée, IA steering 360°).                                         |
+| **Budget GPU / VRAM & Warm-up `#257` (`↓`)**          | **`+0 MB` VRAM** (réutilise les biomes/atlas existants, `0` shader/RT supplémentaire ; neutre pour `#257`).                                                                                      | **`+15 à +40 MB` VRAM** (pré-chargement multi-secteurs / multi-boss → aggrave `#257` sur Mobile Brave `120 Hz`). | **`+20 à +50 MB` VRAM** (skybox/arènes 360° + shadow frustums dynamiques omnis → risque `120 Hz` Mali-G610). |
+| **Effort Blender 5.3.0 Studio (`#228`/`#234`) (`↓`)** | **Moyen** (`ops_level.py` spline/actes/gates + `gizmos_corridor.py` tube 3D).                                                                                                                    | **Élevé** (éditeur de graphe multi-scènes + live-sync multi-fichiers).                                           | **Très élevé** (volumes de navigation 3D, waypoints spatiaux, arènes 360°).                                  |
+| **Risque déterminisme `IBR2 0 ULP` (`↓`)**            | **Faible** (`schemaVersion: 1` isolé bit-exact ; `v2` déterministe en Float64 `60 Hz`).                                                                                                          | **Moyen** (matrice de replays multi-branches explosive à maintenir en CI).                                       | **Élevé** (dérive flottante quaternions/caméra 360°, seek checkpoints complexifié).                          |
+
+**Décision** : **Scénario A retenu** — meilleur ratio valeur gameplay / risque / compatibilité Mobile `120 Hz` (`#257`) et Blender Studio (`#234`). Le format `schemaVersion: 2` reste extensible vers un DAG macro (Scénario B) après v1.0 sans casser les niveaux v2.
+
+### 5.2 Arbitrage du Modèle de Déclenchement (`s` pur vs Hybride)
+
+| Modèle                                                                                           | Ce qu'on achète (`↑`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Prix exact / Risques (`↓`)                                                                                                                                                                              |  Verdict   |
+| :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :--------: |
+| **Option 1 — Distance curviligne `s` (`worldScrollZ`) pure**                                     | Synchronisation géométrique parfaite (`100 %` déterministe sur l'espace) ; le boost accélère réellement l'arrivée au boss (`0` dérive cascade).                                                                                                                                                                                                                                                                                                                                       | Sous boost soutenu (`126 u/s`), les vagues compressent de **`×1,75`** (empilement d'ennemis, risque de saturation pools/difficulté injuste) ; sous freinage (`34 u/s`), temps morts **`×2,1`** (ennui). |   Rejeté   |
+| **Option 2 (Retenue) — Hybride (`s` géométrie/actes/gates + horloge locale segment `segTimer`)** | **Zéro dérive spatiale** sur les set-pieces, dénivelés, gates d'embranchement et transitions d'actes (tous ancrés sur `s`) ; **densité de combat calibrée** (`enemies/s` stable quel que soit le boost/brake) grâce à l'horloge locale `segTimer` déclenchée à l'entrée du segment ; garde-fou anti-stall natif (`minSpeed >= 34 u/s` ⇒ borne supérieure de durée garantie) + fenêtre `sWindow: [sMin, sMax]` pour empêcher une vague de chevaucher un set-piece (comme la chute S3). | Double clé d'authoring dans `segments[]` (`startS`/`endS` pour l'espace, `offsetSec` ou `atS` optionnel par vague), légèrement plus riche à valider dans `levelSchema.js` et Blender Studio.            | **Retenu** |
+
+---
+
+## 6. Décisions Verrouillées par ADR-0024
+
+### 6.1 Contrat Spatial & Interpolé Unifié d'Altitude (PR 2A — `#264`)
+
+Pour éradiquer les 4 classes de défauts S3 avant tout code v2, **PR 2A** remplace le broadcast ad-hoc du scalaire global `state.plateauY` par un **contrat d'altitude spatial unique** (`FloorProfile`, `0-GC`, partagé sim + rendu) :
+
+```js
+// Contrat PR 2A (pure core, 0-GC, compatible v1 S1-S3 et v2)
+const altitudeFrame = {
+  prevCameraFloorY: 0, // Altitude sol à la position joueur/caméra au tick N-1 (m)
+  currCameraFloorY: 0, // Altitude sol à la position joueur/caméra au tick N (m)
+  renderFloorY: 0,     // lerp(prevCameraFloorY, currCameraFloorY, effAlpha) — calculé 1× dans loop.js
+  evalFloorYAtZ(zWorld), // Profil spatial exact au point zWorld (v1 S3: rampe lissée ou step cascade; v2: spline y(s))
+  isDualTierActive,    // true quand un dénivelé (ex. lèvre cascade) est dans le frustum [-310, 45]
+  transitionZWorld,    // Position Z monde de la lèvre (pour shaders eau/brume/waterline sans snap 7 m)
+};
+```
+
+#### Plan de migration exact des 18 consommateurs en PR 2A
+
+| Groupe de consommateurs                  | Fichiers                                                                                                                                                                                       | Contrat PR 2A (fin de la désynchro S3)                                                                                                                                                                                                                                                                                                                                                                         |
+| :--------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Interpolateur central**                | `src/app/loop.js`                                                                                                                                                                              | Calculer `renderFloorY = lerp(state.prevPlateauY, state.plateauY, effAlpha)` 1 fois/frame (`0` lag `120/240 Hz`) et supprimer le champ mort `cloudArgs.plateauY` (`cloudSky.js`).                                                                                                                                                                                                                              |
+| **Décors lointains & ambiance**          | `src/graphics/backdrop.js`, `src/graphics/parallaxCurtains.js`, `src/graphics/jungleWildlife.js`                                                                                               | **Fin de la translation verticale en bloc** : ancrer l'horizon Tepui (`vista-ring-amazon`) au repère monde fixe du bassin cible (ou offset amorti indépendant du drop local `14 m`) ; évaluer `parallaxCurtains` et `jungleWildlife` par instance via `step/smoothstep(worldZ, transitionZ)` en vertex shader (chaque arbre/nuée reste rivé à son plateau réel : haut derrière la lèvre, bas devant la lèvre). |
+| **Shaders eau, brume & reflets**         | `src/graphics/surfaceFxShader.js`, `src/graphics/waterReflections.js`, `src/graphics/shipReflections.js`                                                                                       | **Élimination du snap binaire `7 m` et du littéral `14.0`** (`shipReflections.js:284`) : injecter `(uWaterTransitionZ, uUpperWaterY, uLowerWaterY)` dans `surfaceFxShader` (`waterY(wp.z)` per-pixel sans snap global) ; transitions de plans de reflets pilotées par `renderFloorY` avec fondu croisé propre (hystérésis/crossfade, zéro pop sur 1 tick).                                                     |
+| **Ombres statiques & Hero Focus**        | `src/graphics/staticShadows.js`, `src/graphics/staticShadowGeometry.js`, `src/graphics/bossShadows.js`                                                                                         | Remplacer le seuil binaire `S3_PLATEAU_MID_Y = 7` par des bornes couvrant `[minFloorY, maxFloorY]` actifs dans le frustum ; généraliser `_heroTransMat4.makeTranslation(dx, dy, dz)` pour lever l'invariant Z-only (`bossShadows.js:598`).                                                                                                                                                                     |
+| **GI, Contact AO, VFX Eau & SpeedLines** | `src/graphics/giSystem.js`, `src/graphics/contactAo.js`, `src/graphics/waterVfx.js`, `src/graphics/waterPenetration.js`, `src/graphics/arwingVisuals.js`, `src/graphics/sceneVisualSystems.js` | `contactAo` et `waterVfx` (sillages ennemis) évaluent `evalFloorYAtZ(entity.z)` par entité (plus de projection sur le plateau `14 m` pour les ennemis du bassin bas) ; `arwingVisuals`, `waterPenetration`, `giSystem` et `sceneVisualSystems` consomment `renderFloorY` interpolé par `effAlpha` (et `giSystem` utilise le `worldY` local par zone sur dénivelé).                                             |
+
+**Critère de sortie PR 2A** : diff visuel tri-part (`LEGACY | APRÈS | DIFF ×4`) + vidéo `1920×1080` Vulkan sur la descente S3 montrant `0` snap `7 m`, `0` glissement de l'horizon/parallax, `0` lag `120 Hz` et **`0 ULP` sur `replays/campaign.ibr2` + `sector1..3.ibr2`** (la simulation `v1` garde exactement les mêmes valeurs `state.plateauY` par tick ; seul le rendu consomme `prevPlateauY`/`currPlateauY` + ancrage spatial).
+
+### 6.2 Schéma JSON `schemaVersion: 2` & Coexistence Stricte `v1` (`0 ULP`)
+
+Le schéma `schemaVersion: 2` étend `src/core/levelSchema.js` (qui reste en chunk lazy `isDynamicEntry: true`, **`0 B` sur le boot S1–S3**) sans jamais modifier la sémantique d'un fichier `schemaVersion: 1` :
+
+```json
+{
+  "schemaVersion": 2,
+  "id": 4,
+  "key": "s4",
+  "name": "SECTOR 04 // CANYON FORK",
+  "biome": "canyon",
+  "bossArchetype": "canyon_goliath",
+  "corridorSpline": {
+    "lutStepsPerSeg": 64,
+    "frameMode": "bishop_parallel_transport",
+    "points": [
+      {
+        "co": [0, 14, 0],
+        "handleLeft": [0, 14, 60],
+        "handleRight": [0, 14, -60],
+        "rollDeg": 0,
+        "halfWidth": 26,
+        "minY": 2.2,
+        "maxY": 20.5,
+        "speedMul": 1.0
+      },
+      {
+        "co": [95, 2, -1200],
+        "handleLeft": [40, 10, -900],
+        "handleRight": [150, -4, -1500],
+        "rollDeg": -12,
+        "halfWidth": 20,
+        "minY": 2.2,
+        "maxY": 18.0,
+        "speedMul": 1.15
+      }
+    ]
+  },
+  "segments": [
+    {
+      "id": "act1_approach",
+      "kind": "corridor",
+      "startS": 0,
+      "endS": 900,
+      "pacing": { "waveLeadSec": 1.8, "maxDurationSec": 22.0 },
+      "waves": [{ "offsetSec": 2.0, "sWindow": [120, 820], "enemies": [] }],
+      "rings": [{ "atS": 420, "u": -10, "v": 7.5, "isUpgrade": true }]
+    },
+    {
+      "id": "act2_fork",
+      "kind": "branch_split",
+      "startS": 900,
+      "reconvergeS": 1850,
+      "telegraphLeadS": 320,
+      "gates": [
+        { "branchId": "high_ridge", "uRange": [-26, 0], "vRange": [9, 20.5], "label": "RIDGE // HIGH RISK" },
+        { "branchId": "low_gorge", "uRange": [0, 26], "vRange": [2.2, 11], "label": "GORGE // FAST LANE" }
+      ],
+      "branches": {
+        "high_ridge": { "splineDelta": [], "waves": [], "rings": [], "rewardBonus": 1500 },
+        "low_gorge": { "splineDelta": [], "waves": [], "rings": [], "speedMul": 1.2 }
+      }
+    }
+  ],
+  "bossArena": { "anchorS": 2600, "backdropCullS": 180, "clearHalfX": 42, "coreHp": 120 },
+  "scenery": { "props": [] },
+  "bezierCurves": []
+}
+```
+
+#### Invariants verrouillés pour `schemaVersion: 2` (PR 2B — `#264`)
+
+1. **Repère curviligne sans torsion (Bishop / Parallel Transport)** : interdit Frenet-Serret (qui retourne brutalement la normale aux points d'inflexion d'une courbe en S). Le repère orthonormé `(T(s), R(s), U(s))` est pré-calculé dans le LUT `Float64Array` à la compilation du niveau (`compileCorridorSpline`, `0` allocation en hot-path), avec `roll(s)` interpolé par spline cubique.
+2. **Physique & PVS en coordonnées locales `(s, u, v)`** : `kin.shipLocal = (u, v)` reste borné dans `[-halfWidth(s), +halfWidth(s)] × [minY(s), maxY(s)]` ; `PhysicsEngine.js` conserve ses tests OBB exacts, et `visibilityPvs.js` échantillonne `Ω_cam` le long de `s` plutôt que sur un unique axe Z.
+3. **Isolation stricte `v1` (`IBR2 0 ULP`)** :
+   - Tout niveau `schemaVersion === 1` (`sector_01..03.json`) emprunte strictement le chemin historique (zéro modification d'ordre d'opérations flottantes) ⇒ **`0 ULP`** garanti en CI sur `replays/campaign.ibr2` et `sector1..3.ibr2`.
+   - `SIM_COMPAT_VERSION` reste `1` pour les replays `v1` ; les replays d'un niveau `v2` consignent `levelSchemaVersion: 2` et le hash du niveau dans les métadonnées `IBR2` (sans modifier le format binaire `8 B/tick`).
+4. **Télégraphie des embranchements** : `telegraphLeadS >= 315 m` (soit **`≥ 2,5 s`** d'anticipation même à boost maximal `126 u/s`) et branche par défaut explicite si le joueur franchit la frontière `u = 0`.
+5. **Stratégie de livraison en 2 PR séquentielles (Phase 2 `#264`)** :
+   - **PR 2A (Gate Socle)** : contrat `FloorProfile` + `renderFloorY` (`effAlpha`) + remédiation des 18 consommateurs S3 → **mergé immédiatement sur `main`**.
+   - **PR 2B (Moteur v2)** : `schemaVersion: 2`, `compileCorridorSpline` (Bishop LUT), segments/actes hybrides (`s` + `segTimer`), gates/embranchements réconvergents, PVS/culling sur `s` → s'appuie sur le socle sain de PR 2A sans aucun retravail.
+
+---
+
+## 7. Recalibrage Chiffré PERT / RAID / ROI pour l'Epic `#262`
+
+Suite aux mesures empiriques de Phase 1 (`18` consommateurs `plateauY` audités à la ligne, lag `120 Hz` mesuré à `0,576 m`, dérive waterfall `28,68 s`, réutilisation confirmée du LUT Float64 `levelLoader.js`, et `cloudSky.js` identifié comme no-op), les prévisions initiales de l'Epic `#262` sont recalibrées :
+
+### 7.1 Estimation PERT 3-Points Recalibrée
+
+| Phase                           | Pré-Phase 1 (`O / M / P`) | Recalibré Post-Phase 1 (`O / M / P`) | Écart (`M`)  | Justification empirique                                                                                                                                   |
+| :------------------------------ | :-----------------------: | :----------------------------------: | :----------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1 (`#263`)**            |       `2 / 3 / 5 j`       |       **Livré (`~1 j` réel)**        |   `-2,0 j`   | Audit exhaustif, probe Vulkan 1080p, `task audit:pacing` et ADR-0024 bouclés.                                                                             |
+| **Phase 2A (`#264` — PR 2A)**   |       `2 / 3 / 5 j`       |         **`2 / 3 / 4,5 j`**          |   `0,0 j`    | `17` consommateurs actifs (`cloudSky` no-op) mais `parallaxCurtains` + `surfaceFxShader` + `staticShadows`/`bossShadows` exigent un diff tri-part strict. |
+| **Phase 2B (`#264` — PR 2B)**   |     `3,5 / 5,5 / 9 j`     |          **`3 / 5 / 8 j`**           |   `-0,5 j`   | LUT Float64 `compileBezierCurve` déjà prêt ; repère Bishop `(s, u, v)` évite une refonte OBB dans `PhysicsEngine.js`.                                     |
+| **Phase 3 (`#265`)**            |       `3 / 5 / 8 j`       |          **`3 / 5 / 8 j`**           |   `0,0 j`    | Inchangé : gizmos tube 3D Blender `5.3.0` + `level.patch` v2 + Split-Screen E2E.                                                                          |
+| **Phase 4 (`#266`)**            |      `3 / 4,5 / 7 j`      |         **`3 / 4,5 / 7 j`**          |   `0,0 j`    | Inchangé : vitrine `sector_04.json` v2 + télégraphie `≥ 2,5 s` + Diátaxis + QA Mobile ADB.                                                                |
+| **Reste à faire (`#264→#266`)** |    `11,5 / 18 / 29 j`     |       **`11 / 17,5 / 27,5 j`**       | **`-0,5 j`** | Confiance relevée de `75–85 %` à **`80–90 %`** (risques inconnus levés).                                                                                  |
+
+### 7.2 Ajustements RAID & Cibles ROI
+
+- **R1 (Désynchro S3)** : confirmé **100 % reproductible** (`1,151 m/tick` + snap `-14 m` à `t = 20,683 s`) ; périmètre exact verrouillé sur `17` consommateurs actifs + `1` no-op à purger.
+- **R3 (PVS / Ombres courbes)** : aggravé par l'invariant Z-only découvert dans `src/graphics/bossShadows.js` (`L598`) et les bornes fixes de `src/core/visibilityPvs.js` (`L145`) → explicitement intégrés au backlog PR 2A/2B.
+- **R7 (Nouveau — Dérive chronologique vs spatiale)** : mesurée à **`Δ = 28,68 s`** sur S3 ; éliminée par le modèle **Hybride (`s` + `segTimer` + `sWindow`)**.
+- **Baseline → Cible ROI (Phase 4)** : `branches: 1 → ≥ 2` (`↑`), `dérive set-piece S3: 28,68 s → 0,00 s` (`↓`), `snap binaire 7 m: -14 m → 0 m` (`↓`), `lag 120 Hz plateauY: 0,576 m → 0,000 m` (`↓`), `parité IBR2 v1: 0 ULP` (`↓`), `surcoût Sim CPU: ≤ +0,10 ms` (`↓`).
+
+---
+
+## Conséquences & Garde-Fous CI
+
+- **Nouvelle cible Taskfile** : `task audit:pacing` ([scripts/audit_level_pacing.mjs](../../scripts/audit_level_pacing.mjs)) + test unitaire [tests/level_pacing_audit.test.mjs](../../tests/level_pacing_audit.test.mjs) verrouillent la baseline `60 Hz` S1–S4 et mesureront les gains objectifs A/B en Phase 2B et Phase 4.
+- **Zéro impact runtime/prod en Phase 1** : aucun fichier `src/` modifié ; `0 B` ajoutés à `dist/`, `0 ULP` sur `replays/campaign.ibr2` et `sector1..3.ibr2`, `SCC = 0`, `DAG = 0`.
