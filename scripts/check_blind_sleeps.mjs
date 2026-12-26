@@ -5,16 +5,13 @@
  *
  * Allowed explicit annotations (lexical comment ONLY on the same line, or on an immediately
  * preceding comment-only line):
- *   `sleep-allow: <bench-window|anti-bruteforce|blender-job-poll|daemon-tick|frame-yield>`
+ *   `sleep-allow: <bench-window|anti-bruteforce|blender-job-poll|frame-yield>`
  *
  * Scope: walks the entire repository root (excluding vendor/dist/docs/benchmarks/cache/assets),
  * including `tests/check_blind_sleeps.test.mjs` (only this script itself is excluded).
  *
- * Temporary migration ratchet (`scripts/blind_sleeps_ratchet.json`, deleted in Lot 5):
- * quantitative per-file cap (`actual <= cap`) for not-yet-migrated Lots 1/2/4 files; unlisted
- * files (including `tests/`, `Taskfile.yml`, `.github/workflows/`, and any newly added file)
- * enforce strict `0`. Note: quantitative cap does not fingerprint individual historic lines
- * and is intentionally temporary until Lot 5 locks the entire repo to strict `0`.
+ * Strict 0 policy (Issue #245 Lot 5): every scanned file enforces `0` unannotated blind sleeps
+ * with zero ratchet/exception file allowed (`scripts/blind_sleeps_ratchet.json` is forbidden).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,15 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SELF_REL = 'scripts/check_blind_sleeps.mjs';
-const RATCHET_PATH = path.join(ROOT, 'scripts', 'blind_sleeps_ratchet.json');
+const FORBIDDEN_RATCHET_REL = 'scripts/blind_sleeps_ratchet.json';
 
-export const ALLOWED_CATEGORIES = new Set([
-  'bench-window',
-  'anti-bruteforce',
-  'blender-job-poll',
-  'daemon-tick',
-  'frame-yield',
-]);
+export const ALLOWED_CATEGORIES = new Set(['bench-window', 'anti-bruteforce', 'blender-job-poll', 'frame-yield']);
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -283,14 +274,17 @@ export function scanSource(rel, src) {
   return { violations, invalidAllows, allowedCount };
 }
 
-function loadRatchet() {
-  if (!fs.existsSync(RATCHET_PATH)) return {};
-  const data = JSON.parse(fs.readFileSync(RATCHET_PATH, 'utf8'));
-  return data.caps || {};
+function hasForbiddenRatchet(rootDir) {
+  try {
+    fs.lstatSync(path.join(rootDir, FORBIDDEN_RATCHET_REL));
+    return true;
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return false;
+    throw err;
+  }
 }
 
-export function runAudit(rootDir = ROOT, { ratchetCaps = null } = {}) {
-  const caps = ratchetCaps ?? loadRatchet();
+export function runAudit(rootDir = ROOT) {
   const files = walkRepo(rootDir).sort();
   const byFile = {};
   const invalidAllows = [];
@@ -306,57 +300,46 @@ export function runAudit(rootDir = ROOT, { ratchetCaps = null } = {}) {
   }
 
   const failures = [];
+  if (hasForbiddenRatchet(rootDir)) {
+    failures.push(`${FORBIDDEN_RATCHET_REL}: legacy ratchet file is forbidden (strict 0 enforced)`);
+  }
   for (const bad of invalidAllows) {
     failures.push(`${bad.rel}:${bad.line}: unknown sleep-allow category "${bad.tag}"`);
   }
   for (const [rel, list] of Object.entries(byFile)) {
-    const cap = caps[rel] ?? 0;
-    if (list.length > cap) {
-      failures.push(
-        `${rel}: ${list.length} unannotated blind sleep(s) exceed cap ${cap} (first at L${list[0].line}: ${list[0].kind})`
-      );
-    }
+    failures.push(
+      `${rel}: ${list.length} unannotated blind sleep(s) (strict 0 enforced; first at L${list[0].line}: ${list[0].kind})`
+    );
   }
   const totalUnannotated = Object.values(byFile).reduce((a, v) => a + v.length, 0);
-  const totalCap = Object.values(caps).reduce((a, v) => a + v, 0);
-  return { filesScanned: files.length, byFile, failures, allowedTotal, totalUnannotated, totalCap };
+  return { filesScanned: files.length, byFile, failures, allowedTotal, totalUnannotated };
 }
 
-function main() {
-  const args = new Set(process.argv.slice(2));
-  const result = runAudit(ROOT);
-
-  if (args.has('--write-ratchet')) {
-    const caps = {};
-    for (const [rel, list] of Object.entries(result.byFile).sort(([a], [b]) => a.localeCompare(b))) {
-      caps[rel] = list.length;
-    }
-    const payload = {
-      note: 'Temporary Issue #245 quantitative per-file ratchet caps for Lots 1/2/4 (no line fingerprints; deleted in Lot 5). Unlisted files enforce strict 0.',
-      caps,
-    };
-    fs.writeFileSync(RATCHET_PATH, `${JSON.stringify(payload, null, 2)}\n`);
-    console.log(
-      `[blind-sleeps] Wrote ratchet (${Object.keys(caps).length} files, ${result.totalUnannotated} unannotated hits).`
-    );
-    return;
+export function runCli(argv = process.argv.slice(2), rootDir = ROOT, io = console) {
+  const unknownArgs = argv.filter((a) => a !== '--json');
+  if (unknownArgs.length) {
+    io.error(`[blind-sleeps] FAIL: unsupported argument(s): ${unknownArgs.join(', ')}`);
+    return 1;
   }
+  const result = runAudit(rootDir);
 
-  if (args.has('--json')) {
-    console.log(JSON.stringify(result, null, 2));
-    return;
+  if (argv.includes('--json')) {
+    io.log(JSON.stringify(result, null, 2));
+    return result.failures.length ? 1 : 0;
   }
 
   if (result.failures.length) {
-    console.error('[blind-sleeps] FAIL:');
-    for (const f of result.failures) console.error(`  - ${f}`);
-    process.exit(1);
+    io.error('[blind-sleeps] FAIL:');
+    for (const f of result.failures) io.error(`  - ${f}`);
+    return 1;
   }
-  console.log(
-    `[blind-sleeps] OK (${result.filesScanned} files, ${result.totalUnannotated}/${result.totalCap} ratcheted, ${result.allowedTotal} sleep-allow).`
+  io.log(
+    `[blind-sleeps] OK (${result.filesScanned} files, ${result.totalUnannotated} unannotated, ${result.allowedTotal} sleep-allow).`
   );
+  return 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  const code = runCli();
+  if (code) process.exit(code);
 }
