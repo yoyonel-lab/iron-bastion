@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.45.3] - 2026-12-26
+
+### Refactoring
+
+- **ci**: enforce strict 0 blind-sleep lock, drop ratchet & document guardrails (#245 Lot 5) (#267) (`d0b92cf`)
+
 ## [0.45.2] - 2026-12-26
 
 ### Refactoring
@@ -12,47 +18,56 @@ All notable changes to **Iron Bastion** are documented in this file.
 
 - **agents**: add zero-code project planning skill and GEMINI guardrail (`3f4860d`)
 - **release**: sync coherence-history.bin through v0.45.1 and include it in release git-add hint (`d28f9be`)
+
 ## [0.45.1] - 2026-12-25
 
 ### Refactoring
 
 - **scripts**: eliminate blind sleeps in WebGL2 probes, boot profiler & OBS (Issue #245 Lot 2B) (#256) (`d23c672`)
+
 ## [0.45.0] - 2026-12-25
 
 ### Features
 
 - **studio**: Phase 1.6 — 1-Click 31-Entity WebGL2 Workbench, Blender Switch & Ctrl+S Auto-Push (#252) (#255) (`c764811`)
 - **scripts**: eliminate blind sleeps in Lot 2A CDP/E2E suites (#245) (#254) (`4b37bfe`)
+
 ## [0.44.1] - 2026-12-25
 
 ### Refactoring
 
 - **scripts**: Issue #245 PR 2/5 (Lot 1) — event-driven server & IPC readiness (#253) (`7b5b709`)
+
 ## [0.44.0] - 2026-12-25
 
 ### Features
 
 - **studio**: Phase 1.5 — PBR Blender Materials, Live material.patch, Opt-In Prod GLB, OBB Gizmos & Custom Props (#249) (#251) (`419583e`)
+
 ## [0.43.2] - 2026-12-25
 
 ### Refactoring
 
 - **tests**: eliminate blind sleeps in tests/ + add check_blind_sleeps CI ratchet (#245 Lot 3) (#250) (`8508781`)
+
 ## [0.43.1] - 2026-12-24
 
 ### Bug Fixes
 
 - **graphics**: unpack indexed crease normals, align foliage normal repeat & sync Kawase threshold (#224) (#248) (`bc8c7be`)
+
 ## [0.43.0] - 2026-12-24
 
 ### Features
 
 - **studio**: Blender 5.3.0 Phase 2 — Level Editor 3D, JSON-First SSOT & S4+ (#228) (#247) (`c132763`)
+
 ## [0.42.1] - 2026-12-24
 
 ### Refactoring
 
 - **typing**: Lot D — 100% ts-check, core/types sync & constant hygiene (#246) (`4549ee6`)
+
 ## [0.42.0] - 2026-12-24
 
 ### Features
@@ -62,11 +77,13 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Bug Fixes
 
 - **audit-210**: Wave 3-4 P1 bugs (FSM, telemetry, cloud proxy, debugApi, VRAM SSOT & GPU scopes) (#243) (`74d78df`)
+
 ## [0.41.1] - 2026-12-24
 
 ### Bug Fixes
 
 - **audit-210**: Lots A-C bug fixes, GPU/listener disposals & Rust bounds (#240) (#241) (`00f5e27`)
+
 ## [0.41.0] - 2026-12-24
 
 ### Features
