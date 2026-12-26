@@ -77,6 +77,9 @@ function validateSectionPatch(sec, sp, val) {
   return { ok: true, value: dst, error: null };
 }
 
+const FORBIDDEN_PALETTE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
 function validateLutPatch(u) {
   if (
     !isObj(u) ||
@@ -85,21 +88,27 @@ function validateLutPatch(u) {
     typeof u.dataBase64 !== 'string' ||
     u.width < 8 ||
     u.height < 8 ||
+    u.width > LAND_WATER_LUT_SPEC.maxWidth ||
+    u.height > LAND_WATER_LUT_SPEC.maxHeight ||
     u.width * u.height > BIOME_LIMITS.maxLutBytes
   )
     return { ok: false, value: null, error: 'invalid_water_landWaterLut' };
+  const b64 = u.dataBase64;
+  if (!b64.length || b64.length % 4 !== 0 || !BASE64_RE.test(b64))
+    return { ok: false, value: null, error: 'invalid_water_landWaterLut_base64' };
+  const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const decodedLen = (b64.length * 3) / 4 - pad;
+  if (decodedLen < u.width * u.height || decodedLen > BIOME_LIMITS.maxLutBytes)
+    return { ok: false, value: null, error: 'invalid_water_landWaterLut_size' };
+  const minX = isFin(u.minX) ? u.minX : LAND_WATER_LUT_SPEC.minX;
+  const maxX = isFin(u.maxX) ? u.maxX : LAND_WATER_LUT_SPEC.maxX;
+  const minZ = isFin(u.minZ) ? u.minZ : LAND_WATER_LUT_SPEC.minZ;
+  const spanZ = isFin(u.spanZ) ? u.spanZ : LAND_WATER_LUT_SPEC.spanZ;
+  if (maxX <= minX || spanZ <= 1) return { ok: false, value: null, error: 'invalid_water_landWaterLut_bounds' };
   return {
     ok: true,
     error: null,
-    value: {
-      width: u.width,
-      height: u.height,
-      minX: isFin(u.minX) ? u.minX : LAND_WATER_LUT_SPEC.minX,
-      maxX: isFin(u.maxX) ? u.maxX : LAND_WATER_LUT_SPEC.maxX,
-      minZ: isFin(u.minZ) ? u.minZ : LAND_WATER_LUT_SPEC.minZ,
-      spanZ: isFin(u.spanZ) ? u.spanZ : LAND_WATER_LUT_SPEC.spanZ,
-      dataBase64: u.dataBase64,
-    },
+    value: { width: u.width, height: u.height, minX, maxX, minZ, spanZ, dataBase64: b64 },
   };
 }
 
@@ -108,7 +117,7 @@ function validateSurfacePalettePatch(raw) {
     return { ok: false, value: null, error: 'invalid_surfacePalette' };
   const sp = {};
   for (const [k, v] of Object.entries(raw)) {
-    if (!/^[a-zA-Z0-9_]{1,40}$/.test(k) || !isHex(v))
+    if (FORBIDDEN_PALETTE_KEYS.has(k) || !/^[a-zA-Z0-9_]{1,40}$/.test(k) || !isHex(v))
       return { ok: false, value: null, error: `invalid_surfacePalette_${k}` };
     sp[k] = v;
   }

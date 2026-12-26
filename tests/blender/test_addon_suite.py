@@ -115,7 +115,9 @@ class MockWebSocketServer(threading.Thread):
                     self.received_messages.append(msg)
 
                     if self.fragment_frames:
-                        full_txt = json.dumps({"v": 1, "type": "pong", "role": "bridge", "ts": 123}).encode("utf-8")
+                        full_txt = json.dumps({"v": 1, "type": "pong", "role": "bridge", "ts": 123}).encode(
+                            "utf-8"
+                        )
                         mid = len(full_txt) // 2
                         conn.sendall(self._encode_server_text(full_txt[:mid], fin=False, opcode=0x1))
                         conn.sendall(self._encode_server_text(full_txt[mid:], fin=True, opcode=0x0))
@@ -258,7 +260,13 @@ class TestAddonSuite(unittest.TestCase):
             self.assertTrue(
                 client.send_message(
                     "camera.sync",
-                    {"pos": [1.0, 8.0, 14.0], "target": [0.0, 6.0, -40.0], "focalMm": 24.0, "space": "three", "source": "blender"},
+                    {
+                        "pos": [1.0, 8.0, 14.0],
+                        "target": [0.0, 6.0, -40.0],
+                        "focalMm": 24.0,
+                        "space": "three",
+                        "source": "blender",
+                    },
                 )
             )
             self.assertTrue(pong_ev.wait(timeout=2.0), "Expected PONG reply")
@@ -281,12 +289,14 @@ class TestAddonSuite(unittest.TestCase):
             self.assertTrue(client.connect(timeout=2.0))
             # Send rapid camera.sync frames to test coalescing
             for i in range(5):
-                client._enqueue_incoming({
-                    "v": 1,
-                    "type": "camera.sync",
-                    "role": "game",
-                    "payload": {"pos": [float(i), 0.0, 0.0], "target": [0.0, 0.0, -10.0]}
-                })
+                client._enqueue_incoming(
+                    {
+                        "v": 1,
+                        "type": "camera.sync",
+                        "role": "game",
+                        "payload": {"pos": [float(i), 0.0, 0.0], "target": [0.0, 0.0, -10.0]},
+                    }
+                )
             # Also send ping to trigger fragmented pong from mock server
             pong_ev = threading.Event()
             orig_enqueue = client._enqueue_incoming
@@ -329,26 +339,31 @@ class TestAddonSuite(unittest.TestCase):
             client = iron_bastion_studio.get_client()
             client.is_connected = lambda: True
             # 1. Malformed payload is safely ignored
-            client._enqueue_incoming({
-                "v": 1,
-                "type": "camera.sync",
-                "role": "game",
-                "payload": {"pos": "bad", "target": "bad"},
-            })
+            client._enqueue_incoming(
+                {
+                    "v": 1,
+                    "type": "camera.sync",
+                    "role": "game",
+                    "payload": {"pos": "bad", "target": "bad"},
+                }
+            )
             interval = iron_bastion_studio._timer_pump()
             self.assertIsInstance(interval, float)
             self.assertGreaterEqual(interval, 0.016)
+
             # 2. Internal exception is caught, recorded, and timer stays alive
             def _boom(*_a, **_kw):
                 raise RuntimeError("injected_timer_boom")
 
             blender_compat.apply_camera_pose = _boom
-            client._enqueue_incoming({
-                "v": 1,
-                "type": "camera.sync",
-                "role": "game",
-                "payload": {"pos": [1.0, 2.0, 3.0], "target": [0.0, 0.0, -10.0]},
-            })
+            client._enqueue_incoming(
+                {
+                    "v": 1,
+                    "type": "camera.sync",
+                    "role": "game",
+                    "payload": {"pos": [1.0, 2.0, 3.0], "target": [0.0, 0.0, -10.0]},
+                }
+            )
             interval2 = iron_bastion_studio._timer_pump()
             self.assertIsInstance(interval2, float)
             self.assertEqual(iron_bastion_studio._last_timer_error, "injected_timer_boom")
@@ -477,13 +492,15 @@ class TestAddonSuite(unittest.TestCase):
             # 5. R247-05: failed send_message reports CANCELLED & bridge ERROR updates ib_level_status
             client = iron_bastion_studio.get_client()
             pending = scene.get("ib_level_pending_id")
-            client._enqueue_incoming({
-                "v": 1,
-                "type": "error",
-                "role": "bridge",
-                "id": pending,
-                "payload": {"code": "level_patch_rejected", "reason": "level_patch_rate_limited"},
-            })
+            client._enqueue_incoming(
+                {
+                    "v": 1,
+                    "type": "error",
+                    "role": "bridge",
+                    "id": pending,
+                    "payload": {"code": "level_patch_rejected", "reason": "level_patch_rate_limited"},
+                }
+            )
             iron_bastion_studio._timer_pump()
             self.assertIn("Live Error:", scene.ib_level_status)
             self.assertIn("level_patch_rate_limited", scene.ib_level_status)
@@ -514,8 +531,9 @@ class TestAddonSuite(unittest.TestCase):
 
         try:
             from iron_bastion_studio import ops_assets
+
             repo_root = ops_assets.detect_repo_root(bpy.context.scene)
-            
+
             # 1. ops_assets.resolve_entity_blend_path valid vs traversal/unknown
             valid_p = ops_assets.resolve_entity_blend_path(repo_root, "xfoil")
             self.assertTrue(str(valid_p).endswith("xfoil.blend"))
@@ -532,9 +550,10 @@ class TestAddonSuite(unittest.TestCase):
             # Test load_entity_blend with force=True
             from iron_bastion_studio import ops_assets
             from unittest.mock import patch
-            with patch.object(ops_assets, 'load_entity_blend_in_window', return_value=(True, "ok")):
+
+            with patch.object(ops_assets, "load_entity_blend_in_window", return_value=(True, "ok")):
                 res = bpy.ops.ib_studio.load_entity_blend(entity_id="xfoil", force=True)
-                self.assertEqual(res, {'FINISHED'})
+                self.assertEqual(res, {"FINISHED"})
 
             # 3. maybe_auto_connect with environment variables
             orig_env = dict(os.environ)
@@ -543,7 +562,7 @@ class TestAddonSuite(unittest.TestCase):
                 os.environ["IB_STUDIO_PORT"] = str(server.port)
                 os.environ["IB_STUDIO_TOKEN"] = "test_token_123"
                 os.environ["IB_STUDIO_HOST"] = "127.0.0.1"
-                
+
                 connected = iron_bastion_studio.maybe_auto_connect(force=True)
                 self.assertTrue(connected)
             finally:
@@ -551,13 +570,15 @@ class TestAddonSuite(unittest.TestCase):
                 os.environ.update(orig_env)
 
             # 4. studio.open_entity incoming WS message triggers switch & sends ack
-            client._enqueue_incoming({
-                "v": 1,
-                "type": "studio.open_entity",
-                "role": "bridge",
-                "id": "msg_open_1",
-                "payload": {"entityId": "xfoil", "force": True}
-            })
+            client._enqueue_incoming(
+                {
+                    "v": 1,
+                    "type": "studio.open_entity",
+                    "role": "bridge",
+                    "id": "msg_open_1",
+                    "payload": {"entityId": "xfoil", "force": True},
+                }
+            )
             iron_bastion_studio._timer_pump()
 
             # Verify ack was sent (event-driven wait via socket poll, zero blind sleep)
@@ -604,15 +625,37 @@ class TestAddonSuite(unittest.TestCase):
             # Verify livery switch updates Emission Color + rudder/pilotVisor materials
             from iron_bastion_studio import ops_materials
 
-            for m_name in ("mat_arwing_blueMat", "mat_arwing_rudder_L", "mat_arwing_rudder_R", "mat_arwing_pilotVisor"):
+            for m_name in (
+                "mat_arwing_blueMat",
+                "mat_arwing_rudder_L",
+                "mat_arwing_rudder_R",
+                "mat_arwing_pilotVisor",
+            ):
                 mat = bpy.data.materials.new(name=m_name)
                 mat.use_nodes = True
             self.assertEqual(ops_materials.apply_livery_to_blender_scene("CORNERIA", "SATIN"), 4)
-            blue_em_1 = tuple(bpy.data.materials["mat_arwing_blueMat"].node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value[:3])
+            blue_em_1 = tuple(
+                bpy.data.materials["mat_arwing_blueMat"]
+                .node_tree.nodes["Principled BSDF"]
+                .inputs["Emission Color"]
+                .default_value[:3]
+            )
             self.assertEqual(ops_materials.apply_livery_to_blender_scene("STAR_WOLF", "METALLIC"), 4)
-            blue_em_2 = tuple(bpy.data.materials["mat_arwing_blueMat"].node_tree.nodes["Principled BSDF"].inputs["Emission Color"].default_value[:3])
-            self.assertGreater(blue_em_2[0], blue_em_1[0] + 0.4)  # Corneria blue -> Star Wolf crimson emission
-            rudder_col = tuple(bpy.data.materials["mat_arwing_rudder_L"].node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value[:3])
+            blue_em_2 = tuple(
+                bpy.data.materials["mat_arwing_blueMat"]
+                .node_tree.nodes["Principled BSDF"]
+                .inputs["Emission Color"]
+                .default_value[:3]
+            )
+            self.assertGreater(
+                blue_em_2[0], blue_em_1[0] + 0.4
+            )  # Corneria blue -> Star Wolf crimson emission
+            rudder_col = tuple(
+                bpy.data.materials["mat_arwing_rudder_L"]
+                .node_tree.nodes["Principled BSDF"]
+                .inputs["Base Color"]
+                .default_value[:3]
+            )
             self.assertGreater(rudder_col[0], 0.6)
 
             bpy.ops.ib_studio.set_material_preview()
@@ -631,20 +674,30 @@ class TestAddonSuite(unittest.TestCase):
                 bpy.context.scene.ib_custom_prop_slug = "test_pylon"
                 self.assertEqual(bpy.ops.ib_studio.register_custom_prop(), {"FINISHED"})
                 self.assertTrue((Path(tmp) / "assets" / "studio" / "entities" / "test_pylon.glb").exists())
-                self.assertTrue((Path(tmp) / "assets-src" / "blender" / "custom" / "test_pylon.blend").exists())
-                reg = json.loads((Path(tmp) / "assets" / "studio" / "entities" / "custom_props.json").read_text(encoding="utf-8"))
+                self.assertTrue(
+                    (Path(tmp) / "assets-src" / "blender" / "custom" / "test_pylon.blend").exists()
+                )
+                reg = json.loads(
+                    (Path(tmp) / "assets" / "studio" / "entities" / "custom_props.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
                 self.assertEqual(reg["props"][0]["id"], "custom:test_pylon")
 
             # Test hitbox OBB toggle
             bpy.context.scene.ib_asset_entity_id = "arwing_mk4"
             bpy.ops.ib_studio.toggle_hitbox_obb()
-            self.assertTrue(any(obj.name.startswith("IB_Hitbox_OBB") or obj.name.startswith("IB_OBB") for obj in bpy.data.objects))
+            self.assertTrue(
+                any(
+                    obj.name.startswith("IB_Hitbox_OBB") or obj.name.startswith("IB_OBB")
+                    for obj in bpy.data.objects
+                )
+            )
             bpy.ops.ib_studio.toggle_hitbox_obb()
             self.assertFalse(any(obj.name.startswith("IB_Hitbox_OBB") for obj in bpy.data.objects))
         finally:
             iron_bastion_studio.unregister()
             server.stop()
-
 
     def test_phase3_biomes_addon(self):
         iron_bastion_studio.register()
@@ -690,6 +743,19 @@ class TestAddonSuite(unittest.TestCase):
             self.assertEqual(lut["height"], 256)
             self.assertGreater(lut["waterPct"], 5.0)
             self.assertEqual(bpy.ops.ib_studio.biome_compile_lut(), {"FINISHED"})
+
+            # Path confinement rejects traversal & invalid biome keys (S4)
+            self.assertIsNone(ops_biome.resolve_confined_biome_json(REPO_ROOT, "../evil"))
+            self.assertIsNone(ops_biome.resolve_confined_biome_json(REPO_ROOT, "ocean/../../x"))
+            self.assertIsNotNone(ops_biome.resolve_confined_biome_json(REPO_ROOT, "ocean"))
+
+            # Repeated load + LUT compile cycles keep bpy.data.images strictly bounded (N1)
+            img_count_0 = len(bpy.data.images)
+            for bkey in ("ocean", "canyon", "amazon", "ocean"):
+                scene.ib_biome_key = bkey
+                self.assertEqual(bpy.ops.ib_studio.biome_load(), {"FINISHED"})
+                ops_biome.ensure_biome_preview_stage(scene, lut_bytes=lut["rawBytes"])
+            self.assertLessEqual(len(bpy.data.images), img_count_0 + 1)
 
             # Wait briefly for mock WS server to record biome.patch messages
             deadline = time.monotonic() + 2.0

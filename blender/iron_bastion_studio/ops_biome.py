@@ -8,6 +8,7 @@ import base64
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -17,6 +18,20 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from mathutils import Vector
 
 BIOME_DIR_REL = os.path.join("assets", "studio", "biomes")
+BIOME_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
+
+
+def resolve_confined_biome_json(repo_root, biome_key):
+    """Validates `biome_key` and returns the realpath inside `assets/studio/biomes/`, or `None`."""
+    if not isinstance(biome_key, str) or not BIOME_KEY_RE.match(biome_key):
+        return None
+    base_dir = os.path.realpath(os.path.join(repo_root, BIOME_DIR_REL))
+    candidate = os.path.realpath(os.path.join(base_dir, f"{biome_key}.json"))
+    if os.path.dirname(candidate) != base_dir or not candidate.startswith(base_dir + os.sep):
+        return None
+    return candidate
+
+
 SUN_OBJ_NAME = "IB_Studio_Sun"
 PREVIEW_COL_NAME = "IB_Biome_Preview"
 WATER_PLANE_NAME = "IB_Biome_WaterFloor"
@@ -421,9 +436,9 @@ def _on_display_prop_changed(_self, context):
 def load_biome_json_into_scene(scene, biome_key, repo_root):
     """Loads `assets/studio/biomes/<biome_key>.json` into Blender sliders, Sun lamp & 3D preview."""
     global _suppress_live_push, _last_sun_dir
-    path = os.path.join(repo_root, BIOME_DIR_REL, f"{biome_key}.json")
-    if not os.path.isfile(path):
-        return False, f"Missing {path}"
+    path = resolve_confined_biome_json(repo_root, biome_key)
+    if path is None or not os.path.isfile(path):
+        return False, f"Missing or invalid biome: {biome_key}"
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     lig = doc.get("lighting", {})
@@ -461,7 +476,9 @@ def load_biome_json_into_scene(scene, biome_key, repo_root):
     finally:
         _suppress_live_push = False
     sun_dir = lig.get("sunDir") or [0.4915, 0.3128, -0.8127]
-    sun_obj = ensure_studio_sun_lamp(scene, sun_dir=sun_dir, sun_hex=lig.get("sun", 0xFFCF94), energy=lig.get("sunIntensity", 2.4))
+    sun_obj = ensure_studio_sun_lamp(
+        scene, sun_dir=sun_dir, sun_hex=lig.get("sun", 0xFFCF94), energy=lig.get("sunIntensity", 2.4)
+    )
     _last_sun_dir = tuple(round(v, 4) for v in blender_sun_dir_to_three(sun_obj))
     _sync_blender_world_preview(scene)
     ensure_biome_preview_stage(scene)
@@ -505,7 +522,9 @@ def create_land_water_guides(scene):
 
     islet_obj = bpy.data.objects.get(ISLET_MESH_NAME)
     if islet_obj is None:
-        bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=9.0, depth=4.0, location=(2.0, 110.0, floor_z + 2.0))
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=16, radius=9.0, depth=4.0, location=(2.0, 110.0, floor_z + 2.0)
+        )
         islet_obj = bpy.context.active_object
         islet_obj.name = ISLET_MESH_NAME
         for c in list(islet_obj.users_collection):
@@ -624,7 +643,9 @@ def _select_and_load_biome(context, biome_key):
 class IB_OT_BiomeSelect(bpy.types.Operator):
     bl_idname = "ib_studio.biome_select"
     bl_label = "Select Biome"
-    bl_description = "1-click switch to Ocean (S1), Red Canyon (S2), or Guiana Amazon (S3) in Blender & WebGL2"
+    bl_description = (
+        "1-click switch to Ocean (S1), Red Canyon (S2), or Guiana Amazon (S3) in Blender & WebGL2"
+    )
 
     biome_key: StringProperty(name="Biome Key", default="ocean")
 
@@ -648,7 +669,9 @@ class IB_OT_BiomeLoad(bpy.types.Operator):
 class IB_OT_BiomeReset(bpy.types.Operator):
     bl_idname = "ib_studio.biome_reset"
     bl_label = "Reset Biome"
-    bl_description = "Reset active biome to canonical JSON defaults (restores canonical Sun & pre-baked shadows)"
+    bl_description = (
+        "Reset active biome to canonical JSON defaults (restores canonical Sun & pre-baked shadows)"
+    )
 
     def execute(self, context):
         scene = context.scene
@@ -676,7 +699,7 @@ class IB_OT_BiomePush(bpy.types.Operator):
         from . import get_client
 
         client = get_client()
-        if not client.is_connected():
+        if client is None or not client.is_connected():
             self.report({"WARNING"}, "Not connected to Studio Bridge")
             return {"CANCELLED"}
         push_biome_patch_live(context.scene, client, force=True, include_sector=False)
@@ -692,9 +715,9 @@ class IB_OT_BiomeSave(bpy.types.Operator):
     def execute(self, context):
         root = _get_repo_root(context)
         key = context.scene.ib_biome_key
-        path = os.path.join(root, BIOME_DIR_REL, f"{key}.json")
-        if not os.path.isfile(path):
-            self.report({"WARNING"}, f"Biome file not found: {path}")
+        path = resolve_confined_biome_json(root, key)
+        if path is None or not os.path.isfile(path):
+            self.report({"WARNING"}, f"Invalid or missing biome file: {key}")
             return {"CANCELLED"}
         with open(path, encoding="utf-8") as fh:
             doc = json.load(fh)
@@ -780,6 +803,9 @@ class IB_OT_BiomeBakePano(bpy.types.Operator):
             self.report({"WARNING"}, f"Missing baker script: {script}")
             return {"CANCELLED"}
         key = context.scene.ib_biome_key
+        if resolve_confined_biome_json(root, key) is None:
+            self.report({"WARNING"}, f"Invalid biome key: {key}")
+            return {"CANCELLED"}
         blender_bin = getattr(bpy.app, "binary_path", "") or sys.executable
         res = subprocess.run(
             [
@@ -917,13 +943,21 @@ def register_props():
     bpy.types.Scene.ib_biome_status = StringProperty(name="Biome Status", default="")
     bpy.types.Scene.ib_biome_cloud_mode = EnumProperty(
         name="Clouds",
-        items=[("0", "Legacy 2D", "Procedural 2D"), ("1", "Pano 2.5D", "360° Pano"), ("2", "Ultra", "Pano + Cirrus")],
+        items=[
+            ("0", "Legacy 2D", "Procedural 2D"),
+            ("1", "Pano 2.5D", "360° Pano"),
+            ("2", "Ultra", "Pano + Cirrus"),
+        ],
         default="2",
         update=_on_display_prop_changed,
     )
     bpy.types.Scene.ib_biome_shadow_mode = EnumProperty(
         name="Shadows",
-        items=[("0", "Off", "Static Shadows Off"), ("1", "On (PCF)", "Static Shadows PCF"), ("2", "Debug", "Shadow Mask")],
+        items=[
+            ("0", "Off", "Static Shadows Off"),
+            ("1", "On (PCF)", "Static Shadows PCF"),
+            ("2", "Debug", "Shadow Mask"),
+        ],
         default="1",
         update=_on_display_prop_changed,
     )
@@ -931,16 +965,40 @@ def register_props():
         name="Shadow Contrast", min=0.0, max=1.0, default=0.72, update=_on_display_prop_changed
     )
     bpy.types.Scene.ib_biome_fog_color = FloatVectorProperty(
-        name="Fog", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.596, 0.651, 0.745), update=_on_biome_prop_changed
+        name="Fog",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.596, 0.651, 0.745),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_sun_color = FloatVectorProperty(
-        name="Sun", subtype="COLOR", size=3, min=0.0, max=1.0, default=(1.0, 0.812, 0.58), update=_on_biome_prop_changed
+        name="Sun",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(1.0, 0.812, 0.58),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_hemi_sky = FloatVectorProperty(
-        name="Hemi Sky", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.545, 0.714, 0.878), update=_on_biome_prop_changed
+        name="Hemi Sky",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.545, 0.714, 0.878),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_hemi_ground = FloatVectorProperty(
-        name="Hemi Ground", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.133, 0.227, 0.306), update=_on_biome_prop_changed
+        name="Hemi Ground",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.133, 0.227, 0.306),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_sun_intensity = FloatProperty(
         name="Sun Intensity", min=0.0, max=10.0, default=2.4, update=_on_biome_prop_changed
@@ -955,13 +1013,31 @@ def register_props():
         name="Fog Far", min=30.0, max=900.0, default=315.0, update=_on_biome_prop_changed
     )
     bpy.types.Scene.ib_biome_sky_zenith = FloatVectorProperty(
-        name="Sky Zenith", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.008, 0.085, 0.38), update=_on_biome_prop_changed
+        name="Sky Zenith",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.008, 0.085, 0.38),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_sky_mid = FloatVectorProperty(
-        name="Sky Mid", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.035, 0.24, 0.64), update=_on_biome_prop_changed
+        name="Sky Mid",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.035, 0.24, 0.64),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_sky_horizon = FloatVectorProperty(
-        name="Sky Horizon", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.24, 0.5, 0.74), update=_on_biome_prop_changed
+        name="Sky Horizon",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.24, 0.5, 0.74),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_mie_scale = FloatProperty(
         name="Mie Scale", min=0.0, max=3.0, default=0.2, update=_on_biome_prop_changed
@@ -973,7 +1049,13 @@ def register_props():
         name="Cloud Alt", min=20.0, max=350.0, default=95.0, update=_on_biome_prop_changed
     )
     bpy.types.Scene.ib_biome_water_color = FloatVectorProperty(
-        name="Water Base", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.129, 0.294, 0.4), update=_on_biome_prop_changed
+        name="Water Base",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.129, 0.294, 0.4),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_river_mix = FloatProperty(
         name="River Mix", min=0.0, max=1.0, default=0.0, update=_on_biome_prop_changed
@@ -991,16 +1073,34 @@ def register_props():
         name="Mist Density", min=0.0, max=1.0, default=0.0, update=_on_biome_prop_changed
     )
     bpy.types.Scene.ib_biome_mist_color = FloatVectorProperty(
-        name="Mist Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.831, 0.902, 0.847), update=_on_biome_prop_changed
+        name="Mist Color",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.831, 0.902, 0.847),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_river_half_width = FloatProperty(
         name="River Half-Width (m)", min=4.0, max=60.0, default=18.0
     )
     bpy.types.Scene.ib_biome_pbr_rock = FloatVectorProperty(
-        name="PBR Rock", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.604, 0.643, 0.686), update=_on_biome_prop_changed
+        name="PBR Rock",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.604, 0.643, 0.686),
+        update=_on_biome_prop_changed,
     )
     bpy.types.Scene.ib_biome_pbr_cliff = FloatVectorProperty(
-        name="PBR Cliff", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.761, 0.431, 0.259), update=_on_biome_prop_changed
+        name="PBR Cliff",
+        subtype="COLOR",
+        size=3,
+        min=0.0,
+        max=1.0,
+        default=(0.761, 0.431, 0.259),
+        update=_on_biome_prop_changed,
     )
 
 

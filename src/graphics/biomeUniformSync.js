@@ -97,6 +97,18 @@ const WAT_V3 = parsePaths(
 let activeLutTex = null;
 let activeLutKey = '';
 
+function fnv1aStr(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+function fnv1aBytes(u8) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < u8.length; i++) h = Math.imul(h ^ u8[i], 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
 /** Uploads or clears the GPU R8 Land+Water LUT DataTexture and syncs `waterSurface.js`. */
 export function syncLandWaterLutUniform(lutSpec) {
   if (!lutSpec || (!lutSpec.dataBase64 && !(lutSpec.data instanceof Uint8Array))) {
@@ -105,7 +117,11 @@ export function syncLandWaterLutUniform(lutSpec) {
     setActiveLandWaterLut(null);
     return false;
   }
-  const key = `${lutSpec.width}x${lutSpec.height}:${lutSpec.minX}:${lutSpec.minZ}:${typeof lutSpec.dataBase64 === 'string' ? lutSpec.dataBase64.slice(0, 20) + lutSpec.dataBase64.length : 'r'}`;
+  const hashPart =
+    typeof lutSpec.dataBase64 === 'string'
+      ? `b:${lutSpec.dataBase64.length}:${fnv1aStr(lutSpec.dataBase64)}`
+      : `u:${lutSpec.data.length}:${fnv1aBytes(lutSpec.data)}`;
+  const key = `${lutSpec.width}x${lutSpec.height}:${lutSpec.minX}:${lutSpec.maxX}:${lutSpec.minZ}:${lutSpec.spanZ}:${hashPart}`;
   if (key === activeLutKey && activeLutTex) return true;
   const dec = decodeLandWaterLut(lutSpec);
   if (!dec) return false;
@@ -250,15 +266,33 @@ export function syncBiomeSunDirection(sunDirTuple, sunLight, skyUniforms, oceanU
 
 const SURFACE_MAT_SLOTS = Object.freeze({
   rock: Object.freeze(['reliefRockMat', 'reliefRockDarkMat']),
+  armor: Object.freeze(['reliefArmorMat']),
   canyonCliff: Object.freeze(['canyonRockMat', 'canyonButteMat', 'canyonBoulderMat', 'canyonCliffMat']),
   canyonMesa: Object.freeze(['canyonMesaMat']),
   oilRig: Object.freeze(['oilRigMat', 'radarBastionMat']),
   canyonBridge: Object.freeze(['canyonBridgeMat', 'goliathArmorMat']),
   darkDeck: Object.freeze(['darkDeckMat', 'goliathDeckMat']),
   yellowModule: Object.freeze(['yellowModuleMat', 'canyonBridgeYellowMat', 'goliathYellowMat']),
+  foamCollar: Object.freeze(['foamCollarMat']),
+  riverFoam: Object.freeze(['riverFoamMat']),
   jungleCanopyDeep: Object.freeze(['jungleCanopyDeepMat']),
   jungleCanopyMid: Object.freeze(['jungleCanopyMidMat']),
+  jungleCanopySun: Object.freeze(['jungleCanopySunMat']),
+  jungleEarth: Object.freeze(['jungleEarthMat', 'isletEarthMat']),
+  jungleGrass: Object.freeze(['jungleGrassMat', 'isletGrassMat']),
 });
+
+function applyMaterialHex(m, hex) {
+  if (m?.color?.setHex) {
+    m.color.setHex(hex);
+    return 1;
+  }
+  if (m?.uniforms?.uFoamColor?.value?.setHex) {
+    m.uniforms.uFoamColor.value.setHex(hex);
+    return 1;
+  }
+  return 0;
+}
 
 /** Applies hex color overrides from `biomeSpec.surfacePalette` to matching scene materials. */
 export function applySurfacePaletteOverrides(materials, surfacePalette) {
@@ -268,14 +302,10 @@ export function applySurfacePaletteOverrides(materials, surfacePalette) {
     if (!Number.isInteger(hex)) continue;
     const slots = SURFACE_MAT_SLOTS[k];
     if (slots) {
-      for (let i = 0; i < slots.length; i++) {
-        const m = materials[slots[i]];
-        if (m?.color?.setHex) (m.color.setHex(hex), (n += 1));
-      }
+      for (let i = 0; i < slots.length; i++) n += applyMaterialHex(materials[slots[i]], hex);
       continue;
     }
-    const m = materials[k];
-    if (m?.color?.setHex) (m.color.setHex(hex), (n += 1));
+    n += applyMaterialHex(materials[k], hex);
   }
   return n;
 }

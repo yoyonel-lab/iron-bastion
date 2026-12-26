@@ -144,17 +144,24 @@ export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
   return out;
 }
 
+const BASE64_LUT_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
 function decodeBase64Bytes(b64) {
+  if (typeof b64 !== 'string' || !b64.length || b64.length % 4 !== 0 || !BASE64_LUT_RE.test(b64)) return null;
   const NodeBuf = globalThis.Buffer;
   if (NodeBuf) {
     const b = NodeBuf.from(b64, 'base64');
     return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
   }
   if (typeof atob !== 'function') return null;
-  const s = atob(b64);
-  const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
-  return out;
+  try {
+    const s = atob(b64);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 /** Decodes an R8 Land+Water LUT descriptor (`Uint8Array` or base64) into a normalized runtime LUT. */

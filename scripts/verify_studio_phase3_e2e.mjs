@@ -528,7 +528,12 @@ async function main() {
   const httpPort = await getFreePort();
   const wsPort = await getFreePort();
   const token = crypto.randomBytes(12).toString('hex');
-  const bridge = createStudioBridgeServer({ host: '127.0.0.1', port: wsPort, token, repoRoot: REPO_ROOT });
+  const bridge = createStudioBridgeServer({
+    host: '127.0.0.1',
+    port: wsPort,
+    sessionToken: token,
+    repoRoot: REPO_ROOT,
+  });
   const srv = startStaticServer(httpPort, REPO_ROOT);
   let blenderProc = null;
   let session = null;

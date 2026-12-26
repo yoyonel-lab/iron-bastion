@@ -11,9 +11,12 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 
 import bpy
+
+BIOME_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
 
 
 def parse_args():
@@ -230,16 +233,22 @@ def _render_cloud_pano_image(biome_doc, out_png_path):
     img.pixels.foreach_set(pixels)
     img.filepath_raw = out_png_path
     img.file_format = "PNG"
-    img.save()
+    try:
+        img.save()
+    finally:
+        bpy.data.images.remove(img)
 
 
 def main():
     """Render 360° equirectangular horizon & dual-band cloud PNGs for the requested biome."""
     args = parse_args()
-    root = os.path.abspath(args.root)
-    biome_json = os.path.join(root, "assets", "studio", "biomes", f"{args.biome}.json")
-    if not os.path.isfile(biome_json):
-        raise SystemExit(f"Missing biome JSON: {biome_json}")
+    if not BIOME_KEY_RE.match(args.biome):
+        raise SystemExit(f"Invalid biome key: {args.biome}")
+    root = os.path.realpath(args.root)
+    biomes_dir = os.path.realpath(os.path.join(root, "assets", "studio", "biomes"))
+    biome_json = os.path.realpath(os.path.join(biomes_dir, f"{args.biome}.json"))
+    if os.path.dirname(biome_json) != biomes_dir or not os.path.isfile(biome_json):
+        raise SystemExit(f"Missing or confined biome JSON: {args.biome}")
     with open(biome_json, encoding="utf-8") as fh:
         biome_doc = json.load(fh)
 

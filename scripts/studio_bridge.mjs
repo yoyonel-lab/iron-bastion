@@ -502,6 +502,13 @@ export function createStudioBridgeServer({
       client.biomePatchTimes.shift();
     if (client.biomePatchTimes.length >= 60) return { ok: false, error: 'biome_patch_rate_limited' };
     client.biomePatchTimes.push(now);
+    if (msg.payload?.patch?.water?.landWaterLut !== undefined) {
+      if (!client.biomeLutTimes) client.biomeLutTimes = [];
+      while (client.biomeLutTimes.length > 0 && now - client.biomeLutTimes[0] >= 1000)
+        client.biomeLutTimes.shift();
+      if (client.biomeLutTimes.length >= 4) return { ok: false, error: 'biome_lut_rate_limited' };
+      client.biomeLutTimes.push(now);
+    }
     return validateBiomePatchPayload(msg.payload);
   };
 

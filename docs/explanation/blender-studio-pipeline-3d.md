@@ -129,7 +129,7 @@ Sur les planches Tri-Part ci-dessous (`Gauche = Procédural | Centre = GLB Blend
 
 ## 6. Sécurité & Zéro Fuite Production
 
-- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 32 KiB` et URLs confinées), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
+- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 128 KiB`, défaut `128×256 = 32 KiB`, et URLs confinées), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
 - **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
 
 ## Phase 1.6 — Architecture Workbench 1-Clic & Auto-Push `Ctrl+S`

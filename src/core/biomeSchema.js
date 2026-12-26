@@ -116,7 +116,14 @@ function checkWaterAndPalette(d, errs) {
   if (!isObj(d.surfacePalette) || Object.keys(d.surfacePalette).length > 32)
     return void errs.push('surfacePalette');
   for (const [k, v] of Object.entries(d.surfacePalette))
-    if (!/^[a-zA-Z0-9_]{1,40}$/.test(k) || !isHex(v)) errs.push(`surfacePalette.${k}`);
+    if (
+      k === '__proto__' ||
+      k === 'constructor' ||
+      k === 'prototype' ||
+      !/^[a-zA-Z0-9_]{1,40}$/.test(k) ||
+      !isHex(v)
+    )
+      errs.push(`surfacePalette.${k}`);
 }
 
 function normalizeValidatedBiome(d) {

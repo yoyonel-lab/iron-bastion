@@ -548,7 +548,9 @@ export function createEnvironment(
     oceanMat.color.setHex(activeBuiltin.water.baseColor);
     syncBiomeSunDirection(activeBuiltin.lighting.sunDir, sunLight, skyUniforms, oceanUniforms);
     onSunDirChange?.(activeBuiltin.lighting.sunDir || null);
-    applySurfacePaletteOverrides(materials, activeBuiltin.surfacePalette);
+    applySurfacePaletteOverrides(materials, b0.surfacePalette);
+    applySurfacePaletteOverrides(materials, b1.surfacePalette);
+    applySurfacePaletteOverrides(materials, b2.surfacePalette);
   }
 
   function applyBiomeUniformsAndLighting(canyonMix, jungleMix, plateauY, regChanged, customSpec) {
@@ -574,7 +576,14 @@ export function createEnvironment(
       onPmremBake?.(activeEnvRT?.texture, targetPmremBiome);
     }
     const effC = customSpec ? customSpec.water.riverMix : canyonMix;
-    const effJ = customSpec ? (customSpec.water.landWater.mode === 'analytical_river' ? 1 : 0) : jungleMix;
+    const effJ = customSpec
+      ? customSpec.key === 'amazon' ||
+        customSpec.parallax?.enabled ||
+        customSpec.backdrop?.stripIndex === 2 ||
+        customSpec.water.landWater.mode === 'analytical_river'
+        ? 1
+        : 0
+      : jungleMix;
     skyUniforms.uBiomeMix.value = oceanUniforms.uBiomeMix.value = effC;
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = effJ;
     syncAllBiomeShaderUniforms(skyUniforms, b0, b1, b2, canyonMix, jungleMix, customSpec);
