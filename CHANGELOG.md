@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.48.0] - 2026-12-26
+
+### Features
+
+- **studio**: Phase 5 — FX & Post-FX Studio live sync, 1-click launcher & VFX Sandbox (#231) (#272) (`defcb8d`)
 ## [0.47.0] - 2026-12-26
 
 ### Features
