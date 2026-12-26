@@ -28,7 +28,7 @@ const STAT_0 =
     ' '
   );
 const S_0 =
-  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex'.split(
+  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY prevPlateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex'.split(
     ' '
   );
 const S_F =

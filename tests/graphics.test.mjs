@@ -1303,8 +1303,8 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assert.equal(mats.jungleFoliageCardMat.userData.giManaged, true);
   assert.equal(mats.jungleFoliageCardMat.userData.giPreferVertex, true);
   assert.equal(BIOME_PARALLAX_SPECS[3].backWallHeight, 52.0);
-  assert.equal(curtains.material.customProgramCacheKey(), 'biome-parallax-impostors-v4');
-  assert.equal(curtains.backWallMesh.material.customProgramCacheKey(), 'biome-parallax-backwall-v1');
+  assert.equal(curtains.material.customProgramCacheKey(), 'biome-parallax-impostors-v5');
+  assert.equal(curtains.backWallMesh.material.customProgramCacheKey(), 'biome-parallax-backwall-v2');
   bindParallaxAtlas(3, null);
   assert.equal(curtains.update(0, 1, 14, 1), false);
   clearParallaxAtlas();
@@ -1326,8 +1326,8 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   };
   wild.material.onBeforeCompile(wShader);
   assert.ok(wShader.vertexShader.includes('aWingData') && wShader.fragmentShader.includes('vWildIridesce'));
-  assert.equal(wild.material.customProgramCacheKey(), 's3-jungle-wildlife-v1');
-  assert.equal(wild.motes.material.customProgramCacheKey(), 's3-jungle-motes-v1');
+  assert.equal(wild.material.customProgramCacheKey(), 's3-jungle-wildlife-v2');
+  assert.equal(wild.motes.material.customProgramCacheKey(), 's3-jungle-motes-v2');
   wild.dispose();
 });
 

@@ -172,6 +172,8 @@
  * @property {number} [worldScrollZ]
  * @property {number} [worldSpeed]
  * @property {number} [plateauY]
+ * @property {number} [prevPlateauY]
+ * @property {import('./altitudeContract.js').AltitudeFrame} [altitudeFrame]
  * @property {number} [biomeMix]
  * @property {number} [jungleMix]
  * @property {boolean} [userPaused]

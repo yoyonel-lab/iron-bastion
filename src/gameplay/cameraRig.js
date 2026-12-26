@@ -93,6 +93,7 @@ export function createCameraRig(cfg) {
   const cameraDirector = createCameraDirector({ state, kin, getActiveBoss });
   function savePrevState() {
     state.prevWorldScrollZ = state.worldScrollZ;
+    state.prevPlateauY = state.plateauY || 0;
     const b = getActiveBoss();
     if (b?.root) b.prevRootZ = b.currRootZ ?? b.root.position.z;
     const bd = getBossBackdrop();

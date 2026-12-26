@@ -1,5 +1,6 @@
 // @ts-check
 import { FIXED_DT, lerp } from '../core/math.js';
+import { createAltitudeFrame, syncAltitudeFrame } from '../core/altitudeContract.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { getSessionCaps } from '../core/sessionFsm.js';
 import { MS_PER_SEC } from '../core/time.js';
@@ -135,9 +136,31 @@ export function createGameLoop(cfg) {
     lastSubCpuMs: 0,
   };
   const frameParams = { effAlpha: 1.0, effShaderTime: 0, effRenderDt: FIXED_DT, effNowMs: 0 };
+  const altitudeFrame = createAltitudeFrame();
+  if (state && typeof state === 'object') state.altitudeFrame = altitudeFrame;
+  const resolveActiveScenery = () =>
+    extraSceneryLists?.[state.level]?.length
+      ? extraSceneryLists[state.level]
+      : state.level === 3 && jungleSceneryList?.length
+        ? jungleSceneryList
+        : state.level === 2 && canyonSceneryList?.length
+          ? canyonSceneryList
+          : sceneryList;
   /** @type {Record<string, any>} */
   const interpArgs = Object.assign(
-    { alpha: 1.0, liveTime: 0, state, kin, arwing, boss, canyonBoss, boaBoss, camera, renderCamera: camera },
+    {
+      alpha: 1.0,
+      liveTime: 0,
+      state,
+      altitudeFrame,
+      kin,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      camera,
+      renderCamera: camera,
+    },
     {
       orbitControls,
       sceneryList,
@@ -157,15 +180,33 @@ export function createGameLoop(cfg) {
       updateGRingAnimations: cfg.updateGRingAnimations ?? defaultUpdateGRingAnimations,
     }
   );
-  const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
-  const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx, matrixFrameId: 0 };
-  const contactAoArgs = { arwing, arenas, state, shadowsEnabled: false };
+  const waterVfxArgs = { dt: FIXED_DT, state, altitudeFrame, arwing, arenas, renderScrollZ: 0 };
+  const waterPenArgs = {
+    dt: FIXED_DT,
+    state,
+    altitudeFrame,
+    arwing,
+    arenas,
+    renderScrollZ: 0,
+    waterVfx,
+    matrixFrameId: 0,
+  };
+  const contactAoArgs = { arwing, arenas, state, altitudeFrame, shadowsEnabled: false };
   /** @type {Record<string, any>} */
-  const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0, dtSec: 0, forceBake: false };
-  const precomputedGiArgs = { state, alpha: 1.0 };
+  const staticShadowArgs = {
+    state,
+    altitudeFrame,
+    boss,
+    canyonBoss,
+    boaBoss,
+    alpha: 1.0,
+    dtSec: 0,
+    forceBake: false,
+  };
+  const precomputedGiArgs = { state, altitudeFrame, alpha: 1.0 };
   /** @type {Record<string, any>} */
   const waterReflArgs = Object.assign(
-    { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight },
+    { camera, state, altitudeFrame, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight },
     { matrixFrameId: 0, forceRender: false, forceFull: false }
   );
   /** @type {Record<string, any>} */
@@ -174,7 +215,6 @@ export function createGameLoop(cfg) {
     scrollZ: 0,
     biomeMix: 0,
     jungleMix: 0,
-    plateauY: 0,
     camera: null,
     sunDiscScale: 1.0,
   };
@@ -225,6 +265,7 @@ export function createGameLoop(cfg) {
 
   function stepFixedVisualsForTick() {
     const t = state.simTime || 0;
+    syncAltitudeFrame(altitudeFrame, state, resolveActiveScenery(), 1.0);
     advanceWaterSwellTime(FIXED_DT, settings);
     applyInterp(1.0, t, postfx.getCamera?.() || camera, FIXED_DT);
     updateWaterAndFlare(FIXED_DT, state.worldScrollZ || 0, state.biomeMix || 0, state.jungleMix || 0, false);
@@ -306,7 +347,6 @@ export function createGameLoop(cfg) {
       cloudArgs.scrollZ = renderScrollZ;
       cloudArgs.biomeMix = biomeMix;
       cloudArgs.jungleMix = jungleMix;
-      cloudArgs.plateauY = state.plateauY || 0;
       cloudArgs.camera = activeCamera;
       cloudArgs.sunDiscScale = skyUniforms?.uSunDiscScale?.value ?? 1.0;
       volumetricClouds.update(cloudArgs);
@@ -344,11 +384,12 @@ export function createGameLoop(cfg) {
     frameParams.effNowMs = fixed ? t * MS_PER_SEC : nowMs;
     const { effAlpha, effShaderTime, effRenderDt, effNowMs } = frameParams;
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, effAlpha);
+    syncAltitudeFrame(altitudeFrame, state, resolveActiveScenery(), effAlpha);
     const [biomeMix, jungleMix] = [state.biomeMix || 0, state.jungleMix || 0];
     advanceWaterSwellTime(effRenderDt, settings);
     skyUniforms.uTime.value = oceanUniforms.uTime.value = effShaderTime;
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
-    updateBiome(biomeMix, jungleMix, state.plateauY || 0, state.fsm?.activePhase || 1);
+    updateBiome(biomeMix, jungleMix, altitudeFrame, state.fsm?.activePhase || 1);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;

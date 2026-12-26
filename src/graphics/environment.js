@@ -294,7 +294,7 @@ function bakePmremEnvironment(
  *   vistaRings: Array<THREE.Mesh | null>,
  *   parallaxCurtains: { update: (...args: any[]) => boolean, dispose: () => void },
  *   jungleWildlife: { update: (...args: any[]) => boolean, dispose: () => void },
- *   updateBiome: (canyonMix: number, jungleMix?: number, plateauY?: number, activePhase?: number) => void,
+ *   updateBiome: (canyonMix: number, jungleMix?: number, altitudeOrY?: import('../core/altitudeContract.js').AltitudeFrame | number, activePhase?: number) => void,
  *   hydrateHorizonStrips: (strip?: number, part?: string) => boolean,
  *   getActivePmremBiome: () => number,
  *   disposePmrem: () => void,
@@ -377,8 +377,8 @@ export function createEnvironment(
     { onLoaded: onAssetHydrated, label: 'parallax' }
   );
   const parallaxCurtains = {
-    update(canyonMix = 0, jungleMix = 0, plateauY = 0, activePhase = 1, fog = null) {
-      return parallaxLazy.update(jungleMix > 0.01, canyonMix, jungleMix, plateauY, activePhase, fog);
+    update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, activePhase = 1, fog = null) {
+      return parallaxLazy.update(jungleMix > 0.01, canyonMix, jungleMix, altitudeOrY, activePhase, fog);
     },
     dispose: () => parallaxLazy.dispose(),
   };
@@ -388,12 +388,12 @@ export function createEnvironment(
     { onLoaded: onAssetHydrated, label: 'wildlife' }
   );
   const jungleWildlife = {
-    update(jungleMix = 0, plateauY = 0, activePhase = 1) {
+    update(jungleMix = 0, altitudeOrY = 0, activePhase = 1) {
       if (settings?.preset === 'MOBILE') {
         wildlifeLazy.hide();
         return false;
       }
-      return wildlifeLazy.update(jungleMix > 0.001, jungleMix, plateauY, activePhase);
+      return wildlifeLazy.update(jungleMix > 0.001, jungleMix, altitudeOrY, activePhase);
     },
     dispose: () => wildlifeLazy.dispose(),
   };
@@ -401,7 +401,7 @@ export function createEnvironment(
     [1, 2, 3].map((i) => new THREE.Color(BIOME_LIGHTING_PALETTE[i][k]))
   );
 
-  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0, activePhase = 1) {
+  function updateBiome(canyonMix, jungleMix = 0, altitudeOrY = 0, activePhase = 1) {
     if (canyonMix > 0 || jungleMix > 0) hydrateHorizonStrips();
     const targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix);
     if (targetPmremBiome !== activePmremBiome) {
@@ -420,12 +420,12 @@ export function createEnvironment(
     }
     skyUniforms.uBiomeMix.value = oceanUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = oceanUniforms.uJungleMix.value = jungleMix;
-    vistaBackdrop.update(canyonMix, jungleMix, plateauY);
-    syncWaterlineUniforms(plateauY);
-    syncRiverMistUniforms(jungleMix, plateauY);
+    vistaBackdrop.update(canyonMix, jungleMix, altitudeOrY);
+    syncWaterlineUniforms(altitudeOrY);
+    syncRiverMistUniforms(jungleMix, altitudeOrY);
     if (scene.fog) scene.fog.color.copy(fogC[0]).lerp(fogC[1], canyonMix).lerp(fogC[2], jungleMix);
-    parallaxCurtains.update(canyonMix, jungleMix, plateauY, activePhase, scene.fog);
-    jungleWildlife.update(jungleMix, plateauY, activePhase);
+    parallaxCurtains.update(canyonMix, jungleMix, altitudeOrY, activePhase, scene.fog);
+    jungleWildlife.update(jungleMix, altitudeOrY, activePhase);
     syncWaterShaderUniforms(
       oceanUniforms.uTime.value,
       oceanUniforms.uScrollZ.value,

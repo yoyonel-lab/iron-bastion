@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
@@ -396,16 +397,17 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     });
   }
 
-  function stepDebrisSubmerged(arenas, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx) {
+  function stepDebrisSubmerged(arenas, frame, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx) {
     const pool = arenas?.debrisPool;
     let activeOv = 0;
     for (let i = 0; pool && i < pool.activeCount && activeOv < MAX_SUBMERGED_DEBRIS; i++) {
       const m = pool.slots[pool.activeIndices[i]].mesh;
       if (!m?.visible) continue;
+      const dWaterY = frame ? frame.evalFloorYAtZ(m.position.z) : waterY;
       const py = m.position.y;
       if (
-        py > waterY + 0.9 ||
-        py < waterY - MAX_DEBRIS_SUBMERGE_DEPTH_M ||
+        py > dWaterY + 0.9 ||
+        py < dWaterY - MAX_DEBRIS_SUBMERGE_DEPTH_M ||
         m.position.z < -95 ||
         m.position.z > 24
       )
@@ -417,7 +419,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       ov.quaternion.copy(m.quaternion);
       ov.scale.copy(m.scale);
       ov.visible = true;
-      maybeEmitBoil(m, i, waterY, bMix, simDt, waterVfx);
+      maybeEmitBoil(m, i, dWaterY, bMix, simDt, waterVfx);
     }
     for (let i = activeOv; i < MAX_SUBMERGED_DEBRIS; i++) debrisOverlays[i].visible = false;
     stats.debrisSubmergedActive = activeOv;
@@ -494,6 +496,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
   function update({
     dt = 0,
     state,
+    altitudeFrame = null,
     arwing,
     arenas = null,
     renderScrollZ = 0,
@@ -509,7 +512,8 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       ? getStateCaps(state.fsm.current)
       : { shipVisible: true, simFrozen: false, ended: false };
     const simDt = caps.simFrozen ? 0 : Math.min(Math.max(dt, 0), 0.05);
-    const waterY = state.plateauY || 0;
+    const frame = resolveAltitudeFrame(altitudeFrame || state);
+    const waterY = frame.renderFloorY;
     const bMix = state.biomeMix || 0;
     const jMix = state.jungleMix || 0;
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);
@@ -539,7 +543,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     const activeRipples = stepRipples(wingRes.sliceCut, renderScrollZ, simDt);
     SHARED_WATER_PENETRATION_UNIFORMS.uWaterRippleEnabled.value =
       settings?.preset !== 'MOBILE' && activeRipples > 0 ? 1.0 : 0.0;
-    stepDebrisSubmerged(arenas, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx);
+    stepDebrisSubmerged(arenas, frame, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx);
     if (oceanMat) oceanMat.stencilWrite = arwingSubMesh.visible || stats.debrisSubmergedActive > 0;
     stats.wingPenetrationL = Number(wingRes.penL.toFixed(2));
     stats.wingPenetrationR = Number(wingRes.penR.toFixed(2));

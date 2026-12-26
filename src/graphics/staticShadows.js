@@ -8,8 +8,9 @@
 
 import * as THREE from 'three';
 import { estimateRenderTargetBytes } from './vramEstimate.js';
-import { SUN_DIR, clamp } from '../core/math.js';
+import { SUN_DIR, clamp, lerp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
+import { createAltitudeFrame, resolveAltitudeFrame, syncAltitudeFrame } from '../core/altitudeContract.js';
 import { createBossShadowPass } from './bossShadows.js';
 import { createWaterSoftShadowManager } from './waterSoftShadows.js';
 import {
@@ -68,11 +69,17 @@ export {
 } from './staticShadowGeometry.js';
 
 const S3_PLATEAU_Y = CORRIDOR_BOUNDS.plateauY;
-const S3_PLATEAU_MID_Y = S3_PLATEAU_Y * 0.5;
 const MIN_SUN_ELEVATION_DEG = 8;
 const MAX_SUN_ELEVATION_DEG = 70;
 const WATERFALL_EDGE_BAND_M = 2.2;
 const U = SHARED_STATIC_SHADOW_UNIFORMS;
+const _localAltFrame = /* @__PURE__ */ createAltitudeFrame();
+const readSlotAxis = (slot, axis, alpha) =>
+  !slot
+    ? 0
+    : slot.prevPos && slot.currPos
+      ? lerp(slot.prevPos[axis], slot.currPos[axis], alpha)
+      : (slot.currPos?.[axis] ?? slot.mesh?.position?.[axis] ?? 0);
 
 const ZERO_STATS =
   'bakesTotal lastBakeMs lastBakeDrawCalls lastBakeInstances lastBakeTriangles texelU texelV scrollDeltaZ activeLevel activePhase frameDrawCalls frameTriangles frameObjects vramKB bossShadowDrawCalls bossShadowTriangles bossShadowObjects bossShadowMs'.split(
@@ -185,7 +192,7 @@ export function createStaticShadowSystem(
   const clearScene = () => {
     while (shadowScene.children.length) shadowScene.remove(shadowScene.children[shadowScene.children.length - 1]);
   };
-  function executeBake(rec, { periodic, plateauY, arenaSettled, isScrolling, alpha }) {
+  function executeBake(rec, { periodic, floorBounds, plateauY, arenaSettled, isScrolling, alpha }) {
     if (!renderTarget) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     clearScene();
@@ -214,7 +221,7 @@ export function createStaticShadowSystem(
       ? fitCorridorOrthoCamera(
           shadowCamera,
           basis,
-          collectPeriodicTightBounds(rec, plateauY, renderTarget, rec.level)
+          collectPeriodicTightBounds(rec, floorBounds || plateauY, renderTarget, rec.level)
         )
       : fitOrientedArenaOrthoCamera(shadowCamera, basis, collectArenaTightWorldBoxes(rec, plateauY), {
           mapWidth: renderTarget.width,
@@ -310,17 +317,22 @@ export function createStaticShadowSystem(
       : isSafeAnchor(rec.anchorSlot) || !rec.anchorSlotAlt
         ? readSlotZ(rec.anchorSlot, alpha) - bakedAnchorZ
         : readSlotZ(rec.anchorSlotAlt, alpha) - bakedAnchorAltZ;
-  function buildBakeKey(level, rec, isScrolling, arenaSettled, py, fsmState, state, bVis) {
+  function buildBakeKey(level, rec, isScrolling, arenaSettled, frame, fsmState, state, bVis) {
     const cleared = resolveClearedBucket(
       rec.sceneryList,
       isScrolling,
       fsmState,
       Boolean(state?.bossApproachActive)
     );
-    const lowerB = resolveLowerBasinBucket(level, isScrolling, rec.sceneryList);
+    const midFloorY =
+      frame.maxFloorY > frame.minFloorY ? (frame.minFloorY + frame.maxFloorY) * 0.5 : S3_PLATEAU_Y * 0.5;
+    const lowerB = resolveLowerBasinBucket(level, isScrolling, rec.sceneryList, midFloorY);
     const bd = rec.sceneryList?.bossBackdrop;
     const bdReady = bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265) ? 1 : 0;
-    return `${level}:${+isScrolling}:${+arenaSettled}:${py}:${cleared}:${lowerB}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
+    const floorRangeKey = isScrolling
+      ? `${Math.round(frame.minFloorY * 10)}_${Math.round(frame.maxFloorY * 10)}`
+      : `${Math.round(frame.renderFloorY * 10)}`;
+    return `${level}:${+isScrolling}:${+arenaSettled}:${floorRangeKey}:${cleared}:${lowerB}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
   }
   function updateBossOrHeroPass(rec, cfg) {
     const {
@@ -328,7 +340,7 @@ export function createStaticShadowSystem(
       phase,
       bossApproachActive,
       isScrolling,
-      py,
+      frame,
       boss,
       canyonBoss,
       boaBoss,
@@ -354,21 +366,21 @@ export function createStaticShadowSystem(
       boss,
       canyonBoss,
       boaBoss,
-      plateauY: py,
+      plateauY: frame.renderFloorY,
       preserveHeroFocus: canHero || allowFadeOut,
     });
+    const fadeOutPrev = () =>
+      bossPass.fadeOutHeroFocus(
+        readSlotZ(prevHero, alpha),
+        readSlotAxis(prevHero, 'x', alpha),
+        readSlotAxis(prevHero, 'y', alpha)
+      );
     if (bRes.active) return bRes;
-    if (!canHero) return allowFadeOut ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha)) : bRes;
+    if (!canHero) return allowFadeOut ? fadeOutPrev() : bRes;
     const hero = pickHeroFocusTarget(rec, camera, alpha, prevHero);
-    if (!hero)
-      return prevHero && !forceBake
-        ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha))
-        : bossPass.deactivate();
+    if (!hero) return prevHero && !forceBake ? fadeOutPrev() : bossPass.deactivate();
     const spatialFade = computeHeroSpatialFade(hero.currentZ, hero.dist, hero.frustumWeight);
-    if (spatialFade <= 0.005)
-      return prevHero && !forceBake
-        ? bossPass.fadeOutHeroFocus(readSlotZ(prevHero, alpha))
-        : bossPass.deactivate();
+    if (spatialFade <= 0.005) return prevHero && !forceBake ? fadeOutPrev() : bossPass.deactivate();
     return bossPass.updateHeroFocus({
       enabled: true,
       mapSize: activeSpec.bossMapSize,
@@ -376,23 +388,26 @@ export function createStaticShadowSystem(
       heroBatch: hero.heroBatch,
       shadowScene,
       level,
-      plateauY: py,
+      plateauY: Math.min(hero.currentY, frame.minFloorY),
+      currentX: hero.currentX,
+      currentY: hero.currentY,
       currentZ: hero.currentZ,
       bakedKeyTag: `${bakedKey}|${Math.round(tuning.sunElevationDeg * 10)}`,
       spatialFade,
       instant: Boolean(forceBake),
     });
   }
-  function syncWaterSoftShadow(level, phase, rec, state, alpha, dtSec, forceBake) {
+  function syncWaterSoftShadow(level, phase, rec, frame, alpha, dtSec, forceBake) {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const effDtSec =
       dtSec > 0 ? dtSec : lastWaterUpdateMs > 0 ? Math.max(0, (nowMs - lastWaterUpdateMs) / 1000) : 0;
     lastWaterUpdateMs = nowMs;
-    const rawPy = state?.plateauY || 0;
+    const rawPy = frame.renderFloorY;
     const dropEdge = WATERFALL_EDGE_BAND_M;
+    const topY = frame.upperFloorY > 0.1 ? frame.upperFloorY : S3_PLATEAU_Y;
     const waterWeight =
-      level === 3 && rawPy > 0.05 && rawPy < S3_PLATEAU_Y - 0.05
-        ? Math.max(1 - clamp(rawPy / dropEdge, 0, 1), clamp((rawPy - (S3_PLATEAU_Y - dropEdge)) / dropEdge, 0, 1))
+      level === 3 && rawPy > 0.05 && rawPy < topY - 0.05
+        ? Math.max(1 - clamp(rawPy / dropEdge, 0, 1), clamp((rawPy - (topY - dropEdge)) / dropEdge, 0, 1))
         : 1;
     const allowed =
       !urlWaterSoftOff &&
@@ -409,6 +424,7 @@ export function createStaticShadowSystem(
   }
   function update({
     state,
+    altitudeFrame = null,
     boss = null,
     canyonBoss = null,
     boaBoss = null,
@@ -439,25 +455,35 @@ export function createStaticShadowSystem(
     U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1);
     const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
     const arenaSettled = phase === 2 && !state?.bossApproachActive && fsmState !== 'BOSS_REVEAL';
-    const py = (state?.plateauY || 0) >= S3_PLATEAU_MID_Y ? S3_PLATEAU_Y : 0;
+    const frame =
+      altitudeFrame || state?.altitudeFrame
+        ? resolveAltitudeFrame(altitudeFrame || state, alpha)
+        : syncAltitudeFrame(_localAltFrame, state, rec.sceneryList, alpha);
     const bVis =
       level === 1 ? boss?.root?.visible : level === 2 ? canyonBoss?.root?.visible : boaBoss?.root?.visible;
-    const key = buildBakeKey(level, rec, isScrolling, arenaSettled, py, fsmState, state, bVis);
+    const key = buildBakeKey(level, rec, isScrolling, arenaSettled, frame, fsmState, state, bVis);
     let bakedNow = false;
     if (key !== bakedKey) {
-      executeBake(rec, { periodic: isScrolling, plateauY: py, arenaSettled, isScrolling, alpha });
+      executeBake(rec, {
+        periodic: isScrolling,
+        floorBounds: frame,
+        plateauY: frame.renderFloorY,
+        arenaSettled,
+        isScrolling,
+        alpha,
+      });
       bakedKey = key;
       bakedNow = true;
     }
     U.uStaticShadowParams.value.y = bakedPeriodic ? 1 : 0;
     U.uStaticShadowScrollZ.value = stats.scrollDeltaZ = computeScrollDeltaZ(rec, alpha);
-    syncWaterSoftShadow(level, phase, rec, state, alpha, dtSec, forceBake);
+    syncWaterSoftShadow(level, phase, rec, frame, alpha, dtSec, forceBake);
     const bRes = updateBossOrHeroPass(rec, {
       level,
       phase,
       bossApproachActive: Boolean(state?.bossApproachActive),
       isScrolling,
-      py,
+      frame,
       boss,
       canyonBoss,
       boaBoss,

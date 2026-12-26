@@ -21,7 +21,7 @@ const MAX_SPEED_MUL = 4;
 const WATERFALL_PRESET_Z = -340;
 
 const SNAP_STATE_KEYS = (
-  'level simTime phaseTimer worldScrollZ prevWorldScrollZ worldSpeed plateauY ' +
+  'level simTime phaseTimer worldScrollZ prevWorldScrollZ worldSpeed plateauY prevPlateauY ' +
   'biomeMix jungleMix bossRevealT bossApproachTargetScrollZ bossRevealStartScrollZ timeScale'
 ).split(' ');
 const SNAP_FSM_KEYS = ['current', 'prev', 'stateTime', 'activePhase'];

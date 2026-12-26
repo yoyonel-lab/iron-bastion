@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import {
@@ -353,7 +354,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     return out.multiplyScalar(ARWING_SCALE).applyQuaternion(_qShip).add(arwing.shipRoot.position);
   }
 
-  function maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx) {
+  function maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx, entityWaterY) {
     if (ctx.simDt <= 0 || intensity <= 0.22 || p.z <= -125 || ctx.sprayEmitted >= ctx.sprayCap) return;
     enemySprayAccum += spec.spray * intensity * ctx.simDt;
     if (enemySprayAccum < 1) return;
@@ -363,7 +364,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     const mSc = clamp(halfSpan * 0.48, 0.65, 1.65);
     spawnMistPuff({
       x: p.x + side * (halfSpan * 0.68 + nextRand() * 0.45),
-      y: ctx.waterY + 0.16 + nextRand() * 0.22,
+      y: entityWaterY + 0.16 + nextRand() * 0.22,
       z: p.z + halfSpan * 0.55 + nextRand() * 1.4,
       vx: side * (3.2 + nextRand() * 4.0) * (0.7 + intensity * 0.4),
       vy: (1.6 + nextRand() * 1.8) * (0.55 + intensity * 0.5),
@@ -384,7 +385,8 @@ export function createWaterVfx(scene, textures, settings = null) {
     if (!spec) return;
     const p = e.mesh.position;
     if (p.z < -195 || p.z > 20) return;
-    const alt = Math.max(0, p.y - ctx.waterY);
+    const entityWaterY = ctx.altitudeFrame ? ctx.altitudeFrame.evalFloorYAtZ(p.z) : ctx.waterY;
+    const alt = Math.max(0, p.y - entityWaterY);
     const prox = spec.surface ? clamp((3.2 - alt) / 2.2, 0, 1) : alt >= 6.5 ? 0 : smoothProx(alt, 6.5, 1.4) * 0.88;
     if (prox <= 0.03) return;
     const zW = p.z - ctx.renderScrollZ;
@@ -396,7 +398,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     const halfSpan = spec.halfSpan * sc;
     const vx = e.prevPos && e.currPos ? (e.currPos.x - e.prevPos.x) * 60 : 0;
     _yawQuat.setFromAxisAngle(_upAxis, clamp(-Math.atan2(vx, ctx.relSpeedZ), -0.42, 0.42));
-    _dummyMat.compose(_posVec.set(p.x, ctx.waterY, p.z), _yawQuat, _scaleVec.set(1, 1, 1));
+    _dummyMat.compose(_posVec.set(p.x, entityWaterY, p.z), _yawQuat, _scaleVec.set(1, 1, 1));
     enemyWake.inst.setMatrixAt(ctx.count, _dummyMat);
     const off = ctx.count * 4;
     enemyWake.arr[off] = intensity;
@@ -404,10 +406,10 @@ export function createWaterVfx(scene, textures, settings = null) {
     enemyWake.arr[off + 2] = spec.length * (0.82 + 0.18 * sc);
     enemyWake.arr[off + 3] = ctx.biomeMix;
     ctx.count++;
-    maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx);
+    maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx, entityWaterY);
   }
 
-  function stepEnemyWakes(arenas, state, waterY, forwardSpeed, renderScrollZ, simDt) {
+  function stepEnemyWakes(arenas, state, frame, waterY, forwardSpeed, renderScrollZ, simDt) {
     const pools = arenas?.enemyPoolList;
     if (!pools?.length) {
       stats.enemyWakeActive = 0;
@@ -417,6 +419,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     ctx.count = ctx.sprayEmitted = 0;
     ctx.sprayCap = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE' ? 1 : 2;
     ctx.waterY = waterY;
+    ctx.altitudeFrame = frame;
     ctx.relSpeedZ = Math.max(18, forwardSpeed > 4 ? forwardSpeed - 34 : 32);
     ctx.renderScrollZ = renderScrollZ;
     ctx.level = state.level || 1;
@@ -437,7 +440,7 @@ export function createWaterVfx(scene, textures, settings = null) {
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const r2 = (v) => Math.round(v * 100) / 100;
 
-  function update({ dt = 0, state, arwing, arenas = null, renderScrollZ = 0 }) {
+  function update({ dt = 0, state, altitudeFrame = null, arwing, arenas = null, renderScrollZ = 0 }) {
     if (!state || !arwing?.shipRoot) return;
     const caps = state.fsm
       ? getStateCaps(state.fsm.current)
@@ -447,7 +450,8 @@ export function createWaterVfx(scene, textures, settings = null) {
       reset();
     lastLevel = level;
     lastScrollZ = renderScrollZ;
-    const waterY = state.plateauY || 0;
+    const frame = resolveAltitudeFrame(altitudeFrame || state);
+    const waterY = frame.renderFloorY;
     const simDt = caps.simFrozen ? 0 : Math.min(Math.max(dt, 0), 0.05);
     const activeOk = Boolean(caps.shipVisible && !caps.ended && arwing.shipRoot.visible);
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);
@@ -490,7 +494,7 @@ export function createWaterVfx(scene, textures, settings = null) {
       emitAccumL = emitWingSpray(-1, _tipL, intL, waterY, forwardSpeed, speedProf, bMix, simDt);
       emitAccumR = emitWingSpray(1, _tipR, intR, waterY, forwardSpeed, speedProf, bMix, simDt);
     }
-    stepEnemyWakes(arenas, state, waterY, forwardSpeed, renderScrollZ, simDt);
+    stepEnemyWakes(arenas, state, frame, waterY, forwardSpeed, renderScrollZ, simDt);
     stepSplashPool(simDt, renderScrollZ);
     stepMistPool(simDt, waterY);
 

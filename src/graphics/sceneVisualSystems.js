@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
+import { resolveRenderFloorY } from '../core/altitudeContract.js';
 import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
@@ -156,10 +157,24 @@ export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) s.mesh.rotation.x = s.mesh.rotation.z = 0;
 }
 
+function updateGorgeBackdropVisuals(gorge, bd) {
+  if (!gorge) return;
+  gorge.visible = true;
+  const p = bd?.visible ? clamp((bd.position.z + 436) / 288, 0, 1) : 0;
+  const s = p * p * (3 - 2 * p);
+  const gz = lerp(-252, -148, s);
+  const gs = lerp(1.32, 1.0, s);
+  if (gorge.position.z === gz && gorge.scale.x === gs) return;
+  gorge.position.set(0, 0, gz);
+  gorge.scale.set(gs, gs, 1);
+  gorge.updateMatrix();
+  gorge.updateMatrixWorld(true);
+}
+
 /**
  * Interpolates active scenery positions (`prevPos` -> `currPos`), animates visible props and boss backdrops,
  * and synchronizes instanced scenery matrices for the active camera and phase.
- * @param {any[] & { bossBackdrop?: any, syncInstances?: (opts: any) => void }} list
+ * @param {any[] & { bossBackdrop?: any, gorgeBackdrop?: any, syncInstances?: (opts: any) => void }} list
  * @param {number} alpha - Sub-tick interpolation factor in `[0, 1]`.
  * @param {number} t - Live visual clock in s.
  * @param {THREE.Camera} cam
@@ -194,6 +209,7 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
       bd.position.z = lerp(bd.userData.prevZ ?? bd.userData.currZ, bd.userData.currZ, alpha);
     updateWaterfallVisuals(bd.userData, t);
   }
+  updateGorgeBackdropVisuals(list.gorgeBackdrop, bd);
   list.syncInstances?.({ camera: cam, phase, scrolling, thirdCam });
 }
 
@@ -367,7 +383,7 @@ function syncCameraFocal(cam, nextFocal) {
   if (cam.userData) Object.assign(cam.userData, { _appliedFocal: nextFocal, _appliedAspect: cam.aspect });
 }
 
-function syncBossesAndPyro(state, alpha, t, dt, frozen, arenas, boss, canyonBoss, boaBoss) {
+function syncBossesAndPyro(state, renderFloorY, alpha, t, dt, frozen, arenas, boss, canyonBoss, boaBoss) {
   const anc = Boolean(state.bossApproachActive);
   for (const [b, on] of [
     [boss, anc && state.level === 1],
@@ -380,7 +396,7 @@ function syncBossesAndPyro(state, alpha, t, dt, frozen, arenas, boss, canyonBoss
   }
   const rev = !state.debugBossIngressOff && state.fsm?.current === GAME_STATE.BOSS_REVEAL && state.level === 3;
   syncSingleBossIngress(boaBoss, 'boa', rev, state.bossRevealT ?? 1);
-  if (!frozen && dt > 0) arenas.stepPyroContinuous?.(dt, state.worldSpeed ?? 0, state.plateauY || 0);
+  if (!frozen && dt > 0) arenas.stepPyroContinuous?.(dt, state.worldSpeed ?? 0, renderFloorY);
   if (!arenas?.pushPyroFlame) return;
   for (const b of [boss, canyonBoss, boaBoss]) {
     const gens = b?.shieldGens || b?.generators;
@@ -426,15 +442,16 @@ export function applyInterpolatedTransforms(a) {
     swellTime: SHARED_WATER_UNIFORMS.uSwellTime.value || liveTime,
     swellHeight: SHARED_WATER_UNIFORMS.uSwellHeight.value,
   });
+  const renderFloorY = resolveRenderFloorY(a.altitudeFrame || state, alpha);
   updateSceneryVisuals(activeScenery, alpha, liveTime, rCam, state, arenas, dt, frozen, _waterCtx);
-  syncBossesAndPyro(state, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
+  syncBossesAndPyro(state, renderFloorY, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
   interpolateArenas(
     arenas,
     alpha,
     liveTime,
     arwing?.shipRoot?.position || null,
     rCam,
-    state.plateauY || 0,
+    renderFloorY,
     a.preset ?? null,
     a.smokeBrightness ?? null,
     a.smokeOpacity ?? null,

@@ -420,6 +420,22 @@ function pushJungleHero(list, worldPropsGroup, mesh, x, y, z, kind, batch = null
   if (batch) batch.slots.push(item);
 }
 
+function mountBossAndGorgeBackdrops(list, worldPropsGroup, mats, wfMat, mistMat) {
+  list.bossBackdrop = createBossWaterfallBackdrop(mats, wfMat, mistMat);
+  worldPropsGroup.add(list.bossBackdrop);
+  // Keep the photorealistic 2.5D Guiana Tepui gorge visible across the full S3 corridor
+  // (world-anchored at y=0, smoothly gliding into the boss arena during BOSS_APPROACH).
+  const gorge = list.bossBackdrop.userData?.gorgeMesh;
+  if (!gorge) return;
+  worldPropsGroup.add(gorge);
+  gorge.visible = false;
+  gorge.position.set(0, 0, -252);
+  gorge.scale.set(1.32, 1.32, 1);
+  gorge.updateMatrix();
+  gorge.updateMatrixWorld(true);
+  list.gorgeBackdrop = gorge;
+}
+
 /**
  * Populates the Level 3 (or custom jungle biome) corridor from a JSON-First `levelDef` SSOT.
  * @param {THREE.Group} worldPropsGroup
@@ -435,7 +451,7 @@ export function spawnJungleScenery(
   gpuManager = null,
   levelDef = getBuiltinLevel(3)
 ) {
-  /** @type {ScenerySlot[] & { waterfallRig?: ScenerySlot, bossBackdrop?: THREE.Group }} */
+  /** @type {ScenerySlot[] & { waterfallRig?: ScenerySlot, bossBackdrop?: THREE.Group, gorgeBackdrop?: THREE.Mesh }} */
   const list = [];
   const props = levelDef?.scenery?.props || [];
   const plateauY = levelDef?.corridor?.plateauY ?? WATERFALL_PLATEAU_HEIGHT_M;
@@ -487,8 +503,7 @@ export function spawnJungleScenery(
     list.waterfallRig = list[list.length - 1];
   }
   if (levelDef?.bossArena?.hasBackdrop !== false) {
-    list.bossBackdrop = createBossWaterfallBackdrop(mats, wfMat, mistMat);
-    worldPropsGroup.add(list.bossBackdrop);
+    mountBossAndGorgeBackdrops(list, worldPropsGroup, mats, wfMat, mistMat);
   }
   return attachLodApi(list, lodSys);
 }

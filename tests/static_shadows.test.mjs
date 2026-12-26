@@ -350,26 +350,32 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   state.fsm.current = 'CORRIDOR';
   s3.waterfallRig.currPos.z = -900;
   assert.equal(sys.update({ state, boss: boss1 }), true);
-  const bakesBeforeDrop = renderer.getMetrics().renderCalls;
-  const staticBakesBeforeDrop = sys.getStats().bakesTotal;
   assert.equal(sys.getStats().waterfallFade, 1.0);
 
-  s3.waterfallRig.currPos.z = -260; // approaching waterfall: shadows stay 100% active (no blackout)
+  s3.waterfallRig.currPos.z = -260; // entering dual-tier frustum: expands bounds to [0, 14] once (no blackout)
   sys.update({ state, boss: boss1 });
   assert.equal(sys.getStats().waterfallFade, 1.0);
+  const bakesAfterDualTier = renderer.getMetrics().renderCalls;
+  const staticBakesAfterDualTier = sys.getStats().bakesTotal;
 
-  s3.waterfallRig.currPos.z = -10; // mid-drop: mixed elevation slots (y=14 & y=0) stay shadowed in 3D
-  state.plateauY = 7;
+  s3.waterfallRig.currPos.z = -10; // mid-drop crossing 7m threshold: zero binary 7m rebake
+  state.plateauY = 7.95;
+  assert.equal(sys.update({ state, boss: boss1 }), false);
+  state.plateauY = 6.8;
   assert.equal(sys.update({ state, boss: boss1 }), false);
   assert.equal(sys.getStats().waterfallFade, 1.0);
-  assert.equal(renderer.getMetrics().renderCalls, bakesBeforeDrop, 'zero spurious bakes when slot Y unchanged');
+  assert.equal(
+    renderer.getMetrics().renderCalls,
+    bakesAfterDualTier,
+    'zero binary 7m rebake when slot Y unchanged'
+  );
 
-  s3.waterfallRig.currPos.z = 50; // lower basin settled
+  s3.waterfallRig.currPos.z = 80; // lower basin settled past corridor frustum -> tightens bounds to [0, 0]
   state.plateauY = 0;
   assert.equal(sys.update({ state, boss: boss1 }), true);
   assert.equal(sys.getStats().waterfallFade, 1.0);
-  assert.equal(sys.getStats().bakesTotal, staticBakesBeforeDrop + 1);
-  assert.equal(renderer.getMetrics().renderCalls, bakesBeforeDrop + (sys.getStats().heroFocusActive ? 2 : 1));
+  assert.equal(sys.getStats().bakesTotal, staticBakesAfterDualTier + 1);
+  assert.equal(renderer.getMetrics().renderCalls, bakesAfterDualTier + (sys.getStats().heroFocusActive ? 2 : 1));
 
   // Preset toggle MOBILE -> rebuilds RT to 512x1024 DEPTH16; Off -> disables cleanly
   settings.preset = 'MOBILE';

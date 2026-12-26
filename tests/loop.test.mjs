@@ -189,18 +189,22 @@ test('createGameLoop stepDeterministicFrame respects simFrozen, forceStep, attra
   state.fixedVisualStep = false;
   state.attractMode = false;
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  state.prevPlateauY = 14;
   state.plateauY = 54;
   loop.renderCurrentFrame();
   assert.equal(log.renders, 2);
   assert.equal(log.hudCalls.length, 1);
-  assert.ok(log.cloudUpdates.some((u) => u.plateauY === 54 && u.sunDiscScale === 1.0));
+  // Dead cloudArgs.plateauY wiring purged in PR 2A; altitudeFrame carries renderFloorY instead.
+  assert.ok(log.cloudUpdates.some((u) => !('plateauY' in u) && u.sunDiscScale === 1.0));
+  assert.equal(state.altitudeFrame.renderFloorY, 54);
 
   state.simTime = 0;
+  state.prevPlateauY = 0;
   state.plateauY = 0;
   loop.renderCurrentFrame();
   assert.equal(log.renders, 3);
   assert.ok(loop.getStats().frameCount >= 2);
-  assert.ok(log.cloudUpdates.some((u) => u.plateauY === 0));
+  assert.equal(state.altitudeFrame.renderFloorY, 0);
 });
 
 test('Lot P2 Render: R8 syncs Arwing/camera matrices once per frame & R12 fpsCap skips renders while preserving 60Hz sim + DRS floor', () => {

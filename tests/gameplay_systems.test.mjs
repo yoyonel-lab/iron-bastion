@@ -100,10 +100,14 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   // Stage warp re-enables speedLines even from activePhase === 2 (pure uniform update, still 0 VBO upload)
   forceGameState(ctx.state, GAME_STATE.STAGE_WARP);
   ctx.state.warpLinesBoost = 1;
+  ctx.state.prevPlateauY = 0;
   ctx.state.plateauY = 14;
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.5, ...ctx });
   assert.equal(ctx.speedLines.lines.visible, true);
   assert.ok(ctx.speedLines.mat.opacity > 0.35);
+  assert.equal(ctx.speedLines.uniforms.uYOff.value, 7);
+  ctx.state.prevPlateauY = 14;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.5, ...ctx });
   assert.equal(ctx.speedLines.uniforms.uYOff.value, 14);
   assert.ok(ctx.speedLines.uniforms.uScrollPhase.value > 200);
   assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, 0);

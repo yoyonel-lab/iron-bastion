@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { estimateRenderTargetBytes } from './vramEstimate.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { computePlanarReflectionTransition, resolveAltitudeFrame } from '../core/altitudeContract.js';
 import {
   WATER_OPTICS_SPECS,
   SHARED_WATER_REFL_UNIFORMS,
@@ -38,10 +39,9 @@ import {
   syncDynamicReflProxies,
 } from './waterReflectionProxies.js';
 
-const S3_PLATEAU_THRESHOLD_Y_M = 7;
-const S3_PLATEAU_WATER_Y_M = 14.0;
 const REFL_PASS_BLUR_DRAW_CALLS = 3;
 const REFL_PASS_BLUR_TRIANGLES = 6;
+const _reflTransition = { planeY: 0, fadeWeight: 1 };
 
 /** Re-exported planar reflection specs, GLSL snippets, uniforms, and camera/geometry helpers. */
 export {
@@ -304,11 +304,13 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   }
 
   function update(args) {
-    const { camera, state, forceRender = false } = args;
-    const waterY = (state?.plateauY || 0) >= S3_PLATEAU_THRESHOLD_Y_M ? S3_PLATEAU_WATER_Y_M : 0.0;
+    const { camera, state, altitudeFrame = null, forceRender = false } = args;
+    const frame = resolveAltitudeFrame(altitudeFrame || state);
+    const { planeY: waterY, fadeWeight } = computePlanarReflectionTransition(frame, _reflTransition);
     SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x = waterY;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.x = fadeWeight;
     if (waterY !== lastWaterY) [lastWaterY, needsInitialRender] = [waterY, true];
-    if (!activeSpec.planar || !renderTarget || !camera) return clearPlanarInactive();
+    if (!activeSpec.planar || !renderTarget || !camera || fadeWeight <= 0.001) return clearPlanarInactive();
     if (deferredRenderFrames > 0 && !forceRender) return (deferredRenderFrames--, clearPlanarInactive());
     if (forceRender) deferredRenderFrames = 0;
     const photo = Boolean(getStateCaps(state?.fsm?.current).simFrozen);

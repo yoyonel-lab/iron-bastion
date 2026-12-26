@@ -1,6 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { resolveAltitudeFrame, resolveRenderFloorY } from '../core/altitudeContract.js';
 import {
   CORRIDOR_SHADOW_MIN_Z,
   CORRIDOR_SHADOW_MAX_Z,
@@ -168,7 +169,7 @@ export function createShadowDebugger(cfg) {
   function applyCameraPreset(preset) {
     opts.camPreset = preset;
     if (!g.cam) return;
-    const py = state?.plateauY || 0;
+    const py = resolveRenderFloorY(state);
     const target = new THREE.Vector3(0, py + 6, -60);
     const pose = resolvePresetPose(preset, py);
     if (pose) {
@@ -261,13 +262,14 @@ export function createShadowDebugger(cfg) {
     if (g.orbit) g.orbit.enabled = third;
   }
   function updateFrustumsAndAnchors(ds, st) {
+    const frame = resolveAltitudeFrame(state);
     if (opts.showFrustums && ds) {
       updateFrustumWire(g.playerF, playerCamera, 310);
       updateFrustumWire(g.staticF, ds.shadowCamera, null);
       if (st?.bossShadowActive && ds.boss?.bossCamera) updateFrustumWire(g.bossF, ds.boss.bossCamera, null);
       else g.bossF.lines.visible = false;
       g.corridor.line.visible = Boolean(ds.bakedPeriodic);
-      g.corridor.line.position.y = state?.plateauY || 0;
+      g.corridor.line.position.y = frame.renderFloorY;
     } else
       g.playerF.lines.visible = g.staticF.lines.visible = g.bossF.lines.visible = g.corridor.line.visible = false;
     const rec = ds?.activeRecord;
@@ -279,7 +281,7 @@ export function createShadowDebugger(cfg) {
       b.line.visible = showA && Boolean(slot);
       if (b.line.visible) {
         const p = slot.currPos || slot.mesh.position;
-        b.line.position.set(p.x, state?.plateauY || 0, p.z);
+        b.line.position.set(p.x, frame.evalFloorYAtZ(p.z), p.z);
       }
     }
   }

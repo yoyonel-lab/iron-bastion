@@ -262,7 +262,7 @@ const cacheKeyFor = (lvl, sz, py, fit, m) =>
  * @returns {{
  *   update: (cfg: Record<string, any>) => Record<string, any>,
  *   updateHeroFocus: (cfg: Record<string, any>) => Record<string, any>,
- *   fadeOutHeroFocus: (currentZ?: number) => Record<string, any>,
+ *   fadeOutHeroFocus: (currentZ?: number, currentX?: number, currentY?: number) => Record<string, any>,
  *   deactivate: () => Record<string, any>,
  *   getHeroSlot: () => any,
  *   dispose: () => void,
@@ -301,8 +301,10 @@ export function createBossShadowPass({
   bossScene.add(ironSlot.mesh, goliathSlot.mesh, boaInst);
 
   let [renderTarget, targetSize, lastRenderKey] = [null, 0, ''];
-  let [heroSlotRef, heroBakeZ, heroBakeKey, heroTexelU, heroTexelV, heroNOff, heroDBias] = [
+  let [heroSlotRef, heroBakeX, heroBakeY, heroBakeZ, heroBakeKey, heroTexelU, heroTexelV, heroNOff, heroDBias] = [
     null,
+    0,
+    0,
     0,
     '',
     0,
@@ -554,6 +556,8 @@ export function createBossShadowPass({
       renderer.autoClear = prevAC;
     }
     heroSlotRef = heroSlot;
+    heroBakeX = heroBatch.slotBakeX?.get(heroSlot) ?? _tmpMat4.elements[12];
+    heroBakeY = heroBatch.slotBakeY?.get(heroSlot) ?? _tmpMat4.elements[13];
     heroBakeZ = heroBatch.slotBakeZ?.get(heroSlot) ?? _tmpMat4.elements[14];
     heroBakeKey = nextKey;
     lastRenderKey = '';
@@ -570,6 +574,8 @@ export function createBossShadowPass({
       shadowScene,
       level,
       plateauY,
+      currentX,
+      currentY,
       currentZ,
       bakedKeyTag,
       spatialFade = 1,
@@ -595,8 +601,10 @@ export function createBossShadowPass({
     heroLastTickMs = nowMs;
     heroLastSpatialFade = spatialFade;
     const heroFade = clamp(spatialFade * heroSwitchBlend, 0, 1);
-    // Invariant: Phase 1 corridor scenery slots only scroll along Z (X/Y fixed between periodic bakes).
-    _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
+    const dx = Number.isFinite(currentX) ? currentX - heroBakeX : 0;
+    const dy = Number.isFinite(currentY) ? currentY - heroBakeY : 0;
+    const dz = currentZ - heroBakeZ;
+    _heroTransMat4.makeTranslation(-dx, -dy, -dz);
     uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
     uniforms.uBossShadowMap.value = rt.depthTexture;
     uniforms.uBossShadowTexelSize.value.set(1 / targetSize, 1 / targetSize);
@@ -613,7 +621,7 @@ export function createBossShadowPass({
       ...bake,
     };
   }
-  function fadeOutHeroFocus(currentZ) {
+  function fadeOutHeroFocus(currentZ, currentX, currentY) {
     if (!heroSlotRef || !renderTarget) return deactivate();
     const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const dt = heroLastTickMs > 0 ? clamp((nowMs - heroLastTickMs) / 1000, 1 / 120, 0.05) : 1 / 60;
@@ -622,7 +630,9 @@ export function createBossShadowPass({
     const heroFade = clamp(heroLastSpatialFade * heroSwitchBlend, 0, 1);
     if (heroFade <= 0.005) return deactivate();
     if (Number.isFinite(currentZ)) {
-      _heroTransMat4.makeTranslation(0, 0, -(currentZ - heroBakeZ));
+      const dx = Number.isFinite(currentX) ? currentX - heroBakeX : 0;
+      const dy = Number.isFinite(currentY) ? currentY - heroBakeY : 0;
+      _heroTransMat4.makeTranslation(-dx, -dy, -(currentZ - heroBakeZ));
       uniforms.uBossShadowMatrix.value.multiplyMatrices(_heroBaseMat4, _heroTransMat4);
     }
     uniforms.uBossShadowMap.value = renderTarget.depthTexture;

@@ -53,6 +53,7 @@ const SCENERY_META_KEYS = Object.freeze([
   'syncInstances',
   'getLodStats',
   'bossBackdrop',
+  'gorgeBackdrop',
   'waterfallRig',
 ]);
 
@@ -67,6 +68,7 @@ const SCENERY_META_KEYS = Object.freeze([
 export function tagSceneryOwner(gm, list, owner, scope) {
   if (!gm || !list) return;
   if (list.bossBackdrop) gm.tagResource(list.bossBackdrop, { owner, scope });
+  if (list.gorgeBackdrop) gm.tagResource(list.gorgeBackdrop, { owner, scope });
   for (let i = 0; i < list.length; i++) if (list[i]?.mesh) gm.tagResource(list[i].mesh, { owner, scope });
   list.instancedMeshes?.forEach((m) => gm.tagResource(m, { owner, scope }));
 }
@@ -89,6 +91,9 @@ export function finalizeScenery(target, built, gm, owner, scope) {
   if (target.bossBackdrop) {
     target.bossBackdrop.visible = false;
     stripUnusedBasicAttributes(target.bossBackdrop);
+  }
+  if (target.gorgeBackdrop) {
+    target.gorgeBackdrop.visible = false;
   }
   for (const item of target) {
     if (!item?.mesh) continue;
@@ -186,6 +191,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     const oldGeos = new Set();
     const roots = [];
     if (oldSnap.bossBackdrop) roots.push(oldSnap.bossBackdrop);
+    if (oldSnap.gorgeBackdrop) roots.push(oldSnap.gorgeBackdrop);
     if (oldSnap.instancedMeshes) roots.push(...oldSnap.instancedMeshes);
     for (const item of oldSnap.items) if (item?.mesh) roots.push(item.mesh);
     collectGeos(roots, oldGeos);
@@ -210,6 +216,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     const oldSnap = forceRebuild
       ? {
           bossBackdrop: target.bossBackdrop || null,
+          gorgeBackdrop: target.gorgeBackdrop || null,
           instancedMeshes: target.instancedMeshes ? [...target.instancedMeshes] : null,
           items: [...target],
         }
@@ -219,6 +226,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       const liveGeos = new Set();
       const liveRoots = [
         ...(built.bossBackdrop ? [built.bossBackdrop] : []),
+        ...(built.gorgeBackdrop ? [built.gorgeBackdrop] : []),
         ...(built.instancedMeshes || []),
         ...built.map((it) => it?.mesh).filter(Boolean),
       ];
@@ -226,6 +234,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       detachAndDisposeOldScenery(oldSnap, liveGeos);
       target.length = 0;
       target.bossBackdrop = null;
+      target.gorgeBackdrop = null;
       target.instancedMeshes = null;
       target.syncInstances = null;
     }

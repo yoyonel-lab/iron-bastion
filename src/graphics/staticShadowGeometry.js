@@ -20,8 +20,6 @@ import {
   SHARED_STATIC_SHADOW_UNIFORMS,
 } from './staticShadowShader.js';
 
-const S3_PLATEAU_Y = CORRIDOR_BOUNDS.plateauY;
-const S3_PLATEAU_MID_Y = S3_PLATEAU_Y * 0.5;
 const LOWER_BASIN_BUCKET_SIZE = 6;
 const LOWER_BASIN_ALL_BUCKET = 99;
 const CLEARED_BUCKET_SIZE = 8;
@@ -347,6 +345,8 @@ export function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, s
       triCount: geoTris(geo),
       localBox: geo.boundingBox.clone(),
       slotInstIdx: new Map(),
+      slotBakeX: new Map(),
+      slotBakeY: new Map(),
       slotBakeZ: new Map(),
     });
   }
@@ -426,13 +426,21 @@ export function collectArenaTightWorldBoxes(rec, py) {
  * Computes clamped world-space corridor shadow bounds (`m`) and map dimensions (`px`) for periodic baking.
  *
  * @param {any} rec - Sector shadow record.
- * @param {number} py - Current plateau elevation in meters (`m`).
+ * @param {{ minFloorY?: number, maxFloorY?: number } | number} floorBoundsOrY - Active floor bounds or plateau elevation (`m`).
  * @param {{ width: number, height: number }} rt - Shadow render target dimensions (`px`).
  * @param {number} [level=1] - Sector index (`1..3`).
  * @returns {{ minX: number, maxX: number, minY: number, maxY: number, minZ: number, maxZ: number, casterPadSun: number, receiverPadFar: number, mapWidth: number, mapHeight: number }} Tight corridor bounds.
  */
-export function collectPeriodicTightBounds(rec, py, rt, level = 1) {
-  let [minX, maxX, minY, maxY] = [-36, 36, py - 1, py + 12];
+export function collectPeriodicTightBounds(rec, floorBoundsOrY, rt, level = 1) {
+  const minFloorY =
+    typeof floorBoundsOrY === 'object' && floorBoundsOrY !== null
+      ? (floorBoundsOrY.minFloorY ?? 0)
+      : Number(floorBoundsOrY) || 0;
+  const maxFloorY =
+    typeof floorBoundsOrY === 'object' && floorBoundsOrY !== null
+      ? (floorBoundsOrY.maxFloorY ?? minFloorY)
+      : minFloorY;
+  let [minX, maxX, minY, maxY] = [-36, 36, minFloorY - 1, maxFloorY + 12];
   for (const b of rec.batches) {
     if (!b.inst.visible || b.inst.count <= 0) continue;
     for (let k = 0; k < b.inst.count; k++) {
@@ -443,11 +451,12 @@ export function collectPeriodicTightBounds(rec, py, rt, level = 1) {
     }
   }
   const isS3 = level === 3;
+  const clampTop = isS3 ? Math.max(maxFloorY, CORRIDOR_BOUNDS.plateauY) : maxFloorY;
   return {
     minX: Math.max(-56, minX),
     maxX: Math.min(46, maxX),
-    minY: isS3 ? Math.max(-2, minY) : Math.max(py - 2, minY),
-    maxY: Math.min((isS3 ? Math.max(py, S3_PLATEAU_Y) : py) + 38, maxY),
+    minY: isS3 ? Math.max(-2, Math.min(minY, minFloorY - 1)) : Math.max(minFloorY - 2, minY),
+    maxY: Math.min(clampTop + 38, maxY),
     minZ: CORRIDOR_SHADOW_MIN_Z,
     maxZ: CORRIDOR_SHADOW_MAX_Z,
     casterPadSun: 4,
@@ -475,8 +484,10 @@ function composeSlotShadowMatrix(slot, periodic, alpha, out) {
  * @returns {number} Active instance count uploaded to `batch.inst`.
  */
 export function populateBatchInstances(batch, periodic, alpha) {
-  const { inst, slots, maxCount, slotInstIdx, slotBakeZ } = batch;
+  const { inst, slots, maxCount, slotInstIdx, slotBakeX, slotBakeY, slotBakeZ } = batch;
   slotInstIdx?.clear();
+  slotBakeX?.clear();
+  slotBakeY?.clear();
   slotBakeZ?.clear();
   let count = 0;
   for (const slot of slots) {
@@ -484,6 +495,8 @@ export function populateBatchInstances(batch, periodic, alpha) {
     composeSlotShadowMatrix(slot, periodic, alpha, _tmpMat4);
     if (count < maxCount) {
       slotInstIdx?.set(slot, count);
+      slotBakeX?.set(slot, slot.mesh.position.x);
+      slotBakeY?.set(slot, slot.mesh.position.y);
       slotBakeZ?.set(slot, slot.mesh.position.z);
       inst.setMatrixAt(count++, _tmpMat4);
     }
@@ -512,13 +525,13 @@ export function populateBatchInstances(batch, periodic, alpha) {
  * @param {any[]} sceneryList - Sector scenery slot list.
  * @returns {number} Coarse bucket ID (`0`, `1..N`, or `LOWER_BASIN_ALL_BUCKET`).
  */
-export function resolveLowerBasinBucket(level, periodic, sceneryList) {
+export function resolveLowerBasinBucket(level, periodic, sceneryList, midFloorY = CORRIDOR_BOUNDS.plateauY * 0.5) {
   if (level !== 3 || !periodic || !Array.isArray(sceneryList)) return 0;
   let [lower, total] = [0, 0];
   for (const s of sceneryList) {
     if (!s || s.kind === 'waterfall' || s.approachCleared) continue;
     total++;
-    if ((s.currPos?.y ?? 0) < S3_PLATEAU_MID_Y) lower++;
+    if ((s.currPos?.y ?? 0) < midFloorY) lower++;
   }
   if (!lower) return 0;
   return lower >= total ? LOWER_BASIN_ALL_BUCKET : 1 + Math.floor((lower - 1) / LOWER_BASIN_BUCKET_SIZE);
@@ -562,12 +575,18 @@ function resolveBatchHeroRadius(batch) {
   return (batch.heroRadius = Math.max(4, g?.boundingSphere?.radius || 10));
 }
 
+function readSlotAxis(slot, axis, alpha) {
+  if (!slot) return 0;
+  if (slot.prevPos && slot.currPos) return lerp(slot.prevPos[axis], slot.currPos[axis], alpha);
+  return slot.currPos?.[axis] ?? slot.mesh?.position?.[axis] ?? 0;
+}
+
 function evalHeroSlotCandidate(slot, batch, camCtx, alpha, prevSlot, best) {
   if (!HERO_FOCUS_KINDS.has(slot?.kind) || !shouldBakeSlot(slot, true) || !batch.slotInstIdx.has(slot)) return;
   const sz = readSlotZ(slot, alpha);
   if (sz < CORRIDOR_SHADOW_MIN_Z + 5 || sz > CORRIDOR_SHADOW_MAX_Z - 2) return;
-  const sx = slot.currPos?.x ?? slot.mesh?.position?.x ?? 0;
-  const sy = slot.currPos?.y ?? slot.mesh?.position?.y ?? 0;
+  const sx = readSlotAxis(slot, 'x', alpha);
+  const sy = readSlotAxis(slot, 'y', alpha);
   const res = scoreHeroFocusCandidate({
     sx,
     sy,
@@ -580,6 +599,8 @@ function evalHeroSlotCandidate(slot, batch, camCtx, alpha, prevSlot, best) {
     Object.assign(best, {
       heroSlot: slot,
       heroBatch: batch,
+      currentX: sx,
+      currentY: sy,
       currentZ: sz,
       dist: res.dist,
       frustumWeight: res.frustumWeight,
@@ -594,7 +615,7 @@ function evalHeroSlotCandidate(slot, batch, camCtx, alpha, prevSlot, best) {
  * @param {THREE.PerspectiveCamera | null} camera - Active scene camera.
  * @param {number} alpha - Fixed-step interpolation alpha `[0..1]`.
  * @param {any} prevSlot - Previously focused slot (receives hysteresis boost).
- * @returns {{ heroSlot: any, heroBatch: any, currentZ: number, dist: number, frustumWeight: number, score: number } | null} Best candidate or `null`.
+ * @returns {{ heroSlot: any, heroBatch: any, currentX: number, currentY: number, currentZ: number, dist: number, frustumWeight: number, score: number } | null} Best candidate or `null`.
  */
 export function pickHeroFocusTarget(rec, camera, alpha, prevSlot) {
   const camCtx = {
@@ -619,7 +640,16 @@ export function pickHeroFocusTarget(rec, camera, alpha, prevSlot) {
       tanHalfH: Math.tan(fovRad) * (camera.aspect || 16 / 9),
     });
   }
-  const best = { heroSlot: null, heroBatch: null, currentZ: 0, dist: Infinity, frustumWeight: 0, score: 0 };
+  const best = {
+    heroSlot: null,
+    heroBatch: null,
+    currentX: 0,
+    currentY: 0,
+    currentZ: 0,
+    dist: Infinity,
+    frustumWeight: 0,
+    score: 0,
+  };
   for (const b of rec.batches) {
     if (!b.slotInstIdx?.size) continue;
     for (const slot of b.slots) evalHeroSlotCandidate(slot, b, camCtx, alpha, prevSlot, best);

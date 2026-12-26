@@ -132,10 +132,12 @@ export function createSectorController(cfg) {
     for (const list of getAllLists()) {
       if (list === active) continue;
       for (let i = 0; i < list.length; i++) list[i].inScreen = list[i].mesh.visible = false;
+      if (list.gorgeBackdrop) list.gorgeBackdrop.visible = false;
       list.syncInstances?.();
     }
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
     if (active?.bossBackdrop) active.bossBackdrop.visible = false;
+    if (active?.gorgeBackdrop) active.gorgeBackdrop.visible = true;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       s.approachCleared = s.flybyDone = false;
@@ -156,7 +158,7 @@ export function createSectorController(cfg) {
     }
   }
   function resetJungleCorridor(plateauHeight = WATERFALL_DROP_HEIGHT) {
-    state.plateauY = plateauHeight;
+    state.plateauY = state.prevPlateauY = plateauHeight;
     const post = plateauHeight <= 0;
     const active = getActiveScenery();
     const list = active?.waterfallRig ? active : jungleSceneryList;
