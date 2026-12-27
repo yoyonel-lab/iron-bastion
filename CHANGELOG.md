@@ -2,6 +2,16 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.50.0] - 2026-12-27
+
+### Features
+
+- **studio**: Phase 6 — 1:1 ISO Hybrid UI/UX Studio, Blender Camera Safe-Zones & S4+ UI Discovery (#232) (#280) (`939c098`)
+- **studio-v2**: Blender 5.3.0 Level Schema v2 Bishop authoring, 3D gizmos & <16ms Live-Sync (#265) (#279) (`45fcb34`)
+
+### Documentation
+
+- **skills**: add gh single-quoted heredoc & REST PR-patch guardrails to project-planning (`8f47eaa`)
 ## [0.49.1] - 2026-12-27
 
 ### Refactoring
