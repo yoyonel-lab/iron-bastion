@@ -52,19 +52,44 @@ function connectRawWs(port) {
     });
     let upgraded = false;
     let rawBuf = Buffer.alloc(0);
+    let closeCode = null;
     const queue = [];
     const waiters = [];
+    const closeWaiters = [];
+    const resolveClose = (code) => {
+      if (closeCode === null) closeCode = code;
+      while (closeWaiters.length > 0) {
+        const w = closeWaiters.shift();
+        clearTimeout(w.timer);
+        w.resolve(closeCode);
+      }
+    };
+    const rejectPending = (err) => {
+      while (waiters.length > 0) {
+        const w = waiters.shift();
+        clearTimeout(w.timer);
+        w.reject(err);
+      }
+    };
     const pushMsg = (msg) => {
-      if (waiters.length > 0) waiters.shift()(msg);
-      else queue.push(msg);
+      if (waiters.length > 0) {
+        const w = waiters.shift();
+        clearTimeout(w.timer);
+        w.resolve(msg);
+      } else queue.push(msg);
     };
     const pumpFrames = () => {
       const dec = decodeWsFrames(rawBuf, { requireMasked: false });
       rawBuf = dec.rest;
       for (const f of dec.frames) {
         if (f.opcode === 0x1) pushMsg(JSON.parse(f.payload.toString('utf8')));
+        else if (f.opcode === 0x8) resolveClose(f.payload.length >= 2 ? f.payload.readUInt16BE(0) : 1005);
       }
     };
+    sock.on('close', () => {
+      resolveClose(closeCode ?? 1006);
+      rejectPending(new Error('ws_closed'));
+    });
     sock.on('data', (chunk) => {
       rawBuf = Buffer.concat([rawBuf, chunk]);
       if (!upgraded) {
@@ -74,12 +99,35 @@ function connectRawWs(port) {
         rawBuf = rawBuf.subarray(sep + 4);
         resolve({
           sock,
+          sendRaw(text) {
+            sock.write(makeMaskedClientFrame(Buffer.from(text, 'utf8')));
+          },
           sendJson(obj) {
             sock.write(makeMaskedClientFrame(Buffer.from(JSON.stringify(obj), 'utf8')));
           },
-          nextMsg() {
+          nextMsg(timeoutMs = 5000) {
             if (queue.length > 0) return Promise.resolve(queue.shift());
-            return new Promise((res) => waiters.push(res));
+            return new Promise((res, rej) => {
+              const entry = { resolve: res, reject: rej, timer: null };
+              entry.timer = setTimeout(() => {
+                const idx = waiters.indexOf(entry);
+                if (idx !== -1) waiters.splice(idx, 1);
+                rej(new Error(`nextMsg timeout after ${timeoutMs}ms`));
+              }, timeoutMs);
+              waiters.push(entry);
+            });
+          },
+          waitClose(timeoutMs = 5000) {
+            if (closeCode !== null) return Promise.resolve(closeCode);
+            return new Promise((res, rej) => {
+              const entry = { resolve: res, timer: null };
+              entry.timer = setTimeout(() => {
+                const idx = closeWaiters.indexOf(entry);
+                if (idx !== -1) closeWaiters.splice(idx, 1);
+                rej(new Error(`waitClose timeout after ${timeoutMs}ms`));
+              }, timeoutMs);
+              closeWaiters.push(entry);
+            });
           },
           close() {
             sock.destroy();
@@ -178,6 +226,8 @@ test('studioLiveBridge handles level.patch teleport, replace, patch & rejects un
   assert.equal(sent.at(-1).payload.levelId, 2);
   assert.equal(sent.at(-1).payload.z, -155);
   assert.equal(typeof sent.at(-1).payload.applyMs, 'number');
+  assert.equal(typeof bridge.getStats().lastLevelTeleportApplyMs, 'number');
+  assert.equal(bridge.getStats().lastLevelPatchApplyMs, null);
 
   // 2. Replace S4 from blender
   calls.length = 0;
@@ -246,7 +296,7 @@ test('studioLiveBridge handles level.patch teleport, replace, patch & rejects un
 });
 
 test('studio_bridge server broadcasts valid level.patch and rejects untrusted role', async () => {
-  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, token: 'tok42' });
+  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, sessionToken: 'tok42' });
   const { port } = await srv.start();
   let cBlender = null;
   let cGame = null;
@@ -288,6 +338,65 @@ test('studio_bridge server broadcasts valid level.patch and rejects untrusted ro
   } finally {
     cBlender?.close();
     cGame?.close();
+    await (srv.stop?.() ?? new Promise((r) => srv.server.close(r)));
+  }
+});
+
+test('studio_bridge rejects missing/wrong sessionToken with unauthorized & WS close 1008', async () => {
+  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, sessionToken: 'secret42' });
+  const { port } = await srv.start();
+  let cBad = null;
+  let cMissing = null;
+  try {
+    cBad = await connectRawWs(port);
+    cBad.sendJson({ v: 1, type: 'hello', role: 'blender', id: 'h-bad', ts: 1, payload: { token: 'wrong' } });
+    const badErr = await cBad.nextMsg();
+    assert.equal(badErr.type, STUDIO_MSG_TYPE.ERROR);
+    assert.equal(badErr.payload.code, 'unauthorized');
+    assert.equal(await cBad.waitClose(), 1008);
+    cBad.close();
+    cBad = null;
+
+    cMissing = await connectRawWs(port);
+    cMissing.sendJson({ v: 1, type: 'hello', role: 'game', id: 'h-miss', ts: 2, payload: {} });
+    const missErr = await cMissing.nextMsg();
+    assert.equal(missErr.type, STUDIO_MSG_TYPE.ERROR);
+    assert.equal(missErr.payload.code, 'unauthorized');
+    assert.equal(await cMissing.waitClose(), 1008);
+  } finally {
+    cBad?.close();
+    cMissing?.close();
+    await (srv.stop?.() ?? new Promise((r) => srv.server.close(r)));
+  }
+});
+
+test('studio_bridge rate-limits invalid JSON and invalid envelope frames (N4)', async () => {
+  const srv = createStudioBridgeServer({
+    host: '127.0.0.1',
+    port: 0,
+    sessionToken: 'inv',
+    invalidFrameMaxPerSec: 2,
+  });
+  const { port } = await srv.start();
+  let client = null;
+  try {
+    client = await connectRawWs(port);
+    client.sendRaw('{not json');
+    const e1 = await client.nextMsg();
+    assert.equal(e1.type, STUDIO_MSG_TYPE.ERROR);
+    assert.equal(e1.payload.code, 'invalid_json');
+
+    client.sendJson({ bad: 'envelope' });
+    const e2 = await client.nextMsg();
+    assert.equal(e2.type, STUDIO_MSG_TYPE.ERROR);
+    assert.notEqual(e2.payload.code, 'invalid_frame_rate_limited');
+
+    client.sendRaw('also broken');
+    const e3 = await client.nextMsg();
+    assert.equal(e3.type, STUDIO_MSG_TYPE.ERROR);
+    assert.equal(e3.payload.code, 'invalid_frame_rate_limited');
+  } finally {
+    client?.close();
     await (srv.stop?.() ?? new Promise((r) => srv.server.close(r)));
   }
 });
@@ -533,6 +642,7 @@ test('studioLiveBridge handles live v2 replace, partial patch, teleportS & rejec
   assert.equal(typeof sent.at(-1).payload.applyMs, 'number');
   assert.ok(sent.at(-1).payload.applyMs >= 0);
   assert.equal(typeof bridge.getStats().lastLevelPatchApplyMs, 'number');
+  assert.equal(bridge.getStats().lastLevelTeleportApplyMs, null);
 
   // 2b. Partial patch without teleportS invokes hotRebuildV2Rail directly
   calls.length = 0;

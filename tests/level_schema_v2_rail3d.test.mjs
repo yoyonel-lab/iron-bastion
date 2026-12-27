@@ -1730,3 +1730,57 @@ test('Lot A: v2 level.patch validation, hotRebuildV2RailRuntime, teleportToS & v
 
   resetBuiltinLevels();
 });
+
+test('N1/N3/T1: strict branch ID regex, gate u=0 coverage, and teleport levelId bounds (1..99)', () => {
+  // N1: reject branch IDs with whitespace, newlines, or non-ASCII characters
+  for (const badId of ['a b', 'x\ny', 'fourché']) {
+    const lvl = makeSyntheticV2Level();
+    lvl.segments[1].gates[0].branchId = badId;
+    lvl.segments[1].defaultBranchId = badId;
+    lvl.segments[1].branches = {
+      [badId]: lvl.segments[1].branches.high_ridge,
+      low_gorge: lvl.segments[1].branches.low_gorge,
+    };
+    const res = validateLevelDefinition(lvl);
+    assert.equal(res.ok, false, `Expected branchId ${JSON.stringify(badId)} to be rejected`);
+  }
+
+  // N3: reject gates missing u=0 coverage; accept horizontal [-26,0]/[0,26] and vertical [-20,20] splits
+  const gapGates = makeSyntheticV2Level();
+  gapGates.segments[1].gates = [
+    { branchId: 'high_ridge', uRange: [-10, -2], label: 'LEFT' },
+    { branchId: 'low_gorge', uRange: [3, 10], label: 'RIGHT' },
+  ];
+  const rGap = validateLevelDefinition(gapGates);
+  assert.equal(rGap.ok, false);
+  assert.ok(rGap.errors.includes('segments[1].gates:u0Coverage'));
+
+  const vertGates = makeSyntheticV2Level();
+  vertGates.segments[1].gates = [
+    { branchId: 'high_ridge', uRange: [-20, 20], vRange: [10, 21], label: 'TOP' },
+    { branchId: 'low_gorge', uRange: [-20, 20], vRange: [2, 10], label: 'BOTTOM' },
+  ];
+  assert.equal(validateLevelDefinition(vertGates).ok, true);
+
+  const horizGates = makeSyntheticV2Level();
+  horizGates.segments[1].gates = [
+    { branchId: 'high_ridge', uRange: [-26, 0], label: 'LEFT' },
+    { branchId: 'low_gorge', uRange: [0, 26], label: 'RIGHT' },
+  ];
+  assert.equal(validateLevelDefinition(horizGates).ok, true);
+
+  // T1: reject invalid teleport levelId (0, 100, 12345678), keep omitted levelId as null
+  for (const badLid of [0, 100, 12345678]) {
+    assert.equal(
+      validateLevelPatchPayload({ action: 'teleport', z: -50, levelId: badLid }).error,
+      'invalid_level_id'
+    );
+    assert.equal(
+      validateLevelPatchPayload({ action: 'teleport', s: 50, levelId: badLid }).error,
+      'invalid_level_id'
+    );
+  }
+  const omitted = validateLevelPatchPayload({ action: 'teleport', z: -50 });
+  assert.equal(omitted.ok, true);
+  assert.equal(omitted.value?.levelId, null);
+});

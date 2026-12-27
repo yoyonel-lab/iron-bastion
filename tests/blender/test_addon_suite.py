@@ -1155,6 +1155,168 @@ class TestAddonSuite(unittest.TestCase):
             iron_bastion_studio.unregister()
             server.stop()
 
+    def test_10_glm_review_fixes_security_guards_and_parity(self):
+        """Cover B2, N1, N2, N3, N7, N8, N9, and T4 review fixes."""
+        import math
+        import tempfile
+        from pathlib import Path
+
+        from iron_bastion_studio import corridor_math, gizmos_corridor, ops_biome, ops_level
+
+        # B2: atomic confined write + FIFO refusal + symlink refusal
+        with tempfile.TemporaryDirectory() as tmp:
+            lvl_dir = Path(tmp) / "assets" / "studio" / "levels"
+            lvl_dir.mkdir(parents=True)
+            out = ops_level._write_confined_json(lvl_dir, "sector_06.json", {"id": 6, "ok": True})
+            self.assertTrue(out.exists())
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["id"], 6)
+            self.assertEqual(list(lvl_dir.glob("*.tmp-*")), [])
+
+            fifo_path = lvl_dir / "sector_07.json"
+            os.mkfifo(fifo_path)
+            with self.assertRaises(ValueError):
+                ops_level._write_confined_json(lvl_dir, "sector_07.json", {"id": 7})
+
+            ext_file = Path(tmp) / "outside.json"
+            ext_file.write_text("{}", encoding="utf-8")
+            sym_path = lvl_dir / "sector_08.json"
+            sym_path.symlink_to(ext_file)
+            with self.assertRaises(ValueError):
+                ops_level._write_confined_json(lvl_dir, "sector_08.json", {"id": 8})
+
+        # N1: branchId charset enforcement
+        for bad_bid in ("a b", "x\ny", "fourché", "../escape", ""):
+            self.assertFalse(ops_level._is_safe_branch_id(bad_bid), f"Should reject {bad_bid!r}")
+        self.assertTrue(ops_level._is_safe_branch_id("high_ridge-01"))
+
+        # N3: branch_split gates must cover u=0 and guard NaN/bool ranges
+        dead_seg = {
+            "id": "dead_fork",
+            "kind": "branch_split",
+            "startS": 100.0,
+            "reconvergeS": 400.0,
+            "branches": {"left_b": {}, "right_b": {}},
+            "gates": [
+                {"branchId": "left_b", "uRange": [-26.0, -5.0]},
+                {"branchId": "right_b", "uRange": [5.0, 26.0]},
+            ],
+        }
+        with self.assertRaises(ValueError):
+            ops_level._sanitize_branch_split_segment(dead_seg, 100.0, 1000.0)
+        nan_gate_seg = {
+            "id": "nan_fork",
+            "kind": "branch_split",
+            "startS": 100.0,
+            "reconvergeS": 400.0,
+            "branches": {"left_b": {}, "right_b": {}},
+            "gates": [
+                {"branchId": "left_b", "uRange": [float("nan"), 0.0]},
+                {"branchId": "right_b", "uRange": [True, 26.0], "vRange": [float("nan"), 10.0]},
+            ],
+        }
+        san_nan, _ = ops_level._sanitize_branch_split_segment(nan_gate_seg, 100.0, 1000.0)
+        self.assertEqual(san_nan["gates"], [])
+
+        # N7: maxY = minY + 2.05 preserved without mutation
+        clamped = ops_level._clamp_point_attrs({"minY": 3.0, "maxY": 5.05})
+        self.assertAlmostEqual(clamped["minY"], 3.0, places=4)
+        self.assertAlmostEqual(clamped["maxY"], 5.05, places=4)
+        clamped_low = ops_level._clamp_point_attrs({"minY": 3.0, "maxY": 4.0})
+        self.assertAlmostEqual(clamped_low["maxY"], 5.01, places=4)
+
+        # N8: anti-NaN/bool guards in corridor_math & gizmos_corridor
+        tpl = ops_level.build_new_v2_sector_template(4, biome="canyon", boss_arch="canyon_goliath")
+        bad_steps_spline = dict(tpl["corridorSpline"], lutStepsPerSeg=float("nan"))
+        compiled_nan = corridor_math.compile_corridor_spline(bad_steps_spline)
+        self.assertEqual(compiled_nan["stepsPerSeg"], corridor_math.DEFAULT_CORRIDOR_LUT_STEPS)
+        bad_bool_spline = dict(tpl["corridorSpline"], lutStepsPerSeg=True)
+        compiled_bool = corridor_math.compile_corridor_spline(bad_bool_spline)
+        self.assertEqual(compiled_bool["stepsPerSeg"], corridor_math.DEFAULT_CORRIDOR_LUT_STEPS)
+        bad_coord_spline = json.loads(json.dumps(tpl["corridorSpline"]))
+        bad_coord_spline["points"][0]["co"][1] = float("nan")
+        with self.assertRaises(ValueError):
+            corridor_math.compile_corridor_spline(bad_coord_spline)
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        try:
+            scene = bpy.context.scene
+            # v1 gizmos ignore NaN and bool
+            created_v1 = gizmos_corridor.build_corridor_guides(
+                {"boundX": float("nan"), "minY": True, "maxY": 20.5},
+                {"backdropCullZ": float("nan"), "clearHalfX": True},
+            )
+            self.assertGreaterEqual(len(created_v1), 4)
+            # v2 gizmos ignore NaN/bool anchorS, backdropCullS, backdropCullZ, clearHalfX
+            created_v2 = gizmos_corridor.build_corridor_v2_guides(
+                tpl["corridorSpline"],
+                tpl["segments"],
+                {
+                    "anchorS": float("nan"),
+                    "backdropCullS": float("nan"),
+                    "backdropCullZ": True,
+                    "clearHalfX": float("nan"),
+                },
+            )
+            self.assertGreaterEqual(len(created_v2), 4)
+
+            # N2: cap at 64 spline points & clamp RNA index at 63
+            self.assertEqual(
+                bpy.ops.ib_studio.level_new_v2_sector(sector_id=4, write_disk=False), {"FINISHED"}
+            )
+            sp_obj = ops_level._get_corridor_spline_obj()
+            sp = sp_obj.data.splines[0]
+            while len(sp.bezier_points) < ops_level.MAX_CORRIDOR_SPLINE_POINTS:
+                self.assertEqual(bpy.ops.ib_studio.level_v2_add_spline_point(advance_s=100.0), {"FINISHED"})
+            self.assertEqual(len(sp.bezier_points), 64)
+            self.assertEqual(bpy.ops.ib_studio.level_v2_add_spline_point(advance_s=100.0), {"CANCELLED"})
+            self.assertEqual(len(sp.bezier_points), 64)
+            ops_level._sync_v2_point_props(scene, 999)
+            self.assertEqual(scene.ib_v2_point_index, 63)
+
+            # N9: malformed JSON in IB_OT_LevelLoad returns CANCELLED & preserves existing collections
+            props_before = len(bpy.data.collections.get(ops_level.PROPS_COL).objects)
+            with tempfile.TemporaryDirectory() as tmp:
+                lvl_dir = Path(tmp) / "assets" / "studio" / "levels"
+                lvl_dir.mkdir(parents=True)
+                bad_doc = {
+                    "schemaVersion": 2,
+                    "id": 9,
+                    "corridorSpline": {"points": [{"co": [0, 0, 0]}]},
+                }
+                (lvl_dir / "sector_09.json").write_text(json.dumps(bad_doc), encoding="utf-8")
+                scene.ib_level_repo_root = tmp
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_load(sector_id=9)
+                self.assertEqual(len(bpy.data.collections.get(ops_level.PROPS_COL).objects), props_before)
+
+                bad_v1 = {"schemaVersion": 1, "id": True, "scenery": []}
+                (lvl_dir / "sector_10.json").write_text(json.dumps(bad_v1), encoding="utf-8")
+                with self.assertRaises(RuntimeError):
+                    bpy.ops.ib_studio.level_load(sector_id=10)
+                self.assertEqual(len(bpy.data.collections.get(ops_level.PROPS_COL).objects), props_before)
+
+            # T4: IB_OT_BiomeSave tolerates minimal custom biome JSON without KeyError
+            with tempfile.TemporaryDirectory() as tmp:
+                bdir = Path(tmp) / ops_biome.BIOME_DIR_REL
+                bdir.mkdir(parents=True)
+                (bdir / "index.json").write_text(
+                    json.dumps({"biomes": [{"key": "custom_min", "name": "Minimal Custom"}]}),
+                    encoding="utf-8",
+                )
+                bpath = bdir / "custom_min.json"
+                bpath.write_text('{"name": "Minimal Custom"}', encoding="utf-8")
+                scene.ib_asset_repo_root = tmp
+                scene.ib_biome_key = "custom_min"
+                self.assertEqual(bpy.ops.ib_studio.biome_save(), {"FINISHED"})
+                saved = json.loads(bpath.read_text(encoding="utf-8"))
+                self.assertIn("lighting", saved)
+                self.assertIn("clouds", saved)
+                self.assertIn("mist", saved["water"])
+                self.assertTrue(math.isfinite(saved["water"]["mist"]["density"]))
+        finally:
+            iron_bastion_studio.unregister()
+
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)

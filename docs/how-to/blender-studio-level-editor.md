@@ -104,13 +104,13 @@ task blender:phase3_level_v2:e2e
 
 ## Authoring & Live-Sync `schemaVersion: 2` dans Blender 5.3.0 (Phase 3 `#265`)
 
-L'addon `IB_Level_Editor` (`ops_level.py`, `corridor_math.py`, `gizmos_corridor.py`) prend en charge en aller-retour **sans perte** à la fois **`schemaVersion: 1`** (`sector_01..03.json`) et **`schemaVersion: 2`** (courbe 3D Bishop `IB_Corridor_Spline`, profils par point `rollDeg`/`halfWidth`/`minY`/`maxY`/`speedMul`, actes `segments`, fourches `branch_split` verrouillées `telegraphLeadS >= 315 m` & `u = 0`, `bossArena.anchorS`, props `(s, u, v)` + `branchId`/`exclusiveBranch`), avec parité numérique Python ↔ JS `< 1e-12 m` et synchronisation live `< 16 ms` vers Iron Bastion WebGL2 (hot-rebuild déterministe de `state.v2Rail`, décors et visualiseur `F4` sans recharger la page).
+L'addon `IB_Level_Editor` (`ops_level.py`, `corridor_math.py`, `gizmos_corridor.py`) prend en charge en aller-retour **`schemaVersion: 1`** (`sector_01..03.json`, **bit-exact SHA-256**) et **`schemaVersion: 2`** (courbe 3D Bishop `IB_Corridor_Spline` à LUT chordal uniforme `lutStepsPerSeg` `8..256`, quota `2..64` points, tolérance aller-retour **float32 / `round(5)`**, profils par point `rollDeg`/`halfWidth`/`minY`/`maxY`/`speedMul`, actes `segments`, fourches `branch_split` verrouillées `telegraphLeadS >= 315 m`, couverture gate `u = 0` & `defaultBranchId`, `bossArena.anchorS`, props `(s, u, v)` + `branchId`/`exclusiveBranch`), avec parité numérique Python ↔ JS vérifiée en CI (`tests/corridor_spline_parity.test.mjs`, `≤ 1e-12`) et synchronisation live CPU `applyMs < 16 ms` (`renderMs` / `≤ 1 frame` visuel) vers Iron Bastion WebGL2 (hot-rebuild déterministe de `state.v2Rail`, décors et visualiseur `F4` sans recharger la page).
 
 ```mermaid
 flowchart LR
   V1["1. New S4+ v2 (IB_Corridor_Spline + Tube Bishop)"] --> V2["2. Courbure 3D & Profils (FloorY/Roll/Width)"]
   V2 --> V3["3. Split Act & +Branch Fork (>= 315m, u = 0)"]
-  V3 --> V4["4. Patch Live (< 16 ms) & Seek S (F4 + Gameplay)"]
+  V3 --> V4["4. Patch Live (CPU applyMs < 16 ms) & Seek S (F4 + Gameplay)"]
   V4 --> V5["5. Export JSON confiné & task blender:levels:check"]
 ```
 

@@ -412,7 +412,7 @@ test('5. Exhaustive schema error paths, Bézier edge cases, and loader fallbacks
   assert.equal(validateLevelPatchPayload(null).ok, false);
   assert.equal(validateLevelPatchPayload({ action: 'unknown' }).ok, false);
   assert.equal(validateLevelPatchPayload({ action: 'teleport', z: NaN }).ok, false);
-  assert.equal(validateLevelPatchPayload({ action: 'teleport', z: -10, levelId: 0 }).value?.levelId, null);
+  assert.equal(validateLevelPatchPayload({ action: 'teleport', z: -10, levelId: 0 }).error, 'invalid_level_id');
   assert.equal(validateLevelPatchPayload({ action: 'replace', level: badDef }).ok, false);
   assert.equal(
     validateLevelPatchPayload({

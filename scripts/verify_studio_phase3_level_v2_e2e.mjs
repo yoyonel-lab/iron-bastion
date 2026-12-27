@@ -49,21 +49,94 @@ function resolveBlenderCmd() {
   }
 }
 
-function killBlenderHard() {
+const MAX_BLENDER_LOG_LINES = 80;
+
+function attachBoundedLog(stream, ring) {
+  if (!stream) return;
+  let partial = '';
+  stream.on('data', (chunk) => {
+    const text = partial + String(chunk);
+    const lines = text.split(/\r?\n/);
+    partial = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line) continue;
+      ring.push(line);
+      if (ring.length > MAX_BLENDER_LOG_LINES) ring.shift();
+    }
+  });
+  stream.on('end', () => {
+    if (!partial) return;
+    ring.push(partial);
+    if (ring.length > MAX_BLENDER_LOG_LINES) ring.shift();
+    partial = '';
+  });
+}
+
+function formatBlenderLogTail(ring, exitInfo) {
+  const status = exitInfo ? `exit=${exitInfo.code} signal=${exitInfo.signal}` : 'running';
+  const tail = ring.length > 0 ? ring.join('\n') : '(no blender stderr/stdout)';
+  return `\n--- blender (${status}) tail ---\n${tail}`;
+}
+
+function listNativeBlenderDriverPids() {
+  try {
+    const out = execFileSync('pgrep', ['-f', '[b]lender_driver_v2.py'], { encoding: 'utf8' });
+    return out
+      .split('\n')
+      .map((s) => Number.parseInt(s.trim(), 10))
+      .filter((n) => Number.isInteger(n) && n > 0 && n !== process.pid);
+  } catch {
+    return [];
+  }
+}
+
+function signalPids(pids, sig) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, sig);
+    } catch {
+      /* already exited */
+    }
+  }
+}
+
+function killBlenderHard(blenderProc = null) {
+  try {
+    blenderProc?.kill('SIGTERM');
+  } catch {
+    /* ignore */
+  }
   try {
     execFileSync('flatpak', ['kill', 'org.blender.Blender'], { stdio: 'ignore' });
   } catch {
     /* ignore */
   }
+  const pids = listNativeBlenderDriverPids();
+  if (pids.length === 0) return;
+  signalPids(pids, 'SIGTERM');
+  const deadline = Date.now() + 1500;
+  while (Date.now() < deadline && listNativeBlenderDriverPids().length > 0) {
+    /* brief bounded drain wait before SIGKILL */
+  }
+  const survivors = listNativeBlenderDriverPids();
+  if (survivors.length > 0) signalPids(survivors, 'SIGKILL');
+  try {
+    blenderProc?.kill('SIGKILL');
+  } catch {
+    /* ignore */
+  }
 }
 
-function countBlenderFlatpakProcs() {
+function countBlenderProcs() {
+  let count = 0;
   try {
     const out = execFileSync('flatpak', ['ps'], { encoding: 'utf8' });
-    return out.split('\n').filter((line) => line.toLowerCase().includes('blender')).length;
+    count += out.split('\n').filter((line) => line.toLowerCase().includes('blender')).length;
   } catch {
-    return 0;
+    /* ignore */
   }
+  count += listNativeBlenderDriverPids().length;
+  return count;
 }
 
 function waitTcpOpen(port, timeoutMs = 15000) {
@@ -541,10 +614,17 @@ function assertE2EExitInvariants(metrics) {
     [metrics.hashesUnchanged, 'Level JSON files were mutated during non-destructive E2E run'],
     [metrics.consoleErrors.length === 0, `Browser console errors: ${metrics.consoleErrors.join('; ')}`],
     [s1?.level === 4 && s1?.segments >= 3, 'P3-1 v2 sector loaded'],
-    [typeof s2a?.applyMs === 'number' && s2a.applyMs < 16 && s2a?.pt1Co?.[0] > 180, 'P3-2a curve bend < 16ms'],
+    [
+      typeof s2a?.applyMs === 'number' &&
+        s2a.applyMs < 16 &&
+        (s2a.teleportMs === null || s2a.teleportMs < 16) &&
+        s2a?.pt1Co?.[0] > 180,
+      'P3-2a curve bend < 16ms',
+    ],
     [
       typeof s2b?.applyMs === 'number' &&
         s2b.applyMs < 16 &&
+        (s2b.teleportMs === null || s2b.teleportMs < 16) &&
         s2b.floorY > 12 &&
         s2b.rollDeg < -18 &&
         s2b.halfWidth < 18,
@@ -553,6 +633,7 @@ function assertE2EExitInvariants(metrics) {
     [
       typeof s2c?.gameF4?.applyMs === 'number' &&
         s2c.gameF4.applyMs < 16 &&
+        (s2c.gameF4.teleportMs === null || s2c.gameF4.teleportMs < 16) &&
         s2c.gameF4.telegraphLeadS >= 315 &&
         s2c.gameF4.gatesCount === 2 &&
         s2c.gameGameplay?.activeBranchId === 'high_ridge' &&
@@ -581,6 +662,8 @@ export async function runE2E(argv = process.argv.slice(2)) {
   const staticProc = startStaticServer(httpPort, REPO_ROOT);
   const blender = resolveBlenderCmd();
   let blenderProc = null;
+  let blenderExit = null;
+  const blenderLog = [];
   let session = null;
 
   const metrics = {
@@ -663,6 +746,11 @@ export async function runE2E(argv = process.argv.slice(2)) {
         stdio: 'pipe',
       }
     );
+    attachBoundedLog(blenderProc.stdout, blenderLog);
+    attachBoundedLog(blenderProc.stderr, blenderLog);
+    blenderProc.once('exit', (code, signal) => {
+      blenderExit = { code, signal };
+    });
 
     // Step 1: New v2 Sector S4 pushed live + Seek S=160m + F4 v2RailDebugViz
     const game1 = await waitInBrowserRaf(
@@ -714,15 +802,18 @@ export async function runE2E(argv = process.argv.slice(2)) {
         const api = window.__IRON_BASTION__;
         const r = api.state.v2Rail;
         if (r && r.levelHash !== ${JSON.stringify(hashBeforeBend)}) {
+          const rt0 = performance.now();
           api.renderCurrentFrame?.();
+          const renderMs = +(performance.now() - rt0).toFixed(2);
           const bStats = api.studioBridge?.getStats?.() || {};
           return {
             levelHash: r.levelHash,
             s: +api.state.worldScrollZ.toFixed(1),
             totalLength: +r.spline.totalLength.toFixed(1),
             pt1Co: api.getLevel(4)?.corridorSpline?.points?.[1]?.co || null,
-            applyMs: bStats.lastLevelPatchApplyMs ?? bStats.lastLevelApplyMs ?? null,
-            teleportMs: bStats.lastLevelApplyMs ?? null,
+            applyMs: bStats.lastLevelPatchApplyMs ?? null,
+            renderMs,
+            teleportMs: bStats.lastLevelTeleportApplyMs ?? null,
           };
         }
         return null;
@@ -753,7 +844,9 @@ export async function runE2E(argv = process.argv.slice(2)) {
         const api = window.__IRON_BASTION__;
         const r = api.state.v2Rail;
         if (r && r.levelHash !== ${JSON.stringify(hashBeforeElev)} && Math.abs((api.state.worldScrollZ || 0) - 460) < 5) {
+          const rt0 = performance.now();
           api.renderCurrentFrame?.();
+          const renderMs = +(performance.now() - rt0).toFixed(2);
           const bStats = api.studioBridge?.getStats?.() || {};
           return {
             levelHash: r.levelHash,
@@ -762,8 +855,9 @@ export async function runE2E(argv = process.argv.slice(2)) {
             rollDeg: +((r.frame.rollRad * 180) / Math.PI).toFixed(2),
             halfWidth: +r.frame.halfWidth.toFixed(2),
             speedMul: +r.frame.speedMul.toFixed(3),
-            applyMs: bStats.lastLevelPatchApplyMs ?? bStats.lastLevelApplyMs ?? null,
-            teleportMs: bStats.lastLevelApplyMs ?? null,
+            applyMs: bStats.lastLevelPatchApplyMs ?? null,
+            renderMs,
+            teleportMs: bStats.lastLevelTeleportApplyMs ?? null,
             pill: document.getElementById('st4d-debug-pill')?.textContent || '',
           };
         }
@@ -796,7 +890,9 @@ export async function runE2E(argv = process.argv.slice(2)) {
         const r = api.state.v2Rail;
         const hasFork = r?.segments?.some((seg) => seg.id === 'act2_live_fork' && seg.kind === 'branch_split');
         if (r && hasFork && r.levelHash !== ${JSON.stringify(hashBeforeFork)} && Math.abs((api.state.worldScrollZ || 0) - 640) < 5) {
+          const rt0 = performance.now();
           api.renderCurrentFrame?.();
+          const renderMs = +(performance.now() - rt0).toFixed(2);
           const bStats = api.studioBridge?.getStats?.() || {};
           const forkSeg = r.segments.find((seg) => seg.id === 'act2_live_fork');
           return {
@@ -807,8 +903,9 @@ export async function runE2E(argv = process.argv.slice(2)) {
             telegraphLeadS: forkSeg?.telegraphLeadS ?? null,
             gatesCount: forkSeg?.gates?.length ?? 0,
             branches: Object.keys(forkSeg?.branches || {}),
-            applyMs: bStats.lastLevelPatchApplyMs ?? bStats.lastLevelApplyMs ?? null,
-            teleportMs: bStats.lastLevelApplyMs ?? null,
+            applyMs: bStats.lastLevelPatchApplyMs ?? null,
+            renderMs,
+            teleportMs: bStats.lastLevelTeleportApplyMs ?? null,
             pill: document.getElementById('st4d-debug-pill')?.textContent || '',
           };
         }
@@ -902,18 +999,16 @@ export async function runE2E(argv = process.argv.slice(2)) {
 
     exportDocsWebpPlates(opts.docsImgDir, allPlates, metrics.docsWebp);
     metrics.consoleErrors = errors;
+  } catch (err) {
+    const suffix = formatBlenderLogTail(blenderLog, blenderExit);
+    throw new Error(`${err?.message || err}${suffix}`, { cause: err });
   } finally {
     try {
       await session?.close?.();
     } catch {
       /* ignore */
     }
-    try {
-      blenderProc?.kill('SIGTERM');
-    } catch {
-      /* ignore */
-    }
-    if (blender.cmd === 'flatpak') killBlenderHard();
+    killBlenderHard(blenderProc);
     try {
       staticProc?.kill('SIGTERM');
     } catch {
@@ -928,7 +1023,7 @@ export async function runE2E(argv = process.argv.slice(2)) {
 
   metrics.hashesAfter = snapshotLevelHashes();
   metrics.hashesUnchanged = JSON.stringify(metrics.hashesBefore) === JSON.stringify(metrics.hashesAfter);
-  metrics.lingeringBlenderProcs = countBlenderFlatpakProcs();
+  metrics.lingeringBlenderProcs = countBlenderProcs();
   const summaryPath = path.join(opts.outDir, 'phase3_level_v2_e2e_summary.json');
   fs.writeFileSync(summaryPath, `${JSON.stringify(metrics, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify(metrics, null, 2));
