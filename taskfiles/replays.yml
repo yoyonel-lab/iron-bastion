@@ -1,0 +1,272 @@
+version: '3'
+
+tasks:
+  replay:audit:
+    summary: Auditer formellement l'atteignabilité 100% humaine (ennemis, G-Rings, barbettes/générateurs boss) sur S1, S2, S3
+    cmds:
+      - node ./scripts/st4d/audit_100pct.mjs
+
+  replay:solve:
+    summary: Résoudre et générer les séquences d'inputs humains 100% (replays/*.ibr2 + replays/*.trace.bin + replays/SUMMARY.md)
+    cmds:
+      - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
+
+  replay:check:
+    desc: Vérifier en headless la parité 100% des replays versionnés
+    cmds:
+      - node ./scripts/st4d/check_replays.mjs
+
+  replay:audit:transitions:
+    summary: Auditer en headless 60Hz toutes les transitions FSM S1-S3 d'un ou plusieurs replays .ibr2 (local ou export cloud)
+    cmds:
+      - node ./scripts/audit_transitions.mjs {{.CLI_ARGS}}
+
+  replay:pull:prod:
+    summary: Télécharger en lecture seule le snapshot SQLite + tous les blobs .ibr2 de prod o2switch dans .telemetry/
+    cmds:
+      - ./scripts/telemetry_o2switch.sh pull-replays
+
+  replay:audit:prod:
+    summary: Télécharger tous les replays prod o2switch (.telemetry/) et les auditer en headless 60Hz (transitions FSM, skips, parité)
+    cmds:
+      - task: replay:pull:prod
+      - node ./scripts/audit_transitions.mjs --db .telemetry/telemetry.sqlite --replays-dir .telemetry {{.CLI_ARGS}}
+
+  replay:audit:prod:local:
+    summary: Auditer en headless 60Hz les replays prod déjà téléchargés dans .telemetry/ (sans appel SSH)
+    cmds:
+      - node ./scripts/audit_transitions.mjs --db .telemetry/telemetry.sqlite --replays-dir .telemetry {{.CLI_ARGS}}
+
+  replay:verify:
+    summary: Vérifier la parité bit-à-bit Headless <-> WebGL2 live dans Chromium (score/kills/rings/boss/0 erreur)
+    cmds:
+      - node ./scripts/verify_replay_webgl.mjs {{.CLI_ARGS}}
+
+  replay:verify:live:
+    summary: Prouver en WebGL2 live (et ADB Brave 120Hz si connecté) l'enregistrement humain -> binaire IBR2+gzip -> reload -> 0 divergence (MODE=all|human|campaign|cross-device)
+    vars:
+      MODE: '{{.MODE | default "all"}}'
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-live-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_live_replay.mjs --mode "{{.MODE}}" --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:audio:
+    summary: Prouver en WebAudio réel (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH si connecté) la synchro MIDI simTime (pause/reprise, 0.5x/1x/2x/4x, preload S2, ?replay=last)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-audio-sync"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_audio_sync.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:seek:
+    summary: Prouver les mini-checkpoints secteur (<200o), le seek chunké bit-à-bit, la timeline UI et les gains A/B (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-seek-proof"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_seek_checkpoints.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:prod:
+    summary: Prouver le bundle prod Rolldown (dist/), le chunk lazy replayBar, le player VLC et l'UI menus/export/import (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-prod-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_prod.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:cloud:
+    summary: Prouver l'auto-upload IBR2, Mes Replays, HUD MINIMAL/GLASS/SOLID, Escape unwind et deep-link cloud (WebGL2 Desktop 1600x900 + Mobile 800x360 + Docker API PHP/SQLite)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-cloud-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    cmds:
+      - node ./scripts/verify_replay_cloud_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
+
+  replay:verify:admin:
+    summary: Prouver le Dashboard Admin Replays + screencast MP4 Desktop (login cookie, filtres, Watch tiers WebGL2 1600x900, mismatch sim_version, download .ibr2 + CLI inspect, CSP/401 ; -- --adb pour Redmi Brave 120Hz + screenrecord MP4)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
+
+  replay:verify:admin:adb:
+    summary: Prouver le Dashboard Admin Replays sur Desktop Vulkan + Redmi Note 13 Pro+ 5G ADB (Brave 120Hz) avec screencasts MP4 Desktop + Android
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" --adb {{.CLI_ARGS}}
+
+  replay:last:
+    aliases: [play:last]
+    desc: Rejouer la dernière partie humaine enregistrée localement
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=last"
+
+  replay:inspect:
+    desc: Inspecter un replay binaire IBR2 (TUI 4 onglets + pivot ksv)
+    summary: |
+      Inspecteur CLI/TUI métier .ibr2 sans dépendance externe (extraction LevelDB
+      Brave/Chrome/Chromium ou fichier local), 4 onglets + pivot ksv/ksdump.
+
+      Usage :
+        task replay:inspect [FILE=<chemin>] [VIEW=<vue>] [SOURCE=<src>] [SECTOR=<n>]
+
+      Variables / Défauts :
+        VIEW=auto (auto|tui|domain|summary|timeline|checkpoints|anatomy|ksv|dump|json|checkpoint|none)
+        SOURCE=auto (auto|browser|downloads) | FILE="" | SECTOR=""
+        INSPECT_DIR=/tmp/iron-bastion-inspect
+
+      Exemples :
+        task replay:inspect
+        task replay:inspect FILE=replays/campaign.ibr2 VIEW=summary
+        task replay:inspect FILE=replays/campaign.ibr2 VIEW=checkpoint SECTOR=2
+    interactive: true
+    vars:
+      SOURCE: '{{.SOURCE | default "auto"}}'
+      VIEW: '{{.VIEW | default "auto"}}'
+      FILE: '{{.FILE | default ""}}'
+      SECTOR: '{{.SECTOR | default ""}}'
+      INSPECT_DIR: '{{.INSPECT_DIR | default "/tmp/iron-bastion-inspect"}}'
+    cmds:
+      - node ./scripts/inspect_ibr2.mjs --source "{{.SOURCE}}" --view "{{.VIEW}}" --out-dir "{{.INSPECT_DIR}}" {{if .FILE}}--file "{{.FILE}}"{{end}} {{if .SECTOR}}--sector "{{.SECTOR}}"{{end}} {{.CLI_ARGS}}
+
+  replay:reference:build:
+    summary: Régénérer/vérifier l'étalon binaire déterministe replays/campaign.ibr2 (15 288 ticks, S1–S3, checkpoints 192 o S2/S3)
+    cmds:
+      - node --no-warnings=ExperimentalWarning ./scripts/build_reference_ibr2.mjs {{.CLI_ARGS}}
+
+  replay:inspect:demo:
+    summary: Ouvrir l'inspecteur TUI IBR2 directement sur l'étalon campagne 3 secteurs (replays/campaign.ibr2)
+    interactive: true
+    vars:
+      VIEW: '{{.VIEW | default "auto"}}'
+    cmds:
+      - task: replay:inspect
+        vars:
+          FILE: 'replays/campaign.ibr2'
+          VIEW: '{{.VIEW}}'
+
+  replay:demo:cast:
+    summary: Enregistrer de façon reproductible la démo asciinema v2 (.cast) du TUI IBR2 (4 onglets + pivot live ksv) sur l'étalon campagne
+    vars:
+      CAST_OUT: '{{.CAST_OUT | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      COLS: '{{.COLS | default "118"}}'
+      ROWS: '{{.ROWS | default "32"}}'
+    cmds:
+      - python3 ./scripts/record_tui_cast.py --out "{{.CAST_OUT}}" --file replays/campaign.ibr2 --cols "{{.COLS}}" --rows "{{.ROWS}}" {{.CLI_ARGS}}
+
+  replay:demo:play:
+    summary: Rejouer dans le terminal la capture asciinema v2 de l'inspecteur TUI IBR2 (SPEED=1)
+    interactive: true
+    vars:
+      CAST_FILE: '{{.CAST_FILE | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      SPEED: '{{.SPEED | default "1"}}'
+    cmds:
+      - ./scripts/replay_demo_render.sh play "{{.CAST_FILE}}" "{{.SPEED}}" {{.CLI_ARGS}}
+
+  replay:demo:gif:
+    summary: Générer la capture .cast asciinema v2 puis convertir en GIF animé net via agg (docs/public/demos/ibr2-inspector-demo.gif)
+    vars:
+      CAST_OUT: '{{.CAST_OUT | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      GIF_OUT: '{{.GIF_OUT | default "docs/public/demos/ibr2-inspector-demo.gif"}}'
+      COLS: '{{.COLS | default "118"}}'
+      ROWS: '{{.ROWS | default "32"}}'
+    cmds:
+      - ./scripts/replay_demo_render.sh gif "{{.CAST_OUT}}" "{{.GIF_OUT}}" "{{.COLS}}" "{{.ROWS}}"
+
+  replay:adb:
+    summary: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
+    cmds:
+      - node ./scripts/verify_replay_adb.mjs {{.CLI_ARGS}}
+
+  replay:video:
+    summary: Enregistrer une vidéo 1080p60 + audio isolé via OBS Studio d'un replay 100% (TARGET=sector1|sector2|sector3|campaign|all, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=cqp|vbr, QP=24, FULLSCREEN=0|1, SNAPSHOTS=0|1, AUDIO=isolated|desktop|off, BACKGROUND=1|0)
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      PRESET: '{{.PRESET | default "veryfast"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "cqp"}}'
+      QP: '{{.QP | default "24"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "0"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      BACKGROUND: '{{.BACKGROUND | default "1"}}'
+      FULLSCREEN: '{{.FULLSCREEN | default "0"}}'
+      SNAPSHOTS: '{{.SNAPSHOTS | default "0"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_obs.mjs --mode replay --target "{{.TARGET}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --preset "{{.PRESET}}" --rate-control "{{.RATE_CONTROL}}" --qp "{{.QP}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --analysis "{{.ANALYSIS}}" --background "{{.BACKGROUND}}" --fullscreen "{{.FULLSCREEN}}" --snapshots "{{.SNAPSHOTS}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  replay:youtube:
+    aliases: [youtube:publish]
+    desc: Capturer, encoder et publier un replay sur YouTube (yutu)
+    summary: |
+      Chaîne complète en 1 commande : vérif auth yutu -> capture OBS 1080p60 CQP
+      -> mastering hqdn3d + libx264 -> miniature < 2 Mo -> upload YouTube.
+
+      Usage :
+        task replay:youtube [TARGET=<cible>] [PRIVACY=<visibilité>] [DRY_RUN=0|1]
+
+      Variables / Défauts :
+        TARGET=campaign (campaign|sector1|sector2|sector3)
+        PRIVACY=unlisted (unlisted|public|private) | CRF=16 | PRESET=medium | QP=24
+        ANALYSIS=0 | SKIP_RECORD=0 | SKIP_ENCODE=0 | DRY_RUN=0 | TITLE=""
+        VIDEO_OUT=artifacts/replays
+
+      Exemples :
+        task replay:youtube TARGET=campaign DRY_RUN=1
+        task replay:youtube TARGET=sector1 PRIVACY=unlisted
+    vars:
+      TARGET: '{{.TARGET | default "campaign"}}'
+      PRIVACY: '{{.PRIVACY | default "unlisted"}}'
+      CRF: '{{.CRF | default "16"}}'
+      PRESET: '{{.PRESET | default "medium"}}'
+      QP: '{{.QP | default "24"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      SKIP_RECORD: '{{.SKIP_RECORD | default "0"}}'
+      SKIP_ENCODE: '{{.SKIP_ENCODE | default "0"}}'
+      DRY_RUN: '{{.DRY_RUN | default "0"}}'
+      TITLE: '{{.TITLE | default ""}}'
+      DESCRIPTION: '{{.DESCRIPTION | default ""}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/publish_youtube.mjs --target "{{.TARGET}}" --privacy "{{.PRIVACY}}" --crf "{{.CRF}}" --preset "{{.PRESET}}" --qp "{{.QP}}" --analysis "{{.ANALYSIS}}" --skip-record "{{.SKIP_RECORD}}" --skip-encode "{{.SKIP_ENCODE}}" --dry-run "{{.DRY_RUN}}" --title "{{.TITLE}}" --description "{{.DESCRIPTION}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  replay:watch:
+    aliases: [play:replay]
+    desc: Ouvrir un replay 100% avec overlay d'analyse (TARGET=sector1)
+    summary: |
+      Ouvre le jeu en local sur un replay 100 % versionné avec overlay SF6 F5.
+
+      Usage :
+        task replay:watch [TARGET=<cible>] [ANALYSIS=1|0]
+
+      Variables / Défauts :
+        TARGET=sector1 (sector1|sector2|sector3|campaign) | ANALYSIS=1
+        HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task replay:watch
+        task replay:watch TARGET=campaign ANALYSIS=0
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      ANALYSIS: '{{.ANALYSIS | default "1"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.ibr2&analysis={{.ANALYSIS}}"
