@@ -56,7 +56,12 @@ export function seedMathRandom(seed = 0xc0ffee) {
  * @param {number} [opts.aspect=16/9] Camera aspect ratio.
  * @param {number} [opts.seed=0xc0ffee] Deterministic PRNG seed.
  */
-export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee, settings = null } = {}) {
+export function createHeadlessGame({
+  aspect = 16 / 9,
+  seed = 0xc0ffee,
+  settings = null,
+  extraSceneryLists = null,
+} = {}) {
   seedMathRandom(seed);
 
   const { state, kin, keys } = createGameState();
@@ -102,6 +107,7 @@ export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee, settings 
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
+    extraSceneryLists,
     camera,
     orbitControls,
     settings,
@@ -122,6 +128,9 @@ export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee, settings 
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
+    extraSceneryLists,
+    dynamicGroup,
+    mats,
     speedLines,
   };
 }

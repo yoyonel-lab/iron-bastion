@@ -2,6 +2,7 @@
 import { SUN_DIR, clamp } from './math.js';
 import { anyHitBvh, raycastBvh } from './triangleBvh.js';
 import { CHASE_CAMERA_SPEC, computeDesiredCameraPose, createCameraTargetOut } from './cameraSpecs.js';
+import { createCorridorFrameOut, evaluateCorridorSpline } from './corridorSpline.js';
 import { FSM_DURATIONS, GAME_STATE } from './gameFsm.js';
 
 /**
@@ -120,12 +121,59 @@ function resolveBossPhaseSample(i, count, includeReveal) {
   };
 }
 
+function buildCameraPoseWithUp(cx, cy, cz, lx, ly, lz, upVec, focalMm, aspect, near = 0.3, far = 620) {
+  const fwd = normalize3(lx - cx, ly - cy, lz - cz);
+  const rawRight = cross3(fwd[0], fwd[1], fwd[2], upVec[0], upVec[1], upVec[2]);
+  const right = normalize3(rawRight[0], rawRight[1], rawRight[2]);
+  const up = cross3(right[0], right[1], right[2], fwd[0], fwd[1], fwd[2]);
+  const tanHalfY = 12 / Math.max(1e-3, focalMm);
+  return { pos: [cx, cy, cz], fwd, right, up, tanHalfY, tanHalfX: tanHalfY * aspect, aspect, near, far };
+}
+
+function buildRailCameraVolumePoses({ corridorSpline, sSamples, activeBranch, count, maxAspect }) {
+  const poses = [];
+  const out = createCameraTargetOut();
+  const fCam = createCorridorFrameOut();
+  const fLook = createCorridorFrameOut();
+  const totalLen = Math.max(1, corridorSpline.totalLength || 1);
+  for (let i = 0; i < count; i++) {
+    const s =
+      Array.isArray(sSamples) && sSamples.length ? sSamples[i % sSamples.length] : halton(i, 11) * totalLen;
+    evaluateCorridorSpline(corridorSpline, s, fCam, activeBranch || null);
+    const u = -fCam.halfWidth + 2 * fCam.halfWidth * halton(i, 2);
+    const v = fCam.minY + (fCam.maxY - fCam.minY) * halton(i, 3);
+    const boostOffsetZ = -2.2 + 4.4 * halton(i, 5);
+    const targetFocal = 16 + 9 * halton(i, 7);
+    const state = { level: 4, plateauY: fCam.floorY, fsm: { current: GAME_STATE.CORRIDOR_PLAY, stateTime: 0 } };
+    computeDesiredCameraPose({
+      state,
+      shipPos: { x: u, y: fCam.floorY + v, z: 0 },
+      activeBoss: null,
+      boostOffsetZ,
+      targetFocal,
+      out,
+    });
+    const camS = Math.max(0, s - out.camZ);
+    const lookS = Math.min(totalLen, s - out.lookZ);
+    evaluateCorridorSpline(corridorSpline, camS, fCam, activeBranch || null);
+    evaluateCorridorSpline(corridorSpline, lookS, fLook, activeBranch || null);
+    const camLocalV = out.camY - state.plateauY;
+    const lookLocalV = out.lookY - state.plateauY;
+    const cx = fCam.px + fCam.rx * out.camX + fCam.ux * camLocalV;
+    const cy = fCam.py + fCam.ry * out.camX + fCam.uy * camLocalV;
+    const cz = fCam.pz + fCam.rz * out.camX + fCam.uz * camLocalV;
+    const lx = fLook.px + fLook.rx * out.lookX + fLook.ux * lookLocalV;
+    const ly = fLook.py + fLook.ry * out.lookX + fLook.uy * lookLocalV;
+    const lz = fLook.pz + fLook.rz * out.lookX + fLook.uz * lookLocalV;
+    poses.push(buildCameraPoseWithUp(cx, cy, cz, lx, ly, lz, [fCam.ux, fCam.uy, fCam.uz], out.focal, maxAspect));
+  }
+  return poses;
+}
+
 /**
  * Samples playable camera volume poses across ST4D Ω_ship via Halton QMC.
- * Covers active gameplay states (`CORRIDOR_PLAY`, `BOSS_APPROACH`, `BOSS_REVEAL`, `BOSS_COMBAT`);
- * terminal camera states (`DEATH_CAM`, `ENDED_AMBIENT` / `GAME_OVER` / `VICTORY`) are intentionally
- * excluded from Ω_cam (the hybrid GPU contradiction veto guards against any empirical visibility gap).
- * @param {{ level?: number, regime?: 'corridor' | 'boss', floorY?: number, count?: number, aspects?: number[], includeReveal?: boolean }} [opts] Volume sampling parameters.
+ * Supports both `schemaVersion: 1` rectilinear corridors and `schemaVersion: 2` curved Bishop rails (`corridorSpline`).
+ * @param {{ level?: number, regime?: 'corridor' | 'boss', floorY?: number, count?: number, aspects?: number[], includeReveal?: boolean, corridorSpline?: any, sSamples?: number[] | null, activeBranch?: any }} [opts] Volume sampling parameters.
  * @returns {PvsCameraPose[]}
  */
 export function buildCameraVolumePoses({
@@ -135,8 +183,14 @@ export function buildCameraVolumePoses({
   count = 32,
   aspects = [16 / 9, 20 / 9],
   includeReveal = true,
+  corridorSpline = null,
+  sSamples = null,
+  activeBranch = null,
 } = {}) {
   const maxAspect = Math.max(...aspects);
+  if (corridorSpline && regime === 'corridor') {
+    return buildRailCameraVolumePoses({ corridorSpline, sSamples, activeBranch, count, maxAspect });
+  }
   const poses = [];
   const out = createCameraTargetOut();
   for (let i = 0; i < count; i++) {

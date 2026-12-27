@@ -143,12 +143,14 @@ export function buildLocalSummary(payload) {
   const meta = payload.meta || {};
   const totalTicks = payload.totalTicks || 0;
   const runId = typeof meta.runId === 'string' ? meta.runId : '';
+  const resolvedSectorId =
+    meta.levelSchemaVersion === 2 && Number.isInteger(meta.levelId) ? meta.levelId : payload.startLevel || 1;
   const base = {
     id: runId || 'local:last',
     run_id: runId,
     local: true,
     seed: payload.seed || 0,
-    sector_id: payload.startLevel || 1,
+    sector_id: resolvedSectorId,
   };
   const stats = {
     total_ticks: totalTicks,

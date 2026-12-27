@@ -216,7 +216,7 @@ function commitInstanceRange(inst, count, zeroOnEmpty = false) {
 }
 
 function isSlotInReflectionRange(slot, phase, scrolling, thirdCam) {
-  if (!slot?.mesh || slot.approachCleared || slot.kind === 'waterfall') return false;
+  if (!slot?.mesh || slot.approachCleared || slot.v2Culled || slot.kind === 'waterfall') return false;
   if (slot.kind === 'junglebank' && Math.abs(slot.currPos?.x ?? 0) > JUNGLE_BANK_SKIP_HALF_X_M) return false;
   if (phase === 1 || scrolling) {
     const z = slot.currPos?.z ?? slot.mesh.position.z;
@@ -496,15 +496,15 @@ export function syncDynamicReflProxies(assets, args) {
     assets;
   let [drawCalls, triangles] = reflSkyMesh ? [1, 320] : [0, 0];
   ironMesh.visible = goliathMesh.visible = boaInst.visible = false;
-  if (level === 1 && boss?.root?.visible && boss?.carrierHull) {
+  if ((level === 1 || level >= 4) && boss?.root?.visible && boss?.carrierHull) {
     syncMatrixTarget(ironMesh, boss.carrierHull);
     drawCalls++;
     triangles += ironTris;
-  } else if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
+  } else if ((level === 2 || level >= 4) && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
     syncMatrixTarget(goliathMesh, canyonBoss.hullRig);
     drawCalls++;
     triangles += goliathTris;
-  } else if (level === 3 && boaBoss?.root?.visible) {
+  } else if ((level === 3 || level >= 4) && boaBoss?.root?.visible) {
     const n = syncBoaReflInstances(boaBoss, boaInst, waterY);
     if (n > 0) {
       drawCalls++;

@@ -11,7 +11,7 @@ import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInput
 export { createHaptics };
 import { createGameState } from '../gameplay/state.js';
 import { createSimulation } from '../gameplay/physics.js';
-import { resolveLevelFromHash } from '../gameplay/levelLoader.js';
+import { getBiomeForLevel, resolveLevelFromHash } from '../gameplay/levelLoader.js';
 
 /** Fixed-capacity ring buffer size for simulation-to-presentation outbox events. */
 const DEFAULT_OUTBOX_CAPACITY = 256;
@@ -104,12 +104,17 @@ export function wrapSimLifecycle(b) {
       raw(...args)
     );
   }
+  const resolveAoSector = (lvl) => {
+    if (lvl <= 3) return lvl;
+    const biome = getBiomeForLevel(lvl);
+    return biome === 'jungle' || biome === 'amazon' ? 3 : biome === 'canyon' ? 2 : 1;
+  };
   if (typeof sim.enterSector === 'function') {
     const rawEnterSector = sim.enterSector;
     sim.enterSector = (lvl, ...args) => (
       gfx.hydrateDeferredEnv?.(),
       world.hydrateSector?.(lvl),
-      gfx.syncBakedAoSector?.(lvl > 3 ? 1 : lvl, false),
+      gfx.syncBakedAoSector?.(resolveAoSector(lvl), false),
       rawEnterSector(lvl, ...args)
     );
   }
@@ -119,7 +124,7 @@ export function wrapSimLifecycle(b) {
     const hashLvl = resolveLevelFromHash(typeof window !== 'undefined' ? window.location.hash : '').levelId;
     const lvl = Number(opts?.startLevel) || hashLvl || 1;
     if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
-    gfx.syncBakedAoSector?.(lvl > 3 ? 1 : lvl, false);
+    gfx.syncBakedAoSector?.(resolveAoSector(lvl), false);
     resetLive();
     b.disposeReplayBar();
     if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });

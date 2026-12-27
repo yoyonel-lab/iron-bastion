@@ -203,10 +203,10 @@ export const createCameraTargetOut = () => ({
   enforceShipClearance: true,
 });
 
-function writeChaseBasePose(out, baseFloor, shipPos, boostOffsetZ, targetFocal, isBossCombat) {
+function writeChaseBasePose(out, baseFloor, shipPos, boostOffsetZ, targetFocal, isBossCombat, allowDive = true) {
   const C = CHASE_CAMERA_SPEC;
   const localY = shipPos.y - baseFloor;
-  const dive = baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
+  const dive = allowDive && baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
   out.camX = shipPos.x * C.followX;
   out.camY = baseFloor + C.baseY + (localY - C.neutralY) * C.followY + dive * C.diveSlopeCamY;
   out.camZ = C.baseZ + boostOffsetZ;
@@ -308,7 +308,8 @@ export function computeDesiredCameraPose({
 }) {
   const fsmCur = state?.fsm?.current || GAME_STATE.CORRIDOR_PLAY;
   const camMode = modeOverride || getStateCaps(fsmCur).cameraMode;
-  const baseFloor = state?.plateauY || 0;
+  const v2Active = Boolean(state?.v2Rail && state?.fsm?.activePhase !== 2);
+  const baseFloor = v2Active ? (state.v2Rail.frame?.floorY ?? 0) : state?.plateauY || 0;
   if (camMode === CAMERA_MODE.DEATH_CAM) {
     const D = DEATH_CAMERA_SPEC;
     out.camX = shipPos.x * D.followX;
@@ -326,7 +327,15 @@ export function computeDesiredCameraPose({
     return out;
   }
   if (camMode === CAMERA_MODE.ENDED_AMBIENT) return (writeEndedPose(out, state, baseFloor, shipPos), out);
-  writeChaseBasePose(out, baseFloor, shipPos, boostOffsetZ, targetFocal, fsmCur === GAME_STATE.BOSS_COMBAT);
+  writeChaseBasePose(
+    out,
+    baseFloor,
+    shipPos,
+    boostOffsetZ,
+    targetFocal,
+    fsmCur === GAME_STATE.BOSS_COMBAT,
+    !v2Active
+  );
   if (fsmCur === GAME_STATE.BOSS_APPROACH) applyBossApproachBlend(out, state, baseFloor, shipPos, activeBoss);
   else if (camMode === CAMERA_MODE.ORBIT_BOSS) applyBossRevealBlend(out, state, baseFloor, shipPos, activeBoss);
   if (out.enforceShipClearance)

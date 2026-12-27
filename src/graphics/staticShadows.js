@@ -456,6 +456,12 @@ export function createStaticShadowSystem(
       weight: waterWeight,
     });
   }
+  function isActiveBossVisible(level, boss, canyonBoss, boaBoss) {
+    if (level === 1) return Boolean(boss?.root?.visible);
+    if (level === 2) return Boolean(canyonBoss?.root?.visible);
+    if (level === 3) return Boolean(boaBoss?.root?.visible);
+    return Boolean(boss?.root?.visible || canyonBoss?.root?.visible || boaBoss?.root?.visible);
+  }
   function update({
     state,
     altitudeFrame = null,
@@ -484,17 +490,21 @@ export function createStaticShadowSystem(
     const [level, phase, fsmState] = [state?.level || 1, state?.fsm?.activePhase ?? 1, state?.fsm?.current || ''];
     const rec = sectorRecords.get(level);
     [stats.activeLevel, stats.activePhase] = [level, phase];
-    if (!rec) return false;
+    const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
+    if (!rec || (isScrolling && state?.v2Rail)) {
+      U.uStaticShadowParams.value.x = 0;
+      waterSoft.setEnabled(false);
+      recordBossStats(bossPass.deactivate());
+      return false;
+    }
     const rawStr = Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72;
     U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1);
-    const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
     const arenaSettled = phase === 2 && !state?.bossApproachActive && fsmState !== 'BOSS_REVEAL';
     const frame =
       altitudeFrame || state?.altitudeFrame
         ? resolveAltitudeFrame(altitudeFrame || state, alpha)
         : syncAltitudeFrame(_localAltFrame, state, rec.sceneryList, alpha);
-    const bVis =
-      level === 1 ? boss?.root?.visible : level === 2 ? canyonBoss?.root?.visible : boaBoss?.root?.visible;
+    const bVis = isActiveBossVisible(level, boss, canyonBoss, boaBoss);
     const key = buildBakeKey(level, rec, isScrolling, arenaSettled, frame, fsmState, state, bVis);
     let bakedNow = false;
     if (key !== bakedKey) {

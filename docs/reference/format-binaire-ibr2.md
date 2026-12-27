@@ -203,6 +203,9 @@ Le bloc optionnel `[32 .. 32 + metaLen − 1]` contient un objet JSON encodé en
 | Clé JSON | Type | Rôle |
 | :--- | :--- | :--- |
 | `simVersion` | `integer ≥ 1` | Version explicite de compatibilité simulation (`SIM_COMPAT_VERSION = 1`, [ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md)). Un écart avec le build courant déclenche un bandeau non bloquant `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` dans `MY REPLAYS` et `#replay-playback-bar`. |
+| `levelSchemaVersion` | `1 \| 2` _(opt.)_ | Présent uniquement sur un niveau `schemaVersion: 2` (`ADR-0024` PR 2B, rail 3D Bishop & forks) ; omis sur `v1` (`0` octet modifié sur S1–S3). |
+| `levelId` | `integer 1..99` _(opt.)_ | Identifiant logique du secteur `v2` (préserve l'en-tête binaire `startLevel ∈ {1,2,3}` et `8 B/tick`). |
+| `levelHash` | `string /^[0-9a-f]{8}$/` _(opt.)_ | Empreinte déterministe FNV-1a 32-bit du niveau `schemaVersion: 2` compilé (`computeLevelContentHash`). |
 | `runId` | `string` (`^[a-zA-Z0-9_-]{8,64}$`) | Identifiant unique de sortie utilisé pour l'idempotence serveur (`UNIQUE(run_id)`) et la déduplication local ↔ outbox ↔ cloud. |
 | `buildVersion` | `string` | Version sémantique de l'application (`"0.5.0"` ou `"dev"`) |
 | `commitShort` | `string` | SHA court Git source de `header.buildHash` |

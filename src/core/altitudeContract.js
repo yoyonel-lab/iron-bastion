@@ -16,6 +16,7 @@
 
 import { clamp, lerp } from './math.js';
 import { CORRIDOR_BOUNDS, CORRIDOR_MAX_Z, CORRIDOR_MIN_Z } from './worldSpecs.js';
+import { createCorridorFrameOut, evaluateCorridorSpline } from './corridorSpline.js';
 
 /** Default waterfall chute horizontal drop span (`m`) matching `buildChute(36, 14.2, 22)`. */
 export const DEFAULT_WATERFALL_TRANSITION_SPAN_M = 22.0;
@@ -31,6 +32,8 @@ const DUAL_TIER_FRUSTUM_MARGIN_M = 24.0;
  * @property {number} prevCameraFloorY Floor elevation at camera/player position at tick `N-1` (`m`).
  * @property {number} currCameraFloorY Floor elevation at camera/player position at tick `N` (`m`).
  * @property {number} renderFloorY Sub-tick interpolated camera floor (`lerp(prev, curr, effAlpha)`) (`m`).
+ * @property {number} waterFloorY Sub-tick interpolated physical water/basin surface elevation (`m`).
+ * @property {number} headingYaw Sub-tick interpolated horizontal world heading yaw (`rad`, `0` on `v1`).
  * @property {number} upperFloorY Upstream/upper-tier floor elevation (`m`).
  * @property {number} lowerFloorY Downstream/lower-tier floor elevation (`m`).
  * @property {number} minFloorY Minimum active floor elevation visible in the corridor frustum (`m`).
@@ -38,6 +41,9 @@ const DUAL_TIER_FRUSTUM_MARGIN_M = 24.0;
  * @property {boolean} isDualTierActive True when both upper and lower floor tiers coexist inside the frustum.
  * @property {number} transitionZWorld World-space Z coordinate of the active escarpment lip (`m`, `effAlpha`-interpolated).
  * @property {number} transitionSpanM Smooth horizontal transition width across the escarpment chute (`m`).
+ * @property {any} [corridorRail] Active compiled v2 Bishop corridor spline (`null` on `v1`).
+ * @property {number} [corridorS] Interpolated arc-length `s` along v2 corridor spline (`m`).
+ * @property {any} [corridorBranch] Active compiled v2 branch delta (`null` outside branch).
  * @property {(zWorld: number) => number} evalFloorYAtZ Discrete spatial floor elevation at `zWorld` matching physical scenery slots (`m`).
  * @property {(zWorld: number) => number} evalSmoothFloorYAtZ Smooth C1 spatial floor elevation at `zWorld` across the waterfall chute (`m`).
  */
@@ -46,32 +52,50 @@ const _smoothstep01 = (x) => {
   const t = clamp(x, 0, 1);
   return t * t * (3 - 2 * t);
 };
+const _railEvalFrame = /* @__PURE__ */ createCorridorFrameOut();
+const _railQueryFrame = /* @__PURE__ */ createCorridorFrameOut();
 
 /**
  * Evaluates discrete spatial floor elevation (`m`) at `zWorld` from an `AltitudeFrame`.
+ * Supports both `schemaVersion: 1` (dual-tier waterfall step) and `schemaVersion: 2` (continuous `floorY(s)`).
  *
  * @param {AltitudeFrame} frame Active altitude frame.
  * @param {number} zWorld World-space Z coordinate (`m`).
  * @returns {number} Discrete floor altitude (`m`).
  */
 export function evalFloorYAtZ(frame, zWorld) {
-  if (!frame || frame.upperFloorY === frame.lowerFloorY || !Number.isFinite(zWorld)) {
-    return frame ? frame.renderFloorY : 0;
+  if (!frame || !Number.isFinite(zWorld)) return frame ? frame.renderFloorY : 0;
+  if (frame.corridorRail) {
+    return evaluateCorridorSpline(
+      frame.corridorRail,
+      frame.corridorS - zWorld,
+      _railQueryFrame,
+      frame.corridorBranch
+    ).floorY;
   }
+  if (frame.upperFloorY === frame.lowerFloorY) return frame.renderFloorY;
   return zWorld >= frame.transitionZWorld ? frame.upperFloorY : frame.lowerFloorY;
 }
 
 /**
- * Evaluates smooth C1 spatial floor elevation (`m`) across `[transitionZWorld - transitionSpanM, transitionZWorld]`.
+ * Evaluates smooth C1 spatial floor elevation (`m`) across `[transitionZWorld - transitionSpanM, transitionZWorld]`
+ * (v1 waterfall) or continuous Bishop spline `floorY(s)` (v2).
  *
  * @param {AltitudeFrame} frame Active altitude frame.
  * @param {number} zWorld World-space Z coordinate (`m`).
  * @returns {number} Smooth floor altitude (`m`).
  */
 export function evalSmoothFloorYAtZ(frame, zWorld) {
-  if (!frame || frame.upperFloorY === frame.lowerFloorY || !Number.isFinite(zWorld)) {
-    return frame ? frame.renderFloorY : 0;
+  if (!frame || !Number.isFinite(zWorld)) return frame ? frame.renderFloorY : 0;
+  if (frame.corridorRail) {
+    return evaluateCorridorSpline(
+      frame.corridorRail,
+      frame.corridorS - zWorld,
+      _railQueryFrame,
+      frame.corridorBranch
+    ).floorY;
   }
+  if (frame.upperFloorY === frame.lowerFloorY) return frame.renderFloorY;
   const span = frame.transitionSpanM > 1e-4 ? frame.transitionSpanM : DEFAULT_WATERFALL_TRANSITION_SPAN_M;
   const t = _smoothstep01((zWorld - (frame.transitionZWorld - span)) / span);
   return lerp(frame.lowerFloorY, frame.upperFloorY, t);
@@ -83,11 +107,13 @@ export function evalSmoothFloorYAtZ(frame, zWorld) {
  * @returns {AltitudeFrame} Pre-allocated altitude frame.
  */
 export function createAltitudeFrame() {
-  /** @type {AltitudeFrame} */
+  /** @type {AltitudeFrame & { corridorRail?: any, corridorS?: number, corridorBranch?: any }} */
   const frame = {
     prevCameraFloorY: 0,
     currCameraFloorY: 0,
     renderFloorY: 0,
+    waterFloorY: 0,
+    headingYaw: 0,
     upperFloorY: 0,
     lowerFloorY: 0,
     minFloorY: 0,
@@ -95,6 +121,9 @@ export function createAltitudeFrame() {
     isDualTierActive: false,
     transitionZWorld: INACTIVE_TRANSITION_Z,
     transitionSpanM: DEFAULT_WATERFALL_TRANSITION_SPAN_M,
+    corridorRail: null,
+    corridorS: 0,
+    corridorBranch: null,
     evalFloorYAtZ(zWorld) {
       return evalFloorYAtZ(frame, zWorld);
     },
@@ -102,6 +131,41 @@ export function createAltitudeFrame() {
       return evalSmoothFloorYAtZ(frame, zWorld);
     },
   };
+  return frame;
+}
+
+function syncV2RailAltitudeFrame(frame, state, rail, a) {
+  const currS = Number.isFinite(state.worldScrollZ) ? state.worldScrollZ : 0;
+  const prevS = Number.isFinite(state.prevWorldScrollZ) ? state.prevWorldScrollZ : currS;
+  const renderS = lerp(prevS, currS, a);
+  const branch = rail.activeBranchDelta || null;
+  const fEval = evaluateCorridorSpline(rail.spline, renderS, _railEvalFrame, branch);
+  const renderFloorY = fEval.floorY;
+  const hLen = Math.hypot(fEval.tx, fEval.tz);
+  const currBasin = Number.isFinite(state?.plateauY) ? state.plateauY : 0;
+  const prevBasin = Number.isFinite(state?.prevPlateauY) ? state.prevPlateauY : currBasin;
+  frame.prevCameraFloorY = rail.prevFrame?.floorY ?? renderFloorY;
+  frame.currCameraFloorY = rail.frame?.floorY ?? renderFloorY;
+  frame.renderFloorY = renderFloorY;
+  frame.waterFloorY = lerp(prevBasin, currBasin, a);
+  frame.headingYaw = hLen > 1e-8 ? Math.atan2(fEval.tx / hLen, -fEval.tz / hLen) : 0;
+  frame.corridorRail = rail.spline;
+  frame.corridorS = renderS;
+  frame.corridorBranch = branch;
+  let minY = renderFloorY;
+  let maxY = renderFloorY;
+  for (let k = 1; k <= 3; k++) {
+    const y = evaluateCorridorSpline(rail.spline, renderS + k * 85, _railQueryFrame, branch).floorY;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  frame.upperFloorY = maxY;
+  frame.lowerFloorY = minY;
+  frame.minFloorY = minY;
+  frame.maxFloorY = maxY;
+  frame.isDualTierActive = maxY - minY > 0.5;
+  frame.transitionZWorld = INACTIVE_TRANSITION_Z;
+  frame.transitionSpanM = DEFAULT_WATERFALL_TRANSITION_SPAN_M;
   return frame;
 }
 
@@ -118,6 +182,12 @@ const _fallbackFrame = /* @__PURE__ */ createAltitudeFrame();
  */
 export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1) {
   const a = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1;
+  const phase = state?.fsm?.activePhase ?? 1;
+  if (phase === 1 && state?.v2Rail?.spline) {
+    return syncV2RailAltitudeFrame(frame, state, state.v2Rail, a);
+  }
+  /** @type {any} */ (frame).corridorRail = null;
+  /** @type {any} */ (frame).corridorBranch = null;
   const curr = Number.isFinite(state?.plateauY) ? state.plateauY : 0;
   const prev = Number.isFinite(state?.prevPlateauY) ? state.prevPlateauY : curr;
   const renderFloorY = lerp(prev, curr, a);
@@ -125,9 +195,10 @@ export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1)
   frame.prevCameraFloorY = prev;
   frame.currCameraFloorY = curr;
   frame.renderFloorY = renderFloorY;
+  frame.waterFloorY = renderFloorY;
+  frame.headingYaw = 0;
   frame.transitionSpanM = DEFAULT_WATERFALL_TRANSITION_SPAN_M;
 
-  const phase = state?.fsm?.activePhase ?? 1;
   const wf = phase === 1 ? activeScenery?.waterfallRig || null : null;
   const currWfZ = Number.isFinite(wf?.currPos?.z)
     ? wf.currPos.z
@@ -191,6 +262,8 @@ export function resolveAltitudeFrame(stateOrFrame, alpha = 1) {
   _fallbackFrame.prevCameraFloorY = y;
   _fallbackFrame.currCameraFloorY = y;
   _fallbackFrame.renderFloorY = y;
+  _fallbackFrame.waterFloorY = y;
+  _fallbackFrame.headingYaw = 0;
   _fallbackFrame.upperFloorY = y;
   _fallbackFrame.lowerFloorY = y;
   _fallbackFrame.minFloorY = y;
@@ -198,6 +271,8 @@ export function resolveAltitudeFrame(stateOrFrame, alpha = 1) {
   _fallbackFrame.isDualTierActive = false;
   _fallbackFrame.transitionZWorld = INACTIVE_TRANSITION_Z;
   _fallbackFrame.transitionSpanM = DEFAULT_WATERFALL_TRANSITION_SPAN_M;
+  /** @type {any} */ (_fallbackFrame).corridorRail = null;
+  /** @type {any} */ (_fallbackFrame).corridorBranch = null;
   return _fallbackFrame;
 }
 
@@ -221,6 +296,26 @@ export function resolveRenderFloorY(stateOrFrame, alpha = 1) {
 }
 
 /**
+ * Returns the interpolated physical water/basin surface elevation (`m`) from an `AltitudeFrame`, `state`, or scalar.
+ * Identical to `resolveRenderFloorY` on `schemaVersion: 1`, and locked to basin water (`0` on canyon/ocean) on `v2`.
+ *
+ * @param {Record<string, any> | number | null | undefined} stateOrFrame `AltitudeFrame`, `state` object, or raw scalar.
+ * @param {number} [alpha=1] Sub-tick interpolation factor `[0..1]`.
+ * @returns {number} Interpolated water/basin elevation (`m`).
+ */
+export function resolveWaterFloorY(stateOrFrame, alpha = 1) {
+  if (typeof stateOrFrame === 'number') return Number.isFinite(stateOrFrame) ? stateOrFrame : 0;
+  if (stateOrFrame && typeof stateOrFrame === 'object') {
+    if (Number.isFinite(stateOrFrame.waterFloorY)) return stateOrFrame.waterFloorY;
+    if (Number.isFinite(stateOrFrame.altitudeFrame?.waterFloorY)) return stateOrFrame.altitudeFrame.waterFloorY;
+    const curr = Number.isFinite(stateOrFrame.plateauY) ? stateOrFrame.plateauY : 0;
+    const prev = Number.isFinite(stateOrFrame.prevPlateauY) ? stateOrFrame.prevPlateauY : curr;
+    return lerp(prev, curr, Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1);
+  }
+  return 0;
+}
+
+/**
  * Computes planar reflection target plane (`upperFloorY` vs `lowerFloorY`) and smooth crossfade opacity
  * weight `[0..1]` across a vertical tier drop so the mirror plane switches silently while faded to `0`.
  *
@@ -229,6 +324,11 @@ export function resolveRenderFloorY(stateOrFrame, alpha = 1) {
  * @returns {{ planeY: number, fadeWeight: number }} Target reflection plane elevation (`m`) and opacity factor `[0..1]`.
  */
 export function computePlanarReflectionTransition(frame, out = { planeY: 0, fadeWeight: 1 }) {
+  if (frame.corridorRail) {
+    out.planeY = frame.waterFloorY ?? 0;
+    out.fadeWeight = 1;
+    return out;
+  }
   const upper = frame.upperFloorY;
   const lower = frame.lowerFloorY;
   const span = upper - lower;

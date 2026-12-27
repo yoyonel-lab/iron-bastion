@@ -36,7 +36,15 @@ export function createLazyDebugTools(b) {
     () => dr.st4d,
     () =>
       import('../graphics/st4dDebugOverlay.js').then(({ createSt4dDebugOverlay }) => {
-        const o = { scene, state, kin, ...world, physicsEngine: sim.physicsEngine, stepEnemyMotion };
+        const o = {
+          scene,
+          state,
+          kin,
+          ...world,
+          orbitControls: gfx.orbitControls,
+          physicsEngine: sim.physicsEngine,
+          stepEnemyMotion,
+        };
         return (dr.st4d = createSt4dDebugOverlay(o));
       })
   );

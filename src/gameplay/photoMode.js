@@ -33,6 +33,26 @@ const LM_LABELS = {
 /** @type {Record<number, string>} */
 const BOSS_LABELS = { 1: '4. IRON BASTION BOSS', 2: '4. CANYON GOLIATH BOSS', 3: '4. MECHA-BOA BOSS' };
 
+function resolveLandmarkLabel(state) {
+  if (LM_LABELS[state.level]) return LM_LABELS[state.level];
+  if (state.jungleMix >= 0.5) return LM_LABELS[3];
+  return state.biomeMix >= 0.5 ? LM_LABELS[2] : LM_LABELS[1];
+}
+
+function resolvePhotoBoss(level, boss, canyonBoss, boaBoss) {
+  if (level === 1) return boss;
+  if (level === 2) return canyonBoss;
+  if (level === 3) return boaBoss;
+  return [boss, canyonBoss, boaBoss].find((b) => b?.root?.visible) || null;
+}
+
+function resolvePhotoScenery(state, extra, jungle, canyon, ocean) {
+  if (extra?.[state.level]?.length > 0) return extra[state.level];
+  if (state.level === 3 && jungle.length > 0) return jungle;
+  if (state.level === 2 && canyon.length > 0) return canyon;
+  return ocean;
+}
+
 /**
  * Photo mode controller public API.
  * @typedef {Object} PhotoController
@@ -60,7 +80,7 @@ function findNearestLandmark(list, shipZ) {
   let best = null;
   let bestD = LANDMARK_MAX_DIST_Z;
   for (const s of list) {
-    if (!LANDMARKS.has(s.kind)) continue;
+    if (!LANDMARKS.has(s.kind) || s.v2Culled) continue;
     const d = Math.abs(s.mesh.position.z - shipZ);
     if (d < bestD) ((bestD = d), (best = s));
   }
@@ -74,20 +94,23 @@ function findNearestLandmark(list, shipZ) {
  */
 export function createPhotoController(cfg) {
   const { state, kin, fsm = null, sessionFsm = null, arwing, boss, canyonBoss = null, boaBoss = null } = cfg;
-  const { enemies, sceneryList, canyonSceneryList = [], jungleSceneryList = [], camera, orbitControls } = cfg;
+  const {
+    enemies,
+    sceneryList,
+    canyonSceneryList = [],
+    jungleSceneryList = [],
+    extraSceneryLists = null,
+    camera,
+    orbitControls,
+  } = cfg;
   const { onResumeFlush = null, onBeforePhotoEnter = null, onAfterPhotoExit = null } = cfg;
   const { onPhotoEnter = null, onPhotoExit = null, onSubjectChange = null, onChromeToggle = null } = cfg;
   const activeFsm = fsm || createGameFsm({ state });
   let currentLabel = '1. ARWING MK-IV';
   const _axes = { yaw: 0, pitch: 0, zoom: 0 };
   const activeScenery = () =>
-    state.level === 3 && jungleSceneryList.length > 0
-      ? jungleSceneryList
-      : state.level === 2 && canyonSceneryList.length > 0
-        ? canyonSceneryList
-        : sceneryList;
-  const activeBoss = () =>
-    state.level === 3 && boaBoss ? boaBoss : state.level === 2 && canyonBoss ? canyonBoss : boss;
+    resolvePhotoScenery(state, extraSceneryLists, jungleSceneryList, canyonSceneryList, sceneryList);
+  const activeBoss = () => resolvePhotoBoss(state.level, boss, canyonBoss, boaBoss);
   function getPhotoSubjects() {
     const shipPos = arwing.shipRoot.position;
     const e = findNearestEnemy(enemies, shipPos);
@@ -101,11 +124,12 @@ export function createPhotoController(cfg) {
       },
     ];
     const rig = findNearestLandmark(activeScenery(), shipPos.z);
-    if (rig)
-      list.push({ label: LM_LABELS[state.level] || LM_LABELS[1], pos: rig.mesh.position, yOff: 9.5, dist: 28 });
+    if (rig) list.push({ label: resolveLandmarkLabel(state), pos: rig.mesh.position, yOff: 9.5, dist: 28 });
     const b = activeBoss();
-    if (b?.root?.visible)
-      list.push({ label: BOSS_LABELS[state.level] || BOSS_LABELS[1], pos: b.root.position, yOff: 9, dist: 42 });
+    if (b?.root?.visible) {
+      const bLbl = b === boaBoss ? BOSS_LABELS[3] : b === canyonBoss ? BOSS_LABELS[2] : BOSS_LABELS[1];
+      list.push({ label: bLbl, pos: b.root.position, yOff: 9, dist: 42 });
+    }
     return list;
   }
   function focusPhotoSubject(snapCamera = false) {

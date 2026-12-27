@@ -22,6 +22,7 @@ import { HIT_ZONE_SPEC, forEachEnemyHitbox } from '../physics/enemyHitboxes.js';
 import { getObstacleClassSpec, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { FIXED_DT, clamp } from '../core/math.js';
 import { createWaterFootprintDebug } from './waterFootprintDebug.js';
+import { renderV2RailDebugOverlay } from './v2RailDebugViz.js';
 
 const GHOST_BOX_OPACITY = 0.22;
 const DEFAULT_LINE_OPACITY = 0.9;
@@ -328,6 +329,7 @@ function createTubeMeshAndBuf() {
     transparent: true,
     opacity: 1,
     depthWrite: false,
+    fog: false,
   });
   tubeMat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
@@ -335,7 +337,10 @@ function createTubeMeshAndBuf() {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTubeAlpha = aTubeAlpha;');
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vTubeAlpha;')
-      .replace('#include <opaque_fragment>', 'diffuseColor.a *= vTubeAlpha;\n#include <opaque_fragment>');
+      .replace(
+        '#include <opaque_fragment>',
+        'outgoingLight += diffuseColor.rgb * 0.42;\ndiffuseColor.a *= vTubeAlpha;\n#include <opaque_fragment>'
+      );
   };
   tubeMat.customProgramCacheKey = () => 'st4d-tube-temporal-alpha-v2';
   const [pos, norm, col, alpha, idx] = [
@@ -404,9 +409,11 @@ function renderBossBeams(b, tb, startInst, endInst, tipCounter) {
  *   sceneryList: any[],
  *   canyonSceneryList?: any[],
  *   jungleSceneryList?: any[],
+ *   extraSceneryLists?: Record<number, any[]> | null,
  *   boss?: any,
  *   canyonBoss?: any,
  *   boaBoss?: any,
+ *   orbitControls?: any,
  *   stepEnemyMotion?: Function | null,
  * }} opts - Scene, state, entity lists, and optional motion predictor.
  * @returns {{
@@ -435,9 +442,11 @@ export function createSt4dDebugOverlay({
   sceneryList,
   canyonSceneryList = [],
   jungleSceneryList = [],
+  extraSceneryLists = null,
   boss = null,
   canyonBoss = null,
   boaBoss = null,
+  orbitControls = null,
   stepEnemyMotion = null,
 }) {
   const root = new THREE.Group();
@@ -451,8 +460,9 @@ export function createSt4dDebugOverlay({
     transparent: true,
     opacity: GHOST_BOX_OPACITY,
     depthWrite: false,
+    fog: false,
   });
-  const tipMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const tipMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
   const shipBoxMat = new THREE.MeshBasicMaterial({
     color: KIND_HEX.player,
     transparent: true,
@@ -483,7 +493,12 @@ export function createSt4dDebugOverlay({
   lineGeo.setDrawRange(0, 0);
   const lines = new THREE.LineSegments(
     lineGeo,
-    new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: DEFAULT_LINE_OPACITY })
+    new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: DEFAULT_LINE_OPACITY,
+      fog: false,
+    })
   );
   lines.frustumCulled = false;
   root.add(obsInst, tubeMesh, startInst, endInst, lines, shipBoxMesh, shipPartsInst);
@@ -491,6 +506,7 @@ export function createSt4dDebugOverlay({
   const staticTrails = new Map();
   const bossTrail = { level: -1, pts: [] };
   const waterFootprints = createWaterFootprintDebug();
+  const baseOrbitMaxDist = orbitControls?.maxDistance ?? 95;
   let enabled = false;
 
   const recordWaterEntry = (x, waterY, z, wS, hS, hx, hz, tag) =>
@@ -499,6 +515,7 @@ export function createSt4dDebugOverlay({
   function setEnabled(next) {
     enabled = Boolean(next);
     root.visible = enabled;
+    if (orbitControls) orbitControls.maxDistance = enabled ? 380 : baseOrbitMaxDist;
     if (!enabled) {
       staticTrails.clear();
       bossTrail.pts.length = 0;
@@ -597,10 +614,16 @@ export function createSt4dDebugOverlay({
 
   function updateObstacles(verts, cols, boxCount, hasShip) {
     if ((state.fsm?.activePhase ?? state.phase) !== 1 && !state.bossApproachActive) return false;
-    const list = state.level === 3 ? jungleSceneryList : state.level === 2 ? canyonSceneryList : sceneryList;
+    const list = extraSceneryLists?.[state.level]?.length
+      ? extraSceneryLists[state.level]
+      : state.level === 3
+        ? jungleSceneryList
+        : state.level === 2
+          ? canyonSceneryList
+          : sceneryList;
     let anyOverlap = false;
     for (const s of list) {
-      if (!s.mesh?.visible || !isObstacleReachable(s)) continue;
+      if (!s.mesh?.visible || s.approachCleared || s.v2Culled || !isObstacleReachable(s)) continue;
       forEachObstacleHitbox(
         s,
         (cx, cy, cz, hx, hy, hz, _dmg, rotY = 0, obsClass = null) => {
@@ -664,9 +687,21 @@ export function createSt4dDebugOverlay({
     return anyOverlap;
   }
 
+  function resolveVisibleBoss() {
+    const lvl = state.level;
+    const cand =
+      lvl === 1
+        ? boss
+        : lvl === 2
+          ? canyonBoss
+          : lvl === 3
+            ? boaBoss
+            : [boss, canyonBoss, boaBoss].find((b) => b?.root?.visible) || null;
+    return lvl <= 3 && (state.fsm?.activePhase ?? state.phase) === 2 ? cand : cand?.root?.visible ? cand : null;
+  }
+
   function updateActiveBoss(verts, cols, boxCount, tipCounter, hasShip) {
-    const cand = state.level === 3 ? boaBoss : state.level === 2 ? canyonBoss : boss;
-    const b = (state.fsm?.activePhase ?? state.phase) === 2 ? cand : cand?.root?.visible ? cand : null;
+    const b = resolveVisibleBoss();
     if (!b) return false;
     (b.headGroup || b.bridgeCoreGroup || b.root).getWorldPosition(_vBoss);
     emitTubeWithGradient(
@@ -734,6 +769,20 @@ export function createSt4dDebugOverlay({
     const enemyOverlap = updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip);
     renderPlayerBox(verts, cols, hasShip, obsOverlap || enemyOverlap);
     waterFootprints.render(verts, cols, arenas, state, pushBoxWireEdges, renderScrollZ);
+    if (state?.v2Rail && (state.fsm?.activePhase ?? 1) === 1) {
+      renderV2RailDebugOverlay({
+        state,
+        kin,
+        renderScrollZ,
+        verts,
+        cols,
+        emitTube: (pts, hex, radius, alpha) =>
+          emitTubeWithGradient(pts, hex, radius, tubeBuf, startInst, endInst, tipCounter, () => alpha),
+      });
+    } else if (typeof document !== 'undefined') {
+      const badge = document.getElementById('st4d-debug-pill');
+      if (badge && badge.textContent?.startsWith('F4 RAIL V2')) badge.textContent = 'ST4D DEBUG: ON (F4)';
+    }
     flushInst(obsInst, boxCount.n);
     const vCount = tubeBuf.ringCount * TUBE_RAD_SEGS;
     tubeGeo.setDrawRange(0, tubeBuf.idxCount);

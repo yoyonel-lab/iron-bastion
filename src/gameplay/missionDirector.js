@@ -16,6 +16,7 @@ import { getCompiledBezierCurve, getLevel, getNextLevelId, resolveLevelFromHash 
 import { resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { resetRunStats } from './state.js';
+import { createV2RailRuntime } from './v2RailRuntime.js';
 
 /** Post-end-screen input guard duration in seconds. */
 const END_SCREEN_GUARD_SEC = 0.45;
@@ -54,6 +55,7 @@ const setBackdropZ = (bd, z) => (bd.userData.currZ = bd.userData.prevZ = bd.posi
  * @property {() => void} releaseAllRings
  * @property {(lvl: number) => any} prepareAnchoredBossApproach
  * @property {() => any} revealAnchoredBoa
+ * @property {() => void} finalizeV2RailForBossCombat
  * @property {(lvl: number, releaseEnemies?: boolean) => any} spawnBossForPhase2
  * @property {(nextState: string) => void} performVictoryAdvance
  * @property {() => void} triggerBossVictory
@@ -98,7 +100,12 @@ export function createMissionDirector(cfg) {
   };
   const clampShipFloor = () => {
     state.plateauY = state.prevPlateauY = 0;
+    kin.shipPrevPos.x = kin.shipPos.x = clamp(kin.shipPos.x, -CORRIDOR_BOUNDS.boundX, CORRIDOR_BOUNDS.boundX);
     kin.shipPrevPos.y = kin.shipPos.y = clamp(kin.shipPos.y, CORRIDOR_BOUNDS.minY, CORRIDOR_BOUNDS.maxY);
+  };
+  const finalizeV2RailForBossCombat = () => {
+    state.v2Rail = null;
+    clampShipFloor();
   };
   function hideAllBosses() {
     boss.root.visible = false;
@@ -166,16 +173,20 @@ export function createMissionDirector(cfg) {
     resetAirframe();
     sector.applyBiomeTargets(lvl, false);
     const lvlDef = getLevel(lvl);
-    const plateauY = lvlDef?.corridor?.plateauY ?? (lvl === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
+    state.v2Rail = createV2RailRuntime(lvlDef);
+    if (state.v2Rail) state.worldScrollZ = state.prevWorldScrollZ = 0;
+    const basinY = lvlDef?.corridor?.plateauY ?? (lvl === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
+    const flightFloorY = state.v2Rail ? state.v2Rail.frame.floorY : basinY;
     state.phaseTimer = state.waveCursor = state.ringCursor = state.invulnTimer = state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = SECTOR_ADVANCE_INVULN_SEC;
     state.shield = Math.min(100, state.shield + SECTOR_CLEAR_SHIELD_BONUS);
-    if (lvlDef?.waterfall && plateauY > 0) {
-      sector.resetJungleCorridor(plateauY);
-      sector.setFlightAltitude(plateauY);
+    if (lvlDef?.waterfall && basinY > 0) {
+      sector.resetJungleCorridor(basinY);
+      sector.setFlightAltitude(flightFloorY);
     } else {
-      state.plateauY = state.prevPlateauY = plateauY;
-      resetCameraKinematics(kin, plateauY);
+      state.plateauY = state.prevPlateauY = basinY;
+      if (state.v2Rail) sector.setFlightAltitude(flightFloorY);
+      else resetCameraKinematics(kin, flightFloorY);
     }
     hideAllBosses();
     releaseAllEnemies();
@@ -184,8 +195,11 @@ export function createMissionDirector(cfg) {
     const ec = lvlDef?.entryComms;
     const msg = ec?.msg || `Entering ${lvlDef?.name || `Sector ${lvl}`} — stay sharp!`;
     const color = ec?.color || '#57e6ff';
-    const ringY = ec?.ringY ?? plateauY + 6.2;
-    combat.spawnRing(0, ringY, -62, true);
+    const ringY = ec?.ringY ?? flightFloorY + 6.2;
+    const entryRingMeta = state.v2Rail
+      ? { railS: 62, railU: 0, railV: ringY - flightFloorY, v2Rail: state.v2Rail }
+      : null;
+    combat.spawnRing(0, ringY, -62, true, entryRingMeta);
     emitComms(ec?.freq ?? 360, ec?.duration ?? 4.8, ec?.speaker || 'FOX // LEADER', msg, color);
   }
   function initBossCombatState(b, lvl) {
@@ -244,6 +258,7 @@ export function createMissionDirector(cfg) {
   }
   function spawnBossForPhase2(lvl, releaseEnemies = true) {
     state.bossApproachActive = false;
+    state.v2Rail = null;
     clampShipFloor();
     sector.syncSceneryVisibility();
     const b = getActiveBoss();
@@ -285,6 +300,16 @@ export function createMissionDirector(cfg) {
     bossSys.pushBossIntroComms(state.level);
     outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.6);
   }
+  function spawnInitialEnemiesList(startLvl, enemies) {
+    for (const en of enemies) {
+      const curve =
+        en.pattern === 'bezier' && en.bezierCurveId ? getCompiledBezierCurve(startLvl, en.bezierCurveId) : null;
+      const v2Meta = state.v2Rail
+        ? { localU: en.u ?? en.x, localV: en.v ?? en.y, localZ: en.z, v2Rail: state.v2Rail }
+        : null;
+      combat.spawnEnemy(en.kind, en.x, en.y, en.z, en.patternOffset ?? 0, en.pattern ?? 'weave', curve, v2Meta);
+    }
+  }
   function spawnInitialSectorEncounter(startLvl) {
     const lvlDef = getLevel(startLvl);
     const init = lvlDef?.initialEncounter;
@@ -293,15 +318,14 @@ export function createMissionDirector(cfg) {
       spawnLevelWave(startLvl, init.useWaveIndex, combat.spawnEnemy, outbox, plateauY);
       state.waveCursor = init.waveCursorStart ?? init.useWaveIndex + 1;
     } else if (init && Array.isArray(init.enemies)) {
-      for (const en of init.enemies) {
-        const curve =
-          en.pattern === 'bezier' && en.bezierCurveId ? getCompiledBezierCurve(startLvl, en.bezierCurveId) : null;
-        combat.spawnEnemy(en.kind, en.x, en.y, en.z, en.patternOffset ?? 0, en.pattern ?? 'weave', curve);
-      }
+      spawnInitialEnemiesList(startLvl, init.enemies);
       state.waveCursor = init.waveCursorStart ?? 0;
     }
     if (init?.ring) {
-      combat.spawnRing(init.ring.x, init.ring.y, init.ring.z, Boolean(init.ring.isUpgrade));
+      const rMeta = state.v2Rail
+        ? { railS: Math.abs(init.ring.z), railU: init.ring.x, railV: init.ring.y, v2Rail: state.v2Rail }
+        : null;
+      combat.spawnRing(init.ring.x, init.ring.y, init.ring.z, Boolean(init.ring.isUpgrade), rMeta);
     }
     const sc = init?.startComms;
     emitComms(
@@ -336,16 +360,18 @@ export function createMissionDirector(cfg) {
     combat.resetInternalState?.();
     sector.resetAllCorridorScenery?.();
     const lvlDef = getLevel(startLvl);
-    const plateauY = lvlDef?.corridor?.plateauY ?? 0;
+    state.v2Rail = jumpToBoss ? null : createV2RailRuntime(lvlDef);
+    const basinY = lvlDef?.corridor?.plateauY ?? 0;
+    const flightFloorY = state.v2Rail ? state.v2Rail.frame.floorY : basinY;
     if (lvlDef?.waterfall && !jumpToBoss) {
-      sector.resetJungleCorridor(plateauY);
-      sector.setFlightAltitude(plateauY);
+      sector.resetJungleCorridor(basinY);
+      sector.setFlightAltitude(flightFloorY);
     } else if (lvlDef?.waterfall && jumpToBoss) {
       sector.resetJungleCorridor(0);
       sector.setFlightAltitude(0);
     } else {
-      state.plateauY = state.prevPlateauY = plateauY;
-      sector.setFlightAltitude(plateauY);
+      state.plateauY = state.prevPlateauY = basinY;
+      sector.setFlightAltitude(flightFloorY);
     }
     hideAllBosses();
     sector.syncSceneryVisibility();
@@ -394,6 +420,7 @@ export function createMissionDirector(cfg) {
     releaseAllRings,
     prepareAnchoredBossApproach,
     revealAnchoredBoa,
+    finalizeV2RailForBossCombat,
     spawnBossForPhase2,
     performVictoryAdvance,
     triggerBossVictory,

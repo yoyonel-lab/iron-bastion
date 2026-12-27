@@ -1,0 +1,1549 @@
+// @ts-check
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+import { FIXED_DT } from '../src/core/math.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
+import {
+  BISHOP_FRAME_MODE,
+  MIN_BRANCH_TELEGRAPH_LEAD_S,
+  compileBranchDelta,
+  compileCorridorSpline,
+  computeLevelContentHash,
+  createCorridorFrameOut,
+  evaluateCorridorSpline,
+  projectRailLocalToCameraFrame,
+  resolveBranchGate,
+} from '../src/core/corridorSpline.js';
+import {
+  LEVEL_SCHEMA_VERSION_V2,
+  validateLevelDefinition,
+  validateLevelPatchPayload,
+} from '../src/core/levelSchema.js';
+import {
+  computePlanarReflectionTransition,
+  createAltitudeFrame,
+  evalFloorYAtZ,
+  evalSmoothFloorYAtZ,
+  resolveWaterFloorY,
+  syncAltitudeFrame,
+} from '../src/core/altitudeContract.js';
+import { V2_RAIL_DEMO_LEVEL_ID, V2_RAIL_DEMO_PARAM, buildV2RailDemoLevel } from '../src/core/v2DemoLevel.js';
+import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
+import { updateSceneryVisuals } from '../src/graphics/sceneVisualSystems.js';
+import { createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
+import { renderV2RailDebugOverlay } from '../src/graphics/v2RailDebugViz.js';
+import { launchInitialMode } from '../src/app/replayWiring.js';
+import { buildCameraVolumePoses } from '../src/core/visibilityPvs.js';
+import {
+  IBR2_BYTES_PER_TICK,
+  IBR2_HEADER_BYTES,
+  SIM_COMPAT_VERSION,
+  decodeReplayBinary,
+  encodeReplayBinary,
+} from '../src/core/replayFormat.js';
+import {
+  getCompiledCorridorSpline,
+  isLevelV2,
+  patchLevel,
+  registerLevel,
+  resetBuiltinLevels,
+} from '../src/gameplay/levelLoader.js';
+import { stepEnemyMotion } from '../src/gameplay/patterns.js';
+import { createV2RailRuntime, stepV2RailDirector } from '../src/gameplay/v2RailRuntime.js';
+import { createReplayRecorder } from '../src/app/replayRecorder.js';
+import { buildLocalSummary } from '../src/app/replayEncoder.js';
+import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
+
+/**
+ * Builds a deterministic synthetic `schemaVersion: 2` canyon level featuring an S-curve 3D rail,
+ * vertical relief, roll banking, narrowing corridor, hybrid `s + segTimer + sWindow` waves/rings,
+ * and a `branch_split` (`high_ridge` vs `low_gorge`) with `telegraphLeadS = 320 >= 315` and C1 reconvergence.
+ */
+function makeSyntheticV2Level(overrides = {}) {
+  return {
+    schemaVersion: 2,
+    id: 4,
+    key: 's4_v2_test',
+    name: 'SECTOR 04 // BISHOP FORK TEST',
+    biome: 'canyon',
+    bossArchetype: 'canyon_goliath',
+    corridorSpline: {
+      lutStepsPerSeg: 64,
+      frameMode: BISHOP_FRAME_MODE,
+      points: [
+        {
+          co: [0, 12, 0],
+          handleLeft: [0, 12, 90],
+          handleRight: [0, 12, -90],
+          rollDeg: 0,
+          halfWidth: 26,
+          minY: 2.2,
+          maxY: 20.5,
+          speedMul: 1.0,
+        },
+        {
+          co: [110, 4, -520],
+          handleLeft: [55, 10, -340],
+          handleRight: [165, -2, -700],
+          rollDeg: -14,
+          halfWidth: 22,
+          minY: 2.4,
+          maxY: 19.0,
+          speedMul: 1.05,
+        },
+        {
+          co: [-95, 16, -1180],
+          handleLeft: [-45, 10, -960],
+          handleRight: [-145, 22, -1400],
+          rollDeg: 15,
+          halfWidth: 20,
+          minY: 2.6,
+          maxY: 18.5,
+          speedMul: 1.0,
+        },
+        {
+          co: [0, 6, -1820],
+          handleLeft: [-40, 10, -1620],
+          handleRight: [40, 2, -2020],
+          rollDeg: 0,
+          halfWidth: 26,
+          minY: 2.2,
+          maxY: 20.5,
+          speedMul: 1.0,
+        },
+      ],
+    },
+    segments: [
+      {
+        id: 'act1_approach',
+        kind: 'corridor',
+        startS: 0,
+        endS: 520,
+        pacing: { waveLeadSec: 1.2, maxDurationSec: 20 },
+        waves: [
+          {
+            offsetSec: 0.4,
+            sWindow: [20, 460],
+            enemies: [
+              { kind: 'interceptor', u: -8, v: 9, ds: 120, pattern: 'weave', patternOffset: 0 },
+              { kind: 'wasp', u: 8, v: 11, ds: 130, pattern: 'corkscrew', patternOffset: 1.2 },
+            ],
+            comms: {
+              speaker: 'FOX // LEADER',
+              msg: 'Entering curved canyon S-bend!',
+              color: '#57e6ff',
+              freq: 380,
+            },
+          },
+        ],
+        rings: [{ atS: 260, u: 0, v: 8, isUpgrade: true }],
+      },
+      {
+        id: 'act2_fork',
+        kind: 'branch_split',
+        startS: 520,
+        reconvergeS: 1120,
+        telegraphLeadS: 320,
+        defaultBranchId: 'high_ridge',
+        gates: [
+          { branchId: 'high_ridge', uRange: [-26, 0], vRange: [8, 21], label: 'RIDGE // HIGH RISK' },
+          { branchId: 'low_gorge', uRange: [0, 26], vRange: [2, 12], label: 'GORGE // FAST LANE' },
+        ],
+        branches: {
+          high_ridge: {
+            splineDelta: [
+              { f: 0.35, du: -14, dv: 10, dRollDeg: -8, dHalfWidth: -2 },
+              { f: 0.65, du: -12, dv: 8, dRollDeg: -6, dHalfWidth: -2 },
+            ],
+            waves: [
+              {
+                atS: 620,
+                enemies: [{ kind: 'gunship', u: -6, v: 10, ds: 115, pattern: 'strafe' }],
+              },
+            ],
+            rings: [{ atS: 820, u: -6, v: 9, isUpgrade: true }],
+            speedMul: 1.0,
+            rewardBonus: 1500,
+          },
+          low_gorge: {
+            splineDelta: [{ sFrac: 0.5, du: 16, dv: -5, dRollDeg: 9, dHalfWidth: 2 }],
+            waves: [
+              {
+                offsetSec: 0.5,
+                enemies: [{ kind: 'crawler', u: 6, v: 4, ds: 110, pattern: 'weave' }],
+              },
+            ],
+            rings: [{ atS: 820, u: 6, v: 6, isUpgrade: false }],
+            speedMul: 1.2,
+            rewardBonus: 0,
+          },
+        },
+      },
+      {
+        id: 'act3_finale',
+        kind: 'corridor',
+        startS: 1120,
+        endS: 1620,
+        waves: [{ atS: 1180, enemies: [{ kind: 'interceptor', u: 0, v: 9, ds: 120, pattern: 'weave' }] }],
+        rings: [{ atS: 1320, u: 0, v: 7.5, isUpgrade: false }],
+      },
+    ],
+    bossArena: {
+      anchorS: 1620,
+      backdropCullS: 175,
+      clearHalfX: 42,
+      coreHp: 240,
+    },
+    scenery: {
+      props: [
+        { kind: 'canyoncliff', s: 180, u: -32, v: 0, scale: 1.4 },
+        { kind: 'canyoncliff', s: 240, u: 32, v: 0, scale: 1.4 },
+        { kind: 'butte', s: 700, u: -18, v: 0, branchId: 'high_ridge', scale: 1.2 },
+        { kind: 'butte', s: 700, u: 18, v: 0, branchId: 'low_gorge', scale: 1.2 },
+        { kind: 'boulder', x: 24, y: 0, z: -120, scale: 1.2 },
+      ],
+    },
+    bezierCurves: [],
+    ...overrides,
+  };
+}
+
+test('1. Bishop Parallel Transport LUT: twist-free S-curve, C1 continuity, 0-GC & branch reconvergence', () => {
+  const def = makeSyntheticV2Level();
+  const compiled = compileCorridorSpline(def.corridorSpline);
+  assert.equal(compiled.frameMode, BISHOP_FRAME_MODE);
+  assert.ok(compiled.totalLength > 1800, `Expected length > 1800, got ${compiled.totalLength}`);
+  assert.equal(compiled.sLut.length, compiled.sampleCount);
+
+  const out = createCorridorFrameOut();
+  let minUpY = Infinity;
+  let prevUx = 0;
+  let prevUy = 1;
+  let prevUz = 0;
+
+  for (let i = 0; i <= 400; i++) {
+    const s = (i / 400) * compiled.totalLength;
+    const ret = evaluateCorridorSpline(compiled, s, out, null);
+    assert.equal(ret, out, 'evaluateCorridorSpline must reuse out object (0-GC)');
+    const tLen = Math.hypot(out.tx, out.ty, out.tz);
+    const rLen = Math.hypot(out.rx, out.ry, out.rz);
+    const uLen = Math.hypot(out.ux, out.uy, out.uz);
+    assert.ok(Math.abs(tLen - 1) < 1e-10, `|T| != 1 at s=${s}`);
+    assert.ok(Math.abs(rLen - 1) < 1e-10, `|R| != 1 at s=${s}`);
+    assert.ok(Math.abs(uLen - 1) < 1e-10, `|U| != 1 at s=${s}`);
+    assert.ok(Math.abs(out.tx * out.rx + out.ty * out.ry + out.tz * out.rz) < 1e-10, 'T.R != 0');
+    assert.ok(Math.abs(out.tx * out.ux + out.ty * out.uy + out.tz * out.uz) < 1e-10, 'T.U != 0');
+    assert.ok(Math.abs(out.rx * out.ux + out.ry * out.uy + out.rz * out.uz) < 1e-10, 'R.U != 0');
+    if (out.uy < minUpY) minUpY = out.uy;
+    if (i > 0) {
+      const dotU = prevUx * out.ux + prevUy * out.uy + prevUz * out.uz;
+      assert.ok(dotU > 0.98, `Unexpected normal/up flip across S-curve inflection: dotU=${dotU} at s=${s}`);
+    }
+    prevUx = out.ux;
+    prevUy = out.uy;
+    prevUz = out.uz;
+    assert.ok(out.halfWidth >= 20 - 1e-9 && out.halfWidth <= 26 + 1e-9, 'Monotone halfWidth no overshoot');
+    assert.ok(out.speedMul >= 1.0 - 1e-9 && out.speedMul <= 1.05 + 1e-9, 'Monotone speedMul no overshoot');
+    assert.equal(out.floorY, out.py);
+  }
+  assert.ok(minUpY > 0.85, `Bishop up vector must stay upright through S-curve, got minUpY=${minUpY}`);
+
+  // Random-access binary search must match sequential hint-fast-path bit-for-bit
+  const outRand = createCorridorFrameOut();
+  for (const s of [0, 312.5, 987.25, 1450.75, compiled.totalLength]) {
+    evaluateCorridorSpline(compiled, s, out, null);
+    outRand._hintIdx = 0;
+    evaluateCorridorSpline(compiled, s, outRand, null);
+    assert.equal(out.px, outRand.px);
+    assert.equal(out.py, outRand.py);
+    assert.equal(out.pz, outRand.pz);
+    assert.equal(out.rollRad, outRand.rollRad);
+  }
+
+  // Branch delta C1 continuity at startS=520 and reconvergeS=1120
+  const branchSeg = def.segments[1];
+  const highDelta = compileBranchDelta('high_ridge', branchSeg.branches.high_ridge, 520, 1120);
+  const baseStart = evaluateCorridorSpline(compiled, 520, createCorridorFrameOut(), null);
+  const brStart = evaluateCorridorSpline(compiled, 520, createCorridorFrameOut(), highDelta);
+  assert.ok(Math.hypot(brStart.px - baseStart.px, brStart.py - baseStart.py, brStart.pz - baseStart.pz) < 1e-9);
+  assert.ok(Math.abs(brStart.rollRad - baseStart.rollRad) < 1e-9);
+
+  const brMid = evaluateCorridorSpline(compiled, 820, createCorridorFrameOut(), highDelta);
+  const baseMid = evaluateCorridorSpline(compiled, 820, createCorridorFrameOut(), null);
+  assert.ok(brMid.py > baseMid.py + 5, 'high_ridge branch must elevate floor mid-branch');
+
+  const baseEnd = evaluateCorridorSpline(compiled, 1120, createCorridorFrameOut(), null);
+  const brEnd = evaluateCorridorSpline(compiled, 1120, createCorridorFrameOut(), highDelta);
+  assert.ok(Math.hypot(brEnd.px - baseEnd.px, brEnd.py - baseEnd.py, brEnd.pz - baseEnd.pz) < 1e-9);
+  assert.ok(Math.abs(brEnd.rollRad - baseEnd.rollRad) < 1e-9);
+  const brPreEnd = evaluateCorridorSpline(compiled, 1119.5, createCorridorFrameOut(), highDelta);
+  const basePreEnd = evaluateCorridorSpline(compiled, 1119.5, createCorridorFrameOut(), null);
+  const slopeErr = Math.hypot(
+    brPreEnd.px - basePreEnd.px,
+    brPreEnd.py - basePreEnd.py,
+    brPreEnd.pz - basePreEnd.pz
+  );
+  assert.ok(slopeErr < 0.05, `C1 reconvergence slope near reconvergeS must vanish, got ${slopeErr}`);
+
+  // Local-to-camera projection at entityS === playerFrame.s reduces cleanly to (u, floorY + v, 0)
+  const f0 = evaluateCorridorSpline(compiled, 600, createCorridorFrameOut(), null);
+  const proj = { x: 0, y: 0, z: 0 };
+  projectRailLocalToCameraFrame(compiled, f0, 600, -7.5, 11.2, null, proj, createCorridorFrameOut());
+  assert.ok(Math.abs(proj.x - -7.5) < 1e-9);
+  assert.ok(Math.abs(proj.y - (f0.floorY + 11.2)) < 1e-9);
+  assert.ok(Math.abs(proj.z) < 1e-9);
+
+  // Empty branch delta & speedMul blending
+  const emptyDelta = compileBranchDelta('flat', { splineDelta: [], speedMul: 1.25 }, 100, 300);
+  const fEmptyMid = evaluateCorridorSpline(compiled, 200, createCorridorFrameOut(), emptyDelta);
+  const fBaseMid2 = evaluateCorridorSpline(compiled, 200, createCorridorFrameOut(), null);
+  assert.ok(fEmptyMid.speedMul > fBaseMid2.speedMul * 1.2);
+  // Out-of-range branch evaluation & clamping edge cases (s < 0, s > totalLength, NaN)
+  const fNeg = evaluateCorridorSpline(compiled, -50, createCorridorFrameOut(), emptyDelta);
+  assert.equal(fNeg.s, 0);
+  const fOver = evaluateCorridorSpline(compiled, 999999, createCorridorFrameOut(), emptyDelta);
+  assert.equal(fOver.s, compiled.totalLength);
+  const fNaN = evaluateCorridorSpline(compiled, NaN, createCorridorFrameOut(), null);
+  assert.equal(fNaN.s, 0);
+  // Vertical tangent spline (tests |t0.y| > 0.999 fallback) + sharp slope clamping + degenerate segment + auto-f branchDelta
+  const vertSpline = compileCorridorSpline({
+    lutStepsPerSeg: 8,
+    points: [
+      {
+        co: [0, 0, 0],
+        handleLeft: [0, -10, 0],
+        handleRight: [0, 10, 0],
+        rollDeg: 0,
+        halfWidth: 26,
+        minY: 2,
+        maxY: 20,
+        speedMul: 1,
+      },
+      {
+        co: [0, 20, 0],
+        handleLeft: [0, 10, 0],
+        handleRight: [0, 20, 0],
+        rollDeg: 35,
+        halfWidth: 10,
+        minY: 2,
+        maxY: 20,
+        speedMul: 1.5,
+      },
+      {
+        co: [0, 20, 0],
+        handleLeft: [0, 20, 0],
+        handleRight: [0, 20, -20],
+        rollDeg: -35,
+        halfWidth: 26,
+        minY: 2,
+        maxY: 20,
+        speedMul: 0.7,
+      },
+      {
+        co: [0, 20, -100],
+        handleLeft: [0, 20, -80],
+        handleRight: [0, 20, -120],
+        rollDeg: 0,
+        halfWidth: 26,
+        minY: 2,
+        maxY: 20,
+        speedMul: 1,
+      },
+    ],
+  });
+  const vf = evaluateCorridorSpline(vertSpline, 10, createCorridorFrameOut(), null);
+  assert.ok(Math.abs(Math.hypot(vf.rx, vf.ry, vf.rz) - 1) < 1e-9);
+  const autoFDelta = compileBranchDelta(
+    'auto',
+    { splineDelta: [{ du: 5, dv: -3, dRollDeg: 5, dHalfWidth: -1 }, { du: -2 }] },
+    10,
+    90
+  );
+  const vfBr = evaluateCorridorSpline(vertSpline, 50, createCorridorFrameOut(), autoFDelta);
+  assert.ok(Number.isFinite(vfBr.px));
+});
+
+test('2. Schema v2 validation, telegraphLeadS >= 315 enforcement, u = 0 gate determinism & v1 coexistence', () => {
+  const valid = makeSyntheticV2Level();
+  const res = validateLevelDefinition(valid);
+  assert.equal(res.ok, true, `Valid v2 rejected: ${res.errors.join(', ')}`);
+  assert.equal(res.value.schemaVersion, LEVEL_SCHEMA_VERSION_V2);
+  assert.equal(res.value.bossArena.backdropCullZ, -175);
+  assert.equal(res.value.segments[1].defaultBranchId, 'high_ridge');
+  assert.equal(res.value.scenery.props[0].x, -32);
+  assert.equal(res.value.scenery.props[0].z, -180);
+
+  // Reject telegraphLeadS < 315 in BOTH strict validateLevelDefinition and fast registerLevel
+  const badTelegraph = makeSyntheticV2Level();
+  badTelegraph.segments[1].telegraphLeadS = MIN_BRANCH_TELEGRAPH_LEAD_S - 1;
+  const rBadTel = validateLevelDefinition(badTelegraph);
+  assert.equal(rBadTel.ok, false);
+  assert.ok(rBadTel.errors.includes('segments[1].telegraphLeadS'));
+  const rQuickTel = registerLevel(badTelegraph);
+  assert.equal(rQuickTel.ok, false);
+  assert.ok(rQuickTel.errors.includes('segments[1].telegraphLeadS'));
+
+  // Reject non-Bishop frameMode (e.g. Frenet-Serret)
+  const badFrame = makeSyntheticV2Level();
+  badFrame.corridorSpline.frameMode = 'frenet_serret';
+  assert.equal(validateLevelDefinition(badFrame).ok, false);
+  assert.equal(registerLevel(badFrame).ok, false);
+
+  // Reject bad spline points, bad segments, bad gates, bad anchorS, bad splineDelta
+  const badPts = makeSyntheticV2Level();
+  badPts.corridorSpline.lutStepsPerSeg = 2;
+  badPts.corridorSpline.points = [
+    {
+      co: [0, 0, 0],
+      handleLeft: [0, 0, 1],
+      handleRight: [0, 0, -1],
+      rollDeg: 99,
+      halfWidth: 2,
+      minY: 0,
+      maxY: 1,
+      speedMul: 5,
+    },
+    { co: [0, 0, -100], handleLeft: [0, 0, -90], handleRight: [0, 0, -110] },
+  ];
+  const rBadPts = validateLevelDefinition(badPts);
+  assert.equal(rBadPts.ok, false);
+  assert.ok(rBadPts.errors.includes('corridorSpline.lutStepsPerSeg'));
+  assert.ok(rBadPts.errors.includes('corridorSpline.points[0].rollDeg'));
+  assert.ok(rBadPts.errors.includes('corridorSpline.points[0].halfWidth'));
+
+  const badSegs = makeSyntheticV2Level();
+  badSegs.segments = [
+    {
+      id: 'dup',
+      kind: 'corridor',
+      startS: 0,
+      endS: 200,
+      waves: [{ offsetSec: -1, sWindow: [200, 100], enemies: [] }],
+      rings: [{ bad: true }],
+    },
+    {
+      id: 'dup',
+      kind: 'branch_split',
+      startS: 100,
+      reconvergeS: 50,
+      telegraphLeadS: 100,
+      defaultBranchId: 'nope',
+      gates: [{ branchId: 'missing', uRange: [5, -5], vRange: [10, 2] }],
+      branches: { a: { speedMul: 9, rewardBonus: -1, splineDelta: [{ du: NaN }] } },
+    },
+  ];
+  badSegs.bossArena = { anchorS: -10 };
+  const rBadSegs = validateLevelDefinition(badSegs);
+  assert.equal(rBadSegs.ok, false);
+  assert.ok(rBadSegs.errors.includes('bossArena.anchorS'));
+  assert.ok(rBadSegs.errors.includes('segments[1].id'));
+  assert.ok(rBadSegs.errors.includes('segments[1].reconvergeS'));
+
+  // Studio replace & patch support v2 corridorSpline/segments and reject malformed payloads without throwing
+  const patchOk = validateLevelPatchPayload({ action: 'replace', level: valid });
+  assert.equal(patchOk.ok, true);
+  assert.equal(patchOk.value.level.schemaVersion, 2);
+  const partialPatchOk = validateLevelPatchPayload({
+    action: 'patch',
+    levelId: 4,
+    corridorSpline: valid.corridorSpline,
+    segments: valid.segments,
+  });
+  assert.equal(partialPatchOk.ok, true);
+  assert.equal(partialPatchOk.value.segments.length, 3);
+  assert.equal(
+    validateLevelPatchPayload({ action: 'patch', levelId: 4, corridorSpline: { points: [{}] } }).ok,
+    false
+  );
+  // Regression checks (PR 2B Review Findings #2): inverted minY/default maxY, totalEnemies quota, malformed quickValidate, dangerous keys
+  const invMinY = makeSyntheticV2Level();
+  invMinY.corridorSpline.points[0] = { co: [0, 0, 0], handleLeft: [0, 0, 1], handleRight: [0, 0, -1], minY: 30 };
+  assert.equal(validateLevelDefinition(invMinY).ok, false);
+
+  const overEnemies = makeSyntheticV2Level();
+  overEnemies.segments[0].waves = Array.from({ length: 10 }, (_, idx) => ({
+    offsetSec: idx,
+    enemies: Array.from({ length: 30 }, () => ({ kind: 'wasp', u: 0, v: 8, ds: 100 })),
+  }));
+  const overRes = validateLevelDefinition(overEnemies);
+  assert.equal(overRes.ok, false);
+  assert.ok(overRes.errors.includes('waves.totalEnemies'));
+
+  const malformedQuick = makeSyntheticV2Level();
+  malformedQuick.corridorSpline.points = [{}, {}];
+  assert.equal(registerLevel(malformedQuick).ok, false, 'registerLevel must return ok:false instead of throwing');
+
+  const protoPoison = makeSyntheticV2Level();
+  protoPoison.segments[1].gates[0].branchId = 'constructor';
+  assert.equal(validateLevelDefinition(protoPoison).ok, false);
+  assert.equal(registerLevel(protoPoison).ok, false);
+
+  // Deterministic gate resolution including boundary u = 0
+  const forkSeg = res.value.segments[1];
+  assert.equal(resolveBranchGate(forkSeg, -10, 14), 'high_ridge');
+  assert.equal(resolveBranchGate(forkSeg, 10, 6), 'low_gorge');
+  assert.equal(resolveBranchGate(forkSeg, 0, 10), 'high_ridge');
+  assert.equal(resolveBranchGate(forkSeg, -0, 3), 'high_ridge');
+  assert.equal(resolveBranchGate(forkSeg, 1e-11, 3), 'high_ridge');
+  assert.equal(resolveBranchGate(forkSeg, 10, 19), 'low_gorge');
+
+  // Builtin v1 coexistence
+  resetBuiltinLevels();
+  assert.equal(isLevelV2(1), false);
+  assert.equal(isLevelV2(2), false);
+  assert.equal(isLevelV2(3), false);
+  assert.equal(getCompiledCorridorSpline(1), null);
+  const reg = registerLevel(res.value, validateLevelDefinition);
+  assert.equal(reg.ok, true);
+  assert.equal(isLevelV2(4), true);
+  assert.ok(getCompiledCorridorSpline(4));
+  assert.equal(reg.level.levelHash, computeLevelContentHash(res.value));
+  const patched = patchLevel(4, { segments: res.value.segments, bossArena: { backdropCullS: 190 } });
+  assert.equal(patched.ok, true);
+  assert.equal(patched.level.bossArena.backdropCullZ, -190);
+  const bezPatch = validateLevelPatchPayload({
+    action: 'patch',
+    levelId: 4,
+    bezierCurves: [
+      {
+        id: 'p_arc',
+        durationSec: 2,
+        points: [
+          { co: [0, 8, -100], handleLeft: [0, 8, -110], handleRight: [5, 8, -90] },
+          { co: [5, 8, -20], handleLeft: [2, 8, -30], handleRight: [8, 8, -10] },
+        ],
+      },
+    ],
+    segments: [
+      {
+        id: 'p_seg',
+        kind: 'corridor',
+        startS: 0,
+        endS: 400,
+        waves: [
+          {
+            offsetSec: 0,
+            enemies: [{ kind: 'wasp', u: 0, v: 8, ds: 100, pattern: 'bezier', bezierCurveId: 'p_arc' }],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(bezPatch.ok, true);
+  resetBuiltinLevels();
+});
+
+test('3. AltitudeFrame FloorProfile & Visibility PVS Ω_cam along 3D Bishop rail', () => {
+  const valid = validateLevelDefinition(makeSyntheticV2Level()).value;
+  const compiled = compileCorridorSpline(valid.corridorSpline);
+
+  // AltitudeFrame connected to continuous v2 floorY(s)
+  const af = createAltitudeFrame();
+  const f0 = evaluateCorridorSpline(compiled, 300, createCorridorFrameOut(), null);
+  const mockState = {
+    worldScrollZ: 300,
+    prevWorldScrollZ: 298,
+    plateauY: f0.floorY,
+    prevPlateauY: f0.floorY,
+    fsm: { activePhase: 1 },
+    v2Rail: { spline: compiled, frame: f0, prevFrame: f0, activeBranchDelta: null },
+  };
+  syncAltitudeFrame(af, mockState, null, 0.5);
+  const expectedAtCam = evaluateCorridorSpline(compiled, 299, createCorridorFrameOut(), null).floorY;
+  assert.ok(Math.abs(af.renderFloorY - expectedAtCam) < 1e-6);
+  const aheadY = evalFloorYAtZ(af, -120);
+  const smoothAheadY = evalSmoothFloorYAtZ(af, -120);
+  const expectedAhead = evaluateCorridorSpline(compiled, 419, createCorridorFrameOut(), null).floorY;
+  assert.ok(Math.abs(aheadY - expectedAhead) < 1e-6);
+  assert.equal(smoothAheadY, aheadY);
+
+  // Switching back to v1 clears corridorRail cleanly
+  syncAltitudeFrame(af, { plateauY: 14, prevPlateauY: 14, fsm: { activePhase: 1 }, v2Rail: null }, null, 1);
+  assert.equal(af.renderFloorY, 14);
+  assert.equal(evalFloorYAtZ(af, -100), 14);
+
+  // Visibility PVS Ω_cam sampled along s on curved 3D rail
+  const poses = buildCameraVolumePoses({
+    level: 4,
+    regime: 'corridor',
+    count: 24,
+    corridorSpline: compiled,
+    sSamples: [100, 450, 820, 1250],
+  });
+  assert.equal(poses.length, 24);
+  let maxAbsX = 0;
+  for (const p of poses) {
+    assert.ok(Math.abs(Math.hypot(...p.fwd) - 1) < 1e-6);
+    assert.ok(Math.abs(Math.hypot(...p.right) - 1) < 1e-6);
+    assert.ok(Math.abs(Math.hypot(...p.up) - 1) < 1e-6);
+    if (Math.abs(p.pos[0]) > maxAbsX) maxAbsX = Math.abs(p.pos[0]);
+  }
+  assert.ok(maxAbsX > 50, `PVS Ω_cam poses must follow 3D horizontal curve, got maxAbsX=${maxAbsX}`);
+});
+
+function recordRailStats(g, rail, acc, tickIdx) {
+  if (rail.telegraphActive && !acc.sawTelegraph) {
+    acc.sawTelegraph = true;
+    acc.telegraphDistAtFirst = rail.telegraphDistS;
+  }
+  if (rail.activeBranchId) acc.sawActiveBranch = rail.activeBranchId;
+  if (rail.reconvergedSegments.has('act2_fork')) acc.sawReconverge = true;
+  const hwDiff = Math.abs(rail.frame.halfWidth - 26);
+  if (hwDiff > acc.maxHalfWidthDelta) acc.maxHalfWidthDelta = hwDiff;
+  assert.ok(
+    Math.abs(g.kin.shipPos.x) <= rail.frame.halfWidth + 1e-6,
+    `Ship X exceeded dynamic halfWidth at tick ${tickIdx}`
+  );
+}
+
+function recordV2TickTelemetry(g, acc, tickIdx) {
+  const rail = g.state.v2Rail;
+  if (rail) recordRailStats(g, rail, acc, tickIdx);
+  if (Math.abs(g.kin.camRoll) > acc.maxAbsCamRoll) acc.maxAbsCamRoll = Math.abs(g.kin.camRoll);
+  if (g.state.runStats.enemiesSpawned > 0) acc.sawEnemyV2 = true;
+  const cur = g.state.fsm.current;
+  if (cur === GAME_STATE.BOSS_APPROACH) {
+    acc.sawBossApproach = true;
+    if (rail) {
+      if (acc.approachStartRailS === null) acc.approachStartRailS = rail.frame.s;
+      acc.approachEndRailS = rail.frame.s;
+    }
+  }
+  if (cur !== GAME_STATE.BOSS_COMBAT) return false;
+  acc.sawBossCombat = true;
+  acc.combatRailNull = g.state.v2Rail === null;
+  acc.combatPlateauY = g.state.plateauY;
+  acc.combatShipY = g.kin.shipPos.y;
+  return true;
+}
+
+function runV2Scenario({ steerX, steerY, ticks = 2100 }) {
+  resetBuiltinLevels();
+  const validated = validateLevelDefinition(makeSyntheticV2Level());
+  assert.equal(validated.ok, true);
+  assert.equal(registerLevel(validated.value, validateLevelDefinition).ok, true);
+
+  const g = createHeadlessGame({ seed: 202604 });
+  g.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  if (steerX === 0) for (const s of g.sceneryList) s.approachCleared = true;
+
+  const acc = {
+    sawTelegraph: false,
+    telegraphDistAtFirst: Infinity,
+    sawActiveBranch: null,
+    sawReconverge: false,
+    sawBossApproach: false,
+    sawBossCombat: false,
+    approachStartRailS: null,
+    approachEndRailS: null,
+    combatRailNull: false,
+    combatPlateauY: -1,
+    combatShipY: -1,
+    sawEnemyV2: false,
+    maxHalfWidthDelta: 0,
+    maxAbsCamRoll: 0,
+  };
+
+  for (let i = 0; i < ticks; i++) {
+    const curS = g.state.worldScrollZ || 0;
+    const inGateWindow = curS >= 280 && curS <= 560;
+    g.state.phaseInvulnTimer = 1.0;
+    g.state.terrainInvulnTimer = 1.0;
+    Object.assign(g.state.tickInput, {
+      active: true,
+      sx: inGateWindow ? steerX : 0,
+      sy: inGateWindow ? steerY : 0,
+      bank: 0,
+      boost: 0,
+      brake: 0,
+    });
+    if (steerX === 0) {
+      g.kin.shipPos.x = 0;
+      g.kin.shipVel.x = 0;
+    }
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    g.sim.outbox.clear();
+    if (recordV2TickTelemetry(g, acc, i)) break;
+  }
+  const snap = {
+    ...acc,
+    score: g.state.score,
+    worldScrollZ: g.state.worldScrollZ,
+    fsmState: g.state.fsm.current,
+    branchChoices: g.state.v2Rail ? [...g.state.v2Rail.branchChoices] : [],
+  };
+  resetBuiltinLevels();
+  return snap;
+}
+
+test('4. Deterministic 60 Hz v2 simulation: high_ridge vs low_gorge vs u=0 boundary, reconvergence & boss entry', () => {
+  const highRun = runV2Scenario({ steerX: -0.75, steerY: 0.65 });
+  assert.equal(highRun.sawTelegraph, true, 'Fork telegraph must trigger before startS');
+  assert.ok(highRun.telegraphDistAtFirst >= 315 && highRun.telegraphDistAtFirst <= 321);
+  assert.equal(highRun.sawActiveBranch, 'high_ridge');
+  assert.equal(highRun.sawReconverge, true, 'high_ridge must reconverge cleanly at reconvergeS');
+  assert.equal(highRun.sawBossApproach, true, 'v2 rail must transition cleanly to BOSS_APPROACH via anchorS');
+  assert.ok(
+    highRun.approachEndRailS - highRun.approachStartRailS > 150,
+    'v2Rail.frame.s must continue advancing during BOSS_APPROACH (zero scenery freeze)'
+  );
+  assert.equal(highRun.sawBossCombat, true, 'v2 rail must reach BOSS_COMBAT cleanly');
+  assert.equal(highRun.combatRailNull, true, 'state.v2Rail must be cleared upon entering BOSS_COMBAT');
+  assert.equal(highRun.combatPlateauY, 0, 'plateauY must reset to 0 in BOSS_COMBAT');
+  assert.ok(highRun.combatShipY >= 2.2 && highRun.combatShipY <= 20.5, 'shipPos.y clamped to flat boss arena');
+  assert.equal(highRun.sawEnemyV2, true, 'Hybrid segment/branch waves must spawn enemies');
+  assert.ok(highRun.maxHalfWidthDelta > 4, 'Dynamic corridor halfWidth must vary along spline');
+  assert.ok(highRun.maxAbsCamRoll > 0.14, 'Bishop rail roll(s) must tilt chase camera');
+  assert.ok(highRun.score >= 1500, 'high_ridge rewardBonus must be awarded');
+
+  const lowRun = runV2Scenario({ steerX: 0.75, steerY: -0.45 });
+  assert.equal(lowRun.sawTelegraph, true);
+  assert.equal(lowRun.sawActiveBranch, 'low_gorge');
+  assert.equal(lowRun.sawReconverge, true);
+  assert.equal(lowRun.sawBossApproach, true);
+
+  // Boundary u = 0 must deterministically select defaultBranchId ('high_ridge')
+  const zeroRun = runV2Scenario({ steerX: 0, steerY: 0 });
+  assert.equal(zeroRun.sawActiveBranch, 'high_ridge');
+  assert.equal(zeroRun.sawReconverge, true);
+
+  // PhysicsEngine obstacle separation clamps to dynamic v2 halfWidth + stepEnemyMotion in (s,u,v)
+  resetBuiltinLevels();
+  const v2 = validateLevelDefinition(makeSyntheticV2Level()).value;
+  registerLevel(v2, validateLevelDefinition);
+  const g = createHeadlessGame({ seed: 777 });
+  g.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  g.state.v2Rail.frame.halfWidth = 14;
+  g.kin.shipPos.set(13.5, g.state.v2Rail.frame.floorY + 6.5, 0);
+  g.kin.shipPrevPos.copy(g.kin.shipPos);
+  const obs = {
+    kind: 'boulder',
+    currPos: new THREE.Vector3(12.8, g.state.v2Rail.frame.floorY + 6.5, 0),
+    prevPos: new THREE.Vector3(12.8, g.state.v2Rail.frame.floorY + 6.5, 0),
+    mesh: {
+      userData: { radius: 4.5, height: 10 },
+      scale: new THREE.Vector3(1, 1, 1),
+      rotation: new THREE.Euler(),
+    },
+  };
+  g.sim.physicsEngine.resolveObstacleCollision(obs, () => {});
+  assert.ok(Math.abs(g.kin.shipPos.x) <= 14 + 1e-6, 'PhysicsEngine separation must clamp to v2 halfWidth');
+  assert.equal(g.kin.shipLocal.u, g.kin.shipPos.x);
+
+  const enemy = {
+    kind: 'interceptor',
+    pattern: 'weave',
+    patternOffset: 0,
+    age: 1.0,
+    baseX: 22,
+    baseY: g.state.v2Rail.frame.floorY + 8,
+    floorY: g.state.v2Rail.frame.floorY,
+    v2Rail: g.state.v2Rail,
+    railLocalU: 22,
+    railLocalV: 8,
+    railLocalZ: -80,
+    currPos: new THREE.Vector3(22, g.state.v2Rail.frame.floorY + 8, -80),
+  };
+  stepEnemyMotion(enemy, FIXED_DT);
+  assert.ok(Math.abs(enemy.railLocalU) <= 12.5 + 1e-6, 'v2 enemy must clamp to dynamic halfWidth - 1.5');
+  assert.equal(createV2RailRuntime(null), null);
+  stepV2RailDirector({ v2Rail: null }, g.kin, FIXED_DT, {
+    spawnEnemy: () => {},
+    spawnRing: () => {},
+    outbox: g.sim.outbox,
+    fsm: g.sim.fsm,
+  });
+  // Cover cartesian enemy/ring fallbacks, offsetSec ring, bezier curve in v2 wave, and empty segments
+  const altV2 = makeSyntheticV2Level({
+    id: 5,
+    key: 's5_alt',
+    bezierCurves: [
+      {
+        id: 'arc1',
+        durationSec: 2.0,
+        points: [
+          { co: [-10, 8, -120], handleLeft: [-10, 8, -130], handleRight: [-5, 10, -100] },
+          { co: [10, 8, -20], handleLeft: [5, 10, -40], handleRight: [10, 8, -10] },
+        ],
+      },
+    ],
+    segments: [
+      {
+        id: 'alt_seg',
+        kind: 'corridor',
+        startS: 0,
+        endS: 600,
+        waves: [
+          {
+            offsetSec: 0,
+            enemies: [{ kind: 'wasp', x: 4, y: 7, z: -100, pattern: 'bezier', bezierCurveId: 'arc1' }],
+            comms: { speaker: 'SLIPPY', msg: 'Bezier wing incoming!' },
+          },
+        ],
+        rings: [{ offsetSec: 0, x: 2, y: 6, z: -120 }],
+      },
+    ],
+  });
+  const altReg = registerLevel(validateLevelDefinition(altV2).value, validateLevelDefinition);
+  assert.equal(altReg.ok, true);
+  const altRail = createV2RailRuntime(altReg.level);
+  const spawnedE = [];
+  const spawnedR = [];
+  stepV2RailDirector(
+    { v2Rail: altRail, worldScrollZ: 10, plateauY: 12, score: 0 },
+    {
+      shipPos: new THREE.Vector3(0, 18, 0),
+      shipPrevPos: new THREE.Vector3(0, 18, 0),
+      shipLocal: { s: 0, u: 0, v: 6 },
+    },
+    FIXED_DT,
+    {
+      spawnEnemy: (...a) => spawnedE.push(a),
+      spawnRing: (...a) => spawnedR.push(a),
+      outbox: g.sim.outbox,
+      fsm: g.sim.fsm,
+    }
+  );
+  assert.equal(spawnedE.length, 1);
+  assert.ok(spawnedE[0][6], 'Compiled bezier curve passed to v2 enemy');
+  assert.equal(spawnedR.length, 1);
+  // Empty-segments edge guard
+  const emptyRail = createV2RailRuntime({ ...altReg.level, segments: [] });
+  stepV2RailDirector(
+    { v2Rail: emptyRail, worldScrollZ: 0, plateauY: 12, score: 0 },
+    {
+      shipPos: new THREE.Vector3(0, 18, 0),
+      shipPrevPos: new THREE.Vector3(0, 18, 0),
+      shipLocal: { s: 0, u: 0, v: 6 },
+    },
+    FIXED_DT,
+    { spawnEnemy: () => {}, spawnRing: () => {}, outbox: g.sim.outbox, fsm: g.sim.fsm }
+  );
+  // Regression (Pass 2 Finding #1): enterSector(4) after prior scroll > anchorS resets worldScrollZ = 0 cleanly
+  g.state.worldScrollZ = g.state.prevWorldScrollZ = 3500;
+  g.sim.enterSector(4);
+  assert.equal(g.state.worldScrollZ, 0);
+  assert.equal(g.state.v2Rail.frame.s, 0);
+  g.sim.savePrevState();
+  g.sim.stepPhysics(FIXED_DT);
+  g.sim.outbox.clear();
+  assert.equal(
+    g.state.v2Rail.bossApproachTriggered,
+    false,
+    'enterSector(4) must not trigger PHASE1_COMPLETE on tick 1'
+  );
+  resetBuiltinLevels();
+});
+
+test('5. IBR2 v2 record / encode (8 B/tick) / decode / rewind / replay achieves 0 ULP bit-exact parity', async () => {
+  resetBuiltinLevels();
+  const validated = validateLevelDefinition(makeSyntheticV2Level());
+  assert.equal(validated.ok, true);
+  const reg = registerLevel(validated.value, validateLevelDefinition);
+  assert.equal(reg.ok, true);
+
+  function makeHarness(seed) {
+    const g = createHeadlessGame({ seed });
+    let onTickInput = () => {};
+    let onAfterTick = () => {};
+    const fakeLoop = {
+      setTickInputHandler: (fn) => (onTickInput = fn || (() => {})),
+      setAfterPhysicsTick: (fn) => (onAfterTick = fn || (() => {})),
+      flushResumeClock() {},
+    };
+    const rec = createReplayRecorder({
+      state: g.state,
+      keys: g.keys,
+      sim: g.sim,
+      rawStartMission: (opts) => g.sim.startMission(opts),
+      getLoopRef: () => fakeLoop,
+      flushOutbox: () => g.sim.outbox.clear(),
+      clearOutbox: () => g.sim.outbox.clear(),
+    });
+    const stepOne = () => {
+      onTickInput();
+      g.sim.savePrevState();
+      g.sim.stepPhysics(FIXED_DT);
+      onAfterTick();
+      g.sim.outbox.clear();
+    };
+    return { g, rec, stepOne };
+  }
+
+  const h1 = makeHarness(90210);
+  h1.rec.beginHumanRun({ startLevel: 4, seed: 90210, debrisBudgetMode: 'desktop', fixedVisualStep: true });
+  h1.g.sim.startMission({ startLevel: 4, jumpToBoss: false });
+
+  const totalTicks = 560;
+  for (let t = 0; t < totalTicks; t++) {
+    h1.g.state.touchX = t < 350 ? -0.65 : 0.25;
+    h1.g.state.touchY = t < 350 ? 0.5 : -0.1;
+    h1.stepOne();
+  }
+
+  const exported = h1.rec.exportRecording();
+  assert.equal(exported.totalTicks, totalTicks);
+  assert.equal(exported.meta.simVersion, SIM_COMPAT_VERSION);
+  assert.equal(exported.meta.levelSchemaVersion, 2);
+  assert.equal(exported.meta.levelId, 4);
+  assert.equal(exported.meta.levelHash, reg.level.levelHash);
+
+  // Encode binary IBR2 (verify exact 8 B/tick payload size preserved!)
+  const bin = encodeReplayBinary(exported);
+  const metaLen = new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getUint32(20, true);
+  assert.equal(bin.byteLength, IBR2_HEADER_BYTES + metaLen + totalTicks * IBR2_BYTES_PER_TICK);
+  const decoded = decodeReplayBinary(bin);
+  assert.equal(decoded.meta.levelSchemaVersion, 2);
+  assert.equal(decoded.meta.levelHash, reg.level.levelHash);
+
+  const liveSnap = {
+    s: h1.g.state.worldScrollZ,
+    x: h1.g.kin.shipPos.x,
+    y: h1.g.kin.shipPos.y,
+    plateauY: h1.g.state.plateauY,
+    score: h1.g.state.score,
+    segId: h1.g.state.v2Rail.activeSegmentId,
+    branch: h1.g.state.v2Rail.activeBranchId,
+    choices: JSON.stringify(h1.g.state.v2Rail.branchChoices),
+    camX: h1.g.kin.camPos.x,
+    camY: h1.g.kin.camPos.y,
+    camZ: h1.g.kin.camPos.z,
+  };
+  assert.equal(liveSnap.branch, 'high_ridge');
+
+  // Replay from binary on fresh headless game + test rewind (seekToTick) & re-advance
+  const h2 = makeHarness(1);
+  h2.rec.startReplay(bin);
+  for (let t = 0; t < totalTicks; t++) h2.stepOne();
+  assert.equal(h2.g.state.worldScrollZ, liveSnap.s);
+  assert.equal(h2.g.kin.shipPos.x, liveSnap.x);
+  assert.equal(h2.g.kin.shipPos.y, liveSnap.y);
+  assert.equal(h2.g.state.plateauY, liveSnap.plateauY);
+  assert.equal(h2.g.state.score, liveSnap.score);
+  assert.equal(h2.g.state.v2Rail.activeSegmentId, liveSnap.segId);
+  assert.equal(h2.g.state.v2Rail.activeBranchId, liveSnap.branch);
+  assert.equal(JSON.stringify(h2.g.state.v2Rail.branchChoices), liveSnap.choices);
+  assert.equal(h2.g.kin.camPos.x, liveSnap.camX);
+  assert.equal(h2.g.kin.camPos.y, liveSnap.camY);
+  assert.equal(h2.g.kin.camPos.z, liveSnap.camZ);
+
+  // Rewind to tick 120 and replay back to totalTicks: bit-exact 0 ULP parity!
+  const seekRes = await h2.rec.seekToTick(120);
+  assert.equal(seekRes.ok, true);
+  for (let t = 120; t < totalTicks; t++) h2.stepOne();
+  assert.equal(h2.g.state.worldScrollZ, liveSnap.s);
+  assert.equal(h2.g.kin.shipPos.x, liveSnap.x);
+  assert.equal(h2.g.kin.shipPos.y, liveSnap.y);
+  assert.equal(h2.g.state.score, liveSnap.score);
+  assert.equal(JSON.stringify(h2.g.state.v2Rail.branchChoices), liveSnap.choices);
+  assert.equal(buildLocalSummary(decoded).sector_id, 4);
+
+  // Regression (Pass 3 Finding #1): startRecording must populate/clear v2 metadata accurately across v1 <-> v2 switches
+  h1.rec.startRecording({ startLevel: 4, seed: 42 });
+  h1.stepOne();
+  const recV2 = h1.rec.exportRecording();
+  assert.equal(recV2.meta.levelSchemaVersion, 2);
+  assert.equal(recV2.meta.levelId, 4);
+  assert.equal(recV2.meta.levelHash, reg.level.levelHash);
+
+  h1.rec.startRecording({ startLevel: 1, seed: 42 });
+  h1.stepOne();
+  const recV1AfterV2 = h1.rec.exportRecording();
+  assert.equal(recV1AfterV2.meta.levelSchemaVersion, undefined, 'v1 recording after v2 must not leak v2 metadata');
+  assert.equal(recV1AfterV2.meta.levelHash, undefined);
+
+  h1.rec.startRecording({ driveFromReplayData: decoded, seed: decoded.seed });
+  h1.stepOne();
+  const recDriven = h1.rec.exportRecording();
+  assert.equal(recDriven.meta.levelSchemaVersion, 2);
+  assert.equal(recDriven.meta.levelId, 4);
+
+  // Strict v2 replay validation: hash mismatch, missing hash & unregistered levelId MUST throw
+  const badHashExport = { ...exported, meta: { ...exported.meta, levelHash: 'deadbeef' } };
+  assert.throws(() => h2.rec.startReplay(encodeReplayBinary(badHashExport)), /levelHash mismatch/);
+  const emptyHashExport = { ...exported, meta: { ...exported.meta, levelHash: '' } };
+  assert.throws(() => h2.rec.startReplay(encodeReplayBinary(emptyHashExport)), /levelHash mismatch/);
+  resetBuiltinLevels();
+  assert.throws(() => h2.rec.startReplay(bin), /Unregistered schemaVersion 2 level/);
+});
+
+function detectFrozenScenerySlot(demoScenery, prevZByIdx) {
+  let frozen = false;
+  for (let idx = 0; idx < demoScenery.length; idx++) {
+    const slot = demoScenery[idx];
+    if (slot.v2Culled || slot.approachCleared) {
+      prevZByIdx.delete(idx);
+      continue;
+    }
+    const pz = prevZByIdx.get(idx);
+    if (pz !== undefined && Math.abs(slot.currPos.z - pz) < 1e-6) frozen = true;
+    prevZByIdx.set(idx, slot.currPos.z);
+  }
+  return frozen;
+}
+
+function applyDemoPilotTick(g, routeSide, tick) {
+  g.state.terrainInvulnTimer = 0;
+  const s = g.state.worldScrollZ;
+  const gateU = routeSide === 'left' ? -10.5 : 10.5;
+  const targetU = s < 690 ? gateU : Math.sin(tick * 0.045) * 3.0;
+  const floor = g.state.v2Rail?.frame ? g.state.v2Rail.frame.floorY : 0;
+  const baseV = routeSide === 'left' ? 7.2 : 5.4;
+  const targetV = baseV + Math.cos(tick * 0.035) * 0.9;
+  Object.assign(g.state.tickInput, {
+    active: true,
+    sx: Math.max(-1, Math.min(1, (targetU - g.kin.shipPos.x) * 0.14)),
+    sy: Math.max(-1, Math.min(1, (floor + targetV - g.kin.shipPos.y) * 0.18)),
+    bank: 0,
+    boost: 0,
+    brake: 0,
+  });
+  g.sim.savePrevState();
+  g.sim.stepPhysics(FIXED_DT);
+  const hitTerrain = g.state.terrainInvulnTimer > 0;
+  g.sim.outbox.clear();
+  return hitTerrain;
+}
+
+function flyDemoRoute(g, demoScenery, routeSide) {
+  g.sim.startMission({ startLevel: V2_RAIL_DEMO_LEVEL_ID, jumpToBoss: false });
+  g.state.phaseInvulnTimer = g.state.terrainInvulnTimer = g.state.invulnTimer = 0;
+  g.state.fireHeld = true;
+  let terrainHits = 0;
+  let peakShipY = 0;
+  let peakSpeed = 0;
+  let lockedBranch = null;
+  let ghostFrozenDetected = false;
+  const prevZByIdx = new Map();
+
+  for (let tick = 0; tick < 2200; tick++) {
+    if (applyDemoPilotTick(g, routeSide, tick)) terrainHits++;
+    peakShipY = Math.max(peakShipY, g.kin.shipPos.y);
+    peakSpeed = Math.max(peakSpeed, g.state.worldSpeed);
+    lockedBranch = g.state.v2Rail?.activeBranchId || lockedBranch;
+    assert.equal(g.state.plateauY, 0, 'Water basin plateauY must remain 0 throughout canyon v2 flight');
+
+    updateSceneryVisuals(demoScenery, 0.5, g.state.simTime, g.camera, g.state, g.arenas, FIXED_DT, false, {
+      scrollZ: g.state.worldScrollZ,
+      biomeMix: 1,
+      jungleMix: 0,
+      swellTime: g.state.simTime,
+      swellHeight: 1,
+    });
+    if (g.state.fsm.current === GAME_STATE.CORRIDOR_PLAY && detectFrozenScenerySlot(demoScenery, prevZByIdx)) {
+      ghostFrozenDetected = true;
+    }
+    if (g.state.fsm.current === GAME_STATE.BOSS_APPROACH) break;
+  }
+  return {
+    terrainHits,
+    peakShipY,
+    peakSpeed,
+    lockedBranch,
+    ghostFrozenDetected,
+    endFsm: g.state.fsm.current,
+  };
+}
+
+function collectDrawnArenaIndices(demoScenery, cur, phase, scrolling) {
+  const drawn = [];
+  const checkFlank = cur === GAME_STATE.BOSS_REVEAL || cur === GAME_STATE.BOSS_COMBAT;
+  for (let idx = 0; idx < demoScenery.length; idx++) {
+    const sl = demoScenery[idx];
+    if (sl.approachCleared || sl.v2Culled) continue;
+    const z = sl.currPos.z;
+    const inBand = phase === 1 || scrolling ? z > -314 && z < 30 : Boolean(sl.mesh.visible);
+    if (!inBand) continue;
+    drawn.push(idx);
+    if (checkFlank && z < -60) {
+      assert.ok(
+        Math.abs(sl.currPos.x) >= 42,
+        `Framing prop ${sl.kind}@s=${sl.railS} intruded behind Boss at x=${sl.currPos.x.toFixed(1)}, z=${z.toFixed(1)}`
+      );
+    }
+  }
+  return drawn.join(',');
+}
+
+function assertBossArrivalContinuity(g, demoScenery) {
+  let revealDrawnSet = null;
+  let combatDrawnSet = null;
+  for (let k = 0; k < 420; k++) {
+    g.state.phaseInvulnTimer = 1.0;
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    g.sim.outbox.clear();
+    const cur = g.state.fsm.current;
+    const sig = collectDrawnArenaIndices(
+      demoScenery,
+      cur,
+      g.state.fsm.activePhase,
+      Boolean(g.state.bossApproachActive)
+    );
+    if (cur === GAME_STATE.BOSS_REVEAL) revealDrawnSet = sig;
+    if (cur === GAME_STATE.BOSS_COMBAT) {
+      combatDrawnSet = sig;
+      break;
+    }
+  }
+  assert.ok(revealDrawnSet && combatDrawnSet, 'Must reach BOSS_REVEAL and BOSS_COMBAT');
+  assert.equal(
+    combatDrawnSet,
+    revealDrawnSet,
+    'Zero scenery pop-in/pop-out allowed on transition from BOSS_REVEAL to BOSS_COMBAT'
+  );
+}
+
+test('6. Visual & physical non-regression: 0 ghost boulders, 0 double-roll water tilt, curve yaw, waterFloorY=0 & 0 terrain collision on v2DemoLevel', async () => {
+  resetBuiltinLevels();
+  const demoVal = validateLevelDefinition(buildV2RailDemoLevel());
+  assert.equal(demoVal.ok, true, `v2DemoLevel must validate cleanly: ${demoVal.errors.join(',')}`);
+  const reg = registerLevel(demoVal.value, validateLevelDefinition);
+  assert.equal(reg.ok, true);
+  const compiled = reg.level.compiledCorridorSpline;
+
+  // 6a. Zero double-roll water tilt & tangent yaw along banked right turn (s = 320, rollDeg ~ -10 deg)
+  const fBanked = evaluateCorridorSpline(compiled, 320, createCorridorFrameOut(), null);
+  assert.ok(Math.abs(fBanked.rollRad) > 0.1, 'Expected banked curve at s=320');
+  const pLeft = { x: 0, y: 0, z: 0 };
+  const pRight = { x: 0, y: 0, z: 0 };
+  const pose = { yaw: 0 };
+  projectRailLocalToCameraFrame(compiled, fBanked, 420, -46, 0, null, pLeft, createCorridorFrameOut(), true, pose);
+  projectRailLocalToCameraFrame(compiled, fBanked, 420, 46, 0, null, pRight, createCorridorFrameOut(), true, null);
+  assert.equal(pLeft.y, 0, 'Water-grounded left cliff must sit flush on Y=0 water (zero double-roll tilt)');
+  assert.equal(pRight.y, 0, 'Water-grounded right cliff must sit flush on Y=0 water (zero double-roll tilt)');
+  assert.notEqual(pose.yaw, 0, 'Ahead prop on curved spline must receive non-zero curve yaw');
+  projectRailLocalToCameraFrame(compiled, fBanked, 320, 0, 0, null, pLeft, createCorridorFrameOut(), true, pose);
+  assert.ok(Math.abs(pose.yaw) < 1e-12, 'Prop at player s must have yaw === 0');
+
+  // 6b. Canyon bridges preserve userData.levelProp & SceneryLod hides v2Culled slots (0 ghost boulder)
+  const extraSceneryLists = {};
+  const g = createHeadlessGame({ seed: 2026, extraSceneryLists });
+  const demoScenery = spawnCanyonScenery(g.dynamicGroup, g.mats, reg.level);
+  extraSceneryLists[V2_RAIL_DEMO_LEVEL_ID] = demoScenery;
+
+  const bridges = demoScenery.filter((s) => s.kind === 'bridge');
+  assert.equal(bridges.length, 3);
+  for (const br of bridges) {
+    assert.ok(br.mesh.userData.levelProp, 'Every v2 canyon bridge must carry userData.levelProp');
+  }
+
+  const leftRes = flyDemoRoute(g, demoScenery, 'left');
+  assert.equal(leftRes.lockedBranch, 'high_ridge');
+  assert.equal(leftRes.terrainHits, 0, 'high_ridge flight must incur 0 terrain collisions');
+  assert.equal(leftRes.ghostFrozenDetected, false, '0 frozen/sliding ghost scenery props on high_ridge');
+  assert.ok(leftRes.peakShipY > 18.5, `high_ridge must elevate ship high above river, got ${leftRes.peakShipY}`);
+  assert.equal(leftRes.endFsm, GAME_STATE.BOSS_APPROACH);
+
+  // Verify AltitudeFrame decouples waterFloorY (0) from renderFloorY (> 10 m) mid-high_ridge
+  g.sim.startMission({ startLevel: V2_RAIL_DEMO_LEVEL_ID, jumpToBoss: false });
+  g.state.worldScrollZ = g.state.prevWorldScrollZ = 675;
+  g.kin.shipPos.x = -10;
+  for (let k = 0; k < 180; k++) {
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    g.sim.outbox.clear();
+  }
+  const alt = syncAltitudeFrame(createAltitudeFrame(), g.state, demoScenery, 0.5);
+  assert.ok(alt.renderFloorY > 10, `Expected elevated renderFloorY > 10 on high_ridge, got ${alt.renderFloorY}`);
+  assert.equal(alt.waterFloorY, 0, 'waterFloorY must stay locked at 0 on canyon river');
+  assert.notEqual(alt.headingYaw, 0, 'Curved S-bend must expose non-zero headingYaw for 360 sky/horizon sync');
+  assert.equal(resolveWaterFloorY(alt), 0);
+  const refl = computePlanarReflectionTransition(alt);
+  assert.equal(refl.planeY, 0, 'Planar water reflection mirror must stay on Y=0 oceanMesh');
+  assert.equal(refl.fadeWeight, 1);
+
+  // 6e. ST4D F4 v2Rail 3D trajectory, split-gate & corridor tunnel debug visualizer
+  const orbitMock = { maxDistance: 95 };
+  const st4d = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    kin: g.kin,
+    arwing: g.arwing,
+    boss: g.boss,
+    canyonBoss: g.canyonBoss,
+    boaBoss: g.boaBoss,
+    physicsEngine: g.sim.physicsEngine,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    extraSceneryLists,
+    orbitControls: orbitMock,
+    stepEnemyMotion,
+  });
+  st4d.setEnabled(true);
+  assert.equal(orbitMock.maxDistance, 380, 'Enabling F4 ST4D widens Photo Orbit maxDistance to 380 m');
+  st4d.update(520);
+  assert.ok(
+    st4d.tubeMesh.geometry.drawRange.count > 100,
+    'ST4D F4 must emit 3D trajectory tubes for v2 segments & fork'
+  );
+  const tubesCaptured = [];
+  const lineVerts = { arr: new Float32Array(12000 * 3), count: 0, max: 12000 };
+  const lineCols = { arr: new Float32Array(12000 * 3) };
+  const pillEl = { textContent: '', style: { display: 'none' } };
+  const prevDoc = globalThis.document;
+  globalThis.document = /** @type {any} */ ({
+    getElementById: (id) => (id === 'st4d-debug-pill' ? pillEl : null),
+  });
+  try {
+    // Null/empty guard + buffer-cap guard + NaN scroll fallback + TRUNK/FORK/BRANCH/ANCHOR sweeps
+    renderV2RailDebugOverlay({
+      state: {},
+      kin: null,
+      renderScrollZ: 0,
+      verts: lineVerts,
+      cols: lineCols,
+      emitTube: () => {},
+    });
+    assert.equal(lineVerts.count, 0);
+
+    // Early TRUNK (s=80 -> TRUNK pill, branch_split partially ahead, Act 3 outside window)
+    const savedBranchId = g.state.v2Rail.activeBranchId;
+    const savedTele = g.state.v2Rail.telegraphActive;
+    g.state.v2Rail.activeBranchId = null;
+    g.state.v2Rail.telegraphActive = false;
+    renderV2RailDebugOverlay({
+      state: g.state,
+      kin: null,
+      renderScrollZ: 80,
+      verts: { arr: new Float32Array(24), count: 0, max: 6 },
+      cols: { arr: new Float32Array(24) },
+      emitTube: () => {},
+    });
+    assert.ok(pillEl.textContent.includes('(TRUNK)'), `Expected TRUNK pill, got: ${pillEl.textContent}`);
+
+    // Telegraph window (s=520 -> FORK IN pill)
+    g.state.v2Rail.telegraphActive = true;
+    g.state.v2Rail.telegraphDistS = 160;
+    renderV2RailDebugOverlay({
+      state: g.state,
+      kin: g.kin,
+      renderScrollZ: 520,
+      verts: lineVerts,
+      cols: lineCols,
+      emitTube: (pts, hex) => tubesCaptured.push({ len: pts.length, hex }),
+    });
+    assert.ok(tubesCaptured.length >= 4, 'Must emit centerline tubes for Act1, high_ridge, low_gorge & Act3');
+    assert.ok(lineVerts.count > 200, 'Must emit corridor cross-section frames, split gate & roll bars');
+    assert.ok(pillEl.textContent.includes('FORK IN'), `Expected FORK IN pill, got: ${pillEl.textContent}`);
+
+    // Active branch locked (s=900 -> BRANCH: high_ridge + inactive sibling branch alpha + NaN scroll fallback)
+    g.state.v2Rail.activeBranchId = 'high_ridge';
+    g.state.v2Rail.frame.s = 900;
+    const savedAnchor = g.state.v2Rail.anchorS;
+    g.state.v2Rail.anchorS = Number.NaN;
+    renderV2RailDebugOverlay({
+      state: g.state,
+      kin: g.kin,
+      renderScrollZ: Number.NaN,
+      verts: { arr: new Float32Array(12000 * 3), count: 0, max: 12000 },
+      cols: { arr: new Float32Array(12000 * 3) },
+      emitTube: () => {},
+    });
+    assert.ok(pillEl.textContent.includes('BRANCH: high_ridge'));
+    g.state.v2Rail.anchorS = savedAnchor;
+
+    // Late Act 3 near anchorS (s=1850 -> draws crimson BOSS_GATE portal, branch_split behind winMin)
+    g.state.v2Rail.activeBranchId = null;
+    g.state.v2Rail.telegraphActive = false;
+    renderV2RailDebugOverlay({
+      state: g.state,
+      kin: g.kin,
+      renderScrollZ: 1850,
+      verts: { arr: new Float32Array(12000 * 3), count: 0, max: 12000 },
+      cols: { arr: new Float32Array(12000 * 3) },
+      emitTube: () => {},
+    });
+    g.state.v2Rail.activeBranchId = savedBranchId;
+    g.state.v2Rail.telegraphActive = savedTele;
+  } finally {
+    globalThis.document = prevDoc;
+  }
+  st4d.setEnabled(false);
+  assert.equal(orbitMock.maxDistance, 95, 'Disabling F4 ST4D restores Photo Orbit maxDistance to 95 m');
+
+  const rightRes = flyDemoRoute(g, demoScenery, 'right');
+  assert.equal(rightRes.lockedBranch, 'low_gorge');
+  assert.equal(rightRes.terrainHits, 0, 'low_gorge slalom must incur 0 terrain collisions');
+  assert.equal(rightRes.ghostFrozenDetected, false, '0 frozen/sliding ghost scenery props on low_gorge');
+  assert.ok(rightRes.peakSpeed > 84, `low_gorge 1.22x speed boost must exceed 84 u/s, got ${rightRes.peakSpeed}`);
+  assert.equal(rightRes.endFsm, GAME_STATE.BOSS_APPROACH);
+  assertBossArrivalContinuity(g, demoScenery);
+
+  // 6b-bis. ST4D F4 at Boss arrival/combat on Sector 4 MUST draw Canyon Goliath OBBs ONLY
+  // (ZERO phantom Sector 1 Aircraft Carrier flight-deck/island/barbette OBBs floating in empty space!)
+  assert.equal(g.state.level, V2_RAIL_DEMO_LEVEL_ID);
+  assert.equal(g.state.fsm.current, GAME_STATE.BOSS_COMBAT);
+  assert.equal(g.canyonBoss.root.visible, true, 'Canyon Goliath must be visible in Sector 4 BOSS_COMBAT');
+  assert.equal(g.boss.root.visible, false, 'Sector 1 Carrier must remain invisible on Sector 4');
+  // Park invisible Sector 1 Carrier far off-center so any accidental fallback to `g.boss` is unmistakable,
+  // and even at identical Z verify no wide flight-deck box (> 36m X span) from S1 Carrier is emitted.
+  g.boss.root.position.set(140, 0, -105);
+  g.boss.root.updateMatrixWorld(true);
+  g.canyonBoss.root.updateMatrixWorld(true);
+  st4d.setEnabled(true);
+  st4d.update(g.state.worldScrollZ);
+  const obsInst = /** @type {any} */ (st4d.root.children[0]);
+  assert.ok(obsInst.count >= 6, `Expected >= 6 Canyon Goliath OBBs in BOSS_COMBAT, got ${obsInst.count}`);
+  const gx = g.canyonBoss.root.position.x;
+  const gz = g.canyonBoss.root.position.z;
+  for (let i = 0; i < obsInst.count; i++) {
+    const o = i * 16;
+    const ma = obsInst.instanceMatrix.array;
+    const bx = ma[o + 12];
+    const bz = ma[o + 14];
+    const spanX = Math.hypot(ma[o], ma[o + 1], ma[o + 2]);
+    assert.ok(
+      Math.hypot(bx - gx, bz - gz) < 28 && spanX < 20,
+      `Phantom OBB #${i} at (${bx.toFixed(1)}, ${bz.toFixed(1)}) spanX=${spanX.toFixed(1)} outside Canyon Goliath`
+    );
+  }
+  st4d.setEnabled(false);
+
+  // 6c. ?demo=v2-rail3d bootstrap launches playable Sector 4 directly
+  resetBuiltinLevels();
+  let startedOpts = null;
+  let loopStarted = false;
+  await launchInitialMode({
+    urlParams: new URLSearchParams(`demo=${V2_RAIL_DEMO_PARAM}&noattract=1`),
+    splash: { dismissImmediate() {} },
+    gfx: {},
+    world: {},
+    settings: { preset: 'HIGH' },
+    audio: {},
+    replayCloud: null,
+    exposeDebugApi: async () => ({}),
+    sim: {
+      startMission(opts) {
+        startedOpts = opts;
+      },
+    },
+    refs: {
+      ensureReplayRecorder: async () => null,
+      loop: {
+        start() {
+          loopStarted = true;
+        },
+      },
+    },
+  });
+  assert.deepEqual(startedOpts, { startLevel: V2_RAIL_DEMO_LEVEL_ID, jumpToBoss: false });
+  assert.equal(loopStarted, true);
+  resetBuiltinLevels();
+});
+
+test('7. External review regressions (N1..N3, S1..S3): spline span bounds, multi-fork duplicate branchIds, quotas, cross-branch seek & hash pin', async () => {
+  resetBuiltinLevels();
+
+  // N1 + S2(a): validateLevelDefinition rejects anchorS / endS / reconvergeS > spline.totalLength,
+  // and fast-path registerLevel + createV2RailRuntime clamp anchorS <= totalLength (0 soft-lock!)
+  const overSpan = makeSyntheticV2Level();
+  overSpan.segments[2].endS = 9999;
+  overSpan.bossArena = { anchorS: 9999 };
+  const rOver = validateLevelDefinition(overSpan);
+  assert.equal(rOver.ok, false);
+  assert.ok(rOver.errors.includes('segments[2].endS:exceedsSpline'));
+  assert.ok(rOver.errors.includes('bossArena.anchorS:exceedsSpline'));
+
+  const fastOver = registerLevel(overSpan);
+  assert.equal(fastOver.ok, true);
+  assert.equal(fastOver.level.bossArena.anchorS, fastOver.level.compiledCorridorSpline.totalLength);
+  const clampedRail = createV2RailRuntime({
+    ...fastOver.level,
+    bossArena: { anchorS: 99999 },
+  });
+  assert.equal(clampedRail.anchorS, fastOver.level.compiledCorridorSpline.totalLength);
+
+  // N3: branchId length <= 64 & branches key-count quota <= 6 enforced in BOTH schema and quickValidate
+  const hugeBranches = makeSyntheticV2Level();
+  const forkSeg = hugeBranches.segments[1];
+  for (let k = 0; k < 10; k++) forkSeg.branches[`dead_${k}`] = { waves: [], rings: [] };
+  assert.equal(validateLevelDefinition(hugeBranches).ok, false);
+  assert.equal(registerLevel(hugeBranches).ok, false);
+
+  const longIdLvl = makeSyntheticV2Level();
+  const longId = 'b'.repeat(65);
+  longIdLvl.segments[1].gates[0].branchId = longId;
+  longIdLvl.segments[1].branches[longId] = { waves: [], rings: [] };
+  assert.equal(validateLevelDefinition(longIdLvl).ok, false);
+  assert.equal(registerLevel(longIdLvl).ok, false);
+
+  // Valid <= 6 unreferenced branch key is stripped by normalizeBranchSplitSegment
+  const extraUnused = makeSyntheticV2Level();
+  extraUnused.segments[1].branches.unused_spare = { waves: [], rings: [] };
+  const normUnused = validateLevelDefinition(extraUnused);
+  assert.equal(normUnused.ok, true);
+  assert.equal(Object.hasOwn(normUnused.value.segments[1].branches, 'unused_spare'), false);
+
+  // N2 + S2(b): Multi-fork level reusing identical branchIds ('high_ridge' / 'low_gorge') binds prop to enclosing fork span
+  const twoFork = makeSyntheticV2Level();
+  twoFork.segments = [
+    { id: 'seg_intro', kind: 'corridor', startS: 0, endS: 360, waves: [], rings: [] },
+    {
+      ...makeSyntheticV2Level().segments[1],
+      id: 'fork_A',
+      startS: 360,
+      reconvergeS: 760,
+      telegraphLeadS: 320,
+      branches: {
+        high_ridge: { splineDelta: [{ s: 560, du: -10, dv: 10 }], waves: [], rings: [] },
+        low_gorge: { splineDelta: [{ s: 560, du: 10, dv: -2 }], waves: [], rings: [] },
+      },
+    },
+    { id: 'seg_mid', kind: 'corridor', startS: 760, endS: 1120, waves: [], rings: [] },
+    {
+      ...makeSyntheticV2Level().segments[1],
+      id: 'fork_B',
+      startS: 1120,
+      reconvergeS: 1560,
+      telegraphLeadS: 320,
+      branches: {
+        high_ridge: { splineDelta: [{ s: 1340, du: -14, dv: 16 }], waves: [], rings: [] },
+        low_gorge: { splineDelta: [{ s: 1340, du: 14, dv: -3 }], waves: [], rings: [] },
+      },
+    },
+  ];
+  twoFork.bossArena = { anchorS: 1620 };
+  twoFork.scenery.props = [
+    { kind: 'boulder', s: 560, u: 0, v: 0, scale: 1.2, branchId: 'high_ridge', exclusiveBranch: true },
+    { kind: 'boulder', s: 1340, u: 0, v: 0, scale: 1.2, branchId: 'high_ridge', exclusiveBranch: true },
+  ];
+  const twoForkVal = validateLevelDefinition(twoFork);
+  assert.equal(twoForkVal.ok, true);
+  const twoForkReg = registerLevel(twoForkVal.value, validateLevelDefinition);
+  assert.equal(twoForkReg.ok, true);
+  const multiProps = twoForkReg.level.scenery.props.map((p) => {
+    const mesh = new THREE.Object3D();
+    mesh.userData.levelProp = p;
+    return {
+      kind: p.kind,
+      baseX: 0,
+      currPos: new THREE.Vector3(0, 0, -p.s),
+      prevPos: new THREE.Vector3(0, 0, -p.s),
+      mesh,
+      inScreen: true,
+      radius: 4,
+      halfH: 4,
+    };
+  });
+  const gMulti = createHeadlessGame({ seed: 777, extraSceneryLists: { 4: multiProps } });
+  gMulti.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  gMulti.sim.savePrevState();
+  gMulti.sim.stepPhysics(FIXED_DT);
+  assert.equal(multiProps[0].branchSegId, 'fork_A');
+  assert.equal(multiProps[0].branchDelta?.startS, 360);
+  assert.equal(multiProps[1].branchSegId, 'fork_B');
+  assert.equal(multiProps[1].branchDelta?.startS, 1120);
+
+  // S2(c)+(d): Seek backward BEFORE split + re-select OPPOSITE branch + offsetSec (segTimer) wave parity
+  resetBuiltinLevels();
+  const seekLvl = makeSyntheticV2Level();
+  seekLvl.segments[0].waves.push({
+    offsetSec: 1.0,
+    enemies: [{ kind: 'wasp', u: 0, v: 8, ds: 110, pattern: 'weave' }],
+  });
+  const seekReg = registerLevel(validateLevelDefinition(seekLvl).value, validateLevelDefinition);
+  assert.equal(seekReg.ok, true);
+
+  const gSeek = createHeadlessGame({ seed: 5150 });
+  let tickIn = () => {};
+  let afterTick = () => {};
+  const recSeek = createReplayRecorder({
+    state: gSeek.state,
+    keys: gSeek.keys,
+    sim: gSeek.sim,
+    rawStartMission: (opts) => gSeek.sim.startMission(opts),
+    getLoopRef: () => ({
+      setTickInputHandler: (fn) => (tickIn = fn || (() => {})),
+      setAfterPhysicsTick: (fn) => (afterTick = fn || (() => {})),
+      flushResumeClock() {},
+    }),
+    flushOutbox: () => gSeek.sim.outbox.clear(),
+    clearOutbox: () => gSeek.sim.outbox.clear(),
+  });
+  const stepSeek = () => {
+    tickIn();
+    gSeek.sim.savePrevState();
+    gSeek.sim.stepPhysics(FIXED_DT);
+    afterTick();
+    gSeek.sim.outbox.clear();
+  };
+  recSeek.beginHumanRun({ startLevel: 4, seed: 5150, debrisBudgetMode: 'desktop', fixedVisualStep: true });
+  gSeek.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  for (let t = 0; t < 440; t++) {
+    // First 90 ticks neutral, then steer left into high_ridge
+    gSeek.state.touchX = t < 90 ? 0 : -0.7;
+    stepSeek();
+  }
+  assert.equal(gSeek.state.v2Rail.branchChoices[0]?.branchId, 'high_ridge');
+  const binLeft = encodeReplayBinary(recSeek.exportRecording());
+
+  recSeek.startReplay(binLeft);
+  for (let t = 0; t < 440; t++) stepSeek();
+  assert.equal(gSeek.state.v2Rail.activeBranchId, 'high_ridge');
+  // Rewind to tick 40 ( inside seg 0 BEFORE offsetSec=1.0s @ tick 60 AND BEFORE split @ s=520 )
+  const rw = await recSeek.seekToTick(40);
+  assert.equal(rw.ok, true);
+  assert.equal(gSeek.state.v2Rail.activeSegmentId, 'act1_approach');
+  assert.equal(gSeek.state.v2Rail.activeBranchId, null);
+  assert.equal(gSeek.state.v2Rail.waveFired[1], 0, 'offsetSec=1.0s wave must be unfired at tick 40');
+  for (let t = 40; t < 75; t++) stepSeek();
+  assert.equal(gSeek.state.v2Rail.waveFired[1], 1, 'offsetSec=1.0s segTimer wave must fire cleanly after rewind');
+  // Stop replay and take live human control steering RIGHT into opposite branch ('low_gorge')!
+  recSeek.stop();
+  for (let t = 75; t < 440; t++) {
+    Object.assign(gSeek.state.tickInput, { active: true, sx: 0.85, sy: 0, bank: 0, boost: 0, brake: 0 });
+    gSeek.sim.savePrevState();
+    gSeek.sim.stepPhysics(FIXED_DT);
+    gSeek.sim.outbox.clear();
+  }
+  assert.equal(gSeek.state.v2Rail.branchChoices[0]?.branchId, 'low_gorge');
+
+  // S2(e): resolveBranchGate with overlapping uRange + vRange vertical filtering & uOnlyMatch fallback
+  const vSplitSeg = {
+    defaultBranchId: 'fallback_mid',
+    gates: [
+      { branchId: 'upper_deck', uRange: [-20, 20], vRange: [10, 22] },
+      { branchId: 'lower_trench', uRange: [-20, 20], vRange: [0, 10] },
+      { branchId: 'far_wing', uRange: [20, 30] },
+    ],
+  };
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 14), 'upper_deck');
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 5), 'lower_trench');
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 26), 'upper_deck'); // uOnlyMatch within [-20, 20]
+  assert.equal(resolveBranchGate(vSplitSeg, 24, 26), 'far_wing'); // gate without vRange
+  assert.equal(resolveBranchGate(vSplitSeg, 35, 14), 'fallback_mid'); // outside all uRanges
+
+  // S1: v2RailDebugViz marks TRUNC in pill when line vertex buffer hits cap
+  const pill = { textContent: '' };
+  const prevDoc = globalThis.document;
+  globalThis.document = /** @type {any} */ ({
+    getElementById: (id) => (id === 'st4d-debug-pill' ? pill : null),
+  });
+  try {
+    const tinyVerts = { arr: new Float32Array(12), count: 0, max: 4 };
+    renderV2RailDebugOverlay({
+      state: gSeek.state,
+      kin: gSeek.kin,
+      renderScrollZ: 600,
+      verts: tinyVerts,
+      cols: { arr: new Float32Array(12) },
+      emitTube: () => {},
+    });
+    assert.equal(tinyVerts.truncated, true);
+    assert.ok(pill.textContent.endsWith(' | TRUNC'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // S3: resolveReplayStartLevel throws unconditionally if registered v2 level lacks levelHash
+  seekReg.level.levelHash = '';
+  assert.throws(() => recSeek.startReplay(binLeft), /levelHash mismatch/);
+
+  resetBuiltinLevels();
+});

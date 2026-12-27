@@ -174,11 +174,12 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const key = e.kind === 'wasp' ? (e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan') : e.kind;
     const [spec, ep] = [ENEMY_CONTACT_SPECS[key], e.mesh.position];
     if (!spec || ep.z < -240 || ep.z > 24) return;
-    const floorY = frame.isDualTierActive
-      ? frame.evalFloorYAtZ(ep.z)
-      : Number.isFinite(e.floorY)
-        ? e.floorY
-        : frame.renderFloorY;
+    const floorY =
+      frame.isDualTierActive && !frame.corridorRail
+        ? frame.evalFloorYAtZ(ep.z)
+        : !frame.corridorRail && Number.isFinite(e.floorY)
+          ? e.floorY
+          : (frame.waterFloorY ?? frame.renderFloorY);
     const raw = ep.y - floorY;
     const sf = subFadeOf(raw);
     if (sf <= 0.01 || raw > spec.maxAlt) return;
@@ -195,8 +196,9 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const intensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1;
     const enabled = mode >= 2 && intensity > 0.01;
     const frame = resolveAltitudeFrame(altitudeFrame || state);
+    const groundY = frame.waterFloorY ?? frame.renderFloorY;
     if (enabled && state?.fsm && getStateCaps(state.fsm.current).simFrozen) {
-      const fKey = frozenKeyOf(mode, intensity, shadowsEnabled, state, frame.renderFloorY, arwing);
+      const fKey = frozenKeyOf(mode, intensity, shadowsEnabled, state, groundY, arwing);
       if (frozenValid && fKey === lastFrozenKey) return;
       [frozenValid, lastFrozenKey] = [true, fKey];
     } else [frozenValid, lastFrozenKey] = [false, ''];
@@ -215,7 +217,7 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
       return;
     }
     stats.globalScale = mat.uniforms.uGlobalScale.value = clamp(intensity, 0, 1.5);
-    updateArwing(arwing, state, frame.renderFloorY, shadowsEnabled);
+    updateArwing(arwing, state, groundY, shadowsEnabled);
     for (const pool of arenas?.enemyPoolList || []) {
       for (let i = 0; i < pool.activeCount && inst.count < MAX_SLOTS; i++)
         pushEnemy(pool.slots[pool.activeIndices[i]], frame);

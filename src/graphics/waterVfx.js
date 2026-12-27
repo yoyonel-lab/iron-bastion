@@ -441,7 +441,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     lastLevel = level;
     lastScrollZ = renderScrollZ;
     const frame = resolveAltitudeFrame(altitudeFrame || state);
-    const waterY = frame.renderFloorY;
+    const waterY = frame.waterFloorY ?? frame.renderFloorY;
     const simDt = caps.simFrozen ? 0 : Math.min(Math.max(dt, 0), 0.05);
     const activeOk = Boolean(caps.shipVisible && !caps.ended && arwing.shipRoot.visible);
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);

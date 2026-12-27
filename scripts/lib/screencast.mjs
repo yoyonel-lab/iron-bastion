@@ -74,7 +74,7 @@ function buildConcatManifest(frames, tmpDir) {
         : next
           ? (next.tsMs - cur.tsMs) / 1000
           : 1.0;
-    const dur = Math.max(0.033, Math.min(5.0, rawDur));
+    const dur = Math.max(0.015, Math.min(5.0, rawDur));
     lines.push(`file '${cur.file.replace(/'/g, "'\\''")}'`);
     lines.push(`duration ${dur.toFixed(4)}`);
   }
@@ -185,7 +185,7 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
           '+faststart',
           outPath,
         ],
-        { stdio: 'pipe', timeout: 60000 }
+        { stdio: 'pipe', timeout: 120000 }
       );
       return { ...probeVideoMetadata(outPath), frameCount: frames.length };
     } finally {

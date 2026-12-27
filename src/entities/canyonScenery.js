@@ -805,6 +805,9 @@ export function createRiverBoulder(m) {
 function spawnCanyonBridges(list, worldPropsGroup, mats, bridges, brB) {
   for (const p of bridges) {
     const mesh = Object.assign(createCanyonBridge(mats), { visible: false });
+    if (p.s !== undefined || p.branchId !== undefined || p.groundToWater !== undefined) {
+      mesh.userData.levelProp = p;
+    }
     mesh.position.set(p.x ?? 0, p.y ?? 0, p.z);
     if (p.scale && p.scale !== 1) mesh.scale.setScalar(p.scale);
     if (p.rotY) mesh.rotation.y = p.rotY;
@@ -844,14 +847,21 @@ export function spawnCanyonScenery(worldPropsGroup, mats, levelDef = getBuiltinL
     lodSys.registerHeroHorizonGroup(createCanyonBridge(mats), Math.max(1, bridges.length)),
   ];
 
+  const withPropMeta = (meta, p) =>
+    p.s !== undefined || p.branchId !== undefined || p.groundToWater !== undefined
+      ? { ...meta, levelProp: p }
+      : meta;
   for (const p of cliffs) {
     const v = (Number(p.variant) || 0) % 3;
-    const meta = p.meta || { type: 'canyoncliff', height: 24 + v * 6 };
+    const meta = withPropMeta(p.meta || { type: 'canyoncliff', height: 24 + v * 6 }, p);
     pushInstancedSlot(list, cliffB[v], p.x, p.y ?? 0, p.z, 'canyoncliff', p.scale ?? 1.45, p.rotY ?? 0, meta);
   }
   for (const p of buttes) {
     const isTall = p.variant === 'tall';
-    const meta = p.meta || { type: 'butte', radius: (isTall ? 4.2 : 5.4) * 0.95, height: isTall ? 23 : 13 };
+    const meta = withPropMeta(
+      p.meta || { type: 'butte', radius: (isTall ? 4.2 : 5.4) * 0.95, height: isTall ? 23 : 13 },
+      p
+    );
     pushInstancedSlot(
       list,
       isTall ? bTall : bShort,
@@ -875,7 +885,7 @@ export function spawnCanyonScenery(worldPropsGroup, mats, levelDef = getBuiltinL
       'boulder',
       p.scale ?? 1.45,
       p.rotY ?? 0,
-      p.meta || { type: 'boulder' }
+      withPropMeta(p.meta || { type: 'boulder' }, p)
     );
   }
   return attachLodApi(list, lodSys);

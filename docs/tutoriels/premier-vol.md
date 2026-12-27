@@ -1,6 +1,6 @@
 # Tutoriel : Premier vol et combat
 
-Ce tutoriel vous guide étape par étape pour lancer **Iron Bastion**, maîtriser votre premier vol dans le Sector 01 et vaincre le boss *Iron Bastion*.
+Ce tutoriel vous guide étape par étape pour lancer **Iron Bastion**, maîtriser votre premier vol dans le Sector 01 et vaincre le boss _Iron Bastion_.
 
 ## 1. Démarrer le jeu en local
 
@@ -46,4 +46,28 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 2. Cliquez **`⬇ SAVE .IBR2`** pour enregistrer le fichier compact (`~17–20 Ko`) sur votre appareil et le partager à un ami (qui pourra l'ouvrir sur PC ou mobile via **`📂 IMPORT .IBR2`**).
 3. De retour sur l'écran titre, **`▶ WATCH LAST REPLAY`** permet à tout moment de revoir votre dernière partie stockée localement dans votre navigateur (100 % privé, jamais mutualisé sur serveur).
 
-> Pour le détail complet des raccourcis, du lecteur replay et du tactile/manette, consultez [Configurer contrôles et entrées](../how-to/controles-et-entrees.md).
+## 7. Piloter le rail 3D curviligne et choisir sa branche (`task play:v2`)
+
+Pour tester immédiatement le moteur **`schemaVersion: 2`** (rail 3D courbe sans torsion Bishop, banking caméra et embranchement réconvergent autour d'une île rocheuse centrale) :
+
+1. Lancez le bac à sable dédié via `Taskfile` :
+   ```sh
+   task play:v2
+   ```
+2. **Acte 1 (`0 → 680 m`) — Courbe en S 3D** : suivez les G-Rings à travers le virage incliné (`-14°`) et passez sous l'arche du pont aqueduc orienté perpendiculairement au canyon.
+3. **Fourche télégraphiée (`340 m` d'avance → split à `680 m`)** : deux G-Rings apparaissent côte à côte devant l'île centrale :
+   - **Braquez à gauche (`u <= 0`)** vers le G-Ring cyan surélevé pour verrouiller **`LEFT // HIGH RIDGE (+1500)`** (`+13,5 m` d'altitude, viaduc géant `24 m`, bonus `+1 500 pts`).
+   - **Braquez à droite (`u > 0`)** vers le G-Ring doré au ras de l'eau pour verrouiller **`RIGHT // FAST GORGE (1.22X)`** (slalom rapide `89 u/s` entre les rochers du fleuve avec sillages d'eau sous les ailes).
+4. **Acte 3 (`1 360 → 2 060 m`) — Reconvergence C¹ & Boss** : les deux routes se rejoignent sans secousse derrière l'île centrale avant l'affrontement contre le _Canyon Goliath_ (utilisez `Échap → Retry Sector` pour tester l'autre branche).
+
+![Télégraphie de la fourche 3D devant l'île centrale avec double G-Ring gauche/droite](/images/level-design/pr2b-02-fork-telegraph.webp)
+
+![Comparatif live des deux branches : High Ridge à gauche vs Fast Gorge à droite](/images/level-design/pr2b-03-branch-high-vs-low.webp)
+
+5. **Inspecter les courbes 3D, tunnels et segments en Mode Debug (`F4` + Orbite 3D `P`)** :
+   - Lancez directement `task play:v2:debug` (ou appuyez sur **`F4`** en plein vol dans `task play:v2`) pour afficher en hologramme 3D tous les tubes de trajectoires (`Cyan` = Acte 1, `Magenta` = `high_ridge`, `Vert` = `low_gorge`, `Or` = Acte 3, `Rouge` = piste Boss), les sections de tunnel inclinées (`roll(s)`) et le portail de fourche bicolore (`u = 0` en blanc).
+   - Appuyez ensuite sur **`P`** (Mode Photo / Orbite 3D débridée jusqu'à `380 m`) et dézoomez à la molette pour survoler l'intégralité du canyon et de l'embranchement comme dans un éditeur 3D.
+
+![Mode Debug 3D des trajectoires, segments, portail de fourche et tunnels Bishop (F4 + Orbite aérienne P)](/images/level-design/pr2b-05-debug-trajectories-3d.webp)
+
+> Pour le détail complet des raccourcis, du lecteur replay et du tactile/manette, consultez [Configurer contrôles et entrées](../how-to/controles-et-entrees.md) et l'[ADR-0024](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md).

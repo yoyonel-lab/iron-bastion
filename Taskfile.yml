@@ -116,6 +116,16 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?reveal={{.LEVEL}}"
 
+  play:v2:
+    desc: Piloter en direct le secteur vitrine Level Schema v2 (Rail 3D Bishop en S + fourche High Ridge / Low Gorge + reconvergence, ?demo=v2-rail3d)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=v2-rail3d&noattract=1"
+
+  play:v2:debug:
+    desc: Piloter le secteur vitrine v2 avec la visualisation 3D live des trajectoires, segments, portails de fourche et tunnels Bishop (F4 + P orbite 3D)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=v2-rail3d&st4d=1&noattract=1"
+
   bgm:
     aliases: [music, soundtrack]
     desc: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur

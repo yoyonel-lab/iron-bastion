@@ -1,6 +1,6 @@
 # ADR-0024 — Level Design Non-Linéaire, Contrat d'Altitude Spatial Unifié & Schema v2
 
-- **Statut** : Accepté (**PR 2A `#264` implémentée** — contrat d'altitude spatial/interpolé unifié & remédiation S3 ; **PR 2B** rail 3D `schemaVersion: 2` à suivre)
+- **Statut** : Accepté (**PR 2A `#270` & PR 2B `#264` implémentées** — contrat d'altitude spatial/interpolé unifié, remédiation S3 & moteur `schemaVersion: 2` rail 3D Bishop / segments hybrides / forks réconvergents `0 ULP`)
 - **Date** : 2026-12-26
 - **Issues / Epic** : Epic `#262` · Phase 1 `#263` (Audit, Pacing & ADR) · Débloque Phase 2 `#264` (**PR 2A** Gate Socle S3 + **PR 2B** Moteur v2), Phase 3 `#265` (Blender Studio v2) et Phase 4 `#266` (Contenu `sector_04` v2 & UX)
 
@@ -171,11 +171,11 @@ const altitudeFrame = {
 
 Implémentée via [src/core/altitudeContract.js](../../src/core/altitudeContract.js) (`createAltitudeFrame`, `syncAltitudeFrame`, `evalFloorYAtZ`, `evalSmoothFloorYAtZ`, `computePlanarReflectionTransition`, `0-GC`, couverture `100 %` lignes / `92,3 %` branches), `state.prevPlateauY` dans `savePrevState()` (`0 ULP` vérifié sur `campaign.ibr2` & `sector1..3.ibr2`), purge du câblage mort `cloudArgs.plateauY`, et migration des `17` consommateurs graphiques actifs + `2` overlays debug (`shadowDebugger.js`, `giInspector.js`).
 
-| Instant clé S3 (`60 Hz`, `HIGH` Vulkan) | LEGACY (`plateauY` scalaire) | APRÈS PR 2A (`AltitudeFrame` unifié) | Verdict visuel & télémétrie |
-| :--- | :--- | :--- | :--- |
-| **Pré-lèvre (`wfZ = -43,6 m`, `py = 14 m`)** | Horizon Tepui à `14 m`, brume & waterline du pont bas bloquées à `14 m`, arc gorge 2.5D masqué hors arène Boss | Tepuis ancrés bassin (`0 m`), `uWaterAltProfile` & parallax évalués per-pixel/per-instance (`14 m` amont / `0 m` aval) + arc gorge 2.5D `gorgeBackdrop` actif sur tout S3 (`z = -252 m`, `scale 1,32`) | **Progression (+)** — amont cohérent, horizon continu sur tout S3 |
-| **Traversée `7 m` (`f56 → f57`, `7,95 → 6,80 m`)** | Snap `-14 m` sur brume/waterline/reflets, rebake forcé `staticShadows` (`6 → 7`), `1-tick MAE = 16,83` (`% > 16 = 43,30 %`) | **`0` snap `7 m`**, **`0` rebake `staticShadows`** (`6 → 6`), crossfade planaire fluide, `1-tick MAE = 13,29` (`-21,0 %`), `% > 16 = 33,43 %` (`-22,8 %`) | **Progression (+)** — zéro saut binaire |
-| **Bassin bas stabilisé (`wfZ = +36,8 m`, `py = 0 m`)** | Régime plat `0 m` sans arc gorge 2.5D | Régime plat `0 m` avec arc gorge 2.5D persistant dans l'axe du fleuve (glissant vers `z = -148 m / scale 1,0` à l'approche Boss) | **Progression (+)** — continuité paysagère S3 complète |
+| Instant clé S3 (`60 Hz`, `HIGH` Vulkan)                | LEGACY (`plateauY` scalaire)                                                                                                | APRÈS PR 2A (`AltitudeFrame` unifié)                                                                                                                                                                   | Verdict visuel & télémétrie                                       |
+| :----------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| **Pré-lèvre (`wfZ = -43,6 m`, `py = 14 m`)**           | Horizon Tepui à `14 m`, brume & waterline du pont bas bloquées à `14 m`, arc gorge 2.5D masqué hors arène Boss              | Tepuis ancrés bassin (`0 m`), `uWaterAltProfile` & parallax évalués per-pixel/per-instance (`14 m` amont / `0 m` aval) + arc gorge 2.5D `gorgeBackdrop` actif sur tout S3 (`z = -252 m`, `scale 1,32`) | **Progression (+)** — amont cohérent, horizon continu sur tout S3 |
+| **Traversée `7 m` (`f56 → f57`, `7,95 → 6,80 m`)**     | Snap `-14 m` sur brume/waterline/reflets, rebake forcé `staticShadows` (`6 → 7`), `1-tick MAE = 16,83` (`% > 16 = 43,30 %`) | **`0` snap `7 m`**, **`0` rebake `staticShadows`** (`6 → 6`), crossfade planaire fluide, `1-tick MAE = 13,29` (`-21,0 %`), `% > 16 = 33,43 %` (`-22,8 %`)                                              | **Progression (+)** — zéro saut binaire                           |
+| **Bassin bas stabilisé (`wfZ = +36,8 m`, `py = 0 m`)** | Régime plat `0 m` sans arc gorge 2.5D                                                                                       | Régime plat `0 m` avec arc gorge 2.5D persistant dans l'axe du fleuve (glissant vers `z = -148 m / scale 1,0` à l'approche Boss)                                                                       | **Progression (+)** — continuité paysagère S3 complète            |
 
 ![Couloir S3 plateau supérieur : arc gorge Tepui 2.5D persistant dès le début du secteur](/images/level-design/pr2a-s3-gorge-corridor.webp)
 _Couloir S3 (`SECTOR 03 // GUIANA AMAZON // PLATEAU`, `1920×1080` Vulkan `HIGH`) : l'imposteur panoramique 2.5D `s3-gorge-backdrop-25d` (`gorge_s3_backdrop.webp`, `28` tris, `0 o` VRAM additionnel) est désormais parenté sur `worldPropsGroup` (`list.gorgeBackdrop`), présent du début du plateau supérieur jusqu'au combat Boss (fondu `hFade 390–470 m`, glissement `z = -252 → -148 m`, `scale = 1,32 → 1,0`)._
@@ -274,8 +274,32 @@ Le schéma `schemaVersion: 2` étend `src/core/levelSchema.js` (qui reste en chu
    - `SIM_COMPAT_VERSION` reste `1` pour les replays `v1` ; les replays d'un niveau `v2` consignent `levelSchemaVersion: 2` et le hash du niveau dans les métadonnées `IBR2` (sans modifier le format binaire `8 B/tick`).
 4. **Télégraphie des embranchements** : `telegraphLeadS >= 315 m` (soit **`≥ 2,5 s`** d'anticipation même à boost maximal `126 u/s`) et branche par défaut explicite si le joueur franchit la frontière `u = 0`.
 5. **Stratégie de livraison en 2 PR séquentielles (Phase 2 `#264`)** :
-   - **PR 2A (Gate Socle)** : contrat `FloorProfile` + `renderFloorY` (`effAlpha`) + remédiation des 18 consommateurs S3 → **mergé immédiatement sur `main`**.
-   - **PR 2B (Moteur v2)** : `schemaVersion: 2`, `compileCorridorSpline` (Bishop LUT), segments/actes hybrides (`s` + `segTimer`), gates/embranchements réconvergents, PVS/culling sur `s` → s'appuie sur le socle sain de PR 2A sans aucun retravail.
+   - **PR 2A (Gate Socle)** : contrat `FloorProfile` + `renderFloorY` (`effAlpha`) + remédiation des 18 consommateurs S3 → **mergé sur `main` (`#270`, `a23c341`)**.
+   - **PR 2B (Moteur v2)** : `schemaVersion: 2`, `compileCorridorSpline` (Bishop LUT `0-GC` Float64 dans `src/core/corridorSpline.js`), directeur hybride (`src/gameplay/v2RailRuntime.js` : `s` + `segTimer` + `sWindow`), gates/embranchements réconvergents C¹ (`telegraphLeadS >= 315`, frontière `u = 0` déterministe), adaptation `(s, u, v)` (`sector.js`, `cameraRig.js`, `cameraDirector.js`, `patterns.js`, `PhysicsEngine.js`, `visibilityPvs.js`, `altitudeContract.js`) et métadonnées `IBR2` v2 (`levelSchemaVersion: 2`, `levelHash`, `8 B/tick` inchangé).
+
+#### Validation Empirique Live — PR 2B (`task play:v2` / `?demo=v2-rail3d`, `1920×1080` Vulkan `HIGH`, `60 FPS`, `0` erreur console)
+
+Implémentée via [src/core/corridorSpline.js](../../src/core/corridorSpline.js) (`compileCorridorSpline`, `evaluateCorridorSpline` `0-GC`, projection horizontale sans double-roll + rotation tangentielle `yaw` des décors/ponts/G-Rings), [src/gameplay/v2RailRuntime.js](../../src/gameplay/v2RailRuntime.js), découplage `waterFloorY = 0` vs `renderFloorY = floorY(s)` dans [src/core/altitudeContract.js](../../src/core/altitudeContract.js), culling d'instances `v2Culled` dans [src/entities/sceneryLod.js](../../src/entities/sceneryLod.js), extension `schemaVersion: 2` dans [src/core/levelSchema.js](../../src/core/levelSchema.js) et secteur vitrine jouable [src/core/v2DemoLevel.js](../../src/core/v2DemoLevel.js) (`task play:v2` / `?demo=v2-rail3d&noattract=1`, tous deux lazy `isDynamicEntry: true`, **`0 B`** ajoutés au boot statique S1–S3) :
+
+| Instant clé (`task play:v2`, `HIGH` Vulkan `60 FPS`) | `s` (`m`)  | Segment / Branche                 | `floorY` vol / `waterFloorY` (`m`)  | `halfWidth` (`m`) | `roll` rail / cam (`°`) |        `speedMul`         | Télégraphie / Score             |
+| :--------------------------------------------------- | :--------: | :-------------------------------- | :---------------------------------: | :---------------: | :---------------------: | :-----------------------: | :------------------------------ |
+| **1. Courbe 3D S-bend (`act1`)**                     |  `246,19`  | `act1_sbend_entry`                |    `0,00 / 0,00` (`shipY 8,40`)     |      `22,40`      |     `-8,39 / -7,66`     |         `1,012×`          | `false` / `500`                 |
+| **2. Télégraphie fork (`<= 340 m`)**                 |  `548,73`  | `act1_sbend_entry`                |    `0,00 / 0,00` (`shipY 8,40`)     |      `22,00`      |    `-13,94 / -13,79`    |         `1,020×`          | `true (131,3 m)` / `1 500`      |
+| **3A. Branche `high_ridge` (`u <= 0`)**              |  `935,34`  | `act2_island_fork` / `high_ridge` | **`+13,44 / 0,00`** (`shipY 20,84`) |      `15,00`      |  **`-13,14 / -14,26`**  |         `1,009×`          | **`+1 500` bonus (`3 500`)**    |
+| **3B. Branche `low_gorge` (`u > 0`)**                |  `935,45`  | `act2_island_fork` / `low_gorge`  |  **`0,00 / 0,00`** (`shipY 3,60`)   |      `16,00`      |   **`+6,50 / +5,46`**   | **`1,231×`** (`89,1 u/s`) | Sillages eau ailes (`2 000`)    |
+| **4. Reconvergence C¹ (`act3`)**                     | `1 515,43` | `act3_reconverge_finale`          |    `0,00 / 0,00` (`shipY 7,40`)     |      `22,00`      |  **`+12,06 / +11,70`**  |         `1,007×`          | `0` flip normal sur inflexion S |
+
+![Couloir courbe 3D Bishop PR 2B en WebGL2 Vulkan 1080p](/images/level-design/pr2b-01-corridor-scurve-3d.webp)
+_1. Courbe 3D Bishop (`s = 246,2 m`, `roll = -8,39°`, `60 FPS`) : falaises canyon, pont aqueduc orienté tangentiellement à la courbe et colliers d'écume `100 %` affleurants sur `waterFloorY = 0 m`._
+
+![Télégraphie embranchement >= 315 m en WebGL2 Vulkan 1080p](/images/level-design/pr2b-02-fork-telegraph.webp)
+_2. Télégraphie verrouillée (`telegraphLeadS = 340 m >= 315 m`) devant l'île rocheuse centrale : double G-Ring d'entrée (anneau bleu haut gauche vers `high_ridge` vs anneau or bas droite vers `low_gorge`) + appel HUD `NAV : SPLIT AHEAD`._
+
+![Comparatif côte à côte des branches high_ridge vs low_gorge en WebGL2 Vulkan](/images/level-design/pr2b-03-branch-high-vs-low.webp)
+_3. Comparatif live des deux routes autour de l'île centrale (`s = 935 m`, `0` collision terrain, `0` rocher fantôme `v2Culled`) : à gauche `LEFT // HIGH RIDGE` (`floorY +13,44 m`, arche viaduc `24 m`, `+1 500` pts) vs à droite `RIGHT // FAST GORGE` (`floorY 0 m`, `89,1 u/s`, sillages d'eau sous les ailes et slalom rochers)._
+
+![Reconvergence C1 post-fork act3_finale avec roll inversé sans flip normal](/images/level-design/pr2b-04-reconvergence-c1.webp)
+_4. Reconvergence C¹ (`s = 1 515,4 m`, `act3_reconverge_finale`) : inversion fluide du banking (`-13,1° → +12,1°`) au point d'inflexion S puis alignement rectiligne vers le pont final et l'arène Boss Canyon Goliath (`anchorS = 2 060 m`, `0` pop-out décor entre `BOSS_REVEAL` et `BOSS_COMBAT`)._
 
 ---
 

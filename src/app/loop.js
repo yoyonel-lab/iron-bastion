@@ -226,9 +226,17 @@ export function createGameLoop(cfg) {
     pendingRenderDt = pendingRawDtMs = accumulator = 0;
   }
 
+  function resolveLoopBoss(lvl) {
+    if (lvl === 1) return boss;
+    if (lvl === 2) return canyonBoss;
+    if (lvl === 3) return boaBoss;
+    for (const b of [boss, canyonBoss, boaBoss]) if (b?.root?.visible) return b;
+    return null;
+  }
+
   function syncActiveBossMatrices() {
     if (typeof sim.syncActiveBossMatrices === 'function') return sim.syncActiveBossMatrices();
-    const activeBoss = state.level === 3 ? boaBoss : state.level === 2 ? canyonBoss : boss;
+    const activeBoss = resolveLoopBoss(state.level);
     if (activeBoss?.root?.visible) activeBoss.root.updateMatrixWorld(true);
   }
 

@@ -22,6 +22,7 @@ import {
   resolveRawSteerInput,
 } from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } from './replaySeek.js';
+import { getLevel } from '../gameplay/levelLoader.js';
 import {
   INITIAL_CAPACITY,
   createReplayPersistenceOps,
@@ -105,6 +106,7 @@ export function createReplayRecorder(cfg) {
   function buildMeta(extra = {}) {
     const v = cfg.getVersionInfo?.();
     const gp = typeof cfg.getGpuProfile === 'function' ? String(cfg.getGpuProfile() || '') : '';
+    const lvlDef = getLevel(r.startLevel);
     /** @type {Record<string, any>} */
     const m = {
       simVersion: SIM_COMPAT_VERSION,
@@ -113,6 +115,11 @@ export function createReplayRecorder(cfg) {
     };
     if (gp) m.gpuProfile = gp;
     if (r.currentRunId) m.runId = r.currentRunId;
+    if (lvlDef?.schemaVersion === 2) {
+      m.levelSchemaVersion = 2;
+      m.levelId = lvlDef.id;
+      if (lvlDef.levelHash) m.levelHash = lvlDef.levelHash;
+    }
     return Object.assign(m, { recordedAt: new Date().toISOString() }, extra);
   }
 
@@ -331,7 +338,11 @@ export function createReplayRecorder(cfg) {
   /** @param {boolean | Record<string, any>} [opts] @param {Record<string, any>} [extraMeta] */
   function beginHumanRun(opts = false, extraMeta = {}) {
     const isObj = typeof opts === 'object' && opts !== null;
-    const normLvl = isObj && (opts.startLevel === 2 || opts.startLevel === 3) ? opts.startLevel : 1;
+    const rawLvl = isObj ? opts.startLevel : 1;
+    const normLvl =
+      Number.isInteger(rawLvl) && rawLvl >= 1 && rawLvl <= 99 && (rawLvl <= 3 || Boolean(getLevel(rawLvl)))
+        ? rawLvl
+        : 1;
     resetCommon('record', true);
     r.currentRunId = generateRunId();
     Object.assign(r, {
@@ -369,37 +380,55 @@ export function createReplayRecorder(cfg) {
     const drv = opts.driveFromReplayData || null;
     r.currentRunId = opts.runId || generateRunId();
     r.driverIsIbr2 = Boolean(drv?.format === 'IBR2');
+    const resolvedStart = opts.startLevel ?? (drv ? resolveReplayStartLevel(drv) : 1);
+    r.startLevel = resolvedStart;
+    r.lastTrackedLevel = resolvedStart;
     Object.assign(r, {
       replayData: null,
       pauseAtTicks: opts.pauseAtTicks?.length ? new Set(opts.pauseAtTicks) : null,
       driver: drv ? (r.driverIsIbr2 ? createIbr2Player(drv) : createReplayPlayer(drv)) : null,
       seed: (opts.seed ?? drv?.seed ?? generateRunSeed()) >>> 0,
-      startLevel: opts.startLevel ?? drv?.startLevel ?? 1,
       jumpToBoss: Boolean(opts.jumpToBoss ?? false),
       debrisBudgetMode: opts.debrisBudgetMode ?? resolveDefaultDebrisMode(),
       fixedVisualStep: opts.fixedVisualStep ?? Boolean(drv),
       totalTargetTicks: opts.totalTicks ?? drv?.totalTicks ?? 0,
       recordedMeta: buildMeta(opts.meta),
     });
-    r.lastTrackedLevel = r.startLevel;
     return launchSession(SESSION_EVENT.LAUNCH_MISSION, Boolean(drv));
+  }
+
+  function resolveReplayStartLevel(decoded) {
+    if (decoded.meta?.levelSchemaVersion !== 2) return decoded.startLevel;
+    const metaLvl = decoded.meta.levelId ?? decoded.startLevel;
+    const lvlDef = Number.isInteger(metaLvl) && metaLvl >= 1 && metaLvl <= 99 ? getLevel(metaLvl) : null;
+    if (!lvlDef || lvlDef.schemaVersion !== 2) {
+      throw new Error(`Unregistered schemaVersion 2 level for IBR2 replay: ${metaLvl}`);
+    }
+    const wantHash = decoded.meta.levelHash;
+    if (!lvlDef.levelHash || typeof wantHash !== 'string' || !wantHash || wantHash !== lvlDef.levelHash) {
+      throw new Error(
+        `IBR2 v2 levelHash mismatch: expected ${wantHash || '<missing>'}, got ${lvlDef.levelHash || '<uncompiled>'}`
+      );
+    }
+    return metaLvl;
   }
 
   /** @param {any} payload @param {Record<string, any>} [opts] */
   function startReplay(payload, opts = {}) {
     const decoded = decodeSyncOrDecoded(payload);
+    const resolvedStartLevel = resolveReplayStartLevel(decoded);
     resetCommon('replay', false);
     checkpoints.importBase64Map(decoded.meta?.sectorCheckpoints, {
       maxTick: decoded.totalTicks,
-      minLevel: decoded.startLevel,
+      minLevel: resolvedStartLevel,
     });
     Object.assign(r, {
       driver: null,
       replayData: decoded,
       pauseAtTicks: opts.pauseAtTicks?.length ? new Set(opts.pauseAtTicks) : null,
       seed: decoded.seed,
-      startLevel: decoded.startLevel,
-      lastTrackedLevel: decoded.startLevel,
+      startLevel: resolvedStartLevel,
+      lastTrackedLevel: resolvedStartLevel,
       jumpToBoss: decoded.jumpToBoss,
       debrisBudgetMode: opts.debrisBudgetMode ?? decoded.debrisBudgetMode,
       fixedVisualStep: opts.fixedVisualStep ?? decoded.fixedVisualStep,
