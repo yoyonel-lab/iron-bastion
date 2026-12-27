@@ -9,6 +9,7 @@ import {
   buildAuditReport,
   classifyTask,
   parseGitTaskHistory,
+  parseTaskfileIncludes,
   parseTaskfileSource,
   renderMarkdownReport,
   scanRepoTaskReferences,
@@ -332,8 +333,82 @@ describe('classifyTask and renderMarkdownReport', () => {
       writeFile(root, 'scripts/extra.mjs', 'console.log(1)\n');
       const report = await buildAuditReport(root);
       assert.equal(report.summary.totalTasks, 1);
+      assert.equal(report.summary.moduleFilesCount, 0);
+      assert.equal(report.summary.publicListCount, 1);
+      assert.equal(report.summary.hiddenCallableCount, 0);
+      assert.equal(report.summary.shellRecursiveCount, 0);
       assert.equal(report.unreferencedScripts.length, 1);
       assert.equal(report.tasks[0].action, 'keep-public');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('supports modular includes with mapped and shorthand syntax and skips included definitions from refs', async () => {
+    const root = makeTempRepo();
+    try {
+      const rootYaml = [
+        'version: "3"',
+        'includes:',
+        '  dev:',
+        '    taskfile: ./taskfiles/dev.yml',
+        '    dir: .',
+        '    flatten: true',
+        '  ops: ./taskfiles/ops.yml',
+        '  missing: ./taskfiles/missing.yml',
+        'tasks:',
+        '  default:',
+        '    desc: Default',
+        '    cmds:',
+        '      - task --list',
+      ].join('\n');
+      assert.deepEqual(parseTaskfileIncludes(rootYaml), [
+        'taskfiles/dev.yml',
+        'taskfiles/ops.yml',
+        'taskfiles/missing.yml',
+      ]);
+      writeFile(root, 'Taskfile.yml', rootYaml);
+      writeFile(
+        root,
+        'taskfiles/dev.yml',
+        [
+          'version: "3"',
+          'tasks:',
+          '  play:',
+          '    desc: Play game',
+          '    aliases: [start]',
+          '    cmds:',
+          '      - ./scripts/play.sh',
+          '  play:debug:',
+          '    summary: Hidden callable debug task',
+          '    cmds:',
+          '      - task play',
+        ].join('\n')
+      );
+      writeFile(
+        root,
+        'taskfiles/ops.yml',
+        [
+          'version: "3"',
+          'tasks:',
+          '  build:prod:',
+          '    summary: Build prod',
+          '    internal: true',
+          '    cmds:',
+          '      - echo build',
+        ].join('\n')
+      );
+      writeFile(root, 'scripts/play.sh', 'echo play\n');
+      const report = await buildAuditReport(root);
+      assert.equal(report.summary.totalTasks, 4);
+      assert.equal(report.summary.moduleFilesCount, 2);
+      assert.equal(report.summary.publicListCount, 2);
+      assert.equal(report.summary.hiddenCallableCount, 1);
+      assert.equal(report.summary.shellRecursiveCount, 1);
+      assert.equal(report.summary.rootTaskfileLines, rootYaml.split('\n').length);
+      assert.equal(report.tasks.find((t) => t.name === 'play').sourceFile, 'taskfiles/dev.yml');
+      assert.equal(report.tasks.find((t) => t.name === 'play').refs.other, 0);
+      assert.equal(report.tasks.find((t) => t.name === 'build:prod').sourceFile, 'taskfiles/ops.yml');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

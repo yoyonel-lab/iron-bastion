@@ -71,7 +71,7 @@ function auditFile(absPath) {
   const src = fs.readFileSync(absPath, 'utf8');
   const failures = [];
 
-  if (rel.endsWith('.sh') || rel === 'Taskfile.yml') {
+  if (rel.endsWith('.sh') || rel === 'Taskfile.yml' || (rel.startsWith('taskfiles/') && rel.endsWith('.yml'))) {
     const lines = src.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -93,6 +93,7 @@ function auditFile(absPath) {
 const targets = [
   ...walkFiles(path.join(ROOT, 'scripts'), ['.sh', '.mjs', '.js']),
   ...walkFiles(path.join(ROOT, 'tests'), ['.mjs', '.js']),
+  ...walkFiles(path.join(ROOT, 'taskfiles'), ['.yml']),
   path.join(ROOT, 'Taskfile.yml'),
 ];
 const failures = targets.flatMap(auditFile);

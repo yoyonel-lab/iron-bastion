@@ -1,0 +1,102 @@
+version: '3'
+
+tasks:
+  probe:water:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_vfx.mjs {{.CLI_ARGS}}
+
+  probe:water-reflections:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur réflexions eau planaires (Off/Half/Full, S1/S2/S3, Photo Orbit, Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_reflections.mjs {{.CLI_ARGS}}
+
+  probe:water-penetration:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur pénétration eau (aile 82°, débris réfractés Stencil 1-bit, Rooster-Tail, rides & ?waterPenDebug=1) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_penetration.mjs {{.CLI_ARGS}}
+
+  probe:cloud-shadows:
+    summary: Sonde formelle WebGL2 + screencast MP4 des ombres nuages sur océan S1/S2/S3 (luma soleil vs ombre)
+    cmds:
+      - node ./scripts/probe_cloud_shadows.mjs {{.CLI_ARGS}}
+
+  probe:cloud-shadows:adb:
+    summary: Sonde formelle WebGL2 + screenrecord MP4 des ombres nuages sur Redmi Note 13 Pro+ 5G (Brave 120 Hz, haptique off, idempotent)
+    cmds:
+      - node ./scripts/probe_cloud_shadows.mjs --adb {{.CLI_ARGS}}
+
+  probe:ship-reflections:
+    summary: Sonde formelle WebGL2 + screencast H.264 des reflets dynamiques 360° vaisseau (Ciel/Eau/Décor/Ennemis S1/S2/S3, MOBILE 32px, UI & Hangar IBL)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ship_reflections.mjs {{.CLI_ARGS}}
+
+  probe:ao:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ao.mjs {{.CLI_ARGS}}
+
+  probe:pom-lod:
+    summary: Sonde formelle WebGL2 S2 Canyon POM / LOD POP (36 frames 30fps mobile 904x406 & desktop 1080p, delta luminance + MP4/planches A/B)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_pom_lod.mjs {{.CLI_ARGS}}
+
+  probe:roll:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur inclinaison ailes (A/E), double-tap Barrel Roll, OBB & motion-vortex + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_barrel_roll.mjs {{.CLI_ARGS}}
+
+  probe:shadows:
+    summary: Sonde formelle WebGL2 (serve.sh ISO) sur ombres statiques périodiques 355m, boss low-poly & Poisson stratifié IGN (Off/On/Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_static_shadows.mjs {{.CLI_ARGS}}
+
+  probe:shadow-transitions:
+    summary: Sonde formelle WebGL2 sur transitions Ombres/AO/GI (BOSS_APPROACH->P2 S1/S2/S3, cascade S3 plateauY 14->0, swaps secteurs & retry) + PNGs
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_transitions.mjs {{.CLI_ARGS}}
+
+  probe:shadow-curve:
+    summary: Courbe continue pixels Lit vs Shadowed (Shadow Mask calibré) sur tout le replay CAMPAIGN (262s) + graphe SVG annoté des transitions
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_campaign_curve.mjs {{.CLI_ARGS}}
+
+  probe:shadow-fill:
+    summary: Audit GPU du taux de remplissage (pixels occupés, emprise BBox, taille texel cm) des Shadow Maps Hero Focus, Boss & Static (S1/S2/S3)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_map_fill.mjs {{.CLI_ARGS}}
+
+  probe:shadows:rt:
+    summary: Ground Truth Raytracé BVH 16 SPP multi-thread (worker_threads + SharedArrayBuffer) vs WebGL2 — métriques Frontière ±3px (MAE, Err, Thin-Shadow Lost) + PNGs
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadows_rt.mjs {{.CLI_ARGS}}
+
+  probe:shadows:rt-campaign:
+    summary: Comparatif 4 Hz BVH Raytraced Ground Truth vs WebGL2 sur tout le replay CAMPAIGN (262s) + courbe SVG + planches Diff des pires divergences
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_rt_campaign.mjs {{.CLI_ARGS}}
+
+  probe:shadows:hero:
+    summary: Sonde scoring sélection Hero Focus (A/B Legacy +32m vs Empreinte Écran × Frustum sur S1/S2/S3 355m)
+    cmds:
+      - node ./scripts/probe_hero_focus.mjs {{.CLI_ARGS}}
+
+  probe:shadow-inspector:
+    summary: Sonde formelle WebGL2 sur le Shadow Inspector F6 (3e cam, frustums, Depth PiP, Lixels, timeline S2 Boss Entry) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_inspector.mjs {{.CLI_ARGS}}
+
+  probe:gi:
+    summary: Sonde formelle WebGL2 sur la GI curviligne uGiSliceLut (Off/1B/2B, SSIM/FLIP/ΔE, Debug, Inspecteur F7, anti-leak) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_gi.mjs {{.CLI_ARGS}}
+
+  probe:camera:
+    summary: Sonde formelle WebGL2 sur la continuité C¹/C² des caméras, anti-clipping Arwing, warps, FOV 120Hz et arbitrage Photo/F6 + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_camera.mjs {{.CLI_ARGS}}
+
+  probe:ui:
+    summary: Sonde formelle UI Design (captures 1600x900 & 390x844, parité tokens :root, contrastes WCAG ciel clair, perf HUD)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ui_design.mjs {{.CLI_ARGS}}

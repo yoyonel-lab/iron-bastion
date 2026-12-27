@@ -1,0 +1,192 @@
+version: '3'
+
+tasks:
+  serve:
+    desc: Démarrer le serveur HTTP local (PORT={{.PORT}})
+    cmds:
+      - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}"
+
+  serve:lan:
+    desc: Servir sur le réseau local + QR-Codes de test mobile
+    summary: Sert le jeu sur 0.0.0.0:{{.PORT}} (HTTP non sécurisé) et affiche les QR-Codes des endpoints de test mobile.
+    cmds:
+      - ./scripts/serve.sh "0.0.0.0" "{{.PORT}}"
+
+  qr:
+    summary: Afficher les QR-Codes ASCII des endpoints de test LAN (QR_ARGS="--ascii|--invert|--only touch|--host <ip>")
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --port "{{.PORT}}" {{.QR_ARGS}}
+
+  qr:prod:
+    summary: Afficher les QR-Codes ASCII des endpoints de production HTTPS (O2SWITCH_URL, QR_ARGS optionnel)
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --prod {{.QR_ARGS}}
+
+  play:
+    desc: Lancer le jeu en local ISO prod (Docker PHP/SQLite, fallback statique)
+    summary: Lance Docker PHP 8.3 + SQLite + Replays Cloud + Télémétrie avec fallback statique si Docker est arrêté.
+    cmds:
+      - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --open --fallback-static {{.CLI_ARGS}}
+
+  play:static:
+    desc: Lancer le jeu en serveur HTTP statique léger sans Docker
+    summary: Ouvre le jeu en HTTP statique sans API PHP/SQLite.
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
+
+  play:debug:
+    desc: Ouvrir une vue debug unifiée (MODE=ao|aa|shadows|gi|v2|reveal|...)
+    summary: |
+      Lance une des 13 vues debug WebGL2 via ./scripts/play_debug.sh.
+      Modes: ao, aa (VAL=split|edges|spec), shadows, water-reflections, ship-reflections (VAL=1|2|3),
+      clouds (VAL=1|2|3), water-shadows (TARGET=campaign, ANALYSIS=0), water-penetration,
+      shadow-debug, gi, gi-debug, reveal (LEVEL=1|2|3), v2.
+    vars:
+      MODE: '{{.MODE | default "ao"}}'
+      VAL: '{{.VAL | default ""}}'
+      TARGET: '{{.TARGET | default "campaign"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      LEVEL: '{{.LEVEL | default "1"}}'
+    env:
+      TARGET: '{{.TARGET}}'
+      ANALYSIS: '{{.ANALYSIS}}'
+      LEVEL: '{{.LEVEL}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" "{{.MODE}}" "{{.VAL}}"
+
+  play:ao:
+    summary: Lancer le jeu avec le buffer Ambient Occlusion en niveaux de gris (?aoDebug=1)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" ao
+
+  play:aa:
+    summary: Lancer le jeu avec une vue debug Anti-Aliasing (MODE=split|edges|spec, défaut split)
+    vars:
+      MODE: '{{.MODE | default "split"}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" aa "{{.MODE}}"
+
+  play:shadows:
+    summary: Lancer le jeu avec le masque d'ombres statiques en niveaux de gris (?shadowDebug=1)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" shadows
+
+  play:water-reflections:
+    summary: Lancer le jeu avec le buffer brut des réflexions eau planaires (?waterReflDebug=1)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" water-reflections
+
+  play:ship-reflections:
+    summary: Lancer le jeu en vue debug Reflets Vaisseau (MODE=1 Chrome, 2 +Croix 2D, 3 +Cube 3D englobant)
+    vars:
+      MODE: '{{.MODE | default "3"}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" ship-reflections "{{.MODE}}"
+
+  play:clouds:
+    summary: Lancer le jeu en vue debug Ciel & Ombres Nuages Océan (MODE=1 Bandes+±π, 2 Masque Ombres Océan, 3 Split A/B Legacy|2.5D)
+    vars:
+      MODE: '{{.MODE | default "2"}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" clouds "{{.MODE}}"
+
+  play:water-shadows:
+    summary: Lancer le replay campagne avec le masque d'ombres statiques + nuages en niveaux de gris (?replay=replays/campaign.ibr2&shadowDebug=1)
+    vars:
+      TARGET: '{{.TARGET | default "campaign"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+    env:
+      TARGET: '{{.TARGET}}'
+      ANALYSIS: '{{.ANALYSIS}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" water-shadows
+
+  play:water-penetration:
+    summary: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" water-penetration
+
+  play:shadow-debug:
+    summary: Lancer le jeu avec le Shadow Inspector F6 (3e caméra, frustums, Depth PiP, Lixels, timeline)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" shadow-debug
+
+  play:gi:
+    summary: Lancer le jeu avec la vue debug GI Irradiance RGB (?giDebug=1)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" gi
+
+  play:gi-debug:
+    summary: Lancer le jeu avec l'Inspecteur GI F7 (probes 3D, ΔE BVH live, vues debug uGiSliceLut)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" gi-debug
+
+  play:reveal:
+    summary: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
+    vars:
+      LEVEL: '{{.LEVEL | default "1"}}'
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" reveal "{{.LEVEL}}"
+
+  play:v2:
+    desc: Piloter le secteur vitrine Level Schema v2 (Rail 3D Bishop)
+    summary: Pilote en direct le secteur vitrine Level Schema v2 (Rail 3D Bishop en S + fourche High Ridge / Low Gorge + reconvergence, ?demo=v2-rail3d).
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=v2-rail3d&noattract=1"
+
+  play:v2:debug:
+    summary: Piloter le secteur vitrine v2 avec la visualisation 3D live des trajectoires, segments, portails de fourche et tunnels Bishop (F4 + P orbite 3D)
+    cmds:
+      - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" v2
+
+  bgm:
+    aliases: [music, soundtrack]
+    summary: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "bgm.html"
+
+  bgm:midi:verify:
+    summary: Vérifier l'intégrité, la synchro timing SSOT et le round-trip bit-à-bit des 6 partitions Standard MIDI (assets/bgm/*.mid)
+    cmds:
+      - node ./scripts/audio/verify_bgm_midi.mjs
+
+  bgm:soundbank:pack:
+    summary: Extraire la banque orchestrale IBSF v1 (assets/audio/bgm-bank.ibsf.bin) depuis FluidR3_GM.sf2 (pur-Rust ib-soundbank, fallback Python)
+    cmds:
+      - ./scripts/run_rust_or_fallback.sh ib-soundbank ib-soundbank python3 ./scripts/audio/pack_bgm_soundbank.py {{.CLI_ARGS}}
+
+  presentation:
+    aliases: [slides, talk]
+    summary: Ouvrir la présentation technique de conférence Iron Bastion (28 slides autonomes HTML)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
+
+  adb:inspect:
+    summary: Inspecter en lecture seule les settings et l'état WebGL2 de l'onglet Iron Bastion ouvert sur Android ADB
+    cmds:
+      - node ./scripts/adb_inspect.mjs {{.CLI_ARGS}}
+
+  obs:check:
+    summary: Vérifier les prérequis d'enregistrement OBS Studio (obs, obs-websocket, VA-API, X11, PipeWire, ffmpeg)
+    cmds:
+      - node ./scripts/record_obs.mjs --mode check
+
+  record:run:
+    aliases: [play:record]
+    summary: Enregistrer un run live/manuel en 1080p60 + audio isolé via OBS Studio (NAME="", QUERY="", WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, MONITOR_AUDIO=1|0)
+    vars:
+      NAME: '{{.NAME | default ""}}'
+      QUERY: '{{.QUERY | default ""}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "1"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_obs.mjs --mode live --name "{{.NAME}}" --query "{{.QUERY}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}

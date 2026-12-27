@@ -1,0 +1,208 @@
+version: '3'
+
+tasks:
+  build:prod:
+    desc: Construire le bundle production Rolldown (.br/.gz) dans dist/
+    deps: [deps:sync]
+    cmds:
+      - node ./scripts/build_prod.mjs
+
+  serve:prod:
+    summary: Construire et servir le bundle de production dist/ localement (PORT={{.PORT}})
+    cmds:
+      - task: build:prod
+      - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
+
+  play:prod:
+    desc: Construire dist/ et ouvrir le jeu en local ISO prod
+    summary: Construit dist/, lance le serveur ISO prod (Docker PHP 8.3 + SQLite + Replays) et ouvre dans le navigateur.
+    cmds:
+      - task: build:prod
+      - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --docroot "dist" --open --fallback-static {{.CLI_ARGS}}
+
+  o2switch:dry-run:
+    desc: Simuler le déploiement statique vers o2switch
+    cmds:
+      - ./scripts/deploy_o2switch.sh dry-run
+
+  o2switch:deploy:
+    desc: Déployer atomiquement jeu + docs/ vers o2switch
+    cmds:
+      - task: check
+      - ./scripts/deploy_o2switch.sh deploy
+
+  o2switch:rollback:
+    desc: Basculer atomiquement o2switch vers la release précédente
+    cmds:
+      - ./scripts/deploy_o2switch.sh rollback
+
+  o2switch:status:
+    desc: Vérifier l'état du déploiement sur o2switch
+    cmds:
+      - ./scripts/deploy_o2switch.sh status
+
+  rpi4:sync-poller:
+    summary: Synchroniser atomiquement scripts/rpi4_deploy_poller.py sur le RPi4 (avec py_compile préalable sur le Python cible)
+    vars:
+      RPI4_HOST: '{{.RPI4_HOST | default "rpi4"}}'
+    cmds:
+      - task: lint:python
+      - scp scripts/rpi4_deploy_poller.py "{{.RPI4_HOST}}:~/iron-bastion-cd/deploy_poller.py.tmp"
+      - ssh "{{.RPI4_HOST}}" 'python3 -m py_compile ~/iron-bastion-cd/deploy_poller.py.tmp && chmod +x ~/iron-bastion-cd/deploy_poller.py.tmp && mv ~/iron-bastion-cd/deploy_poller.py.tmp ~/iron-bastion-cd/deploy_poller.py && python3 --version && sha256sum ~/iron-bastion-cd/deploy_poller.py'
+
+  rpi4:sync-poller:rust:
+    summary: Cross-compiler ib-poller (aarch64-unknown-linux-musl statique) et déployer atomiquement sur RPi4
+    vars:
+      RPI4_HOST: '{{.RPI4_HOST | default "rpi4"}}'
+      RUST_TARGET: '{{.RUST_TARGET | default "aarch64-unknown-linux-musl"}}'
+    cmds:
+      - task: tools:poller:build
+        vars:
+          TARGET: '{{.RUST_TARGET}}'
+      - scp "tools/target/{{.RUST_TARGET}}/release/ib-poller" "{{.RPI4_HOST}}:~/iron-bastion-cd/ib-poller.tmp"
+      - ssh "{{.RPI4_HOST}}" 'chmod +x ~/iron-bastion-cd/ib-poller.tmp && mv ~/iron-bastion-cd/ib-poller.tmp ~/iron-bastion-cd/ib-poller && ~/iron-bastion-cd/ib-poller --status-json >/dev/null && sha256sum ~/iron-bastion-cd/ib-poller'
+
+  version:
+    desc: Afficher version locale, commit Git et métadonnées (FORMAT=line|json)
+    vars:
+      FORMAT: '{{.FORMAT | default "line"}}'
+    cmds:
+      - node ./scripts/lib/build_version.mjs --env local --format "{{.FORMAT}}"
+
+  version:prod:
+    summary: Interroger version.json en production (O2SWITCH_URL) et comparer au HEAD local
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/lib/build_version.mjs --compare-prod
+
+  release:preview:
+    desc: Simuler le prochain bump SemVer et le CHANGELOG (TYPE=auto|patch|minor|major)
+    vars:
+      TYPE: '{{.TYPE | default "auto"}}'
+    cmds:
+      - node ./scripts/release.mjs --type "{{.TYPE}}" --dry-run
+
+  release:bump:
+    desc: Appliquer le bump SemVer, CHANGELOG et coherence-history (sans commit)
+    summary: Met à jour package.json, CHANGELOG.md et docs/public/data/coherence-history.bin pour une nouvelle release sans auto-commit (TYPE=auto|patch|minor|major).
+    vars:
+      TYPE: '{{.TYPE | default "auto"}}'
+    cmds:
+      - node ./scripts/release.mjs --type "{{.TYPE}}" --write
+      - task: coherence:history:build
+
+  telemetry:init-token:
+    summary: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh init-token {{.CLI_ARGS}}
+
+  telemetry:pull:
+    summary: Télécharger un snapshot cohérent (WAL backup) de la base SQLite télémétrie depuis o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh pull
+
+  telemetry:report:
+    summary: Télécharger la base télémétrie o2switch et afficher le rapport CLI par GPU/mobile et sessions
+    cmds:
+      - task: telemetry:pull
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  telemetry:report:local:
+    summary: Afficher le rapport télémétrie CLI à partir du snapshot local (.telemetry/telemetry.sqlite)
+    cmds:
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  telemetry:migrate:status:
+    summary: Afficher l'état des migrations SQLite télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate-status
+
+  telemetry:migrate:
+    summary: Appliquer les migrations SQLite télémétrie en attente sur o2switch (avec backup automatique)
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate
+
+  telemetry:serve:
+    summary: Lancer le dashboard télémétrie + jeu en local via Docker php:8.3-apache (live reload sur http://127.0.0.1:8088)
+    cmds:
+      - node ./scripts/serve_telemetry_local.mjs {{.CLI_ARGS}}
+
+  review:pack:
+    summary: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
+    cmds:
+      - ./scripts/pack_review.sh {{.CLI_ARGS}}
+
+  repo:pack:
+    summary: Pack entire repository core sources, documentation and scripts into an AI-friendly markdown bundle via repomix
+    aliases: [review:pack-all]
+    cmds:
+      - ./scripts/pack_repo.sh {{.CLI_ARGS}}
+
+  postmortem:
+    summary: Analyser l'efficacité agent de la dernière session AGY (ib-postmortem pur-Rust < 100 ms, fallback Node)
+    cmds:
+      - ./scripts/run_rust_or_fallback.sh ib-postmortem ib-postmortem node ./scripts/postmortem.mjs {{.CLI_ARGS}}
+
+  postmortem:history:
+    summary: Agréger les post-mortems multi-sessions Iron Bastion par domaine métier (ib-postmortem pur-Rust, fallback Node)
+    cmds:
+      - ./scripts/run_rust_or_fallback.sh ib-postmortem ib-postmortem node ./scripts/postmortem.mjs --history {{.CLI_ARGS}}
+
+  tools:build:
+    desc: Compiler les outils CLI Rust (workspace tools/) en release
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release {{.CLI_ARGS}}
+
+  tools:ao-baker:build:
+    summary: Compiler le baker AO pur-Rust ib-ao-baker en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-ao-baker
+
+  tools:poller:build:
+    summary: Compiler le poller RPi4 pur-Rust ib-poller (optionnel TARGET=aarch64-unknown-linux-musl)
+    vars:
+      TARGET: '{{.TARGET | default ""}}'
+    cmds:
+      - ./scripts/build_poller_rust.sh "{{.TARGET}}"
+
+  tools:postmortem:build:
+    summary: Compiler l'analyseur post-mortem pur-Rust ib-postmortem en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-postmortem
+
+  tools:soundbank:build:
+    summary: Compiler l'encodeur/render audio pur-Rust ib-soundbank en mode release optimisé
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release -p ib-soundbank
+
+  tools:soundbank:verify:
+    summary: Valider l'intégrité binaire et le décodage ADPCM de assets/audio/bgm-bank.ibsf.bin via ib-soundbank
+    cmds:
+      - cargo run --manifest-path tools/Cargo.toml --release -p ib-soundbank -- --verify assets/audio/bgm-bank.ibsf.bin {{.CLI_ARGS}}
+
+  tools:lint:
+    summary: Vérifier formatage (rustfmt) et lints stricts (clippy -D warnings, #![forbid(unsafe_code)]) du workspace Rust tools/
+    cmds:
+      - cargo fmt --manifest-path tools/Cargo.toml --all -- --check
+      - cargo clippy --manifest-path tools/Cargo.toml --all-targets -- -D warnings
+
+  tools:test:
+    summary: Exécuter tests unitaires, fuzzing/corruption et parité (ib-ibr2, ib-ao-baker, ib-poller, ib-postmortem, ib-soundbank) du workspace Rust tools/
+    cmds:
+      - cargo test --manifest-path tools/Cargo.toml {{.CLI_ARGS}}
+
+  tools:ibr2:check:
+    summary: Valider les 4 fixtures replays/*.ibr2 via le binaire pur-Rust ib-ibr2 (magic, version, CRC32, bornes, checkpoints 192 o)
+    cmds:
+      - cargo run --manifest-path tools/Cargo.toml --release -p ib-ibr2 -- --check replays/campaign.ibr2 replays/sector1.ibr2 replays/sector2.ibr2 replays/sector3.ibr2 {{.CLI_ARGS}}
+
+  tools:ibr2:bench:
+    summary: Benchmark A/B reproductible (warm, multi-itérations) Node inspect_ibr2.mjs vs Rust ib-ibr2 (wall-time med/p95 + RSS KB)
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release
+      - python3 ./scripts/bench_ibr2_ab.py {{.CLI_ARGS}}
+
+  tools:wave2:bench:
+    summary: Benchmark A/B reproductible Wave 2 (ib-poller, ib-postmortem, ib-soundbank vs Python/Node)
+    cmds:
+      - cargo build --manifest-path tools/Cargo.toml --release
+      - python3 ./scripts/bench_wave2_ab.py {{.CLI_ARGS}}

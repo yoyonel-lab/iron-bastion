@@ -146,6 +146,7 @@ const KEEP_PUBLIC_TASKS = new Set([
   'default',
   'play',
   'play:static',
+  'play:debug',
   'play:v2',
   'play:prod',
   'serve',
@@ -172,6 +173,7 @@ const KEEP_PUBLIC_TASKS = new Set([
   'coherence:diff',
   'audit:visibility:check',
   'audit:topology',
+  'bake:check',
   'replay:watch',
   'replay:check',
   'replay:inspect',
@@ -183,6 +185,7 @@ const KEEP_PUBLIC_TASKS = new Set([
   'blender:studio',
   'blender:workbench',
   'blender:check',
+  'blender:biome',
   'doc',
   'doc:build',
   'doc:check',
@@ -490,6 +493,60 @@ function findTaskHeaders(lines) {
   return { headers, tasksEndIdx };
 }
 
+function parseIncludeLine(line) {
+  const mapped = line.match(/^\s+taskfile:\s*(.+)$/);
+  if (mapped) return normalizeSlashes(unquoteYaml(mapped[1]).replace(/^\.\//, ''));
+  const shortForm = line.match(/^ {2}[a-zA-Z0-9:_-]+:\s*(\S.+\.ya?ml['"]?)\s*$/);
+  if (shortForm) return normalizeSlashes(unquoteYaml(shortForm[1]).replace(/^\.\//, ''));
+  return null;
+}
+
+/**
+ * Extract included taskfile paths from a root Taskfile.yml string.
+ * @param {string} yamlText
+ */
+export function parseTaskfileIncludes(yamlText) {
+  const includes = new Set();
+  let inIncludes = false;
+  for (const l of yamlText.split(/\r?\n/)) {
+    if (!inIncludes) {
+      if (/^includes:\s*$/.test(l)) inIncludes = true;
+      continue;
+    }
+    if (/^\S/.test(l) && !l.startsWith('#')) break;
+    const target = parseIncludeLine(l);
+    if (target) includes.add(target);
+  }
+  return [...includes];
+}
+
+function loadTaskfileBundle(rootDir) {
+  const rootPath = path.join(rootDir, 'Taskfile.yml');
+  const rootText = fs.readFileSync(rootPath, 'utf8');
+  const rootParsed = parseTaskfileSource(rootText);
+  const includes = parseTaskfileIncludes(rootText);
+  const tasks = rootParsed.tasks.map((t) => ({ ...t, sourceFile: 'Taskfile.yml' }));
+  const aliasToTask = { ...rootParsed.aliasToTask };
+  const loadedModules = [];
+
+  for (const rel of includes) {
+    const abs = path.join(rootDir, rel);
+    if (!fs.existsSync(abs)) continue;
+    const modParsed = parseTaskfileSource(fs.readFileSync(abs, 'utf8'));
+    loadedModules.push(rel);
+    for (const t of modParsed.tasks) tasks.push({ ...t, sourceFile: rel });
+    Object.assign(aliasToTask, modParsed.aliasToTask);
+  }
+
+  return {
+    tasks,
+    aliasToTask,
+    rootTaskfileLines: rootParsed.totalLines,
+    moduleFilesCount: loadedModules.length,
+    definitionFiles: new Set(['Taskfile.yml', ...loadedModules]),
+  };
+}
+
 /**
  * Parse a Taskfile.yml source string into structured task metadata.
  * @param {string} yamlText
@@ -611,15 +668,21 @@ function scanSingleFileRefs(content, bucket, rel, taskSet, aliasToTask, refs) {
  * @param {string} rootDir
  * @param {string[]} taskNames
  * @param {Record<string, string>} [aliasToTask]
+ * @param {Set<string>} [definitionFiles]
  */
-export function scanRepoTaskReferences(rootDir, taskNames, aliasToTask = {}) {
+export function scanRepoTaskReferences(
+  rootDir,
+  taskNames,
+  aliasToTask = {},
+  definitionFiles = new Set(['Taskfile.yml'])
+) {
   const taskSet = new Set(taskNames);
   const refs = {};
   for (const name of taskNames) refs[name] = emptyRefEntry();
   const ciByFile = {};
 
   for (const rel of walkFiles(rootDir)) {
-    if (rel === 'Taskfile.yml') continue;
+    if (definitionFiles.has(rel)) continue;
     const content = readTextFileSafe(path.join(rootDir, rel));
     if (content === null) continue;
     const bucket = bucketForFile(rel);
@@ -931,6 +994,10 @@ function renderActionTable(summary) {
     `| Tâches parsées | ${summary.totalTasks} |`,
     `| Tâches runtime \`task --list-all\` | ${summary.runtimeTasks ?? 'N/A'} |`,
     `| Parité parse ↔ runtime | ${summary.parseRuntimeMatch ? 'OK' : 'DIFF'} |`,
+    `| Lignes \`Taskfile.yml\` racine | ${summary.rootTaskfileLines ?? 'N/A'} |`,
+    `| Modules \`taskfiles/*.yml\` | ${summary.moduleFilesCount ?? 0} |`,
+    `| Tâches publiques (\`task --list\`) | ${summary.publicListCount ?? 'N/A'} |`,
+    `| Tâches masquées appelables (\`summary:\`) | ${summary.hiddenCallableCount ?? 'N/A'} |`,
     `| \`keep-public\` (cible racine) | ${summary.actions['keep-public']} |`,
     `| \`group-param\` | ${summary.actions['group-param']} |`,
     `| \`mark-internal\` | ${summary.actions['mark-internal']} |`,
@@ -938,6 +1005,7 @@ function renderActionTable(summary) {
     `| \`remove\` | ${summary.actions.remove} |`,
     `| Cibles CI (\`.github/workflows/\`) | ${summary.ciTargetsCount} |`,
     `| Blocs shell multilignes | ${summary.multilineBlocksCount} |`,
+    `| Appels shell récursifs \`task ...\` | ${summary.shellRecursiveCount ?? 0} |`,
     `| Scripts non référencés dans Taskfile | ${summary.unreferencedScriptsCount} |`,
     `| Tâches documentées (\`commandes-taskfile.md\`) | ${summary.documentedCount} |`,
     `| Tâches non documentées | ${summary.undocumentedCount} |`,
@@ -1097,8 +1165,8 @@ function getRuntimeTaskNames(cwd) {
   }
 }
 
-function loadGitHistory(cwd, taskNames) {
-  const raw = execFileSync('git', ['log', '--format====COMMIT %H %cs===', '-p', '--', 'Taskfile.yml'], {
+function loadGitHistory(cwd, taskNames, definitionFiles = ['Taskfile.yml']) {
+  const raw = execFileSync('git', ['log', '--format====COMMIT %H %cs===', '-p', '--', ...definitionFiles], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
@@ -1126,12 +1194,11 @@ function buildInternalCallersMap(tasks, aliasToTask) {
  * @param {{ withGit?: boolean, withDry?: boolean }} [options]
  */
 export async function buildAuditReport(rootDir, options = {}) {
-  const taskfilePath = path.join(rootDir, 'Taskfile.yml');
-  const parsed = parseTaskfileSource(fs.readFileSync(taskfilePath, 'utf8'));
+  const parsed = loadTaskfileBundle(rootDir);
   const taskNames = parsed.tasks.map((t) => t.name);
   const runtimeNames = getRuntimeTaskNames(rootDir);
-  const scan = scanRepoTaskReferences(rootDir, taskNames, parsed.aliasToTask);
-  const history = options.withGit ? loadGitHistory(rootDir, taskNames) : {};
+  const scan = scanRepoTaskReferences(rootDir, taskNames, parsed.aliasToTask, parsed.definitionFiles);
+  const history = options.withGit ? loadGitHistory(rootDir, taskNames, [...parsed.definitionFiles]) : {};
   const dryChecks = options.withDry ? await runDryChecks(parsed.tasks, rootDir) : null;
   const callersMap = buildInternalCallersMap(parsed.tasks, parsed.aliasToTask);
 
@@ -1167,6 +1234,9 @@ export async function buildAuditReport(rootDir, options = {}) {
     .map((t) => ({ task: t.name, refs: t.refs.ci, files: t.refs.ciFiles }))
     .sort((a, b) => b.refs - a.refs || a.task.localeCompare(b.task));
   const multilineTasks = enrichedTasks.filter((t) => t.hasMultilineBlock);
+  const publicListCount = parsed.tasks.filter((t) => t.descLen > 0 && !t.isInternal).length;
+  const hiddenCallableCount = parsed.tasks.filter((t) => t.descLen === 0 && !t.isInternal).length;
+  const shellRecursiveCount = parsed.tasks.reduce((acc, t) => acc + t.shellTaskCalls.length, 0);
 
   const runtimeTasks = runtimeNames ? runtimeNames.length : null;
   return {
@@ -1174,9 +1244,14 @@ export async function buildAuditReport(rootDir, options = {}) {
       totalTasks: parsed.tasks.length,
       runtimeTasks,
       parseRuntimeMatch: runtimeTasks === null ? null : runtimeTasks === parsed.tasks.length,
+      rootTaskfileLines: parsed.rootTaskfileLines,
+      moduleFilesCount: parsed.moduleFilesCount,
+      publicListCount,
+      hiddenCallableCount,
       actions,
       ciTargetsCount: ciTargets.length,
       multilineBlocksCount: multilineTasks.length,
+      shellRecursiveCount,
       unreferencedScriptsCount: unreferencedScripts.length,
       documentedCount: scan.docParity.documented.length,
       undocumentedCount: scan.docParity.undocumentedTasks.length,

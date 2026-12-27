@@ -1,0 +1,187 @@
+version: '3'
+
+tasks:
+  blender:bridge:
+    summary: Lancer le serveur local Studio Live-Sync WebSocket (ws://127.0.0.1:4174, cache .cache/studio/)
+    cmds:
+      - node ./scripts/studio_bridge.mjs {{.CLI_ARGS}}
+
+  blender:check:
+    desc: Valider le contrat Studio (tests Node + Blender headless + smoke)
+    summary: Exécute les 9 suites Node Studio, les checks biomes/VFX, test_addon_suite.py contre un bridge réel et le smoke studio_launch.sh.
+    cmds:
+      - ./scripts/blender/check_studio.sh
+
+  blender:install-ext:
+    summary: Construire et installer l'extension Iron Bastion Studio dans Blender 5.3.0 (Flatpak ou natif)
+    cmds:
+      - ./scripts/blender/pipeline.sh install-ext
+
+  blender:studio:
+    desc: Démarrer le Studio complet (HTTP dev + Bridge WS + Blender 5.3.0)
+    cmds:
+      - bash ./scripts/studio_launch.sh studio {{.CLI_ARGS}}
+
+  blender:workbench:
+    desc: Lancer le Studio Workbench 1-clic (dev + bridge + /?studio=1&workbench=1)
+    cmds:
+      - bash ./scripts/studio_launch.sh workbench
+
+  blender:textures:sync:
+    summary: Décoder les packs IBTX procéduraux et générer .cache/studio/textures/manifest.json (liens PBR/AO externes, 0 B packé)
+    cmds:
+      - node ./scripts/export_studio_textures.mjs {{.CLI_ARGS}}
+
+  blender:seed:all:
+    summary: Générer les 31 .blend compressés + catalogue Asset Browser (Player, 9 ennemis, 3 boss, 18 décors S1–S3)
+    cmds:
+      - task: blender:textures:sync
+      - node ./scripts/export_procedural_to_glb.mjs --all
+      - SKIP_PREP=1 ./scripts/blender/pipeline.sh seed-all
+
+  blender:export:all:
+    summary: Valider et ré-exporter en batch les 31 .blend vers .cache/studio/live/*.glb via Blender 5.3.0 headless
+    cmds:
+      - ./scripts/blender/pipeline.sh export-all
+
+  blender:compile:meshes:
+    summary: Compiler et valider en batch les .glb Studio (parité runtime, OBB, Rust ib-ao-baker strict, topologie, VRAM, budgets)
+    cmds:
+      - node ./scripts/compile_studio_meshes.mjs {{.CLI_ARGS}}
+
+  blender:phase1:verify:
+    summary: Porte de validation complète Phase 1 (#227 — seed 31 .blend + export batch + compile + blender:check)
+    cmds:
+      - task: blender:seed:all
+      - task: blender:export:all
+      - task: blender:compile:meshes
+      - task: blender:check
+
+  blender:levels:compile:
+    summary: Valider les JSON-First niveaux (assets/studio/levels/*.json) et compiler src/core/levelsBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_levels.mjs {{.CLI_ARGS}}
+
+  blender:levels:check:
+    summary: Vérifier en CI la parité SHA-256 entre assets/studio/levels/*.json et src/core/levelsBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_levels.mjs --check
+
+  blender:bake:levels:
+    summary: Pipeline complet de bake niveau Phase 2 (#228 — validation JSON + compile builtin + audit:visibility + st4d:sync + replay:check)
+    cmds:
+      - task: blender:levels:compile
+      - task: audit:visibility:check
+      - task: st4d:sync
+      - task: replay:check
+
+  blender:audit:multiview:
+    summary: Générer le rapport d'audit formel 4 vues (3/4, Front XZ, Side YZ, Top XY) des 31 .blend + comparatif Arwing vs WebGL2
+    cmds:
+      - node ./scripts/audit_studio_31_entities_views.mjs {{.CLI_ARGS}}
+
+  blender:phase15:e2e:
+    summary: Exécuter la preuve Split-Screen E2E Phase 1.5 (Blender 5.3.0 Material Preview + PBR/Livery/OBB | Iron Bastion WebGL2 Vulkan)
+    cmds:
+      - node ./scripts/verify_studio_phase15_e2e.mjs {{.CLI_ARGS}}
+
+  blender:phase16:e2e:
+    summary: Exécuter la preuve Split-Screen E2E Phase 1.6 (Workbench WebGL2 31 entités | Blender 5.3.0 GUI — Switch 1-clic, Auto-Connect & Ctrl+S Auto-Push)
+    cmds:
+      - node ./scripts/verify_studio_phase16_e2e.mjs {{.CLI_ARGS}}
+
+  blender:phase2:e2e:
+    summary: Exécuter la preuve Split-Screen E2E Phase 2 (Blender 5.3.0 GUI | Iron Bastion WebGL2 Vulkan — Lots 2B & 2C, S4+ jouable, PNG + MP4 ffprobe)
+    cmds:
+      - node ./scripts/verify_studio_phase2_e2e.mjs {{.CLI_ARGS}}
+
+  blender:biomes:compile:
+    summary: Valider les JSON-First biomes (assets/studio/biomes/*.json) et compiler src/core/biomesBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_biomes.mjs {{.CLI_ARGS}}
+
+  blender:biomes:check:
+    summary: Vérifier en CI la parité SHA-256 entre assets/studio/biomes/*.json et src/core/biomesBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_biomes.mjs --check
+
+  blender:biomes:bake:
+    summary: Baker 360° panoramas WebP (backdrop & cloudSky) depuis Blender 5.3.0 + chaînage GI (bake_gi_assets.mjs)
+    cmds:
+      - node ./scripts/bake_studio_biomes.mjs {{.CLI_ARGS}}
+
+  blender:biome:
+    desc: Ouvrir un biome dans Blender 5.3.0 (SECTOR=s1|s2|s3|view)
+    summary: Dispatche S1 Ocean, S2 Red Canyon, S3 Guiana Amazon ou BIOME=ocean|canyon|amazon en mode view (0 clic, caméra Labo 60°).
+    vars:
+      SECTOR: '{{.SECTOR | default "s1"}}'
+      BIOME: '{{.BIOME | default "ocean"}}'
+    env:
+      SECTOR: '{{.SECTOR}}'
+      BIOME: '{{.BIOME}}'
+    cmds:
+      - ./scripts/blender/pipeline.sh launch-biome {{.CLI_ARGS}}
+
+  blender:biomes:view:
+    summary: Ouvrir directement un biome S1/S2/S3 (80% ISO, 0 clic, caméra Labo 60°, imposteurs S3) dans Blender 5.3.0 (BIOME=ocean|canyon|amazon)
+    vars:
+      BIOME: '{{.BIOME | default "ocean"}}'
+    cmds:
+      - BIOME="{{.BIOME}}" bash ./scripts/studio_launch.sh biome {{.CLI_ARGS}}
+
+  blender:biome:s1:
+    summary: Ouvrir S1 Ocean (80% ISO, 0 clic) directement dans Blender 5.3.0
+    cmds:
+      - BIOME=ocean bash ./scripts/studio_launch.sh biome {{.CLI_ARGS}}
+
+  blender:biome:s2:
+    summary: Ouvrir S2 Red Canyon (80% ISO, 0 clic) directement dans Blender 5.3.0
+    cmds:
+      - BIOME=canyon bash ./scripts/studio_launch.sh biome {{.CLI_ARGS}}
+
+  blender:biome:s3:
+    summary: Ouvrir S3 Guiana Amazon (80% ISO + imposteurs forêt/gorge, 0 clic) directement dans Blender 5.3.0
+    cmds:
+      - BIOME=amazon bash ./scripts/studio_launch.sh biome {{.CLI_ARGS}}
+
+  blender:biome:render:
+    summary: Rendre S1/S2/S3 en Cycles Path-Traced GI HQ headless (OpenImageDenoise, transparent=32, BIOME=amazon, SAMPLES=64, RES_X=1280, RES_Y=720)
+    vars:
+      BIOME: '{{.BIOME | default "amazon"}}'
+      SAMPLES: '{{.SAMPLES | default "64"}}'
+      RES_X: '{{.RES_X | default "1280"}}'
+      RES_Y: '{{.RES_Y | default "720"}}'
+      OUT: '{{.OUT | default ""}}'
+    env:
+      BIOME: '{{.BIOME}}'
+      SAMPLES: '{{.SAMPLES}}'
+      RES_X: '{{.RES_X}}'
+      RES_Y: '{{.RES_Y}}'
+      OUT: '{{.OUT}}'
+    cmds:
+      - ./scripts/blender/pipeline.sh render-biome {{.CLI_ARGS}}
+
+  blender:phase3:e2e:
+    summary: Exécuter la preuve Split-Screen E2E Phase 3 S1–S3 (Blender 5.3.0 Biome Studio | Iron Bastion WebGL2 Vulkan — S1/S2/S3, Sun+Shadows, PBR, Terres+Eaux LUT, Labo Controls, Reset, PNG + MP4 ffprobe)
+    cmds:
+      - node ./scripts/verify_studio_phase3_e2e.mjs {{.CLI_ARGS}}
+
+  blender:vfx:compile:
+    summary: Valider les JSON-First VFX & Post-FX (assets/studio/vfx/*.json) et compiler src/core/vfxBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_vfx.mjs {{.CLI_ARGS}}
+
+  blender:vfx:check:
+    summary: Vérifier en CI la parité SHA-256 entre assets/studio/vfx/*.json et src/core/vfxBuiltin.js
+    cmds:
+      - node ./scripts/compile_studio_vfx.mjs --check
+
+  blender:fx:studio:
+    summary: Ouvrir Blender 5.3.0 directement sur le panneau FX & Post-FX Studio avec pont Live-Sync + jeu WebGL2 (1 clic)
+    cmds:
+      - bash ./scripts/studio_launch.sh fx {{.CLI_ARGS}}
+
+  blender:phase5:e2e:
+    summary: Exécuter la preuve Split-Screen E2E Phase 5 (#231 — Blender 5.3.0 FX & Post-FX Studio | Iron Bastion WebGL2 Vulkan — sliders HDR/AgX/Kawase/Grading, FXAA Split-View, 5 triggers Sandbox 0.25x/1.0x, Save JSON, Reset, PNG + MP4 ffprobe)
+    cmds:
+      - node ./scripts/verify_studio_phase5_e2e.mjs {{.CLI_ARGS}}

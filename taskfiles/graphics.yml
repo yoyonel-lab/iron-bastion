@@ -1,0 +1,148 @@
+version: '3'
+
+tasks:
+  bake:check:
+    desc: Vérifier en CI la parité des 6 assets bakés/contrats
+    summary: Enchaîne hitboxes:check, boot:preload:check, gi:bake:check, ao:bake:check, tex:bake:check et bake:water-shadows:check.
+    cmds:
+      - task: hitboxes:check
+      - task: boot:preload:check
+      - task: gi:bake:check
+      - task: ao:bake:check
+      - task: tex:bake:check
+      - task: bake:water-shadows:check
+
+  boot:preload:sync:
+    summary: Synchroniser automatiquement les balises <link rel="modulepreload"> de index.html depuis le graphe statique de src/main.js
+    cmds:
+      - node ./scripts/sync_modulepreload.mjs
+
+  boot:preload:check:
+    summary: Vérifier en CI la parité zéro-dérive des <link rel="modulepreload"> de index.html
+    cmds:
+      - node ./scripts/sync_modulepreload.mjs --check
+
+  boot:budget:
+    summary: Vérifier en CI les budgets boot (modulepreload, 0 import lourd/lazy au boot, fonts non-bloquantes, tailles chunks dist/manifest.json)
+    cmds:
+      - node ./scripts/check_boot_budgets.mjs {{.CLI_ARGS}}
+
+  st4d:extract:
+    summary: Extraire le manifeste dynamique ST4D (probes + scans src/) vers docs/data/st4d.constants.json
+    cmds:
+      - node ./scripts/st4d/extract_constants.mjs
+
+  st4d:replay:
+    summary: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.bin
+    cmds:
+      - node ./scripts/st4d/headless_replay.mjs
+
+  hitboxes:sync:
+    summary: Recalculer automatiquement les multi-OBB (Arwing 14 OBB + 10 ennemis + 12 décors + 3 boss) depuis la géométrie 3D réelle
+    cmds:
+      - node scripts/sync_hitboxes.mjs
+
+  hitboxes:check:
+    summary: Vérifier en CI la parité zéro-dérive entre les meshes 3D et les multi-OBB SSOT (entityHitboxes.js)
+    cmds:
+      - node scripts/sync_hitboxes.mjs --check
+
+  st4d:sync:
+    summary: Régénérer manifeste et télémétrie ST4D (extract + replay) depuis src/
+    cmds:
+      - task: st4d:extract
+      - task: st4d:replay
+
+  gi:bench:placement:
+    summary: Évaluer et optimiser le placement des sondes GI 5x4x32 dans Ω (SMAPE YCoCg, LeakP, Backface, Pop95)
+    cmds:
+      - node ./scripts/bench_gi_placement.mjs {{.CLI_ARGS}}
+
+  gi:bench:bvh:
+    summary: Auditer les pénétrations sous-pièces fines & baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT)
+    cmds:
+      - node ./scripts/bench_gi_bvh.mjs {{.CLI_ARGS}}
+
+  gi:bake:
+    summary: Pré-baker offline le binaire GI IBGI v1 (S1/S2/S3 1B+2B + uGiSliceLut + ancres) vers assets/gi/sectors.gi.bin
+    cmds:
+      - node ./scripts/bake_gi_assets.mjs {{.CLI_ARGS}}
+
+  gi:bake:check:
+    summary: Vérifier en CI la fraîcheur et parité hash SSOT de assets/gi/sectors.gi.bin (0 dérive géométrie)
+    cmds:
+      - node ./scripts/bake_gi_assets.mjs --check
+
+  ao:bake:
+    summary: Pré-baker offline les atlas d'AO raytracés BVH par pixel (R8 WebP lossless pur-Rust ib-ao-baker) vers assets/ao/
+    deps: [tools:ao-baker:build]
+    cmds:
+      - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-4G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/bake_ao_atlases.mjs {{.CLI_ARGS}}
+
+  ao:bake:check:
+    summary: Vérifier en CI la fraîcheur et parité hash géométrie des atlas AO dans assets/ao/ (0 dérive)
+    cmds:
+      - node ./scripts/bake_ao_atlases.mjs --check
+
+  tex:bake:
+    summary: Pré-baker offline les textures procédurales hybrides (256²/128² WebP) vers assets/textures/proc/
+    cmds:
+      - node ./scripts/bake_procedural_textures.mjs
+
+  tex:bake:check:
+    summary: Vérifier en CI la fraîcheur SHA-256 et parité source des textures procédurales pré-bakées
+    cmds:
+      - node ./scripts/bake_procedural_textures.mjs --check
+
+  bake:water-shadows:
+    summary: Pré-baker offline les maps R8 (1024x2048 WebP) d'ombres douces eau BVH multi-thread (P1+P2 S1/S2/S3) vers assets/shadows/
+    cmds:
+      - node ./scripts/bake_water_shadows.mjs {{.CLI_ARGS}}
+
+  bake:water-shadows:check:
+    summary: Vérifier en CI la fraîcheur et parité hash des maps d'ombres douces eau R8 dans assets/shadows/
+    cmds:
+      - node ./scripts/bake_water_shadows.mjs --check
+
+  textures:bake:
+    summary: Télécharger les sources CC0 Poly Haven (assets-src/textures/, fallback GitHub Release assets-src-v1) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
+    cmds:
+      - python3 ./scripts/bake_pbr_textures.py {{.CLI_ARGS}}
+
+  textures:bake:foliage:
+    summary: Générer l'atlas RGBA botanique S3 (1024² + 512² -lite) pour les cartes feuillage alpha-cutout 3D
+    cmds:
+      - python3 ./scripts/bake_foliage_atlas.py
+
+  parallax:bake:
+    summary: Générer les atlas RGBA 2.5D double parallaxe photoréalistes (1024² + 512² -lite) depuis assets-src/parallax/
+    cmds:
+      - python3 ./scripts/bake_parallax_curtains.py
+
+  waterfall:bake:
+    summary: Générer les assets lazy S3 cascade VFX RGBA (512²/256² -lite, ALPHA_FLOOR=36) & gorge tépuys 2.5D (1024x576/512x288 -lite) depuis assets-src/parallax/
+    cmds:
+      - python3 ./scripts/bake_waterfall_assets.py {{.CLI_ARGS}}
+
+  textures:manifest:
+    summary: Régénérer de façon déterministe le manifeste SSOT assets/textures/pbr-manifest.json depuis TEXTURE_SETS et les WebP sur disque (hors-ligne)
+    cmds:
+      - python3 ./scripts/bake_pbr_textures.py --manifest-only
+
+  textures:src:mirror:
+    summary: Archiver assets-src/textures/*/ en .tar.zst + SHA-256 et publier sur la GitHub Release assets-src-v1 (0 octet dans Git)
+    cmds:
+      - ./scripts/mirror_textures_src.sh
+
+  clouds:build:
+    summary: Régénérer (pré-calcul build-time) les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis assets-src/clouds/ vers assets/clouds/ (requis Python 3 + Pillow + cwebp)
+    vars:
+      INPUTS_DIR: '{{.INPUTS_DIR | default "assets-src/clouds"}}'
+      CLOUDS_OUT_DIR: '{{.CLOUDS_OUT_DIR | default "assets/clouds"}}'
+    preconditions:
+      - sh: test -d "{{.INPUTS_DIR}}"
+        msg: 'Dossier sources introuvable ({{.INPUTS_DIR}}) : fournir 6 photos cumulus dans assets-src/clouds/ ou via INPUTS_DIR=...'
+      - sh: command -v cwebp >/dev/null 2>&1
+        msg: 'cwebp introuvable (installer libwebp / webp)'
+    cmds:
+      - python3 ./scripts/build_cloud_pano.py --inputs-dir "{{.INPUTS_DIR}}" --out-dir "{{.CLOUDS_OUT_DIR}}"

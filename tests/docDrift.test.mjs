@@ -141,14 +141,27 @@ test('Doc-Drift Lock: every src/scripts/replays/benchmarks ref and relative link
 });
 
 test('Doc-Drift Lock: every documented task in commandes-taskfile.md exists in Taskfile.yml', () => {
-  const declared = extractTaskNamesFromTaskfile(fs.readFileSync('Taskfile.yml', 'utf8'));
+  const sources = [fs.readFileSync('Taskfile.yml', 'utf8')];
+  if (fs.existsSync('taskfiles')) {
+    for (const file of fs.readdirSync('taskfiles').filter((f) => f.endsWith('.yml'))) {
+      sources.push(fs.readFileSync(path.join('taskfiles', file), 'utf8'));
+    }
+  }
+  const declared = new Set();
+  for (const src of sources) {
+    for (const name of extractTaskNamesFromTaskfile(src)) declared.add(name);
+  }
   const md = fs.readFileSync('docs/reference/commandes-taskfile.md', 'utf8');
   const unknown = [];
   for (const m of md.matchAll(/`task ([a-z][a-z0-9:_-]*)`/gi)) {
     const name = m[1];
     if (!declared.has(name)) unknown.push(name);
   }
-  assert.deepEqual(unknown, [], `Documented tasks missing from Taskfile.yml: ${unknown.join(', ')}`);
+  assert.deepEqual(
+    unknown,
+    [],
+    `Documented tasks missing from Taskfile.yml / taskfiles/*.yml: ${unknown.join(', ')}`
+  );
 });
 
 function parseKsyEnumBlock(ksyText, enumName) {
