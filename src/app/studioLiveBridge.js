@@ -16,7 +16,8 @@ import {
   validateStudioMeshReloadUrl,
   validateStudioMessage,
 } from '../core/studioContracts.js';
-import { validateLevelPatchPayload } from '../core/levelSchema.js';
+import { validateLevelDefinition, validateLevelPatchPayload } from '../core/levelSchema.js';
+import { hotRebuildV2RailRuntime } from '../gameplay/studioV2RailHotRebuild.js';
 import { applyBiomePatchToRegistry, validateBiomePatchPayload } from '../core/studioBiomePatch.js';
 import { resetBiomeRegistry } from '../core/biomeRegistry.js';
 import {
@@ -263,6 +264,8 @@ export function createStudioLiveBridge({
     txCount: 0,
     lastRttMs: null,
     lastMsgType: null,
+    lastLevelApplyMs: null,
+    lastLevelPatchApplyMs: null,
   };
 
   let ws = null;
@@ -351,8 +354,33 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const hotRebuildV2Rail = (lid, opts = undefined) => {
+    if (typeof api?.hotRebuildV2Rail === 'function') return api.hotRebuildV2Rail(lid, opts);
+    if (!api?.state || api.state.level !== lid) return false;
+    const hadV2 = Boolean(api.state.v2Rail);
+    const active = hotRebuildV2RailRuntime(api.state, api.kin, api.getLevel?.(lid), opts);
+    api.syncLiveV2Scene?.(lid, hadV2);
+    return active;
+  };
+
+  const teleportToS = (targetS) => {
+    if (!Number.isFinite(targetS)) return;
+    if (typeof api?.teleportToS === 'function') return void api.teleportToS(targetS);
+    const st = api?.state;
+    const lvlDef = st ? api?.getLevel?.(st.level) : null;
+    const spline = st?.v2Rail?.spline ?? lvlDef?.compiledCorridorSpline;
+    if (st && (st.v2Rail || (lvlDef?.schemaVersion === 2 && spline))) {
+      const s = Math.max(0, Math.min(spline.totalLength, targetS));
+      st.worldScrollZ = st.prevWorldScrollZ = s;
+      hotRebuildV2Rail(st.level, { resetProgress: true });
+      return;
+    }
+    api?.teleportToZ?.(-targetS);
+  };
+
   const applyLevelReplace = (p, msg) => {
-    const reg = api?.registerLevel?.(p.level);
+    const t0 = performance.now();
+    const reg = api?.registerLevel?.(p.level, validateLevelDefinition);
     if (reg && !reg.ok) {
       send(STUDIO_MSG_TYPE.ERROR, { code: 'level_register_failed', errors: reg.errors }, msg.id);
       return true;
@@ -361,14 +389,22 @@ export function createStudioLiveBridge({
     api?.hydrateSector?.(lid);
     api?.rebuildSectorScenery?.(lid);
     if (api?.state?.level !== lid) api?.enterSector?.(lid);
+    else hotRebuildV2Rail(lid);
+    api?.getLoopRef?.()?.requestPausedRender?.();
+    const applyMs = +(performance.now() - t0).toFixed(2);
+    stats.lastLevelApplyMs = applyMs;
+    stats.lastLevelPatchApplyMs = applyMs;
     send(
       STUDIO_MSG_TYPE.ACK,
       {
         action: 'replace',
         levelId: lid,
+        schemaVersion: p.level.schemaVersion ?? 1,
         props: p.level.scenery.props.length,
         waves: p.level.waves.length,
         curves: p.level.bezierCurves.length,
+        segments: p.level.segments?.length ?? 0,
+        applyMs,
       },
       msg.id
     );
@@ -424,6 +460,65 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const applyLevelTeleport = (p, msg) => {
+    const t0 = performance.now();
+    if (p.levelId && api?.state?.level !== p.levelId) api?.enterSector?.(p.levelId);
+    if (Number.isFinite(p.s)) teleportToS(p.s);
+    else if (api?.state?.v2Rail) teleportToS(Math.max(0, -p.z));
+    else api?.teleportToZ?.(p.z);
+    api?.getLoopRef?.()?.requestPausedRender?.();
+    const applyMs = +(performance.now() - t0).toFixed(2);
+    stats.lastLevelApplyMs = applyMs;
+    send(
+      STUDIO_MSG_TYPE.ACK,
+      {
+        action: 'teleport',
+        levelId: api?.state?.level ?? p.levelId,
+        ...(Number.isFinite(p.s) ? { s: p.s } : {}),
+        z: p.z,
+        applyMs,
+      },
+      msg.id
+    );
+    return true;
+  };
+
+  const applyLevelPartialPatch = (p, msg) => {
+    const t0 = performance.now();
+    const res = api?.patchLevel?.(p.levelId, p, validateLevelDefinition);
+    if (res && !res.ok) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'level_patch_failed', errors: res.errors }, msg.id);
+      return true;
+    }
+    if (p.props) api?.rebuildSectorScenery?.(p.levelId);
+    const hasTeleportS = Number.isFinite(p.teleportS);
+    const hasTeleportZ = Number.isFinite(p.teleportZ);
+    if ((hasTeleportS || hasTeleportZ) && api?.state?.level !== p.levelId) api?.enterSector?.(p.levelId);
+    if (hasTeleportS) teleportToS(p.teleportS);
+    else {
+      if (p.corridorSpline || p.segments || p.bossArena || p.props) hotRebuildV2Rail(p.levelId);
+      if (hasTeleportZ) {
+        if (api?.state?.v2Rail) teleportToS(Math.max(0, -p.teleportZ));
+        else api?.teleportToZ?.(p.teleportZ);
+      }
+    }
+    api?.getLoopRef?.()?.requestPausedRender?.();
+    const applyMs = +(performance.now() - t0).toFixed(2);
+    stats.lastLevelApplyMs = applyMs;
+    stats.lastLevelPatchApplyMs = applyMs;
+    send(
+      STUDIO_MSG_TYPE.ACK,
+      {
+        action: 'patch',
+        levelId: p.levelId,
+        schemaVersion: res?.level?.schemaVersion ?? 1,
+        applyMs,
+      },
+      msg.id
+    );
+    return true;
+  };
+
   const handleLevelPatch = (msg) => {
     const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
     const checked = trusted
@@ -434,22 +529,9 @@ export function createStudioLiveBridge({
       return true;
     }
     const p = checked.value;
-    if (p.action === 'teleport') {
-      if (p.levelId && api?.state?.level !== p.levelId) api?.enterSector?.(p.levelId);
-      api?.teleportToZ?.(p.z);
-      send(STUDIO_MSG_TYPE.ACK, { action: 'teleport', levelId: api?.state?.level ?? p.levelId, z: p.z }, msg.id);
-      return true;
-    }
+    if (p.action === 'teleport') return applyLevelTeleport(p, msg);
     if (p.action === 'replace') return applyLevelReplace(p, msg);
-    const res = api?.patchLevel?.(p.levelId, p);
-    if (res && !res.ok) {
-      send(STUDIO_MSG_TYPE.ERROR, { code: 'level_patch_failed', errors: res.errors }, msg.id);
-      return true;
-    }
-    if (p.props) api?.rebuildSectorScenery?.(p.levelId);
-    if (Number.isFinite(p.teleportZ)) api?.teleportToZ?.(p.teleportZ);
-    send(STUDIO_MSG_TYPE.ACK, { action: 'patch', levelId: p.levelId }, msg.id);
-    return true;
+    return applyLevelPartialPatch(p, msg);
   };
 
   const applyBiomeDisplayOpts = (display) => {
@@ -697,6 +779,8 @@ export function createStudioLiveBridge({
     ping: (seq = 1) => send(STUDIO_MSG_TYPE.PING, { seq, sentAt: Date.now() }),
     getStats: () => ({ ...stats }),
     getFxState: () => fxSandbox.getState(),
+    hotRebuildV2Rail,
+    teleportToS,
     handleMessage,
     dispose() {
       closed = true;

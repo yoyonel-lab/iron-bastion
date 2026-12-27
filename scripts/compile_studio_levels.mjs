@@ -17,10 +17,54 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LEVELS_DIR = path.join(ROOT, 'assets/studio/levels');
 const OUT_PATH = path.join(ROOT, 'src/core/levelsBuiltin.js');
 
+/**
+ * Resolves a level filename inside `levelsDir`, rejecting traversal, non-regular files, and symlinks.
+ * @param {string} levelsDir
+ * @param {unknown} rawFile
+ * @returns {string}
+ */
+export function resolveConfinedLevelFile(levelsDir, rawFile) {
+  if (typeof rawFile !== 'string' || !/^[a-z0-9][a-z0-9_.-]*\.json$/.test(rawFile) || rawFile.includes('..')) {
+    throw new Error(`Unsafe level filename: ${rawFile}`);
+  }
+  const filePath = path.join(levelsDir, rawFile);
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch {
+    throw new Error(`Missing level JSON: ${rawFile}`);
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(`Refusing non-regular or symlinked level file: ${rawFile}`);
+  }
+  const realDir = fs.realpathSync(levelsDir);
+  const realFile = fs.realpathSync(filePath);
+  if (!realFile.startsWith(realDir + path.sep)) {
+    throw new Error(`Level file escapes levels directory: ${rawFile}`);
+  }
+  return realFile;
+}
+
+function readConfinedJsonText(levelsDir, rawFile) {
+  const filePath = resolveConfinedLevelFile(levelsDir, rawFile);
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular level file: ${rawFile}`);
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function loadAndValidateStudioLevels(levelsDir = LEVELS_DIR) {
-  const indexPath = path.join(levelsDir, 'index.json');
-  if (!fs.existsSync(indexPath)) throw new Error(`Missing levels index: ${indexPath}`);
-  const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+  let idxRaw;
+  try {
+    idxRaw = readConfinedJsonText(levelsDir, 'index.json');
+  } catch (err) {
+    throw new Error(`Missing or unsafe levels index: ${err?.message || err}`, { cause: err });
+  }
+  const idx = JSON.parse(idxRaw);
   const entries = Array.isArray(idx.levels) ? idx.levels : [];
   if (entries.length < 3) throw new Error(`index.json must declare at least 3 levels, found ${entries.length}`);
 
@@ -28,23 +72,25 @@ export function loadAndValidateStudioLevels(levelsDir = LEVELS_DIR) {
   const levels = [];
   const allValidated = [];
   const hashes = {};
+  let v1Count = 0;
+  let v2Count = 0;
   for (const ent of entries) {
-    const filePath = path.join(levelsDir, ent.file);
-    if (!fs.existsSync(filePath)) throw new Error(`Missing level JSON: ${ent.file}`);
-    const rawText = fs.readFileSync(filePath, 'utf8');
+    const rawText = readConfinedJsonText(levelsDir, ent.file);
     const parsed = JSON.parse(rawText);
     const res = validateLevelDefinition(parsed);
     if (!res.ok) throw new Error(`Invalid level ${ent.file}: ${res.errors.join('; ')}`);
     if (seenIds.has(res.value.id)) throw new Error(`Duplicate level id ${res.value.id} in ${ent.file}`);
     seenIds.add(res.value.id);
     allValidated.push(res.value);
+    if (res.value.schemaVersion === 2) v2Count += 1;
+    else v1Count += 1;
     if (ent.builtin !== false) {
       hashes[res.value.id] = crypto.createHash('sha256').update(rawText).digest('hex').slice(0, 16);
       levels.push(res.value);
     }
   }
   levels.sort((a, b) => a.id - b.id);
-  return { levels, allValidated, hashes };
+  return { levels, allValidated, hashes, v1Count, v2Count };
 }
 
 const PROP_KINDS = [
@@ -179,7 +225,8 @@ function packLevel(lvl, metaTable, metaIdx) {
     bezierCurves,
   } = lvl;
   const defY = corridor.plateauY || 0;
-  return {
+  const base = {
+    ...(lvl.schemaVersion === 2 ? { sv: 2 } : {}),
     id,
     key,
     name,
@@ -194,6 +241,19 @@ function packLevel(lvl, metaTable, metaIdx) {
     ...(entryComms ? { entryComms } : {}),
     ...(initialEncounter ? { initialEncounter } : {}),
     ...(bezierCurves.length ? { bezierCurves } : {}),
+  };
+  if (lvl.schemaVersion === 2) {
+    return {
+      ...base,
+      corridorSpline: lvl.corridorSpline,
+      segments: lvl.segments,
+      w: lvl.waves,
+      r: lvl.rings,
+      p: lvl.scenery.props,
+    };
+  }
+  return {
+    ...base,
     w: lvl.waves.map((w) =>
       w.comms
         ? [w.enemies.map(packEnemy), w.relativeToFloor ? 1 : 0, w.comms]
@@ -215,10 +275,33 @@ function packLevel(lvl, metaTable, metaIdx) {
 export function renderBuiltinLevelsModule({ levels, hashes }) {
   const metaTable = [];
   const metaIdx = new Map();
+  const hasV2 = levels.some((lvl) => lvl.schemaVersion === 2);
   const packed = levels.map((lvl) => packLevel(lvl, metaTable, metaIdx));
   const hashEntries = Object.entries(hashes)
     .map(([k, v]) => `  ${k}: '${v}',`)
     .join('\n');
+  const v2UnpackLines = hasV2
+    ? [
+        '  if (raw.sv === 2) {',
+        '    const { sv: _sv, w, r, p, plateauY, pacing, ...rest } = raw;',
+        '    const defY = plateauY || 0;',
+        '    return {',
+        '      schemaVersion: 2,',
+        '      campaignChain: false,',
+        '      waterfall: null,',
+        '      entryComms: null,',
+        '      initialEncounter: null,',
+        '      bezierCurves: [],',
+        '      ...rest,',
+        '      corridor: defY ? { ...DEF_CORR, plateauY: defY } : { ...DEF_CORR },',
+        '      pacing: pacing || { ...DEF_PAC, maxWaves: w.length, maxRings: r.length },',
+        '      waves: w,',
+        '      rings: r,',
+        '      scenery: { props: p },',
+        '    };',
+        '  }',
+      ]
+    : [];
   return [
     '// @ts-check',
     '/**',
@@ -273,6 +356,7 @@ export function renderBuiltinLevelsModule({ levels, hashes }) {
     '}',
     '',
     'function unpackLevel(raw) {',
+    ...v2UnpackLines,
     '  const { w, r, p, plateauY, pacing, ...rest } = raw;',
     '  const defY = plateauY || 0;',
     '  return {',

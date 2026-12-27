@@ -22,6 +22,7 @@ export const SEGMENT_KINDS = Object.freeze(['corridor', 'branch_split']);
 export { BISHOP_FRAME_MODE, MIN_BRANCH_TELEGRAPH_LEAD_S };
 export const TELEPORT_Z_MIN = -2500;
 export const TELEPORT_Z_MAX = 200;
+export const TELEPORT_S_MAX = 20000;
 export const LEVEL_LIMITS = Object.freeze({
   maxProps: 512,
   maxWaves: 64,
@@ -144,11 +145,31 @@ function validateBezierCurve(raw, idx, errors) {
   }
 }
 
+function validatePropBranchFields(p, pfx, errors) {
+  if (p.branchId !== undefined && !isValidBranchKey(p.branchId)) errors.push(`${pfx}.branchId`);
+  if (p.exclusiveBranch !== undefined && typeof p.exclusiveBranch !== 'boolean') {
+    errors.push(`${pfx}.exclusiveBranch`);
+  }
+  if (p.groundToWater !== undefined && typeof p.groundToWater !== 'boolean') {
+    errors.push(`${pfx}.groundToWater`);
+  }
+}
+
+function validatePropCoords(p, pfx, isV2, errors) {
+  const hasRail = isV2 && isFin(p.s) && p.s >= 0 && isFin(p.u);
+  if (p.s !== undefined && (!isFin(p.s) || p.s < 0)) errors.push(`${pfx}.s`);
+  if (p.u !== undefined && !isFin(p.u)) errors.push(`${pfx}.u`);
+  if (!hasRail && (!isFin(p.x) || !isFin(p.z))) errors.push(`${pfx}.xz`);
+  if (p.y !== undefined && !isFin(p.y)) errors.push(`${pfx}.y`);
+  if (p.v !== undefined && !isFin(p.v)) errors.push(`${pfx}.v`);
+}
+
 /**
  * Validates a scenery prop placement entry.
  * @param {unknown} raw
  * @param {number} idx
  * @param {string[]} errors
+ * @param {boolean} [isV2=false]
  */
 function validateProp(raw, idx, errors, isV2 = false) {
   const pfx = `scenery.props[${idx}]`;
@@ -157,12 +178,10 @@ function validateProp(raw, idx, errors, isV2 = false) {
   if (typeof p.kind !== 'string' || (!PROP_SET.has(p.kind) && !CUSTOM_PROP_KIND_RE.test(p.kind))) {
     errors.push(`${pfx}.kind`);
   }
-  const hasRail = isV2 && isFin(p.s) && isFin(p.u);
-  if (!hasRail && (!isFin(p.x) || !isFin(p.z))) errors.push(`${pfx}.xz`);
-  if (p.y !== undefined && !isFin(p.y)) errors.push(`${pfx}.y`);
-  if (p.v !== undefined && !isFin(p.v)) errors.push(`${pfx}.v`);
+  validatePropCoords(p, pfx, isV2, errors);
   if (p.scale !== undefined && (!isFin(p.scale) || p.scale <= 0 || p.scale > 20)) errors.push(`${pfx}.scale`);
   if (p.rotY !== undefined && !isFin(p.rotY)) errors.push(`${pfx}.rotY`);
+  validatePropBranchFields(p, pfx, errors);
 }
 
 /**
@@ -675,10 +694,15 @@ export function validateLevelDefinition(raw) {
 }
 
 const isValidTeleportZ = (z) => isFin(z) && z >= TELEPORT_Z_MIN && z <= TELEPORT_Z_MAX;
+const isValidTeleportS = (s) => isFin(s) && s >= 0 && s <= TELEPORT_S_MAX;
 
 function validateTeleportPatch(p) {
-  if (!isValidTeleportZ(p.z)) return { ok: false, value: null, error: 'invalid_teleport_z' };
   const levelId = Number.isInteger(p.levelId) && p.levelId >= 1 ? p.levelId : null;
+  if (p.s !== undefined) {
+    if (!isValidTeleportS(p.s)) return { ok: false, value: null, error: 'invalid_teleport_s' };
+    return { ok: true, value: { action: 'teleport', s: p.s, z: -p.s, levelId }, error: null };
+  }
+  if (!isValidTeleportZ(p.z)) return { ok: false, value: null, error: 'invalid_teleport_z' };
   return { ok: true, value: { action: 'teleport', z: p.z, levelId }, error: null };
 }
 
@@ -707,6 +731,47 @@ function collectPatchCurveIds(curves) {
   return ids;
 }
 
+function validatePatchProps(p, out) {
+  if (!Array.isArray(out.props)) return null;
+  const isV2Patch = Boolean(
+    p.corridorSpline ||
+    p.segments ||
+    p.schemaVersion === LEVEL_SCHEMA_VERSION_V2 ||
+    out.props.some((pr) => isObj(pr) && isFin(pr.s) && isFin(pr.u))
+  );
+  const errs = [];
+  for (let i = 0; i < out.props.length; i++) validateProp(out.props[i], i, errs, isV2Patch);
+  return errs.length ? `invalid_props:${errs[0]}` : null;
+}
+
+const BOSS_NUM_KEYS = ['anchorS', 'backdropCullS', 'backdropCullZ', 'clearHalfX', 'coreHp'];
+const BOSS_BOOL_KEYS = ['anchoredApproach', 'anchoredBoss', 'hasBackdrop'];
+const BOSS_STR_KEYS = ['introSpeaker', 'introMsg', 'defeatSpeaker', 'defeatMsg'];
+
+function sanitizePatchBossArena(ba) {
+  /** @type {Record<string, any>} */
+  const cleanBa = {};
+  for (const k of BOSS_NUM_KEYS) if (isFin(ba[k])) cleanBa[k] = ba[k];
+  for (const k of BOSS_BOOL_KEYS) if (ba[k] !== undefined) cleanBa[k] = Boolean(ba[k]);
+  for (const k of BOSS_STR_KEYS)
+    if (typeof ba[k] === 'string') cleanBa[k] = ba[k].slice(0, LEVEL_LIMITS.maxStringLen);
+  return cleanBa;
+}
+
+function validatePatchBossArena(p, out) {
+  if (!isObj(p.bossArena)) return null;
+  const ba = p.bossArena;
+  const checks = [
+    ['anchorS', ba.anchorS === undefined || (isFin(ba.anchorS) && ba.anchorS > 0)],
+    ['backdropCullS', ba.backdropCullS === undefined || (isFin(ba.backdropCullS) && ba.backdropCullS > 0)],
+    ['backdropCullZ', ba.backdropCullZ === undefined || isFin(ba.backdropCullZ)],
+    ['clearHalfX', ba.clearHalfX === undefined || (isFin(ba.clearHalfX) && ba.clearHalfX > 0)],
+  ];
+  for (const [field, ok] of checks) if (!ok) return `invalid_boss_arena:${field}`;
+  out.bossArena = sanitizePatchBossArena(ba);
+  return null;
+}
+
 function attachV2PatchFields(p, out) {
   if (p.corridorSpline !== undefined) {
     const errs = [];
@@ -719,6 +784,16 @@ function attachV2PatchFields(p, out) {
     validateSegments(p.segments, collectPatchCurveIds(p.bezierCurves), errs, { total: 0, exceeded: false });
     if (errs.length) return `invalid_segments:${errs[0]}`;
     out.segments = normalizeSegments(p.segments);
+  }
+  const propErr = validatePatchProps(p, out) || validatePatchBossArena(p, out);
+  if (propErr) return propErr;
+  if (out.corridorSpline) {
+    const errs = [];
+    validateSplineSpanBounds(
+      { corridorSpline: out.corridorSpline, segments: out.segments || [], bossArena: out.bossArena },
+      errs
+    );
+    if (errs.length) return `invalid_v2_bounds:${errs[0]}`;
   }
   return null;
 }
@@ -740,12 +815,14 @@ export function validateLevelPatchPayload(raw) {
   }
   if (!Number.isInteger(p.levelId) || p.levelId < 1 || p.levelId > 99)
     return { ok: false, value: null, error: 'invalid_level_id' };
+  if (p.teleportS !== undefined && !isValidTeleportS(p.teleportS))
+    return { ok: false, value: null, error: 'invalid_teleport_s' };
   if (p.teleportZ !== undefined && !isValidTeleportZ(p.teleportZ))
     return { ok: false, value: null, error: 'invalid_teleport_z' };
   const out = { action: 'patch', levelId: p.levelId };
-  const quotaErr = copyPatchArrays(p, out) || attachV2PatchFields(p, out);
-  if (quotaErr) return { ok: false, value: null, error: quotaErr };
-  if (isObj(p.bossArena)) out.bossArena = p.bossArena;
+  const patchErr = copyPatchArrays(p, out) || attachV2PatchFields(p, out);
+  if (patchErr) return { ok: false, value: null, error: patchErr };
+  if (p.teleportS !== undefined) out.teleportS = p.teleportS;
   if (p.teleportZ !== undefined) out.teleportZ = p.teleportZ;
   return { ok: true, value: out, error: null };
 }

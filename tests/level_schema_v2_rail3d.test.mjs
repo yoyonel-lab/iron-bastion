@@ -45,6 +45,7 @@ import {
 } from '../src/core/replayFormat.js';
 import {
   getCompiledCorridorSpline,
+  getLevel,
   isLevelV2,
   patchLevel,
   registerLevel,
@@ -52,6 +53,7 @@ import {
 } from '../src/gameplay/levelLoader.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createV2RailRuntime, stepV2RailDirector } from '../src/gameplay/v2RailRuntime.js';
+import { hotRebuildV2RailRuntime } from '../src/gameplay/studioV2RailHotRebuild.js';
 import { createReplayRecorder } from '../src/app/replayRecorder.js';
 import { buildLocalSummary } from '../src/app/replayEncoder.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
@@ -1544,6 +1546,187 @@ test('7. External review regressions (N1..N3, S1..S3): spline span bounds, multi
   // S3: resolveReplayStartLevel throws unconditionally if registered v2 level lacks levelHash
   seekReg.level.levelHash = '';
   assert.throws(() => recSeek.startReplay(binLeft), /levelHash mismatch/);
+
+  resetBuiltinLevels();
+});
+
+test('Lot A: v2 level.patch validation, hotRebuildV2RailRuntime, teleportToS & v2->v1 switch', () => {
+  resetBuiltinLevels();
+  const v2 = makeSyntheticV2Level();
+
+  // levelSchema.js v2 patch validation
+  assert.equal(validateLevelPatchPayload({ action: 'teleport', s: 450, levelId: 4 }).value?.z, -450);
+  assert.equal(validateLevelPatchPayload({ action: 'teleport', s: -1 }).error, 'invalid_teleport_s');
+  assert.equal(validateLevelPatchPayload({ action: 'teleport', s: 25000 }).error, 'invalid_teleport_s');
+  assert.equal(
+    validateLevelPatchPayload({ action: 'patch', levelId: 4, teleportS: -5 }).error,
+    'invalid_teleport_s'
+  );
+  assert.equal(
+    validateLevelPatchPayload({ action: 'patch', levelId: 4, bossArena: { anchorS: -1 } }).error,
+    'invalid_boss_arena:anchorS'
+  );
+  assert.equal(
+    validateLevelPatchPayload({ action: 'patch', levelId: 4, bossArena: { clearHalfX: 0 } }).error,
+    'invalid_boss_arena:clearHalfX'
+  );
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      props: [{ kind: 'butte', s: 100, u: -10, v: 0, branchId: '__proto__' }],
+    }).error,
+    'invalid_props:scenery.props[0].branchId'
+  );
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      props: [{ kind: 'butte', s: 100, u: -10, v: 0, exclusiveBranch: 'yes' }],
+    }).error,
+    'invalid_props:scenery.props[0].exclusiveBranch'
+  );
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      props: [{ kind: 'butte', s: 100, u: -10, v: 0, groundToWater: 1 }],
+    }).error,
+    'invalid_props:scenery.props[0].groundToWater'
+  );
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      corridorSpline: v2.corridorSpline,
+      segments: v2.segments,
+      bossArena: { anchorS: 99999 },
+    }).error,
+    'invalid_v2_bounds:bossArena.anchorS:exceedsSpline'
+  );
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      corridorSpline: v2.corridorSpline,
+      segments: [{ id: 'over', kind: 'corridor', startS: 0, endS: 99999, waves: [], rings: [] }],
+    }).error,
+    'invalid_v2_bounds:segments[0].endS:exceedsSpline'
+  );
+
+  // Negative prop s rejected
+  assert.equal(
+    validateLevelPatchPayload({
+      action: 'patch',
+      levelId: 4,
+      props: [{ kind: 'butte', s: -5, u: 0, v: 0 }],
+    }).error,
+    'invalid_props:scenery.props[0].s'
+  );
+
+  // Strict validator rejects anchorS exceeding spline length; fast path clamps to totalLength
+  const badAnchorLvl = makeSyntheticV2Level({ bossArena: { anchorS: 99999 } });
+  assert.equal(registerLevel(badAnchorLvl, validateLevelDefinition).ok, false);
+  const clampedFast = registerLevel(badAnchorLvl);
+  assert.equal(clampedFast.ok, true);
+  assert.equal(clampedFast.level.bossArena.anchorS, clampedFast.level.compiledCorridorSpline.totalLength);
+
+  // hotRebuildV2RailRuntime preserves s, valid activeBranchId, fired waves/comms, railBaseRotY idempotency & v2->v1 reset
+  const validated = validateLevelDefinition(v2);
+  assert.equal(validated.ok, true);
+  const reg = registerLevel(validated.value, validateLevelDefinition);
+  assert.equal(reg.ok, true);
+
+  const g = createHeadlessGame({ seed: 2027 });
+  const seekS = (s) => {
+    const spline = g.state.v2Rail?.spline ?? getLevel(g.state.level)?.compiledCorridorSpline;
+    if (g.state.v2Rail || spline) {
+      g.state.worldScrollZ = g.state.prevWorldScrollZ = Math.max(0, Math.min(spline.totalLength, s));
+      const had = Boolean(g.state.v2Rail);
+      hotRebuildV2RailRuntime(g.state, g.kin, getLevel(g.state.level), { resetProgress: true });
+      g.sim.syncLiveV2Scene(g.state.level, had);
+    } else g.sim.teleportToZ(-s);
+  };
+  const hotRebuild = (lvlId) => {
+    const had = Boolean(g.state.v2Rail);
+    const active = hotRebuildV2RailRuntime(g.state, g.kin, getLevel(lvlId));
+    g.sim.syncLiveV2Scene(lvlId, had);
+    return active;
+  };
+  g.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  seekS(700);
+  assert.equal(g.state.worldScrollZ, 700);
+  assert.equal(g.state.v2Rail.activeSegmentId, 'act2_fork');
+  const prevBranch = g.state.v2Rail.activeBranchId;
+  assert.ok(prevBranch === 'high_ridge' || prevBranch === 'low_gorge');
+
+  // Record fired flags & telegraphed segments, then hot-rebuild (live patch) -> must preserve progress
+  g.state.v2Rail.waveFired[0] = 1;
+  g.state.v2Rail.ringFired[0] = 1;
+  g.state.v2Rail.telegraphedSegments.add('act2_fork');
+  g.state.v2Rail.segTimer = 3.5;
+
+  // Verify railBaseRotY does not accumulate yaw drift across repeated hotRebuild calls
+  const activeScenery = g.sceneryList.length ? g.sceneryList : g.canyonSceneryList;
+  const firstProp = activeScenery[0];
+  const shieldBefore = g.state.shield;
+  const rotAfterFirst = firstProp ? firstProp.mesh.rotation.y : 0;
+
+  // Force wide ship X then patch corridor narrower and hot-rebuild 3 times
+  g.kin.shipPos.x = 25;
+  const narrowed = makeSyntheticV2Level();
+  narrowed.corridorSpline.points.forEach((pt) => {
+    pt.halfWidth = 12;
+  });
+  assert.equal(patchLevel(4, { corridorSpline: narrowed.corridorSpline }, validateLevelDefinition).ok, true);
+  for (let k = 0; k < 3; k++) assert.equal(hotRebuild(4), true);
+  assert.equal(g.state.worldScrollZ, 700);
+  assert.equal(g.state.v2Rail.activeBranchId, prevBranch);
+  assert.equal(g.state.v2Rail.waveFired[0], 1, 'hotRebuild must preserve fired waves');
+  assert.equal(g.state.v2Rail.ringFired[0], 1, 'hotRebuild must preserve fired rings');
+  assert.equal(g.state.v2Rail.telegraphedSegments.has('act2_fork'), true, 'hotRebuild must preserve telegraphed');
+  assert.equal(g.state.v2Rail.segTimer, 3.5, 'hotRebuild must preserve segTimer in same segment');
+  assert.equal(g.state.shield, shieldBefore, 'hotRebuild/reproject must never deal collision damage');
+  if (firstProp) {
+    assert.ok(
+      Math.abs(firstProp.mesh.rotation.y - rotAfterFirst) < 1e-6,
+      'repeated hotRebuild must not accumulate yaw drift'
+    );
+  }
+  assert.ok(Math.abs(g.kin.shipPos.x) <= 12 + 1e-6, 'hotRebuild must clamp shipX to updated halfWidth');
+  assert.equal(g.kin.shipLocal.s, 700);
+
+  // Telegraph silent update near fork + resetProgress on seekS
+  seekS(300);
+  assert.equal(g.state.v2Rail.telegraphActive, true);
+  assert.equal(g.state.v2Rail.telegraphSegmentId, 'act2_fork');
+  assert.equal(g.state.v2Rail.waveFired[0], 0, 'seekS resets segment progress');
+
+  // v1 -> v2 with non-zero plateauY must subtract plateauY rather than double-counting
+  g.state.v2Rail = null;
+  g.state.plateauY = 14;
+  g.kin.shipPos.y = 20.5; // local v = 6.5 above plateau 14
+  assert.equal(hotRebuildV2RailRuntime(g.state, g.kin, getLevel(4)), true);
+  assert.ok(Math.abs(g.state.v2Rail.shipV - 6.5) < 1e-6, 'v1->v2 must preserve local v=6.5 above plateau');
+
+  // Switching v2 -> v1 via hotRebuild clears state.v2Rail & resets plateau/camera
+  const v1S4 = {
+    schemaVersion: 1,
+    id: 4,
+    key: 's4',
+    name: 'S4 V1',
+    biome: 'canyon',
+    bossArchetype: 'canyon_goliath',
+    waves: [{ enemies: [{ kind: 'interceptor', x: 0, y: 8, z: -140, pattern: 'weave' }] }],
+    rings: [],
+    scenery: { props: [{ kind: 'butte', x: -24, y: 0, z: -80, scale: 1, rotY: 0 }] },
+  };
+  assert.equal(registerLevel(v1S4, validateLevelDefinition).ok, true);
+  assert.equal(hotRebuild(4), false);
+  assert.equal(g.state.v2Rail, null);
+  assert.equal(g.state.plateauY, 0);
+  seekS(120);
+  assert.equal(g.state.worldScrollZ, 120);
 
   resetBuiltinLevels();
 });

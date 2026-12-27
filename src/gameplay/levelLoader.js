@@ -410,12 +410,13 @@ export function registerLevel(rawJson, validator = null) {
 }
 
 /**
- * Applies a partial live patch (`props`, `waves`, `rings`, `bezierCurves`, `bossArena`) onto a registered level.
+ * Applies a partial live patch (`props`, `waves`, `rings`, `bezierCurves`, `bossArena`, `corridorSpline`, `segments`) onto a registered level.
  * @param {number} levelId
  * @param {Record<string, any>} patch
+ * @param {((raw: unknown) => { ok: boolean, value: any, errors: string[] }) | null} [validator=null]
  * @returns {{ ok: boolean, level: Record<string, any> | null, errors: string[] }}
  */
-export function patchLevel(levelId, patch) {
+export function patchLevel(levelId, patch, validator = null) {
   const cur = levelRegistry.get(levelId);
   if (!cur) return { ok: false, level: null, errors: [`unknown_level:${levelId}`] };
   const merged = {
@@ -445,7 +446,7 @@ export function patchLevel(levelId, patch) {
       : {}),
     ...(Array.isArray(patch.props) ? { scenery: { ...cur.scenery, props: patch.props } } : {}),
   };
-  return registerLevel(merged);
+  return registerLevel(merged, validator);
 }
 
 /**

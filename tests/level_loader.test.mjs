@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
 
 import {
@@ -30,7 +31,11 @@ import {
   resetBuiltinLevels,
   getLevel,
 } from '../src/gameplay/levelLoader.js';
-import { loadAndValidateStudioLevels } from '../scripts/compile_studio_levels.mjs';
+import {
+  loadAndValidateStudioLevels,
+  renderBuiltinLevelsModule,
+  resolveConfinedLevelFile,
+} from '../scripts/compile_studio_levels.mjs';
 import { BUILTIN_LEVELS, BUILTIN_LEVEL_HASHES } from '../src/core/levelsBuiltin.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { resolveSectorEntitySpec } from '../src/app/sectorEntitiesRegistry.js';
@@ -113,13 +118,113 @@ test('1. validateLevelDefinition & validateLevelPatchPayload on disk S1-S3 and i
   assert.equal(patchResInvalid.ok, false);
 });
 
-test('2. compile_studio_levels.mjs loadAndValidateStudioLevels matches BUILTIN_LEVELS and hashes', () => {
-  const { levels, hashes } = loadAndValidateStudioLevels(LEVELS_DIR);
+test('2. compile_studio_levels.mjs loadAndValidateStudioLevels matches BUILTIN_LEVELS and hashes', async () => {
+  const { levels, hashes, v1Count, v2Count } = loadAndValidateStudioLevels(LEVELS_DIR);
   assert.ok(levels.length >= 3);
   assert.equal(levels.length, BUILTIN_LEVELS.length);
+  assert.ok(v1Count >= 3);
+  assert.equal(v2Count, 0);
   for (let i = 0; i < levels.length; i++) {
     assert.equal(levels[i].id, BUILTIN_LEVELS[i].id);
     assert.equal(hashes[levels[i].id], BUILTIN_LEVEL_HASHES[levels[i].id]);
+  }
+  // Exact 0-byte regression on v1 builtin runtime payload & hashes
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-levels-v1-'));
+  try {
+    const modPath = path.join(tmpDir, 'levelsBuiltin.mjs');
+    fs.writeFileSync(modPath, renderBuiltinLevelsModule({ levels, hashes }), 'utf8');
+    const mod = await import(pathToFileURL(modPath).href);
+    assert.deepEqual(mod.BUILTIN_LEVEL_HASHES, BUILTIN_LEVEL_HASHES);
+    assert.deepEqual(mod.BUILTIN_LEVELS, BUILTIN_LEVELS);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('2b. compile_studio_levels.mjs rejects path traversal/symlinks & round-trips v2 levels', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-levels-v2-'));
+  const outsideFile = path.join(os.tmpdir(), `ib-outside-${Date.now()}.json`);
+  try {
+    fs.writeFileSync(outsideFile, '{}', 'utf8');
+    const symPath = path.join(tmpDir, 'sym_level.json');
+    fs.symlinkSync(outsideFile, symPath);
+    assert.throws(() => resolveConfinedLevelFile(tmpDir, '../escape.json'), /Unsafe level filename/);
+    assert.throws(() => resolveConfinedLevelFile(tmpDir, '..hidden.json'), /Unsafe level filename/);
+    assert.throws(() => resolveConfinedLevelFile(tmpDir, 'sub/nested.json'), /Unsafe level filename/);
+    assert.throws(() => resolveConfinedLevelFile(tmpDir, 'sym_level.json'), /symlinked level file/);
+
+    const v2Def = {
+      schemaVersion: 2,
+      id: 4,
+      key: 's4_v2',
+      name: 'S4 V2 TEST',
+      biome: 'canyon',
+      bossArchetype: 'canyon_goliath',
+      corridorSpline: {
+        lutStepsPerSeg: 16,
+        points: [
+          { co: [0, 0, 0], handleLeft: [0, 0, 40], handleRight: [0, 0, -40] },
+          { co: [20, 6, -800], handleLeft: [10, 3, -600], handleRight: [30, 9, -1000] },
+        ],
+      },
+      segments: [{ id: 'seg1', kind: 'corridor', startS: 0, endS: 700, waves: [], rings: [] }],
+      bossArena: { anchorS: 700, backdropCullS: 170, clearHalfX: 40 },
+      scenery: {
+        props: [
+          {
+            kind: 'butte',
+            s: 200,
+            u: -22,
+            v: 0,
+            scale: 1.3,
+            branchId: 'north',
+            exclusiveBranch: true,
+            groundToWater: false,
+          },
+        ],
+      },
+      waves: [],
+      rings: [],
+      bezierCurves: [],
+    };
+    const v2Path = path.join(tmpDir, 'sector_04.json');
+    fs.writeFileSync(v2Path, JSON.stringify(v2Def), 'utf8');
+    // Build a minimal 3-level temp dir with 1 v2 level to test loadAndValidateStudioLevels + renderBuiltinLevelsModule
+    const { levels } = loadAndValidateStudioLevels(LEVELS_DIR);
+    for (const l of levels) {
+      fs.writeFileSync(path.join(tmpDir, `sector_0${l.id}.json`), JSON.stringify(l), 'utf8');
+    }
+    fs.writeFileSync(
+      path.join(tmpDir, 'index.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        levels: [
+          { id: 1, file: 'sector_01.json', builtin: true },
+          { id: 2, file: 'sector_02.json', builtin: true },
+          { id: 3, file: 'sector_03.json', builtin: true },
+          { id: 4, file: 'sector_04.json', builtin: true },
+        ],
+      }),
+      'utf8'
+    );
+    const loaded = loadAndValidateStudioLevels(tmpDir);
+    assert.equal(loaded.v1Count, 3);
+    assert.equal(loaded.v2Count, 1);
+    const rendered = renderBuiltinLevelsModule(loaded);
+    const modPath = path.join(tmpDir, 'levelsBuiltin.mjs');
+    fs.writeFileSync(modPath, rendered, 'utf8');
+    const mod = await import(pathToFileURL(modPath).href);
+    const s4 = mod.getBuiltinLevel(4);
+    assert.equal(s4.schemaVersion, 2);
+    assert.equal(s4.corridorSpline.points.length, 2);
+    assert.equal(s4.segments[0].endS, 700);
+    assert.equal(s4.scenery.props[0].s, 200);
+    assert.equal(s4.scenery.props[0].branchId, 'north');
+    assert.equal(s4.scenery.props[0].exclusiveBranch, true);
+    assert.equal(s4.scenery.props[0].groundToWater, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(outsideFile, { force: true });
   }
 });
 

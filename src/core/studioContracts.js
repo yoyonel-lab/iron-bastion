@@ -7,6 +7,9 @@ export const STUDIO_DEFAULT_PORT = 4174;
 export const STUDIO_CACHE_REL_DIR = '.cache/studio';
 export const STUDIO_DEFAULT_FILM_HEIGHT_MM = 24;
 export const STUDIO_DEFAULT_SENSOR_WIDTH_MM = 36;
+export const STUDIO_LEVEL_PATCH_MAX_BYTES = 512 * 1024;
+export const STUDIO_LEVEL_PATCH_HEAVY_BYTES = 64 * 1024;
+export const STUDIO_LEVEL_PATCH_HEAVY_MAX_PER_SEC = 6;
 
 export const STUDIO_ROLE = Object.freeze({
   BLENDER: 'blender',

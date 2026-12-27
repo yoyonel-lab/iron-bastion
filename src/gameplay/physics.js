@@ -53,6 +53,7 @@ const dec = (v, d) => (v > 0 ? Math.max(0, v - d) : v);
  * @property {(levelOverride?: number) => void} enterPhase2Boss
  * @property {(levelOverride?: number) => void} startBossReveal
  * @property {(targetZ: number) => void} teleportToZ
+ * @property {(lvlId?: number, hadV2?: boolean) => void} syncLiveV2Scene
  * @property {() => void} syncSceneryVisibility
  * @property {() => void} resetAllCorridorScenery
  * @property {() => void} skipTransition
@@ -356,6 +357,7 @@ export function createSimulation(cfg) {
     enterPhase2Boss: missionApi.enterPhase2Boss,
     startBossReveal: missionApi.startBossReveal,
     teleportToZ: sector.teleportToZ,
+    syncLiveV2Scene: sector.syncLiveV2Scene,
     syncSceneryVisibility: sector.syncSceneryVisibility,
     resetAllCorridorScenery: sector.resetAllCorridorScenery,
     skipTransition: () => directorApi.skip(),
