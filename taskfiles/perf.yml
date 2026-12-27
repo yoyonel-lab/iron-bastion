@@ -131,7 +131,7 @@ tasks:
 
       Variables / Défauts :
         MATRIX_OUT=/tmp/iron-bastion-desktop-v1-latest | STAGE_MS=5000
-        ARCHIVE=0 | PORT=8080 | ANDROID_PROFILER_DIR=""
+        ARCHIVE=0 | ANDROID_PROFILER_DIR="" (requis si ARCHIVE=1 : vérifié avant le benchmark)
 
       Exemples :
         task perf:matrix:desktop
@@ -142,7 +142,6 @@ tasks:
       ARCHIVE: '{{.ARCHIVE | default "0"}}'
       ANDROID_PROFILER_DIR: '{{.ANDROID_PROFILER_DIR | default ""}}'
     env:
-      PORT: '{{.PORT}}'
       MATRIX_OUT: '{{.MATRIX_OUT}}'
       STAGE_MS: '{{.STAGE_MS}}'
       ARCHIVE: '{{.ARCHIVE}}'

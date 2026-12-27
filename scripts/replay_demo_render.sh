@@ -26,6 +26,10 @@ case "${MODE}" in
     exec asciinema play -s "${SPEED}" "${CAST_FILE}" "$@"
     ;;
   gif)
+    if [[ $# -gt 4 ]]; then
+      echo "Usage: $0 gif [cast_out] [gif_out] [cols] [rows]" >&2
+      exit 2
+    fi
     CAST_OUT="${1:-docs/public/demos/ibr2-inspector-demo.cast}"
     GIF_OUT="${2:-docs/public/demos/ibr2-inspector-demo.gif}"
     COLS="${3:-118}"

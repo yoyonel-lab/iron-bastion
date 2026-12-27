@@ -37,11 +37,25 @@ case "${CMD}" in
     ;;
   render-biome)
     BKEY="${BIOME:-amazon}"
+    case "${BKEY}" in
+      ocean|canyon|amazon) ;;
+      *)
+        echo "Usage: BIOME=<ocean|canyon|amazon> $0 render-biome [args...]" >&2
+        exit 2
+        ;;
+    esac
     SAMPLES="${SAMPLES:-64}"
     RES_X="${RES_X:-1280}"
     RES_Y="${RES_Y:-720}"
+    for pair in "SAMPLES:${SAMPLES}" "RES_X:${RES_X}" "RES_Y:${RES_Y}"; do
+      label="${pair%%:*}"
+      val="${pair#*:}"
+      if [[ ! "${val}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "ERREUR: ${label} doit etre un entier positif (recu: ${val})" >&2
+        exit 2
+      fi
+    done
     OUT="${OUT:-${ROOT_DIR}/.cache/studio/renders/biome_${BKEY}_cycles_hq.png}"
-    mkdir -p "$(dirname "${OUT}")"
     if [[ ! -f "${ROOT_DIR}/.cache/studio/textures/manifest.json" ]]; then
       node "${ROOT_DIR}/scripts/export_studio_textures.mjs"
     fi

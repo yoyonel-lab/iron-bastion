@@ -6,6 +6,10 @@ HOST="${1:-127.0.0.1}"
 PORT="${2:-8080}"
 MODE="${3:-ao}"
 VAL="${4:-${VAL:-${SUB_MODE:-}}}"
+if [[ -n "${VAL}" && ! "${VAL}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  echo "ERREUR: VAL invalide: ${VAL}" >&2
+  exit 2
+fi
 
 case "${MODE}" in
   ao)
@@ -29,6 +33,14 @@ case "${MODE}" in
   water-shadows)
     TARGET="${TARGET:-campaign}"
     ANALYSIS="${ANALYSIS:-0}"
+    if [[ ! "${TARGET}" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+      echo "ERREUR: TARGET invalide: ${TARGET}" >&2
+      exit 2
+    fi
+    if [[ ! "${ANALYSIS}" =~ ^[01]$ ]]; then
+      echo "ERREUR: ANALYSIS invalide (0|1): ${ANALYSIS}" >&2
+      exit 2
+    fi
     QUERY="index.html?replay=replays/${TARGET}.ibr2&analysis=${ANALYSIS}&shadowDebug=1"
     ;;
   water-penetration)
@@ -44,7 +56,12 @@ case "${MODE}" in
     QUERY="index.html?giInspector=1&noattract=1"
     ;;
   reveal)
-    QUERY="index.html?reveal=${VAL:-${LEVEL:-1}}"
+    LEVEL="${VAL:-${LEVEL:-1}}"
+    if [[ ! "${LEVEL}" =~ ^[123]$ ]]; then
+      echo "ERREUR: LEVEL invalide (1|2|3): ${LEVEL}" >&2
+      exit 2
+    fi
+    QUERY="index.html?reveal=${LEVEL}"
     ;;
   v2)
     QUERY="index.html?demo=v2-rail3d&st4d=1&noattract=1"

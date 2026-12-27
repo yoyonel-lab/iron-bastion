@@ -215,7 +215,7 @@ async function main() {
   const arwingGlbPath = path.join(LIVE_DIR, 'arwing_mk4.glb');
   const bastionGlbPath = path.join(LIVE_DIR, 'radar_bastion.glb');
   for (const p of [arwingGlbPath, bastionGlbPath]) {
-    if (!fs.existsSync(p)) throw new Error(`Missing exported GLB: ${p} — run \`task blender:export:spike\``);
+    if (!fs.existsSync(p)) throw new Error(`Missing exported GLB: ${p} — run \`task blender:export:all\``);
   }
   const loaderBuf = fs.readFileSync(path.join(REPO_ROOT, 'vendor/three/examples/jsm/loaders/GLTFLoader.js'));
   const gltfLoader = { rawKB: +(loaderBuf.length / 1024).toFixed(2), brKB: brotliKB(loaderBuf) };

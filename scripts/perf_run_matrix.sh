@@ -7,13 +7,18 @@ if [[ $# -gt 0 ]]; then
 fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SKILL_DIR="${ANDROID_PROFILER_DIR:-${HOME}/.gemini/config/skills/android-game-profiler}"
-PORT="${PORT:-8080}"
+SKILL_DIR="${ANDROID_PROFILER_DIR:-${HOME:-}/.gemini/config/skills/android-game-profiler}"
 ARCHIVE="${ARCHIVE:-0}"
 STAGE_MS="${STAGE_MS:-5000}"
 
+if [[ "${ARCHIVE}" == "1" && ! -f "${SKILL_DIR}/scripts/archive_profile.mjs" ]]; then
+  echo "ERREUR: archive_profile.mjs introuvable dans ${SKILL_DIR} (definir ANDROID_PROFILER_DIR)" >&2
+  exit 1
+fi
+
 case "${MODE}" in
   adb)
+    PORT="${PORT:-8080}"
     MATRIX_OUT="${MATRIX_OUT:-/tmp/iron-bastion-v1-latest}"
     if [[ ! -f "${SKILL_DIR}/scripts/adb_profile_run.mjs" ]]; then
       echo "ERREUR: profiler Android introuvable dans ${SKILL_DIR} (definir ANDROID_PROFILER_DIR)" >&2
@@ -39,10 +44,6 @@ case "${MODE}" in
 esac
 
 if [[ "${ARCHIVE}" == "1" ]]; then
-  if [[ ! -f "${SKILL_DIR}/scripts/archive_profile.mjs" ]]; then
-    echo "ERREUR: archive_profile.mjs introuvable dans ${SKILL_DIR} (definir ANDROID_PROFILER_DIR)" >&2
-    exit 1
-  fi
   node "${SKILL_DIR}/scripts/archive_profile.mjs" ingest \
     --input "${MATRIX_OUT}" \
     --store "${ROOT_DIR}/benchmarks" \

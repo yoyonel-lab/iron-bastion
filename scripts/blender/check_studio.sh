@@ -21,6 +21,7 @@ node "${ROOT_DIR}/scripts/compile_studio_vfx.mjs" --check
 mkdir -p "${ROOT_DIR}/.cache/studio"
 READY_DIR="$(mktemp -d "${ROOT_DIR}/.cache/studio/ready-XXXXXX")"
 READY_FIFO="${READY_DIR}/ready.fifo"
+BRIDGE_LOG="${READY_DIR}/bridge.log"
 BRIDGE_PID=""
 
 cleanup() {
@@ -29,37 +30,49 @@ cleanup() {
     wait "${BRIDGE_PID}" 2>/dev/null || true
   fi
   rm -rf "${READY_DIR}"
-  if command -v flatpak >/dev/null 2>&1; then
-    flatpak kill org.blender.Blender >/dev/null 2>&1 || true
-  fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mkfifo -m 0600 "${READY_FIFO}"
-STUDIO_BRIDGE_PORT=0 STUDIO_READY_FIFO="${READY_FIFO}" node "${ROOT_DIR}/scripts/studio_bridge.mjs" >/dev/null 2>&1 &
+STUDIO_BRIDGE_PORT=0 STUDIO_READY_FIFO="${READY_FIFO}" node "${ROOT_DIR}/scripts/studio_bridge.mjs" >/dev/null 2>"${BRIDGE_LOG}" &
 BRIDGE_PID=$!
 
 READY_MSG="$(timeout 12 head -n 1 "${READY_FIFO}")" || {
   echo "[studio] Bridge readiness timeout" >&2
+  cat "${BRIDGE_LOG}" >&2 || true
   exit 1
 }
 case "${READY_MSG}" in
   OK:*) BRIDGE_PORT="${READY_MSG#OK:}" ;;
   *)
     echo "[studio] Bridge failed to bind: ${READY_MSG}" >&2
+    cat "${BRIDGE_LOG}" >&2 || true
     exit 1
     ;;
 esac
+if [[ ! "${BRIDGE_PORT}" =~ ^[0-9]+$ ]]; then
+  echo "[studio] Invalid bridge port: ${BRIDGE_PORT}" >&2
+  cat "${BRIDGE_LOG}" >&2 || true
+  exit 1
+fi
 
 IB_TEST_BRIDGE_PORT="${BRIDGE_PORT}" "${RUN_BLENDER}" \
   --factory-startup --background --python-exit-code 1 \
   --python "${ROOT_DIR}/tests/blender/test_addon_suite.py"
 
-OUT="$(STUDIO_BRIDGE_PORT=0 bash "${ROOT_DIR}/scripts/studio_launch.sh" studio \
+if ! OUT="$(STUDIO_BRIDGE_PORT=0 bash "${ROOT_DIR}/scripts/studio_launch.sh" studio \
   assets-src/blender/enemies/xfoil.blend \
   --background --python-exit-code 1 \
-  --python-expr "import bpy; s=bpy.context.scene; res=bpy.ops.ib_studio.validate_asset(); assert bpy.data.filepath.endswith('xfoil.blend') and s.ib_asset_entity_id=='xfoil' and 'Validation OK' in s.ib_asset_status and any(l.name=='Iron Bastion' for l in bpy.context.preferences.filepaths.asset_libraries); print('BLENDER_STUDIO_SMOKE_OK')" 2>&1)"
+  --python-expr "import bpy; s=bpy.context.scene; res=bpy.ops.ib_studio.validate_asset(); assert bpy.data.filepath.endswith('xfoil.blend') and s.ib_asset_entity_id=='xfoil' and 'Validation OK' in s.ib_asset_status and any(l.name=='Iron Bastion' for l in bpy.context.preferences.filepaths.asset_libraries); print('BLENDER_STUDIO_SMOKE_OK')" 2>&1)"; then
+  echo "${OUT}" >&2
+  exit 1
+fi
 
-grep -q "BLENDER_STUDIO_SMOKE_OK" <<< "${OUT}"
+if ! grep -q "BLENDER_STUDIO_SMOKE_OK" <<< "${OUT}"; then
+  echo "${OUT}" >&2
+  exit 1
+fi
 ! grep -q "Cannot read file" <<< "${OUT}"
 ! grep -q "has been registered before" <<< "${OUT}"
