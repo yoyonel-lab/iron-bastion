@@ -188,9 +188,20 @@ export function createUiShell({
         keepFocus:
           cmd === CMD.REPLAY_OPEN_HISTORY || id === 'input-mode-pill' || id === 'bgm-pill' || id === 'sfx-pill',
       });
-    bindClick('btn-next-sector', (el) =>
-      commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, Number.parseInt(el.dataset?.nextLevel || '2', 10) || 2)
-    );
+    bindClick('btn-next-sector', (el) => {
+      const nextLvl = Number.parseInt(el.dataset?.nextLevel || '2', 10);
+      commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, Number.isInteger(nextLvl) && nextLvl >= 2 ? nextLvl : 2);
+    });
+    const missionsRow = doc.querySelector?.('.missions-row');
+    missionsRow?.addEventListener?.('click', (e) => {
+      const btn = /** @type {Element|null} */ (e?.target)?.closest?.('button[data-sector]');
+      if (!btn || /** @type {HTMLElement} */ (btn).dataset?.ibBound === '1') return;
+      const lvl = Number.parseInt(btn.getAttribute?.('data-sector') || '', 10);
+      if (Number.isInteger(lvl) && lvl >= 4) {
+        blurActiveControl();
+        commandBus.dispatch(CMD.MISSION_START, { startLevel: lvl });
+      }
+    });
     const openImportPicker = () => doc.getElementById('input-import-replay')?.click?.();
     bindClick('btn-import-replay', openImportPicker);
     bindClick('btn-end-import-ibr2', openImportPicker);

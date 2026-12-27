@@ -90,6 +90,7 @@ const LAZY_GETTERS = [
   ['st4dDebug', 'getSt4dDebug'],
   ['studioBridge', 'getStudioBridge'],
   ['studioWorkbench', 'getStudioWorkbench'],
+  ['studioUiOverlay', 'getStudioUiOverlay'],
 ];
 const CTL_FWDS = [
   ['togglePause', 'togglePause'],

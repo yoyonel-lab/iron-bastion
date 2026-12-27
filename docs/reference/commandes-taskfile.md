@@ -1,9 +1,9 @@
 # Référence : Commandes `Taskfile.yml`
 
-Source unique des **253 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
+Source unique des **257 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
 - `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 110 car.).
-- `task --list-all` : liste les **253 tâches appelables** (phares + avancées / CI).
+- `task --list-all` : liste les **257 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
 
@@ -13,14 +13,14 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 flowchart TB
   Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (252 tâches)"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (256 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
     Qa["qa.yml<br/>57 tâches · 23 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
     Perf["perf.yml<br/>23 tâches · 3 phares"]
     Probes["probes.yml<br/>20 tâches · 0 phare"]
-    Blender["blender.yml<br/>32 tâches · 4 phares"]
+    Blender["blender.yml<br/>36 tâches · 4 phares"]
     Ops["ops.yml<br/>35 tâches · 10 phares"]
     Docs["docs.yml<br/>5 tâches · 3 phares"]
   end
@@ -287,7 +287,7 @@ flowchart TB
 
 ## 7. Blender `5.3.0` Studio (`taskfiles/blender.yml`)
 
-`32` tâches (`4` phares, `28` avancées / CI).
+`36` tâches (`4` phares, `32` avancées / CI).
 
 | Commande                           | Visibilité   | Description                                                                                                                      |
 | :--------------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------- |
@@ -323,6 +323,10 @@ flowchart TB
 | `task blender:vfx:check`           | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/vfx/*.json` ↔ `src/core/vfxBuiltin.js`                                           |
 | `task blender:fx:studio`           | Avancée / CI | Ouvrir Blender `5.3.0` sur l'onglet `IB FX` (FX & Post-FX Studio) avec Live-Sync + WebGL2                                        |
 | `task blender:phase5:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 5 (FX & Post-FX Studio \| WebGL2 Vulkan, PNG + MP4)                                                |
+| `task blender:ui:compile`          | Avancée / CI | Valider `assets/studio/ui/*.json`, vérifier WCAG AA et compiler `styles/tokens.css` (`0` FOUC)                                   |
+| `task blender:ui:check`            | Avancée / CI | Vérifier en CI la parité SHA-256 et WCAG AA `assets/studio/ui/*.json` ↔ `styles/tokens.css`                                      |
+| `task blender:ui`                  | Avancée / CI | Ouvrir l'IDE 1:1 ISO `IB UI` dans Blender `5.3.0` (`61,93°` + fond HUD DOM transparent) + Web Studio Overlay                     |
+| `task blender:phase6:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 6 1:1 ISO (`Blender IB UI 61,93°` \| WebGL2 Vulkan, PNG + MP4)                                     |
 
 ---
 

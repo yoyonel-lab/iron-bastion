@@ -1,6 +1,7 @@
 // @ts-check
 /** Centralized HUD, Boss, Comms, and Contextual Hint status strings (D3 / P5). Pure data + helpers. */
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
+import { isValidSectorId, resolveNextSector, resolveSectorTitle } from './sectorCatalog.js';
 
 const SHIELD_CRITICAL_PCT = 30;
 const SHIELD_WARN_PCT = 70;
@@ -457,8 +458,16 @@ export function computeMissionReport({
   impactType = null,
   phase = 1,
 } = {}) {
-  const lvl = level === 2 || level === 3 ? level : 1;
-  const winMeta = VICTORY_REPORT_META[lvl];
+  const rawLvl = Number(level);
+  const lvl = isValidSectorId(rawLvl) ? rawLvl : 1;
+  const lvlPad = String(lvl).padStart(2, '0');
+  const winMeta = VICTORY_REPORT_META[lvl] || {
+    title: `${resolveSectorTitle(lvl)} CLEARED`,
+    subtitle: `Sector ${lvlPad} secured — hostile command unit destroyed.`,
+    nextLevel: null,
+    nextLabel: '',
+  };
+  const nextSector = victory ? resolveNextSector(lvl) : null;
   const scoreInt = Math.max(0, Math.floor(fin(score)));
   const scoreStr = String(scoreInt).padStart(6, '0');
   const kills =
@@ -482,7 +491,7 @@ export function computeMissionReport({
     victory: Boolean(victory),
     eyebrow: victory ? 'MISSION COMPLETE' : 'ARWING CRITICAL',
     title: victory ? winMeta.title : 'MISSION FAILED',
-    subtitle: victory ? winMeta.subtitle : `G-Diffuser offline in Sector 0${lvl} · Score: ${scoreStr}`,
+    subtitle: victory ? winMeta.subtitle : `G-Diffuser offline in Sector ${lvlPad} · Score: ${scoreStr}`,
     rank: classifyMissionRank({ accuracyPct, damageTaken: dmgInt, bombsLost: bombsLostInt }),
     stats: {
       timeStr: formatMissionClock(runTimeSec),
@@ -497,7 +506,7 @@ export function computeMissionReport({
     },
     breakdown: buildScoreBreakdown(scoreInt, kills, peakCombo, dmgInt, runStats),
     tip: resolveDeathTip(impactType, lvl, phase),
-    nextSector: victory && winMeta.nextLevel ? { level: winMeta.nextLevel, label: winMeta.nextLabel } : null,
-    retrySectorLabel: `RETRY SECTOR 0${retryLevel || lvl}`,
+    nextSector,
+    retrySectorLabel: `RETRY SECTOR ${String(retryLevel || lvl).padStart(2, '0')}`,
   };
 }

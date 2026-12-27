@@ -144,6 +144,7 @@ export default withMermaid(
               link: '/how-to/blender-studio-biome-editor',
             },
             { text: 'Blender 5.3.0 Studio (FX & Post-FX Studio)', link: '/how-to/blender-studio-fx-postfx' },
+            { text: 'Blender 5.3.0 Studio (UI/UX & Safe-Zones)', link: '/how-to/blender-studio-ui-ux' },
           ],
         },
         {

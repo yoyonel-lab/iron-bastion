@@ -4,11 +4,17 @@ import { DEFAULT_KEY_BINDINGS } from '../core/keyBindings.js';
 import { buildControlKeyBadges, detectAzertyLayout, isAzertyLocale } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
-import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
+import { navigateStartGrid, isStartControlId } from './menuNav.js';
+import {
+  buildSectorBriefingEntry,
+  fetchSectorCatalog,
+  getSectorCatalog,
+  isValidSectorId,
+  resolveSectorTitle,
+  subscribeSectorCatalog,
+} from './sectorCatalog.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
-/** @type {Record<number, string>} */
-const SECTOR_TITLES = { 1: 'THE CORRIDOR', 2: 'RED CANYON', 3: 'GUIANA AMAZON' };
 
 /**
  * @typedef {object} StartProgressLastRun
@@ -150,16 +156,14 @@ const EMPTY_PROGRESS = Object.freeze({ lastRun: null, clearedSectors: [] });
 function sanitizeProgress(raw) {
   if (!raw || typeof raw !== 'object') return { lastRun: null, clearedSectors: [] };
   const clearedSectors = Array.isArray(raw.clearedSectors)
-    ? [...new Set(raw.clearedSectors.map(Number).filter((n) => n === 1 || n === 2 || n === 3))].sort(
-        (a, b) => a - b
-      )
+    ? [...new Set(raw.clearedSectors.map(Number).filter(isValidSectorId))].sort((a, b) => a - b)
     : [];
   let lastRun = null;
   if (raw.lastRun && typeof raw.lastRun === 'object') {
     const outcome =
       raw.lastRun.outcome === 'victory' ? 'victory' : raw.lastRun.outcome === 'defeat' ? 'defeat' : null;
     const level = Number(raw.lastRun.level);
-    if (outcome && (level === 1 || level === 2 || level === 3))
+    if (outcome && isValidSectorId(level))
       lastRun = { outcome, level, score: Math.max(0, Math.floor(Number(raw.lastRun.score) || 0)) };
   }
   return { lastRun, clearedSectors };
@@ -200,19 +204,20 @@ export function saveStartProgress(progress, storage = globalThis.localStorage) {
  */
 export function formatLastRunNote(lastRun) {
   if (!lastRun) return 'READY FOR SORTIE · SECTOR 01 CORRIDOR';
-  if (lastRun.outcome === 'defeat')
-    return `LAST RUN — FAILED · RETRY ${SECTOR_TITLES[lastRun.level] || `SECTOR 0${lastRun.level}`}`;
-  return `LAST RUN — SECTOR 0${lastRun.level} CLEARED · SCORE ${String(Math.max(0, Math.floor(lastRun.score || 0))).padStart(6, '0')}`;
+  const lvlPad = String(lastRun.level).padStart(2, '0');
+  if (lastRun.outcome === 'defeat') return `LAST RUN — FAILED · RETRY ${resolveSectorTitle(lastRun.level)}`;
+  return `LAST RUN — SECTOR ${lvlPad} CLEARED · SCORE ${String(Math.max(0, Math.floor(lastRun.score || 0))).padStart(6, '0')}`;
 }
 
 /**
- * Picks the lowest uncleared sector (`1..3`), defaulting to `1` once all sectors are cleared.
+ * Picks the lowest uncleared sector from the active catalog, defaulting to `1` once all sectors are cleared.
  * @param {number[]|null|undefined} clearedSectors Cleared sector numbers.
- * @returns {number} Recommended sector level (`1..3`).
+ * @returns {number} Recommended sector level.
  */
 export function resolveRecommendedSector(clearedSectors) {
   const cleared = new Set(clearedSectors || []);
-  return [1, 2, 3].find((lvl) => !cleared.has(lvl)) ?? 1;
+  const ids = getSectorCatalog().map((e) => e.id);
+  return ids.find((lvl) => !cleared.has(lvl)) ?? 1;
 }
 
 function setKbdGroup(doc, containerId, labels) {
@@ -294,6 +299,13 @@ export function createStartScreenController({
     selectedBriefId = 'btn-start-level1',
     isAzerty = isAzertyLocale(nav),
     currentKeyBindings = DEFAULT_KEY_BINDINGS;
+  /** @type {Record<string, any>} */
+  const dynamicBriefings = {};
+  /** @type {Set<string>} */
+  const boundDynamicIds = new Set();
+
+  const getBriefingEntry = (id) => dynamicBriefings[id] || BRIEFING_CATALOG[id] || null;
+  const getAllBriefingIds = () => [...BRIEFING_IDS, ...Object.keys(dynamicBriefings)];
 
   function syncBriefingPreviewImage(entry) {
     const img = $('brief-preview-img');
@@ -305,7 +317,7 @@ export function createStartScreenController({
   }
 
   function selectBriefingTarget(targetId) {
-    const entry = BRIEFING_CATALOG[targetId];
+    const entry = getBriefingEntry(targetId);
     if (!entry) return selectedBriefId;
     selectedBriefId = targetId;
     const setT = (id, t) => {
@@ -321,7 +333,7 @@ export function createStartScreenController({
     setT('brief-preview-code', entry.previewCode);
     setT('brief-preview-threat', entry.previewThreat);
     setT('btn-play-key', entry.key);
-    for (const id of BRIEFING_IDS) {
+    for (const id of getAllBriefingIds()) {
       const el = $(id);
       if (!el) continue;
       const on = id === targetId;
@@ -329,6 +341,60 @@ export function createStartScreenController({
       el.setAttribute?.('aria-current', on ? 'true' : 'false');
     }
     return selectedBriefId;
+  }
+
+  function createDynamicSectorCard(entry) {
+    const card = doc.createElement('button');
+    card.id = `btn-start-level${entry.id}`;
+    card.type = 'button';
+    card.className = 'mission-card cut';
+    card.setAttribute?.('data-sector', String(entry.id));
+    if (card.dataset) card.dataset.sector = String(entry.id);
+    const badge = doc.createElement('span');
+    badge.className = 'rec is-hidden';
+    badge.id = `sector-badge-${entry.id}`;
+    const tag = doc.createElement('div');
+    tag.className = 'tag';
+    const keyHint = entry.id <= 3 ? ` · KEY ${entry.id}` : '';
+    tag.textContent = `SECTOR ${String(entry.id).padStart(2, '0')}${keyHint}`;
+    const heading = doc.createElement('h4');
+    heading.textContent = entry.cardTitle || entry.title;
+    const diff = doc.createElement('div');
+    diff.className = 'diff';
+    diff.setAttribute?.('aria-label', `Difficulty ${entry.diff || 3} of 4`);
+    for (let i = 0; i < 4; i++) {
+      const pip = doc.createElement('s');
+      if (i < (entry.diff || 3)) pip.className = 'on';
+      diff.appendChild(pip);
+    }
+    card.appendChild(badge);
+    card.appendChild(tag);
+    card.appendChild(heading);
+    card.appendChild(diff);
+    return card;
+  }
+
+  function ensureDynamicSectorButton(row, entry) {
+    const id = `btn-start-level${entry.id}`;
+    const btn = $(id) || createDynamicSectorCard(entry);
+    if (!$(id)) row.appendChild?.(btn);
+    if (boundDynamicIds.has(id)) return;
+    boundDynamicIds.add(id);
+    for (const ev of ['mouseenter', 'focus']) btn.addEventListener?.(ev, () => selectBriefingTarget(id));
+    if (!commandBus) return;
+    if (btn.dataset) btn.dataset.ibBound = '1';
+    btn.addEventListener?.('click', () => commandBus.dispatch?.(CMD.MISSION_START, { startLevel: entry.id }));
+  }
+
+  function syncSectorCatalog(entries = getSectorCatalog()) {
+    const row = doc?.querySelector?.('.missions-row');
+    const canMount = Boolean(row && typeof doc?.createElement === 'function');
+    for (const entry of entries || []) {
+      if (!entry || entry.id < 4) continue;
+      dynamicBriefings[`btn-start-level${entry.id}`] = buildSectorBriefingEntry(entry);
+      if (canMount) ensureDynamicSectorButton(row, entry);
+    }
+    renderProgress();
   }
 
   function renderProgress() {
@@ -340,7 +406,8 @@ export function createStartScreenController({
     }
     const cleared = new Set(progress.clearedSectors);
     const rec = resolveRecommendedSector(progress.clearedSectors);
-    for (const level of [1, 2, 3]) {
+    const ids = getSectorCatalog().map((e) => e.id);
+    for (const level of ids) {
       const badge = $(`sector-badge-${level}`);
       if (!badge) continue;
       const isCleared = cleared.has(level);
@@ -421,7 +488,8 @@ export function createStartScreenController({
    * @returns {StartProgress}
    */
   function recordMissionEnd({ victory = false, level = 1, score = 0 } = {}) {
-    const lvl = level === 2 || level === 3 ? level : 1;
+    const num = Number(level);
+    const lvl = isValidSectorId(num) ? num : 1;
     const cleared = new Set(progress.clearedSectors);
     if (victory) cleared.add(lvl);
     progress = saveStartProgress(
@@ -434,7 +502,7 @@ export function createStartScreenController({
 
   function activateFocusedStart() {
     const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
-    if (!active || !START_ALL_IDS.includes(active.id) || typeof active.click !== 'function') return false;
+    if (!active || !isStartControlId(active.id, doc) || typeof active.click !== 'function') return false;
     active.click();
     return true;
   }
@@ -443,7 +511,7 @@ export function createStartScreenController({
     const target = navigateStartGrid(doc, e.code, { shiftKey: e.shiftKey, sound });
     if (target) {
       e.preventDefault();
-      if (target.id in BRIEFING_CATALOG) selectBriefingTarget(target.id);
+      if (getBriefingEntry(target.id)) selectBriefingTarget(target.id);
       return true;
     }
     if ((e.code === 'Enter' || e.code === 'Space') && activateFocusedStart()) return (e.preventDefault(), true);
@@ -454,7 +522,7 @@ export function createStartScreenController({
     const code = dy > 0 ? 'ArrowDown' : dy < 0 ? 'ArrowUp' : dx > 0 ? 'ArrowRight' : dx < 0 ? 'ArrowLeft' : null;
     if (!code) return null;
     const target = navigateStartGrid(doc, code, { sound });
-    if (target && target.id in BRIEFING_CATALOG) selectBriefingTarget(target.id);
+    if (target && getBriefingEntry(target.id)) selectBriefingTarget(target.id);
     return target;
   }
 
@@ -501,10 +569,16 @@ export function createStartScreenController({
     applyStartKeycaps(doc, isAzerty, currentKeyBindings);
   });
   bindEvents();
+  syncSectorCatalog(getSectorCatalog());
   syncAll();
+  const unsubCatalog = subscribeSectorCatalog((entries) => syncSectorCatalog(entries));
+  if (typeof globalThis.fetch === 'function') {
+    fetchSectorCatalog().catch(() => {});
+  }
 
   return {
     syncAll,
+    syncSectorCatalog,
     syncAudioChips,
     syncInputChip,
     syncKeyBindings: (keyBindings) => {
@@ -517,11 +591,12 @@ export function createStartScreenController({
     renderProgress,
     recordMissionEnd,
     selectBriefingTarget,
-    getSelectedLaunchOpts: () => BRIEFING_CATALOG[selectedBriefId]?.launchOpts ?? false,
+    getSelectedLaunchOpts: () => getBriefingEntry(selectedBriefId)?.launchOpts ?? false,
     getSelectedBriefId: () => selectedBriefId,
     handleStartNavKey,
     navigateGamepad,
     activateGamepad: activateFocusedStart,
     getProgress: () => ({ lastRun: progress.lastRun, clearedSectors: [...progress.clearedSectors] }),
+    destroy: () => unsubCatalog(),
   };
 }

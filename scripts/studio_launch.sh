@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unified clean-exit launcher for Iron Bastion Blender 5.3.0 Studio (`studio` | `biome` | `workbench`).
+# Unified clean-exit launcher for Iron Bastion Blender 5.3.0 Studio (`studio` | `biome` | `workbench` | `fx` | `ui`).
 # Handles SIGINT/SIGTERM and Blender window close cleanly (exit 0, zero Python/Taskfile tracebacks,
 # zero lingering Flatpak Blender or background bridge/HTTP processes).
 set -euo pipefail
@@ -34,6 +34,10 @@ cleanup() {
     kill "$BLENDER_PID" 2>/dev/null || true
   fi
   flatpak kill org.blender.Blender >/dev/null 2>&1 || true
+  for _ in 1 2 3 4 5 6; do
+    grep -qi blender <<< "$(flatpak ps 2>/dev/null || true)" || break
+    sleep 0.2 # sleep-allow: blender-job-poll (wait Flatpak bwrap container reap)
+  done
   if [ -n "$BRIDGE_PID" ]; then
     kill "$BRIDGE_PID" 2>/dev/null || true
   fi
@@ -124,6 +128,20 @@ elif [ "$MODE" = "fx" ]; then
     fi
   fi
   set -- "$FX_STAGE" "$@"
+elif [ "$MODE" = "ui" ]; then
+  export IB_AUTO_UI="1"
+  mkdir -p "$ROOT/.cache/studio"
+  BLANK="$ROOT/.cache/studio/ui_blank.blend"
+  if [ ! -f "$BLANK" ]; then
+    if command -v blender >/dev/null 2>&1; then
+      IB_OUT_BLEND="$BLANK" blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
+    else
+      IB_OUT_BLEND="$BLANK" flatpak run --filesystem="$ROOT" org.blender.Blender --background --factory-startup --python-expr \
+        "import os, bpy; bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.wm.save_as_mainfile(filepath=os.environ['IB_OUT_BLEND'])"
+    fi
+  fi
+  set -- "$BLANK" "$@"
 fi
 
 start_bridge "ready"
@@ -167,11 +185,17 @@ done
 
 GAME_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
 FX_GAME_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&fxStudio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
+UI_GAME_URL="http://127.0.0.1:${DEV_PORT}/?studio=1&uiStudio=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
 echo "[studio] Open game with Live-Sync: $GAME_URL"
 if [ "$MODE" = "fx" ]; then
   echo "[studio] Open FX & Post-FX Live:    $FX_GAME_URL"
   if [ "$HTTP_READY" = "1" ] && [ "${NO_OPEN:-0}" != "1" ] && [ "$IS_BACKGROUND" = "0" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
     xdg-open "$FX_GAME_URL" >/dev/null 2>&1 &
+  fi
+elif [ "$MODE" = "ui" ]; then
+  echo "[studio] Open UI/UX Studio Live:    $UI_GAME_URL"
+  if [ "$HTTP_READY" = "1" ] && [ "${NO_OPEN:-0}" != "1" ] && [ "$IS_BACKGROUND" = "0" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$UI_GAME_URL" >/dev/null 2>&1 &
   fi
 fi
 echo "[studio] Open 1-Click Workbench:    http://127.0.0.1:${DEV_PORT}/?studio=1&workbench=1&studioPort=${BRIDGE_PORT}&studioToken=${STUDIO_TOKEN}"
@@ -182,9 +206,9 @@ CMD_ARGS+=(--python "$ROOT/scripts/blender/studio_boot.py")
 [ "${#BLENDER_FLAGS[@]}" -gt 0 ] && CMD_ARGS+=("${BLENDER_FLAGS[@]}")
 
 RC=0
-IB_ROOT="$ROOT" IRON_BASTION_REPO_ROOT="$ROOT" IB_AUTO_BIOME="${BIOME:-}" IB_AUTO_FX="${IB_AUTO_FX:-}" \
+IB_ROOT="$ROOT" IRON_BASTION_REPO_ROOT="$ROOT" IB_AUTO_BIOME="${BIOME:-}" IB_AUTO_FX="${IB_AUTO_FX:-}" IB_AUTO_UI="${IB_AUTO_UI:-}" \
   IB_STUDIO_AUTO_CONNECT=1 IB_STUDIO_PORT="$BRIDGE_PORT" IB_STUDIO_TOKEN="$STUDIO_TOKEN" \
-  IB_FX_GAME_URL="$FX_GAME_URL" \
+  IB_FX_GAME_URL="$FX_GAME_URL" IB_UI_GAME_URL="$UI_GAME_URL" \
   run_blender "${CMD_ARGS[@]}" &
 BLENDER_PID=$!
 wait "$BLENDER_PID" || RC=$?

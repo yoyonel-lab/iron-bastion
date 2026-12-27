@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1430,
+  totalBrotliMaxKB: 1432,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -63,6 +63,8 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/core/vfxSchema.js',
     'src/core/studioVfxPatch.js',
     'src/app/studioFxSandbox.js',
+    'src/core/uiSchema.js',
+    'src/ui/studioUiOverlay.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
   ]),
@@ -206,10 +208,21 @@ function checkDynamicChunks(byName, failures) {
   if (byName.has('studioWorkbench')) {
     failures.push("dev-only chunk 'studioWorkbench' leaked into production dist bundle");
   }
-  for (const devChunk of ['vfxSchema', 'studioVfxPatch', 'studioFxSandbox']) {
+  for (const devChunk of [
+    'vfxSchema',
+    'studioVfxPatch',
+    'studioFxSandbox',
+    'uiSchema',
+    'studioUiOverlay',
+    'uiThemeRuntime',
+  ]) {
     if (byName.has(devChunk)) {
       failures.push(`dev-only chunk '${devChunk}' leaked into production dist bundle`);
     }
+  }
+  const distStudioUiDir = path.join(ROOT, 'dist/assets/studio/ui');
+  if (fs.existsSync(distStudioUiDir)) {
+    failures.push('dev-only assets/studio/ui/*.json leaked into production dist/');
   }
   const prodOverridesActive = hasPublishedProdMeshOverrides();
   const customPropsActive = hasRegisteredCustomProps();

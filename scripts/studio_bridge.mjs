@@ -36,6 +36,8 @@ import {
   validateFxTimeScalePayload,
   validateFxTriggerPayload,
 } from '../src/core/studioVfxPatch.js';
+import { validateUiPatchPayload } from '../src/core/uiSchema.js';
+import { createStudioUiHttpHandler } from './lib/studio_bridge_ui.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -161,7 +163,7 @@ function serveLiveAsset(req, res, liveDir, urlPath, corsHeaders) {
     return;
   }
   const name = path.basename(urlPath.slice('/live/'.length));
-  if (!/^[a-zA-Z0-9._-]+\.(?:glb|json)$/.test(name)) {
+  if (!/^[a-zA-Z0-9._-]+\.(?:glb|json|png)$/.test(name)) {
     res.writeHead(404, { 'Content-Type': 'application/json', ...corsHeaders });
     res.end(JSON.stringify({ error: 'live_asset_not_found' }));
     return;
@@ -197,11 +199,16 @@ function serveLiveAsset(req, res, liveDir, urlPath, corsHeaders) {
     res.end(JSON.stringify({ error: 'live_asset_too_large' }));
     return;
   }
-  const ctype = name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json';
+  const ctype = name.endsWith('.glb')
+    ? 'model/gltf-binary'
+    : name.endsWith('.png')
+      ? 'image/png'
+      : 'application/json';
   res.writeHead(200, {
     'Content-Type': ctype,
     'Content-Length': String(stat.size),
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     ...corsHeaders,
   });
   if (req.method === 'HEAD') {
@@ -543,10 +550,37 @@ export function createStudioBridgeServer({
     return validator(msg.payload);
   };
 
+  const consumeRateBucket = (client, key, maxPerSec, now) => {
+    if (!client[key]) client[key] = [];
+    const arr = client[key];
+    while (arr.length > 0 && now - arr[0] >= 1000) arr.shift();
+    if (arr.length >= maxPerSec) return false;
+    arr.push(now);
+    return true;
+  };
+
+  const validateUiPatchMsg = (client, msg) => {
+    const trusted =
+      msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI || msg.role === STUDIO_ROLE.GAME;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const scope = msg.payload?.scope;
+    if (scope === 'hud_snapshot_ready') return { ok: false, error: 'bridge_only_scope' };
+    if (scope === 'hud_snapshot_request' && msg.role === STUDIO_ROLE.GAME) {
+      return { ok: false, error: 'untrusted_role' };
+    }
+    const now = Date.now();
+    if (!consumeRateBucket(client, 'uiPatchTimes', 60, now)) return { ok: false, error: 'ui_patch_rate_limited' };
+    if (scope === 'hud_snapshot_request' && !consumeRateBucket(client, 'uiSnapTimes', 6, now)) {
+      return { ok: false, error: 'ui_snapshot_rate_limited' };
+    }
+    return validateUiPatchPayload(msg.payload);
+  };
+
   const PATCH_VALIDATORS = {
     [STUDIO_MSG_TYPE.MATERIAL_PATCH]: [validateMaterialPatchMsg, 'material_patch_rejected', 'lastMaterialPatch'],
     [STUDIO_MSG_TYPE.LEVEL_PATCH]: [validateLevelPatchMsg, 'level_patch_rejected', 'lastLevelPatch'],
     [STUDIO_MSG_TYPE.BIOME_PATCH]: [validateBiomePatchMsg, 'biome_patch_rejected', 'lastBiomePatch'],
+    [STUDIO_MSG_TYPE.UI_PATCH]: [validateUiPatchMsg, 'ui_patch_rejected', 'lastUiPatch'],
     [STUDIO_MSG_TYPE.FX_PATCH]: [
       makeRateValidator('fxPatchTimes', 60, 'fx_patch_rate_limited', validateFxPatchPayload),
       'fx_patch_rejected',
@@ -661,6 +695,29 @@ export function createStudioBridgeServer({
     if (rejectPatchIfInvalid(client, msg, Buffer.byteLength(rawText, 'utf8'))) return;
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC) state.lastCamera = msg.payload;
     if (msg.type === STUDIO_MSG_TYPE.STATE_SNAPSHOT) state.lastSnapshot = msg.payload;
+    if (msg.type === STUDIO_MSG_TYPE.UI_PATCH && msg.payload?.scope === 'hud_snapshot_request') {
+      if (!handleUiHttp.tryConsumeRenderQuota()) {
+        sendBridgeReject(client, 'ui_patch_rejected', 'ui_render_rate_limited', msg.id);
+        return;
+      }
+      handleUiHttp
+        .renderAndPublishBackdrop({
+          aspectPreset: msg.payload?.aspectPreset || '16:9',
+        })
+        .catch((err) => {
+          console.warn('[studio-bridge] hud_snapshot_request render failed:', err?.message || err);
+          sendJson(
+            client,
+            createStudioMessage(
+              STUDIO_MSG_TYPE.ERROR,
+              STUDIO_ROLE.BRIDGE,
+              { code: 'ui_render_failed', reason: String(err?.message || 'render_failed') },
+              msg.id
+            )
+          );
+        });
+      return;
+    }
     broadcast(msg, client);
   };
 
@@ -788,9 +845,21 @@ export function createStudioBridgeServer({
     serveLiveAsset(req, res, liveDir, urlPath, corsHeaders);
   };
 
+  const handleUiHttp = createStudioUiHttpHandler({
+    repoRoot,
+    cacheDir,
+    liveDir,
+    requiredToken,
+    isAllowedOrigin: isAllowedWsOrigin,
+    isLoopbackRemote,
+    tokensMatch,
+    broadcast,
+  });
+
   const server = http.createServer((req, res) => {
     const rawUrl = req.url || '/';
     const urlPath = rawUrl.split('?')[0];
+    if (urlPath.startsWith('/studio/ui/') && handleUiHttp(req, res, rawUrl, urlPath)) return;
     if (urlPath === '/health') {
       const origin = req.headers.origin;
       const corsHeaders =
@@ -937,25 +1006,29 @@ export function createStudioBridgeServer({
       }),
     stop: () =>
       new Promise((resolve) => {
-        for (const c of clients) c.socket.destroy();
-        clients.clear();
-        for (const child of spawnedChildren) {
-          try {
-            child.kill?.('SIGTERM');
-          } catch {
-            /* ignore */
-          }
-        }
-        spawnedChildren.clear();
-        if (spawnedFlatpak) {
-          spawnedFlatpak = false;
-          try {
-            execFileSync('flatpak', ['kill', 'org.blender.Blender'], { stdio: 'ignore' });
-          } catch {
-            /* ignore */
-          }
-        }
-        server.close(() => resolve());
+        Promise.resolve(handleUiHttp.dispose?.())
+          .catch(() => {})
+          .finally(() => {
+            for (const c of clients) c.socket.destroy();
+            clients.clear();
+            for (const child of spawnedChildren) {
+              try {
+                child.kill?.('SIGTERM');
+              } catch {
+                /* ignore */
+              }
+            }
+            spawnedChildren.clear();
+            if (spawnedFlatpak) {
+              spawnedFlatpak = false;
+              try {
+                execFileSync('flatpak', ['kill', 'org.blender.Blender'], { stdio: 'ignore' });
+              } catch {
+                /* ignore */
+              }
+            }
+            server.close(() => resolve());
+          });
       }),
     getStats: () => ({ peers: countRoles(clients), rxCount: state.rxCount, txCount: state.txCount }),
   };

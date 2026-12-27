@@ -110,6 +110,40 @@ def _schedule_auto_fx(root):
     bpy.app.timers.register(_apply, first_interval=0.2)
 
 
+def _schedule_auto_ui(root):
+    def _apply():
+        import iron_bastion_studio
+
+        scene = getattr(bpy.context, "scene", None)
+        if scene is None:
+            return None
+        scene.ib_asset_repo_root = root
+        if hasattr(scene, "ib_level_repo_root"):
+            scene.ib_level_repo_root = root
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.ops_ui.load_ui_jsons_into_scene(scene, root)
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.gizmos_safezones.stage_iso_ui_world(
+                bpy.context,
+                repo_root=root,
+                biome_key="ocean",
+                preview_state="CORRIDOR",
+                activate_viewport=True,
+            )
+            scene.ib_ui_show_hud_backdrop = True
+            scene.ib_ui_show_safezones = False
+            scene.ib_ui_status = "UI Studio 1:1 pret"
+        with contextlib.suppress(Exception):
+            bpy.context.preferences.system.use_region_overlap = False
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.gizmos_safezones.frame_camera_beside_npanel(bpy.context)
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.ops_ui.schedule_live_hud_render(bpy.context, delay_s=0.35)
+        return None
+
+    bpy.app.timers.register(_apply, first_interval=0.2)
+
+
 def main():
     """Register current repo's Iron Bastion Studio addon and configure scene/UI."""
     root = os.environ.get("IB_ROOT", "").strip() or os.path.abspath(
@@ -146,6 +180,8 @@ def main():
         _schedule_auto_biome(root, auto_biome)
     elif os.environ.get("IB_AUTO_FX", "").strip() == "1":
         _schedule_auto_fx(root)
+    elif os.environ.get("IB_AUTO_UI", "").strip() == "1":
+        _schedule_auto_ui(root)
 
 
 if __name__ == "__main__":

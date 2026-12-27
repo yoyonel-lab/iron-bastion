@@ -151,10 +151,39 @@ Sur les planches Tri-Part ci-dessous (`Gauche = Procédural | Centre = GLB Blend
 | **Uniforms Post-FX (`uGrLo`/`uGrHi`/`uWpG`) vs recompilation shader** | Live-sync `< 1 ms` sur AgX, Bloom Kawase, Grading, Vignette/CA/Grain, Sun Flare et Warps | `3` uniforms vec3/vec4 supplémentaires dans `CinematicLensShader` (coût GPU mesuré `Neutre (=)` à `1920×1080` Vulkan) |
 | **Onglet dédié Blender `IB FX` (`ops_fx.py`) en 4 blocs pliables** | Zéro scroll, zéro pollution des éditeurs Asset/Level/Biome, prise en main immédiate (bouton `Save`/`Reset` non tronqués) | Un onglet supplémentaire dans la barre latérale `N` à côté de `Iron Bastion` |
 
+## 5quater. Phase 6 — UI/UX Studio Hybride 1:1 ISO, Rastériseur DOM Transparent & Découverte `S4+` (`#232`)
+
+- **SSOT JSON-First & Zéro FOUC Prod** : `assets/studio/ui/{theme,hud_layout,screens}.json` définissent l'intégralité des tokens CSS Deep Flight (standard + `@media (prefers-contrast: more)`), les variables de layout HUD (`--hud-pad-x/y`, `--hud-scale`, `--reticle-scale/opacity`, `--airframe-scale`, `--banner-top`), les rectangles normalisés des widgets (`desktop_16_9` / `mobile_20_9`) et le catalogue d'états (`TITLE`, `CORRIDOR`, `BOSS`, `PAUSE`, `MOBILE`). `scripts/compile_ui_tokens.mjs` valide le schéma (`src/core/uiSchema.js`), impose **WCAG AA** sur les deux palettes et compile atomiquement `styles/tokens.css` (`task blender:ui:check`, `0` FOUC dans `build_prod.mjs`).
+- **Rastériseur DOM/CSS Transparent Single-Flight (`scripts/lib/studio_ui_renderer.mjs`)** : le bridge (`POST /studio/ui/render`, quota partagé `12/s`, coalescence single-flight + 1 slot) maintient une session Chromium headless persistante (`0 %` CPU/GPU au repos via `stopLoop()`) qui rend le **vrai HTML/CSS/SVG/Google Fonts** à `1920×1080` (`16:9`) ou `2400×1080` (`20:9`) avec `omitBackground: true` (`alpha = 0` au centre 3D, translucidité glass exacte sur les widgets) et mesure en direct les rectangles `getBoundingClientRect()` (`measuredWidgets`).
+- **IDE Blender `5.3.0` 1:1 ISO (`IB UI` — `gizmos_safezones.py` + `ops_ui.py`)** : met en scène le biome 3D `S1/S2/S3` EEVEE Next `AgX` (`ops_biome` + `biome_preview_stage`), l'Arwing MK-IV à l'altitude de croisière exacte (`y = 6,5 m`, `scale = 0,68`), le Boss 3D en état `BOSS` et la caméra `IB_UI_Camera` calée sur `CHASE_CAMERA_SPEC` (`20 mm` sur capteur vertical `24 mm` → `vFOV = 61,93°`), affiche le PNG RGBA réel en fond caméra (`IB_HUD_Snapshot`, `alpha = 1,0`) + les Safe-Zones `measuredWidgets`, et permet d'éditer couleurs (`COLOR_GAMMA`), opacités, layout HUD, contraste WCAG AA et `Save / Rollback / Reset` sans quitter Blender.
+- **Web Studio Overlay natif (`0 B` en prod) & Découverte `S4+` (`src/ui/sectorCatalog.js`)** : `src/ui/studioUiOverlay.js` (0 `innerHTML`, dock contextuel non-occlusif, lazy sur `?studio=1`) applique les patches DOM/CSS via `src/ui/uiThemeRuntime.js` en **`< 1 ms`** (`< 20 ms`) avec protection `prefers-contrast: more`, tandis que `sectorCatalog.js` lit `assets/studio/levels/index.json` (`1..32`) pour alimenter `#start-screen`, `#end-screen` (`NEXT : SECTOR 04`) et `My Replays` (`SEC-04 · STUDIO GAUNTLET`) sans toucher `levelLoader.js`.
+
+```mermaid
+flowchart LR
+  JSON["assets/studio/ui/{theme,hud_layout,screens}.json"] --> COMP["compile_ui_tokens.mjs (WCAG AA + SHA-256)"]
+  COMP --> CSS["styles/tokens.css (0 FOUC prod)"]
+  BL["Blender 5.3.0 IB UI (Stage 1:1 61.93° + COLOR_GAMMA & HUD Sliders)"] <-->|"POST /studio/ui/render + WS ui.patch"| BR["studio_bridge.mjs + studio_ui_renderer.mjs"]
+  BR -->|"RGBA PNG + measuredWidgets"| LIVE[".cache/studio/live/hud_snapshot.png"]
+  BR <-->|"WS ui.patch < 20 ms"| OV["studioUiOverlay.js + uiThemeRuntime.js (0 B dist/)"]
+```
+
+![Phase 6 — Parité 1:1 Corridor S1 : fond HUD DOM/CSS transparent + Safe-Zones measuredWidgets dans Blender 5.3.0 et WebGL2](/images/studio/phase6-03-corridor-hud-backdrop.webp)
+
+![Phase 6 — Parité 1:1 Combat Boss : Dreadnought 3D + HUD Boss synchronisés entre Blender 5.3.0 et WebGL2](/images/studio/phase6-04-boss-state-sync.webp)
+
+### Tradeoffs explicites Phase 6
+
+| Décision | Ce que l'on gagne | Prix payé / limite acceptée |
+| :--- | :--- | :--- |
+| **Rastériseur Chromium headless persistant (`studio_ui_renderer.mjs`) + Stage 3D `61,93°` dans Blender (`IB UI`)** | Fidélité **100 % pixel-exacte** (vrais CSS/SVG/fonts, `alpha = 0` au centre 3D, Safe-Zones `getBoundingClientRect()` `0` dérive) et édition complète directement dans Blender à l'échelle 1:1 du jeu ; `0 B` en `dist/` | `~110–180 ms` de latence sur le rafraîchissement du fond PNG caméra Blender (debouncé `150 ms` hors thread UI + coalescence single-flight ; le jeu WebGL2 connecté reste synchronisé en `< 1 ms` via WS) |
+| **Compilation statique `assets/studio/ui/*.json` → `styles/tokens.css` dans `build_prod.mjs`** | `0` FOUC au premier paint, `0` fetch JSON en prod, exclusion complète de `assets/studio/ui/` et `uiSchema.js` du bundle | Recompilation (`task blender:ui:compile` / `Save`) requise après édition manuelle des JSON |
+| **Helper UI dédié `src/ui/sectorCatalog.js` lisant `assets/studio/levels/index.json`** | Découverte dynamique `S4+` (`1..32`) sur `#start-screen`, `#end-screen` et `My Replays` sans violation DAG ni couplage `gameplay/levelLoader.js` | `+1,8 KB` Brotli en prod (`totalBrotliMaxKB` ajusté `1430 → 1432 KB` pour la nouvelle capacité produit `S4+`) ; fallback statique `S1–S3` si hors-ligne |
+| **Échange PNG confiné dans `.cache/studio/live/hud_snapshot.png`** | 100 % compatible sandbox Flatpak (`0` `/tmp` partagé), égalité stricte `realpath` anti-symlink, validation `IHDR`/`IEND` EOF + quota partagé `12/s` | Fichier PNG local éphémère (`~55–180 KB`) réécrit atomiquement à chaque changement de layout/état |
+
 ## 6. Sécurité & Zéro Fuite Production
 
-- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 128 KiB`, défaut `128×256 = 32 KiB`, et URLs confinées), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` côté Python.
-- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js` et `./studioWorkbench.js` par des modules virtuels noop (`0 B`), et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `vfxSchema.js`, `studioVfxPatch.js`, `studioFxSandbox.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
+- **Authentification & confinement** : token par session `STUDIO_BRIDGE_TOKEN`, allowlist `Origin` local/LAN, validation stricte `validateStudioMeshReloadUrl()` (`/live/<entityId>.glb` même host+port + rôle `blender`), durcissement `biome.patch` (rôle `blender|cli`, rate-limit `60/s`, validation LUT `<= 128 KiB`, défaut `128×256 = 32 KiB`, et URLs confinées), durcissement `/studio/ui/{state,save,rollback,hud-snapshot}` (loopback `127.0.0.1` + `X-Studio-Token` + confinement `realpath` + rejet `hud_snapshot_ready` côté WS client + validation PNG `IHDR`/`IEND` EOF + `nosniff`), ouverture fichiers `O_NOFOLLOW` bloquant les symlinks, et confinement `resolve_confined_live_glb()` / `resolve_confined_live_png()` côté Python.
+- **Zéro impact `dist/main`** : `build_prod.mjs` remplace `./studioLiveBridge.js`, `./studioWorkbench.js` et `../ui/studioUiOverlay.js` par des modules virtuels noop (`0 B`), exclut `assets/studio/ui/` de `dist/`, et `check_boot_budgets.mjs` interdit `studioLiveBridge.js`, `studioWorkbench.js`, `studioBiomePatch.js`, `vfxSchema.js`, `studioVfxPatch.js`, `studioFxSandbox.js`, `uiSchema.js`, `studioUiOverlay.js`, `uiThemeRuntime.js`, `meshOverrideLoader.js` et tout fichier `.blend` dans `dist/`.
 
 ## Phase 1.6 — Architecture Workbench 1-Clic & Auto-Push `Ctrl+S`
 
