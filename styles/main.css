@@ -301,7 +301,6 @@ canvas {
   height: 100%;
   transform-origin: left center;
   will-change: transform;
-  transition: transform 0.08s linear;
 }
 .airframe-schematic {
   padding: 4px 8px;
