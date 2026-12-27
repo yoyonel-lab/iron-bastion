@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { collectShellCommandWindow } from '../scripts/check_docker_nonroot.mjs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,4 +72,21 @@ test('check_docker_nonroot static guardrail passes on entire repo', () => {
     encoding: 'utf8',
   });
   assert.match(out, /\[docker:nonroot\] OK/);
+});
+
+test('check_docker_nonroot stops lookahead at YAML/command boundaries (no flag borrowing)', () => {
+  const yaml = [
+    '      - docker run --rm alpine',
+    '      - echo --user 1000:1000 --cap-drop=ALL --security-opt=no-new-privileges',
+  ];
+  assert.equal(collectShellCommandWindow(yaml, 0, 6), '      - docker run --rm alpine');
+  const withCont = collectShellCommandWindow(
+    ['docker run \\', '  --user 1000:1000 \\', '  alpine', '  - echo bad'],
+    0,
+    6
+  );
+  assert.match(withCont, /--user 1000:1000/);
+  assert.doesNotMatch(withCont, /echo bad/);
+  const yamlBreak = collectShellCommandWindow(['docker run \\', '  - next: cmd'], 0, 6);
+  assert.doesNotMatch(yamlBreak, /next: cmd/);
 });

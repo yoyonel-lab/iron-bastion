@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadTaskfileBundle } from '../scripts/audit_taskfile.mjs';
 import {
   IBR2_BYTES_PER_TICK,
   IBR2_HEADER_BYTES,
@@ -44,27 +45,6 @@ function collectMarkdownFiles(entry) {
 
 function getAllLiveDocs() {
   return LIVE_DOC_ROOTS.flatMap(collectMarkdownFiles).sort();
-}
-
-function addTaskAliases(line, names) {
-  const aliasMatch = line.match(/^\s+aliases:\s*\[([^\]]+)\]/);
-  if (!aliasMatch) return;
-  for (const raw of aliasMatch[1].split(',')) {
-    const cleaned = raw.trim().replace(/^['"]|['"]$/g, '');
-    if (cleaned) names.add(cleaned);
-  }
-}
-
-function extractTaskNamesFromTaskfile(text) {
-  const names = new Set();
-  const tasksIdx = text.search(/^tasks:\s*$/m);
-  if (tasksIdx < 0) return names;
-  for (const line of text.slice(tasksIdx).split(/\r?\n/)) {
-    const taskMatch = line.match(/^ {2}([a-z0-9:_-]+):\s*$/i);
-    if (taskMatch) names.add(taskMatch[1]);
-    addTaskAliases(line, names);
-  }
-  return names;
 }
 
 function extractViewerModelIds(vueText) {
@@ -141,19 +121,11 @@ test('Doc-Drift Lock: every src/scripts/replays/benchmarks ref and relative link
 });
 
 test('Doc-Drift Lock: every documented task in commandes-taskfile.md exists in Taskfile.yml', () => {
-  const sources = [fs.readFileSync('Taskfile.yml', 'utf8')];
-  if (fs.existsSync('taskfiles')) {
-    for (const file of fs.readdirSync('taskfiles').filter((f) => f.endsWith('.yml'))) {
-      sources.push(fs.readFileSync(path.join('taskfiles', file), 'utf8'));
-    }
-  }
-  const declared = new Set();
-  for (const src of sources) {
-    for (const name of extractTaskNamesFromTaskfile(src)) declared.add(name);
-  }
+  const bundle = loadTaskfileBundle(process.cwd());
+  const declared = new Set([...bundle.tasks.map((t) => t.name), ...Object.keys(bundle.aliasToTask)]);
   const md = fs.readFileSync('docs/reference/commandes-taskfile.md', 'utf8');
   const unknown = [];
-  for (const m of md.matchAll(/`task ([a-z][a-z0-9:_-]*)`/gi)) {
+  for (const m of md.matchAll(/`task ([a-z][a-z0-9:_-]*)(?:[^`]*)`/gi)) {
     const name = m[1];
     if (!declared.has(name)) unknown.push(name);
   }

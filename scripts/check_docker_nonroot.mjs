@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * Static CI guardrail verifying that EVERY `docker run` and `docker exec` invocation across
- * `scripts/`, `tests/`, and `Taskfile.yml` executes strictly non-root:
+ * `scripts/`, `tests/`, `taskfiles/`, and `Taskfile.yml` executes strictly non-root:
  *   - `docker run` MUST pass `--user` / `-u`, `--cap-drop=ALL`, and `--security-opt=no-new-privileges`
  *     (or delegate to `buildNonRootApacheRunArgs`).
  *   - `docker exec` MUST pass `-u` / `--user` (or delegate to `buildNonRootExecArgs`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SELF_REL = 'scripts/check_docker_nonroot.mjs';
@@ -65,22 +65,35 @@ function checkJsDockerArrays(rel, src, failures) {
   }
 }
 
+export function collectShellCommandWindow(lines, startIdx, maxLines) {
+  const collected = [lines[startIdx]];
+  let prevContinued = lines[startIdx].trimEnd().endsWith('\\');
+  for (let j = startIdx + 1; j < Math.min(lines.length, startIdx + maxLines); j++) {
+    if (!prevContinued) break;
+    const next = lines[j];
+    if (/^\s*-\s+/.test(next) || /^ {2}[a-zA-Z0-9:_-]+:/.test(next)) break;
+    collected.push(next);
+    prevContinued = next.trimEnd().endsWith('\\');
+  }
+  return collected.join(' ');
+}
+
 function auditFile(absPath) {
   const rel = path.relative(ROOT, absPath).replace(/\\/g, '/');
   if (rel === SELF_REL) return [];
   const src = fs.readFileSync(absPath, 'utf8');
   const failures = [];
 
-  if (rel.endsWith('.sh') || rel === 'Taskfile.yml' || (rel.startsWith('taskfiles/') && rel.endsWith('.yml'))) {
+  if (rel.endsWith('.sh') || rel === 'Taskfile.yml' || (rel.startsWith('taskfiles/') && /\.ya?ml$/.test(rel))) {
     const lines = src.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (/^\s*#/.test(line)) continue;
       if (/\bdocker\s+run\b/.test(line)) {
-        const win = lines.slice(i, Math.min(lines.length, i + 6)).join(' ');
+        const win = collectShellCommandWindow(lines, i, 6);
         checkShellRunLine(rel, i + 1, win, failures);
       } else if (/\bdocker\s+exec\b/.test(line)) {
-        const win = lines.slice(i, Math.min(lines.length, i + 4)).join(' ');
+        const win = collectShellCommandWindow(lines, i, 4);
         checkShellExecLine(rel, i + 1, win, failures);
       }
     }
@@ -90,16 +103,19 @@ function auditFile(absPath) {
   return failures;
 }
 
-const targets = [
-  ...walkFiles(path.join(ROOT, 'scripts'), ['.sh', '.mjs', '.js']),
-  ...walkFiles(path.join(ROOT, 'tests'), ['.mjs', '.js']),
-  ...walkFiles(path.join(ROOT, 'taskfiles'), ['.yml']),
-  path.join(ROOT, 'Taskfile.yml'),
-];
-const failures = targets.flatMap(auditFile);
-if (failures.length) {
-  console.error('[docker:nonroot] FAIL:');
-  for (const f of failures) console.error(`  - ${f}`);
-  process.exit(1);
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMain) {
+  const targets = [
+    ...walkFiles(path.join(ROOT, 'scripts'), ['.sh', '.mjs', '.js']),
+    ...walkFiles(path.join(ROOT, 'tests'), ['.mjs', '.js']),
+    ...walkFiles(path.join(ROOT, 'taskfiles'), ['.yml', '.yaml']),
+    path.join(ROOT, 'Taskfile.yml'),
+  ];
+  const failures = targets.flatMap(auditFile);
+  if (failures.length) {
+    console.error('[docker:nonroot] FAIL:');
+    for (const f of failures) console.error(`  - ${f}`);
+    process.exit(1);
+  }
+  console.log(`[docker:nonroot] OK (${targets.length} files verified, 100% Docker commands non-root + hardened).`);
 }
-console.log(`[docker:nonroot] OK (${targets.length} files verified, 100% Docker commands non-root + hardened).`);

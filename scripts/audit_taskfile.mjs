@@ -62,12 +62,13 @@ const SKIP_EXTS = new Set([
 ]);
 
 const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
-const TASK_NAME_RE = /^ {2}([a-zA-Z0-9:_-]+):$/;
+const TASK_NAME_RE = /^ {2}([a-zA-Z0-9:_-]+):\s*$/;
 const TASK_CMD_RE = /\btask\s+([a-zA-Z0-9:_-]+)/g;
+const DOC_TABLE_TASK_RE = /`task\s+([a-zA-Z0-9:_-]+)(?:[^`]*)`/g;
 const SCRIPT_REF_RE = /scripts\/[a-zA-Z0-9_./-]+/g;
 const SHELL_LOGIC_RE = /(?:^|[;&|(]\s*)(?:if|for|while|case)\s+|\bset\s+-[a-zA-Z]/;
-const MULTILINE_RE = /^\s+(?:-\s*[|>]|cmd:\s*[|>])/;
-const DYNAMIC_SH_RE = /\bsh:\s*/;
+const MULTILINE_RE = /^\s+(?:-\s*(?:cmd:\s*)?[|>]|cmd:\s*[|>])/;
+const DYNAMIC_SH_RE = /(?:^|\s|-\s*)sh:\s*/;
 
 const EXTERNAL_DEP_RULES = [
   ['ANDROID_PROFILER_DIR', /\b(?:ANDROID_PROFILER_DIR|SKILL_DIR)\b/],
@@ -360,6 +361,11 @@ function collectCmdLines(blockLines) {
   for (let i = 1; i < blockLines.length; i += 1) {
     const l = blockLines[i];
     if (!l.trim()) continue;
+    const flowCmds = !state.inMultiline ? l.match(/^ {4}cmds:\s*(\[.*\])\s*$/) : null;
+    if (flowCmds) {
+      for (const item of parseListValue(flowCmds[1])) cmdLines.push(`      - ${item}`);
+      continue;
+    }
     if (stepCmdScanState(state, l, l.search(/\S/)) === 'append') cmdLines.push(l);
   }
   return cmdLines;
@@ -422,11 +428,29 @@ function collectGuardScriptRefs(blockLines) {
   return refs;
 }
 
+function hasDynamicShInSections(blockLines) {
+  let inShSection = false;
+  for (let i = 1; i < blockLines.length; i += 1) {
+    const l = blockLines[i];
+    if (!l.trim() || /^\s*#/.test(l)) continue;
+    if (/^ {4}(?:vars|preconditions):\s*$/.test(l)) {
+      inShSection = true;
+      continue;
+    }
+    if (/^ {4}preconditions:\s*\[.*\bsh:\s*/.test(l) || /^ {4}vars:\s*\{.*\bsh:\s*/.test(l)) return true;
+    if (/^ {4}[a-zA-Z0-9_-]+:/.test(l)) {
+      inShSection = false;
+      continue;
+    }
+    if (inShSection && DYNAMIC_SH_RE.test(l)) return true;
+  }
+  return false;
+}
+
 function buildParsedTask(name, startLine, endLine, blockLines) {
   let desc = '';
   let hasSummary = false;
   let isInternal = false;
-  let hasDynamicShVar = false;
   const aliases = [];
   const deps = [];
 
@@ -436,10 +460,11 @@ function buildParsedTask(name, startLine, endLine, blockLines) {
     if (descMatch) desc = unquoteYaml(descMatch[1]);
     if (/^ {4}summary:/.test(l)) hasSummary = true;
     if (/^ {4}internal:\s*true\b/.test(l)) isInternal = true;
-    if (DYNAMIC_SH_RE.test(l)) hasDynamicShVar = true;
     if (/^ {4}aliases:/.test(l)) aliases.push(...extractInlineOrBlockList(blockLines, i, 'aliases'));
     if (/^ {4}deps:/.test(l)) deps.push(...extractInlineOrBlockList(blockLines, i, 'deps'));
   }
+
+  const hasDynamicShVar = hasDynamicShInSections(blockLines);
 
   const cmdLines = collectCmdLines(blockLines);
   const cmdMeta = scanCmdMetadata(cmdLines);
@@ -521,30 +546,79 @@ export function parseTaskfileIncludes(yamlText) {
   return [...includes];
 }
 
-function loadTaskfileBundle(rootDir) {
-  const rootPath = path.join(rootDir, 'Taskfile.yml');
+function detectDuplicates(tasks) {
+  const seenTasks = new Map();
+  const duplicateTasks = [];
+  for (const t of tasks) {
+    const first = seenTasks.get(t.name);
+    if (first) duplicateTasks.push(`${t.name} (${first} & ${t.sourceFile})`);
+    else seenTasks.set(t.name, t.sourceFile);
+  }
+  const seenAliases = new Map();
+  const duplicateAliases = [];
+  for (const t of tasks) {
+    for (const alias of t.aliases) {
+      if (seenTasks.has(alias)) {
+        duplicateAliases.push(`${alias} (alias of ${t.name} collides with task in ${seenTasks.get(alias)})`);
+      } else if (seenAliases.has(alias)) {
+        duplicateAliases.push(`${alias} (${seenAliases.get(alias)} & ${t.name})`);
+      } else {
+        seenAliases.set(alias, t.name);
+      }
+    }
+  }
+  return { duplicateTasks, duplicateAliases };
+}
+
+/**
+ * Load root Taskfile.yml and all confined included taskfiles with integrity diagnostics.
+ * @param {string} rootDir
+ */
+export function loadTaskfileBundle(rootDir) {
+  const rootResolved = path.resolve(rootDir);
+  const rootReal = fs.realpathSync(rootResolved);
+  const rootPath = path.join(rootResolved, 'Taskfile.yml');
   const rootText = fs.readFileSync(rootPath, 'utf8');
   const rootParsed = parseTaskfileSource(rootText);
   const includes = parseTaskfileIncludes(rootText);
   const tasks = rootParsed.tasks.map((t) => ({ ...t, sourceFile: 'Taskfile.yml' }));
   const aliasToTask = { ...rootParsed.aliasToTask };
   const loadedModules = [];
+  const missingIncludes = [];
+  const escapedIncludes = [];
 
   for (const rel of includes) {
-    const abs = path.join(rootDir, rel);
-    if (!fs.existsSync(abs)) continue;
-    const modParsed = parseTaskfileSource(fs.readFileSync(abs, 'utf8'));
+    const abs = path.resolve(rootResolved, rel);
+    if (!abs.startsWith(rootResolved + path.sep)) {
+      escapedIncludes.push(rel);
+      continue;
+    }
+    if (!fs.existsSync(abs)) {
+      missingIncludes.push(rel);
+      continue;
+    }
+    const absReal = fs.realpathSync(abs);
+    if (!absReal.startsWith(rootReal + path.sep)) {
+      escapedIncludes.push(rel);
+      continue;
+    }
+    const modParsed = parseTaskfileSource(fs.readFileSync(absReal, 'utf8'));
     loadedModules.push(rel);
     for (const t of modParsed.tasks) tasks.push({ ...t, sourceFile: rel });
     Object.assign(aliasToTask, modParsed.aliasToTask);
   }
 
+  const { duplicateTasks, duplicateAliases } = detectDuplicates(tasks);
   return {
     tasks,
     aliasToTask,
     rootTaskfileLines: rootParsed.totalLines,
     moduleFilesCount: loadedModules.length,
     definitionFiles: new Set(['Taskfile.yml', ...loadedModules]),
+    missingIncludes,
+    escapedIncludes,
+    duplicateTasks,
+    duplicateAliases,
   };
 }
 
@@ -598,6 +672,23 @@ function bucketForFile(relPath) {
   return 'other';
 }
 
+function recordDocTableRow(trimmed, taskSet, aliasToTask, documented, ghosts) {
+  for (const m of trimmed.matchAll(DOC_TABLE_TASK_RE)) {
+    const token = m[1];
+    if (token.startsWith('-')) continue;
+    if (taskSet.has(token)) documented.add(token);
+    else if (aliasToTask[token]) documented.add(aliasToTask[token]);
+    else ghosts.add(token);
+  }
+  const firstCell = trimmed.split('|')[1] || '';
+  for (const m of firstCell.matchAll(/`([a-zA-Z0-9:_-]+)`/g)) {
+    const token = m[1];
+    if (taskSet.has(token)) documented.add(token);
+    else if (aliasToTask[token]) documented.add(aliasToTask[token]);
+  }
+  if (taskSet.has('default') && /`task`/.test(firstCell)) documented.add('default');
+}
+
 function parseDocTaskParity(rootDir, taskSet, aliasToTask) {
   const docPath = path.join(rootDir, 'docs', 'reference', 'commandes-taskfile.md');
   if (!fs.existsSync(docPath)) {
@@ -607,24 +698,11 @@ function parseDocTaskParity(rootDir, taskSet, aliasToTask) {
   const documented = new Set();
   const ghosts = new Set();
 
-  for (const m of content.matchAll(TASK_CMD_RE)) {
-    const token = m[1];
-    if (token.startsWith('-')) continue;
-    if (taskSet.has(token)) {
-      documented.add(token);
-    } else if (aliasToTask[token]) {
-      documented.add(aliasToTask[token]);
-    } else {
-      ghosts.add(token);
-    }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) continue;
+    recordDocTableRow(trimmed, taskSet, aliasToTask, documented, ghosts);
   }
-  for (const m of content.matchAll(/`([a-zA-Z0-9:_-]+)`/g)) {
-    const token = m[1];
-    if (taskSet.has(token)) documented.add(token);
-    else if (aliasToTask[token]) documented.add(aliasToTask[token]);
-  }
-  // Standalone `task` in reference table documents the default entrypoint.
-  if (taskSet.has('default') && /`task`/.test(content)) documented.add('default');
 
   const undocumentedTasks = [...taskSet].filter((name) => !documented.has(name)).sort();
   return {
@@ -983,12 +1061,13 @@ function buildDomainSummary(entries) {
     const row = byDomain[e.domain];
     row.total += 1;
     row.loc += e.loc;
-    row[e.action] += 1;
+    if (e.action) row[e.action] += 1;
   }
   return Object.values(byDomain).sort((a, b) => b.total - a.total);
 }
 
 function renderActionTable(summary) {
+  const actions = summary.actions;
   return [
     '| Métrique | Valeur |',
     '| :--- | ---: |',
@@ -999,11 +1078,11 @@ function renderActionTable(summary) {
     `| Modules \`taskfiles/*.yml\` | ${summary.moduleFilesCount ?? 0} |`,
     `| Tâches publiques (\`task --list\`) | ${summary.publicListCount ?? 'N/A'} |`,
     `| Tâches masquées appelables (\`summary:\`) | ${summary.hiddenCallableCount ?? 'N/A'} |`,
-    `| \`keep-public\` (cible racine) | ${summary.actions['keep-public']} |`,
-    `| \`group-param\` | ${summary.actions['group-param']} |`,
-    `| \`mark-internal\` | ${summary.actions['mark-internal']} |`,
-    `| \`deprecate-alias\` | ${summary.actions['deprecate-alias']} |`,
-    `| \`remove\` | ${summary.actions.remove} |`,
+    `| \`keep-public\` (cible racine) | ${actions ? actions['keep-public'] : 'N/A'} |`,
+    `| \`group-param\` | ${actions ? actions['group-param'] : 'N/A'} |`,
+    `| \`mark-internal\` | ${actions ? actions['mark-internal'] : 'N/A'} |`,
+    `| \`deprecate-alias\` | ${actions ? actions['deprecate-alias'] : 'N/A'} |`,
+    `| \`remove\` | ${actions ? actions.remove : 'N/A'} |`,
     `| Cibles CI (\`.github/workflows/\`) | ${summary.ciTargetsCount} |`,
     `| Blocs shell multilignes | ${summary.multilineBlocksCount} |`,
     `| Appels shell récursifs \`task ...\` | ${summary.shellRecursiveCount ?? 0} |`,
@@ -1163,9 +1242,28 @@ function collectThresholdFailures(stats, limits) {
   return failures;
 }
 
+function collectIntegrityFailures(summary, limits) {
+  const checks = [
+    ['missingIncludes', summary.missingIncludes],
+    ['escapedIncludes', summary.escapedIncludes],
+    ['duplicateTasks', summary.duplicateTasks],
+    ['duplicateAliases', summary.duplicateAliases],
+  ];
+  const failures = [];
+  for (const [label, list] of checks) {
+    if (Array.isArray(list) && list.length > 0) failures.push(`${label}=[${list.join(', ')}]`);
+  }
+  if (summary.runtimeCheckStatus === 'error') {
+    failures.push(`runtimeCheckStatus=error (${summary.runtimeCheckError || 'task failed'})`);
+  } else if (limits.requireRuntimeMatch && summary.runtimeCheckStatus === 'missing-binary' && process.env.CI) {
+    failures.push('runtimeCheckStatus=missing-binary (task binary required in CI)');
+  }
+  return failures;
+}
+
 /**
  * Evaluate deterministic CI anti-drift parity gate thresholds against an audit report.
- * Skips runtime parity gracefully only when `task` binary is unavailable (`parseRuntimeMatch === null`).
+ * Skips runtime parity gracefully only when `task` binary is missing (`ENOENT`) outside CI.
  * @param {object} report
  * @param {Partial<typeof DEFAULT_CHECK_THRESHOLDS>} [thresholds]
  */
@@ -1186,9 +1284,15 @@ export function evaluateTaskfileCheckGate(report, thresholds = {}) {
     undocumented: s.undocumentedCount ?? 0,
     ghostDoc: s.ghostDocCount ?? 0,
   };
-  const failures = collectThresholdFailures(stats, limits);
-  if (limits.requireRuntimeMatch && s.parseRuntimeMatch === false) {
-    failures.push(`parseRuntimeMatch=false (parsed=${total}, runtime=${s.runtimeTasks})`);
+  const failures = [...collectIntegrityFailures(s, limits), ...collectThresholdFailures(stats, limits)];
+  if (limits.requireRuntimeMatch && s.runtimeCheckStatus !== 'error' && s.parseRuntimeMatch === false) {
+    const missing = Array.isArray(s.runtimeMissingTasks) ? s.runtimeMissingTasks : [];
+    const extra = Array.isArray(s.runtimeExtraTasks) ? s.runtimeExtraTasks : [];
+    const detail =
+      missing.length > 0 || extra.length > 0
+        ? `missing=[${missing.slice(0, 5).join(', ')}], extra=[${extra.slice(0, 5).join(', ')}]`
+        : `parsed=${total}, runtime=${s.runtimeTasks}`;
+    failures.push(`parseRuntimeMatch=false (${detail})`);
   }
   for (const t of tasks) {
     const len = t.descLen ?? (t.desc ? t.desc.length : 0);
@@ -1223,9 +1327,12 @@ function getRuntimeTaskNames(cwd) {
       maxBuffer: 8 * 1024 * 1024,
     });
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed.tasks) ? parsed.tasks.map((t) => t.name) : [];
-  } catch (_err) {
-    return null;
+    const names = Array.isArray(parsed.tasks) ? parsed.tasks.map((t) => t.name) : [];
+    return { status: 'ok', names, error: null };
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { status: 'missing-binary', names: null, error: null };
+    const error = err?.message ? String(err.message).split('\n')[0] : String(err);
+    return { status: 'error', names: null, error };
   }
 }
 
@@ -1268,7 +1375,7 @@ export async function buildAuditReport(rootDir, options = {}) {
   const withRefs = options.withRefs !== false;
   const parsed = loadTaskfileBundle(rootDir);
   const taskNames = parsed.tasks.map((t) => t.name);
-  const runtimeNames = getRuntimeTaskNames(rootDir);
+  const runtime = getRuntimeTaskNames(rootDir);
   const scan = withRefs
     ? scanRepoTaskReferences(rootDir, taskNames, parsed.aliasToTask, parsed.definitionFiles)
     : buildFastDocScan(rootDir, taskNames, parsed.aliasToTask);
@@ -1280,19 +1387,17 @@ export async function buildAuditReport(rootDir, options = {}) {
   for (const t of parsed.tasks) for (const s of t.scriptRefs) allScriptRefs.add(s);
   const unreferencedScripts = withRefs ? auditUnreferencedScripts(rootDir, allScriptRefs) : [];
 
-  const actions = {
-    'keep-public': 0,
-    'group-param': 0,
-    'mark-internal': 0,
-    'deprecate-alias': 0,
-    remove: 0,
-  };
+  const actions = withRefs
+    ? { 'keep-public': 0, 'group-param': 0, 'mark-internal': 0, 'deprecate-alias': 0, remove: 0 }
+    : null;
   const enrichedTasks = parsed.tasks.map((t) => {
     const refs = scan.refs[t.name];
     const hist = history[t.name] || null;
     const internalCallers = callersMap[t.name] || [];
-    const cls = classifyTask(t, refs, hist, internalCallers);
-    actions[cls.action] += 1;
+    const cls = withRefs
+      ? classifyTask(t, refs, hist, internalCallers)
+      : { domain: resolveDomain(t.name), targetFile: DOMAIN_TARGET_FILES[resolveDomain(t.name)], action: null };
+    if (actions && cls.action) actions[cls.action] += 1;
     return {
       ...t,
       refs,
@@ -1312,14 +1417,32 @@ export async function buildAuditReport(rootDir, options = {}) {
   const hiddenCallableCount = parsed.tasks.filter((t) => t.descLen === 0 && !t.isInternal).length;
   const shellRecursiveCount = parsed.tasks.reduce((acc, t) => acc + t.shellTaskCalls.length, 0);
 
-  const runtimeTasks = runtimeNames ? runtimeNames.length : null;
+  const runtimeTasks = runtime.names ? runtime.names.length : null;
+  let runtimeMissingTasks = [];
+  let runtimeExtraTasks = [];
+  let parseRuntimeMatch = null;
+  if (runtime.names !== null) {
+    const parsedSet = new Set(taskNames);
+    const runtimeSet = new Set(runtime.names);
+    runtimeMissingTasks = [...parsedSet].filter((name) => !runtimeSet.has(name)).sort();
+    runtimeExtraTasks = [...runtimeSet].filter((name) => !parsedSet.has(name)).sort();
+    parseRuntimeMatch = runtimeMissingTasks.length === 0 && runtimeExtraTasks.length === 0;
+  }
   return {
     summary: {
       totalTasks: parsed.tasks.length,
       runtimeTasks,
-      parseRuntimeMatch: runtimeTasks === null ? null : runtimeTasks === parsed.tasks.length,
+      runtimeCheckStatus: runtime.status,
+      runtimeCheckError: runtime.error,
+      parseRuntimeMatch,
+      runtimeMissingTasks,
+      runtimeExtraTasks,
       rootTaskfileLines: parsed.rootTaskfileLines,
       moduleFilesCount: parsed.moduleFilesCount,
+      missingIncludes: parsed.missingIncludes,
+      escapedIncludes: parsed.escapedIncludes,
+      duplicateTasks: parsed.duplicateTasks,
+      duplicateAliases: parsed.duplicateAliases,
       publicListCount,
       hiddenCallableCount,
       actions,

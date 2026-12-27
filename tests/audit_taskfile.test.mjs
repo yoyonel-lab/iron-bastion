@@ -9,6 +9,7 @@ import {
   buildAuditReport,
   classifyTask,
   evaluateTaskfileCheckGate,
+  loadTaskfileBundle,
   parseGitTaskHistory,
   parseTaskfileIncludes,
   parseTaskfileSource,
@@ -127,6 +128,44 @@ describe('parseTaskfileSource', () => {
     assert.deepEqual(blk.aliases, ['blk']);
     assert.deepEqual(blk.deps, ['play']);
   });
+
+  it('handles - cmd: | multiline, flow cmds, trailing header whitespace, and sh: in desc/comments', () => {
+    const yaml = [
+      'version: "3"',
+      'tasks:',
+      '  cmd:multi:   ',
+      '    desc: "Avoid false sh: trigger"',
+      '    # sh: ignored comment',
+      '    cmds:',
+      '      - cmd: |',
+      '          echo one',
+      '          echo two',
+      '  flow:cmd:',
+      '    desc: "Flow style"',
+      '    cmds: ["task play", "node scripts/run.mjs"]',
+      '  precond:inline:',
+      '    desc: "Dynamic precondition"',
+      '    preconditions: [{ sh: "test -f a" }]',
+      '    cmds:',
+      '      - echo ok',
+    ].join('\n');
+
+    const { tasks } = parseTaskfileSource(yaml);
+    assert.equal(tasks.length, 3);
+
+    const multi = tasks.find((t) => t.name === 'cmd:multi');
+    assert.ok(multi);
+    assert.equal(multi.hasMultilineBlock, true);
+    assert.equal(multi.hasDynamicShVar, false);
+
+    const flow = tasks.find((t) => t.name === 'flow:cmd');
+    assert.deepEqual(flow.shellTaskCalls, ['play']);
+    assert.deepEqual(flow.scriptRefs, ['scripts/run.mjs']);
+    assert.equal(flow.hasMultilineBlock, false);
+
+    const pre = tasks.find((t) => t.name === 'precond:inline');
+    assert.equal(pre.hasDynamicShVar, true);
+  });
 });
 
 describe('scanRepoTaskReferences', () => {
@@ -143,7 +182,15 @@ describe('scanRepoTaskReferences', () => {
       writeFile(
         root,
         'docs/reference/commandes-taskfile.md',
-        '| `task` | default |\n| `task play` | run |\n| `task start` | alias |\n| `qa` | backtick |\n| `OFF` | non-task |\n| `task ghost:cmd` | missing |\n'
+        [
+          'Prose mentioning `check` and `docs` and `task ghost:prose` must NOT match.',
+          '| `task` | default |',
+          '| `task play` | run |',
+          '| `task start` | alias |',
+          '| `qa` | backtick |',
+          '| `OFF` | non-task |',
+          '| `task ghost:cmd` | missing |',
+        ].join('\n')
       );
       writeFile(root, 'node_modules/pkg/index.js', 'task check\n');
       writeFile(root, 'assets/pic.png', 'task check');
@@ -407,9 +454,49 @@ describe('classifyTask and renderMarkdownReport', () => {
       assert.equal(report.summary.hiddenCallableCount, 1);
       assert.equal(report.summary.shellRecursiveCount, 1);
       assert.equal(report.summary.rootTaskfileLines, rootYaml.split('\n').length);
+      assert.deepEqual(report.summary.missingIncludes, ['taskfiles/missing.yml']);
       assert.equal(report.tasks.find((t) => t.name === 'play').sourceFile, 'taskfiles/dev.yml');
       assert.equal(report.tasks.find((t) => t.name === 'play').refs.other, 0);
       assert.equal(report.tasks.find((t) => t.name === 'build:prod').sourceFile, 'taskfiles/ops.yml');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('detects escaped includes, missing includes, duplicate tasks, and duplicate/colliding aliases', () => {
+    const root = makeTempRepo();
+    try {
+      writeFile(
+        root,
+        'Taskfile.yml',
+        [
+          'version: "3"',
+          'includes:',
+          '  esc: ../../etc/x.yml',
+          '  miss: ./taskfiles/absent.yml',
+          '  a: ./taskfiles/a.yml',
+          '  b: ./taskfiles/b.yml',
+          'tasks:',
+          '  root:task:',
+          '    aliases: [shared]',
+          '    cmds: [echo r]',
+        ].join('\n')
+      );
+      writeFile(
+        root,
+        'taskfiles/a.yml',
+        'version: "3"\ntasks:\n  dup:task:\n    aliases: [shared, root:task]\n    cmds: [echo a]\n'
+      );
+      writeFile(root, 'taskfiles/b.yml', 'version: "3"\ntasks:\n  dup:task:\n    cmds: [echo b]\n');
+
+      const bundle = loadTaskfileBundle(root);
+      assert.deepEqual(bundle.escapedIncludes, ['../../etc/x.yml']);
+      assert.deepEqual(bundle.missingIncludes, ['taskfiles/absent.yml']);
+      assert.equal(bundle.duplicateTasks.length, 1);
+      assert.match(bundle.duplicateTasks[0], /dup:task/);
+      assert.equal(bundle.duplicateAliases.length, 2);
+      assert.ok(bundle.duplicateAliases.some((d) => d.includes('shared')));
+      assert.ok(bundle.duplicateAliases.some((d) => d.includes('root:task')));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -452,7 +539,7 @@ describe('evaluateTaskfileCheckGate', () => {
     assert.equal(res.ok, true);
   });
 
-  it('flags every failing threshold deterministically', () => {
+  it('flags every failing threshold and integrity error deterministically', () => {
     const cases = [
       [baseReport({ rootTaskfileLines: 181 }), /rootTaskfileLines=181 > 180/],
       [baseReport({ publicListCount: 66 }), /publicListCount=66 > 65/],
@@ -461,6 +548,14 @@ describe('evaluateTaskfileCheckGate', () => {
       [baseReport({ undocumentedCount: 3 }), /undocumentedCount=3 > 0/],
       [baseReport({ ghostDocCount: 1 }), /ghostDocCount=1 > 0/],
       [baseReport({ runtimeTasks: 250, parseRuntimeMatch: false }), /parseRuntimeMatch=false/],
+      [
+        baseReport({ runtimeCheckStatus: 'error', runtimeCheckError: 'yaml syntax error' }),
+        /runtimeCheckStatus=error \(yaml syntax error\)/,
+      ],
+      [baseReport({ missingIncludes: ['taskfiles/missing.yml'] }), /missingIncludes=\[taskfiles\/missing\.yml\]/],
+      [baseReport({ escapedIncludes: ['../../etc/x.yml'] }), /escapedIncludes=\[\.\.\/\.\.\/etc\/x\.yml\]/],
+      [baseReport({ duplicateTasks: ['play (a & b)'] }), /duplicateTasks=\[play \(a & b\)\]/],
+      [baseReport({ duplicateAliases: ['p (a & b)'] }), /duplicateAliases=\[p \(a & b\)\]/],
       [baseReport({}, [{ name: 'very:long', desc: 'x'.repeat(115) }]), /descLen\(very:long\)=115 > 110/],
     ];
     for (const [report, pattern] of cases) {
@@ -470,6 +565,28 @@ describe('evaluateTaskfileCheckGate', () => {
         res.failures.some((f) => pattern.test(f)),
         `Expected ${pattern} in ${JSON.stringify(res.failures)}`
       );
+    }
+  });
+
+  it('fails gate when task binary exits non-zero (non-ENOENT)', async () => {
+    const root = makeTempRepo();
+    const binDir = path.join(root, 'fakebin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeTask = path.join(binDir, 'task');
+    fs.writeFileSync(fakeTask, '#!/bin/sh\necho "bad yaml" >&2\nexit 2\n', { mode: 0o755 });
+    const prevPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${prevPath}`;
+    try {
+      writeFile(root, 'Taskfile.yml', 'version: "3"\ntasks:\n  play:\n    desc: Play\n    cmds: [echo hi]\n');
+      writeFile(root, 'docs/reference/commandes-taskfile.md', '| `task play` | ok |\n');
+      const report = await buildAuditReport(root, { withRefs: false });
+      assert.equal(report.summary.runtimeCheckStatus, 'error');
+      const gate = evaluateTaskfileCheckGate(report);
+      assert.equal(gate.ok, false);
+      assert.ok(gate.failures.some((f) => /runtimeCheckStatus=error/.test(f)));
+    } finally {
+      process.env.PATH = prevPath;
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -491,11 +608,77 @@ describe('evaluateTaskfileCheckGate', () => {
       );
       writeFile(root, 'docs/reference/commandes-taskfile.md', '| `task play` | ok |\n');
       const report = await buildAuditReport(root, { withRefs: false });
+      assert.equal(report.summary.actions, null);
+      assert.equal(report.tasks[0].action, null);
       assert.equal(report.summary.undocumentedCount, 0);
       assert.equal(report.summary.ghostDocCount, 0);
       assert.deepEqual(report.unreferencedScripts, []);
       assert.equal(evaluateTaskfileCheckGate(report).ok, true);
+      assert.ok(renderMarkdownReport(report).includes('| `keep-public` (cible racine) | N/A |'));
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects symlinked includes escaping rootDir and bare table backticks outside command cell', () => {
+    const root = makeTempRepo();
+    const outside = makeTempRepo();
+    try {
+      const secretFile = path.join(outside, 'secret.yml');
+      fs.writeFileSync(secretFile, 'version: "3"\ntasks:\n  leaked:task:\n    cmds: [echo nope]\n', 'utf8');
+      fs.mkdirSync(path.join(root, 'taskfiles'), { recursive: true });
+      fs.symlinkSync(secretFile, path.join(root, 'taskfiles', 'link.yml'));
+      writeFile(
+        root,
+        'Taskfile.yml',
+        'version: "3"\nincludes:\n  ext:\n    taskfile: ./taskfiles/link.yml\ntasks:\n  default:\n    desc: List\n    cmds: [task --list]\n  version:\n    desc: Ver\n    cmds: [echo 1]\n'
+      );
+      writeFile(root, 'docs/reference/commandes-taskfile.md', '| Note | `version` prose and `task` runner |\n');
+      const bundle = loadTaskfileBundle(root);
+      assert.deepEqual(bundle.escapedIncludes, ['taskfiles/link.yml']);
+      assert.equal(
+        bundle.tasks.some((t) => t.name === 'leaked:task'),
+        false
+      );
+      const refs = scanRepoTaskReferences(root, ['default', 'version'], {});
+      assert.deepEqual(refs.docParity.documented, []);
+      assert.deepEqual(refs.docParity.undocumentedTasks, ['default', 'version']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('fails gate when flatten is dropped (same count, different runtime names) and on missing-binary in CI', async () => {
+    const root = makeTempRepo();
+    const prevCi = process.env.CI;
+    try {
+      writeFile(
+        root,
+        'Taskfile.yml',
+        'version: "3"\nincludes:\n  dev:\n    taskfile: ./taskfiles/dev.yml\n    dir: .\n'
+      );
+      writeFile(root, 'taskfiles/dev.yml', 'version: "3"\ntasks:\n  play:\n    desc: Play\n    cmds: [echo hi]\n');
+      writeFile(root, 'docs/reference/commandes-taskfile.md', '| `task play` | ok |\n');
+      const report = await buildAuditReport(root, { withRefs: false });
+      assert.equal(report.summary.totalTasks, 1);
+      assert.equal(report.summary.runtimeTasks, 1);
+      assert.equal(report.summary.parseRuntimeMatch, false);
+      assert.deepEqual(report.summary.runtimeMissingTasks, ['play']);
+      assert.deepEqual(report.summary.runtimeExtraTasks, ['dev:play']);
+      const gate = evaluateTaskfileCheckGate(report);
+      assert.equal(gate.ok, false);
+      assert.ok(gate.failures.some((f) => /missing=\[play\].*extra=\[dev:play\]/.test(f)));
+
+      process.env.CI = 'true';
+      const ciMissing = evaluateTaskfileCheckGate(
+        baseReport({ runtimeTasks: null, runtimeCheckStatus: 'missing-binary', parseRuntimeMatch: null })
+      );
+      assert.equal(ciMissing.ok, false);
+      assert.ok(ciMissing.failures.some((f) => /missing-binary/.test(f)));
+    } finally {
+      if (prevCi === undefined) delete process.env.CI;
+      else process.env.CI = prevCi;
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
