@@ -372,18 +372,16 @@ export function createGameLoop(cfg) {
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflArgs.forceFull = forceSync;
       waterReflArgs.deferForWaterPass = waterRendered;
-      waterReflArgs.waterInterval =
-        waterReflections?.getInterval?.() ?? waterReflections?.getStats?.()?.interval ?? 0;
+      waterReflArgs.waterInterval = waterReflections?.getInterval?.() ?? 0;
       shipReflections.update(waterReflArgs);
-      waterReflArgs.forceFull = false;
-      waterReflArgs.deferForWaterPass = false;
+      waterReflArgs.forceFull = waterReflArgs.deferForWaterPass = false;
       waterReflArgs.waterInterval = 0;
     }
   }
 
+  const bossRoots = [boss?.root, canyonBoss?.root, boaBoss?.root];
   function renderSceneOnce() {
     const prevAuto = scene?.matrixWorldAutoUpdate;
-    const bossRoots = [boss?.root, canyonBoss?.root, boaBoss?.root];
     let freezeMask = 0;
     for (let i = 0; i < 3; i++) {
       const r = bossRoots[i];

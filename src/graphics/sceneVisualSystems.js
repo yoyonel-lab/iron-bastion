@@ -33,8 +33,7 @@ const SURFACE_CRAFT_KINDS = new Set(['skimmer', 'crawler', 'piranha']);
  */
 export function freezeStaticSubtree(root) {
   if (!root) return;
-  root.matrixWorldAutoUpdate = true;
-  root.updateMatrixWorld?.(true);
+  markStaticSubtreeDirty(root);
   root.matrixWorldAutoUpdate = false;
 }
 

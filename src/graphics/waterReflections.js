@@ -143,6 +143,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 0.0;
     Object.assign(stats, { planarActive: false, lastDrawCalls: 0, lastTriangles: 0, lastPassMs: 0 });
     if (resetVram) stats.vramKB = 0;
+    return false;
   };
   const disposeRenderTargets = () => {
     for (const rt of [renderTarget, blurMidRT, blurFarTmpRT, blurFarRT]) rt?.dispose();
@@ -273,10 +274,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const level = state?.level || 1;
     attachSectorToScene(level);
-    if (!computePlanarReflectionCamera(camera, reflCamera, waterY, matrixFrameId)) {
-      clearPlanarInactive();
-      return false;
-    }
+    if (!computePlanarReflectionCamera(camera, reflCamera, waterY, matrixFrameId)) return clearPlanarInactive();
     if (reflSkyMesh) {
       reflSkyMesh.position.set(reflCamera.position.x, waterY, reflCamera.position.z);
       reflSkyMesh.updateMatrixWorld(true);
@@ -318,15 +316,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x = waterY;
     SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.x = fadeWeight;
     if (waterY !== lastWaterY) [lastWaterY, needsInitialRender] = [waterY, true];
-    if (!activeSpec.planar || !renderTarget || !camera || fadeWeight <= 0.001) {
-      clearPlanarInactive();
-      return false;
-    }
-    if (deferredRenderFrames > 0 && !forceRender) {
-      deferredRenderFrames--;
-      clearPlanarInactive();
-      return false;
-    }
+    if (!activeSpec.planar || !renderTarget || !camera || fadeWeight <= 0.001) return clearPlanarInactive();
+    if (deferredRenderFrames > 0 && !forceRender) return (deferredRenderFrames--, clearPlanarInactive());
     if (forceRender) deferredRenderFrames = 0;
     const photo = Boolean(getStateCaps(state?.fsm?.current).simFrozen);
     const due =
@@ -335,11 +326,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       photo ||
       activeSpec.interval <= 1 ||
       framesSinceRender + 1 >= activeSpec.interval;
-    if (!due) {
-      framesSinceRender++;
-      stats.lastDrawCalls = stats.lastPassMs = 0;
-      return false;
-    }
+    if (!due) return (framesSinceRender++, (stats.lastDrawCalls = stats.lastPassMs = 0), false);
     framesSinceRender = 0;
     return renderPlanarPass({ ...args, waterY });
   }

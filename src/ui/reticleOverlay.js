@@ -100,11 +100,14 @@ export function createReticleOverlay() {
     nearEl.style.display = farEl.style.display = show ? 'block' : 'none';
   };
 
+  const projTf = (v, w, h, suf = '') =>
+    `translate3d(${((v.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-v.y * 0.5 + 0.5) * h).toFixed(1)}px, 0)${suf}`;
+
   function syncFarReticle(arwing, camera, w, h) {
     if (!arwing.reticleFar) return;
     arwing.reticleFar.getWorldPosition(_farWorld);
     _farWorld.project(camera);
-    const farTf = `translate3d(${((_farWorld.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_farWorld.y * 0.5 + 0.5) * h).toFixed(1)}px, 0)`;
+    const farTf = projTf(_farWorld, w, h);
     if (farTf === lastFarTf) return;
     lastFarTf = farTf;
     farEl.style.transform = farTf;
@@ -128,7 +131,7 @@ export function createReticleOverlay() {
     const hitU = Math.min(1, Math.max(0, (state.reticleHitTimer || 0) / RETICLE_OVERLAY_HIT_FLASH_SEC));
     const hasLock = Boolean(state.lockedTarget?.alive);
     const scale = hitU > 0 ? (state.reticleHitKind === 'armor' ? 1 - 0.1 * hitU : 1 + 0.1 * hitU) : 1;
-    const nearTf = `translate3d(${((_nearWorld.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_nearWorld.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+    const nearTf = projTf(_nearWorld, w, h, ` scale(${scale.toFixed(3)})`);
     if (nearTf !== lastNearTf) {
       lastNearTf = nearTf;
       nearEl.style.transform = nearTf;

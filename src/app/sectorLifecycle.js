@@ -6,6 +6,7 @@ import { SHIP_HITBOX_PARTS } from '../physics/entityHitboxes.js';
 import { loadPrecomputedAoUv2 } from '../graphics/aoUv2Binary.js';
 import { loadPrecomputedAoBent } from '../graphics/aoBentBinary.js';
 import { stripUnusedBasicAttributes } from '../graphics/gpuResourceManager.js';
+import { freezeStaticSubtree } from '../graphics/sceneVisualSystems.js';
 import { createArwingRig } from '../entities/ArwingRig.js';
 import { createWorldArenas } from '../entities/worldArenas.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
@@ -91,38 +92,31 @@ export function finalizeScenery(target, built, gm, owner, scope, freezeFn = null
   freezeSceneryMatrices(target, freezeFn);
 }
 
-function defaultFreezeSubtree(root) {
-  if (!root) return;
-  root.matrixWorldAutoUpdate = true;
-  root.updateMatrixWorld?.(true);
-  root.matrixWorldAutoUpdate = false;
+function prepFrozen(obj, hide, strip, freeze) {
+  if (!obj) return;
+  if (hide) {
+    obj.visible = false;
+    if (strip) stripUnusedBasicAttributes(obj);
+  }
+  freeze(obj);
 }
 
 function freezeSceneryMatrices(target, freezeFn = null, hideItems = true) {
-  const freeze = typeof freezeFn === 'function' ? freezeFn : defaultFreezeSubtree;
-  if (target.bossBackdrop) {
-    if (hideItems) {
-      target.bossBackdrop.visible = false;
-      stripUnusedBasicAttributes(target.bossBackdrop);
-    }
-    freeze(target.bossBackdrop);
-  }
-  if (target.gorgeBackdrop) {
-    if (hideItems) target.gorgeBackdrop.visible = false;
-    freeze(target.gorgeBackdrop);
-  }
+  const freeze = typeof freezeFn === 'function' ? freezeFn : freezeStaticSubtree;
+  prepFrozen(target.bossBackdrop, hideItems, true, freeze);
+  prepFrozen(target.gorgeBackdrop, hideItems, false, freeze);
   for (const item of target) {
-    if (!item?.mesh) continue;
+    const m = item?.mesh;
+    if (!m) continue;
     if (hideItems) {
-      item.mesh.visible = false;
-      stripUnusedBasicAttributes(item.mesh);
+      m.visible = false;
+      stripUnusedBasicAttributes(m);
     }
-    if (!item.mesh.visible) item.mesh.matrixWorldAutoUpdate = false;
+    if (!m.visible) m.matrixWorldAutoUpdate = false;
   }
   target.instancedMeshes?.forEach((m) => {
-    if (hideItems) m.visible = false;
     m.matrixAutoUpdate = false;
-    freeze(m);
+    prepFrozen(m, hideItems, false, freeze);
   });
 }
 

@@ -223,6 +223,7 @@ export function createGraphicEngine(cfg) {
   let cloudPanoOverrideRef = null;
   /** @type {((sunDir: number[] | null) => void) | null} */
   let shadowSunDirRef = null;
+  const freezeRings = () => env.vistaRings?.forEach(freezeStaticSubtree);
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
     materials,
@@ -231,28 +232,25 @@ export function createGraphicEngine(cfg) {
     onPmremBake: (tex) => tex && gpuManagerRef?.tagResource(tex, { owner: 'environment', scope: 'global' }),
     onAssetHydrated: () => {
       if (wireframeEnabled) applyWireframeState(scene, materials, env, true);
-      for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
+      freezeRings();
       markStaticSubtreeDirty(scene);
       invalidate();
     },
   });
-  for (const r of [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight, ...(env.vistaRings || [])])
-    freezeStaticSubtree(r);
-  const markEnvStaticDirty = () => {
-    markStaticSubtreeDirty(env.sunLight);
-    for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
-  };
+  for (const r of [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight]) freezeStaticSubtree(r);
+  freezeRings();
   const wrapEnvUpdate =
-    (fn, syncAllScene = false) =>
+    (fn) =>
     (...args) => {
       const res = fn(...args);
-      markEnvStaticDirty();
-      if (syncAllScene) markStaticSubtreeDirty(scene);
+      markStaticSubtreeDirty(env.sunLight);
+      freezeRings();
+      markStaticSubtreeDirty(scene);
       return res;
     };
   const updateBiome = env.updateBiome;
-  const refreshActiveBiome = wrapEnvUpdate(env.refreshActiveBiome, true);
-  const applyLiveBiomeSpec = wrapEnvUpdate(env.applyLiveBiomeSpec, true);
+  const refreshActiveBiome = wrapEnvUpdate(env.refreshActiveBiome);
+  const applyLiveBiomeSpec = wrapEnvUpdate(env.applyLiveBiomeSpec);
 
   const subs = createEngineSubsystems({
     scene,
@@ -389,7 +387,7 @@ export function createGraphicEngine(cfg) {
     setDesaturate: (a) => setPassU('uDesaturate', clamp(a, 0, 1)),
     hydrateDeferredEnv: (strip, part) => {
       const did = Boolean(env.hydrateHorizonStrips?.(strip, part));
-      if (did) for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
+      if (did) freezeRings();
       return did;
     },
     setGiDebug: withInvalidate((m) => {

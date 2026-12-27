@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, SUN_DIR } from '../core/math.js';
 import { resolveAltitudeFrame } from '../core/altitudeContract.js';
+import { markStaticSubtreeDirty } from './sceneVisualSystems.js';
 
 const TAU = Math.PI * 2;
 const SUN_AZ = Math.atan2(SUN_DIR.x, -SUN_DIR.z);
@@ -355,13 +356,7 @@ function syncSingleRing(ring, weight, yOffset, yaw = 0) {
     ring.position.y = yOffset;
     ring.rotation.y = yaw;
     ring.updateMatrix();
-    const prevAuto = ring.matrixWorldAutoUpdate;
-    ring.matrixWorldAutoUpdate = true;
-    try {
-      ring.updateMatrixWorld(true);
-    } finally {
-      ring.matrixWorldAutoUpdate = prevAuto;
-    }
+    markStaticSubtreeDirty(ring);
   }
 }
 

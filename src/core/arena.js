@@ -6,6 +6,13 @@
  */
 export const LIFE_STATE = Object.freeze({ FREE: 0, ACTIVE_IN_SCREEN: 1, ACTIVE_OFFSCREEN: 2, DYING: 3 });
 
+function deactivateSlot(slot) {
+  slot.lifeState = LIFE_STATE.FREE;
+  slot.alive = false;
+  if (slot.mesh) slot.mesh.visible = slot.mesh.matrixWorldAutoUpdate = false;
+  if (slot.group) slot.group.visible = slot.group.matrixWorldAutoUpdate = false;
+}
+
 /**
  * Fixed-capacity intrusive object pool with O(1) acquire/release and zero post-hydration allocations.
  * Uses `Int16Array` index tables, so `capacity` must not exceed 32767.
@@ -94,17 +101,7 @@ export class ArenaPool {
     }
     this.slotToActivePos[idx] = -1;
     this.freeStack[this.freeTop++] = idx;
-    const slot = this.slots[idx];
-    slot.lifeState = LIFE_STATE.FREE;
-    slot.alive = false;
-    if (slot.mesh) {
-      slot.mesh.visible = false;
-      slot.mesh.matrixWorldAutoUpdate = false;
-    }
-    if (slot.group) {
-      slot.group.visible = false;
-      slot.group.matrixWorldAutoUpdate = false;
-    }
+    deactivateSlot(this.slots[idx]);
   }
 
   /**
@@ -126,16 +123,7 @@ export class ArenaPool {
     for (let i = 0; i < this.capacity; i++) {
       const slot = this.slots[i];
       slot.genId = 0;
-      slot.lifeState = LIFE_STATE.FREE;
-      slot.alive = false;
-      if (slot.mesh) {
-        slot.mesh.visible = false;
-        slot.mesh.matrixWorldAutoUpdate = false;
-      }
-      if (slot.group) {
-        slot.group.visible = false;
-        slot.group.matrixWorldAutoUpdate = false;
-      }
+      deactivateSlot(slot);
       this.freeStack[i] = this.capacity - 1 - i;
       this.slotToActivePos[i] = -1;
     }
