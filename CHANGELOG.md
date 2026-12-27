@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.49.0] - 2026-12-27
+
+### Features
+
+- **level-design**: deliver Level Schema v2 3D Bishop rail, hybrid segments, C1 branches & F4 3D visualizer (PR 2B — #264) (#273) (`dbb7f1b`)
 ## [0.48.0] - 2026-12-26
 
 ### Features
