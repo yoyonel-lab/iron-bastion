@@ -1,6 +1,6 @@
 # ADR-0024 — Level Design Non-Linéaire, Contrat d'Altitude Spatial Unifié & Schema v2
 
-- **Statut** : Accepté (**PR 2A `#270` & PR 2B `#264` implémentées** — contrat d'altitude spatial/interpolé unifié, remédiation S3 & moteur `schemaVersion: 2` rail 3D Bishop / segments hybrides / forks réconvergents `0 ULP`)
+- **Statut** : Accepté (**PR 2A `#270`, PR 2B `#273` & Phase 3 `#265` implémentées** — contrat d'altitude spatial/interpolé unifié, moteur `schemaVersion: 2` rail 3D Bishop `0 ULP`, et **Blender 5.3.0 Studio v2** splines/gizmos/Live-Sync `< 16 ms`)
 - **Date** : 2026-12-26
 - **Issues / Epic** : Epic `#262` · Phase 1 `#263` (Audit, Pacing & ADR) · Débloque Phase 2 `#264` (**PR 2A** Gate Socle S3 + **PR 2B** Moteur v2), Phase 3 `#265` (Blender Studio v2) et Phase 4 `#266` (Contenu `sector_04` v2 & UX)
 
@@ -309,14 +309,14 @@ Suite aux mesures empiriques de Phase 1 (`18` consommateurs `plateauY` audités 
 
 ### 7.1 Estimation PERT 3-Points Recalibrée
 
-| Phase                           | Pré-Phase 1 (`O / M / P`) | Recalibré Post-Phase 1 (`O / M / P`) | Écart (`M`)  | Justification empirique                                                                                                                                   |
-| :------------------------------ | :-----------------------: | :----------------------------------: | :----------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phase 1 (`#263`)**            |       `2 / 3 / 5 j`       |       **Livré (`~1 j` réel)**        |   `-2,0 j`   | Audit exhaustif, probe Vulkan 1080p, `task audit:pacing` et ADR-0024 bouclés.                                                                             |
-| **Phase 2A (`#264` — PR 2A)**   |       `2 / 3 / 5 j`       |         **`2 / 3 / 4,5 j`**          |   `0,0 j`    | `17` consommateurs actifs (`cloudSky` no-op) mais `parallaxCurtains` + `surfaceFxShader` + `staticShadows`/`bossShadows` exigent un diff tri-part strict. |
-| **Phase 2B (`#264` — PR 2B)**   |     `3,5 / 5,5 / 9 j`     |          **`3 / 5 / 8 j`**           |   `-0,5 j`   | LUT Float64 `compileBezierCurve` déjà prêt ; repère Bishop `(s, u, v)` évite une refonte OBB dans `PhysicsEngine.js`.                                     |
-| **Phase 3 (`#265`)**            |       `3 / 5 / 8 j`       |          **`3 / 5 / 8 j`**           |   `0,0 j`    | Inchangé : gizmos tube 3D Blender `5.3.0` + `level.patch` v2 + Split-Screen E2E.                                                                          |
-| **Phase 4 (`#266`)**            |      `3 / 4,5 / 7 j`      |         **`3 / 4,5 / 7 j`**          |   `0,0 j`    | Inchangé : vitrine `sector_04.json` v2 + télégraphie `≥ 2,5 s` + Diátaxis + QA Mobile ADB.                                                                |
-| **Reste à faire (`#264→#266`)** |    `11,5 / 18 / 29 j`     |       **`11 / 17,5 / 27,5 j`**       | **`-0,5 j`** | Confiance relevée de `75–85 %` à **`80–90 %`** (risques inconnus levés).                                                                                  |
+| Phase                           | Pré-Phase 1 (`O / M / P`) | Recalibré Post-Phase 1 (`O / M / P`) | Écart (`M`)  | Justification empirique                                                                                                                                                                                            |
+| :------------------------------ | :-----------------------: | :----------------------------------: | :----------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1 (`#263`)**            |       `2 / 3 / 5 j`       |       **Livré (`~1 j` réel)**        |   `-2,0 j`   | Audit exhaustif, probe Vulkan 1080p, `task audit:pacing` et ADR-0024 bouclés.                                                                                                                                      |
+| **Phase 2A (`#264` — PR 2A)**   |       `2 / 3 / 5 j`       |         **`2 / 3 / 4,5 j`**          |   `0,0 j`    | `17` consommateurs actifs (`cloudSky` no-op) mais `parallaxCurtains` + `surfaceFxShader` + `staticShadows`/`bossShadows` exigent un diff tri-part strict.                                                          |
+| **Phase 2B (`#264` — PR 2B)**   |     `3,5 / 5,5 / 9 j`     |          **`3 / 5 / 8 j`**           |   `-0,5 j`   | LUT Float64 `compileBezierCurve` déjà prêt ; repère Bishop `(s, u, v)` évite une refonte OBB dans `PhysicsEngine.js`.                                                                                              |
+| **Phase 3 (`#265`)**            |       `3 / 5 / 8 j`       |       **Livré (`< 1 j` réel)**       |   `-4,0 j`   | Addon v2 (`corridor_math.py` parité `< 2,3e-13 m`, `ops_level.py`, `gizmos_corridor.py`), `level.patch` v2 `< 16 ms` (`3,4–6,5 ms` live), compilateur v1+v2 & E2E Split-Screen `task blender:phase3_level_v2:e2e`. |
+| **Phase 4 (`#266`)**            |      `3 / 4,5 / 7 j`      |         **`3 / 4,5 / 7 j`**          |   `0,0 j`    | Inchangé : vitrine `sector_04.json` v2 + télégraphie `≥ 2,5 s` + Diátaxis + QA Mobile ADB.                                                                                                                         |
+| **Reste à faire (`#264→#266`)** |    `11,5 / 18 / 29 j`     |       **`11 / 17,5 / 27,5 j`**       | **`-0,5 j`** | Confiance relevée de `75–85 %` à **`80–90 %`** (risques inconnus levés).                                                                                                                                           |
 
 ### 7.2 Ajustements RAID & Cibles ROI
 

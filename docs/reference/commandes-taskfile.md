@@ -1,9 +1,9 @@
 # Référence : Commandes `Taskfile.yml`
 
-Source unique des **252 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
+Source unique des **253 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
 - `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 110 car.).
-- `task --list-all` : liste les **252 tâches appelables** (phares + avancées / CI).
+- `task --list-all` : liste les **253 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
 
@@ -13,14 +13,14 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 flowchart TB
   Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (251 tâches)"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (252 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
     Qa["qa.yml<br/>57 tâches · 23 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
     Perf["perf.yml<br/>23 tâches · 3 phares"]
     Probes["probes.yml<br/>20 tâches · 0 phare"]
-    Blender["blender.yml<br/>31 tâches · 4 phares"]
+    Blender["blender.yml<br/>32 tâches · 4 phares"]
     Ops["ops.yml<br/>35 tâches · 10 phares"]
     Docs["docs.yml<br/>5 tâches · 3 phares"]
   end
@@ -287,41 +287,42 @@ flowchart TB
 
 ## 7. Blender `5.3.0` Studio (`taskfiles/blender.yml`)
 
-`31` tâches (`4` phares, `27` avancées / CI).
+`32` tâches (`4` phares, `28` avancées / CI).
 
-| Commande                       | Visibilité   | Description                                                                                                     |
-| :----------------------------- | :----------- | :-------------------------------------------------------------------------------------------------------------- |
-| `task blender:check`           | Phare        | Valider le contrat Studio (suites Node + parité biomes/VFX + `test_addon_suite.py` headless + smoke)            |
-| `task blender:studio`          | Phare        | Démarrer le Studio complet (HTTP dev + Bridge WS + Blender `5.3.0` GUI, sortie propre `exit 0`)                 |
-| `task blender:workbench`       | Phare        | Lancer le Studio Workbench 1-clic (dev + bridge + `/?studio=1&workbench=1`, 31 entités WebGL2)                  |
-| `task blender:biome`           | Phare        | Ouvrir un biome 80 % ISO dans Blender `5.3.0` (`SECTOR=s1\|s2\|s3\|view`, `BIOME=ocean\|canyon\|amazon`)        |
-| `task blender:bridge`          | Avancée / CI | Lancer le bridge WebSocket Live-Sync seul (`ws://127.0.0.1:4174`, cache `.cache/studio/`)                       |
-| `task blender:install-ext`     | Avancée / CI | Construire et installer l'extension Iron Bastion Studio dans Blender `5.3.0`                                    |
-| `task blender:textures:sync`   | Avancée / CI | Décoder les packs `IBTX` et générer `.cache/studio/textures/manifest.json` (liens PBR/AO externes)              |
-| `task blender:seed:all`        | Avancée / CI | Générer les 31 `.blend` compressés + catalogue Asset Browser (`0` image packée)                                 |
-| `task blender:export:all`      | Avancée / CI | Valider et ré-exporter en batch les 31 `.blend` vers `.cache/studio/live/*.glb`                                 |
-| `task blender:compile:meshes`  | Avancée / CI | Compiler et valider les `.glb` Studio (parité runtime, OBB, `ib-ao-baker`, topologie, VRAM, budgets)            |
-| `task blender:phase1:verify`   | Avancée / CI | Chaîne complète Phase 1 (`seed:all` → `export:all` → `compile:meshes` → `blender:check`)                        |
-| `task blender:levels:compile`  | Avancée / CI | Valider `assets/studio/levels/*.json` et compiler `src/core/levelsBuiltin.js`                                   |
-| `task blender:levels:check`    | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/levels/*.json` ↔ `src/core/levelsBuiltin.js`                    |
-| `task blender:bake:levels`     | Avancée / CI | Pipeline complet niveaux Phase 2 (`levels:compile` → `audit:visibility:check` → `st4d:sync` → `replay:check`)   |
-| `task blender:audit:multiview` | Avancée / CI | Rapport d'audit 4 vues (`3/4`, Front, Side, Top) des 31 `.blend` + comparatif Arwing vs WebGL2                  |
-| `task blender:phase15:e2e`     | Avancée / CI | Preuve Split-Screen E2E Phase 1.5 (Blender Material Preview + PBR/Livery/OBB \| WebGL2 Vulkan)                  |
-| `task blender:phase16:e2e`     | Avancée / CI | Preuve Split-Screen E2E Phase 1.6 (Workbench 31 entités \| Blender GUI, switch 1-clic & `Ctrl+S`)               |
-| `task blender:phase2:e2e`      | Avancée / CI | Preuve Split-Screen E2E Phase 2 (Blender GUI \| WebGL2 Vulkan, S4+ jouable, PNG + MP4)                          |
-| `task blender:biomes:compile`  | Avancée / CI | Valider `assets/studio/biomes/*.json` et compiler `src/core/biomesBuiltin.js`                                   |
-| `task blender:biomes:check`    | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/biomes/*.json` ↔ `src/core/biomesBuiltin.js`                    |
-| `task blender:biomes:bake`     | Avancée / CI | Baker 360° panoramas WebP (`backdrop` + `cloudSky`) depuis Blender Cycles + chaînage GI                         |
-| `task blender:biomes:view`     | Avancée / CI | Ouvrir directement un biome en mode view (`BIOME=ocean\|canyon\|amazon`, alias fonctionnel de `SECTOR=view`)    |
-| `task blender:biome:s1`        | Avancée / CI | Raccourci historique S1 Ocean (80 % ISO, 0 clic) via `scripts/studio_launch.sh`                                 |
-| `task blender:biome:s2`        | Avancée / CI | Raccourci historique S2 Red Canyon (80 % ISO, 0 clic) via `scripts/studio_launch.sh`                            |
-| `task blender:biome:s3`        | Avancée / CI | Raccourci historique S3 Guiana Amazon (80 % ISO + imposteurs, 0 clic) via `scripts/studio_launch.sh`            |
-| `task blender:biome:render`    | Avancée / CI | Rendre S1/S2/S3 en Cycles Path-Traced GI HQ headless (`OpenImageDenoise`, `BIOME`, `SAMPLES`, `RES_X`, `RES_Y`) |
-| `task blender:phase3:e2e`      | Avancée / CI | Preuve Split-Screen E2E Phase 3 S1–S3 (Biome Studio \| WebGL2 Vulkan, PNG + MP4)                                |
-| `task blender:vfx:compile`     | Avancée / CI | Valider `assets/studio/vfx/*.json` et compiler `src/core/vfxBuiltin.js`                                         |
-| `task blender:vfx:check`       | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/vfx/*.json` ↔ `src/core/vfxBuiltin.js`                          |
-| `task blender:fx:studio`       | Avancée / CI | Ouvrir Blender `5.3.0` sur l'onglet `IB FX` (FX & Post-FX Studio) avec Live-Sync + WebGL2                       |
-| `task blender:phase5:e2e`      | Avancée / CI | Preuve Split-Screen E2E Phase 5 (FX & Post-FX Studio \| WebGL2 Vulkan, PNG + MP4)                               |
+| Commande                           | Visibilité   | Description                                                                                                                      |
+| :--------------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| `task blender:check`               | Phare        | Valider le contrat Studio (suites Node + parité biomes/VFX + `test_addon_suite.py` headless + smoke)                             |
+| `task blender:studio`              | Phare        | Démarrer le Studio complet (HTTP dev + Bridge WS + Blender `5.3.0` GUI, sortie propre `exit 0`)                                  |
+| `task blender:workbench`           | Phare        | Lancer le Studio Workbench 1-clic (dev + bridge + `/?studio=1&workbench=1`, 31 entités WebGL2)                                   |
+| `task blender:biome`               | Phare        | Ouvrir un biome 80 % ISO dans Blender `5.3.0` (`SECTOR=s1\|s2\|s3\|view`, `BIOME=ocean\|canyon\|amazon`)                         |
+| `task blender:bridge`              | Avancée / CI | Lancer le bridge WebSocket Live-Sync seul (`ws://127.0.0.1:4174`, cache `.cache/studio/`)                                        |
+| `task blender:install-ext`         | Avancée / CI | Construire et installer l'extension Iron Bastion Studio dans Blender `5.3.0`                                                     |
+| `task blender:textures:sync`       | Avancée / CI | Décoder les packs `IBTX` et générer `.cache/studio/textures/manifest.json` (liens PBR/AO externes)                               |
+| `task blender:seed:all`            | Avancée / CI | Générer les 31 `.blend` compressés + catalogue Asset Browser (`0` image packée)                                                  |
+| `task blender:export:all`          | Avancée / CI | Valider et ré-exporter en batch les 31 `.blend` vers `.cache/studio/live/*.glb`                                                  |
+| `task blender:compile:meshes`      | Avancée / CI | Compiler et valider les `.glb` Studio (parité runtime, OBB, `ib-ao-baker`, topologie, VRAM, budgets)                             |
+| `task blender:phase1:verify`       | Avancée / CI | Chaîne complète Phase 1 (`seed:all` → `export:all` → `compile:meshes` → `blender:check`)                                         |
+| `task blender:levels:compile`      | Avancée / CI | Valider `assets/studio/levels/*.json` (`v1` & `v2`, confinement `realpath`/`O_NOFOLLOW`) et compiler `src/core/levelsBuiltin.js` |
+| `task blender:levels:check`        | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/levels/*.json` (`v1`/`v2`) ↔ `src/core/levelsBuiltin.js`                         |
+| `task blender:bake:levels`         | Avancée / CI | Pipeline complet niveaux Phase 2 (`levels:compile` → `audit:visibility:check` → `st4d:sync` → `replay:check`)                    |
+| `task blender:audit:multiview`     | Avancée / CI | Rapport d'audit 4 vues (`3/4`, Front, Side, Top) des 31 `.blend` + comparatif Arwing vs WebGL2                                   |
+| `task blender:phase15:e2e`         | Avancée / CI | Preuve Split-Screen E2E Phase 1.5 (Blender Material Preview + PBR/Livery/OBB \| WebGL2 Vulkan)                                   |
+| `task blender:phase16:e2e`         | Avancée / CI | Preuve Split-Screen E2E Phase 1.6 (Workbench 31 entités \| Blender GUI, switch 1-clic & `Ctrl+S`)                                |
+| `task blender:phase2:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 2 (Blender GUI \| WebGL2 Vulkan, S4+ jouable, PNG + MP4)                                           |
+| `task blender:phase3_level_v2:e2e` | Avancée / CI | Preuve Split-Screen E2E Phase 3 `#265` (Blender GUI Bishop v2 \| WebGL2 Vulkan F4 + Gameplay, PNG + MP4)                         |
+| `task blender:biomes:compile`      | Avancée / CI | Valider `assets/studio/biomes/*.json` et compiler `src/core/biomesBuiltin.js`                                                    |
+| `task blender:biomes:check`        | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/biomes/*.json` ↔ `src/core/biomesBuiltin.js`                                     |
+| `task blender:biomes:bake`         | Avancée / CI | Baker 360° panoramas WebP (`backdrop` + `cloudSky`) depuis Blender Cycles + chaînage GI                                          |
+| `task blender:biomes:view`         | Avancée / CI | Ouvrir directement un biome en mode view (`BIOME=ocean\|canyon\|amazon`, alias fonctionnel de `SECTOR=view`)                     |
+| `task blender:biome:s1`            | Avancée / CI | Raccourci historique S1 Ocean (80 % ISO, 0 clic) via `scripts/studio_launch.sh`                                                  |
+| `task blender:biome:s2`            | Avancée / CI | Raccourci historique S2 Red Canyon (80 % ISO, 0 clic) via `scripts/studio_launch.sh`                                             |
+| `task blender:biome:s3`            | Avancée / CI | Raccourci historique S3 Guiana Amazon (80 % ISO + imposteurs, 0 clic) via `scripts/studio_launch.sh`                             |
+| `task blender:biome:render`        | Avancée / CI | Rendre S1/S2/S3 en Cycles Path-Traced GI HQ headless (`OpenImageDenoise`, `BIOME`, `SAMPLES`, `RES_X`, `RES_Y`)                  |
+| `task blender:phase3:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 3 S1–S3 (Biome Studio \| WebGL2 Vulkan, PNG + MP4)                                                 |
+| `task blender:vfx:compile`         | Avancée / CI | Valider `assets/studio/vfx/*.json` et compiler `src/core/vfxBuiltin.js`                                                          |
+| `task blender:vfx:check`           | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/vfx/*.json` ↔ `src/core/vfxBuiltin.js`                                           |
+| `task blender:fx:studio`           | Avancée / CI | Ouvrir Blender `5.3.0` sur l'onglet `IB FX` (FX & Post-FX Studio) avec Live-Sync + WebGL2                                        |
+| `task blender:phase5:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 5 (FX & Post-FX Studio \| WebGL2 Vulkan, PNG + MP4)                                                |
 
 ---
 
