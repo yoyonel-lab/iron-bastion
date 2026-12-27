@@ -2,7 +2,7 @@
 
 Source unique des **252 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
-- `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 100 car.).
+- `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 110 car.).
 - `task --list-all` : liste les **252 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
@@ -11,7 +11,7 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 
 ```mermaid
 flowchart TB
-  Root["Taskfile.yml (56 L)<br/>vars globaux + default + includes (flatten: true)"]
+  Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
   subgraph Modules["9 modules métier taskfiles/*.yml (251 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
