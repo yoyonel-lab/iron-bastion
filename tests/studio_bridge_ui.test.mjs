@@ -138,9 +138,11 @@ test('studio_bridge UI HTTP endpoints enforce token auth, save+WCAG, atomic roll
   const { port } = await bridge.start();
   const peer = await connectWsPeer(port, STUDIO_ROLE.BLENDER, token);
   try {
-    // 1. Auth rejected without token
+    // 1. Auth rejected without token and with query-string ?token= fallback
     const unauth = await httpReq(port, 'GET', '/studio/ui/state');
     assert.equal(unauth.status, 401);
+    const qsAuth = await httpReq(port, 'GET', `/studio/ui/state?token=${encodeURIComponent(token)}`);
+    assert.equal(qsAuth.status, 401);
 
     // 2. State fetch with valid token
     const stateRes = await httpReq(port, 'GET', '/studio/ui/state', { headers: { 'X-Studio-Token': token } });

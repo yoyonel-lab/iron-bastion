@@ -543,6 +543,41 @@ export function validateHudLayout(doc) {
   };
 }
 
+function sanitizePlainValue(val, depth = 0) {
+  if (val === null || typeof val !== 'object') return val;
+  if (depth >= 6) return undefined;
+  if (Array.isArray(val)) return val.map((item) => sanitizePlainValue(item, depth + 1));
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_WIDGET_IDS.has(k)) continue;
+    const clean = sanitizePlainValue(v, depth + 1);
+    if (clean !== undefined) out[k] = clean;
+  }
+  return out;
+}
+
+function sanitizeScreenEntries(screens, errors) {
+  if (!isPlainObject(screens)) {
+    errors.push('screens.screens must be an object');
+    return {};
+  }
+  /** @type {Record<string, any>} */
+  const cleanScreens = {};
+  for (const [k, v] of Object.entries(screens)) {
+    if (!SCREEN_STATE_SET.has(k) || !isPlainObject(v) || typeof v.label !== 'string') {
+      errors.push(`screens.${k}: invalid screen entry`);
+      continue;
+    }
+    cleanScreens[k] = {
+      label: v.label,
+      ...(typeof v.domId === 'string' ? { domId: v.domId } : {}),
+      ...(typeof v.description === 'string' ? { description: v.description } : {}),
+    };
+  }
+  return cleanScreens;
+}
+
 /**
  * Validates a `screens.json` document.
  * @param {any} doc Parsed JSON document.
@@ -552,19 +587,24 @@ export function validateUiScreens(doc) {
   const errors = [];
   if (!isPlainObject(doc)) return { ok: false, value: null, errors: ['screens must be an object'] };
   if (doc.schemaVersion !== UI_SCHEMA_VERSION) errors.push(`schemaVersion must be ${UI_SCHEMA_VERSION}`);
-  if (!isPlainObject(doc.screens)) {
-    errors.push('screens.screens must be an object');
-  } else {
-    for (const [k, v] of Object.entries(doc.screens)) {
-      if (!SCREEN_STATE_SET.has(k) || !isPlainObject(v) || typeof v.label !== 'string') {
-        errors.push(`screens.${k}: invalid screen entry`);
-      }
+  const cleanScreens = sanitizeScreenEntries(doc.screens, errors);
+  let cleanMenus;
+  if (doc.menus !== undefined) {
+    if (!isPlainObject(doc.menus)) {
+      errors.push('menus must be an object');
+    } else {
+      cleanMenus = sanitizePlainValue(doc.menus);
     }
   }
-  if (doc.menus !== undefined && !isPlainObject(doc.menus)) {
-    errors.push('menus must be an object');
-  }
-  return { ok: errors.length === 0, value: doc, errors };
+  return {
+    ok: errors.length === 0,
+    value: {
+      schemaVersion: UI_SCHEMA_VERSION,
+      screens: cleanScreens,
+      ...(cleanMenus !== undefined ? { menus: cleanMenus } : {}),
+    },
+    errors,
+  };
 }
 
 function validateThemePatch(payload) {

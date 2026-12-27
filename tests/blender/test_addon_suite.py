@@ -1569,6 +1569,43 @@ class TestStudioUiSafeZones(unittest.TestCase):
             self.assertFalse(bpy.app.timers.is_registered(ops_ui._apply_bg_render_timer))
             self.assertEqual(ops_ui._latest_measured_widgets, {})
 
+    def test_05_invalidate_bg_render_drops_inflight_worker_result(self):
+        from unittest.mock import patch
+        from iron_bastion_studio import ops_ui
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        try:
+            started = threading.Event()
+            release = threading.Event()
+
+            def _slow_bridge(*_args, **_kwargs):
+                started.set()
+                release.wait(timeout=2.0)
+                return 200, {"aspectPreset": "16:9", "rev": 99}
+
+            with ops_ui._bg_queue_lock:
+                ops_ui._active_render_gen = 1
+                ops_ui._bg_render_queue.clear()
+
+            with patch.object(ops_ui, "_bridge_http_json_raw", side_effect=_slow_bridge):
+                worker = threading.Thread(
+                    target=ops_ui._run_bg_render_worker,
+                    args=(1, 4174, "tok", REPO_ROOT, {"previewState": "CORRIDOR"}),
+                    daemon=True,
+                )
+                worker.start()
+                self.assertTrue(started.wait(timeout=2.0))
+                ops_ui._invalidate_bg_render()
+                release.set()
+                worker.join(timeout=2.0)
+
+            with ops_ui._bg_queue_lock:
+                self.assertEqual(ops_ui._active_render_gen, 0)
+                self.assertEqual(ops_ui._bg_render_queue, [])
+        finally:
+            iron_bastion_studio.unregister()
+
 
 if __name__ == "__main__":
     loader = unittest.defaultTestLoader

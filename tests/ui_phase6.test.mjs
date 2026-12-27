@@ -304,6 +304,18 @@ test('uiSchema validates SSOT docs, rejects CSS injections, and computes exact W
     `{"schemaVersion":1,"cssVars":{},"desktop_16_9":{"__proto__":{"x":0,"y":0,"w":0.1,"h":0.1}},"mobile_20_9":{}}`
   );
   assert.equal(validateHudLayout(protoHud).ok, false);
+
+  const rawScreens = JSON.parse(
+    '{"schemaVersion":1,"screens":{"TITLE":{"label":"Start","extra":1}},"__proto__":{"polluted":true},"evil":123,"menus":{"start":{"title":"OK"},"__proto__":{"bad":1}}}'
+  );
+  const cleanScreensRes = validateUiScreens(rawScreens);
+  assert.equal(cleanScreensRes.ok, true);
+  assert.equal(Object.hasOwn(cleanScreensRes.value, 'evil'), false);
+  assert.equal(Object.hasOwn(cleanScreensRes.value, '__proto__'), false);
+  assert.equal(Object.hasOwn(cleanScreensRes.value.menus, '__proto__'), false);
+  assert.equal(Object.hasOwn(cleanScreensRes.value.screens.TITLE, 'extra'), false);
+  assert.equal(cleanScreensRes.value.screens.TITLE.label, 'Start');
+  assert.equal(cleanScreensRes.value.menus.start.title, 'OK');
 });
 
 test('compile_ui_tokens.mjs generates deterministic tokens.css matching --check and prefers-contrast', () => {
@@ -634,6 +646,13 @@ test('Phase 6 branch coverage: uiSchema, sectorCatalog, uiThemeRuntime, and stud
   assert.equal(resolveNextSector(2)?.level, 3);
   assert.equal(resolveNextSector(3)?.level, 4);
   assert.equal(resolveNextSector(4), null);
+  const protoCatalog = normalizeIndexLevels({
+    levels: [{ id: 4, name: 'PROTO TEST', biome: '__proto__', bossArchetype: 'constructor' }],
+  });
+  const protoEntry = protoCatalog.find((e) => e.id === 4);
+  assert.equal(protoEntry?.bossName, 'CONSTRUCTOR');
+  assert.equal(protoEntry?.previewSrc, 'assets/previews/sector-02-canyon.webp');
+  assert.equal(protoEntry?.diff, 3);
   assert.equal(buildSectorBriefingEntry({ id: 10, title: 'TEN', biome: 'custom' }).key, '');
   assert.ok(getSectorCatalog().length >= 4);
   unsub();

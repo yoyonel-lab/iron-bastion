@@ -120,7 +120,7 @@ export function normalizeIndexLevels(indexDoc) {
       continue;
     }
     const biome = String(row.biome || 'canyon').toLowerCase();
-    const biomeMeta = BIOME_DEFAULTS[biome] || BIOME_DEFAULTS.canyon;
+    const biomeMeta = Object.hasOwn(BIOME_DEFAULTS, biome) ? BIOME_DEFAULTS[biome] : BIOME_DEFAULTS.canyon;
     const bossArchetype = String(row.bossArchetype || 'canyon_goliath');
     const { title } = splitSectorName(row.name, id);
     byId.set(id, {
@@ -132,7 +132,9 @@ export function normalizeIndexLevels(indexDoc) {
       shortLabel: `SEC-${pad2(id)} · ${title.toUpperCase()}`,
       biome,
       bossArchetype,
-      bossName: BOSS_LABELS[bossArchetype] || bossArchetype.toUpperCase().replace(/_/g, ' '),
+      bossName: Object.hasOwn(BOSS_LABELS, bossArchetype)
+        ? BOSS_LABELS[bossArchetype]
+        : String(bossArchetype).toUpperCase().replace(/_/g, ' '),
       diff: Math.min(4, Math.max(2, biomeMeta.diff)),
       previewSrc: `assets/previews/${biomeMeta.preview}`,
       previewAlt: `Sector ${pad2(id)} ${title} preview`,

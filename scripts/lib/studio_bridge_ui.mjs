@@ -200,7 +200,7 @@ export function createStudioUiHttpHandler({
   /** @type {number[]} */
   const renderTimes = [];
 
-  function checkSecurity(req, res, rawUrl, allowedMethods) {
+  function checkSecurity(req, res, allowedMethods) {
     const origin = req.headers.origin;
     if (origin && !isAllowedOrigin(origin)) {
       jsonRes(res, 403, { error: 'forbidden_origin' });
@@ -236,8 +236,7 @@ export function createStudioUiHttpHandler({
       jsonRes(res, 403, { error: 'session_token_required' }, corsHeaders);
       return null;
     }
-    const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
-    const provided = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
+    const provided = String(req.headers['x-studio-token'] || '');
     if (!tokensMatch(requiredToken, provided)) {
       jsonRes(res, 401, { error: 'unauthorized' }, corsHeaders);
       return null;
@@ -245,8 +244,8 @@ export function createStudioUiHttpHandler({
     return corsHeaders;
   }
 
-  function handleState(req, res, rawUrl) {
-    const cors = checkSecurity(req, res, rawUrl, ['GET']);
+  function handleState(req, res) {
+    const cors = checkSecurity(req, res, ['GET']);
     if (!cors) return;
     try {
       assertConfinedSubdir(repoRoot, uiDir);
@@ -322,8 +321,8 @@ export function createStudioUiHttpHandler({
     );
   }
 
-  function handleSave(req, res, rawUrl) {
-    const cors = checkSecurity(req, res, rawUrl, ['POST']);
+  function handleSave(req, res) {
+    const cors = checkSecurity(req, res, ['POST']);
     if (!cors) return;
     readJsonBody(req, MAX_UI_SAVE_BODY_BYTES)
       .then((body) => {
@@ -346,8 +345,8 @@ export function createStudioUiHttpHandler({
       .catch((err) => sendBodyErr(req, res, err, 'save_failed', cors));
   }
 
-  function handleRollback(req, res, rawUrl) {
-    const cors = checkSecurity(req, res, rawUrl, ['POST']);
+  function handleRollback(req, res) {
+    const cors = checkSecurity(req, res, ['POST']);
     if (!cors) return;
     readJsonBody(req, 4096)
       .then(() => {
@@ -369,8 +368,8 @@ export function createStudioUiHttpHandler({
       .catch((err) => sendBodyErr(req, res, err, 'rollback_failed', cors));
   }
 
-  function handleHudSnapshot(req, res, rawUrl) {
-    const cors = checkSecurity(req, res, rawUrl, ['POST']);
+  function handleHudSnapshot(req, res) {
+    const cors = checkSecurity(req, res, ['POST']);
     if (!cors) return;
     const now = Date.now();
     while (snapshotTimes.length > 0 && now - snapshotTimes[0] >= 1000) snapshotTimes.shift();
@@ -530,8 +529,8 @@ export function createStudioUiHttpHandler({
     return true;
   }
 
-  function handleRender(req, res, rawUrl) {
-    const cors = checkSecurity(req, res, rawUrl, ['POST']);
+  function handleRender(req, res) {
+    const cors = checkSecurity(req, res, ['POST']);
     if (!cors) return;
     if (!tryConsumeRenderQuota()) return jsonRes(res, 429, { error: 'ui_render_rate_limited' }, cors);
 
@@ -550,12 +549,12 @@ export function createStudioUiHttpHandler({
       .catch((err) => sendBodyErr(req, res, err, 'render_failed', cors));
   }
 
-  function handleUiRoute(req, res, rawUrl, urlPath) {
-    if (urlPath === '/studio/ui/state') return (handleState(req, res, rawUrl), true);
-    if (urlPath === '/studio/ui/save') return (handleSave(req, res, rawUrl), true);
-    if (urlPath === '/studio/ui/rollback') return (handleRollback(req, res, rawUrl), true);
-    if (urlPath === '/studio/ui/hud-snapshot') return (handleHudSnapshot(req, res, rawUrl), true);
-    if (urlPath === '/studio/ui/render') return (handleRender(req, res, rawUrl), true);
+  function handleUiRoute(req, res, _rawUrl, urlPath) {
+    if (urlPath === '/studio/ui/state') return (handleState(req, res), true);
+    if (urlPath === '/studio/ui/save') return (handleSave(req, res), true);
+    if (urlPath === '/studio/ui/rollback') return (handleRollback(req, res), true);
+    if (urlPath === '/studio/ui/hud-snapshot') return (handleHudSnapshot(req, res), true);
+    if (urlPath === '/studio/ui/render') return (handleRender(req, res), true);
     return false;
   }
 

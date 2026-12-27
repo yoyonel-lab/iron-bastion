@@ -334,6 +334,17 @@ def _run_bg_render_worker(gen, port, token, repo_root, payload):
                 _active_render_gen = 0
 
 
+def _invalidate_bg_render():
+    """Cancel pending debounced render and invalidate any in-flight bg worker."""
+    global _render_debounce_pending, _active_render_gen
+    _render_debounce_pending = False
+    if bpy.app.timers.is_registered(_debounced_render_timer):
+        bpy.app.timers.unregister(_debounced_render_timer)
+    with _bg_queue_lock:
+        _active_render_gen = 0
+        _bg_render_queue.clear()
+
+
 def _debounced_render_timer():
     global _render_debounce_pending, _render_gen_seq, _active_render_gen
     _render_debounce_pending = False
@@ -588,10 +599,7 @@ class IB_OT_UIRenderLiveHud(bpy.types.Operator):
     bl_description = "Demander au bridge un rendu PNG transparent DOM/CSS 1:1 et le monter en fond camera"
 
     def execute(self, context):
-        global _render_debounce_pending
-        _render_debounce_pending = False
-        if bpy.app.timers.is_registered(_debounced_render_timer):
-            bpy.app.timers.unregister(_debounced_render_timer)
+        _invalidate_bg_render()
         scene = context.scene
         root = get_repo_root(context)
         payload = {
@@ -601,7 +609,7 @@ class IB_OT_UIRenderLiveHud(bpy.types.Operator):
             "aspectPreset": scene.ib_ui_aspect_preset,
             "highContrast": bool(scene.ib_ui_high_contrast),
         }
-        status, data = _bridge_http_json(scene, "POST", "/studio/ui/render", body=payload, timeout=20.0)
+        status, data = _bridge_http_json(scene, "POST", "/studio/ui/render", body=payload, timeout=8.0)
         if status != 200:
             err = data.get("error", f"HTTP {status}")
             scene.ib_ui_status = f"Render HUD indisponible ({err})"
@@ -617,6 +625,7 @@ class IB_OT_UISaveJson(bpy.types.Operator):
     bl_description = "Sauvegarder theme.json + hud_layout.json et recompiler styles/tokens.css via le bridge"
 
     def execute(self, context):
+        _invalidate_bg_render()
         scene = context.scene
         root = get_repo_root(context)
         try:
@@ -659,6 +668,7 @@ class IB_OT_UIRollbackJson(bpy.types.Operator):
     bl_description = "Restaurer la derniere sauvegarde theme.json / hud_layout.json via le bridge"
 
     def execute(self, context):
+        _invalidate_bg_render()
         scene = context.scene
         root = get_repo_root(context)
         status, data = _bridge_http_json(scene, "POST", "/studio/ui/rollback", body={}, timeout=15.0)
@@ -681,6 +691,7 @@ class IB_OT_UIResetDefaults(bpy.types.Operator):
     def execute(self, context):
         from . import get_client
 
+        _invalidate_bg_render()
         scene = context.scene
         load_ui_jsons_into_scene(scene, get_repo_root(context))
         client = get_client()
