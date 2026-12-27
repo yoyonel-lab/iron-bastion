@@ -97,11 +97,56 @@ Cette commande exécute en séquence :
 task blender:check
 task blender:phase15:e2e
 task blender:phase2:e2e
+task blender:phase3_level_v2:e2e
 ```
 
 ---
 
-## Tester un secteur `schemaVersion: 2` (Rail 3D Bishop & Fourche réconvergente)
+## Authoring & Live-Sync `schemaVersion: 2` dans Blender 5.3.0 (Phase 3 `#265`)
+
+L'addon `IB_Level_Editor` (`ops_level.py`, `corridor_math.py`, `gizmos_corridor.py`) prend en charge en aller-retour **`schemaVersion: 1`** (`sector_01..03.json`, **bit-exact SHA-256**) et **`schemaVersion: 2`** (courbe 3D Bishop `IB_Corridor_Spline` à LUT chordal uniforme `lutStepsPerSeg` `8..256`, quota `2..64` points, tolérance aller-retour **float32 / `round(5)`**, profils par point `rollDeg`/`halfWidth`/`minY`/`maxY`/`speedMul`, actes `segments`, fourches `branch_split` verrouillées `telegraphLeadS >= 315 m`, couverture gate `u = 0` & `defaultBranchId`, `bossArena.anchorS`, props `(s, u, v)` + `branchId`/`exclusiveBranch`), avec parité numérique Python ↔ JS vérifiée en CI (`tests/corridor_spline_parity.test.mjs`, `≤ 1e-12`) et synchronisation live CPU `applyMs < 16 ms` (`renderMs` / `≤ 1 frame` visuel) vers Iron Bastion WebGL2 (hot-rebuild déterministe de `state.v2Rail`, décors et visualiseur `F4` sans recharger la page).
+
+```mermaid
+flowchart LR
+  V1["1. New S4+ v2 (IB_Corridor_Spline + Tube Bishop)"] --> V2["2. Courbure 3D & Profils (FloorY/Roll/Width)"]
+  V2 --> V3["3. Split Act & +Branch Fork (>= 315m, u = 0)"]
+  V3 --> V4["4. Patch Live (CPU applyMs < 16 ms) & Seek S (F4 + Gameplay)"]
+  V4 --> V5["5. Export JSON confiné & task blender:levels:check"]
+```
+
+### Pas-à-pas visuel (Blender 5.3.0 GUI | Iron Bastion WebGL2 Vulkan)
+
+1. **Créer un secteur `v2` & afficher le tube Bishop 3D (`New S4+ v2` → `Push Live` → `Seek S`)** :
+   - Cliquez sur **`New S4+ v2`** (`ib_studio.level_new_v2_sector`) : Blender génère la courbe Bézier 3D `IB_Corridor_Spline`, les marqueurs `IB_Level_Segments`, les props projetés sur le rail et `13` guides 3D dans `IB_Level_Guides` (`IB_Guide_V2_BishopTube`, `Centerline`, `SegPortal_*`, `Telegraph_*`, `ForkGate_*`, `Reconverge_*`, `Branch_*`, `BossAnchor`, `BossCullPlane`).
+   - Cliquez sur **`Push Live`** puis **`Seek S`** (`ib_studio.level_teleport_s`) : Iron Bastion bascule sur le secteur `v2` avec `F4` (`v2RailDebugViz`) synchronisé en `< 2 ms`.
+
+![Phase 3 Étape 1 — Nouveau secteur v2 + tube Bishop 3D dans Blender 5.3.0 face au rendu WebGL2 F4](/images/studio-level-v2/01-v2-new-sector-bishop-tube.webp)
+
+2. **Courber le corridor 3D en direct (`Apply Profile` / édition Bézier → `Patch Live`)** :
+   - Sélectionnez un point de contrôle (`Pt`) dans la section **Schema v2** du panneau `N` (le sélecteur synchronise automatiquement `Floor Y`, `Roll °`, `Half-W`, `Speed×`) ou déplacez une poignée en `Edit Mode`, puis cliquez sur **`Patch Live`** (`ib_studio.level_push_live(patch_only=True)`).
+   - Le pont WS authentifié (`studio_bridge.mjs`, quota lourd `6/s` / plafond `512 KiB`) valide `corridorSpline` et hot-rebuild `state.v2Rail` en **`5,1 ms`** sans perdre les vagues déjà tirées ni la progression du segment.
+
+![Phase 3 Étape 2 — Courbure live de la spline corridor 3D (dx = +65 m, 5.1 ms) répercutée dans Blender et Iron Bastion F4](/images/studio-level-v2/02-v2-live-curve-bend.webp)
+
+3. **Ajuster dénivelé, banking `rollDeg` et largeur `halfWidth` en temps réel** :
+   - Réglez **`Floor Y`** (ex. `18 m`), **`Roll °`** (`-24°`), **`Half-W`** (`16 m`) et **`Speed×`** (`1,18×`) puis cliquez sur **`Apply Profile`** (`ib_studio.level_v2_edit_point_profile`) : les côtes inclinées du tube Bishop se mettent à jour dans Blender et la caméra/hauteur de vol s'alignent en **`6,4 ms`** dans WebGL2.
+
+![Phase 3 Étape 3 — Dénivelé (floorY = 18 m), banking (-24°) et largeur (16 m) répercutés en direct dans Blender et WebGL2 (6.4 ms)](/images/studio-level-v2/03-v2-live-elevation-roll-width.webp)
+
+4. **Créer & calibrer un embranchement `branch_split` (`+Branch Fork`, `telegraphLeadS >= 315 m`, `u = 0`)** :
+   - Cliquez sur **`Split Act`** (`ib_studio.level_v2_split_segment`) ou **`+Branch Fork`** (`ib_studio.level_v2_add_branch_split`) puis **`Edit Branch Delta`** (`ib_studio.level_v2_edit_branch_delta`) : l'addon verrouille automatiquement `telegraphLeadS >= 315 m`, le pilier central `u = 0` et la reconvergence C¹ (`du = dv = 0` aux bornes).
+   - La mise à jour est reflétée en **`3,4 ms`** aussi bien sur l'overlay `F4` (`FORK IN 40m`, tunnels magenta `high_ridge` / vert `low_gorge`) qu'en vue gameplay pure (`F4` désactivé).
+
+![Phase 3 Étape 4a — Embranchement branch_split live (telegraph 340 m >= 315 m, u = 0, 3.4 ms) en vue F4 Rail 3D](/images/studio-level-v2/04-v2-live-branch-split-f4.webp)
+
+![Phase 3 Étape 4b — Même embranchement live en vue gameplay pure (F4 OFF, route high_ridge à floorY = 30.1 m)](/images/studio-level-v2/05-v2-live-branch-split-gameplay.webp)
+
+5. **Non-régression stricte `v1` (`sector_01..03.json`)** :
+   - Recharger `Sector = 1` (`Load` → `Push Live`, **`6,5 ms`**) restaure la cage rectiligne `IB_Guide_CorridorCage` + `22` props côté Blender et désactive proprement `state.v2Rail === null` côté WebGL2, avec parité SHA-256 intacte sur `sector_01..04.json` (`task blender:levels:check`) et `0 ULP` sur `4/4` replays `.ibr2`.
+
+![Phase 3 Étape 5 — Non-régression v1 sector_01.json (cage rectiligne + 22 props, state.v2Rail === null en WebGL2)](/images/studio-level-v2/06-v1-s1-non-regression.webp)
+
+### Tester le secteur vitrine `schemaVersion: 2` en jeu (`task play:v2`)
 
 Le moteur supporte nativement les niveaux JSON **`schemaVersion: 2`** (`corridorSpline` en repère Bishop / Parallel Transport Float64 `0-GC`, `segments` hybrides `s + segTimer + sWindow`, et `branch_split` réconvergents C¹ avec `telegraphLeadS >= 315 m`, voir [ADR-0024](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md)) tout en isolant `100 %` les secteurs `schemaVersion: 1` (`0 ULP` sur les replays `IBR2` S1–S3) :
 

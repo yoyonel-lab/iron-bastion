@@ -192,6 +192,10 @@ export function createDebugApi(c) {
         sim.teleportToZ?.(z);
         getLoopRef()?.requestPausedRender?.();
       },
+      syncLiveV2Scene: (lvl, hadV2) => {
+        sim.syncLiveV2Scene?.(lvl, hadV2);
+        getLoopRef()?.requestPausedRender?.();
+      },
       hydrateSector: (lvl, opts) => hydrateSector?.(lvl, opts) ?? false,
       rebuildSectorScenery: (lvl) => {
         const ok = rebuildSectorScenery?.(lvl) ?? false;

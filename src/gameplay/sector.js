@@ -7,7 +7,7 @@ import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
-import { EXTENDED_SCENERY_MAX_Z, EXTENDED_SCENERY_MIN_Z } from '../core/worldSpecs.js';
+import { CORRIDOR_BOUNDS, EXTENDED_SCENERY_MAX_Z, EXTENDED_SCENERY_MIN_Z } from '../core/worldSpecs.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitboxSpecs.js';
 import { resetCameraKinematics } from './cameraDirector.js';
@@ -91,6 +91,7 @@ const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * B
  * @property {() => void} cullBossArenaScenery
  * @property {(dt: number, scrollDeltaOverride?: number | null) => void} stepScenery
  * @property {(dt: number) => void} stepPhase1Director
+ * @property {(lvlId?: number, hadV2?: boolean) => void} syncLiveV2Scene
  * @property {(targetZ: number) => void} teleportToZ
  */
 
@@ -483,6 +484,32 @@ export function createSectorController(cfg) {
     }
     if (t >= state.phase1Duration - approachLead) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
   }
+  function syncLiveV2Scene(lvlId = state.level, hadV2 = false) {
+    if (state.level !== lvlId) return;
+    if (state.v2Rail) {
+      applyBiomeTargets(lvlId, true);
+      resetCameraKinematics(kin, state.v2Rail.frame.floorY);
+      const active = getActiveScenery();
+      const snap = ensureInitPos(active);
+      for (let i = 0; i < active.length; i++) {
+        const item = active[i];
+        if (item._v2RailInit && item.railBaseRotY !== undefined) item.mesh.rotation.y = item.railBaseRotY;
+        if (snap[i]) item.currPos.copy(snap[i]);
+        item._v2RailInit = false;
+        stepV2SceneryItem(item, 0, state.v2Rail, false);
+      }
+      active.syncInstances?.();
+      return;
+    }
+    if (hadV2) {
+      const basinY = getLevel(lvlId)?.corridor?.plateauY ?? (lvlId === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
+      state.plateauY = state.prevPlateauY = basinY;
+      applyBiomeTargets(lvlId, true);
+      setFlightAltitude(basinY);
+      resetAllCorridorScenery();
+      syncSceneryVisibility();
+    }
+  }
   function teleportToZ(targetZ) {
     if (!Number.isFinite(targetZ)) return;
     const clampedZ = clamp(targetZ, -2500, 200);
@@ -526,5 +553,6 @@ export function createSectorController(cfg) {
     stepScenery,
     stepPhase1Director,
     teleportToZ,
+    syncLiveV2Scene,
   };
 }

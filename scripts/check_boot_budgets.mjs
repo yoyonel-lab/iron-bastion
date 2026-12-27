@@ -52,6 +52,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/sessionTelemetry.js',
     'src/app/studioLiveBridge.js',
     'src/app/studioWorkbench.js',
+    'src/gameplay/studioV2RailHotRebuild.js',
     'src/entities/meshOverrideLoader.js',
     'src/entities/prodMeshOverride.js',
     'src/entities/customPropSpawner.js',

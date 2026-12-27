@@ -156,7 +156,9 @@ class IB_PT_StudioMain(bpy.types.Panel):
             err_box.label(text="Sync Error (see console)", icon="ERROR")
 
         box = layout.box()
-        box.label(text=f"Status: {'LIVE' if connected else 'OFFLINE'}", icon="WORLD" if connected else "BLANK1")
+        box.label(
+            text=f"Status: {'LIVE' if connected else 'OFFLINE'}", icon="WORLD" if connected else "BLANK1"
+        )
         box.prop(scene, "ib_bridge_host", text="Host")
         box.prop(scene, "ib_bridge_port", text="Port")
         box.operator("ib_studio.connect", icon="LINKED" if not connected else "UNLINKED")
@@ -287,7 +289,9 @@ def _timer_pump():
                     elif act == "fx.reset":
                         scene.ib_fx_status = f"Reset FX OK ({payload.get('applyMs', '—')}ms)"
                     elif act == "fx.trigger":
-                        scene.ib_fx_status = f"Sandbox OK: {payload.get('effect', '?')} ({payload.get('timeScale', 1.0)}x)"
+                        scene.ib_fx_status = (
+                            f"Sandbox OK: {payload.get('effect', '?')} ({payload.get('timeScale', 1.0)}x)"
+                        )
                     elif act == "fx.timeScale":
                         scene.ib_fx_status = f"Ralenti OK ({payload.get('timeScale', 1.0)}x)"
                     elif act == "fx.fxaaSplit":
@@ -304,10 +308,20 @@ def _timer_pump():
                         continue
                     scene["ib_level_pending_id"] = ""
                     act = payload.get("action")
+                    apply_ms = payload.get("applyMs")
+                    ms_tag = f" {apply_ms}ms" if apply_ms is not None else ""
                     if act == "teleport":
-                        scene.ib_level_status = f"Live Teleport OK (S{payload.get('levelId', '?')} Z={payload.get('z', 0)})"
+                        coord = f"S={payload.get('s')}" if "s" in payload else f"Z={payload.get('z', 0)}"
+                        scene.ib_level_status = (
+                            f"Live Teleport OK (S{payload.get('levelId', '?')} {coord}{ms_tag})"
+                        )
                     else:
-                        scene.ib_level_status = f"Live Level OK (S{payload.get('levelId', '?')}, {payload.get('props', '—')} props)"
+                        segs = payload.get("segments")
+                        seg_tag = f", {segs} segs" if segs is not None else ""
+                        scene.ib_level_status = (
+                            f"Live Level OK (S{payload.get('levelId', '?')}, "
+                            f"{payload.get('props', '—')} props{seg_tag}{ms_tag})"
+                        )
                 elif m_type == "error" and scene:
                     code = str(payload.get("code", "rejected"))
                     reason = payload.get("reason")
@@ -375,7 +389,9 @@ def register():
     bpy.types.Scene.ib_bridge_host = StringProperty(default=env_host, name="Host")
     bpy.types.Scene.ib_bridge_port = IntProperty(default=env_port, min=1024, max=65535, name="Port")
     bpy.types.Scene.ib_auto_sync_camera = BoolProperty(default=False, name="Auto-Sync Camera")
-    bpy.types.Scene.ib_sync_interval_s = FloatProperty(default=0.033, min=0.016, max=2.0, name="Sync Interval (s)")
+    bpy.types.Scene.ib_sync_interval_s = FloatProperty(
+        default=0.033, min=0.016, max=2.0, name="Sync Interval (s)"
+    )
     ops_assets.register_props()
     ops_materials.register_props()
     ops_hitboxes.register_props()

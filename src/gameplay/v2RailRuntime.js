@@ -104,11 +104,13 @@ export function createV2RailRuntime(lvlDef) {
   };
 }
 
-function getSegmentEndS(seg) {
+/** Returns the end arc-length (`reconvergeS` or `endS`) of a v2 segment. */
+export function getSegmentEndS(seg) {
   return seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
 }
 
-function updateTelegraphState(rail, s, outbox) {
+/** Updates branch telegraph state for arc-length `s`, optionally emitting HUD comms. */
+export function updateTelegraphState(rail, s, outbox, silent = false) {
   rail.telegraphActive = false;
   rail.telegraphSegmentId = null;
   rail.telegraphDistS = Infinity;
@@ -122,7 +124,7 @@ function updateTelegraphState(rail, s, outbox) {
     rail.telegraphSegmentId = seg.id;
     rail.telegraphDistS = dist;
     rail.telegraphGates = seg.gates;
-    if (!rail.telegraphedSegments.has(seg.id)) {
+    if (!silent && outbox && !rail.telegraphedSegments.has(seg.id)) {
       rail.telegraphedSegments.add(seg.id);
       const labels = seg.gates.map((g) => g.label || g.branchId.toUpperCase()).join('  /  ');
       outbox.emit(SIM_EVENT.COMMS_PUSH, 420, 4.0, 0, 0, 'NAV // FORK', `SPLIT AHEAD: ${labels}`, '#57e6ff');

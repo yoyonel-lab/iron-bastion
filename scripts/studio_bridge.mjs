@@ -15,6 +15,9 @@ import {
   STUDIO_CACHE_REL_DIR,
   STUDIO_DEFAULT_HOST,
   STUDIO_DEFAULT_PORT,
+  STUDIO_LEVEL_PATCH_HEAVY_BYTES,
+  STUDIO_LEVEL_PATCH_HEAVY_MAX_PER_SEC,
+  STUDIO_LEVEL_PATCH_MAX_BYTES,
   STUDIO_MSG_TYPE,
   STUDIO_ROLE,
   createStudioMessage,
@@ -378,6 +381,8 @@ export function createStudioBridgeServer({
   repoRoot = REPO_ROOT,
   sessionToken = '',
   levelPatchMaxPerSec = 25,
+  heavyLevelPatchMaxPerSec = STUDIO_LEVEL_PATCH_HEAVY_MAX_PER_SEC,
+  invalidFrameMaxPerSec = 20,
   spawnBlender = defaultSpawnBlender,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
@@ -454,16 +459,37 @@ export function createStudioBridgeServer({
     );
   };
 
-  const validateLevelPatchMsg = (client, msg) => {
+  const allowRateBucket = (client, bucketKey, maxPerSec, now) => {
+    if (!client[bucketKey]) client[bucketKey] = [];
+    const arr = client[bucketKey];
+    while (arr.length > 0 && now - arr[0] >= 1000) arr.shift();
+    if (arr.length >= maxPerSec) return false;
+    arr.push(now);
+    return true;
+  };
+
+  const validateLevelPatchMsg = (client, msg, rawBytes = 0) => {
     const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
     if (!trusted) return { ok: false, error: 'untrusted_role' };
     const now = Date.now();
-    const maxPerSec = Number(levelPatchMaxPerSec) || 25;
-    if (!client.levelPatchTimes) client.levelPatchTimes = [];
-    while (client.levelPatchTimes.length > 0 && now - client.levelPatchTimes[0] >= 1000)
-      client.levelPatchTimes.shift();
-    if (client.levelPatchTimes.length >= maxPerSec) return { ok: false, error: 'level_patch_rate_limited' };
-    client.levelPatchTimes.push(now);
+    const maxPerSec = Number.isFinite(Number(levelPatchMaxPerSec)) ? Number(levelPatchMaxPerSec) : 25;
+    if (!allowRateBucket(client, 'levelPatchTimes', maxPerSec, now)) {
+      return { ok: false, error: 'level_patch_rate_limited' };
+    }
+    const payloadBytes = rawBytes > 0 ? rawBytes : Buffer.byteLength(JSON.stringify(msg.payload ?? null), 'utf8');
+    if (payloadBytes > STUDIO_LEVEL_PATCH_MAX_BYTES) return { ok: false, error: 'level_patch_too_large' };
+    const p = msg.payload && typeof msg.payload === 'object' ? msg.payload : null;
+    const isHeavy =
+      payloadBytes > STUDIO_LEVEL_PATCH_HEAVY_BYTES ||
+      Boolean(p && (p.action === 'replace' || p.corridorSpline !== undefined || p.segments !== undefined));
+    if (isHeavy) {
+      const heavyMax = Number.isFinite(Number(heavyLevelPatchMaxPerSec))
+        ? Number(heavyLevelPatchMaxPerSec)
+        : STUDIO_LEVEL_PATCH_HEAVY_MAX_PER_SEC;
+      if (!allowRateBucket(client, 'heavyLevelPatchTimes', heavyMax, now)) {
+        return { ok: false, error: 'level_patch_heavy_rate_limited' };
+      }
+    }
     return validateLevelPatchPayload(msg.payload);
   };
 
@@ -548,14 +574,14 @@ export function createStudioBridgeServer({
     ],
   };
 
-  const rejectPatchIfInvalid = (client, msg) => {
+  const rejectPatchIfInvalid = (client, msg, rawBytes = 0) => {
     if (msg.type === STUDIO_MSG_TYPE.MESH_RELOAD && !isValidMeshReload(msg)) {
       return sendBridgeReject(client, 'mesh_reload_rejected', null, msg.id);
     }
     const spec = PATCH_VALIDATORS[msg.type];
     if (spec) {
       const [fn, code, stateKey] = spec;
-      const check = fn(client, msg);
+      const check = fn(client, msg, rawBytes);
       if (!check.ok) return sendBridgeReject(client, code, check.error, msg.id);
       state[stateKey] = check.value;
       return false;
@@ -581,17 +607,28 @@ export function createStudioBridgeServer({
     return false;
   };
 
+  const rejectInvalidFrame = (client, code) => {
+    const maxInvalid = Number.isFinite(Number(invalidFrameMaxPerSec)) ? Number(invalidFrameMaxPerSec) : 20;
+    const allowed = allowRateBucket(client, 'invalidFrameTimes', maxInvalid, Date.now());
+    sendJson(
+      client,
+      createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, {
+        code: allowed ? code : 'invalid_frame_rate_limited',
+      })
+    );
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      sendJson(client, createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'invalid_json' }));
+      rejectInvalidFrame(client, 'invalid_json');
       return;
     }
     const check = validateStudioMessage(parsed);
     if (!check.ok) {
-      sendJson(client, createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: check.error }));
+      rejectInvalidFrame(client, check.error);
       return;
     }
     const msg = check.value;
@@ -621,7 +658,7 @@ export function createStudioBridgeServer({
       );
       return;
     }
-    if (rejectPatchIfInvalid(client, msg)) return;
+    if (rejectPatchIfInvalid(client, msg, Buffer.byteLength(rawText, 'utf8'))) return;
     if (msg.type === STUDIO_MSG_TYPE.CAMERA_SYNC) state.lastCamera = msg.payload;
     if (msg.type === STUDIO_MSG_TYPE.STATE_SNAPSHOT) state.lastSnapshot = msg.payload;
     broadcast(msg, client);
