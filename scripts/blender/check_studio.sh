@@ -7,16 +7,19 @@ RUN_BLENDER="${ROOT_DIR}/scripts/blender/run_blender.sh"
 node --test \
   "${ROOT_DIR}/tests/studio_contracts.test.mjs" \
   "${ROOT_DIR}/tests/studio_bridge.test.mjs" \
+  "${ROOT_DIR}/tests/studio_bridge_ui.test.mjs" \
   "${ROOT_DIR}/tests/studio_mesh_override.test.mjs" \
   "${ROOT_DIR}/tests/level_loader.test.mjs" \
   "${ROOT_DIR}/tests/studio_level_bridge.test.mjs" \
   "${ROOT_DIR}/tests/studio_phase15.test.mjs" \
   "${ROOT_DIR}/tests/studio_phase16.test.mjs" \
   "${ROOT_DIR}/tests/biome_phase3.test.mjs" \
-  "${ROOT_DIR}/tests/vfx_phase5.test.mjs"
+  "${ROOT_DIR}/tests/vfx_phase5.test.mjs" \
+  "${ROOT_DIR}/tests/ui_phase6.test.mjs"
 
 node "${ROOT_DIR}/scripts/compile_studio_biomes.mjs" --check
 node "${ROOT_DIR}/scripts/compile_studio_vfx.mjs" --check
+node "${ROOT_DIR}/scripts/compile_ui_tokens.mjs" --check
 
 mkdir -p "${ROOT_DIR}/.cache/studio"
 READY_DIR="$(mktemp -d "${ROOT_DIR}/.cache/studio/ready-XXXXXX")"

@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "cssVars": {
+    "--hud-pad-x": "20px",
+    "--hud-pad-y": "20px",
+    "--hud-scale": "1",
+    "--reticle-scale": "1",
+    "--reticle-opacity": "1",
+    "--airframe-scale": "1",
+    "--banner-top": "98px"
+  },
+  "safeMargins": {
+    "actionSafe": 0.9,
+    "titleSafe": 0.8
+  },
+  "desktop_16_9": {
+    "vitals": {
+      "x": 0.0104,
+      "y": 0.0185,
+      "w": 0.1563,
+      "h": 0.1685,
+      "label": "VITALS // G-DIFF",
+      "color": "#38d6ff",
+      "visible": true
+    },
+    "airframe": {
+      "x": 0.0177,
+      "y": 0.1065,
+      "w": 0.1417,
+      "h": 0.0352,
+      "label": "AIRFRAME SVG",
+      "color": "#ffb020",
+      "visible": true
+    },
+    "sectorChip": {
+      "x": 0.401,
+      "y": 0.0185,
+      "w": 0.1979,
+      "h": 0.0481,
+      "label": "SECTOR CHIP",
+      "color": "#8debff",
+      "visible": true
+    },
+    "bossBar": {
+      "x": 0.3542,
+      "y": 0.0185,
+      "w": 0.2917,
+      "h": 0.0889,
+      "label": "BOSS PLATE",
+      "color": "#ff7a3d",
+      "visible": true
+    },
+    "banners": {
+      "x": 0.3854,
+      "y": 0.0907,
+      "w": 0.2292,
+      "h": 0.0389,
+      "label": "WARN BANNER",
+      "color": "#ff4d5e",
+      "visible": true
+    },
+    "score": {
+      "x": 0.875,
+      "y": 0.0185,
+      "w": 0.1146,
+      "h": 0.0926,
+      "label": "SCORE // CLOCK",
+      "color": "#8debff",
+      "visible": true
+    },
+    "reticle": {
+      "x": 0.4521,
+      "y": 0.3948,
+      "w": 0.0958,
+      "h": 0.1704,
+      "label": "AIM RETICLE",
+      "color": "#3be8a8",
+      "visible": true
+    },
+    "hints": {
+      "x": 0.3958,
+      "y": 0.9444,
+      "w": 0.2083,
+      "h": 0.0352,
+      "label": "FLIGHT HINTS",
+      "color": "#b9c9db",
+      "visible": true
+    },
+    "comms": {
+      "x": 0.8125,
+      "y": 0.8963,
+      "w": 0.1771,
+      "h": 0.0833,
+      "label": "COMMS // FOX",
+      "color": "#3be8a8",
+      "visible": true
+    }
+  },
+  "mobile_20_9": {
+    "vitals": {
+      "x": 0.0083,
+      "y": 0.0185,
+      "w": 0.125,
+      "h": 0.1685,
+      "label": "VITALS // G-DIFF",
+      "color": "#38d6ff",
+      "visible": true
+    },
+    "airframe": {
+      "x": 0.0142,
+      "y": 0.1065,
+      "w": 0.1133,
+      "h": 0.0352,
+      "label": "AIRFRAME SVG",
+      "color": "#ffb020",
+      "visible": true
+    },
+    "bossBar": {
+      "x": 0.3833,
+      "y": 0.0185,
+      "w": 0.2333,
+      "h": 0.0889,
+      "label": "BOSS PLATE",
+      "color": "#ff7a3d",
+      "visible": true
+    },
+    "banners": {
+      "x": 0.4083,
+      "y": 0.0907,
+      "w": 0.1833,
+      "h": 0.0389,
+      "label": "WARN BANNER",
+      "color": "#ff4d5e",
+      "visible": true
+    },
+    "score": {
+      "x": 0.9,
+      "y": 0.0185,
+      "w": 0.0917,
+      "h": 0.0926,
+      "label": "SCORE // CLOCK",
+      "color": "#8debff",
+      "visible": true
+    },
+    "reticle": {
+      "x": 0.4617,
+      "y": 0.3948,
+      "w": 0.0767,
+      "h": 0.1704,
+      "label": "AIM RETICLE",
+      "color": "#3be8a8",
+      "visible": true
+    },
+    "comms": {
+      "x": 0.3583,
+      "y": 0.875,
+      "w": 0.2833,
+      "h": 0.0833,
+      "label": "COMMS // FOX",
+      "color": "#3be8a8",
+      "visible": true
+    },
+    "touchLeft": {
+      "x": 0.0167,
+      "y": 0.5648,
+      "w": 0.1667,
+      "h": 0.3981,
+      "label": "TOUCH STICK",
+      "color": "#3be8a8",
+      "visible": true
+    },
+    "touchRight": {
+      "x": 0.7833,
+      "y": 0.5185,
+      "w": 0.2,
+      "h": 0.4537,
+      "label": "TOUCH ACTIONS",
+      "color": "#ffb020",
+      "visible": true
+    }
+  }
+}

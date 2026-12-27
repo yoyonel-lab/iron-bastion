@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "screens": {
+    "TITLE": {
+      "label": "Start Briefing",
+      "domId": "start-screen",
+      "description": "Mission briefing, sector cards, direct boss drops & replay entry points."
+    },
+    "CORRIDOR": {
+      "label": "Corridor HUD",
+      "domId": "hud",
+      "description": "In-flight vitals, score/combo, reticle, comms, airframe diagram & hints."
+    },
+    "BOSS": {
+      "label": "Boss Assault",
+      "domId": "boss-panel",
+      "description": "Capital ship boss bar, phase pips, shield generator barricade & core status."
+    },
+    "PAUSE": {
+      "label": "Pause & Settings",
+      "domId": "settings-drawer",
+      "description": "Tabbed pause/settings drawer (Controls, Graphics, Audio, Ship, System)."
+    },
+    "MOBILE": {
+      "label": "Mobile 20:9",
+      "domId": "hud",
+      "description": "20:9 landscape viewport preview with touch stick and action button zones."
+    }
+  },
+  "menus": {
+    "start": {
+      "title": "IRON BASTION",
+      "primaryCta": "PLAY"
+    },
+    "pause": {
+      "title": "PAUSED",
+      "tabs": [
+        "controls",
+        "graphics",
+        "audio",
+        "ship",
+        "system"
+      ]
+    },
+    "end": {
+      "victoryEyebrow": "MISSION COMPLETE",
+      "defeatEyebrow": "ARWING CRITICAL"
+    },
+    "replays": {
+      "title": "MY REPLAYS",
+      "maxCloud": 20
+    }
+  }
+}

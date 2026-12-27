@@ -136,4 +136,26 @@ task blender:fx:studio
 
 ![Étape 6 FX Studio — Sauvegarde JSON et Reset Canonique 1-clic restaurant l'état de production](/images/studio-phase5/09_save_reset_canonical.webp)
 
-> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, le guide détaillé des **9 étapes FX & Post-FX Studio + Sandbox** (Phase 5), les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md), [FX & Post-FX Studio](../how-to/blender-studio-fx-postfx.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).
+## 10. Éditer l'UI/UX 1:1, Contraste WCAG & Safe-Zones Caméra 1-Clic (`task blender:ui`)
+
+Ouvrez en **1 commande** l'IDE **1:1 ISO `IB UI`** dans Blender `5.3.0` (Biome 3D S1–S3 EEVEE Next `AgX` + Arwing + caméra Chase `61,93°` + fond HUD DOM/CSS transparent pixel-exact) synchronisé avec le **Web Studio Overlay** (`?studio=1&uiStudio=1`, `0 B` en prod) :
+
+```sh
+task blender:ui
+```
+
+1. **Vérifier l'écran titre 1:1 & les 4 cartes secteurs (`S1–S4+`)** : Blender et WebGL2 affichent en parité 1:1 la verrière `#start-screen` avec `S4 STUDIO GAUNTLET` chargé dynamiquement depuis `assets/studio/levels/index.json`.
+
+![Étape 1 UI Studio — Parité 1:1 Écran Titre S1–S4+ (STUDIO GAUNTLET) entre caméra Blender 61.93° et WebGL2](/images/studio/phase6-01-title-s4-overlay-16-9.webp)
+
+2. **Éditer directement depuis Blender `IB UI` (`< 20 ms`) & vérifier WCAG AA/AAA** : modifiez couleurs sRGB (`COLOR_GAMMA`), opacités ou marges HUD (`Pad X/Y`, `HUD Scale`) dans **`IB UI`** sans quitter Blender, et contrôlez le ratio WCAG 2.1 + **`HC` (`prefers-contrast: more`)**.
+
+![Étape 2 UI Studio — Édition live depuis Blender IB UI (#52e5ff, Pad X 34 px) et contrôleur WCAG AA/AAA](/images/studio/phase6-02-live-theme-wcag.webp)
+
+3. **Activer les Safe-Zones DOM 1:1, prévisualiser `BOSS` / `MOBILE 20:9` & persister (`Save` / `Rollback`)** : cochez **`Safe-Zones`** (mesurés par `getBoundingClientRect()` sur le vrai DOM), testez l'état **`Boss`** (Boss 3D + HUD Boss) ou **`Mobile`** (`2400×1080` + commandes tactiles), puis cliquez **`Save`** ou **`Rollback`**.
+
+![Étape 3 UI Studio — HUD Corridor 16:9 transparent + Safe-Zones DOM 1:1 dans Blender et WebGL2](/images/studio/phase6-03-corridor-hud-backdrop.webp)
+
+![Étape 4 UI Studio — Mode Mobile 20:9 (2400x1080 + HUD tactile complet + Safe-Zones Touch) synchronisé 1:1](/images/studio/phase6-05-mobile-20-9-safezones.webp)
+
+> Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, les **9 étapes FX & Post-FX Studio + Sandbox** (Phase 5), le guide complet **UI/UX Studio Hybride & Safe-Zones** (Phase 6), les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md), [FX & Post-FX Studio](../how-to/blender-studio-fx-postfx.md), [UI/UX Studio Hybride & Safe-Zones](../how-to/blender-studio-ui-ux.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).

@@ -28,10 +28,38 @@ function isVisibleControl(el) {
   return !(el.closest?.('details:not([open])') && el.tagName?.toUpperCase?.() !== 'SUMMARY');
 }
 
+function getDynamicMissionRow(doc) {
+  const rowEl = doc?.querySelector?.('.missions-row');
+  if (!rowEl?.querySelectorAll) return null;
+  const found = [...rowEl.querySelectorAll('button[data-sector]')].filter(isVisibleControl);
+  return found.length > 0 ? found : null;
+}
+
 function getVisibleStartRows(doc) {
-  return START_NAV_ROWS.map((row) => row.map((id) => doc?.getElementById?.(id)).filter(isVisibleControl)).filter(
-    (items) => items.length > 0
-  );
+  return START_NAV_ROWS.map((row) => {
+    if (row[0] === 'btn-start-level1') {
+      const dyn = getDynamicMissionRow(doc);
+      if (dyn) return dyn;
+    }
+    return row.map((id) => doc?.getElementById?.(id)).filter(isVisibleControl);
+  }).filter((items) => items.length > 0);
+}
+
+/**
+ * Returns `true` when `id` belongs to the static Start Screen grid or a dynamic sector card (`btn-start-level<N>`).
+ * @param {string|null|undefined} id Element ID.
+ * @param {Document|null} [doc] Optional DOM document for verifying dynamic sector buttons.
+ * @returns {boolean}
+ */
+export function isStartControlId(id, doc = null) {
+  if (!id) return false;
+  if (START_ALL_IDS.includes(id)) return true;
+  if (!/^btn-start-level\d+$/.test(id)) return false;
+  if (doc && typeof doc.getElementById === 'function') {
+    const el = doc.getElementById(id);
+    return Boolean(el && (el.dataset?.sector || el.getAttribute?.('data-sector')));
+  }
+  return true;
 }
 
 function locateInGrid(rows, el) {

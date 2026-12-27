@@ -1318,7 +1318,265 @@ class TestAddonSuite(unittest.TestCase):
             iron_bastion_studio.unregister()
 
 
+class TestStudioUiSafeZones(unittest.TestCase):
+    @staticmethod
+    def _minimal_png_bytes():
+        import zlib
+
+        def _chunk(ctype, data):
+            body = ctype + data
+            return struct.pack("!I", len(data)) + body + struct.pack("!I", zlib.crc32(body) & 0xFFFFFFFF)
+
+        ihdr = struct.pack("!IIBBBBB", 2, 2, 8, 6, 0, 0, 0)
+        raw_rows = b"\x00" + b"\x38\xd6\xff\xff" * 2 + b"\x00" + b"\x00\x00\x00\x00" * 2
+        idat = zlib.compress(raw_rows)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+    def test_01_safezones_16_9_and_20_9_and_clear(self):
+        from iron_bastion_studio import gizmos_safezones
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        try:
+            scene = bpy.context.scene
+            scene.ib_asset_repo_root = REPO_ROOT
+
+            scene.ib_ui_aspect_preset = "16:9"
+            self.assertEqual(bpy.ops.ib_studio.ui_apply_safezones(), {"FINISHED"})
+            self.assertEqual(scene.render.resolution_x, 1920)
+            self.assertEqual(scene.render.resolution_y, 1080)
+            col = bpy.data.collections.get(gizmos_safezones.SAFEZONE_COLLECTION_NAME)
+            self.assertIsNotNone(col)
+            self.assertGreaterEqual(len(col.objects), 10)
+            cam = scene.camera
+            self.assertIsNotNone(cam)
+            for obj in col.objects:
+                self.assertEqual(obj.parent, cam)
+                self.assertTrue(obj.hide_render)
+                self.assertTrue(obj.get("ib_safezone"))
+
+            # Verify frustum plane calculation matches AUTO horizontal fit on 16:9
+            pw, ph = gizmos_safezones.compute_frustum_plane_size(cam.data, 16.0 / 9.0, dist=1.2)
+            self.assertGreater(pw, ph)
+            self.assertAlmostEqual(pw / ph, 16.0 / 9.0, places=4)
+
+            scene.ib_ui_aspect_preset = "20:9"
+            self.assertEqual(bpy.ops.ib_studio.ui_apply_safezones(), {"FINISHED"})
+            self.assertEqual(scene.render.resolution_x, 2400)
+            self.assertEqual(scene.render.resolution_y, 1080)
+            names = {o.name for o in bpy.data.collections[gizmos_safezones.SAFEZONE_COLLECTION_NAME].objects}
+            self.assertIn("IB_SZ_touchLeft", names)
+            self.assertIn("IB_SZ_touchRight", names)
+
+            self.assertEqual(bpy.ops.ib_studio.ui_clear_safezones(), {"FINISHED"})
+            self.assertIsNone(bpy.data.collections.get(gizmos_safezones.SAFEZONE_COLLECTION_NAME))
+            self.assertFalse(scene.ib_ui_show_safezones)
+        finally:
+            iron_bastion_studio.unregister()
+
+    def test_02_hud_backdrop_reload_and_confinement(self):
+        import tempfile
+        from iron_bastion_studio import gizmos_safezones
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        try:
+            with tempfile.TemporaryDirectory() as tmp_root:
+                live_dir = os.path.join(tmp_root, ".cache", "studio", "live")
+                os.makedirs(live_dir, exist_ok=True)
+                snap_path = os.path.join(live_dir, "hud_snapshot.png")
+                with open(snap_path, "wb") as fh:
+                    fh.write(self._minimal_png_bytes())
+
+                ok, path1 = gizmos_safezones.apply_hud_backdrop(bpy.context, repo_root=tmp_root, alpha=0.65)
+                self.assertTrue(ok)
+                self.assertEqual(path1, os.path.realpath(snap_path))
+                cam_data = bpy.context.scene.camera.data
+                self.assertTrue(cam_data.show_background_images)
+                slots = [
+                    bg
+                    for bg in cam_data.background_images
+                    if bg.image and bg.image.name == gizmos_safezones.HUD_BACKDROP_IMAGE_NAME
+                ]
+                self.assertEqual(len(slots), 1)
+                self.assertAlmostEqual(slots[0].alpha, 0.65, places=3)
+
+                # Reload must reuse single image datablock and single slot
+                img_count_before = len(bpy.data.images)
+                ok2, _ = gizmos_safezones.apply_hud_backdrop(bpy.context, repo_root=tmp_root, alpha=0.45)
+                self.assertTrue(ok2)
+                self.assertEqual(len(bpy.data.images), img_count_before)
+                slots_after = [
+                    bg
+                    for bg in cam_data.background_images
+                    if bg.image and bg.image.name == gizmos_safezones.HUD_BACKDROP_IMAGE_NAME
+                ]
+                self.assertEqual(len(slots_after), 1)
+                self.assertAlmostEqual(slots_after[0].alpha, 0.45, places=3)
+
+                # Traversal & non-PNG rejection
+                with self.assertRaises(ValueError):
+                    gizmos_safezones.apply_hud_backdrop(bpy.context, repo_root=tmp_root, image_path="../outside.png")
+                with self.assertRaises(ValueError):
+                    gizmos_safezones.resolve_confined_live_png(tmp_root, "hud_snapshot.jpg")
+                with self.assertRaises(ValueError):
+                    gizmos_safezones.resolve_confined_ui_json(tmp_root, "../evil.json")
+
+                gizmos_safezones.clear_hud_backdrop(bpy.context)
+                self.assertEqual(len(cam_data.background_images), 0)
+        finally:
+            iron_bastion_studio.unregister()
+
+    def test_03_ui_ws_operators_and_incoming_patch(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        server = MockWebSocketServer()
+        server.start()
+        try:
+            scene = bpy.context.scene
+            scene.ib_asset_repo_root = REPO_ROOT
+            scene.ib_bridge_host = "127.0.0.1"
+            scene.ib_bridge_port = server.port
+            self.assertEqual(bpy.ops.ib_studio.connect(), {"FINISHED"})
+
+            scene.ib_ui_aspect_preset = "16:9"
+            self.assertEqual(bpy.ops.ib_studio.ui_request_hud_snapshot(), {"FINISHED"})
+
+            scene.ib_ui_preview_state = "MOBILE"
+            self.assertEqual(bpy.ops.ib_studio.ui_set_screen_state(), {"FINISHED"})
+            self.assertEqual(scene.ib_ui_aspect_preset, "20:9")
+
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                ui_msgs = [m for m in server.received_messages if m.get("type") == "ui.patch"]
+                scopes = [m.get("payload", {}).get("scope") for m in ui_msgs]
+                if "hud_snapshot_request" in scopes and "state" in scopes:
+                    break
+                time.sleep(0.01)  # sleep-allow: blender-job-poll (yield CPU while awaiting mock WS message)
+            ui_msgs = [m for m in server.received_messages if m.get("type") == "ui.patch"]
+            scopes = [m.get("payload", {}).get("scope") for m in ui_msgs]
+            self.assertIn("hud_snapshot_request", scopes)
+            self.assertIn("state", scopes)
+            state_msg = next(m for m in ui_msgs if m.get("payload", {}).get("scope") == "state")
+            self.assertEqual(state_msg["payload"]["previewState"], "MOBILE")
+            self.assertTrue(state_msg["payload"]["mobileViewport"])
+
+            # Incoming ui.patch syncs state & aspect without re-entrant echo
+            scene.ib_ui_show_safezones = True
+            self.assertTrue(
+                iron_bastion_studio.ops_ui.handle_incoming_ui_patch(
+                    scene, {"scope": "state", "previewState": "BOSS"}, repo_root=REPO_ROOT
+                )
+            )
+            self.assertEqual(scene.ib_ui_preview_state, "BOSS")
+            self.assertEqual(scene.ib_ui_aspect_preset, "16:9")
+            self.assertEqual(scene.render.resolution_x, 1920)
+        finally:
+            iron_bastion_studio.unregister()
+            server.stop()
+
+    def test_04_iso_ui_world_widgets_override_and_token_roundtrip(self):
+        import tempfile
+        from iron_bastion_studio import gizmos_safezones, ops_ui
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        try:
+            scene = bpy.context.scene
+            scene.ib_asset_repo_root = REPO_ROOT
+
+            # 1. Stage ocean CORRIDOR -> Arwing z=6.5, vFOV ~61.93°, rails hidden
+            info_ocean = gizmos_safezones.stage_iso_ui_world(
+                bpy.context, repo_root=REPO_ROOT, biome_key="ocean", preview_state="CORRIDOR", activate_viewport=False
+            )
+            self.assertEqual(info_ocean["biomeKey"], "ocean")
+            self.assertAlmostEqual(info_ocean["floorZ"], 0.0, places=3)
+            self.assertAlmostEqual(info_ocean["fovDeg"], 61.93, places=1)
+            self.assertFalse(info_ocean["bossSpawned"])
+            arwing = bpy.data.objects.get("IB_Labo_Arwing")
+            self.assertIsNotNone(arwing)
+            self.assertAlmostEqual(arwing.location.z, 6.5, places=3)
+            rails = bpy.data.objects.get("IB_Corridor_Rails")
+            if rails is not None:
+                self.assertTrue(rails.hide_viewport)
+                self.assertTrue(rails.hide_render)
+
+            # 2. Stage amazon CORRIDOR -> floorZ=14.0, Arwing z=20.5
+            info_amz = gizmos_safezones.stage_iso_ui_world(
+                bpy.context, repo_root=REPO_ROOT, biome_key="amazon", preview_state="CORRIDOR", activate_viewport=False
+            )
+            self.assertEqual(info_amz["biomeKey"], "amazon")
+            self.assertAlmostEqual(info_amz["floorZ"], 14.0, places=3)
+            arwing_amz = bpy.data.objects.get("IB_Labo_Arwing")
+            self.assertIsNotNone(arwing_amz)
+            self.assertAlmostEqual(arwing_amz.location.z, 20.5, places=3)
+
+            # 3. Stage ocean BOSS -> spawns IB_UI_Stage_Boss, then CORRIDOR removes it
+            info_boss = gizmos_safezones.stage_iso_ui_world(
+                bpy.context, repo_root=REPO_ROOT, biome_key="ocean", preview_state="BOSS", activate_viewport=False
+            )
+            self.assertTrue(info_boss["bossSpawned"])
+            self.assertIsNotNone(bpy.data.objects.get(gizmos_safezones.UI_BOSS_OBJ_NAME))
+            info_corr = gizmos_safezones.stage_iso_ui_world(
+                bpy.context, repo_root=REPO_ROOT, biome_key="ocean", preview_state="CORRIDOR", activate_viewport=False
+            )
+            self.assertFalse(info_corr["bossSpawned"])
+            self.assertIsNone(bpy.data.objects.get(gizmos_safezones.UI_BOSS_OBJ_NAME))
+
+            # 4. widgets_override produces exact 1:1 wireframe zone count (Frame + Action + Title + 1 widget)
+            ov = {"vitals": {"x": 0.05, "y": 0.05, "w": 0.2, "h": 0.1, "color": "#52e5ff", "visible": True}}
+            sz = gizmos_safezones.apply_safezones(
+                bpy.context, aspect_preset="16:9", repo_root=REPO_ROOT, widgets_override=ov, visible=True
+            )
+            self.assertEqual(sz["zoneCount"], 4)
+            self.assertIsNotNone(bpy.data.objects.get("IB_SZ_vitals"))
+
+            # 5. Theme & HUD JSON round-trip via COLOR_GAMMA exact sRGB mapping
+            self.assertTrue(ops_ui.load_ui_jsons_into_scene(scene, REPO_ROOT))
+            tokens = ops_ui.collect_theme_tokens_from_scene(scene)
+            self.assertEqual(tokens["--cyan"], "#38d6ff")
+            hud_vars = ops_ui.collect_hud_vars_from_scene(scene)
+            self.assertEqual(hud_vars["--hud-pad-x"], "20px")
+            self.assertEqual(hud_vars["--banner-top"], "98px")
+
+            # 6. Incoming hud_snapshot_ready caches measuredWidgets + updates WCAG summary
+            with tempfile.TemporaryDirectory() as tmp_root:
+                live_dir = os.path.join(tmp_root, ".cache", "studio", "live")
+                os.makedirs(live_dir, exist_ok=True)
+                with open(os.path.join(live_dir, "hud_snapshot.png"), "wb") as fh:
+                    fh.write(self._minimal_png_bytes())
+                scene.ib_ui_show_safezones = True
+                ok = ops_ui.handle_incoming_ui_patch(
+                    scene,
+                    {
+                        "scope": "hud_snapshot_ready",
+                        "aspectPreset": "16:9",
+                        "rev": 7,
+                        "wcagWorstRatio": 5.84,
+                        "wcagPassAA": True,
+                        "measuredWidgets": ov,
+                    },
+                    repo_root=tmp_root,
+                )
+                self.assertTrue(ok)
+                self.assertTrue(scene.ib_ui_wcag_pass)
+                self.assertIn("5.84:1", scene.ib_ui_wcag_summary)
+                self.assertEqual(len(bpy.data.collections[gizmos_safezones.SAFEZONE_COLLECTION_NAME].objects), 4)
+                self.assertEqual(ops_ui._latest_measured_widgets.get("16:9"), ov)
+        finally:
+            iron_bastion_studio.unregister()
+            self.assertFalse(bpy.app.timers.is_registered(ops_ui._debounced_render_timer))
+            self.assertFalse(bpy.app.timers.is_registered(ops_ui._apply_bg_render_timer))
+            self.assertEqual(ops_ui._latest_measured_widgets, {})
+
+
 if __name__ == "__main__":
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestAddonSuite)
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite(
+        [
+            loader.loadTestsFromTestCase(TestAddonSuite),
+            loader.loadTestsFromTestCase(TestStudioUiSafeZones),
+        ]
+    )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     sys.exit(0 if result.wasSuccessful() else 1)

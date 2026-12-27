@@ -21,6 +21,7 @@ import {
   rewriteBgmHtml,
   rewriteIndexHtml,
 } from './lib/build_prod_helpers.mjs';
+import { generateTokensCss, loadAndValidateStudioUi } from './compile_ui_tokens.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -28,6 +29,7 @@ const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const VIRTUAL_BGM_ID = '\0virtual:bgm-entry';
 const VIRTUAL_STUDIO_NOOP_ID = '\0virtual:studio-bridge-prod-noop';
 const VIRTUAL_STUDIO_WORKBENCH_NOOP_ID = '\0virtual:studio-workbench-prod-noop';
+const VIRTUAL_STUDIO_UI_OVERLAY_NOOP_ID = '\0virtual:studio-ui-overlay-prod-noop';
 const VIRTUAL_PROD_MESH_OVERRIDE_ID = '\0virtual:prod-mesh-override';
 const VIRTUAL_CUSTOM_PROP_NOOP_ID = '\0virtual:custom-prop-spawner-noop';
 
@@ -58,13 +60,14 @@ function loadStudioMeshManifest() {
 
 function copyDirRecursive(src, dest, filter = null) {
   if (!fs.existsSync(src)) return;
-  fs.mkdirSync(dest, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
     const srcPath = path.join(src, ent.name);
     const destPath = path.join(dest, ent.name);
     if (ent.isDirectory()) {
+      if (filter && !filter(srcPath, ent.name, true)) continue;
       copyDirRecursive(srcPath, destPath, filter);
-    } else if (!filter || filter(srcPath, ent.name)) {
+    } else if (!filter || filter(srcPath, ent.name, false)) {
+      fs.mkdirSync(dest, { recursive: true });
       fs.copyFileSync(srcPath, destPath);
     }
   }
@@ -81,6 +84,12 @@ function walkFiles(dir) {
   return out;
 }
 
+const DEBUG_WIRING_NOOPS = Object.freeze({
+  './studioLiveBridge.js': VIRTUAL_STUDIO_NOOP_ID,
+  './studioWorkbench.js': VIRTUAL_STUDIO_WORKBENCH_NOOP_ID,
+  '../ui/studioUiOverlay.js': VIRTUAL_STUDIO_UI_OVERLAY_NOOP_ID,
+});
+
 function createPlugins(bgmSource, meshManifest) {
   const hasProdMeshOverrides = Array.isArray(meshManifest?.overrides) && meshManifest.overrides.length > 0;
   const hasCustomProps = hasRegisteredCustomProps();
@@ -89,28 +98,17 @@ function createPlugins(bgmSource, meshManifest) {
       name: 'iron-bastion-resolve',
       resolveId(source, importer) {
         if (source === VIRTUAL_BGM_ID) return VIRTUAL_BGM_ID;
-        if (
-          source === './studioLiveBridge.js' &&
-          importer?.replaceAll('\\', '/').endsWith('/src/app/debugWiring.js')
-        ) {
-          return VIRTUAL_STUDIO_NOOP_ID;
+        const normImp = importer ? importer.replaceAll('\\', '/') : '';
+        if (normImp.endsWith('/src/app/debugWiring.js') && source in DEBUG_WIRING_NOOPS) {
+          return DEBUG_WIRING_NOOPS[source];
         }
-        if (
-          source === './studioWorkbench.js' &&
-          importer?.replaceAll('\\', '/').endsWith('/src/app/debugWiring.js')
-        ) {
-          return VIRTUAL_STUDIO_WORKBENCH_NOOP_ID;
-        }
-        if (
-          source === './entities/prodMeshOverrideEntry.js' &&
-          importer?.replaceAll('\\', '/').endsWith('/src/main.js')
-        ) {
+        if (source === './entities/prodMeshOverrideEntry.js' && normImp.endsWith('/src/main.js')) {
           return VIRTUAL_PROD_MESH_OVERRIDE_ID;
         }
         if (
           !hasCustomProps &&
           source === '../entities/customPropSpawner.js' &&
-          importer?.replaceAll('\\', '/').endsWith('/src/app/sectorEntitiesRegistry.js')
+          normImp.endsWith('/src/app/sectorEntitiesRegistry.js')
         ) {
           return VIRTUAL_CUSTOM_PROP_NOOP_ID;
         }
@@ -118,10 +116,10 @@ function createPlugins(bgmSource, meshManifest) {
         if (source.startsWith('three/addons/')) {
           return path.join(REPO_ROOT, 'vendor/three/examples/jsm', source.slice('three/addons/'.length));
         }
-        if (importer === VIRTUAL_BGM_ID && source.startsWith('./')) {
-          return path.resolve(REPO_ROOT, source);
-        }
-        if (importer === VIRTUAL_PROD_MESH_OVERRIDE_ID && source.startsWith('./')) {
+        if (
+          (importer === VIRTUAL_BGM_ID || importer === VIRTUAL_PROD_MESH_OVERRIDE_ID) &&
+          source.startsWith('./')
+        ) {
           return path.resolve(REPO_ROOT, source);
         }
         return null;
@@ -130,6 +128,8 @@ function createPlugins(bgmSource, meshManifest) {
         if (id === VIRTUAL_BGM_ID) return bgmSource;
         if (id === VIRTUAL_STUDIO_NOOP_ID) return 'export const createStudioLiveBridge = () => null;\n';
         if (id === VIRTUAL_STUDIO_WORKBENCH_NOOP_ID) return 'export const createStudioWorkbench = () => null;\n';
+        if (id === VIRTUAL_STUDIO_UI_OVERLAY_NOOP_ID)
+          return 'export const createStudioUiOverlay = () => null; export const mountStudioUiOverlayFromUrl = () => Promise.resolve(null);\n';
         if (id === VIRTUAL_CUSTOM_PROP_NOOP_ID) {
           return 'export const spawnCustomPropsForLevel = () => Promise.resolve({ spawnedKinds: [], totalInstances: 0, instancedMeshes: [] });\n';
         }
@@ -202,8 +202,12 @@ async function bundleJs(bgmSource, meshManifest) {
 }
 
 function buildCssBundle() {
-  const cssFiles = ['styles/tokens.css', 'styles/components.css', 'styles/main.css'];
-  const combined = cssFiles.map((rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8')).join('\n');
+  const uiData = loadAndValidateStudioUi(path.join(REPO_ROOT, 'assets/studio/ui'));
+  const compiledTokensCss = generateTokensCss(uiData);
+  const restCss = ['styles/components.css', 'styles/main.css']
+    .map((rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'))
+    .join('\n');
+  const combined = `${compiledTokensCss}\n${restCss}`;
   const minified = minifyCss(combined);
   const hash = contentHash(minified);
   const relPath = `assets/app-${hash}.css`;
@@ -312,6 +316,9 @@ export async function buildProd({ silent = false } = {}) {
       return false;
     }
     if (norm.includes('/assets/studio/vfx/') && name.endsWith('.json')) {
+      return false;
+    }
+    if (norm.includes('/assets/studio/ui/') || norm.endsWith('/assets/studio/ui')) {
       return false;
     }
     // Build/CI-only integrity manifests (zero runtime fetch callers).

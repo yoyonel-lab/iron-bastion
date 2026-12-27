@@ -5,7 +5,7 @@ import traceback
 import bpy
 from bpy.props import BoolProperty, FloatProperty, IntProperty, StringProperty
 
-from . import blender_compat, ops_assets, ops_biome, ops_fx, ops_hitboxes, ops_level, ops_materials
+from . import blender_compat, ops_assets, ops_biome, ops_fx, ops_hitboxes, ops_level, ops_materials, ops_ui
 from .live_client import StudioLiveClient
 
 _live_client = None
@@ -184,7 +184,7 @@ class IB_PT_StudioMain(bpy.types.Panel):
 
         rm = layout.box()
         rm.label(text="Studio Modules (Roadmap)", icon="PRESET")
-        for label in ("Cinematics (Phase 4)", "FX & Post-FX (Phase 5)"):
+        for label in ("Cinematics (Phase 4)",):
             rm.label(text=label, icon="DOT")
 
 
@@ -278,6 +278,11 @@ def _timer_pump():
                         )
                 elif m_type == "camera.request":
                     client.send_message("camera.sync", blender_compat.get_active_camera_pose(bpy.context))
+                elif m_type == "ui.patch" and scene:
+                    ops_ui.handle_incoming_ui_patch(scene, payload, ops_ui.get_repo_root())
+                elif m_type == "ack" and payload.get("action") == "ui.patch" and scene:
+                    if not str(getattr(scene, "ib_ui_status", "")).startswith("HUD 1:1 OK"):
+                        scene.ib_ui_status = f"UI OK ({payload.get('scope', 'patch')})"
                 elif m_type == "ack" and payload.get("action") == "biome.patch" and scene:
                     scene.ib_biome_status = (
                         f"Live Biome OK ({payload.get('biomeKey', '?')} {payload.get('applyMs', '—')}ms)"
@@ -338,6 +343,8 @@ def _timer_pump():
                         scene.ib_biome_status = f"Live Error: {detail}"
                     elif code.startswith("fx_"):
                         scene.ib_fx_status = f"Live Error: {detail}"
+                    elif code.startswith("ui_"):
+                        scene.ib_ui_status = f"Live Error: {detail}"
             if scene:
                 ops_biome.sync_sun_lamp_live(scene, client)
             if scene and getattr(scene, "ib_auto_sync_camera", False):
@@ -385,6 +392,8 @@ def register():
         bpy.utils.register_class(cls)
     for cls in ops_fx.CLASSES:
         bpy.utils.register_class(cls)
+    for cls in ops_ui.CLASSES:
+        bpy.utils.register_class(cls)
     env_host, env_port, _ = _env_bridge_config()
     bpy.types.Scene.ib_bridge_host = StringProperty(default=env_host, name="Host")
     bpy.types.Scene.ib_bridge_port = IntProperty(default=env_port, min=1024, max=65535, name="Port")
@@ -398,6 +407,7 @@ def register():
     ops_level.register_props()
     ops_biome.register_props()
     ops_fx.register_props()
+    ops_ui.register_props()
     if not bpy.app.timers.is_registered(_timer_pump):
         bpy.app.timers.register(_timer_pump, first_interval=0.1, persistent=True)
 
@@ -414,6 +424,10 @@ def unregister():
         _live_client.disconnect()
         _live_client = None
     _last_pushed_pose = None
+    ops_ui.unregister_props()
+    for cls in reversed(ops_ui.CLASSES):
+        if getattr(cls, "is_registered", False):
+            bpy.utils.unregister_class(cls)
     ops_fx.unregister_props()
     for cls in reversed(ops_fx.CLASSES):
         if getattr(cls, "is_registered", False):

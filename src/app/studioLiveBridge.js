@@ -28,6 +28,7 @@ import {
   validateFxTriggerPayload,
 } from '../core/studioVfxPatch.js';
 import { createStudioFxSandbox } from './studioFxSandbox.js';
+import { validateUiPatchPayload } from '../core/uiSchema.js';
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
@@ -668,6 +669,18 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const handleUiMessage = (msg) => {
+    if (msg.type !== STUDIO_MSG_TYPE.UI_PATCH) return false;
+    const checked = validateUiPatchPayload(msg.payload);
+    if (!checked.ok) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || 'ui_patch_rejected' }, msg.id);
+      return true;
+    }
+    onPatch?.({ ...msg, payload: checked.value });
+    send(STUDIO_MSG_TYPE.ACK, { action: STUDIO_MSG_TYPE.UI_PATCH, scope: checked.value.scope }, msg.id);
+    return true;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -686,6 +699,7 @@ export function createStudioLiveBridge({
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.BIOME_PATCH && handleBiomePatch(msg)) return;
     if (handleFxMessage(msg)) return;
+    if (handleUiMessage(msg)) return;
     onPatch?.(msg);
   };
 
@@ -751,6 +765,7 @@ export function createStudioLiveBridge({
           'fx.trigger',
           'fx.timeScale',
           'fx.fxaaSplit',
+          'ui.patch',
         ],
       };
       if (authToken) helloPayload.token = authToken;
@@ -776,6 +791,7 @@ export function createStudioLiveBridge({
 
   return {
     send,
+    sendUiPatch: (scope, data = {}) => send(STUDIO_MSG_TYPE.UI_PATCH, { scope, ...data }),
     pushCamera,
     pushSnapshot,
     ping: (seq = 1) => send(STUDIO_MSG_TYPE.PING, { seq, sentAt: Date.now() }),

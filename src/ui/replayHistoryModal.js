@@ -1,9 +1,8 @@
 // @ts-check
 import { checkSimVersionCompat } from '../core/replayFormat.js';
 import { blurActiveControl } from '../core/keyBindings.js';
+import { resolveSectorShortLabel } from './sectorCatalog.js';
 
-/** @type {Record<number, string>} */
-const SECTOR_SHORT = Object.freeze({ 1: 'SEC-01 · CORRIDOR', 2: 'SEC-02 · CANYON', 3: 'SEC-03 · AMAZON' });
 const pad2 = (n) => String(n).padStart(2, '0');
 
 /**
@@ -88,7 +87,7 @@ function isLocalAlreadyListed(localRow, existing) {
 
 function buildRowActions(doc, row, { onPlay, onDownload, onDelete }) {
   const actions = makeEl(doc, 'div', 'my-rep-actions');
-  const sec = SECTOR_SHORT[row.sector_id] || `SEC-0${row.sector_id || 1}`;
+  const sec = resolveSectorShortLabel(row.sector_id);
   const addBtn = (cls, text, aria, title, fn) => {
     const b = makeEl(doc, 'button', `chip bf-replay-chip ${cls}`, text);
     b.type = 'button';
@@ -125,7 +124,7 @@ function buildReplayRow(doc, row, handlers) {
   const outcome = formatOutcomeBadge(row.outcome);
   for (const n of [
     makeEl(doc, 'span', 'mono my-rep-date', formatReplayDate(row.created_at)),
-    makeEl(doc, 'span', 'my-rep-sector', SECTOR_SHORT[row.sector_id] || `SEC-0${row.sector_id || 1}`),
+    makeEl(doc, 'span', 'my-rep-sector', resolveSectorShortLabel(row.sector_id)),
     makeEl(doc, 'span', `my-rep-outcome ${outcome.cls}`, outcome.label),
     row.pending
       ? makeEl(doc, 'span', 'chip my-rep-pending-chip', 'QUEUED')

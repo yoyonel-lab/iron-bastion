@@ -1,39 +1,30 @@
 /* ============================================================
-   IRON BASTION — Design Tokens (Source: docs/design/mockup.html)
-   Screen 09 "Système de design" — single source of truth
+   IRON BASTION — Design Tokens (GENERATED — DO NOT EDIT DIRECTLY)
+   Source: assets/studio/ui/theme.json + hud_layout.json
+   Hashes: theme=2db7d7c58bc716fd hud_layout=0b23e72aaf013027
+   Rebuild: node scripts/compile_ui_tokens.mjs
    ============================================================ */
 
 :root {
-  /* Deep Flight surfaces */
   --bg0: #04070d;
   --bg1: #0b1322;
   --bg2: #060b14;
-
-  /* Typography inks */
   --ink: #eaf4ff;
   --mut: #b9c9db;
   --dim: #8ca2b8;
-
-  /* Translucent glass panels & hairlines */
   --panel: rgba(9, 18, 32, 0.88);
   --panel2: rgba(6, 13, 26, 0.95);
   --line: rgba(140, 200, 255, 0.18);
   --line2: rgba(140, 200, 255, 0.32);
-
-  /* Semantic state accents (color = state, never decorative) */
   --cyan: #38d6ff;
   --cyan2: #8debff;
   --green: #3be8a8;
   --amber: #ffb020;
   --red: #ff4d5e;
   --hostile: #ff7a3d;
-
-  /* Font stacks (Google Fonts with display=swap + system fallbacks) */
   --fd: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
   --fb: 'Barlow', 'Segoe UI', system-ui, sans-serif;
   --fm: 'Share Tech Mono', ui-monospace, 'Courier New', monospace;
-
-  /* Shape & spacing scale (4 / 8 / 12 / 16 / 24 / 32px) */
   --cut: 14px;
   --sp-1: 4px;
   --sp-2: 8px;
@@ -41,8 +32,6 @@
   --sp-4: 16px;
   --sp-6: 24px;
   --sp-8: 32px;
-
-  /* Configurable UI & HUD surface variables (live-tuned via PAUSED -> SYSTEM) */
   --hud-bg-rgb: 6, 13, 26;
   --hud-panel-rgb: 9, 18, 32;
   --hud-bg-alpha: 0.22;
@@ -71,8 +60,6 @@
   --hud-blur: 5px;
   --ui-blur: 10px;
   --hud-text-shadow: 0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72);
-
-  /* Focus & selection SSOT tokens (shared by keyboard :focus-visible & body.gamepad-nav :focus) */
   --focus-ring-color: var(--cyan2);
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
@@ -80,12 +67,19 @@
   --focus-inset-ring: inset 0 0 0 2px var(--cyan2), inset 0 0 18px rgba(56, 214, 255, 0.34);
   --focus-inset-ring-bright: inset 0 0 0 2.5px #ffffff, inset 0 0 16px rgba(255, 255, 255, 0.42);
   --focus-surface-bg: rgba(18, 42, 66, 0.88);
-
-  /* Component dynamic state defaults */
   --ui-scale: 1;
   --slider-pct: 50%;
   --touch-scale: 1;
   --touch-opacity: 0.75;
+
+  /* HUD layout defaults (SSOT: assets/studio/ui/hud_layout.json) */
+  --hud-pad-x: 20px;
+  --hud-pad-y: 20px;
+  --hud-scale: 1;
+  --reticle-scale: 1;
+  --reticle-opacity: 1;
+  --airframe-scale: 1;
+  --banner-top: 98px;
 }
 
 @media (prefers-contrast: more) {

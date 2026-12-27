@@ -245,8 +245,10 @@ canvas {
 }
 .hud-top-left.vitals {
   position: absolute;
-  top: 20px;
-  left: 20px;
+  top: var(--hud-pad-y, 20px);
+  left: var(--hud-pad-x, 20px);
+  transform: scale(var(--hud-scale, 1));
+  transform-origin: top left;
   width: 300px;
   padding: 11px 14px 10px;
   --cut: 12px;
@@ -307,8 +309,8 @@ canvas {
   border: 1px solid var(--line);
 }
 #airframe-svg {
-  width: 46px;
-  height: 24px;
+  width: calc(46px * var(--airframe-scale, 1));
+  height: calc(24px * var(--airframe-scale, 1));
   flex-shrink: 0;
   overflow: visible;
 }
@@ -387,9 +389,10 @@ body:not(.debug-unlocked) .hud-dev-bar {
   display: none;
 }
 .sector-chip {
-  top: 20px;
+  top: var(--hud-pad-y, 20px);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(var(--hud-scale, 1));
+  transform-origin: top center;
   opacity: 1;
   transition: opacity 0.45s ease;
   contain: layout style;
@@ -444,9 +447,10 @@ body:not(.debug-unlocked) .hud-dev-bar {
 }
 #crit-banner.warn-banner {
   position: absolute;
-  top: 98px;
+  top: var(--banner-top, 98px);
   left: 50%;
-  transform: translate3d(-50%, 0, 0);
+  transform: translate3d(-50%, 0, 0) scale(var(--hud-scale, 1));
+  transform-origin: top center;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -467,7 +471,7 @@ body:not(.debug-unlocked) .hud-dev-bar {
   border-color: var(--red);
 }
 #crit-banner.warn-banner.in-boss {
-  top: 124px;
+  top: calc(var(--banner-top, 98px) + 26px);
 }
 #crit-banner.warn-banner .tri {
   width: 0;
@@ -486,9 +490,10 @@ body:not(.debug-unlocked) .hud-dev-bar {
 }
 #boss-panel.boss-plate {
   position: absolute;
-  top: 20px;
+  top: var(--hud-pad-y, 20px);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(var(--hud-scale, 1));
+  transform-origin: top center;
   width: min(560px, calc(100vw - 540px));
   min-width: 340px;
   padding: 10px 16px 11px;
@@ -599,8 +604,10 @@ body:not(.debug-unlocked) .hud-dev-bar {
   animation: ds-pulse 0.9s infinite;
 }
 .hud-top-right {
-  top: 20px;
-  right: 20px;
+  top: var(--hud-pad-y, 20px);
+  right: var(--hud-pad-x, 20px);
+  transform: scale(var(--hud-scale, 1));
+  transform-origin: top right;
   align-items: flex-end;
 }
 #telemetry-badge {
@@ -777,18 +784,25 @@ body.photo-mode #telemetry-badge,
 .photo-keys {
   font-weight: 600;
 }
+#hud-reticle-layer {
+  opacity: var(--reticle-opacity, 1);
+}
+#hud-reticle-layer svg {
+  transform: scale(var(--reticle-scale, 1));
+  transform-origin: center;
+}
 #lock-hud {
   top: 0;
   left: 0;
-  width: 84px;
-  height: 84px;
-  margin: -42px 0 0 -42px;
+  width: calc(84px * var(--reticle-scale, 1));
+  height: calc(84px * var(--reticle-scale, 1));
+  margin: calc(-42px * var(--reticle-scale, 1)) 0 0 calc(-42px * var(--reticle-scale, 1));
   will-change: transform, opacity;
   transform: translate3d(-200px, -200px, 0);
   contain: layout style;
 }
 #lock-hud.active {
-  opacity: 1;
+  opacity: var(--reticle-opacity, 1);
 }
 #lock-hud .brk {
   position: absolute;
@@ -838,9 +852,10 @@ body.photo-mode #telemetry-badge,
 }
 #hud-hints.hint-bar {
   position: absolute;
-  bottom: 22px;
+  bottom: calc(var(--hud-pad-y, 20px) + 2px);
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) scale(var(--hud-scale, 1));
+  transform-origin: bottom center;
   gap: 14px;
   align-items: center;
   padding: 8px 16px;
@@ -898,8 +913,8 @@ body.gamepad-nav .dev-btn:focus {
 }
 #comms-box.comms {
   position: absolute;
-  bottom: 22px;
-  right: 20px;
+  bottom: calc(var(--hud-pad-y, 20px) + 2px);
+  right: var(--hud-pad-x, 20px);
   width: min(340px, calc(100vw - 40px));
   max-width: 340px;
   padding: 12px 15px 12px 16px;
@@ -910,7 +925,8 @@ body.gamepad-nav .dev-btn:focus {
   align-items: flex-start;
   gap: 12px;
   opacity: 0;
-  transform: translate3d(0, 14px, 0);
+  transform: translate3d(0, 14px, 0) scale(var(--hud-scale, 1));
+  transform-origin: bottom right;
   transition:
     opacity 0.22s ease,
     transform 0.22s ease;
@@ -919,12 +935,20 @@ body.gamepad-nav .dev-btn:focus {
 }
 #comms-box.comms.active {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0) scale(var(--hud-scale, 1));
   pointer-events: auto;
   cursor: pointer;
 }
+body.touch-mode #comms-box.comms {
+  left: 50%;
+  right: auto;
+  transform: translate3d(-50%, 14px, 0) scale(var(--hud-scale, 1));
+  transform-origin: bottom center;
+  max-width: min(320px, calc(100vw - 440px));
+}
 body.touch-mode #comms-box.comms.active {
   pointer-events: none;
+  transform: translate3d(-50%, 0, 0) scale(var(--hud-scale, 1));
 }
 #comms-box.comms.crit {
   box-shadow:
@@ -1327,8 +1351,11 @@ body.touch-mode #start-screen.bf-screen,
 .rep-card.ok .eyebrow {
   color: var(--green);
 }
-:is(.missions-row, .livery-grid) {
+.livery-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.missions-row {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
 }
 .mission-card {
   appearance: none;
@@ -1377,7 +1404,7 @@ body.gamepad-nav .mission-card:focus {
 }
 .mission-card .rec {
   position: absolute;
-  top: 12px;
+  bottom: 11px;
   right: 12px;
   font: 700 8.5px/1 var(--fd);
   letter-spacing: 0.16em;
@@ -3284,10 +3311,11 @@ body.gamepad-nav .my-rep-del-btn:focus {
     bottom: 96px !important;
     left: 16px !important;
     right: auto !important;
-    transform: translate3d(0, 14px, 0) !important;
+    transform: translate3d(0, 14px, 0) scale(var(--hud-scale, 1)) !important;
+    transform-origin: bottom left;
   }
   body.replay-deck-open #comms-box.comms.active {
-    transform: translate3d(0, 0, 0) !important;
+    transform: translate3d(0, 0, 0) scale(var(--hud-scale, 1)) !important;
   }
 }
 @media (max-width: 1024px) {
@@ -3865,14 +3893,15 @@ body.gamepad-nav .my-rep-del-btn:focus {
     bottom: 8px;
     left: 50%;
     right: auto;
-    transform: translate3d(-50%, 14px, 0);
+    transform: translate3d(-50%, 14px, 0) scale(var(--hud-scale, 1));
+    transform-origin: bottom center;
     width: min(300px, calc(100vw - 320px));
     padding: 6px 9px;
     gap: 8px;
     --cut: 9px;
   }
   #comms-box.comms.active {
-    transform: translate3d(-50%, 0, 0);
+    transform: translate3d(-50%, 0, 0) scale(var(--hud-scale, 1));
   }
   #comms-avatar.ava {
     width: 26px;
