@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import {
+  auditUnreferencedScripts,
+  buildAuditReport,
+  classifyTask,
+  parseGitTaskHistory,
+  parseTaskfileSource,
+  renderMarkdownReport,
+  scanRepoTaskReferences,
+} from '../scripts/audit_taskfile.mjs';
+
+function makeTempRepo() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'ib-audit-taskfile-'));
+}
+
+function writeFile(root, rel, content) {
+  const abs = path.join(root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+}
+
+describe('parseTaskfileSource', () => {
+  it('parses metadata, aliases, deps, shell/yaml calls, script refs, multiline, and external deps', () => {
+    const yaml = [
+      'version: "3"',
+      'vars:',
+      '  PORT: "8080"',
+      'tasks:',
+      '  play:',
+      '    desc: "Launch game"',
+      '    summary: Detailed summary',
+      '    internal: false',
+      '    aliases: [start, run]',
+      '    deps: [deps:sync]',
+      '    cmds:',
+      '      - task: serve',
+      '      - ./scripts/play.sh --port 8080',
+      '      - task --list',
+      '      - task check:fast',
+      '',
+      '  deps:sync:',
+      '    desc: Sync deps',
+      '    internal: true',
+      '    status:',
+      '      - node ./scripts/status_guard.mjs',
+      '    preconditions:',
+      '      - sh: node ./scripts/pre_guard.mjs',
+      '    cmds:',
+      '      - node scripts/check_deps_sync.mjs',
+      '',
+      '  complex:block:',
+      '    desc: Multiline task',
+      '    vars:',
+      '      SHA:',
+      '        sh: git rev-parse HEAD',
+      '    cmds:',
+      '      - |',
+      '        set -euo pipefail',
+      '        # task ignored-comment',
+      '        if [ -n "$HOME" ]; then flatpak run org.blender.Blender; fi',
+      '        echo $ANDROID_PROFILER_DIR $RPI4_HOST $O2SWITCH_URL',
+      '        obs --version',
+      '',
+      '  block:list:',
+      '    desc: Block list aliases and deps',
+      '    aliases:',
+      '      - blk',
+      '    deps:',
+      '      - play',
+      '    cmds:',
+      '      - echo ok',
+      '',
+      'other_top_level:',
+      '  ignored: true',
+    ].join('\n');
+
+    const { tasks, aliasToTask } = parseTaskfileSource(yaml);
+    assert.equal(tasks.length, 4);
+    assert.equal(aliasToTask.start, 'play');
+    assert.equal(aliasToTask.run, 'play');
+    assert.equal(aliasToTask.blk, 'block:list');
+
+    const play = tasks.find((t) => t.name === 'play');
+    assert.equal(play.desc, 'Launch game');
+    assert.equal(play.descLen, 'Launch game'.length);
+    assert.equal(play.hasSummary, true);
+    assert.equal(play.isInternal, false);
+    assert.deepEqual(play.deps, ['deps:sync']);
+    assert.deepEqual(play.yamlTaskCalls, ['serve']);
+    assert.deepEqual(play.shellTaskCalls, ['check:fast']);
+    assert.deepEqual(play.scriptRefs, ['scripts/play.sh']);
+    assert.equal(play.hasMultilineBlock, false);
+    assert.equal(play.hasInlineShellLogic, false);
+    assert.ok(play.endLine >= play.startLine);
+    assert.equal(play.loc, play.endLine - play.startLine + 1);
+
+    const depsSync = tasks.find((t) => t.name === 'deps:sync');
+    assert.equal(depsSync.isInternal, true);
+    assert.deepEqual(depsSync.scriptRefs.sort(), [
+      'scripts/check_deps_sync.mjs',
+      'scripts/pre_guard.mjs',
+      'scripts/status_guard.mjs',
+    ]);
+
+    const complex = tasks.find((t) => t.name === 'complex:block');
+    assert.equal(complex.hasMultilineBlock, true);
+    assert.equal(complex.hasInlineShellLogic, true);
+    assert.equal(complex.hasDynamicShVar, true);
+    assert.deepEqual(complex.shellTaskCalls, []);
+    assert.deepEqual(complex.externalDeps.sort(), [
+      '$HOME',
+      'ANDROID_PROFILER_DIR',
+      'O2SWITCH',
+      'RPI4_HOST',
+      'flatpak',
+      'obs',
+    ]);
+
+    const blk = tasks.find((t) => t.name === 'block:list');
+    assert.deepEqual(blk.aliases, ['blk']);
+    assert.deepEqual(blk.deps, ['play']);
+  });
+});
+
+describe('scanRepoTaskReferences', () => {
+  it('buckets references across repo and computes doc parity gaps', () => {
+    const root = makeTempRepo();
+    try {
+      writeFile(root, 'Taskfile.yml', 'tasks:\n  play:\n    cmds: [echo hi]\n');
+      writeFile(root, '.github/workflows/ci.yml', 'run: |\n  task check\n  task --list\n  task start\n');
+      writeFile(root, 'scripts/helper.sh', 'task qa\n');
+      writeFile(root, 'README.md', 'Run `task play` and `task qa`.\n');
+      writeFile(root, 'GEMINI.md', 'Use `task check`.\n');
+      writeFile(root, 'tests/sample.test.mjs', '// task qa\n');
+      writeFile(root, 'docs/guide.md', 'Run `task play`.\n');
+      writeFile(
+        root,
+        'docs/reference/commandes-taskfile.md',
+        '| `task` | default |\n| `task play` | run |\n| `task start` | alias |\n| `qa` | backtick |\n| `OFF` | non-task |\n| `task ghost:cmd` | missing |\n'
+      );
+      writeFile(root, 'node_modules/pkg/index.js', 'task check\n');
+      writeFile(root, 'assets/pic.png', 'task check');
+      writeFile(root, 'data/bin.dat', 'task\0check');
+
+      const res = scanRepoTaskReferences(root, ['default', 'play', 'check', 'qa'], { start: 'play' });
+      assert.equal(res.refs.check.ci, 1);
+      assert.equal(res.refs.check.agents, 1);
+      assert.equal(res.refs.play.ci, 1);
+      assert.equal(res.refs.play.readme, 1);
+      assert.equal(res.refs.play.docs, 3);
+      assert.equal(res.refs.qa.scripts, 1);
+      assert.equal(res.refs.qa.other, 1);
+      assert.deepEqual(res.ciByFile['.github/workflows/ci.yml'], ['check', 'play']);
+      assert.deepEqual(res.docParity.documented, ['default', 'play', 'qa']);
+      assert.deepEqual(res.docParity.undocumentedTasks, ['check']);
+      assert.deepEqual(res.docParity.ghostDocTasks, ['ghost:cmd']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('handles missing docs/reference/commandes-taskfile.md cleanly', () => {
+    const root = makeTempRepo();
+    try {
+      const res = scanRepoTaskReferences(root, ['play']);
+      assert.deepEqual(res.docParity.documented, []);
+      assert.deepEqual(res.docParity.undocumentedTasks, ['play']);
+      assert.deepEqual(res.docParity.ghostDocTasks, []);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseGitTaskHistory', () => {
+  it('computes firstSeen, lastTouched, and unique commitTouches from single git patch stream', () => {
+    const patch = [
+      '===COMMIT aaa111 2026-12-20===',
+      '--- a/Taskfile.yml',
+      '+++ b/Taskfile.yml',
+      '@@ -10,4 +10,5 @@   play:',
+      '   play:',
+      '-    desc: Old',
+      '+    desc: New',
+      '+    aliases: [run]',
+      '===COMMIT bbb222 2026-12-01===',
+      '--- a/Taskfile.yml',
+      '+++ b/Taskfile.yml',
+      '@@ -1,2 +1,4 @@',
+      '+  play:',
+      '+    desc: Old',
+      '+  orphan:task:',
+      '+    desc: Temp',
+    ].join('\n');
+
+    const history = parseGitTaskHistory(patch, ['play', 'orphan:task', 'never:seen']);
+    assert.deepEqual(history.play, { firstSeen: '2026-12-01', lastTouched: '2026-12-20', commitTouches: 2 });
+    assert.deepEqual(history['orphan:task'], {
+      firstSeen: '2026-12-01',
+      lastTouched: '2026-12-01',
+      commitTouches: 1,
+    });
+    assert.deepEqual(history['never:seen'], { firstSeen: null, lastTouched: null, commitTouches: 0 });
+  });
+});
+
+describe('auditUnreferencedScripts', () => {
+  it('classifies helper-referenced vs potentially-orphan scripts while excluding scripts/lib', () => {
+    const root = makeTempRepo();
+    try {
+      writeFile(root, 'scripts/used.mjs', 'export const ok = true;\n');
+      writeFile(root, 'scripts/helper.mjs', 'export const h = 1;\n');
+      writeFile(root, 'scripts/orphan.mjs', 'export const z = 0;\n');
+      writeFile(root, 'scripts/lib/internal.mjs', 'export const lib = 1;\n');
+      writeFile(root, 'scripts/assets/foo.txt', 'asset');
+      writeFile(root, 'tests/helper.test.mjs', "import { h } from '../scripts/helper.mjs';\n");
+
+      const res = auditUnreferencedScripts(root, ['scripts/used.mjs']);
+      assert.equal(res.length, 2);
+      assert.deepEqual(res[0], {
+        script: 'scripts/helper.mjs',
+        status: 'helper-referenced',
+        callers: ['tests/helper.test.mjs'],
+      });
+      assert.deepEqual(res[1], {
+        script: 'scripts/orphan.mjs',
+        status: 'potentially-orphan',
+        callers: [],
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('classifyTask and renderMarkdownReport', () => {
+  it('covers all 5 actions and all domains cleanly', () => {
+    const noRef = { total: 0, ci: 0, scripts: 0, docs: 0, agents: 0, readme: 0, other: 0, ciFiles: [] };
+    const docRef = { ...noRef, total: 1, docs: 1 };
+
+    assert.equal(classifyTask({ name: 'play' }, docRef).action, 'keep-public');
+    assert.equal(classifyTask({ name: 'play:v2' }, docRef).action, 'keep-public');
+    assert.equal(classifyTask({ name: 'play:v2:debug' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'play:prod' }, docRef).domain, 'ops');
+    assert.equal(classifyTask({ name: 'play:ao' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'gi:bake' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'blender:biome:s1' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'probe:shadows' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'audit:gpu' }, docRef).action, 'deprecate-alias');
+    assert.equal(classifyTask({ name: 'perf:archive' }, docRef).action, 'mark-internal');
+    assert.equal(classifyTask({ name: 'blender:biomes:view' }, docRef).action, 'group-param');
+    assert.equal(classifyTask({ name: 'blender:seed:spike' }, docRef).action, 'remove');
+    assert.equal(classifyTask({ name: 'probe:shadow-curve' }, noRef).action, 'remove');
+    assert.equal(classifyTask({ name: 'weird:unused' }, noRef, { commitTouches: 1 }).action, 'remove');
+    assert.equal(
+      classifyTask({ name: 'tools:lint' }, noRef, { commitTouches: 1 }, ['qa:rust']).action,
+      'mark-internal'
+    );
+    assert.equal(classifyTask({ name: 'deps:sync' }, { ...noRef, total: 1, ci: 1 }).action, 'mark-internal');
+    assert.equal(classifyTask({ name: 'replay:audit' }, docRef).action, 'mark-internal');
+    assert.equal(classifyTask({ name: 'replay:audit' }, docRef).domain, 'replays');
+    assert.equal(classifyTask({ name: 'perf:gi' }, docRef).domain, 'perf');
+    assert.equal(classifyTask({ name: 'doc:privacy' }, docRef).domain, 'docs');
+  });
+
+  it('renders a structured French Markdown report without machine-local paths', () => {
+    const md = renderMarkdownReport({
+      summary: {
+        totalTasks: 2,
+        runtimeTasks: 2,
+        parseRuntimeMatch: true,
+        actions: { 'keep-public': 1, 'group-param': 0, 'mark-internal': 1, 'deprecate-alias': 0, remove: 0 },
+        ciTargetsCount: 1,
+        multilineBlocksCount: 1,
+        unreferencedScriptsCount: 1,
+        documentedCount: 1,
+        undocumentedCount: 1,
+        ghostDocCount: 1,
+      },
+      domains: [
+        {
+          domain: 'dev',
+          targetFile: 'taskfiles/dev.yml',
+          total: 2,
+          loc: 12,
+          'keep-public': 1,
+          'group-param': 0,
+          'mark-internal': 1,
+          'deprecate-alias': 0,
+          remove: 0,
+        },
+      ],
+      ciTargets: [{ task: 'play', refs: 1, files: ['.github/workflows/ci.yml'] }],
+      multilineTasks: [{ name: 'play', loc: 8, hasInlineShellLogic: true, externalDeps: ['flatpak'] }],
+      unreferencedScripts: [{ script: 'scripts/orphan.mjs', status: 'potentially-orphan', callers: [] }],
+      docParity: { documented: ['play'], undocumentedTasks: ['deps:sync'], ghostDocTasks: ['ghost:one'] },
+      tasks: [
+        {
+          name: 'play',
+          domain: 'dev',
+          loc: 8,
+          refs: { ci: 1, scripts: 0, docs: 1, agents: 0 },
+          action: 'keep-public',
+          proposedName: 'play',
+          needsAlias: false,
+          targetFile: 'taskfiles/dev.yml',
+          reason: 'Core',
+        },
+      ],
+    });
+    assert.match(md, /Audit & Rationalisation `Taskfile\.yml`/);
+    assert.match(md, /keep-public/);
+    assert.match(md, /ghost:one/);
+    assert.match(md, /scripts\/orphan\.mjs/);
+    assert.equal(md.includes('/home/'), false);
+  });
+
+  it('builds a complete report via buildAuditReport on a temp repo', async () => {
+    const root = makeTempRepo();
+    try {
+      writeFile(
+        root,
+        'Taskfile.yml',
+        'version: "3"\ntasks:\n  play:\n    desc: Play\n    cmds:\n      - ./scripts/play.sh\n'
+      );
+      writeFile(root, 'scripts/play.sh', 'echo play\n');
+      writeFile(root, 'scripts/extra.mjs', 'console.log(1)\n');
+      const report = await buildAuditReport(root);
+      assert.equal(report.summary.totalTasks, 1);
+      assert.equal(report.unreferencedScripts.length, 1);
+      assert.equal(report.tasks[0].action, 'keep-public');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

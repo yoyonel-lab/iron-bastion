@@ -139,7 +139,10 @@ export default withMermaid(
             { text: 'Évaluer la Cohérence PR (IBCG)', link: '/how-to/evaluer-coherence-pr' },
             { text: 'Blender 5.3.0 Studio (Authoring 3D)', link: '/how-to/blender-studio-authoring-3d' },
             { text: 'Blender 5.3.0 Studio (Level Editor S1–S4+)', link: '/how-to/blender-studio-level-editor' },
-            { text: 'Blender 5.3.0 Studio (Biomes & Environnements)', link: '/how-to/blender-studio-biome-editor' },
+            {
+              text: 'Blender 5.3.0 Studio (Biomes & Environnements)',
+              link: '/how-to/blender-studio-biome-editor',
+            },
             { text: 'Blender 5.3.0 Studio (FX & Post-FX Studio)', link: '/how-to/blender-studio-fx-postfx' },
           ],
         },
@@ -324,6 +327,10 @@ export default withMermaid(
               text: 'ADR-0024 · Level Design v2 & Contrat Altitude',
               link: '/adr/0024-level-design-v2-altitude-contract-and-3d-rail',
             },
+            {
+              text: 'ADR-0025 · Architecture Modulaire Taskfile & DX',
+              link: '/adr/0025-taskfile-modular-architecture-and-dx',
+            },
           ],
         },
         {
@@ -345,6 +352,10 @@ export default withMermaid(
             {
               text: 'Campagne AO Phase 2 & Rust',
               link: '/roadmap/2026-12-15_09h00-plan-rendu-ao-phase2-et-tooling-rust',
+            },
+            {
+              text: 'Audit Taskfile 253/253 (Phase 1)',
+              link: '/roadmap/2026-12-27-audit-taskfile-phase1',
             },
           ],
         },
