@@ -126,13 +126,45 @@ tasks:
     cmds:
       - node ./scripts/audit_visibility.mjs {{.CLI_ARGS}}
 
+  audit:taskfile:
+    desc: Vérifier parité, budgets et docs Taskfile (anti-dérive CI)
+    summary: |
+      Exécute le verrou anti-dérive déterministe scripts/audit_taskfile.mjs --check :
+      budget lignes racine, modules, surface publique, longueur des desc:,
+      0 bloc shell multiligne, 0 appel shell récursif, 100 % parité doc et runtime.
+
+      Usage :
+        task audit:taskfile
+
+      Variables / Défauts :
+        CLI_ARGS="" (ex. --json pour export brut via node ./scripts/audit_taskfile.mjs)
+
+      Exemples :
+        task audit:taskfile
+    cmds:
+      - node ./scripts/audit_taskfile.mjs --check {{.CLI_ARGS}}
+
   audit:visibility:check:
-    desc: Verrou CI PVS BVH 6/6 régimes (0 DEAD, <= 5000 ms)
+    desc: Vérifier en CI le PVS BVH 6/6 régimes (0 DEAD, <= 5 s)
     cmds:
       - node ./scripts/audit_visibility.mjs --bvh --fail-on-dead --max-wall-ms 5000
 
   check:
-    desc: Vérifier syntaxe JS, câblage HTML, TODO, gitleaks et CDN
+    desc: Vérifier syntaxe JS, câblage HTML, parité Taskfile, gitleaks et CDN
+    summary: |
+      Exécute ./scripts/check.sh : syntaxe Node/Python, imports scripts,
+      check_docker_nonroot, check_blind_sleeps, audit_taskfile --check,
+      parité vendor/three, TODO/FIXME, gitleaks, sanitize_docs et probe CDN Three.js.
+
+      Usage :
+        task check
+
+      Variables / Défauts :
+        FAST_CHECK=0 (1 via task check:fast) | OFFLINE_AUDIT=0
+
+      Exemples :
+        task check
+        task check:fast
     cmds:
       - ./scripts/check.sh
 
@@ -145,7 +177,18 @@ tasks:
 
   qa:
     desc: Chaîne qualité complète (format, lint, typecheck, cve, unit, topologie)
-    summary: Exécute format:check, lint, lint:python, typecheck, cve, audit:visibility:check, test:unit et audit:topology en séquentiel.
+    summary: |
+      Exécute la suite qualité séquentielle complète hors navigateurs E2E.
+
+      Usage :
+        task qa
+
+      Étapes :
+        format:check -> lint -> lint:python -> typecheck -> cve
+        -> audit:visibility:check -> test:unit (>= 80 % c8) -> audit:topology
+
+      Exemples :
+        task qa
     cmds:
       - task: format:check
       - task: lint
@@ -158,7 +201,18 @@ tasks:
 
   qa:fast:
     desc: Boucle qualité rapide agent (check, lint, typecheck, unit:fast)
-    summary: Exécute check:fast, format:check, lint, lint:python, typecheck, test:unit:fast et audit:topology:fast.
+    summary: |
+      Boucle de validation rapide pour l'itération locale avant task verify.
+
+      Usage :
+        task qa:fast
+
+      Étapes :
+        check:fast -> format:check -> lint -> lint:python -> typecheck
+        -> test:unit:fast -> audit:topology:fast
+
+      Exemples :
+        task qa:fast
     cmds:
       - task: check:fast
       - task: format:check
@@ -179,7 +233,22 @@ tasks:
 
   verify:
     desc: Exécuter la suite complète verify (auto Vulkan + E2E parallèles)
-    summary: Exécute toutes les vérifications (auto Vulkan + TEST_CONCURRENCY=4 + E2E_JOBS=2 en local ; SwiftShader séquentiel si CI=true).
+    summary: |
+      Exécute la chaîne de validation complète (check, qa, faisabilité, replay:check,
+      E2E desktop/touch/controls/ui/docs) sous garde OOM cgroup.
+
+      Usage :
+        task verify
+
+      Variables / Défauts :
+        E2E_GPU=vulkan (auto local, swiftshader si CI=true)
+        TEST_CONCURRENCY=auto (2..4) | E2E_JOBS=2 (1 si CI=true)
+        OOM_MEMORY_MAX=6G | OOM_NODE_MAX_OLD_SPACE_MB=2048
+
+      Exemples :
+        task verify
+        task verify:cool
+        task verify:ci
     cmds:
       - OOM_MEMORY_MAX="${OOM_MEMORY_MAX:-6G}" OOM_NODE_MAX_OLD_SPACE_MB="${OOM_NODE_MAX_OLD_SPACE_MB:-2048}" ./scripts/oom_guard.sh node ./scripts/run_verify.mjs
 
@@ -313,7 +382,7 @@ tasks:
       - node ./scripts/coherence_graph.mjs context {{.CLI_ARGS}}
 
   coherence:check:
-    desc: Gate CI topologique (cycles SCC & fuites DAG)
+    desc: Vérifier le graphe topologique ESM (cycles SCC & fuites DAG)
     cmds:
       - node ./scripts/coherence_graph.mjs check {{.CLI_ARGS}}
 

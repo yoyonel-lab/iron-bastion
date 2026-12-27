@@ -8,6 +8,7 @@ import {
   auditUnreferencedScripts,
   buildAuditReport,
   classifyTask,
+  evaluateTaskfileCheckGate,
   parseGitTaskHistory,
   parseTaskfileIncludes,
   parseTaskfileSource,
@@ -409,6 +410,91 @@ describe('classifyTask and renderMarkdownReport', () => {
       assert.equal(report.tasks.find((t) => t.name === 'play').sourceFile, 'taskfiles/dev.yml');
       assert.equal(report.tasks.find((t) => t.name === 'play').refs.other, 0);
       assert.equal(report.tasks.find((t) => t.name === 'build:prod').sourceFile, 'taskfiles/ops.yml');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('evaluateTaskfileCheckGate', () => {
+  function baseReport(overrides = {}, taskOverrides = []) {
+    return {
+      summary: {
+        rootTaskfileLines: 56,
+        moduleFilesCount: 9,
+        publicListCount: 56,
+        totalTasks: 252,
+        runtimeTasks: 252,
+        parseRuntimeMatch: true,
+        multilineBlocksCount: 0,
+        shellRecursiveCount: 0,
+        documentedCount: 252,
+        undocumentedCount: 0,
+        ghostDocCount: 0,
+        ...overrides,
+      },
+      tasks: taskOverrides,
+    };
+  }
+
+  it('passes when all thresholds hold and returns formatted status line', () => {
+    const res = evaluateTaskfileCheckGate(baseReport());
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.failures, []);
+    assert.equal(
+      res.line,
+      '[taskfile:parity] OK (root=56L, modules=9, public=56, total=252, doc=100%, inlines=0)'
+    );
+  });
+
+  it('skips runtime parity gracefully when task binary is unavailable (null)', () => {
+    const res = evaluateTaskfileCheckGate(baseReport({ runtimeTasks: null, parseRuntimeMatch: null }));
+    assert.equal(res.ok, true);
+  });
+
+  it('flags every failing threshold deterministically', () => {
+    const cases = [
+      [baseReport({ rootTaskfileLines: 181 }), /rootTaskfileLines=181 > 180/],
+      [baseReport({ publicListCount: 66 }), /publicListCount=66 > 65/],
+      [baseReport({ multilineBlocksCount: 1 }), /multilineBlocksCount=1 > 0/],
+      [baseReport({ shellRecursiveCount: 2 }), /shellRecursiveCount=2 > 0/],
+      [baseReport({ undocumentedCount: 3 }), /undocumentedCount=3 > 0/],
+      [baseReport({ ghostDocCount: 1 }), /ghostDocCount=1 > 0/],
+      [baseReport({ runtimeTasks: 250, parseRuntimeMatch: false }), /parseRuntimeMatch=false/],
+      [baseReport({}, [{ name: 'very:long', desc: 'x'.repeat(115) }]), /descLen\(very:long\)=115 > 110/],
+    ];
+    for (const [report, pattern] of cases) {
+      const res = evaluateTaskfileCheckGate(report);
+      assert.equal(res.ok, false);
+      assert.ok(
+        res.failures.some((f) => pattern.test(f)),
+        `Expected ${pattern} in ${JSON.stringify(res.failures)}`
+      );
+    }
+  });
+
+  it('handles empty report safely and supports custom threshold overrides', () => {
+    const empty = evaluateTaskfileCheckGate({});
+    assert.equal(empty.ok, true);
+    assert.equal(empty.stats.docPct, 100);
+    const strict = evaluateTaskfileCheckGate(baseReport({ rootTaskfileLines: 60 }), { maxRootLines: 50 });
+    assert.equal(strict.ok, false);
+  });
+
+  it('supports withRefs=false fast doc scan in buildAuditReport', async () => {
+    const root = makeTempRepo();
+    try {
+      writeFile(
+        root,
+        'Taskfile.yml',
+        'version: "3"\ntasks:\n  play:\n    desc: Play\n    cmds:\n      - echo hi\n'
+      );
+      writeFile(root, 'docs/reference/commandes-taskfile.md', '| `task play` | ok |\n');
+      const report = await buildAuditReport(root, { withRefs: false });
+      assert.equal(report.summary.undocumentedCount, 0);
+      assert.equal(report.summary.ghostDocCount, 0);
+      assert.deepEqual(report.unreferencedScripts, []);
+      assert.equal(evaluateTaskfileCheckGate(report).ok, true);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

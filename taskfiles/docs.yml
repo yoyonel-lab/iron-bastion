@@ -17,6 +17,19 @@ tasks:
   doc:
     aliases: [docs, doc:serve]
     desc: Démarrer le serveur de documentation VitePress en local
+    summary: |
+      Synchronise les dépendances puis démarre le serveur VitePress interactif
+      (MathJax SVG, Mermaid, Labo 3D Three.js, Dashboard Benchmarks).
+
+      Usage :
+        task doc
+
+      Variables / Défauts :
+        HOST=127.0.0.1
+
+      Exemples :
+        task doc
+        task doc HOST=0.0.0.0
     deps: [deps:sync]
     cmds:
       - ./node_modules/.bin/vitepress dev docs --host "{{.HOST}}"
@@ -29,6 +42,19 @@ tasks:
 
   doc:check:
     desc: Vérifier confidentialité, build VitePress et scan gitleaks dist/
+    summary: |
+      Exécute doc:privacy (sanitize_docs + gitleaks), compile VitePress dans
+      docs/.vitepress/dist puis scanne dist/ avec gitleaks.
+
+      Usage :
+        task doc:check
+
+      Variables / Défauts :
+        DOCS_BASE=/ (ex. /iron-bastion/docs/ pour miroir o2switch) | GITLEAKS_FULL=0
+
+      Exemples :
+        task doc:check
+        DOCS_BASE=/iron-bastion/docs/ task doc:check
     cmds:
       - task: doc:privacy
       - task: doc:build

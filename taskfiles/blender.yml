@@ -8,7 +8,16 @@ tasks:
 
   blender:check:
     desc: Valider le contrat Studio (tests Node + Blender headless + smoke)
-    summary: Exécute les 9 suites Node Studio, les checks biomes/VFX, test_addon_suite.py contre un bridge réel et le smoke studio_launch.sh.
+    summary: |
+      Exécute les suites Node Studio, les contrôles de parité biomes/VFX,
+      test_addon_suite.py dans Blender 5.3.0 headless contre un vrai bridge
+      et le smoke test de scripts/studio_launch.sh.
+
+      Usage :
+        task blender:check
+
+      Exemples :
+        task blender:check
     cmds:
       - ./scripts/blender/check_studio.sh
 
@@ -19,11 +28,30 @@ tasks:
 
   blender:studio:
     desc: Démarrer le Studio complet (HTTP dev + Bridge WS + Blender 5.3.0)
+    summary: |
+      Démarre le serveur HTTP dev, le bridge WebSocket Studio Live-Sync
+      et Blender 5.3.0 GUI avec sortie propre (exit 0).
+
+      Usage :
+        task blender:studio [-- <fichier.blend>]
+
+      Exemples :
+        task blender:studio
+        task blender:studio -- assets-src/blender/arwing.blend
     cmds:
       - bash ./scripts/studio_launch.sh studio {{.CLI_ARGS}}
 
   blender:workbench:
     desc: Lancer le Studio Workbench 1-clic (dev + bridge + /?studio=1&workbench=1)
+    summary: |
+      Lance serveur dev, bridge WS et ouvre /?studio=1&workbench=1 (inspecteur
+      WebGL2 des 31 entités, switch 1-clic et auto-push Ctrl+S depuis Blender).
+
+      Usage :
+        task blender:workbench
+
+      Exemples :
+        task blender:workbench
     cmds:
       - bash ./scripts/studio_launch.sh workbench
 
@@ -112,7 +140,19 @@ tasks:
 
   blender:biome:
     desc: Ouvrir un biome dans Blender 5.3.0 (SECTOR=s1|s2|s3|view)
-    summary: Dispatche S1 Ocean, S2 Red Canyon, S3 Guiana Amazon ou BIOME=ocean|canyon|amazon en mode view (0 clic, caméra Labo 60°).
+    summary: |
+      Ouvre un biome 80 % ISO (0 clic, caméra Labo 60°, imposteurs S3) dans Blender 5.3.0
+      via ./scripts/blender/pipeline.sh launch-biome.
+
+      Usage :
+        task blender:biome [SECTOR=s1|s2|s3|view] [BIOME=ocean|canyon|amazon]
+
+      Variables / Défauts :
+        SECTOR=s1 | BIOME=ocean (utilisé quand SECTOR=view)
+
+      Exemples :
+        task blender:biome SECTOR=s2
+        task blender:biome SECTOR=view BIOME=amazon
     vars:
       SECTOR: '{{.SECTOR | default "s1"}}'
       BIOME: '{{.BIOME | default "ocean"}}'

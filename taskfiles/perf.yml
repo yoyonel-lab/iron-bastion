@@ -93,8 +93,21 @@ tasks:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_adb.mjs
 
   perf:matrix:
-    desc: Matrice GPU Android ADB (éphémère /tmp ; ARCHIVE=1 optionnel)
-    summary: Exécute la matrice complète Android via ./scripts/perf_run_matrix.sh adb (éphémère dans /tmp par défaut ; ARCHIVE=1 pour archiver SQLite + docs/).
+    desc: Lancer la matrice GPU Android ADB (éphémère /tmp)
+    summary: |
+      Exécute la matrice GPU complète Android (Brave 120 Hz, 30 cellules) via
+      ./scripts/perf_run_matrix.sh adb. Éphémère dans /tmp par défaut.
+
+      Usage :
+        task perf:matrix [ARCHIVE=0|1] [MATRIX_OUT=<dir>] [-- <flags>]
+
+      Variables / Défauts :
+        MATRIX_OUT=/tmp/iron-bastion-v1-latest | ARCHIVE=0 | PORT=8080
+        ANDROID_PROFILER_DIR="" (détection auto du skill android-game-profiler)
+
+      Exemples :
+        task perf:matrix
+        task perf:matrix ARCHIVE=1
     vars:
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
       ARCHIVE: '{{.ARCHIVE | default "0"}}'
@@ -108,8 +121,21 @@ tasks:
       - ./scripts/perf_run_matrix.sh adb {{.CLI_ARGS}}
 
   perf:matrix:desktop:
-    desc: Matrice GPU Vulkan Desktop (5 presets x 6 stages ; ARCHIVE=1 optionnel)
-    summary: Exécute la matrice complète sur Workstation Vulkan local via ./scripts/perf_run_matrix.sh desktop (éphémère par défaut ; ARCHIVE=1 pour archiver).
+    desc: Lancer la matrice GPU Vulkan Desktop (5 presets x 6 stages)
+    summary: |
+      Exécute la matrice GPU complète Workstation Vulkan (5 presets x 6 stages,
+      1920x1080 fullscreen) via ./scripts/perf_run_matrix.sh desktop.
+
+      Usage :
+        task perf:matrix:desktop [ARCHIVE=0|1] [STAGE_MS=<ms>] [-- <flags>]
+
+      Variables / Défauts :
+        MATRIX_OUT=/tmp/iron-bastion-desktop-v1-latest | STAGE_MS=5000
+        ARCHIVE=0 | PORT=8080 | ANDROID_PROFILER_DIR=""
+
+      Exemples :
+        task perf:matrix:desktop
+        task perf:matrix:desktop -- --resume
     vars:
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-desktop-v1-latest"}}'
       STAGE_MS: '{{.STAGE_MS | default "5000"}}'

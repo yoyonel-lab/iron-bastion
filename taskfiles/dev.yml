@@ -24,7 +24,19 @@ tasks:
 
   play:
     desc: Lancer le jeu en local ISO prod (Docker PHP/SQLite, fallback statique)
-    summary: Lance Docker PHP 8.3 + SQLite + Replays Cloud + Télémétrie avec fallback statique si Docker est arrêté.
+    summary: |
+      Lance le jeu en local ISO production (Docker PHP 8.3 + SQLite + Replays Cloud + Télémétrie)
+      avec fallback automatique vers le serveur HTTP statique si Docker est arrêté.
+
+      Usage :
+        task play [-- <args>]
+
+      Variables / Défauts :
+        HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task play
+        task play PORT=8090
     cmds:
       - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --open --fallback-static {{.CLI_ARGS}}
 
@@ -38,9 +50,19 @@ tasks:
     desc: Ouvrir une vue debug unifiée (MODE=ao|aa|shadows|gi|v2|reveal|...)
     summary: |
       Lance une des 13 vues debug WebGL2 via ./scripts/play_debug.sh.
-      Modes: ao, aa (VAL=split|edges|spec), shadows, water-reflections, ship-reflections (VAL=1|2|3),
-      clouds (VAL=1|2|3), water-shadows (TARGET=campaign, ANALYSIS=0), water-penetration,
-      shadow-debug, gi, gi-debug, reveal (LEVEL=1|2|3), v2.
+
+      Usage :
+        task play:debug MODE=<mode> [VAL=<val>]
+
+      Variables / Défauts :
+        MODE=ao (ao|aa|shadows|water-reflections|ship-reflections|clouds|water-shadows|
+                 water-penetration|shadow-debug|gi|gi-debug|reveal|v2)
+        VAL="" | TARGET=campaign | ANALYSIS=0 | LEVEL=1 | HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task play:debug MODE=shadows
+        task play:debug MODE=aa VAL=split
+        task play:debug MODE=reveal LEVEL=2
     vars:
       MODE: '{{.MODE | default "ao"}}'
       VAL: '{{.VAL | default ""}}'
@@ -130,7 +152,19 @@ tasks:
 
   play:v2:
     desc: Piloter le secteur vitrine Level Schema v2 (Rail 3D Bishop)
-    summary: Pilote en direct le secteur vitrine Level Schema v2 (Rail 3D Bishop en S + fourche High Ridge / Low Gorge + reconvergence, ?demo=v2-rail3d).
+    summary: |
+      Pilote en direct le secteur vitrine schemaVersion: 2 (Rail 3D Bishop en S,
+      fourche High Ridge / Low Gorge, reconvergence C1 et Boss).
+
+      Usage :
+        task play:v2
+
+      Variables / Défauts :
+        HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task play:v2
+        task play:debug MODE=v2
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=v2-rail3d&noattract=1"
 

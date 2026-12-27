@@ -71,13 +71,15 @@ Guide complet (banc d'essai 3D interactif **Controls Guide** façon Star Wing av
 **Prérequis** : `Node.js >= 24`, [`go-task`](https://taskfile.dev/) (`task`), optionnel `Rust/Cargo` (workspace CLI `tools/`), optionnel `Docker` (télémétrie & replays PHP 8.3 locaux).
 
 ```sh
-task play        # Lancer le jeu en local dans le navigateur
-task play:v2     # Piloter en direct le secteur vitrine Rail 3D Bishop & fourche (schemaVersion: 2)
-task doc         # Démarrer le portail documentaire VitePress (MathJax SVG + Labo 3D)
-task verify      # Audit sécurité, QA statique, tests unitaires (>= 80 %) et E2E
+task play                  # Lancer le jeu en local dans le navigateur (ISO prod)
+task play:debug MODE=shadows  # Ouvrir une vue debug WebGL2 (13 modes unifiés)
+task play:v2               # Piloter en direct le secteur vitrine Rail 3D Bishop (schemaVersion: 2)
+task bake:check            # Vérifier la parité CI des 6 assets/contrats pré-bakés
+task doc                   # Démarrer le portail documentaire VitePress (MathJax SVG + Labo 3D)
+task verify                # Audit sécurité, QA statique, tests unitaires (>= 80 %) et E2E
 ```
 
-Référence complète des cibles et variables (`PORT`, `HOST`, `OUT_DIR`, `QR_ARGS`) : **[Commandes Taskfile](https://yoyonel-lab.github.io/iron-bastion/reference/commandes-taskfile)** (`task --list` en terminal).
+Architecture modulaire : façade [Taskfile.yml](Taskfile.yml) + `9` modules `taskfiles/*.yml` (`task --list` affiche les `56` tâches phares, `task --list-all` les `252` tâches appelables, `task --summary <nom>` les détails/flags). Référence complète : **[Commandes Taskfile](https://yoyonel-lab.github.io/iron-bastion/reference/commandes-taskfile)**.
 
 ---
 

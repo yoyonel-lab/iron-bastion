@@ -3,7 +3,18 @@ version: '3'
 tasks:
   bake:check:
     desc: Vérifier en CI la parité des 6 assets bakés/contrats
-    summary: Enchaîne hitboxes:check, boot:preload:check, gi:bake:check, ao:bake:check, tex:bake:check et bake:water-shadows:check.
+    summary: |
+      Valide en CI la fraîcheur et la parité SHA-256 des 6 contrats/assets pré-bakés.
+
+      Usage :
+        task bake:check
+
+      Étapes :
+        hitboxes:check -> boot:preload:check -> gi:bake:check
+        -> ao:bake:check -> tex:bake:check -> bake:water-shadows:check
+
+      Exemples :
+        task bake:check
     cmds:
       - task: hitboxes:check
       - task: boot:preload:check

@@ -27,6 +27,16 @@ tasks:
 
   o2switch:deploy:
     desc: Déployer atomiquement jeu + docs/ vers o2switch
+    summary: |
+      Exécute task check puis déploie atomiquement dist/ et docs/ vers
+      ~/iron-bastion-releases/<TS> (rsync --link-dest, symlink, version.json, HTTP 200).
+
+      Usage :
+        task o2switch:deploy
+
+      Exemples :
+        task o2switch:dry-run
+        task o2switch:deploy
     cmds:
       - task: check
       - ./scripts/deploy_o2switch.sh deploy
@@ -76,6 +86,19 @@ tasks:
 
   release:preview:
     desc: Simuler le prochain bump SemVer et le CHANGELOG (TYPE=auto|patch|minor|major)
+    summary: |
+      Calcule le prochain bump SemVer et affiche l'entrée CHANGELOG.md en mode
+      lecture seule (zéro modification de fichier ni commit).
+
+      Usage :
+        task release:preview [TYPE=auto|patch|minor|major]
+
+      Variables / Défauts :
+        TYPE=auto
+
+      Exemples :
+        task release:preview
+        task release:preview TYPE=minor
     vars:
       TYPE: '{{.TYPE | default "auto"}}'
     cmds:
@@ -83,7 +106,19 @@ tasks:
 
   release:bump:
     desc: Appliquer le bump SemVer, CHANGELOG et coherence-history (sans commit)
-    summary: Met à jour package.json, CHANGELOG.md et docs/public/data/coherence-history.bin pour une nouvelle release sans auto-commit (TYPE=auto|patch|minor|major).
+    summary: |
+      Met à jour package.json, CHANGELOG.md et docs/public/data/coherence-history.bin
+      pour une nouvelle release SemVer sans auto-commit ni auto-tag.
+
+      Usage :
+        task release:bump [TYPE=auto|patch|minor|major]
+
+      Variables / Défauts :
+        TYPE=auto
+
+      Exemples :
+        task release:bump TYPE=patch
+        task release:bump TYPE=minor
     vars:
       TYPE: '{{.TYPE | default "auto"}}'
     cmds:

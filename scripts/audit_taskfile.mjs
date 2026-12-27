@@ -171,6 +171,7 @@ const KEEP_PUBLIC_TASKS = new Set([
   'security:all',
   'coherence:check',
   'coherence:diff',
+  'audit:taskfile',
   'audit:visibility:check',
   'audit:topology',
   'bake:check',
@@ -1135,12 +1136,75 @@ async function runDryChecks(tasks, cwd) {
   return results;
 }
 
+const DEFAULT_CHECK_THRESHOLDS = {
+  maxRootLines: 180,
+  maxPublicList: 65,
+  maxDescLen: 110,
+  maxMultilineBlocks: 0,
+  maxShellRecursive: 0,
+  maxUndocumented: 0,
+  maxGhostDoc: 0,
+  requireRuntimeMatch: true,
+};
+
+function collectThresholdFailures(stats, limits) {
+  const checks = [
+    ['rootTaskfileLines', stats.rootLines, limits.maxRootLines],
+    ['publicListCount', stats.publicList, limits.maxPublicList],
+    ['multilineBlocksCount', stats.inlines, limits.maxMultilineBlocks],
+    ['shellRecursiveCount', stats.shellRecursive, limits.maxShellRecursive],
+    ['undocumentedCount', stats.undocumented, limits.maxUndocumented],
+    ['ghostDocCount', stats.ghostDoc, limits.maxGhostDoc],
+  ];
+  const failures = [];
+  for (const [label, actual, max] of checks) {
+    if (actual > max) failures.push(`${label}=${actual} > ${max}`);
+  }
+  return failures;
+}
+
+/**
+ * Evaluate deterministic CI anti-drift parity gate thresholds against an audit report.
+ * Skips runtime parity gracefully only when `task` binary is unavailable (`parseRuntimeMatch === null`).
+ * @param {object} report
+ * @param {Partial<typeof DEFAULT_CHECK_THRESHOLDS>} [thresholds]
+ */
+export function evaluateTaskfileCheckGate(report, thresholds = {}) {
+  const limits = { ...DEFAULT_CHECK_THRESHOLDS, ...thresholds };
+  const s = report?.summary || {};
+  const tasks = Array.isArray(report?.tasks) ? report.tasks : [];
+  const total = s.totalTasks ?? tasks.length;
+  const documented = s.documentedCount ?? 0;
+  const stats = {
+    rootLines: s.rootTaskfileLines ?? 0,
+    modules: s.moduleFilesCount ?? 0,
+    publicList: s.publicListCount ?? 0,
+    total,
+    docPct: total > 0 ? Math.round((documented / total) * 100) : 100,
+    inlines: s.multilineBlocksCount ?? 0,
+    shellRecursive: s.shellRecursiveCount ?? 0,
+    undocumented: s.undocumentedCount ?? 0,
+    ghostDoc: s.ghostDocCount ?? 0,
+  };
+  const failures = collectThresholdFailures(stats, limits);
+  if (limits.requireRuntimeMatch && s.parseRuntimeMatch === false) {
+    failures.push(`parseRuntimeMatch=false (parsed=${total}, runtime=${s.runtimeTasks})`);
+  }
+  for (const t of tasks) {
+    const len = t.descLen ?? (t.desc ? t.desc.length : 0);
+    if (len > limits.maxDescLen) failures.push(`descLen(${t.name})=${len} > ${limits.maxDescLen}`);
+  }
+  const line = `[taskfile:parity] OK (root=${stats.rootLines}L, modules=${stats.modules}, public=${stats.publicList}, total=${stats.total}, doc=${stats.docPct}%, inlines=${stats.inlines})`;
+  return { ok: failures.length === 0, failures, stats, line };
+}
+
 function parseCliArgs(argv) {
-  const opts = { json: false, markdown: false, out: null, withGit: false, withDry: false };
+  const opts = { json: false, markdown: false, check: false, out: null, withGit: false, withDry: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') opts.json = true;
     else if (arg === '--markdown') opts.markdown = true;
+    else if (arg === '--check') opts.check = true;
     else if (arg === '--with-git') opts.withGit = true;
     else if (arg === '--with-dry') opts.withDry = true;
     else if (arg === '--out' && argv[i + 1]) {
@@ -1188,23 +1252,33 @@ function buildInternalCallersMap(tasks, aliasToTask) {
   return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, [...v].sort()]));
 }
 
+function buildFastDocScan(rootDir, taskNames, aliasToTask) {
+  const refs = {};
+  for (const name of taskNames) refs[name] = emptyRefEntry();
+  const docParity = parseDocTaskParity(rootDir, new Set(taskNames), aliasToTask);
+  return { refs, ciByFile: {}, docParity };
+}
+
 /**
  * Execute full read-only Taskfile audit on a repository directory.
  * @param {string} rootDir
- * @param {{ withGit?: boolean, withDry?: boolean }} [options]
+ * @param {{ withGit?: boolean, withDry?: boolean, withRefs?: boolean }} [options]
  */
 export async function buildAuditReport(rootDir, options = {}) {
+  const withRefs = options.withRefs !== false;
   const parsed = loadTaskfileBundle(rootDir);
   const taskNames = parsed.tasks.map((t) => t.name);
   const runtimeNames = getRuntimeTaskNames(rootDir);
-  const scan = scanRepoTaskReferences(rootDir, taskNames, parsed.aliasToTask, parsed.definitionFiles);
+  const scan = withRefs
+    ? scanRepoTaskReferences(rootDir, taskNames, parsed.aliasToTask, parsed.definitionFiles)
+    : buildFastDocScan(rootDir, taskNames, parsed.aliasToTask);
   const history = options.withGit ? loadGitHistory(rootDir, taskNames, [...parsed.definitionFiles]) : {};
   const dryChecks = options.withDry ? await runDryChecks(parsed.tasks, rootDir) : null;
   const callersMap = buildInternalCallersMap(parsed.tasks, parsed.aliasToTask);
 
   const allScriptRefs = new Set();
   for (const t of parsed.tasks) for (const s of t.scriptRefs) allScriptRefs.add(s);
-  const unreferencedScripts = auditUnreferencedScripts(rootDir, allScriptRefs);
+  const unreferencedScripts = withRefs ? auditUnreferencedScripts(rootDir, allScriptRefs) : [];
 
   const actions = {
     'keep-public': 0,
@@ -1269,6 +1343,18 @@ export async function buildAuditReport(rootDir, options = {}) {
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.check) {
+    const report = await buildAuditReport(process.cwd(), { withGit: false, withDry: false, withRefs: false });
+    const gate = evaluateTaskfileCheckGate(report);
+    if (gate.ok) {
+      process.stdout.write(`${gate.line}\n`);
+      return;
+    }
+    const detail = gate.failures.map((f) => `  - ${f}`).join('\n');
+    process.stderr.write(`[taskfile:parity] FAIL (${gate.failures.length})\n${detail}\n`);
+    process.exitCode = 1;
+    return;
+  }
   const report = await buildAuditReport(process.cwd(), { withGit: opts.withGit, withDry: opts.withDry });
   const output = opts.markdown && !opts.json ? renderMarkdownReport(report) : JSON.stringify(report, null, 2);
 

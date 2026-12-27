@@ -1,6 +1,6 @@
 # ADR-0025 — Architecture Modulaire `Taskfile.yml`, Rationalisation des 253 Tâches & Ergonomie DX
 
-- **Statut** : Accepté (**Phase 1 `#275` & Phase 2 `#276` livrées** — audit `253/253`, découpage `Taskfile.yml` `1 676 → 55 L` + `9` modules `taskfiles/*.yml`, `16 → 0` inlines multilignes, `14 → 0` appels shell récursifs, `task --list` `254 → 56 L` ; débloque Phase 3 `#277`)
+- **Statut** : Accepté (**Phases 1 `#275`, 2 `#276` & 3 `#277` livrées** — audit `253/253`, découpage `Taskfile.yml` `1 676 → 56 L` + `9` modules `taskfiles/*.yml`, `16 → 0` inlines multilignes, `14 → 0` appels shell récursifs, `task --list` `254 → 57 L` / `56` phares, `summary:` structurés sur `23` workflows phares, doc Diátaxis `100 %` (`252/252`, `0` manquante, `0` fantôme) & verrou CI `[taskfile:parity]` via `scripts/audit_taskfile.mjs --check` câblé dans `scripts/check.sh`)
 - **Date** : 2026-12-27
 - **Issues / Epic** : Epic `#274` · Phase 1 `#275` (Audit, Matrice `253/253` & ADR) · Débloque Phase 2 `#276` (Découpage modulaire, extraction inlines & nettoyage) et Phase 3 `#277` (Ergonomie DX, Diátaxis & verrou CI)
 - **Matrice intégrale `253/253` (générée)** : [Audit & Rationalisation `Taskfile.yml` (Phase 1 — `#275`)](../roadmap/2026-12-27-audit-taskfile-phase1.md)

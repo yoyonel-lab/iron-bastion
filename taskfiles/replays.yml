@@ -115,7 +115,22 @@ tasks:
 
   replay:inspect:
     desc: Inspecter un replay binaire IBR2 (TUI 4 onglets + pivot ksv)
-    summary: "Inspecteur CLI/TUI métier IBR2 (0 dep, 4 onglets : synthèse, timeline/sparklines, checkpoints 192 o, anatomie binaire/compression) + pivot ksv/ksdump (VIEW=auto|tui|domain|summary|timeline|checkpoints|anatomy|ksv|dump|json|checkpoint|none, SOURCE=auto|browser|downloads, FILE='', SECTOR='')"
+    summary: |
+      Inspecteur CLI/TUI métier .ibr2 sans dépendance externe (extraction LevelDB
+      Brave/Chrome/Chromium ou fichier local), 4 onglets + pivot ksv/ksdump.
+
+      Usage :
+        task replay:inspect [FILE=<chemin>] [VIEW=<vue>] [SOURCE=<src>] [SECTOR=<n>]
+
+      Variables / Défauts :
+        VIEW=auto (auto|tui|domain|summary|timeline|checkpoints|anatomy|ksv|dump|json|checkpoint|none)
+        SOURCE=auto (auto|browser|downloads) | FILE="" | SECTOR=""
+        INSPECT_DIR=/tmp/iron-bastion-inspect
+
+      Exemples :
+        task replay:inspect
+        task replay:inspect FILE=replays/campaign.ibr2 VIEW=summary
+        task replay:inspect FILE=replays/campaign.ibr2 VIEW=checkpoint SECTOR=2
     interactive: true
     vars:
       SOURCE: '{{.SOURCE | default "auto"}}'
@@ -202,7 +217,22 @@ tasks:
   replay:youtube:
     aliases: [youtube:publish]
     desc: Capturer, encoder et publier un replay sur YouTube (yutu)
-    summary: Chaîne complète en 1 commande (capture OBS 1080p60 CQP -> compression YouTube hqdn3d+libx264 -> miniature -> upload YouTube via yutu) (TARGET=campaign|sector1|sector2|sector3, PRIVACY=unlisted|public|private, CRF=16, PRESET=medium, SKIP_RECORD=0|1, DRY_RUN=0|1, TITLE="")
+    summary: |
+      Chaîne complète en 1 commande : vérif auth yutu -> capture OBS 1080p60 CQP
+      -> mastering hqdn3d + libx264 -> miniature < 2 Mo -> upload YouTube.
+
+      Usage :
+        task replay:youtube [TARGET=<cible>] [PRIVACY=<visibilité>] [DRY_RUN=0|1]
+
+      Variables / Défauts :
+        TARGET=campaign (campaign|sector1|sector2|sector3)
+        PRIVACY=unlisted (unlisted|public|private) | CRF=16 | PRESET=medium | QP=24
+        ANALYSIS=0 | SKIP_RECORD=0 | SKIP_ENCODE=0 | DRY_RUN=0 | TITLE=""
+        VIDEO_OUT=artifacts/replays
+
+      Exemples :
+        task replay:youtube TARGET=campaign DRY_RUN=1
+        task replay:youtube TARGET=sector1 PRIVACY=unlisted
     vars:
       TARGET: '{{.TARGET | default "campaign"}}'
       PRIVACY: '{{.PRIVACY | default "unlisted"}}'
@@ -222,7 +252,19 @@ tasks:
   replay:watch:
     aliases: [play:replay]
     desc: Ouvrir un replay 100% avec overlay d'analyse (TARGET=sector1)
-    summary: Lance le jeu en local avec un replay 100% + overlay d'analyse SF6 (TARGET=sector1|sector2|sector3|campaign, ANALYSIS=1|0).
+    summary: |
+      Ouvre le jeu en local sur un replay 100 % versionné avec overlay SF6 F5.
+
+      Usage :
+        task replay:watch [TARGET=<cible>] [ANALYSIS=1|0]
+
+      Variables / Défauts :
+        TARGET=sector1 (sector1|sector2|sector3|campaign) | ANALYSIS=1
+        HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task replay:watch
+        task replay:watch TARGET=campaign ANALYSIS=0
     vars:
       TARGET: '{{.TARGET | default "sector1"}}'
       ANALYSIS: '{{.ANALYSIS | default "1"}}'
