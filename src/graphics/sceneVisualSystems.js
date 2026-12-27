@@ -179,8 +179,9 @@ export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
   if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, t, arenas, dt, frozen);
   else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = t * 1.3;
-  else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, t);
-  else if (s.kind === 'raft') animateRaftBuoyancy(s, t, wCtx);
+  else if (s.kind === 'waterfall') {
+    if (!s.mesh.userData?._farCulled) updateWaterfallVisuals(s.mesh.userData, t);
+  } else if (s.kind === 'raft') animateRaftBuoyancy(s, t, wCtx);
   else if (s.physActive) [s.mesh.rotation.x, s.mesh.rotation.z] = [s.physTiltX || 0, s.physTiltZ || 0];
   else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) s.mesh.rotation.x = s.mesh.rotation.z = 0;
 }
@@ -452,6 +453,40 @@ function syncBossesAndPyro(state, renderFloorY, alpha, t, dt, frozen, arenas, bo
 }
 
 /**
+ * Hides the lower-basin `oceanMesh` and distant waterfall cliff/chute/mist children while the S3 upper plateau
+ * `upperRiverMesh` covers the full view (`wfZ < -340 m`, `waterFloorY >= 13.99 m`, normal Phase 1 camera),
+ * restoring visibility immediately on approach, lower basin, `thirdCam`, or frozen Photo Orbit.
+ * @param {any} activeScenery - Active sector scenery list (optionally carrying `waterfallRig`).
+ * @param {THREE.Object3D | null | undefined} oceanMesh - Lower-basin `oceanMesh` (`y = 0`).
+ * @param {number} waterFloorY - Active interpolated water floor elevation (`m`).
+ * @param {boolean} thirdCam - True when debug third-person camera is active.
+ * @param {boolean} frozen - True when simulation is frozen (Photo Orbit / pause).
+ * @param {Record<string, any> | null | undefined} state - Simulation state (`fsm.activePhase`).
+ * @returns {void}
+ */
+function syncWaterfallPlateauOcclusion(activeScenery, oceanMesh, waterFloorY, thirdCam, frozen, state, alpha) {
+  const wf = activeScenery?.waterfallRig;
+  const wfMesh = wf?.mesh;
+  const ud = wfMesh?.userData;
+  const wfZ = wf?.prevPos && wf?.currPos ? lerp(wf.prevPos.z, wf.currPos.z, alpha) : (wfMesh?.position?.z ?? 0);
+  const plateauCovered = Boolean(
+    wfMesh?.visible &&
+    ud?.upperRiverMesh &&
+    wfZ < -340 &&
+    waterFloorY >= 13.99 &&
+    !thirdCam &&
+    !frozen &&
+    (state?.fsm?.activePhase ?? 1) === 1
+  );
+  if (wfMesh && ud?.upperRiverMesh && ud._farCulled !== plateauCovered) {
+    ud._farCulled = plateauCovered;
+    const ch = wfMesh.children;
+    for (let i = 0; i < ch.length; i++) ch[i].visible = !plateauCovered || ch[i] === ud.upperRiverMesh;
+  }
+  if (oceanMesh) oceanMesh.visible = !plateauCovered;
+}
+
+/**
  * Applies interpolated render poses (`alpha` in `[0, 1]`) across Arwing, camera, speed lines, active sector
  * scenery, bosses, continuous pyro, projectiles, enemies, G-Rings, and debris (0-GC hot frame path).
  * @param {Record<string, any>} a - Frame render context bundle (`alpha`, `liveTime`, `renderDt`, `state`, `kin`, `arwing`, `camera`, `orbitControls`, `sceneryList`, `speedLines`, `arenas`, etc.).
@@ -489,6 +524,15 @@ export function applyInterpolatedTransforms(a) {
     swellHeight: SHARED_WATER_UNIFORMS.uSwellHeight.value,
   });
   const waterFloorY = resolveWaterFloorY(a.altitudeFrame || state, alpha);
+  syncWaterfallPlateauOcclusion(
+    activeScenery,
+    a.oceanMesh,
+    waterFloorY,
+    Boolean(state?.debugThirdCamActive),
+    frozen,
+    state,
+    alpha
+  );
   updateSceneryVisuals(activeScenery, alpha, liveTime, rCam, state, arenas, dt, frozen, _waterCtx);
   syncBossesAndPyro(state, waterFloorY, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
   interpolateArenas(

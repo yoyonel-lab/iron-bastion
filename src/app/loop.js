@@ -51,6 +51,11 @@ const noop = () => {};
  * @property {() => GameLoopStats} getStats Returns the live mutable loop performance statistics object.
  */
 
+const resolveOceanMesh = (cfg, scene) =>
+  cfg.oceanMesh ||
+  cfg.env?.oceanMesh ||
+  (cfg.oceanMat ? scene?.children?.find?.((ch) => ch?.isMesh && ch.material === cfg.oceanMat) || null : null);
+
 /**
  * Creates the fixed-60 Hz simulation + variable-Hz interpolated WebGL2 render loop.
  * Pre-allocates reusable argument bags (`interpArgs`, `waterVfxArgs`, `staticShadowArgs`, etc.)
@@ -168,6 +173,7 @@ export function createGameLoop(cfg) {
       canyonSceneryList,
       jungleSceneryList,
       extraSceneryLists,
+      oceanMesh: resolveOceanMesh(cfg, scene),
       speedLines,
       arenas,
       ringCollectVfx,

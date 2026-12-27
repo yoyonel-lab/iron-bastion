@@ -49,6 +49,14 @@ export function unregisterParallaxMaterial(mat) {
   if (mat) liveMaterials.delete(mat);
 }
 
+function syncParallaxMaterials(tex) {
+  for (const mat of liveMaterials) {
+    const ch = !mat.map;
+    mat.map = tex;
+    if (ch) mat.needsUpdate = true;
+  }
+}
+
 /**
  * Binds a hydrated sector parallax atlas to `SHARED_PARALLAX_UNIFORMS` and updates all registered materials.
  * Falls back to `FALLBACK_PARALLAX_TEX` when `tex` is nullish.
@@ -60,11 +68,7 @@ export function bindParallaxAtlas(sector, tex) {
   SHARED_PARALLAX_UNIFORMS.uParallaxMap.value = tex || null;
   SHARED_PARALLAX_UNIFORMS.uParallaxReady.value = tex ? 1.0 : 0.0;
   SHARED_PARALLAX_UNIFORMS.uParallaxSector.value = tex ? sector : 0;
-  const t = tex || FALLBACK_PARALLAX_TEX;
-  for (const mat of liveMaterials) {
-    mat.map = t;
-    mat.needsUpdate = true;
-  }
+  syncParallaxMaterials(tex || FALLBACK_PARALLAX_TEX);
 }
 
 /**
@@ -74,11 +78,5 @@ export function bindParallaxAtlas(sector, tex) {
  */
 export function clearParallaxAtlas(sector = 0) {
   if (sector && SHARED_PARALLAX_UNIFORMS.uParallaxSector.value !== sector) return;
-  SHARED_PARALLAX_UNIFORMS.uParallaxMap.value = null;
-  SHARED_PARALLAX_UNIFORMS.uParallaxReady.value = 0.0;
-  SHARED_PARALLAX_UNIFORMS.uParallaxSector.value = 0;
-  for (const mat of liveMaterials) {
-    mat.map = FALLBACK_PARALLAX_TEX;
-    mat.needsUpdate = true;
-  }
+  bindParallaxAtlas(0, null);
 }
