@@ -75,6 +75,25 @@ function normalizeQuickLevel(d) {
 const isFinVec3 = (v) =>
   Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
 
+function isValidQuickGate(g, branches) {
+  const okRange =
+    Array.isArray(g?.uRange) &&
+    g.uRange.length === 2 &&
+    Number.isFinite(g.uRange[0]) &&
+    Number.isFinite(g.uRange[1]) &&
+    g.uRange[0] < g.uRange[1];
+  const id = g?.branchId;
+  return (
+    Boolean(g) &&
+    typeof id === 'string' &&
+    Boolean(id.trim()) &&
+    id.length <= 64 &&
+    !DANGEROUS_BRANCH_KEYS.has(id) &&
+    Object.hasOwn(branches, id) &&
+    okRange
+  );
+}
+
 function quickValidateBranchSplit(seg, idx, errors) {
   if (!Number.isFinite(seg.startS) || !Number.isFinite(seg.reconvergeS) || seg.reconvergeS <= seg.startS) {
     errors.push(`segments[${idx}].reconvergeS`);
@@ -83,26 +102,14 @@ function quickValidateBranchSplit(seg, idx, errors) {
     errors.push(`segments[${idx}].telegraphLeadS`);
   }
   const hasBranches = Boolean(seg.branches) && typeof seg.branches === 'object' && !Array.isArray(seg.branches);
-  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length < 2) {
+  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length < 2 || seg.gates.length > 4) {
     return void errors.push(`segments[${idx}].gates`);
   }
+  if (Object.keys(seg.branches).length > 6) {
+    return void errors.push(`segments[${idx}].branches:quota`);
+  }
   for (let gi = 0; gi < seg.gates.length; gi++) {
-    const g = seg.gates[gi];
-    const okRange =
-      Array.isArray(g?.uRange) &&
-      g.uRange.length === 2 &&
-      Number.isFinite(g.uRange[0]) &&
-      Number.isFinite(g.uRange[1]) &&
-      g.uRange[0] < g.uRange[1];
-    if (
-      !g ||
-      typeof g.branchId !== 'string' ||
-      DANGEROUS_BRANCH_KEYS.has(g.branchId) ||
-      !Object.hasOwn(seg.branches, g.branchId) ||
-      !okRange
-    ) {
-      errors.push(`segments[${idx}].gates[${gi}]`);
-    }
+    if (!isValidQuickGate(seg.gates[gi], seg.branches)) errors.push(`segments[${idx}].gates[${gi}]`);
   }
 }
 
@@ -306,10 +313,23 @@ export function evaluateBezierCurve(curve, u, outPos, outTan = null) {
 function compileSegmentBranches(seg) {
   /** @type {Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>} */
   const branchMap = new Map();
+  const referenced = new Set(Array.isArray(seg.gates) ? seg.gates.map((g) => g?.branchId) : []);
+  if (typeof seg.defaultBranchId === 'string') referenced.add(seg.defaultBranchId);
   for (const [bId, bDef] of Object.entries(seg.branches)) {
+    if (referenced.size > 0 && !referenced.has(bId)) continue;
     branchMap.set(bId, compileBranchDelta(bId, bDef, seg.startS, seg.reconvergeS));
   }
   return branchMap;
+}
+
+function normalizeCompiledBossArena(rawBa, lastEndS, totalLen) {
+  const ba = rawBa && typeof rawBa === 'object' ? { ...rawBa } : {};
+  const rawAnchor = Number.isFinite(ba.anchorS) && ba.anchorS > 0 ? ba.anchorS : lastEndS;
+  ba.anchorS = Math.min(rawAnchor, totalLen);
+  if (Number.isFinite(ba.backdropCullS) && ba.backdropCullS > 0 && !Number.isFinite(ba.backdropCullZ)) {
+    ba.backdropCullZ = -ba.backdropCullS;
+  }
+  return ba;
 }
 
 /**
@@ -319,9 +339,10 @@ function compileSegmentBranches(seg) {
  */
 function compileV2Extensions(def) {
   const compiledCorridorSpline = compileCorridorSpline(def.corridorSpline);
+  const totalLen = compiledCorridorSpline.totalLength;
   /** @type {Map<string, Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>>} */
   const compiledBranches = new Map();
-  let lastEndS = compiledCorridorSpline.totalLength;
+  let lastEndS = totalLen;
   const segs = Array.isArray(def.segments) ? def.segments : [];
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
@@ -329,13 +350,8 @@ function compileV2Extensions(def) {
     if (Number.isFinite(endS) && endS > 0) lastEndS = endS;
     if (seg.kind === 'branch_split' && seg.branches) compiledBranches.set(seg.id, compileSegmentBranches(seg));
   }
-  const ba = def.bossArena && typeof def.bossArena === 'object' ? { ...def.bossArena } : {};
-  if (!Number.isFinite(ba.anchorS) || ba.anchorS <= 0) ba.anchorS = lastEndS;
-  if (Number.isFinite(ba.backdropCullS) && ba.backdropCullS > 0 && !Number.isFinite(ba.backdropCullZ)) {
-    ba.backdropCullZ = -ba.backdropCullS;
-  }
   return {
-    bossArena: ba,
+    bossArena: normalizeCompiledBossArena(def.bossArena, lastEndS, totalLen),
     compiledCorridorSpline,
     compiledBranches,
     levelHash: computeLevelContentHash(def),

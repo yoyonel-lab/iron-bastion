@@ -44,9 +44,23 @@ const _pB = /* @__PURE__ */ new THREE.Vector3();
 const _pC = /* @__PURE__ */ new THREE.Vector3();
 const _pD = /* @__PURE__ */ new THREE.Vector3();
 const _col = /* @__PURE__ */ new THREE.Color();
+const _ptsPool = /* @__PURE__ */ Array.from(
+  { length: 256 },
+  () => /** @type {[number, number, number]} */ ([0, 0, 0])
+);
+/** @type {Array<[number, number, number]>} */
+const _ptsView = [];
+
+function ensurePtsSlot(idx) {
+  while (_ptsPool.length <= idx) _ptsPool.push([0, 0, 0]);
+  return _ptsPool[idx];
+}
 
 function pushSeg(verts, cols, a, b, hex) {
-  if (verts.count + 2 > verts.max) return;
+  if (verts.count + 2 > verts.max) {
+    verts.truncated = true;
+    return;
+  }
   _col.setHex(hex);
   let o = verts.count * 3;
   verts.arr[o] = a.x;
@@ -134,15 +148,18 @@ function drawForkSplitGate(spline, s, leftHex, rightHex, verts, cols) {
 }
 
 function buildCurvePointsAndRails(spline, sStart, sEnd, branchDelta, centerV, hex, verts, cols) {
-  /** @type {Array<[number, number, number]>} */
-  const pts = [];
-  if (sEnd <= sStart + 0.5) return pts;
+  _ptsView.length = 0;
+  if (sEnd <= sStart + 0.5) return _ptsView;
   const steps = Math.max(2, Math.ceil((sEnd - sStart) / SAMPLE_STEP_M));
   let prevS = sStart;
   for (let i = 0; i <= steps; i++) {
     const s = sStart + ((sEnd - sStart) * i) / steps;
     projPt(spline, s, 0, centerV, branchDelta, _pA);
-    pts.push([_pA.x, _pA.y, _pA.z]);
+    const slot = ensurePtsSlot(i);
+    slot[0] = _pA.x;
+    slot[1] = _pA.y;
+    slot[2] = _pA.z;
+    _ptsView.push(slot);
     if (i > 0) {
       const f0 = evaluateCorridorSpline(spline, prevS, _evalFrame, branchDelta);
       const hw0 = f0.halfWidth;
@@ -163,7 +180,7 @@ function buildCurvePointsAndRails(spline, sStart, sEnd, branchDelta, centerV, he
   for (let fs = firstFrame; fs <= sEnd - 4; fs += FRAME_STEP_M) {
     drawCorridorStation(spline, fs, branchDelta, hex, verts, cols, true);
   }
-  return pts;
+  return _ptsView;
 }
 
 function drawDashedTrunkSpine(spline, sStart, sEnd, verts, cols) {
@@ -193,7 +210,7 @@ function renderBranchSplitSegment(spline, rail, seg, winMin, winMax, emitTube, v
   const segStart = Math.max(winMin, seg.startS);
   const segEnd = Math.min(winMax, seg.reconvergeS);
   const bMap = rail.compiledBranches?.get(seg.id);
-  const bIds = Object.keys(seg.branches);
+  const bIds = (seg._branchIds ??= Object.keys(seg.branches));
   const leftHex = HEX_BRANCH_PALETTE[0];
   const rightHex = HEX_BRANCH_PALETTE[1];
 
@@ -219,7 +236,7 @@ function renderBranchSplitSegment(spline, rail, seg, winMin, winMax, emitTube, v
   }
 }
 
-function updateRailDebugPill(rail, curS) {
+function updateRailDebugPill(rail, curS, truncated) {
   if (typeof document === 'undefined') return;
   const badge = document.getElementById('st4d-debug-pill');
   if (!badge) return;
@@ -233,9 +250,10 @@ function updateRailDebugPill(rail, curS) {
   const u = Number(rail.shipU || 0).toFixed(1);
   const v = Number(rail.shipV || 0).toFixed(1);
   const fl = _playerFrame.floorY.toFixed(1);
+  const truncSuffix = truncated ? ' | TRUNC' : '';
   badge.textContent =
     `F4 RAIL V2 | s=${Math.round(curS)}/${tot}m | ${rail.activeSegmentId} (${br}) | ` +
-    `u=${u} v=${v} floor=${fl}m roll=${rollDeg}° | [CYAN]=Seg1 [MAGENTA]=BranchA [GREEN]=BranchB [GOLD]=Seg3 | P=3D Orbit`;
+    `u=${u} v=${v} floor=${fl}m roll=${rollDeg}° | [CYAN]=Seg1 [MAGENTA]=BranchA [GREEN]=BranchB [GOLD]=Seg3 | P=3D Orbit${truncSuffix}`;
 }
 
 /**
@@ -244,7 +262,7 @@ function updateRailDebugPill(rail, curS) {
  *   state: Record<string, any>,
  *   kin: Record<string, any> | null,
  *   renderScrollZ: number,
- *   verts: { arr: Float32Array, count: number, max: number },
+ *   verts: { arr: Float32Array, count: number, max: number, truncated?: boolean },
  *   cols: { arr: Float32Array },
  *   emitTube: (pts: Array<[number, number, number]>, hex: number, radius: number, alpha: number) => void,
  * }} ctx
@@ -279,5 +297,5 @@ export function renderV2RailDebugOverlay({ state, kin, renderScrollZ, verts, col
   }
 
   drawPlayerLocalCrosshair(spline, rail, kin, curS, verts, cols);
-  updateRailDebugPill(rail, curS);
+  updateRailDebugPill(rail, curS, Boolean(verts.truncated));
 }

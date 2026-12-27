@@ -11,6 +11,7 @@ import {
   DANGEROUS_BRANCH_KEYS,
   DEFAULT_CORRIDOR_LUT_STEPS,
   MIN_BRANCH_TELEGRAPH_LEAD_S,
+  compileCorridorSpline,
   normalizeV2PropCoords,
 } from './corridorSpline.js';
 
@@ -32,6 +33,8 @@ export const LEVEL_LIMITS = Object.freeze({
   maxTotalCurvePoints: 512,
   maxSegments: 32,
   maxGatesPerSplit: 4,
+  maxBranchesPerSplit: 6,
+  maxBranchIdLen: 64,
   maxBranchDeltaPoints: 32,
   maxStringLen: 256,
 });
@@ -328,8 +331,17 @@ function validateBranchDef(bRaw, pfx, curveIds, errors, enemyQuota) {
   validateV2RingList(bRaw.rings, `${pfx}.rings`, errors);
 }
 
+function isValidBranchKey(id) {
+  return (
+    typeof id === 'string' &&
+    Boolean(id.trim()) &&
+    id.length <= LEVEL_LIMITS.maxBranchIdLen &&
+    !DANGEROUS_BRANCH_KEYS.has(id)
+  );
+}
+
 function validateBranchGate(g, gp, branchKeys, errors) {
-  if (!isObj(g) || typeof g.branchId !== 'string' || !g.branchId.trim() || DANGEROUS_BRANCH_KEYS.has(g.branchId)) {
+  if (!isObj(g) || !isValidBranchKey(g.branchId)) {
     return void errors.push(gp);
   }
   if (!isRange2(g.uRange)) errors.push(`${gp}.uRange`);
@@ -347,19 +359,22 @@ function validateBranchSplitSegment(seg, pfx, curveIds, errors, enemyQuota) {
     return void errors.push(`${pfx}.gates`);
   }
   const branchKeys = isObj(seg.branches) ? seg.branches : {};
+  const bEntries = Object.entries(branchKeys);
+  if (bEntries.length > LEVEL_LIMITS.maxBranchesPerSplit) {
+    return void errors.push(`${pfx}.branches:quota`);
+  }
   for (let gi = 0; gi < seg.gates.length; gi++)
     validateBranchGate(seg.gates[gi], `${pfx}.gates[${gi}]`, branchKeys, errors);
   if (
     seg.defaultBranchId !== undefined &&
-    (typeof seg.defaultBranchId !== 'string' ||
-      DANGEROUS_BRANCH_KEYS.has(seg.defaultBranchId) ||
+    (!isValidBranchKey(seg.defaultBranchId) ||
       !Object.hasOwn(branchKeys, seg.defaultBranchId) ||
       !isObj(branchKeys[seg.defaultBranchId]))
   ) {
     errors.push(`${pfx}.defaultBranchId`);
   }
-  for (const [bId, bDef] of Object.entries(branchKeys)) {
-    if (DANGEROUS_BRANCH_KEYS.has(bId)) errors.push(`${pfx}.branches.${bId}`);
+  for (const [bId, bDef] of bEntries) {
+    if (!isValidBranchKey(bId)) errors.push(`${pfx}.branches.${bId.slice(0, 32)}`);
     else validateBranchDef(bDef, `${pfx}.branches.${bId}`, curveIds, errors, enemyQuota);
   }
 }
@@ -427,10 +442,13 @@ function normalizeBranchSplitSegment(seg) {
     ...(g.vRange ? { vRange: [g.vRange[0], g.vRange[1]] } : {}),
     label: strOr(g.label, g.branchId.toUpperCase()),
   }));
+  const defaultBranchId = seg.defaultBranchId || gates[0].branchId;
+  const referenced = new Set(gates.map((g) => g.branchId));
+  referenced.add(defaultBranchId);
   /** @type {Record<string, any>} */
   const branches = Object.create(null);
   for (const [bId, bDef] of Object.entries(seg.branches)) {
-    if (DANGEROUS_BRANCH_KEYS.has(bId)) continue;
+    if (!referenced.has(bId) || DANGEROUS_BRANCH_KEYS.has(bId)) continue;
     branches[bId] = {
       splineDelta: Array.isArray(bDef.splineDelta) ? bDef.splineDelta : [],
       waves: Array.isArray(bDef.waves) ? bDef.waves : [],
@@ -446,7 +464,7 @@ function normalizeBranchSplitSegment(seg) {
     endS: seg.reconvergeS,
     reconvergeS: seg.reconvergeS,
     telegraphLeadS: seg.telegraphLeadS,
-    defaultBranchId: seg.defaultBranchId || gates[0].branchId,
+    defaultBranchId,
     gates,
     branches,
   };
@@ -573,16 +591,33 @@ function validateCurvesAndScenery(d, errors, isV2 = false) {
   return { curves, curveIds };
 }
 
+function validateSplineSpanBounds(d, errors) {
+  const totalLen = compileCorridorSpline(d.corridorSpline).totalLength;
+  const maxS = totalLen + 1e-6;
+  const segs = Array.isArray(d.segments) ? d.segments : [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const endKey = seg?.kind === 'branch_split' ? 'reconvergeS' : 'endS';
+    if (isFin(seg?.[endKey]) && seg[endKey] > maxS) errors.push(`segments[${i}].${endKey}:exceedsSpline`);
+  }
+  if (isFin(d.bossArena?.anchorS) && d.bossArena.anchorS > maxS) {
+    errors.push('bossArena.anchorS:exceedsSpline');
+  }
+}
+
 function validateSchemaBody(d, isV2, curveIds, errors) {
   if (isV2) {
+    const errBefore = errors.length;
     const enemyQuota = { total: 0, exceeded: false };
     validateCorridorSpline(d.corridorSpline, errors);
+    const splineClean = errors.length === errBefore;
     validateSegments(d.segments, curveIds, errors, enemyQuota);
     validateV2WaveList(d.waves, 'waves', curveIds, errors, enemyQuota);
     validateV2RingList(d.rings, 'rings', errors);
     if (d.bossArena?.anchorS !== undefined && (!isFin(d.bossArena.anchorS) || d.bossArena.anchorS <= 0)) {
       errors.push('bossArena.anchorS');
     }
+    if (splineClean) validateSplineSpanBounds(d, errors);
   } else {
     validateWaves(d.waves, curveIds, errors);
     validateRings(d.rings, errors);

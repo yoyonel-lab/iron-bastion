@@ -405,8 +405,10 @@ export function createReplayRecorder(cfg) {
       throw new Error(`Unregistered schemaVersion 2 level for IBR2 replay: ${metaLvl}`);
     }
     const wantHash = decoded.meta.levelHash;
-    if (lvlDef.levelHash && (typeof wantHash !== 'string' || !wantHash || wantHash !== lvlDef.levelHash)) {
-      throw new Error(`IBR2 v2 levelHash mismatch: expected ${wantHash || '<missing>'}, got ${lvlDef.levelHash}`);
+    if (!lvlDef.levelHash || typeof wantHash !== 'string' || !wantHash || wantHash !== lvlDef.levelHash) {
+      throw new Error(
+        `IBR2 v2 levelHash mismatch: expected ${wantHash || '<missing>'}, got ${lvlDef.levelHash || '<uncompiled>'}`
+      );
     }
     return metaLvl;
   }

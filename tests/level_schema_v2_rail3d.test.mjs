@@ -1336,3 +1336,214 @@ test('6. Visual & physical non-regression: 0 ghost boulders, 0 double-roll water
   assert.equal(loopStarted, true);
   resetBuiltinLevels();
 });
+
+test('7. External review regressions (N1..N3, S1..S3): spline span bounds, multi-fork duplicate branchIds, quotas, cross-branch seek & hash pin', async () => {
+  resetBuiltinLevels();
+
+  // N1 + S2(a): validateLevelDefinition rejects anchorS / endS / reconvergeS > spline.totalLength,
+  // and fast-path registerLevel + createV2RailRuntime clamp anchorS <= totalLength (0 soft-lock!)
+  const overSpan = makeSyntheticV2Level();
+  overSpan.segments[2].endS = 9999;
+  overSpan.bossArena = { anchorS: 9999 };
+  const rOver = validateLevelDefinition(overSpan);
+  assert.equal(rOver.ok, false);
+  assert.ok(rOver.errors.includes('segments[2].endS:exceedsSpline'));
+  assert.ok(rOver.errors.includes('bossArena.anchorS:exceedsSpline'));
+
+  const fastOver = registerLevel(overSpan);
+  assert.equal(fastOver.ok, true);
+  assert.equal(fastOver.level.bossArena.anchorS, fastOver.level.compiledCorridorSpline.totalLength);
+  const clampedRail = createV2RailRuntime({
+    ...fastOver.level,
+    bossArena: { anchorS: 99999 },
+  });
+  assert.equal(clampedRail.anchorS, fastOver.level.compiledCorridorSpline.totalLength);
+
+  // N3: branchId length <= 64 & branches key-count quota <= 6 enforced in BOTH schema and quickValidate
+  const hugeBranches = makeSyntheticV2Level();
+  const forkSeg = hugeBranches.segments[1];
+  for (let k = 0; k < 10; k++) forkSeg.branches[`dead_${k}`] = { waves: [], rings: [] };
+  assert.equal(validateLevelDefinition(hugeBranches).ok, false);
+  assert.equal(registerLevel(hugeBranches).ok, false);
+
+  const longIdLvl = makeSyntheticV2Level();
+  const longId = 'b'.repeat(65);
+  longIdLvl.segments[1].gates[0].branchId = longId;
+  longIdLvl.segments[1].branches[longId] = { waves: [], rings: [] };
+  assert.equal(validateLevelDefinition(longIdLvl).ok, false);
+  assert.equal(registerLevel(longIdLvl).ok, false);
+
+  // Valid <= 6 unreferenced branch key is stripped by normalizeBranchSplitSegment
+  const extraUnused = makeSyntheticV2Level();
+  extraUnused.segments[1].branches.unused_spare = { waves: [], rings: [] };
+  const normUnused = validateLevelDefinition(extraUnused);
+  assert.equal(normUnused.ok, true);
+  assert.equal(Object.hasOwn(normUnused.value.segments[1].branches, 'unused_spare'), false);
+
+  // N2 + S2(b): Multi-fork level reusing identical branchIds ('high_ridge' / 'low_gorge') binds prop to enclosing fork span
+  const twoFork = makeSyntheticV2Level();
+  twoFork.segments = [
+    { id: 'seg_intro', kind: 'corridor', startS: 0, endS: 360, waves: [], rings: [] },
+    {
+      ...makeSyntheticV2Level().segments[1],
+      id: 'fork_A',
+      startS: 360,
+      reconvergeS: 760,
+      telegraphLeadS: 320,
+      branches: {
+        high_ridge: { splineDelta: [{ s: 560, du: -10, dv: 10 }], waves: [], rings: [] },
+        low_gorge: { splineDelta: [{ s: 560, du: 10, dv: -2 }], waves: [], rings: [] },
+      },
+    },
+    { id: 'seg_mid', kind: 'corridor', startS: 760, endS: 1120, waves: [], rings: [] },
+    {
+      ...makeSyntheticV2Level().segments[1],
+      id: 'fork_B',
+      startS: 1120,
+      reconvergeS: 1560,
+      telegraphLeadS: 320,
+      branches: {
+        high_ridge: { splineDelta: [{ s: 1340, du: -14, dv: 16 }], waves: [], rings: [] },
+        low_gorge: { splineDelta: [{ s: 1340, du: 14, dv: -3 }], waves: [], rings: [] },
+      },
+    },
+  ];
+  twoFork.bossArena = { anchorS: 1620 };
+  twoFork.scenery.props = [
+    { kind: 'boulder', s: 560, u: 0, v: 0, scale: 1.2, branchId: 'high_ridge', exclusiveBranch: true },
+    { kind: 'boulder', s: 1340, u: 0, v: 0, scale: 1.2, branchId: 'high_ridge', exclusiveBranch: true },
+  ];
+  const twoForkVal = validateLevelDefinition(twoFork);
+  assert.equal(twoForkVal.ok, true);
+  const twoForkReg = registerLevel(twoForkVal.value, validateLevelDefinition);
+  assert.equal(twoForkReg.ok, true);
+  const multiProps = twoForkReg.level.scenery.props.map((p) => {
+    const mesh = new THREE.Object3D();
+    mesh.userData.levelProp = p;
+    return {
+      kind: p.kind,
+      baseX: 0,
+      currPos: new THREE.Vector3(0, 0, -p.s),
+      prevPos: new THREE.Vector3(0, 0, -p.s),
+      mesh,
+      inScreen: true,
+      radius: 4,
+      halfH: 4,
+    };
+  });
+  const gMulti = createHeadlessGame({ seed: 777, extraSceneryLists: { 4: multiProps } });
+  gMulti.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  gMulti.sim.savePrevState();
+  gMulti.sim.stepPhysics(FIXED_DT);
+  assert.equal(multiProps[0].branchSegId, 'fork_A');
+  assert.equal(multiProps[0].branchDelta?.startS, 360);
+  assert.equal(multiProps[1].branchSegId, 'fork_B');
+  assert.equal(multiProps[1].branchDelta?.startS, 1120);
+
+  // S2(c)+(d): Seek backward BEFORE split + re-select OPPOSITE branch + offsetSec (segTimer) wave parity
+  resetBuiltinLevels();
+  const seekLvl = makeSyntheticV2Level();
+  seekLvl.segments[0].waves.push({
+    offsetSec: 1.0,
+    enemies: [{ kind: 'wasp', u: 0, v: 8, ds: 110, pattern: 'weave' }],
+  });
+  const seekReg = registerLevel(validateLevelDefinition(seekLvl).value, validateLevelDefinition);
+  assert.equal(seekReg.ok, true);
+
+  const gSeek = createHeadlessGame({ seed: 5150 });
+  let tickIn = () => {};
+  let afterTick = () => {};
+  const recSeek = createReplayRecorder({
+    state: gSeek.state,
+    keys: gSeek.keys,
+    sim: gSeek.sim,
+    rawStartMission: (opts) => gSeek.sim.startMission(opts),
+    getLoopRef: () => ({
+      setTickInputHandler: (fn) => (tickIn = fn || (() => {})),
+      setAfterPhysicsTick: (fn) => (afterTick = fn || (() => {})),
+      flushResumeClock() {},
+    }),
+    flushOutbox: () => gSeek.sim.outbox.clear(),
+    clearOutbox: () => gSeek.sim.outbox.clear(),
+  });
+  const stepSeek = () => {
+    tickIn();
+    gSeek.sim.savePrevState();
+    gSeek.sim.stepPhysics(FIXED_DT);
+    afterTick();
+    gSeek.sim.outbox.clear();
+  };
+  recSeek.beginHumanRun({ startLevel: 4, seed: 5150, debrisBudgetMode: 'desktop', fixedVisualStep: true });
+  gSeek.sim.startMission({ startLevel: 4, jumpToBoss: false });
+  for (let t = 0; t < 440; t++) {
+    // First 90 ticks neutral, then steer left into high_ridge
+    gSeek.state.touchX = t < 90 ? 0 : -0.7;
+    stepSeek();
+  }
+  assert.equal(gSeek.state.v2Rail.branchChoices[0]?.branchId, 'high_ridge');
+  const binLeft = encodeReplayBinary(recSeek.exportRecording());
+
+  recSeek.startReplay(binLeft);
+  for (let t = 0; t < 440; t++) stepSeek();
+  assert.equal(gSeek.state.v2Rail.activeBranchId, 'high_ridge');
+  // Rewind to tick 40 ( inside seg 0 BEFORE offsetSec=1.0s @ tick 60 AND BEFORE split @ s=520 )
+  const rw = await recSeek.seekToTick(40);
+  assert.equal(rw.ok, true);
+  assert.equal(gSeek.state.v2Rail.activeSegmentId, 'act1_approach');
+  assert.equal(gSeek.state.v2Rail.activeBranchId, null);
+  assert.equal(gSeek.state.v2Rail.waveFired[1], 0, 'offsetSec=1.0s wave must be unfired at tick 40');
+  for (let t = 40; t < 75; t++) stepSeek();
+  assert.equal(gSeek.state.v2Rail.waveFired[1], 1, 'offsetSec=1.0s segTimer wave must fire cleanly after rewind');
+  // Stop replay and take live human control steering RIGHT into opposite branch ('low_gorge')!
+  recSeek.stop();
+  for (let t = 75; t < 440; t++) {
+    Object.assign(gSeek.state.tickInput, { active: true, sx: 0.85, sy: 0, bank: 0, boost: 0, brake: 0 });
+    gSeek.sim.savePrevState();
+    gSeek.sim.stepPhysics(FIXED_DT);
+    gSeek.sim.outbox.clear();
+  }
+  assert.equal(gSeek.state.v2Rail.branchChoices[0]?.branchId, 'low_gorge');
+
+  // S2(e): resolveBranchGate with overlapping uRange + vRange vertical filtering & uOnlyMatch fallback
+  const vSplitSeg = {
+    defaultBranchId: 'fallback_mid',
+    gates: [
+      { branchId: 'upper_deck', uRange: [-20, 20], vRange: [10, 22] },
+      { branchId: 'lower_trench', uRange: [-20, 20], vRange: [0, 10] },
+      { branchId: 'far_wing', uRange: [20, 30] },
+    ],
+  };
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 14), 'upper_deck');
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 5), 'lower_trench');
+  assert.equal(resolveBranchGate(vSplitSeg, 6, 26), 'upper_deck'); // uOnlyMatch within [-20, 20]
+  assert.equal(resolveBranchGate(vSplitSeg, 24, 26), 'far_wing'); // gate without vRange
+  assert.equal(resolveBranchGate(vSplitSeg, 35, 14), 'fallback_mid'); // outside all uRanges
+
+  // S1: v2RailDebugViz marks TRUNC in pill when line vertex buffer hits cap
+  const pill = { textContent: '' };
+  const prevDoc = globalThis.document;
+  globalThis.document = /** @type {any} */ ({
+    getElementById: (id) => (id === 'st4d-debug-pill' ? pill : null),
+  });
+  try {
+    const tinyVerts = { arr: new Float32Array(12), count: 0, max: 4 };
+    renderV2RailDebugOverlay({
+      state: gSeek.state,
+      kin: gSeek.kin,
+      renderScrollZ: 600,
+      verts: tinyVerts,
+      cols: { arr: new Float32Array(12) },
+      emitTube: () => {},
+    });
+    assert.equal(tinyVerts.truncated, true);
+    assert.ok(pill.textContent.endsWith(' | TRUNC'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // S3: resolveReplayStartLevel throws unconditionally if registered v2 level lacks levelHash
+  seekReg.level.levelHash = '';
+  assert.throws(() => recSeek.startReplay(binLeft), /levelHash mismatch/);
+
+  resetBuiltinLevels();
+});

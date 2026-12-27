@@ -65,14 +65,17 @@ export function createV2RailRuntime(lvlDef) {
   evaluateCorridorSpline(spline, 0, frame, null);
   copyCorridorFrame(prevFrame, frame);
   const segs = lvlDef.segments || [];
+  const rawAnchor = lvlDef.bossArena?.anchorS;
+  const anchorS =
+    Number.isFinite(rawAnchor) && rawAnchor > 0 ? Math.min(rawAnchor, spline.totalLength) : spline.totalLength;
   return {
     levelId: lvlDef.id,
     levelHash: lvlDef.levelHash || '',
     spline,
     compiledBranches: lvlDef.compiledBranches,
     segments: segs,
-    anchorS: lvlDef.bossArena.anchorS ?? spline.totalLength,
-    backdropCullS: lvlDef.bossArena.backdropCullS ?? Math.abs(lvlDef.bossArena.backdropCullZ ?? 180),
+    anchorS,
+    backdropCullS: lvlDef.bossArena?.backdropCullS ?? Math.abs(lvlDef.bossArena?.backdropCullZ ?? 180),
     frame,
     prevFrame,
     scratchFrame: createCorridorFrameOut(),

@@ -42,13 +42,16 @@ const FLYBY_KINDS = new Set(['bastion', 'butte', 'islet', 'snag', 'carbet', 'raf
 const WATER_GROUNDED_V2_KINDS = new Set(['canyoncliff', 'butte', 'boulder', 'bastion', 'islet', 'oilrig']);
 const _v2ProjPose = { yaw: 0 };
 
-function resolvePropBranchDelta(branchId, rail) {
+function resolvePropBranchInfo(branchId, rail, railS) {
   if (!branchId || !rail?.compiledBranches) return null;
-  for (const map of rail.compiledBranches.values()) {
+  let first = null;
+  for (const [segId, map] of rail.compiledBranches.entries()) {
     const bd = map.get(branchId);
-    if (bd) return bd;
+    if (!bd) continue;
+    if (railS >= bd.startS && railS <= bd.reconvergeS) return { bd, segId };
+    if (!first) first = { bd, segId };
   }
-  return null;
+  return first;
 }
 
 /**
@@ -144,6 +147,7 @@ export function createSectorController(cfg) {
         s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = s.v2Culled = false;
         s.physTiltX = s.physTiltZ = s.prevRailYaw = s.currRailYaw = 0;
         s.branchDelta = null;
+        s.branchSegId = null;
         s._v2RailInit = false;
       }
       list.syncInstances?.();
@@ -363,7 +367,9 @@ export function createSectorController(cfg) {
     s.railS = Number.isFinite(defProp?.s) ? defProp.s : Math.max(0, -s.currPos.z);
     s.railWrap = !Number.isFinite(defProp?.s);
     s.branchId = typeof defProp?.branchId === 'string' ? defProp.branchId : null;
-    s.branchDelta = resolvePropBranchDelta(s.branchId, rail);
+    const bInfo = resolvePropBranchInfo(s.branchId, rail, s.railS);
+    s.branchDelta = bInfo ? bInfo.bd : null;
+    s.branchSegId = bInfo ? bInfo.segId : null;
     s.exclusiveBranch = Boolean(defProp?.exclusiveBranch);
     s.groundToWater =
       defProp?.groundToWater !== undefined ? Boolean(defProp.groundToWater) : WATER_GROUNDED_V2_KINDS.has(s.kind);
@@ -412,7 +418,10 @@ export function createSectorController(cfg) {
     if (s.approachCleared) return;
     const wasFresh = !s._v2RailInit;
     if (wasFresh) initV2SceneryProp(s, rail);
-    const otherBranch = Boolean(s.branchId && rail.activeBranchId && s.branchId !== rail.activeBranchId);
+    const sameFork = !s.branchSegId || !rail.activeBranchSegId || rail.activeBranchSegId === s.branchSegId;
+    const otherBranch = Boolean(
+      s.branchId && sameFork && rail.activeBranchId && s.branchId !== rail.activeBranchId
+    );
     if (otherBranch && s.exclusiveBranch) return cullV2SceneryProp(s);
     stepReaction(s, dt);
     const curS = rail.frame.s;
