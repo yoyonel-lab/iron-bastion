@@ -83,24 +83,47 @@ export function tagSceneryOwner(gm, list, owner, scope) {
  * @param {string} owner Resource owner identifier.
  * @param {string} scope Resource scope identifier.
  */
-export function finalizeScenery(target, built, gm, owner, scope) {
+export function finalizeScenery(target, built, gm, owner, scope, freezeFn = null) {
   target.length = 0;
   for (let i = 0; i < built.length; i++) target.push(built[i]);
   for (const k of SCENERY_META_KEYS) if (built[k]) target[k] = built[k];
   tagSceneryOwner(gm, target, owner, scope);
+  freezeSceneryMatrices(target, freezeFn);
+}
+
+function defaultFreezeSubtree(root) {
+  if (!root) return;
+  root.matrixWorldAutoUpdate = true;
+  root.updateMatrixWorld?.(true);
+  root.matrixWorldAutoUpdate = false;
+}
+
+function freezeSceneryMatrices(target, freezeFn = null, hideItems = true) {
+  const freeze = typeof freezeFn === 'function' ? freezeFn : defaultFreezeSubtree;
   if (target.bossBackdrop) {
-    target.bossBackdrop.visible = false;
-    stripUnusedBasicAttributes(target.bossBackdrop);
+    if (hideItems) {
+      target.bossBackdrop.visible = false;
+      stripUnusedBasicAttributes(target.bossBackdrop);
+    }
+    freeze(target.bossBackdrop);
   }
   if (target.gorgeBackdrop) {
-    target.gorgeBackdrop.visible = false;
+    if (hideItems) target.gorgeBackdrop.visible = false;
+    freeze(target.gorgeBackdrop);
   }
   for (const item of target) {
     if (!item?.mesh) continue;
-    item.mesh.visible = false;
-    stripUnusedBasicAttributes(item.mesh);
+    if (hideItems) {
+      item.mesh.visible = false;
+      stripUnusedBasicAttributes(item.mesh);
+    }
+    if (!item.mesh.visible) item.mesh.matrixWorldAutoUpdate = false;
   }
-  target.instancedMeshes?.forEach((m) => (m.visible = false));
+  target.instancedMeshes?.forEach((m) => {
+    if (hideItems) m.visible = false;
+    m.matrixAutoUpdate = false;
+    freeze(m);
+  });
 }
 
 /**
@@ -160,6 +183,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   const listsByLevel = { 1: sceneryList, 2: canyonSceneryList, 3: jungleSceneryList };
 
   tagSceneryOwner(gm, sceneryList, s1.owner, s1.scope);
+  freezeSceneryMatrices(sceneryList, gfx.freezeStaticSubtree, false);
   staticShadows?.registerSectorCasters?.(s1.buildShadowRegistration(sceneryList, boss, oceanMat));
   waterReflections?.registerArwingProxy?.(arwing);
   shipReflections?.bindArwing?.(arwing);
@@ -238,9 +262,10 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       target.instancedMeshes = null;
       target.syncInstances = null;
     }
-    finalizeScenery(target, built, gm, spec.owner, spec.scope);
+    finalizeScenery(target, built, gm, spec.owner, spec.scope, gfx.freezeStaticSubtree);
     const gen = (customGen[lvl] = (customGen[lvl] || 0) + 1);
     spec.spawnCustomProps?.(target, worldPropsGroup, null, gm, () => customGen[lvl] === gen);
+    gfx.markStaticSubtreeDirty?.(worldPropsGroup);
     onSceneryBuilt?.(lvl);
     return true;
   };

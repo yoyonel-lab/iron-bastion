@@ -10,14 +10,21 @@ import { syncOceanMeshDetail } from './environmentWater.js';
 import { createShaderPrecompilers, initGraphicsAssets, loadBootPrebakedTextures } from './graphicsAssetsInit.js';
 import { syncWaterSwellSettings } from './waterUniforms.js';
 import { updateRollRefractionUniforms } from './arwingVisuals.js';
-import { applyInterpolatedTransforms, restoreBossIngressVisuals } from './sceneVisualSystems.js';
+import {
+  applyInterpolatedTransforms,
+  freezeStaticSubtree,
+  markStaticSubtreeDirty,
+  restoreBossIngressVisuals,
+} from './sceneVisualSystems.js';
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
 import { createGlAuditController } from './glAudit.js';
 
-/** Re-exported runtime render-loop helpers and prebaked texture boot loader. */
+/** Re-exported runtime render-loop helpers, static subtree matrix helpers, and prebaked texture boot loader. */
 export {
   applyInterpolatedTransforms,
+  freezeStaticSubtree,
   loadBootPrebakedTextures,
+  markStaticSubtreeDirty,
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 };
@@ -224,9 +231,28 @@ export function createGraphicEngine(cfg) {
     onPmremBake: (tex) => tex && gpuManagerRef?.tagResource(tex, { owner: 'environment', scope: 'global' }),
     onAssetHydrated: () => {
       if (wireframeEnabled) applyWireframeState(scene, materials, env, true);
+      for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
+      markStaticSubtreeDirty(scene);
       invalidate();
     },
   });
+  for (const r of [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight, ...(env.vistaRings || [])])
+    freezeStaticSubtree(r);
+  const markEnvStaticDirty = () => {
+    markStaticSubtreeDirty(env.sunLight);
+    for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
+  };
+  const wrapEnvUpdate =
+    (fn, syncAllScene = false) =>
+    (...args) => {
+      const res = fn(...args);
+      markEnvStaticDirty();
+      if (syncAllScene) markStaticSubtreeDirty(scene);
+      return res;
+    };
+  const updateBiome = env.updateBiome;
+  const refreshActiveBiome = wrapEnvUpdate(env.refreshActiveBiome, true);
+  const applyLiveBiomeSpec = wrapEnvUpdate(env.applyLiveBiomeSpec, true);
 
   const subs = createEngineSubsystems({
     scene,
@@ -318,9 +344,11 @@ export function createGraphicEngine(cfg) {
     oceanMat: env.oceanMat,
     sunLight: env.sunLight,
     hemiLight: env.hemiLight,
-    updateBiome: env.updateBiome,
-    refreshActiveBiome: env.refreshActiveBiome,
-    applyLiveBiomeSpec: env.applyLiveBiomeSpec,
+    updateBiome,
+    refreshActiveBiome,
+    applyLiveBiomeSpec,
+    freezeStaticSubtree,
+    markStaticSubtreeDirty: (root = scene) => markStaticSubtreeDirty(root),
     getBiomeRuntimeState: env.getBiomeRuntimeState,
     waterVfx,
     ringCollectVfx,
@@ -359,7 +387,11 @@ export function createGraphicEngine(cfg) {
     getAoDebug: () => Mats.SHARED_AO_UNIFORMS.uAoDebug.value > 0.5,
     setExposurePulse: (d) => setPassU('uExposure', settings.exposure + d),
     setDesaturate: (a) => setPassU('uDesaturate', clamp(a, 0, 1)),
-    hydrateDeferredEnv: (strip, part) => Boolean(env.hydrateHorizonStrips?.(strip, part)),
+    hydrateDeferredEnv: (strip, part) => {
+      const did = Boolean(env.hydrateHorizonStrips?.(strip, part));
+      if (did) for (const ring of env.vistaRings || []) freezeStaticSubtree(ring);
+      return did;
+    },
     setGiDebug: withInvalidate((m) => {
       precomputedGi.setDebugMode(m);
       Mats.syncGiMaterialDefines(scene, precomputedGi.getShaderMode());

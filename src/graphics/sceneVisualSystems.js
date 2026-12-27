@@ -26,6 +26,35 @@ const _swell = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
 const _waterCtx = { scrollZ: 0, biomeMix: 0, jungleMix: 0, swellTime: 0, swellHeight: 1.0 };
 const SURFACE_CRAFT_KINDS = new Set(['skimmer', 'crawler', 'piranha']);
 
+/**
+ * Computes world matrices once for a static subtree and disables per-frame `matrixWorldAutoUpdate` traversal.
+ * @param {THREE.Object3D | null | undefined} root Subtree root object.
+ * @returns {void}
+ */
+export function freezeStaticSubtree(root) {
+  if (!root) return;
+  root.matrixWorldAutoUpdate = true;
+  root.updateMatrixWorld?.(true);
+  root.matrixWorldAutoUpdate = false;
+}
+
+/**
+ * Marks a frozen static subtree dirty and immediately recomputes its world matrices.
+ * @param {THREE.Object3D | null | undefined} root Subtree root object.
+ * @returns {void}
+ */
+export function markStaticSubtreeDirty(root) {
+  if (!root) return;
+  const prev = root.matrixWorldAutoUpdate;
+  root.matrixWorldAutoUpdate = true;
+  root.matrixWorldNeedsUpdate = true;
+  try {
+    root.updateMatrixWorld?.(true);
+  } finally {
+    root.matrixWorldAutoUpdate = prev;
+  }
+}
+
 const addLerpOff = (p, a, b, t) => {
   if (a && b) p.set(p.x + lerp(a.x, b.x, t), p.y + lerp(a.y, b.y, t), p.z + lerp(a.z, b.z, t));
 };
@@ -168,7 +197,7 @@ function updateGorgeBackdropVisuals(gorge, bd) {
   gorge.position.set(0, 0, gz);
   gorge.scale.set(gs, gs, 1);
   gorge.updateMatrix();
-  gorge.updateMatrixWorld(true);
+  markStaticSubtreeDirty(gorge);
 }
 
 /**
@@ -193,13 +222,18 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
   ];
   const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
   for (const s of list) {
-    if (s.approachCleared || s.v2Culled) continue;
+    if (s.approachCleared || s.v2Culled) {
+      s.mesh.matrixWorldAutoUpdate = false;
+      continue;
+    }
     const inExt =
       (phase === 1 || scrolling) &&
       s.kind !== 'waterfall' &&
       s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
       s.currPos.z < maxZ;
-    if (!s.mesh.visible && !inExt) continue;
+    const active = Boolean(s.mesh.visible || inExt);
+    s.mesh.matrixWorldAutoUpdate = active;
+    if (!active) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     if (s._v2RailInit) {
       const pYaw = s.prevRailYaw ?? s.currRailYaw ?? 0;
@@ -212,6 +246,11 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
   if (bd?.visible) {
     if (scrolling && bd.userData.currZ !== undefined)
       bd.position.z = lerp(bd.userData.prevZ ?? bd.userData.currZ, bd.userData.currZ, alpha);
+    if (bd.userData._syncedZ !== bd.position.z || bd.userData._syncedY !== bd.position.y) {
+      markStaticSubtreeDirty(bd);
+      bd.userData._syncedZ = bd.position.z;
+      bd.userData._syncedY = bd.position.y;
+    }
     updateWaterfallVisuals(bd.userData, t);
   }
   updateGorgeBackdropVisuals(list.gorgeBackdrop, bd);

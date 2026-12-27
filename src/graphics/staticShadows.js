@@ -123,7 +123,10 @@ export function createStaticShadowSystem(
   let customSunDir = null;
   const _sunTmp = new THREE.Vector3();
   const depthMat = createShadowDepthMat();
-  const shadowScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
+  const shadowScene = Object.assign(new THREE.Scene(), {
+    overrideMaterial: depthMat,
+    matrixWorldAutoUpdate: false,
+  });
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
   const fallbackTex = createFallbackShadowDepthTexture(renderer);
   U.uStaticShadowMap.value = U.uBossShadowMap.value = fallbackTex;

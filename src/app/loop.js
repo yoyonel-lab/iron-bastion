@@ -69,6 +69,7 @@ export function createGameLoop(cfg) {
     boaBoss = null,
     camera,
     orbitControls,
+    scene = null,
     syncBakedAoSector = noop,
   } = cfg;
   const {
@@ -359,18 +360,46 @@ export function createGameLoop(cfg) {
       cloudArgs.sunDiscScale = skyUniforms?.uSunDiscScale?.value ?? 1.0;
       volumetricClouds.update(cloudArgs);
     }
+    let waterRendered = false;
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflArgs.forceRender = forceSync;
-      waterReflections.update(waterReflArgs);
+      waterRendered = Boolean(waterReflections.update(waterReflArgs));
       waterReflArgs.forceRender = false;
     }
     if (shipReflections?.update) {
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflArgs.forceFull = forceSync;
+      waterReflArgs.deferForWaterPass = waterRendered;
+      waterReflArgs.waterInterval =
+        waterReflections?.getInterval?.() ?? waterReflections?.getStats?.()?.interval ?? 0;
       shipReflections.update(waterReflArgs);
       waterReflArgs.forceFull = false;
+      waterReflArgs.deferForWaterPass = false;
+      waterReflArgs.waterInterval = 0;
+    }
+  }
+
+  function renderSceneOnce() {
+    const prevAuto = scene?.matrixWorldAutoUpdate;
+    const bossRoots = [boss?.root, canyonBoss?.root, boaBoss?.root];
+    let freezeMask = 0;
+    for (let i = 0; i < 3; i++) {
+      const r = bossRoots[i];
+      if (r && !r.visible && r.matrixWorldAutoUpdate !== false) {
+        r.matrixWorldAutoUpdate = false;
+        freezeMask |= 1 << i;
+      }
+    }
+    try {
+      scene?.updateMatrixWorld?.(false);
+      if (scene) scene.matrixWorldAutoUpdate = false;
+      postfx.render();
+      onPostRender(renderer);
+    } finally {
+      for (let i = 0; i < 3; i++) if (freezeMask & (1 << i)) bossRoots[i].matrixWorldAutoUpdate = true;
+      if (scene) scene.matrixWorldAutoUpdate = prevAuto;
     }
   }
 
@@ -412,8 +441,7 @@ export function createGameLoop(cfg) {
 
     const subStart = performance.now();
     renderer.info.reset();
-    postfx.render();
-    onPostRender(renderer);
+    renderSceneOnce();
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
     onFrameTelemetry?.(rawDtMs, loopStats);

@@ -262,6 +262,14 @@ export function syncBiomeSunDirection(sunDirTuple, sunLight, skyUniforms, oceanU
   skyUniforms.uSunDir.value.copy(_sunVec);
   oceanUniforms.uSunDir.value.copy(_sunVec);
   sunLight.position.copy(_sunVec).multiplyScalar(140);
+  const prevSunAuto = sunLight.matrixWorldAutoUpdate;
+  sunLight.matrixWorldAutoUpdate = true;
+  sunLight.matrixWorldNeedsUpdate = true;
+  try {
+    sunLight.updateMatrixWorld?.(true);
+  } finally {
+    sunLight.matrixWorldAutoUpdate = prevSunAuto;
+  }
 }
 
 const SURFACE_MAT_SLOTS = Object.freeze({

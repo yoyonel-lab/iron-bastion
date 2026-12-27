@@ -49,7 +49,11 @@ import {
   SHARED_RIVER_MIST_UNIFORMS,
   syncRiverMistUniforms,
 } from '../src/graphics/materials.js';
-import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
+import {
+  applyGraphicSettings,
+  freezeStaticSubtree,
+  markStaticSubtreeDirty,
+} from '../src/graphics/GraphicEngine.js';
 import { initGraphicsAssets } from '../src/graphics/graphicsAssetsInit.js';
 import { createGRing } from '../src/entities/scenery.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -1607,4 +1611,27 @@ test('foliageNormalMap repeat=2 parity, wave 2 ibtx loading, and KawaseBloomPass
 
   bloomPass.dispose();
   postFx.disposeComposerPasses?.();
+});
+
+test('freezeStaticSubtree and markStaticSubtreeDirty freeze and selectively recompute static world matrices', () => {
+  // Null safety
+  assert.doesNotThrow(() => freezeStaticSubtree(null));
+  assert.doesNotThrow(() => markStaticSubtreeDirty(undefined));
+
+  const parent = new THREE.Group();
+  const child = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  parent.add(child);
+  parent.position.set(3, 4, 5);
+  child.position.set(1, 0, 0);
+
+  freezeStaticSubtree(parent);
+  assert.equal(parent.matrixWorldAutoUpdate, false);
+  assert.equal(child.matrixWorld.elements[12], 4);
+
+  parent.position.set(10, 4, 5);
+  markStaticSubtreeDirty(parent);
+  assert.equal(child.matrixWorld.elements[12], 11);
+
+  child.geometry.dispose();
+  child.material.dispose();
 });

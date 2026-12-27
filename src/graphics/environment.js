@@ -643,6 +643,13 @@ export function createEnvironment(
     if (skyDome.rotation.y !== headingYaw) {
       skyDome.rotation.y = headingYaw;
       skyDome.updateMatrix();
+      const prevSkyAuto = skyDome.matrixWorldAutoUpdate;
+      skyDome.matrixWorldAutoUpdate = true;
+      try {
+        skyDome.updateMatrixWorld?.(true);
+      } finally {
+        skyDome.matrixWorldAutoUpdate = prevSkyAuto;
+      }
       if (!customSpec) {
         const cy = Math.cos(headingYaw);
         const sy = Math.sin(headingYaw);
@@ -651,6 +658,14 @@ export function createEnvironment(
           SUN_DIR.y * 140,
           (-SUN_DIR.x * sy + SUN_DIR.z * cy) * 140
         );
+        const prevSunAuto = sunLight.matrixWorldAutoUpdate;
+        sunLight.matrixWorldAutoUpdate = true;
+        sunLight.matrixWorldNeedsUpdate = true;
+        try {
+          sunLight.updateMatrixWorld?.(true);
+        } finally {
+          sunLight.matrixWorldAutoUpdate = prevSunAuto;
+        }
       }
     }
     vistaBackdrop.update(effC, effJ, waterFloorY, customSpec?.backdrop || null, headingYaw);

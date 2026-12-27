@@ -335,8 +335,9 @@ function buildVistaRing(idx, radius = DEFAULT_VISTA_RING_RADIUS_M) {
   );
   mesh.name = b.name;
   mesh.renderOrder = 40;
-  mesh.frustumCulled = mesh.matrixAutoUpdate = false;
+  mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
   mesh.updateMatrix();
+  mesh.updateMatrixWorld(true);
   return mesh;
 }
 
@@ -354,6 +355,13 @@ function syncSingleRing(ring, weight, yOffset, yaw = 0) {
     ring.position.y = yOffset;
     ring.rotation.y = yaw;
     ring.updateMatrix();
+    const prevAuto = ring.matrixWorldAutoUpdate;
+    ring.matrixWorldAutoUpdate = true;
+    try {
+      ring.updateMatrixWorld(true);
+    } finally {
+      ring.matrixWorldAutoUpdate = prevAuto;
+    }
   }
 }
 

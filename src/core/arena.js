@@ -9,7 +9,7 @@ export const LIFE_STATE = Object.freeze({ FREE: 0, ACTIVE_IN_SCREEN: 1, ACTIVE_O
 /**
  * Fixed-capacity intrusive object pool with O(1) acquire/release and zero post-hydration allocations.
  * Uses `Int16Array` index tables, so `capacity` must not exceed 32767.
- * @template {{ poolIdx?: number, genId?: number, lifeState?: number, alive?: boolean, mesh?: { visible: boolean } | null, group?: { visible: boolean } | null }} TSlot
+ * @template {{ poolIdx?: number, genId?: number, lifeState?: number, alive?: boolean, mesh?: { visible: boolean, matrixWorldAutoUpdate?: boolean } | null, group?: { visible: boolean, matrixWorldAutoUpdate?: boolean } | null }} TSlot
  */
 export class ArenaPool {
   /**
@@ -72,6 +72,8 @@ export class ArenaPool {
     slot.genId++;
     slot.lifeState = LIFE_STATE.ACTIVE_OFFSCREEN;
     slot.alive = true;
+    if (slot.mesh) slot.mesh.matrixWorldAutoUpdate = true;
+    if (slot.group) slot.group.matrixWorldAutoUpdate = true;
     return slot;
   }
 
@@ -95,8 +97,14 @@ export class ArenaPool {
     const slot = this.slots[idx];
     slot.lifeState = LIFE_STATE.FREE;
     slot.alive = false;
-    if (slot.mesh) slot.mesh.visible = false;
-    if (slot.group) slot.group.visible = false;
+    if (slot.mesh) {
+      slot.mesh.visible = false;
+      slot.mesh.matrixWorldAutoUpdate = false;
+    }
+    if (slot.group) {
+      slot.group.visible = false;
+      slot.group.matrixWorldAutoUpdate = false;
+    }
   }
 
   /**
@@ -120,8 +128,14 @@ export class ArenaPool {
       slot.genId = 0;
       slot.lifeState = LIFE_STATE.FREE;
       slot.alive = false;
-      if (slot.mesh) slot.mesh.visible = false;
-      if (slot.group) slot.group.visible = false;
+      if (slot.mesh) {
+        slot.mesh.visible = false;
+        slot.mesh.matrixWorldAutoUpdate = false;
+      }
+      if (slot.group) {
+        slot.group.visible = false;
+        slot.group.matrixWorldAutoUpdate = false;
+      }
       this.freeStack[i] = this.capacity - 1 - i;
       this.slotToActivePos[i] = -1;
     }
