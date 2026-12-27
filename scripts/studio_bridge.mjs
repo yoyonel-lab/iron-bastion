@@ -382,6 +382,7 @@ export function createStudioBridgeServer({
   sessionToken = '',
   levelPatchMaxPerSec = 25,
   heavyLevelPatchMaxPerSec = STUDIO_LEVEL_PATCH_HEAVY_MAX_PER_SEC,
+  invalidFrameMaxPerSec = 20,
   spawnBlender = defaultSpawnBlender,
 } = {}) {
   const cacheDir = path.join(repoRoot, STUDIO_CACHE_REL_DIR);
@@ -606,17 +607,28 @@ export function createStudioBridgeServer({
     return false;
   };
 
+  const rejectInvalidFrame = (client, code) => {
+    const maxInvalid = Number.isFinite(Number(invalidFrameMaxPerSec)) ? Number(invalidFrameMaxPerSec) : 20;
+    const allowed = allowRateBucket(client, 'invalidFrameTimes', maxInvalid, Date.now());
+    sendJson(
+      client,
+      createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, {
+        code: allowed ? code : 'invalid_frame_rate_limited',
+      })
+    );
+  };
+
   const handleTextMessage = (client, rawText) => {
     let parsed;
     try {
       parsed = JSON.parse(rawText);
     } catch {
-      sendJson(client, createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: 'invalid_json' }));
+      rejectInvalidFrame(client, 'invalid_json');
       return;
     }
     const check = validateStudioMessage(parsed);
     if (!check.ok) {
-      sendJson(client, createStudioMessage(STUDIO_MSG_TYPE.ERROR, STUDIO_ROLE.BRIDGE, { code: check.error }));
+      rejectInvalidFrame(client, check.error);
       return;
     }
     const msg = check.value;

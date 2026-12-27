@@ -1,6 +1,6 @@
 """Pure-Python Float64 Bishop (Parallel Transport) corridor rail math mirroring `src/core/corridorSpline.js`.
 
-Zero `bpy` imports so it can run anywhere (Blender, CLI parity checks, unit tests).
+Zero `bpy` imports so it can run anywhere (Blender, `tests/corridor_spline_parity.test.mjs`, `tests/blender/test_addon_suite.py`).
 """
 
 import math
@@ -166,10 +166,24 @@ def transport_bishop_up(prev_t, prev_u, next_t):
     return _normalize3(ux, uy, uz, 0.0, 1.0, 0.0)
 
 
-def _finite_or(value, fallback):
+def finite_or(value, fallback):
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
         return float(value)
     return float(fallback)
+
+
+_finite_or = finite_or
+
+
+def _require_finite_vec3(raw):
+    if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+        raise ValueError("Non-finite corridorSpline coordinate")
+    out = []
+    for v in raw:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError("Non-finite corridorSpline coordinate")
+        out.append(float(v))
+    return out
 
 
 def _build_attribute_splines(pts):
@@ -211,8 +225,10 @@ def compile_corridor_spline(corridor_def):
     seg_count = len(pts) - 1
     if seg_count < 1:
         raise ValueError("corridorSpline.points requires at least 2 control points")
-    raw_steps = corridor_def.get("lutStepsPerSeg") or DEFAULT_CORRIDOR_LUT_STEPS
-    steps_per_seg = int(_clamp(math.floor(float(raw_steps)), 8, 256))
+    raw_steps = finite_or(corridor_def.get("lutStepsPerSeg"), DEFAULT_CORRIDOR_LUT_STEPS)
+    if raw_steps <= 0.0:
+        raw_steps = float(DEFAULT_CORRIDOR_LUT_STEPS)
+    steps_per_seg = int(_clamp(math.floor(raw_steps), 8, 256))
     sample_count = seg_count * steps_per_seg + 1
 
     ctrl = [0.0] * (seg_count * 12)
@@ -220,10 +236,10 @@ def compile_corridor_spline(corridor_def):
         a = pts[s]
         b = pts[s + 1]
         o = s * 12
-        ctrl[o : o + 3] = [float(v) for v in a["co"]]
-        ctrl[o + 3 : o + 6] = [float(v) for v in a["handleRight"]]
-        ctrl[o + 6 : o + 9] = [float(v) for v in b["handleLeft"]]
-        ctrl[o + 9 : o + 12] = [float(v) for v in b["co"]]
+        ctrl[o : o + 3] = _require_finite_vec3(a["co"])
+        ctrl[o + 3 : o + 6] = _require_finite_vec3(a["handleRight"])
+        ctrl[o + 6 : o + 9] = _require_finite_vec3(b["handleLeft"])
+        ctrl[o + 9 : o + 12] = _require_finite_vec3(b["co"])
 
     s_lut = [0.0] * sample_count
     pos = [0.0] * (sample_count * 3)

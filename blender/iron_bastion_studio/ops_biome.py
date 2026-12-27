@@ -612,19 +612,21 @@ class IB_OT_BiomeSave(bpy.types.Operator):
         with open(path, encoding="utf-8") as fh:
             doc = json.load(fh)
         payload = build_biome_patch_from_scene(context.scene)["patch"]
-        doc["lighting"].update(payload["lighting"])
+        doc.setdefault("lighting", {}).update(payload["lighting"])
         pano = doc.setdefault("sky", {}).setdefault("pano", {})
         proc = doc["sky"].get("proc")
         for k in ("zenith", "mid", "horizon", "mieScale"):
             pano[k] = payload["sky"][k]
             if isinstance(proc, dict):
                 proc[k] = payload["sky"][k]
-        doc["clouds"].update(payload["clouds"])
-        doc["water"]["baseColor"] = payload["water"]["baseColor"]
-        doc["water"]["riverMix"] = payload["water"]["riverMix"]
-        doc["water"]["normalAmp"] = payload["water"]["normalAmp"]
-        doc["water"]["mist"]["density"] = payload["water"]["mistDensity"]
-        doc["water"]["mist"]["color"] = payload["water"]["mistColor"]
+        doc.setdefault("clouds", {}).update(payload["clouds"])
+        water = doc.setdefault("water", {})
+        water["baseColor"] = payload["water"]["baseColor"]
+        water["riverMix"] = payload["water"]["riverMix"]
+        water["normalAmp"] = payload["water"]["normalAmp"]
+        mist = water.setdefault("mist", {})
+        mist["density"] = payload["water"]["mistDensity"]
+        mist["color"] = payload["water"]["mistColor"]
         doc.setdefault("surfacePalette", {}).update(payload["surfacePalette"])
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=2)

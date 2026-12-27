@@ -350,11 +350,13 @@ function validateBranchDef(bRaw, pfx, curveIds, errors, enemyQuota) {
   validateV2RingList(bRaw.rings, `${pfx}.rings`, errors);
 }
 
+const BRANCH_ID_RE = /^[a-zA-Z0-9_-]+$/;
+
 function isValidBranchKey(id) {
   return (
     typeof id === 'string' &&
-    Boolean(id.trim()) &&
     id.length <= LEVEL_LIMITS.maxBranchIdLen &&
+    BRANCH_ID_RE.test(id) &&
     !DANGEROUS_BRANCH_KEYS.has(id)
   );
 }
@@ -384,6 +386,8 @@ function validateBranchSplitSegment(seg, pfx, curveIds, errors, enemyQuota) {
   }
   for (let gi = 0; gi < seg.gates.length; gi++)
     validateBranchGate(seg.gates[gi], `${pfx}.gates[${gi}]`, branchKeys, errors);
+  const coversU0 = seg.gates.some((g) => isObj(g) && isRange2(g.uRange) && g.uRange[0] <= 0 && g.uRange[1] >= 0);
+  if (!coversU0) errors.push(`${pfx}.gates:u0Coverage`);
   if (
     seg.defaultBranchId !== undefined &&
     (!isValidBranchKey(seg.defaultBranchId) ||
@@ -697,7 +701,13 @@ const isValidTeleportZ = (z) => isFin(z) && z >= TELEPORT_Z_MIN && z <= TELEPORT
 const isValidTeleportS = (s) => isFin(s) && s >= 0 && s <= TELEPORT_S_MAX;
 
 function validateTeleportPatch(p) {
-  const levelId = Number.isInteger(p.levelId) && p.levelId >= 1 ? p.levelId : null;
+  let levelId = null;
+  if (p.levelId !== undefined) {
+    if (!Number.isInteger(p.levelId) || p.levelId < 1 || p.levelId > 99) {
+      return { ok: false, value: null, error: 'invalid_level_id' };
+    }
+    levelId = p.levelId;
+  }
   if (p.s !== undefined) {
     if (!isValidTeleportS(p.s)) return { ok: false, value: null, error: 'invalid_teleport_s' };
     return { ok: true, value: { action: 'teleport', s: p.s, z: -p.s, levelId }, error: null };

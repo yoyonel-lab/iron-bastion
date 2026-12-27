@@ -1,5 +1,7 @@
 """3D corridor cage, v2 Bishop tube/fork/portal guides, BOSS_BACKDROP_CULL_Z plane, and ARENA_CLEAR_HALF_X guides."""
 
+import math
+
 import bpy
 
 from . import blender_compat, corridor_math
@@ -122,7 +124,13 @@ def build_corridor_guides(corridor=None, boss_arena=None, waterfall=None):
     """Build or refresh the 3D corridor cage, BOSS_BACKDROP_CULL_Z plane, and ARENA_CLEAR_HALF_X lanes."""
     corr = dict(DEFAULT_CORRIDOR)
     if isinstance(corridor, dict):
-        corr.update({k: float(v) for k, v in corridor.items() if isinstance(v, (int, float))})
+        corr.update(
+            {
+                k: corridor_math.finite_or(v, corr[k])
+                for k, v in corridor.items()
+                if k in corr and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            }
+        )
     ba = boss_arena if isinstance(boss_arena, dict) else {}
 
     bound_x = float(corr["boundX"])
@@ -131,8 +139,8 @@ def build_corridor_guides(corridor=None, boss_arena=None, waterfall=None):
     min_z = float(corr["minZ"])
     max_z = float(corr["maxZ"])
     plateau_y = float(corr.get("plateauY", 0.0))
-    cull_z = float(ba.get("backdropCullZ", -180.0))
-    clear_half_x = float(ba.get("clearHalfX", 42.0))
+    cull_z = corridor_math.finite_or(ba.get("backdropCullZ"), -180.0)
+    clear_half_x = corridor_math.finite_or(ba.get("clearHalfX"), 42.0)
 
     _clear_collection(GUIDE_COLLECTION_NAME)
     col = _get_or_create_collection(GUIDE_COLLECTION_NAME)
@@ -437,28 +445,21 @@ def build_corridor_v2_guides(corridor_spline, segments=None, boss_arena=None):
             )
 
     ba = boss_arena if isinstance(boss_arena, dict) else {}
-    raw_anchor = ba.get("anchorS")
-    anchor_s = min(
-        float(raw_anchor)
-        if isinstance(raw_anchor, (int, float)) and not isinstance(raw_anchor, bool) and raw_anchor > 0
-        else total_len,
-        total_len,
-    )
+    raw_anchor = corridor_math.finite_or(ba.get("anchorS"), 0.0)
+    anchor_s = min(raw_anchor if raw_anchor > 0.0 else total_len, total_len)
     raw_cull_s = ba.get("backdropCullS")
     raw_cull_z = ba.get("backdropCullZ")
-    if isinstance(raw_cull_s, (int, float)) and not isinstance(raw_cull_s, bool):
-        cull_dist = float(raw_cull_s)
-    elif isinstance(raw_cull_z, (int, float)) and not isinstance(raw_cull_z, bool):
+    if isinstance(raw_cull_s, (int, float)) and not isinstance(raw_cull_s, bool) and math.isfinite(raw_cull_s):
+        cull_dist = max(0.0, float(raw_cull_s))
+    elif (
+        isinstance(raw_cull_z, (int, float)) and not isinstance(raw_cull_z, bool) and math.isfinite(raw_cull_z)
+    ):
         cull_dist = abs(float(raw_cull_z))
     else:
         cull_dist = 180.0
     cull_s = max(0.0, anchor_s - cull_dist)
-    raw_clear = ba.get("clearHalfX")
-    clear_hw = (
-        float(raw_clear)
-        if isinstance(raw_clear, (int, float)) and not isinstance(raw_clear, bool) and raw_clear > 0
-        else 42.0
-    )
+    raw_clear = corridor_math.finite_or(ba.get("clearHalfX"), 0.0)
+    clear_hw = raw_clear if raw_clear > 0.0 else 42.0
 
     anchor_fr = corridor_math.evaluate_corridor_spline(compiled, anchor_s)
     created.append(

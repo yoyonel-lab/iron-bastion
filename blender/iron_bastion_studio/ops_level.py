@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import secrets
 import stat
 import time
 from pathlib import Path
@@ -20,6 +21,8 @@ RAIL_COL = "IB_Level_Rail"
 SEGMENTS_COL = "IB_Level_Segments"
 CORRIDOR_SPLINE_OBJ = "IB_Corridor_Spline"
 LEVEL_FILENAME_RE = re.compile(r"^(?:sector_\d{2}|index)\.json\Z")
+BRANCH_ID_RE = re.compile(r"^[a-zA-Z0-9_-]+\Z")
+MAX_CORRIDOR_SPLINE_POINTS = 64
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 PROP_KIND_TO_ASSET = {
@@ -137,11 +140,37 @@ def _read_confined_json(levels_dir, filename):
 
 def _write_confined_json(levels_dir, filename, payload):
     target = resolve_confined_level_path(levels_dir, filename)
+    if os.path.lexists(target):
+        st = os.lstat(target)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular level file: {filename}")
     data = json.dumps(payload, indent=2) + "\n"
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_NOFOLLOW, 0o644)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(data)
+    tmp_path = f"{target}.tmp-{os.getpid()}-{secrets.token_hex(6)}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW, 0o644)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            fd = None
+            raise ValueError(f"Refusing non-regular temp level file: {filename}")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = None
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     return Path(target)
+
+
+def _is_finite_num(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _clamp(value, lo, hi):
@@ -152,7 +181,7 @@ def _clamp_point_attrs(attrs):
     roll_deg = _clamp(attrs.get("rollDeg", 0.0), -60.0, 60.0)
     half_width = _clamp(attrs.get("halfWidth", 26.0), 8.0, 80.0)
     min_y = _clamp(attrs.get("minY", 2.2), 0.5, 40.0)
-    max_y = _clamp(attrs.get("maxY", 20.5), min_y + 2.1, 80.0)
+    max_y = _clamp(attrs.get("maxY", 20.5), min_y + 2.01, 80.0)
     speed_mul = _clamp(attrs.get("speedMul", 1.0), 0.4, 2.0)
     return {
         "rollDeg": round(roll_deg, 4),
@@ -186,7 +215,12 @@ def _is_safe_branch_id(branch_id):
         and bool(branch_id.strip())
         and len(branch_id) <= 64
         and branch_id not in corridor_math.DANGEROUS_BRANCH_KEYS
+        and bool(BRANCH_ID_RE.match(branch_id))
     )
+
+
+def _gates_cover_u0(gates):
+    return any(g["uRange"][0] <= 0.0 <= g["uRange"][1] for g in gates)
 
 
 def _get_corridor_spline_obj():
@@ -320,14 +354,29 @@ def _sanitize_branch_split_segment(seg, start_s, total_len):
         if not _is_safe_branch_id(b_id) or b_id not in branches:
             continue
         ur = g.get("uRange")
-        if not isinstance(ur, (list, tuple)) or len(ur) != 2 or float(ur[0]) >= float(ur[1]):
+        if not isinstance(ur, (list, tuple)) or len(ur) != 2:
             continue
-        entry = {"branchId": b_id, "uRange": [float(ur[0]), float(ur[1])]}
-        if isinstance(g.get("vRange"), (list, tuple)) and len(g["vRange"]) == 2:
-            entry["vRange"] = [float(g["vRange"][0]), float(g["vRange"][1])]
+        if not _is_finite_num(ur[0]) or not _is_finite_num(ur[1]):
+            continue
+        u0, u1 = float(ur[0]), float(ur[1])
+        if u0 >= u1:
+            continue
+        entry = {"branchId": b_id, "uRange": [u0, u1]}
+        vr = g.get("vRange")
+        if (
+            isinstance(vr, (list, tuple))
+            and len(vr) == 2
+            and _is_finite_num(vr[0])
+            and _is_finite_num(vr[1])
+        ):
+            v0, v1 = float(vr[0]), float(vr[1])
+            if v0 < v1:
+                entry["vRange"] = [v0, v1]
         if g.get("label"):
             entry["label"] = str(g["label"])[:256]
         gates.append(entry)
+    if len(gates) >= 2 and not _gates_cover_u0(gates):
+        raise ValueError("branch_split gates must cover u=0")
     default_bid = seg.get("defaultBranchId")
     if not _is_safe_branch_id(default_bid) or default_bid not in branches:
         default_bid = gates[0]["branchId"] if gates else next(iter(branches.keys()), "")
@@ -399,7 +448,7 @@ def _sync_v2_point_props(scene, point_index=None):
     if not cs or not cs["points"]:
         return
     idx = int(getattr(scene, "ib_v2_point_index", 0) if point_index is None else point_index)
-    idx = max(0, min(len(cs["points"]) - 1, idx))
+    idx = max(0, min(MAX_CORRIDOR_SPLINE_POINTS - 1, len(cs["points"]) - 1, idx))
     pt = cs["points"][idx]
     _syncing_v2_point_props = True
     try:
@@ -723,7 +772,7 @@ def _load_v2_into_scene(context, level_doc, repo_root, props_col, rings_col, wav
     branch_deltas = _collect_branch_deltas(segments)
     _rebuild_segment_markers(compiled, segments)
 
-    for i, prop in enumerate(level_doc.get("scenery", {}).get("props", [])):
+    for i, prop in enumerate((level_doc.get("scenery") or {}).get("props", [])):
         _spawn_prop_object(props_col, repo_root, prop, i, compiled=compiled, branch_deltas=branch_deltas)
     for i, ring in enumerate(level_doc.get("rings", [])):
         _spawn_ring_object(rings_col, ring, i, repo_root=repo_root, compiled=compiled)
@@ -760,8 +809,50 @@ def _load_v2_into_scene(context, level_doc, repo_root, props_col, rings_col, wav
     )
 
 
+def _validate_level_doc_shape(level_doc):
+    if not isinstance(level_doc, dict):
+        raise ValueError("Level document must be a JSON object")
+    lid = level_doc.get("id", 1)
+    if isinstance(lid, bool) or not isinstance(lid, int):
+        raise ValueError("Level 'id' must be a finite integer")
+    if (
+        "scenery" in level_doc
+        and level_doc["scenery"] is not None
+        and not isinstance(level_doc["scenery"], dict)
+    ):
+        raise ValueError("Level 'scenery' must be an object")
+    if (
+        "bossArena" in level_doc
+        and level_doc["bossArena"] is not None
+        and not isinstance(level_doc["bossArena"], dict)
+    ):
+        raise ValueError("Level 'bossArena' must be an object")
+    sv = level_doc.get("schemaVersion", 1)
+    if not _is_finite_num(sv):
+        raise ValueError("Level 'schemaVersion' must be a finite number")
+    if int(sv) == 2:
+        cs = level_doc.get("corridorSpline")
+        if not isinstance(cs, dict):
+            raise ValueError("v2 level requires 'corridorSpline' object")
+        pts = cs.get("points")
+        if not isinstance(pts, list) or len(pts) < 2:
+            raise ValueError("v2 corridorSpline.points must be a list with >= 2 points")
+        for i, pt in enumerate(pts):
+            if not isinstance(pt, dict):
+                raise ValueError(f"v2 corridorSpline.points[{i}] must be an object")
+            for key in ("co", "handleLeft", "handleRight"):
+                vec = pt.get(key)
+                if (
+                    not isinstance(vec, (list, tuple))
+                    or len(vec) != 3
+                    or not all(_is_finite_num(v) for v in vec)
+                ):
+                    raise ValueError(f"v2 corridorSpline.points[{i}].{key} must be 3 finite numbers")
+
+
 def load_level_into_scene(context, level_doc, source_path=None):
     """Populate the Blender 3D scene from a Level Schema v1 or v2 dictionary."""
+    _validate_level_doc_shape(level_doc)
     scene = context.scene
     repo_root = resolve_repo_root(scene)
 
@@ -776,7 +867,7 @@ def load_level_into_scene(context, level_doc, source_path=None):
     scene.ib_level_name = str(level_doc.get("name", f"SECTOR {scene.ib_level_id:02d}"))
     scene.ib_level_biome = str(level_doc.get("biome", "ocean"))
     scene.ib_level_boss = str(level_doc.get("bossArchetype", "iron_bastion"))
-    scene.ib_level_cull_z = float(level_doc.get("bossArena", {}).get("backdropCullZ", -180.0))
+    scene.ib_level_cull_z = float((level_doc.get("bossArena") or {}).get("backdropCullZ", -180.0))
     if source_path:
         scene.ib_level_file = str(source_path)
 
@@ -787,7 +878,7 @@ def load_level_into_scene(context, level_doc, source_path=None):
         gizmos_corridor.build_corridor_guides(
             level_doc.get("corridor"), level_doc.get("bossArena"), level_doc.get("waterfall")
         )
-        for i, prop in enumerate(level_doc.get("scenery", {}).get("props", [])):
+        for i, prop in enumerate((level_doc.get("scenery") or {}).get("props", [])):
             _spawn_prop_object(props_col, repo_root, prop, i)
         for i, ring in enumerate(level_doc.get("rings", [])):
             _spawn_ring_object(rings_col, ring, i, repo_root=repo_root)
@@ -1821,7 +1912,11 @@ class IB_OT_LevelLoad(bpy.types.Operator):
         except (FileNotFoundError, ValueError) as exc:
             self.report({"ERROR"}, f"Cannot load level JSON ({fname}): {exc}")
             return {"CANCELLED"}
-        load_level_into_scene(context, doc, source_path=fpath)
+        try:
+            load_level_into_scene(context, doc, source_path=fpath)
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            self.report({"ERROR"}, f"Invalid level JSON ({fname}): {exc}")
+            return {"CANCELLED"}
         self.report({"INFO"}, scene.ib_level_status)
         return {"FINISHED"}
 
@@ -2012,6 +2107,10 @@ class IB_OT_LevelV2AddSplinePoint(bpy.types.Operator):
             self.report({"ERROR"}, "No IB_Corridor_Spline found in scene")
             return {"CANCELLED"}
         sp = obj.data.splines[0]
+        if len(sp.bezier_points) >= MAX_CORRIDOR_SPLINE_POINTS:
+            scene.ib_level_status = f"Spline point limit ({MAX_CORRIDOR_SPLINE_POINTS}) reached"
+            self.report({"WARNING"}, scene.ib_level_status)
+            return {"CANCELLED"}
         last_bp = sp.bezier_points[-1]
         last_co = blender_compat.blender_to_three(obj.matrix_world @ last_bp.co)
         last_hr = blender_compat.blender_to_three(obj.matrix_world @ last_bp.handle_right)
@@ -2161,7 +2260,12 @@ class IB_OT_LevelV2SplitSegment(bpy.types.Operator):
             self.report({"ERROR"}, "No IB_Corridor_Spline found in scene")
             return {"CANCELLED"}
         compiled = corridor_math.compile_corridor_spline(cs)
-        segments = _read_segments_from_scene(compiled["totalLength"])
+        try:
+            segments = _read_segments_from_scene(compiled["totalLength"])
+        except ValueError as exc:
+            scene.ib_level_status = f"Invalid segment: {exc}"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
         target_s = float(scene.ib_v2_seek_s if self.split_s < 0.0 else self.split_s)
         updated = []
         did_split = False
@@ -2299,7 +2403,12 @@ class IB_OT_LevelV2AddBranchSplit(bpy.types.Operator):
             },
         }
 
-        segments = _read_segments_from_scene(total_len)
+        try:
+            segments = _read_segments_from_scene(total_len)
+        except ValueError as exc:
+            scene.ib_level_status = f"Invalid segment: {exc}"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
         updated = []
         for seg in segments:
             seg_start = float(seg["startS"])
@@ -2348,7 +2457,12 @@ class IB_OT_LevelV2EditBranchDelta(bpy.types.Operator):
             self.report({"ERROR"}, "No IB_Corridor_Spline found in scene")
             return {"CANCELLED"}
         compiled = corridor_math.compile_corridor_spline(cs)
-        segments = _read_segments_from_scene(compiled["totalLength"])
+        try:
+            segments = _read_segments_from_scene(compiled["totalLength"])
+        except ValueError as exc:
+            scene.ib_level_status = f"Invalid segment: {exc}"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
         target_seg = None
         for seg in segments:
             if seg.get("kind") != "branch_split":
@@ -2406,7 +2520,12 @@ class IB_OT_LevelV2RefreshGuides(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         if str(getattr(scene, "ib_level_schema_version", "1")) == "2":
-            res = _refresh_v2_guides_from_scene(scene)
+            try:
+                res = _refresh_v2_guides_from_scene(scene)
+            except ValueError as exc:
+                scene.ib_level_status = f"Invalid v2 guides: {exc}"
+                self.report({"ERROR"}, scene.ib_level_status)
+                return {"CANCELLED"}
             if res is None:
                 self.report({"ERROR"}, "No IB_Corridor_Spline found in scene")
                 return {"CANCELLED"}
@@ -2428,10 +2547,15 @@ class IB_OT_LevelExportJson(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         ldir = _levels_dir(scene)
-        doc = serialize_scene_to_level_doc(context)
-        fname = f"sector_{int(doc['id']):02d}.json"
-        out_path = _write_confined_json(ldir, fname, doc)
-        _update_levels_index(ldir, doc)
+        try:
+            doc = serialize_scene_to_level_doc(context)
+            fname = f"sector_{int(doc['id']):02d}.json"
+            out_path = _write_confined_json(ldir, fname, doc)
+            _update_levels_index(ldir, doc)
+        except ValueError as exc:
+            scene.ib_level_status = f"Export error: {exc}"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
         scene["ib_level_meta_json"] = json.dumps(doc)
         scene.ib_level_file = str(out_path)
         extra = (
@@ -2458,7 +2582,12 @@ class IB_OT_LevelPushLive(bpy.types.Operator):
         if not client.is_connected():
             self.report({"WARNING"}, "Not connected to Studio Bridge")
             return {"CANCELLED"}
-        doc = serialize_scene_to_level_doc(context)
+        try:
+            doc = serialize_scene_to_level_doc(context)
+        except ValueError as exc:
+            context.scene.ib_level_status = f"Live Push error: {exc}"
+            self.report({"ERROR"}, context.scene.ib_level_status)
+            return {"CANCELLED"}
         msg_id = f"lvl-push-{int(time.time() * 1000)}"
         if self.patch_only and doc.get("schemaVersion") == 2:
             payload = {
@@ -2586,8 +2715,13 @@ class IB_OT_RegisterCustomProp(bpy.types.Operator):
         blend_path = blend_dir / f"{slug}.blend"
         from . import ops_assets
 
-        ops_assets.export_entity_glb(context, f"custom:{slug}", glb_path, include_materials=True)
-        bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), copy=True, compress=True)
+        try:
+            ops_assets.export_entity_glb(context, f"custom:{slug}", glb_path, include_materials=True)
+            bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), copy=True, compress=True)
+        except Exception as exc:
+            scene.ib_level_status = f"Custom prop export failed: {exc}"
+            self.report({"ERROR"}, scene.ib_level_status)
+            return {"CANCELLED"}
         for bak in (blend_path.with_suffix(".blend1"), blend_path.with_suffix(".blend2")):
             if bak.exists():
                 bak.unlink()

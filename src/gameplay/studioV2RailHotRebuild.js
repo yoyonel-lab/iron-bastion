@@ -51,9 +51,12 @@ function syncHotRebuildShip(kin, nextRail, s, rawPrevV) {
 
 /**
  * Rebuilds `state.v2Rail` in place after a live `level.patch` or `replace` without emitting
- * duplicate comms or re-triggering already-fired waves/rings, preserving `worldScrollZ` (`s`),
- * still-valid `activeBranchId`, and segment progression (unless `resetProgress` is set on seek).
- * Clears `state.v2Rail = null` when switching to a `schemaVersion: 1` level.
+ * duplicate comms, preserving `worldScrollZ` (`s`), still-valid `activeBranchId`, and unconditionally
+ * keeping `telegraphedSegments`, `reconvergedSegments`, `branchChoices`, and `bossApproachTriggered`
+ * (unless `resetProgress` is set on seek). Per-segment pacing (`waveFired`, `ringFired`, `segTimer`)
+ * is preserved when `activeSegmentId` is unchanged; re-segmenting the active segment intentionally
+ * resets per-segment wave/ring pacing. Clears `state.v2Rail = null` when switching to a
+ * `schemaVersion: 1` level.
  * @param {Record<string, any>} state
  * @param {Record<string, any>} kin
  * @param {Record<string, any> | null | undefined} lvlDef

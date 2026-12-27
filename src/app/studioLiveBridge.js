@@ -266,6 +266,7 @@ export function createStudioLiveBridge({
     lastMsgType: null,
     lastLevelApplyMs: null,
     lastLevelPatchApplyMs: null,
+    lastLevelTeleportApplyMs: null,
   };
 
   let ws = null;
@@ -469,6 +470,7 @@ export function createStudioLiveBridge({
     api?.getLoopRef?.()?.requestPausedRender?.();
     const applyMs = +(performance.now() - t0).toFixed(2);
     stats.lastLevelApplyMs = applyMs;
+    stats.lastLevelTeleportApplyMs = applyMs;
     send(
       STUDIO_MSG_TYPE.ACK,
       {

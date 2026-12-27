@@ -405,6 +405,61 @@ export function renderBuiltinLevelsModule({ levels, hashes }) {
   ].join('\n');
 }
 
+function assertTargetRegularOrMissing(filePath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(filePath);
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') return;
+    throw err;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error(`Refusing to overwrite non-regular or symlinked file: ${filePath}`);
+  }
+}
+
+function writeBufferFully(fd, buf) {
+  let written = 0;
+  while (written < buf.length) {
+    written += fs.writeSync(fd, buf, written, buf.length - written);
+  }
+}
+
+function cleanupTempWrite(fd, closed, tmp) {
+  if (!closed) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    fs.rmSync(tmp, { force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+function writeFileAtomicRegular(filePath, content) {
+  assertTargetRegularOrMissing(filePath);
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const flags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(tmp, flags, 0o644);
+  let closed = false;
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular temp file: ${tmp}`);
+    writeBufferFully(fd, Buffer.from(content, 'utf8'));
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    closed = true;
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    cleanupTempWrite(fd, closed, tmp);
+    throw err;
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const checkOnly = process.argv.includes('--check');
   const data = loadAndValidateStudioLevels();
@@ -431,7 +486,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`[compile_studio_levels] CHECK OK (${data.levels.length} levels, SHA-256 parity verified)`);
   } else {
     const content = renderBuiltinLevelsModule(data);
-    fs.writeFileSync(OUT_PATH, content, 'utf8');
+    writeFileAtomicRegular(OUT_PATH, content);
     const kb = (Buffer.byteLength(content, 'utf8') / 1024).toFixed(1);
     console.log(
       `[compile_studio_levels] WROTE src/core/levelsBuiltin.js (${data.levels.length} levels, ${kb} KB)`
