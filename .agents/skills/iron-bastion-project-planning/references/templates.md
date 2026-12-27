@@ -18,20 +18,21 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 
 ## Feuille de Route (Phases Séquentielles)
 
-| Phase | Issue | Périmètre | Dépendance | Taille | Statut |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| **Phase 1** | #<P1> | Instrumentation, baseline chiffrée & bilan exhaustif | — | `M` | `Backlog` |
-| **Phase 2** | #<P2> | Optimisations / implémentation cœur technique | #<P1> | `L` | `Backlog` |
-| **Phase 3** | #<P3> | Intégration UX / scénarios adaptatifs, ADR & Diátaxis | #<P2> | `M` | `Backlog` |
+| Phase       | Issue | Périmètre                                             | Dépendance | Taille | Statut    |
+| :---------- | :---- | :---------------------------------------------------- | :--------- | :----: | :-------- |
+| **Phase 1** | #<P1> | Instrumentation, baseline chiffrée & bilan exhaustif  | —          |  `M`   | `Backlog` |
+| **Phase 2** | #<P2> | Optimisations / implémentation cœur technique         | #<P1>      |  `L`   | `Backlog` |
+| **Phase 3** | #<P3> | Intégration UX / scénarios adaptatifs, ADR & Diátaxis | #<P2>      |  `M`   | `Backlog` |
 
 ### Checklist d'avancement Epic
+
 - [ ] **Phase 1 (#<P1>)** — <livrable clé mesurable>
 - [ ] **Phase 2 (#<P2>)** — <livrable clé mesurable>
 - [ ] **Phase 3 (#<P3>)** — <livrable clé mesurable>
 
 ---
 
-## Cadrage Prévisionnel — Estimation, Risques & ROI *(Hypothèses pré-Phase 1)*
+## Cadrage Prévisionnel — Estimation, Risques & ROI _(Hypothèses pré-Phase 1)_
 
 > [!TIP]
 > **Synthèse décisionnelle (à recalibrer après #<P1>)** : charge médiane **`~<M> jours`** (`<O> j` optimiste / `<P> j` pessimiste) · probabilité de réussite **`~<XX–YY> %`** · gain cible principal : **`<cible chiffrée + tradeoff clé>`**.
@@ -39,27 +40,27 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 <details>
 <summary><strong>Déplier l'analyse complète : Estimation PERT 3-points, Registre des Risques (RAID) & Enveloppe de Gains / Tradeoffs</strong></summary>
 
-### 1. Estimation 3-Points (PERT) *(DoD Iron Bastion complet inclus)*
+### 1. Estimation 3-Points (PERT) _(DoD Iron Bastion complet inclus)_
 
-| Phase | Optimiste (`O`) | Médian (`M`) | Pessimiste (`P`) | Facteur de variance principal |
-| :--- | :---: | :---: | :---: | :--- |
-| **Phase 1 (#<P1>)** | `... j` | `... j` | `... j` | ... |
-| **Phase 2 (#<P2>)** | `... j` | `... j` | `... j` | ... |
-| **Phase 3 (#<P3>)** | `... j` | `... j` | `... j` | ... |
-| **Total Epic `#<EPIC>`** | **`~... j`** | **`~... j`** | **`~... j`** | *(à confronter au réel à clôture)* |
+| Phase                    | Optimiste (`O`) | Médian (`M`) | Pessimiste (`P`) | Facteur de variance principal      |
+| :----------------------- | :-------------: | :----------: | :--------------: | :--------------------------------- |
+| **Phase 1 (#<P1>)**      |     `... j`     |   `... j`    |     `... j`      | ...                                |
+| **Phase 2 (#<P2>)**      |     `... j`     |   `... j`    |     `... j`      | ...                                |
+| **Phase 3 (#<P3>)**      |     `... j`     |   `... j`    |     `... j`      | ...                                |
+| **Total Epic `#<EPIC>`** |  **`~... j`**   | **`~... j`** |   **`~... j`**   | _(à confronter au réel à clôture)_ |
 
 ### 2. Registre des Risques & Parades (RAID)
 
-| # | Risque | Probabilité | Impact | Stratégie de mitigation |
-| :-: | :--- | :---: | :---: | :--- |
-| **R1** | ... | Haute / Moyenne / Basse | Bloquant / Élevé / Moyen | ... |
+|   #    | Risque |       Probabilité       |          Impact          | Stratégie de mitigation |
+| :----: | :----- | :---------------------: | :----------------------: | :---------------------- |
+| **R1** | ...    | Haute / Moyenne / Basse | Bloquant / Élevé / Moyen | ...                     |
 
-### 3. Enveloppe de Gains Espérés & Tradeoffs *(Projections pré-Phase 1)*
+### 3. Enveloppe de Gains Espérés & Tradeoffs _(Projections pré-Phase 1)_
 
-| Métrique | Dir. | Au pire *(plancher)* | Modéré *(cible)* | Au mieux *(optimal)* |
-| :--- | :---: | :--- | :--- | :--- |
-| `<Métrique 1>` | `↓` / `↑` | ... | **...** | ... |
-| **Tradeoff / Coût accepté** | — | ... | ... | ... |
+| Métrique                    |   Dir.    | Au pire _(plancher)_ | Modéré _(cible)_ | Au mieux _(optimal)_ |
+| :-------------------------- | :-------: | :------------------- | :--------------- | :------------------- |
+| `<Métrique 1>`              | `↓` / `↑` | ...                  | **...**          | ...                  |
+| **Tradeoff / Coût accepté** |     —     | ...                  | ...              | ...                  |
 
 </details>
 
@@ -72,6 +73,7 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 ---
 
 ## Critères de Sortie Globaux de l'Epic
+
 - [ ] Toutes les phases (#<P1>..#<PN>) livrées et fermées avec preuves empiriques Desktop (`1920×1080` Vulkan) + Mobile (`Redmi Note 13 Pro+ 5G`, Brave `120 Hz` ADB).
 - [ ] Gains prouvés A/B (`↑`/`↓` + verdict), `0 ULP` IBR2, diff tri-part (si `src/graphics/`), `task verify` + docs Diátaxis verts.
 ```
@@ -82,7 +84,7 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 
 ```markdown
 > **Epic parent** : #<EPIC>  
-> **Dépend de** : #<PREV> — Phase N-1 *(omettre sur Phase 1)*
+> **Dépend de** : #<PREV> — Phase N-1 _(omettre sur Phase 1)_
 
 ## Objectif (`<Axes>`)
 
@@ -95,7 +97,7 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 - [ ] ...
 - [ ] ...
 
-*(Si arbitrages d'architecture/UX : ajouter un tableau **Scénario | Gains | Coût / Tradeoffs | Impact IBR2**.)*
+_(Si arbitrages d'architecture/UX : ajouter un tableau **Scénario | Gains | Coût / Tradeoffs | Impact IBR2**.)_
 
 ---
 
@@ -113,12 +115,14 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 > Re-vérifier avec `gh project field-list <N> --owner yoyonel-lab --format json` si un champ a évolué.
 
 ### Project #1 — `Road to v1.0.0` (`PVT_kwDOEwM6NM4Bvj3V`)
+
 - **Status** (`PVTSSF_lADOEwM6NM4Bvj3VzhtjqeQ`) :
   - `Backlog`: `f75ad846` · `Ready`: `e18bf179` · `In progress`: `47fc9ee4` · `In review`: `aba860b9` · `Done`: `98236657`
 - **Size** (`PVTSSF_lADOEwM6NM4Bvj3Vzhtjqpk`) :
   - `XS`: `911790be` · `S`: `b277fb01` · `M`: `86db8eb3` · `L`: `853c8207` · `XL`: `2d0801e2`
 
 ### Project #2 — `Iron Bastion — Blender 5.3.0 Studio` (`PVT_kwDOEwM6NM4Bw6zS`)
+
 - **Status** (`PVTSSF_lADOEwM6NM4Bw6zSzhu1KnM`) :
   - `Todo`: `f75ad846` · `In Progress`: `47fc9ee4` · `Done`: `98236657`
 - **Phase** (`PVTSSF_lADOEwM6NM4Bw6zSzhu1KpA`) :
@@ -131,6 +135,12 @@ Référence chargée à la demande par [SKILL.md](../SKILL.md) lors de la rédac
 ---
 
 ## 4. Commandes `gh` Canoniques (Anti-Race, Sub-Issues Natives & Board)
+
+> **Garde-fous CLI `gh`** :
+>
+> - Toujours passer les corps Markdown via `--body-file - <<'EOF'` (**heredoc single-quoted** — jamais `<<EOF` non quoté) pour éviter l'expansion shell de `$HOME` (fuite de chemin absolu local) et des backticks.
+> - Pour éditer une Pull Request, préférer `gh api -X PATCH repos/yoyonel-lab/iron-bastion/pulls/<PR> -f title="..." -f body="$BODY"` à `gh pr edit` (cassé par la dépréciation GraphQL `repository.pullRequest.projectCards`).
+> - Après création/édition, vérifier `0` fuite de chemin local : `gh api repos/yoyonel-lab/iron-bastion/issues/<N> --jq '.body | test("/(home|Users)/|file:[/]{2}")'` → `false`.
 
 ```bash
 # 1. Résoudre {number, id, title} après création (obligatoire si créations parallèles)
