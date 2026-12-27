@@ -526,3 +526,97 @@ test('Part 2: Arwing hull + canopy bind SHARED_SHIP_EXPLO_LIGHT_UNIFORMS cleanly
   assert.equal(canopyCompiled, true);
   assert.equal(basicHasNoExplo, true);
 });
+
+test('Phase staggering: interval=2 alternates odd/even vs water pass; interval=1 defers face 5 only; forceFull never deferred', () => {
+  const renderer = createMockRenderer({ halfFloat: true });
+  const waterRefl = createWaterReflectionSystem({
+    renderer,
+    settings: { waterReflectionMode: 0, preset: 'MOBILE' },
+  });
+  const arwing = createArwingRig({});
+  arwing.shipRoot.position.set(0, 5, 0);
+  arwing.shipRoot.updateMatrixWorld(true);
+
+  const shipRefl = createShipReflectionSystem({
+    renderer,
+    waterReflections: waterRefl,
+    settings: { shipReflectionMode: 2 },
+  });
+  shipRefl.bindArwing(arwing);
+  const state = { level: 1, plateauY: 0, simTime: 0.1, fsm: { current: GAME_STATE.CORRIDOR_PLAY } };
+
+  // Frame 0: initial full 6-face capture is never deferred even when water rendered
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 6);
+  assert.equal(shipRefl.getStats().collisionDefers, 0);
+
+  // Frame 1 (water skipped): interval=2 skips naturally
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, deferForWaterPass: false, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 0);
+
+  // Frame 2 (water rendered): ship collides and defers once (does NOT increment framesSinceFace)
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 0);
+  assert.equal(shipRefl.getStats().collisionDefers, 1);
+
+  // Frame 3 (water skipped): ship renders face 0 on odd frame
+  shipRefl.update({ state, arwing, deferForWaterPass: false, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 1);
+  assert.equal(renderer.renderCalls[0].face, 0);
+
+  // Frame 4 (water rendered): natural skip; Frame 5 (water skipped): renders face 1
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 0);
+  shipRefl.update({ state, arwing, deferForWaterPass: false, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 1);
+  assert.equal(renderer.renderCalls[0].face, 1);
+  assert.equal(shipRefl.getStats().collisionDefers, 1);
+
+  // forceFull is never deferred
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, forceFull: true, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 6);
+  assert.equal(shipRefl.getStats().collisionDefers, 1);
+
+  // interval=1 with waterInterval=2 defers ONLY face 5 + PMREM mipgen (max 1-frame shift, zero starvation)
+  shipRefl.syncSettings({ shipReflectionMode: 3 });
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 6); // initial full after resize/mode change
+  for (let f = 0; f < 5; f++) {
+    renderer.renderCalls.length = 0;
+    shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+    assert.equal(renderer.renderCalls.length, 1);
+    assert.equal(renderer.renderCalls[0].face, f);
+  }
+  const defersBefore = shipRefl.getStats().collisionDefers;
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 0);
+  assert.equal(shipRefl.getStats().collisionDefers, defersBefore + 1);
+  // Zero starvation: even if water rendered again on the next frame, face 5 proceeds
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 2 });
+  assert.equal(renderer.renderCalls.length, 1);
+  assert.equal(renderer.renderCalls[0].face, 5);
+
+  // Regression (#282 Pass 1): when waterInterval === 1 (renders every frame), interval=2 ship
+  // cubemap MUST NOT defer (preserves exact 1-in-2 Hz cadence, zero spurious collisionDefers)
+  shipRefl.syncSettings({ shipReflectionMode: 2 });
+  renderer.renderCalls.length = 0;
+  shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 1 });
+  assert.equal(renderer.renderCalls.length, 6);
+  const defersAtFullWater = shipRefl.getStats().collisionDefers;
+  let renderedCount = 0;
+  for (let i = 0; i < 6; i++) {
+    renderer.renderCalls.length = 0;
+    shipRefl.update({ state, arwing, deferForWaterPass: true, waterInterval: 1 });
+    renderedCount += renderer.renderCalls.length;
+  }
+  assert.equal(renderedCount, 3, 'interval=2 must render exactly 3 faces across 6 frames when waterInterval=1');
+  assert.equal(shipRefl.getStats().collisionDefers, defersAtFullWater);
+
+  shipRefl.dispose();
+  waterRefl.dispose();
+});

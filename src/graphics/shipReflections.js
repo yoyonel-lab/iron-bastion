@@ -116,7 +116,7 @@ const estimateCubeVramKB = (size, hf) =>
  *   setDeferredCapture: (frames?: number) => void,
  *   getDebugMode: () => number,
  *   renderDebugOverlay: (rend?: any) => void,
- *   update: (args: { state: any, arwing?: any, forceFull?: boolean, matrixFrameId?: number }) => void,
+ *   update: (args: { state: any, arwing?: any, forceFull?: boolean, matrixFrameId?: number, deferForWaterPass?: boolean, waterInterval?: number }) => void,
  *   dispose: () => void,
  *   getStats: () => Record<string, any>,
  *   getRenderTargets: () => Array<{ name: string, rt: THREE.WebGLCubeRenderTarget, role: string }>,
@@ -136,6 +136,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
   let lastWaterY = 0;
   let frozenCaptured = false;
   let deferredCaptureFrames = 0;
+  let deferredForCollision = false;
   let effectiveHalfFloat = false;
   let activeMaxLod = 0;
   let debugMode = 0;
@@ -152,6 +153,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     halfFloat: false,
     faceIndex: 0,
     fullCaptures: 0,
+    collisionDefers: 0,
     lastDrawCalls: 0,
     lastTriangles: 0,
     lastPassMs: 0,
@@ -196,6 +198,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     nextFace = framesSinceFace = 0;
     needsFullCapture = true;
     frozenCaptured = false;
+    deferredForCollision = false;
     stats.halfFloat = wantHalf;
     stats.vramKB = estimateCubeVramKB(activeSpec.size, wantHalf);
   }
@@ -280,7 +283,12 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     stats.lastDrawCalls = stats.lastTriangles = stats.lastPassMs = 0;
   }
 
-  function decideCaptureMode(state, altitudeFrame, forceFull) {
+  function shouldDeferForWater(wantFull, simFrozen, deferForWaterPass, waterInterval) {
+    if (wantFull || simFrozen || !deferForWaterPass || deferredForCollision || waterInterval < 2) return false;
+    return activeSpec.interval >= 2 || (activeSpec.interval === 1 && nextFace === 5);
+  }
+
+  function decideCaptureMode(state, altitudeFrame, forceFull, deferForWaterPass = false, waterInterval = 0) {
     const level = state?.level || 1;
     const waterY = resolveRenderFloorY(altitudeFrame || state);
     if (level !== lastLevel || (Number.isFinite(lastWaterY) && Math.abs(waterY - lastWaterY) > 6.0)) {
@@ -294,6 +302,11 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     if (!wantFull && simFrozen && frozenCaptured) return { skip: true, wantFull: false, waterY, simFrozen };
     if (!wantFull && activeSpec.interval > 1 && framesSinceFace + 1 < activeSpec.interval) {
       framesSinceFace++;
+      return { skip: true, wantFull: false, waterY, simFrozen };
+    }
+    if (shouldDeferForWater(wantFull, simFrozen, deferForWaterPass, waterInterval)) {
+      deferredForCollision = true;
+      stats.collisionDefers++;
       return { skip: true, wantFull: false, waterY, simFrozen };
     }
     framesSinceFace = 0;
@@ -311,7 +324,15 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
   }
 
   function update(args) {
-    const { state, altitudeFrame = null, arwing = null, forceFull = false, matrixFrameId = 0 } = args;
+    const {
+      state,
+      altitudeFrame = null,
+      arwing = null,
+      forceFull = false,
+      matrixFrameId = 0,
+      deferForWaterPass = false,
+      waterInterval = 0,
+    } = args;
     const targetArwing = arwing || boundArwing;
     if (!activeSpec.enabled || !cubeRT || !waterReflections?.prepareExternalProxyScene || !targetArwing)
       return resetIdleStats(false);
@@ -324,7 +345,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       return syncDebugWorldCube(targetArwing);
     }
     if (forceFull) deferredCaptureFrames = 0;
-    const plan = decideCaptureMode(state, altitudeFrame, forceFull);
+    const plan = decideCaptureMode(state, altitudeFrame, forceFull, deferForWaterPass, waterInterval);
     if (plan.skip) {
       resetIdleStats(rtInitialized);
       return syncDebugWorldCube(targetArwing);
@@ -344,6 +365,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       renderFaces(proxyHandle, 0, 6, true);
       finalizeTarget();
       needsFullCapture = false;
+      deferredForCollision = false;
       if (plan.simFrozen) frozenCaptured = true;
       nextFace = 0;
       stats.fullCaptures++;
@@ -353,6 +375,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     } else {
       const face = nextFace;
       renderFaces(proxyHandle, face, 1, face === 5);
+      deferredForCollision = false;
       nextFace = (face + 1) % 6;
       stats.faceIndex = face;
       stats.lastDrawCalls = proxyHandle.drawCalls;

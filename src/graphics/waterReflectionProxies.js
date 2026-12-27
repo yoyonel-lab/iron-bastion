@@ -72,8 +72,16 @@ export const makeProxyMesh = (g, m) =>
  * @param {number} n - Maximum instance capacity.
  * @returns {THREE.InstancedMesh} Configured instanced proxy mesh.
  */
-export const makeProxyInst = (g, m, n) =>
-  Object.assign(new THREE.InstancedMesh(g, m, n), { count: 0, visible: false, frustumCulled: false });
+export const makeProxyInst = (g, m, n) => {
+  const inst = Object.assign(new THREE.InstancedMesh(g, m, n), {
+    count: 0,
+    visible: false,
+    frustumCulled: false,
+    matrixAutoUpdate: false,
+  });
+  inst.updateMatrixWorld(true);
+  return inst;
+};
 
 function extractMaterialLinearRgb(mat, fallbackHex) {
   _tmpColor.setHex(fallbackHex);
