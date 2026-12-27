@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.49.1] - 2026-12-27
+
+### Refactoring
+
+- **taskfile**: modularize God Object into 9 domains, 0 inlines & 100% CI doc parity (#274) (#278) (`0710028`)
 ## [0.49.0] - 2026-12-27
 
 ### Features
