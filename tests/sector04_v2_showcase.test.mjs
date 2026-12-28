@@ -422,11 +422,12 @@ test('MIN-4: gameplayWiring rejects unavailable S5+ level load instead of swallo
     settingsStore: { subscribe() {} },
     uiShell: { syncStartScreen: () => syncedCount++ },
   };
+  let outboxHooks = null;
   wireGameplayAndInputs(
     b,
     { uiShell: b.uiShell, endScreen: {}, sectorBanner: {}, photoOverlay: {}, dbg: { refs: {} } },
     {
-      createOutboxConsumer: () => ({ flush() {}, flushSilentBgm() {} }),
+      createOutboxConsumer: (cfg) => ((outboxHooks = cfg), { flush() {}, flushSilentBgm() {} }),
       createProfilerProvider: () => ({}),
       createPhotoController: () => ({ exitPhotoMode() {}, stepKeyboardOrbit() {} }),
       createTouchControls: () => ({ isEnabled: () => false, setGamepadOverride() {} }),
@@ -450,7 +451,29 @@ test('MIN-4: gameplayWiring rejects unavailable S5+ level load instead of swallo
       warnings.some((w) => w.includes('level load:')),
       'rejected S5+ load must warn via appController'
     );
+    // Cover req < 4 sync start, req === 4 lazy S4 start, hash-derived req, and S5+ successful load
+    await bus.dispatch(CMD.MISSION_START, { startLevel: 1 });
+    assert.equal(started.length, 1);
+    await bus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    assert.equal(started.length, 2);
+    const s5Def = { ...buildV2RailDemoLevel(), id: 5, key: 's5', name: 'SECTOR 05 // TEST' };
+    globalThis.fetch = async (url) =>
+      String(url).includes('index.json')
+        ? { ok: true, json: async () => ({ levels: [{ id: 5, file: 'sector_05.json' }] }) }
+        : { ok: true, json: async () => s5Def };
+    globalThis.window.location.hash = '#level5';
+    await bus.dispatch(CMD.MISSION_START, {});
+    assert.equal(started.length, 3);
+    globalThis.window.location.hash = '';
+    await bus.dispatch(CMD.MISSION_START, {});
+    assert.equal(started.length, 4);
+    b.refs._v2FbF = 2;
+    b.refs._v2FbNextAt = Date.now() + 9999;
+    outboxHooks?.onMissionStart?.();
+    assert.equal(b.refs._v2FbF, 0);
+    assert.equal(b.refs._v2FbNextAt, 0);
   } finally {
+    globalThis.window.location.hash = '';
     globalThis.fetch = origFetch;
     console.warn = origWarn;
     resetBuiltinLevels();
