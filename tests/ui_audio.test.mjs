@@ -313,7 +313,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     getCinematicPass: () => ({
       uniforms: { uGrainIntensity: { value: 0.048 }, uChromaticAberration: { value: 0.0012 } },
     }),
-    gpuTimesMs: { scene: 1.2, bloom: 0.4, grade: 0.3 },
+    gpuTimesMs: { offscreen: 0.6, scene: 1.2, bloom: 0.4, grade: 0.3 },
     buildComposer() {},
     resizeRenderer() {},
   };
@@ -491,6 +491,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSimCpuMs: 0.5,
     lastPrepCpuMs: 0.2,
     lastSubCpuMs: 1.5,
+    lastWorkCpuMs: 2.6,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'SINGLE');
   assert.equal(document.getElementById('boss-bar').style.transform, 'scaleX(0.200)');
@@ -498,6 +499,10 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('boost-bar').style.transform, 'scaleX(0.800)');
   assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
   assert.equal(document.getElementById('prof-fsm').textContent, 'CORRIDOR_PLAY');
+  assert.equal(document.getElementById('prof-cpu-work').textContent, '2.60 ms (Σ 2.20)');
+  assert.equal(document.getElementById('prof-gpu-off').textContent, '0.60 ms');
+  assert.equal(document.getElementById('prof-gpu-tot').textContent, '2.50 ms (15%)');
+  assert.equal(document.getElementById('prof-headroom').textContent, '+14.2ms · ~400fps GPU');
   assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
   assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');
   assert.equal(document.getElementById('prof-sh-frame').textContent, '0 DC / 0t / 0 obj');

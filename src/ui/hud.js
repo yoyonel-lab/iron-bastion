@@ -35,7 +35,7 @@ const VAL_SEV_CLASSES = ['is-warn', 'is-crit'];
 const AIRFRAME_NOMINAL_STATUS = Object.freeze({ text: 'NOMINAL', sev: 'af-ok', nominal: true });
 const parseProfPairs = (s) => s.split(' ').map((p) => p.split(':'));
 const PROF_BASE_FIELDS = parseProfPairs(
-  'prof-res:res prof-draw:draw prof-mem:mem prof-vram:vram prof-arena:arena prof-fsm:fsm prof-cpu-sim:cpuSim prof-cpu-prep:cpuPrep prof-cpu-sub:cpuSub prof-gpu-scene:gpuScene prof-gpu-bloom:gpuBloom prof-gpu-grade:gpuGrade prof-w-refl:wRefl prof-w-pen:wPen'
+  'prof-res:res prof-draw:draw prof-mem:mem prof-vram:vram prof-arena:arena prof-fsm:fsm prof-cpu-sim:cpuSim prof-cpu-prep:cpuPrep prof-cpu-sub:cpuSub prof-cpu-work:cpuWork prof-gpu-off:gpuOff prof-gpu-scene:gpuScene prof-gpu-bloom:gpuBloom prof-gpu-grade:gpuGrade prof-gpu-tot:gpuTot prof-headroom:headroom prof-w-refl:wRefl prof-w-pen:wPen'
 );
 const PROF_SH_FIELDS = parseProfPairs(
   'prof-sh-frame:shFrame prof-sh-bake:shBake prof-sh-cfg:shCfg prof-sh-vram:shVram'
