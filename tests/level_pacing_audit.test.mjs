@@ -34,6 +34,156 @@ test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for
   assert.ok(Math.abs(wf.cruise - 20.4) < 0.05);
   assert.ok(Math.abs(wf.brake - 43.05) < 0.05);
   assert.ok(Math.abs(wf.spreadSec - 28.68) < 0.05);
+
+  // v1 S1..S3 must NOT gain v2-only fields
+  for (const id of [1, 2, 3]) {
+    assert.equal(Object.hasOwn(byId.get(id), 'routes'), false);
+    assert.equal(Object.hasOwn(byId.get(id), 'enemiesPerSecRange'), false);
+    assert.equal(Object.hasOwn(byId.get(id), 'boostEnemiesPerSecRange'), false);
+  }
+});
+
+function makeSyntheticV2PacingFixture() {
+  return {
+    schemaVersion: 2,
+    id: 94,
+    name: 'Synthetic V2 Multi-Fork',
+    biome: 'canyon',
+    bossArchetype: 'canyon_goliath',
+    corridorSpline: {
+      lutStepsPerSeg: 32,
+      frameMode: 'bishop_parallel_transport',
+      points: [
+        { co: [0, 10, 0], handleLeft: [0, 10, 80], handleRight: [0, 10, -80], halfWidth: 26, speedMul: 1 },
+        {
+          co: [90, 6, -900],
+          handleLeft: [45, 8, -700],
+          handleRight: [135, 4, -1100],
+          halfWidth: 24,
+          speedMul: 1.05,
+        },
+        {
+          co: [0, 8, -1800],
+          handleLeft: [0, 8, -1620],
+          handleRight: [0, 8, -1980],
+          halfWidth: 26,
+          speedMul: 1,
+        },
+      ],
+    },
+    segments: [
+      {
+        id: 'approach',
+        kind: 'corridor',
+        startS: 0,
+        endS: 400,
+        waves: [{ atS: 120, enemies: [{ kind: 'interceptor', u: 0, v: 8, ds: 120 }] }],
+        rings: [{ atS: 260, u: 0, v: 7, isUpgrade: false }],
+      },
+      {
+        id: 'fork_1',
+        kind: 'branch_split',
+        startS: 400,
+        reconvergeS: 900,
+        telegraphLeadS: 320,
+        defaultBranchId: 'high_ridge',
+        gates: [
+          { branchId: 'high_ridge', uRange: [-26, 0], label: 'RIDGE' },
+          { branchId: 'low_gorge', uRange: [0, 26], label: 'GORGE' },
+        ],
+        branches: {
+          high_ridge: {
+            splineDelta: [{ f: 0.5, du: -10, dv: 8 }],
+            waves: [{ atS: 540, enemies: [{ kind: 'gunship', u: -6, v: 9, ds: 120 }] }],
+            rings: [{ atS: 720, u: -6, v: 8, isUpgrade: true }],
+            speedMul: 1.0,
+          },
+          low_gorge: {
+            splineDelta: [{ f: 0.5, du: 12, dv: -4 }],
+            waves: [
+              {
+                atS: 540,
+                enemies: [
+                  { kind: 'crawler', u: 6, v: 4, ds: 110 },
+                  { kind: 'wasp', u: 8, v: 6, ds: 120 },
+                ],
+              },
+            ],
+            rings: [],
+            speedMul: 1.2,
+          },
+        },
+      },
+      {
+        id: 'fork_2',
+        kind: 'branch_split',
+        startS: 900,
+        reconvergeS: 1400,
+        telegraphLeadS: 320,
+        defaultBranchId: 'upper_skyway',
+        gates: [
+          { branchId: 'upper_skyway', uRange: [-26, 0], label: 'SKYWAY' },
+          { branchId: 'lower_trench', uRange: [0, 26], label: 'TRENCH' },
+        ],
+        branches: {
+          upper_skyway: {
+            splineDelta: [{ f: 0.5, du: -8, dv: 6 }],
+            waves: [{ atS: 1050, enemies: [{ kind: 'interceptor', u: -4, v: 10, ds: 120 }] }],
+            rings: [],
+            speedMul: 1.05,
+          },
+          lower_trench: {
+            splineDelta: [{ f: 0.5, du: 10, dv: -3 }],
+            waves: [{ atS: 1050, enemies: [{ kind: 'crawler', u: 4, v: 4, ds: 110 }] }],
+            rings: [{ atS: 1220, u: 4, v: 6, isUpgrade: false }],
+            speedMul: 1.15,
+          },
+        },
+      },
+    ],
+    bossArena: { anchorS: 1400, backdropCullS: 175, clearHalfX: 42, coreHp: 240 },
+    scenery: { props: [] },
+    bezierCurves: [],
+  };
+}
+
+test('analyzeLevelPacing reports v2 per-route/boost metrics and aligns default branch with gates[0]', () => {
+  const s4 = makeSyntheticV2PacingFixture();
+  const analyzed = analyzeLevelPacing(s4);
+  assert.equal(analyzed.schemaVersion, 2);
+  assert.ok(analyzed.activeSec > 0);
+  assert.ok(analyzed.diversity.branchCount >= 2);
+  assert.ok(analyzed.diversity.curvatureRadPerM > 0);
+  assert.equal(analyzed.routes.length, 4);
+  assert.ok(analyzed.enemiesPerSecRange, 'v2 must expose enemiesPerSecRange');
+  for (const r of analyzed.routes) {
+    assert.ok(r.enemies > 0 && r.activeSec > 0);
+    assert.equal(r.enemiesPerSec, Number((r.enemies / r.activeSec).toFixed(3)));
+    assert.ok(r.boostActiveSec > 0 && r.boostActiveSec < r.activeSec);
+    assert.equal(r.boostEnemiesPerSec, Number((r.enemies / r.boostActiveSec).toFixed(3)));
+  }
+  const routeRates = analyzed.routes.map((r) => r.enemiesPerSec);
+  const boostRates = analyzed.routes.map((r) => r.boostEnemiesPerSec);
+  assert.equal(analyzed.enemiesPerSecRange.min, Math.min(...routeRates));
+  assert.equal(analyzed.enemiesPerSecRange.max, Math.max(...routeRates));
+  assert.deepEqual(analyzed.boostEnemiesPerSecRange, {
+    min: Math.min(...boostRates),
+    max: Math.max(...boostRates),
+  });
+  const defaultRoute = analyzed.routes.find((r) => r.id === 'high_ridge->upper_skyway');
+  assert.ok(defaultRoute);
+  assert.equal(analyzed.enemiesPerSec, defaultRoute.enemiesPerSec);
+  assert.ok(analyzed.enemiesPerSec < analyzed.diversity.totalEnemies / analyzed.activeSec);
+
+  // Without defaultBranchId, audit must fall back to gates[0].branchId before Object.keys order
+  const mutated = structuredClone(s4);
+  const fork = mutated.segments.find((s) => s.kind === 'branch_split');
+  assert.ok(fork);
+  delete fork.defaultBranchId;
+  fork.branches = { low_gorge: fork.branches.low_gorge, high_ridge: fork.branches.high_ridge };
+  assert.equal(Object.keys(fork.branches)[0], 'low_gorge');
+  assert.equal(fork.gates[0].branchId, 'high_ridge');
+  assert.equal(analyzeLevelPacing(mutated).enemiesPerSec, analyzed.enemiesPerSec);
 });
 
 test('simulatePhase1Profile and analyzeLevelPacing handle empty waves and stay 100% deterministic', () => {
