@@ -517,7 +517,8 @@ function findComparePair(argv) {
   if (!Number.isFinite(regressionPct) || regressionPct < 0) {
     throw new Error(`Invalid --regression-pct value: ${argv[regIdx + 1]} (expected finite number >= 0)`);
   }
-  return { basePath, candPath, regressionPct };
+  const failOnRegression = argv.includes('--fail-on-regression');
+  return { basePath, candPath, regressionPct, failOnRegression };
 }
 
 async function main() {
@@ -533,6 +534,8 @@ async function main() {
     if (rows.length === 0) {
       console.error('[DESKTOP] --compare found 0 overlapping (preset, stageId) rows.');
       process.exitCode = 1;
+    } else if (comparePair.failOnRegression && rows.some((r) => r.verdict === 'Régression (-)')) {
+      process.exitCode = 2;
     }
     return;
   }

@@ -34,9 +34,14 @@ case "${MODE}" in
   desktop)
     MATRIX_OUT="${MATRIX_OUT:-/tmp/iron-bastion-desktop-v1-latest}"
     DESKTOP_ARGS=()
-    if [[ "${UNCAPPED}" == "1" ]]; then
-      DESKTOP_ARGS+=(--uncapped)
-    fi
+    case "${UNCAPPED}" in
+      1 | true | yes) DESKTOP_ARGS+=(--uncapped) ;;
+      0 | false | '') ;;
+      *)
+        echo "ERREUR: UNCAPPED invalide '${UNCAPPED}' (attendu: 0|1|true|false)" >&2
+        exit 2
+        ;;
+    esac
     node "${ROOT_DIR}/scripts/perf_desktop_matrix.mjs" \
       --stage-ms "${STAGE_MS}" \
       --out-dir "${MATRIX_OUT}" \

@@ -147,9 +147,9 @@ CLI_ARGS="--write-baseline" task audit:topology
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop
 
-# Mode VSync-independent (uncapped) + comparateur A/B (seuil ±3 % / bruit 0.15 ms)
+# Mode VSync-independent (uncapped) + comparateur A/B (seuil ±3 % / bruit 0.15 ms ; `--fail-on-regression` exit 2 ; fallback legacy avg si baseline pré-Option C)
 UNCAPPED=1 task perf:matrix:desktop
-task perf:matrix:desktop -- --compare /tmp/base/profile.v1.json /tmp/cand/profile.v1.json
+task perf:matrix:desktop -- --compare /tmp/base/profile.v1.json /tmp/cand/profile.v1.json --fail-on-regression
 
 # Sonde Global Illumination curviligne uGiSliceLut (Off/1B/2B, SSIM/FLIP/ΔE, Debug, Inspecteur F7, anti-leak)
 task probe:gi

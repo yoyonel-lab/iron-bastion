@@ -30,7 +30,7 @@ const TABLET_MIN_SCREEN_PX = 600;
 const INPUT_MODES = ['touch', 'keyboard', 'gamepad'];
 const num = (/** @type {any} */ v, fb = 0) => Number(v) || fb;
 const tStr = (/** @type {any} */ v, /** @type {number} */ n) =>
-  String(v || '')
+  (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
     .slice(0, n);
@@ -59,10 +59,10 @@ export function shouldEnableTelemetry({
   nav = globalThis.navigator,
   urlParams = null,
 } = {}) {
-  if (settings?.telemetry === false || urlParams?.get?.('noTelemetry') === '1') return false;
-  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal'))
-    return false;
-  const forced = urlParams?.get?.('telemetry') === '1';
+  const q = (k) => urlParams?.get?.(k);
+  if (settings?.telemetry === false || q('noTelemetry') === '1') return false;
+  if (q('capture') === '1' || q('replay') || q('reveal')) return false;
+  const forced = q('telemetry') === '1';
   if (nav?.webdriver && !forced) return false;
   return (
     forced ||
@@ -85,20 +85,22 @@ function readWebGlProfile(renderer) {
   };
   if (!gl) return p;
   try {
-    const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
+    const ext = (n) => gl.getExtension?.(n);
+    const gp = (k) => gl.getParameter?.(k);
+    const dbg = ext('WEBGL_debug_renderer_info');
     if (dbg) {
-      p.gpuVendor = tStr(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL), 80);
-      p.gpuRenderer = tStr(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL), 120);
+      p.gpuVendor = tStr(gp(dbg.UNMASKED_VENDOR_WEBGL), 80);
+      p.gpuRenderer = tStr(gp(dbg.UNMASKED_RENDERER_WEBGL), 120);
     }
-    p.gpuRenderer ||= tStr(gl.getParameter(gl.RENDERER), 120);
-    p.gpuVendor ||= tStr(gl.getParameter(gl.VENDOR), 80);
-    p.hasGpuTimer = Boolean(gl.getExtension?.('EXT_disjoint_timer_query_webgl2'));
-    p.hasParallelCompile = Boolean(gl.getExtension?.('KHR_parallel_shader_compile'));
-    p.maxTextureSize = num(gl.getParameter?.(gl.MAX_TEXTURE_SIZE));
-    p.glMaxSamples = num(gl.getParameter?.(gl.MAX_SAMPLES));
-    const aniso = gl.getExtension?.('EXT_texture_filter_anisotropic');
-    if (aniso) p.glAnisoMax = num(gl.getParameter?.(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
-    p.glFloatRt = Boolean(gl.getExtension?.('EXT_color_buffer_float'));
+    p.gpuRenderer ||= tStr(gp(gl.RENDERER), 120);
+    p.gpuVendor ||= tStr(gp(gl.VENDOR), 80);
+    p.hasGpuTimer = Boolean(ext('EXT_disjoint_timer_query_webgl2'));
+    p.hasParallelCompile = Boolean(ext('KHR_parallel_shader_compile'));
+    p.maxTextureSize = num(gp(gl.MAX_TEXTURE_SIZE));
+    p.glMaxSamples = num(gp(gl.MAX_SAMPLES));
+    const aniso = ext('EXT_texture_filter_anisotropic');
+    if (aniso) p.glAnisoMax = num(gp(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    p.glFloatRt = Boolean(ext('EXT_color_buffer_float'));
   } catch {}
   return p;
 }
@@ -398,7 +400,11 @@ export function createSessionTelemetry(cfg = {}) {
     const usePlay = playAcc.getFrames() > 0;
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
     if (boot && st.firstPlayClickMs !== null) boot.firstPlayClickMs = st.firstPlayClickMs;
-    const [ver, aud] = [getVersionInfo?.() || null, sound?.getStats?.()];
+    const ver = getVersionInfo?.() || null;
+    const aud = sound?.getStats?.();
+    const ta = state?.fsm?.ledger
+      ? auditTransitionLedger(state.fsm.ledger, { endState: state.fsm.current, endLevel: state.level || 1 })
+      : null;
     return {
       v: 1,
       sessionId,
@@ -435,36 +441,28 @@ export function createSessionTelemetry(cfg = {}) {
       },
       boot,
       perf: { scope: usePlay ? 'gameplay' : 'attract', ...(usePlay ? playAcc.summarize() : menuAcc.summarize()) },
-      session: (() => {
-        const ta = state?.fsm?.ledger
-          ? auditTransitionLedger(state.fsm.ledger, {
-              endState: state.fsm.current,
-              endLevel: state.level || 1,
-            })
-          : null;
-        return {
-          pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
-          playingSec: Math.round(st.playingSec * 10) / 10,
-          runsStarted: st.runsStarted,
-          retries: st.retries,
-          maxLevel: st.maxLevel,
-          maxPhase: st.maxPhase,
-          maxFsmState: tStr(st.maxFsmState, 24),
-          bestScore: st.bestScore,
-          lastScore: st.lastScore,
-          lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
-          inputs: INPUT_MODES.filter((k) => st[k]),
-          photoOpened: st.photoOpened,
-          settingsOpened: st.settingsOpened,
-          enemiesKilled: st.kills,
-          bossesDefeated: st.bosses,
-          deaths: st.deaths,
-          transitionMasks: tStr(ta?.masksHex, 16),
-          transitionAnomalies: ta?.anomalyCount || 0,
-          skippedTransitions: ta?.skippedCount || 0,
-          lastTransitionAnomaly: tStr(ta?.anomalies?.[0]?.code, 32),
-        };
-      })(),
+      session: {
+        pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
+        playingSec: Math.round(st.playingSec * 10) / 10,
+        runsStarted: st.runsStarted,
+        retries: st.retries,
+        maxLevel: st.maxLevel,
+        maxPhase: st.maxPhase,
+        maxFsmState: tStr(st.maxFsmState, 24),
+        bestScore: st.bestScore,
+        lastScore: st.lastScore,
+        lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
+        inputs: INPUT_MODES.filter((k) => st[k]),
+        photoOpened: st.photoOpened,
+        settingsOpened: st.settingsOpened,
+        enemiesKilled: st.kills,
+        bossesDefeated: st.bosses,
+        deaths: st.deaths,
+        transitionMasks: tStr(ta?.masksHex, 16),
+        transitionAnomalies: ta?.anomalyCount || 0,
+        skippedTransitions: ta?.skippedCount || 0,
+        lastTransitionAnomaly: tStr(ta?.anomalies?.[0]?.code, 32),
+      },
       audio: aud
         ? {
             state: tStr(aud.state, 24),
@@ -488,11 +486,12 @@ export function createSessionTelemetry(cfg = {}) {
     return ok;
   }
 
+  const flushNow = (r) => flush(r, { force: true });
   const noteErr = (/** @type {any} */ msg) => (st.jsErrors++, (st.lastError ||= tStr(msg, MAX_ERROR_MSG_LEN)));
   /** @type {Array<[any, string, (ev?: any) => any, AddEventListenerOptions?]>} */
   const handlers = [
-    [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flush('hidden', { force: true })],
-    [win, 'pagehide', () => flush('pagehide', { force: true })],
+    [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flushNow('hidden')],
+    [win, 'pagehide', () => flushNow('pagehide')],
     [
       win,
       'keydown',
@@ -504,7 +503,7 @@ export function createSessionTelemetry(cfg = {}) {
     [
       renderer?.domElement,
       'webglcontextlost',
-      () => (st.webglContextLost++, (st.lastError ||= 'webglcontextlost'), flush('webgl_lost', { force: true })),
+      () => (st.webglContextLost++, (st.lastError ||= 'webglcontextlost'), flushNow('webgl_lost')),
     ],
   ];
   if (allowedByEnv) for (const [t, ev, fn, opts] of handlers) t?.addEventListener?.(ev, fn, opts);

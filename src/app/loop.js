@@ -496,6 +496,7 @@ export function createGameLoop(cfg) {
     pushFrameMs(FIXED_DT * n * MS_PER_SEC);
     if (shouldRender)
       renderFrame(1.0, liveShaderTime, state.simTime * MS_PER_SEC, FIXED_DT * n, FIXED_DT * n * MS_PER_SEC, true);
+    loopStats.lastWorkCpuMs = performance.now() - simStart;
   }
 
   function isAnimatedNonCombatState() {

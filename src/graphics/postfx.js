@@ -318,7 +318,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   const beginQ = () => {
-    if (activeTimerQ || isContextLost() || !timerExt || !isProfilerOpen()) return null;
+    if (activeTimerQ || pendingGpuQueries.length >= 48 || isContextLost() || !timerExt || !isProfilerOpen())
+      return null;
     const q = gl.createQuery();
     if (!q) return null;
     gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);

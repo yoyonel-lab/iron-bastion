@@ -495,4 +495,69 @@ test('Option C desktop telemetry: computeStageHeadroom, enriched flatRows/summar
   const offRow = zeroBase.rows.find((r) => r.metric === 'gpuOffscreenP50Ms');
   assert.equal(offRow.deltaPct, null);
   assert.equal(offRow.verdict, 'Régression (-)');
+
+  // F1: legacy pre-PR baseline falls back to avg CPU/GPU metrics with explicit warning
+  const legacyBase = {
+    runId: 'legacy-main',
+    scenario: { uncapped: false },
+    flatRows: [
+      {
+        preset: 'HIGH',
+        stageId: '1_sector1_corridor',
+        cpuSimAvgMs: 1.0,
+        cpuPrepAvgMs: 2.0,
+        cpuSubAvgMs: 2.0,
+        gpuSceneAvgMs: 9.0,
+        gpuBloomAvgMs: 1.0,
+        gpuGradeAvgMs: 1.0,
+        fpsAvg: 60.0,
+      },
+    ],
+  };
+  const legacyCmp = compareDesktopProfiles(legacyBase, candReport, { regressionPct: 3 });
+  assert.equal(legacyCmp.legacyFallbackUsed, true);
+  assert.ok(legacyCmp.summaryMd.includes('Legacy baseline detected'));
+  const legGpuTot = legacyCmp.rows.find((r) => r.metric === 'gpuTotalP50Ms');
+  assert.equal(legGpuTot.base, 11);
+  assert.equal(legGpuTot.verdict, 'Régression (-)');
+
+  // F2: cross-mode VSync vs UNCAPPED warns and disables bogus fpsAvg verdict
+  const crossCmp = compareDesktopProfiles(
+    { ...baseReport, scenario: { uncapped: false } },
+    { ...candReport, scenario: { uncapped: true }, flatRows: [{ ...candReport.flatRows[0], fpsAvg: 180.0 }] }
+  );
+  assert.equal(crossCmp.modeMismatch, true);
+  assert.ok(crossCmp.summaryMd.includes('MODE MISMATCH'));
+  assert.equal(crossCmp.rows.find((r) => r.metric === 'fpsAvg').verdict, 'N/A (mode mismatch)');
+
+  // F7: UNCAPPED report with realized FPS < 65 despite headroom emits VSync-clamped warning
+  const clampedMd = buildSummaryMd({
+    runId: 'clamped',
+    device: { marketName: 'WS', model: 'WS', soc: 'x86' },
+    git: { commit: 'abc', branch: 'main' },
+    scenario: { uncapped: true },
+    runs: [{ envProbe: { glRenderer: 'Vulkan' } }],
+    flatRows: [
+      {
+        preset: 'MOBILE',
+        stageId: 's1',
+        fpsAvg: 60.0,
+        fps1Low: 59.5,
+        frameAvgMs: 16.67,
+        internalRes: '1280x720',
+        cpuTotalP50Ms: 4.0,
+        gpuOffscreenP50Ms: 0.1,
+        gpuSceneP50Ms: 5.0,
+        gpuTotalP50Ms: 5.5,
+        bottleneckP50Ms: 5.5,
+        bottleneckUnit: 'GPU',
+        headroom60Ms: 11.17,
+        uncappedFpsEst: 181.8,
+        callsAvg: 50,
+        trisAvg: 10000,
+        jsHeapUsedMB: 30,
+      },
+    ],
+  });
+  assert.ok(clampedMd.includes('VSync may still be active'));
 });

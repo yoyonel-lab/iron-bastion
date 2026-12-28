@@ -110,35 +110,94 @@ const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
 const fmtCompareDelta = (r) =>
   r.delta === null ? '-' : `${signed(r.delta)}${r.deltaPct !== null ? ` (${signed(r.deltaPct)}%)` : ''}`;
 
-/** Compares two desktop matrix reports row-by-row on `(preset, stageId)` with explicit A/B verdicts. */
-export function compareDesktopProfiles(baseReport, candReport, { regressionPct = 3 } = {}) {
-  if (!Number.isFinite(regressionPct) || regressionPct < 0) {
-    throw new Error(`Invalid regressionPct: ${regressionPct} (expected finite number >= 0)`);
+function resolveCompareMetric(row, field) {
+  const direct = toFinite(row?.[field]);
+  if (direct !== null) return { val: direct, legacy: false };
+  if (field === 'cpuTotalP50Ms') {
+    const s = toFinite(row?.cpuSimAvgMs);
+    const p = toFinite(row?.cpuPrepAvgMs);
+    const u = toFinite(row?.cpuSubAvgMs);
+    if (s !== null && p !== null && u !== null) return { val: +(s + p + u).toFixed(2), legacy: true };
   }
-  const baseRows = Array.isArray(baseReport?.flatRows) ? baseReport.flatRows : [];
-  const candRows = Array.isArray(candReport?.flatRows) ? candReport.flatRows : [];
+  if (field === 'gpuSceneP50Ms') {
+    const sc = toFinite(row?.gpuSceneAvgMs);
+    if (sc !== null) return { val: sc, legacy: true };
+  }
+  if (field === 'gpuTotalP50Ms') {
+    const sc = toFinite(row?.gpuSceneAvgMs);
+    if (sc !== null) {
+      const bl = toFinite(row?.gpuBloomAvgMs) ?? 0;
+      const gr = toFinite(row?.gpuGradeAvgMs) ?? 0;
+      return { val: +(sc + bl + gr).toFixed(2), legacy: true };
+    }
+  }
+  return { val: null, legacy: false };
+}
+
+const isReportUncapped = (rep) => Boolean(rep?.scenario?.uncapped || rep?.hardwareSummary?.after?.sfVsyncHz === 0);
+
+function buildCompareRows(baseRows, candRows, { modeMismatch, regressionPct }) {
   const baseMap = new Map(baseRows.map((r) => [`${r.preset}::${r.stageId}`, r]));
   const rows = [];
+  let legacyFallbackUsed = false;
   for (const c of candRows) {
     const b = baseMap.get(`${c.preset}::${c.stageId}`);
     if (!b) continue;
     for (const spec of COMPARE_METRICS) {
-      const ev = evalMetricDelta(b[spec.field], c[spec.field], spec, regressionPct);
+      const br = resolveCompareMetric(b, spec.field);
+      const cr = resolveCompareMetric(c, spec.field);
+      const isLegacy = br.legacy || cr.legacy;
+      if (isLegacy) legacyFallbackUsed = true;
+      const ev =
+        modeMismatch && spec.field === 'fpsAvg'
+          ? { base: br.val, cand: cr.val, delta: null, deltaPct: null, verdict: 'N/A (mode mismatch)' }
+          : evalMetricDelta(br.val, cr.val, spec, regressionPct);
       rows.push({
         preset: c.preset,
         stageId: c.stageId,
         metric: spec.field,
-        label: spec.label,
+        label: isLegacy ? `${spec.label} (legacy avg)` : spec.label,
         dir: spec.dir,
         unit: spec.unit,
         ...ev,
       });
     }
   }
+  return { rows, legacyFallbackUsed };
+}
+
+function buildCompareWarnings({ modeMismatch, baseUncapped, candUncapped, legacyFallbackUsed }) {
+  const warnings = [];
+  if (modeMismatch) {
+    warnings.push(
+      `> [!WARNING] **MODE MISMATCH**: Base=${baseUncapped ? 'UNCAPPED' : 'VSync 60 Hz'} vs Cand=${candUncapped ? 'UNCAPPED' : 'VSync 60 Hz'} — \`fpsAvg\` verdict disabled; compare same-mode runs.`
+    );
+  }
+  if (legacyFallbackUsed) {
+    warnings.push(
+      `> [!NOTE] **Legacy baseline detected**: missing \`p50\` metrics fell back to legacy \`avg\` (\`cpuSim+Prep+Sub\`, \`gpuScene/Bloom/Grade\`). Re-run baseline post-PR for exact \`p50\`/\`headroom\`.`
+    );
+  }
+  return warnings;
+}
+
+/** Compares two desktop matrix reports row-by-row on `(preset, stageId)` with explicit A/B verdicts. */
+export function compareDesktopProfiles(baseReport, candReport, { regressionPct = 3 } = {}) {
+  if (!Number.isFinite(regressionPct) || regressionPct < 0) {
+    throw new Error(`Invalid regressionPct: ${regressionPct} (expected finite number >= 0)`);
+  }
+  const baseUncapped = isReportUncapped(baseReport);
+  const candUncapped = isReportUncapped(candReport);
+  const modeMismatch = baseUncapped !== candUncapped;
+  const baseRows = Array.isArray(baseReport?.flatRows) ? baseReport.flatRows : [];
+  const candRows = Array.isArray(candReport?.flatRows) ? candReport.flatRows : [];
+  const { rows, legacyFallbackUsed } = buildCompareRows(baseRows, candRows, { modeMismatch, regressionPct });
+  const warnings = buildCompareWarnings({ modeMismatch, baseUncapped, candUncapped, legacyFallbackUsed });
   const lines = [
     `# Desktop Vulkan A/B Comparison`,
     '',
     `- **Base**: \`${baseReport?.runId || '-'}\` | **Cand**: \`${candReport?.runId || '-'}\` | **Threshold**: \`±${regressionPct}%\``,
+    ...(warnings.length ? ['', ...warnings] : []),
     '',
     '| Preset | Stage | Métrique | Dir | Base | Cand | Delta | Verdict |',
     '| :--- | :--- | :--- | :---: | ---: | ---: | ---: | :--- |',
@@ -147,7 +206,7 @@ export function compareDesktopProfiles(baseReport, candReport, { regressionPct =
         `| **${r.preset}** | \`${r.stageId}\` | ${r.label} | \`${r.dir}\` | ${fmtCompareVal(r.base, r.unit)} | ${fmtCompareVal(r.cand, r.unit)} | ${fmtCompareDelta(r)} | ${r.verdict} |`
     ),
   ];
-  return { rows, summaryMd: lines.join('\n') + '\n' };
+  return { rows, modeMismatch, legacyFallbackUsed, summaryMd: lines.join('\n') + '\n' };
 }
 
 /** Flattens nested `runs[].stages[]` into canonical `matrix_flat.csv` / `profile.v1.json` rows. */
@@ -242,12 +301,17 @@ export function buildSummaryMd(report) {
   const statusTag = report.progress?.status ? ` [${report.progress.status}]` : '';
   const isUncapped = Boolean(report.scenario?.uncapped || report.hardwareSummary?.after?.sfVsyncHz === 0);
   const modeLabel = isUncapped ? 'UNCAPPED' : 'VSync 60 Hz';
+  const uncappedClamped =
+    isUncapped &&
+    report.flatRows.length > 0 &&
+    report.flatRows.every((r) => toFinite(r.fpsAvg) !== null && r.fpsAvg < 65) &&
+    report.flatRows.some((r) => toFinite(r.bottleneckP50Ms) !== null && r.bottleneckP50Ms < 13);
   const lines = [
     `# Desktop Vulkan Matrix Benchmark — ${report.runId}${statusTag}`,
     '',
     `- **Device**: ${report.device.marketName} (\`${report.device.model}\`, \`${report.device.soc}\`)`,
     `- **GPU**: \`${report.runs[0]?.envProbe?.glRenderer || 'unknown'}\``,
-    `- **Mode**: \`${modeLabel}\``,
+    `- **Mode**: \`${modeLabel}\`${uncappedClamped ? ' *(WARNING: realized FPS < 65 despite headroom — VSync may still be active)*' : ''}`,
     `- **Git**: \`${report.git.commit || '-'}\` (\`${report.git.branch || '-'}\`)`,
     '',
     '| Preset | Stage | FPS (1%L) | Frame ms | Res | CPU Tot p50 | GPU Off/Sc/Tot p50 (ms) | Bound | Headroom 60Hz | Est. Uncapped FPS | Calls / Tris | Heap |',

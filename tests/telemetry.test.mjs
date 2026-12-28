@@ -965,3 +965,38 @@ test('createSessionTelemetry excludes replay playback sessions from gameplay met
   assert.deepEqual(afterLiveAndReplay.session.inputs, ['keyboard']);
   tel.dispose();
 });
+
+test('createSessionTelemetry calcGpuMs sums offscreen with scene+bloom+grade and tStr rejects objects', () => {
+  const env = makeEnv({ coarse: false });
+  const renderer = makeMockRenderer();
+  const postfx = {
+    getInternalSize: () => ({ width: 1280, height: 720 }),
+    gpuTimesMs: { offscreen: 1.25, scene: 2.0, bloom: 0.5, grade: 0.25 },
+  };
+  const state = {
+    fsm: createFsmState(),
+    attractMode: false,
+    started: true,
+    level: 1,
+    score: 0,
+    runStats: { enemiesKilled: 0, bossesDefeated: 0, deaths: 0 },
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const tel = createSessionTelemetry({
+    state,
+    settings: { ...defaultSettings, preset: 'HIGH', telemetry: true, dprCap: /** @type {any} */ ({ bad: true }) },
+    renderer,
+    postfx,
+    sound: null,
+    win: env.win,
+    doc: env.doc,
+    nav: env.nav,
+    perf: env.perf,
+    fetchFn: env.fetchFn,
+  });
+  tel.recordFrame(16.7, { lastSimCpuMs: 0.5, lastPrepCpuMs: 0.5, lastSubCpuMs: 0.5 });
+  const payload = tel.buildPayload('milestone');
+  assert.equal(payload.perf.gpuAvgMs, 4);
+  assert.equal(payload.config.dprCap, '');
+  tel.dispose();
+});

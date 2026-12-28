@@ -570,6 +570,14 @@ test('createPostFX timeGpuPass records offscreen pass, skips when profiler close
 
   // Restored + throw + dispose deletes queued query cleanly
   listeners.get('webglcontextrestored')?.();
+  // Pending query cap (>= 48) stops allocating new WebGL queries if drain stalls
+  avail = false;
+  const createdBeforeCap = createdQ;
+  for (let i = 0; i < 60; i++) postfx.timeGpuPass('offscreen', () => null);
+  assert.equal(createdQ - createdBeforeCap, 48);
+  listeners.get('webglcontextlost')?.();
+  listeners.get('webglcontextrestored')?.();
+  const deletedBeforeDispose = deletedQ;
   assert.throws(
     () =>
       postfx.timeGpuPass('offscreen', () => {
@@ -578,7 +586,7 @@ test('createPostFX timeGpuPass records offscreen pass, skips when profiler close
     /post-restore boom/
   );
   postfx.dispose();
-  assert.equal(deletedQ, deletedBeforeThrow + 1);
+  assert.equal(deletedQ, deletedBeforeDispose + 1);
 });
 
 test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on HIGH/ULTRA and gates off on MOBILE', () => {
