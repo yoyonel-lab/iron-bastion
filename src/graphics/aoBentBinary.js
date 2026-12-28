@@ -3,7 +3,13 @@
  * Compact binary codec (`IBBN` v1) & runtime cache for precomputed Baked Bent Normals (`aBentOct`, SNorm16x2).
  * Zero Three.js / DOM dependencies: shared by runtime boot, offline baker, and CI verification.
  */
-import { DEFAULT_PREBAKED_TIMEOUT_MS } from '../core/time.js';
+import {
+  align4,
+  createPrecomputedBinaryCache,
+  formatGeomHashHex,
+  parseAoBinHeader,
+  parseGeomHashU32,
+} from './aoUv2Binary.js';
 
 /** Little-endian magic number `'IBBN'` (`0x4e424249`). */
 export const AO_BENT_MAGIC = 0x4e424249; // 'IBBN' little-endian
@@ -13,23 +19,7 @@ export const AO_BENT_VERSION = 1;
 export const AO_BENT_URL = 'assets/ao/bent.bin';
 
 const HEADER_BYTES = 12;
-const MIN_ENTRY_BYTES = 12;
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
-
-let precomputedBentMap = null;
-let inFlightPromise = null;
-let warnedLoadFailure = false;
-
-const align4 = (n) => (n + 3) & ~3;
-
-const parseGeomHashU32 = (h) => {
-  if (typeof h === 'number') return h >>> 0;
-  if (typeof h === 'string') return Number.parseInt(h, 16) >>> 0;
-  return 0;
-};
-
-const formatGeomHashHex = (u32) => `0x${(u32 >>> 0).toString(16).padStart(8, '0')}`;
 
 /**
  * @typedef {Object} AoBentEntry
@@ -155,22 +145,13 @@ export function encodeAoBentBinary(entries) {
  * @returns {Map<string, AoBentEntry>} Decoded entity bent-normal map.
  */
 export function decodeAoBentBinary(buffer) {
-  if (!buffer || buffer.byteLength < HEADER_BYTES) {
-    throw new Error('[aoBentBinary] Buffer too small for IBBN header');
-  }
-  const buf = ArrayBuffer.isView(buffer)
-    ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-    : buffer;
-  const view = new DataView(buf);
-  const u8 = new Uint8Array(buf);
-  if (view.getUint32(0, true) !== AO_BENT_MAGIC) throw new Error('[aoBentBinary] Invalid IBBN magic');
-  const version = view.getUint32(4, true);
-  if (version !== AO_BENT_VERSION) throw new Error(`[aoBentBinary] Unsupported IBBN version ${version}`);
-  const count = view.getUint32(8, true);
-  if (count * MIN_ENTRY_BYTES > buf.byteLength - HEADER_BYTES) {
-    throw new Error(`[aoBentBinary] Invalid entity count ${count} for buffer size ${buf.byteLength}`);
-  }
-
+  const { buf, view, u8, count, textDecoder } = parseAoBinHeader(
+    buffer,
+    AO_BENT_MAGIC,
+    AO_BENT_VERSION,
+    'aoBentBinary',
+    'IBBN'
+  );
   const map = new Map();
   let off = HEADER_BYTES;
   for (let i = 0; i < count; i++) {
@@ -203,32 +184,32 @@ export function decodeAoBentBinary(buffer) {
   return map;
 }
 
+const bentCache = createPrecomputedBinaryCache(
+  decodeAoBentBinary,
+  '__AO_BENT_PROMISE__',
+  '[aoBentBinary] Precomputed Bent Normals load failed, falling back to geometric normals:',
+  AO_BENT_URL
+);
+
 /**
  * Installs (or clears when non-Map) the in-memory precomputed bent-normal cache.
  * @param {Map<string, AoBentEntry> | null} map - Decoded `IBBN` map.
  * @returns {void}
  */
-export const setPrecomputedAoBentMap = (map) => {
-  precomputedBentMap = map instanceof Map ? map : null;
-};
+export const setPrecomputedAoBentMap = bentCache.set;
 
 /**
  * Resets the precomputed bent-normal map, in-flight fetch promise, and warning flag.
  * @returns {void}
  */
-export const clearPrecomputedAoBentMap = () => {
-  precomputedBentMap = null;
-  inFlightPromise = null;
-  warnedLoadFailure = false;
-};
+export const clearPrecomputedAoBentMap = bentCache.clear;
 
 /**
  * Retrieves a cached precomputed bent-normal entry by `entityId`, or `null` if unavailable.
  * @param {string | null | undefined} entityId - Entity/atlas identifier.
  * @returns {AoBentEntry | null} Cached entry or `null`.
  */
-export const getPrecomputedAoBent = (entityId) =>
-  entityId && precomputedBentMap ? precomputedBentMap.get(entityId) || null : null;
+export const getPrecomputedAoBent = bentCache.get;
 
 /**
  * Loads & installs the precomputed `assets/ao/bent.bin` cache (deduplicated).
@@ -239,49 +220,4 @@ export const getPrecomputedAoBent = (entityId) =>
  * @param {{ timeoutMs?: number }} [opts] - Race timeout in milliseconds (`<= 0` awaits unbounded).
  * @returns {Promise<Map<string, AoBentEntry> | null>} Decoded cache map or `null` on timeout/failure.
  */
-export async function loadPrecomputedAoBent(
-  url = AO_BENT_URL,
-  fetchImpl = globalThis.fetch,
-  { timeoutMs = DEFAULT_PREBAKED_TIMEOUT_MS } = {}
-) {
-  if (precomputedBentMap) return precomputedBentMap;
-  if (!inFlightPromise) {
-    inFlightPromise = (async () => {
-      try {
-        const win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window);
-        const raw = win?.__AO_BENT_PROMISE__
-          ? await win.__AO_BENT_PROMISE__
-          : typeof fetchImpl === 'function'
-            ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
-            : null;
-        if (!raw) return null;
-        precomputedBentMap = decodeAoBentBinary(raw);
-        return precomputedBentMap;
-      } catch (err) {
-        if (!warnedLoadFailure) {
-          warnedLoadFailure = true;
-          console.warn(
-            '[aoBentBinary] Precomputed Bent Normals load failed, falling back to geometric normals:',
-            err?.message || err
-          );
-        }
-        return null;
-      } finally {
-        inFlightPromise = null;
-      }
-    })();
-  }
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return inFlightPromise;
-  let timer = null;
-  try {
-    return await Promise.race([
-      inFlightPromise,
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-        /** @type {any} */ (timer)?.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer !== null) clearTimeout(timer);
-  }
-}
+export const loadPrecomputedAoBent = bentCache.load;

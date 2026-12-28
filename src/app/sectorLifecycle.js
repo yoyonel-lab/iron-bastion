@@ -3,8 +3,8 @@ import * as THREE from 'three';
 
 import { ARWING_SCALE } from '../core/worldSpecs.js';
 import { SHIP_HITBOX_PARTS } from '../physics/entityHitboxes.js';
-import { loadPrecomputedAoUv2 } from '../graphics/aoUv2Binary.js';
-import { loadPrecomputedAoBent } from '../graphics/aoBentBinary.js';
+import { clearPrecomputedAoUv2Map, loadPrecomputedAoUv2 } from '../graphics/aoUv2Binary.js';
+import { clearPrecomputedAoBentMap, loadPrecomputedAoBent } from '../graphics/aoBentBinary.js';
 import { stripUnusedBasicAttributes } from '../graphics/gpuResourceManager.js';
 import { freezeStaticSubtree } from '../graphics/sceneVisualSystems.js';
 import { createArwingRig } from '../entities/ArwingRig.js';
@@ -359,6 +359,10 @@ export function scheduleSecondaryPrecompile(b) {
         () => world.arenas?.hydrateSectorPools?.(3),
       ];
       for (const step of steps) if (step()) await yieldGap(gap);
+      if (!/(?:^|[?&])studio=1(?:&|$)/.test(globalThis.location?.search || '')) {
+        clearPrecomputedAoUv2Map();
+        clearPrecomputedAoBentMap();
+      }
       const bosses = [world.boss, world.canyonBoss, world.boaBoss];
       const sceneryLists = [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList];
       await gfx.precompileSceneShadersAsync(

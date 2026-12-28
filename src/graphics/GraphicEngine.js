@@ -320,6 +320,19 @@ export function createGraphicEngine(cfg) {
   };
 
   let boundArwing = null;
+  const domEl = renderer.domElement;
+  const onContextRestored = () => {
+    const hTex = env.skyUniforms?.uHorizonTex?.value;
+    if (hTex) hTex.userData.rehydrateCpu?.();
+    bakedAoManager.reloadActiveSector();
+    if (boundArwing && textures.arwingAoMap) {
+      boundArwing.setBakedAoAtlas?.(null);
+      textures.arwingAoMap.dispose();
+      textures.arwingAoMap = null;
+      assets.bindArwingPbrAndAo(boundArwing, gpuManager);
+    }
+  };
+  domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
   const setWireframe = withInvalidate((/** @type {boolean} */ en) => {
     wireframeEnabled = Boolean(en);
     applyWireframeState(scene, materials, env, wireframeEnabled);
@@ -469,6 +482,7 @@ export function createGraphicEngine(cfg) {
     hydrateDeferredTextures: assets.hydrateDeferredTextures,
     hydrateDeferredTextureStep: assets.hydrateDeferredTextureStep,
     dispose: () => {
+      domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
       glAudit?.dispose?.();
       env.parallaxCurtains?.dispose?.();
       env.jungleWildlife?.dispose?.();

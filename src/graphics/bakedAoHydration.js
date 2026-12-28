@@ -1,7 +1,7 @@
 // @ts-check
 import * as THREE from 'three';
 import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
-import { bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
+import { attachCpuReleaseOnUpload, bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
 
 /**
@@ -71,7 +71,7 @@ export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = tr
   const atlas = r8 || raw;
   atlas.name = name;
   atlas.userData.bakedAo = true;
-  return atlas;
+  return attachCpuReleaseOnUpload(atlas);
 }
 
 /**

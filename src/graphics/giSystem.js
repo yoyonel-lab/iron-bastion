@@ -150,39 +150,16 @@ export const bindGiUniforms = (uniforms) => Object.assign(uniforms, U);
  * @type {string}
  */
 export const PRECOMPUTED_GI_SAMPLE_PARS = /* glsl */ `
-uniform highp sampler3D uGiVolume; uniform highp sampler2D uGiSliceLut;
-uniform vec4 uGiParams; uniform vec4 uGiYParams; uniform vec4 uGiAltProfile; uniform float uGiScrollZ;
-vec4 _giSliceCoord( vec3 wp ) {
-  float sCanon = fract( ( wp.z - uGiScrollZ + 310.0 ) * ( 1.0 / 355.0 ) );
-  vec4 sl = textureLod( uGiSliceLut, vec2( ( sCanon * 256.0 + 1.0 ) * ( 1.0 / 258.0 ), 0.5 ), 0.0 );
-  float uZ = fract( sl.r ), xNorm = clamp( ( wp.x - ( sl.g - sl.a ) ) / max( 2.0 * sl.a, 1.0 ), 0.0, 1.0 );
-  float giFloorY = uGiAltProfile.w > 0.0 ? mix( uGiAltProfile.y, uGiAltProfile.x, smoothstep( uGiAltProfile.z - uGiAltProfile.w, uGiAltProfile.z, wp.z ) ) : uGiParams.z;
-  float yRel = wp.y - giFloorY, y0 = uGiYParams.x, y1 = sl.b * uGiYParams.y, y2 = max( y1 + 1.5, sl.b - uGiYParams.z );
-  float yIdx = clamp( ( yRel - y0 ) / max( y1 - y0, 0.01 ), 0.0, 1.0 ) + clamp( ( yRel - y1 ) / max( y2 - y1, 0.01 ), 0.0, 1.0 ) + clamp( ( yRel - y2 ) / max( uGiYParams.w - y2, 0.01 ), 0.0, 1.0 );
-  return vec4( xNorm, yIdx, uZ, mod( uZ * 32.0 + 31.5, 32.0 ) );
-}
-vec3 evalPrecomputedGi( vec3 worldPos, vec3 worldNormal ) {
-  vec4 sc = _giSliceCoord( worldPos ); float uX = sc.x * 0.8 + 0.1, uY = sc.y * 0.25 + 0.125, izF = sc.w;
-  vec3 n = normalize( worldNormal ), n2 = n * n; const float INV_D = 1.0 / 198.0;
-  return textureLod( uGiVolume, vec3( uX, uY, ( ( n.x >= 0.0 ? 0.5 : 33.5 ) + izF ) * INV_D ), 0.0 ).rgb * n2.x
-       + textureLod( uGiVolume, vec3( uX, uY, ( ( n.y >= 0.0 ? 66.5 : 99.5 ) + izF ) * INV_D ), 0.0 ).rgb * n2.y
-       + textureLod( uGiVolume, vec3( uX, uY, ( ( n.z >= 0.0 ? 132.5 : 165.5 ) + izF ) * INV_D ), 0.0 ).rgb * n2.z;
-}`;
+uniform highp sampler3D uGiVolume;uniform highp sampler2D uGiSliceLut;uniform vec4 uGiParams,uGiYParams,uGiAltProfile;uniform float uGiScrollZ;
+vec4 _giSliceCoord(vec3 wp){float sCanon=fract((wp.z-uGiScrollZ+310.0)*(1.0/355.0));vec4 sl=textureLod(uGiSliceLut,vec2((sCanon*256.0+1.0)*(1.0/258.0),0.5),0.0);float uZ=fract(sl.r),xNorm=clamp((wp.x-(sl.g-sl.a))/max(2.0*sl.a,1.0),0.0,1.0),giFloorY=uGiAltProfile.w>0.0?mix(uGiAltProfile.y,uGiAltProfile.x,smoothstep(uGiAltProfile.z-uGiAltProfile.w,uGiAltProfile.z,wp.z)):uGiParams.z,yRel=wp.y-giFloorY,y0=uGiYParams.x,y1=sl.b*uGiYParams.y,y2=max(y1+1.5,sl.b-uGiYParams.z),yIdx=clamp((yRel-y0)/max(y1-y0,0.01),0.0,1.0)+clamp((yRel-y1)/max(y2-y1,0.01),0.0,1.0)+clamp((yRel-y2)/max(uGiYParams.w-y2,0.01),0.0,1.0);return vec4(xNorm,yIdx,uZ,mod(uZ*32.0+31.5,32.0));}
+vec3 evalPrecomputedGi(vec3 worldPos,vec3 worldNormal){vec4 sc=_giSliceCoord(worldPos);float uX=sc.x*0.8+0.1,uY=sc.y*0.25+0.125,izF=sc.w;vec3 n=normalize(worldNormal),n2=n*n;const float INV_D=1.0/198.0;return textureLod(uGiVolume,vec3(uX,uY,((n.x>=0.0?0.5:33.5)+izF)*INV_D),0.0).rgb*n2.x+textureLod(uGiVolume,vec3(uX,uY,((n.y>=0.0?66.5:99.5)+izF)*INV_D),0.0).rgb*n2.y+textureLod(uGiVolume,vec3(uX,uY,((n.z>=0.0?132.5:165.5)+izF)*INV_D),0.0).rgb*n2.z;}`;
 /**
  * GLSL snippet declaring `uGiDebug` and `evalGiDebugColor(...)` for F7 GI inspection modes (`1..4`).
  * @type {string}
  */
 export const PRECOMPUTED_GI_DEBUG_PARS = /* glsl */ `
 uniform float uGiDebug;
-vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndirect, vec3 diffuseAlbedo ) {
-  if ( uGiDebug < 1.5 ) return giIrrad; if ( uGiDebug < 2.5 ) return giIrrad * aoVal;
-  if ( uGiDebug < 3.5 ) {
-    vec4 sc = _giSliceCoord( worldPos );
-    float zL = smoothstep( 0.08, 0.0, abs( fract( sc.w + 0.5 ) - 0.5 ) ), xL = smoothstep( 0.06, 0.0, abs( fract( sc.x * 4.0 + 0.5 ) - 0.5 ) ), yL = smoothstep( 0.07, 0.0, abs( fract( sc.y + 0.5 ) - 0.5 ) );
-    return vec3( sc.z, sc.x * 0.7 + 0.15, clamp( sc.y / 3.0, 0.0, 1.0 ) ) * 0.45 + giIrrad * 0.4 + vec3( 0.15, 0.9, 1.0 ) * zL * 0.65 + vec3( 1.0, 0.7, 0.2 ) * ( xL + yL ) * 0.35;
-  }
-  return abs( giIrrad * diffuseAlbedo - flatIndirect ) * 2.5;
-}`;
+vec3 evalGiDebugColor(vec3 worldPos,vec3 giIrrad,float aoVal,vec3 flatIndirect,vec3 diffuseAlbedo){if(uGiDebug<1.5)return giIrrad;if(uGiDebug<2.5)return giIrrad*aoVal;if(uGiDebug<3.5){vec4 sc=_giSliceCoord(worldPos);float zL=smoothstep(0.08,0.0,abs(fract(sc.w+0.5)-0.5)),xL=smoothstep(0.06,0.0,abs(fract(sc.x*4.0+0.5)-0.5)),yL=smoothstep(0.07,0.0,abs(fract(sc.y+0.5)-0.5));return vec3(sc.z,sc.x*0.7+0.15,clamp(sc.y/3.0,0.0,1.0))*0.45+giIrrad*0.4+vec3(0.15,0.9,1.0)*zL*0.65+vec3(1.0,0.7,0.2)*(xL+yL)*0.35;}return abs(giIrrad*diffuseAlbedo-flatIndirect)*2.5;}`;
 /**
  * Combined GLSL GI sampling + debug visualization chunk.
  * @type {string}
@@ -249,12 +226,9 @@ function computeAnchorDeltaZ(reg, entry, alpha) {
 }
 async function fetchDefaultPrebakedBuffer() {
   try {
-    if (
-      /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window)
-        ?.__GI_PREBAKED_PROMISE__
-    )
-      return await /** @type {import('../core/types.js').WindowExtended} */ (globalThis.window)
-        .__GI_PREBAKED_PROMISE__;
+    const win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window);
+    const p = win?.__GI_PREBAKED_PROMISE__;
+    if (p) return await p.finally(() => delete win.__GI_PREBAKED_PROMISE__);
     if (typeof fetch !== 'function') return null;
     const res = await fetch(GI_PREBAKED_URL);
     return res.ok ? await res.arrayBuffer() : null;
@@ -497,45 +471,33 @@ export function createPrecomputedGiSystem(cfg = {}) {
     },
     getStats() {
       const st = getActiveSectorData()?.stats;
-      const out = {
+      return {
         mode: s.mode,
         quality: s.quality,
         shaderMode: getShaderMode(),
         bounces: s.mode >= 2 ? 2 : s.mode === 1 ? 1 : 0,
-      };
-      Object.assign(out, {
         intensity: +s.intensity.toFixed(2),
         debugMode: s.debugMode,
         activeLevel: s.level,
         regime: s.regime,
-      });
-      Object.assign(out, {
         loaded: s.loaded,
         active: U.uGiParams.value.w > 0.5,
         prebaked: true,
         loadMs: s.loadMs,
         sourceHash: s.sourceHash,
-      });
-      Object.assign(out, {
         bakesTotal: 0,
         lastBakeMs: s.loadMs,
         cachedVariants: s.volTex ? 1 : 0,
         vramKib: st?.vramKib ?? 0,
-      });
-      Object.assign(out, {
         probeCount: st?.probeCount ?? 0,
         relocatedCount: st?.relocatedCount ?? 0,
         backfaceBadCount: st?.backfaceBadCount ?? 0,
-      });
-      Object.assign(out, {
         solidTriCount: st?.solidTriCount ?? 0,
         emissiveEmitterCount: st?.emissiveEmitterCount ?? 0,
-      });
-      return Object.assign(out, {
         scrollZ: +U.uGiScrollZ.value.toFixed(2),
         floorY: +U.uGiParams.value.z.toFixed(2),
         drawCallsPerFrame: 0,
-      });
+      };
     },
     dispose() {
       s.volTex?.dispose?.();
@@ -550,8 +512,10 @@ export function createPrecomputedGiSystem(cfg = {}) {
         upLevel: 0,
         upRegime: '',
         upBounces: 0,
+        level: 0,
+        regime: 'corridor',
+        bounces: 0,
       });
-      Object.assign(s, { level: 0, regime: 'corridor', bounces: 0 });
       applyUniforms(null);
     },
   };
