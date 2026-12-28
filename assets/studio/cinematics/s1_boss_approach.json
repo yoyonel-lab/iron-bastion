@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "s1_boss_approach",
+  "sector": 1,
+  "fsmState": "BOSS_APPROACH",
+  "durationSec": 3.0,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": { "minFloorClearance": 2.2, "minShipClearance": 7.5, "enforceFloor": true, "enforceShip": true },
+  "springProfile": {
+    "preset": "BOSS_APPROACH_CAMERA_SPEC",
+    "latRampStart": 0.35,
+    "latRampEnd": 0.85,
+    "fwdRampStart": 0.62,
+    "fwdRampEnd": 1.0,
+    "lookBlend": 0.72,
+    "omegaPos": 6.0,
+    "omegaLook": 6.8
+  },
+  "markers": [
+    { "t": 0.0, "event": "AUDIO_STINGER", "payload": { "name": "approach" } },
+    {
+      "t": 0.25,
+      "event": "COMMS_PUSH",
+      "payload": {
+        "freq": 280,
+        "duration": 3.6,
+        "speaker": "PEPPY // VETERAN",
+        "text": "Huge signature ahead! Stay sharp!",
+        "color": "#ffbe4d"
+      }
+    },
+    { "t": 1.5, "event": "FOG_NEAR", "payload": { "value": 85.0 } },
+    { "t": 3.0, "event": "EXPOSURE_PULSE", "payload": { "value": 0.12 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 1.5, "pos": [0.0, 6.8, 0.0], "rot": [0.02, 0.0, 0.05] },
+      { "t": 3.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] }
+    ],
+    "boss": [
+      { "t": 0.0, "pos": [0.0, 0.0, -240.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 3.0, "pos": [0.0, 0.0, -125.0], "rot": [0.0, 0.0, 0.0] }
+    ]
+  },
+  "audio": { "bgmTrack": "level1.mid", "stingers": [{ "t": 0.0, "name": "approach" }] }
+}

@@ -288,7 +288,7 @@ test('studio_bridge /live/* enforces local Origin CORS, serves GLB, and studioLi
 test('entity_registry.json matches JS STUDIO_ENTITY_SPECS 1:1 and validateStudioMeshReloadUrl blocks untrusted URLs', () => {
   const regPath = path.resolve('blender/iron_bastion_studio/entity_registry.json');
   const pyReg = JSON.parse(fs.readFileSync(regPath, 'utf8')).entities;
-  assert.equal(Object.keys(STUDIO_ENTITY_SPECS).length, 31);
+  assert.equal(Object.keys(STUDIO_ENTITY_SPECS).length, 32);
   assert.deepEqual(Object.keys(pyReg).sort(), Object.keys(STUDIO_ENTITY_SPECS).sort());
   for (const [id, spec] of Object.entries(STUDIO_ENTITY_SPECS)) {
     assert.equal(isAllowedStudioEntityId(id), true);

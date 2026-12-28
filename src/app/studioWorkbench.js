@@ -67,6 +67,7 @@ export const WORKBENCH_ENTITY_LABELS = Object.freeze({
   jungle_arch: 'S3 Jungle Arch',
   waterfall: 'S3 Waterfall Plateau',
   boss_backdrop: 'S3 Boss Backdrop',
+  jungle_wildlife: 'S3 Amazon Butterflies & Macaws',
 });
 
 const OBB_ROLE_COLORS = Object.freeze({

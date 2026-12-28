@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "s2_boss_reveal",
+  "sector": 2,
+  "fsmState": "BOSS_REVEAL",
+  "durationSec": 2.3,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": { "minFloorClearance": 2.2, "minShipClearance": 7.5, "enforceFloor": true, "enforceShip": true },
+  "springProfile": {
+    "id": "canyon_goliath",
+    "offsetX": -16.0,
+    "offsetY": 5.0,
+    "camZ": -15.5,
+    "driftX": -4.5,
+    "lookY": 14.5,
+    "lookZMin": -125.0,
+    "lookZMax": -68.0,
+    "focalPeak": 37.0,
+    "approachY": 6.4,
+    "approachZ": 1.5,
+    "approachFocal": 26.0,
+    "rollMul": 0.12,
+    "omegaPos": 6.0,
+    "omegaPosReturn": 6.8,
+    "omegaLook": 7.2
+  },
+  "markers": [
+    { "t": 0.0, "event": "AUDIO_CROSSFADE_BGM", "payload": { "track": "boss2.mid", "fadeSec": 0.8 } },
+    { "t": 1.15, "event": "FOG_NEAR", "payload": { "value": 85.5 } },
+    { "t": 2.3, "event": "EXPOSURE_PULSE", "payload": { "value": 0.0 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 1.15, "pos": [1.4, 7.0, -1.2], "rot": [0.02, -0.04, -0.1] },
+      { "t": 2.3, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] }
+    ],
+    "boss": [
+      { "t": 0.0, "pos": [0.0, 0.0, -76.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 1.15, "pos": [0.0, 0.0, -62.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 2.3, "pos": [0.0, 0.0, -60.0], "rot": [0.0, 0.0, 0.0] }
+    ]
+  },
+  "audio": { "bgmTrack": "boss2.mid", "stingers": [] }
+}

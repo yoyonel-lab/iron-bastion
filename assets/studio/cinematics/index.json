@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "sequences": [
+    {
+      "id": "stage_intro",
+      "file": "stage_intro.json",
+      "sector": 0,
+      "fsmState": "STAGE_INTRO",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s1_boss_approach",
+      "file": "s1_boss_approach.json",
+      "sector": 1,
+      "fsmState": "BOSS_APPROACH",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s1_boss_reveal",
+      "file": "s1_boss_reveal.json",
+      "sector": 1,
+      "fsmState": "BOSS_REVEAL",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s2_boss_approach",
+      "file": "s2_boss_approach.json",
+      "sector": 2,
+      "fsmState": "BOSS_APPROACH",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s2_boss_reveal",
+      "file": "s2_boss_reveal.json",
+      "sector": 2,
+      "fsmState": "BOSS_REVEAL",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s3_boss_approach",
+      "file": "s3_boss_approach.json",
+      "sector": 3,
+      "fsmState": "BOSS_APPROACH",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s3_boss_reveal",
+      "file": "s3_boss_reveal.json",
+      "sector": 3,
+      "fsmState": "BOSS_REVEAL",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "boss_defeated",
+      "file": "boss_defeated.json",
+      "sector": 0,
+      "fsmState": "BOSS_DEFEATED",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "stage_warp",
+      "file": "stage_warp.json",
+      "sector": 0,
+      "fsmState": "STAGE_WARP",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "dying_dive",
+      "file": "dying_dive.json",
+      "sector": 0,
+      "fsmState": "DYING_DIVE",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "dying_detonate",
+      "file": "dying_detonate.json",
+      "sector": 0,
+      "fsmState": "DYING_DETONATE",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "game_over",
+      "file": "game_over.json",
+      "sector": 0,
+      "fsmState": "GAME_OVER",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "victory",
+      "file": "victory.json",
+      "sector": 0,
+      "fsmState": "VICTORY",
+      "mode": "SPRING_PROFILE",
+      "isDefault": true
+    },
+    {
+      "id": "s1_boss_reveal_hero_spline",
+      "file": "s1_boss_reveal_hero_spline.json",
+      "sector": 1,
+      "fsmState": "BOSS_REVEAL",
+      "mode": "SPLINE_KEYFRAMES",
+      "isDefault": false
+    }
+  ]
+}

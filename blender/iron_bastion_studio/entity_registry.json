@@ -415,6 +415,18 @@
       "uv2Exempt": [],
       "requiredEmpties": [],
       "requiredAttrs": []
+    },
+    "jungle_wildlife": {
+      "label": "[Wildlife S3] Amazon Butterflies & Macaws",
+      "category": "scenery",
+      "sector": 3,
+      "wildlifeSceneName": "s3-jungle-wildlife",
+      "meshPrefix": "jungle_wildlife_",
+      "maxTris": 600,
+      "uv2Required": false,
+      "uv2Exempt": [],
+      "requiredEmpties": [],
+      "requiredAttrs": []
     }
   }
 }

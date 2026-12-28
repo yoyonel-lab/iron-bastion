@@ -405,6 +405,23 @@ test('extractGameCameraPayload, roll lock, FSM photo-mode switch and auto-restor
     ),
   });
   assert.equal(patches.length, 1);
+  // FX untrusted role + invalid payload & UI_PATCH invalid payload error paths
+  sock.onmessage({
+    data: JSON.stringify(createStudioMessage(STUDIO_MSG_TYPE.FX_RESET, STUDIO_ROLE.GAME, {}, 'fx-untrusted')),
+  });
+  sock.onmessage({
+    data: JSON.stringify(
+      createStudioMessage(STUDIO_MSG_TYPE.FX_TIMESCALE, STUDIO_ROLE.BLENDER, { timeScale: 999 }, 'fx-bad')
+    ),
+  });
+  sock.onmessage({
+    data: JSON.stringify(
+      createStudioMessage(STUDIO_MSG_TYPE.UI_PATCH, STUDIO_ROLE.BLENDER, { scope: 'bad!' }, 'ui-bad')
+    ),
+  });
+  assert.ok(sock.sent.some((m) => m.id === 'fx-untrusted' && m.payload?.code === 'fx_untrusted'));
+  assert.ok(sock.sent.some((m) => m.id === 'fx-bad' && m.type === STUDIO_MSG_TYPE.ERROR));
+  assert.ok(sock.sent.some((m) => m.id === 'ui-bad' && m.type === STUDIO_MSG_TYPE.ERROR));
   assert.ok(bridge.getStats().lastRttMs >= 0);
 
   // Incoming rolled camera.sync switches into PAUSED_PHOTO and locks OrbitControls.update

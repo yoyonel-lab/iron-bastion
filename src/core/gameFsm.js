@@ -256,6 +256,25 @@ const HISTORY_CAP = 16;
 export const getStateCaps = (id) => STATE_SPEC[id] || STATE_SPEC[S.TITLE];
 
 /**
+ * Returns cinematic metadata (`stateId`, `sector`, `durationSec`, `cameraMode`, `transitionSeqId`, `isTransition`)
+ * without altering FSM transition tables or ADR-0018 dwell rules.
+ * @param {string} stateId `GAME_STATE` identifier.
+ * @param {number} [sector=1] 1-based sector index (`1..3`).
+ * @returns {{ stateId: string, sector: number, durationSec: number, cameraMode: string, transitionSeqId: string | null, isTransition: boolean }}
+ */
+export function getStateCinematicMeta(stateId, sector = 1) {
+  const c = getStateCaps(stateId);
+  return {
+    stateId,
+    sector,
+    durationSec: c.duration || FSM_DURATIONS[stateId] || 0,
+    cameraMode: c.cameraMode,
+    transitionSeqId: c.transitionSeqId,
+    isTransition: c.isTransition,
+  };
+}
+
+/**
  * Allocates an initial `GameFsmInternalState` with a pre-allocated 16-slot ring buffer
  * and a `transitionContract` audit ledger.
  * @param {string} [initial=GAME_STATE.TITLE] Initial `GAME_STATE`.

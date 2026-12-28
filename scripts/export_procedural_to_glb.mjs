@@ -50,6 +50,7 @@ import {
 } from '../src/entities/jungleScenery.js';
 import { resolveEntityMeshTargetName } from '../src/entities/meshOverrideLoader.js';
 import { createGRing, createOffshoreOilRig, createRadarBastion, createSeaStack } from '../src/entities/scenery.js';
+import { createJungleWildlife } from '../src/graphics/jungleWildlife.js';
 import {
   createMaterialLibrary,
   createNullTextures,
@@ -618,10 +619,57 @@ function createEntityBuilders(tex, mats) {
       });
     },
     boss_backdrop: scenery('boss_backdrop', () => createBossWaterfallBackdrop(mats)),
+    jungle_wildlife: scenery('jungle_wildlife', () => buildJungleWildlifeFlock()),
   };
 }
 
-/** Builds an exportable Three.js scene for any of the 31 registered Studio entities. */
+function buildJungleWildlifeFlock() {
+  const wildlife = createJungleWildlife(null);
+  const srcGeo = wildlife.mesh.geometry;
+  const tpl = new THREE.BufferGeometry();
+  tpl.setAttribute('position', srcGeo.getAttribute('position').clone());
+  tpl.setAttribute('normal', srcGeo.getAttribute('normal').clone());
+  if (srcGeo.index) tpl.setIndex(srcGeo.index.clone());
+  const nonIdx = tpl.index ? tpl.toNonIndexed() : tpl;
+  const vCount = nonIdx.attributes.position.count;
+  const flockDefs = [
+    [0, 0.3, 0, 0.55, 0x169eff],
+    [-1.9, 1.0, -0.5, 1.1, 0xd83224],
+    [1.9, 1.15, -0.35, 1.05, 0xeab22a],
+  ];
+  const group = new THREE.Group();
+  group.name = 'jungle_wildlife_root';
+  const mat = new THREE.MeshStandardMaterial({
+    name: 'jungle_wildlife_mat',
+    vertexColors: true,
+    roughness: 0.55,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+  });
+  for (let i = 0; i < flockDefs.length; i++) {
+    const [x, y, z, s, hex] = flockDefs[i];
+    const g = nonIdx.clone();
+    const col = new THREE.Color(hex);
+    const cols = new Float32Array(vCount * 3);
+    for (let v = 0; v < vCount; v++) {
+      cols[v * 3] = col.r;
+      cols[v * 3 + 1] = col.g;
+      cols[v * 3 + 2] = col.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.name = `jungle_wildlife_m0${i}`;
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(s);
+    group.add(mesh);
+  }
+  tpl.dispose();
+  if (nonIdx !== tpl) nonIdx.dispose();
+  wildlife.dispose();
+  return group;
+}
+
+/** Builds an exportable Three.js scene for any of the 32 registered Studio entities. */
 export function buildEntityExportScene(entityId, ctx = null) {
   ensureHeadlessDom();
   const tex = ctx?.tex || createNullTextures();

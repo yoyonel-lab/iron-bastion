@@ -238,6 +238,7 @@ const ent = (category, sector, meshPrefix, maxTris, extra = {}) =>
     ...(extra.sceneryProp ? { sceneryProp: extra.sceneryProp } : {}),
     ...(extra.ringPool ? { ringPool: true } : {}),
     ...(extra.namedOnly ? { namedOnly: true } : {}),
+    ...(extra.wildlifeSceneName ? { wildlifeSceneName: extra.wildlifeSceneName } : {}),
   });
 
 const ENEMY_ATTRS = ['aPartId', 'aAoUv'];
@@ -432,9 +433,14 @@ export const STUDIO_ENTITY_SPECS = Object.freeze({
     uv2Required: false,
     requiredAttrs: [],
   }),
+  jungle_wildlife: ent('scenery', 3, 'jungle_wildlife_', 600, {
+    wildlifeSceneName: 's3-jungle-wildlife',
+    uv2Required: false,
+    requiredAttrs: [],
+  }),
 });
 
-/** Ordered frozen list of all 31 registered Studio entity IDs. */
+/** Ordered frozen list of all 32 registered Studio entity IDs. */
 export const STUDIO_ENTITY_IDS = Object.freeze(Object.keys(STUDIO_ENTITY_SPECS));
 
 const CUSTOM_PROP_ID_RE = /^(?:[a-z0-9_]{1,64}|custom:[a-z0-9_]{1,48})$/;
@@ -447,7 +453,7 @@ export function isAllowedStudioEntityId(entityId) {
 
 /**
  * Resolves the canonical relative `.blend` path for any allowlisted Studio entity
- * (31 built-in entities or explicitly registered custom props from `custom_props.json`).
+ * (32 built-in entities or explicitly registered custom props from `custom_props.json`).
  * Returns `null` for unknown IDs or any unsafe/traversal path.
  *
  * @param {unknown} entityId

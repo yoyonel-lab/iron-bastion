@@ -1,6 +1,6 @@
 # Tutoriel : Blender Studio Quickstart (1-Clic)
 
-Éditer n'importe lequel des **31 modèles 3D** d'Iron Bastion (Arwing, ennemis, boss, décors) avec aperçu WebGL2 temps réel, **zéro copier-coller de token**, **zéro clic Connect** et **mise à jour live à chaque `Ctrl+S`**.
+Éditer n'importe lequel des **32 modèles 3D** d'Iron Bastion (Arwing, ennemis, boss, décors & faune S3) avec aperçu WebGL2 temps réel, **zéro copier-coller de token**, **zéro clic Connect** et **mise à jour live à chaque `Ctrl+S`**.
 
 ## 1. Lancer le Studio Workbench (`task blender:workbench`)
 
@@ -10,7 +10,7 @@ Un seul ordre démarre le serveur HTTP dev, le pont WebSocket local (`127.0.0.1`
 task blender:workbench
 ```
 
-- **Sélecteur 31 entités** : basculez instantanément entre `Ships` (`1`), `Enemies S1–S3` (`9`), `Bosses S1–S3` (`3`) et `Scenery S1–S3` (`18`) sur un plateau analytique WebGL2 avec les vrais shaders du moteur.
+- **Sélecteur 32 entités** : basculez instantanément entre `Ships` (`1`), `Enemies S1–S3` (`9`), `Bosses S1–S3` (`3`) et `Scenery & Faune S1–S3` (`19`, incluant `jungle_wildlife`) sur un plateau analytique WebGL2 avec les vrais shaders du moteur.
 - **Compteurs GPU temps réel** : `Tris`, `Draw Calls` (par frame) et `Meshes`, plus pastille **`LIVE`** dès connexion au bridge.
 
 ![Studio Workbench WebGL2 : Arwing MK-IV sur grille analytique, sélecteur 31 entités et compteurs Tris / Draw Calls / Meshes](/images/studio-quickstart/workbench-31-entities.webp)
@@ -157,5 +157,27 @@ task blender:ui
 ![Étape 3 UI Studio — HUD Corridor 16:9 transparent + Safe-Zones DOM 1:1 dans Blender et WebGL2](/images/studio/phase6-03-corridor-hud-backdrop.webp)
 
 ![Étape 4 UI Studio — Mode Mobile 20:9 (2400x1080 + HUD tactile complet + Safe-Zones Touch) synchronisé 1:1](/images/studio/phase6-05-mobile-20-9-safezones.webp)
+
+## 11. Éditer les Cinématiques & Caméras S1–S3 sur la Timeline/NLA (`task blender:cinematics`)
+
+Ouvrez en **1 commande** le studio cinématique **`IB Cinematics`** dans Blender `5.3.0` (Stage 1:1 S1–S3, rig `IB_Cinema_Cam` / `IB_Cinema_Target` + focale `mm` 1:1 `vFOV` + `Roll`, marqueurs `SIM_EVENT`, gizmos sécurité `2,2 m / 7,5 m`, rigs articulés Arwing/Boss/30 vertèbres Mecha-Boa, piste audio VSE) synchronisé avec `debugClock` WebGL2 (`< 20 ms`) :
+
+```sh
+task blender:cinematics
+```
+
+1. **Importer & scroller les 14 séquences S1–S3 (`< 20 ms`)** : cliquez **`Load Sequence`** ou **`Import All`** (piste NLA `IB_Cinematics`), cochez **`Live Scrub (<20ms)`** et déplacez la tête de lecture pour piloter `debugClock` WebGL2 en direct.
+
+![Étape 1 Cinématiques — Stage 1:1 S1 Boss Reveal (IB Cinematics, f60, marqueurs SIM_EVENT) synchronisé avec WebGL2](/images/studio/phase4-01-s1-boss-reveal.webp)
+
+2. **Sculpter en `SPLINE_KEYFRAMES` & contrôler les gizmos de sécurité (`2,2 m / 7,5 m`)** : chargez `s1_boss_reveal_hero_spline`, poussez le patch via **`Push Spline Live`**, vérifiez les gizmos `IB_Safety_Floor_2_2m` / `IB_Safety_Ship_7_5m` et cliquez **`Clamp Safety`** en cas d'alerte rouge.
+
+![Étape 2 Cinématiques — Hero Spline SPLINE_KEYFRAMES poussé en direct vers WebGL2](/images/studio/phase4-03-spline-keyframes.webp)
+
+![Étape 3 Cinématiques — Gizmos de sécurité applyCameraSafetyBounds (2.2 m sol / 7.5 m vaisseau) et clamp automatique](/images/studio/phase4-04-safety-bounds.webp)
+
+3. **Rigs articulés (ailes Arwing, tourelles Boss, 30 vertèbres Mecha-Boa), faune S3 & audio VSE** : basculez sur `s2_boss_reveal` ou `s3_boss_reveal` pour inspecter les tourelles `TRACK_TO`, les `30` vertèbres articulées, la faune S3 `jungle_wildlife` et la piste sonore VSE synchronisée sur les marqueurs (`Sync VSE Audio`).
+
+![Étape 4 Cinématiques — S3 Guiana Amazon (Mecha-Boa 30 vertèbres, faune S3 et piste audio VSE synchronisée)](/images/studio/phase4-06-s3-mecha-boa-vse.webp)
 
 > Pour le pipeline complet d'authoring 3D, l'édition de niveaux JSON-First (`S4+`), l'éditeur de biomes S1–S3, les **9 étapes FX & Post-FX Studio + Sandbox** (Phase 5), le guide complet **UI/UX Studio Hybride & Safe-Zones** (Phase 6), les contrats sécurité du bridge et la publication prod opt-in (`--publish`), consultez [Authoring 3D Blender Studio](../how-to/blender-studio-authoring-3d.md), [Architecture Pipeline 3D](../explanation/blender-studio-pipeline-3d.md), [Level Editor Blender Studio](../how-to/blender-studio-level-editor.md), [Biome Editor Blender Studio](../how-to/blender-studio-biome-editor.md), [FX & Post-FX Studio](../how-to/blender-studio-fx-postfx.md), [UI/UX Studio Hybride & Safe-Zones](../how-to/blender-studio-ui-ux.md) et la [Référence des commandes Taskfile](../reference/commandes-taskfile.md).

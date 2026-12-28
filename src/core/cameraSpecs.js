@@ -1,6 +1,7 @@
 // @ts-check
 import { clamp, lerp } from './math.js';
 import { GAME_STATE, FSM_DURATIONS, getStateCaps } from './gameFsm.js';
+import { evaluateCinematicPose, resolveCinematicSequence } from './cinematicPlayer.js';
 
 const mk = (keys, vals, base = {}) =>
   Object.freeze(Object.assign({}, base, Object.fromEntries(keys.split(' ').map((k, i) => [k, vals[i]]))));
@@ -152,8 +153,14 @@ const resolveBossZ = (b, p) =>
  * @property {number} omegaLook Look-at spring stiffness (rad/s).
  * @property {number} focal 35mm-equivalent focal length (mm).
  * @property {number} rollMul Multiplier applied to sympathetic camera roll.
+ * @property {number} rollRadOverride Explicit spline roll override (radians), or `NaN` for chase sympathetic roll.
+ * @property {boolean} enforceFloorClearance Whether {@link applyCameraSafetyBounds} clamps camera above floor.
  * @property {boolean} enforceShipClearance Whether {@link applyCameraSafetyBounds} pushes camera away from ship.
+ * @property {number} minFloorClearance Minimum clearance above `baseFloor` (meters).
+ * @property {number} minShipClearance Minimum spherical clearance from `shipPos` (meters).
  */
+
+const resolveClearanceFloor = (val, limit) => Math.max(limit, Number.isFinite(val) ? val : limit);
 
 /**
  * Enforces minimum floor clearance (`baseFloor + minFloorClearance`) and spherical ship clearance
@@ -166,9 +173,14 @@ const resolveBossZ = (b, p) =>
  * @returns {CameraTargetPose}
  */
 export function applyCameraSafetyBounds(out, shipPos, baseFloor, preferSign = 1) {
-  out.camY = Math.max(out.camY, baseFloor + CAMERA_LIMITS.minFloorClearance);
-  if (!shipPos) return out;
-  const minD = CAMERA_LIMITS.minShipClearance;
+  if (out.enforceFloorClearance !== false) {
+    out.camY = Math.max(
+      out.camY,
+      baseFloor + resolveClearanceFloor(out.minFloorClearance, CAMERA_LIMITS.minFloorClearance)
+    );
+  }
+  if (out.enforceShipClearance === false || !shipPos) return out;
+  const minD = resolveClearanceFloor(out.minShipClearance, CAMERA_LIMITS.minShipClearance);
   const [dx, dy, dz] = [out.camX - shipPos.x, out.camY - shipPos.y, out.camZ - shipPos.z];
   if (dx * dx + dy * dy + dz * dz < minD * minD) {
     const sign = Math.abs(dx) > 0.5 ? (dx >= 0 ? 1 : -1) : preferSign >= 0 ? 1 : -1;
@@ -200,7 +212,11 @@ export const createCameraTargetOut = () => ({
   omegaLook: CHASE_CAMERA_SPEC.omegaLook,
   focal: CHASE_CAMERA_SPEC.focalCruise,
   rollMul: 1.0,
+  rollRadOverride: NaN,
+  enforceFloorClearance: true,
   enforceShipClearance: true,
+  minFloorClearance: CAMERA_LIMITS.minFloorClearance,
+  minShipClearance: CAMERA_LIMITS.minShipClearance,
 });
 
 function writeChaseBasePose(out, baseFloor, shipPos, boostOffsetZ, targetFocal, isBossCombat, allowDive = true) {
@@ -217,7 +233,10 @@ function writeChaseBasePose(out, baseFloor, shipPos, boostOffsetZ, targetFocal, 
   out.omegaLook = C.omegaLook;
   out.focal = targetFocal;
   out.rollMul = 1.0;
+  out.enforceFloorClearance = true;
   out.enforceShipClearance = true;
+  out.minFloorClearance = CAMERA_LIMITS.minFloorClearance;
+  out.minShipClearance = CAMERA_LIMITS.minShipClearance;
 }
 
 function applyBossApproachBlend(out, state, baseFloor, shipPos, activeBoss) {
@@ -281,7 +300,24 @@ function writeEndedPose(out, state, baseFloor, shipPos) {
   out.omegaLook = S.omegaLook;
   out.focal = S.focal;
   out.rollMul = 0.0;
+  out.enforceFloorClearance = true;
+  out.minFloorClearance = CAMERA_LIMITS.minFloorClearance;
+  out.minShipClearance = CAMERA_LIMITS.minShipClearance;
   out.enforceShipClearance = false;
+}
+
+function tryEvaluateSplineCinematic(out, fsmCur, camMode, state, baseFloor, shipPos, activeBoss) {
+  if (camMode === CAMERA_MODE.PHOTO_ORBIT) return false;
+  const cineSeq = resolveCinematicSequence(fsmCur, state?.level || 1);
+  if (!cineSeq || cineSeq.mode !== 'SPLINE_KEYFRAMES') return false;
+  if (!evaluateCinematicPose(cineSeq, state?.fsm?.stateTime || 0, { baseFloor, shipPos, activeBoss }, out)) {
+    return false;
+  }
+  if (out.enforceFloorClearance || out.enforceShipClearance) {
+    applyCameraSafetyBounds(out, shipPos, baseFloor, getBossRevealProfile(state?.level).offsetX >= 0 ? 1 : -1);
+  }
+  out.focal = clamp(out.focal, CAMERA_LIMITS.minFocal, CAMERA_LIMITS.maxFocal);
+  return true;
 }
 
 /**
@@ -310,6 +346,8 @@ export function computeDesiredCameraPose({
   const camMode = modeOverride || getStateCaps(fsmCur).cameraMode;
   const v2Active = Boolean(state?.v2Rail && state?.fsm?.activePhase !== 2);
   const baseFloor = v2Active ? (state.v2Rail.frame?.floorY ?? 0) : state?.plateauY || 0;
+  out.rollRadOverride = NaN;
+  if (tryEvaluateSplineCinematic(out, fsmCur, camMode, state, baseFloor, shipPos, activeBoss)) return out;
   if (camMode === CAMERA_MODE.DEATH_CAM) {
     const D = DEATH_CAMERA_SPEC;
     out.camX = shipPos.x * D.followX;
@@ -323,6 +361,9 @@ export function computeDesiredCameraPose({
     out.omegaLook = D.omegaLook;
     out.focal = D.focal;
     out.rollMul = 1.0;
+    out.enforceFloorClearance = true;
+    out.minFloorClearance = CAMERA_LIMITS.minFloorClearance;
+    out.minShipClearance = CAMERA_LIMITS.minShipClearance;
     out.enforceShipClearance = false;
     return out;
   }

@@ -29,6 +29,7 @@ import {
 } from '../core/studioVfxPatch.js';
 import { createStudioFxSandbox } from './studioFxSandbox.js';
 import { validateUiPatchPayload } from '../core/uiSchema.js';
+import { validateCinematicScrubPayload } from '../core/cinematicSchema.js';
 
 const RECONNECT_MIN_MS = 800;
 const RECONNECT_MAX_MS = 5000;
@@ -268,6 +269,7 @@ export function createStudioLiveBridge({
     lastLevelApplyMs: null,
     lastLevelPatchApplyMs: null,
     lastLevelTeleportApplyMs: null,
+    lastCinematicScrub: null,
   };
 
   let ws = null;
@@ -276,6 +278,10 @@ export function createStudioLiveBridge({
   let retryTimer = null;
   let autoEnteredPhoto = false;
   let fxStageEntered = false;
+  let cineStageEntered = false;
+  let cineScrubReceived = false;
+  let cineResetGen = 0;
+  let lastCinePreset = null;
 
   const send = (type, payload = {}, id = null) => {
     if (!ws || ws.readyState !== 1) return false;
@@ -681,6 +687,178 @@ export function createStudioLiveBridge({
     return true;
   };
 
+  const resolveCinePresetAndTick = (fsmState, sector, t) => {
+    const isBoss =
+      fsmState === GAME_STATE.BOSS_APPROACH ||
+      fsmState === GAME_STATE.BOSS_REVEAL ||
+      fsmState === GAME_STATE.BOSS_COMBAT ||
+      fsmState === GAME_STATE.BOSS_DEFEATED;
+    const presetId = isBoss ? `s${sector}_boss_entry` : sector === 3 ? 's3_waterfall' : `s${sector}_corridor`;
+    const offsetSec =
+      fsmState === GAME_STATE.BOSS_REVEAL
+        ? 3.0
+        : fsmState === GAME_STATE.BOSS_COMBAT || fsmState === GAME_STATE.BOSS_DEFEATED
+          ? 5.3
+          : 0;
+    return { presetId, tick: Math.max(0, Math.round((offsetSec + t) * 60)) };
+  };
+
+  const applyKinPoseForScrub = (pose) => {
+    const cam = api?.camera;
+    const kin = api?.kin;
+    if (!cam?.position || !pose) return;
+    cam.position.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+    const up = computeCameraUpFromRoll(
+      [pose.target[0] - pose.pos[0], pose.target[1] - pose.pos[1], pose.target[2] - pose.pos[2]],
+      pose.rollRad || 0
+    );
+    cam.up?.set?.(up[0], up[1], up[2]);
+    if (typeof cam.lookAt === 'function') cam.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+    if (Number.isFinite(pose.fovDeg)) {
+      cam.fov = pose.fovDeg;
+      cam.updateProjectionMatrix?.();
+    }
+    if (kin?.camPos && kin?.camPrevPos) {
+      kin.camPos.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+      kin.camPrevPos.copy(kin.camPos);
+    }
+    if (kin?.camQuat && kin?.camPrevQuat && cam.quaternion) {
+      kin.camQuat.copy(cam.quaternion);
+      kin.camPrevQuat.copy(cam.quaternion);
+    }
+    if (kin && Number.isFinite(pose.focalMm)) {
+      kin.focal = kin.prevFocal = pose.focalMm;
+    }
+  };
+
+  const applyScrubClockAndPose = (clock, p, t, frame, fsmState, sector) => {
+    cineScrubReceived = true;
+    dismissFxStudioOverlays();
+    if (api?.sessionFsm && api.getSessionState?.() !== 'LIVE_PLAY') {
+      api.sessionFsm.dispatch?.('LAUNCH_MISSION');
+    }
+    const { presetId, tick } = resolveCinePresetAndTick(fsmState, sector, t);
+    if (clock && typeof clock.loadPreset === 'function') {
+      if (lastCinePreset !== presetId) {
+        clock.loadPreset(presetId, { startPaused: true, initialTick: tick });
+        lastCinePreset = presetId;
+      } else {
+        clock.seekToTick?.(tick);
+      }
+    }
+    if (api?.state?.fsm) api.state.fsm.stateTime = t;
+    if (p.pose) {
+      const pose = normalizeCameraSyncPayload({ ...p.pose, source: STUDIO_ROLE.BLENDER });
+      if (pose) applyKinPoseForScrub(pose);
+    }
+    api?.getLoopRef?.()?.renderCurrentFrame?.();
+    api?.getLoopRef?.()?.requestPausedRender?.();
+    return { frame, t, presetId, tick };
+  };
+
+  const handleCinematicScrub = (msg) => {
+    if (msg.role !== STUDIO_ROLE.BLENDER && msg.role !== STUDIO_ROLE.CLI) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: 'cinematic_scrub_untrusted' }, msg.id);
+      return true;
+    }
+    const t0 = performance.now();
+    const checked = validateCinematicScrubPayload(msg.payload);
+    if (!checked.ok || !checked.value) {
+      send(STUDIO_MSG_TYPE.ERROR, { code: checked.error || 'cinematic_scrub_rejected' }, msg.id);
+      return true;
+    }
+    const p = checked.value;
+    const sector = p.sector ?? api?.state?.level ?? 1;
+    const fsmState = p.fsmState ?? api?.getFsmState?.() ?? GAME_STATE.BOSS_REVEAL;
+    const seqId = p.sequenceId ?? p.sequence?.id ?? null;
+    if (p.action === 'patch') {
+      api?.cinematics?.setCinematicOverride?.(p.sequence, true);
+      api?.getLoopRef?.()?.requestPausedRender?.();
+      send(
+        STUDIO_MSG_TYPE.ACK,
+        {
+          action: 'cinematic.scrub',
+          mode: 'patch',
+          sequenceId: seqId,
+          sector,
+          fsmState,
+          frame: 0,
+          t: 0,
+          applyMs: +(performance.now() - t0).toFixed(2),
+        },
+        msg.id
+      );
+      return true;
+    }
+    if (p.action === 'reset') {
+      cineResetGen += 1;
+      api?.cinematics?.clearAllCinematicOverrides?.();
+      lastCinePreset = null;
+      api?.getLoopRef?.()?.requestPausedRender?.();
+      send(
+        STUDIO_MSG_TYPE.ACK,
+        {
+          action: 'cinematic.scrub',
+          mode: 'reset',
+          sequenceId: seqId,
+          sector,
+          fsmState,
+          frame: 0,
+          t: 0,
+          applyMs: +(performance.now() - t0).toFixed(2),
+        },
+        msg.id
+      );
+      return true;
+    }
+    const t = Number.isFinite(p.t) ? p.t : Number.isFinite(p.frame) ? p.frame / p.fps : 0;
+    const frame = Number.isFinite(p.frame) ? Math.round(p.frame) : Math.round(t * p.fps);
+    const finish = (clock) => {
+      const applied = applyScrubClockAndPose(clock, p, t, frame, fsmState, sector);
+      const applyMs = +(performance.now() - t0).toFixed(2);
+      stats.lastCinematicScrub = {
+        mode: p.action,
+        sequenceId: seqId,
+        sector,
+        fsmState,
+        frame,
+        t,
+        tick: applied.tick,
+        applyMs,
+      };
+      send(
+        STUDIO_MSG_TYPE.ACK,
+        {
+          action: 'cinematic.scrub',
+          mode: p.action,
+          sequenceId: seqId,
+          presetId: applied.presetId,
+          sector,
+          fsmState,
+          frame,
+          t,
+          applyMs,
+        },
+        msg.id
+      );
+    };
+    const existingClock = api?.debugClock;
+    if (existingClock || typeof api?.ensureDebugClock !== 'function') finish(existingClock || null);
+    else {
+      const gen = cineResetGen;
+      Promise.resolve(api.ensureDebugClock())
+        .then((clock) => {
+          if (closed || gen !== cineResetGen) return;
+          finish(clock);
+        })
+        .catch(() => {
+          if (closed || gen !== cineResetGen) return;
+          send(STUDIO_MSG_TYPE.ERROR, { code: 'cinematic_clock_unavailable' }, msg.id);
+        });
+    }
+    return true;
+  };
+
   const handleMessage = (rawText) => {
     let parsed;
     try {
@@ -698,6 +876,7 @@ export function createStudioLiveBridge({
     if (msg.type === STUDIO_MSG_TYPE.MATERIAL_PATCH && handleMaterialPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.LEVEL_PATCH && handleLevelPatch(msg)) return;
     if (msg.type === STUDIO_MSG_TYPE.BIOME_PATCH && handleBiomePatch(msg)) return;
+    if (msg.type === STUDIO_MSG_TYPE.CINEMATIC_SCRUB && handleCinematicScrub(msg)) return;
     if (handleFxMessage(msg)) return;
     if (handleUiMessage(msg)) return;
     onPatch?.(msg);
@@ -739,6 +918,30 @@ export function createStudioLiveBridge({
     return enteredPhoto;
   }
 
+  function enterCinematicStudioStage(api) {
+    dismissFxStudioOverlays();
+    const gen = cineResetGen;
+    const ready = (clock) => {
+      if (closed || gen !== cineResetGen || cineScrubReceived) return;
+      if (api?.sessionFsm && api.getSessionState?.() !== 'LIVE_PLAY') {
+        api.sessionFsm.dispatch?.('LAUNCH_MISSION');
+      }
+      if (clock?.loadPreset) {
+        clock.loadPreset('s1_boss_entry', { startPaused: true, initialTick: 180 });
+        lastCinePreset = 's1_boss_entry';
+      } else {
+        api?.startBossReveal?.(1);
+      }
+      api?.renderCurrentFrame?.();
+    };
+    if (api?.debugClock) ready(api.debugClock);
+    else if (typeof api?.ensureDebugClock === 'function') {
+      Promise.resolve(api.ensureDebugClock())
+        .then(ready)
+        .catch((err) => console.warn('[studio] debugClock init failed:', err?.message || err));
+    } else ready(null);
+  }
+
   const connect = () => {
     if (closed) return;
     try {
@@ -760,6 +963,7 @@ export function createStudioLiveBridge({
           'material.patch',
           'level.patch',
           'biome.patch',
+          'cinematic.scrub',
           'fx.patch',
           'fx.reset',
           'fx.trigger',
@@ -773,6 +977,10 @@ export function createStudioLiveBridge({
       if (urlParams?.get?.('fxStudio') === '1' && !fxStageEntered) {
         fxStageEntered = true;
         if (enterFxStudioStage(api)) autoEnteredPhoto = true;
+      }
+      if (urlParams?.get?.('cinematicStudio') === '1' && !cineStageEntered) {
+        cineStageEntered = true;
+        enterCinematicStudioStage(api);
       }
       pushSnapshot();
     };
@@ -802,6 +1010,7 @@ export function createStudioLiveBridge({
     handleMessage,
     dispose() {
       closed = true;
+      cineResetGen += 1;
       fxSandbox.dispose();
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;

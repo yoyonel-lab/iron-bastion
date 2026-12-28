@@ -205,13 +205,18 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     });
     const railRoll = applyV2RailLookAnticipation(tgt);
     stepCameraSprings(dt, tgt);
-    const sympRoll =
-      clamp(kin.bank * SPEC.sympRollGain * (tgt.rollMul ?? 1), -SPEC.sympRollMax, SPEC.sympRollMax) + railRoll;
+    const hasCineRoll = Number.isFinite(tgt.rollRadOverride);
+    const sympRoll = hasCineRoll
+      ? clamp(tgt.rollRadOverride, -0.8, 0.8)
+      : clamp(kin.bank * SPEC.sympRollGain * (tgt.rollMul ?? 1), -SPEC.sympRollMax, SPEC.sympRollMax) + railRoll;
     [kin.camRoll, kin.camRollVel] = stepSpring(kin.camRoll, kin.camRollVel, sympRoll, SPEC.omegaRoll, dt);
     const tr = stepCameraShake(dt);
     computeLookQuaternion(kin.camPos, kin.lookPos, kin.camQuat);
-    const maxRoll =
-      railRoll !== 0 ? Math.max(CAMERA_LIMITS.maxRollRad, Math.abs(railRoll) + 0.14) : CAMERA_LIMITS.maxRollRad;
+    const maxRoll = hasCineRoll
+      ? Math.max(CAMERA_LIMITS.maxRollRad, 0.8)
+      : railRoll !== 0
+        ? Math.max(CAMERA_LIMITS.maxRollRad, Math.abs(railRoll) + 0.14)
+        : CAMERA_LIMITS.maxRollRad;
     const roll = clamp(kin.camRoll + tr.roll, -maxRoll, maxRoll);
     kin.camQuat.multiply(_quat.setFromEuler(_euler.set(tr.pitch, tr.yaw, roll, 'YXZ')));
     [kin.focal, kin.focalVel] = stepSpring(kin.focal, kin.focalVel, tgt.focal, SPEC.omegaFocal, dt);

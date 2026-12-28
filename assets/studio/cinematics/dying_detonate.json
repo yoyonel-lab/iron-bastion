@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "dying_detonate",
+  "sector": 0,
+  "fsmState": "DYING_DETONATE",
+  "durationSec": 0.6,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": {
+    "minFloorClearance": 2.2,
+    "minShipClearance": 7.5,
+    "enforceFloor": true,
+    "enforceShip": false
+  },
+  "springProfile": {
+    "preset": "DEATH_CAMERA_SPEC",
+    "followX": 0.35,
+    "minFloorY": 7.5,
+    "shipOffsetY": 3.2,
+    "camZ": 18.5,
+    "omegaPosXY": 3.6,
+    "omegaPosZ": 3.2,
+    "omegaLook": 6.5,
+    "focal": 24.0
+  },
+  "markers": [
+    { "t": 0.0, "event": "TIME_SCALE", "payload": { "value": 0.65 } },
+    { "t": 0.0, "event": "EXPOSURE_PULSE", "payload": { "value": 0.38 } },
+    { "t": 0.0, "event": "AUDIO_WATER_SPLASH", "payload": { "pan": 0.0, "variant": 6, "intensity": 1.8 } },
+    { "t": 0.6, "event": "DESATURATE", "payload": { "value": 0.56 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [4.0, 0.5, -14.0], "rot": [-0.95, -0.35, 1.8] },
+      { "t": 0.6, "pos": [4.0, 0.2, -16.0], "rot": [-1.05, -0.4, 2.2] }
+    ]
+  }
+}

@@ -15,11 +15,13 @@ node --test \
   "${ROOT_DIR}/tests/studio_phase16.test.mjs" \
   "${ROOT_DIR}/tests/biome_phase3.test.mjs" \
   "${ROOT_DIR}/tests/vfx_phase5.test.mjs" \
-  "${ROOT_DIR}/tests/ui_phase6.test.mjs"
+  "${ROOT_DIR}/tests/ui_phase6.test.mjs" \
+  "${ROOT_DIR}/tests/cinematics_phase4.test.mjs"
 
 node "${ROOT_DIR}/scripts/compile_studio_biomes.mjs" --check
 node "${ROOT_DIR}/scripts/compile_studio_vfx.mjs" --check
 node "${ROOT_DIR}/scripts/compile_ui_tokens.mjs" --check
+node "${ROOT_DIR}/scripts/compile_studio_cinematics.mjs" --check
 
 mkdir -p "${ROOT_DIR}/.cache/studio"
 READY_DIR="$(mktemp -d "${ROOT_DIR}/.cache/studio/ready-XXXXXX")"
@@ -79,3 +81,17 @@ if ! grep -q "BLENDER_STUDIO_SMOKE_OK" <<< "${OUT}"; then
 fi
 ! grep -q "Cannot read file" <<< "${OUT}"
 ! grep -q "has been registered before" <<< "${OUT}"
+
+if ! CINE_OUT="$(NO_OPEN=1 STUDIO_BRIDGE_PORT=0 bash "${ROOT_DIR}/scripts/studio_launch.sh" cinematics \
+  --background --python-exit-code 1 \
+  --python-expr "import bpy, iron_bastion_studio; s=bpy.context.scene; iron_bastion_studio.ops_cinematics.load_cinematic_sequence(bpy.context, 's1_boss_reveal', s.ib_asset_repo_root, load_stage=True, build_rigs=True, sync_audio=True); assert hasattr(s, 'ib_cinema_seq_id') and hasattr(bpy.types, 'IB_PT_Cinematics') and s.ib_cinema_active_id == 's1_boss_reveal' and len(s.timeline_markers) >= 3; print('BLENDER_CINEMATICS_SMOKE_OK')" 2>&1)"; then
+  echo "${CINE_OUT}" >&2
+  exit 1
+fi
+
+if ! grep -q "BLENDER_CINEMATICS_SMOKE_OK" <<< "${CINE_OUT}"; then
+  echo "${CINE_OUT}" >&2
+  exit 1
+fi
+! grep -q "Cannot read file" <<< "${CINE_OUT}"
+! grep -q "has been registered before" <<< "${CINE_OUT}"
