@@ -114,6 +114,7 @@ const FB_DEFAULTS = zeros('shockAge age', {
 
 function createEnemySlot(dynamicGroup, kind, mesh, scoreVal, variant = 0) {
   mesh.visible = false;
+  mesh.matrixWorldAutoUpdate = false;
   dynamicGroup.add(mesh);
   const baseScale = mesh.scale.x || 1;
   return {
@@ -234,7 +235,7 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
 
   /** @param {boolean} isUpgrade @returns {RingSlot} */
   const mkRing = (isUpgrade) => {
-    const mesh = Object.assign(createGRing(isUpgrade), { visible: false });
+    const mesh = Object.assign(createGRing(isUpgrade), { visible: false, matrixWorldAutoUpdate: false });
     dynamicGroup.add(mesh);
     return { mesh, prevPos: v3(), currPos: v3(), isUpgrade, age: 0, spawnIngress: false, inScreen: false };
   };
@@ -281,7 +282,10 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
   const debrisPool = new ArenaPool(
     DEBRIS_POOL_CAP,
     () => {
-      const mesh = Object.assign(new THREE.Mesh(ensureDebrisGeos().wing_tip_r, debrisMat), { visible: false });
+      const mesh = Object.assign(new THREE.Mesh(ensureDebrisGeos().wing_tip_r, debrisMat), {
+        visible: false,
+        matrixWorldAutoUpdate: false,
+      });
       dynamicGroup.add(mesh);
       return {
         ...DEBRIS_DEFAULTS,

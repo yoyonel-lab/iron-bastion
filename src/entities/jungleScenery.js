@@ -387,7 +387,7 @@ function createJungleBatches(lodSys, mats, counts) {
         ])
       )
     ),
-    arch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), c('junglearch')),
+    arch: lodSys.registerInstancedGroup(createJungleArch(mats), c('junglearch')),
   };
   for (const [k, b] of Object.entries(batches)) {
     if (b) b.batchKind = k;
@@ -468,10 +468,17 @@ export function spawnJungleScenery(
     if (p.kind === 'waterfall') {
       wfProp = p;
     } else if (p.kind === 'junglearch') {
-      const arch = createJungleArch(mats);
-      if (p.scale && p.scale !== 1) arch.scale.setScalar(p.scale);
-      if (p.rotY) arch.rotation.y = p.rotY;
-      pushJungleHero(list, worldPropsGroup, arch, p.x ?? 0, p.y ?? plateauY, p.z, 'junglearch', batches.arch);
+      pushInstancedSlot(
+        list,
+        batches.arch,
+        p.x ?? 0,
+        p.y ?? plateauY,
+        p.z,
+        'junglearch',
+        p.scale ?? 1.0,
+        p.rotY ?? 0,
+        { type: 'junglearch', pierSpanX: 17.5, deckY: 14.5, deckHalfZ: 3.6 }
+      );
     } else {
       const batch = batches[resolveJungleBatchKey(p)] || batches.inner_0;
       pushInstancedSlot(

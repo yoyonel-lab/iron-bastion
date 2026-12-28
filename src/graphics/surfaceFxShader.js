@@ -144,7 +144,7 @@ export function applyHorizonDissolve(
       )
       .replace(
         '#include <fog_fragment>',
-        `#include <fog_fragment>\nif(uRiverMistParams.x>0.001){float _rmWY=mix(uRiverMistAltProfile.y,uRiverMistAltProfile.x,smoothstep(uRiverMistAltProfile.z-uRiverMistAltProfile.w,uRiverMistAltProfile.z,vRiverMistWPos.z)),_rmD=length(cameraPosition-vRiverMistWPos),_rmH=max(0.0,vRiverMistWPos.y-_rmWY),_rmHF=exp(-_rmH/max(uRiverMistParams.z,0.25)),_rmDF=smoothstep(uRiverMistParams.w,uRiverMistFade.x,_rmD),_rmZ=vRiverMistWPos.z-uRiverMistScrollZ,_rmW=0.78+uRiverMistFade.y*(sin(vRiverMistWPos.x*0.085+_rmZ*0.055)*cos(_rmZ*0.040-vRiverMistWPos.x*0.050)),_rmRB=1.0-0.32*smoothstep(14.0,34.0,abs(vRiverMistWPos.x));gl_FragColor.rgb=mix(gl_FragColor.rgb,uRiverMistColor,clamp(uRiverMistParams.x*_rmHF*_rmDF*_rmW*_rmRB,0.0,0.82));}`
+        `#include <fog_fragment>\nif(uRiverMistParams.x>0.001&&vHorizonDist>uRiverMistParams.w){float _rmWY=mix(uRiverMistAltProfile.y,uRiverMistAltProfile.x,smoothstep(uRiverMistAltProfile.z-uRiverMistAltProfile.w,uRiverMistAltProfile.z,vRiverMistWPos.z)),_rmH=max(0.0,vRiverMistWPos.y-_rmWY),_rmHF=exp(-_rmH/max(uRiverMistParams.z,0.25)),_rmDF=smoothstep(uRiverMistParams.w,uRiverMistFade.x,length(cameraPosition-vRiverMistWPos)),_rmZ=vRiverMistWPos.z-uRiverMistScrollZ,_rmW=0.78+uRiverMistFade.y*(sin(vRiverMistWPos.x*0.085+_rmZ*0.055)*cos(_rmZ*0.040-vRiverMistWPos.x*0.050)),_rmRB=1.0-0.32*smoothstep(14.0,34.0,abs(vRiverMistWPos.x));gl_FragColor.rgb=mix(gl_FragColor.rgb,uRiverMistColor,clamp(uRiverMistParams.x*_rmHF*_rmDF*_rmW*_rmRB,0.0,0.82));}`
       );
   };
   if (!hasCustom) material.customProgramCacheKey = () => `horizon-dissolve-${sLit}-${eLit}`;

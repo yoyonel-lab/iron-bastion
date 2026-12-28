@@ -1497,9 +1497,79 @@ class TestAddonSuite(unittest.TestCase):
             ops_cinematics.load_cinematic_sequence(
                 bpy.context, "s3_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
             )
-            boa_beam = bpy.data.objects.get("mecha_boa_m51")
-            self.assertIsNotNone(boa_beam)
-            self.assertTrue(boa_beam.hide_viewport)
+            # All 4 glowing coil pods (segments 2, 5, 8, 11) must stay visible while beams/ibHiddenRest stay hidden
+            for pod_mesh in ("mecha_boa_m31", "mecha_boa_m51", "mecha_boa_m71", "mecha_boa_m91"):
+                pod_obj = bpy.data.objects.get(pod_mesh)
+                self.assertIsNotNone(pod_obj, f"Missing S3 coil pod mesh {pod_mesh}")
+                self.assertFalse(pod_obj.hide_viewport, f"S3 coil pod {pod_mesh} was wrongly hidden")
+
+            # 5d. True 1:1 ISO track parity driven strictly by Blender Timeline (S1/S2/S3 @ f=60)
+            import json as _json
+            from mathutils import Vector as _Vec
+
+            iso_dir = os.path.join(REPO_ROOT, "assets", "studio", "cinematics", "iso_tracks")
+
+            # S1 iron_bastion @ f=60
+            s1_iso = _json.load(open(os.path.join(iso_dir, "s1_boss_reveal.json"), encoding="utf-8"))
+            s1_f60 = s1_iso["frames"][60]
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s1_boss_reveal", REPO_ROOT, load_stage=True, build_rigs=False, sync_audio=False
+            )
+            scene.frame_set(60)
+            bpy.context.view_layer.update()
+            s1_floor = biome_preview_stage.get_biome_floor_z("ocean")
+            s1_cam = bpy.data.objects.get(ops_cinematics.CAM_NAME)
+            s1_boss = bpy.data.objects.get(ops_cinematics.BOSS_ACTOR_NAME)
+            exp_cam = _Vec(blender_compat.three_to_blender((s1_f60["cam"][0], s1_f60["cam"][1] + s1_floor, s1_f60["cam"][2])))
+            self.assertLess((s1_cam.matrix_world.translation - exp_cam).length, 0.01)
+            s1_rot_z = s1_boss.matrix_world.to_euler("XYZ").z
+            self.assertLess(abs(s1_rot_z - 0.384), 0.01)
+
+            # S2 canyon_goliath @ f=60
+            s2_iso = _json.load(open(os.path.join(iso_dir, "s2_boss_reveal.json"), encoding="utf-8"))
+            s2_f60 = s2_iso["frames"][60]
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s2_boss_reveal", REPO_ROOT, load_stage=True, build_rigs=False, sync_audio=False
+            )
+            scene.frame_set(60)
+            bpy.context.view_layer.update()
+            s2_boss = bpy.data.objects.get(ops_cinematics.BOSS_ACTOR_NAME)
+            self.assertLess(abs(s2_boss.matrix_world.translation.x - s2_f60["boss"][0]), 0.01)
+
+            # S3 mecha_boa @ f=60: real boa_head + 16 boa_seg_00..15 with meshes, world parity & 0 .001 leaks
+            s3_iso = _json.load(open(os.path.join(iso_dir, "s3_boss_reveal.json"), encoding="utf-8"))
+            s3_f60 = s3_iso["frames"][60]
+            for _ in range(2):
+                ops_cinematics.load_cinematic_sequence(
+                    bpy.context, "s3_boss_reveal", REPO_ROOT, load_stage=True, build_rigs=False, sync_audio=False
+                )
+            scene.frame_set(60)
+            bpy.context.view_layer.update()
+            s3_floor = biome_preview_stage.get_biome_floor_z("amazon")
+            s3_boss_t = s3_f60["boss"][0:3]
+            s3_scale = float(s3_f60.get("bossScale", 1.0))
+            boa_head = bpy.data.objects.get("boa_head")
+            self.assertIsNotNone(boa_head)
+            self.assertGreater(len([c for c in boa_head.children_recursive if c.type == "MESH"]), 0)
+            exp_head = _Vec(blender_compat.three_to_blender((
+                s3_boss_t[0] + s3_scale * s3_f60["boaHead"][0],
+                s3_boss_t[1] + s3_scale * s3_f60["boaHead"][1] + s3_floor,
+                s3_boss_t[2] + s3_scale * s3_f60["boaHead"][2],
+            )))
+            self.assertLess((boa_head.matrix_world.translation - exp_head).length, 0.01)
+            for si in range(16):
+                seg_obj = bpy.data.objects.get(f"boa_seg_{si:02d}")
+                self.assertIsNotNone(seg_obj, f"Missing boa_seg_{si:02d}")
+                self.assertGreater(len([c for c in seg_obj.children_recursive if c.type == "MESH"]), 0)
+                seg_t = s3_f60["boaSegs"][si]
+                exp_seg = _Vec(blender_compat.three_to_blender((
+                    s3_boss_t[0] + s3_scale * seg_t[0],
+                    s3_boss_t[1] + s3_scale * seg_t[1] + s3_floor,
+                    s3_boss_t[2] + s3_scale * seg_t[2],
+                )))
+                self.assertLess((seg_obj.matrix_world.translation - exp_seg).length, 0.01)
+            dup_boa = [o.name for o in bpy.data.objects if ".00" in o.name and o.name.startswith(("boa_", "mecha_boa"))]
+            self.assertEqual(dup_boa, [], f"Duplicate boa objects found on reload: {dup_boa}")
 
             saved_end = scene.frame_end
             try:

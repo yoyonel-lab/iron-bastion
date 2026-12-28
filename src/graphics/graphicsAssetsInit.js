@@ -365,9 +365,16 @@ function expandUniqueMaterialTargets(roots) {
 
 function visitCompileArenas(arenas, slice, revealMode, onObj, onInst) {
   if (!arenas) return;
-  (slice ? arenas.enemyPoolList.slice(slice[0], slice[1]) : arenas.enemyPoolList).forEach((p) =>
-    onObj(p.slots[0]?.mesh)
-  );
+  (slice ? arenas.enemyPoolList.slice(slice[0], slice[1]) : arenas.enemyPoolList).forEach((p) => {
+    const seenVars = new Set();
+    for (let i = 0; i < (p.slots?.length || 0); i++) {
+      const sl = p.slots[i];
+      const v = sl?.variant ?? 0;
+      if (!sl?.mesh || seenVars.has(v)) continue;
+      seenVars.add(v);
+      onObj(sl.mesh);
+    }
+  });
   arenas.ringPoolList.forEach((p) => onObj(p.slots[0]?.mesh));
   if (revealMode) onObj(arenas.debrisPool?.slots[0]?.mesh);
   else arenas.debrisPool?.slots?.forEach((s) => onObj(s?.mesh));
@@ -407,6 +414,7 @@ function visitCompileGraph(spec, envParts, onObj, onInst, { revealMode = false }
   visitCompileArenas(arenas, enemyPoolSlice, revealMode, onObj, onInst);
   for (const list of sceneryLists) {
     onObj(list?.bossBackdrop);
+    onObj(list?.gorgeBackdrop);
     list?.forEach?.((s) => {
       onObj(s?.mesh);
       if (revealMode) onObj(s?.mesh?.userData?.lod0Root);

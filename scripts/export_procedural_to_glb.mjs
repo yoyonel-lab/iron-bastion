@@ -220,7 +220,13 @@ function buildMaterialMetaLookup(mats) {
   return map;
 }
 
-function extractEmissiveMeta(srcMat, col, isHdrBasic, maxRgb) {
+function extractEmissiveMeta(srcMat, col, isHdrBasic, isHdrShader, maxRgb) {
+  if (isHdrShader) {
+    return {
+      emissiveRgb: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)],
+      emissiveIntensity: +Math.min(4.0, Math.max(0.0, maxRgb)).toFixed(3),
+    };
+  }
   if (isHdrBasic) {
     return {
       emissiveRgb: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)],
@@ -242,8 +248,9 @@ function extractEmissiveMeta(srcMat, col, isHdrBasic, maxRgb) {
   return { emissiveRgb: null, emissiveIntensity: 0 };
 }
 
-function resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive) {
+function resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive, isHdrShader) {
   if (arwingMeta.opacity !== undefined) return arwingMeta.opacity;
+  if (isHdrShader) return 0.42;
   if (isShaderOrAdditive) return 0.35;
   return Number.isFinite(srcMat?.opacity) ? +srcMat.opacity.toFixed(3) : 1.0;
 }
@@ -253,14 +260,22 @@ function resolveExportClearcoat(arwingMeta, srcMat) {
   return srcMat?.isMeshPhysicalMaterial ? (srcMat.clearcoat ?? 0) : 0;
 }
 
-function toExportMat(srcMat, name, metaLookup = null, targetName = '', entityId = '') {
-  const rawCol = srcMat?.color?.isColor ? srcMat.color : new THREE.Color(0xc8d4e0);
+function resolveExportSourceColor(srcMat, name) {
+  const uCol = srcMat?.isShaderMaterial ? srcMat.uniforms?.uColor?.value : null;
+  const isHdrShader = Boolean(uCol?.isColor);
+  const rawCol = srcMat?.color?.isColor ? srcMat.color : isHdrShader ? uCol : new THREE.Color(0xc8d4e0);
   const maxRgb = Math.max(rawCol.r, rawCol.g, rawCol.b);
   const isHdrBasic = Boolean(srcMat?.isMeshBasicMaterial) && (maxRgb > 1.05 || name.includes('hdr'));
-  const col = isHdrBasic
+  const normalize = (isHdrBasic || isHdrShader) && maxRgb > 1.0;
+  const col = normalize
     ? new THREE.Color(rawCol.r / maxRgb, rawCol.g / maxRgb, rawCol.b / maxRgb)
     : new THREE.Color(Math.min(1, rawCol.r), Math.min(1, rawCol.g), Math.min(1, rawCol.b));
-  const { emissiveRgb, emissiveIntensity } = extractEmissiveMeta(srcMat, col, isHdrBasic, maxRgb);
+  return { col, maxRgb, isHdrBasic, isHdrShader };
+}
+
+function toExportMat(srcMat, name, metaLookup = null, targetName = '', entityId = '') {
+  const { col, maxRgb, isHdrBasic, isHdrShader } = resolveExportSourceColor(srcMat, name);
+  const { emissiveRgb, emissiveIntensity } = extractEmissiveMeta(srcMat, col, isHdrBasic, isHdrShader, maxRgb);
 
   const libMeta = metaLookup?.get?.(srcMat) || {};
   const arwingMeta = entityId === 'arwing_mk4' ? ARWING_PART_TEX[targetName] || {} : {};
@@ -280,7 +295,7 @@ function toExportMat(srcMat, name, metaLookup = null, targetName = '', entityId 
     clearcoatRoughness: arwingMeta.clearcoatRoughness ?? srcMat?.clearcoatRoughness ?? 0.05,
     isGlass: Boolean(arwingMeta.isGlass || (srcMat?.transparent && (srcMat?.opacity ?? 1) < 0.95)),
     isVfxOverlay: isShaderOrAdditive,
-    opacity: resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive),
+    opacity: resolveExportOpacity(arwingMeta, srcMat, isShaderOrAdditive, isHdrShader),
     baseColor: [+col.r.toFixed(4), +col.g.toFixed(4), +col.b.toFixed(4)],
     roughness: Number.isFinite(srcMat?.roughness) ? +srcMat.roughness.toFixed(3) : 0.5,
     metalness: Number.isFinite(srcMat?.metalness) ? +srcMat.metalness.toFixed(3) : 0.2,
@@ -514,6 +529,121 @@ function oilrigSkipVfx(rig) {
   };
 }
 
+const BOA_SPINE_PART_KEYS = Object.freeze(['body', 'saddle', 'belly', 'conduit']);
+
+function countGeoTris(geo) {
+  return geo.index ? Math.floor(geo.index.count / 3) : Math.floor((geo.attributes.position?.count || 0) / 3);
+}
+
+function appendSubtreeMeshes(srcSubtree, refInv, parentGroup, entityId, spec, metaLookup, stats) {
+  const relMat = new THREE.Matrix4();
+  srcSubtree.traverse((obj) => {
+    const m = /** @type {any} */ (obj);
+    if (!m.isMesh || m.isInstancedMesh || !m.geometry) return;
+    let restVisible = true;
+    for (let p = m; p && p !== srcSubtree; p = p.parent) {
+      if (p.visible === false) {
+        restVisible = false;
+        break;
+      }
+    }
+    const targetName = resolveEntityMeshTargetName(m, spec.meshPrefix, stats.idx);
+    stats.idx += 1;
+    const geo = cloneGeoForGltf(m.geometry);
+    stats.totalTris += countGeoTris(geo);
+    const mesh = new THREE.Mesh(
+      geo,
+      toExportMat(m.material, `mat_${targetName}`, metaLookup, targetName, entityId)
+    );
+    mesh.name = targetName;
+    mesh.userData = {
+      ibTargetName: targetName,
+      ibEntityId: entityId,
+      ...(restVisible ? {} : { ibHiddenRest: true }),
+    };
+    relMat.multiplyMatrices(refInv, m.matrixWorld);
+    if (isMatrixIdentity(relMat)) {
+      parentGroup.add(mesh);
+    } else {
+      const piv = new THREE.Group();
+      piv.name = `piv_${targetName}`;
+      relMat.decompose(piv.position, piv.quaternion, piv.scale);
+      piv.add(mesh);
+      parentGroup.add(piv);
+    }
+  });
+}
+
+function packMechaBoa(b, metaLookup) {
+  const entityId = 'mecha_boa';
+  const spec = /** @type {any} */ (STUDIO_ENTITY_SPECS[entityId]);
+  const root = new THREE.Group();
+  root.name = entityId;
+  root.userData = { ibEntityId: entityId, ibVersion: 1 };
+
+  b.root.updateMatrixWorld(true);
+  const rootInv = b.root.matrixWorld.clone().invert();
+  const stats = { idx: 0, totalTris: 0 };
+
+  // Articulated head pivot matching `boaBoss.headGroup` relative to `boaBoss.root`
+  const headPivot = new THREE.Group();
+  headPivot.name = 'boa_head';
+  new THREE.Matrix4()
+    .multiplyMatrices(rootInv, b.headGroup.matrixWorld)
+    .decompose(headPivot.position, headPivot.quaternion, headPivot.scale);
+  const headInv = b.headGroup.matrixWorld.clone().invert();
+  appendSubtreeMeshes(b.headGroup, headInv, headPivot, entityId, spec, metaLookup, stats);
+  root.add(headPivot);
+
+  // Share the 4 instanced spine geometries/materials across 16 articulated segment pivots.
+  // Keep `boa_seg_XX` at unit scale so attached coil pods/barbettes stay undistorted;
+  // apply `(girth, girth, 1)` on child `boa_seg_XX_girth` matching `syncBoaSpineInstances`.
+  const spineInsts = b.spineInsts || [];
+  const spineGeos = spineInsts.map((inst) => cloneGeoForGltf(inst.geometry));
+  const spineMats = spineInsts.map((inst, k) =>
+    toExportMat(
+      inst.material,
+      `mat_boa_spine_${BOA_SPINE_PART_KEYS[k]}`,
+      metaLookup,
+      `boa_spine_${BOA_SPINE_PART_KEYS[k]}`,
+      entityId
+    )
+  );
+  const segTris = spineGeos.reduce((sum, g) => sum + countGeoTris(g), 0);
+
+  for (let i = 0; i < b.spineSegments.length; i++) {
+    const { group: segGrp, girth } = b.spineSegments[i];
+    const segName = `boa_seg_${String(i).padStart(2, '0')}`;
+    const segPivot = new THREE.Group();
+    segPivot.name = segName;
+    new THREE.Matrix4()
+      .multiplyMatrices(rootInv, segGrp.matrixWorld)
+      .decompose(segPivot.position, segPivot.quaternion, segPivot.scale);
+    segPivot.scale.set(1, 1, 1);
+
+    const girthPivot = new THREE.Group();
+    girthPivot.name = `${segName}_girth`;
+    girthPivot.scale.set(girth, girth, 1);
+    for (let k = 0; k < spineGeos.length; k++) {
+      const partName = `${segName}_${BOA_SPINE_PART_KEYS[k]}`;
+      const mesh = new THREE.Mesh(spineGeos[k], spineMats[k]);
+      mesh.name = partName;
+      mesh.userData = { ibTargetName: partName, ibEntityId: entityId };
+      girthPivot.add(mesh);
+      stats.idx += 1;
+    }
+    stats.totalTris += segTris;
+    segPivot.add(girthPivot);
+
+    const segInv = segGrp.matrixWorld.clone().invert();
+    appendSubtreeMeshes(segGrp, segInv, segPivot, entityId, spec, metaLookup, stats);
+    root.add(segPivot);
+  }
+
+  addBossEmpties(root, b, 'wp_head', b.headGroup);
+  return { root, totalTris: stats.totalTris, meshCount: stats.idx };
+}
+
 function createEntityBuilders(tex, mats) {
   const metaLookup = buildMaterialMetaLookup(mats);
   const enemy =
@@ -563,12 +693,7 @@ function createEntityBuilders(tex, mats) {
       'wp_core',
       (b) => b.coreSphere || b.bridgeCoreGroup
     ),
-    mecha_boa: boss(
-      'mecha_boa',
-      () => createAmazonBoaBoss(mats),
-      'wp_head',
-      (b) => b.headGroup
-    ),
+    mecha_boa: () => packMechaBoa(createAmazonBoaBoss(mats), metaLookup),
     oilrig: () => {
       const rig = createOffshoreOilRig(mats, 0);
       const { legSpanX = 10, legSpanZ = 10, deckY = 12 } = rig.userData || {};

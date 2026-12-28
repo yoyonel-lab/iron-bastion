@@ -11,6 +11,7 @@ import {
 
 const DEFAULT_PREBAKE_TIMEOUT_MS = 200;
 const bitmapCache = new Map();
+const promiseWaitState = new WeakMap();
 
 /**
  * Clears the module-level pre-baked procedural texture `Promise` cache (primarily for tests/reloads).
@@ -149,13 +150,31 @@ export async function loadPrebakedProceduralTextures({
   win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window),
 } = {}) {
   if (!PROC_TEX_SIZES.includes(size)) return null;
-  const prefetched =
-    wave === 1 && baseUrl === PROC_TEX_BASE_URL && win?.__PROC_TEX_W1_PROMISE__?.size === size
-      ? win.__PROC_TEX_W1_PROMISE__.promise
-      : null;
+  const w1 = wave === 1 && baseUrl === PROC_TEX_BASE_URL && win ? win.__PROC_TEX_W1_PROMISE__ : null;
+  const prefetched = w1?.size === size ? w1.promise : null;
   const promise = prefetched || prefetchPrebakedProceduralWave(size, wave, { baseUrl, fetchImpl, decodeBitmap });
   if (!promise) return null;
+  const st = promiseWaitState.get(promise) || { waiters: 0, consumed: false };
+  promiseWaitState.set(promise, st);
+  st.waiters++;
+  const cleanup = () => {
+    if (prefetched && win.__PROC_TEX_W1_PROMISE__?.promise === prefetched) delete win.__PROC_TEX_W1_PROMISE__;
+    else if (!prefetched) bitmapCache.delete(`${size}:w${wave}:${baseUrl}`);
+  };
   const decoded = await raceWithTimeout(promise, timeoutMs);
-  if (prefetched && decoded && win) delete win.__PROC_TEX_W1_PROMISE__;
-  return materializePrebakedMap(decoded, size);
+  st.waiters--;
+  if (decoded) {
+    st.consumed = true;
+    cleanup();
+    return materializePrebakedMap(decoded, size);
+  }
+  promise
+    .then((m) => {
+      if (wave !== 1 && m && !st.consumed && st.waiters === 0)
+        for (const entry of m.values()) entry?.bitmap?.close?.();
+    })
+    .finally(() => {
+      if (st.waiters === 0) cleanup();
+    });
+  return null;
 }

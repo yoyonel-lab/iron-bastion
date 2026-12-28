@@ -26,6 +26,34 @@ const _swell = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
 const _waterCtx = { scrollZ: 0, biomeMix: 0, jungleMix: 0, swellTime: 0, swellHeight: 1.0 };
 const SURFACE_CRAFT_KINDS = new Set(['skimmer', 'crawler', 'piranha']);
 
+/**
+ * Computes world matrices once for a static subtree and disables per-frame `matrixWorldAutoUpdate` traversal.
+ * @param {THREE.Object3D | null | undefined} root Subtree root object.
+ * @returns {void}
+ */
+export function freezeStaticSubtree(root) {
+  if (!root) return;
+  markStaticSubtreeDirty(root);
+  root.matrixWorldAutoUpdate = false;
+}
+
+/**
+ * Marks a frozen static subtree dirty and immediately recomputes its world matrices.
+ * @param {THREE.Object3D | null | undefined} root Subtree root object.
+ * @returns {void}
+ */
+export function markStaticSubtreeDirty(root) {
+  if (!root) return;
+  const prev = root.matrixWorldAutoUpdate;
+  root.matrixWorldAutoUpdate = true;
+  root.matrixWorldNeedsUpdate = true;
+  try {
+    root.updateMatrixWorld?.(true);
+  } finally {
+    root.matrixWorldAutoUpdate = prev;
+  }
+}
+
 const addLerpOff = (p, a, b, t) => {
   if (a && b) p.set(p.x + lerp(a.x, b.x, t), p.y + lerp(a.y, b.y, t), p.z + lerp(a.z, b.z, t));
 };
@@ -82,18 +110,40 @@ export function emitOilRigPyro(s, t, arenas, dt, frozen) {
   s.mesh.updateMatrix();
   _pyroPos.copy(ud.flareFlame.position).applyMatrix4(s.mesh.matrix);
   _pyroPos.y -= 1.85 * sc;
-  const f = { width: 1.85 * sc, height: 4.8 * sc, phase: t + s.mesh.position.x * 0.13, intensity: 1.05 };
-  arenas.pushPyroFlame(
-    _pyroPos,
-    Object.assign(f, { tiltX: 0.75 * sc, tiltZ: 0.3 * sc, heatTint: 0.92, alphaMul: 0.92 })
-  );
+  arenas.pushPyroFlame(_pyroPos, {
+    width: 1.85 * sc,
+    height: 4.8 * sc,
+    phase: t + s.mesh.position.x * 0.13,
+    intensity: 1.05,
+    tiltX: 0.75 * sc,
+    tiltZ: 0.3 * sc,
+    heatTint: 0.92,
+    alphaMul: 0.92,
+  });
   if (frozen || dt <= 0 || (ud._pyroSmokeAcc = (ud._pyroSmokeAcc || 0) + dt) < 0.085) return;
   ud._pyroSmokeAcc = 0;
   _pyroPos.y += 2.15 * sc;
-  const sm = { size: 1.45 * sc, growRate: 1.85, life: 1.55, heat: 0.14, alphaMul: 0.62, vx: 2.2, vy: 5.4 };
-  arenas.emitPyroSmoke?.(_pyroPos, Object.assign(sm, { spread: 0.85, jitter: 0.32 * sc, scrollMul: 0.94 }));
-  const sp = { speed: 6.5, upward: 9.5, life: 0.45, length: 0.38, width: 0.075, jitter: 0.35 * sc, hot: true };
-  arenas.emitPyroSparks?.(_pyroPos, 1, sp);
+  arenas.emitPyroSmoke?.(_pyroPos, {
+    size: 1.45 * sc,
+    growRate: 1.85,
+    life: 1.55,
+    heat: 0.14,
+    alphaMul: 0.62,
+    vx: 2.2,
+    vy: 5.4,
+    spread: 0.85,
+    jitter: 0.32 * sc,
+    scrollMul: 0.94,
+  });
+  arenas.emitPyroSparks?.(_pyroPos, 1, {
+    speed: 6.5,
+    upward: 9.5,
+    life: 0.45,
+    length: 0.38,
+    width: 0.075,
+    jitter: 0.35 * sc,
+    hot: true,
+  });
 }
 
 /**
@@ -151,8 +201,9 @@ export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
   if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, t, arenas, dt, frozen);
   else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = t * 1.3;
-  else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, t);
-  else if (s.kind === 'raft') animateRaftBuoyancy(s, t, wCtx);
+  else if (s.kind === 'waterfall') {
+    if (!s.mesh.userData?._farCulled) updateWaterfallVisuals(s.mesh.userData, t);
+  } else if (s.kind === 'raft') animateRaftBuoyancy(s, t, wCtx);
   else if (s.physActive) [s.mesh.rotation.x, s.mesh.rotation.z] = [s.physTiltX || 0, s.physTiltZ || 0];
   else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) s.mesh.rotation.x = s.mesh.rotation.z = 0;
 }
@@ -168,7 +219,7 @@ function updateGorgeBackdropVisuals(gorge, bd) {
   gorge.position.set(0, 0, gz);
   gorge.scale.set(gs, gs, 1);
   gorge.updateMatrix();
-  gorge.updateMatrixWorld(true);
+  markStaticSubtreeDirty(gorge);
 }
 
 /**
@@ -193,13 +244,18 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
   ];
   const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
   for (const s of list) {
-    if (s.approachCleared || s.v2Culled) continue;
+    if (s.approachCleared || s.v2Culled) {
+      s.mesh.matrixWorldAutoUpdate = false;
+      continue;
+    }
     const inExt =
       (phase === 1 || scrolling) &&
       s.kind !== 'waterfall' &&
       s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
       s.currPos.z < maxZ;
-    if (!s.mesh.visible && !inExt) continue;
+    const active = Boolean(s.mesh.visible || inExt);
+    s.mesh.matrixWorldAutoUpdate = active;
+    if (!active) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     if (s._v2RailInit) {
       const pYaw = s.prevRailYaw ?? s.currRailYaw ?? 0;
@@ -212,6 +268,11 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
   if (bd?.visible) {
     if (scrolling && bd.userData.currZ !== undefined)
       bd.position.z = lerp(bd.userData.prevZ ?? bd.userData.currZ, bd.userData.currZ, alpha);
+    if (bd.userData._syncedZ !== bd.position.z || bd.userData._syncedY !== bd.position.y) {
+      markStaticSubtreeDirty(bd);
+      bd.userData._syncedZ = bd.position.z;
+      bd.userData._syncedY = bd.position.y;
+    }
     updateWaterfallVisuals(bd.userData, t);
   }
   updateGorgeBackdropVisuals(list.gorgeBackdrop, bd);
@@ -363,8 +424,16 @@ export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBos
 function emitGeneratorPyro(gen, gi, t, dt, frozen, arenas) {
   if (gen.alive || !gen.group) return;
   gen.group.getWorldPosition(_pyroPos);
-  const f = { width: 1.65, height: 4.2, phase: t + gi * 1.7, intensity: 1.12, tiltX: 0.4, tiltZ: 0.8 };
-  arenas.pushPyroFlame(_pyroPos, Object.assign(f, { heatTint: 1.0, alphaMul: 0.9 }));
+  arenas.pushPyroFlame(_pyroPos, {
+    width: 1.65,
+    height: 4.2,
+    phase: t + gi * 1.7,
+    intensity: 1.12,
+    tiltX: 0.4,
+    tiltZ: 0.8,
+    heatTint: 1.0,
+    alphaMul: 0.9,
+  });
   if (frozen || dt <= 0 || (gen._pyroAcc = (gen._pyroAcc || 0) + dt) < 0.18) return;
   gen._pyroAcc = 0;
   _pyroPos.y += 2.2;
@@ -414,6 +483,41 @@ function syncBossesAndPyro(state, renderFloorY, alpha, t, dt, frozen, arenas, bo
 }
 
 /**
+ * Hides the lower-basin `oceanMesh` and distant waterfall cliff/chute/mist children while the S3 upper plateau
+ * `upperRiverMesh` covers the full view (`wfZ < -340 m`, `waterFloorY >= 13.99 m`, normal Phase 1 camera),
+ * restoring visibility immediately on approach, lower basin, `thirdCam`, or frozen Photo Orbit.
+ * @param {any} activeScenery - Active sector scenery list (optionally carrying `waterfallRig`).
+ * @param {THREE.Object3D | null | undefined} oceanMesh - Lower-basin `oceanMesh` (`y = 0`).
+ * @param {number} waterFloorY - Active interpolated water floor elevation (`m`).
+ * @param {boolean} thirdCam - True when debug third-person camera is active.
+ * @param {boolean} frozen - True when simulation is frozen (Photo Orbit / pause).
+ * @param {Record<string, any> | null | undefined} state - Simulation state (`fsm.activePhase`).
+ * @returns {void}
+ */
+function syncWaterfallPlateauOcclusion(activeScenery, oceanMesh, waterFloorY, thirdCam, frozen, state, alpha) {
+  const wf = activeScenery?.waterfallRig;
+  const wfMesh = wf?.mesh;
+  const ud = wfMesh?.userData;
+  const wfZ = wf?.prevPos && wf?.currPos ? lerp(wf.prevPos.z, wf.currPos.z, alpha) : (wfMesh?.position?.z ?? 0);
+  const wfLimit = ud?._farCulled ? -334 : -340;
+  const plateauCovered = Boolean(
+    wfMesh?.visible &&
+    ud?.upperRiverMesh &&
+    wfZ < wfLimit &&
+    waterFloorY >= 13.99 &&
+    !thirdCam &&
+    !frozen &&
+    (state?.fsm?.activePhase ?? 1) === 1
+  );
+  if (wfMesh && ud?.upperRiverMesh && ud._farCulled !== plateauCovered) {
+    ud._farCulled = plateauCovered;
+    const ch = wfMesh.children;
+    for (let i = 0; i < ch.length; i++) ch[i].visible = !plateauCovered || ch[i] === ud.upperRiverMesh;
+  }
+  if (oceanMesh) oceanMesh.visible = !plateauCovered;
+}
+
+/**
  * Applies interpolated render poses (`alpha` in `[0, 1]`) across Arwing, camera, speed lines, active sector
  * scenery, bosses, continuous pyro, projectiles, enemies, G-Rings, and debris (0-GC hot frame path).
  * @param {Record<string, any>} a - Frame render context bundle (`alpha`, `liveTime`, `renderDt`, `state`, `kin`, `arwing`, `camera`, `orbitControls`, `sceneryList`, `speedLines`, `arenas`, etc.).
@@ -451,6 +555,15 @@ export function applyInterpolatedTransforms(a) {
     swellHeight: SHARED_WATER_UNIFORMS.uSwellHeight.value,
   });
   const waterFloorY = resolveWaterFloorY(a.altitudeFrame || state, alpha);
+  syncWaterfallPlateauOcclusion(
+    activeScenery,
+    a.oceanMesh,
+    waterFloorY,
+    Boolean(state?.debugThirdCamActive),
+    frozen,
+    state,
+    alpha
+  );
   updateSceneryVisuals(activeScenery, alpha, liveTime, rCam, state, arenas, dt, frozen, _waterCtx);
   syncBossesAndPyro(state, waterFloorY, alpha, liveTime, dt, frozen, arenas, a.boss, a.canyonBoss, a.boaBoss);
   interpolateArenas(

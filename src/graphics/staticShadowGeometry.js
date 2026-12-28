@@ -337,7 +337,8 @@ export function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, s
     geo.computeBoundingBox();
     const maxCount = Math.max(1, (src.slots?.length || src.capacity || 1) * 2);
     const inst = new THREE.InstancedMesh(geo, depthMat, maxCount);
-    Object.assign(inst, { count: 0, visible: false, frustumCulled: false });
+    Object.assign(inst, { count: 0, visible: false, frustumCulled: false, matrixAutoUpdate: false });
+    inst.updateMatrixWorld(true);
     batches.push({
       inst,
       slots: src.slots || [],

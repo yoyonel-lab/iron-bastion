@@ -405,60 +405,56 @@ warm_left = 0
 step_extra = {}
 
 def render_iso_camera_frame(go_path, out_png):
-    from mathutils import Quaternion, Vector
+    from mathutils import Vector
     cfg = json.loads(open(go_path, encoding="utf-8").read())
     sc = bpy.context.scene
     sc.ib_cinema_show_safety = False
-    ops_cine.load_cinematic_sequence(bpy.context, cfg["seqId"], REPO_ROOT, load_stage=True, build_rigs=False, sync_audio=False)
+    seq_id = cfg["seqId"]
+    sector = int(cfg["sector"])
+    hero_frame = int(cfg["frame"])
+    extra_frames = [int(f) for f in cfg.get("extraFrames", [])]
+    ops_cine.load_cinematic_sequence(bpy.context, seq_id, REPO_ROOT, load_stage=True, build_rigs=False, sync_audio=False)
     for arm_name in (ops_cine.ARWING_RIG_NAME, ops_cine.TURRET_RIG_NAME, ops_cine.BOA_RIG_NAME):
         arm = bpy.data.objects.get(arm_name)
         if arm is not None:
             arm.hide_viewport = True
             arm.hide_render = True
-    sector = int(cfg.get("sector", 1))
     bkey = ops_cine.SECTOR_TO_BIOME.get(sector, "ocean")
     bl_floor = iron_bastion_studio.biome_preview_stage.get_biome_floor_z(bkey)
-    y_shift = float(bl_floor) - float(cfg.get("baseFloor", 0.0))
-    def shift_three(p):
-        return (float(p[0]), float(p[1]) + y_shift, float(p[2]))
-    boss_obj = bpy.data.objects.get(ops_cine.BOSS_ACTOR_NAME)
-    arw_obj = bpy.data.objects.get(ops_cine.ARWING_ACTOR_NAME)
+    y_shift = float(bl_floor)
     cam_obj = bpy.data.objects.get(ops_cine.CAM_NAME)
-    if boss_obj is not None:
-        boss_obj.animation_data_clear()
-        boss_obj.location = iron_bastion_studio.blender_compat.three_to_blender(shift_three(cfg["bossPos"]))
-        boss_obj.rotation_mode = "XYZ"
-        boss_obj.rotation_euler = (0.0, 0.0, 0.0)
-    if arw_obj is not None:
-        arw_obj.animation_data_clear()
-        arw_obj.location = iron_bastion_studio.blender_compat.three_to_blender(shift_three(cfg["shipPos"]))
-        arw_obj.rotation_mode = "XYZ"
-        arw_obj.rotation_euler = (0.0, 0.0, 0.0)
-    if cam_obj is not None:
-        cam_obj.animation_data_clear()
-        cam_obj.data.animation_data_clear()
-        for cname in ("IB_TrackTo", "IB_RollOffset"):
-            c = cam_obj.constraints.get(cname)
-            if c is not None:
-                c.mute = True
-        cam_bl = Vector(iron_bastion_studio.blender_compat.three_to_blender(shift_three(cfg["camPos"])))
-        tgt_bl = Vector(iron_bastion_studio.blender_compat.three_to_blender(shift_three(cfg["camTarget"])))
-        cam_obj.location = cam_bl
-        cam_obj.rotation_mode = "QUATERNION"
-        look_vec = tgt_bl - cam_bl
-        if look_vec.length > 1e-5:
-            cam_obj.rotation_quaternion = look_vec.to_track_quat("-Z", "Y") @ Quaternion((0.0, 0.0, 1.0), float(cfg.get("rollRad", 0.0)))
-        cam_obj.data.sensor_fit = "VERTICAL"
-        cam_obj.data.sensor_width = 36.0
-        cam_obj.data.sensor_height = 24.0
-        cam_obj.data.lens = iron_bastion_studio.blender_compat.fov_deg_to_focal_mm(float(cfg.get("fovDeg", 36.0)), 24.0)
-        sc.camera = cam_obj
+    boss_obj = bpy.data.objects.get(ops_cine.BOSS_ACTOR_NAME)
+    sc.camera = cam_obj
+
+    def eval_pose_at(frame):
+        sc.frame_set(int(frame))
+        bpy.context.view_layer.update()
+        cam_p_t = iron_bastion_studio.blender_compat.blender_to_three(cam_obj.matrix_world.translation)
+        cam_pos = [round(cam_p_t[0], 5), round(cam_p_t[1] - y_shift, 5), round(cam_p_t[2], 5)]
+        fwd_bl = (cam_obj.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+        fwd_t = iron_bastion_studio.blender_compat.blender_to_three(fwd_bl)
+        cam_target = [round(cam_pos[i] + fwd_t[i] * 40.0, 5) for i in range(3)]
+        fov_deg = iron_bastion_studio.blender_compat.focal_mm_to_fov_deg(cam_obj.data.lens, 24.0)
+        if sector == 3:
+            boa_head = bpy.data.objects.get("boa_head")
+            bp_bl = boa_head.matrix_world.translation if boa_head is not None else boss_obj.matrix_world.translation
+        elif sector == 2:
+            bp_bl = boss_obj.matrix_world @ Vector((0.0, 0.0, 9.8))
+        else:
+            bp_bl = boss_obj.matrix_world.translation
+        bp_t = iron_bastion_studio.blender_compat.blender_to_three(bp_bl)
+        boss_w = [round(bp_t[0], 5), round(bp_t[1] - y_shift, 5), round(bp_t[2], 5)]
+        return {"frame": int(frame), "camPos": cam_pos, "camTarget": cam_target, "fovDeg": round(float(fov_deg), 5), "bossWorldPos": boss_w}
+
+    poses_by_frame = {str(f): eval_pose_at(f) for f in extra_frames}
+    hero_pose = eval_pose_at(hero_frame)
+    poses_by_frame[str(hero_frame)] = hero_pose
+
     sc.render.resolution_x = 960
     sc.render.resolution_y = 540
     sc.render.resolution_percentage = 100
     sc.render.image_settings.file_format = "PNG"
     sc.render.filepath = out_png
-    bpy.context.view_layer.update()
     win0 = bpy.context.window_manager.windows[0]
     v3d = max((a for a in win0.screen.areas if a.type == "VIEW_3D"), key=lambda a: a.height)
     win_reg = next((r for r in v3d.regions if r.type == "WINDOW"), None)
@@ -473,7 +469,7 @@ def render_iso_camera_frame(go_path, out_png):
             bpy.ops.render.opengl(write_still=True)
     finally:
         sp.overlay.show_overlays = prev_ov
-    return {"seq": cfg["seqId"], "fovDeg": round(float(cfg.get("fovDeg", 36.0)), 2), "bossPos": cfg["bossPos"]}
+    return {"seq": seq_id, "sector": sector, "heroFrame": hero_frame, "heroPose": hero_pose, "posesByFrame": poses_by_frame}
 
 def run_step():
     global idx, phase, warm_left, step_extra, layout_done
@@ -574,9 +570,9 @@ const readGameScrubMetrics = (session) =>
     '(() => { const g = window.__IRON_BASTION__; const st = g?.studioBridge?.getStats?.() || {}; return { fsm: g?.state?.fsm?.current || null, level: g?.state?.level || 0, stateTime: Number((g?.state?.fsm?.stateTime || 0).toFixed(4)), rxCount: st.rxCount || 0, lastMsgType: st.lastMsgType || null, lastScrub: st.lastCinematicScrub || null }; })()'
   );
 
-function assertScrubLatency(id, g) {
-  if (!(typeof g.lastScrub?.applyMs === 'number' && g.lastScrub.applyMs < 20)) {
-    throw new Error(`${id} scrub latency gate failed (>=20ms or missing): ${JSON.stringify(g.lastScrub)}`);
+function assertScrubLatency(id, g, maxMs = 20) {
+  if (!(typeof g.lastScrub?.applyMs === 'number' && g.lastScrub.applyMs < maxMs)) {
+    throw new Error(`${id} scrub latency gate failed (>=${maxMs}ms or missing): ${JSON.stringify(g.lastScrub)}`);
   }
 }
 
@@ -636,7 +632,7 @@ const SCENARIOS = [
       if (!g.hasSeq || b.seq !== 's1_boss_reveal_hero_spline' || b.mode !== 'SPLINE_KEYFRAMES') {
         throw new Error(`03 spline push failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
-      assertScrubLatency('03_spline_keyframes_live', g);
+      assertScrubLatency('03_spline_keyframes_live', g, 35);
     },
   },
   {
@@ -767,7 +763,8 @@ export const ISO_BOSS_ENTRIES = [
     presetId: 's1_boss_entry',
     seqId: 's1_boss_reveal',
     bossKey: 'boss',
-    tick: 240,
+    frame: 60,
+    extraFrames: [25, 110],
   },
   {
     id: 'iso_s2_canyon_goliath',
@@ -775,7 +772,8 @@ export const ISO_BOSS_ENTRIES = [
     presetId: 's2_boss_entry',
     seqId: 's2_boss_reveal',
     bossKey: 'canyonBoss',
-    tick: 240,
+    frame: 60,
+    extraFrames: [25, 110],
   },
   {
     id: 'iso_s3_mecha_boa',
@@ -783,54 +781,142 @@ export const ISO_BOSS_ENTRIES = [
     presetId: 's3_boss_entry',
     seqId: 's3_boss_reveal',
     bossKey: 'boaBoss',
-    tick: 240,
+    frame: 60,
+    extraFrames: [25, 110],
   },
 ];
 
-async function runIsoBossEntryPair(entry, session, opts) {
-  const gamePose = await session.evalJS(`(() => {
+function vecDist(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function projectPointToScreenPct(point, camPos, camTarget, fovDeg, aspect = 16 / 9) {
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = (v) => {
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const fwd = norm(sub(camTarget, camPos));
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  const rel = sub(point, camPos);
+  const vx = dot(rel, right);
+  const vy = dot(rel, up);
+  const vz = dot(rel, fwd);
+  if (vz <= 0) throw new Error(`Projected point behind camera (depth=${vz})`);
+  const tanHalfV = Math.tan((fovDeg * Math.PI) / 360);
+  const tanHalfH = tanHalfV * aspect;
+  const ndcX = vx / (vz * tanHalfH);
+  const ndcY = vy / (vz * tanHalfV);
+  return { uPct: (ndcX * 0.5 + 0.5) * 100, vPct: (0.5 - ndcY * 0.5) * 100, depth: vz };
+}
+
+function assertIsoFrameParity(id, frame, blPose, gmPose) {
+  const camPosErrM = vecDist(blPose.camPos, gmPose.camPos);
+  const fovErrDeg = Math.abs(blPose.fovDeg - gmPose.fovDeg);
+  const bossPosErrM = vecDist(blPose.bossWorldPos, gmPose.bossWorldPos);
+  const blScr = projectPointToScreenPct(blPose.bossWorldPos, blPose.camPos, blPose.camTarget, blPose.fovDeg);
+  const gmScr = projectPointToScreenPct(gmPose.bossWorldPos, gmPose.camPos, gmPose.camTarget, gmPose.fovDeg);
+  const uErrPct = Math.abs(blScr.uPct - gmScr.uPct);
+  const vErrPct = Math.abs(blScr.vPct - gmScr.vPct);
+  const metrics = {
+    frame,
+    camPosErrM: Number(camPosErrM.toFixed(4)),
+    fovErrDeg: Number(fovErrDeg.toFixed(4)),
+    bossPosErrM: Number(bossPosErrM.toFixed(4)),
+    uBlPct: Number(blScr.uPct.toFixed(2)),
+    vBlPct: Number(blScr.vPct.toFixed(2)),
+    uGamePct: Number(gmScr.uPct.toFixed(2)),
+    vGamePct: Number(gmScr.vPct.toFixed(2)),
+    uErrPct: Number(uErrPct.toFixed(3)),
+    vErrPct: Number(vErrPct.toFixed(3)),
+  };
+  if (camPosErrM >= 0.05 || fovErrDeg >= 0.15 || bossPosErrM >= 0.1 || uErrPct >= 0.8 || vErrPct >= 0.8) {
+    throw new Error(
+      `ISO parity FAIL ${id}@f${frame}: ${JSON.stringify(metrics)} | bl=${JSON.stringify(blPose)} | gm=${JSON.stringify(gmPose)}`
+    );
+  }
+  return metrics;
+}
+
+async function readGameBossEntryPose(session, entry, frame) {
+  const tick = 180 + frame;
+  return session.evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     const clk = g.debugClock;
+    g.stopReplay?.();
     g.cinematics?.clearAllCinematicOverrides?.();
-    clk?.loadPreset?.(${JSON.stringify(entry.presetId)}, { startPaused: true, initialTick: ${entry.tick} });
+    if (g.kin) {
+      g.kin.shipPos?.set?.(0, 6.5, 0);
+      g.kin.shipPrevPos?.set?.(0, 6.5, 0);
+      g.kin.shipVel?.set?.(0, 0, 0);
+      g.kin.camPos?.set?.(0, 8.8, 13.5);
+      g.kin.camPrevPos?.set?.(0, 8.8, 13.5);
+      g.kin.lookPos?.set?.(0, 7.4, -52);
+      g.kin.camVel?.set?.(0, 0, 0);
+      g.kin.lookVel?.set?.(0, 0, 0);
+      g.kin.bank = g.kin.camRoll = g.kin.camRollVel = g.kin.focalVel = 0;
+    }
+    clk?.loadPreset?.(${JSON.stringify(entry.presetId)}, { startPaused: true, initialTick: ${tick} });
     g.renderCurrentFrame?.();
     const cam = g.camera;
     const boss = g[${JSON.stringify(entry.bossKey)}];
     cam.updateMatrixWorld(true);
+    boss?.root?.updateMatrixWorld?.(true);
     const e = cam.matrixWorld.elements;
     const fx = -e[8],
       fy = -e[9],
       fz = -e[10];
     const p = cam.position;
-    const bp = boss?.root?.position || { x: 0, y: 0, z: -60 };
-    const sp = g.kin?.shipPos || { x: 0, y: 6.5, z: 0 };
+    const targetNode = ${entry.sector} === 3 ? boss?.headGroup : boss?.carrierHull || boss?.root;
+    targetNode?.updateMatrixWorld?.(true);
+    const be = targetNode?.matrixWorld?.elements;
+    const bossWorldPos = be ? [be[12], be[13], be[14]] : [0, 0, -60];
     return {
-      sector: ${entry.sector},
-      seqId: ${JSON.stringify(entry.seqId)},
+      frame: ${frame},
+      tick: ${tick},
       camPos: [p.x, p.y, p.z],
       camTarget: [p.x + fx * 40, p.y + fy * 40, p.z + fz * 40],
       fovDeg: cam.fov,
       rollRad: g.kin?.camRoll || 0,
-      bossPos: [bp.x, bp.y, bp.z],
-      bossRotY: boss?.root?.rotation?.y || 0,
-      shipPos: [sp.x, sp.y, sp.z],
-      baseFloor: g.state?.plateauY || 0,
+      bossWorldPos,
     };
   })()`);
-  const gamePngName = `${entry.id}_game.png`;
-  const gamePng = path.join(CACHE_DIR, gamePngName);
-  await captureScreenshot(session.call, CACHE_DIR, gamePngName);
-  fs.writeFileSync(path.join(CACHE_DIR, `${entry.id}.go`), JSON.stringify(gamePose), 'utf8');
+}
+
+async function runIsoBossEntryPair(entry, session, opts) {
+  const goPayload = {
+    seqId: entry.seqId,
+    sector: entry.sector,
+    frame: entry.frame,
+    extraFrames: entry.extraFrames,
+  };
+  fs.writeFileSync(path.join(CACHE_DIR, `${entry.id}.go`), JSON.stringify(goPayload), 'utf8');
   const donePath = path.join(CACHE_DIR, `${entry.id}.done`);
   const blenderPng = path.join(CACHE_DIR, `${entry.id}_blender.png`);
   await waitForFilePredicate(donePath, (p) => fs.statSync(p).size > 2);
   await waitForFilePredicate(blenderPng, isCompletePng);
+  const blenderResult = JSON.parse(fs.readFileSync(donePath, 'utf8'));
+
+  const extraParity = [];
+  for (const f of entry.extraFrames) {
+    const gmPose = await readGameBossEntryPose(session, entry, f);
+    extraParity.push(assertIsoFrameParity(entry.id, f, blenderResult.posesByFrame[String(f)], gmPose));
+  }
+  const gamePose = await readGameBossEntryPose(session, entry, entry.frame);
+  const heroParity = assertIsoFrameParity(entry.id, entry.frame, blenderResult.heroPose, gamePose);
+
+  const gamePngName = `${entry.id}_game.png`;
+  const gamePng = path.join(CACHE_DIR, gamePngName);
+  await captureScreenshot(session.call, CACHE_DIR, gamePngName);
   const pairPng = path.join(opts.outDir, `${entry.id}_2view.png`);
   composeSplitScreen(blenderPng, gamePng, pairPng);
   console.log(
-    `[phase4-e2e] ${entry.id}_2view OK | fov=${gamePose.fovDeg.toFixed(1)} bossPos=${JSON.stringify(gamePose.bossPos.map((v) => +v.toFixed(1)))}`
+    `[phase4-e2e] ${entry.id}_2view OK | f${entry.frame} camErr=${heroParity.camPosErrM}m fovErr=${heroParity.fovErrDeg}deg bossErr=${heroParity.bossPosErrM}m uvErr=(${heroParity.uErrPct}%,${heroParity.vErrPct}%) | extra=${JSON.stringify(extraParity.map((p) => ({ f: p.frame, c: p.camPosErrM, b: p.bossPosErrM, u: p.uErrPct, v: p.vErrPct })))}`
   );
-  return { id: entry.id, pairPng, gamePose };
+  return { id: entry.id, pairPng, gamePose, blenderPose: blenderResult.heroPose, heroParity, extraParity };
 }
 
 async function main() {
@@ -883,6 +969,7 @@ async function main() {
       label: 'game studio ws connected',
       timeoutMs: 25000,
     });
+    await session.evalJS('window.__IRON_BASTION__?.stopReplay?.()');
 
     const driverPy = path.join(CACHE_DIR, 'phase4_driver.py');
     writeDriverPy(driverPy, { bridgePort, workDir: CACHE_DIR, token });

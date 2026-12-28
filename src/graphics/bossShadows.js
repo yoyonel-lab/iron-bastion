@@ -279,7 +279,10 @@ export function createBossShadowPass({
   createRenderTarget,
   buildMergedGeometry = null,
 }) {
-  const bossScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
+  const bossScene = Object.assign(new THREE.Scene(), {
+    overrideMaterial: depthMat,
+    matrixWorldAutoUpdate: false,
+  });
   const bossCamera = new THREE.OrthographicCamera(-30, 30, 30, -30, 1, 100);
   const mkSlot = (geo) => {
     const mesh = Object.assign(new THREE.Mesh(geo, depthMat), {
@@ -296,7 +299,9 @@ export function createBossShadowPass({
     count: 0,
     visible: false,
     frustumCulled: false,
+    matrixAutoUpdate: false,
   });
+  boaInst.updateMatrixWorld(true);
   const boaSegTris = triCount(boaGeo);
   bossScene.add(ironSlot.mesh, goliathSlot.mesh, boaInst);
 

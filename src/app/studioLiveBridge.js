@@ -256,6 +256,7 @@ export function createStudioLiveBridge({
 
   const url = resolveStudioBridgeUrl(urlParams, loc);
   const authToken = resolveStudioBridgeToken(urlParams);
+  const syncStaticMatrices = () => api?.markStaticSubtreeDirty?.();
   /** @type {Map<string, number>} */
   const meshReloadGen = new Map();
   const stats = {
@@ -321,6 +322,7 @@ export function createStudioLiveBridge({
       import('../entities/meshOverrideLoader.js')
         .then(({ collectEntityMeshTargets, restoreProceduralEntity }) => {
           const resRollback = restoreProceduralEntity(collectEntityMeshTargets(api, entityId));
+          syncStaticMatrices();
           api?.getLoopRef?.()?.requestPausedRender?.();
           send(STUDIO_MSG_TYPE.ACK, { entityId, rollback: true, ...resRollback }, msg.id);
         })
@@ -349,7 +351,10 @@ export function createStudioLiveBridge({
         const result = await loadAndApplyGlbOverride(parsedUrl.toString(), targets, {
           shouldApply: () => meshReloadGen.get(entityId) === gen,
         });
-        if (!result.stale) api?.getLoopRef?.()?.requestPausedRender?.();
+        if (!result.stale) {
+          syncStaticMatrices();
+          api?.getLoopRef?.()?.requestPausedRender?.();
+        }
         send(STUDIO_MSG_TYPE.ACK, { entityId, rev, ...result }, msg.id);
       })
       .catch((err) =>
@@ -398,6 +403,7 @@ export function createStudioLiveBridge({
     api?.rebuildSectorScenery?.(lid);
     if (api?.state?.level !== lid) api?.enterSector?.(lid);
     else hotRebuildV2Rail(lid);
+    syncStaticMatrices();
     api?.getLoopRef?.()?.requestPausedRender?.();
     const applyMs = +(performance.now() - t0).toFixed(2);
     stats.lastLevelApplyMs = applyMs;
@@ -511,6 +517,7 @@ export function createStudioLiveBridge({
         else api?.teleportToZ?.(p.teleportZ);
       }
     }
+    syncStaticMatrices();
     api?.getLoopRef?.()?.requestPausedRender?.();
     const applyMs = +(performance.now() - t0).toFixed(2);
     stats.lastLevelApplyMs = applyMs;
@@ -602,6 +609,7 @@ export function createStudioLiveBridge({
     const p = checked.value;
     applyBiomeMode(p);
     applyBiomeDisplayOpts(p.display);
+    syncStaticMatrices();
     api?.getLoopRef?.()?.requestPausedRender?.();
     send(
       STUDIO_MSG_TYPE.ACK,

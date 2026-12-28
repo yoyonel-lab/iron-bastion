@@ -2,6 +2,29 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.50.1] - 2026-12-28
+
+### Performance
+
+- **mem**: purge post-upload CPU staging buffers with webglcontextrestored recovery (#284) (`a018882`)
+- **shaders**: replace GTSO transcendentals with bounded polynomials and guard S3 riverMist (#284) (`a6fe4d5`)
+- **s3**: eliminate mid-flight shader relinks, cull buried plateau ocean, and instance jungle arches (#283) (`512722a`)
+- **ui**: eliminate per-frame HUD bar CSS transitions & redundant reticle style writes (#282) (`bb4ad96`)
+- **graphics**: freeze static & inactive matrixWorld subtrees with single inter-pass sync (#282) (`9582cd7`)
+- **graphics**: stagger planar water vs ship cubemap offscreen passes (#282) (`e7d6704`)
+
+### Bug Fixes
+
+- **perf,graphics**: address PR #293 adversarial review (bit-exact riverMist, AO restore retry, S4+ purge guard & verbatim GLSL test) (`a62a1c9`)
+
+### Refactoring
+
+- **graphics,ci**: DRY matrix-freeze helpers under 900 KB main budget & adjust Brotli ceiling (+1 KB) (#282) (`db28fff`)
+
+### Documentation
+
+- **perf**: add Phase 3 GTSO/heap unit tests, Diataxis notes, and AO global gate (#284) (`df84d82`)
+- **graphics**: document Phase 1 offscreen staggering, matrixWorld freeze & sync st4d manifest (#282) (`5b11fe6`)
 ## [0.50.0] - 2026-12-27
 
 ### Features

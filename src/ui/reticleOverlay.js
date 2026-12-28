@@ -71,7 +71,7 @@ export function createReticleOverlay() {
     return el;
   };
   const root = mkDiv(
-    'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;',
+    'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;contain:strict;',
     'hud-reticle-layer'
   );
   root.setAttribute?.('aria-hidden', 'true');
@@ -89,13 +89,29 @@ export function createReticleOverlay() {
 
   const amberSegEls = /** @type {SVGElement[]} */ ([...(nearEl.querySelectorAll?.('#ret-amber-segs path') || [])]);
   let lastBoostLit = -1,
-    visible = false;
+    visible = false,
+    lastNearTf = '',
+    lastNearOp = '',
+    lastFarTf = '';
 
   const setVisible = (show) => {
     if (visible === show) return;
     visible = show;
     nearEl.style.display = farEl.style.display = show ? 'block' : 'none';
   };
+
+  const projTf = (v, w, h, suf = '') =>
+    `translate3d(${((v.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-v.y * 0.5 + 0.5) * h).toFixed(1)}px, 0)${suf}`;
+
+  function syncFarReticle(arwing, camera, w, h) {
+    if (!arwing.reticleFar) return;
+    arwing.reticleFar.getWorldPosition(_farWorld);
+    _farWorld.project(camera);
+    const farTf = projTf(_farWorld, w, h);
+    if (farTf === lastFarTf) return;
+    lastFarTf = farTf;
+    farEl.style.transform = farTf;
+  }
 
   function update(arwing, camera, state) {
     if (
@@ -115,13 +131,17 @@ export function createReticleOverlay() {
     const hitU = Math.min(1, Math.max(0, (state.reticleHitTimer || 0) / RETICLE_OVERLAY_HIT_FLASH_SEC));
     const hasLock = Boolean(state.lockedTarget?.alive);
     const scale = hitU > 0 ? (state.reticleHitKind === 'armor' ? 1 - 0.1 * hitU : 1 + 0.1 * hitU) : 1;
-    nearEl.style.transform = `translate3d(${((_nearWorld.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_nearWorld.y * 0.5 + 0.5) * h).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
-    nearEl.style.opacity = Math.min(0.88, 0.5 + hitU * 0.36 + (hasLock ? 0.24 : 0)).toFixed(2);
-    if (arwing.reticleFar) {
-      arwing.reticleFar.getWorldPosition(_farWorld);
-      _farWorld.project(camera);
-      farEl.style.transform = `translate3d(${((_farWorld.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-_farWorld.y * 0.5 + 0.5) * h).toFixed(1)}px, 0)`;
+    const nearTf = projTf(_nearWorld, w, h, ` scale(${scale.toFixed(3)})`);
+    if (nearTf !== lastNearTf) {
+      lastNearTf = nearTf;
+      nearEl.style.transform = nearTf;
     }
+    const nearOp = Math.min(0.88, 0.5 + hitU * 0.36 + (hasLock ? 0.24 : 0)).toFixed(2);
+    if (nearOp !== lastNearOp) {
+      lastNearOp = nearOp;
+      nearEl.style.opacity = nearOp;
+    }
+    syncFarReticle(arwing, camera, w, h);
     const boostLit = Math.max(1, Math.ceil(((state.boost ?? 100) / 100) * amberSegEls.length));
     if (boostLit !== lastBoostLit) {
       lastBoostLit = boostLit;

@@ -14,6 +14,7 @@ Provides:
 
 import array
 import contextlib
+import json
 import math
 import os
 import time
@@ -21,11 +22,12 @@ import wave
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, StringProperty
-from mathutils import Quaternion, Vector
+from mathutils import Euler, Quaternion, Vector
 
 from . import biome_preview_stage, blender_compat, export_cinematics, ops_biome
 
 CINEMA_COL_NAME = "IB_Cinematics"
+BOA_COL_NAME = "IB_Cinematics_Boa"
 CAM_NAME = "IB_Cinema_Cam"
 TARGET_NAME = "IB_Cinema_Target"
 ROLL_DRIVER_EMPTY_NAME = "IB_Cinema_RollCtrl"
@@ -45,12 +47,6 @@ BOSS_BEAM_HIDDEN_NAMES = frozenset(
         "canyon_goliath_m42",
         "canyon_goliath_m43",
         "canyon_goliath_m44",
-        "mecha_boa_m51",
-        "mecha_boa_m52",
-        "mecha_boa_m53",
-        "mecha_boa_m54",
-        "mecha_boa_m55",
-        "mecha_boa_m56",
     )
 )
 BOSS_COL_NAMES = frozenset(("IB_iron_bastion", "IB_canyon_goliath", "IB_mecha_boa"))
@@ -134,9 +130,48 @@ MIN_SHIP_CLEARANCE = 7.5
 MIN_FOCAL_MM = 14.0
 MAX_FOCAL_MM = 48.0
 
+_Q_THREE_TO_BLENDER = Quaternion((1.0, 0.0, 0.0), math.pi * 0.5)
+_Q_THREE_TO_BLENDER_INV = _Q_THREE_TO_BLENDER.conjugated()
+
 _last_scrub_ts = 0.0
 _suppress_scrub = False
 _last_safety_state = {}
+
+
+def _three_euler_to_blender_quat(rot_xyz):
+    """Converts Three.js XYZ Euler radians to Blender Z-up quaternion (w, x, y, z)."""
+    q_three = Euler((float(rot_xyz[0]), float(rot_xyz[1]), float(rot_xyz[2])), "XYZ").to_quaternion()
+    return (_Q_THREE_TO_BLENDER @ q_three @ _Q_THREE_TO_BLENDER_INV).normalized()
+
+
+def _three_quat_to_blender_quat(q_xyzw):
+    """Converts Three.js quaternion (x, y, z, w) to Blender Z-up quaternion (w, x, y, z)."""
+    q_three = Quaternion((float(q_xyzw[3]), float(q_xyzw[0]), float(q_xyzw[1]), float(q_xyzw[2])))
+    return (_Q_THREE_TO_BLENDER @ q_three @ _Q_THREE_TO_BLENDER_INV).normalized()
+
+
+def _load_iso_track(repo_root, seq_id):
+    """Loads `assets/studio/cinematics/iso_tracks/<seq_id>.json` with strict path confinement."""
+    if not isinstance(seq_id, str) or not export_cinematics.SEQ_ID_RE.match(seq_id):
+        return None
+    try:
+        cin_dir = export_cinematics.resolve_confined_cinematics_dir(repo_root)
+    except (OSError, ValueError):
+        return None
+    iso_dir = os.path.join(cin_dir, "iso_tracks")
+    if os.path.islink(iso_dir) or not os.path.isdir(iso_dir):
+        return None
+    iso_real = os.path.realpath(iso_dir)
+    if not iso_real.startswith(cin_dir + os.sep):
+        return None
+    candidate = os.path.join(iso_real, f"{seq_id}.json")
+    if os.path.islink(candidate) or not os.path.isfile(candidate):
+        return None
+    real_target = os.path.realpath(candidate)
+    if not real_target.startswith(iso_real + os.sep):
+        return None
+    with open(real_target, encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def get_repo_root():
@@ -322,18 +357,21 @@ def _get_or_create_camera_rig(scene):
 
 
 def _hide_boss_beam_meshes(col):
-    """Hides rest-invisible boss laser beam meshes inside a linked boss collection."""
+    """Hides rest-invisible boss laser beam & `ibHiddenRest` meshes inside a boss collection."""
     if col is None:
         return 0
     hidden = 0
     for obj in col.objects:
+        is_hidden_rest = bool(obj.get("ibHiddenRest", False)) or bool(
+            obj.data and obj.data.get("ibHiddenRest", False)
+        )
         is_named_beam = obj.name in BOSS_BEAM_HIDDEN_NAMES
         is_long_beam = (
             obj.type == "MESH"
             and max(float(d) for d in obj.dimensions) > 40.0
             and abs(float(obj.location.y)) > 25.0
         )
-        if is_named_beam or is_long_beam:
+        if is_hidden_rest or is_named_beam or is_long_beam:
             with contextlib.suppress(AttributeError, RuntimeError):
                 obj.hide_viewport = True
                 obj.hide_render = True
@@ -341,6 +379,85 @@ def _hide_boss_beam_meshes(col):
     for child in col.children:
         hidden += _hide_boss_beam_meshes(child)
     return hidden
+
+
+def _purge_boa_collection():
+    """Removes `IB_Cinematics_Boa` and all appended Boa objects/orphan data cleanly."""
+    boa_col = bpy.data.collections.get(BOA_COL_NAME)
+    if boa_col is None:
+        return
+    orphan_meshes = []
+    orphan_mats = []
+    for obj in list(boa_col.objects):
+        _detach_and_purge_action(obj)
+        if obj.type == "MESH" and obj.data is not None:
+            orphan_meshes.append(obj.data)
+            for mat in obj.data.materials:
+                if mat is not None:
+                    orphan_mats.append(mat)
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for mesh in set(orphan_meshes):
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    for mat in set(orphan_mats):
+        if mat.users == 0:
+            bpy.data.materials.remove(mat)
+    bpy.data.collections.remove(boa_col)
+
+
+def _spawn_appended_boa(col, boss_obj, repo_root, warnings=None):
+    """Appends `mecha_boa.blend` objects into `IB_Cinematics_Boa` under `boss_obj` for animation."""
+    _purge_boa_collection()
+    abs_path = os.path.join(repo_root, BOSS_SPECS[3][0])
+    if not os.path.isfile(abs_path):
+        if warnings is not None:
+            warnings.append("mecha_boa.blend missing for appended rig")
+        return {}
+    boa_col = bpy.data.collections.new(BOA_COL_NAME)
+    col.children.link(boa_col)
+    before_cols = set(bpy.data.collections)
+    before_objs = set(bpy.data.objects)
+    with bpy.data.libraries.load(abs_path, link=False) as (df, dt):
+        if "IB_mecha_boa" in df.collections:
+            dt.collections = ["IB_mecha_boa"]
+    new_cols = [c for c in bpy.data.collections if c not in before_cols]
+    new_objs = [o for o in bpy.data.objects if o not in before_objs and o.library is None]
+    kept_objs = []
+    for obj in new_objs:
+        if obj.type in ("CAMERA", "LIGHT") or obj.name.startswith("IB_Studio_"):
+            data = obj.data
+            bpy.data.objects.remove(obj, do_unlink=True)
+            if data is not None and data.users == 0:
+                if isinstance(data, bpy.types.Camera):
+                    bpy.data.cameras.remove(data)
+                elif isinstance(data, bpy.types.Light):
+                    bpy.data.lights.remove(data)
+            continue
+        for c in list(obj.users_collection):
+            c.objects.unlink(obj)
+        boa_col.objects.link(obj)
+        kept_objs.append(obj)
+    for tc in new_cols:
+        if tc is not boa_col and tc.users == 0:
+            bpy.data.collections.remove(tc)
+        elif tc is not boa_col:
+            with contextlib.suppress(RuntimeError):
+                bpy.data.collections.remove(tc)
+    kept_set = set(kept_objs)
+    for obj in kept_objs:
+        if obj.parent is None or obj.parent not in kept_set:
+            obj.parent = boss_obj
+            obj.matrix_parent_inverse.identity()
+            obj.location = (0.0, 0.0, 0.0)
+            obj.rotation_mode = "QUATERNION"
+            obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+            obj.scale = (1.0, 1.0, 1.0)
+    _hide_boss_beam_meshes(boa_col)
+    boa_nodes = {}
+    for obj in kept_objs:
+        if obj.name == "boa_head" or obj.name.startswith("boa_seg_"):
+            boa_nodes[obj.name] = obj
+    return boa_nodes
 
 
 def _detach_and_purge_action(id_block):
@@ -450,8 +567,24 @@ def _ensure_actors(scene, sector, repo_root, warnings=None):
         col, ARWING_ACTOR_NAME, repo_root, ARWING_SPEC[0], ARWING_SPEC[1], 3.2, warnings=warnings
     )
     b_sec = sector if sector in BOSS_SPECS else 1
-    b_rel, b_col = BOSS_SPECS[b_sec]
     old_boss = bpy.data.objects.get(BOSS_ACTOR_NAME)
+    if b_sec == 3:
+        if old_boss is not None and (
+            int(old_boss.get("ib_boss_sector", -1)) != 3 or old_boss.instance_type == "COLLECTION"
+        ):
+            _detach_and_purge_action(old_boss)
+            _remove_obj(BOSS_ACTOR_NAME)
+            old_boss = None
+        if old_boss is None:
+            boss = bpy.data.objects.new(BOSS_ACTOR_NAME, None)
+            _link_to_col(boss, col)
+        else:
+            boss = old_boss
+            _link_to_col(boss, col)
+        boss["ib_boss_sector"] = 3
+        return arwing, boss
+    _purge_boa_collection()
+    b_rel, b_col = BOSS_SPECS[b_sec]
     if old_boss is not None and int(old_boss.get("ib_boss_sector", -1)) != b_sec:
         _detach_and_purge_action(old_boss)
         _remove_obj(BOSS_ACTOR_NAME)
@@ -664,39 +797,64 @@ def build_articulated_rigs(scene, sector, repo_root, warnings=None):
         _build_boss_turrets_rig(col, boss, arwing)
 
 
+def _build_wire_sphere_rings_mesh(name, radius, segs=48):
+    """Builds a 0-face 3-ring orthogonal wireframe sphere (XY, XZ, YZ) so actors stay 100% visible."""
+    mesh = bpy.data.meshes.new(name)
+    verts = []
+    edges = []
+    for plane in range(3):
+        base = len(verts)
+        for i in range(segs):
+            a = (i / float(segs)) * math.tau
+            ca, sa = math.cos(a) * radius, math.sin(a) * radius
+            if plane == 0:
+                verts.append((ca, sa, 0.0))
+            elif plane == 1:
+                verts.append((ca, 0.0, sa))
+            else:
+                verts.append((0.0, ca, sa))
+            edges.append((base + i, base + ((i + 1) % segs)))
+    mesh.from_pydata(verts, edges, [])
+    return mesh
+
+
 def ensure_safety_gizmos(scene, floor_z=0.0):
-    """Creates `IB_Safety_Floor_2_2m` and `IB_Safety_Ship_7_5m` wireframe gizmos."""
+    """Creates edge-only wireframe `IB_Safety_Floor_2_2m` and `IB_Safety_Ship_7_5m` gizmos (0 blocking faces)."""
     col = _ensure_collection(scene)
-    safe_rgba = (0.12, 0.92, 0.85, 0.30)
-    floor_mat = _make_unlit_wire_material("IB_Safety_Floor_Mat", safe_rgba)
-    ship_mat = _make_unlit_wire_material("IB_Safety_Ship_Mat", safe_rgba)
+    safe_rgba = (0.12, 0.92, 0.85, 0.75)
 
     floor_obj = bpy.data.objects.get(SAFETY_FLOOR_NAME)
     if floor_obj is None:
         mesh = bpy.data.meshes.new(SAFETY_FLOOR_NAME)
-        verts = [(-44.0, -40.0, 0.0), (44.0, -40.0, 0.0), (44.0, 150.0, 0.0), (-44.0, 150.0, 0.0)]
-        mesh.from_pydata(verts, [(0, 1), (1, 2), (2, 3), (3, 0)], [(0, 1, 2, 3)])
+        verts = [
+            (-44.0, -40.0, 0.0),
+            (44.0, -40.0, 0.0),
+            (44.0, 150.0, 0.0),
+            (-44.0, 150.0, 0.0),
+            (-44.0, 55.0, 0.0),
+            (44.0, 55.0, 0.0),
+            (0.0, -40.0, 0.0),
+            (0.0, 150.0, 0.0),
+        ]
+        edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (6, 7)]
+        mesh.from_pydata(verts, edges, [])
         floor_obj = bpy.data.objects.new(SAFETY_FLOOR_NAME, mesh)
-        floor_obj.display_type = "SOLID"
         floor_obj.hide_render = True
-        floor_obj.data.materials.append(floor_mat)
+        floor_obj.hide_select = True
+        floor_obj.color = safe_rgba
         _link_to_col(floor_obj, col)
-    floor_obj.display_type = "SOLID"
+    floor_obj.display_type = "WIRE"
     floor_obj.location = (0.0, 0.0, floor_z + MIN_FLOOR_CLEARANCE)
 
     ship_obj = bpy.data.objects.get(SAFETY_SHIP_NAME)
     if ship_obj is None:
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=MIN_SHIP_CLEARANCE, location=(0.0, 0.0, 0.0))
-        ship_obj = bpy.context.active_object
-        ship_obj.name = SAFETY_SHIP_NAME
-        ship_obj.data.name = SAFETY_SHIP_NAME
-        for c in list(ship_obj.users_collection):
-            c.objects.unlink(ship_obj)
-        _link_to_col(ship_obj, col)
-        ship_obj.display_type = "SOLID"
+        mesh = _build_wire_sphere_rings_mesh(SAFETY_SHIP_NAME, MIN_SHIP_CLEARANCE, segs=48)
+        ship_obj = bpy.data.objects.new(SAFETY_SHIP_NAME, mesh)
         ship_obj.hide_render = True
-        ship_obj.data.materials.append(ship_mat)
-    ship_obj.display_type = "SOLID"
+        ship_obj.hide_select = True
+        ship_obj.color = safe_rgba
+        _link_to_col(ship_obj, col)
+    ship_obj.display_type = "WIRE"
     arwing = bpy.data.objects.get(ARWING_ACTOR_NAME)
     if arwing is not None:
         ship_obj.parent = arwing
@@ -1233,10 +1391,154 @@ def _bake_sequence_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, samples, has_
         _bulk_set_fcurve(boss_fc, "rotation_euler", idx, frames, boss_rots[idx])
     _bulk_set_fcurve(cam_fc, '["ib_cinema_roll_rad"]', 0, frames, cam_rolls)
     _bulk_set_fcurve(lens_fc, "lens", 0, frames, cam_lens)
+    arwing.rotation_mode = "XYZ"
+    boss.rotation_mode = "XYZ"
     if has_nonzero_roll:
         cam_obj.rotation_mode = "QUATERNION"
         for idx in range(4):
             _bulk_set_fcurve(cam_fc, "rotation_quaternion", idx, frames, cam_quats[idx])
+
+
+def _bake_boa_iso_fcurves(frames_data, frames, boa_nodes):
+    """Bulk-bakes Mecha-Boa head, 16 spine segments, and girth scale F-Curves."""
+    if not boa_nodes or not frames_data or "boaHead" not in frames_data[0]:
+        return
+    head_obj = boa_nodes.get("boa_head")
+    if head_obj is not None:
+        head_locs = [[], [], []]
+        head_quats = [[], [], [], []]
+        prev_q = None
+        for fd in frames_data:
+            bh = fd["boaHead"]
+            hl = blender_compat.three_to_blender(bh[0:3])
+            hq = _three_quat_to_blender_quat(bh[3:7])
+            if prev_q is not None and prev_q.dot(hq) < 0.0:
+                hq.negate()
+            prev_q = hq.copy()
+            for idx in range(3):
+                head_locs[idx].append(hl[idx])
+            for idx in range(4):
+                head_quats[idx].append(hq[idx])
+        head_obj.rotation_mode = "QUATERNION"
+        _h_act, h_fc = _ensure_action_channelbag(head_obj, "IB_Boa_head_Action")
+        for idx in range(3):
+            _bulk_set_fcurve(h_fc, "location", idx, frames, head_locs[idx])
+        for idx in range(4):
+            _bulk_set_fcurve(h_fc, "rotation_quaternion", idx, frames, head_quats[idx])
+
+    seg_count = len(frames_data[0].get("boaSegs") or ())
+    for si in range(seg_count):
+        seg_obj = boa_nodes.get(f"boa_seg_{si:02d}")
+        if seg_obj is None:
+            continue
+        girth_obj = boa_nodes.get(f"boa_seg_{si:02d}_girth")
+        s_locs = [[], [], []]
+        s_quats = [[], [], [], []]
+        g_scales = [[], [], []]
+        has_girth = girth_obj is not None and len(frames_data[0]["boaSegs"][si]) >= 10
+        prev_q = None
+        for fd in frames_data:
+            seg = fd["boaSegs"][si]
+            sl = blender_compat.three_to_blender(seg[0:3])
+            sq = _three_quat_to_blender_quat(seg[3:7])
+            if prev_q is not None and prev_q.dot(sq) < 0.0:
+                sq.negate()
+            prev_q = sq.copy()
+            for idx in range(3):
+                s_locs[idx].append(sl[idx])
+            for idx in range(4):
+                s_quats[idx].append(sq[idx])
+            if has_girth:
+                # Three.js (sx, sy, sz) = (g, g, 1) -> Blender Z-up (sx, sz, sy) = (g, 1, g)
+                g_scales[0].append(float(seg[7]))
+                g_scales[1].append(float(seg[9]))
+                g_scales[2].append(float(seg[8]))
+        seg_obj.rotation_mode = "QUATERNION"
+        seg_obj.scale = (1.0, 1.0, 1.0)
+        _s_act, s_fc = _ensure_action_channelbag(seg_obj, f"IB_Boa_seg_{si:02d}_Action")
+        for idx in range(3):
+            _bulk_set_fcurve(s_fc, "location", idx, frames, s_locs[idx])
+        for idx in range(4):
+            _bulk_set_fcurve(s_fc, "rotation_quaternion", idx, frames, s_quats[idx])
+        if has_girth:
+            _g_act, g_fc = _ensure_action_channelbag(girth_obj, f"IB_Boa_seg_{si:02d}_girth_Action")
+            for idx in range(3):
+                _bulk_set_fcurve(g_fc, "scale", idx, frames, g_scales[idx])
+
+
+def _bake_iso_track_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, iso_track, floor_z, boa_nodes=None):
+    """Bulk-bakes deterministic 60 Hz ISO reference tracks into Blender Timeline F-Curves."""
+    frames_data = iso_track.get("frames") or []
+    frame_start = int(iso_track.get("frameStart", 0))
+    frames = [frame_start + i for i in range(len(frames_data))]
+    y_shift = float(floor_z) - float(iso_track.get("baseFloor", 0.0))
+
+    cam_locs = [[], [], []]
+    tgt_locs = [[], [], []]
+    cam_lens = []
+    cam_rolls = []
+    arw_locs = [[], [], []]
+    arw_quats = [[], [], [], []]
+    boss_locs = [[], [], []]
+    boss_quats = [[], [], [], []]
+    boss_scales = []
+    prev_arw_q = None
+    prev_boss_q = None
+
+    for fd in frames_data:
+        c = fd["cam"]
+        a = fd["arwing"]
+        b = fd["boss"]
+        cam_bl = blender_compat.three_to_blender((c[0], c[1] + y_shift, c[2]))
+        tgt_bl = blender_compat.three_to_blender((c[3], c[4] + y_shift, c[5]))
+        arw_bl = blender_compat.three_to_blender((a[0], a[1] + y_shift, a[2]))
+        boss_bl = blender_compat.three_to_blender((b[0], b[1] + y_shift, b[2]))
+        aq = _three_euler_to_blender_quat(a[3:6])
+        bq = _three_euler_to_blender_quat(b[3:6])
+        if prev_arw_q is not None and prev_arw_q.dot(aq) < 0.0:
+            aq.negate()
+        prev_arw_q = aq.copy()
+        if prev_boss_q is not None and prev_boss_q.dot(bq) < 0.0:
+            bq.negate()
+        prev_boss_q = bq.copy()
+        for idx in range(3):
+            cam_locs[idx].append(cam_bl[idx])
+            tgt_locs[idx].append(tgt_bl[idx])
+            arw_locs[idx].append(arw_bl[idx])
+            boss_locs[idx].append(boss_bl[idx])
+        for idx in range(4):
+            arw_quats[idx].append(aq[idx])
+            boss_quats[idx].append(bq[idx])
+        boss_scales.append(float(fd.get("bossScale", 1.0)))
+        cam_lens.append(blender_compat.fov_deg_to_focal_mm(float(c[6]), 24.0))
+        cam_rolls.append(float(c[7]))
+
+    cam_action_name = f"IB_Cam_{seq_id}"
+    _remove_nla_strip(cam_obj, cam_action_name)
+    _cam_act, cam_fc = _ensure_action_channelbag(cam_obj, cam_action_name)
+    _lens_act, lens_fc = _ensure_action_channelbag(cam_obj.data, f"{CAM_NAME}_Lens_Action")
+    _tgt_act, tgt_fc = _ensure_action_channelbag(tgt_obj, f"{TARGET_NAME}_Action")
+    _arw_act, arw_fc = _ensure_action_channelbag(arwing, f"{ARWING_ACTOR_NAME}_Action")
+    _boss_act, boss_fc = _ensure_action_channelbag(boss, f"{BOSS_ACTOR_NAME}_Action")
+
+    cam_obj.rotation_mode = "QUATERNION"
+    cam_obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+    arwing.rotation_mode = "QUATERNION"
+    boss.rotation_mode = "QUATERNION"
+    boss.scale = (boss_scales[0], boss_scales[0], boss_scales[0]) if boss_scales else (1.0, 1.0, 1.0)
+
+    for idx in range(3):
+        _bulk_set_fcurve(cam_fc, "location", idx, frames, cam_locs[idx])
+        _bulk_set_fcurve(tgt_fc, "location", idx, frames, tgt_locs[idx])
+        _bulk_set_fcurve(arw_fc, "location", idx, frames, arw_locs[idx])
+        _bulk_set_fcurve(boss_fc, "location", idx, frames, boss_locs[idx])
+        _bulk_set_fcurve(boss_fc, "scale", idx, frames, boss_scales)
+    for idx in range(4):
+        _bulk_set_fcurve(arw_fc, "rotation_quaternion", idx, frames, arw_quats[idx])
+        _bulk_set_fcurve(boss_fc, "rotation_quaternion", idx, frames, boss_quats[idx])
+    _bulk_set_fcurve(cam_fc, '["ib_cinema_roll_rad"]', 0, frames, cam_rolls)
+    _bulk_set_fcurve(lens_fc, "lens", 0, frames, cam_lens)
+    _bake_boa_iso_fcurves(frames_data, frames, boa_nodes)
 
 
 def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, build_rigs=True, sync_audio=True):
@@ -1270,6 +1572,9 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
             _ensure_stage_for_sector(scene, b_sector, root, warnings=warnings)
         cam_obj, tgt_obj = _get_or_create_camera_rig(scene)
         arwing, boss = _ensure_actors(scene, b_sector, root, warnings=warnings)
+        boa_nodes = {}
+        if b_sector == 3:
+            boa_nodes = _spawn_appended_boa(_ensure_collection(scene), boss, root, warnings=warnings)
         ensure_safety_gizmos(scene, floor_z=floor_z)
 
         _clear_object_animation(cam_obj)
@@ -1277,40 +1582,56 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
         _clear_object_animation(arwing)
         _clear_object_animation(boss)
 
-        actors = doc.get("actors") or {}
-        arw_track = actors.get("arwing") or []
-        boss_track = actors.get("boss") or []
-        sample_step = 1 if frame_end <= 180 else max(2, frame_end // 120)
-        sample_frames = list(range(0, frame_end + 1, sample_step))
-        if sample_frames[-1] != frame_end:
-            sample_frames.append(frame_end)
+        iso_track = _load_iso_track(root, seq_id) if doc.get("mode") == "SPRING_PROFILE" else None
+        if iso_track is not None and iso_track.get("frames"):
+            frame_start = int(iso_track.get("frameStart", 0))
+            frame_end = int(iso_track.get("frameEnd", len(iso_track["frames"]) - 1))
+            scene.frame_start = frame_start
+            scene.frame_end = frame_end
+            for cname in ("IB_TrackTo", "IB_RollOffset"):
+                con = cam_obj.constraints.get(cname)
+                if con is not None:
+                    con.mute = False
+            roll_ctrl = bpy.data.objects.get(ROLL_DRIVER_EMPTY_NAME)
+            if roll_ctrl is not None:
+                roll_ctrl.hide_viewport = False
+            _bake_iso_track_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, iso_track, floor_z, boa_nodes=boa_nodes)
+            _store_nla_action(cam_obj, f"IB_Cam_{seq_id}", frame_start)
+        else:
+            actors = doc.get("actors") or {}
+            arw_track = actors.get("arwing") or []
+            boss_track = actors.get("boss") or []
+            sample_step = 1 if frame_end <= 180 else max(2, frame_end // 120)
+            sample_frames = list(range(0, frame_end + 1, sample_step))
+            if sample_frames[-1] != frame_end:
+                sample_frames.append(frame_end)
 
-        samples = []
-        for f in sample_frames:
-            t = f / float(fps)
-            ship_p, ship_r = _eval_actor_track(arw_track, t, (0.0, 6.5, 0.0))
-            boss_p, boss_r = _eval_actor_track(boss_track, t, (0.0, 0.0, -86.0))
-            ship_w = (ship_p[0], ship_p[1] + floor_z, ship_p[2])
-            boss_w = (boss_p[0], boss_p[1] + floor_z, boss_p[2])
-            if doc.get("mode") == "SPLINE_KEYFRAMES":
-                cam_p, look_p, focal_mm, roll_rad = _eval_spline_pose(doc, t, floor_z, ship_w, boss_w)
-            else:
-                cam_p, look_p, focal_mm, roll_rad = _eval_spring_profile_pose(doc, t, floor_z, ship_w, boss_w)
-            samples.append((f, cam_p, look_p, focal_mm, float(roll_rad), ship_w, ship_r, boss_w, boss_r))
+            samples = []
+            for f in sample_frames:
+                t = f / float(fps)
+                ship_p, ship_r = _eval_actor_track(arw_track, t, (0.0, 6.5, 0.0))
+                boss_p, boss_r = _eval_actor_track(boss_track, t, (0.0, 0.0, -86.0))
+                ship_w = (ship_p[0], ship_p[1] + floor_z, ship_p[2])
+                boss_w = (boss_p[0], boss_p[1] + floor_z, boss_p[2])
+                if doc.get("mode") == "SPLINE_KEYFRAMES":
+                    cam_p, look_p, focal_mm, roll_rad = _eval_spline_pose(doc, t, floor_z, ship_w, boss_w)
+                else:
+                    cam_p, look_p, focal_mm, roll_rad = _eval_spring_profile_pose(doc, t, floor_z, ship_w, boss_w)
+                samples.append((f, cam_p, look_p, focal_mm, float(roll_rad), ship_w, ship_r, boss_w, boss_r))
 
-        has_nonzero_roll = any(abs(item[4]) > 1e-5 for item in samples)
-        track_con = cam_obj.constraints.get("IB_TrackTo")
-        roll_con = cam_obj.constraints.get("IB_RollOffset")
-        if track_con is not None:
-            track_con.mute = has_nonzero_roll
-        if roll_con is not None:
-            roll_con.mute = has_nonzero_roll
-        roll_ctrl = bpy.data.objects.get(ROLL_DRIVER_EMPTY_NAME)
-        if roll_ctrl is not None:
-            roll_ctrl.hide_viewport = False
+            has_nonzero_roll = any(abs(item[4]) > 1e-5 for item in samples)
+            track_con = cam_obj.constraints.get("IB_TrackTo")
+            roll_con = cam_obj.constraints.get("IB_RollOffset")
+            if track_con is not None:
+                track_con.mute = has_nonzero_roll
+            if roll_con is not None:
+                roll_con.mute = has_nonzero_roll
+            roll_ctrl = bpy.data.objects.get(ROLL_DRIVER_EMPTY_NAME)
+            if roll_ctrl is not None:
+                roll_ctrl.hide_viewport = False
 
-        _bake_sequence_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, samples, has_nonzero_roll)
-        _store_nla_action(cam_obj, f"IB_Cam_{seq_id}", 0)
+            _bake_sequence_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, samples, has_nonzero_roll)
+            _store_nla_action(cam_obj, f"IB_Cam_{seq_id}", 0)
 
         scene.timeline_markers.clear()
         for mk in doc.get("markers") or []:

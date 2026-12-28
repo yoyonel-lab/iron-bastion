@@ -291,3 +291,70 @@ export function applyCinematicMarkerToOutbox(marker, state, outbox) {
   if (!outbox) return;
   MARKER_EMITTERS[ev]?.(outbox, p);
 }
+
+const VISUAL_STATE_MARKERS = new Set([
+  'EXPOSURE_PULSE',
+  'FOG_NEAR',
+  'DESATURATE',
+  'TIME_SCALE',
+  'TRANSITION_VEIL',
+]);
+const MAX_FIRED_MARKERS = 128;
+
+function applyRewindMarkers(markers, len, t, fired, onMarker, onResetVisuals) {
+  onResetVisuals();
+  for (let i = 0; i < len; i++) {
+    const m = markers[i];
+    if (!VISUAL_STATE_MARKERS.has(m.event)) continue;
+    if (m.t > t) fired[i] = 0;
+    else {
+      onMarker(m);
+      fired[i] = 1;
+    }
+  }
+}
+
+function applyForwardMarkers(markers, len, prevSnap, t, fired, onMarker) {
+  const first = prevSnap < 0;
+  for (let i = 0; i < len; i++) {
+    const m = markers[i];
+    const mt = m.t;
+    if (!(first ? mt >= 0 && mt <= t : mt > prevSnap && mt <= t)) continue;
+    if (!VISUAL_STATE_MARKERS.has(m.event) && fired[i]) continue;
+    fired[i] = 1;
+    onMarker(m);
+  }
+}
+
+/**
+ * Creates a reusable zero-allocation marker cursor with rewind visual reset and one-shot dedupe.
+ * @param {(marker: any) => void} onMarker Callback invoked per triggered marker.
+ * @param {() => void} onResetVisuals Callback invoked when scrubbing backward (`t < prevT`).
+ */
+export function createSplineMarkerCursor(onMarker, onResetVisuals) {
+  let prevT = -1;
+  const fired = new Uint8Array(MAX_FIRED_MARKERS);
+  return {
+    reset: () => {
+      prevT = -1;
+      fired.fill(0);
+    },
+    clearPrevT: () => {
+      prevT = -1;
+    },
+    capturePrevT: () => prevT,
+    step: (stateName, sector, t, prevSnap, isSameState) => {
+      const seq = resolveCinematicSequence(stateName, sector);
+      if (!seq || seq.mode !== 'SPLINE_KEYFRAMES') return;
+      const markers = seq.markers;
+      if (markers && markers.length) {
+        const len = Math.min(markers.length, MAX_FIRED_MARKERS);
+        if (t < prevSnap) applyRewindMarkers(markers, len, t, fired, onMarker, onResetVisuals);
+        else applyForwardMarkers(markers, len, prevSnap, t, fired, onMarker);
+      } else if (t < prevSnap) {
+        onResetVisuals();
+      }
+      prevT = isSameState ? t : -1;
+    },
+  };
+}

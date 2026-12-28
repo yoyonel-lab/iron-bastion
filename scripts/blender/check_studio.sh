@@ -22,6 +22,7 @@ node "${ROOT_DIR}/scripts/compile_studio_biomes.mjs" --check
 node "${ROOT_DIR}/scripts/compile_studio_vfx.mjs" --check
 node "${ROOT_DIR}/scripts/compile_ui_tokens.mjs" --check
 node "${ROOT_DIR}/scripts/compile_studio_cinematics.mjs" --check
+node "${ROOT_DIR}/scripts/bake_cinematics_iso_tracks.mjs" --check
 
 mkdir -p "${ROOT_DIR}/.cache/studio"
 READY_DIR="$(mktemp -d "${ROOT_DIR}/.cache/studio/ready-XXXXXX")"

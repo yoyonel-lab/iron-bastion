@@ -123,7 +123,10 @@ export function createStaticShadowSystem(
   let customSunDir = null;
   const _sunTmp = new THREE.Vector3();
   const depthMat = createShadowDepthMat();
-  const shadowScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
+  const shadowScene = Object.assign(new THREE.Scene(), {
+    overrideMaterial: depthMat,
+    matrixWorldAutoUpdate: false,
+  });
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
   const fallbackTex = createFallbackShadowDepthTexture(renderer);
   U.uStaticShadowMap.value = U.uBossShadowMap.value = fallbackTex;
@@ -134,12 +137,10 @@ export function createStaticShadowSystem(
     fallbackTex,
     uniforms: U,
     createRenderTarget: (w, h, d24) => createShadowRenderTarget(w, h, d24, renderer),
-    buildMergedGeometry: (root) => buildMergedShadowGeometry(root),
+    buildMergedGeometry: buildMergedShadowGeometry,
   };
   const bossPass = createBossShadowPass(bpCfg);
-  const urlWaterSoftOff =
-    typeof globalThis.location?.search === 'string' &&
-    new URLSearchParams(globalThis.location.search).get('waterSoftShadow') === '0';
+  const urlWaterSoftOff = /(?:^|[?&])waterSoftShadow=0(?:&|$)/.test(globalThis.location?.search || '');
   const waterSoft = createWaterSoftShadowManager({
     gpuManager,
     loader: waterShadowLoader,
@@ -159,20 +160,29 @@ export function createStaticShadowSystem(
   };
   /** @type {Record<string, any>} */
   const stats = Object.fromEntries(ZERO_STATS.map((k) => [k, 0]));
-  const syncSpecStats = (sp) => {
-    Object.assign(stats, { enabled: sp.enabled, width: sp.width, height: sp.height, depth24: sp.depth24 });
-    Object.assign(stats, { pcf: sp.pcf, bossShadowMapSize: sp.bossMapSize });
-  };
+  const syncSpecStats = (sp) =>
+    Object.assign(stats, {
+      enabled: sp.enabled,
+      width: sp.width,
+      height: sp.height,
+      depth24: sp.depth24,
+      pcf: sp.pcf,
+      bossShadowMapSize: sp.bossMapSize,
+    });
   syncSpecStats(activeSpec);
   // waterfallFade: deprecated constant (1.0) — S3 uses real 3D multi-elevation continuity instead of blackout fade
   Object.assign(stats, { lastBakeMode: 'none', waterfallFade: 1, bossShadowActive: false });
 
+  const disposeRt = () => {
+    renderTarget?.depthTexture?.dispose?.();
+    renderTarget?.dispose?.();
+    renderTarget = null;
+  };
   function ensureRenderTarget(spec) {
     if (!spec.enabled) return (U.uStaticShadowMap.value = fallbackTex);
     const sameD24 = (renderTarget?.depthTexture?.type === THREE.UnsignedIntType) === Boolean(spec.depth24);
     if (!renderTarget || renderTarget.width !== spec.width || renderTarget.height !== spec.height || !sameD24) {
-      renderTarget?.depthTexture?.dispose?.();
-      renderTarget?.dispose?.();
+      disposeRt();
       renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24, renderer);
       bakedKey = null;
     }
@@ -183,12 +193,11 @@ export function createStaticShadowSystem(
   syncStaticShadowUniforms(settings, false);
 
   const onContextRestored = () => {
-    renderTarget?.depthTexture?.dispose?.();
-    renderTarget?.dispose?.();
-    renderTarget = null;
+    disposeRt();
     bakedKey = null;
     bossPass.syncSize(0);
     ensureRenderTarget(activeSpec);
+    waterSoft.reloadActive();
   };
   const domEl = renderer?.domElement;
   domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
@@ -571,14 +580,13 @@ export function createStaticShadowSystem(
       recordBossStats(bossPass.deactivate());
     },
     setTuning(p = {}) {
-      if (p.normalOffset !== undefined)
-        tuning.normalOffset = p.normalOffset === null ? null : clamp(Number(p.normalOffset), 0, 1.5);
-      if (p.depthBias !== undefined)
-        tuning.depthBias = p.depthBias === null ? null : clamp(Number(p.depthBias), 0, 0.01);
+      const optNum = (v, lo, hi) => (v === null ? null : clamp(Number(v), lo, hi));
+      if (p.normalOffset !== undefined) tuning.normalOffset = optNum(p.normalOffset, 0, 1.5);
+      if (p.depthBias !== undefined) tuning.depthBias = optNum(p.depthBias, 0, 0.01);
       if (p.pcfRadiusMul !== undefined)
         U.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul = clamp(Number(p.pcfRadiusMul), 0.15, 4);
       if (p.pcf !== undefined) {
-        tuning.pcfOverride = p.pcf === null ? null : clamp(Number(p.pcf), 0, 2);
+        tuning.pcfOverride = optNum(p.pcf, 0, 2);
         stats.pcf = U.uStaticShadowParams.value.z = tuning.pcfOverride ?? activeSpec.pcf;
       }
       if (p.sunElevationDeg !== undefined) applySunElevation(p.sunElevationDeg);
@@ -613,9 +621,7 @@ export function createStaticShadowSystem(
       }
       sectorRecords.clear();
       depthMat.dispose();
-      renderTarget?.depthTexture?.dispose?.();
-      renderTarget?.dispose?.();
-      renderTarget = null;
+      disposeRt();
       fallbackTex.dispose();
     },
     whenWaterSoftShadowReady: () => waterSoft.whenReady(),

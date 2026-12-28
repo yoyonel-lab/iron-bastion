@@ -170,7 +170,7 @@ async function bundleJs(bgmSource, meshManifest) {
         },
         {
           name: 'levels-data',
-          test: /(?:core[\\/](?:levelsBuiltin|biomesBuiltin|biomeRegistry|waterSurface|sectorCheckpoint|worldSpecs|cameraSpecs|cinematicsBuiltin|cinematicPlayer|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+          test: /(?:core[\\/](?:levelsBuiltin|biomesBuiltin|biomeRegistry|waterSurface|sectorCheckpoint|worldSpecs|cameraSpecs|cinematicsBuiltin|cinematicPlayer|gameFsm|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime|cameraDirector|transitionDirector))\.js/,
         },
       ],
     },

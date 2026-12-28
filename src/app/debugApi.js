@@ -234,6 +234,7 @@ export function createDebugApi(c) {
       loadLevelsFromIndexUrl,
       refreshActiveBiome: (opts) => c.refreshActiveBiome?.(opts) ?? null,
       applyLiveBiomeSpec: (spec, opts) => c.applyLiveBiomeSpec?.(spec, opts) ?? null,
+      markStaticSubtreeDirty: (root) => c.markStaticSubtreeDirty?.(root),
       setActiveBiomeOverride: (key) => {
         setActiveBiomeOverride(key);
         c.updateBiome?.(
