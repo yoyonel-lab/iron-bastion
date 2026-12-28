@@ -2,6 +2,19 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.51.0] - 2026-12-28
+
+### Features
+
+- **perf**: add VSync-independent Desktop Vulkan GPU/headroom telemetry, --uncapped mode & --compare CLI (`300bdaf`)
+
+### Bug Fixes
+
+- **perf**: address PR #294 external review (legacy compare fallback, mode mismatch guard, query cap & tests) (`83ab696`)
+
+### Other Changes
+
+- **docs**: sync coherence-history.bin for v0.50.1 & enforce clean-repo release rule (`5ffbb83`)
 ## [0.50.1] - 2026-12-28
 
 ### Performance
