@@ -14,6 +14,7 @@ import {
   SECTOR_MANIFEST,
   resolveSectorEntitySpec,
   createSpeedLines,
+  getAllLevels,
   getGRingMaterials,
   updateGRingAnimations,
 } from './sectorEntitiesRegistry.js';
@@ -157,12 +158,10 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, ARWING_SPAWN_Y, 0);
 
-  const s1 = SECTOR_MANIFEST[1];
-  const s2 = SECTOR_MANIFEST[2];
-  const s3 = SECTOR_MANIFEST[3];
-  const boss = addBoss(scene, gm, s1.createBoss(materials), s1.bossOwner, s1.scope);
-  const canyonBoss = addBoss(scene, gm, s2.createBoss(materials), s2.bossOwner, s2.scope);
-  const boaBoss = addBoss(scene, gm, s3.createBoss(materials), s3.bossOwner, s3.scope);
+  const [s1, s2, s3] = [SECTOR_MANIFEST[1], SECTOR_MANIFEST[2], SECTOR_MANIFEST[3]];
+  const [boss, canyonBoss, boaBoss] = [s1, s2, s3].map((s) =>
+    addBoss(scene, gm, s.createBoss(materials), s.bossOwner, s.scope)
+  );
 
   const worldPropsGroup = new THREE.Group();
   scene.add(worldPropsGroup);
@@ -205,20 +204,29 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       });
     }
   };
+  const rootsOf = (snap) =>
+    [
+      snap.bossBackdrop,
+      snap.gorgeBackdrop,
+      ...(snap.instancedMeshes || []),
+      ...snap.items.map((i) => i?.mesh),
+    ].filter(Boolean);
   const detachAndDisposeOldScenery = (oldSnap, liveGeos) => {
     const oldGeos = new Set();
-    const roots = [];
-    if (oldSnap.bossBackdrop) roots.push(oldSnap.bossBackdrop);
-    if (oldSnap.gorgeBackdrop) roots.push(oldSnap.gorgeBackdrop);
-    if (oldSnap.instancedMeshes) roots.push(...oldSnap.instancedMeshes);
-    for (const item of oldSnap.items) if (item?.mesh) roots.push(item.mesh);
+    const roots = rootsOf(oldSnap);
     collectGeos(roots, oldGeos);
-    for (const r of roots) r?.parent?.remove(r);
+    for (const r of roots) r.parent?.remove(r);
     oldSnap.instancedMeshes?.forEach((m) => m?.dispose?.());
     for (const g of oldGeos) {
       if (!liveGeos.has(g) && !g.userData?.aoEntityId) g.dispose?.();
     }
   };
+  const snapList = (l) => ({
+    bossBackdrop: l.bossBackdrop || null,
+    gorgeBackdrop: l.gorgeBackdrop || null,
+    instancedMeshes: l.instancedMeshes ? [...l.instancedMeshes] : null,
+    items: [...l],
+  });
   const spawnSec = (/** @type {number} */ lvl, forceRebuild = false) => {
     const spec = resolveSectorEntitySpec(lvl);
     if (!spec) return false;
@@ -231,30 +239,14 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
       if (lvl >= 4) extraSceneryLists[lvl] = listsByLevel[lvl];
     }
     const target = listsByLevel[lvl];
-    const oldSnap = forceRebuild
-      ? {
-          bossBackdrop: target.bossBackdrop || null,
-          gorgeBackdrop: target.gorgeBackdrop || null,
-          instancedMeshes: target.instancedMeshes ? [...target.instancedMeshes] : null,
-          items: [...target],
-        }
-      : null;
+    const oldSnap = forceRebuild ? snapList(target) : null;
     const built = spec.spawnScenery(worldPropsGroup, materials, oceanMat, gm);
     if (oldSnap) {
       const liveGeos = new Set();
-      const liveRoots = [
-        ...(built.bossBackdrop ? [built.bossBackdrop] : []),
-        ...(built.gorgeBackdrop ? [built.gorgeBackdrop] : []),
-        ...(built.instancedMeshes || []),
-        ...built.map((it) => it?.mesh).filter(Boolean),
-      ];
-      collectGeos(liveRoots, liveGeos);
+      collectGeos(rootsOf(snapList(built)), liveGeos);
       detachAndDisposeOldScenery(oldSnap, liveGeos);
       target.length = 0;
-      target.bossBackdrop = null;
-      target.gorgeBackdrop = null;
-      target.instancedMeshes = null;
-      target.syncInstances = null;
+      target.bossBackdrop = target.gorgeBackdrop = target.instancedMeshes = target.syncInstances = null;
     }
     finalizeScenery(target, built, gm, spec.owner, spec.scope, gfx.freezeStaticSubtree);
     const gen = (customGen[lvl] = (customGen[lvl] || 0) + 1);
@@ -323,6 +315,18 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
 }
 
 /**
+ * Returns true when precomputed `IBUV`/`IBBN` maps may be safely purged after wave-2 hydration
+ * (only outside Studio mode and when no extra custom levels beyond the 3 built-in sectors are registered).
+ * @param {string} [search]
+ * @param {number} [levelCount]
+ * @returns {boolean}
+ */
+export const shouldPurgePrecomputedAoCaches = (
+  search = globalThis.location?.search || '',
+  levelCount = getAllLevels().length
+) => !/(?:^|[?&])studio=1(?:&|$)/.test(search) && levelCount <= 3;
+
+/**
  * Schedules staggered, frame-budgeted background warmup of secondary modules, deferred S2/S3
  * textures/scenery/pools, and wave-2 shader precompilation after the first frame is interactive.
  *
@@ -359,7 +363,7 @@ export function scheduleSecondaryPrecompile(b) {
         () => world.arenas?.hydrateSectorPools?.(3),
       ];
       for (const step of steps) if (step()) await yieldGap(gap);
-      if (!/(?:^|[?&])studio=1(?:&|$)/.test(globalThis.location?.search || '')) {
+      if (shouldPurgePrecomputedAoCaches()) {
         clearPrecomputedAoUv2Map();
         clearPrecomputedAoBentMap();
       }

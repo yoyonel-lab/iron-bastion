@@ -85,9 +85,20 @@ test('Phase 2 (#283): applyInterpolatedTransforms hides buried oceanMesh & far w
   assert.equal(b.waterfallMat.uniforms.uTime.value, 3.25, 'un-culled waterfall updates uTime immediately');
   b.state.debugThirdCamActive = false;
 
-  // Guard 2: waterfall threshold at z === -340 restores oceanMesh & cliff
-  b.wfSlot.prevPos.z = b.wfSlot.currPos.z = -340;
+  // Guard 2: hysteresis — re-cull at -900, stays culled at z = -336, restores at z = -334, stays unculled at -336 until < -340
+  b.wfSlot.prevPos.z = b.wfSlot.currPos.z = -900;
+  b.tick(3.4);
+  assert.equal(b.oceanMesh.visible, false);
+  b.wfSlot.prevPos.z = b.wfSlot.currPos.z = -336;
+  b.tick(3.5);
+  assert.equal(b.oceanMesh.visible, false);
+  assert.equal(b.cliffMesh.visible, false);
+  b.wfSlot.prevPos.z = b.wfSlot.currPos.z = -334;
   b.tick(4);
+  assert.equal(b.oceanMesh.visible, true);
+  assert.equal(b.cliffMesh.visible, true);
+  b.wfSlot.prevPos.z = b.wfSlot.currPos.z = -336;
+  b.tick(4.5);
   assert.equal(b.oceanMesh.visible, true);
   assert.equal(b.cliffMesh.visible, true);
 

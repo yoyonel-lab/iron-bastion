@@ -21,41 +21,187 @@ import {
   loadPrebakedProceduralTextures,
 } from '../src/graphics/proceduralTexturePrebake.js';
 import { buildTextures } from '../src/graphics/proceduralTextures.js';
+import { shouldPurgePrecomputedAoCaches } from '../src/app/sectorLifecycle.js';
 
-function evalPolyGtsoJs(nDotV, bentDotR, ao, rough) {
-  const fAcosP = (x) =>
-    Math.sqrt(Math.max(0, 1 - x)) * (1.5707963 + x * (-0.213301 + x * (0.0779805 - 0.021641 * x)));
-  const fAcos = (x) => (x >= 0 ? fAcosP(x) : 3.1415927 - fAcosP(-x));
-  const fAtanP = (x) => {
-    const inv = x > 1;
-    const z = inv ? 1 / x : x;
-    const z2 = z * z;
-    const a = (z * (1 + 0.372003 * z2)) / (1 + 0.703384 * z2 + 0.043562 * z2 * z2);
-    return inv ? 1.5707963 - a : a;
+const GLSL_BUILTINS = {
+  sqrt: (a) => Math.fround(Math.sqrt(a)),
+  inversesqrt: (a) => Math.fround(1 / Math.sqrt(a)),
+  abs: (a) => Math.fround(Math.abs(a)),
+  min: (a, b) => Math.fround(Math.min(a, b)),
+  max: (a, b) => Math.fround(Math.max(a, b)),
+  clamp: (x, lo, hi) => Math.fround(Math.min(hi, Math.max(lo, x))),
+  mix: (x, y, a) => Math.fround(x + (y - x) * a),
+  smoothstep: (e0, e1, x) => {
+    const t = Math.fround(Math.min(1, Math.max(0, (x - e0) / (e1 - e0))));
+    return Math.fround(t * t * (3 - 2 * t));
+  },
+};
+
+function compileGlslExpr(src, userFns) {
+  const tokens = src.match(/<=|>=|==|!=|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|[()?:,+\-*/<>]/g) || [];
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const take = (tok) => {
+    if (tok && tokens[pos] !== tok) throw new Error(`Expected '${tok}', got '${tokens[pos]}'`);
+    return tokens[pos++];
   };
-  const a = Math.min(1, Math.max(0, ao));
-  if (a <= 0) return 0;
-  if (a >= 1) return 1;
-  const r = Math.min(1, Math.max(0.0525, rough));
-  const nv = Math.min(1, Math.max(0, nDotV));
-  const br0 = Math.min(1, Math.max(-1, bentDotR));
-  const s = Math.min(1, Math.max(0, (a - 0.95) / 0.05));
-  const br = br0 + (Math.max(br0, nv) - br0) * (s * s * (3 - 2 * s));
-  const cv = Math.sqrt(Math.max(0, 1 - a));
-  const tv = fAcosP(cv);
-  const x = r * r * 9.949874;
-  const tr = fAtanP(x);
-  const cr = 1 / Math.sqrt(1 + x * x);
-  const mr = tv >= tr ? 1 : Math.min(1, (1 - cv) / Math.max(1 - cr, 1e-4));
-  const t0 = Math.min(
-    1,
-    Math.max(0, 1 - Math.max(0, fAcos(br) - Math.abs(tv - tr)) / (2 * Math.min(tv, tr) + 1e-5))
-  );
-  const t1 = Math.min(1, Math.max(0, 1 - Math.max(0, fAcosP(nv) - (1.5707963 - tr)) / (2 * tr + 1e-5)));
-  return Math.min(1, Math.max(0, (t0 * t0 * (3 - 2 * t0) * mr) / Math.max(t1 * t1 * (3 - 2 * t1), 1e-4)));
+  const f = Math.fround;
+  const parsePrimary = () => {
+    const t = peek();
+    if (t === '(') {
+      take('(');
+      const node = parseTernary();
+      take(')');
+      return node;
+    }
+    if (t === '-') {
+      take('-');
+      const inner = parsePrimary();
+      return (env) => f(-inner(env));
+    }
+    take();
+    if (/^\d/.test(t)) {
+      const lit = f(Number(t));
+      return () => lit;
+    }
+    if (peek() === '(') {
+      take('(');
+      const args = [parseTernary()];
+      while (peek() === ',') (take(','), args.push(parseTernary()));
+      take(')');
+      const fn = GLSL_BUILTINS[t] || userFns[t];
+      if (!fn) throw new Error(`Unsupported GLSL call: ${t}`);
+      return (env) => {
+        const vals = new Array(args.length);
+        for (let i = 0; i < args.length; i++) vals[i] = args[i](env);
+        return f(fn(...vals));
+      };
+    }
+    return (env) => {
+      if (!(t in env)) throw new Error(`Unknown GLSL identifier: ${t}`);
+      return env[t];
+    };
+  };
+  const parseMul = () => {
+    let left = parsePrimary();
+    while (peek() === '*' || peek() === '/') {
+      const op = take();
+      const right = parsePrimary();
+      const prev = left;
+      left = op === '*' ? (env) => f(prev(env) * right(env)) : (env) => f(prev(env) / right(env));
+    }
+    return left;
+  };
+  const parseAdd = () => {
+    let left = parseMul();
+    while (peek() === '+' || peek() === '-') {
+      const op = take();
+      const right = parseMul();
+      const prev = left;
+      left = op === '+' ? (env) => f(prev(env) + right(env)) : (env) => f(prev(env) - right(env));
+    }
+    return left;
+  };
+  const parseCmp = () => {
+    const left = parseAdd();
+    const op = peek();
+    if (op === '<=' || op === '>=' || op === '<' || op === '>') {
+      take();
+      const right = parseAdd();
+      if (op === '<=') return (env) => (left(env) <= right(env) ? 1 : 0);
+      if (op === '>=') return (env) => (left(env) >= right(env) ? 1 : 0);
+      return op === '<' ? (env) => (left(env) < right(env) ? 1 : 0) : (env) => (left(env) > right(env) ? 1 : 0);
+    }
+    return left;
+  };
+  const parseTernary = () => {
+    const cond = parseCmp();
+    if (peek() !== '?') return cond;
+    take('?');
+    const a = parseTernary();
+    take(':');
+    const b = parseTernary();
+    return (env) => (cond(env) ? a(env) : b(env));
+  };
+  const ast = parseTernary();
+  assert.equal(pos, tokens.length, `Unparsed GLSL tail: ${tokens.slice(pos).join(' ')}`);
+  return ast;
 }
 
-function measureMaxGtsoErr() {
+function splitTopLevelCommas(s) {
+  const out = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')') depth--;
+    else if (s[i] === ',' && depth === 0) {
+      out.push(s.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  out.push(s.slice(start).trim());
+  return out;
+}
+
+function compileGlslFunction(glslSrc, name, userFns) {
+  const re = new RegExp(`float\\s+${name}\\s*\\(([^)]*)\\)\\s*\\{([^}]+)\\}`);
+  const m = glslSrc.match(re);
+  assert.ok(m, `Emitted shader must define float ${name}(...)`);
+  const params = m[1]
+    .split(',')
+    .map((p) => p.trim().split(/\s+/).pop())
+    .filter(Boolean);
+  const ops = [];
+  for (const rawStmt of m[2].split(';')) {
+    const stmt = rawStmt.trim();
+    if (!stmt) continue;
+    const ifRet = stmt.match(/^if\s*\((.+)\)\s*return\s+(.+)$/);
+    if (ifRet) {
+      const c = compileGlslExpr(ifRet[1], userFns);
+      const r = compileGlslExpr(ifRet[2], userFns);
+      ops.push({ kind: 'ifRet', c, r });
+      continue;
+    }
+    const ret = stmt.match(/^return\s+(.+)$/);
+    if (ret) {
+      ops.push({ kind: 'ret', r: compileGlslExpr(ret[1], userFns) });
+      continue;
+    }
+    const decl = stmt.match(/^(?:float|bool)\s+(.+)$/);
+    assert.ok(decl, `Unsupported GLSL statement in ${name}: ${stmt}`);
+    for (const part of splitTopLevelCommas(decl[1])) {
+      const eq = part.indexOf('=');
+      assert.ok(eq > 0, `Expected initializer in ${name}: ${part}`);
+      ops.push({
+        kind: 'let',
+        id: part.slice(0, eq).trim(),
+        expr: compileGlslExpr(part.slice(eq + 1).trim(), userFns),
+      });
+    }
+  }
+  return (...args) => {
+    const env = {};
+    for (let i = 0; i < params.length; i++) env[params[i]] = Math.fround(args[i]);
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (op.kind === 'let') env[op.id] = op.expr(env);
+      else if (op.kind === 'ifRet' && op.c(env)) return op.r(env);
+      else if (op.kind === 'ret') return op.r(env);
+    }
+    throw new Error(`Missing return in GLSL function ${name}`);
+  };
+}
+
+function buildGtsoEvaluatorFromShader(fragmentShader) {
+  const userFns = {};
+  userFns._gtsoAcosP = compileGlslFunction(fragmentShader, '_gtsoAcosP', userFns);
+  userFns._gA = compileGlslFunction(fragmentShader, '_gA', userFns);
+  userFns._gtsoAtanP = compileGlslFunction(fragmentShader, '_gtsoAtanP', userFns);
+  return compileGlslFunction(fragmentShader, 'evalGtsoSpecularOcclusion', userFns);
+}
+
+function measureMaxGtsoErr(evalGlsl) {
   const aoSamples = [];
   for (let k = 0; k <= 20; k++) aoSamples.push(k / 20);
   aoSamples.push(0.96, 0.98, 0.995, 0.9998);
@@ -65,10 +211,7 @@ function measureMaxGtsoErr() {
       for (const ao of aoSamples) {
         for (let m = 0; m <= 10; m++) {
           const [nv, br, r] = [i / 10, -1 + j / 10, 0.0525 + (0.9475 * m) / 10];
-          maxErr = Math.max(
-            maxErr,
-            Math.abs(evalGtsoSpecularOcclusion(nv, br, ao, r) - evalPolyGtsoJs(nv, br, ao, r))
-          );
+          maxErr = Math.max(maxErr, Math.abs(evalGtsoSpecularOcclusion(nv, br, ao, r) - evalGlsl(nv, br, ao, r)));
         }
       }
     }
@@ -76,10 +219,7 @@ function measureMaxGtsoErr() {
   return maxErr;
 }
 
-test('Phase 3 (#284): polynomial GTSO shader stays within <= 0.2/255 of exact analytical ATVI Eq.34-35 & guards riverMist', () => {
-  const maxErr = measureMaxGtsoErr();
-  assert.ok(maxErr * 255 < 0.2, `polynomial GTSO max error ${maxErr * 255}/255 must stay < 0.2/255`);
-
+test('Phase 3 (#284): emitted GLSL GTSO shader stays within <= 0.2/255 of exact ATVI Eq.34-35 & guards riverMist', () => {
   const mat = applyHorizonDissolve(applyAmbientOcclusion(new THREE.MeshStandardMaterial()));
   const shader = {
     uniforms: {},
@@ -90,7 +230,30 @@ test('Phase 3 (#284): polynomial GTSO shader stays within <= 0.2/255 of exact an
   mat.onBeforeCompile(shader, null);
   assert.ok(shader.fragmentShader.includes('_gtsoAcosP(') && shader.fragmentShader.includes('_gtsoAtanP('));
   assert.ok(!shader.fragmentShader.includes('acos(') && !shader.fragmentShader.includes('atan('));
-  assert.ok(shader.fragmentShader.includes('vHorizonDist>uRiverMistParams.w'));
+
+  // Evaluate the ACTUAL verbatim GLSL emitted by applyAmbientOcclusion (zero eval / zero new Function)
+  const evalGlsl = buildGtsoEvaluatorFromShader(shader.fragmentShader);
+  const maxErr = measureMaxGtsoErr(evalGlsl);
+  assert.ok(maxErr * 255 < 0.2, `emitted GLSL GTSO max error ${maxErr * 255}/255 must stay < 0.2/255`);
+
+  // Mutating a coefficient inside the parsed GLSL string must fail parity check
+  const mutated = shader.fragmentShader.replace('0.372003', '0.999999');
+  assert.notEqual(mutated, shader.fragmentShader);
+  assert.ok(measureMaxGtsoErr(buildGtsoEvaluatorFromShader(mutated)) * 255 >= 0.2);
+
+  // River mist keeps Jensen-safe vHorizonDist outer guard AND uses per-fragment distance inside gated branch
+  const mistMatch = shader.fragmentShader.match(
+    /if\(uRiverMistParams\.x>0\.001&&vHorizonDist>uRiverMistParams\.w\)\{([^}]+)\}/
+  );
+  assert.ok(mistMatch, 'riverMist must keep Jensen-safe vHorizonDist>uRiverMistParams.w outer guard');
+  assert.ok(
+    mistMatch[1].includes('length(cameraPosition-vRiverMistWPos)'),
+    'riverMist gated branch must compute bit-exact per-fragment distance'
+  );
+  assert.ok(
+    !mistMatch[1].includes('vHorizonDist'),
+    'riverMist _rmDF must not substitute interpolated vHorizonDist'
+  );
 });
 
 test('Phase 3 (#284): attachCpuReleaseOnUpload frees DataTexture & mipmap CPU bytes while preserving VRAM dimensions', async () => {
@@ -172,7 +335,8 @@ test('Phase 3 (#284): attachCpuReleaseOnUpload frees DataTexture & mipmap CPU by
     assert.equal(fakeCanvas.width, 1);
     assert.equal(fakeCanvas.height, 1);
     shouldThrow = true;
-    assert.throws(() => extractRedR8FromTexture(new THREE.Texture({ width: 32, height: 16 }), { mipmaps: false }));
+    const purged = new THREE.DataTexture(null, 32, 16, THREE.RGBAFormat);
+    assert.equal(extractRedR8FromTexture(purged, { mipmaps: false }), null);
     assert.equal(fakeCanvas.width, 1);
     assert.equal(fakeCanvas.height, 1);
 
@@ -220,6 +384,32 @@ test('Phase 3 (#284): boot prefetch promises and wave-2 bitmapCache are cleared 
     assert.equal('__AO_BENT_PROMISE__' in fakeWin, false);
     assert.equal('__GI_PREBAKED_PROMISE__' in fakeWin, false);
     gi.dispose();
+
+    // IBUV/IBBN purge guard skips studio=1 and >3 registered levels; re-load after clear works
+    assert.equal(shouldPurgePrecomputedAoCaches('', 3), true);
+    assert.equal(shouldPurgePrecomputedAoCaches('?foo=1', 3), true);
+    assert.equal(shouldPurgePrecomputedAoCaches('?studio=1', 3), false);
+    assert.equal(shouldPurgePrecomputedAoCaches('', 4), false);
+    clearPrecomputedAoUv2Map();
+    clearPrecomputedAoBentMap();
+    const reloadedUv2 = await loadPrecomputedAoUv2(
+      'unused',
+      async () => ({
+        ok: true,
+        arrayBuffer: async () => uv2Buf,
+      }),
+      { timeoutMs: 0 }
+    );
+    const reloadedBent = await loadPrecomputedAoBent(
+      'unused',
+      async () => ({
+        ok: true,
+        arrayBuffer: async () => bentBuf,
+      }),
+      { timeoutMs: 0 }
+    );
+    assert.equal(reloadedUv2?.get('demo')?.entityId, 'demo');
+    assert.equal(reloadedBent?.get('demo')?.entityId, 'demo');
 
     // Wave-2 bitmapCache drops consumed entry so next fetch re-reads rather than pinning ImageBitmaps
     const pack = encodeIbtxPack([{ key: 'foliageMap', bytes: new Uint8Array([1, 2, 3]) }]);

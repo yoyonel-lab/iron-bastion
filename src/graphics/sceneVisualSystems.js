@@ -110,18 +110,40 @@ export function emitOilRigPyro(s, t, arenas, dt, frozen) {
   s.mesh.updateMatrix();
   _pyroPos.copy(ud.flareFlame.position).applyMatrix4(s.mesh.matrix);
   _pyroPos.y -= 1.85 * sc;
-  const f = { width: 1.85 * sc, height: 4.8 * sc, phase: t + s.mesh.position.x * 0.13, intensity: 1.05 };
-  arenas.pushPyroFlame(
-    _pyroPos,
-    Object.assign(f, { tiltX: 0.75 * sc, tiltZ: 0.3 * sc, heatTint: 0.92, alphaMul: 0.92 })
-  );
+  arenas.pushPyroFlame(_pyroPos, {
+    width: 1.85 * sc,
+    height: 4.8 * sc,
+    phase: t + s.mesh.position.x * 0.13,
+    intensity: 1.05,
+    tiltX: 0.75 * sc,
+    tiltZ: 0.3 * sc,
+    heatTint: 0.92,
+    alphaMul: 0.92,
+  });
   if (frozen || dt <= 0 || (ud._pyroSmokeAcc = (ud._pyroSmokeAcc || 0) + dt) < 0.085) return;
   ud._pyroSmokeAcc = 0;
   _pyroPos.y += 2.15 * sc;
-  const sm = { size: 1.45 * sc, growRate: 1.85, life: 1.55, heat: 0.14, alphaMul: 0.62, vx: 2.2, vy: 5.4 };
-  arenas.emitPyroSmoke?.(_pyroPos, Object.assign(sm, { spread: 0.85, jitter: 0.32 * sc, scrollMul: 0.94 }));
-  const sp = { speed: 6.5, upward: 9.5, life: 0.45, length: 0.38, width: 0.075, jitter: 0.35 * sc, hot: true };
-  arenas.emitPyroSparks?.(_pyroPos, 1, sp);
+  arenas.emitPyroSmoke?.(_pyroPos, {
+    size: 1.45 * sc,
+    growRate: 1.85,
+    life: 1.55,
+    heat: 0.14,
+    alphaMul: 0.62,
+    vx: 2.2,
+    vy: 5.4,
+    spread: 0.85,
+    jitter: 0.32 * sc,
+    scrollMul: 0.94,
+  });
+  arenas.emitPyroSparks?.(_pyroPos, 1, {
+    speed: 6.5,
+    upward: 9.5,
+    life: 0.45,
+    length: 0.38,
+    width: 0.075,
+    jitter: 0.35 * sc,
+    hot: true,
+  });
 }
 
 /**
@@ -402,8 +424,16 @@ export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBos
 function emitGeneratorPyro(gen, gi, t, dt, frozen, arenas) {
   if (gen.alive || !gen.group) return;
   gen.group.getWorldPosition(_pyroPos);
-  const f = { width: 1.65, height: 4.2, phase: t + gi * 1.7, intensity: 1.12, tiltX: 0.4, tiltZ: 0.8 };
-  arenas.pushPyroFlame(_pyroPos, Object.assign(f, { heatTint: 1.0, alphaMul: 0.9 }));
+  arenas.pushPyroFlame(_pyroPos, {
+    width: 1.65,
+    height: 4.2,
+    phase: t + gi * 1.7,
+    intensity: 1.12,
+    tiltX: 0.4,
+    tiltZ: 0.8,
+    heatTint: 1.0,
+    alphaMul: 0.9,
+  });
   if (frozen || dt <= 0 || (gen._pyroAcc = (gen._pyroAcc || 0) + dt) < 0.18) return;
   gen._pyroAcc = 0;
   _pyroPos.y += 2.2;
@@ -469,10 +499,11 @@ function syncWaterfallPlateauOcclusion(activeScenery, oceanMesh, waterFloorY, th
   const wfMesh = wf?.mesh;
   const ud = wfMesh?.userData;
   const wfZ = wf?.prevPos && wf?.currPos ? lerp(wf.prevPos.z, wf.currPos.z, alpha) : (wfMesh?.position?.z ?? 0);
+  const wfLimit = ud?._farCulled ? -334 : -340;
   const plateauCovered = Boolean(
     wfMesh?.visible &&
     ud?.upperRiverMesh &&
-    wfZ < -340 &&
+    wfZ < wfLimit &&
     waterFloorY >= 13.99 &&
     !thirdCam &&
     !frozen &&

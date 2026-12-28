@@ -237,15 +237,15 @@ export function createGraphicEngine(cfg) {
       invalidate();
     },
   });
-  for (const r of [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight]) freezeStaticSubtree(r);
+  const envRoots = [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight];
+  for (const r of envRoots) freezeStaticSubtree(r);
   freezeRings();
   const wrapEnvUpdate =
     (fn) =>
     (...args) => {
       const res = fn(...args);
-      markStaticSubtreeDirty(env.sunLight);
+      for (const r of envRoots) markStaticSubtreeDirty(r);
       freezeRings();
-      markStaticSubtreeDirty(scene);
       return res;
     };
   const updateBiome = env.updateBiome;
@@ -305,7 +305,6 @@ export function createGraphicEngine(cfg) {
     skyUniforms: env.skyUniforms,
     oceanUniforms: env.oceanUniforms,
     postfx,
-    sunLight: env.sunLight,
     syncAo: Mats.syncAoUniforms,
     syncAnisotropy: assets.syncAnisotropy,
     syncPrecomputedGi,
@@ -320,17 +319,36 @@ export function createGraphicEngine(cfg) {
   };
 
   let boundArwing = null;
+  let arwingRetryTimer = null;
+  let disposed = false;
+  const restoreArwingAo = (attempt = 0) => {
+    if (disposed || !boundArwing || textures.arwingAoMap) return;
+    const retry = () => {
+      if (disposed || textures.arwingAoMap || attempt >= 2) return;
+      arwingRetryTimer = setTimeout(
+        () => {
+          arwingRetryTimer = null;
+          restoreArwingAo(attempt + 1);
+        },
+        400 * (attempt + 1)
+      );
+      /** @type {any} */ (arwingRetryTimer)?.unref?.();
+    };
+    Promise.resolve(assets.bindArwingPbrAndAo(boundArwing, gpuManager)).then((ok) => !ok && retry(), retry);
+  };
   const domEl = renderer.domElement;
   const onContextRestored = () => {
-    const hTex = env.skyUniforms?.uHorizonTex?.value;
-    if (hTex) hTex.userData.rehydrateCpu?.();
+    env.skyUniforms?.uHorizonTex?.value?.userData.rehydrateCpu?.();
     bakedAoManager.reloadActiveSector();
-    if (boundArwing && textures.arwingAoMap) {
+    clearTimeout(arwingRetryTimer);
+    arwingRetryTimer = null;
+    if (!boundArwing) return;
+    if (textures.arwingAoMap) {
       boundArwing.setBakedAoAtlas?.(null);
       textures.arwingAoMap.dispose();
       textures.arwingAoMap = null;
-      assets.bindArwingPbrAndAo(boundArwing, gpuManager);
     }
+    restoreArwingAo();
   };
   domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
   const setWireframe = withInvalidate((/** @type {boolean} */ en) => {
@@ -482,6 +500,8 @@ export function createGraphicEngine(cfg) {
     hydrateDeferredTextures: assets.hydrateDeferredTextures,
     hydrateDeferredTextureStep: assets.hydrateDeferredTextureStep,
     dispose: () => {
+      disposed = true;
+      clearTimeout(arwingRetryTimer);
       domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
       glAudit?.dispose?.();
       env.parallaxCurtains?.dispose?.();

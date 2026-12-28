@@ -195,6 +195,8 @@ function readTexChannelR8(img, w, h, ch) {
     ctx.clearRect?.(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
     return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
+  } catch {
+    return null;
   } finally {
     if (_r8Canvas) _r8Canvas.width = _r8Canvas.height = 1;
   }

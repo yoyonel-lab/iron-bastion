@@ -291,10 +291,11 @@ if(uGiParams.w>0.5&&uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflec
 #elif defined(USE_GI_FRAG)
 vec3 _fi=reflectedLight.indirectDiffuse,_gi=vec3(0.0),_bentGiN=normalize(vBentNormW);
 #if defined(USE_GI_DEBUG) && defined(USE_GI_FRAG)
-if(uGiParams.w>0.5){_gi=evalPrecomputedGi(vStaticShadowPos,_bentGiN);if(uGiParams.x>0.001){reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_gi*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}}
+if(uGiParams.w>0.5){_gi=evalPrecomputedGi(vStaticShadowPos,_bentGiN);}
 #else
-if(uGiParams.w>0.5&&uGiParams.x>0.001){_gi=evalPrecomputedGi(vStaticShadowPos,_bentGiN);reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_gi*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));}
+if(uGiParams.w>0.5&&uGiParams.x>0.001){_gi=evalPrecomputedGi(vStaticShadowPos,_bentGiN);}
 #endif
+if(uGiParams.w>0.5&&uGiParams.x>0.001)reflectedLight.indirectDiffuse=mix(reflectedLight.indirectDiffuse,_gi*material.diffuseColor*uGiParams.x,clamp(uGiParams.y,0.0,1.0));
 #endif
 reflectedLight.indirectDiffuse*=evalMultiBounceAo(ambientOcclusion,material.diffuseColor);reflectedLight.directDiffuse*=mix(1.0,ambientOcclusion,0.34);
 #if defined(USE_CLEARCOAT)
