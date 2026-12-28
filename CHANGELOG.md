@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.52.1] - 2026-12-28
+
+### Features
+
+- **level-design,qa**: lean v2 fork core engine, exact-byte budgets & engine-faithful pacing audit (#295) (`ded5979`)
 ## [0.52.0] - 2026-12-28
 
 ### Features
