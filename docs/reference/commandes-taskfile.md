@@ -260,28 +260,29 @@ flowchart TB
 
 `20` tâches (`0` phare, `20` avancées / CI). Toutes masquées de `task --list` mais appelables directement et visibles dans `task --list-all`.
 
-| Commande                         | Visibilité   | Description                                                                                            |
-| :------------------------------- | :----------- | :----------------------------------------------------------------------------------------------------- |
-| `task probe:water`               | Avancée / CI | Sonde WebGL2 rendu d'eau S1/S2/S3 + captures PNG                                                       |
-| `task probe:water-reflections`   | Avancée / CI | Sonde WebGL2 réflexions eau planaires (`Off`/`Half`/`Full`, Photo Orbit, Debug)                        |
-| `task probe:water-penetration`   | Avancée / CI | Sonde WebGL2 pénétration eau (`82°`, Stencil 1-bit, _Rooster-Tail_, rides, `?waterPenDebug=1`)         |
-| `task probe:cloud-shadows`       | Avancée / CI | Sonde WebGL2 + MP4 balance ombres nuages océan S1/S2/S3 (luma soleil vs ombre)                         |
-| `task probe:cloud-shadows:adb`   | Avancée / CI | Même sonde ombres nuages sur Android ADB Brave `120 Hz` (haptique off, idempotent)                     |
-| `task probe:ship-reflections`    | Avancée / CI | Sonde WebGL2 + MP4 reflets dynamiques 360° vaisseau (`MOBILE 32 px`, UI, Hangar IBL, vues `1/2/3`)     |
-| `task probe:ao`                  | Avancée / CI | Sonde WebGL2 Ambient Occlusion 3 couches (`Off`/`Full`/`Debug`) S1–S3                                  |
-| `task probe:pom-lod`             | Avancée / CI | Sonde WebGL2 S2 Canyon POM / LOD POP (36 frames, delta luminance temporel + MP4 A/B)                   |
-| `task probe:roll`                | Avancée / CI | Sonde WebGL2 inclinaison ailes (`A`/`E`), double-tap Barrel Roll, OBB & motion-vortex                  |
-| `task probe:shadows`             | Avancée / CI | Sonde WebGL2 ombres statiques périodiques `355 m`, boss low-poly & Poisson IGN (`Off`/`On`/`Debug`)    |
-| `task probe:shadow-transitions`  | Avancée / CI | Sonde WebGL2 transitions Ombres/AO/GI (`BOSS_APPROACH→P2`, cascade S3, swaps, retry)                   |
-| `task probe:shadow-curve`        | Avancée / CI | Courbe continue pixels Lit vs Shadowed sur tout `replays/campaign.ibr2` (`262 s`) + graphe SVG         |
-| `task probe:shadow-fill`         | Avancée / CI | Audit GPU du taux de remplissage des Shadow Maps Hero Focus, Boss & Static (S1–S3)                     |
-| `task probe:shadows:rt`          | Avancée / CI | Ground Truth raytracé BVH 16 SPP multi-thread vs WebGL2 (métriques Frontière `±3 px`)                  |
-| `task probe:shadows:rt-campaign` | Avancée / CI | Comparatif `4 Hz` BVH Raytraced Ground Truth vs WebGL2 sur `replays/campaign.ibr2` + SVG               |
-| `task probe:shadows:hero`        | Avancée / CI | Sonde scoring sélection Hero Focus (A/B Legacy `+32 m` vs empreinte écran × frustum)                   |
-| `task probe:shadow-inspector`    | Avancée / CI | Sonde WebGL2 Shadow Inspector `F6` (3e caméra, frustums, Depth PiP, Micro-Patchs, anti-leak)           |
-| `task probe:gi`                  | Avancée / CI | Sonde WebGL2 GI curviligne `uGiSliceLut` (`Off`/`1B`/`2B`, `SSIM`/`FLIP`/`ΔE`, `F7`, anti-leak)        |
-| `task probe:camera`              | Avancée / CI | Sonde WebGL2 continuité `C¹/C²` caméras Boss S1–S3, anti-clipping, warps, FOV `120 Hz`                 |
-| `task probe:ui`                  | Avancée / CI | Sonde UI Design System (`17/17` tokens `:root`, contrastes WCAG, HUD `≤ 12 %`, `1600×900` & `390×844`) |
+| Commande                         | Visibilité   | Description                                                                                                                                   |
+| :------------------------------- | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task probe:water`               | Avancée / CI | Sonde WebGL2 rendu d'eau S1/S2/S3 + captures PNG                                                                                              |
+| `task probe:water-reflections`   | Avancée / CI | Sonde WebGL2 réflexions eau planaires (`Off`/`Half`/`Full`, Photo Orbit, Debug)                                                               |
+| `task probe:water-penetration`   | Avancée / CI | Sonde WebGL2 pénétration eau (`82°`, Stencil 1-bit, _Rooster-Tail_, rides, `?waterPenDebug=1`)                                                |
+| `task probe:cloud-shadows`       | Avancée / CI | Sonde WebGL2 + MP4 balance ombres nuages océan S1/S2/S3 (luma soleil vs ombre)                                                                |
+| `task probe:cloud-shadows:adb`   | Avancée / CI | Même sonde ombres nuages sur Android ADB Brave `120 Hz` (haptique off, idempotent)                                                            |
+| `task probe:ship-reflections`    | Avancée / CI | Sonde WebGL2 + MP4 reflets dynamiques 360° vaisseau (`MOBILE 32 px`, UI, Hangar IBL, vues `1/2/3`)                                            |
+| `task probe:ao`                  | Avancée / CI | Sonde WebGL2 Ambient Occlusion 3 couches (`Off`/`Full`/`Debug`) S1–S3                                                                         |
+| `task probe:pom-lod`             | Avancée / CI | Sonde WebGL2 S2 Canyon POM / LOD POP (36 frames, delta luminance temporel + MP4 A/B)                                                          |
+| `task probe:roll`                | Avancée / CI | Sonde WebGL2 inclinaison ailes (`A`/`E`), double-tap Barrel Roll, OBB & motion-vortex                                                         |
+| `task probe:shadows`             | Avancée / CI | Sonde WebGL2 ombres statiques périodiques `355 m`, boss low-poly & Poisson IGN (`Off`/`On`/`Debug`)                                           |
+| `task probe:shadow-transitions`  | Avancée / CI | Sonde WebGL2 transitions Ombres/AO/GI (`BOSS_APPROACH→P2`, cascade S3, swaps, retry)                                                          |
+| `task probe:shadow-curve`        | Avancée / CI | Courbe continue pixels Lit vs Shadowed sur tout `replays/campaign.ibr2` (`262 s`) + graphe SVG                                                |
+| `task probe:shadow-fill`         | Avancée / CI | Audit GPU du taux de remplissage des Shadow Maps Hero Focus, Boss & Static (S1–S3)                                                            |
+| `task probe:shadows:rt`          | Avancée / CI | Ground Truth raytracé BVH 16 SPP multi-thread vs WebGL2 (métriques Frontière `±3 px`)                                                         |
+| `task probe:shadows:rt-campaign` | Avancée / CI | Comparatif `4 Hz` BVH Raytraced Ground Truth vs WebGL2 sur `replays/campaign.ibr2` + SVG                                                      |
+| `task probe:shadows:hero`        | Avancée / CI | Sonde scoring sélection Hero Focus (A/B Legacy `+32 m` vs empreinte écran × frustum)                                                          |
+| `task probe:shadow-inspector`    | Avancée / CI | Sonde WebGL2 Shadow Inspector `F6` (3e caméra, frustums, Depth PiP, Micro-Patchs, anti-leak)                                                  |
+| `task probe:gi`                  | Avancée / CI | Sonde WebGL2 GI curviligne `uGiSliceLut` (`Off`/`1B`/`2B`, `SSIM`/`FLIP`/`ΔE`, `F7`, anti-leak)                                               |
+| `task probe:camera`              | Avancée / CI | Sonde WebGL2 continuité `C¹/C²` caméras Boss S1–S3, anti-clipping, warps, FOV `120 Hz`                                                        |
+| `task probe:ui`                  | Avancée / CI | Sonde UI Design System (`17/17` tokens `:root`, contrastes WCAG, HUD `≤ 12 %`, `1600×900` & `390×844`)                                        |
+| `task probe:phase4:e2e`          | Avancée / CI | Sonde E2E live Phase 4 S4 v2 (`4` routes, balises 3D, caméra adaptative, `#hud-fork-guide` Desktop `1080p` Vulkan & Mobile Touch, MP4 + WebP) |
 
 ---
 

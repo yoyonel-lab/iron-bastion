@@ -1,6 +1,6 @@
 # ADR-0024 — Level Design Non-Linéaire, Contrat d'Altitude Spatial Unifié & Schema v2
 
-- **Statut** : Accepté (**PR 2A `#270`, PR 2B `#273` & Phase 3 `#265` implémentées** — contrat d'altitude spatial/interpolé unifié, moteur `schemaVersion: 2` rail 3D Bishop `0 ULP`, et **Blender 5.3.0 Studio v2** splines/gizmos/Live-Sync CPU `applyMs < 16 ms`)
+- **Statut** : Accepté & Clôturé (**Epic `#262` `4/4` phases livrées** : Phase 1 `#263`, PR 2A `#270`, PR 2B `#273`, Phase 3 `#265`/`#279` & **Phase 4 `#266`** — secteur vitrine `sector_04.json` v2 natif `2` forks / `4` routes / `5` actes, balises 3D diégétiques lazy `v2ForkBeacons.js`, guidage caméra adaptatif & HUD Deep Flight `#hud-fork-guide`, `0 ULP` sur `4/4` `.ibr2`)
 - **Date** : 2026-12-26
 - **Issues / Epic** : Epic `#262` · Phase 1 `#263` (Audit, Pacing & ADR) · Débloque Phase 2 `#264` (**PR 2A** Gate Socle S3 + **PR 2B** Moteur v2), Phase 3 `#265` (Blender Studio v2) et Phase 4 `#266` (Contenu `sector_04` v2 & UX)
 
@@ -304,6 +304,39 @@ _3. Comparatif live des deux routes autour de l'île centrale (`s = 935 m`, `0` 
 ![Reconvergence C1 post-fork act3_finale avec roll inversé sans flip normal](/images/level-design/pr2b-04-reconvergence-c1.webp)
 _4. Reconvergence C¹ (`s = 1 515,4 m`, `act3_reconverge_finale`) : inversion fluide du banking (`-13,1° → +12,1°`) au point d'inflexion S puis alignement rectiligne vers le pont final et l'arène Boss Canyon Goliath (`anchorS = 2 060 m`, `0` pop-out décor entre `BOSS_REVEAL` et `BOSS_COMBAT`)._
 
+#### Validation Empirique Live — Phase 4 (`#266` — Secteur `sector_04.json` v2 natif, Balises 3D & UX Deep Flight)
+
+Livraison finale clôturant l'Epic `#262` (`4/4` phases) :
+
+- **Secteur vitrine natif v2 (`assets/studio/levels/sector_04.json`)** : spline Bishop `7` points (`totalLength = 3 158,33 m`, `floorY 0..8 m`, `rollDeg -14..+14°`, `halfWidth 19..26 m`, `speedMul 0,96..1,15×`, piste droite vers `bossArena.anchorS = 2 500 m`), **`5` actes nommés** et **`2` embranchements `branch_split`** (`act2_island_fork` : `high_ridge +1 500` vs `low_gorge 1.22×` ; `act4_spire_split` : `upper_skyway +2 000` vs `lower_trench +500 / 1.26×` ⇒ **`4` routes jouables**), round-trip validé en réel dans **Blender `5.3.0`** (`ops_level.py`, `3 158 m / 5 segs / 76 props`, `0` mutation destructive) et synchronisé en source unique sur `task play:v2`, `#level4`, `#s4`, `#boss4` et la carte Sector 04 de l'écran titre (`0 B` au boot statique S1–S3).
+- **Balises diégétiques 3D (`src/graphics/v2ForkBeacons.js`, chunk lazy `0 B` boot, `7` meshes / `0-GC`)** : portails holographiques orientés en repère Bishop `(s, u, v)` (`Amber #ffb020` bonus / `Emerald #3be8a8` vitesse / `Cyan #38d6ff` neutre), pylône central `u = 0`, `3` stations de chevrons d'approche visibles dès `telegraphLeadS = 340 m` (`≥ 2,5 s` à `126 u/s` boost), et surbrillance live de la voie visée (`telegraphAimedBranchId`).
+- **Guidage caméra adaptatif (`src/gameplay/cameraDirector.js`)** : ouverture FOV douce (`focal -2,0 mm`), léger recul/élévation (`camZ +1,4 m`, `camY +0,55 m`) + biais latéral amorti à l'approche d'une fourche, puis lissage du roll sur reconvergence C¹ (`reconvergeBlend`), strictement isolé sur `state.v2Rail && activePhase === 1` (**`0 ULP`** sur S1–S3).
+- **Indicateur HUD Deep Flight (`#hud-fork-guide`, `ADR-0003`)** : quantification `10 m`, `0` écriture DOM redondante (`domFast.js`), `contain: layout style`, zéro token hors `tokens.css`, responsive Desktop `1920×1080` & Mobile Touch `844×390` (`0` overflow / `0` chevauchement).
+
+| Indicateur `task audit:pacing` (S4)         | Direction |   Avant (`v1`)    |           Après Phase 4 (`v2` natif)           |       Verdict       |
+| :------------------------------------------ | :-------: | :---------------: | :--------------------------------------------: | :-----------------: |
+| **Routes / embranchements**                 |    `↑`    |  `1` (`0` fork)   |           **`4` routes (`2` forks)**           | **Progression (+)** |
+| **Courbure 3D (moy. / pic rad/m)**          |    `↑`    | `0,0000 / 0,0000` |             **`0,0011 / 0,04795`**             | **Progression (+)** |
+| **Densité événements / ennemis (/s)**       |    `↑`    |  `0,322 / 0,451`  |     **`0,667 / 0,758`** (`+107 % / +68 %`)     | **Progression (+)** |
+| **Temps mort max / tail idle (s)**          |    `↓`    |   `5,00 / 3,00`   |       **`3,934 / 3,616`** (`0 s > 4 s`)        | **Progression (+)** |
+| **Dérive spatiale Boost/Brake (`anchorS`)** |    `↓`    |     `2,866×`      | **`1,000×`** (`2 500,5 / 2 500,4 / 2 501,0 m`) | **Progression (+)** |
+| **Parité `IBR2` S1–S3 (`4/4` `.ibr2`)**     |    `↓`    |      `0 ULP`      |       **`0 ULP` + SHA-256 S1–S3 intact**       |   **Neutre (=)**    |
+
+![Phase 4 — Télégraphie Fork 1 : balises 3D Bishop, chevrons d'approche, FOV élargi et HUD Deep Flight visant High Ridge](/images/level-design/phase4-01-s4-fork1-telegraph-beacons.webp)
+_1. Télégraphie Fork 1 (`act2_island_fork`, `1920×1080` Vulkan) : portail gauche ambre `HIGH RIDGE (+1500)` en surbrillance + pylône central `u = 0` + `#hud-fork-guide` aligné sous la puce secteur._
+
+![Phase 4 — Bascule visée à droite : portail émeraude Fast Gorge allumé et HUD synchronisé](/images/level-design/phase4-02-s4-fork1-aim-switch-right.webp)
+_2. Bascule visée à droite : le braquage clavier/stick allume instantanément le portail émeraude `FAST GORGE (1.22X)` et bascule `.is-aimed` dans `#hud-fork-guide`._
+
+![Phase 4 — Télégraphie Fork 2 sur plateau élevé : chevrons dorés Upper Skyway vs Lower Trench](/images/level-design/phase4-03-s4-fork2-spire-telegraph.webp)
+_3. Télégraphie Fork 2 (`act4_spire_split`, plateau surélevé) : chevrons d'approche holographiques et choix `UPPER SKYWAY (+2000)` vs `LOWER TRENCH (+500 / 1.26X)`._
+
+![Phase 4 — Comparatif Upper Skyway surélevé et transition arène Boss Canyon Goliath après reconvergence C1](/images/level-design/phase4-04-s4-branch-vs-boss-arena.webp)
+_4. Traversée `UPPER SKYWAY` (`floorY = 18,13 m`, `+2 000` pts) et reconvergence C¹ fluide vers le combat Boss `GOLIATH CANYON DREADNOUGHT` (`anchorS = 2 500 m`)._
+
+![Phase 4 — HUD Deep Flight #hud-fork-guide et balises 3D sur viewport Mobile Tactile 844x390](/images/level-design/phase4-05-s4-mobile-hud-fork-guide.webp)
+_5. Mobile tactile paysage (`844×390`) : `#hud-fork-guide` net et centré (`0` débordement, `0` chevauchement avec les vitaux et commandes tactiles)._
+
 ---
 
 ## 7. Recalibrage Chiffré PERT / RAID / ROI pour l'Epic `#262`
@@ -312,14 +345,14 @@ Suite aux mesures empiriques de Phase 1 (`18` consommateurs `plateauY` audités 
 
 ### 7.1 Estimation PERT 3-Points Recalibrée
 
-| Phase                           | Pré-Phase 1 (`O / M / P`) | Recalibré Post-Phase 1 (`O / M / P`) | Écart (`M`)  | Justification empirique                                                                                                                                                                                                                                                                                                    |
-| :------------------------------ | :-----------------------: | :----------------------------------: | :----------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phase 1 (`#263`)**            |       `2 / 3 / 5 j`       |       **Livré (`~1 j` réel)**        |   `-2,0 j`   | Audit exhaustif, probe Vulkan 1080p, `task audit:pacing` et ADR-0024 bouclés.                                                                                                                                                                                                                                              |
-| **Phase 2A (`#264` — PR 2A)**   |       `2 / 3 / 5 j`       |         **`2 / 3 / 4,5 j`**          |   `0,0 j`    | `17` consommateurs actifs (`cloudSky` no-op) mais `parallaxCurtains` + `surfaceFxShader` + `staticShadows`/`bossShadows` exigent un diff tri-part strict.                                                                                                                                                                  |
-| **Phase 2B (`#264` — PR 2B)**   |     `3,5 / 5,5 / 9 j`     |          **`3 / 5 / 8 j`**           |   `-0,5 j`   | LUT Float64 `compileBezierCurve` déjà prêt ; repère Bishop `(s, u, v)` évite une refonte OBB dans `PhysicsEngine.js`.                                                                                                                                                                                                      |
-| **Phase 3 (`#265`)**            |       `3 / 5 / 8 j`       |       **Livré (`< 1 j` réel)**       |   `-4,0 j`   | Addon v2 (`corridor_math.py` LUT chordal uniforme, CI `tests/corridor_spline_parity.test.mjs` `≤ 1e-12`, `ops_level.py`, `gizmos_corridor.py`), `level.patch` v2 CPU `applyMs < 16 ms` (`3,4–6,5 ms` live, `renderMs` suivi séparément), compilateur v1+v2 atomique & E2E Split-Screen `task blender:phase3_level_v2:e2e`. |
-| **Phase 4 (`#266`)**            |      `3 / 4,5 / 7 j`      |         **`3 / 4,5 / 7 j`**          |   `0,0 j`    | Inchangé : vitrine `sector_04.json` v2 + télégraphie `≥ 2,5 s` + Diátaxis + QA Mobile ADB.                                                                                                                                                                                                                                 |
-| **Reste à faire (`#264→#266`)** |    `11,5 / 18 / 29 j`     |       **`11 / 17,5 / 27,5 j`**       | **`-0,5 j`** | Confiance relevée de `75–85 %` à **`80–90 %`** (risques inconnus levés).                                                                                                                                                                                                                                                   |
+| Phase                         | Pré-Phase 1 (`O / M / P`) | Recalibré Post-Phase 1 (`O / M / P`) |  Écart (`M`)  | Justification empirique                                                                                                                                                                                                                                                                                                    |
+| :---------------------------- | :-----------------------: | :----------------------------------: | :-----------: | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1 (`#263`)**          |       `2 / 3 / 5 j`       |       **Livré (`~1 j` réel)**        |   `-2,0 j`    | Audit exhaustif, probe Vulkan 1080p, `task audit:pacing` et ADR-0024 bouclés.                                                                                                                                                                                                                                              |
+| **Phase 2A (`#264` — PR 2A)** |       `2 / 3 / 5 j`       |       **Livré (`< 1 j` réel)**       |   `-2,0 j`    | `altitudeContract.js` `0-GC`, `17` consommateurs S3 migrés + `gorgeBackdrop` persistant, `0` snap `7 m`, `0 ULP`.                                                                                                                                                                                                          |
+| **Phase 2B (`#264` — PR 2B)** |     `3,5 / 5,5 / 9 j`     |       **Livré (`< 1 j` réel)**       |   `-4,5 j`    | `corridorSpline.js` (Bishop LUT Float64 `0-GC`), `v2RailRuntime.js`, `v2DemoLevel.js` lazy, `v2RailDebugViz.js` `F4`.                                                                                                                                                                                                      |
+| **Phase 3 (`#265`)**          |       `3 / 5 / 8 j`       |       **Livré (`< 1 j` réel)**       |   `-4,0 j`    | Addon v2 (`corridor_math.py` LUT chordal uniforme, CI `tests/corridor_spline_parity.test.mjs` `≤ 1e-12`, `ops_level.py`, `gizmos_corridor.py`), `level.patch` v2 CPU `applyMs < 16 ms` (`3,4–6,5 ms` live, `renderMs` suivi séparément), compilateur v1+v2 atomique & E2E Split-Screen `task blender:phase3_level_v2:e2e`. |
+| **Phase 4 (`#266`)**          |      `3 / 4,5 / 7 j`      |       **Livré (`< 1 j` réel)**       |   `-3,5 j`    | `sector_04.json` v2 natif (`5` actes / `2` forks / `4` routes, round-trip Blender `5.3.0`), `v2ForkBeacons.js` lazy `0 B` boot, caméra adaptative, `#hud-fork-guide` Deep Flight, `task probe:phase4:e2e` & sync Diátaxis + `README.md`.                                                                                   |
+| **Bilan Epic `#262` (`4/4`)** |    `13,5 / 21 / 34 j`     |     **Clôturé (`4/4` livrées)**      | **`-16,0 j`** | 100 % des critères Go/No-Go atteints : `branches 1 → 4`, `dérive S4 2,866× → 1,000×`, `snap 7 m S3 → 0`, `0 ULP` `4/4` `.ibr2`, `main ≤ 900 KB`, `0 B` fuite boot S1–S3.                                                                                                                                                   |
 
 ### 7.2 Ajustements RAID & Cibles ROI
 

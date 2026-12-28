@@ -146,23 +146,44 @@ flowchart LR
 
 ![Phase 3 Étape 5 — Non-régression v1 sector_01.json (cage rectiligne + 22 props, state.v2Rail === null en WebGL2)](/images/studio-level-v2/06-v1-s1-non-regression.webp)
 
-### Tester le secteur vitrine `schemaVersion: 2` en jeu (`task play:v2`)
+### Tester le secteur vitrine natif `sector_04.json` (`schemaVersion: 2`) en jeu (`task play:v2`)
 
-Le moteur supporte nativement les niveaux JSON **`schemaVersion: 2`** (`corridorSpline` en repère Bishop / Parallel Transport Float64 `0-GC`, `segments` hybrides `s + segTimer + sWindow`, et `branch_split` réconvergents C¹ avec `telegraphLeadS >= 315 m`, voir [ADR-0024](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md)) tout en isolant `100 %` les secteurs `schemaVersion: 1` (`0 ULP` sur les replays `IBR2` S1–S3) :
+Le secteur `assets/studio/levels/sector_04.json` (**`SECTOR 04 // BISHOP CANYON FORK`**) est désormais le secteur vitrine natif **`schemaVersion: 2`** (validé par `validateLevelDefinition`, `task blender:levels:check` et round-trip **Blender `5.3.0`** `ops_level.py` : `7` points spline `3 158 m`, `floorY 0..8 m`, `5` actes nommés, **`2` embranchements `branch_split` = `4` routes jouables**, `76` props, `anchorS = 2 500 m`) tout en isolant `100 %` les secteurs `schemaVersion: 1` (`0 ULP` sur `4/4` replays `.ibr2` S1–S3 et `0 B` ajoutés au boot statique) :
 
-1. **Lancer le secteur vitrine interactif** (`src/core/v2DemoLevel.js`, chunk lazy `0 B` au boot S1–S3) :
+1. **Lancer le Secteur 04 depuis n'importe quel point d'entrée** (source unique `assets/studio/levels/sector_04.json` avec repli offline `src/core/v2DemoLevel.js` lazy) :
    ```bash
    task play:v2
    ```
-2. **Injecter ou tester un JSON `schemaVersion: 2` personnalisé** :
-   - Définissez `corridorSpline.points` (`co`, `handleLeft`, `handleRight`, `rollDeg`, `halfWidth`, `minY`, `maxY`, `speedMul`), `segments` (`corridor` ou `branch_split` avec `telegraphLeadS >= 315`, `gates`, `defaultBranchId`, `branches.<id>.splineDelta`) et `bossArena.anchorS`.
-   - Les décors ancrés sur l'eau (`canyoncliff`, `butte`, `boulder`, `bridge` avec `groundToWater: true`) conservent leurs colliers d'écume affleurants sur `waterFloorY = 0 m` et s'orientent automatiquement selon la tangente `yaw` de la courbe 3D.
+   Ou cliquez directement sur la carte **`SECTOR 04 // BISHOP CANYON FORK`** sur l'écran titre, ou ouvrez `#level4` / `#s4` / `#boss4`.
+2. **Suivre les balises diégétiques 3D et l'indicateur Deep Flight (`#hud-fork-guide`)** :
+   - Dès `340 m` avant chaque fourche (`telegraphLeadS >= 315 m`, soit `≥ 2,5 s` d'anticipation même à boost max `126 u/s`), `src/graphics/v2ForkBeacons.js` (chunk lazy `0 B` au boot, `7` meshes `0-GC`) projette dans le repère Bishop `(s, u, v)` les portails gauche/droite (ambre `#ffb020` = bonus score, émeraude `#3be8a8` = voie rapide), le pylône central `u = 0` et `3` stations de chevrons d'approche.
+   - Simultanément, la caméra adaptative (`cameraDirector.js`) élargit doucement le champ de vision (`focal -2,0 mm`, `camZ +1,4 m`) et l'indicateur HUD Deep Flight `#hud-fork-guide` affiche les deux voies et la distance quantifiée par pas de `10 m` sans écriture DOM redondante (`domFast.js`).
 
-![Couloir courbe 3D Bishop avec pont aqueduc orienté selon la tangente et colliers d'écume sur Y = 0](/images/level-design/pr2b-01-corridor-scurve-3d.webp)
+![Phase 4 — Télégraphie Fork 1 : balises 3D Bishop et HUD Deep Flight visant High Ridge](/images/level-design/phase4-01-s4-fork1-telegraph-beacons.webp)
 
-![Reconvergence C1 post-fourche avec banking inversé avant l'arène Boss](/images/level-design/pr2b-04-reconvergence-c1.webp)
+![Phase 4 — Bascule visée à droite : portail émeraude Fast Gorge et HUD synchronisé](/images/level-design/phase4-02-s4-fork1-aim-switch-right.webp)
 
-3. **Visualiser les courbes, segments et portails en 3D in-game (`task play:v2:debug` / `F4` + `P`)** :
+3. **Enchaîner les 2 fourches (`4` routes) jusqu'à l'arène Boss Canyon Goliath** :
+   - **Fork 1 (`act2_island_fork`, `s = 680 → 1 240 m`)** : `HIGH RIDGE (+1500)` surélevé (`+13,5 m`, viaduc exclusif) vs `FAST GORGE (1.22X)` slalom rivière.
+   - **Acte 3 (`act3_canopy_breather`, `1 240 → 1 620 m`)** : montée continue sur plateau canyon (`floorY 6..8 m`) et comms d'annonce.
+   - **Fork 2 (`act4_spire_split`, `1 620 → 2 160 m`)** : `UPPER SKYWAY (+2000)` crête haute précision vs `LOWER TRENCH (+500 / 1.26X)` tranchée haute vitesse.
+   - **Reconvergence C¹ & Boss (`2 160 → 2 500 m`)** : amortissement de roll `reconvergeBlend` puis alignement droit sur l'arène `GOLIATH CANYON DREADNOUGHT`.
+
+![Phase 4 — Télégraphie Fork 2 sur plateau surélevé : chevrons dorés Upper Skyway vs Lower Trench](/images/level-design/phase4-03-s4-fork2-spire-telegraph.webp)
+
+![Phase 4 — Traversée Upper Skyway et transition fluide vers le combat Boss Canyon Goliath](/images/level-design/phase4-04-s4-branch-vs-boss-arena.webp)
+
+![Phase 4 — Lisibilité Mobile Tactile 844x390 : #hud-fork-guide et balises 3D sans chevauchement](/images/level-design/phase4-05-s4-mobile-hud-fork-guide.webp)
+
+4. **Valider en continu par sonde E2E automatisée** :
+
+   ```bash
+   task probe:phase4:e2e
+   ```
+
+   Vérifie en live WebGL2 Vulkan `1920×1080` + Mobile Touch `844×390` les `4` routes, la bascule d'aim clavier/gamepad, les balises 3D, la caméra adaptative, l'arène Boss et génère le screencast H.264 `.mp4`.
+
+5. **Visualiser les courbes, segments et portails en 3D in-game (`task play:v2:debug` / `F4` + `P`)** :
    - `task play:v2:debug` active automatiquement l'overlay ST4D `F4` (`src/graphics/v2RailDebugViz.js`, chunk lazy `0 B` au boot) : tubes 3D colorés par segment/branche, sections `[±halfWidth, minY..maxY]` inclinées par `roll(s)`, portails `TELEGRAPH` / `FORK SPLIT` (`u = 0`) / `RECONVERGE C¹` / `BOSS ANCHOR`, et caméra libre 3D **`P`** étendue à `380 m` de rayon d'orbite.
 
 ![Visualisation debug 3D in-game des trajectoires, segments et embranchements réconvergents (F4 + Orbite P)](/images/level-design/pr2b-05-debug-trajectories-3d.webp)
