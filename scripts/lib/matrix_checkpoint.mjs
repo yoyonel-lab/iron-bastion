@@ -32,6 +32,183 @@ export function writeFileAtomic(filePath, content) {
   fs.renameSync(tmpPath, filePath);
 }
 
+const toFinite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const maxFinitePair = (a, b) => {
+  if (a !== null && b !== null) return +Math.max(a, b).toFixed(2);
+  if (a !== null) return +a.toFixed(2);
+  if (b !== null) return +b.toFixed(2);
+  return null;
+};
+
+/** Computes VSync-independent bottleneck & 60/120 Hz headroom metrics for a stage sample. */
+export function computeStageHeadroom(cpu, gpu, { uncapped = false } = {}) {
+  const gpuTotalP50 = toFinite(gpu?.totalP50Ms) ?? toFinite(gpu?.totalAvgMs);
+  const gpuTotalP95 = toFinite(gpu?.totalP95Ms) ?? gpuTotalP50;
+  const cpuTotalP50 = toFinite(cpu?.totalP50Ms) ?? toFinite(cpu?.totalAvgMs);
+  const cpuTotalP95 = toFinite(cpu?.totalP95Ms) ?? cpuTotalP50;
+  const bottleneckP50Ms = maxFinitePair(cpuTotalP50, gpuTotalP50);
+  const bottleneckP95Ms = maxFinitePair(cpuTotalP95, gpuTotalP95);
+  const bottleneckUnit =
+    gpuTotalP50 !== null && (cpuTotalP50 === null || gpuTotalP50 >= cpuTotalP50)
+      ? 'GPU'
+      : cpuTotalP50 !== null
+        ? 'CPU'
+        : null;
+  const headroom60Ms = bottleneckP50Ms !== null ? +(16.67 - bottleneckP50Ms).toFixed(2) : null;
+  const budget60Pct = bottleneckP50Ms !== null ? +((bottleneckP50Ms / 16.67) * 100).toFixed(1) : null;
+  const budget120Pct = bottleneckP50Ms !== null ? +((bottleneckP50Ms / 8.33) * 100).toFixed(1) : null;
+  const uncappedFpsEst =
+    bottleneckP50Ms !== null && bottleneckP50Ms > 0 ? +(1000 / bottleneckP50Ms).toFixed(1) : null;
+  return {
+    bottleneckP50Ms,
+    bottleneckP95Ms,
+    bottleneckUnit,
+    headroom60Ms,
+    budget60Pct,
+    budget120Pct,
+    uncappedFpsEst,
+    vsyncUncapped: Boolean(uncapped),
+  };
+}
+
+const COMPARE_METRICS = Object.freeze([
+  Object.freeze({ field: 'gpuTotalP50Ms', label: 'GPU Total p50', dir: '↓', unit: 'ms', noiseFloor: 0.15 }),
+  Object.freeze({
+    field: 'gpuOffscreenP50Ms',
+    label: 'GPU Offscreen p50',
+    dir: '↓',
+    unit: 'ms',
+    noiseFloor: 0.15,
+  }),
+  Object.freeze({ field: 'gpuSceneP50Ms', label: 'GPU Scene p50', dir: '↓', unit: 'ms', noiseFloor: 0.15 }),
+  Object.freeze({ field: 'cpuTotalP50Ms', label: 'CPU Total p50', dir: '↓', unit: 'ms', noiseFloor: 0.15 }),
+  Object.freeze({ field: 'bottleneckP50Ms', label: 'Bottleneck p50', dir: '↓', unit: 'ms', noiseFloor: 0.15 }),
+  Object.freeze({ field: 'headroom60Ms', label: 'Headroom 60Hz', dir: '↑', unit: 'ms', noiseFloor: 0.15 }),
+  Object.freeze({ field: 'uncappedFpsEst', label: 'Est. Uncapped FPS', dir: '↑', unit: 'FPS', noiseFloor: 0 }),
+  Object.freeze({ field: 'fpsAvg', label: 'FPS Avg', dir: '↑', unit: 'FPS', noiseFloor: 0 }),
+]);
+
+function evalMetricDelta(baseRaw, candRaw, spec, regressionPct) {
+  const base = toFinite(baseRaw);
+  const cand = toFinite(candRaw);
+  if (base === null || cand === null) {
+    return { base, cand, delta: null, deltaPct: null, verdict: 'N/A' };
+  }
+  const delta = +(cand - base).toFixed(2);
+  const deltaPct = Math.abs(base) > 1e-6 ? +((delta / Math.abs(base)) * 100).toFixed(1) : null;
+  const belowNoise = Math.abs(delta) < spec.noiseFloor;
+  const belowPct = deltaPct !== null && Math.abs(deltaPct) < regressionPct;
+  if (belowNoise || belowPct) {
+    return { base, cand, delta, deltaPct, verdict: 'Neutre (=)' };
+  }
+  const improved = spec.dir === '↓' ? delta < 0 : delta > 0;
+  return { base, cand, delta, deltaPct, verdict: improved ? 'Progression (+)' : 'Régression (-)' };
+}
+
+const fmtCompareVal = (v, u) => (v === null ? '-' : `${v}${u === 'ms' ? ' ms' : ''}`);
+const signed = (v) => `${v > 0 ? '+' : ''}${v}`;
+const fmtCompareDelta = (r) =>
+  r.delta === null ? '-' : `${signed(r.delta)}${r.deltaPct !== null ? ` (${signed(r.deltaPct)}%)` : ''}`;
+
+function resolveCompareMetric(row, field) {
+  const direct = toFinite(row?.[field]);
+  if (direct !== null) return { val: direct, legacy: false };
+  if (field === 'cpuTotalP50Ms') {
+    const s = toFinite(row?.cpuSimAvgMs);
+    const p = toFinite(row?.cpuPrepAvgMs);
+    const u = toFinite(row?.cpuSubAvgMs);
+    if (s !== null && p !== null && u !== null) return { val: +(s + p + u).toFixed(2), legacy: true };
+  }
+  if (field === 'gpuSceneP50Ms') {
+    const sc = toFinite(row?.gpuSceneAvgMs);
+    if (sc !== null) return { val: sc, legacy: true };
+  }
+  if (field === 'gpuTotalP50Ms') {
+    const sc = toFinite(row?.gpuSceneAvgMs);
+    if (sc !== null) {
+      const bl = toFinite(row?.gpuBloomAvgMs) ?? 0;
+      const gr = toFinite(row?.gpuGradeAvgMs) ?? 0;
+      return { val: +(sc + bl + gr).toFixed(2), legacy: true };
+    }
+  }
+  return { val: null, legacy: false };
+}
+
+const isReportUncapped = (rep) => Boolean(rep?.scenario?.uncapped || rep?.hardwareSummary?.after?.sfVsyncHz === 0);
+
+function buildCompareRows(baseRows, candRows, { modeMismatch, regressionPct }) {
+  const baseMap = new Map(baseRows.map((r) => [`${r.preset}::${r.stageId}`, r]));
+  const rows = [];
+  let legacyFallbackUsed = false;
+  for (const c of candRows) {
+    const b = baseMap.get(`${c.preset}::${c.stageId}`);
+    if (!b) continue;
+    for (const spec of COMPARE_METRICS) {
+      const br = resolveCompareMetric(b, spec.field);
+      const cr = resolveCompareMetric(c, spec.field);
+      const isLegacy = br.legacy || cr.legacy;
+      if (isLegacy) legacyFallbackUsed = true;
+      const ev =
+        modeMismatch && spec.field === 'fpsAvg'
+          ? { base: br.val, cand: cr.val, delta: null, deltaPct: null, verdict: 'N/A (mode mismatch)' }
+          : evalMetricDelta(br.val, cr.val, spec, regressionPct);
+      rows.push({
+        preset: c.preset,
+        stageId: c.stageId,
+        metric: spec.field,
+        label: isLegacy ? `${spec.label} (legacy avg)` : spec.label,
+        dir: spec.dir,
+        unit: spec.unit,
+        ...ev,
+      });
+    }
+  }
+  return { rows, legacyFallbackUsed };
+}
+
+function buildCompareWarnings({ modeMismatch, baseUncapped, candUncapped, legacyFallbackUsed }) {
+  const warnings = [];
+  if (modeMismatch) {
+    warnings.push(
+      `> [!WARNING] **MODE MISMATCH**: Base=${baseUncapped ? 'UNCAPPED' : 'VSync 60 Hz'} vs Cand=${candUncapped ? 'UNCAPPED' : 'VSync 60 Hz'} — \`fpsAvg\` verdict disabled; compare same-mode runs.`
+    );
+  }
+  if (legacyFallbackUsed) {
+    warnings.push(
+      `> [!NOTE] **Legacy baseline detected**: missing \`p50\` metrics fell back to legacy \`avg\` (\`cpuSim+Prep+Sub\`, \`gpuScene/Bloom/Grade\`). Re-run baseline post-PR for exact \`p50\`/\`headroom\`.`
+    );
+  }
+  return warnings;
+}
+
+/** Compares two desktop matrix reports row-by-row on `(preset, stageId)` with explicit A/B verdicts. */
+export function compareDesktopProfiles(baseReport, candReport, { regressionPct = 3 } = {}) {
+  if (!Number.isFinite(regressionPct) || regressionPct < 0) {
+    throw new Error(`Invalid regressionPct: ${regressionPct} (expected finite number >= 0)`);
+  }
+  const baseUncapped = isReportUncapped(baseReport);
+  const candUncapped = isReportUncapped(candReport);
+  const modeMismatch = baseUncapped !== candUncapped;
+  const baseRows = Array.isArray(baseReport?.flatRows) ? baseReport.flatRows : [];
+  const candRows = Array.isArray(candReport?.flatRows) ? candReport.flatRows : [];
+  const { rows, legacyFallbackUsed } = buildCompareRows(baseRows, candRows, { modeMismatch, regressionPct });
+  const warnings = buildCompareWarnings({ modeMismatch, baseUncapped, candUncapped, legacyFallbackUsed });
+  const lines = [
+    `# Desktop Vulkan A/B Comparison`,
+    '',
+    `- **Base**: \`${baseReport?.runId || '-'}\` | **Cand**: \`${candReport?.runId || '-'}\` | **Threshold**: \`±${regressionPct}%\``,
+    ...(warnings.length ? ['', ...warnings] : []),
+    '',
+    '| Preset | Stage | Métrique | Dir | Base | Cand | Delta | Verdict |',
+    '| :--- | :--- | :--- | :---: | ---: | ---: | ---: | :--- |',
+    ...rows.map(
+      (r) =>
+        `| **${r.preset}** | \`${r.stageId}\` | ${r.label} | \`${r.dir}\` | ${fmtCompareVal(r.base, r.unit)} | ${fmtCompareVal(r.cand, r.unit)} | ${fmtCompareDelta(r)} | ${r.verdict} |`
+    ),
+  ];
+  return { rows, modeMismatch, legacyFallbackUsed, summaryMd: lines.join('\n') + '\n' };
+}
+
 /** Flattens nested `runs[].stages[]` into canonical `matrix_flat.csv` / `profile.v1.json` rows. */
 export function buildFlatRows(runs) {
   const rows = [];
@@ -81,6 +258,27 @@ export function buildFlatRows(runs) {
         blinkRecalcStyleCount: s.blinkDelta?.recalcStyleCount ?? null,
         jsHeapUsedMB: s.blinkDelta?.jsHeapUsedMB ?? null,
         domNodes: s.blinkDelta?.domNodes ?? null,
+        cpuTotalAvgMs: s.cpu?.totalAvgMs ?? null,
+        cpuTotalP50Ms: s.cpu?.totalP50Ms ?? null,
+        cpuTotalP95Ms: s.cpu?.totalP95Ms ?? null,
+        rafWorkP50Ms: s.cpu?.rafWorkP50Ms ?? null,
+        rafWorkP95Ms: s.cpu?.rafWorkP95Ms ?? null,
+        gpuOffscreenAvgMs: s.gpu?.offscreenAvgMs ?? null,
+        gpuOffscreenP50Ms: s.gpu?.offscreenP50Ms ?? null,
+        gpuOffscreenP95Ms: s.gpu?.offscreenP95Ms ?? null,
+        gpuSceneP50Ms: s.gpu?.sceneP50Ms ?? null,
+        gpuSceneP95Ms: s.gpu?.sceneP95Ms ?? null,
+        gpuTotalAvgMs: s.gpu?.totalAvgMs ?? null,
+        gpuTotalP50Ms: s.gpu?.totalP50Ms ?? null,
+        gpuTotalP95Ms: s.gpu?.totalP95Ms ?? null,
+        bottleneckP50Ms: s.headroom?.bottleneckP50Ms ?? null,
+        bottleneckP95Ms: s.headroom?.bottleneckP95Ms ?? null,
+        bottleneckUnit: s.headroom?.bottleneckUnit ?? null,
+        headroom60Ms: s.headroom?.headroom60Ms ?? null,
+        budget60Pct: s.headroom?.budget60Pct ?? null,
+        budget120Pct: s.headroom?.budget120Pct ?? null,
+        uncappedFpsEst: s.headroom?.uncappedFpsEst ?? null,
+        vsyncUncapped: s.headroom?.vsyncUncapped ?? null,
       });
     }
   }
@@ -101,19 +299,33 @@ export function toCsv(rows) {
 /** Formats the Markdown summary table for a desktop Vulkan matrix report (partial or complete). */
 export function buildSummaryMd(report) {
   const statusTag = report.progress?.status ? ` [${report.progress.status}]` : '';
+  const isUncapped = Boolean(report.scenario?.uncapped || report.hardwareSummary?.after?.sfVsyncHz === 0);
+  const modeLabel = isUncapped ? 'UNCAPPED' : 'VSync 60 Hz';
+  const uncappedClamped =
+    isUncapped &&
+    report.flatRows.length > 0 &&
+    report.flatRows.every((r) => toFinite(r.fpsAvg) !== null && r.fpsAvg < 65) &&
+    report.flatRows.some((r) => toFinite(r.bottleneckP50Ms) !== null && r.bottleneckP50Ms < 13);
   const lines = [
     `# Desktop Vulkan Matrix Benchmark — ${report.runId}${statusTag}`,
     '',
     `- **Device**: ${report.device.marketName} (\`${report.device.model}\`, \`${report.device.soc}\`)`,
     `- **GPU**: \`${report.runs[0]?.envProbe?.glRenderer || 'unknown'}\``,
+    `- **Mode**: \`${modeLabel}\`${uncappedClamped ? ' *(WARNING: realized FPS < 65 despite headroom — VSync may still be active)*' : ''}`,
     `- **Git**: \`${report.git.commit || '-'}\` (\`${report.git.branch || '-'}\`)`,
     '',
-    '| Preset | Stage | FPS (1%L) | Frame ms | Res | CPU S/P/Sub | GPU Sc/Bl/Gr | Calls / Tris | Heap |',
-    '| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
+    '| Preset | Stage | FPS (1%L) | Frame ms | Res | CPU Tot p50 | GPU Off/Sc/Tot p50 (ms) | Bound | Headroom 60Hz | Est. Uncapped FPS | Calls / Tris | Heap |',
+    '| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
   ];
   for (const r of report.flatRows) {
+    const legacyCpu =
+      r.cpuSimAvgMs != null && r.cpuPrepAvgMs != null && r.cpuSubAvgMs != null
+        ? +(r.cpuSimAvgMs + r.cpuPrepAvgMs + r.cpuSubAvgMs).toFixed(2)
+        : null;
+    const cpuDisp = r.cpuTotalP50Ms ?? legacyCpu ?? '-';
+    const gpuScDisp = r.gpuSceneP50Ms ?? r.gpuSceneAvgMs ?? '-';
     lines.push(
-      `| **${r.preset}** | \`${r.stageId}\` | ${r.fpsAvg} (${r.fps1Low}) | ${r.frameAvgMs} | ${r.internalRes} | ${r.cpuSimAvgMs}/${r.cpuPrepAvgMs}/${r.cpuSubAvgMs} | ${r.gpuSceneAvgMs ?? '-'}/${r.gpuBloomAvgMs ?? '-'}/${r.gpuGradeAvgMs ?? '-'} | ${r.callsAvg} / ${r.trisAvg} | ${r.jsHeapUsedMB ?? '-'} MB |`
+      `| **${r.preset}** | \`${r.stageId}\` | ${r.fpsAvg} (${r.fps1Low}) | ${r.frameAvgMs} | ${r.internalRes} | ${cpuDisp} | ${r.gpuOffscreenP50Ms ?? '-'}/${gpuScDisp}/${r.gpuTotalP50Ms ?? '-'} | ${r.bottleneckUnit ?? '-'} | ${r.headroom60Ms ?? '-'} | ${r.uncappedFpsEst ?? '-'} | ${r.callsAvg} / ${r.trisAvg} | ${r.jsHeapUsedMB ?? '-'} MB |`
     );
   }
   return lines.join('\n') + '\n';
@@ -222,8 +434,8 @@ export function createMatrixCheckpointStore({
       },
       scenario: resolvedScenario,
       hardwareSummary: {
-        before: { sfVsyncHz: MATRIX_CHECKPOINT_SPEC.defaultVsyncHz },
-        after: { sfVsyncHz: MATRIX_CHECKPOINT_SPEC.defaultVsyncHz },
+        before: { sfVsyncHz: scenarioMeta?.uncapped ? 0 : MATRIX_CHECKPOINT_SPEC.defaultVsyncHz },
+        after: { sfVsyncHz: scenarioMeta?.uncapped ? 0 : MATRIX_CHECKPOINT_SPEC.defaultVsyncHz },
         deltas: {},
       },
       progress: {

@@ -127,23 +127,27 @@ tasks:
       1920x1080 fullscreen) via ./scripts/perf_run_matrix.sh desktop.
 
       Usage :
-        task perf:matrix:desktop [ARCHIVE=0|1] [STAGE_MS=<ms>] [-- <flags>]
+        task perf:matrix:desktop [ARCHIVE=0|1] [STAGE_MS=<ms>] [UNCAPPED=0|1] [-- <flags>]
 
       Variables / Défauts :
-        MATRIX_OUT=/tmp/iron-bastion-desktop-v1-latest | STAGE_MS=5000
+        MATRIX_OUT=/tmp/iron-bastion-desktop-v1-latest | STAGE_MS=5000 | UNCAPPED=0
         ARCHIVE=0 | ANDROID_PROFILER_DIR="" (requis si ARCHIVE=1 : vérifié avant le benchmark)
 
       Exemples :
         task perf:matrix:desktop
+        UNCAPPED=1 task perf:matrix:desktop
         task perf:matrix:desktop -- --resume
+        task perf:matrix:desktop -- --compare <base.json> <cand.json>
     vars:
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-desktop-v1-latest"}}'
       STAGE_MS: '{{.STAGE_MS | default "5000"}}'
+      UNCAPPED: '{{.UNCAPPED | default "0"}}'
       ARCHIVE: '{{.ARCHIVE | default "0"}}'
       ANDROID_PROFILER_DIR: '{{.ANDROID_PROFILER_DIR | default ""}}'
     env:
       MATRIX_OUT: '{{.MATRIX_OUT}}'
       STAGE_MS: '{{.STAGE_MS}}'
+      UNCAPPED: '{{.UNCAPPED}}'
       ARCHIVE: '{{.ARCHIVE}}'
       ANDROID_PROFILER_DIR: '{{.ANDROID_PROFILER_DIR}}'
     cmds:

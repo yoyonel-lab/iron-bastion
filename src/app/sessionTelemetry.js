@@ -27,14 +27,13 @@ const BYTES_PER_MIB = 1048576;
 const MAX_ERROR_MSG_LEN = 160;
 /** Minimum short-edge screen dimension classifying a coarse-pointer device as `'tablet'` (px). */
 const TABLET_MIN_SCREEN_PX = 600;
+const INPUT_MODES = ['touch', 'keyboard', 'gamepad'];
 const num = (/** @type {any} */ v, fb = 0) => Number(v) || fb;
-const trunc = (/** @type {any} */ v, /** @type {number} */ n) =>
-  typeof v === 'string'
-    ? v
-        .replace(/[\r\n\t]+/g, ' ')
-        .trim()
-        .slice(0, n)
-    : '';
+const tStr = (/** @type {any} */ v, /** @type {number} */ n) =>
+  (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .slice(0, n);
 const generateSessionId = (c = globalThis.crypto) =>
   typeof c?.randomUUID === 'function' ? c.randomUUID() : `ib_${randomHex(12, c)}`.slice(0, 32);
 
@@ -60,10 +59,10 @@ export function shouldEnableTelemetry({
   nav = globalThis.navigator,
   urlParams = null,
 } = {}) {
-  if (settings?.telemetry === false || urlParams?.get?.('noTelemetry') === '1') return false;
-  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal'))
-    return false;
-  const forced = urlParams?.get?.('telemetry') === '1';
+  const q = (k) => urlParams?.get?.(k);
+  if (settings?.telemetry === false || q('noTelemetry') === '1') return false;
+  if (q('capture') === '1' || q('replay') || q('reveal')) return false;
+  const forced = q('telemetry') === '1';
   if (nav?.webdriver && !forced) return false;
   return (
     forced ||
@@ -86,20 +85,22 @@ function readWebGlProfile(renderer) {
   };
   if (!gl) return p;
   try {
-    const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
+    const ext = (n) => gl.getExtension?.(n);
+    const gp = (k) => gl.getParameter?.(k);
+    const dbg = ext('WEBGL_debug_renderer_info');
     if (dbg) {
-      p.gpuVendor = trunc(String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || ''), 80);
-      p.gpuRenderer = trunc(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''), 120);
+      p.gpuVendor = tStr(gp(dbg.UNMASKED_VENDOR_WEBGL), 80);
+      p.gpuRenderer = tStr(gp(dbg.UNMASKED_RENDERER_WEBGL), 120);
     }
-    p.gpuRenderer ||= trunc(String(gl.getParameter(gl.RENDERER) || ''), 120);
-    p.gpuVendor ||= trunc(String(gl.getParameter(gl.VENDOR) || ''), 80);
-    p.hasGpuTimer = Boolean(gl.getExtension?.('EXT_disjoint_timer_query_webgl2'));
-    p.hasParallelCompile = Boolean(gl.getExtension?.('KHR_parallel_shader_compile'));
-    p.maxTextureSize = num(gl.getParameter?.(gl.MAX_TEXTURE_SIZE));
-    p.glMaxSamples = num(gl.getParameter?.(gl.MAX_SAMPLES));
-    const aniso = gl.getExtension?.('EXT_texture_filter_anisotropic');
-    if (aniso) p.glAnisoMax = num(gl.getParameter?.(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
-    p.glFloatRt = Boolean(gl.getExtension?.('EXT_color_buffer_float'));
+    p.gpuRenderer ||= tStr(gp(gl.RENDERER), 120);
+    p.gpuVendor ||= tStr(gp(gl.VENDOR), 80);
+    p.hasGpuTimer = Boolean(ext('EXT_disjoint_timer_query_webgl2'));
+    p.hasParallelCompile = Boolean(ext('KHR_parallel_shader_compile'));
+    p.maxTextureSize = num(gp(gl.MAX_TEXTURE_SIZE));
+    p.glMaxSamples = num(gp(gl.MAX_SAMPLES));
+    const aniso = ext('EXT_texture_filter_anisotropic');
+    if (aniso) p.glAnisoMax = num(gp(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    p.glFloatRt = Boolean(ext('EXT_color_buffer_float'));
   } catch {}
   return p;
 }
@@ -126,22 +127,22 @@ export function detectHardwareProfile({
   );
   const dpr = Math.round((win?.devicePixelRatio || 1) * 100) / 100;
   const plat = parsePlatformInfo(ua);
-  const platform = trunc(nav?.userAgentData?.platform || plat.platform, 40);
+  const platform = tStr(nav?.userAgentData?.platform || plat.platform, 40);
   const { browser, browserVersion } = parseBrowserInfo(ua, nav, glInfo.gpuRenderer);
   const mobile = isCoarsePointer(win) || Boolean(nav?.userAgentData?.mobile) || /Mobile|Android|iPhone/i.test(ua);
   const conn = nav?.connection;
   return {
     ...glInfo,
-    gpuProfileId: trunc(String(gp?.id || ''), 24),
-    gpuProfileArch: trunc(String(gp?.architecture || ''), 16),
-    gpuProfileSource: trunc(String(gp?.source || ''), 16),
+    gpuProfileId: tStr(gp?.id, 24),
+    gpuProfileArch: tStr(gp?.architecture, 16),
+    gpuProfileSource: tStr(gp?.source, 16),
     hasMultisampledRtt: Boolean(gp?.hasMultisampledRTT),
     deviceType: mobile ? (Math.min(sw, sh) >= TABLET_MIN_SCREEN_PX ? 'tablet' : 'mobile') : 'desktop',
     platform,
-    platformVersion: trunc(plat.platformVersion, 24),
+    platformVersion: tStr(plat.platformVersion, 24),
     deviceModel: inferAppleDeviceModel(sw, sh, dpr, platform),
     browser,
-    browserVersion: trunc(browserVersion, 20),
+    browserVersion: tStr(browserVersion, 20),
     cpuArch: '',
     screenW: sw,
     screenH: sh,
@@ -154,8 +155,8 @@ export function detectHardwareProfile({
     cpuCores: num(nav?.hardwareConcurrency),
     deviceMemoryGb: num(nav?.deviceMemory) || null,
     coarsePointer: isCoarsePointer(win),
-    netType: trunc(String(conn?.effectiveType || ''), 12),
-    netRttMs: typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? Math.round(conn.rtt) : null,
+    netType: tStr(conn?.effectiveType, 12),
+    netRttMs: Number.isFinite(conn?.rtt) ? Math.round(conn.rtt) : null,
     /** @type {number | null} */
     batteryPct: null,
     /** @type {boolean | null} */
@@ -169,7 +170,7 @@ async function applyBatteryHints(profile, nav) {
   if (typeof nav?.getBattery !== 'function') return;
   try {
     const bat = await nav.getBattery();
-    if (typeof bat?.level === 'number' && Number.isFinite(bat.level)) {
+    if (Number.isFinite(bat?.level)) {
       profile.batteryPct = Math.round(bat.level * 100);
       profile.batteryCharging = Boolean(bat.charging);
     }
@@ -195,11 +196,11 @@ export async function enrichHighEntropyHints(profile, nav = globalThis.navigator
         'architecture',
         'bitness',
       ]);
-      if (h?.model) profile.deviceModel = trunc(String(h.model), 64);
-      if (h?.platform) profile.platform = trunc(String(h.platform), 40);
-      if (h?.platformVersion) profile.platformVersion = trunc(String(h.platformVersion), 24);
+      if (h?.model) profile.deviceModel = tStr(h.model, 64);
+      if (h?.platform) profile.platform = tStr(h.platform, 40);
+      if (h?.platformVersion) profile.platformVersion = tStr(h.platformVersion, 24);
       const arch = formatCpuArch(h?.architecture, h?.bitness);
-      if (arch) profile.cpuArch = trunc(arch, 20);
+      if (arch) profile.cpuArch = tStr(arch, 20);
     } catch {}
   }
   await applyBatteryHints(profile, nav);
@@ -221,10 +222,9 @@ function isGameplayActive(state) {
   return Boolean(c.started && !c.ended && !c.simFrozen);
 }
 
+const fin0 = (v) => (Number.isFinite(v) ? v : 0);
 const calcGpuMs = (g) =>
-  !g || g.scene === null || !Number.isFinite(g.scene)
-    ? null
-    : g.scene + (Number.isFinite(g.bloom) ? g.bloom : 0) + (Number.isFinite(g.grade) ? g.grade : 0);
+  !g || !Number.isFinite(g.scene) ? null : fin0(g.offscreen) + g.scene + fin0(g.bloom) + fin0(g.grade);
 
 function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
   try {
@@ -287,7 +287,7 @@ export function createSessionTelemetry(cfg = {}) {
   const startedAtMs = nowMs();
   const hardware = detectHardwareProfile({ renderer, postfx, win, nav });
   const [playAcc, menuAcc] = [createPerfAccumulator(), createPerfAccumulator()];
-  const [presetInit, resScaleInit] = [trunc(String(settings?.preset || 'HIGH'), 24), num(settings?.resScale, 100)];
+  const [presetInit, resScaleInit] = [tStr(settings?.preset || 'HIGH', 24), num(settings?.resScale, 100)];
   /** @type {Record<string, any>} */
   const st = {
     playingSec: 0,
@@ -400,32 +400,36 @@ export function createSessionTelemetry(cfg = {}) {
     const usePlay = playAcc.getFrames() > 0;
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
     if (boot && st.firstPlayClickMs !== null) boot.firstPlayClickMs = st.firstPlayClickMs;
-    const [ver, aud] = [getVersionInfo?.() || null, sound?.getStats?.()];
+    const ver = getVersionInfo?.() || null;
+    const aud = sound?.getStats?.();
+    const ta = state?.fsm?.ledger
+      ? auditTransitionLedger(state.fsm.ledger, { endState: state.fsm.current, endLevel: state.level || 1 })
+      : null;
     return {
       v: 1,
       sessionId,
       writeKey,
-      reason: trunc(String(reason), 24),
+      reason: tStr(reason, 24),
       ref,
       build: {
-        appVersion: trunc(String(ver?.version && ver.version !== 'dev' ? ver.version : ''), 32),
-        gitSha: trunc(String(ver?.commitShort || ''), 16),
-        releaseId: trunc(String(ver?.releaseId || ''), 32),
+        appVersion: tStr(ver?.version && ver.version !== 'dev' ? ver.version : '', 32),
+        gitSha: tStr(ver?.commitShort, 16),
+        releaseId: tStr(ver?.releaseId, 32),
       },
       hardware,
       config: {
         presetInit,
-        presetCurrent: trunc(String(settings.preset || 'HIGH'), 24),
+        presetCurrent: tStr(settings.preset || 'HIGH', 24),
         resScaleInit,
         resScaleCurrent: num(settings.resScale, 100),
         resScaleMin: st.resScaleMin,
         resScaleDrops: st.resScaleDrops,
-        dprCap: trunc(String(settings.dprCap || '1.0'), 8),
+        dprCap: tStr(settings.dprCap || '1.0', 8),
         msaa: num(settings.msaa),
         effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? num(settings.msaa),
         fxaa: Boolean(settings.fxaa),
         specularAA: settings.specularAA !== false,
-        bloomMode: trunc(String(postfx?.getBloomMode?.() || ''), 16),
+        bloomMode: tStr(postfx?.getBloomMode?.(), 16),
         anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
         giMode: num(settings.giMode),
         waterReflMode: num(settings.waterReflectionMode),
@@ -437,39 +441,31 @@ export function createSessionTelemetry(cfg = {}) {
       },
       boot,
       perf: { scope: usePlay ? 'gameplay' : 'attract', ...(usePlay ? playAcc.summarize() : menuAcc.summarize()) },
-      session: (() => {
-        const ta = state?.fsm?.ledger
-          ? auditTransitionLedger(state.fsm.ledger, {
-              endState: state.fsm.current,
-              endLevel: state.level || 1,
-            })
-          : null;
-        return {
-          pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
-          playingSec: Math.round(st.playingSec * 10) / 10,
-          runsStarted: st.runsStarted,
-          retries: st.retries,
-          maxLevel: st.maxLevel,
-          maxPhase: st.maxPhase,
-          maxFsmState: trunc(String(st.maxFsmState), 24),
-          bestScore: st.bestScore,
-          lastScore: st.lastScore,
-          lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
-          inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
-          photoOpened: st.photoOpened,
-          settingsOpened: st.settingsOpened,
-          enemiesKilled: st.kills,
-          bossesDefeated: st.bosses,
-          deaths: st.deaths,
-          transitionMasks: trunc(String(ta?.masksHex || ''), 16),
-          transitionAnomalies: ta?.anomalyCount || 0,
-          skippedTransitions: ta?.skippedCount || 0,
-          lastTransitionAnomaly: trunc(String(ta?.anomalies?.[0]?.code || ''), 32),
-        };
-      })(),
+      session: {
+        pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
+        playingSec: Math.round(st.playingSec * 10) / 10,
+        runsStarted: st.runsStarted,
+        retries: st.retries,
+        maxLevel: st.maxLevel,
+        maxPhase: st.maxPhase,
+        maxFsmState: tStr(st.maxFsmState, 24),
+        bestScore: st.bestScore,
+        lastScore: st.lastScore,
+        lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
+        inputs: INPUT_MODES.filter((k) => st[k]),
+        photoOpened: st.photoOpened,
+        settingsOpened: st.settingsOpened,
+        enemiesKilled: st.kills,
+        bossesDefeated: st.bosses,
+        deaths: st.deaths,
+        transitionMasks: tStr(ta?.masksHex, 16),
+        transitionAnomalies: ta?.anomalyCount || 0,
+        skippedTransitions: ta?.skippedCount || 0,
+        lastTransitionAnomaly: tStr(ta?.anomalies?.[0]?.code, 32),
+      },
       audio: aud
         ? {
-            state: trunc(String(aud.state || ''), 24),
+            state: tStr(aud.state, 24),
             sampleRate: num(aud.sampleRate),
             latencyMs: num(aud.latencyMs),
             peakVoices: num(aud.peakVoices),
@@ -490,14 +486,12 @@ export function createSessionTelemetry(cfg = {}) {
     return ok;
   }
 
-  const noteErr = (/** @type {any} */ msg) => (
-    st.jsErrors++,
-    (st.lastError ||= trunc(String(msg), MAX_ERROR_MSG_LEN))
-  );
+  const flushNow = (r) => flush(r, { force: true });
+  const noteErr = (/** @type {any} */ msg) => (st.jsErrors++, (st.lastError ||= tStr(msg, MAX_ERROR_MSG_LEN)));
   /** @type {Array<[any, string, (ev?: any) => any, AddEventListenerOptions?]>} */
   const handlers = [
-    [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flush('hidden', { force: true })],
-    [win, 'pagehide', () => flush('pagehide', { force: true })],
+    [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flushNow('hidden')],
+    [win, 'pagehide', () => flushNow('pagehide')],
     [
       win,
       'keydown',
@@ -509,7 +503,7 @@ export function createSessionTelemetry(cfg = {}) {
     [
       renderer?.domElement,
       'webglcontextlost',
-      () => (st.webglContextLost++, (st.lastError ||= 'webglcontextlost'), flush('webgl_lost', { force: true })),
+      () => (st.webglContextLost++, (st.lastError ||= 'webglcontextlost'), flushNow('webgl_lost')),
     ],
   ];
   if (allowedByEnv) for (const [t, ev, fn, opts] of handlers) t?.addEventListener?.(ev, fn, opts);
@@ -536,7 +530,7 @@ export function createSessionTelemetry(cfg = {}) {
       st.bootTimer = setTimeout(() => ((st.bootTimer = null), flush('boot_ready', { force: true })), bootDelayMs);
     },
     noteInputMode: (/** @type {string} */ m) => {
-      if (m === 'touch' || m === 'keyboard' || m === 'gamepad') st[m] = true;
+      if (INPUT_MODES.includes(m)) st[m] = true;
     },
     noteUiOpen: (/** @type {string} */ k) => {
       if (k === 'photo') st.photoOpened++;

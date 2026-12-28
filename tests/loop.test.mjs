@@ -376,9 +376,38 @@ test('Issue #126: main loop suspends renderFrame in pause/modal/secondary, coale
     assert.equal(log.renders, 10);
     const stats = loop.getStats();
     assert.ok(stats.frameHistoryMs[stats.frameCount - 1] < 100);
+    assert.ok(Number.isFinite(stats.lastWorkCpuMs) && stats.lastWorkCpuMs >= 0);
   } finally {
     loop.stop();
     globalThis.requestAnimationFrame = origRaf;
     globalThis.cancelAnimationFrame = origCancel;
   }
+});
+
+test('createGameLoop invokes postfx.timeGpuPass(offscreen) when present, falls back cleanly when absent, and updates lastWorkCpuMs', () => {
+  const timedKeys = [];
+  const withTimer = makeLoopFixture({
+    postfx: {
+      getCamera: () => new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000),
+      getCinematicPass: () => ({
+        uniforms: { uTime: { value: 0 }, uRollRefract: { value: 0 }, uRollCenter: { value: new THREE.Vector2() } },
+      }),
+      timeGpuPass: (key, fn) => {
+        timedKeys.push(key);
+        return fn();
+      },
+      render() {},
+      pollGpuQueries() {},
+    },
+  });
+  withTimer.loop.stepDeterministicFrame(1, true);
+  assert.deepEqual(timedKeys, ['offscreen']);
+  assert.ok(withTimer.loop.getStats().lastWorkCpuMs >= 0);
+  assert.equal(withTimer.log.cloudUpdates.length, 1);
+
+  // Fallback when postfx omits timeGpuPass (legacy mocks)
+  const withoutTimer = makeLoopFixture();
+  withoutTimer.loop.stepDeterministicFrame(1, true);
+  assert.equal(withoutTimer.log.cloudUpdates.length, 1);
+  assert.ok(withoutTimer.loop.getStats().lastWorkCpuMs >= 0);
 });

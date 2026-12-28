@@ -10,6 +10,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL_DIR="${ANDROID_PROFILER_DIR:-${HOME:-}/.gemini/config/skills/android-game-profiler}"
 ARCHIVE="${ARCHIVE:-0}"
 STAGE_MS="${STAGE_MS:-5000}"
+UNCAPPED="${UNCAPPED:-0}"
 
 if [[ "${ARCHIVE}" == "1" && ! -f "${SKILL_DIR}/scripts/archive_profile.mjs" ]]; then
   echo "ERREUR: archive_profile.mjs introuvable dans ${SKILL_DIR} (definir ANDROID_PROFILER_DIR)" >&2
@@ -32,9 +33,19 @@ case "${MODE}" in
     ;;
   desktop)
     MATRIX_OUT="${MATRIX_OUT:-/tmp/iron-bastion-desktop-v1-latest}"
+    DESKTOP_ARGS=()
+    case "${UNCAPPED}" in
+      1 | true | yes) DESKTOP_ARGS+=(--uncapped) ;;
+      0 | false | '') ;;
+      *)
+        echo "ERREUR: UNCAPPED invalide '${UNCAPPED}' (attendu: 0|1|true|false)" >&2
+        exit 2
+        ;;
+    esac
     node "${ROOT_DIR}/scripts/perf_desktop_matrix.mjs" \
       --stage-ms "${STAGE_MS}" \
       --out-dir "${MATRIX_OUT}" \
+      "${DESKTOP_ARGS[@]}" \
       "$@"
     ;;
   *)
@@ -44,6 +55,11 @@ case "${MODE}" in
 esac
 
 if [[ "${ARCHIVE}" == "1" ]]; then
+  for arg in "$@"; do
+    if [[ "${arg}" == "--compare" ]]; then
+      exit 0
+    fi
+  done
   node "${SKILL_DIR}/scripts/archive_profile.mjs" ingest \
     --input "${MATRIX_OUT}" \
     --store "${ROOT_DIR}/benchmarks" \
