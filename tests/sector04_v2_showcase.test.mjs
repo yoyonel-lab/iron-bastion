@@ -13,10 +13,17 @@ import { LEVEL_SCHEMA_VERSION_V2, validateLevelDefinition } from '../src/core/le
 import { FIXED_DT } from '../src/core/math.js';
 import { S4_STUDIO_LEVEL_URL, V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel } from '../src/core/v2DemoLevel.js';
 import { createAppController } from '../src/app/appController.js';
-import { ensureV2DemoLevelRegistered, ensureV2ForkBeacons, launchReplayMode } from '../src/app/replayWiring.js';
+import { wireGameplayAndInputs } from '../src/app/gameplayWiring.js';
+import {
+  ensureV2DemoLevelRegistered,
+  ensureV2ForkBeacons,
+  getLastS4LoadSource,
+  launchReplayMode,
+} from '../src/app/replayWiring.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { getLevel, registerLevel, resetBuiltinLevels } from '../src/gameplay/levelLoader.js';
 import { updateSceneryVisuals } from '../src/graphics/sceneVisualSystems.js';
+import { createDomMock } from './helpers/mocks.mjs';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -183,15 +190,29 @@ test('S4 dynamic loading: fetch-first with offline fallback & async CMD.MISSION_
   const idFetched = await ensureV2DemoLevelRegistered({ fetchImpl: mockFetch });
   assert.equal(idFetched, V2_RAIL_DEMO_LEVEL_ID);
   assert.equal(fetchedUrl, S4_STUDIO_LEVEL_URL);
+  assert.equal(getLastS4LoadSource(), 'json');
   assert.equal(getLevel(V2_RAIL_DEMO_LEVEL_ID)?.schemaVersion, 2);
 
   resetBuiltinLevels();
-  const idFallback = await ensureV2DemoLevelRegistered({
-    fetchImpl: async () => {
-      throw new Error('offline');
-    },
-  });
+  const origWarnS4 = console.warn;
+  const s4Warns = [];
+  console.warn = (...args) => s4Warns.push(args.join(' '));
+  let idFallback;
+  try {
+    idFallback = await ensureV2DemoLevelRegistered({
+      fetchImpl: async () => {
+        throw new Error('offline');
+      },
+    });
+  } finally {
+    console.warn = origWarnS4;
+  }
   assert.equal(idFallback, V2_RAIL_DEMO_LEVEL_ID);
+  assert.equal(getLastS4LoadSource(), 'mirror');
+  assert.ok(
+    s4Warns.some((w) => w.includes('S4 fallback')),
+    'offline fallback must log a warning'
+  );
   assert.equal(getLevel(V2_RAIL_DEMO_LEVEL_ID)?.schemaVersion, 2);
 
   // AppController keeps S1-S3 sync and awaits ensureLevelLoaded for S4+
@@ -229,6 +250,9 @@ test('S4 dynamic loading: fetch-first with offline fallback & async CMD.MISSION_
   const raceBus = createCommandBus();
   const raceCalls = [];
   let retries = 0;
+  const synced = [];
+  const origWarnApp = console.warn;
+  console.warn = () => {};
   createAppController({
     commandBus: raceBus,
     state: {},
@@ -237,36 +261,41 @@ test('S4 dynamic loading: fetch-first with offline fallback & async CMD.MISSION_
     world: {},
     audio: {},
     photo: {},
-    uiShell: {},
+    uiShell: { syncStartScreen: () => synced.push(true) },
     ensureLevelLoaded: (o) => {
       if (o?.startLevel === 4) return new Promise((r) => (resolveStale = r));
       if (o?.startLevel === 5) return new Promise((_, rej) => (rejectLoad = rej));
       return null;
     },
   });
-  const staleP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
-  raceBus.dispatch(CMD.MISSION_START, { startLevel: 1 });
-  resolveStale();
-  await staleP;
-  assert.deepEqual(raceCalls, [{ startLevel: 1 }], 'Stale S4 promise must be cancelled by newer S1 start');
+  try {
+    const staleP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    raceBus.dispatch(CMD.MISSION_START, { startLevel: 1 });
+    resolveStale();
+    await staleP;
+    assert.deepEqual(raceCalls, [{ startLevel: 1 }], 'Stale S4 promise must be cancelled by newer S1 start');
 
-  const abortP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
-  raceBus.dispatch(CMD.MISSION_ABORT);
-  resolveStale();
-  await abortP;
-  assert.equal(raceCalls.length, 1, 'CMD.MISSION_ABORT must cancel in-flight S4 load');
+    const abortP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    raceBus.dispatch(CMD.MISSION_ABORT);
+    resolveStale();
+    await abortP;
+    assert.equal(raceCalls.length, 1, 'CMD.MISSION_ABORT must cancel in-flight S4 load');
 
-  const retryP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
-  raceBus.dispatch(CMD.MISSION_RETRY);
-  resolveStale();
-  await retryP;
-  assert.equal(retries, 1);
-  assert.equal(raceCalls.length, 1, 'CMD.MISSION_RETRY must cancel in-flight S4 load');
+    const retryP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    raceBus.dispatch(CMD.MISSION_RETRY);
+    resolveStale();
+    await retryP;
+    assert.equal(retries, 1);
+    assert.equal(raceCalls.length, 1, 'CMD.MISSION_RETRY must cancel in-flight S4 load');
 
-  const failP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 5 });
-  rejectLoad(new Error('network_down'));
-  await failP;
-  assert.equal(raceCalls.length, 1, 'Rejected level load must not invoke sim.startMission');
+    const failP = raceBus.dispatch(CMD.MISSION_START, { startLevel: 5 });
+    rejectLoad(new Error('network_down'));
+    await failP;
+    assert.equal(raceCalls.length, 1, 'Rejected level load must not invoke sim.startMission');
+    assert.ok(synced.length >= 2, 'MIN-3: rejected load must refresh start screen UI');
+  } finally {
+    console.warn = origWarnApp;
+  }
 
   resetBuiltinLevels();
 });
@@ -358,5 +387,72 @@ test('S4 single-flight registration, conditional ?replay=last S4 loading & beaco
     assert.equal(bBeacon.refs.v2ForkBeacons?.group, fakeGroup);
   } finally {
     console.warn = origWarn;
+  }
+});
+
+test('MIN-4: gameplayWiring rejects unavailable S5+ level load instead of swallowing error', async () => {
+  createDomMock();
+  resetBuiltinLevels();
+  const origFetch = globalThis.fetch;
+  const origWarn = console.warn;
+  const warnings = [];
+  const started = [];
+  let syncedCount = 0;
+  const bus = createCommandBus();
+  const b = {
+    state: {},
+    keys: {},
+    gfx: {
+      renderer: { domElement: { addEventListener() {} } },
+      setExposurePulse() {},
+      setDesaturate() {},
+      setFogNear() {},
+    },
+    world: { arenas: {}, arwing: null },
+    sim: { startMission: (o) => started.push(o), outbox: { clear() {} } },
+    audio: {},
+    comms: {},
+    haptics: {},
+    commandBus: bus,
+    sessionFsm: { isReplaySession: () => false },
+    clearInputs: () => {},
+    replayCloud: { scheduleRunUpload: async () => {} },
+    refs: {},
+    settings: {},
+    settingsStore: { subscribe() {} },
+    uiShell: { syncStartScreen: () => syncedCount++ },
+  };
+  wireGameplayAndInputs(
+    b,
+    { uiShell: b.uiShell, endScreen: {}, sectorBanner: {}, photoOverlay: {}, dbg: { refs: {} } },
+    {
+      createOutboxConsumer: () => ({ flush() {}, flushSilentBgm() {} }),
+      createProfilerProvider: () => ({}),
+      createPhotoController: () => ({ exitPhotoMode() {}, stepKeyboardOrbit() {} }),
+      createTouchControls: () => ({ isEnabled: () => false, setGamepadOverride() {} }),
+      createGamepadController: () => ({
+        isActive: () => false,
+        getFamily: () => 'xbox',
+        isGenericAdapter: () => false,
+        resetInputNotified() {},
+        poll() {},
+      }),
+      createLazyReplaySessionActions: () => ({ exitReplay() {} }),
+    }
+  );
+  globalThis.fetch = async () => ({ ok: false, status: 404 });
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    await bus.dispatch(CMD.MISSION_START, { startLevel: 5 });
+    assert.equal(started.length, 0, 'S5+ must NOT start when index load fails / level missing');
+    assert.equal(syncedCount, 1, 'rejected S5+ load must refresh start screen UI');
+    assert.ok(
+      warnings.some((w) => w.includes('level load:')),
+      'rejected S5+ load must warn via appController'
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    console.warn = origWarn;
+    resetBuiltinLevels();
   }
 });

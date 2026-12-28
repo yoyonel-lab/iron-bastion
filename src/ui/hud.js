@@ -320,11 +320,17 @@ export function createHudController({
   let forkLoading = false;
   let forkNextAt = 0;
   let forkFails = 0;
+  let lastForkRail = null;
 
   function updateForkGuideHud() {
-    if (state.v2Rail && forkHud) return void forkHud.update(state);
+    const rail = state.v2Rail;
+    if (rail !== lastForkRail) {
+      lastForkRail = rail;
+      if (rail) forkFails = forkNextAt = 0;
+    }
+    if (rail && forkHud) return void forkHud.update(state);
     setClass(elForkGuide, 'fgH', 'is-hidden', true);
-    if (!state.v2Rail || forkLoading || Date.now() < forkNextAt) return;
+    if (!rail || forkLoading || Date.now() < forkNextAt) return;
     forkLoading = true;
     import('./v2ForkHud.js')
       .then((m) => (forkHud = m.createV2ForkHud({ elForkGuide, domCache })))

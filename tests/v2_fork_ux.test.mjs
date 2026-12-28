@@ -616,3 +616,85 @@ test('createHudController lazily loads v2ForkHud only when state.v2Rail is truth
   assert.equal(elForkGuide.classList.contains('is-hidden'), false);
   assert.equal(document.getElementById('fork-dist').textContent, '140M');
 });
+
+test('MIN-1: updateForkGuideHud resets lazy-load backoff immediately when a new state.v2Rail starts', async () => {
+  const { makeEl } = createDomMock();
+  document.getElementById('bomb-pips').children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  document.getElementById('boss-barricade-pips').children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+
+  const lvl = makeCompiledS4Level();
+  const rail1 = createV2RailRuntime(lvl);
+  const rail2 = createV2RailRuntime(lvl);
+  const state = {
+    level: 4,
+    phaseTimer: 10,
+    phase1Duration: 60,
+    simTime: 10,
+    shield: 100,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 3,
+    score: 0,
+    phaseInvulnTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    v2Rail: rail1,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const hud = createHudController({
+    state,
+    boss: { root: { visible: false }, shieldGens: [] },
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    isProfilerOpen: () => false,
+  });
+
+  const elForkGuide = document.getElementById('hud-fork-guide');
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const stats = { frameHistoryMs: hist, frameCount: 1, lastSimCpuMs: 0.1, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.2 };
+  const origGetById = document.getElementById;
+  const origWarn = console.warn;
+  let shouldThrow = true;
+  let attempts = 0;
+  document.getElementById = (id) => {
+    if (id === 'fork-left' && shouldThrow) {
+      attempts++;
+      throw new Error('transient_hud_init');
+    }
+    return origGetById(id);
+  };
+  console.warn = () => {};
+  try {
+    rail1.shipU = -10;
+    updateTelegraphState(rail1, 547, null, true);
+    hud.updateHud(1000, stats);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(attempts, 1);
+    assert.equal(elForkGuide.classList.contains('is-hidden'), true);
+
+    // Same rail stays in backoff window (no retry yet)
+    shouldThrow = false;
+    hud.updateHud(1016, stats);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(elForkGuide.classList.contains('is-hidden'), true, 'backoff must hold on same rail');
+
+    // New rail instance resets backoff immediately and loads v2ForkHud
+    rail2.shipU = -10;
+    updateTelegraphState(rail2, 547, null, true);
+    state.v2Rail = rail2;
+    hud.updateHud(1032, stats);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    hud.updateHud(1048, stats);
+    assert.equal(elForkGuide.classList.contains('is-hidden'), false, 'new rail must reset backoff and show HUD');
+  } finally {
+    document.getElementById = origGetById;
+    console.warn = origWarn;
+  }
+});

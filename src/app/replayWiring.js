@@ -100,6 +100,11 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
 
 /** @type {Promise<number> | null} */
 let _v2RegP = null;
+/** @type {'json' | 'mirror' | null} */
+let _lastS4Source = null;
+
+/** Returns the source used by the latest Sector 04 registration (`'json'`, `'mirror'`, or `null`). */
+export const getLastS4LoadSource = () => _lastS4Source;
 
 /**
  * Lazily ensures Sector 04 (`schemaVersion: 2`) is registered, preferring
@@ -121,11 +126,16 @@ export function ensureV2DemoLevelRegistered({ fetchImpl = globalThis.fetch, load
     if (loader.getLevel(V2_RAIL_DEMO_LEVEL_ID)) return V2_RAIL_DEMO_LEVEL_ID;
     if (typeof fetchImpl === 'function') {
       try {
-        if ((await loader.loadLevelFromUrl(S4_STUDIO_LEVEL_URL, fetchImpl))?.ok) return V2_RAIL_DEMO_LEVEL_ID;
-      } catch {
-        /* offline fallback */
+        if ((await loader.loadLevelFromUrl(S4_STUDIO_LEVEL_URL, fetchImpl))?.ok) {
+          _lastS4Source = 'json';
+          return V2_RAIL_DEMO_LEVEL_ID;
+        }
+        console.warn('S4 fallback:', 'non-ok');
+      } catch (err) {
+        console.warn('S4 fallback:', err?.message || 'offline');
       }
     }
+    _lastS4Source = 'mirror';
     loader.registerLevel(buildV2RailDemoLevel(), (await loader.loadLevelSchema()).validateLevelDefinition);
     return V2_RAIL_DEMO_LEVEL_ID;
   })();

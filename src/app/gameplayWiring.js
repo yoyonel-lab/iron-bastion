@@ -258,7 +258,11 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       ? opts.startLevel
       : Number(/^#(?:level|boss|s)(\d+)$/i.exec(h)?.[1] || resolveLevelFromHash(h).levelId);
     if (req < 4 || getLevel(req)) return null;
-    return req === 4 ? ensureV2DemoLevelRegistered() : loadLevelsFromIndexUrl().catch(() => {});
+    return req === 4
+      ? ensureV2DemoLevelRegistered()
+      : loadLevelsFromIndexUrl().then(() => {
+          if (!getLevel(req)) throw new Error(`Level ${req} unavailable`);
+        });
   };
   const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
   refs.appController = createAppController(

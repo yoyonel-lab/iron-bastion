@@ -366,4 +366,5 @@ Suite aux mesures empiriques de Phase 1 (`18` consommateurs `plateauY` audités 
 ## Conséquences & Garde-Fous CI
 
 - **Nouvelle cible Taskfile** : `task audit:pacing` ([scripts/audit_level_pacing.mjs](../../scripts/audit_level_pacing.mjs)) + test unitaire [tests/level_pacing_audit.test.mjs](../../tests/level_pacing_audit.test.mjs) verrouillent la baseline `60 Hz` S1–S4 et mesureront les gains objectifs A/B en Phase 2B et Phase 4.
+- **Gel des budgets boot (`dist/main` & `totalBrotliMaxKB`)** : plafond gelé à `mainChunkMaxKB = 900` (`921 600 B`) et `totalBrotliMaxKB = 1440` (`1 474 560 B`) dans [scripts/check_boot_budgets.mjs](../../scripts/check_boot_budgets.mjs) ; **interdiction de tout relèvement silencieux de plafond** sans ADR dédiée et validation humaine explicite (toute nouvelle fonctionnalité Phase 4+ reste strictement lazy `isDynamicEntry: true`).
 - **Zéro impact runtime/prod en Phase 1** : aucun fichier `src/` modifié ; `0 B` ajoutés à `dist/`, `0 ULP` sur `replays/campaign.ibr2` et `sector1..3.ibr2`, `SCC = 0`, `DAG = 0`.

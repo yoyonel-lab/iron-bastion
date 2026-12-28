@@ -301,8 +301,10 @@ export function createV2ForkBeacons(scene) {
     const progress = clamp(1 - gateDistS / leadS, 0, 1);
     const fadeIn = clamp(progress / FADE_IN_FRAC, 0, 1);
 
-    const shipU = kin ? kin.shipPos.x : rail.shipU;
-    const shipV = (kin ? kin.shipPos.y : _playerFrame.floorY + 6.5) - _playerFrame.floorY;
+    const shipU = Number.isFinite(rail.shipU) ? rail.shipU : kin ? kin.shipPos.x : 0;
+    const shipV = Number.isFinite(rail.shipV)
+      ? rail.shipV
+      : (kin ? kin.shipPos.y : _playerFrame.floorY + 6.5) - _playerFrame.floorY;
     aimedBranchId = rail.telegraphAimedBranchId || resolveBranchGate(seg, shipU, shipV);
     telegraphSegmentId = seg.id;
     colorLeft = resolveBranchColor(rail, seg, left.branchId);

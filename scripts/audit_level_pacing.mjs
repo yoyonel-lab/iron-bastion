@@ -141,6 +141,8 @@ function resolveDefaultBranchKey(seg) {
   if (!branches) return '';
   const defId = seg.defaultBranchId;
   if (defId && Object.hasOwn(branches, defId)) return defId;
+  const gate0 = seg.gates?.[0]?.branchId;
+  if (gate0 && Object.hasOwn(branches, gate0)) return gate0;
   return Object.keys(branches)[0] || '';
 }
 
@@ -262,7 +264,9 @@ function simulateV2Profile(levelDef, profile, spline, routeChoices = null) {
 function computeV2RouteStats(levelDef, spline) {
   const routes = enumerateV2Routes(levelDef).map((route) => {
     const sim = simulateV2Profile(levelDef, 'cruise', spline, route.choices);
+    const boostSim = simulateV2Profile(levelDef, 'boost', spline, route.choices);
     const invSec = 1 / Math.max(sim.activeSec, 1e-6);
+    const invBoostSec = 1 / Math.max(boostSim.activeSec, 1e-6);
     return {
       id: route.id,
       branchIds: route.branchIds,
@@ -272,14 +276,21 @@ function computeV2RouteStats(levelDef, spline) {
       enemies: sim.enemiesTriggered,
       eventsPerSec: round(sim.events.length * invSec, 3),
       enemiesPerSec: round(sim.enemiesTriggered * invSec, 3),
+      boostActiveSec: boostSim.activeSec,
+      boostEnemiesPerSec: round(boostSim.enemiesTriggered * invBoostSec, 3),
     };
   });
   const vals = routes.map((r) => r.enemiesPerSec);
+  const boostVals = routes.map((r) => r.boostEnemiesPerSec);
   return {
     routes,
     enemiesPerSecRange: {
       min: vals.length ? Math.min(...vals) : 0,
       max: vals.length ? Math.max(...vals) : 0,
+    },
+    boostEnemiesPerSecRange: {
+      min: boostVals.length ? Math.min(...boostVals) : 0,
+      max: boostVals.length ? Math.max(...boostVals) : 0,
     },
   };
 }
@@ -474,7 +485,13 @@ export function analyzeLevelPacing(levelDef) {
     eventCount,
     eventsPerSec: round(eventCount / Math.max(cruise.activeSec, 1e-6), 3),
     enemiesPerSec,
-    ...(v2Routes ? { routes: v2Routes.routes, enemiesPerSecRange: v2Routes.enemiesPerSecRange } : {}),
+    ...(v2Routes
+      ? {
+          routes: v2Routes.routes,
+          enemiesPerSecRange: v2Routes.enemiesPerSecRange,
+          boostEnemiesPerSecRange: v2Routes.boostEnemiesPerSecRange,
+        }
+      : {}),
     gaps,
     scrollDecoupling: {
       cruiseScrollZ_m: cruise.scrollZ_m,
@@ -571,7 +588,10 @@ function formatMarkdownTable(report) {
       );
       if (Array.isArray(s.routes) && s.routes.length) {
         const rStr = s.routes
-          .map((r) => `${r.id}: ${r.enemies} enemies / ${r.activeSec}s = ${r.enemiesPerSec}/s`)
+          .map(
+            (r) =>
+              `${r.id}: ${r.enemies} enemies / ${r.activeSec}s = ${r.enemiesPerSec}/s (boost ${r.boostEnemiesPerSec}/s)`
+          )
           .join(' | ');
         lines.push(`S${s.id} v2 Routes: ${rStr}`);
       }

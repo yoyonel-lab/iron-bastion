@@ -48,10 +48,21 @@ test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for
     assert.ok(r.enemies > 0 && r.activeSec > 0);
     const expected = Number((r.enemies / r.activeSec).toFixed(3));
     assert.equal(r.enemiesPerSec, expected, `route ${r.id} enemiesPerSec mismatch`);
+    assert.ok(r.boostActiveSec > 0 && r.boostActiveSec < r.activeSec, `route ${r.id} boost must finish faster`);
+    assert.equal(
+      r.boostEnemiesPerSec,
+      Number((r.enemies / r.boostActiveSec).toFixed(3)),
+      `route ${r.id} boostEnemiesPerSec mismatch`
+    );
   }
   const routeRates = s4.routes.map((r) => r.enemiesPerSec);
+  const boostRates = s4.routes.map((r) => r.boostEnemiesPerSec);
   assert.equal(s4.enemiesPerSecRange.min, Math.min(...routeRates));
   assert.equal(s4.enemiesPerSecRange.max, Math.max(...routeRates));
+  assert.deepEqual(s4.boostEnemiesPerSecRange, {
+    min: Math.min(...boostRates),
+    max: Math.max(...boostRates),
+  });
   const defaultRoute = s4.routes.find((r) => r.id === 'high_ridge->upper_skyway');
   assert.ok(defaultRoute, 'expected default route high_ridge->upper_skyway');
   assert.equal(s4.enemiesPerSec, defaultRoute.enemiesPerSec);
@@ -60,7 +71,30 @@ test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for
   for (const id of [1, 2, 3]) {
     assert.equal(Object.hasOwn(byId.get(id), 'routes'), false);
     assert.equal(Object.hasOwn(byId.get(id), 'enemiesPerSecRange'), false);
+    assert.equal(Object.hasOwn(byId.get(id), 'boostEnemiesPerSecRange'), false);
   }
+});
+
+test('analyzeLevelPacing aligns default branch fallback with gates[0] before Object.keys order', () => {
+  const s4 = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets/studio/levels/sector_04.json'), 'utf8'));
+  const mutated = structuredClone(s4);
+  const fork = mutated.segments.find((s) => s.kind === 'branch_split');
+  assert.ok(fork);
+  delete fork.defaultBranchId;
+  // Reverse Object.keys order while keeping gates[0] pointing at high_ridge
+  const reordered = {};
+  reordered.low_gorge = fork.branches.low_gorge;
+  reordered.high_ridge = fork.branches.high_ridge;
+  fork.branches = reordered;
+  assert.equal(Object.keys(fork.branches)[0], 'low_gorge');
+  assert.equal(fork.gates[0].branchId, 'high_ridge');
+  const baseline = analyzeLevelPacing(s4);
+  const analyzed = analyzeLevelPacing(mutated);
+  assert.equal(
+    analyzed.enemiesPerSec,
+    baseline.enemiesPerSec,
+    'without defaultBranchId, audit must fall back to gates[0].branchId just like runtime'
+  );
 });
 
 test('simulatePhase1Profile and analyzeLevelPacing handle empty waves and stay 100% deterministic', () => {

@@ -126,7 +126,7 @@ export function createAppController(cfg) {
     if (!p?.then) return sim.startMission(o);
     return p.then(
       () => (seq === missionStartSeq ? sim.startMission(o) : undefined),
-      (e) => console.warn('level load:', e)
+      (e) => (console.warn('level load:', e), uiShell?.syncStartScreen?.())
     );
   };
 

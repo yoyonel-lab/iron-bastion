@@ -258,7 +258,7 @@ flowchart TB
 
 ## 6. Sondes Formelles WebGL2 (`taskfiles/probes.yml`)
 
-`20` tâches (`0` phare, `20` avancées / CI). Toutes masquées de `task --list` mais appelables directement et visibles dans `task --list-all`.
+`21` tâches (`0` phare, `21` avancées / CI). Toutes masquées de `task --list` mais appelables directement et visibles dans `task --list-all`.
 
 | Commande                         | Visibilité   | Description                                                                                                                                   |
 | :------------------------------- | :----------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
