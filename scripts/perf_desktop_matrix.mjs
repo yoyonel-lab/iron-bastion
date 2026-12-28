@@ -11,9 +11,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { getFreePort, openSession, waitForGame, waitFrames, waitUntil, sleep } from './lib/cdp.mjs';
 import { startServeSh } from './lib/adb_cdp.mjs';
-import { MATRIX_CHECKPOINT_SPEC, writeFileAtomic, createMatrixCheckpointStore } from './lib/matrix_checkpoint.mjs';
+import {
+  MATRIX_CHECKPOINT_SPEC,
+  writeFileAtomic,
+  createMatrixCheckpointStore,
+  computeStageHeadroom,
+  compareDesktopProfiles,
+} from './lib/matrix_checkpoint.mjs';
 
 const DESKTOP_MATRIX_SPEC = Object.freeze({
   viewport: Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false }),
@@ -233,14 +240,25 @@ async function sampleStageInPage(evalJS, stage, durationMs) {
       const aud = g.sound.getStats ? g.sound.getStats() : null;
       const arena = g.arenas?.getStats ? g.arenas.getStats() : null;
       const info = g.renderer.info;
+      const gTot = Number.isFinite(gpu.scene)
+        ? (Number.isFinite(gpu.offscreen) ? gpu.offscreen : 0) +
+          gpu.scene +
+          (Number.isFinite(gpu.bloom) ? gpu.bloom : 0) +
+          (Number.isFinite(gpu.grade) ? gpu.grade : 0)
+        : null;
+      const cpuTot = (ls.lastSimCpuMs || 0) + (ls.lastPrepCpuMs || 0) + (ls.lastSubCpuMs || 0);
       samples.push({
         dt,
         sim: ls.lastSimCpuMs,
         prep: ls.lastPrepCpuMs,
         sub: ls.lastSubCpuMs,
+        work: ls.lastWorkCpuMs,
+        cpuTot,
+        gOff: gpu.offscreen,
         gScene: gpu.scene,
         gBloom: gpu.bloom,
         gGrade: gpu.grade,
+        gTot,
         calls: info.render.calls,
         tris: info.render.triangles,
         proj: arena ? arena.projActive : null,
@@ -256,7 +274,7 @@ async function sampleStageInPage(evalJS, stage, durationMs) {
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
     const maxOf = (a) => (a.length ? Math.max(...a) : null);
     const pct = (s, p) => s[Math.min(s.length - 1, Math.floor(s.length * p))];
-    const numSeries = (k) => samples.map((s) => s[k]).filter((v) => typeof v === 'number');
+    const numSeries = (k) => samples.map((s) => s[k]).filter((v) => Number.isFinite(v));
     const rAvg = (k, d = 2) => {
       const a = numSeries(k);
       return a.length ? Number(avg(a).toFixed(d)) : null;
@@ -264,6 +282,10 @@ async function sampleStageInPage(evalJS, stage, durationMs) {
     const rMax = (k, d = 2) => {
       const a = numSeries(k);
       return a.length ? Number(maxOf(a).toFixed(d)) : null;
+    };
+    const rPct = (k, p, d = 2) => {
+      const a = numSeries(k).sort((x, y) => x - y);
+      return a.length ? Number(pct(a, p).toFixed(d)) : null;
     };
 
     function finish() {
@@ -299,11 +321,24 @@ async function sampleStageInPage(evalJS, stage, durationMs) {
           prepMaxMs: rMax('prep'),
           subAvgMs: rAvg('sub'),
           subMaxMs: rMax('sub'),
+          totalAvgMs: rAvg('cpuTot'),
+          totalP50Ms: rPct('cpuTot', 0.5),
+          totalP95Ms: rPct('cpuTot', 0.95),
+          rafWorkP50Ms: rPct('work', 0.5),
+          rafWorkP95Ms: rPct('work', 0.95),
         },
         gpu: {
+          offscreenAvgMs: rAvg('gOff'),
+          offscreenP50Ms: rPct('gOff', 0.5),
+          offscreenP95Ms: rPct('gOff', 0.95),
           sceneAvgMs: rAvg('gScene'),
+          sceneP50Ms: rPct('gScene', 0.5),
+          sceneP95Ms: rPct('gScene', 0.95),
           bloomAvgMs: rAvg('gBloom'),
           gradeAvgMs: rAvg('gGrade'),
+          totalAvgMs: rAvg('gTot'),
+          totalP50Ms: rPct('gTot', 0.5),
+          totalP95Ms: rPct('gTot', 0.95),
         },
         graphics: {
           internalRes: size.width + 'x' + size.height,
@@ -371,12 +406,15 @@ async function runDesktopPreset({
   deviceMeta,
   store,
   resume,
+  uncapped = false,
   shouldStop,
 }) {
   const url = `http://127.0.0.1:${port}/index.html?noattract=1`;
+  const extraFlags = ['--autoplay-policy=no-user-gesture-required'];
+  if (uncapped) extraFlags.push('--disable-frame-rate-limit', '--disable-gpu-vsync');
   const session = await openSession(url, `DESKTOP_MATRIX_${preset}`, VIEWPORT, {
     gpu: 'vulkan',
-    extraFlags: ['--autoplay-policy=no-user-gesture-required'],
+    extraFlags,
   });
   const evalAsync = async (expression) => {
     const res = await session.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -435,10 +473,11 @@ async function runDesktopPreset({
       const res = await sampleStageInPage(evalAsync, stage, stageMs);
       const m1 = metricsArrayToMap(await session.call('Performance.getMetrics'));
       res.blinkDelta = computePerfMetricsDelta(m0, m1);
+      res.headroom = computeStageHeadroom(res.cpu, res.gpu, { uncapped });
       res.trace = null;
       store.recordStage({ preset, envProbe, stageReport: res, stagesList: stages });
       console.log(
-        `[DESKTOP] [${preset}] '${stage.id}': ${res.fpsAvg} FPS (1%L ${res.fps1Low}), Res ${res.graphics.internalRes}, CPU ${res.cpu.simAvgMs}/${res.cpu.prepAvgMs}/${res.cpu.subAvgMs}ms, GPU ${res.gpu.sceneAvgMs ?? '-'}/${res.gpu.bloomAvgMs ?? '-'}/${res.gpu.gradeAvgMs ?? '-'}ms, Calls ${res.graphics.callsAvg}`
+        `[DESKTOP] [${preset}] '${stage.id}': ${res.fpsAvg} FPS (1%L ${res.fps1Low}), Res ${res.graphics.internalRes}, CPU ${res.cpu.simAvgMs}/${res.cpu.prepAvgMs}/${res.cpu.subAvgMs}ms (tot p50 ${res.cpu.totalP50Ms ?? '-'}ms), GPU Off/Sc/Tot p50 ${res.gpu.offscreenP50Ms ?? '-'}/${res.gpu.sceneP50Ms ?? '-'}/${res.gpu.totalP50Ms ?? '-'}ms, Headroom60 ${res.headroom.headroom60Ms ?? '-'}ms, Est ${res.headroom.uncappedFpsEst ?? '-'} FPS, Calls ${res.graphics.callsAvg}`
       );
     }
 
@@ -465,12 +504,44 @@ async function runDesktopPreset({
   }
 }
 
+function findComparePair(argv) {
+  const idx = argv.indexOf('--compare');
+  if (idx < 0) return null;
+  const basePath = argv[idx + 1];
+  const candPath = argv[idx + 2];
+  if (!basePath || !candPath || basePath.startsWith('--') || candPath.startsWith('--')) {
+    throw new Error('Usage: perf_desktop_matrix.mjs --compare <baseJson> <candJson> [--regression-pct <n>]');
+  }
+  const regIdx = argv.indexOf('--regression-pct');
+  const regressionPct = regIdx >= 0 ? Number(argv[regIdx + 1]) : 3;
+  if (!Number.isFinite(regressionPct) || regressionPct < 0) {
+    throw new Error(`Invalid --regression-pct value: ${argv[regIdx + 1]} (expected finite number >= 0)`);
+  }
+  return { basePath, candPath, regressionPct };
+}
+
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  const comparePair = findComparePair(rawArgs);
+  if (comparePair) {
+    const baseReport = JSON.parse(fs.readFileSync(path.resolve(comparePair.basePath), 'utf8'));
+    const candReport = JSON.parse(fs.readFileSync(path.resolve(comparePair.candPath), 'utf8'));
+    const { rows, summaryMd } = compareDesktopProfiles(baseReport, candReport, {
+      regressionPct: comparePair.regressionPct,
+    });
+    process.stdout.write(summaryMd);
+    if (rows.length === 0) {
+      console.error('[DESKTOP] --compare found 0 overlapping (preset, stageId) rows.');
+      process.exitCode = 1;
+    }
+    return;
+  }
+  const opts = parseArgs(rawArgs);
   const stageMs = Number(opts['stage-ms'] ?? DESKTOP_MATRIX_SPEC.defaultStageMs);
   const warmupMs = Number(opts['warmup-ms'] ?? DESKTOP_MATRIX_SPEC.defaultWarmupMs);
   const traceMs = Number(opts['trace-ms'] ?? DESKTOP_MATRIX_SPEC.defaultTraceMs);
   const resume = Boolean(opts.resume);
+  const uncapped = Boolean(opts.uncapped);
   const outDir = path.resolve(opts['out-dir'] || DESKTOP_MATRIX_SPEC.defaultOutDir);
   const presets =
     !opts.presets || opts.presets === 'all'
@@ -502,6 +573,7 @@ async function main() {
       traceMs,
       traceMode: 'final',
       godMode: false,
+      uncapped,
       playSelector: '#btn-play',
     },
     gitMeta,
@@ -539,6 +611,7 @@ async function main() {
         deviceMeta,
         store,
         resume,
+        uncapped,
         shouldStop: () => Boolean(interruptedSignal),
       });
     }
@@ -566,7 +639,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err?.stack || String(err));
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    console.error(err?.stack || String(err));
+    process.exit(1);
+  });
+}

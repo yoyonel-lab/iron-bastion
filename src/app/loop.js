@@ -35,6 +35,7 @@ const noop = () => {};
  * @property {number} lastSimCpuMs CPU duration of the most recent simulation step (ms).
  * @property {number} lastPrepCpuMs CPU duration of scene/uniform/matrix preparation (ms).
  * @property {number} lastSubCpuMs CPU duration of WebGL draw submission (ms).
+ * @property {number} lastWorkCpuMs End-to-end main-thread rAF work duration independent of VSync sleep (ms).
  */
 
 /**
@@ -140,8 +141,17 @@ export function createGameLoop(cfg) {
     lastSimCpuMs: 0,
     lastPrepCpuMs: 0,
     lastSubCpuMs: 0,
+    lastWorkCpuMs: 0,
   };
-  const frameParams = { effAlpha: 1.0, effShaderTime: 0, effRenderDt: FIXED_DT, effNowMs: 0 };
+  let effAlpha = 1.0;
+  let effShaderTime = 0;
+  let effRenderDt = FIXED_DT;
+  let effNowMs = 0;
+  let envScrollZ = 0;
+  let envBiomeMix = 0;
+  let envJungleMix = 0;
+  let envCam = null;
+  let envForceSync = false;
   const altitudeFrame = createAltitudeFrame();
   if (state && typeof state === 'object') state.altitudeFrame = altitudeFrame;
   const resolveActiveScenery = () =>
@@ -153,40 +163,34 @@ export function createGameLoop(cfg) {
           ? canyonSceneryList
           : sceneryList;
   /** @type {Record<string, any>} */
-  const interpArgs = Object.assign(
-    {
-      alpha: 1.0,
-      liveTime: 0,
-      state,
-      altitudeFrame,
-      kin,
-      arwing,
-      boss,
-      canyonBoss,
-      boaBoss,
-      camera,
-      renderCamera: camera,
-    },
-    {
-      orbitControls,
-      sceneryList,
-      canyonSceneryList,
-      jungleSceneryList,
-      extraSceneryLists,
-      oceanMesh: resolveOceanMesh(cfg, scene),
-      speedLines,
-      arenas,
-      ringCollectVfx,
-    },
-    {
-      renderDt: FIXED_DT,
-      preset: settings?.preset || 'HIGH',
-      smokeBrightness: settings?.smokeBrightness ?? DEFAULT_SMOKE_BRIGHTNESS,
-      smokeOpacity: settings?.smokeOpacity ?? 1.0,
-      syncEnemyDamageVisuals: cfg.syncEnemyDamageVisuals ?? defaultSyncEnemyDamageVisuals,
-      updateGRingAnimations: cfg.updateGRingAnimations ?? defaultUpdateGRingAnimations,
-    }
-  );
+  const interpArgs = {
+    alpha: 1.0,
+    liveTime: 0,
+    state,
+    altitudeFrame,
+    kin,
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    camera,
+    renderCamera: camera,
+    orbitControls,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    extraSceneryLists,
+    oceanMesh: resolveOceanMesh(cfg, scene),
+    speedLines,
+    arenas,
+    ringCollectVfx,
+    renderDt: FIXED_DT,
+    preset: settings?.preset || 'HIGH',
+    smokeBrightness: settings?.smokeBrightness ?? DEFAULT_SMOKE_BRIGHTNESS,
+    smokeOpacity: settings?.smokeOpacity ?? 1.0,
+    syncEnemyDamageVisuals: cfg.syncEnemyDamageVisuals ?? defaultSyncEnemyDamageVisuals,
+    updateGRingAnimations: cfg.updateGRingAnimations ?? defaultUpdateGRingAnimations,
+  };
   const waterVfxArgs = { dt: FIXED_DT, state, altitudeFrame, arwing, arenas, renderScrollZ: 0 };
   const waterPenArgs = {
     dt: FIXED_DT,
@@ -212,10 +216,21 @@ export function createGameLoop(cfg) {
   };
   const precomputedGiArgs = { state, altitudeFrame, alpha: 1.0 };
   /** @type {Record<string, any>} */
-  const waterReflArgs = Object.assign(
-    { camera, state, altitudeFrame, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight },
-    { matrixFrameId: 0, forceRender: false, forceFull: false }
-  );
+  const waterReflArgs = {
+    camera,
+    state,
+    altitudeFrame,
+    arwing,
+    arenas,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sunLight,
+    hemiLight,
+    matrixFrameId: 0,
+    forceRender: false,
+    forceFull: false,
+  };
   /** @type {Record<string, any>} */
   const cloudArgs = {
     time: 0,
@@ -278,16 +293,20 @@ export function createGameLoop(cfg) {
     }
   }
 
+  const syncHud = (ms) => {
+    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
+      loopStats.frameCount = frameCount;
+      hud.updateHud(ms, loopStats);
+    }
+  };
+
   function stepFixedVisualsForTick() {
     const t = state.simTime || 0;
     syncAltitudeFrame(altitudeFrame, state, resolveActiveScenery(), 1.0);
     advanceWaterSwellTime(FIXED_DT, settings);
     applyInterp(1.0, t, postfx.getCamera?.() || camera, FIXED_DT);
     updateWaterAndFlare(FIXED_DT, state.worldScrollZ || 0, state.biomeMix || 0, state.jungleMix || 0, false);
-    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
-      loopStats.frameCount = frameCount;
-      hud.updateHud(t * MS_PER_SEC, loopStats);
-    }
+    syncHud(t * MS_PER_SEC);
   }
 
   const onVisibilityChange = () => document.visibilityState === 'visible' && flushResumeClock();
@@ -342,15 +361,15 @@ export function createGameLoop(cfg) {
     }
   }
 
-  function updateEnvSystems(effAlpha, effShaderTime, renderScrollZ, biomeMix, jungleMix, activeCamera, forceSync) {
+  function updateEnvSystems() {
     if (contactAo?.update) {
       contactAo.update(contactAoArgs);
     }
     if (staticShadows?.update) {
       staticShadowArgs.alpha = effAlpha;
-      staticShadowArgs.dtSec = frameParams.effRenderDt;
-      staticShadowArgs.forceBake = forceSync;
-      staticShadowArgs.camera = activeCamera;
+      staticShadowArgs.dtSec = effRenderDt;
+      staticShadowArgs.forceBake = envForceSync;
+      staticShadowArgs.camera = envCam;
       staticShadows.update(staticShadowArgs);
     }
     if (precomputedGi?.update) {
@@ -359,24 +378,24 @@ export function createGameLoop(cfg) {
     }
     if (volumetricClouds?.update) {
       cloudArgs.time = effShaderTime;
-      cloudArgs.scrollZ = renderScrollZ;
-      cloudArgs.biomeMix = biomeMix;
-      cloudArgs.jungleMix = jungleMix;
-      cloudArgs.camera = activeCamera;
+      cloudArgs.scrollZ = envScrollZ;
+      cloudArgs.biomeMix = envBiomeMix;
+      cloudArgs.jungleMix = envJungleMix;
+      cloudArgs.camera = envCam;
       cloudArgs.sunDiscScale = skyUniforms?.uSunDiscScale?.value ?? 1.0;
       volumetricClouds.update(cloudArgs);
     }
     let waterRendered = false;
     if (waterReflections?.update) {
-      waterReflArgs.camera = activeCamera;
+      waterReflArgs.camera = envCam;
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
-      waterReflArgs.forceRender = forceSync;
+      waterReflArgs.forceRender = envForceSync;
       waterRendered = Boolean(waterReflections.update(waterReflArgs));
       waterReflArgs.forceRender = false;
     }
     if (shipReflections?.update) {
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
-      waterReflArgs.forceFull = forceSync;
+      waterReflArgs.forceFull = envForceSync;
       waterReflArgs.deferForWaterPass = waterRendered;
       waterReflArgs.waterInterval = waterReflections?.getInterval?.() ?? 0;
       shipReflections.update(waterReflArgs);
@@ -419,14 +438,14 @@ export function createGameLoop(cfg) {
     loopStats.renderCount++;
     const fixed = state.fixedVisualStep;
     const t = state.simTime || 0;
-    frameParams.effAlpha = fixed ? 1.0 : alpha;
-    frameParams.effShaderTime = fixed ? t : shaderTime;
-    frameParams.effRenderDt = fixed ? 0 : renderDt;
-    frameParams.effNowMs = fixed ? t * MS_PER_SEC : nowMs;
-    const { effAlpha, effShaderTime, effRenderDt, effNowMs } = frameParams;
+    effAlpha = fixed ? 1.0 : alpha;
+    effShaderTime = fixed ? t : shaderTime;
+    effRenderDt = fixed ? 0 : renderDt;
+    effNowMs = fixed ? t * MS_PER_SEC : nowMs;
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, effAlpha);
     syncAltitudeFrame(altitudeFrame, state, resolveActiveScenery(), effAlpha);
-    const [biomeMix, jungleMix] = [state.biomeMix || 0, state.jungleMix || 0];
+    const biomeMix = state.biomeMix || 0;
+    const jungleMix = state.jungleMix || 0;
     advanceWaterSwellTime(effRenderDt, settings);
     skyUniforms.uTime.value = oceanUniforms.uTime.value = effShaderTime;
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
@@ -438,7 +457,13 @@ export function createGameLoop(cfg) {
     applyInterp(effAlpha, effShaderTime, activeCamera, effRenderDt);
     syncRenderMatrices(activeCamera);
     updateWaterAndFlare(effRenderDt, renderScrollZ, biomeMix, jungleMix, true);
-    updateEnvSystems(effAlpha, effShaderTime, renderScrollZ, biomeMix, jungleMix, activeCamera, forceSync);
+    envScrollZ = renderScrollZ;
+    envBiomeMix = biomeMix;
+    envJungleMix = jungleMix;
+    envCam = activeCamera;
+    envForceSync = forceSync;
+    if (postfx.timeGpuPass) postfx.timeGpuPass('offscreen', updateEnvSystems);
+    else updateEnvSystems();
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state, renderMatrixFrameId);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
@@ -449,10 +474,7 @@ export function createGameLoop(cfg) {
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
     onFrameTelemetry?.(rawDtMs, loopStats);
-    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
-      loopStats.frameCount = frameCount;
-      hud.updateHud(effNowMs, loopStats);
-    }
+    syncHud(effNowMs);
   }
 
   function pushFrameMs(ms) {
@@ -525,6 +547,7 @@ export function createGameLoop(cfg) {
 
   function animate(now) {
     if (!running) return;
+    const rafStart = performance.now();
     rafId = requestAnimationFrame(animate);
     const realDt = Math.max(0.0001, (now - lastFrameTime) / MS_PER_SEC);
     lastFrameTime = now;
@@ -537,10 +560,12 @@ export function createGameLoop(cfg) {
     pendingRawDtMs += realDt * MS_PER_SEC;
     if (fpsCap > 0 && now - lastRenderTimeMs < MS_PER_SEC / fpsCap - FPS_CAP_EPSILON_MS) return;
     lastRenderTimeMs = now;
-    const [effRenderDt, effRawDtMs] = [Math.min(pendingRenderDt, MAX_STEP_DT_SEC), pendingRawDtMs];
+    const dtStep = Math.min(pendingRenderDt, MAX_STEP_DT_SEC);
+    const rawMs = pendingRawDtMs;
     pendingRenderDt = pendingRawDtMs = 0;
-    pushFrameMs(effRawDtMs);
-    renderFrame(frozenAlpha, liveShaderTime, now, effRenderDt, effRawDtMs);
+    pushFrameMs(rawMs);
+    renderFrame(frozenAlpha, liveShaderTime, now, dtStep, rawMs);
+    loopStats.lastWorkCpuMs = performance.now() - rafStart;
   }
 
   const toggleVis = (add) =>

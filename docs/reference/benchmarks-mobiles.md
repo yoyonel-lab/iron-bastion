@@ -55,6 +55,8 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 
 ## Relevés Empiriques Workstation (`Linux` — `Intel Iris Xe Vulkan`, `1280×720`, VSync `60 Hz`)
 
+> **Télémétrie sub-milliseconde VSync-independent (`Option C`)** : `task perf:matrix:desktop` mesure désormais `gpu.offscreen/scene/total p50/p95` (+ `bloom`/`grade` `avg`), `cpu.total p50/p95`, `lastWorkCpuMs` (travail rAF hors veille VSync), `headroom60Ms` et `uncappedFpsEst`. Utiliser `UNCAPPED=1 task perf:matrix:desktop` pour lever le plafond VSync (`--disable-frame-rate-limit --disable-gpu-vsync`) et `task perf:matrix:desktop -- --compare <base.json> <cand.json>` pour un verdict A/B (`Progression (+)`, `Régression (-)`, `Neutre (=)`).
+
 | Preset (`task perf:matrix:desktop`, 6 cuts humains) |  FPS (`1% low`)   |   Frame   | Sim / Prep / Sub (ms) |   GPU Scene / Bloom / Grade (ms)    |     Calls / Tris     | Résolution interne  |
 | :-------------------------------------------------- | :---------------: | :-------: | :-------------------: | :---------------------------------: | :------------------: | :-----------------: |
 | **`MOBILE`**                                        | **60.1** (`59.5`) | `16.6 ms` |   `1.6 / 0.5 / 3.1`   |     `2.04–4.54 / — / 0.65–0.79`     | `58–126` / `10k–59k` |      `832×468`      |

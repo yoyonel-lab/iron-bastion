@@ -250,7 +250,8 @@ const makeHdrRt = (w, h, depth, samples) =>
  *   resizeRenderer: () => void,
  *   syncBloomMode: (cfg?: Record<string, any>) => void,
  *   pollGpuQueries: () => void,
- *   gpuTimesMs: { scene: number | null, bloom: number | null, grade: number | null },
+ *   timeGpuPass: <T>(key: 'offscreen' | 'scene' | 'bloom' | 'grade', fn: () => T) => T,
+ *   gpuTimesMs: { offscreen: number | null, scene: number | null, bloom: number | null, grade: number | null },
  *   setDynamicScale: (resScale: number) => void,
  *   updateSunFlare: (opts?: Record<string, any>) => void,
  *   getSunFlareState: () => Record<string, any>,
@@ -272,35 +273,37 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   const gl = /** @type {WebGL2RenderingContext} */ (renderer.getContext());
   let timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const sunProbe = createSunOcclusionProbe(gl);
-  const gpuTimesMs = { scene: null, bloom: null, grade: null };
+  const gpuTimesMs = { offscreen: null, scene: null, bloom: null, grade: null };
   const pendingGpuQueries = [];
+  let activeTimerQ = null;
   let contextLost = false;
   const isContextLost = () => contextLost || Boolean(gl?.isContextLost?.());
 
-  function resetGpuQueries({ deleteHandles = false } = {}) {
-    sunProbe.setContextLost(!deleteHandles ? isContextLost() : false);
+  function resetGpuQueries(deleteHandles = false) {
+    activeTimerQ = null;
+    sunProbe.setContextLost(!deleteHandles && isContextLost());
     sunProbe.flushQueries({ deleteHandles });
     if (deleteHandles && !isContextLost()) {
       while (pendingGpuQueries.length) gl.deleteQuery(pendingGpuQueries.shift().q);
-    } else {
-      pendingGpuQueries.length = 0;
-    }
-    gpuTimesMs.scene = gpuTimesMs.bloom = gpuTimesMs.grade = null;
+    } else pendingGpuQueries.length = 0;
+    gpuTimesMs.offscreen = gpuTimesMs.scene = gpuTimesMs.bloom = gpuTimesMs.grade = null;
   }
 
   const onContextLost = () => {
     contextLost = true;
-    resetGpuQueries({ deleteHandles: false });
+    resetGpuQueries();
   };
   const onContextRestored = () => {
     contextLost = false;
-    sunProbe.setContextLost(false);
-    resetGpuQueries({ deleteHandles: false });
+    resetGpuQueries();
     timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   };
   const domEl = renderer?.domElement;
-  domEl?.addEventListener?.('webglcontextlost', onContextLost);
-  domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
+  const bindCtxEv = (m) => {
+    domEl?.[m]?.('webglcontextlost', onContextLost);
+    domEl?.[m]?.('webglcontextrestored', onContextRestored);
+  };
+  bindCtxEv('addEventListener');
 
   function pollGpuQueries() {
     if (isContextLost()) return;
@@ -314,20 +317,42 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
   }
 
-  function wrapTimedPass(pass, key, { onBeforeRender = null, onAfterRender = null } = {}) {
+  const beginQ = () => {
+    if (activeTimerQ || isContextLost() || !timerExt || !isProfilerOpen()) return null;
+    const q = gl.createQuery();
+    if (!q) return null;
+    gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+    activeTimerQ = q;
+    return q;
+  };
+  const endQ = (key, q) => {
+    if (!q) return;
+    if (activeTimerQ === q) activeTimerQ = null;
+    if (!isContextLost()) {
+      gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+      pendingGpuQueries.push({ passName: key, q });
+    }
+  };
+  const timeGpuPass = (key, fn) => {
+    const q = beginQ();
+    try {
+      return fn();
+    } finally {
+      endQ(key, q);
+    }
+  };
+
+  function wrapTimedPass(pass, key, onBefore, onAfter) {
     const origRender = pass.render.bind(pass);
     pass.render = (rend, wb, rb, dt, mask) => {
-      const q = !isContextLost() && timerExt && isProfilerOpen() ? gl.createQuery() : null;
-      if (q) gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
-      const token = onBeforeRender ? onBeforeRender(rend, wb, rb) : null;
+      const q = beginQ();
+      let token = null;
       try {
+        if (onBefore) token = onBefore(rend, wb, rb);
         origRender(rend, wb, rb, dt, mask);
       } finally {
-        if (onAfterRender) onAfterRender(rend, wb, rb, token);
-        if (q && !isContextLost()) {
-          gl.endQuery(timerExt.TIME_ELAPSED_EXT);
-          pendingGpuQueries.push({ passName: key, q });
-        }
+        if (onAfter) onAfter(rend, wb, rb, token);
+        endQ(key, q);
       }
     };
     return pass;
@@ -500,11 +525,15 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     applyDynamicViewport(cfg.resScale);
   }
 
+  const syncMaxDims = () => {
+    const d = getCeilingDpr();
+    activeMaxW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * d));
+    activeMaxH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * d));
+  };
+
   function resizeRenderer() {
     activeMsaaScaleBucket = isMsaaActive() ? quantizeMsaaDrsScale(settings.resScale) : null;
-    const ceilDpr = getCeilingDpr();
-    activeMaxW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * ceilDpr));
+    syncMaxDims();
     camera.aspect = window.innerWidth / window.innerHeight;
     if (camera.userData?._appliedFocal !== undefined && typeof camera.setFocalLength === 'function') {
       camera.setFocalLength(camera.userData._appliedFocal);
@@ -541,9 +570,9 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function buildComposer() {
-    const ceilDpr = getCeilingDpr();
-    activeMaxW = activeInternalW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = activeInternalH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * ceilDpr));
+    syncMaxDims();
+    activeInternalW = activeMaxW;
+    activeInternalH = activeMaxH;
     disposeComposerPasses();
 
     hdrRenderTarget = makeHdrRt(activeMaxW, activeMaxH, true, resolveEffectiveMsaaSamples(settings, gpuProfile));
@@ -557,10 +586,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.setPixelRatio(1);
     composer.setSize(activeMaxW, activeMaxH);
 
-    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene', {
-      onBeforeRender: () => sunProbe.attachInlineForPass(scene, activeCamera),
-      onAfterRender: (_r, _w, _rb, attached) => attached && sunProbe.detachInlineFromPass(),
-    });
+    renderPass = wrapTimedPass(
+      new RenderPass(scene, activeCamera),
+      'scene',
+      () => sunProbe.attachInlineForPass(scene, activeCamera),
+      (_r, _w, _rb, attached) => attached && sunProbe.detachInlineFromPass()
+    );
     cinematicPass = wrapTimedPass(new ShaderPass(CinematicLensShader), 'grade');
     cinematicPass.needsSwap = false;
     const u = cinematicPass.uniforms;
@@ -592,6 +623,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     resizeRenderer,
     syncBloomMode,
     pollGpuQueries,
+    timeGpuPass,
     gpuTimesMs,
     setDynamicScale: (resScale) => {
       if (isMsaaActive()) {
@@ -628,9 +660,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       return list;
     },
     dispose: () => {
-      domEl?.removeEventListener?.('webglcontextlost', onContextLost);
-      domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
-      resetGpuQueries({ deleteHandles: !isContextLost() });
+      bindCtxEv('removeEventListener');
+      resetGpuQueries(!isContextLost());
       disposeComposerPasses();
       sunProbe.dispose();
     },

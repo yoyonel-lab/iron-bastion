@@ -468,6 +468,119 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   assert.ok(postfx.getCinematicPass().uniforms.uFastBloom.value > 0);
 });
 
+test('createPostFX timeGpuPass records offscreen pass, skips when profiler closed, resets on context loss, and never leaks on throw', () => {
+  createDomMock();
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 720;
+  globalThis.window.devicePixelRatio = 1;
+
+  const timerExt = {
+    TIME_ELAPSED_EXT: 0x88bf,
+    GPU_DISJOINT_EXT: 0x8fbb,
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+  };
+  let createdQ = 0;
+  let endedQ = 0;
+  let deletedQ = 0;
+  let avail = true;
+  const listeners = new Map();
+  const gl = {
+    getExtension: (name) => (name === 'EXT_disjoint_timer_query_webgl2' ? timerExt : null),
+    createQuery: () => ({ id: ++createdQ }),
+    beginQuery() {},
+    endQuery() {
+      endedQ++;
+    },
+    getParameter: () => false,
+    getQueryParameter: (_q, p) => (p === timerExt.QUERY_RESULT_AVAILABLE ? avail : 1_750_000),
+    deleteQuery() {
+      deletedQ++;
+    },
+    isContextLost: () => false,
+  };
+  const renderer = {
+    ...makeMockRenderer(),
+    getContext: () => gl,
+    getSize: (v) => v.set(1280, 720),
+    domElement: {
+      addEventListener: (ev, fn) => listeners.set(ev, fn),
+      removeEventListener: (ev) => listeners.delete(ev),
+    },
+  };
+  let profOpen = false;
+  const postfx = createPostFX({
+    renderer,
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    settings: { dprCap: '1.0', resScale: 100, msaa: 0, bloomDiv: 8, bloomStr: 0, exposure: 1, grain: 0, ca: 0 },
+    isProfilerOpen: () => profOpen,
+  });
+
+  // Closed profiler: zero queries allocated, returns fn result, offscreen stays null
+  assert.equal(
+    postfx.timeGpuPass('offscreen', () => 42),
+    42
+  );
+  assert.equal(createdQ, 0);
+  assert.equal(postfx.gpuTimesMs.offscreen, null);
+
+  // Open profiler: records offscreen timing after pollGpuQueries
+  profOpen = true;
+  assert.equal(
+    postfx.timeGpuPass('offscreen', () =>
+      // Nested timeGpuPass must be a safe no-op (no double gl.beginQuery / INVALID_OPERATION)
+      postfx.timeGpuPass('scene', () => 'ok')
+    ),
+    'ok'
+  );
+  assert.equal(createdQ, 1);
+  assert.equal(endedQ, 1);
+  postfx.pollGpuQueries();
+  assert.equal(postfx.gpuTimesMs.offscreen, 1.75);
+  assert.equal(postfx.gpuTimesMs.scene, null);
+  assert.equal(deletedQ, 1);
+
+  // GPU_DISJOINT_EXT === true must discard query result without overwriting offscreen
+  const prevGetParam = gl.getParameter;
+  gl.getParameter = (p) => (p === timerExt.GPU_DISJOINT_EXT ? true : prevGetParam(p));
+  postfx.timeGpuPass('offscreen', () => null);
+  postfx.pollGpuQueries();
+  assert.equal(postfx.gpuTimesMs.offscreen, 1.75);
+  gl.getParameter = prevGetParam;
+  const createdBeforeThrow = createdQ;
+  const deletedBeforeThrow = deletedQ;
+
+  // Throwing fn: still ends query and deletes it cleanly on poll/dispose
+  avail = false;
+  assert.throws(
+    () =>
+      postfx.timeGpuPass('offscreen', () => {
+        throw new Error('offscreen boom');
+      }),
+    /offscreen boom/
+  );
+  assert.equal(createdQ, createdBeforeThrow + 1);
+  assert.equal(endedQ, createdBeforeThrow + 1);
+
+  // Context loss resets offscreen to null without attempting gl.deleteQuery
+  listeners.get('webglcontextlost')?.();
+  assert.equal(postfx.gpuTimesMs.offscreen, null);
+  assert.equal(deletedQ, deletedBeforeThrow);
+
+  // Restored + throw + dispose deletes queued query cleanly
+  listeners.get('webglcontextrestored')?.();
+  assert.throws(
+    () =>
+      postfx.timeGpuPass('offscreen', () => {
+        throw new Error('post-restore boom');
+      }),
+    /post-restore boom/
+  );
+  postfx.dispose();
+  assert.equal(deletedQ, deletedBeforeThrow + 1);
+});
+
 test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on HIGH/ULTRA and gates off on MOBILE', () => {
   createDomMock();
   globalThis.window.innerWidth = 1280;
