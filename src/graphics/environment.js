@@ -13,6 +13,7 @@ import {
   registerBiomeSpec,
 } from '../core/biomeRegistry.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
+import { markStaticSubtreeDirty } from './sceneVisualSystems.js';
 import { syncWaterShaderUniforms } from './waterUniforms.js';
 import { syncRiverMistUniforms, syncWaterlineUniforms } from './surfaceFxShader.js';
 import { SHARED_CLOUD_UNIFORMS, CLOUD_PANO_SKY_GLSL } from './cloudSky.js';
@@ -643,6 +644,7 @@ export function createEnvironment(
     if (skyDome.rotation.y !== headingYaw) {
       skyDome.rotation.y = headingYaw;
       skyDome.updateMatrix();
+      markStaticSubtreeDirty(skyDome);
       if (!customSpec) {
         const cy = Math.cos(headingYaw);
         const sy = Math.sin(headingYaw);
@@ -651,6 +653,7 @@ export function createEnvironment(
           SUN_DIR.y * 140,
           (-SUN_DIR.x * sy + SUN_DIR.z * cy) * 140
         );
+        markStaticSubtreeDirty(sunLight);
       }
     }
     vistaBackdrop.update(effC, effJ, waterFloorY, customSpec?.backdrop || null, headingYaw);

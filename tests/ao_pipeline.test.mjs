@@ -2165,6 +2165,46 @@ test('R3.1 bakedAoSectorManager: failure observability, enemy rebind, concurrent
   assertSameRef(mats.radarBastionMat.userData.bakedAoUniforms.uBakedAoMap.value, FALLBACK_BAKED_AO_R8);
   failMgr.disposeAll();
 
+  // 1b. reloadActiveSector retries with bounded exponential backoff: transient error recovers cleanly
+  let tries = 0;
+  const flakyLoader = {
+    load(_url, onLoad, _onProg, onErr) {
+      tries += 1;
+      if (tries === 1) queueMicrotask(() => onErr(new Error('transient_net')));
+      else
+        queueMicrotask(() => onLoad(new THREE.DataTexture(new Uint8Array(16).fill(200), 2, 2, THREE.RGBAFormat)));
+    },
+  };
+  const retryMgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: flakyLoader,
+    retryDelayMs: 5,
+    maxUploadsPerFrame: 0,
+  });
+  retryMgr.setActiveSector(1);
+  await retryMgr.whenReady();
+  assert.equal(retryMgr.getStats().failures, 1);
+  tries = 0;
+  assert.equal(retryMgr.reloadActiveSector({ maxRetries: 2, retryDelayMs: 5 }), true);
+  const recovered = await retryMgr.whenReady();
+  assert.equal(tries, 2);
+  assert.equal(recovered.residentOk, true);
+  assert.equal(recovered.failedIds.length, 0);
+  // disposeAll mid-retry cancels pending timers without hanging whenReady()
+  const cancelMgr = createBakedAoSectorManager({
+    textures: tex,
+    materials: mats,
+    loader: failLoader,
+    retryDelayMs: 500,
+  });
+  cancelMgr.setActiveSector(1);
+  await cancelMgr.whenReady();
+  cancelMgr.reloadActiveSector({ maxRetries: 2, retryDelayMs: 500 });
+  cancelMgr.disposeAll();
+  await cancelMgr.whenReady();
+  retryMgr.disposeAll();
+
   // 2. Re-registering recreated enemy materials on active sector rebinds already-resident atlas without reload
   const okLoader = {
     load(_url, onLoad) {

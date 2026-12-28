@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { estimateTextureBytes } from './vramEstimate.js';
-import { createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
+import { attachCpuReleaseOnUpload, createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
 
 const WATER_SHADOW_MAX_RETRIES = 3;
 const WATER_SHADOW_BASE_RETRY_MS = 500;
@@ -113,52 +113,14 @@ export function buildWaterSoftShadowFragPars({
   // Signed protocol shared with PR #134 (bossShadows.js / staticShadows.js):
   // uBossShadowParams.x < 0 => Hero Focus static caster (already baked at 32-ray R8 in water map -> skipped);
   // uBossShadowParams.x > 0 => dynamic moving Boss proxy in Phase 2 (composited via min()).
-  return `
-uniform sampler2D uWaterShadowMap; uniform sampler2D uWaterShadowMapAlt; uniform vec4 uWaterShadowParams;
-float evalWaterSoftShadowFactor(vec3 worldPos, float horizonDist) {
-  float wBlend = uWaterShadowParams.w;
-  if (uWaterShadowParams.x < 0.5 || wBlend <= ${eps}) return evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
-  float strength = uStaticShadowParams.x; if (strength <= ${eps}) return 1.0;
-  float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(${distFadeStartM.toFixed(1)}, ${distFadeEndM.toFixed(1)}, horizonDist));
-  if (distFade <= ${eps}) return 1.0;
-  float u = (worldPos.x - (${minX})) * ${invSpanX};
-  float factor = 1.0;
-  if (u > 0.0 && u < 1.0) {
-    float v = (worldPos.z - uWaterShadowParams.z - (${minZ})) * ${invSpanZ};
-    float lit = texture2D(uWaterShadowMap, vec2(u, v)).r;
-    if (uWaterShadowParams.y > ${eps}) {
-      lit = mix(lit, texture2D(uWaterShadowMapAlt, vec2(u, v)).r, uWaterShadowParams.y);
-    }
-    float xEdge = smoothstep(0.0, 0.035, u) * smoothstep(0.0, 0.035, 1.0 - u);
-    factor = mix(1.0, lit, clamp(strength * xEdge * distFade, 0.0, 1.0));
-  }
-  float bMode = uBossShadowParams.x;
-  if (bMode > ${eps} && factor > 1.0 - strength + 0.02) {
-    vec4 bClip = uBossShadowMatrix * vec4(worldPos + vec3(0.0, uBossShadowParams.y * 0.85, 0.0), 1.0);
-    vec3 bp = bClip.xyz / bClip.w * 0.5 + 0.5;
-    if (bp.x > 0.0 && bp.x < 1.0 && bp.y > 0.0 && bp.y < 1.0 && bp.z > 0.0 && bp.z < 1.0) {
-      float bLit = _tapBossShadowDepth(bp.xy, bp.z - uBossShadowParams.z * 2.2);
-      float bEdge = smoothstep(0.0, 0.05, bp.x) * smoothstep(0.0, 0.05, 1.0 - bp.x) * smoothstep(0.0, 0.05, bp.y) * smoothstep(0.0, 0.05, 1.0 - bp.y);
-      factor = min(factor, mix(1.0, bLit, clamp(strength * bMode * bEdge * distFade, 0.0, 1.0)));
-    }
-  }
-  if (wBlend < 0.999) {
-    float f3d = evalStaticShadowFactor(worldPos, vec3(0.0, 1.0, 0.0), horizonDist);
-    return mix(f3d, factor, wBlend);
-  }
-  return factor;
-}`;
+  return `uniform sampler2D uWaterShadowMap;uniform sampler2D uWaterShadowMapAlt;uniform vec4 uWaterShadowParams;float evalWaterSoftShadowFactor(vec3 p,float hd){float wb=uWaterShadowParams.w;if(uWaterShadowParams.x<0.5||wb<=${eps})return evalStaticShadowFactor(p,vec3(0.0,1.0,0.0),hd);float s=uStaticShadowParams.x;if(s<=${eps})return 1.0;float df=uStaticShadowDebugOpt.z>0.5?1.0:(1.0-smoothstep(${distFadeStartM.toFixed(1)},${distFadeEndM.toFixed(1)},hd));if(df<=${eps})return 1.0;float u=(p.x-(${minX}))*${invSpanX},f=1.0;if(u>0.0&&u<1.0){float v=(p.z-uWaterShadowParams.z-(${minZ}))*${invSpanZ},l=texture2D(uWaterShadowMap,vec2(u,v)).r;if(uWaterShadowParams.y>${eps})l=mix(l,texture2D(uWaterShadowMapAlt,vec2(u,v)).r,uWaterShadowParams.y);float xe=smoothstep(0.0,0.035,u)*smoothstep(0.0,0.035,1.0-u);f=mix(1.0,l,clamp(s*xe*df,0.0,1.0));}float bm=uBossShadowParams.x;if(bm>${eps}&&f>1.0-s+0.02){vec4 bc=uBossShadowMatrix*vec4(p+vec3(0.0,uBossShadowParams.y*0.85,0.0),1.0);vec3 bp=bc.xyz/bc.w*0.5+0.5;if(bp.x>0.0&&bp.x<1.0&&bp.y>0.0&&bp.y<1.0&&bp.z>0.0&&bp.z<1.0){float bl=_tapBossShadowDepth(bp.xy,bp.z-uBossShadowParams.z*2.2),be=smoothstep(0.0,0.05,bp.x)*smoothstep(0.0,0.05,1.0-bp.x)*smoothstep(0.0,0.05,bp.y)*smoothstep(0.0,0.05,1.0-bp.y);f=min(f,mix(1.0,bl,clamp(s*bm*be*df,0.0,1.0)));}}return wb<0.999?mix(evalStaticShadowFactor(p,vec3(0.0,1.0,0.0),hd),f,wb):f;}`;
 }
 
 function finalizeWaterShadowR8Texture(rawTex, key) {
   if (!rawTex) return null;
-  let r8;
-  if (rawTex.format === THREE.RedFormat) {
-    r8 = rawTex;
-  } else {
-    r8 = extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
-    if (r8 && r8 !== rawTex) rawTex.dispose?.();
-  }
+  const r8 =
+    rawTex.format === THREE.RedFormat ? rawTex : extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
+  if (r8 && r8 !== rawTex) rawTex.dispose?.();
   if (!r8) return null;
   const hasMips = Array.isArray(r8.mipmaps) && r8.mipmaps.length >= 2;
   Object.assign(r8, {
@@ -171,19 +133,18 @@ function finalizeWaterShadowR8Texture(rawTex, key) {
     flipY: false,
     needsUpdate: true,
   });
-  return r8;
+  return attachCpuReleaseOnUpload(r8);
 }
 
 function loadRawWaterShadowTexture(url, loader) {
   if (typeof loader === 'function') return Promise.resolve(loader(url));
-  if (loader && typeof loader.load === 'function') {
-    return new Promise((resolve) => loader.load(url, resolve, undefined, () => resolve(null)));
-  }
-  if (typeof document === 'undefined' && typeof createImageBitmap === 'undefined') {
-    return Promise.resolve(null);
-  }
-  const tl = new THREE.TextureLoader();
-  return new Promise((resolve) => tl.load(url, resolve, undefined, () => resolve(null)));
+  const l =
+    loader && typeof loader.load === 'function'
+      ? loader
+      : typeof document !== 'undefined' || typeof createImageBitmap !== 'undefined'
+        ? new THREE.TextureLoader()
+        : null;
+  return l ? new Promise((r) => l.load(url, r, undefined, () => r(null))) : Promise.resolve(null);
 }
 
 function disposeTex(tex) {
@@ -207,6 +168,7 @@ function disposeTex(tex) {
  * @returns {{
  *   setTarget: (level: number, phase?: number, opts?: { scrollDeltaZ?: number, dtSec?: number, instant?: boolean, weight?: number }) => boolean,
  *   setEnabled: (nextEnabled: boolean) => void,
+ *   reloadActive: () => void,
  *   whenReady: () => Promise<boolean>,
  *   dispose: () => void,
  *   getStats: () => Record<string, any>,
@@ -253,10 +215,6 @@ export function createWaterSoftShadowManager({
     vramKB: 0,
   };
 
-  function calcTexBytes(slot) {
-    return estimateTextureBytes(slot?.tex);
-  }
-
   let waterWeight = 1;
   function syncUniformsAndStats(scrollDeltaZ = WU.uWaterShadowParams.value.z) {
     const hasPrimary = Boolean(primary?.tex) && isEnabled;
@@ -278,7 +236,7 @@ export function createWaterSoftShadowManager({
       crossfading: hasSecondary,
       crossfadeMix: hasSecondary ? +crossfadeMix.toFixed(3) : 0,
       weight: +clamp(waterWeight, 0, 1).toFixed(3),
-      vramKB: Math.round((calcTexBytes(primary) + calcTexBytes(secondary)) / 1024),
+      vramKB: Math.round((estimateTextureBytes(primary?.tex) + estimateTextureBytes(secondary?.tex)) / 1024),
     });
   }
 
@@ -350,13 +308,18 @@ export function createWaterSoftShadowManager({
     if (primary?.key === key || secondary?.key === key || inFlight.has(key)) return;
     const url = urls?.[key] || getWaterShadowAssetUrl(sector, phase, baseUrl);
     const reqGen = generation;
+    const clearInFlight = () => {
+      if (inFlight.get(key)?.gen === reqGen) inFlight.delete(key);
+    };
+    const fail = (reason) => {
+      clearInFlight();
+      recordFailure(key, sector, phase, reason);
+      return false;
+    };
     const promise = loadRawWaterShadowTexture(url, loader)
       .then((raw) => {
-        inFlight.delete(key);
-        if (!raw) {
-          recordFailure(key, sector, phase, 'load returned null');
-          return false;
-        }
+        if (!raw) return fail('null');
+        clearInFlight();
         if (reqGen !== generation || !isEnabled || activeSector !== sector || phase !== desiredPhase) {
           disposeTex(raw);
           stats.cancelled++;
@@ -365,18 +328,13 @@ export function createWaterSoftShadowManager({
         const r8 = finalizeWaterShadowR8Texture(raw, key);
         if (!r8) {
           disposeTex(raw);
-          recordFailure(key, sector, phase, 'R8 extraction failed');
-          return false;
+          return fail('r8_null');
         }
         failState.delete(key);
         commitLoadedTexture(sector, phase, key, r8);
         return true;
       })
-      .catch((err) => {
-        inFlight.delete(key);
-        recordFailure(key, sector, phase, String(err?.message || err));
-        return false;
-      });
+      .catch((err) => fail(String(err?.message || err)));
     inFlight.set(key, { gen: reqGen, promise });
   }
 
@@ -434,6 +392,19 @@ export function createWaterSoftShadowManager({
     }
   }
 
+  const reset = () => {
+    generation++;
+    inFlight.clear();
+    clearAllTextures();
+  };
+
+  function reloadActive() {
+    if (!isEnabled || activeSector <= 0) return;
+    reset();
+    failState.clear();
+    requestPhaseLoad(activeSector, desiredPhase);
+  }
+
   function whenReady() {
     const pending = [...inFlight.values()].map((entry) => entry.promise);
     return pending.length
@@ -442,9 +413,7 @@ export function createWaterSoftShadowManager({
   }
 
   function dispose() {
-    generation++;
-    inFlight.clear();
-    clearAllTextures();
+    reset();
     activeSector = 0;
   }
 
@@ -452,6 +421,7 @@ export function createWaterSoftShadowManager({
   return {
     setTarget,
     setEnabled,
+    reloadActive,
     whenReady,
     dispose,
     getStats: () => ({ ...stats }),

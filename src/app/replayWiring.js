@@ -42,9 +42,10 @@ const clearVeil = (b) => {
  */
 export async function resolveAttractReplayData() {
   try {
-    const prefetched = /** @type {any} */ (window).__CAMPAIGN_REPLAY_PROMISE__;
+    const win = /** @type {any} */ (window);
+    const prefetched = win.__CAMPAIGN_REPLAY_PROMISE__;
     const raw = prefetched
-      ? await prefetched
+      ? await prefetched.finally(() => delete win.__CAMPAIGN_REPLAY_PROMISE__)
       : await fetch(ATTRACT_REPLAY_URL).then((r) => (r.ok ? r.arrayBuffer() : null));
     return raw ? await decompressReplayBinary(raw) : null;
   } catch {

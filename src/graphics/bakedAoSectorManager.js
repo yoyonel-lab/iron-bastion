@@ -20,12 +20,14 @@ export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
  *   urls?: Record<string, string> | null,
  *   maxUploadsPerFrame?: number,
  *   blendDurationMs?: number,
+ *   retryDelayMs?: number,
  *   onLoad?: ((tex: import('three').Texture, id: string, sector: number) => void) | null,
  *   onDispose?: ((tex: import('three').Texture, id: string, sector: number) => void) | null,
  *   onError?: ((id: string, sector: number, reason: string) => void) | null,
  * }} [opts] - Manager configuration and callbacks.
  * @returns {{
- *   setActiveSector: (level: number) => boolean,
+ *   setActiveSector: (level: number, opts?: { maxRetries?: number, retryDelayMs?: number }) => boolean,
+ *   reloadActiveSector: (opts?: { maxRetries?: number, retryDelayMs?: number }) => boolean,
  *   registerEnemyMaterials: (sectorLevel: number, enemyMats: Record<string, any[]>) => Promise<boolean>,
  *   stepUploads: (budget?: number, opts?: { instant?: boolean }) => number,
  *   stepBlend: (dtSec: number) => number,
@@ -46,35 +48,42 @@ export function createBakedAoSectorManager({
   urls = null,
   maxUploadsPerFrame = 2,
   blendDurationMs = DEFAULT_BAKED_AO_BLEND_MS,
+  retryDelayMs = 400,
   onLoad = null,
   onDispose = null,
   onError = null,
 } = {}) {
   const normalizeSector = (lvl) => (lvl === 2 ? 2 : lvl === 3 ? 3 : 1);
-  const blendMs =
-    Number.isFinite(blendDurationMs) && blendDurationMs >= 0 ? blendDurationMs : DEFAULT_BAKED_AO_BLEND_MS;
+  const nonNeg = (v, d) => (Number.isFinite(v) && v >= 0 ? v : d);
+  const blendMs = nonNeg(blendDurationMs, DEFAULT_BAKED_AO_BLEND_MS);
+  const baseRetryDelayMs = nonNeg(retryDelayMs, 400);
   let activeSector = 0;
   let generation = 0;
   /** `0` = immediate commit / unbounded flush; `>= 1` = max atlases extracted & bound per frame. */
-  let maxPerFrame =
-    Number.isFinite(maxUploadsPerFrame) && maxUploadsPerFrame >= 0 ? Math.floor(maxUploadsPerFrame) : 2;
+  let maxPerFrame = Math.floor(nonNeg(maxUploadsPerFrame, 2));
   const enemyMatsBySector = { 1: null, 2: null, 3: null };
   const boundAtlases = new Map();
   let pendingQueue = [];
   const inFlightIds = new Set();
   const inFlightPromises = new Set();
   const failedIds = new Set();
+  const retryTimers = new Map();
   const stats = { swaps: 0, loads: 0, disposes: 0, cancelled: 0, queuedUploads: 0, failures: 0 };
+
+  function clearRetryTimers() {
+    for (const [t, resolve] of retryTimers) {
+      clearTimeout(t);
+      resolve(false);
+    }
+    retryTimers.clear();
+  }
 
   function recordFailure(entry, reason) {
     if (failedIds.has(entry.id)) return;
     failedIds.add(entry.id);
     stats.failures++;
-    if (typeof onError === 'function') onError(entry.id, entry.sector, reason);
-    else
-      console.warn(
-        `[bakedAoSectorManager] failed to load AO atlas '${entry.id}' (sector ${entry.sector}): ${reason}`
-      );
+    if (onError) onError(entry.id, entry.sector, reason);
+    else console.warn(`[bakedAo] '${entry.id}' S${entry.sector}: ${reason}`);
   }
 
   function resolveAtlasTargets(atlasSpec) {
@@ -173,7 +182,45 @@ export function createBakedAoSectorManager({
     }
   }
 
-  function enqueueEntries(entries, gen) {
+  function fetchEntry(entry, gen, retriesLeft, delayMs, attempt = 0) {
+    const onFail = (reason) => {
+      if (gen !== generation) return false;
+      if (retriesLeft <= 0) {
+        inFlightIds.delete(entry.id);
+        recordFailure(entry, reason);
+        return false;
+      }
+      return new Promise((resolve) => {
+        const t = setTimeout(
+          () => {
+            retryTimers.delete(t);
+            resolve(gen === generation && fetchEntry(entry, gen, retriesLeft - 1, delayMs, attempt + 1));
+          },
+          delayMs * (1 << attempt)
+        );
+        /** @type {any} */ (t)?.unref?.();
+        retryTimers.set(t, resolve);
+      });
+    };
+    return loadBakedAoRawTexture(entry.url, loader, { mipmaps: entry.mipmaps }).then(
+      (raw) => {
+        if (gen !== generation) {
+          raw?.dispose?.();
+          stats.cancelled++;
+          return false;
+        }
+        if (!raw) return onFail('load_null');
+        inFlightIds.delete(entry.id);
+        if (maxPerFrame <= 0) return commitRaw(entry, raw);
+        pendingQueue.push({ entry, raw, gen });
+        stats.queuedUploads++;
+        return true;
+      },
+      (err) => onFail(err?.message || 'load_error')
+    );
+  }
+
+  function enqueueEntries(entries, gen, maxRetries = 0, delayMs = baseRetryDelayMs) {
     if (!loader && typeof Image === 'undefined') return Promise.resolve(true);
     const activeEntries = entries.filter(
       (entry) => entry.targets.length > 0 && !boundAtlases.has(entry.id) && !inFlightIds.has(entry.id)
@@ -182,33 +229,7 @@ export function createBakedAoSectorManager({
 
     const promises = activeEntries.map((entry) => {
       inFlightIds.add(entry.id);
-      const p = loadBakedAoRawTexture(entry.url, loader, { mipmaps: entry.mipmaps })
-        .then((raw) => {
-          if (gen !== generation) {
-            raw?.dispose?.();
-            stats.cancelled++;
-            return false;
-          }
-          inFlightIds.delete(entry.id);
-          if (!raw) {
-            recordFailure(entry, 'load_null');
-            return false;
-          }
-          if (maxPerFrame <= 0) {
-            return commitRaw(entry, raw);
-          }
-          pendingQueue.push({ entry, raw, gen });
-          stats.queuedUploads++;
-          return true;
-        })
-        .catch((err) => {
-          if (gen === generation) {
-            inFlightIds.delete(entry.id);
-            recordFailure(entry, err?.message || 'load_error');
-          }
-          return false;
-        });
-
+      const p = fetchEntry(entry, gen, maxRetries, delayMs);
       inFlightPromises.add(p);
       p.finally(() => inFlightPromises.delete(p));
       return p;
@@ -269,19 +290,13 @@ export function createBakedAoSectorManager({
     return committed;
   }
 
+  const timeoutErr = (ms) => new Error(`[bakedAo] timed out after ${ms}ms S${activeSector}`);
+
   function raceWithTimeout(batch, remaining, timeoutMs) {
     if (!Number.isFinite(remaining)) return batch;
     let timerId = null;
     const timeoutP = new Promise((_, reject) => {
-      timerId = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `[bakedAoSectorManager] whenReady timed out after ${timeoutMs}ms (sector=${activeSector}, inFlight=${inFlightPromises.size})`
-            )
-          ),
-        remaining
-      );
+      timerId = setTimeout(() => reject(timeoutErr(timeoutMs)), remaining);
     });
     return Promise.race([batch, timeoutP]).finally(() => clearTimeout(timerId));
   }
@@ -295,11 +310,7 @@ export function createBakedAoSectorManager({
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
     while (inFlightPromises.size > 0) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        throw new Error(
-          `[bakedAoSectorManager] whenReady timed out after ${timeoutMs}ms (sector=${activeSector}, inFlight=${inFlightPromises.size})`
-        );
-      }
+      if (remaining <= 0) throw timeoutErr(timeoutMs);
       await raceWithTimeout(Promise.allSettled([...inFlightPromises]), remaining, timeoutMs);
     }
     flushUploads({ instant });
@@ -334,19 +345,38 @@ export function createBakedAoSectorManager({
     };
   }
 
+  const resetSector = (keepSector) => {
+    generation++;
+    clearRetryTimers();
+    failedIds.clear();
+    purgePending(generation);
+    disposeInactiveSectors(keepSector);
+    inFlightIds.clear();
+  };
+
+  const parseRetry = (o, def) => [
+    Math.floor(nonNeg(o?.maxRetries, def)),
+    nonNeg(o?.retryDelayMs, baseRetryDelayMs),
+  ];
+
+  function setActiveSector(level, opts) {
+    const sector = normalizeSector(level);
+    if (sector === activeSector) return false;
+    activeSector = sector;
+    stats.swaps++;
+    resetSector(sector);
+    enqueueEntries(buildSectorEntries(sector), generation, ...parseRetry(opts, 0));
+    return true;
+  }
+
   return {
-    setActiveSector(level) {
-      const sector = normalizeSector(level);
-      if (sector === activeSector) return false;
-      activeSector = sector;
-      generation++;
-      stats.swaps++;
-      failedIds.clear();
-      purgePending(generation);
-      disposeInactiveSectors(sector);
-      inFlightIds.clear();
-      enqueueEntries(buildSectorEntries(sector), generation);
-      return true;
+    setActiveSector,
+    reloadActiveSector(opts) {
+      if (!activeSector) return false;
+      const s = activeSector;
+      activeSector = 0;
+      disposeInactiveSectors(0);
+      return setActiveSector(s, { maxRetries: 2, ...opts });
     },
     registerEnemyMaterials(sectorLevel, enemyMats) {
       const sector = normalizeSector(sectorLevel);
@@ -368,12 +398,8 @@ export function createBakedAoSectorManager({
     },
     getStats,
     disposeAll() {
-      generation++;
       activeSector = 0;
-      failedIds.clear();
-      purgePending(generation);
-      disposeInactiveSectors(0);
-      inFlightIds.clear();
+      resetSector(0);
     },
   };
 }

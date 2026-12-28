@@ -61,6 +61,27 @@ function disposeReplacedSlotTextures(textures, texKeys, nextTextures) {
   }
 }
 
+const PHOTO_DEFINE_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
+
+function applyMapsWithGuard(mat, maps, heightR8 = undefined) {
+  let ch = false;
+  for (const k of PHOTO_DEFINE_SLOTS) {
+    if (!(k in maps)) continue;
+    if (
+      Boolean(mat[k]) !== Boolean(maps[k]) ||
+      (mat[k] && maps[k] && (mat[k].channel ?? 0) !== (maps[k].channel ?? 0))
+    )
+      ch = true;
+    mat[k] = maps[k];
+  }
+  if ('aoMapIntensity' in maps) mat.aoMapIntensity = maps.aoMapIntensity;
+  if (heightR8 !== undefined && mat.userData?.reliefHeightUniform)
+    mat.userData.reliefHeightUniform.value = heightR8;
+  if (ch) mat.needsUpdate = true;
+}
+
+const disposeTriplet = (a, b, c) => (a?.dispose?.(), b?.dispose?.(), c?.dispose?.(), false);
+
 async function hydratePbrTriple(
   textures,
   materials,
@@ -88,43 +109,29 @@ async function hydratePbrTriple(
     loadWebpTexture(texLoader, mapUrls.normal, { srgb: false, anisotropy }),
     loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
   ]);
-  if (isStale?.()) {
-    albedo?.dispose?.();
-    normal?.dispose?.();
-    ormh?.dispose?.();
-    return false;
-  }
+  if (isStale?.()) return disposeTriplet(albedo, normal, ormh);
   if (!albedo || !normal || !ormh) {
-    albedo?.dispose?.();
-    normal?.dispose?.();
-    ormh?.dispose?.();
     console.warn('[textures] Photogrammetry PBR hydration failed; keeping procedural fallback', label, mapUrls);
-    return false;
+    return disposeTriplet(albedo, normal, ormh);
   }
-  Object.assign(mat, {
-    map: albedo,
-    normalMap: normal,
-    aoMap: ormh,
-    roughnessMap: ormh,
-    aoMapIntensity: aoIntensity,
-  });
-  mat.color.setHex(0xffffff);
   const heightSlot = texKeys[3] || null;
   const heightR8 = mat.userData?.reliefHeightUniform || heightSlot ? extractHeightR8FromTexture(ormh) : null;
-  if (mat.userData?.reliefHeightUniform && heightR8) mat.userData.reliefHeightUniform.value = heightR8;
-  mat.needsUpdate = true;
+  applyMapsWithGuard(
+    mat,
+    { map: albedo, normalMap: normal, aoMap: ormh, roughnessMap: ormh, aoMapIntensity: aoIntensity },
+    heightR8 || undefined
+  );
+  mat.color.setHex(0xffffff);
   if (textures) {
     disposeReplacedSlotTextures(textures, texKeys, [albedo, normal, ormh, heightR8]);
-    textures[texKeys[0]] = albedo;
-    textures[texKeys[1]] = normal;
-    textures[texKeys[2]] = ormh;
+    [textures[texKeys[0]], textures[texKeys[1]], textures[texKeys[2]]] = [albedo, normal, ormh];
     if (heightSlot && heightR8) textures[heightSlot] = heightR8;
   }
   return true;
 }
 
 function sharePhotogrammetrySet(materials, src, targetKeys, heightR8, aoIntensity) {
-  const sharedSpec = {
+  const spec = {
     map: src.map,
     normalMap: src.normalMap,
     aoMap: src.aoMap,
@@ -132,14 +139,10 @@ function sharePhotogrammetrySet(materials, src, targetKeys, heightR8, aoIntensit
     aoMapIntensity: aoIntensity,
   };
   for (const key of targetKeys) {
-    const targetMat = materials?.[key];
-    if (!targetMat) continue;
-    Object.assign(targetMat, sharedSpec);
-    targetMat.color.setHex(0xffffff);
-    if (targetMat.userData?.reliefHeightUniform && heightR8) {
-      targetMat.userData.reliefHeightUniform.value = heightR8;
-    }
-    targetMat.needsUpdate = true;
+    const m = materials?.[key];
+    if (!m) continue;
+    applyMapsWithGuard(m, spec, heightR8 || undefined);
+    m.color.setHex(0xffffff);
   }
 }
 
@@ -169,6 +172,11 @@ async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoI
  * @property {(() => boolean) | null} [isStale=null] - Cancellation predicate checked after async image decode.
  */
 
+const packTexKeys = (base) => [`${base}AlbedoMap`, `${base}NormalMap`, `${base}OrmhMap`, `${base}HeightMap`];
+
+const makePackHydrator = (prefix, keyBase, aoIntensity, label) => (textures, materials, opts) =>
+  hydratePackWithShares(textures, materials, { prefix, texKeys: packTexKeys(keyBase), aoIntensity, label }, opts);
+
 /**
  * Lazy-hydrates Sector 1 coastal cliff photogrammetry (`rock_s1`) and shares maps across bound materials.
  * @param {import('../core/types.js').TextureRegistry | null} textures
@@ -176,18 +184,7 @@ async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoI
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>} `true` on hydration success, `false` if stale or failed.
  */
-export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'rock_s1',
-      texKeys: ['rockS1AlbedoMap', 'rockS1NormalMap', 'rockS1OrmhMap', 'rockS1HeightMap'],
-      aoIntensity: 0.82,
-      label: 'rock',
-    },
-    opts
-  );
+export const hydratePhotogrammetryRockTextures = makePackHydrator('rock_s1', 'rockS1', 0.82, 'rock');
 
 /**
  * Lazy-hydrates Sector 1 dark basalt photogrammetry (`rock_s1_dark`).
@@ -196,29 +193,25 @@ export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryRockDarkTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'rock_s1_dark',
-      texKeys: ['rockS1DarkAlbedoMap', 'rockS1DarkNormalMap', 'rockS1DarkOrmhMap', 'rockS1DarkHeightMap'],
-      aoIntensity: 0.82,
-      label: 'rock_dark',
-    },
-    opts
-  );
+export const hydratePhotogrammetryRockDarkTextures = makePackHydrator(
+  'rock_s1_dark',
+  'rockS1Dark',
+  0.82,
+  'rock_dark'
+);
 
 function resetMaterialFallback(mat, fallback) {
   if (!mat || !fallback) return;
-  mat.map = fallback.map ?? null;
-  mat.normalMap = fallback.normalMap ?? null;
-  mat.aoMap = fallback.aoMap ?? null;
-  mat.roughnessMap = fallback.roughnessMap ?? null;
-  if (mat.userData?.reliefHeightUniform && fallback.heightMap !== undefined) {
-    mat.userData.reliefHeightUniform.value = fallback.heightMap;
-  }
-  mat.needsUpdate = true;
+  applyMapsWithGuard(
+    mat,
+    {
+      map: fallback.map ?? null,
+      normalMap: fallback.normalMap ?? null,
+      aoMap: fallback.aoMap ?? null,
+      roughnessMap: fallback.roughnessMap ?? null,
+    },
+    fallback.heightMap
+  );
 }
 
 /**
@@ -285,8 +278,7 @@ export async function hydratePhotogrammetryFoliageAtlas(
     console.warn('[textures] Foliage card atlas hydration failed; keeping fallback', texUrl);
     return false;
   }
-  mat.map = atlas;
-  mat.needsUpdate = true;
+  applyMapsWithGuard(mat, { map: atlas });
   if (textures) {
     disposeReplacedSlotTextures(textures, ['foliageS3AtlasMap'], [atlas]);
     textures.foliageS3AtlasMap = atlas;
@@ -399,13 +391,7 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
   const ok = await hydratePbrTriple(
     textures,
     materials,
-    {
-      matKey: primary,
-      prefix: 'oilrig_s1',
-      texKeys: ['oilRigS1AlbedoMap', 'oilRigS1NormalMap', 'oilRigS1OrmhMap', 'oilRigS1HeightMap'],
-      aoIntensity: 0.65,
-      label: 'oilrig',
-    },
+    { matKey: primary, prefix: 'oilrig_s1', texKeys: packTexKeys('oilRigS1'), aoIntensity: 0.65, label: 'oilrig' },
     opts
   );
   const src = materials?.[primary];
@@ -424,18 +410,7 @@ export async function hydratePhotogrammetryOilRigTextures(textures, materials, o
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'rock_s2',
-      texKeys: ['rockS2AlbedoMap', 'rockS2NormalMap', 'rockS2OrmhMap', 'rockS2HeightMap'],
-      aoIntensity: 0.78,
-      label: 'canyon',
-    },
-    opts
-  );
+export const hydratePhotogrammetryCanyonTextures = makePackHydrator('rock_s2', 'rockS2', 0.78, 'canyon');
 
 /**
  * Lazy-hydrates Sector 3 rainforest bark photogrammetry (`bark_s3`).
@@ -444,18 +419,7 @@ export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryBarkTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'bark_s3',
-      texKeys: ['barkS3AlbedoMap', 'barkS3NormalMap', 'barkS3OrmhMap', 'barkS3HeightMap'],
-      aoIntensity: 0.85,
-      label: 'bark',
-    },
-    opts
-  );
+export const hydratePhotogrammetryBarkTextures = makePackHydrator('bark_s3', 'barkS3', 0.85, 'bark');
 
 /**
  * Lazy-hydrates Sector 3 mossy rock photogrammetry (`mossrock_s3`).
@@ -464,18 +428,12 @@ export const hydratePhotogrammetryBarkTextures = (textures, materials, opts) =>
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'mossrock_s3',
-      texKeys: ['mossRockS3AlbedoMap', 'mossRockS3NormalMap', 'mossRockS3OrmhMap', 'mossRockS3HeightMap'],
-      aoIntensity: 0.85,
-      label: 'mossrock',
-    },
-    opts
-  );
+export const hydratePhotogrammetryMossRockTextures = makePackHydrator(
+  'mossrock_s3',
+  'mossRockS3',
+  0.85,
+  'mossrock'
+);
 
 /**
  * Lazy-hydrates Sector 3 corrugated tin-roof photogrammetry (`tinroof_s3`).
@@ -484,18 +442,7 @@ export const hydratePhotogrammetryMossRockTextures = (textures, materials, opts)
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'tinroof_s3',
-      texKeys: ['tinRoofS3AlbedoMap', 'tinRoofS3NormalMap', 'tinRoofS3OrmhMap', 'tinRoofS3HeightMap'],
-      aoIntensity: 0.88,
-      label: 'tinroof',
-    },
-    opts
-  );
+export const hydratePhotogrammetryTinRoofTextures = makePackHydrator('tinroof_s3', 'tinRoofS3', 0.88, 'tinroof');
 
 /**
  * Lazy-hydrates Sector 3 weathered timber photogrammetry (`wood_s3`).
@@ -504,18 +451,7 @@ export const hydratePhotogrammetryTinRoofTextures = (textures, materials, opts) 
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'wood_s3',
-      texKeys: ['woodS3AlbedoMap', 'woodS3NormalMap', 'woodS3OrmhMap', 'woodS3HeightMap'],
-      aoIntensity: 0.88,
-      label: 'wood',
-    },
-    opts
-  );
+export const hydratePhotogrammetryWoodTextures = makePackHydrator('wood_s3', 'woodS3', 0.88, 'wood');
 
 /**
  * Lazy-hydrates Sector 2 stone bridge photogrammetry (`bridge_s2`).
@@ -524,18 +460,18 @@ export const hydratePhotogrammetryWoodTextures = (textures, materials, opts) =>
  * @param {PhotogrammetryHydrateOptions} [opts]
  * @returns {Promise<boolean>}
  */
-export const hydratePhotogrammetryBridgeStoneTextures = (textures, materials, opts) =>
-  hydratePackWithShares(
-    textures,
-    materials,
-    {
-      prefix: 'bridge_s2',
-      texKeys: ['bridgeS2AlbedoMap', 'bridgeS2NormalMap', 'bridgeS2OrmhMap', 'bridgeS2HeightMap'],
-      aoIntensity: 0.85,
-      label: 'bridgeStone',
-    },
-    opts
-  );
+export const hydratePhotogrammetryBridgeStoneTextures = makePackHydrator(
+  'bridge_s2',
+  'bridgeS2',
+  0.85,
+  'bridgeStone'
+);
+
+function tuneGRingMat(mat, colorHex, emissiveIntensity, roughness, metalness, envMapIntensity, ns) {
+  mat.color.setHex(colorHex);
+  Object.assign(mat, { emissiveIntensity, roughness, metalness, envMapIntensity });
+  mat.normalScale.set(ns, ns);
+}
 
 /**
  * Lazy-hydrates G-Ring gold (`stdMat`) and silver (`upgMat`) metallic PBR textures and tunes roughness/metalness.
@@ -553,7 +489,7 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
       {
         matKey: 'stdMat',
         prefix: 'gring_gold',
-        texKeys: ['gringGoldAlbedoMap', 'gringGoldNormalMap', 'gringGoldOrmhMap'],
+        texKeys: packTexKeys('gringGold').slice(0, 3),
         aoIntensity: 0.55,
         label: 'gring-gold',
       },
@@ -565,29 +501,15 @@ export async function hydrateGRingPbrTextures(textures, gringMats, opts) {
       {
         matKey: 'upgMat',
         prefix: 'gring_silver',
-        texKeys: ['gringSilverAlbedoMap', 'gringSilverNormalMap', 'gringSilverOrmhMap'],
+        texKeys: packTexKeys('gringSilver').slice(0, 3),
         aoIntensity: 0.55,
         label: 'gring-silver',
       },
       opts
     ),
   ]);
-  if (goldOk) {
-    gringMats.stdMat.color.setHex(0xffd866);
-    gringMats.stdMat.emissiveIntensity = 0.04;
-    gringMats.stdMat.roughness = 0.34;
-    gringMats.stdMat.metalness = 0.98;
-    gringMats.stdMat.envMapIntensity = 2.6;
-    gringMats.stdMat.normalScale.set(0.22, 0.22);
-  }
-  if (silverOk) {
-    gringMats.upgMat.color.setHex(0x9eeeff);
-    gringMats.upgMat.emissiveIntensity = 0.05;
-    gringMats.upgMat.roughness = 0.28;
-    gringMats.upgMat.metalness = 0.96;
-    gringMats.upgMat.envMapIntensity = 2.4;
-    gringMats.upgMat.normalScale.set(0.38, 0.38);
-  }
+  if (goldOk) tuneGRingMat(gringMats.stdMat, 0xffd866, 0.04, 0.34, 0.98, 2.6, 0.22);
+  if (silverOk) tuneGRingMat(gringMats.upgMat, 0x9eeeff, 0.05, 0.28, 0.96, 2.4, 0.38);
   return goldOk && silverOk;
 }
 

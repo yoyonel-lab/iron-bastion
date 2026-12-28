@@ -10,14 +10,21 @@ import { syncOceanMeshDetail } from './environmentWater.js';
 import { createShaderPrecompilers, initGraphicsAssets, loadBootPrebakedTextures } from './graphicsAssetsInit.js';
 import { syncWaterSwellSettings } from './waterUniforms.js';
 import { updateRollRefractionUniforms } from './arwingVisuals.js';
-import { applyInterpolatedTransforms, restoreBossIngressVisuals } from './sceneVisualSystems.js';
+import {
+  applyInterpolatedTransforms,
+  freezeStaticSubtree,
+  markStaticSubtreeDirty,
+  restoreBossIngressVisuals,
+} from './sceneVisualSystems.js';
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
 import { createGlAuditController } from './glAudit.js';
 
-/** Re-exported runtime render-loop helpers and prebaked texture boot loader. */
+/** Re-exported runtime render-loop helpers, static subtree matrix helpers, and prebaked texture boot loader. */
 export {
   applyInterpolatedTransforms,
+  freezeStaticSubtree,
   loadBootPrebakedTextures,
+  markStaticSubtreeDirty,
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 };
@@ -216,6 +223,7 @@ export function createGraphicEngine(cfg) {
   let cloudPanoOverrideRef = null;
   /** @type {((sunDir: number[] | null) => void) | null} */
   let shadowSunDirRef = null;
+  const freezeRings = () => env.vistaRings?.forEach(freezeStaticSubtree);
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
     materials,
@@ -224,9 +232,25 @@ export function createGraphicEngine(cfg) {
     onPmremBake: (tex) => tex && gpuManagerRef?.tagResource(tex, { owner: 'environment', scope: 'global' }),
     onAssetHydrated: () => {
       if (wireframeEnabled) applyWireframeState(scene, materials, env, true);
+      freezeRings();
+      markStaticSubtreeDirty(scene);
       invalidate();
     },
   });
+  const envRoots = [env.skyDome, env.oceanMesh, env.sunLight, env.hemiLight];
+  for (const r of envRoots) freezeStaticSubtree(r);
+  freezeRings();
+  const wrapEnvUpdate =
+    (fn) =>
+    (...args) => {
+      const res = fn(...args);
+      for (const r of envRoots) markStaticSubtreeDirty(r);
+      freezeRings();
+      return res;
+    };
+  const updateBiome = env.updateBiome;
+  const refreshActiveBiome = wrapEnvUpdate(env.refreshActiveBiome);
+  const applyLiveBiomeSpec = wrapEnvUpdate(env.applyLiveBiomeSpec);
 
   const subs = createEngineSubsystems({
     scene,
@@ -281,7 +305,6 @@ export function createGraphicEngine(cfg) {
     skyUniforms: env.skyUniforms,
     oceanUniforms: env.oceanUniforms,
     postfx,
-    sunLight: env.sunLight,
     syncAo: Mats.syncAoUniforms,
     syncAnisotropy: assets.syncAnisotropy,
     syncPrecomputedGi,
@@ -296,6 +319,38 @@ export function createGraphicEngine(cfg) {
   };
 
   let boundArwing = null;
+  let arwingRetryTimer = null;
+  let disposed = false;
+  const restoreArwingAo = (attempt = 0) => {
+    if (disposed || !boundArwing || textures.arwingAoMap) return;
+    const retry = () => {
+      if (disposed || textures.arwingAoMap || attempt >= 2) return;
+      arwingRetryTimer = setTimeout(
+        () => {
+          arwingRetryTimer = null;
+          restoreArwingAo(attempt + 1);
+        },
+        400 * (attempt + 1)
+      );
+      /** @type {any} */ (arwingRetryTimer)?.unref?.();
+    };
+    Promise.resolve(assets.bindArwingPbrAndAo(boundArwing, gpuManager)).then((ok) => !ok && retry(), retry);
+  };
+  const domEl = renderer.domElement;
+  const onContextRestored = () => {
+    env.skyUniforms?.uHorizonTex?.value?.userData.rehydrateCpu?.();
+    bakedAoManager.reloadActiveSector();
+    clearTimeout(arwingRetryTimer);
+    arwingRetryTimer = null;
+    if (!boundArwing) return;
+    if (textures.arwingAoMap) {
+      boundArwing.setBakedAoAtlas?.(null);
+      textures.arwingAoMap.dispose();
+      textures.arwingAoMap = null;
+    }
+    restoreArwingAo();
+  };
+  domEl?.addEventListener?.('webglcontextrestored', onContextRestored);
   const setWireframe = withInvalidate((/** @type {boolean} */ en) => {
     wireframeEnabled = Boolean(en);
     applyWireframeState(scene, materials, env, wireframeEnabled);
@@ -318,9 +373,11 @@ export function createGraphicEngine(cfg) {
     oceanMat: env.oceanMat,
     sunLight: env.sunLight,
     hemiLight: env.hemiLight,
-    updateBiome: env.updateBiome,
-    refreshActiveBiome: env.refreshActiveBiome,
-    applyLiveBiomeSpec: env.applyLiveBiomeSpec,
+    updateBiome,
+    refreshActiveBiome,
+    applyLiveBiomeSpec,
+    freezeStaticSubtree,
+    markStaticSubtreeDirty: (root = scene) => markStaticSubtreeDirty(root),
     getBiomeRuntimeState: env.getBiomeRuntimeState,
     waterVfx,
     ringCollectVfx,
@@ -359,7 +416,11 @@ export function createGraphicEngine(cfg) {
     getAoDebug: () => Mats.SHARED_AO_UNIFORMS.uAoDebug.value > 0.5,
     setExposurePulse: (d) => setPassU('uExposure', settings.exposure + d),
     setDesaturate: (a) => setPassU('uDesaturate', clamp(a, 0, 1)),
-    hydrateDeferredEnv: (strip, part) => Boolean(env.hydrateHorizonStrips?.(strip, part)),
+    hydrateDeferredEnv: (strip, part) => {
+      const did = Boolean(env.hydrateHorizonStrips?.(strip, part));
+      if (did) freezeRings();
+      return did;
+    },
     setGiDebug: withInvalidate((m) => {
       precomputedGi.setDebugMode(m);
       Mats.syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
@@ -439,6 +500,9 @@ export function createGraphicEngine(cfg) {
     hydrateDeferredTextures: assets.hydrateDeferredTextures,
     hydrateDeferredTextureStep: assets.hydrateDeferredTextureStep,
     dispose: () => {
+      disposed = true;
+      clearTimeout(arwingRetryTimer);
+      domEl?.removeEventListener?.('webglcontextrestored', onContextRestored);
       glAudit?.dispose?.();
       env.parallaxCurtains?.dispose?.();
       env.jungleWildlife?.dispose?.();
