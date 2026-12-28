@@ -225,6 +225,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
         uiShell.syncReplayButtons?.();
       },
       onMissionStart: () => {
+        refs._v2FbF = refs._v2FbNextAt = 0;
         gfx.waterVfx?.reset?.();
         gfx.waterPenetration?.reset?.();
         gfx.ringCollectVfx?.clear?.();

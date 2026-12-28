@@ -53,7 +53,10 @@ Dans la section **`Level Editor (Phase 2 — Live)`** du panneau `N` :
 
 ---
 
-## Étape 3 — Créer un nouveau Secteur `S4+` en 1 clic (0 ligne de JS)
+## Étape 3 — Workflow historique v1 (S1–S3 / compatibilité legacy)
+
+> [!NOTE]
+> Cette section documente l'ancien générateur `schemaVersion: 1` (`New S4+`). Le secteur vitrine actif `assets/studio/levels/sector_04.json` utilise désormais le **workflow natif `schemaVersion: 2`** décrit dans la section [Authoring & Live-Sync `schemaVersion: 2` dans Blender 5.3.0](#authoring-live-sync-schemaversion-2-dans-blender-530-phase-3-265) ci-dessous.
 
 1. Dans **`Level Editor`**, choisissez le **Biome** (`Ocean`, `Red Canyon` ou `Guiana Jungle`) et le **Boss Archetype** (`Iron Bastion`, `Canyon Goliath` ou `Mecha-Boa`).
 2. Cliquez sur **`New S4+`** :

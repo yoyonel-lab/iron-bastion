@@ -35,13 +35,32 @@ test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for
   assert.ok(Math.abs(wf.brake - 43.05) < 0.05);
   assert.ok(Math.abs(wf.spreadSec - 28.68) < 0.05);
 
-  // S4 schemaVersion: 2 Bishop rail showcase metrics
+  // S4 schemaVersion: 2 Bishop rail showcase metrics & per-route enemies/s
   const s4 = byId.get(4);
   assert.ok(s4, 'missing Sector 4 v2 showcase');
   assert.equal(s4.schemaVersion, 2);
   assert.ok(s4.activeSec > 0);
   assert.ok(s4.diversity.branchCount >= 2);
   assert.ok(s4.diversity.curvatureRadPerM > 0);
+  assert.equal(s4.routes.length, 4);
+  assert.ok(s4.enemiesPerSecRange, 'v2 must expose enemiesPerSecRange');
+  for (const r of s4.routes) {
+    assert.ok(r.enemies > 0 && r.activeSec > 0);
+    const expected = Number((r.enemies / r.activeSec).toFixed(3));
+    assert.equal(r.enemiesPerSec, expected, `route ${r.id} enemiesPerSec mismatch`);
+  }
+  const routeRates = s4.routes.map((r) => r.enemiesPerSec);
+  assert.equal(s4.enemiesPerSecRange.min, Math.min(...routeRates));
+  assert.equal(s4.enemiesPerSecRange.max, Math.max(...routeRates));
+  const defaultRoute = s4.routes.find((r) => r.id === 'high_ridge->upper_skyway');
+  assert.ok(defaultRoute, 'expected default route high_ridge->upper_skyway');
+  assert.equal(s4.enemiesPerSec, defaultRoute.enemiesPerSec);
+  assert.ok(s4.enemiesPerSec < s4.diversity.totalEnemies / s4.activeSec);
+  // v1 S1..S3 must NOT gain v2-only fields
+  for (const id of [1, 2, 3]) {
+    assert.equal(Object.hasOwn(byId.get(id), 'routes'), false);
+    assert.equal(Object.hasOwn(byId.get(id), 'enemiesPerSecRange'), false);
+  }
 });
 
 test('simulatePhase1Profile and analyzeLevelPacing handle empty waves and stay 100% deterministic', () => {

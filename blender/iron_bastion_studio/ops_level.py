@@ -375,7 +375,9 @@ def _sanitize_branch_split_segment(seg, start_s, total_len):
         if g.get("label"):
             entry["label"] = str(g["label"])[:256]
         gates.append(entry)
-    if len(gates) >= 2 and not _gates_cover_u0(gates):
+    if gates and len(gates) != 2:
+        raise ValueError("branch_split requires exactly 2 gates (binary fork)")
+    if len(gates) == 2 and not _gates_cover_u0(gates):
         raise ValueError("branch_split gates must cover u=0")
     default_bid = seg.get("defaultBranchId")
     if not _is_safe_branch_id(default_bid) or default_bid not in branches:

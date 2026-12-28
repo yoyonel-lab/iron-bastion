@@ -39,6 +39,7 @@ const SCALE_AIMED = 1.04;
 const SCALE_DIM = 0.96;
 
 // Module-level zero-GC scratch buffers.
+const _lanePair = { left: null, right: null };
 const _playerFrame = /* @__PURE__ */ createCorridorFrameOut();
 const _evalFrame = /* @__PURE__ */ createCorridorFrameOut();
 const _projScratch = /* @__PURE__ */ createCorridorFrameOut();
@@ -147,7 +148,9 @@ function pickLaneGates(seg) {
       right = g;
     }
   }
-  return { left, right };
+  _lanePair.left = left;
+  _lanePair.right = right;
+  return _lanePair;
 }
 
 function orientAtStation(spline, s, u, v, targetQuat) {
@@ -196,6 +199,7 @@ function updateLeadStrip(instMesh, spline, curS, startS, leadS, laneU, laneHalfW
 
 /**
  * Creates the diegetic 3D in-flight fork beacon group (`<= 7` meshes total) and attaches it to `scene`.
+ * Cached as a reusable singleton per scene lifetime (`dispose()` frees geometries and materials on teardown).
  * @param {THREE.Scene | { add?: (obj: any) => void, remove?: (obj: any) => void } | null | undefined} scene
  * @returns {{
  *   group: THREE.Group,

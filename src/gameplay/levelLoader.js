@@ -45,81 +45,78 @@ const VALID_BIOMES_FAST = new Set(['ocean', 'canyon', 'jungle', 'amazon']);
 const CUSTOM_BIOME_FAST_RE = /^custom:[a-z0-9_]{1,24}$/;
 const VALID_BOSSES_FAST = new Set(['iron_bastion', 'canyon_goliath', 'mecha_boa']);
 
-const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } : {});
+const isObj = (v) => Boolean(v) && typeof v === 'object';
+const isStr = (v) => typeof v === 'string';
+const isFin = Number.isFinite;
+const isArr = Array.isArray;
+const objOr = (v) => (isObj(v) ? v : {});
+const arrOr = (v) => (isArr(v) ? v : []);
+const isRange2 = (v) => isArr(v) && v.length === 2 && isFin(v[0]) && isFin(v[1]) && v[0] < v[1];
+const isFinVec3 = (v) => isArr(v) && v.length === 3 && v.every(isFin);
+
+const regErr = (e) => ({ ok: false, level: null, errors: isArr(e) ? e : [e] });
+const FALLBACK_BIOMES = ['ocean', 'canyon', 'jungle'];
+const FALLBACK_BOSSES = ['iron_bastion', 'canyon_goliath', 'mecha_boa'];
 
 function normalizeQuickLevel(d) {
   const isV2 = d.schemaVersion === 2;
+  const pick = (k) => (isObj(d[k]) ? { [k]: d[k] } : {});
   return {
     schemaVersion: isV2 ? 2 : (d.schemaVersion ?? 1),
     id: d.id,
-    key: typeof d.key === 'string' && d.key ? d.key : `sector${d.id}`,
+    key: isStr(d.key) && d.key ? d.key : `sector${d.id}`,
     name: d.name.trim(),
-    hashes: Array.isArray(d.hashes) ? d.hashes : [`#level${d.id}`, `#s${d.id}`],
+    hashes: isArr(d.hashes) ? d.hashes : [`#level${d.id}`, `#s${d.id}`],
     campaignChain: Boolean(d.campaignChain),
     biome: d.biome,
     bossArchetype: d.bossArchetype,
-    corridor: d.corridor && typeof d.corridor === 'object' ? d.corridor : {},
-    bossArena: d.bossArena && typeof d.bossArena === 'object' ? d.bossArena : {},
-    ...pickObj(d.pacing, 'pacing'),
-    ...pickObj(d.waterfall, 'waterfall'),
-    ...pickObj(d.entryComms, 'entryComms'),
-    ...pickObj(d.initialEncounter, 'initialEncounter'),
+    corridor: objOr(d.corridor),
+    bossArena: objOr(d.bossArena),
+    ...pick('pacing'),
+    ...pick('waterfall'),
+    ...pick('entryComms'),
+    ...pick('initialEncounter'),
     ...(isV2 ? { corridorSpline: d.corridorSpline, segments: d.segments } : {}),
-    bezierCurves: Array.isArray(d.bezierCurves) ? d.bezierCurves : [],
+    bezierCurves: arrOr(d.bezierCurves),
     scenery: isV2 ? { ...d.scenery, props: normalizeV2PropCoords(d.scenery.props, true) } : d.scenery,
-    waves: Array.isArray(d.waves) ? d.waves : [],
-    rings: Array.isArray(d.rings) ? d.rings : [],
+    waves: arrOr(d.waves),
+    rings: arrOr(d.rings),
   };
 }
 
-const isFinVec3 = (v) =>
-  Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]);
-
 function isValidQuickGate(g, branches) {
-  const okRange =
-    Array.isArray(g?.uRange) &&
-    g.uRange.length === 2 &&
-    Number.isFinite(g.uRange[0]) &&
-    Number.isFinite(g.uRange[1]) &&
-    g.uRange[0] < g.uRange[1];
   const id = g?.branchId;
   return (
     Boolean(g) &&
-    typeof id === 'string' &&
+    isStr(id) &&
     Boolean(id.trim()) &&
     id.length <= 64 &&
     !DANGEROUS_BRANCH_KEYS.has(id) &&
     Object.hasOwn(branches, id) &&
-    okRange
+    isRange2(g?.uRange)
   );
 }
 
 function quickValidateBranchSplit(seg, idx, errors) {
-  if (!Number.isFinite(seg.startS) || !Number.isFinite(seg.reconvergeS) || seg.reconvergeS <= seg.startS) {
-    errors.push(`segments[${idx}].reconvergeS`);
-  }
-  if (!Number.isFinite(seg.telegraphLeadS) || seg.telegraphLeadS < MIN_BRANCH_TELEGRAPH_LEAD_S) {
-    errors.push(`segments[${idx}].telegraphLeadS`);
-  }
-  const hasBranches = Boolean(seg.branches) && typeof seg.branches === 'object' && !Array.isArray(seg.branches);
-  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length < 2 || seg.gates.length > 4) {
-    return void errors.push(`segments[${idx}].gates`);
-  }
-  if (Object.keys(seg.branches).length > 6) {
-    return void errors.push(`segments[${idx}].branches:quota`);
-  }
+  const err = (k) => errors.push(`segments[${idx}].${k}`);
+  if (!isFin(seg.startS) || !isFin(seg.reconvergeS) || seg.reconvergeS <= seg.startS) err('reconvergeS');
+  if (!isFin(seg.telegraphLeadS) || seg.telegraphLeadS < MIN_BRANCH_TELEGRAPH_LEAD_S) err('telegraphLeadS');
+  const hasBranches = isObj(seg.branches) && !isArr(seg.branches);
+  if (!hasBranches || !isArr(seg.gates) || seg.gates.length !== 2) return void err('gates');
+  if (Object.keys(seg.branches).length > 6) return void err('branches:quota');
   for (let gi = 0; gi < seg.gates.length; gi++) {
-    if (!isValidQuickGate(seg.gates[gi], seg.branches)) errors.push(`segments[${idx}].gates[${gi}]`);
+    if (!isValidQuickGate(seg.gates[gi], seg.branches)) err(`gates[${gi}]`);
   }
 }
 
 function quickValidateV2Fields(d, errors) {
   const cs = d.corridorSpline;
-  if (!cs || !Array.isArray(cs.points) || cs.points.length < 2) {
+  const pts = cs?.points;
+  if (!isArr(pts) || pts.length < 2) {
     errors.push('invalid_corridor_spline');
   } else {
-    for (let i = 0; i < cs.points.length; i++) {
-      const pt = cs.points[i];
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
       if (!pt || !isFinVec3(pt.co) || !isFinVec3(pt.handleLeft) || !isFinVec3(pt.handleRight)) {
         errors.push(`corridorSpline.points[${i}]`);
         break;
@@ -127,28 +124,25 @@ function quickValidateV2Fields(d, errors) {
     }
   }
   if (cs?.frameMode !== undefined && cs.frameMode !== BISHOP_FRAME_MODE) errors.push('invalid_frame_mode');
-  if (!Array.isArray(d.segments) || d.segments.length === 0) return void errors.push('invalid_segments');
+  if (!isArr(d.segments) || d.segments.length === 0) return void errors.push('invalid_segments');
   for (let i = 0; i < d.segments.length; i++) {
     const seg = d.segments[i];
-    if (!seg || typeof seg !== 'object') errors.push(`segments[${i}]`);
+    if (!isObj(seg)) errors.push(`segments[${i}]`);
     else if (seg.kind === 'branch_split') quickValidateBranchSplit(seg, i, errors);
   }
 }
 
 function quickValidateLevel(raw) {
-  if (!raw || typeof raw !== 'object') return { ok: false, value: null, errors: ['level_not_object'] };
+  if (!isObj(raw)) return { ok: false, value: null, errors: ['level_not_object'] };
   const d = /** @type {Record<string, any>} */ (raw);
   const isV2 = d.schemaVersion === 2;
   const checks = [
     [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
-    [typeof d.name !== 'string' || !d.name.trim(), 'invalid_name'],
-    [
-      typeof d.biome !== 'string' || (!VALID_BIOMES_FAST.has(d.biome) && !CUSTOM_BIOME_FAST_RE.test(d.biome)),
-      'invalid_biome',
-    ],
+    [!isStr(d.name) || !d.name.trim(), 'invalid_name'],
+    [!isStr(d.biome) || (!VALID_BIOMES_FAST.has(d.biome) && !CUSTOM_BIOME_FAST_RE.test(d.biome)), 'invalid_biome'],
     [!VALID_BOSSES_FAST.has(d.bossArchetype), 'invalid_boss'],
-    [!d.scenery || !Array.isArray(d.scenery.props), 'invalid_scenery'],
-    [!isV2 && (!Array.isArray(d.waves) || d.waves.length === 0), 'invalid_waves'],
+    [!d.scenery || !isArr(d.scenery.props), 'invalid_scenery'],
+    [!isV2 && !arrOr(d.waves).length, 'invalid_waves'],
   ];
   const errors = checks.filter(([fail]) => fail).map(([, code]) => /** @type {string} */ (code));
   if (isV2) quickValidateV2Fields(d, errors);
@@ -313,7 +307,7 @@ export function evaluateBezierCurve(curve, u, outPos, outTan = null) {
 function compileSegmentBranches(seg) {
   /** @type {Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>} */
   const branchMap = new Map();
-  const referenced = new Set(Array.isArray(seg.gates) ? seg.gates.map((g) => g?.branchId) : []);
+  const referenced = new Set(arrOr(seg.gates).map((g) => g?.branchId));
   if (typeof seg.defaultBranchId === 'string') referenced.add(seg.defaultBranchId);
   for (const [bId, bDef] of Object.entries(seg.branches)) {
     if (referenced.size > 0 && !referenced.has(bId)) continue;
@@ -323,10 +317,9 @@ function compileSegmentBranches(seg) {
 }
 
 function normalizeCompiledBossArena(rawBa, lastEndS, totalLen) {
-  const ba = rawBa && typeof rawBa === 'object' ? { ...rawBa } : {};
-  const rawAnchor = Number.isFinite(ba.anchorS) && ba.anchorS > 0 ? ba.anchorS : lastEndS;
-  ba.anchorS = Math.min(rawAnchor, totalLen);
-  if (Number.isFinite(ba.backdropCullS) && ba.backdropCullS > 0 && !Number.isFinite(ba.backdropCullZ)) {
+  const ba = { ...objOr(rawBa) };
+  ba.anchorS = Math.min(isFin(ba.anchorS) && ba.anchorS > 0 ? ba.anchorS : lastEndS, totalLen);
+  if (isFin(ba.backdropCullS) && ba.backdropCullS > 0 && !isFin(ba.backdropCullZ)) {
     ba.backdropCullZ = -ba.backdropCullS;
   }
   return ba;
@@ -343,11 +336,11 @@ function compileV2Extensions(def) {
   /** @type {Map<string, Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>>} */
   const compiledBranches = new Map();
   let lastEndS = totalLen;
-  const segs = Array.isArray(def.segments) ? def.segments : [];
+  const segs = arrOr(def.segments);
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     const endS = seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
-    if (Number.isFinite(endS) && endS > 0) lastEndS = endS;
+    if (isFin(endS) && endS > 0) lastEndS = endS;
     if (seg.kind === 'branch_split' && seg.branches) compiledBranches.set(seg.id, compileSegmentBranches(seg));
   }
   return {
@@ -367,7 +360,7 @@ function compileV2Extensions(def) {
 function compileLevelRecord(def) {
   /** @type {Map<string, CompiledBezierCurve>} */
   const compiledCurves = new Map();
-  const list = Array.isArray(def.bezierCurves) ? def.bezierCurves : [];
+  const list = arrOr(def.bezierCurves);
   for (let i = 0; i < list.length; i++) {
     const c = compileBezierCurve(list[i]);
     compiledCurves.set(c.id, c);
@@ -403,7 +396,7 @@ resetBuiltinLevels();
  */
 export function registerLevel(rawJson, validator = null) {
   const res = typeof validator === 'function' ? validator(rawJson) : quickValidateLevel(rawJson);
-  if (!res.ok || !res.value) return { ok: false, level: null, errors: res.errors };
+  if (!res.ok || !res.value) return regErr(res.errors);
   const compiled = compileLevelRecord(res.value);
   levelRegistry.set(compiled.id, compiled);
   return { ok: true, level: compiled, errors: [] };
@@ -418,25 +411,24 @@ export function registerLevel(rawJson, validator = null) {
  */
 export function patchLevel(levelId, patch, validator = null) {
   const cur = levelRegistry.get(levelId);
-  if (!cur) return { ok: false, level: null, errors: [`unknown_level:${levelId}`] };
+  if (!cur) return regErr(`unknown_level:${levelId}`);
+  const pickArr = (k) => (isArr(patch[k]) ? { [k]: patch[k] } : {});
   const merged = {
     ...cur,
     compiledCurves: undefined,
     compiledCorridorSpline: undefined,
     compiledBranches: undefined,
-    ...(Array.isArray(patch.bezierCurves) ? { bezierCurves: patch.bezierCurves } : {}),
-    ...(Array.isArray(patch.waves) ? { waves: patch.waves } : {}),
-    ...(Array.isArray(patch.rings) ? { rings: patch.rings } : {}),
-    ...(patch.corridorSpline && typeof patch.corridorSpline === 'object'
-      ? { corridorSpline: patch.corridorSpline }
-      : {}),
-    ...(Array.isArray(patch.segments) ? { segments: patch.segments } : {}),
-    ...(patch.bossArena && typeof patch.bossArena === 'object'
+    ...pickArr('bezierCurves'),
+    ...pickArr('waves'),
+    ...pickArr('rings'),
+    ...(isObj(patch.corridorSpline) ? { corridorSpline: patch.corridorSpline } : {}),
+    ...pickArr('segments'),
+    ...(isObj(patch.bossArena)
       ? {
           bossArena: {
             ...cur.bossArena,
             ...patch.bossArena,
-            ...(Number.isFinite(patch.bossArena.backdropCullS) &&
+            ...(isFin(patch.bossArena.backdropCullS) &&
             patch.bossArena.backdropCullS > 0 &&
             patch.bossArena.backdropCullZ === undefined
               ? { backdropCullZ: -patch.bossArena.backdropCullS }
@@ -444,7 +436,7 @@ export function patchLevel(levelId, patch, validator = null) {
           },
         }
       : {}),
-    ...(Array.isArray(patch.props) ? { scenery: { ...cur.scenery, props: patch.props } } : {}),
+    ...(isArr(patch.props) ? { scenery: { ...cur.scenery, props: patch.props } } : {}),
   };
   return registerLevel(merged, validator);
 }
@@ -501,7 +493,7 @@ export function resolveLevelFromHash(hash) {
     if (levelRegistry.has(id)) return { levelId: id, jumpToBoss };
   }
   for (const lvl of levelRegistry.values()) {
-    if (Array.isArray(lvl.hashes) && lvl.hashes.includes(h)) {
+    if (isArr(lvl.hashes) && lvl.hashes.includes(h)) {
       return { levelId: lvl.id, jumpToBoss };
     }
   }
@@ -514,7 +506,7 @@ export function resolveLevelFromHash(hash) {
  * @returns {string}
  */
 export const getBiomeForLevel = (levelId) =>
-  levelRegistry.get(levelId)?.biome ?? (levelId === 3 ? 'jungle' : levelId === 2 ? 'canyon' : 'ocean');
+  levelRegistry.get(levelId)?.biome ?? FALLBACK_BIOMES[levelId - 1] ?? 'ocean';
 
 /**
  * Returns the boss archetype (`'iron_bastion' | 'canyon_goliath' | 'mecha_boa'`) for `levelId`.
@@ -522,8 +514,7 @@ export const getBiomeForLevel = (levelId) =>
  * @returns {string}
  */
 export const getBossArchetype = (levelId) =>
-  levelRegistry.get(levelId)?.bossArchetype ??
-  (levelId === 3 ? 'mecha_boa' : levelId === 2 ? 'canyon_goliath' : 'iron_bastion');
+  levelRegistry.get(levelId)?.bossArchetype ?? FALLBACK_BOSSES[levelId - 1] ?? 'iron_bastion';
 
 /**
  * Returns the Phase 2 boss arena back-cull Z coordinate for `levelId`.
@@ -563,9 +554,9 @@ export const getCompiledBezierCurve = (levelId, curveId) =>
  * @returns {Promise<{ ok: boolean, level: Record<string, any> | null, errors: string[] }>}
  */
 export async function loadLevelFromUrl(url, fetchImpl = globalThis.fetch) {
-  if (typeof fetchImpl !== 'function') return { ok: false, level: null, errors: ['fetch_unavailable'] };
+  if (typeof fetchImpl !== 'function') return regErr('fetch_unavailable');
   const res = await fetchImpl(url, { cache: 'no-store' });
-  if (!res.ok) return { ok: false, level: null, errors: [`http_${res.status}`] };
+  if (!res.ok) return regErr(`http_${res.status}`);
   const raw = await res.json();
   const { validateLevelDefinition } = await loadLevelSchema();
   return registerLevel(raw, validateLevelDefinition);
@@ -588,7 +579,7 @@ export async function loadLevelsFromIndexUrl(
   if (!res.ok) return { loaded, errors: [`http_${res.status}`] };
   const idx = await res.json();
   const baseDir = indexUrl.slice(0, indexUrl.lastIndexOf('/') + 1);
-  for (const ent of Array.isArray(idx?.levels) ? idx.levels : []) {
+  for (const ent of arrOr(idx?.levels)) {
     if (ent.builtin && levelRegistry.has(ent.id)) continue;
     const lr = await loadLevelFromUrl(`${baseDir}${ent.file}`, fetchImpl);
     if (lr.ok && lr.level) loaded.push(lr.level.id);

@@ -313,14 +313,14 @@ Livraison finale clôturant l'Epic `#262` (`4/4` phases) :
 - **Guidage caméra adaptatif (`src/gameplay/cameraDirector.js`)** : ouverture FOV douce (`focal -2,0 mm`), léger recul/élévation (`camZ +1,4 m`, `camY +0,55 m`) + biais latéral amorti à l'approche d'une fourche, puis lissage du roll sur reconvergence C¹ (`reconvergeBlend`), strictement isolé sur `state.v2Rail && activePhase === 1` (**`0 ULP`** sur S1–S3).
 - **Indicateur HUD Deep Flight (`#hud-fork-guide`, `ADR-0003`)** : quantification `10 m`, `0` écriture DOM redondante (`domFast.js`), `contain: layout style`, zéro token hors `tokens.css`, responsive Desktop `1920×1080` & Mobile Touch `844×390` (`0` overflow / `0` chevauchement).
 
-| Indicateur `task audit:pacing` (S4)         | Direction |   Avant (`v1`)    |           Après Phase 4 (`v2` natif)           |       Verdict       |
-| :------------------------------------------ | :-------: | :---------------: | :--------------------------------------------: | :-----------------: |
-| **Routes / embranchements**                 |    `↑`    |  `1` (`0` fork)   |           **`4` routes (`2` forks)**           | **Progression (+)** |
-| **Courbure 3D (moy. / pic rad/m)**          |    `↑`    | `0,0000 / 0,0000` |             **`0,0011 / 0,04795`**             | **Progression (+)** |
-| **Densité événements / ennemis (/s)**       |    `↑`    |  `0,322 / 0,451`  |     **`0,667 / 0,758`** (`+107 % / +68 %`)     | **Progression (+)** |
-| **Temps mort max / tail idle (s)**          |    `↓`    |   `5,00 / 3,00`   |       **`3,934 / 3,616`** (`0 s > 4 s`)        | **Progression (+)** |
-| **Dérive spatiale Boost/Brake (`anchorS`)** |    `↓`    |     `2,866×`      | **`1,000×`** (`2 500,5 / 2 500,4 / 2 501,0 m`) | **Progression (+)** |
-| **Parité `IBR2` S1–S3 (`4/4` `.ibr2`)**     |    `↓`    |      `0 ULP`      |       **`0 ULP` + SHA-256 S1–S3 intact**       |   **Neutre (=)**    |
+| Indicateur `task audit:pacing` (S4)         | Direction |   Avant (`v1`)    |                                Après Phase 4 (`v2` natif)                                 |       Verdict       |
+| :------------------------------------------ | :-------: | :---------------: | :---------------------------------------------------------------------------------------: | :-----------------: |
+| **Routes / embranchements**                 |    `↑`    |  `1` (`0` fork)   |                                **`4` routes (`2` forks)**                                 | **Progression (+)** |
+| **Courbure 3D (moy. / pic rad/m)**          |    `↑`    | `0,0000 / 0,0000` |                                  **`0,0011 / 0,04795`**                                   | **Progression (+)** |
+| **Densité événements / ennemis (/s)**       |    `↑`    |  `0,322 / 0,451`  | **`0,667 / 0,485 (0,485–0,557)`** (`+107 %` évén., `+7,5 % à +23,5 %` enn./s selon route) | **Progression (+)** |
+| **Temps mort max / tail idle (s)**          |    `↓`    |   `5,00 / 3,00`   |                             **`3,934 / 3,616`** (`0 s > 4 s`)                             | **Progression (+)** |
+| **Dérive spatiale Boost/Brake (`anchorS`)** |    `↓`    |     `2,866×`      |                      **`1,000×`** (`2 500,5 / 2 500,4 / 2 501,0 m`)                       | **Progression (+)** |
+| **Parité `IBR2` S1–S3 (`4/4` `.ibr2`)**     |    `↓`    |      `0 ULP`      |                            **`0 ULP` + SHA-256 S1–S3 intact**                             |   **Neutre (=)**    |
 
 ![Phase 4 — Télégraphie Fork 1 : balises 3D Bishop, chevrons d'approche, FOV élargi et HUD Deep Flight visant High Ridge](/images/level-design/phase4-01-s4-fork1-telegraph-beacons.webp)
 _1. Télégraphie Fork 1 (`act2_island_fork`, `1920×1080` Vulkan) : portail gauche ambre `HIGH RIDGE (+1500)` en surbrillance + pylône central `u = 0` + `#hud-fork-guide` aligné sous la puce secteur._

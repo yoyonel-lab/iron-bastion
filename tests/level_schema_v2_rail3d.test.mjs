@@ -1769,6 +1769,22 @@ test('N1/N3/T1: strict branch ID regex, gate u=0 coverage, and teleport levelId 
   ];
   assert.equal(validateLevelDefinition(horizGates).ok, true);
 
+  // Binary fork contract: reject branch_split with 3 gates in both full schema and fast loader
+  const threeGates = makeSyntheticV2Level();
+  threeGates.segments[1].branches.mid_lane = { splineDelta: [], waves: [], rings: [] };
+  threeGates.segments[1].gates = [
+    { branchId: 'high_ridge', uRange: [-26, -8], label: 'LEFT' },
+    { branchId: 'mid_lane', uRange: [-8, 8], label: 'MID' },
+    { branchId: 'low_gorge', uRange: [8, 26], label: 'RIGHT' },
+  ];
+  const r3Schema = validateLevelDefinition(threeGates);
+  assert.equal(r3Schema.ok, false);
+  assert.ok(r3Schema.errors.includes('segments[1].gates'));
+  const r3Fast = registerLevel(threeGates);
+  assert.equal(r3Fast.ok, false);
+  assert.ok(r3Fast.errors.includes('segments[1].gates'));
+  resetBuiltinLevels();
+
   // T1: reject invalid teleport levelId (0, 100, 12345678), keep omitted levelId as null
   for (const badLid of [0, 100, 12345678]) {
     assert.equal(

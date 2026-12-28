@@ -455,3 +455,96 @@ test('Deep Flight HUD #hud-fork-guide, LEVEL_HUD_META[4], 10m quantization, zero
   hud.updateHud(1112, stats);
   assert.equal(elForkGuide.classList.contains('is-hidden'), true);
 });
+
+test('240 consecutive 120 Hz frames reuse cached distance/labels in updateForkGuideHud & v2ForkBeacons.update', () => {
+  const { makeEl } = createDomMock();
+  document.getElementById('bomb-pips').children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  document.getElementById('boss-barricade-pips').children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+
+  const lvl = makeCompiledS4Level();
+  const rail = createV2RailRuntime(lvl);
+  const state = {
+    level: 4,
+    phaseTimer: 10,
+    phase1Duration: 60,
+    simTime: 10,
+    shield: 100,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 3,
+    score: 0,
+    phaseInvulnTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    v2Rail: rail,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const hud = createHudController({
+    state,
+    boss: { root: { visible: false }, shieldGens: [] },
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    isProfilerOpen: () => false,
+  });
+
+  const elForkDist = document.getElementById('fork-dist');
+  const elForkLeft = document.getElementById('fork-left');
+  const elForkRight = document.getElementById('fork-right');
+  let distWrites = 0;
+  let distVal = '';
+  let leftWrites = 0;
+  let leftVal = '';
+  let rightWrites = 0;
+  let rightVal = '';
+  Object.defineProperty(elForkDist, 'textContent', {
+    get: () => distVal,
+    set: (v) => {
+      distWrites++;
+      distVal = v;
+    },
+  });
+  Object.defineProperty(elForkLeft, 'textContent', {
+    get: () => leftVal,
+    set: (v) => {
+      leftWrites++;
+      leftVal = v;
+    },
+  });
+  Object.defineProperty(elForkRight, 'textContent', {
+    get: () => rightVal,
+    set: (v) => {
+      rightWrites++;
+      rightVal = v;
+    },
+  });
+
+  const scene = new THREE.Scene();
+  const beacons = createV2ForkBeacons(scene);
+  const kin = makeTestKin();
+  const hist = new Float64Array(120);
+  hist[0] = 8.33;
+  const stats = { frameHistoryMs: hist, frameCount: 1, lastSimCpuMs: 0.1, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.2 };
+
+  rail.shipU = -10;
+  evaluateCorridorSpline(rail.spline, 541, rail.frame, null);
+  updateTelegraphState(rail, 541, null, true); // dist = 139 -> 140M bucket
+
+  for (let i = 0; i < 240; i++) {
+    // Drift gently within the same 10m bucket (139 -> 130.04m)
+    const s = 541 + i * 0.037;
+    rail.telegraphDistS = 680 - s;
+    beacons.update(state, kin, s, i / 120);
+    hud.updateHud(2000 + i * 8.33, stats);
+  }
+
+  assert.equal(distWrites, 1, '240 frames inside same 10m bucket must write fork distance exactly once');
+  assert.equal(leftWrites, 1, '240 frames on same fork must write left label exactly once');
+  assert.equal(rightWrites, 1, '240 frames on same fork must write right label exactly once');
+  assert.equal(beacons.getStats().updates, 240);
+  assert.equal(beacons.getStats().visible, true);
+
+  beacons.dispose();
+});

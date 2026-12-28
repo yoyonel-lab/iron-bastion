@@ -13,7 +13,7 @@ import { LEVEL_SCHEMA_VERSION_V2, validateLevelDefinition } from '../src/core/le
 import { FIXED_DT } from '../src/core/math.js';
 import { S4_STUDIO_LEVEL_URL, V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel } from '../src/core/v2DemoLevel.js';
 import { createAppController } from '../src/app/appController.js';
-import { ensureV2DemoLevelRegistered } from '../src/app/replayWiring.js';
+import { ensureV2DemoLevelRegistered, ensureV2ForkBeacons, launchReplayMode } from '../src/app/replayWiring.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { getLevel, registerLevel, resetBuiltinLevels } from '../src/gameplay/levelLoader.js';
 import { updateSceneryVisuals } from '../src/graphics/sceneVisualSystems.js';
@@ -269,4 +269,94 @@ test('S4 dynamic loading: fetch-first with offline fallback & async CMD.MISSION_
   assert.equal(raceCalls.length, 1, 'Rejected level load must not invoke sim.startMission');
 
   resetBuiltinLevels();
+});
+
+test('S4 single-flight registration, conditional ?replay=last S4 loading & beacon failure backoff/reset', async () => {
+  resetBuiltinLevels();
+  const s4 = readJson('sector_04.json');
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let resolveFetch;
+  const fetchGate = new Promise((r) => {
+    resolveFetch = () => r({ ok: true, json: async () => s4 });
+  });
+  globalThis.fetch = () => {
+    fetchCalls++;
+    return fetchGate;
+  };
+  try {
+    const p1 = ensureV2DemoLevelRegistered();
+    const p2 = ensureV2DemoLevelRegistered();
+    assert.equal(p1, p2, 'concurrent default calls must share one single-flight promise');
+    resolveFetch();
+    const [id1, id2] = await Promise.all([p1, p2]);
+    assert.equal(id1, V2_RAIL_DEMO_LEVEL_ID);
+    assert.equal(id2, V2_RAIL_DEMO_LEVEL_ID);
+    assert.equal(fetchCalls, 1, 'concurrent calls must perform exactly 1 fetch');
+
+    // ?replay=last with sector_id 1 must NOT register S4; sector_id 4 MUST register S4
+    for (const [sectorId, expectS4] of [
+      [1, false],
+      [4, true],
+    ]) {
+      resetBuiltinLevels();
+      let lastFetch = 0;
+      globalThis.fetch = async () => {
+        lastFetch++;
+        return { ok: true, json: async () => s4 };
+      };
+      const mockRec = {
+        readLastReplaySummary: async () => ({ sector_id: sectorId }),
+        replayLastRun: async () => ({ ok: true }),
+      };
+      const mockB = {
+        splash: { dismissImmediate() {}, revealStartMenu() {} },
+        refs: { ensureReplayRecorder: async () => mockRec, replayRecorder: mockRec, loop: { start() {} } },
+        exposeDebugApi: async () => {},
+        audio: { ensureAllScores: async () => {} },
+        mountReplayBar: async () => {},
+      };
+      await launchReplayMode(mockB, 'last', true);
+      assert.equal(Boolean(getLevel(4)), expectS4, `sector_id=${sectorId} S4 registered mismatch`);
+      assert.equal(lastFetch, expectS4 ? 1 : 0);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+    resetBuiltinLevels();
+  }
+
+  // Beacon transient import failure sets backoff timer, skips during backoff, recovers on mission restart reset
+  const fakeGroup = { visible: false };
+  const fakeScene = { add() {} };
+  const bBeacon = { refs: {}, gfx: { scene: fakeScene } };
+  let tries = 0;
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    await ensureV2ForkBeacons(bBeacon, async () => {
+      tries++;
+      throw new Error('transient');
+    });
+    assert.equal(tries, 1);
+    assert.equal(bBeacon.refs._v2FbF, 1);
+    assert.ok(bBeacon.refs._v2FbNextAt > Date.now());
+    // During active backoff window, returns null without retrying
+    const skipped = ensureV2ForkBeacons(bBeacon, async () => {
+      tries++;
+      return { createV2ForkBeacons: () => ({ group: fakeGroup }) };
+    });
+    assert.equal(skipped, null);
+    assert.equal(tries, 1);
+    // Simulate onMissionStart reset -> retries and succeeds immediately
+    bBeacon.refs._v2FbF = 0;
+    bBeacon.refs._v2FbNextAt = 0;
+    await ensureV2ForkBeacons(bBeacon, async () => {
+      tries++;
+      return { createV2ForkBeacons: () => ({ group: fakeGroup }) };
+    });
+    assert.equal(tries, 2);
+    assert.equal(bBeacon.refs.v2ForkBeacons?.group, fakeGroup);
+  } finally {
+    console.warn = origWarn;
+  }
 });

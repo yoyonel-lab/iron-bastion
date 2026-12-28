@@ -22,21 +22,17 @@ const SORT_SCRATCH_CAP = 120;
 const TELEMETRY_UPDATE_MS = 200;
 const MAX_BOMB_SLOTS = 3;
 const AIRFRAME_PART_IDS = 'core gdiff_l gdiff_r wing_inner_l wing_inner_r wing_tip_l wing_tip_r'.split(' ');
+const WPN_LABELS = ['WEAPONS HOLD', 'SINGLE', 'TWIN', 'HYPER LASER'];
+const BAR_CLASSES = ['hp', 'fuel', 'low'];
 const AF_CLASSES = 'af-intact af-worn af-crit af-lost'.split(' ');
 const AF_STATUS_CLASSES = 'af-ok af-warn af-crit'.split(' ');
 const SHIELD_CHIP_CLASSES = 'safe warn crit'.split(' ');
 const VAL_SEV_CLASSES = 'is-warn is-crit'.split(' ');
 const AIRFRAME_NOMINAL_STATUS = Object.freeze({ text: 'NOMINAL', sev: 'af-ok', nominal: true });
-const parseProfPairs = (s) => s.split(' ').map((p) => p.split(':'));
-const PROF_BASE_FIELDS = parseProfPairs(
-  'prof-res:res prof-draw:draw prof-mem:mem prof-vram:vram prof-arena:arena prof-fsm:fsm prof-cpu-sim:cpuSim prof-cpu-prep:cpuPrep prof-cpu-sub:cpuSub prof-gpu-scene:gpuScene prof-gpu-bloom:gpuBloom prof-gpu-grade:gpuGrade prof-w-refl:wRefl prof-w-pen:wPen'
-);
-const PROF_SH_FIELDS = parseProfPairs(
-  'prof-sh-frame:shFrame prof-sh-bake:shBake prof-sh-cfg:shCfg prof-sh-vram:shVram'
-);
-const PROF_AUD_FIELDS = parseProfPairs(
-  'prof-aud-state:audState prof-aud-lat:audLat prof-aud-voices:audVoices prof-aud-peak:audPeak'
-);
+const PROF_BASE =
+  'res draw mem vram arena fsm cpu-sim:cpuSim cpu-prep:cpuPrep cpu-sub:cpuSub gpu-scene:gpuScene gpu-bloom:gpuBloom gpu-grade:gpuGrade w-refl:wRefl w-pen:wPen';
+const PROF_SH = 'frame:shFrame bake:shBake cfg:shCfg vram:shVram';
+const PROF_AUD = 'state:audState lat:audLat voices:audVoices peak:audPeak';
 
 function classifyPartState(part) {
   if (part.detached) return 'af-lost';
@@ -91,15 +87,31 @@ function syncPipStrip(container, activeCount, totalCount) {
   }
 }
 
+const _forkPair = [null, null];
+const _fgKeys = [
+  ['lt', 'la', 'lr', 'lf', 'lb', 'll'],
+  ['rt', 'ra', 'rr', 'rf', 'rb', 'rl'],
+];
+
 function pickForkGates(gates) {
   let l = gates[0],
     r = l;
-  for (const g of gates) {
-    const m = g.uRange[0] + g.uRange[1];
+  for (let i = 1; i < gates.length; i++) {
+    const g = gates[i],
+      m = g.uRange[0] + g.uRange[1];
     if (m < l.uRange[0] + l.uRange[1]) l = g;
     if (m > r.uRange[0] + r.uRange[1]) r = g;
   }
-  return [l, r];
+  _forkPair[0] = l;
+  _forkPair[1] = r;
+  return _forkPair;
+}
+
+function findForkBranches(rail, sid) {
+  const segs = rail.segments;
+  if (!Array.isArray(segs)) return null;
+  for (let i = 0; i < segs.length; i++) if (segs[i].id === sid) return segs[i].branches;
+  return null;
 }
 
 function writeProfList(pairs, snap) {
@@ -184,6 +196,8 @@ export function createHudController({
     domCache[cacheKey] = nextCls;
     for (const c of group) el.classList.toggle(c, c === nextCls);
   }
+  const setSev = (el, k, v, lo) =>
+    swapClass(el, k, v <= lo ? 'is-crit' : v < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
 
   const [
     elShieldPct,
@@ -222,32 +236,41 @@ export function createHudController({
     elTelFps,
     elTelMs,
     elTelLow,
+    elBossP1,
+    elBossP2,
+    elBossP3,
   ] =
-    'shield-pct shield-bar shield-status shield-status-txt boost-pct boost-bar airframe-bar airframe-hud airframe-pct airframe-status weapon-tier bomb-pips drift-chip score-val sector-score-val sector-countdown mission-clock lock-hud lock-tag phase-tag sector-obj hud-fork-guide fork-left fork-dist fork-right boss-panel boss-eyebrow boss-label boss-pct boss-bar boss-clock boss-core-chip boss-barricade-pips tel-fps tel-ms tel-low'
+    'shield-pct shield-bar shield-status shield-status-txt boost-pct boost-bar airframe-bar airframe-hud airframe-pct airframe-status weapon-tier bomb-pips drift-chip score-val sector-score-val sector-countdown mission-clock lock-hud lock-tag phase-tag sector-obj hud-fork-guide fork-left fork-dist fork-right boss-panel boss-eyebrow boss-label boss-pct boss-bar boss-clock boss-core-chip boss-barricade-pips tel-fps tel-ms tel-low boss-p1 boss-p2 boss-p3'
       .split(' ')
       .map($);
-  const elBossPhaseChips = ['boss-p1', 'boss-p2', 'boss-p3'].map($);
-  const bindProf = (list) => list.map(([id, k]) => [$(id), k]);
-  const [profBaseEls, profShEls, profAudEls] = [PROF_BASE_FIELDS, PROF_SH_FIELDS, PROF_AUD_FIELDS].map(bindProf);
+  const elBossPhaseChips = [elBossP1, elBossP2, elBossP3];
+  const bindProf = (pfx, s) =>
+    s.split(' ').map((p) => {
+      const [id, k] = p.split(':');
+      return [$(`prof-${pfx}${id}`), k || id];
+    });
+  const profBaseEls = bindProf('', PROF_BASE);
+  const profShEls = bindProf('sh-', PROF_SH);
+  const profAudEls = bindProf('aud-', PROF_AUD);
   const elAirframeParts = Object.fromEntries(AIRFRAME_PART_IDS.map((id) => [id, $(`af-${id}`)]));
 
   function updateShieldVitals() {
     const sh = Math.round(state.shield);
     const st = classifyShieldStatus(sh, (state.phaseInvulnTimer || 0) > 0);
-    setIntPctText(elShieldPct, 'shPct', 'shPctInt', sh);
-    swapClass(elShieldPct, 'shValSev', sh <= 30 ? 'is-crit' : sh < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
-    setBarScale(elShieldBar, 'shW', sh / 100);
-    setClass(elShieldBar, 'shBarFuel', 'fuel', st.level === 'warn');
-    setClass(elShieldBar, 'shBarLow', 'low', st.level === 'crit');
-    setClass(elShieldBar, 'shBarPulse', 'is-pulsing', st.level === 'crit');
+    const lv = st.level;
+    setIntPctText(elShieldPct, 'sp', 'spI', sh);
+    setSev(elShieldPct, 'sVs', sh, 30);
+    setBarScale(elShieldBar, 'sw', sh / 100);
+    swapClass(elShieldBar, 'sBc', lv === 'crit' ? 'low' : lv === 'warn' ? 'fuel' : '', BAR_CLASSES);
+    setClass(elShieldBar, 'sBp', 'is-pulsing', lv === 'crit');
     if (elShieldStatus) {
-      setClass(elShieldStatus, 'shStHide', 'is-hidden', !st.visible);
+      setClass(elShieldStatus, 'sSh', 'is-hidden', !st.visible);
       if (st.visible) {
-        swapClass(elShieldStatus, 'shChip', st.level, SHIELD_CHIP_CLASSES);
-        setText(elShieldStatusTxt, 'shChipTxt', st.label);
+        swapClass(elShieldStatus, 'sSc', lv, SHIELD_CHIP_CLASSES);
+        setText(elShieldStatusTxt, 'sSt', st.label);
       }
     }
-    return st.level === 'crit';
+    return lv === 'crit';
   }
 
   function updateAirframeHud(shieldPulsing) {
@@ -255,39 +278,39 @@ export function createHudController({
     if (!ds) return;
     const { parts, perf } = ds;
     for (const id of AIRFRAME_PART_IDS)
-      if (parts[id]) swapClass(elAirframeParts[id], `af_${id}`, classifyPartState(parts[id]), AF_CLASSES);
+      if (parts[id]) swapClass(elAirframeParts[id], id, classifyPartState(parts[id]), AF_CLASSES);
     const pct = perf.integrityPct;
-    setIntPctText(elAirframePct, 'afPct', 'afPctInt', pct);
-    swapClass(elAirframePct, 'afValSev', pct <= 40 ? 'is-crit' : pct < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
-    setBarScale(elAirframeBar, 'afW', pct / 100);
-    setClass(elAirframeBar, 'afBarHp', 'hp', pct >= 70);
-    setClass(elAirframeBar, 'afBarFuel', 'fuel', pct > 40 && pct < 70);
-    setClass(elAirframeBar, 'afBarLow', 'low', pct <= 40);
-    setClass(elAirframeBar, 'afBarPulse', 'is-pulsing', pct <= 40 && !shieldPulsing);
-    setClass(elAirframeHud, 'afHudHide', 'is-hidden', perf.detachedCount === 0 && pct >= 100);
+    setIntPctText(elAirframePct, 'ap', 'apI', pct);
+    setSev(elAirframePct, 'aVs', pct, 40);
+    setBarScale(elAirframeBar, 'aw', pct / 100);
+    swapClass(elAirframeBar, 'aBc', pct >= 70 ? 'hp' : pct <= 40 ? 'low' : 'fuel', BAR_CLASSES);
+    setClass(elAirframeBar, 'aBp', 'is-pulsing', pct <= 40 && !shieldPulsing);
+    setClass(elAirframeHud, 'aHh', 'is-hidden', perf.detachedCount === 0 && pct >= 100);
     if (elAirframeStatus) {
       const st = formatAirframeStatus(perf, parts);
-      setText(elAirframeStatus, 'afSt', st.text);
-      swapClass(elAirframeStatus, 'afSev', st.sev, AF_STATUS_CLASSES);
-      setClass(elAirframeStatus, 'afStHide', 'is-hidden', st.nominal);
+      setText(elAirframeStatus, 'aSt', st.text);
+      swapClass(elAirframeStatus, 'aSv', st.sev, AF_STATUS_CLASSES);
+      setClass(elAirframeStatus, 'aSh', 'is-hidden', st.nominal);
     }
-    const driftLabel = formatDriftChip(perf.driftX);
-    setClass(elDriftChip, 'driftHide', 'is-hidden', !driftLabel);
-    if (driftLabel) setText(elDriftChip, 'driftTxt', driftLabel);
+    const dl = formatDriftChip(perf.driftX);
+    setClass(elDriftChip, 'dH', 'is-hidden', !dl);
+    if (dl) setText(elDriftChip, 'dT', dl);
   }
 
+  const isVis = (b) => b?.root?.visible;
   const resolveActiveBoss = () => {
-    if (boaBoss?.root?.visible) return boaBoss;
-    if (canyonBoss?.root?.visible) return canyonBoss;
-    if (boss?.root?.visible) return boss;
-    return state.level === 3 && boaBoss ? boaBoss : state.level === 2 && canyonBoss ? canyonBoss : boss;
+    if (isVis(boaBoss)) return boaBoss;
+    if (isVis(canyonBoss)) return canyonBoss;
+    if (isVis(boss)) return boss;
+    if (state.level === 3 && boaBoss) return boaBoss;
+    return state.level === 2 && canyonBoss ? canyonBoss : boss;
   };
 
   function updateLockHud() {
     const tgt = state.lockedTarget;
     if (!tgt?.alive || (tgt.genId || 0) !== state.lockedTargetGen || !getStateCaps(state.fsm.current).canLock) {
-      if (domCache.lockActive) {
-        domCache.lockActive = false;
+      if (domCache.lk) {
+        domCache.lk = false;
         elLockHud?.classList.remove('active');
       }
       return;
@@ -305,24 +328,39 @@ export function createHudController({
     _lockPos.project(camera);
     const lx = Math.round((_lockPos.x * 0.5 + 0.5) * window.innerWidth);
     const ly = Math.round((-_lockPos.y * 0.5 + 0.5) * window.innerHeight);
-    setStyle(elLockHud, 'transform', 'lockTf', `translate3d(${lx}px, ${ly}px, 0)`);
-    setText(elLockTag, 'lockTag', tag);
-    if (!domCache.lockActive) {
-      domCache.lockActive = true;
+    setStyle(elLockHud, 'transform', 'lTf', `translate3d(${lx}px, ${ly}px, 0)`);
+    setText(elLockTag, 'lTg', tag);
+    if (!domCache.lk) {
+      domCache.lk = true;
       elLockHud?.classList.add('active');
     }
   }
 
   function updateBossPhaseChips(meta, phaseIdx) {
     const key = `${state.level}:${phaseIdx}`;
-    if (domCache.bossPhaseKey === key) return;
-    domCache.bossPhaseKey = key;
+    if (domCache.bpK === key) return;
+    domCache.bpK = key;
     elBossPhaseChips.forEach((chip, i) => {
       if (!chip) return;
-      setText(chip, `bpTxt_${i}`, meta.phases[i] || `P${i + 1}`);
-      setClass(chip, `bpOn_${i}`, 'on', i + 1 === phaseIdx);
-      setClass(chip, `bpDone_${i}`, 'done', i + 1 < phaseIdx);
+      setText(chip, `bT${i}`, meta.phases[i] || `P${i + 1}`);
+      setClass(chip, `bO${i}`, 'on', i + 1 === phaseIdx);
+      setClass(chip, `bD${i}`, 'done', i + 1 < phaseIdx);
     });
+  }
+
+  function syncForkLane(el, k, g, cMap, brs, aimed) {
+    if (!el || !g) return;
+    const bid = g.branchId;
+    const m = cMap?.get?.(bid) || (brs && Object.hasOwn(brs, bid) ? brs[bid] : null);
+    const rew = (m?.rewardBonus || 0) > 0;
+    if (domCache[k[4]] !== bid || domCache[k[5]] !== g.label) {
+      domCache[k[4]] = bid;
+      domCache[k[5]] = g.label;
+      setText(el, k[0], formatForkLaneLabel(g));
+    }
+    setClass(el, k[1], 'is-aimed', bid === aimed);
+    setClass(el, k[2], 'is-reward', rew);
+    setClass(el, k[3], 'is-fast', !rew && (m?.speedMul || 1) > 1.05);
   }
 
   function updateForkGuideHud() {
@@ -331,25 +369,24 @@ export function createHudController({
     const show = Boolean(gates?.length);
     setClass(elForkGuide, 'fgH', 'is-hidden', !show);
     if (!show) return;
-    const [l, r] = pickForkGates(gates);
-    setText(elForkDist, 'fgD', `${Math.max(10, Math.ceil((rail.telegraphDistS || 0) / 10) * 10)}M`);
+    const pair = pickForkGates(gates);
+    const distM = Math.max(10, Math.ceil((rail.telegraphDistS || 0) / 10) * 10);
+    if (domCache.fgDistM !== distM) {
+      domCache.fgDistM = distM;
+      setText(elForkDist, 'fgD', `${distM}M`);
+    }
     const sid = rail.telegraphSegmentId;
-    const brs = rail.segments?.find?.((s) => s.id === sid)?.branches;
+    const brs = findForkBranches(rail, sid);
     const cMap = rail.compiledBranches?.get?.(sid);
     const aimed = rail.telegraphAimedBranchId || '';
-    for (const [el, pfx, g] of [
-      [elForkLeft, 'fgL', l],
-      [elForkRight, 'fgR', r],
-    ]) {
-      if (!el || !g) continue;
-      const m = cMap?.get?.(g.branchId) || (brs && Object.hasOwn(brs, g.branchId) ? brs[g.branchId] : null);
-      const rew = (m?.rewardBonus || 0) > 0;
-      setText(el, `${pfx}T`, formatForkLaneLabel(g));
-      setClass(el, `${pfx}A`, 'is-aimed', g.branchId === aimed);
-      setClass(el, `${pfx}R`, 'is-reward', rew);
-      setClass(el, `${pfx}F`, 'is-fast', !rew && (m?.speedMul || 1) > 1.05);
-    }
+    syncForkLane(elForkLeft, _fgKeys[0], pair[0], cMap, brs, aimed);
+    syncForkLane(elForkRight, _fgKeys[1], pair[1], cMap, brs, aimed);
   }
+
+  const syncBossHead = (meta, clk) => (
+    setText(elBossEyebrow, 'be', meta.bossEyebrow),
+    setText(elBossClock, 'bc', clk)
+  );
 
   function updateCorridorBossHud(meta, isCritical, clockStr) {
     const rail = state.v2Rail;
@@ -368,20 +405,19 @@ export function createHudController({
         : rail?.activeBranchId
           ? formatV2ActTag('ACTIVE ROUTE', rail)
           : meta.objectiveP1;
-    setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
-    setText(elSectorObj, 'sectObj', objTxt);
-    setText(elBossLabel, 'bossLbl', `${approaching ? 'INCOMING' : 'APPROACHING'} ${meta.bossName}`);
+    setText(elPhaseTag, 'pt', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
+    setText(elSectorObj, 'so', objTxt);
+    setText(elBossLabel, 'bl', `${approaching ? 'INCOMING' : 'APPROACHING'} ${meta.bossName}`);
     setBarScale(
       elBossBar,
-      'bossW',
+      'bw',
       approaching ? 1 : Math.round((state.phaseTimer / state.phase1Duration) * 100) / 100
     );
-    setClass(elBossPanel, 'bossHide', 'is-hidden', !approaching);
-    setClass(elBossCoreChip, 'bossCoreHide', 'is-hidden', true);
+    setClass(elBossPanel, 'bh', 'is-hidden', !approaching);
+    setClass(elBossCoreChip, 'bch', 'is-hidden', true);
     if (approaching) {
-      setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
-      setText(elBossClock, 'bossClk', clockStr);
-      setText(elBossPct, 'bossPct', 'ALERT');
+      syncBossHead(meta, clockStr);
+      setText(elBossPct, 'bp', 'ALERT');
       updateBossPhaseChips(meta, 1);
     }
     return {
@@ -394,20 +430,20 @@ export function createHudController({
   }
 
   function updateBossHud(clockStr, shieldPulsing, isCritical) {
-    const fallbackIdx = boaBoss?.root?.visible ? 3 : canyonBoss?.root?.visible ? 2 : 1;
+    const fallbackIdx = isVis(boaBoss) ? 3 : isVis(canyonBoss) ? 2 : 1;
+    const fb = String(state.level).padStart(2, '0');
     const meta =
       LEVEL_HUD_META[state.level] ||
       Object.assign({}, LEVEL_HUD_META[fallbackIdx], {
-        sectorCode: `SECTOR ${String(state.level).padStart(2, '0')}`,
+        sectorCode: `SECTOR ${fb}`,
         sectorName: 'CUSTOM SECTOR',
         p1Tag: `S${state.level} // CORRIDOR`,
         p2Tag: `S${state.level} // BOSS`,
       });
     if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical, clockStr);
-    setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
-    setText(elBossClock, 'bossClk', clockStr);
-    setText(elPhaseTag, 'phaseTag', meta.p2Tag);
-    setClass(elBossPanel, 'bossHide', 'is-hidden', false);
+    syncBossHead(meta, clockStr);
+    setText(elPhaseTag, 'pt', meta.p2Tag);
+    setClass(elBossPanel, 'bh', 'is-hidden', false);
     const activeBoss = resolveActiveBoss();
     const genInfo = sumAliveGenHp(activeBoss.shieldGens);
     updateBossPhaseChips(meta, resolveBossPhaseIndex(activeBoss));
@@ -415,19 +451,19 @@ export function createHudController({
     const barricadeAlive = isCoreExposed || activeBoss.subPhase === 'SINKING' ? 0 : genInfo.aliveCount;
     const barricadeTotal = Math.min(4, Math.max(3, genInfo.total));
     const barricadeKey = `${barricadeAlive}:${barricadeTotal}`;
-    if (domCache.bossBarricadeKey !== barricadeKey) {
-      domCache.bossBarricadeKey = barricadeKey;
+    if (domCache.bbK !== barricadeKey) {
+      domCache.bbK = barricadeKey;
       syncPipStrip(elBossBarricadePips, barricadeAlive, barricadeTotal);
     }
     const unifiedPct =
       activeBoss.subPhase === 'A'
         ? 50 + genInfo.pct * 0.5
         : (activeBoss.coreMaxHp > 0 ? Math.max(0, activeBoss.coreHp / activeBoss.coreMaxHp) : 0) * 50;
-    setText(elBossLabel, 'bossLbl', meta.bossFullTitle);
-    setText(elBossPct, 'bossPct', `${Math.ceil(unifiedPct)}%`);
-    setBarScale(elBossBar, 'bossW', unifiedPct / 100);
-    setClass(elBossCoreChip, 'bossCoreHide', 'is-hidden', !isCoreExposed);
-    setClass(elBossCoreChip, 'bossCorePulse', 'is-pulsing', isCoreExposed && !shieldPulsing);
+    setText(elBossLabel, 'bl', meta.bossFullTitle);
+    setText(elBossPct, 'bp', `${Math.ceil(unifiedPct)}%`);
+    setBarScale(elBossBar, 'bw', unifiedPct / 100);
+    setClass(elBossCoreChip, 'bch', 'is-hidden', !isCoreExposed);
+    setClass(elBossCoreChip, 'bcp', 'is-pulsing', isCoreExposed && !shieldPulsing);
     return { sectorTagKey: meta.p2Tag, isBossUi: true, isBossCombat: true, isCoreExposed, activeBoss };
   }
 
@@ -447,9 +483,9 @@ export function createHudController({
     Object.assign(loopStats, { lastAvgDtMs: avgDt, lastLow1Fps: low1, lastMaxDtMs: slice[n - 1] || avgDt });
     const profOpen = isProfilerOpen();
     if (settings.showFps !== false || profOpen) {
-      setText(elTelFps, 'telFps', `${fps} FPS`);
-      setText(elTelMs, 'telMs', `${avgDt.toFixed(1)} ms`);
-      setText(elTelLow, 'telLow', `1% ${low1}`);
+      setText(elTelFps, 'tF', `${fps} FPS`);
+      setText(elTelMs, 'tM', `${avgDt.toFixed(1)} ms`);
+      setText(elTelLow, 'tL', `1% ${low1}`);
     }
     if (profOpen) {
       const snap = profilerProvider?.read?.(nowMs, loopStats);
@@ -465,13 +501,12 @@ export function createHudController({
   }
 
   function syncClockAndScore() {
-    const clockSec = Math.max(0, Math.floor(Number.isFinite(state.simTime) ? state.simTime : 0));
-    if (domCache.clockSec !== clockSec)
-      setText(elMissionClock, 'mClock', (domCache.clockStr = formatMissionClock((domCache.clockSec = clockSec))));
-    const scoreInt = state.score | 0;
-    if (domCache.scoreInt !== scoreInt)
-      (setText(elScoreVal, 'score', (domCache.scoreStr = String(state.score).padStart(6, '0'))),
-        (domCache.scoreInt = scoreInt));
+    const sec = Math.max(0, Math.floor(Number.isFinite(state.simTime) ? state.simTime : 0));
+    if (domCache.cS !== sec)
+      setText(elMissionClock, 'mC', (domCache.cStr = formatMissionClock((domCache.cS = sec))));
+    const sc = state.score | 0;
+    if (domCache.sI !== sc)
+      (setText(elScoreVal, 'sc', (domCache.sStr = String(state.score).padStart(6, '0'))), (domCache.sI = sc));
   }
 
   function updateHud(nowMs, loopStats) {
@@ -484,24 +519,18 @@ export function createHudController({
     setText(
       elWeaponTier,
       'wpn',
-      !caps.canFire
-        ? 'WEAPONS HOLD'
-        : state.weaponTier === 1
-          ? 'SINGLE'
-          : state.weaponTier === 2
-            ? 'TWIN'
-            : 'HYPER LASER'
+      WPN_LABELS[caps.canFire ? (state.weaponTier === 1 ? 1 : state.weaponTier === 2 ? 2 : 3) : 0]
     );
-    setStyle(elWeaponTier, 'opacity', 'wpnOp', !caps.canFire ? '0.55' : '1');
-    if (domCache.bombs !== state.bombs)
-      syncPipStrip(elBombPips, Math.max(0, (domCache.bombs = state.bombs) | 0), MAX_BOMB_SLOTS);
+    setStyle(elWeaponTier, 'opacity', 'wO', caps.canFire ? '1' : '0.55');
+    if (domCache.bm !== state.bombs)
+      syncPipStrip(elBombPips, Math.max(0, (domCache.bm = state.bombs) | 0), MAX_BOMB_SLOTS);
     syncClockAndScore();
     const inTransition = fsmCur === GAME_STATE.STAGE_WARP;
     if (inTransition) {
-      setText(elSectorScoreVal, 'sectScore', domCache.scoreStr || '000000');
+      setText(elSectorScoreVal, 'sSc', domCache.sStr || '000000');
       setText(
         elSectorCountdown,
-        'sectCd',
+        'sCd',
         formatTransitionCountdown(Math.max(0, (state.transition?.dur || 1.8) - (state.transition?.t || 0)))
       );
     }
@@ -514,7 +543,7 @@ export function createHudController({
       !caps.ended &&
       !inTransition &&
       isCriticalVitals(Math.round(state.shield), state.shipDamage?.perf?.integrityPct ?? 100);
-    const bossCtx = updateBossHud(domCache.clockStr || '00:00', shieldPulsing, isCritical);
+    const bossCtx = updateBossHud(domCache.cStr || '00:00', shieldPulsing, isCritical);
     if (nowMs < prevHudMs) prevHudMs = Math.max(0, nowMs - 16.6667);
     const visualDt = caps.simFrozen ? 0 : Math.min(0.06, Math.max(0, (nowMs - prevHudMs) / 1000));
     prevHudMs = nowMs;

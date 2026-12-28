@@ -136,12 +136,38 @@ function computeSplineCurvature(spline) {
   };
 }
 
-function resolveV2SegmentPayload(seg) {
+function resolveDefaultBranchKey(seg) {
+  const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
+  if (!branches) return '';
+  const defId = seg.defaultBranchId;
+  if (defId && Object.hasOwn(branches, defId)) return defId;
+  return Object.keys(branches)[0] || '';
+}
+
+function enumerateV2Routes(levelDef) {
+  let combos = [[]];
+  for (const seg of levelDef.segments || []) {
+    if (seg.kind !== 'branch_split') continue;
+    const keys = Object.keys(seg.branches || {});
+    if (!keys.length) continue;
+    const next = [];
+    for (const prev of combos) {
+      for (const bId of keys) next.push([...prev, [seg.id, bId]]);
+    }
+    combos = next;
+  }
+  return combos.map((pairs) => ({
+    id: pairs.map(([, bId]) => bId).join('->') || 'trunk',
+    branchIds: pairs.map(([, bId]) => bId),
+    choices: new Map(pairs),
+  }));
+}
+
+function resolveV2SegmentPayload(seg, routeChoices = null) {
   if (seg.kind !== 'branch_split') return { waves: seg.waves || [], rings: seg.rings || [], speedMul: 1.0 };
   const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
-  const keys = branches ? Object.keys(branches) : [];
-  const defId = seg.defaultBranchId;
-  const branchId = defId && branches && Object.hasOwn(branches, defId) ? defId : keys[0] || '';
+  const picked = routeChoices?.get?.(seg.id);
+  const branchId = picked && branches && Object.hasOwn(branches, picked) ? picked : resolveDefaultBranchKey(seg);
   const br = branches && Object.hasOwn(branches, branchId) ? branches[branchId] : {};
   return {
     waves: br.waves || [],
@@ -163,8 +189,10 @@ function emitDueV2Events(segPayload, st, firedWaves, firedRings, events) {
   const s = st.worldScrollZ;
   const t = st.phaseTimer;
   for (let wi = 0; wi < segPayload.waves.length; wi++) {
-    if (firedWaves.has(wi) || !isV2WaveReady(segPayload.waves[wi], s, st.segTimer)) continue;
+    const wave = segPayload.waves[wi];
+    if (firedWaves.has(wi) || !isV2WaveReady(wave, s, st.segTimer)) continue;
     firedWaves.add(wi);
+    st.enemiesTriggered += Array.isArray(wave?.enemies) ? wave.enemies.length : 0;
     events.push({ type: 'wave', index: st.waveCursor++, timeSec: round(t, 3), scrollZ: round(s, 2) });
   }
   for (let ri = 0; ri < segPayload.rings.length; ri++) {
@@ -174,7 +202,7 @@ function emitDueV2Events(segPayload, st, firedWaves, firedRings, events) {
   }
 }
 
-function simulateV2Profile(levelDef, profile, spline) {
+function simulateV2Profile(levelDef, profile, spline, routeChoices = null) {
   const dt = PACING_SIM_CONSTS.fixedDt;
   const segs = Array.isArray(levelDef.segments) ? levelDef.segments : [];
   const rawAnchor = levelDef.bossArena?.anchorS;
@@ -189,6 +217,7 @@ function simulateV2Profile(levelDef, profile, spline) {
     boost: 100,
     waveCursor: 0,
     ringCursor: 0,
+    enemiesTriggered: 0,
   };
   let segIdx = 0;
   let firedWaves = new Set();
@@ -206,7 +235,7 @@ function simulateV2Profile(levelDef, profile, spline) {
       firedRings = new Set();
     }
     const segPayload = segs[segIdx]
-      ? resolveV2SegmentPayload(segs[segIdx])
+      ? resolveV2SegmentPayload(segs[segIdx], routeChoices)
       : { waves: [], rings: [], speedMul: 1 };
     const mul = frame.speedMul * segPayload.speedMul;
     stepThrust(profile, st, dt, mul);
@@ -223,9 +252,35 @@ function simulateV2Profile(levelDef, profile, spline) {
     corridorWraps: 1,
     wavesTriggered: st.waveCursor,
     ringsTriggered: st.ringCursor,
+    enemiesTriggered: st.enemiesTriggered,
     waterfallTriggerSec: null,
     waterfallDropDurationSec: null,
     events,
+  };
+}
+
+function computeV2RouteStats(levelDef, spline) {
+  const routes = enumerateV2Routes(levelDef).map((route) => {
+    const sim = simulateV2Profile(levelDef, 'cruise', spline, route.choices);
+    const invSec = 1 / Math.max(sim.activeSec, 1e-6);
+    return {
+      id: route.id,
+      branchIds: route.branchIds,
+      activeSec: sim.activeSec,
+      waves: sim.wavesTriggered,
+      rings: sim.ringsTriggered,
+      enemies: sim.enemiesTriggered,
+      eventsPerSec: round(sim.events.length * invSec, 3),
+      enemiesPerSec: round(sim.enemiesTriggered * invSec, 3),
+    };
+  });
+  const vals = routes.map((r) => r.enemiesPerSec);
+  return {
+    routes,
+    enemiesPerSecRange: {
+      min: vals.length ? Math.min(...vals) : 0,
+      max: vals.length ? Math.max(...vals) : 0,
+    },
   };
 }
 
@@ -401,6 +456,10 @@ export function analyzeLevelPacing(levelDef) {
   const diversity = computeDiversityStats(levelDef, spline);
   const gaps = computeGapStats(cruise.events, cruise.activeSec);
   const eventCount = cruise.events.length;
+  const v2Routes = spline ? computeV2RouteStats(levelDef, spline) : null;
+  const enemiesPerSec = spline
+    ? round(cruise.enemiesTriggered / Math.max(cruise.activeSec, 1e-6), 3)
+    : round(diversity.totalEnemies / Math.max(cruise.activeSec, 1e-6), 3);
 
   return {
     id: levelDef.id,
@@ -414,7 +473,8 @@ export function analyzeLevelPacing(levelDef) {
     rings: cruise.ringsTriggered,
     eventCount,
     eventsPerSec: round(eventCount / Math.max(cruise.activeSec, 1e-6), 3),
-    enemiesPerSec: round(diversity.totalEnemies / Math.max(cruise.activeSec, 1e-6), 3),
+    enemiesPerSec,
+    ...(v2Routes ? { routes: v2Routes.routes, enemiesPerSecRange: v2Routes.enemiesPerSecRange } : {}),
     gaps,
     scrollDecoupling: {
       cruiseScrollZ_m: cruise.scrollZ_m,
@@ -488,8 +548,11 @@ function formatMarkdownTable(report) {
   for (const s of report.sectors) {
     const sd = s.scrollDecoupling;
     const d = s.diversity;
+    const eCell = s.enemiesPerSecRange
+      ? `${s.enemiesPerSec} (${s.enemiesPerSecRange.min}–${s.enemiesPerSecRange.max})`
+      : `${s.enemiesPerSec}`;
     lines.push(
-      `| S${s.id} (${s.biome}) | v${s.schemaVersion} | ${s.activeSec} | ${s.eventsPerSec} | ${s.enemiesPerSec} | ${s.gaps.maxSec} / ${s.gaps.tailIdleSec} | ${sd.brakeScrollZ_m} / ${sd.cruiseScrollZ_m} / ${sd.boostScrollZ_m} | ${sd.boostVsBrakeRatio}× | ${sd.cruiseWraps}× | ${d.distinctPatterns} (${d.patternEntropyBits}) | ${(d.bezierRatio * 100).toFixed(1)}% | ${d.branchCount} |`
+      `| S${s.id} (${s.biome}) | v${s.schemaVersion} | ${s.activeSec} | ${s.eventsPerSec} | ${eCell} | ${s.gaps.maxSec} / ${s.gaps.tailIdleSec} | ${sd.brakeScrollZ_m} / ${sd.cruiseScrollZ_m} / ${sd.boostScrollZ_m} | ${sd.boostVsBrakeRatio}× | ${sd.cruiseWraps}× | ${d.distinctPatterns} (${d.patternEntropyBits}) | ${(d.bezierRatio * 100).toFixed(1)}% | ${d.branchCount} |`
     );
   }
   const s3 = report.sectors.find((s) => s.scrollDecoupling.waterfallTriggerSec.cruise !== null);
@@ -506,6 +569,12 @@ function formatMarkdownTable(report) {
       lines.push(
         `S${s.id} v2 Rail Geometry: curvature mean=${d.curvatureRadPerM} rad/m | peak=${d.peakCurvatureRadPerM} rad/m | forks=${d.forkCount || 0} | routes=${d.branchCount}`
       );
+      if (Array.isArray(s.routes) && s.routes.length) {
+        const rStr = s.routes
+          .map((r) => `${r.id}: ${r.enemies} enemies / ${r.activeSec}s = ${r.enemiesPerSec}/s`)
+          .join(' | ');
+        lines.push(`S${s.id} v2 Routes: ${rStr}`);
+      }
     }
   }
   return lines.join('\n');

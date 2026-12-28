@@ -100,29 +100,42 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
   if (!started) b.splash.revealStartMenu();
 }
 
+/** @type {Promise<number> | null} */
+let _v2RegP = null;
+
 /**
  * Lazily ensures Sector 04 (`schemaVersion: 2`) is registered, preferring
  * `assets/studio/levels/sector_04.json` over HTTP and falling back to `buildV2RailDemoLevel()`
  * when offline or running headless without `fetch`.
+ * Single-flight when called with default arguments; clears on settlement/rejection.
  *
  * @param {{ fetchImpl?: typeof fetch, loaderMod?: any }} [opts] Optional DI overrides for tests.
  * @returns {Promise<number>} Registered Sector 04 level ID (`4`).
  */
-export async function ensureV2DemoLevelRegistered({ fetchImpl = globalThis.fetch, loaderMod = null } = {}) {
-  const [{ S4_STUDIO_LEVEL_URL, V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel }, loader] = await Promise.all([
-    import('../core/v2DemoLevel.js'),
-    loaderMod || import('../gameplay/levelLoader.js'),
-  ]);
-  if (loader.getLevel(V2_RAIL_DEMO_LEVEL_ID)) return V2_RAIL_DEMO_LEVEL_ID;
-  if (typeof fetchImpl === 'function') {
-    try {
-      if ((await loader.loadLevelFromUrl(S4_STUDIO_LEVEL_URL, fetchImpl))?.ok) return V2_RAIL_DEMO_LEVEL_ID;
-    } catch {
-      /* offline fallback */
+export function ensureV2DemoLevelRegistered({ fetchImpl = globalThis.fetch, loaderMod = null } = {}) {
+  const shared = fetchImpl === globalThis.fetch && !loaderMod;
+  if (shared && _v2RegP) return _v2RegP;
+  const work = (async () => {
+    const [{ S4_STUDIO_LEVEL_URL, V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel }, loader] = await Promise.all([
+      import('../core/v2DemoLevel.js'),
+      loaderMod || import('../gameplay/levelLoader.js'),
+    ]);
+    if (loader.getLevel(V2_RAIL_DEMO_LEVEL_ID)) return V2_RAIL_DEMO_LEVEL_ID;
+    if (typeof fetchImpl === 'function') {
+      try {
+        if ((await loader.loadLevelFromUrl(S4_STUDIO_LEVEL_URL, fetchImpl))?.ok) return V2_RAIL_DEMO_LEVEL_ID;
+      } catch {
+        /* offline fallback */
+      }
     }
-  }
-  loader.registerLevel(buildV2RailDemoLevel(), (await import('../core/levelSchema.js')).validateLevelDefinition);
-  return V2_RAIL_DEMO_LEVEL_ID;
+    loader.registerLevel(buildV2RailDemoLevel(), (await import('../core/levelSchema.js')).validateLevelDefinition);
+    return V2_RAIL_DEMO_LEVEL_ID;
+  })();
+  if (!shared) return work;
+  _v2RegP = work.finally(() => {
+    _v2RegP = null;
+  });
+  return _v2RegP;
 }
 
 /**
@@ -160,7 +173,8 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
   }
   if (replayUrl === 'last') {
     const run = async () => {
-      await ensureV2DemoLevelRegistered();
+      const sum = await rec?.readLastReplaySummary?.().catch(() => null);
+      if (sum?.sector_id === 4) await ensureV2DemoLevelRegistered();
       return rec?.replayLastRun?.({ fixedVisualStep: false });
     };
     return launchIbr2Bootstrap(
@@ -182,16 +196,23 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
   if (!captureMode) b.refs.loop.start();
 }
 
-function ensureV2ForkBeacons(b) {
+/**
+ * Lazily imports and attaches `v2ForkBeacons` onto `b.gfx.scene` with bounded exponential backoff.
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {(() => Promise<any>) | null} [loadMod=null] Optional loader override for tests.
+ * @returns {Promise<any> | null} In-flight import promise or `null` when cached/backing off.
+ */
+export function ensureV2ForkBeacons(b, loadMod = null) {
   const r = b.refs;
-  if (r.v2ForkBeacons || r._v2FbP || (r._v2FbF || 0) >= 2) return;
-  r._v2FbP = import('../graphics/v2ForkBeacons.js')
+  if (r.v2ForkBeacons || r._v2FbP || (r._v2FbNextAt && Date.now() < r._v2FbNextAt)) return null;
+  return (r._v2FbP = (loadMod ? loadMod() : import('../graphics/v2ForkBeacons.js'))
     .then(({ createV2ForkBeacons }) => (r.v2ForkBeacons ??= createV2ForkBeacons(b.gfx?.scene)))
     .catch((e) => {
       r._v2FbF = (r._v2FbF || 0) + 1;
+      r._v2FbNextAt = Date.now() + Math.min(3e4, 1e3 * 2 ** r._v2FbF);
       r._v2FbP = null;
       console.warn('v2ForkBeacons:', e);
-    });
+    }));
 }
 
 /**
@@ -299,10 +320,11 @@ export function checkpointActiveRun(b, { keepalive = false, schedule = false, as
  */
 export function buildReplaysModal(b, replayMenuActions, createModal = createLazyReplaysModal) {
   const { audio, replayCloud, commandBus, settings, refs } = b;
+  const rec = () => refs.replayRecorder;
   const modal = createModal({
     sound: audio,
     listReplays: (/** @type {any} */ o) => replayCloud.listMyReplays(o),
-    getLocalReplay: () => refs.replayRecorder?.readLastReplaySummary?.() ?? null,
+    getLocalReplay: () => rec()?.readLastReplaySummary?.() ?? null,
     flushOutbox: (/** @type {any} */ o) => replayCloud.flushOutbox(o),
     isCloudEnabled: () => settings.replayCloud !== false,
     onPlayReplay: (/** @type {any} */ row) => {
@@ -316,11 +338,13 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       replayMenuActions.downloadCloudRow(row, pb).catch(() => {});
     },
     onAutoSyncLocal: async () => {
-      const payload = await refs.replayRecorder?.readLastReplayForUpload?.();
+      const payload = await rec()?.readLastReplayForUpload?.();
       return payload ? replayCloud.uploadNow({ ...payload, bypassAutoCheck: true }) : { ok: false };
     },
     onDeleteReplay: async (/** @type {any} */ row) => {
-      const ls = await refs.replayRecorder?.readLastReplaySummary?.().catch(() => null);
+      const ls = await rec()
+        ?.readLastReplaySummary?.()
+        .catch(() => null);
       const same =
         ls &&
         ((row.run_id && ls.run_id === row.run_id) ||
@@ -329,7 +353,7 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
             ls.total_ticks === row.total_ticks &&
             ls.score === row.score &&
             ls.sector_id === row.sector_id));
-      if (row.local || same) (refs.replayRecorder?.clearLastReplay?.(), refs.uiShell.syncReplayButtons?.());
+      if (row.local || same) (rec()?.clearLastReplay?.(), refs.uiShell.syncReplayButtons?.());
       if (row.pending) return (replayCloud.removePendingOutbox(row.run_id), { ok: true, localOnly: true });
       return row.local ? { ok: true, localOnly: true } : replayCloud.deleteReplay(row.id);
     },
@@ -369,8 +393,19 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
  * @returns {{ isActiveLiveRun: () => boolean, replayCloud: ReturnType<typeof createLazyReplayCloud> }} Active-run predicate and lazy cloud client.
  */
 export function createTelemetryAndCloud(opts) {
-  const { state, settings, settingsStore, gfx, audio, splash, urlParams, refs, getVersionInfo } = opts;
-  const { telemetryMod, replayCloudMod } = opts;
+  const {
+    state,
+    settings,
+    settingsStore,
+    gfx,
+    audio,
+    splash,
+    urlParams,
+    refs,
+    getVersionInfo,
+    telemetryMod,
+    replayCloudMod,
+  } = opts;
   const isActiveLiveRun = () => {
     if (!refs.replayRecorder?.isRecording?.()) return false;
     const caps = getStateCaps(state.fsm?.current);
@@ -422,18 +457,15 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     const t = refs.replayRecorder?.getRecordedTicks?.() || 0;
     if (cpTracker.shouldCheckpoint(t)) checkpointActiveRun(b, { asyncGzip: true });
   };
+  const dr = () => refs.dbg.refs;
   const loopCfg = { state, kin, ...world, ...gfx, sim, hud: refs.hud, settings };
   Object.assign(loopCfg, {
     pollInputs: (/** @type {number} */ dt) => (refs.gamepad.poll(dt), refs.photo.stepKeyboardOrbit(keys, dt)),
-    onPhysicsTick: () => (
-      refs.dbg.refs.analysis?.recordTick(),
-      refs.dbg.refs.debugClock?.recordFrame(),
-      maybePeriodicCheckpoint()
-    ),
+    onPhysicsTick: () => (dr().analysis?.recordTick(), dr().debugClock?.recordFrame(), maybePeriodicCheckpoint()),
     onAfterPhysics: (/** @type {number} */ dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
-      refs.dbg.refs.reveal?.tick(dt);
+      dr().reveal?.tick(dt);
     },
     onAfterInterpolate: (/** @type {number} */ z) => {
       if (state.v2Rail) {
@@ -442,7 +474,7 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       } else if (refs.v2ForkBeacons?.group?.visible) {
         refs.v2ForkBeacons.update(state, kin, z, state.simTime || 0);
       }
-      const r = refs.dbg.refs;
+      const r = dr();
       r.st4d?.update(z);
       r.shadowDebugger?.update();
       r.shadowInspector?.renderTelemetry();
@@ -453,7 +485,7 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       refs.replayBar?.render();
     },
     onPostRender: (/** @type {any} */ rend) => (
-      refs.dbg.refs.shadowDebugger?.renderOverlay(rend),
+      dr().shadowDebugger?.renderOverlay(rend),
       gfx.shipReflections?.renderDebugOverlay?.(rend)
     ),
     onFrameTelemetry: (/** @type {number} */ rawDtMs, /** @type {any} */ stats) =>
@@ -496,9 +528,8 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     setBeforePhysicsStep: (/** @type {any} */ fn) => refs.loop.setBeforePhysicsStep?.(fn),
     onReplayChange: (/** @type {{ active: boolean, replayUrl?: string | null }} */ { active, replayUrl }) => {
       if (active) refs.replayRecorder?.stop?.();
-      refs.dbg.refs.analysis?.reset();
-      if (refs.dbg.refs.analysis?.isEnabled() && active && replayUrl)
-        refs.dbg.refs.analysis.loadTraceForReplayUrl(replayUrl);
+      dr().analysis?.reset();
+      if (dr().analysis?.isEnabled() && active && replayUrl) dr().analysis.loadTraceForReplayUrl(replayUrl);
     },
   });
   /** @type {Promise<any> | null} */
