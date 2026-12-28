@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.52.0] - 2026-12-28
+
+### Features
+
+- **hud**: display VSync-independent CPU work, GPU offscreen/total and 60Hz headroom in F2 profiler (#297) (`84e791a`)
 ## [0.51.0] - 2026-12-28
 
 ### Features
