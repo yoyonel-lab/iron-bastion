@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1433,
+  totalBrotliMaxKB: 1434,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,

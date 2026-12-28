@@ -26,7 +26,15 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 > 1. **Boucle interne rapide (10 s)** : sonde ciblée sur 1 preset/stage (`HIGH` S1 ou `task perf:aa:adb`) pour itérer vite sur un shader, le DRS ou un bloom.
 > 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/public/data/benchmarks-history.bin` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
 >
-> En jeu (`F2`), le Profiler affiche le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur la ligne CPU, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget.
+> En jeu (**`F2`**, bouton `#btn-profiler` ou `F3 → SYSTEM → F2 PERF`), le **Hardware Profiler** affiche en direct :
+> - le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur `RenderSubmit`, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget ;
+> - **`CPU Work (rAF)`** : durée murale du dernier callback `rAF` hors veille VSync (`lastWorkCpuMs`) suivie de `(Σ cpuTot)` (`Sim60Hz + ScenePrep + RenderSubmit`) ;
+> - **`GPU Offscreen`**, **`GPU Scene`**, **`GPU Bloom`**, **`GPU Grade+Grain`** et **`GPU Total`** (`ms` + `%` du budget `16.67 ms` à `60 Hz`, via `EXT_disjoint_timer_query_webgl2` — coût `0` quand `[F2]` est fermé ; en `MOBILE`/`BALANCED` `FastBloom` inline, `GPU Bloom` affiche `N/A` tandis que les autres passes et `GPU Total` restent mesurées) ;
+> - **`Headroom 60Hz`** : marge face au budget `16.67 ms` (`+X.Xms · ~Yfps GPU|CPU`), alignée 1:1 avec `computeStageHeadroom` de `task perf:matrix:desktop` (`bottleneck = max(Σ CPU, GPU Total)`).
+
+![Hardware Profiler F2 en vol S1 preset HIGH : GPU Offscreen, GPU Total (43 % budget 60 Hz) et Headroom +9.5 ms (~140 fps, goulot GPU)](/images/gameplay/f2-profiler-headroom-high.webp)
+
+![Hardware Profiler F2 en vol S1 preset MOBILE (FastBloom) : GPU Total 2.88 ms (17 %) et bascule goulot CPU (+12.4 ms, ~233 fps)](/images/gameplay/f2-profiler-headroom-mobile.webp)
 
 ## 2. Profiler le démarrage & les premières frames (`task perf:boot` / `task perf:boot:dist` / `task perf:boot:adb`)
 

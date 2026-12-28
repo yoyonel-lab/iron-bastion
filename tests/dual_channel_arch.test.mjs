@@ -403,7 +403,7 @@ test('createProfilerProvider aggregates renderer, postfx, shadows, water, VRAM, 
     renderer: { info: { render: { calls: 80, triangles: 12000 }, memory: { geometries: 40, textures: 12 } } },
     postfx: {
       getInternalSize: () => ({ width: 1280, height: 720 }),
-      gpuTimesMs: { scene: 1.5, bloom: null, grade: 0.4 },
+      gpuTimesMs: { offscreen: 2.1, scene: 1.5, bloom: null, grade: 0.4 },
     },
     arenas: {
       getStats: () => ({ projActive: 4, projCap: 180, enemyActive: 2, enemyCap: 24, fbActive: 1, fbCap: 40 }),
@@ -464,11 +464,20 @@ test('createProfilerProvider aggregates renderer, postfx, shadows, water, VRAM, 
     }),
   });
 
-  const snap = provider.read(2000, { lastSimCpuMs: 0.7, lastPrepCpuMs: 0.5, lastSubCpuMs: 1.8 });
+  const snap = provider.read(2000, {
+    lastSimCpuMs: 0.7,
+    lastPrepCpuMs: 0.5,
+    lastSubCpuMs: 1.8,
+    lastWorkCpuMs: 3.4,
+  });
   assert.equal(snap.res, '1280×720');
   assert.equal(snap.draw, '80 / 12000');
   assert.equal(snap.fsm, 'BOSS_COMBAT');
+  assert.equal(snap.cpuWork, '3.40 ms (Σ 3.00)');
+  assert.equal(snap.gpuOff, '2.10 ms');
   assert.equal(snap.gpuBloom, 'N/A (no timer ext)');
+  assert.equal(snap.gpuTot, '4.00 ms (24%)');
+  assert.equal(snap.headroom, '+12.7ms · ~250fps GPU');
   assert.ok(snap.vram.includes('24.5 MB'));
   assert.ok(snap.vram.includes('(1dup)'));
   assert.ok(snap.shBake.includes('355m #3'));
@@ -527,9 +536,14 @@ test('createProfilerProvider aggregates renderer, postfx, shadows, water, VRAM, 
       warnings: [],
     }),
   });
-  const altSnap = altProvider.read(3000, { lastSimCpuMs: 0.1, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.2 });
+  // CPU bottleneck when cpuTot > gpuTotMs and fallback when lastWorkCpuMs is omitted
+  const altSnap = altProvider.read(3000, { lastSimCpuMs: 0.5, lastPrepCpuMs: 0.5, lastSubCpuMs: 1.0 });
   assert.equal(altSnap.mem, null);
   assert.equal(altSnap.arena, null);
+  assert.equal(altSnap.cpuWork, '2.00 ms');
+  assert.equal(altSnap.gpuOff, 'N/A (no timer ext)');
+  assert.equal(altSnap.gpuTot, '0.80 ms (5%)');
+  assert.equal(altSnap.headroom, '+14.7ms · ~500fps CPU');
   assert.ok(altSnap.shBake.includes('arena #1'));
   assert.ok(altSnap.shCfg.includes('D24 8-tap'));
   assert.equal(altSnap.audLat, '--');
@@ -562,7 +576,36 @@ test('createProfilerProvider aggregates renderer, postfx, shadows, water, VRAM, 
   assert.equal(minSnap.audState, null);
   assert.equal(minSnap.wRefl, null);
   assert.equal(minSnap.wPen, null);
+  assert.equal(minSnap.gpuOff, 'N/A (no timer ext)');
+  assert.equal(minSnap.gpuTot, 'N/A (no timer ext)');
+  assert.equal(minSnap.headroom, '--');
   assert.ok(minSnap.shCfg.includes('1-tap'));
+
+  // No timer ext (all null) with non-zero CPU -> CPU headroom + negative sign when over 16.67ms
+  const noTimerSnap = minProvider.read(4100, { lastSimCpuMs: 10, lastPrepCpuMs: 5, lastSubCpuMs: 5 });
+  assert.equal(noTimerSnap.gpuOff, 'N/A (no timer ext)');
+  assert.equal(noTimerSnap.gpuTot, 'N/A (no timer ext)');
+  assert.equal(noTimerSnap.headroom, '-3.3ms · ~50fps CPU');
+
+  // Guard NaN GPU/CPU inputs and signed negative-zero boundary (bMs = 16.70 -> +0.0ms)
+  const edgeProvider = createProfilerProvider({
+    renderer: { info: { render: { calls: 1, triangles: 3 } } },
+    postfx: {
+      getInternalSize: () => ({ width: 320, height: 180 }),
+      gpuTimesMs: { offscreen: Number.NaN, scene: 16.7, bloom: null, grade: Number.POSITIVE_INFINITY },
+    },
+    state,
+  });
+  const edgeSnap = edgeProvider.read(4200, {
+    lastSimCpuMs: Number.NaN,
+    lastPrepCpuMs: 0,
+    lastSubCpuMs: 0,
+  });
+  assert.equal(edgeSnap.cpuSim, '0.00 ms');
+  assert.equal(edgeSnap.gpuOff, 'N/A (no timer ext)');
+  assert.equal(edgeSnap.gpuGrade, 'N/A (no timer ext)');
+  assert.equal(edgeSnap.gpuTot, '16.70 ms (100%)');
+  assert.equal(edgeSnap.headroom, '+0.0ms · ~60fps GPU');
 });
 
 test('createDebugApi delegates cleanly to appController, settingsStore, and optional debug facades', async () => {
