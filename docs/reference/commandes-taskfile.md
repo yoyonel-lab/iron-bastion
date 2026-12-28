@@ -287,7 +287,7 @@ flowchart TB
 
 ## 7. Blender `5.3.0` Studio (`taskfiles/blender.yml`)
 
-`36` tâches (`4` phares, `32` avancées / CI).
+`40` tâches (`5` phares, `35` avancées / CI).
 
 | Commande                           | Visibilité   | Description                                                                                                                      |
 | :--------------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------- |
@@ -327,6 +327,10 @@ flowchart TB
 | `task blender:ui:check`            | Avancée / CI | Vérifier en CI la parité SHA-256 et WCAG AA `assets/studio/ui/*.json` ↔ `styles/tokens.css`                                      |
 | `task blender:ui`                  | Avancée / CI | Ouvrir l'IDE 1:1 ISO `IB UI` dans Blender `5.3.0` (`61,93°` + fond HUD DOM transparent) + Web Studio Overlay                     |
 | `task blender:phase6:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 6 1:1 ISO (`Blender IB UI 61,93°` \| WebGL2 Vulkan, PNG + MP4)                                     |
+| `task blender:cinematics`          | Phare        | Ouvrir en 1 clic `IB Cinematics` dans Blender `5.3.0` (Timeline/NLA, marqueurs `SIM_EVENT`, rigs articulés, VSE) + WebGL2 live   |
+| `task blender:cinematics:compile`  | Avancée / CI | Valider `assets/studio/cinematics/*.json` (schéma v1 + ADR-0018) et compiler `src/core/cinematicsBuiltin.js`                     |
+| `task blender:cinematics:check`    | Avancée / CI | Vérifier en CI la parité SHA-256 `assets/studio/cinematics/*.json` ↔ `src/core/cinematicsBuiltin.js`                             |
+| `task blender:phase4:e2e`          | Avancée / CI | Preuve Split-Screen E2E Phase 4 (`Blender IB Cinematics` \| WebGL2 Vulkan — S1–S3, scrub `< 20 ms`, spline, gizmos, VSE, MP4)    |
 
 ---
 

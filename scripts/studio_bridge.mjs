@@ -37,6 +37,11 @@ import {
   validateFxTriggerPayload,
 } from '../src/core/studioVfxPatch.js';
 import { validateUiPatchPayload } from '../src/core/uiSchema.js';
+import {
+  CINEMATIC_SCRUB_LIGHT_MAX_BYTES,
+  CINEMATIC_SCRUB_MAX_BYTES,
+  validateCinematicScrubPayload,
+} from '../src/core/cinematicSchema.js';
 import { createStudioUiHttpHandler } from './lib/studio_bridge_ui.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -576,10 +581,33 @@ export function createStudioBridgeServer({
     return validateUiPatchPayload(msg.payload);
   };
 
+  const validateCinematicScrubMsg = (client, msg, rawBytes = 0) => {
+    const trusted = msg.role === STUDIO_ROLE.BLENDER || msg.role === STUDIO_ROLE.CLI;
+    if (!trusted) return { ok: false, error: 'untrusted_role' };
+    const now = Date.now();
+    const isPatch = msg.payload?.action === 'patch';
+    const payloadBytes = rawBytes > 0 ? rawBytes : Buffer.byteLength(JSON.stringify(msg.payload ?? null), 'utf8');
+    const maxBytes = isPatch ? CINEMATIC_SCRUB_MAX_BYTES : CINEMATIC_SCRUB_LIGHT_MAX_BYTES;
+    if (payloadBytes > maxBytes) return { ok: false, error: 'cinematic_scrub_too_large' };
+    if (isPatch) {
+      if (!consumeRateBucket(client, 'cinePatchTimes', 10, now)) {
+        return { ok: false, error: 'cinematic_patch_rate_limited' };
+      }
+    } else if (!consumeRateBucket(client, 'cineScrubTimes', 60, now)) {
+      return { ok: false, error: 'cinematic_scrub_rate_limited' };
+    }
+    return validateCinematicScrubPayload(msg.payload);
+  };
+
   const PATCH_VALIDATORS = {
     [STUDIO_MSG_TYPE.MATERIAL_PATCH]: [validateMaterialPatchMsg, 'material_patch_rejected', 'lastMaterialPatch'],
     [STUDIO_MSG_TYPE.LEVEL_PATCH]: [validateLevelPatchMsg, 'level_patch_rejected', 'lastLevelPatch'],
     [STUDIO_MSG_TYPE.BIOME_PATCH]: [validateBiomePatchMsg, 'biome_patch_rejected', 'lastBiomePatch'],
+    [STUDIO_MSG_TYPE.CINEMATIC_SCRUB]: [
+      validateCinematicScrubMsg,
+      'cinematic_scrub_rejected',
+      'lastCinematicScrub',
+    ],
     [STUDIO_MSG_TYPE.UI_PATCH]: [validateUiPatchMsg, 'ui_patch_rejected', 'lastUiPatch'],
     [STUDIO_MSG_TYPE.FX_PATCH]: [
       makeRateValidator('fxPatchTimes', 60, 'fx_patch_rate_limited', validateFxPatchPayload),
@@ -618,6 +646,7 @@ export function createStudioBridgeServer({
       const check = fn(client, msg, rawBytes);
       if (!check.ok) return sendBridgeReject(client, code, check.error, msg.id);
       state[stateKey] = check.value;
+      msg.payload = check.value;
       return false;
     }
     if (msg.type === STUDIO_MSG_TYPE.OPEN_ENTITY) {

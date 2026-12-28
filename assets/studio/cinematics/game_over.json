@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "id": "game_over",
+  "sector": 0,
+  "fsmState": "GAME_OVER",
+  "durationSec": 6.0,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": {
+    "minFloorClearance": 2.2,
+    "minShipClearance": 7.5,
+    "enforceFloor": true,
+    "enforceShip": false
+  },
+  "springProfile": {
+    "preset": "GAME_OVER_CAMERA_SPEC",
+    "followX": 0.35,
+    "swayAmp": 0.45,
+    "swayFreq": 0.22,
+    "minFloorY": 8.5,
+    "shipOffsetY": 4.5,
+    "camZ": 19.0,
+    "omegaPos": 2.0,
+    "omegaLook": 2.4,
+    "focal": 23.0
+  },
+  "markers": [{ "t": 0.0, "event": "DESATURATE", "payload": { "value": 0.56 } }],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [4.0, 0.2, -16.0], "rot": [-1.05, -0.4, 2.2] },
+      { "t": 6.0, "pos": [4.0, 0.2, -16.0], "rot": [-1.05, -0.4, 2.2] }
+    ]
+  }
+}

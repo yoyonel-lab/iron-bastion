@@ -17,6 +17,14 @@ import {
   patchLevel,
   registerLevel,
 } from '../gameplay/levelLoader.js';
+import {
+  clearAllCinematicOverrides,
+  clearCinematicOverride,
+  getCinematicSequenceById,
+  listCinematicSequenceIds,
+  resolveCinematicSequence,
+  setCinematicOverride,
+} from '../core/cinematicPlayer.js';
 
 /** Re-exported host/query gate helpers controlling `window.__IRON_BASTION__` exposure. */
 export { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi };
@@ -150,6 +158,7 @@ export function createDebugApi(c) {
   const api = Object.assign(
     { state, kin, arwing, boss, canyonBoss, boaBoss, arenas, enemies: arenas.allEnemySlots },
     {
+      scene: c.scene ?? null,
       sceneryList,
       canyonSceneryList,
       jungleSceneryList,
@@ -170,7 +179,18 @@ export function createDebugApi(c) {
     {
       ensureVramAudit: () => (c.ensureVramAudit ? c.ensureVramAudit() : Promise.resolve(c.auditVram?.() ?? null)),
     },
+    { ensureDebugClock: () => (c.ensureDebugClock ? c.ensureDebugClock() : Promise.resolve(null)) },
     { ensureShadowTools: () => (c.ensureShadowTools ? c.ensureShadowTools() : Promise.resolve(true)) },
+    {
+      cinematics: Object.freeze({
+        resolveCinematicSequence,
+        getCinematicSequenceById,
+        listCinematicSequenceIds,
+        setCinematicOverride,
+        clearCinematicOverride,
+        clearAllCinematicOverrides,
+      }),
+    },
     { ensureGiTools: () => (c.ensureGiTools ? c.ensureGiTools() : Promise.resolve(true)) },
     {
       whenBakedAoReady: (opts) =>

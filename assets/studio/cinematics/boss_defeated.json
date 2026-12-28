@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "boss_defeated",
+  "sector": 0,
+  "fsmState": "BOSS_DEFEATED",
+  "durationSec": 2.8,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": { "minFloorClearance": 2.2, "minShipClearance": 7.5, "enforceFloor": true, "enforceShip": true },
+  "springProfile": {
+    "preset": "CHASE_CAMERA_SPEC",
+    "baseY": 8.8,
+    "baseZ": 13.5,
+    "focalCruise": 20.0,
+    "omegaPos": 7.0,
+    "omegaLook": 8.5
+  },
+  "markers": [
+    { "t": 1.7, "event": "TIME_SCALE", "payload": { "value": 0.55 } },
+    { "t": 2.3, "event": "AUDIO_STINGER", "payload": { "name": "victory" } },
+    { "t": 2.3, "event": "TRANSITION_VEIL", "payload": { "color": "#ffffff", "opacity": 0.0 } },
+    { "t": 2.8, "event": "EXPOSURE_PULSE", "payload": { "value": 0.45 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 1.7, "pos": [0.0, 7.2, -1.5], "rot": [0.04, 0.0, 0.08] },
+      { "t": 2.8, "pos": [0.0, 8.0, -3.0], "rot": [0.08, 0.0, 0.0] }
+    ],
+    "boss": [
+      { "t": 0.0, "pos": [0.0, 0.0, -66.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 2.8, "pos": [0.0, -8.0, -72.0], "rot": [0.22, 0.0, 0.14] }
+    ]
+  },
+  "audio": { "stingers": [{ "t": 2.3, "name": "victory" }] }
+}

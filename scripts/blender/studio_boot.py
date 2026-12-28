@@ -144,6 +144,78 @@ def _schedule_auto_ui(root):
     bpy.app.timers.register(_apply, first_interval=0.2)
 
 
+def _focus_cinematics_view3d(area):
+    active_space = getattr(area.spaces, "active", None)
+    if active_space is not None:
+        active_space.show_region_ui = True
+        if hasattr(active_space, "region_3d"):
+            active_space.region_3d.view_perspective = "CAMERA"
+    for reg in area.regions:
+        if reg.type == "UI":
+            with contextlib.suppress(AttributeError, RuntimeError):
+                reg.active_panel_category = "IB Cinematics"
+    area.tag_redraw()
+
+
+def _ensure_cinematics_timeline(win, screen):
+    if any(a.type == "DOPESHEET_EDITOR" and a.height >= 180 for a in screen.areas):
+        return
+    v3d = next((a for a in screen.areas if a.type == "VIEW_3D"), None)
+    win_reg = next((r for r in v3d.regions if r.type == "WINDOW"), None) if v3d else None
+    if v3d is None or win_reg is None:
+        return
+    with (
+        contextlib.suppress(RuntimeError),
+        bpy.context.temp_override(window=win, area=v3d, region=win_reg),
+    ):
+        bpy.ops.screen.area_split(direction="HORIZONTAL", factor=0.28)
+    lowest = min((a for a in screen.areas if a.type == "VIEW_3D"), key=lambda a: a.y, default=None)
+    if lowest is not None and lowest is not v3d:
+        lowest.type = "DOPESHEET_EDITOR"
+        with contextlib.suppress(AttributeError, TypeError):
+            lowest.spaces.active.mode = "TIMELINE"
+
+
+def _schedule_auto_cinematics(root):
+    def _apply():
+        import iron_bastion_studio
+
+        scene = getattr(bpy.context, "scene", None)
+        if scene is None:
+            return None
+        for obj in list(bpy.data.objects):
+            if obj.name in ("Cube", "Light", "Camera"):
+                bpy.data.objects.remove(obj, do_unlink=True)
+        scene.ib_asset_repo_root = root
+        if hasattr(scene, "ib_level_repo_root"):
+            scene.ib_level_repo_root = root
+        seq_id = os.environ.get("IB_CINEMA_SEQ", "").strip() or "s1_boss_reveal"
+        try:
+            iron_bastion_studio.ops_cinematics.load_cinematic_sequence(
+                bpy.context, seq_id, root, load_stage=True, build_rigs=True, sync_audio=True
+            )
+            scene.ib_cinema_live_scrub = True
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            print(f"[IronBastionStudio] Auto-cinematics warning: {exc}")
+        try:
+            iron_bastion_studio.ops_materials.set_viewport_material_preview(bpy.context)
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as exc:
+            print(f"[IronBastionStudio] Auto-cinematics warning: {exc}")
+        for win in getattr(bpy.context.window_manager, "windows", ()):
+            screen = getattr(win, "screen", None)
+            if screen is None:
+                continue
+            for area in screen.areas:
+                if area.type == "VIEW_3D":
+                    _focus_cinematics_view3d(area)
+            _ensure_cinematics_timeline(win, screen)
+        with contextlib.suppress(Exception):
+            iron_bastion_studio.ops_cinematics.focus_cinematics_workspace(bpy.context, show_vse=False)
+        return None
+
+    bpy.app.timers.register(_apply, first_interval=0.25)
+
+
 def main():
     """Register current repo's Iron Bastion Studio addon and configure scene/UI."""
     root = os.environ.get("IB_ROOT", "").strip() or os.path.abspath(
@@ -182,6 +254,8 @@ def main():
         _schedule_auto_fx(root)
     elif os.environ.get("IB_AUTO_UI", "").strip() == "1":
         _schedule_auto_ui(root)
+    elif os.environ.get("IB_AUTO_CINEMATICS", "").strip() == "1":
+        _schedule_auto_cinematics(root)
 
 
 if __name__ == "__main__":

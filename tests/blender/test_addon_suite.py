@@ -375,7 +375,7 @@ class TestAddonSuite(unittest.TestCase):
         from pathlib import Path
         from iron_bastion_studio import ops_assets
 
-        self.assertEqual(len(ops_assets.ENTITY_REGISTRY), 31)
+        self.assertEqual(len(ops_assets.ENTITY_REGISTRY), 32)
         cat_file = Path(REPO_ROOT) / "assets-src" / "blender" / "blender_assets.cats.txt"
         self.assertTrue(cat_file.exists(), "Asset Browser catalog must exist")
         self.assertIn("VERSION 1", cat_file.read_text(encoding="utf-8"))
@@ -1316,6 +1316,227 @@ class TestAddonSuite(unittest.TestCase):
                 self.assertTrue(math.isfinite(saved["water"]["mist"]["density"]))
         finally:
             iron_bastion_studio.unregister()
+
+    def test_14_phase4_cinematics_timeline_rigs_vse_and_live_scrub(self):
+        from iron_bastion_studio import export_cinematics, ops_cinematics
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        iron_bastion_studio.register()
+        mock = MockWebSocketServer()
+        mock.start()
+        try:
+            scene = bpy.context.scene
+            scene.ib_asset_repo_root = REPO_ROOT
+
+            # 1. Load S1 boss reveal -> camera rig, F-Curves, NLA, markers, safety gizmos, rigs, VSE audio
+            res1 = ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s1_boss_reveal", REPO_ROOT, load_stage=True, build_rigs=True, sync_audio=True
+            )
+            self.assertEqual(scene.render.fps, 60)
+            self.assertEqual(scene.frame_end, res1["frameEnd"])
+            cam = bpy.data.objects.get(ops_cinematics.CAM_NAME)
+            tgt = bpy.data.objects.get(ops_cinematics.TARGET_NAME)
+            self.assertIsNotNone(cam)
+            self.assertIsNotNone(tgt)
+            self.assertEqual(cam.data.sensor_fit, "VERTICAL")
+            self.assertAlmostEqual(cam.data.sensor_height, 24.0, places=3)
+            self.assertTrue(any(c.type == "TRACK_TO" and c.target == tgt for c in cam.constraints))
+            self.assertIsNotNone(cam.animation_data)
+            self.assertGreater(len(list(cam.animation_data.nla_tracks)), 0)
+            self.assertGreaterEqual(len(scene.timeline_markers), 3)
+            self.assertIsNotNone(bpy.data.objects.get(ops_cinematics.SAFETY_FLOOR_NAME))
+            self.assertIsNotNone(bpy.data.objects.get(ops_cinematics.SAFETY_SHIP_NAME))
+
+            # Articulated rigs: Arwing + S1 Boss turrets
+            arw_rig = bpy.data.objects.get(ops_cinematics.ARWING_RIG_NAME)
+            self.assertIsNotNone(arw_rig)
+            for bname in ("Root", "Wing_L", "Wing_R", "Aileron_L", "Aileron_R", "Rudder_L", "Rudder_R"):
+                self.assertIn(bname, arw_rig.data.bones)
+            tur_rig = bpy.data.objects.get(ops_cinematics.TURRET_RIG_NAME)
+            self.assertIsNotNone(tur_rig)
+            self.assertIn("Turret_0", tur_rig.data.bones)
+
+            # VSE audio sync strip + real WAV file under .cache/studio/audio/
+            wav_path = export_cinematics.resolve_confined_audio_wav(REPO_ROOT, "s1_boss_reveal")
+            self.assertTrue(os.path.isfile(wav_path))
+            self.assertGreater(os.path.getsize(wav_path), 1024)
+            se = scene.sequence_editor
+            self.assertIsNotNone(se)
+            strips = getattr(se, "strips", None) or getattr(se, "sequences", None)
+            self.assertIsNotNone(strips.get(ops_cinematics.VSE_STRIP_NAME))
+
+            # 2. Load S3 boss reveal -> Mecha-Boa 30 vertebrae spine + Head/Jaws + wildlife preview
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s3_boss_reveal", REPO_ROOT, load_stage=True, build_rigs=True, sync_audio=True
+            )
+            boa_rig = bpy.data.objects.get(ops_cinematics.BOA_RIG_NAME)
+            self.assertIsNotNone(boa_rig)
+            vert_bones = [b.name for b in boa_rig.data.bones if b.name.startswith("Vertebra_")]
+            self.assertEqual(len(vert_bones), 30)
+            for bname in ("Head", "Jaw_Upper", "Jaw_Lower"):
+                self.assertIn(bname, boa_rig.data.bones)
+            self.assertIsNotNone(bpy.data.objects.get(ops_cinematics.WILDLIFE_NAME))
+
+            # 3. Import All -> 14 named NLA Actions
+            self.assertEqual(bpy.ops.ib_studio.cinema_import_all(), {"FINISHED"})
+            cam_actions = [a.name for a in bpy.data.actions if a.name.startswith("IB_Cam_")]
+            self.assertGreaterEqual(len(cam_actions), 14)
+
+            # 4. Safety bounds violation detection & clamp
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s1_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
+            )
+            cam = bpy.data.objects.get(ops_cinematics.CAM_NAME)
+            cam.location = (0.0, 0.0, 1.0)
+            bpy.context.view_layer.update()
+            bad = ops_cinematics.check_camera_safety(scene)
+            self.assertFalse(bad["ok"])
+            self.assertTrue(bad["floorViolation"])
+            self.assertEqual(bpy.ops.ib_studio.cinema_clamp_safety(), {"FINISHED"})
+            good = ops_cinematics.check_camera_safety(scene)
+            self.assertGreaterEqual(good["floorClearanceM"], 2.2 - 1e-3)
+            self.assertGreaterEqual(good["shipClearanceM"], 7.5 - 1e-3)
+
+            # 5. Export + marker round-trip + ADR-0018 dwell rejection + path traversal rejection
+            doc = export_cinematics.sample_timeline_to_cinematic_doc(
+                bpy.context, "s1_boss_reveal", force_spline=True
+            )
+            self.assertEqual(doc["mode"], "SPLINE_KEYFRAMES")
+            self.assertGreaterEqual(len(doc["keyframes"]), 2)
+            parsed = export_cinematics.parse_marker_name(
+                export_cinematics.format_marker_name(
+                    {
+                        "event": "COMMS_PUSH",
+                        "payload": {
+                            "speaker": "PEPPY|V",
+                            "text": "Stay\nsharp",
+                            "color": "#ffbe4d",
+                            "freq": 440.0,
+                            "duration": 4.25,
+                        },
+                    }
+                )
+            )
+            self.assertEqual(parsed["event"], "COMMS_PUSH")
+            self.assertEqual(parsed["payload"]["speaker"], "PEPPY/V")
+            self.assertEqual(parsed["payload"]["text"], "Stay sharp")
+            self.assertEqual(parsed["payload"]["color"], "#ffbe4d")
+            self.assertAlmostEqual(parsed["payload"]["freq"], 440.0, places=3)
+            self.assertAlmostEqual(parsed["payload"]["duration"], 4.25, places=3)
+
+            # Invalid hex color falls back cleanly
+            bad_col = export_cinematics.parse_marker_name(
+                export_cinematics.format_marker_name(
+                    {"event": "TRANSITION_VEIL", "payload": {"color": "red\n|evil", "opacity": 0.5}}
+                )
+            )
+            self.assertEqual(bad_col["payload"]["color"], "#ffffff")
+
+            # 5b. S3 Amazon RELATIVE_BOSS Y-axis parity round-trip (floor_z = 14.0 -> 0 drift)
+            from iron_bastion_studio import blender_compat, biome_preview_stage
+
+            s3_floor_z = biome_preview_stage.get_biome_floor_z("amazon")
+            self.assertAlmostEqual(s3_floor_z, 14.0, places=3)
+            saved_sec = scene.ib_cinema_sector
+            saved_space = scene.ib_cinema_coord_space
+            orig_y = 11.5
+            try:
+                scene.ib_cinema_sector = 3
+                scene.ib_cinema_coord_space = "RELATIVE_BOSS"
+                cam.animation_data_clear()
+                cam.location = blender_compat.three_to_blender((6.0, s3_floor_z + orig_y, 12.0))
+                arw_obj = bpy.data.objects.get(ops_cinematics.ARWING_ACTOR_NAME)
+                boss_obj = bpy.data.objects.get(ops_cinematics.BOSS_ACTOR_NAME)
+                arw_obj.animation_data_clear()
+                boss_obj.animation_data_clear()
+                arw_obj.location = blender_compat.three_to_blender((0.0, s3_floor_z + 6.5, 0.0))
+                boss_obj.location = blender_compat.three_to_blender((0.0, s3_floor_z + 0.0, -86.0))
+                bpy.context.view_layer.update()
+                s3_doc = export_cinematics.sample_timeline_to_cinematic_doc(
+                    bpy.context,
+                    "s3_boss_reveal",
+                    base_doc={"sector": 3, "coordSpace": "RELATIVE_BOSS", "fsmState": "BOSS_REVEAL"},
+                    force_spline=True,
+                )
+                exported_y = s3_doc["keyframes"][0]["pos"][1]
+                self.assertLess(abs(exported_y - orig_y), 1e-2)
+                self.assertIn("actors", s3_doc)
+                exported_arwing_y = s3_doc["actors"]["arwing"][0]["pos"][1]
+                exported_boss_y = s3_doc["actors"]["boss"][0]["pos"][1]
+                self.assertLess(abs(exported_arwing_y - 6.5), 1e-2)
+                self.assertLess(abs(exported_boss_y - 0.0), 1e-2)
+                re_cam, _re_look, _re_f, _re_r = ops_cinematics._eval_spline_pose(
+                    s3_doc, 0.0, s3_floor_z, (0.0, s3_floor_z + 6.5, 0.0), (0.0, s3_floor_z, -86.0)
+                )
+                self.assertLess(abs(re_cam[1] - (s3_floor_z + orig_y)), 1e-2)
+            finally:
+                scene.ib_cinema_sector = saved_sec
+                scene.ib_cinema_coord_space = saved_space
+
+            # 5c. Hero spline real camera roll parity (-0.14 rad @ frame 45) & hidden boss beam meshes (S2/S3)
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context,
+                "s1_boss_reveal_hero_spline",
+                REPO_ROOT,
+                load_stage=False,
+                build_rigs=False,
+                sync_audio=False,
+            )
+            scene.frame_set(45)
+            bpy.context.view_layer.update()
+            roll_pose = blender_compat.get_active_camera_pose(bpy.context)
+            self.assertLess(abs(roll_pose["rollRad"] - (-0.14)), 1e-2)
+
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s2_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
+            )
+            goliath_beam = bpy.data.objects.get("canyon_goliath_m42")
+            if goliath_beam is not None:
+                self.assertTrue(goliath_beam.hide_viewport)
+
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s3_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
+            )
+            boa_beam = bpy.data.objects.get("mecha_boa_m51")
+            if boa_beam is not None:
+                self.assertTrue(boa_beam.hide_viewport)
+
+            saved_end = scene.frame_end
+            try:
+                scene.frame_end = 30  # 0.5s < 2.2s ADR-0018 floor for BOSS_REVEAL
+                with self.assertRaises(ValueError):
+                    export_cinematics.sample_timeline_to_cinematic_doc(bpy.context, "s1_boss_reveal")
+            finally:
+                scene.frame_end = saved_end
+
+            with self.assertRaises(ValueError):
+                export_cinematics.resolve_confined_cinematic_json(REPO_ROOT, "../evil")
+
+            # 6. Live scrub + spline push over WebSocket
+            client = iron_bastion_studio.get_client()
+            client.host = "127.0.0.1"
+            client.port = mock.port
+            self.assertTrue(client.connect())
+            scene.ib_cinema_live_scrub = True
+            ops_cinematics._last_scrub_ts = 0.0
+            scene.frame_set(45)
+            bpy.ops.ib_studio.cinema_scrub_live()
+            bpy.ops.ib_studio.cinema_push_spline_live()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                cur = [m for m in mock.received_messages if m.get("type") == "cinematic.scrub"]
+                if len(cur) >= 2 and any(m["payload"].get("action") == "patch" for m in cur):
+                    break
+                iron_bastion_studio._timer_pump()
+            scrub_msgs = [m for m in mock.received_messages if m.get("type") == "cinematic.scrub"]
+            self.assertGreaterEqual(len(scrub_msgs), 2)
+            self.assertIn("pose", scrub_msgs[0]["payload"])
+            self.assertEqual(scrub_msgs[0]["payload"]["fps"], 60)
+            self.assertTrue(any(m["payload"].get("action") == "patch" for m in scrub_msgs))
+        finally:
+            mock.stop()
+            iron_bastion_studio.unregister()
+            bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
 class TestStudioUiSafeZones(unittest.TestCase):

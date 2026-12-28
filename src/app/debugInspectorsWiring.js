@@ -7,6 +7,7 @@ import { stepEnemyMotion } from '../gameplay/patterns.js';
  * @property {() => any} auditVram Runs the VRAM audit synchronously if already loaded, else `null`.
  * @property {() => Promise<any>} ensureSt4dDebug Lazily loads and instantiates the ST4D spacetime overlay.
  * @property {() => Promise<any>} ensureAnalysisOverlay Lazily loads and instantiates the replay analysis overlay.
+ * @property {() => Promise<any>} ensureDebugClock Lazily loads and instantiates the deterministic DebugClock.
  * @property {() => Promise<any>} ensureShadowTools Lazily loads DebugClock, ShadowDebugger, and ShadowInspectorPanel.
  * @property {() => Promise<any>} ensureGiTools Lazily loads GiInspector and GiInspectorPanel.
  * @property {() => Promise<any>} ensureVramAudit Lazily loads `vramAudit` and executes an immediate audit.
@@ -22,7 +23,7 @@ import { stepEnemyMotion } from '../gameplay/patterns.js';
  * @returns {LazyDebugToolsHandle} Lazy debug tools handle.
  */
 export function createLazyDebugTools(b) {
-  const { gfx, world, state, kin, keys, sim, settings, settingsStore, audio, outboxConsumer, refs } = b;
+  const { gfx, world, state, kin, keys, sim, settings, settingsStore, audio, refs } = b;
   const { scene, renderer, camera, postfx, staticShadows, precomputedGi, contactAo, waterReflections } = gfx;
   /** @type {Record<string, any>} */
   const dr = { st4d: null, analysis: null, debugClock: null, shadowDebugger: null, shadowInspector: null };
@@ -57,34 +58,43 @@ export function createLazyDebugTools(b) {
         return (dr.analysis = createAnalysisOverlay(o));
       })
   );
+  const createClock = ({ createDebugClock }) => {
+    if (dr.debugClock) return dr.debugClock;
+    dr.debugClock = createDebugClock({
+      state,
+      kin,
+      sim,
+      ...world,
+      staticShadows,
+      getLoopRef: () => refs.loop,
+      onTimelineSeek: () => dr.giInspector?.invalidate?.(),
+      onAudioSpeedChange: (mul) => audio?.setSimSpeed?.(mul),
+      onAudioPauseChange: (p) => (p ? audio?.flushBgmVoices?.() : audio?.resyncBgm?.(state.simTime)),
+      onAudioResync: (t) => audio?.resyncBgm?.(t),
+      flushOutbox: () => b.outboxConsumer?.flush?.(b.sim.outbox),
+    });
+    return dr.debugClock;
+  };
+  const ensureDebugClock = once(
+    'debugClock',
+    () => dr.debugClock,
+    () => import('./debugClock.js').then(createClock)
+  );
   const ensureShadowTools = once(
     'shadow',
     () => dr.shadowInspector && dr,
     () =>
       Promise.all([
-        import('./debugClock.js'),
+        ensureDebugClock(),
         import('../graphics/shadowDebugger.js'),
         import('../ui/shadowInspectorPanel.js'),
-      ]).then(([{ createDebugClock }, { createShadowDebugger }, { createShadowInspectorPanel }]) => {
-        dr.debugClock = createDebugClock({
-          state,
-          kin,
-          sim,
-          ...world,
-          staticShadows,
-          getLoopRef: () => refs.loop,
-          onTimelineSeek: () => dr.giInspector?.invalidate?.(),
-          onAudioSpeedChange: (mul) => audio?.setSimSpeed?.(mul),
-          onAudioPauseChange: (p) => (p ? audio?.flushBgmVoices?.() : audio?.resyncBgm?.(state.simTime)),
-          onAudioResync: (t) => audio?.resyncBgm?.(t),
-          flushOutbox: () => outboxConsumer.flush(sim.outbox),
-        });
+      ]).then(([debugClock, { createShadowDebugger }, { createShadowInspectorPanel }]) => {
         const sdOpt = { scene, renderer, playerCamera: camera, postfx, staticShadows, contactAo };
         dr.shadowDebugger = createShadowDebugger(
           Object.assign(sdOpt, { oceanMat: gfx.oceanMat, waterVfx: gfx.waterVfx, ...world, state })
         );
         dr.shadowInspector = createShadowInspectorPanel({
-          debugClock: dr.debugClock,
+          debugClock,
           shadowDebugger: dr.shadowDebugger,
           staticShadows,
           renderer,
@@ -151,8 +161,8 @@ export function createLazyDebugTools(b) {
       initialLevel: lvl,
     };
     dr.reveal = createRevealInspector(Object.assign(o, { onExit: () => ((dr.reveal = null), onExit?.()) }));
-    outboxConsumer.flush(sim.outbox);
+    b.outboxConsumer?.flush?.(b.sim.outbox);
   };
-  const api = { refs: dr, auditVram, ensureSt4dDebug, ensureAnalysisOverlay };
+  const api = { refs: dr, auditVram, ensureSt4dDebug, ensureAnalysisOverlay, ensureDebugClock };
   return Object.assign(api, { ensureShadowTools, ensureGiTools, ensureVramAudit, startRevealMode });
 }

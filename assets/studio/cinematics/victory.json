@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "victory",
+  "sector": 0,
+  "fsmState": "VICTORY",
+  "durationSec": 6.0,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": {
+    "minFloorClearance": 2.2,
+    "minShipClearance": 7.5,
+    "enforceFloor": true,
+    "enforceShip": false
+  },
+  "springProfile": {
+    "preset": "VICTORY_CAMERA_SPEC",
+    "swayAmp": 3.5,
+    "swayFreq": 0.25,
+    "camFloorY": 11.2,
+    "camZ": 19.0,
+    "lookFloorY": 6.0,
+    "lookZ": -52.0,
+    "omegaPos": 1.8,
+    "omegaLook": 2.2,
+    "focal": 22.0
+  },
+  "markers": [{ "t": 0.0, "event": "AUDIO_FANFARE", "payload": { "kind": 0 } }],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 3.0, "pos": [2.0, 7.2, -2.0], "rot": [0.03, 0.05, -0.15] },
+      { "t": 6.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] }
+    ]
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "s1_boss_reveal_hero_spline",
+  "sector": 1,
+  "fsmState": "BOSS_REVEAL",
+  "durationSec": 2.3,
+  "fps": 60,
+  "mode": "SPLINE_KEYFRAMES",
+  "coordSpace": "RELATIVE_BOSS",
+  "safetyBounds": { "minFloorClearance": 2.2, "minShipClearance": 7.5, "enforceFloor": true, "enforceShip": true },
+  "keyframes": [
+    {
+      "t": 0.0,
+      "pos": [18.0, 11.0, 70.0],
+      "look": [0.0, 10.5, 0.0],
+      "focalMm": 24.0,
+      "rollRad": 0.0,
+      "interp": "CATMULL_ROM"
+    },
+    {
+      "t": 0.75,
+      "pos": [24.0, 12.5, 58.0],
+      "look": [0.0, 10.5, 0.0],
+      "focalMm": 26.0,
+      "rollRad": -0.14,
+      "interp": "CATMULL_ROM"
+    },
+    {
+      "t": 1.55,
+      "pos": [-18.0, 14.0, 56.0],
+      "look": [0.0, 11.5, 0.0],
+      "focalMm": 28.0,
+      "rollRad": 0.12,
+      "interp": "CATMULL_ROM"
+    },
+    {
+      "t": 2.3,
+      "pos": [0.0, 8.8, 79.5],
+      "look": [0.0, 7.4, 14.0],
+      "focalMm": 20.0,
+      "rollRad": 0.0,
+      "interp": "SMOOTHERSTEP"
+    }
+  ],
+  "markers": [
+    { "t": 0.0, "event": "AUDIO_CROSSFADE_BGM", "payload": { "track": "boss1.mid", "fadeSec": 0.8 } },
+    {
+      "t": 0.4,
+      "event": "COMMS_PUSH",
+      "payload": {
+        "freq": 300,
+        "duration": 3.0,
+        "speaker": "FALCO // WING",
+        "text": "Look at the size of that carrier!",
+        "color": "#57e6ff"
+      }
+    },
+    { "t": 1.2, "event": "EXPOSURE_PULSE", "payload": { "value": 0.16 } },
+    { "t": 2.25, "event": "EXPOSURE_PULSE", "payload": { "value": 0.0 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 0.8, "pos": [-2.0, 7.0, -2.0], "rot": [0.04, 0.05, 0.16] },
+      { "t": 1.6, "pos": [2.0, 6.8, -1.0], "rot": [0.02, -0.04, -0.14] },
+      { "t": 2.3, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] }
+    ],
+    "boss": [
+      { "t": 0.0, "pos": [0.0, 0.0, -66.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 1.2, "pos": [0.0, 0.0, -60.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 2.3, "pos": [0.0, 0.0, -58.0], "rot": [0.0, 0.0, 0.0] }
+    ]
+  },
+  "audio": { "bgmTrack": "boss1.mid", "stingers": [] }
+}

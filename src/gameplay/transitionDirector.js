@@ -7,6 +7,11 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
+import {
+  applyCinematicMarkerToOutbox,
+  evalCinematicMarkers,
+  resolveCinematicSequence,
+} from '../core/cinematicPlayer.js';
 import { SHIP_HITBOX } from '../physics/geometry.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
@@ -70,6 +75,7 @@ export function createTransitionDirector(cfg) {
   } = cfg;
   let victoryCued = false;
   let deathSparkStep = 0;
+  let prevMarkerT = -1;
   const emitExposure = (v) => (outbox ? outbox.emit(SIM_EVENT.EXPOSURE_PULSE, v) : onExposurePulse(v));
   const emitDesaturate = (v) => (outbox ? outbox.emit(SIM_EVENT.DESATURATE, v) : onDesaturate(v));
   const emitFogNear = (v) => (outbox ? outbox.emit(SIM_EVENT.FOG_NEAR, v) : onFogNear(v));
@@ -80,6 +86,7 @@ export function createTransitionDirector(cfg) {
     state.timeScale = state.bossRevealT = 1;
     state.bossApproachActive = victoryCued = false;
     state.warpLinesBoost = deathSparkStep = 0;
+    prevMarkerT = -1;
     emitVeil('#ffffff', 0);
     emitBanner(false);
     emitExposure(0);
@@ -278,10 +285,29 @@ export function createTransitionDirector(cfg) {
       if (!fsm.dispatch(GAME_EVENT.SKIP_TRANSITION, { hasNextStage: hasNextStage() })) break;
     }
   }
+  function stepSplineMarkers(stateName, t, prevT) {
+    const seq = resolveCinematicSequence(stateName, state.level || 1);
+    if (!seq || seq.mode !== 'SPLINE_KEYFRAMES') return;
+    const baseT = t < prevT ? -1 : prevT;
+    evalCinematicMarkers(seq, baseT, t, (m) => applyCinematicMarkerToOutbox(m, state, outbox));
+    prevMarkerT = fsm.getState() === stateName ? t : -1;
+  }
   return {
-    onEnterState: (to) => ENTER_HOOKS[to]?.(),
+    onEnterState: (to) => {
+      prevMarkerT = -1;
+      ENTER_HOOKS[to]?.();
+    },
     onExitState: (from, to) => EXIT_HOOKS[from]?.(to),
-    update: (dt) => STEPPERS[fsm.getState()]?.(fsm.getStateTime(), dt),
+    update: (dt) => {
+      const preState = fsm.getState();
+      const preT = fsm.getStateTime();
+      const prePrevT = prevMarkerT;
+      const dur = FSM_DURATIONS[preState];
+      const willDispatch = Number.isFinite(dur) && preT >= dur;
+      if (willDispatch) stepSplineMarkers(preState, preT, prePrevT);
+      STEPPERS[preState]?.(preT, dt);
+      if (!willDispatch && fsm.getState() === preState) stepSplineMarkers(preState, preT, prePrevT);
+    },
     skip,
     cancel: () => resetVisuals(true),
     isActive: () => getStateCaps(fsm.getState()).isTransition,

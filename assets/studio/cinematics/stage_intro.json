@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "stage_intro",
+  "sector": 0,
+  "fsmState": "STAGE_INTRO",
+  "durationSec": 0.55,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": { "minFloorClearance": 2.2, "minShipClearance": 7.5, "enforceFloor": true, "enforceShip": true },
+  "springProfile": {
+    "preset": "CHASE_CAMERA_SPEC",
+    "baseY": 8.8,
+    "baseZ": 13.5,
+    "focalCruise": 20.0,
+    "omegaPos": 7.0,
+    "omegaLook": 8.5
+  },
+  "markers": [
+    { "t": 0.0, "event": "TRANSITION_VEIL", "payload": { "color": "#050a12", "opacity": 0.85 } },
+    { "t": 0.55, "event": "TRANSITION_VEIL", "payload": { "color": "#050a12", "opacity": 0.0 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 0.55, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] }
+    ]
+  }
+}

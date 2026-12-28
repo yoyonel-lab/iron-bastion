@@ -54,6 +54,62 @@ export async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, 
   if (has('giInspector')) dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
+function initStudioModes(b, refs) {
+  import('./studioLiveBridge.js')
+    .then(({ createStudioLiveBridge }) => {
+      refs.setBridge(
+        createStudioLiveBridge({
+          api: /** @type {any} */ (window).__IRON_BASTION__,
+          urlParams: b.urlParams,
+          onPatch: (msg) => {
+            refs.getWorkbench()?.handleBridgeMessage?.(msg);
+            if (msg?.type === 'ui.patch' && msg.payload) {
+              const ov = refs.getUiOverlay();
+              if (ov) ov.applyRemotePatch?.(msg.payload);
+              else if (refs.pendingUiPatches.length < 32) refs.pendingUiPatches.push(msg.payload);
+            }
+          },
+        })
+      );
+    })
+    .catch((err) => console.warn('[studio] Live bridge failed to load:', err?.message || err));
+  if (b.urlParams?.get('workbench') === '1') {
+    b.splash?.dismissImmediate?.();
+    import('./studioWorkbench.js')
+      .then(({ createStudioWorkbench }) => {
+        refs.setWorkbench(
+          createStudioWorkbench({
+            api: /** @type {any} */ (window).__IRON_BASTION__,
+            urlParams: b.urlParams,
+          })
+        );
+      })
+      .catch((err) => console.warn('[studio] Workbench failed to load:', err?.message || err));
+  }
+  const wantsUiStudio =
+    b.urlParams?.get('uiStudio') === '1' ||
+    (b.urlParams?.get('workbench') !== '1' &&
+      b.urlParams?.get('fxStudio') !== '1' &&
+      b.urlParams?.get('cinematicStudio') !== '1');
+  if (b.urlParams?.get('cinematicStudio') === '1') b.splash?.dismissImmediate?.();
+  if (wantsUiStudio) {
+    if (b.urlParams?.get('uiStudio') === '1') b.splash?.dismissImmediate?.();
+    import('../ui/studioUiOverlay.js')
+      .then(({ mountStudioUiOverlayFromUrl }) =>
+        mountStudioUiOverlayFromUrl({
+          api: /** @type {any} */ (window).__IRON_BASTION__,
+          urlParams: b.urlParams,
+          getBridge: refs.getBridge,
+        })
+      )
+      .then((ref) => {
+        refs.setUiOverlay(ref);
+        while (refs.pendingUiPatches.length > 0) ref?.applyRemotePatch?.(refs.pendingUiPatches.shift());
+      })
+      .catch((err) => console.warn('[studio] UI overlay failed to load:', err?.message || err));
+  }
+}
+
 /**
  * Builds the two-phase `exposeDebugApi` mounter supporting preloading async chunks before
  * first frame and synchronously mounting `window.__IRON_BASTION__` afterwards.
@@ -104,6 +160,7 @@ export function createDebugApiMounter(b) {
         getStudioUiOverlay: () => studioUiOverlayRef,
         auditVram: () => d.auditVram(),
         ensureVramAudit: () => d.ensureVramAudit(),
+        ensureDebugClock: () => d.ensureDebugClock(),
         ensureShadowTools: () => d.ensureShadowTools(),
         ensureGiTools: () => d.ensureGiTools(),
         getSound: () => b.audio.sound || b.audio,
@@ -124,51 +181,15 @@ export function createDebugApiMounter(b) {
       });
       /** @type {any} */ (window).__IRON_BASTION__ = createDebugApi(cfg);
       if (b.urlParams?.get('studio') === '1') {
-        import('./studioLiveBridge.js')
-          .then(({ createStudioLiveBridge }) => {
-            studioBridgeRef = createStudioLiveBridge({
-              api: /** @type {any} */ (window).__IRON_BASTION__,
-              urlParams: b.urlParams,
-              onPatch: (msg) => {
-                studioWorkbenchRef?.handleBridgeMessage?.(msg);
-                if (msg?.type === 'ui.patch' && msg.payload) {
-                  if (studioUiOverlayRef) studioUiOverlayRef.applyRemotePatch?.(msg.payload);
-                  else if (pendingUiPatches.length < 32) pendingUiPatches.push(msg.payload);
-                }
-              },
-            });
-          })
-          .catch((err) => console.warn('[studio] Live bridge failed to load:', err?.message || err));
-        if (b.urlParams?.get('workbench') === '1') {
-          b.splash?.dismissImmediate?.();
-          import('./studioWorkbench.js')
-            .then(({ createStudioWorkbench }) => {
-              studioWorkbenchRef = createStudioWorkbench({
-                api: /** @type {any} */ (window).__IRON_BASTION__,
-                urlParams: b.urlParams,
-              });
-            })
-            .catch((err) => console.warn('[studio] Workbench failed to load:', err?.message || err));
-        }
-        const wantsUiStudio =
-          b.urlParams?.get('uiStudio') === '1' ||
-          (b.urlParams?.get('workbench') !== '1' && b.urlParams?.get('fxStudio') !== '1');
-        if (wantsUiStudio) {
-          if (b.urlParams?.get('uiStudio') === '1') b.splash?.dismissImmediate?.();
-          import('../ui/studioUiOverlay.js')
-            .then(({ mountStudioUiOverlayFromUrl }) =>
-              mountStudioUiOverlayFromUrl({
-                api: /** @type {any} */ (window).__IRON_BASTION__,
-                urlParams: b.urlParams,
-                getBridge: () => studioBridgeRef,
-              })
-            )
-            .then((ref) => {
-              studioUiOverlayRef = ref;
-              while (pendingUiPatches.length > 0) ref?.applyRemotePatch?.(pendingUiPatches.shift());
-            })
-            .catch((err) => console.warn('[studio] UI overlay failed to load:', err?.message || err));
-        }
+        initStudioModes(b, {
+          setBridge: (r) => (studioBridgeRef = r),
+          getBridge: () => studioBridgeRef,
+          setWorkbench: (r) => (studioWorkbenchRef = r),
+          getWorkbench: () => studioWorkbenchRef,
+          setUiOverlay: (r) => (studioUiOverlayRef = r),
+          getUiOverlay: () => studioUiOverlayRef,
+          pendingUiPatches,
+        });
       }
     }
     b.splash.mark('apiReadyMs');

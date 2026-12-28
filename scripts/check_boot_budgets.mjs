@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1432,
+  totalBrotliMaxKB: 1435,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -64,6 +64,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/core/studioVfxPatch.js',
     'src/app/studioFxSandbox.js',
     'src/core/uiSchema.js',
+    'src/core/cinematicSchema.js',
     'src/ui/studioUiOverlay.js',
     'src/ui/replayHistoryModal.js',
     'src/graphics/shipPreview.js',
@@ -213,6 +214,7 @@ function checkDynamicChunks(byName, failures) {
     'studioVfxPatch',
     'studioFxSandbox',
     'uiSchema',
+    'cinematicSchema',
     'studioUiOverlay',
     'uiThemeRuntime',
   ]) {
@@ -223,6 +225,10 @@ function checkDynamicChunks(byName, failures) {
   const distStudioUiDir = path.join(ROOT, 'dist/assets/studio/ui');
   if (fs.existsSync(distStudioUiDir)) {
     failures.push('dev-only assets/studio/ui/*.json leaked into production dist/');
+  }
+  const distStudioCineDir = path.join(ROOT, 'dist/assets/studio/cinematics');
+  if (fs.existsSync(distStudioCineDir)) {
+    failures.push('dev-only assets/studio/cinematics/*.json leaked into production dist/');
   }
   const prodOverridesActive = hasPublishedProdMeshOverrides();
   const customPropsActive = hasRegisteredCustomProps();

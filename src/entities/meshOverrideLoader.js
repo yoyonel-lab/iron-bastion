@@ -201,9 +201,32 @@ function collectRingPoolTargets(api, prefix, pushTarget) {
   }
 }
 
+function collectSceneryEntityTargets(api, spec, pushTarget) {
+  if (spec.ringPool) return void collectRingPoolTargets(api, spec.meshPrefix, pushTarget);
+  if (spec.wildlifeSceneName) {
+    const node = api?.scene?.getObjectByName?.(spec.wildlifeSceneName);
+    if (node?.isMesh) pushTarget(resolveEntityMeshTargetName(node, spec.meshPrefix, 0), node);
+    else if (node) collectRootMeshes(node, spec.meshPrefix, pushTarget);
+    return;
+  }
+  if (spec.sceneryProp && spec.sceneryListKey) {
+    collectRootMeshes(api?.[spec.sceneryListKey]?.[spec.sceneryProp], spec.meshPrefix, pushTarget);
+    return;
+  }
+  if (spec.sceneryKind && Array.isArray(api?.[spec.sceneryListKey || 'sceneryList'])) {
+    collectSceneryTargets(
+      api[spec.sceneryListKey || 'sceneryList'],
+      spec.sceneryKind,
+      spec.meshPrefix,
+      pushTarget,
+      Boolean(spec.namedOnly)
+    );
+  }
+}
+
 /**
  * Collects live Three.js target meshes (`Mesh` & `InstancedMesh`) in the running scene for any
- * of the 31 registered Studio entities (`ships`, `enemies`, `bosses`, `scenery`).
+ * of the 32 registered Studio entities (`ships`, `enemies`, `bosses`, `scenery`).
  *
  * @param {any} api `window.__IRON_BASTION__` debug API handle.
  * @param {string} entityId Registered entity identifier.
@@ -229,18 +252,7 @@ export function collectEntityMeshTargets(api, entityId) {
     const boss = api?.[spec.bossKey];
     collectRootMeshes(boss?.root || boss, spec.meshPrefix, pushTarget);
   } else if (spec.category === 'scenery') {
-    if (spec.ringPool) collectRingPoolTargets(api, spec.meshPrefix, pushTarget);
-    else if (spec.sceneryProp && spec.sceneryListKey) {
-      collectRootMeshes(api?.[spec.sceneryListKey]?.[spec.sceneryProp], spec.meshPrefix, pushTarget);
-    } else if (spec.sceneryKind && Array.isArray(api?.[spec.sceneryListKey || 'sceneryList'])) {
-      collectSceneryTargets(
-        api[spec.sceneryListKey || 'sceneryList'],
-        spec.sceneryKind,
-        spec.meshPrefix,
-        pushTarget,
-        Boolean(spec.namedOnly)
-      );
-    }
+    collectSceneryEntityTargets(api, spec, pushTarget);
   }
   return targets;
 }

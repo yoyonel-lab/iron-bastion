@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "dying_dive",
+  "sector": 0,
+  "fsmState": "DYING_DIVE",
+  "durationSec": 1.65,
+  "fps": 60,
+  "mode": "SPRING_PROFILE",
+  "coordSpace": "WORLD",
+  "safetyBounds": {
+    "minFloorClearance": 2.2,
+    "minShipClearance": 7.5,
+    "enforceFloor": true,
+    "enforceShip": false
+  },
+  "springProfile": {
+    "preset": "DEATH_CAMERA_SPEC",
+    "followX": 0.35,
+    "minFloorY": 7.5,
+    "shipOffsetY": 3.2,
+    "camZ": 18.5,
+    "omegaPosXY": 3.6,
+    "omegaPosZ": 3.2,
+    "omegaLook": 6.5,
+    "focal": 24.0
+  },
+  "markers": [
+    { "t": 0.0, "event": "TIME_SCALE", "payload": { "value": 0.45 } },
+    { "t": 0.0, "event": "EXPOSURE_PULSE", "payload": { "value": 0.2 } },
+    { "t": 1.65, "event": "DESATURATE", "payload": { "value": 0.28 } }
+  ],
+  "actors": {
+    "arwing": [
+      { "t": 0.0, "pos": [0.0, 6.5, 0.0], "rot": [0.0, 0.0, 0.0] },
+      { "t": 0.8, "pos": [2.2, 3.8, -6.0], "rot": [-0.45, -0.18, 0.9] },
+      { "t": 1.65, "pos": [4.0, 0.5, -14.0], "rot": [-0.95, -0.35, 1.8] }
+    ]
+  }
+}

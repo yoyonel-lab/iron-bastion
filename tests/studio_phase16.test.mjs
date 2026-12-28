@@ -14,8 +14,8 @@ import {
 } from '../src/app/studioWorkbench.js';
 import { createDebugApiMounter } from '../src/app/debugWiring.js';
 
-test('STUDIO_ENTITY_IDS length is 31 and resolveStudioEntityBlendRelPath works correctly', () => {
-  assert.equal(STUDIO_ENTITY_IDS.length, 31);
+test('STUDIO_ENTITY_IDS length is 32 and resolveStudioEntityBlendRelPath works correctly', () => {
+  assert.equal(STUDIO_ENTITY_IDS.length, 32);
   for (const id of STUDIO_ENTITY_IDS) {
     const rel = resolveStudioEntityBlendRelPath(id);
     assert.equal(typeof rel, 'string');
@@ -421,7 +421,7 @@ test('createStudioWorkbench gating, lifecycle, selectEntity, presets, hitboxes, 
     fetchFn,
   });
   assert.ok(workbench);
-  assert.equal(workbench.getState().entityCount, 31);
+  assert.equal(workbench.getState().entityCount, 32);
 
   // 1. Select entities across all categories + sector hydration + fallback + non-indexed geo
   const nonIndexedMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), [

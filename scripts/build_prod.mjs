@@ -170,7 +170,7 @@ async function bundleJs(bgmSource, meshManifest) {
         },
         {
           name: 'levels-data',
-          test: /(?:core[\\/](?:levelsBuiltin|biomesBuiltin|biomeRegistry|waterSurface|sectorCheckpoint|worldSpecs|cameraSpecs|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
+          test: /(?:core[\\/](?:levelsBuiltin|biomesBuiltin|biomeRegistry|waterSurface|sectorCheckpoint|worldSpecs|cameraSpecs|cinematicsBuiltin|cinematicPlayer|sessionFsm|time)|graphics[\\/](?:palette|vramEstimate|analyticalGrid)|gameplay[\\/](?:levelLoader|sectorCheckpointRuntime))\.js/,
         },
       ],
     },
@@ -319,6 +319,9 @@ export async function buildProd({ silent = false } = {}) {
       return false;
     }
     if (norm.includes('/assets/studio/ui/') || norm.endsWith('/assets/studio/ui')) {
+      return false;
+    }
+    if (norm.includes('/assets/studio/cinematics/') || norm.endsWith('/assets/studio/cinematics')) {
       return false;
     }
     // Build/CI-only integrity manifests (zero runtime fetch callers).
