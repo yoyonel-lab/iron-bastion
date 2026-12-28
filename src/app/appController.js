@@ -43,6 +43,7 @@ export function createAppController(cfg) {
     gfx = null,
     dbg = null,
     replayActions = null,
+    ensureLevelLoaded = null,
     clearTransientInputs = () => {},
     onVisualChange = () => {},
   } = cfg;
@@ -76,6 +77,7 @@ export function createAppController(cfg) {
     uiShell?.sectorBanner?.hideBanner?.();
     uiShell?.sectorBanner?.showTitleScreen?.();
     uiShell?.syncStartScreen?.();
+    missionStartSeq++;
   }
 
   function makeLazyToggle(refKey, ensureKey, method, onSync = null) {
@@ -122,12 +124,25 @@ export function createAppController(cfg) {
     state.mouseAim
   );
 
+  let missionStartSeq = 0;
+  const startMissionWithLazyLoad = (o) => {
+    const seq = ++missionStartSeq;
+    const p = ensureLevelLoaded?.(o);
+    if (!p?.then) return sim.startMission(o);
+    return p.then(
+      () => (seq === missionStartSeq ? sim.startMission(o) : undefined),
+      (e) => {
+        console.warn('level load:', e);
+      }
+    );
+  };
+
   /** @type {Array<[number, (payload?: any) => any]>} */
   const bindings = [
-    [CMD.MISSION_START, (o) => sim.startMission(o)],
-    [CMD.MISSION_RETRY, () => sim.retrySector?.()],
+    [CMD.MISSION_START, startMissionWithLazyLoad],
+    [CMD.MISSION_RETRY, () => (missionStartSeq++, sim.retrySector?.())],
     [CMD.MISSION_ABORT, returnToMissionSelect],
-    [CMD.MISSION_NEXT_SECTOR, (lvl) => sim.startMission({ startLevel: lvl || 2 })],
+    [CMD.MISSION_NEXT_SECTOR, (lvl) => startMissionWithLazyLoad({ startLevel: lvl || 2 })],
     [CMD.PAUSE_TOGGLE, togglePause],
     [CMD.SETTINGS_TOGGLE, toggleSettings],
     [

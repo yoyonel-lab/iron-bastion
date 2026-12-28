@@ -31,7 +31,7 @@
     {
       "id": 4,
       "key": "s4",
-      "name": "SECTOR 04 // STUDIO GAUNTLET",
+      "name": "SECTOR 04 // BISHOP CANYON FORK",
       "biome": "canyon",
       "bossArchetype": "canyon_goliath",
       "file": "sector_04.json",

@@ -391,7 +391,7 @@ const SCENARIOS = [
       })()`);
     },
     assert: (g, b) => {
-      if (!g.s4Title || !g.s4Title.includes('STUDIO GAUNTLET'))
+      if (!g.s4Title || !g.s4Title.includes('BISHOP CANYON FORK'))
         throw new Error(`S4 card missing: ${JSON.stringify(g)}`);
       if (!g.overlayOpen) throw new Error('UI Studio overlay failed to open');
       if (b.aspect !== '16:9' || b.resX !== 1920 || !b.hasBackdrop || Math.abs(b.fovDeg - 61.93) > 0.1) {

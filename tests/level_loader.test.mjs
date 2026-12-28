@@ -123,7 +123,7 @@ test('2. compile_studio_levels.mjs loadAndValidateStudioLevels matches BUILTIN_L
   assert.ok(levels.length >= 3);
   assert.equal(levels.length, BUILTIN_LEVELS.length);
   assert.ok(v1Count >= 3);
-  assert.equal(v2Count, 0);
+  assert.equal(v2Count, 1);
   for (let i = 0; i < levels.length; i++) {
     assert.equal(levels[i].id, BUILTIN_LEVELS[i].id);
     assert.equal(hashes[levels[i].id], BUILTIN_LEVEL_HASHES[levels[i].id]);

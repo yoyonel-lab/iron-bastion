@@ -1025,7 +1025,7 @@ function flyDemoRoute(g, demoScenery, routeSide) {
     if (applyDemoPilotTick(g, routeSide, tick)) terrainHits++;
     peakShipY = Math.max(peakShipY, g.kin.shipPos.y);
     peakSpeed = Math.max(peakSpeed, g.state.worldSpeed);
-    lockedBranch = g.state.v2Rail?.activeBranchId || lockedBranch;
+    lockedBranch = lockedBranch || g.state.v2Rail?.activeBranchId || null;
     assert.equal(g.state.plateauY, 0, 'Water basin plateauY must remain 0 throughout canyon v2 flight');
 
     updateSceneryVisuals(demoScenery, 0.5, g.state.simTime, g.camera, g.state, g.arenas, FIXED_DT, false, {

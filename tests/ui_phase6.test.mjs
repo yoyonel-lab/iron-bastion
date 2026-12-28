@@ -440,7 +440,7 @@ test('S4+ dynamic discovery renders card, navigates via ArrowRight, launches S4,
   setSectorCatalog(normalized);
 
   assert.deepEqual(resolveNextSector(3), { level: 4, label: 'NEXT : SECTOR 04' });
-  assert.equal(resolveSectorShortLabel(4), 'SEC-04 · STUDIO GAUNTLET');
+  assert.equal(resolveSectorShortLabel(4), 'SEC-04 · BISHOP CANYON FORK');
 
   const { doc, win } = createFakeDom();
   const row = createFakeElement('div', doc);
@@ -503,7 +503,7 @@ test('S4+ dynamic discovery renders card, navigates via ArrowRight, launches S4,
   await repModal.refresh();
   const collectText = (node) =>
     node ? `${node.textContent || ''} ${(node.children || []).map(collectText).join(' ')}` : '';
-  assert.match(collectText(listEl), /SEC-04 · STUDIO GAUNTLET/);
+  assert.match(collectText(listEl), /SEC-04 · BISHOP CANYON FORK/);
 
   // Regression: persisted S4 progress survives loadStartProgress BEFORE fetchSectorCatalog resolves
   resetSectorCatalog();

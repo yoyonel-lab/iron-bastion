@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": 4,
   "key": "s4",
-  "name": "SECTOR 04 // STUDIO GAUNTLET",
+  "name": "SECTOR 04 // BISHOP CANYON FORK",
   "biome": "canyon",
   "bossArchetype": "canyon_goliath",
   "campaignChain": false,
@@ -11,62 +11,1510 @@
     "#s4",
     "#boss4"
   ],
-  "corridor": {
-    "boundX": 26,
-    "minY": 2.2,
-    "maxY": 20.5,
-    "minZ": -310,
-    "maxZ": 45,
-    "spanZ": 355,
-    "plateauY": 0
+  "initialEncounter": {
+    "startComms": {
+      "speaker": "FOX // LEADER",
+      "msg": "Entering Bishop Canyon Fork! S-bend ahead — first split at 680m!",
+      "color": "#57e6ff",
+      "freq": 380,
+      "duration": 4.5
+    }
   },
-  "pacing": {
-    "phase1DurationSec": 34,
-    "waveStartSec": 2.0,
-    "waveIntervalSec": 4.2,
-    "maxWaves": 6,
-    "ringStartSec": 5.5,
-    "ringIntervalSec": 7.5,
-    "maxRings": 4,
-    "approachLeadSec": 3.0
+  "corridorSpline": {
+    "lutStepsPerSeg": 64,
+    "frameMode": "bishop_parallel_transport",
+    "points": [
+      {
+        "co": [
+          0,
+          0,
+          0
+        ],
+        "handleLeft": [
+          0,
+          0,
+          140
+        ],
+        "handleRight": [
+          0,
+          0,
+          -140
+        ],
+        "rollDeg": 0,
+        "halfWidth": 23,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1
+      },
+      {
+        "co": [
+          145,
+          3.5,
+          -560
+        ],
+        "handleLeft": [
+          70,
+          1.5,
+          -350
+        ],
+        "handleRight": [
+          210,
+          5.5,
+          -760
+        ],
+        "rollDeg": -14,
+        "halfWidth": 22,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1.04
+      },
+      {
+        "co": [
+          40,
+          6,
+          -1180
+        ],
+        "handleLeft": [
+          150,
+          5.5,
+          -960
+        ],
+        "handleRight": [
+          -45,
+          6.8,
+          -1340
+        ],
+        "rollDeg": 8,
+        "halfWidth": 20,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 0.96
+      },
+      {
+        "co": [
+          -110,
+          8,
+          -1560
+        ],
+        "handleLeft": [
+          -75,
+          7.5,
+          -1400
+        ],
+        "handleRight": [
+          -115,
+          7.5,
+          -1720
+        ],
+        "rollDeg": 14,
+        "halfWidth": 22,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1.06
+      },
+      {
+        "co": [
+          35,
+          3.5,
+          -1960
+        ],
+        "handleLeft": [
+          -65,
+          6.5,
+          -1810
+        ],
+        "handleRight": [
+          75,
+          1.2,
+          -2110
+        ],
+        "rollDeg": -12,
+        "halfWidth": 19,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1.15
+      },
+      {
+        "co": [
+          0,
+          0,
+          -2280
+        ],
+        "handleLeft": [
+          0,
+          0.5,
+          -2150
+        ],
+        "handleRight": [
+          0,
+          0,
+          -2420
+        ],
+        "rollDeg": 0,
+        "halfWidth": 25,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1.1
+      },
+      {
+        "co": [
+          0,
+          0,
+          -3040
+        ],
+        "handleLeft": [
+          0,
+          0,
+          -2840
+        ],
+        "handleRight": [
+          0,
+          0,
+          -3200
+        ],
+        "rollDeg": 0,
+        "halfWidth": 26,
+        "minY": 2.4,
+        "maxY": 20.5,
+        "speedMul": 1
+      }
+    ]
   },
+  "segments": [
+    {
+      "id": "act1_sbend_entry",
+      "kind": "corridor",
+      "startS": 0,
+      "endS": 680,
+      "pacing": {
+        "waveLeadSec": 1,
+        "maxDurationSec": 22
+      },
+      "waves": [
+        {
+          "atS": 120,
+          "sWindow": [
+            60,
+            480
+          ],
+          "enemies": [
+            {
+              "kind": "interceptor",
+              "u": -14,
+              "v": 13.5,
+              "ds": 138,
+              "pattern": "bezier",
+              "bezierCurveId": "s4_s_swoop_l",
+              "patternOffset": 0
+            },
+            {
+              "kind": "interceptor",
+              "u": 14,
+              "v": 13.5,
+              "ds": 138,
+              "pattern": "bezier",
+              "bezierCurveId": "s4_s_swoop_r",
+              "patternOffset": 0.4
+            }
+          ],
+          "comms": {
+            "speaker": "FOX // LEADER",
+            "msg": "Bézier swoop formation ahead — watch the S-bend bank!",
+            "color": "#57e6ff",
+            "freq": 360
+          }
+        },
+        {
+          "atS": 370,
+          "sWindow": [
+            300,
+            650
+          ],
+          "enemies": [
+            {
+              "kind": "wasp",
+              "u": -8,
+              "v": 10.5,
+              "ds": 122,
+              "pattern": "corkscrew",
+              "patternOffset": 0.4
+            },
+            {
+              "kind": "wasp",
+              "u": 8,
+              "v": 10.5,
+              "ds": 130,
+              "pattern": "corkscrew",
+              "patternOffset": 2
+            }
+          ]
+        }
+      ],
+      "rings": [
+        {
+          "atS": 170,
+          "u": 4,
+          "v": 7.5,
+          "isUpgrade": false
+        },
+        {
+          "atS": 340,
+          "u": 0,
+          "v": 7.8,
+          "isUpgrade": true
+        },
+        {
+          "atS": 500,
+          "u": -4,
+          "v": 8.2,
+          "isUpgrade": false
+        },
+        {
+          "atS": 635,
+          "u": -11,
+          "v": 12.5,
+          "isUpgrade": true
+        },
+        {
+          "atS": 635,
+          "u": 11,
+          "v": 5.2,
+          "isUpgrade": false
+        }
+      ]
+    },
+    {
+      "id": "act2_island_fork",
+      "kind": "branch_split",
+      "startS": 680,
+      "reconvergeS": 1240,
+      "telegraphLeadS": 340,
+      "defaultBranchId": "high_ridge",
+      "gates": [
+        {
+          "branchId": "high_ridge",
+          "uRange": [
+            -26,
+            0
+          ],
+          "label": "LEFT // HIGH RIDGE (+1500)"
+        },
+        {
+          "branchId": "low_gorge",
+          "uRange": [
+            0,
+            26
+          ],
+          "label": "RIGHT // FAST GORGE (1.22X)"
+        }
+      ],
+      "branches": {
+        "high_ridge": {
+          "splineDelta": [
+            {
+              "f": 0.14,
+              "du": -24,
+              "dv": 12,
+              "dRollDeg": -10,
+              "dHalfWidth": -7
+            },
+            {
+              "f": 0.5,
+              "du": -25,
+              "dv": 13.5,
+              "dRollDeg": -9,
+              "dHalfWidth": -7
+            },
+            {
+              "f": 0.86,
+              "du": -24,
+              "dv": 12,
+              "dRollDeg": -8,
+              "dHalfWidth": -7
+            }
+          ],
+          "waves": [
+            {
+              "atS": 770,
+              "enemies": [
+                {
+                  "kind": "gunship",
+                  "u": -4,
+                  "v": 9,
+                  "ds": 125,
+                  "pattern": "strafe"
+                },
+                {
+                  "kind": "interceptor",
+                  "u": 5,
+                  "v": 8.5,
+                  "ds": 134,
+                  "pattern": "weave"
+                }
+              ]
+            },
+            {
+              "atS": 1000,
+              "enemies": [
+                {
+                  "kind": "wasp",
+                  "u": -5,
+                  "v": 9.5,
+                  "ds": 122,
+                  "pattern": "corkscrew"
+                },
+                {
+                  "kind": "wasp",
+                  "u": 5,
+                  "v": 9.5,
+                  "ds": 130,
+                  "pattern": "corkscrew",
+                  "patternOffset": 1.5
+                }
+              ]
+            }
+          ],
+          "rings": [
+            {
+              "atS": 840,
+              "u": 0,
+              "v": 7.5,
+              "isUpgrade": false
+            },
+            {
+              "atS": 960,
+              "u": 0,
+              "v": 7.5,
+              "isUpgrade": true
+            },
+            {
+              "atS": 1120,
+              "u": 0,
+              "v": 7.2,
+              "isUpgrade": false
+            }
+          ],
+          "speedMul": 1,
+          "rewardBonus": 1500
+        },
+        "low_gorge": {
+          "splineDelta": [
+            {
+              "f": 0.14,
+              "du": 24,
+              "dv": 0,
+              "dRollDeg": 11,
+              "dHalfWidth": -6
+            },
+            {
+              "f": 0.5,
+              "du": 25,
+              "dv": 0,
+              "dRollDeg": 10,
+              "dHalfWidth": -6
+            },
+            {
+              "f": 0.86,
+              "du": 24,
+              "dv": 0,
+              "dRollDeg": 9,
+              "dHalfWidth": -6
+            }
+          ],
+          "waves": [
+            {
+              "atS": 780,
+              "enemies": [
+                {
+                  "kind": "skimmer",
+                  "u": -4,
+                  "v": 3.4,
+                  "ds": 125,
+                  "pattern": "weave"
+                },
+                {
+                  "kind": "crawler",
+                  "u": 5,
+                  "v": 3.6,
+                  "ds": 134,
+                  "pattern": "strafe"
+                }
+              ]
+            },
+            {
+              "atS": 1010,
+              "enemies": [
+                {
+                  "kind": "interceptor",
+                  "u": 0,
+                  "v": 6.5,
+                  "ds": 124,
+                  "pattern": "weave"
+                },
+                {
+                  "kind": "skimmer",
+                  "u": -5,
+                  "v": 3.4,
+                  "ds": 132,
+                  "pattern": "weave",
+                  "patternOffset": 1.2
+                }
+              ]
+            }
+          ],
+          "rings": [
+            {
+              "atS": 850,
+              "u": 3.5,
+              "v": 5.2,
+              "isUpgrade": false
+            },
+            {
+              "atS": 980,
+              "u": -3.5,
+              "v": 5.2,
+              "isUpgrade": true
+            },
+            {
+              "atS": 1130,
+              "u": 0,
+              "v": 5.5,
+              "isUpgrade": false
+            }
+          ],
+          "speedMul": 1.22,
+          "rewardBonus": 0
+        }
+      }
+    },
+    {
+      "id": "act3_canopy_breather",
+      "kind": "corridor",
+      "startS": 1240,
+      "endS": 1620,
+      "pacing": {
+        "waveLeadSec": 1.2,
+        "maxDurationSec": 18
+      },
+      "waves": [
+        {
+          "atS": 1320,
+          "enemies": [
+            {
+              "kind": "interceptor",
+              "u": -6,
+              "v": 8.5,
+              "ds": 128,
+              "pattern": "weave"
+            },
+            {
+              "kind": "interceptor",
+              "u": 6,
+              "v": 8.5,
+              "ds": 136,
+              "pattern": "weave",
+              "patternOffset": 1.4
+            }
+          ],
+          "comms": {
+            "speaker": "PEPPY // WING",
+            "msg": "Ridge climbing — second canyon split ahead! Skyway left, trench right!",
+            "color": "#ffd166",
+            "freq": 410
+          }
+        }
+      ],
+      "rings": [
+        {
+          "atS": 1360,
+          "u": 0,
+          "v": 7.5,
+          "isUpgrade": false
+        },
+        {
+          "atS": 1490,
+          "u": 0,
+          "v": 8,
+          "isUpgrade": true
+        }
+      ]
+    },
+    {
+      "id": "act4_spire_split",
+      "kind": "branch_split",
+      "startS": 1620,
+      "reconvergeS": 2160,
+      "telegraphLeadS": 340,
+      "defaultBranchId": "upper_skyway",
+      "gates": [
+        {
+          "branchId": "upper_skyway",
+          "uRange": [
+            -26,
+            0
+          ],
+          "label": "LEFT // UPPER SKYWAY (+2000)"
+        },
+        {
+          "branchId": "lower_trench",
+          "uRange": [
+            0,
+            26
+          ],
+          "label": "RIGHT // LOWER TRENCH (+500 / 1.26X)"
+        }
+      ],
+      "branches": {
+        "upper_skyway": {
+          "splineDelta": [
+            {
+              "f": 0.14,
+              "du": -22,
+              "dv": 10,
+              "dRollDeg": -10,
+              "dHalfWidth": -6
+            },
+            {
+              "f": 0.5,
+              "du": -24,
+              "dv": 12,
+              "dRollDeg": -12,
+              "dHalfWidth": -6
+            },
+            {
+              "f": 0.86,
+              "du": -22,
+              "dv": 10,
+              "dRollDeg": -10,
+              "dHalfWidth": -6
+            }
+          ],
+          "waves": [
+            {
+              "atS": 1710,
+              "enemies": [
+                {
+                  "kind": "gunship",
+                  "u": -4,
+                  "v": 9.2,
+                  "ds": 128,
+                  "pattern": "strafe"
+                },
+                {
+                  "kind": "interceptor",
+                  "u": 5,
+                  "v": 8.8,
+                  "ds": 136,
+                  "pattern": "corkscrew"
+                }
+              ]
+            },
+            {
+              "atS": 1940,
+              "enemies": [
+                {
+                  "kind": "gunship",
+                  "u": 0,
+                  "v": 10,
+                  "ds": 130,
+                  "pattern": "strafe",
+                  "patternOffset": 0.8
+                },
+                {
+                  "kind": "wasp",
+                  "u": -5,
+                  "v": 8.5,
+                  "ds": 122,
+                  "pattern": "corkscrew",
+                  "patternOffset": 1.6
+                }
+              ]
+            }
+          ],
+          "rings": [
+            {
+              "atS": 1770,
+              "u": 0,
+              "v": 7.5,
+              "isUpgrade": false
+            },
+            {
+              "atS": 1920,
+              "u": 0,
+              "v": 7.8,
+              "isUpgrade": true
+            },
+            {
+              "atS": 2060,
+              "u": 0,
+              "v": 7.2,
+              "isUpgrade": false
+            }
+          ],
+          "speedMul": 1.05,
+          "rewardBonus": 2000
+        },
+        "lower_trench": {
+          "splineDelta": [
+            {
+              "f": 0.14,
+              "du": 22,
+              "dv": 0,
+              "dRollDeg": 10,
+              "dHalfWidth": -7
+            },
+            {
+              "f": 0.5,
+              "du": 24,
+              "dv": -2,
+              "dRollDeg": 12,
+              "dHalfWidth": -7
+            },
+            {
+              "f": 0.86,
+              "du": 22,
+              "dv": 0,
+              "dRollDeg": 10,
+              "dHalfWidth": -7
+            }
+          ],
+          "waves": [
+            {
+              "atS": 1710,
+              "enemies": [
+                {
+                  "kind": "skimmer",
+                  "u": -4,
+                  "v": 3.6,
+                  "ds": 124,
+                  "pattern": "weave"
+                },
+                {
+                  "kind": "interceptor",
+                  "u": 4,
+                  "v": 6.5,
+                  "ds": 132,
+                  "pattern": "weave",
+                  "patternOffset": 1.1
+                },
+                {
+                  "kind": "skimmer",
+                  "u": 0,
+                  "v": 3.8,
+                  "ds": 140,
+                  "pattern": "strafe",
+                  "patternOffset": 2
+                }
+              ]
+            },
+            {
+              "atS": 1950,
+              "enemies": [
+                {
+                  "kind": "interceptor",
+                  "u": -4,
+                  "v": 6.2,
+                  "ds": 125,
+                  "pattern": "corkscrew"
+                },
+                {
+                  "kind": "crawler",
+                  "u": 4,
+                  "v": 3.5,
+                  "ds": 134,
+                  "pattern": "strafe"
+                }
+              ]
+            }
+          ],
+          "rings": [
+            {
+              "atS": 1790,
+              "u": 3.5,
+              "v": 5.2,
+              "isUpgrade": false
+            },
+            {
+              "atS": 1940,
+              "u": -3.5,
+              "v": 5.4,
+              "isUpgrade": true
+            },
+            {
+              "atS": 2070,
+              "u": 0,
+              "v": 5.6,
+              "isUpgrade": false
+            }
+          ],
+          "speedMul": 1.26,
+          "rewardBonus": 500
+        }
+      }
+    },
+    {
+      "id": "act5_boss_approach",
+      "kind": "corridor",
+      "startS": 2160,
+      "endS": 2500,
+      "pacing": {
+        "waveLeadSec": 1,
+        "maxDurationSec": 16
+      },
+      "waves": [
+        {
+          "atS": 2210,
+          "enemies": [
+            {
+              "kind": "gunship",
+              "u": 0,
+              "v": 9.2,
+              "ds": 128,
+              "pattern": "strafe"
+            },
+            {
+              "kind": "interceptor",
+              "u": -7,
+              "v": 8,
+              "ds": 136,
+              "pattern": "weave",
+              "patternOffset": 0.7
+            }
+          ],
+          "comms": {
+            "speaker": "SLIPPY // TECH",
+            "msg": "Final reconvergence! Canyon Goliath dreadnought dead ahead!",
+            "color": "#ffd166",
+            "freq": 430
+          }
+        }
+      ],
+      "rings": [
+        {
+          "atS": 2300,
+          "u": 0,
+          "v": 7.5,
+          "isUpgrade": true
+        }
+      ]
+    }
+  ],
   "bossArena": {
-    "backdropCullZ": -180,
-    "clearHalfX": 42,
-    "anchoredApproach": true,
-    "anchoredBoss": true,
-    "hasBackdrop": false,
+    "anchorS": 2500,
+    "backdropCullS": 180,
+    "clearHalfX": 44,
     "coreHp": 260,
     "introSpeaker": "S04 COMMANDER",
-    "introMsg": "Sector 04 custom dreadnought online! Prepare for combat!",
+    "introMsg": "Canyon Goliath dreadnought online! Prepare for combat!",
     "defeatSpeaker": "S04 COMMANDER",
-    "defeatMsg": "Sector 04 core breached! Studio sector cleared!"
+    "defeatMsg": "Sector 04 core breached! Bishop Canyon cleared!"
   },
-  "waterfall": null,
-  "entryComms": {
-    "freq": 360,
-    "duration": 4.5,
-    "speaker": "FOX // LEADER",
-    "msg": "Entering SECTOR 04 // STUDIO GAUNTLET \u2014 custom Blender Studio sector!",
-    "color": "#57e6ff",
-    "ringY": 7.0
-  },
-  "initialEncounter": {
-    "useWaveIndex": 0,
-    "waveCursorStart": 1,
-    "ring": {
-      "x": 0,
-      "y": 7.2,
-      "z": -60,
-      "isUpgrade": true
-    },
-    "startComms": {
-      "freq": 360,
-      "duration": 4.4,
-      "speaker": "FOX // LEADER",
-      "msg": "Launching SECTOR 04 // STUDIO GAUNTLET \u2014 custom B\u00e9zier squadrons inbound!",
-      "color": "#57e6ff"
-    }
+  "scenery": {
+    "props": [
+      {
+        "kind": "canyoncliff",
+        "s": 80,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 115,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 170,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 205,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 260,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 295,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 350,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 385,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 440,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 475,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 530,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 565,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 620,
+        "u": -46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 655,
+        "u": 46,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 730,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "high_ridge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 760,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "low_gorge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 840,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "high_ridge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 870,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "low_gorge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 950,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "high_ridge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 980,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "low_gorge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1060,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "high_ridge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1090,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "low_gorge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1170,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "high_ridge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1200,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "low_gorge"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1290,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1320,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1390,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1420,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1490,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1520,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1590,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1620,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1680,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "upper_skyway"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1708,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "lower_trench"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1785,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "upper_skyway"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1813,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "lower_trench"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1890,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "upper_skyway"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1918,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "lower_trench"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 1995,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "upper_skyway"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2023,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true,
+        "branchId": "lower_trench"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2100,
+        "u": -38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true,
+        "branchId": "upper_skyway"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2128,
+        "u": 38,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true,
+        "branchId": "lower_trench"
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2210,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2240,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2310,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2340,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2410,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2440,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2510,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2540,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2610,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2640,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 0,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2710,
+        "u": -48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "canyoncliff",
+        "s": 2740,
+        "u": 48,
+        "v": 0,
+        "scale": 1.48,
+        "variant": 2,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 830,
+        "u": 0,
+        "v": 0,
+        "scale": 1.34,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 920,
+        "u": 0,
+        "v": 0,
+        "scale": 1.34,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 1010,
+        "u": 0,
+        "v": 0,
+        "scale": 1.34,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 1100,
+        "u": 0,
+        "v": 0,
+        "scale": 1.34,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "short",
+        "s": 1760,
+        "u": 0,
+        "v": 0,
+        "scale": 1.3,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "short",
+        "s": 1855,
+        "u": 0,
+        "v": 0,
+        "scale": 1.3,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "short",
+        "s": 1950,
+        "u": 0,
+        "v": 0,
+        "scale": 1.3,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "short",
+        "s": 2045,
+        "u": 0,
+        "v": 0,
+        "scale": 1.3,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 240,
+        "u": -34,
+        "v": 0,
+        "scale": 1.35,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "short",
+        "s": 490,
+        "u": 34,
+        "v": 0,
+        "scale": 1.32,
+        "groundToWater": true
+      },
+      {
+        "kind": "butte",
+        "variant": "tall",
+        "s": 1370,
+        "u": 34,
+        "v": 0,
+        "scale": 1.35,
+        "groundToWater": true
+      },
+      {
+        "kind": "bridge",
+        "s": 340,
+        "u": 0,
+        "v": 0,
+        "scale": 1,
+        "groundToWater": true
+      },
+      {
+        "kind": "bridge",
+        "s": 960,
+        "u": 0,
+        "v": 0,
+        "scale": 1.58,
+        "branchId": "high_ridge",
+        "exclusiveBranch": true,
+        "groundToWater": true
+      },
+      {
+        "kind": "bridge",
+        "s": 1440,
+        "u": 0,
+        "v": 0,
+        "scale": 1,
+        "groundToWater": false
+      },
+      {
+        "kind": "boulder",
+        "s": 800,
+        "u": -10.5,
+        "v": 0,
+        "scale": 1.25,
+        "branchId": "low_gorge",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 900,
+        "u": 10.5,
+        "v": 0,
+        "scale": 1.25,
+        "branchId": "low_gorge",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 1010,
+        "u": -10.5,
+        "v": 0,
+        "scale": 1.25,
+        "branchId": "low_gorge",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 1120,
+        "u": 10.5,
+        "v": 0,
+        "scale": 1.25,
+        "branchId": "low_gorge",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 1740,
+        "u": -10.5,
+        "v": 0,
+        "scale": 1.2,
+        "branchId": "lower_trench",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 1860,
+        "u": 10.5,
+        "v": 0,
+        "scale": 1.2,
+        "branchId": "lower_trench",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 1980,
+        "u": -10.5,
+        "v": 0,
+        "scale": 1.2,
+        "branchId": "lower_trench",
+        "groundToWater": true
+      },
+      {
+        "kind": "boulder",
+        "s": 2080,
+        "u": 10.5,
+        "v": 0,
+        "scale": 1.2,
+        "branchId": "lower_trench",
+        "groundToWater": true
+      }
+    ]
   },
   "bezierCurves": [
     {
@@ -77,53 +1525,53 @@
       "points": [
         {
           "co": [
-            -18.0,
-            15.0,
-            -148.0
+            -18,
+            15,
+            -148
           ],
           "handleLeft": [
-            -22.0,
-            16.0,
-            -162.0
+            -22,
+            16,
+            -162
           ],
           "handleRight": [
-            -10.0,
-            13.0,
-            -124.0
+            -10,
+            13,
+            -124
           ]
         },
         {
           "co": [
-            14.0,
+            14,
             7.2,
-            -74.0
+            -74
           ],
           "handleLeft": [
-            2.0,
-            9.0,
-            -96.0
+            2,
+            9,
+            -96
           ],
           "handleRight": [
-            20.0,
+            20,
             6.2,
-            -48.0
+            -48
           ]
         },
         {
           "co": [
-            -8.0,
+            -8,
             12.5,
-            16.0
+            16
           ],
           "handleLeft": [
-            6.0,
+            6,
             10.5,
-            -10.0
+            -10
           ],
           "handleRight": [
-            -14.0,
+            -14,
             13.5,
-            30.0
+            30
           ]
         }
       ]
@@ -136,375 +1584,56 @@
       "points": [
         {
           "co": [
-            18.0,
-            15.0,
-            -148.0
+            18,
+            15,
+            -148
           ],
           "handleLeft": [
-            22.0,
-            16.0,
-            -162.0
+            22,
+            16,
+            -162
           ],
           "handleRight": [
-            10.0,
-            13.0,
-            -124.0
+            10,
+            13,
+            -124
           ]
         },
         {
           "co": [
-            -14.0,
+            -14,
             7.2,
-            -74.0
+            -74
           ],
           "handleLeft": [
-            -2.0,
-            9.0,
-            -96.0
+            -2,
+            9,
+            -96
           ],
           "handleRight": [
-            -20.0,
+            -20,
             6.2,
-            -48.0
+            -48
           ]
         },
         {
           "co": [
-            8.0,
+            8,
             12.5,
-            16.0
+            16
           ],
           "handleLeft": [
-            -6.0,
+            -6,
             10.5,
-            -10.0
+            -10
           ],
           "handleRight": [
-            14.0,
+            14,
             13.5,
-            30.0
+            30
           ]
         }
       ]
     }
-  ],
-  "waves": [
-    {
-      "index": 0,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "interceptor",
-          "x": -18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_l"
-        },
-        {
-          "kind": "interceptor",
-          "x": 18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0.5,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_r"
-        }
-      ],
-      "comms": {
-        "freq": 360,
-        "duration": 4.2,
-        "speaker": "FOX // LEADER",
-        "msg": "Blender Studio Sector 04 live! Watch the B\u00e9zier swoop formation!",
-        "color": "#57e6ff"
-      }
-    },
-    {
-      "index": 1,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "gunship",
-          "x": -10,
-          "y": 11.5,
-          "z": -146,
-          "patternOffset": 0,
-          "pattern": "strafe"
-        },
-        {
-          "kind": "interceptor",
-          "x": 12,
-          "y": 13.5,
-          "z": -138,
-          "patternOffset": 1.2,
-          "pattern": "corkscrew"
-        }
-      ]
-    },
-    {
-      "index": 2,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "interceptor",
-          "x": -18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_l"
-        },
-        {
-          "kind": "interceptor",
-          "x": 18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_r"
-        },
-        {
-          "kind": "gunship",
-          "x": 0,
-          "y": 10.0,
-          "z": -152,
-          "patternOffset": 1.5,
-          "pattern": "weave"
-        }
-      ]
-    },
-    {
-      "index": 3,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "interceptor",
-          "x": -14,
-          "y": 8.0,
-          "z": -136,
-          "patternOffset": 0,
-          "pattern": "corkscrew"
-        },
-        {
-          "kind": "interceptor",
-          "x": 0,
-          "y": 14.0,
-          "z": -144,
-          "patternOffset": 0.9,
-          "pattern": "corkscrew"
-        },
-        {
-          "kind": "interceptor",
-          "x": 14,
-          "y": 8.0,
-          "z": -136,
-          "patternOffset": 1.8,
-          "pattern": "corkscrew"
-        }
-      ]
-    },
-    {
-      "index": 4,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "gunship",
-          "x": -11,
-          "y": 12.0,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "strafe"
-        },
-        {
-          "kind": "gunship",
-          "x": 11,
-          "y": 14.0,
-          "z": -154,
-          "patternOffset": 2.4,
-          "pattern": "strafe"
-        }
-      ]
-    },
-    {
-      "index": 5,
-      "relativeToFloor": false,
-      "enemies": [
-        {
-          "kind": "interceptor",
-          "x": -18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_l"
-        },
-        {
-          "kind": "interceptor",
-          "x": 18,
-          "y": 15,
-          "z": -148,
-          "patternOffset": 0,
-          "pattern": "bezier",
-          "bezierCurveId": "s4_s_swoop_r"
-        }
-      ]
-    }
-  ],
-  "rings": [
-    {
-      "x": -9.5,
-      "y": 7.5,
-      "z": -155,
-      "isUpgrade": true,
-      "relativeToFloor": true
-    },
-    {
-      "x": 9.5,
-      "y": 11.5,
-      "z": -155,
-      "isUpgrade": false,
-      "relativeToFloor": true
-    },
-    {
-      "x": 0.0,
-      "y": 8.8,
-      "z": -155,
-      "isUpgrade": true,
-      "relativeToFloor": true
-    },
-    {
-      "x": -10.0,
-      "y": 13.0,
-      "z": -155,
-      "isUpgrade": false,
-      "relativeToFloor": true
-    }
-  ],
-  "scenery": {
-    "props": [
-      {
-        "kind": "canyoncliff",
-        "x": -44,
-        "y": 0,
-        "z": -28,
-        "scale": 1.45,
-        "rotY": 0.3,
-        "variant": 0
-      },
-      {
-        "kind": "canyoncliff",
-        "x": 45,
-        "y": 0,
-        "z": -64,
-        "scale": 1.45,
-        "rotY": 1.0,
-        "variant": 1
-      },
-      {
-        "kind": "canyoncliff",
-        "x": -46,
-        "y": 0,
-        "z": -108,
-        "scale": 1.45,
-        "rotY": 1.7,
-        "variant": 2
-      },
-      {
-        "kind": "canyoncliff",
-        "x": 44,
-        "y": 0,
-        "z": -154,
-        "scale": 1.45,
-        "rotY": 2.4,
-        "variant": 0
-      },
-      {
-        "kind": "canyoncliff",
-        "x": -45,
-        "y": 0,
-        "z": -204,
-        "scale": 1.45,
-        "rotY": 3.1,
-        "variant": 1
-      },
-      {
-        "kind": "canyoncliff",
-        "x": 46,
-        "y": 0,
-        "z": -258,
-        "scale": 1.45,
-        "rotY": 3.8,
-        "variant": 2
-      },
-      {
-        "kind": "butte",
-        "x": -23,
-        "y": 0,
-        "z": -48,
-        "scale": 1.38,
-        "rotY": 0.5,
-        "variant": "tall"
-      },
-      {
-        "kind": "butte",
-        "x": 24,
-        "y": 0,
-        "z": -132,
-        "scale": 1.38,
-        "rotY": 1.4,
-        "variant": "short"
-      },
-      {
-        "kind": "butte",
-        "x": -22,
-        "y": 0,
-        "z": -212,
-        "scale": 1.38,
-        "rotY": 2.2,
-        "variant": "tall"
-      },
-      {
-        "kind": "butte",
-        "x": 23,
-        "y": 0,
-        "z": -286,
-        "scale": 1.38,
-        "rotY": 3.0,
-        "variant": "short"
-      },
-      {
-        "kind": "bridge",
-        "x": 0,
-        "y": 0,
-        "z": -106,
-        "scale": 1.0,
-        "rotY": 0
-      },
-      {
-        "kind": "bridge",
-        "x": 0,
-        "y": 0,
-        "z": -242,
-        "scale": 1.0,
-        "rotY": 0
-      },
-      {
-        "kind": "boulder",
-        "x": -13,
-        "y": 0,
-        "z": -74,
-        "scale": 1.45,
-        "rotY": 0
-      },
-      {
-        "kind": "boulder",
-        "x": 14,
-        "y": 0,
-        "z": -180,
-        "scale": 1.45,
-        "rotY": 0
-      }
-    ]
-  }
+  ]
 }

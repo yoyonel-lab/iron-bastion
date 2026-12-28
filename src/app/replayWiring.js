@@ -100,19 +100,28 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
   if (!started) b.splash.revealStartMenu();
 }
 
-async function ensureV2DemoLevelRegistered() {
-  const [
-    { V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel },
-    { validateLevelDefinition },
-    { getLevel, registerLevel },
-  ] = await Promise.all([
+/**
+ * Lazily ensures Sector 04 (`schemaVersion: 2`) is registered, preferring
+ * `assets/studio/levels/sector_04.json` over HTTP and falling back to `buildV2RailDemoLevel()`
+ * when offline or running headless without `fetch`.
+ *
+ * @param {{ fetchImpl?: typeof fetch, loaderMod?: any }} [opts] Optional DI overrides for tests.
+ * @returns {Promise<number>} Registered Sector 04 level ID (`4`).
+ */
+export async function ensureV2DemoLevelRegistered({ fetchImpl = globalThis.fetch, loaderMod = null } = {}) {
+  const [{ S4_STUDIO_LEVEL_URL, V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel }, loader] = await Promise.all([
     import('../core/v2DemoLevel.js'),
-    import('../core/levelSchema.js'),
-    import('../gameplay/levelLoader.js'),
+    loaderMod || import('../gameplay/levelLoader.js'),
   ]);
-  if (!getLevel(V2_RAIL_DEMO_LEVEL_ID)) {
-    registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
+  if (loader.getLevel(V2_RAIL_DEMO_LEVEL_ID)) return V2_RAIL_DEMO_LEVEL_ID;
+  if (typeof fetchImpl === 'function') {
+    try {
+      if ((await loader.loadLevelFromUrl(S4_STUDIO_LEVEL_URL, fetchImpl))?.ok) return V2_RAIL_DEMO_LEVEL_ID;
+    } catch {
+      /* offline fallback */
+    }
   }
+  loader.registerLevel(buildV2RailDemoLevel(), (await import('../core/levelSchema.js')).validateLevelDefinition);
   return V2_RAIL_DEMO_LEVEL_ID;
 }
 
@@ -171,6 +180,18 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
     b.splash.revealStartMenu();
   }
   if (!captureMode) b.refs.loop.start();
+}
+
+function ensureV2ForkBeacons(b) {
+  const r = b.refs;
+  if (r.v2ForkBeacons || r._v2FbP || (r._v2FbF || 0) >= 2) return;
+  r._v2FbP = import('../graphics/v2ForkBeacons.js')
+    .then(({ createV2ForkBeacons }) => (r.v2ForkBeacons ??= createV2ForkBeacons(b.gfx?.scene)))
+    .catch((e) => {
+      r._v2FbF = (r._v2FbF || 0) + 1;
+      r._v2FbP = null;
+      console.warn('v2ForkBeacons:', e);
+    });
 }
 
 /**
@@ -415,6 +436,12 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       refs.dbg.refs.reveal?.tick(dt);
     },
     onAfterInterpolate: (/** @type {number} */ z) => {
+      if (state.v2Rail) {
+        if (refs.v2ForkBeacons) refs.v2ForkBeacons.update(state, kin, z, state.simTime || 0);
+        else ensureV2ForkBeacons(b);
+      } else if (refs.v2ForkBeacons?.group?.visible) {
+        refs.v2ForkBeacons.update(state, kin, z, state.simTime || 0);
+      }
       const r = refs.dbg.refs;
       r.st4d?.update(z);
       r.shadowDebugger?.update();

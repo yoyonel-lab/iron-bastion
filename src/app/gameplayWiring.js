@@ -11,7 +11,13 @@ import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInput
 export { createHaptics };
 import { createGameState } from '../gameplay/state.js';
 import { createSimulation } from '../gameplay/physics.js';
-import { getBiomeForLevel, resolveLevelFromHash } from '../gameplay/levelLoader.js';
+import {
+  getBiomeForLevel,
+  getLevel,
+  loadLevelsFromIndexUrl,
+  resolveLevelFromHash,
+} from '../gameplay/levelLoader.js';
+import { ensureV2DemoLevelRegistered } from './replayWiring.js';
 
 /** Fixed-capacity ring buffer size for simulation-to-presentation outbox events. */
 const DEFAULT_OUTBOX_CAPACITY = 256;
@@ -257,10 +263,19 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     }),
     { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
   );
+  const ensureDynamicLevelLoaded = (opts) => {
+    const h = (typeof window !== 'undefined' ? window.location.hash : '').trim();
+    const req = Number.isInteger(opts?.startLevel)
+      ? opts.startLevel
+      : Number(/^#(?:level|boss|s)(\d+)$/i.exec(h)?.[1] || resolveLevelFromHash(h).levelId);
+    if (req < 4 || getLevel(req)) return null;
+    return req === 4 ? ensureV2DemoLevelRegistered() : loadLevelsFromIndexUrl().catch(() => {});
+  };
   const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
   refs.appController = createAppController(
     Object.assign(appCfg, {
       replayActions: replayMenuActions,
+      ensureLevelLoaded: ensureDynamicLevelLoaded,
       clearTransientInputs: clearInputs,
       onVisualChange: () => refs.loop?.requestPausedRender?.(),
     })

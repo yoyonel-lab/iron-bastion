@@ -34,6 +34,14 @@ test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for
   assert.ok(Math.abs(wf.cruise - 20.4) < 0.05);
   assert.ok(Math.abs(wf.brake - 43.05) < 0.05);
   assert.ok(Math.abs(wf.spreadSec - 28.68) < 0.05);
+
+  // S4 schemaVersion: 2 Bishop rail showcase metrics
+  const s4 = byId.get(4);
+  assert.ok(s4, 'missing Sector 4 v2 showcase');
+  assert.equal(s4.schemaVersion, 2);
+  assert.ok(s4.activeSec > 0);
+  assert.ok(s4.diversity.branchCount >= 2);
+  assert.ok(s4.diversity.curvatureRadPerM > 0);
 });
 
 test('simulatePhase1Profile and analyzeLevelPacing handle empty waves and stay 100% deterministic', () => {
