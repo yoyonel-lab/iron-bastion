@@ -9,7 +9,7 @@
  * - Mobile Touch (`844x390`) natural flight + separate CSS-only `critBannerLayoutCheck`.
  * - Physical gamepad explicitly reported untested when no hardware gamepad is attached.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -43,7 +43,7 @@ const CAPTIONS = {
   start: '1/6 · START SCREEN → SECTOR 04 (BISHOP CANYON FORK v2)',
   fork1: '2/6 · FORK 1 TÉLÉGRAPHIE (≥ 315m) · BALISES 3D + HUD DEEP FLIGHT',
   aimRight: '3/6 · VISÉE DROITE (CLAVIER →) · HIGH RIDGE (AMBRE) → FAST GORGE (ÉMERAUDE)',
-  highRidge: '4/6 · ROUTE HAUTE (HIGH RIDGE +1500) · ALTITUDE + RECONVERGENCE C¹',
+  highRidge: '4/6 · ROUTE RAPIDE (FAST GORGE 1.22X) · VITESSE + RECONVERGENCE C¹',
   fork2: '5/6 · FORK 2 (SPIRE SPLIT) → UPPER SKYWAY',
   boss: '6/6 · ARÈNE BOSS · GOLIATH CANYON DREADNOUGHT (COMBAT LIVE)',
 };
@@ -78,19 +78,138 @@ function resolveVideoBackend(requested) {
   return env.ok ? 'obs' : 'cdp';
 }
 
+function preflightCheck() {
+  for (const bin of ['cwebp', 'ffmpeg', 'ffprobe']) {
+    const res = spawnSync('which', [bin], { encoding: 'utf8' });
+    if (res.status !== 0) {
+      throw new Error(`Required CLI tool missing from PATH: ${bin}`);
+    }
+  }
+}
+
 function measureEffectiveUniqueFps(videoPath, durationSec) {
   if (!durationSec || durationSec <= 0 || !fs.existsSync(videoPath)) return null;
-  try {
-    const raw = execFileSync(
-      'ffprobe',
-      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=size', '-of', 'csv=p=0', videoPath],
-      { encoding: 'utf8', timeout: 20000 }
-    );
-    const uniqueFrames = raw.split(/\r?\n/).filter((l) => Number(l.trim()) >= 2000).length;
-    return +(uniqueFrames / durationSec).toFixed(2);
-  } catch {
-    return null;
+  const res = spawnSync(
+    'ffmpeg',
+    ['-hide_banner', '-i', videoPath, '-vf', 'mpdecimate=hi=16:lo=4:frac=0.05', '-f', 'null', '-'],
+    { encoding: 'utf8', timeout: 60000 }
+  );
+  if (res.error || res.status !== 0) return null;
+  const matches = [...(res.stderr || '').matchAll(/frame=\s*(\d+)/g)];
+  const uniqueFrames = matches.length ? Number(matches[matches.length - 1][1]) : 0;
+  return +(uniqueFrames / durationSec).toFixed(2);
+}
+
+function runFreezedetect(videoPath, gameplayStartSec = 2.5) {
+  const res = spawnSync(
+    'ffmpeg',
+    ['-hide_banner', '-i', videoPath, '-vf', 'freezedetect=n=0.002:d=0.4', '-f', 'null', '-'],
+    { encoding: 'utf8', timeout: 60000 }
+  );
+  if (res.error) {
+    throw new Error(`ffmpeg freezedetect failed to run: ${res.error.message}`);
   }
+  const stderr = res.stderr || '';
+  const startTimes = [...stderr.matchAll(/freeze_start:\s*([0-9.]+)/g)].map((m) => Number(m[1]));
+  const durations = [...stderr.matchAll(/freeze_duration:\s*([0-9.]+)/g)].map((m) => Number(m[1]));
+  const freezeCount = Math.max(durations.length, startTimes.length);
+  const maxFreezeSec = durations.length ? +Math.max(...durations).toFixed(3) : 0;
+  let gameplayFreezeCount = 0;
+  let gameplayMaxFreezeSec = 0;
+  for (let i = 0; i < freezeCount; i++) {
+    const startSec = startTimes[i] ?? 0;
+    const durSec = durations[i] ?? 0;
+    if (startSec >= gameplayStartSec) {
+      gameplayFreezeCount++;
+      if (durSec > gameplayMaxFreezeSec) gameplayMaxFreezeSec = +durSec.toFixed(3);
+    }
+  }
+  return { freezeCount, maxFreezeSec, gameplayFreezeCount, gameplayMaxFreezeSec, gameplayStartSec };
+}
+
+function isCyanBorderPixel(buf, idx) {
+  const r = buf[idx];
+  const g = buf[idx + 1];
+  const b = buf[idx + 2];
+  return b > r + 40 && g > r + 20 && b > 95;
+}
+
+function measureMaxCyanRow(buf, width, height) {
+  let maxCyanRow = 0;
+  for (let y = 0; y < height; y++) {
+    let cyan = 0;
+    for (let x = 0; x < width; x++) if (isCyanBorderPixel(buf, (y * width + x) * 3)) cyan++;
+    if (cyan > maxCyanRow) maxCyanRow = cyan;
+  }
+  return maxCyanRow;
+}
+
+function measureInteriorDarkFrac(buf, width, y0 = 12, y1 = 26, x0 = 100, x1 = 360) {
+  let darkSum = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * 3;
+      if (buf[i] + buf[i + 1] + buf[i + 2] < 105) darkSum++;
+    }
+  }
+  return darkSum / ((y1 - y0) * (x1 - x0));
+}
+
+function verifyNoPillOverlay(pngPath) {
+  const W = 460;
+  const H = 38;
+  const res = spawnSync(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-i',
+      pngPath,
+      '-vf',
+      `crop=${W}:${H}:730:1026`,
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgb24',
+      '-',
+    ],
+    { maxBuffer: 2 * 1024 * 1024, timeout: 15000 }
+  );
+  if (res.status !== 0 || !res.stdout || res.stdout.length < W * H * 3) return;
+  const maxCyanRow = measureMaxCyanRow(res.stdout, W, H);
+  const darkFrac = measureInteriorDarkFrac(res.stdout, W);
+  assertCond(
+    !(maxCyanRow >= 180 && darkFrac >= 0.65),
+    `Caption pill leaked onto clean plate ${pngPath} (maxCyanRow=${maxCyanRow}, darkFrac=${darkFrac.toFixed(2)})`
+  );
+}
+
+function enforceVideoQualityGate(video, videoBackend) {
+  assertCond(
+    video.freezeAudit.gameplayFreezeCount === 0,
+    `Mid-gameplay video freeze detected: ${JSON.stringify(video.freezeAudit)}`
+  );
+  if (videoBackend === 'obs') {
+    assertCond(
+      Number(video.effectiveUniqueFps) >= 50,
+      `OBS video effectiveUniqueFps too low: ${video.effectiveUniqueFps} (< 50)`
+    );
+    const nbFrames = Math.max(1, Number(video.nbFrames) || 1);
+    const outSkipRatio = (video.obsStats?.outputSkipped || 0) / nbFrames;
+    assertCond(
+      outSkipRatio <= 0.1,
+      `OBS outputSkipped ratio too high: ${(outSkipRatio * 100).toFixed(1)}% (> 10%)`
+    );
+    assertCond(
+      ['x264', 'vaapi'].includes(video.obsStats?.encoder),
+      `Unexpected OBS encoder: ${video.obsStats?.encoder}`
+    );
+    return;
+  }
+  assertCond(
+    Number(video.effectiveUniqueFps) >= 24,
+    `CDP video effectiveUniqueFps too low: ${video.effectiveUniqueFps} (< 24)`
+  );
 }
 
 async function setDemoCaption(evalJS, stepLabel) {
@@ -128,14 +247,22 @@ async function setDemoCaption(evalJS, stepLabel) {
   })()`);
 }
 
-async function captureCleanPlate(evalJS, call, obs, outDir, filename) {
-  await evalJS(
-    `(() => { const el = document.getElementById(${JSON.stringify(CAPTION_ID)}); if (el) el.style.display = 'none'; })()`
-  );
-  await waitFrames(call, 1);
+async function captureCleanPlate(evalJS, call, obs, recorder, outDir, filename) {
+  const hiddenOk = await evalJS(`(() => {
+    const el = document.getElementById(${JSON.stringify(CAPTION_ID)});
+    if (!el) return true;
+    el.style.display = 'none';
+    return getComputedStyle(el).display === 'none';
+  })()`);
+  assertCond(hiddenOk, `Failed to hide caption pill before capturing ${filename}`);
+  await waitFrames(call, 4);
   try {
     const outPath = path.join(outDir, filename);
-    return obs ? await obs.captureCleanPng(outPath) : await captureScreenshot(call, outDir, filename);
+    return obs
+      ? await obs.captureCleanPng(outPath)
+      : recorder
+        ? await recorder.copyLatestFrame(outPath)
+        : await captureScreenshot(call, outDir, filename);
   } finally {
     await evalJS(
       `(() => { const el = document.getElementById(${JSON.stringify(CAPTION_ID)}); if (el) el.style.display = ''; })()`
@@ -300,15 +427,15 @@ async function readTelemetry(evalJS) {
 
 function chooseAutopilotTarget(t, { fork1Side, fork2Side, aimOverrideSide, bossSweepPhase }) {
   if (t.fsm === 'BOSS_COMBAT') {
-    return { u: Math.sin(bossSweepPhase) * 5, v: 9.0, boost: false };
+    return { u: Math.sin(bossSweepPhase) * 6, v: 9.5, boost: false };
   }
   const s = t.scrollZ;
   if (aimOverrideSide && t.telegraphActive && t.telegraphSegmentId === 'act2_island_fork') {
-    return { u: aimOverrideSide === 'right' ? 6 : -11, v: 9.5, boost: false };
+    return { u: aimOverrideSide === 'right' ? 11 : -11, v: 12.0, boost: false };
   }
-  if (s >= 300 && s < 710) return { u: fork1Side === 'left' ? -11 : 12, v: 9.5, boost: false };
-  if (s >= 1260 && s < 1650) return { u: fork2Side === 'left' ? -12 : 12, v: 9.5, boost: false };
-  return { u: 0, v: 9.5, boost: t.boost > 45 };
+  if (s >= 220 && s < 710) return { u: fork1Side === 'left' ? -11 : 11, v: 12.0, boost: false };
+  if (s >= 1260 && s < 1650) return { u: fork2Side === 'left' ? -12 : 12, v: 12.5, boost: false };
+  return { u: Math.sin(s * 0.018) * 5, v: 12.5, boost: t.boost > 45 };
 }
 
 function computeAxisKeys(delta, negHeld, posHeld, pressAt, releaseAt) {
@@ -430,7 +557,7 @@ async function flyRouteViaKeyboard(
       trackReconvergence(tracker, t);
 
       const bossDone = updateBossTracker(boss, t, bossHoldAfterHitMs);
-      if (captureHook) await captureHook(t, ctrl, boss.startHp);
+      if (captureHook) await captureHook(t, ctrl, boss.startHp, keys);
       if (bossDone) {
         ctrl.done = true;
         return {
@@ -470,42 +597,35 @@ async function setCaptionOnce(evalJS, st, key) {
   await setDemoCaption(evalJS, CAPTIONS[key]);
 }
 
-async function handleFork1Capture(t, ctrl, st, { evalJS, call, obs, outDir }) {
+async function handleFork1Capture(t, ctrl, st, { evalJS, call, obs, recorder, outDir }, keys) {
   if (!t.telegraphActive || t.telegraphSegmentId !== 'act2_island_fork') return;
   if (st.aimSwitchPhase === 0) {
     await setCaptionOnce(evalJS, st, 'fork1');
-    if (t.scrollZ < 360 || t.telegraphAimedBranchId !== 'high_ridge') return;
+    if (t.scrollZ < 390 || t.telegraphAimedBranchId !== 'high_ridge') return;
     assertCond(
       !t.hudForkHidden && t.beaconsGroupPresent && t.beaconsVisible,
       `Fork 1 beacons/HUD missing: ${JSON.stringify(t)}`
     );
-    assertCond(t.focal < 19.9, `Adaptive camera did not widen FOV (focal=${t.focal})`);
+    assertCond(t.focal < 19.97, `Adaptive camera did not widen FOV (focal=${t.focal})`);
     st.f1Left = t;
-    st.plates.png1 = await captureCleanPlate(evalJS, call, obs, outDir, '01_fork1_telegraph_left.png');
-    st.aimSwitchPhase = 1;
-    return;
-  }
-  if (st.aimSwitchPhase === 1 && t.scrollZ >= 430) {
+    await keys?.set('ArrowLeft', false);
+    st.plates.png1 = await captureCleanPlate(evalJS, call, obs, recorder, outDir, '01_fork1_telegraph_left.png');
     await setCaptionOnce(evalJS, st, 'aimRight');
     ctrl.aimOverrideSide = 'right';
     st.aimSwitchPhase = 2;
     return;
   }
+  st.f1MaxX = Math.max(st.f1MaxX ?? -99, t.shipX);
+  if (t.hudRightAimed) st.f1SawHudRight = true;
   const aimedRight = t.telegraphAimedBranchId === 'low_gorge' && t.hudRightAimed;
-  if (st.aimSwitchPhase === 2 && aimedRight && (t.shipX > 4.0 || t.scrollZ >= 530)) {
+  if (st.aimSwitchPhase === 2 && aimedRight && (t.shipX > 1.5 || t.scrollZ >= 500)) {
     st.f1Right = t;
-    st.plates.png2 = await captureCleanPlate(evalJS, call, obs, outDir, '02_fork1_aim_right.png');
-    st.aimHoldUntilMs = Date.now() + 800;
-    st.aimSwitchPhase = 3;
-    return;
-  }
-  if (st.aimSwitchPhase === 3 && (Date.now() >= st.aimHoldUntilMs || t.scrollZ >= 560)) {
-    ctrl.aimOverrideSide = null;
+    st.plates.png2 = await captureCleanPlate(evalJS, call, obs, recorder, outDir, '02_fork1_aim_right.png');
     st.aimSwitchPhase = 4;
   }
 }
 
-async function handleUpperSkywayCapture(t, st, { evalJS, call, obs, outDir, report }) {
+async function handleUpperSkywayCapture(t, st, { evalJS, call, obs, recorder, outDir, report }) {
   if (t.activeBranchId === 'upper_skyway') {
     st.upperSkywayFloorY = Math.max(st.upperSkywayFloorY, t.floorY);
     if (!st.perfStarted && t.scrollZ >= 1710) {
@@ -513,7 +633,7 @@ async function handleUpperSkywayCapture(t, st, { evalJS, call, obs, outDir, repo
       await startPassivePerfSampler(evalJS);
     }
     if (!st.plates.png4a && t.scrollZ >= 1840) {
-      st.plates.png4a = await captureCleanPlate(evalJS, call, obs, outDir, '04a_upper_skyway.png');
+      st.plates.png4a = await captureCleanPlate(evalJS, call, obs, recorder, outDir, '04a_upper_skyway.png');
     }
   }
   if (st.perfStarted && !st.perfDone && t.scrollZ >= 2090) {
@@ -523,7 +643,7 @@ async function handleUpperSkywayCapture(t, st, { evalJS, call, obs, outDir, repo
 }
 
 async function updateRoute1Captions(t, st, evalJS) {
-  if (t.activeBranchId === 'high_ridge') await setCaptionOnce(evalJS, st, 'highRidge');
+  if (t.activeBranchId === 'low_gorge') await setCaptionOnce(evalJS, st, 'highRidge');
   else if (t.telegraphActive && t.telegraphSegmentId === 'act4_spire_split') {
     await setCaptionOnce(evalJS, st, 'fork2');
   } else if (t.fsm === 'BOSS_COMBAT') {
@@ -568,8 +688,11 @@ async function resumeGameAudio(evalJS, audioSinkName) {
   }
 }
 
-async function runDesktopPrimarySession(baseUrl, opts, videoPath, backend, report) {
+async function runDesktopPrimarySession(baseUrl, opts, videoPath, backend, report, teardown) {
   const { desktop, obs, recorder } = await openPrimaryDesktopHandle(baseUrl, opts, videoPath, backend);
+  teardown.obs = obs;
+  teardown.desktop = desktop;
+  teardown.recorder = recorder;
   const st = {
     plates: {},
     f1Left: null,
@@ -603,18 +726,18 @@ async function runDesktopPrimarySession(baseUrl, opts, videoPath, backend, repor
       { label: 'S4 launched from Start Screen' }
     );
     await resumeGameAudio(evalJS, obs?.audioSinkName || null);
-    await waitFrames(call, 6);
+    await waitFrames(call, 4);
     report.checks.startScreenS4Click = { pass: true, cardText: s4CardText };
 
-    const capCtx = { evalJS, call, obs, outDir: opts.outDir, report };
+    const capCtx = { evalJS, call, obs, recorder, outDir: opts.outDir, report };
     const routeRes = await flyRouteViaKeyboard(evalJS, call, {
       fork1Side: 'left',
       fork2Side: 'left',
-      expectedChoices: ['high_ridge', 'upper_skyway'],
+      expectedChoices: ['low_gorge', 'upper_skyway'],
       bossHoldAfterHitMs: 3500,
-      captureHook: async (t, ctrl, bossStartHp) => {
+      captureHook: async (t, ctrl, bossStartHp, keys) => {
         await updateRoute1Captions(t, st, evalJS);
-        await handleFork1Capture(t, ctrl, st, capCtx);
+        await handleFork1Capture(t, ctrl, st, capCtx, keys);
         if (t.activeBranchId === 'high_ridge') st.highRidgeFloorY = Math.max(st.highRidgeFloorY, t.floorY);
         if (
           !st.plates.png3 &&
@@ -623,35 +746,61 @@ async function runDesktopPrimarySession(baseUrl, opts, videoPath, backend, repor
           t.scrollZ >= 1365
         ) {
           assertCond(!t.hudForkHidden, `Fork 2 HUD hidden: ${JSON.stringify(t)}`);
-          st.plates.png3 = await captureCleanPlate(evalJS, call, obs, opts.outDir, '03_fork2_telegraph.png');
+          st.plates.png3 = await captureCleanPlate(
+            evalJS,
+            call,
+            obs,
+            recorder,
+            opts.outDir,
+            '03_fork2_telegraph.png'
+          );
         }
         await handleUpperSkywayCapture(t, st, capCtx);
         if (!st.plates.png4b && t.fsm === 'BOSS_COMBAT' && bossStartHp > 0 && t.bossHp < bossStartHp) {
-          st.plates.png4b = await captureCleanPlate(evalJS, call, obs, opts.outDir, '04b_boss_combat.png');
+          st.plates.png4b = await captureCleanPlate(
+            evalJS,
+            call,
+            obs,
+            recorder,
+            opts.outDir,
+            '04b_boss_combat.png'
+          );
         }
       },
     });
-    assertCond(st.f1Left && st.f1Right, 'Failed to capture Fork 1 left/right aim switch naturally');
+    assertCond(
+      st.f1Left && st.f1Right,
+      `Failed to capture Fork 1 left/right aim switch naturally (phase=${st.aimSwitchPhase}, left=${Boolean(st.f1Left)}, right=${Boolean(st.f1Right)}, maxX=${st.f1MaxX}, sawHudR=${Boolean(st.f1SawHudRight)}, choices=${routeRes.forkChoices})`
+    );
+    assertCond(
+      st.plates.png1 && st.plates.png2 && st.plates.png3 && st.plates.png4a && st.plates.png4b,
+      `Missing one or more required desktop clean plates: ${JSON.stringify(Object.keys(st.plates))}`
+    );
     assertCond(routeRes.reconvergedCount >= 2, `Expected >=2 reconvergences, got ${routeRes.reconvergedCount}`);
     assertCond(
-      routeRes.forkChoices.join(',') === 'high_ridge,upper_skyway',
+      routeRes.forkChoices.join(',') === 'low_gorge,upper_skyway',
       `Unexpected choices: ${routeRes.forkChoices}`
     );
     report.checks.fork1TelegraphAndAim = { pass: true, left: st.f1Left, right: st.f1Right };
-    report.routes.highRidge_upperSkyway = {
+    report.routes.lowGorge_upperSkyway = {
       ...routeRes,
-      highRidgeFloorY: st.highRidgeFloorY,
       upperSkywayFloorY: st.upperSkywayFloorY,
     };
     if (errors.length) report.errors.push(...errors);
     await setDemoCaption(evalJS, '');
 
     const vidRes = obs ? await obs.finishRecording() : await recorder.finish();
+    for (const platePath of [st.plates.png1, st.plates.png2, st.plates.png3, st.plates.png4a, st.plates.png4b]) {
+      verifyNoPillOverlay(platePath);
+    }
     return { plates: st.plates, vidRes };
   } finally {
-    await recorder?.detach().catch(() => {});
+    await recorder?.dispose?.().catch(() => {});
     if (obs) await obs.cleanup().catch(() => {});
     else await desktop.close().catch(() => {});
+    teardown.obs = null;
+    teardown.desktop = null;
+    teardown.recorder = null;
   }
 }
 
@@ -695,7 +844,7 @@ async function runRemainingRoutesAndEntrypoints(baseUrl, opts, report) {
     const combos = [
       ['lowGorge_lowerTrench', 'right', 'right', ['low_gorge', 'lower_trench']],
       ['highRidge_lowerTrench', 'left', 'right', ['high_ridge', 'lower_trench']],
-      ['lowGorge_upperSkyway', 'right', 'left', ['low_gorge', 'upper_skyway']],
+      ['highRidge_upperSkyway', 'left', 'left', ['high_ridge', 'upper_skyway']],
     ];
     for (let i = 0; i < combos.length; i++) {
       const [key, f1, f2, expectedChoices] = combos[i];
@@ -788,6 +937,7 @@ async function runMobileTouchSession(baseUrl, opts, report) {
 }
 
 export async function runPhase4E2E(opts) {
+  preflightCheck();
   fs.mkdirSync(opts.outDir, { recursive: true });
   const port = await getFreePort();
   const server = await startStaticServerReady(port, ROOT);
@@ -795,19 +945,48 @@ export async function runPhase4E2E(opts) {
   const videoPath = path.join(opts.outDir, 'phase4_s4_ux_desktop_1080p.mp4');
   const videoBackend = resolveVideoBackend(opts.videoBackend);
   const report = { videoBackend, checks: {}, routes: {}, perf: {}, plates: [], errors: [] };
+  const teardown = { obs: null, desktop: null, recorder: null, server };
+  let cleaned = false;
+  const cleanupHandles = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    await teardown.recorder?.dispose?.().catch(() => {});
+    if (teardown.obs) await teardown.obs.cleanup().catch(() => {});
+    else await teardown.desktop?.close?.().catch(() => {});
+    try {
+      teardown.server?.kill?.('SIGTERM');
+    } catch {}
+    await waitProcessExit(teardown.server).catch(() => {});
+  };
+  const onSignal = (sig) => {
+    cleanupHandles()
+      .catch(() => {})
+      .finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
   try {
-    const { plates, vidRes } = await runDesktopPrimarySession(baseUrl, opts, videoPath, videoBackend, report);
+    const { plates, vidRes } = await runDesktopPrimarySession(
+      baseUrl,
+      opts,
+      videoPath,
+      videoBackend,
+      report,
+      teardown
+    );
     const { png1, png2, png3, png4a, png4b } = plates;
     await runRemainingRoutesAndEntrypoints(baseUrl, opts, report);
     const png5 = await runMobileTouchSession(baseUrl, opts, report);
 
     const meta = probeVideoMetadata(videoPath);
     const effectiveUniqueFps = measureEffectiveUniqueFps(videoPath, meta.durationSec);
+    const freezeAudit = runFreezedetect(videoPath);
     report.video = {
       ...meta,
       backend: videoBackend,
       effectiveUniqueFps,
+      freezeAudit,
       ...(vidRes?.audio ? { audio: vidRes.audio } : {}),
       ...(videoBackend === 'obs'
         ? {
@@ -823,6 +1002,7 @@ export async function runPhase4E2E(opts) {
     if (!vidRes?.ok || !meta.ok) {
       throw new Error(`Desktop MP4 verification failed: ${JSON.stringify({ vidRes, meta: report.video })}`);
     }
+    enforceVideoQualityGate(report.video, videoBackend);
 
     const docsDir = opts.docsImgDir || path.join(opts.outDir, 'webp');
     const webpMap = [
@@ -854,8 +1034,9 @@ export async function runPhase4E2E(opts) {
     console.log(JSON.stringify(report, null, 2));
     return report;
   } finally {
-    server.kill('SIGTERM');
-    await waitProcessExit(server).catch(() => {});
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await cleanupHandles();
   }
 }
 

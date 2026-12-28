@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { getFreePort, openSession, sleep, waitProcessExit } from './cdp.mjs';
+import { getFreePort, openSession, waitProcessExit } from './cdp.mjs';
 import {
   OBS_VIDEO_SOURCE_NAME,
   checkObsEnvironment,
@@ -51,6 +51,22 @@ async function shutdownObs(obsWs, obsProc) {
   await waitProcessExit(obsProc, { timeoutMs: 4000, forceSignal: 'SIGKILL' });
 }
 
+function waitObsCaptureActive(obsWs, obsProc, timeoutMs = 3000) {
+  return retryWithWakeup({
+    proc: obsProc,
+    timeoutMs,
+    fallbackMs: 80,
+    exitError: (code) => new Error(`OBS exited (code=${code}) before XComposite capture became active`),
+    timeoutError: () => new Error(`OBS capture did not report activeFps > 0 within ${timeoutMs}ms`),
+    attempt: async () => {
+      const st = await obsWs.call('GetStats');
+      if (Number(st?.activeFps) > 0) return st;
+      throw new Error('OBS activeFps still 0');
+    },
+    subscribeWakeup: (wake) => obsWs.onEvent?.(() => wake()) || null,
+  });
+}
+
 function buildObsStats(startStats, lastStats) {
   return {
     avgObsFps: Number((lastStats?.activeFps || 0).toFixed(2)),
@@ -71,6 +87,7 @@ export async function openObsLiveSession({
   height = 1080,
   fps = 60,
   gpu = 'vulkan',
+  encoder: requestedEncoder = 'x264',
   background = true,
 }) {
   const env = checkObsEnvironment();
@@ -86,29 +103,56 @@ export async function openObsLiveSession({
     ? createIsolatedAudioSink({ sinkName: `ib_live_${process.pid}_${safeLabel}`, monitor: false })
     : null;
   const prevWin = background ? getActiveWindowId() : null;
-  const encoder = env.vaapiDevice ? 'vaapi' : 'x264';
+  const encoder = requestedEncoder === 'vaapi' && env.vaapiDevice ? 'vaapi' : 'x264';
 
   let session = null;
   let obsCfg = null;
   let obsChild = null;
   let obsWs = null;
   let recordingActive = false;
+  let rawOutputPath = null;
   let startStats = null;
   let cleaned = false;
+
+  const onSignal = (sig) => {
+    cleanup()
+      .catch(() => {})
+      .finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
   async function cleanup() {
     if (cleaned) return;
     cleaned = true;
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
     if (recordingActive && obsWs) {
-      await obsWs.call('StopRecord').catch(() => {});
+      try {
+        await obsWs.call('StopRecord');
+      } catch {}
       recordingActive = false;
     }
-    await shutdownObs(obsWs, obsChild?.proc);
+    try {
+      await shutdownObs(obsWs, obsChild?.proc);
+    } catch {}
     obsWs = null;
-    obsCfg?.cleanup();
+    if (rawOutputPath && path.resolve(rawOutputPath) !== path.resolve(outPath)) {
+      try {
+        fs.rmSync(rawOutputPath, { force: true });
+      } catch {}
+      rawOutputPath = null;
+    }
+    try {
+      obsCfg?.cleanup();
+    } catch {}
     obsCfg = null;
-    audio?.cleanup?.();
-    await session?.close?.();
+    try {
+      audio?.cleanup?.();
+    } catch {}
+    try {
+      await session?.close?.();
+    } catch {}
     session = null;
   }
 
@@ -141,7 +185,9 @@ export async function openObsLiveSession({
       encoder,
       vaapiDevice: env.vaapiDevice || '/dev/dri/renderD128',
       rateControl: 'CQP',
-      qp: 24,
+      qp: 26,
+      crf: 19,
+      preset: 'ultrafast',
       audioDeviceId: audio?.monitorSource || null,
       wsPort,
     });
@@ -163,7 +209,7 @@ export async function openObsLiveSession({
       },
       overlay: true,
     });
-    await sleep(300); // sleep-allow: frame-yield (OBS XComposite window texture bind settle)
+    await waitObsCaptureActive(obsWs, obsChild.proc, 3000);
     if (background) sendWindowToBackground(winMeta.wid, prevWin);
   } catch (err) {
     await cleanup();
@@ -177,6 +223,7 @@ export async function openObsLiveSession({
       (d) => d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTED',
       15000
     );
+    started.catch(() => {});
     await obsWs.call('StartRecord');
     await started;
     recordingActive = true;
@@ -184,14 +231,16 @@ export async function openObsLiveSession({
 
   async function captureCleanPng(pngPath) {
     fs.mkdirSync(path.dirname(pngPath), { recursive: true });
+    const outFile = pngPath.replace(/\.png$/i, '.jpg');
     await obsWs.call('SaveSourceScreenshot', {
       sourceName: OBS_VIDEO_SOURCE_NAME,
-      imageFormat: 'png',
-      imageFilePath: pngPath,
+      imageFormat: 'jpg',
+      imageCompressionQuality: 92,
+      imageFilePath: outFile,
       imageWidth: width,
       imageHeight: height,
     });
-    return pngPath;
+    return outFile;
   }
 
   async function finishRecording() {
@@ -200,19 +249,29 @@ export async function openObsLiveSession({
       (d) => d.outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED',
       20000
     );
+    stopped.catch(() => {});
     const resp = await obsWs.call('StopRecord');
     const ev = await stopped;
     recordingActive = false;
     const lastStats = await obsWs.call('GetStats').catch(() => null);
     const rawPath = ev?.outputPath || resp?.outputPath || null;
+    rawOutputPath = rawPath;
 
     await shutdownObs(obsWs, obsChild?.proc);
     obsWs = null;
     if (!rawPath || !fs.existsSync(rawPath)) {
       throw new Error(`OBS did not produce output file at ${rawPath}`);
     }
-    remuxToMp4(rawPath, outPath);
-    if (path.resolve(rawPath) !== path.resolve(outPath)) fs.rmSync(rawPath, { force: true });
+    try {
+      remuxToMp4(rawPath, outPath);
+    } finally {
+      if (path.resolve(rawPath) !== path.resolve(outPath)) {
+        try {
+          fs.rmSync(rawPath, { force: true });
+        } catch {}
+      }
+      rawOutputPath = null;
+    }
 
     const stats = buildObsStats(startStats, lastStats);
     const meta = probeVideoMetadata(outPath);
