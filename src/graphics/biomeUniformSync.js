@@ -9,6 +9,7 @@ import { SUN_DIR } from '../core/math.js';
 import { BUILTIN_BIOMES } from '../core/biomesBuiltin.js';
 import { decodeLandWaterLut, setActiveLandWaterLut } from '../core/waterSurface.js';
 import { SHARED_CLOUD_UNIFORMS } from './cloudSky.js';
+import { markStaticSubtreeDirty } from './sceneVisualSystems.js';
 import { SHARED_WATER_REFL_UNIFORMS } from './waterReflectionShaders.js';
 
 const B0 = BUILTIN_BIOMES[0];
@@ -262,6 +263,7 @@ export function syncBiomeSunDirection(sunDirTuple, sunLight, skyUniforms, oceanU
   skyUniforms.uSunDir.value.copy(_sunVec);
   oceanUniforms.uSunDir.value.copy(_sunVec);
   sunLight.position.copy(_sunVec).multiplyScalar(140);
+  markStaticSubtreeDirty(sunLight);
 }
 
 const SURFACE_MAT_SLOTS = Object.freeze({

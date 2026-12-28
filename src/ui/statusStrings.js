@@ -13,8 +13,10 @@ const BOSS_DEFEAT_PTS = 5000;
 const GEN_DESTROY_PTS = 500;
 
 const fin = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
+const pad2 = (v) => String(v).padStart(2, '0');
 const pad6 = (v) => String(Math.max(0, Math.floor(fin(v)))).padStart(6, '0');
-const grp3 = (n) => String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const grp = (s) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const grp3 = (n) => grp(String(Math.max(0, Math.floor(n))));
 const mkLvl = (
   sectorCode,
   sectorName,
@@ -100,39 +102,6 @@ export const LEVEL_HUD_META = Object.freeze({
   ),
 });
 
-const fmtBr = (s) =>
-  String(s || '')
-    .replace(/_/g, ' ')
-    .trim()
-    .toUpperCase();
-
-/**
- * Formats a concise lane label for the Deep Flight `#hud-fork-guide` indicator.
- * @param {{ branchId?: string, label?: string } | null | undefined} gate Fork gate metadata.
- * @returns {string}
- */
-export function formatForkLaneLabel(gate) {
-  if (!gate) return '';
-  const raw = String(gate.label || '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!raw) return fmtBr(gate.branchId);
-  const i = raw.indexOf('//');
-  return (i >= 0 ? raw.slice(i + 2).trim() : raw).toUpperCase();
-}
-
-/**
- * Appends the active v2 branch tag onto the corridor sector header when traversing a fork branch.
- * Returns `baseTag` unchanged on `v1` sectors or trunk segments.
- * @param {string} baseTag Base sector phase tag.
- * @param {{ activeBranchId?: string | null } | null | undefined} rail Active v2 rail runtime.
- * @returns {string}
- */
-export function formatV2ActTag(baseTag, rail) {
-  const lbl = rail?.activeBranchId ? fmtBr(rail.activeBranchId) : '';
-  return lbl ? `${baseTag} // ${lbl}` : baseTag;
-}
-
 /**
  * Formats simulation time in seconds as `MM:SS`.
  * @param {number} seconds Elapsed mission seconds.
@@ -140,7 +109,7 @@ export function formatV2ActTag(baseTag, rail) {
  */
 export function formatMissionClock(seconds) {
   const total = Math.max(0, Math.floor(fin(seconds)));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
 }
 
 const SHIELD_STATUS_SAFE = Object.freeze({ level: 'safe', label: 'SAFE', visible: true });
@@ -358,20 +327,14 @@ const VICTORY_REPORT_META = Object.freeze({
   1: Object.freeze({
     title: 'IRON BASTION SUNK',
     subtitle: 'Corridor secured — dreadnought destroyed, squadrons scattered.',
-    nextLevel: 2,
-    nextLabel: 'NEXT : SECTOR 02 — RED CANYON',
   }),
   2: Object.freeze({
     title: 'RED CANYON LIBERATED',
     subtitle: 'Canyon secured — Goliath command cruiser downed over the gorge.',
-    nextLevel: 3,
-    nextLabel: 'NEXT : SECTOR 03 — GUIANA AMAZON',
   }),
   3: Object.freeze({
     title: 'AMAZONIAN CANOPY LIBERATED',
     subtitle: 'All three sectors cleared — Mecha-Boa apex leviathan neutralized.',
-    nextLevel: null,
-    nextLabel: '',
   }),
 });
 const DEATH_TIPS_BY_CAUSE = Object.freeze({
@@ -398,7 +361,7 @@ const DEFAULT_TIPS_BY_SECTOR = Object.freeze({
  * @param {number} score Mission score.
  * @returns {string}
  */
-export const formatSpacedScore = (score) => pad6(score).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+export const formatSpacedScore = (score) => grp(pad6(score));
 
 /**
  * Formats the pause header mission status chip (`SECTOR // TAG · MM:SS · SCORE 000000`).
@@ -422,7 +385,7 @@ export function formatPauseStatusChip({ level = 1, phase = 1, simTime = 0, score
  * @returns {string}
  */
 export function resolveDeathTip(impactType = null, level = 1, phase = 1) {
-  const lvl = level === 2 || level === 3 ? level : 1;
+  const lvl = TERRAIN_TIPS_BY_SECTOR[level] ? level : 1;
   if (impactType === 'terrain') return TERRAIN_TIPS_BY_SECTOR[lvl];
   if (impactType && DEATH_TIPS_BY_CAUSE[impactType]) return DEATH_TIPS_BY_CAUSE[impactType];
   return phase === 2 ? DEATH_TIPS_BY_CAUSE.boss_bolt : DEFAULT_TIPS_BY_SECTOR[lvl];
@@ -507,12 +470,10 @@ export function computeMissionReport({
 } = {}) {
   const rawLvl = Number(level);
   const lvl = isValidSectorId(rawLvl) ? rawLvl : 1;
-  const lvlPad = String(lvl).padStart(2, '0');
+  const lvlPad = pad2(lvl);
   const winMeta = VICTORY_REPORT_META[lvl] || {
     title: `${resolveSectorTitle(lvl)} CLEARED`,
     subtitle: `Sector ${lvlPad} secured — hostile command unit destroyed.`,
-    nextLevel: null,
-    nextLabel: '',
   };
   const nextSector = victory ? resolveNextSector(lvl) : null;
   const scoreInt = Math.max(0, Math.floor(fin(score)));
@@ -554,6 +515,6 @@ export function computeMissionReport({
     breakdown: buildScoreBreakdown(scoreInt, kills, peakCombo, dmgInt, runStats),
     tip: resolveDeathTip(impactType, lvl, phase),
     nextSector,
-    retrySectorLabel: `RETRY SECTOR ${String(retryLevel || lvl).padStart(2, '0')}`,
+    retrySectorLabel: `RETRY SECTOR ${pad2(retryLevel || lvl)}`,
   };
 }

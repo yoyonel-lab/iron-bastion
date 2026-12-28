@@ -31,26 +31,7 @@ const _ringSpawnPose = { yaw: 0 };
  * @param {import('../core/corridorSpline.js').CorridorFrame} src
  */
 export function copyCorridorFrame(dst, src) {
-  dst.s = src.s;
-  dst.px = src.px;
-  dst.py = src.py;
-  dst.pz = src.pz;
-  dst.tx = src.tx;
-  dst.ty = src.ty;
-  dst.tz = src.tz;
-  dst.rx = src.rx;
-  dst.ry = src.ry;
-  dst.rz = src.rz;
-  dst.ux = src.ux;
-  dst.uy = src.uy;
-  dst.uz = src.uz;
-  dst.rollRad = src.rollRad;
-  dst.halfWidth = src.halfWidth;
-  dst.minY = src.minY;
-  dst.maxY = src.maxY;
-  dst.speedMul = src.speedMul;
-  dst.floorY = src.floorY;
-  dst._hintIdx = src._hintIdx;
+  Object.assign(dst, src);
 }
 
 /**

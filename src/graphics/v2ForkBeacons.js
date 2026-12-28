@@ -58,54 +58,45 @@ const _zeroMat = /* @__PURE__ */ new THREE.Matrix4().makeScale(0, 0, 0);
 function pushQuad(out, ax, ay, bx, by, cx, cy, dx, dy, z = 0) {
   out.push(ax, ay, z, bx, by, z, cx, cy, z, ax, ay, z, cx, cy, z, dx, dy, z);
 }
+const pushRect = (out, x0, y0, x1, y1, z = 0) => pushQuad(out, x0, y0, x1, y0, x1, y1, x0, y1, z);
 
-function buildBufferGeo(verts) {
+function buildGeo(fill) {
+  const v = [];
+  fill(v);
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   geo.computeBoundingSphere();
   return geo;
 }
 
-function createGateFrameGeometry() {
-  const v = [];
-  const tx = 0.055;
-  const ty = 0.075;
-  // Outer holographic lane frame in normalized [-1, 1] x [-1, 1] space
-  pushQuad(v, -1, 1 - ty, 1, 1 - ty, 1, 1, -1, 1);
-  pushQuad(v, -1, -1, 1, -1, 1, -1 + ty, -1, -1 + ty);
-  pushQuad(v, -1, -1, -1 + tx, -1, -1 + tx, 1, -1, 1);
-  pushQuad(v, 1 - tx, -1, 1, -1, 1, 1, 1 - tx, 1);
-  // Inner directional chevron pointing up-forward inside the gate
-  pushQuad(v, -0.44, -0.14, -0.34, -0.22, 0, 0.24, 0, 0.38);
-  pushQuad(v, 0, 0.24, 0.34, -0.22, 0.44, -0.14, 0, 0.38);
-  return buildBufferGeo(v);
-}
+const createGateFrameGeometry = () =>
+  buildGeo((v) => {
+    const tx = 0.055;
+    const ty = 0.075;
+    pushRect(v, -1, 1 - ty, 1, 1);
+    pushRect(v, -1, -1, 1, -1 + ty);
+    pushRect(v, -1, -1, -1 + tx, 1);
+    pushRect(v, 1 - tx, -1, 1, 1);
+    pushQuad(v, -0.44, -0.14, -0.34, -0.22, 0, 0.24, 0, 0.38);
+    pushQuad(v, 0, 0.24, 0.34, -0.22, 0.44, -0.14, 0, 0.38);
+  });
 
-function createLeadChevronGeometry() {
-  const v = [];
-  // Sleek double-bracket chevron indicating lane alignment on approach
-  pushQuad(v, -0.58, -0.2, -0.44, -0.28, 0, 0.22, 0, 0.38);
-  pushQuad(v, 0, 0.22, 0.44, -0.28, 0.58, -0.2, 0, 0.38);
-  pushQuad(v, -0.36, -0.44, -0.26, -0.5, 0, -0.12, 0, 0.0);
-  pushQuad(v, 0, -0.12, 0.26, -0.5, 0.36, -0.44, 0, 0.0);
-  return buildBufferGeo(v);
-}
+const createLeadChevronGeometry = () =>
+  buildGeo((v) => {
+    pushQuad(v, -0.58, -0.2, -0.44, -0.28, 0, 0.22, 0, 0.38);
+    pushQuad(v, 0, 0.22, 0.44, -0.28, 0.58, -0.2, 0, 0.38);
+    pushQuad(v, -0.36, -0.44, -0.26, -0.5, 0, -0.12, 0, 0);
+    pushQuad(v, 0, -0.12, 0.26, -0.5, 0.36, -0.44, 0, 0);
+  });
 
-function createDividerPylonGeometry() {
-  const v = [];
-  // Slim crossed vertical pillar on u = 0 spanning y in [0, 1]
-  pushQuad(v, -0.26, 0, 0.26, 0, 0.26, 1, -0.26, 1, 0);
-  v.push(0, 0, -0.26, 0, 0, 0.26, 0, 1, 0.26, 0, 0, -0.26, 0, 1, 0.26, 0, 1, -0.26);
-  // Subtle diamond capstone near the top of the split pillar
-  pushQuad(v, -0.65, 0.88, 0, 0.8, 0.65, 0.88, 0, 0.96, 0.01);
-  return buildBufferGeo(v);
-}
+const createDividerPylonGeometry = () =>
+  buildGeo((v) => {
+    pushRect(v, -0.26, 0, 0.26, 1);
+    v.push(0, 0, -0.26, 0, 0, 0.26, 0, 1, 0.26, 0, 0, -0.26, 0, 1, 0.26, 0, 1, -0.26);
+    pushQuad(v, -0.65, 0.88, 0, 0.8, 0.65, 0.88, 0, 0.96, 0.01);
+  });
 
-function createWashGeometry() {
-  const v = [];
-  pushQuad(v, -1, -1, 1, -1, 1, 1, -1, 1, -0.04);
-  return buildBufferGeo(v);
-}
+const createWashGeometry = () => buildGeo((v) => pushRect(v, -1, -1, 1, 1, -0.04));
 
 function resolveBranchColor(rail, seg, branchId) {
   const bMap = rail.compiledBranches ? rail.compiledBranches.get(seg.id) : null;
@@ -213,50 +204,35 @@ export function createV2ForkBeacons(scene) {
   group.name = 'v2-fork-beacons';
   group.visible = false;
 
-  const gateGeo = createGateFrameGeometry();
-  const leadGeo = createLeadChevronGeometry();
-  const dividerGeo = createDividerPylonGeometry();
-  const washGeo = createWashGeometry();
-
-  const leftGateMat = makeHoloMat(HEX_REWARD, 0);
-  const rightGateMat = makeHoloMat(HEX_FAST, 0);
-  const leftLeadMat = makeHoloMat(HEX_REWARD, 0);
-  const rightLeadMat = makeHoloMat(HEX_FAST, 0);
-  const leftWashMat = makeHoloMat(HEX_REWARD, 0);
-  const rightWashMat = makeHoloMat(HEX_FAST, 0);
+  const geos = [
+    createGateFrameGeometry(),
+    createLeadChevronGeometry(),
+    createDividerPylonGeometry(),
+    createWashGeometry(),
+  ];
+  const [gateGeo, leadGeo, dividerGeo, washGeo] = geos;
+  const leftMats = [makeHoloMat(HEX_REWARD, 0), makeHoloMat(HEX_REWARD, 0), makeHoloMat(HEX_REWARD, 0)];
+  const rightMats = [makeHoloMat(HEX_FAST, 0), makeHoloMat(HEX_FAST, 0), makeHoloMat(HEX_FAST, 0)];
+  const [leftGateMat, leftLeadMat, leftWashMat] = leftMats;
+  const [rightGateMat, rightLeadMat, rightWashMat] = rightMats;
   const dividerMat = makeHoloMat(HEX_DIVIDER, 0);
 
-  const leftGateMesh = new THREE.Mesh(gateGeo, leftGateMat);
-  leftGateMesh.name = 'v2-fork-gate-left';
-  const rightGateMesh = new THREE.Mesh(gateGeo, rightGateMat);
-  rightGateMesh.name = 'v2-fork-gate-right';
-  const leftWashMesh = new THREE.Mesh(washGeo, leftWashMat);
-  leftWashMesh.name = 'v2-fork-wash-left';
-  const rightWashMesh = new THREE.Mesh(washGeo, rightWashMat);
-  rightWashMesh.name = 'v2-fork-wash-right';
-  const dividerMesh = new THREE.Mesh(dividerGeo, dividerMat);
-  dividerMesh.name = 'v2-fork-divider';
-  const leftLeadMesh = new THREE.InstancedMesh(leadGeo, leftLeadMat, LEAD_STATION_COUNT);
-  leftLeadMesh.name = 'v2-fork-lead-left';
-  leftLeadMesh.frustumCulled = false;
-  const rightLeadMesh = new THREE.InstancedMesh(leadGeo, rightLeadMat, LEAD_STATION_COUNT);
-  rightLeadMesh.name = 'v2-fork-lead-right';
-  rightLeadMesh.frustumCulled = false;
-
-  const meshes = [
-    leftWashMesh,
-    rightWashMesh,
-    leftGateMesh,
-    rightGateMesh,
-    dividerMesh,
-    leftLeadMesh,
-    rightLeadMesh,
-  ];
-  for (let i = 0; i < meshes.length; i++) {
-    meshes[i].renderOrder = 6;
-    meshes[i].frustumCulled = false;
-    group.add(meshes[i]);
-  }
+  const mkMesh = (name, geo, mat, inst = false) => {
+    const m = inst ? new THREE.InstancedMesh(geo, mat, LEAD_STATION_COUNT) : new THREE.Mesh(geo, mat);
+    m.name = name;
+    m.renderOrder = 6;
+    m.frustumCulled = false;
+    group.add(m);
+    return m;
+  };
+  const leftWashMesh = mkMesh('v2-fork-wash-left', washGeo, leftWashMat);
+  const rightWashMesh = mkMesh('v2-fork-wash-right', washGeo, rightWashMat);
+  const leftGateMesh = mkMesh('v2-fork-gate-left', gateGeo, leftGateMat);
+  const rightGateMesh = mkMesh('v2-fork-gate-right', gateGeo, rightGateMat);
+  const dividerMesh = mkMesh('v2-fork-divider', dividerGeo, dividerMat);
+  const leftLeadMesh = mkMesh('v2-fork-lead-left', leadGeo, leftLeadMat, true);
+  const rightLeadMesh = mkMesh('v2-fork-lead-right', leadGeo, rightLeadMat, true);
+  const meshCount = 7;
   scene?.add?.(group);
 
   let aimedBranchId = null;
@@ -266,20 +242,16 @@ export function createV2ForkBeacons(scene) {
   let gateDistS = Infinity;
   let updates = 0;
 
-  function applyGateVisuals(leftAimed, rightAimed, fadeIn) {
-    leftGateMat.color.setHex(colorLeft);
-    rightGateMat.color.setHex(colorRight);
-    leftLeadMat.color.setHex(colorLeft);
-    rightLeadMat.color.setHex(colorRight);
-    leftWashMat.color.setHex(colorLeft);
-    rightWashMat.color.setHex(colorRight);
+  function applySideVisuals(mats, color, aimed, fadeIn) {
+    for (let i = 0; i < 3; i++) mats[i].color.setHex(color);
+    mats[0].opacity = (aimed ? OPACITY_AIMED_GATE : OPACITY_DIM_GATE) * fadeIn;
+    mats[1].opacity = (aimed ? OPACITY_AIMED_LEAD : OPACITY_DIM_LEAD) * fadeIn;
+    mats[2].opacity = (aimed ? OPACITY_AIMED_WASH : OPACITY_DIM_WASH) * fadeIn;
+  }
 
-    leftGateMat.opacity = (leftAimed ? OPACITY_AIMED_GATE : OPACITY_DIM_GATE) * fadeIn;
-    rightGateMat.opacity = (rightAimed ? OPACITY_AIMED_GATE : OPACITY_DIM_GATE) * fadeIn;
-    leftLeadMat.opacity = (leftAimed ? OPACITY_AIMED_LEAD : OPACITY_DIM_LEAD) * fadeIn;
-    rightLeadMat.opacity = (rightAimed ? OPACITY_AIMED_LEAD : OPACITY_DIM_LEAD) * fadeIn;
-    leftWashMat.opacity = (leftAimed ? OPACITY_AIMED_WASH : OPACITY_DIM_WASH) * fadeIn;
-    rightWashMat.opacity = (rightAimed ? OPACITY_AIMED_WASH : OPACITY_DIM_WASH) * fadeIn;
+  function applyGateVisuals(leftAimed, rightAimed, fadeIn) {
+    applySideVisuals(leftMats, colorLeft, leftAimed, fadeIn);
+    applySideVisuals(rightMats, colorRight, rightAimed, fadeIn);
     dividerMat.opacity = OPACITY_DIVIDER * fadeIn;
   }
 
@@ -341,19 +313,16 @@ export function createV2ForkBeacons(scene) {
     const sL = leftAimed ? SCALE_AIMED : SCALE_DIM;
     const sR = rightAimed ? SCALE_AIMED : SCALE_DIM;
 
-    orientAtStation(spline, seg.startS, leftU, vMid, leftGateMesh.quaternion);
-    leftGateMesh.position.copy(_pCenter);
-    leftGateMesh.scale.set(laneHalfWL * sL, laneHalfH * sL, 1);
-    leftWashMesh.position.copy(_pCenter);
-    leftWashMesh.quaternion.copy(leftGateMesh.quaternion);
-    leftWashMesh.scale.set(laneHalfWL * sL, laneHalfH * sL, 1);
-
-    orientAtStation(spline, seg.startS, rightU, vMid, rightGateMesh.quaternion);
-    rightGateMesh.position.copy(_pCenter);
-    rightGateMesh.scale.set(laneHalfWR * sR, laneHalfH * sR, 1);
-    rightWashMesh.position.copy(_pCenter);
-    rightWashMesh.quaternion.copy(rightGateMesh.quaternion);
-    rightWashMesh.scale.set(laneHalfWR * sR, laneHalfH * sR, 1);
+    const placeSide = (gate, wash, u, halfW, scale) => {
+      orientAtStation(spline, seg.startS, u, vMid, gate.quaternion);
+      gate.position.copy(_pCenter);
+      gate.scale.set(halfW * scale, laneHalfH * scale, 1);
+      wash.position.copy(_pCenter);
+      wash.quaternion.copy(gate.quaternion);
+      wash.scale.copy(gate.scale);
+    };
+    placeSide(leftGateMesh, leftWashMesh, leftU, laneHalfWL, sL);
+    placeSide(rightGateMesh, rightWashMesh, rightU, laneHalfWR, sR);
 
     orientAtStation(spline, seg.startS, 0, minY, dividerMesh.quaternion);
     dividerMesh.position.copy(_pCenter);
@@ -369,8 +338,8 @@ export function createV2ForkBeacons(scene) {
   function getStats() {
     return {
       visible: group.visible,
-      meshCount: meshes.length,
-      drawCalls: group.visible ? meshes.length : 0,
+      meshCount,
+      drawCalls: group.visible ? meshCount : 0,
       aimedBranchId,
       telegraphSegmentId,
       colorLeft,
@@ -383,17 +352,7 @@ export function createV2ForkBeacons(scene) {
 
   function dispose() {
     scene?.remove?.(group);
-    gateGeo.dispose();
-    leadGeo.dispose();
-    dividerGeo.dispose();
-    washGeo.dispose();
-    leftGateMat.dispose();
-    rightGateMat.dispose();
-    leftLeadMat.dispose();
-    rightLeadMat.dispose();
-    leftWashMat.dispose();
-    rightWashMat.dispose();
-    dividerMat.dispose();
+    for (const r of [...geos, ...leftMats, ...rightMats, dividerMat]) r.dispose();
   }
 
   return { group, update, getStats, dispose };

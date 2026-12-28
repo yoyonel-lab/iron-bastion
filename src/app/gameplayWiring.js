@@ -5,7 +5,14 @@ import { createAppController } from './appController.js';
 import { createProfilerProvider } from './profilerProvider.js';
 import { createOutboxConsumer } from './outboxConsumer.js';
 import { createLazyReplaySessionActions } from './lazyBootAdapters.js';
-import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInputs } from './inputWiring.js';
+import {
+  clearVeil,
+  createHaptics,
+  createInputQueueAndClearer,
+  resetAudioAndClock,
+  resetTitleFx,
+  wirePhotoAndInputs,
+} from './inputWiring.js';
 
 /** Re-exported haptics factory for `main.js` boot wiring. */
 export { createHaptics };
@@ -19,10 +26,10 @@ import {
 } from '../gameplay/levelLoader.js';
 import { ensureV2DemoLevelRegistered } from './replayWiring.js';
 
-/** Fixed-capacity ring buffer size for simulation-to-presentation outbox events. */
 const DEFAULT_OUTBOX_CAPACITY = 256;
-/** Default corridor fog-near distance restored when returning to title idle (m). */
 const DEFAULT_FOG_NEAR = 95;
+const NO_FOCUS = { restoreFocus: false };
+const EXIT_PHOTO_QUIET = { restoreCamera: false, flushResume: false, syncSession: false };
 
 /**
  * Creates mutable gameplay state, input queue, session FSM (owning photo/pause/veil transitions),
@@ -44,19 +51,13 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
     initial: SESSION_STATE.TITLE_IDLE,
     onExit: (from, to) => {
       if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT)
-        refs.photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+        refs.photo?.exitPhotoMode?.(EXIT_PHOTO_QUIET);
       if (from === SESSION_STATE.LIVE_PAUSED && to !== SESSION_STATE.LIVE_PAUSED)
-        refs.pauseMenu?.closeModal?.({ restoreFocus: false });
+        refs.pauseMenu?.closeModal?.(NO_FOCUS);
     },
     onEnter: (to) => {
       if (to === SESSION_STATE.PHOTO_INSPECT) clearVeil(refs.sectorBanner);
-      else if (to === SESSION_STATE.TITLE_IDLE) {
-        gfx.setDesaturate(0);
-        gfx.setExposurePulse(0);
-        gfx.setFogNear(DEFAULT_FOG_NEAR);
-        refs.sectorBanner?.setTransitionVeil?.(0, '#ffffff');
-        refs.sectorBanner?.setDamageVignette?.(0);
-      }
+      else if (to === SESSION_STATE.TITLE_IDLE) resetTitleFx(gfx, refs.sectorBanner, DEFAULT_FOG_NEAR);
     },
   });
   const onEnsureSectorHydrated = (lvl) => {
@@ -78,6 +79,14 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
   return { state, kin, keys, tickInputQueue, clearInputs, disposeReplayBar, sessionFsm, sim };
 }
 
+const isRepActive = (refs, flag) =>
+  Boolean(
+    flag ||
+    refs.replay.isActive() ||
+    refs.replayRecorder?.isReplaying?.() ||
+    refs.replayRecorder?.getStatus?.().mode === 'replay_done'
+  );
+
 /**
  * Wraps `sim.startMission`, `sim.retrySector`, `sim.enterLevel2`, and `sim.enterLevel3` with
  * lazy sector hydration, baked-AO synchronization, shadow state resets, session FSM transitions,
@@ -89,51 +98,41 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
 export function wrapSimLifecycle(b) {
   const { sim, gfx, world, state, sessionFsm, audio, refs } = b;
   const resetLive = () => {
-    refs.photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
-    refs.pauseMenu?.closeModal?.({ restoreFocus: false });
-    state.debugClockPaused = false;
-    state.debugSpeedMul = 1;
-    audio.setSilentSeek(false);
-    audio.setPauseDuck(false);
-    audio.setSimSpeed(1);
+    refs.photo?.exitPhotoMode?.(EXIT_PHOTO_QUIET);
+    refs.pauseMenu?.closeModal?.(NO_FOCUS);
+    resetAudioAndClock(state, audio);
   };
+  const stopRep = () => refs.replay.isActive() && refs.replay.stopReplay({ preserveSession: true });
   const devOf = (t) => (t ? 'touch' : refs.gamepad.isActive() ? 'gamepad' : 'kb_mouse');
-  for (const [fn, lvl] of [
-    ['enterLevel2', 2],
-    ['enterLevel3', 3],
-  ]) {
-    const raw = sim[fn];
-    sim[fn] = (...args) => (
-      gfx.hydrateDeferredEnv?.(),
-      world.hydrateSector?.(lvl),
-      gfx.syncBakedAoSector?.(lvl, false),
-      raw(...args)
-    );
-  }
   const resolveAoSector = (lvl) => {
     if (lvl <= 3) return lvl;
     const biome = getBiomeForLevel(lvl);
     return biome === 'jungle' || biome === 'amazon' ? 3 : biome === 'canyon' ? 2 : 1;
   };
+  const hydrateAo = (lvl) => (
+    lvl >= 2 && (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl)),
+    gfx.syncBakedAoSector?.(resolveAoSector(lvl), false)
+  );
+  for (const [fn, lvl] of [
+    ['enterLevel2', 2],
+    ['enterLevel3', 3],
+  ]) {
+    const raw = sim[fn];
+    sim[fn] = (...args) => (hydrateAo(lvl), raw(...args));
+  }
   if (typeof sim.enterSector === 'function') {
     const rawEnterSector = sim.enterSector;
-    sim.enterSector = (lvl, ...args) => (
-      gfx.hydrateDeferredEnv?.(),
-      world.hydrateSector?.(lvl),
-      gfx.syncBakedAoSector?.(resolveAoSector(lvl), false),
-      rawEnterSector(lvl, ...args)
-    );
+    sim.enterSector = (lvl, ...args) => (hydrateAo(lvl), rawEnterSector(lvl, ...args));
   }
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     b.checkpointActiveRun?.(b, { schedule: true });
     const hashLvl = resolveLevelFromHash(typeof window !== 'undefined' ? window.location.hash : '').levelId;
     const lvl = Number(opts?.startLevel) || hashLvl || 1;
-    if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
-    gfx.syncBakedAoSector?.(resolveAoSector(lvl), false);
+    hydrateAo(lvl);
     resetLive();
     b.disposeReplayBar();
-    if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
+    stopRep();
     const st = gfx.staticShadows?.getStats?.();
     if (!(lvl === 1 && !opts?.startBoss && st?.activeLevel === 1 && st?.activePhase === 1 && st?.bakesTotal > 0))
       gfx.staticShadows?.resetState?.();
@@ -147,16 +146,11 @@ export function wrapSimLifecycle(b) {
   if (typeof rawRetry === 'function') {
     sim.retrySector = (opts = null) => {
       if (opts?.fromReplay) return rawRetry();
-      const wasRep = Boolean(
-        refs.replayBar ||
-        refs.replay.isActive() ||
-        refs.replayRecorder?.isReplaying?.() ||
-        refs.replayRecorder?.getStatus?.().mode === 'replay_done'
-      );
+      const wasRep = isRepActive(refs, refs.replayBar);
       resetLive();
       if (wasRep) {
         b.disposeReplayBar();
-        if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
+        stopRep();
         refs.replayRecorder?.stop?.();
       }
       sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
@@ -215,13 +209,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
             .catch(() => {});
           replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
         }
-        const isRep = Boolean(
-          sessionFsm.isReplaySession() ||
-          refs.replay.isActive() ||
-          refs.replayRecorder?.isReplaying?.() ||
-          refs.replayRecorder?.getStatus?.().mode === 'replay_done'
-        );
-        if (!isRep) uiShell.startScreen?.recordMissionEnd?.(info);
+        if (!isRepActive(refs, sessionFsm.isReplaySession())) uiShell.startScreen?.recordMissionEnd?.(info);
         uiShell.syncReplayButtons?.();
       },
       onMissionStart: () => {

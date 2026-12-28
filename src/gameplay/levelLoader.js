@@ -60,8 +60,8 @@ const FALLBACK_BOSSES = ['iron_bastion', 'canyon_goliath', 'mecha_boa'];
 
 function normalizeQuickLevel(d) {
   const isV2 = d.schemaVersion === 2;
-  const pick = (k) => (isObj(d[k]) ? { [k]: d[k] } : {});
-  return {
+  /** @type {Record<string, any>} */
+  const out = {
     schemaVersion: isV2 ? 2 : (d.schemaVersion ?? 1),
     id: d.id,
     key: isStr(d.key) && d.key ? d.key : `sector${d.id}`,
@@ -72,16 +72,17 @@ function normalizeQuickLevel(d) {
     bossArchetype: d.bossArchetype,
     corridor: objOr(d.corridor),
     bossArena: objOr(d.bossArena),
-    ...pick('pacing'),
-    ...pick('waterfall'),
-    ...pick('entryComms'),
-    ...pick('initialEncounter'),
-    ...(isV2 ? { corridorSpline: d.corridorSpline, segments: d.segments } : {}),
     bezierCurves: arrOr(d.bezierCurves),
     scenery: isV2 ? { ...d.scenery, props: normalizeV2PropCoords(d.scenery.props, true) } : d.scenery,
     waves: arrOr(d.waves),
     rings: arrOr(d.rings),
   };
+  for (const k of ['pacing', 'waterfall', 'entryComms', 'initialEncounter']) if (isObj(d[k])) out[k] = d[k];
+  if (isV2) {
+    out.corridorSpline = d.corridorSpline;
+    out.segments = d.segments;
+  }
+  return out;
 }
 
 function isValidQuickGate(g, branches) {
@@ -136,18 +137,17 @@ function quickValidateLevel(raw) {
   if (!isObj(raw)) return { ok: false, value: null, errors: ['level_not_object'] };
   const d = /** @type {Record<string, any>} */ (raw);
   const isV2 = d.schemaVersion === 2;
-  const checks = [
-    [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
-    [!isStr(d.name) || !d.name.trim(), 'invalid_name'],
-    [!isStr(d.biome) || (!VALID_BIOMES_FAST.has(d.biome) && !CUSTOM_BIOME_FAST_RE.test(d.biome)), 'invalid_biome'],
-    [!VALID_BOSSES_FAST.has(d.bossArchetype), 'invalid_boss'],
-    [!d.scenery || !isArr(d.scenery.props), 'invalid_scenery'],
-    [!isV2 && !arrOr(d.waves).length, 'invalid_waves'],
-  ];
-  const errors = checks.filter(([fail]) => fail).map(([, code]) => /** @type {string} */ (code));
+  /** @type {string[]} */
+  const errors = [];
+  if (!Number.isInteger(d.id) || d.id < 1) errors.push('invalid_id');
+  if (!isStr(d.name) || !d.name.trim()) errors.push('invalid_name');
+  if (!isStr(d.biome) || (!VALID_BIOMES_FAST.has(d.biome) && !CUSTOM_BIOME_FAST_RE.test(d.biome)))
+    errors.push('invalid_biome');
+  if (!VALID_BOSSES_FAST.has(d.bossArchetype)) errors.push('invalid_boss');
+  if (!d.scenery || !isArr(d.scenery.props)) errors.push('invalid_scenery');
+  if (!isV2 && !arrOr(d.waves).length) errors.push('invalid_waves');
   if (isV2) quickValidateV2Fields(d, errors);
-  if (errors.length) return { ok: false, value: null, errors };
-  return { ok: true, value: normalizeQuickLevel(d), errors: [] };
+  return errors.length ? { ok: false, value: null, errors } : { ok: true, value: normalizeQuickLevel(d), errors };
 }
 
 const DEFAULT_LUT_STEPS_PER_SEG = 64;
@@ -184,28 +184,18 @@ function evalCubicSegment(ctrl, segIdx, t, outPos, outTan = null) {
   const b1 = 3 * mt2 * t;
   const b2 = 3 * mt * t2;
   const b3 = t2 * t;
-  const p0x = ctrl[o],
-    p0y = ctrl[o + 1],
-    p0z = ctrl[o + 2];
-  const p1x = ctrl[o + 3],
-    p1y = ctrl[o + 4],
-    p1z = ctrl[o + 5];
-  const p2x = ctrl[o + 6],
-    p2y = ctrl[o + 7],
-    p2z = ctrl[o + 8];
-  const p3x = ctrl[o + 9],
-    p3y = ctrl[o + 10],
-    p3z = ctrl[o + 11];
-  outPos.x = b0 * p0x + b1 * p1x + b2 * p2x + b3 * p3x;
-  outPos.y = b0 * p0y + b1 * p1y + b2 * p2y + b3 * p3y;
-  outPos.z = b0 * p0z + b1 * p1z + b2 * p2z + b3 * p3z;
+  outPos.x = b0 * ctrl[o] + b1 * ctrl[o + 3] + b2 * ctrl[o + 6] + b3 * ctrl[o + 9];
+  outPos.y = b0 * ctrl[o + 1] + b1 * ctrl[o + 4] + b2 * ctrl[o + 7] + b3 * ctrl[o + 10];
+  outPos.z = b0 * ctrl[o + 2] + b1 * ctrl[o + 5] + b2 * ctrl[o + 8] + b3 * ctrl[o + 11];
   if (outTan) {
     const d0 = 3 * mt2;
     const d1 = 6 * mt * t;
     const d2 = 3 * t2;
-    outTan.x = d0 * (p1x - p0x) + d1 * (p2x - p1x) + d2 * (p3x - p2x);
-    outTan.y = d0 * (p1y - p0y) + d1 * (p2y - p1y) + d2 * (p3y - p2y);
-    outTan.z = d0 * (p1z - p0z) + d1 * (p2z - p1z) + d2 * (p3z - p2z);
+    outTan.x = d0 * (ctrl[o + 3] - ctrl[o]) + d1 * (ctrl[o + 6] - ctrl[o + 3]) + d2 * (ctrl[o + 9] - ctrl[o + 6]);
+    outTan.y =
+      d0 * (ctrl[o + 4] - ctrl[o + 1]) + d1 * (ctrl[o + 7] - ctrl[o + 4]) + d2 * (ctrl[o + 10] - ctrl[o + 7]);
+    outTan.z =
+      d0 * (ctrl[o + 5] - ctrl[o + 2]) + d1 * (ctrl[o + 8] - ctrl[o + 5]) + d2 * (ctrl[o + 11] - ctrl[o + 8]);
   }
 }
 
@@ -226,18 +216,12 @@ export function compileBezierCurve(curveDef, lutStepsPerSeg = DEFAULT_LUT_STEPS_
     const a = pts[s];
     const b = pts[(s + 1) % pts.length];
     const o = s * 12;
-    ctrl[o] = a.co[0];
-    ctrl[o + 1] = a.co[1];
-    ctrl[o + 2] = a.co[2];
-    ctrl[o + 3] = a.handleRight[0];
-    ctrl[o + 4] = a.handleRight[1];
-    ctrl[o + 5] = a.handleRight[2];
-    ctrl[o + 6] = b.handleLeft[0];
-    ctrl[o + 7] = b.handleLeft[1];
-    ctrl[o + 8] = b.handleLeft[2];
-    ctrl[o + 9] = b.co[0];
-    ctrl[o + 10] = b.co[1];
-    ctrl[o + 11] = b.co[2];
+    for (let k = 0; k < 3; k++) {
+      ctrl[o + k] = a.co[k];
+      ctrl[o + 3 + k] = a.handleRight[k];
+      ctrl[o + 6 + k] = b.handleLeft[k];
+      ctrl[o + 9 + k] = b.co[k];
+    }
   }
 
   const totalSamples = segCount * steps;
@@ -316,20 +300,6 @@ function compileSegmentBranches(seg) {
   return branchMap;
 }
 
-function normalizeCompiledBossArena(rawBa, lastEndS, totalLen) {
-  const ba = { ...objOr(rawBa) };
-  ba.anchorS = Math.min(isFin(ba.anchorS) && ba.anchorS > 0 ? ba.anchorS : lastEndS, totalLen);
-  if (isFin(ba.backdropCullS) && ba.backdropCullS > 0 && !isFin(ba.backdropCullZ)) {
-    ba.backdropCullZ = -ba.backdropCullS;
-  }
-  return ba;
-}
-
-/**
- * Compiles v2 corridor spline, branch deltas, and content hash onto a validated v2 level definition.
- * @param {Record<string, any>} def
- * @returns {Record<string, any>}
- */
 function compileV2Extensions(def) {
   const compiledCorridorSpline = compileCorridorSpline(def.corridorSpline);
   const totalLen = compiledCorridorSpline.totalLength;
@@ -343,8 +313,13 @@ function compileV2Extensions(def) {
     if (isFin(endS) && endS > 0) lastEndS = endS;
     if (seg.kind === 'branch_split' && seg.branches) compiledBranches.set(seg.id, compileSegmentBranches(seg));
   }
+  const ba = { ...objOr(def.bossArena) };
+  ba.anchorS = Math.min(isFin(ba.anchorS) && ba.anchorS > 0 ? ba.anchorS : lastEndS, totalLen);
+  if (isFin(ba.backdropCullS) && ba.backdropCullS > 0 && !isFin(ba.backdropCullZ)) {
+    ba.backdropCullZ = -ba.backdropCullS;
+  }
   return {
-    bossArena: normalizeCompiledBossArena(def.bossArena, lastEndS, totalLen),
+    bossArena: ba,
     compiledCorridorSpline,
     compiledBranches,
     levelHash: computeLevelContentHash(def),
@@ -412,32 +387,27 @@ export function registerLevel(rawJson, validator = null) {
 export function patchLevel(levelId, patch, validator = null) {
   const cur = levelRegistry.get(levelId);
   if (!cur) return regErr(`unknown_level:${levelId}`);
-  const pickArr = (k) => (isArr(patch[k]) ? { [k]: patch[k] } : {});
+  /** @type {Record<string, any>} */
   const merged = {
     ...cur,
     compiledCurves: undefined,
     compiledCorridorSpline: undefined,
     compiledBranches: undefined,
-    ...pickArr('bezierCurves'),
-    ...pickArr('waves'),
-    ...pickArr('rings'),
-    ...(isObj(patch.corridorSpline) ? { corridorSpline: patch.corridorSpline } : {}),
-    ...pickArr('segments'),
-    ...(isObj(patch.bossArena)
-      ? {
-          bossArena: {
-            ...cur.bossArena,
-            ...patch.bossArena,
-            ...(isFin(patch.bossArena.backdropCullS) &&
-            patch.bossArena.backdropCullS > 0 &&
-            patch.bossArena.backdropCullZ === undefined
-              ? { backdropCullZ: -patch.bossArena.backdropCullS }
-              : {}),
-          },
-        }
-      : {}),
-    ...(isArr(patch.props) ? { scenery: { ...cur.scenery, props: patch.props } } : {}),
   };
+  for (const k of ['bezierCurves', 'waves', 'rings', 'segments']) if (isArr(patch[k])) merged[k] = patch[k];
+  if (isObj(patch.corridorSpline)) merged.corridorSpline = patch.corridorSpline;
+  if (isObj(patch.bossArena)) {
+    const ba = { ...cur.bossArena, ...patch.bossArena };
+    if (
+      isFin(patch.bossArena.backdropCullS) &&
+      patch.bossArena.backdropCullS > 0 &&
+      patch.bossArena.backdropCullZ === undefined
+    ) {
+      ba.backdropCullZ = -patch.bossArena.backdropCullS;
+    }
+    merged.bossArena = ba;
+  }
+  if (isArr(patch.props)) merged.scenery = { ...cur.scenery, props: patch.props };
   return registerLevel(merged, validator);
 }
 

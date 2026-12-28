@@ -2,9 +2,11 @@
 import { CMD } from '../core/commandBus.js';
 import { GAME_STATE, forceGameState } from '../core/gameFsm.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
+import { resetAudioAndClock, resetTitleFx } from './inputWiring.js';
 
 /** Default corridor fog-near distance restored on mission-select reset (m). */
 const DEFAULT_FOG_NEAR = 95;
+const NO_FOCUS = { restoreFocus: false };
 /** UI click tone frequency on photo-mode toggle (Hz). */
 const PHOTO_TOGGLE_CLICK_HZ = 760;
 /** UI click tone frequency on cycling photo subject (Hz). */
@@ -50,30 +52,22 @@ export function createAppController(cfg) {
 
   function returnToMissionSelect() {
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
-    uiShell?.closeControlsShowcase?.({ restoreFocus: false });
-    uiShell?.closeReplaysModal?.({ restoreFocus: false });
-    uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
+    uiShell?.closeControlsShowcase?.(NO_FOCUS);
+    uiShell?.closeReplaysModal?.(NO_FOCUS);
+    uiShell?.pauseMenu?.closeModal?.(NO_FOCUS);
     replayActions?.cleanupOnTitleReturn?.();
     sim?.outbox?.clear?.();
     if (sessionFsm) sessionFsm.dispatch(SESSION_EVENT.ABORT_TO_TITLE);
     else syncLegacySessionFlags(state, { userPaused: false, attractMode: false });
-    state.debugClockPaused = false;
-    state.debugSpeedMul = 1;
+    resetAudioAndClock(state, audio);
     clearTransientInputs(keys, state);
-    audio?.setSilentSeek?.(false);
-    audio?.setPauseDuck?.(false);
-    audio?.setSimSpeed?.(1);
     audio?.silenceEngine?.();
-    gfx?.setDesaturate?.(0);
-    gfx?.setExposurePulse?.(0);
-    gfx?.setFogNear?.(DEFAULT_FOG_NEAR);
+    resetTitleFx(gfx, uiShell?.sectorBanner, DEFAULT_FOG_NEAR);
     uiShell?.comms?.dismissComms?.();
     world?.arenas?.releaseAll?.();
     for (const b of [world?.boss, world?.canyonBoss, world?.boaBoss]) if (b?.root) b.root.visible = false;
     forceGameState(state, GAME_STATE.TITLE);
     uiShell?.endScreen?.hide?.();
-    uiShell?.sectorBanner?.setTransitionVeil?.(0, '#ffffff');
-    uiShell?.sectorBanner?.setDamageVignette?.(0);
     uiShell?.sectorBanner?.hideBanner?.();
     uiShell?.sectorBanner?.showTitleScreen?.();
     uiShell?.syncStartScreen?.();
@@ -125,15 +119,14 @@ export function createAppController(cfg) {
   );
 
   let missionStartSeq = 0;
+  const resetPhoto = (hz) => (audio?.playUiClick?.(hz), photo?.focusPhotoSubject?.(true));
   const startMissionWithLazyLoad = (o) => {
     const seq = ++missionStartSeq;
     const p = ensureLevelLoaded?.(o);
     if (!p?.then) return sim.startMission(o);
     return p.then(
       () => (seq === missionStartSeq ? sim.startMission(o) : undefined),
-      (e) => {
-        console.warn('level load:', e);
-      }
+      (e) => console.warn('level load:', e)
     );
   };
 
@@ -145,28 +138,9 @@ export function createAppController(cfg) {
     [CMD.MISSION_NEXT_SECTOR, (lvl) => startMissionWithLazyLoad({ startLevel: lvl || 2 })],
     [CMD.PAUSE_TOGGLE, togglePause],
     [CMD.SETTINGS_TOGGLE, toggleSettings],
-    [
-      CMD.PHOTO_TOGGLE,
-      () => {
-        audio?.playUiClick?.(PHOTO_TOGGLE_CLICK_HZ);
-        photo?.togglePhotoMode?.();
-      },
-    ],
-    [
-      CMD.PHOTO_NEXT_TARGET,
-      () => {
-        state.photoTargetIndex++;
-        audio?.playUiClick?.(PHOTO_NEXT_CLICK_HZ);
-        photo?.focusPhotoSubject?.(true);
-      },
-    ],
-    [
-      CMD.PHOTO_RESET_VIEW,
-      () => {
-        audio?.playUiClick?.(PHOTO_RESET_CLICK_HZ);
-        photo?.focusPhotoSubject?.(true);
-      },
-    ],
+    [CMD.PHOTO_TOGGLE, () => (audio?.playUiClick?.(PHOTO_TOGGLE_CLICK_HZ), photo?.togglePhotoMode?.())],
+    [CMD.PHOTO_NEXT_TARGET, () => (state.photoTargetIndex++, resetPhoto(PHOTO_NEXT_CLICK_HZ))],
+    [CMD.PHOTO_RESET_VIEW, () => resetPhoto(PHOTO_RESET_CLICK_HZ)],
     [CMD.PHOTO_TOGGLE_CHROME, () => photo?.togglePhotoUi?.()],
     [CMD.AUDIO_TOGGLE_BGM, toggleBgm],
     [CMD.AUDIO_TOGGLE_MUTE, toggleMute],
@@ -190,10 +164,10 @@ export function createAppController(cfg) {
     [CMD.UI_OPEN_CONTROLS_SHOWCASE, (opts) => uiShell?.openControlsShowcase?.(opts)],
     [
       CMD.UI_OPEN_CONTROLS_REMAP,
-      () => {
-        uiShell?.closeControlsShowcase?.({ restoreFocus: false });
-        return Boolean(uiShell?.pauseMenu?.openSettingsTab?.('controls', 'btn-remap-steerUp'));
-      },
+      () => (
+        uiShell?.closeControlsShowcase?.(NO_FOCUS),
+        Boolean(uiShell?.pauseMenu?.openSettingsTab?.('controls', 'btn-remap-steerUp'))
+      ),
     ],
   ];
   for (const [cmd, fn] of bindings) commandBus.handle(cmd, fn);

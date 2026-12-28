@@ -23,12 +23,8 @@ import { createShipDamageState } from '../src/gameplay/shipDamage.js';
 import { createV2RailRuntime, stepV2RailDirector, updateTelegraphState } from '../src/gameplay/v2RailRuntime.js';
 import { createV2ForkBeacons } from '../src/graphics/v2ForkBeacons.js';
 import { createHudController } from '../src/ui/hud.js';
-import {
-  LEVEL_HUD_META,
-  formatForkLaneLabel,
-  formatSectorTransition,
-  formatV2ActTag,
-} from '../src/ui/statusStrings.js';
+import { LEVEL_HUD_META, formatSectorTransition } from '../src/ui/statusStrings.js';
+import { createV2ForkHud, formatForkLaneLabel, formatV2ActTag } from '../src/ui/v2ForkHud.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -355,6 +351,18 @@ test('Deep Flight HUD #hud-fork-guide, LEVEL_HUD_META[4], 10m quantization, zero
   };
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
 
+  const elForkGuide = document.getElementById('hud-fork-guide');
+  const elForkLeft = document.getElementById('fork-left');
+  const elForkRight = document.getElementById('fork-right');
+  const elForkDist = document.getElementById('fork-dist');
+  const v2ForkHud = createV2ForkHud({
+    elForkGuide,
+    elForkLeft,
+    elForkRight,
+    elForkDist,
+    domCache: Object.create(null),
+  });
+
   const hud = createHudController({
     state,
     boss: { root: { visible: false }, shieldGens: [] },
@@ -362,12 +370,8 @@ test('Deep Flight HUD #hud-fork-guide, LEVEL_HUD_META[4], 10m quantization, zero
     camera: new THREE.PerspectiveCamera(),
     settings: { ...defaultSettings, fpsFloor: 0 },
     isProfilerOpen: () => false,
+    v2ForkHud,
   });
-
-  const elForkGuide = document.getElementById('hud-fork-guide');
-  const elForkLeft = document.getElementById('fork-left');
-  const elForkRight = document.getElementById('fork-right');
-  const elForkDist = document.getElementById('fork-dist');
   let distWrites = 0;
   let distVal = '';
   Object.defineProperty(elForkDist, 'textContent', {
@@ -481,6 +485,18 @@ test('240 consecutive 120 Hz frames reuse cached distance/labels in updateForkGu
   };
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
 
+  const elForkDist = document.getElementById('fork-dist');
+  const elForkLeft = document.getElementById('fork-left');
+  const elForkRight = document.getElementById('fork-right');
+  const elForkGuide = document.getElementById('hud-fork-guide');
+  const v2ForkHud = createV2ForkHud({
+    elForkGuide,
+    elForkLeft,
+    elForkRight,
+    elForkDist,
+    domCache: Object.create(null),
+  });
+
   const hud = createHudController({
     state,
     boss: { root: { visible: false }, shieldGens: [] },
@@ -488,11 +504,8 @@ test('240 consecutive 120 Hz frames reuse cached distance/labels in updateForkGu
     camera: new THREE.PerspectiveCamera(),
     settings: { ...defaultSettings, fpsFloor: 0 },
     isProfilerOpen: () => false,
+    v2ForkHud,
   });
-
-  const elForkDist = document.getElementById('fork-dist');
-  const elForkLeft = document.getElementById('fork-left');
-  const elForkRight = document.getElementById('fork-right');
   let distWrites = 0;
   let distVal = '';
   let leftWrites = 0;
@@ -547,4 +560,59 @@ test('240 consecutive 120 Hz frames reuse cached distance/labels in updateForkGu
   assert.equal(beacons.getStats().visible, true);
 
   beacons.dispose();
+});
+
+test('createHudController lazily loads v2ForkHud only when state.v2Rail is truthy', async () => {
+  const { makeEl } = createDomMock();
+  document.getElementById('bomb-pips').children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  document.getElementById('boss-barricade-pips').children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+
+  const lvl = makeCompiledS4Level();
+  const rail = createV2RailRuntime(lvl);
+  const state = {
+    level: 4,
+    phaseTimer: 10,
+    phase1Duration: 60,
+    simTime: 10,
+    shield: 100,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 3,
+    score: 0,
+    phaseInvulnTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    v2Rail: null,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const hud = createHudController({
+    state,
+    boss: { root: { visible: false }, shieldGens: [] },
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    isProfilerOpen: () => false,
+  });
+
+  const elForkGuide = document.getElementById('hud-fork-guide');
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const stats = { frameHistoryMs: hist, frameCount: 1, lastSimCpuMs: 0.1, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.2 };
+
+  hud.updateHud(1000, stats);
+  assert.equal(elForkGuide.classList.contains('is-hidden'), true);
+
+  state.v2Rail = rail;
+  rail.shipU = -10;
+  updateTelegraphState(rail, 547, null, true);
+  hud.updateHud(1016, stats);
+  assert.equal(elForkGuide.classList.contains('is-hidden'), true);
+
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  hud.updateHud(1032, stats);
+  assert.equal(elForkGuide.classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('fork-dist').textContent, '140M');
 });

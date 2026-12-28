@@ -17,18 +17,11 @@ function buildTapOffsets(radius) {
   }
   return [dx, dy];
 }
-function sampleRingPow2(hf, mask, x, h, dx, rows) {
+const wrapIdx = (v, sz, mask, isPow2) => (isPow2 ? v & mask : (v + sz) % sz);
+function sampleRing(hf, sz, mask, isPow2, x, h, dx, rows) {
   let sum = 0;
   for (let i = 0; i < 8; i++) {
-    const dh = hf[rows[i] + ((x + dx[i]) & mask)] - h;
-    if (dh > 0) sum += dh;
-  }
-  return sum * 0.125;
-}
-function sampleRingMod(hf, size, x, h, dx, rows) {
-  let sum = 0;
-  for (let i = 0; i < 8; i++) {
-    const dh = hf[rows[i] + ((x + dx[i] + size) % size)] - h;
+    const dh = hf[rows[i] + wrapIdx(x + dx[i], sz, mask, isPow2)] - h;
     if (dh > 0) sum += dh;
   }
   return sum * 0.125;
@@ -47,7 +40,7 @@ export function computeHeightFieldAO(hf, size, opts = {}) {
   const [inRows, outRows] = [new Int32Array(8), new Int32Array(8)];
   const [isPow2, mask] = [(size & (size - 1)) === 0, size - 1];
   const fillRows = (rows, y, dy) => {
-    for (let i = 0; i < 8; i++) rows[i] = (isPow2 ? (y + dy[i]) & mask : (y + dy[i] + size) % size) * size;
+    for (let i = 0; i < 8; i++) rows[i] = wrapIdx(y + dy[i], size, mask, isPow2) * size;
   };
   for (let y = 0; y < size; y++) {
     fillRows(inRows, y, inDy);
@@ -57,11 +50,9 @@ export function computeHeightFieldAO(hf, size, opts = {}) {
       const idx = rowOff + x;
       const h = hf[idx];
       const occ =
-        (isPow2
-          ? sampleRingPow2(hf, mask, x, h, inDx, inRows) * 0.62 +
-            sampleRingPow2(hf, mask, x, h, outDx, outRows) * 0.38
-          : sampleRingMod(hf, size, x, h, inDx, inRows) * 0.62 +
-            sampleRingMod(hf, size, x, h, outDx, outRows) * 0.38) - bias;
+        sampleRing(hf, size, mask, isPow2, x, h, inDx, inRows) * 0.62 +
+        sampleRing(hf, size, mask, isPow2, x, h, outDx, outRows) * 0.38 -
+        bias;
       ao[idx] = occ > 0 ? clamp(1 - occ * strength, minAo, 1) : 1;
     }
   }
@@ -74,8 +65,9 @@ const makeDataTex = (data, size, wrap, repeat = 1) => {
     wrapT: wrap,
     magFilter: THREE.LinearFilter,
     minFilter: THREE.LinearMipmapLinearFilter,
+    generateMipmaps: true,
+    needsUpdate: true,
   });
-  Object.assign(tex, { generateMipmaps: true, needsUpdate: true });
   if (repeat !== 1) tex.repeat.set(repeat, repeat);
   return tex;
 };
@@ -188,31 +180,62 @@ function getReadbackCtx(w, h) {
   if (_r8Doc !== document) {
     _r8Doc = document;
     _r8Canvas = document.createElement('canvas');
-    _r8Canvas.width = w;
-    _r8Canvas.height = h;
-    _r8Ctx = _r8Canvas.getContext?.('2d', { willReadFrequently: true });
-  } else {
-    if (_r8Canvas.width !== w) _r8Canvas.width = w;
-    if (_r8Canvas.height !== h) _r8Canvas.height = h;
+    _r8Ctx = null;
   }
-  if (!_r8Ctx) {
-    _r8Ctx = _r8Canvas.getContext?.('2d', { willReadFrequently: true });
-  }
-  return _r8Ctx;
+  if (_r8Canvas.width !== w) _r8Canvas.width = w;
+  if (_r8Canvas.height !== h) _r8Canvas.height = h;
+  return (_r8Ctx ||= _r8Canvas.getContext?.('2d', { willReadFrequently: true }));
 }
 function readTexChannelR8(img, w, h, ch) {
   const count = w * h;
   if (img.data && img.data.length >= count * 4) return readChannelBytes(img.data, count, ch);
   const ctx = getReadbackCtx(w, h);
   if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') return null;
-  ctx.clearRect?.(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
-  return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
+  try {
+    ctx.clearRect?.(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return readChannelBytes(ctx.getImageData(0, 0, w, h).data, count, ch);
+  } catch {
+    return null;
+  } finally {
+    if (_r8Canvas) _r8Canvas.width = _r8Canvas.height = 1;
+  }
+}
+/**
+ * Releases CPU staging buffers on a `DataTexture` after its next WebGL upload while preserving
+ * `image.width`/`height` and mipmap dimensions for VRAM estimation. Released textures require
+ * `rehydrateCpu` or reload before setting `needsUpdate = true`.
+ * @template {THREE.Texture} T
+ * @param {T} tex - Target texture (`isDataTexture` required).
+ * @returns {T} The same texture instance.
+ */
+export function attachCpuReleaseOnUpload(tex) {
+  const t = /** @type {any} */ (tex);
+  if (t?.isDataTexture) {
+    const prev = t.onUpdate;
+    t.onUpdate = () => {
+      if (t.image) t.image.data = null;
+      if (t.mipmaps) for (const m of t.mipmaps) if (m) m.data = null;
+      if (t.source) t.source.dataReady = false;
+      t.onUpdate = prev || null;
+      if (prev) prev(t);
+    };
+  }
+  return tex;
 }
 function resolveExpectedMipLevels(w, h, mipLevels) {
   const capped = Number.isFinite(mipLevels) && mipLevels >= 2 ? Math.floor(mipLevels) : 0;
   return capped >= 2 ? Math.min(capped, 1 + Math.floor(Math.log2(Math.max(1, w, h)))) : 0;
 }
+
+const r8Opts = (tex, ex, mipmaps) => ({
+  wrapS: ex.wrapS ?? tex.wrapS ?? THREE.RepeatWrapping,
+  wrapT: ex.wrapT ?? tex.wrapT ?? THREE.RepeatWrapping,
+  flipY: ex.flipY ?? tex.flipY,
+  repeat: ex.repeat ?? tex.repeat,
+  mipmaps,
+  mipLevels: ex.mipLevels,
+});
 
 function ensureRedFormatMips(tex, extraOpts = {}) {
   if (!extraOpts.mipmaps) return tex;
@@ -225,14 +248,7 @@ function ensureRedFormatMips(tex, extraOpts = {}) {
     (expectedLevels === 0 ? Boolean(tex.generateMipmaps) : (tex.mipmaps?.length ?? 0) >= expectedLevels);
   if (hasMips || w <= 0 || h <= 0 || !img?.data || img.data.length < w * h) return tex;
   const bytes = img.data instanceof Uint8Array ? img.data : new Uint8Array(img.data);
-  return makeR8DataTex(bytes, w, h, {
-    wrapS: extraOpts.wrapS ?? tex.wrapS ?? THREE.RepeatWrapping,
-    wrapT: extraOpts.wrapT ?? tex.wrapT ?? THREE.RepeatWrapping,
-    flipY: extraOpts.flipY ?? tex.flipY,
-    repeat: extraOpts.repeat ?? tex.repeat,
-    mipmaps: true,
-    mipLevels: extraOpts.mipLevels,
-  });
+  return makeR8DataTex(bytes, w, h, r8Opts(tex, extraOpts, true));
 }
 
 function extractChannelR8(tex, ch, extraOpts = {}) {
@@ -244,14 +260,7 @@ function extractChannelR8(tex, ch, extraOpts = {}) {
   if (w <= 0 || h <= 0) return null;
   const r8 = readTexChannelR8(img, w, h, ch);
   if (!r8) return null;
-  return makeR8DataTex(r8, w, h, {
-    wrapS: extraOpts.wrapS ?? tex.wrapS ?? THREE.RepeatWrapping,
-    wrapT: extraOpts.wrapT ?? tex.wrapT ?? THREE.RepeatWrapping,
-    flipY: extraOpts.flipY ?? tex.flipY,
-    repeat: extraOpts.repeat ?? tex.repeat,
-    mipmaps: extraOpts.mipmaps,
-    mipLevels: extraOpts.mipLevels,
-  });
+  return makeR8DataTex(r8, w, h, r8Opts(tex, extraOpts, extraOpts.mipmaps));
 }
 /**
  * Extracts the alpha channel (index `3`) from an RGBA height/ORMH texture into a mipmapped `R8` `DataTexture`.
@@ -291,6 +300,17 @@ export const createFallbackWhiteR8Texture = () =>
 export const FALLBACK_BAKED_AO_R8 = createFallbackWhiteR8Texture();
 FALLBACK_BAKED_AO_R8.userData.bakedAo = true;
 
+function eachBakedAo(materialsList, fn) {
+  let n = 0;
+  for (const mat of materialsList || []) {
+    const u = mat?.userData?.bakedAoUniforms;
+    if (!u) continue;
+    fn(u);
+    n++;
+  }
+  return n;
+}
+
 /**
  * Binds (or unbinds when null) a shared R8 baked AO atlas across existing materials (`+0` shader, `+0` draw call).
  * @param {Array<THREE.Material | null | undefined> | null | undefined} materialsList - Target materials.
@@ -299,17 +319,12 @@ FALLBACK_BAKED_AO_R8.userData.bakedAo = true;
  * @returns {number} Number of materials updated.
  */
 export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = atlasTex ? 1.0 : 0.0) {
-  let bound = 0;
   const tex = atlasTex || FALLBACK_BAKED_AO_R8;
   const w = atlasTex ? clamp(Number.isFinite(weight) ? weight : 1.0, 0, 1) : 0.0;
-  for (const mat of materialsList || []) {
-    const u = mat?.userData?.bakedAoUniforms;
-    if (!u) continue;
+  return eachBakedAo(materialsList, (u) => {
     u.uBakedAoMap.value = tex;
     u.uBakedAoWeight.value = w;
-    bound++;
-  }
-  return bound;
+  });
 }
 
 /**
@@ -320,14 +335,9 @@ export function bindBakedAoAtlasToMaterials(materialsList, atlasTex, weight = at
  */
 export function setBakedAoMaterialsWeight(materialsList, weight) {
   const w = clamp(Number.isFinite(weight) ? weight : 0.0, 0, 1);
-  let updated = 0;
-  for (const mat of materialsList || []) {
-    const u = mat?.userData?.bakedAoUniforms;
-    if (!u) continue;
+  return eachBakedAo(materialsList, (u) => {
     u.uBakedAoWeight.value = w;
-    updated++;
-  }
-  return updated;
+  });
 }
 
 /**
@@ -347,11 +357,9 @@ export function validateBakedAoBindings(root) {
       if (!u || u.uBakedAoWeight.value <= 0.0) continue;
       const actual = u.uBakedAoMap.value?.name || '<unnamed>';
       if (!expected) {
-        mismatches.push(
-          `${obj.name || obj.type}: mesh has aAoUv on active baked-AO material '${actual}' without aoAtlasId tag`
-        );
+        mismatches.push(`${obj.name || obj.type}: aAoUv on '${actual}' without aoAtlasId`);
       } else if (actual !== expected) {
-        mismatches.push(`${obj.name || obj.type}: expected atlas '${expected}', bound '${actual}'`);
+        mismatches.push(`${obj.name || obj.type}: '${actual}' != '${expected}'`);
       }
     }
   });

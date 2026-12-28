@@ -36,15 +36,18 @@ function buildOceanNormalMap(sz) {
   return createSobelTextures(waveH, sz, 2.2, { includeHeight: false }).normalMap;
 }
 
+const hash01 = (v) => {
+  const s = Math.sin(v) * 43758.5453123;
+  return s - Math.floor(s);
+};
+
 function buildPeriodicCellPoints(cells, seed) {
   const pts = new Float32Array(cells * cells * 2);
   for (let cy = 0; cy < cells; cy++) {
     for (let cx = 0; cx < cells; cx++) {
-      const h1 = Math.sin(cx * 127.1 + cy * 311.7 + seed * 74.7) * 43758.5453123;
-      const h2 = Math.sin(cx * 269.5 + cy * 183.3 + seed * 19.1) * 43758.5453123;
       const off = (cy * cells + cx) * 2;
-      pts[off] = h1 - Math.floor(h1);
-      pts[off + 1] = h2 - Math.floor(h2);
+      pts[off] = hash01(cx * 127.1 + cy * 311.7 + seed * 74.7);
+      pts[off + 1] = hash01(cx * 269.5 + cy * 183.3 + seed * 19.1);
     }
   }
   return pts;
@@ -104,6 +107,12 @@ function buildOceanFoamMap(sz, fbm6_2, fbm6_3) {
   return makeDataTex(data, sz);
 }
 
+const s3Out = (p, b, norm = true) =>
+  Object.assign(
+    { [`${p}Map`]: b.map, [`${p}OrmhMap`]: b.ormhMap, [`${p}HeightMap`]: b.heightMap },
+    norm ? { [`${p}NormalMap`]: b.normalMap } : null
+  );
+
 function buildFoliageMaps(sz, fbm6_3) {
   const inv = 1 / sz;
   const b = buildSurfaceBundle(
@@ -129,12 +138,7 @@ function buildFoliageMaps(sz, fbm6_3) {
     2,
     mkAoOpts(2, 6, 4.0, 0.18)
   );
-  return {
-    foliageMap: b.map,
-    foliageNormalMap: b.normalMap,
-    foliageOrmhMap: b.ormhMap,
-    foliageHeightMap: b.heightMap,
-  };
+  return s3Out('foliage', b);
 }
 
 function buildBarkMaps(sz) {
@@ -159,7 +163,7 @@ function buildBarkMaps(sz) {
     1,
     mkAoOpts(2, 5, 2.9, 0.3)
   );
-  return { barkMap: b.map, barkOrmhMap: b.ormhMap, barkHeightMap: b.heightMap };
+  return s3Out('bark', b, false);
 }
 
 function buildBoaScaleMaps(sz, fbm6_2) {
@@ -193,12 +197,7 @@ function buildBoaScaleMaps(sz, fbm6_2) {
     2,
     mkAoOpts(2, 5, 2.7, 0.3)
   );
-  return {
-    boaScaleMap: b.map,
-    boaScaleNormalMap: b.normalMap,
-    boaScaleOrmhMap: b.ormhMap,
-    boaScaleHeightMap: b.heightMap,
-  };
+  return s3Out('boaScale', b);
 }
 
 /**
@@ -228,12 +227,13 @@ function pickPrebaked(src, keys) {
   return out;
 }
 
-const ARMOR_KEYS = ['armorMap', 'armorOrmhMap', 'armorRoughMap', 'armorNormalMap', 'armorHeightMap'];
+const surfKeys = (p, extra = []) => [`${p}Map`, `${p}NormalMap`, `${p}OrmhMap`, `${p}HeightMap`, ...extra];
+const ARMOR_KEYS = surfKeys('armor', ['armorRoughMap']);
 const RADOME_KEYS = ['radomeMap', 'radomeNormalMap', 'radomeOrmhMap'];
-const ROCK_KEYS = ['rockMap', 'rockNormalMap', 'rockOrmhMap', 'rockHeightMap'];
-const FOLIAGE_KEYS = ['foliageMap', 'foliageNormalMap', 'foliageOrmhMap', 'foliageHeightMap'];
+const ROCK_KEYS = surfKeys('rock');
+const FOLIAGE_KEYS = surfKeys('foliage');
 const BARK_KEYS = ['barkMap', 'barkOrmhMap', 'barkHeightMap'];
-const BOA_KEYS = ['boaScaleMap', 'boaScaleNormalMap', 'boaScaleOrmhMap', 'boaScaleHeightMap'];
+const BOA_KEYS = surfKeys('boaScale');
 
 /**
  * Builds the procedural texture registry (`Arwing`, `armor`, `radome`, `rock`, `ocean`, `venom`, `contactAoMap`,
@@ -285,14 +285,22 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
     () => s3Hit(pickPrebaked(s3Prebaked, BARK_KEYS)) || buildBarkMaps(size),
     () => s3Hit(pickPrebaked(s3Prebaked, BOA_KEYS)) || buildBoaScaleMaps(size, getFbm6_2()),
   ];
+  const clearS3Staging = () => {
+    s3Prebaked = fbm6_2 = fbm6_3 = null;
+  };
   const runS3Step = () => {
     if (s3Step >= s3Builders.length) return { hydrated: false, done: true };
     const maps = s3Builders[s3Step++]();
     if (lastAniso > 1) applyTextureAnisotropy(maps, lastAniso);
     Object.assign(textures, maps);
-    return { hydrated: true, done: s3Step >= s3Builders.length };
+    const done = s3Step >= s3Builders.length;
+    if (done) clearS3Staging();
+    return { hydrated: true, done };
   };
-  if (!deferSector3) Object.assign(textures, s3Builders[0](), s3Builders[1](), s3Builders[2]());
+  if (!deferSector3) {
+    Object.assign(textures, s3Builders[0](), s3Builders[1](), s3Builders[2]());
+    clearS3Staging();
+  }
   textures._meta = {
     size,
     prebakedWave1: w1Hits > 0,
@@ -305,7 +313,17 @@ export function buildTextures({ size = 256, rockSize = size, deferSector3 = fals
       return s3Step >= s3Builders.length;
     },
     setPrebakedSector3: (maps) => {
-      if (maps && (!maps._prebakedSize || maps._prebakedSize === size)) s3Prebaked = maps;
+      if (!maps) return;
+      if (s3Step >= s3Builders.length) {
+        for (const v of Object.values(maps)) {
+          if (v?.isTexture) {
+            v.image?.close?.();
+            v.dispose?.();
+          }
+        }
+        return;
+      }
+      if (!maps._prebakedSize || maps._prebakedSize === size) s3Prebaked = maps;
     },
     setAnisotropy: (level) => (lastAniso = level),
     hydrateSector3Step: runS3Step,

@@ -17,19 +17,37 @@ const MIN_ENTRY_BYTES = 12;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-let precomputedMap = null;
-let inFlightPromise = null;
-let warnedLoadFailure = false;
+/** Rounds a byte offset up to the next 4-byte boundary. @param {number} n @returns {number} */
+export const align4 = (n) => (n + 3) & ~3;
+/** Parses a geometry FNV-1a hash (hex string or uint32) into an unsigned 32-bit integer. @param {string | number} h @returns {number} */
+export const parseGeomHashU32 = (h) =>
+  typeof h === 'number' ? h >>> 0 : typeof h === 'string' ? Number.parseInt(h, 16) >>> 0 : 0;
+/** Formats an unsigned 32-bit geometry hash as `0x` zero-padded hex. @param {number} u32 @returns {string} */
+export const formatGeomHashHex = (u32) => `0x${(u32 >>> 0).toString(16).padStart(8, '0')}`;
 
-const align4 = (n) => (n + 3) & ~3;
-
-const parseGeomHashU32 = (h) => {
-  if (typeof h === 'number') return h >>> 0;
-  if (typeof h === 'string') return Number.parseInt(h, 16) >>> 0;
-  return 0;
-};
-
-const formatGeomHashHex = (u32) => `0x${(u32 >>> 0).toString(16).padStart(8, '0')}`;
+/**
+ * Validates and slices an `IBUV`/`IBBN` binary header into `{ buf, view, u8, count, textDecoder }`.
+ * @param {ArrayBuffer | ArrayBufferView} buffer
+ * @param {number} magic
+ * @param {number} expectedVer
+ * @param {string} tag
+ * @param {string} fmt
+ */
+export function parseAoBinHeader(buffer, magic, expectedVer, tag, fmt) {
+  if (!buffer || buffer.byteLength < HEADER_BYTES) throw new Error(`[${tag}] Buffer too small for ${fmt} header`);
+  const buf = ArrayBuffer.isView(buffer)
+    ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+    : buffer;
+  const view = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  if (view.getUint32(0, true) !== magic) throw new Error(`[${tag}] Invalid ${fmt} magic`);
+  const version = view.getUint32(4, true);
+  if (version !== expectedVer) throw new Error(`[${tag}] Unsupported ${fmt} version ${version}`);
+  const count = view.getUint32(8, true);
+  if (count * MIN_ENTRY_BYTES > buf.byteLength - HEADER_BYTES)
+    throw new Error(`[${tag}] Invalid entity count ${count} for buffer size ${buf.byteLength}`);
+  return { buf, view, u8, count, textDecoder };
+}
 
 function measureEntryBytes(entry, idBytes) {
   const geoCount = entry.uvArrays.length;
@@ -133,22 +151,7 @@ function decodeAoUv2Entry(view, u8, buf, startOff, map) {
  * @returns {Map<string, AoUv2Entry>} Decoded entity UV2 map.
  */
 export function decodeAoUv2Binary(buffer) {
-  if (!buffer || buffer.byteLength < HEADER_BYTES) {
-    throw new Error('[aoUv2Binary] Buffer too small for IBUV header');
-  }
-  const buf = ArrayBuffer.isView(buffer)
-    ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
-    : buffer;
-  const view = new DataView(buf);
-  const u8 = new Uint8Array(buf);
-  if (view.getUint32(0, true) !== AO_UV2_MAGIC) throw new Error('[aoUv2Binary] Invalid IBUV magic');
-  const version = view.getUint32(4, true);
-  if (version !== AO_UV2_VERSION) throw new Error(`[aoUv2Binary] Unsupported IBUV version ${version}`);
-  const count = view.getUint32(8, true);
-  if (count * MIN_ENTRY_BYTES > buf.byteLength - HEADER_BYTES) {
-    throw new Error(`[aoUv2Binary] Invalid entity count ${count} for buffer size ${buf.byteLength}`);
-  }
-
+  const { buf, view, u8, count } = parseAoBinHeader(buffer, AO_UV2_MAGIC, AO_UV2_VERSION, 'aoUv2Binary', 'IBUV');
   const map = new Map();
   let off = HEADER_BYTES;
   for (let i = 0; i < count; i++) off = decodeAoUv2Entry(view, u8, buf, off, map);
@@ -156,31 +159,93 @@ export function decodeAoUv2Binary(buffer) {
 }
 
 /**
+ * Creates a deduplicated, timeout-raced in-memory cache for precomputed binary AO tables (`IBUV`/`IBBN`).
+ * @template T
+ * @param {(buf: ArrayBuffer | ArrayBufferView) => Map<string, T>} decode
+ * @param {string} winKey
+ * @param {string} warnMsg
+ * @param {string} defaultUrl
+ */
+export function createPrecomputedBinaryCache(decode, winKey, warnMsg, defaultUrl) {
+  let map = null;
+  let inflight = null;
+  let warned = false;
+  return {
+    set: (m) => {
+      map = m instanceof Map ? m : null;
+    },
+    clear: () => {
+      map = inflight = null;
+      warned = false;
+    },
+    get: (id) => (id && map ? map.get(id) || null : null),
+    async load(url = defaultUrl, fetchImpl = globalThis.fetch, { timeoutMs = DEFAULT_PREBAKED_TIMEOUT_MS } = {}) {
+      if (map) return map;
+      if (!inflight) {
+        inflight = (async () => {
+          try {
+            const win = /** @type {Record<string, any> | undefined} */ (globalThis.window);
+            const pref = win?.[winKey];
+            const raw = pref
+              ? await pref.finally(() => delete win[winKey])
+              : typeof fetchImpl === 'function'
+                ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
+                : null;
+            return raw ? (map = decode(raw)) : null;
+          } catch (err) {
+            if (!warned) {
+              warned = true;
+              console.warn(warnMsg, err?.message || err);
+            }
+            return null;
+          } finally {
+            inflight = null;
+          }
+        })();
+      }
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return inflight;
+      let timer = null;
+      try {
+        return await Promise.race([
+          inflight,
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(null), timeoutMs);
+            /** @type {any} */ (timer)?.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    },
+  };
+}
+
+const uv2Cache = createPrecomputedBinaryCache(
+  decodeAoUv2Binary,
+  '__AO_UV2_PROMISE__',
+  '[aoUv2Binary] Precomputed UV2 load failed, falling back to runtime unwrap:',
+  AO_UV2_URL
+);
+
+/**
  * Installs (or clears when non-Map) the in-memory precomputed UV2 cache.
  * @param {Map<string, AoUv2Entry> | null} map - Decoded `IBUV` map.
  * @returns {void}
  */
-export const setPrecomputedAoUv2Map = (map) => {
-  precomputedMap = map instanceof Map ? map : null;
-};
+export const setPrecomputedAoUv2Map = uv2Cache.set;
 
 /**
  * Resets the precomputed UV2 map, in-flight fetch promise, and warning flag.
  * @returns {void}
  */
-export const clearPrecomputedAoUv2Map = () => {
-  precomputedMap = null;
-  inFlightPromise = null;
-  warnedLoadFailure = false;
-};
+export const clearPrecomputedAoUv2Map = uv2Cache.clear;
 
 /**
  * Retrieves a cached precomputed UV2 entry by `entityId`, or `null` if unavailable.
  * @param {string | null | undefined} entityId - Entity/atlas identifier.
  * @returns {AoUv2Entry | null} Cached entry or `null`.
  */
-export const getPrecomputedAoUv2 = (entityId) =>
-  entityId && precomputedMap ? precomputedMap.get(entityId) || null : null;
+export const getPrecomputedAoUv2 = uv2Cache.get;
 
 /**
  * Loads & installs the precomputed `assets/ao/uv2.bin` cache (deduplicated).
@@ -191,49 +256,4 @@ export const getPrecomputedAoUv2 = (entityId) =>
  * @param {{ timeoutMs?: number }} [opts] - Race timeout in milliseconds (`<= 0` awaits unbounded).
  * @returns {Promise<Map<string, AoUv2Entry> | null>} Decoded cache map or `null` on timeout/failure.
  */
-export async function loadPrecomputedAoUv2(
-  url = AO_UV2_URL,
-  fetchImpl = globalThis.fetch,
-  { timeoutMs = DEFAULT_PREBAKED_TIMEOUT_MS } = {}
-) {
-  if (precomputedMap) return precomputedMap;
-  if (!inFlightPromise) {
-    inFlightPromise = (async () => {
-      try {
-        const win = /** @type {import('../core/types.js').WindowExtended | undefined} */ (globalThis.window);
-        const raw = win?.__AO_UV2_PROMISE__
-          ? await win.__AO_UV2_PROMISE__
-          : typeof fetchImpl === 'function'
-            ? await fetchImpl(url).then((r) => (r?.ok ? r.arrayBuffer() : null))
-            : null;
-        if (!raw) return null;
-        precomputedMap = decodeAoUv2Binary(raw);
-        return precomputedMap;
-      } catch (err) {
-        if (!warnedLoadFailure) {
-          warnedLoadFailure = true;
-          console.warn(
-            '[aoUv2Binary] Precomputed UV2 load failed, falling back to runtime unwrap:',
-            err?.message || err
-          );
-        }
-        return null;
-      } finally {
-        inFlightPromise = null;
-      }
-    })();
-  }
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return inFlightPromise;
-  let timer = null;
-  try {
-    return await Promise.race([
-      inFlightPromise,
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-        /** @type {any} */ (timer)?.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timer !== null) clearTimeout(timer);
-  }
-}
+export const loadPrecomputedAoUv2 = uv2Cache.load;

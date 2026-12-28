@@ -20,6 +20,33 @@ export const clearVeil = (b) => {
 };
 
 /**
+ * Resets debug clock flags and audio seek/pause/speed overrides back to live 1x playback.
+ * @param {any} state Mutable simulation state.
+ * @param {any} audio Audio engine instance.
+ */
+export const resetAudioAndClock = (state, audio) => {
+  state.debugClockPaused = false;
+  state.debugSpeedMul = 1;
+  audio?.setSilentSeek?.(false);
+  audio?.setPauseDuck?.(false);
+  audio?.setSimSpeed?.(1);
+};
+
+/**
+ * Resets full-screen desaturation, exposure pulse, fog-near, veil, and damage vignette.
+ * @param {any} gfx Graphics engine facade.
+ * @param {any} banner Sector banner controller.
+ * @param {number} [fogNear=95] Default fog-near distance (m).
+ */
+export const resetTitleFx = (gfx, banner, fogNear = 95) => {
+  gfx?.setDesaturate?.(0);
+  gfx?.setExposurePulse?.(0);
+  gfx?.setFogNear?.(fogNear);
+  banner?.setTransitionVeil?.(0, '#ffffff');
+  banner?.setDamageVignette?.(0);
+};
+
+/**
  * Creates the canonical per-tick input queue and a bound transient-input clearer helper.
  *
  * @returns {{ tickInputQueue: ReturnType<typeof createTickInputQueue>, clearInputs: (keys: any, state: any) => void }} Input queue and clearer helper.

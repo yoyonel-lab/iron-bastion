@@ -164,6 +164,7 @@ const VALID_S4 = {
 
 test('studioLiveBridge handles level.patch teleport, replace, patch & rejects untrusted/invalid', () => {
   const calls = [];
+  let dirtySyncs = 0;
   const state = { level: 1 };
   const api = {
     state,
@@ -178,6 +179,9 @@ test('studioLiveBridge handles level.patch teleport, replace, patch & rejects un
     },
     hydrateSector: (l) => calls.push(['hydrateSector', l]),
     rebuildSectorScenery: (l) => calls.push(['rebuildSectorScenery', l]),
+    markStaticSubtreeDirty: () => {
+      dirtySyncs++;
+    },
     patchLevel: (id, p) => {
       calls.push(['patchLevel', id, Boolean(p.props)]);
       return { ok: true };
@@ -248,6 +252,7 @@ test('studioLiveBridge handles level.patch teleport, replace, patch & rejects un
   assert.equal(sent.at(-1).type, STUDIO_MSG_TYPE.ACK);
   assert.equal(sent.at(-1).payload.levelId, 4);
   assert.equal(sent.at(-1).payload.curves, 1);
+  assert.equal(dirtySyncs, 1);
 
   // 3. Partial patch with props + teleportZ
   calls.length = 0;
@@ -265,6 +270,7 @@ test('studioLiveBridge handles level.patch teleport, replace, patch & rejects un
     ['teleportToZ', -95],
   ]);
   assert.equal(sent.at(-1).type, STUDIO_MSG_TYPE.ACK);
+  assert.equal(dirtySyncs, 2);
 
   // 4. Reject untrusted role ('game') & out-of-range teleport Z
   calls.length = 0;

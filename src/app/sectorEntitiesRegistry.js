@@ -7,7 +7,7 @@ import {
 } from '../entities/scenery.js';
 import { spawnCanyonScenery } from '../entities/canyonScenery.js';
 import { spawnJungleScenery } from '../entities/jungleScenery.js';
-import { getLevel } from '../gameplay/levelLoader.js';
+import { getAllLevels, getLevel } from '../gameplay/levelLoader.js';
 import { createIronBastionBoss } from '../entities/IronBastionBoss.js';
 import { getS1EnemyBakedAoMaterials, getS2EnemyBakedAoMaterials } from '../entities/enemies.js';
 import { getS3EnemyBakedAoMaterials } from '../entities/amazonEnemies.js';
@@ -19,8 +19,8 @@ const S3_FLOOR_Y = 14;
 /** Minimum scroll-Z (m) beyond which the S3 boss backdrop participates in static shadow bakes. */
 const S3_BACKDROP_SCROLL_MIN_Z = -265;
 
-/** Re-exported Sector 01 scenery speed-lines and G-Ring animation helpers. */
-export { createSpeedLines, getGRingMaterials, updateGRingAnimations };
+/** Re-exported Sector 01 scenery speed-lines, level listing, and G-Ring animation helpers. */
+export { createSpeedLines, getAllLevels, getGRingMaterials, updateGRingAnimations };
 
 /**
  * @typedef {Object} SectorEntitySpec

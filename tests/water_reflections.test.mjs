@@ -413,6 +413,31 @@ test('R2: resolveWaterReflectionSpec applies half-rate interval on TBDR/iGPU non
   sys.dispose();
 });
 
+test('waterReflections.update returns boolean reflecting actual planar pass execution', () => {
+  const renderer = makeMockRenderer();
+  const sys = createWaterReflectionSystem({
+    renderer,
+    settings: { ...PRESETS.BALANCED, preset: 'BALANCED' },
+  });
+  const dbg = sys.getDebugState();
+  assert.equal(dbg.reflectionScene.matrixWorldAutoUpdate, false);
+
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 600);
+  cam.position.set(0, 8, 12);
+  const state = { level: 1, plateauY: 0, fsm: createFsmState() };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  assert.equal(sys.update({ camera: cam, state }), true);
+  assert.equal(sys.update({ camera: cam, state }), false);
+  assert.equal(sys.update({ camera: cam, state }), true);
+  assert.equal(sys.update({ camera: cam, state, forceRender: true }), true);
+  assert.equal(sys.update({ camera: null, state }), false);
+
+  sys.syncSettings({ waterReflectionMode: 0 });
+  assert.equal(sys.update({ camera: cam, state }), false);
+  sys.dispose();
+});
+
 test('WATER_SPECULAR_OCCLUSION_SPEC & evalWaterPlanarSunOcclusion mask phantom sun glints behind reflected scenery', () => {
   assert.ok(WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin < WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax);
   assert.equal(WATER_SPECULAR_OCCLUSION_SPEC.planarObjSunBlock, 1.0);

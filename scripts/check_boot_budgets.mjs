@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1438,
+  totalBrotliMaxKB: 1440,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -67,6 +67,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/core/uiSchema.js',
     'src/ui/studioUiOverlay.js',
     'src/ui/replayHistoryModal.js',
+    'src/ui/v2ForkHud.js',
     'src/graphics/shipPreview.js',
   ]),
   requiredDynamicChunks: Object.freeze([
@@ -90,6 +91,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'levelSchema',
     'v2DemoLevel',
     'v2ForkBeacons',
+    'v2ForkHud',
     'biomeSchema',
   ]),
 });

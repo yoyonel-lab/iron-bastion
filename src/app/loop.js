@@ -51,6 +51,11 @@ const noop = () => {};
  * @property {() => GameLoopStats} getStats Returns the live mutable loop performance statistics object.
  */
 
+const resolveOceanMesh = (cfg, scene) =>
+  cfg.oceanMesh ||
+  cfg.env?.oceanMesh ||
+  (cfg.oceanMat ? scene?.children?.find?.((ch) => ch?.isMesh && ch.material === cfg.oceanMat) || null : null);
+
 /**
  * Creates the fixed-60 Hz simulation + variable-Hz interpolated WebGL2 render loop.
  * Pre-allocates reusable argument bags (`interpArgs`, `waterVfxArgs`, `staticShadowArgs`, etc.)
@@ -69,6 +74,7 @@ export function createGameLoop(cfg) {
     boaBoss = null,
     camera,
     orbitControls,
+    scene = null,
     syncBakedAoSector = noop,
   } = cfg;
   const {
@@ -167,6 +173,7 @@ export function createGameLoop(cfg) {
       canyonSceneryList,
       jungleSceneryList,
       extraSceneryLists,
+      oceanMesh: resolveOceanMesh(cfg, scene),
       speedLines,
       arenas,
       ringCollectVfx,
@@ -359,18 +366,44 @@ export function createGameLoop(cfg) {
       cloudArgs.sunDiscScale = skyUniforms?.uSunDiscScale?.value ?? 1.0;
       volumetricClouds.update(cloudArgs);
     }
+    let waterRendered = false;
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflArgs.forceRender = forceSync;
-      waterReflections.update(waterReflArgs);
+      waterRendered = Boolean(waterReflections.update(waterReflArgs));
       waterReflArgs.forceRender = false;
     }
     if (shipReflections?.update) {
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflArgs.forceFull = forceSync;
+      waterReflArgs.deferForWaterPass = waterRendered;
+      waterReflArgs.waterInterval = waterReflections?.getInterval?.() ?? 0;
       shipReflections.update(waterReflArgs);
-      waterReflArgs.forceFull = false;
+      waterReflArgs.forceFull = waterReflArgs.deferForWaterPass = false;
+      waterReflArgs.waterInterval = 0;
+    }
+  }
+
+  const bossRoots = [boss?.root, canyonBoss?.root, boaBoss?.root];
+  function renderSceneOnce() {
+    const prevAuto = scene?.matrixWorldAutoUpdate;
+    let freezeMask = 0;
+    for (let i = 0; i < 3; i++) {
+      const r = bossRoots[i];
+      if (r && !r.visible && r.matrixWorldAutoUpdate !== false) {
+        r.matrixWorldAutoUpdate = false;
+        freezeMask |= 1 << i;
+      }
+    }
+    try {
+      scene?.updateMatrixWorld?.(false);
+      if (scene) scene.matrixWorldAutoUpdate = false;
+      postfx.render();
+      onPostRender(renderer);
+    } finally {
+      for (let i = 0; i < 3; i++) if (freezeMask & (1 << i)) bossRoots[i].matrixWorldAutoUpdate = true;
+      if (scene) scene.matrixWorldAutoUpdate = prevAuto;
     }
   }
 
@@ -412,8 +445,7 @@ export function createGameLoop(cfg) {
 
     const subStart = performance.now();
     renderer.info.reset();
-    postfx.render();
-    onPostRender(renderer);
+    renderSceneOnce();
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
     onFrameTelemetry?.(rawDtMs, loopStats);

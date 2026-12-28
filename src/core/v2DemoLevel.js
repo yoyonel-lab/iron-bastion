@@ -32,13 +32,12 @@ const mkEn = ([kind, u, v, ds, pattern, patternOffset, bezierCurveId]) => {
 const mkWave = (atS, enemies, extra) => ({ atS, ...extra, enemies: enemies.map(mkEn) });
 
 function pushCliffPair(props, s0, s1, step, u, lag, vi, brL, brR) {
-  for (let s = s0; s <= s1; s += step) {
-    const l = { kind: 'canyoncliff', s, u: -u, v: 0, scale: 1.48, variant: vi++ % 3, groundToWater: true };
-    const r = { kind: 'canyoncliff', s: s + lag, u, v: 0, scale: 1.48, variant: vi++ % 3, groundToWater: true };
-    if (brL) l.branchId = brL;
-    if (brR) r.branchId = brR;
-    props.push(l, r);
-  }
+  const add = (s, ux, branchId) => {
+    const o = { kind: 'canyoncliff', s, u: ux, v: 0, scale: 1.48, variant: vi++ % 3, groundToWater: true };
+    if (branchId) o.branchId = branchId;
+    props.push(o);
+  };
+  for (let s = s0; s <= s1; s += step) (add(s, -u, brL), add(s + lag, u, brR));
   return vi;
 }
 
@@ -50,10 +49,17 @@ function buildDemoSceneryProps() {
   vi = pushCliffPair(p, 1290, 1590, 100, 48, 30, vi, null, null);
   vi = pushCliffPair(p, 1680, 2100, 105, 38, 28, vi, 'upper_skyway', 'lower_trench');
   pushCliffPair(p, 2210, 2710, 100, 48, 30, vi, null, null);
-  for (const s of [830, 920, 1010, 1100])
-    p.push({ kind: 'butte', variant: 'tall', s, u: 0, v: 0, scale: 1.34, groundToWater: true });
-  for (const s of [1760, 1855, 1950, 2045])
-    p.push({ kind: 'butte', variant: 'short', s, u: 0, v: 0, scale: 1.3, groundToWater: true });
+  const pushBoulders = (ss, uAbs, scale, branchId) =>
+    ss.forEach((s, i) =>
+      p.push({ kind: 'boulder', s, u: i % 2 ? uAbs : -uAbs, v: 0, scale, branchId, groundToWater: true })
+    );
+  /** @type {Array<[number[], string, number]>} */
+  const butteRuns = [
+    [[830, 920, 1010, 1100], 'tall', 1.34],
+    [[1760, 1855, 1950, 2045], 'short', 1.3],
+  ];
+  for (const [ss, variant, scale] of butteRuns)
+    for (const s of ss) p.push({ kind: 'butte', variant, s, u: 0, v: 0, scale, groundToWater: true });
   /** @type {Array<[string, number, number, number, Record<string, any>]>} */
   const extras = [
     ['butte', 240, -34, 1.35, { variant: 'tall', groundToWater: true }],
@@ -62,18 +68,12 @@ function buildDemoSceneryProps() {
     ['bridge', 340, 0, 1.0, { groundToWater: true }],
     ['bridge', 960, 0, 1.58, { branchId: 'high_ridge', exclusiveBranch: true, groundToWater: true }],
     ['bridge', 1440, 0, 1.0, { groundToWater: false }],
-    ['boulder', 800, -10.5, 1.25, { branchId: 'low_gorge', groundToWater: true }],
-    ['boulder', 900, 10.5, 1.25, { branchId: 'low_gorge', groundToWater: true }],
-    ['boulder', 1010, -10.5, 1.25, { branchId: 'low_gorge', groundToWater: true }],
-    ['boulder', 1120, 10.5, 1.25, { branchId: 'low_gorge', groundToWater: true }],
-    ['boulder', 1740, -10.5, 1.2, { branchId: 'lower_trench', groundToWater: true }],
-    ['boulder', 1860, 10.5, 1.2, { branchId: 'lower_trench', groundToWater: true }],
-    ['boulder', 1980, -10.5, 1.2, { branchId: 'lower_trench', groundToWater: true }],
-    ['boulder', 2080, 10.5, 1.2, { branchId: 'lower_trench', groundToWater: true }],
   ];
   for (const [kind, s, u, scale, extra] of extras) {
     p.push({ kind, s, u, v: 0, scale, ...extra });
   }
+  pushBoulders([800, 900, 1010, 1120], 10.5, 1.25, 'low_gorge');
+  pushBoulders([1740, 1860, 1980, 2080], 10.5, 1.2, 'lower_trench');
   return p;
 }
 

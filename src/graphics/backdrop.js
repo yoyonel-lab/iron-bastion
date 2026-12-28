@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { clamp, lerp, SUN_DIR } from '../core/math.js';
 import { resolveAltitudeFrame } from '../core/altitudeContract.js';
+import { markStaticSubtreeDirty } from './sceneVisualSystems.js';
+import { attachCpuReleaseOnUpload } from './aoTextures.js';
 
 const TAU = Math.PI * 2;
 const SUN_AZ = Math.atan2(SUN_DIR.x, -SUN_DIR.z);
@@ -36,14 +38,8 @@ const quantizeMesa = (h, step) => {
   return q + smoothstep(0.32, 0.68, (h - q) / step) * step;
 };
 
-function overRgb(r, g, b, a) {
-  _px[0] += (r - _px[0]) * a;
-  _px[1] += (g - _px[1]) * a;
-  _px[2] += (b - _px[2]) * a;
-  _px[3] += a * (1 - _px[3]);
-}
-
 function overGrad(cA, cB, t, a, first = false) {
+  if (a <= 0.001) return;
   const r = cA[0] + (cB[0] - cA[0]) * t;
   const g = cA[1] + (cB[1] - cA[1]) * t;
   const b = cA[2] + (cB[2] - cA[2]) * t;
@@ -52,7 +48,12 @@ function overGrad(cA, cB, t, a, first = false) {
     _px[1] = g * a;
     _px[2] = b * a;
     _px[3] = a;
-  } else overRgb(r, g, b, a);
+  } else {
+    _px[0] += (r - _px[0]) * a;
+    _px[1] += (g - _px[1]) * a;
+    _px[2] += (b - _px[2]) * a;
+    _px[3] += a * (1 - _px[3]);
+  }
 }
 
 function finishPx(data, idx, mC, mist, str) {
@@ -86,6 +87,8 @@ const P = parseNumMap(`
   aTA:.22,.45,.56 aTB:.46,.7,.8 aW:.86,.95,.99 aHA:.11,.36,.23 aHB:.28,.58,.32 aCA:.07,.27,.13 aCB:.24,.52,.19 aMs:.46,.76,.95
 `);
 
+const band = (h, r, lv, a = 1) => (1 - smoothstep(h - r, h + r, lv)) * a;
+
 const STRIP_WRITERS = [
   (data, w, sh, yb, x, az, invH) => {
     const farH = clamp(0.24 + harmonic(az, T.oF), 0.1, 0.54);
@@ -99,13 +102,11 @@ const STRIP_WRITERS = [
     for (let yl = 0; yl < sh; yl++) {
       const lv = yl * invH;
       _px.fill(0);
-      const fA = (1 - smoothstep(farH - 0.018, farH + 0.018, lv)) * 0.92;
-      if (fA > 0.001) overGrad(P.oFA, P.oFB, lit * 0.65 + (1 - lv) * 0.35, fA, true);
-      const mA = (1 - smoothstep(midH - 0.014, midH + 0.014, lv)) * 0.96;
-      if (mA > 0.001) overGrad(P.oMA, P.oMB, lit * 0.72, mA);
+      overGrad(P.oFA, P.oFB, lit * 0.65 + (1 - lv) * 0.35, band(farH, 0.018, lv, 0.92), true);
+      overGrad(P.oMA, P.oMB, lit * 0.72, band(midH, 0.014, lv, 0.96));
       if (hasT && lv < tH) {
         const tc = bX && Math.abs(lv - (tH - 0.02)) < 0.016 ? P.oB : P.oT;
-        overRgb(tc[0], tc[1], tc[2], 0.94);
+        overGrad(tc, tc, 0, 0.94);
       }
       finishPx(data, ((yb + yl) * w + x) * 4, P.oMs, 1 - smoothstep(0.02, 0.2, lv), 0.78);
     }
@@ -121,12 +122,9 @@ const STRIP_WRITERS = [
       const lv = yl * invH;
       const st = Math.sin(lv * 44 + sp) * 0.5 + 0.5;
       _px.fill(0);
-      const fA = (1 - smoothstep(farH - 0.016, farH + 0.016, lv)) * 0.94;
-      if (fA > 0.001) overGrad(P.cFA, P.cFB, lit * 0.65 + st * 0.16, fA, true);
-      const mA = (1 - smoothstep(midH - 0.014, midH + 0.014, lv)) * 0.98;
-      if (mA > 0.001) overGrad(P.cMA, P.cMB, lit * 0.72 + st * 0.2, mA);
-      const nA = 1 - smoothstep(nearH - 0.012, nearH + 0.012, lv);
-      if (nA > 0.001) overGrad(P.cNA, P.cNB, lit * 0.6 + st * 0.18, nA);
+      overGrad(P.cFA, P.cFB, lit * 0.65 + st * 0.16, band(farH, 0.016, lv, 0.94), true);
+      overGrad(P.cMA, P.cMB, lit * 0.72 + st * 0.2, band(midH, 0.014, lv, 0.98));
+      overGrad(P.cNA, P.cNB, lit * 0.6 + st * 0.18, band(nearH, 0.012, lv));
       finishPx(data, ((yb + yl) * w + x) * 4, P.cH, 1 - smoothstep(0.02, 0.18, lv), 0.72);
     }
   },
@@ -140,19 +138,15 @@ const STRIP_WRITERS = [
     for (let yl = 0; yl < sh; yl++) {
       const lv = yl * invH;
       _px.fill(0);
-      const tA = (1 - smoothstep(tH - 0.015, tH + 0.015, lv)) * 0.92;
+      const tA = band(tH, 0.015, lv, 0.92);
       if (tA > 0.001) {
         overGrad(P.aTA, P.aTB, lit * 0.65 + (1 - lv) * 0.25, tA, true);
         if (isWf && lv < tH - 0.02 && lv > hH) {
-          _px[0] = lerp(_px[0], P.aW[0] * tA, 0.72);
-          _px[1] = lerp(_px[1], P.aW[1] * tA, 0.72);
-          _px[2] = lerp(_px[2], P.aW[2] * tA, 0.72);
+          for (let c = 0; c < 3; c++) _px[c] = lerp(_px[c], P.aW[c] * tA, 0.72);
         }
       }
-      const hA = (1 - smoothstep(hH - 0.015, hH + 0.015, lv)) * 0.96;
-      if (hA > 0.001) overGrad(P.aHA, P.aHB, lit * 0.72, hA);
-      const cA = 1 - smoothstep(cH - 0.012, cH + 0.012, lv);
-      if (cA > 0.001) overGrad(P.aCA, P.aCB, lit * 0.75, cA);
+      overGrad(P.aHA, P.aHB, lit * 0.72, band(hH, 0.015, lv, 0.96));
+      overGrad(P.aCA, P.aCB, lit * 0.75, band(cH, 0.012, lv));
       finishPx(data, ((yb + yl) * w + x) * 4, P.aMs, 1 - smoothstep(0.01, 0.16, lv), 0.74);
     }
   },
@@ -179,27 +173,42 @@ export function buildHorizonPanoramaTexture(
   stripHeight = DEFAULT_HORIZON_STRIP_HEIGHT_PX,
   { deferBiomeStrips = false } = {}
 ) {
-  const data = new Uint8Array(width * stripHeight * 12);
-  fillHorizonStrip(data, width, stripHeight, 0);
   const hydrated = [true, !deferBiomeStrips, !deferBiomeStrips];
-  if (!deferBiomeStrips) {
-    fillHorizonStrip(data, width, stripHeight, 1);
-    fillHorizonStrip(data, width, stripHeight, 2);
-  }
+  const fillAll = (buf) => {
+    for (let i = 0; i < 3; i++) if (hydrated[i]) fillHorizonStrip(buf, width, stripHeight, i);
+  };
+  const data = new Uint8Array(width * stripHeight * 12);
+  fillAll(data);
   const tex = new THREE.DataTexture(data, width, stripHeight * 3, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
+  Object.assign(tex, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter,
+    generateMipmaps: false,
+    needsUpdate: true,
+  });
+  const sealIfDone = () => hydrated[0] && hydrated[1] && hydrated[2] && attachCpuReleaseOnUpload(tex);
+  sealIfDone();
   tex.userData.hydrateStrip = (strip) => {
     if ((strip !== 1 && strip !== 2) || hydrated[strip]) return false;
+    const buf = tex.image?.data;
+    if (!buf) return false;
     hydrated[strip] = true;
-    fillHorizonStrip(data, width, stripHeight, strip);
+    fillHorizonStrip(buf, width, stripHeight, strip);
     tex.needsUpdate = true;
+    sealIfDone();
     return true;
   };
   tex.userData.hydrateStrips = () => Boolean(tex.userData.hydrateStrip(1) | tex.userData.hydrateStrip(2));
+  tex.userData.rehydrateCpu = () => {
+    const buf = new Uint8Array(width * stripHeight * 12);
+    fillAll(buf);
+    tex.image.data = buf;
+    if (tex.source) tex.source.dataReady = true;
+    tex.needsUpdate = true;
+    sealIfDone();
+  };
   return tex;
 }
 
@@ -236,6 +245,9 @@ function appendCone(buffers, x, y, z, rTop, rBot, h, rotY, topHex, botHex, cragA
   appendGradGeo(buffers, geo, x, y, z, h, rotY, topHex, botHex, true);
 }
 
+const addCone = (b, x, z, rT, rB, h, rotY, tHex, bHex, amp) =>
+  appendCone(b, x, h * 0.5 - 8, z, rT, rB, h, rotY, tHex, bHex, amp);
+
 const RING_BUILDERS = [
   {
     name: 'vista-ring-ocean',
@@ -246,10 +258,9 @@ const RING_BUILDERS = [
       const gap = Math.abs(Math.sin(az)) < 0.22 && Math.cos(az) < 0;
       const h = (gap ? 20 : 28 + (i % 4) * 9) * (i % 5 === 0 ? 1.15 : 1);
       const rB = 46 + (i % 3) * 16;
-      appendCone(
+      addCone(
         buf,
         x,
-        h * 0.5 - 8,
         z,
         rB * (i % 2 === 0 ? 0.08 : 0.16),
         rB,
@@ -271,19 +282,7 @@ const RING_BUILDERS = [
     add(buf, i, az, x, z) {
       const h = (38 + (i % 4) * 12) * (0.68 + 0.55 * Math.abs(Math.sin(az)));
       const w = 58 + (i % 3) * 16;
-      appendCone(
-        buf,
-        x,
-        h * 0.5 - 8,
-        z,
-        w * 0.52,
-        w * 0.88,
-        h,
-        az + i * 0.3,
-        i % 2 === 0 ? 0xc07a52 : 0xb26b46,
-        0xc49470,
-        0.12
-      );
+      addCone(buf, x, z, w * 0.52, w * 0.88, h, az + i * 0.3, i % 2 === 0 ? 0xc07a52 : 0xb26b46, 0xc49470, 0.12);
     },
   },
   {
@@ -295,10 +294,9 @@ const RING_BUILDERS = [
       const tp = i % 4 === 1;
       const h = tp ? 58 + (i % 3) * 10 : 28 + (i % 3) * 8;
       const w = tp ? 48 : 62 + (i % 2) * 14;
-      appendCone(
+      addCone(
         buf,
         x,
-        h * 0.5 - 8,
         z,
         w * (tp ? 0.68 : 0.22),
         w * 0.92,
@@ -335,8 +333,9 @@ function buildVistaRing(idx, radius = DEFAULT_VISTA_RING_RADIUS_M) {
   );
   mesh.name = b.name;
   mesh.renderOrder = 40;
-  mesh.frustumCulled = mesh.matrixAutoUpdate = false;
+  mesh.frustumCulled = mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false;
   mesh.updateMatrix();
+  mesh.updateMatrixWorld(true);
   return mesh;
 }
 
@@ -354,6 +353,7 @@ function syncSingleRing(ring, weight, yOffset, yaw = 0) {
     ring.position.y = yOffset;
     ring.rotation.y = yaw;
     ring.updateMatrix();
+    markStaticSubtreeDirty(ring);
   }
 }
 
@@ -393,9 +393,7 @@ export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
     hydrateRings,
     update(canyonMix = 0, jungleMix = 0, altitudeOrY = 0, customBackdrop = null, headingYaw = 0) {
       if (customBackdrop?.panoUrl) {
-        syncSingleRing(oceanRing, 0, 0, headingYaw);
-        if (rings[1]) syncSingleRing(rings[1], 0, 0, headingYaw);
-        if (rings[2]) syncSingleRing(rings[2], 0, 0, headingYaw);
+        for (let i = 0; i < 3; i++) if (rings[i]) syncSingleRing(rings[i], 0, 0, headingYaw);
         return;
       }
       const c = clamp(canyonMix, 0, 1);

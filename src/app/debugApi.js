@@ -215,6 +215,7 @@ export function createDebugApi(c) {
       getV2ForkBeaconsStats: () => c.scene?.getObjectByName?.('v2-fork-beacons')?.userData?.getStats?.() || null,
       refreshActiveBiome: (opts) => c.refreshActiveBiome?.(opts) ?? null,
       applyLiveBiomeSpec: (spec, opts) => c.applyLiveBiomeSpec?.(spec, opts) ?? null,
+      markStaticSubtreeDirty: (root) => c.markStaticSubtreeDirty?.(root),
       setActiveBiomeOverride: (key) => {
         setActiveBiomeOverride(key);
         c.updateBiome?.(
