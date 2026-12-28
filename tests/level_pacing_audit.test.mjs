@@ -4,6 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { ANCHORED_BOSS_APPROACH_DIST } from '../src/core/bossApproach.js';
+import {
+  compileBranchDelta,
+  compileCorridorSpline,
+  createCorridorFrameOut,
+  evaluateCorridorSpline,
+} from '../src/core/corridorSpline.js';
 import { analyzeLevelPacing, auditAllSectors, simulatePhase1Profile } from '../scripts/audit_level_pacing.mjs';
 
 test('auditAllSectors produces exact cameraRig-matched 60 Hz pacing baseline for campaign S1..S3', () => {
@@ -278,4 +285,134 @@ test('audit_level_pacing.mjs supports --levels-dir fixtures and rejects invalid 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('v2 pacing stops at anchorS - ANCHORED_BOSS_APPROACH_DIST and matches compileBranchDelta speedMul envelope', () => {
+  const s4 = structuredClone(makeSyntheticV2PacingFixture());
+  const triggerS = s4.bossArena.anchorS - ANCHORED_BOSS_APPROACH_DIST;
+  // Add a late wave strictly between triggerS and anchorS — it must NOT fire
+  s4.segments[2].branches.upper_skyway.waves.push({
+    atS: triggerS + 40,
+    enemies: [{ kind: 'wasp', u: 0, v: 8, ds: 120 }],
+  });
+  const sim = simulatePhase1Profile(s4, 'cruise');
+  assert.ok(sim.scrollZ_m >= triggerS && sim.scrollZ_m < s4.bossArena.anchorS);
+  assert.equal(sim.wavesTriggered, 3, 'late wave after triggerS must not fire');
+
+  // Verify exact smootherstep branch speedMul envelope parity (not flat multiplier)
+  const singleFork = {
+    schemaVersion: 2,
+    id: 95,
+    name: 'Speed Envelope Parity',
+    biome: 'canyon',
+    bossArchetype: 'canyon_goliath',
+    corridorSpline: {
+      lutStepsPerSeg: 32,
+      frameMode: 'bishop_parallel_transport',
+      points: [
+        { co: [0, 0, 0], handleLeft: [0, 0, 100], handleRight: [0, 0, -100], halfWidth: 26, speedMul: 1 },
+        { co: [0, 0, -1200], handleLeft: [0, 0, -1100], handleRight: [0, 0, -1300], halfWidth: 26, speedMul: 1 },
+      ],
+    },
+    segments: [
+      {
+        id: 'only_fork',
+        kind: 'branch_split',
+        startS: 0,
+        reconvergeS: 1000,
+        telegraphLeadS: 320,
+        defaultBranchId: 'fast',
+        gates: [{ branchId: 'fast', uRange: [-26, 26], label: 'FAST' }],
+        branches: { fast: { splineDelta: [], waves: [], rings: [], speedMul: 1.5 } },
+      },
+    ],
+    bossArena: { anchorS: 1200, backdropCullS: 175, clearHalfX: 42, coreHp: 240 },
+    scenery: { props: [] },
+    bezierCurves: [],
+  };
+  const spline = compileCorridorSpline(singleFork.corridorSpline);
+  const delta = compileBranchDelta('fast', singleFork.segments[0].branches.fast, 0, 1000);
+  const frame = createCorridorFrameOut();
+  let speed = 72;
+  let s = 0;
+  let t = 0;
+  const dt = 1 / 60;
+  const k = 1 - Math.exp(-7.5 * dt);
+  while (s < 1200 - ANCHORED_BOSS_APPROACH_DIST && t < 180) {
+    const active = s < 1000 ? delta : null;
+    evaluateCorridorSpline(spline, s, frame, active);
+    speed += (72 * frame.speedMul - speed) * k;
+    s += speed * dt;
+    t += dt;
+  }
+  const actual = simulatePhase1Profile(singleFork, 'cruise');
+  assert.equal(actual.activeSec, Number(t.toFixed(3)));
+  assert.equal(actual.scrollZ_m, Number(s.toFixed(2)));
+  // Smootherstep ramp-in/out takes strictly longer than a constant 1.5x multiplier over the same span
+  let flatSpeed = 72;
+  let flatS = 0;
+  let flatT = 0;
+  while (flatS < 1200 - ANCHORED_BOSS_APPROACH_DIST && flatT < 180) {
+    flatSpeed += (72 * 1.5 - flatSpeed) * k;
+    flatS += flatSpeed * dt;
+    flatT += dt;
+  }
+  assert.ok(
+    actual.activeSec > flatT,
+    `expected smootherstep duration (${actual.activeSec}s) > flat 1.5x (${flatT.toFixed(3)}s)`
+  );
+});
+
+test('enumerateV2Routes rejects combinatorial explosion and oversized segment/branch caps in < 50ms', () => {
+  const base = makeSyntheticV2PacingFixture();
+  const tenForks = structuredClone(base);
+  tenForks.segments = Array.from({ length: 10 }, (_, i) => ({
+    id: `fork_${i}`,
+    kind: 'branch_split',
+    startS: i * 100,
+    reconvergeS: (i + 1) * 100,
+    telegraphLeadS: 320,
+    defaultBranchId: 'a',
+    gates: [
+      { branchId: 'a', uRange: [-26, 0], label: 'A' },
+      { branchId: 'b', uRange: [0, 26], label: 'B' },
+    ],
+    branches: {
+      a: { splineDelta: [], waves: [], rings: [] },
+      b: { splineDelta: [], waves: [], rings: [] },
+    },
+  }));
+  const t0 = performance.now();
+  assert.throws(() => analyzeLevelPacing(tenForks), /routes > 256/);
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 50, `10-fork guard took ${elapsedMs.toFixed(2)}ms (>= 50ms)`);
+
+  const tooManySegs = structuredClone(base);
+  tooManySegs.segments = Array.from({ length: 33 }, (_, i) => ({
+    id: `seg_${i}`,
+    kind: 'corridor',
+    startS: i * 10,
+    endS: (i + 1) * 10,
+    waves: [],
+    rings: [],
+  }));
+  assert.throws(() => analyzeLevelPacing(tooManySegs), /segments > 32/);
+
+  const tooManyBranches = structuredClone(base);
+  const branches = Object.fromEntries(
+    Array.from({ length: 7 }, (_, i) => [`b${i}`, { splineDelta: [], waves: [], rings: [] }])
+  );
+  tooManyBranches.segments = [
+    {
+      id: 'wide_fork',
+      kind: 'branch_split',
+      startS: 0,
+      reconvergeS: 500,
+      telegraphLeadS: 320,
+      defaultBranchId: 'b0',
+      gates: Object.keys(branches).map((id) => ({ branchId: id, uRange: [-26, 26], label: id })),
+      branches,
+    },
+  ];
+  assert.throws(() => analyzeLevelPacing(tooManyBranches), /branches > 6/);
 });

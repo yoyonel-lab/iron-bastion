@@ -18,7 +18,7 @@ import {
 } from '../core/corridorSpline.js';
 import { getCompiledBezierCurve } from './levelLoader.js';
 
-const RING_SPAWN_AHEAD_S = 155;
+export const RING_SPAWN_AHEAD_S = 155;
 const DEFAULT_ENEMY_SPAWN_DS = 142;
 const MAX_SEG_EVENTS = 64;
 const RECONVERGE_PRE_M = 110;
@@ -31,7 +31,26 @@ const _ringSpawnPose = { yaw: 0 };
  * @param {import('../core/corridorSpline.js').CorridorFrame} src
  */
 export function copyCorridorFrame(dst, src) {
-  Object.assign(dst, src);
+  dst.s = src.s;
+  dst.px = src.px;
+  dst.py = src.py;
+  dst.pz = src.pz;
+  dst.tx = src.tx;
+  dst.ty = src.ty;
+  dst.tz = src.tz;
+  dst.rx = src.rx;
+  dst.ry = src.ry;
+  dst.rz = src.rz;
+  dst.ux = src.ux;
+  dst.uy = src.uy;
+  dst.uz = src.uz;
+  dst.rollRad = src.rollRad;
+  dst.halfWidth = src.halfWidth;
+  dst.minY = src.minY;
+  dst.maxY = src.maxY;
+  dst.speedMul = src.speedMul;
+  dst.floorY = src.floorY;
+  dst._hintIdx = src._hintIdx;
 }
 
 /**
@@ -151,7 +170,13 @@ function enterBranchSplit(rail, seg, s, state, outbox) {
     vAtSplit: rail.shipV,
     rewardBonus: reward,
   });
-  const gate = seg.gates.find((g) => g.branchId === chosenId);
+  let gate = null;
+  for (let i = 0; i < seg.gates.length; i++) {
+    if (seg.gates[i].branchId === chosenId) {
+      gate = seg.gates[i];
+      break;
+    }
+  }
   const label = gate?.label || chosenId.toUpperCase();
   outbox.emit(SIM_EVENT.COMMS_PUSH, 480, 3.2, 0, 0, 'NAV // ROUTE', `LOCKED: ${label}`, '#44f59a');
 }

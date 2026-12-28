@@ -3,6 +3,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
+import { V2_RAIL_DEMO_LEVEL_ID } from '../core/corridorSpline.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PERIODIC_CHECKPOINT_INTERVAL_TICKS,
@@ -171,7 +172,7 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
   if (replayUrl === 'last') {
     const run = async () => {
       const summary = await rec?.readLastReplaySummary?.().catch(() => null);
-      if (summary?.sector_id === 4) await ensureV2DemoLevelRegistered();
+      if (summary?.sector_id === V2_RAIL_DEMO_LEVEL_ID) await ensureV2DemoLevelRegistered();
       return rec?.replayLastRun?.({ fixedVisualStep: false });
     };
     return launchIbr2Bootstrap(

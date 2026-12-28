@@ -9,13 +9,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ANCHORED_BOSS_APPROACH_DIST } from '../src/core/bossApproach.js';
 import { DEFAULT_LEVEL_CORRIDOR, DEFAULT_LEVEL_PACING } from '../src/core/levelSchema.js';
 import {
+  compileBranchDelta,
   compileCorridorSpline,
   createCorridorFrameOut,
   evaluateCorridorSpline,
 } from '../src/core/corridorSpline.js';
 import { CORRIDOR_SPAN } from '../src/core/worldSpecs.js';
+import { RING_SPAWN_AHEAD_S } from '../src/gameplay/v2RailRuntime.js';
+
+const MAX_PACING_ROUTES = 256;
+const MAX_PACING_SEGMENTS = 32;
+const MAX_PACING_BRANCHES_PER_SPLIT = 6;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_LEVELS_DIR = path.join(ROOT, 'assets', 'studio', 'levels');
@@ -146,17 +153,33 @@ function resolveDefaultBranchKey(seg) {
   return Object.keys(branches)[0] || '';
 }
 
+function expandSplitCombos(combos, seg) {
+  const keys = Object.keys(seg.branches || {});
+  if (!keys.length) return combos;
+  if (keys.length > MAX_PACING_BRANCHES_PER_SPLIT) {
+    throw new Error(
+      `v2 pacing audit cap exceeded on "${seg.id}": ${keys.length} branches > ${MAX_PACING_BRANCHES_PER_SPLIT}`
+    );
+  }
+  const projected = combos.length * keys.length;
+  if (projected > MAX_PACING_ROUTES) {
+    throw new Error(`v2 pacing audit cap exceeded on "${seg.id}": ${projected} routes > ${MAX_PACING_ROUTES}`);
+  }
+  const next = [];
+  for (const prev of combos) {
+    for (const bId of keys) next.push([...prev, [seg.id, bId]]);
+  }
+  return next;
+}
+
 function enumerateV2Routes(levelDef) {
+  const segs = Array.isArray(levelDef.segments) ? levelDef.segments : [];
+  if (segs.length > MAX_PACING_SEGMENTS) {
+    throw new Error(`v2 pacing audit cap exceeded: ${segs.length} segments > ${MAX_PACING_SEGMENTS}`);
+  }
   let combos = [[]];
-  for (const seg of levelDef.segments || []) {
-    if (seg.kind !== 'branch_split') continue;
-    const keys = Object.keys(seg.branches || {});
-    if (!keys.length) continue;
-    const next = [];
-    for (const prev of combos) {
-      for (const bId of keys) next.push([...prev, [seg.id, bId]]);
-    }
-    combos = next;
+  for (const seg of segs) {
+    if (seg.kind === 'branch_split') combos = expandSplitCombos(combos, seg);
   }
   return combos.map((pairs) => ({
     id: pairs.map(([, bId]) => bId).join('->') || 'trunk',
@@ -165,8 +188,22 @@ function enumerateV2Routes(levelDef) {
   }));
 }
 
+function buildBranchDeltaMap(segs, routeChoices) {
+  const deltas = new Map();
+  for (const seg of segs) {
+    if (seg.kind !== 'branch_split') continue;
+    const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
+    if (!branches) continue;
+    const picked = routeChoices?.get?.(seg.id);
+    const branchId = picked && Object.hasOwn(branches, picked) ? picked : resolveDefaultBranchKey(seg);
+    if (!branchId || !Object.hasOwn(branches, branchId)) continue;
+    deltas.set(seg.id, compileBranchDelta(branchId, branches[branchId], seg.startS, seg.reconvergeS));
+  }
+  return deltas;
+}
+
 function resolveV2SegmentPayload(seg, routeChoices = null) {
-  if (seg.kind !== 'branch_split') return { waves: seg.waves || [], rings: seg.rings || [], speedMul: 1.0 };
+  if (seg.kind !== 'branch_split') return { waves: seg.waves || [], rings: seg.rings || [] };
   const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
   const picked = routeChoices?.get?.(seg.id);
   const branchId = picked && branches && Object.hasOwn(branches, picked) ? picked : resolveDefaultBranchKey(seg);
@@ -174,7 +211,6 @@ function resolveV2SegmentPayload(seg, routeChoices = null) {
   return {
     waves: br.waves || [],
     rings: br.rings || [],
-    speedMul: Number.isFinite(br.speedMul) ? br.speedMul : 1.0,
   };
 }
 
@@ -184,7 +220,7 @@ function isV2WaveReady(w, s, segTimer) {
 }
 
 function isV2RingReady(r, s, segTimer) {
-  return Number.isFinite(r.atS) ? s >= r.atS - 155 : segTimer >= (r.offsetSec ?? 0);
+  return Number.isFinite(r.atS) ? s >= r.atS - RING_SPAWN_AHEAD_S : segTimer >= (r.offsetSec ?? 0);
 }
 
 function emitDueV2Events(segPayload, st, firedWaves, firedRings, events) {
@@ -204,12 +240,23 @@ function emitDueV2Events(segPayload, st, firedWaves, firedRings, events) {
   }
 }
 
+function resolveActiveV2Delta(seg, s, branchDeltas) {
+  if (seg?.kind !== 'branch_split' || s < seg.startS || s >= seg.reconvergeS) return null;
+  return branchDeltas.get(seg.id) || null;
+}
+
+function segmentEndS(seg) {
+  return seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
+}
+
 function simulateV2Profile(levelDef, profile, spline, routeChoices = null) {
   const dt = PACING_SIM_CONSTS.fixedDt;
   const segs = Array.isArray(levelDef.segments) ? levelDef.segments : [];
   const rawAnchor = levelDef.bossArena?.anchorS;
   const anchorS =
     Number.isFinite(rawAnchor) && rawAnchor > 0 ? Math.min(rawAnchor, spline.totalLength) : spline.totalLength;
+  const triggerS = Math.max(0, anchorS - ANCHORED_BOSS_APPROACH_DIST);
+  const branchDeltas = buildBranchDeltaMap(segs, routeChoices);
   const frame = createCorridorFrameOut();
   const st = {
     phaseTimer: 0,
@@ -226,21 +273,22 @@ function simulateV2Profile(levelDef, profile, spline, routeChoices = null) {
   let firedRings = new Set();
   const events = [];
 
-  while (st.worldScrollZ < anchorS && st.phaseTimer < 180) {
-    evaluateCorridorSpline(spline, st.worldScrollZ, frame, null);
-    while (segIdx < segs.length - 1) {
-      const endS = segs[segIdx].kind === 'branch_split' ? segs[segIdx].reconvergeS : segs[segIdx].endS;
-      if (st.worldScrollZ < endS) break;
+  while (st.worldScrollZ < triggerS && st.phaseTimer < 180) {
+    while (segIdx < segs.length - 1 && st.worldScrollZ >= segmentEndS(segs[segIdx])) {
       segIdx++;
       st.segTimer = 0;
       firedWaves = new Set();
       firedRings = new Set();
     }
-    const segPayload = segs[segIdx]
-      ? resolveV2SegmentPayload(segs[segIdx], routeChoices)
-      : { waves: [], rings: [], speedMul: 1 };
-    const mul = frame.speedMul * segPayload.speedMul;
-    stepThrust(profile, st, dt, mul);
+    const seg = segs[segIdx] || null;
+    evaluateCorridorSpline(
+      spline,
+      st.worldScrollZ,
+      frame,
+      resolveActiveV2Delta(seg, st.worldScrollZ, branchDeltas)
+    );
+    const segPayload = seg ? resolveV2SegmentPayload(seg, routeChoices) : { waves: [], rings: [] };
+    stepThrust(profile, st, dt, frame.speedMul);
     st.phaseTimer += dt;
     st.segTimer += dt;
     emitDueV2Events(segPayload, st, firedWaves, firedRings, events);
