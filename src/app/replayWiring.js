@@ -3,6 +3,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
+import { V2_RAIL_DEMO_LEVEL_ID } from '../core/corridorSpline.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PERIODIC_CHECKPOINT_INTERVAL_TICKS,
@@ -101,20 +102,38 @@ export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner
   if (!started) b.splash.revealStartMenu();
 }
 
-async function ensureV2DemoLevelRegistered() {
-  const [
-    { V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel },
-    { validateLevelDefinition },
-    { getLevel, registerLevel },
-  ] = await Promise.all([
+/** @type {Promise<number> | null} */
+let v2DemoLevelPromise = null;
+
+/**
+ * Lazily imports and registers the built-in `schemaVersion: 2` demo level (single-flight).
+ * Clears the cached promise on rejection so callers can retry cleanly.
+ *
+ * @returns {Promise<number>} Registered demo level ID.
+ */
+export function ensureV2DemoLevelRegistered() {
+  v2DemoLevelPromise ??= Promise.all([
     import('../core/v2DemoLevel.js'),
     import('../core/levelSchema.js'),
     import('../gameplay/levelLoader.js'),
-  ]);
-  if (!getLevel(V2_RAIL_DEMO_LEVEL_ID)) {
-    registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
-  }
-  return V2_RAIL_DEMO_LEVEL_ID;
+  ])
+    .then(
+      ([
+        { V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel },
+        { validateLevelDefinition },
+        { getLevel, registerLevel },
+      ]) => {
+        if (!getLevel(V2_RAIL_DEMO_LEVEL_ID)) {
+          registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
+        }
+        return V2_RAIL_DEMO_LEVEL_ID;
+      }
+    )
+    .catch((err) => {
+      v2DemoLevelPromise = null;
+      throw err;
+    });
+  return v2DemoLevelPromise;
 }
 
 /**
@@ -152,7 +171,8 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
   }
   if (replayUrl === 'last') {
     const run = async () => {
-      await ensureV2DemoLevelRegistered();
+      const summary = await rec?.readLastReplaySummary?.().catch(() => null);
+      if (summary?.sector_id === V2_RAIL_DEMO_LEVEL_ID) await ensureV2DemoLevelRegistered();
       return rec?.replayLastRun?.({ fixedVisualStep: false });
     };
     return launchIbr2Bootstrap(

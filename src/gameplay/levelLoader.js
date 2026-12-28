@@ -102,7 +102,7 @@ function quickValidateBranchSplit(seg, idx, errors) {
     errors.push(`segments[${idx}].telegraphLeadS`);
   }
   const hasBranches = Boolean(seg.branches) && typeof seg.branches === 'object' && !Array.isArray(seg.branches);
-  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length < 2 || seg.gates.length > 4) {
+  if (!hasBranches || !Array.isArray(seg.gates) || seg.gates.length !== 2) {
     return void errors.push(`segments[${idx}].gates`);
   }
   if (Object.keys(seg.branches).length > 6) {

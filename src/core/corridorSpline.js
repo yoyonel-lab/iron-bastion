@@ -14,6 +14,8 @@ export const BISHOP_FRAME_MODE = 'bishop_parallel_transport';
 export const MIN_BRANCH_TELEGRAPH_LEAD_S = 315;
 /** Default LUT samples per cubic Bézier corridor segment. */
 export const DEFAULT_CORRIDOR_LUT_STEPS = 64;
+/** Canonical numeric level ID for the built-in `schemaVersion: 2` demo sector. */
+export const V2_RAIL_DEMO_LEVEL_ID = 4;
 /** Prototype-pollution-prone keys rejected for v2 branch identifiers. */
 export const DANGEROUS_BRANCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 

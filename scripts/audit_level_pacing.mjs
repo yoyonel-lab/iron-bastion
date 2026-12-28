@@ -9,8 +9,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ANCHORED_BOSS_APPROACH_DIST } from '../src/core/bossApproach.js';
 import { DEFAULT_LEVEL_CORRIDOR, DEFAULT_LEVEL_PACING } from '../src/core/levelSchema.js';
+import {
+  compileBranchDelta,
+  compileCorridorSpline,
+  createCorridorFrameOut,
+  evaluateCorridorSpline,
+} from '../src/core/corridorSpline.js';
 import { CORRIDOR_SPAN } from '../src/core/worldSpecs.js';
+import { RING_SPAWN_AHEAD_S } from '../src/gameplay/v2RailRuntime.js';
+
+const MAX_PACING_ROUTES = 256;
+const MAX_PACING_SEGMENTS = 32;
+const MAX_PACING_BRANCHES_PER_SPLIT = 6;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_LEVELS_DIR = path.join(ROOT, 'assets', 'studio', 'levels');
@@ -57,15 +69,15 @@ function shannonEntropy(counts) {
   return h;
 }
 
-function stepThrust(profile, state, dt) {
+function stepThrust(profile, state, dt, speedMul = 1.0) {
   const c = PACING_SIM_CONSTS;
-  let targetSpeed = c.baseCruiseSpeed;
+  let targetSpeed = c.baseCruiseSpeed * speedMul;
   if (profile === 'boost' && state.boost > c.minBoostToEngage) {
     state.boost = Math.max(0, state.boost - c.boostDrainPerSec * dt);
-    targetSpeed = c.maxBoostSpeed;
+    targetSpeed = c.maxBoostSpeed * speedMul;
   } else if (profile === 'brake') {
     state.boost = Math.min(100, state.boost + c.brakeBoostRegenPerSec * dt);
-    targetSpeed = c.brakeTargetSpeed;
+    targetSpeed = c.brakeTargetSpeed * speedMul;
   } else {
     state.boost = Math.min(100, state.boost + c.cruiseBoostRegenPerSec * dt);
   }
@@ -107,12 +119,239 @@ function emitDueSpawns(st, pac, events) {
   }
 }
 
+function computeSplineCurvature(spline) {
+  const { sampleCount, sLut, tan, totalLength } = spline;
+  let sumTheta = 0;
+  let peakKappa = 0;
+  for (let i = 1; i < sampleCount; i++) {
+    const ds = sLut[i] - sLut[i - 1];
+    if (ds <= 1e-9) continue;
+    const o0 = (i - 1) * 3;
+    const o1 = i * 3;
+    const dot = Math.max(
+      -1,
+      Math.min(1, tan[o0] * tan[o1] + tan[o0 + 1] * tan[o1 + 1] + tan[o0 + 2] * tan[o1 + 2])
+    );
+    const theta = Math.acos(dot);
+    sumTheta += theta;
+    const kappa = theta / ds;
+    if (kappa > peakKappa) peakKappa = kappa;
+  }
+  return {
+    meanRadPerM: totalLength > 0 ? sumTheta / totalLength : 0,
+    peakRadPerM: peakKappa,
+  };
+}
+
+function resolveDefaultBranchKey(seg) {
+  const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
+  if (!branches) return '';
+  const defId = seg.defaultBranchId;
+  if (defId && Object.hasOwn(branches, defId)) return defId;
+  const gate0 = seg.gates?.[0]?.branchId;
+  if (gate0 && Object.hasOwn(branches, gate0)) return gate0;
+  return Object.keys(branches)[0] || '';
+}
+
+function expandSplitCombos(combos, seg) {
+  const keys = Object.keys(seg.branches || {});
+  if (!keys.length) return combos;
+  if (keys.length > MAX_PACING_BRANCHES_PER_SPLIT) {
+    throw new Error(
+      `v2 pacing audit cap exceeded on "${seg.id}": ${keys.length} branches > ${MAX_PACING_BRANCHES_PER_SPLIT}`
+    );
+  }
+  const projected = combos.length * keys.length;
+  if (projected > MAX_PACING_ROUTES) {
+    throw new Error(`v2 pacing audit cap exceeded on "${seg.id}": ${projected} routes > ${MAX_PACING_ROUTES}`);
+  }
+  const next = [];
+  for (const prev of combos) {
+    for (const bId of keys) next.push([...prev, [seg.id, bId]]);
+  }
+  return next;
+}
+
+function enumerateV2Routes(levelDef) {
+  const segs = Array.isArray(levelDef.segments) ? levelDef.segments : [];
+  if (segs.length > MAX_PACING_SEGMENTS) {
+    throw new Error(`v2 pacing audit cap exceeded: ${segs.length} segments > ${MAX_PACING_SEGMENTS}`);
+  }
+  let combos = [[]];
+  for (const seg of segs) {
+    if (seg.kind === 'branch_split') combos = expandSplitCombos(combos, seg);
+  }
+  return combos.map((pairs) => ({
+    id: pairs.map(([, bId]) => bId).join('->') || 'trunk',
+    branchIds: pairs.map(([, bId]) => bId),
+    choices: new Map(pairs),
+  }));
+}
+
+function buildBranchDeltaMap(segs, routeChoices) {
+  const deltas = new Map();
+  for (const seg of segs) {
+    if (seg.kind !== 'branch_split') continue;
+    const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
+    if (!branches) continue;
+    const picked = routeChoices?.get?.(seg.id);
+    const branchId = picked && Object.hasOwn(branches, picked) ? picked : resolveDefaultBranchKey(seg);
+    if (!branchId || !Object.hasOwn(branches, branchId)) continue;
+    deltas.set(seg.id, compileBranchDelta(branchId, branches[branchId], seg.startS, seg.reconvergeS));
+  }
+  return deltas;
+}
+
+function resolveV2SegmentPayload(seg, routeChoices = null) {
+  if (seg.kind !== 'branch_split') return { waves: seg.waves || [], rings: seg.rings || [] };
+  const branches = seg.branches && typeof seg.branches === 'object' ? seg.branches : null;
+  const picked = routeChoices?.get?.(seg.id);
+  const branchId = picked && branches && Object.hasOwn(branches, picked) ? picked : resolveDefaultBranchKey(seg);
+  const br = branches && Object.hasOwn(branches, branchId) ? branches[branchId] : {};
+  return {
+    waves: br.waves || [],
+    rings: br.rings || [],
+  };
+}
+
+function isV2WaveReady(w, s, segTimer) {
+  if (w.sWindow && (s < w.sWindow[0] || s > w.sWindow[1])) return false;
+  return Number.isFinite(w.atS) ? s >= w.atS : segTimer >= (w.offsetSec ?? 0);
+}
+
+function isV2RingReady(r, s, segTimer) {
+  return Number.isFinite(r.atS) ? s >= r.atS - RING_SPAWN_AHEAD_S : segTimer >= (r.offsetSec ?? 0);
+}
+
+function emitDueV2Events(segPayload, st, firedWaves, firedRings, events) {
+  const s = st.worldScrollZ;
+  const t = st.phaseTimer;
+  for (let wi = 0; wi < segPayload.waves.length; wi++) {
+    const wave = segPayload.waves[wi];
+    if (firedWaves.has(wi) || !isV2WaveReady(wave, s, st.segTimer)) continue;
+    firedWaves.add(wi);
+    st.enemiesTriggered += Array.isArray(wave?.enemies) ? wave.enemies.length : 0;
+    events.push({ type: 'wave', index: st.waveCursor++, timeSec: round(t, 3), scrollZ: round(s, 2) });
+  }
+  for (let ri = 0; ri < segPayload.rings.length; ri++) {
+    if (firedRings.has(ri) || !isV2RingReady(segPayload.rings[ri], s, st.segTimer)) continue;
+    firedRings.add(ri);
+    events.push({ type: 'ring', index: st.ringCursor++, timeSec: round(t, 3), scrollZ: round(s, 2) });
+  }
+}
+
+function resolveActiveV2Delta(seg, s, branchDeltas) {
+  if (seg?.kind !== 'branch_split' || s < seg.startS || s >= seg.reconvergeS) return null;
+  return branchDeltas.get(seg.id) || null;
+}
+
+function segmentEndS(seg) {
+  return seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
+}
+
+function simulateV2Profile(levelDef, profile, spline, routeChoices = null) {
+  const dt = PACING_SIM_CONSTS.fixedDt;
+  const segs = Array.isArray(levelDef.segments) ? levelDef.segments : [];
+  const rawAnchor = levelDef.bossArena?.anchorS;
+  const anchorS =
+    Number.isFinite(rawAnchor) && rawAnchor > 0 ? Math.min(rawAnchor, spline.totalLength) : spline.totalLength;
+  const triggerS = Math.max(0, anchorS - ANCHORED_BOSS_APPROACH_DIST);
+  const branchDeltas = buildBranchDeltaMap(segs, routeChoices);
+  const frame = createCorridorFrameOut();
+  const st = {
+    phaseTimer: 0,
+    segTimer: 0,
+    worldSpeed: PACING_SIM_CONSTS.baseCruiseSpeed,
+    worldScrollZ: 0,
+    boost: 100,
+    waveCursor: 0,
+    ringCursor: 0,
+    enemiesTriggered: 0,
+  };
+  let segIdx = 0;
+  let firedWaves = new Set();
+  let firedRings = new Set();
+  const events = [];
+
+  while (st.worldScrollZ < triggerS && st.phaseTimer < 180) {
+    while (segIdx < segs.length - 1 && st.worldScrollZ >= segmentEndS(segs[segIdx])) {
+      segIdx++;
+      st.segTimer = 0;
+      firedWaves = new Set();
+      firedRings = new Set();
+    }
+    const seg = segs[segIdx] || null;
+    evaluateCorridorSpline(
+      spline,
+      st.worldScrollZ,
+      frame,
+      resolveActiveV2Delta(seg, st.worldScrollZ, branchDeltas)
+    );
+    const segPayload = seg ? resolveV2SegmentPayload(seg, routeChoices) : { waves: [], rings: [] };
+    stepThrust(profile, st, dt, frame.speedMul);
+    st.phaseTimer += dt;
+    st.segTimer += dt;
+    emitDueV2Events(segPayload, st, firedWaves, firedRings, events);
+  }
+
+  return {
+    profile,
+    activeSec: round(st.phaseTimer, 3),
+    scrollZ_m: round(st.worldScrollZ, 2),
+    avgSpeed_us: round(st.worldScrollZ / Math.max(st.phaseTimer, 1e-6), 2),
+    corridorWraps: 1,
+    wavesTriggered: st.waveCursor,
+    ringsTriggered: st.ringCursor,
+    enemiesTriggered: st.enemiesTriggered,
+    waterfallTriggerSec: null,
+    waterfallDropDurationSec: null,
+    events,
+  };
+}
+
+function computeV2RouteStats(levelDef, spline) {
+  const routes = enumerateV2Routes(levelDef).map((route) => {
+    const sim = simulateV2Profile(levelDef, 'cruise', spline, route.choices);
+    const boostSim = simulateV2Profile(levelDef, 'boost', spline, route.choices);
+    const invSec = 1 / Math.max(sim.activeSec, 1e-6);
+    const invBoostSec = 1 / Math.max(boostSim.activeSec, 1e-6);
+    return {
+      id: route.id,
+      branchIds: route.branchIds,
+      activeSec: sim.activeSec,
+      waves: sim.wavesTriggered,
+      rings: sim.ringsTriggered,
+      enemies: sim.enemiesTriggered,
+      eventsPerSec: round(sim.events.length * invSec, 3),
+      enemiesPerSec: round(sim.enemiesTriggered * invSec, 3),
+      boostActiveSec: boostSim.activeSec,
+      boostEnemiesPerSec: round(boostSim.enemiesTriggered * invBoostSec, 3),
+    };
+  });
+  const vals = routes.map((r) => r.enemiesPerSec);
+  const boostVals = routes.map((r) => r.boostEnemiesPerSec);
+  return {
+    routes,
+    enemiesPerSecRange: {
+      min: vals.length ? Math.min(...vals) : 0,
+      max: vals.length ? Math.max(...vals) : 0,
+    },
+    boostEnemiesPerSecRange: {
+      min: boostVals.length ? Math.min(...boostVals) : 0,
+      max: boostVals.length ? Math.max(...boostVals) : 0,
+    },
+  };
+}
+
 /**
  * Simulates Phase 1 of a level JSON at exact 60 Hz under a given thrust profile (`cruise` | `boost` | `brake`).
  * @param {Record<string, any>} levelDef
  * @param {'cruise' | 'boost' | 'brake'} profile
  */
 export function simulatePhase1Profile(levelDef, profile) {
+  if (levelDef.schemaVersion === 2 && levelDef.corridorSpline) {
+    return simulateV2Profile(levelDef, profile, compileCorridorSpline(levelDef.corridorSpline));
+  }
   const pac = resolvePacing(levelDef);
   const dt = PACING_SIM_CONSTS.fixedDt;
   const endTime = pac.phase1DurationSec - pac.approachLeadSec;
@@ -192,11 +431,32 @@ function accumulateEnemyStats(acc, e) {
   acc.patternCounts[pat] = (acc.patternCounts[pat] || 0) + 1;
   acc.kindCounts[e.kind] = (acc.kindCounts[e.kind] || 0) + 1;
   if (pat === 'bezier') acc.bezierEnemies++;
-  if (Number.isFinite(e.x)) [acc.minX, acc.maxX] = [Math.min(acc.minX, e.x), Math.max(acc.maxX, e.x)];
-  if (Number.isFinite(e.y)) [acc.minY, acc.maxY] = [Math.min(acc.minY, e.y), Math.max(acc.maxY, e.y)];
+  const lat = Number.isFinite(e.u) ? e.u : e.x;
+  const alt = Number.isFinite(e.v) ? e.v : e.y;
+  if (Number.isFinite(lat)) [acc.minX, acc.maxX] = [Math.min(acc.minX, lat), Math.max(acc.maxX, lat)];
+  if (Number.isFinite(alt)) [acc.minY, acc.maxY] = [Math.min(acc.minY, alt), Math.max(acc.maxY, alt)];
 }
 
-function computeDiversityStats(levelDef) {
+function collectV2WaveEnemiesAndBranches(levelDef) {
+  const waves = [];
+  let routeCount = 1;
+  let forkCount = 0;
+  for (const seg of levelDef.segments || []) {
+    if (seg.kind === 'branch_split') {
+      forkCount++;
+      const branches = Object.values(seg.branches || {});
+      if (branches.length > 0) routeCount *= branches.length;
+      for (const br of branches) {
+        if (Array.isArray(br?.waves)) waves.push(...br.waves);
+      }
+    } else if (Array.isArray(seg.waves)) {
+      waves.push(...seg.waves);
+    }
+  }
+  return { waves, routeCount, forkCount };
+}
+
+function computeDiversityStats(levelDef, spline = null) {
   const acc = {
     patternCounts: {},
     kindCounts: {},
@@ -207,10 +467,21 @@ function computeDiversityStats(levelDef) {
     minY: Infinity,
     maxY: -Infinity,
   };
-  for (const w of levelDef.waves || []) {
+  let branchCount = 1;
+  let forkCount = 0;
+  let waves = levelDef.waves || [];
+  if (levelDef.schemaVersion === 2) {
+    const v2 = collectV2WaveEnemiesAndBranches(levelDef);
+    waves = v2.waves;
+    branchCount = v2.routeCount;
+    forkCount = v2.forkCount;
+  } else if (Array.isArray(levelDef.branches) && levelDef.branches.length > 0) {
+    branchCount = levelDef.branches.length;
+  }
+  for (const w of waves) {
     for (const e of w.enemies || []) accumulateEnemyStats(acc, e);
   }
-  const hasBranches = Array.isArray(levelDef.branches) && levelDef.branches.length > 0;
+  const curv = spline ? computeSplineCurvature(spline) : { meanRadPerM: 0, peakRadPerM: 0 };
   return {
     totalEnemies: acc.totalEnemies,
     bezierCurves: (levelDef.bezierCurves || []).length,
@@ -222,8 +493,10 @@ function computeDiversityStats(levelDef) {
     enemyKindEntropyBits: round(shannonEntropy(acc.kindCounts), 3),
     xSpreadM: Number.isFinite(acc.minX) ? round(acc.maxX - acc.minX, 2) : 0,
     ySpreadM: Number.isFinite(acc.minY) ? round(acc.maxY - acc.minY, 2) : 0,
-    branchCount: hasBranches ? levelDef.branches.length : 1,
-    curvatureRadPerM: 0,
+    branchCount,
+    ...(forkCount > 0 ? { forkCount } : {}),
+    curvatureRadPerM: round(curv.meanRadPerM, 5),
+    ...(spline ? { peakCurvatureRadPerM: round(curv.peakRadPerM, 5) } : {}),
   };
 }
 
@@ -232,12 +505,20 @@ function computeDiversityStats(levelDef) {
  * @param {Record<string, any>} levelDef
  */
 export function analyzeLevelPacing(levelDef) {
-  const cruise = simulatePhase1Profile(levelDef, 'cruise');
-  const boost = simulatePhase1Profile(levelDef, 'boost');
-  const brake = simulatePhase1Profile(levelDef, 'brake');
-  const diversity = computeDiversityStats(levelDef);
+  const isV2 = levelDef.schemaVersion === 2 && levelDef.corridorSpline;
+  const spline = isV2 ? compileCorridorSpline(levelDef.corridorSpline) : null;
+  const cruise = spline
+    ? simulateV2Profile(levelDef, 'cruise', spline)
+    : simulatePhase1Profile(levelDef, 'cruise');
+  const boost = spline ? simulateV2Profile(levelDef, 'boost', spline) : simulatePhase1Profile(levelDef, 'boost');
+  const brake = spline ? simulateV2Profile(levelDef, 'brake', spline) : simulatePhase1Profile(levelDef, 'brake');
+  const diversity = computeDiversityStats(levelDef, spline);
   const gaps = computeGapStats(cruise.events, cruise.activeSec);
   const eventCount = cruise.events.length;
+  const v2Routes = spline ? computeV2RouteStats(levelDef, spline) : null;
+  const enemiesPerSec = spline
+    ? round(cruise.enemiesTriggered / Math.max(cruise.activeSec, 1e-6), 3)
+    : round(diversity.totalEnemies / Math.max(cruise.activeSec, 1e-6), 3);
 
   return {
     id: levelDef.id,
@@ -251,7 +532,14 @@ export function analyzeLevelPacing(levelDef) {
     rings: cruise.ringsTriggered,
     eventCount,
     eventsPerSec: round(eventCount / Math.max(cruise.activeSec, 1e-6), 3),
-    enemiesPerSec: round(diversity.totalEnemies / Math.max(cruise.activeSec, 1e-6), 3),
+    enemiesPerSec,
+    ...(v2Routes
+      ? {
+          routes: v2Routes.routes,
+          enemiesPerSecRange: v2Routes.enemiesPerSecRange,
+          boostEnemiesPerSecRange: v2Routes.boostEnemiesPerSecRange,
+        }
+      : {}),
     gaps,
     scrollDecoupling: {
       cruiseScrollZ_m: cruise.scrollZ_m,
@@ -325,8 +613,11 @@ function formatMarkdownTable(report) {
   for (const s of report.sectors) {
     const sd = s.scrollDecoupling;
     const d = s.diversity;
+    const eCell = s.enemiesPerSecRange
+      ? `${s.enemiesPerSec} (${s.enemiesPerSecRange.min}–${s.enemiesPerSecRange.max})`
+      : `${s.enemiesPerSec}`;
     lines.push(
-      `| S${s.id} (${s.biome}) | v${s.schemaVersion} | ${s.activeSec} | ${s.eventsPerSec} | ${s.enemiesPerSec} | ${s.gaps.maxSec} / ${s.gaps.tailIdleSec} | ${sd.brakeScrollZ_m} / ${sd.cruiseScrollZ_m} / ${sd.boostScrollZ_m} | ${sd.boostVsBrakeRatio}× | ${sd.cruiseWraps}× | ${d.distinctPatterns} (${d.patternEntropyBits}) | ${(d.bezierRatio * 100).toFixed(1)}% | ${d.branchCount} |`
+      `| S${s.id} (${s.biome}) | v${s.schemaVersion} | ${s.activeSec} | ${s.eventsPerSec} | ${eCell} | ${s.gaps.maxSec} / ${s.gaps.tailIdleSec} | ${sd.brakeScrollZ_m} / ${sd.cruiseScrollZ_m} / ${sd.boostScrollZ_m} | ${sd.boostVsBrakeRatio}× | ${sd.cruiseWraps}× | ${d.distinctPatterns} (${d.patternEntropyBits}) | ${(d.bezierRatio * 100).toFixed(1)}% | ${d.branchCount} |`
     );
   }
   const s3 = report.sectors.find((s) => s.scrollDecoupling.waterfallTriggerSec.cruise !== null);
@@ -336,6 +627,23 @@ function formatMarkdownTable(report) {
       '',
       `S${s3.id} Waterfall Trigger Drift (worldScrollZ vs phaseTimer): boost=${wf.boost}s | cruise=${wf.cruise}s | brake=${wf.brake}s (Δ=${wf.spreadSec}s)`
     );
+  }
+  for (const s of report.sectors) {
+    if (s.schemaVersion === 2) {
+      const d = s.diversity;
+      lines.push(
+        `S${s.id} v2 Rail Geometry: curvature mean=${d.curvatureRadPerM} rad/m | peak=${d.peakCurvatureRadPerM} rad/m | forks=${d.forkCount || 0} | routes=${d.branchCount}`
+      );
+      if (Array.isArray(s.routes) && s.routes.length) {
+        const rStr = s.routes
+          .map(
+            (r) =>
+              `${r.id}: ${r.enemies} enemies / ${r.activeSec}s = ${r.enemiesPerSec}/s (boost ${r.boostEnemiesPerSec}/s)`
+          )
+          .join(' | ');
+        lines.push(`S${s.id} v2 Routes: ${rStr}`);
+      }
+    }
   }
   return lines.join('\n');
 }

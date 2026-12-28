@@ -33,7 +33,7 @@ export const LEVEL_LIMITS = Object.freeze({
   maxPointsPerCurve: 64,
   maxTotalCurvePoints: 512,
   maxSegments: 32,
-  maxGatesPerSplit: 4,
+  maxGatesPerSplit: 2,
   maxBranchesPerSplit: 6,
   maxBranchIdLen: 64,
   maxBranchDeltaPoints: 32,

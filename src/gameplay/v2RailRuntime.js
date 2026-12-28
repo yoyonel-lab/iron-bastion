@@ -18,9 +18,11 @@ import {
 } from '../core/corridorSpline.js';
 import { getCompiledBezierCurve } from './levelLoader.js';
 
-const RING_SPAWN_AHEAD_S = 155;
+export const RING_SPAWN_AHEAD_S = 155;
 const DEFAULT_ENEMY_SPAWN_DS = 142;
 const MAX_SEG_EVENTS = 64;
+const RECONVERGE_PRE_M = 110;
+const RECONVERGE_POST_M = 90;
 const _ringSpawnPose = { yaw: 0 };
 
 /**
@@ -92,9 +94,13 @@ export function createV2RailRuntime(lvlDef) {
     telegraphActive: false,
     telegraphSegmentId: null,
     telegraphDistS: Infinity,
+    telegraphLeadS: 0,
+    telegraphAimedBranchId: null,
     telegraphGates: null,
     telegraphedSegments: new Set(),
     reconvergedSegments: new Set(),
+    reconvergeBlend: 0,
+    lastReconvergedS: -Infinity,
     shipS: 0,
     shipU: 0,
     shipV: 6.5,
@@ -112,9 +118,9 @@ export function getSegmentEndS(seg) {
 /** Updates branch telegraph state for arc-length `s`, optionally emitting HUD comms. */
 export function updateTelegraphState(rail, s, outbox, silent = false) {
   rail.telegraphActive = false;
-  rail.telegraphSegmentId = null;
   rail.telegraphDistS = Infinity;
-  rail.telegraphGates = null;
+  rail.telegraphLeadS = 0;
+  rail.telegraphSegmentId = rail.telegraphAimedBranchId = rail.telegraphGates = null;
   for (let i = rail.segIndex; i < rail.segments.length; i++) {
     const seg = rail.segments[i];
     if (seg.kind !== 'branch_split') continue;
@@ -123,6 +129,8 @@ export function updateTelegraphState(rail, s, outbox, silent = false) {
     rail.telegraphActive = true;
     rail.telegraphSegmentId = seg.id;
     rail.telegraphDistS = dist;
+    rail.telegraphLeadS = seg.telegraphLeadS;
+    rail.telegraphAimedBranchId = resolveBranchGate(seg, rail.shipU, rail.shipV);
     rail.telegraphGates = seg.gates;
     if (!silent && outbox && !rail.telegraphedSegments.has(seg.id)) {
       rail.telegraphedSegments.add(seg.id);
@@ -131,6 +139,16 @@ export function updateTelegraphState(rail, s, outbox, silent = false) {
     }
     break;
   }
+}
+
+const smooth01 = (t) => t * t * (3 - 2 * t);
+function updateReconvergeBlend(rail, s) {
+  let b = 0;
+  const pre = rail.activeBranchDelta ? rail.activeBranchDelta.reconvergeS - s : -1;
+  if (pre >= 0 && pre <= RECONVERGE_PRE_M) b = smooth01(1 - pre / RECONVERGE_PRE_M);
+  const post = s - rail.lastReconvergedS;
+  if (post >= 0 && post <= RECONVERGE_POST_M) b = Math.max(b, smooth01(1 - post / RECONVERGE_POST_M));
+  rail.reconvergeBlend = b;
 }
 
 function enterBranchSplit(rail, seg, s, state, outbox) {
@@ -152,13 +170,20 @@ function enterBranchSplit(rail, seg, s, state, outbox) {
     vAtSplit: rail.shipV,
     rewardBonus: reward,
   });
-  const gate = seg.gates.find((g) => g.branchId === chosenId);
+  let gate = null;
+  for (let i = 0; i < seg.gates.length; i++) {
+    if (seg.gates[i].branchId === chosenId) {
+      gate = seg.gates[i];
+      break;
+    }
+  }
   const label = gate?.label || chosenId.toUpperCase();
   outbox.emit(SIM_EVENT.COMMS_PUSH, 480, 3.2, 0, 0, 'NAV // ROUTE', `LOCKED: ${label}`, '#44f59a');
 }
 
 function advanceSegmentsAndBranches(rail, s, state, outbox) {
   if (rail.activeBranchDelta && s >= rail.activeBranchDelta.reconvergeS) {
+    rail.lastReconvergedS = rail.activeBranchDelta.reconvergeS;
     rail.reconvergedSegments.add(rail.activeBranchSegId);
     rail.activeBranchId = null;
     rail.activeBranchSegId = null;
@@ -327,6 +352,7 @@ export function stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outb
 
   rail.segTimer += dt;
   updateTelegraphState(rail, s, outbox);
+  updateReconvergeBlend(rail, s);
   if (curSeg) stepSegmentEvents(rail, curSeg, s, spawnEnemy, spawnRing, outbox);
 
   const triggerS = Math.max(0, rail.anchorS - ANCHORED_BOSS_APPROACH_DIST);

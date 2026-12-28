@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { FIXED_DT } from '../src/core/math.js';
-import { GAME_STATE } from '../src/core/gameFsm.js';
+import { GAME_STATE, createGameFsm, forceGameState } from '../src/core/gameFsm.js';
 import {
   BISHOP_FRAME_MODE,
   MIN_BRANCH_TELEGRAPH_LEAD_S,
@@ -52,6 +52,8 @@ import {
   resetBuiltinLevels,
 } from '../src/gameplay/levelLoader.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
+import { createGameState } from '../src/gameplay/state.js';
+import { createCameraDirector } from '../src/gameplay/cameraDirector.js';
 import { createV2RailRuntime, stepV2RailDirector } from '../src/gameplay/v2RailRuntime.js';
 import { hotRebuildV2RailRuntime } from '../src/gameplay/studioV2RailHotRebuild.js';
 import { createReplayRecorder } from '../src/app/replayRecorder.js';
@@ -1783,4 +1785,127 @@ test('N1/N3/T1: strict branch ID regex, gate u=0 coverage, and teleport levelId 
   const omitted = validateLevelPatchPayload({ action: 'teleport', z: -50 });
   assert.equal(omitted.ok, true);
   assert.equal(omitted.value?.levelId, null);
+});
+
+test('v2 binary fork SSOT: 3-gate split rejected, telegraph/reconvergeBlend smoothstep, cameraDirector fork anticipation', () => {
+  // 1. Binary 2-gate SSOT rejection in both validateLevelDefinition and registerLevel
+  const threeGate = makeSyntheticV2Level();
+  threeGate.segments[1].branches.mid_lane = { splineDelta: [], waves: [], rings: [] };
+  threeGate.segments[1].gates = [
+    { branchId: 'high_ridge', uRange: [-26, -8], label: 'LEFT' },
+    { branchId: 'mid_lane', uRange: [-8, 8], label: 'MID' },
+    { branchId: 'low_gorge', uRange: [8, 26], label: 'RIGHT' },
+  ];
+  const rStrict = validateLevelDefinition(threeGate);
+  assert.equal(rStrict.ok, false);
+  assert.ok(rStrict.errors.includes('segments[1].gates'));
+  const rFast = registerLevel(threeGate);
+  assert.equal(rFast.ok, false);
+  assert.ok(rFast.errors.includes('segments[1].gates'));
+
+  // 2. v2RailRuntime telegraphLeadS, telegraphAimedBranchId, reconvergeBlend pre/post smoothstep ramp
+  resetBuiltinLevels();
+  const reg = registerLevel(makeSyntheticV2Level(), validateLevelDefinition);
+  assert.equal(reg.ok, true);
+  const def = getLevel(4);
+  const { state, kin } = createGameState();
+  const fsm = createGameFsm({ state });
+  state.v2Rail = createV2RailRuntime(def);
+  state.level = 4;
+  state.fsm.activePhase = 1;
+  const hooks = { spawnEnemy() {}, spawnRing() {}, outbox: { emit() {} }, fsm };
+
+  // Enter telegraph window aiming left (high_ridge)
+  state.worldScrollZ = 360;
+  kin.shipPos.set(-12, 10, 0);
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.equal(state.v2Rail.telegraphActive, true);
+  assert.equal(state.v2Rail.telegraphLeadS, 320);
+  assert.equal(state.v2Rail.telegraphAimedBranchId, 'high_ridge');
+  assert.equal(state.v2Rail.reconvergeBlend, 0);
+
+  // Aim right (low_gorge)
+  kin.shipPos.set(12, 10, 0);
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.equal(state.v2Rail.telegraphAimedBranchId, 'low_gorge');
+
+  // Cross into branch split, then ramp reconvergeBlend pre-reconvergence (1120 - 55 = 1065 => smooth01(0.5) = 0.5)
+  state.worldScrollZ = 540;
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.equal(state.v2Rail.activeBranchId, 'low_gorge');
+  state.worldScrollZ = 1065;
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.ok(Math.abs(state.v2Rail.reconvergeBlend - 0.5) < 1e-9);
+
+  // Pass reconvergeS=1120 -> post-reconvergence ramp (1120 + 45 = 1165 => smooth01(0.5) = 0.5)
+  state.worldScrollZ = 1120;
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.equal(state.v2Rail.activeBranchId, null);
+  assert.equal(state.v2Rail.reconvergeBlend, 1);
+  state.worldScrollZ = 1165;
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.ok(Math.abs(state.v2Rail.reconvergeBlend - 0.5) < 1e-9);
+  state.worldScrollZ = 1220;
+  stepV2RailDirector(state, kin, FIXED_DT, hooks);
+  assert.equal(state.v2Rail.reconvergeBlend, 0);
+
+  // 3. cameraDirector fork anticipation shifts lookX/camZ/camY & damps with reconvergeBlend; S1 untouched
+  const runCam = (configure) => {
+    const s = createGameState();
+    createGameFsm({ state: s.state });
+    forceGameState(s.state, GAME_STATE.CORRIDOR_PLAY);
+    s.state.fsm.activePhase = 1;
+    configure(s.state, s.kin);
+    const floorY = s.state.v2Rail?.frame?.floorY ?? 0;
+    s.state.plateauY = floorY;
+    s.kin.shipPos.set(0, floorY + 10, 0);
+    const dir = createCameraDirector({ state: s.state, kin: s.kin, getActiveBoss: () => null });
+    dir.snapToPose(floorY);
+    dir.stepCorridorCamera(FIXED_DT, 0, 20);
+    return { camX: s.kin.camPos.x, camY: s.kin.camPos.y, camZ: s.kin.camPos.z, lookX: s.kin.lookPos.x };
+  };
+
+  // S1 without v2Rail stays identical across calls
+  const s1a = runCam((st) => {
+    st.level = 1;
+    st.v2Rail = null;
+  });
+  const s1b = runCam((st) => {
+    st.level = 1;
+    st.v2Rail = null;
+  });
+  assert.deepEqual(s1a, s1b);
+
+  const v2Neutral = runCam((st) => {
+    st.v2Rail = createV2RailRuntime(def);
+    st.v2Rail.telegraphActive = false;
+    st.v2Rail.reconvergeBlend = 0;
+  });
+  const v2Telegraph = runCam((st) => {
+    st.v2Rail = createV2RailRuntime(def);
+    st.v2Rail.telegraphActive = true;
+    st.v2Rail.telegraphDistS = 10;
+    st.v2Rail.telegraphLeadS = 320;
+    st.v2Rail.telegraphAimedBranchId = 'low_gorge';
+    st.v2Rail.telegraphGates = def.segments[1].gates;
+    st.v2Rail.reconvergeBlend = 0;
+  });
+  assert.ok(v2Telegraph.camZ > v2Neutral.camZ, 'fork telegraph should pull camZ back');
+  assert.ok(v2Telegraph.camY > v2Neutral.camY, 'fork telegraph should raise camY');
+  assert.ok(v2Telegraph.lookX > v2Neutral.lookX, 'right gate telegraph should bias lookX right');
+
+  const v2Damped = runCam((st) => {
+    st.v2Rail = createV2RailRuntime(def);
+    st.v2Rail.telegraphActive = true;
+    st.v2Rail.telegraphDistS = 10;
+    st.v2Rail.telegraphLeadS = 320;
+    st.v2Rail.telegraphAimedBranchId = 'low_gorge';
+    st.v2Rail.telegraphGates = def.segments[1].gates;
+    st.v2Rail.reconvergeBlend = 1;
+  });
+  assert.ok(
+    Math.abs(v2Damped.lookX - v2Neutral.lookX) < Math.abs(v2Telegraph.lookX - v2Neutral.lookX),
+    'reconvergeBlend should damp fork lookX anticipation'
+  );
+  resetBuiltinLevels();
 });

@@ -6,10 +6,10 @@
  * Kept strictly in a dynamic chunk (`0 B` added to S1-S3 static boot).
  * @module core/v2DemoLevel
  */
-import { BISHOP_FRAME_MODE } from './corridorSpline.js';
+import { BISHOP_FRAME_MODE, V2_RAIL_DEMO_LEVEL_ID } from './corridorSpline.js';
 
 export const V2_RAIL_DEMO_PARAM = 'v2-rail3d';
-export const V2_RAIL_DEMO_LEVEL_ID = 4;
+export { V2_RAIL_DEMO_LEVEL_ID };
 
 function buildDemoSceneryProps() {
   /** @type {Array<Record<string, any>>} */

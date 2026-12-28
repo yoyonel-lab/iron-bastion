@@ -178,6 +178,11 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     [kin.lookPos.y, kin.lookVel.y] = stepSpring(kin.lookPos.y, kin.lookVel.y, tgt.lookY, tgt.omegaLook, dt);
     [kin.lookPos.z, kin.lookVel.z] = stepSpring(kin.lookPos.z, kin.lookVel.z, tgt.lookZ, tgt.omegaLook, dt);
   }
+  function findGateById(gates, id) {
+    if (!gates || !id) return null;
+    for (let i = 0; i < gates.length; i++) if (gates[i].branchId === id) return gates[i];
+    return null;
+  }
   function applyV2RailLookAnticipation(tgt) {
     const rail = state.v2Rail;
     if (!rail?.spline || state.fsm?.activePhase !== 1) return 0;
@@ -189,9 +194,20 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
     const dx = fAhead.px - f0.px;
     const dy = fAhead.py - f0.py;
     const dz = fAhead.pz - f0.pz;
-    tgt.lookX += (-hTz * dx + hTx * dz) * 0.06;
+    let forkBiasX = 0;
+    if (rail.telegraphActive) {
+      const r = clamp(1 - (rail.telegraphDistS || 0) / (rail.telegraphLeadS || 315), 0, 1);
+      const tF = r * r * (3 - 2 * r);
+      tgt.focal -= 2 * tF;
+      tgt.camZ += 1.4 * tF;
+      tgt.camY += 0.55 * tF;
+      const g = findGateById(rail.telegraphGates, rail.telegraphAimedBranchId);
+      if (g?.uRange) forkBiasX = clamp((g.uRange[0] + g.uRange[1]) / Math.max(2, f0.halfWidth), -1, 1) * 1.6 * tF;
+    }
+    const rB = clamp(rail.reconvergeBlend || 0, 0, 1);
+    tgt.lookX += ((-hTz * dx + hTx * dz) * 0.06 + forkBiasX) * (1 - rB * 0.85);
     tgt.lookY += dy * 0.18;
-    return clamp(f0.rollRad * 0.56, -0.32, 0.32);
+    return clamp(f0.rollRad * (0.56 - 0.22 * rB), -0.32, 0.32);
   }
   function stepCamera(dt, boostOffsetZ = 0, targetFocal = SPEC.focalCruise, modeOverride = null) {
     const tgt = computeDesiredCameraPose({

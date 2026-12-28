@@ -127,19 +127,20 @@ function measureBgmAssetBudgets(failures) {
     failures.push('dist/assets/audio/bgm-bank.ibsf.bin.br missing — run `task build:prod`');
     return { bgmBankBrKB: 0, bgmMidiBrKB: 0 };
   }
-  const bgmBankBrKB = Number((fs.statSync(bankBrPath).size / 1024).toFixed(1));
+  const bgmBankBytes = fs.statSync(bankBrPath).size;
+  const bgmBankBrKB = Number((bgmBankBytes / 1024).toFixed(1));
   const midiFiles = fs.existsSync(bgmDir) ? fs.readdirSync(bgmDir).filter((f) => f.endsWith('.mid.br')) : [];
   if (midiFiles.length < 6) {
     failures.push(`dist/assets/bgm/*.mid.br incomplete (${midiFiles.length}/6)`);
   }
   const midiBrBytes = midiFiles.reduce((acc, f) => acc + fs.statSync(path.join(bgmDir, f)).size, 0);
   const bgmMidiBrKB = Number((midiBrBytes / 1024).toFixed(1));
-  if (bgmBankBrKB > BOOT_BUDGETS.bgmSoundBankBrotliMaxKB) {
+  if (bgmBankBytes > BOOT_BUDGETS.bgmSoundBankBrotliMaxKB * 1024) {
     failures.push(
       `dist bgm-bank.ibsf.bin.br ${bgmBankBrKB} KB > budget ${BOOT_BUDGETS.bgmSoundBankBrotliMaxKB} KB`
     );
   }
-  if (bgmMidiBrKB > BOOT_BUDGETS.bgmMidiBrotliMaxKB) {
+  if (midiBrBytes > BOOT_BUDGETS.bgmMidiBrotliMaxKB * 1024) {
     failures.push(`dist bgm/*.mid.br total ${bgmMidiBrKB} KB > budget ${BOOT_BUDGETS.bgmMidiBrotliMaxKB} KB`);
   }
   return { bgmBankBrKB, bgmMidiBrKB };
@@ -148,24 +149,24 @@ function measureBgmAssetBudgets(failures) {
 function measureProcTexBudgets(failures) {
   const procDir = path.join(ROOT, 'dist/assets/textures/proc');
   const requiredPacks = ['w1-256.ibtx', 'w1-128.ibtx', 'w2-256.ibtx', 'w2-128.ibtx'];
-  const sizesKB = {};
+  const sizesBytes = {};
   for (const name of requiredPacks) {
     const p = path.join(procDir, name);
     if (!fs.existsSync(p)) {
       failures.push(`dist/assets/textures/proc/${name} missing — run \`task tex:bake && task build:prod\``);
-      sizesKB[name] = 0;
+      sizesBytes[name] = 0;
     } else {
-      sizesKB[name] = Number((fs.statSync(p).size / 1024).toFixed(1));
+      sizesBytes[name] = fs.statSync(p).size;
     }
   }
-  const procW1KB = sizesKB['w1-256.ibtx'];
-  const procW1LiteKB = sizesKB['w1-128.ibtx'];
-  if (procW1KB > BOOT_BUDGETS.procTexWave1_256MaxKB) {
+  const procW1KB = Number((sizesBytes['w1-256.ibtx'] / 1024).toFixed(1));
+  const procW1LiteKB = Number((sizesBytes['w1-128.ibtx'] / 1024).toFixed(1));
+  if (sizesBytes['w1-256.ibtx'] > BOOT_BUDGETS.procTexWave1_256MaxKB * 1024) {
     failures.push(
       `dist proc textures w1-256.ibtx ${procW1KB} KB > budget ${BOOT_BUDGETS.procTexWave1_256MaxKB} KB`
     );
   }
-  if (procW1LiteKB > BOOT_BUDGETS.procTexWave1_128MaxKB) {
+  if (sizesBytes['w1-128.ibtx'] > BOOT_BUDGETS.procTexWave1_128MaxKB * 1024) {
     failures.push(
       `dist proc textures w1-128.ibtx ${procW1LiteKB} KB > budget ${BOOT_BUDGETS.procTexWave1_128MaxKB} KB`
     );
@@ -259,12 +260,12 @@ function measureStudioAssetBudgets(failures, checkDist) {
     walk(blendDir);
   }
   const studioBlendMB = Number((blendBytes / (1024 * 1024)).toFixed(2));
-  if (studioBlendMB > BOOT_BUDGETS.studioBlendTotalMaxMB) {
+  if (blendBytes > BOOT_BUDGETS.studioBlendTotalMaxMB * 1024 * 1024) {
     failures.push(
       `assets-src/blender total ${studioBlendMB} MB > budget ${BOOT_BUDGETS.studioBlendTotalMaxMB} MB`
     );
   }
-  let distGlbBrKB = 0;
+  let distGlbBrBytes = 0;
   if (checkDist && fs.existsSync(path.join(ROOT, 'dist'))) {
     const walkDist = (d) => {
       for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
@@ -273,9 +274,10 @@ function measureStudioAssetBudgets(failures, checkDist) {
         else if (ent.name.endsWith('.blend')) {
           failures.push(`source .blend leaked into production dist/: ${path.relative(ROOT, full)}`);
         } else if (ent.name.endsWith('.glb.br')) {
-          const kb = Number((fs.statSync(full).size / 1024).toFixed(1));
-          distGlbBrKB += kb;
-          if (kb > BOOT_BUDGETS.studioDistGlbMaxKB) {
+          const bytes = fs.statSync(full).size;
+          const kb = Number((bytes / 1024).toFixed(1));
+          distGlbBrBytes += bytes;
+          if (bytes > BOOT_BUDGETS.studioDistGlbMaxKB * 1024) {
             failures.push(
               `dist GLB ${path.relative(ROOT, full)} ${kb} KB > budget ${BOOT_BUDGETS.studioDistGlbMaxKB} KB`
             );
@@ -284,13 +286,17 @@ function measureStudioAssetBudgets(failures, checkDist) {
       }
     };
     walkDist(path.join(ROOT, 'dist'));
-    if (distGlbBrKB > BOOT_BUDGETS.studioDistGlbMaxKB) {
+    if (distGlbBrBytes > BOOT_BUDGETS.studioDistGlbMaxKB * 1024) {
       failures.push(
-        `dist cumulative GLB Brotli ${distGlbBrKB.toFixed(1)} KB > budget ${BOOT_BUDGETS.studioDistGlbMaxKB} KB`
+        `dist cumulative GLB Brotli ${(distGlbBrBytes / 1024).toFixed(1)} KB > budget ${BOOT_BUDGETS.studioDistGlbMaxKB} KB`
       );
     }
   }
-  return { studioBlendCount: blendCount, studioBlendMB, distGlbBrKB: Number(distGlbBrKB.toFixed(1)) };
+  return {
+    studioBlendCount: blendCount,
+    studioBlendMB,
+    distGlbBrKB: Number((distGlbBrBytes / 1024).toFixed(1)),
+  };
 }
 
 function checkDistManifestBudgets(failures) {
@@ -301,20 +307,27 @@ function checkDistManifestBudgets(failures) {
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const byName = new Map(manifest.chunks.map((c) => [c.name, c]));
-  const kb = (c) => (c ? Number((c.bytes / 1024).toFixed(1)) : 0);
-  const mainKB = kb(byName.get('main'));
-  const threeKB = kb(byName.get('vendor-three'));
-  const soundKB = kb(byName.get('SoundEngine'));
-  const totalBrKB = Number(((manifest.precompressed?.totalBr || 0) / 1024).toFixed(1));
+  const rawBytes = (c) => (c ? c.bytes : 0);
+  const toKB = (bytes) => Number((bytes / 1024).toFixed(1));
+  const mainBytes = rawBytes(byName.get('main'));
+  const threeBytes = rawBytes(byName.get('vendor-three'));
+  const soundBytes = rawBytes(byName.get('SoundEngine'));
+  const totalBrBytes = manifest.precompressed?.totalBr || 0;
+  const mainKB = toKB(mainBytes);
+  const threeKB = toKB(threeBytes);
+  const soundKB = toKB(soundBytes);
+  const totalBrKB = toKB(totalBrBytes);
 
   const ceilings = [
-    ['dist main chunk', mainKB, BOOT_BUDGETS.mainChunkMaxKB],
-    ['dist vendor-three chunk', threeKB, BOOT_BUDGETS.vendorThreeMaxKB],
-    ['dist SoundEngine chunk', soundKB, BOOT_BUDGETS.soundEngineMaxKB],
-    ['dist total Brotli', totalBrKB, BOOT_BUDGETS.totalBrotliMaxKB],
+    ['dist main chunk', mainBytes, BOOT_BUDGETS.mainChunkMaxKB],
+    ['dist vendor-three chunk', threeBytes, BOOT_BUDGETS.vendorThreeMaxKB],
+    ['dist SoundEngine chunk', soundBytes, BOOT_BUDGETS.soundEngineMaxKB],
+    ['dist total Brotli', totalBrBytes, BOOT_BUDGETS.totalBrotliMaxKB],
   ];
-  for (const [label, actual, limit] of ceilings) {
-    if (actual > limit) failures.push(`${label} ${actual} KB > budget ${limit} KB`);
+  for (const [label, actualBytes, limitKB] of ceilings) {
+    if (actualBytes > limitKB * 1024) {
+      failures.push(`${label} ${toKB(actualBytes)} KB > budget ${limitKB} KB`);
+    }
   }
   checkDynamicChunks(byName, failures);
   const { bgmBankBrKB, bgmMidiBrKB } = measureBgmAssetBudgets(failures);
@@ -323,8 +336,9 @@ function checkDistManifestBudgets(failures) {
   if (!fs.existsSync(uv2BrPath)) {
     failures.push('dist/assets/ao/uv2.bin.br missing — run `task build:prod`');
   } else {
-    aoUv2BrKB = Number((fs.statSync(uv2BrPath).size / 1024).toFixed(1));
-    if (aoUv2BrKB > BOOT_BUDGETS.aoUv2BinBrotliMaxKB) {
+    const aoUv2BrBytes = fs.statSync(uv2BrPath).size;
+    aoUv2BrKB = toKB(aoUv2BrBytes);
+    if (aoUv2BrBytes > BOOT_BUDGETS.aoUv2BinBrotliMaxKB * 1024) {
       failures.push(`dist assets/ao/uv2.bin.br ${aoUv2BrKB} KB > budget ${BOOT_BUDGETS.aoUv2BinBrotliMaxKB} KB`);
     }
   }
@@ -333,8 +347,9 @@ function checkDistManifestBudgets(failures) {
   if (!fs.existsSync(bentBrPath)) {
     failures.push('dist/assets/ao/bent.bin.br missing — run `task build:prod`');
   } else {
-    aoBentBrKB = Number((fs.statSync(bentBrPath).size / 1024).toFixed(1));
-    if (aoBentBrKB > BOOT_BUDGETS.aoBentBinBrotliMaxKB) {
+    const aoBentBrBytes = fs.statSync(bentBrPath).size;
+    aoBentBrKB = toKB(aoBentBrBytes);
+    if (aoBentBrBytes > BOOT_BUDGETS.aoBentBinBrotliMaxKB * 1024) {
       failures.push(
         `dist assets/ao/bent.bin.br ${aoBentBrKB} KB > budget ${BOOT_BUDGETS.aoBentBinBrotliMaxKB} KB`
       );

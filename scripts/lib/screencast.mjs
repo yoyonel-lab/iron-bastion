@@ -94,14 +94,22 @@ function buildConcatManifest(frames, tmpDir) {
 export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, quality = 84 } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-cdp-cast-'));
   const frames = [];
+  const writes = [];
   let active = null;
   let frameSeq = 0;
+  let droppedFrames = 0;
+  let disposed = false;
 
-  const pushFrame = (b64Data, holdMs = null) => {
+  const pushFrame = (b64Data, { holdMs = null, tsMs = null } = {}) => {
     if (!b64Data) return;
     const file = path.join(tmpDir, `f_${String(frameSeq++).padStart(6, '0')}.jpg`);
-    fs.writeFileSync(file, Buffer.from(b64Data, 'base64'));
-    frames.push({ file, tsMs: Date.now(), holdMs });
+    const frameTsMs = Number.isFinite(tsMs) ? tsMs : Date.now();
+    frames.push({ file, tsMs: frameTsMs, holdMs });
+    writes.push(
+      fs.promises.writeFile(file, Buffer.from(b64Data, 'base64')).catch(() => {
+        droppedFrames++;
+      })
+    );
   };
 
   async function detach() {
@@ -119,7 +127,7 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
   async function captureStill(call, { holdMs = null } = {}) {
     try {
       const shot = await call('Page.captureScreenshot', { format: 'jpeg', quality });
-      if (shot?.data) pushFrame(shot.data, holdMs);
+      if (shot?.data) pushFrame(shot.data, { holdMs });
     } catch {}
   }
 
@@ -129,11 +137,12 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
       try {
         const msg = JSON.parse(ev.data);
         if (msg.method !== 'Page.screencastFrame') return;
-        const { data, sessionId } = msg.params || {};
-        if (data) pushFrame(data);
+        const { data, sessionId, metadata } = msg.params || {};
         if (sessionId !== undefined) {
           call('Page.screencastFrameAck', { sessionId }).catch(() => {});
         }
+        const tsMs = Number.isFinite(metadata?.timestamp) ? metadata.timestamp * 1000 : Date.now();
+        if (data) pushFrame(data, { tsMs });
       } catch {}
     };
     ws.addEventListener('message', onMessage);
@@ -148,14 +157,46 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
     });
   }
 
+  async function copyLatestFrame(destPath) {
+    await Promise.allSettled(writes);
+    let src = null;
+    for (let i = frames.length - 1; i >= 0; i--) {
+      if (fs.existsSync(frames[i].file)) {
+        src = frames[i].file;
+        break;
+      }
+    }
+    if (!src) throw new Error('No screencast frame available yet for copyLatestFrame');
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    if (path.extname(destPath).toLowerCase() === '.png') {
+      execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', src, destPath], { timeout: 20000 });
+    } else {
+      fs.copyFileSync(src, destPath);
+    }
+    return destPath;
+  }
+
+  async function dispose() {
+    if (disposed) return;
+    disposed = true;
+    await detach();
+    await Promise.allSettled(writes);
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
+  }
+
   async function finish() {
     await detach();
+    await Promise.allSettled(writes);
     try {
-      if (frames.length === 0) {
-        return { ok: false, path: outPath, frameCount: 0, error: 'no_frames_captured' };
+      const readyFrames = frames.filter((f) => fs.existsSync(f.file));
+      droppedFrames += frames.length - readyFrames.length;
+      if (readyFrames.length === 0) {
+        return { ok: false, path: outPath, frameCount: 0, droppedFrames, error: 'no_frames_captured' };
       }
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      const manifestPath = buildConcatManifest(frames, tmpDir);
+      const manifestPath = buildConcatManifest(readyFrames, tmpDir);
       const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#09090b`;
       execFileSync(
         'ffmpeg',
@@ -187,13 +228,16 @@ export function createCdpVideoRecorder({ outPath, width = 1600, height = 900, qu
         ],
         { stdio: 'pipe', timeout: 120000 }
       );
-      return { ...probeVideoMetadata(outPath), frameCount: frames.length };
+      return { ...probeVideoMetadata(outPath), frameCount: readyFrames.length, droppedFrames };
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      disposed = true;
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
     }
   }
 
-  return { attach, detach, captureStill, finish };
+  return { attach, detach, captureStill, copyLatestFrame, dispose, finish };
 }
 
 /**
