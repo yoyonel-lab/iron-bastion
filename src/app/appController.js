@@ -43,11 +43,32 @@ export function createAppController(cfg) {
     gfx = null,
     dbg = null,
     replayActions = null,
+    ensureLevelLoaded = null,
     clearTransientInputs = () => {},
     onVisualChange = () => {},
   } = cfg;
 
+  let missionStartSeq = 0;
+
+  function startMissionWithLazyLoad(o) {
+    const seq = ++missionStartSeq;
+    const pending = ensureLevelLoaded?.(o);
+    if (pending && typeof pending.then === 'function') {
+      return pending.then(
+        () => {
+          if (seq === missionStartSeq) sim.startMission(o);
+        },
+        (e) => {
+          console.warn('level load:', e);
+          uiShell?.syncStartScreen?.();
+        }
+      );
+    }
+    return sim.startMission(o);
+  }
+
   function returnToMissionSelect() {
+    missionStartSeq++;
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
     uiShell?.closeControlsShowcase?.({ restoreFocus: false });
     uiShell?.closeReplaysModal?.({ restoreFocus: false });
@@ -124,10 +145,10 @@ export function createAppController(cfg) {
 
   /** @type {Array<[number, (payload?: any) => any]>} */
   const bindings = [
-    [CMD.MISSION_START, (o) => sim.startMission(o)],
-    [CMD.MISSION_RETRY, () => sim.retrySector?.()],
+    [CMD.MISSION_START, (o) => startMissionWithLazyLoad(o)],
+    [CMD.MISSION_RETRY, () => (missionStartSeq++, sim.retrySector?.())],
     [CMD.MISSION_ABORT, returnToMissionSelect],
-    [CMD.MISSION_NEXT_SECTOR, (lvl) => sim.startMission({ startLevel: lvl || 2 })],
+    [CMD.MISSION_NEXT_SECTOR, (lvl) => startMissionWithLazyLoad({ startLevel: lvl || 2 })],
     [CMD.PAUSE_TOGGLE, togglePause],
     [CMD.SETTINGS_TOGGLE, toggleSettings],
     [

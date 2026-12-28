@@ -332,7 +332,7 @@ def _rebuild_segment_markers(compiled, segments):
     return seg_col
 
 
-def _sanitize_branch_split_segment(seg, start_s, total_len):
+def _sanitize_branch_split_segment(seg, start_s, total_len, strict_gates=False):
     reconv_s = _clamp(seg.get("reconvergeS", seg.get("endS", start_s + 100.0)), start_s + 1.0, total_len)
     lead_s = max(
         corridor_math.MIN_BRANCH_TELEGRAPH_LEAD_S,
@@ -375,7 +375,9 @@ def _sanitize_branch_split_segment(seg, start_s, total_len):
         if g.get("label"):
             entry["label"] = str(g["label"])[:256]
         gates.append(entry)
-    if len(gates) >= 2 and not _gates_cover_u0(gates):
+    if (strict_gates or gates) and len(gates) != 2:
+        raise ValueError("branch_split requires exactly 2 gates (binary fork)")
+    if len(gates) == 2 and not _gates_cover_u0(gates):
         raise ValueError("branch_split gates must cover u=0")
     default_bid = seg.get("defaultBranchId")
     if not _is_safe_branch_id(default_bid) or default_bid not in branches:
@@ -393,7 +395,7 @@ def _sanitize_branch_split_segment(seg, start_s, total_len):
     return out, reconv_s
 
 
-def _read_segments_from_scene(total_len):
+def _read_segments_from_scene(total_len, strict_gates=False):
     col = bpy.data.collections.get(SEGMENTS_COL)
     raw_list = []
     if col:
@@ -424,7 +426,7 @@ def _read_segments_from_scene(total_len):
         if start_s >= total_len - 1.0:
             continue
         if seg.get("kind") == "branch_split":
-            out, end_s = _sanitize_branch_split_segment(seg, start_s, total_len)
+            out, end_s = _sanitize_branch_split_segment(seg, start_s, total_len, strict_gates=strict_gates)
         else:
             end_s = _clamp(seg.get("endS", start_s + 100.0), start_s + 1.0, total_len)
             out = dict(seg)
@@ -983,7 +985,7 @@ def _serialize_v2_scene(context, base):
         }
     compiled = corridor_math.compile_corridor_spline(corridor_spline)
     total_len = compiled["totalLength"]
-    segments = _read_segments_from_scene(total_len)
+    segments = _read_segments_from_scene(total_len, strict_gates=True)
     branch_deltas = _collect_branch_deltas(segments)
     props = _serialize_v2_props(compiled, branch_deltas)
 

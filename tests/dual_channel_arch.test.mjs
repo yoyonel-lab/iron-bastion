@@ -394,6 +394,69 @@ test('createAppController routes every CMD.* to sim, audio, photo, uiShell, and 
   assert.equal(world.boaBoss.root.visible, false);
 });
 
+test('createAppController missionStartSeq prevents stale lazy-load races and handles rejections', async () => {
+  const bus = createCommandBus();
+  const { state } = createGameState();
+  const started = [];
+  let retries = 0;
+  let synced = 0;
+  /** @type {Array<{ resolve: () => void, reject: (e: Error) => void }>} */
+  const deferreds = [];
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args);
+  try {
+    createAppController({
+      commandBus: bus,
+      state,
+      keys: {},
+      sim: {
+        startMission: (o) => started.push(o),
+        retrySector: () => retries++,
+      },
+      world: {},
+      audio: {},
+      photo: {},
+      uiShell: { syncStartScreen: () => synced++ },
+      ensureLevelLoaded: () =>
+        new Promise((resolve, reject) => {
+          deferreds.push({ resolve, reject });
+        }),
+    });
+
+    // 1. Stale MISSION_START invalidated by MISSION_ABORT
+    const p1 = bus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    bus.dispatch(CMD.MISSION_ABORT);
+    deferreds[0].resolve();
+    await p1;
+    assert.deepEqual(started, []);
+
+    // 2. Stale MISSION_NEXT_SECTOR invalidated by MISSION_RETRY
+    const p2 = bus.dispatch(CMD.MISSION_NEXT_SECTOR, 4);
+    bus.dispatch(CMD.MISSION_RETRY);
+    deferreds[1].resolve();
+    await p2;
+    assert.equal(retries, 1);
+    assert.deepEqual(started, []);
+
+    // 3. Valid MISSION_NEXT_SECTOR succeeds
+    const p3 = bus.dispatch(CMD.MISSION_NEXT_SECTOR, 4);
+    deferreds[2].resolve();
+    await p3;
+    assert.deepEqual(started, [{ startLevel: 4 }]);
+
+    // 4. Rejected ensureLevelLoaded logs warning and syncs start screen without starting
+    const p4 = bus.dispatch(CMD.MISSION_START, { startLevel: 4 });
+    deferreds[3].reject(new Error('chunk boom'));
+    await p4;
+    assert.equal(started.length, 1);
+    assert.equal(warns.length, 1);
+    assert.equal(synced >= 2, true);
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
 test('createProfilerProvider aggregates renderer, postfx, shadows, water, VRAM, and audio snapshots', () => {
   const { state } = createGameState();
   forceGameState(state, GAME_STATE.BOSS_COMBAT);

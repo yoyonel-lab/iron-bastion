@@ -1216,6 +1216,8 @@ class TestAddonSuite(unittest.TestCase):
         }
         san_nan, _ = ops_level._sanitize_branch_split_segment(nan_gate_seg, 100.0, 1000.0)
         self.assertEqual(san_nan["gates"], [])
+        with self.assertRaises(ValueError):
+            ops_level._sanitize_branch_split_segment(nan_gate_seg, 100.0, 1000.0, strict_gates=True)
 
         # N7: maxY = minY + 2.05 preserved without mutation
         clamped = ops_level._clamp_point_attrs({"minY": 3.0, "maxY": 5.05})

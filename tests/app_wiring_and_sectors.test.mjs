@@ -28,6 +28,7 @@ import {
   checkpointActiveRun,
   createReplayBarMounter,
   createTelemetryAndCloud,
+  ensureV2DemoLevelRegistered,
   launchIbr2Bootstrap,
   launchInitialMode,
   launchReplayMode,
@@ -35,6 +36,7 @@ import {
   resolveAttractReplayData,
   wireReplaysAndLoop,
 } from '../src/app/replayWiring.js';
+import { getLevel, resetBuiltinLevels } from '../src/gameplay/levelLoader.js';
 import {
   createHudAndAttachUi,
   createUiScreensAndShell,
@@ -1102,4 +1104,35 @@ test('engineSubsystems & GraphicEngine: full debug/AO/deferred API coverage', as
   gfx.hydrateDeferredTextures();
   gfx.applySettings({ ...defaultSettings, preset: 'MOBILE' }, { rebuildTarget: false });
   gfx.applySettings({ ...defaultSettings, preset: 'HIGH' }, { rebuildTarget: true });
+});
+
+test('launchReplayMode replay=last isolates v2 demo level strictly to sector_id === 4', async () => {
+  resetBuiltinLevels();
+  const makeCtx = (sectorId) => {
+    const rec = {
+      readLastReplaySummary: async () => ({ sector_id: sectorId }),
+      replayLastRun: async () => ({ ok: true }),
+    };
+    return {
+      urlParams: new URLSearchParams(),
+      splash: { dismissImmediate() {}, revealStartMenu() {} },
+      audio: { ensureAllScores: async () => {} },
+      exposeDebugApi: async () => ({}),
+      refs: { ensureReplayRecorder: async () => rec, replayRecorder: rec, loop: { start() {} } },
+    };
+  };
+
+  // S1 replay=last MUST NOT register level 4
+  await launchReplayMode(makeCtx(1), 'last', true);
+  assert.equal(getLevel(4), null);
+
+  // S4 replay=last registers level 4 cleanly via single-flight ensureV2DemoLevelRegistered
+  const [idA, idB] = await Promise.all([
+    launchReplayMode(makeCtx(4), 'last', true).then(() => getLevel(4)?.id),
+    ensureV2DemoLevelRegistered(),
+  ]);
+  assert.equal(idA, 4);
+  assert.equal(idB, 4);
+  assert.equal(getLevel(4)?.schemaVersion, 2);
+  resetBuiltinLevels();
 });
