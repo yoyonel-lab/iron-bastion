@@ -97,6 +97,18 @@ export function listCinematicSequenceIds() {
   return ids;
 }
 
+/** @type {Map<string, string[]>} */
+const lookupKeyCache = new Map();
+
+function getLookupKeys(fsmState) {
+  let keys = lookupKeyCache.get(fsmState);
+  if (!keys) {
+    keys = [`${fsmState}:0`, `${fsmState}:1`, `${fsmState}:2`, `${fsmState}:3`];
+    lookupKeyCache.set(fsmState, keys);
+  }
+  return keys;
+}
+
 /**
  * Resolves the active default cinematic sequence for `(fsmState, sector)`.
  * Checks live overrides (`fsmState:sector`, then `fsmState:0`), then built-in default map.
@@ -106,8 +118,10 @@ export function listCinematicSequenceIds() {
  */
 export function resolveCinematicSequence(fsmState, sector = 1) {
   if (!fsmState) return null;
-  const kSec = `${fsmState}:${sector}`;
-  const kGlob = `${fsmState}:0`;
+  const keys = getLookupKeys(fsmState);
+  const idx = Number.isInteger(sector) ? clamp(sector, 0, 3) : 0;
+  const kSec = keys[idx];
+  const kGlob = keys[0];
   const defMap = /** @type {Record<string, string>} */ (BUILTIN_CINEMATIC_DEFAULT_MAP);
   const id = liveDefaultMap.get(kSec) || liveDefaultMap.get(kGlob) || defMap[kSec] || defMap[kGlob];
   return id ? getCinematicSequenceById(id) : null;
@@ -171,6 +185,7 @@ function findSpanIndex(kfs, t) {
  * @returns {boolean} True if `out` was populated by spline evaluation.
  */
 export function evaluateCinematicPose(seq, timeSec, ctx, out) {
+  if (!Number.isFinite(timeSec)) return false;
   if (!seq || seq.mode !== 'SPLINE_KEYFRAMES' || !seq.keyframes || seq.keyframes.length < 2) {
     return false;
   }

@@ -1,6 +1,6 @@
 // @ts-check
 import { shouldExposeDebugApi } from '../core/debugGate.js';
-import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { FSM_DURATIONS, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import {
   STUDIO_MSG_TYPE,
   STUDIO_ROLE,
@@ -694,11 +694,13 @@ export function createStudioLiveBridge({
       fsmState === GAME_STATE.BOSS_COMBAT ||
       fsmState === GAME_STATE.BOSS_DEFEATED;
     const presetId = isBoss ? `s${sector}_boss_entry` : sector === 3 ? 's3_waterfall' : `s${sector}_corridor`;
+    const approachDur = FSM_DURATIONS[GAME_STATE.BOSS_APPROACH];
+    const revealEnd = approachDur + FSM_DURATIONS[GAME_STATE.BOSS_REVEAL];
     const offsetSec =
       fsmState === GAME_STATE.BOSS_REVEAL
-        ? 3.0
+        ? approachDur
         : fsmState === GAME_STATE.BOSS_COMBAT || fsmState === GAME_STATE.BOSS_DEFEATED
-          ? 5.3
+          ? revealEnd
           : 0;
     return { presetId, tick: Math.max(0, Math.round((offsetSec + t) * 60)) };
   };

@@ -44,9 +44,27 @@ const isFin = (v) => typeof v === 'number' && Number.isFinite(v);
 const isVec3 = (v, lim = 2000) =>
   Array.isArray(v) && v.length === 3 && v.every((c) => isFin(c) && Math.abs(c) <= lim);
 
+const MAX_KEY_SCAN_DEPTH = 16;
+
 function hasForbiddenKeys(obj) {
   for (const k of Object.keys(obj)) {
     if (FORBIDDEN_KEYS.has(k)) return true;
+  }
+  return false;
+}
+
+function hasForbiddenKeysDeep(val, depth = 0, seen = new WeakSet()) {
+  if (!val || typeof val !== 'object') return false;
+  if (depth > MAX_KEY_SCAN_DEPTH || seen.has(val)) return true;
+  seen.add(val);
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      if (hasForbiddenKeysDeep(val[i], depth + 1, seen)) return true;
+    }
+    return false;
+  }
+  for (const k of Object.keys(val)) {
+    if (FORBIDDEN_KEYS.has(k) || hasForbiddenKeysDeep(val[k], depth + 1, seen)) return true;
   }
   return false;
 }
@@ -204,7 +222,7 @@ function validateDurationField(raw, errs) {
  * @returns {{ ok: boolean, value: any, errors: string[] }}
  */
 export function validateCinematicDefinition(raw) {
-  if (!isObj(raw) || hasForbiddenKeys(raw)) {
+  if (!isObj(raw) || hasForbiddenKeysDeep(raw)) {
     return { ok: false, value: null, errors: ['root_invalid'] };
   }
   const errs = [];
@@ -242,7 +260,7 @@ function validateIndexEntry(s, idx, seen, errs) {
  * @returns {{ ok: boolean, value: any, errors: string[] }}
  */
 export function validateCinematicIndex(raw) {
-  if (!isObj(raw) || hasForbiddenKeys(raw)) {
+  if (!isObj(raw) || hasForbiddenKeysDeep(raw)) {
     return { ok: false, value: null, errors: ['root_invalid'] };
   }
   const errs = [];
@@ -308,7 +326,7 @@ function validateScrubCoreFields(raw, fps) {
  * @returns {{ ok: boolean, value: any, error: string | null }}
  */
 export function validateCinematicScrubPayload(raw) {
-  if (!isObj(raw) || hasForbiddenKeys(raw)) return { ok: false, value: null, error: 'invalid_payload' };
+  if (!isObj(raw) || hasForbiddenKeysDeep(raw)) return { ok: false, value: null, error: 'invalid_payload' };
   const fps = raw.fps === undefined ? 60 : raw.fps;
   const err = validateScrubCoreFields(raw, fps);
   if (err) return { ok: false, value: null, error: err };

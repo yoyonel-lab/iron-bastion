@@ -20,6 +20,7 @@ run_blender() {
   fi
 }
 
+READY_DIR=""
 READY_FIFO=""
 BRIDGE_PID=""
 SERVE_PID=""
@@ -29,7 +30,7 @@ _CLEANED=0
 cleanup() {
   [ "$_CLEANED" = "1" ] && return 0
   _CLEANED=1
-  [ -n "$READY_FIFO" ] && rm -f "$READY_FIFO"
+  [ -n "$READY_DIR" ] && rm -rf "$READY_DIR"
   if [ -n "$BLENDER_PID" ]; then
     kill "$BLENDER_PID" 2>/dev/null || true
   fi
@@ -53,7 +54,8 @@ trap 'cleanup; exit 0' INT TERM
 start_bridge() {
   local prefix="$1"
   mkdir -p "$ROOT/.cache/studio"
-  READY_FIFO="$(mktemp -u "$ROOT/.cache/studio/${prefix}-XXXXXX.fifo")"
+  READY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ib-studio-${prefix}.XXXXXX")"
+  READY_FIFO="${READY_DIR}/ready.fifo"
   mkfifo "$READY_FIFO"
   STUDIO_TOKEN="${STUDIO_BRIDGE_TOKEN:-$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")}"
   STUDIO_BRIDGE_PORT="$BRIDGE_PORT" STUDIO_BRIDGE_TOKEN="$STUDIO_TOKEN" STUDIO_READY_FIFO="$READY_FIFO" \

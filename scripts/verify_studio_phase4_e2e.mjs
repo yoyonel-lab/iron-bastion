@@ -16,6 +16,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 
 import { createStudioBridgeServer } from './studio_bridge.mjs';
 import {
@@ -46,6 +47,8 @@ function parseArgs(argv) {
         throw new Error('Missing value for --docs-img-dir');
       }
       opts.docsImgDir = path.resolve(argv[++i]);
+    } else if (argv[i].startsWith('--')) {
+      throw new Error(`Unknown flag: ${argv[i]}`);
     }
   }
   return opts;
@@ -69,12 +72,23 @@ function killBlenderHard() {
 }
 
 function countBlenderFlatpakProcs() {
+  let count = 0;
   try {
     const out = execFileSync('flatpak', ['ps'], { encoding: 'utf8' });
-    return out.split('\n').filter((line) => line.toLowerCase().includes('blender')).length;
+    count += out.split('\n').filter((line) => line.toLowerCase().includes('blender')).length;
   } catch {
-    return 0;
+    /* ignore */
   }
+  try {
+    const pg = execFileSync('pgrep', ['-x', 'blender'], { encoding: 'utf8' });
+    count += pg
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean).length;
+  } catch {
+    /* pgrep exits 1 when no matches */
+  }
+  return count;
 }
 
 function waitTcpOpen(port, timeoutMs = 15000) {
@@ -91,6 +105,104 @@ function waitTcpOpen(port, timeoutMs = 15000) {
     };
     attempt();
   });
+}
+
+function collectPngIdat(buf) {
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idat = [];
+  while (off + 8 <= buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.subarray(off + 4, off + 8).toString('ascii');
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR' && len >= 10) {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    off += 12 + len;
+  }
+  return { width, height, bitDepth, colorType, idat };
+}
+
+function unfilterByte(filter, raw, a, b, c) {
+  if (filter === 0) return raw;
+  if (filter === 1) return (raw + a) & 0xff;
+  if (filter === 2) return (raw + b) & 0xff;
+  if (filter === 3) return (raw + ((a + b) >> 1)) & 0xff;
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  return (raw + pr) & 0xff;
+}
+
+function unfilterRow(filter, raw, rowOff, curr, prev, bpp) {
+  for (let x = 0; x < curr.length; x++) {
+    const a = x >= bpp ? curr[x - bpp] : 0;
+    const b = prev[x];
+    const c = x >= bpp ? prev[x - bpp] : 0;
+    curr[x] = unfilterByte(filter, raw[rowOff + 1 + x], a, b, c);
+  }
+}
+
+function measureRowLum(curr, width, bpp, colStep) {
+  let maxLum = 0;
+  let sumLum = 0;
+  let samples = 0;
+  for (let px = 0; px < width; px += colStep) {
+    const i = px * bpp;
+    const lum = 0.2126 * curr[i] + 0.7152 * curr[i + 1] + 0.0722 * curr[i + 2];
+    if (lum > maxLum) maxLum = lum;
+    sumLum += lum;
+    samples += 1;
+  }
+  return { maxLum, sumLum, samples };
+}
+
+function assertPngNonBlack(filePath) {
+  const buf = fs.readFileSync(filePath);
+  if (buf.length < 15000) {
+    throw new Error(`PNG suspiciously small (${buf.length} B): ${filePath}`);
+  }
+  const { width, height, bitDepth, colorType, idat } = collectPngIdat(buf);
+  const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+  if (!width || !height || bitDepth !== 8 || !bpp || !idat.length) return;
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * bpp;
+  let prev = Buffer.alloc(stride);
+  let curr = Buffer.alloc(stride);
+  let maxLum = 0;
+  let sumLum = 0;
+  let samples = 0;
+  const rowStep = Math.max(1, Math.floor(height / 32));
+  const colStep = Math.max(1, Math.floor(width / 32));
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * (stride + 1);
+    unfilterRow(raw[rowOff], raw, rowOff, curr, prev, bpp);
+    if (y % rowStep === 0) {
+      const m = measureRowLum(curr, width, bpp, colStep);
+      if (m.maxLum > maxLum) maxLum = m.maxLum;
+      sumLum += m.sumLum;
+      samples += m.samples;
+    }
+    [prev, curr] = [curr, prev];
+  }
+  const meanLum = samples ? sumLum / samples : 0;
+  if (maxLum < 12 || meanLum < 2) {
+    throw new Error(
+      `PNG appears black/blank (${filePath}: meanLum=${meanLum.toFixed(2)}, maxLum=${maxLum.toFixed(2)})`
+    );
+  }
 }
 
 function isCompletePng(filePath) {
@@ -462,6 +574,12 @@ const readGameScrubMetrics = (session) =>
     '(() => { const g = window.__IRON_BASTION__; const st = g?.studioBridge?.getStats?.() || {}; return { fsm: g?.state?.fsm?.current || null, level: g?.state?.level || 0, stateTime: Number((g?.state?.fsm?.stateTime || 0).toFixed(4)), rxCount: st.rxCount || 0, lastMsgType: st.lastMsgType || null, lastScrub: st.lastCinematicScrub || null }; })()'
   );
 
+function assertScrubLatency(id, g) {
+  if (!(typeof g.lastScrub?.applyMs === 'number' && g.lastScrub.applyMs < 20)) {
+    throw new Error(`${id} scrub latency gate failed (>=20ms or missing): ${JSON.stringify(g.lastScrub)}`);
+  }
+}
+
 const SCENARIOS = [
   {
     id: '01_s1_boss_reveal_stage',
@@ -478,6 +596,7 @@ const SCENARIOS = [
       if (b.seq !== 's1_boss_reveal' || b.frame !== 60 || b.markers < 3 || g.lastScrub?.frame !== 60) {
         throw new Error(`01 S1 reveal failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
+      assertScrubLatency('01_s1_boss_reveal_stage', g);
     },
   },
   {
@@ -495,6 +614,7 @@ const SCENARIOS = [
       if (b.frame !== 95 || Math.abs(g.stateTime - 95 / 60) > 0.2) {
         throw new Error(`02 scrub sync failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
+      assertScrubLatency('02_live_scrub_timeline', g);
     },
   },
   {
@@ -516,13 +636,14 @@ const SCENARIOS = [
       if (!g.hasSeq || b.seq !== 's1_boss_reveal_hero_spline' || b.mode !== 'SPLINE_KEYFRAMES') {
         throw new Error(`03 spline push failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
+      assertScrubLatency('03_spline_keyframes_live', g);
     },
   },
   {
     id: '04_safety_bounds_gizmos',
     docWebp: 'phase4-04-safety-bounds.webp',
     afterBlenderWait: async (session) => readGameScrubMetrics(session),
-    assert: (_g, b) => {
+    assert: (g, b) => {
       if (
         !b.violFloor ||
         !b.clamped?.ok ||
@@ -531,6 +652,7 @@ const SCENARIOS = [
       ) {
         throw new Error(`04 safety clamp failed: ${JSON.stringify(b)}`);
       }
+      assertScrubLatency('04_safety_bounds_gizmos', g);
     },
   },
   {
@@ -548,6 +670,7 @@ const SCENARIOS = [
       if (b.seq !== 's2_boss_reveal' || !b.hasTurretRig || g.level !== 2) {
         throw new Error(`05 S2 canyon turrets failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
+      assertScrubLatency('05_s2_canyon_boss_turrets', g);
     },
   },
   {
@@ -565,6 +688,7 @@ const SCENARIOS = [
       if (b.seq !== 's3_boss_reveal' || b.boaVertebrae !== 30 || !b.hasWildlife || !b.hasVse || g.level !== 3) {
         throw new Error(`06 S3 Mecha-Boa/VSE failed: game=${JSON.stringify(g)} blender=${JSON.stringify(b)}`);
       }
+      assertScrubLatency('06_s3_amazon_mecha_boa_vse', g);
     },
   },
 ];
@@ -581,6 +705,8 @@ async function runScenario(sc, session, opts) {
   const gamePngName = `${sc.id}_game.png`;
   const gamePng = path.join(CACHE_DIR, gamePngName);
   await captureScreenshot(session.call, CACHE_DIR, gamePngName);
+  assertPngNonBlack(blenderPng);
+  assertPngNonBlack(gamePng);
   const splitPng = path.join(opts.outDir, `${sc.id}_split.png`);
   composeSplitScreen(blenderPng, gamePng, splitPng);
   if (opts.docsImgDir && sc.docWebp) {
@@ -592,33 +718,46 @@ async function runScenario(sc, session, opts) {
   return { id: sc.id, splitPng, blenderMetrics, gameMetrics };
 }
 
-async function teardownE2E({ session, blenderProc, bridge, staticSrv }) {
-  for (const fn of [
-    () => session?.close?.(),
-    () => blenderProc?.kill?.('SIGTERM'),
-    () => killBlenderHard(),
-    () => bridge.stop(),
-    async () => {
-      if (staticSrv) {
-        staticSrv.kill('SIGTERM');
-        await waitProcessExit(staticSrv, { timeoutMs: 2000, forceSignal: 'SIGKILL' });
+let teardownPromise = null;
+const teardownState = { session: null, blenderProc: null, bridge: null, staticSrv: null, intentionalStop: false };
+
+async function teardownE2E(ctx = teardownState) {
+  if (teardownPromise) return teardownPromise;
+  ctx.intentionalStop = true;
+  teardownPromise = (async () => {
+    for (const fn of [
+      () => ctx.session?.close?.(),
+      async () => {
+        if (ctx.blenderProc) {
+          ctx.blenderProc.kill?.('SIGTERM');
+          await waitProcessExit(ctx.blenderProc, { timeoutMs: 2000, forceSignal: 'SIGKILL' });
+        }
+      },
+      () => killBlenderHard(),
+      () => ctx.bridge?.stop?.(),
+      async () => {
+        if (ctx.staticSrv) {
+          ctx.staticSrv.kill('SIGTERM');
+          await waitProcessExit(ctx.staticSrv, { timeoutMs: 2000, forceSignal: 'SIGKILL' });
+        }
+      },
+    ]) {
+      try {
+        await fn();
+      } catch {
+        /* ignore */
       }
-    },
-  ]) {
-    try {
-      await fn();
-    } catch {
-      /* ignore */
     }
-  }
-  let left = countBlenderFlatpakProcs();
-  for (let i = 0; i < 6 && left > 0; i++) {
-    killBlenderHard();
-    await new Promise((r) => setTimeout(r, 350)); // sleep-allow: blender-job-poll (wait Flatpak sandbox reap)
-    left = countBlenderFlatpakProcs();
-  }
-  console.log(`[phase4-e2e] Cleanup done | residualBlenderFlatpak=${left}`);
-  if (left > 0) process.exitCode = 1;
+    let left = countBlenderFlatpakProcs();
+    for (let i = 0; i < 6 && left > 0; i++) {
+      killBlenderHard();
+      await new Promise((r) => setTimeout(r, 350)); // sleep-allow: blender-job-poll (wait Flatpak sandbox reap)
+      left = countBlenderFlatpakProcs();
+    }
+    console.log(`[phase4-e2e] Cleanup done | residualBlenderFlatpak=${left}`);
+    if (left > 0) process.exitCode = 1;
+  })();
+  return teardownPromise;
 }
 
 export const ISO_BOSS_ENTRIES = [
@@ -712,8 +851,16 @@ async function main() {
   const { port: bridgePort } = await bridge.start();
   await waitTcpOpen(bridgePort);
 
-  let session = null;
-  let blenderProc = null;
+  let session;
+  let blenderProc;
+  teardownPromise = null;
+  Object.assign(teardownState, { session: null, blenderProc: null, bridge, staticSrv, intentionalStop: false });
+  const onSignal = (sig) => {
+    console.error(`[phase4-e2e] Caught ${sig}, cleaning up...`);
+    teardownE2E(teardownState).finally(() => process.exit(1));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   const plates = [];
   const consoleErrors = [];
 
@@ -729,6 +876,7 @@ async function main() {
       { width: 1920, height: 1080, mobile: false, touch: false },
       { gpu: 'vulkan' }
     );
+    teardownState.session = session;
     const pre = await waitForGame(session.evalJS);
     if (!pre?.gameLoaded) throw new Error(`Game failed to load | errors=${JSON.stringify(session.errors)}`);
     await waitUntil(session.evalJS, 'window.__IRON_BASTION__?.studioBridge?.getStats?.()?.connected === true', {
@@ -760,6 +908,7 @@ async function main() {
         stdio: ['ignore', 'ignore', 'pipe'],
       }
     );
+    teardownState.blenderProc = blenderProc;
     let blenderErr = '';
     blenderProc.stderr.on('data', (d) => (blenderErr += d.toString()));
 
@@ -822,15 +971,20 @@ async function main() {
     console.log(
       `[phase4-e2e] MP4 OK: ${mp4Path} (${videoMeta.width}x${videoMeta.height}, ${videoMeta.durationSec}s, ${videoMeta.codec})`
     );
+    if (!videoMeta?.ok || videoMeta.width !== 1920 || videoMeta.height !== 540 || !(videoMeta.durationSec > 1)) {
+      throw new Error(`Invalid E2E MP4 metadata: ${JSON.stringify(videoMeta)}`);
+    }
     if (consoleErrors.length > 0) throw new Error(`Console errors detected: ${consoleErrors.join('; ')}`);
     if (blenderErr.includes('Traceback')) {
       throw new Error(`Blender Python traceback detected: ${blenderErr.slice(0, 600)}`);
     }
-    if (blenderProc?.exitCode && blenderProc.exitCode !== 0) {
-      throw new Error(`Blender exited with non-zero code: ${blenderProc.exitCode}`);
+    if (blenderProc && !teardownState.intentionalStop && (blenderProc.exitCode !== 0 || blenderProc.signalCode)) {
+      throw new Error(`Blender exited abnormally: code=${blenderProc.exitCode} signal=${blenderProc.signalCode}`);
     }
   } finally {
-    await teardownE2E({ session, blenderProc, bridge, staticSrv });
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await teardownE2E(teardownState);
   }
 }
 

@@ -136,6 +136,7 @@ MAX_FOCAL_MM = 48.0
 
 _last_scrub_ts = 0.0
 _suppress_scrub = False
+_last_safety_state = {}
 
 
 def get_repo_root():
@@ -342,7 +343,73 @@ def _hide_boss_beam_meshes(col):
     return hidden
 
 
-def _spawn_actor_empty_or_linked(col, obj_name, repo_root, rel_blend, col_name, fallback_size=3.0):
+def _detach_and_purge_action(id_block):
+    """Detaches active action from `id_block` and removes it if orphaned (users == 0)."""
+    ad = getattr(id_block, "animation_data", None)
+    if ad is None or ad.action is None:
+        return
+    old_act = ad.action
+    ad.action = None
+    if old_act.users == 0:
+        bpy.data.actions.remove(old_act)
+
+
+def _remove_nla_strip(obj, action_name):
+    """Removes an existing NLA strip named `action_name` on its dedicated track if present."""
+    ad = getattr(obj, "animation_data", None)
+    if ad is None:
+        return
+    for track in list(ad.nla_tracks):
+        if track.name not in (action_name, "IB_Cinematics"):
+            continue
+        existing = next((s for s in track.strips if s.name == action_name), None)
+        if existing is not None:
+            track.strips.remove(existing)
+
+
+def _ensure_action_channelbag(id_block, action_name):
+    """Creates/reuses an exact-name action (zero `.001` leaks) and returns `(action, fcurves)`."""
+    ad = id_block.animation_data or id_block.animation_data_create()
+    existing = bpy.data.actions.get(action_name)
+    if ad.action is not None and ad.action is not existing:
+        _detach_and_purge_action(id_block)
+    if existing is not None:
+        ad.action = None
+        if existing.users == 0:
+            bpy.data.actions.remove(existing)
+    action = bpy.data.actions.new(name=action_name)
+    ad.action = action
+    if hasattr(action, "fcurves"):
+        return action, action.fcurves
+    id_type = getattr(id_block, "id_type", "OBJECT")
+    slot = action.slots.new(id_type=id_type, name=getattr(id_block, "name", action_name))
+    if hasattr(ad, "action_slot"):
+        ad.action_slot = slot
+    layer = action.layers.new("Layer")
+    strip = layer.strips.new(type="KEYFRAME")
+    return action, strip.channelbag(slot, ensure=True).fcurves
+
+
+def _bulk_set_fcurve(fcurves, data_path, index, frames, values):
+    """Bulk-populates a single F-Curve via `foreach_set('co', ...)` for fast baking."""
+    n = len(frames)
+    if n == 0:
+        return None
+    fc = fcurves.find(data_path, index=index)
+    if fc is None:
+        fc = fcurves.new(data_path=data_path, index=index)
+    else:
+        fc.keyframe_points.clear()
+    fc.keyframe_points.add(n)
+    flat = [0.0] * (n * 2)
+    flat[0::2] = [float(f) for f in frames]
+    flat[1::2] = [float(v) for v in values]
+    fc.keyframe_points.foreach_set("co", flat)
+    fc.update()
+    return fc
+
+
+def _spawn_actor_empty_or_linked(col, obj_name, repo_root, rel_blend, col_name, fallback_size=3.0, warnings=None):
     existing = bpy.data.objects.get(obj_name)
     if existing is not None:
         _link_to_col(existing, col)
@@ -350,10 +417,13 @@ def _spawn_actor_empty_or_linked(col, obj_name, repo_root, rel_blend, col_name, 
             _hide_boss_beam_meshes(existing.instance_collection)
         return existing
     linked = None
+    link_err = None
     abs_path = os.path.join(repo_root, rel_blend)
     if os.path.isfile(abs_path):
-        with contextlib.suppress(Exception):
+        try:
             linked = biome_preview_stage._link_asset_collection(abs_path, col_name)
+        except Exception as exc:
+            link_err = str(exc)
     if linked is not None and col_name in BOSS_COL_NAMES:
         _hide_boss_beam_meshes(linked)
     if linked is not None:
@@ -361,6 +431,9 @@ def _spawn_actor_empty_or_linked(col, obj_name, repo_root, rel_blend, col_name, 
         obj.instance_type = "COLLECTION"
         obj.instance_collection = linked
     else:
+        msg = f"proxy fallback for {obj_name}" + (f": {link_err}" if link_err else " (blend missing)")
+        if warnings is not None:
+            warnings.append(msg)
         mesh = bpy.data.meshes.new(f"{obj_name}_Mesh")
         s = fallback_size * 0.5
         verts = [(-s, -s, -s), (s, -s, -s), (s, s, -s), (-s, s, -s), (-s, -s, s), (s, -s, s), (s, s, s), (-s, s, s)]
@@ -371,27 +444,34 @@ def _spawn_actor_empty_or_linked(col, obj_name, repo_root, rel_blend, col_name, 
     return obj
 
 
-def _ensure_actors(scene, sector, repo_root):
+def _ensure_actors(scene, sector, repo_root, warnings=None):
     col = _ensure_collection(scene)
-    arwing = _spawn_actor_empty_or_linked(col, ARWING_ACTOR_NAME, repo_root, ARWING_SPEC[0], ARWING_SPEC[1], 3.2)
+    arwing = _spawn_actor_empty_or_linked(
+        col, ARWING_ACTOR_NAME, repo_root, ARWING_SPEC[0], ARWING_SPEC[1], 3.2, warnings=warnings
+    )
     b_sec = sector if sector in BOSS_SPECS else 1
     b_rel, b_col = BOSS_SPECS[b_sec]
     old_boss = bpy.data.objects.get(BOSS_ACTOR_NAME)
     if old_boss is not None and int(old_boss.get("ib_boss_sector", -1)) != b_sec:
+        _detach_and_purge_action(old_boss)
         _remove_obj(BOSS_ACTOR_NAME)
-    boss = _spawn_actor_empty_or_linked(col, BOSS_ACTOR_NAME, repo_root, b_rel, b_col, 14.0)
+    boss = _spawn_actor_empty_or_linked(
+        col, BOSS_ACTOR_NAME, repo_root, b_rel, b_col, 14.0, warnings=warnings
+    )
     boss["ib_boss_sector"] = b_sec
     return arwing, boss
 
 
-def ensure_wildlife_preview(scene, repo_root):
+def ensure_wildlife_preview(scene, repo_root, warnings=None):
     """Spawns/updates S3 Amazon `jungle_wildlife` flock preview inside `IB_Cinematics`."""
     col = _ensure_collection(scene)
     existing = bpy.data.objects.get(WILDLIFE_NAME)
     if existing is not None:
         return existing
     floor_z = biome_preview_stage.get_biome_floor_z("amazon")
-    obj = _spawn_actor_empty_or_linked(col, WILDLIFE_NAME, repo_root, WILDLIFE_SPEC[0], WILDLIFE_SPEC[1], 1.5)
+    obj = _spawn_actor_empty_or_linked(
+        col, WILDLIFE_NAME, repo_root, WILDLIFE_SPEC[0], WILDLIFE_SPEC[1], 1.5, warnings=warnings
+    )
     obj.location = (6.0, 22.0, floor_z + 11.0)
     return obj
 
@@ -399,6 +479,7 @@ def ensure_wildlife_preview(scene, repo_root):
 def _clear_rig_if_present(name):
     obj = bpy.data.objects.get(name)
     if obj is not None:
+        _detach_and_purge_action(obj)
         data = obj.data
         bpy.data.objects.remove(obj, do_unlink=True)
         if data and data.users == 0 and isinstance(data, bpy.types.Armature):
@@ -463,16 +544,23 @@ def _build_arwing_rig(scene, col, arwing_obj, frame_start, frame_end):
         _add_limit_rot(pb[bname], *lim)
         pb[bname].rotation_mode = "XYZ"
 
-    # Subtle flap/aileron banking animation across timeline.
+    # Subtle flap/aileron banking animation across timeline via bulk F-Curves.
     step = max(1, (frame_end - frame_start) // 12)
-    for f in range(frame_start, frame_end + 1, step):
-        phase = ((f - frame_start) / max(1, frame_end - frame_start)) * math.tau
-        pb["Aileron_L"].rotation_euler = (0.18 * math.sin(phase), 0.0, 0.0)
-        pb["Aileron_R"].rotation_euler = (-0.18 * math.sin(phase), 0.0, 0.0)
-        pb["Rudder_L"].rotation_euler = (0.0, 0.0, 0.12 * math.cos(phase))
-        pb["Rudder_R"].rotation_euler = (0.0, 0.0, 0.12 * math.cos(phase))
-        for bname in ("Aileron_L", "Aileron_R", "Rudder_L", "Rudder_R"):
-            pb[bname].keyframe_insert(data_path="rotation_euler", frame=f)
+    frames = list(range(frame_start, frame_end + 1, step))
+    span = max(1, frame_end - frame_start)
+    ail_l = [0.18 * math.sin(((f - frame_start) / span) * math.tau) for f in frames]
+    ail_r = [-v for v in ail_l]
+    rud = [0.12 * math.cos(((f - frame_start) / span) * math.tau) for f in frames]
+    zeros = [0.0] * len(frames)
+    _action, fcurves = _ensure_action_channelbag(arm_obj, f"{ARWING_RIG_NAME}_Action")
+    for bname, vals in (
+        ("Aileron_L", (ail_l, zeros, zeros)),
+        ("Aileron_R", (ail_r, zeros, zeros)),
+        ("Rudder_L", (zeros, zeros, rud)),
+        ("Rudder_R", (zeros, zeros, rud)),
+    ):
+        for idx in range(3):
+            _bulk_set_fcurve(fcurves, f'pose.bones["{bname}"].rotation_euler', idx, frames, vals[idx])
     return arm_obj
 
 
@@ -539,30 +627,37 @@ def _build_mecha_boa_spine_rig(col, boss_obj, frame_start, frame_end):
         _add_limit_rot(pb[bname], 0.55, 0.35, 0.45)
 
     step = max(1, (frame_end - frame_start) // 16)
-    for f in range(frame_start, frame_end + 1, step):
-        u = (f - frame_start) / max(1, frame_end - frame_start)
-        for i in range(30):
-            ang = 0.16 * math.sin(u * math.tau * 1.5 - i * 0.35)
-            pb[f"Vertebra_{i:02d}"].rotation_euler = (0.0, 0.0, ang)
-            pb[f"Vertebra_{i:02d}"].keyframe_insert(data_path="rotation_euler", frame=f)
-        jaw_ang = 0.22 * (0.5 + 0.5 * math.sin(u * math.tau * 2.0))
-        pb["Jaw_Upper"].rotation_euler = (jaw_ang, 0.0, 0.0)
-        pb["Jaw_Lower"].rotation_euler = (-jaw_ang, 0.0, 0.0)
-        pb["Jaw_Upper"].keyframe_insert(data_path="rotation_euler", frame=f)
-        pb["Jaw_Lower"].keyframe_insert(data_path="rotation_euler", frame=f)
+    frames = list(range(frame_start, frame_end + 1, step))
+    span = max(1, frame_end - frame_start)
+    us = [(f - frame_start) / span for f in frames]
+    zeros = [0.0] * len(frames)
+    _action, fcurves = _ensure_action_channelbag(arm_obj, f"{BOA_RIG_NAME}_Action")
+    for i in range(30):
+        angs = [0.16 * math.sin(u * math.tau * 1.5 - i * 0.35) for u in us]
+        dp = f'pose.bones["Vertebra_{i:02d}"].rotation_euler'
+        _bulk_set_fcurve(fcurves, dp, 0, frames, zeros)
+        _bulk_set_fcurve(fcurves, dp, 1, frames, zeros)
+        _bulk_set_fcurve(fcurves, dp, 2, frames, angs)
+    jaw_up = [0.22 * (0.5 + 0.5 * math.sin(u * math.tau * 2.0)) for u in us]
+    jaw_lo = [-v for v in jaw_up]
+    for bname, xs in (("Jaw_Upper", jaw_up), ("Jaw_Lower", jaw_lo)):
+        dp = f'pose.bones["{bname}"].rotation_euler'
+        _bulk_set_fcurve(fcurves, dp, 0, frames, xs)
+        _bulk_set_fcurve(fcurves, dp, 1, frames, zeros)
+        _bulk_set_fcurve(fcurves, dp, 2, frames, zeros)
     return arm_obj
 
 
-def build_articulated_rigs(scene, sector, repo_root):
+def build_articulated_rigs(scene, sector, repo_root, warnings=None):
     """Builds articulated preview rigs matching the active sector (S1/S2 turrets, S3 Mecha-Boa 30 vertebrae)."""
     col = _ensure_collection(scene)
-    arwing, boss = _ensure_actors(scene, sector, repo_root)
+    arwing, boss = _ensure_actors(scene, sector, repo_root, warnings=warnings)
     f0, f1 = int(scene.frame_start), max(int(scene.frame_start) + 1, int(scene.frame_end))
     _build_arwing_rig(scene, col, arwing, f0, f1)
     if sector == 3:
         _clear_rig_if_present(TURRET_RIG_NAME)
         _build_mecha_boa_spine_rig(col, boss, f0, f1)
-        ensure_wildlife_preview(scene, repo_root)
+        ensure_wildlife_preview(scene, repo_root, warnings=warnings)
     else:
         _clear_rig_if_present(BOA_RIG_NAME)
         _remove_obj(WILDLIFE_NAME)
@@ -636,9 +731,15 @@ def check_camera_safety(scene):
     red_col = (1.0, 0.14, 0.14, 0.85)
     f_obj = bpy.data.objects.get(SAFETY_FLOOR_NAME)
     s_obj = bpy.data.objects.get(SAFETY_SHIP_NAME)
-    if f_obj is not None:
+    f_ptr = f_obj.as_pointer() if f_obj is not None else 0
+    s_ptr = s_obj.as_pointer() if s_obj is not None else 0
+    if f_obj is not None and (
+        _last_safety_state.get("floor_viol") != floor_viol or _last_safety_state.get("f_ptr") != f_ptr
+    ):
         _set_obj_display_color(f_obj, red_col if floor_viol else safe_col)
-    if s_obj is not None:
+    if s_obj is not None and (
+        _last_safety_state.get("ship_viol") != ship_viol or _last_safety_state.get("s_ptr") != s_ptr
+    ):
         _set_obj_display_color(s_obj, red_col if ship_viol else safe_col)
 
     status = (
@@ -646,8 +747,13 @@ def check_camera_safety(scene):
         if ok
         else f"VIOLATION! (floor {floor_clr:.2f}m / ship {ship_clr:.2f}m)"
     )
-    if hasattr(scene, "ib_cinema_safety_status"):
+    if hasattr(scene, "ib_cinema_safety_status") and (
+        _last_safety_state.get("status") != status or scene.ib_cinema_safety_status != status
+    ):
         scene.ib_cinema_safety_status = status
+    _last_safety_state.update(
+        {"floor_viol": floor_viol, "ship_viol": ship_viol, "status": status, "f_ptr": f_ptr, "s_ptr": s_ptr}
+    )
     return {
         "ok": ok,
         "floorClearanceM": round(floor_clr, 3),
@@ -886,24 +992,25 @@ def _store_nla_action(obj, action_name, frame_start):
     ad = obj.animation_data
     if ad is None or ad.action is None:
         return
-    ad.action.name = action_name
-    track = next((t for t in ad.nla_tracks if t.name == "IB_Cinematics"), None)
+    _remove_nla_strip(obj, action_name)
+    existing = bpy.data.actions.get(action_name)
+    if existing is not None and existing is not ad.action and existing.users == 0:
+        bpy.data.actions.remove(existing)
+    if ad.action.name != action_name:
+        ad.action.name = action_name
+    track = next((t for t in ad.nla_tracks if t.name == action_name), None)
     if track is None:
         track = ad.nla_tracks.new()
-        track.name = "IB_Cinematics"
-    existing = next((s for s in track.strips if s.name == action_name), None)
-    if existing is not None:
-        track.strips.remove(existing)
-    with contextlib.suppress(RuntimeError, TypeError):
-        strip = track.strips.new(action_name, frame_start, ad.action)
-        strip.mute = True
+        track.name = action_name
+    track.mute = True
+    strip = track.strips.new(action_name, frame_start, ad.action)
+    strip.mute = True
 
 
 def _clear_object_animation(obj):
-    if obj.animation_data is not None:
-        obj.animation_data.action = None
-    if obj.type == "CAMERA" and obj.data.animation_data is not None:
-        obj.data.animation_data.action = None
+    _detach_and_purge_action(obj)
+    if obj.type == "CAMERA":
+        _detach_and_purge_action(obj.data)
 
 
 def _cull_cinema_boss_arena_props(sector=1):
@@ -946,21 +1053,28 @@ def _cull_cinema_boss_arena_props(sector=1):
             obj.hide_render = True
 
 
-def _ensure_stage_for_sector(scene, sector, repo_root):
+def _ensure_stage_for_sector(scene, sector, repo_root, warnings=None):
     bkey = SECTOR_TO_BIOME.get(sector, "ocean")
     if hasattr(scene, "ib_biome_key"):
         scene.ib_biome_key = bkey
     if hasattr(scene, "ib_biome_labo_stage"):
         scene.ib_biome_labo_stage = True
-    with contextlib.suppress(Exception):
+    try:
         ops_biome.load_biome_json_into_scene(scene, bkey, repo_root)
+    except Exception as exc:
+        msg = f"biome load failed ({bkey}): {exc}"
+        if warnings is not None:
+            warnings.append(msg)
+        if hasattr(scene, "ib_cinema_status"):
+            scene.ib_cinema_status = f"WARN: {msg}"
     _cull_cinema_boss_arena_props(sector=sector)
 
 
 def focus_cinematics_workspace(context, show_vse=False, show_rigs=False):
     """Ensures clean 1:1 Camera viewport (zero rails/empties clutter), `IB Cinematics` tab, Timeline & VSE."""
-    with contextlib.suppress(AttributeError, RuntimeError):
-        context.preferences.system.use_region_overlap = False
+    if os.environ.get("IB_STUDIO_HEADLESS_CAPTURE") == "1":
+        with contextlib.suppress(AttributeError, RuntimeError):
+            context.preferences.system.use_region_overlap = False
     wm = getattr(context, "window_manager", None)
     if wm is None:
         return
@@ -1059,6 +1173,72 @@ def focus_cinematics_workspace(context, show_vse=False, show_rigs=False):
                 area.tag_redraw()
 
 
+def _bake_sequence_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, samples, has_nonzero_roll):
+    """Bulk-writes camera, target, and actor F-Curves via `foreach_set` with zero `.001` action leaks."""
+    frames = [item[0] for item in samples]
+    cam_locs = [[], [], []]
+    tgt_locs = [[], [], []]
+    cam_lens = []
+    cam_rolls = []
+    cam_quats = [[], [], [], []]
+    arw_locs = [[], [], []]
+    arw_rots = [[], [], []]
+    boss_locs = [[], [], []]
+    boss_rots = [[], [], []]
+
+    prev_quat = None
+    for _f, cam_p, look_p, focal_mm, roll_rad, ship_w, ship_r, boss_w, boss_r in samples:
+        cam_bl = Vector(blender_compat.three_to_blender(cam_p))
+        tgt_bl = Vector(blender_compat.three_to_blender(look_p))
+        arw_bl = blender_compat.three_to_blender(ship_w)
+        arw_eu = (float(ship_r[0]), -float(ship_r[2]), float(ship_r[1]))
+        boss_bl = blender_compat.three_to_blender(boss_w)
+        boss_eu = (float(boss_r[0]), -float(boss_r[2]), float(boss_r[1]))
+        for idx in range(3):
+            cam_locs[idx].append(cam_bl[idx])
+            tgt_locs[idx].append(tgt_bl[idx])
+            arw_locs[idx].append(arw_bl[idx])
+            arw_rots[idx].append(arw_eu[idx])
+            boss_locs[idx].append(boss_bl[idx])
+            boss_rots[idx].append(boss_eu[idx])
+        cam_lens.append(focal_mm)
+        cam_rolls.append(roll_rad)
+        if has_nonzero_roll:
+            direction = tgt_bl - cam_bl
+            if direction.length > 1e-5:
+                up_axis = "Z" if abs(direction.normalized().y) > 0.999 else "Y"
+                q = direction.to_track_quat("-Z", up_axis) @ Quaternion((0.0, 0.0, 1.0), roll_rad)
+                if prev_quat is not None and prev_quat.dot(q) < 0.0:
+                    q.negate()
+                prev_quat = q.copy()
+            else:
+                q = prev_quat if prev_quat is not None else Quaternion()
+            for idx in range(4):
+                cam_quats[idx].append(q[idx])
+
+    cam_action_name = f"IB_Cam_{seq_id}"
+    _remove_nla_strip(cam_obj, cam_action_name)
+    _cam_act, cam_fc = _ensure_action_channelbag(cam_obj, cam_action_name)
+    _lens_act, lens_fc = _ensure_action_channelbag(cam_obj.data, f"{CAM_NAME}_Lens_Action")
+    _tgt_act, tgt_fc = _ensure_action_channelbag(tgt_obj, f"{TARGET_NAME}_Action")
+    _arw_act, arw_fc = _ensure_action_channelbag(arwing, f"{ARWING_ACTOR_NAME}_Action")
+    _boss_act, boss_fc = _ensure_action_channelbag(boss, f"{BOSS_ACTOR_NAME}_Action")
+
+    for idx in range(3):
+        _bulk_set_fcurve(cam_fc, "location", idx, frames, cam_locs[idx])
+        _bulk_set_fcurve(tgt_fc, "location", idx, frames, tgt_locs[idx])
+        _bulk_set_fcurve(arw_fc, "location", idx, frames, arw_locs[idx])
+        _bulk_set_fcurve(arw_fc, "rotation_euler", idx, frames, arw_rots[idx])
+        _bulk_set_fcurve(boss_fc, "location", idx, frames, boss_locs[idx])
+        _bulk_set_fcurve(boss_fc, "rotation_euler", idx, frames, boss_rots[idx])
+    _bulk_set_fcurve(cam_fc, '["ib_cinema_roll_rad"]', 0, frames, cam_rolls)
+    _bulk_set_fcurve(lens_fc, "lens", 0, frames, cam_lens)
+    if has_nonzero_roll:
+        cam_obj.rotation_mode = "QUATERNION"
+        for idx in range(4):
+            _bulk_set_fcurve(cam_fc, "rotation_quaternion", idx, frames, cam_quats[idx])
+
+
 def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, build_rigs=True, sync_audio=True):
     """Loads a JSON-First cinematic sequence into Blender Timeline, F-Curves, NLA, markers & VSE."""
     global _suppress_scrub
@@ -1071,6 +1251,7 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
     duration = float(doc.get("durationSec", 2.3))
     fps = 60
     frame_end = max(1, round(duration * fps))
+    warnings = []
 
     _suppress_scrub = True
     try:
@@ -1086,9 +1267,9 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
         scene.ib_cinema_mode = str(doc.get("mode", "SPRING_PROFILE"))
 
         if load_stage:
-            _ensure_stage_for_sector(scene, b_sector, root)
+            _ensure_stage_for_sector(scene, b_sector, root, warnings=warnings)
         cam_obj, tgt_obj = _get_or_create_camera_rig(scene)
-        arwing, boss = _ensure_actors(scene, b_sector, root)
+        arwing, boss = _ensure_actors(scene, b_sector, root, warnings=warnings)
         ensure_safety_gizmos(scene, floor_z=floor_z)
 
         _clear_object_animation(cam_obj)
@@ -1128,38 +1309,7 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
         if roll_ctrl is not None:
             roll_ctrl.hide_viewport = False
 
-        prev_quat = None
-        for f, cam_p, look_p, focal_mm, roll_rad, ship_w, ship_r, boss_w, boss_r in samples:
-            cam_bl = Vector(blender_compat.three_to_blender(cam_p))
-            tgt_bl = Vector(blender_compat.three_to_blender(look_p))
-            cam_obj.location = cam_bl
-            tgt_obj.location = tgt_bl
-            cam_obj.data.lens = focal_mm
-            cam_obj["ib_cinema_roll_rad"] = roll_rad
-            if has_nonzero_roll:
-                cam_obj.rotation_mode = "QUATERNION"
-                direction = tgt_bl - cam_bl
-                if direction.length > 1e-5:
-                    q = direction.to_track_quat("-Z", "Y") @ Quaternion((0.0, 0.0, 1.0), roll_rad)
-                    if prev_quat is not None and prev_quat.dot(q) < 0.0:
-                        q.negate()
-                    cam_obj.rotation_quaternion = q
-                    prev_quat = q.copy()
-                cam_obj.keyframe_insert(data_path="rotation_quaternion", frame=f)
-            arwing.location = blender_compat.three_to_blender(ship_w)
-            arwing.rotation_euler = (float(ship_r[0]), -float(ship_r[2]), float(ship_r[1]))
-            boss.location = blender_compat.three_to_blender(boss_w)
-            boss.rotation_euler = (float(boss_r[0]), -float(boss_r[2]), float(boss_r[1]))
-
-            cam_obj.keyframe_insert(data_path="location", frame=f)
-            cam_obj.data.keyframe_insert(data_path="lens", frame=f)
-            cam_obj.keyframe_insert(data_path='["ib_cinema_roll_rad"]', frame=f)
-            tgt_obj.keyframe_insert(data_path="location", frame=f)
-            arwing.keyframe_insert(data_path="location", frame=f)
-            arwing.keyframe_insert(data_path="rotation_euler", frame=f)
-            boss.keyframe_insert(data_path="location", frame=f)
-            boss.keyframe_insert(data_path="rotation_euler", frame=f)
-
+        _bake_sequence_fcurves(cam_obj, tgt_obj, arwing, boss, seq_id, samples, has_nonzero_roll)
         _store_nla_action(cam_obj, f"IB_Cam_{seq_id}", 0)
 
         scene.timeline_markers.clear()
@@ -1168,7 +1318,7 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
             scene.timeline_markers.new(name=export_cinematics.format_marker_name(mk), frame=mf)
 
         if build_rigs:
-            build_articulated_rigs(scene, b_sector, root)
+            build_articulated_rigs(scene, b_sector, root, warnings=warnings)
         if sync_audio:
             sync_vse_audio_track(scene, doc, root)
 
@@ -1177,7 +1327,10 @@ def load_cinematic_sequence(context, seq_id, repo_root=None, load_stage=True, bu
         if context.view_layer:
             context.view_layer.update()
         safety = check_camera_safety(scene)
-        scene.ib_cinema_status = f"Loaded {seq_id} ({len(doc.get('markers') or [])} mk, {frame_end}f)"
+        status = f"Loaded {seq_id} ({len(doc.get('markers') or [])} mk, {frame_end}f)"
+        if warnings:
+            status = f"{status} | WARN: {'; '.join(warnings[:2])}"
+        scene.ib_cinema_status = status
         return {"doc": doc, "safety": safety, "frameEnd": frame_end}
     finally:
         _suppress_scrub = False
@@ -1196,7 +1349,7 @@ def get_cinema_camera_pose(scene):
         fwd = (cam_obj.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
         ft = blender_compat.blender_to_three(fwd)
         tgt = [pos[0] + ft[0] * 20.0, pos[1] + ft[1] * 20.0, pos[2] + ft[2] * 20.0]
-    focal = _clamp(float(cam_obj.data.lens), 8.0, 250.0)
+    focal = _clamp(float(cam_obj.data.lens), MIN_FOCAL_MM, MAX_FOCAL_MM)
     roll = _clamp(float(cam_obj.get("ib_cinema_roll_rad", 0.0)), -0.8, 0.8)
     return {
         "pos": [round(v, 3) for v in pos],
@@ -1210,8 +1363,9 @@ def get_cinema_camera_pose(scene):
 def build_scrub_payload(scene, action="scrub", sequence_doc=None):
     """Builds a validated `cinematic.scrub` WebSocket payload."""
     seq_id = str(getattr(scene, "ib_cinema_active_id", "") or getattr(scene, "ib_cinema_seq_id", "s1_boss_reveal"))
-    raw_sec = int(getattr(scene, "ib_cinema_sector", 1) or 1)
-    sector = raw_sec if raw_sec in (1, 2, 3) else 1
+    raw_attr = getattr(scene, "ib_cinema_sector", 1)
+    raw_sec = 1 if raw_attr is None else int(raw_attr)
+    sector = raw_sec if raw_sec in (0, 1, 2, 3) else 1
     fps = 60
     frame = max(0, int(scene.frame_current))
     payload = {
@@ -1246,11 +1400,11 @@ def _on_frame_change(scene, _depsgraph=None):
         return
     if not getattr(scene, "ib_cinema_live_scrub", False):
         return
-    check_camera_safety(scene)
     now = time.monotonic()
     if now - _last_scrub_ts < 0.016:
         return
     _last_scrub_ts = now
+    check_camera_safety(scene)
     with contextlib.suppress(Exception):
         _send_scrub(scene, action="scrub")
 
@@ -1375,7 +1529,16 @@ class IB_OT_CinemaSyncVseAudio(bpy.types.Operator):
         try:
             root = get_repo_root()
             seq_id = scene.ib_cinema_active_id or scene.ib_cinema_seq_id
-            doc = export_cinematics.sample_timeline_to_cinematic_doc(context, seq_id, force_spline=False)
+            fps = int(getattr(scene.render, "fps", 60) or 60)
+            if fps != 60:
+                fps = 60
+            frame_start = int(scene.frame_start)
+            frame_end = int(scene.frame_end)
+            if frame_end <= frame_start:
+                raise ValueError(f"Invalid timeline frame range: [{frame_start}, {frame_end}]")
+            dur = round((frame_end - frame_start) / float(fps), 4)
+            markers = export_cinematics._read_markers_from_scene(scene, fps, frame_start, dur)
+            doc = {"id": seq_id, "durationSec": dur, "markers": markers}
             wav = sync_vse_audio_track(scene, doc, root)
             scene.ib_cinema_status = f"VSE Audio OK ({os.path.basename(wav)})"
             self.report({"INFO"}, scene.ib_cinema_status)
@@ -1431,6 +1594,12 @@ class IB_OT_CinemaSaveJson(bpy.types.Operator):
     bl_label = "Save JSON"
     bl_description = "Save current Timeline as schema v1 JSON in assets/studio/cinematics/"
 
+    convert_to_spline: BoolProperty(
+        name="Convert to Spline",
+        description="Convert SPRING_PROFILE sequence into SPLINE_KEYFRAMES on save",
+        default=False,
+    )
+
     def execute(self, context):
         scene = context.scene
         root = get_repo_root()
@@ -1439,7 +1608,9 @@ class IB_OT_CinemaSaveJson(bpy.types.Operator):
         with contextlib.suppress(FileNotFoundError, ValueError):
             base_doc = export_cinematics.load_cinematic_json(root, seq_id)
         try:
-            doc = export_cinematics.sample_timeline_to_cinematic_doc(context, seq_id, base_doc=base_doc, force_spline=True)
+            doc = export_cinematics.sample_timeline_to_cinematic_doc(
+                context, seq_id, base_doc=base_doc, force_spline=self.convert_to_spline
+            )
             out_path = export_cinematics.write_cinematic_json(root, seq_id, doc)
         except Exception as exc:
             scene.ib_cinema_status = f"Save Error: {exc}"
@@ -1565,8 +1736,10 @@ def register_props():
 
 
 def unregister_props():
-    global _last_scrub_ts
+    global _last_scrub_ts, _suppress_scrub
     _last_scrub_ts = 0.0
+    _suppress_scrub = False
+    _last_safety_state.clear()
     if _on_frame_change in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.remove(_on_frame_change)
     for attr in (

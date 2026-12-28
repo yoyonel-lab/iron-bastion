@@ -61,6 +61,7 @@ function tokensMatch(expected, provided) {
 
 const MAX_OPEN_BLEND_BODY_BYTES = 4096;
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 
 function isLoopbackRemote(req) {
   const addr = String(req?.socket?.remoteAddress || '').trim();
@@ -401,6 +402,9 @@ export function createStudioBridgeServer({
   const liveDir = path.join(cacheDir, 'live');
   fs.mkdirSync(liveDir, { recursive: true });
   const requiredToken = typeof sessionToken === 'string' ? sessionToken.trim() : '';
+  if (!requiredToken && !LOOPBACK_HOSTS.has(String(host).trim().toLowerCase())) {
+    throw new Error(`session_token_required_for_non_loopback_host:${host}`);
+  }
 
   const clients = new Set();
   const spawnedChildren = new Set();
@@ -586,9 +590,6 @@ export function createStudioBridgeServer({
     if (!trusted) return { ok: false, error: 'untrusted_role' };
     const now = Date.now();
     const isPatch = msg.payload?.action === 'patch';
-    const payloadBytes = rawBytes > 0 ? rawBytes : Buffer.byteLength(JSON.stringify(msg.payload ?? null), 'utf8');
-    const maxBytes = isPatch ? CINEMATIC_SCRUB_MAX_BYTES : CINEMATIC_SCRUB_LIGHT_MAX_BYTES;
-    if (payloadBytes > maxBytes) return { ok: false, error: 'cinematic_scrub_too_large' };
     if (isPatch) {
       if (!consumeRateBucket(client, 'cinePatchTimes', 10, now)) {
         return { ok: false, error: 'cinematic_patch_rate_limited' };
@@ -596,6 +597,9 @@ export function createStudioBridgeServer({
     } else if (!consumeRateBucket(client, 'cineScrubTimes', 60, now)) {
       return { ok: false, error: 'cinematic_scrub_rate_limited' };
     }
+    const payloadBytes = rawBytes > 0 ? rawBytes : Buffer.byteLength(JSON.stringify(msg.payload ?? null), 'utf8');
+    const maxBytes = isPatch ? CINEMATIC_SCRUB_MAX_BYTES : CINEMATIC_SCRUB_LIGHT_MAX_BYTES;
+    if (payloadBytes > maxBytes) return { ok: false, error: 'cinematic_scrub_too_large' };
     return validateCinematicScrubPayload(msg.payload);
   };
 
@@ -750,7 +754,7 @@ export function createStudioBridgeServer({
     broadcast(msg, client);
   };
 
-  const handleOpenBlendHttp = (req, res, rawUrl) => {
+  const handleOpenBlendHttp = (req, res) => {
     const origin = req.headers.origin;
     if (origin && !isAllowedWsOrigin(origin)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -785,11 +789,10 @@ export function createStudioBridgeServer({
       res.end(JSON.stringify({ error: 'session_token_required' }));
       return;
     }
-    const parsedQuery = new URL(rawUrl, 'http://127.0.0.1').searchParams;
-    const headerOrQueryToken = String(req.headers['x-studio-token'] || parsedQuery.get('token') || '');
+    const headerToken = String(req.headers['x-studio-token'] || '');
     readBoundedJsonBody(req)
       .then((body) => {
-        const provided = headerOrQueryToken || (typeof body?.token === 'string' ? body.token : '');
+        const provided = headerToken || (typeof body?.token === 'string' ? body.token : '');
         if (!tokensMatch(requiredToken, provided)) {
           res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
           res.end(JSON.stringify({ error: 'unauthorized' }));
@@ -908,7 +911,7 @@ export function createStudioBridgeServer({
       res.end(body);
       return;
     }
-    if (urlPath === '/studio/open-blend') return handleOpenBlendHttp(req, res, rawUrl);
+    if (urlPath === '/studio/open-blend') return handleOpenBlendHttp(req, res);
     if (urlPath === '/state') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(
@@ -1068,7 +1071,6 @@ if (isCliEntry) {
   const host = process.env.STUDIO_BRIDGE_HOST || STUDIO_DEFAULT_HOST;
   const port = Number.parseInt(process.env.STUDIO_BRIDGE_PORT || String(STUDIO_DEFAULT_PORT), 10);
   const sessionToken = process.env.STUDIO_BRIDGE_TOKEN || '';
-  const bridge = createStudioBridgeServer({ host, port, sessionToken });
   const readyFifo = process.env.STUDIO_READY_FIFO || '';
   const notifyReady = (line) => {
     if (!readyFifo) return;
@@ -1078,6 +1080,14 @@ if (isCliEntry) {
       /* reader closed */
     }
   };
+  if (!sessionToken.trim() && process.env.STUDIO_BRIDGE_ALLOW_UNAUTH !== '1') {
+    console.error(
+      '[studio-bridge] Refusing to start without STUDIO_BRIDGE_TOKEN (set STUDIO_BRIDGE_ALLOW_UNAUTH=1 to override on loopback).'
+    );
+    notifyReady('ERR:session_token_required');
+    process.exit(1);
+  }
+  const bridge = createStudioBridgeServer({ host, port, sessionToken });
   bridge
     .start()
     .then((info) => {

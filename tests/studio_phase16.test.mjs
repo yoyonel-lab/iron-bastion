@@ -109,12 +109,20 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
       });
       assert.equal(resNoToken.status, 401);
 
-      const resBadToken = await fetch(`${tokenBase}/studio/open-blend?token=wrong`, {
+      const resBadToken = await fetch(`${tokenBase}/studio/open-blend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'wrong' },
+        body: JSON.stringify({ entityId: 'arwing_mk4' }),
+      });
+      assert.equal(resBadToken.status, 401);
+
+      // Query string ?token=... must be rejected (header or body only)
+      const resQueryToken = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ entityId: 'arwing_mk4' }),
       });
-      assert.equal(resBadToken.status, 401);
+      assert.equal(resQueryToken.status, 401);
 
       // Oversized body > 4096 B -> 413
       const resTooLarge = await fetch(`${tokenBase}/studio/open-blend`, {
@@ -125,24 +133,24 @@ test('studio_bridge HTTP endpoints (OPTIONS CORS, GET 405, token auth, open-blen
       assert.equal(resTooLarge.status, 413);
 
       // Path traversal / unknown entityId -> 400
-      const resTraversal = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
+      const resTraversal = await fetch(`${tokenBase}/studio/open-blend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'secret123' },
         body: JSON.stringify({ entityId: '../../etc/passwd' }),
       });
       assert.equal(resTraversal.status, 400);
 
-      const resUnknown = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
+      const resUnknown = await fetch(`${tokenBase}/studio/open-blend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'secret123' },
         body: JSON.stringify({ entityId: 'unknown_ship' }),
       });
       assert.equal(resUnknown.status, 400);
 
       // Valid entity with NO Blender WS peer -> 200 mode: 'spawn'
-      const resSpawn = await fetch(`${tokenBase}/studio/open-blend?token=secret123`, {
+      const resSpawn = await fetch(`${tokenBase}/studio/open-blend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Studio-Token': 'secret123' },
         body: JSON.stringify({ entityId: 'xfoil', force: true }),
       });
       assert.equal(resSpawn.status, 200);

@@ -41,7 +41,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 mkfifo -m 0600 "${READY_FIFO}"
-STUDIO_BRIDGE_PORT=0 STUDIO_READY_FIFO="${READY_FIFO}" node "${ROOT_DIR}/scripts/studio_bridge.mjs" >/dev/null 2>"${BRIDGE_LOG}" &
+STUDIO_TOKEN="$(node -e "console.log(require('crypto').randomBytes(16).toString('hex'))")"
+STUDIO_BRIDGE_PORT=0 STUDIO_BRIDGE_TOKEN="${STUDIO_TOKEN}" STUDIO_READY_FIFO="${READY_FIFO}" node "${ROOT_DIR}/scripts/studio_bridge.mjs" >/dev/null 2>"${BRIDGE_LOG}" &
 BRIDGE_PID=$!
 
 READY_MSG="$(timeout 12 head -n 1 "${READY_FIFO}")" || {
@@ -63,7 +64,7 @@ if [[ ! "${BRIDGE_PORT}" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
-IB_TEST_BRIDGE_PORT="${BRIDGE_PORT}" "${RUN_BLENDER}" \
+IB_TEST_BRIDGE_PORT="${BRIDGE_PORT}" STUDIO_BRIDGE_TOKEN="${STUDIO_TOKEN}" "${RUN_BLENDER}" \
   --factory-startup --background --python-exit-code 1 \
   --python "${ROOT_DIR}/tests/blender/test_addon_suite.py"
 

@@ -15,29 +15,44 @@ const CINE_DIR = path.join(ROOT, 'assets/studio/cinematics');
 const OUT_PATH = path.join(ROOT, 'src/core/cinematicsBuiltin.js');
 
 /**
- * Resolves a regular non-symlink file strictly confined within `baseDir`.
+ * Opens and reads a regular non-symlink file strictly confined within `baseDir` via a single fd (`O_NOFOLLOW`).
  * @param {string} baseDir Base directory path.
  * @param {string} relFile Relative filename inside `baseDir`.
  * @returns {string}
  */
-function resolveConfinedFile(baseDir, relFile) {
+function readConfinedFileUtf8(baseDir, relFile) {
   const realBase = fs.realpathSync(baseDir);
   const full = path.join(realBase, relFile);
-  let st;
-  try {
-    st = fs.lstatSync(full);
-  } catch {
-    throw new Error(`Missing cinematic file: ${full}`);
-  }
-  if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error(`Rejected symlink or non-regular cinematic file: ${full}`);
-  }
-  const realFull = fs.realpathSync(full);
-  if (!realFull.startsWith(realBase + path.sep)) {
+  if (!full.startsWith(realBase + path.sep)) {
     throw new Error(`Confined cinematic path escape rejected: ${relFile}`);
   }
-  return realFull;
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  let fd;
+  try {
+    fd = fs.openSync(full, flags);
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new Error(`Rejected symlink or non-regular cinematic file: ${full}`, { cause: err });
+    }
+    throw new Error(`Missing cinematic file: ${full}`, { cause: err });
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      throw new Error(`Rejected symlink or non-regular cinematic file: ${full}`);
+    }
+    const realFull = fs.realpathSync(full);
+    if (!realFull.startsWith(realBase + path.sep)) {
+      throw new Error(`Confined cinematic path escape rejected: ${relFile}`);
+    }
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
+
+const canonicalSha256 = (text) =>
+  crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex').slice(0, 16);
 
 /**
  * Resolves a non-symlink directory path.
@@ -63,8 +78,7 @@ function resolveConfinedDir(dirPath) {
  */
 export function loadAndValidateStudioCinematics(cineDir = CINE_DIR) {
   const realCineDir = resolveConfinedDir(cineDir);
-  const indexPath = resolveConfinedFile(realCineDir, 'index.json');
-  const rawIndex = fs.readFileSync(indexPath, 'utf8');
+  const rawIndex = readConfinedFileUtf8(realCineDir, 'index.json');
   const idxRes = validateCinematicIndex(JSON.parse(rawIndex));
   if (!idxRes.ok) throw new Error(`Invalid cinematics index.json: ${idxRes.errors.join('; ')}`);
 
@@ -74,17 +88,16 @@ export function loadAndValidateStudioCinematics(cineDir = CINE_DIR) {
   const defaultMap = {};
   /** @type {Record<string, string>} */
   const hashes = {
-    index: crypto.createHash('sha256').update(rawIndex).digest('hex').slice(0, 16),
+    index: canonicalSha256(rawIndex),
   };
 
   for (const entry of idxRes.value.sequences) {
-    const filePath = resolveConfinedFile(realCineDir, entry.file);
-    const rawSeq = fs.readFileSync(filePath, 'utf8');
+    const rawSeq = readConfinedFileUtf8(realCineDir, entry.file);
     const seqRes = validateCinematicDefinition(JSON.parse(rawSeq));
     if (!seqRes.ok) throw new Error(`Invalid ${entry.file}: ${seqRes.errors.join('; ')}`);
     const seq = seqRes.value;
     if (seq.id !== entry.id) throw new Error(`ID mismatch in ${entry.file}: expected ${entry.id}, got ${seq.id}`);
-    hashes[seq.id] = crypto.createHash('sha256').update(rawSeq).digest('hex').slice(0, 16);
+    hashes[seq.id] = canonicalSha256(rawSeq);
     sequences[seq.id] = compactSequence(seq);
     if (entry.isDefault) {
       defaultMap[`${seq.fsmState}:${seq.sector}`] = seq.id;
@@ -93,7 +106,21 @@ export function loadAndValidateStudioCinematics(cineDir = CINE_DIR) {
   return { index: idxRes.value, sequences, defaultMap, hashes };
 }
 
-function compactSequence(seq) {
+const FORBIDDEN_JS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeMarkerPayload(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  /** @type {Record<string, string | number | boolean>} */
+  const clean = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (FORBIDDEN_JS_KEYS.has(k)) continue;
+    if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') clean[k] = v;
+  }
+  return clean;
+}
+
+export function compactSequence(seq) {
+  /** @type {Record<string, any>} */
   const out = {
     id: seq.id,
     sector: seq.sector,
@@ -103,9 +130,29 @@ function compactSequence(seq) {
     coordSpace: seq.coordSpace,
   };
   if (seq.mode === 'SPLINE_KEYFRAMES') {
-    out.safetyBounds = seq.safetyBounds;
-    out.keyframes = seq.keyframes;
-    if (seq.markers && seq.markers.length) out.markers = seq.markers;
+    const sb = seq.safetyBounds;
+    out.safetyBounds = {
+      minFloorClearance: sb.minFloorClearance,
+      minShipClearance: sb.minShipClearance,
+      enforceFloor: sb.enforceFloor,
+      enforceShip: sb.enforceShip,
+    };
+    out.keyframes = seq.keyframes.map((k) => ({
+      t: k.t,
+      pos: [k.pos[0], k.pos[1], k.pos[2]],
+      look: [k.look[0], k.look[1], k.look[2]],
+      focalMm: k.focalMm,
+      rollRad: k.rollRad,
+      interp: k.interp,
+    }));
+    if (seq.markers && seq.markers.length) {
+      out.markers = seq.markers.map((m) => {
+        const clean = { t: m.t, event: m.event };
+        const p = sanitizeMarkerPayload(m.payload);
+        if (p !== undefined) clean.payload = p;
+        return clean;
+      });
+    }
   }
   return out;
 }
@@ -117,8 +164,8 @@ function formatJsString(str) {
   return `'${str.replaceAll('\\', '\\\\').replaceAll("'", "\\'").replaceAll('\n', '\\n').replaceAll('\r', '\\r')}'`;
 }
 
-function formatJsKey(key) {
-  return IDENT_RE.test(key) ? key : formatJsString(key);
+export function formatJsKey(key) {
+  return !FORBIDDEN_JS_KEYS.has(key) && IDENT_RE.test(key) ? key : formatJsString(key);
 }
 
 function formatJsInline(val) {
@@ -191,7 +238,18 @@ export function compileStudioCinematics({ cineDir = CINE_DIR, outPath = OUT_PATH
     }
     return { ok: true, checked: true, count, hashes: data.hashes };
   }
-  fs.writeFileSync(outPath, src, 'utf8');
+  const tmpPath = `${outPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, src, 'utf8');
+    fs.renameSync(tmpPath, outPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
   return { ok: true, checked: false, count, hashes: data.hashes };
 }
 

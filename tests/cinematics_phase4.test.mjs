@@ -25,9 +25,18 @@ import {
   resolveCinematicSequence,
   setCinematicOverride,
 } from '../src/core/cinematicPlayer.js';
-import { compileStudioCinematics } from '../scripts/compile_studio_cinematics.mjs';
-import { GAME_STATE, createFsmState, getStateCinematicMeta } from '../src/core/gameFsm.js';
-import { computeDesiredCameraPose, createCameraTargetOut } from '../src/core/cameraSpecs.js';
+import { compileStudioCinematics, compactSequence, formatJsKey } from '../scripts/compile_studio_cinematics.mjs';
+import { FSM_DURATIONS, GAME_STATE, createFsmState, getStateCinematicMeta } from '../src/core/gameFsm.js';
+import {
+  BOSS_APPROACH_CAMERA_SPEC,
+  CHASE_CAMERA_SPEC,
+  DEATH_CAMERA_SPEC,
+  GAME_OVER_CAMERA_SPEC,
+  VICTORY_CAMERA_SPEC,
+  computeDesiredCameraPose,
+  createCameraTargetOut,
+  getBossRevealProfile,
+} from '../src/core/cameraSpecs.js';
 import { createCameraDirector } from '../src/gameplay/cameraDirector.js';
 import { createTransitionDirector } from '../src/gameplay/transitionDirector.js';
 import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
@@ -780,10 +789,18 @@ test('cinematicSchema rejects invalid roots, keyframes, markers, actors, audio, 
 
   // Keyframes edge cases
   assert.equal(validateCinematicDefinition(makeValidSplineSeq({ keyframes: [{}] })).ok, false);
+  assert.equal(
+    validateCinematicDefinition(
+      makeValidSplineSeq({
+        keyframes: [JSON.parse('{"__proto__":{}}'), makeValidSplineSeq().keyframes[1]],
+      })
+    ).ok,
+    false
+  );
   const badKfRes = validateCinematicDefinition(
     makeValidSplineSeq({
       keyframes: [
-        JSON.parse('{"__proto__":{}}'),
+        makeValidSplineSeq().keyframes[0],
         { t: Number.NaN, pos: [1, 2], look: [9999, 0, 0], focalMm: 99, rollRad: 2.5, interp: 'BEZIER' },
       ],
     })
@@ -948,7 +965,9 @@ test('cinematicPlayer handles empty/boundary/fallback cases across overrides, or
   assert.equal(out.minFloorClearance, 2.2);
   assert.equal(out.minShipClearance, 7.5);
   assert.equal(evaluateCinematicPose(edgeSeq, 5.0, { shipPos: { x: 1, y: 2, z: 3 } }, out), true);
-  assert.equal(evaluateCinematicPose(edgeSeq, Number.NaN, { shipPos: null }, out), true);
+  assert.equal(evaluateCinematicPose(edgeSeq, Number.NaN, { shipPos: null }, out), false);
+  assert.equal(evaluateCinematicPose(edgeSeq, Number.POSITIVE_INFINITY, { shipPos: null }, out), false);
+  assert.equal(evaluateCinematicPose(edgeSeq, Number.NEGATIVE_INFINITY, { shipPos: null }, out), false);
 
   // RELATIVE_BOSS fallback variants (root.position.z, missing z, null boss)
   const bossEdge = { ...edgeSeq, coordSpace: 'RELATIVE_BOSS' };
@@ -1326,5 +1345,290 @@ test('studioLiveBridge covers scrub guards, pose spaces, FSM states, async clock
     bridge5.dispose();
   } finally {
     console.warn = warnOrig;
+  }
+});
+
+test('all 13 SPRING_PROFILE JSONs stay strictly in parity with cameraSpecs.js and FSM_DURATIONS (M2)', () => {
+  const cineDir = path.join(REPO_ROOT, 'assets/studio/cinematics');
+  const idx = JSON.parse(fs.readFileSync(path.join(cineDir, 'index.json'), 'utf8'));
+  const springEntries = idx.sequences.filter((e) => e.mode === 'SPRING_PROFILE');
+  assert.equal(springEntries.length, 13);
+  const presetSpecs = {
+    CHASE_CAMERA_SPEC,
+    BOSS_APPROACH_CAMERA_SPEC,
+    DEATH_CAMERA_SPEC,
+    GAME_OVER_CAMERA_SPEC,
+    VICTORY_CAMERA_SPEC,
+  };
+  for (const entry of springEntries) {
+    const seq = JSON.parse(fs.readFileSync(path.join(cineDir, entry.file), 'utf8'));
+    if (FSM_DURATIONS[seq.fsmState] !== undefined) {
+      assert.equal(seq.durationSec, FSM_DURATIONS[seq.fsmState], `${entry.file} durationSec mismatch`);
+    }
+    const sp = seq.springProfile;
+    const refSpec =
+      seq.fsmState === GAME_STATE.BOSS_REVEAL ? getBossRevealProfile(seq.sector) : presetSpecs[sp.preset];
+    assert.ok(refSpec, `missing reference spec for ${entry.file}`);
+    for (const [k, v] of Object.entries(sp)) {
+      if (k === 'preset') continue;
+      const expected =
+        entry.id === 'stage_warp' && k === 'focalCruise' ? CHASE_CAMERA_SPEC.focalBoost : refSpec[k];
+      assert.equal(v, expected, `${entry.file} springProfile.${k} drifted: ${v} !== ${expected}`);
+    }
+  }
+});
+
+test('deep forbidden-key guard, compactSequence allowlisting, and formatJsKey quoting (M3)', () => {
+  const nestedProto = makeValidSplineSeq();
+  nestedProto.markers = [
+    { t: 0.1, event: 'COMMS_PUSH', payload: JSON.parse('{"speaker":"FOX","nested":{"__proto__":{}}}') },
+  ];
+  assert.equal(validateCinematicDefinition(nestedProto).ok, false);
+
+  const deepCtor = makeValidSplineSeq();
+  deepCtor.keyframes[0] = {
+    ...deepCtor.keyframes[0],
+    ...JSON.parse('{"constructor":{"prototype":{"polluted":true}}}'),
+  };
+  assert.equal(validateCinematicDefinition(deepCtor).ok, false);
+
+  const rawWithExtras = makeValidSplineSeq();
+  rawWithExtras.extraRoot = 'drop';
+  rawWithExtras.safetyBounds.extraBound = 999;
+  rawWithExtras.keyframes[0].extraKf = 'drop';
+  rawWithExtras.markers[0].extraMarker = 'drop';
+  rawWithExtras.markers[0].payload.nestedObj = { bad: true };
+  const compact = compactSequence(rawWithExtras);
+  assert.equal('extraRoot' in compact, false);
+  assert.equal('extraBound' in compact.safetyBounds, false);
+  assert.equal('extraKf' in compact.keyframes[0], false);
+  assert.equal('extraMarker' in compact.markers[0], false);
+  assert.equal('nestedObj' in compact.markers[0].payload, false);
+
+  assert.equal(formatJsKey('__proto__'), "'__proto__'");
+  assert.equal(formatJsKey('constructor'), "'constructor'");
+  assert.equal(formatJsKey('prototype'), "'prototype'");
+  assert.equal(formatJsKey('normalKey'), 'normalKey');
+});
+
+test('studio_bridge fails closed on non-loopback host without sessionToken (M8)', () => {
+  assert.throws(
+    () => createStudioBridgeServer({ host: '0.0.0.0', port: 0 }),
+    /session_token_required_for_non_loopback_host/
+  );
+});
+
+test('studio_bridge enforces cinematic patch (10/s) and scrub (60/s) rate limits including oversize floods (M9)', async () => {
+  const srv = createStudioBridgeServer({ host: '127.0.0.1', port: 0, sessionToken: 'tok-rl' });
+  const info = await srv.start();
+  const wsUrl = `ws://127.0.0.1:${info.port}`;
+  const openBlender = async () => {
+    const ws = new WebSocket(wsUrl);
+    const msgs = [];
+    const waiters = new Set();
+    await new Promise((res, rej) => {
+      ws.onopen = res;
+      ws.onerror = rej;
+    });
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      msgs.push(m);
+      for (const fn of waiters) fn(m);
+    };
+    const wait = (pred, label) => {
+      const hit = msgs.find(pred);
+      if (hit) return Promise.resolve(hit);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiters.delete(onMsg);
+          reject(new Error(`timeout ${label}`));
+        }, 2000);
+        const onMsg = (m) => {
+          if (!pred(m)) return;
+          clearTimeout(timer);
+          waiters.delete(onMsg);
+          resolve(m);
+        };
+        waiters.add(onMsg);
+      });
+    };
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: STUDIO_MSG_TYPE.HELLO,
+        role: STUDIO_ROLE.BLENDER,
+        ts: Date.now(),
+        payload: { token: 'tok-rl' },
+      })
+    );
+    await wait((m) => m.type === STUDIO_MSG_TYPE.ACK, 'hello ack');
+    return { ws, msgs, wait };
+  };
+  try {
+    // 1. 10 patches + oversize consume bucket -> 11th returns cinematic_patch_rate_limited
+    const p1 = await openBlender();
+    const seq = makeValidSplineSeq();
+    p1.ws.send(
+      JSON.stringify({
+        v: 1,
+        type: STUDIO_MSG_TYPE.CINEMATIC_SCRUB,
+        role: STUDIO_ROLE.BLENDER,
+        ts: Date.now(),
+        id: 'patch-oversize',
+        payload: { action: 'patch', pad: 'z'.repeat(CINEMATIC_SCRUB_MAX_BYTES + 256), sequence: seq },
+      })
+    );
+    await p1.wait((m) => m.id === 'patch-oversize' && m.payload?.reason === 'cinematic_scrub_too_large', 'big');
+    for (let i = 0; i < 9; i++) {
+      p1.ws.send(
+        JSON.stringify({
+          v: 1,
+          type: STUDIO_MSG_TYPE.CINEMATIC_SCRUB,
+          role: STUDIO_ROLE.BLENDER,
+          ts: Date.now(),
+          id: `patch-${i}`,
+          payload: { action: 'patch', sequence: seq },
+        })
+      );
+    }
+    p1.ws.send(
+      JSON.stringify({
+        v: 1,
+        type: STUDIO_MSG_TYPE.CINEMATIC_SCRUB,
+        role: STUDIO_ROLE.BLENDER,
+        ts: Date.now(),
+        id: 'patch-11th',
+        payload: { action: 'patch', sequence: seq },
+      })
+    );
+    const rlPatch = await p1.wait(
+      (m) => m.type === STUDIO_MSG_TYPE.ERROR && m.payload?.reason === 'cinematic_patch_rate_limited',
+      'patch rate limit'
+    );
+    assert.equal(rlPatch.payload.reason, 'cinematic_patch_rate_limited');
+    p1.ws.close();
+
+    // 2. 60 light scrubs (including oversize) -> 61st returns cinematic_scrub_rate_limited
+    const p2 = await openBlender();
+    p2.ws.send(
+      JSON.stringify({
+        v: 1,
+        type: STUDIO_MSG_TYPE.CINEMATIC_SCRUB,
+        role: STUDIO_ROLE.BLENDER,
+        ts: Date.now(),
+        id: 'scrub-oversize',
+        payload: { action: 'scrub', sector: 1, t: 0.2, pad: 's'.repeat(CINEMATIC_SCRUB_LIGHT_MAX_BYTES + 128) },
+      })
+    );
+    await p2.wait((m) => m.id === 'scrub-oversize' && m.payload?.reason === 'cinematic_scrub_too_large', 'big');
+    for (let i = 0; i < 60; i++) {
+      p2.ws.send(
+        JSON.stringify({
+          v: 1,
+          type: STUDIO_MSG_TYPE.CINEMATIC_SCRUB,
+          role: STUDIO_ROLE.BLENDER,
+          ts: Date.now(),
+          id: `scrub-${i}`,
+          payload: { action: 'scrub', sector: 1, t: 0.2 },
+        })
+      );
+    }
+    const rlScrub = await p2.wait(
+      (m) => m.type === STUDIO_MSG_TYPE.ERROR && m.payload?.reason === 'cinematic_scrub_rate_limited',
+      'scrub rate limit'
+    );
+    assert.equal(rlScrub.payload.reason, 'cinematic_scrub_rate_limited');
+    p2.ws.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('transitionDirector rollback, rewind one-shot dedupe, spline boundary continuity, and resolve memoization (M11, m2)', () => {
+  // Memoization returns same resolved sequence across repeated hot-loop calls
+  clearAllCinematicOverrides();
+  const s1a = resolveCinematicSequence(GAME_STATE.BOSS_REVEAL, 1);
+  const s1b = resolveCinematicSequence(GAME_STATE.BOSS_REVEAL, 1);
+  assert.equal(s1a?.id, 's1_boss_reveal');
+  assert.equal(s1a, s1b);
+  assert.equal(resolveCinematicSequence(GAME_STATE.BOSS_REVEAL, 99)?.id, 's3_boss_reveal');
+
+  // Spline boundary continuity at t=0 and t=durationSec (rollRad, focalMm)
+  const seq = makeValidSplineSeq({
+    id: 'test_rewind_and_continuity',
+    markers: [
+      { t: 0.1, event: 'COMMS_PUSH', payload: { speaker: 'FOX', text: 'Once!' } },
+      { t: 0.2, event: 'EXPOSURE_PULSE', payload: { value: 0.35 } },
+      { t: 0.3, event: 'AUDIO_STINGER', payload: { name: 'hit' } },
+      { t: 0.5, event: 'FOG_NEAR', payload: { value: 44 } },
+    ],
+  });
+  const evalOut = createCinematicEvalOut();
+  assert.equal(evaluateCinematicPose(seq, 0, {}, evalOut), true);
+  assert.equal(evalOut.focal, 24);
+  assert.equal(evalOut.rollRadOverride, 0);
+  assert.equal(evaluateCinematicPose(seq, seq.durationSec, {}, evalOut), true);
+  assert.equal(evalOut.focal, 20);
+  assert.equal(evalOut.rollRadOverride, -0.2);
+
+  // Rewind dedupe for one-shot events + visual override reset/re-apply + FSM interruption rollback
+  setCinematicOverride(seq, true);
+  try {
+    const state = { level: 1, timeScale: 1.0, plateauY: 0, worldSpeed: 40, bossRevealT: 0 };
+    const outbox = createOutbox(64);
+    const fsmState = createFsmState(GAME_STATE.BOSS_REVEAL);
+    const fsm = { getState: () => fsmState.current, getStateTime: () => fsmState.stateTime, dispatch: () => {} };
+    const kin = {
+      shipPos: new THREE.Vector3(),
+      shipVel: new THREE.Vector3(),
+      pitch: 0,
+      yaw: 0,
+      bank: 0,
+      rollAngle: 0,
+      currAttitudeQuat: new THREE.Quaternion(),
+      currRollQuat: new THREE.Quaternion(),
+    };
+    const dir = createTransitionDirector({ state, kin, fsm, outbox });
+    const collect = () => {
+      const evs = [];
+      outbox.drain((s) => evs.push({ type: s.type, a: s.a }));
+      return evs;
+    };
+
+    dir.onEnterState(GAME_STATE.BOSS_REVEAL);
+    fsmState.stateTime = 0.6;
+    dir.update(1 / 60);
+    const first = collect();
+    assert.equal(first.filter((e) => e.type === SIM_EVENT.COMMS_PUSH).length, 1);
+    assert.equal(first.filter((e) => e.type === SIM_EVENT.AUDIO_STINGER).length, 1);
+    assert.equal(first.filter((e) => e.type === SIM_EVENT.FOG_NEAR).at(-1)?.a, 44);
+
+    // Rewind to t=0.25: visual markers <= 0.25 (EXPOSURE_PULSE 0.35) re-apply, FOG_NEAR resets to 95, one-shots do NOT fire
+    fsmState.stateTime = 0.25;
+    dir.update(1 / 60);
+    const rewound = collect();
+    assert.equal(rewound.filter((e) => e.type === SIM_EVENT.COMMS_PUSH).length, 0);
+    assert.equal(rewound.filter((e) => e.type === SIM_EVENT.AUDIO_STINGER).length, 0);
+    assert.equal(rewound.filter((e) => e.type === SIM_EVENT.FOG_NEAR).at(-1)?.a, 95);
+    assert.equal(rewound.filter((e) => e.type === SIM_EVENT.EXPOSURE_PULSE).at(-1)?.a, 0.35);
+
+    // Scrub forward again to t=0.6: one-shots must NOT double-fire, FOG_NEAR=44 re-applies
+    fsmState.stateTime = 0.6;
+    dir.update(1 / 60);
+    const replay = collect();
+    assert.equal(replay.filter((e) => e.type === SIM_EVENT.COMMS_PUSH).length, 0);
+    assert.equal(replay.filter((e) => e.type === SIM_EVENT.AUDIO_STINGER).length, 0);
+    assert.equal(replay.filter((e) => e.type === SIM_EVENT.FOG_NEAR).at(-1)?.a, 44);
+
+    // FSM interruption rollback cleanly resets visuals for DYING_DIVE, STAGE_WARP, and RESTART (TITLE)
+    for (const target of [GAME_STATE.DYING_DIVE, GAME_STATE.STAGE_WARP, GAME_STATE.TITLE]) {
+      dir.onExitState(GAME_STATE.BOSS_REVEAL, target);
+      const after = collect();
+      assert.equal(after.filter((e) => e.type === SIM_EVENT.FOG_NEAR).at(-1)?.a, 95);
+      assert.equal(after.filter((e) => e.type === SIM_EVENT.EXPOSURE_PULSE).at(-1)?.a, 0);
+      assert.equal(state.timeScale, 1);
+    }
+  } finally {
+    clearCinematicOverride('test_rewind_and_continuity');
   }
 });

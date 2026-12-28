@@ -295,26 +295,59 @@ def _sample_actor_tracks(scene, context, frames, frame_start, fps, floor_z=0.0):
     return tracks
 
 
-def sample_timeline_to_cinematic_doc(context, seq_id, base_doc=None, force_spline=True):
-    """Samples `IB_Cinema_Cam` / `IB_Cinema_Target` / actors / markers into a schema v1 dict."""
+def _build_sample_frames(frame_start, frame_end, fps, duration_sec, base, mode):
+    """Builds sampled frame list combining uniform coverage with base spline keyframe timestamps."""
+    target_max = min(MAX_KEYFRAMES, 96)
+    frames = set(_sample_frames(frame_start, frame_end, target_max))
+    base_kfs = base.get("keyframes") if mode == "SPLINE_KEYFRAMES" else None
+    base_dur = _parse_float(base.get("durationSec"), duration_sec)
+    dur_close = base_dur > 0.0 and 0.5 <= (duration_sec / base_dur) <= 2.0
+    if isinstance(base_kfs, list) and dur_close:
+        for kf in base_kfs:
+            if isinstance(kf, dict) and _is_finite(kf.get("t")):
+                f = round(frame_start + _clamp(kf["t"], 0.0, duration_sec) * float(fps))
+                frames.add(max(frame_start, min(frame_end, f)))
+    sorted_frames = sorted(frames)
+    if len(sorted_frames) > MAX_KEYFRAMES:
+        step = (len(sorted_frames) - 1) / float(MAX_KEYFRAMES - 1)
+        sorted_frames = sorted({sorted_frames[round(i * step)] for i in range(MAX_KEYFRAMES)})
+        sorted_frames[0] = frame_start
+        sorted_frames[-1] = frame_end
+    return sorted_frames
+
+
+def _apply_coord_space(cam_pos, look_pos, coord_space, floor_z):
+    """Transforms Three.js world camera/look positions into the requested `coord_space`."""
     import bpy
 
-    if not isinstance(seq_id, str) or not SEQ_ID_RE.match(seq_id):
-        raise ValueError(f"Invalid cinematic sequence id: {seq_id!r}")
-    scene = context.scene
-    fps = int(getattr(scene.render, "fps", 60) or 60)
-    if fps != 60:
-        fps = 60
-    frame_start = int(scene.frame_start)
-    frame_end = int(scene.frame_end)
-    if frame_end <= frame_start:
-        raise ValueError(f"Invalid timeline frame range: [{frame_start}, {frame_end}]")
-    duration_sec = round((frame_end - frame_start) / float(fps), 4)
+    if coord_space == "RELATIVE_BOSS":
+        boss_obj = bpy.data.objects.get("IB_Actor_Boss")
+        bz = (
+            blender_compat.blender_to_three(boss_obj.matrix_world.translation)[2]
+            if boss_obj is not None
+            else 0.0
+        )
+        return (cam_pos[0], cam_pos[1] - floor_z, cam_pos[2] - bz), (
+            look_pos[0],
+            look_pos[1] - floor_z,
+            look_pos[2] - bz,
+        )
+    if coord_space == "RELATIVE_SHIP":
+        ship_obj = bpy.data.objects.get("IB_Actor_Arwing")
+        if ship_obj is not None:
+            spos = blender_compat.blender_to_three(ship_obj.matrix_world.translation)
+            return (cam_pos[0] - spos[0], cam_pos[1] - spos[1], cam_pos[2] - spos[2]), (
+                look_pos[0] - spos[0],
+                look_pos[1] - spos[1],
+                look_pos[2] - spos[2],
+            )
+    return cam_pos, look_pos
 
-    base = base_doc if isinstance(base_doc, dict) else {}
+
+def _resolve_doc_metadata(scene, base, duration_sec, force_spline):
+    """Resolves validated `fsm_state`, `sector`, `coord_space`, and `mode` from `base` and `scene`."""
     fsm_state = str(base.get("fsmState") or getattr(scene, "ib_cinema_fsm_state", "BOSS_REVEAL"))
     _validate_dwell(fsm_state, duration_sec)
-
     sector = int(base.get("sector", getattr(scene, "ib_cinema_sector", 1)))
     if not (0 <= sector <= 3):
         sector = 1
@@ -324,6 +357,25 @@ def sample_timeline_to_cinematic_doc(context, seq_id, base_doc=None, force_splin
     mode = "SPLINE_KEYFRAMES" if force_spline else str(base.get("mode", "SPLINE_KEYFRAMES"))
     if mode not in VALID_MODES:
         mode = "SPLINE_KEYFRAMES"
+    return fsm_state, sector, coord_space, mode
+
+
+def sample_timeline_to_cinematic_doc(context, seq_id, base_doc=None, force_spline=True):
+    """Samples `IB_Cinema_Cam` / `IB_Cinema_Target` / actors / markers into a schema v1 dict."""
+    import bpy
+
+    if not isinstance(seq_id, str) or not SEQ_ID_RE.match(seq_id):
+        raise ValueError(f"Invalid cinematic sequence id: {seq_id!r}")
+    scene = context.scene
+    fps = 60
+    frame_start = int(scene.frame_start)
+    frame_end = int(scene.frame_end)
+    if frame_end <= frame_start:
+        raise ValueError(f"Invalid timeline frame range: [{frame_start}, {frame_end}]")
+    duration_sec = round((frame_end - frame_start) / float(fps), 4)
+
+    base = base_doc if isinstance(base_doc, dict) else {}
+    fsm_state, sector, coord_space, mode = _resolve_doc_metadata(scene, base, duration_sec, force_spline)
 
     cam_obj = bpy.data.objects.get("IB_Cinema_Cam") or scene.camera
     tgt_obj = bpy.data.objects.get("IB_Cinema_Target")
@@ -334,7 +386,7 @@ def sample_timeline_to_cinematic_doc(context, seq_id, base_doc=None, force_splin
 
     floor_z = biome_preview_stage.get_biome_floor_z(SECTOR_TO_BIOME.get(sector, "ocean"))
     saved_frame = scene.frame_current
-    frames = _sample_frames(frame_start, frame_end, min(48, MAX_KEYFRAMES))
+    frames = _build_sample_frames(frame_start, frame_end, fps, duration_sec, base, mode)
     keyframes = []
     markers = _read_markers_from_scene(scene, fps, frame_start, duration_sec)
     try:
@@ -349,21 +401,7 @@ def sample_timeline_to_cinematic_doc(context, seq_id, base_doc=None, force_splin
             else:
                 pose = blender_compat.get_active_camera_pose(context)
                 look_pos = tuple(pose["target"])
-            if coord_space == "RELATIVE_BOSS":
-                boss_obj = bpy.data.objects.get("IB_Actor_Boss")
-                bz = (
-                    blender_compat.blender_to_three(boss_obj.matrix_world.translation)[2]
-                    if boss_obj is not None
-                    else 0.0
-                )
-                cam_pos = (cam_pos[0], cam_pos[1] - floor_z, cam_pos[2] - bz)
-                look_pos = (look_pos[0], look_pos[1] - floor_z, look_pos[2] - bz)
-            elif coord_space == "RELATIVE_SHIP":
-                ship_obj = bpy.data.objects.get("IB_Actor_Arwing")
-                if ship_obj is not None:
-                    spos = blender_compat.blender_to_three(ship_obj.matrix_world.translation)
-                    cam_pos = (cam_pos[0] - spos[0], cam_pos[1] - spos[1], cam_pos[2] - spos[2])
-                    look_pos = (look_pos[0] - spos[0], look_pos[1] - spos[1], look_pos[2] - spos[2])
+            cam_pos, look_pos = _apply_coord_space(cam_pos, look_pos, coord_space, floor_z)
             focal_mm = round(_clamp(float(cam_obj.data.lens), 14.0, 48.0), 3)
             raw_roll = cam_obj.get("ib_cinema_roll_rad", 0.0)
             roll_rad = round(_clamp(float(raw_roll) if _is_finite(raw_roll) else 0.0, -0.8, 0.8), 4)
@@ -468,17 +506,28 @@ def write_cinematic_json(repo_root, seq_id, doc):
         idx_doc = load_cinematic_index(repo_root)
         seqs = list(idx_doc.get("sequences") or [])
         existing = next((s for s in seqs if s.get("id") == seq_id), None)
+        new_sector = int(doc.get("sector", 0))
+        new_mode = str(doc.get("mode", "SPLINE_KEYFRAMES"))
         if existing is None:
             seqs.append(
                 {
                     "id": seq_id,
                     "file": f"{seq_id}.json",
-                    "sector": int(doc.get("sector", 0)),
+                    "sector": new_sector,
                     "fsmState": fsm_state,
-                    "mode": str(doc.get("mode", "SPLINE_KEYFRAMES")),
+                    "mode": new_mode,
                     "isDefault": False,
                 }
             )
             idx_doc["sequences"] = seqs
             _atomic_write_json(idx_path, idx_doc)
+        else:
+            updated = False
+            for key, val in (("sector", new_sector), ("fsmState", fsm_state), ("mode", new_mode)):
+                if existing.get(key) != val:
+                    existing[key] = val
+                    updated = True
+            if updated:
+                idx_doc["sequences"] = seqs
+                _atomic_write_json(idx_path, idx_doc)
     return target

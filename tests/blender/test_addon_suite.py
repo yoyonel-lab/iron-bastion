@@ -1491,15 +1491,15 @@ class TestAddonSuite(unittest.TestCase):
                 bpy.context, "s2_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
             )
             goliath_beam = bpy.data.objects.get("canyon_goliath_m42")
-            if goliath_beam is not None:
-                self.assertTrue(goliath_beam.hide_viewport)
+            self.assertIsNotNone(goliath_beam)
+            self.assertTrue(goliath_beam.hide_viewport)
 
             ops_cinematics.load_cinematic_sequence(
                 bpy.context, "s3_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
             )
             boa_beam = bpy.data.objects.get("mecha_boa_m51")
-            if boa_beam is not None:
-                self.assertTrue(boa_beam.hide_viewport)
+            self.assertIsNotNone(boa_beam)
+            self.assertTrue(boa_beam.hide_viewport)
 
             saved_end = scene.frame_end
             try:
@@ -1533,6 +1533,81 @@ class TestAddonSuite(unittest.TestCase):
             self.assertIn("pose", scrub_msgs[0]["payload"])
             self.assertEqual(scrub_msgs[0]["payload"]["fps"], 60)
             self.assertTrue(any(m["payload"].get("action") == "patch" for m in scrub_msgs))
+
+            # 7. Review fixes: N1 sector==0, N2 focal clamp 14..48, QW4 fast VSE sync, m9 zero .001 leaks,
+            #    M4 SaveJson preserves SPRING_PROFILE & updates index.json, m13 spline keyframe t parity
+            import shutil
+            import tempfile
+            from pathlib import Path
+
+            saved_sec0 = scene.ib_cinema_sector
+            saved_lens = cam.data.lens
+            try:
+                scene.ib_cinema_sector = 0
+                cam.data.lens = 99.0
+                bpy.context.view_layer.update()
+                p0 = ops_cinematics.build_scrub_payload(scene)
+                self.assertEqual(p0["sector"], 0)
+                self.assertEqual(p0["pose"]["focalMm"], 48.0)
+                cam.data.lens = 8.0
+                bpy.context.view_layer.update()
+                p1 = ops_cinematics.build_scrub_payload(scene)
+                self.assertEqual(p1["pose"]["focalMm"], 14.0)
+            finally:
+                scene.ib_cinema_sector = saved_sec0
+                cam.data.lens = saved_lens
+
+            # Zero .001 action leaks across repeated loads
+            for _ in range(2):
+                ops_cinematics.load_cinematic_sequence(
+                    bpy.context, "s1_boss_reveal", REPO_ROOT, load_stage=False, build_rigs=True, sync_audio=False
+                )
+            dup_actions = [a.name for a in bpy.data.actions if ".00" in a.name and a.name.startswith("IB_")]
+            self.assertEqual(dup_actions, [], f"Unexpected duplicate actions: {dup_actions}")
+
+            # VSE sync must not alter scene.frame_current
+            scene.frame_set(37)
+            self.assertEqual(bpy.ops.ib_studio.cinema_sync_vse_audio(), {"FINISHED"})
+            self.assertEqual(scene.frame_current, 37)
+
+            # m13: round-trip preserves original spline keyframe timestamps
+            hero_base = export_cinematics.load_cinematic_json(REPO_ROOT, "s1_boss_reveal_hero_spline")
+            ops_cinematics.load_cinematic_sequence(
+                bpy.context, "s1_boss_reveal_hero_spline", REPO_ROOT, load_stage=False, build_rigs=False, sync_audio=False
+            )
+            hero_out = export_cinematics.sample_timeline_to_cinematic_doc(
+                bpy.context, "s1_boss_reveal_hero_spline", base_doc=hero_base, force_spline=False
+            )
+            out_ts = [kf["t"] for kf in hero_out["keyframes"]]
+            for base_kf in hero_base["keyframes"]:
+                expected_t = round(round(base_kf["t"] * 60.0) / 60.0, 4)
+                self.assertTrue(
+                    any(abs(t - expected_t) <= 1e-3 for t in out_ts),
+                    f"Missing rounded base keyframe t={expected_t} in {out_ts[:10]}",
+                )
+
+            # M4: IB_OT_CinemaSaveJson default preserves SPRING_PROFILE & updates index.json metadata
+            with tempfile.TemporaryDirectory() as tmp:
+                dst_dir = Path(tmp) / "assets" / "studio" / "cinematics"
+                src_dir = Path(REPO_ROOT) / "assets" / "studio" / "cinematics"
+                shutil.copytree(src_dir, dst_dir)
+                orig_root = scene.ib_asset_repo_root
+                try:
+                    scene.ib_asset_repo_root = tmp
+                    ops_cinematics.load_cinematic_sequence(
+                        bpy.context, "s1_boss_reveal", tmp, load_stage=False, build_rigs=False, sync_audio=False
+                    )
+                    self.assertEqual(bpy.ops.ib_studio.cinema_save_json(), {"FINISHED"})
+                    saved_spring = export_cinematics.load_cinematic_json(tmp, "s1_boss_reveal")
+                    self.assertEqual(saved_spring["mode"], "SPRING_PROFILE")
+                    self.assertIn("springProfile", saved_spring)
+                    # Force spline conversion updates index.json entry mode
+                    self.assertEqual(bpy.ops.ib_studio.cinema_save_json(convert_to_spline=True), {"FINISHED"})
+                    idx_after = export_cinematics.load_cinematic_index(tmp)
+                    entry = next(s for s in idx_after["sequences"] if s["id"] == "s1_boss_reveal")
+                    self.assertEqual(entry["mode"], "SPLINE_KEYFRAMES")
+                finally:
+                    scene.ib_asset_repo_root = orig_root
         finally:
             mock.stop()
             iron_bastion_studio.unregister()

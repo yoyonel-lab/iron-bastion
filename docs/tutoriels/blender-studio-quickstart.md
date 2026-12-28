@@ -13,7 +13,7 @@ task blender:workbench
 - **Sélecteur 32 entités** : basculez instantanément entre `Ships` (`1`), `Enemies S1–S3` (`9`), `Bosses S1–S3` (`3`) et `Scenery & Faune S1–S3` (`19`, incluant `jungle_wildlife`) sur un plateau analytique WebGL2 avec les vrais shaders du moteur.
 - **Compteurs GPU temps réel** : `Tris`, `Draw Calls` (par frame) et `Meshes`, plus pastille **`LIVE`** dès connexion au bridge.
 
-![Studio Workbench WebGL2 : Arwing MK-IV sur grille analytique, sélecteur 31 entités et compteurs Tris / Draw Calls / Meshes](/images/studio-quickstart/workbench-31-entities.webp)
+![Studio Workbench WebGL2 : Arwing MK-IV sur grille analytique, sélecteur 32 entités et compteurs Tris / Draw Calls / Meshes](/images/studio-quickstart/workbench-31-entities.webp)
 
 ## 2. Inspecter sous tous les angles, Hitboxes OBB, AO Debug & PBR live
 

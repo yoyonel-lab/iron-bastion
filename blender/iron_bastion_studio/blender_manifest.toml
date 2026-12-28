@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "iron_bastion_studio"
-version = "0.1.0"
+version = "0.50.0"
 name = "Iron Bastion Studio"
 tagline = "Live-Sync & Authoring Studio for Iron Bastion"
 maintainer = "Iron Bastion Team"

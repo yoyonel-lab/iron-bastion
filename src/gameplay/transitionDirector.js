@@ -7,11 +7,7 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
-import {
-  applyCinematicMarkerToOutbox,
-  evalCinematicMarkers,
-  resolveCinematicSequence,
-} from '../core/cinematicPlayer.js';
+import { applyCinematicMarkerToOutbox, resolveCinematicSequence } from '../core/cinematicPlayer.js';
 import { SHIP_HITBOX } from '../physics/geometry.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
@@ -30,6 +26,15 @@ const DEATH_DIVE_GRAVITY = 20.0;
 const DEATH_DIVE_BACK_SPEED = 14.0;
 const DEATH_DIVE_FLOOR_OFFSET = 0.5;
 const DEATH_DETONATE_END_SPEED = 18;
+
+const VISUAL_STATE_MARKERS = new Set([
+  'EXPOSURE_PULSE',
+  'FOG_NEAR',
+  'DESATURATE',
+  'TIME_SCALE',
+  'TRANSITION_VEIL',
+]);
+const MAX_FIRED_MARKERS = 128;
 
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -76,6 +81,8 @@ export function createTransitionDirector(cfg) {
   let victoryCued = false;
   let deathSparkStep = 0;
   let prevMarkerT = -1;
+  const firedMarkers = new Uint8Array(MAX_FIRED_MARKERS);
+  const onSplineMarker = (m) => applyCinematicMarkerToOutbox(m, state, outbox);
   const emitExposure = (v) => (outbox ? outbox.emit(SIM_EVENT.EXPOSURE_PULSE, v) : onExposurePulse(v));
   const emitDesaturate = (v) => (outbox ? outbox.emit(SIM_EVENT.DESATURATE, v) : onDesaturate(v));
   const emitFogNear = (v) => (outbox ? outbox.emit(SIM_EVENT.FOG_NEAR, v) : onFogNear(v));
@@ -285,16 +292,48 @@ export function createTransitionDirector(cfg) {
       if (!fsm.dispatch(GAME_EVENT.SKIP_TRANSITION, { hasNextStage: hasNextStage() })) break;
     }
   }
+  function handleRewindMarkers(markers, t) {
+    resetVisuals(false);
+    const len = Math.min(markers.length, MAX_FIRED_MARKERS);
+    for (let i = 0; i < len; i++) {
+      const m = markers[i];
+      if (m.t > t) {
+        if (VISUAL_STATE_MARKERS.has(m.event)) firedMarkers[i] = 0;
+      } else if (VISUAL_STATE_MARKERS.has(m.event)) {
+        onSplineMarker(m);
+        firedMarkers[i] = 1;
+      }
+    }
+  }
+  function dispatchForwardMarkers(markers, prevT, t) {
+    const first = prevT < 0;
+    const len = Math.min(markers.length, MAX_FIRED_MARKERS);
+    for (let i = 0; i < len; i++) {
+      const m = markers[i];
+      const mt = m.t;
+      const inRange = first ? mt >= 0 && mt <= t : mt > prevT && mt <= t;
+      if (!inRange) continue;
+      if (!VISUAL_STATE_MARKERS.has(m.event) && firedMarkers[i]) continue;
+      firedMarkers[i] = 1;
+      onSplineMarker(m);
+    }
+  }
   function stepSplineMarkers(stateName, t, prevT) {
     const seq = resolveCinematicSequence(stateName, state.level || 1);
     if (!seq || seq.mode !== 'SPLINE_KEYFRAMES') return;
-    const baseT = t < prevT ? -1 : prevT;
-    evalCinematicMarkers(seq, baseT, t, (m) => applyCinematicMarkerToOutbox(m, state, outbox));
+    const markers = seq.markers;
+    if (markers && markers.length) {
+      if (t < prevT) handleRewindMarkers(markers, t);
+      else dispatchForwardMarkers(markers, prevT, t);
+    } else if (t < prevT) {
+      resetVisuals(false);
+    }
     prevMarkerT = fsm.getState() === stateName ? t : -1;
   }
   return {
     onEnterState: (to) => {
       prevMarkerT = -1;
+      firedMarkers.fill(0);
       ENTER_HOOKS[to]?.();
     },
     onExitState: (from, to) => EXIT_HOOKS[from]?.(to),
