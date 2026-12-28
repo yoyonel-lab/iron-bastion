@@ -212,6 +212,7 @@ export function createDebugApi(c) {
       registerLevel,
       patchLevel,
       loadLevelsFromIndexUrl,
+      getV2ForkBeaconsStats: () => c.scene?.getObjectByName?.('v2-fork-beacons')?.userData?.getStats?.() || null,
       refreshActiveBiome: (opts) => c.refreshActiveBiome?.(opts) ?? null,
       applyLiveBiomeSpec: (spec, opts) => c.applyLiveBiomeSpec?.(spec, opts) ?? null,
       setActiveBiomeOverride: (key) => {

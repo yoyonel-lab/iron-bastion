@@ -45,8 +45,10 @@ const mkLvl = (
     barricadeLabel: 'CORE BARRICADE',
   });
 
+const CANYON_PHASES = Object.freeze(['P1 TURRETS', 'P2 GENERATORS', 'P3 CORE']);
+
 /**
- * Authoritative per-sector HUD strings, boss phase labels, and objective copy keyed by sector level (`1..3`).
+ * Authoritative per-sector HUD strings, boss phase labels, and objective copy keyed by sector level (`1..4`).
  * @type {Readonly<Record<number, Readonly<{ sectorCode: string, sectorName: string, transitionDesc: string, bossName: string, bossFullTitle: string, bossEyebrow: string, p1Tag: string, p2Tag: string, objectiveP1: string, objectiveApproach: string, genLabel: string, coreLabel: string, phases: readonly string[], barricadeLabel: string }>>>}
  */
 export const LEVEL_HUD_META = Object.freeze({
@@ -70,7 +72,7 @@ export const LEVEL_HUD_META = Object.freeze({
     'GOLIATH',
     'CLEAR THE CANYON INTERCEPTORS',
     'INCOMING GOLIATH CRUISER',
-    ['P1 TURRETS', 'P2 GENERATORS', 'P3 CORE']
+    CANYON_PHASES
   ),
   3: mkLvl(
     'SECTOR 03',
@@ -85,7 +87,51 @@ export const LEVEL_HUD_META = Object.freeze({
     'SPINE COILS',
     'VENOM CORE'
   ),
+  4: mkLvl(
+    'SECTOR 04',
+    'BISHOP CANYON',
+    'Curved 3D canyon rail · Dual forks · Canyon Goliath',
+    'CANYON GOLIATH',
+    'GOLIATH CANYON DREADNOUGHT',
+    'GOLIATH',
+    'NAVIGATE THE BISHOP CANYON FORKS',
+    'INCOMING CANYON GOLIATH',
+    CANYON_PHASES
+  ),
 });
+
+const fmtBr = (s) =>
+  String(s || '')
+    .replace(/_/g, ' ')
+    .trim()
+    .toUpperCase();
+
+/**
+ * Formats a concise lane label for the Deep Flight `#hud-fork-guide` indicator.
+ * @param {{ branchId?: string, label?: string } | null | undefined} gate Fork gate metadata.
+ * @returns {string}
+ */
+export function formatForkLaneLabel(gate) {
+  if (!gate) return '';
+  const raw = String(gate.label || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return fmtBr(gate.branchId);
+  const i = raw.indexOf('//');
+  return (i >= 0 ? raw.slice(i + 2).trim() : raw).toUpperCase();
+}
+
+/**
+ * Appends the active v2 branch tag onto the corridor sector header when traversing a fork branch.
+ * Returns `baseTag` unchanged on `v1` sectors or trunk segments.
+ * @param {string} baseTag Base sector phase tag.
+ * @param {{ activeBranchId?: string | null } | null | undefined} rail Active v2 rail runtime.
+ * @returns {string}
+ */
+export function formatV2ActTag(baseTag, rail) {
+  const lbl = rail?.activeBranchId ? fmtBr(rail.activeBranchId) : '';
+  return lbl ? `${baseTag} // ${lbl}` : baseTag;
+}
 
 /**
  * Formats simulation time in seconds as `MM:SS`.
@@ -166,6 +212,7 @@ export function formatCriticalObjective({
 
 function inferSectorLevel(rawTitle, fallbackLevel = 2) {
   const up = String(rawTitle || '').toUpperCase();
+  if (/04|BISHOP|FORK/.test(up)) return 4;
   if (/03|AMAZON|BOA/.test(up)) return 3;
   if (/02|CANYON|GOLIATH/.test(up)) return 2;
   if (/01|CORRIDOR|BASTION/.test(up)) return 1;

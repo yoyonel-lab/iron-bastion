@@ -9,6 +9,8 @@ import {
   formatCriticalObjective,
   formatTransitionCountdown,
   formatDriftChip,
+  formatForkLaneLabel,
+  formatV2ActTag,
   resolveBossPhaseIndex,
 } from './statusStrings.js';
 import { createHudOverlays } from './hudOverlays.js';
@@ -19,19 +21,11 @@ const _lockPos = new THREE.Vector3();
 const SORT_SCRATCH_CAP = 120;
 const TELEMETRY_UPDATE_MS = 200;
 const MAX_BOMB_SLOTS = 3;
-const AIRFRAME_PART_IDS = [
-  'core',
-  'gdiff_l',
-  'gdiff_r',
-  'wing_inner_l',
-  'wing_inner_r',
-  'wing_tip_l',
-  'wing_tip_r',
-];
-const AF_CLASSES = ['af-intact', 'af-worn', 'af-crit', 'af-lost'];
-const AF_STATUS_CLASSES = ['af-ok', 'af-warn', 'af-crit'];
-const SHIELD_CHIP_CLASSES = ['safe', 'warn', 'crit'];
-const VAL_SEV_CLASSES = ['is-warn', 'is-crit'];
+const AIRFRAME_PART_IDS = 'core gdiff_l gdiff_r wing_inner_l wing_inner_r wing_tip_l wing_tip_r'.split(' ');
+const AF_CLASSES = 'af-intact af-worn af-crit af-lost'.split(' ');
+const AF_STATUS_CLASSES = 'af-ok af-warn af-crit'.split(' ');
+const SHIELD_CHIP_CLASSES = 'safe warn crit'.split(' ');
+const VAL_SEV_CLASSES = 'is-warn is-crit'.split(' ');
 const AIRFRAME_NOMINAL_STATUS = Object.freeze({ text: 'NOMINAL', sev: 'af-ok', nominal: true });
 const parseProfPairs = (s) => s.split(' ').map((p) => p.split(':'));
 const PROF_BASE_FIELDS = parseProfPairs(
@@ -95,6 +89,17 @@ function syncPipStrip(container, activeCount, totalCount) {
     pips[i].style.display = i < totalCount ? '' : 'none';
     pips[i].classList?.toggle('off', i >= activeCount);
   }
+}
+
+function pickForkGates(gates) {
+  let l = gates[0],
+    r = l;
+  for (const g of gates) {
+    const m = g.uRange[0] + g.uRange[1];
+    if (m < l.uRange[0] + l.uRange[1]) l = g;
+    if (m > r.uRange[0] + r.uRange[1]) r = g;
+  }
+  return [l, r];
 }
 
 function writeProfList(pairs, snap) {
@@ -202,6 +207,10 @@ export function createHudController({
     elLockTag,
     elPhaseTag,
     elSectorObj,
+    elForkGuide,
+    elForkLeft,
+    elForkDist,
+    elForkRight,
     elBossPanel,
     elBossEyebrow,
     elBossLabel,
@@ -213,40 +222,10 @@ export function createHudController({
     elTelFps,
     elTelMs,
     elTelLow,
-  ] = [
-    'shield-pct',
-    'shield-bar',
-    'shield-status',
-    'shield-status-txt',
-    'boost-pct',
-    'boost-bar',
-    'airframe-bar',
-    'airframe-hud',
-    'airframe-pct',
-    'airframe-status',
-    'weapon-tier',
-    'bomb-pips',
-    'drift-chip',
-    'score-val',
-    'sector-score-val',
-    'sector-countdown',
-    'mission-clock',
-    'lock-hud',
-    'lock-tag',
-    'phase-tag',
-    'sector-obj',
-    'boss-panel',
-    'boss-eyebrow',
-    'boss-label',
-    'boss-pct',
-    'boss-bar',
-    'boss-clock',
-    'boss-core-chip',
-    'boss-barricade-pips',
-    'tel-fps',
-    'tel-ms',
-    'tel-low',
-  ].map($);
+  ] =
+    'shield-pct shield-bar shield-status shield-status-txt boost-pct boost-bar airframe-bar airframe-hud airframe-pct airframe-status weapon-tier bomb-pips drift-chip score-val sector-score-val sector-countdown mission-clock lock-hud lock-tag phase-tag sector-obj hud-fork-guide fork-left fork-dist fork-right boss-panel boss-eyebrow boss-label boss-pct boss-bar boss-clock boss-core-chip boss-barricade-pips tel-fps tel-ms tel-low'
+      .split(' ')
+      .map($);
   const elBossPhaseChips = ['boss-p1', 'boss-p2', 'boss-p3'].map($);
   const bindProf = (list) => list.map(([id, k]) => [$(id), k]);
   const [profBaseEls, profShEls, profAudEls] = [PROF_BASE_FIELDS, PROF_SH_FIELDS, PROF_AUD_FIELDS].map(bindProf);
@@ -346,8 +325,36 @@ export function createHudController({
     });
   }
 
+  function updateForkGuideHud() {
+    const rail = state.v2Rail;
+    const gates = rail && state.fsm.activePhase === 1 && rail.telegraphActive ? rail.telegraphGates : null;
+    const show = Boolean(gates?.length);
+    setClass(elForkGuide, 'fgH', 'is-hidden', !show);
+    if (!show) return;
+    const [l, r] = pickForkGates(gates);
+    setText(elForkDist, 'fgD', `${Math.max(10, Math.ceil((rail.telegraphDistS || 0) / 10) * 10)}M`);
+    const sid = rail.telegraphSegmentId;
+    const brs = rail.segments?.find?.((s) => s.id === sid)?.branches;
+    const cMap = rail.compiledBranches?.get?.(sid);
+    const aimed = rail.telegraphAimedBranchId || '';
+    for (const [el, pfx, g] of [
+      [elForkLeft, 'fgL', l],
+      [elForkRight, 'fgR', r],
+    ]) {
+      if (!el || !g) continue;
+      const m = cMap?.get?.(g.branchId) || (brs && Object.hasOwn(brs, g.branchId) ? brs[g.branchId] : null);
+      const rew = (m?.rewardBonus || 0) > 0;
+      setText(el, `${pfx}T`, formatForkLaneLabel(g));
+      setClass(el, `${pfx}A`, 'is-aimed', g.branchId === aimed);
+      setClass(el, `${pfx}R`, 'is-reward', rew);
+      setClass(el, `${pfx}F`, 'is-fast', !rew && (m?.speedMul || 1) > 1.05);
+    }
+  }
+
   function updateCorridorBossHud(meta, isCritical, clockStr) {
-    const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
+    const rail = state.v2Rail;
+    const baseTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
+    const plateauTag = rail ? formatV2ActTag(baseTag, rail) : baseTag;
     const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
     const objTxt = isCritical
       ? formatCriticalObjective({
@@ -358,7 +365,9 @@ export function createHudController({
         })
       : approaching
         ? meta.objectiveApproach
-        : meta.objectiveP1;
+        : rail?.activeBranchId
+          ? formatV2ActTag('ACTIVE ROUTE', rail)
+          : meta.objectiveP1;
     setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
     setText(elSectorObj, 'sectObj', objTxt);
     setText(elBossLabel, 'bossLbl', `${approaching ? 'INCOMING' : 'APPROACHING'} ${meta.bossName}`);
@@ -498,6 +507,7 @@ export function createHudController({
     }
     updateAirframeHud(shieldPulsing);
     updateLockHud();
+    updateForkGuideHud();
     reticleOverlay.update(arwing, camera, state);
     const isCritical =
       caps.started &&

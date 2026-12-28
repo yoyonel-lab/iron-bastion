@@ -445,6 +445,84 @@ body:not(.debug-unlocked) .hud-dev-bar {
   color: var(--ink);
   border: 1px solid rgba(255, 77, 94, 0.35);
 }
+#hud-fork-guide.fork-guide {
+  position: absolute;
+  top: calc(var(--hud-pad-y, 20px) + 58px);
+  left: 50%;
+  transform: translateX(-50%) scale(var(--hud-scale, 1));
+  transform-origin: top center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  max-width: calc(100vw - 24px);
+  background: var(--hud-chip-bg);
+  border: 1px solid var(--line2);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
+  text-shadow: var(--hud-text-shadow);
+  contain: layout style;
+  pointer-events: none;
+  z-index: 6;
+}
+:is(#hud-fork-guide.fork-guide.is-hidden, body.photo-mode #hud-fork-guide, body.analysis-open #hud-fork-guide) {
+  display: none;
+}
+.fork-lane {
+  font: 700 10.5px/1.1 var(--fd);
+  letter-spacing: 0.12em;
+  color: var(--mut);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-inline-start: 2px solid var(--cyan);
+  background: var(--hud-chip-bg);
+  opacity: 0.52;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fork-lane.fork-right {
+  border-inline-start: 1px solid var(--line);
+  border-inline-end: 2px solid var(--cyan);
+}
+.fork-lane.is-reward {
+  border-inline-start-color: var(--amber);
+}
+.fork-lane.fork-right.is-reward {
+  border-inline-start-color: var(--line);
+  border-inline-end-color: var(--amber);
+}
+.fork-lane.is-fast {
+  border-inline-start-color: var(--green);
+}
+.fork-lane.fork-right.is-fast {
+  border-inline-start-color: var(--line);
+  border-inline-end-color: var(--green);
+}
+.fork-lane.is-aimed {
+  opacity: 1;
+  color: var(--ink);
+  border-color: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 214, 255, 0.28);
+}
+.fork-lane.is-reward.is-aimed {
+  color: var(--amber);
+  border-color: var(--amber);
+  box-shadow: 0 0 10px rgba(255, 176, 32, 0.3);
+}
+.fork-lane.is-fast.is-aimed {
+  color: var(--green);
+  border-color: var(--green);
+  box-shadow: 0 0 10px rgba(59, 232, 168, 0.3);
+}
+.fork-dist {
+  font: 700 11px/1 var(--fm);
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  min-width: 42px;
+  text-align: center;
+  flex-shrink: 0;
+}
 #crit-banner.warn-banner {
   position: absolute;
   top: var(--banner-top, 98px);
@@ -461,6 +539,9 @@ body:not(.debug-unlocked) .hud-dev-bar {
   text-shadow: var(--hud-text-shadow);
   max-width: calc(100vw - 32px);
   contain: layout style;
+}
+#hud-fork-guide:not(.is-hidden) ~ #crit-banner.warn-banner {
+  top: calc(var(--hud-pad-y, 20px) + 98px);
 }
 #crit-banner.warn-banner::before,
 #crit-banner.warn-banner::after,
@@ -3363,6 +3444,16 @@ body.gamepad-nav .my-rep-del-btn:focus {
   .sector-chip {
     top: 112px;
   }
+  #hud-fork-guide.fork-guide {
+    top: 162px;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .fork-lane {
+    font-size: 9.5px;
+    padding: 3px 6px;
+    letter-spacing: 0.08em;
+  }
   .sector-chip .main {
     font-size: 11px;
     padding: 6px 12px;
@@ -3405,6 +3496,9 @@ body.gamepad-nav .my-rep-del-btn:focus {
     top: 174px;
     padding: 8px 14px;
     gap: 8px;
+  }
+  #hud-fork-guide:not(.is-hidden) ~ #crit-banner.warn-banner {
+    top: 204px;
   }
   #crit-banner.warn-banner .t {
     font-size: 11px;
@@ -3655,10 +3749,28 @@ body.gamepad-nav .my-rep-del-btn:focus {
   #boss-panel.boss-plate {
     top: 146px;
   }
+  #hud-fork-guide.fork-guide {
+    top: 196px;
+    max-width: calc(100vw - 16px);
+    padding: 3px 6px;
+    gap: 4px;
+  }
+  .fork-lane {
+    font-size: 8.5px;
+    padding: 3px 5px;
+    max-width: 40vw;
+  }
+  .fork-dist {
+    font-size: 9.5px;
+    min-width: 34px;
+  }
   #crit-banner.warn-banner {
     top: 214px;
     white-space: normal;
     text-align: center;
+  }
+  #hud-fork-guide:not(.is-hidden) ~ #crit-banner.warn-banner {
+    top: 234px;
   }
   #crit-banner.warn-banner.in-boss {
     top: 256px;
@@ -3849,11 +3961,27 @@ body.gamepad-nav .my-rep-del-btn:focus {
     font-size: 8.5px;
     padding: 2px 7px;
   }
+  #hud-fork-guide.fork-guide {
+    top: 46px;
+    padding: 3px 7px;
+    gap: 5px;
+  }
+  .fork-lane {
+    font-size: 8.5px;
+    padding: 2px 5px;
+  }
+  .fork-dist {
+    font-size: 9.5px;
+    min-width: 34px;
+  }
   #crit-banner.warn-banner {
     top: 46px;
     padding: 4px 12px;
     gap: 7px;
     --cut: 8px;
+  }
+  #hud-fork-guide:not(.is-hidden) ~ #crit-banner.warn-banner {
+    top: 74px;
   }
   #crit-banner.warn-banner.in-boss {
     top: 68px;
@@ -4086,6 +4214,7 @@ body.reduce-motion {
   .hud-top-left,
   .hud-top-right,
   #hud-sector-chip,
+  #hud-fork-guide,
   #boss-panel,
   #crit-banner,
   #hud-hints,
