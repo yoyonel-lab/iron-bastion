@@ -163,6 +163,7 @@ export function createPhotogrammetryHydrators(
   specsBySector = SECTOR_PHOTO_SPECS
 ) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
+  let uploadBudget = maxAppliesPerFrame;
   let activeSector = normalizeSector(initialSector);
   let sectorGen = 0;
   let onAssetHydrated = null;
@@ -177,12 +178,17 @@ export function createPhotogrammetryHydrators(
     failedPacks: 0,
     ready: false,
   };
-  const syncPhoto = () =>
-    setWarmupReadiness('photo', {
-      ...photoState,
-      pendingApplies: pendingApplies.length,
-      ready: photoState.loadedPacks >= photoState.expectedPacks && pendingApplies.length === 0,
-    });
+  const getPhotogrammetryStats = () => ({
+    ...photoState,
+    pendingApplies: pendingApplies.length,
+    settled:
+      photoState.loadedPacks + photoState.failedPacks >= photoState.expectedPacks && pendingApplies.length === 0,
+    ready: photoState.loadedPacks >= photoState.expectedPacks && pendingApplies.length === 0,
+  });
+  const setPhotoUploadBudget = (n) => {
+    if (Number.isFinite(n) && n >= 0) uploadBudget = Math.floor(n);
+  };
+  const syncPhoto = () => setWarmupReadiness('photo', getPhotogrammetryStats());
   const clearPendingApplies = () => {
     while (pendingApplies.length > 0) pendingApplies.pop()?.disposeFn?.();
   };
@@ -200,7 +206,7 @@ export function createPhotogrammetryHydrators(
       syncPhoto();
     }
   };
-  const stepPhotoUploads = (budget = maxAppliesPerFrame) => {
+  const stepPhotoUploads = (budget = uploadBudget) => {
     if (!pendingApplies.length) return 0;
     const limit = budget === Infinity ? Infinity : Math.max(0, budget | 0);
     let applied = 0;
@@ -307,6 +313,8 @@ export function createPhotogrammetryHydrators(
     syncSectorPhotogrammetry,
     prefetchSectorPhotogrammetry,
     stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     hydrateCanyonPhotogrammetry: () => (activeSector === 2 ? hydrateSectorPacks(2) : false),
     hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
@@ -362,6 +370,8 @@ export async function loadBootPrebakedTextures(instantMode, win = globalThis.win
  *   syncSectorPhotogrammetry: (level: number, instant?: boolean) => boolean,
  *   prefetchSectorPhotogrammetry: (level: number) => boolean,
  *   stepPhotoUploads: (budget?: number) => number,
+ *   setPhotoUploadBudget: (n: number) => void,
+ *   getPhotogrammetryStats: () => Record<string, any>,
  *   setOnAssetHydrated: (fn: (() => void) | null) => void,
  *   hydrateCanyonPhotogrammetry: () => boolean,
  *   hydrateJunglePhotogrammetry: () => boolean,
@@ -406,6 +416,8 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     syncSectorPhotogrammetry,
     prefetchSectorPhotogrammetry,
     stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     setAnisotropy,
@@ -453,6 +465,8 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     syncSectorPhotogrammetry,
     prefetchSectorPhotogrammetry,
     stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     setOnAssetHydrated,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,

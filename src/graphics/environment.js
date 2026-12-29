@@ -360,8 +360,9 @@ function bakePmremEnvironment(
  *   getBiomeRuntimeState: (scrollZ?: number, level?: number, jungleMix?: number) => Record<string, any>,
  *   hydrateHorizonStrips: (strip?: number, part?: string) => boolean,
  *   prebakeBiomePmrem: (biomeId: number) => boolean,
- *   syncPmremForSector: (level: number) => boolean,
+ *   syncPmremForSector: (level: number, opts?: { evictInactive?: boolean }) => boolean,
  *   preloadS3BiomeFeatures: () => Promise<boolean>,
+ *   areS3FeaturesLoaded: () => boolean,
  *   getLazyCompileTargets: () => THREE.Object3D[],
  *   getActivePmremBiome: () => number,
  *   disposePmrem: () => void,
@@ -439,7 +440,7 @@ export function createEnvironment(
   scene.add(skyDome);
 
   let activePmremBiome = initialBiome === 2 ? 2 : initialBiome === 3 ? 3 : 1;
-  let lockedSectorPmrem = activePmremBiome;
+  let lockedSectorPmrem = initialBiome > 1 ? activePmremBiome : 0;
   /** @type {Map<number, any>} */
   const pmremCache = new Map();
   let activeEnvRT = bakePmremEnvironment(
@@ -519,17 +520,29 @@ export function createEnvironment(
     return Boolean(rt);
   }
 
-  function syncPmremForSector(level) {
+  function evictInactivePmrem(activeBiomeId) {
+    for (const [id, rt] of [...pmremCache.entries()]) {
+      if (id === activeBiomeId || id === activeBiomeId + 1) continue;
+      if (rt === activeEnvRT || (rt?.texture && rt.texture === scene.environment)) continue;
+      rt?.dispose?.();
+      pmremCache.delete(id);
+    }
+  }
+
+  function syncPmremForSector(level, { evictInactive = false } = {}) {
     if (level < 1 || level > 3) return false;
     lockedSectorPmrem = level;
-    if (level === activePmremBiome) return false;
+    if (level === activePmremBiome) {
+      if (evictInactive) evictInactivePmrem(level);
+      return false;
+    }
     lastCustomBiomeKey = null;
     const cached = pmremCache.get(level);
-    if (cached) {
-      applyCachedPmrem(cached, level);
-      return true;
-    }
-    return Boolean(bakeAndActivatePmrem(level, null, false));
+    const ok = cached
+      ? (applyCachedPmrem(cached, level), true)
+      : Boolean(bakeAndActivatePmrem(level, null, false));
+    if (evictInactive) evictInactivePmrem(level);
+    return ok;
   }
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
@@ -679,7 +692,7 @@ export function createEnvironment(
 
   function syncPmremForTransition(canyonMix, jungleMix, customSpec) {
     let targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix, customSpec);
-    if (!customSpec && lockedSectorPmrem > 1 && targetPmremBiome === 1) {
+    if (!customSpec && lockedSectorPmrem >= 1) {
       targetPmremBiome = lockedSectorPmrem;
     }
     if (targetPmremBiome === activePmremBiome && !(customSpec && lastCustomBiomeKey !== customSpec.key)) {
@@ -820,6 +833,9 @@ export function createEnvironment(
     return [p?.mesh, p?.backWallMesh, w?.mesh, w?.motes].filter(Boolean);
   }
 
+  const areS3FeaturesLoaded = () =>
+    Boolean(parallaxLazy.getInstance() && (settings?.preset === 'MOBILE' || wildlifeLazy.getInstance()));
+
   return {
     skyUniforms,
     oceanUniforms,
@@ -840,11 +856,13 @@ export function createEnvironment(
       hasLandWaterLut: Boolean(getActiveLandWaterLut()),
       isOverWaterCenter: isOverWater(0, -scrollZ, level, jungleMix),
       useCustomHorizon: skyUniforms.uUseCustomHorizon.value > 0.5,
+      pmremBiome: activePmremBiome,
     }),
     hydrateHorizonStrips,
     prebakeBiomePmrem,
     syncPmremForSector,
     preloadS3BiomeFeatures,
+    areS3FeaturesLoaded,
     getLazyCompileTargets,
     getActivePmremBiome: () => activePmremBiome,
     disposePmrem: () => {

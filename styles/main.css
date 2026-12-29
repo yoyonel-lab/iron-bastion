@@ -1144,6 +1144,9 @@ body.touch-mode .sect-backdrop {
   font-size: 11px;
   letter-spacing: 0.16em;
 }
+#sector-banner.staging-hold .sect-score {
+  display: none;
+}
 .sect-score {
   top: 20px;
   right: 20px;
@@ -2499,6 +2502,10 @@ body.touch-mode #photo-banner {
 }
 body.touch-mode #hud.visible ~ #touch-controls {
   display: block;
+}
+body.touch-mode #hud.visible.in-transition ~ #touch-controls {
+  opacity: 0;
+  pointer-events: none;
 }
 body.photo-mode #touch-controls {
   display: block;

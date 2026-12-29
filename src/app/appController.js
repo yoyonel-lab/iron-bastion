@@ -43,11 +43,13 @@ export function createAppController(cfg) {
     gfx = null,
     dbg = null,
     replayActions = null,
+    onCancelStagingHold = () => {},
     clearTransientInputs = () => {},
     onVisualChange = () => {},
   } = cfg;
 
   function returnToMissionSelect() {
+    onCancelStagingHold?.();
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
     uiShell?.closeControlsShowcase?.({ restoreFocus: false });
     uiShell?.closeReplaysModal?.({ restoreFocus: false });

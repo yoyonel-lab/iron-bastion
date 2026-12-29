@@ -752,12 +752,21 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   const rawStartMission = wrapSimLifecycle(b);
   assert.equal(typeof rawStartMission, 'function');
 
-  // Exercise wrapped sim lifecycle methods
+  // Exercise wrapped sim lifecycle methods & staging-hold bypass branches (?capture=0 vs ?capture=1)
+  const holdCalls = [];
+  refs.stageReadiness = { beginHold: (sec, o) => holdCalls.push({ sec, bypass: o?.bypass }) };
+  b.urlParams = new URLSearchParams('capture=0');
+  b.sim.startMission({ startLevel: 3 });
+  assert.equal(holdCalls.at(-1)?.bypass, false);
+  b.urlParams = new URLSearchParams('capture=1');
   b.sim.startMission({ startLevel: 2 });
+  assert.equal(holdCalls.at(-1)?.bypass, true);
+  b.urlParams = new URLSearchParams();
   b.sim.enterLevel2();
   b.sim.enterLevel3();
   b.sim.retrySector({ fromReplay: true });
   b.sim.retrySector();
+  assert.equal(holdCalls.at(-1)?.bypass, false);
 
   const uiParts = createUiScreensAndShell(b, () => false);
   const dbg = (refs.dbg = createLazyDebugTools(b));
@@ -1102,6 +1111,13 @@ test('engineSubsystems & GraphicEngine: full debug/AO/deferred API coverage', as
   gfx.hydrateDeferredEnv();
   gfx.hydrateDeferredTextureStep();
   gfx.hydrateDeferredTextures();
+  assert.equal(typeof gfx.getPhotogrammetryStats().activeSector, 'number');
+  gfx.setPhotoUploadBudget(3);
+  assert.equal(typeof gfx.areS3FeaturesLoaded(), 'boolean');
+  gfx.completeBakedAoBlends();
+  await gfx.preloadS3BiomeFeatures();
+  assert.equal(gfx.prefetchNextSector(2), true);
+  assert.equal(gfx.prefetchNextSector(2), false);
   gfx.applySettings({ ...defaultSettings, preset: 'MOBILE' }, { rebuildTarget: false });
   gfx.applySettings({ ...defaultSettings, preset: 'HIGH' }, { rebuildTarget: true });
 });

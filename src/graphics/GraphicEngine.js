@@ -513,7 +513,8 @@ export function createGraphicEngine(cfg) {
     bindS2EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats),
     bindS3EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats),
     syncBakedAoSector: (level, forceSync = false, renderDtSec = 0) => {
-      if (level >= 1 && level <= 3) env.syncPmremForSector?.(level);
+      const evictInactive = Boolean(settings?.preset === 'MOBILE' || gpuProfile?.id === 'TBDR_MOBILE');
+      if (level >= 1 && level <= 3) env.syncPmremForSector?.(level, { evictInactive });
       assets.syncSectorPhotogrammetry?.(level, forceSync);
       assets.stepPhotoUploads?.(forceSync ? Infinity : undefined);
       bakedAoManager.setActiveSector(level);
@@ -524,10 +525,14 @@ export function createGraphicEngine(cfg) {
     },
     prefetchNextSector,
     preloadS3BiomeFeatures: () => env.preloadS3BiomeFeatures?.() ?? Promise.resolve(false),
+    areS3FeaturesLoaded: env.areS3FeaturesLoaded,
+    getPhotogrammetryStats: assets.getPhotogrammetryStats,
+    setPhotoUploadBudget: assets.setPhotoUploadBudget,
     stepPhotoUploads: assets.stepPhotoUploads,
     whenBakedAoReady: (opts) => bakedAoManager.whenReady(opts),
     getBakedAoSectorStats: () => bakedAoManager.getStats(),
     setBakedAoUploadBudget: (n) => bakedAoManager.setMaxUploadsPerFrame(n),
+    completeBakedAoBlends: () => bakedAoManager.completeBlends(),
     getGlAuditStats: () => glAudit?.getSnapshot() ?? null,
     setGlAuditTiming: (en) => glAudit?.setTimeUniforms?.(en) ?? false,
     hydrateDeferredTextures: assets.hydrateDeferredTextures,

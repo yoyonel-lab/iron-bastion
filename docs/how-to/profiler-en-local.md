@@ -67,6 +67,7 @@ task test:e2e:telemetry:prod
 [scripts/perf_warmup.mjs](../../scripts/perf_warmup.mjs) mesure frame par frame (`frames 0..600+`, fenêtre `[0..5 s]` vs régime établi `[10..15 s]`) la mise en régime des stages `S1`, `S2` et `S3` en mode campagne continue (`Boot → S1 → S2 → S3`) et accès directs (`#level1`, `#level2`, `#level3`, `retrySector`, seek `.ibr2`), en cache froid (`no-store`) et chaud (`public, max-age=3600`, hit-rate vérifié) :
 
 - **Métriques canoniques** : `TTVC` (_Time To Visual Complete_, `↓`), `TTSS` (_Time To Steady State_ sur fenêtre glissante de `60` frames avec `Δprograms == 0`, `↓`), `maxFrameMs`, `p95`/`p99`, `hitches >25 ms / >50 ms`, `ΔWebGLProgram`, Top-5 contributeurs synchrones CPU/GPU vs I/O asynchrones, et inventaire SSOT disque/VRAM.
+- **Indicateurs Phase 3 (`stageReadiness`, ADR-0026)** : `stagingHoldMs`, `stagingHoldReason` (`already_ready`, `ready`, `timeout`, `bypass`, `cancelled`), `postHoldTtss60Ms`, `postHoldTtss120Ms`, `postHoldMaxFrameMs`, `postHoldHitches50Ms` et `postHoldFrames`.
 - **Instrumentation zéro overhead** : `src/core/warmupTelemetry.js` reste strictement inactif hors `?warmupProbe=1` (`NOOP` zéro allocation en production).
 
 ```sh
@@ -75,6 +76,10 @@ task perf:warmup
 
 # Mobile Android ADB Brave 120 Hz (MOBILE, PERFORMANCE, haptique coupée, idempotence 100 %)
 task perf:warmup:adb
+
+# Capture vidéo E2E + planches WebP des entrées adaptatives (Desktop Vulkan ou Mobile ADB)
+task perf:warmup -- --e2e-demo
+task perf:warmup:adb -- --e2e-demo
 
 # Inventaire SSOT disque/VRAM uniquement (sans navigateur)
 task perf:warmup -- --inventory-only --out-dir /tmp/iron-bastion-warmup-inv

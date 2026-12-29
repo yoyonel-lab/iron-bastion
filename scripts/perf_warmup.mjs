@@ -30,6 +30,7 @@ import {
   formatWarmupMarkdownReport,
 } from './lib/warmup_metrics.mjs';
 import { buildStageResourceInventory, formatInventoryMarkdown } from './lib/warmup_inventory.mjs';
+import { runWarmupE2eDemo } from './lib/warmup_e2e_demo.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DESKTOP_VIEWPORT = Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false });
@@ -238,7 +239,12 @@ function buildSamplerScript({ minFrames, minMs }) {
           durMs: Number.isFinite(ev.durMs) ? Number(ev.durMs.toFixed(2)) : 0,
           meta: ev.meta ?? null,
         }));
-        resolve({ frames, events: normEvents, telemetryPresent: Boolean(finalSnap) });
+        resolve({
+          frames,
+          events: normEvents,
+          readiness: finalSnap?.readiness ?? null,
+          telemetryPresent: Boolean(finalSnap),
+        });
         return;
       }
       requestAnimationFrame(step);
@@ -332,11 +338,15 @@ async function captureScenario({
 }) {
   if (triggerJs) await evalAsync(triggerJs);
   const raw = await evalAsync(buildSamplerScript(samplingOpts));
-  const metrics = computeWarmupMetrics(raw.frames, raw.events, metricOpts);
+  const metrics = computeWarmupMetrics(raw.frames, raw.events, {
+    ...metricOpts,
+    readinessHold: raw.readiness?.stageHold ?? null,
+  });
   const lastBlockerFrame = [...raw.frames].reverse().find((fr) => fr.blockers?.length > 0);
   const lastBlockers = lastBlockerFrame ? lastBlockerFrame.blockers.join(',') : 'none';
+  const sh = metrics.stageHold;
   console.log(
-    `[WARMUP] [${preset}/${cacheMode}] ${scenarioId}: TTVC=${metrics.ttvc.reached ? `${metrics.ttvc.tMs}ms` : `N/R(${metrics.ttvc.blockersAtEnd.join(',')})`} TTSS=${metrics.ttss.reached ? `${metrics.ttss.tMs}ms` : `N/R(${metrics.ttss.reason})`} Δprog=${metrics.programs.deltaPostF0} max=${metrics.ramp0to5s.maxFrameMs ?? '-'}ms rampP95=${metrics.ramp0to5s.p95FrameMs ?? '-'}ms steadyP95=${metrics.steady.p95FrameMs ?? '-'}ms lastBlk=${lastBlockers}`
+    `[WARMUP] [${preset}/${cacheMode}] ${scenarioId}: TTVC=${metrics.ttvc.reached ? `${metrics.ttvc.tMs}ms` : `N/R(${metrics.ttvc.blockersAtEnd.join(',')})`} TTSS=${metrics.ttss.reached ? `${metrics.ttss.tMs}ms` : `N/R(${metrics.ttss.reason})`} Δprog=${metrics.programs.deltaPostF0} max=${metrics.ramp0to5s.maxFrameMs ?? '-'}ms rampP95=${metrics.ramp0to5s.p95FrameMs ?? '-'}ms steadyP95=${metrics.steady.p95FrameMs ?? '-'}ms hold=${sh?.stagingHoldMs ?? 0}ms(${sh?.stagingHoldReason ?? 'none'}) postMax=${sh?.postHoldMaxFrameMs ?? '-'}ms lastBlk=${lastBlockers}`
   );
   return {
     preset,
@@ -645,6 +655,25 @@ async function main() {
     fs.writeFileSync(jsonPath, JSON.stringify(inventory, null, 2));
     fs.writeFileSync(mdPath, formatInventoryMarkdown(inventory));
     console.log(`[WARMUP] Inventory written (${inventory.itemCount} items): ${jsonPath}, ${mdPath}`);
+    return;
+  }
+
+  if (opts['e2e-demo']) {
+    const defaultPreset = cfg.isAdb ? 'MOBILE' : 'HIGH';
+    const preset = String(
+      (typeof opts.preset === 'string' && opts.preset.trim()) ||
+        parseCsv(opts.presets, [defaultPreset])[0] ||
+        defaultPreset
+    );
+    const serial = cfg.isAdb ? detectAdbSerial(opts.serial) : null;
+    const res = await runWarmupE2eDemo({
+      isAdb: cfg.isAdb,
+      serial,
+      browser: cfg.browser,
+      outDir: cfg.outDir,
+      preset,
+    });
+    process.exitCode = res?.ok ? 0 : 1;
     return;
   }
 

@@ -190,6 +190,7 @@ async function boot() {
     haptics,
     gfx,
     world,
+    initialSector,
     ...runtime,
     isActiveLiveRun,
     replayCloud,

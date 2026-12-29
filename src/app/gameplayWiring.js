@@ -5,6 +5,7 @@ import { createAppController } from './appController.js';
 import { createProfilerProvider } from './profilerProvider.js';
 import { createOutboxConsumer } from './outboxConsumer.js';
 import { createLazyReplaySessionActions } from './lazyBootAdapters.js';
+import { createStageReadinessController } from './stageReadiness.js';
 import { clearVeil, createHaptics, createInputQueueAndClearer, wirePhotoAndInputs } from './inputWiring.js';
 
 /** Re-exported haptics factory for `main.js` boot wiring. */
@@ -118,12 +119,27 @@ export function wrapSimLifecycle(b) {
       rawEnterSector(lvl, ...args)
     );
   }
+  const hasFlagParam = (k) => {
+    const v = b.urlParams?.get?.(k);
+    return Boolean(v && v !== '0');
+  };
+  const shouldBypassStagingHold = () =>
+    Boolean(
+      hasFlagParam('capture') ||
+      hasFlagParam('replay') ||
+      hasFlagParam('reveal') ||
+      state.attractMode ||
+      state.fixedVisualStep ||
+      refs.replay.isActive() ||
+      refs.replayRecorder?.isReplaying?.()
+    );
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     b.checkpointActiveRun?.(b, { schedule: true });
     const hashLvl = resolveLevelFromHash(typeof window !== 'undefined' ? window.location.hash : '').levelId;
     const lvl = Number(opts?.startLevel) || hashLvl || 1;
     if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
+    if (lvl === 3) void gfx.preloadS3BiomeFeatures?.();
     gfx.syncBakedAoSector?.(resolveAoSector(lvl), false);
     resetLive();
     b.disposeReplayBar();
@@ -135,7 +151,9 @@ export function wrapSimLifecycle(b) {
     const isTouch = Boolean(refs.touch.isEnabled?.());
     refs.telemetry?.noteRunStart?.({ retry: false, isTouch });
     refs.replayRecorder?.beginHumanRun?.(opts, { inputDevice: devOf(isTouch) });
-    return rawStartMission(opts);
+    const res = rawStartMission(opts);
+    refs.stageReadiness?.beginHold?.(resolveAoSector(lvl), { bypass: shouldBypassStagingHold() });
+    return res;
   };
   const rawRetry = sim.retrySector;
   if (typeof rawRetry === 'function') {
@@ -166,6 +184,7 @@ export function wrapSimLifecycle(b) {
         refs.replayRecorder?.noteRetrySector?.();
         b.checkpointActiveRun?.(b, { keepalive: false });
       }
+      refs.stageReadiness?.beginHold?.(resolveAoSector(state.level || 1), { bypass: shouldBypassStagingHold() });
       return res;
     };
   }
@@ -237,6 +256,13 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     auditVram: () => dbg.auditVram(),
   });
   const photo = wirePhotoAndInputs(b, { uiShell, sectorBanner, photoOverlay, dbg }, deps);
+  refs.stageReadiness = createStageReadinessController({
+    state,
+    gfx,
+    sectorBanner,
+    getLoop: () => refs.loop,
+    settings: b.settings,
+  });
 
   const actCfg = {
     state,
@@ -262,6 +288,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     Object.assign(appCfg, {
       replayActions: replayMenuActions,
       clearTransientInputs: clearInputs,
+      onCancelStagingHold: () => refs.stageReadiness?.cancelHold?.(),
       onVisualChange: () => refs.loop?.requestPausedRender?.(),
     })
   );

@@ -226,6 +226,49 @@ function aggregateContributors(events, stageDurationMs) {
   return { all, top5: all.slice(0, 5), syncTop5: syncAll.slice(0, 5) };
 }
 
+function computeStageHoldMetrics(frames, events, readinessHold, vsyncToleranceMs, steadyWindowFrames) {
+  const holdEndEv = events.find((ev) => ev?.name === 'stageHoldEnd') || null;
+  const holdEv = holdEndEv || events.find((ev) => ev?.name === 'stageHold') || null;
+  const rawHoldMs = Number.isFinite(holdEv?.meta?.holdMs)
+    ? holdEv.meta.holdMs
+    : holdEndEv && Number.isFinite(holdEndEv.durMs)
+      ? holdEndEv.durMs
+      : Number.isFinite(readinessHold?.holdMs)
+        ? readinessHold.holdMs
+        : 0;
+  const stagingHoldReason = holdEv?.meta?.reason ?? readinessHold?.reason ?? null;
+  const holdEndMs = holdEndEv && Number.isFinite(holdEndEv.endMs) ? holdEndEv.endMs : null;
+  const postHoldFrames =
+    holdEndMs !== null ? frames.filter((fr) => Number.isFinite(fr?.tMs) && fr.tMs > holdEndMs) : frames;
+  const ttvcIdx = postHoldFrames.findIndex((fr) => fr?.visualComplete === true);
+  const startIdx = ttvcIdx >= 0 ? ttvcIdx : 0;
+  const ttss60 = findSteadyFrame(
+    postHoldFrames,
+    startIdx,
+    DEFAULT_WARMUP_BUDGETS.hz60,
+    vsyncToleranceMs,
+    steadyWindowFrames
+  );
+  const ttss120 = findSteadyFrame(
+    postHoldFrames,
+    startIdx,
+    DEFAULT_WARMUP_BUDGETS.hz120,
+    vsyncToleranceMs,
+    steadyWindowFrames
+  );
+  const dts = postHoldFrames.map((fr) => fr?.dtMs).filter((v) => Number.isFinite(v) && v >= 0);
+  const t0Offset = holdEndMs !== null ? holdEndMs : 0;
+  return {
+    stagingHoldMs: roundNum(rawHoldMs, 1),
+    stagingHoldReason,
+    postHoldTtss60Ms: ttss60.reached ? roundNum(Math.max(0, ttss60.tMs - t0Offset), 1) : null,
+    postHoldTtss120Ms: ttss120.reached ? roundNum(Math.max(0, ttss120.tMs - t0Offset), 1) : null,
+    postHoldMaxFrameMs: dts.length ? roundNum(Math.max(...dts), 2) : null,
+    postHoldHitches50Ms: dts.filter((v) => v > 50).length,
+    postHoldFrames: postHoldFrames.length,
+  };
+}
+
 /**
  * Computes comprehensive warm-up metrics for a single captured stage.
  * @param {readonly Record<string, any>[]} frames
@@ -238,6 +281,7 @@ function aggregateContributors(events, stageDurationMs) {
  *   rampEndMs?: number,
  *   vsyncToleranceMs?: number,
  *   steadyWindowFrames?: number,
+ *   readinessHold?: Record<string, any> | null,
  * }} [opts={}]
  */
 export function computeWarmupMetrics(
@@ -251,6 +295,7 @@ export function computeWarmupMetrics(
     rampEndMs = 5000,
     vsyncToleranceMs = DEFAULT_WARMUP_BUDGETS.vsyncToleranceMs,
     steadyWindowFrames = DEFAULT_WARMUP_BUDGETS.steadyWindowFrames,
+    readinessHold = null,
   } = {}
 ) {
   const safeFrames = Array.isArray(frames) ? frames : [];
@@ -287,6 +332,13 @@ export function computeWarmupMetrics(
   const ramp0to5s = computeWindowStats(safeFrames, 0, rampEndMs, budgetMs);
   const steady = computeWindowStats(safeFrames, steadyStartMs, effSteadyEndMs, budgetMs);
   const contributors = aggregateContributors(safeEvents, actualEndMs || undefined);
+  const stageHold = computeStageHoldMetrics(
+    safeFrames,
+    safeEvents,
+    readinessHold,
+    vsyncToleranceMs,
+    steadyWindowFrames
+  );
 
   return {
     refreshHz,
@@ -295,6 +347,7 @@ export function computeWarmupMetrics(
     durationMs: roundNum(actualEndMs, 1),
     ttvc,
     ttss,
+    stageHold,
     programs,
     ramp0to5s,
     steady,
@@ -365,6 +418,22 @@ export function formatWarmupMarkdownReport(report) {
 
   const runs = Array.isArray(report?.runs) ? report.runs : [];
   for (const r of runs) lines.push(formatRunSummaryRow(r));
+  if (runs.some((r) => r.metrics?.stageHold)) {
+    lines.push(
+      '',
+      '## Stage Hold & Post-Hold Metrics (Phase 3)',
+      '',
+      '| Preset | Cache | Scenario | Hold ms (↓) | Reason | Post-Hold TTSS@60 (↓) | Post-Hold TTSS@120 (↓) | Post-Hold Max ms (↓) | Post-Hold >50ms (↓) |',
+      '| :--- | :--- | :--- | ---: | :--- | ---: | ---: | ---: | ---: |'
+    );
+    for (const r of runs) {
+      const h = r.metrics?.stageHold;
+      if (!h) continue;
+      lines.push(
+        `| ${r.preset} | ${r.cacheMode} | \`${r.scenarioId}\` | ${fmtVal(h.stagingHoldMs)} | ${h.stagingHoldReason || '-'} | ${fmtVal(h.postHoldTtss60Ms)} | ${fmtVal(h.postHoldTtss120Ms)} | ${fmtVal(h.postHoldMaxFrameMs)} | ${fmtVal(h.postHoldHitches50Ms)} |`
+      );
+    }
+  }
   for (const r of runs) {
     const syncTop5 = r.metrics?.contributors?.syncTop5 || [];
     const top5 = r.metrics?.contributors?.top5 || [];

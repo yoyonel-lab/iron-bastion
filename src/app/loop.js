@@ -102,6 +102,8 @@ export function createGameLoop(cfg) {
   const {
     onAfterInterpolate = noop,
     onPostRender = noop,
+    onStagingHoldStep = noop,
+    onEnterSector2 = noop,
     onFrameTelemetry = null,
     isPaused = () => false,
     isModalSuspended = () => false,
@@ -132,6 +134,7 @@ export function createGameLoop(cfg) {
   let wasSecondaryActive = false;
   let wasSuspended = false;
   let lastPrefetchedForLevel = 0;
+  let s3WarmupScheduled = false;
 
   /** @type {GameLoopStats} */
   const loopStats = {
@@ -318,6 +321,7 @@ export function createGameLoop(cfg) {
       getStateCaps(state.fsm.current).simFrozen ||
       state.debugClockPaused ||
       state.userPaused ||
+      state.stagingHold ||
       isPaused()
     );
 
@@ -453,6 +457,11 @@ export function createGameLoop(cfg) {
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
     updateBiome(biomeMix, jungleMix, altitudeFrame, state.fsm?.activePhase || 1, state.activeBiome || null);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
+    onStagingHoldStep?.(performance.now());
+    if (state.level === 2 && !fixed && !state.attractMode && !s3WarmupScheduled) {
+      s3WarmupScheduled = true;
+      onEnterSector2?.();
+    }
     if (
       state.fsm?.current === GAME_STATE.BOSS_DEFEATED &&
       (state.level === 1 || state.level === 2) &&
