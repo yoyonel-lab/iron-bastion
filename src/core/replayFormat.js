@@ -636,3 +636,44 @@ export function scanReplayLifecycleFlags(flagsCol, totalTicks = flagsCol?.length
   }
   return { skipTicks, debugJumpTicks, retryTicks };
 }
+
+/**
+ * Resolves the target sector/level ID from a decoded IBR2 payload or summary.
+ * For `levelSchemaVersion === 2`, returns explicit v2 metadata/startLevel without v1 fallback.
+ * @param {Record<string, any> | null | undefined} d Decoded IBR2 replay payload.
+ * @returns {number | undefined}
+ */
+export function resolveReplayLevelId(d) {
+  if (d?.meta?.levelSchemaVersion === 2) {
+    return d.meta.levelId ?? d.meta.sector_id ?? d.meta.startLevel ?? d.startLevel;
+  }
+  return d?.startLevel;
+}
+
+/**
+ * Validates and resolves the authoritative `startLevel` for a decoded IBR2 replay across both
+ * `replayRecorder` and `replayController` transports, enforcing registered `schemaVersion: 2`
+ * presence and exact `levelHash` parity for v2 payloads.
+ * @param {Record<string, any>} decoded Decoded IBR2 replay payload.
+ * @param {(id: number) => Record<string, any> | null} getLevelFn Level registry lookup.
+ * @returns {number}
+ */
+export function resolveReplayStartLevel(decoded, getLevelFn) {
+  if (decoded?.meta?.levelSchemaVersion !== 2) {
+    const lvl = decoded?.startLevel ?? 1;
+    if (!Number.isInteger(lvl) || lvl < 1 || lvl > 3) throw new Error(`Invalid replay startLevel: ${lvl}`);
+    return lvl;
+  }
+  const metaLvl = resolveReplayLevelId(decoded);
+  const lvlDef = Number.isInteger(metaLvl) && metaLvl >= 1 && metaLvl <= 99 ? getLevelFn?.(metaLvl) : null;
+  if (!lvlDef || lvlDef.schemaVersion !== 2) {
+    throw new Error(`Unregistered schemaVersion 2 level for IBR2 replay: ${metaLvl}`);
+  }
+  const wantHash = decoded.meta.levelHash;
+  if (!lvlDef.levelHash || typeof wantHash !== 'string' || !wantHash || wantHash !== lvlDef.levelHash) {
+    throw new Error(
+      `IBR2 v2 levelHash mismatch: expected ${wantHash || '<missing>'}, got ${lvlDef.levelHash || '<uncompiled>'}`
+    );
+  }
+  return metaLvl;
+}

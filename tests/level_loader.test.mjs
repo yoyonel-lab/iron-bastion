@@ -16,6 +16,7 @@ import {
 import {
   compileBezierCurve,
   evaluateBezierCurve,
+  ensureV2RuntimeLoaded,
   getAllLevels,
   getBiomeForLevel,
   getBossArchetype,
@@ -992,4 +993,63 @@ test('7. PR #247 review regressions (R247-01..04): teleportZ bounds/O(1), rebuil
   assert.equal(disposedCachedAoGeo, 0, 'Process-cached AO geometry must NOT be disposed');
 
   resetBuiltinLevels();
+});
+
+test('8. Lot 1 v2 lazy isolation: invalid schemaVersion rejected, v2_runtime_not_loaded guard, ensureV2RuntimeLoaded registers core+runtime', async () => {
+  const { getV2RailRuntime, getV2SplineCore, registerV2RailRuntime, registerV2SplineCore } =
+    await import('../src/core/v2RailBridge.js');
+  const badSchema = registerLevel({
+    schemaVersion: 99,
+    id: 50,
+    key: 'bad_schema',
+    name: 'Bad Schema',
+    biome: 'ocean',
+    bossArchetype: 'iron_bastion',
+    scenery: { props: [] },
+    waves: [{ enemies: [{ kind: 'xfoil', x: 0, y: 8, z: -50 }] }],
+    rings: [],
+  });
+  assert.equal(badSchema.ok, false);
+  assert.ok(badSchema.errors.includes('invalid_schema_version'));
+
+  await ensureV2RuntimeLoaded();
+  assert.ok(getV2SplineCore(), 'ensureV2RuntimeLoaded must register v2 spline core');
+  assert.ok(getV2RailRuntime(), 'ensureV2RuntimeLoaded must register v2 rail runtime');
+
+  const prevCore = getV2SplineCore();
+  const prevRuntime = getV2RailRuntime();
+  const v2Sample = {
+    schemaVersion: 2,
+    id: 51,
+    key: 'v2_unloaded',
+    name: 'V2 Unloaded',
+    biome: 'canyon',
+    bossArchetype: 'canyon_goliath',
+    corridorSpline: {
+      points: [
+        { co: [0, 0, 0], handleLeft: [0, 0, 20], handleRight: [0, 0, -20] },
+        { co: [0, 0, -400], handleLeft: [0, 0, -380], handleRight: [0, 0, -420] },
+      ],
+    },
+    segments: [{ id: 'seg0', kind: 'corridor', startS: 0, endS: 400 }],
+    scenery: { props: [] },
+    waves: [],
+    rings: [],
+  };
+  try {
+    registerV2SplineCore(null);
+    const guardCore = registerLevel(v2Sample);
+    assert.equal(guardCore.ok, false);
+    assert.deepEqual(guardCore.errors, ['v2_runtime_not_loaded']);
+
+    registerV2SplineCore(prevCore);
+    registerV2RailRuntime(null);
+    const guardRuntime = registerLevel(v2Sample);
+    assert.equal(guardRuntime.ok, false);
+    assert.deepEqual(guardRuntime.errors, ['v2_runtime_not_loaded']);
+  } finally {
+    registerV2SplineCore(prevCore);
+    registerV2RailRuntime(prevRuntime);
+    resetBuiltinLevels();
+  }
 });

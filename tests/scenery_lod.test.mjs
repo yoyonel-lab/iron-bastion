@@ -180,7 +180,17 @@ test('Track G matrix cache: bit-exact transforms, zero immobile upload, translat
   slot1.mesh.updateMatrix = origUpdate1;
   assertBitExactPartMatrices(batch, [slot0, slot1]);
 
-  // (d) Rotation & scale mutation: invalidates cache and stays bit-exact
+  // (d) Rotation & scale mutation: RS_EPS=1e-5 skips sub-epsilon noise, rebuilds on larger delta
+  const v0SubEps = im0.version;
+  const origScaleX = slot1.mesh.scale.x;
+  const origRotY = slot0.mesh.rotation.y;
+  slot0.mesh.rotation.y += 1e-6;
+  slot1.mesh.scale.x += 1e-6;
+  sys.sync({ phase: 1 });
+  assert.equal(im0.version, v0SubEps, 'sub-RS_EPS rotation/scale noise must NOT trigger rebuild');
+  slot0.mesh.rotation.y = origRotY;
+  slot1.mesh.scale.x = origScaleX;
+
   slot0.mesh.rotation.y += 0.55;
   slot1.mesh.scale.set(2.0, 1.1, 0.65);
   const v0Rot = im0.version;

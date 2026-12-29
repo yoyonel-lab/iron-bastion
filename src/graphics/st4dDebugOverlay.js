@@ -507,7 +507,30 @@ export function createSt4dDebugOverlay({
   const bossTrail = { level: -1, pts: [] };
   const waterFootprints = createWaterFootprintDebug();
   const baseOrbitMaxDist = orbitControls?.maxDistance ?? 95;
+  let savedOrbitMaxDist = baseOrbitMaxDist;
+  let orbitMaxRaised = false;
+  let badgeEl = null;
+  let v2RailBadgeActive = false;
   let enabled = false;
+
+  const getBadge = () => {
+    if (typeof document === 'undefined') return null;
+    if (!badgeEl || !badgeEl.isConnected) badgeEl = document.getElementById('st4d-debug-pill');
+    return badgeEl;
+  };
+  const syncOrbitMaxDist = (wantWide) => {
+    if (!orbitControls) return;
+    if (wantWide && !orbitMaxRaised) {
+      savedOrbitMaxDist = Number.isFinite(orbitControls.maxDistance)
+        ? orbitControls.maxDistance
+        : baseOrbitMaxDist;
+      orbitControls.maxDistance = 380;
+      orbitMaxRaised = true;
+    } else if (!wantWide && orbitMaxRaised) {
+      orbitControls.maxDistance = savedOrbitMaxDist;
+      orbitMaxRaised = false;
+    }
+  };
 
   const recordWaterEntry = (x, waterY, z, wS, hS, hx, hz, tag) =>
     waterFootprints.record(x, waterY, z, wS, hS, hx, hz, tag, state?.worldScrollZ || 0, state?.simTime || 0);
@@ -515,16 +538,17 @@ export function createSt4dDebugOverlay({
   function setEnabled(next) {
     enabled = Boolean(next);
     root.visible = enabled;
-    if (orbitControls) orbitControls.maxDistance = enabled ? 380 : baseOrbitMaxDist;
+    syncOrbitMaxDist(enabled && Boolean(state?.v2Rail));
     if (!enabled) {
       staticTrails.clear();
       bossTrail.pts.length = 0;
     }
-    const badge = typeof document !== 'undefined' ? document.getElementById('st4d-debug-pill') : null;
+    const badge = getBadge();
     if (badge) {
       badge.style.display = enabled ? '' : 'none';
       if (enabled) badge.textContent = 'ST4D DEBUG: ON (F4)';
     }
+    v2RailBadgeActive = false;
     return enabled;
   }
 
@@ -769,7 +793,9 @@ export function createSt4dDebugOverlay({
     const enemyOverlap = updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip);
     renderPlayerBox(verts, cols, hasShip, obsOverlap || enemyOverlap);
     waterFootprints.render(verts, cols, arenas, state, pushBoxWireEdges, renderScrollZ);
+    syncOrbitMaxDist(Boolean(state?.v2Rail));
     if (state?.v2Rail && (state.fsm?.activePhase ?? 1) === 1) {
+      v2RailBadgeActive = true;
       renderV2RailDebugOverlay({
         state,
         kin,
@@ -779,8 +805,9 @@ export function createSt4dDebugOverlay({
         emitTube: (pts, hex, radius, alpha) =>
           emitTubeWithGradient(pts, hex, radius, tubeBuf, startInst, endInst, tipCounter, () => alpha),
       });
-    } else if (typeof document !== 'undefined') {
-      const badge = document.getElementById('st4d-debug-pill');
+    } else if (v2RailBadgeActive) {
+      v2RailBadgeActive = false;
+      const badge = getBadge();
       if (badge && badge.textContent?.startsWith('F4 RAIL V2')) badge.textContent = 'ST4D DEBUG: ON (F4)';
     }
     flushInst(obsInst, boxCount.n);

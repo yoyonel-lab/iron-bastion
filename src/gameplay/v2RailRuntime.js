@@ -16,7 +16,7 @@ import {
   projectRailLocalToCameraFrame,
   resolveBranchGate,
 } from '../core/corridorSpline.js';
-import { getCompiledBezierCurve } from './levelLoader.js';
+import { registerV2RailRuntime, getV2CurveLookup } from '../core/v2RailBridge.js';
 
 export const RING_SPAWN_AHEAD_S = 155;
 const DEFAULT_ENEMY_SPAWN_DS = 142;
@@ -105,6 +105,8 @@ export function createV2RailRuntime(lvlDef) {
     shipU: 0,
     shipV: 6.5,
     appliedFloorY: frame.floorY,
+    _evalS: 0,
+    _evalBranch: null,
     bossApproachTriggered: false,
     projVec: { x: 0, y: 0, z: 0 },
   };
@@ -224,7 +226,9 @@ function spawnV2Wave(rail, wave, s, spawnEnemy, outbox) {
       rail.scratchFrame
     );
     const curve =
-      en.pattern === 'bezier' && en.bezierCurveId ? getCompiledBezierCurve(rail.levelId, en.bezierCurveId) : null;
+      en.pattern === 'bezier' && en.bezierCurveId
+        ? (getV2CurveLookup()?.(rail.levelId, en.bezierCurveId) ?? null)
+        : null;
     spawnEnemy(en.kind, p.x, p.y, p.z, en.patternOffset ?? 0, en.pattern ?? 'weave', curve, {
       localU: u,
       localV: v,
@@ -324,7 +328,12 @@ export function syncV2RailFrameForScroll(state, kin) {
   const rail = state.v2Rail;
   if (!rail) return;
   const s = clamp(state.worldScrollZ, 0, rail.spline.totalLength);
-  evaluateCorridorSpline(rail.spline, s, rail.frame, rail.activeBranchDelta);
+  const branch = rail.activeBranchDelta || null;
+  if (rail._evalS !== s || rail._evalBranch !== branch) {
+    evaluateCorridorSpline(rail.spline, s, rail.frame, branch);
+    rail._evalS = s;
+    rail._evalBranch = branch;
+  }
   applyRailFloorDelta(state, kin, rail, s, false);
 }
 
@@ -347,7 +356,13 @@ export function stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outb
   rail.shipV = kin.shipLocal.v = kin.shipPos.y - (rail.appliedFloorY ?? rail.frame.floorY);
 
   const curSeg = advanceSegmentsAndBranches(rail, s, state, outbox);
-  evaluateCorridorSpline(rail.spline, s, rail.frame, rail.activeBranchDelta);
+  const branch = rail.activeBranchDelta || null;
+  const evalS = clamp(s, 0, rail.spline.totalLength);
+  if (rail._evalS !== evalS || rail._evalBranch !== branch) {
+    evaluateCorridorSpline(rail.spline, evalS, rail.frame, branch);
+    rail._evalS = evalS;
+    rail._evalBranch = branch;
+  }
   applyRailFloorDelta(state, kin, rail, s, true);
 
   rail.segTimer += dt;
@@ -361,3 +376,10 @@ export function stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outb
     fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
   }
 }
+
+registerV2RailRuntime({
+  copyCorridorFrame,
+  createV2RailRuntime,
+  syncV2RailFrameForScroll,
+  stepV2RailDirector,
+});

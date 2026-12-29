@@ -222,6 +222,13 @@ function updateGorgeBackdropVisuals(gorge, bd) {
   markStaticSubtreeDirty(gorge);
 }
 
+function syncV2RailPropYaw(s, alpha) {
+  const pYaw = s.prevRailYaw ?? s.currRailYaw ?? 0;
+  const dYaw = (s.currRailYaw ?? 0) - pYaw;
+  const nextRotY = (s.railBaseRotY || 0) + pYaw + Math.atan2(Math.sin(dYaw), Math.cos(dYaw)) * alpha;
+  if (Math.abs(nextRotY - s.mesh.rotation.y) > 1e-4) s.mesh.rotation.y = nextRotY;
+}
+
 /**
  * Interpolates active scenery positions (`prevPos` -> `currPos`), animates visible props and boss backdrops,
  * and synchronizes instanced scenery matrices for the active camera and phase.
@@ -257,11 +264,7 @@ export function updateSceneryVisuals(list, alpha, t, cam, state, arenas, dt, fro
     s.mesh.matrixWorldAutoUpdate = active;
     if (!active) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
-    if (s._v2RailInit) {
-      const pYaw = s.prevRailYaw ?? s.currRailYaw ?? 0;
-      const dYaw = (s.currRailYaw ?? 0) - pYaw;
-      s.mesh.rotation.y = (s.railBaseRotY || 0) + pYaw + Math.atan2(Math.sin(dYaw), Math.cos(dYaw)) * alpha;
-    }
+    if (s._v2RailInit) syncV2RailPropYaw(s, alpha);
     animateSceneryProp(s, t, arenas, dt, frozen, wCtx);
   }
   const bd = list.bossBackdrop;

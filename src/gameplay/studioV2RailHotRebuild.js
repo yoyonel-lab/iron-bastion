@@ -101,6 +101,8 @@ export function hotRebuildV2RailRuntime(state, kin, lvlDef, { resetProgress = fa
   updateTelegraphState(nextRail, s, null, true);
   evaluateCorridorSpline(nextRail.spline, s, nextRail.frame, nextRail.activeBranchDelta);
   copyCorridorFrame(nextRail.prevFrame, nextRail.frame);
+  nextRail._evalS = NaN;
+  nextRail._evalBranch = null;
   nextRail.appliedFloorY = nextRail.frame.floorY;
   state.plateauY = state.prevPlateauY = nextRail.frame.floorY;
   syncHotRebuildShip(kin, nextRail, s, rawPrevV);

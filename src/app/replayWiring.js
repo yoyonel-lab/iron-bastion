@@ -3,7 +3,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
-import { V2_RAIL_DEMO_LEVEL_ID } from '../core/corridorSpline.js';
+import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PERIODIC_CHECKPOINT_INTERVAL_TICKS,
@@ -71,6 +71,8 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
     state: b.state,
     sessionFsm: b.sessionFsm,
     photo: b.refs.photo,
+    ensureLevelRegistered: (/** @type {number} */ id) =>
+      id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null,
   };
   const ctrl = createReplayBarAdapter(o);
   await b.mountReplayBar(() => ctrl.restart(), ctrl);
@@ -118,11 +120,12 @@ export function ensureV2DemoLevelRegistered() {
     import('../gameplay/levelLoader.js'),
   ])
     .then(
-      ([
+      async ([
         { V2_RAIL_DEMO_LEVEL_ID, buildV2RailDemoLevel },
         { validateLevelDefinition },
-        { getLevel, registerLevel },
+        { ensureV2RuntimeLoaded, getLevel, registerLevel },
       ]) => {
+        await ensureV2RuntimeLoaded();
         if (!getLevel(V2_RAIL_DEMO_LEVEL_ID)) {
           registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
         }
@@ -487,9 +490,12 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       refs.loop.renderCurrentFrame?.();
     },
   });
+  refs.ensureLevelRegistered = (/** @type {number} */ id) =>
+    id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null;
   refs.replay = (deps.createReplayController || createReplayController)({
     ...shared,
     startMissionImpl: rawStartMission,
+    ensureLevelRegistered: refs.ensureLevelRegistered,
     setBeforePhysicsStep: (/** @type {any} */ fn) => refs.loop.setBeforePhysicsStep?.(fn),
     onReplayChange: (/** @type {{ active: boolean, replayUrl?: string | null }} */ { active, replayUrl }) => {
       if (active) {

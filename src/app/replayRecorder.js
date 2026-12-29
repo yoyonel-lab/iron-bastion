@@ -10,6 +10,7 @@ import {
   generateRunId,
   quantizeAxis,
   quantizeUnit,
+  resolveReplayStartLevel,
 } from '../core/replayFormat.js';
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
@@ -380,7 +381,7 @@ export function createReplayRecorder(cfg) {
     const drv = opts.driveFromReplayData || null;
     r.currentRunId = opts.runId || generateRunId();
     r.driverIsIbr2 = Boolean(drv?.format === 'IBR2');
-    const resolvedStart = opts.startLevel ?? (drv ? resolveReplayStartLevel(drv) : 1);
+    const resolvedStart = opts.startLevel ?? (drv ? resolveReplayStartLevel(drv, getLevel) : 1);
     r.startLevel = resolvedStart;
     r.lastTrackedLevel = resolvedStart;
     Object.assign(r, {
@@ -397,26 +398,10 @@ export function createReplayRecorder(cfg) {
     return launchSession(SESSION_EVENT.LAUNCH_MISSION, Boolean(drv));
   }
 
-  function resolveReplayStartLevel(decoded) {
-    if (decoded.meta?.levelSchemaVersion !== 2) return decoded.startLevel;
-    const metaLvl = decoded.meta.levelId ?? decoded.startLevel;
-    const lvlDef = Number.isInteger(metaLvl) && metaLvl >= 1 && metaLvl <= 99 ? getLevel(metaLvl) : null;
-    if (!lvlDef || lvlDef.schemaVersion !== 2) {
-      throw new Error(`Unregistered schemaVersion 2 level for IBR2 replay: ${metaLvl}`);
-    }
-    const wantHash = decoded.meta.levelHash;
-    if (!lvlDef.levelHash || typeof wantHash !== 'string' || !wantHash || wantHash !== lvlDef.levelHash) {
-      throw new Error(
-        `IBR2 v2 levelHash mismatch: expected ${wantHash || '<missing>'}, got ${lvlDef.levelHash || '<uncompiled>'}`
-      );
-    }
-    return metaLvl;
-  }
-
   /** @param {any} payload @param {Record<string, any>} [opts] */
   function startReplay(payload, opts = {}) {
     const decoded = decodeSyncOrDecoded(payload);
-    const resolvedStartLevel = resolveReplayStartLevel(decoded);
+    const resolvedStartLevel = resolveReplayStartLevel(decoded, getLevel);
     resetCommon('replay', false);
     checkpoints.importBase64Map(decoded.meta?.sectorCheckpoints, {
       maxTick: decoded.totalTicks,

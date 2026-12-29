@@ -578,6 +578,34 @@ test('replaySession adapter + actions cover json/ibr2 seek, export, import, watc
 
   actions.exitReplay();
   assert.equal(mounted, 2);
+
+  // v2 lazy registration via ensureLevelRegistered on watchLastReplay & importReplayBytes
+  const v2Calls = [];
+  const v2Actions = createReplaySessionActions({
+    state,
+    sessionFsm,
+    audio: makeAudioStub(),
+    photo,
+    uiShell: { pauseMenu: { closeModal() {} }, endScreen: { hide() {} }, showReplayNotice() {} },
+    ensureLevelRegistered: async (id) => v2Calls.push(`ensure:${id}`),
+    getReplay: () => replay,
+    getReplayRecorder: () => ({
+      readLastReplaySummary: async () => ({ sector_id: 4 }),
+      replayCurrentOrLastRun: async () => (v2Calls.push('replayLast'), { ok: true }),
+      decodeReplayBytes: async () => ({ meta: { levelSchemaVersion: 2, levelId: 4 }, startLevel: 1 }),
+      startReplayFromBytes: async () => (v2Calls.push('startBytes'), { ok: true }),
+      getStatus: () => ({ mode: 'replay', tick: 0, totalTicks: 10, startLevel: 4, checkpoints: [] }),
+    }),
+    getAppController: () => null,
+    getLoopRef: () => ({ flushResumeClock() {} }),
+    mountReplayBar: async () => {},
+    disposeReplayBar: () => {},
+  });
+  assert.equal((await v2Actions.watchLastReplay()).ok, true);
+  assert.deepEqual(v2Calls.slice(0, 2), ['ensure:4', 'replayLast']);
+  v2Calls.length = 0;
+  assert.equal((await v2Actions.importReplayBytes({ bytes: ibr2Bytes })).ok, true);
+  assert.deepEqual(v2Calls.slice(0, 2), ['ensure:4', 'startBytes']);
   assert.equal(disposed, 1);
   assert.equal(returned, 1);
   assert.ok(jsonStopped >= 2);

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { resolveAltitudeFrame } from '../core/altitudeContract.js';
+import { evalWaterYAtZ, resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
@@ -403,7 +403,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     for (let i = 0; pool && i < pool.activeCount && activeOv < MAX_SUBMERGED_DEBRIS; i++) {
       const m = pool.slots[pool.activeIndices[i]].mesh;
       if (!m?.visible) continue;
-      const dWaterY = frame ? frame.evalFloorYAtZ(m.position.z) : waterY;
+      const dWaterY = frame ? evalWaterYAtZ(frame, m.position.z) : waterY;
       const py = m.position.y;
       if (
         py > dWaterY + 0.9 ||

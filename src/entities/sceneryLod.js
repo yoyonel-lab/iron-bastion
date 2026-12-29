@@ -136,6 +136,8 @@ function writePartMatrix(dst, outOff, base, baseOff, px, py, pz) {
  * @param {ScenerySlot} slot
  * @returns {boolean} True when cached matrix values changed.
  */
+const RS_EPS = 1e-5;
+
 function updateSlotCache(batch, slot) {
   const m = slot.mesh;
   const p = m.position;
@@ -146,13 +148,13 @@ function updateSlotCache(batch, slot) {
   let c = slot._lodMatCache;
   const rsDirty =
     !c ||
-    c.qx !== q.x ||
-    c.qy !== q.y ||
-    c.qz !== q.z ||
-    c.qw !== q.w ||
-    c.sx !== sc.x ||
-    c.sy !== sc.y ||
-    c.sz !== sc.z ||
+    Math.abs(c.qx - q.x) > RS_EPS ||
+    Math.abs(c.qy - q.y) > RS_EPS ||
+    Math.abs(c.qz - q.z) > RS_EPS ||
+    Math.abs(c.qw - q.w) > RS_EPS ||
+    Math.abs(c.sx - sc.x) > RS_EPS ||
+    Math.abs(c.sy - sc.y) > RS_EPS ||
+    Math.abs(c.sz - sc.z) > RS_EPS ||
     c.ovRef !== ov ||
     c.partsLen !== partsLen;
   if (rsDirty) {

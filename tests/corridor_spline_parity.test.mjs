@@ -154,3 +154,62 @@ test('Python corridor_math matches JS corridorSpline within 1e-12 (main rail + b
     assert.ok(delta <= TOL, `maxΔ${metric} exceeded ${TOL}: got ${delta}`);
   }
 });
+
+test('Python corridor_math matches JS corridorSpline on duplicate-knot dedup & steep climbing branch tangent (<= 1e-12)', () => {
+  const demo = buildV2RailDemoLevel();
+  const branchDef = {
+    splineDelta: [
+      { f: 0.35, du: 20, dv: 16, dRollDeg: 10 },
+      { f: 0.350005, du: 18, dv: 14, dRollDeg: 12 },
+      { f: 0.7, du: -10, dv: 8, dRollDeg: -6 },
+    ],
+  };
+  const compiledJs = compileCorridorSpline(demo.corridorSpline);
+  const samples = linspace(500, 900, 17);
+  const payload = {
+    corridorSpline: demo.corridorSpline,
+    mainSamples: [],
+    branches: [{ branchId: 'steep_dup', branchDef, startS: 500, reconvergeS: 900, samples }],
+  };
+  const stdout = execFileSync('python3', ['-c', PY_PARITY_SCRIPT, BLENDER_DIR], {
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+  });
+  const pyRes = JSON.parse(stdout);
+  const brJs = compileBranchDelta('steep_dup', branchDef, 500, 900);
+  assert.equal(brJs.fKeys?.length, 4, 'Duplicate knot within 1e-5 must collapse');
+  const maxDeltas = { pos: 0, tan: 0, up: 0, right: 0, rollRad: 0, halfWidth: 0, minY: 0, maxY: 0, speedMul: 0 };
+  const out = createCorridorFrameOut();
+  for (let i = 0; i < samples.length; i++) {
+    out._hintIdx = 0;
+    evaluateCorridorSpline(compiledJs, samples[i], out, brJs);
+    updateMaxDeltas(maxDeltas, out, pyRes.branchFrames.steep_dup[i]);
+  }
+  for (const [metric, delta] of Object.entries(maxDeltas)) {
+    assert.ok(delta <= TOL, `maxΔ${metric} exceeded ${TOL}: got ${delta}`);
+  }
+});
+
+test('Python corridor_math guards NaN in eval_hermite_deriv and _apply_branch_override', () => {
+  const pyCheck = `
+import json, math, sys
+sys.path.insert(0, sys.argv[1])
+import corridor_math as cm
+assert cm.eval_hermite_deriv([0.0, 0.5, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0], float("nan")) == 0.0
+demo_cs = json.loads(sys.stdin.read())
+compiled = cm.compile_corridor_spline(demo_cs)
+br = cm.compile_branch_delta("nan_br", {"splineDelta": [{"f": 0.5, "du": 10.0}]}, float("nan"), 200.0)
+fr = cm.evaluate_corridor_spline(compiled, 100.0, br)
+assert all(math.isfinite(fr[k]) for k in ("px", "py", "pz", "tx", "ty", "tz", "rx", "ry", "rz", "ux", "uy", "uz"))
+br2 = cm.compile_branch_delta("ok_br", {"splineDelta": [{"f": 0.5, "du": 10.0}]}, 0.0, 200.0)
+fr2 = cm.evaluate_corridor_spline(compiled, float("nan"), br2)
+assert all(math.isfinite(fr2[k]) for k in ("px", "py", "pz", "tx", "ty", "tz"))
+print("OK")
+`;
+  const demo = buildV2RailDemoLevel();
+  const out = execFileSync('python3', ['-c', pyCheck, path.join(BLENDER_DIR, 'iron_bastion_studio')], {
+    input: JSON.stringify(demo.corridorSpline),
+    encoding: 'utf8',
+  });
+  assert.equal(out.trim(), 'OK');
+});

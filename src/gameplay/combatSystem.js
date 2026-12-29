@@ -16,7 +16,7 @@ import { createCombatVfx, copyPos, copyQuat } from './combatVfx.js';
 import { createCombatDebris, anchorWorld } from './combatDebris.js';
 import { createCombatPlayerDamage } from './combatPlayerDamage.js';
 import { createCombatProjectiles } from './combatProjectiles.js';
-import { projectRailLocalToCameraFrame } from '../core/corridorSpline.js';
+import { getV2SplineCore } from '../core/v2RailBridge.js';
 
 /** Nova bomb enemy/boss damage and forward Z range. */
 const NOVA_BOMB_ENEMY_DAMAGE = 120;
@@ -378,7 +378,9 @@ export function createCombatSystem(cfg) {
   const _ringPose = { yaw: 0 };
   function advanceRingPosition(r, dt) {
     if (!r.v2Rail) return void (r.currPos.z += state.worldSpeed * dt);
-    projectRailLocalToCameraFrame(
+    const v2Core = getV2SplineCore();
+    if (!v2Core) return;
+    v2Core.projectRailLocalToCameraFrame(
       r.v2Rail.spline,
       r.v2Rail.frame,
       r.railS,

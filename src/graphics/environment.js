@@ -588,8 +588,30 @@ export function createEnvironment(
   let lastSyncedRegistryVer = -1;
   let lastCustomBiomeKey = null;
   let lastCustomCloudPanoUrl = null;
+  let lastSunHeadingYaw = 0;
+  let lastSunCustomSpec = null;
+  const _rotSunBase = new THREE.Vector3();
   let lastBiomeArgs = { canyonMix: 0, jungleMix: 0, plateauY: 0, activePhase: 1, biomeKey: null };
   let lastApplied = { ver: -1, c: NaN, j: NaN, override: null, key: null, effC: 0, effJ: 0, customSpec: null };
+
+  function applyHeadingRotatedSun(customSpec, headingYaw) {
+    const baseDir = customSpec?.lighting?.sunDir;
+    if (Array.isArray(baseDir) && baseDir.length === 3) {
+      _rotSunBase.set(baseDir[0], baseDir[1], baseDir[2]);
+      if (_rotSunBase.lengthSq() > 1e-6) _rotSunBase.normalize();
+      else _rotSunBase.copy(SUN_DIR);
+    } else {
+      _rotSunBase.copy(SUN_DIR);
+    }
+    const cy = Math.cos(headingYaw);
+    const sy = Math.sin(headingYaw);
+    sunLight.position.set(
+      (_rotSunBase.x * cy + _rotSunBase.z * sy) * 140,
+      _rotSunBase.y * 140,
+      (-_rotSunBase.x * sy + _rotSunBase.z * cy) * 140
+    );
+    markStaticSubtreeDirty(sunLight);
+  }
 
   function syncLightingCacheFromRegistry() {
     for (let i = 0; i < 3; i++) {
@@ -779,17 +801,16 @@ export function createEnvironment(
       skyDome.rotation.y = headingYaw;
       skyDome.updateMatrix();
       markStaticSubtreeDirty(skyDome);
-      if (!customSpec) {
-        const cy = Math.cos(headingYaw);
-        const sy = Math.sin(headingYaw);
-        sunLight.position.set(
-          (SUN_DIR.x * cy + SUN_DIR.z * sy) * 140,
-          SUN_DIR.y * 140,
-          (-SUN_DIR.x * sy + SUN_DIR.z * cy) * 140
-        );
-        markStaticSubtreeDirty(sunLight);
-      }
     }
+    const sunYawDirty =
+      lastSunHeadingYaw !== headingYaw ||
+      (dirty && headingYaw !== 0) ||
+      (customSpec !== lastSunCustomSpec && headingYaw !== 0);
+    if (sunYawDirty) {
+      applyHeadingRotatedSun(customSpec, headingYaw);
+      lastSunHeadingYaw = headingYaw;
+    }
+    lastSunCustomSpec = customSpec;
     vistaBackdrop.update(effC, effJ, backdropAlt, customSpec?.backdrop || null, headingYaw);
     syncWaterlineUniforms(altitudeOrY);
     if (customSpec) syncRiverMistUniforms(0, altitudeOrY, customSpec.water.mist);

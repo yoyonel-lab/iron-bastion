@@ -7,17 +7,24 @@
  */
 import { clamp } from './math.js';
 import { CORRIDOR_BOUNDS } from './worldSpecs.js';
+import {
+  BISHOP_FRAME_MODE,
+  DANGEROUS_BRANCH_KEYS,
+  MIN_BRANCH_TELEGRAPH_LEAD_S,
+  V2_RAIL_DEMO_LEVEL_ID,
+  createCorridorFrameOut,
+  registerV2SplineCore,
+} from './v2RailBridge.js';
 
-/** Canonical twist-free rail frame mode mandated by ADR-0024 §6.2. */
-export const BISHOP_FRAME_MODE = 'bishop_parallel_transport';
-/** Minimum branch telegraph lead distance (`>= 2.5 s` at `MAX_BOOST_SPEED = 126 u/s`). */
-export const MIN_BRANCH_TELEGRAPH_LEAD_S = 315;
+export {
+  BISHOP_FRAME_MODE,
+  MIN_BRANCH_TELEGRAPH_LEAD_S,
+  V2_RAIL_DEMO_LEVEL_ID,
+  DANGEROUS_BRANCH_KEYS,
+  createCorridorFrameOut,
+};
 /** Default LUT samples per cubic Bézier corridor segment. */
 export const DEFAULT_CORRIDOR_LUT_STEPS = 64;
-/** Canonical numeric level ID for the built-in `schemaVersion: 2` demo sector. */
-export const V2_RAIL_DEMO_LEVEL_ID = 4;
-/** Prototype-pollution-prone keys rejected for v2 branch identifiers. */
-export const DANGEROUS_BRANCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * Normalizes `schemaVersion: 2` rail-anchored props (`s`, `u`, `v`) to populate Cartesian
@@ -110,35 +117,6 @@ const smootherstep01 = (x) => {
 };
 
 /**
- * Allocates a reusable mutable {@link CorridorFrame} for zero-GC evaluation.
- * @returns {CorridorFrame}
- */
-export function createCorridorFrameOut() {
-  return {
-    s: 0,
-    px: 0,
-    py: 0,
-    pz: 0,
-    tx: 0,
-    ty: 0,
-    tz: -1,
-    rx: 1,
-    ry: 0,
-    rz: 0,
-    ux: 0,
-    uy: 1,
-    uz: 0,
-    rollRad: 0,
-    halfWidth: CORRIDOR_BOUNDS.boundX,
-    minY: CORRIDOR_BOUNDS.minY,
-    maxY: CORRIDOR_BOUNDS.maxY,
-    speedMul: 1,
-    floorY: 0,
-    _hintIdx: 0,
-  };
-}
-
-/**
  * Computes Fritsch-Carlson monotone cubic Hermite slopes over `(xs, ys)` with optional zero boundary slopes.
  * Guarantees C1 continuity and zero overshoot across control knots.
  * @param {Float64Array} xs Strictly increasing knot coordinates.
@@ -202,6 +180,29 @@ function evalHermite(xs, ys, ms, x) {
     (t3 - 2 * t2 + t) * h * ms[lo] +
     (-2 * t3 + 3 * t2) * ys[hi] +
     (t3 - t2) * h * ms[hi]
+  );
+}
+
+function evalHermiteDeriv(xs, ys, ms, x) {
+  const n = xs.length;
+  if (n < 2 || !Number.isFinite(x) || x <= xs[0] || x >= xs[n - 1]) return 0;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= x) lo = mid;
+    else hi = mid;
+  }
+  const h = xs[hi] - xs[lo];
+  if (h <= EPS) return 0;
+  const t = (x - xs[lo]) / h;
+  const t2 = t * t;
+  return (
+    ((6 * t2 - 6 * t) * ys[lo] +
+      (3 * t2 - 4 * t + 1) * h * ms[lo] +
+      (-6 * t2 + 6 * t) * ys[hi] +
+      (3 * t2 - 2 * t) * h * ms[hi]) /
+    h
   );
 }
 
@@ -469,7 +470,7 @@ export function compileBranchDelta(branchId, branchDef, startS, reconvergeS) {
       dWidthM: null,
     };
   }
-  const interior = raw
+  const sorted = raw
     .map((pt, i) => {
       const fRaw = Number.isFinite(pt.f)
         ? pt.f
@@ -485,6 +486,16 @@ export function compileBranchDelta(branchId, branchDef, startS, reconvergeS) {
       };
     })
     .sort((a, b) => a.f - b.f);
+
+  const interior = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const item = sorted[i];
+    if (interior.length > 0 && Math.abs(item.f - interior[interior.length - 1].f) <= 1e-5) {
+      interior[interior.length - 1] = item;
+    } else {
+      interior.push(item);
+    }
+  }
 
   const n = interior.length + 2;
   const fKeys = new Float64Array(n);
@@ -559,9 +570,43 @@ function applyRollToBasis(rbx, rby, rbz, ubx, uby, ubz, rollRad, out) {
   out.uz = ubz * c - rbz * sn;
 }
 
+const _brPrevT = new Float64Array(3);
+const _brNextT = new Float64Array(3);
+const _brPrevU = new Float64Array(3);
+const _brNextU = new Float64Array(3);
+
+function applyBranchTangent(dduDs, ddvDs, rbx, rby, rbz, ubx, uby, ubz, out) {
+  _brPrevT[0] = out.tx;
+  _brPrevT[1] = out.ty;
+  _brPrevT[2] = out.tz;
+  _brNextT[0] = out.tx + dduDs * rbx + ddvDs * ubx;
+  _brNextT[1] = out.ty + dduDs * rby + ddvDs * uby;
+  _brNextT[2] = out.tz + dduDs * rbz + ddvDs * ubz;
+  normalizeInto(_brNextT, out.tx, out.ty, out.tz);
+  _brPrevU[0] = ubx;
+  _brPrevU[1] = uby;
+  _brPrevU[2] = ubz;
+  transportBishopUp(_brPrevT, _brPrevU, _brNextT, _brNextU);
+  out.tx = _brNextT[0];
+  out.ty = _brNextT[1];
+  out.tz = _brNextT[2];
+  let nrx = _brNextT[1] * _brNextU[2] - _brNextT[2] * _brNextU[1];
+  let nry = _brNextT[2] * _brNextU[0] - _brNextT[0] * _brNextU[2];
+  let nrz = _brNextT[0] * _brNextU[1] - _brNextT[1] * _brNextU[0];
+  const rLen = Math.hypot(nrx, nry, nrz) || 1;
+  nrx /= rLen;
+  nry /= rLen;
+  nrz /= rLen;
+  const nux = nry * _brNextT[2] - nrz * _brNextT[1];
+  const nuy = nrz * _brNextT[0] - nrx * _brNextT[2];
+  const nuz = nrx * _brNextT[1] - nry * _brNextT[0];
+  applyRollToBasis(nrx, nry, nrz, nux, nuy, nuz, out.rollRad, out);
+}
+
 function applyBranchOverride(branch, s, rbx, rby, rbz, ubx, uby, ubz, out) {
   const span = branch.reconvergeS - branch.startS;
-  if (span <= EPS || s < branch.startS || s > branch.reconvergeS) return;
+  if (!Number.isFinite(span) || span <= EPS || !Number.isFinite(s) || s < branch.startS || s > branch.reconvergeS)
+    return;
   const f = clamp((s - branch.startS) / span, 0, 1);
   if (branch.speedMul !== 1.0) {
     const env = smootherstep01(f / 0.15) * (1 - smootherstep01((f - 0.85) / 0.15));
@@ -570,13 +615,17 @@ function applyBranchOverride(branch, s, rbx, rby, rbz, ubx, uby, ubz, out) {
   if (!branch.hasDelta || !branch.fKeys) return;
   const du = evalHermite(branch.fKeys, branch.duVals, branch.duM, f);
   const dv = evalHermite(branch.fKeys, branch.dvVals, branch.dvM, f);
+  const dduDs = evalHermiteDeriv(branch.fKeys, branch.duVals, branch.duM, f) / span;
+  const ddvDs = evalHermiteDeriv(branch.fKeys, branch.dvVals, branch.dvM, f) / span;
   const dRoll = evalHermite(branch.fKeys, branch.dRollVals, branch.dRollM, f);
   const dWidth = evalHermite(branch.fKeys, branch.dWidthVals, branch.dWidthM, f);
   out.px += rbx * du + ubx * dv;
   out.py += rby * du + uby * dv;
   out.pz += rbz * du + ubz * dv;
-  if (dRoll !== 0) {
-    out.rollRad += dRoll;
+  if (dRoll !== 0) out.rollRad += dRoll;
+  if (Math.abs(dduDs) > EPS || Math.abs(ddvDs) > EPS) {
+    applyBranchTangent(dduDs, ddvDs, rbx, rby, rbz, ubx, uby, ubz, out);
+  } else if (dRoll !== 0) {
     applyRollToBasis(rbx, rby, rbz, ubx, uby, ubz, out.rollRad, out);
   }
   out.halfWidth = Math.max(8, out.halfWidth + dWidth);
@@ -735,6 +784,37 @@ export function resolveBranchGate(segment, u, v) {
   return uOnlyMatch || fallback;
 }
 
+const _textEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+function pushUtf8CodePoint(bytes, c) {
+  if (c < 0x80) bytes.push(c);
+  else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+  else if (c >= 0x10000)
+    bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+  else bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+}
+
+function encodeUtf8Bytes(str) {
+  if (_textEncoder) return _textEncoder.encode(str);
+  const bytes = [];
+  for (let i = 0; i < str.length; i++) {
+    let c = str.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        c = 0x10000 + (((c & 0x3ff) << 10) | (next & 0x3ff));
+        i++;
+      } else {
+        c = 0xfffd;
+      }
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      c = 0xfffd;
+    }
+    pushUtf8CodePoint(bytes, c);
+  }
+  return bytes;
+}
+
 /**
  * Computes a deterministic 32-bit FNV-1a hexadecimal content hash (`8` chars) for a level definition
  * (ignoring runtime compiled caches), stored in `IBR2` replay metadata for `schemaVersion: 2`.
@@ -748,15 +828,32 @@ export function computeLevelContentHash(levelDef) {
     key: levelDef.key,
     biome: levelDef.biome,
     bossArchetype: levelDef.bossArchetype,
+    corridor: levelDef.corridor ?? null,
+    pacing: levelDef.pacing ?? null,
+    waterfall: levelDef.waterfall ?? null,
+    initialEncounter: levelDef.initialEncounter ?? null,
     corridorSpline: levelDef.corridorSpline ?? null,
     segments: levelDef.segments ?? null,
     bossArena: levelDef.bossArena ?? null,
+    waves: Array.isArray(levelDef.waves) ? levelDef.waves : null,
+    rings: Array.isArray(levelDef.rings) ? levelDef.rings : null,
     sceneryProps: Array.isArray(levelDef.scenery?.props) ? levelDef.scenery.props : null,
     bezierCurves: Array.isArray(levelDef.bezierCurves) ? levelDef.bezierCurves : null,
   });
+  const bytes = encodeUtf8Bytes(payload);
   let h = 0x811c9dc5;
-  for (let i = 0; i < payload.length; i++) {
-    h = Math.imul(h ^ (payload.charCodeAt(i) & 0xff), 0x01000193) >>> 0;
+  for (let i = 0; i < bytes.length; i++) {
+    h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
   }
   return h.toString(16).padStart(8, '0');
 }
+
+registerV2SplineCore({
+  compileCorridorSpline,
+  compileBranchDelta,
+  evaluateCorridorSpline,
+  projectRailLocalToCameraFrame,
+  resolveBranchGate,
+  computeLevelContentHash,
+  normalizeV2PropCoords,
+});

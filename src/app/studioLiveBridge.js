@@ -17,6 +17,7 @@ import {
   validateStudioMessage,
 } from '../core/studioContracts.js';
 import { validateLevelDefinition, validateLevelPatchPayload } from '../core/levelSchema.js';
+// Statically pulls corridorSpline + v2RailRuntime in dev (self-registering both v2 bridges); studioLiveBridge is no-op stubbed in prod.
 import { hotRebuildV2RailRuntime } from '../gameplay/studioV2RailHotRebuild.js';
 import { applyBiomePatchToRegistry, validateBiomePatchPayload } from '../core/studioBiomePatch.js';
 import { resetBiomeRegistry } from '../core/biomeRegistry.js';

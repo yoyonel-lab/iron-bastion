@@ -16,7 +16,7 @@
 
 import { clamp, lerp } from './math.js';
 import { CORRIDOR_BOUNDS, CORRIDOR_MAX_Z, CORRIDOR_MIN_Z } from './worldSpecs.js';
-import { createCorridorFrameOut, evaluateCorridorSpline } from './corridorSpline.js';
+import { createCorridorFrameOut, getV2SplineCore } from './v2RailBridge.js';
 
 /** Default waterfall chute horizontal drop span (`m`) matching `buildChute(36, 14.2, 22)`. */
 export const DEFAULT_WATERFALL_TRANSITION_SPAN_M = 22.0;
@@ -46,6 +46,7 @@ const DUAL_TIER_FRUSTUM_MARGIN_M = 24.0;
  * @property {any} [corridorBranch] Active compiled v2 branch delta (`null` outside branch).
  * @property {(zWorld: number) => number} evalFloorYAtZ Discrete spatial floor elevation at `zWorld` matching physical scenery slots (`m`).
  * @property {(zWorld: number) => number} evalSmoothFloorYAtZ Smooth C1 spatial floor elevation at `zWorld` across the waterfall chute (`m`).
+ * @property {(zWorld: number) => number} [evalWaterYAtZ] Physical water surface elevation at `zWorld` (`waterFloorY` on v2, `evalFloorYAtZ` on v1).
  */
 
 const _smoothstep01 = (x) => {
@@ -66,7 +67,9 @@ const _railQueryFrame = /* @__PURE__ */ createCorridorFrameOut();
 export function evalFloorYAtZ(frame, zWorld) {
   if (!frame || !Number.isFinite(zWorld)) return frame ? frame.renderFloorY : 0;
   if (frame.corridorRail) {
-    return evaluateCorridorSpline(
+    const core = getV2SplineCore();
+    if (!core) return frame.renderFloorY;
+    return core.evaluateCorridorSpline(
       frame.corridorRail,
       frame.corridorS - zWorld,
       _railQueryFrame,
@@ -88,7 +91,9 @@ export function evalFloorYAtZ(frame, zWorld) {
 export function evalSmoothFloorYAtZ(frame, zWorld) {
   if (!frame || !Number.isFinite(zWorld)) return frame ? frame.renderFloorY : 0;
   if (frame.corridorRail) {
-    return evaluateCorridorSpline(
+    const core = getV2SplineCore();
+    if (!core) return frame.renderFloorY;
+    return core.evaluateCorridorSpline(
       frame.corridorRail,
       frame.corridorS - zWorld,
       _railQueryFrame,
@@ -99,6 +104,21 @@ export function evalSmoothFloorYAtZ(frame, zWorld) {
   const span = frame.transitionSpanM > 1e-4 ? frame.transitionSpanM : DEFAULT_WATERFALL_TRANSITION_SPAN_M;
   const t = _smoothstep01((zWorld - (frame.transitionZWorld - span)) / span);
   return lerp(frame.lowerFloorY, frame.upperFloorY, t);
+}
+
+/**
+ * Evaluates physical water surface elevation (`m`) at `zWorld` from an `AltitudeFrame`.
+ * Returns `frame.waterFloorY` on `schemaVersion: 2` curved rails (decoupled from elevated rail `floorY`),
+ * and delegates to `evalFloorYAtZ(frame, zWorld)` on `schemaVersion: 1` (`0 ULP`).
+ *
+ * @param {AltitudeFrame} frame Active altitude frame.
+ * @param {number} zWorld World-space Z coordinate (`m`).
+ * @returns {number} Water surface altitude (`m`).
+ */
+export function evalWaterYAtZ(frame, zWorld) {
+  if (!frame) return 0;
+  if (frame.corridorRail) return frame.waterFloorY;
+  return evalFloorYAtZ(frame, zWorld);
 }
 
 /**
@@ -130,46 +150,74 @@ export function createAltitudeFrame() {
     evalSmoothFloorYAtZ(zWorld) {
       return evalSmoothFloorYAtZ(frame, zWorld);
     },
+    evalWaterYAtZ(zWorld) {
+      return evalWaterYAtZ(frame, zWorld);
+    },
   };
   return frame;
 }
 
-function syncV2RailAltitudeFrame(frame, state, rail, a) {
+function computeHeadingYawFromFrame(f) {
+  if (!f) return 0;
+  const hLen = Math.hypot(f.tx, f.tz);
+  return hLen > 1e-8 ? Math.atan2(f.tx / hLen, -f.tz / hLen) : 0;
+}
+
+function syncV2RailAltitudeFrame(frame, state, rail, a, core) {
   const currS = Number.isFinite(state.worldScrollZ) ? state.worldScrollZ : 0;
   const prevS = Number.isFinite(state.prevWorldScrollZ) ? state.prevWorldScrollZ : currS;
   const renderS = lerp(prevS, currS, a);
   const branch = rail.activeBranchDelta || null;
-  const fEval = evaluateCorridorSpline(rail.spline, renderS, _railEvalFrame, branch);
+  const fEval = core.evaluateCorridorSpline(rail.spline, renderS, _railEvalFrame, branch);
   const renderFloorY = fEval.floorY;
-  const hLen = Math.hypot(fEval.tx, fEval.tz);
   const currBasin = Number.isFinite(state?.plateauY) ? state.plateauY : 0;
   const prevBasin = Number.isFinite(state?.prevPlateauY) ? state.prevPlateauY : currBasin;
+  const yaw = computeHeadingYawFromFrame(fEval);
   frame.prevCameraFloorY = rail.prevFrame?.floorY ?? renderFloorY;
   frame.currCameraFloorY = rail.frame?.floorY ?? renderFloorY;
   frame.renderFloorY = renderFloorY;
   frame.waterFloorY = lerp(prevBasin, currBasin, a);
-  frame.headingYaw = hLen > 1e-8 ? Math.atan2(fEval.tx / hLen, -fEval.tz / hLen) : 0;
+  frame.headingYaw = yaw;
+  rail.lastHeadingYaw = yaw;
   frame.corridorRail = rail.spline;
   frame.corridorS = renderS;
   frame.corridorBranch = branch;
   let minY = renderFloorY;
   let maxY = renderFloorY;
   for (let k = 1; k <= 3; k++) {
-    const y = evaluateCorridorSpline(rail.spline, renderS + k * 85, _railQueryFrame, branch).floorY;
+    const y = core.evaluateCorridorSpline(rail.spline, renderS + k * 85, _railQueryFrame, branch).floorY;
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  frame.upperFloorY = maxY;
-  frame.lowerFloorY = minY;
+  frame.upperFloorY = frame.waterFloorY;
+  frame.lowerFloorY = frame.waterFloorY;
   frame.minFloorY = minY;
   frame.maxFloorY = maxY;
-  frame.isDualTierActive = maxY - minY > 0.5;
+  frame.isDualTierActive = false;
   frame.transitionZWorld = INACTIVE_TRANSITION_Z;
   frame.transitionSpanM = DEFAULT_WATERFALL_TRANSITION_SPAN_M;
   return frame;
 }
 
 const _fallbackFrame = /* @__PURE__ */ createAltitudeFrame();
+
+function syncV1WaterfallBounds(frame, wf, a) {
+  const currWfZ = Number.isFinite(wf.currPos?.z) ? wf.currPos.z : wf.prevPos?.z;
+  const dropH = Number.isFinite(wf.mesh?.userData?.plateauHeight)
+    ? wf.mesh.userData.plateauHeight
+    : CORRIDOR_BOUNDS.plateauY;
+  const wfPrevZ = Number.isFinite(wf.prevPos?.z) ? wf.prevPos.z : currWfZ;
+  const wfZ = lerp(wfPrevZ, currWfZ, a);
+  frame.upperFloorY = dropH;
+  frame.lowerFloorY = 0;
+  frame.transitionZWorld = wfZ;
+  const belowMin = wfZ < CORRIDOR_MIN_Z - DUAL_TIER_FRUSTUM_MARGIN_M;
+  const aboveMax = wfZ > CORRIDOR_MAX_Z + DUAL_TIER_FRUSTUM_MARGIN_M;
+  frame.minFloorY = belowMin ? dropH : 0;
+  frame.maxFloorY = aboveMax ? 0 : dropH;
+  frame.isDualTierActive = !belowMin && !aboveMax;
+  return frame;
+}
 
 /**
  * Synchronizes `frame` in place from simulation `state`, active sector `sceneryList`, and render `alpha` (`0-GC`).
@@ -183,8 +231,9 @@ const _fallbackFrame = /* @__PURE__ */ createAltitudeFrame();
 export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1) {
   const a = Number.isFinite(alpha) ? clamp(alpha, 0, 1) : 1;
   const phase = state?.fsm?.activePhase ?? 1;
-  if (phase === 1 && state?.v2Rail?.spline) {
-    return syncV2RailAltitudeFrame(frame, state, state.v2Rail, a);
+  const core = phase === 1 && state?.v2Rail?.spline ? getV2SplineCore() : null;
+  if (core) {
+    return syncV2RailAltitudeFrame(frame, state, state.v2Rail, a, core);
   }
   /** @type {any} */ (frame).corridorRail = null;
   /** @type {any} */ (frame).corridorBranch = null;
@@ -196,7 +245,12 @@ export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1)
   frame.currCameraFloorY = curr;
   frame.renderFloorY = renderFloorY;
   frame.waterFloorY = renderFloorY;
-  frame.headingYaw = 0;
+  frame.headingYaw =
+    state?.v2Rail && phase !== 1
+      ? Number.isFinite(state.v2Rail.lastHeadingYaw)
+        ? state.v2Rail.lastHeadingYaw
+        : computeHeadingYawFromFrame(state.v2Rail.frame)
+      : 0;
   frame.transitionSpanM = DEFAULT_WATERFALL_TRANSITION_SPAN_M;
 
   const wf = phase === 1 ? activeScenery?.waterfallRig || null : null;
@@ -214,33 +268,7 @@ export function syncAltitudeFrame(frame, state, activeScenery = null, alpha = 1)
     frame.transitionZWorld = INACTIVE_TRANSITION_Z;
     return frame;
   }
-
-  const dropH = Number.isFinite(wf.mesh?.userData?.plateauHeight)
-    ? wf.mesh.userData.plateauHeight
-    : CORRIDOR_BOUNDS.plateauY;
-  const wfPrevZ = Number.isFinite(wf.prevPos?.z) ? wf.prevPos.z : currWfZ;
-  const wfZ = lerp(wfPrevZ, currWfZ, a);
-
-  frame.upperFloorY = dropH;
-  frame.lowerFloorY = 0;
-  frame.transitionZWorld = wfZ;
-
-  const belowMin = wfZ < CORRIDOR_MIN_Z - DUAL_TIER_FRUSTUM_MARGIN_M;
-  const aboveMax = wfZ > CORRIDOR_MAX_Z + DUAL_TIER_FRUSTUM_MARGIN_M;
-  if (belowMin) {
-    frame.minFloorY = dropH;
-    frame.maxFloorY = dropH;
-    frame.isDualTierActive = false;
-  } else if (aboveMax) {
-    frame.minFloorY = 0;
-    frame.maxFloorY = 0;
-    frame.isDualTierActive = false;
-  } else {
-    frame.minFloorY = 0;
-    frame.maxFloorY = dropH;
-    frame.isDualTierActive = true;
-  }
-  return frame;
+  return syncV1WaterfallBounds(frame, wf, a);
 }
 
 /**

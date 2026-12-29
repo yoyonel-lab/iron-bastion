@@ -10,24 +10,29 @@ import {
   BISHOP_FRAME_MODE,
   DANGEROUS_BRANCH_KEYS,
   MIN_BRANCH_TELEGRAPH_LEAD_S,
-  compileBranchDelta,
-  compileCorridorSpline,
-  computeLevelContentHash,
-  createCorridorFrameOut,
-  evaluateCorridorSpline,
-  normalizeV2PropCoords,
-  projectRailLocalToCameraFrame,
-  resolveBranchGate,
-} from '../core/corridorSpline.js';
+  getV2RailRuntime,
+  getV2SplineCore,
+  registerV2CurveLookup,
+} from '../core/v2RailBridge.js';
 
-export {
-  compileCorridorSpline,
-  evaluateCorridorSpline,
-  createCorridorFrameOut,
-  resolveBranchGate,
-  projectRailLocalToCameraFrame,
-  computeLevelContentHash,
-};
+/** @type {Promise<void> | null} */
+let v2RuntimePromise = null;
+
+/**
+ * Lazily loads and registers both v2 rail modules (`corridorSpline.js` + `v2RailRuntime.js`)
+ * on demand so S1-S3 static boot pays ~0 B for v2 rail code (single-flight).
+ * Clears the cached promise on rejection so callers can retry cleanly.
+ * @returns {Promise<void>}
+ */
+export function ensureV2RuntimeLoaded() {
+  v2RuntimePromise ??= Promise.all([import('../core/corridorSpline.js'), import('./v2RailRuntime.js')])
+    .then(() => undefined)
+    .catch((err) => {
+      v2RuntimePromise = null;
+      throw err;
+    });
+  return v2RuntimePromise;
+}
 
 /** @type {Promise<typeof import('../core/levelSchema.js')> | null} */
 let levelSchemaModPromise = null;
@@ -49,6 +54,7 @@ const pickObj = (val, key) => (val && typeof val === 'object' ? { [key]: val } :
 
 function normalizeQuickLevel(d) {
   const isV2 = d.schemaVersion === 2;
+  const v2Core = isV2 ? getV2SplineCore() : null;
   return {
     schemaVersion: isV2 ? 2 : (d.schemaVersion ?? 1),
     id: d.id,
@@ -66,7 +72,8 @@ function normalizeQuickLevel(d) {
     ...pickObj(d.initialEncounter, 'initialEncounter'),
     ...(isV2 ? { corridorSpline: d.corridorSpline, segments: d.segments } : {}),
     bezierCurves: Array.isArray(d.bezierCurves) ? d.bezierCurves : [],
-    scenery: isV2 ? { ...d.scenery, props: normalizeV2PropCoords(d.scenery.props, true) } : d.scenery,
+    scenery:
+      isV2 && v2Core ? { ...d.scenery, props: v2Core.normalizeV2PropCoords(d.scenery.props, true) } : d.scenery,
     waves: Array.isArray(d.waves) ? d.waves : [],
     rings: Array.isArray(d.rings) ? d.rings : [],
   };
@@ -139,7 +146,9 @@ function quickValidateLevel(raw) {
   if (!raw || typeof raw !== 'object') return { ok: false, value: null, errors: ['level_not_object'] };
   const d = /** @type {Record<string, any>} */ (raw);
   const isV2 = d.schemaVersion === 2;
+  const hasValidSchema = d.schemaVersion === undefined || d.schemaVersion === 1 || d.schemaVersion === 2;
   const checks = [
+    [!hasValidSchema, 'invalid_schema_version'],
     [!Number.isInteger(d.id) || d.id < 1, 'invalid_id'],
     [typeof d.name !== 'string' || !d.name.trim(), 'invalid_name'],
     [
@@ -310,14 +319,14 @@ export function evaluateBezierCurve(curve, u, outPos, outTan = null) {
   return outPos;
 }
 
-function compileSegmentBranches(seg) {
+function compileSegmentBranches(seg, v2Core) {
   /** @type {Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>} */
   const branchMap = new Map();
   const referenced = new Set(Array.isArray(seg.gates) ? seg.gates.map((g) => g?.branchId) : []);
   if (typeof seg.defaultBranchId === 'string') referenced.add(seg.defaultBranchId);
   for (const [bId, bDef] of Object.entries(seg.branches)) {
     if (referenced.size > 0 && !referenced.has(bId)) continue;
-    branchMap.set(bId, compileBranchDelta(bId, bDef, seg.startS, seg.reconvergeS));
+    branchMap.set(bId, v2Core.compileBranchDelta(bId, bDef, seg.startS, seg.reconvergeS));
   }
   return branchMap;
 }
@@ -335,10 +344,11 @@ function normalizeCompiledBossArena(rawBa, lastEndS, totalLen) {
 /**
  * Compiles v2 corridor spline, branch deltas, and content hash onto a validated v2 level definition.
  * @param {Record<string, any>} def
+ * @param {Record<string, any>} v2Core
  * @returns {Record<string, any>}
  */
-function compileV2Extensions(def) {
-  const compiledCorridorSpline = compileCorridorSpline(def.corridorSpline);
+function compileV2Extensions(def, v2Core) {
+  const compiledCorridorSpline = v2Core.compileCorridorSpline(def.corridorSpline);
   const totalLen = compiledCorridorSpline.totalLength;
   /** @type {Map<string, Map<string, import('../core/corridorSpline.js').CompiledBranchDelta>>} */
   const compiledBranches = new Map();
@@ -348,13 +358,15 @@ function compileV2Extensions(def) {
     const seg = segs[i];
     const endS = seg.kind === 'branch_split' ? seg.reconvergeS : seg.endS;
     if (Number.isFinite(endS) && endS > 0) lastEndS = endS;
-    if (seg.kind === 'branch_split' && seg.branches) compiledBranches.set(seg.id, compileSegmentBranches(seg));
+    if (seg.kind === 'branch_split' && seg.branches) {
+      compiledBranches.set(seg.id, compileSegmentBranches(seg, v2Core));
+    }
   }
   return {
     bossArena: normalizeCompiledBossArena(def.bossArena, lastEndS, totalLen),
     compiledCorridorSpline,
     compiledBranches,
-    levelHash: computeLevelContentHash(def),
+    levelHash: v2Core.computeLevelContentHash(def),
   };
 }
 
@@ -373,7 +385,9 @@ function compileLevelRecord(def) {
     compiledCurves.set(c.id, c);
   }
   if (def.schemaVersion !== 2) return { ...def, compiledCurves };
-  return { ...def, ...compileV2Extensions(def), compiledCurves };
+  const v2Core = getV2SplineCore();
+  if (!v2Core) return { ...def, compiledCurves };
+  return { ...def, ...compileV2Extensions(def, v2Core), compiledCurves };
 }
 
 /** @type {Map<number, Record<string, any>>} */
@@ -404,6 +418,9 @@ resetBuiltinLevels();
 export function registerLevel(rawJson, validator = null) {
   const res = typeof validator === 'function' ? validator(rawJson) : quickValidateLevel(rawJson);
   if (!res.ok || !res.value) return { ok: false, level: null, errors: res.errors };
+  if (res.value.schemaVersion === 2 && (!getV2SplineCore() || !getV2RailRuntime())) {
+    return { ok: false, level: null, errors: ['v2_runtime_not_loaded'] };
+  }
   const compiled = compileLevelRecord(res.value);
   levelRegistry.set(compiled.id, compiled);
   return { ok: true, level: compiled, errors: [] };
@@ -556,6 +573,8 @@ export const getCompiledCorridorSpline = (levelId) => levelRegistry.get(levelId)
 export const getCompiledBezierCurve = (levelId, curveId) =>
   levelRegistry.get(levelId)?.compiledCurves?.get(curveId) ?? null;
 
+registerV2CurveLookup(getCompiledBezierCurve);
+
 /**
  * Fetches and registers a level JSON dynamically from `url` (e.g. `assets/studio/levels/sector_04.json`).
  * @param {string} url
@@ -567,6 +586,7 @@ export async function loadLevelFromUrl(url, fetchImpl = globalThis.fetch) {
   const res = await fetchImpl(url, { cache: 'no-store' });
   if (!res.ok) return { ok: false, level: null, errors: [`http_${res.status}`] };
   const raw = await res.json();
+  if (raw?.schemaVersion === 2) await ensureV2RuntimeLoaded();
   const { validateLevelDefinition } = await loadLevelSchema();
   return registerLevel(raw, validateLevelDefinition);
 }
