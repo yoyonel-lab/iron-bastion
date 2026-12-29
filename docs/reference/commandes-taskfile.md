@@ -1,9 +1,9 @@
 # Référence : Commandes `Taskfile.yml`
 
-Source unique des **257 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
+Source unique des **259 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
 - `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 110 car.).
-- `task --list-all` : liste les **257 tâches appelables** (phares + avancées / CI).
+- `task --list-all` : liste les **259 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
 
@@ -13,12 +13,12 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 flowchart TB
   Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (256 tâches)"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (258 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
     Qa["qa.yml<br/>57 tâches · 23 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
-    Perf["perf.yml<br/>23 tâches · 3 phares"]
+    Perf["perf.yml<br/>25 tâches · 3 phares"]
     Probes["probes.yml<br/>20 tâches · 0 phare"]
     Blender["blender.yml<br/>36 tâches · 4 phares"]
     Ops["ops.yml<br/>35 tâches · 10 phares"]
@@ -226,33 +226,35 @@ flowchart TB
 
 ## 5. Benchmarks & Matrices GPU (`taskfiles/perf.yml`)
 
-`23` tâches (`3` phares, `20` avancées / CI).
+`25` tâches (`3` phares, `22` avancées / CI).
 
-| Commande                      | Visibilité   | Description                                                                                                |
-| :---------------------------- | :----------- | :--------------------------------------------------------------------------------------------------------- |
-| `task perf:boot`              | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)               |
-| `task perf:matrix`            | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs) |
+| Commande                      | Visibilité   | Description                                                                                                          |
+| :---------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------- |
+| `task perf:boot`              | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
+| `task perf:matrix`            | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
 | `task perf:matrix:desktop`    | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
-| `task perf:water-reflections` | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                        |
-| `task perf:ship-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                          |
-| `task perf:gi`                | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                             |
-| `task perf:gi:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B GI curviligne `uGiSliceLut`                                            |
-| `task perf:sun`               | Avancée / CI | Benchmark Vulkan Desktop A/B optique solaire HDR (`OFF` / `DISC` / `FLARE`)                                |
-| `task perf:sun:adb`           | Avancée / CI | Benchmark Mali-G610 Android ADB A/B optique solaire HDR                                                    |
-| `task perf:aa`                | Avancée / CI | Benchmark Vulkan Desktop A/B Fused FXAA 3.11 + Specular AA                                                 |
-| `task perf:aa:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B Fused FXAA 3.11 + Specular AA                                          |
-| `task perf:pyro`              | Avancée / CI | Benchmark Vulkan Desktop 6 niveaux pyrotechnie volumétrique                                                |
-| `task perf:pyro:adb`          | Avancée / CI | Benchmark Mali-G610 Android ADB 6 niveaux pyrotechnie volumétrique                                         |
-| `task perf:shadow-cache`      | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU (Poisson, IGN, `DEPTH16` vs `DEPTH24`) Desktop Vulkan       |
-| `task perf:shadow-cache:adb`  | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU sur Android ADB                                             |
-| `task perf:mobile`            | Avancée / CI | Simuler la cible mobile (CPU `4×`, DPR `3×`, Vulkan GPU + CDP Trace)                                       |
-| `task perf:boot:dist`         | Avancée / CI | Profiler le boot complet sur le bundle production `dist/` (Rolldown)                                       |
-| `task perf:boot:adb`          | Avancée / CI | Profiler le boot complet sur Desktop Vulkan et Android ADB                                                 |
-| `task perf:boot:prod:adb`     | Avancée / CI | Profiler le boot sur la production o2switch via Android ADB Brave `120 Hz`                                 |
-| `task perf:adb`               | Avancée / CI | Profiler en direct sur smartphone Android connecté via ADB (Trace GPU/CPU/Audio)                           |
-| `task perf:archive`           | Avancée / CI | Archiver un dossier `RUN_DIR` dans `benchmarks/` (SQLite + export docs anonymisé)                          |
-| `task perf:db:rebuild`        | Avancée / CI | Reconstruire `benchmarks/benchmarks.sqlite` et `docs/public/data/benchmarks-history.bin`                   |
-| `task perf:db:status`         | Avancée / CI | Afficher le résumé SQLite des campagnes archivées                                                          |
+| `task perf:water-reflections` | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
+| `task perf:ship-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
+| `task perf:gi`                | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |
+| `task perf:gi:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B GI curviligne `uGiSliceLut`                                                      |
+| `task perf:sun`               | Avancée / CI | Benchmark Vulkan Desktop A/B optique solaire HDR (`OFF` / `DISC` / `FLARE`)                                          |
+| `task perf:sun:adb`           | Avancée / CI | Benchmark Mali-G610 Android ADB A/B optique solaire HDR                                                              |
+| `task perf:aa`                | Avancée / CI | Benchmark Vulkan Desktop A/B Fused FXAA 3.11 + Specular AA                                                           |
+| `task perf:aa:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B Fused FXAA 3.11 + Specular AA                                                    |
+| `task perf:pyro`              | Avancée / CI | Benchmark Vulkan Desktop 6 niveaux pyrotechnie volumétrique                                                          |
+| `task perf:pyro:adb`          | Avancée / CI | Benchmark Mali-G610 Android ADB 6 niveaux pyrotechnie volumétrique                                                   |
+| `task perf:shadow-cache`      | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU (Poisson, IGN, `DEPTH16` vs `DEPTH24`) Desktop Vulkan                 |
+| `task perf:shadow-cache:adb`  | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU sur Android ADB                                                       |
+| `task perf:mobile`            | Avancée / CI | Simuler la cible mobile (CPU `4×`, DPR `3×`, Vulkan GPU + CDP Trace)                                                 |
+| `task perf:boot:dist`         | Avancée / CI | Profiler le boot complet sur le bundle production `dist/` (Rolldown)                                                 |
+| `task perf:boot:adb`          | Avancée / CI | Profiler le boot complet sur Desktop Vulkan et Android ADB                                                           |
+| `task perf:boot:prod:adb`     | Avancée / CI | Profiler le boot sur la production o2switch via Android ADB Brave `120 Hz`                                           |
+| `task perf:warmup`            | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) Desktop `1920×1080` Vulkan (`TTVC`, `TTSS`, Top-5)             |
+| `task perf:warmup:adb`        | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) sur Android ADB Brave `120 Hz` (idempotent)                    |
+| `task perf:adb`               | Avancée / CI | Profiler en direct sur smartphone Android connecté via ADB (Trace GPU/CPU/Audio)                                     |
+| `task perf:archive`           | Avancée / CI | Archiver un dossier `RUN_DIR` dans `benchmarks/` (SQLite + export docs anonymisé)                                    |
+| `task perf:db:rebuild`        | Avancée / CI | Reconstruire `benchmarks/benchmarks.sqlite` et `docs/public/data/benchmarks-history.bin`                             |
+| `task perf:db:status`         | Avancée / CI | Afficher le résumé SQLite des campagnes archivées                                                                    |
 
 ---
 

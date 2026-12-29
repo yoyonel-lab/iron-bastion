@@ -82,6 +82,16 @@ tasks:
     cmds:
       - node ./scripts/profile_boot.mjs --adb {{.CLI_ARGS}}
 
+  perf:warmup:
+    summary: Mesurer le warm-up reproductible par stage (TTVC/TTSS, Δprograms, Top-5 contributeurs, inventaire SSOT) sur Workstation Vulkan 1920x1080
+    cmds:
+      - node ./scripts/perf_warmup.mjs {{.CLI_ARGS}}
+
+  perf:warmup:adb:
+    summary: Mesurer le warm-up reproductible par stage sur Android ADB (Brave 120 Hz, état appareil restauré à l'identique)
+    cmds:
+      - node ./scripts/perf_warmup.mjs --adb {{.CLI_ARGS}}
+
   perf:boot:prod:adb:
     summary: Profiler le boot complet sur la production o2switch via Android ADB Brave 120 Hz (cold/warm, --adb-only par défaut car WAF TigerProtect bloque headless Desktop)
     cmds:

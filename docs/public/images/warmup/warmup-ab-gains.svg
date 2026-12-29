@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+  <title id="title">Gains A/B Stage Warm-up S1–S3 (Phase 1 vs Phase 2+3)</title>
+  <desc id="desc">Comparaison horizontale TTVC et maxFrameMs entre Phase 1 Baseline et Phase 2+3 Final sur Desktop 1920x1080 Vulkan et Mobile Redmi Note 13 Pro+ 5G Brave 120 Hz.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .card { fill: #1e293b; stroke: #334155; stroke-width: 1; }
+      .title { fill: #f8fafc; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 18px; font-weight: 700; }
+      .subtitle { fill: #94a3b8; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 11.5px; }
+      .card-title { fill: #f1f5f9; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 14px; font-weight: 700; }
+      .sec-label { fill: #38bdf8; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; }
+      .sec-label-mob { fill: #f59e0b; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; }
+      .row-label { fill: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+      .val-base { fill: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+      .val-final { fill: #4ade80; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; }
+      .delta { fill: #38bdf8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; }
+      .legend { fill: #cbd5e1; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 11px; }
+      .track { fill: #0f172a; }
+      .grid { stroke: #334155; stroke-width: 1; stroke-dasharray: 2 3; }
+      .tick { fill: #64748b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
+      .foot { fill: #64748b; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; font-size: 10px; }
+      .bar-base { fill: #94a3b8; opacity: 0.65; }
+      .bar-final { fill: #22c55e; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect class="bg" width="960" height="440" rx="12" />
+
+  <!-- Header -->
+  <text class="title" x="28" y="34">Stage Warm-up S1–S3 : Gains A/B (Phase 1 Baseline → Phase 2+3 Final)</text>
+  <text class="subtitle" x="28" y="54">Epic #257 · ADR-0026 · Desktop 1920×1080 Vulkan (HIGH/ULTRA) &amp; Redmi Note 13 Pro+ 5G Brave 120 Hz (MOBILE/PERF)</text>
+
+  <!-- Legend -->
+  <rect x="692" y="23" width="12" height="10" rx="2" class="bar-base" />
+  <text class="legend" x="710" y="32">Phase 1 Baseline</text>
+  <rect x="818" y="23" width="12" height="10" rx="2" class="bar-final" />
+  <text class="legend" x="836" y="32">Phase 2+3 Final</text>
+
+  <!-- ==================== LEFT CARD: TTVC (↓) ==================== -->
+  <!-- Scale: max = 2200 ms -> width = 260 px (x=42..302) -->
+  <rect class="card" x="24" y="72" width="446" height="330" rx="10" />
+  <text class="card-title" x="42" y="96">TTVC — Time To Visual Complete (ms ↓)</text>
+  <text class="delta" x="358" y="96">Échelle 0–2200 ms</text>
+
+  <!-- Vertical gridlines (0, 550, 1100, 1650, 2200) -->
+  <line class="grid" x1="107" y1="112" x2="107" y2="378" />
+  <line class="grid" x1="172" y1="112" x2="172" y2="378" />
+  <line class="grid" x1="237" y1="112" x2="237" y2="378" />
+  <line class="grid" x1="302" y1="112" x2="302" y2="378" />
+  <text class="tick" x="42" y="392">0</text>
+  <text class="tick" x="97" y="392">550</text>
+  <text class="tick" x="159" y="392">1100</text>
+  <text class="tick" x="224" y="392">1650</text>
+  <text class="tick" x="289" y="392">2200</text>
+
+  <!-- Desktop section -->
+  <text class="sec-label" x="42" y="122">DESKTOP 1920×1080 VULKAN</text>
+
+  <!-- direct_level3 (HIGH cold): 583 -> 0 (-100 %) -->
+  <text class="row-label" x="42" y="140">direct_level3 (HIGH cold)</text>
+  <text class="delta" x="394" y="140">-100 %</text>
+  <rect class="track" x="42" y="145" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="42" y="145" width="68.9" height="8" rx="3" />
+  <text class="val-base" x="310" y="152">583 ms</text>
+  <rect class="track" x="42" y="156" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="42" y="156" width="2" height="8" rx="1" />
+  <text class="val-final" x="310" y="163">0 ms (hold 1–68)</text>
+
+  <!-- campaign_S2 (HIGH/ULTRA): 1933-1967 -> 200-233 (-88 % à -90 %) -->
+  <text class="row-label" x="42" y="182">campaign_S2 (HIGH/ULTRA)</text>
+  <text class="delta" x="394" y="182">-88..-90 %</text>
+  <rect class="track" x="42" y="187" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="42" y="187" width="232.5" height="8" rx="3" />
+  <text class="val-base" x="310" y="194">1933–1967 ms</text>
+  <rect class="track" x="42" y="198" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="42" y="198" width="27.5" height="8" rx="3" />
+  <text class="val-final" x="310" y="205">200–233 ms</text>
+
+  <!-- campaign_S3 (HIGH/ULTRA cold): 2033-2133 -> 433.3 (-79 % à -80 %) -->
+  <text class="row-label" x="42" y="224">campaign_S3 (cold)</text>
+  <text class="delta" x="394" y="224">-79..-80 %</text>
+  <rect class="track" x="42" y="229" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="42" y="229" width="252.1" height="8" rx="3" />
+  <text class="val-base" x="310" y="236">2033–2133 ms</text>
+  <rect class="track" x="42" y="240" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="42" y="240" width="51.2" height="8" rx="3" />
+  <text class="val-final" x="310" y="247">433.3 ms</text>
+
+  <!-- Mobile section -->
+  <text class="sec-label-mob" x="42" y="269">MOBILE REDMI BRAVE 120 HZ</text>
+
+  <!-- direct_level3 (MOBILE/PERF cold): 590-757 -> 0 (-100 %) -->
+  <text class="row-label" x="42" y="287">direct_level3 (cold)</text>
+  <text class="delta" x="394" y="287">-100 %</text>
+  <rect class="track" x="42" y="292" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="42" y="292" width="89.5" height="8" rx="3" />
+  <text class="val-base" x="310" y="299">590–757 ms</text>
+  <rect class="track" x="42" y="303" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="42" y="303" width="2" height="8" rx="1" />
+  <text class="val-final" x="310" y="310">0 ms (hold 31–585)</text>
+
+  <!-- campaign_S2 (MOBILE/PERF): 1854-1921 -> 224-274 (-86 % à -88 %) -->
+  <text class="row-label" x="42" y="329">campaign_S2 (MOBILE/PERF)</text>
+  <text class="delta" x="394" y="329">-86..-88 %</text>
+  <rect class="track" x="42" y="334" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="42" y="334" width="227.0" height="8" rx="3" />
+  <text class="val-base" x="310" y="341">1854–1921 ms</text>
+  <rect class="track" x="42" y="345" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="42" y="345" width="32.4" height="8" rx="3" />
+  <text class="val-final" x="310" y="352">224–274 ms</text>
+
+  <!-- campaign_S3 (MOBILE warm/cold): 1796-1871 -> 341-407 (-77 % à -82 %) -->
+  <text class="row-label" x="42" y="366">campaign_S3 (warm/cold)</text>
+  <text class="delta" x="394" y="366">-77..-82 %</text>
+  <rect class="track" x="42" y="370" width="260" height="6" rx="2.5" />
+  <rect class="bar-base" x="42" y="370" width="221.1" height="6" rx="2.5" />
+  <text class="val-base" x="310" y="376">1796–1871 ms</text>
+  <rect class="track" x="42" y="378" width="260" height="6" rx="2.5" />
+  <rect class="bar-final" x="42" y="378" width="48.1" height="6" rx="2.5" />
+  <text class="val-final" x="310" y="384">341–407 ms</text>
+
+  <!-- ==================== RIGHT CARD: maxFrameMs (↓) ==================== -->
+  <!-- Scale: max = 350 ms -> width = 260 px (x=508..768) -->
+  <rect class="card" x="490" y="72" width="446" height="330" rx="10" />
+  <text class="card-title" x="508" y="96">maxFrameMs — Pire Frame Ramp (ms ↓)</text>
+  <text class="delta" x="830" y="96">Échelle 0–350 ms</text>
+
+  <!-- Vertical gridlines (0, 87.5, 175, 262.5, 350) -->
+  <line class="grid" x1="573" y1="112" x2="573" y2="378" />
+  <line class="grid" x1="638" y1="112" x2="638" y2="378" />
+  <line class="grid" x1="703" y1="112" x2="703" y2="378" />
+  <line class="grid" x1="768" y1="112" x2="768" y2="378" />
+  <text class="tick" x="508" y="392">0</text>
+  <text class="tick" x="565" y="392">88</text>
+  <text class="tick" x="628" y="392">175</text>
+  <text class="tick" x="693" y="392">263</text>
+  <text class="tick" x="758" y="392">350</text>
+
+  <!-- Desktop section -->
+  <text class="sec-label" x="508" y="122">DESKTOP 1920×1080 VULKAN</text>
+
+  <!-- direct_level3 (HIGH cold): 333 -> 33.4 (-90.0 %) -->
+  <text class="row-label" x="508" y="140">direct_level3 (HIGH cold)</text>
+  <text class="delta" x="860" y="140">-90.0 %</text>
+  <rect class="track" x="508" y="145" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="508" y="145" width="247.4" height="8" rx="3" />
+  <text class="val-base" x="776" y="152">333 ms</text>
+  <rect class="track" x="508" y="156" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="508" y="156" width="24.8" height="8" rx="3" />
+  <text class="val-final" x="776" y="163">33.4 ms (0 &gt;50ms)</text>
+
+  <!-- direct_level2 (HIGH cold): 117 -> 16.8 (-85.6 %) -->
+  <text class="row-label" x="508" y="182">direct_level2 (HIGH cold)</text>
+  <text class="delta" x="860" y="182">-85.6 %</text>
+  <rect class="track" x="508" y="187" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="508" y="187" width="86.9" height="8" rx="3" />
+  <text class="val-base" x="776" y="194">117 ms</text>
+  <rect class="track" x="508" y="198" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="508" y="198" width="12.5" height="8" rx="3" />
+  <text class="val-final" x="776" y="205">16.8 ms (60 Hz)</text>
+
+  <!-- direct_level1 (HIGH cold): 100 -> 16.8 (-83.2 %) -->
+  <text class="row-label" x="508" y="224">direct_level1 (HIGH cold)</text>
+  <text class="delta" x="860" y="224">-83.2 %</text>
+  <rect class="track" x="508" y="229" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="508" y="229" width="74.3" height="8" rx="3" />
+  <text class="val-base" x="776" y="236">100 ms</text>
+  <rect class="track" x="508" y="240" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="508" y="240" width="12.5" height="8" rx="3" />
+  <text class="val-final" x="776" y="247">16.8 ms (60 Hz)</text>
+
+  <!-- Mobile section -->
+  <text class="sec-label-mob" x="508" y="269">MOBILE REDMI BRAVE 120 HZ</text>
+
+  <!-- campaign_S1 (cold): 224.5 -> 116.4 (-48.2 %) -->
+  <text class="row-label" x="508" y="287">campaign_S1 (cold)</text>
+  <text class="delta" x="860" y="287">-48.2 %</text>
+  <rect class="track" x="508" y="292" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="508" y="292" width="166.8" height="8" rx="3" />
+  <text class="val-base" x="776" y="299">224.5 ms</text>
+  <rect class="track" x="508" y="303" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="508" y="303" width="86.5" height="8" rx="3" />
+  <text class="val-final" x="776" y="310">116.4 ms (-70% hitch)</text>
+
+  <!-- direct_level3 (cold): 183-225 -> 91.4-116.4 (-36..-59 %) -->
+  <text class="row-label" x="508" y="329">direct_level3 (cold)</text>
+  <text class="delta" x="860" y="329">-36..-59 %</text>
+  <rect class="track" x="508" y="334" width="260" height="8" rx="3" />
+  <rect class="bar-base" x="508" y="334" width="167.1" height="8" rx="3" />
+  <text class="val-base" x="776" y="341">183–225 ms</text>
+  <rect class="track" x="508" y="345" width="260" height="8" rx="3" />
+  <rect class="bar-final" x="508" y="345" width="86.5" height="8" rx="3" />
+  <text class="val-final" x="776" y="352">91.4–116.4 ms</text>
+
+  <!-- direct_replay_seek_S3 (PERF warm): 274.3 -> 158.0 (-42.4 %) -->
+  <text class="row-label" x="508" y="366">direct_replay_seek_S3</text>
+  <text class="delta" x="860" y="366">-42.4 %</text>
+  <rect class="track" x="508" y="370" width="260" height="6" rx="2.5" />
+  <rect class="bar-base" x="508" y="370" width="203.8" height="6" rx="2.5" />
+  <text class="val-base" x="776" y="376">274.3 ms</text>
+  <rect class="track" x="508" y="378" width="260" height="6" rx="2.5" />
+  <rect class="bar-final" x="508" y="378" width="117.4" height="6" rx="2.5" />
+  <text class="val-final" x="776" y="384">158.0 ms (-60% hitch)</text>
+
+  <!-- Footer -->
+  <text class="foot" x="28" y="422">Bornes supérieures des plages tracées en barres. Preuves non-régression : parité tri-partie 48f (globalMAE=0.1542, minPSNR=35.89 dB) · IBR2 0 ULP (4/4) · +3.1 KB Brotli.</text>
+</svg>

@@ -1,9 +1,11 @@
 // @ts-check
 import * as THREE from 'three';
 import { extractHeightR8FromTexture } from './aoTextures.js';
+import { createR8DataTexFromMips, extractImageChannelR8Async, isR8WorkerSupported } from './r8ExtractWorker.js';
 import { getMatKeysByPack } from './materials.js';
 import { bindParallaxAtlas } from './parallaxState.js';
 import { bindWaterfallAssets } from './waterfallState.js';
+import { beginWarmupSpan, recordWarmupEvent } from '../core/warmupTelemetry.js';
 
 const DEFAULT_PHOTO_BASE_URL = 'assets/textures/';
 const DEFAULT_PHOTO_ANISOTROPY = 4;
@@ -30,6 +32,7 @@ export const PHOTOGRAMMETRY_PACK_PREFIXES = Object.freeze([
  * @returns {Promise<THREE.Texture | null>}
  */
 export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1, clamp = false } = {}) {
+  const endSpan = beginWarmupSpan('photogrammetry', 'loadWebp', { url });
   return new Promise((resolve) => {
     loader.load(
       url,
@@ -42,10 +45,14 @@ export function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1, cla
         tex.generateMipmaps = true;
         tex.anisotropy = Math.max(1, anisotropy);
         tex.needsUpdate = true;
+        endSpan({ ok: true, w: tex.image?.width ?? 0, h: tex.image?.height ?? 0 });
         resolve(tex);
       },
       undefined,
-      () => resolve(null)
+      () => {
+        endSpan({ ok: false, w: 0, h: 0 });
+        resolve(null);
+      }
     );
   });
 }
@@ -77,7 +84,40 @@ function applyMapsWithGuard(mat, maps, heightR8 = undefined) {
   if ('aoMapIntensity' in maps) mat.aoMapIntensity = maps.aoMapIntensity;
   if (heightR8 !== undefined && mat.userData?.reliefHeightUniform)
     mat.userData.reliefHeightUniform.value = heightR8;
-  if (ch) mat.needsUpdate = true;
+  if (ch) {
+    mat.needsUpdate = true;
+    recordWarmupEvent('photogrammetry', 'matNeedsUpdate', undefined, undefined, { matName: mat.name || '' });
+  }
+}
+
+function extractHeightR8Timed(tex, prefix) {
+  const endSpan = beginWarmupSpan('photogrammetry', 'extractHeightR8', { prefix });
+  const h = extractHeightR8FromTexture(tex);
+  endSpan({ ok: Boolean(h) });
+  return h;
+}
+
+function extractHeightR8Async(tex, prefix) {
+  if (!tex) return null;
+  if (tex.format === THREE.RedFormat) return extractHeightR8Timed(tex, prefix);
+  if (isR8WorkerSupported() && tex.image) {
+    const endSpan = beginWarmupSpan('photogrammetry', 'extractHeightR8', { prefix, worker: true });
+    return extractImageChannelR8Async(tex.image, { ch: 3, mipLevels: 3 }).then((res) => {
+      const r8 = createR8DataTexFromMips(res, {
+        wrapS: tex.wrapS,
+        wrapT: tex.wrapT,
+        flipY: tex.flipY,
+        repeat: tex.repeat,
+      });
+      if (r8) {
+        endSpan({ ok: true });
+        return r8;
+      }
+      endSpan({ ok: false });
+      return extractHeightR8Timed(tex, prefix);
+    });
+  }
+  return extractHeightR8Timed(tex, prefix);
 }
 
 const disposeTriplet = (a, b, c) => (a?.dispose?.(), b?.dispose?.(), c?.dispose?.(), false);
@@ -85,7 +125,7 @@ const disposeTriplet = (a, b, c) => (a?.dispose?.(), b?.dispose?.(), c?.dispose?
 async function hydratePbrTriple(
   textures,
   materials,
-  { matKey, prefix, texKeys, aoIntensity, label },
+  { matKey, prefix, texKeys, aoIntensity, label, onApplied = null },
   {
     useLite = false,
     urls = null,
@@ -93,6 +133,7 @@ async function hydratePbrTriple(
     anisotropy = DEFAULT_PHOTO_ANISOTROPY,
     loader = null,
     isStale = null,
+    scheduleApply = null,
   } = {}
 ) {
   const mat = materials?.[matKey];
@@ -115,18 +156,32 @@ async function hydratePbrTriple(
     return disposeTriplet(albedo, normal, ormh);
   }
   const heightSlot = texKeys[3] || null;
-  const heightR8 = mat.userData?.reliefHeightUniform || heightSlot ? extractHeightR8FromTexture(ormh) : null;
-  applyMapsWithGuard(
-    mat,
-    { map: albedo, normalMap: normal, aoMap: ormh, roughnessMap: ormh, aoMapIntensity: aoIntensity },
-    heightR8 || undefined
-  );
-  mat.color.setHex(0xffffff);
-  if (textures) {
-    disposeReplacedSlotTextures(textures, texKeys, [albedo, normal, ormh, heightR8]);
-    [textures[texKeys[0]], textures[texKeys[1]], textures[texKeys[2]]] = [albedo, normal, ormh];
-    if (heightSlot && heightR8) textures[heightSlot] = heightR8;
+  const hRaw = mat.userData?.reliefHeightUniform || heightSlot ? extractHeightR8Async(ormh, prefix) : null;
+  const heightR8 = /** @type {THREE.Texture | null} */ (hRaw && 'then' in hRaw ? await hRaw : hRaw);
+  if (isStale?.()) {
+    heightR8?.dispose?.();
+    return disposeTriplet(albedo, normal, ormh);
   }
+  const apply = () => {
+    applyMapsWithGuard(
+      mat,
+      { map: albedo, normalMap: normal, aoMap: ormh, roughnessMap: ormh, aoMapIntensity: aoIntensity },
+      heightR8 || undefined
+    );
+    mat.color.setHex(0xffffff);
+    if (textures) {
+      disposeReplacedSlotTextures(textures, texKeys, [albedo, normal, ormh, heightR8]);
+      [textures[texKeys[0]], textures[texKeys[1]], textures[texKeys[2]]] = [albedo, normal, ormh];
+      if (heightSlot && heightR8) textures[heightSlot] = heightR8;
+    }
+    onApplied?.(mat, heightR8);
+  };
+  const disposePending = () => {
+    heightR8?.dispose?.();
+    disposeTriplet(albedo, normal, ormh);
+  };
+  if (typeof scheduleApply === 'function') scheduleApply(apply, disposePending);
+  else apply();
   return true;
 }
 
@@ -148,18 +203,15 @@ function sharePhotogrammetrySet(materials, src, targetKeys, heightR8, aoIntensit
 
 async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoIntensity, label }, opts) {
   const [primary, ...shared] = getMatKeysByPack(prefix);
-  const ok = await hydratePbrTriple(
+  const onApplied = shared.length
+    ? (src, heightR8) => sharePhotogrammetrySet(materials, src, shared, heightR8, aoIntensity)
+    : null;
+  return hydratePbrTriple(
     textures,
     materials,
-    { matKey: primary, prefix, texKeys, aoIntensity, label },
+    { matKey: primary, prefix, texKeys, aoIntensity, label, onApplied },
     opts
   );
-  const src = materials?.[primary];
-  if (ok && src && shared.length) {
-    const heightR8 = (texKeys[3] ? textures?.[texKeys[3]] : null) || extractHeightR8FromTexture(src.aoMap);
-    sharePhotogrammetrySet(materials, src, shared, heightR8, aoIntensity);
-  }
-  return ok;
 }
 
 /**
@@ -170,6 +222,7 @@ async function hydratePackWithShares(textures, materials, { prefix, texKeys, aoI
  * @property {number} [anisotropy=4]
  * @property {THREE.TextureLoader | null} [loader=null]
  * @property {(() => boolean) | null} [isStale=null] - Cancellation predicate checked after async image decode.
+ * @property {((fn: () => void) => void) | null} [scheduleApply=null] - Optional upload-budget wrapper for binding decoded maps.
  */
 
 const packTexKeys = (base) => [`${base}AlbedoMap`, `${base}NormalMap`, `${base}OrmhMap`, `${base}HeightMap`];
@@ -388,19 +441,23 @@ export async function hydratePhotogrammetryWaterfallAssets(
  */
 export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
   const [primary, ...shared] = getMatKeysByPack('oilrig_s1');
-  const ok = await hydratePbrTriple(
-    textures,
-    materials,
-    { matKey: primary, prefix: 'oilrig_s1', texKeys: packTexKeys('oilRigS1'), aoIntensity: 0.65, label: 'oilrig' },
-    opts
-  );
-  const src = materials?.[primary];
-  if (ok && src) {
-    const heightR8 = textures?.oilRigS1HeightMap || extractHeightR8FromTexture(src.aoMap);
+  const onApplied = (src, heightR8) => {
     sharePhotogrammetrySet(materials, src, shared, heightR8, 0.65);
     sharePhotogrammetrySet(materials, src, getMatKeysByPack('bridge_s2'), heightR8, 0.72);
-  }
-  return ok;
+  };
+  return hydratePbrTriple(
+    textures,
+    materials,
+    {
+      matKey: primary,
+      prefix: 'oilrig_s1',
+      texKeys: packTexKeys('oilRigS1'),
+      aoIntensity: 0.65,
+      label: 'oilrig',
+      onApplied,
+    },
+    opts
+  );
 }
 
 /**

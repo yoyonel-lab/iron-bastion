@@ -1,7 +1,9 @@
 // @ts-check
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
 import { getSectorAoAtlases } from '../core/aoAtlasLayout.js';
-import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
+import { loadBakedAoAtlasR8Offthread, loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
+import { isR8WorkerSupported } from './r8ExtractWorker.js';
+import { beginWarmupSpan, isWarmupTelemetryEnabled, recordWarmupEvent } from '../core/warmupTelemetry.js';
 
 /** Default progressive anti-pop-in blend duration (`ms`) when a baked AO atlas becomes resident. */
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;
@@ -27,6 +29,7 @@ export const MAX_BAKED_AO_BLEND_STEP_SEC = 0.05;
  * }} [opts] - Manager configuration and callbacks.
  * @returns {{
  *   setActiveSector: (level: number, opts?: { maxRetries?: number, retryDelayMs?: number }) => boolean,
+ *   prefetchSector: (level: number) => Promise<boolean>,
  *   reloadActiveSector: (opts?: { maxRetries?: number, retryDelayMs?: number }) => boolean,
  *   registerEnemyMaterials: (sectorLevel: number, enemyMats: Record<string, any[]>) => Promise<boolean>,
  *   stepUploads: (budget?: number, opts?: { instant?: boolean }) => number,
@@ -63,6 +66,9 @@ export function createBakedAoSectorManager({
   let maxPerFrame = Math.floor(nonNeg(maxUploadsPerFrame, 2));
   const enemyMatsBySector = { 1: null, 2: null, 3: null };
   const boundAtlases = new Map();
+  const prefetchCache = new Map(); // id -> { sector, tex }
+  let prefetchSectorId = 0;
+  let prefetchGen = 0;
   let pendingQueue = [];
   const inFlightIds = new Set();
   const inFlightPromises = new Set();
@@ -146,10 +152,12 @@ export function createBakedAoSectorManager({
   }
 
   function commitRaw(entry, raw, { instant = false } = {}) {
+    const endCommit = beginWarmupSpan('bakedAo', 'commitRaw', { id: entry.id, sector: entry.sector });
     const atlas = finalizeBakedAoAtlasR8(raw, `${entry.id}_ao`, { mipmaps: entry.mipmaps });
     if (!atlas) {
       raw?.dispose?.();
       recordFailure(entry, 'r8_extract_null');
+      endCommit({ ok: false });
       return false;
     }
     const targets = resolveAtlasTargets(entry.spec);
@@ -170,6 +178,7 @@ export function createBakedAoSectorManager({
     failedIds.delete(entry.id);
     stats.loads++;
     onLoad?.(atlas, entry.id, entry.sector);
+    endCommit({ ok: true });
     return true;
   }
 
@@ -180,6 +189,25 @@ export function createBakedAoSectorManager({
       rec.targets = entry.targets;
       bindBakedAoAtlasToMaterials(entry.targets, rec.tex, rec.weight);
     }
+  }
+
+  async function loadEntryTexture(entry) {
+    if (!loader && isR8WorkerSupported()) {
+      const off = await loadBakedAoAtlasR8Offthread(entry.url, `${entry.id}_ao`, { mipmaps: entry.mipmaps });
+      if (off) return off;
+    }
+    return loadBakedAoRawTexture(entry.url, loader, { mipmaps: entry.mipmaps });
+  }
+
+  function clearPrefetchCache(keepSector = 0) {
+    if (keepSector !== prefetchSectorId) prefetchGen++;
+    for (const [id, rec] of [...prefetchCache.entries()]) {
+      if (rec.sector !== keepSector) {
+        if (rec.tex && rec.tex !== FALLBACK_BAKED_AO_R8) rec.tex.dispose?.();
+        prefetchCache.delete(id);
+      }
+    }
+    if (keepSector === 0) prefetchSectorId = 0;
   }
 
   function fetchEntry(entry, gen, retriesLeft, delayMs, attempt = 0) {
@@ -202,8 +230,10 @@ export function createBakedAoSectorManager({
         retryTimers.set(t, resolve);
       });
     };
-    return loadBakedAoRawTexture(entry.url, loader, { mipmaps: entry.mipmaps }).then(
+    const endFetch = beginWarmupSpan('bakedAo', 'fetch', { id: entry.id, sector: entry.sector });
+    return loadEntryTexture(entry).then(
       (raw) => {
+        endFetch({ ok: Boolean(raw) });
         if (gen !== generation) {
           raw?.dispose?.();
           stats.cancelled++;
@@ -216,7 +246,10 @@ export function createBakedAoSectorManager({
         stats.queuedUploads++;
         return true;
       },
-      (err) => onFail(err?.message || 'load_error')
+      (err) => {
+        endFetch({ ok: false });
+        return onFail(err?.message || 'load_error');
+      }
     );
   }
 
@@ -261,16 +294,22 @@ export function createBakedAoSectorManager({
   /** Render-only dt (outside physics sim -> 0 ULP IBR2): smoothly ramps `uBakedAoWeight` `0 -> 1`. */
   function stepBlend(dtSec) {
     let remaining = 0;
+    let wasBlending = false;
     const clampedSec = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, MAX_BAKED_AO_BLEND_STEP_SEC) : 0;
     const deltaMs = clampedSec * 1000;
     for (const rec of boundAtlases.values()) {
       if (rec.weight >= 1.0) continue;
+      wasBlending = true;
       if (deltaMs > 0) {
         rec.blendElapsedMs = Math.min(blendMs, rec.blendElapsedMs + deltaMs);
         rec.weight = blendMs > 0 ? Math.min(1.0, rec.blendElapsedMs / blendMs) : 1.0;
         setBakedAoMaterialsWeight(rec.targets, rec.weight);
       }
       if (rec.weight < 1.0) remaining++;
+    }
+    if (wasBlending && remaining === 0 && isWarmupTelemetryEnabled()) {
+      const t = performance.now();
+      recordWarmupEvent('bakedAo', 'blendComplete', t, t, { sector: activeSector });
     }
     return remaining;
   }
@@ -365,12 +404,55 @@ export function createBakedAoSectorManager({
     activeSector = sector;
     stats.swaps++;
     resetSector(sector);
-    enqueueEntries(buildSectorEntries(sector), generation, ...parseRetry(opts, 0));
+    clearPrefetchCache(sector);
+    const entries = buildSectorEntries(sector);
+    for (const entry of entries) {
+      const cached = prefetchCache.get(entry.id);
+      if (cached && cached.sector === sector) {
+        prefetchCache.delete(entry.id);
+        commitRaw(entry, cached.tex);
+      }
+    }
+    enqueueEntries(entries, generation, ...parseRetry(opts, 0));
     return true;
+  }
+
+  async function prefetchSector(level) {
+    const sector = normalizeSector(level);
+    if (sector === activeSector) return true;
+    if (!loader && typeof Image === 'undefined' && !isR8WorkerSupported()) return false;
+    if (prefetchSectorId !== sector) {
+      clearPrefetchCache(0);
+      prefetchSectorId = sector;
+    }
+    const myGen = prefetchGen;
+    const entries = buildSectorEntries(sector).filter(
+      (e) => e.targets.length > 0 && !prefetchCache.has(e.id) && !boundAtlases.has(e.id)
+    );
+    if (!entries.length) return true;
+    const results = await Promise.all(
+      entries.map(async (entry) => {
+        const raw = await loadEntryTexture(entry).catch(() => null);
+        if (!raw) return false;
+        if (myGen !== prefetchGen || sector === activeSector || prefetchCache.has(entry.id)) {
+          raw.dispose?.();
+          return false;
+        }
+        const atlas = finalizeBakedAoAtlasR8(raw, `${entry.id}_ao`, { mipmaps: entry.mipmaps });
+        if (!atlas) {
+          raw.dispose?.();
+          return false;
+        }
+        prefetchCache.set(entry.id, { sector, tex: atlas });
+        return true;
+      })
+    );
+    return results.every(Boolean);
   }
 
   return {
     setActiveSector,
+    prefetchSector,
     reloadActiveSector(opts) {
       if (!activeSector) return false;
       const s = activeSector;
@@ -399,6 +481,7 @@ export function createBakedAoSectorManager({
     getStats,
     disposeAll() {
       activeSector = 0;
+      clearPrefetchCache(0);
       resetSector(0);
     },
   };

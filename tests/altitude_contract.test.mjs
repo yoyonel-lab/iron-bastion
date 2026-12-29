@@ -21,6 +21,8 @@ import {
   syncRiverMistUniforms,
 } from '../src/graphics/surfaceFxShader.js';
 import { createBiomeVistaRings } from '../src/graphics/backdrop.js';
+import { createEnvironment } from '../src/graphics/environment.js';
+import { bindParallaxAtlas, clearParallaxAtlas } from '../src/graphics/parallaxState.js';
 import { createWaterReflectionSystem, SHARED_WATER_REFL_UNIFORMS } from '../src/graphics/waterReflections.js';
 import { createOceanEnvironment } from '../src/graphics/environmentWater.js';
 import { createShipReflectionSystem } from '../src/graphics/shipReflections.js';
@@ -659,4 +661,96 @@ test('12. S3 gorgeBackdrop persists across full S3 corridor -> boss approach -> 
   updateSceneryVisuals(targetList, 1, 2.0, cam, { fsm: { activePhase: 2 } }, null, 1 / 60, false, wCtx);
   assert.equal(gorge.position.z, -148);
   assert.equal(gorge.scale.x, 1.0);
+});
+
+test('13. createEnvironment.updateBiome preserves full spatial AltitudeFrame for S3 vista/parallax/wildlife across waterfall drop', async () => {
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x9ec8bc, 95, 315);
+  const vec4 = new THREE.Vector4();
+  const renderer = {
+    coordinateSystem: THREE.WebGLCoordinateSystem,
+    capabilities: { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 4 },
+    extensions: { has: () => true, get: () => ({}) },
+    state: { buffers: { depth: { setMask() {} }, color: { setMask() {} } } },
+    getContext: () => ({ getExtension: () => null }),
+    getPixelRatio: () => 1,
+    setPixelRatio() {},
+    setSize() {},
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getViewport: (v) => v.copy(vec4),
+    setViewport: () => {},
+    getScissor: (v) => v.copy(vec4),
+    setScissor: () => {},
+    getScissorTest: () => false,
+    setScissorTest: () => {},
+    getClearColor: (c) => c.set(0, 0, 0),
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: () => {},
+    compile: () => {},
+    toneMapping: THREE.AgXToneMapping,
+    toneMappingExposure: 1.0,
+    outputColorSpace: THREE.SRGBColorSpace,
+    shadowMap: { enabled: false, autoUpdate: true },
+    xr: { enabled: false },
+  };
+  const textures = buildTextures();
+  const env = createEnvironment(scene, renderer, textures, { preset: 'HIGH', ibl: 0.6 }, null, {
+    initialBiome: 3,
+    deferBiomeStrips: false,
+  });
+  await env.preloadS3BiomeFeatures();
+  bindParallaxAtlas(3, new THREE.DataTexture(new Uint8Array(4), 1, 1));
+  try {
+    const frame = createAltitudeFrame();
+    const wfScenery = {
+      waterfallRig: { prevPos: { z: -42 }, currPos: { z: -40 }, mesh: { userData: { plateauHeight: 14 } } },
+    };
+    syncAltitudeFrame(frame, { prevPlateauY: 14, plateauY: 14, fsm: { activePhase: 1 } }, wfScenery, 1.0);
+    env.updateBiome(0, 1, frame, 1);
+
+    const amazonRing = env.vistaRings[2];
+    assert.ok(amazonRing, 'vista-ring-amazon must exist');
+    assert.equal(
+      amazonRing.position.y,
+      0,
+      'vista-ring-amazon must stay anchored on lowerFloorY=0, not slide up to 14m'
+    );
+
+    const pMesh = scene.getObjectByName('biome-parallax-impostors');
+    const bwMesh = scene.getObjectByName('biome-parallax-backwall');
+    assert.ok(pMesh && bwMesh, 'S3 parallax curtains and backwall must be mounted');
+    const bwAlt = /** @type {any} */ (bwMesh).material.uniforms.uAltParams.value;
+    assert.equal(bwAlt.x, 14, 'parallax backwall upperFloorY must be 14m');
+    assert.equal(bwAlt.y, 0, 'parallax backwall lowerFloorY must be 0m');
+    assert.equal(bwAlt.z, -40, 'parallax backwall transitionZWorld must track waterfall Z (-40m)');
+
+    // Mid-plunge frame (renderFloorY = 7m, waterfall lip at z = 6m): horizon still 0m, escarpment still (14, 0, 6)
+    wfScenery.waterfallRig.prevPos.z = 4;
+    wfScenery.waterfallRig.currPos.z = 8;
+    syncAltitudeFrame(frame, { prevPlateauY: 8, plateauY: 6, fsm: { activePhase: 1 } }, wfScenery, 0.5);
+    env.updateBiome(0, 1, frame, 1);
+    assert.equal(amazonRing.position.y, 0, 'vista-ring-amazon must not drift to renderFloorY=7m mid-drop');
+    assert.equal(bwAlt.x, 14);
+    assert.equal(bwAlt.y, 0);
+    assert.equal(bwAlt.z, 6);
+
+    // v2 curved Bishop rail: anchors backdrop to waterFloorY (0) rather than fluctuating spline lowerFloorY (12)
+    const v2Frame = createAltitudeFrame();
+    v2Frame.corridorRail = { mock: true };
+    v2Frame.waterFloorY = 0;
+    v2Frame.lowerFloorY = 12;
+    v2Frame.upperFloorY = 20;
+    env.updateBiome(0, 1, v2Frame, 1);
+    assert.equal(amazonRing.position.y, 0, 'v2 rail keeps vista-ring-amazon anchored on waterFloorY=0');
+  } finally {
+    clearParallaxAtlas(3);
+    env.disposePmrem();
+    env.parallaxCurtains.dispose();
+    env.jungleWildlife.dispose();
+  }
 });

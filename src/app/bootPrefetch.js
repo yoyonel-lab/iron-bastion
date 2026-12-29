@@ -6,6 +6,7 @@ import {
   decodeIbtxPack,
   resolvePrefetchProcTexSize,
 } from '../graphics/proceduralTextureSpecs.js';
+import { beginWarmupSpan } from '../core/warmupTelemetry.js';
 
 /** Presets that map to the lite cloud panorama when no explicit `cloudMode` is persisted. */
 const LITE_CLOUD_PRESETS = Object.freeze(['MOBILE', 'PERFORMANCE', 'PERF']);
@@ -96,13 +97,16 @@ export function prefetchBootAssets(
   if (!win || !doc) return;
   win.__THREE_SOURCE__ = BOOT_PREFETCH_SPEC.threeSource;
   if (typeof fetchImpl === 'function') {
-    const fetchBuf = (u) =>
-      fetchImpl(u)
+    const fetchBuf = (u, key = '') => {
+      const end = key ? beginWarmupSpan('bootPrefetch', key, { key }) : null;
+      return fetchImpl(u)
         .then((r) => (r?.ok ? r.arrayBuffer() : null))
-        .catch(() => null);
-    win.__GI_PREBAKED_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.giBinUrl);
-    win.__AO_UV2_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoUv2BinUrl);
-    win.__AO_BENT_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoBentBinUrl);
+        .catch(() => null)
+        .then((buf) => (end?.({ ok: Boolean(buf), bytes: buf?.byteLength ?? 0 }), buf));
+    };
+    win.__GI_PREBAKED_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.giBinUrl, 'giBin');
+    win.__AO_UV2_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoUv2BinUrl, 'aoUv2');
+    win.__AO_BENT_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.aoBentBinUrl, 'aoBent');
     win.__PHASE1_MIDI_PROMISE__ = fetchBuf(BOOT_PREFETCH_SPEC.phase1MidiUrl);
     const p = new URLSearchParams(win.location?.search || '');
     if (!p.get('replay') && p.get('capture') !== '1' && p.get('noattract') !== '1') {
@@ -112,10 +116,13 @@ export function prefetchBootAssets(
       const procSize = resolvePrefetchProcTexSize(win, BOOT_PREFETCH_SPEC.settingsStorageKey);
       const specs = getProcTexSpecsForWave(1);
       const packUrl = buildProcTexPackUrl(1, procSize, PROC_TEX_BASE_URL);
+      const endW1 = beginWarmupSpan('bootPrefetch', 'procTexW1');
+      let w1Bytes = 0;
       win.__PROC_TEX_W1_PROMISE__ = {
         size: procSize,
         promise: fetchBuf(packUrl)
           .then((buf) => {
+            w1Bytes = buf?.byteLength ?? 0;
             const slices = buf ? decodeIbtxPack(buf) : null;
             if (!slices) return new Map();
             return Promise.all(
@@ -137,14 +144,21 @@ export function prefetchBootAssets(
               return map;
             });
           })
-          .catch(() => new Map()),
+          .then((map) => (endW1({ key: 'procTexW1', ok: map.size > 0, bytes: w1Bytes }), map))
+          .catch(() => (endW1({ key: 'procTexW1', ok: false, bytes: w1Bytes }), new Map())),
       };
     }
   }
   const cloudPanoUrl = resolvePrefetchCloudPanoUrl(win);
   if (cloudPanoUrl && typeof win.Image === 'function') {
     const img = new win.Image();
-    const promise = new Promise((res) => ((img.onload = () => res(img)), (img.onerror = () => res(null))));
+    const endCloud = beginWarmupSpan('bootPrefetch', 'cloudPano');
+    const promise = new Promise(
+      (res) => (
+        (img.onload = () => (endCloud({ key: 'cloudPano', ok: true, bytes: 0 }), res(img))),
+        (img.onerror = () => (endCloud({ key: 'cloudPano', ok: false, bytes: 0 }), res(null)))
+      )
+    );
     img.src = cloudPanoUrl;
     win.__CLOUD_PANO_PRELOAD__ = { url: cloudPanoUrl, img, promise };
   }

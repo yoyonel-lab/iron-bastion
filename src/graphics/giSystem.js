@@ -20,6 +20,7 @@ import {
   parsePrebakedGiBinary,
   evalCpuCurvilinearGiHalf,
 } from './giBinary.js';
+import { beginWarmupSpan, recordWarmupEvent } from '../core/warmupTelemetry.js';
 
 const GI_DEFAULT_MIX = 0.78;
 const PORTAL_KINDS = new Set(['oilrig', 'bridge', 'junglearch']);
@@ -349,8 +350,14 @@ export function createPrecomputedGiSystem(cfg = {}) {
       return null;
     }
     s.bounces = s.mode >= 2 ? 2 : 1;
+    const endAct = beginWarmupSpan('precomputedGi', 'activateSector', {
+      level,
+      regime: s.regime,
+      bounces: s.bounces,
+    });
     syncTextures(entry, s.bounces);
     applyUniforms(entry);
+    endAct();
     return entry;
   }
   function loadPrebakedBuffer(buf) {
@@ -371,11 +378,13 @@ export function createPrecomputedGiSystem(cfg = {}) {
     prebakedVariants.clear();
     for (const [k, v] of parsed.sectors.entries()) prebakedSectors.set(k, v);
     for (const [k, v] of (parsed.variants || new Map()).entries()) prebakedVariants.set(k, v);
+    const t1 = performance.now();
     Object.assign(s, {
       sourceHash: parsed.sourceHash,
       loaded: true,
-      loadMs: +(performance.now() - t0).toFixed(2),
+      loadMs: +(t1 - t0).toFixed(2),
     });
+    recordWarmupEvent('precomputedGi', 'loadBuffer', t0, t1, { ok: true });
     if (s.level > 0) activateSector(s.level, s.regime);
     return true;
   }

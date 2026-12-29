@@ -1,8 +1,10 @@
 // @ts-check
 import * as THREE from 'three';
-import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
+import { AO_ATLAS_LAYOUT, BAKED_AO_MIP_LEVELS, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { attachCpuReleaseOnUpload, bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
+import { createR8DataTexFromMips, extractUrlChannelR8Async, isR8WorkerSupported } from './r8ExtractWorker.js';
+import { beginWarmupSpan } from '../core/warmupTelemetry.js';
 
 /**
  * Per-atlas scenery baked AO hydration specs `[id, texProp, matKeys, mipmaps]` derived from `AO_ATLAS_LAYOUT`.
@@ -57,16 +59,51 @@ export async function loadBakedAoRawTexture(url, loader, { mipmaps = true } = {}
 }
 
 /**
+ * Loads and decodes a baked AO WebP atlas off-thread into a clamped R8 `DataTexture` with capped mipmaps.
+ * Returns `null` when workers are unsupported or decoding fails so callers can fall back cleanly.
+ * @param {string} url - WebP texture URL.
+ * @param {string} [name='baked-ao-r8'] - Diagnostic texture name.
+ * @param {{ mipmaps?: boolean, mipLevels?: number }} [opts] - Mipmap toggle and WebGL2 level cap.
+ * @returns {Promise<THREE.DataTexture | null>} Finalized R8 atlas texture or `null`.
+ */
+export async function loadBakedAoAtlasR8Offthread(
+  url,
+  name = 'baked-ao-r8',
+  { mipmaps = true, mipLevels = BAKED_AO_MIP_LEVELS } = {}
+) {
+  if (!isR8WorkerSupported()) return null;
+  const res = await extractUrlChannelR8Async(url, { ch: 0, mipLevels: mipmaps ? mipLevels : 0 });
+  const tex = createR8DataTexFromMips(res, {
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    flipY: true,
+  });
+  if (!tex) return null;
+  tex.anisotropy = 1;
+  tex.name = name;
+  tex.userData.bakedAo = true;
+  return attachCpuReleaseOnUpload(tex);
+}
+
+/**
  * Extracts the red channel from `raw` into a compact R8 `DataTexture`, disposes the source RGBA texture if replaced,
- * and tags `userData.bakedAo = true`.
- * @param {THREE.Texture | null} raw - Source RGBA texture.
+ * and tags `userData.bakedAo = true`. Skips main-thread readback when `raw` is already an R8 `DataTexture`.
+ * @param {THREE.Texture | null} raw - Source RGBA or pre-extracted R8 texture.
  * @param {string} [name='baked-ao-r8'] - Diagnostic texture name (must match `aoAtlasId` for binding validation).
  * @param {{ mipmaps?: boolean }} [opts] - Enables/disables capped R8 mipmap generation.
  * @returns {THREE.Texture | null} Finalized R8 atlas texture or `null`.
  */
 export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = true } = {}) {
   if (!raw) return null;
+  if (raw.format === THREE.RedFormat && /** @type {any} */ (raw).isDataTexture) {
+    const alreadyPrepared = Boolean(raw.userData?.bakedAo);
+    raw.name = name;
+    raw.userData.bakedAo = true;
+    return alreadyPrepared ? raw : attachCpuReleaseOnUpload(raw);
+  }
+  const endSpan = beginWarmupSpan('bakedAo', 'extractRedR8', { name });
   const r8 = extractRedR8FromTexture(raw, { mipmaps });
+  endSpan({ ok: Boolean(r8) });
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
   atlas.name = name;

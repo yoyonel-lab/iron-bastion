@@ -332,6 +332,10 @@ export default withMermaid(
               text: 'ADR-0025 · Architecture Modulaire Taskfile & DX',
               link: '/adr/0025-taskfile-modular-architecture-and-dx',
             },
+            {
+              text: 'ADR-0026 · Stage Warm-up S1–S3 & Entrée Adaptative',
+              link: '/adr/0026-stage-warmup-amortization-and-adaptive-entry',
+            },
           ],
         },
         {

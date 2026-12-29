@@ -2,6 +2,7 @@
 import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi } from '../core/debugGate.js';
+import { getWarmupTelemetrySnapshot } from '../core/warmupTelemetry.js';
 import {
   getActiveBiomeOverride,
   getBiomeRegistryVersion,
@@ -166,6 +167,7 @@ export function createDebugApi(c) {
       getCloudStats: () => c.volumetricClouds?.getStats?.() ?? null,
       getWaterPenetrationStats: () => c.waterPenetration?.getStats?.() ?? null,
       getWireframe: () => Boolean(c.getWireframe?.()),
+      getWarmupTelemetry: () => getWarmupTelemetrySnapshot(),
     },
     {
       ensureVramAudit: () => (c.ensureVramAudit ? c.ensureVramAudit() : Promise.resolve(c.auditVram?.() ?? null)),

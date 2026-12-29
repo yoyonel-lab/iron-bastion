@@ -27,6 +27,7 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 > 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/public/data/benchmarks-history.bin` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
 >
 > En jeu (**`F2`**, bouton `#btn-profiler` ou `F3 → SYSTEM → F2 PERF`), le **Hardware Profiler** affiche en direct :
+>
 > - le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur `RenderSubmit`, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget ;
 > - **`CPU Work (rAF)`** : durée murale du dernier callback `rAF` hors veille VSync (`lastWorkCpuMs`) suivie de `(Σ cpuTot)` (`Sim60Hz + ScenePrep + RenderSubmit`) ;
 > - **`GPU Offscreen`**, **`GPU Scene`**, **`GPU Bloom`**, **`GPU Grade+Grain`** et **`GPU Total`** (`ms` + `%` du budget `16.67 ms` à `60 Hz`, via `EXT_disjoint_timer_query_webgl2` — coût `0` quand `[F2]` est fermé ; en `MOBILE`/`BALANCED` `FastBloom` inline, `GPU Bloom` affiche `N/A` tandis que les autres passes et `GPU Total` restent mesurées) ;
@@ -59,6 +60,29 @@ task perf:boot:prod:adb -- --warm
 
 # Parité .htaccess pré-compressé .br/.gz (taille exacte + MIME) en Docker Apache PHP 8.3
 task test:e2e:telemetry:prod
+```
+
+### 2b. Profiler la mise en régime par stage (`task perf:warmup` / `task perf:warmup:adb`)
+
+[scripts/perf_warmup.mjs](../../scripts/perf_warmup.mjs) mesure frame par frame (`frames 0..600+`, fenêtre `[0..5 s]` vs régime établi `[10..15 s]`) la mise en régime des stages `S1`, `S2` et `S3` en mode campagne continue (`Boot → S1 → S2 → S3`) et accès directs (`#level1`, `#level2`, `#level3`, `retrySector`, seek `.ibr2`), en cache froid (`no-store`) et chaud (`public, max-age=3600`, hit-rate vérifié) :
+
+- **Métriques canoniques** : `TTVC` (_Time To Visual Complete_, `↓`), `TTSS` (_Time To Steady State_ sur fenêtre glissante de `60` frames avec `Δprograms == 0`, `↓`), `maxFrameMs`, `p95`/`p99`, `hitches >25 ms / >50 ms`, `ΔWebGLProgram`, Top-5 contributeurs synchrones CPU/GPU vs I/O asynchrones, et inventaire SSOT disque/VRAM.
+- **Indicateurs Phase 3 (`stageReadiness`, ADR-0026)** : `stagingHoldMs`, `stagingHoldReason` (`already_ready`, `ready`, `timeout`, `bypass`, `cancelled`), `postHoldTtss60Ms`, `postHoldTtss120Ms`, `postHoldMaxFrameMs`, `postHoldHitches50Ms` et `postHoldFrames`.
+- **Instrumentation zéro overhead** : `src/core/warmupTelemetry.js` reste strictement inactif hors `?warmupProbe=1` (`NOOP` zéro allocation en production).
+
+```sh
+# Desktop 1920x1080 Vulkan (HIGH, ULTRA x cold, warm x campaign, direct)
+task perf:warmup
+
+# Mobile Android ADB Brave 120 Hz (MOBILE, PERFORMANCE, haptique coupée, idempotence 100 %)
+task perf:warmup:adb
+
+# Capture vidéo E2E + planches WebP des entrées adaptatives (Desktop Vulkan ou Mobile ADB)
+task perf:warmup -- --e2e-demo
+task perf:warmup:adb -- --e2e-demo
+
+# Inventaire SSOT disque/VRAM uniquement (sans navigateur)
+task perf:warmup -- --inventory-only --out-dir /tmp/iron-bastion-warmup-inv
 ```
 
 ## 3. Replays 100 % humains, validation mobile & capture vidéo
@@ -118,6 +142,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** _AO Debug View_).
+- `?warmupProbe=1` : active le collecteur léger `window.__WARMUP_TELEMETRY__` (`src/core/warmupTelemetry.js`) pour tracer les jalons de mise en régime par stage (`photogrammetry`, `bakedAo`, `waterSoftShadow`, `pmrem`, `staticShadows`, `waterReflections`, `precomputedGi`, `lazyBiome`, `wave2`).
 - `?wireframe=1` : active la vue fil de fer sur la géométrie opaque (décors, ennemis, boss, Arwing) tout en gardant ciel, océan et VFX transparents pleins (également commutable dans **`F3 → SYSTEM → Debug → WIREFRAME DEBUG VIEW`** après `Ctrl+Shift+D` / `?debug=1`, et via `window.__IRON_BASTION__.setWireframe(bool)`).
 - `?aaDebug=edges|split|spec` : active les vues debug Anti-Aliasing (**`task play:aa MODE=split|edges|spec`**, ou dans **`F3 → SYSTEM`** après `Ctrl+Shift+D` / `?debug=1`) : arêtes FXAA cyan/rouge, écran scindé A/B (gauche ON / droite OFF) ou heatmap variance Specular AA.
 - `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** _GI Debug View_).

@@ -18,6 +18,7 @@ import {
   getGRingMaterials,
   updateGRingAnimations,
 } from './sectorEntitiesRegistry.js';
+import { beginWarmupSpan, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 /** Re-exported sector entity manifest, AO loaders, geometry helpers, and VFX updaters. */
 export {
@@ -38,10 +39,6 @@ const PREWARM_DELAY_MS = 40;
 const CLOUD_PRELOAD_DELAY_MS = 1200;
 /** Delay before starting wave-2 sector hydration and shader precompilation (ms). */
 const PRECOMPILE_START_DELAY_MS = 160;
-/** Frame-yielding gap between incremental wave-2 hydration steps on mobile (ms). */
-const PRECOMPILE_GAP_MOBILE_MS = 20;
-/** Frame-yielding gap between incremental wave-2 hydration steps on desktop (ms). */
-const PRECOMPILE_GAP_DESKTOP_MS = 18;
 /** Sync compile time-slice budget per yield on mobile (ms). */
 const PRECOMPILE_BUDGET_MOBILE_MS = 2.5;
 /** Sync compile time-slice budget per yield on desktop (ms). */
@@ -145,9 +142,10 @@ export function addBoss(scene, gm, bossObj, owner, scope) {
  * @param {Record<string, any>} gfx Initialized graphics engine subsystems.
  * @param {boolean} [deferSectors] When `true`, defers S2/S3 scenery, pools, and registrations until needed.
  * @param {string} [preset] Graphics preset name passed to `createArwingRig`.
+ * @param {number} [initialSector] Direct-boot target sector (`1 | 2 | 3`) hydrated eagerly when `deferSectors` is true.
  * @returns {Record<string, any>} World entity handles and sector hydration methods.
  */
-export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
+export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH', initialSector = 1) {
   const { scene, textures, materials, oceanMat, gpuManager: gm } = gfx;
   const { staticShadows, precomputedGi, waterReflections, shipReflections } = gfx;
   /** @type {any} */
@@ -291,6 +289,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     hydrateSector(3);
   };
   if (!deferSectors) ensureAllSectorsHydrated();
+  else if (initialSector >= 2) hydrateSector(initialSector);
 
   const w = {
     arwing,
@@ -308,6 +307,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     hydrateSector,
     rebuildSectorScenery,
     ensureAllSectorsHydrated,
+    areAllSectorsHydrated: () => Boolean(done.s2 && done.s2r && done.s3 && done.s3r),
     setOnSceneryBuilt: (/** @type {((lvl: number) => void) | null} */ fn) => {
       onSceneryBuilt = typeof fn === 'function' ? fn : null;
     },
@@ -326,17 +326,152 @@ export const shouldPurgePrecomputedAoCaches = (
   levelCount = getAllLevels().length
 ) => !/(?:^|[?&])studio=1(?:&|$)/.test(search) && levelCount <= 3;
 
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms)); // sleep-allow: frame-yield
+const waitFrames = (n) =>
+  typeof requestAnimationFrame !== 'function'
+    ? sleepMs(n * 16)
+    : new Promise((res) => {
+        let left = n;
+        const step = () => (--left <= 0 ? res() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      });
+
+const isLiveGameplay = (b) => {
+  const cur = b.state?.fsm?.current;
+  return Boolean(cur && cur !== 'TITLE');
+};
+
+const waitWave2Yield = (b, isMobile) => {
+  if (!isLiveGameplay(b)) return sleepMs(isMobile ? 24 : 16);
+  return waitFrames(isMobile ? 3 : 2).then(() =>
+    (b.refs?.loop?.getStats?.()?.lastWorkCpuMs ?? 0) > 8 ? sleepMs(32) : undefined
+  );
+};
+
+async function raceTimeout(promise, ms) {
+  let timer = null;
+  try {
+    await Promise.race([
+      Promise.resolve(promise).catch(() => {}),
+      new Promise((res) => {
+        timer = setTimeout(res, ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+const resolvePrecompileOpts = (live, isMobile) => ({
+  batchSize: isMobile ? 2 : PRECOMPILE_BATCH_SIZE,
+  maxItemsPerSlice: live || isMobile ? 1 : 2,
+  syncBudgetMs: live
+    ? isMobile
+      ? 1.5
+      : 2.0
+    : isMobile
+      ? PRECOMPILE_BUDGET_MOBILE_MS
+      : PRECOMPILE_BUDGET_DESKTOP_MS,
+  yieldMs: isMobile ? 24 : 16,
+});
+
+/** @returns {Array<[string, () => any]>} */
+const buildS3Wave2Steps = (world) => [
+  ['sector3Spawn', () => world.hydrateSector?.(3, { pools: false, register: false })],
+  ['sector3Reg', () => world.hydrateSector?.(3, { pools: false, register: true })],
+  ['sector3Pools', () => world.arenas?.hydrateSectorPools?.(3)],
+];
+
+/** @returns {Array<[string, () => any]>} */
+const buildWave2Steps = (gfx, world, { includeS3 = true } = {}) => {
+  /** @type {Array<[string, () => any]>} */
+  const steps = [
+    ['envS1Tex', () => gfx.hydrateDeferredEnv?.(1, 'tex')],
+    ['envS1Ring', () => gfx.hydrateDeferredEnv?.(1, 'ring')],
+    ['envS2Tex', () => gfx.hydrateDeferredEnv?.(2, 'tex')],
+    ['envS2Ring', () => gfx.hydrateDeferredEnv?.(2, 'ring')],
+    ['debrisPool', () => world.arenas?.hydrateDebrisPool?.()],
+    ['sector2Spawn', () => world.hydrateSector?.(2, { pools: false, register: false })],
+    ['sector2Reg', () => world.hydrateSector?.(2, { pools: false, register: true })],
+    ['sector2Pools', () => world.arenas?.hydrateSectorPools?.(2)],
+    ['deferredTex1', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+    ['deferredTex2', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+    ['deferredTex3', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+  ];
+  if (includeS3) steps.push(...buildS3Wave2Steps(world));
+  return steps;
+};
+
+/** @type {WeakSet<object>} */
+const s3WarmupScheduled = new WeakSet();
+
+async function runWave2StepList(steps, b, isMobile) {
+  for (const [name, run] of steps) {
+    const endStep = beginWarmupSpan('wave2', name);
+    const didWork = Boolean(run());
+    endStep({ didWork });
+    if (didWork) await waitWave2Yield(b, isMobile);
+  }
+}
+
+function maybePurgeAoCaches(world) {
+  if (shouldPurgePrecomputedAoCaches() && world.areAllSectorsHydrated?.()) {
+    clearPrecomputedAoUv2Map();
+    clearPrecomputedAoBentMap();
+  }
+}
+
+/**
+ * Schedules staggered, frame-budgeted background warmup of Sector 3 scenery/pools,
+ * lazy biome features, and shader precompilation. Idempotent per boot context `b`.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {{ delayMs?: number }} [opts] Optional startup delay so S2 opening ramp stays hitch-free.
+ * @returns {Promise<boolean>} Resolves `true` on the first completed/attempted run, `false` if already scheduled.
+ */
+export function scheduleSector3BackgroundWarmup(b, { delayMs = 0 } = {}) {
+  if (!b || s3WarmupScheduled.has(b)) return Promise.resolve(false);
+  s3WarmupScheduled.add(b);
+  const { gfx, world, settings } = b;
+  const isMobile = settings?.preset === 'MOBILE';
+  return (async () => {
+    try {
+      if (delayMs > 0) await sleepMs(delayMs);
+      await runWave2StepList(buildS3Wave2Steps(world), b, isMobile);
+      maybePurgeAoCaches(world);
+      if (gfx.preloadS3BiomeFeatures) await raceTimeout(gfx.preloadS3BiomeFeatures(), 1500);
+      await gfx.precompileSceneShadersAsync(
+        {
+          bosses: [world.boaBoss],
+          sceneryLists: [world.jungleSceneryList],
+          arenas: world.arenas,
+          includeEnv: true,
+          includeVistaRings: false,
+        },
+        resolvePrecompileOpts(isLiveGameplay(b), isMobile)
+      );
+      setWarmupReadiness('s3WarmupDone', true);
+      return true;
+    } catch (err) {
+      console.warn('[warmup] S3 background warmup failed:', err?.message || err);
+      return false;
+    }
+  })();
+}
+
 /**
  * Schedules staggered, frame-budgeted background warmup of secondary modules, deferred S2/S3
  * textures/scenery/pools, and wave-2 shader precompilation after the first frame is interactive.
+ * Defers Sector 3 wave-2 work on S1 boot until Sector 2 is entered via `scheduleSector3BackgroundWarmup`.
  *
  * @param {Record<string, any>} b Shared boot context bundle.
  */
 export function scheduleSecondaryPrecompile(b) {
   const { gfx, world, splash, settings, audio, replayCloud, refs } = b;
   const isMobile = settings?.preset === 'MOBILE';
-  // sleep-allow: frame-yield
-  const yieldGap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const isS1Boot = b.initialSector === 1 || (!b.initialSector && (b.state?.level || 1) === 1);
+  const includeS3 = !isS1Boot;
+  if (includeS3) s3WarmupScheduled.add(b);
   setTimeout(() => {
     refs.ensureReplayRecorder?.().catch(() => {});
     refs.telemetry?.ensureLoaded?.().catch(() => {});
@@ -345,30 +480,15 @@ export function scheduleSecondaryPrecompile(b) {
   setTimeout(() => replayCloud?.ensureLoaded?.().catch(() => {}), CLOUD_PRELOAD_DELAY_MS);
   setTimeout(async () => {
     try {
-      const gap = isMobile ? PRECOMPILE_GAP_MOBILE_MS : PRECOMPILE_GAP_DESKTOP_MS;
-      const steps = [
-        () => gfx.hydrateDeferredEnv?.(1, 'tex'),
-        () => gfx.hydrateDeferredEnv?.(1, 'ring'),
-        () => gfx.hydrateDeferredEnv?.(2, 'tex'),
-        () => gfx.hydrateDeferredEnv?.(2, 'ring'),
-        () => world.arenas?.hydrateDebrisPool?.(),
-        () => world.hydrateSector?.(2, { pools: false, register: false }),
-        () => world.hydrateSector?.(2, { pools: false, register: true }),
-        () => world.arenas?.hydrateSectorPools?.(2),
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => world.hydrateSector?.(3, { pools: false, register: false }),
-        () => world.hydrateSector?.(3, { pools: false, register: true }),
-        () => world.arenas?.hydrateSectorPools?.(3),
-      ];
-      for (const step of steps) if (step()) await yieldGap(gap);
-      if (shouldPurgePrecomputedAoCaches()) {
-        clearPrecomputedAoUv2Map();
-        clearPrecomputedAoBentMap();
+      await runWave2StepList(buildWave2Steps(gfx, world, { includeS3 }), b, isMobile);
+      if (includeS3) {
+        maybePurgeAoCaches(world);
+        if (gfx.preloadS3BiomeFeatures) await raceTimeout(gfx.preloadS3BiomeFeatures(), 1500);
       }
-      const bosses = [world.boss, world.canyonBoss, world.boaBoss];
-      const sceneryLists = [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList];
+      const bosses = includeS3 ? [world.boss, world.canyonBoss, world.boaBoss] : [world.boss, world.canyonBoss];
+      const sceneryLists = includeS3
+        ? [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList]
+        : [world.sceneryList, world.canyonSceneryList];
       await gfx.precompileSceneShadersAsync(
         {
           bosses,
@@ -379,14 +499,12 @@ export function scheduleSecondaryPrecompile(b) {
           includeEnv: true,
           includeVistaRings: true,
         },
-        {
-          batchSize: PRECOMPILE_BATCH_SIZE,
-          maxItemsPerSlice: isMobile ? 1 : 2,
-          syncBudgetMs: isMobile ? PRECOMPILE_BUDGET_MOBILE_MS : PRECOMPILE_BUDGET_DESKTOP_MS,
-          yieldMs: gap,
-        }
+        resolvePrecompileOpts(isLiveGameplay(b), isMobile)
       );
+      setWarmupReadiness('wave2Done', true);
       splash.mark('wave2CompileEndMs');
-    } catch {}
+    } catch (err) {
+      console.warn('[warmup] wave-2 precompile failed:', err?.message || err);
+    }
   }, PRECOMPILE_START_DELAY_MS);
 }

@@ -11,6 +11,8 @@ import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { estimateTextureBytes } from './vramEstimate.js';
 import { attachCpuReleaseOnUpload, createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
+import { createR8DataTexFromMips, extractUrlChannelR8Async, isR8WorkerSupported } from './r8ExtractWorker.js';
+import { beginWarmupSpan } from '../core/warmupTelemetry.js';
 
 const WATER_SHADOW_MAX_RETRIES = 3;
 const WATER_SHADOW_BASE_RETRY_MS = 500;
@@ -118,8 +120,12 @@ export function buildWaterSoftShadowFragPars({
 
 function finalizeWaterShadowR8Texture(rawTex, key) {
   if (!rawTex) return null;
-  const r8 =
-    rawTex.format === THREE.RedFormat ? rawTex : extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
+  let r8 = rawTex;
+  if (rawTex.format !== THREE.RedFormat) {
+    const endSpan = beginWarmupSpan('waterSoftShadow', 'extractRedR8', { key });
+    r8 = extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
+    endSpan({ ok: Boolean(r8) });
+  }
   if (r8 && r8 !== rawTex) rawTex.dispose?.();
   if (!r8) return null;
   const hasMips = Array.isArray(r8.mipmaps) && r8.mipmaps.length >= 2;
@@ -147,6 +153,22 @@ function loadRawWaterShadowTexture(url, loader) {
   return l ? new Promise((r) => l.load(url, r, undefined, () => r(null))) : Promise.resolve(null);
 }
 
+async function loadWaterShadowTexture(url, key, loader) {
+  if (!loader && isR8WorkerSupported()) {
+    const res = await extractUrlChannelR8Async(url, { ch: 0, mipLevels: 4 });
+    const tex = createR8DataTexFromMips(res, {
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.RepeatWrapping,
+      flipY: false,
+    });
+    if (tex) {
+      tex.name = `water_shadow_${key}_r8`;
+      return attachCpuReleaseOnUpload(tex);
+    }
+  }
+  return loadRawWaterShadowTexture(url, loader);
+}
+
 function disposeTex(tex) {
   if (tex && tex !== FALLBACK_WATER_SHADOW_R8) tex.dispose?.();
 }
@@ -167,6 +189,7 @@ function disposeTex(tex) {
  * }} [opts={}] - Loader, GPU resource manager, timing, and lifecycle callbacks.
  * @returns {{
  *   setTarget: (level: number, phase?: number, opts?: { scrollDeltaZ?: number, dtSec?: number, instant?: boolean, weight?: number }) => boolean,
+ *   prewarmSector: (level: number) => boolean,
  *   setEnabled: (nextEnabled: boolean) => void,
  *   reloadActive: () => void,
  *   whenReady: () => Promise<boolean>,
@@ -197,6 +220,8 @@ export function createWaterSoftShadowManager({
   let secondary = null; // { sector, phase, key, tex } (only during P1<->P2 crossfade)
   let crossfadeMix = 0;
   const inFlight = new Map(); // key -> { gen, promise }
+  const prewarmCache = new Map(); // key -> THREE.Texture (max 1 entry)
+  let prewarmGen = 0;
   let failState = new Map(); // key -> { attempts, nextRetryMs }
   const MAX_RETRIES = WATER_SHADOW_MAX_RETRIES;
   const BASE_RETRY_MS = WATER_SHADOW_BASE_RETRY_MS;
@@ -308,19 +333,22 @@ export function createWaterSoftShadowManager({
     if (primary?.key === key || secondary?.key === key || inFlight.has(key)) return;
     const url = urls?.[key] || getWaterShadowAssetUrl(sector, phase, baseUrl);
     const reqGen = generation;
+    const endLoad = beginWarmupSpan('waterSoftShadow', 'load', { key });
     const clearInFlight = () => {
       if (inFlight.get(key)?.gen === reqGen) inFlight.delete(key);
     };
     const fail = (reason) => {
+      endLoad({ ok: false });
       clearInFlight();
       recordFailure(key, sector, phase, reason);
       return false;
     };
-    const promise = loadRawWaterShadowTexture(url, loader)
+    const promise = loadWaterShadowTexture(url, key, loader)
       .then((raw) => {
         if (!raw) return fail('null');
         clearInFlight();
         if (reqGen !== generation || !isEnabled || activeSector !== sector || phase !== desiredPhase) {
+          endLoad({ ok: false });
           disposeTex(raw);
           stats.cancelled++;
           return false;
@@ -332,10 +360,23 @@ export function createWaterSoftShadowManager({
         }
         failState.delete(key);
         commitLoadedTexture(sector, phase, key, r8);
+        endLoad({ ok: true });
         return true;
       })
       .catch((err) => fail(String(err?.message || err)));
     inFlight.set(key, { gen: reqGen, promise });
+  }
+
+  function activateOrLoadPhase(sec, ph) {
+    const key = getWaterShadowAssetKey(sec, ph);
+    const cached = prewarmCache.get(key);
+    if (cached) {
+      prewarmCache.delete(key);
+      failState.delete(key);
+      commitLoadedTexture(sec, ph, key, cached);
+    } else {
+      requestPhaseLoad(sec, ph);
+    }
   }
 
   function setTarget(level, phase = 1, { scrollDeltaZ = 0, dtSec = 0, instant = false, weight = 1 } = {}) {
@@ -370,7 +411,7 @@ export function createWaterSoftShadowManager({
         crossfadeMix = 0;
       }
     } else if (primary?.phase !== ph) {
-      requestPhaseLoad(sec, ph);
+      activateOrLoadPhase(sec, ph);
     }
     syncUniformsAndStats(scrollDeltaZ);
     return Boolean(primary?.tex);
@@ -392,9 +433,54 @@ export function createWaterSoftShadowManager({
     }
   }
 
+  function clearPrewarmCache() {
+    prewarmGen++;
+    for (const tex of prewarmCache.values()) disposeTex(tex);
+    prewarmCache.clear();
+  }
+
+  function prewarmSector(level) {
+    if (!isEnabled) return false;
+    const sec = normalizeWaterShadowSector(level);
+    const key = getWaterShadowAssetKey(sec, 1);
+    if (primary?.key === key || secondary?.key === key || prewarmCache.has(key)) return false;
+    if (inFlight.has(key)) return true;
+    clearPrewarmCache();
+    const myGen = prewarmGen;
+    const url = urls?.[key] || getWaterShadowAssetUrl(sec, 1, baseUrl);
+    const promise = loadWaterShadowTexture(url, key, loader)
+      .then((raw) => {
+        if (!raw) return false;
+        const neededNow = activeSector === sec && desiredPhase === 1 && !primary?.tex;
+        if (myGen !== prewarmGen || !isEnabled || primary?.key === key) {
+          disposeTex(raw);
+          return false;
+        }
+        const r8 = finalizeWaterShadowR8Texture(raw, key);
+        if (!r8) {
+          disposeTex(raw);
+          return false;
+        }
+        if (neededNow) {
+          failState.delete(key);
+          commitLoadedTexture(sec, 1, key, r8);
+        } else {
+          prewarmCache.set(key, r8);
+        }
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => {
+        if (inFlight.get(key)?.gen === -1) inFlight.delete(key);
+      });
+    inFlight.set(key, { gen: -1, promise });
+    return true;
+  }
+
   const reset = () => {
     generation++;
     inFlight.clear();
+    clearPrewarmCache();
     clearAllTextures();
   };
 
@@ -420,6 +506,7 @@ export function createWaterSoftShadowManager({
   syncUniformsAndStats(0);
   return {
     setTarget,
+    prewarmSector,
     setEnabled,
     reloadActive,
     whenReady,

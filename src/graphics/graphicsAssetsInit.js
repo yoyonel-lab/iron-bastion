@@ -8,6 +8,12 @@ import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
 import { clearParallaxAtlas } from './parallaxState.js';
 import { resolveGiShaderMode } from './giSystem.js';
+import {
+  beginWarmupSpan,
+  isWarmupTelemetryEnabled,
+  recordWarmupEvent,
+  setWarmupReadiness,
+} from '../core/warmupTelemetry.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
 
@@ -90,6 +96,7 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       prefix: 'foliage_s3',
       texKeys: ['foliageS3AtlasMap'],
       matKeys: ['jungleFoliageCardMat'],
+      prefetchFiles: ['foliage_s3_atlas{sfx}.webp'],
       hydrate: Tex.hydratePhotogrammetryFoliageAtlas,
       fb: null,
     },
@@ -97,6 +104,7 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       prefix: 'parallax_s3',
       texKeys: ['parallaxS3AtlasMap'],
       matKeys: [],
+      prefetchFiles: ['parallax_s3_atlas{sfx}.webp'],
       hydrate: Tex.hydratePhotogrammetryParallaxAtlas,
       onDispose: () => clearParallaxAtlas(3),
       fb: null,
@@ -105,6 +113,7 @@ const SECTOR_PHOTO_SPECS = Object.freeze({
       prefix: 'waterfall_s3',
       texKeys: ['waterfallS3FxMap', 'gorgeS3BackdropMap'],
       matKeys: [],
+      prefetchFiles: ['waterfall_s3_fx{sfx}.webp', 'gorge_s3_backdrop{sfx}.webp'],
       hydrate: Tex.hydratePhotogrammetryWaterfallAssets,
       onDispose: () => Tex.clearWaterfallAssets(),
       fb: null,
@@ -130,29 +139,141 @@ function buildPackFallback(textures, kind) {
   };
 }
 
-function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
+const DEFAULT_PBR_PREFETCH_SUFFIXES = ['_albedo{sfx}.webp', '_normal{sfx}.webp', '_ormh-lite.webp'];
+const normalizeSector = (v) => (v === 2 || v === 3 ? v : 1);
+
+function resolvePackPrefetchUrls(spec, useLite) {
+  const sfx = useLite ? '-lite' : '';
+  const files = spec.prefetchFiles || DEFAULT_PBR_PREFETCH_SUFFIXES.map((rel) => `${spec.prefix}${rel}`);
+  return files.map((f) => `assets/textures/${f.replace('{sfx}', sfx)}`);
+}
+
+/**
+ * Creates per-sector photogrammetry hydrators with staggered `scheduleApply` queueing and look-ahead prefetch.
+ * @param {any} textures
+ * @param {any} materials
+ * @param {number} rockSize
+ * @param {number} aniso
+ * @param {number} [initialSector=1]
+ * @param {number} [maxAppliesPerFrame=2]
+ * @param {Record<number, ReadonlyArray<any>>} [specsBySector=SECTOR_PHOTO_SPECS]
+ */
+export function createPhotogrammetryHydrators(
+  textures,
+  materials,
+  rockSize,
+  aniso,
+  initialSector = 1,
+  maxAppliesPerFrame = 2,
+  specsBySector = SECTOR_PHOTO_SPECS
+) {
   const pOpts = { useLite: rockSize <= 256, anisotropy: aniso };
-  let activeSector = 1;
+  let uploadBudget = maxAppliesPerFrame;
+  let activeSector = normalizeSector(initialSector);
   let sectorGen = 0;
   let onAssetHydrated = null;
   const hydrated = { 1: false, 2: false, 3: false };
-  const hydrateSectorPacks = (sector) => {
-    const specs = SECTOR_PHOTO_SPECS[sector];
+  const prefetchedSectors = new Set();
+  /** @type {Array<{ gen: number, applyFn: () => void, disposeFn?: (() => void) | null }>} */
+  const pendingApplies = [];
+  const photoState = {
+    activeSector,
+    expectedPacks: 0,
+    loadedPacks: 0,
+    failedPacks: 0,
+    ready: false,
+  };
+  const getPhotogrammetryStats = () => ({
+    ...photoState,
+    pendingApplies: pendingApplies.length,
+    settled:
+      photoState.loadedPacks + photoState.failedPacks >= photoState.expectedPacks && pendingApplies.length === 0,
+    ready: photoState.loadedPacks >= photoState.expectedPacks && pendingApplies.length === 0,
+  });
+  const setPhotoUploadBudget = (n) => {
+    if (Number.isFinite(n) && n >= 0) uploadBudget = Math.floor(n);
+  };
+  const syncPhoto = () => {
+    if (!isWarmupTelemetryEnabled()) return;
+    setWarmupReadiness('photo', getPhotogrammetryStats());
+  };
+  const clearPendingApplies = () => {
+    while (pendingApplies.length > 0) pendingApplies.pop()?.disposeFn?.();
+  };
+  const scheduleApply = (gen, instant, applyFn, disposeFn = null) => {
+    if (typeof applyFn !== 'function') return;
+    if (gen !== sectorGen) {
+      disposeFn?.();
+      return;
+    }
+    if (instant) {
+      applyFn();
+      onAssetHydrated?.();
+    } else {
+      pendingApplies.push({ gen, applyFn, disposeFn });
+      syncPhoto();
+    }
+  };
+  const stepPhotoUploads = (budget = uploadBudget) => {
+    if (!pendingApplies.length) return 0;
+    const limit = budget === Infinity ? Infinity : Math.max(0, budget | 0);
+    let applied = 0;
+    while (pendingApplies.length > 0 && applied < limit) {
+      const item = pendingApplies.shift();
+      if (!item) continue;
+      if (item.gen !== sectorGen) {
+        item.disposeFn?.();
+        continue;
+      }
+      item.applyFn();
+      applied++;
+    }
+    if (applied > 0) {
+      syncPhoto();
+      onAssetHydrated?.();
+    }
+    return applied;
+  };
+  const hydrateSectorPacks = (sector, instant = false) => {
+    const specs = specsBySector[sector];
     if (!specs || hydrated[sector]) return false;
     hydrated[sector] = true;
     const gen = sectorGen;
-    const opts = { ...pOpts, isStale: () => sectorGen !== gen };
+    const opts = {
+      ...pOpts,
+      isStale: () => sectorGen !== gen,
+      scheduleApply: (fn, disposeFn) => scheduleApply(gen, instant, fn, disposeFn),
+    };
+    Object.assign(photoState, {
+      activeSector: sector,
+      expectedPacks: specs.length,
+      loadedPacks: 0,
+      failedPacks: 0,
+    });
+    syncPhoto();
+    recordWarmupEvent('photogrammetry', 'sectorHydrateStart', undefined, undefined, {
+      sector,
+      expectedPacks: specs.length,
+    });
     for (const s of specs) {
+      const endPack = beginWarmupSpan('photogrammetry', 'packDone', { sector, prefix: s.prefix });
       Promise.resolve(s.hydrate(textures, materials, opts))
+        .catch(
+          (err) => (console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err), false)
+        )
         .then((ok) => {
-          if (ok && sectorGen === gen) onAssetHydrated?.();
-        })
-        .catch((err) => console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err));
+          if (sectorGen === gen) {
+            photoState[ok ? 'loadedPacks' : 'failedPacks']++;
+            syncPhoto();
+            if (ok && pendingApplies.length === 0) onAssetHydrated?.();
+          }
+          endPack({ ok: Boolean(ok) });
+        });
     }
     return true;
   };
   const disposeSectorPacks = (sector) => {
-    const specs = SECTOR_PHOTO_SPECS[sector];
+    const specs = specsBySector[sector];
     if (!specs || !hydrated[sector]) return false;
     for (const s of specs) {
       s.onDispose?.();
@@ -166,22 +287,42 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
     hydrated[sector] = false;
     return true;
   };
-  hydrateSectorPacks(1);
-  const syncSectorPhotogrammetry = (level) => {
-    const target = SECTOR_PHOTO_SPECS[level] ? level : 1;
+  hydrateSectorPacks(activeSector);
+  const syncSectorPhotogrammetry = (level, instant = false) => {
+    const target = specsBySector[level] ? level : 1;
     if (target !== activeSector) {
       activeSector = target;
       sectorGen += 1;
+      clearPendingApplies();
     }
     let changed = false;
     for (const sec of [1, 2, 3]) {
       if (sec !== target && disposeSectorPacks(sec)) changed = true;
     }
-    if (hydrateSectorPacks(target)) changed = true;
+    if (hydrateSectorPacks(target, Boolean(instant))) changed = true;
+    if (instant) stepPhotoUploads(Infinity);
     return changed;
+  };
+  const prefetchSectorPhotogrammetry = (level) => {
+    const specs = specsBySector[level];
+    if (!specs || prefetchedSectors.has(level) || hydrated[level]) return false;
+    prefetchedSectors.add(level);
+    if (typeof fetch !== 'function') return true;
+    for (const s of specs) {
+      for (const url of resolvePackPrefetchUrls(s, pOpts.useLite)) {
+        try {
+          Promise.resolve(fetch(url)).catch(() => {});
+        } catch {}
+      }
+    }
+    return true;
   };
   return {
     syncSectorPhotogrammetry,
+    prefetchSectorPhotogrammetry,
+    stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     hydrateCanyonPhotogrammetry: () => (activeSector === 2 ? hydrateSectorPacks(2) : false),
     hydrateJunglePhotogrammetry: () => (activeSector === 3 ? hydrateSectorPacks(3) : false),
     setAnisotropy: (next) => {
@@ -195,6 +336,7 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
       if (pOpts.useLite === want) return false;
       pOpts.useLite = want;
       sectorGen += 1;
+      clearPendingApplies();
       if (hydrated[activeSector]) {
         disposeSectorPacks(activeSector);
         hydrateSectorPacks(activeSector);
@@ -233,7 +375,11 @@ export async function loadBootPrebakedTextures(instantMode, win = globalThis.win
  *   textures: import('../core/types.js').TextureRegistry,
  *   materials: import('../core/types.js').MaterialLibrary,
  *   reliefSharedScale: { value: number },
- *   syncSectorPhotogrammetry: (level: number) => boolean,
+ *   syncSectorPhotogrammetry: (level: number, instant?: boolean) => boolean,
+ *   prefetchSectorPhotogrammetry: (level: number) => boolean,
+ *   stepPhotoUploads: (budget?: number) => number,
+ *   setPhotoUploadBudget: (n: number) => void,
+ *   getPhotogrammetryStats: () => Record<string, any>,
  *   setOnAssetHydrated: (fn: (() => void) | null) => void,
  *   hydrateCanyonPhotogrammetry: () => boolean,
  *   hydrateJunglePhotogrammetry: () => boolean,
@@ -272,14 +418,20 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
+  const initialSector = normalizeSector(cfg.initialSector);
+  const maxAppliesPerFrame = settings?.preset === 'MOBILE' ? 1 : 2;
   const {
     syncSectorPhotogrammetry,
+    prefetchSectorPhotogrammetry,
+    stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
     setAnisotropy,
     setUseLite,
     setOnAssetHydrated,
-  } = createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso);
+  } = createPhotogrammetryHydrators(textures, materials, rockSize, activeAniso, initialSector, maxAppliesPerFrame);
   if (cfg.gringMats) {
     Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
       useLite: rockSize <= 256,
@@ -319,6 +471,10 @@ export function initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAs
     materials,
     reliefSharedScale,
     syncSectorPhotogrammetry,
+    prefetchSectorPhotogrammetry,
+    stepPhotoUploads,
+    setPhotoUploadBudget,
+    getPhotogrammetryStats,
     setOnAssetHydrated,
     hydrateCanyonPhotogrammetry,
     hydrateJunglePhotogrammetry,
@@ -397,6 +553,7 @@ function visitCompileGraph(spec, envParts, onObj, onInst, { revealMode = false }
     onObj(envParts.ringCollectVfx.slots[0]?.group);
     onAny(envParts.waterReflections.compileTargets);
     onAny(envParts.contactAo.compileTargets);
+    onAny(envParts.getLazyCompileTargets?.() || []);
   }
   if (revealMode) {
     [
@@ -484,7 +641,9 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
   }
 
   async function precompileTargetsSyncBudget(targets, budgetMs, yieldMs, nowFn, maxPerSlice = Infinity) {
+    let slices = 0;
     for (let i = 0; i < targets.length;) {
+      slices++;
       const start = nowFn();
       let count = 0;
       do {
@@ -495,6 +654,7 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
       } while (i < targets.length && count < maxPerSlice && nowFn() - start < budgetMs);
       if (yieldMs > 0 && i < targets.length) await yieldStep(yieldMs);
     }
+    return slices;
   }
 
   async function precompileSceneShadersAsync(spec, opts = {}) {
@@ -510,14 +670,28 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
     const add = (o) => o && raw.push(o);
     visitCompileGraph(spec, envParts, add, add);
     const targets = expandLeaves ? expandUniqueMaterialTargets(raw) : raw;
-    const hasPar =
-      typeof renderer.compileAsync === 'function' &&
-      renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile');
-    if (!hasPar) return precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice);
-    for (let i = 0; i < targets.length; i += batchSize) {
-      const slice = targets.slice(i, i + batchSize);
-      await Promise.all(withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene))));
-      if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
+    const programsBefore = renderer.info?.programs?.length ?? 0;
+    const endPre = beginWarmupSpan('wave2', 'precompileAsync', { programsBefore });
+    let slices = 0;
+    try {
+      const hasPar =
+        typeof renderer.compileAsync === 'function' &&
+        renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile');
+      if (!hasPar) {
+        slices = await precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice);
+        return;
+      }
+      for (let i = 0; i < targets.length; i += batchSize) {
+        slices++;
+        const slice = targets.slice(i, i + batchSize);
+        await Promise.all(
+          withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene)))
+        );
+        if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
+      }
+    } finally {
+      const programsAfter = renderer.info?.programs?.length ?? 0;
+      endPre({ programsAfter, deltaPrograms: programsAfter - programsBefore, slices });
     }
   }
 

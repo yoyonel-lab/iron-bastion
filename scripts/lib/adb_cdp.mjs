@@ -15,9 +15,9 @@ import { retryWithWakeup } from './obs_ws.mjs';
 
 const DEFAULT_TEST_URL_PATTERNS = ['127.0.0.1:', 'index.html', 'bootprof=', 'replay='];
 
-export function adbCmd(serial, args) {
+export function adbCmd(serial, args, timeout = 20000) {
   const full = serial ? ['-s', serial, ...args] : args;
-  return execFileSync('adb', full, { encoding: 'utf8', timeout: 20000 }).trim();
+  return execFileSync('adb', full, { encoding: 'utf8', timeout }).trim();
 }
 
 export const adb = adbCmd;
@@ -266,13 +266,13 @@ function readSysSetting(serial, key) {
   }
 }
 
-function writeSysSetting(serial, key, val) {
+function writeSysSetting(serial, key, val, timeout = 8000) {
   if (val == null) return false;
   try {
     const full = serial
       ? ['-s', serial, 'shell', 'settings', 'put', 'system', key, String(val)]
       : ['shell', 'settings', 'put', 'system', key, String(val)];
-    execFileSync('adb', full, { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] });
+    execFileSync('adb', full, { encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'] });
     return true;
   } catch {
     return false;
@@ -313,17 +313,21 @@ export function restoreAndroidDeviceState(serial, snap) {
     (snap.wmRotationMode == null && snap.accelerometer_rotation === '0');
   const prevRot = snap.wmUserRotation ?? snap.user_rotation ?? '0';
   try {
-    adbCmd(serial, ['shell', 'wm', 'user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])]);
+    adbCmd(serial, ['shell', 'wm', 'user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])], 5000);
   } catch {
     try {
-      adbCmd(serial, ['shell', 'wm', 'set-user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])]);
+      adbCmd(
+        serial,
+        ['shell', 'wm', 'set-user-rotation', ...(wasLocked ? ['lock', String(prevRot)] : ['free'])],
+        5000
+      );
     } catch {}
   }
-  writeSysSetting(serial, 'accelerometer_rotation', snap.accelerometer_rotation);
-  writeSysSetting(serial, 'user_rotation', snap.user_rotation);
+  writeSysSetting(serial, 'accelerometer_rotation', snap.accelerometer_rotation, 5000);
+  writeSysSetting(serial, 'user_rotation', snap.user_rotation, 5000);
   if (snap.mutatedSystemHaptics) {
-    writeSysSetting(serial, 'haptic_feedback_enabled', snap.haptic_feedback_enabled);
-    writeSysSetting(serial, 'vibrate_on', snap.vibrate_on);
+    writeSysSetting(serial, 'haptic_feedback_enabled', snap.haptic_feedback_enabled, 5000);
+    writeSysSetting(serial, 'vibrate_on', snap.vibrate_on, 5000);
   }
 }
 
@@ -349,17 +353,23 @@ async function cleanupAndroidPorts(serial, cdpPort, httpPort, deviceSnap = null)
   } catch {
     // ignore cleanup fetch failures
   }
+  if (deviceSnap) {
+    try {
+      restoreAndroidDeviceState(serial, deviceSnap);
+    } catch {
+      // ignore teardown restore errors so port cleanup still runs
+    }
+  }
   for (const args of [
     ['forward', '--remove', `tcp:${cdpPort}`],
     ['reverse', '--remove', `tcp:${httpPort}`],
   ]) {
     try {
-      adbCmd(serial, args);
+      adbCmd(serial, args, 5000);
     } catch {
       // ignore teardown errors
     }
   }
-  if (deviceSnap) restoreAndroidDeviceState(serial, deviceSnap);
 }
 
 function attachCdpSocket(ws) {

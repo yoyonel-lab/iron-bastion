@@ -1631,6 +1631,7 @@ test('syncSectorPhotogrammetry rapid S1 -> S2 -> S1 invalidates in-flight S1 gen
 
     const d2 = await resolveBatch(gen2);
     assert.equal(d2, 0);
+    assets.stepPhotoUploads(Infinity);
     assertSameRef(assets.textures.rockS1AlbedoMap, assets.materials.reliefRockMat.map);
     assertSameRef(assets.textures.rockS1DarkAlbedoMap, assets.materials.reliefRockDarkMat.map);
 

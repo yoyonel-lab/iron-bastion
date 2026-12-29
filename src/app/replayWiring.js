@@ -15,7 +15,7 @@ import {
 import { createGameLoop } from './loop.js';
 import { createReplayController } from './replayController.js';
 import { createLazyReplayCloud, createLazyReplaysModal, createLazySessionTelemetry } from './lazyBootAdapters.js';
-import { scheduleSecondaryPrecompile } from './sectorLifecycle.js';
+import { scheduleSecondaryPrecompile, scheduleSector3BackgroundWarmup } from './sectorLifecycle.js';
 
 /** Re-exported predicate checking whether a local IBR2 replay is saved in `localStorage`. */
 export { hasSavedLocalReplay };
@@ -452,6 +452,8 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     ),
     onFrameTelemetry: (/** @type {number} */ rawDtMs, /** @type {any} */ stats) =>
       refs.telemetry?.recordFrame(rawDtMs, stats),
+    onStagingHoldStep: (/** @type {number} */ nowMs) => refs.stageReadiness?.stepHold?.(nowMs),
+    onEnterSector2: () => scheduleSector3BackgroundWarmup(b, { delayMs: 2200 }),
     isPaused: () => refs.pauseMenu.isPaused(),
     isModalSuspended: () => Boolean(refs.uiShell?.isModalOpen?.()),
     isSecondaryActive: () => Boolean(refs.uiShell?.isSecondaryStageActive?.()),
@@ -461,6 +463,7 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
   const shared = { state, keys, sim, scene: gfx.scene, sessionFsm, getLoopRef: () => refs.loop };
   Object.assign(shared, {
     onBeforeSeek: () => {
+      refs.stageReadiness?.cancelHold?.();
       world.ensureAllSectorsHydrated?.();
       refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
     },
@@ -489,7 +492,10 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     startMissionImpl: rawStartMission,
     setBeforePhysicsStep: (/** @type {any} */ fn) => refs.loop.setBeforePhysicsStep?.(fn),
     onReplayChange: (/** @type {{ active: boolean, replayUrl?: string | null }} */ { active, replayUrl }) => {
-      if (active) refs.replayRecorder?.stop?.();
+      if (active) {
+        refs.stageReadiness?.cancelHold?.();
+        refs.replayRecorder?.stop?.();
+      }
       refs.dbg.refs.analysis?.reset();
       if (refs.dbg.refs.analysis?.isEnabled() && active && replayUrl)
         refs.dbg.refs.analysis.loadTraceForReplayUrl(replayUrl);

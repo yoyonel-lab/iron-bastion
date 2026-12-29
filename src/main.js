@@ -7,7 +7,7 @@
  */
 
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
-import { loadLevelsFromIndexUrl } from './gameplay/levelLoader.js';
+import { loadLevelsFromIndexUrl, resolveLevelFromHash } from './gameplay/levelLoader.js';
 import { loadDynamicBiomes } from './core/biomeRegistry.js';
 import { applyPublishedMeshOverrides } from './entities/prodMeshOverrideEntry.js';
 import { createSettingsStore } from './core/settingsStore.js';
@@ -114,17 +114,21 @@ async function boot() {
   const attractDataPromise =
     !instantMode && urlParams.get('noattract') !== '1' ? resolveAttractReplayData() : null;
   const prebakedTextures = await loadBootPrebakedTextures(instantMode);
+  const hashLvl = resolveLevelFromHash(window.location.hash).levelId;
+  const initialSector = hashLvl === 2 || hashLvl === 3 ? hashLvl : 1;
   const gfx = createGraphicEngine({
     settings,
     fitCanvas: fitCanvasToViewport,
     isProfilerOpen: () => refs.settingsPanel.isProfilerOpen(),
     checkShaderErrors: urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1',
     deferSecondaryBootAssets: !instantMode,
+    initialSector,
     gringMats: getGRingMaterials(),
     syncEnemyDamageVisuals,
     updateGRingAnimations,
     prebakedTextures,
   });
+  if (initialSector === 3) void gfx.preloadS3BiomeFeatures?.();
   splash.mark('gfxEndMs');
   dynScale = gfx.applyDynamicResScale;
   settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
@@ -144,7 +148,7 @@ async function boot() {
     await splash.yieldToPaint();
   }
   await Promise.all([loadPrecomputedAoUv2(), loadPrecomputedAoBent()]);
-  const world = buildWorldEntities(gfx, !instantMode, settings.preset);
+  const world = buildWorldEntities(gfx, !instantMode, settings.preset, initialSector);
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
   world.arwing.applyLivery(settings);
@@ -158,6 +162,7 @@ async function boot() {
   splash.mark('worldEndMs');
 
   const runtime = createRuntimeSimulation({ gfx, world, settings, refs });
+  if (initialSector > 1 && runtime.state) runtime.state.level = initialSector;
   const { isActiveLiveRun, replayCloud } = createTelemetryAndCloud({
     state: runtime.state,
     settings,
@@ -185,6 +190,7 @@ async function boot() {
     haptics,
     gfx,
     world,
+    initialSector,
     ...runtime,
     isActiveLiveRun,
     replayCloud,

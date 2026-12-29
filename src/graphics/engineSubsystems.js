@@ -88,6 +88,7 @@ export function registerEngineGpuResources(gm, c) {
  *   gpuProfile?: import('../core/types.js').GpuProfile | null,
  *   isProfilerOpen?: () => boolean,
  *   onGiShaderModeChange?: (mode: string) => void,
+ *   initialSector?: number,
  * }} params - Graphic engine initialization dependencies.
  * @returns {{
  *   volumetricClouds: ReturnType<typeof createVolumetricCloudSystem>,
@@ -116,6 +117,7 @@ export function createEngineSubsystems({
   gpuProfile,
   isProfilerOpen,
   onGiShaderModeChange,
+  initialSector = 1,
 }) {
   const maxCloudAniso = renderer?.capabilities?.getMaxAnisotropy?.() || 1;
   const volumetricClouds = createVolumetricCloudSystem({ settings, gpuProfile, maxAnisotropy: maxCloudAniso });
@@ -133,7 +135,7 @@ export function createEngineSubsystems({
     gpuManager,
     maxUploadsPerFrame: resolveAoUploadBudget(settings?.preset),
   });
-  bakedAoManager.setActiveSector(1);
+  bakedAoManager.setActiveSector(initialSector === 2 || initialSector === 3 ? initialSector : 1);
   const postfx = createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile });
   const precomputedGi = createPrecomputedGiSystem({
     settings,
@@ -158,6 +160,7 @@ export function createEngineSubsystems({
     waterPenetration,
     waterReflections,
     contactAo,
+    getLazyCompileTargets: () => env.getLazyCompileTargets?.() || [],
   };
   return {
     volumetricClouds,
