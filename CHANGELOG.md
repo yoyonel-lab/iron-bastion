@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.53.0] - 2026-12-29
+
+### Features
+
+- **perf**: stage warm-up telemetry, GPU/CPU/VRAM floor reduction & UX amortization (Epic #257) (#298) (`f78f896`)
 ## [0.52.1] - 2026-12-28
 
 ### Features
