@@ -96,6 +96,32 @@ def eval_hermite(xs, ys, ms, x):
     )
 
 
+def eval_hermite_deriv(xs, ys, ms, x):
+    """Evaluate exact analytical derivative of a cubic Hermite spline at `x`."""
+    n = len(xs)
+    if n < 2 or not math.isfinite(x) or x <= xs[0] or x >= xs[n - 1]:
+        return 0.0
+    lo = 0
+    hi = n - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) >> 1
+        if xs[mid] <= x:
+            lo = mid
+        else:
+            hi = mid
+    h = xs[hi] - xs[lo]
+    if h <= _EPS:
+        return 0.0
+    t = (x - xs[lo]) / h
+    t2 = t * t
+    return (
+        (6.0 * t2 - 6.0 * t) * ys[lo]
+        + (3.0 * t2 - 4.0 * t + 1.0) * h * ms[lo]
+        + (-6.0 * t2 + 6.0 * t) * ys[hi]
+        + (3.0 * t2 - 2.0 * t) * h * ms[hi]
+    ) / h
+
+
 def eval_cubic_pos_tan(ctrl, seg_idx, t):
     """Evaluate position and unnormalized forward tangent on cubic Bézier segment `seg_idx`."""
     o = seg_idx * 12
@@ -356,7 +382,14 @@ def compile_branch_delta(branch_id, branch_def, start_s, reconverge_s):
                 "dWidth": _finite_or(pt.get("dHalfWidth"), 0.0),
             }
         )
-    interior.sort(key=lambda item: item["f"])
+    raw_sorted = sorted(interior, key=lambda item: item["f"])
+    deduped = []
+    for item in raw_sorted:
+        if deduped and abs(item["f"] - deduped[-1]["f"]) <= 1e-5:
+            deduped[-1] = item
+        else:
+            deduped.append(item)
+    interior = deduped
 
     n = len(interior) + 2
     f_keys = [0.0] * n
@@ -423,9 +456,37 @@ def _apply_roll(rbx, rby, rbz, ubx, uby, ubz, roll_rad):
     return (rx, ry, rz), (ux, uy, uz)
 
 
+def _apply_branch_tangent(ddu_ds, ddv_ds, rbx, rby, rbz, ubx, uby, ubz, frame):
+    prev_t = (frame["tx"], frame["ty"], frame["tz"])
+    next_t = _normalize3(
+        prev_t[0] + ddu_ds * rbx + ddv_ds * ubx,
+        prev_t[1] + ddu_ds * rby + ddv_ds * uby,
+        prev_t[2] + ddu_ds * rbz + ddv_ds * ubz,
+        prev_t[0],
+        prev_t[1],
+        prev_t[2],
+    )
+    next_u_b = transport_bishop_up(prev_t, (ubx, uby, ubz), next_t)
+    frame["tx"], frame["ty"], frame["tz"] = next_t
+    nrx, nry, nrz = _normalize3(
+        next_t[1] * next_u_b[2] - next_t[2] * next_u_b[1],
+        next_t[2] * next_u_b[0] - next_t[0] * next_u_b[2],
+        next_t[0] * next_u_b[1] - next_t[1] * next_u_b[0],
+        1.0,
+        0.0,
+        0.0,
+    )
+    nux = nry * next_t[2] - nrz * next_t[1]
+    nuy = nrz * next_t[0] - nrx * next_t[2]
+    nuz = nrx * next_t[1] - nry * next_t[0]
+    (rx, ry, rz), (ux, uy, uz) = _apply_roll(nrx, nry, nrz, nux, nuy, nuz, frame["rollRad"])
+    frame["rx"], frame["ry"], frame["rz"] = rx, ry, rz
+    frame["ux"], frame["uy"], frame["uz"] = ux, uy, uz
+
+
 def _apply_branch_override(branch, s, rbx, rby, rbz, ubx, uby, ubz, frame):
     span = branch["reconvergeS"] - branch["startS"]
-    if span <= _EPS or s < branch["startS"] or s > branch["reconvergeS"]:
+    if not (math.isfinite(span) and span > _EPS and math.isfinite(s)) or s < branch["startS"] or s > branch["reconvergeS"]:
         return
     f = _clamp((s - branch["startS"]) / span, 0.0, 1.0)
     if branch["speedMul"] != 1.0:
@@ -436,6 +497,8 @@ def _apply_branch_override(branch, s, rbx, rby, rbz, ubx, uby, ubz, frame):
     f_keys = branch["fKeys"]
     du = eval_hermite(f_keys, branch["duVals"], branch["duM"], f)
     dv = eval_hermite(f_keys, branch["dvVals"], branch["dvM"], f)
+    ddu_ds = eval_hermite_deriv(f_keys, branch["duVals"], branch["duM"], f) / span
+    ddv_ds = eval_hermite_deriv(f_keys, branch["dvVals"], branch["dvM"], f) / span
     d_roll = eval_hermite(f_keys, branch["dRollVals"], branch["dRollM"], f)
     d_width = eval_hermite(f_keys, branch["dWidthVals"], branch["dWidthM"], f)
     frame["px"] += rbx * du + ubx * dv
@@ -443,6 +506,9 @@ def _apply_branch_override(branch, s, rbx, rby, rbz, ubx, uby, ubz, frame):
     frame["pz"] += rbz * du + ubz * dv
     if d_roll != 0.0:
         frame["rollRad"] += d_roll
+    if abs(ddu_ds) > _EPS or abs(ddv_ds) > _EPS:
+        _apply_branch_tangent(ddu_ds, ddv_ds, rbx, rby, rbz, ubx, uby, ubz, frame)
+    elif d_roll != 0.0:
         (rx, ry, rz), (ux, uy, uz) = _apply_roll(rbx, rby, rbz, ubx, uby, ubz, frame["rollRad"])
         frame["rx"], frame["ry"], frame["rz"] = rx, ry, rz
         frame["ux"], frame["uy"], frame["uz"] = ux, uy, uz

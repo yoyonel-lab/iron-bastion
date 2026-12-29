@@ -282,6 +282,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       getReplayCloud: () => replayCloud,
       getAppController: () => refs.appController,
       getLoopRef: () => refs.loop,
+      ensureLevelRegistered: (id) => refs.ensureLevelRegistered?.(id),
     }),
     { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
   );

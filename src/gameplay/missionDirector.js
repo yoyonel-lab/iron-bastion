@@ -16,7 +16,7 @@ import { getCompiledBezierCurve, getLevel, getNextLevelId, resolveLevelFromHash 
 import { resetShipDamageState } from './shipDamage.js';
 import { resetCameraKinematics } from './cameraDirector.js';
 import { resetRunStats } from './state.js';
-import { createV2RailRuntime } from './v2RailRuntime.js';
+import { getV2RailRuntime } from '../core/v2RailBridge.js';
 
 /** Post-end-screen input guard duration in seconds. */
 const END_SCREEN_GUARD_SEC = 0.45;
@@ -173,7 +173,7 @@ export function createMissionDirector(cfg) {
     resetAirframe();
     sector.applyBiomeTargets(lvl, false);
     const lvlDef = getLevel(lvl);
-    state.v2Rail = createV2RailRuntime(lvlDef);
+    state.v2Rail = getV2RailRuntime()?.createV2RailRuntime(lvlDef) ?? null;
     if (state.v2Rail) state.worldScrollZ = state.prevWorldScrollZ = 0;
     const basinY = lvlDef?.corridor?.plateauY ?? (lvl === 3 ? CORRIDOR_BOUNDS.plateauY : 0);
     const flightFloorY = state.v2Rail ? state.v2Rail.frame.floorY : basinY;
@@ -360,7 +360,7 @@ export function createMissionDirector(cfg) {
     combat.resetInternalState?.();
     sector.resetAllCorridorScenery?.();
     const lvlDef = getLevel(startLvl);
-    state.v2Rail = jumpToBoss ? null : createV2RailRuntime(lvlDef);
+    state.v2Rail = jumpToBoss ? null : (getV2RailRuntime()?.createV2RailRuntime(lvlDef) ?? null);
     const basinY = lvlDef?.corridor?.plateauY ?? 0;
     const flightFloorY = state.v2Rail ? state.v2Rail.frame.floorY : basinY;
     if (lvlDef?.waterfall && !jumpToBoss) {

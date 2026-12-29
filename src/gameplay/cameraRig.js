@@ -11,7 +11,7 @@ import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
 import { resolveSteerInput, resolveBankInput, resolveBoostInput, resolveBrakeInput } from '../input/steer.js';
 import { createCameraDirector } from './cameraDirector.js';
-import { copyCorridorFrame } from './v2RailRuntime.js';
+import { getV2RailRuntime } from '../core/v2RailBridge.js';
 
 /** Maximum manual bank tilt angle in radians. */
 export const BANK_TILT_ANGLE = 1.42;
@@ -95,7 +95,7 @@ export function createCameraRig(cfg) {
   function savePrevState() {
     state.prevWorldScrollZ = state.worldScrollZ;
     state.prevPlateauY = state.plateauY || 0;
-    if (state.v2Rail) copyCorridorFrame(state.v2Rail.prevFrame, state.v2Rail.frame);
+    if (state.v2Rail) getV2RailRuntime()?.copyCorridorFrame(state.v2Rail.prevFrame, state.v2Rail.frame);
     const b = getActiveBoss();
     if (b?.root) b.prevRootZ = b.currRootZ ?? b.root.position.z;
     const bd = getBossBackdrop();

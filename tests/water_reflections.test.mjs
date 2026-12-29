@@ -44,6 +44,7 @@ createDomMock();
 function makeMockRenderer() {
   let rt = null;
   let renderCalls = 0;
+  let lastRenderedScene = null;
   return {
     autoClear: true,
     capabilities: { isWebGL2: true, maxSamples: 4 },
@@ -53,10 +54,12 @@ function makeMockRenderer() {
       rt = next;
     },
     clear() {},
-    render() {
+    render(sceneArg) {
       renderCalls++;
+      if (sceneArg?.children?.length > 1) lastRenderedScene = sceneArg;
     },
     getRenderCount: () => renderCalls,
+    getLastRenderedScene: () => lastRenderedScene,
   };
 }
 
@@ -286,6 +289,33 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
   refl.syncSettings({ ...PRESETS.ULTRA, preset: 'ULTRA' });
   assert.equal(refl.getStats().width, 384);
   assert.ok(refl.getDebugState().renderTarget);
+
+  // Bug #3: reflSkyMesh.rotation.y matches headingYaw in renderPlanarPass
+  state.level = 1;
+  state.plateauY = 0;
+  state.jungleMix = 0;
+  state.altitudeFrame = { headingYaw: 0.42 };
+  camera.position.set(0, 8.8, 13.5);
+  refl.update({
+    camera,
+    state,
+    arwing,
+    arenas,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sunLight,
+    hemiLight,
+    forceRender: true,
+  });
+  const reflScene = renderer.getLastRenderedScene();
+  const reflSky = reflScene?.children?.find((c) => c.isMesh && c.material === skyMat);
+  assert.ok(reflSky, 'reflectionScene must include reflSkyMesh');
+  assert.equal(reflSky.rotation.y, 0.42, 'reflSkyMesh.rotation.y must match headingYaw');
+  delete state.altitudeFrame;
+  state.level = 3;
+  state.plateauY = 14;
+  state.jungleMix = 1;
 
   camera.position.set(0, 10.0, 13.5);
   refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });

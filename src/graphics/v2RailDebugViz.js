@@ -106,20 +106,33 @@ function drawCorridorStation(spline, s, branchDelta, hex, verts, cols, withRollB
   pushSeg(verts, cols, _pA, _pB, hex);
 }
 
+/** @type {WeakMap<object, string[]>} */
+const _branchIdsCache = new WeakMap();
+
+function getBranchIds(branches) {
+  let ids = _branchIdsCache.get(branches);
+  if (!ids) {
+    ids = Object.keys(branches);
+    _branchIdsCache.set(branches, ids);
+  }
+  return ids;
+}
+
+function pushPortalEdge(spline, s, u, v, branchDelta, hex, verts, cols) {
+  projPt(spline, s, u, v, branchDelta, _pA);
+  projPt(spline, s + 2.2, u, v, branchDelta, _pB);
+  pushSeg(verts, cols, _pA, _pB, hex);
+}
+
 function drawDoublePortal(spline, s, branchDelta, hex, verts, cols) {
   drawCorridorStation(spline, s, branchDelta, hex, verts, cols, false);
   drawCorridorStation(spline, s + 2.2, branchDelta, hex, verts, cols, false);
   const f = evaluateCorridorSpline(spline, s, _evalFrame, branchDelta);
-  for (const [u, v] of [
-    [-f.halfWidth, f.minY],
-    [f.halfWidth, f.minY],
-    [f.halfWidth, f.maxY],
-    [-f.halfWidth, f.maxY],
-  ]) {
-    projPt(spline, s, u, v, branchDelta, _pA);
-    projPt(spline, s + 2.2, u, v, branchDelta, _pB);
-    pushSeg(verts, cols, _pA, _pB, hex);
-  }
+  const hw = f.halfWidth;
+  pushPortalEdge(spline, s, -hw, f.minY, branchDelta, hex, verts, cols);
+  pushPortalEdge(spline, s, hw, f.minY, branchDelta, hex, verts, cols);
+  pushPortalEdge(spline, s, hw, f.maxY, branchDelta, hex, verts, cols);
+  pushPortalEdge(spline, s, -hw, f.maxY, branchDelta, hex, verts, cols);
 }
 
 function drawForkSplitGate(spline, s, leftHex, rightHex, verts, cols) {
@@ -210,7 +223,7 @@ function renderBranchSplitSegment(spline, rail, seg, winMin, winMax, emitTube, v
   const segStart = Math.max(winMin, seg.startS);
   const segEnd = Math.min(winMax, seg.reconvergeS);
   const bMap = rail.compiledBranches?.get(seg.id);
-  const bIds = (seg._branchIds ??= Object.keys(seg.branches));
+  const bIds = getBranchIds(seg.branches);
   const leftHex = HEX_BRANCH_PALETTE[0];
   const rightHex = HEX_BRANCH_PALETTE[1];
 

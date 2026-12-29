@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { clamp, stepCriticallyDampedSpring as stepSpring, perlin1D } from '../core/math.js';
-import { evaluateCorridorSpline } from '../core/corridorSpline.js';
+import { getV2SplineCore } from '../core/v2RailBridge.js';
 import {
   CAMERA_MODE,
   CAMERA_LIMITS,
@@ -185,9 +185,10 @@ export function createCameraDirector({ state, kin, getActiveBoss = () => null })
   }
   function applyV2RailLookAnticipation(tgt) {
     const rail = state.v2Rail;
-    if (!rail?.spline || state.fsm?.activePhase !== 1) return 0;
+    const v2Core = getV2SplineCore();
+    if (!rail?.spline || !v2Core || state.fsm?.activePhase !== 1) return 0;
     const f0 = rail.frame;
-    const fAhead = evaluateCorridorSpline(rail.spline, f0.s + 38, rail.lookFrame, rail.activeBranchDelta);
+    const fAhead = v2Core.evaluateCorridorSpline(rail.spline, f0.s + 38, rail.lookFrame, rail.activeBranchDelta);
     const hLen = Math.hypot(f0.tx, f0.tz);
     const hTx = hLen > 1e-8 ? f0.tx / hLen : 0;
     const hTz = hLen > 1e-8 ? f0.tz / hLen : -1;

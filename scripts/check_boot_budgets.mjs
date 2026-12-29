@@ -34,6 +34,9 @@ export const BOOT_BUDGETS = Object.freeze({
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
   forbiddenStaticBootModules: Object.freeze([
+    // Rolldown emits corridorSpline as a shared lazy chunk (`isDynamicEntry: false`), so boot isolation is enforced here.
+    'src/core/corridorSpline.js',
+    'src/gameplay/v2RailRuntime.js',
     'src/core/obbFitter.js',
     'src/entities/arwingHitboxes.js',
     'src/entities/bossHitboxes.js',
@@ -88,6 +91,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'shipPreview',
     'levelSchema',
     'v2DemoLevel',
+    'v2RailRuntime',
     'biomeSchema',
   ]),
 });

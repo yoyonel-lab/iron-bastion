@@ -26,6 +26,7 @@ import {
   createAltitudeFrame,
   evalFloorYAtZ,
   evalSmoothFloorYAtZ,
+  evalWaterYAtZ,
   resolveWaterFloorY,
   syncAltitudeFrame,
 } from '../src/core/altitudeContract.js';
@@ -34,6 +35,7 @@ import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { updateSceneryVisuals } from '../src/graphics/sceneVisualSystems.js';
 import { createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { renderV2RailDebugOverlay } from '../src/graphics/v2RailDebugViz.js';
+import { createReplayController } from '../src/app/replayController.js';
 import { launchInitialMode } from '../src/app/replayWiring.js';
 import { buildCameraVolumePoses } from '../src/core/visibilityPvs.js';
 import {
@@ -1907,5 +1909,349 @@ test('v2 binary fork SSOT: 3-gate split rejected, telegraph/reconvergeBlend smoo
     Math.abs(v2Damped.lookX - v2Neutral.lookX) < Math.abs(v2Telegraph.lookX - v2Neutral.lookX),
     'reconvergeBlend should damp fork lookX anticipation'
   );
+  resetBuiltinLevels();
+});
+
+test('Lot 2 regressions: bugs #1-#9 & cleanups #1-#3', async () => {
+  resetBuiltinLevels();
+  const demo = buildV2RailDemoLevel();
+  const reg = registerLevel(demo, validateLevelDefinition);
+  assert.equal(reg.ok, true);
+
+  // Bug #1 & #2: evalWaterYAtZ decoupled from elevated rail, upper/lower locked to waterFloorY, isDualTierActive=false
+  const altV2 = createAltitudeFrame();
+  const rail = createV2RailRuntime(reg.level);
+  assert.ok(rail);
+  const forkSeg = reg.level.segments.find((s) => s.kind === 'branch_split');
+  assert.ok(forkSeg);
+  const highRidgeDelta = rail.compiledBranches.get(forkSeg.id).get('high_ridge');
+  rail.activeBranchDelta = highRidgeDelta;
+  const midForkS = (forkSeg.startS + forkSeg.reconvergeS) * 0.5;
+  const stV2 = {
+    level: V2_RAIL_DEMO_LEVEL_ID,
+    worldScrollZ: midForkS,
+    prevWorldScrollZ: midForkS,
+    plateauY: 0,
+    prevPlateauY: 0,
+    fsm: { activePhase: 1 },
+    v2Rail: rail,
+  };
+  syncAltitudeFrame(altV2, stV2, null, 1);
+  assert.ok(altV2.renderFloorY > 10, `expected elevated rail > 10m, got ${altV2.renderFloorY}`);
+  assert.equal(altV2.waterFloorY, 0);
+  assert.equal(altV2.upperFloorY, 0);
+  assert.equal(altV2.lowerFloorY, 0);
+  assert.equal(altV2.isDualTierActive, false);
+  assert.ok(altV2.maxFloorY >= altV2.minFloorY);
+  assert.equal(evalWaterYAtZ(altV2, -20), 0);
+  assert.equal(altV2.evalWaterYAtZ?.(-20), 0);
+  assert.ok(evalFloorYAtZ(altV2, -20) > 0, 'evalFloorYAtZ must still follow corridorRail');
+
+  // v1 dual-tier waterfall delegates evalWaterYAtZ to evalFloorYAtZ
+  const altV1 = createAltitudeFrame();
+  altV1.upperFloorY = 14.2;
+  altV1.lowerFloorY = 0;
+  altV1.transitionZWorld = -50;
+  assert.equal(evalWaterYAtZ(altV1, -20), 14.2);
+  assert.equal(evalWaterYAtZ(altV1, -80), 0);
+
+  // Bug #3: Phase 1 -> Phase 2 preserves terminal lastHeadingYaw on v2, stays 0 on v1
+  assert.notEqual(altV2.headingYaw, 0);
+  const terminalYaw = rail.lastHeadingYaw;
+  assert.equal(terminalYaw, altV2.headingYaw);
+  syncAltitudeFrame(altV2, { ...stV2, fsm: { activePhase: 2 } }, null, 1);
+  assert.equal(altV2.headingYaw, terminalYaw, 'v2 Phase 2 must preserve terminal headingYaw');
+  assert.equal(altV2.corridorRail, null);
+  syncAltitudeFrame(altV1, { plateauY: 0, prevPlateauY: 0, fsm: { activePhase: 2 }, v2Rail: null }, null, 1);
+  assert.equal(altV1.headingYaw, 0, 'v1 headingYaw must remain 0');
+
+  // Bug #5: updateSceneryVisuals skips rotation.y mutation when |ΔrotY| <= 1e-4
+  const mesh = new THREE.Mesh();
+  let rotWrites = 0;
+  const realRot = mesh.rotation;
+  const origY = realRot.y;
+  let storedY = origY;
+  Object.defineProperty(realRot, 'y', {
+    get: () => storedY,
+    set: (v) => {
+      rotWrites++;
+      storedY = v;
+    },
+    configurable: true,
+  });
+  const slot = {
+    mesh,
+    kind: 'boulder',
+    approachCleared: false,
+    v2Culled: false,
+    _v2RailInit: true,
+    railBaseRotY: 0,
+    prevRailYaw: 0,
+    currRailYaw: 5e-5,
+    prevPos: new THREE.Vector3(),
+    currPos: new THREE.Vector3(0, 0, -50),
+  };
+  updateSceneryVisuals([slot], 1, 0, null, { fsm: { activePhase: 1 } }, {}, 0.016, false, {
+    scrollZ: 0,
+    biomeMix: 0,
+    jungleMix: 0,
+    swellTime: 0,
+    swellHeight: 0,
+  });
+  assert.equal(rotWrites, 0, 'Sub-threshold yaw delta <= 1e-4 must not dirty rotation.y');
+
+  // Bug #6: computeLevelContentHash hashes corridor, pacing, waterfall, waves, rings & full UTF-8
+  const baseHash = computeLevelContentHash(demo);
+  assert.notEqual(computeLevelContentHash({ ...demo, corridor: { ...demo.corridor, boundX: 99 } }), baseHash);
+  assert.notEqual(computeLevelContentHash({ ...demo, pacing: { phase1DurationSec: 999 } }), baseHash);
+  assert.notEqual(computeLevelContentHash({ ...demo, waterfall: { dropHeight: 20 } }), baseHash);
+  assert.notEqual(computeLevelContentHash({ ...demo, waves: [{ enemies: [] }] }), baseHash);
+  assert.notEqual(computeLevelContentHash({ ...demo, rings: [{ atS: 100, u: 0, v: 5 }] }), baseHash);
+  const hPi = computeLevelContentHash({ ...demo, key: 'trk_π' });
+  const hSigma = computeLevelContentHash({ ...demo, key: 'trk_Σ' });
+  assert.notEqual(hPi, hSigma, 'UTF-8 high bytes must produce distinct hashes');
+
+  // Bug #7: applyBranchOverride rotates tangent matching finite difference, C1 at f=0 and f=1
+  const compiledSpline = compileCorridorSpline(demo.corridorSpline);
+  const brStart = 500;
+  const brEnd = 900;
+  const brDelta = compileBranchDelta(
+    'climb_right',
+    {
+      splineDelta: [
+        { f: 0.35, du: 18, dv: 14 },
+        { f: 0.65, du: 18, dv: 14 },
+      ],
+    },
+    brStart,
+    brEnd
+  );
+  const f0Trunk = evaluateCorridorSpline(compiledSpline, brStart, createCorridorFrameOut(), null);
+  const f0Br = evaluateCorridorSpline(compiledSpline, brStart, createCorridorFrameOut(), brDelta);
+  assert.ok(Math.abs(f0Br.tx - f0Trunk.tx) < 1e-12);
+  assert.ok(Math.abs(f0Br.ty - f0Trunk.ty) < 1e-12);
+  assert.ok(Math.abs(f0Br.tz - f0Trunk.tz) < 1e-12);
+  const f1Trunk = evaluateCorridorSpline(compiledSpline, brEnd, createCorridorFrameOut(), null);
+  const f1Br = evaluateCorridorSpline(compiledSpline, brEnd, createCorridorFrameOut(), brDelta);
+  assert.ok(Math.abs(f1Br.tx - f1Trunk.tx) < 1e-12);
+  assert.ok(Math.abs(f1Br.ty - f1Trunk.ty) < 1e-12);
+  assert.ok(Math.abs(f1Br.tz - f1Trunk.tz) < 1e-12);
+  const sMid = brStart + 0.18 * (brEnd - brStart);
+  const eps = 1e-3;
+  const fMid = evaluateCorridorSpline(compiledSpline, sMid, createCorridorFrameOut(), brDelta);
+  const fPlus = evaluateCorridorSpline(compiledSpline, sMid + eps, createCorridorFrameOut(), brDelta);
+  const fMinus = evaluateCorridorSpline(compiledSpline, sMid - eps, createCorridorFrameOut(), brDelta);
+  const fdX = fPlus.px - fMinus.px;
+  const fdY = fPlus.py - fMinus.py;
+  const fdZ = fPlus.pz - fMinus.pz;
+  const fdLen = Math.hypot(fdX, fdY, fdZ);
+  const dotTan = (fMid.tx * fdX + fMid.ty * fdY + fMid.tz * fdZ) / fdLen;
+  assert.ok(dotTan > 0.9999, `Branch tangent must align with curve derivative, dot=${dotTan}`);
+  const midTrunk = evaluateCorridorSpline(compiledSpline, sMid, createCorridorFrameOut(), null);
+  assert.ok(
+    Math.hypot(fMid.tx - midTrunk.tx, fMid.ty - midTrunk.ty, fMid.tz - midTrunk.tz) > 0.05,
+    'Climbing/turning branch tangent must visibly diverge from trunk'
+  );
+
+  // Bug #8: splineDelta f/sFrac bounds & duplicate knot rejection + compiler dedup
+  const mkBadDelta = (deltaList) => {
+    const d = structuredClone(demo);
+    d.segments.find((s) => s.kind === 'branch_split').branches.high_ridge.splineDelta = deltaList;
+    return validateLevelDefinition(d);
+  };
+  assert.equal(mkBadDelta([{ f: 0, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ f: 0.001, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ sFrac: 0.005, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ f: 0.999, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ f: 1, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ sFrac: -0.1, du: 5 }]).ok, false);
+  assert.equal(mkBadDelta([{ f: 1.2, du: 5 }]).ok, false);
+  assert.equal(
+    mkBadDelta([
+      { f: 0.01, du: 5 },
+      { f: 0.99, du: -5 },
+    ]).ok,
+    true
+  );
+
+  // DANGEROUS_BRANCH_KEYS runtime immutability
+  const { DANGEROUS_BRANCH_KEYS } = await import('../src/core/v2RailBridge.js');
+  assert.equal(DANGEROUS_BRANCH_KEYS.has('__proto__'), true);
+  assert.throws(() => DANGEROUS_BRANCH_KEYS.add('x'), TypeError);
+  assert.throws(() => DANGEROUS_BRANCH_KEYS.delete('__proto__'), TypeError);
+  assert.throws(() => DANGEROUS_BRANCH_KEYS.clear(), TypeError);
+  assert.equal(DANGEROUS_BRANCH_KEYS.has('x'), false);
+
+  // NaN branch bounds & NaN s guards
+  const nanBr = compileBranchDelta('nan_br', { splineDelta: [{ f: 0.5, du: 10, dv: 5 }] }, NaN, 200);
+  const nanOut = evaluateCorridorSpline(compiledSpline, NaN, createCorridorFrameOut(), nanBr);
+  assert.ok(Number.isFinite(nanOut.px) && Number.isFinite(nanOut.py) && Number.isFinite(nanOut.pz));
+  assert.ok(Number.isFinite(nanOut.tx) && Number.isFinite(nanOut.ty) && Number.isFinite(nanOut.tz));
+  const nanSpanBr = compileBranchDelta('nan_span', { splineDelta: [{ f: 0.5, du: 10 }] }, 100, NaN);
+  const nanSpanOut = evaluateCorridorSpline(compiledSpline, 150, createCorridorFrameOut(), nanSpanBr);
+  assert.ok(Number.isFinite(nanSpanOut.px) && Number.isFinite(nanSpanOut.py) && Number.isFinite(nanSpanOut.pz));
+  const dupRes = mkBadDelta([
+    { f: 0.5, du: 4 },
+    { f: 0.50005, du: 8 },
+  ]);
+  assert.equal(dupRes.ok, false);
+  assert.ok(dupRes.errors.some((e) => e.includes('f:duplicate')));
+  const deduped = compileBranchDelta(
+    'dup',
+    {
+      splineDelta: [
+        { f: 0.5, du: 4 },
+        { f: 0.500005, du: 12 },
+      ],
+    },
+    0,
+    100
+  );
+  assert.equal(deduped.fKeys?.length, 3, 'Duplicate knots <= 1e-5 must collapse to single knot');
+  assert.equal(deduped.duVals?.[1], 12, 'Dedup must keep latest knot value');
+
+  // Bug #9: replayController calls ensureLevelRegistered(4) BEFORE cloud start & URL/cut load
+  const calls = [];
+  const fakeV2Decoded = {
+    format: 'IBR2',
+    startLevel: 1,
+    totalTicks: 1,
+    tickHz: 60,
+    seed: 1,
+    sx: new Int16Array(1),
+    sy: new Int16Array(1),
+    boost: new Uint8Array(1),
+    brake: new Uint8Array(1),
+    flags: new Uint8Array(1),
+    meta: { levelSchemaVersion: 2, levelId: 4 },
+  };
+  const v2Bytes = encodeReplayBinary(fakeV2Decoded);
+  const ctrl = createReplayController({
+    state: createGameState(),
+    keys: new Set(),
+    sim: {
+      startMission: (opts) => calls.push(`sim.startMission:${opts?.startLevel}`),
+      outbox: { clear() {} },
+    },
+    ensureLevelRegistered: async (id) => calls.push(`ensure:${id}`),
+    fetchImpl: async () => ({
+      ok: true,
+      arrayBuffer: async () => v2Bytes.buffer.slice(v2Bytes.byteOffset, v2Bytes.byteOffset + v2Bytes.byteLength),
+    }),
+  });
+  await ctrl.loadCloudReplay('cid-1', {
+    bytesOverride: v2Bytes,
+    replayRecorder: {
+      decodeReplayBytes: async () => fakeV2Decoded,
+      startReplayFromBytes: async () => (calls.push('startReplayFromBytes'), { ok: true }),
+    },
+  });
+  assert.deepEqual(calls.slice(0, 2), ['ensure:4', 'startReplayFromBytes']);
+  calls.length = 0;
+  await ctrl.loadReplayFromUrl('replays/demo.ibr2');
+  assert.deepEqual(calls.slice(0, 2), ['ensure:4', 'sim.startMission:4']);
+  assert.equal(ctrl.getStatus().startLevel, 4, 'v2 URL replay must report resolved startLevel=4');
+  calls.length = 0;
+  await ctrl.playReplayCut('replays/demo.ibr2');
+  assert.deepEqual(calls.slice(0, 2), ['ensure:4', 'sim.startMission:4']);
+  calls.length = 0;
+  ctrl.loadReplay({ ...fakeV2Decoded, startLevel: 4 });
+  assert.equal(calls[0], 'sim.startMission:4', 'Direct v2 payload with startLevel=4 must not throw');
+  const { createReplayBarAdapter } = await import('../src/app/replaySession.js');
+  calls.length = 0;
+  const barAdapter = createReplayBarAdapter({
+    initialKind: 'ibr2',
+    replay: null,
+    replayRecorder: {
+      decodeReplayBytes: async () => fakeV2Decoded,
+      startReplayFromBytes: async () => (calls.push('bar.startReplayFromBytes'), { ok: true }),
+    },
+    state: createGameState(),
+    sessionFsm: null,
+    photo: null,
+    ensureLevelRegistered: async (id) => calls.push(`bar.ensure:${id}`),
+  });
+  await barAdapter.importIbr2(v2Bytes);
+  assert.deepEqual(calls, ['bar.ensure:4', 'bar.startReplayFromBytes']);
+
+  // Cleanup #1: _evalS/_evalBranch cache invalidated on hotRebuildV2RailRuntime
+  const hotSt = { worldScrollZ: 100, prevWorldScrollZ: 100, plateauY: 0, prevPlateauY: 0, v2Rail: rail };
+  const hotKin = {
+    shipPos: new THREE.Vector3(0, 6.5, 0),
+    shipPrevPos: new THREE.Vector3(0, 6.5, 0),
+    shipLocal: { s: 0, u: 0, v: 6.5 },
+  };
+  assert.equal(hotRebuildV2RailRuntime(hotSt, hotKin, reg.level), true);
+  assert.ok(Number.isNaN(hotSt.v2Rail._evalS), 'hotRebuild must invalidate _evalS cache');
+
+  // Cleanup #1: verify stepV2RailDirector clamps cache key & skips duplicate eval on overshoot / unchanged s
+  const rCache = hotSt.v2Rail;
+  const stepHooks = {
+    spawnEnemy: () => {},
+    spawnRing: () => {},
+    outbox: { emit: () => {} },
+    fsm: { dispatch: () => {} },
+  };
+  const tot = rCache.spline.totalLength;
+  hotSt.worldScrollZ = tot + 50;
+  stepV2RailDirector(hotSt, hotKin, FIXED_DT, stepHooks);
+  assert.equal(rCache._evalS, tot, 'stepV2RailDirector must clamp _evalS to spline.totalLength');
+  const sentinelPx = 999999;
+  rCache.frame.px = sentinelPx;
+  hotSt.worldScrollZ = tot + 120; // still clamps to tot with same branch => cache hit, skips eval
+  stepV2RailDirector(hotSt, hotKin, FIXED_DT, stepHooks);
+  assert.equal(rCache.frame.px, sentinelPx, 'identical clamped evalS + branch must skip spline re-evaluation');
+  rCache.activeBranchDelta = {
+    reconvergeS: tot + 500,
+    startS: tot - 10,
+    speedMul: 1,
+    hasDelta: false,
+    fKeys: null,
+  };
+  stepV2RailDirector(hotSt, hotKin, FIXED_DT, stepHooks);
+  assert.notEqual(rCache.frame.px, sentinelPx, 'branch change must force spline re-evaluation');
+  rCache.frame.px = sentinelPx;
+  rCache._evalS = NaN; // simulates hot-rebuild invalidation
+  stepV2RailDirector(hotSt, hotKin, FIXED_DT, stepHooks);
+  assert.notEqual(rCache.frame.px, sentinelPx, 'hot-rebuild _evalS=NaN must force spline re-evaluation');
+
+  // Cleanup #2: st4dDebugOverlay does NOT widen orbitControls.maxDistance on v1
+  const orbitV1 = { maxDistance: 95 };
+  const st4dV1 = createSt4dDebugOverlay({
+    scene: new THREE.Scene(),
+    state: { level: 1, v2Rail: null, fsm: { activePhase: 1 } },
+    kin: {},
+    arwing: null,
+    boss: null,
+    canyonBoss: null,
+    boaBoss: null,
+    physicsEngine: null,
+    arenas: {
+      enemyPoolList: [],
+      obstaclePool: { activeCount: 0, activeIndices: [], slots: [] },
+      ringPool: { activeCount: 0, activeIndices: [], slots: [] },
+    },
+    sceneryList: [],
+    canyonSceneryList: [],
+    jungleSceneryList: [],
+    orbitControls: orbitV1,
+    stepEnemyMotion,
+  });
+  st4dV1.setEnabled(true);
+  assert.equal(orbitV1.maxDistance, 95, 'v1 ST4D must not mutate orbitControls.maxDistance');
+  st4dV1.setEnabled(false);
+
+  // Cleanup #3: renderV2RailDebugOverlay never mutates seg._branchIds
+  const lineVerts = { arr: new Float32Array(12000 * 3), count: 0, max: 12000 };
+  const lineCols = { arr: new Float32Array(12000 * 3) };
+  renderV2RailDebugOverlay({
+    state: stV2,
+    kin: hotKin,
+    renderScrollZ: 600,
+    verts: lineVerts,
+    cols: lineCols,
+    emitTube: () => {},
+  });
+  assert.equal(Object.hasOwn(forkSeg, '_branchIds'), false, 'Segment object must not be mutated with _branchIds');
   resetBuiltinLevels();
 });

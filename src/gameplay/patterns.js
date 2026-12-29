@@ -6,12 +6,8 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import {
-  evaluateBezierCurve,
-  getCompiledBezierCurve,
-  getLevel,
-  projectRailLocalToCameraFrame,
-} from './levelLoader.js';
+import { getV2SplineCore } from '../core/v2RailBridge.js';
+import { evaluateBezierCurve, getCompiledBezierCurve, getLevel } from './levelLoader.js';
 
 /** Airborne lateral clamp in world units. */
 const BOUND_X_AIR = 24.5;
@@ -253,7 +249,7 @@ export function stepEnemyMotion(e, dt) {
     e.railLocalU = clamp(e.currPos.x, -halfW, halfW);
     e.railLocalV = clamp(e.currPos.y - rf.floorY, rf.minY, rf.maxY);
     e.railLocalZ = e.currPos.z;
-    projectRailLocalToCameraFrame(
+    getV2SplineCore()?.projectRailLocalToCameraFrame(
       rail.spline,
       rf,
       rf.s - e.railLocalZ,

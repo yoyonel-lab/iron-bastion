@@ -34,6 +34,11 @@ export const isSafeReplayPath = (p) =>
   !p.includes('://') &&
   SAFE_REPLAY_PATH.test(p);
 
+const resolvePayloadLevelId = (d) =>
+  d?.meta?.levelSchemaVersion === 2
+    ? (d.meta.levelId ?? d.meta.sector_id ?? d.meta.startLevel ?? d.startLevel)
+    : d?.startLevel;
+
 function resolveIbr2Payload(payload) {
   if (!payload) throw new Error('Invalid iron-bastion IBR2 replay payload');
   const d = payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) ? decodeReplayBinary(payload) : payload;
@@ -41,8 +46,10 @@ function resolveIbr2Payload(payload) {
     throw new Error('Invalid iron-bastion IBR2 replay payload');
   if (!Number.isInteger(d.totalTicks) || d.totalTicks < 0 || d.totalTicks > IBR2_MAX_TICKS)
     throw new Error(`Invalid replay totalTicks: ${d.totalTicks}`);
-  const lvl = d.startLevel ?? 1;
-  if (!Number.isInteger(lvl) || lvl < 1 || lvl > 3) throw new Error(`Invalid replay startLevel: ${lvl}`);
+  const isV2 = d.meta?.levelSchemaVersion === 2;
+  const lvl = isV2 ? (resolvePayloadLevelId(d) ?? 1) : (d.startLevel ?? 1);
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > (isV2 ? 99 : 3))
+    throw new Error(`Invalid replay startLevel: ${lvl}`);
   return d;
 }
 
@@ -73,6 +80,7 @@ export function createReplayController(cfg) {
     getLoopRef = () => null,
     setBeforePhysicsStep = () => {},
     onReplayChange = () => {},
+    ensureLevelRegistered = null,
   } = cfg;
   const fetchImpl =
     cfg.fetchImpl ??
@@ -149,15 +157,16 @@ export function createReplayController(cfg) {
   }
 
   function resetToTickZero() {
+    const startLvl = c.startLevel || c.replayData.startLevel || 1;
     c.player.reset();
     Object.assign(c, {
       syncedTicks: 0,
-      lastLvl: c.replayData.startLevel || 1,
+      lastLvl: startLvl,
       pendingSnap: false,
       finalActual: null,
     });
     installDeterministicRng(state, c.replayData.seed ?? DEFAULT_REPLAY_SEED);
-    (startMissionImpl || sim.startMission)({ startLevel: c.replayData.startLevel || 1 });
+    (startMissionImpl || sim.startMission)({ startLevel: startLvl });
     clearOverrides();
     drainSilent();
     scene?.updateMatrixWorld?.(true);
@@ -230,7 +239,7 @@ export function createReplayController(cfg) {
     isEnded: () => !c.active,
     getCurrentTick: () => c.player?.getStatus?.().tick ?? 0,
     getMaxTicks: () => c.replayData.totalTicks,
-    getStartLevel: () => c.replayData.startLevel || 1,
+    getStartLevel: () => c.startLevel || c.replayData.startLevel || 1,
     stepOneTick: stepOneSilentTick,
     resetToZero: resetToTickZero,
     restoreEntry: restoreCheckpointEntry,
@@ -264,13 +273,14 @@ export function createReplayController(cfg) {
     { attractMode = false, loop = false, replayUrl = null, startTick = 0, endTick = 0 } = {}
   ) {
     const data = resolveIbr2Payload(payload);
+    const resolvedStart = resolvePayloadLevelId(data) || 1;
     if (c.savedAutoFire === null) c.savedAutoFire = Boolean(state.autoFire);
     seeker.cancel();
     if (c.replayData !== data) {
       checkpoints.clear();
       checkpoints.importBase64Map(data.meta?.sectorCheckpoints, {
         maxTick: data.totalTicks,
-        minLevel: data.startLevel || 1,
+        minLevel: resolvedStart,
       });
     }
     const mode = data.meta?.mode || data.mode || null;
@@ -280,7 +290,8 @@ export function createReplayController(cfg) {
       url: replayUrl ?? (mode ? `replays/${mode}.ibr2` : null),
       player: createIbr2Player(data),
       syncedTicks: 0,
-      lastLvl: data.startLevel || 1,
+      startLevel: resolvedStart,
+      lastLvl: resolvedStart,
       attract: Boolean(attractMode),
       loopReplay: Boolean(loop),
       cutStart,
@@ -292,7 +303,7 @@ export function createReplayController(cfg) {
     else syncLegacySessionFlags(state, { attractMode: c.attract });
     state.fxTs = undefined;
     installDeterministicRng(state, data.seed ?? DEFAULT_REPLAY_SEED);
-    (startMissionImpl || sim.startMission)({ startLevel: data.startLevel || 1 });
+    (startMissionImpl || sim.startMission)({ startLevel: resolvedStart });
     clearOverrides();
     if (cutStart > 0) {
       setSilentSeek(true);
@@ -389,6 +400,8 @@ export function createReplayController(cfg) {
     }
     const decoded = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
     if (decoded?.meta && headerSimVer && !decoded.meta.simVersion) decoded.meta.simVersion = headerSimVer;
+    const lvlId = resolvePayloadLevelId(decoded);
+    if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
     if (c.active) stopReplay({ preserveSession: true });
     const started = await replayRecorder.startReplayFromBytes(decoded, { fixedVisualStep });
     return {
@@ -414,7 +427,7 @@ export function createReplayController(cfg) {
       seeking: seeker.isSeeking(),
       ended: Boolean(d && !c.active && (pSt.done || c.pendingSnap || c.finalActual !== null)),
       checkpoints: checkpoints.list(),
-      startLevel: d?.startLevel || 1,
+      startLevel: c.startLevel || d?.startLevel || 1,
       stopAfterLevel: d?.meta?.stopAfterLevel || d?.stopAfterLevel || null,
       ...pSt,
       expected: d?.meta?.expected || d?.expected || null,
@@ -425,18 +438,24 @@ export function createReplayController(cfg) {
 
   return {
     loadReplay,
-    loadReplayFromUrl: async (/** @type {string} */ u, o = {}) => (
-      preloadAudioScores && (await preloadAudioScores()),
-      loadReplay(await fetchCached(u, false), { ...o, replayUrl: u })
-    ),
+    loadReplayFromUrl: async (/** @type {string} */ u, o = {}) => {
+      if (preloadAudioScores) await preloadAudioScores();
+      const data = await fetchCached(u, false);
+      const lvlId = resolvePayloadLevelId(data);
+      if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
+      return loadReplay(data, { ...o, replayUrl: u });
+    },
     loadCloudReplay,
     playReplayCut: async (
       /** @type {string} */ u,
       { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}
-    ) => (
-      preloadAudioScores && (await preloadAudioScores()),
-      loadReplay(await fetchCached(u, true), { replayUrl: u, startTick, endTick, loop, attractMode })
-    ),
+    ) => {
+      if (preloadAudioScores) await preloadAudioScores();
+      const data = await fetchCached(u, true);
+      const lvlId = resolvePayloadLevelId(data);
+      if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
+      return loadReplay(data, { replayUrl: u, startTick, endTick, loop, attractMode });
+    },
     seekToTick,
     seekToSector,
     getSectorCheckpoints: () => checkpoints.list(),

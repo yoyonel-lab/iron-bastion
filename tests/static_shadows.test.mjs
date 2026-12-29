@@ -1193,3 +1193,45 @@ test('StaticShadows transition hardening: remote boss approach handoff, reveal b
 
   sys.dispose();
 });
+
+test('Bug #4: v2Rail disables corridor staticShadows in ALL phases, keeping bossPass active during BOSS_APPROACH (phase 1) and Phase 2', () => {
+  const propsGroup = new THREE.Group();
+  const mats = createMaterialLibrary(buildTextures());
+  const s2 = spawnCorridorScenery(propsGroup, mats);
+  const boss1 = createIronBastionBoss(mats);
+  boss1.root.position.set(0, 8, -110);
+  boss1.root.visible = true;
+
+  const renderer = makeMockRenderer();
+  const sys = createStaticShadowSystem(renderer, { preset: 'HIGH', staticShadowMode: 2 });
+  sys.registerSectorCasters({ level: 1, sceneryList: s2 });
+  const camera = { position: new THREE.Vector3(0, 12, 32), getWorldDirection: (out) => out.set(0, 0, -1) };
+
+  const state = {
+    level: 1,
+    plateauY: 0,
+    bossApproachActive: false,
+    v2Rail: { spline: {} },
+    fsm: { activePhase: 1, current: 'CORRIDOR' },
+  };
+  assert.equal(sys.update({ state, boss: boss1, camera, forceBake: true }), false);
+  assert.equal(sys.getStats().bossShadowActive, false);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x, 0);
+
+  // Real FSM state during BOSS_APPROACH: activePhase stays 1 while bossApproachActive is true
+  state.fsm.activePhase = 1;
+  state.fsm.current = 'BOSS_APPROACH';
+  state.bossApproachActive = true;
+  assert.equal(sys.update({ state, boss: boss1, camera, forceBake: true }), false, 'must NOT bake corridor');
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x, 0, 'corridor static shadow stays off');
+  assert.equal(sys.getStats().bossShadowActive, true, 'bossPass must stay active during v2 BOSS_APPROACH');
+
+  // Phase 2 combat with v2Rail still present: bossPass active, corridor bake still disabled
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_COMBAT';
+  state.bossApproachActive = false;
+  assert.equal(sys.update({ state, boss: boss1, camera, forceBake: true }), false, 'must NOT bake corridor');
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x, 0);
+  assert.equal(sys.getStats().bossShadowActive, true);
+  sys.dispose();
+});

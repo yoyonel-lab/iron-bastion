@@ -324,8 +324,12 @@ function validateV2RingList(rings, pfx, errors) {
   }
 }
 
+const isValidDeltaFrac = (v) => v === undefined || (isFin(v) && v >= 0.01 && v <= 0.99);
+
 const isValidDeltaPoint = (d) =>
   isObj(d) &&
+  isValidDeltaFrac(d.f) &&
+  isValidDeltaFrac(d.sFrac) &&
   (d.du === undefined || isFin(d.du)) &&
   (d.dv === undefined || isFin(d.dv)) &&
   (d.dRollDeg === undefined || isFin(d.dRollDeg)) &&
@@ -334,8 +338,19 @@ const isValidDeltaPoint = (d) =>
 function validateSplineDeltaList(list, pfx, errors) {
   if (list === undefined) return;
   if (!Array.isArray(list) || list.length > LEVEL_LIMITS.maxBranchDeltaPoints) return void errors.push(pfx);
+  const resolvedFs = [];
   for (let i = 0; i < list.length; i++) {
-    if (!isValidDeltaPoint(list[i])) errors.push(`${pfx}[${i}]`);
+    const d = list[i];
+    if (!isValidDeltaPoint(d)) {
+      errors.push(`${pfx}[${i}]`);
+      continue;
+    }
+    const f = isFin(d.f) ? d.f : isFin(d.sFrac) ? d.sFrac : (i + 1) / (list.length + 1);
+    if (resolvedFs.some((prev) => Math.abs(prev - f) <= 1e-4)) {
+      errors.push(`${pfx}[${i}].f:duplicate`);
+    } else {
+      resolvedFs.push(f);
+    }
   }
 }
 

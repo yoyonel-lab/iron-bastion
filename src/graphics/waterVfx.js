@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { resolveAltitudeFrame } from '../core/altitudeContract.js';
+import { evalWaterYAtZ, resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { ACTIVE_VFX } from '../core/vfxBuiltin.js';
@@ -380,7 +380,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     if (!spec) return;
     const p = e.mesh.position;
     if (p.z < -195 || p.z > 20) return;
-    const entityWaterY = ctx.altitudeFrame ? ctx.altitudeFrame.evalFloorYAtZ(p.z) : ctx.waterY;
+    const entityWaterY = ctx.altitudeFrame ? evalWaterYAtZ(ctx.altitudeFrame, p.z) : ctx.waterY;
     const alt = Math.max(0, p.y - entityWaterY);
     const prox = spec.surface ? clamp((3.2 - alt) / 2.2, 0, 1) : alt >= 6.5 ? 0 : smoothProx(alt, 6.5, 1.4) * 0.88;
     if (prox <= 0.03) return;

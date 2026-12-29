@@ -283,6 +283,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     if (!computePlanarReflectionCamera(camera, reflCamera, waterY, matrixFrameId)) return clearPlanarInactive();
     if (reflSkyMesh) {
       reflSkyMesh.position.set(reflCamera.position.x, waterY, reflCamera.position.z);
+      reflSkyMesh.rotation.y =
+        args.headingYaw ?? args.altitudeFrame?.headingYaw ?? args.state?.altitudeFrame?.headingYaw ?? 0;
       reflSkyMesh.updateMatrixWorld(true);
     }
     const { secCounts, dynCounts } = syncProxyState({ ...args, level }, false);
@@ -386,6 +388,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       const [cx, cz] = [centerPos?.x || 0, centerPos?.z || 0];
       if (reflSkyMesh) {
         reflSkyMesh.position.set(cx, waterY, cz);
+        reflSkyMesh.rotation.y =
+          args.headingYaw ?? args.altitudeFrame?.headingYaw ?? args.state?.altitudeFrame?.headingYaw ?? 0;
         reflSkyMesh.updateMatrixWorld(true);
       }
       if ((waterFloor.mesh.visible = Boolean(showWaterFloor))) {

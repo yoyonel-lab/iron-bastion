@@ -13,13 +13,8 @@ import { SCENERY_BROADPHASE, isObstacleReachable } from '../physics/sceneryHitbo
 import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevelWave } from './patterns.js';
 import { hasBiomeSpec, loadDynamicBiomes, normalizeBiomeKey } from '../core/biomeRegistry.js';
-import {
-  getBiomeForLevel,
-  getBossBackdropCullZForLevel,
-  getLevel,
-  projectRailLocalToCameraFrame,
-} from './levelLoader.js';
-import { stepV2RailDirector, syncV2RailFrameForScroll } from './v2RailRuntime.js';
+import { getV2RailRuntime, getV2SplineCore } from '../core/v2RailBridge.js';
+import { getBiomeForLevel, getBossBackdropCullZForLevel, getLevel } from './levelLoader.js';
 
 /** Biome mix blend rate (1/s) toward target sector mix. */
 const BIOME_MIX_RATE = 0.28;
@@ -396,7 +391,9 @@ export function createSectorController(cfg) {
     return true;
   }
   function projectActiveV2Prop(s, rail, wasCulled) {
-    projectRailLocalToCameraFrame(
+    const v2Core = getV2SplineCore();
+    if (!v2Core) return;
+    v2Core.projectRailLocalToCameraFrame(
       rail.spline,
       rail.frame,
       s.railS,
@@ -441,7 +438,7 @@ export function createSectorController(cfg) {
     if (!inPhase1 && !(state.fsm.current === GAME_STATE.BOSS_REVEAL && state.bossApproachActive)) return;
     const active = getActiveScenery();
     if (state.v2Rail) {
-      syncV2RailFrameForScroll(state, kin);
+      getV2RailRuntime()?.syncV2RailFrameForScroll(state, kin);
       for (let i = 0; i < active.length; i++) stepV2SceneryItem(active[i], dt, state.v2Rail, inPhase1);
       return;
     }
@@ -463,7 +460,7 @@ export function createSectorController(cfg) {
     const t = (state.phaseTimer += dt);
     if (state.fsm.current === GAME_STATE.BOSS_APPROACH) return;
     if (state.v2Rail) {
-      stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outbox, fsm });
+      getV2RailRuntime()?.stepV2RailDirector(state, kin, dt, { spawnEnemy, spawnRing, outbox, fsm });
       return;
     }
     const lvl = getLevel(state.level);

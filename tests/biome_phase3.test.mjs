@@ -676,6 +676,38 @@ test('9. Edge-case coverage: biomeSchema, biomeRegistry, environment, staticShad
   assert.equal(rt.sunDir.length, 3);
   assert.ok(cloudOverrides.length >= 1);
   assert.ok(sunCallbacks.length >= 1);
+
+  // Bug #3: customSpec sun yaw rotation & skyDome.rotation.y follow headingYaw
+  const customWithSun = validateBiomeDefinition({
+    ...makeCustomBiomeFixture(),
+    lighting: { ...makeCustomBiomeFixture().lighting, sunDir: [0.5, 0.7, -0.5] },
+  }).value;
+  env.applyLiveBiomeSpec(customWithSun, { reBakePmrem: false });
+  const sun0 = env.sunLight.position.clone();
+  const yaw = Math.PI / 3;
+  env.updateBiome(
+    0,
+    0,
+    {
+      renderFloorY: 0,
+      waterFloorY: 0,
+      headingYaw: yaw,
+      corridorRail: true,
+      evalFloorYAtZ: () => 0,
+      evalSmoothFloorYAtZ: () => 0,
+    },
+    1,
+    customWithSun.key
+  );
+  assert.equal(env.skyDome.rotation.y, yaw);
+  const [bdx, , bdz] = customWithSun.lighting.sunDir;
+  const bLen = Math.hypot(bdx, customWithSun.lighting.sunDir[1], bdz) || 1;
+  const expX = ((bdx / bLen) * Math.cos(yaw) + (bdz / bLen) * Math.sin(yaw)) * 140;
+  const expZ = (-(bdx / bLen) * Math.sin(yaw) + (bdz / bLen) * Math.cos(yaw)) * 140;
+  assert.ok(Math.abs(env.sunLight.position.x - expX) < 1e-4, `customSpec sun X rotated with headingYaw`);
+  assert.ok(Math.abs(env.sunLight.position.z - expZ) < 1e-4, `customSpec sun Z rotated with headingYaw`);
+  assert.ok(env.sunLight.position.distanceTo(sun0) > 1, 'headingYaw must actually rotate sunLight position');
+
   setActiveBiomeOverride(null);
   applyBiomePatchToRegistry('ocean', { lighting: { fog: 0x334455, fogNear: 80, fogFar: 280 } });
   env.updateBiome(0, 0, 0, 1, 'ocean');
