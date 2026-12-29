@@ -144,7 +144,7 @@ function buildCloudNoiseTexture(size = 512) {
  * exponential retry backoff (`2 s` -> `6 s`, up to `maxRetries`), and safe disposal during in-flight loads.
  * @param {() => Promise<{ update: (...args: any[]) => boolean, dispose?: () => void }>} loadFn - Async feature factory.
  * @param {{ onLoaded?: (() => void) | null, label?: string, now?: () => number, maxRetries?: number }} [opts] - Lifecycle options.
- * @returns {{ update: (shouldLoad: boolean, ...args: any[]) => boolean, hide: () => void, dispose: () => void }} Lazy feature wrapper.
+ * @returns {{ update: (shouldLoad: boolean, ...args: any[]) => boolean, preload: () => Promise<boolean>, getInstance: () => any, hide: () => void, dispose: () => void }} Lazy feature wrapper.
  */
 export function createLazyBiomeFeature(
   loadFn,
@@ -153,45 +153,59 @@ export function createLazyBiomeFeature(
   /** @type {{ update: (...args: any[]) => boolean, dispose?: () => void } | null} */
   let inst = null;
   let [loading, disposed, retries, nextRetryAt] = [false, false, 0, 0];
+  /** @type {Promise<boolean> | null} */
+  let inFlight = null;
   /** @type {any[] | null} */
   let lastArgs = null;
+  const startLoad = () => {
+    if (inst) return Promise.resolve(true);
+    if (inFlight) return inFlight;
+    if (disposed || retries > maxRetries || now() < nextRetryAt) return Promise.resolve(false);
+    loading = true;
+    const endLoad = beginWarmupSpan('lazyBiome', label, { label });
+    inFlight = Promise.resolve()
+      .then(loadFn)
+      .then((created) => {
+        loading = false;
+        inFlight = null;
+        if (disposed) {
+          endLoad({ ok: false });
+          created?.dispose?.();
+          return false;
+        }
+        inst = created;
+        if (lastArgs) inst.update(...lastArgs);
+        setWarmupReadiness(`lazy_${label}`, true);
+        endLoad({ ok: true });
+        onLoaded?.();
+        return true;
+      })
+      .catch((err) => {
+        loading = false;
+        inFlight = null;
+        retries += 1;
+        nextRetryAt = now() + (retries === 1 ? 2000 : 6000);
+        endLoad({ ok: false });
+        console.warn('[env] Lazy biome feature load failed:', label, retries, err?.message || err);
+        return false;
+      });
+    return inFlight;
+  };
   return {
     update(shouldLoad, ...args) {
       lastArgs = args;
       if (inst) return inst.update(...args);
-      if (shouldLoad && !loading && !disposed && retries <= maxRetries && now() >= nextRetryAt) {
-        loading = true;
-        const endLoad = beginWarmupSpan('lazyBiome', label, { label });
-        Promise.resolve()
-          .then(loadFn)
-          .then((created) => {
-            loading = false;
-            if (disposed) {
-              endLoad({ ok: false });
-              created?.dispose?.();
-              return;
-            }
-            inst = created;
-            if (lastArgs) inst.update(...lastArgs);
-            setWarmupReadiness(`lazy_${label}`, true);
-            endLoad({ ok: true });
-            onLoaded?.();
-          })
-          .catch((err) => {
-            loading = false;
-            retries += 1;
-            nextRetryAt = now() + (retries === 1 ? 2000 : 6000);
-            endLoad({ ok: false });
-            console.warn('[env] Lazy biome feature load failed:', label, retries, err?.message || err);
-          });
-      }
+      if (shouldLoad && !loading) startLoad();
       return false;
     },
+    preload: () => startLoad(),
+    getInstance: () => inst,
     hide() {
       if (inst) inst.update(0, 0, 0, 1);
     },
     dispose() {
       disposed = true;
+      inFlight = null;
       inst?.dispose?.();
       inst = null;
     },
@@ -248,7 +262,8 @@ function bakePmremEnvironment(
   useCompactPmrem,
   biomeId = 1,
   prevEnvRT = null,
-  customSpec = null
+  customSpec = null,
+  apply = true
 ) {
   const endBake = beginWarmupSpan('pmrem', 'bake', { biomeId, compact: useCompactPmrem });
   const prevCloudMode = SHARED_CLOUD_UNIFORMS.uCloudMode.value;
@@ -292,10 +307,12 @@ function bakePmremEnvironment(
         cubeRT.dispose();
       }
     } else envRT = pmremGen.fromScene(envScene, 0.015);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = settings.ibl;
-    prevEnvRT?.dispose?.();
-    setWarmupReadiness('pmremBiome', biomeId);
+    if (apply) {
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = settings.ibl;
+      prevEnvRT?.dispose?.();
+      setWarmupReadiness('pmremBiome', biomeId);
+    }
     return envRT;
   } finally {
     for (const r of [envDomeGeo, envSeaGeo, envSeaMat, pmremGen]) r.dispose();
@@ -317,6 +334,7 @@ function bakePmremEnvironment(
  * @param {import('../core/types.js').Settings} settings - Active graphics settings.
  * @param {import('../core/types.js').GpuProfile | null} [gpuProfile=null] - Active GPU profile.
  * @param {{
+ *   initialBiome?: number,
  *   deferBiomeStrips?: boolean,
  *   onPmremBake?: ((tex: THREE.Texture | undefined, biomeId: number) => void) | null,
  *   onAssetHydrated?: (() => void) | null,
@@ -341,6 +359,10 @@ function bakePmremEnvironment(
  *   applyLiveBiomeSpec: (spec: any, opts?: { reBakePmrem?: boolean }) => any,
  *   getBiomeRuntimeState: (scrollZ?: number, level?: number, jungleMix?: number) => Record<string, any>,
  *   hydrateHorizonStrips: (strip?: number, part?: string) => boolean,
+ *   prebakeBiomePmrem: (biomeId: number) => boolean,
+ *   syncPmremForSector: (level: number) => boolean,
+ *   preloadS3BiomeFeatures: () => Promise<boolean>,
+ *   getLazyCompileTargets: () => THREE.Object3D[],
  *   getActivePmremBiome: () => number,
  *   disposePmrem: () => void,
  * }} Environment subsystem handles.
@@ -352,6 +374,7 @@ export function createEnvironment(
   settings,
   gpuProfile = null,
   {
+    initialBiome = 1,
     deferBiomeStrips = false,
     onPmremBake = null,
     onAssetHydrated = null,
@@ -415,9 +438,99 @@ export function createEnvironment(
   skyDome.updateMatrix();
   scene.add(skyDome);
 
-  let activePmremBiome = 1;
-  let activeEnvRT = bakePmremEnvironment(scene, renderer, skyMat, skyUniforms, settings, useCompactPmrem, 1, null);
+  let activePmremBiome = initialBiome === 2 ? 2 : initialBiome === 3 ? 3 : 1;
+  let lockedSectorPmrem = activePmremBiome;
+  /** @type {Map<number, any>} */
+  const pmremCache = new Map();
+  let activeEnvRT = bakePmremEnvironment(
+    scene,
+    renderer,
+    skyMat,
+    skyUniforms,
+    settings,
+    useCompactPmrem,
+    activePmremBiome,
+    null
+  );
+  if (activeEnvRT) pmremCache.set(activePmremBiome, activeEnvRT);
   skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
+
+  function evictStalePmrem(keepBiome) {
+    for (const [id, rt] of [...pmremCache.entries()]) {
+      if (id > 3 && id !== keepBiome) {
+        rt?.dispose?.();
+        pmremCache.delete(id);
+      }
+    }
+  }
+
+  function applyCachedPmrem(rt, biomeId) {
+    scene.environment = rt.texture;
+    scene.environmentIntensity = settings.ibl;
+    activeEnvRT = rt;
+    activePmremBiome = biomeId;
+    setWarmupReadiness('pmremBiome', biomeId);
+    evictStalePmrem(biomeId);
+    onPmremBake?.(rt?.texture, biomeId);
+  }
+
+  function bakeAndActivatePmrem(biomeId, customSpec = null, force = false) {
+    const prevCached = pmremCache.get(biomeId) || null;
+    const rt = bakePmremEnvironment(
+      scene,
+      renderer,
+      skyMat,
+      skyUniforms,
+      settings,
+      useCompactPmrem,
+      biomeId,
+      null,
+      customSpec,
+      true
+    );
+    if (rt) {
+      if (prevCached && prevCached !== rt) prevCached.dispose?.();
+      pmremCache.set(biomeId, rt);
+      activeEnvRT = rt;
+      activePmremBiome = biomeId;
+      evictStalePmrem(biomeId);
+      onPmremBake?.(rt?.texture, biomeId);
+    } else if (force && prevCached) {
+      scene.environment = prevCached.texture;
+    }
+    return rt;
+  }
+
+  function prebakeBiomePmrem(biomeId) {
+    if (biomeId < 1 || biomeId > 3 || pmremCache.has(biomeId)) return false;
+    const rt = bakePmremEnvironment(
+      scene,
+      renderer,
+      skyMat,
+      skyUniforms,
+      settings,
+      useCompactPmrem,
+      biomeId,
+      null,
+      null,
+      false
+    );
+    if (rt) pmremCache.set(biomeId, rt);
+    return Boolean(rt);
+  }
+
+  function syncPmremForSector(level) {
+    if (level < 1 || level > 3) return false;
+    lockedSectorPmrem = level;
+    if (level === activePmremBiome) return false;
+    lastCustomBiomeKey = null;
+    const cached = pmremCache.get(level);
+    if (cached) {
+      applyCachedPmrem(cached, level);
+      return true;
+    }
+    return Boolean(bakeAndActivatePmrem(level, null, false));
+  }
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
@@ -564,28 +677,26 @@ export function createEnvironment(
     applySurfacePaletteOverrides(materials, b2.surfacePalette);
   }
 
+  function syncPmremForTransition(canyonMix, jungleMix, customSpec) {
+    let targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix, customSpec);
+    if (!customSpec && lockedSectorPmrem > 1 && targetPmremBiome === 1) {
+      targetPmremBiome = lockedSectorPmrem;
+    }
+    if (targetPmremBiome === activePmremBiome && !(customSpec && lastCustomBiomeKey !== customSpec.key)) {
+      return;
+    }
+    const cached = !customSpec ? pmremCache.get(targetPmremBiome) : null;
+    lastCustomBiomeKey = customSpec ? customSpec.key : null;
+    if (cached) applyCachedPmrem(cached, targetPmremBiome);
+    else bakeAndActivatePmrem(targetPmremBiome, customSpec, Boolean(customSpec));
+  }
+
   function applyBiomeUniformsAndLighting(canyonMix, jungleMix, altitudeOrY, regChanged, customSpec) {
     const b0 = getBiomeSpec(0),
       b1 = getBiomeSpec(1),
       b2 = getBiomeSpec(2);
     if (!customSpec && (canyonMix > 0 || jungleMix > 0)) hydrateHorizonStrips();
-    const targetPmremBiome = resolvePmremBiome(activePmremBiome, canyonMix, jungleMix, customSpec);
-    if (targetPmremBiome !== activePmremBiome || (customSpec && lastCustomBiomeKey !== customSpec.key)) {
-      activePmremBiome = targetPmremBiome;
-      lastCustomBiomeKey = customSpec ? customSpec.key : null;
-      activeEnvRT = bakePmremEnvironment(
-        scene,
-        renderer,
-        skyMat,
-        skyUniforms,
-        settings,
-        useCompactPmrem,
-        targetPmremBiome,
-        activeEnvRT,
-        customSpec
-      );
-      onPmremBake?.(activeEnvRT?.texture, targetPmremBiome);
-    }
+    syncPmremForTransition(canyonMix, jungleMix, customSpec);
     const effC = customSpec ? customSpec.water.riverMix : canyonMix;
     const effJ = customSpec
       ? customSpec.key === 'amazon' ||
@@ -689,24 +800,25 @@ export function createEnvironment(
     );
     if (reBakePmrem) {
       const targetId = spec ? spec.index + 1 : activePmremBiome;
-      activeEnvRT = bakePmremEnvironment(
-        scene,
-        renderer,
-        skyMat,
-        skyUniforms,
-        settings,
-        useCompactPmrem,
-        targetId,
-        activeEnvRT,
-        spec
-      );
-      onPmremBake?.(activeEnvRT?.texture, targetId);
+      bakeAndActivatePmrem(targetId, spec, true);
     }
     return spec;
   }
 
   const applyLiveBiomeSpec = (spec, { reBakePmrem = true } = {}) =>
     refreshActiveBiome({ reBakePmrem, spec: registerBiomeSpec(spec) });
+
+  function preloadS3BiomeFeatures() {
+    const tasks = [parallaxLazy.preload()];
+    if (settings?.preset !== 'MOBILE') tasks.push(wildlifeLazy.preload());
+    return Promise.all(tasks).then((res) => res.every(Boolean));
+  }
+
+  function getLazyCompileTargets() {
+    const p = parallaxLazy.getInstance();
+    const w = wildlifeLazy.getInstance();
+    return [p?.mesh, p?.backWallMesh, w?.mesh, w?.motes].filter(Boolean);
+  }
 
   return {
     skyUniforms,
@@ -730,9 +842,14 @@ export function createEnvironment(
       useCustomHorizon: skyUniforms.uUseCustomHorizon.value > 0.5,
     }),
     hydrateHorizonStrips,
+    prebakeBiomePmrem,
+    syncPmremForSector,
+    preloadS3BiomeFeatures,
+    getLazyCompileTargets,
     getActivePmremBiome: () => activePmremBiome,
     disposePmrem: () => {
-      activeEnvRT?.dispose?.();
+      for (const rt of pmremCache.values()) rt?.dispose?.();
+      pmremCache.clear();
       activeEnvRT = null;
       customHorizonTex?.dispose?.();
       customHorizonTex = null;

@@ -72,6 +72,7 @@ export {
  * }} opts - Renderer, optional sky material, settings, and GPU profile.
  * @returns {{
  *   registerSectorProxies: (opts: { level: number, sceneryList: any, extraStaticMeshes?: any[], skipMaterials?: Set<THREE.Material> | null }) => { batches: number, extras: number },
+ *   prebuildSectorProxies: (level: number) => boolean,
  *   registerArwingProxy: (arwing: any) => boolean,
  *   prepareExternalProxyScene: (args: Record<string, any>) => { scene: THREE.Scene, drawCalls: number, triangles: number, restore: () => void },
  *   syncSettings: (nextSettings: any) => ReturnType<typeof resolveWaterReflectionSpec>,
@@ -351,6 +352,12 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       if (activeLevelAttached === level) activeLevelAttached = 0;
       needsInitialRender = true;
       return { batches: (sceneryList?.shadowBatches || []).length, extras: extraStaticMeshes.length };
+    },
+    prebuildSectorProxies: (level) => {
+      const rec = sectorRecords.get(level);
+      if (!rec || rec.built) return false;
+      buildSectorReflRecord(rec, proxyMat);
+      return true;
     },
     registerArwingProxy: (arwing) => {
       if (!arwing?.rollSpinPivot) return false;

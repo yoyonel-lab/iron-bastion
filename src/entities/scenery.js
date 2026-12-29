@@ -411,18 +411,34 @@ export const updateGRingAnimations = (t) => {
 /** Re-exported from `src/core/worldSpecs.js` for backward compatibility. */
 export { computeRingProximity };
 
+function makeGRingNeutralTex(r, g, b, a = 255) {
+  const t = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1, THREE.RGBAFormat);
+  t.needsUpdate = true;
+  return t;
+}
+
 function getGRingShared() {
   if (gRingShared) return gRingShared;
   const torusGeo = tor(GRING_TORUS_RADIUS, 0.34, 18, 44);
   const uv = torusGeo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 8, uv.getY(i));
   bakeGRingTorusAo(torusGeo);
+  const neutralWhite = makeGRingNeutralTex(255, 255, 255);
+  const flatNormal = makeGRingNeutralTex(128, 128, 255);
+  const fallbackSlots = {
+    map: neutralWhite,
+    normalMap: flatNormal,
+    aoMap: neutralWhite,
+    roughnessMap: neutralWhite,
+  };
+  const stdMat = Object.assign(buildGRingPbrMaterial(0xffd24c, 0x995800, 0.34, 0.94, 1.85), fallbackSlots);
+  const upgMat = Object.assign(buildGRingPbrMaterial(0x4ee0ff, 0x0b6b9e, 0.42, 0.92, 1.75), fallbackSlots);
   return (gRingShared = {
     torusGeo,
     innerGeo: tor(GRING_FIELD_RADIUS, 0.1, 10, 32),
     fieldGeo: new THREE.CircleGeometry(GRING_FIELD_RADIUS, 32),
-    stdMat: buildGRingPbrMaterial(0xffd24c, 0x995800, 0.34, 0.94, 1.85),
-    upgMat: buildGRingPbrMaterial(0x4ee0ff, 0x0b6b9e, 0.42, 0.92, 1.75),
+    stdMat,
+    upgMat,
   });
 }
 

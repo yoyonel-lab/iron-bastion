@@ -105,6 +105,7 @@ const ZERO_STATS =
  *   getTuning: () => { normalOffset: number, depthBias: number, pcfRadiusMul: number, sunElevationDeg: number },
  *   update: (args: { state: any, boss?: any, canyonBoss?: any, boaBoss?: any, camera?: THREE.PerspectiveCamera | null, alpha?: number, dtSec?: number, forceBake?: boolean }) => boolean,
  *   dispose: () => void,
+ *   prewarmWaterSoftShadow: (level: number) => boolean,
  *   whenWaterSoftShadowReady: () => Promise<boolean>,
  *   setSunDirectionOverride: (sunDirTuple?: number[] | null) => boolean,
  *   setWaterSoftShadowEnabled: (en: boolean) => void,
@@ -633,6 +634,7 @@ export function createStaticShadowSystem(
       disposeRt();
       fallbackTex.dispose();
     },
+    prewarmWaterSoftShadow: (level) => waterSoft.prewarmSector?.(level) ?? false,
     whenWaterSoftShadowReady: () => waterSoft.whenReady(),
     setSunDirectionOverride,
     setWaterSoftShadowEnabled: (en) => {

@@ -18,6 +18,7 @@ import {
 } from './sceneVisualSystems.js';
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
 import { createGlAuditController } from './glAudit.js';
+import { disposeR8ExtractWorker } from './r8ExtractWorker.js';
 
 /** Re-exported runtime render-loop helpers, static subtree matrix helpers, and prebaked texture boot loader. */
 export {
@@ -205,7 +206,8 @@ export function createGraphicEngine(cfg) {
     orbitControls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
   }
 
-  const assets = initGraphicsAssets(renderer, settings, cfg, deferSecondaryBootAssets);
+  const initialSector = cfg.initialSector === 2 ? 2 : cfg.initialSector === 3 ? 3 : 1;
+  const assets = initGraphicsAssets(renderer, settings, { ...cfg, initialSector }, deferSecondaryBootAssets);
   const { gpuProfile, textures, materials, reliefSharedScale } = assets;
   let gpuManagerRef = null;
   let onVisualInvalidate = typeof cfg.onVisualInvalidate === 'function' ? cfg.onVisualInvalidate : null;
@@ -226,6 +228,7 @@ export function createGraphicEngine(cfg) {
   const freezeRings = () => env.vistaRings?.forEach(freezeStaticSubtree);
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
+    initialBiome: initialSector,
     materials,
     onCloudPanoOverride: (url) => cloudPanoOverrideRef?.(url),
     onSunDirChange: (sunDir) => shadowSunDirRef?.(sunDir),
@@ -263,6 +266,7 @@ export function createGraphicEngine(cfg) {
     gpuProfile,
     isProfilerOpen,
     onGiShaderModeChange: (m) => Mats.syncGiMaterialDefines(scene, m),
+    initialSector,
   });
   const { volumetricClouds, waterVfx, ringCollectVfx, waterPenetration, waterReflections, shipReflections } = subs;
   cloudPanoOverrideRef = volumetricClouds.setBiomePanoOverride;
@@ -321,6 +325,30 @@ export function createGraphicEngine(cfg) {
   let boundArwing = null;
   let arwingRetryTimer = null;
   let disposed = false;
+  const prefetchedNext = new Set();
+  const prefetchNextSector = (nextLevel) => {
+    if ((nextLevel !== 2 && nextLevel !== 3) || prefetchedNext.has(nextLevel)) return false;
+    prefetchedNext.add(nextLevel);
+    env.prebakeBiomePmrem?.(nextLevel);
+    assets.prefetchSectorPhotogrammetry?.(nextLevel);
+    bakedAoManager.prefetchSector?.(nextLevel);
+    staticShadows.prewarmWaterSoftShadow?.(nextLevel);
+    waterReflections.prebuildSectorProxies?.(nextLevel);
+    if (nextLevel === 3) {
+      Promise.resolve(env.preloadS3BiomeFeatures?.())
+        .then(() => {
+          if (disposed) return undefined;
+          const targets = env.getLazyCompileTargets?.() || [];
+          if (!targets.length) return undefined;
+          return precompileSceneShadersAsync(
+            { bosses: [], sceneryLists: [], includeEnv: true },
+            { batchSize: 1, maxItemsPerSlice: 1, syncBudgetMs: 2.0, yieldMs: 16 }
+          );
+        })
+        .catch(() => {});
+    }
+    return true;
+  };
   const restoreArwingAo = (attempt = 0) => {
     if (disposed || !boundArwing || textures.arwingAoMap) return;
     const retry = () => {
@@ -485,13 +513,18 @@ export function createGraphicEngine(cfg) {
     bindS2EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(2, enemyMats),
     bindS3EnemiesBakedAo: (enemyMats) => bakedAoManager.registerEnemyMaterials(3, enemyMats),
     syncBakedAoSector: (level, forceSync = false, renderDtSec = 0) => {
-      assets.syncSectorPhotogrammetry?.(level);
+      if (level >= 1 && level <= 3) env.syncPmremForSector?.(level);
+      assets.syncSectorPhotogrammetry?.(level, forceSync);
+      assets.stepPhotoUploads?.(forceSync ? Infinity : undefined);
       bakedAoManager.setActiveSector(level);
       const committed = bakedAoManager.stepUploads(forceSync ? Infinity : undefined, { instant: forceSync });
       if (forceSync) bakedAoManager.completeBlends();
       else if (renderDtSec > 0) bakedAoManager.stepBlend(renderDtSec);
       return committed;
     },
+    prefetchNextSector,
+    preloadS3BiomeFeatures: () => env.preloadS3BiomeFeatures?.() ?? Promise.resolve(false),
+    stepPhotoUploads: assets.stepPhotoUploads,
     whenBakedAoReady: (opts) => bakedAoManager.whenReady(opts),
     getBakedAoSectorStats: () => bakedAoManager.getStats(),
     setBakedAoUploadBudget: (n) => bakedAoManager.setMaxUploadsPerFrame(n),
@@ -506,6 +539,8 @@ export function createGraphicEngine(cfg) {
       glAudit?.dispose?.();
       env.parallaxCurtains?.dispose?.();
       env.jungleWildlife?.dispose?.();
+      env.disposePmrem?.();
+      disposeR8ExtractWorker();
       postfx.dispose?.();
     },
   };

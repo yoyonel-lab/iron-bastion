@@ -39,10 +39,6 @@ const PREWARM_DELAY_MS = 40;
 const CLOUD_PRELOAD_DELAY_MS = 1200;
 /** Delay before starting wave-2 sector hydration and shader precompilation (ms). */
 const PRECOMPILE_START_DELAY_MS = 160;
-/** Frame-yielding gap between incremental wave-2 hydration steps on mobile (ms). */
-const PRECOMPILE_GAP_MOBILE_MS = 20;
-/** Frame-yielding gap between incremental wave-2 hydration steps on desktop (ms). */
-const PRECOMPILE_GAP_DESKTOP_MS = 18;
 /** Sync compile time-slice budget per yield on mobile (ms). */
 const PRECOMPILE_BUDGET_MOBILE_MS = 2.5;
 /** Sync compile time-slice budget per yield on desktop (ms). */
@@ -146,9 +142,10 @@ export function addBoss(scene, gm, bossObj, owner, scope) {
  * @param {Record<string, any>} gfx Initialized graphics engine subsystems.
  * @param {boolean} [deferSectors] When `true`, defers S2/S3 scenery, pools, and registrations until needed.
  * @param {string} [preset] Graphics preset name passed to `createArwingRig`.
+ * @param {number} [initialSector] Direct-boot target sector (`1 | 2 | 3`) hydrated eagerly when `deferSectors` is true.
  * @returns {Record<string, any>} World entity handles and sector hydration methods.
  */
-export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
+export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH', initialSector = 1) {
   const { scene, textures, materials, oceanMat, gpuManager: gm } = gfx;
   const { staticShadows, precomputedGi, waterReflections, shipReflections } = gfx;
   /** @type {any} */
@@ -292,6 +289,7 @@ export function buildWorldEntities(gfx, deferSectors = false, preset = 'HIGH') {
     hydrateSector(3);
   };
   if (!deferSectors) ensureAllSectorsHydrated();
+  else if (initialSector >= 2) hydrateSector(initialSector);
 
   const w = {
     arwing,
@@ -327,6 +325,73 @@ export const shouldPurgePrecomputedAoCaches = (
   levelCount = getAllLevels().length
 ) => !/(?:^|[?&])studio=1(?:&|$)/.test(search) && levelCount <= 3;
 
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms)); // sleep-allow: frame-yield
+const waitFrames = (n) =>
+  typeof requestAnimationFrame !== 'function'
+    ? sleepMs(n * 16)
+    : new Promise((res) => {
+        let left = n;
+        const step = () => (--left <= 0 ? res() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      });
+
+const isLiveGameplay = (b) => {
+  const cur = b.state?.fsm?.current;
+  return Boolean(cur && cur !== 'TITLE');
+};
+
+const waitWave2Yield = (b, isMobile) => {
+  if (!isLiveGameplay(b)) return sleepMs(isMobile ? 24 : 16);
+  return waitFrames(isMobile ? 3 : 2).then(() =>
+    (b.refs?.loop?.getStats?.()?.lastWorkCpuMs ?? 0) > 8 ? sleepMs(32) : undefined
+  );
+};
+
+async function raceTimeout(promise, ms) {
+  let timer = null;
+  try {
+    await Promise.race([
+      Promise.resolve(promise).catch(() => {}),
+      new Promise((res) => {
+        timer = setTimeout(res, ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+const resolvePrecompileOpts = (live, isMobile) => ({
+  batchSize: isMobile ? 2 : PRECOMPILE_BATCH_SIZE,
+  maxItemsPerSlice: live || isMobile ? 1 : 2,
+  syncBudgetMs: live
+    ? isMobile
+      ? 1.5
+      : 2.0
+    : isMobile
+      ? PRECOMPILE_BUDGET_MOBILE_MS
+      : PRECOMPILE_BUDGET_DESKTOP_MS,
+  yieldMs: isMobile ? 24 : 16,
+});
+
+/** @returns {Array<[string, () => any]>} */
+const buildWave2Steps = (gfx, world) => [
+  ['envS1Tex', () => gfx.hydrateDeferredEnv?.(1, 'tex')],
+  ['envS1Ring', () => gfx.hydrateDeferredEnv?.(1, 'ring')],
+  ['envS2Tex', () => gfx.hydrateDeferredEnv?.(2, 'tex')],
+  ['envS2Ring', () => gfx.hydrateDeferredEnv?.(2, 'ring')],
+  ['debrisPool', () => world.arenas?.hydrateDebrisPool?.()],
+  ['sector2Spawn', () => world.hydrateSector?.(2, { pools: false, register: false })],
+  ['sector2Reg', () => world.hydrateSector?.(2, { pools: false, register: true })],
+  ['sector2Pools', () => world.arenas?.hydrateSectorPools?.(2)],
+  ['deferredTex1', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+  ['deferredTex2', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+  ['deferredTex3', () => gfx.hydrateDeferredTextureStep?.()?.hydrated],
+  ['sector3Spawn', () => world.hydrateSector?.(3, { pools: false, register: false })],
+  ['sector3Reg', () => world.hydrateSector?.(3, { pools: false, register: true })],
+  ['sector3Pools', () => world.arenas?.hydrateSectorPools?.(3)],
+];
+
 /**
  * Schedules staggered, frame-budgeted background warmup of secondary modules, deferred S2/S3
  * textures/scenery/pools, and wave-2 shader precompilation after the first frame is interactive.
@@ -336,8 +401,6 @@ export const shouldPurgePrecomputedAoCaches = (
 export function scheduleSecondaryPrecompile(b) {
   const { gfx, world, splash, settings, audio, replayCloud, refs } = b;
   const isMobile = settings?.preset === 'MOBILE';
-  // sleep-allow: frame-yield
-  const yieldGap = (ms) => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
     refs.ensureReplayRecorder?.().catch(() => {});
     refs.telemetry?.ensureLoaded?.().catch(() => {});
@@ -346,55 +409,28 @@ export function scheduleSecondaryPrecompile(b) {
   setTimeout(() => replayCloud?.ensureLoaded?.().catch(() => {}), CLOUD_PRELOAD_DELAY_MS);
   setTimeout(async () => {
     try {
-      const gap = isMobile ? PRECOMPILE_GAP_MOBILE_MS : PRECOMPILE_GAP_DESKTOP_MS;
-      const names =
-        'envS1Tex envS1Ring envS2Tex envS2Ring debrisPool sector2Spawn sector2Reg sector2Pools deferredTex1 deferredTex2 deferredTex3 sector3Spawn sector3Reg sector3Pools'.split(
-          ' '
-        );
-      const steps = [
-        () => gfx.hydrateDeferredEnv?.(1, 'tex'),
-        () => gfx.hydrateDeferredEnv?.(1, 'ring'),
-        () => gfx.hydrateDeferredEnv?.(2, 'tex'),
-        () => gfx.hydrateDeferredEnv?.(2, 'ring'),
-        () => world.arenas?.hydrateDebrisPool?.(),
-        () => world.hydrateSector?.(2, { pools: false, register: false }),
-        () => world.hydrateSector?.(2, { pools: false, register: true }),
-        () => world.arenas?.hydrateSectorPools?.(2),
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
-        () => world.hydrateSector?.(3, { pools: false, register: false }),
-        () => world.hydrateSector?.(3, { pools: false, register: true }),
-        () => world.arenas?.hydrateSectorPools?.(3),
-      ];
-      for (let i = 0; i < steps.length; i++) {
-        const endStep = beginWarmupSpan('wave2', names[i]);
-        const didWork = Boolean(steps[i]());
+      for (const [name, run] of buildWave2Steps(gfx, world)) {
+        const endStep = beginWarmupSpan('wave2', name);
+        const didWork = Boolean(run());
         endStep({ didWork });
-        if (didWork) await yieldGap(gap);
+        if (didWork) await waitWave2Yield(b, isMobile);
       }
       if (shouldPurgePrecomputedAoCaches()) {
         clearPrecomputedAoUv2Map();
         clearPrecomputedAoBentMap();
       }
-      const bosses = [world.boss, world.canyonBoss, world.boaBoss];
-      const sceneryLists = [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList];
+      if (gfx.preloadS3BiomeFeatures) await raceTimeout(gfx.preloadS3BiomeFeatures(), 1500);
       await gfx.precompileSceneShadersAsync(
         {
-          bosses,
-          sceneryLists,
+          bosses: [world.boss, world.canyonBoss, world.boaBoss],
+          sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
           arenas: world.arenas,
           arwing: world.arwing,
           speedLines: world.speedLines,
           includeEnv: true,
           includeVistaRings: true,
         },
-        {
-          batchSize: PRECOMPILE_BATCH_SIZE,
-          maxItemsPerSlice: isMobile ? 1 : 2,
-          syncBudgetMs: isMobile ? PRECOMPILE_BUDGET_MOBILE_MS : PRECOMPILE_BUDGET_DESKTOP_MS,
-          yieldMs: gap,
-        }
+        resolvePrecompileOpts(isLiveGameplay(b), isMobile)
       );
       setWarmupReadiness('wave2Done', true);
       splash.mark('wave2CompileEndMs');

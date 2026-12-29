@@ -77,6 +77,7 @@ export function createGameLoop(cfg) {
     orbitControls,
     scene = null,
     syncBakedAoSector = noop,
+    prefetchNextSector = noop,
   } = cfg;
   const {
     sceneryList,
@@ -130,6 +131,7 @@ export function createGameLoop(cfg) {
   let pausedRenderRequested = false;
   let wasSecondaryActive = false;
   let wasSuspended = false;
+  let lastPrefetchedForLevel = 0;
 
   /** @type {GameLoopStats} */
   const loopStats = {
@@ -451,6 +453,14 @@ export function createGameLoop(cfg) {
     skyUniforms.uScrollZ.value = oceanUniforms.uScrollZ.value = renderScrollZ;
     updateBiome(biomeMix, jungleMix, altitudeFrame, state.fsm?.activePhase || 1, state.activeBiome || null);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
+    if (
+      state.fsm?.current === GAME_STATE.BOSS_DEFEATED &&
+      (state.level === 1 || state.level === 2) &&
+      lastPrefetchedForLevel !== state.level + 1
+    ) {
+      lastPrefetchedForLevel = state.level + 1;
+      prefetchNextSector(state.level + 1);
+    }
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;
     const activeCamera = postfx.getCamera?.() || camera;
