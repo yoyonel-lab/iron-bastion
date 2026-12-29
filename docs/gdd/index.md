@@ -1,0 +1,104 @@
+# Iron Bastion — Living Game Design Document (GDD)
+
+> [!IMPORTANT]
+> **Document vivant de conception produit** (`v0.53.1 → Cible v1.0.0`). Chaque fait, valeur chiffrée ou décision porte un marqueur d'état strict : **`Implémenté (v0.53.1)`** (prouvé dans le code source), **`Cible v1.0.0`** (périmètre produit verrouillé avant la release stable) ou **`Post-1.0`** (explicitement différé hors `v1.0.0`).
+
+| Fiche                                                              | Domaine                                    | Statut principal                        |
+| :----------------------------------------------------------------- | :----------------------------------------- | :-------------------------------------- |
+| [Core Loop & Game Feel](./core-loop-et-game-feel.md)               | 3C, Arsenal, dégâts structurels (7 pièces) | `Implémenté (v0.53.1)`                  |
+| [Campagne & Level Design](./campagne-et-level-design.md)           | Arc `12–18 min`, S1–S3 `v1`, S4 Réunion v2 | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
+| [Bestiaire & Boss](./bestiaire-et-boss.md)                         | 9 ennemis, 3 boss actifs, Boss Final S4    | `Implémenté (S1–S3)` / `Proposition S4` |
+| [Direction Artistique & Audio](./direction-artistique-et-audio.md) | 4 biomes, migration IP, livrées PBR, MIDI  | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
+| [Équilibrage & Progression](./equilibrage-et-progression.md)       | Audit écarts, 4 piliers rejouabilité, FTUE | `Audit v0.53.1` / `Cible v1.0.0`        |
+
+---
+
+## 1. Vision & Piliers de Conception
+
+**Pitch** : Rail-shooter 3D nerveux haute fréquence (`60 Hz` déterministe, rendu débloqué jusqu'à `120 Hz+` mobile/desktop) combinant **lisibilité arcade immédiate**, **dégradation physique réelle de la cellule** (7 pièces détachables), **replays binaires vérifiables** (`IBR2`, `0 ULP`) et **climax volcanique scénarisé** sur l'Île de la Réunion.
+
+```mermaid
+flowchart LR
+  V["Vision v1.0.0 (Arcade 3D Haute Frequence)"] --> P1["Pilier 1 : Pilotage Tactile & Nerf 3C"]
+  V --> P2["Pilier 2 : Lisibilite & Diegetique"]
+  V --> P3["Pilier 3 : Maitrise & Score Verifiable"]
+  V --> P4["Pilier 4 : Identite IP 100% Originale"]
+  P1 --> M1["Boucle Micro : Tir / Barrel-Roll / Lock"]
+  P2 --> M2["Cellule 7 Pieces & Telegraphes Boss"]
+  P3 --> M3["Replays IBR2, Combo Reel, Ghost & Unlocks"]
+  P4 --> M4["Campagne 4 Secteurs (S1 a S4 Reunion)"]
+  M1 --> R["Cible Release v1.0.0 (12-18 min)"]
+  M2 --> R
+  M3 --> R
+  M4 --> R
+```
+
+| Pilier                               | Promesse joueur                                                               | Preuve / Mécanique clé                                                                   | Statut                               |
+| :----------------------------------- | :---------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- | :----------------------------------- |
+| **1. Pilotage nerveux & universel**  | Réactivité immédiate clavier/souris, manette et tactile `120 Hz`.             | Cruise `72 u/s`, Boost `126 u/s`, Barrel-Roll `0.42 s`, double-tap `0.28 s`.             | `Implémenté (v0.53.1)`               |
+| **2. Lisibilité & dégâts physiques** | Chaque impact raconte une histoire visible et modifie le comportement du vol. | Hiérarchie `7` pièces détachables, dérive, perte canons d'ailes, réparation G-Ring.      | `Implémenté (v0.53.1)`               |
+| **3. Maîtrise & équité compétitive** | Aucune victoire ou record opaque : tout run est reproductible bit-à-bit.      | Simulation `60 Hz` déterministe `IBR2`, combo réel, rangs `S/A/B/C`, Ghost replay.       | `Partiel (IBR2 OK)` / `Cible v1.0.0` |
+| **4. IP 100 % originale**            | Univers propre autonome avant publication `v1.0.0` (zéro dette d'hommage).    | Chasseur, escadrille, faction, noms de boss et livrées renommés hors références tierces. | `Cible v1.0.0`                       |
+
+|             Sector 01 — Ocean Bastion (`v0.53.1`)             |             Sector 03 — Guiana Amazon (`v0.53.1`)             |          Cellule Joueur — Baked AO R8 (`v0.53.1`)          |
+| :-----------------------------------------------------------: | :-----------------------------------------------------------: | :--------------------------------------------------------: |
+| ![Sector 01 Ocean Oil-Rig](/images/shadows/s1-oilrig-on.webp) | ![Sector 03 Guiana Amazon](/images/shadows/s3-jungle-on.webp) | ![Baked AO Cellule Joueur](/images/ao/arwing-ao-full.webp) |
+
+---
+
+## 2. Migration vers une IP 100 % Originale (`Cible v1.0.0`)
+
+En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore des placeholders d'hommage (`Arwing`, `Fox`, `Slippy`, `Corneria`, `Cornerian`, `STAR_WOLF` dans [arwingLiveries.js](../../src/core/arwingLiveries.js)). La cible **`v1.0.0`** impose une identité 100 % originale pour la distribution publique.
+
+> [!TIP]
+> **Proposition à valider — Cible v1.0.0** : les noms ci-dessous sont des candidats concrets prêts pour arbitrage produit avant le lot de renommage `src/` + `docs/` + UI.
+
+| Entité                          | Placeholder actuel (`v0.53.1`) | Option A — Maritime / Australe | Option B — Aérospatiale / Solaire | Option C — Neutre / Tactique |
+| :------------------------------ | :----------------------------- | :----------------------------- | :-------------------------------- | :--------------------------- |
+| **Chasseur joueur**             | `Arwing` / `Arwing V2`         | `Aegis-7`                      | `Vespera`                         | `Bastion-IX`                 |
+| **Escadrille**                  | Star Fox Team                  | `Escadrille Alizé`             | `Escadrille Stratos`              | `Escadrille Kestrel`         |
+| **Faction / Flotte**            | `Cornerian` / `Corneria`       | `Fédération Australe`          | `Coalition Aegis`                 | `Pacte Orbital`              |
+| **Commandant / Pilote**         | `Fox`                          | `Capt. Valérie Moreau`         | `Cmdt. Kenji Sato`                | `Lt. Solène Duval`           |
+| **Ingénieur / Support radio**   | `Slippy`                       | `Toma (Télémétrie)`            | `Mina (Avionique)`                | `Rami (Structures)`          |
+| **Livrée rivale (`STAR_WOLF`)** | `STAR_WOLF`                    | `BLACK_SQUALL`                 | `ECLIPSE`                         | `NIGHT_TALON`                |
+
+> **Garde-fou migration** : renommer d'abord les labels UI, textes narratifs, métadonnées publiques et `README.md` (`Cible v1.0.0`) ; les symboles internes JS/fichiers (`ArwingRig.js`) peuvent être aliasés ou migrés en lot isolé sans casser les formats binaires `IBR2` / `IBUV`.
+
+---
+
+## 3. Périmètre Produit : `v1.0.0` vs `Post-1.0`
+
+| Capacité / Contenu                                                  | Statut                 | Justification / Source                                                                                                          |
+| :------------------------------------------------------------------ | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| Moteur 3 couches (`Physics 60 Hz`, `WebGL2`, `WebAudio MIDI`)       | `Implémenté (v0.53.1)` | [Architecture 9 Couches](../explanation/architecture-couches-et-communications.md)                                              |
+| Campagne S1 (`Ocean`) → S2 (`Canyon`) → S3 (`Amazon`) sur rail v1   | `Implémenté (v0.53.1)` | [levelsBuiltin.js](../../src/core/levelsBuiltin.js) (`~50 s` couloir/secteur + boss)                                            |
+| Moteur Rail 3D `v2` (spline Bishop + forks réconvergents)           | `Implémenté (v0.53.1)` | [corridorSpline.js](../../src/core/corridorSpline.js), [ADR-0024](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md) |
+| **Secteur 04 — Île de la Réunion / Piton de la Fournaise (`v2`)**   | `Cible v1.0.0`         | 5 actes sur spline Bishop (`~5.5–7 min`), climax campagne `12–18 min`                                                           |
+| **Migration IP 100 % originale** (vaisseau, faction, livrées)       | `Cible v1.0.0`         | Zéro dépendance sémantique Star Fox avant release publique                                                                      |
+| **Vrai Combo × Multiplicateur + Barrel-Roll Deflect + No-Hit**      | `Cible v1.0.0`         | Calculé dans `state.score` (`0 ULP` IBR2)                                                                                       |
+| **Records locaux + Leaderboard public vérifié `.ibr2`**             | `Cible v1.0.0`         | `localStorage` + API PHP/SQLite existante ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md))       |
+| **Progression & Unlocks** (`6` livrées + `3` finitions + médailles) | `Cible v1.0.0`         | Déblocage par rangs/objectifs sur presets existants ([arwingLiveries.js](../../src/core/arwingLiveries.js))                     |
+| **Ghost / Défi Replay** (`?replay=<id>`)                            | `Cible v1.0.0`         | Réutilise le lecteur binaire `IBR2` déjà en prod                                                                                |
+| **FTUE progressif en S1**                                           | `Cible v1.0.0`         | Onboarding contextuel (tir, barrel-roll, lock-on, G-Ring) sans mur de texte                                                     |
+| Modes de difficulté (`Cadet / Standard / Ace`)                      | `Post-1.0`             | Risque de dilution de l'équilibrage et du leaderboard unique en `v1.0.0`                                                        |
+| Boss Rush dédié & Mode Endless                                      | `Post-1.0`             | Nécessitent des règles de scoring/pacing séparées                                                                               |
+| Secteurs additionnels `S5+` & embranchements multi-chemins globaux  | `Post-1.0`             | S4 valide déjà `schemaVersion: 2` en production avant extension de la galaxie                                                   |
+
+---
+
+## 4. Matrice des Arbitrages (Tradeoffs)
+
+| Décision produit                                     | Ce qu'on achète (gains concrets)                                                                                                                          | Prix exact / Ce qu'on cède (coûts & limites)                                                                                                                                    |
+| :--------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **IP 100 % originale avant `v1.0.0`**                | Sécurité juridique, identité mémorable propre, cohérence avec la Réunion (S4), press kit publiable.                                                       | Perte du raccourci nostalgique immédiat (`Arwing`/Star Fox) + passe de renommage UI/docs/assets à absorber avant tag `v1.0.0`.                                                  |
+| **S4 Réunion sur Rail 3D `v2` en `v1.0.0`**          | Preuve de production réelle du moteur `schemaVersion: 2` (Bishop, dénivelé, tube de lave, fork), durée totale portée à `12–18 min`, climax visuel unique. | Coût de production élevé (`5` actes, `2` pistes MIDI, `1` boss final inédit, shaders lave/chaleur) et risque de perf TBDR mobile sur le tube de lave à budgéter dès le départ.  |
+| **4 piliers rejouabilité (sans difficulté/endless)** | Profondeur immédiate via code existant (`IBR2`, SQLite, `6` livrées), leaderboard unique lisible, zéro fragmentation des rangs `S/A/B/C`.                 | Moins de segmentation casual/hardcore au lancement ; un joueur débutant devra s'appuyer sur le FTUE S1 et la tolérance de la cellule `7` pièces plutôt que sur un mode `Cadet`. |
+
+---
+
+## 5. Liens Techniques Référents
+
+- [Architecture 9 couches & APIs](../reference/matrice-couches-et-apis.md)
+- [Level Design v2 & Contrat Altitude (ADR-0024)](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md)
+- [Format binaire IBR2](../reference/format-binaire-ibr2.md)
+- [Benchmarks multi-plateformes (Redmi 120 Hz & Vulkan)](../reference/benchmarks-mobiles.md)

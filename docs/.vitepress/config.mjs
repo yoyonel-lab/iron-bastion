@@ -106,6 +106,7 @@ export default withMermaid(
     themeConfig: {
       nav: [
         { text: 'Accueil', link: '/' },
+        { text: 'GDD', link: '/gdd/' },
         { text: 'Tutoriels', link: '/tutoriels/premier-vol' },
         { text: 'How-To', link: '/how-to/controles-et-entrees' },
         { text: 'Référence', link: '/reference/commandes-taskfile' },
@@ -116,6 +117,17 @@ export default withMermaid(
         { text: navVersionLabel, link: '/how-to/ci-cd-et-github#versioning-releases' },
       ],
       sidebar: [
+        {
+          text: 'Game Design (GDD)',
+          items: [
+            { text: 'Vision, IP & Scope v1.0.0', link: '/gdd/' },
+            { text: 'Core Loop & Game Feel', link: '/gdd/core-loop-et-game-feel' },
+            { text: 'Campagne & Level Design (S1–S4)', link: '/gdd/campagne-et-level-design' },
+            { text: 'Bestiaire & Boss', link: '/gdd/bestiaire-et-boss' },
+            { text: 'Direction Artistique & Audio', link: '/gdd/direction-artistique-et-audio' },
+            { text: 'Équilibrage & Progression', link: '/gdd/equilibrage-et-progression' },
+          ],
+        },
         {
           text: 'Tutoriels',
           items: [

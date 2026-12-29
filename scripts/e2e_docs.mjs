@@ -58,6 +58,12 @@ const DOC_CHECKS = [
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
   { path: 'reference/format-binaire-ibr2', mermaidCards: 2, textMatch: 'IBR2' },
   { path: 'reference/presets-et-telemetrie', minRefRows: 45 },
+  { path: 'gdd/', mermaidCards: 1, images: 3, textMatch: 'Living Game Design Document' },
+  { path: 'gdd/core-loop-et-game-feel', mermaidCards: 1, images: 4 },
+  { path: 'gdd/campagne-et-level-design', mermaidCards: 2, images: 5 },
+  { path: 'gdd/bestiaire-et-boss', mermaidCards: 1, images: 4 },
+  { path: 'gdd/direction-artistique-et-audio', images: 4, textMatch: 'Direction Artistique' },
+  { path: 'gdd/equilibrage-et-progression', mermaidCards: 1, images: 3 },
 ];
 
 function collectDocConsole(params, errors) {
