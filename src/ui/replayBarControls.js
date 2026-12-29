@@ -4,6 +4,8 @@ import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 import { clampReplayOpacity } from './replaySettingsMenu.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const noop = () => {};
+const emptyRows = () => [];
 /** Ordered sector jump button levels rendered in the replay deck. */
 export const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round' };
@@ -405,7 +407,7 @@ export function syncAudioButton(doc, audioBtn, bgm, audio) {
  */
 export function createTransportGroup(
   doc,
-  { controller = null, onTogglePause, onJumpSector = () => {}, onExit, onRestart = () => {}, onSync = () => {} }
+  { controller = null, onTogglePause, onJumpSector = noop, onExit, onRestart = noop, onSync = noop }
 ) {
   const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;');
   const pauseBtn = makeDeckBtn(
@@ -466,7 +468,7 @@ export function createTransportGroup(
  */
 export function createRightUtilityGroup(
   doc,
-  { onSpeedPillClick, onPhotoClick = () => {}, onCinemaClick = () => {}, onAudioClick, onSettingsClick }
+  { onSpeedPillClick, onPhotoClick = noop, onCinemaClick = noop, onAudioClick, onSettingsClick }
 ) {
   const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;margin-left:auto;flex-wrap:nowrap;');
   const speedPillBtn = makeDeckBtn(
@@ -511,7 +513,7 @@ export function createRightUtilityGroup(
  * @returns {{ container: HTMLDivElement|null, fileRow: HTMLDivElement|null, exportBtn: HTMLButtonElement|null, importBtn: HTMLButtonElement|null, getRows: () => HTMLElement[][] }}
  */
 export function createSecondaryControlsGroup(doc, { controller, unlockAudio, showNotice, onSync }) {
-  if (!controller) return { container: null, fileRow: null, exportBtn: null, importBtn: null, getRows: () => [] };
+  if (!controller) return { container: null, fileRow: null, exportBtn: null, importBtn: null, getRows: emptyRows };
   const container = mk(doc, 'div', '', '');
   container.classList?.add?.('replay-popover-actions');
 
