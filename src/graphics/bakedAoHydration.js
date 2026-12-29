@@ -79,7 +79,7 @@ export async function loadBakedAoAtlasR8Offthread(
     flipY: true,
   });
   if (!tex) return null;
-  tex.anisotropy = mipmaps ? 4 : 1;
+  tex.anisotropy = 1;
   tex.name = name;
   tex.userData.bakedAo = true;
   return attachCpuReleaseOnUpload(tex);

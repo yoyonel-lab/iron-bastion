@@ -157,15 +157,17 @@ function createPlateCollector({ isAdb, recorder, outDir, getRecStartMs }) {
   }
 
   function finalizeFromVideo(videoPath, durationSec) {
-    if (!isAdb) return plates;
+    const clampedPlates = [];
+    if (!isAdb) return { plates, clampedPlates };
     const maxTs = Math.max(0, (Number(durationSec) || 0) - 0.05);
     for (const m of marks) {
+      if (m.offsetSec > maxTs) clampedPlates.push(`${m.fileName}@${m.offsetSec.toFixed(2)}s>${maxTs.toFixed(2)}s`);
       const ts = Math.min(m.offsetSec, maxTs);
       extractVideoFrameWebp(videoPath, ts, m.outWebp);
       plates[m.fileName] = m.outWebp;
       console.log('[WARMUP-E2E] Extracted mobile plate:', m.fileName, `@${ts.toFixed(2)}s`);
     }
-    return plates;
+    return { plates, clampedPlates };
   }
 
   return { capture, finalizeFromVideo, plates };
@@ -488,7 +490,7 @@ function buildFinalReport({ isAdb, preset, videoAudit, plates, assertions, error
 async function startDemoRecorder({ isAdb, serial, sess, videoPath }) {
   if (isAdb) {
     const recStartMs = Date.now();
-    const androidRec = startAndroidScreenrecord({ serial, outPath: videoPath, maxDurationSec: 45 });
+    const androidRec = startAndroidScreenrecord({ serial, outPath: videoPath, maxDurationSec: 65 });
     return { recorder: null, androidRec, recStartMs };
   }
   const recorder = createCdpVideoRecorder({ outPath: videoPath, width: 1920, height: 1080, quality: 84 });
@@ -577,7 +579,10 @@ export async function runWarmupE2eDemo({
         `video quality audit failed: fps=${videoAudit.fps} effFps=${videoAudit.effectiveFps} frozenRatio=${videoAudit.frozenRatio} maxFreeze=${videoAudit.maxFreezeSec} err=${videoAudit.error || 'none'}`
       );
     }
-    const plates = plateCollector.finalizeFromVideo(videoPath, videoAudit.durationSec);
+    const { plates, clampedPlates } = plateCollector.finalizeFromVideo(videoPath, videoAudit.durationSec);
+    if (clampedPlates.length > 0) {
+      errors.push(`clamped mobile plates (${clampedPlates.join(', ')})`);
+    }
 
     const report = buildFinalReport({ isAdb, preset, videoAudit, plates, assertions, errors });
     const reportPath = path.join(outDir, 'e2e_report.json');

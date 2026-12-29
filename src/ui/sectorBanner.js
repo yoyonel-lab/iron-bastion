@@ -44,6 +44,8 @@ export function createSectorBannerController({ doc = typeof document !== 'undefi
   }
 
   function showBanner(eyebrowRaw, titleRaw, score = 0) {
+    stagingActive = false;
+    lastStagingPct = -1;
     const bannerEl = $('sector-banner');
     if (!bannerEl) return;
     const meta = formatSectorTransition(eyebrowRaw, titleRaw);

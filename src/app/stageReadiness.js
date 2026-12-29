@@ -1,5 +1,5 @@
 // @ts-check
-import { recordWarmupEvent, setWarmupReadiness } from '../core/warmupTelemetry.js';
+import { isWarmupTelemetryEnabled, recordWarmupEvent, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 const DEFAULT_VEIL_ALPHA = 0.92;
 const DEFAULT_VEIL_BG = '#050a12';
@@ -84,7 +84,7 @@ export function evaluateStageReadiness(gfx, sector) {
   const photo = computePhotoCheck(gfx, s);
   const bakedAo = computeBakedAoCheck(gfx, s);
   const bm = gfx?.getBiomeRuntimeState?.();
-  const pmrem = !bm || bm.pmremBiome === undefined || Number(bm.pmremBiome) === s;
+  const pmrem = !bm || bm.pmremBiome === undefined || Number(bm.pmremBiome) === s || Number(bm.pmremBiome) > 3;
   const lazyBiome = s !== 3 || !gfx?.areS3FeaturesLoaded || Boolean(gfx.areS3FeaturesLoaded());
   const ws = gfx?.getStaticShadowStats?.()?.waterSoftShadow;
   const waterShadow =
@@ -131,6 +131,7 @@ export function createStageReadinessController({
   };
 
   function recordTerminalHold(startMs, endMs, sector, reason, extra = null) {
+    if (!isWarmupTelemetryEnabled()) return;
     const holdMs = Math.max(0, Math.round(endMs - startMs));
     const meta = extra ? { sector, holdMs, reason, ...extra } : { sector, holdMs, reason };
     recordWarmupEvent('stageReadiness', startMs === endMs ? 'stageHold' : 'stageHoldEnd', startMs, endMs, meta);
@@ -153,7 +154,9 @@ export function createStageReadinessController({
     if (state?.fsm?.current === 'STAGE_INTRO') sectorBanner?.setTransitionVeil?.(0.85, DEFAULT_VEIL_BG);
     else sectorBanner?.setTransitionVeil?.(0, DEFAULT_VEIL_BG);
     if (state) state.stagingHold = false;
-    setWarmupReadiness('stageHold', { active: false, sector: holdSector, reason: 'cancelled' });
+    if (isWarmupTelemetryEnabled()) {
+      setWarmupReadiness('stageHold', { active: false, sector: holdSector, reason: 'cancelled' });
+    }
   }
 
   function beginHold(level, { bypass = false } = {}) {
@@ -182,12 +185,14 @@ export function createStageReadinessController({
     gfx?.setPhotoUploadBudget?.(policy.holdPhotoBudget);
     gfx?.setBakedAoUploadBudget?.(policy.holdAoBudget);
     sectorBanner?.setTransitionVeil?.(DEFAULT_VEIL_ALPHA, DEFAULT_VEIL_BG);
-    recordWarmupEvent('stageReadiness', 'stageHoldStart', holdStartMs, holdStartMs, {
-      sector: holdSector,
-      tier: policy.tier,
-      checks: snap.checks,
-    });
-    setWarmupReadiness('stageHold', { active: true, sector: holdSector, tier: policy.tier });
+    if (isWarmupTelemetryEnabled()) {
+      recordWarmupEvent('stageReadiness', 'stageHoldStart', holdStartMs, holdStartMs, {
+        sector: holdSector,
+        tier: policy.tier,
+        checks: snap.checks,
+      });
+      setWarmupReadiness('stageHold', { active: true, sector: holdSector, tier: policy.tier });
+    }
     return true;
   }
 

@@ -113,7 +113,7 @@ Pendant un _staging hold_, seuls les ticks de simulation sont gelés tandis que 
 | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **`TTVC = 0 ms`** sur tous les accès directs `#level1..3` et `retrySector` (`-77 %` à `-90 %` en campagne S2/S3)     | Un court _staging hold_ borné (`1–81 ms` PC warm/cold, `31–585 ms` Mobile, `853–1019 ms` cold throttled `1.7 Mbps`) retient la frame 1 jusqu'à readiness (max `2.4 s`/`3.6 s`). |
 | **`ΔWebGLProgram = 0`** à l'entrée S3 (`-100 %`), **`-32.4 %` `Δprog`** S1, **`-83 %` à `-90 %` `maxFrameMs`** PC    | Une frame isolée `sector3Spawn` (`~66–83 ms`) est déplacée au milieu stable de S2 (`t = 2.2 s`) pour préserver l'ouverture S2 et l'entrée S3.                                   |
-| **`0 ULP` IBR2**, **zéro changement géométrie/AO/ombres/PMREM** et éviction VRAM mobile (`evictInactivePmrem: true`) | Légère empreinte bundle supplémentaire (Phases 2+3) : **`915.1 KB` raw / `1 440.7 KB` Brotli** (`mainChunkMaxKB: 903 → 918`, `totalBrotliMaxKB: 1436 → 1444`).                  |
+| **`0 ULP` IBR2**, **zéro changement géométrie/AO/ombres/PMREM** et éviction VRAM mobile (`evictInactivePmrem: true`) | Légère empreinte bundle supplémentaire (Phases 2+3) : **`915.1 KB` raw / `1 440.7 KB` Brotli** (`mainChunkMaxKB: 900 → 918`, `totalBrotliMaxKB: 1434 → 1444`).                  |
 
 ---
 

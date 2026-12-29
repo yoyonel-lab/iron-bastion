@@ -138,7 +138,7 @@ async function readWarmCacheHitRate(evalAsync) {
   return evalAsync(`(() => {
     try {
       const entries = performance.getEntriesByType('resource')
-        .filter((e) => e.name && e.name.includes('127.0.0.1'));
+        .filter((e) => e.name && e.name.startsWith('http://127.0.0.1'));
       if (!entries.length) return null;
       const hits = entries.filter((e) => e.transferSize === 0 && e.decodedBodySize > 0).length;
       return Number((hits / entries.length).toFixed(4));
@@ -254,25 +254,36 @@ function buildSamplerScript({ minFrames, minMs }) {
 }
 
 async function openTargetSession({ isAdb, serial, browser, url }) {
-  if (isAdb) {
-    const parsed = new URL(url);
-    return openAndroidSession({
-      serial,
-      browser,
-      httpPort: Number(parsed.port),
-      urlPath: `${parsed.pathname}${parsed.search}${parsed.hash}`,
-      wakeDisplay: true,
-    });
+  const sess = isAdb
+    ? await (() => {
+        const parsed = new URL(url);
+        return openAndroidSession({
+          serial,
+          browser,
+          httpPort: Number(parsed.port),
+          urlPath: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+          wakeDisplay: true,
+        });
+      })()
+    : await openSession(url, 'WARMUP_DESKTOP', DESKTOP_VIEWPORT, {
+        gpu: 'vulkan',
+        fullscreen: true,
+        extraFlags: ['--autoplay-policy=no-user-gesture-required'],
+      });
+  if (shuttingDown) {
+    await sess.close().catch(() => {});
+    throw new Error('Aborted during session open');
   }
-  return openSession(url, 'WARMUP_DESKTOP', DESKTOP_VIEWPORT, {
-    gpu: 'vulkan',
-    fullscreen: true,
-    extraFlags: ['--autoplay-policy=no-user-gesture-required'],
-  });
+  return sess;
 }
 
 async function prepareCacheAndNavigate(sess, evalAsync, url, preset, cacheMode, isAdb) {
   await sess.call('Page.enable').catch(() => {});
+  await sess
+    .call('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'try { performance.setResourceTimingBufferSize?.(8192); } catch {}',
+    })
+    .catch(() => {});
   await sess.call('Network.enable');
   await sess
     .call('Network.setBlockedURLs', { urls: ['*fonts.googleapis.com*', '*fonts.gstatic.com*'] })
@@ -382,7 +393,7 @@ function raceTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function cleanupActiveHandles() {
+async function teardownCurrentHandles() {
   const { opening } = activeHandles;
   activeHandles.opening = null;
   if (opening) {
@@ -407,6 +418,11 @@ async function cleanupActiveHandles() {
     );
   if (srv) tasks.push(stopServer(srv).catch(() => {}));
   if (tasks.length) await raceTimeout(Promise.allSettled(tasks), CLEANUP_TIMEOUT_MS);
+}
+
+async function cleanupActiveHandles() {
+  shuttingDown = true;
+  await teardownCurrentHandles();
 }
 
 function installSignalHandlers() {
@@ -457,7 +473,10 @@ async function runPresetCache({
     const sess = await openPromise;
     activeHandles.opening = null;
     activeHandles.sess = sess;
-    if (shuttingDown) return envMeta;
+    if (shuttingDown) {
+      await sess.close().catch(() => {});
+      throw new Error('Aborted during session open');
+    }
     const evalAsync = makeEvalAsync(sess);
 
     if (modes.includes('campaign')) {
@@ -563,7 +582,7 @@ async function runPresetCache({
 
     return envMeta;
   } finally {
-    await cleanupActiveHandles();
+    await teardownCurrentHandles();
   }
 }
 

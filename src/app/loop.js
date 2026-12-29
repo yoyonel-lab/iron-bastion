@@ -458,12 +458,13 @@ export function createGameLoop(cfg) {
     updateBiome(biomeMix, jungleMix, altitudeFrame, state.fsm?.activePhase || 1, state.activeBiome || null);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
     onStagingHoldStep?.(performance.now());
-    if (state.level === 2 && !fixed && !state.attractMode && !s3WarmupScheduled) {
+    if ((state.level === 2 || state.level === 3) && !fixed && !state.attractMode && !s3WarmupScheduled) {
       s3WarmupScheduled = true;
       onEnterSector2?.();
     }
     if (
       state.fsm?.current === GAME_STATE.BOSS_DEFEATED &&
+      !state.attractMode &&
       (state.level === 1 || state.level === 2) &&
       lastPrefetchedForLevel !== state.level + 1
     ) {

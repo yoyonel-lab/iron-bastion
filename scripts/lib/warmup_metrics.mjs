@@ -330,7 +330,11 @@ export function computeWarmupMetrics(
 
   const programs = analyzePrograms(safeFrames);
   const ramp0to5s = computeWindowStats(safeFrames, 0, rampEndMs, budgetMs);
-  const steady = computeWindowStats(safeFrames, steadyStartMs, effSteadyEndMs, budgetMs);
+  const effectiveSteadyStartMs = Math.max(
+    steadyStartMs,
+    ttvc.reached && Number.isFinite(ttvc.tMs) ? ttvc.tMs : steadyStartMs
+  );
+  const steady = computeWindowStats(safeFrames, effectiveSteadyStartMs, effSteadyEndMs, budgetMs);
   const contributors = aggregateContributors(safeEvents, actualEndMs || undefined);
   const stageHold = computeStageHoldMetrics(
     safeFrames,

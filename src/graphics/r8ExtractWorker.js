@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 
-const WORKER_SOURCE = `
+export const R8_WORKER_SOURCE = `
 function buildMips(base, w, h, maxLevels) {
   const cap = Math.max(1, Math.floor(maxLevels || 1));
   const mips = [{ data: base, width: w, height: h }];
@@ -91,7 +91,7 @@ function getWorker() {
   if (singletonWorker) return singletonWorker;
   let objUrl = '';
   try {
-    objUrl = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'text/javascript' }));
+    objUrl = URL.createObjectURL(new Blob([R8_WORKER_SOURCE], { type: 'text/javascript' }));
     const w = new Worker(objUrl);
     URL.revokeObjectURL?.(objUrl);
     objUrl = '';
@@ -120,11 +120,11 @@ function getWorker() {
   }
 }
 
-function dispatchToWorker(payload, transfer) {
+function dispatchToWorkerInternal(payload, transfer) {
   const w = getWorker();
-  if (!w) return Promise.resolve(null);
+  if (!w) return { transferred: false, promise: Promise.resolve(null) };
   const id = nextReqId++;
-  return new Promise((resolve) => {
+  const promise = new Promise((resolve) => {
     pending.set(id, resolve);
     try {
       w.postMessage({ ...payload, id }, transfer);
@@ -134,6 +134,11 @@ function dispatchToWorker(payload, transfer) {
       resolve(null);
     }
   });
+  return { transferred: true, promise };
+}
+
+function dispatchToWorker(payload, transfer) {
+  return dispatchToWorkerInternal(payload, transfer).promise;
 }
 
 /**
@@ -163,16 +168,17 @@ export function extractUrlChannelR8Async(url, { ch = 0, mipLevels = 3 } = {}) {
  * @returns {Promise<R8ExtractResult | null>} Extracted mip chain or `null`.
  */
 export async function extractImageChannelR8Async(img, { ch = 3, mipLevels = 3 } = {}) {
-  if (!img || !isR8WorkerSupported()) return null;
+  if (!img || !isR8WorkerSupported() || workerFailed || !getWorker()) return null;
   let bitmap = null;
   try {
     bitmap = await createImageBitmap(img);
-    const res = await dispatchToWorker({ bitmap, ch, mipLevels }, [bitmap]);
-    bitmap = null;
-    return res;
+    const { transferred, promise } = dispatchToWorkerInternal({ bitmap, ch, mipLevels }, [bitmap]);
+    if (transferred) bitmap = null;
+    return await promise;
   } catch {
-    bitmap?.close?.();
     return null;
+  } finally {
+    bitmap?.close?.();
   }
 }
 

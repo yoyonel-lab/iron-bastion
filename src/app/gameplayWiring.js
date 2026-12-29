@@ -128,6 +128,8 @@ export function wrapSimLifecycle(b) {
       hasFlagParam('capture') ||
       hasFlagParam('replay') ||
       hasFlagParam('reveal') ||
+      hasFlagParam('studio') ||
+      hasFlagParam('demo') ||
       state.attractMode ||
       state.fixedVisualStep ||
       refs.replay.isActive() ||

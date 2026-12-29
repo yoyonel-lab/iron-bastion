@@ -176,6 +176,14 @@ test('evaluateStageReadiness validates all 5 checks, partial progress, S3 lazyBi
   assert.equal(wrongSec.checks.bakedAo, false);
   assert.equal(wrongSec.checks.pmrem, false);
   assert.equal(wrongSec.checks.lazyBiome, true);
+
+  // Custom Studio biome (pmremBiome > 3) satisfies pmrem check without staging hang
+  const studioGfx = {
+    ...gfxReady,
+    getBiomeRuntimeState: () => ({ pmremBiome: 4 }),
+  };
+  assert.equal(evaluateStageReadiness(studioGfx, 1).checks.pmrem, true);
+  assert.equal(evaluateStageReadiness(studioGfx, 1).ready, true);
 });
 
 test('createStageReadinessController handles already_ready, bypass, hold->banner->ready, timeout, and cancelHold', () => {
@@ -307,6 +315,14 @@ test('createStageReadinessController handles already_ready, bypass, hold->banner
     assert.ok(log.some((e) => e[0] === 'hideBanner'));
     assert.ok(log.some((e) => e[0] === 'veil' && e[1] === 0));
     ctrl.cancelHold(); // idempotent no-op
+
+    // 6. Telemetry disabled skips event/readiness writes
+    setWarmupTelemetryEnabled(false);
+    isReady = true;
+    assert.equal(ctrl.beginHold(2), false);
+    isReady = false;
+    assert.equal(ctrl.beginHold(2), true);
+    ctrl.cancelHold();
   } finally {
     setWarmupTelemetryEnabled(false);
   }
@@ -353,6 +369,12 @@ test('sectorBanner staging mode shows calibration copy, dedups integer progress 
   banner.showStagingBanner(1, 5);
   banner.hideBanner();
   assert.equal(banner.isStagingBannerActive(), false);
+
+  banner.showStagingBanner(2, 33);
+  assert.equal(banner.isStagingBannerActive(), true);
+  banner.showBanner('SECTOR 02', 'RED CANYON', 1200);
+  assert.equal(banner.isStagingBannerActive(), false);
+  assert.equal(document.getElementById('sector-banner').classList.contains('staging-hold'), false);
 });
 
 test('photogrammetry setPhotoUploadBudget & getPhotogrammetryStats report settled even with failures', async () => {
@@ -481,6 +503,7 @@ test('loop freezes simulation during state.stagingHold while invoking onStagingH
   const loopScene = new THREE.Scene();
   let holdSteps = 0;
   let enterS2Count = 0;
+  const prefetched = [];
   const loop = createGameLoop({
     state,
     kin,
@@ -498,17 +521,29 @@ test('loop freezes simulation during state.stagingHold while invoking onStagingH
     postfx: { getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
     onStagingHoldStep: () => holdSteps++,
     onEnterSector2: () => enterS2Count++,
+    prefetchNextSector: (lvl) => prefetched.push(lvl),
   });
 
   state.stagingHold = true;
-  state.level = 2;
+  state.level = 1;
+  state.fsm.current = 'BOSS_DEFEATED';
+  state.attractMode = true;
+  loop.renderCurrentFrame();
+  assert.equal(prefetched.length, 0);
+
+  state.attractMode = false;
+  loop.renderCurrentFrame();
+  assert.deepEqual(prefetched, [2]);
+
+  state.level = 3;
+  state.fsm.current = 'CORRIDOR_PLAY';
   state.attractMode = true;
   loop.renderCurrentFrame();
   assert.equal(enterS2Count, 0);
   state.attractMode = false;
   loop.renderCurrentFrame();
   loop.renderCurrentFrame();
-  assert.equal(holdSteps, 3);
+  assert.equal(holdSteps, 5);
   assert.equal(enterS2Count, 1);
 });
 
@@ -595,4 +630,38 @@ test('warmup_metrics computes post-hold metrics strictly after stageHoldEnd and 
   });
   assert.equal(mFb.stageHold.stagingHoldMs, 0);
   assert.equal(mFb.stageHold.stagingHoldReason, 'already_ready');
+
+  // Empty frames handled safely
+  const mEmpty = computeWarmupMetrics([]);
+  assert.equal(mEmpty.totalFrames, 0);
+  assert.equal(mEmpty.ttvc.reached, false);
+  assert.equal(mEmpty.ttss.reached, false);
+  assert.equal(mEmpty.ttss.reason, 'ttvc_not_reached');
+
+  // insufficient_frames_after_ttvc branch
+  const shortFrames = Array.from({ length: 10 }, (_, i) => ({
+    f: i,
+    tMs: i * 16,
+    dtMs: 16,
+    programs: 5,
+    visualComplete: i === 2,
+    blockers: [],
+  }));
+  const mShort = computeWarmupMetrics(shortFrames, [], { steadyWindowFrames: 60 });
+  assert.equal(mShort.ttvc.reached, true);
+  assert.equal(mShort.ttss.reached, false);
+  assert.ok(mShort.ttss.reason.startsWith('insufficient_frames_after_ttvc('));
+
+  // effectiveSteadyStartMs clamps up to ttvc.tMs on slow hardware
+  const slowTtvcFrames = Array.from({ length: 100 }, (_, i) => ({
+    f: i,
+    tMs: i * 200,
+    dtMs: 16,
+    programs: 5,
+    visualComplete: i >= 65, // ttvc.tMs = 13000 > default steadyStartMs 10000
+    blockers: i < 65 ? ['photo'] : [],
+  }));
+  const mSlow = computeWarmupMetrics(slowTtvcFrames, [], { steadyStartMs: 10000, steadyEndMs: 20000 });
+  assert.equal(mSlow.ttvc.tMs, 13000);
+  assert.equal(mSlow.steady.startMs, 13000);
 });

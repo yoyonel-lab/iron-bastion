@@ -8,7 +8,12 @@ import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
 import { clearParallaxAtlas } from './parallaxState.js';
 import { resolveGiShaderMode } from './giSystem.js';
-import { beginWarmupSpan, recordWarmupEvent, setWarmupReadiness } from '../core/warmupTelemetry.js';
+import {
+  beginWarmupSpan,
+  isWarmupTelemetryEnabled,
+  recordWarmupEvent,
+  setWarmupReadiness,
+} from '../core/warmupTelemetry.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
 
@@ -188,7 +193,10 @@ export function createPhotogrammetryHydrators(
   const setPhotoUploadBudget = (n) => {
     if (Number.isFinite(n) && n >= 0) uploadBudget = Math.floor(n);
   };
-  const syncPhoto = () => setWarmupReadiness('photo', getPhotogrammetryStats());
+  const syncPhoto = () => {
+    if (!isWarmupTelemetryEnabled()) return;
+    setWarmupReadiness('photo', getPhotogrammetryStats());
+  };
   const clearPendingApplies = () => {
     while (pendingApplies.length > 0) pendingApplies.pop()?.disposeFn?.();
   };

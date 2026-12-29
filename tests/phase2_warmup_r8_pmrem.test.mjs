@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import * as THREE from 'three';
 import {
+  R8_WORKER_SOURCE,
   createR8DataTexFromMips,
   disposeR8ExtractWorker,
   extractImageChannelR8Async,
@@ -186,6 +188,24 @@ test('r8ExtractWorker mock Worker handles URL/bitmap extraction, errors, and dis
     mode = 'error';
     assert.equal(await extractUrlChannelR8Async('assets/ao/err.webp'), null);
     assert.ok(lastWorker);
+
+    // Mid-flight worker failure while createImageBitmap is pending must still close bitmap
+    disposeR8ExtractWorker();
+    mode = 'ok';
+    const prevClosed = closedBitmaps;
+    globalThis.createImageBitmap = async () => {
+      // Simulate worker failing before dispatch
+      lastWorker?.onerror?.(new Error('mid-flight crash'));
+      return {
+        width: 2,
+        height: 2,
+        close() {
+          closedBitmaps++;
+        },
+      };
+    };
+    assert.equal(await extractImageChannelR8Async({ width: 2, height: 2 }), null);
+    assert.equal(closedBitmaps, prevClosed + 1);
   } finally {
     disposeR8ExtractWorker();
     globalThis.Worker = saved.Worker;
@@ -342,4 +362,74 @@ test('environment supports initialBiome, pmremCache, syncPmremForSector, and pre
   env.parallaxCurtains.dispose();
   env.jungleWildlife.dispose();
   env.disposePmrem();
+});
+
+test('R8_WORKER_SOURCE executes real worker logic with bit-exact mip parity for channels r and a', async () => {
+  const rgba = new Uint8ClampedArray(4 * 4 * 4);
+  for (let i = 0; i < 16; i++) {
+    rgba[i * 4 + 0] = (i * 17) & 255; // R
+    rgba[i * 4 + 1] = 10;
+    rgba[i * 4 + 2] = 20;
+    rgba[i * 4 + 3] = (255 - i * 13) & 255; // A
+  }
+  const posted = [];
+  let bmpClosed = 0;
+  const fakeSelf = {
+    onmessage: null,
+    postMessage(msg, transfer) {
+      posted.push({ msg, transfer });
+    },
+  };
+  class FakeOffscreenCanvas {
+    constructor(w, h) {
+      this.w = w;
+      this.h = h;
+    }
+    getContext() {
+      return {
+        drawImage() {},
+        getImageData: () => ({ data: rgba }),
+      };
+    }
+  }
+  const fakeFetch = async () => ({ ok: true, blob: async () => ({}) });
+  const fakeCreateImageBitmap = async () => ({
+    width: 4,
+    height: 4,
+    close() {
+      bmpClosed++;
+    },
+  });
+
+  vm.runInNewContext(R8_WORKER_SOURCE, {
+    self: fakeSelf,
+    fetch: fakeFetch,
+    createImageBitmap: fakeCreateImageBitmap,
+    OffscreenCanvas: FakeOffscreenCanvas,
+    Uint8Array,
+    Math,
+  });
+  assert.equal(typeof fakeSelf.onmessage, 'function');
+
+  for (const ch of [0, 3]) {
+    posted.length = 0;
+    await fakeSelf.onmessage({ data: { id: ch + 1, url: 'assets/test.webp', ch, mipLevels: 3 } });
+    assert.equal(posted.length, 1);
+    const { msg, transfer } = posted[0];
+    assert.equal(msg.ok, true);
+    assert.equal(msg.w, 4);
+    assert.equal(msg.h, 4);
+    assert.equal(transfer.length, msg.mips.length);
+
+    const expectedBase = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) expectedBase[i] = rgba[i * 4 + ch];
+    const expectedMips = buildCappedR8Mipmaps(expectedBase, 4, 4, 3);
+    assert.equal(msg.mips.length, expectedMips.length);
+    for (let m = 0; m < expectedMips.length; m++) {
+      assert.equal(msg.mips[m].width, expectedMips[m].width);
+      assert.equal(msg.mips[m].height, expectedMips[m].height);
+      assert.deepEqual(msg.mips[m].data, expectedMips[m].data);
+    }
+  }
+  assert.equal(bmpClosed, 2);
 });
