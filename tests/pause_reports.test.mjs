@@ -948,11 +948,13 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(photoToggles, 1);
 
-  // 10. REPLAY_ENDED -> REPLAY_EXIT
+  // 10. REPLAY_ENDED -> Pause/Settings modal (NOT exit); Escape again closes modal
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   forceSessionState(state, SESSION_STATE.REPLAY_ENDED);
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
-  assert.equal(events.at(-1), 'replayExit');
+  assert.equal(events.at(-1), 'pause:true');
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.at(-1), 'settings:false');
 
   // 11. End screen (VICTORY / GAME_OVER) respects guard timer then returns to Mission Select
   forceSessionState(state, SESSION_STATE.LIVE_PLAY);
@@ -1001,6 +1003,7 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   const menu = createPauseMenuController({ state, sessionFsm, doc: document, win: window });
   assert.equal(menu.togglePause(true), true);
   assert.equal(document.getElementById('pause-title').textContent, 'REPLAY PAUSED');
+  assert.equal(document.getElementById('btn-pause-restart').textContent, 'RESTART REPLAY');
   assert.equal(document.getElementById('btn-pause-abort').textContent, 'EXIT REPLAY');
 
   document.getElementById('btn-pause-abort').click();
@@ -1053,6 +1056,9 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   forceSessionState(fbState, SESSION_STATE.REPLAY_ENDED);
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.REPLAY_SEEKING);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   forceSessionState(fbState, SESSION_STATE.LIVE_PLAY);
   forceGameState(fbState, GAME_STATE.GAME_OVER);
   fbState.endScreenGuardTimer = 0;
@@ -1060,7 +1066,15 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   forceSessionState(fbState, SESSION_STATE.TITLE_IDLE);
   forceGameState(fbState, GAME_STATE.TITLE);
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
-  assert.deepEqual(fbCalls, ['analysis', 'st4d', 'exitReplay', 'title', 'settings:true']);
+  assert.deepEqual(fbCalls, [
+    'analysis',
+    'st4d',
+    'settings:true',
+    'settings:false',
+    'exitReplay',
+    'title',
+    'settings:true',
+  ]);
 });
 
 test('mountSettingsDom populates all 6 settings tab slots with exact IDs and zero wrapper divs', () => {

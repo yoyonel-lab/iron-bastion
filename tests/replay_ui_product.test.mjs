@@ -749,10 +749,14 @@ test('replayBar & replaySettingsMenu gamepad navigation: scrub feedback, deck cu
   assert.equal(bar.activateGamepad(), true);
   assert.equal(state.debugSpeedMul, 1.5);
 
-  // Back unwinds speed -> main -> Down focuses opacity -> A enters opacity -> Right adjusts opacity
+  // Back unwinds speed -> main -> Down moves quality -> all-settings -> opacity -> A enters opacity -> Right adjusts opacity
   assert.equal(bar.backGamepad(), true);
   assert.equal(bar.getSettingsView(), 'main');
   assert.equal(doc.activeElement, doc.getElementById('replay-menu-speed'));
+  assert.equal(bar.navigateGamepad(0, 1), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-menu-quality'));
+  assert.equal(bar.navigateGamepad(0, 1), true);
+  assert.equal(doc.activeElement, doc.getElementById('replay-menu-all-settings'));
   assert.equal(bar.navigateGamepad(0, 1), true);
   assert.equal(doc.activeElement, doc.getElementById('replay-menu-opacity'));
   assert.equal(bar.activateGamepad(), true);
@@ -808,4 +812,457 @@ test('replayBar & replaySettingsMenu gamepad navigation: scrub feedback, deck cu
   assert.equal(exits, 1);
   bar.dispose();
   assert.equal(ui.isReplayBarOpen(), false);
+});
+
+test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, transport helpers, REPLAY_ENDED pause & keyboard isolation', async () => {
+  const { createDomMock } = await import('./helpers/mocks.mjs');
+  const { bindInputHandlers } = await import('../src/input/keyboardMouse.js');
+  const { createPauseMenuController, PAUSE_TABS } = await import('../src/ui/pauseMenu.js');
+  const { SESSION_EVENT, SESSION_STATE, forceSessionState, createSessionFsm } =
+    await import('../src/core/sessionFsm.js');
+  const { GAME_STATE, forceGameState } = await import('../src/core/gameFsm.js');
+  const { formatReplayPlayerBadge } = await import('../src/ui/replayBarControls.js');
+  const { REPLAY_QUALITY_PRESETS } = await import('../src/ui/replaySettingsMenu.js');
+
+  // 1. Player badge formatting vs debug BGM badge
+  assert.equal(
+    formatReplayPlayerBadge({ level: 1, phase: 1, score: 4250, paused: false, ended: false, cleanHud: false }),
+    'S1 CORRIDOR · 004 250 · [Space] · [P] Photo · [H] Clean · [F3]'
+  );
+  assert.equal(
+    formatReplayPlayerBadge({ level: 2, phase: 2, score: 12000, paused: true, ended: false, cleanHud: true }),
+    'PAUSED · S2 BOSS · 012 000 · [H] HUD · [Space] · [F3]'
+  );
+  assert.equal(
+    formatReplayPlayerBadge({ level: 3, phase: 1, score: 0, paused: true, ended: true, cleanHud: false }),
+    'ENDED · S3 CORRIDOR · 000 000 · [Space] Replay · [H] Clean · [F3]'
+  );
+  assert.equal(
+    formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, touchMode: true }),
+    'PAUSED · S1 CORRIDOR · 001 750 · 📷 Photo · 👁 Clean · ⚙ Menu'
+  );
+  assert.equal(
+    formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, ended: true, touchMode: true }),
+    'ENDED · S1 CORRIDOR · 001 750 · ▶ Replay · 👁 Clean · ⚙ Menu'
+  );
+
+  // 2. Hybrid Graphics Quality pills, All Settings…, Clean HUD, and transport helpers
+  const doc = makeRichDoc();
+  const settings = { ...defaultSettings, preset: 'HIGH', replayBgOpacity: 0.25 };
+  const appliedPresets = [];
+  let pausedRenderCalls = 0;
+  let allSettingsCalls = 0;
+  let photoCalls = 0;
+  const sought = [];
+  const settingsStore = createSettingsStore(settings, { persist: () => {} });
+  const origApplyPreset = settingsStore.applyPreset.bind(settingsStore);
+  settingsStore.applyPreset = (p) => {
+    appliedPresets.push(p);
+    return origApplyPreset(p);
+  };
+  const state = { level: 1, phase: 1, score: 4250, userPaused: false, debugClockPaused: false, debugSpeedMul: 1 };
+  const timelineState = {
+    tick: 600,
+    totalTicks: 3600,
+    level: 1,
+    startLevel: 1,
+    maxLevel: 3,
+    seeking: false,
+    ended: false,
+    canExportIbr2: true,
+    checkpoints: [],
+  };
+  const audio = {
+    init() {},
+    silenceEngine() {},
+    setPauseDuck() {},
+    setSimSpeed() {},
+    isMuted: () => false,
+    isBgmEnabled: () => true,
+    getBgmState: () => ({ trackKey: 'level1', songTimeSec: 10, audioCtxState: 'running', resyncCount: 0 }),
+  };
+  const controller = {
+    getTimelineState: () => timelineState,
+    seekToTick: async (tick) => {
+      timelineState.tick = tick;
+      sought.push(tick);
+    },
+    seekToSector: async () => {},
+  };
+
+  const bar = createReplayBar({
+    state,
+    audio,
+    settingsStore,
+    controller,
+    getLoopRef: () => ({ requestPausedRender: () => pausedRenderCalls++, flushResumeClock() {} }),
+    onExit: () => {},
+    onPhoto: () => photoCalls++,
+    onOpenAllSettings: () => allSettingsCalls++,
+    doc,
+  });
+
+  // Main deck keeps legacy transport + S1..S3 directly visible (left) + 5 hot utilities (right)
+  const ctrlRow = doc.getElementById('replay-controls-row');
+  assert.ok(ctrlRow.children[0].children.includes(doc.getElementById('replay-btn-s1')));
+  assert.ok(ctrlRow.children[0].children.includes(doc.getElementById('replay-btn-s2')));
+  assert.ok(ctrlRow.children[0].children.includes(doc.getElementById('replay-btn-s3')));
+  assert.ok(ctrlRow.children[0].children.includes(doc.getElementById('replay-btn-restart')));
+  assert.equal(ctrlRow.children[1].children.length, 5);
+  assert.ok(doc.getElementById('replay-btn-photo'));
+  assert.ok(doc.getElementById('replay-btn-cinema'));
+
+  // Default badge is player-friendly (debug-unlocked absent)
+  assert.equal(
+    doc.getElementById('replay-audio-badge').textContent,
+    'S1 CORRIDOR · 004 250 · [Space] · [P] Photo · [H] Clean · [F3]'
+  );
+
+  // Quality sub-pane preset pills
+  assert.deepEqual(REPLAY_QUALITY_PRESETS, ['ULTRA', 'HIGH', 'BALANCED', 'PERFORMANCE', 'MOBILE']);
+  doc.getElementById('replay-btn-settings').click();
+  doc.getElementById('replay-menu-quality').click();
+  assert.equal(bar.getSettingsView(), 'quality');
+  const perfBtn = doc.created.find((el) => el.dataset?.preset === 'PERFORMANCE');
+  perfBtn.click();
+  assert.deepEqual(appliedPresets, ['PERFORMANCE']);
+  assert.equal(pausedRenderCalls, 1);
+  assert.equal(doc.getElementById('replay-quality-readout').textContent, 'PERF');
+  assert.equal(doc.getElementById('replay-menu-quality-val').textContent, 'PERF');
+
+  // All Settings… closes popover and invokes callback (from both quality pane and main pane)
+  doc.getElementById('replay-quality-all-settings').click();
+  assert.equal(bar.isSettingsOpen(), false);
+  assert.equal(allSettingsCalls, 1);
+  doc.getElementById('replay-btn-settings').click();
+  doc.getElementById('replay-menu-all-settings').click();
+  assert.equal(bar.isSettingsOpen(), false);
+  assert.equal(allSettingsCalls, 2);
+
+  // Photo & Clean HUD toggle + dispose cleanup
+  doc.getElementById('replay-btn-photo').click();
+  assert.equal(photoCalls, 1);
+  assert.equal(bar.toggleCleanHud(), true);
+  assert.equal(bar.isCleanHud(), true);
+  assert.equal(doc.body.classList.contains('replay-clean-hud'), true);
+
+  // Transport helpers: seekSeconds, stepFrame, stepSpeed, seekPercent
+  assert.equal(bar.seekSeconds(5), true);
+  assert.equal(sought.at(-1), 900);
+  assert.equal(bar.seekPercent(50), true);
+  assert.equal(sought.at(-1), 1800);
+  assert.equal(bar.stepSpeed(1), 1.5);
+  assert.equal(bar.stepSpeed(-1), 1);
+  state.userPaused = false;
+  assert.equal(bar.stepFrame(1), true);
+  assert.equal(state.userPaused, true);
+  assert.equal(sought.at(-1), 1801);
+
+  bar.dispose();
+  assert.equal(doc.body.classList.contains('replay-clean-hud'), false);
+
+  // 3. REPLAY_ENDED allows Pause/Settings modal even when gameplay FSM is VICTORY
+  createDomMock();
+  document.querySelectorAll = () => [];
+  for (const id of [
+    'pause-screen',
+    'settings-drawer',
+    'pause-title',
+    'pause-mission-chip',
+    'pause-esc-hint',
+    'btn-pause-resume',
+    'btn-pause-restart',
+    'btn-pause-abort',
+    'btn-pause-abort-cancel',
+    'btn-pause-fullscreen',
+    'sys-debug-hint',
+    ...PAUSE_TABS.map((t) => `pause-tab-${t}`),
+  ]) {
+    const el = document.getElementById(id);
+    el.setAttribute ||= () => {};
+    el.getAttribute ||= () => null;
+  }
+  const pmState = createGameState().state;
+  const sessionFsm = createSessionFsm({ state: pmState, initial: SESSION_STATE.REPLAY_ENDED });
+  forceGameState(pmState, GAME_STATE.VICTORY);
+  const pm = createPauseMenuController({ state: pmState, sessionFsm, doc: document, win: window });
+  assert.equal(pm.togglePause(true), true);
+  assert.equal(document.getElementById('pause-title').textContent, 'REPLAY PAUSED');
+  assert.equal(document.getElementById('btn-pause-restart').textContent, 'RESTART REPLAY');
+  pm.closeModal();
+
+  // 4. Keyboard replay shortcuts (via lazy replayBar.handleKeydown + keyboardMouse routing) & combat/KeyM isolation
+  const kbDoc = makeRichDoc();
+  const kbSeeks = [];
+  const kbState = createGameState().state;
+  forceGameState(kbState, GAME_STATE.CORRIDOR_PLAY);
+  forceSessionState(kbState, SESSION_STATE.REPLAY_PLAY);
+  let kbPhotoCalls = 0;
+  let kbAllSettingsCalls = 0;
+  const kbBar = createReplayBar({
+    state: kbState,
+    audio: { init() {}, setSimSpeed() {}, setPauseDuck() {}, silenceEngine() {}, getBgmState: () => null },
+    controller: {
+      getTimelineState: () => ({
+        tick: 600,
+        totalTicks: 1200,
+        level: 1,
+        startLevel: 1,
+        maxLevel: 1,
+        seeking: false,
+      }),
+      seekToTick: async (t, opts) => kbSeeks.push([t, opts]),
+      seekToSector: async () => {},
+      restart: async () => {},
+    },
+    onPhoto: () => kbPhotoCalls++,
+    onOpenAllSettings: () => kbAllSettingsCalls++,
+    onExit: () => {},
+    doc: kbDoc,
+  });
+  // Direct openPhoto / openAllSettings / toggleSettingsGamepad branch coverage
+  assert.equal(kbBar.openPhoto(), true);
+  assert.equal(kbBar.openAllSettings(), true);
+  assert.equal(kbPhotoCalls, 1);
+  assert.equal(kbAllSettingsCalls, 1);
+  assert.equal(kbBar.toggleSettingsGamepad('main'), true);
+  assert.equal(kbBar.toggleSettingsGamepad('main'), false);
+
+  let mouseAimToggles = 0;
+  let bgmToggles = 0;
+  let fireCount = 0;
+  const canvas = document.createElement('canvas');
+  bindInputHandlers({
+    state: kbState,
+    kin: {},
+    keys: new Set(),
+    renderer: { domElement: canvas },
+    sound: { init() {}, playUiClick() {}, toggleBgm: () => (bgmToggles++, true), toggleMute: () => true },
+    sim: { triggerNovaBomb: () => fireCount++, startMission() {} },
+    photo: { togglePhotoMode() {} },
+    ui: {
+      isReplayBarOpen: () => true,
+      handleReplayKeydown: (e) => kbBar.handleKeydown(e),
+      syncInputModePill: () => mouseAimToggles++,
+      syncAudioPills() {},
+      syncStartScreen() {},
+    },
+  });
+  for (const code of [
+    'Space',
+    'ArrowLeft',
+    'ArrowRight',
+    'Comma',
+    'Period',
+    'BracketLeft',
+    'BracketRight',
+    'Digit3',
+    'Numpad7',
+    'KeyH',
+    'KeyM',
+    'KeyN',
+    'KeyL',
+  ]) {
+    window.dispatchEvent({ type: 'keydown', code, key: code === 'KeyM' ? 'm' : code, preventDefault() {} });
+  }
+  const seeksBeforeGuards = kbSeeks.length;
+  const pausedBeforeGuards = kbState.userPaused;
+  const cleanBeforeGuards = kbBar.isCleanHud();
+  // Repeat / focus / modifier / open-popover safety guards (Pass 1 review fix)
+  window.dispatchEvent({ type: 'keydown', code: 'Space', repeat: true, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyH', repeat: true, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'Digit3', repeat: true, preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowLeft', ctrlKey: true, preventDefault() {} });
+  window.dispatchEvent({
+    type: 'keydown',
+    code: 'ArrowLeft',
+    target: { tagName: 'INPUT' },
+    preventDefault() {},
+  });
+  window.dispatchEvent({
+    type: 'keydown',
+    code: 'Space',
+    target: { tagName: 'BUTTON' },
+    preventDefault() {},
+  });
+  kbBar.openSettings('main');
+  window.dispatchEvent({ type: 'keydown', code: 'Space', preventDefault() {} });
+  kbBar.closeSettings();
+  canvas.dispatchEvent({ type: 'mousedown', button: 0, preventDefault() {} });
+  assert.equal(kbSeeks.length, seeksBeforeGuards);
+  assert.equal(kbState.userPaused, pausedBeforeGuards);
+  assert.equal(kbBar.isCleanHud(), cleanBeforeGuards);
+  assert.deepEqual(
+    kbSeeks.map(([t]) => t),
+    [300, 600, 599, 600, 360, 840]
+  );
+  assert.equal(kbSeeks[2][1]?.keepPaused, true);
+  assert.equal(kbSeeks[3][1]?.keepPaused, true);
+  assert.equal(kbBar.isCleanHud(), true);
+  assert.equal(mouseAimToggles, 0);
+  assert.equal(bgmToggles, 1);
+  assert.equal(fireCount, 0);
+  assert.equal(kbState.fireHeld, false);
+  kbBar.dispose();
+  assert.equal(kbBar.openPhoto(), false);
+  assert.equal(kbBar.openAllSettings(), false);
+  assert.equal(kbBar.handleKeydown({ code: 'Space' }), false);
+
+  // 5. wirePauseAndBg onRestartSector calls replayBar.restart() and NEVER sim.retrySector() during replay
+  const { wirePauseAndBg } = await import('../src/app/uiWiring.js');
+  let retryCalls = 0;
+  let replayRestarts = 0;
+  let capturedCfg = null;
+  const origWin = globalThis.window;
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    document: { addEventListener() {}, removeEventListener() {} },
+  };
+  try {
+    wirePauseAndBg(
+      {
+        state: kbState,
+        keys: new Set(),
+        sim: { retrySector: () => retryCalls++, startMission: () => retryCalls++ },
+        sessionFsm,
+        audio: {},
+        replayCloud: { flushPendingSync() {}, scheduleRunUpload: async () => {} },
+        clearInputs() {},
+        refs: {
+          replayBar: { restart: () => replayRestarts++ },
+          replay: { isActive: () => false },
+          loop: { flushResumeClock() {} },
+        },
+      },
+      { exitReplay() {} },
+      { toggleFullscreen() {} },
+      { isActive: () => false, setActive() {} },
+      {
+        createPauseMenuController: (cfg) => {
+          capturedCfg = cfg;
+          return {};
+        },
+      }
+    );
+    capturedCfg.onRestartSector();
+    assert.equal(replayRestarts, 1);
+    assert.equal(retryCalls, 0);
+  } finally {
+    globalThis.window = origWin;
+  }
+
+  // 6. Real createReplaySeekOps honors { keepPaused: true } from REPLAY_ENDED and on superseded unpaused seek
+  const { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } =
+    await import('../src/app/replaySeek.js');
+  const seekState = createGameState().state;
+  const seekFsm = createSessionFsm({ state: seekState, initial: SESSION_STATE.REPLAY_ENDED });
+  let curTick = 10;
+  let endedFlag = true;
+  const seeker = createChunkedSeeker({ state: seekState, sim: {}, sessionFsm: seekFsm });
+  const seekOps = createReplaySeekOps({
+    state: seekState,
+    sim: {},
+    checkpoints: createCheckpointStore(),
+    seeker,
+    notReadyReason: 'not_ready',
+    isReady: () => true,
+    isEnded: () => endedFlag,
+    getCurrentTick: () => curTick,
+    getMaxTicks: () => 10,
+    getStartLevel: () => 1,
+    stepOneTick: () => ((curTick += 1), true),
+    onReactivate: () => {
+      endedFlag = false;
+    },
+    resetToZero: () => {
+      curTick = 0;
+    },
+    restoreEntry: () => {},
+  });
+  const resEnded = await seekOps.seekToTick(9, { keepPaused: true, yieldFrame: async () => {} });
+  assert.equal(resEnded.ok, true);
+  assert.equal(curTick, 9);
+  assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PAUSED);
+  assert.equal(seekState.userPaused, true);
+
+  // Superseded unpaused seek interrupted by keepPaused: true step must finish in REPLAY_PAUSED
+  seekFsm.dispatch(SESSION_EVENT.PLAY);
+  assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PLAY);
+  let releaseYield = null;
+  const p1 = seekOps.seekToTick(8, {
+    maxTicksPerChunk: 1,
+    yieldFrame: () => new Promise((r) => (releaseYield = r)),
+  });
+  await flushMicrotasks();
+  const p2 = seekOps.seekToTick(4, { keepPaused: true, yieldFrame: async () => {} });
+  releaseYield?.();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.canceled, true);
+  assert.equal(r2.ok, true);
+  assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PAUSED);
+  assert.equal(seekState.userPaused, true);
+
+  // 7. GLM review hardening: openPhoto notices in REPLAY_ENDED / REPLAY_SEEKING / STAGE_INTRO, setPaused no-op in SEEKING, seekToSector keepPaused
+  const gDoc = makeRichDoc();
+  const gState = createGameState().state;
+  let gPhotoCalls = 0;
+  let gDuckCalls = 0;
+  let gSeeking = false;
+  let gEnded = true;
+  forceSessionState(gState, SESSION_STATE.REPLAY_ENDED);
+  forceGameState(gState, GAME_STATE.VICTORY);
+  const gBar = createReplayBar({
+    state: gState,
+    audio: {
+      init() {},
+      setSimSpeed() {},
+      setPauseDuck: () => gDuckCalls++,
+      silenceEngine() {},
+      getBgmState: () => null,
+    },
+    controller: {
+      getTimelineState: () => ({
+        tick: 100,
+        totalTicks: 100,
+        level: 1,
+        startLevel: 1,
+        maxLevel: 1,
+        seeking: gSeeking,
+        ended: gEnded,
+      }),
+      seekToTick: async () => {},
+      seekToSector: async () => {},
+      restart: async () => {},
+    },
+    onPhoto: () => gPhotoCalls++,
+    onExit: () => {},
+    doc: gDoc,
+  });
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO UNAVAILABLE AT END');
+  assert.equal(gDoc.getElementById('replay-btn-photo').getAttribute('aria-disabled'), 'true');
+  gSeeking = true;
+  gEnded = false;
+  forceSessionState(gState, SESSION_STATE.REPLAY_SEEKING);
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO UNAVAILABLE WHILE SEEKING');
+  gBar.setPaused(true);
+  assert.equal(gDuckCalls, 0);
+  gSeeking = false;
+  forceSessionState(gState, SESSION_STATE.REPLAY_PLAY);
+  forceGameState(gState, GAME_STATE.STAGE_INTRO);
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO AVAILABLE IN COMBAT');
+  assert.equal(gPhotoCalls, 0);
+  gBar.dispose();
+
+  // seekToSector with keepPaused: true from REPLAY_ENDED finishes in REPLAY_PAUSED
+  forceSessionState(seekState, SESSION_STATE.REPLAY_ENDED);
+  endedFlag = true;
+  curTick = 10;
+  seekState.level = 1;
+  const resSec = await seekOps.seekToSector(2, { keepPaused: true, yieldFrame: async () => {} });
+  assert.equal(resSec.ok, true);
+  assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PAUSED);
 });

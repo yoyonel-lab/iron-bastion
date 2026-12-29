@@ -392,7 +392,11 @@ export function createUiShell({
     toggleReplayPlayPause: () => Boolean(boundReplayBar?.togglePlayPause?.()),
     jumpReplaySector: (delta) => Boolean(boundReplayBar?.jumpSector?.(delta)),
     scrubReplayGamepad: (dir) => (setGamepadNav(true), Boolean(boundReplayBar?.scrubStep?.(dir))),
-    toggleReplaySettings: (view = 'speed') => (
+    seekReplaySeconds: (sec) => Boolean(boundReplayBar?.seekSeconds?.(sec)),
+    stepReplayFrame: (delta) => Boolean(boundReplayBar?.stepFrame?.(delta)),
+    toggleReplayCleanHud: (force) => Boolean(boundReplayBar?.toggleCleanHud?.(force)),
+    handleReplayKeydown: (e) => Boolean(boundReplayBar?.handleKeydown?.(e)),
+    toggleReplaySettings: (view = 'main') => (
       setGamepadNav(true),
       Boolean(boundReplayBar?.toggleSettingsGamepad?.(view))
     ),

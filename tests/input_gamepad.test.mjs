@@ -451,15 +451,12 @@ test('disconnect, multi-pad fallback, and missing pad release all gamepad state 
   assert.equal(t.ctl.poll(), false);
 });
 
-test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adapter) without weapon leak', () => {
+test('Replay deck & settings popover are 100% gamepad driven (DS4 & Xbox) without weapon leak', () => {
   const bus = createCommandBus();
   const log = [];
   let replayOpen = true;
   let settingsOpen = false;
-  bus.handle(CMD.REPLAY_EXIT, () => {
-    log.push('exit');
-    replayOpen = false;
-  });
+  bus.handle(CMD.PAUSE_TOGGLE, (v) => log.push(`pause:${v}`));
   bus.handle(CMD.PHOTO_TOGGLE, () => log.push('photo'));
 
   const ui = {
@@ -467,19 +464,24 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
     isReplaySettingsOpen: () => settingsOpen,
     toggleReplayPlayPause: () => (log.push('play_pause'), true),
     jumpReplaySector: (d) => (log.push(`sector:${d}`), true),
+    seekReplaySeconds: (s) => (log.push(`seek:${s}`), true),
+    stepReplayFrame: (d) => (log.push(`frame:${d}`), true),
+    toggleReplayCleanHud: () => (log.push('clean_hud'), true),
     toggleReplaySettings: (v) => {
       settingsOpen = !settingsOpen;
       log.push(`settings:${v}:${settingsOpen}`);
       return settingsOpen;
     },
     navigateReplayGamepad: (dx, dy) => (log.push(`nav:${dx},${dy}`), true),
-    activateReplayGamepad: () => (log.push('act'), true),
+    activateReplayGamepad: () => {
+      log.push('act');
+      return true;
+    },
     backReplayGamepad: () => {
       log.push('back');
       settingsOpen = false;
       return true;
     },
-    exitReplay: () => (log.push('exit_fb'), true),
   };
 
   // Native DS4 / DualSense path
@@ -491,7 +493,7 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   t.connect();
   assert.equal(t.ctl.getFamily(), 'playstation');
 
-  // START & B toggle play/pause; LB/RB jump sectors; D-pad/stick auto-repeats scrub/nav; A activates without firing
+  // START opens Pause/Settings modal; B toggles play/pause; LB/RB jump sectors; LT/RT seek ±5s (playing) / ±1f (paused)
   t.press(PAD.START, true);
   t.ctl.poll(0.016);
   t.press(PAD.START, false);
@@ -504,6 +506,15 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   t.press(PAD.RB, true);
   t.ctl.poll(0.016);
   t.press(PAD.RB, false);
+  t.press(PAD.LT, true, 0.9);
+  t.ctl.poll(0.016);
+  t.press(PAD.LT, false, 0);
+  t.ctl.poll(0.016);
+  t.state.userPaused = true;
+  t.press(PAD.RT, true, 0.9);
+  t.ctl.poll(0.016);
+  t.press(PAD.RT, false, 0);
+  t.state.userPaused = false;
   t.press(PAD.A, true);
   t.ctl.poll(0.016);
   t.press(PAD.A, false);
@@ -517,7 +528,7 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   t.pad().axes[0] = 0;
   t.ctl.poll(0.016);
 
-  // Y opens settings popover -> D-pad/A navigate inside -> B unwinds -> Y closes
+  // Y opens settings popover ('main') -> D-pad/A navigate inside -> B unwinds
   t.press(PAD.Y, true);
   t.ctl.poll(0.016);
   t.press(PAD.Y, false);
@@ -531,7 +542,10 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   t.press(PAD.B, false);
   t.ctl.poll(0.016);
 
-  // TOUCHPAD still opens Photo Mode while replay is active; PAUSED_PHOTO takes precedence over replay deck
+  // X (Xbox) and TOUCHPAD (DS4) both open Photo Mode while replay is active; PAUSED_PHOTO takes precedence over replay deck
+  t.press(PAD.X, true);
+  t.ctl.poll(0.016);
+  t.press(PAD.X, false);
   t.press(PAD.TOUCHPAD, true);
   t.ctl.poll(0.016);
   t.press(PAD.TOUCHPAD, false);
@@ -542,41 +556,52 @@ test('Replay deck & settings popover are 100% gamepad driven (DS4 & generic adap
   t.press(PAD.RIGHT, false);
   forceGameState(t.state, GAME_STATE.CORRIDOR_PLAY);
 
-  // SELECT exits replay cleanly
+  // SELECT toggles Clean HUD / Cinema
   t.press(PAD.SELECT, true);
   t.ctl.poll(0.016);
-  assert.equal(replayOpen, false);
   assert.deepEqual(log, [
-    'play_pause',
+    'pause:true',
     'play_pause',
     'sector:-1',
     'sector:1',
+    'seek:-5',
+    'frame:1',
     'act',
     'nav:1,0',
     'nav:1,0',
-    'settings:speed:true',
+    'settings:main:true',
     'nav:1,0',
     'act',
     'back',
     'photo',
-    'exit',
+    'photo',
+    'clean_hud',
   ]);
 
-  // Generic USB adapter fallback without commandBus
+  // Xbox / generic fallback: A falls back to play/pause when activateReplayGamepad() returns false; START falls back to ui.togglePause
   const fbLog = [];
   const fb = setup({
     padId: 'USB Gamepad (Vendor: 0079 Product: 0006)',
     ui: {
       isReplayBarOpen: () => true,
       isReplaySettingsOpen: () => false,
-      exitReplay: () => (fbLog.push('exit_fb'), true),
+      activateReplayGamepad: () => false,
+      toggleReplayPlayPause: () => (fbLog.push('play_fb'), true),
+      togglePause: (v) => fbLog.push(`pause_fb:${v}`),
+      toggleReplayCleanHud: () => (fbLog.push('clean_fb'), true),
     },
   });
   fb.connect();
   assert.equal(fb.ctl.getFamily(), 'xbox');
+  fb.press(PAD.A, true);
+  fb.ctl.poll(0.016);
+  fb.press(PAD.A, false);
+  fb.press(PAD.START, true);
+  fb.ctl.poll(0.016);
+  fb.press(PAD.START, false);
   fb.press(PAD.SELECT, true);
   fb.ctl.poll(0.016);
-  assert.deepEqual(fbLog, ['exit_fb']);
+  assert.deepEqual(fbLog, ['play_fb', 'pause_fb:true', 'clean_fb']);
 });
 
 test('My Replays modal intercepts gamepad navigation (stick/D-pad, A activate, B/START close) without Title leak', () => {

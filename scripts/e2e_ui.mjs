@@ -472,6 +472,8 @@ async function testReplaysAndReplayBar(ctx) {
     { timeoutMs: 30000, label: 'replay playback bar mounted' }
   );
   await waitFrames(ctx.call, 4);
+  const playerBadge = await ctx.evalJS(`document.getElementById('replay-audio-badge')?.textContent?.trim() || ''`);
+  assert(playerBadge.includes('S1') && !playerBadge.includes('BGM '), `Unexpected player badge: '${playerBadge}'`);
 
   // Play/Pause toggle
   await clickSelector(ctx.evalJS, '#replay-btn-pause');
@@ -509,8 +511,97 @@ async function testReplaysAndReplayBar(ctx) {
     `document.getElementById('replay-opacity-readout')?.textContent?.trim() || ''`
   );
   assert(opacityReadout.includes('45%'), `Expected opacity readout 45%, got '${opacityReadout}'`);
-  await clickSelector(ctx.evalJS, '#replay-btn-settings');
+
+  // Lot 1 (#300): Graphics quality preset switching (all 5 presets) inside Replay popover
+  await clickSelector(ctx.evalJS, '#replay-opacity-back');
+  await waitFrames(ctx.call, 1);
+  await clickSelector(ctx.evalJS, '#replay-menu-quality');
+  await waitFrames(ctx.call, 1);
+  const qualityPresets = ['ULTRA', 'BALANCED', 'PERFORMANCE', 'MOBILE', 'HIGH'];
+  for (const preset of qualityPresets) {
+    await clickSelector(ctx.evalJS, `#replay-settings-quality .replay-pill[data-preset="${preset}"]`);
+    await waitFrames(ctx.call, 2);
+    const activePreset = await ctx.evalJS(`window.__IRON_BASTION__?.settings?.preset || ''`);
+    assert(activePreset === preset, `Expected replay quality preset '${preset}', got '${activePreset}'`);
+  }
+
+  // Lot 1 (#300): All Settings opens Pause Modal with RESTART REPLAY (does NOT kill replay)
+  await clickSelector(ctx.evalJS, '#replay-quality-all-settings');
+  await waitUntil(ctx.evalJS, `document.getElementById('pause-screen')?.classList.contains('active')`, {
+    label: 'all settings pause modal open from replay',
+  });
+  const pauseLabels = await ctx.evalJS(`({
+    title: document.getElementById('pause-title')?.textContent?.trim() || '',
+    restart: document.getElementById('btn-pause-restart')?.textContent?.trim() || '',
+    abort: document.getElementById('btn-pause-abort')?.textContent?.trim() || '',
+  })`);
+  assert(pauseLabels.title === 'REPLAY PAUSED', `Expected REPLAY PAUSED, got '${pauseLabels.title}'`);
+  assert(pauseLabels.restart === 'RESTART REPLAY', `Expected RESTART REPLAY, got '${pauseLabels.restart}'`);
+  assert(pauseLabels.abort === 'EXIT REPLAY', `Expected EXIT REPLAY, got '${pauseLabels.abort}'`);
+  await clickSelector(ctx.evalJS, '#btn-pause-restart');
+  await waitUntil(ctx.evalJS, `!document.getElementById('pause-screen')?.classList.contains('active')`, {
+    label: 'restart replay closes pause modal',
+  });
+  await waitFrames(ctx.call, 4);
+  const stillReplay = await ctx.evalJS(
+    `Boolean(document.getElementById('replay-playback-bar') && typeof window.__IRON_BASTION__?.replayRecorder?.isRecording === 'function' && !window.__IRON_BASTION__.replayRecorder.isRecording())`
+  );
+  assert(stillReplay, 'RESTART REPLAY killed replay session or started live recording');
+
+  // Lot 1 (#300): Clean HUD toggle via button + keyboard H, Photo Mode button, keyboard shortcuts & M isolation
+  await clickSelector(ctx.evalJS, '#replay-btn-cinema');
   await waitFrames(ctx.call, 2);
+  assert(await ctx.evalJS(`document.body.classList.contains('replay-clean-hud')`), 'Clean HUD button failed');
+  await dispatchKey(ctx.call, 'h', 'KeyH', 72);
+  await waitFrames(ctx.call, 2);
+  assert(
+    !(await ctx.evalJS(`document.body.classList.contains('replay-clean-hud')`)),
+    'KeyH did not clear Clean HUD'
+  );
+
+  const mouseAimBefore = await ctx.evalJS(`Boolean(window.__IRON_BASTION__?.state?.mouseAim)`);
+  await dispatchKey(ctx.call, 'm', 'KeyM', 77);
+  await waitFrames(ctx.call, 1);
+  const mouseAimAfter = await ctx.evalJS(`Boolean(window.__IRON_BASTION__?.state?.mouseAim)`);
+  assert(mouseAimBefore === mouseAimAfter, 'KeyM leaked mouseAim toggle during replay');
+
+  await dispatchKey(ctx.call, ' ', 'Space', 32);
+  await waitFrames(ctx.call, 2);
+  assert(await ctx.evalJS(`Boolean(window.__IRON_BASTION__?.state?.userPaused)`), 'Space did not pause replay');
+  const tickBeforeArrow = Number(await ctx.evalJS(`document.getElementById('replay-scrubber')?.value || 0`));
+  await dispatchKey(ctx.call, 'ArrowRight', 'ArrowRight', 39);
+  await waitUntil(
+    ctx.evalJS,
+    `Number(document.getElementById('replay-scrubber')?.value || 0) >= ${tickBeforeArrow + 250} && !document.getElementById('replay-time-label')?.textContent?.includes('SEEK')`,
+    {
+      timeoutMs: 10000,
+      label: 'ArrowRight +5s advances replay into CORRIDOR_PLAY',
+    }
+  );
+  const tickAfterArrow = Number(await ctx.evalJS(`document.getElementById('replay-scrubber')?.value || 0`));
+  await dispatchKey(ctx.call, '.', 'Period', 190);
+  await waitFrames(ctx.call, 4);
+  const tickAfterStepFwd = Number(await ctx.evalJS(`document.getElementById('replay-scrubber')?.value || 0`));
+  assert(tickAfterStepFwd === tickAfterArrow + 1, `Period +1f failed: ${tickAfterArrow} -> ${tickAfterStepFwd}`);
+  await dispatchKey(ctx.call, ',', 'Comma', 188);
+  await waitFrames(ctx.call, 4);
+  const tickAfterStepBack = Number(await ctx.evalJS(`document.getElementById('replay-scrubber')?.value || 0`));
+  assert(tickAfterStepBack === tickAfterArrow, `Comma -1f failed: ${tickAfterStepFwd} -> ${tickAfterStepBack}`);
+  await dispatchKey(ctx.call, ']', 'BracketRight', 221);
+  await waitFrames(ctx.call, 1);
+  const steppedSpeed = await ctx.evalJS(`document.getElementById('replay-btn-speed')?.textContent?.trim() || ''`);
+  assert(steppedSpeed !== '1x', `BracketRight did not change replay speed (got '${steppedSpeed}')`);
+  await dispatchKey(ctx.call, '[', 'BracketLeft', 219);
+  await waitFrames(ctx.call, 1);
+
+  await clickSelector(ctx.evalJS, '#replay-btn-photo');
+  await waitUntil(ctx.evalJS, `document.body.classList.contains('photo-mode')`, {
+    label: 'photo mode from replay deck button',
+  });
+  await dispatchKey(ctx.call, 'Escape', 'Escape', 27);
+  await waitUntil(ctx.evalJS, `!document.body.classList.contains('photo-mode')`, {
+    label: 'exit photo mode back to replay',
+  });
 
   await checkLayoutInvariants(ctx, '#replay-playback-bar', '08_replay_bar');
   await captureAndRecord(ctx, '08_replay_bar.png');
@@ -521,7 +612,7 @@ async function testReplaysAndReplayBar(ctx) {
     timeoutMs: 15000,
     label: 'exit replay back to start screen',
   });
-  ctx.report.checks.replays = { modalStatus, scrubRes, speedText, opacityReadout };
+  ctx.report.checks.replays = { modalStatus, scrubRes, speedText, opacityReadout, pauseLabels, playerBadge };
 }
 
 async function testInGamePause(ctx) {
@@ -589,6 +680,23 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${port}`;
   let session = null;
   let recorder = null;
+  let cleanupPromise = null;
+  const withTimeout = (p, ms = 3000) =>
+    Promise.race([
+      Promise.resolve(p).catch(() => {}),
+      new Promise((r) => AbortSignal.timeout(ms).addEventListener('abort', r, { once: true })),
+    ]);
+  const cleanup = () =>
+    (cleanupPromise ||= (async () => {
+      if (recorder) await withTimeout(recorder.detach());
+      if (session) await withTimeout(session.close());
+      server.kill();
+    })());
+  const onSignal = (sig) => {
+    cleanup().finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
   const report = {
     ok: false,
@@ -644,9 +752,9 @@ async function main() {
     console.error('[e2e:ui] FAILED:', err);
     process.exitCode = 1;
   } finally {
-    if (recorder) await recorder.detach().catch(() => {});
-    if (session) await session.close();
-    server.kill();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await cleanup();
   }
 }
 

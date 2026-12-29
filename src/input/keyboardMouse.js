@@ -138,6 +138,18 @@ function handleModalEscape(ui, commandBus) {
   return false;
 }
 
+function handleReplayEndedEscape(ui, commandBus) {
+  if (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause) {
+    dispatchOr(commandBus, CMD.PAUSE_TOGGLE, true, () => ui.togglePause(true));
+    return true;
+  }
+  if (commandBus?.hasHandler?.(CMD.SETTINGS_TOGGLE) || ui?.toggleSettings) {
+    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, true, () => ui.toggleSettings(true));
+    return true;
+  }
+  return false;
+}
+
 function handleEscapeKey(state, photo, ui, commandBus) {
   if (handleModalEscape(ui, commandBus)) return true;
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
@@ -145,10 +157,11 @@ function handleEscapeKey(state, photo, ui, commandBus) {
     return true;
   }
   const sessionCur = state.session?.current;
-  if (sessionCur === SESSION_STATE.REPLAY_ENDED || sessionCur === SESSION_STATE.REPLAY_SEEKING) {
+  if (sessionCur === SESSION_STATE.REPLAY_SEEKING) {
     dispatchOr(commandBus, CMD.REPLAY_EXIT, undefined, () => ui?.exitReplay?.());
     return true;
   }
+  if (sessionCur === SESSION_STATE.REPLAY_ENDED) return handleReplayEndedEscape(ui, commandBus);
   const cur = state.fsm.current;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if ((state.endScreenGuardTimer || 0) <= 0)
@@ -196,6 +209,7 @@ function handlePhotoKey(e, state, photo, sound, commandBus) {
 
 function handleToggleShortcut(e, state, sound, ui, commandBus) {
   if (e.code === 'KeyM' || e.key?.toLowerCase?.() === 'm') {
+    if (ui?.isReplayBarOpen?.()) return false;
     dispatchOr(commandBus, CMD.INPUT_TOGGLE_MOUSE_AIM, undefined, () => {
       state.mouseAim = !state.mouseAim;
       ui?.syncInputModePill?.(state.mouseAim);
@@ -475,6 +489,10 @@ export function bindInputHandlers({
     )
       return;
     if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
+    if (ui?.isReplayBarOpen?.() && state.fsm.current !== GAME_STATE.PAUSED_PHOTO) {
+      ui.handleReplayKeydown?.(e);
+      return;
+    }
     if (handleMenuKey(e, state, sim, ui, commandBus)) return;
     if (handlePhotoKey(e, state, photo, sound, commandBus)) return;
     handleCombatKey(e, ctx, !e.repeat && !wasDown);
@@ -514,7 +532,8 @@ export function bindInputHandlers({
       caps.simFrozen ||
       state.attractMode ||
       state.userPaused ||
-      ui?.isPauseOpen?.()
+      ui?.isPauseOpen?.() ||
+      ui?.isReplayBarOpen?.()
     )
       return;
     sound.init();

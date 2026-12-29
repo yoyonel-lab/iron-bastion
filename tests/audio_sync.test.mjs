@@ -423,6 +423,7 @@ test('Suite 3: Replay playback bar UI controls Pause, 0.5x/1x/2x/4x, Audio unloc
   let flushCalls = 0;
   let restartCalls = 0;
   const barDoc = makeBarDom();
+  barDoc.body.classList = { contains: (c) => c === 'debug-unlocked' };
 
   // Test badge formatting across all states
   assert.equal(formatReplayAudioBadge(null, false), 'BGM --');

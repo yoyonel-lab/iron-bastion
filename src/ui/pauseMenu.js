@@ -120,7 +120,10 @@ export function createPauseMenuController(
     elBtnRestart.classList.toggle('is-hidden', !isPauseMode);
     elBtnAbort.classList.toggle('is-hidden', !isPauseMode);
     if (!isPauseMode) setAbortConfirm(false);
-    else elBtnAbort.textContent = getAbortLabel(abortConfirm);
+    else {
+      elBtnRestart.textContent = isReplay ? 'RESTART REPLAY' : 'RESTART SECTOR';
+      elBtnAbort.textContent = getAbortLabel(abortConfirm);
+    }
   }
 
   function selectTab(tabId) {
@@ -148,6 +151,7 @@ export function createPauseMenuController(
     if (state.session && !getSessionCaps(state.session.current).canOpenPause) return false;
     const cur = state.fsm.current;
     if (state.attractMode || cur === GAME_STATE.TITLE || cur === GAME_STATE.PAUSED_PHOTO) return false;
+    if (state.session?.current === SESSION_STATE.REPLAY_ENDED) return true;
     const caps = getStateCaps(cur);
     return Boolean(caps.started && !caps.ended);
   }
