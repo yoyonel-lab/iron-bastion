@@ -24,6 +24,7 @@ import {
   syncAllBiomeShaderUniforms,
   syncBiomeSunDirection,
 } from './biomeUniformSync.js';
+import { beginWarmupSpan, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 /** Re-exported ocean surface mesh builder and LOD detail sync helper. */
 export { buildOceanSurfaceGeometry, syncOceanMeshDetail };
@@ -160,22 +161,27 @@ export function createLazyBiomeFeature(
       if (inst) return inst.update(...args);
       if (shouldLoad && !loading && !disposed && retries <= maxRetries && now() >= nextRetryAt) {
         loading = true;
+        const endLoad = beginWarmupSpan('lazyBiome', label, { label });
         Promise.resolve()
           .then(loadFn)
           .then((created) => {
             loading = false;
             if (disposed) {
+              endLoad({ ok: false });
               created?.dispose?.();
               return;
             }
             inst = created;
             if (lastArgs) inst.update(...lastArgs);
+            setWarmupReadiness(`lazy_${label}`, true);
+            endLoad({ ok: true });
             onLoaded?.();
           })
           .catch((err) => {
             loading = false;
             retries += 1;
             nextRetryAt = now() + (retries === 1 ? 2000 : 6000);
+            endLoad({ ok: false });
             console.warn('[env] Lazy biome feature load failed:', label, retries, err?.message || err);
           });
       }
@@ -244,6 +250,7 @@ function bakePmremEnvironment(
   prevEnvRT = null,
   customSpec = null
 ) {
+  const endBake = beginWarmupSpan('pmrem', 'bake', { biomeId, compact: useCompactPmrem });
   const prevCloudMode = SHARED_CLOUD_UNIFORMS.uCloudMode.value;
   const prevBiomeMix = skyUniforms.uBiomeMix.value;
   const prevJungleMix = skyUniforms.uJungleMix.value;
@@ -288,6 +295,7 @@ function bakePmremEnvironment(
     scene.environment = envRT.texture;
     scene.environmentIntensity = settings.ibl;
     prevEnvRT?.dispose?.();
+    setWarmupReadiness('pmremBiome', biomeId);
     return envRT;
   } finally {
     for (const r of [envDomeGeo, envSeaGeo, envSeaMat, pmremGen]) r.dispose();
@@ -296,6 +304,7 @@ function bakePmremEnvironment(
     skyUniforms.uJungleMix.value = prevJungleMix;
     skyUniforms.uSunDiscScale.value = prevSunDisc;
     syncAllBiomeShaderUniforms(skyUniforms, b0, b1, b2, prevBiomeMix, prevJungleMix, customSpec);
+    endBake();
   }
 }
 

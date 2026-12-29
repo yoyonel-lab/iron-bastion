@@ -11,6 +11,7 @@ import { clamp } from '../core/math.js';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { estimateTextureBytes } from './vramEstimate.js';
 import { attachCpuReleaseOnUpload, createFallbackWhiteR8Texture, extractRedR8FromTexture } from './aoTextures.js';
+import { beginWarmupSpan } from '../core/warmupTelemetry.js';
 
 const WATER_SHADOW_MAX_RETRIES = 3;
 const WATER_SHADOW_BASE_RETRY_MS = 500;
@@ -118,8 +119,12 @@ export function buildWaterSoftShadowFragPars({
 
 function finalizeWaterShadowR8Texture(rawTex, key) {
   if (!rawTex) return null;
-  const r8 =
-    rawTex.format === THREE.RedFormat ? rawTex : extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
+  let r8 = rawTex;
+  if (rawTex.format !== THREE.RedFormat) {
+    const endSpan = beginWarmupSpan('waterSoftShadow', 'extractRedR8', { key });
+    r8 = extractRedR8FromTexture(rawTex, { mipmaps: true, mipLevels: 4 });
+    endSpan({ ok: Boolean(r8) });
+  }
   if (r8 && r8 !== rawTex) rawTex.dispose?.();
   if (!r8) return null;
   const hasMips = Array.isArray(r8.mipmaps) && r8.mipmaps.length >= 2;
@@ -308,10 +313,12 @@ export function createWaterSoftShadowManager({
     if (primary?.key === key || secondary?.key === key || inFlight.has(key)) return;
     const url = urls?.[key] || getWaterShadowAssetUrl(sector, phase, baseUrl);
     const reqGen = generation;
+    const endLoad = beginWarmupSpan('waterSoftShadow', 'load', { key });
     const clearInFlight = () => {
       if (inFlight.get(key)?.gen === reqGen) inFlight.delete(key);
     };
     const fail = (reason) => {
+      endLoad({ ok: false });
       clearInFlight();
       recordFailure(key, sector, phase, reason);
       return false;
@@ -321,6 +328,7 @@ export function createWaterSoftShadowManager({
         if (!raw) return fail('null');
         clearInFlight();
         if (reqGen !== generation || !isEnabled || activeSector !== sector || phase !== desiredPhase) {
+          endLoad({ ok: false });
           disposeTex(raw);
           stats.cancelled++;
           return false;
@@ -332,6 +340,7 @@ export function createWaterSoftShadowManager({
         }
         failState.delete(key);
         commitLoadedTexture(sector, phase, key, r8);
+        endLoad({ ok: true });
         return true;
       })
       .catch((err) => fail(String(err?.message || err)));

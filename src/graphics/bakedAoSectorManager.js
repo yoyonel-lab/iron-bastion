@@ -2,6 +2,7 @@
 import { FALLBACK_BAKED_AO_R8, bindBakedAoAtlasToMaterials, setBakedAoMaterialsWeight } from './aoTextures.js';
 import { getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { loadBakedAoRawTexture, finalizeBakedAoAtlasR8 } from './bakedAoHydration.js';
+import { beginWarmupSpan, isWarmupTelemetryEnabled, recordWarmupEvent } from '../core/warmupTelemetry.js';
 
 /** Default progressive anti-pop-in blend duration (`ms`) when a baked AO atlas becomes resident. */
 export const DEFAULT_BAKED_AO_BLEND_MS = 220;
@@ -146,10 +147,12 @@ export function createBakedAoSectorManager({
   }
 
   function commitRaw(entry, raw, { instant = false } = {}) {
+    const endCommit = beginWarmupSpan('bakedAo', 'commitRaw', { id: entry.id, sector: entry.sector });
     const atlas = finalizeBakedAoAtlasR8(raw, `${entry.id}_ao`, { mipmaps: entry.mipmaps });
     if (!atlas) {
       raw?.dispose?.();
       recordFailure(entry, 'r8_extract_null');
+      endCommit({ ok: false });
       return false;
     }
     const targets = resolveAtlasTargets(entry.spec);
@@ -170,6 +173,7 @@ export function createBakedAoSectorManager({
     failedIds.delete(entry.id);
     stats.loads++;
     onLoad?.(atlas, entry.id, entry.sector);
+    endCommit({ ok: true });
     return true;
   }
 
@@ -202,8 +206,10 @@ export function createBakedAoSectorManager({
         retryTimers.set(t, resolve);
       });
     };
+    const endFetch = beginWarmupSpan('bakedAo', 'fetch', { id: entry.id, sector: entry.sector });
     return loadBakedAoRawTexture(entry.url, loader, { mipmaps: entry.mipmaps }).then(
       (raw) => {
+        endFetch({ ok: Boolean(raw) });
         if (gen !== generation) {
           raw?.dispose?.();
           stats.cancelled++;
@@ -216,7 +222,10 @@ export function createBakedAoSectorManager({
         stats.queuedUploads++;
         return true;
       },
-      (err) => onFail(err?.message || 'load_error')
+      (err) => {
+        endFetch({ ok: false });
+        return onFail(err?.message || 'load_error');
+      }
     );
   }
 
@@ -261,16 +270,22 @@ export function createBakedAoSectorManager({
   /** Render-only dt (outside physics sim -> 0 ULP IBR2): smoothly ramps `uBakedAoWeight` `0 -> 1`. */
   function stepBlend(dtSec) {
     let remaining = 0;
+    let wasBlending = false;
     const clampedSec = Number.isFinite(dtSec) && dtSec > 0 ? Math.min(dtSec, MAX_BAKED_AO_BLEND_STEP_SEC) : 0;
     const deltaMs = clampedSec * 1000;
     for (const rec of boundAtlases.values()) {
       if (rec.weight >= 1.0) continue;
+      wasBlending = true;
       if (deltaMs > 0) {
         rec.blendElapsedMs = Math.min(blendMs, rec.blendElapsedMs + deltaMs);
         rec.weight = blendMs > 0 ? Math.min(1.0, rec.blendElapsedMs / blendMs) : 1.0;
         setBakedAoMaterialsWeight(rec.targets, rec.weight);
       }
       if (rec.weight < 1.0) remaining++;
+    }
+    if (wasBlending && remaining === 0 && isWarmupTelemetryEnabled()) {
+      const t = performance.now();
+      recordWarmupEvent('bakedAo', 'blendComplete', t, t, { sector: activeSector });
     }
     return remaining;
   }

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { AO_ATLAS_LAYOUT, getSectorAoAtlases } from '../core/aoAtlasLayout.js';
 import { attachCpuReleaseOnUpload, bindBakedAoAtlasToMaterials, extractRedR8FromTexture } from './aoTextures.js';
 import { loadWebpTexture } from './photogrammetryTextures.js';
+import { beginWarmupSpan } from '../core/warmupTelemetry.js';
 
 /**
  * Per-atlas scenery baked AO hydration specs `[id, texProp, matKeys, mipmaps]` derived from `AO_ATLAS_LAYOUT`.
@@ -66,7 +67,9 @@ export async function loadBakedAoRawTexture(url, loader, { mipmaps = true } = {}
  */
 export function finalizeBakedAoAtlasR8(raw, name = 'baked-ao-r8', { mipmaps = true } = {}) {
   if (!raw) return null;
+  const endSpan = beginWarmupSpan('bakedAo', 'extractRedR8', { name });
   const r8 = extractRedR8FromTexture(raw, { mipmaps });
+  endSpan({ ok: Boolean(r8) });
   if (r8 && r8 !== raw) raw.dispose?.();
   const atlas = r8 || raw;
   atlas.name = name;

@@ -38,6 +38,7 @@ import {
   buildSectorReflRecord,
   syncDynamicReflProxies,
 } from './waterReflectionProxies.js';
+import { beginWarmupSpan, recordWarmupEvent, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 const REFL_PASS_BLUR_DRAW_CALLS = 3;
 const REFL_PASS_BLUR_TRIANGLES = 6;
@@ -206,6 +207,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       for (const b of prev.batches) reflectionScene.remove(b.inst);
       for (const ex of prev.extras) reflectionScene.remove(ex.mesh);
     }
+    const endAttach = beginWarmupSpan('waterReflections', 'attachSector', { level });
     const next = sectorRecords.get(level);
     if (next) {
       buildSectorReflRecord(next, proxyMat);
@@ -213,6 +215,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       for (const ex of next.extras) reflectionScene.add(ex.mesh);
     }
     [activeLevelAttached, needsInitialRender] = [level, true];
+    endAttach({ batches: next?.batches?.length || 0, extras: next?.extras?.length || 0 });
+    setWarmupReadiness('waterReflAttachedSector', level);
   }
 
   function syncArwingProxy(arwing, fid) {
@@ -274,6 +278,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const level = state?.level || 1;
     attachSectorToScene(level);
+    const wasInitial = needsInitialRender;
     if (!computePlanarReflectionCamera(camera, reflCamera, waterY, matrixFrameId)) return clearPlanarInactive();
     if (reflSkyMesh) {
       reflSkyMesh.position.set(reflCamera.position.x, waterY, reflCamera.position.z);
@@ -298,7 +303,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       reflCamera.matrixWorldInverse
     );
     SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 1.0;
-    const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    const t1 = typeof performance !== 'undefined' ? performance.now() : 0;
+    const ms = t1 - t0;
     Object.assign(stats, {
       planarActive: true,
       lastDrawCalls: secCounts.drawCalls + dynCounts.drawCalls + REFL_PASS_BLUR_DRAW_CALLS,
@@ -306,6 +312,13 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       lastPassMs: ms,
     });
     needsInitialRender = false;
+    if (wasInitial) {
+      recordWarmupEvent('waterReflections', 'firstPlanarRender', t0, t1, {
+        level: activeLevelAttached,
+        drawCalls: stats.lastDrawCalls,
+      });
+      setWarmupReadiness('waterReflRenderedSector', activeLevelAttached);
+    }
     return true;
   }
 

@@ -8,6 +8,7 @@ import { resolvePrefetchProcTexSize } from './proceduralTextureSpecs.js';
 import * as Mats from './materials.js';
 import { clearParallaxAtlas } from './parallaxState.js';
 import { resolveGiShaderMode } from './giSystem.js';
+import { beginWarmupSpan, recordWarmupEvent, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 const PBR_ANISO_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
 
@@ -136,18 +137,40 @@ function createPhotogrammetryHydrators(textures, materials, rockSize, aniso) {
   let sectorGen = 0;
   let onAssetHydrated = null;
   const hydrated = { 1: false, 2: false, 3: false };
+  const photoState = { activeSector: 1, expectedPacks: 0, loadedPacks: 0, failedPacks: 0, ready: false };
+  const syncPhoto = () =>
+    setWarmupReadiness('photo', { ...photoState, ready: photoState.loadedPacks >= photoState.expectedPacks });
   const hydrateSectorPacks = (sector) => {
     const specs = SECTOR_PHOTO_SPECS[sector];
     if (!specs || hydrated[sector]) return false;
     hydrated[sector] = true;
     const gen = sectorGen;
     const opts = { ...pOpts, isStale: () => sectorGen !== gen };
+    Object.assign(photoState, {
+      activeSector: sector,
+      expectedPacks: specs.length,
+      loadedPacks: 0,
+      failedPacks: 0,
+    });
+    syncPhoto();
+    recordWarmupEvent('photogrammetry', 'sectorHydrateStart', undefined, undefined, {
+      sector,
+      expectedPacks: specs.length,
+    });
     for (const s of specs) {
+      const endPack = beginWarmupSpan('photogrammetry', 'packDone', { sector, prefix: s.prefix });
       Promise.resolve(s.hydrate(textures, materials, opts))
+        .catch(
+          (err) => (console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err), false)
+        )
         .then((ok) => {
-          if (ok && sectorGen === gen) onAssetHydrated?.();
-        })
-        .catch((err) => console.warn('[textures] Sector pack hydration error:', s.prefix, err?.message || err));
+          if (sectorGen === gen) {
+            photoState[ok ? 'loadedPacks' : 'failedPacks']++;
+            syncPhoto();
+            if (ok) onAssetHydrated?.();
+          }
+          endPack({ ok: Boolean(ok) });
+        });
     }
     return true;
   };
@@ -484,7 +507,9 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
   }
 
   async function precompileTargetsSyncBudget(targets, budgetMs, yieldMs, nowFn, maxPerSlice = Infinity) {
+    let slices = 0;
     for (let i = 0; i < targets.length;) {
+      slices++;
       const start = nowFn();
       let count = 0;
       do {
@@ -495,6 +520,7 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
       } while (i < targets.length && count < maxPerSlice && nowFn() - start < budgetMs);
       if (yieldMs > 0 && i < targets.length) await yieldStep(yieldMs);
     }
+    return slices;
   }
 
   async function precompileSceneShadersAsync(spec, opts = {}) {
@@ -510,14 +536,28 @@ export function createShaderPrecompilers(renderer, scene, camera, postfx, envPar
     const add = (o) => o && raw.push(o);
     visitCompileGraph(spec, envParts, add, add);
     const targets = expandLeaves ? expandUniqueMaterialTargets(raw) : raw;
-    const hasPar =
-      typeof renderer.compileAsync === 'function' &&
-      renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile');
-    if (!hasPar) return precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice);
-    for (let i = 0; i < targets.length; i += batchSize) {
-      const slice = targets.slice(i, i + batchSize);
-      await Promise.all(withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene))));
-      if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
+    const programsBefore = renderer.info?.programs?.length ?? 0;
+    const endPre = beginWarmupSpan('wave2', 'precompileAsync', { programsBefore });
+    let slices = 0;
+    try {
+      const hasPar =
+        typeof renderer.compileAsync === 'function' &&
+        renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile');
+      if (!hasPar) {
+        slices = await precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice);
+        return;
+      }
+      for (let i = 0; i < targets.length; i += batchSize) {
+        slices++;
+        const slice = targets.slice(i, i + batchSize);
+        await Promise.all(
+          withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene)))
+        );
+        if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
+      }
+    } finally {
+      const programsAfter = renderer.info?.programs?.length ?? 0;
+      endPre({ programsAfter, deltaPrograms: programsAfter - programsBefore, slices });
     }
   }
 

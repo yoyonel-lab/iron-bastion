@@ -18,6 +18,7 @@ import {
   getGRingMaterials,
   updateGRingAnimations,
 } from './sectorEntitiesRegistry.js';
+import { beginWarmupSpan, setWarmupReadiness } from '../core/warmupTelemetry.js';
 
 /** Re-exported sector entity manifest, AO loaders, geometry helpers, and VFX updaters. */
 export {
@@ -346,6 +347,10 @@ export function scheduleSecondaryPrecompile(b) {
   setTimeout(async () => {
     try {
       const gap = isMobile ? PRECOMPILE_GAP_MOBILE_MS : PRECOMPILE_GAP_DESKTOP_MS;
+      const names =
+        'envS1Tex envS1Ring envS2Tex envS2Ring debrisPool sector2Spawn sector2Reg sector2Pools deferredTex1 deferredTex2 deferredTex3 sector3Spawn sector3Reg sector3Pools'.split(
+          ' '
+        );
       const steps = [
         () => gfx.hydrateDeferredEnv?.(1, 'tex'),
         () => gfx.hydrateDeferredEnv?.(1, 'ring'),
@@ -362,7 +367,12 @@ export function scheduleSecondaryPrecompile(b) {
         () => world.hydrateSector?.(3, { pools: false, register: true }),
         () => world.arenas?.hydrateSectorPools?.(3),
       ];
-      for (const step of steps) if (step()) await yieldGap(gap);
+      for (let i = 0; i < steps.length; i++) {
+        const endStep = beginWarmupSpan('wave2', names[i]);
+        const didWork = Boolean(steps[i]());
+        endStep({ didWork });
+        if (didWork) await yieldGap(gap);
+      }
       if (shouldPurgePrecomputedAoCaches()) {
         clearPrecomputedAoUv2Map();
         clearPrecomputedAoBentMap();
@@ -386,6 +396,7 @@ export function scheduleSecondaryPrecompile(b) {
           yieldMs: gap,
         }
       );
+      setWarmupReadiness('wave2Done', true);
       splash.mark('wave2CompileEndMs');
     } catch {}
   }, PRECOMPILE_START_DELAY_MS);

@@ -56,7 +56,10 @@ class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        raw_cc = os.environ.get("SERVE_CACHE_CONTROL", "")
+        clean_cc = raw_cc.replace("\r", "").replace("\n", "").strip()
+        cache_control = clean_cc or "no-store, no-cache, must-revalidate"
+        self.send_header("Cache-Control", cache_control)
         super().end_headers()
 
     def send_version_json(self, include_body=True):

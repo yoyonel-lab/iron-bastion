@@ -13,6 +13,7 @@ import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { createAltitudeFrame, resolveAltitudeFrame, syncAltitudeFrame } from '../core/altitudeContract.js';
 import { createBossShadowPass } from './bossShadows.js';
 import { createWaterSoftShadowManager } from './waterSoftShadows.js';
+import { recordWarmupEvent } from '../core/warmupTelemetry.js';
 import {
   STATIC_SHADOW_SPEC,
   SHADOW_ELEVATION_RAD,
@@ -266,7 +267,8 @@ export function createStaticShadowSystem(
     bakedAnchorZ = readSlotZ(rec.anchorSlot, alpha);
     bakedAnchorAltZ = readSlotZ(rec.anchorSlotAlt, alpha);
     [bakedPeriodic, bakedLevel] = [periodic, rec.level];
-    const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    const t1 = typeof performance !== 'undefined' ? performance.now() : 0;
+    const ms = t1 - t0;
     Object.assign(stats, {
       bakesTotal: stats.bakesTotal + 1,
       lastBakeMs: ms,
@@ -276,6 +278,13 @@ export function createStaticShadowSystem(
       texelU: fit.texelU,
       texelV: fit.texelV,
       lastBakeMode: periodic ? 'periodic-355m' : 'arena-oneshot',
+    });
+    recordWarmupEvent('staticShadows', 'bake', t0, t1, {
+      level: rec.level,
+      mode: stats.lastBakeMode,
+      drawCalls: dc,
+      triangles: triC,
+      instances: instC,
     });
   }
   function applyLightBasis(nextSun) {
