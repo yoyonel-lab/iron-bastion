@@ -208,7 +208,9 @@ export function createGamepadController({
     audioUnlocked = false,
     inputNotified = false,
     showcaseTapDir = 0,
-    showcaseTapTs = 0;
+    showcaseTapTs = 0,
+    prevReplayLt = 0,
+    prevReplayRt = 0;
   const _showcaseSample = {
     steerX: 0,
     steerY: 0,
@@ -276,6 +278,7 @@ export function createGamepadController({
     }
     state.bankTapTimer = state.bankTapDir = 0;
     repeater.reset();
+    prevReplayLt = prevReplayRt = 0;
     prev.fill(0);
     cur.fill(0);
   }
@@ -417,18 +420,41 @@ export function createGamepadController({
     if (rising(PAD.A)) ui?.activateReplayGamepad?.();
   }
 
-  function handleReplayGamepad(dx, dy, curState) {
-    if (rising(PAD.SELECT)) return dispatchOr(commandBus, CMD.REPLAY_EXIT, undefined, () => ui?.exitReplay?.());
-    if (rising(PAD.START)) return ui?.toggleReplayPlayPause?.();
-    if (rising(PAD.Y)) return ui?.toggleReplaySettings?.('speed');
-    if (ui?.isReplaySettingsOpen?.()) return handleReplayPopoverGamepad(dx, dy);
+  function syncReplayTriggerLevels(pad) {
+    const btns = pad?.buttons || [];
+    const trigDz = getTriggerDz();
+    prevReplayLt = readTriggerValue(btns[PAD.LT], trigDz) >= 0.5 ? 1 : 0;
+    prevReplayRt = readTriggerValue(btns[PAD.RT], trigDz) >= 0.5 ? 1 : 0;
+  }
+
+  function applyReplayTriggerSeek(pad) {
+    const prevLt = prevReplayLt;
+    const prevRt = prevReplayRt;
+    syncReplayTriggerLevels(pad);
+    const ltRise = prevReplayLt === 1 && prevLt === 0;
+    const rtRise = prevReplayRt === 1 && prevRt === 0;
+    if (!ltRise && !rtRise) return;
+    const dir = ltRise ? -1 : 1;
+    if (state.userPaused || state.debugClockPaused) ui?.stepReplayFrame?.(dir);
+    else ui?.seekReplaySeconds?.(dir * 5);
+  }
+
+  function handleReplayGamepad(pad, dx, dy, curState) {
+    if (rising(PAD.START)) return dispatchOr(commandBus, CMD.PAUSE_TOGGLE, true, () => ui?.togglePause?.(true));
+    if (rising(PAD.Y)) return ui?.toggleReplaySettings?.('main');
+    if (ui?.isReplaySettingsOpen?.()) {
+      syncReplayTriggerLevels(pad);
+      return handleReplayPopoverGamepad(dx, dy);
+    }
+    if ((rising(PAD.X) || rising(PAD.TOUCHPAD)) && getStateCaps(curState).canPausePhoto)
+      return dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+    if (rising(PAD.SELECT)) return ui?.toggleReplayCleanHud?.();
     if (rising(PAD.B)) return ui?.toggleReplayPlayPause?.();
     if (rising(PAD.LB)) ui?.jumpReplaySector?.(-1);
     else if (rising(PAD.RB)) ui?.jumpReplaySector?.(1);
-    if (rising(PAD.TOUCHPAD) && getStateCaps(curState).canPausePhoto)
-      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+    applyReplayTriggerSeek(pad);
     if (dx !== 0 || dy !== 0) ui?.navigateReplayGamepad?.(dx, dy);
-    if (rising(PAD.A)) ui?.activateReplayGamepad?.();
+    if (rising(PAD.A) && !ui?.activateReplayGamepad?.()) ui?.toggleReplayPlayPause?.();
   }
 
   function detectShowcaseRollTap() {
@@ -511,10 +537,11 @@ export function createGamepadController({
     resetFlightOutputs();
     const raw = readMenuRawDir(pad);
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
+    if (mode !== 'replay') prevReplayLt = prevReplayRt = 0;
     if (mode === 'controlsShowcase') handleControlsShowcaseGamepad(pad, dir);
     else if (mode === 'replays') handleReplaysModalGamepad(dir.x, dir.y);
     else if (mode === 'pause') handlePauseGamepad(dir.x, dir.y);
-    else if (mode === 'replay') handleReplayGamepad(dir.x, dir.y, curState);
+    else if (mode === 'replay') handleReplayGamepad(pad, dir.x, dir.y, curState);
     else if (mode === 'title') handleTitleGamepad(dir.x, dir.y);
     else handleEndGamepad(dir.x, dir.y, curState);
     if (mode === 'pause' && ui?.orbitShipPreviewGamepad) {
@@ -566,6 +593,7 @@ export function createGamepadController({
       prev.set(cur);
       return true;
     }
+    prevReplayLt = prevReplayRt = 0;
     repeater.reset();
     if (curState === GAME_STATE.PAUSED_PHOTO) {
       handlePhotoGamepad(pad);

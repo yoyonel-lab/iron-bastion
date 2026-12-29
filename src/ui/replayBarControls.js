@@ -61,6 +61,32 @@ const ICON_SPECS = {
     ['polygon', { points: '2.2,6 5.2,6 8.8,3 8.8,13 5.2,10 2.2,10', fill: 'currentColor' }],
     ['path', { ...STROKE, d: 'M10.8 5.8l3.4 4.4M14.2 5.8l-3.4 4.4', 'stroke-width': '1.6' }],
   ],
+  photo: [
+    '📷',
+    [
+      'path',
+      {
+        ...STROKE,
+        d: 'M2.2 5.2h2.4l1.1-1.7h4.6l1.1 1.7h2.4v7.6H2.2z',
+        'stroke-width': '1.4',
+        'stroke-linejoin': 'round',
+      },
+    ],
+    ['circle', { cx: '8', cy: '8.9', r: '2.3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4' }],
+  ],
+  eye: [
+    '👁',
+    [
+      'path',
+      {
+        ...STROKE,
+        d: 'M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z',
+        'stroke-width': '1.4',
+        'stroke-linejoin': 'round',
+      },
+    ],
+    ['circle', { cx: '8', cy: '8', r: '1.9', fill: 'currentColor' }],
+  ],
   settings: [
     '⚙',
     ['circle', { cx: '8', cy: '8', r: '2.3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }],
@@ -215,7 +241,36 @@ export function formatReplayTime(ticks, tickHz = 60) {
 }
 
 /**
- * Formats the BGM audio/sync telemetry line displayed below the replay deck controls.
+ * Formats the player-facing bottom badge shown on the replay deck outside debug mode.
+ * @param {{ level?: number, phase?: number, score?: number, paused?: boolean, ended?: boolean, cleanHud?: boolean, touchMode?: boolean }} [opts]
+ * @returns {string}
+ */
+export function formatReplayPlayerBadge({
+  level = 1,
+  phase = 1,
+  score = 0,
+  paused = false,
+  ended = false,
+  cleanHud = false,
+  touchMode = false,
+} = {}) {
+  const prefix = ended ? 'ENDED · ' : paused ? 'PAUSED · ' : '';
+  const stage = `S${Math.max(1, Number(level) || 1)} ${phase === 2 ? 'BOSS' : 'CORRIDOR'}`;
+  const pts = String(Math.max(0, Math.floor(Number(score) || 0)))
+    .padStart(6, '0')
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const hints = touchMode
+    ? cleanHud
+      ? 'CLEAN HUD · ⚙ Menu'
+      : '📷 Photo · 👁 Clean · ⚙ Quality'
+    : cleanHud
+      ? '[H] HUD · [Space] · [F3]'
+      : '[Space] · [P] Photo · [H] Clean · [F3]';
+  return `${prefix}${stage} · ${pts} · ${hints}`;
+}
+
+/**
+ * Formats the BGM audio/sync telemetry line displayed below the replay deck controls in debug mode.
  * @param {any} bgm BGM state snapshot from audio engine.
  * @param {boolean} paused Whether replay playback is paused.
  * @returns {string}
@@ -337,22 +392,25 @@ export function syncAudioButton(doc, audioBtn, bgm, audio) {
 }
 
 /**
- * Builds the left transport button cluster (Play/Pause, Prev/Next sector, Stop/Exit, Restart, S1..S3).
+ * Builds the primary left transport cluster (Play/Pause, Prev/Stop/Next/Restart, and S1–S3 sector jumps).
  * @param {Document} doc DOM document.
  * @param {object} opts Transport callbacks.
- * @param {any} opts.controller Replay playback controller.
+ * @param {any} [opts.controller=null] Replay playback controller.
  * @param {() => void} opts.onTogglePause Play/Pause click handler.
- * @param {(delta: number) => void} opts.onJumpSector Sector step handler (`-1` or `+1`).
+ * @param {(delta: number) => void} [opts.onJumpSector] Sector step handler (`-1` or `+1`).
  * @param {(() => void)|null} opts.onExit Stop & Exit callback.
- * @param {() => void} opts.onRestart Restart from `00:00` callback.
- * @param {() => void} opts.onSync Deck sync callback.
+ * @param {() => void} [opts.onRestart] Restart from `00:00` callback.
+ * @param {() => void} [opts.onSync] Deck sync callback.
  * @returns {{ group: HTMLDivElement, pauseBtn: HTMLButtonElement, prevSectorBtn: HTMLButtonElement|null, exitBtn: HTMLButtonElement|null, nextSectorBtn: HTMLButtonElement|null, restartBtn: HTMLButtonElement, sectorBtns: HTMLButtonElement[] }}
  */
-export function createTransportGroup(doc, { controller, onTogglePause, onJumpSector, onExit, onRestart, onSync }) {
+export function createTransportGroup(
+  doc,
+  { controller = null, onTogglePause, onJumpSector = () => {}, onExit, onRestart = () => {}, onSync = () => {} }
+) {
   const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;');
   const pauseBtn = makeDeckBtn(
     doc,
-    { id: 'replay-btn-pause', icon: 'pause', title: 'Pause replay', primary: true, size: 15 },
+    { id: 'replay-btn-pause', icon: 'pause', title: 'Pause replay (Space)', primary: true, size: 15 },
     onTogglePause
   );
   const prevSectorBtn = controller
@@ -396,43 +454,73 @@ export function createTransportGroup(doc, { controller, onTogglePause, onJumpSec
 }
 
 /**
- * Builds the right utility cluster (speed pill, settings gear, `.ibr2` export/import, audio toggle).
+ * Builds the primary right hot-utility cluster (speed pill, photo, cinema/clean HUD, audio, settings gear).
  * @param {Document} doc DOM document.
  * @param {object} opts Utility callbacks.
- * @param {any} opts.controller Replay playback controller.
- * @param {() => void} opts.unlockAudio Unlocks suspended WebAudio context.
- * @param {() => void} opts.onAudioClick Audio toggle click handler.
  * @param {() => void} opts.onSpeedPillClick Speed pill click handler.
+ * @param {() => void} [opts.onPhotoClick] Photo Orbit Mode click handler.
+ * @param {() => void} [opts.onCinemaClick] Clean HUD / Cinema toggle click handler.
+ * @param {() => void} opts.onAudioClick Audio toggle click handler.
  * @param {() => void} opts.onSettingsClick Settings gear click handler.
- * @param {(msg: string, ms?: number) => void} opts.showNotice Status banner notifier.
- * @param {() => void} opts.onSync Deck sync callback.
- * @returns {{ group: HTMLDivElement, speedPillBtn: HTMLButtonElement, settingsBtn: HTMLButtonElement, exportBtn: HTMLButtonElement|null, importBtn: HTMLButtonElement|null, audioBtn: HTMLButtonElement }}
+ * @returns {{ group: HTMLDivElement, speedPillBtn: HTMLButtonElement, photoBtn: HTMLButtonElement, cinemaBtn: HTMLButtonElement, audioBtn: HTMLButtonElement, settingsBtn: HTMLButtonElement }}
  */
 export function createRightUtilityGroup(
   doc,
-  { controller, unlockAudio, onAudioClick, onSpeedPillClick, onSettingsClick, showNotice, onSync }
+  { onSpeedPillClick, onPhotoClick = () => {}, onCinemaClick = () => {}, onAudioClick, onSettingsClick }
 ) {
-  const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;margin-left:auto;');
+  const group = mk(doc, 'div', '', 'display:flex;align-items:center;gap:4px;margin-left:auto;flex-wrap:nowrap;');
   const speedPillBtn = makeDeckBtn(
     doc,
     { id: 'replay-btn-speed', label: '1x', title: 'Playback speed settings' },
     onSpeedPillClick
   );
+  const photoBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-photo', icon: 'photo', title: 'Photo Orbit Mode (P)' },
+    onPhotoClick
+  );
+  const cinemaBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-cinema', icon: 'eye', title: 'Clean HUD / Cinema (H)' },
+    onCinemaClick
+  );
+  const audioBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-audio', icon: 'volumeOff', title: 'Unlock audio' },
+    onAudioClick
+  );
   const settingsBtn = makeDeckBtn(
     doc,
-    { id: 'replay-btn-settings', icon: 'settings', title: 'Replay settings (Speed & Opacity)' },
+    { id: 'replay-btn-settings', icon: 'settings', title: 'Replay menu (Speed, Quality, Opacity & .ibr2)' },
     onSettingsClick
   );
   settingsBtn.setAttribute?.('aria-haspopup', 'menu');
   settingsBtn.setAttribute?.('aria-expanded', 'false');
-  group.appendChild(speedPillBtn);
-  group.appendChild(settingsBtn);
+  for (const el of [speedPillBtn, photoBtn, cinemaBtn, audioBtn, settingsBtn]) group.appendChild(el);
+  return { group, speedPillBtn, photoBtn, cinemaBtn, audioBtn, settingsBtn };
+}
 
-  let exportBtn = null,
-    importBtn = null;
-  if (controller) {
-    group.appendChild(makeDivider(doc));
-    exportBtn = makeDeckBtn(doc, { id: 'replay-btn-export', icon: 'save', title: 'Save replay (.ibr2)' }, () => {
+/**
+ * Builds secondary `.ibr2` export/import controls mounted inside the settings popover.
+ * @param {Document} doc DOM document.
+ * @param {object} opts Secondary control callbacks.
+ * @param {any} opts.controller Replay playback controller.
+ * @param {() => void} opts.unlockAudio Unlocks suspended WebAudio context.
+ * @param {(msg: string, ms?: number) => void} opts.showNotice Status banner notifier.
+ * @param {() => void} opts.onSync Deck sync callback.
+ * @returns {{ container: HTMLDivElement|null, fileRow: HTMLDivElement|null, exportBtn: HTMLButtonElement|null, importBtn: HTMLButtonElement|null, getRows: () => HTMLElement[][] }}
+ */
+export function createSecondaryControlsGroup(doc, { controller, unlockAudio, showNotice, onSync }) {
+  if (!controller) return { container: null, fileRow: null, exportBtn: null, importBtn: null, getRows: () => [] };
+  const container = mk(doc, 'div', '', '');
+  container.classList?.add?.('replay-popover-actions');
+
+  const fileRow = mk(doc, 'div', '', '');
+  fileRow.classList?.add?.('replay-popover-row');
+  const exportBtn = makeDeckBtn(
+    doc,
+    { id: 'replay-btn-export', icon: 'save', title: 'Save replay (.ibr2)' },
+    () => {
       Promise.resolve(controller.exportIbr2?.())
         .then((res) => {
           if (res?.bytes) {
@@ -441,31 +529,28 @@ export function createRightUtilityGroup(
           }
         })
         .catch(() => showNotice('Export failed'));
-    });
-    const importInput = mk(doc, 'input', 'replay-file-import', 'display:none;');
-    Object.assign(importInput, { type: 'file', accept: '.ibr2,.bin,.gz' });
-    bindReplayFileInput(importInput, {
-      onBytes: (bytes) => {
-        unlockAudio();
-        Promise.resolve(controller.importIbr2?.(bytes))
-          .then(() => showNotice('Loaded .ibr2 replay'))
-          .catch(() => showNotice('Invalid .ibr2 file'))
-          .finally(onSync);
-      },
-      onError: () => showNotice('Could not read file'),
-    });
-    importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
-      /** @type {HTMLInputElement} */ (importInput).click?.()
-    );
-    for (const c of [exportBtn, importBtn, importInput]) group.appendChild(c);
-  }
-  const audioBtn = makeDeckBtn(
-    doc,
-    { id: 'replay-btn-audio', icon: 'volumeOff', title: 'Unlock audio' },
-    onAudioClick
+    }
   );
-  group.appendChild(audioBtn);
-  return { group, speedPillBtn, settingsBtn, exportBtn, importBtn, audioBtn };
+  const importInput = mk(doc, 'input', 'replay-file-import', 'display:none;');
+  Object.assign(importInput, { type: 'file', accept: '.ibr2,.bin,.gz' });
+  bindReplayFileInput(importInput, {
+    onBytes: (bytes) => {
+      unlockAudio();
+      Promise.resolve(controller.importIbr2?.(bytes))
+        .then(() => showNotice('Loaded .ibr2 replay'))
+        .catch(() => showNotice('Invalid .ibr2 file'))
+        .finally(onSync);
+    },
+    onError: () => showNotice('Could not read file'),
+  });
+  const importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
+    /** @type {HTMLInputElement} */ (importInput).click?.()
+  );
+  for (const c of [exportBtn, importBtn, importInput]) fileRow.appendChild(c);
+  container.appendChild(fileRow);
+
+  const getRows = () => [[exportBtn, importBtn].filter(Boolean)];
+  return { container, fileRow, exportBtn, importBtn, getRows };
 }
 
 /**

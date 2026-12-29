@@ -1,7 +1,7 @@
 // @ts-check
 import { isCoarsePointer } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { SESSION_EVENT } from '../core/sessionFsm.js';
+import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 import {
@@ -357,7 +357,15 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
     const { createReplayBar } = await loadBar();
     const barCfg = { state, audio, settingsStore, onRestart, controller, doc: window.document };
     refs.replayBar = createReplayBar(
-      Object.assign(barCfg, { getLoopRef: () => refs.loop, onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT) })
+      Object.assign(barCfg, {
+        getLoopRef: () => refs.loop,
+        onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT),
+        onPhoto: () => commandBus.dispatch(CMD.PHOTO_TOGGLE),
+        onOpenAllSettings: () => {
+          if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
+          if (!commandBus.dispatch(CMD.PAUSE_TOGGLE, true)) commandBus.dispatch(CMD.SETTINGS_TOGGLE, true);
+        },
+      })
     );
     refs.uiShell?.attachReplayBar?.(refs.replayBar);
     return refs.replayBar;

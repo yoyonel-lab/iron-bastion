@@ -89,7 +89,7 @@ export const SESSION_SPEC = Object.freeze({
   [S.LIVE_PAUSED]: sp({ inputOwner: 'PAUSE', userPaused: true, showPauseModal: true }),
   [S.REPLAY_PLAY]: sp(DECK, INTERACT, { simClock: 'RUN', allowTransitionVeil: true }),
   [S.REPLAY_PAUSED]: sp(DECK, INTERACT, { userPaused: true }),
-  [S.REPLAY_ENDED]: sp(DECK),
+  [S.REPLAY_ENDED]: sp(DECK, { canOpenPause: true }),
   [S.REPLAY_SEEKING]: sp({ isReplay: true, isSeeking: true, showReplayDeck: true }),
   [S.PHOTO_INSPECT]: sp({ inputOwner: 'PHOTO', isPhoto: true }),
 });

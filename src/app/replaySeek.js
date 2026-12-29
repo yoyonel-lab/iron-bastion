@@ -147,8 +147,10 @@ export function createChunkedSeeker(cfg) {
   function beginSeekLock(keepPaused = false) {
     onBeforeSeek?.();
     if (!seeking) {
-      savedUserPaused = Boolean(state.userPaused);
+      savedUserPaused = keepPaused ? true : Boolean(state.userPaused);
       savedDebugPaused = Boolean(state.debugClockPaused);
+    } else if (keepPaused) {
+      savedUserPaused = true;
     }
     seeking = true;
     sessionFsm?.dispatch?.(SESSION_EVENT.BEGIN_SEEK, { keepPaused });
@@ -184,6 +186,7 @@ export function createChunkedSeeker(cfg) {
       maxTicksPerChunk = DEFAULT_MAX_TICKS_PER_CHUNK,
       yieldFrame = null,
       resumeIfEnded = false,
+      keepPaused = false,
     } = o;
     const jobId = ++activeJobId;
     const startMs = performance.now();
@@ -197,7 +200,8 @@ export function createChunkedSeeker(cfg) {
       usedCheckpointLevel: cp,
       ticksSimulated,
     });
-    beginSeekLock(!resumeIfEnded && Boolean(state.userPaused));
+    const holdPaused = Boolean(keepPaused);
+    beginSeekLock(holdPaused || (!resumeIfEnded && Boolean(state.userPaused)));
     try {
       const usedCp = prepareStart?.()?.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
@@ -220,7 +224,7 @@ export function createChunkedSeeker(cfg) {
       sim.savePrevState?.();
       scene?.updateMatrixWorld?.(true);
       const curTick = getCurrentTick();
-      finishSeekLock(true, resumeIfEnded, Boolean(isAtEnd?.(curTick)));
+      finishSeekLock(true, !holdPaused && resumeIfEnded, Boolean(isAtEnd?.(curTick)));
       onAudioResync?.(state.simTime);
       onCutSeeked?.();
       getLoopRef?.()?.flushResumeClock?.();
@@ -272,6 +276,7 @@ export function createReplaySeekOps(cfg) {
     budgetMs: opts.budgetMs,
     maxTicksPerChunk: opts.maxTicksPerChunk,
     yieldFrame: opts.yieldFrame,
+    keepPaused: Boolean(opts.keepPaused),
     ...extra,
   });
 
@@ -282,6 +287,7 @@ export function createReplaySeekOps(cfg) {
     const useCp = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';
     const plan = useCp ? checkpoints.findBestForTick(clamped, getCurrentTick()) : { kind: 'restart', tick: 0 };
     const wasEnded = isEnded();
+    const keepPaused = Boolean(opts.keepPaused);
     onReactivate(clamped, maxTicks);
     const res = await seeker.run(
       baseOpts(opts, {
@@ -293,7 +299,7 @@ export function createReplaySeekOps(cfg) {
           if (plan.kind === 'restart') resetToZero();
           return { usedCheckpointLevel: null };
         },
-        resumeIfEnded: wasEnded && !state.userPaused,
+        resumeIfEnded: !keepPaused && wasEnded && !state.userPaused,
       })
     );
     onAfterTickSeek?.(res, maxTicks);

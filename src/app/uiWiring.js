@@ -193,6 +193,15 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
     ),
     onRestartSector: () => {
       clearInputs(keys, state);
+      if (
+        refs.replayBar ||
+        refs.replay?.isActive?.() ||
+        refs.replayRecorder?.isReplaying?.() ||
+        sessionFsm?.isReplaySession?.()
+      ) {
+        refs.replayBar?.restart?.();
+        return;
+      }
       sim.retrySector ? sim.retrySector() : sim.startMission({ startLevel: state.level || 1 });
       refs.loop.flushResumeClock();
     },
