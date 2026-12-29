@@ -1,4 +1,5 @@
 // @ts-check
+import { getStateCaps } from '../core/gameFsm.js';
 import { SESSION_STATE, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import {
   REPLAY_SPEED_PRESETS,
@@ -97,9 +98,14 @@ export function createReplayBar({
     audio?.init?.();
     if (audio?.sound?.ctx?.state === 'suspended') audio.sound.ctx.resume?.().catch?.(() => {});
   };
-  const isReplayEnded = () => {
-    const tl = controller?.getTimelineState?.();
-    return Boolean(!tl?.seeking && (tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED));
+  const isSeekingNow = (tl = controller?.getTimelineState?.()) =>
+    Boolean(tl?.seeking || state.session?.current === SESSION_STATE.REPLAY_SEEKING);
+  const isReplayEnded = (tl = controller?.getTimelineState?.()) =>
+    Boolean(!isSeekingNow(tl) && (tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED));
+  const canOpenPhotoNow = (tl = controller?.getTimelineState?.()) => {
+    if (isSeekingNow(tl) || tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED) return false;
+    const fsmCur = state.fsm?.current;
+    return !fsmCur || Boolean(getStateCaps(fsmCur).canPausePhoto);
   };
   const applyPauseState = (paused) =>
     typeof controller?.setPaused === 'function'
@@ -107,6 +113,7 @@ export function createReplayBar({
       : syncLegacySessionFlags(state, { userPaused: paused });
 
   const setPaused = (nextPaused) => {
+    if (isSeekingNow()) return;
     unlockAudio();
     const paused = Boolean(nextPaused);
     if (!paused && isReplayEnded()) return restartFromStart({ resetSpeed: false });
@@ -140,7 +147,7 @@ export function createReplayBar({
   const restartFromStart = ({ resetSpeed = true } = {}) => {
     unlockAudio();
     state.debugClockPaused = false;
-    applyPauseState(false);
+    if (typeof controller?.restart !== 'function') applyPauseState(false);
     if (resetSpeed) {
       state.debugSpeedMul = 1;
       audio?.setSimSpeed?.(1);
@@ -274,6 +281,16 @@ export function createReplayBar({
   };
   const openPhoto = () => {
     if (disposed || !onPhoto) return false;
+    const tl = controller?.getTimelineState?.();
+    if (!canOpenPhotoNow(tl)) {
+      const msg = isSeekingNow(tl)
+        ? 'PHOTO UNAVAILABLE WHILE SEEKING'
+        : tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED
+          ? 'PHOTO UNAVAILABLE AT END'
+          : 'PHOTO AVAILABLE IN COMBAT';
+      showNotice(msg, 1800);
+      return false;
+    }
     onPhoto();
     return true;
   };
@@ -486,6 +503,9 @@ export function createReplayBar({
 
     rightUtils.speedPillBtn.textContent = formatReplaySpeedBadge(speed);
     styleBtnActive(rightUtils.speedPillBtn, Math.abs(speed - 1) >= 0.005);
+    const photoAvail = canOpenPhotoNow(timeline);
+    rightUtils.photoBtn.style.opacity = photoAvail ? '1' : '0.45';
+    rightUtils.photoBtn.setAttribute?.('aria-disabled', String(!photoAvail));
     styleBtnActive(rightUtils.cinemaBtn, cleanHud);
     styleBtnActive(rightUtils.settingsBtn, Boolean(settingsMenu?.isOpen()));
     settingsMenu?.sync?.();

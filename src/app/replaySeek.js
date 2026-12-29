@@ -334,7 +334,7 @@ export function createReplaySeekOps(cfg) {
         targetTick: getMaxTicks(),
         stopWhen: () => (state.level || 1) >= lvl,
         prepareStart: () => prepSectorStart(lvl, baseLvl, useCp),
-        resumeIfEnded: wasEnded && !state.userPaused,
+        resumeIfEnded: !opts.keepPaused && wasEnded && !state.userPaused,
       })
     );
   }

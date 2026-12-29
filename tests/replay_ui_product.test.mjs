@@ -835,11 +835,15 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
   );
   assert.equal(
     formatReplayPlayerBadge({ level: 3, phase: 1, score: 0, paused: true, ended: true, cleanHud: false }),
-    'ENDED · S3 CORRIDOR · 000 000 · [Space] · [P] Photo · [H] Clean · [F3]'
+    'ENDED · S3 CORRIDOR · 000 000 · [Space] Replay · [H] Clean · [F3]'
   );
   assert.equal(
     formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, touchMode: true }),
-    'PAUSED · S1 CORRIDOR · 001 750 · 📷 Photo · 👁 Clean · ⚙ Quality'
+    'PAUSED · S1 CORRIDOR · 001 750 · 📷 Photo · 👁 Clean · ⚙ Menu'
+  );
+  assert.equal(
+    formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, ended: true, touchMode: true }),
+    'ENDED · S1 CORRIDOR · 001 750 · ▶ Replay · 👁 Clean · ⚙ Menu'
   );
 
   // 2. Hybrid Graphics Quality pills, All Settings…, Clean HUD, and transport helpers
@@ -1198,4 +1202,67 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
   assert.equal(r2.ok, true);
   assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PAUSED);
   assert.equal(seekState.userPaused, true);
+
+  // 7. GLM review hardening: openPhoto notices in REPLAY_ENDED / REPLAY_SEEKING / STAGE_INTRO, setPaused no-op in SEEKING, seekToSector keepPaused
+  const gDoc = makeRichDoc();
+  const gState = createGameState().state;
+  let gPhotoCalls = 0;
+  let gDuckCalls = 0;
+  let gSeeking = false;
+  let gEnded = true;
+  forceSessionState(gState, SESSION_STATE.REPLAY_ENDED);
+  forceGameState(gState, GAME_STATE.VICTORY);
+  const gBar = createReplayBar({
+    state: gState,
+    audio: {
+      init() {},
+      setSimSpeed() {},
+      setPauseDuck: () => gDuckCalls++,
+      silenceEngine() {},
+      getBgmState: () => null,
+    },
+    controller: {
+      getTimelineState: () => ({
+        tick: 100,
+        totalTicks: 100,
+        level: 1,
+        startLevel: 1,
+        maxLevel: 1,
+        seeking: gSeeking,
+        ended: gEnded,
+      }),
+      seekToTick: async () => {},
+      seekToSector: async () => {},
+      restart: async () => {},
+    },
+    onPhoto: () => gPhotoCalls++,
+    onExit: () => {},
+    doc: gDoc,
+  });
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO UNAVAILABLE AT END');
+  assert.equal(gDoc.getElementById('replay-btn-photo').getAttribute('aria-disabled'), 'true');
+  gSeeking = true;
+  gEnded = false;
+  forceSessionState(gState, SESSION_STATE.REPLAY_SEEKING);
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO UNAVAILABLE WHILE SEEKING');
+  gBar.setPaused(true);
+  assert.equal(gDuckCalls, 0);
+  gSeeking = false;
+  forceSessionState(gState, SESSION_STATE.REPLAY_PLAY);
+  forceGameState(gState, GAME_STATE.STAGE_INTRO);
+  assert.equal(gBar.openPhoto(), false);
+  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO AVAILABLE IN COMBAT');
+  assert.equal(gPhotoCalls, 0);
+  gBar.dispose();
+
+  // seekToSector with keepPaused: true from REPLAY_ENDED finishes in REPLAY_PAUSED
+  forceSessionState(seekState, SESSION_STATE.REPLAY_ENDED);
+  endedFlag = true;
+  curTick = 10;
+  seekState.level = 1;
+  const resSec = await seekOps.seekToSector(2, { keepPaused: true, yieldFrame: async () => {} });
+  assert.equal(resSec.ok, true);
+  assert.equal(seekFsm.getState(), SESSION_STATE.REPLAY_PAUSED);
 });

@@ -544,7 +544,7 @@ async function testReplaysAndReplayBar(ctx) {
   });
   await waitFrames(ctx.call, 4);
   const stillReplay = await ctx.evalJS(
-    `Boolean(document.getElementById('replay-playback-bar') && !window.__IRON_BASTION__?.replayRecorder?.isRecording?.())`
+    `Boolean(document.getElementById('replay-playback-bar') && typeof window.__IRON_BASTION__?.replayRecorder?.isRecording === 'function' && !window.__IRON_BASTION__.replayRecorder.isRecording())`
   );
   assert(stillReplay, 'RESTART REPLAY killed replay session or started live recording');
 
@@ -681,10 +681,15 @@ async function main() {
   let session = null;
   let recorder = null;
   let cleanupPromise = null;
+  const withTimeout = (p, ms = 3000) =>
+    Promise.race([
+      Promise.resolve(p).catch(() => {}),
+      new Promise((r) => AbortSignal.timeout(ms).addEventListener('abort', r, { once: true })),
+    ]);
   const cleanup = () =>
     (cleanupPromise ||= (async () => {
-      if (recorder) await recorder.detach().catch(() => {});
-      if (session) await session.close().catch(() => {});
+      if (recorder) await withTimeout(recorder.detach());
+      if (session) await withTimeout(session.close());
       server.kill();
     })());
   const onSignal = (sig) => {

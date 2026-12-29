@@ -1716,7 +1716,8 @@ body.replay-deck-open #touch-controls .flight-ui:not(#btn-fullscreen),
 :is(body.replay-deck-open #hud-hints, body.game-paused #touch-controls) {
   display: none !important;
 }
-body.replay-clean-hud #hud > :not(#telemetry-badge),
+body.replay-clean-hud #hud > :not(.hud-top-right),
+body.replay-clean-hud #hud > .hud-top-right > :not(#telemetry-badge),
 body.replay-clean-hud #sector-banner {
   opacity: 0 !important;
   visibility: hidden !important;

@@ -262,12 +262,16 @@ export function formatReplayPlayerBadge({
     .padStart(6, '0')
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const hints = touchMode
-    ? cleanHud
-      ? 'CLEAN HUD · ⚙ Menu'
-      : '📷 Photo · 👁 Clean · ⚙ Quality'
-    : cleanHud
-      ? '[H] HUD · [Space] · [F3]'
-      : '[Space] · [P] Photo · [H] Clean · [F3]';
+    ? ended
+      ? '▶ Replay · 👁 Clean · ⚙ Menu'
+      : cleanHud
+        ? 'CLEAN HUD · ⚙ Menu'
+        : '📷 Photo · 👁 Clean · ⚙ Menu'
+    : ended
+      ? '[Space] Replay · [H] Clean · [F3]'
+      : cleanHud
+        ? '[H] HUD · [Space] · [F3]'
+        : '[Space] · [P] Photo · [H] Clean · [F3]';
   return `${prefix}${stage} · ${pts} · ${hints}`;
 }
 
