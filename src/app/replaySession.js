@@ -1,4 +1,5 @@
 // @ts-check
+import { resolveReplayLevelId } from '../core/replayFormat.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 
@@ -35,11 +36,6 @@ function readTimeline(kind, replay, replayRecorder, state) {
     canExportIbr2: false,
   });
 }
-
-const resolveImportLevelId = (validated) =>
-  validated?.meta?.levelSchemaVersion === 2
-    ? (validated.meta.levelId ?? validated.meta.sector_id ?? validated.meta.startLevel ?? validated.startLevel)
-    : validated?.startLevel;
 
 /**
  * Creates a unified replay transport adapter for the bottom `replayBar` UI,
@@ -99,7 +95,7 @@ export function createReplayBarAdapter({
     },
     importIbr2: async (/** @type {any} */ bytes) => {
       const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
-      const lvlId = resolveImportLevelId(validated);
+      const lvlId = resolveReplayLevelId(validated);
       if (lvlId === V2_RAIL_DEMO_LEVEL_ID && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
       exitPhoto();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
@@ -186,7 +182,7 @@ export function createReplaySessionActions(cfg) {
     if (!bytes || !rec) return { ok: false };
     try {
       const validated = rec.decodeReplayBytes ? await rec.decodeReplayBytes(bytes) : bytes;
-      await ensureV2LevelIfNeeded(resolveImportLevelId(validated));
+      await ensureV2LevelIfNeeded(resolveReplayLevelId(validated));
       await prepAudioAndUi(true);
       uiShell?.endScreen?.hide?.();
       const res = await rec.startReplayFromBytes(validated, { fixedVisualStep: false });

@@ -799,8 +799,16 @@ function encodeUtf8Bytes(str) {
   const bytes = [];
   for (let i = 0; i < str.length; i++) {
     let c = str.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
-      c = 0x10000 + (((c & 0x3ff) << 10) | (str.charCodeAt(++i) & 0x3ff));
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        c = 0x10000 + (((c & 0x3ff) << 10) | (next & 0x3ff));
+        i++;
+      } else {
+        c = 0xfffd;
+      }
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      c = 0xfffd;
     }
     pushUtf8CodePoint(bytes, c);
   }
@@ -823,6 +831,7 @@ export function computeLevelContentHash(levelDef) {
     corridor: levelDef.corridor ?? null,
     pacing: levelDef.pacing ?? null,
     waterfall: levelDef.waterfall ?? null,
+    initialEncounter: levelDef.initialEncounter ?? null,
     corridorSpline: levelDef.corridorSpline ?? null,
     segments: levelDef.segments ?? null,
     bossArena: levelDef.bossArena ?? null,

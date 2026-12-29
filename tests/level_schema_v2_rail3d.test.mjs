@@ -2110,7 +2110,16 @@ test('Lot 2 regressions: bugs #1-#9 & cleanups #1-#3', async () => {
   assert.equal(deduped.fKeys?.length, 3, 'Duplicate knots <= 1e-5 must collapse to single knot');
   assert.equal(deduped.duVals?.[1], 12, 'Dedup must keep latest knot value');
 
-  // Bug #9: replayController calls ensureLevelRegistered(4) BEFORE cloud start & URL/cut load
+  // Bug #9 + GLM MAJOR-1: replayController preloads v2 & enforces v2 registration + levelHash parity
+  resetBuiltinLevels();
+  const demoReg = registerLevel(buildV2RailDemoLevel(), validateLevelDefinition);
+  assert.equal(demoReg.ok, true);
+  const demoHash = demoReg.level.levelHash;
+  const hInitEnc = computeLevelContentHash({
+    ...buildV2RailDemoLevel(),
+    initialEncounter: { kind: 'wasp', count: 3 },
+  });
+  assert.notEqual(hInitEnc, demoHash, 'computeLevelContentHash must cover initialEncounter (MINOR-2)');
   const calls = [];
   const fakeV2Decoded = {
     format: 'IBR2',
@@ -2123,7 +2132,7 @@ test('Lot 2 regressions: bugs #1-#9 & cleanups #1-#3', async () => {
     boost: new Uint8Array(1),
     brake: new Uint8Array(1),
     flags: new Uint8Array(1),
-    meta: { levelSchemaVersion: 2, levelId: 4 },
+    meta: { levelSchemaVersion: 2, levelId: 4, levelHash: demoHash },
   };
   const v2Bytes = encodeReplayBinary(fakeV2Decoded);
   const ctrl = createReplayController({
@@ -2156,7 +2165,24 @@ test('Lot 2 regressions: bugs #1-#9 & cleanups #1-#3', async () => {
   assert.deepEqual(calls.slice(0, 2), ['ensure:4', 'sim.startMission:4']);
   calls.length = 0;
   ctrl.loadReplay({ ...fakeV2Decoded, startLevel: 4 });
-  assert.equal(calls[0], 'sim.startMission:4', 'Direct v2 payload with startLevel=4 must not throw');
+  assert.equal(calls[0], 'sim.startMission:4', 'Registered v2 payload with matching levelHash must load cleanly');
+  assert.throws(
+    () =>
+      ctrl.loadReplay({ ...fakeV2Decoded, meta: { levelSchemaVersion: 2, levelId: 4, levelHash: 'deadbeef' } }),
+    /levelHash mismatch/,
+    'Controller transport must reject mismatched v2 levelHash'
+  );
+  assert.throws(
+    () => ctrl.loadReplay({ ...fakeV2Decoded, meta: { levelSchemaVersion: 2, levelId: 7, levelHash: demoHash } }),
+    /Unregistered schemaVersion 2 level/,
+    'Controller transport must reject unregistered v2 levelId'
+  );
+  assert.throws(
+    () => ctrl.loadReplay({ ...fakeV2Decoded, startLevel: undefined, meta: { levelSchemaVersion: 2 } }),
+    /Invalid replay startLevel/,
+    'Controller transport must reject v2 payload with missing levelId (no v1 fallback)'
+  );
+  resetBuiltinLevels();
   const { createReplayBarAdapter } = await import('../src/app/replaySession.js');
   calls.length = 0;
   const barAdapter = createReplayBarAdapter({
