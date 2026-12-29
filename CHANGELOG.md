@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.53.1] - 2026-12-29
+
+### Bug Fixes
+
+- **v2,boot**: lazy-isolate v2 rail runtime from S1-S3 boot and fix 9 PR #273 audit regressions (#304) (`60ab701`)
 ## [0.53.0] - 2026-12-29
 
 ### Features
