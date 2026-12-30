@@ -28,7 +28,7 @@
     "globals": "^17.14.0",
     "jsqr": "^1.4.0",
     "mathjax-full": "^3.2.2",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "prettier": "^3.10.3",
     "qrcode": "^1.5.4",
     "three": "0.187.0",
