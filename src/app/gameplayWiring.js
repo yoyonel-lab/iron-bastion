@@ -154,7 +154,7 @@ export function wrapSimLifecycle(b) {
     resetLive();
     state.takeoverMode = false;
     b.disposeReplayBar();
-    if (!b._launchingGhost) refs.ghostChallenge?.stop?.();
+    if (!b._launchingGhost && refs.ghostChallenge) refs.ghostChallenge.stop();
     if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
     const st = gfx.staticShadows?.getStats?.();
     if (!(lvl === 1 && !opts?.startBoss && st?.activeLevel === 1 && st?.activePhase === 1 && st?.bakesTotal > 0))
@@ -172,7 +172,7 @@ export function wrapSimLifecycle(b) {
     sim.retrySector = (opts = null) => {
       if (opts?.fromReplay) return rawRetry();
       const isTakeover = Boolean(state.takeoverMode);
-      refs.ghostChallenge?.stop?.();
+      if (refs.ghostChallenge) refs.ghostChallenge.stop();
       const wasRep = Boolean(
         refs.replayBar ||
         refs.replay.isActive() ||
@@ -259,7 +259,10 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
             .scheduleRunUpload({ recording: snap })
             .catch((err) => console.warn('Failed to schedule cloud replay upload:', err));
         }
-        const ghostResult = refs.ghostChallenge?.isActive?.() ? refs.ghostChallenge.getSummary(info.score) : null;
+        const ghostResult =
+          refs.ghostChallenge && refs.ghostChallenge.isActive()
+            ? refs.ghostChallenge.getSummary(info.score)
+            : null;
         let progressDelta = null;
         if (!state.takeoverMode && !isReplaySessionActive()) {
           const endLvl = Number(info.level) || state.level || 1;
@@ -277,12 +280,14 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
               info.victory && runStartLevel === 1 && endLvl >= 3 && !info.report?.nextSector
             ),
           });
-          uiShell.startScreen?.recordMissionEnd?.({
-            ...info,
-            records: progressDelta.records,
-            unlocks: progressDelta.unlocks,
-          });
-          uiShell.refreshUnlocks?.(progressDelta.unlocks);
+          if (uiShell.startScreen) {
+            uiShell.startScreen.recordMissionEnd({
+              ...info,
+              records: progressDelta.records,
+              unlocks: progressDelta.unlocks,
+            });
+          }
+          if (uiShell.refreshUnlocks) uiShell.refreshUnlocks(progressDelta.unlocks);
         }
         uiShell.syncReplayButtons?.();
         return { progressDelta, ghostResult };
