@@ -107,7 +107,7 @@ def _load_livery_tables(scene=None):
                     fin = doc.get("finishes")
                     if isinstance(liv, dict) and liv and isinstance(fin, dict) and fin:
                         return liv, fin
-            except (OSError, ValueError, TypeError, AttributeError):
+            except (OSError, ValueError, TypeError, AttributeError, RecursionError):
                 pass
     return _FALLBACK_LIVERIES, _FALLBACK_FINISHES
 
