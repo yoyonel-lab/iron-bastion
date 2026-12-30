@@ -3,7 +3,7 @@ title = "Iron Bastion Gitleaks Security & Privacy Policy"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Skip binary, third-party vendor, cache, numeric telemetry, and duplicate dist scan (dist/ is scanned explicitly by doc:check & deploy)"
 paths = [
   '''^node_modules/''',
@@ -27,6 +27,13 @@ paths = [
   '''^tools/target/''',
   '''^repomix-.*\.md$''',
   '''(?i)\.(?:png|webp|jpe?g|gif|ico|woff2?|ttf|eot|sqlite|db|gz|mp4|webm|mp3|wav|pyc|pyo)$''',
+]
+
+[[allowlists]]
+description = "Ignore Mermaid 13 minified parser expression `this.lexed.tokens,<expr>;` flagged as generic-api-key"
+regexTarget = "match"
+regexes = [
+  '''^this\.lexed\.tokens,[A-Za-z_$][A-Za-z0-9_$.,()=+-]+;$''',
 ]
 
 [[rules]]
