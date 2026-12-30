@@ -224,6 +224,9 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
 
   forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
   photo.togglePhotoMode();
+  assert.equal(ctx.state.simPaused, true);
+  assert.equal(ctx.state.fsm.current, GAME_STATE.PAUSED_PHOTO);
+  photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
   assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_APPROACH);
 });

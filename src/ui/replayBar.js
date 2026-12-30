@@ -103,7 +103,7 @@ export function createReplayBar({
   const isReplayEnded = (tl = controller?.getTimelineState?.()) =>
     Boolean(!isSeekingNow(tl) && (tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED));
   const canOpenPhotoNow = (tl = controller?.getTimelineState?.()) => {
-    if (isSeekingNow(tl) || tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED) return false;
+    if (isSeekingNow(tl)) return false;
     const fsmCur = state.fsm?.current;
     return !fsmCur || Boolean(getStateCaps(fsmCur).canPausePhoto);
   };
@@ -283,11 +283,7 @@ export function createReplayBar({
     if (disposed || !onPhoto) return false;
     const tl = controller?.getTimelineState?.();
     if (!canOpenPhotoNow(tl)) {
-      const msg = isSeekingNow(tl)
-        ? 'PHOTO UNAVAILABLE WHILE SEEKING'
-        : tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED
-          ? 'PHOTO UNAVAILABLE AT END'
-          : 'PHOTO AVAILABLE IN COMBAT';
+      const msg = isSeekingNow(tl) ? 'PHOTO UNAVAILABLE WHILE SEEKING' : 'PHOTO UNAVAILABLE';
       showNotice(msg, 1800);
       return false;
     }

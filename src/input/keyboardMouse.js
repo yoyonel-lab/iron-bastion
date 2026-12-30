@@ -2,7 +2,7 @@
 import { DEFAULT_KEY_BINDINGS, blurActiveControl } from '../core/keyBindings.js';
 import { hasExplicitDebugFlag } from '../core/debugGate.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
-import { SESSION_STATE } from '../core/sessionFsm.js';
+import { REPLAY_SESSION_STATES, SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
@@ -189,19 +189,39 @@ function handleEscapeKey(state, photo, ui, commandBus) {
   return false;
 }
 
+function isReplayPhotoSession(state) {
+  return REPLAY_SESSION_STATES.has(state.session?.returnSession);
+}
+
+const PHOTO_SIMPLE_KEYS = {
+  Tab: [CMD.PHOTO_NEXT_TARGET, (s, p, snd) => photoNextTarget(s, p, snd)],
+  KeyH: [CMD.PHOTO_TOGGLE_CHROME, (s, p) => photoToggleUi(s, p)],
+  KeyR: [CMD.PHOTO_RESET_VIEW, (_s, p, snd) => photoResetView(p, snd)],
+  KeyC: [CMD.PHOTO_CAPTURE, () => {}],
+};
+
+const PHOTO_OPTICS_KEYS = {
+  BracketLeft: [CMD.PHOTO_ADJUST_FOCAL, -2, (p, d) => p?.adjustFocalLength?.(d)],
+  BracketRight: [CMD.PHOTO_ADJUST_FOCAL, 2, (p, d) => p?.adjustFocalLength?.(d)],
+  KeyU: [CMD.PHOTO_ADJUST_ROLL, -5, (p, d) => p?.adjustRoll?.(d)],
+  KeyO: [CMD.PHOTO_ADJUST_ROLL, 5, (p, d) => p?.adjustRoll?.(d)],
+};
+
 function handlePhotoKey(e, state, photo, sound, commandBus) {
-  if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO) return false;
-  if (e.code === 'Tab') {
-    e.preventDefault();
-    dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
+  if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const simple = PHOTO_SIMPLE_KEYS[e.code];
+  if (simple) {
+    if (e.code === 'Tab') e.preventDefault();
+    if (!e.repeat) dispatchOr(commandBus, simple[0], undefined, () => simple[1](state, photo, sound));
     return true;
   }
-  if (e.code === 'KeyH') {
-    dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo));
+  const optic = PHOTO_OPTICS_KEYS[e.code];
+  if (optic) {
+    dispatchOr(commandBus, optic[0], optic[1], () => optic[2](photo, optic[1]));
     return true;
   }
-  if (e.code === 'KeyR') {
-    dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound));
+  if ((e.code === 'Comma' || e.code === 'Period') && isReplayPhotoSession(state)) {
+    if (!e.repeat) dispatchOr(commandBus, CMD.PHOTO_STEP_FRAME, e.code === 'Comma' ? -1 : 1, () => {});
     return true;
   }
   return false;
@@ -298,7 +318,11 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus, bindings) 
     return true;
   }
   const photoCode = bindings.photo || DEFAULT_KEY_BINDINGS.photo;
-  if ((inFlight || state.fsm.current === GAME_STATE.PAUSED_PHOTO) && e.code === photoCode) {
+  const canPhoto =
+    !state.attractMode &&
+    state.session?.current !== SESSION_STATE.REPLAY_SEEKING &&
+    (state.fsm.current === GAME_STATE.PAUSED_PHOTO || getStateCaps(state.fsm.current).canPausePhoto);
+  if (canPhoto && e.code === photoCode) {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
       sound.playUiClick(PHOTO_TOGGLE_CLICK_HZ);
       photo.togglePhotoMode();

@@ -681,9 +681,27 @@ test('replayWiring: attract data, checkpoint, modal, telemetry/cloud, bootstrap 
   assert.ok(bar && barCfg);
   barCfg.getLoopRef();
   barCfg.onExit();
+  barCfg.onPhoto?.();
+  barCfg.onOpenAllSettings?.();
   bar.dispose?.();
+  let mountedCtrl = null;
+  const origMount = lb.mountReplayBar;
+  lb.mountReplayBar = async (_r, ctrl) => {
+    mountedCtrl = ctrl;
+    return origMount?.(_r, ctrl);
+  };
+  lb.refs.photo = {
+    isActive: () => true,
+    exitPhotoMode() {},
+    captureCameraRig: () => ({}),
+    restoreCameraRig() {},
+  };
+  lb.refs.loop = { stepDeterministicFrame() {}, renderCurrentFrame() {}, flushResumeClock() {} };
+  lb.refs.replayRecorder.getStatus = () => ({ tick: 1, totalTicks: 10, startLevel: 1, ended: false });
   await mountReplayBarAdapter(lb, lb.refs.replayRecorder, 'ibr2');
   assert.equal(barMounted, 3);
+  assert.ok(mountedCtrl?.stepPhotoFrame);
+  await mountedCtrl.stepPhotoFrame(1);
 });
 
 test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pause/bg hooks', async () => {
@@ -822,13 +840,30 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.shell.isRevealOpen();
   cap.shell.exitReveal();
 
+  let boundPhotoActions = null;
+  const origBindPhotoActions = shellParts.photoOverlay.bindActions;
+  shellParts.photoOverlay.bindActions = (a) => {
+    boundPhotoActions = a;
+    return origBindPhotoActions?.(a);
+  };
+  let photoActiveFlag = false;
   const gp = wireGameplayAndInputs(
     b,
     { ...shellParts, dbg },
     {
       createOutboxConsumer: (c) => ((cap.ob = c), { flush() {}, flushSilentBgm() {} }),
       createProfilerProvider: (c) => ((cap.prof = c), {}),
-      createPhotoController: (c) => ((cap.photo = c), { exitPhotoMode() {}, stepKeyboardOrbit() {} }),
+      createPhotoController: (c) => (
+        (cap.photo = c),
+        {
+          exitPhotoMode() {},
+          stepKeyboardOrbit() {},
+          isActive: () => photoActiveFlag,
+          getOptics: () => ({ focalMm: 50, rollDeg: 5 }),
+          setFocalLength() {},
+          setRoll() {},
+        }
+      ),
       createTouchControls: (c) => ((cap.touch = c), { isEnabled: () => false, setGamepadOverride() {} }),
       createGamepadController: (c) => (
         (cap.pad = c),
@@ -886,10 +921,28 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.photo.onResumeFlush();
   cap.photo.onBeforePhotoEnter();
   cap.photo.onPhotoEnter();
+  const prevIsRep = b.sessionFsm.isReplaySession;
+  b.sessionFsm.isReplaySession = () => true;
+  refs.replayBarAdapter = {
+    getTimelineState: () => ({ tick: 42, totalTicks: 100 }),
+    stepPhotoFrame: () => ({ ok: true, tick: 43 }),
+  };
+  cap.photo.onPhotoEnter();
+  b.sessionFsm.isReplaySession = prevIsRep;
   cap.photo.onPhotoExit();
   cap.photo.onSubjectChange('Arwing');
   cap.photo.onChromeToggle(true);
+  cap.photo.onOpticsChange({ focalMm: 60, rollDeg: 10 });
   cap.photo.onAfterPhotoExit();
+  boundPhotoActions?.onFocalInput?.(65);
+  boundPhotoActions?.onRollInput?.(12);
+  boundPhotoActions?.onStepPrev?.();
+  boundPhotoActions?.onStepNext?.();
+  boundPhotoActions?.onCapture?.();
+  photoActiveFlag = true;
+  boundPhotoActions?.onCapture?.();
+  photoActiveFlag = false;
+  boundPhotoActions?.onRestoreUi?.();
   cap.touch.onTouchWake();
   cap.pad.onActivityChange({ active: true, family: 'xbox', genericAdapter: true, hasInput: true });
   cap.pad.onActivityChange({ active: false, family: 'xbox', genericAdapter: false, hasInput: false });
@@ -898,6 +951,7 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.rma.getReplayCloud();
   cap.rma.getAppController();
   cap.rma.getLoopRef();
+  cap.rma.clearVeil?.();
   cap.rmaOpts.ensureReplayRecorder();
 
   createHudAndAttachUi(
@@ -988,6 +1042,8 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   assert.equal(typeof uiParts.uiShell.isSecondaryStageActive(), 'boolean');
   cap.rep.getLoopRef();
   cap.rep.onBeforeSeek();
+  b.state.fsm.current = GAME_STATE.PAUSED_PHOTO;
+  cap.rep.onBeforeSeek({ preservePhotoCamera: true });
   cap.rep.onReplayEnded();
   cap.rep.flushOutbox();
   cap.rep.flushSilentBgm();

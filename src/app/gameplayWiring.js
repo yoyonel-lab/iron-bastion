@@ -32,13 +32,18 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
   const disposeReplayBar = () => {
     refs.replayBar?.dispose?.();
     refs.replayBar = null;
+    refs.replayBarAdapter = null;
     refs.uiShell?.attachReplayBar?.(null);
   };
   const sessionFsm = createSessionFsm({
     state,
     initial: SESSION_STATE.TITLE_IDLE,
-    onExit: (from, to) => {
-      if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT)
+    onExit: (from, to, _ev, payload) => {
+      if (
+        from === SESSION_STATE.PHOTO_INSPECT &&
+        to !== SESSION_STATE.PHOTO_INSPECT &&
+        !(to === SESSION_STATE.REPLAY_SEEKING && payload?.preservePhotoCamera)
+      )
         refs.photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
       if (from === SESSION_STATE.LIVE_PAUSED && to !== SESSION_STATE.LIVE_PAUSED)
         refs.pauseMenu?.closeModal?.({ restoreFocus: false });
@@ -269,9 +274,11 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
   const actCfg = {
     state,
     sessionFsm,
+    sim,
     audio,
     uiShell,
     photo,
+    clearVeil: () => clearVeil(sectorBanner),
     mountReplayBar: b.mountReplayBar,
     disposeReplayBar: b.disposeReplayBar,
   };
@@ -293,6 +300,18 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       clearTransientInputs: clearInputs,
       onCancelStagingHold: () => refs.stageReadiness?.cancelHold?.(),
       onVisualChange: () => refs.loop?.requestPausedRender?.(),
+      onPhotoCapture: () => {
+        if (!photo?.isActive?.()) return false;
+        const tl = refs.replayBarAdapter?.getTimelineState?.();
+        const tick = tl?.tick ?? Math.round((state.simTime || 0) * 60);
+        return photoOverlay?.capturePng?.({
+          renderFrame: () => refs.loop?.renderCurrentFrame?.(),
+          canvas: gfx.renderer?.domElement,
+          level: state.level || 1,
+          tick,
+        });
+      },
+      onPhotoStepFrame: (delta) => refs.replayBarAdapter?.stepPhotoFrame?.(delta),
     })
   );
   return { profilerProvider, replayMenuActions };

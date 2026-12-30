@@ -285,14 +285,22 @@ export function resolveFlightHints({
  * @param {boolean} [opts.isGamepad=false] Whether gamepad input is active.
  * @param {string} [opts.gamepadFamily='xbox'] Active gamepad glyph family.
  * @param {boolean} [opts.isAzerty=false] Whether AZERTY layout is active.
+ * @param {boolean} [opts.isReplay=false] Whether Photo Mode was opened from a replay session.
  * @returns {string}
  */
-export function formatPhotoBannerHint({ isGamepad = false, gamepadFamily = 'xbox', isAzerty = false } = {}) {
+export function formatPhotoBannerHint({
+  isGamepad = false,
+  gamepadFamily = 'xbox',
+  isAzerty = false,
+  isReplay = false,
+} = {}) {
   if (isGamepad) {
     const g = getGamepadGlyphs(gamepadFamily);
-    return `[L/R STICK] ORBIT · [${g.lt}/${g.rt}] ZOOM · [${g.alt}] TARGET · [${g.lock}] RESET · [${g.select}] HIDE UI · [${g.cancel}/${g.start}] RESUME`;
+    const step = isReplay ? ` · [${g.lb}/${g.rb}] ±1f` : '';
+    return `[L/R STICK] ORBIT · [${g.lt}/${g.rt}] ZOOM${step} · [${g.alt}] TARGET · [${g.lock}] RESET · [${g.confirm}] PNG · [${g.select}] HIDE UI · [${g.cancel}/${g.start}] EXIT`;
   }
-  return `[LMB/${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [SHIFT+LMB/MMB] PAN · [WHEEL/+/-] ZOOM · [TAB] TARGET · [R] RESET · [H] HIDE UI · [P/ESC] RESUME`;
+  const step = isReplay ? ' · [,/.] ±1f' : '';
+  return `[LMB/${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [SHIFT+LMB/MMB] PAN · [WHEEL] ZOOM · [[ / ]] FOV · [U/O] ROLL${step} · [TAB] TARGET · [R] RESET · [C] PNG · [H] HIDE UI · [P/ESC] EXIT`;
 }
 
 /**

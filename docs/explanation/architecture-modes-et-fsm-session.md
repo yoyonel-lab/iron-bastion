@@ -102,12 +102,12 @@ flowchart TD
 
 ## 3. Architecture Prouvable Implémentée (`AppSessionFSM` + Model-Checking)
 
-Au lieu d'empiler des patchs sur les `6 240` (périmètre 8 axes) / `199 680` (périmètre 12 axes) états implicites, la couche modes est désormais gouvernée par construction via [`src/core/sessionFsm.js`](../../src/core/sessionFsm.js) (**9 états de session / 12 configurations étendues atteignables** sur 108 théoriques, prouvées fermées par BFS) et l'adaptateur unifié [`src/app/replaySession.js`](../../src/app/replaySession.js) :
+Au lieu d'empiler des patchs sur les `6 240` (périmètre 8 axes) / `199 680` (périmètre 12 axes) états implicites, la couche modes est désormais gouvernée par construction via [`src/core/sessionFsm.js`](../../src/core/sessionFsm.js) (**9 états de session / 13 configurations étendues atteignables** sur 108 théoriques, incluant `PHOTO_INSPECT | REPLAY_ENDED`, prouvées fermées par BFS) et l'adaptateur unifié [`src/app/replaySession.js`](../../src/app/replaySession.js) :
 
 ### 3.1 Séparation stricte en 2 FSM orthogonales (SSOT)
 
 1. **`MissionFSM` (`src/core/gameFsm.js`)** — *domaine simulation pur* :
-   - Gouverne le cycle de mission (`TITLE`, `STAGE_INTRO`, `CORRIDOR_PLAY`, `BOSS_*`, `STAGE_WARP`, `DYING_*`, `GAME_OVER`, `VICTORY`), avec `PAUSED_PHOTO` strictement synchronisé comme projection miroir lors de l'entrée/sortie de `PHOTO_INSPECT` pour préserver 100 % de compatibilité des sondes E2E et benchmarks (`window.__IRON_BASTION__`).
+   - Gouverne le cycle de mission (`TITLE`, `STAGE_INTRO`, `CORRIDOR_PLAY`, `BOSS_*`, `STAGE_WARP`, `DYING_*`, `GAME_OVER`, `VICTORY`), avec `PAUSED_PHOTO` débloqué depuis **tous les 11 états gameplay** (hors `TITLE`) en préservant `returnState`, `returnStateTime` (`0 ULP` IBR2 sur transitions minutées) et `shipDestroyed` (`DYING_DETONATE` / `GAME_OVER`), sans polluer ni déborder le ledger de progression (`transitionContract.js` ignore `PAUSE_PHOTO`/`RESUME_PHOTO`).
 2. **`AppSessionFSM` (`src/core/sessionFsm.js`)** — *module pur `src/core/`, zéro DOM, zéro Three.js* :
    - **9 états mutuellement exclusifs** régissant l'intégralité de l'application :
      - `TITLE_IDLE`
@@ -116,9 +116,9 @@ Au lieu d'empiler des patchs sur les `6 240` (périmètre 8 axes) / `199 680` (p
      - `LIVE_PAUSED`
      - `REPLAY_PLAY` *(moteur unifié JSON / IBR2)*
      - `REPLAY_PAUSED`
-     - `REPLAY_ENDED` *(état explicite de fin de bande — `PLAY` transite atomiquement vers `REPLAY_PLAY` depuis tick `0`)*
-     - `REPLAY_SEEKING` *(verrouille Pause, Photo et inputs combat par table)*
-     - `PHOTO_INSPECT` *(stocke `returnSession ∈ {LIVE_PLAY, REPLAY_PLAY, REPLAY_PAUSED}` ; interdit depuis `TITLE_*` et `REPLAY_SEEKING`)*
+     - `REPLAY_ENDED` *(état explicite de fin de bande — `PLAY` transite atomiquement vers `REPLAY_PLAY` depuis tick `0` ; autorise `ENTER_PHOTO` et `PAUSE`)*
+     - `REPLAY_SEEKING` *(verrouille Pause, `SETTINGS_TOGGLE`, Photo et inputs combat par table ; transmet `preservePhotoCamera` lors du step `-1f` en Mode Photo afin que `sessionFsm.onExit` conserve l'overlay Photo actif sans clignotement)*
+     - `PHOTO_INSPECT` *(stocke `returnSession ∈ {LIVE_PLAY, REPLAY_PLAY, REPLAY_PAUSED, REPLAY_ENDED}` ; interdit depuis `TITLE_*` et `REPLAY_SEEKING`)*
 
 ```mermaid
 stateDiagram-v2
@@ -150,6 +150,7 @@ stateDiagram-v2
     REPLAY_SEEKING --> REPLAY_ENDED : "SEEK_DONE (at end)"
     REPLAY_PLAY --> PHOTO_INSPECT : "ENTER_PHOTO"
     REPLAY_PAUSED --> PHOTO_INSPECT : "ENTER_PHOTO"
+    REPLAY_ENDED --> PHOTO_INSPECT : "ENTER_PHOTO"
     REPLAY_PLAY --> TITLE_IDLE : "EXIT_REPLAY"
     REPLAY_PAUSED --> TITLE_IDLE : "EXIT_REPLAY"
     REPLAY_ENDED --> TITLE_IDLE : "EXIT_REPLAY"
@@ -158,6 +159,7 @@ stateDiagram-v2
     PHOTO_INSPECT --> LIVE_PLAY : "EXIT_PHOTO (ret=LIVE)"
     PHOTO_INSPECT --> REPLAY_PLAY : "EXIT_PHOTO (ret=REPLAY_PLAY)"
     PHOTO_INSPECT --> REPLAY_PAUSED : "EXIT_PHOTO (ret=REPLAY_PAUSED)"
+    PHOTO_INSPECT --> REPLAY_ENDED : "EXIT_PHOTO (ret=REPLAY_ENDED)"
     PHOTO_INSPECT --> TITLE_IDLE : "ABORT_TO_TITLE / EXIT_REPLAY"
 ```
 

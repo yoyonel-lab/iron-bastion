@@ -835,7 +835,7 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
   );
   assert.equal(
     formatReplayPlayerBadge({ level: 3, phase: 1, score: 0, paused: true, ended: true, cleanHud: false }),
-    'ENDED · S3 CORRIDOR · 000 000 · [Space] Replay · [H] Clean · [F3]'
+    'ENDED · S3 CORRIDOR · 000 000 · [Space] Replay · [P] Photo · [H] Clean · [F3]'
   );
   assert.equal(
     formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, touchMode: true }),
@@ -843,7 +843,7 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
   );
   assert.equal(
     formatReplayPlayerBadge({ level: 1, phase: 1, score: 1750, paused: true, ended: true, touchMode: true }),
-    'ENDED · S1 CORRIDOR · 001 750 · ▶ Replay · 👁 Clean · ⚙ Menu'
+    'ENDED · S1 CORRIDOR · 001 750 · ▶ Replay · 📷 Photo · 👁 Clean · ⚙ Menu'
   );
 
   // 2. Hybrid Graphics Quality pills, All Settings…, Clean HUD, and transport helpers
@@ -1239,9 +1239,8 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
     onExit: () => {},
     doc: gDoc,
   });
-  assert.equal(gBar.openPhoto(), false);
-  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO UNAVAILABLE AT END');
-  assert.equal(gDoc.getElementById('replay-btn-photo').getAttribute('aria-disabled'), 'true');
+  assert.equal(gBar.openPhoto(), true);
+  assert.notEqual(gDoc.getElementById('replay-btn-photo').getAttribute('aria-disabled'), 'true');
   gSeeking = true;
   gEnded = false;
   forceSessionState(gState, SESSION_STATE.REPLAY_SEEKING);
@@ -1252,9 +1251,8 @@ test('Lot 1 (#300): quality presets, All Settings…, Clean HUD, player badge, t
   gSeeking = false;
   forceSessionState(gState, SESSION_STATE.REPLAY_PLAY);
   forceGameState(gState, GAME_STATE.STAGE_INTRO);
-  assert.equal(gBar.openPhoto(), false);
-  assert.equal(gDoc.getElementById('replay-audio-badge').textContent, 'PHOTO AVAILABLE IN COMBAT');
-  assert.equal(gPhotoCalls, 0);
+  assert.equal(gBar.openPhoto(), true);
+  assert.equal(gPhotoCalls, 2);
   gBar.dispose();
 
   // seekToSector with keepPaused: true from REPLAY_ENDED finishes in REPLAY_PAUSED

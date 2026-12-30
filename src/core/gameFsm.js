@@ -100,7 +100,7 @@ const BASE = {
   canRoll: false,
   canBomb: false,
   canLock: false,
-  canPausePhoto: false,
+  canPausePhoto: true,
   canSkipTransition: false, // Reserved for unit tests/probes via sim.skipTransition(); never bound to player inputs (ADR-0018 Policy 1A).
   canRetrySector: false,
   invulnerable: true,
@@ -156,6 +156,7 @@ export const STATE_SPEC = Object.freeze({
     hudVisible: false,
     worldTick: 'IDLE',
     canSteer: false,
+    canPausePhoto: false,
     freezePhaseInvuln: true,
   }),
   [S.STAGE_INTRO]: sp(TRANS('missionIntro', FSM_DURATIONS[S.STAGE_INTRO]), { freezePhaseInvuln: true }),
@@ -201,6 +202,7 @@ export const TRANSITIONS = Object.freeze({
   [S.STAGE_INTRO]: tr([
     [E.INTRO_COMPLETE, S.CORRIDOR_PLAY],
     [E.SKIP_TRANSITION, S.CORRIDOR_PLAY],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.CORRIDOR_PLAY]: tr([
     [E.PHASE1_COMPLETE, S.BOSS_APPROACH],
@@ -210,10 +212,12 @@ export const TRANSITIONS = Object.freeze({
   [S.BOSS_APPROACH]: tr([
     [E.APPROACH_COMPLETE, S.BOSS_REVEAL],
     [E.SKIP_TRANSITION, S.BOSS_REVEAL],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.BOSS_REVEAL]: tr([
     [E.BOSS_ARMED, S.BOSS_COMBAT],
     [E.SKIP_TRANSITION, S.BOSS_COMBAT],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.BOSS_COMBAT]: tr([
     [E.BOSS_CORE_DESTROYED, S.BOSS_DEFEATED],
@@ -224,21 +228,25 @@ export const TRANSITIONS = Object.freeze({
     [E.BOSS_SUNK_NEXT_STAGE, S.STAGE_WARP],
     [E.BOSS_SUNK_FINAL, S.VICTORY],
     [E.SKIP_TRANSITION, (_f, p) => (p?.hasNextStage ? S.STAGE_WARP : S.VICTORY)],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.STAGE_WARP]: tr([
     [E.WARP_COMPLETE, S.CORRIDOR_PLAY],
     [E.SKIP_TRANSITION, S.CORRIDOR_PLAY],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.DYING_DIVE]: tr([
     [E.DEATH_IMPACT, S.DYING_DETONATE],
     [E.SKIP_TRANSITION, S.DYING_DETONATE],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
   [S.DYING_DETONATE]: tr([
     [E.DEATH_COMPLETE, S.GAME_OVER],
     [E.SKIP_TRANSITION, S.GAME_OVER],
+    [E.PAUSE_PHOTO, S.PAUSED_PHOTO],
   ]),
-  [S.GAME_OVER]: tr(),
-  [S.VICTORY]: tr(),
+  [S.GAME_OVER]: tr([[E.PAUSE_PHOTO, S.PAUSED_PHOTO]]),
+  [S.VICTORY]: tr([[E.PAUSE_PHOTO, S.PAUSED_PHOTO]]),
   [S.PAUSED_PHOTO]: tr([[E.RESUME_PHOTO, (fsm) => fsm.returnState || S.CORRIDOR_PLAY]]),
 });
 
@@ -267,6 +275,7 @@ export function createFsmState(initial = S.TITLE) {
     current: initial,
     prev: null,
     returnState: null,
+    returnStateTime: 0,
     activePhase: getStateCaps(initial).phase ?? 1,
     stateTime: 0,
     transitionCount: 0,
@@ -287,11 +296,13 @@ export function syncStateFromFsm(state) {
   const fsm = state.fsm;
   const c = getStateCaps(fsm.current);
   if (c.phase !== null) fsm.activePhase = c.phase;
+  const shipVisible =
+    fsm.current === S.PAUSED_PHOTO && fsm.returnState ? getStateCaps(fsm.returnState).shipVisible : c.shipVisible;
   Object.assign(state, {
     started: c.started,
     ended: c.ended,
     dying: c.dying,
-    shipDestroyed: !c.shipVisible,
+    shipDestroyed: !shipVisible,
     canRetrySector: c.canRetrySector,
     phase: fsm.activePhase,
     simPaused: c.simFrozen,
@@ -322,6 +333,7 @@ export function forceGameState(state, nextState, { activePhase = null, returnSta
   state.fsm.prev = state.fsm.current;
   state.fsm.current = safeNext;
   state.fsm.stateTime = 0;
+  state.fsm.returnStateTime = 0;
   if (activePhase === 1 || activePhase === 2) state.fsm.activePhase = activePhase;
   if (returnState !== null) {
     state.fsm.returnState = Object.hasOwn(STATE_SPEC, returnState) ? returnState : null;
@@ -364,13 +376,20 @@ export function createGameFsm({ state, onExit = null, onEnter = null }) {
         });
       resetTransitionLedger(fsm.ledger, { runMode, startLevel: fromLevel });
     }
-    if (to === S.PAUSED_PHOTO && from !== S.PAUSED_PHOTO) fsm.returnState = from;
-    else if (from === S.PAUSED_PHOTO && to !== S.PAUSED_PHOTO) fsm.returnState = null;
+    let nextStateTime = 0;
+    if (to === S.PAUSED_PHOTO && from !== S.PAUSED_PHOTO) {
+      fsm.returnState = from;
+      fsm.returnStateTime = fsm.stateTime;
+    } else if (from === S.PAUSED_PHOTO && to !== S.PAUSED_PHOTO) {
+      nextStateTime = event === E.RESUME_PHOTO ? fsm.returnStateTime || 0 : 0;
+      fsm.returnState = null;
+      fsm.returnStateTime = 0;
+    }
     onExit?.(from, to, event, payload);
     const toLevel = state.level || fromLevel;
     fsm.prev = from;
     fsm.current = to;
-    fsm.stateTime = 0;
+    fsm.stateTime = nextStateTime;
     Object.assign(fsm.history[fsm.historyHead], { from, to, event, simTime: state.simTime || 0 });
     fsm.historyHead = (fsm.historyHead + 1) % HISTORY_CAP;
     fsm.transitionCount++;

@@ -130,7 +130,10 @@ test('FSM enforces death dive -> detonate -> game over -> retry and rejects ille
   assert.equal(state.ended, true);
   assert.equal(state.shipDestroyed, false);
   assert.equal(state.cinematicCam, 'DEATH_CAM');
-  assert.equal(fsm.dispatch(GAME_EVENT.PAUSE_PHOTO), false);
+  assert.equal(fsm.dispatch(GAME_EVENT.PAUSE_PHOTO), true);
+  assert.equal(fsm.getState(), GAME_STATE.PAUSED_PHOTO);
+  assert.equal(fsm.dispatch(GAME_EVENT.RESUME_PHOTO), true);
+  assert.equal(fsm.getState(), GAME_STATE.DYING_DIVE);
 
   assert.equal(fsm.dispatch(GAME_EVENT.DEATH_IMPACT), true);
   assert.equal(fsm.getState(), GAME_STATE.DYING_DETONATE);
@@ -154,13 +157,43 @@ test('FSM enforces death dive -> detonate -> game over -> retry and rejects ille
   assert.equal(state.phase, 1);
 });
 
-test('PAUSED_PHOTO preserves returnState and activePhase, freezes step(), and history ring buffer wraps cleanly', () => {
+test('PAUSED_PHOTO preserves returnState, returnStateTime, activePhase, shipDestroyed, freezes step(), and skips ledger overflow', () => {
   const { state } = createGameState();
   const fsm = createGameFsm({ state });
 
-  // Pause blocked during STAGE_INTRO
+  // Universal Photo Mode matrix: all 11 gameplay states allow PAUSE_PHOTO; TITLE & PAUSED_PHOTO reject it
+  assert.equal(fsm.canDispatch(GAME_EVENT.PAUSE_PHOTO), false);
+  const gameplayStates = Object.values(GAME_STATE).filter(
+    (s) => s !== GAME_STATE.TITLE && s !== GAME_STATE.PAUSED_PHOTO
+  );
+  assert.equal(gameplayStates.length, 11);
+  for (const s of gameplayStates) {
+    const tmp = createGameState().state;
+    forceGameState(tmp, s);
+    const f = createGameFsm({ state: tmp });
+    assert.equal(f.getCaps().canPausePhoto, true, `${s} must have canPausePhoto=true`);
+    assert.equal(f.dispatch(GAME_EVENT.PAUSE_PHOTO), true, `${s} must allow PAUSE_PHOTO`);
+    assert.equal(f.getState(), GAME_STATE.PAUSED_PHOTO);
+    assert.equal(f.canDispatch(GAME_EVENT.PAUSE_PHOTO), false, 'PAUSED_PHOTO must reject PAUSE_PHOTO');
+    assert.equal(
+      tmp.shipDestroyed,
+      !getStateCaps(s).shipVisible,
+      `shipDestroyed mismatch during PAUSED_PHOTO from ${s}`
+    );
+    assert.equal(f.dispatch(GAME_EVENT.RESUME_PHOTO), true);
+    assert.equal(f.getState(), s);
+  }
+
+  // Allowed during STAGE_INTRO and preserves exact dwell time (returnStateTime)
   fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false });
-  assert.equal(fsm.dispatch(GAME_EVENT.PAUSE_PHOTO), false);
+  fsm.step(0.325);
+  assert.equal(fsm.dispatch(GAME_EVENT.PAUSE_PHOTO), true);
+  assert.equal(fsm.getState(), GAME_STATE.PAUSED_PHOTO);
+  assert.equal(fsm.step(0.5), 0); // frozen while paused
+  assert.equal(fsm.dispatch(GAME_EVENT.RESUME_PHOTO), true);
+  assert.equal(fsm.getState(), GAME_STATE.STAGE_INTRO);
+  assert.equal(fsm.getStateTime(), 0.325);
+  assert.equal(state.transition.t, 0.325);
 
   // Allowed in CORRIDOR_PLAY -> returns to CORRIDOR_PLAY
   fsm.dispatch(GAME_EVENT.SKIP_TRANSITION);
@@ -172,6 +205,17 @@ test('PAUSED_PHOTO preserves returnState and activePhase, freezes step(), and hi
   assert.equal(fsm.dispatch(GAME_EVENT.RESUME_PHOTO), true);
   assert.equal(fsm.getState(), GAME_STATE.CORRIDOR_PLAY);
   assert.equal(state.simPaused, false);
+
+  // 120 photo toggles must NOT overflow transition ledger (LEDGER_CAP = 96) or emit anomalies
+  const ledgerBefore = fsm.getLedger().count;
+  const anomaliesBefore = fsm.getLedger().anomalyCount;
+  for (let i = 0; i < 120; i++) {
+    assert.equal(fsm.dispatch(GAME_EVENT.PAUSE_PHOTO), true);
+    assert.equal(fsm.dispatch(GAME_EVENT.RESUME_PHOTO), true);
+  }
+  assert.equal(fsm.getLedger().count, ledgerBefore);
+  assert.equal(fsm.getLedger().overflowed, false);
+  assert.equal(fsm.getLedger().anomalyCount, anomaliesBefore);
 
   // Allowed in BOSS_COMBAT -> returns to BOSS_COMBAT (phase 2 preserved)
   fsm.dispatch(GAME_EVENT.ENTER_BOSS_DIRECT);

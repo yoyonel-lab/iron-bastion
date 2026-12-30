@@ -162,10 +162,15 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   assert.ok(audioCalls.some(([k, v]) => k === 'stinger' && v === 'approach'));
   assert.ok(fogNears.some((n) => n < 95));
 
-  // Photo mode is blocked while cinematic transition runs
+  // Universal Photo Mode (Epic #299 Lot 2): allowed during BOSS_APPROACH and preserves exact dwell time
+  const approachTimeBefore = state.fsm.stateTime;
+  photo.togglePhotoMode();
+  assert.equal(state.simPaused, true);
+  assert.equal(state.fsm.current, GAME_STATE.PAUSED_PHOTO);
   photo.togglePhotoMode();
   assert.equal(state.simPaused, false);
   assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
+  assert.equal(state.fsm.stateTime, approachTimeBefore);
 
   // Advance into warp-in orbit window (t > 3.0s)
   for (let i = 0; i < 195; i++) stepAndFlush();

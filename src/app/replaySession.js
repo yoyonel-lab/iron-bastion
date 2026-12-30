@@ -1,6 +1,7 @@
 // @ts-check
+import { GAME_EVENT, GAME_STATE } from '../core/gameFsm.js';
 import { resolveReplayLevelId } from '../core/replayFormat.js';
-import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
+import { SESSION_EVENT, SESSION_STATE, forceSessionState } from '../core/sessionFsm.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 
 /** Minimum tick count heuristic indicating a full 3-sector campaign IBR2 replay (60s at 60 Hz). */
@@ -34,6 +35,7 @@ function readTimeline(kind, replay, replayRecorder, state) {
     maxLevel: st.stopAfterLevel || (st.mode === 'campaign' ? 3 : startLvl),
     ended: Boolean(st.ended || (!st.active && st.done)),
     canExportIbr2: false,
+    simCompat: st.simCompat || null,
   });
 }
 
@@ -52,23 +54,32 @@ export function createReplayBarAdapter({
   state,
   sessionFsm = null,
   photo = null,
+  sim = null,
+  audio = null,
+  getLoopRef = () => null,
+  clearVeil = null,
+  onStepSync = null,
   onExitPhoto = null,
   ensureLevelRegistered = null,
 }) {
   let kind = initialKind;
+  let photoStepBusy = false;
+  let stepSeq = 0;
   const exitPhoto = () => (
     onExitPhoto?.(),
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false })
   );
   const seekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
-    exitPhoto(),
+    !opts?.preservePhotoCamera && (stepSeq++, exitPhoto()),
     kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
   );
   const seekToSector = (/** @type {number} */ lvl, /** @type {Record<string, any>} */ opts) => (
+    stepSeq++,
     exitPhoto(),
     kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts)
   );
   const restart = () => (
+    stepSeq++,
     exitPhoto(),
     (state.debugClockPaused = false),
     sessionFsm?.dispatch?.(SESSION_EVENT.RESTART_REPLAY),
@@ -80,6 +91,87 @@ export function createReplayBarAdapter({
     if (sessionFsm.getState() === SESSION_STATE.REPLAY_ENDED) return void restart();
     sessionFsm.dispatch(SESSION_EVENT.PLAY);
   };
+  const restorePhotoSession = (nextReturn) => {
+    if (state.session?.current === SESSION_STATE.PHOTO_INSPECT) state.session.returnSession = nextReturn;
+    else forceSessionState(state, SESSION_STATE.PHOTO_INSPECT, { returnSession: nextReturn });
+  };
+  function stepPhotoForward(tl) {
+    if (tl.tick >= tl.totalTicks || tl.ended)
+      return { ok: false, reason: 'at_end', tick: tl.tick, totalTicks: tl.totalTicks };
+    const rig = photo.captureCameraRig();
+    const prevReturn = state.session?.returnSession;
+    const loop = getLoopRef?.();
+    audio?.setSilentSeek?.(true);
+    try {
+      sim?.fsm?.dispatch?.(GAME_EVENT.RESUME_PHOTO);
+      loop?.stepDeterministicFrame?.(1, false, false);
+      clearVeil?.();
+    } finally {
+      sim?.fsm?.dispatch?.(GAME_EVENT.PAUSE_PHOTO);
+      audio?.setSilentSeek?.(false);
+    }
+    const after = readTimeline(kind, replay, replayRecorder, state);
+    restorePhotoSession(after.ended ? SESSION_STATE.REPLAY_ENDED : prevReturn || SESSION_STATE.REPLAY_PAUSED);
+    photo.restoreCameraRig(rig);
+    loop?.renderCurrentFrame?.();
+    return { ok: true, tick: after.tick, totalTicks: after.totalTicks, ended: after.ended };
+  }
+  const hasExitedPhotoStep = (seq) =>
+    seq !== stepSeq ||
+    state.session?.current === SESSION_STATE.TITLE_IDLE ||
+    state.session?.current === SESSION_STATE.REPLAY_SEEKING ||
+    state.fsm?.current === GAME_STATE.TITLE;
+  async function stepPhotoBackward(tl, seq) {
+    if (tl.tick <= 0) return { ok: false, reason: 'at_start', tick: 0, totalTicks: tl.totalTicks };
+    const rig = photo.captureCameraRig();
+    const prevReturn = state.session?.returnSession;
+    const loop = getLoopRef?.();
+    if (sim?.fsm?.getState?.() === GAME_STATE.PAUSED_PHOTO) sim.fsm.dispatch(GAME_EVENT.RESUME_PHOTO);
+    /** @type {Record<string, any>} */
+    let seekRes;
+    try {
+      seekRes = await seekToTick(Math.max(0, tl.tick - 1), { keepPaused: true, preservePhotoCamera: true });
+    } catch {
+      seekRes = { ok: false, error: true };
+    }
+    if (hasExitedPhotoStep(seq))
+      return { ok: false, canceled: true, tick: readTimeline(kind, replay, replayRecorder, state).tick };
+    if (sim?.fsm?.getState?.() !== GAME_STATE.PAUSED_PHOTO) sim?.fsm?.dispatch?.(GAME_EVENT.PAUSE_PHOTO);
+    const after = readTimeline(kind, replay, replayRecorder, state);
+    const nextReturn =
+      prevReturn === SESSION_STATE.REPLAY_ENDED
+        ? SESSION_STATE.REPLAY_PAUSED
+        : prevReturn || SESSION_STATE.REPLAY_PAUSED;
+    forceSessionState(state, SESSION_STATE.PHOTO_INSPECT, { returnSession: nextReturn });
+    photo.restoreCameraRig(rig);
+    loop?.renderCurrentFrame?.();
+    if (!seekRes?.ok || seekRes.canceled)
+      return {
+        ok: false,
+        canceled: Boolean(seekRes?.canceled),
+        error: Boolean(seekRes?.error),
+        tick: after.tick,
+        totalTicks: after.totalTicks,
+      };
+    return { ok: true, tick: after.tick, totalTicks: after.totalTicks, ended: after.ended };
+  }
+  async function stepPhotoFrame(/** @type {number} */ deltaTicks) {
+    const dir = deltaTicks > 0 ? 1 : deltaTicks < 0 ? -1 : 0;
+    if (!photo?.isActive?.() || photoStepBusy || !dir) return { ok: false, reason: 'inactive' };
+    const seq = ++stepSeq;
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    photoStepBusy = true;
+    onStepSync?.({ isReplay: true, tick: tl.tick, totalTicks: tl.totalTicks, busy: true });
+    try {
+      return dir > 0 ? stepPhotoForward(tl) : await stepPhotoBackward(tl, seq);
+    } finally {
+      photoStepBusy = false;
+      if (seq === stepSeq && photo?.isActive?.() && state.session?.current === SESSION_STATE.PHOTO_INSPECT) {
+        const cur = readTimeline(kind, replay, replayRecorder, state);
+        onStepSync?.({ isReplay: true, tick: cur.tick, totalTicks: cur.totalTicks, busy: false });
+      }
+    }
+  }
   return {
     getKind: () => kind,
     getTimelineState: () => readTimeline(kind, replay, replayRecorder, state),
@@ -87,6 +179,7 @@ export function createReplayBarAdapter({
     restart,
     seekToTick,
     seekToSector,
+    stepPhotoFrame,
     exportIbr2: async () => {
       if (kind !== 'ibr2') return null;
       const st = replayRecorder.getStatus();
@@ -97,6 +190,7 @@ export function createReplayBarAdapter({
       const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
       const lvlId = resolveReplayLevelId(validated);
       if (lvlId === V2_RAIL_DEMO_LEVEL_ID && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
+      stepSeq++;
       exitPhoto();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
       await replayRecorder.startReplayFromBytes(validated, { fixedVisualStep: false });
@@ -113,8 +207,9 @@ export function createReplayBarAdapter({
  * @returns {Record<string, any>} Replay session actions controller.
  */
 export function createReplaySessionActions(cfg) {
-  const { state, sessionFsm = null, audio, uiShell, photo = null, getReplay, getReplayRecorder } = cfg;
+  const { state, sessionFsm = null, sim = null, audio, uiShell, photo = null, getReplay, getReplayRecorder } = cfg;
   const { getReplayCloud = () => null, getAppController, getLoopRef, mountReplayBar, disposeReplayBar } = cfg;
+  const clearVeil = cfg.clearVeil || null;
   const ensureLevelRegistered = cfg.ensureLevelRegistered || null;
 
   async function ensureV2LevelIfNeeded(levelId) {
@@ -142,6 +237,11 @@ export function createReplaySessionActions(cfg) {
       state,
       sessionFsm,
       photo,
+      sim,
+      audio,
+      getLoopRef,
+      clearVeil,
+      onStepSync: (st) => uiShell?.photoOverlay?.setReplayStepState?.(st),
       ensureLevelRegistered,
     });
     await mountReplayBar(() => ctrl.restart(), ctrl);

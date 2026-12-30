@@ -92,7 +92,7 @@
     "fsm": {
       "stateCount": 13,
       "eventCount": 18,
-      "transitionEdges": 74,
+      "transitionEdges": 83,
       "states": [
         "TITLE",
         "STAGE_INTRO",

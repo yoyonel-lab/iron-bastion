@@ -171,7 +171,7 @@ Légende des modes SSOT vérifiés par `getComputedStyle` :
 
 Non affichés en session Desktop standard (`display: none` hors `body.touch-mode`, portrait mobile ou raccourcis `F2/F4/F6/F7/?reveal`), mais couverts automatiquement par les mêmes sélecteurs SSOT de `styles/components.css` :
 
-- **HUD tactile (`body.touch-mode`)** : `9× .touch-btn` (`touch-btn-fire/boost/brake/bank-l/bank-r/bomb/photo/pause`, `btn-fullscreen`) + `4× .touch-pill` (`touch-photo-next/reset/hide/resume`) → héritent `OUTLINE_CYAN` (et la modalité tactile efface `body.gamepad-nav` sur `pointerdown`).
+- **HUD tactile & Barre Photo unifiée (`#touch-photo-bar`, `#photo-restore-ui`)** : `9× .touch-btn` (`touch-btn-fire/boost/brake/bank-l/bank-r/bomb/photo/pause`, `btn-fullscreen`), `2× range` optiques (`photo-focal-slider`, `photo-roll-slider`), `7× .touch-pill` (`photo-step-prev`, `photo-step-next`, `touch-photo-next/reset/hide/resume`, `photo-capture-btn`) et la pilule de restauration `#photo-restore-ui` (`SHOW UI [H]`) → héritent `OUTLINE_CYAN` (et la modalité tactile efface `body.gamepad-nav` sur `pointerdown`).
 - **Modale portrait** : `#btn-rotate-pause` (`.btn.ghost`) → hérite `INSET_CYAN`.
 - **Boutons fermeture mini** : `#btn-close-prof`, `#btn-close-set` (`.close-mini`) → héritent `OUTLINE_CYAN`.
 - **Inspecteurs lazy (`src/ui/inspectorDom.js`, `shadowInspectorPanel.js`, `giInspectorPanel.js`, `revealInspector.js`)** : tous les `<button>` / `<input>` créés via `mkBtn()` héritent `OUTLINE_CYAN` sans règle locale.

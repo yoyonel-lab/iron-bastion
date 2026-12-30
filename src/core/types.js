@@ -140,6 +140,7 @@
  * @property {string} current
  * @property {string | null} prev
  * @property {string | null} returnState
+ * @property {number} [returnStateTime]
  * @property {number} activePhase
  * @property {number} stateTime
  * @property {number} transitionCount

@@ -1,4 +1,5 @@
 // @ts-check
+import { CMD } from '../core/commandBus.js';
 import { createTickInputQueue } from '../core/tickInputQueue.js';
 import { createPhotoController } from '../gameplay/photoMode.js';
 import { bindInputHandlers, clearTransientInputs } from '../input/keyboardMouse.js';
@@ -56,15 +57,38 @@ export function wirePhotoAndInputs(b, { uiShell, sectorBanner, photoOverlay, dbg
         dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
       },
       onPhotoEnter: () => {
-        photoOverlay.syncHint({ isGamepad: refs.gamepad.isActive(), gamepadFamily: refs.gamepad.getFamily() });
+        const isRep = Boolean(sessionFsm?.isReplaySession?.());
+        const tl = isRep ? refs.replayBarAdapter?.getTimelineState?.() : null;
+        photoOverlay.syncHint({
+          isGamepad: refs.gamepad.isActive(),
+          gamepadFamily: refs.gamepad.getFamily(),
+          isReplay: isRep,
+        });
+        photoOverlay.setOptics?.(photo.getOptics?.() || { focalMm: 40, rollDeg: 0 });
+        photoOverlay.setReplayStepState?.({
+          isReplay: isRep,
+          tick: tl?.tick ?? 0,
+          totalTicks: tl?.totalTicks ?? 0,
+          busy: false,
+        });
         photoOverlay.setActive(true);
       },
       onPhotoExit: () => photoOverlay.setActive(false),
       onSubjectChange: (l) => photoOverlay.setSubject(l),
       onChromeToggle: (h) => photoOverlay.setChromeHidden(h),
+      onOpticsChange: (o) => photoOverlay.setOptics?.(o),
       onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
     })
   ));
+
+  photoOverlay.bindActions?.({
+    onFocalInput: (mm) => photo.setFocalLength?.(mm),
+    onRollInput: (deg) => photo.setRoll?.(deg),
+    onStepPrev: () => commandBus.dispatch(CMD.PHOTO_STEP_FRAME, -1),
+    onStepNext: () => commandBus.dispatch(CMD.PHOTO_STEP_FRAME, 1),
+    onCapture: () => commandBus.dispatch(CMD.PHOTO_CAPTURE),
+    onRestoreUi: () => commandBus.dispatch(CMD.PHOTO_TOGGLE_CHROME),
+  });
 
   state.keyBindings = settings.keyBindings;
   refs.state = state;
@@ -95,7 +119,11 @@ export function wirePhotoAndInputs(b, { uiShell, sectorBanner, photoOverlay, dbg
         uiShell.setGamepadNav?.(false);
       }
       uiShell.syncGamepadProfile(family, Boolean(active && genericAdapter));
-      photoOverlay.syncHint({ isGamepad: active, gamepadFamily: family });
+      photoOverlay.syncHint({
+        isGamepad: active,
+        gamepadFamily: family,
+        isReplay: Boolean(sessionFsm?.isReplaySession?.()),
+      });
     },
   });
   bindInputHandlers({ ...inputBase, renderer: gfx.renderer });

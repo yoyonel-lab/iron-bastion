@@ -46,6 +46,8 @@ export function createAppController(cfg) {
     onCancelStagingHold = () => {},
     clearTransientInputs = () => {},
     onVisualChange = () => {},
+    onPhotoCapture = null,
+    onPhotoStepFrame = null,
   } = cfg;
 
   function returnToMissionSelect() {
@@ -151,10 +153,15 @@ export function createAppController(cfg) {
       CMD.PHOTO_RESET_VIEW,
       () => {
         audio?.playUiClick?.(PHOTO_RESET_CLICK_HZ);
+        photo?.resetOptics?.();
         photo?.focusPhotoSubject?.(true);
       },
     ],
     [CMD.PHOTO_TOGGLE_CHROME, () => photo?.togglePhotoUi?.()],
+    [CMD.PHOTO_CAPTURE, () => onPhotoCapture?.()],
+    [CMD.PHOTO_STEP_FRAME, (delta) => onPhotoStepFrame?.(delta)],
+    [CMD.PHOTO_ADJUST_FOCAL, (delta) => photo?.adjustFocalLength?.(delta)],
+    [CMD.PHOTO_ADJUST_ROLL, (delta) => photo?.adjustRoll?.(delta)],
     [CMD.AUDIO_TOGGLE_BGM, toggleBgm],
     [CMD.AUDIO_TOGGLE_MUTE, toggleMute],
     [CMD.INPUT_TOGGLE_MOUSE_AIM, toggleMouseAim],

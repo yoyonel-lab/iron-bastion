@@ -5,6 +5,7 @@ import { resolveWaterFloorY } from '../core/altitudeContract.js';
 import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { SESSION_STATE } from '../core/sessionFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import {
   EXTENDED_SCENERY_MIN_Z,
@@ -18,8 +19,10 @@ import { applyRingInfusionToShip, updateArwingVisuals, updateSpeedLines } from '
 
 const [_wfPos, _wfScale, _pyroPos] = Array.from({ length: 3 }, () => new THREE.Vector3());
 const _xAxis = new THREE.Vector3(1, 0, 0);
+const _photoRollAxis = new THREE.Vector3(0, 0, 1);
 const _swellEuler = new THREE.Euler(0, 0, 0, 'XYZ');
-const [_ingressQuat, _swellQuat, _wfQuat] = [0, 0, 0].map(() => new THREE.Quaternion());
+const [_ingressQuat, _swellQuat, _wfQuat, _photoRollQuat] = [0, 0, 0, 0].map(() => new THREE.Quaternion());
+const PHOTO_DEG_TO_RAD = Math.PI / 180;
 const _wfMat4 = new THREE.Matrix4();
 const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
 const _swell = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
@@ -534,12 +537,20 @@ export function applyInterpolatedTransforms(a) {
     applyRingInfusionToShip(arwing, a.ringCollectVfx.update(dt, arwing.shipRoot.position), state, liveTime);
   else if (arwing?.energyShell?.mesh) arwing.energyShell.mesh.visible = false;
   const frozen = getStateCaps(state.fsm.current).simFrozen;
-  if (!frozen) {
+  const holdPhotoCam =
+    frozen || Boolean(state.session?.current === SESSION_STATE.REPLAY_SEEKING && orbitControls?.enabled);
+  if (!holdPhotoCam) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
     addLerpOff(camera.position, kin.camPrevShake, kin.camShake, alpha);
     camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
     syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
-  } else orbitControls.update();
+  } else {
+    orbitControls?.update?.();
+    if (state.photoRollDeg)
+      camera.quaternion.multiply(
+        _photoRollQuat.setFromAxisAngle(_photoRollAxis, state.photoRollDeg * PHOTO_DEG_TO_RAD)
+      );
+  }
   updateSpeedLines(speedLines, state, liveTime, alpha, Boolean(orbitControls?.enabled));
   const activeScenery = a.extraSceneryLists?.[state.level]?.length
     ? a.extraSceneryLists[state.level]

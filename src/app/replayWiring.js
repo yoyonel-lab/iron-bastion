@@ -1,6 +1,6 @@
 // @ts-check
 import { isCoarsePointer } from '../core/device.js';
-import { getStateCaps } from '../core/gameFsm.js';
+import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
@@ -71,6 +71,11 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
     state: b.state,
     sessionFsm: b.sessionFsm,
     photo: b.refs.photo,
+    sim: b.sim,
+    audio: b.audio,
+    getLoopRef: () => b.refs.loop,
+    clearVeil: () => clearVeil(b.sectorBanner),
+    onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
     ensureLevelRegistered: (/** @type {number} */ id) =>
       id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null,
   };
@@ -356,6 +361,7 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
     b.disposeReplayBar();
     const { createReplayBar } = await loadBar();
     const barCfg = { state, audio, settingsStore, onRestart, controller, doc: window.document };
+    refs.replayBarAdapter = controller;
     refs.replayBar = createReplayBar(
       Object.assign(barCfg, {
         getLoopRef: () => refs.loop,
@@ -473,10 +479,12 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
   gfx.setOnVisualInvalidate?.(() => refs.loop?.requestPausedRender?.());
   const shared = { state, keys, sim, scene: gfx.scene, sessionFsm, getLoopRef: () => refs.loop };
   Object.assign(shared, {
-    onBeforeSeek: () => {
+    onBeforeSeek: (/** @type {any} */ seekOpts) => {
       refs.stageReadiness?.cancelHold?.();
       world.ensureAllSectorsHydrated?.();
-      refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
+      if (!seekOpts?.preservePhotoCamera)
+        refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
+      else if (state.fsm?.current === GAME_STATE.PAUSED_PHOTO) sim.fsm.dispatch(GAME_EVENT.RESUME_PHOTO);
     },
     onReplayEnded: () => refs.replayBar?.syncControls?.(),
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
