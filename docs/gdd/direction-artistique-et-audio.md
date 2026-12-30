@@ -38,7 +38,7 @@ Source : [arwingLiveries.js](../../src/core/arwingLiveries.js).
 
 - **Contenu actuel (`Implémenté v0.53.1`)** : **`6` presets de livrées** (`CORNERIA`, `STAR_WOLF`, `STEALTH`, `VALKYRIE`, `CRIMSON_ACE`, `EMERALD_VIPER`) + mode `CUSTOM`, et **`3` finitions PBR** (`MATTE`, `SATIN`, `METALLIC`).
 - **Exigence `Cible v1.0.0`** :
-  - Renommer les presets liés à l'univers tiers (`CORNERIA`, `STAR_WOLF`) vers la charte originale retenue (voir [Index GDD](./index.md)).
+  - Renommer les presets liés à l'univers tiers vers la charte originale retenue (`CORNERIA` → `ALIZE` / `Pétrel-7`, `STAR_WOLF` → `BLACK_SQUALL`, voir [Index GDD](./index.md)).
   - Lier chaque livrée et finition au système de **progression / unlocks** décrit dans [Équilibrage & Progression](./equilibrage-et-progression.md).
 
 ![Livrée PBR Live dans Blender Studio](/images/blender-studio/phase15-arwing-livery-live.webp)
@@ -73,4 +73,4 @@ Banque orchestrale **`FluidR3_GM` `IBSF v1`** (`354.7 KB` brut / `231 KB` Brotli
 | Fichier cible    | Direction musicale proposée                                                               | Pacing / Transition                                                                       |
 | :--------------- | :---------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------- |
 | **`level4.mid`** | Fusion percussions **maloya** / pulsations organiques + synthé héroïque spatial épique.   | Modulation de densité / tempo au fil des Actes I→IV (océan aérien → tension tunnel lave). |
-| **`boss4.mid`**  | Climax orchestral + chœurs / cuivres / percussions tribales vulcaniennes haute intensité. | Rupture dramatique au passage P2→P3 (résurrection Phénix ou éruption Salamandre).         |
+| **`boss4.mid`**  | Climax orchestral + chœurs / cuivres / percussions tribales vulcaniennes haute intensité. | Rupture dramatique au passage P2→P3 (résurrection Pyro-Phénix).                           |

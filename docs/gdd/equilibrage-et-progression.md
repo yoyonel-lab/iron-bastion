@@ -48,9 +48,12 @@ flowchart LR
 | Pilier (`Cible v1.0.0`)                    | Spécification fonctionnelle                                                                                                                                                                | Ancrage technique                                                                                                                           |
 | :----------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
 | **1. Vrai Combo × Multiplicateur**         | Calculé exclusivement dans la simulation (`state.score`, déterministe `0 ULP` IBR2) : chaîne de kills, fenêtre decaying, **bonus Barrel-Roll Deflect**, **bonus No-Hit** par acte/secteur. | Remplace `hudOverlays.js` UI-only ; unifie `SCORE_SHIELD_GEN` en SSOT.                                                                      |
-| **2. Records locaux + Leaderboard public** | `Best Score`, meilleur rang `S/A/B/C` et stats par secteur persistés en `localStorage` + classement public en ligne **strictement adossé aux replays `.ibr2` vérifiés serveur**.           | Réutilise `api/` PHP 8.3 + SQLite + `replay_validator.php` ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md)). |
+| **2. Records locaux + Leaderboard public** | `Best Score`, meilleur rang `S/A/B/C` et stats par secteur persistés en `localStorage` + classement public en ligne **strictement adossé aux replays `.ibr2` vérifiés serveur** (`schemaVersion` + `tuningHash` en header `.ibr2`, politique de saisons/invalidation avant PR leaderboard). | Réutilise `api/` PHP 8.3 + SQLite + `replay_validator.php` ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md)). |
 | **3. Progression & Unlocks**               | Déblocage progressif des **`6` livrées** et **`3` finitions PBR** existantes + **médailles** de maîtrise (ex. rang `S`, No-Hit, route ravine S4, boss sans bombe).                         | Presets déjà prêts dans [arwingLiveries.js](../../src/core/arwingLiveries.js).                                                              |
 | **4. Ghost / Défi Replay**                 | Affronter la trajectoire fantôme d'un replay `.ibr2` (record personnel ou ami) et partager un **lien de défi direct `?replay=<id>`**.                                                      | Réutilise `IBR2`, checkpoints `192 o` et la barre replay existante.                                                                         |
+
+> [!NOTE]
+> **Invariants & règles à geler en pré-production scoring (`Cible v1.0.0`)** : `state.score` est calculé **100 % côté simulation** (jamais dans l'UI) pour garantir la re-simulation replay `IBR2`. Avant l'implémentation, figer : fenêtre de combo exacte (`3.5 s`), plafond de tier / anti-milking boss Phase B, payoff exact du `Barrel-Roll Deflect`, indicateur No-Hit en cours de run, coût d'opportunité `Nova Bomb`, et politique checkpoint/continue de campagne (restart secteur vs run complet).
 
 |              Écran Victoire (`v0.53.1`)              |                 Barre Replay Desktop (`v0.53.1`)                  |                Modale Mes Replays (`v0.53.1`)                 |
 | :--------------------------------------------------: | :---------------------------------------------------------------: | :-----------------------------------------------------------: |
@@ -65,7 +68,7 @@ flowchart LR
 
 ## 3. FTUE Progressif en Secteur 01 (`Cible v1.0.0`)
 
-Principe : **montrer par la situation, zéro mur de texte**, prompts HUD compacts sensibles au périphérique actif (clavier / manette / tactile).
+Principe : **montrer par la situation, zéro mur de texte**, prompts HUD compacts sensibles au périphérique actif (clavier / manette / tactile). **Exécution one-shot** (flag `localStorage`), **zéro impact sur le score ou le timer**, et désactivation automatique en run **ranked / speedrun**.
 
 | Instant S1 | Situation créée par le level design      | Micro-prompt contextuel                 | Validation joueur                     |
 | :--------: | :--------------------------------------- | :-------------------------------------- | :------------------------------------ |

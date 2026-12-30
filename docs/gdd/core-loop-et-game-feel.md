@@ -38,7 +38,7 @@ Sources : [cameraRig.js](../../src/gameplay/cameraRig.js), [state.js](../../src/
 
 | Paramètre                    | Valeur exacte (`v0.53.1`)                                | Effet Game Feel                                                          |
 | :--------------------------- | :------------------------------------------------------- | :----------------------------------------------------------------------- |
-| Vitesse croisière            | `72 u/s`                                                 | Rythme arcade lisible, marge de réaction `~4.3 s` sur `spanZ = 310 u`.   |
+| Vitesse croisière            | `72 u/s`                                                 | Rythme arcade lisible, marge de réaction `~4.3 s` sur profondeur `|minZ| = 310 u`. |
 | Vitesse Boost (max)          | `126 u/s`                                                | `+75 %` de vitesse, sensation de poussée immédiate et chauffe tuyère.    |
 | Vitesse Brake (min)          | `34 u/s`                                                 | Ralentissement tactique pour optimiser la fenêtre de tir ou d'esquive.   |
 | Focale caméra — Cruise       | `20 mm`                                                  | Compromis lisibilité périphérique / profondeur de perspective.           |
@@ -87,8 +87,8 @@ Source : [shipDamage.js](../../src/gameplay/shipDamage.js). Contrairement à une
 | Pièce                 | HP Max | Détachable | Parent / Cascade                | Conséquences physiques en vol si perdue                                         |
 | :-------------------- | :----: | :--------: | :------------------------------ | :------------------------------------------------------------------------------ |
 | `core`                | `100`  |    Non     | Racine                          | Destruction critique = `GAME_OVER`.                                             |
-| `gdiff_l` / `gdiff_r` |  `54`  |    Oui     | → entraîne `wing_inner` + `tip` | Perte `leftCannonOnline`/`rightCannonOnline`, dérive `driftX`, `bankBias` fort. |
-| `wing_inner_l` / `r`  |  `38`  |    Oui     | → entraîne `wing_tip`           | Baisse `steerXMul/YMul`, `turbulence`, `aimJitter`, roll/boost/lock dégradés.   |
+| `gdiff_l` / `gdiff_r` |  `54`  |    Oui     | → entraîne `wing_inner` + `tip` | Perte `leftCannonOnline`/`rightCannonOnline`, dérive `driftX`, `bankBias` fort, roll/boost/lock dégradés (`GDIFF_TIER_TABLE`, `shipDamage.js`). |
+| `wing_inner_l` / `r`  |  `38`  |    Oui     | → entraîne `wing_tip`           | Baisse `steerXMul/YMul`, `turbulence`, `aimJitter`.                                                                                             |
 | `wing_tip_l` / `r`    |  `22`  |    Oui     | Feuille                         | Déséquilibre léger (`bankBias`, `driftX`, jitter visée modéré).                 |
 
 **6 Profils d'impact reconnus (`shipDamage.js`)** : `terrain`, `boss_physical`, `enemy`, `boss_beam`, `boss_bolt`, `projectile`. Chaque profil pondère la répartition des dégâts entre bouclier, pièce touchée et cellule centrale.
@@ -104,3 +104,5 @@ Source : [shipDamage.js](../../src/gameplay/shipDamage.js). Contrairement à une
 - **Hit-stop / retour déflection Barrel-Roll** : signal sonore/étincelle net + pop de bonus déterministe lors d'une vraie déflexion de projectile ennemi (`Cible v1.0.0`).
 - **Lecture claire de la dégradation** : micro-icône/alerte radio contextuelle courte (commandant/ingénieur IP originale) à la première pièce arrachée (`Cible v1.0.0`).
 - **Parité ressenti Mobile `120 Hz` vs Desktop** : conserver le découplage `PhysicsEngine 60 Hz` interpolé et le rendu débloqué sans introduire de latence tactile sur S4 Réunion (tube de lave).
+- **Options accessibilité & confort (`Cible v1.0.0`)** : réglages dédiés pour réduire le `screen shake` (dont `trauma +0.35` du rayon boss), atténuer le `roll 3D v2` (anti motion sickness dans le tube de lave S4), et garantir un contraste/pattern daltonien sur les télégraphes.
+- **Ergonomie mobile tactile (`Cible v1.0.0`)** : vérifier la lisibilité du HUD sur petit écran paysage et calibrer la fenêtre d'esquive beam (`0.5 s` après arrêt poursuite) au stick virtuel.

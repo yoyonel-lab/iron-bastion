@@ -20,7 +20,7 @@ flowchart LR
 | **S1**  | `SECTOR 01 // IRON BASTION` (`ocean`)         |       `v1` (Z)       |     `50 s`      | `11` vagues (`33` enn.) |       `5` (`3`)       |     `22`      | `iron_bastion` (pas de rayon central ; apprentissage doux). | `Implémenté (v0.53.1)` |
 | **S2**  | `SECTOR 02 // RED CANYON` (`canyon`)          |       `v1` (Z)       |     `50 s`      | `11` vagues (`47` enn.) |       `5` (`3`)       |     `36`      | `canyon_goliath` (`1` rayon central télégraphié).           | `Implémenté (v0.53.1)` |
 | **S3**  | `SECTOR 03 // GUIANA AMAZON` (`jungle`)       |       `v1` (Z)       |     `50 s`      | `11` vagues (`49` enn.) |       `5` (`3`)       |     `168`     | `mecha_boa` + cascade `dropHeight 14 m` à `startZ -1480`.   | `Implémenté (v0.53.1)` |
-| **S4**  | **Île de la Réunion · Piton de la Fournaise** | **`v2` (Bishop 3D)** | **`240–300 s`** | **`5` Actes chaînés**   | **Calibrés par acte** | **Biomes ×5** | **Climax volcanique `90–120 s` (Phénix vs Salamandre)**.    | **`Cible v1.0.0`**     |
+| **S4**  | **Île de la Réunion · Piton de la Fournaise** | **`v2` (Bishop 3D)** | **`240–300 s`** | **`5` Actes chaînés**   | **Calibrés par acte** | **Biomes ×5** | **Climax volcanique `90–120 s` (`Pyro-Phénix`)**.           | **`Cible v1.0.0`**     |
 | **S5+** | Secteurs additionnels / routes secrètes       |   `v2` (Bishop 3D)   |        —        | —                       |           —           |       —       | Extension post-release.                                     | `Post-1.0`             |
 
 > **Composition exacte des vagues S1–S3 (`Implémenté v0.53.1`, [levelsBuiltin.js](../../src/core/levelsBuiltin.js))** :
@@ -59,13 +59,13 @@ flowchart TD
 | **II**  | **Littoral & Plage (sable noir basaltique)** |  `45–60 s`  | Trajectoire rasante proche du rivage et des rouleaux.       | Batteries côtières rasantes, esquives latérales, anneaux bas sur l'écume.                          | Stencil eau + _Rooster-Tail_, sable noir humide, lagon.      |
 | **III** | **Forêt Tropicale des Hauts**                |  `60–75 s`  | Montée d'altitude + courbes Bishop serrées + **fork `v2`**. | **Route haute crête** (G-Rings, lisibilité) vs **route basse ravine** (risque/score).              | Impostors 2.5D + feuillage cutout + brume humide.            |
 | **IV**  | **Cavité & Veine de Lave (Piton)**           |  `60–75 s`  | Plongée souterraine, dénivelé & **roulis contrôlé**.        | Chutes de basalte, colonnes magmatiques, virages aveugles télégraphiés.                            | Émissif magma corps noir (`pyro-unified-v1`), **GI chaude**. |
-|  **V**  | **Cœur du Volcan (Chambre / Caldeira)**      | `90–120 s`  | Transition d'arène circulaire + caméra `C²` boss.           | Affrontement multi-phases **Phénix** ou **Salamandre** (voir [Bestiaire](./bestiaire-et-boss.md)). | Arène caldeira, éclairs de lave, fumées curl-noise.          |
+|  **V**  | **Cœur du Volcan (Chambre / Caldeira)**      | `90–120 s`  | Transition d'arène circulaire + caméra `C²` boss.           | Affrontement `3` phases contre **`Pyro-Phénix`** (`Ignis-Salamander` → `Post-1.0`, voir [Bestiaire](./bestiaire-et-boss.md)). | Arène caldeira, éclairs de lave, fumées curl-noise.          |
 
 ### Courbe de Tension Émotionnelle S4
 
 - **Acte I (3/10)** : respiration épique après S3 ; l'île grandit à l'horizon.
 - **Acte II (5/10)** : vitesse ressentie amplifiée par la proximité de l'écume et du sable noir.
-- **Acte III (7/10)** : montée vertigineuse et choix tactique lisible (**fork `v2`** annoncé `telegraphLeadS ≥ 315` avant la fourche).
+- **Acte III (7/10)** : montée vertigineuse et choix tactique lisible (**fork `v2`** annoncé `telegraphLeadS ≥ 315 m`, `~4.4 s` à `72 u/s`, `~2.5 s` en boost `126 u/s`, avant la fourche).
 - **Acte IV (9/10)** : claustrophobie maîtrisée, contraste thermique fort, dénivelés 3D intenses.
 - **Acte V (10/10)** : ouverture brutale sur la caldeira, musique de climax et combat final `3` phases.
 
@@ -76,7 +76,7 @@ flowchart TD
 Sources : [levelSchema.js](../../src/core/levelSchema.js), [v2DemoLevel.js](../../src/core/v2DemoLevel.js), [corridorSpline.js](../../src/core/corridorSpline.js), [v2RailRuntime.js](../../src/gameplay/v2RailRuntime.js), [v2RailDebugViz.js](../../src/graphics/v2RailDebugViz.js).
 
 - **Géométrie** : spline 3D **Bishop Parallel Transport** en Float64 LUT (`0-GC` runtime) — évite les flips de Frenet dans les boucles/plongées du tunnel de lave.
-- **Bifurcations `v2`** : segments hybrides (`s` + `segTimer` + `sWindow`) avec reconvergence **`C¹`**, préavis déterministe `telegraphLeadS ≥ 315` et choix verrouillé à la frontière **`u = 0`**.
+- **Bifurcations `v2`** : segments hybrides (`s` + `segTimer` + `sWindow`) avec reconvergence **`C¹`**, préavis déterministe `telegraphLeadS ≥ 315 m` (`~4.4 s` à `72 u/s`, `~2.5 s` en boost `126 u/s`) et choix verrouillé à la frontière **`u = 0`**.
 - **Déterminisme `IBR2`** : **`0 ULP`** sur S1–S3 ; pour `schemaVersion: 2`, les métadonnées `levelSchemaVersion: 2` et `levelHash` sont scellées dans le flux replay.
 - **Outillage authoring** : visualiseur 3D lazy **`F4`** + éditeur `IB_Level_Editor` Blender (`level.patch` < `16 ms`, `task play:v2`).
 
@@ -84,10 +84,14 @@ Sources : [levelSchema.js](../../src/core/levelSchema.js), [v2DemoLevel.js](../.
 | :--------------------------------------------------------------------------: | :--------------------------------------------------------------------------------: |
 | ![Bishop Tube V2](/images/studio-level-v2/01-v2-new-sector-bishop-tube.webp) | ![Fork Gameplay V2](/images/studio-level-v2/05-v2-live-branch-split-gameplay.webp) |
 
+> *Captures techniques preuve moteur Rail 3D `v2` (`v0.53.1`) — pas la direction artistique finale S4.*
+
 ---
 
 ## 4. Garde-Fous Level Design `v1.0.0`
 
 - **Plancher d'altitude garanti** : utiliser systématiquement `altitudeContract.js` sur la transition Océan → Plage → Ravines (Actes I–III) afin d'éviter tout clipping ou snap brutal.
 - **Clarté en courbe aveugle (Acte IV)** : aucun obstacle létal ne doit apparaître à moins de `2.0 s` de distance à vitesse Boost (`126 u/s`) en sortie de virage du tube de lave.
+- **Gate Go/No-Go Vertical Slice Acte IV** : prototyper l'Acte IV seul (tube de lave) avec seuils `≥ 60 FPS` soutenus Mali-G610 + confort roll + règle `2.0 s` avant d'engager les `5` actes (**repli : S4 en `3` actes** `Océan → Forêt+fork → Caldeira`, tube de lave reporté en `Post-1.0`).
+- **Beat de respiration Acte IV → Acte V** : ménager un sas de **`2–3 s`** avec repère visuel fixe (puits central de la caldeira) à la sortie du tunnel avant le déclenchement du combat `Pyro-Phénix`.
 - **Budget perf Mobile TBDR** : plafonner les lumières dynamiques du tube de lave (`0` `PointLight` supplémentaires en masse ; privilégier GI chaude pré-bakée + émissif analytique `pyro-unified-v1`).

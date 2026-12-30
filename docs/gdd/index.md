@@ -1,7 +1,7 @@
 # Iron Bastion — Living Game Design Document (GDD)
 
 > [!IMPORTANT]
-> **Document vivant de conception produit** (`v0.53.1 → Cible v1.0.0`). Chaque fait, valeur chiffrée ou décision porte un marqueur d'état strict : **`Implémenté (v0.53.1)`** (prouvé dans le code source), **`Cible v1.0.0`** (périmètre produit verrouillé avant la release stable) ou **`Post-1.0`** (explicitement différé hors `v1.0.0`).
+> **Document vivant de conception produit** (`v0.53.1 → Cible v1.0.0`). Chaque fait, valeur chiffrée ou décision porte un marqueur d'état strict : **`Implémenté (v0.53.1)`** (prouvé dans le code source), **`Cible v1.0.0`** (périmètre produit verrouillé avant la release stable) ou **`Post-1.0`** (explicitement différé hors `v1.0.0`). La parité des chiffres clés est verrouillée en CI par [tests/gdd_parity.test.mjs](../../tests/gdd_parity.test.mjs).
 
 | Fiche                                                              | Domaine                                    | Statut principal                        |
 | :----------------------------------------------------------------- | :----------------------------------------- | :-------------------------------------- |
@@ -51,16 +51,16 @@ flowchart LR
 En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore des placeholders d'hommage (`Arwing`, `Fox`, `Slippy`, `Corneria`, `Cornerian`, `STAR_WOLF` dans [arwingLiveries.js](../../src/core/arwingLiveries.js)). La cible **`v1.0.0`** impose une identité 100 % originale pour la distribution publique.
 
 > [!TIP]
-> **Proposition à valider — Cible v1.0.0** : les noms ci-dessous sont des candidats concrets prêts pour arbitrage produit avant le lot de renommage `src/` + `docs/` + UI.
+> **Arbitré — Cible v1.0.0 (Option A-D retenue, sous réserve de trademark check pré-code)** : la nomenclature Maritime / Australe ancrée sur La Réunion est sélectionnée avant le lot de renommage `src/` + `docs/` + UI. Les Options B et C restent tracées comme alternatives écartées.
 
-| Entité                          | Placeholder actuel (`v0.53.1`) | Option A — Maritime / Australe | Option B — Aérospatiale / Solaire | Option C — Neutre / Tactique |
-| :------------------------------ | :----------------------------- | :----------------------------- | :-------------------------------- | :--------------------------- |
-| **Chasseur joueur**             | `Arwing` / `Arwing V2`         | `Aegis-7`                      | `Vespera`                         | `Bastion-IX`                 |
-| **Escadrille**                  | Star Fox Team                  | `Escadrille Alizé`             | `Escadrille Stratos`              | `Escadrille Kestrel`         |
-| **Faction / Flotte**            | `Cornerian` / `Corneria`       | `Fédération Australe`          | `Coalition Aegis`                 | `Pacte Orbital`              |
-| **Commandant / Pilote**         | `Fox`                          | `Capt. Valérie Moreau`         | `Cmdt. Kenji Sato`                | `Lt. Solène Duval`           |
-| **Ingénieur / Support radio**   | `Slippy`                       | `Toma (Télémétrie)`            | `Mina (Avionique)`                | `Rami (Structures)`          |
-| **Livrée rivale (`STAR_WOLF`)** | `STAR_WOLF`                    | `BLACK_SQUALL`                 | `ECLIPSE`                         | `NIGHT_TALON`                |
+| Entité                          | Placeholder actuel (`v0.53.1`) | Option A-D (Retenue)               | Option B — Aérospatiale / Solaire | Option C — Neutre / Tactique |
+| :------------------------------ | :----------------------------- | :--------------------------------- | :-------------------------------- | :--------------------------- |
+| **Chasseur joueur**             | `Arwing` / `Arwing V2`         | **`Pétrel-7`** (oiseau endémique)  | `Vespera`                         | `Bastion-IX`                 |
+| **Escadrille**                  | Star Fox Team                  | **`Escadrille Alizé`**             | `Escadrille Stratos`              | `Escadrille Kestrel`         |
+| **Faction / Flotte**            | `Cornerian` / `Corneria`       | **`Fédération Australe`**          | `Coalition Aegis`                 | `Pacte Orbital`              |
+| **Commandant / Pilote**         | `Fox`                          | **`Capt. Valérie Moreau`**         | `Cmdt. Kenji Sato`                | `Lt. Solène Duval`           |
+| **Ingénieur / Support radio**   | `Slippy`                       | **`Toma (Télémétrie)`**            | `Mina (Avionique)`                | `Rami (Structures)`          |
+| **Livrée rivale (`STAR_WOLF`)** | `STAR_WOLF`                    | **`BLACK_SQUALL`** (alt. `KESTREL`) | `ECLIPSE`                         | `NIGHT_TALON`                |
 
 > **Garde-fou migration** : renommer d'abord les labels UI, textes narratifs, métadonnées publiques et `README.md` (`Cible v1.0.0`) ; les symboles internes JS/fichiers (`ArwingRig.js`) peuvent être aliasés ou migrés en lot isolé sans casser les formats binaires `IBR2` / `IBUV`.
 
@@ -77,6 +77,8 @@ En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore de
 | **Migration IP 100 % originale** (vaisseau, faction, livrées)       | `Cible v1.0.0`         | Zéro dépendance sémantique Star Fox avant release publique                                                                      |
 | **Vrai Combo × Multiplicateur + Barrel-Roll Deflect + No-Hit**      | `Cible v1.0.0`         | Calculé dans `state.score` (`0 ULP` IBR2)                                                                                       |
 | **Records locaux + Leaderboard public vérifié `.ibr2`**             | `Cible v1.0.0`         | `localStorage` + API PHP/SQLite existante ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md))       |
+| **Politique versioning IBR2 (`tuningHash` + saisons)**              | `Cible v1.0.0`         | `schemaVersion` + `tuningHash` en header `.ibr2`, invalidation/saisons avant PR leaderboard                                     |
+| **Options confort/accessibilité (`shake`, `roll v2`)**              | `Cible v1.0.0`         | Réduction `screen shake`, atténuation `roll 3D v2` anti motion sickness S4, daltonisme télégraphes                              |
 | **Progression & Unlocks** (`6` livrées + `3` finitions + médailles) | `Cible v1.0.0`         | Déblocage par rangs/objectifs sur presets existants ([arwingLiveries.js](../../src/core/arwingLiveries.js))                     |
 | **Ghost / Défi Replay** (`?replay=<id>`)                            | `Cible v1.0.0`         | Réutilise le lecteur binaire `IBR2` déjà en prod                                                                                |
 | **FTUE progressif en S1**                                           | `Cible v1.0.0`         | Onboarding contextuel (tir, barrel-roll, lock-on, G-Ring) sans mur de texte                                                     |
