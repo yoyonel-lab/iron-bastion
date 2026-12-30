@@ -26,6 +26,7 @@ const SILENT_SEEK_BGM_EVENTS = new Set([
   SIM_EVENT.AUDIO_RESET_BGM,
   SIM_EVENT.AUDIO_UPDATE_BGM,
   SIM_EVENT.AUDIO_CROSSFADE_BGM,
+  SIM_EVENT.AUDIO_SILENCE_ENGINE,
 ]);
 
 function resolveUiScreens(uiScreens, doc) {
@@ -155,9 +156,10 @@ export function createOutboxConsumer(cfg = {}) {
       outbox?.drain(handle);
     },
     flushSilentBgm: (outbox) =>
-      outbox?.drain(
-        (s) => SILENT_SEEK_BGM_EVENTS.has(s.type) && audio?.processOutboxEvent(s, state?.simTime ?? null)
-      ),
+      outbox?.drain((s) => {
+        if (s.type === SIM_EVENT.FOG_NEAR) onFogNear(s.a);
+        else if (SILENT_SEEK_BGM_EVENTS.has(s.type)) audio?.processOutboxEvent(s, state?.simTime ?? null);
+      }),
     handle,
   };
 }

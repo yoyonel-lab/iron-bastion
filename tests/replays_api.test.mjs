@@ -467,6 +467,18 @@ test('replays API full security, isolation, dedup, admin access & latency benchm
     assert.equal((await gShort.json()).upgraded, false);
     assert.equal(statContainerBlob(containerName, shaGoShort).exists, false);
 
+    // F6 regression: non-whitelisted outcome (e.g. 'DISCO') must NOT upgrade existing GAME_OVER even with more ticks
+    const rawGoBadOut = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 600, finalScore: 9999, endFsm: 'DISCO' })
+    );
+    const shaGoBadOut = crypto.createHash('sha256').update(rawGoBadOut).digest('hex');
+    const gBadOut = await uploadReplay(baseUrl, { bytes: rawGoBadOut, playerToken: playerA, runId: goRunId });
+    assert.equal(gBadOut.status, 200);
+    const gBadOutJ = await gBadOut.json();
+    assert.equal(gBadOutJ.upgraded, false);
+    assert.equal(gBadOutJ.replay.outcome, 'GAME_OVER');
+    assert.equal(statContainerBlob(containerName, shaGoBadOut).exists, false);
+
     // Longer INTERRUPTED (450 > 300, e.g. pagehide after RETRY_SECTOR) upgrades GAME_OVER (300)
     const rawGoInt = encodeReplayBinary(
       buildSyntheticRecording({ seed: 7702, totalTicks: 450, finalScore: 4200, endFsm: 'INTERRUPTED' })

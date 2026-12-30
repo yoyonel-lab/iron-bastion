@@ -52,8 +52,10 @@ const FRESH_S0 =
  */
 export function resetBossRootVisuals(b) {
   if (!b?.root) return b;
-  b.root.position.x = b.baseRootX ?? 0;
-  b.root.position.y = b.baseRootY ?? 0;
+  b.baseRootX ??= b.root.position.x;
+  b.baseRootY ??= b.root.position.y;
+  b.root.position.x = b.baseRootX;
+  b.root.position.y = b.baseRootY;
   if (b.root.userData) b.root.userData._ingressApplied = b.root.userData._anchoredInterpApplied = false;
   return b;
 }
@@ -421,6 +423,7 @@ export function createMissionDirector(cfg) {
     state.score = cp.score;
     state.weaponTier = cp.weaponTier;
     state.bombs = cp.bombs;
+    state.checkpoint = { ...cp };
     state.invulnTimer = 0;
     state.phaseInvulnTimer = MISSION_START_INVULN_SEC;
     spawnInitialSectorEncounter(cp.level);

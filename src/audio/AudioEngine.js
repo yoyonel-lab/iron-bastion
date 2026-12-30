@@ -66,8 +66,7 @@ const LOADED_METHODS = (
   'ensureLevel3Scores ensureAllScores ensureSoundBank'
 ).split(' ');
 const VOID_METHODS = (
-  'syncPresetGraph applyVolumes silenceEngine playUiClick playBarrelRoll ' +
-  'duckForComms playCommsChirp playVoiceBleep dispose'
+  'syncPresetGraph applyVolumes playUiClick playBarrelRoll ' + 'duckForComms playCommsChirp playVoiceBleep dispose'
 ).split(' ');
 const NULL_METHODS = ['getStats'];
 const KEYS = ['phase1', 'boss1', 'level2', 'boss2', 'level3', 'boss3'];
@@ -172,6 +171,7 @@ export function createAudioEngine(
     simSpeed: 1,
     silentSeek: false,
     pauseDuck: false,
+    silenced: false,
     wantInit: false,
   };
   const lg = {
@@ -198,6 +198,10 @@ export function createAudioEngine(
     if (pending.silentSeek) s.setSilentSeek?.(true);
     if (pending.pauseDuck) s.setPauseDuck?.(true);
     if (lg.trackKey || lg.playing) s.restoreBgmLogicalSnapshot?.(lg, lg.lastSimTime);
+    if (pending.silenced) {
+      pending.silenced = false;
+      s.silenceEngine?.();
+    }
     if (pending.wantInit) {
       pending.wantInit = false;
       s.init?.();
@@ -221,7 +225,11 @@ export function createAudioEngine(
   const init = () => (activeSound ? activeSound.init?.() : ((pending.wantInit = true), ensureLoaded()));
 
   function stepPendingOutbox(t, slot, simTime) {
-    if (t === SIM_EVENT.AUDIO_RESET_BGM) {
+    if (t === SIM_EVENT.AUDIO_SILENCE_ENGINE) {
+      pending.silenced = true;
+      lg.playing = false;
+    } else if (t === SIM_EVENT.AUDIO_RESET_BGM) {
+      pending.silenced = false;
       lg.trackKey = lg.lastSimTime = null;
       lg.playing = lg.isBoss = false;
       lg.level = 1;
@@ -230,13 +238,14 @@ export function createAudioEngine(
       const d = slot.a ?? 0.8;
       lg.xfadeUntilSimTime = simTime + Math.max(0.12, d * 0.45);
       lg.xfadeDurSec = Math.max(0.25, d);
-    } else if (
-      t === SIM_EVENT.AUDIO_UPDATE_BGM &&
-      stepPendingBgm(lg, Boolean(slot.a), Boolean(slot.b), slot.c, simTime) &&
-      !loadPromise &&
-      !pending.silentSeek
-    ) {
-      void ensureLoaded();
+    } else if (t === SIM_EVENT.AUDIO_UPDATE_BGM) {
+      if (slot.a) pending.silenced = false;
+      if (
+        stepPendingBgm(lg, Boolean(slot.a), Boolean(slot.b), slot.c, simTime) &&
+        !loadPromise &&
+        !pending.silentSeek
+      )
+        void ensureLoaded();
     }
   }
 
@@ -303,6 +312,8 @@ export function createAudioEngine(
     setPauseDuck: (v) => setFlag('pauseDuck', 'setPauseDuck', Boolean(v)),
     setSimSpeed: (v) => setFlag('simSpeed', 'setSimSpeed', v),
     setSilentSeek: (v) => setFlag('silentSeek', 'setSilentSeek', Boolean(v)),
+    silenceEngine: () =>
+      activeSound ? activeSound.silenceEngine?.() : void ((pending.silenced = true), (lg.playing = false)),
     flushBgmVoices: (opts) => activeSound?.flushBgmVoices?.(opts) ?? 0,
     resyncBgm: (t = null) =>
       activeSound
@@ -311,6 +322,7 @@ export function createAudioEngine(
     getBgmLogicalSnapshot: () =>
       activeSound ? (/** @type {any} */ (activeSound).getBgmLogicalSnapshot?.() ?? null) : snapOf(lg),
     restoreBgmLogicalSnapshot: (s, t = null) => {
+      if (s?.playing) pending.silenced = false;
       if (activeSound) return activeSound.restoreBgmLogicalSnapshot?.(s, t);
       if (s)
         syncSong(Object.assign(lg, snapOf(s)), (lg.lastSimTime = Number.isFinite(t) ? t : lg.trackStartSimTime));

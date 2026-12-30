@@ -261,20 +261,8 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       const payload = await refs.replayRecorder?.readLastReplayForUpload?.();
       return payload ? replayCloud.uploadNow({ ...payload, bypassAutoCheck: true }) : { ok: false };
     },
-    onDeleteReplay: async (/** @type {any} */ row) => {
-      const ls = await refs.replayRecorder?.readLastReplaySummary?.().catch(() => null);
-      const same =
-        ls &&
-        ((row.run_id && ls.run_id === row.run_id) ||
-          (ls.seed > 0 &&
-            ls.seed === row.seed &&
-            ls.total_ticks === row.total_ticks &&
-            ls.score === row.score &&
-            ls.sector_id === row.sector_id));
-      if (row.local || same) (refs.replayRecorder?.clearLastReplay?.(), refs.uiShell.syncReplayButtons?.());
-      if (row.pending) return (replayCloud.removePendingOutbox(row.run_id), { ok: true, localOnly: true });
-      return row.local ? { ok: true, localOnly: true } : replayCloud.deleteReplay(row.id);
-    },
+    onDeleteReplay: (/** @type {any} */ row) =>
+      import('./replaySession.js').then((m) => m.deleteModalReplayRow(b, row)),
     onOpenImport: () => (modal.close({ restoreFocus: false }), refs.uiShell.openImportPicker?.()),
     onCountChange: (/** @type {number} */ c) => refs.uiShell.syncCloudBadge?.(c),
   });
@@ -400,6 +388,7 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     onBeforeSeek: (/** @type {any} */ seekOpts) => {
       refs.stageReadiness?.cancelHold?.();
       world.ensureAllSectorsHydrated?.();
+      gfx.setFogNear(DEFAULT_CORRIDOR_FOG_NEAR);
       if (!seekOpts?.preservePhotoCamera)
         refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
       else if (state.fsm?.current === GAME_STATE.PAUSED_PHOTO) sim.fsm.dispatch(GAME_EVENT.RESUME_PHOTO);
@@ -422,7 +411,6 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       sectorBanner.setDamageVignette(0);
       gfx.setExposurePulse(0);
       gfx.setDesaturate(0);
-      gfx.setFogNear(DEFAULT_CORRIDOR_FOG_NEAR);
       gfx.waterVfx?.reset();
       gfx.waterPenetration?.reset();
       gfx.ringCollectVfx?.clear();

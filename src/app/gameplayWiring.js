@@ -30,6 +30,7 @@ export function createRuntimeSimulation({ gfx, world, settings, refs }) {
   const { state, kin, keys } = createGameState();
   const { tickInputQueue, clearInputs } = createInputQueueAndClearer();
   const disposeReplayBar = () => {
+    refs._barSeq = (refs._barSeq || 0) + 1;
     refs.replayBar?.dispose?.();
     refs.replayBar = null;
     refs.replayBarAdapter = null;

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 import { readIbr2FileSync } from '../scripts/lib/read_ibr2.mjs';
 import { createAltitudeFrame, syncAltitudeFrame } from '../src/core/altitudeContract.js';
-import { getStateCaps } from '../src/core/gameFsm.js';
+import { GAME_STATE, getStateCaps } from '../src/core/gameFsm.js';
 import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
 import { installDeterministicRng } from '../src/core/rng.js';
 import { SESSION_STATE, createSessionFsm, forceSessionState, getSessionCaps } from '../src/core/sessionFsm.js';
@@ -378,6 +378,15 @@ test('P0-5: setupSectorScene updates state.checkpoint so retrySector stays in S2
   assert.equal(g.state.score, 12345);
   assert.equal(g.state.weaponTier, 3);
   assert.equal(g.state.bombs, 1);
+  // F1 regression: 2nd+ consecutive retry in same sector must still preserve checkpoint score/tier/bombs
+  g.state.score = 99999;
+  g.state.weaponTier = 2;
+  g.state.bombs = 0;
+  g.sim.retrySector();
+  assert.equal(g.state.level, 2);
+  assert.equal(g.state.score, 12345);
+  assert.equal(g.state.weaponTier, 3);
+  assert.equal(g.state.bombs, 1);
 
   g.state.score = 33000;
   g.sim.enterSector(3);
@@ -695,4 +704,190 @@ test('Pass-1 Blocking #1: mid-chunk cancelSeek from REPLAY_ENDED runs cut cleanu
   assert.equal(g.state.userPaused, true);
   assert.equal(g.state.debugClockPaused, false);
   assert.deepEqual(hooks, ['audioResync', 'cutSeeked', 'flushClock']);
+});
+
+test('External review F2..F5, F8 & F10: sector-jump/photo Loop A-B hold, pre-load silenceEngine, mountReplayBar race, fogNear parity & clearLastReplay', async () => {
+  const { mountReplayBarInstance, createReplayBarAdapter } = await import('../src/app/replaySession.js');
+  const { resetBossRootVisuals } = await import('../src/gameplay/missionDirector.js');
+
+  // F10: non-zero authored boss root X/Y captured before first combat spawn
+  const customBoss = { root: { position: { x: 4.5, y: -2.25, z: -60 }, userData: { _ingressApplied: true } } };
+  resetBossRootVisuals(customBoss);
+  customBoss.root.position.x = 99;
+  customBoss.root.position.y = -88;
+  resetBossRootVisuals(customBoss);
+  assert.equal(customBoss.root.position.x, 4.5);
+  assert.equal(customBoss.root.position.y, -2.25);
+
+  // F2: seekToSector & stepPhotoForward past loopB must set loopHoldAboveB (zero yank back to loopA)
+  const st = { session: { current: SESSION_STATE.REPLAY_PLAYING }, fsm: { current: GAME_STATE.CORRIDOR_PLAY } };
+  let curTick = 100;
+  let loopSeeks = 0;
+  const fakeRec = {
+    getStatus: () => ({
+      tick: curTick,
+      totalTicks: 5000,
+      startLevel: 1,
+      ended: false,
+      seeking: false,
+      checkpoints: [
+        { level: 2, tick: 1200 },
+        { level: 3, tick: 3200 },
+      ],
+    }),
+    seekToTick: async (t) => ((loopSeeks += 1), (curTick = t), { ok: true, tick: t }),
+    seekToSector: async (lvl) => ((curTick = lvl === 3 ? 3200 : 1200), { ok: true, tick: curTick }),
+  };
+  let photoActive = false;
+  const adp = createReplayBarAdapter({
+    initialKind: 'ibr2',
+    state: st,
+    replayRecorder: fakeRec,
+    replay: fakeRec,
+    photo: {
+      isActive: () => photoActive,
+      exitPhotoMode() {},
+      captureCameraRig: () => ({}),
+      restoreCameraRig() {},
+    },
+    getLoopRef: () => ({
+      stepDeterministicFrame: () => {
+        curTick += 1;
+      },
+      renderCurrentFrame() {},
+    }),
+  });
+  adp.setLoopA(600);
+  adp.setLoopB(2400);
+  await adp.seekToSector(3);
+  assert.equal(curTick, 3200);
+  assert.equal(adp.checkLoopPlayback(), false, 'Sector jump above B must hold loop until tick drops below B');
+  assert.equal(loopSeeks, 0);
+  curTick = 2399;
+  assert.equal(adp.checkLoopPlayback(), false);
+  curTick = 2400;
+  assert.equal(adp.checkLoopPlayback(), true, 'Dropping below B re-arms Loop A-B');
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+  assert.equal(loopSeeks, 1);
+
+  // Also test stepPhotoForward crossing loopB
+  curTick = 2399;
+  photoActive = true;
+  st.session = { current: SESSION_STATE.PHOTO_INSPECT, returnSession: SESSION_STATE.REPLAY_PLAYING };
+  await adp.stepPhotoFrame(1);
+  assert.equal(curTick, 2400);
+  photoActive = false;
+  st.session.current = SESSION_STATE.REPLAY_PLAYING;
+  assert.equal(adp.checkLoopPlayback(), false, 'Photo +1f onto/above B must hold loop');
+
+  // F3: silenceEngine() (both direct method and AUDIO_SILENCE_ENGINE outbox) before SoundEngine loads stays silent
+  let resolveLoader;
+  let silencedCalls = 0;
+  let restoredPlaying = null;
+  class FakeSound {
+    restoreBgmLogicalSnapshot(snap) {
+      restoredPlaying = snap.playing;
+    }
+    silenceEngine() {
+      silencedCalls++;
+    }
+  }
+  const lazyAudio = createAudioEngine({ bgmOrchestral: false }, null, {
+    loadSoundEngine: () => new Promise((r) => (resolveLoader = r)),
+  });
+  lazyAudio.processOutboxEvent({ type: SIM_EVENT.AUDIO_UPDATE_BGM, a: 1, b: 0, c: 1 }, 0.5);
+  await Promise.resolve();
+  lazyAudio.silenceEngine();
+  assert.equal(lazyAudio.getBgmState().playing, false);
+  // Also cover SIM_EVENT.AUDIO_SILENCE_ENGINE via outbox before load completes
+  lazyAudio.processOutboxEvent({ type: SIM_EVENT.AUDIO_UPDATE_BGM, a: 1, b: 0, c: 1 }, 0.6);
+  lazyAudio.processOutboxEvent({ type: SIM_EVENT.AUDIO_SILENCE_ENGINE }, 0.7);
+  assert.equal(lazyAudio.getBgmState().playing, false);
+  resolveLoader({ SoundEngine: FakeSound });
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+  assert.equal(restoredPlaying, false);
+  assert.equal(silencedCalls, 1);
+
+  // F4: concurrent mountReplayBarInstance never orphans a superseded bar
+  let resolveBarA;
+  let createdBars = 0;
+  let disposedBars = 0;
+  const refs = {};
+  const ctx = {
+    state: st,
+    audio: {},
+    settingsStore: { subscribe: () => () => {}, get: () => ({}) },
+    commandBus: { dispatch() {} },
+    refs,
+    disposeReplayBar: () => {
+      refs._barSeq = (refs._barSeq || 0) + 1;
+      refs.replayBar?.dispose?.();
+      refs.replayBar = null;
+    },
+  };
+  const makeBarMod = () => ({
+    createReplayBar: () => {
+      createdBars++;
+      return { id: createdBars, dispose: () => disposedBars++ };
+    },
+  });
+  const pA = mountReplayBarInstance(
+    ctx,
+    () => new Promise((r) => (resolveBarA = r)),
+    () => {},
+    null,
+    {}
+  );
+  const pB = mountReplayBarInstance(
+    ctx,
+    () => Promise.resolve(makeBarMod()),
+    () => {},
+    null,
+    {}
+  );
+  const barB = await pB;
+  resolveBarA(makeBarMod());
+  const barA = await pA;
+  assert.equal(createdBars, 1, 'Superseded mount A must not instantiate an orphaned replayBar');
+  assert.equal(barA, barB);
+  assert.equal(disposedBars, 0);
+
+  // F5: flushSilentBgm forwards SIM_EVENT.FOG_NEAR so paused seek inside BOSS_APPROACH keeps exact fogNear
+  let fogVal = 95;
+  const oc = createOutboxConsumer({
+    doc: null,
+    isReplayMode: () => true,
+    onFogNear: (v) => (fogVal = v),
+  });
+  const ob = { drain: (fn) => fn({ type: SIM_EVENT.FOG_NEAR, a: 71.5 }) };
+  oc.flushSilentBgm(ob);
+  assert.equal(fogVal, 71.5);
+
+  // F8: clearLastReplay during record_ended preserves recorded ticks & currentRunId for Retry Sector
+  const g8 = createHeadlessGame({ seed: 91 });
+  let tickIn8 = null;
+  let tickAfter8 = null;
+  const recLoop = createReplayRecorder({
+    state: g8.state,
+    keys: g8.keys,
+    sim: g8.sim,
+    rawStartMission: g8.sim.startMission,
+    scene: g8.scene,
+    getLoopRef: () => ({
+      setTickInputHandler: (fn) => (tickIn8 = fn),
+      setAfterPhysicsTick: (fn) => (tickAfter8 = fn),
+      flushResumeClock() {},
+    }),
+  });
+  recLoop.startRecording({ seed: 91, startLevel: 1 });
+  const runIdBefore = recLoop.getStatus().runId;
+  for (let i = 0; i < 10; i++) {
+    tickIn8();
+    tickAfter8();
+  }
+  recLoop.pauseRecordingAtMissionEnd();
+  assert.equal(recLoop.getStatus().mode, 'record_ended');
+  recLoop.clearLastReplay({ storage: { removeItem() {} } });
+  assert.equal(recLoop.getRecordedTicks(), 10);
+  assert.equal(recLoop.getStatus().runId, runIdBefore);
 });

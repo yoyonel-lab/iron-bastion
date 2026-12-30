@@ -107,17 +107,17 @@ Les manettes **PlayStation 2 (DualShock 2)** et **DualShock 3** utilisées via u
   - **`PNG` (`C`)** : exécute `renderCurrentFrame()` puis `canvas.toBlob('image/png')` à la demande (`0` coût FPS/VRAM hors capture, pas de `preserveDrawingBuffer: true`) et télécharge **`iron-bastion-photo-s<lvl>-<tick>.png`** 100 % sans HUD.
   - **`HIDE UI` (`H`)** : masque instantanément `#photo-banner`, `#telemetry-badge`, le HUD et `#touch-photo-bar` (`body.photo-chrome-hidden`), laissant uniquement la pilule discrète `SHOW UI [H]` (`#photo-restore-ui`) en bas à droite pour éviter tout blocage sur mobile/souris.
 
-|                   Barre Photo unifiée en Replay (`FOV` · `ROLL` · `±1f` · `PNG`)                   |              Orbite libre + Focale `85 mm` + Roll `+18°` après step `±1f`              |
-| :------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------: |
-| ![Barre Photo unifiée Corridor Desktop 1920x1080](/images/ui/photo-lot2-corridor-bar.webp)         | ![Optiques Photo 85mm Roll +18° après step ±1f](/images/ui/photo-lot2-optics-roll-step.webp) |
-|                  Capture PNG WebGL2 propre (`0` pixel HUD/DOM, `1920×1080`)                        |                 Mode `HIDE UI [H]` (`#photo-banner` & barre masqués)                   |
-| ![Capture PNG propre WebGL2 sans HUD](/images/ui/photo-lot2-clean-png.webp)                        | ![Photo Mode HIDE UI complet avec pilule SHOW UI](/images/ui/photo-lot2-chrome-hidden.webp) |
-|                      Mode Photo universel en `BOSS_REVEAL` (S1 Dreadnought)                        |                Mode Photo universel en `BOSS_DEFEATED` (explosion finale)              |
-| ![Mode Photo universel sur BOSS_REVEAL](/images/ui/photo-lot2-boss-reveal.webp)                    | ![Mode Photo universel sur BOSS_DEFEATED](/images/ui/photo-lot2-boss-defeated.webp)    |
-|                     Mode Photo universel en `DYING_DIVE` (vol Live, `±1f` masqué)                  |          Mode Photo depuis `REPLAY_ENDED` (`#end-screen` masqué automatiquement)       |
-| ![Mode Photo universel sur DYING_DIVE Live](/images/ui/photo-lot2-dying-dive.webp)                 | ![Mode Photo depuis REPLAY_ENDED](/images/ui/photo-lot2-replay-ended.webp)             |
-|                     Barre Photo unifiée Mobile Tactile paysage (`844×390`)                         |                                                                                        |
-| ![Barre Photo unifiée Mobile tactile 844x390](/images/ui/photo-lot2-mobile-touch.webp)             |                                                                                        |
+|               Barre Photo unifiée en Replay (`FOV` · `ROLL` · `±1f` · `PNG`)               |                 Orbite libre + Focale `85 mm` + Roll `+18°` après step `±1f`                 |
+| :----------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: |
+| ![Barre Photo unifiée Corridor Desktop 1920x1080](/images/ui/photo-lot2-corridor-bar.webp) | ![Optiques Photo 85mm Roll +18° après step ±1f](/images/ui/photo-lot2-optics-roll-step.webp) |
+|                 Capture PNG WebGL2 propre (`0` pixel HUD/DOM, `1920×1080`)                 |                     Mode `HIDE UI [H]` (`#photo-banner` & barre masqués)                     |
+|        ![Capture PNG propre WebGL2 sans HUD](/images/ui/photo-lot2-clean-png.webp)         | ![Photo Mode HIDE UI complet avec pilule SHOW UI](/images/ui/photo-lot2-chrome-hidden.webp)  |
+|                   Mode Photo universel en `BOSS_REVEAL` (S1 Dreadnought)                   |                  Mode Photo universel en `BOSS_DEFEATED` (explosion finale)                  |
+|      ![Mode Photo universel sur BOSS_REVEAL](/images/ui/photo-lot2-boss-reveal.webp)       |     ![Mode Photo universel sur BOSS_DEFEATED](/images/ui/photo-lot2-boss-defeated.webp)      |
+|               Mode Photo universel en `DYING_DIVE` (vol Live, `±1f` masqué)                |           Mode Photo depuis `REPLAY_ENDED` (`#end-screen` masqué automatiquement)            |
+|     ![Mode Photo universel sur DYING_DIVE Live](/images/ui/photo-lot2-dying-dive.webp)     |          ![Mode Photo depuis REPLAY_ENDED](/images/ui/photo-lot2-replay-ended.webp)          |
+|                   Barre Photo unifiée Mobile Tactile paysage (`844×390`)                   |                                                                                              |
+|   ![Barre Photo unifiée Mobile tactile 844x390](/images/ui/photo-lot2-mobile-touch.webp)   |                                                                                              |
 
 ## Replays & Lecteur Transport Style YouTube (`task play` · `task play:prod` · `task replay:last` · `task replay:watch`)
 
@@ -142,7 +142,7 @@ Les replays sont accessibles directement depuis les menus du jeu sans URL ni con
     - **Graphics quality** (`#replay-menu-quality`) : bascule rapide en 2 clics sur les **5 presets** (`ULTRA`, `HIGH`, `BALANCED`, `PERF`, `MOBILE`) via `settingsStore.applyPreset()` avec re-rendu immédiat même en pause (`requestPausedRender`), plus bouton **`All Settings…`**.
     - **All Settings…** (`#replay-menu-all-settings`) : ouvre directement la modale complète 5 onglets (`#pause-screen`, titre `REPLAY PAUSED`, bouton **`RESTART REPLAY`** qui redémarre le replay sans jamais lancer de run live, et `EXIT REPLAY`).
     - **Background opacity** (`#replay-menu-opacity`) : `0 %` à `95 %` (presets `10 %` / `20 %` / `45 %` / `80 %`), synchronisé avec `PAUSED → SYSTEM → REPLAY PLAYER BACKGROUND`.
-    - **Loop & `A↔B` (`#replay-loop-section`)** : boutons **`Set A`** (`I`), **`Set B`** (`O`, écart mini `6` ticks, permutation auto si `B < A`), **`Clear`** (`Shift+L`) et toggle **`Loop`** (`L`, rebouclage auto en fin de replay `REPLAY_ENDED` tout en préservant la vitesse). Jamais déclenché en pause, en Mode Photo ou pendant un glisser du curseur (`scrubbing` ; un scrub volontaire au-delà de `B` suspend le retour à `A` tant que la lecture n'est pas repassée sous `B`).
+    - **Loop & `A↔B` (`#replay-loop-section`)** : boutons **`Set A`** (`I`), **`Set B`** (`O`, écart mini `6` ticks, permutation auto si `B < A`), **`Clear`** (`Shift+L`) et toggle **`Loop`** (`L`, rebouclage auto en fin de replay `REPLAY_ENDED` tout en préservant la vitesse). Jamais déclenché en pause, en Mode Photo ou pendant un glisser du curseur (`scrubbing` ; un seek volontaire au-delà de `B` — glisser timeline, saut de chapitre secteur `S1–S3` / `L1/R1` ou avance `+1f` en Mode Photo — suspend le retour à `A` tant que la lecture n'est pas repassée sous `B`).
     - **Outils & HUD (`#replay-tools-section`, accessibles sans `?debug=1`)** : toggles directs **`Input (F5)`** (afficheur d'entrées style SF6 repositionné au-dessus du deck) et **`Perf (F2)`** (Hardware Profiler live décalant automatiquement le graphe F5 pour éviter tout chevauchement).
     - **Fichiers `.ibr2`** (pied compact du popover) : `⬇` export `.ibr2` et `📂` import `.ibr2`.
   - **Bandeau joueur adaptatif** : affiche par défaut `S<n> CORRIDOR/BOSS · <score>` + indicateur actif `A↔B` / `LOOP` + rappels contextuels Desktop (`[Space] · [P] Photo · [H] Clean · [F3]`, `CLEAN CINEMA`, `PURE CINEMA`) ou Tactile ; la télémétrie technique BGM (`sim`, `ctx`, `Δ ms`, `R<n>`) reste disponible dès que `debug-unlocked` est actif (`Ctrl+Shift+D` ou `?debug=1`).
@@ -151,19 +151,19 @@ Les replays sont accessibles directement depuis les menus du jeu sans URL ni con
   - **Manette (Xbox & PlayStation unifiés)** : `×`/`A` (Activer focus ou Play/Pause), `○`/`B` (Retour popover ou Play/Pause), **`□`/`X` ou `Touchpad`** (Mode Photo), **`△`/`Y`** (Popover `⚙`), **`OPTIONS`/`START`** (Modale Full Settings / Pause), **`SHARE`/`SELECT`** (Cycle Cinéma 3 états `[H]`), `L1`/`R1` (`LB`/`RB`) Secteur `−1`/`+1`, **`L2`/`R2` (`LT`/`RT`)** Seek `±5 s` en lecture ou `±1 frame` en pause.
 - **Touche `Échap` universelle (tous niveaux & sous-menus)** : dépile proprement du plus interne au plus externe : sous-menu Réglages Replay → popover Replay → annulation confirmation Abort → section avancée `<details>` ouverte → fermeture modale Pause/Réglages → inspecteurs debug (`F7`/`F6`/`F5`/`F4`/`F2`/`?reveal=`) → Mode Photo → annulation d'un seek chunké en cours (`cancelSeek` en `REPLAY_SEEKING`, ou sortie replay en repli) → retour Menu Titre depuis Victoire/Défaite → Pause/Réglages en vol ou en replay (y compris `REPLAY_ENDED`, avec `RESTART REPLAY` & `EXIT REPLAY`) → fermeture Comms → ouverture/fermeture Réglages sur Écran Titre.
 
-|                       Deck Replay complet (`S1–S3` + `📷` + `👁` + repères timeline)       |                    Popover `⚙` — Qualité Graphique rapide (5 presets)                    |
-| :----------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------: |
-| ![Deck Replay avec marqueurs hybrides Desktop 1920x1080](/images/ui/replay-lot3-markers-normal.webp) | ![Popover Qualité Graphique 5 presets](/images/ui/replay-lot1-quality-popover.webp)      |
-|                     Mode `Clean Cinema` (`[H]` état 1 — HUD masqué, deck actif)            |                   Mode `Pure Cinema` (`[H]` état 2 — scène 3D 100 % pure)                |
-| ![Mode Clean Cinema replay](/images/ui/replay-lot3-cinema-clean.webp)                      | ![Mode Pure Cinema replay](/images/ui/replay-lot3-cinema-pure.webp)                      |
-|                  Popover `⚙` : Boucle `A↔B` surlignée + Outils `F5`/`F2`                   |              Outil joueur `Input Display (F5)` sans `?debug=1` (zéro overlap)            |
-| ![Boucle A-B et popover complet](/images/ui/replay-lot3-loop-ab.webp)                      | ![Input Display F5 en replay sans debug](/images/ui/replay-lot3-tools-f5-input.webp)     |
-|                    Outil joueur `Perf Profiler (F2)` sans `?debug=1`                       |                 Mobile tactile paysage (`915×412`, popover + `A↔B` + `F5/F2`)            |
-| ![Perf Profiler F2 en replay sans debug](/images/ui/replay-lot3-tools-f2-perf.webp)        | ![Lecteur Replay Lot 3 mobile paysage](/images/ui/replay-lot3-mobile-landscape.webp)     |
-|                     Modale Pause / All Settings (`RESTART REPLAY`)                         |                   Mode Photo ouvert depuis le bouton `📷` du deck                        |
-| ![Modale Pause Replay RESTART REPLAY](/images/ui/replay-lot1-pause-modal.webp)             | ![Mode Photo depuis bouton deck replay](/images/ui/replay-lot1-photo-mode.webp)          |
-|         Fin de Replay (`REPLAY_ENDED`) — Media Player pur sans modale `#end-screen`        |     Rewind timeline post-défaite Boss S3 → Couloir S3 intact (`basePos`, `ΔZ = 0 m`)     |
-| ![Fin de replay Media Player pur S3 Boss](/images/ui/replay-ended-media-player.webp)       | ![Rewind couloir S3 intact apres defaite Boss](/images/ui/replay-s3-rewind-intact.webp)  |
+|                    Deck Replay complet (`S1–S3` + `📷` + `👁` + repères timeline)                     |                   Popover `⚙` — Qualité Graphique rapide (5 presets)                    |
+| :--------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: |
+| ![Deck Replay avec marqueurs hybrides Desktop 1920x1080](/images/ui/replay-lot3-markers-normal.webp) |   ![Popover Qualité Graphique 5 presets](/images/ui/replay-lot1-quality-popover.webp)   |
+|                     Mode `Clean Cinema` (`[H]` état 1 — HUD masqué, deck actif)                      |                 Mode `Pure Cinema` (`[H]` état 2 — scène 3D 100 % pure)                 |
+|                ![Mode Clean Cinema replay](/images/ui/replay-lot3-cinema-clean.webp)                 |           ![Mode Pure Cinema replay](/images/ui/replay-lot3-cinema-pure.webp)           |
+|                       Popover `⚙` : Boucle `A↔B` surlignée + Outils `F5`/`F2`                        |            Outil joueur `Input Display (F5)` sans `?debug=1` (zéro overlap)             |
+|                ![Boucle A-B et popover complet](/images/ui/replay-lot3-loop-ab.webp)                 |  ![Input Display F5 en replay sans debug](/images/ui/replay-lot3-tools-f5-input.webp)   |
+|                          Outil joueur `Perf Profiler (F2)` sans `?debug=1`                           |              Mobile tactile paysage (`915×412`, popover + `A↔B` + `F5/F2`)              |
+|         ![Perf Profiler F2 en replay sans debug](/images/ui/replay-lot3-tools-f2-perf.webp)          |  ![Lecteur Replay Lot 3 mobile paysage](/images/ui/replay-lot3-mobile-landscape.webp)   |
+|                            Modale Pause / All Settings (`RESTART REPLAY`)                            |                     Mode Photo ouvert depuis le bouton `📷` du deck                     |
+|            ![Modale Pause Replay RESTART REPLAY](/images/ui/replay-lot1-pause-modal.webp)            |     ![Mode Photo depuis bouton deck replay](/images/ui/replay-lot1-photo-mode.webp)     |
+|             Fin de Replay (`REPLAY_ENDED`) — Media Player pur sans modale `#end-screen`              |    Rewind timeline post-défaite Boss S3 → Couloir S3 intact (`basePos`, `ΔZ = 0 m`)     |
+|         ![Fin de replay Media Player pur S3 Boss](/images/ui/replay-ended-media-player.webp)         | ![Rewind couloir S3 intact apres defaite Boss](/images/ui/replay-s3-rewind-intact.webp) |
 
 ### Stockage local, vie privée & partage `.ibr2`
 
