@@ -75,9 +75,19 @@ function collectDocConsole(params, errors) {
 }
 
 const activeStops = new Set();
+let shuttingDown = false;
 
-function stopAllActive() {
-  for (const stop of [...activeStops]) stop();
+async function stopAllActive() {
+  shuttingDown = true;
+  const tasks = [...activeStops].map((stop) => Promise.resolve().then(() => stop()));
+  let timer;
+  const grace = new Promise((r) => {
+    // sleep-allow: bounded SIGINT/SIGTERM teardown grace cap
+    timer = setTimeout(r, 500);
+    timer.unref?.();
+  });
+  await Promise.race([Promise.allSettled(tasks), grace]);
+  clearTimeout(timer);
 }
 
 async function startVitepressServer(args, basePrefix) {
@@ -214,6 +224,8 @@ async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate, mode) {
 }
 
 async function runSuiteInSession(mode, baseUrl) {
+  if (shuttingDown) return { mode, routesChecked: 0, issues: 0 };
+  let earlyStop = null;
   const session = await openSession(
     `${baseUrl}${DOC_CHECKS[0].path}`,
     `DOCS_E2E_${mode.toUpperCase()}`,
@@ -221,30 +233,40 @@ async function runSuiteInSession(mode, baseUrl) {
     {
       urlMatch: 'http',
       onConsole: collectDocConsole,
+      onSpawn: (killEarly) => {
+        earlyStop = () => {
+          activeStops.delete(earlyStop);
+          return killEarly();
+        };
+        activeStops.add(earlyStop);
+        if (shuttingDown) earlyStop();
+      },
     }
   );
+  if (earlyStop) activeStops.delete(earlyStop);
   const close = () => {
     activeStops.delete(close);
-    session.close();
+    return session.close();
   };
   activeStops.add(close);
+  if (shuttingDown) {
+    await close();
+    return { mode, routesChecked: 0, issues: 0 };
+  }
   try {
     await verifySuiteRoutes(session, baseUrl, true, mode);
     return { mode, routesChecked: DOC_CHECKS.length, issues: 0 };
   } finally {
-    close();
+    await close();
   }
 }
 
 async function main() {
-  const onSigInt = () => {
-    stopAllActive();
-    process.exit(130);
+  const handleSignal = (code) => () => {
+    void stopAllActive().finally(() => process.exit(code));
   };
-  const onSigTerm = () => {
-    stopAllActive();
-    process.exit(143);
-  };
+  const onSigInt = handleSignal(130);
+  const onSigTerm = handleSignal(143);
   process.once('SIGINT', onSigInt);
   process.once('SIGTERM', onSigTerm);
   try {
@@ -267,7 +289,7 @@ async function main() {
   } finally {
     process.off('SIGINT', onSigInt);
     process.off('SIGTERM', onSigTerm);
-    stopAllActive();
+    await stopAllActive();
   }
 }
 

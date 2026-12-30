@@ -4,9 +4,9 @@
 
 ---
 
-## 1. Flux d'Écrans & Machine à États UX
+## 1. Flux d'Écrans & Machine à États UX _(Parcours Nominal Simplifié)_
 
-La machine à états simulation ([gameFsm.js](../../src/core/gameFsm.js)) expose **`13` états live** (`Implémenté v0.54.0`). La cible **`v1.0.0`** sépare explicitement le menu de pause jouable (`PAUSED_MENU`) du mode photo libre (`PAUSED_PHOTO`) et ajoute les vues résultats détaillés, leaderboard et unlocks.
+La machine à états simulation ([gameFsm.js](../../src/core/gameFsm.js)) expose **`13` états live** (`Implémenté v0.54.0`). Le diagramme ci-dessous montre le **parcours nominal simplifié** ; en pratique, `PAUSE_PHOTO` (`canPausePhoto: true`) est autorisé depuis **`11` états** (tous les états hors `TITLE` et `PAUSED_PHOTO` lui-même, soit `12` états avec `canPausePhoto: true` pour basculer entrée/sortie), et `RESUME_PHOTO` retourne dynamiquement à `fsm.returnState`. La cible **`v1.0.0`** sépare explicitement le menu de pause jouable (`PAUSED_MENU`) du mode photo libre (`PAUSED_PHOTO`) et ajoute les vues résultats détaillés, leaderboard et unlocks.
 
 ```mermaid
 flowchart TD
@@ -107,7 +107,7 @@ Sources : [settings.js](../../src/core/settings.js), [settingsSpecs.js](../../sr
 | **`screenShakeScale`**              | `0–100 %`                                            | Atténue visuellement le trauma caméra (dont rayon boss `trauma +0.35`). Forcé à `0 %` si `prefers-reduced-motion`. |
 | **`railRollComfort`**               | `0–100 %`                                            | Atténue le roulis caméra sur spline Bishop `v2` (Actes III–IV S4). Strictement visuel (`0 ULP` simulation).        |
 | **Palette daltonienne télégraphes** | `Off` / `Protanopie` / `Deutéranopie` / `Tritanopie` | Double encodage systématique **forme + couleur + audio** sur les rayons boss, lock-on et alertes critiques.        |
-| **Échelle HUD étendue**             | `85–125 %`                                           | Extension de `UI_SCALE_OPTIONS` (`90/100/110 %` → plage continue ou paliers fins `85–125 %`).                      |
+| **Échelle HUD étendue**             | `85–125 %` (paliers discrets `5 %`)                  | Extension de `UI_SCALE_OPTIONS` (`90/100/110 %` → `9` paliers `0.85..1.25` par pas de `0.05`).                     |
 
 ---
 
@@ -120,10 +120,12 @@ Cible matérielle de référence : **Redmi Note 13 Pro+ 5G** sous **`com.brave.b
 - **Safe-zones `20:9`** : respect des encoches/caméras frontales et gestes système Android latéraux/inférieurs.
 - **Lisibilité compacte** : score pops compacts non bloquants au centre du réticule et indicateur synthétique de la cellule `7` pièces dans le HUD périphérique `MINIMAL`.
 
-| Budget latence bout-en-bout (`Cible v1.0.0`) | Simulation (`60 Hz`) |        Affichage        | Total maximal cible |
-| :------------------------------------------- | :------------------: | :---------------------: | :-----------------: |
-| **Mobile `120 Hz` (Brave Android)**          |     `≤ 16.6 ms`      | `≤ 8.3 ms` (`1` frame)  |    **`≤ 25 ms`**    |
-| **Desktop / Mobile `60 Hz`**                 |     `≤ 16.6 ms`      | `≤ 16.6 ms` (`1` frame) |    **`≤ 33 ms`**    |
+| Budget latence théorique cible (`Cible v1.0.0`) | Simulation (`60 Hz`) |        Affichage        | Total maximal cible |
+| :---------------------------------------------- | :------------------: | :---------------------: | :-----------------: |
+| **Mobile `120 Hz` (Brave Android)**             |     `≤ 16.6 ms`      | `≤ 8.3 ms` (`1` frame)  |    **`≤ 25 ms`**    |
+| **Desktop / Mobile `60 Hz`**                    |     `≤ 16.6 ms`      | `≤ 16.6 ms` (`1` frame) |    **`≤ 33 ms`**    |
+
+> _Note rigueur_ : ce tableau fixe un **budget cible théorique** (`1` tick sim + `1` frame d'affichage). Sa validation en **Lot C `#314`** exige une **mesure empirique input-to-photon (`P50 / P95 / P99`)** en régime thermique stable (après chauffe) combinant steering + lock-on + tir.
 
 |                  HUD Tactile Minimal Mobile (`v0.54.0`)                   |                     Safe-Zones Mobile `20:9` (`v0.54.0`)                      |
 | :-----------------------------------------------------------------------: | :---------------------------------------------------------------------------: |
@@ -133,6 +135,6 @@ Cible matérielle de référence : **Redmi Note 13 Pro+ 5G** sous **`com.brave.b
 
 ## 5. Politique de Localisation (`Cible v1.0.0`)
 
-- **État vérifié (`v0.54.0`)** : interface en jeu, libellés HUD et communications radio en **anglais (`en`)** par défaut.
-- **Architecture cible (`v1.0.0`)** : externalisation des tables de chaînes UI/comms vers des dictionnaires statiques afin de charger un **pack français (`fr`)** sans impacter le moteur de simulation (`0 ULP`, aucun hash de texte dans `IBR2`).
+- **État vérifié (`v0.54.0`)** : interface en jeu, libellés HUD et communications radio en **anglais (`en`)** par défaut (libellés encore inline dans `src/ui/statusStrings.js`).
+- **Contrat cible (`v1.0.0`, Lot C `#314`)** : externalisation des tables de chaînes UI/comms vers des dictionnaires statiques (`en` par défaut + pack **`fr`**), préférence persistée (`settings.lang`), **fallback automatique vers `en`** sur clé manquante, budget longueur HUD/comms anti-débordement, et test CI vérifiant la complétude `fr ≡ en` (`0` impact simulation, `0 ULP` `IBR2`).
 - **Hors périmètre `v1.0.0`** : traductions additionnelles (`es`, `de`, `ja`) classées **`Post-1.0`**.

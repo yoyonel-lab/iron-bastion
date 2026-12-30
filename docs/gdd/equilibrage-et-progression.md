@@ -56,14 +56,13 @@ flowchart LR
 > **Règles de Scoring Gelées (`Cible v1.0.0` — [Lot A `#312`](https://github.com/yoyonel-lab/iron-bastion/issues/312))** :
 >
 > - **Simulation 100 % SSOT (`0 ULP`)** : `state.score` est calculé exclusivement dans la simulation (jamais dans l'UI). Constantes unifiées : `SCORE_SHIELD_GEN = 1200`, `SCORE_BARBETTE = 600`, `BOSS_VICTORY_SCORE = 5000` (suppression de la divergence `GEN_DESTROY_PTS = 500` de `statusStrings.js`).
-> - **Combo × Multiplicateur** : fenêtre glissante **`COMBO_WINDOW_SEC = 3.5 s`**, paliers **`×1` → `×4` max** (`+1` palier tous les `3` kills). **Garde anti-milking** : les projectiles et salves de boss ne rafraîchissent jamais le combo ; seuls les kills ennemis et sous-ensembles destructibles font avancer la chaîne.
-> - **Payoff Barrel-Roll Deflect** : **`+150` pts** par projectile dévié + prolongation du timer combo (**`+1.5 s`**, plafonné à `3.5 s`).
-> - **Indicateur No-Hit live** : badge HUD discret `NO-HIT` actif tant que `damageTaken === 0` ; bonus **`NO_HIT_BONUS_PTS = 2000`** (seuil **`NO_HIT_MIN_SCORE = 500`**).
-> - **Coût d'opportunité Nova Bomb** : **`+500` pts** par bombe inutilisée en fin de secteur + exigence `bombsLost === 0` pour le rang **`S`**.
+> - **Portée exacte du Combo × Multiplicateur (`COMBO_WINDOW_SEC = 3.5 s`)** : paliers entiers **`×1` → `×4` max** (`+1` palier tous les `3` kills). Le multiplicateur s'applique **uniquement aux kills ennemis et aux sous-ensembles destructibles (`barbettes`, `générateurs`)** ; il ne s'applique jamais aux bonus de fin de secteur ni aux deflects.
+> - **Règle anti-milking fermée & Payoff Barrel-Roll Deflect** : **`+150` pts** (non multipliés) par projectile dévié. La prolongation du timer combo (**`+1.5 s`**, plafonnée à `3.5 s`) s'applique **strictement aux projectiles d'ennemis non-boss** (`0` prolongation et `0` rafraîchissement sur les projectiles/salves de boss — ferme tout farming en phase boss).
+> - **Ordre déterministe dans le tick `60 Hz`** : (1) décrémentation du timer combo → (2) résolution kills/sous-ensembles (avance combo + applique `×1..×4`) et deflects (`+150` plat ; `+1.5 s` uniquement non-boss) → (3) bonus de fin de secteur non multipliés (`NO_HIT_BONUS_PTS = 2000` si `damageTaken === 0` et score `≥ NO_HIT_MIN_SCORE = 500`, badge HUD live `NO-HIT` ; **`+500` pts** par Nova Bomb inutilisée + exigence `bombsLost === 0` pour le rang **`S`**).
 
-### Politique de Versioning `IBR2` & Saisons Leaderboard (`Cible v1.0.0`, Lot A `#312`)
+### Politique de Versioning `IBR2`, Intégrité & Saisons Leaderboard (`Cible v1.0.0`, Lot A `#312`)
 
-Source : [replayFormat.js](../../src/core/replayFormat.js).
+Source : [replayFormat.js](../../src/core/replayFormat.js), [replay_validator.php](../../api/src/replay_validator.php).
 
 | Constante SSOT                | Valeur live (`v0.54.0`) | Rôle contrat replay / classement                               |
 | :---------------------------- | :---------------------: | :------------------------------------------------------------- |
@@ -75,7 +74,10 @@ Source : [replayFormat.js](../../src/core/replayFormat.js).
 | `IBR2_MAX_META_BYTES`         |         `16384`         | Plafond du bloc JSON de métadonnées UTF-8 (`16 KiB`).          |
 | `IBR2_MAX_CLOUD_UPLOAD_BYTES` |        `512 KiB`        | Plafond gzip autorisé pour l'upload cloud serveur.             |
 
-- **Sceau d'équilibrage (`Cible v1.0.0`)** : ajout de **`tuningHash`** (FNV-1a des tables combat/scoring) en complément de **`levelHash`**.
+- **Séparation stricte en `3` niveaux de confiance (`Cible v1.0.0`, `#312`)** :
+  1. **Archivage / Ghost** : validation structurelle `replay_validator.php` (jamais bloquante sur anomalies de transition ; `sector_id` actuellement borné `1..3` dans `replay_validator.php` → à étendre à **`1..4`** pour S4).
+  2. **Éligibilité soumission classée** : exige `RETRY_SECTOR = 0` (`0x02` haut, à ajouter au scanner PHP), `SKIP_TRANSITION = 0` (`0x40` bas), `BOSS_DEBUG_JUMP = 0` (`0x04` haut), et paire **`(tuningHash, levelHash)`** présente dans la table canonique de la saison active.
+  3. **Certification compétitive** : `FNV-1a` (`tuningHash`/`levelHash`) est un **sceau de compatibilité** (pas une preuve cryptographique) ; les scores Top-N sont certifiés par **re-simulation headless déterministe**, et tout score non encore re-simulé est explicitement affiché comme **`provisoire / non certifié`**.
 - **Règle de saison** : tout incrément de `SIM_COMPAT_VERSION` ou changement de `tuningHash` ouvre automatiquement une **nouvelle saison Leaderboard** ; les anciens replays restent lisibles en archive sans polluer le classement actif.
 
 |              Écran Victoire (`v0.53.1`)              |                 Barre Replay Desktop (`v0.53.1`)                  |                Modale Mes Replays (`v0.53.1`)                 |
@@ -93,12 +95,13 @@ Source : [replayFormat.js](../../src/core/replayFormat.js).
 
 Principe : **montrer par la situation, zéro mur de texte**, prompts HUD compacts sensibles au périphérique actif (clavier / manette / tactile). **Exécution one-shot** (flag `localStorage`), **zéro impact sur le score ou le timer**, et désactivation automatique en run **ranked / speedrun**.
 
-| Instant S1 | Situation créée par le level design      | Micro-prompt contextuel                 | Critère de sortie / auto-skip (`Cible v1.0.0`) |
-| :--------: | :--------------------------------------- | :-------------------------------------- | :--------------------------------------------- |
-|  `0–8 s`   | Vague `xfoil` centrée faible cadence.    | Esquive + Tir continu (`WASD` / Clic)   | Premiers kills + feedback audio ou `t ≥ 8 s`.  |
-| `10–20 s`  | Salve lente droit sur le joueur.         | **Barrel-Roll** (`Double-tap` / bouton) | `≥ 1` deflect ou `20 s`.                       |
-| `22–34 s`  | Première `frigate` lourde isolée.        | **Lock-on Homing** (Maintenir tir)      | `≥ 2` lock-ons avant `t = 34 s`.               |
-| `35–48 s`  | Premier **G-Ring** lumineux bien centré. | Traverser l'anneau (Boost / Réparation) | `≥ 1` G-Ring ou `46 s`.                        |
+| Instant S1 | Situation créée par le level design       | Micro-prompt contextuel                 | Critère de sortie / auto-skip (`Cible v1.0.0`, `#314`) |
+| :--------: | :---------------------------------------- | :-------------------------------------- | :----------------------------------------------------- |
+|  `0–8 s`   | Vague `xfoil` centrée faible cadence.     | Esquive + Tir continu (`WASD` / Clic)   | Premiers kills + feedback audio ou `t ≥ 8 s`.          |
+| `10–20 s`  | Salve lente droit sur le joueur.          | **Barrel-Roll** (`Double-tap` / bouton) | `≥ 1` deflect ou `t ≥ 20 s`.                           |
+| `22–34 s`  | Première `frigate` lourde isolée.         | **Lock-on Homing** (Maintenir tir)      | `≥ 2` lock-ons avant `t = 34 s`.                       |
+| `36–46 s`  | Premier **G-Ring** lumineux bien centré.  | Traverser l'anneau (Boost / Réparation) | `≥ 1` G-Ring ou `t ≥ 46 s`.                            |
+|  `48 s+`   | Vague dense de clôture avant entrée boss. | **Nova Bomb** (Touche/bouton bombe)     | `≥ 1` Nova Bomb ou entrée `BOSS_APPROACH` (`50 s`).    |
 
 ---
 
@@ -112,12 +115,12 @@ Source SSOT : [gpuBudgets.js](../../src/core/gpuBudgets.js).
 | **`GPU_SHADER_BUDGET`**  | `maxPrograms ≤ 95` · `targetProgramsAfterDedup: 85` · `maxDuplicatePrograms = 0`             |
 | **`GPU_PASS_CONTRACTS`** | `shadowStatic ≤ 150 000 tris` · `shadowBoss ≤ 4 000 tris` · `waterRefl ≤ 25 000 tris`        |
 
-| Secteur / Phase                 | Draw Calls cible (`GPU_STAGE_BUDGETS`) | Garde-fou TBDR Mobile (`Mali-G610`)                                                                   |
-| :------------------------------ | :------------------------------------: | :---------------------------------------------------------------------------------------------------- |
-| `S1_CORRIDOR` / `S1_BOSS`       |           `≤ 110` / `≤ 100`            | Grille océan `MOBILE` (`8 064 tris`), `0` `PointLight` dyn.                                           |
-| `S2_CANYON` / `S2_BOSS`         |           `≤ 110` / `≤ 105`            | Occlusion canyon + ombres statiques amorties.                                                         |
-| `S3_AMAZON` / `S3_BOSS`         |           `≤ 185` / `≤ 200`            | Impostors 2.5D & cutout alpha maîtrisés (zéro swap LOD).                                              |
-| **S4 Réunion (`Cible v1.0.0`)** |      **Calibré Acte IV ≤ `185`**       | Overdraw pyro plafonné, GI chaude pré-bakée, `0` lampe dynamique supplémentaire dans le tube de lave. |
+| Secteur / Phase                 |             Draw Calls cible (`GPU_STAGE_BUDGETS`)             | Garde-fou TBDR Mobile (`Mali-G610`)                                                                   |
+| :------------------------------ | :------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------- |
+| `S1_CORRIDOR` / `S1_BOSS`       |                       `≤ 110` / `≤ 100`                        | Grille océan `MOBILE` (`8 064 tris`), `0` `PointLight` dyn.                                           |
+| `S2_CANYON` / `S2_BOSS`         |                       `≤ 110` / `≤ 105`                        | Occlusion canyon + ombres statiques amorties.                                                         |
+| `S3_AMAZON` / `S3_BOSS`         |                       `≤ 185` / `≤ 200`                        | Impostors 2.5D & cutout alpha maîtrisés (zéro swap LOD).                                              |
+| **S4 Réunion (`Cible v1.0.0`)** | **Objectif documentaire ≤ `185`** _(SSOT à ajouter en `#315`)_ | Overdraw pyro plafonné, GI chaude pré-bakée, `0` lampe dynamique supplémentaire dans le tube de lave. |
 
 ---
 

@@ -20,7 +20,7 @@ import {
   GPU_STAGE_BUDGETS,
 } from '../src/core/gpuBudgets.js';
 import { STICK_RADIUS_PX, SWIPE_MIN_PX, SWIPE_MAX_MS } from '../src/input/touchControls.js';
-import { GAME_STATE } from '../src/core/gameFsm.js';
+import { GAME_STATE, getStateCaps } from '../src/core/gameFsm.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -154,6 +154,8 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
   const hudSrc = read('src/ui/hudOverlays.js');
   const touchSrc = read('src/input/touchControls.js');
   const statusSrc = read('src/ui/statusStrings.js');
+  const phpValidatorSrc = read('api/src/replay_validator.php');
+  const replayFmtSrc = read('src/core/replayFormat.js');
   const uxDoc = read('docs/gdd/ux-ecrans-et-accessibilite.md');
   const eqDoc = read('docs/gdd/equilibrage-et-progression.md');
 
@@ -167,10 +169,22 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
   const genDestroyPts = extractNumber(statusSrc, /GEN_DESTROY_PTS\s*=\s*(\d+)/, 'GEN_DESTROY_PTS');
   assert.equal(IBR2_MAX_CLOUD_UPLOAD_BYTES % 1024, 0, 'IBR2_MAX_CLOUD_UPLOAD_BYTES must be an exact KiB multiple');
   const cloudMaxKiB = IBR2_MAX_CLOUD_UPLOAD_BYTES / 1024;
+  const pauseCapStates = Object.keys(GAME_STATE).filter((k) => getStateCaps(k).canPausePhoto);
+  const pauseEnterCount = pauseCapStates.filter((k) => k !== GAME_STATE.PAUSED_PHOTO).length;
+
+  assert.match(replayFmtSrc, /RETRY_SECTOR:\s*1\s*<<\s*9/, 'replayFormat.js RETRY_SECTOR bitmask');
+  assert.match(phpValidatorSrc, /IB_REPLAY_LIVE_SKIP_LOW_BIT\s*=\s*0x40/, 'PHP SKIP_TRANSITION bitmask');
+  assert.match(phpValidatorSrc, /IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT\s*=\s*0x04/, 'PHP BOSS_DEBUG_JUMP bitmask');
+  assert.match(phpValidatorSrc, /\$sectorId\s*<\s*1\s*\|\|\s*\$sectorId\s*>\s*3/, 'PHP sector_id 1..3 cap');
 
   assertDocContains(uxDoc, 'ux-ecrans-et-accessibilite.md', [
     ...Object.keys(GAME_STATE),
+    `\`${pauseEnterCount}\` états`,
+    `\`${pauseCapStates.length}\` états avec \`canPausePhoto: true\``,
     `END_SCREEN_GUARD_SEC = ${endGuardSec} s`,
+    `\`SKIP_TRANSITION\` (\`0x40\`)`,
+    `\`BOSS_DEBUG_JUMP\` (\`0x04\`)`,
+    `\`1 << 9\`, octet haut \`0x02\``,
   ]);
   assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'STICK_RADIUS_PX', `${STICK_RADIUS_PX} px`);
   assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'SWIPE_MIN_PX', `${SWIPE_MIN_PX} px`);

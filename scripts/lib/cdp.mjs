@@ -849,6 +849,7 @@ export async function openSession(
     env = null,
     emulateMetrics = true,
     userDataDir: sharedUserDataDir = null,
+    onSpawn = null,
   } = {}
 ) {
   console.log(`[cdp] ${label}: gpu=${gpu}`);
@@ -867,6 +868,8 @@ export async function openSession(
     stdio: ['ignore', 'ignore', 'pipe'],
     env: env ? { ...process.env, ...env } : process.env,
   });
+  const earlyClose = () => cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
+  if (onSpawn) onSpawn(earlyClose);
 
   let target;
   let cdpPort;
