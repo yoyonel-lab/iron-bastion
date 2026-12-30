@@ -3,6 +3,8 @@ import { LIVE_FLAG } from './replayFormat.js';
 
 /** Maximum number of event markers serialized in `IBR2` `meta.events` (matches `IBR2_MAX_META_KEYS`). */
 export const MAX_REPLAY_META_EVENTS = 64;
+/** Hard upper bound on merged timeline marker pins rendered on the scrubber. */
+export const MAX_TIMELINE_MARKERS = 256;
 /** Minimum span in ticks between A and B loop points (`6` ticks = `0.1 s` at 60 Hz). */
 export const MIN_LOOP_SPAN_TICKS = 6;
 
@@ -161,7 +163,7 @@ export function mergeReplayMarkers(sources, totalTicks) {
     }
   }
   flat.sort((a, b) => a.t - b.t);
-  return dedupeSortedMarkers(flat, MERGE_DEDUP_TICKS);
+  return dedupeSortedMarkers(flat, MERGE_DEDUP_TICKS, MAX_TIMELINE_MARKERS);
 }
 
 const MARKER_PREFIX = Object.freeze({

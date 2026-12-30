@@ -275,12 +275,9 @@ function drawFrameMeter(ctx, buf, x, y, w) {
   });
 }
 
-function drawBottomDock(ctx, buf, viewW, viewH, doc) {
+function drawBottomDock(ctx, buf, viewW, viewH, deckVisible) {
   const dockW = Math.min(580, viewW - 210);
   if (dockW < 280) return;
-  const deckVisible =
-    Boolean(doc?.body?.classList?.contains?.('replay-deck-open')) &&
-    !doc?.getElementById?.('replay-playback-bar')?.classList?.contains?.('is-auto-hidden');
   const dockH = 104;
   const x = Math.round((viewW - dockW) * 0.5);
   const y = deckVisible ? Math.max(12, viewH - dockH - 104) : viewH - 118;
@@ -337,7 +334,9 @@ export function createAnalysisOverlay({
     canvasW = 0,
     canvasH = 0,
     canvasDpr = 1,
-    cachedHistTop = DEFAULT_HIST_TOP_PX;
+    cachedHistTop = DEFAULT_HIST_TOP_PX,
+    /** @type {HTMLElement | null} */
+    cachedReplayBar = null;
 
   mountAnalysisGraphSvg(doc);
   const dom = {
@@ -484,7 +483,12 @@ export function createAnalysisOverlay({
     ctx.clearRect(0, 0, canvasW, canvasH);
     const histTop = Math.min(Math.max(150, cachedHistTop), Math.max(150, canvasH - 180));
     drawInputHistory(ctx, buf, 14, histTop, canvasH - histTop - 16);
-    drawBottomDock(ctx, buf, canvasW, canvasH, doc);
+    const deckOpen = Boolean(doc?.body?.classList?.contains?.('replay-deck-open'));
+    if (deckOpen && (!cachedReplayBar || cachedReplayBar.isConnected === false))
+      cachedReplayBar = $('replay-playback-bar');
+    else if (!deckOpen) cachedReplayBar = null;
+    const deckVisible = deckOpen && !cachedReplayBar?.classList?.contains?.('is-auto-hidden');
+    drawBottomDock(ctx, buf, canvasW, canvasH, deckVisible);
     ctx.restore();
   }
 

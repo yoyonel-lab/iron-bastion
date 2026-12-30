@@ -3054,7 +3054,7 @@ body.analysis-open #comms-box {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 body.profiler-open #analysis-graph-panel {
-  right: 312px;
+  right: max(14px, min(312px, calc(100vw - 370px)));
 }
 .an-header {
   margin-bottom: 6px;

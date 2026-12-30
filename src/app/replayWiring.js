@@ -76,6 +76,7 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
     getLoopRef: () => b.refs.loop,
     clearVeil: () => clearVeil(b.sectorBanner),
     onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
+    onLoopSeekFailed: () => b.refs.replayBar?.showNotice?.('LOOP SEEK FAILED', 2200),
     ensureLevelRegistered: (/** @type {number} */ id) =>
       id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null,
   };

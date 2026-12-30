@@ -653,11 +653,16 @@ test('replayBar: 3-state Cinema [H], auto-hide 3s, guards, wake, loop/marker UI 
   bar.render(now + 1600);
   assert.equal(bar.isDeckHidden(), false);
   bar.closeSettings();
-  bar.element.trigger('pointerenter');
+  bar.element.trigger('pointerenter', { pointerType: 'mouse' });
   bar.render(now + 2000);
   assert.equal(bar.isDeckHidden(), false);
   bar.element.trigger('pointerleave');
   bar.render(performance.now() + 5000);
+  assert.equal(bar.isDeckHidden(), true);
+  // Touch pointerenter does NOT stick hover guard (mobile auto-hide still works after tap)
+  bar.element.trigger('pointerenter', { pointerType: 'touch' });
+  assert.equal(bar.isDeckHidden(), false);
+  bar.render(performance.now() + 10000);
   assert.equal(bar.isDeckHidden(), true);
 
   // Gamepad transport actions wake deck from auto-hidden / Pure Cinema state
@@ -849,4 +854,146 @@ test('Pass 1 review regressions: loopSeekInFlight race, rejected-seek latch, deb
   await adapter.seekToTick(150);
   curTick = 200;
   assert.equal(adapter.checkLoopPlayback(), true);
+});
+
+test('GLM review fixes: MAJOR-1 json seek reset, M2 cap 256, M6 importIbr2 loopEnd reset, M7 resume clears latch & M1/M4/N3', async () => {
+  // M2: mergeReplayMarkers enforces hard cap of 256 pins
+  const many = Array.from({ length: 400 }, (_, i) => ({ t: i * 10, k: 'bomb' }));
+  assert.equal(mergeReplayMarkers([many], 10000).length, 256);
+
+  // MAJOR-1 + M6 + M7: json seek resets live event tracker (zero spurious landing edges), importIbr2 resets loopEnd, setPaused(false) clears latch
+  const state = {
+    level: 1,
+    shield: 100,
+    shipDestroyed: false,
+    userPaused: false,
+    debugClockPaused: false,
+    fsm: { current: 'CORRIDOR_PLAY' },
+    session: { current: SESSION_STATE.REPLAY_PLAY },
+  };
+  let curTick = 100;
+  let seeking = false;
+  let failSeek = false;
+  const loopErrors = [];
+  const replayCtrl = {
+    getStatus: () => ({
+      tick: curTick,
+      totalTicks: 6000,
+      startLevel: 1,
+      seeking,
+      ended: false,
+      active: true,
+      done: false,
+      checkpoints: [],
+    }),
+    getReplayData: () => ({ flags: new Uint16Array(6000), meta: {} }),
+    seekToTick: async (t) => {
+      if (failSeek) return { ok: false, reason: 'seek_err' };
+      curTick = t;
+      return { ok: true, tick: t };
+    },
+    seekToSector: async () => ({ ok: true }),
+    isActive: () => false,
+  };
+  const recStub = {
+    decodeReplayBytes: async (b) => b,
+    startReplayFromBytes: async () => ({ ok: true }),
+    getStatus: () => ({ tick: 0, totalTicks: 600, startLevel: 1, seeking: false, ended: false, checkpoints: [] }),
+    getReplayData: () => ({ flags: new Uint16Array(600), meta: {} }),
+    getLiveEvents: () => [],
+    getLiveEventsVersion: () => 0,
+  };
+  const adapter = createReplayBarAdapter({
+    initialKind: 'json',
+    replay: replayCtrl,
+    replayRecorder: recStub,
+    state,
+    sessionFsm: { dispatch() {}, getState: () => state.session.current },
+    onLoopSeekFailed: (reason) => loopErrors.push(reason),
+  });
+
+  // Prime jsonLiveEvents at S1 tick 100, shield 100
+  adapter.getTimelineState();
+  // Seek forward to S3 tick 5000 with shield 40: must NOT emit spurious SECTOR/HIT landing edges
+  await adapter.seekToTick(5000);
+  state.level = 3;
+  state.shield = 40;
+  const postSeekMarkers = adapter.getTimelineState().markers;
+  assert.equal(postSeekMarkers.filter((m) => m.t === 5000).length, 0);
+
+  // M7: failed loop seek triggers onLoopSeekFailed, and setPaused(false) clears latch
+  adapter.setLoopA(100);
+  adapter.setLoopB(200);
+  curTick = 200;
+  failSeek = true;
+  adapter.checkLoopPlayback();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(loopErrors, ['seek_err']);
+  assert.equal(adapter.checkLoopPlayback(), false); // latched
+  failSeek = false;
+  adapter.setPaused(false); // clears latch
+  assert.equal(adapter.checkLoopPlayback(), true);
+
+  // M6: importIbr2 resets loopEnd as well as A/B
+  adapter.setLoopEnd(true);
+  assert.equal(adapter.getLoopState().loopEnd, true);
+  await adapter.importIbr2({
+    format: 'IBR2',
+    startLevel: 1,
+    totalTicks: 600,
+    flags: new Uint16Array(600),
+    meta: {},
+  });
+  assert.equal(adapter.getLoopState().loopEnd, false);
+
+  // M1 + M4 + N3: focused deck blocks auto-hide; pointermove does not call getTimelineState(); contentEditable blocks keys
+  let tlReads = 0;
+  const doc = makeRichDoc();
+  const bar = createReplayBar({
+    state: {
+      userPaused: false,
+      debugClockPaused: false,
+      debugSpeedMul: 1,
+      level: 1,
+      score: 0,
+      fsm: { current: 'CORRIDOR_PLAY' },
+      session: { current: SESSION_STATE.REPLAY_PLAY },
+    },
+    audio: {},
+    autoHideMs: 200,
+    controller: {
+      getTimelineState: () => {
+        tlReads++;
+        return { tick: 10, totalTicks: 1000, level: 1, startLevel: 1, maxLevel: 1, seeking: false, ended: false };
+      },
+      seekToTick: async () => ({ ok: true }),
+    },
+    doc,
+  });
+  // N3: contentEditable target blocks replay shortcuts
+  let prevented = false;
+  assert.equal(
+    bar.handleKeydown({
+      code: 'Space',
+      target: { tagName: 'DIV', isContentEditable: true },
+      preventDefault: () => (prevented = true),
+    }),
+    false
+  );
+  assert.equal(prevented, false);
+
+  // M4: rapid pointermove does zero getTimelineState() calls
+  const readsBeforeMove = tlReads;
+  for (let i = 1; i <= 10; i++) doc.dispatchDoc('pointermove', { clientX: i * 5, clientY: 10 });
+  assert.equal(tlReads, readsBeforeMove);
+
+  // M1: focused control inside bar blocks auto-hide
+  const pauseBtn = doc.getElementById('replay-btn-pause');
+  pauseBtn.focus();
+  bar.render(performance.now() + 5000);
+  assert.equal(bar.isDeckHidden(), false);
+  doc.activeElement = doc.body;
+  bar.render(performance.now() + 10000);
+  assert.equal(bar.isDeckHidden(), true);
+  bar.dispose();
 });

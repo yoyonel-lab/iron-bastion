@@ -489,6 +489,9 @@ export function createReplaySettingsMenu({
     if (!open) return false;
     open = false;
     view = 'main';
+    if (doc?.activeElement && typeof popover.contains === 'function' && popover.contains(doc.activeElement)) {
+      /** @type {HTMLElement} */ (doc.activeElement).blur?.();
+    }
     syncVisibility();
     onOpenChange(false);
     return true;

@@ -41,7 +41,13 @@ const CINEMA_MODE_NOTICES = Object.freeze(['HUD: NORMAL', 'CLEAN CINEMA', 'PURE 
 
 function isReplayKeyBlockedByTarget(e, code) {
   const tag = e.target?.tagName?.toUpperCase?.() || '';
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'BUTTON' && code === 'Space');
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    Boolean(e.target?.isContentEditable) ||
+    (tag === 'BUTTON' && code === 'Space')
+  );
 }
 
 /**
@@ -301,6 +307,12 @@ export function createReplayBar({
     showNotice(`SPEED ${formatReplaySpeedBadge(next)}`, 1400);
     return next;
   };
+  const isDeckFocused = () => {
+    const active = doc?.activeElement;
+    if (!active || active === doc?.body || typeof bar.contains !== 'function' || !bar.contains(active))
+      return false;
+    return !active.closest?.('.is-hidden');
+  };
   const canAutoHideNow = (tl = controller?.getTimelineState?.()) => {
     const ended = Boolean(tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED);
     const paused = Boolean(ended || state.userPaused || state.debugClockPaused) && !tl?.seeking;
@@ -312,6 +324,7 @@ export function createReplayBar({
       tl?.seeking ||
       isScrubbing ||
       pointerInBar ||
+      isDeckFocused() ||
       settingsMenu?.isOpen?.() ||
       curSess === SESSION_STATE.REPLAY_PAUSED ||
       curSess === SESSION_STATE.LIVE_PAUSED ||
@@ -328,18 +341,23 @@ export function createReplayBar({
       autoHideTimer = null;
     }
   };
+  const armAutoHideTimer = (delayMs) => {
+    clearAutoHideTimer();
+    autoHideTimer = setTimeout(
+      () => {
+        autoHideTimer = null;
+        evaluateAutoHide(performance.now());
+      },
+      Math.max(0, delayMs)
+    );
+  };
   const scheduleAutoHide = (nowMs = performance.now(), forceReschedule = false) => {
     if (disposed || !(autoHideMs > 0) || deckHidden || !canAutoHideNow()) {
       clearAutoHideTimer();
       return;
     }
     if (!forceReschedule && autoHideTimer !== null) return;
-    clearAutoHideTimer();
-    const remaining = Math.max(0, autoHideMs - (nowMs - lastActivityMs));
-    autoHideTimer = setTimeout(() => {
-      autoHideTimer = null;
-      evaluateAutoHide(performance.now());
-    }, remaining);
+    armAutoHideTimer(autoHideMs - (nowMs - lastActivityMs));
   };
   const evaluateAutoHide = (nowMs = performance.now()) => {
     if (disposed) return;
@@ -358,7 +376,7 @@ export function createReplayBar({
   const wakeDeck = (nowMs = performance.now()) => {
     lastActivityMs = nowMs;
     if (deckHidden) applyDeckHidden(false);
-    scheduleAutoHide(nowMs, true);
+    if (!disposed && autoHideMs > 0 && autoHideTimer === null) armAutoHideTimer(autoHideMs);
   };
 
   const setCinemaMode = (mode) => {
@@ -600,8 +618,8 @@ export function createReplayBar({
     wakeDeck();
   };
   const onDocTouchStart = () => wakeDeck();
-  const onBarPointerEnter = () => {
-    pointerInBar = true;
+  const onBarPointerEnter = (e) => {
+    if (e?.pointerType !== 'touch') pointerInBar = true;
     wakeDeck();
   };
   const onBarPointerLeave = () => {
@@ -764,6 +782,7 @@ export function createReplayBar({
     element: bar,
     render,
     syncControls,
+    showNotice,
     setPaused,
     setSpeed,
     setOpacity,

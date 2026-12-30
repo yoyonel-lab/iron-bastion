@@ -68,6 +68,7 @@ export function createReplayBarAdapter({
   clearVeil = null,
   onStepSync = null,
   onExitPhoto = null,
+  onLoopSeekFailed = null,
   ensureLevelRegistered = null,
 }) {
   let kind = initialKind;
@@ -110,7 +111,7 @@ export function createReplayBarAdapter({
       cachedFlags = null;
       cachedLiveVer = -1;
     }
-    if (kind !== 'ibr2') jsonLiveEvents.observe(tl.tick || 0, state);
+    if (kind !== 'ibr2' && !tl.seeking) jsonLiveEvents.observe(tl.tick || 0, state);
     const baseDirty =
       dataChanged || data?.flags !== cachedFlags || total !== cachedTotalTicks || cpCount !== cachedCpCount;
     if (baseDirty) {
@@ -172,6 +173,7 @@ export function createReplayBarAdapter({
   };
   const runSeekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
     !opts?.preservePhotoCamera && (stepSeq++, exitPhoto()),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
     kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
   );
   const dispatchLoopSeek = (target, restartSession = false) => {
@@ -187,12 +189,14 @@ export function createReplayBarAdapter({
         if (seq === loopSeekSeq && res && res.ok === false && !res.canceled) {
           loopSeekFailed = true;
           console.warn?.('[replay-loop] seek rejected:', res.reason || 'failed');
+          onLoopSeekFailed?.(res.reason || 'failed');
         }
       })
       .catch((err) => {
         if (seq === loopSeekSeq) {
           loopSeekFailed = true;
           console.warn?.('[replay-loop] seek failed:', err);
+          onLoopSeekFailed?.(err);
         }
       })
       .finally(() => {
@@ -233,17 +237,20 @@ export function createReplayBarAdapter({
     (loopSeekFailed = false),
     stepSeq++,
     exitPhoto(),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
     kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts)
   );
   const restart = () => (
     (loopSeekFailed = false),
     stepSeq++,
     exitPhoto(),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
     (state.debugClockPaused = false),
     sessionFsm?.dispatch?.(SESSION_EVENT.RESTART_REPLAY),
     runSeekToTick(0, undefined)
   );
   const setPaused = (/** @type {boolean} */ paused) => {
+    if (!paused) loopSeekFailed = false;
     if (!sessionFsm) return;
     if (paused) return void sessionFsm.dispatch(SESSION_EVENT.PAUSE);
     if (sessionFsm.getState() === SESSION_STATE.REPLAY_ENDED) return void restart();
@@ -359,6 +366,7 @@ export function createReplayBarAdapter({
       stepSeq++;
       loopA = null;
       loopB = null;
+      loopEnd = false;
       loopSeekFailed = false;
       loopSeekSeq++;
       loopSeekInFlight = false;
