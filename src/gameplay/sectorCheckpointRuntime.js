@@ -146,9 +146,16 @@ export function createSectorCheckpointRuntime(cfg) {
     return encodeSectorCheckpoint(payload);
   }
   const hideBackdropsAndBosses = () => {
-    boss.root.visible = false;
-    if (canyonBoss) canyonBoss.root.visible = false;
-    if (boaBoss) boaBoss.root.visible = false;
+    for (const b of [boss, canyonBoss, boaBoss]) {
+      if (!b?.root) continue;
+      b.root.visible = false;
+      b.root.position.x = b.baseRootX ?? 0;
+      b.root.position.y = b.baseRootY ?? 0;
+      if (b.root.userData) {
+        b.root.userData._ingressApplied = false;
+        b.root.userData._anchoredInterpApplied = false;
+      }
+    }
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
     if (extraSceneryLists) {
       for (const k of Object.keys(extraSceneryLists)) {

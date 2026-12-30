@@ -400,6 +400,7 @@ export function createUiShell({
       setGamepadNav(true),
       Boolean(boundReplayBar?.toggleSettingsGamepad?.(view))
     ),
+    cancelReplaySeek: () => Boolean(boundReplayBar?.cancelSeek?.()),
     exitReplay: () =>
       boundReplayBar?.exit
         ? Boolean(boundReplayBar.exit())

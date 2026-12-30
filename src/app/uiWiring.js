@@ -187,6 +187,7 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
       refs.loop?.requestPausedRender?.();
     },
     onPauseExit: () => (
+      audio?.setPauseDuck?.(false),
       clearInputs(keys, state),
       refs.loop.flushResumeClock(),
       refs.loop?.requestPausedRender?.()

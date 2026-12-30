@@ -210,11 +210,19 @@ export function wrapSimLifecycle(b) {
 export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, photoOverlay, dbg }, deps = {}) {
   const { state, keys, gfx, world, sim, audio, comms, haptics } = b;
   const { commandBus, sessionFsm, clearInputs, replayCloud, refs } = b;
+  const isReplaySessionActive = () =>
+    Boolean(
+      sessionFsm.isReplaySession() ||
+      refs.replay.isActive() ||
+      refs.replayRecorder?.isReplaying?.() ||
+      refs.replayRecorder?.getStatus?.().mode === 'replay_done'
+    );
   const obCfg = { audioEngine: audio, comms, haptics, state, uiScreens: { endScreen, sectorBanner } };
   b.outboxConsumer = (deps.createOutboxConsumer || createOutboxConsumer)(
     Object.assign(obCfg, {
       getRunMetrics: () => refs.hud?.getRunMetrics?.() ?? null,
       isAttractMode: () => Boolean(state.attractMode),
+      isReplayMode: isReplaySessionActive,
       onExposurePulse: gfx.setExposurePulse,
       onDesaturate: gfx.setDesaturate,
       onFogNear: gfx.setFogNear,
@@ -228,6 +236,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       onScorePop: (d, x, y, z) => refs.hud?.enqueueScorePop?.(d, x, y, z),
       onMissionEnd: (info) => {
         if (refs.replayRecorder?.isRecording?.()) {
+          refs.replayRecorder.pauseRecordingAtMissionEnd?.();
           const snap = refs.replayRecorder.snapshotRecordingCopy();
           refs.replayRecorder
             .saveLastReplay()
@@ -235,13 +244,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
             .catch(() => {});
           replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
         }
-        const isRep = Boolean(
-          sessionFsm.isReplaySession() ||
-          refs.replay.isActive() ||
-          refs.replayRecorder?.isReplaying?.() ||
-          refs.replayRecorder?.getStatus?.().mode === 'replay_done'
-        );
-        if (!isRep) uiShell.startScreen?.recordMissionEnd?.(info);
+        if (!isReplaySessionActive()) uiShell.startScreen?.recordMissionEnd?.(info);
         uiShell.syncReplayButtons?.();
       },
       onMissionStart: () => {

@@ -148,7 +148,11 @@ function ib_prune_replays_in_tx(PDO $pdo, string $dataDir, array $quotas, string
 }
 
 function ib_should_upgrade_replay(array $existing, array $parsedBinary): bool {
-    if (strtoupper((string) ($existing['outcome'] ?? '')) !== 'INTERRUPTED') return false;
+    $oldOutcome = strtoupper((string) ($existing['outcome'] ?? ''));
+    if ($oldOutcome === 'GAME_OVER') {
+        return (int) ($parsedBinary['total_ticks'] ?? 0) > (int) ($existing['total_ticks'] ?? 0);
+    }
+    if ($oldOutcome !== 'INTERRUPTED') return false;
     $newOutcome = strtoupper((string) ($parsedBinary['outcome'] ?? ''));
     if (in_array($newOutcome, ['VICTORY', 'GAME_OVER', 'ABORT'], true)) return true;
     return (int) ($parsedBinary['total_ticks'] ?? 0) > (int) ($existing['total_ticks'] ?? 0);

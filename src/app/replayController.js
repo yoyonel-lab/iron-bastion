@@ -46,7 +46,7 @@ function resolveIbr2Payload(payload) {
     throw new Error(`Invalid replay totalTicks: ${d.totalTicks}`);
   const isV2 = d.meta?.levelSchemaVersion === 2;
   const lvl = isV2 ? resolveReplayLevelId(d) : (d.startLevel ?? 1);
-  if (!Number.isInteger(lvl) || lvl < 1 || lvl > (isV2 ? 99 : 3))
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > (isV2 || Boolean(getLevel(lvl)) ? 99 : 3))
     throw new Error(`Invalid replay startLevel: ${lvl}`);
   return d;
 }
@@ -59,25 +59,28 @@ function resolveIbr2Payload(payload) {
  * @returns {Record<string, any>} Replay playback controller API.
  */
 export function createReplayController(cfg) {
-  const { state, keys, sim, startMissionImpl = null, scene = null, sessionFsm = null, onBeforeSeek = null } = cfg;
+  const noop = () => {};
   const {
+    state,
+    keys,
+    sim,
+    startMissionImpl = null,
+    scene = null,
+    sessionFsm = null,
+    onBeforeSeek = null,
     onReplayEnded = null,
-    flushOutbox = () => {},
+    flushOutbox = noop,
     flushSilentBgm = null,
     clearOutbox = () => sim?.outbox?.clear?.(),
-  } = cfg;
-  const {
     preloadAudioScores = null,
-    setSilentSeek = () => {},
-    onAudioResync = () => {},
+    setSilentSeek = noop,
+    onAudioResync = noop,
     getBgmLogicalSnapshot = null,
-  } = cfg;
-  const {
     restoreBgmLogicalSnapshot = null,
-    onCutSeeked = () => {},
+    onCutSeeked = noop,
     getLoopRef = () => null,
-    setBeforePhysicsStep = () => {},
-    onReplayChange = () => {},
+    setBeforePhysicsStep = noop,
+    onReplayChange = noop,
     ensureLevelRegistered = null,
   } = cfg;
   const fetchImpl =
@@ -93,6 +96,7 @@ export function createReplayController(cfg) {
     scene,
     sessionFsm,
     onBeforeSeek,
+    onBeforeSlice: cfg.onBeforeSlice || null,
     setSilentSeek,
     onAudioResync,
     onCutSeeked,
@@ -180,8 +184,8 @@ export function createReplayController(cfg) {
   }
 
   function stepOneSilentTick() {
-    if (c.syncedTicks > 0) syncMatrices();
     const ok = c.player.applyTick(keys, state, sim);
+    if (c.syncedTicks > 0) syncMatrices();
     c.syncedTicks++;
     sim.savePrevState?.();
     sim.stepPhysics(FIXED_DT);
@@ -351,15 +355,8 @@ export function createReplayController(cfg) {
     } else syncLegacySessionFlags(state, { attractMode: false });
     state.padX = state.padY = state.padBoost = state.padBrake = state.fireHoldTime = state.rmbHoldTime = 0;
     state.fireHeld = state.rmbHeld = false;
-    if (state.tickInput) {
-      state.tickInput.active = false;
-      state.tickInput.sx =
-        state.tickInput.sy =
-        state.tickInput.bank =
-        state.tickInput.boost =
-        state.tickInput.brake =
-          0;
-    }
+    const ti = state.tickInput;
+    if (ti) ((ti.active = false), (ti.sx = ti.sy = ti.bank = ti.boost = ti.brake = 0));
     keys?.clear?.();
     setBeforePhysicsStep(null);
     clearDeterministicRng(state);
@@ -434,28 +431,25 @@ export function createReplayController(cfg) {
     };
   }
 
+  const loadFromUrl = async (/** @type {string} */ u, useCache, opts) => {
+    if (preloadAudioScores) await preloadAudioScores();
+    const data = await fetchCached(u, useCache);
+    const lvlId = resolveReplayLevelId(data);
+    if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
+    return loadReplay(data, { ...opts, replayUrl: u });
+  };
+
   return {
     loadReplay,
-    loadReplayFromUrl: async (/** @type {string} */ u, o = {}) => {
-      if (preloadAudioScores) await preloadAudioScores();
-      const data = await fetchCached(u, false);
-      const lvlId = resolveReplayLevelId(data);
-      if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
-      return loadReplay(data, { ...o, replayUrl: u });
-    },
+    loadReplayFromUrl: (/** @type {string} */ u, o = {}) => loadFromUrl(u, false, o),
     loadCloudReplay,
-    playReplayCut: async (
+    playReplayCut: (
       /** @type {string} */ u,
       { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}
-    ) => {
-      if (preloadAudioScores) await preloadAudioScores();
-      const data = await fetchCached(u, true);
-      const lvlId = resolveReplayLevelId(data);
-      if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
-      return loadReplay(data, { replayUrl: u, startTick, endTick, loop, attractMode });
-    },
+    ) => loadFromUrl(u, true, { startTick, endTick, loop, attractMode }),
     seekToTick,
     seekToSector,
+    cancelSeek: () => (seeker.isSeeking() ? (seeker.cancel({ keepAlive: true }), true) : false),
     getSectorCheckpoints: () => checkpoints.list(),
     isSeeking: () => seeker.isSeeking(),
     stopReplay,

@@ -69,7 +69,48 @@ const VOID_METHODS = (
   'syncPresetGraph applyVolumes silenceEngine playUiClick playBarrelRoll ' +
   'duckForComms playCommsChirp playVoiceBleep dispose'
 ).split(' ');
-const NULL_METHODS = 'getBgmLogicalSnapshot getBgmState getStats'.split(' ');
+const NULL_METHODS = ['getStats'];
+const KEYS = ['phase1', 'boss1', 'level2', 'boss2', 'level3', 'boss3'];
+/** @type {Readonly<Record<string, number>>} */
+const LOOP_DUR = {
+  phase1: (100609 * 60) / (162 * 256),
+  boss1: 106.5,
+  level2: 146.2890625,
+  boss2: 960 / 11,
+  level3: 960 / 29,
+  boss3: 480 / 19,
+};
+const keyOf = (b, l) =>
+  typeof b === 'string' ? b : KEYS[((l > 3 ? (l - 1) % 3 : (l || 1) - 1) << 1) + (b ? 1 : 0)] || 'phase1';
+const syncSong = (lg, t) => {
+  const d = (lg.loopDurSec = LOOP_DUR[lg.trackKey] || 0);
+  if (Number.isFinite(t)) {
+    const e = Math.max(0, t - lg.trackStartSimTime);
+    lg.songTimeSec = d > 0 ? e % d : e;
+  }
+};
+const LOADED_FLAGS = Object.fromEntries(
+  'soundBank phase1Score boss1Score level2Scores level3Scores'.split(' ').map((k) => [k + 'Loaded', false])
+);
+const snapOf = (s) => ({
+  trackKey: s.trackKey ?? null,
+  level: s.level || 1,
+  isBoss: Boolean(s.isBoss),
+  playing: Boolean(s.playing),
+  trackStartSimTime: Number.isFinite(s.trackStartSimTime) ? s.trackStartSimTime : 0,
+  xfadeUntilSimTime: Number.isFinite(s.xfadeUntilSimTime) ? s.xfadeUntilSimTime : 0,
+  xfadeDurSec: Number.isFinite(s.xfadeDurSec) ? s.xfadeDurSec : 0,
+});
+function stepPendingBgm(lg, on, b, level, tIn) {
+  if (!(lg.playing = on)) return false;
+  const ok = Number.isFinite(tIn);
+  const t = ok ? (lg.lastSimTime = tIn) : lg.songTimeSec;
+  const k = keyOf(b, level);
+  if (!(lg.xfadeUntilSimTime > 0 && t < lg.xfadeUntilSimTime && lg.trackKey) && lg.trackKey !== k)
+    Object.assign(lg, { trackKey: k, level, isBoss: b, trackStartSimTime: t, xfadeUntilSimTime: 0 });
+  syncSong(lg, t);
+  return true;
+}
 
 /** @type {Array<(e: any, t?: number | null) => any[]>} */
 const ARG_FNS = [
@@ -133,6 +174,20 @@ export function createAudioEngine(
     pauseDuck: false,
     wantInit: false,
   };
+  const lg = {
+    /** @type {string | null} */
+    trackKey: null,
+    level: 1,
+    isBoss: false,
+    playing: false,
+    trackStartSimTime: 0,
+    songTimeSec: 0,
+    loopDurSec: 0,
+    xfadeUntilSimTime: 0,
+    xfadeDurSec: 0,
+    /** @type {number | null} */
+    lastSimTime: null,
+  };
 
   function syncPendingToSound(s) {
     if (!s) return;
@@ -142,6 +197,7 @@ export function createAudioEngine(
     if (pending.simSpeed !== 1) s.setSimSpeed?.(pending.simSpeed);
     if (pending.silentSeek) s.setSilentSeek?.(true);
     if (pending.pauseDuck) s.setPauseDuck?.(true);
+    if (lg.trackKey || lg.playing) s.restoreBgmLogicalSnapshot?.(lg, lg.lastSimTime);
     if (pending.wantInit) {
       pending.wantInit = false;
       s.init?.();
@@ -164,17 +220,33 @@ export function createAudioEngine(
 
   const init = () => (activeSound ? activeSound.init?.() : ((pending.wantInit = true), ensureLoaded()));
 
-  function processOutboxEvent(slot, simTime = null) {
-    if (slot.type === SIM_EVENT.AUDIO_INIT) {
-      init();
-      return true;
+  function stepPendingOutbox(t, slot, simTime) {
+    if (t === SIM_EVENT.AUDIO_RESET_BGM) {
+      lg.trackKey = lg.lastSimTime = null;
+      lg.playing = lg.isBoss = false;
+      lg.level = 1;
+      lg.trackStartSimTime = lg.songTimeSec = lg.loopDurSec = lg.xfadeUntilSimTime = lg.xfadeDurSec = 0;
+    } else if (t === SIM_EVENT.AUDIO_CROSSFADE_BGM && Number.isFinite(simTime)) {
+      const d = slot.a ?? 0.8;
+      lg.xfadeUntilSimTime = simTime + Math.max(0.12, d * 0.45);
+      lg.xfadeDurSec = Math.max(0.25, d);
+    } else if (
+      t === SIM_EVENT.AUDIO_UPDATE_BGM &&
+      stepPendingBgm(lg, Boolean(slot.a), Boolean(slot.b), slot.c, simTime) &&
+      !loadPromise &&
+      !pending.silentSeek
+    ) {
+      void ensureLoaded();
     }
+  }
+
+  function processOutboxEvent(slot, simTime = null) {
+    if (slot.type === SIM_EVENT.AUDIO_INIT) return (init(), true);
     const route = ROUTE_MAP.get(slot.type);
     if (!route) return false;
-    const silent = activeSound
-      ? activeSound._silentSeek === true || activeSound._fastForwardMuted === true
-      : pending.silentSeek;
-    if (!silent || FF_ALLOWED.has(slot.type)) activeSound?.[route[0]]?.(...route[1](slot, simTime));
+    if (!activeSound) return (stepPendingOutbox(slot.type, slot, simTime), true);
+    const silent = activeSound._silentSeek === true || activeSound._fastForwardMuted === true;
+    if (!silent || FF_ALLOWED.has(slot.type)) activeSound[route[0]]?.(...route[1](slot, simTime));
     return true;
   }
 
@@ -232,8 +304,32 @@ export function createAudioEngine(
     setSimSpeed: (v) => setFlag('simSpeed', 'setSimSpeed', v),
     setSilentSeek: (v) => setFlag('silentSeek', 'setSilentSeek', Boolean(v)),
     flushBgmVoices: (opts) => activeSound?.flushBgmVoices?.(opts) ?? 0,
-    resyncBgm: (t = null) => activeSound?.resyncBgm?.(t),
-    restoreBgmLogicalSnapshot: (snap, t = null) => activeSound?.restoreBgmLogicalSnapshot?.(snap, t),
+    resyncBgm: (t = null) =>
+      activeSound
+        ? activeSound.resyncBgm?.(t)
+        : Number.isFinite(t) && lg.playing && lg.trackKey && void stepPendingBgm(lg, true, lg.isBoss, lg.level, t),
+    getBgmLogicalSnapshot: () =>
+      activeSound ? (/** @type {any} */ (activeSound).getBgmLogicalSnapshot?.() ?? null) : snapOf(lg),
+    restoreBgmLogicalSnapshot: (s, t = null) => {
+      if (activeSound) return activeSound.restoreBgmLogicalSnapshot?.(s, t);
+      if (s)
+        syncSong(Object.assign(lg, snapOf(s)), (lg.lastSimTime = Number.isFinite(t) ? t : lg.trackStartSimTime));
+    },
+    getBgmState: () =>
+      activeSound
+        ? (/** @type {any} */ (activeSound).getBgmState?.() ?? null)
+        : {
+            ...lg,
+            audioCtxState: 'uninitialized',
+            audioCtxSongTimeSec: null,
+            driftMs: null,
+            speedMul: pending.simSpeed || 1,
+            fastForwardMuted: (pending.simSpeed || 1) > 2.001,
+            silentSeek: pending.silentSeek,
+            resyncCount: 0,
+            bgmSynthMode: pending.bgmSynthMode,
+            ...LOADED_FLAGS,
+          },
   });
   for (const m of LOADED_METHODS) api[m] = (...a) => withLoaded((s) => s[m]?.(...a) ?? false, false);
   for (const m of VOID_METHODS) api[m] = (...a) => activeSound?.[m]?.(...a);

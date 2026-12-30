@@ -45,7 +45,19 @@ const FRESH_S0 =
   'simTime traumaTime fireCooldown fireHoldTime reticleHitTimer phaseTimer worldScrollZ prevWorldScrollZ bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost score waveCursor ringCursor'.split(
     ' '
   );
-const setBossZ = (b, z) => ((b.currRootZ = b.prevRootZ = b.root.position.z = z), b);
+/**
+ * Restores boss root base X/Y coordinates and clears ingress/interpolation visual flags.
+ * @param {any} b Boss rig object.
+ * @returns {any} The passed boss rig object.
+ */
+export function resetBossRootVisuals(b) {
+  if (!b?.root) return b;
+  b.root.position.x = b.baseRootX ?? 0;
+  b.root.position.y = b.baseRootY ?? 0;
+  if (b.root.userData) b.root.userData._ingressApplied = b.root.userData._anchoredInterpApplied = false;
+  return b;
+}
+const setBossZ = (b, z) => ((b.currRootZ = b.prevRootZ = b.root.position.z = z), resetBossRootVisuals(b));
 const setBackdropZ = (bd, z) => (bd.userData.currZ = bd.userData.prevZ = bd.position.z = z);
 
 /**
@@ -86,6 +98,7 @@ export function createMissionDirector(cfg) {
   };
   const hasSceneryForLevel = (lvl) => {
     if (extraSceneryLists?.[lvl]?.length > 0) return true;
+    if (onEnsureSectorHydrated) return Boolean(getLevel(lvl));
     if (lvl === 1) return true;
     if (lvl === 2) return canyonSceneryList.length > 0;
     if (lvl === 3) return jungleSceneryList.length > 0;
@@ -172,6 +185,8 @@ export function createMissionDirector(cfg) {
     onEnsureSectorHydrated?.(lvl);
     resetAirframe();
     sector.applyBiomeTargets(lvl, false);
+    sector.resetActiveCorridorScenery?.();
+    state.checkpoint = { level: lvl, score: state.score, weaponTier: state.weaponTier, bombs: state.bombs };
     const lvlDef = getLevel(lvl);
     state.v2Rail = getV2RailRuntime()?.createV2RailRuntime(lvlDef) ?? null;
     if (state.v2Rail) state.worldScrollZ = state.prevWorldScrollZ = 0;
@@ -204,6 +219,10 @@ export function createMissionDirector(cfg) {
   }
   function initBossCombatState(b, lvl) {
     if (b.baseRootZ === undefined) b.baseRootZ = b.root.position.z;
+    if (b.baseRootX === undefined) {
+      b.baseRootX = b.root.position.x;
+      b.baseRootY = b.root.position.y;
+    }
     hideAllBosses();
     b.root.visible = true;
     b.root.scale.setScalar(1);

@@ -624,6 +624,7 @@ test('replayWiring: attract data, checkpoint, modal, telemetry/cloud, bootstrap 
     false
   );
   await launchInitialMode({ ...lb, urlParams: new URLSearchParams('capture=1') });
+  await launchInitialMode({ ...lb, urlParams: new URLSearchParams('noattract=1') });
   await launchInitialMode({
     ...lb,
     urlParams: new URLSearchParams('reveal=abc'),
@@ -1029,6 +1030,7 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
         flushResumeClock() {},
         setBeforePhysicsStep() {},
         renderCurrentFrame() {},
+        restoreBossIngress() {},
         requestPausedRender: () => ++pausedRenderCalls,
       }
     ),
@@ -1063,8 +1065,10 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   assert.equal(typeof uiParts.uiShell.isSecondaryStageActive(), 'boolean');
   cap.rep.getLoopRef();
   cap.rep.onBeforeSeek();
+  cap.rep.onBeforeSeek({ preservePhotoCamera: true });
   b.state.fsm.current = GAME_STATE.PAUSED_PHOTO;
   cap.rep.onBeforeSeek({ preservePhotoCamera: true });
+  cap.rep.onBeforeSlice();
   cap.rep.onReplayEnded();
   cap.rep.flushOutbox();
   cap.rep.flushSilentBgm();
@@ -1076,6 +1080,8 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.rep.restoreBgmLogicalSnapshot({}, 0);
   cap.rep.onCutSeeked();
   cap.rep.setBeforePhysicsStep(() => {});
+  cap.rep.onReplayChange({ active: false });
+  refs.dbg.refs.analysis = { reset() {}, isEnabled: () => true, loadTraceForReplayUrl() {} };
   cap.rep.onReplayChange({ active: true, replayUrl: 'replays/campaign.ibr2' });
 
   // Exercise sessionFsm onExit/onEnter + retrySector with active replay + bg persistence listeners
@@ -1227,5 +1233,15 @@ test('launchReplayMode replay=last isolates v2 demo level strictly to sector_id 
   assert.equal(idA, 4);
   assert.equal(idB, 4);
   assert.equal(getLevel(4)?.schemaVersion, 2);
+  await launchInitialMode({
+    ...makeCtx(4),
+    sim: { startMission() {} },
+    urlParams: new URLSearchParams('demo=v2-rail3d&capture=1'),
+  });
+  await launchInitialMode({
+    ...makeCtx(4),
+    sim: { startMission() {} },
+    urlParams: new URLSearchParams('demo=v2-rail3d'),
+  });
   resetBuiltinLevels();
 });

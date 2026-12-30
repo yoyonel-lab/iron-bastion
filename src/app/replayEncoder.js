@@ -207,7 +207,7 @@ export function createReplayPersistenceOps({
   getLiveEvents = null,
 }) {
   function exportRecording() {
-    if (r.mode === 'record') maybeCaptureSectorBoundary(r.tick);
+    if (r.mode === 'record' || r.mode === 'record_ended') maybeCaptureSectorBoundary(r.tick);
     const scp = checkpoints.exportBase64Map();
     const transitionAudit = summarizeTransitionAuditForMeta(sim?.getTransitionAudit?.() ?? null);
     /** @type {Record<string, any>} */

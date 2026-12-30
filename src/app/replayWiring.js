@@ -1,7 +1,7 @@
 // @ts-check
 import { isCoarsePointer } from '../core/device.js';
 import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
-import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
+import { SESSION_EVENT } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 import {
@@ -10,7 +10,6 @@ import {
   createPeriodicCheckpointTracker,
   decompressReplayBinary,
   hasSavedLocalReplay,
-  parseCloudReplayParam,
 } from '../core/replayFormat.js';
 import { createGameLoop } from './loop.js';
 import { createReplayController } from './replayController.js';
@@ -29,11 +28,14 @@ const LAUNCH_READY_STAGE_PCT = 100;
 const BOOT_DEFER_SHADOW_FRAMES = 1;
 const BOOT_DEFER_WATER_REFL_FRAMES = 2;
 const BOOT_DEFER_SHIP_REFL_FRAMES = 3;
+const DEFAULT_CORRIDOR_FOG_NEAR = 95;
 
 const clearVeil = (b) => {
   b?.setTransitionVeil?.(0, '#ffffff');
   b?.hideBanner?.();
 };
+const ensureV2Lvl = (/** @type {number} */ id) =>
+  id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null;
 
 /**
  * Resolves and decompresses the attract-mode campaign replay, consuming any early
@@ -54,6 +56,8 @@ export async function resolveAttractReplayData() {
   }
 }
 
+const bootHelpers = { clearVeil, ensureV2Lvl };
+
 /**
  * Lazily imports `replaySession.js`, builds a `createReplayBarAdapter`, and mounts the replay bar.
  *
@@ -63,30 +67,12 @@ export async function resolveAttractReplayData() {
  * @returns {Promise<void>}
  */
 export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
-  const { createReplayBarAdapter } = await import('./replaySession.js');
-  const o = {
-    initialKind,
-    replay: b.refs.replay,
-    replayRecorder,
-    state: b.state,
-    sessionFsm: b.sessionFsm,
-    photo: b.refs.photo,
-    sim: b.sim,
-    audio: b.audio,
-    getLoopRef: () => b.refs.loop,
-    clearVeil: () => clearVeil(b.sectorBanner),
-    onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
-    onLoopSeekFailed: () => b.refs.replayBar?.showNotice?.('LOOP SEEK FAILED', 2200),
-    ensureLevelRegistered: (/** @type {number} */ id) =>
-      id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null,
-  };
-  const ctrl = createReplayBarAdapter(o);
-  await b.mountReplayBar(() => ctrl.restart(), ctrl);
+  const { mountReplayBarAdapterImpl } = await import('./replaySession.js');
+  return mountReplayBarAdapterImpl(b, replayRecorder, initialKind, bootHelpers);
 }
 
 /**
- * Executes an IBR2 replay bootstrap runner (cloud or `'last'`), mounting the replay bar on success,
- * starting the game loop (unless `captureMode`), and falling back to the start menu on failure.
+ * Executes an IBR2 replay bootstrap runner (cloud or `'last'`), mounting the replay bar on success.
  *
  * @param {Record<string, any>} b Shared boot context bundle.
  * @param {any} replayRecorder Replay recorder instance.
@@ -97,17 +83,8 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
  * @returns {Promise<void>}
  */
 export async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner, warnMsg, errMsg) {
-  let started = false;
-  try {
-    const res = await runner();
-    started = Boolean(res?.ok);
-    if (!started) console.warn(warnMsg, res?.error || '');
-  } catch (err) {
-    console.error(errMsg, err);
-  }
-  if (started && !captureMode) await mountReplayBarAdapter(b, replayRecorder, 'ibr2');
-  if (!captureMode) b.refs.loop.start();
-  if (!started) b.splash.revealStartMenu();
+  const { launchIbr2BootstrapImpl } = await import('./replaySession.js');
+  return launchIbr2BootstrapImpl(b, replayRecorder, captureMode, runner, warnMsg, errMsg, bootHelpers);
 }
 
 /** @type {Promise<number> | null} */
@@ -155,52 +132,8 @@ export function ensureV2DemoLevelRegistered() {
  * @returns {Promise<void>}
  */
 export async function launchReplayMode(b, replayUrl, captureMode) {
-  b.splash.dismissImmediate();
-  const rec = (await b.refs.ensureReplayRecorder?.()) || b.refs.replayRecorder;
-  await b.exposeDebugApi();
-  await b.audio?.ensureAllScores?.();
-  const cloudId = parseCloudReplayParam(replayUrl);
-  if (cloudId) {
-    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
-    const run = () =>
-      b.refs.replay.loadCloudReplay(cloudId, {
-        replayCloud: b.replayCloud,
-        replayRecorder: rec,
-        scope,
-        fixedVisualStep: false,
-      });
-    return launchIbr2Bootstrap(
-      b,
-      rec,
-      captureMode,
-      run,
-      'Cloud replay unavailable or unauthorized:',
-      'Cloud replay bootstrap failed:'
-    );
-  }
-  if (replayUrl === 'last') {
-    const run = async () => {
-      const summary = await rec?.readLastReplaySummary?.().catch(() => null);
-      if (summary?.sector_id === V2_RAIL_DEMO_LEVEL_ID) await ensureV2DemoLevelRegistered();
-      return rec?.replayLastRun?.({ fixedVisualStep: false });
-    };
-    return launchIbr2Bootstrap(
-      b,
-      rec,
-      captureMode,
-      run,
-      'No saved local replay found yet. Play a run with `task play` first.',
-      'Last replay bootstrap failed:'
-    );
-  }
-  try {
-    await b.refs.replay.loadReplayFromUrl(replayUrl);
-    if (!captureMode) await mountReplayBarAdapter(b, rec, 'json');
-  } catch (err) {
-    console.error('Replay bootstrap failed:', err);
-    b.splash.revealStartMenu();
-  }
-  if (!captureMode) b.refs.loop.start();
+  const { launchReplayModeImpl } = await import('./replaySession.js');
+  return launchReplayModeImpl(b, replayUrl, captureMode, bootHelpers);
 }
 
 /**
@@ -357,29 +290,9 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
  * @returns {(onRestart: () => void, controller?: any) => Promise<any>} Async replay bar mounter.
  */
 export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBar.js')) {
-  const { state, audio, settingsStore, commandBus, refs } = b;
   return async (onRestart, controller = null) => {
-    b.disposeReplayBar();
-    const { createReplayBar } = await loadBar();
-    const barCfg = { state, audio, settingsStore, onRestart, controller, doc: window.document };
-    refs.replayBarAdapter = controller;
-    refs.replayBar = createReplayBar(
-      Object.assign(barCfg, {
-        getLoopRef: () => refs.loop,
-        onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT),
-        onPhoto: () => commandBus.dispatch(CMD.PHOTO_TOGGLE),
-        onOpenAllSettings: () => {
-          if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
-          if (!commandBus.dispatch(CMD.PAUSE_TOGGLE, true)) commandBus.dispatch(CMD.SETTINGS_TOGGLE, true);
-        },
-        onToggleAnalysis: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ANALYSIS),
-        isAnalysisOpen: () => Boolean(refs.uiShell?.isAnalysisOpen?.()),
-        onToggleProfiler: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_PROFILER),
-        isProfilerOpen: () => Boolean(refs.uiShell?.isProfilerOpen?.()),
-      })
-    );
-    refs.uiShell?.attachReplayBar?.(refs.replayBar);
-    return refs.replayBar;
+    const { mountReplayBarInstance } = await import('./replaySession.js');
+    return mountReplayBarInstance(b, loadBar, onRestart, controller, CMD);
   };
 }
 
@@ -491,6 +404,7 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
         refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
       else if (state.fsm?.current === GAME_STATE.PAUSED_PHOTO) sim.fsm.dispatch(GAME_EVENT.RESUME_PHOTO);
     },
+    onBeforeSlice: () => refs.loop.restoreBossIngress?.(),
     onReplayEnded: () => refs.replayBar?.syncControls?.(),
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
@@ -504,15 +418,21 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     onCutSeeked: () => {
       endScreen.hide();
       clearVeil(sectorBanner);
+      sectorBanner.showMissionHud();
       sectorBanner.setDamageVignette(0);
       gfx.setExposurePulse(0);
       gfx.setDesaturate(0);
+      gfx.setFogNear(DEFAULT_CORRIDOR_FOG_NEAR);
+      gfx.waterVfx?.reset();
+      gfx.waterPenetration?.reset();
+      gfx.ringCollectVfx?.clear();
+      comms.dismissComms();
+      refs.dbg.refs.analysis?.reset();
       world.arenas?.resetPyroContinuous?.();
       refs.loop.renderCurrentFrame?.();
     },
   });
-  refs.ensureLevelRegistered = (/** @type {number} */ id) =>
-    id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null;
+  refs.ensureLevelRegistered = ensureV2Lvl;
   refs.replay = (deps.createReplayController || createReplayController)({
     ...shared,
     startMissionImpl: rawStartMission,

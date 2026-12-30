@@ -58,7 +58,13 @@ export function createOutboxConsumer(cfg = {}) {
     state = null,
     getRunMetrics = null,
   } = cfg;
-  const { uiScreens = null, doc = undefined, isAttractMode = () => false, onExposurePulse = () => {} } = cfg;
+  const {
+    uiScreens = null,
+    doc = undefined,
+    isAttractMode = () => false,
+    isReplayMode = () => false,
+    onExposurePulse = () => {},
+  } = cfg;
   const { onDesaturate = () => {}, onFogNear = () => {}, onWaterSplash = () => {}, onRingCollect = null } = cfg;
   const { onScorePop = null, onMissionEnd = null, onMissionStart = null } = cfg;
 
@@ -115,8 +121,10 @@ export function createOutboxConsumer(cfg = {}) {
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
       const report = buildEndReport(e);
-      sectorBanner?.hideMissionHud?.();
-      endScreen?.show?.({ victory: Boolean(e.a), showRetry: Boolean(e.b), report });
+      if (!isReplayMode()) {
+        sectorBanner?.hideMissionHud?.();
+        endScreen?.show?.({ victory: Boolean(e.a), showRetry: Boolean(e.b), report });
+      }
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {
