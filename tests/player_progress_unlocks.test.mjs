@@ -290,3 +290,66 @@ test('clearedIntermediateSectors records S1 & S2 clears during full S1->S3 campa
   assert.ok(delta.unlocks.liveries.includes('VALKYRIE'));
   assert.ok(delta.unlocks.medals.includes('CAMPAIGN_ACE'));
 });
+
+import { createEndScreenController } from '../src/ui/endScreen.js';
+import { computeMissionReport } from '../src/ui/statusStrings.js';
+
+test('endScreen syncProgressBadges renders new record, unlocks, ghost beaten/behind, and cloud status states', () => {
+  createDomMock();
+  const endCtrl = createEndScreenController({ doc: document, hasSavedReplay: () => true });
+  const winReport = computeMissionReport({ victory: true, level: 1, score: 61150, bestCombo: 4 });
+  endCtrl.show({
+    victory: true,
+    showRetry: false,
+    report: winReport,
+    progressDelta: {
+      newBestScore: true,
+      newlyUnlockedLiveries: ['STEALTH'],
+      newlyUnlockedFinishes: ['MATTE'],
+      newlyUnlockedMedals: ['FIRST_CLEAR'],
+    },
+    ghostResult: { active: true, beaten: true, delta: 1250 },
+  });
+  assert.equal(document.getElementById('end-new-record').classList.contains('is-hidden'), false);
+  const bannerTxt = document.getElementById('end-unlocks-banner').textContent;
+  assert.ok(bannerTxt.includes('LIVERY:') && bannerTxt.includes('FINISH:') && bannerTxt.includes('MEDAL:'));
+  const ghostEl = document.getElementById('end-ghost-result');
+  assert.ok(ghostEl.textContent.includes('GHOST BEATEN') && ghostEl.textContent.includes('+1 250'));
+  assert.equal(ghostEl.classList.contains('is-win'), true);
+
+  // Behind ghost + no unlocks
+  const failReport = computeMissionReport({ victory: false, level: 1, score: 1200, bestCombo: 1 });
+  endCtrl.show({
+    victory: false,
+    showRetry: true,
+    report: failReport,
+    progressDelta: {
+      newBestScore: false,
+      newlyUnlockedLiveries: [],
+      newlyUnlockedFinishes: [],
+      newlyUnlockedMedals: [],
+    },
+    ghostResult: { active: true, beaten: false, delta: -450 },
+  });
+  assert.equal(document.getElementById('end-new-record').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('end-unlocks-banner').classList.contains('is-hidden'), true);
+  assert.ok(ghostEl.textContent.includes('GHOST AHEAD') && ghostEl.textContent.includes('-450'));
+  assert.equal(ghostEl.classList.contains('is-fail'), true);
+
+  // Inactive ghost hides badge & cloud sync statuses cover all branches
+  endCtrl.show({ victory: true, showRetry: false, report: winReport, progressDelta: null, ghostResult: null });
+  assert.equal(ghostEl.classList.contains('is-hidden'), true);
+  endCtrl.syncReplayButtons(false);
+  assert.equal(document.getElementById('btn-end-challenge-ghost').classList.contains('is-hidden'), true);
+  for (const st of [
+    { status: 'uploading' },
+    { status: 'synced' },
+    { status: 'queued', offline: true },
+    { status: 'queued', offline: false },
+    { status: 'rejected' },
+    { status: 'idle' },
+  ]) {
+    endCtrl.syncCloudStatus(st);
+  }
+  endCtrl.hide();
+});

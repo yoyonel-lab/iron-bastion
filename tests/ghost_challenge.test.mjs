@@ -167,3 +167,64 @@ test('extractGhostTrack bank sign matches cameraRig.js (+bank on BANK_L, -bank o
   assert.ok(bankL > 0.5, `BANK_L should bank positive like cameraRig.js, got ${bankL}`);
   assert.ok(bankR < -0.5, `BANK_R should bank negative like cameraRig.js, got ${bankR}`);
 });
+
+test('extractGhostTrack & controller cover checkpoints, cushions, rolls, empty tracks, and restart edge branches', () => {
+  // 1. Empty replay track (totalTicks = 0)
+  const empty = extractGhostTrack({
+    totalTicks: 0,
+    sx: new Int16Array(0),
+    sy: new Int16Array(0),
+    flags: new Uint16Array(0),
+  });
+  assert.equal(empty.totalTicks, 0);
+  assert.equal(empty.finalScore, 0);
+
+  // 2. Full bounds cushion + ROLL_L / ROLL_R + checkpoints (valid + corrupt + unsorted + non-monotonic)
+  const n = 120;
+  const sx = new Int16Array(n);
+  const sy = new Int16Array(n);
+  const boost = new Uint8Array(n);
+  const brake = new Uint8Array(n);
+  const flags = new Uint16Array(n);
+  for (let i = 0; i < n; i++) {
+    sx[i] = i < 60 ? 32767 : -32767;
+    sy[i] = i < 60 ? 32767 : -32767;
+    if (i === 5) flags[i] = LIVE_FLAG.ROLL_L | LIVE_FLAG.BANK_R;
+    if (i === 65) flags[i] = LIVE_FLAG.ROLL_R | LIVE_FLAG.BANK_L;
+  }
+  const track = extractGhostTrack({
+    totalTicks: n,
+    startLevel: 1,
+    sx,
+    sy,
+    boost,
+    brake,
+    flags,
+    meta: {
+      finalScore: 5000,
+      sectorCheckpoints: { 2: 'not-valid-base64!!!', 3: '' },
+    },
+  });
+  assert.equal(track.totalTicks, n);
+  assert.equal(track.finalScore, 5000);
+  assert.ok(track.scoreCurve[0] >= 0 && track.scoreCurve[n - 1] === 5000);
+
+  // 3. Inactive controller calls, null scene/doc, negative/overflow simTime, restart while active
+  const headlessCtrl = createGhostChallengeController({ scene: null, state: null, doc: null });
+  assert.equal(headlessCtrl.isActive(), false);
+  assert.equal(headlessCtrl.getSummary(100).active, false);
+  headlessCtrl.update(1.0, 500, 0);
+  headlessCtrl.stop();
+
+  const scene = new THREE.Scene();
+  const ctrl = createGhostChallengeController({ scene, state: { score: 0 }, doc: null });
+  ctrl.start({ totalTicks: n, startLevel: 1, sx, sy, boost, brake, flags, meta: { finalScore: 5000 } });
+  ctrl.update(-1, 0, 0);
+  ctrl.update(999, 6000, 2);
+  assert.equal(ctrl.getSummary(6000).beaten, true);
+  // Restart while already active disposes old mesh cleanly
+  ctrl.start({ totalTicks: 0, sx: new Int16Array(0), sy: new Int16Array(0), flags: new Uint16Array(0) });
+  ctrl.update(1, 0, 0);
+  ctrl.stop();
+  assert.equal(scene.children.length, 0);
+});

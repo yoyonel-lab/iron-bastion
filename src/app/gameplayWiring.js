@@ -328,6 +328,8 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     mountReplayBar: b.mountReplayBar,
     disposeReplayBar: b.disposeReplayBar,
   };
+  const stopGhost = () => refs.ghostChallenge && refs.ghostChallenge.stop();
+  const getGhostId = () => (refs.ghostChallenge ? refs.ghostChallenge.getSummary().replayId : null);
   const replayMenuActions = (deps.createLazyReplaySessionActions || createLazyReplaySessionActions)(
     Object.assign(actCfg, {
       getReplay: () => refs.replay,
@@ -336,7 +338,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       getAppController: () => refs.appController,
       getLoopRef: () => refs.loop,
       ensureLevelRegistered: (id) => refs.ensureLevelRegistered?.(id),
-      onStopGhost: () => refs.ghostChallenge?.stop?.(),
+      onStopGhost: stopGhost,
     }),
     { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
   );
@@ -348,39 +350,35 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       replayActions: replayMenuActions,
       clearTransientInputs: clearInputs,
       onCancelStagingHold: () => refs.stageReadiness?.cancelHold?.(),
-      onStopGhost: () => refs.ghostChallenge?.stop?.(),
+      onStopGhost: stopGhost,
       onChallengeGhost: async () => {
         await pendingSaveLastReplay;
-        const target = refs.ghostChallenge?.getSummary?.()?.replayId;
         if (typeof window !== 'undefined' && window.location?.assign)
-          window.location.assign(resolveChallengeUrl(target));
+          window.location.assign(resolveChallengeUrl(getGhostId()));
       },
       onCopyChallenge: async () => {
-        const url = resolveChallengeUrl(refs.ghostChallenge?.getSummary?.()?.replayId);
+        const url = resolveChallengeUrl(getGhostId());
         const btn = typeof document !== 'undefined' ? document.getElementById('btn-end-copy-challenge') : null;
-        if (btn && !btn.dataset.origLabel) {
-          btn.dataset.origLabel = btn.textContent || 'COPY CHALLENGE';
-          btn.dataset.origAria = btn.getAttribute?.('aria-label') || btn.dataset.origLabel;
-        }
-        const writeFn = globalThis.navigator?.clipboard?.writeText;
+        if (btn && !btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent || 'COPY CHALLENGE';
+        const clip = globalThis.navigator?.clipboard;
         let copied = false;
-        if (typeof writeFn === 'function') {
+        if (clip && typeof clip.writeText === 'function') {
           try {
-            await writeFn.call(globalThis.navigator.clipboard, url);
+            await clip.writeText(url);
             copied = true;
           } catch (err) {
             console.warn('Clipboard copy failed:', err);
           }
         }
         if (btn) {
-          if (copyResetTimer) globalThis.clearTimeout?.(copyResetTimer);
+          if (copyResetTimer) clearTimeout(copyResetTimer);
           const msg = copied ? 'CHALLENGE LINK COPIED' : 'COPY FAILED';
           btn.textContent = msg;
-          btn.setAttribute?.('aria-label', msg);
-          copyResetTimer = globalThis.setTimeout?.(() => {
+          btn.setAttribute('aria-label', msg);
+          copyResetTimer = setTimeout(() => {
             copyResetTimer = 0;
-            btn.textContent = btn.dataset.origLabel || 'COPY CHALLENGE';
-            btn.setAttribute?.('aria-label', btn.dataset.origAria || 'COPY CHALLENGE');
+            btn.textContent = btn.dataset.origLabel;
+            btn.setAttribute('aria-label', btn.dataset.origLabel);
           }, 2200);
         }
         return { ok: copied, url };
