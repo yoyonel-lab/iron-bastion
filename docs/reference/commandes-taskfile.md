@@ -1,9 +1,9 @@
 # Référence : Commandes `Taskfile.yml`
 
-Source unique des **259 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
+Source unique des **261 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
-- `task` ou `task --list` : affiche uniquement la vitrine des **56 tâches phares** (`desc:` court ≤ 110 car.).
-- `task --list-all` : liste les **259 tâches appelables** (phares + avancées / CI).
+- `task` ou `task --list` : affiche uniquement la vitrine des **57 tâches phares** (`desc:` court ≤ 110 car.).
+- `task --list-all` : liste les **261 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
 
@@ -13,9 +13,9 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 flowchart TB
   Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (258 tâches)"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (260 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
-    Qa["qa.yml<br/>57 tâches · 23 phares"]
+    Qa["qa.yml<br/>59 tâches · 24 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
     Perf["perf.yml<br/>25 tâches · 3 phares"]
@@ -35,7 +35,7 @@ flowchart TB
 
 | Besoin quotidien     | Commande                  | Rôle rapide                                                     |
 | :------------------- | :------------------------ | :-------------------------------------------------------------- |
-| Lister les phares    | `task`                    | Affiche les `56` tâches phares (`task --list`)                  |
+| Lister les phares    | `task`                    | Affiche les `57` tâches phares (`task --list`)                  |
 | Jouer en local       | `task play`               | Jeu ISO prod (Docker PHP 8.3 + SQLite, fallback statique)       |
 | Ouvrir une vue debug | `task play:debug MODE=ao` | Façade unifiée des `13` vues debug WebGL2 (`shadows`, `gi`...)  |
 | Piloter le rail v2   | `task play:v2`            | Secteur vitrine `schemaVersion: 2` (Rail 3D Bishop & fourche)   |
@@ -90,7 +90,7 @@ flowchart TB
 
 ## 2. Qualité, Sécurité, Cohérence & E2E (`taskfiles/qa.yml`)
 
-`57` tâches (`23` phares, `34` avancées / CI).
+`59` tâches (`24` phares, `35` avancées / CI).
 
 | Commande                         | Visibilité   | Description                                                                                                       |
 | :------------------------------- | :----------- | :---------------------------------------------------------------------------------------------------------------- |
@@ -117,6 +117,7 @@ flowchart TB
 | `task coherence:diff`            | Phare        | Comparer la topologie ESM vs snapshot pré-prompt ou `origin/main`                                                 |
 | `task coherence:check`           | Phare        | Gate CI topologique `IBCG` (cycles `SCC = 0` & fuites `DAG = 0`)                                                  |
 | `task audit:topology`            | Phare        | Audit topologique global 56 entités / 429 meshes (2-manifold, winding, BVH + ratchet)                             |
+| `task ui:detect`                 | Phare        | Audit UI/UX déterministe 0-LLM (`impeccable` SHA-256, live URL + `--report-unused-ignores`, SARIF 2.1.0)          |
 | `task deps:sync`                 | Avancée / CI | Synchroniser `node_modules/` et `vendor/three/.../GLTFLoader.js` avec `package-lock.json`                         |
 | `task lint:python`               | Avancée / CI | Auditer et vérifier le formatage Python (`py_compile` + `ruff check/format --check`, `C90 <= 15`)                 |
 | `task format:python`             | Avancée / CI | Corriger et formater automatiquement tous les scripts Python via `ruff`                                           |
@@ -151,6 +152,7 @@ flowchart TB
 | `task coherence:history:build`   | Avancée / CI | Générer l'historique topologique binaire `IBCG v1` (`docs/public/data/coherence-history.bin`)                     |
 | `task audit:topology:fast`       | Avancée / CI | Audit topologique rapide Stage 0+1 sans BVH (`< 0.9 s`, ratchet câblé dans `qa:fast`)                             |
 | `task audit:pacing`              | Avancée / CI | Audit déterministe `60 Hz` du pacing & rejouabilité S1–S4 (`phaseTimer` vs `worldScrollZ`, diversité)             |
+| `task ui:detect:live`            | Avancée / CI | Audit UI/UX `impeccable` en mode URL live avec viewport configurable (`VIEWPORT=1280x800`)                        |
 
 ---
 

@@ -2,7 +2,7 @@
 
 Ce guide explique comment configurer le dépôt GitHub distant et activer le pipeline [.github/workflows/ci.yml](../../.github/workflows/ci.yml) pour exécuter automatiquement la QA, la sécurité, VitePress et le déploiement atomique sur o2switch.
 
-## 1. Architecture du workflow (`.github/workflows/ci.yml` — 19 jobs cloud)
+## 1. Architecture du workflow (`.github/workflows/ci.yml` — 22 jobs cloud)
 
 Toolchain mutualisé via `.github/actions/setup-toolchain` : actions GitHub Node 24 épinglées par commit SHA immuable (`persist-credentials: false`, audité par `zizmor`), binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` vérifiés par SHA256 et mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
 
@@ -14,8 +14,9 @@ Toolchain mutualisé via `.github/actions/setup-toolchain` : actions GitHub Node
 6. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** _(t=0)_ : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
 7. **`qa-telemetry`** _(t=0)_ : `task build:prod` + `task test:e2e:telemetry` (Docker `php:8.3-apache` **100 % non-root** `--user uid:gid --cap-drop=ALL --security-opt=no-new-privileges`, `Listen 8080`, `.htaccess` HTTPS/isolation + CSP jeu stricte sans `unsafe-inline` (`script-src 'self'` pur en `dist/`, préchargement externalisé dans `src/app/bootPrefetch.js`) + lint PHP + sécurité auth/sessions révocables/CSRF/rate-limit/writeKey + migrations SQLite `v1→v8`/`v4→v8`/rollback + Chrome E2E jeu & dashboard 0 erreur CSP) + **`task test:e2e:replays`** (API replays + assertion `stat(replaysDir).uid === host uid`) + **`task security:fuzz:http`** (`ffuf` + `SecLists`) + **`task security:api:audit`** (14 contrôles défensifs HTTP/headers/CSP/SQLite).
 8. **`e2e-docs`** _(`needs: build-docs`)_ : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
-9. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
-   - Sur `main`, dès que les 19 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET/Node, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère les artifacts `docs-dist` et `game-dist` déjà audités, génère `version.json`, synchronise par `rsync` dans **`~/iron-bastion-releases/<TS>`** (hors `public_html/`), exécute `php api/migrate.php up`, bascule atomiquement le symlink `public_html/iron-bastion -> ../iron-bastion-releases/<TS>`, recycle les workers LiteSpeed (`pkill -TERM -u "$USER" lsphp`), vérifie les 18 codes HTTP (`200`/`401`/`403`/`405` incl. bundles hashés, replays, dashboard et assets Web Awesome) avec rollback automatique du symlink en cas d'échec, purge l'ancien dossier webroot `.releases` s'il existe (`404`/`403` vérifié), puis publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
+9. **`qa-ui-detect`** _(`needs: build-docs`, non-bloquant, `< +20 s`, `0 s` sur le chemin critique)_ : télécharge `docs-dist`, met en cache le binaire Rust `impeccable` `0.1.57` vérifié SHA-256 (`~/.impeccable/bin/0.1.57`), puis exécute `task ui:detect -- --fail-on none --format github --sarif-out /tmp/iron-bastion-ui-detect.sarif --json-out /tmp/iron-bastion-ui-detect.json --summary-file "${GITHUB_STEP_SUMMARY}" --concurrency 2` (scan live URL + contrôle `--report-unused-ignores`). Publie l'artifact `ui-detect-sarif` (`retention-days: 14`).
+10. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
+    - Sur `main`, dès que les 22 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET/Node, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère les artifacts `docs-dist` et `game-dist` déjà audités, génère `version.json`, synchronise par `rsync` dans **`~/iron-bastion-releases/<TS>`** (hors `public_html/`), exécute `php api/migrate.php up`, bascule atomiquement le symlink `public_html/iron-bastion -> ../iron-bastion-releases/<TS>`, recycle les workers LiteSpeed (`pkill -TERM -u "$USER" lsphp`), vérifie les 18 codes HTTP (`200`/`401`/`403`/`405` incl. bundles hashés, replays, dashboard et assets Web Awesome) avec rollback automatique du symlink en cas d'échec, purge l'ancien dossier webroot `.releases` s'il existe (`404`/`403` vérifié), puis publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
 
 ## 2. Préparation avant un `git push`
 
@@ -49,7 +50,7 @@ Variables d'environnement supportées par `scripts/lib/cdp.mjs`, `scripts/test_u
 
 ## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 
-Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`19` jobs) et le déploiement piloté en _pull_ depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
+Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`22` jobs) et le déploiement piloté en _pull_ depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
 
 | Prérequis RPi4                                | Rôle                                                                                                                       |
 | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
