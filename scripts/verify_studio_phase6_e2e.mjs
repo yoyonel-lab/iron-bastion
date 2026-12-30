@@ -384,7 +384,7 @@ const SCENARIOS = [
         const ov = window.__IRON_BASTION__?.studioUiOverlay;
         ov?.setOpen?.(true);
         return {
-          s4Title: s4?.querySelector('h4')?.textContent || '',
+          s4Title: s4?.querySelector('h3')?.textContent || '',
           s4Sector: s4?.dataset?.sector || '',
           overlayOpen: Boolean(ov?.getMetrics?.()?.open),
         };

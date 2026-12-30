@@ -244,6 +244,10 @@ body.login-page {
 .native-input:focus {
   border-color: #a1a1aa;
 }
+.native-input::placeholder {
+  color: #9ca3af;
+  opacity: 1;
+}
 .native-btn-primary {
   background: #e4e4e7;
   cursor: pointer;
