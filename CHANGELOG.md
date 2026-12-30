@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.56.0] - 2026-12-30
+
+### Features
+
+- **replay**: Lot 4 (#303) — Switch Inline My Replays, Takeover Practice/Sandbox isolé, E2E & Docs Diátaxis (#328) (`ef02ca1`)
 ## [0.55.2] - 2026-12-30
 
 ### Bug Fixes
