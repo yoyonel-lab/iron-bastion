@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.55.2] - 2026-12-30
+
+### Bug Fixes
+
+- **ui**: resolve WCAG AA contrast, heading parity & calibrate impeccable config (#322) (#324) (`846b597`)
 ## [0.55.1] - 2026-12-30
 
 ### Bug Fixes
