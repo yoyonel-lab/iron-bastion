@@ -193,3 +193,18 @@ Sur l'automate à `9` états et `15` événements, le **model-checker BFS exhaus
    - Depuis **tout état figé** (`LIVE_PAUSED`, `REPLAY_PAUSED`, `REPLAY_ENDED`, `PHOTO_INSPECT`), une action utilisateur explicite (`RESUME` / `PLAY` / `EXIT_PHOTO`) ramène dans un état actif (`simClock === 'RUN'`).
 3. **Déterminisme & Fermeture** : toute paire `(s, ev)` hors table est un no-op strict prouvé (ex. `PAUSE` ou `ENTER_PHOTO` pendant `REPLAY_SEEKING`).
 4. **Invariant statique (comme `game_fsm.test.mjs`)** : test statique garantissant **0 écriture directe** sur `state.attractMode`, `state.userPaused` et `state.sessionFrozen` hors `src/core/sessionFsm.js`.
+
+### 3.4 Switch Inline (`My Replays`) & Takeover Practice / Sandbox (Lot 4 `#303`)
+
+- **Switch Replay Inline (`My Replays…`)** : l'ouverture de `#my-replays-modal` (`z-index: 95`) depuis `#replay-settings-popover` (`z-index: 31`) met en pause la bande si `session === REPLAY_PLAY` (`SESSION_EVENT.PAUSE` + duck audio) et mémorise `_inlineReplayResume = true`. Une annulation explicite (`reason: 'cancel'` via `Échap`, `CLOSE`, backdrop ou manette `B`) relance `SESSION_EVENT.PLAY` ; un lancement (`▶ PLAY` local/cloud ou `IMPORT .IBR2`) efface le drapeau, démonte proprement l'ancienne session (`loop A↔B`, marqueurs, Mode Photo, auto-hide) et monte la nouvelle bande sans jamais transiter par `TITLE_IDLE`.
+- **Takeover Practice / Sandbox (`REPLAY_* → LIVE_PLAY`, `state.takeoverMode = true`)** : après confirmation explicite en 2 clics (`CONFIRM PRACTICE?`), `createReplayBarAdapter.takeover()` arrête le lecteur replay sans réinitialiser la simulation ni le monde, détache le PRNG déterministe (`clearDeterministicRng`), purge les inputs transitoires, démonte `#replay-playback-bar`, pose `state.takeoverMode = true` et émet `SESSION_EVENT.LAUNCH_MISSION` (`LIVE_PLAY`).
+- **Isolation 4 barrières (anti-corruption & anti-exploit)** :
+  1. `isActiveLiveRun()` (`replayWiring.js`) retourne `false` dès que `state.takeoverMode === true` (`0` checkpoint périodique / keepalive).
+  2. `onMissionEnd` (`gameplayWiring.js`) court-circuite `saveLastReplay()`, `replayCloud.scheduleRunUpload()` et `startScreen.recordMissionEnd()` (`0` écriture `iron_bastion_progress_v1`).
+  3. `sim.retrySector()` conserve `state.takeoverMode = true` sans démarrer d'enregistrement (`beginHumanRun` bloqué) afin d'interdire tout contournement d'un secteur verrouillé via un replay tiers.
+  4. `sim.startMission()`, `returnToMissionSelect()` et `prepAudioAndUi()` remettent systématiquement `state.takeoverMode = false`.
+
+| Choix architectural (Lot 4 `#303`) | Gains concrets | Tradeoff / Prix assumé |
+| :--- | :--- | :--- |
+| **Takeover en Practice/Sandbox non-classé (`state.takeoverMode = true`)** | Entraînement ciblé sur n'importe quel boss ou segment au tick `T` exact, sans risque de triche ni corruption Cloud/campagne | Exclu du Replay Cloud, du slot `last` local et des déblocages/records de campagne |
+| **Confirmation inline 2 clics dans le popover (0 `window.confirm`)** | Compatible Clavier, Souris, Tactile Mobile, Manette et Plein Écran sans rupture focus | Nécessite 2 interactions volontaires (`Play from here` → `CONFIRM PRACTICE?`) |

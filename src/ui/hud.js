@@ -194,6 +194,7 @@ export function createHudController({
     elWeaponTier,
     elBombPips,
     elDriftChip,
+    elTakeoverBadge,
     elScoreVal,
     elSectorScoreVal,
     elSectorCountdown,
@@ -227,6 +228,7 @@ export function createHudController({
     'weapon-tier',
     'bomb-pips',
     'drift-chip',
+    'takeover-hud-badge',
     'score-val',
     'sector-score-val',
     'sector-countdown',
@@ -497,6 +499,7 @@ export function createHudController({
       );
     }
     updateAirframeHud(shieldPulsing);
+    setClass(elTakeoverBadge, 'takeoverHide', 'is-hidden', !state.takeoverMode);
     updateLockHud();
     reticleOverlay.update(arwing, camera, state);
     const isCritical =

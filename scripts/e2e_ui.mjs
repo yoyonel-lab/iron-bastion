@@ -616,13 +616,137 @@ async function testReplaysAndReplayBar(ctx) {
   await checkLayoutInvariants(ctx, '#replay-playback-bar', '08_replay_bar');
   await captureAndRecord(ctx, '08_replay_bar.png');
 
-  // Exit replay cleanly back to Start Screen
-  await clickSelector(ctx.evalJS, '#replay-btn-exit');
+  // Lot 4 (#303): Inline My Replays open -> pauses active replay -> Escape cancels & resumes
+  await dispatchKey(ctx.call, ' ', 'Space', 32);
+  await waitUntil(ctx.evalJS, `!window.__IRON_BASTION__?.state?.userPaused`, {
+    label: 'replay playing before inline My Replays',
+  });
+  await clickSelector(ctx.evalJS, '#replay-btn-settings');
+  await waitFrames(ctx.call, 2);
+  const popScroll = await ctx.evalJS(`(() => {
+    const el = document.getElementById('replay-settings-popover');
+    return el ? { sh: el.scrollHeight, ch: el.clientHeight } : null;
+  })()`);
+  assert(
+    popScroll && popScroll.sh <= popScroll.ch + 2,
+    `Replay popover overflows vertically: ${JSON.stringify(popScroll)}`
+  );
+  await clickSelector(ctx.evalJS, '#replay-btn-my-replays');
+  await waitUntil(
+    ctx.evalJS,
+    `Boolean(document.getElementById('my-replays-modal')?.classList.contains('active') && window.__IRON_BASTION__?.state?.userPaused)`,
+    { label: 'inline My Replays opens & pauses active replay' }
+  );
+  await dispatchKey(ctx.call, 'Escape', 'Escape', 27);
+  await waitUntil(
+    ctx.evalJS,
+    `Boolean(!document.getElementById('my-replays-modal')?.classList.contains('active') && !window.__IRON_BASTION__?.state?.userPaused)`,
+    { label: 'Escape cancels inline My Replays & resumes replay' }
+  );
+
+  // Lot 4 (#303): Mobile landscape (915x412) popover 0-scroll check before Takeover
+  await ctx.call('Emulation.setDeviceMetricsOverride', {
+    width: 915,
+    height: 412,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  await clickSelector(ctx.evalJS, '#replay-btn-settings');
+  await waitFrames(ctx.call, 2);
+  const mobilePopScroll = await ctx.evalJS(`(() => {
+    const el = document.getElementById('replay-settings-popover');
+    const r = el?.getBoundingClientRect();
+    return el && r ? { sh: el.scrollHeight, ch: el.clientHeight, top: Math.round(r.top) } : null;
+  })()`);
+  assert(
+    mobilePopScroll && mobilePopScroll.sh <= mobilePopScroll.ch + 2 && mobilePopScroll.top >= 0,
+    `Mobile 915x412 replay popover overflows: ${JSON.stringify(mobilePopScroll)}`
+  );
+  await clickSelector(ctx.evalJS, '#replay-btn-settings');
+  await ctx.call('Emulation.setDeviceMetricsOverride', {
+    width: VIEWPORT.width,
+    height: VIEWPORT.height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await waitFrames(ctx.call, 2);
+
+  // Lot 4 (#303): Explicit Takeover Practice/Sandbox (2-step confirm, cancel, confirm -> HUD badge + Pause + clean abort)
+  const progressBeforeTakeover = await ctx.evalJS(`localStorage.getItem('iron_bastion_progress_v1')`);
+  const lastReplayBeforeTakeover = await ctx.evalJS(`localStorage.getItem('iron_bastion_last_replay_ibr2')`);
+  await clickSelector(ctx.evalJS, '#replay-btn-settings');
+  await waitFrames(ctx.call, 2);
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover');
+  await waitFrames(ctx.call, 1);
+  const confirmUi = await ctx.evalJS(`({
+    confirming: document.getElementById('replay-btn-takeover')?.classList.contains('is-confirming'),
+    cancelShown: !document.getElementById('replay-btn-takeover-cancel')?.classList.contains('is-hidden'),
+    hintShown: !document.getElementById('replay-takeover-hint')?.classList.contains('is-hidden'),
+  })`);
+  assert(
+    confirmUi.confirming && confirmUi.cancelShown && confirmUi.hintShown,
+    `Takeover 1st click did not enter confirm state: ${JSON.stringify(confirmUi)}`
+  );
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover-cancel');
+  await waitFrames(ctx.call, 1);
+  assert(
+    await ctx.evalJS(`!document.getElementById('replay-btn-takeover')?.classList.contains('is-confirming')`),
+    'Takeover cancel did not reset confirm state'
+  );
+  const simTimeBeforeTakeover = Number(await ctx.evalJS(`window.__IRON_BASTION__?.state?.simTime || 0`));
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover');
+  await waitFrames(ctx.call, 1);
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover');
+  await waitUntil(
+    ctx.evalJS,
+    `Boolean(window.__IRON_BASTION__?.state?.takeoverMode && !document.getElementById('replay-playback-bar') && !document.getElementById('takeover-hud-badge')?.classList.contains('is-hidden'))`,
+    { timeoutMs: 10000, label: 'Takeover transitions cleanly into PRACTICE live play' }
+  );
+  await waitUntil(
+    ctx.evalJS,
+    `Number(window.__IRON_BASTION__?.state?.simTime || 0) > ${simTimeBeforeTakeover + 0.1}`,
+    { timeoutMs: 10000, label: 'Takeover live simTime continues advancing from exact tick' }
+  );
+  const takeoverCheck = await ctx.evalJS(`({
+    takeoverMode: Boolean(window.__IRON_BASTION__?.state?.takeoverMode),
+    recording: Boolean(window.__IRON_BASTION__?.replayRecorder?.isRecording?.()),
+    badge: document.getElementById('takeover-hud-badge')?.textContent?.trim() || '',
+  })`);
+  assert(
+    takeoverCheck.takeoverMode && !takeoverCheck.recording && takeoverCheck.badge.includes('PRACTICE'),
+    `Takeover invariants failed: ${JSON.stringify(takeoverCheck)}`
+  );
+  await dispatchKey(ctx.call, 'Escape', 'Escape', 27);
+  await waitUntil(ctx.evalJS, `document.getElementById('pause-screen')?.classList.contains('active')`, {
+    label: 'Pause opens during Practice Takeover',
+  });
+  const practicePauseTitle = await ctx.evalJS(`document.getElementById('pause-title')?.textContent?.trim() || ''`);
+  assert(practicePauseTitle === 'PRACTICE PAUSED', `Expected PRACTICE PAUSED, got '${practicePauseTitle}'`);
+  await clickSelector(ctx.evalJS, '#btn-pause-abort');
+  await waitFrames(ctx.call, 1);
+  await clickSelector(ctx.evalJS, '#btn-pause-abort');
   await waitUntil(ctx.evalJS, `document.getElementById('start-screen')?.classList.contains('active')`, {
     timeoutMs: 15000,
-    label: 'exit replay back to start screen',
+    label: 'Abort Practice Takeover returns cleanly to Start Screen',
   });
-  ctx.report.checks.replays = { modalStatus, scrubRes, speedText, opacityReadout, pauseLabels, playerBadge };
+  const takeoverAfterAbort = await ctx.evalJS(`Boolean(window.__IRON_BASTION__?.state?.takeoverMode)`);
+  const progressAfterTakeover = await ctx.evalJS(`localStorage.getItem('iron_bastion_progress_v1')`);
+  const lastReplayAfterTakeover = await ctx.evalJS(`localStorage.getItem('iron_bastion_last_replay_ibr2')`);
+  assert(!takeoverAfterAbort, 'takeoverMode was not cleared on returnToMissionSelect');
+  assert(progressBeforeTakeover === progressAfterTakeover, 'Takeover unexpectedly mutated campaign progress');
+  assert(lastReplayBeforeTakeover === lastReplayAfterTakeover, 'Takeover unexpectedly mutated local last replay');
+  ctx.report.checks.replays = {
+    modalStatus,
+    scrubRes,
+    speedText,
+    opacityReadout,
+    pauseLabels,
+    playerBadge,
+    popScroll,
+    mobilePopScroll,
+    takeoverCheck,
+    practicePauseTitle,
+  };
 }
 
 async function testInGamePause(ctx) {

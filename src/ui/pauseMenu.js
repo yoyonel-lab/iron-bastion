@@ -99,10 +99,16 @@ export function createPauseMenuController(
     elBtnAbortCancel.classList.toggle('is-hidden', !abortConfirm);
   }
 
+  const resolveHeaderTitle = (isPauseMode, isReplay) => {
+    if (!isPauseMode) return 'SETTINGS';
+    if (isReplay) return 'REPLAY PAUSED';
+    return state.takeoverMode ? 'PRACTICE PAUSED' : 'PAUSED';
+  };
+
   function syncStatusHeader() {
     const isPauseMode = mode === 'pause';
     const isReplay = Boolean(sessionFsm?.isReplaySession?.());
-    elTitle.textContent = isPauseMode ? (isReplay ? 'REPLAY PAUSED' : 'PAUSED') : 'SETTINGS';
+    elTitle.textContent = resolveHeaderTitle(isPauseMode, isReplay);
     elEscHint.textContent = isPauseMode ? 'ESC = RESUME' : 'ESC = CLOSE';
     elChip.textContent = isPauseMode
       ? formatPauseStatusChip({
@@ -110,6 +116,7 @@ export function createPauseMenuController(
           phase: state.fsm.activePhase || state.phase || 1,
           simTime: state.simTime || 0,
           score: state.score || 0,
+          takeoverMode: Boolean(state.takeoverMode),
         })
       : 'PRE-FLIGHT CONFIGURATION';
     if (typeof elBtnResume.replaceChildren === 'function') {

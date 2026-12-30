@@ -46,11 +46,13 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 
 1. Dès la fin de votre sortie (victoire ou défaite), cliquez **`▶ WATCH REPLAY`** sur l'écran de rapport pour revoir votre vol avec le lecteur translucide (`0.25×` à `4×`, chapitres `S1/S2/S3`, repères visuels cliquables sur la timeline et Mode Photo `P`).
 2. Appuyez sur **`H`** (ou cliquez **`👁`**) pour enchaîner les **3 modes Cinéma** : `Normal` → `Clean Cinema` (HUD masqué, deck visible) → `Pure Cinema` (scène 3D 100 % dégagée, un mouvement de souris ou un tap réveille le deck). En lecture active, le deck s'efface automatiquement après `3 s` d'inactivité.
-3. Ouvrez **`⚙`** pour poser une **boucle `A↔B`** (`I` / `O` / `Clear`) ou activer **`Loop`** (`L`), ajuster la qualité graphique en 2 clics, ou afficher l'**Input Display (`F5`)** et le **Perf Profiler (`F2`)** sans mode debug.
+3. Ouvrez **`⚙`** pour poser une **boucle `A↔B`** (`I` / `O` / `Clear`) ou activer **`Loop`** (`L`), ajuster la qualité graphique en 2 clics, afficher l'**Input Display (`F5`)** et le **Perf Profiler (`F2`)** sans mode debug, basculer sur un autre replay sans revenir à l'écran titre via **`My Replays…`**, ou reprendre les commandes en direct à l'instant exact **`T`** via **`Play from here (Practice)`** (mode **Practice / Sandbox non-classé**, badge HUD `PRACTICE // TAKEOVER`, 0 upload Cloud et 0 modification de progression).
 4. Cliquez **`⬇ SAVE .IBR2`** pour enregistrer le fichier compact (`~17–20 Ko`) sur votre appareil et le partager à un ami (qui pourra l'ouvrir sur PC ou mobile via **`📂 IMPORT .IBR2`**).
 5. De retour sur l'écran titre, **`▶ WATCH LAST REPLAY`** permet à tout moment de revoir votre dernière partie stockée localement dans votre navigateur (100 % privé, jamais mutualisé sur serveur).
 
 ![Lecteur Replay Lot 3 : repères timeline hybrides, boucle A↔B et outils joueur F5/F2](/images/ui/replay-lot3-loop-ab.webp)
+
+![Mode Practice Takeover : reprise du vol en direct au tick exact T avec badge PRACTICE // TAKEOVER](/images/ui/replay-lot4-takeover-hud.webp)
 
 ## 7. Piloter le rail 3D curviligne et choisir sa branche (`task play:v2`)
 

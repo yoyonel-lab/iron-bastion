@@ -377,15 +377,22 @@ export function createReplayController(cfg) {
 
   /**
    * @param {string} cloudId
-   * @param {{ replayCloud?: any, replayRecorder?: any, scope?: string, fixedVisualStep?: boolean, bytesOverride?: any }} [opts]
+   * @param {{ replayCloud?: any, replayRecorder?: any, scope?: string, fixedVisualStep?: boolean, bytesOverride?: any, headerSimVer?: number | null }} [opts]
    */
   async function loadCloudReplay(
     cloudId,
-    { replayCloud, replayRecorder, scope = 'player', fixedVisualStep = false, bytesOverride = null } = {}
+    {
+      replayCloud,
+      replayRecorder,
+      scope = 'player',
+      fixedVisualStep = false,
+      bytesOverride = null,
+      headerSimVer: initSimVer = null,
+    } = {}
   ) {
     if (!replayRecorder) return { ok: false, error: 'missing_recorder' };
     let bytes = bytesOverride;
-    let headerSimVer = null;
+    let headerSimVer = initSimVer;
     if (!bytes) {
       if (!replayCloud?.downloadReplay) return { ok: false, error: 'missing_cloud_client' };
       const dl = await replayCloud.downloadReplay(cloudId, { scope });

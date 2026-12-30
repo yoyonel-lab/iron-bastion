@@ -77,7 +77,10 @@ export function createEndScreenController({
     doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', hide);
   }
 
+  let inTakeoverReport = false;
+
   function syncCloudStatus(syncState) {
+    if (inTakeoverReport) return;
     const el = doc?.getElementById?.('end-replay-sync-status');
     if (!el) return;
     const map = {
@@ -135,6 +138,19 @@ export function createEndScreenController({
     const card = doc.getElementById('end-report-card');
     card?.classList?.toggle('ok', Boolean(victory));
     card?.classList?.toggle('bad', !victory);
+    const wasTakeover = inTakeoverReport;
+    inTakeoverReport = Boolean(report.takeoverMode);
+    card?.classList?.toggle('is-takeover', inTakeoverReport);
+    const syncEl = doc.getElementById('end-replay-sync-status');
+    if (inTakeoverReport && syncEl) {
+      syncEl.textContent = 'UNRANKED · PRACTICE (NO CLOUD)';
+      syncEl.classList?.remove?.('is-hidden', 'is-ok');
+      syncEl.classList?.add?.('is-warn');
+    } else if (wasTakeover && syncEl) {
+      syncEl.textContent = '';
+      syncEl.classList?.add?.('is-hidden');
+      syncEl.classList?.remove?.('is-ok', 'is-warn');
+    }
     doc.getElementById('end-victory-body')?.classList?.toggle('is-hidden', !victory);
     doc.getElementById('end-defeat-body')?.classList?.toggle('is-hidden', Boolean(victory));
     updateEndScreenButtons(doc, showRetry, report);
@@ -150,6 +166,7 @@ export function createEndScreenController({
   }
 
   function hide() {
+    inTakeoverReport = false;
     if (!doc) return;
     const endEl = doc.getElementById('end-screen');
     endEl?.classList?.remove('active', 'victory', 'defeat');

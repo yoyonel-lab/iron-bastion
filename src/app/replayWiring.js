@@ -1,7 +1,7 @@
 // @ts-check
 import { isCoarsePointer } from '../core/device.js';
 import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
-import { SESSION_EVENT } from '../core/sessionFsm.js';
+import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 import {
@@ -230,6 +230,14 @@ export function checkpointActiveRun(b, { keepalive = false, schedule = false, as
   else replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS, keepalive });
 }
 
+const resumeInlineReplay = (b) => {
+  b._inlineReplayResume = false;
+  if (b.sessionFsm?.getState?.() === SESSION_STATE.REPLAY_PAUSED) b.sessionFsm.dispatch(SESSION_EVENT.PLAY);
+  b.audio?.setPauseDuck?.(false);
+  b.refs.loop?.flushResumeClock?.();
+  b.refs.replayBar?.wakeDeck?.();
+};
+
 /**
  * Builds the lazy My Replays history modal wired to local `replayRecorder` summaries,
  * `replayCloud` outbox/API actions, and `commandBus` playback/export commands.
@@ -248,7 +256,10 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
     flushOutbox: (/** @type {any} */ o) => replayCloud.flushOutbox(o),
     isCloudEnabled: () => settings.replayCloud !== false,
     onPlayReplay: (/** @type {any} */ row) => {
-      if (row.local) return (modal.close({ restoreFocus: false }), commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
+      if (row.local) {
+        b._inlineReplayResume = false;
+        return (modal.close({ restoreFocus: false }), commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
+      }
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
       commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
     },
@@ -263,8 +274,16 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
     },
     onDeleteReplay: (/** @type {any} */ row) =>
       import('./replaySession.js').then((m) => m.deleteModalReplayRow(b, row)),
-    onOpenImport: () => (modal.close({ restoreFocus: false }), refs.uiShell.openImportPicker?.()),
+    onOpenImport: () => {
+      b._inlineReplayResume = false;
+      modal.close({ restoreFocus: false });
+      refs.uiShell.openImportPicker?.();
+    },
     onCountChange: (/** @type {number} */ c) => refs.uiShell.syncCloudBadge?.(c),
+    onClose: (/** @type {{ reason?: string }} */ { reason } = {}) => {
+      if (reason === 'cancel' && b._inlineReplayResume) resumeInlineReplay(b);
+      else b._inlineReplayResume = false;
+    },
   });
   return modal;
 }
@@ -295,7 +314,7 @@ export function createTelemetryAndCloud(opts) {
   const { state, settings, settingsStore, gfx, audio, splash, urlParams, refs, getVersionInfo } = opts;
   const { telemetryMod, replayCloudMod } = opts;
   const isActiveLiveRun = () => {
-    if (!refs.replayRecorder?.isRecording?.()) return false;
+    if (state.takeoverMode || !refs.replayRecorder?.isRecording?.()) return false;
     const caps = getStateCaps(state.fsm?.current);
     return Boolean(caps.started && !caps.ended);
   };

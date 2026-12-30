@@ -61,6 +61,8 @@ function isReplayKeyBlockedByTarget(e, code) {
  * @param {(() => void)|null} [opts.onExit=null] Exit replay callback.
  * @param {(() => void)|null} [opts.onPhoto=null] Photo Orbit Mode toggle callback.
  * @param {(() => void)|null} [opts.onOpenAllSettings=null] Opens full Pause/Settings modal.
+ * @param {(() => void)|null} [opts.onOpenMyReplays=null] Opens My Replays modal inline without leaving replay.
+ * @param {(() => any)|null} [opts.onTakeover=null] Starts unranked practice takeover from current replay tick.
  * @param {(() => any)|null} [opts.onToggleAnalysis=null] Toggles F5 Input Display overlay.
  * @param {() => boolean} [opts.isAnalysisOpen] F5 Input Display open state getter.
  * @param {(() => any)|null} [opts.onToggleProfiler=null] Toggles F2 Performance Profiler.
@@ -81,6 +83,8 @@ export function createReplayBar({
   onExit = null,
   onPhoto = null,
   onOpenAllSettings = null,
+  onOpenMyReplays = null,
+  onTakeover = null,
   onToggleAnalysis = null,
   isAnalysisOpen = () => false,
   onToggleProfiler = null,
@@ -451,6 +455,19 @@ export function createReplayBar({
     onOpenAllSettings();
     return true;
   };
+  const openMyReplays = () => {
+    if (disposed || !onOpenMyReplays) return false;
+    settingsMenu?.close?.();
+    onOpenMyReplays();
+    return true;
+  };
+  const triggerTakeover = () => {
+    if (disposed || (!onTakeover && !controller?.takeover)) return { ok: false, reason: 'unavailable' };
+    settingsMenu?.close?.();
+    const res = onTakeover ? onTakeover() : controller.takeover();
+    if (res && res.ok === false) showNotice('TAKEOVER UNAVAILABLE', 1800);
+    return res;
+  };
   const focusDeckBtn = (btn) => {
     lastDeckBtn = btn;
     btn.focus?.();
@@ -579,6 +596,8 @@ export function createReplayBar({
     unlockAudio,
     showNotice,
     onSync: () => syncControls(),
+    onOpenMyReplays: onOpenMyReplays ? openMyReplays : null,
+    onTakeover: onTakeover || controller?.takeover ? triggerTakeover : null,
   });
   const resolveQualityPreset =
     getQualityPreset || (() => String(settingsStore?.get?.()?.preset || 'HIGH').toUpperCase());
@@ -610,6 +629,7 @@ export function createReplayBar({
     extraMainNodes: secondary.container ? [secondary.container] : [],
     getExtraMainRows: secondary.getRows,
     onOpenChange: (isOpen) => {
+      if (!isOpen) secondary.resetTakeoverConfirm?.();
       rightUtils.settingsBtn.setAttribute?.('aria-expanded', String(isOpen));
       styleBtnActive(rightUtils.settingsBtn, isOpen);
       wakeDeck();
@@ -719,6 +739,9 @@ export function createReplayBar({
     styleBtnActive(rightUtils.settingsBtn, Boolean(settingsMenu?.isOpen()));
     settingsMenu?.sync?.();
     if (secondary.exportBtn) secondary.exportBtn.style.display = timeline?.canExportIbr2 ? 'inline-flex' : 'none';
+    secondary.syncTakeover?.(
+      controller?.canTakeover ? Boolean(controller.canTakeover()) : !isSeekingNow(timeline) && !ended
+    );
     syncAudioButton(doc, rightUtils.audioBtn, bgm, audio);
     syncTimelineRow(
       timelineUi,
@@ -823,6 +846,8 @@ export function createReplayBar({
     isDeckHidden: () => deckHidden,
     openPhoto,
     openAllSettings,
+    openMyReplays,
+    takeover: triggerTakeover,
     toggleSettingsGamepad,
     cancelSeek,
     exit: exitReplay,

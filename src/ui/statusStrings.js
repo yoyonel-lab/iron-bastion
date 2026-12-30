@@ -368,11 +368,18 @@ export const formatSpacedScore = (score) => pad6(score).replace(/\B(?=(\d{3})+(?
  * @param {number} [opts.phase=1] Mission phase (`1` corridor, `2` boss).
  * @param {number} [opts.simTime=0] Elapsed mission clock in seconds.
  * @param {number} [opts.score=0] Current score.
+ * @param {boolean} [opts.takeoverMode=false] True during unranked practice takeover.
  * @returns {string}
  */
-export function formatPauseStatusChip({ level = 1, phase = 1, simTime = 0, score = 0 } = {}) {
+export function formatPauseStatusChip({
+  level = 1,
+  phase = 1,
+  simTime = 0,
+  score = 0,
+  takeoverMode = false,
+} = {}) {
   const meta = LEVEL_HUD_META[level] || LEVEL_HUD_META[1];
-  return `${phase === 2 ? meta.p2Tag : meta.p1Tag} · ${formatMissionClock(simTime)} · SCORE ${pad6(score)}`;
+  return `${takeoverMode ? 'PRACTICE · ' : ''}${phase === 2 ? meta.p2Tag : meta.p1Tag} · ${formatMissionClock(simTime)} · SCORE ${pad6(score)}`;
 }
 
 /**
@@ -449,6 +456,7 @@ function buildScoreBreakdown(total, kills, bestCombo, damageTaken, runStats) {
  * @param {number} [opts.bombsLeft=0] Remaining Nova bombs.
  * @param {string|null} [opts.impactType=null] Fatal impact cause for defeat tip selection.
  * @param {number} [opts.phase=1] Mission phase at end (`1` corridor, `2` boss).
+ * @param {boolean} [opts.takeoverMode=false] True during unranked practice takeover.
  * @returns {object} Formatted report payload consumed by `createEndScreenController.show`.
  */
 export function computeMissionReport({
@@ -465,6 +473,7 @@ export function computeMissionReport({
   bombsLeft = 0,
   impactType = null,
   phase = 1,
+  takeoverMode = false,
 } = {}) {
   const rawLvl = Number(level);
   const lvl = isValidSectorId(rawLvl) ? rawLvl : 1;
@@ -475,7 +484,8 @@ export function computeMissionReport({
     nextLevel: null,
     nextLabel: '',
   };
-  const nextSector = victory ? resolveNextSector(lvl) : null;
+  const isTakeover = Boolean(takeoverMode);
+  const nextSector = victory && !isTakeover ? resolveNextSector(lvl) : null;
   const scoreInt = Math.max(0, Math.floor(fin(score)));
   const scoreStr = String(scoreInt).padStart(6, '0');
   const kills =
@@ -497,10 +507,17 @@ export function computeMissionReport({
   const peakCombo = Math.max(1, Math.floor(fin(bestCombo, 1)));
   return {
     victory: Boolean(victory),
-    eyebrow: victory ? 'MISSION COMPLETE' : 'ARWING CRITICAL',
+    takeoverMode: isTakeover,
+    eyebrow: isTakeover ? 'PRACTICE // TAKEOVER' : victory ? 'MISSION COMPLETE' : 'ARWING CRITICAL',
     title: victory ? winMeta.title : 'MISSION FAILED',
     subtitle: victory ? winMeta.subtitle : `G-Diffuser offline in Sector ${lvlPad} · Score: ${scoreStr}`,
-    rank: classifyMissionRank({ accuracyPct, damageTaken: dmgInt, bombsLost: bombsLostInt }),
+    rank: isTakeover
+      ? {
+          letter: 'PR',
+          title: 'UNRANKED — PRACTICE',
+          ratingLine: 'PRACTICE TAKEOVER · NO CLOUD UPLOAD · NO CAMPAIGN PROGRESS',
+        }
+      : classifyMissionRank({ accuracyPct, damageTaken: dmgInt, bombsLost: bombsLostInt }),
     stats: {
       timeStr: formatMissionClock(runTimeSec),
       kills: String(kills),

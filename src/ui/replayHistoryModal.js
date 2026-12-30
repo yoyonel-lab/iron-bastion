@@ -49,8 +49,9 @@ const makeEl = (doc, tag, cls = '', text = '') => {
 function formatOutcomeBadge(outcome) {
   const up = String(outcome || 'UNKNOWN').toUpperCase();
   if (up === 'VICTORY') return { label: 'VICTORY', cls: 'is-win' };
+  if (up === 'BOSS_DEFEATED') return { label: 'BOSS DEFEATED', cls: 'is-win' };
   if (up === 'GAME_OVER' || up === 'DEFEAT') return { label: 'DEFEAT', cls: 'is-fail' };
-  return { label: up.slice(0, 12), cls: '' };
+  return { label: up.replace(/_/g, ' ').slice(0, 14), cls: '' };
 }
 
 function buildVersionBadge(doc, row) {
@@ -164,6 +165,7 @@ function buildReplayRow(doc, row, handlers) {
  * @param {((row: any) => Promise<any>)|null} [opts.onDeleteReplay=null] Delete action callback.
  * @param {(() => void)|null} [opts.onOpenImport=null] Import `.ibr2` button callback.
  * @param {((count: number) => void)|null} [opts.onCountChange=null] Total listed replay count listener.
+ * @param {((info: { reason: string }) => void)|null} [opts.onClose=null] Modal close listener.
  * @returns {object} Replay history modal controller API.
  */
 export function createReplayHistoryModal({
@@ -179,6 +181,7 @@ export function createReplayHistoryModal({
   onDeleteReplay = null,
   onOpenImport = null,
   onCountChange = null,
+  onClose = null,
 } = {}) {
   let open = false,
     loading = false,
@@ -332,13 +335,14 @@ export function createReplayHistoryModal({
     return true;
   }
 
-  function closeModal({ restoreFocus = true } = {}) {
+  function closeModal({ restoreFocus = true, reason = 'programmatic' } = {}) {
     if (!open && !overlay?.classList.contains('active')) return false;
     open = false;
     overlay?.classList.remove('active');
     overlay?.setAttribute('aria-hidden', 'true');
     if (restoreFocus && returnFocusEl) /** @type {HTMLElement} */ (returnFocusEl).focus();
     returnFocusEl = null;
+    onClose?.({ reason });
     return true;
   }
 
@@ -410,7 +414,7 @@ export function createReplayHistoryModal({
   function handleEscape() {
     if (!open) return false;
     sound?.playUiClick(620);
-    closeModal({ restoreFocus: true });
+    closeModal({ restoreFocus: true, reason: 'cancel' });
     return true;
   }
 

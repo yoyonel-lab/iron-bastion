@@ -92,6 +92,7 @@ export function createOutboxConsumer(cfg = {}) {
       bombsLeft: state?.bombs ?? 0,
       impactType: state?.shipDamage?.lastEvent?.impactType || null,
       phase: state?.fsm?.activePhase || state?.phase || 1,
+      takeoverMode: Boolean(state?.takeoverMode),
     });
   }
 
