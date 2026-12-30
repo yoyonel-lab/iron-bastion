@@ -37,7 +37,7 @@ const SEA_STACK_UV_TILE_M = 5.2;
  * @param {number} [seed=1.0] Deterministic wave phase seed.
  * @returns {THREE.BufferGeometry}
  */
-export function paintCoastalRockColors(geo, maxH, seed = 1.0) {
+function paintCoastalRockColors(geo, maxH, seed = 1.0) {
   const pos = geo.attributes.position;
   const norm = geo.attributes.normal;
   const col = new Float32Array(pos.count * 3);

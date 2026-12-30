@@ -72,7 +72,7 @@ export const makeProxyMesh = (g, m) =>
  * @param {number} n - Maximum instance capacity.
  * @returns {THREE.InstancedMesh} Configured instanced proxy mesh.
  */
-export const makeProxyInst = (g, m, n) => {
+const makeProxyInst = (g, m, n) => {
   const inst = Object.assign(new THREE.InstancedMesh(g, m, n), {
     count: 0,
     visible: false,
@@ -186,7 +186,7 @@ export function buildMergedReflectionGeometry(root, { skipMaterials = null, defa
  * @param {number} hexColor - Uniform proxy base color hex.
  * @returns {THREE.BufferGeometry} Packed proxy geometry.
  */
-export function decorateLowPolyProxyGeometry(srcGeo, hexColor) {
+function decorateLowPolyProxyGeometry(srcGeo, hexColor) {
   srcGeo.computeVertexNormals();
   const [pos, srcNorm] = [srcGeo.attributes.position, srcGeo.attributes.normal];
   const [normals, colors] = [new Int8Array(pos.count * 3), new Uint8Array(pos.count * 3)];
@@ -257,7 +257,7 @@ function syncSectorBatchInstances(batch, phase, scrolling, thirdCam) {
  * @param {number} waterY - Active water plane elevation in meters (`m`).
  * @returns {number} Active proxy instance count.
  */
-export function syncBoaReflInstances(boa, inst, waterY) {
+function syncBoaReflInstances(boa, inst, waterY) {
   if (!boa?.root?.visible) return commitInstanceRange(inst, 0);
   boa.root.updateWorldMatrix(true, false, true);
   let count = 0;
@@ -285,7 +285,7 @@ export function syncBoaReflInstances(boa, inst, waterY) {
  * @param {number} waterY - Active water plane elevation in meters (`m`).
  * @returns {number} Active enemy proxy instance count.
  */
-export function syncEnemyReflInstances(arenas, inst, waterY) {
+function syncEnemyReflInstances(arenas, inst, waterY) {
   const pools = arenas?.enemyPoolList;
   if (!pools) return commitInstanceRange(inst, 0);
   let count = 0;
@@ -350,7 +350,7 @@ export function syncSectorReflProxies(rec, state) {
  * @param {Record<string, THREE.IUniform>} pu - Proxy lighting/fog uniforms.
  * @returns {{ mesh: THREE.Mesh, geo: THREE.PlaneGeometry, mat: THREE.ShaderMaterial }} Water floor mesh and resources.
  */
-export function createShipWaterFloorMesh(skyMat, pu) {
+function createShipWaterFloorMesh(skyMat, pu) {
   const geo = new THREE.PlaneGeometry(REFLECTION_FLOOR_SIZE_M, REFLECTION_FLOOR_SIZE_M);
   geo.rotateX(-Math.PI / 2);
   geo.deleteAttribute('uv');

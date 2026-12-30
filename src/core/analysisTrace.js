@@ -1,7 +1,7 @@
 // @ts-check
 /** Zero-allocation SF6 Live Analysis Overlay trace (`IBT1`), Input History & Frame Meter ring buffers. */
 import { REPLAY_FLAG } from './replay.js';
-import { computeCrc32, gunzipBytes, gzipBytes, toUint8View } from './replayFormat.js';
+import { computeCrc32, gunzipBytes, toUint8View } from './replayFormat.js';
 
 /** JSON schema identifier embedded in decoded `IBT1` trace objects. */
 export const TRACE_SCHEMA = 'iron-bastion.trace.v1';
@@ -271,16 +271,6 @@ export function decodeDecisionTraceBinary(input) {
     totalTicks,
     entries,
   };
-}
-
-/**
- * Encodes `trace` as `IBT1` binary and compresses it with gzip.
- * @param {DecisionTracePayload | null | undefined} trace Trace payload to encode.
- * @param {{ CompressionStreamCtor?: typeof CompressionStream }} [opts] Optional `CompressionStream` override.
- * @returns {Promise<Uint8Array>}
- */
-export async function compressDecisionTraceBinary(trace, opts) {
-  return gzipBytes(encodeDecisionTraceBinary(trace), opts);
 }
 
 /**

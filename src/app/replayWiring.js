@@ -210,7 +210,7 @@ export async function launchReplayMode(b, replayUrl, captureMode) {
  * @param {boolean} captureMode Whether headless capture mode is active.
  * @returns {Promise<void>}
  */
-export async function launchV2RailDemoMode(b, captureMode) {
+async function launchV2RailDemoMode(b, captureMode) {
   b.splash.dismissImmediate();
   const demoLevelId = await ensureV2DemoLevelRegistered();
   await b.refs.ensureReplayRecorder?.();

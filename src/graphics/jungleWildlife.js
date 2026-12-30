@@ -5,19 +5,9 @@ import {
   INACTIVE_TRANSITION_Z,
   resolveAltitudeFrame,
 } from '../core/altitudeContract.js';
+import { createPrng } from '../core/rng.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { applyHorizonDissolve, SHARED_HORIZON_UNIFORMS, SHARED_RIVER_MIST_UNIFORMS } from './surfaceFxShader.js';
-
-function createPrng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Builds an articulated 6-triangle winged creature template (butterflies & soaring birds share 1 draw call).

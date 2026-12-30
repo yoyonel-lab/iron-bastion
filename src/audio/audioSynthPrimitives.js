@@ -299,7 +299,7 @@ export const BGM_KIND_CFG = Object.freeze(
 );
 
 /** Pre-baked player laser PCM variant synthesis spec (`durSec`, `baseHz`, filter jitter & Q arrays). */
-export const LASER_PREBAKED_SPEC = Object.freeze({
+const LASER_PREBAKED_SPEC = Object.freeze({
   durSec: 0.132,
   baseHz: LASER_BASE_HZ,
   filterJits: [0.94, 1, 1.07],
@@ -307,7 +307,7 @@ export const LASER_PREBAKED_SPEC = Object.freeze({
 });
 
 /** Stereo early-reflection tap offsets and gains `[timeSec, gainL, gainR]` injected into reverb IR. @type {Array<[number, number, number]>} */
-export const REVERB_ER_TAPS = [
+const REVERB_ER_TAPS = [
   [0.011, 0.42, -0.35],
   [0.019, -0.34, 0.4],
   [0.029, 0.28, 0.22],
@@ -415,7 +415,7 @@ export const PART_SHEAR_CFGS = Object.freeze({
 });
 
 /** Secondary filtered-noise burst offsets `[delaySec, lpfHz, gain, durSec]` shared by `medium` and `boss` explosions. @type {Array<[number, number, number, number]>} */
-export const EXPL_MED = [
+const EXPL_MED = [
   [0.07, 2300, 0.24, 0.28],
   [0.17, 1750, 0.2, 0.34],
 ];
@@ -451,7 +451,7 @@ export const ENSEMBLE_SPECS = Object.freeze({
 });
 
 /** Ordered `[substringMatch, profileKey]` pairs used by {@link resolveCommsSpeakerKey}. @type {Array<[string, string]>} */
-export const COMMS_KEYS = [
+const COMMS_KEYS = [
   ['COMMANDER', 'BOSS'],
   ['FALCO', 'FALCO'],
   ['SLIPPY', 'SLIPPY'],
@@ -500,7 +500,7 @@ export const midiToHz = (m) => MIDI_A4_HZ * Math.pow(2, (m - MIDI_A4_NOTE) / 12)
  * @param {string} s Compact ramp DSL string.
  * @returns {RampSpec} Scalar number or ramp tuple.
  */
-export const parseRamp = (s) =>
+const parseRamp = (s) =>
   s.includes(' ') ? s.split(' ').map((k) => (k === 'e' || k === 'l' || k === 's' ? k : +k)) : +s;
 
 /**
@@ -510,15 +510,14 @@ export const parseRamp = (s) =>
  * @param {string | undefined} q Optional Q factor string.
  * @returns {FilterTuple | null} Parsed filter tuple, or `null` if omitted.
  */
-export const parseFilt = (t, f, q) =>
-  t ? /** @type {FilterTuple} */ ([t, parseRamp(f), q ? +q : undefined]) : null;
+const parseFilt = (t, f, q) => (t ? /** @type {FilterTuple} */ ([t, parseRamp(f), q ? +q : undefined]) : null);
 
 /**
  * Parse a single colon-delimited SFX patch layer DSL string (`osc`, `nse`, `mod`, `sub`, `tr`, `cr`).
  * @param {string} spec Raw layer DSL string.
  * @returns {any[]} Parsed layer descriptor tuple.
  */
-export const parseLayer = (spec) => {
+const parseLayer = (spec) => {
   const p = spec.split(':'),
     tag = p[0];
   if (tag === 'osc')
@@ -529,7 +528,7 @@ export const parseLayer = (spec) => {
 };
 
 /** Compact DSL strings defining declarative procedural SFX methods mounted on `SoundEngine.prototype`. @type {Record<string, string>} */
-export const RAW_SFX_PATCHES = {
+const RAW_SFX_PATCHES = {
   playBoost:
     '0.36;2;;sub:0:145:46:0.36:0.28|tr:0:2200:1.6:0.2:0.016|nse:0:0.36:0.01 0.24 0.045 l 0.001 0.35 e:bandpass:220 2800 0.28 e:1.8',
   playBrake: '0.26;2;;tr:0:1400:2.2:0.12:0.014|nse:0:0.26:0.19 0.001 0.25 e:bandpass:2400 360 0.23 e:2.1',
@@ -976,7 +975,7 @@ export function applyReverbEarlyTaps(channels, sr, irLen) {
  * @param {boolean} pl `true` for plasma additive harmonics, `false` for square wave.
  * @returns {number} Raw waveform sample.
  */
-export const evalLaserWave = (ph, pl) =>
+const evalLaserWave = (ph, pl) =>
   pl
     ? Math.sin(ph) * 0.62 +
       Math.sin(ph * 2) * 0.24 +
@@ -997,7 +996,7 @@ export const evalLaserWave = (ph, pl) =>
  * @param {boolean} includePunch Whether to layer sub-bass drop and initial transient click.
  * @returns {Float32Array<ArrayBuffer>} Mono PCM buffer clamped to `[-1, 1]`.
  */
-export function synthesizeLaserBoltData(sr, baseHz, usePlasma, filterJit, q, includePunch) {
+function synthesizeLaserBoltData(sr, baseHz, usePlasma, filterJit, q, includePunch) {
   const len = Math.floor(sr * LASER_PREBAKED_SPEC.durSec),
     out = new Float32Array(len),
     twoPi = 2 * Math.PI;

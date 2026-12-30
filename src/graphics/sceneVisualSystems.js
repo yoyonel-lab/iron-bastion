@@ -104,7 +104,7 @@ export function updateWaterfallVisuals(ud, t) {
  * @param {boolean} frozen - `true` when simulation is paused/frozen (suppresses new smoke/spark emissions).
  * @returns {void}
  */
-export function emitOilRigPyro(s, t, arenas, dt, frozen) {
+function emitOilRigPyro(s, t, arenas, dt, frozen) {
   const ud = s.mesh.userData;
   const sc = s.mesh.scale.x || 1;
   if (ud.flareFlame) ud.flareFlame.visible = false;
@@ -158,7 +158,7 @@ export function emitOilRigPyro(s, t, arenas, dt, frozen) {
  * @param {boolean} frozen
  * @returns {void}
  */
-export function updateOilRigVisuals(s, t, arenas, dt, frozen) {
+function updateOilRigVisuals(s, t, arenas, dt, frozen) {
   const ud = s.mesh.userData;
   ud.strobe.visible = Math.sin(t * 4.5 + s.mesh.position.x) > 0.35;
   if (arenas?.pushPyroFlame) return emitOilRigPyro(s, t, arenas, dt, frozen);
@@ -178,7 +178,7 @@ export function updateOilRigVisuals(s, t, arenas, dt, frozen) {
  * @param {{ scrollZ: number, biomeMix: number, jungleMix: number, swellTime: number, swellHeight: number } | null | undefined} wCtx
  * @returns {void}
  */
-export function animateRaftBuoyancy(s, t, wCtx) {
+function animateRaftBuoyancy(s, t, wCtx) {
   if ((wCtx?.jungleMix ?? 0) < 0.999) {
     sampleSwell(s.mesh.position.x, s.mesh.position.z, t, wCtx);
     s.mesh.position.y += _swell.dy * 0.9;
@@ -200,7 +200,7 @@ export function animateRaftBuoyancy(s, t, wCtx) {
  * @param {{ scrollZ: number, biomeMix: number, jungleMix: number, swellTime: number, swellHeight: number } | null | undefined} wCtx
  * @returns {void}
  */
-export function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
+function animateSceneryProp(s, t, arenas, dt, frozen, wCtx) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
   if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, t, arenas, dt, frozen);
   else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = t * 1.3;

@@ -1,7 +1,6 @@
 // @ts-check
 import * as THREE from 'three';
 import { BUILTIN_BIOMES } from '../core/biomesBuiltin.js';
-import { getBiomeSpec } from '../core/biomeRegistry.js';
 import { BUILTIN_FACTION_ENERGY_SPEC } from '../core/vfxBuiltin.js';
 
 /**
@@ -76,9 +75,6 @@ export const BIOME_LIGHTING_PALETTE = Object.freeze({
   2: mkBL(BUILTIN_BIOMES[1].lighting),
   3: mkBL(BUILTIN_BIOMES[2].lighting),
 });
-
-/** Resolves lighting entry for any registered biome key or 0-based index (0-alloc). */
-export const resolveBiomeLighting = (biomeKeyOrIndex) => getBiomeSpec(biomeKeyOrIndex).lighting;
 
 /**
  * Instantiates a `THREE.Color` from a linear HDR `[r, g, b]` triple (preserves values > 1.0 for bloom)

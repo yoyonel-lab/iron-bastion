@@ -12,7 +12,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @param {string | number} [text=''] Optional `textContent`.
  * @returns {SVGElement}
  */
-export function mkSvg(doc, tag, attrs = null, text = '') {
+function mkSvg(doc, tag, attrs = null, text = '') {
   const n = /** @type {SVGElement} */ (
     typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag)
   );
@@ -124,7 +124,7 @@ const PAD_SVG_CALLOUTS = Object.freeze([
 ]);
 
 /** Native vs USB Adapter gamepad compatibility matrix cards (T8 SSOT). */
-export const PAD_COMPAT_CARDS = Object.freeze([
+const PAD_COMPAT_CARDS = Object.freeze([
   {
     cls: 'pad-compat-card is-native',
     title: 'NATIVE · DS4 / DUALSENSE / XBOX',

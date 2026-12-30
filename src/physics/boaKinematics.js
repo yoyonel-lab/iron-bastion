@@ -69,7 +69,7 @@ const _boaUp = new THREE.Vector3(0, 1, 0);
  * @param {BoaBoss} b Mecha-Boa boss state.
  * @returns {void}
  */
-export function syncBoaSpineInstances(b) {
+function syncBoaSpineInstances(b) {
   const insts = b?.spineInsts;
   const segs = b?.spineSegments;
   if (!insts || !segs) return;

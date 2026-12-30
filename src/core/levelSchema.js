@@ -17,7 +17,6 @@ import {
 
 export const LEVEL_SCHEMA_VERSION = 1;
 export const LEVEL_SCHEMA_VERSION_V2 = 2;
-export const SUPPORTED_LEVEL_SCHEMA_VERSIONS = Object.freeze([1, 2]);
 export const SEGMENT_KINDS = Object.freeze(['corridor', 'branch_split']);
 export { BISHOP_FRAME_MODE, MIN_BRANCH_TELEGRAPH_LEAD_S };
 export const TELEPORT_Z_MIN = -2500;

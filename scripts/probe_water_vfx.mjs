@@ -126,7 +126,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.s3_amazon.shot = await captureScreenshot(call, outDir, 'lot1_s3_amazon.png');
 
-  // 5. Lot 2: S1 Iron Bastion Boss waterline foam collar
+  // 5. S1 Iron Bastion Boss waterline foam collar
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterPhase2Boss(1);
@@ -149,7 +149,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.s1_boss_collar.shot = await captureScreenshot(call, outDir, 'lot2_s1_boss_collar.png');
 
-  // 6. Lot 3: S1 Arwing low-altitude skim (y=2.35) -> symmetric twin V-wake & spray mist plumes
+  // 6. S1 Arwing low-altitude skim (y=2.35) -> symmetric twin V-wake & spray mist plumes
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.startMission({ startLevel: 1, jumpToBoss: false });
@@ -172,7 +172,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot3_s1_skim_low.shot = await captureScreenshot(call, outDir, 'lot3_s1_skim_low.png');
 
-  // 7. Lot 3: S1 Arwing banked skim -> asymmetric wingtip proximity (left deeper than right)
+  // 7. S1 Arwing banked skim -> asymmetric wingtip proximity (left deeper than right)
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     for (let i = 0; i < 20; i++) {
@@ -195,7 +195,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot3_s1_skim_bank.shot = await captureScreenshot(call, outDir, 'lot3_s1_skim_bank.png');
 
-  // 8. Lot 3: S1 High altitude (y=14.0) -> 0 intensity, wake hidden, mist drained to 0
+  // 8. S1 High altitude (y=14.0) -> 0 intensity, wake hidden, mist drained to 0
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     for (let i = 0; i < 65; i++) {
@@ -214,7 +214,7 @@ async function captureLot1(session) {
     };
   })()`);
 
-  // 9. Lot 3: S2 Red Canyon low skim (y=2.35) -> turquoise river V-wake + plumes
+  // 9. S2 Red Canyon low skim (y=2.35) -> turquoise river V-wake + plumes
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterLevel2();
@@ -239,7 +239,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot3_s2_canyon_skim.shot = await captureScreenshot(call, outDir, 'lot3_s2_canyon_skim.png');
 
-  // 10. Lot 3: S3 Guiana Amazon river vs dry bank isolation check
+  // 10. S3 Guiana Amazon river vs dry bank isolation check
   snapshots.lot3_s3_bank_isolation = await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterLevel3();
@@ -274,7 +274,7 @@ async function captureLot1(session) {
   await waitFrames(call, 2);
   snapshots.lot3_s3_bank_isolation.shot = await captureScreenshot(call, outDir, 'lot3_s3_raft_noclip.png');
 
-  // 11. Lot 4: S1 Offshore surface craft destruction + debris water impact splash (clear sightline)
+  // 11. S1 Offshore surface craft destruction + debris water impact splash (clear sightline)
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.startMission({ startLevel: 1, jumpToBoss: false });
@@ -310,7 +310,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot4_s1_splash_impact.shot = await captureScreenshot(call, outDir, 'lot4_s1_splash_impact.png');
 
-  // 12. Lot 4: S2 Red Canyon emerald rapids + crashing enemy splash (Star Fox Screenshot 5 parity)
+  // 12. S2 Red Canyon emerald rapids + crashing enemy splash (Star Fox Screenshot 5 parity)
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterLevel2();
@@ -340,7 +340,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot4_s2_canyon_splash.shot = await captureScreenshot(call, outDir, 'lot4_s2_canyon_splash.png');
 
-  // 13. Lot 4: S1 Iron Bastion Boss SINKING hull water geysers + drain to 0 dc check
+  // 13. S1 Iron Bastion Boss SINKING hull water geysers + drain to 0 dc check
   await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterPhase2Boss(1);
@@ -363,7 +363,7 @@ async function captureLot1(session) {
   })()`);
   snapshots.lot4_s1_boss_sinking.shot = await captureScreenshot(call, outDir, 'lot4_s1_boss_sinking.png');
 
-  // 14. Lot 4: Calm high-altitude drain check -> 0 splash draw calls after 1.4s
+  // 14. Calm high-altitude drain check -> 0 splash draw calls after 1.4s
   snapshots.lot4_splash_drain = await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.startMission({ startLevel: 1, jumpToBoss: false });

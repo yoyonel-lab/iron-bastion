@@ -74,7 +74,7 @@ export function resetRunStats(stats) {
  * Allocates a fresh initialized run-stats object.
  * @returns {RunStats}
  */
-export const createRunStats = () => /** @type {RunStats} */ (resetRunStats({}));
+const createRunStats = () => /** @type {RunStats} */ (resetRunStats({}));
 
 /**
  * Creates the authoritative simulation `state`, `kin` (interpolated kinematics), and `keys` set.

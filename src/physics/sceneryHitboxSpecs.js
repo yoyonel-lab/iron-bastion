@@ -120,11 +120,6 @@ const _shipEnv = computeShipEnvelopeFromParts(SHIP_HITBOX_PARTS);
  */
 export const CORRIDOR_BOUND_X = CORRIDOR_BOUNDS.boundX;
 /**
- * Max lateral reach of the Arwing wingtip (units) derived from `CORRIDOR_BOUNDS.boundX + max(|cx|+hx)`.
- * @type {number}
- */
-export const CORRIDOR_REACH_X = Number((CORRIDOR_BOUND_X + _shipEnv.maxAbsX).toFixed(2));
-/**
  * Min altitude above floor reachable by the Arwing lower hull (units) derived from `CORRIDOR_BOUNDS.minY + min(cy-hy)`.
  * @type {number}
  */

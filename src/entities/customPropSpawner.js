@@ -10,6 +10,9 @@ import { ensureGltfLoader } from './meshOverrideLoader.js';
 const CUSTOM_PROP_ID_RE = /^custom:[a-z0-9_]{1,48}$/;
 const GLB_REL_RE = /^assets\/studio\/entities\/[a-z0-9_]+\.glb$/i;
 
+/** @typedef {any[] & { instancedMeshes?: THREE.InstancedMesh[], syncInstances?: () => void }} SceneryListWithInstances */
+/** @typedef {THREE.Object3D & { isMesh?: boolean, geometry?: THREE.BufferGeometry, material?: THREE.Material | THREE.Material[] }} MeshLikeObject */
+
 /**
  * Fetches `assets/studio/entities/custom_props.json` and returns its validated `props` list.
  * @param {string} [url='assets/studio/entities/custom_props.json']
@@ -31,7 +34,7 @@ function extractGltfPrimitives(scene) {
   const prims = [];
   scene.updateMatrixWorld(true);
   scene.traverse((obj) => {
-    const m = /** @type {any} */ (obj);
+    const m = /** @type {MeshLikeObject} */ (obj);
     if (!m.isMesh || !m.geometry) return;
     const geo = m.geometry.clone();
     m.updateMatrix();
@@ -83,6 +86,15 @@ function buildKindInstancedMeshes(kind, prims, placements, spec, floorY, group, 
   return kindMeshes;
 }
 
+/**
+ * @param {SceneryListWithInstances} sceneryList
+ * @param {string} kind
+ * @param {THREE.InstancedMesh[]} kindMeshes
+ * @param {any[]} placements
+ * @param {Record<string, any>} spec
+ * @param {number} floorY
+ * @param {THREE.Object3D} dummy
+ */
 function attachCustomEntriesAndSync(sceneryList, kind, kindMeshes, placements, spec, floorY, dummy) {
   const entries = [];
   for (let i = 0; i < placements.length; i++) {
@@ -109,12 +121,10 @@ function attachCustomEntriesAndSync(sceneryList, kind, kindMeshes, placements, s
     entries.push(entry);
     sceneryList.push(entry);
   }
-  const existing = /** @type {any} */ (sceneryList).instancedMeshes;
-  /** @type {any} */ (sceneryList).instancedMeshes = Array.isArray(existing)
-    ? [...existing, ...kindMeshes]
-    : [...kindMeshes];
-  const prevSync = /** @type {any} */ (sceneryList).syncInstances;
-  /** @type {any} */ (sceneryList).syncInstances = () => {
+  const existing = sceneryList.instancedMeshes;
+  sceneryList.instancedMeshes = Array.isArray(existing) ? [...existing, ...kindMeshes] : [...kindMeshes];
+  const prevSync = sceneryList.syncInstances;
+  sceneryList.syncInstances = () => {
     prevSync?.();
     let anyVis = false;
     for (let i = 0; i < entries.length; i++) {
@@ -132,7 +142,7 @@ function attachCustomEntriesAndSync(sceneryList, kind, kindMeshes, placements, s
       kindMeshes[m].instanceMatrix.needsUpdate = true;
     }
   };
-  /** @type {any} */ (sceneryList).syncInstances();
+  sceneryList.syncInstances();
 }
 
 async function loadPropGlbScene(glbPath, loadGlbScene, gltfLoader) {
@@ -172,7 +182,7 @@ async function spawnSingleKind(kind, placements, ctx) {
  * Spawns one batched `THREE.InstancedMesh` per primitive for each `custom:<id>` prop group in `levelDef`.
  * Integrates corridor scrolling (`currPos`/`prevPos`), visibility sync (`syncInstances`), and disposal (`instancedMeshes`).
  * @param {THREE.Group} group Parent sector scenery group.
- * @param {any[]} sceneryList Live sector scenery list (mutated to record spawned entries + `instancedMeshes`).
+ * @param {SceneryListWithInstances} sceneryList Live sector scenery list (mutated to record spawned entries + `instancedMeshes`).
  * @param {Record<string, any>} levelDef Compiled level definition.
  * @param {{
  *   registry?: Array<Record<string, any>> | null,

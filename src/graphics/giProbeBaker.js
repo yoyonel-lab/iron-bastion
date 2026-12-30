@@ -185,7 +185,7 @@ export function evalPortalAxis(portals, z) {
  * @param {Array<[number, number, number]>} [dirs=AUDIT_DIRS_24] - Unit probe directions.
  * @returns {number} Backface hit ratio in `[0, 1]`.
  */
-export function probeBackfaceRatio(bvh, x, y, z, dirs = AUDIT_DIRS_24) {
+function probeBackfaceRatio(bvh, x, y, z, dirs = AUDIT_DIRS_24) {
   let backHits = 0;
   for (const d of dirs) if (raycastBvh(bvh, x, y, z, d[0], d[1], d[2], 32, true)?.backface) backHits++;
   return backHits / dirs.length;
@@ -348,7 +348,7 @@ export function buildTrilinearSliceLocator(zSlices, sliceGrids, nx = GI_GRID_NX,
  * @param {Array<{ cx: number, halfW: number, deckY: number }>} sliceGrids - Per-slice curvilinear grids.
  * @returns {Float32Array} Packed Float32 slice LUT (`GI_SLICE_LUT_SIZE * 4`).
  */
-export function packGiSliceLut(zSlices, sliceGrids) {
+function packGiSliceLut(zSlices, sliceGrids) {
   const lut = new Float32Array(GI_SLICE_LUT_SIZE * 4);
   for (let i = 0; i < GI_SLICE_LUT_SIZE; i++) {
     const z = CORRIDOR_MIN_Z + ((i + 0.5) / GI_SLICE_LUT_SIZE) * CORRIDOR_SPAN;

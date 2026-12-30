@@ -97,7 +97,7 @@ export const bindWaterSoftShadowUniforms = (uniforms) => Object.assign(uniforms,
 
 /**
  * Generates the GLSL fragment helper `evalWaterSoftShadowFactor(worldPos, horizonDist)` sampling
- * pre-baked R8 corridor maps with dynamic Phase 2 boss shadow compositing and 3D PCF fallback.
+ * pre-baked R8 corridor maps with dynamic boss shadow compositing and 3D PCF fallback.
  *
  * @param {{ distFadeStartM?: number, distFadeEndM?: number, minStrengthEps?: number }} [opts={}] - Distance fade (`m`) and epsilon thresholds.
  * @returns {string} GLSL uniform declarations and `evalWaterSoftShadowFactor` function.
@@ -112,9 +112,9 @@ export function buildWaterSoftShadowFragPars({
   const invSpanZ = (1 / WATER_SHADOW_SPEC.spanZ).toFixed(8);
   const minX = WATER_SHADOW_SPEC.minX.toFixed(1);
   const minZ = WATER_SHADOW_SPEC.minZ.toFixed(1);
-  // Signed protocol shared with PR #134 (bossShadows.js / staticShadows.js):
+  // Signed protocol shared across bossShadows.js / staticShadows.js:
   // uBossShadowParams.x < 0 => Hero Focus static caster (already baked at 32-ray R8 in water map -> skipped);
-  // uBossShadowParams.x > 0 => dynamic moving Boss proxy in Phase 2 (composited via min()).
+  // uBossShadowParams.x > 0 => dynamic moving Boss proxy (composited via min()).
   return `uniform sampler2D uWaterShadowMap;uniform sampler2D uWaterShadowMapAlt;uniform vec4 uWaterShadowParams;float evalWaterSoftShadowFactor(vec3 p,float hd){float wb=uWaterShadowParams.w;if(uWaterShadowParams.x<0.5||wb<=${eps})return evalStaticShadowFactor(p,vec3(0.0,1.0,0.0),hd);float s=uStaticShadowParams.x;if(s<=${eps})return 1.0;float df=uStaticShadowDebugOpt.z>0.5?1.0:(1.0-smoothstep(${distFadeStartM.toFixed(1)},${distFadeEndM.toFixed(1)},hd));if(df<=${eps})return 1.0;float u=(p.x-(${minX}))*${invSpanX},f=1.0;if(u>0.0&&u<1.0){float v=(p.z-uWaterShadowParams.z-(${minZ}))*${invSpanZ},l=texture2D(uWaterShadowMap,vec2(u,v)).r;if(uWaterShadowParams.y>${eps})l=mix(l,texture2D(uWaterShadowMapAlt,vec2(u,v)).r,uWaterShadowParams.y);float xe=smoothstep(0.0,0.035,u)*smoothstep(0.0,0.035,1.0-u);f=mix(1.0,l,clamp(s*xe*df,0.0,1.0));}float bm=uBossShadowParams.x;if(bm>${eps}&&f>1.0-s+0.02){vec4 bc=uBossShadowMatrix*vec4(p+vec3(0.0,uBossShadowParams.y*0.85,0.0),1.0);vec3 bp=bc.xyz/bc.w*0.5+0.5;if(bp.x>0.0&&bp.x<1.0&&bp.y>0.0&&bp.y<1.0&&bp.z>0.0&&bp.z<1.0){float bl=_tapBossShadowDepth(bp.xy,bp.z-uBossShadowParams.z*2.2),be=smoothstep(0.0,0.05,bp.x)*smoothstep(0.0,0.05,1.0-bp.x)*smoothstep(0.0,0.05,bp.y)*smoothstep(0.0,0.05,1.0-bp.y);f=min(f,mix(1.0,bl,clamp(s*bm*be*df,0.0,1.0)));}}return wb<0.999?mix(evalStaticShadowFactor(p,vec3(0.0,1.0,0.0),hd),f,wb):f;}`;
 }
 

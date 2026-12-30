@@ -1,5 +1,6 @@
 // @ts-check
 import * as THREE from 'three';
+import { createPrng } from '../core/rng.js';
 import { addPart, addM, freezeStaticMatrices, ico } from './loft.js';
 
 const _mat4 = new THREE.Matrix4();
@@ -11,17 +12,6 @@ const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _sc = new THREE.Vector3();
 const TAU = Math.PI * 2;
-
-function createPrng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const CARD_ROWS_T0 = [
   [0.0, 0.3, 0.7],
@@ -270,7 +260,7 @@ function appendShoreMidAndReeds(acc, rng, variant) {
  * @param {number} [variant=0]
  * @returns {THREE.BufferGeometry}
  */
-export function buildBotanicalShoreWallGeo(seed = 818, variant = 0) {
+function buildBotanicalShoreWallGeo(seed = 818, variant = 0) {
   const rng = createPrng(seed + variant * 97);
   const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
   appendShoreRosettes(acc, rng, WALL_VARIANT_ROSETTES[variant % WALL_VARIANT_ROSETTES.length]);
@@ -287,7 +277,7 @@ export function buildBotanicalShoreWallGeo(seed = 818, variant = 0) {
  * @param {number} [variant=0]
  * @returns {THREE.BufferGeometry}
  */
-export function buildBotanicalCanopyGeo(seed = 919, variant = 0) {
+function buildBotanicalCanopyGeo(seed = 919, variant = 0) {
   const rng = createPrng(seed + variant * 113);
   const acc = { pos: [], norm: [], uv: [], col: [], idx: [] };
   const branchCount = 7;
