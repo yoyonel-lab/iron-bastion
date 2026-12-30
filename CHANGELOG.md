@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.55.1] - 2026-12-30
+
+### Bug Fixes
+
+- **vfx**: anchor S3 waterfall splashes, mist, wakes and submerged shaders to spatial water Y (#330) (`0257810`)
+- **replay**: lock deferred-sector scenery basePos, boss seek parity, media-player end & GAME_OVER upgrades (#329) (`98958a9`)
 ## [0.55.0] - 2026-12-30
 
 ### Features
