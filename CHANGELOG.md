@@ -2,6 +2,28 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.54.0] - 2026-12-30
+
+### Features
+
+- **photo**: Replay Player Lot 2 — Mode Photo Universel, Optiques, Step ±1f & Capture PNG (#301) (#307) (`b9e2cf7`)
+- **replay**: Replay Player Lot 1 — hybrid graphics presets, cross-input parity & transport shortcuts (#300) (#305) (`bc87793`)
+
+### Bug Fixes
+
+- **ci**: allow trailing space in Mermaid 13 minified parser gitleaks allowlist (#310) (`3d372e6`)
+
+### Refactoring
+
+- **cleanup**: deslop dead exports, duplicate PRNGs, any casts and deep nesting (#308) (`8d81939`)
+
+### Documentation
+
+- **gdd**: add modular Living GDD for v1.0.0 roadmap and S4 Reunion Piton de la Fournaise (#306) (`130d560`)
+
+### Other Changes
+
+- **deps**: batch bump actions, fast-check v5, mermaid v13 & dev patches (Closes #287, #288, #289) (#309) (`5bbb637`)
 ## [0.53.1] - 2026-12-29
 
 ### Bug Fixes
