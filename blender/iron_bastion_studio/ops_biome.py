@@ -162,7 +162,7 @@ def _list_biome_items(_self, context):
                     k = str(ent.get("key", "")).strip()
                     if k:
                         items.append((k, str(ent.get("name", k)), f"Biome {k}"))
-        except (OSError, ValueError, TypeError, AttributeError):
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             pass
     if not items:
         items = [

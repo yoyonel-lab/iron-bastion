@@ -612,7 +612,7 @@ def _dynamic_prop_items(self, context):
             cid = str(entry.get("id", "")).strip()
             if cid.startswith("custom:"):
                 items.append((cid, str(entry.get("label", cid)), f"Custom prop {cid}"))
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         pass
     return items
 
