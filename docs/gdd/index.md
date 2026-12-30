@@ -1,15 +1,16 @@
 # Iron Bastion — Living Game Design Document (GDD)
 
 > [!IMPORTANT]
-> **Document vivant de conception produit** (`v0.53.1 → Cible v1.0.0`). Chaque fait, valeur chiffrée ou décision porte un marqueur d'état strict : **`Implémenté (v0.53.1)`** (prouvé dans le code source), **`Cible v1.0.0`** (périmètre produit verrouillé avant la release stable) ou **`Post-1.0`** (explicitement différé hors `v1.0.0`). La parité des chiffres clés est verrouillée en CI par [tests/gdd_parity.test.mjs](../../tests/gdd_parity.test.mjs).
+> **Document vivant de conception produit** (`v0.54.0 → Cible v1.0.0`). Chaque fait, valeur chiffrée ou décision porte un marqueur d'état strict : **`Implémenté (v0.54.0)`** (prouvé dans le code source), **`Cible v1.0.0`** (périmètre produit verrouillé avant la release stable) ou **`Post-1.0`** (explicitement différé hors `v1.0.0`). La parité des chiffres clés est verrouillée en CI par [tests/gdd_parity.test.mjs](../../tests/gdd_parity.test.mjs).
 
-| Fiche                                                              | Domaine                                    | Statut principal                        |
-| :----------------------------------------------------------------- | :----------------------------------------- | :-------------------------------------- |
-| [Core Loop & Game Feel](./core-loop-et-game-feel.md)               | 3C, Arsenal, dégâts structurels (7 pièces) | `Implémenté (v0.53.1)`                  |
-| [Campagne & Level Design](./campagne-et-level-design.md)           | Arc `12–18 min`, S1–S3 `v1`, S4 Réunion v2 | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
-| [Bestiaire & Boss](./bestiaire-et-boss.md)                         | 9 ennemis, 3 boss actifs, Boss Final S4    | `Implémenté (S1–S3)` / `Proposition S4` |
-| [Direction Artistique & Audio](./direction-artistique-et-audio.md) | 4 biomes, migration IP, livrées PBR, MIDI  | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
-| [Équilibrage & Progression](./equilibrage-et-progression.md)       | Audit écarts, 4 piliers rejouabilité, FTUE | `Audit v0.53.1` / `Cible v1.0.0`        |
+| Fiche                                                              | Domaine                                         | Statut principal                        |
+| :----------------------------------------------------------------- | :---------------------------------------------- | :-------------------------------------- |
+| [Core Loop & Game Feel](./core-loop-et-game-feel.md)               | 3C, Arsenal, dégâts structurels (7 pièces)      | `Implémenté (v0.53.1)`                  |
+| [Campagne & Level Design](./campagne-et-level-design.md)           | Arc `12–18 min`, S1–S3 `v1`, S4 Réunion v2      | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
+| [Bestiaire & Boss](./bestiaire-et-boss.md)                         | 9 ennemis, 3 boss actifs, Boss Final S4         | `Implémenté (S1–S3)` / `Proposition S4` |
+| [Direction Artistique & Audio](./direction-artistique-et-audio.md) | 4 biomes, migration IP, livrées PBR, MIDI       | `Implémenté (S1–S3)` / `Cible v1.0.0`   |
+| [Équilibrage & Progression](./equilibrage-et-progression.md)       | Scoring gelé, IBR2, budgets GPU, FTUE, Go/No-Go | `Audit v0.54.0` / `Cible v1.0.0`        |
+| [UX, Écrans & Accessibilité](./ux-ecrans-et-accessibilite.md)      | FSM `13` états, confort, mobile `120 Hz`, i18n  | `Implémenté (v0.54.0)` / `Cible v1.0.0` |
 
 ---
 
@@ -53,13 +54,13 @@ En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore de
 > [!TIP]
 > **Arbitré — Cible v1.0.0 (Option A-D retenue, sous réserve de trademark check pré-code)** : la nomenclature Maritime / Australe ancrée sur La Réunion est sélectionnée avant le lot de renommage `src/` + `docs/` + UI. Les Options B et C restent tracées comme alternatives écartées.
 
-| Entité                          | Placeholder actuel (`v0.53.1`) | Option A-D (Retenue)               | Option B — Aérospatiale / Solaire | Option C — Neutre / Tactique |
-| :------------------------------ | :----------------------------- | :--------------------------------- | :-------------------------------- | :--------------------------- |
-| **Chasseur joueur**             | `Arwing` / `Arwing V2`         | **`Pétrel-7`** (oiseau endémique)  | `Vespera`                         | `Bastion-IX`                 |
-| **Escadrille**                  | Star Fox Team                  | **`Escadrille Alizé`**             | `Escadrille Stratos`              | `Escadrille Kestrel`         |
-| **Faction / Flotte**            | `Cornerian` / `Corneria`       | **`Fédération Australe`**          | `Coalition Aegis`                 | `Pacte Orbital`              |
-| **Commandant / Pilote**         | `Fox`                          | **`Capt. Valérie Moreau`**         | `Cmdt. Kenji Sato`                | `Lt. Solène Duval`           |
-| **Ingénieur / Support radio**   | `Slippy`                       | **`Toma (Télémétrie)`**            | `Mina (Avionique)`                | `Rami (Structures)`          |
+| Entité                          | Placeholder actuel (`v0.53.1`) | Option A-D (Retenue)                | Option B — Aérospatiale / Solaire | Option C — Neutre / Tactique |
+| :------------------------------ | :----------------------------- | :---------------------------------- | :-------------------------------- | :--------------------------- |
+| **Chasseur joueur**             | `Arwing` / `Arwing V2`         | **`Pétrel-7`** (oiseau endémique)   | `Vespera`                         | `Bastion-IX`                 |
+| **Escadrille**                  | Star Fox Team                  | **`Escadrille Alizé`**              | `Escadrille Stratos`              | `Escadrille Kestrel`         |
+| **Faction / Flotte**            | `Cornerian` / `Corneria`       | **`Fédération Australe`**           | `Coalition Aegis`                 | `Pacte Orbital`              |
+| **Commandant / Pilote**         | `Fox`                          | **`Capt. Valérie Moreau`**          | `Cmdt. Kenji Sato`                | `Lt. Solène Duval`           |
+| **Ingénieur / Support radio**   | `Slippy`                       | **`Toma (Télémétrie)`**             | `Mina (Avionique)`                | `Rami (Structures)`          |
 | **Livrée rivale (`STAR_WOLF`)** | `STAR_WOLF`                    | **`BLACK_SQUALL`** (alt. `KESTREL`) | `ECLIPSE`                         | `NIGHT_TALON`                |
 
 > **Garde-fou migration** : renommer d'abord les labels UI, textes narratifs, métadonnées publiques et `README.md` (`Cible v1.0.0`) ; les symboles internes JS/fichiers (`ArwingRig.js`) peuvent être aliasés ou migrés en lot isolé sans casser les formats binaires `IBR2` / `IBUV`.
@@ -98,7 +99,21 @@ En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore de
 
 ---
 
-## 5. Liens Techniques Référents
+## 5. Feuille de Route Exécutive GitHub (`Epic #311`)
+
+Parent : **[Epic `#311` — Road to v1.0.0](https://github.com/yoyonel-lab/iron-bastion/issues/311)**.
+
+| Lot / Issue                                                                | Périmètre synthétique                                                                | Dépendance clé  |
+| :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- | :-------------- |
+| **[Lot A `#312`](https://github.com/yoyonel-lab/iron-bastion/issues/312)** | Scoring déterministe (Combo / Deflect / No-Hit), Unlocks & versioning `IBR2`         | Pré-prod GDD    |
+| **[Lot B `#313`](https://github.com/yoyonel-lab/iron-bastion/issues/313)** | Migration IP 100 % originale (`Pétrel-7`, `Escadrille Alizé`, `Fédération Australe`) | Trademark check |
+| **[Lot C `#314`](https://github.com/yoyonel-lab/iron-bastion/issues/314)** | FTUE one-shot S1, flux écrans UX (`PAUSED_MENU`) & accessibilité / mobile `120 Hz`   | Lot A (`score`) |
+| **[Lot D `#315`](https://github.com/yoyonel-lab/iron-bastion/issues/315)** | Vertical Slice Sector 04 (Acte IV tube de lave) — Gate Go/No-Go perf & confort       | `Mali-G610`     |
+| **[Lot E `#316`](https://github.com/yoyonel-lab/iron-bastion/issues/316)** | Sector 04 complet (`5` actes ou repli `3` actes) & Boss Final `Pyro-Phénix`          | Verdict Lot D   |
+
+---
+
+## 6. Liens Techniques Référents
 
 - [Architecture 9 couches & APIs](../reference/matrice-couches-et-apis.md)
 - [Level Design v2 & Contrat Altitude (ADR-0024)](../adr/0024-level-design-v2-altitude-contract-and-3d-rail.md)
