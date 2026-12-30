@@ -30,10 +30,10 @@ paths = [
 ]
 
 [[allowlists]]
-description = "Ignore Mermaid 13 minified parser expression `this.lexed.tokens,<expr>;` flagged as generic-api-key"
+description = "Ignore Mermaid 13 minified parser expression `this.lexed.tokens,<expr>` (ending in `;` or `=new `) flagged as generic-api-key"
 regexTarget = "match"
 regexes = [
-  '''^this\.lexed\.tokens,[A-Za-z_$][A-Za-z0-9_$.,()=+-]+;$''',
+  '''^this\.lexed\.tokens,[A-Za-z_$][A-Za-z0-9_$.,()=+-]+(?:;| )$''',
 ]
 
 [[rules]]
