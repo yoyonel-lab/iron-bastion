@@ -2,6 +2,13 @@
 import { blurActiveControl } from '../core/keyBindings.js';
 import { deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settingsSpecs.js';
 import { CMD } from '../core/commandBus.js';
+import {
+  getFinishUnlockHint,
+  getLiveryUnlockHint,
+  isFinishUnlocked,
+  isLiveryUnlocked,
+  loadPlayerUnlocks,
+} from '../core/playerProgress.js';
 import { createLiveAnnouncer } from './a11yAnnouncer.js';
 import { HUD_TRANSLUCENT_SHADOW, SELECT_DEFS, SETTINGS_SECTIONS, SLIDER_DEFS } from './settingsSchema.js';
 import { getControlLabel, mountSettingsDom, setControlPair, syncD1Sliders } from './settingsDomBuilder.js';
@@ -61,7 +68,36 @@ function syncUiThemeVars(settings) {
   document.body?.classList?.toggle('reduce-motion', Boolean(settings.reduceMotion));
 }
 
-function syncGroupsAndToggles(settings) {
+function applyUnlockBtnState(btn, locked, hint) {
+  btn.classList?.toggle?.('is-locked', locked);
+  btn.setAttribute?.('aria-disabled', locked ? 'true' : 'false');
+  if (locked && hint) {
+    btn.title = `Locked — ${hint}`;
+    if (btn.dataset) btn.dataset.unlockHint = hint;
+  } else {
+    if (btn.dataset && 'unlockHint' in btn.dataset) delete btn.dataset.unlockHint;
+    if (typeof btn.title === 'string' && btn.title.startsWith('Locked — ')) btn.title = '';
+  }
+}
+
+function syncUnlockStates(unlockCtx) {
+  const opts = { bypassUnlocks: unlockCtx.bypassUnlocks };
+  for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.livery-btn[data-livery]'))) {
+    const key = btn.dataset.livery;
+    const locked = !isLiveryUnlocked(key, unlockCtx.unlocks, opts);
+    applyUnlockBtnState(btn, locked, getLiveryUnlockHint(key));
+  }
+  for (const grp of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting]'))) {
+    if (grp.dataset.setting !== 'shipFinish') continue;
+    for (const btn of /** @type {Iterable<HTMLElement>} */ (grp.querySelectorAll('button[data-val]'))) {
+      const key = btn.dataset.val;
+      const locked = !isFinishUnlocked(key, unlockCtx.unlocks, opts);
+      applyUnlockBtnState(btn, locked, getFinishUnlockHint(key));
+    }
+  }
+}
+
+function syncGroupsAndToggles(settings, unlockCtx) {
   for (const grp of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('[data-setting]'))) {
     const curVal = String(settings[grp.dataset.setting]);
     for (const btn of /** @type {Iterable<HTMLElement>} */ (grp.querySelectorAll('button[data-val]'))) {
@@ -86,11 +122,15 @@ function syncGroupsAndToggles(settings) {
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-pressed', String(on));
   }
+  syncUnlockStates(unlockCtx);
   syncShipColorControls(settings);
 }
 
-function bindDeclarativeControls(settingsStore, announcer) {
+function bindDeclarativeControls(settingsStore, announcer, unlockCtx) {
   const say = (label, value) => announcer?.announce?.(`${label}: ${value}`);
+  const opts = { bypassUnlocks: unlockCtx.bypassUnlocks };
+  const isLiveryLocked = (k) => !isLiveryUnlocked(k, unlockCtx.unlocks, opts);
+  const isFinishLocked = (k) => !isFinishUnlocked(k, unlockCtx.unlocks, opts);
   for (const [slug, key, fmt, flags] of SLIDER_DEFS) {
     document.getElementById(`set-${slug}`)?.addEventListener('input', (e) => {
       const val = Number.parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
@@ -113,6 +153,10 @@ function bindDeclarativeControls(settingsStore, announcer) {
     const grpLabel = grp.getAttribute?.('aria-label') || key;
     for (const btn of /** @type {Iterable<HTMLElement>} */ (grp.querySelectorAll('button[data-val]'))) {
       btn.addEventListener('click', () => {
+        if (key === 'shipFinish' && isFinishLocked(btn.dataset.val)) {
+          say('Locked Finish', getFinishUnlockHint(btn.dataset.val) || 'Keep flying to unlock');
+          return;
+        }
         if (type === 'theme') settingsStore.applyThemePreset(btn.dataset.val);
         else
           settingsStore.patch(
@@ -136,7 +180,7 @@ function bindDeclarativeControls(settingsStore, announcer) {
     settingsStore.patch({ giMode: next }, { markCustom: true });
     say('Global Illumination', next > 0 ? 'On' : 'Off');
   });
-  return bindShipControls(settingsStore, say);
+  return bindShipControls(settingsStore, say, { isLiveryLocked, getLiveryHint: getLiveryUnlockHint });
 }
 
 /**
@@ -160,6 +204,8 @@ function bindDeclarativeControls(settingsStore, announcer) {
  * @param {() => number|null} [opts.getEffectiveMsaa] Active MSAA sample count getter.
  * @param {() => string} [opts.getBloomMode] Active bloom resolution label getter.
  * @param {(() => void)|null} [opts.onSettingsOpen=null] Callback when settings drawer opens without PauseMenu.
+ * @param {Storage|null|undefined} [opts.storage=globalThis.localStorage] Storage backend for unlock states.
+ * @param {boolean} [opts.bypassUnlocks=false] Bypass cosmetic unlock locks (Studio/Workbench/tests).
  * @returns {object} Settings and profiler UI controller API.
  */
 export function initSettingsAndProfiler({
@@ -181,8 +227,11 @@ export function initSettingsAndProfiler({
   getEffectiveMsaa = () => null,
   getBloomMode = () => '',
   onSettingsOpen = null,
+  storage = globalThis.localStorage,
+  bypassUnlocks = false,
 }) {
   mountSettingsDom(document);
+  const unlockCtx = { unlocks: loadPlayerUnlocks(storage), bypassUnlocks: Boolean(bypassUnlocks) };
   const announcer = createLiveAnnouncer(document, {
     id: 'settings-live-announcer',
     host: document.getElementById?.('settings-drawer') || document.body,
@@ -273,7 +322,7 @@ export function initSettingsAndProfiler({
       b.classList.toggle('recommended', Boolean(gpuProfile) && b.dataset.preset === advice.recommendedPreset);
       b.setAttribute?.('aria-pressed', String(on));
     }
-    syncGroupsAndToggles(settings);
+    syncGroupsAndToggles(settings, unlockCtx);
     shipColorEditor?.sync?.(settings);
     syncD1Sliders();
     keyRemap.syncUI(settings);
@@ -308,7 +357,7 @@ export function initSettingsAndProfiler({
     });
   }
 
-  const shipColorEditor = bindDeclarativeControls(settingsStore, announcer);
+  const shipColorEditor = bindDeclarativeControls(settingsStore, announcer, unlockCtx);
   settingsStore.subscribe('all', syncSettingsUI);
   syncSettingsUI();
 
@@ -319,6 +368,10 @@ export function initSettingsAndProfiler({
     applySettingsToEngine: (rebuildTarget = false) =>
       settingsStore.commit({ rebuildTarget: Boolean(rebuildTarget) }),
     syncSettingsUI,
+    refreshUnlocks: (nextUnlocks = null) => {
+      unlockCtx.unlocks = nextUnlocks || loadPlayerUnlocks(storage);
+      syncUnlockStates(unlockCtx);
+    },
     attachPauseMenu: (menu) => {
       pauseMenu = menu;
     },

@@ -26,6 +26,8 @@ export const END_BTNS = Object.freeze([
   'btn-next-sector',
   'btn-end-watch-replay',
   'btn-end-save-ibr2',
+  'btn-end-challenge-ghost',
+  'btn-end-copy-challenge',
   'btn-end-import-ibr2',
   'btn-end-my-replays',
 ]);
@@ -60,6 +62,8 @@ const DIRECT_CMD_CLICKS = Object.freeze([
   ['btn-watch-last-replay', CMD.REPLAY_WATCH_LAST],
   ['btn-end-watch-replay', CMD.REPLAY_WATCH_LAST],
   ['btn-end-save-ibr2', CMD.REPLAY_SAVE_IBR2],
+  ['btn-end-challenge-ghost', CMD.REPLAY_CHALLENGE_GHOST],
+  ['btn-end-copy-challenge', CMD.REPLAY_COPY_CHALLENGE],
   ['btn-my-replays', CMD.REPLAY_OPEN_HISTORY],
   ['btn-end-my-replays', CMD.REPLAY_OPEN_HISTORY],
 ]);
@@ -283,6 +287,7 @@ export function createUiShell({
       boundControlsShowcase?.syncSettings?.(settings);
     },
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
+    refreshUnlocks: (nextUnlocks) => settingsPanel?.refreshUnlocks?.(nextUnlocks),
     syncReplayButtons: (forceHasReplay) => {
       boundStartScreen?.syncReplayButtons?.();
       endScreen?.syncReplayButtons?.(forceHasReplay);

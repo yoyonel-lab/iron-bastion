@@ -15,8 +15,25 @@ import {
 } from './sectorCatalog.js';
 
 import { LEGACY_PROGRESS_STORAGE_KEY } from '../core/storageKeys.js';
+import { MEDAL_CATALOG, loadPlayerRecords, loadPlayerUnlocks } from '../core/playerProgress.js';
 
 const STORAGE_KEY = LEGACY_PROGRESS_STORAGE_KEY;
+
+const fmtSpaced = (n) =>
+  String(Math.max(0, Math.floor(Number(n) || 0)))
+    .padStart(6, '0')
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+/**
+ * Formats a per-sector record summary line for the Start Screen briefing panel.
+ * @param {any} sectorRecord Sector record snapshot from `loadPlayerRecords`.
+ * @returns {string}
+ */
+export function formatSectorRecordLine(sectorRecord) {
+  if (!sectorRecord || !(sectorRecord.bestScore > 0 || sectorRecord.clears > 0)) return 'NO RECORD YET';
+  const rank = sectorRecord.bestRank ? ` · RANK ${sectorRecord.bestRank}` : '';
+  return `BEST ${fmtSpaced(sectorRecord.bestScore)}${rank}`;
+}
 
 /**
  * @typedef {object} StartProgressLastRun
@@ -297,6 +314,8 @@ export function createStartScreenController({
 } = {}) {
   const $ = (id) => doc?.getElementById?.(id);
   let progress = loadStartProgress(storage),
+    records = loadPlayerRecords(storage),
+    unlocks = loadPlayerUnlocks(storage, records),
     padConnected = Boolean(isGamepadActive()),
     selectedBriefId = 'btn-start-level1',
     isAzerty = isAzertyLocale(nav),
@@ -342,7 +361,30 @@ export function createStartScreenController({
       el.classList?.toggle('is-brief-active', on);
       el.setAttribute?.('aria-current', on ? 'true' : 'false');
     }
+    renderSectorRecord(targetId);
     return selectedBriefId;
+  }
+
+  function resolveBriefingSectorId(targetId) {
+    const entry = getBriefingEntry(targetId);
+    const opts = entry?.launchOpts;
+    if (opts && typeof opts === 'object' && Number.isInteger(opts.startLevel)) return opts.startLevel;
+    return 1;
+  }
+
+  function renderSectorRecord(targetId = selectedBriefId) {
+    const recEl = $('bf-sector-record');
+    if (recEl) {
+      const lvl = resolveBriefingSectorId(targetId);
+      const secRec = records?.sectors?.[lvl] || null;
+      recEl.textContent = formatSectorRecordLine(secRec);
+      recEl.classList?.toggle?.('has-record', Boolean(secRec && (secRec.bestScore > 0 || secRec.clears > 0)));
+    }
+    const medalEl = $('bf-medals-counter');
+    if (medalEl) {
+      const count = Array.isArray(unlocks?.medals) ? unlocks.medals.length : 0;
+      medalEl.textContent = `MEDALS ${count}/${MEDAL_CATALOG.length}`;
+    }
   }
 
   function createDynamicSectorCard(entry) {
@@ -401,13 +443,17 @@ export function createStartScreenController({
 
   function renderProgress() {
     const noteEl = $('last-run-note');
+    const lastRun = records?.lastRun || progress.lastRun;
     if (noteEl) {
-      noteEl.textContent = formatLastRunNote(progress.lastRun);
-      noteEl.classList.toggle('is-fail', progress.lastRun?.outcome === 'defeat');
-      noteEl.classList.toggle('is-win', progress.lastRun?.outcome === 'victory');
+      noteEl.textContent = formatLastRunNote(lastRun);
+      noteEl.classList.toggle('is-fail', lastRun?.outcome === 'defeat');
+      noteEl.classList.toggle('is-win', lastRun?.outcome === 'victory');
     }
     const cleared = new Set(progress.clearedSectors);
-    const rec = resolveRecommendedSector(progress.clearedSectors);
+    for (const k of Object.keys(records?.sectors || {})) {
+      if ((records.sectors[k]?.clears || 0) > 0) cleared.add(Number(k));
+    }
+    const rec = resolveRecommendedSector([...cleared]);
     const ids = getSectorCatalog().map((e) => e.id);
     for (const level of ids) {
       const badge = $(`sector-badge-${level}`);
@@ -418,6 +464,7 @@ export function createStartScreenController({
       badge.classList.toggle('is-hidden', !isCleared && !isRec);
       badge.classList.toggle('is-cleared', isCleared);
     }
+    renderSectorRecord(selectedBriefId);
   }
 
   function syncAudioChips() {
@@ -484,12 +531,24 @@ export function createStartScreenController({
     selectBriefingTarget(selectedBriefId);
   }
 
+  function syncRecords(nextRecords = null, nextUnlocks = null) {
+    records = nextRecords || loadPlayerRecords(storage);
+    unlocks = nextUnlocks || loadPlayerUnlocks(storage, records);
+    renderSectorRecord(selectedBriefId);
+  }
+
   /**
    * Records mission outcome into persistent progress and refreshes Start Screen badges.
-   * @param {{ victory?: boolean, level?: number, score?: number }} [opts={}] Mission end summary.
+   * @param {{ victory?: boolean, level?: number, score?: number, records?: any, unlocks?: any }} [opts={}] Mission end summary.
    * @returns {StartProgress}
    */
-  function recordMissionEnd({ victory = false, level = 1, score = 0 } = {}) {
+  function recordMissionEnd({
+    victory = false,
+    level = 1,
+    score = 0,
+    records: nextRecords = null,
+    unlocks: nextUnlocks = null,
+  } = {}) {
     const num = Number(level);
     const lvl = isValidSectorId(num) ? num : 1;
     const cleared = new Set(progress.clearedSectors);
@@ -498,6 +557,7 @@ export function createStartScreenController({
       { lastRun: { outcome: victory ? 'victory' : 'defeat', level: lvl, score }, clearedSectors: [...cleared] },
       storage
     );
+    syncRecords(nextRecords, nextUnlocks);
     renderProgress();
     return progress;
   }
@@ -589,6 +649,7 @@ export function createStartScreenController({
     },
     syncReplayButtons,
     syncCloudBadge,
+    syncRecords,
     showReplayNotice,
     renderProgress,
     recordMissionEnd,

@@ -7,12 +7,13 @@ import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PERIODIC_CHECKPOINT_INTERVAL_TICKS,
+  buildChallengeUrl,
   createPeriodicCheckpointTracker,
   decompressReplayBinary,
   hasSavedLocalReplay,
 } from '../core/replayFormat.js';
 import { createGameLoop } from './loop.js';
-import { createReplayController } from './replayController.js';
+import { createReplayController, isSafeReplayPath } from './replayController.js';
 import { createLazyReplayCloud, createLazyReplaysModal, createLazySessionTelemetry } from './lazyBootAdapters.js';
 import { scheduleSecondaryPrecompile, scheduleSector3BackgroundWarmup } from './sectorLifecycle.js';
 
@@ -56,7 +57,7 @@ export async function resolveAttractReplayData() {
   }
 }
 
-const bootHelpers = { clearVeil, ensureV2Lvl };
+const bootHelpers = { clearVeil, ensureV2Lvl, isSafeReplayPath, scheduleSecondaryPrecompile };
 
 /**
  * Lazily imports `replaySession.js`, builds a `createReplayBarAdapter`, and mounts the replay bar.
@@ -123,8 +124,8 @@ export function ensureV2DemoLevelRegistered() {
 }
 
 /**
- * Bootstraps direct replay launch from `?replay=<cloudId|last|url>`, dismissing the splash,
- * ensuring the recorder and audio scores are loaded, and mounting the replay bar.
+ * Bootstraps direct replay launch from `?replay=<cloudId|challengeId|last|url>`, dismissing the splash,
+ * ensuring the recorder and audio scores are loaded, and launching either playback or Ghost Challenge mode.
  *
  * @param {Record<string, any>} b Shared boot context bundle.
  * @param {string} replayUrl Query parameter value from `?replay=`.
@@ -264,6 +265,12 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
       return commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
     },
+    onGhostReplay: (/** @type {any} */ row) => {
+      modal.close({ restoreFocus: false });
+      if (typeof window !== 'undefined' && window.location?.assign) {
+        window.location.assign(buildChallengeUrl(row?.id, window.location));
+      }
+    },
     onDownloadReplay: (/** @type {any} */ row) => {
       if (row.local) return commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
       const pb = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
@@ -391,6 +398,11 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
       r.giInspectorPanel?.renderTelemetry();
       r.analysis?.render();
       r.reveal?.render();
+      refs.ghostChallenge?.update?.(
+        state.simTime,
+        state.score,
+        state.altitudeFrame?.renderFloorY ?? state.plateauY ?? 0
+      );
       refs.replayBar?.render();
     },
     onPostRender: (/** @type {any} */ rend) => (

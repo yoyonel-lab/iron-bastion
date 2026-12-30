@@ -1,6 +1,8 @@
 // @ts-check
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from '../core/sessionFsm.js';
 import { createOutbox } from '../core/outbox.js';
+import { recordMissionOutcome } from '../core/playerProgress.js';
+import { buildChallengeUrl } from '../core/replayFormat.js';
 import { createAppController } from './appController.js';
 import { createProfilerProvider } from './profilerProvider.js';
 import { createOutboxConsumer } from './outboxConsumer.js';
@@ -152,6 +154,7 @@ export function wrapSimLifecycle(b) {
     resetLive();
     state.takeoverMode = false;
     b.disposeReplayBar();
+    if (!b._launchingGhost) refs.ghostChallenge?.stop?.();
     if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
     const st = gfx.staticShadows?.getStats?.();
     if (!(lvl === 1 && !opts?.startBoss && st?.activeLevel === 1 && st?.activePhase === 1 && st?.bakesTotal > 0))
@@ -169,6 +172,7 @@ export function wrapSimLifecycle(b) {
     sim.retrySector = (opts = null) => {
       if (opts?.fromReplay) return rawRetry();
       const isTakeover = Boolean(state.takeoverMode);
+      refs.ghostChallenge?.stop?.();
       const wasRep = Boolean(
         refs.replayBar ||
         refs.replay.isActive() ||
@@ -222,6 +226,10 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       refs.replayRecorder?.isReplaying?.() ||
       refs.replayRecorder?.getStatus?.().mode === 'replay_done'
     );
+  let runStartLevel = 1;
+  let pendingSaveLastReplay = Promise.resolve();
+  /** @type {ReturnType<typeof setTimeout> | number} */
+  let copyResetTimer = 0;
   const obCfg = { audioEngine: audio, comms, haptics, state, uiScreens: { endScreen, sectorBanner } };
   b.outboxConsumer = (deps.createOutboxConsumer || createOutboxConsumer)(
     Object.assign(obCfg, {
@@ -243,16 +251,44 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
         if (!state.takeoverMode && refs.replayRecorder?.isRecording?.()) {
           refs.replayRecorder.pauseRecordingAtMissionEnd?.();
           const snap = refs.replayRecorder.snapshotRecordingCopy();
-          refs.replayRecorder
+          pendingSaveLastReplay = refs.replayRecorder
             .saveLastReplay()
             .then((r) => r?.ok && uiShell.syncReplayButtons?.(true))
-            .catch(() => {});
-          replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+            .catch((err) => console.warn('Failed to save last replay:', err));
+          replayCloud
+            .scheduleRunUpload({ recording: snap })
+            .catch((err) => console.warn('Failed to schedule cloud replay upload:', err));
         }
-        if (!state.takeoverMode && !isReplaySessionActive()) uiShell.startScreen?.recordMissionEnd?.(info);
+        const ghostResult = refs.ghostChallenge?.isActive?.() ? refs.ghostChallenge.getSummary(info.score) : null;
+        let progressDelta = null;
+        if (!state.takeoverMode && !isReplaySessionActive()) {
+          const endLvl = Number(info.level) || state.level || 1;
+          const clearedIntermediateSectors = [];
+          for (let mid = runStartLevel; mid < endLvl; mid++) clearedIntermediateSectors.push(mid);
+          progressDelta = recordMissionOutcome({
+            victory: info.victory,
+            level: endLvl,
+            score: info.score,
+            rank: info.report?.rank?.letter ?? null,
+            bestCombo: state.bestCombo || 1,
+            runStats: state.runStats || null,
+            clearedIntermediateSectors,
+            campaignComplete: Boolean(
+              info.victory && runStartLevel === 1 && endLvl >= 3 && !info.report?.nextSector
+            ),
+          });
+          uiShell.startScreen?.recordMissionEnd?.({
+            ...info,
+            records: progressDelta.records,
+            unlocks: progressDelta.unlocks,
+          });
+          uiShell.refreshUnlocks?.(progressDelta.unlocks);
+        }
         uiShell.syncReplayButtons?.();
+        return { progressDelta, ghostResult };
       },
       onMissionStart: () => {
+        runStartLevel = Number(state.level) || 1;
         gfx.waterVfx?.reset?.();
         gfx.waterPenetration?.reset?.();
         gfx.ringCollectVfx?.clear?.();
@@ -300,15 +336,55 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       getAppController: () => refs.appController,
       getLoopRef: () => refs.loop,
       ensureLevelRegistered: (id) => refs.ensureLevelRegistered?.(id),
+      onStopGhost: () => refs.ghostChallenge?.stop?.(),
     }),
     { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
   );
+  const resolveChallengeUrl = (id) =>
+    buildChallengeUrl(id, typeof window !== 'undefined' ? window.location : null);
   const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
   refs.appController = createAppController(
     Object.assign(appCfg, {
       replayActions: replayMenuActions,
       clearTransientInputs: clearInputs,
       onCancelStagingHold: () => refs.stageReadiness?.cancelHold?.(),
+      onStopGhost: () => refs.ghostChallenge?.stop?.(),
+      onChallengeGhost: async () => {
+        await pendingSaveLastReplay;
+        const target = refs.ghostChallenge?.getSummary?.()?.replayId;
+        if (typeof window !== 'undefined' && window.location?.assign)
+          window.location.assign(resolveChallengeUrl(target));
+      },
+      onCopyChallenge: async () => {
+        const url = resolveChallengeUrl(refs.ghostChallenge?.getSummary?.()?.replayId);
+        const btn = typeof document !== 'undefined' ? document.getElementById('btn-end-copy-challenge') : null;
+        if (btn && !btn.dataset.origLabel) {
+          btn.dataset.origLabel = btn.textContent || 'COPY CHALLENGE';
+          btn.dataset.origAria = btn.getAttribute?.('aria-label') || btn.dataset.origLabel;
+        }
+        const writeFn = globalThis.navigator?.clipboard?.writeText;
+        let copied = false;
+        if (typeof writeFn === 'function') {
+          try {
+            await writeFn.call(globalThis.navigator.clipboard, url);
+            copied = true;
+          } catch (err) {
+            console.warn('Clipboard copy failed:', err);
+          }
+        }
+        if (btn) {
+          if (copyResetTimer) globalThis.clearTimeout?.(copyResetTimer);
+          const msg = copied ? 'CHALLENGE LINK COPIED' : 'COPY FAILED';
+          btn.textContent = msg;
+          btn.setAttribute?.('aria-label', msg);
+          copyResetTimer = globalThis.setTimeout?.(() => {
+            copyResetTimer = 0;
+            btn.textContent = btn.dataset.origLabel || 'COPY CHALLENGE';
+            btn.setAttribute?.('aria-label', btn.dataset.origAria || 'COPY CHALLENGE');
+          }, 2200);
+        }
+        return { ok: copied, url };
+      },
       onVisualChange: () => refs.loop?.requestPausedRender?.(),
       onPhotoCapture: () => {
         if (!photo?.isActive?.()) return false;

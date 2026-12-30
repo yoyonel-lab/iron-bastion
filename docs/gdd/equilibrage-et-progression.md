@@ -29,7 +29,7 @@ Sources : [scoringSpec.js](../../src/core/scoringSpec.js), [collisions.js](../..
 >
 > 1. **Combo déterministe SSOT (`scoringSpec.js`, `0 ULP` IBR2)** : résolu exclusivement côté simulation `60 Hz` (`×1..×4`, `+1` palier tous les `3` kills, fenêtre `3.5 s`), `hudOverlays.js` est purement visuel (`#hud-nohit-badge` + affichage `×N COMBO`).
 > 2. **Divergence `1200` vs `500` fermée** : `GEN_DESTROY_PTS = 500` supprimé de [statusStrings.js](../../src/ui/statusStrings.js) ; `buildScoreBreakdown` lit directement `runStats` (`comboBonusPts`, `deflectBonusPts`, `noHitBonusPts`, `unusedBombBonusPts`, `bossesDefeated * BOSS_VICTORY_SCORE`) avec somme === `state.score` (`0` écart).
-> 3. **Restant (`A2`–`C`)** : persistance `Best Score` / rang `localStorage`, leaderboard public `.ibr2`, unlocks (`6` livrées / `3` finitions) et FTUE S1.
+> 3. **Statut sous-lot A3 (`#312`, implémenté)** : persistance `Best Score` / rang `S/A/B/C` par secteur et campagne (`iron_bastion_records_v1` avec migration non destructive depuis `iron_bastion_progress_v1`), unlocks cosmétiques monotones (`iron_bastion_unlocks_v1` : `6` livrées + `3` finitions PBR + `6` médailles de maîtrise via `src/core/playerProgress.js`), et Défi Ghost Replay lazy (`?replay=<hexId>` / `?replay=last&mode=ghost` via `src/app/ghostChallenge.js`, `0 ULP`). **Restant (`Lot B/C`)** : leaderboard public `.ibr2` serveur et FTUE S1.
 
 ---
 
@@ -86,6 +86,10 @@ Source : [replayFormat.js](../../src/core/replayFormat.js), [replay_validator.ph
 |                HUD Live Combo + NO-HIT (`A1`)                 |             Décomposition Victoire Simulation (`A1`)             |                Modale Mes Replays (`v0.53.1`)                 |
 | :-----------------------------------------------------------: | :--------------------------------------------------------------: | :-----------------------------------------------------------: |
 | ![HUD Combo NO-HIT](/images/gameplay/a1-hud-combo-nohit.webp) | ![Victory Breakdown](/images/gameplay/a1-victory-breakdown.webp) | ![My Replays Modal](/images/replays/ui-my-replays-modal.webp) |
+
+|             Records & Médailles Start (`A3`)              |             Unlocks Livrées & Finitions (`A3`)             |               Défi Ghost 3D `?replay=<id>` (`A3`)                |
+| :-------------------------------------------------------: | :--------------------------------------------------------: | :--------------------------------------------------------------: |
+| ![Start Records](/images/gameplay/a3-start-records.webp) | ![Settings Unlocks](/images/gameplay/a3-settings-unlocks.webp) | ![Ghost Challenge 3D](/images/gameplay/a3-ghost-challenge.webp) |
 
 ### Explicitement Différés (`Post-1.0`)
 
