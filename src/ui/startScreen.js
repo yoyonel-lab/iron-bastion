@@ -357,7 +357,7 @@ export function createStartScreenController({
     tag.className = 'tag';
     const keyHint = entry.id <= 3 ? ` · KEY ${entry.id}` : '';
     tag.textContent = `SECTOR ${String(entry.id).padStart(2, '0')}${keyHint}`;
-    const heading = doc.createElement('h4');
+    const heading = doc.createElement('h3');
     heading.textContent = entry.cardTitle || entry.title;
     const diff = doc.createElement('div');
     diff.className = 'diff';

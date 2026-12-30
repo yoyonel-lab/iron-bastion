@@ -1180,7 +1180,7 @@ onBeforeUnmount(() => {
   color: #f8fafc;
 }
 .cg-btn.active {
-  background: #0284c7;
+  background: #0369a1;
   border-color: #38bdf8;
   color: #f8fafc;
 }
@@ -1262,7 +1262,7 @@ onBeforeUnmount(() => {
   font-family: ui-monospace, SFMono-Regular, monospace;
 }
 .cg-kpi-lbl {
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
   margin-top: 2px;
 }
@@ -1326,7 +1326,7 @@ onBeforeUnmount(() => {
   background: #0d1424;
   border-top: 1px solid #1e293b;
   padding: 6px 10px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: #cbd5e1;
 }
 .cg-leg {
@@ -1397,7 +1397,7 @@ onBeforeUnmount(() => {
 }
 .cg-insp-grid span {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
 }
 .cg-insp-grid strong {
@@ -1411,7 +1411,7 @@ onBeforeUnmount(() => {
   margin-top: 8px;
 }
 .cg-insp-sub {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: #94a3b8;
@@ -1428,7 +1428,7 @@ onBeforeUnmount(() => {
 }
 .cg-insp-list li {
   font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   color: #cbd5e1;
   background: #0b1120;
   border-radius: 4px;
@@ -1475,7 +1475,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   color: #cbd5e1;
 }
 .cg-swatch i {
@@ -1507,6 +1507,7 @@ onBeforeUnmount(() => {
   color: #f8fafc;
 }
 .cg-tl-tag small {
+  font-size: 11px;
   color: #94a3b8;
   margin-left: 4px;
 }

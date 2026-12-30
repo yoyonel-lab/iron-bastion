@@ -1211,7 +1211,7 @@ function onDropFile(e) {
   gap: 2px;
 }
 .kpi-k {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: #93c5fd;
@@ -1326,6 +1326,10 @@ function onDropFile(e) {
   border: 1px solid rgba(120, 170, 255, 0.16);
   border-radius: 8px;
   background: #0a1120;
+}
+.perf-dash-card code {
+  color: #93c5fd;
+  background: rgba(15, 23, 42, 0.72);
 }
 .perf-dash-card .perf-table {
   width: 100%;

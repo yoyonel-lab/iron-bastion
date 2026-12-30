@@ -1385,14 +1385,14 @@ body.gamepad-nav .mission-card:focus {
   letter-spacing: 0.2em;
   color: var(--dim);
 }
-.mission-card h4 {
+.mission-card h3 {
   margin: 6px 0 8px;
   font: 700 15px/1.2 var(--fd);
   letter-spacing: 0.1em;
   color: var(--ink);
   text-transform: uppercase;
 }
-:is(.mission-card:hover h4, .mission-card:focus-visible h4, .mission-card.is-brief-active h4) {
+:is(.mission-card:hover h3, .mission-card:focus-visible h3, .mission-card.is-brief-active h3) {
   color: var(--cyan2);
 }
 .mission-card .diff {
@@ -2908,7 +2908,7 @@ body.photo-chrome-hidden #touch-photo-bar {
   color: var(--ink);
   font: 700 10.5px/1 monospace;
   letter-spacing: 0.06em;
-  opacity: 0.55;
+  opacity: 0.85;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -2993,7 +2993,7 @@ body.touch-mode .touch-pill {
   background: rgba(60, 124, 255, 0.6);
 }
 .touch-pill.primary-pill {
-  background: linear-gradient(135deg, #2b65ff, #38b8ff);
+  background: linear-gradient(135deg, #1248b8, #0c6291);
 }
 #rotate-overlay {
   z-index: 60;
@@ -4024,7 +4024,7 @@ body.gamepad-nav .my-rep-del-btn:focus {
     padding: 9px 12px;
     min-height: 58px;
   }
-  .mission-card h4 {
+  .mission-card h3 {
     font-size: 13px;
     margin: 4px 0 6px;
   }

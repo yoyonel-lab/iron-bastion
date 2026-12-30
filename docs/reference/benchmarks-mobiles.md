@@ -12,7 +12,7 @@ Tableau de bord interactif consolidant **tout l'historique des campagnes de prof
 
 Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json) (**5 presets `MOBILE..ULTRA` × 6 cuts replay 100 % humains**, `godMode: false`) et le même schéma canonique `profile.v1.json` (`1.0.0`). Le tableau de bord permet de filtrer par **plateforme**, **scénario**, **stage**, **métrique** (`FPS`, `1% Low`, `Frame ms`, `CPU`, `Draw Calls`, `Tris`, `Audio`, `Heap`, `PSS`, `Trace GPU /s` normalisé) et d'afficher/masquer les **5 presets simultanément** sur toute la chronologie.
 
-### Cuts Replay de Référence (`BENCHMARK_REPLAY_CUTS` — [src/app/debugApi.js](../../src/app/debugApi.js))
+## Cuts Replay de Référence (`BENCHMARK_REPLAY_CUTS` — [src/app/debugApi.js](../../src/app/debugApi.js))
 
 | Stage                      | Source Replay          |  Fenêtre (`ticks @ 60 Hz`)  | Contenu gameplay mesuré                                                           |
 | :------------------------- | :--------------------- | :-------------------------: | :-------------------------------------------------------------------------------- |

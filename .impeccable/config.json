@@ -1,0 +1,28 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-30T11:08:24.311Z",
+        "reason": "Documented design font in presentation deck and telemetry dashboard"
+      },
+      {
+        "rule": "hover-layout-shift",
+        "value": "*",
+        "files": ["docs/**"],
+        "createdAt": "2026-12-30T11:08:29.206Z",
+        "reason": "VitePress built-in skip link shifts into view on keyboard focus"
+      },
+      {
+        "rule": "content-hidden-at-rest",
+        "value": "*",
+        "files": ["index.html"],
+        "createdAt": "2026-12-30T11:08:29.886Z",
+        "reason": "SPA game shell starts with splash screen and reveals active screen dynamically"
+      }
+    ]
+  }
+}
