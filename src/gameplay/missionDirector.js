@@ -423,7 +423,17 @@ export function createMissionDirector(cfg) {
   }
   function retrySector() {
     const cp = state.checkpoint || { level: state.level, score: 0, weaponTier: 1, bombs: 2 };
+    const prevStats = state.runStats;
+    const savedStats = prevStats
+      ? {
+          damageTaken: prevStats.damageTaken,
+          deaths: prevStats.deaths,
+          bombsUsed: prevStats.bombsUsed,
+          minShield: prevStats.minShield,
+        }
+      : null;
     prepareFreshRunState(cp.level, false, { preserveHistory: true });
+    if (savedStats && state.runStats) Object.assign(state.runStats, savedStats);
     state.score = cp.score;
     state.weaponTier = cp.weaponTier;
     state.bombs = cp.bombs;

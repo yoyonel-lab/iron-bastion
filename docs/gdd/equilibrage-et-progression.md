@@ -10,19 +10,19 @@ Sources : [scoringSpec.js](../../src/core/scoringSpec.js), [collisions.js](../..
 
 ### Gains & Rangs Actifs
 
-| Action / Critère          | Valeur (`A1` implémenté)                                | Source SSOT                                  |
-| :------------------------ | :------------------------------------------------------ | :------------------------------------------- |
-| Barbette détruite         | `+600` (× multiplicateur combo)                          | `scoringSpec.js` (`SCORE_BARBETTE`)          |
-| Générateur bouclier       | **`+1200`** (× multiplicateur combo)                    | `scoringSpec.js` (`SCORE_SHIELD_GEN`)        |
-| Victoire Boss             | `+5000` (plat, non multiplié)                           | `scoringSpec.js` (`BOSS_VICTORY_SCORE`)      |
-| Barrel-Roll Deflect       | `+150` (plat, non multiplié ; `+1.5 s` non-boss)        | `scoringSpec.js` (`DEFLECT_BONUS_PTS`)       |
-| Bonus No-Hit secteur      | `+2000` (si `damageTaken === 0` et delta `≥ 500`)       | `scoringSpec.js` (`NO_HIT_BONUS_PTS`)        |
-| Nova Bomb inutilisée      | `+500` / bombe restante (fin de secteur)                | `scoringSpec.js` (`UNUSED_BOMB_BONUS_PTS`)   |
-| Anneau G-Ring / Bonus route v2 | `+500` (plat) / récompense branche v2 (`v2RailRuntime.js`) | `combatSystem.js` (`RING_SCORE_VAL`)         |
-| **Rang `S` (`STAR ACE`)** | Précision `≥ 75 %`, dégâts `≤ 50`, bombes perdues `= 0` | `statusStrings.js` (`classifyMissionRank`)   |
-| **Rang `A` (`ACE`)**      | Précision `≥ 60 %`, dégâts `≤ 150`, bombes `≤ 1`        | `statusStrings.js` (`classifyMissionRank`)   |
-| **Rang `B` (`VETERAN`)**  | Précision `≥ 40 %`, dégâts `≤ 300`                      | `statusStrings.js` (`classifyMissionRank`)   |
-| **Rang `C` (`PILOT`)**    | Par défaut                                              | `statusStrings.js` (`classifyMissionRank`)   |
+| Action / Critère               | Valeur (`A1` implémenté)                                   | Source SSOT                                |
+| :----------------------------- | :--------------------------------------------------------- | :----------------------------------------- |
+| Barbette détruite              | `+600` (× multiplicateur combo)                            | `scoringSpec.js` (`SCORE_BARBETTE`)        |
+| Générateur bouclier            | **`+1200`** (× multiplicateur combo)                       | `scoringSpec.js` (`SCORE_SHIELD_GEN`)      |
+| Victoire Boss                  | `+5000` (plat, non multiplié)                              | `scoringSpec.js` (`BOSS_VICTORY_SCORE`)    |
+| Barrel-Roll Deflect            | `+150` (plat, non multiplié ; `+1.5 s` non-boss)           | `scoringSpec.js` (`DEFLECT_BONUS_PTS`)     |
+| Bonus No-Hit secteur           | `+2000` (si `damageTaken === 0` et delta `≥ 500`)          | `scoringSpec.js` (`NO_HIT_BONUS_PTS`)      |
+| Nova Bomb inutilisée           | `+500` / bombe restante (fin de secteur)                   | `scoringSpec.js` (`UNUSED_BOMB_BONUS_PTS`) |
+| Anneau G-Ring / Bonus route v2 | `+500` (plat) / récompense branche v2 (`v2RailRuntime.js`) | `combatSystem.js` (`RING_SCORE_VAL`)       |
+| **Rang `S` (`STAR ACE`)**      | Précision `≥ 75 %`, dégâts `≤ 50`, bombes perdues `= 0`    | `statusStrings.js` (`classifyMissionRank`) |
+| **Rang `A` (`ACE`)**           | Précision `≥ 60 %`, dégâts `≤ 150`, bombes `≤ 1`           | `statusStrings.js` (`classifyMissionRank`) |
+| **Rang `B` (`VETERAN`)**       | Précision `≥ 40 %`, dégâts `≤ 300`                         | `statusStrings.js` (`classifyMissionRank`) |
+| **Rang `C` (`PILOT`)**         | Par défaut                                                 | `statusStrings.js` (`classifyMissionRank`) |
 
 > [!NOTE]
 > **Statut sous-lot A1 (`#312`, implémenté)** :
@@ -61,6 +61,7 @@ flowchart LR
 > - **Portée exacte du Combo × Multiplicateur (`COMBO_WINDOW_SEC = 3.5 s`)** : paliers entiers **`×1` → `×4` max** (`+1` palier tous les `3` kills). Le multiplicateur s'applique **uniquement aux kills ennemis et aux sous-ensembles destructibles (`barbettes`, `générateurs`)** ; il ne s'applique jamais aux bonus de fin de secteur ni aux deflects.
 > - **Règle anti-milking fermée & Payoff Barrel-Roll Deflect** : **`+150` pts** (non multipliés) par projectile dévié. La prolongation du timer combo (**`+1.5 s`**, plafonnée à `3.5 s`) s'applique **strictement aux projectiles d'ennemis non-boss** (`0` prolongation et `0` rafraîchissement sur les projectiles/salves de boss — ferme tout farming en phase boss).
 > - **Ordre déterministe dans le tick `60 Hz`** : (1) décrémentation du timer combo → (2) résolution kills/sous-ensembles (avance combo + applique `×1..×4`) et deflects (`+150` plat ; `+1.5 s` uniquement non-boss) → (3) bonus de fin de secteur non multipliés (`NO_HIT_BONUS_PTS = 2000` si `damageTaken === 0` et score `≥ NO_HIT_MIN_SCORE = 500`, badge HUD live `NO-HIT` ; **`+500` pts** par Nova Bomb inutilisée + exigence `bombsLost === 0` pour le rang **`S`**).
+> - **Dégâts du rang (`dégâts`)** : cumul brut des dégâts subis sur tout le run (préservé lors de `RETRY_SECTOR`, repli `100 − minShield` strictement sur seek de checkpoint partiel).
 
 ### Politique de Versioning `IBR2`, Intégrité & Saisons Leaderboard (`Cible v1.0.0`, Lot A `#312`)
 
@@ -82,8 +83,8 @@ Source : [replayFormat.js](../../src/core/replayFormat.js), [replay_validator.ph
   3. **Certification compétitive** : `FNV-1a` (`tuningHash`/`levelHash`) est un **sceau de compatibilité** (pas une preuve cryptographique) ; les scores Top-N sont certifiés par **re-simulation headless déterministe**, et tout score non encore re-simulé est explicitement affiché comme **`provisoire / non certifié`**.
 - **Règle de saison** : tout incrément de `SIM_COMPAT_VERSION` ou changement de `tuningHash` ouvre automatiquement une **nouvelle saison Leaderboard** ; les anciens replays restent lisibles en archive sans polluer le classement actif.
 
-|              HUD Live Combo + NO-HIT (`A1`)               |           Décomposition Victoire Simulation (`A1`)            |                Modale Mes Replays (`v0.53.1`)                 |
-| :-------------------------------------------------------: | :-----------------------------------------------------------: | :-----------------------------------------------------------: |
+|                HUD Live Combo + NO-HIT (`A1`)                 |             Décomposition Victoire Simulation (`A1`)             |                Modale Mes Replays (`v0.53.1`)                 |
+| :-----------------------------------------------------------: | :--------------------------------------------------------------: | :-----------------------------------------------------------: |
 | ![HUD Combo NO-HIT](/images/gameplay/a1-hud-combo-nohit.webp) | ![Victory Breakdown](/images/gameplay/a1-victory-breakdown.webp) | ![My Replays Modal](/images/replays/ui-my-replays-modal.webp) |
 
 ### Explicitement Différés (`Post-1.0`)

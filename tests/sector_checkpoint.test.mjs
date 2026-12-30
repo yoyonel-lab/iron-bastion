@@ -563,6 +563,12 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
   rec.startReplay(ibr2Raw);
   assert.equal(rec.getSectorCheckpoints().length, 2);
   g3.state.bestCombo = 4;
+  g3.state.runStats.deflects = 3;
+  g3.state.runStats.damageTaken = 45;
+  g3.state.runStats.comboBonusPts = 900;
+  g3.state.runStats.deflectBonusPts = 450;
+  g3.state.runStats.noHitBonusPts = 2000;
+  g3.state.runStats.unusedBombBonusPts = 1000;
   const recS3 = await rec.seekToSector(3, {
     budgetMs: 1000,
     maxTicksPerChunk: 2000,
@@ -573,6 +579,16 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
   assert.equal(recS3.ticksSimulated, 0);
   assert.equal(g3.state.bestCombo, 1, 'Checkpoint restore must reset bestCombo deterministically (no stale leak)');
   assert.equal(g3.state.checkpointPartialStats, true, 'Checkpoint restore must flag partial cumulative stats');
+  for (const key of [
+    'deflects',
+    'damageTaken',
+    'comboBonusPts',
+    'deflectBonusPts',
+    'noHitBonusPts',
+    'unusedBombBonusPts',
+  ]) {
+    assert.equal(g3.state.runStats[key], 0, `Checkpoint restore must reset non-checkpointed runStats.${key}`);
+  }
 
   const recEnd = await rec.seekToTick(CAMPAIGN_DATA.totalTicks, {
     budgetMs: 1000,

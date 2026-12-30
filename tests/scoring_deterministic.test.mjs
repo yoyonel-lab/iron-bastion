@@ -327,3 +327,59 @@ test('HUD NO-HIT badge toggles purely from simulation state flags', () => {
   step();
   assert.equal(badge.classList.contains('is-hidden'), true);
 });
+
+test('retrySector preserves cumulative runStats damage/survival fields while resetting per-sector NO-HIT state', () => {
+  const g = createHeadlessGame({ seed: 77 });
+  g.sim.startMission({ startLevel: 1, jumpToBoss: false });
+  g.state.runStats.damageTaken = 80;
+  g.state.runStats.deaths = 1;
+  g.state.runStats.bombsUsed = 1;
+  g.state.runStats.minShield = 20;
+  g.state.sectorDamageTaken = 80;
+
+  g.sim.retrySector();
+
+  assert.ok(g.state.runStats.damageTaken >= 80, 'Cumulative damageTaken must persist across retrySector');
+  assert.equal(g.state.runStats.deaths, 1, 'Cumulative deaths must persist across retrySector');
+  assert.equal(g.state.runStats.bombsUsed, 1, 'Cumulative bombsUsed must persist across retrySector');
+  assert.equal(g.state.runStats.minShield, 20, 'Cumulative minShield must persist across retrySector');
+  assert.equal(g.state.sectorDamageTaken, 0, 'Per-sector sectorDamageTaken must reset on retrySector');
+
+  const report = computeMissionReport({
+    victory: true,
+    level: 1,
+    score: g.state.score,
+    runStats: {
+      ...g.state.runStats,
+      bombsUsed: 0,
+      enemiesSpawned: 10,
+      enemiesKilled: 10,
+      ringsSpawned: 0,
+      ringsCollected: 0,
+    },
+    bestCombo: g.state.bestCombo,
+    damageTaken: g.state.runStats.damageTaken,
+    bombsLeft: 3,
+  });
+  assert.equal(report.rank.letter, 'A', 'Preserved >=80 damageTaken alone must cap 100%-acc/0-bomb run at rank A');
+
+  createDomMock();
+  const overlays = createHudOverlays({ doc: document, win: window, nav: {} });
+  const badge = document.getElementById('hud-nohit-badge');
+  g.state.started = true;
+  g.state.ended = false;
+  g.state.attractMode = false;
+  g.state.fsm.current = 'CORRIDOR_PLAY';
+  g.state.simTime += 0.1;
+  overlays.update({
+    state: g.state,
+    arenas: null,
+    activeBoss: null,
+    camera: null,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(badge.classList.contains('is-hidden'), false, 'Live NO-HIT badge must be active on retried sector');
+});
