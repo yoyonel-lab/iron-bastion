@@ -754,3 +754,105 @@ test('13. createEnvironment.updateBiome preserves full spatial AltitudeFrame for
     env.jungleWildlife.dispose();
   }
 });
+
+test('14. S3 waterfall spatial water splashes & mist droplets never float at plateauY (+14m) downstream of escarpment', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const { SIM_EVENT } = await import('../src/core/outbox.js');
+  const { GAME_EVENT } = await import('../src/core/gameFsm.js');
+  const { evalWaterYAtZ } = await import('../src/core/altitudeContract.js');
+
+  const g = createHeadlessGame({ seed: 42 });
+  const af = createAltitudeFrame();
+  g.sim.startMission({ startLevel: 3 });
+
+  const floatingSplashes = [];
+  let upstreamSplashCount = 0;
+  let downstreamSplashCount = 0;
+  for (let tick = 0; tick < 1350; tick++) {
+    g.keys.Space = true;
+    g.sim.stepPhysics(1 / 60);
+    const wf = g.jungleSceneryList.waterfallRig;
+    if (wf && wf.currPos.z > -130 && wf.currPos.z < 30 && tick % 20 === 0) {
+      g.sim.triggerNovaBomb();
+    }
+    syncAltitudeFrame(af, g.state, g.jungleSceneryList);
+    g.sim.outbox.drain((s) => {
+      if (s.type !== SIM_EVENT.VFX_WATER_SPLASH) return;
+      const trueWaterY = evalWaterYAtZ(af, s.c);
+      if (wf && s.c >= wf.currPos.z + 2) upstreamSplashCount++;
+      if (wf && s.c < wf.currPos.z - 2) downstreamSplashCount++;
+      if (Math.abs(s.b - trueWaterY) > 0.25) {
+        floatingSplashes.push({ tick, tag: s.s1, splashY: s.b, trueWaterY, z: s.c, wfZ: wf?.currPos.z });
+      }
+    });
+  }
+  assert.ok(
+    upstreamSplashCount > 0,
+    'Must exercise upstream upper-plateau splashes (+14m) before waterfall plunge'
+  );
+  assert.ok(
+    downstreamSplashCount > 0,
+    'Must exercise downstream lower-basin splashes (0m) during S3 waterfall approach'
+  );
+  assert.deepEqual(floatingSplashes, [], 'Zero VFX_WATER_SPLASH events may float above true spatial waterY');
+
+  // Verify transitionDirector death-dive kinematics & splash downstream of escarpment while plateauY is still +14m
+  g.sim.startMission({ startLevel: 3 });
+  g.sim.skipTransition();
+  g.jungleSceneryList.waterfallRig.currPos.z = 12;
+  g.state.plateauY = 14;
+  g.kin.shipPos.set(0, 2.2, -18);
+  g.kin.shipVel.set(0, -16, 0);
+  g.sim.fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
+  g.sim.outbox.drain(() => {});
+  const deathSplashes = [];
+  for (let i = 0; i < 60; i++) {
+    g.sim.stepPhysics(1 / 30);
+    g.sim.outbox.drain((s) => {
+      if (s.type === SIM_EVENT.VFX_WATER_SPLASH && s.s1 === 'arwing') deathSplashes.push(s.b);
+    });
+  }
+  assert.deepEqual(deathSplashes, [0], 'Downstream S3 death-dive splash must land at y=0, not plateauY (+14m)');
+
+  // Also verify waterVfx.stepMistPool & Arwing wake during mid-waterfall plunge (wfZ = +10m, plateauY = 8m)
+  const scene = new THREE.Scene();
+  const wvfx = createWaterVfx(scene, {}, { preset: 'HIGH' });
+  const frame = createAltitudeFrame();
+  syncAltitudeFrame(
+    frame,
+    { prevPlateauY: 8, plateauY: 8, fsm: { activePhase: 1 } },
+    { waterfallRig: { prevPos: { z: 10 }, currPos: { z: 10 }, mesh: { userData: { plateauHeight: 14 } } } },
+    1
+  );
+  // Spawn a splash in the lower basin (z = -40 < wfZ = +10, y = 0) while camera plateauY is still 8m
+  wvfx.spawnSplash(0, 0, -40, 2.0, 2.8, 0, 0);
+  const arwing = {
+    shipRoot: { visible: true, position: new THREE.Vector3(0, 9.2, 0) }, // z = 0 < wfZ = +10 -> true water is y = 0, alt = 9.2m!
+    attitudePivot: { quaternion: new THREE.Quaternion() },
+    rollSpinPivot: { quaternion: new THREE.Quaternion() },
+  };
+  wvfx.update({
+    dt: 1 / 60,
+    state: {
+      level: 3,
+      plateauY: 8,
+      jungleMix: 1,
+      worldSpeed: 72,
+      fsm: { current: GAME_STATE.CORRIDOR_PLAY, activePhase: 1 },
+    },
+    altitudeFrame: frame,
+    arwing,
+    arenas: null,
+    renderScrollZ: 0,
+  });
+  assert.equal(
+    wvfx.wakeMesh.visible,
+    false,
+    'Arwing at y=9.2, z=0 downstream of wfZ=+10 must not draw mid-air wake at y=8'
+  );
+  assert.ok(wvfx.getStats().mistActive > 0, 'Splash must emit active mist droplets');
+  const mistMat = new THREE.Matrix4();
+  wvfx.mistInst.getMatrixAt(0, mistMat);
+  const mistY = mistMat.elements[13];
+  assert.ok(mistY >= 0.12 && mistY < 3.0, `Lower-basin splash droplets must stay near y=0, got y=${mistY}`);
+});

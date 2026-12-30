@@ -77,10 +77,18 @@ const BOSS_DEBRIS_SPECS = {
 
 /**
  * Creates the sheared debris controller for player, enemy, and boss fragments.
- * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any>, settings?: import('../core/types.js').Settings | null, vfx: import('./combatVfx.js').CombatVfx }} cfg
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any>, settings?: import('../core/types.js').Settings | null, vfx: import('./combatVfx.js').CombatVfx, getWaterfallFloorY?: ((z: number) => number) | null }} cfg
  * @returns {CombatDebris}
  */
-export function createCombatDebris({ state, kin, arenas, outbox, settings = null, vfx }) {
+export function createCombatDebris({
+  state,
+  kin,
+  arenas,
+  outbox,
+  settings = null,
+  vfx,
+  getWaterfallFloorY = () => state.plateauY || 0,
+}) {
   const { debrisPool = null, debrisGeos = null } = arenas;
   const _fpScratch = { hx: 0.5, hz: 0.5 };
   const _mFpRot = new THREE.Matrix4();
@@ -288,20 +296,13 @@ export function createCombatDebris({ state, kin, arenas, outbox, settings = null
 
   function stepDebris(dt) {
     if (!debrisPool) return;
-    const wy = state.plateauY || 0;
     const sZ = state.worldScrollZ || 0;
     const lvl = state.level || 1;
     const jMix = state.jungleMix || 0;
     for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
-      stepSingleDebris(
-        debrisPool.slots[debrisPool.activeIndices[i]],
-        dt,
-        wy,
-        wy - DEBRIS_SINK_DEPTH_OFFSET,
-        sZ,
-        lvl,
-        jMix
-      );
+      const d = debrisPool.slots[debrisPool.activeIndices[i]];
+      const wy = getWaterfallFloorY(d.currPos.z);
+      stepSingleDebris(d, dt, wy, wy - DEBRIS_SINK_DEPTH_OFFSET, sZ, lvl, jMix);
     }
   }
 

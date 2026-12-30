@@ -83,10 +83,10 @@ export const copyQuat = (o, q) => {
 
 /**
  * Creates the combat VFX emitter/stepper bound to fireball, projectile, and pyro pools.
- * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any> }} cfg
+ * @param {{ state: Record<string, any>, kin: Record<string, any>, arenas: Record<string, any>, outbox: Record<string, any>, getWaterfallFloorY?: ((z: number) => number) | null }} cfg
  * @returns {CombatVfx}
  */
-export function createCombatVfx({ state, kin, arenas, outbox }) {
+export function createCombatVfx({ state, kin, arenas, outbox, getWaterfallFloorY = () => state.plateauY || 0 }) {
   const { projectilePool, fireballPool, boltVariants } = arenas;
   const { emitPyroSparks = null, emitPyroSmoke = null } = arenas;
   let lastSplashAudioAt = -10;
@@ -228,7 +228,7 @@ export function createCombatVfx({ state, kin, arenas, outbox }) {
   }
 
   function emitBlastSplash(pos, sc, big) {
-    const wy = state.plateauY || 0;
+    const wy = getWaterfallFloorY(pos.z);
     if (
       pos.y >= wy + BLAST_SPLASH_MAX_ALTITUDE ||
       (!big && state.simTime - lastBlastSplashAt < BLAST_SPLASH_COOLDOWN_SEC)

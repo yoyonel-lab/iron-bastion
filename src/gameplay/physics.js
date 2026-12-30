@@ -105,7 +105,7 @@ export function createSimulation(cfg) {
   const getWaterfallFloorY = (z) => {
     if (getStateCaps(state.fsm.current).phase !== 1) return 0;
     const lvlDef = getLevel(state.level);
-    if (!lvlDef?.waterfall) return 0;
+    if (!lvlDef?.waterfall) return state.plateauY || 0;
     const active = extraSceneryLists?.[state.level] || jungleSceneryList;
     const wf = active?.waterfallRig;
     return wf && z >= wf.currPos.z ? (lvlDef.waterfall.dropHeight ?? AMAZON_PLATEAU_Y) : 0.0;
@@ -135,6 +135,7 @@ export function createSimulation(cfg) {
     fsm,
     outbox,
     hasNextStage,
+    getWaterfallFloorY,
     onBossApproachStart: () => {
       missionApi.fleeActiveEnemies();
       missionApi.releaseAllRings();
