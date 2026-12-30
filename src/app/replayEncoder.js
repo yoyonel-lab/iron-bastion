@@ -15,6 +15,7 @@ import {
 } from '../core/replayFormat.js';
 import { summarizeTransitionAuditForMeta } from '../core/transitionContract.js';
 import { sanitizeReplayEvents } from '../core/replayMarkers.js';
+import { stampReplaySeasonMeta } from '../core/ibr2SeasonContract.js';
 
 /** Re-exported `localStorage` key for the latest saved IBR2 replay. */
 export { LAST_REPLAY_STORAGE_KEY };
@@ -217,6 +218,7 @@ export function createReplayPersistenceOps({
       finalScore: state.score,
       endFsm: state.fsm?.current || null,
     };
+    stampReplaySeasonMeta(meta, null, r.startLevel);
     if (r.currentRunId) meta.runId = r.currentRunId;
     if (transitionAudit) meta.transitionAudit = transitionAudit;
     if (scp) meta.sectorCheckpoints = scp;

@@ -1,9 +1,11 @@
 // @ts-check
+import { SETTINGS_STORAGE_KEY } from './storageKeys.js';
+
 /**
  * `localStorage` persistence key for serialized user settings (`v6` schema).
  * @type {string}
  */
-export const STORAGE_KEY = 'iron_bastion_v6_settings';
+export const STORAGE_KEY = SETTINGS_STORAGE_KEY;
 
 /** Minimum bloom strength threshold below which bloom/sun-flare treats bloom as inactive. */
 const BLOOM_ACTIVE_EPSILON = 0.001;

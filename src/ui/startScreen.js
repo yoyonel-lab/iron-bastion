@@ -14,7 +14,9 @@ import {
   subscribeSectorCatalog,
 } from './sectorCatalog.js';
 
-const STORAGE_KEY = 'iron_bastion_progress_v1';
+import { LEGACY_PROGRESS_STORAGE_KEY } from '../core/storageKeys.js';
+
+const STORAGE_KEY = LEGACY_PROGRESS_STORAGE_KEY;
 
 /**
  * @typedef {object} StartProgressLastRun

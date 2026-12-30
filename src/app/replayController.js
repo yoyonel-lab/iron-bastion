@@ -1,6 +1,7 @@
 // @ts-check
 import { createIbr2Player } from '../core/replay.js';
 import {
+  IBR2_MAX_SECTOR_ID,
   IBR2_MAX_TICKS,
   checkSimVersionCompat,
   decodeReplayBinary,
@@ -46,7 +47,7 @@ function resolveIbr2Payload(payload) {
     throw new Error(`Invalid replay totalTicks: ${d.totalTicks}`);
   const isV2 = d.meta?.levelSchemaVersion === 2;
   const lvl = isV2 ? resolveReplayLevelId(d) : (d.startLevel ?? 1);
-  if (!Number.isInteger(lvl) || lvl < 1 || lvl > (isV2 || Boolean(getLevel(lvl)) ? 99 : 3))
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > (isV2 || Boolean(getLevel(lvl)) ? 99 : IBR2_MAX_SECTOR_ID))
     throw new Error(`Invalid replay startLevel: ${lvl}`);
   return d;
 }

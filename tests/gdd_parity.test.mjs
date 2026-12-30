@@ -178,8 +178,14 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
 
   assert.match(replayFmtSrc, /RETRY_SECTOR:\s*1\s*<<\s*9/, 'replayFormat.js RETRY_SECTOR bitmask');
   assert.match(phpValidatorSrc, /IB_REPLAY_LIVE_SKIP_LOW_BIT\s*=\s*0x40/, 'PHP SKIP_TRANSITION bitmask');
+  assert.match(phpValidatorSrc, /IB_REPLAY_LIVE_RETRY_HIGH_BIT\s*=\s*0x02/, 'PHP RETRY_SECTOR bitmask');
   assert.match(phpValidatorSrc, /IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT\s*=\s*0x04/, 'PHP BOSS_DEBUG_JUMP bitmask');
-  assert.match(phpValidatorSrc, /\$sectorId\s*<\s*1\s*\|\|\s*\$sectorId\s*>\s*3/, 'PHP sector_id 1..3 cap');
+  assert.match(phpValidatorSrc, /IB_REPLAY_MAX_SECTOR_ID\s*=\s*4/, 'PHP IB_REPLAY_MAX_SECTOR_ID = 4');
+  assert.match(
+    phpValidatorSrc,
+    /\$sectorId\s*<\s*1\s*\|\|\s*\$sectorId\s*>\s*IB_REPLAY_MAX_SECTOR_ID/,
+    'PHP sector_id 1..4 cap'
+  );
 
   assertDocContains(uxDoc, 'ux-ecrans-et-accessibilite.md', [
     ...Object.keys(GAME_STATE),
@@ -189,6 +195,7 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
     `\`SKIP_TRANSITION\` (\`0x40\`)`,
     `\`BOSS_DEBUG_JUMP\` (\`0x04\`)`,
     `\`1 << 9\`, octet haut \`0x02\``,
+    `IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02`,
   ]);
   assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'STICK_RADIUS_PX', `${STICK_RADIUS_PX} px`);
   assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'SWIPE_MIN_PX', `${SWIPE_MIN_PX} px`);
@@ -216,6 +223,14 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
     `NO_HIT_MIN_SCORE = ${NO_HIT_MIN_SCORE}`,
     `DEFLECT_BONUS_PTS = ${DEFLECT_BONUS_PTS}`,
     `UNUSED_BOMB_BONUS_PTS = ${UNUSED_BOMB_BONUS_PTS}`,
+    'archive_ghost',
+    'ranked_eligible',
+    'certified_top_n',
+    'IB_REPLAY_MAX_SECTOR_ID = 4',
+    'IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02',
+    'tuningHash',
+    'levelHash',
+    'season',
     `MOBILE: ${GPU_VRAM_BUDGET_MB.MOBILE} MB`,
     `PERFORMANCE: ${GPU_VRAM_BUDGET_MB.PERFORMANCE} MB`,
     `BALANCED: ${GPU_VRAM_BUDGET_MB.BALANCED} MB`,

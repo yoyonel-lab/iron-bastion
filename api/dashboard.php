@@ -116,7 +116,7 @@ try {
     $activeTab = $pick(strtolower(ib_clean_str($_GET['tab'] ?? '', 16)), ['sessions', 'replays', 'errors', 'builds', 'hardware', 'cd'], '');
     $hwSplit = ((string) ($_GET['hw_split'] ?? '')) === '1';
 
-    $rSector = ib_clamp_int($_GET['r_sector'] ?? 0, 0, 3, 0);
+    $rSector = ib_clamp_int($_GET['r_sector'] ?? 0, 0, IB_REPLAY_MAX_SECTOR_ID, 0);
     $rMinScore = ib_clamp_int($_GET['r_min_score'] ?? 0, 0, 99999999, 0);
     $rAppVer = ib_clean_str($_GET['r_ver'] ?? '', 32);
     $rSimVer = ib_clamp_int($_GET['r_sim'] ?? 0, 0, 999, 0);

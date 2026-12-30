@@ -148,6 +148,9 @@ function ib_prune_replays_in_tx(PDO $pdo, string $dataDir, array $quotas, string
 }
 
 function ib_should_upgrade_replay(array $existing, array $parsedBinary): bool {
+    if ((int) ($existing['sector_id'] ?? 0) !== (int) ($parsedBinary['sector_id'] ?? 0)) return false;
+    if ((int) ($existing['sim_version'] ?? 0) !== (int) ($parsedBinary['sim_version'] ?? 0)) return false;
+    if ((int) ($existing['seed'] ?? 0) !== (int) ($parsedBinary['seed'] ?? 0)) return false;
     $oldOutcome = strtoupper((string) ($existing['outcome'] ?? ''));
     $newOutcome = strtoupper((string) ($parsedBinary['outcome'] ?? ''));
     if (!in_array($newOutcome, ['VICTORY', 'GAME_OVER', 'ABORT', 'INTERRUPTED'], true)) return false;
@@ -196,8 +199,14 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                         'transition_valid' => (int) ($parsedBinary['transition_valid'] ?? 1),
                         'transition_masks' => (string) ($parsedBinary['transition_masks'] ?? ''),
                         'skipped_ticks' => (int) ($parsedBinary['skipped_ticks'] ?? 0),
+                        'retry_ticks' => (int) ($parsedBinary['retry_ticks'] ?? 0),
                         'debug_jump_ticks' => (int) ($parsedBinary['debug_jump_ticks'] ?? 0),
                         'transition_anomalies' => (int) ($parsedBinary['transition_anomalies'] ?? 0),
+                        'tuning_hash' => (string) ($parsedBinary['tuning_hash'] ?? ''),
+                        'level_hash' => (string) ($parsedBinary['level_hash'] ?? ''),
+                        'season' => (string) ($parsedBinary['season'] ?? ''),
+                        'trust_level' => (string) ($parsedBinary['trust_level'] ?? IB_REPLAY_TRUST_ARCHIVE),
+                        'certified' => (int) ($parsedBinary['certified'] ?? 0),
                         'expires_at' => $expiresAt,
                     ];
                     $setSql = implode(', ', array_map(static fn(string $c): string => "{$c} = :{$c}", array_keys($updFields)));
@@ -224,7 +233,12 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                 'device_type' => (string) $uploadFields['device_type'], 'gpu_profile' => $gpuProfile, 'checkpoint_count' => (int) $parsedBinary['checkpoint_count'],
                 'run_mode' => (string) ($parsedBinary['run_mode'] ?? 'campaign'), 'transition_valid' => (int) ($parsedBinary['transition_valid'] ?? 1),
                 'transition_masks' => (string) ($parsedBinary['transition_masks'] ?? ''), 'skipped_ticks' => (int) ($parsedBinary['skipped_ticks'] ?? 0),
+                'retry_ticks' => (int) ($parsedBinary['retry_ticks'] ?? 0),
                 'debug_jump_ticks' => (int) ($parsedBinary['debug_jump_ticks'] ?? 0), 'transition_anomalies' => (int) ($parsedBinary['transition_anomalies'] ?? 0),
+                'tuning_hash' => (string) ($parsedBinary['tuning_hash'] ?? ''), 'level_hash' => (string) ($parsedBinary['level_hash'] ?? ''),
+                'season' => (string) ($parsedBinary['season'] ?? ''),
+                'trust_level' => (string) ($parsedBinary['trust_level'] ?? IB_REPLAY_TRUST_ARCHIVE),
+                'certified' => (int) ($parsedBinary['certified'] ?? 0),
                 'created_at' => gmdate('Y-m-d\TH:i:s\Z', $now), 'expires_at' => $expiresAt,
             ];
             $cols = array_keys($row);
@@ -249,6 +263,8 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
 }
 
 function ib_format_replay_row(array $row, bool $isAdmin): array {
+    $trustLevel = (string) ($row['trust_level'] ?? IB_REPLAY_TRUST_ARCHIVE);
+    $certifiedInt = (int) ($row['certified'] ?? 0) === 1 ? 1 : 0;
     $out = [
         'id' => (string) $row['id'], 'run_id' => (string) $row['run_id'], 'session_id' => (string) ($row['session_id'] ?? ''),
         'sha256' => (string) $row['sha256'], 'size_bytes' => (int) $row['size_bytes'], 'raw_bytes' => (int) ($row['raw_bytes'] ?? 0),
@@ -262,7 +278,12 @@ function ib_format_replay_row(array $row, bool $isAdmin): array {
         'checkpoint_count' => (int) ($row['checkpoint_count'] ?? 0),
         'run_mode' => (string) ($row['run_mode'] ?? 'campaign'), 'transition_valid' => (int) ($row['transition_valid'] ?? 1) === 1,
         'transition_masks' => (string) ($row['transition_masks'] ?? ''), 'skipped_ticks' => (int) ($row['skipped_ticks'] ?? 0),
+        'retry_ticks' => (int) ($row['retry_ticks'] ?? 0),
         'debug_jump_ticks' => (int) ($row['debug_jump_ticks'] ?? 0), 'transition_anomalies' => (int) ($row['transition_anomalies'] ?? 0),
+        'tuning_hash' => (string) ($row['tuning_hash'] ?? ''), 'level_hash' => (string) ($row['level_hash'] ?? ''),
+        'season' => (string) ($row['season'] ?? ''), 'trust_level' => $trustLevel,
+        'certified' => $certifiedInt === 1,
+        'certification_badge' => ib_replay_certification_badge($trustLevel, $certifiedInt),
         'created_at' => (string) $row['created_at'], 'expires_at' => (int) ($row['expires_at'] ?? 0),
     ];
     if ($isAdmin) {
@@ -295,7 +316,7 @@ function ib_list_replays(PDO $pdo, array $filters, int $limit = 50, int $offset 
     }
     if (!empty($filters['outcome']) && preg_match('/^[A-Z0-9_]{1,24}$/', $out = strtoupper(ib_clean_str((string) $filters['outcome'], 24)))) { $where[] = 'outcome = ?'; $params[] = $out; }
     if (!empty($filters['device_type']) && in_array($filters['device_type'], ['mobile', 'tablet', 'desktop'], true)) { $where[] = 'device_type = ?'; $params[] = (string) $filters['device_type']; }
-    foreach ([['sim_version', 'sim_version = ?', 1, 9999], ['sector_id', 'sector_id = ?', 1, 3], ['min_score', 'score >= ?', 1, PHP_INT_MAX]] as [$k, $clause, $min, $max]) {
+    foreach ([['sim_version', 'sim_version = ?', 1, 9999], ['sector_id', 'sector_id = ?', 1, IB_REPLAY_MAX_SECTOR_ID], ['min_score', 'score >= ?', 1, PHP_INT_MAX]] as [$k, $clause, $min, $max]) {
         if (isset($filters[$k]) && is_numeric($filters[$k]) && ($v = (int) $filters[$k]) >= $min && $v <= $max) { $where[] = $clause; $params[] = $v; }
     }
     if (isset($filters['days']) && is_numeric($filters['days']) && (int) $filters['days'] > 0) {

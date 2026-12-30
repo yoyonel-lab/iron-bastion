@@ -7,6 +7,7 @@ import {
   resolvePrefetchProcTexSize,
 } from '../graphics/proceduralTextureSpecs.js';
 import { beginWarmupSpan } from '../core/warmupTelemetry.js';
+import { SETTINGS_STORAGE_KEY } from '../core/storageKeys.js';
 
 /** Presets that map to the lite cloud panorama when no explicit `cloudMode` is persisted. */
 const LITE_CLOUD_PRESETS = Object.freeze(['MOBILE', 'PERFORMANCE', 'PERF']);
@@ -37,7 +38,7 @@ export const BOOT_PREFETCH_SPEC = Object.freeze({
   campaignReplayUrl: 'replays/campaign.ibr2',
   cloudPanoUrl: 'assets/clouds/sky-clouds-pano.webp',
   cloudPanoLiteUrl: 'assets/clouds/sky-clouds-pano-lite.webp',
-  settingsStorageKey: 'iron_bastion_v6_settings',
+  settingsStorageKey: SETTINGS_STORAGE_KEY,
   googleFontsUrl:
     'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap',
 });

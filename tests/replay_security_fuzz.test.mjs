@@ -155,7 +155,7 @@ function assertMutatedRawBehavior(mutated, validRaw, idx) {
   }
   try {
     const d = decodeReplayBinary(mutated);
-    assert.ok(d.startLevel >= 1 && d.startLevel <= 3 && d.tickHz === 60);
+    assert.ok(d.startLevel >= 1 && d.startLevel <= 4 && d.tickHz === 60);
   } catch (err) {
     assert.ok(err instanceof Error);
   }

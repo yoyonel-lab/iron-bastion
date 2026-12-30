@@ -9,10 +9,18 @@ const IB_REPLAY_HEADER_BYTES = 32;
 const IB_REPLAY_BYTES_PER_TICK = 8;
 const IB_REPLAY_MAX_META_BYTES = 16384;
 const IB_REPLAY_MAX_TICKS = 432000;
+const IB_REPLAY_MAX_SECTOR_ID = 4; // S1..S3 builtin + S4 La Réunion v2
 const IB_REPLAY_HEADER_FLAG_MASK = 0x07;
 const IB_REPLAY_HEADER_FLAG_JUMP_TO_BOSS = 0x02;
 const IB_REPLAY_LIVE_SKIP_LOW_BIT = 0x40;        // LIVE_FLAG.SKIP_TRANSITION = 1 << 6
+const IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02;      // LIVE_FLAG.RETRY_SECTOR = 1 << 9
 const IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT = 0x04; // LIVE_FLAG.BOSS_DEBUG_JUMP = 1 << 10
+
+const IB_REPLAY_TRUST_ARCHIVE = 'archive_ghost';
+const IB_REPLAY_TRUST_RANKED = 'ranked_eligible';
+const IB_REPLAY_TRUST_CERTIFIED = 'certified_top_n';
+const IB_REPLAY_BADGE_PROVISIONAL = 'provisoire / non certifié';
+const IB_REPLAY_BADGE_CERTIFIED = 'certifié';
 
 const IB_REPLAY_DEFAULT_MAX_UPLOAD_BYTES = 524288;
 const IB_REPLAY_MAX_RAW_BYTES = 4194304;
@@ -89,6 +97,31 @@ function ib_inflate_gzip_bounded(string $gzBytes, int $maxRawBytes): array {
 }
 
 /**
+ * Canonical season compatibility table mirrored verbatim from `src/core/ibr2SeasonContract.js`.
+ * FNV-1a 8-char hex hashes act as compatibility stamps (NOT cryptographic proofs).
+ */
+function ib_replay_canonical_seasons(): array {
+    return [
+        'active' => [
+            'season' => 's2-6345a169',
+            'sim_version' => IB_REPLAY_CURRENT_SIM_VERSION,
+            'tuning_hash' => '6345a169',
+            'level_hashes' => [
+                1 => '0bdbdd76',
+                2 => 'fb8446fe',
+                3 => '6e43dba7',
+            ],
+        ],
+    ];
+}
+
+function ib_replay_certification_badge(string $trustLevel, int $certified = 0): string {
+    return ($trustLevel === IB_REPLAY_TRUST_CERTIFIED && $certified === 1)
+        ? IB_REPLAY_BADGE_CERTIFIED
+        : IB_REPLAY_BADGE_PROVISIONAL;
+}
+
+/**
  * Scans the uncompressed IBR2 uint16 flags bit-planes directly from binary bytes.
  * Cannot be spoofed via JSON metadata (mirrors JS `scanReplayLifecycleFlags`).
  */
@@ -100,15 +133,18 @@ function ib_scan_ibr2_lifecycle_flags(string $raw, int $metaLen, int $totalTicks
     $flagsHighOff = IB_REPLAY_HEADER_BYTES + $metaLen + ($totalTicks * 6);
     $flagsLowOff = $flagsHighOff + $totalTicks;
     $skipTicks = 0;
+    $retryTicks = 0;
     $debugJumpTicks = 0;
     for ($i = 0; $i < $totalTicks; $i++) {
         $hi = ord($raw[$flagsHighOff + $i]);
         $lo = ord($raw[$flagsLowOff + $i]);
         if (($lo & IB_REPLAY_LIVE_SKIP_LOW_BIT) !== 0) $skipTicks++;
+        if (($hi & IB_REPLAY_LIVE_RETRY_HIGH_BIT) !== 0) $retryTicks++;
         if (($hi & IB_REPLAY_LIVE_DEBUG_JUMP_HIGH_BIT) !== 0) $debugJumpTicks++;
     }
     return [
         'skipped_ticks' => $skipTicks,
+        'retry_ticks' => $retryTicks,
         'debug_jump_ticks' => $debugJumpTicks,
     ];
 }
@@ -149,19 +185,23 @@ function ib_evaluate_replay_transition_audit(
     }
 
     if ($outcome === 'VICTORY') {
-        $fullSectors = $runMode === 'boss_direct' ? (3 - $sectorId) : (4 - $sectorId);
+        $fullSectors = $sectorId <= 3
+            ? ($runMode === 'boss_direct' ? (3 - $sectorId) : (4 - $sectorId))
+            : ($runMode === 'boss_direct' ? 0 : 1);
         $bossOnly = $runMode === 'boss_direct' ? 1 : 0;
         $minVictoryTicks = (($fullSectors * 52) + ($bossOnly * 8)) * IB_REPLAY_TICK_HZ;
         if ($totalTicks < $minVictoryTicks) $serverAnomalies++;
-        if ($masksHex !== '') {
+        if ($masksHex !== '' && $sectorId <= 3) {
             $parts = explode('-', $masksHex);
-            $s3Mask = hexdec($parts[2]);
-            // S3 must include BOSS_APPROACH(0x008)|BOSS_REVEAL(0x010)|BOSS_COMBAT_A(0x020)|BOSS_COMBAT_B(0x040)|BOSS_DEFEATED(0x080)|FINAL_VICTORY(0x200)
-            if (($s3Mask & 0x2f8) !== 0x2f8) $serverAnomalies++;
-            for ($lvl = $sectorId; $lvl < 3; $lvl++) {
-                $m = hexdec($parts[$lvl - 1]);
-                // Prior completed levels must include boss approach/reveal/combat/defeat + STAGE_EXIT_WARP(0x100)
-                if (($m & 0x1f8) !== 0x1f8) $serverAnomalies++;
+            if (count($parts) === 3) {
+                $s3Mask = hexdec($parts[2]);
+                // S3 must include BOSS_APPROACH(0x008)|BOSS_REVEAL(0x010)|BOSS_COMBAT_A(0x020)|BOSS_COMBAT_B(0x040)|BOSS_DEFEATED(0x080)|FINAL_VICTORY(0x200)
+                if (($s3Mask & 0x2f8) !== 0x2f8) $serverAnomalies++;
+                for ($lvl = $sectorId; $lvl < 3; $lvl++) {
+                    $m = hexdec($parts[$lvl - 1]);
+                    // Prior completed levels must include boss approach/reveal/combat/defeat + STAGE_EXIT_WARP(0x100)
+                    if (($m & 0x1f8) !== 0x1f8) $serverAnomalies++;
+                }
             }
         }
     }
@@ -173,8 +213,77 @@ function ib_evaluate_replay_transition_audit(
         'transition_valid' => $totalAnomalies === 0 ? 1 : 0,
         'transition_masks' => $masksHex,
         'skipped_ticks' => (int) $flagScan['skipped_ticks'],
+        'retry_ticks' => (int) ($flagScan['retry_ticks'] ?? 0),
         'debug_jump_ticks' => (int) $flagScan['debug_jump_ticks'],
         'transition_anomalies' => $totalAnomalies,
+    ];
+}
+
+/**
+ * Classifies a structurally valid IBR2 replay into one of 3 trust levels:
+ *  - Level 1 (`archive_ghost`): accepted for storage/ghost regardless of disqualifiers
+ *  - Level 2 (`ranked_eligible`): zero skip/retry/debug-jump, valid transitions, canonical season hashes
+ *  - Level 3 (`certified_top_n`): Level 2 AND server-confirmed headless re-simulation (`$certifiedTopN`)
+ */
+function ib_evaluate_replay_trust_level(
+    int $sectorId,
+    int $simVersion,
+    array $transAudit,
+    array $flagScan,
+    array $meta,
+    bool $certifiedTopN = false,
+    string $outcome = ''
+): array {
+    $active = ib_replay_canonical_seasons()['active'];
+    $rawTuning = strtolower(ib_clean_str($meta['tuningHash'] ?? '', 32));
+    $tuningHash = preg_match('/^[a-f0-9]{8,32}$/', $rawTuning) ? $rawTuning : '';
+    $rawLevel = strtolower(ib_clean_str($meta['levelHash'] ?? '', 32));
+    $levelHash = preg_match('/^[a-f0-9]{8,32}$/', $rawLevel) ? $rawLevel : '';
+    $rawSeason = ib_clean_str($meta['season'] ?? '', 32);
+    $season = preg_match('/^[a-zA-Z0-9_-]{2,32}$/', $rawSeason) ? $rawSeason : '';
+
+    $retryTicks = (int) ($flagScan['retry_ticks'] ?? 0);
+    $reasons = [];
+    if ($retryTicks > 0) $reasons[] = 'retry_sector_used';
+    if ((int) ($flagScan['skipped_ticks'] ?? 0) > 0) $reasons[] = 'skipped_transition';
+    if ((int) ($flagScan['debug_jump_ticks'] ?? 0) > 0) $reasons[] = 'debug_jump_used';
+    if ((int) ($transAudit['transition_valid'] ?? 0) !== 1) $reasons[] = 'transition_invalid';
+    if ($sectorId <= 3 && strtoupper($outcome) === 'VICTORY' && empty($transAudit['transition_masks'])) {
+        $reasons[] = 'missing_transition_masks';
+    }
+    if (!in_array((string) ($transAudit['run_mode'] ?? ''), ['campaign', 'sector'], true)) $reasons[] = 'non_ranked_run_mode';
+    if ($simVersion !== (int) $active['sim_version']) $reasons[] = 'sim_version_mismatch';
+    if ($tuningHash === '' || !hash_equals((string) $active['tuning_hash'], $tuningHash)) $reasons[] = 'tuning_hash_mismatch';
+    if ($season === '') $reasons[] = 'season_missing';
+    elseif (!hash_equals((string) $active['season'], $season)) $reasons[] = 'season_mismatch';
+
+    $canonicalLevelHash = $active['level_hashes'][$sectorId] ?? null;
+    if (is_string($canonicalLevelHash)) {
+        if ($levelHash === '' || !hash_equals($canonicalLevelHash, $levelHash)) $reasons[] = 'level_hash_mismatch';
+    } else {
+        $reasons[] = 'level_hash_unregistered';
+    }
+
+    if ($reasons === []) {
+        $trustLevel = $certifiedTopN ? IB_REPLAY_TRUST_CERTIFIED : IB_REPLAY_TRUST_RANKED;
+        $rankedEligible = 1;
+        $certified = $certifiedTopN ? 1 : 0;
+    } else {
+        $trustLevel = IB_REPLAY_TRUST_ARCHIVE;
+        $rankedEligible = 0;
+        $certified = 0;
+    }
+
+    return [
+        'retry_ticks' => $retryTicks,
+        'tuning_hash' => $tuningHash,
+        'level_hash' => $levelHash,
+        'season' => $season,
+        'trust_level' => $trustLevel,
+        'ranked_eligible' => $rankedEligible,
+        'certified' => $certified,
+        'certification_badge' => ib_replay_certification_badge($trustLevel, $certified),
+        'trust_reasons' => $reasons,
     ];
 }
 
@@ -210,7 +319,7 @@ function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int
         [(int) $hdr['version'] !== IB_REPLAY_VERSION, 'unsupported_version'],
         [($flags & ~IB_REPLAY_HEADER_FLAG_MASK) !== 0, 'invalid_header_flags'],
         [(int) $hdr['reserved'] !== 0, 'invalid_reserved'],
-        [$sectorId < 1 || $sectorId > 3, 'invalid_sector_id'],
+        [$sectorId < 1 || $sectorId > IB_REPLAY_MAX_SECTOR_ID, 'invalid_sector_id'],
         [$tickHz !== IB_REPLAY_TICK_HZ, 'invalid_tick_hz'],
         [$metaLen > IB_REPLAY_MAX_META_BYTES, 'meta_too_large'],
         [$totalTicks < 1 || $totalTicks > IB_REPLAY_MAX_TICKS, 'invalid_total_ticks'],
@@ -236,14 +345,16 @@ function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int
 
     $rawOutcome = strtoupper(ib_clean_str($meta['endFsm'] ?? 'UNKNOWN', 24));
     $outcome = preg_match('/^[A-Z0-9_]{1,24}$/', $rawOutcome) ? $rawOutcome : 'UNKNOWN';
+    $simVersion = ib_clamp_int($meta['simVersion'] ?? 1, 1, 9999, 1);
     $flagScan = ib_scan_ibr2_lifecycle_flags($raw, $metaLen, $totalTicks);
     $transAudit = ib_evaluate_replay_transition_audit($sectorId, $flags, $totalTicks, $outcome, $flagScan, $meta);
+    $trust = ib_evaluate_replay_trust_level($sectorId, $simVersion, $transAudit, $flagScan, $meta, false, $outcome);
     return ['ok' => true, 'parsed' => [
         'sha256' => hash('sha256', $uploadedBytes),
         'size_bytes' => $uploadLen,
         'raw_bytes' => $rawLen,
         'is_gzip' => $isGzip ? 1 : 0,
-        'sim_version' => ib_clamp_int($meta['simVersion'] ?? 1, 1, 9999, 1),
+        'sim_version' => $simVersion,
         'app_version' => ib_clean_str($meta['buildVersion'] ?? '', 32),
         'git_sha' => ib_clean_str($meta['commitShort'] ?? '', 16),
         'build_hash' => (int) $hdr['build_hash'] & 0xffffffff,
@@ -261,8 +372,17 @@ function ib_validate_ibr2_binary(string $uploadedBytes, int $maxUploadBytes, int
         'transition_valid' => $transAudit['transition_valid'],
         'transition_masks' => $transAudit['transition_masks'],
         'skipped_ticks' => $transAudit['skipped_ticks'],
+        'retry_ticks' => $trust['retry_ticks'],
         'debug_jump_ticks' => $transAudit['debug_jump_ticks'],
         'transition_anomalies' => $transAudit['transition_anomalies'],
+        'tuning_hash' => $trust['tuning_hash'],
+        'level_hash' => $trust['level_hash'],
+        'season' => $trust['season'],
+        'trust_level' => $trust['trust_level'],
+        'ranked_eligible' => $trust['ranked_eligible'],
+        'certified' => $trust['certified'],
+        'certification_badge' => $trust['certification_badge'],
+        'trust_reasons' => $trust['trust_reasons'],
     ]];
 }
 
