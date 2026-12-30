@@ -7,13 +7,11 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { SCORE_BARBETTE, SCORE_SHIELD_GEN, awardComboKill } from '../core/scoringSpec.js';
 import { COMBAT_HITBOX } from '../physics/geometry.js';
 import { HIT_ZONE_ROLE } from '../physics/enemyHitboxes.js';
 import { ENEMY_DEATH_MODE, applyEnemyPartHit, resolveEnemyDeathMode } from './enemyDamage.js';
 
-/** Score awards for destroying boss sub-assemblies. */
-const SCORE_SHIELD_GEN = 1200;
-const SCORE_BARBETTE = 600;
 /** Reticle hit-marker and entity hit-flash durations in seconds. */
 const COLLISION_RETICLE_HIT_FLASH_SEC = 0.11;
 const RETICLE_ARMOR_FLASH_SEC = 0.12;
@@ -79,8 +77,8 @@ export function createCollisionSystem(cfg) {
     gen.group.getWorldPosition(_vA);
     spawnFireball(_vA, 2.2, true);
     spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
-    state.score += SCORE_SHIELD_GEN;
-    outbox.emit(SIM_EVENT.SCORE_POP, SCORE_SHIELD_GEN, _vA.x, _vA.y, _vA.z);
+    const pts = awardComboKill(state, SCORE_SHIELD_GEN);
+    outbox.emit(SIM_EVENT.SCORE_POP, pts, _vA.x, _vA.y, _vA.z);
     if (state.runStats) state.runStats.gensDestroyed++;
     let rem = 0;
     for (let i = 0; i < b.shieldGens.length; i++) if (b.shieldGens[i].alive) rem++;
@@ -100,8 +98,8 @@ export function createCollisionSystem(cfg) {
     }
   }
   function killEnemySlot(pool, e, p, hit) {
-    state.score += e.scoreVal;
-    outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
+    const pts = awardComboKill(state, e.scoreVal);
+    outbox.emit(SIM_EVENT.SCORE_POP, pts, e.currPos.x, e.currPos.y, e.currPos.z);
     if (state.runStats) state.runStats.enemiesKilled++;
     const mode = resolveEnemyDeathMode(e, {
       cause: 'laser',
@@ -163,10 +161,10 @@ export function createCollisionSystem(cfg) {
     markBossPartHit(hitPos, 0.5, true);
     if (bar.hp > 0) return;
     bar.alive = bar.group.visible = false;
-    state.score += SCORE_BARBETTE;
+    const pts = awardComboKill(state, SCORE_BARBETTE);
     if (state.runStats) state.runStats.barbettesDestroyed++;
     bar.group.getWorldPosition(_vA);
-    outbox.emit(SIM_EVENT.SCORE_POP, SCORE_BARBETTE, _vA.x, _vA.y, _vA.z);
+    outbox.emit(SIM_EVENT.SCORE_POP, pts, _vA.x, _vA.y, _vA.z);
     spawnFireball(_vA, 1.6, false);
     spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
   }

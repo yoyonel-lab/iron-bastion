@@ -124,7 +124,11 @@ export function createEndScreenController({
             ['end-bd-base-val', b.baseText],
             ['end-bd-combo-lbl', b.comboLabel],
             ['end-bd-combo-val', b.comboText],
+            ['end-bd-deflect-lbl', b.deflectLabel],
+            ['end-bd-deflect-val', b.deflectText],
             ['end-bd-nohit-val', b.noHitText],
+            ['end-bd-bombs-lbl', b.bombsLabel],
+            ['end-bd-bombs-val', b.bombsText],
             ['end-bd-boss-val', b.bossText],
             ['end-bd-total-val', b.totalText],
           ]

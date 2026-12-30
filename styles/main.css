@@ -654,6 +654,11 @@ body.photo-mode #telemetry-badge,
 .score-combo {
   letter-spacing: 0.1em;
 }
+.hud-nohit-badge {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--green);
+}
 #score-val.digits {
   font: 400 40px/1.02 var(--fm);
   color: var(--ink);

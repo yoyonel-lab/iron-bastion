@@ -24,11 +24,11 @@ const DEFAULT_CAMERA_FOCAL_MM = 20;
 const INITIAL_SHIP_Y = 6.5;
 
 const STAT_0 =
-  'enemiesSpawned enemiesKilled ringsSpawned ringsCollected barbettesDestroyed gensDestroyed bossesDefeated bombsUsed deaths'.split(
+  'enemiesSpawned enemiesKilled ringsSpawned ringsCollected barbettesDestroyed gensDestroyed bossesDefeated bombsUsed deaths deflects bossDeflects comboBonusPts deflectBonusPts noHitBonusPts unusedBombBonusPts damageTaken'.split(
     ' '
   );
 const S_0 =
-  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY prevPlateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex photoRollDeg'.split(
+  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY prevPlateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score comboKills comboTimer sectorDamageTaken sectorStartScore mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex photoRollDeg'.split(
     ' '
   );
 const S_F =
@@ -55,6 +55,13 @@ const K_Q = 'prevAttitudeQuat currAttitudeQuat prevRollQuat currRollQuat camQuat
  * @property {number} bossesDefeated
  * @property {number} bombsUsed
  * @property {number} deaths
+ * @property {number} deflects
+ * @property {number} bossDeflects
+ * @property {number} comboBonusPts
+ * @property {number} deflectBonusPts
+ * @property {number} noHitBonusPts
+ * @property {number} unusedBombBonusPts
+ * @property {number} damageTaken
  * @property {number} minShield Minimum shield percentage observed during the run.
  */
 
@@ -95,6 +102,8 @@ export function createGameState() {
     boost: INITIAL_GAUGE_PCT,
     bombs: INITIAL_BOMBS,
     weaponTier: 1,
+    comboMult: 1,
+    bestCombo: 1,
     gamepadFamily: 'xbox',
     gamepadGeneric: false,
     rollDuration: DEFAULT_ROLL_DURATION_SEC,

@@ -367,6 +367,19 @@ test('replaySeek: checkpoint store selection, base64 I/O, and chunked cancellati
   assert.equal(silent, false);
 });
 
+const pickCheckpointedStats = (s) => ({
+  enemiesSpawned: s.enemiesSpawned,
+  enemiesKilled: s.enemiesKilled,
+  ringsSpawned: s.ringsSpawned,
+  ringsCollected: s.ringsCollected,
+  barbettesDestroyed: s.barbettesDestroyed,
+  gensDestroyed: s.gensDestroyed,
+  bossesDefeated: s.bossesDefeated,
+  bombsUsed: s.bombsUsed,
+  deaths: s.deaths,
+  minShield: s.minShield,
+});
+
 test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sector jumps (replayController + replayRecorder IBR2)', async () => {
   // 1. Reference continuous linear playback (0 -> 15288) with logical BGM tracking
   const refGame = createHeadlessGame({ seed: CAMPAIGN_DATA.seed });
@@ -393,7 +406,7 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
     simTime: refGame.state.simTime,
     shipPos: refGame.kin.shipPos.toArray(),
     rng: getRngStates(refGame.state),
-    runStats: { ...refGame.state.runStats },
+    runStats: pickCheckpointedStats(refGame.state.runStats),
     bgm: refAudio.audio.getBgmLogicalSnapshot(),
   };
   assert.equal(refSnapshot.score, CAMPAIGN_DATA.expected.score);
@@ -485,7 +498,7 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
       simTime: g2.state.simTime,
       shipPos: g2.kin.shipPos.toArray(),
       rng: getRngStates(g2.state),
-      runStats: { ...g2.state.runStats },
+      runStats: pickCheckpointedStats(g2.state.runStats),
       bgm: a2.audio.getBgmLogicalSnapshot(),
     },
     refSnapshot
@@ -540,7 +553,7 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
     simTime: g3.state.simTime,
     shipPos: g3.kin.shipPos.toArray(),
     rng: getRngStates(g3.state),
-    runStats: { ...g3.state.runStats },
+    runStats: pickCheckpointedStats(g3.state.runStats),
     bgm: a3.audio.getBgmLogicalSnapshot(),
   };
   const ibr2Raw = rec.exportBinary();
@@ -549,6 +562,13 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
   // Reload from binary into fresh replayRecorder -> checkpoints immediately hydrated at tick 0!
   rec.startReplay(ibr2Raw);
   assert.equal(rec.getSectorCheckpoints().length, 2);
+  g3.state.bestCombo = 4;
+  g3.state.runStats.deflects = 3;
+  g3.state.runStats.damageTaken = 45;
+  g3.state.runStats.comboBonusPts = 900;
+  g3.state.runStats.deflectBonusPts = 450;
+  g3.state.runStats.noHitBonusPts = 2000;
+  g3.state.runStats.unusedBombBonusPts = 1000;
   const recS3 = await rec.seekToSector(3, {
     budgetMs: 1000,
     maxTicksPerChunk: 2000,
@@ -557,6 +577,18 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
   assert.equal(recS3.ok, true);
   assert.equal(recS3.usedCheckpointLevel, 3);
   assert.equal(recS3.ticksSimulated, 0);
+  assert.equal(g3.state.bestCombo, 1, 'Checkpoint restore must reset bestCombo deterministically (no stale leak)');
+  assert.equal(g3.state.checkpointPartialStats, true, 'Checkpoint restore must flag partial cumulative stats');
+  for (const key of [
+    'deflects',
+    'damageTaken',
+    'comboBonusPts',
+    'deflectBonusPts',
+    'noHitBonusPts',
+    'unusedBombBonusPts',
+  ]) {
+    assert.equal(g3.state.runStats[key], 0, `Checkpoint restore must reset non-checkpointed runStats.${key}`);
+  }
 
   const recEnd = await rec.seekToTick(CAMPAIGN_DATA.totalTicks, {
     budgetMs: 1000,
@@ -573,7 +605,7 @@ test('campaign 15288 ticks: bit-for-bit parity after forward/backward seek & sec
       simTime: g3.state.simTime,
       shipPos: g3.kin.shipPos.toArray(),
       rng: getRngStates(g3.state),
-      runStats: { ...g3.state.runStats },
+      runStats: pickCheckpointedStats(g3.state.runStats),
       bgm: a3.audio.getBgmLogicalSnapshot(),
     },
     recordedFinal

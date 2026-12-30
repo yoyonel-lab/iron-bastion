@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
 import { GAME_STATE, createGameFsm, getStateCaps } from '../core/gameFsm.js';
 import { hasAnchoredApproach } from '../core/bossApproach.js';
+import { stepComboTimer } from '../core/scoringSpec.js';
 import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
 import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
 import { createTransitionDirector } from './transitionDirector.js';
@@ -293,6 +294,7 @@ export function createSimulation(cfg) {
     cameraRig.stepEndedCamera(dt);
   }
   function stepPlayerTimers(simDt, caps) {
+    stepComboTimer(state, simDt);
     if (!caps.freezePhaseInvuln) state.phaseInvulnTimer = dec(state.phaseInvulnTimer, simDt);
     state.invulnTimer = dec(state.invulnTimer, simDt);
     state.terrainInvulnTimer = dec(state.terrainInvulnTimer, simDt);

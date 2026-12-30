@@ -79,6 +79,7 @@
     <link rel="modulepreload" href="./src/core/replay.js" />
     <link rel="modulepreload" href="./src/core/replayFormat.js" />
     <link rel="modulepreload" href="./src/core/rng.js" />
+    <link rel="modulepreload" href="./src/core/scoringSpec.js" />
     <link rel="modulepreload" href="./src/core/sectorCheckpoint.js" />
     <link rel="modulepreload" href="./src/core/sessionFsm.js" />
     <link rel="modulepreload" href="./src/core/settings.js" />
@@ -549,6 +550,7 @@
         <div class="score-box score cut strong">
           <div class="score-head">
             <span class="lbl">SCORE</span>
+            <span id="hud-nohit-badge" class="mono hud-nohit-badge is-hidden">NO-HIT</span>
             <span id="score-combo" class="mono score-combo is-hidden">&times;2 COMBO</span>
           </div>
           <div id="score-val" class="digits mono">000000</div>
@@ -1317,8 +1319,16 @@
                 <span id="end-bd-combo-val" class="mono">+0</span>
               </div>
               <div class="ln">
+                <span id="end-bd-deflect-lbl">Deflect bonus (0)</span>
+                <span id="end-bd-deflect-val" class="mono">+0</span>
+              </div>
+              <div class="ln">
                 <span>No-hit bonus</span>
                 <span id="end-bd-nohit-val" class="mono">+0</span>
+              </div>
+              <div class="ln">
+                <span id="end-bd-bombs-lbl">Unused bombs (0)</span>
+                <span id="end-bd-bombs-val" class="mono">+0</span>
               </div>
               <div class="ln">
                 <span>Boss / sectors</span>

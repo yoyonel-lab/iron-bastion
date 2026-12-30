@@ -279,7 +279,17 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   const behindEnemy = { alive: true, mesh: { visible: true, position: new THREE.Vector3(-40, 5, 4) } };
   const onscreenEnemy = { alive: true, mesh: { visible: true, position: new THREE.Vector3(0, 5, -30) } };
   const arenas = { allEnemySlots: [offscreenEnemy, behindEnemy, onscreenEnemy] };
-  const state = { simTime: 0.1, score: 0, shield: 100 };
+  const state = {
+    simTime: 0.1,
+    score: 0,
+    shield: 100,
+    started: true,
+    ended: false,
+    attractMode: false,
+    comboMult: 1,
+    bestCombo: 1,
+    sectorDamageTaken: 0,
+  };
 
   overlays.update({
     state,
@@ -294,22 +304,24 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-faded'), false);
   assert.equal(hintsEl.classList.contains('is-faded'), false);
   assert.equal(offLayer.children[0].classList.contains('active'), true);
+  assert.equal(document.getElementById('hud-nohit-badge').classList.contains('is-hidden'), false);
 
-  // Score gains trigger floating popups + combo multiplier up to hot (>=4)
-  for (let i = 1; i <= 4; i++) {
-    state.simTime += 0.2;
-    state.score += 100;
-    overlays.update({
-      state,
-      arenas,
-      activeBoss: null,
-      camera,
-      sectorTagKey: '1:CORRIDOR:0',
-      isBossUi: false,
-      isBossCombat: false,
-      isCoreExposed: false,
-    });
-  }
+  // Simulation-authoritative combo multiplier + purely visual score popups
+  state.simTime += 0.2;
+  state.score += 100;
+  state.comboMult = 4;
+  state.bestCombo = 4;
+  overlays.enqueueScorePop(100, 0, 5, -30);
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
   assert.equal(popLayer.children[0].textContent, '+100');
   assert.equal(popLayer.children[0].classList.contains('is-pop'), true);
   assert.equal(popLayer.children[0].classList.contains('is-active'), true);
@@ -392,7 +404,8 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   });
   assert.equal(offLayer.children[0].classList.contains('active'), true);
 
-  // Step 6.5s -> sector chip fades out, combo decays to 0, hints stay visible until 20s
+  // Step 6.5s -> sector chip fades out, hints stay visible until 20s; combo hides when sim resets comboMult=1
+  state.comboMult = 1;
   for (let i = 0; i < 35; i++) {
     state.simTime += 0.2;
     overlays.update({
@@ -427,8 +440,9 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   }
   assert.equal(hintsEl.classList.contains('is-faded'), true);
 
-  // Taking damage resets quiet flight timer & critical shield keeps hints visible
+  // Taking damage resets quiet flight timer, hides NO-HIT badge, and keeps hints visible
   state.shield = 20;
+  state.sectorDamageTaken = 80;
   state.simTime += 0.2;
   overlays.update({
     state,
@@ -442,6 +456,7 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   });
   assert.equal(hintsEl.classList.contains('is-faded'), false);
   assert.equal(hintsEl.classList.contains('is-crit'), true);
+  assert.equal(document.getElementById('hud-nohit-badge').classList.contains('is-hidden'), true);
 
   // Run reset clears trackers cleanly
   state.simTime = 0.05;
@@ -793,9 +808,10 @@ test('domFast updates single Text nodes in-place and eliminates redundant steady
   const hist = new Float64Array(120);
   hist[0] = 16.6;
   const stats = { frameHistoryMs: hist, frameCount: 1, lastSimCpuMs: 0.2, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.5 };
-  // Build x2 combo, then run 30 steady-state boss frames
+  // Build x2 combo from simulation state, then run 30 steady-state boss frames
   hud.updateHud(1000, stats);
   state.score = 200;
+  state.comboMult = 2;
   state.simTime = 10.1;
   hud.updateHud(1016, stats);
   state.score = 300;

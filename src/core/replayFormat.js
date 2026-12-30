@@ -7,7 +7,7 @@ export const IBR2_MAGIC = 0x32524249;
 export const IBR2_VERSION = 2;
 
 /** Simulation determinism compatibility version bumped whenever 60 Hz physics/AI changes break replay parity. */
-export const SIM_COMPAT_VERSION = 1;
+export const SIM_COMPAT_VERSION = 2;
 
 /** Canonical simulation and replay tick rate in Hz (`60`). */
 export const IBR2_TICK_HZ = 60;

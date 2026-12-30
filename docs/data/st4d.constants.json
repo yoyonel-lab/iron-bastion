@@ -2808,7 +2808,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 26,
+        "line": 27,
         "expr": "const ENEMY_SCREEN_MIN_Z = -155; const ENEMY_SCREEN_MAX_Z = -2;"
       },
       "zMin": -155,
@@ -2818,7 +2818,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 28,
+        "line": 29,
         "expr": "const ENEMY_SCREEN_HALF_X = 30;"
       },
       "value": 30
@@ -2837,7 +2837,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 30,
+        "line": 31,
         "expr": "const ENEMY_RAM_DAMAGE = 18;"
       },
       "value": 18
@@ -2862,7 +2862,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatPlayerDamage.js",
-        "line": 14,
+        "line": 15,
         "expr": "const COMBAT_INVULN_SEC = 0.65;"
       },
       "value": 0.65
@@ -2879,7 +2879,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 22,
+        "line": 23,
         "expr": "const NOVA_BOMB_ENEMY_DAMAGE = 120;"
       },
       "value": 120
@@ -2888,7 +2888,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 23,
+        "line": 24,
         "expr": "const NOVA_BOMB_BOSS_DAMAGE = 55;"
       },
       "value": 55
@@ -2897,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 271,
+        "line": 272,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42

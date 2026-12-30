@@ -18,7 +18,7 @@ import { collectStaticBootModules, extractExistingPreloads } from './sync_module
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const BOOT_BUDGETS = Object.freeze({
-  mainChunkMaxKB: 930,
+  mainChunkMaxKB: 936,
   vendorThreeMaxKB: 640,
   soundEngineMaxKB: 115,
   bgmSoundBankBrotliMaxKB: 250,

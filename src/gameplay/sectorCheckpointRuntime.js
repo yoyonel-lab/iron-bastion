@@ -42,6 +42,8 @@ const STAT_KEYS =
   'enemiesSpawned enemiesKilled ringsSpawned ringsCollected barbettesDestroyed gensDestroyed bossesDefeated bombsUsed deaths minShield'.split(
     ' '
   );
+const EXTRA_STAT_KEYS =
+  'deflects bossDeflects comboBonusPts deflectBonusPts noHitBonusPts unusedBombBonusPts damageTaken'.split(' ');
 
 /**
  * Metadata returned after restoring a binary sector checkpoint.
@@ -97,6 +99,10 @@ function applyStateScalars(state, snap) {
   state.warpLinesBoost = snap.fsmState === GAME_STATE.STAGE_WARP ? 1 : 0;
   state.lockedTarget = null;
   state.rollDuration = snap.rollDuration || DEFAULT_ROLL_DURATION_SEC;
+  state.comboKills = state.comboTimer = state.sectorDamageTaken = 0;
+  state.comboMult = state.bestCombo = 1;
+  state.checkpointPartialStats = true;
+  state.sectorStartScore = snap.score;
   state.checkpoint = { level: snap.level, score: snap.score, weaponTier: snap.weaponTier, bombs: snap.bombs };
 }
 
@@ -197,6 +203,7 @@ export function createSectorCheckpointRuntime(cfg) {
       outbox.clear();
     }
     for (const k of STAT_KEYS) state.runStats[k] = snap.runStats[k];
+    for (const k of EXTRA_STAT_KEYS) state.runStats[k] = 0;
     combat.setDamageVfxTimer(snap.damageVfxTimer || 0);
     restoreRngStates(state, snap.rngState, snap.vfxRngState);
     savePrevState();
