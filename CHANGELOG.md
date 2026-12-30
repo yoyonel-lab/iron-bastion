@@ -2,6 +2,13 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.58.0] - 2026-12-30
+
+### Features
+
+- **progression,ghost**: Lot A3 (#312) — local records, cosmetic unlocks & lazy 3D ghost (?replay=<id>) (#327) (`cdf4e82`)
+- **ibr2,api**: Lot A2 (#312) — key-freeze SSOT, season hashes, RETRY_SECTOR 0x02 & PHP 3-level trust (#326) (`525259d`)
+- **scoring**: Lot A1 (#312) — deterministic combo/deflect/no-hit SSOT & IBR2 SIM v2 (#325) (`852789d`)
 ## [0.57.0] - 2026-12-30
 
 ### Features
