@@ -683,6 +683,10 @@ test('replayWiring: attract data, checkpoint, modal, telemetry/cloud, bootstrap 
   barCfg.onExit();
   barCfg.onPhoto?.();
   barCfg.onOpenAllSettings?.();
+  barCfg.onToggleAnalysis?.();
+  barCfg.isAnalysisOpen?.();
+  barCfg.onToggleProfiler?.();
+  barCfg.isProfilerOpen?.();
   bar.dispose?.();
   let mountedCtrl = null;
   const origMount = lb.mountReplayBar;

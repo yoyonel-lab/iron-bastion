@@ -23,6 +23,7 @@ import {
   resolveRawSteerInput,
 } from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } from './replaySeek.js';
+import { createLiveEventTracker } from '../core/replayMarkers.js';
 import { getLevel } from '../gameplay/levelLoader.js';
 import {
   INITIAL_CAPACITY,
@@ -66,6 +67,7 @@ export function createReplayRecorder(cfg) {
 
   const store = createSoaStore(cfg.initialCapacity ?? INITIAL_CAPACITY);
   const checkpoints = createCheckpointStore();
+  const liveEvents = createLiveEventTracker();
   const seekCfg = { state, sim, scene, sessionFsm, onBeforeSeek: cfg.onBeforeSeek || null, setSilentSeek };
   const seeker = createChunkedSeeker(
     Object.assign(seekCfg, { onAudioResync: cfg.onAudioResync || null, onCutSeeked, getLoopRef })
@@ -236,6 +238,7 @@ export function createReplayRecorder(cfg) {
     r.tick = 0;
     r.replayPrevLock = false;
     r.lastTrackedLevel = r.startLevel;
+    liveEvents.reset();
     applyRuntimeFlags();
     installDeterministicRng(state, r.seed);
     rawStartMission({ startLevel: r.startLevel, jumpToBoss: r.jumpToBoss });
@@ -249,6 +252,7 @@ export function createReplayRecorder(cfg) {
     r.tick = res.tick;
     r.replayPrevLock = res.replayPrevLock;
     r.lastTrackedLevel = res.level;
+    liveEvents.truncateAfter(res.tick);
     applyRuntimeFlags();
     state.autoFire = false;
     if (res.bgm && cfg.restoreBgmLogicalSnapshot) cfg.restoreBgmLogicalSnapshot(res.bgm, state.simTime);
@@ -265,6 +269,7 @@ export function createReplayRecorder(cfg) {
     sim.savePrevState?.();
     sim.stepPhysics(FIXED_DT);
     drainSilentSeekTick();
+    liveEvents.observe(r.tick, state);
     maybeCaptureSectorBoundary(++r.tick);
     return r.tick < r.replayData.totalTicks;
   }
@@ -295,6 +300,7 @@ export function createReplayRecorder(cfg) {
   function onAfterPhysicsTick() {
     if (seeker.isSeeking() || (r.mode !== 'record' && r.mode !== 'replay')) return;
     const t = r.tick;
+    liveEvents.observe(t, state);
     r.afterTickCb?.(t, r.mode);
     r.tick++;
     if (r.pauseAtTicks?.has(t)) ((r.pendingPauseTick = t), (state.debugClockPaused = true));
@@ -313,6 +319,7 @@ export function createReplayRecorder(cfg) {
   function resetCommon(nextMode, clearStore) {
     seeker.cancel();
     checkpoints.clear();
+    liveEvents.reset();
     if (clearStore) store.reset();
     perf.ticksMeasured = perf.totalCaptureMs = perf.maxCaptureMs = 0;
     tickInputQueue.clear();
@@ -452,6 +459,7 @@ export function createReplayRecorder(cfg) {
     isReplayMode,
     hasLiveRecording,
     maybeCaptureSectorBoundary,
+    getLiveEvents: () => liveEvents.getEvents(),
   });
 
   async function replayLastRun({ storage = globalThis.localStorage, ...opts } = {}) {
@@ -529,6 +537,9 @@ export function createReplayRecorder(cfg) {
     replayLastRun,
     replayCurrentOrLastRun,
     getRecordedTicks: () => (r.mode === 'record' ? store.getLength() : 0),
+    getReplayData: () => r.replayData,
+    getLiveEvents: () => liveEvents.getEvents(),
+    getLiveEventsVersion: () => liveEvents.getVersion(),
     getStatus,
     getSectorCheckpoints: () => checkpoints.list(),
     isSeeking: () => seeker.isSeeking(),
@@ -542,6 +553,7 @@ export function createReplayRecorder(cfg) {
     stop: () => {
       seeker.cancel();
       checkpoints.clear();
+      liveEvents.reset();
       Object.assign(r, {
         mode: 'idle',
         driver: null,

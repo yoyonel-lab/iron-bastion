@@ -461,6 +461,7 @@ export function createReplayController(cfg) {
     stopReplay,
     onBeforePhysicsStep,
     getStatus,
+    getReplayData: () => c.replayData,
     isActive: () => c.active,
     isAttractMode: () => c.attract,
   };

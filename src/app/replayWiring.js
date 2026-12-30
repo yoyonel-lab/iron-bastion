@@ -371,6 +371,10 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
           if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
           if (!commandBus.dispatch(CMD.PAUSE_TOGGLE, true)) commandBus.dispatch(CMD.SETTINGS_TOGGLE, true);
         },
+        onToggleAnalysis: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ANALYSIS),
+        isAnalysisOpen: () => Boolean(refs.uiShell?.isAnalysisOpen?.()),
+        onToggleProfiler: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_PROFILER),
+        isProfilerOpen: () => Boolean(refs.uiShell?.isProfilerOpen?.()),
       })
     );
     refs.uiShell?.attachReplayBar?.(refs.replayBar);

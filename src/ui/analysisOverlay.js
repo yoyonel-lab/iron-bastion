@@ -275,10 +275,15 @@ function drawFrameMeter(ctx, buf, x, y, w) {
   });
 }
 
-function drawBottomDock(ctx, buf, viewW, viewH) {
+function drawBottomDock(ctx, buf, viewW, viewH, doc) {
   const dockW = Math.min(580, viewW - 210);
   if (dockW < 280) return;
-  const [dockH, x, y] = [104, Math.round((viewW - dockW) * 0.5), viewH - 118];
+  const deckVisible =
+    Boolean(doc?.body?.classList?.contains?.('replay-deck-open')) &&
+    !doc?.getElementById?.('replay-playback-bar')?.classList?.contains?.('is-auto-hidden');
+  const dockH = 104;
+  const x = Math.round((viewW - dockW) * 0.5);
+  const y = deckVisible ? Math.max(12, viewH - dockH - 104) : viewH - 118;
   roundBox(ctx, x, y, dockW, dockH, 10, 'rgba(7, 13, 24, 0.8)', 'rgba(87, 230, 255, 0.32)');
   drawVirtualController(ctx, buf.getLastInput(), x + 42, y + 36);
   drawFrameMeter(ctx, buf, x + 12, y + 68, dockW - 24);
@@ -479,7 +484,7 @@ export function createAnalysisOverlay({
     ctx.clearRect(0, 0, canvasW, canvasH);
     const histTop = Math.min(Math.max(150, cachedHistTop), Math.max(150, canvasH - 180));
     drawInputHistory(ctx, buf, 14, histTop, canvasH - histTop - 16);
-    drawBottomDock(ctx, buf, canvasW, canvasH);
+    drawBottomDock(ctx, buf, canvasW, canvasH, doc);
     ctx.restore();
   }
 

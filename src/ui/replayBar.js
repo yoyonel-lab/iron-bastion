@@ -31,7 +31,13 @@ const DEFAULT_NOTICE_MS = 3200;
 const RENDER_THROTTLE_MS = 100;
 const DEFAULT_REPLAY_OPACITY = 0.25;
 const REPLAY_TICK_HZ = 60;
-const REPLAY_NO_REPEAT_KEYS = new Set(['Space', 'KeyH']);
+const REPLAY_NO_REPEAT_KEYS = new Set(['Space', 'KeyH', 'KeyI', 'KeyO', 'KeyL']);
+
+/** 3-state replay Cinema HUD modes: `0` Normal, `1` Clean Cinema, `2` Pure Cinema. */
+export const CINEMA_MODE = Object.freeze({ NORMAL: 0, CLEAN: 1, PURE: 2 });
+/** Idle delay before auto-hiding the replay deck during active playback (`3000 ms`). */
+export const AUTO_HIDE_IDLE_MS = 3000;
+const CINEMA_MODE_NOTICES = Object.freeze(['HUD: NORMAL', 'CLEAN CINEMA', 'PURE CINEMA']);
 
 function isReplayKeyBlockedByTarget(e, code) {
   const tag = e.target?.tagName?.toUpperCase?.() || '';
@@ -49,6 +55,11 @@ function isReplayKeyBlockedByTarget(e, code) {
  * @param {(() => void)|null} [opts.onExit=null] Exit replay callback.
  * @param {(() => void)|null} [opts.onPhoto=null] Photo Orbit Mode toggle callback.
  * @param {(() => void)|null} [opts.onOpenAllSettings=null] Opens full Pause/Settings modal.
+ * @param {(() => any)|null} [opts.onToggleAnalysis=null] Toggles F5 Input Display overlay.
+ * @param {() => boolean} [opts.isAnalysisOpen] F5 Input Display open state getter.
+ * @param {(() => any)|null} [opts.onToggleProfiler=null] Toggles F2 Performance Profiler.
+ * @param {() => boolean} [opts.isProfilerOpen] F2 Performance Profiler open state getter.
+ * @param {number} [opts.autoHideMs=AUTO_HIDE_IDLE_MS] Idle delay before hiding deck during playback (ms).
  * @param {(() => string)|null} [opts.getQualityPreset=null] Optional active graphics preset getter.
  * @param {((preset: string) => void)|null} [opts.onPresetChange=null] Optional graphics preset setter.
  * @param {any} [opts.controller=null] Replay playback controller.
@@ -64,13 +75,26 @@ export function createReplayBar({
   onExit = null,
   onPhoto = null,
   onOpenAllSettings = null,
+  onToggleAnalysis = null,
+  isAnalysisOpen = () => false,
+  onToggleProfiler = null,
+  isProfilerOpen = () => false,
+  autoHideMs = AUTO_HIDE_IDLE_MS,
   getQualityPreset = null,
   onPresetChange = null,
   controller = null,
   doc = globalThis.document,
 }) {
   let disposed = false,
-    cleanHud = false,
+    /** @type {number} */
+    cinemaMode = CINEMA_MODE.NORMAL,
+    deckHidden = false,
+    pointerInBar = false,
+    lastActivityMs = performance.now(),
+    lastPointerX = Number.NaN,
+    lastPointerY = Number.NaN,
+    /** @type {any} */
+    autoHideTimer = null,
     lastRenderMs = -1,
     isScrubbing = false,
     scrubPreviewTick = 0,
@@ -169,8 +193,9 @@ export function createReplayBar({
     syncControls();
   };
 
-  const triggerRestart = () => restartFromStart({ resetSpeed: true });
+  const triggerRestart = () => (wakeDeck(), restartFromStart({ resetSpeed: true }));
   const handleTogglePlayPause = () => {
+    wakeDeck();
     if (isReplayEnded()) restartFromStart({ resetSpeed: false });
     else setPaused(!state.userPaused);
     return true;
@@ -178,6 +203,7 @@ export function createReplayBar({
   const jumpSectorDelta = (delta) => {
     const tl = controller?.getTimelineState?.();
     if (!tl) return false;
+    wakeDeck();
     unlockAudio();
     const startLvl = tl.startLevel || 1;
     const curLvl = tl.level || startLvl;
@@ -210,6 +236,7 @@ export function createReplayBar({
     const tl = controller?.getTimelineState?.();
     const total = Math.max(0, tl?.totalTicks || 0);
     if (total <= 0) return false;
+    wakeDeck();
     const clamped = Math.max(0, Math.min(total, Math.round(target)));
     const seq = ++scrubSeq;
     isScrubbing = true;
@@ -269,15 +296,120 @@ export function createReplayBar({
     for (let i = 1; i < REPLAY_SPEED_PRESETS.length; i++)
       if (Math.abs(REPLAY_SPEED_PRESETS[i] - cur) < Math.abs(REPLAY_SPEED_PRESETS[idx] - cur)) idx = i;
     const nextIdx = Math.max(0, Math.min(REPLAY_SPEED_PRESETS.length - 1, idx + (dir > 0 ? 1 : -1)));
+    wakeDeck();
     const next = setSpeed(REPLAY_SPEED_PRESETS[nextIdx]);
     showNotice(`SPEED ${formatReplaySpeedBadge(next)}`, 1400);
     return next;
   };
+  const canAutoHideNow = (tl = controller?.getTimelineState?.()) => {
+    const ended = Boolean(tl?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED);
+    const paused = Boolean(ended || state.userPaused || state.debugClockPaused) && !tl?.seeking;
+    const curSess = state.session?.current;
+    return !(
+      disposed ||
+      paused ||
+      ended ||
+      tl?.seeking ||
+      isScrubbing ||
+      pointerInBar ||
+      settingsMenu?.isOpen?.() ||
+      curSess === SESSION_STATE.REPLAY_PAUSED ||
+      curSess === SESSION_STATE.LIVE_PAUSED ||
+      curSess === SESSION_STATE.PHOTO_INSPECT
+    );
+  };
+  const applyDeckHidden = (hidden) => {
+    deckHidden = Boolean(hidden);
+    bar.classList?.toggle?.('is-auto-hidden', deckHidden);
+  };
+  const clearAutoHideTimer = () => {
+    if (autoHideTimer !== null) {
+      clearTimeout(autoHideTimer);
+      autoHideTimer = null;
+    }
+  };
+  const scheduleAutoHide = (nowMs = performance.now(), forceReschedule = false) => {
+    if (disposed || !(autoHideMs > 0) || deckHidden || !canAutoHideNow()) {
+      clearAutoHideTimer();
+      return;
+    }
+    if (!forceReschedule && autoHideTimer !== null) return;
+    clearAutoHideTimer();
+    const remaining = Math.max(0, autoHideMs - (nowMs - lastActivityMs));
+    autoHideTimer = setTimeout(() => {
+      autoHideTimer = null;
+      evaluateAutoHide(performance.now());
+    }, remaining);
+  };
+  const evaluateAutoHide = (nowMs = performance.now()) => {
+    if (disposed) return;
+    if (!canAutoHideNow()) {
+      clearAutoHideTimer();
+      if (deckHidden && cinemaMode !== CINEMA_MODE.PURE) applyDeckHidden(false);
+      return;
+    }
+    if (autoHideMs > 0 && nowMs - lastActivityMs >= autoHideMs) {
+      clearAutoHideTimer();
+      applyDeckHidden(true);
+    } else if (!deckHidden) {
+      scheduleAutoHide(nowMs, false);
+    }
+  };
+  const wakeDeck = (nowMs = performance.now()) => {
+    lastActivityMs = nowMs;
+    if (deckHidden) applyDeckHidden(false);
+    scheduleAutoHide(nowMs, true);
+  };
+
+  const setCinemaMode = (mode) => {
+    const next = Math.max(CINEMA_MODE.NORMAL, Math.min(CINEMA_MODE.PURE, Math.round(Number(mode) || 0)));
+    cinemaMode = next;
+    doc.body?.classList?.toggle?.('replay-clean-hud', cinemaMode > CINEMA_MODE.NORMAL);
+    doc.body?.classList?.toggle?.('replay-pure-cinema', cinemaMode === CINEMA_MODE.PURE);
+    if (cinemaMode === CINEMA_MODE.PURE) {
+      clearAutoHideTimer();
+      applyDeckHidden(true);
+    } else {
+      wakeDeck();
+    }
+    showNotice(CINEMA_MODE_NOTICES[cinemaMode], 1400);
+    return cinemaMode;
+  };
+  const cycleCinemaMode = () => setCinemaMode((cinemaMode + 1) % 3);
   const toggleCleanHud = (force) => {
-    cleanHud = typeof force === 'boolean' ? force : !cleanHud;
-    doc.body?.classList?.toggle?.('replay-clean-hud', cleanHud);
+    if (typeof force === 'boolean') setCinemaMode(force ? CINEMA_MODE.CLEAN : CINEMA_MODE.NORMAL);
+    else if (typeof force === 'number') setCinemaMode(force);
+    else cycleCinemaMode();
+    return cinemaMode > CINEMA_MODE.NORMAL;
+  };
+  const handleSetLoopA = () => {
+    if (!controller?.setLoopA) return false;
+    const res = controller.setLoopA();
+    if (res?.ok) showNotice(`LOOP A · ${formatReplayTime(res.loopA)}`, 1400);
     syncControls();
-    return cleanHud;
+    return Boolean(res?.ok);
+  };
+  const handleSetLoopB = () => {
+    if (!controller?.setLoopB) return false;
+    const res = controller.setLoopB();
+    if (res?.ok) showNotice(`LOOP A↔B · ${formatReplayTime(res.loopA)}–${formatReplayTime(res.loopB)}`, 1600);
+    else showNotice('LOOP SPAN TOO SHORT', 1400);
+    syncControls();
+    return Boolean(res?.ok);
+  };
+  const handleClearLoopAB = () => {
+    controller?.clearLoopAB?.();
+    showNotice('LOOP A↔B CLEARED', 1400);
+    syncControls();
+    return true;
+  };
+  const handleToggleLoopEnd = () => {
+    if (!controller?.setLoopEnd) return false;
+    const cur = Boolean(controller.getLoopState?.()?.loopEnd);
+    const next = controller.setLoopEnd(!cur);
+    showNotice(`LOOP END: ${next ? 'ON' : 'OFF'}`, 1400);
+    syncControls();
+    return next;
   };
   const openPhoto = () => {
     if (disposed || !onPhoto) return false;
@@ -313,6 +445,7 @@ export function createReplayBar({
   };
   const navigateGamepad = (dx, dy) => {
     if (disposed) return false;
+    wakeDeck();
     if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.navigateGamepad?.(dx, dy));
     const btns = getVisibleDeckButtons();
     const scrubber = isVisibleCtrl(timelineUi?.scrubber) ? timelineUi.scrubber : null;
@@ -322,6 +455,7 @@ export function createReplayBar({
   };
   const activateGamepad = () => {
     if (disposed) return false;
+    wakeDeck();
     if (settingsMenu?.isOpen?.()) return Boolean(settingsMenu.activateGamepad?.());
     const btns = getVisibleDeckButtons();
     const active = /** @type {HTMLElement|null} */ (doc?.activeElement || null);
@@ -342,6 +476,7 @@ export function createReplayBar({
   };
   const toggleSettingsGamepad = (view = 'main') => {
     if (disposed) return false;
+    wakeDeck();
     if (settingsMenu?.isOpen?.()) {
       settingsMenu.close();
       if (lastDeckBtn && isVisibleCtrl(lastDeckBtn)) lastDeckBtn.focus?.();
@@ -374,11 +509,17 @@ export function createReplayBar({
         onScrubStateChange: (active, previewTick) => {
           isScrubbing = active;
           scrubPreviewTick = previewTick;
+          wakeDeck();
           syncControls();
         },
         onSync: () => syncControls(),
       })
     : null;
+  const handleMarkerSeek = (marker) => {
+    if (!marker) return;
+    wakeDeck();
+    seekToTickWithNotice(marker.t, () => `JUMP · ${formatReplayTime(marker.t)}`, 1400);
+  };
   const controlsRow = mk(
     doc,
     'div',
@@ -425,19 +566,54 @@ export function createReplayBar({
     getQualityPreset: resolveQualityPreset,
     onPresetChange: applyQualityPreset,
     onOpenAllSettings: () => onOpenAllSettings?.(),
+    getLoopState: controller?.getLoopState ? () => controller.getLoopState() : null,
+    onLoopA: handleSetLoopA,
+    onLoopB: handleSetLoopB,
+    onLoopClear: handleClearLoopAB,
+    onLoopEndToggle: handleToggleLoopEnd,
+    onToggleAnalysis: () => (wakeDeck(), onToggleAnalysis?.()),
+    isAnalysisOpen,
+    onToggleProfiler: () => (wakeDeck(), onToggleProfiler?.()),
+    isProfilerOpen,
     extraMainNodes: secondary.container ? [secondary.container] : [],
     getExtraMainRows: secondary.getRows,
     onOpenChange: (isOpen) => {
       rightUtils.settingsBtn.setAttribute?.('aria-expanded', String(isOpen));
       styleBtnActive(rightUtils.settingsBtn, isOpen);
+      wakeDeck();
     },
   });
 
   const onDocPointerDown = (e) => {
+    wakeDeck();
     if (settingsMenu?.isOpen() && !(typeof bar.contains === 'function' && bar.contains(e.target)))
       settingsMenu.close();
   };
+  const onDocPointerMove = (e) => {
+    const x = e?.clientX;
+    const y = e?.clientY;
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      if (x === lastPointerX && y === lastPointerY) return;
+      lastPointerX = x;
+      lastPointerY = y;
+    }
+    wakeDeck();
+  };
+  const onDocTouchStart = () => wakeDeck();
+  const onBarPointerEnter = () => {
+    pointerInBar = true;
+    wakeDeck();
+  };
+  const onBarPointerLeave = () => {
+    pointerInBar = false;
+    lastActivityMs = performance.now();
+    scheduleAutoHide();
+  };
   doc.addEventListener?.('pointerdown', onDocPointerDown);
+  doc.addEventListener?.('pointermove', onDocPointerMove);
+  doc.addEventListener?.('touchstart', onDocTouchStart);
+  bar.addEventListener?.('pointerenter', onBarPointerEnter);
+  bar.addEventListener?.('pointerleave', onBarPointerLeave);
   const unsubTheme = settingsStore?.subscribe?.('ui', () => {
     localOpacity = clampReplayOpacity(settingsStore.get().replayBgOpacity, localOpacity);
     syncControls();
@@ -475,7 +651,8 @@ export function createReplayBar({
           score: state.score || 0,
           paused,
           ended,
-          cleanHud,
+          cinemaMode,
+          loopLabel: timeline?.loop?.hasRange ? 'A↔B' : timeline?.loop?.loopEnd ? 'LOOP' : '',
           touchMode: Boolean(doc.body?.classList?.contains?.('touch-mode')),
         });
     badgeEl.textContent = hasMismatch ? `⚠ ${compat.warning} · ${text}` : text;
@@ -502,7 +679,11 @@ export function createReplayBar({
     const photoAvail = canOpenPhotoNow(timeline);
     rightUtils.photoBtn.style.opacity = photoAvail ? '1' : '0.45';
     rightUtils.photoBtn.setAttribute?.('aria-disabled', String(!photoAvail));
-    styleBtnActive(rightUtils.cinemaBtn, cleanHud);
+    const cinemaTitles = ['Cinema: Normal (H)', 'Cinema: Clean HUD (H)', 'Cinema: Pure (H)'];
+    if (rightUtils.cinemaBtn.dataset) rightUtils.cinemaBtn.dataset.cinemaMode = String(cinemaMode);
+    rightUtils.cinemaBtn.title = cinemaTitles[cinemaMode] || cinemaTitles[0];
+    rightUtils.cinemaBtn.setAttribute?.('aria-label', rightUtils.cinemaBtn.title);
+    styleBtnActive(rightUtils.cinemaBtn, cinemaMode > CINEMA_MODE.NORMAL);
     styleBtnActive(rightUtils.settingsBtn, Boolean(settingsMenu?.isOpen()));
     settingsMenu?.sync?.();
     if (secondary.exportBtn) secondary.exportBtn.style.display = timeline?.canExportIbr2 ? 'inline-flex' : 'none';
@@ -514,25 +695,36 @@ export function createReplayBar({
       transport.nextSectorBtn,
       timeline,
       isScrubbing,
-      scrubPreviewTick
+      scrubPreviewTick,
+      handleMarkerSeek,
+      doc
     );
     syncBadge(bgm, timeline, paused);
+    scheduleAutoHide();
   }
 
   function render(nowMs = performance.now()) {
     if (disposed || (lastRenderMs >= 0 && nowMs - lastRenderMs < RENDER_THROTTLE_MS)) return;
     lastRenderMs = nowMs;
+    controller?.checkLoopPlayback?.();
     syncControls();
+    evaluateAutoHide(nowMs);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    clearAutoHideTimer();
     unsubTheme?.();
     doc.removeEventListener?.('pointerdown', onDocPointerDown);
+    doc.removeEventListener?.('pointermove', onDocPointerMove);
+    doc.removeEventListener?.('touchstart', onDocTouchStart);
+    bar.removeEventListener?.('pointerenter', onBarPointerEnter);
+    bar.removeEventListener?.('pointerleave', onBarPointerLeave);
     settingsMenu?.close?.();
     doc.body?.classList?.remove?.('replay-deck-open');
     doc.body?.classList?.remove?.('replay-clean-hud');
+    doc.body?.classList?.remove?.('replay-pure-cinema');
     bar.remove?.();
   }
 
@@ -548,16 +740,21 @@ export function createReplayBar({
       Period: () => stepFrame(1),
       BracketLeft: () => stepSpeed(-1),
       BracketRight: () => stepSpeed(1),
-      KeyH: () => toggleCleanHud(),
+      KeyH: () => cycleCinemaMode(),
+      KeyI: () => handleSetLoopA(),
+      KeyO: () => handleSetLoopB(),
+      KeyL: () => (e.shiftKey ? handleClearLoopAB() : handleToggleLoopEnd()),
     };
     if (actions[code]) {
       e.preventDefault?.();
+      wakeDeck();
       if (!(e.repeat && REPLAY_NO_REPEAT_KEYS.has(code))) actions[code]();
       return true;
     }
     const digitMatch = /^(?:Digit|Numpad)([0-9])$/.exec(code);
     if (!digitMatch) return false;
     e.preventDefault?.();
+    wakeDeck();
     if (!e.repeat) seekPercent(Number(digitMatch[1]) * 10);
     return true;
   };
@@ -584,7 +781,13 @@ export function createReplayBar({
     stepSpeed,
     seekPercent,
     toggleCleanHud,
-    isCleanHud: () => cleanHud,
+    getCinemaMode: () => cinemaMode,
+    setCinemaMode,
+    cycleCinemaMode,
+    isCleanHud: () => cinemaMode > CINEMA_MODE.NORMAL,
+    isPureCinema: () => cinemaMode === CINEMA_MODE.PURE,
+    wakeDeck,
+    isDeckHidden: () => deckHidden,
     openPhoto,
     openAllSettings,
     toggleSettingsGamepad,

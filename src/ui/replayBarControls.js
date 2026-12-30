@@ -1,5 +1,6 @@
 // @ts-check
 import { deriveReplaySurfaceAlphas } from '../core/settingsSpecs.js';
+import { formatMarkerLabel } from '../core/replayMarkers.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 import { clampReplayOpacity } from './replaySettingsMenu.js';
 
@@ -242,9 +243,27 @@ export function formatReplayTime(ticks, tickHz = 60) {
   return `${String(Math.floor(totalSec / 60)).padStart(2, '0')}:${String(totalSec % 60).padStart(2, '0')}`;
 }
 
+const BADGE_HINTS_TOUCH = Object.freeze([
+  '📷 Photo · 👁 Clean · ⚙ Menu',
+  'CLEAN HUD · ⚙ Menu',
+  'PURE CINEMA · ⚙ Menu',
+]);
+const BADGE_HINTS_DESK = Object.freeze([
+  '[Space] · [P] Photo · [H] Clean · [F3]',
+  '[H] HUD · [Space] · [F3]',
+  'PURE CINEMA · [H] HUD · [Space]',
+]);
+
+function resolveBadgeHints(cinemaMode, ended, touchMode) {
+  if (ended)
+    return touchMode ? '▶ Replay · 📷 Photo · 👁 Clean · ⚙ Menu' : '[Space] Replay · [P] Photo · [H] Clean · [F3]';
+  const idx = cinemaMode === 2 ? 2 : cinemaMode === 1 ? 1 : 0;
+  return (touchMode ? BADGE_HINTS_TOUCH : BADGE_HINTS_DESK)[idx];
+}
+
 /**
  * Formats the player-facing bottom badge shown on the replay deck outside debug mode.
- * @param {{ level?: number, phase?: number, score?: number, paused?: boolean, ended?: boolean, cleanHud?: boolean, touchMode?: boolean }} [opts]
+ * @param {{ level?: number, phase?: number, score?: number, paused?: boolean, ended?: boolean, cleanHud?: boolean, cinemaMode?: number, loopLabel?: string, touchMode?: boolean }} [opts]
  * @returns {string}
  */
 export function formatReplayPlayerBadge({
@@ -254,6 +273,8 @@ export function formatReplayPlayerBadge({
   paused = false,
   ended = false,
   cleanHud = false,
+  cinemaMode = cleanHud ? 1 : 0,
+  loopLabel = '',
   touchMode = false,
 } = {}) {
   const prefix = ended ? 'ENDED · ' : paused ? 'PAUSED · ' : '';
@@ -261,18 +282,8 @@ export function formatReplayPlayerBadge({
   const pts = String(Math.max(0, Math.floor(Number(score) || 0)))
     .padStart(6, '0')
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  const hints = touchMode
-    ? ended
-      ? '▶ Replay · 📷 Photo · 👁 Clean · ⚙ Menu'
-      : cleanHud
-        ? 'CLEAN HUD · ⚙ Menu'
-        : '📷 Photo · 👁 Clean · ⚙ Menu'
-    : ended
-      ? '[Space] Replay · [P] Photo · [H] Clean · [F3]'
-      : cleanHud
-        ? '[H] HUD · [Space] · [F3]'
-        : '[Space] · [P] Photo · [H] Clean · [F3]';
-  return `${prefix}${stage} · ${pts} · ${hints}`;
+  const loopSeg = loopLabel ? ` · ${loopLabel}` : '';
+  return `${prefix}${stage} · ${pts}${loopSeg} · ${resolveBadgeHints(cinemaMode, ended, touchMode)}`;
 }
 
 /**
@@ -301,7 +312,7 @@ export function formatReplayAudioBadge(bgm, paused) {
  * @param {any} opts.controller Replay playback controller exposing `seekToTick`.
  * @param {(active: boolean, previewTick: number) => void} opts.onScrubStateChange Scrub state notifier.
  * @param {() => void} opts.onSync Deck sync callback.
- * @returns {{ row: HTMLDivElement, curTimeEl: HTMLSpanElement, scrubber: HTMLInputElement, totalTimeEl: HTMLSpanElement }}
+ * @returns {{ row: HTMLDivElement, curTimeEl: HTMLSpanElement, scrubber: HTMLInputElement, totalTimeEl: HTMLSpanElement, abRangeEl: HTMLDivElement, pinAEl: HTMLSpanElement, pinBEl: HTMLSpanElement, markerLayer: HTMLDivElement, lastMarkerSig: string }}
  */
 export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateChange, onSync }) {
   const row = mk(doc, 'div', 'replay-timeline-row', 'display:flex;align-items:center;gap:7px;width:100%;');
@@ -312,11 +323,24 @@ export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateCh
     'color:#eaf6ff;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:40px;text-align:left;font-size:10.5px;',
     '00:00'
   );
+  const scrubWrap = mk(doc, 'div', '', '');
+  scrubWrap.classList?.add?.('replay-scrubber-wrap');
+  const abRangeEl = mk(doc, 'div', 'replay-ab-range', 'display:none;');
+  abRangeEl.classList?.add?.('replay-ab-range');
+  abRangeEl.setAttribute?.('aria-hidden', 'true');
+  const pinAEl = mk(doc, 'span', 'replay-ab-pin-a', 'display:none;');
+  pinAEl.classList?.add?.('replay-ab-pin', 'is-a');
+  pinAEl.setAttribute?.('aria-hidden', 'true');
+  const pinBEl = mk(doc, 'span', 'replay-ab-pin-b', 'display:none;');
+  pinBEl.classList?.add?.('replay-ab-pin', 'is-b');
+  pinBEl.setAttribute?.('aria-hidden', 'true');
+  const markerLayer = mk(doc, 'div', 'replay-marker-layer', '');
+  markerLayer.classList?.add?.('replay-marker-layer');
   const scrubber = mk(
     doc,
     'input',
     'replay-scrubber',
-    'flex:1;min-width:120px;height:14px;accent-color:#57e6ff;cursor:pointer;touch-action:manipulation;'
+    'position:relative;z-index:2;flex:1;width:100%;min-width:120px;height:14px;accent-color:#57e6ff;cursor:pointer;touch-action:manipulation;'
   );
   Object.assign(scrubber, { type: 'range', min: '0', max: '0', step: '1', value: '0' });
   scrubber.setAttribute?.('aria-label', 'Replay timeline position');
@@ -329,6 +353,7 @@ export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateCh
       .catch(() => {})
       .finally(onSync);
   });
+  for (const el of [abRangeEl, pinAEl, pinBEl, markerLayer, scrubber]) scrubWrap.appendChild(el);
   const totalTimeEl = mk(
     doc,
     'span',
@@ -336,22 +361,93 @@ export function createTimelineRow(doc, { unlockAudio, controller, onScrubStateCh
     'color:#9fd8ff;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:38px;text-align:right;font-size:10.5px;',
     '00:00'
   );
-  for (const c of [curTimeEl, scrubber, totalTimeEl]) row.appendChild(c);
-  return { row, curTimeEl, scrubber, totalTimeEl };
+  for (const c of [curTimeEl, scrubWrap, totalTimeEl]) row.appendChild(c);
+  return { row, curTimeEl, scrubber, totalTimeEl, abRangeEl, pinAEl, pinBEl, markerLayer, lastMarkerSig: '' };
+}
+
+const tickToPct = (tick, totalTicks) => Math.max(0, Math.min(100, (tick / totalTicks) * 100));
+
+function syncAbPin(el, tick, totalTicks) {
+  if (!el) return;
+  const show = totalTicks > 0 && Number.isFinite(tick);
+  el.style.display = show ? 'block' : 'none';
+  if (show) el.style.left = `${tickToPct(tick, totalTicks).toFixed(3)}%`;
+}
+
+function syncLoopRangeOverlay(tl, loop, totalTicks) {
+  if (!tl.abRangeEl) return;
+  const hasRange = Boolean(totalTicks > 0 && loop?.hasRange);
+  if (hasRange) {
+    const leftPct = tickToPct(loop.loopA, totalTicks);
+    const widthPct = Math.max(0, Math.min(100 - leftPct, ((loop.loopB - loop.loopA) / totalTicks) * 100));
+    tl.abRangeEl.style.display = 'block';
+    tl.abRangeEl.style.left = `${leftPct.toFixed(3)}%`;
+    tl.abRangeEl.style.width = `${widthPct.toFixed(3)}%`;
+  } else {
+    tl.abRangeEl.style.display = 'none';
+  }
+  syncAbPin(tl.pinAEl, loop?.loopA, totalTicks);
+  syncAbPin(tl.pinBEl, loop?.loopB, totalTicks);
+}
+
+function syncMarkerPins(doc, tl, markers, totalTicks, onMarkerSeek) {
+  if (!tl.markerLayer) return;
+  const list = totalTicks > 0 && Array.isArray(markers) ? markers : [];
+  let sig = String(totalTicks);
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    sig += `|${m.k}@${m.t}:${m.l ?? ''}`;
+  }
+  if (sig === tl.lastMarkerSig) return;
+  tl.lastMarkerSig = sig;
+  const layer = tl.markerLayer;
+  if (typeof layer.replaceChildren === 'function') layer.replaceChildren();
+  else if (Array.isArray(layer.children)) layer.children.length = 0;
+  if (!list.length) return;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    const label = formatMarkerLabel(m);
+    const pct = Math.max(0, Math.min(100, (m.t / totalTicks) * 100));
+    const pin = mk(doc, 'button', '', `left:${pct.toFixed(3)}%;`);
+    pin.type = 'button';
+    pin.classList?.add?.('replay-marker-pin');
+    pin.dataset.kind = m.k;
+    pin.dataset.tick = String(m.t);
+    pin.title = label;
+    pin.setAttribute?.('aria-label', `Jump to ${label}`);
+    pin.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      pin.blur?.();
+      onMarkerSeek?.(m);
+    });
+    layer.appendChild(pin);
+  }
 }
 
 /**
- * Synchronizes scrubber bounds/value, time readouts, and sector jump button highlights with current timeline state.
- * @param {{ curTimeEl: HTMLElement, scrubber: HTMLInputElement, totalTimeEl: HTMLElement }|null} tl Timeline row refs.
+ * Synchronizes scrubber bounds/value, time readouts, A↔B loop overlay, marker pins, and sector jump buttons.
+ * @param {any} tl Timeline row refs.
  * @param {HTMLElement[]} sectorBtns Sector S1..S3 jump buttons.
  * @param {HTMLElement|null} prevBtn Previous sector button.
  * @param {HTMLElement|null} nextBtn Next sector button.
  * @param {any} timeline Active replay timeline snapshot.
  * @param {boolean} isScrubbing True while user is dragging the scrubber.
  * @param {number} scrubPreviewTick Preview tick position while scrubbing.
+ * @param {((marker: any) => void)|null} [onMarkerSeek=null] Optional marker pin click callback.
+ * @param {Document} [doc=globalThis.document] DOM document for pin creation.
  * @returns {void}
  */
-export function syncTimelineRow(tl, sectorBtns, prevBtn, nextBtn, timeline, isScrubbing, scrubPreviewTick) {
+export function syncTimelineRow(
+  tl,
+  sectorBtns,
+  prevBtn,
+  nextBtn,
+  timeline,
+  isScrubbing,
+  scrubPreviewTick,
+  onMarkerSeek = null,
+  doc = globalThis.document
+) {
   if (!tl || !timeline) return;
   const totalTicks = Math.max(0, timeline.totalTicks || 0);
   const currentTick = Math.max(0, Math.min(timeline.tick || 0, totalTicks));
@@ -365,6 +461,8 @@ export function syncTimelineRow(tl, sectorBtns, prevBtn, nextBtn, timeline, isSc
   tl.scrubber.disabled = totalTicks <= 0;
   tl.curTimeEl.textContent = `${timeline.seeking ? 'SEEK ' : ''}${formatReplayTime(isScrubbing ? scrubPreviewTick : currentTick)}`;
   tl.totalTimeEl.textContent = formatReplayTime(totalTicks);
+  syncLoopRangeOverlay(tl, timeline.loop, totalTicks);
+  syncMarkerPins(doc, tl, timeline.markers, totalTicks, onMarkerSeek);
 
   SECTOR_LEVELS.forEach((lvl, i) => {
     const visible = lvl >= startLvl && lvl <= maxLvl;
@@ -487,7 +585,7 @@ export function createRightUtilityGroup(
   );
   const cinemaBtn = makeDeckBtn(
     doc,
-    { id: 'replay-btn-cinema', icon: 'eye', title: 'Clean HUD / Cinema (H)' },
+    { id: 'replay-btn-cinema', icon: 'eye', title: 'Cinema mode: Normal / Clean / Pure (H)' },
     onCinemaClick
   );
   const audioBtn = makeDeckBtn(
