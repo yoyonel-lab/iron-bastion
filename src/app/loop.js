@@ -49,6 +49,7 @@ const noop = () => {};
  * @property {(ticks?: number, shouldRender?: boolean, forceStep?: boolean) => void} stepDeterministicFrame Advances N fixed 60 Hz ticks deterministically and optionally renders.
  * @property {() => boolean} requestPausedRender Requests a single coalesced render frame while suspended.
  * @property {() => void} renderCurrentFrame Renders the current simulation state immediately (`alpha = 1`).
+ * @property {() => void} restoreBossIngress Restores boss root base X/Y coordinates and clears ingress visual flags.
  * @property {() => GameLoopStats} getStats Returns the live mutable loop performance statistics object.
  */
 
@@ -458,7 +459,7 @@ export function createGameLoop(cfg) {
     updateBiome(biomeMix, jungleMix, altitudeFrame, state.fsm?.activePhase || 1, state.activeBiome || null);
     syncBakedAoSector(state.level || 1, forceSync || fixed, effRenderDt);
     onStagingHoldStep?.(performance.now());
-    if ((state.level === 2 || state.level === 3) && !fixed && !state.attractMode && !s3WarmupScheduled) {
+    if ((state.level === 2 || state.level === 3) && !state.attractMode && !fixed && !s3WarmupScheduled) {
       s3WarmupScheduled = true;
       onEnterSector2?.();
     }
@@ -617,6 +618,7 @@ export function createGameLoop(cfg) {
       (liveShaderTime = state.simTime || liveShaderTime),
       renderFrame(1.0, liveShaderTime, performance.now(), 0, 0, true)
     ),
+    restoreBossIngress: () => restoreBossIngressVisuals(boss, canyonBoss, boaBoss),
     getStats: () => loopStats,
   };
 }

@@ -68,7 +68,15 @@ export function createReplayRecorder(cfg) {
   const store = createSoaStore(cfg.initialCapacity ?? INITIAL_CAPACITY);
   const checkpoints = createCheckpointStore();
   const liveEvents = createLiveEventTracker();
-  const seekCfg = { state, sim, scene, sessionFsm, onBeforeSeek: cfg.onBeforeSeek || null, setSilentSeek };
+  const seekCfg = {
+    state,
+    sim,
+    scene,
+    sessionFsm,
+    onBeforeSeek: cfg.onBeforeSeek || null,
+    onBeforeSlice: cfg.onBeforeSlice || null,
+    setSilentSeek,
+  };
   const seeker = createChunkedSeeker(
     Object.assign(seekCfg, { onAudioResync: cfg.onAudioResync || null, onCutSeeked, getLoopRef })
   );
@@ -261,11 +269,11 @@ export function createReplayRecorder(cfg) {
 
   function stepOneSilentReplayTick() {
     if (!r.replayData || r.tick >= r.replayData.totalTicks) return false;
+    applyReplayTick();
     if (r.tick > 0)
       typeof sim.syncActiveBossMatrices === 'function'
         ? sim.syncActiveBossMatrices()
         : scene?.updateMatrixWorld?.(true);
-    applyReplayTick();
     sim.savePrevState?.();
     sim.stepPhysics(FIXED_DT);
     drainSilentSeekTick();
@@ -533,17 +541,28 @@ export function createReplayRecorder(cfg) {
     startReplayFromBytes,
     seekToTick,
     seekToSector,
+    cancelSeek: () => {
+      if (!seeker.isSeeking()) return false;
+      seeker.cancel({ keepAlive: true });
+      return true;
+    },
     ...persist,
     replayLastRun,
     replayCurrentOrLastRun,
-    getRecordedTicks: () => (r.mode === 'record' ? store.getLength() : 0),
+    getRecordedTicks: () => (r.mode === 'record' || r.mode === 'record_ended' ? store.getLength() : 0),
     getReplayData: () => r.replayData,
     getLiveEvents: () => liveEvents.getEvents(),
     getLiveEventsVersion: () => liveEvents.getVersion(),
     getStatus,
     getSectorCheckpoints: () => checkpoints.list(),
     isSeeking: () => seeker.isSeeking(),
-    noteRetrySector: () => r.mode === 'record' && tickInputQueue.markRetryAlreadyApplied(),
+    pauseRecordingAtMissionEnd: () => {
+      if (r.mode === 'record' && !r.driver && !(r.totalTargetTicks > 0)) r.mode = 'record_ended';
+    },
+    clearRecordedStore: () => store.reset(),
+    noteRetrySector: () =>
+      (r.mode === 'record' || r.mode === 'record_ended') &&
+      ((r.mode = 'record'), tickInputQueue.markRetryAlreadyApplied()),
     resumeFromPause: () => (
       (r.pendingPauseTick = null),
       (state.debugClockPaused = false),

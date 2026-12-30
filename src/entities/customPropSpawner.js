@@ -106,6 +106,7 @@ function attachCustomEntriesAndSync(sceneryList, kind, kindMeshes, placements, s
       isCustomProp: true,
       currPos: pos,
       prevPos: pos.clone(),
+      basePos: pos.clone(),
       mesh: { visible: false, position: pos.clone() },
       rotY: pl.rotY || 0,
       scale: sc,

@@ -147,6 +147,7 @@ export function createReplayBar({
     unlockAudio();
     const paused = Boolean(nextPaused);
     if (!paused && isReplayEnded()) return restartFromStart({ resetSpeed: false });
+    if (!paused) state.debugClockPaused = false;
     applyPauseState(paused);
     if (paused) {
       audio?.silenceEngine?.();
@@ -246,6 +247,7 @@ export function createReplayBar({
     const clamped = Math.max(0, Math.min(total, Math.round(target)));
     const seq = ++scrubSeq;
     isScrubbing = true;
+    controller?.setScrubbing?.(true);
     scrubPreviewTick = clamped;
     if (timelineUi?.scrubber) timelineUi.scrubber.value = String(clamped);
     showNotice(notice(clamped, total), ms);
@@ -253,7 +255,10 @@ export function createReplayBar({
     Promise.resolve(seekOpts ? controller?.seekToTick?.(clamped, seekOpts) : controller?.seekToTick?.(clamped))
       .catch(() => {})
       .finally(() => {
-        if (seq === scrubSeq) isScrubbing = false;
+        if (seq === scrubSeq) {
+          isScrubbing = false;
+          controller?.setScrubbing?.(false);
+        }
         syncControls();
       });
     return true;
@@ -363,7 +368,7 @@ export function createReplayBar({
     if (disposed) return;
     if (!canAutoHideNow()) {
       clearAutoHideTimer();
-      if (deckHidden && cinemaMode !== CINEMA_MODE.PURE) applyDeckHidden(false);
+      if (deckHidden && (cinemaMode !== CINEMA_MODE.PURE || isReplayEnded())) applyDeckHidden(false);
       return;
     }
     if (autoHideMs > 0 && nowMs - lastActivityMs >= autoHideMs) {
@@ -508,6 +513,14 @@ export function createReplayBar({
     onExit();
     return true;
   };
+  const cancelSeek = () => {
+    if (disposed || !isSeekingNow()) return false;
+    const canceled = Boolean(controller?.cancelSeek?.());
+    isScrubbing = false;
+    controller?.setScrubbing?.(false);
+    syncControls();
+    return canceled;
+  };
   const handleAudioClick = () => {
     if (audio?.getBgmState?.()?.audioCtxState !== 'running') {
       unlockAudio();
@@ -526,6 +539,7 @@ export function createReplayBar({
         controller,
         onScrubStateChange: (active, previewTick) => {
           isScrubbing = active;
+          controller?.setScrubbing?.(active);
           scrubPreviewTick = previewTick;
           wakeDeck();
           syncControls();
@@ -810,6 +824,7 @@ export function createReplayBar({
     openPhoto,
     openAllSettings,
     toggleSettingsGamepad,
+    cancelSeek,
     exit: exitReplay,
     navigateGamepad,
     activateGamepad,

@@ -158,6 +158,7 @@ function handleEscapeKey(state, photo, ui, commandBus) {
   }
   const sessionCur = state.session?.current;
   if (sessionCur === SESSION_STATE.REPLAY_SEEKING) {
+    if (ui?.cancelReplaySeek?.()) return true;
     dispatchOr(commandBus, CMD.REPLAY_EXIT, undefined, () => ui?.exitReplay?.());
     return true;
   }

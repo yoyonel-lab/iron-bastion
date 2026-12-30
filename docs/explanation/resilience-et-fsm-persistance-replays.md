@@ -47,6 +47,7 @@ stateDiagram-v2
     UPLOADING_FETCH --> LOCAL_ONLY : rejet permanent (413, 422, 403) | attempts ≥ 8
 
     SERVER_PARTIAL --> SERVER_TERMINAL : upgrade serveur même run_id\n(reprise → fin de run)
+    SERVER_TERMINAL --> SERVER_TERMINAL : upgrade GAME_OVER [RETRY_SECTOR, ticks > old]
     SERVER_TERMINAL --> [*]
     LOCAL_ONLY --> [*]
     DISCARDED --> [*]
@@ -63,9 +64,9 @@ stateDiagram-v2
 | ID | Scénario | Événement réel | Actuel (`v0.13.2`) | Cible (Hybride) |
 | :--- | :--- | :--- | :--- | :--- |
 | **A1** | Fin de secteur / campagne gagnée | `FSM → VICTORY` | Snapshot → WAL → gzip async → `POST` `201` (immédiat) | Identique (`SERVER_TERMINAL`) |
-| **A2** | Mort du vaisseau | `FSM → GAME_OVER` | Snapshot → WAL → gzip async → `POST` `201` (immédiat) | Identique (`SERVER_TERMINAL`) |
-| **A3** | Abandon via menu Pause | `onAbortMission()` (`TITLE`) | Snapshot (`totalTicks > 0`) → `scheduleRunUpload` → `POST` `201` | Identique (`outcome = ABORT` explicite, `SERVER_TERMINAL`) |
-| **A4** | Retry secteur en cours de partie | `onRestartSector()` / `sim.retrySector()` | **Non archivé** : `startMission` écrase le buffer courant sans uploader le run interrompu | Si `totalTicks ≥ seuil` : archive le run interrompu (`INTERRUPTED`) avant reset du nouveau `run_id` |
+| **A2** | Mort du vaisseau (+ éventuel `RETRY SECTOR`) | `FSM → GAME_OVER` | Snapshot → WAL → gzip async → `POST` `201` (immédiat) | Identique (`SERVER_TERMINAL` + gel `record_ended` `0` tick mort sur `#end-screen` ; si `RETRY SECTOR` prolonge le même `run_id`, reprise `'record'` et upgrade atomique serveur `GAME_OVER → run plus long`) |
+| **A3** | Abandon via menu Pause | `onAbortMission()` (`TITLE`) | Snapshot (`totalTicks > 0`) → `scheduleRunUpload` → `POST` `201` | Identique (`outcome = ABORT` explicite, `SERVER_TERMINAL` immuable) |
+| **A4** | Retry secteur en cours de partie (hors écran de fin) | `onRestartSector()` / `sim.retrySector()` | **Non archivé** : `startMission` écrase le buffer courant sans uploader le run interrompu | Si depuis `#end-screen` (`GAME_OVER`) : poursuit le **même `run_id`** (`noteRetrySector()`) et met à jour la ligne serveur en fin de run (`ticks > old`) |
 
 ### B. Ruptures Volontaires / Quit Brutal (4 scénarios)
 
@@ -119,10 +120,12 @@ stateDiagram-v2
    - Exemple mesuré en prod (`15.45 s` / `927` ticks) : `7 685 o` brut (`8 670 o` multipart) — **13 %** du plafond `64 KiB`.
    - Plafond conservateur `KEEPALIVE_MAX_RAW_BYTES = 56 * 1024` (`~115 s` de vol continu) afin que le corps `multipart/form-data` complet (champs + boundaries + binaire) reste toujours `< 64 KiB`.
    - Appel : `fetch(endpoint, { method: 'POST', body: formData, credentials: 'same-origin', keepalive: true })` **uniquement** sur `pagehide` (pas sur `visibilitychange`), après écriture synchrone WAL.
-2. **Upgrade serveur `INTERRUPTED → terminal` (`api/src/replay_repository.php`)** :
-   - Aujourd'hui (`L167-170`), un second upload sur un `run_id` existant retourne toujours `200` no-op en conservant l'ancienne ligne.
-   - Cible : si la ligne existante appartient au **même `player_hash`**, a `outcome === 'INTERRUPTED'` et que le nouvel upload a soit un outcome terminal (`VICTORY` / `GAME_OVER` / `ABORT`), soit `total_ticks > existing.total_ticks`, alors **UPDATE atomique** de la ligne + nouveau blob SHA-256 + `ib_unlink_unreferenced_blobs()` sur l'ancien `sha256` (dans la même transaction SQLite).
-   - Un outcome terminal (`VICTORY`, `GAME_OVER`, `ABORT`) reste **strictement immuable** (un ancien `INTERRUPTED` retardataire ne peut jamais écraser un `VICTORY`).
+2. **Upgrade serveur `INTERRUPTED` & `GAME_OVER` post-`RETRY_SECTOR` (`api/src/replay_repository.php`)** :
+   - Sur `MISSION_UI_END`, `replayRecorder.pauseRecordingAtMissionEnd()` bascule en `record_ended` afin de n'enregistrer **aucun tick mort** (`ENDED_AMBIENT`) pendant la lecture de `#end-screen`, tout en reprenant l'enregistrement (`'record'`) sur le même `run_id` si le joueur clique `RETRY SECTOR` (`noteRetrySector()`).
+   - Côté SQLite (`ib_should_upgrade_replay`), si la ligne existante appartient au **même `player_hash`**, l'**UPDATE atomique** (+ nouveau blob SHA-256 + `ib_unlink_unreferenced_blobs()` sur l'ancien `sha256` dans la même transaction) est autorisé dans deux cas :
+     1. `existing.outcome === 'INTERRUPTED'` et le nouvel upload a soit un outcome terminal (`VICTORY` / `GAME_OVER` / `ABORT`), soit `total_ticks > existing.total_ticks` ;
+     2. `existing.outcome === 'GAME_OVER'` et `new.total_ticks > existing.total_ticks` (run prolongé après `RETRY_SECTOR` sur le même `run_id`).
+   - Les issues terminales **`VICTORY` et `ABORT` restent strictement immuables** (un ancien `INTERRUPTED` ou `GAME_OVER` retardataire ne peut jamais écraser un `VICTORY`).
 3. **Budget main-thread zéro stutter** :
    - `snapshotRecordingCopy()` : `~0.03 ms` (TypedArray `.slice()`).
    - `encodeReplayBinary()` synchrone : `< 0.5 ms` pour `≤ 60 KiB`.

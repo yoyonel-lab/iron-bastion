@@ -14,7 +14,7 @@ const DEFAULT_MAX_TICKS_PER_CHUNK = 360;
 /** Lowest campaign sector index supported by checkpoint seek. */
 const MIN_SECTOR_LEVEL = 1;
 /** Highest campaign sector index supported by checkpoint seek. */
-const MAX_SECTOR_LEVEL = 3;
+const MAX_SECTOR_LEVEL = 99;
 
 /**
  * @typedef {Object} CheckpointEntry
@@ -76,7 +76,7 @@ export function createCheckpointStore() {
     if (!map || typeof map !== 'object' || Array.isArray(map)) return 0;
     let count = 0;
     for (const k of Object.keys(map)) {
-      if (!/^[1-3]$/.test(k) || typeof map[k] !== 'string' || !map[k].length) continue;
+      if (!/^(?:[1-9]|[1-9]\d)$/.test(k) || typeof map[k] !== 'string' || !map[k].length) continue;
       try {
         if (set(Number(k), base64ToCheckpointBytes(map[k]), opts)) count++;
       } catch {}
@@ -127,10 +127,10 @@ function runChunkSlice(o) {
  * yields between slices to keep UI responsive, and cancels superseded seek jobs cleanly.
  *
  * @param {Record<string, any>} cfg State, simulation, scene, session FSM, and audio/loop callbacks.
- * @returns {{ run: (opts: Record<string, any>) => Promise<Record<string, any>>, cancel: () => void, isSeeking: () => boolean }} Chunked seeker handle.
+ * @returns {{ run: (opts: Record<string, any>) => Promise<Record<string, any>>, cancel: (opts?: { keepAlive?: boolean } | null) => void, isSeeking: () => boolean }} Chunked seeker handle.
  */
 export function createChunkedSeeker(cfg) {
-  const { state, sim, scene = null, sessionFsm = null, onBeforeSeek = null } = cfg;
+  const { state, sim, scene = null, sessionFsm = null, onBeforeSeek = null, onBeforeSlice = null } = cfg;
   const {
     setSilentSeek = () => {},
     onAudioResync = () => {},
@@ -143,12 +143,15 @@ export function createChunkedSeeker(cfg) {
   let savedUserPaused = null;
   /** @type {boolean | null} */
   let savedDebugPaused = null;
+  let savedFromEnded = false;
 
   function beginSeekLock(keepPaused = false, seekOpts = undefined) {
     onBeforeSeek?.(seekOpts);
     if (!seeking) {
+      const fromEnded = state.session?.current === 'REPLAY_ENDED' || Boolean(seekOpts?.wasEnded);
+      savedFromEnded = fromEnded;
       savedUserPaused = keepPaused ? true : Boolean(state.userPaused);
-      savedDebugPaused = Boolean(state.debugClockPaused);
+      savedDebugPaused = fromEnded ? false : Boolean(state.debugClockPaused);
     } else if (keepPaused) {
       savedUserPaused = true;
     }
@@ -172,6 +175,16 @@ export function createChunkedSeeker(cfg) {
     if (restorePaused && savedDebugPaused !== null)
       state.debugClockPaused = atEnd ? true : forcePlay ? false : savedDebugPaused;
     savedUserPaused = savedDebugPaused = null;
+    savedFromEnded = false;
+  }
+
+  function finishAndSync(forcePlay, atEnd) {
+    sim.savePrevState?.();
+    scene?.updateMatrixWorld?.(true);
+    finishSeekLock(true, forcePlay, atEnd);
+    onAudioResync?.(state.simTime);
+    onCutSeeked?.();
+    getLoopRef?.()?.flushResumeClock?.();
   }
 
   async function run(o) {
@@ -206,12 +219,14 @@ export function createChunkedSeeker(cfg) {
     const holdPaused = Boolean(keepPaused);
     beginSeekLock(holdPaused || (!resumeIfEnded && Boolean(state.userPaused)), {
       preservePhotoCamera: Boolean(o.preservePhotoCamera),
+      wasEnded: Boolean(o.wasEnded),
     });
     try {
       const usedCp = prepareStart?.()?.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
         if (jobId !== activeJobId) return canceled(usedCp);
         if (stopWhen?.()) break;
+        onBeforeSlice?.();
         const stepped = runChunkSlice({
           targetTick,
           stopWhen,
@@ -226,13 +241,8 @@ export function createChunkedSeeker(cfg) {
         await yieldFn();
       }
       if (jobId !== activeJobId) return canceled(usedCp);
-      sim.savePrevState?.();
-      scene?.updateMatrixWorld?.(true);
       const curTick = getCurrentTick();
-      finishSeekLock(true, !holdPaused && resumeIfEnded, Boolean(isAtEnd?.(curTick)));
-      onAudioResync?.(state.simTime);
-      onCutSeeked?.();
-      getLoopRef?.()?.flushResumeClock?.();
+      finishAndSync(!holdPaused && resumeIfEnded, Boolean(isAtEnd?.(curTick)));
       return {
         ok: true,
         canceled: false,
@@ -243,19 +253,20 @@ export function createChunkedSeeker(cfg) {
         elapsedMs: +(performance.now() - startMs).toFixed(2),
       };
     } catch (err) {
-      if (jobId === activeJobId) {
-        finishSeekLock(true, false, false);
-        onAudioResync?.(state.simTime);
-      }
+      if (jobId === activeJobId) (finishSeekLock(true, false, false), onAudioResync?.(state.simTime));
       throw err;
     }
   }
 
   return {
     run,
-    cancel: () => {
+    cancel: (opts = null) => {
       activeJobId++;
-      if (seeking) finishSeekLock(true, false, false);
+      if (!seeking) return;
+      if (opts?.keepAlive) {
+        if (savedFromEnded) savedUserPaused = true;
+        finishAndSync(false, false);
+      } else finishSeekLock(true, false, false);
     },
     isSeeking: () => seeking,
   };
@@ -301,6 +312,7 @@ export function createReplaySeekOps(cfg) {
     const res = await seeker.run(
       baseOpts(opts, {
         targetTick: clamped,
+        wasEnded,
         isAtEnd: (cur) => cur >= maxTicks,
         prepareStart: () => {
           if (plan.kind === 'checkpoint')
@@ -341,6 +353,7 @@ export function createReplaySeekOps(cfg) {
     return seeker.run(
       baseOpts(opts, {
         targetTick: getMaxTicks(),
+        wasEnded,
         stopWhen: () => (state.level || 1) >= lvl,
         prepareStart: () => prepSectorStart(lvl, baseLvl, useCp),
         resumeIfEnded: !opts.keepPaused && wasEnded && !state.userPaused,

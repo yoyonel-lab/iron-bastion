@@ -459,11 +459,12 @@ export const BGM_SEQUENCER_METHODS = {
    */
   _resolveBgmTrackKey(isBoss, level) {
     if (typeof isBoss === 'string') return isBoss;
-    return level === 3
+    const slot = level > 3 ? ((level - 1) % 3) + 1 : level;
+    return slot === 3
       ? isBoss
         ? 'boss3'
         : 'level3'
-      : level === 2
+      : slot === 2
         ? isBoss
           ? 'boss2'
           : 'level2'
@@ -555,7 +556,7 @@ export const BGM_SEQUENCER_METHODS = {
     this._syncLogicalSongTime(lg, lg.trackKey ? this.getScoreState(lg.trackKey)?.score : null, lg.trackKey, t);
     this._bgmSwitchAt = this._bgmXfadeEnd = 0;
     this._bgmResyncPending = true;
-    this.flushBgmVoices({ keepMuted: false });
+    this.flushBgmVoices({ keepMuted: Boolean(this._silentSeek || this._fastForwardMuted) });
   },
   /**
    * Return live BGM sequencer, drift, speed, synth-mode, and score-load status for HUD/replay diagnostics.

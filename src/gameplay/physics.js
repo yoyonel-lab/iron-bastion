@@ -15,7 +15,7 @@ import { createCombatSystem } from './combatSystem.js';
 import { createCollisionSystem } from './collisions.js';
 import { createSectorController } from './sector.js';
 import { createBossSystem } from './bossSystem.js';
-import { createMissionDirector } from './missionDirector.js';
+import { createMissionDirector, resetBossRootVisuals } from './missionDirector.js';
 import { createSectorCheckpointRuntime } from './sectorCheckpointRuntime.js';
 import { getBossArchetype, getLevel, getNextLevelId } from './levelLoader.js';
 
@@ -114,6 +114,7 @@ export function createSimulation(cfg) {
     const nextId = getNextLevelId(state.level);
     if (!nextId) return false;
     if (extraSceneryLists?.[nextId]?.length > 0) return true;
+    if (onEnsureSectorHydrated) return Boolean(getLevel(nextId));
     if (nextId === 2) return canyonSceneryList.length > 0;
     if (nextId === 3) return jungleSceneryList.length > 0;
     return Boolean(getLevel(nextId));
@@ -164,6 +165,7 @@ export function createSimulation(cfg) {
       const wasAnchored = state.bossApproachActive;
       state.bossApproachActive = false;
       if (b.baseRootZ !== undefined) b.currRootZ = b.prevRootZ = b.root.position.z = b.baseRootZ;
+      resetBossRootVisuals(b);
       const bd = getBossBackdrop();
       if (bd?.userData.baseZ !== undefined)
         bd.userData.currZ = bd.userData.prevZ = bd.position.z = bd.userData.baseZ;

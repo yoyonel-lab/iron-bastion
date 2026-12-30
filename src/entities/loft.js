@@ -25,6 +25,7 @@ import * as THREE from 'three';
  * @property {THREE.Object3D} mesh
  * @property {THREE.Vector3} prevPos
  * @property {THREE.Vector3} currPos
+ * @property {THREE.Vector3} [basePos]
  * @property {string} kind
  * @property {boolean} flybyDone
  * @property {boolean} inScreen
@@ -647,6 +648,7 @@ export const makeScenerySlot = (mesh, kind) => ({
   mesh,
   prevPos: mesh.position.clone(),
   currPos: mesh.position.clone(),
+  basePos: mesh.position.clone(),
   kind,
   flybyDone: false,
   inScreen: false,

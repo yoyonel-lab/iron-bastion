@@ -53,7 +53,14 @@ export function createLazyDebugTools(b) {
     () => dr.analysis,
     () =>
       import('../ui/analysisOverlay.js').then(({ createAnalysisOverlay }) => {
-        const o = { state, keys, getReplayStatus: () => refs.replay.getStatus?.() ?? null };
+        const getReplayStatus = () => {
+          if (refs.replay.isActive?.()) return refs.replay.getStatus?.() ?? null;
+          const recSt = refs.replayRecorder?.getStatus?.();
+          if (recSt && (recSt.mode === 'replay' || recSt.mode === 'replay_done'))
+            return { active: true, tick: recSt.tick, replayUrl: null };
+          return refs.replay.getStatus?.() ?? null;
+        };
+        const o = { state, keys, getReplayStatus };
         return (dr.analysis = createAnalysisOverlay(o));
       })
   );

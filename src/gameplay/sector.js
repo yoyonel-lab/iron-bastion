@@ -79,6 +79,7 @@ const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * B
  * @property {() => void} syncSceneryVisibility
  * @property {(level: number, instant?: boolean) => void} applyBiomeTargets
  * @property {() => void} resetAllCorridorScenery
+ * @property {() => void} resetActiveCorridorScenery
  * @property {(plateauHeight?: number) => void} resetJungleCorridor
  * @property {(floorY: number) => void} setFlightAltitude
  * @property {() => void} beginBossApproachClear
@@ -99,19 +100,8 @@ export function createSectorController(cfg) {
   const { state, kin, fsm, sceneryList, canyonSceneryList, jungleSceneryList, extraSceneryLists = null } = cfg;
   const { outbox, physicsEngine, spawnEnemy, spawnRing, damagePlayer } = cfg;
   const baseLists = [sceneryList, canyonSceneryList, jungleSceneryList];
-  /** @type {Map<any, any[]>} */
-  const initPosMap = new Map();
   const getAllLists = () => (extraSceneryLists ? [...baseLists, ...Object.values(extraSceneryLists)] : baseLists);
-  const ensureInitPos = (list) => {
-    const prev = initPosMap.get(list);
-    if (!prev || prev.length !== list.length) {
-      const snap = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
-      initPosMap.set(list, snap);
-      return snap;
-    }
-    return prev;
-  };
-  for (const list of baseLists) ensureInitPos(list);
+  const getBasePos = (s) => s.basePos || (s.basePos = s.currPos.clone());
   const getActiveScenery = () => {
     const extra = extraSceneryLists?.[state.level];
     if (extra && extra.length > 0) return extra;
@@ -129,26 +119,28 @@ export function createSectorController(cfg) {
     const wf = active?.waterfallRig;
     return wf && z >= wf.currPos.z ? (lvl.waterfall.dropHeight ?? WATERFALL_DROP_HEIGHT) : 0.0;
   };
-  function resetAllCorridorScenery() {
-    for (const list of getAllLists()) {
-      const snap = ensureInitPos(list);
-      for (let i = 0; i < list.length; i++) {
-        const s = list[i];
-        const p0 = snap[i];
-        if (!s || !p0) continue;
-        s.currPos.copy(p0);
-        s.prevPos.copy(p0);
-        s.mesh.position.copy(p0);
-        if (s._v2RailInit && s.railBaseRotY !== undefined) s.mesh.rotation.y = s.railBaseRotY;
-        s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = s.v2Culled = false;
-        s.physTiltX = s.physTiltZ = s.prevRailYaw = s.currRailYaw = 0;
-        s.branchDelta = null;
-        s.branchSegId = null;
-        s._v2RailInit = false;
-      }
-      list.syncInstances?.();
+  function resetSceneryList(list) {
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s?.currPos) continue;
+      const p0 = getBasePos(s);
+      s.currPos.copy(p0);
+      s.prevPos.copy(p0);
+      s.mesh.position.copy(p0);
+      if (s._v2RailInit && s.railBaseRotY !== undefined) s.mesh.rotation.y = s.railBaseRotY;
+      s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = s.v2Culled = false;
+      s.physTiltX = s.physTiltZ = s.prevRailYaw = s.currRailYaw = 0;
+      s.branchDelta = null;
+      s.branchSegId = null;
+      s._v2RailInit = false;
     }
+    list.syncInstances?.();
   }
+  function resetAllCorridorScenery() {
+    for (const list of getAllLists()) resetSceneryList(list);
+  }
+  const resetActiveCorridorScenery = () => resetSceneryList(getActiveScenery());
   function syncSceneryVisibility() {
     const active = getActiveScenery();
     for (const list of getAllLists()) {
@@ -168,6 +160,7 @@ export function createSectorController(cfg) {
           ? s.currPos.z <= WATERFALL_VIS_MAX_Z
           : s.currPos.z > SCENERY_VIS_MIN_Z && s.currPos.z < SCENERY_VIS_MAX_Z;
     }
+    active.syncInstances?.();
   }
   function applyBiomeTargets(level, instant = false) {
     const biome = getBiomeForLevel(level);
@@ -200,6 +193,7 @@ export function createSectorController(cfg) {
       } else s.currPos.y = s.prevPos.y = plateauHeight;
       s.mesh.position.copy(s.currPos);
     }
+    list.syncInstances?.();
   }
   function setFlightAltitude(floorY) {
     kin.shipPos.set(0, floorY + 6.5, 0);
@@ -228,12 +222,14 @@ export function createSectorController(cfg) {
         const z = s.currPos.z;
         s.inScreen = s.mesh.visible = z > EXTENDED_SCENERY_MIN_Z && z < EXTENDED_SCENERY_MAX_Z;
       }
+      active.syncInstances?.();
       return;
     }
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
       if (isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
     }
+    active.syncInstances?.();
   }
   function cullBossArenaScenery() {
     const active = getActiveScenery();
@@ -245,6 +241,7 @@ export function createSectorController(cfg) {
       if (inArena || isBehindBossBackdrop(s, state.level)) s.mesh.visible = s.inScreen = false;
       if (hasWf && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
     }
+    active.syncInstances?.();
   }
   function applyObstacleDamage(s) {
     physicsEngine.resolveObstacleCollision(s, (dmg, hit) => {
@@ -487,11 +484,10 @@ export function createSectorController(cfg) {
       applyBiomeTargets(lvlId, true);
       resetCameraKinematics(kin, state.v2Rail.frame.floorY);
       const active = getActiveScenery();
-      const snap = ensureInitPos(active);
       for (let i = 0; i < active.length; i++) {
         const item = active[i];
         if (item._v2RailInit && item.railBaseRotY !== undefined) item.mesh.rotation.y = item.railBaseRotY;
-        if (snap[i]) item.currPos.copy(snap[i]);
+        if (item?.currPos) item.currPos.copy(getBasePos(item));
         item._v2RailInit = false;
         stepV2SceneryItem(item, 0, state.v2Rail, false);
       }
@@ -513,13 +509,12 @@ export function createSectorController(cfg) {
     const scrollShift = Math.max(0, -clampedZ);
     state.worldScrollZ = state.prevWorldScrollZ = scrollShift;
     const active = getActiveScenery();
-    const snap = ensureInitPos(active);
     const span = CORRIDOR_SPAN;
     const minZ = CORRIDOR_MAX_Z - span;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      const p0 = snap[i];
-      if (!s || !p0) continue;
+      if (!s?.currPos) continue;
+      const p0 = getBasePos(s);
       if (s.kind === 'waterfall') {
         s.currPos.set(p0.x, p0.y, p0.z + scrollShift);
       } else {
@@ -542,6 +537,7 @@ export function createSectorController(cfg) {
     syncSceneryVisibility,
     applyBiomeTargets,
     resetAllCorridorScenery,
+    resetActiveCorridorScenery,
     resetJungleCorridor,
     setFlightAltitude,
     beginBossApproachClear: () => clearApproachLane((z) => z <= SCENERY_VIS_MIN_Z),

@@ -1,6 +1,6 @@
 // @ts-check
 import { GAME_EVENT, GAME_STATE } from '../core/gameFsm.js';
-import { resolveReplayLevelId } from '../core/replayFormat.js';
+import { parseCloudReplayParam, resolveReplayLevelId } from '../core/replayFormat.js';
 import {
   MIN_LOOP_SPAN_TICKS,
   createLiveEventTracker,
@@ -82,6 +82,8 @@ export function createReplayBarAdapter({
   let loopSeekInFlight = false;
   let loopSeekFailed = false;
   let loopSeekSeq = 0;
+  let scrubbing = false;
+  let loopHoldAboveB = false;
   const jsonLiveEvents = createLiveEventTracker();
   /** @type {any} */
   let cachedReplayRef = null;
@@ -149,6 +151,7 @@ export function createReplayBarAdapter({
     loopA = a;
     if (loopB !== null && loopB - a < MIN_LOOP_SPAN_TICKS) loopB = null;
     loopSeekFailed = false;
+    loopHoldAboveB = false;
     return { ok: true, ...getLoopState(total) };
   };
   const setLoopB = (/** @type {number} */ tick) => {
@@ -163,19 +166,26 @@ export function createReplayBarAdapter({
     loopA = a;
     loopB = b;
     loopSeekFailed = false;
+    loopHoldAboveB = false;
     return { ok: true, ...getLoopState(total) };
   };
   const clearLoopAB = () => {
     loopA = null;
     loopB = null;
     loopSeekFailed = false;
+    loopHoldAboveB = false;
     return getLoopState(readTimeline(kind, replay, replayRecorder, state).totalTicks);
   };
-  const runSeekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
-    !opts?.preservePhotoCamera && (stepSeq++, exitPhoto()),
-    kind !== 'ibr2' && jsonLiveEvents.reset(),
-    kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
-  );
+  const runSeekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => {
+    const ls = getLoopState(readTimeline(kind, replay, replayRecorder, state).totalTicks);
+    loopHoldAboveB = Boolean(ls.hasRange && tick >= ls.loopB);
+    if (!opts?.preservePhotoCamera) {
+      stepSeq++;
+      exitPhoto();
+    }
+    if (kind !== 'ibr2') jsonLiveEvents.reset();
+    return kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts);
+  };
   const dispatchLoopSeek = (target, restartSession = false) => {
     const seq = ++loopSeekSeq;
     loopSeekInFlight = true;
@@ -217,11 +227,15 @@ export function createReplayBarAdapter({
     );
   };
   function checkLoopPlayback() {
-    if (isLoopSessionBlocked()) return false;
+    if (scrubbing || isLoopSessionBlocked()) return false;
     const tl = readTimeline(kind, replay, replayRecorder, state);
     if (tl.seeking || (tl.totalTicks || 0) <= 0 || (state.debugClockPaused && !tl.ended)) return false;
     const ls = getLoopState(tl.totalTicks);
-    if (ls.hasRange && (tl.tick >= ls.loopB || tl.ended)) return dispatchLoopSeek(ls.loopA, Boolean(tl.ended));
+    if (ls.hasRange) {
+      if (tl.tick < ls.loopB) loopHoldAboveB = false;
+      if (loopHoldAboveB && !tl.ended) return false;
+      if (tl.tick >= ls.loopB || tl.ended) return dispatchLoopSeek(ls.loopA, Boolean(tl.ended));
+    }
     if (!ls.hasRange && loopEnd && tl.ended) return dispatchLoopSeek(0, true);
     return false;
   }
@@ -233,15 +247,20 @@ export function createReplayBarAdapter({
     (loopSeekFailed = false),
     runSeekToTick(tick, opts)
   );
-  const seekToSector = (/** @type {number} */ lvl, /** @type {Record<string, any>} */ opts) => (
-    (loopSeekFailed = false),
-    stepSeq++,
-    exitPhoto(),
-    kind !== 'ibr2' && jsonLiveEvents.reset(),
-    kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts)
-  );
+  const seekToSector = (/** @type {number} */ lvl, /** @type {Record<string, any>} */ opts) => {
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    const cpTick = lvl === (tl.startLevel || 1) ? 0 : tl.checkpoints.find((c) => c.level === lvl)?.tick;
+    const ls = getLoopState(tl.totalTicks);
+    loopHoldAboveB = Boolean(ls.hasRange && cpTick !== undefined && cpTick >= ls.loopB);
+    loopSeekFailed = false;
+    stepSeq++;
+    exitPhoto();
+    if (kind !== 'ibr2') jsonLiveEvents.reset();
+    return kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts);
+  };
   const restart = () => (
     (loopSeekFailed = false),
+    (loopHoldAboveB = false),
     stepSeq++,
     exitPhoto(),
     kind !== 'ibr2' && jsonLiveEvents.reset(),
@@ -250,7 +269,10 @@ export function createReplayBarAdapter({
     runSeekToTick(0, undefined)
   );
   const setPaused = (/** @type {boolean} */ paused) => {
-    if (!paused) loopSeekFailed = false;
+    if (!paused) {
+      loopSeekFailed = false;
+      state.debugClockPaused = false;
+    }
     if (!sessionFsm) return;
     if (paused) return void sessionFsm.dispatch(SESSION_EVENT.PAUSE);
     if (sessionFsm.getState() === SESSION_STATE.REPLAY_ENDED) return void restart();
@@ -276,6 +298,8 @@ export function createReplayBarAdapter({
       audio?.setSilentSeek?.(false);
     }
     const after = readTimeline(kind, replay, replayRecorder, state);
+    const ls = getLoopState(after.totalTicks);
+    if (ls.hasRange && after.tick >= ls.loopB) loopHoldAboveB = true;
     restorePhotoSession(after.ended ? SESSION_STATE.REPLAY_ENDED : prevReturn || SESSION_STATE.REPLAY_PAUSED);
     photo.restoreCameraRig(rig);
     loop?.renderCurrentFrame?.();
@@ -347,11 +371,15 @@ export function createReplayBarAdapter({
     setLoopA,
     setLoopB,
     clearLoopAB,
+    setScrubbing: (/** @type {boolean} */ v) => {
+      scrubbing = Boolean(v);
+    },
     checkLoopPlayback,
     setPaused,
     restart,
     seekToTick,
     seekToSector,
+    cancelSeek: () => Boolean(kind === 'ibr2' ? replayRecorder?.cancelSeek?.() : replay?.cancelSeek?.()),
     stepPhotoFrame,
     exportIbr2: async () => {
       if (kind !== 'ibr2') return null;
@@ -368,6 +396,7 @@ export function createReplayBarAdapter({
       loopB = null;
       loopEnd = false;
       loopSeekFailed = false;
+      loopHoldAboveB = false;
       loopSeekSeq++;
       loopSeekInFlight = false;
       jsonLiveEvents.reset();
@@ -532,4 +561,137 @@ export function createReplaySessionActions(cfg) {
     },
     cleanupOnTitleReturn,
   };
+}
+
+/** @param {Record<string, any>} b @param {any} replayRecorder @param {'ibr2' | 'json'} initialKind @param {any} helpers */
+export async function mountReplayBarAdapterImpl(b, replayRecorder, initialKind, helpers) {
+  const ctrl = createReplayBarAdapter({
+    initialKind,
+    replay: b.refs.replay,
+    replayRecorder,
+    state: b.state,
+    sessionFsm: b.sessionFsm,
+    photo: b.refs.photo,
+    sim: b.sim,
+    audio: b.audio,
+    getLoopRef: () => b.refs.loop,
+    clearVeil: () => helpers.clearVeil(b.sectorBanner),
+    onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
+    onLoopSeekFailed: () => b.refs.replayBar?.showNotice?.('LOOP SEEK FAILED', 2200),
+    ensureLevelRegistered: helpers.ensureV2Lvl,
+  });
+  await b.mountReplayBar(() => ctrl.restart(), ctrl);
+}
+
+/** @param {Record<string, any>} b @param {any} rec @param {boolean} cap @param {() => Promise<any>} run @param {string} w @param {string} e @param {any} h */
+export async function launchIbr2BootstrapImpl(b, rec, cap, run, w, e, h) {
+  let started = false;
+  try {
+    const res = await run();
+    started = Boolean(res?.ok);
+    if (!started) console.warn(w, res?.error || '');
+  } catch (err) {
+    console.error(e, err);
+  }
+  if (started && !cap) await mountReplayBarAdapterImpl(b, rec, 'ibr2', h);
+  if (!cap) b.refs.loop.start();
+  if (!started) b.splash.revealStartMenu();
+}
+
+/** @param {Record<string, any>} b @param {string} replayUrl @param {boolean} captureMode @param {any} helpers */
+export async function launchReplayModeImpl(b, replayUrl, captureMode, helpers) {
+  b.splash.dismissImmediate();
+  const rec = (await b.refs.ensureReplayRecorder?.()) || b.refs.replayRecorder;
+  await b.exposeDebugApi();
+  await b.audio?.ensureAllScores?.();
+  const cloudId = parseCloudReplayParam(replayUrl);
+  if (cloudId) {
+    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
+    return launchIbr2BootstrapImpl(
+      b,
+      rec,
+      captureMode,
+      () =>
+        b.refs.replay.loadCloudReplay(cloudId, {
+          replayCloud: b.replayCloud,
+          replayRecorder: rec,
+          scope,
+          fixedVisualStep: false,
+        }),
+      'Cloud replay unavailable or unauthorized:',
+      'Cloud replay bootstrap failed:',
+      helpers
+    );
+  }
+  if (replayUrl === 'last') {
+    return launchIbr2BootstrapImpl(
+      b,
+      rec,
+      captureMode,
+      async () => {
+        const s = await rec?.readLastReplaySummary?.().catch(() => null);
+        if (s?.sector_id === V2_RAIL_DEMO_LEVEL_ID) await helpers.ensureV2Lvl(V2_RAIL_DEMO_LEVEL_ID);
+        return rec?.replayLastRun?.({ fixedVisualStep: false });
+      },
+      'No saved local replay found yet. Play a run with `task play` first.',
+      'Last replay bootstrap failed:',
+      helpers
+    );
+  }
+  try {
+    await b.refs.replay.loadReplayFromUrl(replayUrl);
+    if (!captureMode) await mountReplayBarAdapterImpl(b, rec, 'json', helpers);
+  } catch (err) {
+    console.error('Replay bootstrap failed:', err);
+    b.splash.revealStartMenu();
+  }
+  if (!captureMode) b.refs.loop.start();
+}
+
+/** @param {Record<string, any>} b @param {() => Promise<any>} loadBar @param {() => void} onRestart @param {any} controller @param {any} cmd */
+export async function mountReplayBarInstance(b, loadBar, onRestart, controller, cmd) {
+  const { state, audio, settingsStore, commandBus, refs } = b;
+  b.disposeReplayBar();
+  const seq = (refs._barSeq = (refs._barSeq || 0) + 1);
+  const { createReplayBar } = await loadBar();
+  if (seq !== refs._barSeq) return refs.replayBar;
+  refs.replayBarAdapter = controller;
+  refs.replayBar = createReplayBar({
+    state,
+    audio,
+    settingsStore,
+    onRestart,
+    controller,
+    doc: globalThis.window?.document,
+    getLoopRef: () => refs.loop,
+    onExit: () => commandBus.dispatch(cmd.REPLAY_EXIT),
+    onPhoto: () => commandBus.dispatch(cmd.PHOTO_TOGGLE),
+    onOpenAllSettings: () => {
+      if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
+      if (!commandBus.dispatch(cmd.PAUSE_TOGGLE, true)) commandBus.dispatch(cmd.SETTINGS_TOGGLE, true);
+    },
+    onToggleAnalysis: () => commandBus.dispatch(cmd.DEBUG_TOGGLE_ANALYSIS),
+    isAnalysisOpen: () => Boolean(refs.uiShell?.isAnalysisOpen?.()),
+    onToggleProfiler: () => commandBus.dispatch(cmd.DEBUG_TOGGLE_PROFILER),
+    isProfilerOpen: () => Boolean(refs.uiShell?.isProfilerOpen?.()),
+  });
+  refs.uiShell?.attachReplayBar?.(refs.replayBar);
+  return refs.replayBar;
+}
+
+/** @param {Record<string, any>} b @param {any} row */
+export async function deleteModalReplayRow(b, row) {
+  const { replayCloud, refs } = b;
+  const ls = await refs.replayRecorder?.readLastReplaySummary?.().catch(() => null);
+  const same =
+    ls &&
+    ((row.run_id && ls.run_id === row.run_id) ||
+      (ls.seed > 0 &&
+        ls.seed === row.seed &&
+        ls.total_ticks === row.total_ticks &&
+        ls.score === row.score &&
+        ls.sector_id === row.sector_id));
+  if (row.local || same) (refs.replayRecorder?.clearLastReplay?.(), refs.uiShell.syncReplayButtons?.());
+  if (row.pending) return (replayCloud.removePendingOutbox(row.run_id), { ok: true, localOnly: true });
+  return row.local ? { ok: true, localOnly: true } : replayCloud.deleteReplay(row.id);
 }

@@ -15,9 +15,17 @@ import { retryWithWakeup } from './obs_ws.mjs';
 
 const DEFAULT_TEST_URL_PATTERNS = ['127.0.0.1:', 'index.html', 'bootprof=', 'replay='];
 
-export function adbCmd(serial, args, timeout = 20000) {
+export function adbCmd(serial, args, timeoutOrOpts = 20000) {
+  const isOpts = timeoutOrOpts !== null && typeof timeoutOrOpts === 'object';
+  const timeout = isOpts ? (timeoutOrOpts.timeout ?? 20000) : timeoutOrOpts;
+  const allowFail = isOpts ? Boolean(timeoutOrOpts.allowFail) : false;
   const full = serial ? ['-s', serial, ...args] : args;
-  return execFileSync('adb', full, { encoding: 'utf8', timeout }).trim();
+  try {
+    return execFileSync('adb', full, { encoding: 'utf8', timeout }).trim();
+  } catch (err) {
+    if (allowFail) return '';
+    throw err;
+  }
 }
 
 export const adb = adbCmd;
@@ -380,6 +388,7 @@ function attachCdpSocket(ws) {
 }
 
 export async function wakeAndroidDisplay120Hz(call) {
+  if (typeof call !== 'function') return;
   try {
     await call('Input.dispatchTouchEvent', {
       type: 'touchStart',

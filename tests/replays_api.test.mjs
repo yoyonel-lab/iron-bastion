@@ -435,17 +435,108 @@ test('replays API full security, isolation, dedup, admin access & latency benchm
       'Rejected late blob must not remain orphaned on disk'
     );
 
-    // Clean up upgrade fixture before list counts
-    assert.equal(
-      (
-        await fetch(`${baseUrl}/api/replays.php`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
-          body: `action=delete&csrf=${csrfPre}&id=${u1J.replay.id}`,
-        })
-      ).status,
-      200
+    // GAME_OVER (300 ticks) -> VICTORY (900 ticks) after RETRY_SECTOR upgrades cleanly & unlinks old blob
+    const goRunId = 'run_upgrade_gameover_01';
+    const rawGo1 = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 300, finalScore: 800, endFsm: 'GAME_OVER' })
     );
+    const rawGoVic = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 900, finalScore: 24500, endFsm: 'VICTORY' })
+    );
+    const shaGo1 = crypto.createHash('sha256').update(rawGo1).digest('hex');
+    const shaGoVic = crypto.createHash('sha256').update(rawGoVic).digest('hex');
+
+    const g1 = await uploadReplay(baseUrl, { bytes: rawGo1, playerToken: playerA, runId: goRunId });
+    assert.equal(g1.status, 201);
+    const g1J = await g1.json();
+    assert.equal(g1J.replay.outcome, 'GAME_OVER');
+    assert.equal(statContainerBlob(containerName, shaGo1).exists, true);
+
+    // Cross-player conflict on GAME_OVER run_id must fail 403
+    const crossPlayerToken = 'b'.repeat(64);
+    const gCross = await uploadReplay(baseUrl, { bytes: rawGoVic, playerToken: crossPlayerToken, runId: goRunId });
+    assert.equal(gCross.status, 403);
+
+    // Shorter GAME_OVER (200 ticks <= 300) must NOT overwrite existing GAME_OVER (300)
+    const rawGoShort = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 200, finalScore: 9999, endFsm: 'GAME_OVER' })
+    );
+    const shaGoShort = crypto.createHash('sha256').update(rawGoShort).digest('hex');
+    const gShort = await uploadReplay(baseUrl, { bytes: rawGoShort, playerToken: playerA, runId: goRunId });
+    assert.equal(gShort.status, 200);
+    assert.equal((await gShort.json()).upgraded, false);
+    assert.equal(statContainerBlob(containerName, shaGoShort).exists, false);
+
+    // F6 regression: non-whitelisted outcome (e.g. 'DISCO') must NOT upgrade existing GAME_OVER even with more ticks
+    const rawGoBadOut = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 600, finalScore: 9999, endFsm: 'DISCO' })
+    );
+    const shaGoBadOut = crypto.createHash('sha256').update(rawGoBadOut).digest('hex');
+    const gBadOut = await uploadReplay(baseUrl, { bytes: rawGoBadOut, playerToken: playerA, runId: goRunId });
+    assert.equal(gBadOut.status, 200);
+    const gBadOutJ = await gBadOut.json();
+    assert.equal(gBadOutJ.upgraded, false);
+    assert.equal(gBadOutJ.replay.outcome, 'GAME_OVER');
+    assert.equal(statContainerBlob(containerName, shaGoBadOut).exists, false);
+
+    // Longer INTERRUPTED (450 > 300, e.g. pagehide after RETRY_SECTOR) upgrades GAME_OVER (300)
+    const rawGoInt = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7702, totalTicks: 450, finalScore: 4200, endFsm: 'INTERRUPTED' })
+    );
+    const shaGoInt = crypto.createHash('sha256').update(rawGoInt).digest('hex');
+    const gInt = await uploadReplay(baseUrl, { bytes: rawGoInt, playerToken: playerA, runId: goRunId });
+    assert.equal(gInt.status, 200);
+    const gIntJ = await gInt.json();
+    assert.equal(gIntJ.upgraded, true);
+    assert.equal(gIntJ.replay.outcome, 'INTERRUPTED');
+    assert.equal(gIntJ.replay.total_ticks, 450);
+    assert.equal(statContainerBlob(containerName, shaGo1).exists, false);
+
+    const g2 = await uploadReplay(baseUrl, { bytes: rawGoVic, playerToken: playerA, runId: goRunId });
+    assert.equal(g2.status, 200);
+    const g2J = await g2.json();
+    assert.equal(g2J.upgraded, true);
+    assert.equal(g2J.replay.id, g1J.replay.id);
+    assert.equal(g2J.replay.total_ticks, 900);
+    assert.equal(g2J.replay.outcome, 'VICTORY');
+    assert.equal(statContainerBlob(containerName, shaGoInt).exists, false, 'Superseded blob must be unlinked');
+    assert.equal(statContainerBlob(containerName, shaGoVic).exists, true);
+
+    const g3 = await uploadReplay(baseUrl, { bytes: rawLateInt, playerToken: playerA, runId: goRunId });
+    assert.equal(g3.status, 200);
+    const g3J = await g3.json();
+    assert.equal(g3J.upgraded, false);
+    assert.equal(g3J.replay.outcome, 'VICTORY');
+    assert.equal(statContainerBlob(containerName, shaLate).exists, false);
+
+    // Terminal ABORT must remain strictly immutable even if a longer run arrives on same run_id
+    const abortRunId = 'run_immutable_abort_01';
+    const rawAbort = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7703, totalTicks: 250, finalScore: 500, endFsm: 'ABORT' })
+    );
+    const a1 = await uploadReplay(baseUrl, { bytes: rawAbort, playerToken: playerA, runId: abortRunId });
+    assert.equal(a1.status, 201);
+    const a1J = await a1.json();
+    const a2 = await uploadReplay(baseUrl, { bytes: rawGoVic, playerToken: playerA, runId: abortRunId });
+    assert.equal(a2.status, 200);
+    const a2J = await a2.json();
+    assert.equal(a2J.upgraded, false);
+    assert.equal(a2J.replay.outcome, 'ABORT');
+    assert.equal(a2J.replay.total_ticks, 250);
+
+    // Clean up upgrade fixtures before list counts
+    for (const delId of [u1J.replay.id, g1J.replay.id, a1J.replay.id]) {
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/replays.php`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+            body: `action=delete&csrf=${csrfPre}&id=${delId}`,
+          })
+        ).status,
+        200
+      );
+    }
 
     // 4. SHA-256 deduplication across distinct run_ids (same binary uploaded by player B)
     const dedupRes = await uploadReplay(baseUrl, {
