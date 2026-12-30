@@ -2904,17 +2904,17 @@ body.photo-chrome-hidden #touch-photo-bar {
   padding: 6px 11px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: rgba(6, 13, 22, 0.72);
+  background: rgba(4, 8, 16, 0.92);
   color: var(--ink);
-  font: 700 10.5px/1 monospace;
+  font: 700 11px/1 monospace;
   letter-spacing: 0.06em;
-  opacity: 0.85;
+  opacity: 1;
   cursor: pointer;
   pointer-events: auto;
 }
 #photo-restore-ui:hover,
 #photo-restore-ui:focus-visible {
-  opacity: 1;
+  border-color: var(--cyan);
 }
 body.photo-mode.photo-chrome-hidden #photo-restore-ui {
   display: flex;
@@ -2990,7 +2990,7 @@ body.touch-mode .touch-pill {
 }
 .touch-pill.pressed {
   border-color: var(--cyan);
-  background: rgba(60, 124, 255, 0.6);
+  background: rgba(18, 72, 184, 0.92);
 }
 .touch-pill.primary-pill {
   background: linear-gradient(135deg, #1248b8, #0c6291);
