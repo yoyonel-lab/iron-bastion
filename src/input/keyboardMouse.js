@@ -210,21 +210,15 @@ const PHOTO_OPTICS_KEYS = {
 function handlePhotoKey(e, state, photo, sound, commandBus) {
   if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO || e.ctrlKey || e.metaKey || e.altKey) return false;
   const simple = PHOTO_SIMPLE_KEYS[e.code];
-  if (simple) {
-    if (e.code === 'Tab') e.preventDefault();
-    if (!e.repeat) dispatchOr(commandBus, simple[0], undefined, () => simple[1](state, photo, sound));
-    return true;
-  }
   const optic = PHOTO_OPTICS_KEYS[e.code];
-  if (optic) {
-    dispatchOr(commandBus, optic[0], optic[1], () => optic[2](photo, optic[1]));
-    return true;
-  }
-  if ((e.code === 'Comma' || e.code === 'Period') && isReplayPhotoSession(state)) {
-    if (!e.repeat) dispatchOr(commandBus, CMD.PHOTO_STEP_FRAME, e.code === 'Comma' ? -1 : 1, () => {});
-    return true;
-  }
-  return false;
+  const stepDir = isReplayPhotoSession(state) ? (e.code === 'Comma' ? -1 : e.code === 'Period' ? 1 : 0) : 0;
+  if (!simple && !optic && !stepDir) return false;
+  if (e.code === 'Tab') e.preventDefault();
+  if (e.repeat) return true;
+  if (simple) dispatchOr(commandBus, simple[0], undefined, () => simple[1](state, photo, sound));
+  else if (optic) dispatchOr(commandBus, optic[0], optic[1], () => optic[2](photo, optic[1]));
+  else dispatchOr(commandBus, CMD.PHOTO_STEP_FRAME, stepDir, () => {});
+  return true;
 }
 
 function handleToggleShortcut(e, state, sound, ui, commandBus) {

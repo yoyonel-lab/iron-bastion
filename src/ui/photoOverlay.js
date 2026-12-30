@@ -150,7 +150,8 @@ export function createPhotoOverlay({
     const on = (id, ev, fn) => $(id)?.addEventListener?.(ev, fn);
     const bindRange = (id, key) => (
       on(id, 'input', (e) => actions[key]?.(Number(e.target?.value))),
-      on(id, 'change', (e) => e.target?.blur?.())
+      on(id, 'change', (e) => e.target?.blur?.()),
+      on(id, 'keydown', (e) => e.code !== 'Escape' && e.code !== 'Tab' && e.stopPropagation?.())
     );
     const bindBtn = (id, key) => on(id, 'click', (e) => (e.currentTarget?.blur?.(), actions[key]?.()));
     bindRange('photo-focal-slider', 'onFocalInput');

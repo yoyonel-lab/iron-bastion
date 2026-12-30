@@ -131,7 +131,8 @@ export function createReplayBarAdapter({
     let seekRes;
     try {
       seekRes = await seekToTick(Math.max(0, tl.tick - 1), { keepPaused: true, preservePhotoCamera: true });
-    } catch {
+    } catch (err) {
+      console.warn?.('[photo-step] backward seek failed:', err);
       seekRes = { ok: false, error: true };
     }
     if (hasExitedPhotoStep(seq))
@@ -157,7 +158,8 @@ export function createReplayBarAdapter({
   }
   async function stepPhotoFrame(/** @type {number} */ deltaTicks) {
     const dir = deltaTicks > 0 ? 1 : deltaTicks < 0 ? -1 : 0;
-    if (!photo?.isActive?.() || photoStepBusy || !dir) return { ok: false, reason: 'inactive' };
+    if (photoStepBusy) return { ok: false, reason: 'busy' };
+    if (!photo?.isActive?.() || !dir) return { ok: false, reason: 'inactive' };
     const seq = ++stepSeq;
     const tl = readTimeline(kind, replay, replayRecorder, state);
     photoStepBusy = true;

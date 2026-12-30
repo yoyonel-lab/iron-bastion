@@ -243,7 +243,10 @@ export function createChunkedSeeker(cfg) {
         elapsedMs: +(performance.now() - startMs).toFixed(2),
       };
     } catch (err) {
-      if (jobId === activeJobId) finishSeekLock(true, false, false);
+      if (jobId === activeJobId) {
+        finishSeekLock(true, false, false);
+        onAudioResync?.(state.simTime);
+      }
       throw err;
     }
   }

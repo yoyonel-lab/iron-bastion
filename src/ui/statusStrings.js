@@ -300,7 +300,7 @@ export function formatPhotoBannerHint({
     return `[L/R STICK] ORBIT · [${g.lt}/${g.rt}] ZOOM${step} · [${g.alt}] TARGET · [${g.lock}] RESET · [${g.confirm}] PNG · [${g.select}] HIDE UI · [${g.cancel}/${g.start}] EXIT`;
   }
   const step = isReplay ? ' · [,/.] ±1f' : '';
-  return `[LMB/${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [SHIFT+LMB/MMB] PAN · [WHEEL] ZOOM · [[ / ]] FOV · [U/O] ROLL${step} · [TAB] TARGET · [R] RESET · [C] PNG · [H] HIDE UI · [P/ESC] EXIT`;
+  return `[LMB/${isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD'}] ORBIT · [SHIFT+LMB/MMB] PAN · [WHEEL/+/-] ZOOM · [[ / ]] FOV · [U/O] ROLL${step} · [TAB] TARGET · [R] RESET · [C] PNG · [H] HIDE UI · [P/ESC] EXIT`;
 }
 
 /**

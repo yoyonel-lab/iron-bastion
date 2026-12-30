@@ -60,6 +60,7 @@ function makeEl(id = '', tag = 'div') {
       listeners.get(type).push(fn);
     },
     dispatch(type, ev = {}) {
+      if (type === 'click' && this.disabled) return;
       const payload = { target: this, currentTarget: this, preventDefault() {}, ...ev };
       for (const fn of listeners.get(type) || []) fn(payload);
     },
@@ -507,6 +508,9 @@ test('photoOverlay binds unified bar actions, hides chrome + body flag, toggles 
   doc.getElementById('photo-focal-slider').dispatch('input');
   doc.getElementById('photo-roll-slider').value = '22';
   doc.getElementById('photo-roll-slider').dispatch('input');
+  // At tick=0, photo-step-prev is disabled and must absorb clicks
+  doc.getElementById('photo-step-prev').click();
+  overlay.setReplayStepState({ isReplay: true, tick: 5, totalTicks: 100 });
   doc.getElementById('photo-step-prev').click();
   doc.getElementById('photo-step-next').click();
   doc.getElementById('photo-capture-btn').click();
@@ -898,4 +902,87 @@ test('Pass 1 review regressions: stepPhotoBackward cancel/exit isolation, Ctrl+C
   assert.equal(doc.getElementById('photo-capture-btn').textContent, 'SAVED');
   overlay.setActive(false);
   assert.equal(doc.getElementById('photo-capture-btn').textContent, 'PNG');
+
+  // 5. GLM-5.3-Flash external review fixes (m1 slider keydown isolation, m2 seeker error resync, m3 optics repeat guard, n3 enum literal guard, n5 busy reason)
+  assert.equal(GAME_EVENT.PAUSE_PHOTO, 'PAUSE_PHOTO');
+  assert.equal(GAME_EVENT.RESUME_PHOTO, 'RESUME_PHOTO');
+
+  const sliderDoc = makeMockDoc([
+    'photo-focal-slider',
+    'photo-roll-slider',
+    'photo-step-prev',
+    'photo-step-next',
+    'photo-capture-btn',
+    'photo-restore-ui',
+  ]);
+  const sOverlay = createPhotoOverlay({ doc: sliderDoc, nav: { language: 'en-US' } });
+  sOverlay.bindActions({});
+  let stoppedArrow = false;
+  let stoppedEsc = false;
+  sliderDoc.getElementById('photo-focal-slider').dispatch('keydown', {
+    code: 'ArrowRight',
+    stopPropagation: () => (stoppedArrow = true),
+  });
+  sliderDoc.getElementById('photo-focal-slider').dispatch('keydown', {
+    code: 'Escape',
+    stopPropagation: () => (stoppedEsc = true),
+  });
+  assert.equal(stoppedArrow, true);
+  assert.equal(stoppedEsc, false);
+
+  // m3: optics keys ignore OS key repeat
+  fired.length = 0;
+  for (const fn of winListeners.get('keydown') || []) {
+    fn({ code: 'BracketRight', repeat: true, preventDefault() {} });
+    fn({ code: 'KeyO', repeat: true, preventDefault() {} });
+  }
+  assert.deepEqual(fired, []);
+
+  // m2: createChunkedSeeker catch resyncs audio
+  let resynced = 0;
+  const throwSeeker = createChunkedSeeker({
+    state,
+    sim: { savePrevState() {} },
+    onAudioResync: () => resynced++,
+  });
+  await assert.rejects(
+    throwSeeker.run({
+      targetTick: 5,
+      getCurrentTick: () => 0,
+      stepOneTick: () => true,
+      prepareStart: () => {
+        throw new Error('checkpoint boom');
+      },
+      yieldFrame: async () => {},
+    }),
+    /checkpoint boom/
+  );
+  assert.equal(resynced, 1);
+
+  // n5: stepPhotoFrame returns reason='busy' when already stepping
+  let releasePending;
+  const busyAdapter = createReplayBarAdapter({
+    initialKind: 'ibr2',
+    replay: { getStatus: () => ({}) },
+    replayRecorder: {
+      getStatus: () => ({ tick: 10, totalTicks: 20, startLevel: 1, ended: false }),
+      seekToTick: () =>
+        new Promise((r) => {
+          releasePending = r;
+        }),
+    },
+    state,
+    sessionFsm,
+    photo,
+    sim: { fsm },
+    getLoopRef: () => ({ renderCurrentFrame() {} }),
+  });
+  forceGameState(state, GAME_STATE.PAUSED_PHOTO);
+  forceSessionState(state, SESSION_STATE.PHOTO_INSPECT, { returnSession: SESSION_STATE.REPLAY_PAUSED });
+  const pFirst = busyAdapter.stepPhotoFrame(-1);
+  const rBusy = await busyAdapter.stepPhotoFrame(1);
+  assert.equal(rBusy.ok, false);
+  assert.equal(rBusy.reason, 'busy');
+  releasePending({ ok: true, tick: 9 });
+  await pFirst;
 });
