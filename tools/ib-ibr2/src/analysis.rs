@@ -20,13 +20,14 @@ const CS_ROUND_EPS: f64 = 1e-6;
 /// Kibibyte divisor (`1024.0`) used when formatting byte sizes in [`format_domain_summary`].
 const BYTES_PER_KIB: f64 = 1024.0;
 
-/// Maps a sector number (`1..=3`) to its canonical display name (`"S?"` otherwise).
+/// Maps a sector number (`1..=4`) to its canonical display name (`"S?"` otherwise).
 #[must_use]
 pub fn sector_name(level: u8) -> &'static str {
     match level {
         1 => "S1 Orbital",
         2 => "S2 Canyon",
         3 => "S3 Amazon",
+        4 => "S4 Reunion",
         _ => "S?",
     }
 }
@@ -70,7 +71,7 @@ pub struct HeaderSummary {
     pub seed: u32,
     /// Lowercase hex string of `seed`.
     pub seed_hex: String,
-    /// Starting sector level (`1..=3`).
+    /// Starting sector level (`1..=4`).
     pub start_level: u8,
     /// Canonical starting sector label from [`sector_name`].
     pub sector_name: &'static str,
@@ -241,7 +242,7 @@ pub struct TelemetrySummary {
 pub struct CheckpointSummary {
     /// Sector key parsed from `meta.sectorCheckpoints`.
     pub sector: u8,
-    /// Sector level stored inside the binary checkpoint (`1..=3`).
+    /// Sector level stored inside the binary checkpoint (`1..=4`).
     pub level: u8,
     /// Canonical sector display name from [`sector_name`].
     pub sector_name: &'static str,

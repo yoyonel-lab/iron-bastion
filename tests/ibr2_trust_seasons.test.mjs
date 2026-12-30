@@ -139,6 +139,20 @@ test('A2 committed replays/*.ibr2 carry canonical season/tuningHash/levelHash st
   }
 });
 
+test('A2 static JS <-> PHP canonical season table parity (zero Docker)', () => {
+  const php = fs.readFileSync(path.join(ROOT, 'api', 'src', 'replay_validator.php'), 'utf8');
+  const simVer = Number(php.match(/const\s+IB_REPLAY_CURRENT_SIM_VERSION\s*=\s*(\d+)/)?.[1]);
+  assert.equal(simVer, IBR2_CANONICAL_SEASON.simVersion);
+  const season = php.match(/'season'\s*=>\s*'([^']+)'/)?.[1];
+  assert.equal(season, IBR2_CANONICAL_SEASON.season);
+  const tuning = php.match(/'tuning_hash'\s*=>\s*'([a-f0-9]{8})'/)?.[1];
+  assert.equal(tuning, IBR2_CANONICAL_SEASON.tuningHash);
+  for (const s of [1, 2, 3]) {
+    const lh = php.match(new RegExp(`${s}\\s*=>\\s*'([a-f0-9]{8})'`))?.[1];
+    assert.equal(lh, IBR2_CANONICAL_SEASON.levelHashes[s], `PHP level_hashes[${s}] mismatch`);
+  }
+});
+
 test('A2 JS <-> PHP exact parity for flags, sector_id 1..4, seasons, and 3 trust levels (Docker PHP 8.3)', async () => {
   const sandbox = await startLocalApiSandbox({ label: 'a2-php-parity' });
   try {
@@ -265,6 +279,20 @@ test('A2 JS <-> PHP exact parity for flags, sector_id 1..4, seasons, and 3 trust
           })
         )
       ).toString('base64'),
+      s4BossShort: Buffer.from(
+        encodeReplayBinary(
+          makeRec({
+            startLevel: 4,
+            totalTicks: 479,
+            meta: {
+              tuningHash: SCORING_TUNING_HASH,
+              levelHash: 'deadbeef',
+              season: IBR2_ACTIVE_SEASON,
+              transitionAudit: { runMode: 'boss_direct', ok: true, anomalyCount: 0 },
+            },
+          })
+        )
+      ).toString('base64'),
       s0: Buffer.from(
         (() => {
           const b = encodeReplayBinary(makeRec({ startLevel: 1, totalTicks: 8 }));
@@ -288,9 +316,13 @@ test('A2 JS <-> PHP exact parity for flags, sector_id 1..4, seasons, and 3 trust
         error_reporting(E_ALL);
         ini_set('display_errors', 'stderr');
         require '/var/www/html/api/src/bootstrap.php';
+        require '/var/www/html/api/src/db.php';
         require '/var/www/html/api/src/validator.php';
         require '/var/www/html/api/src/replay_validator.php';
+        require '/var/www/html/api/src/replay_repository.php';
         $in = json_decode(file_get_contents('/data/a2_parity.json'), true);
+        $s4BossRaw = base64_decode($in['s4BossShort']);
+        $retryRaw = base64_decode($in['retry']);
         $out = [
           'season' => ib_replay_canonical_seasons()['active'],
           'bits' => [
@@ -300,16 +332,30 @@ test('A2 JS <-> PHP exact parity for flags, sector_id 1..4, seasons, and 3 trust
           ],
           'maxSector' => IB_REPLAY_MAX_SECTOR_ID,
           'ranked' => ib_validate_ibr2_binary(base64_decode($in['ranked']), 4194304, 4194304),
-          'retry' => ib_validate_ibr2_binary(base64_decode($in['retry']), 4194304, 4194304),
+          'retry' => ib_validate_ibr2_binary($retryRaw, 4194304, 4194304),
           'skip' => ib_validate_ibr2_binary(base64_decode($in['skip']), 4194304, 4194304),
           'debug' => ib_validate_ibr2_binary(base64_decode($in['debug']), 4194304, 4194304),
           'badTuning' => ib_validate_ibr2_binary(base64_decode($in['badTuning']), 4194304, 4194304),
           'missingSeason' => ib_validate_ibr2_binary(base64_decode($in['missingSeason']), 4194304, 4194304),
           'missingMasks' => ib_validate_ibr2_binary(base64_decode($in['missingMasks']), 4194304, 4194304),
           's4' => ib_validate_ibr2_binary(base64_decode($in['s4']), 4194304, 4194304),
+          's4BossShort' => ib_validate_ibr2_binary($s4BossRaw, 4194304, 4194304),
           's0' => ib_validate_ibr2_binary(base64_decode($in['s0']), 4194304, 4194304),
           's5' => ib_validate_ibr2_binary(base64_decode($in['s5']), 4194304, 4194304),
         ];
+        $pdo = ib_open_db('/data');
+        $stored = ib_store_replay($pdo, '/data', $out['retry']['parsed'], [
+          'run_id' => 'a2-trust-reasons-roundtrip',
+          'session_id' => 'a2-sess',
+          'player_hash' => str_repeat('a', 64),
+          'device_type' => 'desktop',
+          'gpu_profile' => 'test',
+        ], $retryRaw, []);
+        $fetched = ib_get_replay_by_id($pdo, $stored['row']['id']);
+        $out['roundTripReasons'] = ib_format_replay_row($fetched, false)['trust_reasons'];
+        $mig1 = ib_run_migrations($pdo);
+        $mig2 = ib_run_migrations($pdo);
+        $out['migrateIdempotent'] = is_array($mig1) && is_array($mig2) && count($mig2['applied'] ?? []) === 0;
         $r = $out['ranked']['parsed'];
         $out['certified'] = ib_evaluate_replay_trust_level(
           1,
@@ -357,6 +403,12 @@ test('A2 JS <-> PHP exact parity for flags, sector_id 1..4, seasons, and 3 trust
       assert.equal(res.s4.parsed.sector_id, 4);
       assert.equal(res.s4.parsed.trust_level, 'archive_ghost');
       assert.ok(res.s4.parsed.trust_reasons.includes('level_hash_unregistered'));
+      assert.equal(res.s4BossShort.parsed.sector_id, 4);
+      assert.equal(res.s4BossShort.parsed.transition_valid, 0);
+      assert.equal(res.s4BossShort.parsed.trust_level, 'archive_ghost');
+      assert.ok(res.s4BossShort.parsed.trust_reasons.includes('transition_invalid'));
+      assert.ok(res.roundTripReasons.includes('retry_sector_used'));
+      assert.equal(res.migrateIdempotent, true);
       assert.equal(res.s0.ok, false);
       assert.equal(res.s0.error, 'invalid_sector_id');
       assert.equal(res.s5.ok, false);

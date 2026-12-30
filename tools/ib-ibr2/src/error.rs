@@ -42,7 +42,7 @@ pub enum Ibr2Error {
         /// Nonzero reserved field value.
         got: u32,
     },
-    /// Starting sector level was outside `1..=3`.
+    /// Starting sector level was outside `1..=4`.
     InvalidStartLevel {
         /// Out-of-range start level byte at offset 6.
         got: u8,

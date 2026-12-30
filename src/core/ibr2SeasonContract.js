@@ -60,6 +60,24 @@ export const SCORING_TUNING_HASH = fnv1a32Hex(canonicalJson(SCORING_TUNING_TABLE
 /** Active leaderboard season identifier derived from `SIM_COMPAT_VERSION` and `SCORING_TUNING_HASH`. */
 export const IBR2_ACTIVE_SEASON = `s${SIM_COMPAT_VERSION}-${SCORING_TUNING_HASH}`;
 
+const levelHashCache = new Map();
+
+/**
+ * Computes (once) and caches the canonical FNV-1a `levelHash` for a builtin sector ID (`1..3`).
+ * Avoids eager `getBuiltinLevel` hashing at module import time.
+ * @param {number} sectorId 1-based builtin sector ID.
+ * @returns {string | undefined}
+ */
+function getCachedBuiltinLevelHash(sectorId) {
+  if (sectorId !== 1 && sectorId !== 2 && sectorId !== 3) return undefined;
+  let hash = levelHashCache.get(sectorId);
+  if (hash === undefined) {
+    hash = fnv1a32Hex(canonicalJson(getBuiltinLevel(sectorId)));
+    levelHashCache.set(sectorId, hash);
+  }
+  return hash;
+}
+
 /**
  * Computes the canonical `levelHash` for a builtin sector ID (`1..3`) or returns `lvlDef.levelHash`
  * verbatim for compiled `schemaVersion: 2` levels.
@@ -77,12 +95,33 @@ export function resolveCanonicalLevelHash(lvlDef, sectorId) {
   return '';
 }
 
-/** Frozen canonical FNV-1a 8-char hex `levelHash` values for builtin sectors `1..3`. */
-export const CANONICAL_SECTOR_LEVEL_HASHES = Object.freeze({
-  1: fnv1a32Hex(canonicalJson(getBuiltinLevel(1))),
-  2: fnv1a32Hex(canonicalJson(getBuiltinLevel(2))),
-  3: fnv1a32Hex(canonicalJson(getBuiltinLevel(3))),
-});
+/**
+ * Frozen canonical FNV-1a 8-char hex `levelHash` lookup for builtin sectors `1..3`.
+ * Properties are computed lazily on first access so module import performs zero hashing.
+ * @type {Readonly<Record<number, string>>}
+ */
+export const CANONICAL_SECTOR_LEVEL_HASHES = Object.freeze(
+  Object.defineProperties(
+    {},
+    {
+      1: { enumerable: true, get: () => getCachedBuiltinLevelHash(1) },
+      2: { enumerable: true, get: () => getCachedBuiltinLevelHash(2) },
+      3: { enumerable: true, get: () => getCachedBuiltinLevelHash(3) },
+    }
+  )
+);
+
+/**
+ * Returns a fresh frozen map of canonical builtin sector hashes (`1..3`), computing lazily on first call.
+ * @returns {Readonly<Record<number, string>>}
+ */
+export function getCanonicalSectorLevelHashes() {
+  return Object.freeze({
+    1: /** @type {string} */ (getCachedBuiltinLevelHash(1)),
+    2: /** @type {string} */ (getCachedBuiltinLevelHash(2)),
+    3: /** @type {string} */ (getCachedBuiltinLevelHash(3)),
+  });
+}
 
 /** Frozen canonical season definition mirrored verbatim in `api/src/replay_validator.php`. */
 export const IBR2_CANONICAL_SEASON = Object.freeze({

@@ -7,6 +7,7 @@ ALTER TABLE replays ADD COLUMN tuning_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE replays ADD COLUMN level_hash TEXT NOT NULL DEFAULT '';
 ALTER TABLE replays ADD COLUMN season TEXT NOT NULL DEFAULT '';
 ALTER TABLE replays ADD COLUMN trust_level TEXT NOT NULL DEFAULT 'archive_ghost';
+ALTER TABLE replays ADD COLUMN trust_reasons TEXT NOT NULL DEFAULT '';
 ALTER TABLE replays ADD COLUMN certified INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_replays_season_trust_score ON replays(season, trust_level, score DESC);

@@ -222,8 +222,10 @@ function ib_evaluate_replay_transition_audit(
 /**
  * Classifies a structurally valid IBR2 replay into one of 3 trust levels:
  *  - Level 1 (`archive_ghost`): accepted for storage/ghost regardless of disqualifiers
- *  - Level 2 (`ranked_eligible`): zero skip/retry/debug-jump, valid transitions, canonical season hashes
- *  - Level 3 (`certified_top_n`): Level 2 AND server-confirmed headless re-simulation (`$certifiedTopN`)
+ *  - Level 2 (`ranked_eligible`): client-declared structural/seasonal eligibility (FNV-1a
+ *    compatibility stamp only — NOT a cryptographic anti-cheat proof).
+ *  - Level 3 (`certified_top_n`): Level 2 AND server-side headless re-simulation confirmation
+ *    (`$certifiedTopN`, gated by the Lot B leaderboard Go/No-Go).
  */
 function ib_evaluate_replay_trust_level(
     int $sectorId,

@@ -3,7 +3,7 @@
 //! ## Binary Layout (`IBR2` v2)
 //! - **Header (`32` bytes, little-endian)**:
 //!   - `0..4`: `magic` (`0x3252_4249`, ASCII `"IBR2"`)
-//!   - `4`: `version` (`2`), `5`: `header_flags`, `6`: `start_level` (`1..=3`), `7`: `tick_hz` (`60`)
+//!   - `4`: `version` (`2`), `5`: `header_flags`, `6`: `start_level` (`1..=4`), `7`: `tick_hz` (`60`)
 //!   - `8..12`: `seed` (`u32`), `12..16`: `total_ticks` (`u32`), `16..20`: `build_hash` (`u32`)
 //!   - `20..24`: `meta_len` (`u32`, `<= 16_384`), `24..28`: `crc32` over `[32..]`, `28..32`: `reserved` (`0`)
 //! - **Metadata (`meta_len` bytes)**: UTF-8 JSON object (`<= IBR2_MAX_META_DEPTH` nesting,
@@ -98,8 +98,8 @@ const AXIS_CLAMP_MAX: i32 = 32_767;
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 /// Minimum valid starting sector level (`S1`).
 const MIN_START_LEVEL: u8 = 1;
-/// Maximum valid starting sector level (`S3`).
-const MAX_START_LEVEL: u8 = 3;
+/// Maximum valid starting sector level (`S4`).
+const MAX_START_LEVEL: u8 = 4;
 
 /// Header byte offsets within the 32-byte `IBR2` v2 header.
 const HDR_OFF_VERSION: usize = 4;
@@ -220,7 +220,7 @@ pub struct DecodedReplay {
     pub header_flags: u8,
     /// Deterministic PRNG run seed (`u32`).
     pub seed: u32,
-    /// Starting sector index (`1..=3`).
+    /// Starting sector index (`1..=4`).
     pub start_level: u8,
     /// Simulation tick frequency in Hz (`60`).
     pub tick_hz: u8,

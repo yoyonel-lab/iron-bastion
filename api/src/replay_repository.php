@@ -206,6 +206,7 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                         'level_hash' => (string) ($parsedBinary['level_hash'] ?? ''),
                         'season' => (string) ($parsedBinary['season'] ?? ''),
                         'trust_level' => (string) ($parsedBinary['trust_level'] ?? IB_REPLAY_TRUST_ARCHIVE),
+                        'trust_reasons' => json_encode($parsedBinary['trust_reasons'] ?? [], JSON_UNESCAPED_SLASHES) ?: '[]',
                         'certified' => (int) ($parsedBinary['certified'] ?? 0),
                         'expires_at' => $expiresAt,
                     ];
@@ -238,6 +239,7 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                 'tuning_hash' => (string) ($parsedBinary['tuning_hash'] ?? ''), 'level_hash' => (string) ($parsedBinary['level_hash'] ?? ''),
                 'season' => (string) ($parsedBinary['season'] ?? ''),
                 'trust_level' => (string) ($parsedBinary['trust_level'] ?? IB_REPLAY_TRUST_ARCHIVE),
+                'trust_reasons' => json_encode($parsedBinary['trust_reasons'] ?? [], JSON_UNESCAPED_SLASHES) ?: '[]',
                 'certified' => (int) ($parsedBinary['certified'] ?? 0),
                 'created_at' => gmdate('Y-m-d\TH:i:s\Z', $now), 'expires_at' => $expiresAt,
             ];
@@ -282,6 +284,11 @@ function ib_format_replay_row(array $row, bool $isAdmin): array {
         'debug_jump_ticks' => (int) ($row['debug_jump_ticks'] ?? 0), 'transition_anomalies' => (int) ($row['transition_anomalies'] ?? 0),
         'tuning_hash' => (string) ($row['tuning_hash'] ?? ''), 'level_hash' => (string) ($row['level_hash'] ?? ''),
         'season' => (string) ($row['season'] ?? ''), 'trust_level' => $trustLevel,
+        'trust_reasons' => (static function (mixed $raw): array {
+            if (is_array($raw)) return array_values(array_map('strval', $raw));
+            $decoded = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+            return is_array($decoded) ? array_values(array_map('strval', $decoded)) : [];
+        })($row['trust_reasons'] ?? ''),
         'certified' => $certifiedInt === 1,
         'certification_badge' => ib_replay_certification_badge($trustLevel, $certifiedInt),
         'created_at' => (string) $row['created_at'], 'expires_at' => (int) ($row['expires_at'] ?? 0),
