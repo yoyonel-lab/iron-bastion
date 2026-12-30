@@ -1,5 +1,6 @@
 // @ts-check
 import * as THREE from 'three';
+import { COMBO_MAX_MULT } from '../core/scoringSpec.js';
 import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';
 import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
 import { setCachedText, setCachedClass } from './domFast.js';
@@ -9,18 +10,16 @@ const _projPos = new THREE.Vector3();
 const _tmpWorld = new THREE.Vector3();
 const SECTOR_FADE_SEC = 6.0;
 const HINT_FADE_SEC = 20.0;
-const COMBO_WINDOW_SEC = 3.5;
 const CRIT_COMMS_COOLDOWN_SEC = 12.0;
 const EDGE_MARGIN_PX = 24;
-const COMBO_HOT_THRESHOLD = 4;
 const SHIELD_CRITICAL_PCT = 30;
 
 /**
  * @typedef {object} HudOverlaysController
  * @property {(opts: { state: any, arenas: any, activeBoss: any, camera: THREE.Camera|null|undefined, sectorTagKey: string, isBossUi: boolean, isBossCombat: boolean, isCoreExposed: boolean, isCritical?: boolean, visualDt?: number }) => void} update Steps combo, sector chip fade, critical alerts, flight hints, and off-screen chevrons.
- * @property {(delta: number, wx: number, wy: number, wz: number) => void} enqueueScorePop Spawns a world-projected score popup and advances combo state.
- * @property {(state: any) => void} resetRunTrackers Resets run metrics, combo timers, critical overlays, and popup pool.
- * @property {() => { bestCombo: number, damageTaken: number }} getRunMetrics Returns peak combo and rounded cumulative shield damage.
+ * @property {(delta: number, wx: number, wy: number, wz: number) => void} enqueueScorePop Spawns a world-projected score popup (purely visual; zero score/combo mutation).
+ * @property {(state: any) => void} resetRunTrackers Resets run trackers, critical overlays, and popup pool.
+ * @property {() => { bestCombo: number, damageTaken: number }} getRunMetrics Returns last observed peak combo and rounded cumulative shield damage.
  */
 
 function renderHintChildren(doc, container, items) {
@@ -109,6 +108,7 @@ export function createHudOverlays({
 } = {}) {
   const $ = (id) => doc?.getElementById(id);
   const elSectorChip = $('hud-sector-chip'),
+    elNoHitBadge = $('hud-nohit-badge'),
     elScoreCombo = $('score-combo'),
     elScoreVal = $('score-val'),
     elScoreBox = /** @type {HTMLElement|null} */ (doc?.querySelector?.('.score-box') || null);
@@ -136,12 +136,9 @@ export function createHudOverlays({
   let lastScore = 0,
     lastSimTime = 0,
     lastShield = 100,
-    comboCount = 0,
-    bestCombo = 1,
-    damageTaken = 0;
-  let comboTimer = 0,
-    queuedScoreDelta = 0,
-    sectorKey = '',
+    lastBestCombo = 1,
+    lastDamageTaken = 0;
+  let sectorKey = '',
     sectorVisibleTime = 0,
     hintKey = '';
   let quietFlightTime = 0,
@@ -149,21 +146,17 @@ export function createHudOverlays({
     wasCritical = false,
     critCommsCooldown = 0;
 
-  function registerComboHit() {
-    comboCount = comboTimer > 0 ? Math.min(9, comboCount + 1) : 1;
-    if (comboCount > bestCombo) bestCombo = comboCount;
-    comboTimer = COMBO_WINDOW_SEC;
-  }
-
   function resetRunTrackers(state) {
     lastScore = state.score || 0;
     lastSimTime = state.simTime || 0;
     lastShield = state.shield ?? 100;
-    comboCount = damageTaken = comboTimer = queuedScoreDelta = sectorVisibleTime = quietFlightTime = 0;
-    bestCombo = 1;
+    lastBestCombo = Math.max(1, state.bestCombo || 1);
+    lastDamageTaken = Math.max(0, Math.round(state.runStats?.damageTaken ?? state.sectorDamageTaken ?? 0));
+    sectorVisibleTime = quietFlightTime = 0;
     wasCritical = false;
     critCommsCooldown = 0;
     setCls(elScoreCombo, 'comboHide', 'is-hidden', true);
+    setCls(elNoHitBadge, 'noHitHide', 'is-hidden', true);
     setCls(elCritVignette, 'critVig', 'active', false);
     setCls(elDamageArc, 'dmgArc', 'active', false);
     setCls(elCritBanner, 'critBanHide', 'is-hidden', true);
@@ -173,32 +166,39 @@ export function createHudOverlays({
 
   function enqueueScorePop(delta, wx, wy, wz) {
     if (!delta || delta <= 0) return;
-    queuedScoreDelta += delta;
-    registerComboHit();
     popFlight.enqueue(delta, wx, wy, wz, true);
   }
 
-  function updateScoreCombo(state, dt, visualDt, camera) {
-    const score = state.score || 0;
-    if (score > lastScore) {
-      const unqueued = score - lastScore - queuedScoreDelta;
-      queuedScoreDelta = 0;
-      if (unqueued > 0) {
-        registerComboHit();
-        popFlight.enqueue(unqueued, 0, 0, 0, false);
-      }
-    } else if (comboTimer > 0) {
-      comboTimer = Math.max(0, comboTimer - dt);
-      if (comboTimer === 0) comboCount = 0;
-    }
-    lastScore = score;
+  function updateScoreCombo(state, visualDt, camera) {
+    lastScore = state.score || 0;
+    lastBestCombo = Math.max(1, state.bestCombo || 1);
+    lastDamageTaken = Math.max(0, Math.round(state.runStats?.damageTaken ?? state.sectorDamageTaken ?? 0));
     popFlight.step(visualDt, camera);
-    if (!elScoreCombo) return;
-    const showCombo = comboCount >= 2;
-    setCls(elScoreCombo, 'comboHide', 'is-hidden', !showCombo);
-    if (showCombo) {
-      setCachedText(domCache, elScoreCombo, 'comboTxt', `\u00d7${comboCount} COMBO`);
-      setCls(elScoreCombo, 'comboHot', 'is-hot', comboCount >= COMBO_HOT_THRESHOLD);
+    if (elScoreCombo) {
+      const mult = Math.max(1, state.comboMult || 1);
+      const showCombo = mult >= 2;
+      setCls(elScoreCombo, 'comboHide', 'is-hidden', !showCombo);
+      if (showCombo) {
+        setCachedText(domCache, elScoreCombo, 'comboTxt', `\u00d7${mult} COMBO`);
+        setCls(elScoreCombo, 'comboHot', 'is-hot', mult >= COMBO_MAX_MULT);
+      }
+    }
+    if (elNoHitBadge) {
+      const fsmCur = state.fsm?.current;
+      const inCombatPhase =
+        !fsmCur ||
+        fsmCur === 'CORRIDOR_PLAY' ||
+        fsmCur === 'BOSS_APPROACH' ||
+        fsmCur === 'BOSS_REVEAL' ||
+        fsmCur === 'BOSS_COMBAT';
+      const showNoHit = Boolean(
+        state.started &&
+        !state.ended &&
+        !state.attractMode &&
+        inCombatPhase &&
+        (state.sectorDamageTaken || 0) === 0
+      );
+      setCls(elNoHitBadge, 'noHitHide', 'is-hidden', !showNoHit);
     }
   }
 
@@ -246,7 +246,6 @@ export function createHudOverlays({
 
   function updateHints(state, dt, isBoss, isCoreExposed, isCritical) {
     const sh = state.shield ?? 100;
-    if (sh < lastShield - 0.5) damageTaken += lastShield - sh;
     if (!elHints) {
       lastShield = sh;
       return;
@@ -330,7 +329,7 @@ export function createHudOverlays({
       typeof isCritical === 'boolean'
         ? isCritical
         : isCriticalVitals(Math.round(state.shield ?? 100), state.shipDamage?.perf?.integrityPct ?? 100);
-    updateScoreCombo(state, dt, popDt, camera);
+    updateScoreCombo(state, popDt, camera);
     updateSectorFade(sectorTagKey, dt, isBossUi, crit);
     updateCriticalOverlays(state, dt, crit, isBossUi);
     updateHints(state, dt, isBossCombat, isCoreExposed, crit);
@@ -341,6 +340,6 @@ export function createHudOverlays({
     update,
     enqueueScorePop,
     resetRunTrackers,
-    getRunMetrics: () => ({ bestCombo, damageTaken: Math.round(damageTaken) }),
+    getRunMetrics: () => ({ bestCombo: lastBestCombo, damageTaken: lastDamageTaken }),
   };
 }

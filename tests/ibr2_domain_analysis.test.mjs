@@ -425,7 +425,7 @@ test('replays/campaign.ibr2: canonical 3-sector reference decodes cleanly with S
   };
   const a = analyzeIbr2Replay(cand);
   assert.equal(a.header.totalTicks, 13433);
-  assert.equal(a.meta.finalScore, 90500);
+  assert.equal(a.meta.finalScore, 248680);
   assert.equal(a.meta.endFsm, 'VICTORY');
   assert.equal(a.checkpoints.length, 2);
   assert.equal(a.checkpoints[0].sector, 2);

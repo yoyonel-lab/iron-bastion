@@ -9,6 +9,7 @@ import { nextGameplayRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { awardComboKill } from '../core/scoringSpec.js';
 import { computeEnemyWingFlap } from '../physics/enemyHitboxes.js';
 import * as PAT from './patterns.js';
 import * as ED from './enemyDamage.js';
@@ -254,8 +255,8 @@ export function createCombatSystem(cfg) {
     for (let i = pool.activeCount - 1; i >= 0; i--) {
       const e = pool.slots[pool.activeIndices[i]];
       if (e.dying || e.currPos.z <= NOVA_BOMB_MIN_Z || (e.hp -= NOVA_BOMB_ENEMY_DAMAGE) > 0) continue;
-      state.score += e.scoreVal;
-      outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
+      const pts = awardComboKill(state, e.scoreVal);
+      outbox.emit(SIM_EVENT.SCORE_POP, pts, e.currPos.x, e.currPos.y, e.currPos.z);
       if (state.runStats) state.runStats.enemiesKilled++;
       detonateEnemy(pool, e, 'nova');
     }

@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  BOSS_VICTORY_SCORE,
+  COMBO_KILLS_PER_TIER,
+  COMBO_MAX_MULT,
+  COMBO_WINDOW_SEC,
+  DEFLECT_BONUS_PTS,
+  DEFLECT_COMBO_EXTEND_SEC,
+  NO_HIT_BONUS_PTS,
+  NO_HIT_MIN_SCORE,
+  SCORE_BARBETTE,
+  SCORE_SHIELD_GEN,
+  UNUSED_BOMB_BONUS_PTS,
+} from '../src/core/scoringSpec.js';
 import { SHIP_PART_SPECS } from '../src/gameplay/shipDamage.js';
 import { MIN_BRANCH_TELEGRAPH_LEAD_S } from '../src/core/v2RailBridge.js';
 import {
@@ -132,16 +145,14 @@ test('GDD core-loop matches shipDamage.js and st4d.constants.json SSOT', () => {
 });
 
 test('GDD scoring, projectile damage, and v2 telegraph match live SSOT', () => {
-  const collisionsSrc = read('src/gameplay/collisions.js');
   const projSrc = read('src/gameplay/combatProjectiles.js');
-
-  const scoreBarbette = extractNumber(collisionsSrc, /SCORE_BARBETTE\s*=\s*(\d+)/, 'SCORE_BARBETTE');
-  const scoreGen = extractNumber(collisionsSrc, /SCORE_SHIELD_GEN\s*=\s*(\d+)/, 'SCORE_SHIELD_GEN');
   const enemyDmg = extractNumber(projSrc, /ENEMY_BOLT_DAMAGE\s*=\s*(\d+)/, 'ENEMY_BOLT_DAMAGE');
 
   assertDocContains(read('docs/gdd/equilibrage-et-progression.md'), 'equilibrage-et-progression.md', [
-    `+${scoreBarbette}`,
-    `+${scoreGen}`,
+    `+${SCORE_BARBETTE}`,
+    `+${SCORE_SHIELD_GEN}`,
+    `+${DEFLECT_BONUS_PTS}`,
+    `+${UNUSED_BOMB_BONUS_PTS}`,
   ]);
   assertDocContains(read('docs/gdd/bestiaire-et-boss.md'), 'bestiaire-et-boss.md', [`\`${enemyDmg}\` dmg`]);
   assertDocContains(read('docs/gdd/campagne-et-level-design.md'), 'campagne-et-level-design.md', [
@@ -151,22 +162,15 @@ test('GDD scoring, projectile damage, and v2 telegraph match live SSOT', () => {
 
 test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', () => {
   const missionSrc = read('src/gameplay/missionDirector.js');
-  const hudSrc = read('src/ui/hudOverlays.js');
   const touchSrc = read('src/input/touchControls.js');
-  const statusSrc = read('src/ui/statusStrings.js');
   const phpValidatorSrc = read('api/src/replay_validator.php');
   const replayFmtSrc = read('src/core/replayFormat.js');
   const uxDoc = read('docs/gdd/ux-ecrans-et-accessibilite.md');
   const eqDoc = read('docs/gdd/equilibrage-et-progression.md');
 
   const endGuardSec = extractNumber(missionSrc, /END_SCREEN_GUARD_SEC\s*=\s*([\d.]+)/, 'END_SCREEN_GUARD_SEC');
-  const bossVictoryScore = extractNumber(missionSrc, /BOSS_VICTORY_SCORE\s*=\s*(\d+)/, 'BOSS_VICTORY_SCORE');
-  const comboWindowSec = extractNumber(hudSrc, /COMBO_WINDOW_SEC\s*=\s*([\d.]+)/, 'COMBO_WINDOW_SEC');
   const stickDeadzone = extractNumber(touchSrc, /TOUCH_STICK_DEADZONE\s*=\s*([\d.]+)/, 'TOUCH_STICK_DEADZONE');
   const swipeAxisRatio = extractNumber(touchSrc, /SWIPE_AXIS_RATIO\s*=\s*([\d.]+)/, 'SWIPE_AXIS_RATIO');
-  const noHitBonus = extractNumber(statusSrc, /NO_HIT_BONUS_PTS\s*=\s*(\d+)/, 'NO_HIT_BONUS_PTS');
-  const noHitMinScore = extractNumber(statusSrc, /NO_HIT_MIN_SCORE\s*=\s*(\d+)/, 'NO_HIT_MIN_SCORE');
-  const genDestroyPts = extractNumber(statusSrc, /GEN_DESTROY_PTS\s*=\s*(\d+)/, 'GEN_DESTROY_PTS');
   assert.equal(IBR2_MAX_CLOUD_UPLOAD_BYTES % 1024, 0, 'IBR2_MAX_CLOUD_UPLOAD_BYTES must be an exact KiB multiple');
   const cloudMaxKiB = IBR2_MAX_CLOUD_UPLOAD_BYTES / 1024;
   const pauseCapStates = Object.keys(GAME_STATE).filter((k) => getStateCaps(k).canPausePhoto);
@@ -201,11 +205,17 @@ test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', ()
   assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_MAX_CLOUD_UPLOAD_BYTES', `${cloudMaxKiB} KiB`);
 
   assertDocContains(eqDoc, 'equilibrage-et-progression.md', [
-    `BOSS_VICTORY_SCORE = ${bossVictoryScore}`,
-    `COMBO_WINDOW_SEC = ${comboWindowSec} s`,
-    `NO_HIT_BONUS_PTS = ${noHitBonus}`,
-    `NO_HIT_MIN_SCORE = ${noHitMinScore}`,
-    `GEN_DESTROY_PTS = ${genDestroyPts}`,
+    `SCORE_SHIELD_GEN = ${SCORE_SHIELD_GEN}`,
+    `SCORE_BARBETTE = ${SCORE_BARBETTE}`,
+    `BOSS_VICTORY_SCORE = ${BOSS_VICTORY_SCORE}`,
+    `COMBO_WINDOW_SEC = ${COMBO_WINDOW_SEC} s`,
+    `×${COMBO_MAX_MULT}`,
+    `tous les \`${COMBO_KILLS_PER_TIER}\` kills`,
+    `+${DEFLECT_COMBO_EXTEND_SEC} s`,
+    `NO_HIT_BONUS_PTS = ${NO_HIT_BONUS_PTS}`,
+    `NO_HIT_MIN_SCORE = ${NO_HIT_MIN_SCORE}`,
+    `DEFLECT_BONUS_PTS = ${DEFLECT_BONUS_PTS}`,
+    `UNUSED_BOMB_BONUS_PTS = ${UNUSED_BOMB_BONUS_PTS}`,
     `MOBILE: ${GPU_VRAM_BUDGET_MB.MOBILE} MB`,
     `PERFORMANCE: ${GPU_VRAM_BUDGET_MB.PERFORMANCE} MB`,
     `BALANCED: ${GPU_VRAM_BUDGET_MB.BALANCED} MB`,

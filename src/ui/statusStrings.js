@@ -1,16 +1,12 @@
 // @ts-check
 /** Centralized HUD, Boss, Comms, and Contextual Hint status strings (D3 / P5). Pure data + helpers. */
+import { BOSS_VICTORY_SCORE, UNUSED_BOMB_BONUS_PTS } from '../core/scoringSpec.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { isValidSectorId, resolveNextSector, resolveSectorTitle } from './sectorCatalog.js';
 
 const SHIELD_CRITICAL_PCT = 30;
 const SHIELD_WARN_PCT = 70;
 const AIRFRAME_CRITICAL_PCT = 40;
-const NO_HIT_BONUS_PTS = 2000;
-const NO_HIT_MIN_SCORE = 500;
-const COMBO_BONUS_PER_MULT = 150;
-const BOSS_DEFEAT_PTS = 5000;
-const GEN_DESTROY_PTS = 500;
 
 const fin = (v, fb = 0) => (Number.isFinite(v) ? v : fb);
 const pad6 = (v) => String(Math.max(0, Math.floor(fin(v)))).padStart(6, '0');
@@ -420,21 +416,32 @@ export function classifyMissionRank({ accuracyPct = 0, damageTaken = 0, bombsLos
   };
 }
 
-function buildScoreBreakdown(total, kills, bestCombo, damageTaken, runStats) {
-  const bossPts = Math.min(
-    total,
-    (runStats?.bossesDefeated || 0) * BOSS_DEFEAT_PTS + (runStats?.gensDestroyed || 0) * GEN_DESTROY_PTS
-  );
-  const remAfterBoss = total - bossPts;
-  const noHitBonus = damageTaken === 0 && total >= NO_HIT_MIN_SCORE ? Math.min(remAfterBoss, NO_HIT_BONUS_PTS) : 0;
-  const remAfterNoHit = remAfterBoss - noHitBonus;
-  const comboBonus = bestCombo >= 2 ? Math.min(remAfterNoHit, bestCombo * COMBO_BONUS_PER_MULT) : 0;
+function buildScoreBreakdown(total, kills, bestCombo, runStats) {
+  let rem = Math.max(0, Math.floor(fin(total)));
+  const take = (raw) => {
+    const v = Math.min(rem, Math.max(0, Math.round(fin(raw))));
+    rem -= v;
+    return v;
+  };
+  const bossPts = take(fin(runStats?.bossesDefeated) * BOSS_VICTORY_SCORE);
+  const comboBonus = take(runStats?.comboBonusPts);
+  const deflectBonus = take(runStats?.deflectBonusPts);
+  const noHitBonus = take(runStats?.noHitBonusPts);
+  const unusedBombBonus = take(runStats?.unusedBombBonusPts);
+  const basePts = rem;
+  const deflects = Math.max(0, Math.floor(fin(runStats?.deflects)));
+  const unusedBombs =
+    UNUSED_BOMB_BONUS_PTS > 0 ? Math.max(0, Math.round(unusedBombBonus / UNUSED_BOMB_BONUS_PTS)) : 0;
   return {
-    baseLabel: `Base score — ${kills} kills · structures`,
-    baseText: grp3(Math.max(0, remAfterNoHit - comboBonus)),
+    baseLabel: `Base score — ${kills} kills · structures · bonuses`,
+    baseText: grp3(basePts),
     comboLabel: `Combo bonus (peak ×${Math.max(1, bestCombo)})`,
     comboText: `+${grp3(comboBonus)}`,
+    deflectLabel: `Deflect bonus (${deflects})`,
+    deflectText: `+${grp3(deflectBonus)}`,
     noHitText: `+${grp3(noHitBonus)}`,
+    bombsLabel: `Unused bombs (${unusedBombs})`,
+    bombsText: `+${grp3(unusedBombBonus)}`,
     bossText: `+${grp3(bossPts)}`,
     totalText: formatSpacedScore(total),
   };
@@ -529,7 +536,7 @@ export function computeMissionReport({
       scoreStr,
       scoreSpaced: formatSpacedScore(scoreInt),
     },
-    breakdown: buildScoreBreakdown(scoreInt, kills, peakCombo, dmgInt, runStats),
+    breakdown: buildScoreBreakdown(scoreInt, kills, peakCombo, runStats),
     tip: resolveDeathTip(impactType, lvl, phase),
     nextSector,
     retrySectorLabel: `RETRY SECTOR ${String(retryLevel || lvl).padStart(2, '0')}`,

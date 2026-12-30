@@ -65,14 +65,25 @@ test('statusStrings D5 helpers: pause chip, death tips, rank classification, and
   assert.equal(classifyMissionRank({ accuracyPct: 45, damageTaken: 260, bombsLost: 2 }).letter, 'B');
   assert.equal(classifyMissionRank({ accuracyPct: 20, damageTaken: 420, bombsLost: 3 }).letter, 'C');
 
-  // Victory report breakdown sums strictly to total score
+  // Victory report breakdown uses authoritative sim runStats and sums strictly to total score
   const winRep = computeMissionReport({
     victory: true,
     level: 1,
     score: 18250,
-    runStats: { enemiesKilled: 40, barbettesDestroyed: 3, gensDestroyed: 2, bossesDefeated: 1, bombsUsed: 1 },
+    runStats: {
+      enemiesKilled: 40,
+      barbettesDestroyed: 3,
+      gensDestroyed: 2,
+      bossesDefeated: 1,
+      bombsUsed: 1,
+      deflects: 4,
+      comboBonusPts: 1800,
+      deflectBonusPts: 600,
+      noHitBonusPts: 0,
+      unusedBombBonusPts: 1000,
+    },
     runTimeSec: 252,
-    bestCombo: 6,
+    bestCombo: 4,
     shotsFired: 100,
     shotsHit: 68,
     damageTaken: 124,
@@ -89,7 +100,9 @@ test('statusStrings D5 helpers: pause chip, death tips, rank classification, and
   const sum =
     parseNum(winRep.breakdown.baseText) +
     parseNum(winRep.breakdown.comboText) +
+    parseNum(winRep.breakdown.deflectText) +
     parseNum(winRep.breakdown.noHitText) +
+    parseNum(winRep.breakdown.bombsText) +
     parseNum(winRep.breakdown.bossText);
   assert.equal(sum, 18250);
 
@@ -621,13 +634,18 @@ test('outboxConsumer populates Screen 07 Victory & Screen 08 Defeat DOM with rea
   state.level = 1;
   state.simTime = 10;
   state.bombs = 2;
+  state.bestCombo = 5;
   state.runStats.enemiesKilled = 18;
   state.runStats.bossesDefeated = 1;
   state.runStats.bombsUsed = 1;
+  state.runStats.deflects = 2;
+  state.runStats.deflectBonusPts = 300;
+  state.runStats.unusedBombBonusPts = 1000;
+  state.runStats.damageTaken = 64;
 
   const consumer = createOutboxConsumer({
     state,
-    getRunMetrics: () => ({ bestCombo: 5, damageTaken: 64 }),
+    getRunMetrics: () => ({ bestCombo: 2, damageTaken: 12 }),
   });
   const ob = createOutbox(32);
   ob.emit(SIM_EVENT.MISSION_UI_START);

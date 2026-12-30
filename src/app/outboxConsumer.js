@@ -76,6 +76,12 @@ export function createOutboxConsumer(cfg = {}) {
   function buildEndReport(e) {
     const m = getRunMetrics?.() || {};
     const simNow = state?.simTime || 0;
+    const simBestCombo = state?.bestCombo;
+    const simDamageTaken = state?.checkpointPartialStats ? undefined : state?.runStats?.damageTaken;
+    const minShieldFallback = Math.max(
+      0,
+      DEFAULT_MIN_SHIELD_PCT - (state?.runStats?.minShield ?? DEFAULT_MIN_SHIELD_PCT)
+    );
     return computeMissionReport({
       victory: Boolean(e.a),
       retryLevel: e.b || 0,
@@ -83,12 +89,15 @@ export function createOutboxConsumer(cfg = {}) {
       level: e.d || state?.level || 1,
       runStats: state?.runStats || null,
       runTimeSec: simNow >= tracker.startSimTime ? simNow - tracker.startSimTime : simNow,
-      bestCombo: m.bestCombo || DEFAULT_BEST_COMBO,
+      bestCombo:
+        Number.isFinite(simBestCombo) && simBestCombo >= 1 ? simBestCombo : m.bestCombo || DEFAULT_BEST_COMBO,
       shotsFired: tracker.shotsFired,
       shotsHit: tracker.shotsHit,
-      damageTaken:
-        m.damageTaken ??
-        Math.max(0, DEFAULT_MIN_SHIELD_PCT - (state?.runStats?.minShield ?? DEFAULT_MIN_SHIELD_PCT)),
+      damageTaken: state?.checkpointPartialStats
+        ? minShieldFallback
+        : Number.isFinite(simDamageTaken)
+          ? simDamageTaken
+          : (m.damageTaken ?? minShieldFallback),
       bombsLeft: state?.bombs ?? 0,
       impactType: state?.shipDamage?.lastEvent?.impactType || null,
       phase: state?.fsm?.activePhase || state?.phase || 1,

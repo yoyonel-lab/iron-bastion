@@ -10,6 +10,7 @@ import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { RUN_MODE, resolveRunMode } from '../core/transitionContract.js';
 import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
+import { BOSS_VICTORY_SCORE, awardSectorEndBonuses, resetSectorScoring } from '../core/scoringSpec.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevelWave } from './patterns.js';
 import { getCompiledBezierCurve, getLevel, getNextLevelId, resolveLevelFromHash } from './levelLoader.js';
@@ -20,8 +21,6 @@ import { getV2RailRuntime } from '../core/v2RailBridge.js';
 
 /** Post-end-screen input guard duration in seconds. */
 const END_SCREEN_GUARD_SEC = 0.45;
-/** Score awarded upon defeating a sector boss. */
-const BOSS_VICTORY_SCORE = 5000;
 /** Shield bonus and phase invulnerability durations (s) at sector entry / boss start. */
 const SECTOR_CLEAR_SHIELD_BONUS = 35;
 const SECTOR_ADVANCE_INVULN_SEC = 3.0;
@@ -42,7 +41,7 @@ const SAN_K0 = 'rollAngle pitch pitchVel yaw yawVel bank bankVel'.split(' ');
 const SAN_QUATS = ['currAttitudeQuat', 'prevAttitudeQuat', 'currRollQuat', 'prevRollQuat'];
 const SAN_VECS = ['camShake', 'camPrevShake', 'shipJolt', 'shipPrevJolt'];
 const FRESH_S0 =
-  'simTime traumaTime fireCooldown fireHoldTime reticleHitTimer phaseTimer worldScrollZ prevWorldScrollZ bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost score waveCursor ringCursor'.split(
+  'simTime traumaTime fireCooldown fireHoldTime reticleHitTimer phaseTimer worldScrollZ prevWorldScrollZ bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost score comboKills comboTimer sectorDamageTaken sectorStartScore waveCursor ringCursor'.split(
     ' '
   );
 /**
@@ -171,10 +170,12 @@ export function createMissionDirector(cfg) {
     b.subPhase = 'SINKING';
     bossSys.resetBossBeam(b);
     b.coreHp = 0;
+    const { totalBonus } = awardSectorEndBonuses(state);
     state.score += BOSS_VICTORY_SCORE;
     if (state.runStats) state.runStats.bossesDefeated++;
     b.bridgeCoreGroup.getWorldPosition(_vA);
     outbox.emit(SIM_EVENT.SCORE_POP, BOSS_VICTORY_SCORE, _vA.x, _vA.y, _vA.z);
+    if (totalBonus > 0) outbox.emit(SIM_EVENT.SCORE_POP, totalBonus, _vA.x, _vA.y + 1.8, _vA.z);
     combat.spawnFireball(_vA, 3.8, true, false, null, b.isSerpentine ? 2 : 0);
     const ba = getLevel(state.level)?.bossArena;
     const spk = ba?.defeatSpeaker || 'HOSTILE COMMANDER';
@@ -197,6 +198,7 @@ export function createMissionDirector(cfg) {
     state.phaseTimer = state.waveCursor = state.ringCursor = state.invulnTimer = state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = SECTOR_ADVANCE_INVULN_SEC;
     state.shield = Math.min(100, state.shield + SECTOR_CLEAR_SHIELD_BONUS);
+    resetSectorScoring(state);
     if (lvlDef?.waterfall && basinY > 0) {
       sector.resetJungleCorridor(basinY);
       sector.setFlightAltitude(flightFloorY);
@@ -369,6 +371,8 @@ export function createMissionDirector(cfg) {
     if (state.fsm && !preserveHistory) state.fsm.transitionCount = state.fsm.historyHead = 0;
     state.worldSpeed = state.bossRevealEntrySpeed = INITIAL_WORLD_SPEED;
     state.timeScale = state.bossRevealT = state.weaponTier = 1;
+    state.comboMult = state.bestCombo = 1;
+    state.checkpointPartialStats = false;
     state.bossApproachActive = state.wasBoosting = state.wasBraking = orbitControls.enabled = false;
     state.shield = state.boost = 100;
     state.bombs = 3;
@@ -424,6 +428,7 @@ export function createMissionDirector(cfg) {
     state.weaponTier = cp.weaponTier;
     state.bombs = cp.bombs;
     state.checkpoint = { ...cp };
+    resetSectorScoring(state);
     state.invulnTimer = 0;
     state.phaseInvulnTimer = MISSION_START_INVULN_SEC;
     spawnInitialSectorEncounter(cp.level);

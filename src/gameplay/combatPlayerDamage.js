@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
+import { awardDeflect } from '../core/scoringSpec.js';
 import { REPAIR_PRIORITY_ORDER, SHIP_PART_SPECS, applyShipPartDamage, repairShipParts } from './shipDamage.js';
 
 /** Invulnerability durations in seconds after terrain vs combat impacts. */
@@ -111,8 +112,11 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
     if (isPhaseInvuln(state) || state.invulnTimer > INVULN_OVERRIDE_THRESHOLD_SEC) return true;
     if (!isTerrain && (kind === 'projectile' || kind === 'boss_bolt') && state.rollTimer > 0) {
       state.rollDeflectFlash = ROLL_DEFLECT_FLASH_SEC;
+      const pts = awardDeflect(state, kind === 'boss_bolt');
+      const pos = hitPos || kin.shipPos;
+      outbox.emit(SIM_EVENT.SCORE_POP, pts, pos.x, pos.y, pos.z);
       outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-      vfx.spawnRicochet(hitPos || kin.shipPos);
+      vfx.spawnRicochet(pos);
       state.trauma = clamp(state.trauma + 0.18, 0, 1);
       outbox.emit(SIM_EVENT.HAPTIC_LOCK);
       return true;
@@ -226,8 +230,14 @@ export function createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngin
       if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
       if (isTerrain) state.terrainInvulnTimer = TERRAIN_INVULN_SEC;
       else state.invulnTimer = COMBAT_INVULN_SEC;
+      const prevShield = state.shield;
       state.shield = Math.max(0, state.shield - amount);
-      if (state.runStats && state.shield < state.runStats.minShield) state.runStats.minShield = state.shield;
+      const actualDmg = Math.max(0, prevShield - state.shield);
+      state.sectorDamageTaken = (state.sectorDamageTaken || 0) + actualDmg;
+      if (state.runStats) {
+        state.runStats.damageTaken = (state.runStats.damageTaken || 0) + actualDmg;
+        if (state.shield < state.runStats.minShield) state.runStats.minShield = state.shield;
+      }
       damageShipPart(partId, amount, kind, obsClass, pos);
       applyImpactFeedback(kind, impactScale, pos);
       if (kind === 'terrain' && impactScale >= 0.4) vfx.spawnFireball(kin.shipPos, 0.72 * impactScale, false);
