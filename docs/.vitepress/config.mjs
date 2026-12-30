@@ -124,6 +124,7 @@ export default withMermaid(
             { text: 'Bestiaire & Boss', link: '/gdd/bestiaire-et-boss' },
             { text: 'Direction Artistique & Audio', link: '/gdd/direction-artistique-et-audio' },
             { text: 'Équilibrage & Progression', link: '/gdd/equilibrage-et-progression' },
+            { text: 'UX, Écrans & Accessibilité', link: '/gdd/ux-ecrans-et-accessibilite' },
           ],
         },
         {

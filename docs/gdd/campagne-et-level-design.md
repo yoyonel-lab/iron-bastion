@@ -28,6 +28,8 @@ flowchart LR
 > - **S1** (`33`) : `22` `xfoil`, `8` `skimmer`, `3` `frigate`.
 > - **S2** (`47`) : `25` `interceptor`, `14` `crawler`, `8` `gunship`.
 > - **S3** (`49`) : `29` `wasp`, `12` `piranha`, `8` `cayman`.
+>
+> **Différenciation structurelle S1–S3 vs S4** : S1, S2 et S3 partagent un squelette commun **`50 s` / `11` vagues** sur rail `v1` (varie la densité et le biome) ; **S4** rompt volontairement ce gabarit via une structure en `5` actes asymétriques, dénivelés Bishop `v2` et bifurcation réconvergente `C¹`.
 
 |          S1 — Ocean Oil-Rig (`v0.53.1`)          |           S2 — Red Canyon (`v0.53.1`)           |               S3 — Gorge & Cascade (`v0.53.1`)                |
 | :----------------------------------------------: | :---------------------------------------------: | :-----------------------------------------------------------: |
@@ -53,13 +55,23 @@ flowchart TD
   A4 --> A5["Acte V : Coeur du Volcan / Caldeira (90-120 s · Boss Final 10/10)"]
 ```
 
-|  Acte   | Environnement Réunion                        | Durée cible | Rail 3D `v2` & Cinématique                                  | Rythme / Menaces clés                                                                              | Éléments visuels / Shaders réutilisés                        |
-| :-----: | :------------------------------------------- | :---------: | :---------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
-|  **I**  | **Approche Océan Indien**                    |  `45–60 s`  | Survol maritime dégagé face au cône volcanique.             | Patrouilles aériennes, montée progressive, premier lock-on longue portée.                          | Houle **Gerstner 4 ondes**, récifs coralliens, ciel 2.5D.    |
-| **II**  | **Littoral & Plage (sable noir basaltique)** |  `45–60 s`  | Trajectoire rasante proche du rivage et des rouleaux.       | Batteries côtières rasantes, esquives latérales, anneaux bas sur l'écume.                          | Stencil eau + _Rooster-Tail_, sable noir humide, lagon.      |
-| **III** | **Forêt Tropicale des Hauts**                |  `60–75 s`  | Montée d'altitude + courbes Bishop serrées + **fork `v2`**. | **Route haute crête** (G-Rings, lisibilité) vs **route basse ravine** (risque/score).              | Impostors 2.5D + feuillage cutout + brume humide.            |
-| **IV**  | **Cavité & Veine de Lave (Piton)**           |  `60–75 s`  | Plongée souterraine, dénivelé & **roulis contrôlé**.        | Chutes de basalte, colonnes magmatiques, virages aveugles télégraphiés.                            | Émissif magma corps noir (`pyro-unified-v1`), **GI chaude**. |
+|  Acte   | Environnement Réunion                        | Durée cible | Rail 3D `v2` & Cinématique                                  | Rythme / Menaces clés                                                                                                         | Éléments visuels / Shaders réutilisés                        |
+| :-----: | :------------------------------------------- | :---------: | :---------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
+|  **I**  | **Approche Océan Indien**                    |  `45–60 s`  | Survol maritime dégagé face au cône volcanique.             | Patrouilles aériennes, montée progressive, premier lock-on longue portée.                                                     | Houle **Gerstner 4 ondes**, récifs coralliens, ciel 2.5D.    |
+| **II**  | **Littoral & Plage (sable noir basaltique)** |  `45–60 s`  | Trajectoire rasante proche du rivage et des rouleaux.       | Batteries côtières rasantes, esquives latérales, anneaux bas sur l'écume.                                                     | Stencil eau + _Rooster-Tail_, sable noir humide, lagon.      |
+| **III** | **Forêt Tropicale des Hauts**                |  `60–75 s`  | Montée d'altitude + courbes Bishop serrées + **fork `v2`**. | **Route haute crête** (G-Rings, lisibilité) vs **route basse ravine** (risque/score).                                         | Impostors 2.5D + feuillage cutout + brume humide.            |
+| **IV**  | **Cavité & Veine de Lave (Piton)**           |  `60–75 s`  | Plongée souterraine, dénivelé & **roulis contrôlé**.        | Chutes de basalte, colonnes magmatiques, virages aveugles télégraphiés.                                                       | Émissif magma corps noir (`pyro-unified-v1`), **GI chaude**. |
 |  **V**  | **Cœur du Volcan (Chambre / Caldeira)**      | `90–120 s`  | Transition d'arène circulaire + caméra `C²` boss.           | Affrontement `3` phases contre **`Pyro-Phénix`** (`Ignis-Salamander` → `Post-1.0`, voir [Bestiaire](./bestiaire-et-boss.md)). | Arène caldeira, éclairs de lave, fumées curl-noise.          |
+
+### Table des Densités, Couloirs & Courbes de Vitesse S4 (`Cible v1.0.0`, [Epic `#311`](https://github.com/yoyonel-lab/iron-bastion/issues/311))
+
+|  Acte   |  Ennemis / min  |  Props / min   |          Enveloppe couloir (`±X` · `Y`)          | Vitesse nominale / boost | Note de rythme / repère                                     |
+| :-----: | :-------------: | :------------: | :----------------------------------------------: | :----------------------: | :---------------------------------------------------------- |
+|  **I**  |     `28–36`     |    `18–26`     |              `±34 u` · `[3, 28] u`               |   `72 u/s` / `126 u/s`   | Approche océan dégagée, lecture longue portée.              |
+| **II**  |     `38–48`     |    `32–44`     |             `±28 u` · `[2.5, 22] u`              |   `72 u/s` / `126 u/s`   | Ras-de-flots basaltique, esquives latérales nerveuses.      |
+| **III** |     `42–54`     |    `70–95`     | `±26 u` (crête) / `±18 u` (ravine) · `[4, 34] u` |   `72 u/s` / `126 u/s`   | Montée Bishop + **fork `v2`** (`telegraphLeadS ≥ 315 m`).   |
+| **IV**  |     `46–58`     |    `40–55`     |              `±18 u` · `[3, 18] u`               |   `72 u/s` / `126 u/s`   | Tube de lave, roulis contrôlé, **zéro obstacle `< 2.0 s`**. |
+|  **V**  | Boss `3` phases | Arène caldeira |              `±40 u` · `[4, 32] u`               |    Vitesse arène boss    | Sas de respiration **`2–3 s`** + puits central caldeira.    |
 
 ### Courbe de Tension Émotionnelle S4
 
@@ -84,7 +96,7 @@ Sources : [levelSchema.js](../../src/core/levelSchema.js), [v2DemoLevel.js](../.
 | :--------------------------------------------------------------------------: | :--------------------------------------------------------------------------------: |
 | ![Bishop Tube V2](/images/studio-level-v2/01-v2-new-sector-bishop-tube.webp) | ![Fork Gameplay V2](/images/studio-level-v2/05-v2-live-branch-split-gameplay.webp) |
 
-> *Captures techniques preuve moteur Rail 3D `v2` (`v0.53.1`) — pas la direction artistique finale S4.*
+> _Captures techniques preuve moteur Rail 3D `v2` (`v0.53.1`) — pas la direction artistique finale S4._
 
 ---
 
@@ -92,6 +104,6 @@ Sources : [levelSchema.js](../../src/core/levelSchema.js), [v2DemoLevel.js](../.
 
 - **Plancher d'altitude garanti** : utiliser systématiquement `altitudeContract.js` sur la transition Océan → Plage → Ravines (Actes I–III) afin d'éviter tout clipping ou snap brutal.
 - **Clarté en courbe aveugle (Acte IV)** : aucun obstacle létal ne doit apparaître à moins de `2.0 s` de distance à vitesse Boost (`126 u/s`) en sortie de virage du tube de lave.
-- **Gate Go/No-Go Vertical Slice Acte IV** : prototyper l'Acte IV seul (tube de lave) avec seuils `≥ 60 FPS` soutenus Mali-G610 + confort roll + règle `2.0 s` avant d'engager les `5` actes (**repli : S4 en `3` actes** `Océan → Forêt+fork → Caldeira`, tube de lave reporté en `Post-1.0`).
+- **Gate Go/No-Go Vertical Slice Acte IV ([Lot D `#315`](https://github.com/yoyonel-lab/iron-bastion/issues/315))** : prototyper l'Acte IV seul (tube de lave) avec seuils **`≥ 60 FPS` soutenus `Mali-G610`**, **`1% Low ≥ 45 FPS`**, respect **`GPU_VRAM_BUDGET_MB`**, règle **`≥ 2.0 s` en courbe aveugle** et validation **confort roll** avant d'engager les `5` actes (**GO `5` actes** vs **repli : S4 en `3` actes** `Océan → Forêt+fork → Caldeira`, tube de lave reporté en `Post-1.0` — [Lot E `#316`](https://github.com/yoyonel-lab/iron-bastion/issues/316)).
 - **Beat de respiration Acte IV → Acte V** : ménager un sas de **`2–3 s`** avec repère visuel fixe (puits central de la caldeira) à la sortie du tunnel avant le déclenchement du combat `Pyro-Phénix`.
 - **Budget perf Mobile TBDR** : plafonner les lumières dynamiques du tube de lave (`0` `PointLight` supplémentaires en masse ; privilégier GI chaude pré-bakée + émissif analytique `pyro-unified-v1`).

@@ -64,6 +64,7 @@ const DOC_CHECKS = [
   { path: 'gdd/bestiaire-et-boss', mermaidCards: 1, images: 4 },
   { path: 'gdd/direction-artistique-et-audio', images: 4, textMatch: 'Direction Artistique' },
   { path: 'gdd/equilibrage-et-progression', mermaidCards: 1, images: 3 },
+  { path: 'gdd/ux-ecrans-et-accessibilite', mermaidCards: 1, images: 4, textMatch: 'Accessibilité' },
 ];
 
 function collectDocConsole(params, errors) {
@@ -73,12 +74,23 @@ function collectDocConsole(params, errors) {
   }
 }
 
+const activeStops = new Set();
+
+function stopAllActive() {
+  for (const stop of [...activeStops]) stop();
+}
+
 async function startVitepressServer(args, basePrefix) {
   const port = await getFreePort();
   const srv = spawn('./node_modules/.bin/vitepress', [...args, '--host', '127.0.0.1', '--port', String(port)], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, DOCS_BASE: basePrefix, FORCE_COLOR: '0', NO_COLOR: '1' },
   });
+  const stop = () => {
+    activeStops.delete(stop);
+    srv.kill('SIGKILL');
+  };
+  activeStops.add(stop);
   const baseUrl = `http://127.0.0.1:${port}${basePrefix}`;
   try {
     await waitServerReady({
@@ -90,10 +102,10 @@ async function startVitepressServer(args, basePrefix) {
       label: `vitepress ${args[0]}`,
     });
   } catch (err) {
-    srv.kill('SIGKILL');
+    stop();
     throw err;
   }
-  return { baseUrl, stop: () => srv.kill('SIGKILL') };
+  return { baseUrl, stop };
 }
 
 function buildExpectationExpr(spec) {
@@ -117,8 +129,11 @@ function buildExpectationExpr(spec) {
   if (spec.minRefRows) {
     checks.push(`document.querySelectorAll('.ref-specs-table tbody tr').length >= ${spec.minRefRows}`);
   }
+  if (spec.textMatch) {
+    checks.push(`document.body.innerText.includes(${JSON.stringify(spec.textMatch)})`);
+  }
   if (checks.length > 0) return checks.join(' && ');
-  return `document.body.innerText.includes(${JSON.stringify(spec.textMatch || 'IRON BASTION')})`;
+  return `document.body.innerText.includes('IRON BASTION')`;
 }
 
 async function verifyMermaidInteraction(evalJS) {
@@ -208,35 +223,51 @@ async function runSuiteInSession(mode, baseUrl) {
       onConsole: collectDocConsole,
     }
   );
+  const close = () => {
+    activeStops.delete(close);
+    session.close();
+  };
+  activeStops.add(close);
   try {
     await verifySuiteRoutes(session, baseUrl, true, mode);
     return { mode, routesChecked: DOC_CHECKS.length, issues: 0 };
   } finally {
-    session.close();
+    close();
   }
 }
 
 async function main() {
-  const results = await Promise.allSettled([
-    startVitepressServer(['dev', 'docs'], '/'),
-    startVitepressServer(['preview', 'docs', '--base', '/iron-bastion/docs/'], '/iron-bastion/docs/'),
-  ]);
-  const started = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
-  const failed = results.find((r) => r.status === 'rejected');
-  if (failed) {
-    for (const srv of started) srv.stop();
-    throw failed.reason;
-  }
-  const [devSrv, prevSrv] = started;
+  const onSigInt = () => {
+    stopAllActive();
+    process.exit(130);
+  };
+  const onSigTerm = () => {
+    stopAllActive();
+    process.exit(143);
+  };
+  process.once('SIGINT', onSigInt);
+  process.once('SIGTERM', onSigTerm);
   try {
+    const results = await Promise.allSettled([
+      startVitepressServer(['dev', 'docs'], '/'),
+      startVitepressServer(['preview', 'docs', '--base', '/iron-bastion/docs/'], '/iron-bastion/docs/'),
+    ]);
+    const started = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) {
+      for (const srv of started) srv.stop();
+      throw failed.reason;
+    }
+    const [devSrv, prevSrv] = started;
     const suites = await Promise.all([
       runSuiteInSession('dev', devSrv.baseUrl),
       runSuiteInSession('preview', prevSrv.baseUrl),
     ]);
     console.log(JSON.stringify({ ok: true, suites }));
   } finally {
-    devSrv.stop();
-    prevSrv.stop();
+    process.off('SIGINT', onSigInt);
+    process.off('SIGTERM', onSigTerm);
+    stopAllActive();
   }
 }
 

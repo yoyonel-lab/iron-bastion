@@ -4,9 +4,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SHIP_PART_SPECS } from '../src/gameplay/shipDamage.js';
 import { MIN_BRANCH_TELEGRAPH_LEAD_S } from '../src/core/v2RailBridge.js';
+import {
+  IBR2_VERSION,
+  SIM_COMPAT_VERSION,
+  IBR2_TICK_HZ,
+  IBR2_HEADER_BYTES,
+  IBR2_BYTES_PER_TICK,
+  IBR2_MAX_META_BYTES,
+  IBR2_MAX_CLOUD_UPLOAD_BYTES,
+} from '../src/core/replayFormat.js';
+import {
+  GPU_VRAM_BUDGET_MB,
+  GPU_SHADER_BUDGET,
+  GPU_PASS_CONTRACTS,
+  GPU_STAGE_BUDGETS,
+} from '../src/core/gpuBudgets.js';
+import { STICK_RADIUS_PX, SWIPE_MIN_PX, SWIPE_MAX_MS } from '../src/input/touchControls.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const grp3 = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function extractNumber(src, regex, label) {
   const m = src.match(regex);
@@ -18,6 +37,11 @@ function assertDocContains(docText, docName, tokens) {
   for (const token of tokens) {
     assert.ok(docText.includes(token), `${docName} missing parity token: "${token}"`);
   }
+}
+
+function assertDocRow(docText, docName, key, val) {
+  const re = new RegExp(`\\|\\s*\`${escRe(key)}\`\\s*\\|\\s*\`${escRe(val)}\`\\s*(?:\\(|\\|)`);
+  assert.match(docText, re, `${docName} missing row-bound parity: ${key} -> ${val}`);
 }
 
 test('GDD bestiaire matches bossSystem.js and levelsBuiltin.js SSOT', () => {
@@ -123,4 +147,75 @@ test('GDD scoring, projectile damage, and v2 telegraph match live SSOT', () => {
   assertDocContains(read('docs/gdd/campagne-et-level-design.md'), 'campagne-et-level-design.md', [
     `telegraphLeadS ≥ ${MIN_BRANCH_TELEGRAPH_LEAD_S} m`,
   ]);
+});
+
+test('GDD UX/accessibilite, IBR2 versioning and GPU budgets match live SSOT', () => {
+  const missionSrc = read('src/gameplay/missionDirector.js');
+  const hudSrc = read('src/ui/hudOverlays.js');
+  const touchSrc = read('src/input/touchControls.js');
+  const statusSrc = read('src/ui/statusStrings.js');
+  const uxDoc = read('docs/gdd/ux-ecrans-et-accessibilite.md');
+  const eqDoc = read('docs/gdd/equilibrage-et-progression.md');
+
+  const endGuardSec = extractNumber(missionSrc, /END_SCREEN_GUARD_SEC\s*=\s*([\d.]+)/, 'END_SCREEN_GUARD_SEC');
+  const bossVictoryScore = extractNumber(missionSrc, /BOSS_VICTORY_SCORE\s*=\s*(\d+)/, 'BOSS_VICTORY_SCORE');
+  const comboWindowSec = extractNumber(hudSrc, /COMBO_WINDOW_SEC\s*=\s*([\d.]+)/, 'COMBO_WINDOW_SEC');
+  const stickDeadzone = extractNumber(touchSrc, /TOUCH_STICK_DEADZONE\s*=\s*([\d.]+)/, 'TOUCH_STICK_DEADZONE');
+  const swipeAxisRatio = extractNumber(touchSrc, /SWIPE_AXIS_RATIO\s*=\s*([\d.]+)/, 'SWIPE_AXIS_RATIO');
+  const noHitBonus = extractNumber(statusSrc, /NO_HIT_BONUS_PTS\s*=\s*(\d+)/, 'NO_HIT_BONUS_PTS');
+  const noHitMinScore = extractNumber(statusSrc, /NO_HIT_MIN_SCORE\s*=\s*(\d+)/, 'NO_HIT_MIN_SCORE');
+  const genDestroyPts = extractNumber(statusSrc, /GEN_DESTROY_PTS\s*=\s*(\d+)/, 'GEN_DESTROY_PTS');
+  assert.equal(IBR2_MAX_CLOUD_UPLOAD_BYTES % 1024, 0, 'IBR2_MAX_CLOUD_UPLOAD_BYTES must be an exact KiB multiple');
+  const cloudMaxKiB = IBR2_MAX_CLOUD_UPLOAD_BYTES / 1024;
+
+  assertDocContains(uxDoc, 'ux-ecrans-et-accessibilite.md', [
+    ...Object.keys(GAME_STATE),
+    `END_SCREEN_GUARD_SEC = ${endGuardSec} s`,
+  ]);
+  assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'STICK_RADIUS_PX', `${STICK_RADIUS_PX} px`);
+  assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'SWIPE_MIN_PX', `${SWIPE_MIN_PX} px`);
+  assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'SWIPE_MAX_MS', `${SWIPE_MAX_MS} ms`);
+  assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'SWIPE_AXIS_RATIO', swipeAxisRatio);
+  assertDocRow(uxDoc, 'ux-ecrans-et-accessibilite.md', 'TOUCH_STICK_DEADZONE', stickDeadzone);
+
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_VERSION', IBR2_VERSION);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'SIM_COMPAT_VERSION', SIM_COMPAT_VERSION);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_TICK_HZ', IBR2_TICK_HZ);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_HEADER_BYTES', IBR2_HEADER_BYTES);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_BYTES_PER_TICK', IBR2_BYTES_PER_TICK);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_MAX_META_BYTES', IBR2_MAX_META_BYTES);
+  assertDocRow(eqDoc, 'equilibrage-et-progression.md', 'IBR2_MAX_CLOUD_UPLOAD_BYTES', `${cloudMaxKiB} KiB`);
+
+  assertDocContains(eqDoc, 'equilibrage-et-progression.md', [
+    `BOSS_VICTORY_SCORE = ${bossVictoryScore}`,
+    `COMBO_WINDOW_SEC = ${comboWindowSec} s`,
+    `NO_HIT_BONUS_PTS = ${noHitBonus}`,
+    `NO_HIT_MIN_SCORE = ${noHitMinScore}`,
+    `GEN_DESTROY_PTS = ${genDestroyPts}`,
+    `MOBILE: ${GPU_VRAM_BUDGET_MB.MOBILE} MB`,
+    `PERFORMANCE: ${GPU_VRAM_BUDGET_MB.PERFORMANCE} MB`,
+    `BALANCED: ${GPU_VRAM_BUDGET_MB.BALANCED} MB`,
+    `HIGH: ${GPU_VRAM_BUDGET_MB.HIGH} MB`,
+    `ULTRA: ${GPU_VRAM_BUDGET_MB.ULTRA} MB`,
+    `maxPrograms ≤ ${GPU_SHADER_BUDGET.maxPrograms}`,
+    `targetProgramsAfterDedup: ${GPU_SHADER_BUDGET.targetProgramsAfterDedup}`,
+    `maxDuplicatePrograms = ${GPU_SHADER_BUDGET.maxDuplicatePrograms}`,
+    `shadowStatic ≤ ${grp3(GPU_PASS_CONTRACTS.shadowStatic.maxTris)} tris`,
+    `shadowBoss ≤ ${grp3(GPU_PASS_CONTRACTS.shadowBoss.maxTris)} tris`,
+    `waterRefl ≤ ${grp3(GPU_PASS_CONTRACTS.waterRefl.maxTris)} tris`,
+  ]);
+  for (const [corridor, boss] of [
+    ['S1_CORRIDOR', 'S1_BOSS'],
+    ['S2_CANYON', 'S2_BOSS'],
+    ['S3_AMAZON', 'S3_BOSS'],
+  ]) {
+    const re = new RegExp(
+      `\\|\\s*\`${corridor}\`\\s*/\\s*\`${boss}\`\\s*\\|\\s*\`≤ ${GPU_STAGE_BUDGETS[corridor].maxDrawCalls}\`\\s*/\\s*\`≤ ${GPU_STAGE_BUDGETS[boss].maxDrawCalls}\`\\s*\\|`
+    );
+    assert.match(
+      eqDoc,
+      re,
+      `equilibrage-et-progression.md missing anchored GPU_STAGE_BUDGETS row for ${corridor}/${boss}`
+    );
+  }
 });
