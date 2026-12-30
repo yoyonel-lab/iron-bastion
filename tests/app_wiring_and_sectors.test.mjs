@@ -999,6 +999,22 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   refs.replay.isActive = () => true;
   b.sim.retrySector();
   refs.replay.isActive = () => false;
+  // Cover inactive ghost, replay_done mode, empty btn label, missing btn, and refreshUnlocks hook
+  refs.ghostChallenge = { isActive: () => false, getSummary: () => ({ replayId: null }), stop() {} };
+  refs.replayRecorder.isReplaying = () => false;
+  cap.ob.onMissionEnd({ victory: false, level: 0, score: 0 });
+  refs.replayRecorder.getStatus = () => ({ mode: 'idle' });
+  shellParts.uiShell.refreshUnlocks = () => {};
+  b.state.level = 0;
+  cap.ob.onMissionStart();
+  cap.ob.onMissionEnd({ victory: true, level: 0, score: 0, report: { nextSector: { level: 2 } } });
+  copyBtn.dataset = {};
+  copyBtn.textContent = '';
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  const origGetById = document.getElementById;
+  document.getElementById = (id) => (id === 'btn-end-copy-challenge' ? null : origGetById(id));
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  document.getElementById = origGetById;
   refs.ghostChallenge = null;
   cap.rma.onStopGhost?.();
   await commandBus.dispatch(CMD.REPLAY_CHALLENGE_GHOST);
