@@ -86,7 +86,7 @@ function isLocalAlreadyListed(localRow, existing) {
   );
 }
 
-function buildRowActions(doc, row, { onPlay, onDownload, onDelete }) {
+function buildRowActions(doc, row, { onPlay, onGhost, onDownload, onDelete }) {
   const actions = makeEl(doc, 'div', 'my-rep-actions');
   const sec = resolveSectorShortLabel(row.sector_id);
   const addBtn = (cls, text, aria, title, fn) => {
@@ -103,6 +103,15 @@ function buildRowActions(doc, row, { onPlay, onDownload, onDelete }) {
   addBtn('cy my-rep-play-btn', '▶ PLAY', `Play replay ${sec} score ${formatReplayScore(row.score)}`, '', (b) =>
     onPlay(row, b)
   );
+  if (onGhost) {
+    addBtn(
+      'my-rep-ghost-btn',
+      '👻 GHOST',
+      `Challenge ghost ${sec} score ${formatReplayScore(row.score)}`,
+      'Race against this replay ghost',
+      () => onGhost(row)
+    );
+  }
   addBtn('my-rep-dl-btn', '⬇', 'Save replay as .ibr2', 'Save .ibr2 file', () => onDownload(row));
   if (onDelete) {
     addBtn('my-rep-del-btn', '✕', `Delete replay ${sec}`, 'Remove replay from your list', (b) => {
@@ -160,6 +169,7 @@ function buildReplayRow(doc, row, handlers) {
  * @param {((opts?: { force?: boolean }) => Promise<any>)|null} [opts.flushOutbox=null] Pending upload outbox flusher.
  * @param {(() => boolean)|null} [opts.isCloudEnabled=null] Predicate checking if cloud replay sync is enabled.
  * @param {((row: any) => any)|null} [opts.onPlayReplay=null] Play action callback (may return a Promise).
+ * @param {((row: any) => void)|null} [opts.onGhostReplay=null] Ghost challenge callback.
  * @param {((row: any) => void)|null} [opts.onDownloadReplay=null] Download `.ibr2` action callback.
  * @param {((row: any) => Promise<any>)|null} [opts.onAutoSyncLocal=null] Transparent upload hook for unsynced local runs.
  * @param {((row: any) => Promise<any>)|null} [opts.onDeleteReplay=null] Delete action callback.
@@ -176,6 +186,7 @@ export function createReplayHistoryModal({
   flushOutbox = null,
   isCloudEnabled = null,
   onPlayReplay = null,
+  onGhostReplay = null,
   onDownloadReplay = null,
   onAutoSyncLocal = null,
   onDeleteReplay = null,
@@ -328,6 +339,7 @@ export function createReplayHistoryModal({
             buildReplayRow(doc, row, {
               onDelete: handleDelete,
               onPlay: handlePlay,
+              onGhost: onGhostReplay ? (r) => (sound?.playUiClick(900), onGhostReplay(r)) : null,
               onDownload: (r) => (sound?.playUiClick(720), onDownloadReplay?.(r)),
             })
           )

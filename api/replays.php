@@ -148,6 +148,23 @@ function ib_handle_replay_download(PDO $pdo, string $dataDir): never {
     exit;
 }
 
+function ib_handle_replay_ghost_download(PDO $pdo, string $dataDir): never {
+    if (($id = ib_normalize_replay_id(is_string($_GET['id'] ?? null) ? $_GET['id'] : null)) === null) ib_replay_fail(400, 'invalid_id');
+    if (($row = ib_get_replay_by_id($pdo, $id)) === null) ib_replay_fail(404, 'not_found');
+    if ((int) ($row['expires_at'] ?? 0) <= time() || !empty($row['player_deleted_at'])) ib_replay_fail(404, 'not_found');
+    $sha256 = (string) $row['sha256'];
+    if (($blobInfo = ib_resolve_readable_replay_blob($dataDir, $sha256)) === null) ib_replay_fail(404, 'blob_missing');
+    http_response_code(200);
+    header('Content-Type: application/octet-stream');
+    header('Content-Disposition: attachment; filename="iron-bastion-ghost-' . ib_replay_safe_hex((string) $row['id'], 'replay') . '.ibr2"');
+    header('Content-Length: ' . $blobInfo['size']);
+    header('Cache-Control: no-store');
+    header('X-IB-Replay-Sim-Version: ' . (int) ($row['sim_version'] ?? 1));
+    header('X-IB-Replay-Sha256: ' . ib_replay_safe_hex($sha256));
+    ib_stream_replay_blob($dataDir, $sha256);
+    exit;
+}
+
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method === 'OPTIONS') { http_response_code(204); exit; }
 if ($method !== 'POST' && $method !== 'GET') { http_response_code(405); header('Allow: GET, POST, OPTIONS'); exit; }
@@ -167,6 +184,7 @@ try {
     $action = strtolower(trim((string) ($_GET['action'] ?? '')));
     if ($action === 'list') ib_handle_replay_list($pdo, $dataDir);
     if ($action === 'download') ib_handle_replay_download($pdo, $dataDir);
+    if ($action === 'ghost') ib_handle_replay_ghost_download($pdo, $dataDir);
     if ($action === 'stats') {
         if (!ib_resolve_admin_auth($pdo, $dataDir)['authed']) ib_replay_fail(401, 'unauthorized');
         ib_replay_json(200, ['ok' => true, 'stats' => ib_replay_storage_stats($pdo), 'quotas' => $quotas]);

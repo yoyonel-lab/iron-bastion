@@ -1482,7 +1482,7 @@ test('T7 (#91): Arwing ship hex inputs validate via normalizeHexColor, switch to
 
   const settings = { ...defaultSettings };
   const store = createSettingsStore(settings);
-  initSettingsAndProfiler({ settingsStore: store });
+  initSettingsAndProfiler({ settingsStore: store, bypassUnlocks: true });
 
   // 1. Typing valid hex updates store, switches to CUSTOM, syncs color picker & badge
   document.activeElement = hexInp;

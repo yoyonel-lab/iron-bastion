@@ -18,7 +18,7 @@ import { collectStaticBootModules, extractExistingPreloads } from './sync_module
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const BOOT_BUDGETS = Object.freeze({
-  mainChunkMaxKB: 936,
+  mainChunkMaxKB: 952,
   vendorThreeMaxKB: 640,
   soundEngineMaxKB: 115,
   bgmSoundBankBrotliMaxKB: 250,
@@ -29,7 +29,7 @@ export const BOOT_BUDGETS = Object.freeze({
   procTexWave1_128MaxKB: 200,
   studioBlendTotalMaxMB: 8.0,
   studioDistGlbMaxKB: 450,
-  totalBrotliMaxKB: 1462,
+  totalBrotliMaxKB: 1470,
   aoUv2DecodeMaxMs: 30,
   arwingUnwrapCacheMaxMs: 40,
   arwingUnwrapFallbackMaxMs: 400,
@@ -56,6 +56,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/app/sessionTelemetry.js',
     'src/app/studioLiveBridge.js',
     'src/app/studioWorkbench.js',
+    'src/app/ghostChallenge.js',
     'src/gameplay/studioV2RailHotRebuild.js',
     'src/entities/meshOverrideLoader.js',
     'src/entities/prodMeshOverride.js',
@@ -88,6 +89,7 @@ export const BOOT_BUDGETS = Object.freeze({
     'replayHistoryModal',
     'replayRecorder',
     'replaySession',
+    'ghostChallenge',
     'sessionTelemetry',
     'shipPreview',
     'levelSchema',

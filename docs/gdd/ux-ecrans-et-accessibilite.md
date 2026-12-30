@@ -53,8 +53,8 @@ flowchart TD
 | **Écran Titre (`TITLE`)**                 | `Implémenté (v0.54.0)` | Attract mode 3D temps réel, accès direct jeu / réglages / replays / hangar.                         |
 | **Pause Photo (`PAUSED_PHOTO`)**          | `Implémenté (v0.54.0)` | Gel simulation (`simFrozen`), orbite libre, focale `18–120 mm`, capture PNG propre.                 |
 | **Menu Pause (`PAUSED_MENU`)**            | `Cible v1.0.0`         | Distinct de `PAUSED_PHOTO` : Reprendre, Réglages confort, Mode Photo, Recommencer secteur, Quitter. |
-| **Résultats détaillés (`VICTORY`/`END`)** | `Cible v1.0.0`         | Décomposition réelle `state.score` (kills, combo, deflect, no-hit, bombes non utilisées), rang.     |
-| **Leaderboard & Unlocks**                 | `Cible v1.0.0`         | Classement vérifié `.ibr2` par saison, suivi des `6` livrées / `3` finitions / médailles.           |
+| **Résultats détaillés (`VICTORY`/`END`)** | `Implémenté (A1–A3)`   | Décomposition réelle `state.score`, badge `NEW RECORD`, bannière unlocks, `CHALLENGE GHOST` / `COPY CHALLENGE`. |
+| **Leaderboard & Unlocks**                 | `Unlocks A3 / Cloud B` | Records locaux & unlocks (`6` livrées / `3` finitions / `6` médailles) livrés ; leaderboard public `.ibr2` Lot B. |
 
 |               Écran Titre Attract Mode (`v0.54.0`)                |               Modale Pause / Replay (`v0.54.0`)                |
 | :---------------------------------------------------------------: | :------------------------------------------------------------: |

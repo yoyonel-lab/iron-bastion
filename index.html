@@ -76,6 +76,7 @@
     <link rel="modulepreload" href="./src/core/levelsBuiltin.js" />
     <link rel="modulepreload" href="./src/core/math.js" />
     <link rel="modulepreload" href="./src/core/outbox.js" />
+    <link rel="modulepreload" href="./src/core/playerProgress.js" />
     <link rel="modulepreload" href="./src/core/replay.js" />
     <link rel="modulepreload" href="./src/core/replayFormat.js" />
     <link rel="modulepreload" href="./src/core/rng.js" />
@@ -552,6 +553,7 @@
           <div class="score-head">
             <span class="lbl">SCORE</span>
             <span id="hud-nohit-badge" class="mono hud-nohit-badge is-hidden">NO-HIT</span>
+            <span id="hud-ghost-badge" class="mono hud-ghost-badge is-hidden" aria-live="polite"></span>
             <span id="score-combo" class="mono score-combo is-hidden">&times;2 COMBO</span>
           </div>
           <div id="score-val" class="digits mono">000000</div>
@@ -785,6 +787,8 @@
                     <button id="btn-play" type="button" class="btn">
                       LAUNCH MISSION <kbd id="btn-play-key">1</kbd><kbd>ENTER</kbd>
                     </button>
+                    <span id="bf-sector-record" class="mono bf-sector-record">NO RECORD YET</span>
+                    <span id="bf-medals-counter" class="chip mono bf-medals-chip">MEDALS 0/6</span>
                     <span id="last-run-note" class="lbl small bf-last-run"
                       >READY FOR SORTIE &middot; SECTOR 01 CORRIDOR</span
                     >
@@ -1273,6 +1277,11 @@
         <div id="end-report-card" class="rep-card ok cut strong">
           <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
           <h1 id="end-title">IRON BASTION SUNK</h1>
+          <div class="end-badges-row">
+            <span id="end-new-record" class="chip mono end-new-record is-hidden">NEW RECORD</span>
+            <span id="end-ghost-result" class="chip mono end-ghost-result is-hidden"></span>
+          </div>
+          <div id="end-unlocks-banner" class="end-unlocks-banner is-hidden" aria-live="polite"></div>
           <p class="cause" id="end-summary">
             Corridor secured &mdash; dreadnought destroyed, squadrons scattered.
           </p>
@@ -1409,6 +1418,22 @@
                 />
               </svg>
               SAVE .IBR2
+            </button>
+            <button
+              id="btn-end-challenge-ghost"
+              type="button"
+              class="chip cy bf-replay-chip is-hidden"
+              title="Race against the ghost replay"
+            >
+              &#x1F47B; CHALLENGE GHOST
+            </button>
+            <button
+              id="btn-end-copy-challenge"
+              type="button"
+              class="chip bf-replay-chip is-hidden"
+              title="Copy shareable ghost challenge link"
+            >
+              &#x1F517; COPY CHALLENGE
             </button>
             <button
               id="btn-end-import-ibr2"

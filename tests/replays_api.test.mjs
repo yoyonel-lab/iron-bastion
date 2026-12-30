@@ -1743,3 +1743,62 @@ test('A2: SQLite 010 trust_level, retry_ticks, season hashes, certification_badg
     sandbox.close();
   }
 });
+
+test('A3 cross-player Ghost Challenge endpoint (?action=ghost) allows anonymous read, blocks ?action=download, and hides soft-deleted replays (Docker PHP 8.3)', async () => {
+  const sandbox = await startLocalApiSandbox({ label: 'a3-ghost-endpoint' });
+  try {
+    const { baseUrl } = sandbox;
+    const playerA = 'a'.repeat(64);
+    const playerB = 'b'.repeat(64);
+    const rec = buildSyntheticRecording({
+      seed: 9001,
+      startLevel: 1,
+      totalTicks: 900,
+      simVersion: SIM_COMPAT_VERSION,
+      finalScore: 18500,
+      endFsm: 'VICTORY',
+    });
+    const uploadedBytes = await compressReplayBinary(rec);
+    const up = await uploadReplay(baseUrl, {
+      bytes: uploadedBytes,
+      playerToken: playerA,
+      runId: 'a3_ghost_share_01',
+    });
+    assert.equal(up.status, 201);
+    const upJson = (await up.json()).replay;
+    const replayId = upJson.id;
+
+    // 1. Player B (no token) fetches Ghost payload -> 200 byte-exact with headers
+    const ghostRes = await fetch(`${baseUrl}/api/replays.php?action=ghost&id=${replayId}`);
+    assert.equal(ghostRes.status, 200);
+    assert.equal(ghostRes.headers.get('content-type'), 'application/octet-stream');
+    assert.match(ghostRes.headers.get('cache-control') || '', /\bno-store\b/);
+    assert.equal(ghostRes.headers.get('x-ib-replay-sim-version'), String(SIM_COMPAT_VERSION));
+    assert.equal(ghostRes.headers.get('x-ib-replay-sha256'), upJson.sha256);
+    assert.deepEqual(new Uint8Array(await ghostRes.arrayBuffer()), uploadedBytes);
+
+    // 2. Player B with B's token calling owner-only ?action=download -> 403 forbidden
+    const dlForbidden = await fetch(`${baseUrl}/api/replays.php?action=download&id=${replayId}`, {
+      headers: { 'X-IB-Player-Token': playerB },
+    });
+    assert.equal(dlForbidden.status, 403);
+    assert.equal((await dlForbidden.json()).error, 'forbidden');
+
+    // 3. Player A soft-deletes replay -> Ghost endpoint returns 404 not_found
+    const fd = new FormData();
+    fd.set('action', 'player_delete');
+    fd.set('id', replayId);
+    const delRes = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { Origin: baseUrl, 'X-IB-Player-Token': playerA },
+      body: fd,
+    });
+    assert.equal(delRes.status, 200);
+
+    const ghostAfterDel = await fetch(`${baseUrl}/api/replays.php?action=ghost&id=${replayId}`);
+    assert.equal(ghostAfterDel.status, 404);
+    assert.equal((await ghostAfterDel.json()).error, 'not_found');
+  } finally {
+    sandbox.close();
+  }
+});

@@ -1,11 +1,15 @@
 // @ts-check
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
+import { ARWING_FINISHES, ARWING_LIVERIES } from '../core/arwingLiveries.js';
+import { MEDAL_CATALOG } from '../core/playerProgress.js';
+
+const MEDAL_LABELS = Object.freeze(Object.fromEntries(MEDAL_CATALOG.map((m) => [m.id, m.label])));
 
 /**
  * @typedef {object} EndScreenController
- * @property {(opts: { victory: boolean, showRetry: boolean, report: any }) => void} show Renders victory or defeat report card, binds action buttons, and moves focus.
+ * @property {(opts: { victory: boolean, showRetry: boolean, report: any, progressDelta?: any, ghostResult?: any }) => void} show Renders victory or defeat report card, binds action buttons, and moves focus.
  * @property {() => void} hide Hides `#end-screen` (`aria-hidden="true"`) and retry button.
- * @property {(forceHasReplay?: boolean) => void} syncReplayButtons Toggles Watch/Save `.ibr2` buttons based on local replay availability.
+ * @property {(forceHasReplay?: boolean) => void} syncReplayButtons Toggles Watch/Save `.ibr2` and Ghost Challenge buttons based on local replay availability.
  * @property {(syncState: { status?: string, offline?: boolean }|null|undefined) => void} syncCloudStatus Updates cloud replay sync status badge.
  */
 
@@ -78,6 +82,41 @@ export function createEndScreenController({
       inTakeoverReport || !(typeof forceHasReplay === 'boolean' ? forceHasReplay : Boolean(hasSavedReplay()));
     doc.getElementById('btn-end-watch-replay')?.classList?.toggle?.('is-hidden', hide);
     doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', hide);
+    doc.getElementById('btn-end-challenge-ghost')?.classList?.toggle?.('is-hidden', hide);
+    doc.getElementById('btn-end-copy-challenge')?.classList?.toggle?.('is-hidden', hide);
+  }
+
+  function syncProgressBadges(progressDelta, ghostResult) {
+    const recPill = doc?.getElementById?.('end-new-record');
+    if (recPill) recPill.classList?.toggle?.('is-hidden', !progressDelta?.newBestScore);
+
+    const banner = doc?.getElementById?.('end-unlocks-banner');
+    if (banner) {
+      const items = [
+        ...(progressDelta?.newlyUnlockedLiveries || []).map((k) => `LIVERY: ${ARWING_LIVERIES[k]?.label || k}`),
+        ...(progressDelta?.newlyUnlockedFinishes || []).map((k) => `FINISH: ${ARWING_FINISHES[k]?.label || k}`),
+        ...(progressDelta?.newlyUnlockedMedals || []).map((k) => `MEDAL: ${MEDAL_LABELS[k] || k}`),
+      ];
+      banner.textContent = items.length > 0 ? `UNLOCKED — ${items.join(' · ')}` : '';
+      banner.classList?.toggle?.('is-hidden', items.length === 0);
+    }
+
+    const ghostEl = doc?.getElementById?.('end-ghost-result');
+    if (ghostEl) {
+      if (ghostResult?.active) {
+        const sign = ghostResult.delta >= 0 ? '+' : '-';
+        const abs = String(Math.abs(Math.round(ghostResult.delta))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+        const label = ghostResult.beaten ? 'GHOST BEATEN' : 'GHOST AHEAD';
+        ghostEl.textContent = `${label} (${sign}${abs})`;
+        ghostEl.classList?.remove?.('is-hidden');
+        ghostEl.classList?.toggle?.('is-win', Boolean(ghostResult.beaten));
+        ghostEl.classList?.toggle?.('is-fail', !ghostResult.beaten);
+      } else {
+        ghostEl.textContent = '';
+        ghostEl.classList?.add?.('is-hidden');
+        ghostEl.classList?.remove?.('is-win', 'is-fail');
+      }
+    }
   }
 
   function syncCloudStatus(syncState) {
@@ -102,7 +141,7 @@ export function createEndScreenController({
     el.classList?.toggle?.('is-warn', info[1] === 'is-warn');
   }
 
-  function show({ victory, showRetry, report }) {
+  function show({ victory, showRetry, report, progressDelta = null, ghostResult = null }) {
     if (!doc) return;
     const { rank: r, stats: s, breakdown: b } = report;
     setTexts(doc, [
@@ -159,6 +198,7 @@ export function createEndScreenController({
     doc.getElementById('end-victory-body')?.classList?.toggle('is-hidden', !victory);
     doc.getElementById('end-defeat-body')?.classList?.toggle('is-hidden', Boolean(victory));
     updateEndScreenButtons(doc, showRetry, report);
+    syncProgressBadges(progressDelta, ghostResult);
     syncReplayButtons();
     const endEl = doc.getElementById('end-screen');
     if (endEl) {

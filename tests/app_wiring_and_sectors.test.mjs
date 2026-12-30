@@ -804,6 +804,8 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   b.urlParams = new URLSearchParams();
   b.sim.enterLevel2();
   b.sim.enterLevel3();
+  b.sim.enterSector?.(4);
+  b.sim.enterSector?.(1);
   b.sim.retrySector({ fromReplay: true });
   b.sim.retrySector();
   assert.equal(holdCalls.at(-1)?.bypass, false);
@@ -906,10 +908,21 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
   cap.ob.onRingCollect(0, 5, -10, false, 1);
   cap.ob.onScorePop(100, 0, 5, 0);
   cap.ob.onMissionStart();
+  let ghostStops = 0;
+  refs.ghostChallenge = {
+    isActive: () => true,
+    getSummary: (score) => ({
+      active: true,
+      replayId: '0123456789abcdef',
+      delta: (score || 0) - 1000,
+      beaten: (score || 0) >= 1000,
+    }),
+    stop: () => ghostStops++,
+  };
   refs.replayRecorder = {
     isRecording: () => true,
     snapshotRecordingCopy: () => ({ totalTicks: 100, meta: {} }),
-    saveLastReplay: async () => ({ ok: true }),
+    saveLastReplay: async () => Promise.reject(new Error('quota')),
     isReplaying: () => false,
     getStatus: () => ({ mode: 'idle' }),
     stop() {},
@@ -917,9 +930,95 @@ test('uiWiring & gameplayWiring: full runtime wiring, lifecycle wrapping, and pa
     noteRetrySector() {},
     getRecordedTicks: () => 5000,
   };
-  cap.ob.onMissionEnd({ victory: true });
+  b.replayCloud.scheduleRunUpload = async () => Promise.reject(new Error('offline'));
+  b.state.level = 3;
+  const endRes = cap.ob.onMissionEnd({ victory: true, level: 3, score: 65000, report: { rank: { letter: 'S' } } });
+  assert.ok(endRes?.progressDelta && endRes?.ghostResult?.beaten);
+  b.replayCloud.scheduleRunUpload = async () => {};
   refs.replayRecorder = null;
-  cap.ob.onMissionEnd({ victory: false });
+  cap.ob.onMissionEnd({ victory: false, level: 2, score: 1200 });
+  cap.rma.onStopGhost?.();
+  assert.ok(ghostStops >= 1);
+
+  // Exercise CMD.REPLAY_COPY_CHALLENGE (clipboard ok, double-click, rejection, missing) & CMD.REPLAY_CHALLENGE_GHOST
+  const copyBtn = document.getElementById('btn-end-copy-challenge');
+  copyBtn.dataset = {};
+  copyBtn.textContent = 'COPY CHALLENGE';
+  copyBtn.setAttribute = () => {};
+  const prevNav = globalThis.navigator;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const timers = [];
+  globalThis.setTimeout = (fn) => (timers.push(fn), timers.length);
+  globalThis.clearTimeout = () => {};
+  let wroteClip = '';
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async (u) => ((wroteClip = u), undefined) } },
+  });
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  assert.ok(wroteClip.includes('?replay=0123456789abcdef'));
+  assert.equal(copyBtn.textContent, 'CHALLENGE LINK COPIED');
+  // Rapid second click + rejection branch + timer reset callback
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async () => Promise.reject(new Error('denied')) } },
+  });
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  assert.equal(copyBtn.textContent, 'COPY FAILED');
+  timers.at(-1)?.();
+  assert.equal(copyBtn.textContent, 'COPY CHALLENGE');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  assert.equal(copyBtn.textContent, 'COPY FAILED');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  globalThis.setTimeout = prevSetTimeout;
+  globalThis.clearTimeout = prevClearTimeout;
+  const prevLoc = window.location;
+  let assignedUrl = '';
+  window.location = { origin: 'https://example.test', pathname: '/ib/', assign: (u) => (assignedUrl = u) };
+  await commandBus.dispatch(CMD.REPLAY_CHALLENGE_GHOST);
+  assert.ok(assignedUrl.includes('?replay=0123456789abcdef'));
+  window.location = prevLoc;
+  // Also exercise saveLastReplay resolving { ok: true } + _launchingGhost guard + isRep=true
+  refs.replayRecorder = {
+    isRecording: () => true,
+    snapshotRecordingCopy: () => ({ totalTicks: 100, meta: {} }),
+    saveLastReplay: async () => ({ ok: true }),
+    isReplaying: () => true,
+    getStatus: () => ({ mode: 'replay_done' }),
+    stop() {},
+    beginHumanRun() {},
+    noteRetrySector() {},
+    getRecordedTicks: () => 5000,
+  };
+  cap.ob.onMissionEnd({ victory: true, level: 1, score: 1000 });
+  b._launchingGhost = true;
+  b.sim.startMission({ startLevel: 1 });
+  b._launchingGhost = false;
+  refs.replay.isActive = () => true;
+  b.sim.retrySector();
+  refs.replay.isActive = () => false;
+  // Cover inactive ghost, replay_done mode, empty btn label, missing btn, and refreshUnlocks hook
+  refs.ghostChallenge = { isActive: () => false, getSummary: () => ({ replayId: null }), stop() {} };
+  refs.replayRecorder.isReplaying = () => false;
+  cap.ob.onMissionEnd({ victory: false, level: 0, score: 0 });
+  refs.replayRecorder.getStatus = () => ({ mode: 'idle' });
+  shellParts.uiShell.refreshUnlocks = () => {};
+  b.state.level = 0;
+  cap.ob.onMissionStart();
+  cap.ob.onMissionEnd({ victory: true, level: 0, score: 0, report: { nextSector: { level: 2 } } });
+  copyBtn.dataset = {};
+  copyBtn.textContent = '';
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  const origGetById = document.getElementById;
+  document.getElementById = (id) => (id === 'btn-end-copy-challenge' ? null : origGetById(id));
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
+  document.getElementById = origGetById;
+  refs.ghostChallenge = null;
+  cap.rma.onStopGhost?.();
+  await commandBus.dispatch(CMD.REPLAY_CHALLENGE_GHOST);
+  await commandBus.dispatch(CMD.REPLAY_COPY_CHALLENGE);
   refs.replayRecorder = {
     isRecording: () => true,
     snapshotRecordingCopy: () => ({ totalTicks: 100, meta: {} }),

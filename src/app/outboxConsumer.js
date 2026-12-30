@@ -132,11 +132,13 @@ export function createOutboxConsumer(cfg = {}) {
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
       const report = buildEndReport(e);
+      const extra = onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
       if (!isReplayMode()) {
         sectorBanner?.hideMissionHud?.();
-        endScreen?.show?.({ victory: Boolean(e.a), showRetry: Boolean(e.b), report });
+        const payload = { victory: Boolean(e.a), showRetry: Boolean(e.b), report };
+        if (extra && typeof extra === 'object') Object.assign(payload, extra);
+        endScreen?.show?.(payload);
       }
-      onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {
       const blocked =

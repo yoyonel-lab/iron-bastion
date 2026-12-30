@@ -44,6 +44,9 @@ export function createAppController(cfg) {
     dbg = null,
     replayActions = null,
     onCancelStagingHold = () => {},
+    onStopGhost = () => {},
+    onChallengeGhost = () => {},
+    onCopyChallenge = () => {},
     clearTransientInputs = () => {},
     onVisualChange = () => {},
     onPhotoCapture = null,
@@ -52,6 +55,7 @@ export function createAppController(cfg) {
 
   function returnToMissionSelect() {
     onCancelStagingHold?.();
+    onStopGhost?.();
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
     uiShell?.closeControlsShowcase?.({ restoreFocus: false });
     uiShell?.closeReplaysModal?.({ restoreFocus: false });
@@ -182,6 +186,8 @@ export function createAppController(cfg) {
     [CMD.REPLAY_EXIT, () => replayActions?.exitReplay?.()],
     [CMD.REPLAY_OPEN_HISTORY, () => uiShell?.openReplaysModal?.()],
     [CMD.REPLAY_PLAY_CLOUD, (p) => replayActions?.playCloudReplay?.(p)],
+    [CMD.REPLAY_CHALLENGE_GHOST, (p) => onChallengeGhost?.(p)],
+    [CMD.REPLAY_COPY_CHALLENGE, (p) => onCopyChallenge?.(p)],
     [CMD.UI_OPEN_CONTROLS_SHOWCASE, (opts) => uiShell?.openControlsShowcase?.(opts)],
     [
       CMD.UI_OPEN_CONTROLS_REMAP,

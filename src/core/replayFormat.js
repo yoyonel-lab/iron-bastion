@@ -119,6 +119,32 @@ export function parseCloudReplayParam(raw) {
 }
 
 /**
+ * Parses a bare `?replay=<hexId>` challenge query value (16–32 lowercase hex chars) and returns the ID, or `null`.
+ * Strictly disjoint from {@link parseCloudReplayParam} (`cloud:<hexId>` stays in playback mode).
+ * @param {unknown} raw Raw `replay` URL parameter value.
+ * @returns {string | null}
+ */
+export function parseChallengeReplayParam(raw) {
+  if (typeof raw !== 'string') return null;
+  const id = raw.trim().toLowerCase();
+  return CLOUD_REPLAY_ID_RE.test(id) ? id : null;
+}
+
+/**
+ * Builds a shareable Ghost Challenge URL (`?replay=<hexId>` or `?replay=last&mode=ghost`).
+ * @param {unknown} replayId Cloud hex ID or `'last'` / empty.
+ * @param {Pick<Location, 'origin'|'pathname'>|null|undefined} [loc=globalThis.location] Browser location.
+ * @returns {string}
+ */
+export function buildChallengeUrl(replayId, loc = globalThis.location) {
+  const origin = loc?.origin || '';
+  const pathname = loc?.pathname || '/';
+  const validHex = parseChallengeReplayParam(replayId);
+  const query = validHex ? `?replay=${validHex}` : '?replay=last&mode=ghost';
+  return `${origin}${pathname}${query}`;
+}
+
+/**
  * Evaluates whether a replay's `simVersion` matches `current` simulation physics/AI compatibility.
  * @param {any} simVersion Replay `simVersion` (numeric or string, invalid/missing defaults to `1`).
  * @param {number} [current=SIM_COMPAT_VERSION] Active runtime compatibility version.

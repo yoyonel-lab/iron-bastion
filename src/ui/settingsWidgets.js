@@ -215,14 +215,24 @@ function bindShipHexInputs(settingsStore, say) {
  * Binds Arwing livery presets, color inputs, hex text fields, and the accessible HSL color editor.
  * @param {any} settingsStore Reactive settings store.
  * @param {(label: string, value: string) => void} say Screen-reader announcement helper.
+ * @param {{ isLiveryLocked?: (key: string) => boolean, getLiveryHint?: (key: string) => string }} [opts] Optional unlock guard hooks.
  * @returns {ReturnType<typeof createShipColorEditor>} HSL color editor handle.
  */
-export function bindShipControls(settingsStore, say) {
+export function bindShipControls(
+  settingsStore,
+  say,
+  { isLiveryLocked = () => false, getLiveryHint = () => '' } = {}
+) {
   const shipColorEditor = createShipColorEditor(settingsStore, say);
   for (const btn of /** @type {Iterable<HTMLElement>} */ (document.querySelectorAll('.livery-btn[data-livery]'))) {
     btn.addEventListener('click', () => {
-      settingsStore.applyShipLiveryPreset(btn.dataset.livery);
-      say('Arwing Livery', btn.textContent?.trim() || btn.dataset.livery);
+      const key = btn.dataset.livery;
+      if (isLiveryLocked(key)) {
+        say('Locked Livery', getLiveryHint(key) || 'Keep flying to unlock');
+        return;
+      }
+      settingsStore.applyShipLiveryPreset(key);
+      say('Arwing Livery', btn.textContent?.trim() || key);
     });
   }
   for (const inp of /** @type {Iterable<HTMLInputElement>} */ (

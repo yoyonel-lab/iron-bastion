@@ -1,7 +1,14 @@
 // @ts-check
 import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { clearDeterministicRng } from '../core/rng.js';
-import { parseCloudReplayParam, resolveReplayLevelId } from '../core/replayFormat.js';
+import {
+  LAST_REPLAY_STORAGE_KEY,
+  base64ToBytes,
+  decompressReplayBinary,
+  parseChallengeReplayParam,
+  parseCloudReplayParam,
+  resolveReplayLevelId,
+} from '../core/replayFormat.js';
 import {
   MIN_LOOP_SPAN_TICKS,
   createLiveEventTracker,
@@ -482,6 +489,7 @@ export function createReplaySessionActions(cfg) {
   const { getReplayCloud = () => null, getAppController, getLoopRef, mountReplayBar, disposeReplayBar } = cfg;
   const clearVeil = cfg.clearVeil || null;
   const ensureLevelRegistered = cfg.ensureLevelRegistered || null;
+  const onStopGhost = cfg.onStopGhost || null;
 
   let cloudSwitchSeq = 0;
   const cancelPendingCloudSwitch = () => ++cloudSwitchSeq;
@@ -491,6 +499,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   async function prepAudioAndUi(stopOld = false) {
+    onStopGhost?.();
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
     uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
     state.takeoverMode = false;
@@ -577,6 +586,7 @@ export function createReplaySessionActions(cfg) {
 
   function cleanupOnTitleReturn() {
     cancelPendingCloudSwitch();
+    onStopGhost?.();
     const [replay, rec] = [getReplay(), getReplayRecorder()];
     if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
     if (rec?.isReplaying?.() || rec?.getStatus?.().mode === 'replay_done') rec.stop();
@@ -704,13 +714,72 @@ export async function launchIbr2BootstrapImpl(b, rec, cap, run, w, e, h) {
   if (!started) b.splash.revealStartMenu();
 }
 
+async function loadGhostReplayPayload(b, rec, replayUrl, remoteId, helpers) {
+  if (remoteId) {
+    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'ghost';
+    const dl = await b.replayCloud?.downloadReplay?.(remoteId, { scope });
+    if (!dl?.ok || !dl.bytes) return null;
+    return rec?.decodeReplayBytes ? rec.decodeReplayBytes(dl.bytes) : decompressReplayBinary(dl.bytes);
+  }
+  if (replayUrl === 'last') {
+    const b64 = globalThis.localStorage?.getItem?.(LAST_REPLAY_STORAGE_KEY);
+    const bytes = b64 ? base64ToBytes(b64) : null;
+    return bytes ? decompressReplayBinary(bytes) : null;
+  }
+  if (helpers.isSafeReplayPath?.(replayUrl)) {
+    const res = await fetch(replayUrl, { cache: 'no-store' });
+    return res.ok ? decompressReplayBinary(await res.arrayBuffer()) : null;
+  }
+  return null;
+}
+
+async function launchGhostChallengeMode(b, rec, replayUrl, captureMode, remoteId, helpers) {
+  try {
+    const [{ createGhostChallengeController }, decoded] = await Promise.all([
+      import('./ghostChallenge.js'),
+      loadGhostReplayPayload(b, rec, replayUrl, remoteId, helpers),
+    ]);
+    if (!decoded || !(decoded.totalTicks > 0)) throw new Error('ghost_replay_unavailable');
+    const lvlId = resolveReplayLevelId(decoded);
+    if (lvlId === V2_RAIL_DEMO_LEVEL_ID) await helpers.ensureV2Lvl(V2_RAIL_DEMO_LEVEL_ID);
+    b.refs.ghostChallenge?.stop?.();
+    const ghost = (b.refs.ghostChallenge = createGhostChallengeController({
+      scene: b.gfx?.scene || null,
+      state: b.state,
+      doc: typeof window !== 'undefined' ? window.document : null,
+    }));
+    const info = ghost.start(decoded, { replayId: remoteId || 'last' });
+    b._launchingGhost = true;
+    try {
+      b.sim.startMission({ startLevel: info.startLevel || 1 });
+    } finally {
+      b._launchingGhost = false;
+    }
+    if (!captureMode) {
+      b.refs.loop.start();
+      helpers.scheduleSecondaryPrecompile?.(b);
+    }
+  } catch (err) {
+    b.refs.ghostChallenge?.stop?.();
+    console.warn('Ghost challenge replay unavailable:', err);
+    b.refs.uiShell?.showReplayNotice?.('GHOST REPLAY UNAVAILABLE');
+    b.splash.revealStartMenu();
+    if (!captureMode) b.refs.loop.start();
+  }
+}
+
 /** @param {Record<string, any>} b @param {string} replayUrl @param {boolean} captureMode @param {any} helpers */
 export async function launchReplayModeImpl(b, replayUrl, captureMode, helpers) {
   b.splash.dismissImmediate();
   const rec = (await b.refs.ensureReplayRecorder?.()) || b.refs.replayRecorder;
   await b.exposeDebugApi();
   await b.audio?.ensureAllScores?.();
+  const challengeId = parseChallengeReplayParam(replayUrl);
   const cloudId = parseCloudReplayParam(replayUrl);
+  const ghostMode = b.urlParams?.get?.('mode') === 'ghost';
+  if (challengeId || ghostMode) {
+    return launchGhostChallengeMode(b, rec, replayUrl, captureMode, challengeId || cloudId, helpers);
+  }
   if (cloudId) {
     const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
     return launchIbr2BootstrapImpl(

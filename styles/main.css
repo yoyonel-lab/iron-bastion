@@ -658,6 +658,7 @@ body.photo-mode #telemetry-badge,
   font-size: 10px;
   letter-spacing: 0.1em;
   color: var(--green);
+  white-space: nowrap;
 }
 #score-val.digits {
   font: 400 40px/1.02 var(--fm);
@@ -4966,4 +4967,88 @@ body.touch-mode .cs-touch-test-bar {
   .cs-foot {
     padding-top: 6px;
   }
+}
+
+/* Lot A3 — Records, Unlocks & Ghost Challenge */
+.hud-ghost-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 229, 255, 0.55);
+  background: rgba(0, 229, 255, 0.12);
+  color: #7ef2ff;
+  white-space: nowrap;
+}
+.hud-ghost-badge.is-ahead {
+  border-color: rgba(52, 211, 153, 0.7);
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+.hud-ghost-badge.is-behind {
+  border-color: rgba(251, 113, 133, 0.7);
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+.bf-sector-record {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(226, 232, 240, 0.72);
+}
+.bf-sector-record.has-record {
+  color: #ffd866;
+  font-weight: 700;
+}
+.bf-medals-chip {
+  font-size: 10px;
+  border-color: rgba(255, 216, 102, 0.45);
+  color: #ffe590;
+}
+.end-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+.end-new-record {
+  border-color: rgba(255, 216, 0, 0.8);
+  background: rgba(255, 216, 0, 0.16);
+  color: #ffe666;
+  font-weight: 700;
+}
+.end-ghost-result.is-win {
+  border-color: rgba(52, 211, 153, 0.75);
+  color: #6ee7b7;
+}
+.end-ghost-result.is-fail {
+  border-color: rgba(251, 113, 133, 0.75);
+  color: #fda4af;
+}
+.end-unlocks-banner {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 229, 255, 0.5);
+  background: rgba(0, 229, 255, 0.12);
+  color: #bff6ff;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+.livery-btn.is-locked,
+[data-setting='shipFinish'] button.is-locked {
+  opacity: 0.52;
+  cursor: not-allowed;
+  position: relative;
+}
+.livery-btn.is-locked::after,
+[data-setting='shipFinish'] button.is-locked::after {
+  content: 'LOCKED';
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: #fda4af;
 }
