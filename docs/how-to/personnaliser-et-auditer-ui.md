@@ -98,3 +98,59 @@ task test:e2e:controls
 ```
 
 Pour un benchmark matériel réel sur smartphone Android connecté en ADB (incluant `blinkLayoutCount`, `1% Low` et traces Chrome), suivre [Campagne benchmark ADB](../tutoriels/campagne-benchmark-adb.md) ou exécuter `task perf:matrix`.
+
+---
+
+## 5. Audit déterministe 0-LLM (`task ui:detect` — `impeccable@4.13.22`)
+
+Le wrapper [`scripts/ui_detect.mjs`](../../scripts/ui_detect.mjs) encapsule le binaire Rust épinglé **`impeccable` engine `v0.1.57`** (zéro dépendance npm, zéro LLM, télémétrie forcée à `false`) pour auditer automatiquement les anti-patterns UI/UX, contrastes WCAG, hiérarchies de titres et dérogations obsolètes.
+
+### Commandes principales
+
+```bash
+# Audit complet (routes app + docs si dist/ construit + --report-unused-ignores)
+task ui:detect
+
+# Passe mobile ciblée en mode URL live
+task ui:detect:live VIEWPORT=390x844
+
+# Export SARIF 2.1.0 + JSON + annotations GitHub (mode observation CI)
+task ui:detect -- --fail-on none --format github \
+  --sarif-out /tmp/iron-bastion-ui-detect.sarif \
+  --json-out /tmp/iron-bastion-ui-detect.json
+
+# Vérification négative sur une fixture HTML isolée (doit retourner exit 2)
+task --exit-code ui:detect -- --target /tmp/bad-ui.html --fail-on p0
+```
+
+### Architecture du pipeline
+
+```mermaid
+flowchart LR
+  Pin["Binaire engine v0.1.57<br/>SHA-256 fail-closed + 0 symlink"] --> Tel["Télémétrie OFF<br/>config.json + env"]
+  Tel --> Srv["Serveur HTTP 127.0.0.1:0<br/>confinement realpath + no-store"]
+  Srv --> Live["Scan URL live (Chromium)<br/>app + docs dist/"]
+  Tel --> Static["Passe statique<br/>--report-unused-ignores"]
+  Live --> Gate["Normalisation URI relative<br/>+ Gate P0 (exit 0 / 2)"]
+  Static --> Gate
+  Gate --> Out["Text / JSON / SARIF 2.1.0 /<br/>GitHub annotations + Summary"]
+```
+
+### Codes de sortie & politique de waivers
+
+| Code | Signification                                                                                  |
+| :--: | :--------------------------------------------------------------------------------------------- |
+| `0`  | Aucun finding bloquant sous la politique `--fail-on` (`p0`, `all` ou `none`).                  |
+| `1`  | Erreur opérationnelle (checksum SHA-256 invalide, symlink refusé, crash/timeout, CLI bad).     |
+| `2`  | Au moins un finding bloquant détecté (ex. `low-contrast`, `skipped-heading`, `unused-ignore`). |
+
+- **Politique `.impeccable/config.json`** : chaque exception doit être motivée (`reason`) et ciblée (`files`). Le contrôle statique `--report-unused-ignores` impose **`0` waiver obsolète** (`unused-ignore` est classé `P0`).
+- **Confidentialité des rapports** : `normalizeTargetUri` convertit tous les chemins locaux en URI relatives au dépôt (mapping `iron-bastion/docs/<page>.html` → `docs/<page>.md` quand la source existe).
+
+### Tradeoffs assumés
+
+| Choix technique                          | Ce que nous gagnons                                                         | Prix / limites acceptées                                                      |
+| :--------------------------------------- | :-------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| **URL live (`127.0.0.1:0`) vs statique** | Contraste réel calculé sur CSS résolu, polices et layout `WxH`.             | Nécessite Chromium headless et un coût CPU/temps supérieur (`~10–20 s` CI).   |
+| **Phase 3 non-bloquante en CI**          | Remontée SARIF 2.1.0 et annotations PR sans casser les livraisons en cours. | Ne bloque pas encore le merge (`--fail-on none`) avant calibration finale P0. |
+| **Binaire Rust externe `engine 0.1.57`** | Analyse rapide, zéro dep npm, hash SHA-256 épinglé fail-closed.             | Cache CI dédié (~30 Mo) et mise à jour manuelle des digests lors d'un bump.   |

@@ -405,3 +405,30 @@ tasks:
     summary: Auditer de manière déterministe (60 Hz) le pacing, les temps morts, la dérive phaseTimer/worldScrollZ et la diversité S1–S4
     cmds:
       - node ./scripts/audit_level_pacing.mjs {{.CLI_ARGS}}
+
+  ui:detect:
+    desc: Audit UI/UX déterministe 0-LLM (impeccable, SARIF, unused-ignores)
+    summary: |
+      Exécute scripts/ui_detect.mjs : binaire Rust impeccable épinglé vérifié SHA-256,
+      télémétrie désactivée, serveur HTTP local éphémère, scan live URL + contrôle
+      statique --report-unused-ignores, gate P0 et export SARIF 2.1.0 / GitHub.
+
+      Usage :
+        task ui:detect
+        task ui:detect -- --fail-on p0 --format sarif --sarif-out /tmp/ui.sarif
+
+      Variables / Défauts :
+        CLI_ARGS="" (ex. --mode static, --viewport 390x844, --fail-on none)
+
+      Exemples :
+        task ui:detect
+        task ui:detect -- --fail-on none --format github
+    cmds:
+      - node ./scripts/ui_detect.mjs {{.CLI_ARGS}}
+
+  ui:detect:live:
+    summary: Exécuter l'audit UI/UX impeccable en mode URL live avec viewport configurable (défaut 1280x800)
+    vars:
+      VIEWPORT: '{{.VIEWPORT | default "1280x800"}}'
+    cmds:
+      - node ./scripts/ui_detect.mjs --mode live --viewport "{{.VIEWPORT}}" {{.CLI_ARGS}}
