@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import '../src/entities/scenery.js';
 import {
@@ -21,8 +21,8 @@ const GI_BIN_PATH = path.resolve(process.cwd(), 'assets/gi/sectors.gi.bin');
 const REAL_GI_BYTES = fs.existsSync(GI_BIN_PATH) ? new Uint8Array(fs.readFileSync(GI_BIN_PATH)) : null;
 
 describe('fast-check property-based security fuzzing', () => {
-  it('parsePrebakedGiBinary rejects arbitrary byte streams without uncaught RangeError/TypeError', () => {
-    fc.assert(
+  it('parsePrebakedGiBinary rejects arbitrary byte streams without uncaught RangeError/TypeError', async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ minLength: 0, maxLength: 512 }), (bytes) => {
         try {
           const parsed = parsePrebakedGiBinary(bytes);
@@ -39,9 +39,9 @@ describe('fast-check property-based security fuzzing', () => {
     );
   });
 
-  it('parsePrebakedGiBinary resists mutated headers, bit-flips, and zeroed checksums on real IBGI v2', () => {
+  it('parsePrebakedGiBinary resists mutated headers, bit-flips, and zeroed checksums on real IBGI v2', async () => {
     assert.ok(REAL_GI_BYTES && REAL_GI_BYTES.length > GI_BIN_HEADER_BYTES, 'sectors.gi.bin required');
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(
           fc.record({
@@ -81,7 +81,7 @@ describe('fast-check property-based security fuzzing', () => {
     );
   });
 
-  it('loadSettings resists hostile localStorage JSON & prototype-key collisions', () => {
+  it('loadSettings resists hostile localStorage JSON & prototype-key collisions', async () => {
     const prevStorage = globalThis.localStorage;
     const protoKeys = fc.constantFrom(
       '__proto__',
@@ -124,7 +124,7 @@ describe('fast-check property-based security fuzzing', () => {
     );
 
     try {
-      fc.assert(
+      await fc.assert(
         fc.property(hostilePayloadArb, (raw) => {
           globalThis.localStorage = {
             getItem: (k) => (k === STORAGE_KEY ? raw : null),
@@ -154,14 +154,14 @@ describe('fast-check property-based security fuzzing', () => {
     }
   });
 
-  it('replay codec & validator tolerate arbitrary malformed structures and timelines', () => {
+  it('replay codec & validator tolerate arbitrary malformed structures and timelines', async () => {
     const stickFrameArb = fc.record({
       f: fc.integer({ min: 0, max: 10000 }),
       x: fc.double({ min: -2, max: 2, noNaN: true }),
       y: fc.double({ min: -2, max: 2, noNaN: true }),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(stickFrameArb, { minLength: 0, maxLength: 60 }), (frames) => {
         const sorted = [...frames].sort((a, b) => a.f - b.f);
         const compressed = compressStickTimeline(sorted, 1);
@@ -181,7 +181,7 @@ describe('fast-check property-based security fuzzing', () => {
       })
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(weirdReplayArb, (data) => {
         try {
           const audit = validateHumanReplay(data);

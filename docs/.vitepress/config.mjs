@@ -92,8 +92,6 @@ export default withMermaid(
       optimizeDeps: {
         include: [
           'mermaid',
-          'elkjs/lib/elk.bundled.js',
-          'dayjs',
           'three',
           'three/addons/controls/OrbitControls.js',
           'three/addons/postprocessing/EffectComposer.js',
