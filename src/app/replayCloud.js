@@ -507,11 +507,13 @@ export function createReplayCloudClient(cfg = {}) {
     const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
     if (!REPLAY_ID_RE.test(cleanId)) return { ok: false, status: 400, error: 'invalid_id' };
     if (!isApi()) return { ok: false, status: 0, error: 'unavailable' };
+    const isGhost = scope === 'ghost';
+    const action = isGhost ? 'ghost' : 'download';
     try {
-      const res = await fetchFn(`${endpoint}?action=download&id=${encodeURIComponent(cleanId)}`, {
+      const res = await fetchFn(`${endpoint}?action=${action}&id=${encodeURIComponent(cleanId)}`, {
         method: 'GET',
         credentials: 'same-origin',
-        ...(scope === 'admin' ? {} : { headers: { 'X-IB-Player-Token': resolveToken() } }),
+        ...(scope === 'admin' || isGhost ? {} : { headers: { 'X-IB-Player-Token': resolveToken() } }),
       });
       if (!res.ok)
         return {

@@ -228,3 +228,67 @@ test('extractGhostTrack & controller cover checkpoints, cushions, rolls, empty t
   ctrl.stop();
   assert.equal(scene.children.length, 0);
 });
+
+test('10 consecutive ghost start()/stop() retry cycles keep scene.children stable and dispose cleanly', () => {
+  const scene = new THREE.Scene();
+  const ctrl = createGhostChallengeController({ scene, state: { score: 0 }, doc: null });
+  const rep = makeSyntheticReplay(120, 6000);
+  let disposedTotal = 0;
+
+  for (let i = 0; i < 10; i++) {
+    ctrl.start(rep, { replayId: `cycle_${i}` });
+    assert.equal(scene.children.length, 1, `cycle ${i}: expected exactly 1 ghost mesh`);
+    const mesh = ctrl.getMesh();
+    mesh.traverse((o) => {
+      if (o.geometry) {
+        const orig = o.geometry.dispose.bind(o.geometry);
+        o.geometry.dispose = () => {
+          disposedTotal++;
+          orig();
+        };
+      }
+    });
+    ctrl.update(0.5, 1000, 1);
+    ctrl.stop();
+    assert.equal(scene.children.length, 0, `cycle ${i}: mesh leaked after stop()`);
+  }
+  assert.ok(disposedTotal >= 10, `expected >= 10 disposed geometries across 10 cycles, got ${disposedTotal}`);
+});
+
+test('corrupt ?replay=last base64 falls back to notice + start menu with 0 leaked mesh', async () => {
+  const { launchReplayModeImpl } = await import('../src/app/replaySession.js');
+  const { LAST_REPLAY_STORAGE_KEY } = await import('../src/core/storageKeys.js');
+  const prevStorage = globalThis.localStorage;
+  const scene = new THREE.Scene();
+  const notices = [];
+  let startMenuRevealed = 0;
+  let loopStarted = 0;
+  globalThis.localStorage = {
+    getItem: (k) => (k === LAST_REPLAY_STORAGE_KEY ? '%%%CORRUPT_BASE64%%%' : null),
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  try {
+    const b = {
+      splash: { dismissImmediate: () => {}, revealStartMenu: () => startMenuRevealed++ },
+      refs: {
+        ghostChallenge: null,
+        uiShell: { showReplayNotice: (m) => notices.push(m) },
+        loop: { start: () => loopStarted++ },
+      },
+      gfx: { scene },
+      state: { score: 0 },
+      urlParams: new URLSearchParams('replay=last&mode=ghost'),
+      exposeDebugApi: async () => {},
+      audio: { ensureAllScores: async () => {} },
+      sim: { startMission: () => assert.fail('must not start mission on corrupt ghost payload') },
+    };
+    await launchReplayModeImpl(b, 'last', false, {});
+    assert.equal(scene.children.length, 0);
+    assert.equal(notices.length, 1);
+    assert.equal(startMenuRevealed, 1);
+    assert.equal(loopStarted, 1);
+  } finally {
+    globalThis.localStorage = prevStorage;
+  }
+});

@@ -716,7 +716,7 @@ export async function launchIbr2BootstrapImpl(b, rec, cap, run, w, e, h) {
 
 async function loadGhostReplayPayload(b, rec, replayUrl, remoteId, helpers) {
   if (remoteId) {
-    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
+    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'ghost';
     const dl = await b.replayCloud?.downloadReplay?.(remoteId, { scope });
     if (!dl?.ok || !dl.bytes) return null;
     return rec?.decodeReplayBytes ? rec.decodeReplayBytes(dl.bytes) : decompressReplayBinary(dl.bytes);

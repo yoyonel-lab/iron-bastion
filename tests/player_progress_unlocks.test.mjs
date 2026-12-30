@@ -291,6 +291,29 @@ test('clearedIntermediateSectors records S1 & S2 clears during full S1->S3 campa
   assert.ok(delta.unlocks.medals.includes('CAMPAIGN_ACE'));
 });
 
+test('chained run defeat in S3 records S1 & S2 clears without marking campaign.clears', () => {
+  const storage = makeMemoryStorage();
+  const delta = recordMissionOutcome(
+    {
+      victory: false,
+      level: 3,
+      score: 112400,
+      rank: 'B',
+      bestCombo: 3,
+      clearedIntermediateSectors: [1, 2],
+      campaignComplete: false,
+    },
+    storage
+  );
+  assert.equal(delta.records.sectors[1].clears, 1);
+  assert.equal(delta.records.sectors[2].clears, 1);
+  assert.equal(delta.records.sectors[3].clears, 0);
+  assert.equal(delta.records.campaign.clears, 0);
+  assert.ok(delta.unlocks.liveries.includes('STEALTH'));
+  assert.ok(delta.unlocks.liveries.includes('EMERALD_VIPER'));
+  assert.ok(!delta.unlocks.medals.includes('CAMPAIGN_ACE'));
+});
+
 import { createEndScreenController } from '../src/ui/endScreen.js';
 import { computeMissionReport } from '../src/ui/statusStrings.js';
 

@@ -323,7 +323,7 @@ test('replayCloud identity token, eligibility rules, upload, offline outbox retr
         }),
       };
     }
-    if (String(url).includes('action=download')) {
+    if (String(url).includes('action=download') || String(url).includes('action=ghost')) {
       return {
         ok: true,
         status: 200,
@@ -415,6 +415,13 @@ test('replayCloud identity token, eligibility rules, upload, offline outbox retr
   const lastAdminReq = requests[requests.length - 1];
   assert.equal(lastAdminReq.credentials, 'same-origin');
   assert.equal(lastAdminReq.headers, undefined);
+
+  const dlGhost = await cloud.downloadReplay('abcdef0123456789abcdef01', { scope: 'ghost' });
+  assert.equal(dlGhost.ok, true);
+  const lastGhostReq = requests[requests.length - 1];
+  assert.match(lastGhostReq.url, /[?&]action=ghost&id=abcdef0123456789abcdef01$/);
+  assert.equal(lastGhostReq.credentials, 'same-origin');
+  assert.equal(lastGhostReq.headers, undefined);
 
   const dlBad = await cloud.downloadReplay('../evil');
   assert.equal(dlBad.ok, false);
@@ -925,7 +932,7 @@ test('replayCloud edge cases: network throws, corrupt outbox, quota eviction, di
       if (String(url).includes('action=list')) {
         return { ok: false, status: 500, json: async () => ({ ok: false, error: 'db_down' }) };
       }
-      if (String(url).includes('action=download')) {
+      if (String(url).includes('action=download') || String(url).includes('action=ghost')) {
         return { ok: false, status: 403, json: async () => ({ ok: false, error: 'forbidden' }) };
       }
       if (init.method === 'POST') {
