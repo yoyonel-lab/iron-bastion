@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.54.1] - 2026-12-30
+
+### Bug Fixes
+
+- **studio**: guard Blender JSON fallback loaders against RecursionError (#317) (`a38fb3c`)
+
+### Documentation
+
+- **gdd**: freeze v1.0.0 pre-prod specs, add UX/accessibility page & strengthen CI parity (#311) (#318) (`65b8f29`)
 ## [0.54.0] - 2026-12-30
 
 ### Features
