@@ -215,6 +215,7 @@ Le bloc optionnel `[32 .. 32 + metaLen − 1]` contient un objet JSON encodé en
 | `finalScore` | `integer ≥ 0` | Score joueur au moment de l'export |
 | `endFsm` | `string \| null` | État FSM gameplay à l'export (`"VICTORY"`, `"GAME_OVER"`, `"PLAYING"`, etc.) |
 | `sectorCheckpoints` | `Record<"1"\|"2"\|"3", string>` | Mini-checkpoints binaires `192 o` encodés en **256 caractères base64** exacts (sans padding `=`) |
+| `events` | `Array<{ t: int, k: string, l?: int }>` _(opt.)_ | Jalons métier de timeline (Lot 3 `#302`, `src/core/replayMarkers.js`) : tableau borné à `≤ 64` entrées (`MAX_REPLAY_META_EVENTS = IBR2_MAX_META_KEYS`), `k ∈ {"sector","boss","bomb","hit","death","retry"}`, tick `t ∈ [0, totalTicks]`, niveau optionnel `l ∈ [1, 99]`. Strictement optionnel (`SIM_COMPAT_VERSION = 1` inchangé, `100 %` rétro-compatible avec les `.ibr2` existants comme `replays/campaign.ibr2`). |
 
 ---
 

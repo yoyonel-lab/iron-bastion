@@ -548,15 +548,25 @@ async function testReplaysAndReplayBar(ctx) {
   );
   assert(stillReplay, 'RESTART REPLAY killed replay session or started live recording');
 
-  // Lot 1 (#300): Clean HUD toggle via button + keyboard H, Photo Mode button, keyboard shortcuts & M isolation
+  // Lot 1/3 (#300/#302): 3-state Cinema cycle (Normal -> Clean -> Pure -> Normal) via button + KeyH
   await clickSelector(ctx.evalJS, '#replay-btn-cinema');
   await waitFrames(ctx.call, 2);
   assert(await ctx.evalJS(`document.body.classList.contains('replay-clean-hud')`), 'Clean HUD button failed');
   await dispatchKey(ctx.call, 'h', 'KeyH', 72);
   await waitFrames(ctx.call, 2);
   assert(
-    !(await ctx.evalJS(`document.body.classList.contains('replay-clean-hud')`)),
-    'KeyH did not clear Clean HUD'
+    await ctx.evalJS(
+      `document.body.classList.contains('replay-clean-hud') && document.body.classList.contains('replay-pure-cinema')`
+    ),
+    'KeyH did not advance Clean -> Pure Cinema'
+  );
+  await dispatchKey(ctx.call, 'h', 'KeyH', 72);
+  await waitFrames(ctx.call, 2);
+  assert(
+    await ctx.evalJS(
+      `!document.body.classList.contains('replay-clean-hud') && !document.body.classList.contains('replay-pure-cinema')`
+    ),
+    'KeyH did not cycle Pure Cinema -> Normal HUD'
   );
 
   const mouseAimBefore = await ctx.evalJS(`Boolean(window.__IRON_BASTION__?.state?.mouseAim)`);

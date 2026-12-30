@@ -14,6 +14,7 @@ import {
   hasSavedLocalReplay,
 } from '../core/replayFormat.js';
 import { summarizeTransitionAuditForMeta } from '../core/transitionContract.js';
+import { sanitizeReplayEvents } from '../core/replayMarkers.js';
 
 /** Re-exported `localStorage` key for the latest saved IBR2 replay. */
 export { LAST_REPLAY_STORAGE_KEY };
@@ -191,7 +192,7 @@ export function packDriverFlags(state, rollDir, bombPulse, bank) {
  * Creates export, compression, `localStorage` persistence, and summary helpers bound to a
  * `replayRecorder` state bag and SoA store.
  *
- * @param {{ r: Record<string, any>, state: Record<string, any>, sim: any, store: SoaInputStore, checkpoints: any, isReplayMode: () => boolean, hasLiveRecording: () => boolean, maybeCaptureSectorBoundary: (ticks: number) => void }} ctx Recorder internals.
+ * @param {{ r: Record<string, any>, state: Record<string, any>, sim: any, store: SoaInputStore, checkpoints: any, isReplayMode: () => boolean, hasLiveRecording: () => boolean, maybeCaptureSectorBoundary: (ticks: number) => void, getLiveEvents?: (() => Array<any>) | null }} ctx Recorder internals.
  * @returns {Record<string, any>} Replay persistence operations.
  */
 export function createReplayPersistenceOps({
@@ -203,6 +204,7 @@ export function createReplayPersistenceOps({
   isReplayMode,
   hasLiveRecording,
   maybeCaptureSectorBoundary,
+  getLiveEvents = null,
 }) {
   function exportRecording() {
     if (r.mode === 'record') maybeCaptureSectorBoundary(r.tick);
@@ -218,6 +220,11 @@ export function createReplayPersistenceOps({
     if (r.currentRunId) meta.runId = r.currentRunId;
     if (transitionAudit) meta.transitionAudit = transitionAudit;
     if (scp) meta.sectorCheckpoints = scp;
+    const rawEvents = getLiveEvents?.();
+    if (Array.isArray(rawEvents) && rawEvents.length > 0) {
+      const cleanEvents = sanitizeReplayEvents(rawEvents, store.getLength());
+      if (cleanEvents.length > 0) meta.events = cleanEvents;
+    }
     return {
       format: 'IBR2',
       seed: r.seed,

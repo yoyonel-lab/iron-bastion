@@ -76,6 +76,7 @@ export async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
     getLoopRef: () => b.refs.loop,
     clearVeil: () => clearVeil(b.sectorBanner),
     onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
+    onLoopSeekFailed: () => b.refs.replayBar?.showNotice?.('LOOP SEEK FAILED', 2200),
     ensureLevelRegistered: (/** @type {number} */ id) =>
       id === V2_RAIL_DEMO_LEVEL_ID ? ensureV2DemoLevelRegistered() : null,
   };
@@ -371,6 +372,10 @@ export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBa
           if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
           if (!commandBus.dispatch(CMD.PAUSE_TOGGLE, true)) commandBus.dispatch(CMD.SETTINGS_TOGGLE, true);
         },
+        onToggleAnalysis: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ANALYSIS),
+        isAnalysisOpen: () => Boolean(refs.uiShell?.isAnalysisOpen?.()),
+        onToggleProfiler: () => commandBus.dispatch(CMD.DEBUG_TOGGLE_PROFILER),
+        isProfilerOpen: () => Boolean(refs.uiShell?.isProfilerOpen?.()),
       })
     );
     refs.uiShell?.attachReplayBar?.(refs.replayBar);

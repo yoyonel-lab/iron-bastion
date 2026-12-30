@@ -202,6 +202,68 @@ function makeMainRow(doc, { id, label, valId, initVal = '', onClick }) {
 const isVisibleMenuEl = (el) =>
   Boolean(el && !el.disabled && el.style?.display !== 'none' && !el.classList?.contains?.('is-hidden'));
 
+const fmtSecMmSs = (ticks) => {
+  const s = Math.max(0, Math.floor((Number(ticks) || 0) / 60));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+
+const formatLoopReadout = (loop) => {
+  if (!loop) return 'OFF';
+  if (loop.hasRange) return `A ${fmtSecMmSs(loop.loopA)} ↔ B ${fmtSecMmSs(loop.loopB)}`;
+  if (Number.isFinite(loop.loopA)) return `A ${fmtSecMmSs(loop.loopA)}`;
+  return loop.loopEnd ? 'LOOP END' : 'OFF';
+};
+
+function createPillSection(doc, id, title, btnsSpec, readoutId = '') {
+  const section = mk(doc, 'div', id, ['replay-popover-section']);
+  const hdr = mk(doc, 'div', '', ['replay-section-hdr']);
+  hdr.appendChild(mk(doc, 'span', '', [], title));
+  const readout = readoutId ? mk(doc, 'span', readoutId, ['replay-section-readout'], 'OFF') : null;
+  if (readout) hdr.appendChild(readout);
+  const row = mk(doc, 'div', '', ['replay-pill-row']);
+  const btns = btnsSpec.map(([bid, label, aria, onClick, pressed]) => {
+    const b = mkBtn(doc, bid, ['replay-pill'], label, aria, onClick);
+    if (pressed) b.setAttribute?.('aria-pressed', 'false');
+    row.appendChild(b);
+    return b;
+  });
+  section.appendChild(hdr);
+  section.appendChild(row);
+  return { section, readout, btns };
+}
+
+const createLoopSection = (doc, cb) => {
+  const s = createPillSection(
+    doc,
+    'replay-loop-section',
+    'Loop & A↔B',
+    [
+      ['replay-btn-loop-a', 'Set A', 'Set loop start A (I)', cb.onLoopA],
+      ['replay-btn-loop-b', 'Set B', 'Set loop end B (O)', cb.onLoopB],
+      ['replay-btn-loop-clear', 'Clear', 'Clear A↔B loop (Shift+L)', cb.onLoopClear],
+      ['replay-btn-loop-end', 'Loop', 'Toggle loop at end (L)', cb.onLoopEndToggle, true],
+    ],
+    'replay-loop-readout'
+  );
+  const [btnA, btnB, btnClear, btnLoopEnd] = s.btns;
+  return { section: s.section, readout: s.readout, btnA, btnB, btnClear, btnLoopEnd };
+};
+
+const noop = () => {};
+const retFalse = () => false;
+const retEmpty = () => [];
+const retOne = () => 1;
+const retDefaultOpacity = () => 0.25;
+const retHigh = () => 'HIGH';
+
+const createToolsSection = (doc, cb) => {
+  const s = createPillSection(doc, 'replay-tools-section', 'Tools & HUD', [
+    ['replay-btn-tool-analysis', 'Input (F5)', 'Toggle Input Display overlay (F5)', cb.onToggleAnalysis, true],
+    ['replay-btn-tool-profiler', 'Perf (F2)', 'Toggle Performance Profiler (F2)', cb.onToggleProfiler, true],
+  ]);
+  return { section: s.section, btnAnalysis: s.btns[0], btnProfiler: s.btns[1] };
+};
+
 /**
  * YouTube-inspired floating Settings Popover mounted inside `#replay-playback-bar`.
  * @param {object} opts Popover callbacks and host.
@@ -213,6 +275,15 @@ const isVisibleMenuEl = (el) =>
  * @param {() => string} [opts.getQualityPreset] Active graphics preset getter.
  * @param {(preset: string) => void} [opts.onPresetChange] Graphics preset change handler.
  * @param {() => void} [opts.onOpenAllSettings] Opens the full Pause/Settings modal.
+ * @param {(() => any)|null} [opts.getLoopState=null] Optional loop state getter.
+ * @param {() => void} [opts.onLoopA] Set loop A handler.
+ * @param {() => void} [opts.onLoopB] Set loop B handler.
+ * @param {() => void} [opts.onLoopClear] Clear loop A↔B handler.
+ * @param {() => void} [opts.onLoopEndToggle] Toggle end-of-replay loop handler.
+ * @param {() => void} [opts.onToggleAnalysis] Toggle F5 Input Display handler.
+ * @param {() => boolean} [opts.isAnalysisOpen] F5 Input Display open state getter.
+ * @param {() => void} [opts.onToggleProfiler] Toggle F2 Performance Profiler handler.
+ * @param {() => boolean} [opts.isProfilerOpen] F2 Performance Profiler open state getter.
  * @param {HTMLElement[]} [opts.extraMainNodes] Extra DOM sections appended inside the main pane.
  * @param {() => HTMLElement[][]} [opts.getExtraMainRows] Returns gamepad-navigable rows for `extraMainNodes`.
  * @param {(isOpen: boolean) => void} [opts.onOpenChange] Open-state listener.
@@ -220,22 +291,33 @@ const isVisibleMenuEl = (el) =>
  */
 export function createReplaySettingsMenu({
   doc = globalThis.document,
-  getSpeed = () => 1,
-  onSpeedChange = (_v) => {},
-  getOpacity = () => 0.25,
-  onOpacityChange = (_v) => {},
-  getQualityPreset = () => 'HIGH',
-  onPresetChange = (_p) => {},
-  onOpenAllSettings = () => {},
+  getSpeed = retOne,
+  onSpeedChange = noop,
+  getOpacity = retDefaultOpacity,
+  onOpacityChange = noop,
+  getQualityPreset = retHigh,
+  onPresetChange = noop,
+  onOpenAllSettings = noop,
+  getLoopState = null,
+  onLoopA = noop,
+  onLoopB = noop,
+  onLoopClear = noop,
+  onLoopEndToggle = noop,
+  onToggleAnalysis = noop,
+  isAnalysisOpen = retFalse,
+  onToggleProfiler = noop,
+  isProfilerOpen = retFalse,
   extraMainNodes = [],
-  getExtraMainRows = () => [],
-  onOpenChange = (_isOpen) => {},
+  getExtraMainRows = retEmpty,
+  onOpenChange = noop,
 }) {
   let open = false,
     view = 'main',
     lastSpd = Number.NaN,
     lastOp = Number.NaN,
-    lastPreset = '';
+    lastPreset = '',
+    lastLoopSig = '',
+    lastToolsSig = '';
 
   const popover = mk(doc, 'div', 'replay-settings-popover', ['replay-settings-popover', 'is-hidden']);
   popover.setAttribute?.('role', 'menu');
@@ -273,7 +355,21 @@ export function createReplaySettingsMenu({
     valId: 'replay-menu-opacity-val',
     onClick: () => setView('opacity'),
   });
+  const loopSec = getLoopState
+    ? createLoopSection(doc, {
+        onLoopA: () => (onLoopA(), sync()),
+        onLoopB: () => (onLoopB(), sync()),
+        onLoopClear: () => (onLoopClear(), sync()),
+        onLoopEndToggle: () => (onLoopEndToggle(), sync()),
+      })
+    : null;
+  const toolsSec = createToolsSection(doc, {
+    onToggleAnalysis: () => (onToggleAnalysis(), sync()),
+    onToggleProfiler: () => (onToggleProfiler(), sync()),
+  });
   for (const r of [speedRow, qualityRow, allSettingsRow, opacityRow]) mainPane.appendChild(r.btn);
+  if (loopSec) mainPane.appendChild(loopSec.section);
+  mainPane.appendChild(toolsSec.section);
   for (const n of extraMainNodes) if (n) mainPane.appendChild(n);
 
   const speedPane = createFinePane(doc, {
@@ -356,7 +452,10 @@ export function createReplaySettingsMenu({
     const p = getActiveFinePane();
     if (p) return [[p.hdr], [p.dec, p.slider, p.inc], p.btns];
     if (view === 'quality') return [[qualityPane.hdr], qualityPane.btns, [qualityPane.allBtn]];
-    return [[speedRow.btn], [qualityRow.btn], [allSettingsRow.btn], [opacityRow.btn], ...getVisibleExtraRows()];
+    const rows = [[speedRow.btn], [qualityRow.btn], [allSettingsRow.btn], [opacityRow.btn]];
+    if (loopSec) rows.push([loopSec.btnA, loopSec.btnB, loopSec.btnClear, loopSec.btnLoopEnd]);
+    rows.push([toolsSec.btnAnalysis, toolsSec.btnProfiler]);
+    return [...rows, ...getVisibleExtraRows()];
   };
   const defaultControlFor = (v, prevView = '') => {
     if (v === 'speed') return speedPane.slider;
@@ -390,6 +489,9 @@ export function createReplaySettingsMenu({
     if (!open) return false;
     open = false;
     view = 'main';
+    if (doc?.activeElement && typeof popover.contains === 'function' && popover.contains(doc.activeElement)) {
+      /** @type {HTMLElement} */ (doc.activeElement).blur?.();
+    }
     syncVisibility();
     onOpenChange(false);
     return true;
@@ -463,8 +565,22 @@ export function createReplaySettingsMenu({
     const spd = clampReplaySpeed(getSpeed());
     const op = clampReplayOpacity(getOpacity());
     const preset = normalizeQualityPreset(getQualityPreset());
-    if (spd === lastSpd && op === lastOp && preset === lastPreset) return;
-    [lastSpd, lastOp, lastPreset] = [spd, op, preset];
+    const loop = loopSec ? getLoopState?.() || null : null;
+    const loopSig = loop
+      ? `${loop.loopEnd ? 1 : 0}:${loop.hasRange ? 1 : 0}:${loop.loopA ?? ''}:${loop.loopB ?? ''}`
+      : '';
+    const analysisOn = Boolean(isAnalysisOpen?.());
+    const profilerOn = Boolean(isProfilerOpen?.());
+    const toolsSig = `${analysisOn ? 1 : 0}:${profilerOn ? 1 : 0}`;
+    if (
+      spd === lastSpd &&
+      op === lastOp &&
+      preset === lastPreset &&
+      loopSig === lastLoopSig &&
+      toolsSig === lastToolsSig
+    )
+      return;
+    [lastSpd, lastOp, lastPreset, lastLoopSig, lastToolsSig] = [spd, op, preset, loopSig, toolsSig];
     const spdText = formatReplaySpeedReadout(spd);
     const opText = `${Math.round(op * 100)}%`;
     const qualText = formatQualityLabel(preset);
@@ -493,6 +609,20 @@ export function createReplaySettingsMenu({
       b.classList?.toggle?.('on', on);
       b.setAttribute?.('aria-pressed', String(on));
     });
+    if (loopSec) {
+      loopSec.readout.textContent = formatLoopReadout(loop);
+      const hasA = Number.isFinite(loop?.loopA);
+      const hasB = Number.isFinite(loop?.loopB);
+      const loopEnd = Boolean(loop?.loopEnd);
+      loopSec.btnA.classList?.toggle?.('on', hasA);
+      loopSec.btnB.classList?.toggle?.('on', hasB);
+      loopSec.btnLoopEnd.classList?.toggle?.('on', loopEnd);
+      loopSec.btnLoopEnd.setAttribute?.('aria-pressed', String(loopEnd));
+    }
+    toolsSec.btnAnalysis.classList?.toggle?.('on', analysisOn);
+    toolsSec.btnAnalysis.setAttribute?.('aria-pressed', String(analysisOn));
+    toolsSec.btnProfiler.classList?.toggle?.('on', profilerOn);
+    toolsSec.btnProfiler.setAttribute?.('aria-pressed', String(profilerOn));
   }
 
   syncVisibility();

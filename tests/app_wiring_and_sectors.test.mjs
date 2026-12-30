@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
-import { createCommandBus } from '../src/core/commandBus.js';
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE } from '../src/core/sessionFsm.js';
 import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../src/core/debugClockSpecs.js';
@@ -665,13 +665,24 @@ test('replayWiring: attract data, checkpoint, modal, telemetry/cloud, bootstrap 
 
   // mountReplayBarAdapter + createReplayBarMounter
   let barCfg = null;
+  const dispatchedTools = [];
+  const toolBus = { dispatch: (cmd, arg) => (dispatchedTools.push([cmd, arg]), true) };
+  let analysisOpenFlag = true;
+  let profilerOpenFlag = false;
   const mounter = createReplayBarMounter(
     {
       state,
       audio: {},
       settingsStore,
-      commandBus,
-      refs: { uiShell: { attachReplayBar() {} }, loop: {} },
+      commandBus: toolBus,
+      refs: {
+        uiShell: {
+          attachReplayBar() {},
+          isAnalysisOpen: () => analysisOpenFlag,
+          isProfilerOpen: () => profilerOpenFlag,
+        },
+        loop: {},
+      },
       disposeReplayBar() {},
     },
     async () => ({ createReplayBar: (c) => ((barCfg = c), { dispose() {} }) })
@@ -683,6 +694,16 @@ test('replayWiring: attract data, checkpoint, modal, telemetry/cloud, bootstrap 
   barCfg.onExit();
   barCfg.onPhoto?.();
   barCfg.onOpenAllSettings?.();
+  barCfg.onToggleAnalysis?.();
+  barCfg.onToggleProfiler?.();
+  assert.equal(barCfg.isAnalysisOpen?.(), true);
+  assert.equal(barCfg.isProfilerOpen?.(), false);
+  analysisOpenFlag = false;
+  profilerOpenFlag = true;
+  assert.equal(barCfg.isAnalysisOpen?.(), false);
+  assert.equal(barCfg.isProfilerOpen?.(), true);
+  assert.ok(dispatchedTools.some(([c]) => c === CMD.DEBUG_TOGGLE_ANALYSIS));
+  assert.ok(dispatchedTools.some(([c]) => c === CMD.DEBUG_TOGGLE_PROFILER));
   bar.dispose?.();
   let mountedCtrl = null;
   const origMount = lb.mountReplayBar;

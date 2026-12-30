@@ -1,6 +1,14 @@
 // @ts-check
 import { GAME_EVENT, GAME_STATE } from '../core/gameFsm.js';
 import { resolveReplayLevelId } from '../core/replayFormat.js';
+import {
+  MIN_LOOP_SPAN_TICKS,
+  createLiveEventTracker,
+  mergeReplayMarkers,
+  normalizeLoopRange,
+  sanitizeReplayEvents,
+  scanIbr2FlagMarkers,
+} from '../core/replayMarkers.js';
 import { SESSION_EVENT, SESSION_STATE, forceSessionState } from '../core/sessionFsm.js';
 import { V2_RAIL_DEMO_LEVEL_ID } from '../core/v2RailBridge.js';
 
@@ -60,32 +68,189 @@ export function createReplayBarAdapter({
   clearVeil = null,
   onStepSync = null,
   onExitPhoto = null,
+  onLoopSeekFailed = null,
   ensureLevelRegistered = null,
 }) {
   let kind = initialKind;
   let photoStepBusy = false;
   let stepSeq = 0;
+  let loopEnd = false;
+  /** @type {number | null} */
+  let loopA = null;
+  /** @type {number | null} */
+  let loopB = null;
+  let loopSeekInFlight = false;
+  let loopSeekFailed = false;
+  let loopSeekSeq = 0;
+  const jsonLiveEvents = createLiveEventTracker();
+  /** @type {any} */
+  let cachedReplayRef = null;
+  /** @type {any} */
+  let cachedFlags = null;
+  let cachedTotalTicks = -1;
+  let cachedCpCount = -1;
+  let cachedLiveVer = -1;
+  /** @type {Array<any>} */
+  let cachedFlagMarkers = [];
+  /** @type {Array<any>} */
+  let cachedMetaMarkers = [];
+  /** @type {Array<any>} */
+  let cachedMergedMarkers = [];
+
+  const getActiveReplayData = () =>
+    kind === 'ibr2' ? replayRecorder?.getReplayData?.() : replay?.getReplayData?.();
+  const getLoopState = (totalTicks) => ({ loopEnd, ...normalizeLoopRange(loopA, loopB, totalTicks) });
+  function resolveMarkers(tl) {
+    const data = getActiveReplayData() || null;
+    const total = Math.max(0, tl.totalTicks || 0);
+    const cpCount = tl.checkpoints?.length || 0;
+    const dataChanged = data !== cachedReplayRef;
+    if (dataChanged) {
+      jsonLiveEvents.reset();
+      cachedReplayRef = data;
+      cachedFlags = null;
+      cachedLiveVer = -1;
+    }
+    if (kind !== 'ibr2' && !tl.seeking) jsonLiveEvents.observe(tl.tick || 0, state);
+    const baseDirty =
+      dataChanged || data?.flags !== cachedFlags || total !== cachedTotalTicks || cpCount !== cachedCpCount;
+    if (baseDirty) {
+      cachedFlags = data?.flags ?? null;
+      cachedTotalTicks = total;
+      cachedCpCount = cpCount;
+      cachedFlagMarkers = scanIbr2FlagMarkers(cachedFlags, total, tl.checkpoints || []);
+      cachedMetaMarkers = sanitizeReplayEvents(data?.meta?.events, total);
+      cachedLiveVer = -1;
+    }
+    const live = kind === 'ibr2' ? replayRecorder?.getLiveEvents?.() || [] : jsonLiveEvents.getEvents();
+    const liveVer =
+      kind === 'ibr2' ? (replayRecorder?.getLiveEventsVersion?.() ?? live.length) : jsonLiveEvents.getVersion();
+    if (baseDirty || liveVer !== cachedLiveVer) {
+      cachedLiveVer = liveVer;
+      cachedMergedMarkers = mergeReplayMarkers([cachedFlagMarkers, cachedMetaMarkers, live], total);
+    }
+    return cachedMergedMarkers;
+  }
+  const getTimelineWithExtras = () => {
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    return { ...tl, markers: resolveMarkers(tl), loop: getLoopState(tl.totalTicks) };
+  };
+  const setLoopEnd = (/** @type {boolean} */ next) => {
+    loopEnd = Boolean(next);
+    loopSeekFailed = false;
+    return loopEnd;
+  };
+  const setLoopA = (/** @type {number} */ tick) => {
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    const total = Math.max(0, tl.totalTicks || 0);
+    if (total <= 0) return { ok: false, reason: 'empty', ...getLoopState(total) };
+    const raw = tick !== undefined ? tick : tl.tick || 0;
+    const a = Math.max(0, Math.min(total, Math.round(Number(raw) || 0)));
+    loopA = a;
+    if (loopB !== null && loopB - a < MIN_LOOP_SPAN_TICKS) loopB = null;
+    loopSeekFailed = false;
+    return { ok: true, ...getLoopState(total) };
+  };
+  const setLoopB = (/** @type {number} */ tick) => {
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    const total = Math.max(0, tl.totalTicks || 0);
+    if (total < MIN_LOOP_SPAN_TICKS) return { ok: false, reason: 'span_too_short', ...getLoopState(total) };
+    const raw = tick !== undefined ? tick : tl.tick || 0;
+    let b = Math.max(0, Math.min(total, Math.round(Number(raw) || 0)));
+    let a = loopA === null ? 0 : Math.max(0, Math.min(total, loopA));
+    if (b < a) [a, b] = [b, a];
+    if (b - a < MIN_LOOP_SPAN_TICKS) return { ok: false, reason: 'span_too_short', ...getLoopState(total) };
+    loopA = a;
+    loopB = b;
+    loopSeekFailed = false;
+    return { ok: true, ...getLoopState(total) };
+  };
+  const clearLoopAB = () => {
+    loopA = null;
+    loopB = null;
+    loopSeekFailed = false;
+    return getLoopState(readTimeline(kind, replay, replayRecorder, state).totalTicks);
+  };
+  const runSeekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
+    !opts?.preservePhotoCamera && (stepSeq++, exitPhoto()),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
+    kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
+  );
+  const dispatchLoopSeek = (target, restartSession = false) => {
+    const seq = ++loopSeekSeq;
+    loopSeekInFlight = true;
+    if (restartSession) {
+      state.debugClockPaused = false;
+      sessionFsm?.dispatch?.(SESSION_EVENT.RESTART_REPLAY);
+    }
+    Promise.resolve()
+      .then(() => runSeekToTick(target, { keepPaused: false }))
+      .then((res) => {
+        if (seq === loopSeekSeq && res && res.ok === false && !res.canceled) {
+          loopSeekFailed = true;
+          console.warn?.('[replay-loop] seek rejected:', res.reason || 'failed');
+          onLoopSeekFailed?.(res.reason || 'failed');
+        }
+      })
+      .catch((err) => {
+        if (seq === loopSeekSeq) {
+          loopSeekFailed = true;
+          console.warn?.('[replay-loop] seek failed:', err);
+          onLoopSeekFailed?.(err);
+        }
+      })
+      .finally(() => {
+        if (seq === loopSeekSeq) loopSeekInFlight = false;
+      });
+    return true;
+  };
+  const isLoopSessionBlocked = () => {
+    const curSess = state.session?.current;
+    return Boolean(
+      loopSeekInFlight ||
+      loopSeekFailed ||
+      photo?.isActive?.() ||
+      curSess === SESSION_STATE.PHOTO_INSPECT ||
+      curSess === SESSION_STATE.REPLAY_PAUSED ||
+      curSess === SESSION_STATE.LIVE_PAUSED ||
+      state.userPaused
+    );
+  };
+  function checkLoopPlayback() {
+    if (isLoopSessionBlocked()) return false;
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    if (tl.seeking || (tl.totalTicks || 0) <= 0 || (state.debugClockPaused && !tl.ended)) return false;
+    const ls = getLoopState(tl.totalTicks);
+    if (ls.hasRange && (tl.tick >= ls.loopB || tl.ended)) return dispatchLoopSeek(ls.loopA, Boolean(tl.ended));
+    if (!ls.hasRange && loopEnd && tl.ended) return dispatchLoopSeek(0, true);
+    return false;
+  }
   const exitPhoto = () => (
     onExitPhoto?.(),
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false })
   );
   const seekToTick = (/** @type {number} */ tick, /** @type {Record<string, any>} */ opts) => (
-    !opts?.preservePhotoCamera && (stepSeq++, exitPhoto()),
-    kind === 'ibr2' ? replayRecorder.seekToTick(tick, opts) : replay.seekToTick(tick, opts)
+    (loopSeekFailed = false),
+    runSeekToTick(tick, opts)
   );
   const seekToSector = (/** @type {number} */ lvl, /** @type {Record<string, any>} */ opts) => (
+    (loopSeekFailed = false),
     stepSeq++,
     exitPhoto(),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
     kind === 'ibr2' ? replayRecorder.seekToSector(lvl, opts) : replay.seekToSector(lvl, opts)
   );
   const restart = () => (
+    (loopSeekFailed = false),
     stepSeq++,
     exitPhoto(),
+    kind !== 'ibr2' && jsonLiveEvents.reset(),
     (state.debugClockPaused = false),
     sessionFsm?.dispatch?.(SESSION_EVENT.RESTART_REPLAY),
-    seekToTick(0, undefined)
+    runSeekToTick(0, undefined)
   );
   const setPaused = (/** @type {boolean} */ paused) => {
+    if (!paused) loopSeekFailed = false;
     if (!sessionFsm) return;
     if (paused) return void sessionFsm.dispatch(SESSION_EVENT.PAUSE);
     if (sessionFsm.getState() === SESSION_STATE.REPLAY_ENDED) return void restart();
@@ -176,7 +341,13 @@ export function createReplayBarAdapter({
   }
   return {
     getKind: () => kind,
-    getTimelineState: () => readTimeline(kind, replay, replayRecorder, state),
+    getTimelineState: getTimelineWithExtras,
+    getLoopState: () => getLoopState(readTimeline(kind, replay, replayRecorder, state).totalTicks),
+    setLoopEnd,
+    setLoopA,
+    setLoopB,
+    clearLoopAB,
+    checkLoopPlayback,
     setPaused,
     restart,
     seekToTick,
@@ -193,6 +364,14 @@ export function createReplayBarAdapter({
       const lvlId = resolveReplayLevelId(validated);
       if (lvlId === V2_RAIL_DEMO_LEVEL_ID && ensureLevelRegistered) await ensureLevelRegistered(lvlId);
       stepSeq++;
+      loopA = null;
+      loopB = null;
+      loopEnd = false;
+      loopSeekFailed = false;
+      loopSeekSeq++;
+      loopSeekInFlight = false;
+      jsonLiveEvents.reset();
+      cachedReplayRef = null;
       exitPhoto();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
       await replayRecorder.startReplayFromBytes(validated, { fixedVisualStep: false });

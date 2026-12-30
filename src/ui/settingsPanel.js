@@ -226,6 +226,7 @@ export function initSettingsAndProfiler({
     profilerOpen = force !== undefined ? force : !profilerOpen;
     document.getElementById('profiler-panel')?.classList?.toggle('open', profilerOpen);
     document.body?.classList?.toggle('profiler-open', profilerOpen);
+    return profilerOpen;
   }
 
   function toggleSettings(force) {
