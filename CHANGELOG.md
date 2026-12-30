@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.57.0] - 2026-12-30
+
+### Features
+
+- **ui**: add task ui:detect live runner, non-blocking CI SARIF gate & Diátaxis sync (#323) (#331) (`35f73d2`)
 ## [0.56.0] - 2026-12-30
 
 ### Features
