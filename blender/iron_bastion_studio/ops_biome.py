@@ -155,11 +155,14 @@ def _list_biome_items(_self, context):
         try:
             with open(idx_path, encoding="utf-8") as fh:
                 doc = json.load(fh)
-            for ent in doc.get("biomes", []):
-                k = str(ent.get("key", "")).strip()
-                if k:
-                    items.append((k, str(ent.get("name", k)), f"Biome {k}"))
-        except Exception:
+            if isinstance(doc, dict):
+                for ent in doc.get("biomes", []):
+                    if not isinstance(ent, dict):
+                        continue
+                    k = str(ent.get("key", "")).strip()
+                    if k:
+                        items.append((k, str(ent.get("name", k)), f"Biome {k}"))
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
     if not items:
         items = [

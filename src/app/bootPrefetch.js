@@ -80,6 +80,41 @@ export function resolvePrefetchCloudPanoUrl(win = globalThis.window) {
     : BOOT_PREFETCH_SPEC.cloudPanoUrl;
 }
 
+function decodeProcTexEntry(win, slices, spec) {
+  const slice = slices.get(spec.key);
+  if (!slice) return null;
+  return win
+    .createImageBitmap(new Blob([/** @type {BlobPart} */ (slice)], { type: 'image/webp' }), {
+      premultiplyAlpha: 'none',
+      colorSpaceConversion: 'none',
+      imageOrientation: spec.flipY ? 'flipY' : 'none',
+    })
+    .then((bmp) => [spec, bmp])
+    .catch(() => null);
+}
+
+async function loadProcTexWave1(win, fetchBuf, packUrl, specs) {
+  const endW1 = beginWarmupSpan('bootPrefetch', 'procTexW1');
+  let w1Bytes = 0;
+  try {
+    const buf = await fetchBuf(packUrl);
+    w1Bytes = buf?.byteLength ?? 0;
+    const slices = buf ? decodeIbtxPack(buf) : null;
+    if (!slices) {
+      endW1({ key: 'procTexW1', ok: false, bytes: w1Bytes });
+      return new Map();
+    }
+    const pairs = await Promise.all(specs.map((spec) => decodeProcTexEntry(win, slices, spec)));
+    const map = new Map();
+    for (const pair of pairs) if (pair) map.set(pair[0].key, { spec: pair[0], bitmap: pair[1] });
+    endW1({ key: 'procTexW1', ok: map.size > 0, bytes: w1Bytes });
+    return map;
+  } catch {
+    endW1({ key: 'procTexW1', ok: false, bytes: w1Bytes });
+    return new Map();
+  }
+}
+
 /**
  * Fires non-blocking early fetches for prebaked GI/AO binaries, Phase-1 MIDI, attract replay,
  * Wave-1 IBTX procedural texture pack, cloud panorama image, and Google Fonts stylesheet.
@@ -116,36 +151,9 @@ export function prefetchBootAssets(
       const procSize = resolvePrefetchProcTexSize(win, BOOT_PREFETCH_SPEC.settingsStorageKey);
       const specs = getProcTexSpecsForWave(1);
       const packUrl = buildProcTexPackUrl(1, procSize, PROC_TEX_BASE_URL);
-      const endW1 = beginWarmupSpan('bootPrefetch', 'procTexW1');
-      let w1Bytes = 0;
       win.__PROC_TEX_W1_PROMISE__ = {
         size: procSize,
-        promise: fetchBuf(packUrl)
-          .then((buf) => {
-            w1Bytes = buf?.byteLength ?? 0;
-            const slices = buf ? decodeIbtxPack(buf) : null;
-            if (!slices) return new Map();
-            return Promise.all(
-              specs.map((spec) => {
-                const slice = slices.get(spec.key);
-                if (!slice) return null;
-                return win
-                  .createImageBitmap(new Blob([/** @type {BlobPart} */ (slice)], { type: 'image/webp' }), {
-                    premultiplyAlpha: 'none',
-                    colorSpaceConversion: 'none',
-                    imageOrientation: spec.flipY ? 'flipY' : 'none',
-                  })
-                  .then((bmp) => [spec, bmp])
-                  .catch(() => null);
-              })
-            ).then((pairs) => {
-              const map = new Map();
-              for (const pair of pairs) if (pair) map.set(pair[0].key, { spec: pair[0], bitmap: pair[1] });
-              return map;
-            });
-          })
-          .then((map) => (endW1({ key: 'procTexW1', ok: map.size > 0, bytes: w1Bytes }), map))
-          .catch(() => (endW1({ key: 'procTexW1', ok: false, bytes: w1Bytes }), new Map())),
+        promise: loadProcTexWave1(win, fetchBuf, packUrl, specs),
       };
     }
   }

@@ -9,10 +9,6 @@ const ROLE_ROWS = [
   ['receiver_only', 'Receiver Seul', 0x06b6d4, '#06b6d4'],
   ['none', 'Hors Ombres', 0x475569, '#64748b'],
 ];
-/** Frozen lookup of shadow participation role metadata (`id`, UI `label`, hex color, CSS color). */
-export const SHADOW_ROLE_DEFS = Object.freeze(
-  Object.fromEntries(ROLE_ROWS.map(([id, label, hex, css]) => [id, Object.freeze({ id, label, hex, css })]))
-);
 /** Canonical display order of shadow role identifiers. */
 export const SHADOW_ROLE_ORDER = Object.freeze(ROLE_ROWS.map((r) => r[0]));
 /** Uniform enum values for `uStaticShadowDebugOpt.w` (`0=off`, `1=all`, `2=occluders`, `3=receivers`). */

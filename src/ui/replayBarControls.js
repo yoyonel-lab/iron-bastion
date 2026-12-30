@@ -7,7 +7,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const noop = () => {};
 const emptyRows = () => [];
 /** Ordered sector jump button levels rendered in the replay deck. */
-export const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
+const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
 const STROKE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round' };
 
 /** @type {Record<string, [string, ...Array<[string, Record<string, string>]>]>} */
@@ -178,11 +178,7 @@ export function setButtonIcon(doc, btn, iconKey, size = 14) {
  * @param {() => void} onClick Click handler.
  * @returns {HTMLButtonElement}
  */
-export function makeDeckBtn(
-  doc,
-  { id = '', label = '', icon = null, title = '', primary = false, size = 14 },
-  onClick
-) {
+function makeDeckBtn(doc, { id = '', label = '', icon = null, title = '', primary = false, size = 14 }, onClick) {
   const minW = primary ? '32px' : icon ? '26px' : 'auto';
   const pad = primary ? '4px 7px' : icon ? '4px 5px' : '3px 6px';
   const btn = mk(

@@ -102,11 +102,12 @@ def _load_livery_tables(scene=None):
         if path.exists():
             try:
                 doc = json.loads(path.read_text(encoding="utf-8"))
-                liv = doc.get("liveries")
-                fin = doc.get("finishes")
-                if isinstance(liv, dict) and liv and isinstance(fin, dict) and fin:
-                    return liv, fin
-            except Exception:
+                if isinstance(doc, dict):
+                    liv = doc.get("liveries")
+                    fin = doc.get("finishes")
+                    if isinstance(liv, dict) and liv and isinstance(fin, dict) and fin:
+                        return liv, fin
+            except (OSError, ValueError, TypeError, AttributeError):
                 pass
     return _FALLBACK_LIVERIES, _FALLBACK_FINISHES
 

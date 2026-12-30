@@ -607,10 +607,12 @@ def _dynamic_prop_items(self, context):
             resolve_repo_root(context.scene) if context and getattr(context, "scene", None) else Path.cwd()
         )
         for entry in _load_custom_props_registry(repo_root):
+            if not isinstance(entry, dict):
+                continue
             cid = str(entry.get("id", "")).strip()
             if cid.startswith("custom:"):
                 items.append((cid, str(entry.get("label", cid)), f"Custom prop {cid}"))
-    except Exception:
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
     return items
 

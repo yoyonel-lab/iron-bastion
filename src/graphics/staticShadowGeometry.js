@@ -308,7 +308,7 @@ export const isSafeAnchor = (s) => {
  * @param {boolean} per - `true` for periodic corridor bake, `false` for arena one-shot bake.
  * @returns {boolean} `true` if slot participates in the bake.
  */
-export const shouldBakeSlot = (s, per) => {
+const shouldBakeSlot = (s, per) => {
   if (!s?.mesh || s.approachCleared || s.kind === 'waterfall') return false;
   if (s.kind === 'junglebank' && (s.currPos?.x ?? 0) > RIGHT_OUTER_SKIP_X) return false;
   if (per) return true;

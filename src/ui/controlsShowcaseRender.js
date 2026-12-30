@@ -49,7 +49,7 @@ const mk = (doc, tag, cls = '', text = '', attrs = null) => {
  * @param {any} el Candidate DOM element.
  * @returns {boolean}
  */
-export const isVisibleFocusEl = (el) =>
+const isVisibleFocusEl = (el) =>
   Boolean(
     el &&
     !el.disabled &&

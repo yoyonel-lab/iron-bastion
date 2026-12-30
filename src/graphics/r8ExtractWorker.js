@@ -137,10 +137,6 @@ function dispatchToWorkerInternal(payload, transfer) {
   return { transferred: true, promise };
 }
 
-function dispatchToWorker(payload, transfer) {
-  return dispatchToWorkerInternal(payload, transfer).promise;
-}
-
 /**
  * Fetches an image URL and extracts a single RGBA channel (`0`=R, `3`=A) plus capped box-filtered R8 mips off-thread.
  * Never rejects; returns `null` when unsupported or on worker/network failure.
@@ -157,7 +153,7 @@ export function extractUrlChannelR8Async(url, { ch = 0, mipLevels = 3 } = {}) {
   } catch {
     // Keep original URL string if resolution fails.
   }
-  return dispatchToWorker({ url: resolvedUrl, ch, mipLevels }, []);
+  return dispatchToWorkerInternal({ url: resolvedUrl, ch, mipLevels }, []).promise;
 }
 
 /**

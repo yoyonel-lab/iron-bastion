@@ -50,7 +50,7 @@ const computeAcc = (v, dz, sp) =>
  * @param {number} off - Index offset (`0` or `2`) in `_rcsDir`.
  * @returns {void}
  */
-export function projectRcsJetToScreen(spec, pwr, out, off) {
+function projectRcsJetToScreen(spec, pwr, out, off) {
   if (!spec || pwr <= 0.01) return void (out.w = 0);
   const { pivot, camera, aspect, halfFovTan: hft, shipScale } = _rcsCtx;
   const o = spec.origin;
@@ -81,7 +81,7 @@ export function projectRcsJetToScreen(spec, pwr, out, off) {
  * @param {number} [fid=0] - Frame ID for redundant `updateMatrixWorld` elision.
  * @returns {void}
  */
-export function updateRcsRefractionUniforms(pass, arwing, cam, state, fid = 0) {
+function updateRcsRefractionUniforms(pass, arwing, cam, state, fid = 0) {
   const u = pass?.uniforms;
   const [uJ0, uJ1, uDir] = [u?.uRcsJet0?.value, u?.uRcsJet1?.value, u?.uRcsDir?.value];
   if (!uJ0 || !uJ1 || !uDir) return;
@@ -114,7 +114,7 @@ export function updateRcsRefractionUniforms(pass, arwing, cam, state, fid = 0) {
  * @param {THREE.Camera | null | undefined} cam - Active render camera.
  * @returns {void}
  */
-export function updateBlastWaveUniform(pass, cam) {
+function updateBlastWaveUniform(pass, cam) {
   const uBw = pass?.uniforms?.uBlastWave?.value;
   const s = SHARED_BLAST_WAVE_STATE;
   if (!uBw) return;
@@ -170,7 +170,7 @@ export function updateRollRefractionUniforms(pass, arwing, cam, state, fid = 0) 
  * @param {number} t - Visual clock time (`s`).
  * @returns {void}
  */
-export function updateRollVortexUniforms(rv, state, dying, t) {
+function updateRollVortexUniforms(rv, state, dying, t) {
   const u = rv.uniforms;
   u.uColorInner.value.setRGB(0.55, 0.88, 1.0);
   u.uColorOuter.value.setRGB(0.24, 0.74, 0.98);
@@ -244,7 +244,7 @@ export function applyRingInfusionToShip(arwing, inf, state, t) {
  * @param {number} t - Visual clock time (`s`).
  * @returns {void}
  */
-export function updatePhaseShieldVisual(arwing, state, dying, t) {
+function updatePhaseShieldVisual(arwing, state, dying, t) {
   if (arwing.rollVortex?.uniforms) return updateRollVortexUniforms(arwing.rollVortex, state, dying, t);
   if (!arwing.rollRibbon || !arwing.hexMat) return;
   if (!dying && state.rollTimer > 0) return void (arwing.rollRibbon.rotation.z = t * 9.0);
@@ -264,7 +264,7 @@ export function updatePhaseShieldVisual(arwing, state, dying, t) {
  * @param {any} state - Current simulation state.
  * @returns {number} Normalized roll torque in `[-1, 1]`.
  */
-export function computeRcsRollTorque(kin, state) {
+function computeRcsRollTorque(kin, state) {
   if (state.rollTimer <= 0) return computeAcc(kin.bankAcc, 22, 135);
   const p = rollProg(state);
   const dir = state.rollDir >= 0 ? 1 : -1;
@@ -281,7 +281,7 @@ export function computeRcsRollTorque(kin, state) {
  * @param {number} t - Visual clock time (`s`).
  * @returns {void}
  */
-export function updateWingRcsVisuals(arwing, kin, state, dying, t) {
+function updateWingRcsVisuals(arwing, kin, state, dying, t) {
   const rcs = arwing.rcsThrusters;
   if (!rcs?.uniforms) return;
   const pArr = rcs.uniforms.uJetPower.value;
@@ -324,7 +324,7 @@ export function updateWingRcsVisuals(arwing, kin, state, dying, t) {
  * @param {number} dt - Frame delta (`s`).
  * @returns {void}
  */
-export function updateArwingPlume(arwing, state, thr, visible, t, dt) {
+function updateArwingPlume(arwing, state, thr, visible, t, dt) {
   if (!(arwing.plumeGroup.visible = visible)) return;
   const tu = arwing.triPlumeUniforms;
   if (tu) {
@@ -351,7 +351,7 @@ export function updateArwingPlume(arwing, state, thr, visible, t, dt) {
  * @param {boolean} show - Reticle visibility flag.
  * @returns {void}
  */
-export function updateArwingReticles(arwing, kin, state, show) {
+function updateArwingReticles(arwing, kin, state, show) {
   if (!(arwing.reticleNear.visible = arwing.reticleFar.visible = show)) return;
   _aimDir.set(0, 0, -1).applyEuler(_aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ'));
   arwing.reticleNear.position.copy(_aimDir).multiplyScalar(RETICLE_NEAR_DIST_M);
@@ -374,7 +374,7 @@ export function updateArwingReticles(arwing, kin, state, show) {
  * @param {number} thr - Normalized throttle command.
  * @returns {void}
  */
-export function updateArwingContrails(arwing, dying, state, thr) {
+function updateArwingContrails(arwing, dying, state, thr) {
   if (!arwing.contrailMat) return;
   const rolling = !dying && state.rollTimer > 0;
   arwing.contrailMat.opacity = dying ? 0 : rolling ? 0.48 : clamp(0.1 + thr * 0.24, 0.08, 0.44);

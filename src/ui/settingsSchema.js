@@ -15,7 +15,7 @@ export const fmtPct = (v) => `${Math.round(Number(v) * 100)}%`;
  * @param {number|string} v Numeric value.
  * @returns {string}
  */
-export const fmtFixed2 = (v) => Number(v).toFixed(2);
+const fmtFixed2 = (v) => Number(v).toFixed(2);
 
 /**
  * Declarative slider definitions: `[slug, settingKey, formatter, flags('c'=markCustom, 't'=markThemeCustom), optionalDefault]`.

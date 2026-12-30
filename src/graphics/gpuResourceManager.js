@@ -50,7 +50,7 @@ export function tagGpuResource(resource, { owner = 'unknown', scope = 'global', 
  * @param {import('three').Object3D | null | undefined} root
  * @returns {Map<import('three').BufferGeometry, Set<import('three').Material>>}
  */
-export function collectGeometryMaterialMap(root) {
+function collectGeometryMaterialMap(root) {
   const geoMats = new Map();
   root?.traverse?.((obj) => {
     const o = /** @type {any} */ (obj);
@@ -67,8 +67,7 @@ export function collectGeometryMaterialMap(root) {
  * @param {any} mat
  * @returns {boolean}
  */
-export const materialNeedsUv = (mat) =>
-  Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
+const materialNeedsUv = (mat) => Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
 
 /**
  * Inspects a scene graph for `MeshBasicMaterial`-only geometries that carry unused `normal` or `uv` attributes.
@@ -222,10 +221,9 @@ export function createGpuResourceManager() {
         scope === 'all'
           ? (() => {
               const u = new Set(scopedDisposables.keys());
-              for (const e of staticRts.values()) if (e.scope) u.add(e.scope);
-              for (const e of sharedMaterials.values()) if (e.scope) u.add(e.scope);
-              for (const e of rtProviders.values()) if (e.scope) u.add(e.scope);
-              for (const e of passScenes.values()) if (e.scope) u.add(e.scope);
+              for (const map of [staticRts, sharedMaterials, rtProviders, passScenes]) {
+                for (const e of map.values()) if (e.scope) u.add(e.scope);
+              }
               return [...u];
             })()
           : [scope];

@@ -143,7 +143,7 @@ export function computeOobAabbExtents({ axes: [u0, u1, u2], half: [hx, hy, hz] }
  * @param {ShipCompoundObb} c Compound ship OBB.
  * @returns {ShipCompoundObb} The mutated compound OBB.
  */
-export function recomputeShipBroadBounds(c) {
+function recomputeShipBroadBounds(c) {
   let [minX, minY, minZ, maxX, maxY, maxZ, any] = [
     Infinity,
     Infinity,

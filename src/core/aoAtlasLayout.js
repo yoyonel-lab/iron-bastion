@@ -244,12 +244,6 @@ export const AO_ATLAS_LAYOUT = Object.freeze([
   }),
 ]);
 
-/**
- * Lookup map indexing {@link AO_ATLAS_LAYOUT} entries by `atlas.id`.
- * @type {Map<string, AoAtlasSpec>}
- */
-export const AO_ATLAS_BY_ID = new Map(AO_ATLAS_LAYOUT.map((a) => [a.id, a]));
-
 /** Precomputed exact MaxRects ppm per entity (1-shot fallback when `assets/ao/uv2.bin` is unavailable; verified by `ao:bake:check`). */
 export const AO_ENTITY_HINT_PPM = Object.freeze({
   arwing_mk4: 13.270480036735535,

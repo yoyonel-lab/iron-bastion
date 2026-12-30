@@ -5,7 +5,6 @@
  */
 export const BIOME_SCHEMA_VERSION = 1;
 export const BIOME_KEY_RE = /^[a-z][a-z0-9_-]{1,23}$/;
-export const BUILTIN_BIOME_KEYS = Object.freeze(['ocean', 'canyon', 'amazon']);
 export const LAND_WATER_MODES = Object.freeze(['open', 'analytical_river', 'lut']);
 export const LAND_WATER_LUT_SPEC = Object.freeze({
   defaultWidth: 128,

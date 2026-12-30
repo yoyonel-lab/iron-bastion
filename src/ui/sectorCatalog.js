@@ -4,18 +4,51 @@
  * from `assets/studio/levels/index.json`). Imports zero modules from `src/gameplay/`.
  */
 
+/**
+ * @typedef {Object} SectorCatalogEntry
+ * @property {number} id
+ * @property {string} key
+ * @property {string} name
+ * @property {string} cardTitle
+ * @property {string} title
+ * @property {string} shortLabel
+ * @property {string} biome
+ * @property {string} bossArchetype
+ * @property {string} bossName
+ * @property {number} diff
+ * @property {string} previewSrc
+ * @property {string} previewAlt
+ * @property {boolean} builtin
+ */
+
+/**
+ * @typedef {Object} RawSectorIndexRow
+ * @property {unknown} [id]
+ * @property {unknown} [key]
+ * @property {unknown} [name]
+ * @property {unknown} [biome]
+ * @property {unknown} [bossArchetype]
+ * @property {unknown} [builtin]
+ */
+
+/** @type {Record<string, Readonly<{ code: string, preview: string, diff: number }>>} */
 const BIOME_DEFAULTS = Object.freeze({
   ocean: Object.freeze({ code: 'OCEAN', preview: 'sector-01-corridor.webp', diff: 2 }),
   canyon: Object.freeze({ code: 'CANYON', preview: 'sector-02-canyon.webp', diff: 3 }),
   jungle: Object.freeze({ code: 'AMAZON', preview: 'sector-03-amazon.webp', diff: 4 }),
 });
 
+/** @type {Record<string, string>} */
 const BOSS_LABELS = Object.freeze({
   iron_bastion: 'IRON BASTION',
   canyon_goliath: 'GOLIATH',
   mecha_boa: 'MECHA-BOA',
 });
 
+/**
+ * @param {[number, string, string, string, string, string, number, string, string]} tuple
+ * @returns {Readonly<SectorCatalogEntry>}
+ */
 const mkSec = ([id, cardTitle, title, shortSuffix, biome, bossArchetype, diff, preview, alt]) =>
   Object.freeze({
     id,
@@ -72,9 +105,9 @@ export const DEFAULT_SECTOR_CATALOG = Object.freeze(
   ].map(mkSec)
 );
 
-/** @type {Array<any>} */
+/** @type {SectorCatalogEntry[]} */
 let currentCatalog = DEFAULT_SECTOR_CATALOG.map((e) => ({ ...e }));
-/** @type {Set<(entries: any[]) => void>} */
+/** @type {Set<(entries: SectorCatalogEntry[]) => void>} */
 const subscribers = new Set();
 
 function pad2(n) {
@@ -103,13 +136,13 @@ export function isValidSectorId(n) {
 
 /**
  * Normalizes a parsed `assets/studio/levels/index.json` document into UI sector catalog entries.
- * @param {any} indexDoc Parsed JSON index document.
- * @returns {any[]} Normalized sorted sector entries.
+ * @param {{ levels?: RawSectorIndexRow[] } | null | undefined} indexDoc Parsed JSON index document.
+ * @returns {SectorCatalogEntry[]} Normalized sorted sector entries.
  */
 export function normalizeIndexLevels(indexDoc) {
   const rawLevels = Array.isArray(indexDoc?.levels) ? indexDoc.levels : [];
   if (rawLevels.length === 0) return DEFAULT_SECTOR_CATALOG.map((e) => ({ ...e }));
-  /** @type {Map<number, any>} */
+  /** @type {Map<number, SectorCatalogEntry>} */
   const byId = new Map(DEFAULT_SECTOR_CATALOG.map((e) => [e.id, { ...e }]));
   for (const row of rawLevels) {
     const id = Number.parseInt(String(row?.id ?? ''), 10);
@@ -146,7 +179,7 @@ export function normalizeIndexLevels(indexDoc) {
 
 /**
  * Returns a snapshot array of the active sector catalog.
- * @returns {any[]}
+ * @returns {SectorCatalogEntry[]}
  */
 export function getSectorCatalog() {
   return currentCatalog.map((e) => ({ ...e }));
@@ -154,8 +187,8 @@ export function getSectorCatalog() {
 
 /**
  * Replaces the active sector catalog and notifies all subscribers.
- * @param {readonly any[]} entries Sector entries list.
- * @returns {any[]}
+ * @param {readonly SectorCatalogEntry[]} entries Sector entries list.
+ * @returns {SectorCatalogEntry[]}
  */
 export function setSectorCatalog(entries) {
   const next = Array.isArray(entries) && entries.length > 0 ? entries : DEFAULT_SECTOR_CATALOG;
@@ -167,7 +200,7 @@ export function setSectorCatalog(entries) {
 
 /**
  * Resets the reactive catalog back to built-in S1–S3 fallback entries.
- * @returns {any[]}
+ * @returns {SectorCatalogEntry[]}
  */
 export function resetSectorCatalog() {
   return setSectorCatalog(DEFAULT_SECTOR_CATALOG);
@@ -175,7 +208,7 @@ export function resetSectorCatalog() {
 
 /**
  * Subscribes to sector catalog changes.
- * @param {(entries: any[]) => void} fn Listener callback.
+ * @param {(entries: SectorCatalogEntry[]) => void} fn Listener callback.
  * @returns {() => void} Unsubscribe function.
  */
 export function subscribeSectorCatalog(fn) {
@@ -189,7 +222,7 @@ export function subscribeSectorCatalog(fn) {
 /**
  * Fetches `assets/studio/levels/index.json` and updates the catalog store (fails soft to S1–S3).
  * @param {{ url?: string, fetchImpl?: typeof fetch }} [opts]
- * @returns {Promise<any[]>}
+ * @returns {Promise<SectorCatalogEntry[]>}
  */
 export async function fetchSectorCatalog({
   url = 'assets/studio/levels/index.json',
@@ -209,7 +242,7 @@ export async function fetchSectorCatalog({
 /**
  * Finds a sector entry by numeric ID.
  * @param {number} id Sector level ID.
- * @returns {any|null}
+ * @returns {SectorCatalogEntry | null}
  */
 export function resolveSectorEntry(id) {
   const num = Number(id);
@@ -253,7 +286,7 @@ export function resolveNextSector(levelId) {
 
 /**
  * Derives a Start Screen briefing catalog entry for any dynamic S4+ sector.
- * @param {any} entry Normalized sector catalog entry.
+ * @param {SectorCatalogEntry} entry Normalized sector catalog entry.
  */
 export function buildSectorBriefingEntry(entry) {
   const code = `SECTOR ${pad2(entry.id)}`;
