@@ -114,7 +114,7 @@ export function createSectorController(cfg) {
   const getWaterfallFloorY = (z) => {
     if (state.fsm.activePhase !== 1) return 0;
     const lvl = getLevel(state.level);
-    if (!lvl?.waterfall) return 0;
+    if (!lvl?.waterfall) return state.plateauY || 0;
     const active = getActiveScenery();
     const wf = active?.waterfallRig;
     return wf && z >= wf.currPos.z ? (lvl.waterfall.dropHeight ?? WATERFALL_DROP_HEIGHT) : 0.0;

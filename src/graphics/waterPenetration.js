@@ -9,9 +9,9 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { evalWaterYAtZ, resolveAltitudeFrame } from '../core/altitudeContract.js';
+import { INACTIVE_TRANSITION_Z, evalWaterYAtZ, resolveAltitudeFrame } from '../core/altitudeContract.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
-import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+import { computeWingTipWorld } from './waterVfx.js';
 import { SHARED_WATER_UNIFORMS } from './waterUniforms.js';
 import { WATER_SWELL_GLSL } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadowShader.js';
@@ -26,12 +26,13 @@ const MIN_RIPPLE_WEIGHT = 0.005;
 const MAX_RIPPLE_AGE_S = 2.6;
 const _tipL = /* @__PURE__ */ new THREE.Vector3();
 const _tipR = /* @__PURE__ */ new THREE.Vector3();
-const _qShip = /* @__PURE__ */ new THREE.Quaternion();
 const _worldMat = /* @__PURE__ */ new THREE.Matrix4();
 const _tmpVec = /* @__PURE__ */ new THREE.Vector3();
 const _tmpNorm = /* @__PURE__ */ new THREE.Vector3();
 const _tmpNormMat = /* @__PURE__ */ new THREE.Matrix3();
 const _tmpCol = /* @__PURE__ */ new THREE.Color();
+const _roosterOutL = { pen: 0, cutX: 0, cutZ: 0 };
+const _roosterOutR = { pen: 0, cutX: 0, cutZ: 0 };
 
 /**
  * Shared water ripple uniforms: `uWaterRipples` `(wx, wzWorld, ageSec, strength)` array and enable/debug flags.
@@ -63,14 +64,14 @@ export function bindWaterRippleUniforms(uniforms) {
   return uniforms;
 }
 
-const SUBMERGED_VERT = `attribute vec3 color;uniform float uTime,uScrollZ,uSwellTime,uSwellHeight,uWaterY,uBiomeMix,uJungleMix;varying vec3 vColor,vWorldPos,vWorldNormal;varying float vHorizonDist;
+const SUBMERGED_VERT = `attribute vec3 color;uniform float uTime,uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix;uniform vec3 uWaterAlt;varying vec3 vColor,vWorldPos,vWorldNormal;varying float vHorizonDist;
 ${WATER_SWELL_GLSL}
-void main(){vColor=color;vec3 wp=(modelMatrix*vec4(position,1.0)).xyz;float lY=uWaterY+(uWaterY<7.0?evalWaterSwellHeight(wp.x,wp.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight):0.0),dep=max(0.0,lY-wp.y),dR=smoothstep(0.0,0.55,dep),wA=dR*min(dep,2.2)*0.14;vWorldPos=wp;vWorldNormal=normalize(mat3(modelMatrix)*normal);vec4 mv=viewMatrix*vec4(wp+vec3(sin(wp.x*1.85+uTime*5.6+(wp.z-uScrollZ)*0.65)*wA,dR*min(dep,1.8)*0.11,cos((wp.z-uScrollZ)*1.65-uTime*4.9+wp.x*0.58)*wA),1.0);vHorizonDist=length(mv.xyz);gl_Position=projectionMatrix*mv;}`;
+void main(){vColor=color;vec3 wp=(modelMatrix*vec4(position,1.0)).xyz;float wY=wp.z>=uWaterAlt.z?uWaterAlt.x:uWaterAlt.y,lY=wY+(wY<7.0?evalWaterSwellHeight(wp.x,wp.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight):0.0),dep=max(0.0,lY-wp.y),dR=smoothstep(0.0,0.55,dep),wA=dR*min(dep,2.2)*0.14;vWorldPos=wp;vWorldNormal=normalize(mat3(modelMatrix)*normal);vec4 mv=viewMatrix*vec4(wp+vec3(sin(wp.x*1.85+uTime*5.6+(wp.z-uScrollZ)*0.65)*wA,dR*min(dep,1.8)*0.11,cos((wp.z-uScrollZ)*1.65-uTime*4.9+wp.x*0.58)*wA),1.0);vHorizonDist=length(mv.xyz);gl_Position=projectionMatrix*mv;}`;
 
-const SUBMERGED_FRAG = `uniform float uTime,uScrollZ,uSwellTime,uSwellHeight,uWaterY,uBiomeMix,uJungleMix,uFogNear,uFogFar,uWaterPenDebug;uniform sampler2D uFoamTex;uniform vec3 uSunDir,uFogColor;varying vec3 vColor,vWorldPos,vWorldNormal;varying float vHorizonDist;
+const SUBMERGED_FRAG = `uniform float uTime,uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix,uFogNear,uFogFar,uWaterPenDebug;uniform vec3 uWaterAlt,uSunDir,uFogColor;uniform sampler2D uFoamTex;varying vec3 vColor,vWorldPos,vWorldNormal;varying float vHorizonDist;
 ${STATIC_SHADOW_FRAG_PARS}
 ${WATER_SWELL_GLSL}
-void main(){float lY=uWaterY+(uWaterY<7.0?evalWaterSwellHeight(vWorldPos.x,vWorldPos.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight):0.0);if(vWorldPos.y>=lY+0.03)discard;float dep=max(0.0,lY-vWorldPos.y),maxD=mix(mix(4.2,2.1,uBiomeMix),2.4,uJungleMix);if(dep>maxD)discard;float dF=1.0-smoothstep(68.0,96.0,vHorizonDist);if(dF<=0.01)discard;float sh=evalStaticShadowFactor(vWorldPos,vec3(0.0,1.0,0.0),vHorizonDist),zW=vWorldPos.z-uScrollZ;vec3 lit=vColor*(0.48+0.72*max(dot(normalize(vWorldNormal),normalize(uSunDir)),0.0)*sh);float caus=pow(clamp(texture2D(uFoamTex,vec2(vWorldPos.x*0.19+uTime*0.14,zW*0.19-uTime*0.18)).r*texture2D(uFoamTex,vec2(vWorldPos.x*-0.25-uTime*0.11,zW*0.23+uTime*0.15)).r*2.2,0.0,1.0),1.35)*exp(-dep*0.55)*sh,fn=texture2D(uFoamTex,vec2(vWorldPos.x*0.45,zW*0.45-uTime*0.9)).g;vec3 sig=mix(mix(vec3(0.82,0.26,0.16),vec3(0.95,1.45,2.25),uBiomeMix),vec3(1.55,1.00,1.85),uJungleMix),scC=mix(mix(vec3(0.03,0.24,0.36),vec3(0.36,0.23,0.11),uBiomeMix),vec3(0.05,0.19,0.13),uJungleMix),tr=exp(-sig*(dep+0.12)),cT=mix(mix(vec3(0.45,0.95,1.0),vec3(0.96,0.80,0.52),uBiomeMix),vec3(0.55,0.88,0.62),uJungleMix);float men=exp(-dep*16.5)*(0.68+0.38*fn);vec3 sC=mix((lit+cT*caus*0.95)*tr+scC*(1.0-tr)*0.45,mix(vec3(0.88,0.97,1.0),vec3(0.96,0.90,0.80),uBiomeMix)*mix(0.62,1.0,sh),clamp(men*0.88,0.0,0.92));float al=clamp(max(dot(tr,vec3(0.299,0.587,0.114))*0.92*(1.0-smoothstep(maxD*0.52,maxD,dep)),men*0.94),0.0,0.94)*dF;if(al<=0.015)discard;if(uWaterPenDebug>0.5){float dn=clamp(dep/maxD,0.0,1.0);vec3 dc=dep<0.14?vec3(1.0):mix(mix(vec3(0.0,0.95,1.0),vec3(0.95,0.15,0.85),smoothstep(0.0,0.55,dn)),vec3(0.18,0.08,0.52),smoothstep(0.55,1.0,dn));gl_FragColor=vec4(dc,0.96*dF);return;}if(uStaticShadowParams.w>0.5||uStaticShadowDebugOpt.x>0.5)sC=evalStaticShadowDebugColor(vWorldPos,sh);gl_FragColor=vec4(mix(sC,uFogColor,smoothstep(uFogNear,uFogFar,vHorizonDist)),al);}`;
+void main(){float wY=vWorldPos.z>=uWaterAlt.z?uWaterAlt.x:uWaterAlt.y,lY=wY+(wY<7.0?evalWaterSwellHeight(vWorldPos.x,vWorldPos.z,uScrollZ,uSwellTime,uBiomeMix,uJungleMix,uSwellHeight):0.0);if(vWorldPos.y>=lY+0.03)discard;float dep=max(0.0,lY-vWorldPos.y),maxD=mix(mix(4.2,2.1,uBiomeMix),2.4,uJungleMix);if(dep>maxD)discard;float dF=1.0-smoothstep(68.0,96.0,vHorizonDist);if(dF<=0.01)discard;float sh=evalStaticShadowFactor(vWorldPos,vec3(0.0,1.0,0.0),vHorizonDist),zW=vWorldPos.z-uScrollZ;vec3 lit=vColor*(0.48+0.72*max(dot(normalize(vWorldNormal),normalize(uSunDir)),0.0)*sh);float caus=pow(clamp(texture2D(uFoamTex,vec2(vWorldPos.x*0.19+uTime*0.14,zW*0.19-uTime*0.18)).r*texture2D(uFoamTex,vec2(vWorldPos.x*-0.25-uTime*0.11,zW*0.23+uTime*0.15)).r*2.2,0.0,1.0),1.35)*exp(-dep*0.55)*sh,fn=texture2D(uFoamTex,vec2(vWorldPos.x*0.45,zW*0.45-uTime*0.9)).g;vec3 sig=mix(mix(vec3(0.82,0.26,0.16),vec3(0.95,1.45,2.25),uBiomeMix),vec3(1.55,1.00,1.85),uJungleMix),scC=mix(mix(vec3(0.03,0.24,0.36),vec3(0.36,0.23,0.11),uBiomeMix),vec3(0.05,0.19,0.13),uJungleMix),tr=exp(-sig*(dep+0.12)),cT=mix(mix(vec3(0.45,0.95,1.0),vec3(0.96,0.80,0.52),uBiomeMix),vec3(0.55,0.88,0.62),uJungleMix);float men=exp(-dep*16.5)*(0.68+0.38*fn);vec3 sC=mix((lit+cT*caus*0.95)*tr+scC*(1.0-tr)*0.45,mix(vec3(0.88,0.97,1.0),vec3(0.96,0.90,0.80),uBiomeMix)*mix(0.62,1.0,sh),clamp(men*0.88,0.0,0.92));float al=clamp(max(dot(tr,vec3(0.299,0.587,0.114))*0.92*(1.0-smoothstep(maxD*0.52,maxD,dep)),men*0.94),0.0,0.94)*dF;if(al<=0.015)discard;if(uWaterPenDebug>0.5){float dn=clamp(dep/maxD,0.0,1.0);vec3 dc=dep<0.14?vec3(1.0):mix(mix(vec3(0.0,0.95,1.0),vec3(0.95,0.15,0.85),smoothstep(0.0,0.55,dn)),vec3(0.18,0.08,0.52),smoothstep(0.55,1.0,dn));gl_FragColor=vec4(dc,0.96*dF);return;}if(uStaticShadowParams.w>0.5||uStaticShadowDebugOpt.x>0.5)sC=evalStaticShadowDebugColor(vWorldPos,sh);gl_FragColor=vec4(mix(sC,uFogColor,smoothstep(uFogNear,uFogFar,vHorizonDist)),al);}`;
 
 const ROOSTER_VERT = `uniform vec3 uCutOrigin;uniform float uSide,uPenetration,uSpeedMul,uTime,uScrollZ,uSwellTime,uSwellHeight,uBiomeMix,uJungleMix;varying vec2 vUv;varying vec3 vWorldPos;varying float vHorizonDist;
 ${WATER_SWELL_GLSL}
@@ -174,18 +175,6 @@ function collectMergedSubmergedGeo(root) {
   return geo;
 }
 
-function computeWingTipPos(arwing, parts, side, out) {
-  const sfx = side < 0 ? 'l' : 'r';
-  const a = parts?.[`wing_inner_${sfx}`]?.detached
-    ? ARWING_ANCHORS.coreStub
-    : parts?.[`wing_tip_${sfx}`]?.detached
-      ? ARWING_ANCHORS.wingInnerKink
-      : ARWING_ANCHORS.wingTip;
-  out.set(side * a[0], a[1], a[2]);
-  _qShip.copy(arwing.attitudePivot.quaternion).multiply(arwing.rollSpinPivot.quaternion);
-  return out.multiplyScalar(ARWING_SCALE).applyQuaternion(_qShip).add(arwing.shipRoot.position);
-}
-
 function basePenUniforms(foamTex, extra) {
   const u = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
@@ -249,7 +238,7 @@ function createRoosterMesh(geo, foamTex, side) {
  *   compileTargets: THREE.Mesh[],
  *   registerSplashRipple: (x: number, zWorld: number, widthScale?: number) => void,
  *   setDebug: (enabled: boolean) => void,
- *   update: (args: { dt?: number, state: any, arwing: any, arenas?: any, renderScrollZ?: number, waterVfx?: any, matrixFrameId?: number }) => void,
+ *   update: (args: { dt?: number, state: any, altitudeFrame?: import('../core/altitudeContract.js').AltitudeFrame | null, arwing: any, arenas?: any, renderScrollZ?: number, waterVfx?: any, matrixFrameId?: number }) => void,
  *   reset: () => void,
  *   dispose: () => void,
  *   getStats: () => Record<string, any>,
@@ -258,7 +247,7 @@ function createRoosterMesh(geo, foamTex, side) {
 export function createWaterPenetrationSystem(scene, textures, settings = null, oceanMat = null) {
   const foamTex = textures.oceanFoamMap;
   const submergedUniforms = basePenUniforms(foamTex, {
-    uWaterY: { value: 0 },
+    uWaterAlt: { value: new THREE.Vector3(0, 0, INACTIVE_TRANSITION_Z) },
     uSunDir: { value: new THREE.Vector3(0.45, 0.35, -0.82).normalize() },
   });
   const submergedMat = new THREE.ShaderMaterial({
@@ -332,11 +321,14 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     stats.arwingSubmergedVisible = false;
   }
 
-  function updateRoosterSide(rooster, shipPos, tip, waterY, overWater, speedMul, bMix, jMix) {
+  function updateRoosterSide(rooster, shipPos, tip, waterY, overWater, speedMul, bMix, jMix, out) {
     const pen = waterY - tip.y;
     if (pen <= MIN_WING_PENETRATION_M || overWater <= 0.1 || speedMul <= 0.12) {
       rooster.mesh.visible = false;
-      return { pen: 0, cutX: tip.x, cutZ: tip.z };
+      out.pen = 0;
+      out.cutX = tip.x;
+      out.cutZ = tip.z;
+      return out;
     }
     const denom = shipPos.y - tip.y;
     const tCut = denom > 0.05 ? clamp((shipPos.y - waterY) / denom, 0.12, 1.0) : 1.0;
@@ -350,7 +342,10 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     u.uJungleMix.value = jMix;
     u.uAlphaScale.value = clamp((0.45 + pen * 0.65) * overWater * speedMul, 0, 1);
     rooster.mesh.visible = true;
-    return { pen, cutX, cutZ };
+    out.pen = pen;
+    out.cutX = cutX;
+    out.cutZ = cutZ;
+    return out;
   }
 
   function emitSliceSpray(waterVfx, side, cutX, waterY, cutZ, pen, forwardSpeed, bMix, simDt) {
@@ -397,13 +392,13 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     });
   }
 
-  function stepDebrisSubmerged(arenas, frame, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx) {
+  function stepDebrisSubmerged(arenas, frame, level, bMix, jMix, renderScrollZ, simDt, waterVfx) {
     const pool = arenas?.debrisPool;
     let activeOv = 0;
     for (let i = 0; pool && i < pool.activeCount && activeOv < MAX_SUBMERGED_DEBRIS; i++) {
       const m = pool.slots[pool.activeIndices[i]].mesh;
       if (!m?.visible) continue;
-      const dWaterY = frame ? evalWaterYAtZ(frame, m.position.z) : waterY;
+      const dWaterY = evalWaterYAtZ(frame, m.position.z);
       const py = m.position.y;
       if (
         py > dWaterY + 0.9 ||
@@ -425,31 +420,54 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     stats.debrisSubmergedActive = activeOv;
   }
 
-  function stepArwingPenetration(ctx) {
-    const {
-      arwing,
-      state,
-      waterY,
-      level,
-      bMix,
-      jMix,
-      renderScrollZ,
-      forwardSpeed,
-      speedMul,
-      simDt,
-      waterVfx,
-      matrixFrameId,
-    } = ctx;
+  function stepArwingPenetration(
+    arwing,
+    state,
+    frame,
+    level,
+    bMix,
+    jMix,
+    renderScrollZ,
+    forwardSpeed,
+    speedMul,
+    simDt,
+    waterVfx,
+    matrixFrameId
+  ) {
     const parts = state.shipDamage?.parts || null;
-    computeWingTipPos(arwing, parts, -1, _tipL);
-    computeWingTipPos(arwing, parts, 1, _tipR);
+    computeWingTipWorld(arwing, parts, -1, _tipL);
+    computeWingTipWorld(arwing, parts, 1, _tipR);
+    const wyL = evalWaterYAtZ(frame, _tipL.z);
+    const wyR = evalWaterYAtZ(frame, _tipR.z);
     const overL = getWaterSurfaceFactor(_tipL.x, _tipL.z - renderScrollZ, level, jMix);
     const overR = getWaterSurfaceFactor(_tipR.x, _tipR.z - renderScrollZ, level, jMix);
-    const rL = updateRoosterSide(roosterL, arwing.shipRoot.position, _tipL, waterY, overL, speedMul, bMix, jMix);
-    const rR = updateRoosterSide(roosterR, arwing.shipRoot.position, _tipR, waterY, overR, speedMul, bMix, jMix);
+    const rL = updateRoosterSide(
+      roosterL,
+      arwing.shipRoot.position,
+      _tipL,
+      wyL,
+      overL,
+      speedMul,
+      bMix,
+      jMix,
+      _roosterOutL
+    );
+    const rR = updateRoosterSide(
+      roosterR,
+      arwing.shipRoot.position,
+      _tipR,
+      wyR,
+      overR,
+      speedMul,
+      bMix,
+      jMix,
+      _roosterOutR
+    );
+    stats.wingPenetrationL = Math.round(rL.pen * 100) / 100;
+    stats.wingPenetrationR = Math.round(rR.pen * 100) / 100;
     if (rL.pen <= MIN_WING_PENETRATION_M && rR.pen <= MIN_WING_PENETRATION_M) {
       arwingSubMesh.visible = false;
-      return { penL: rL.pen, penR: rR.pen, sliceCut: null };
+      return null;
     }
     if (!arwingSubGeoBuilt && arwing?.rollSpinPivot) {
       arwingSubGeoBuilt = true;
@@ -464,10 +482,20 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       arwingSubMesh.matrixWorld.copy(arwing.rollSpinPivot.matrixWorld);
       arwingSubMesh.visible = true;
     }
-    const deepSide = rL.pen >= rR.pen ? -1 : 1;
-    const cut = rL.pen >= rR.pen ? rL : rR;
-    emitSliceSpray(waterVfx, deepSide, cut.cutX, waterY, cut.cutZ, cut.pen, forwardSpeed, bMix, simDt);
-    return { penL: rL.pen, penR: rR.pen, sliceCut: { side: deepSide, ...cut } };
+    const leftDeeper = rL.pen >= rR.pen;
+    const cut = leftDeeper ? rL : rR;
+    emitSliceSpray(
+      waterVfx,
+      leftDeeper ? -1 : 1,
+      cut.cutX,
+      leftDeeper ? wyL : wyR,
+      cut.cutZ,
+      cut.pen,
+      forwardSpeed,
+      bMix,
+      simDt
+    );
+    return cut;
   }
 
   function stepRipples(sliceCut, renderScrollZ, simDt) {
@@ -513,21 +541,21 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
       : { shipVisible: true, simFrozen: false, ended: false };
     const simDt = caps.simFrozen ? 0 : Math.min(Math.max(dt, 0), 0.05);
     const frame = resolveAltitudeFrame(altitudeFrame || state);
-    const waterY = frame.waterFloorY ?? frame.renderFloorY;
     const bMix = state.biomeMix || 0;
     const jMix = state.jungleMix || 0;
     const forwardSpeed = caps.phase === 2 ? 0 : Math.max(0, state.worldSpeed ?? 72);
     const speedMul = clamp(forwardSpeed / 72, 0, 1.45);
-    submergedUniforms.uWaterY.value = waterY;
+    submergedUniforms.uWaterAlt.value.set(frame.upperFloorY, frame.lowerFloorY, frame.transitionZWorld);
     submergedUniforms.uBiomeMix.value = bMix;
     submergedUniforms.uJungleMix.value = jMix;
 
-    let wingRes = { penL: 0, penR: 0, sliceCut: null };
+    let sliceCut = null;
+    stats.wingPenetrationL = stats.wingPenetrationR = 0;
     if (caps.shipVisible && !caps.ended && arwing.shipRoot.visible) {
-      wingRes = stepArwingPenetration({
+      sliceCut = stepArwingPenetration(
         arwing,
         state,
-        waterY,
+        frame,
         level,
         bMix,
         jMix,
@@ -536,17 +564,15 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
         speedMul,
         simDt,
         waterVfx,
-        matrixFrameId,
-      });
+        matrixFrameId
+      );
     } else arwingSubMesh.visible = roosterL.mesh.visible = roosterR.mesh.visible = false;
 
-    const activeRipples = stepRipples(wingRes.sliceCut, renderScrollZ, simDt);
+    const activeRipples = stepRipples(sliceCut, renderScrollZ, simDt);
     SHARED_WATER_PENETRATION_UNIFORMS.uWaterRippleEnabled.value =
       settings?.preset !== 'MOBILE' && activeRipples > 0 ? 1.0 : 0.0;
-    stepDebrisSubmerged(arenas, frame, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx);
+    stepDebrisSubmerged(arenas, frame, level, bMix, jMix, renderScrollZ, simDt, waterVfx);
     if (oceanMat) oceanMat.stencilWrite = arwingSubMesh.visible || stats.debrisSubmergedActive > 0;
-    stats.wingPenetrationL = Number(wingRes.penL.toFixed(2));
-    stats.wingPenetrationR = Number(wingRes.penR.toFixed(2));
     stats.arwingSubmergedVisible = arwingSubMesh.visible;
     stats.roosterActive = (roosterL.mesh.visible ? 1 : 0) + (roosterR.mesh.visible ? 1 : 0);
     stats.ripplesActive = activeRipples;

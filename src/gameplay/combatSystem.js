@@ -91,15 +91,15 @@ export function createCombatSystem(cfg) {
     outbox,
     physicsEngine,
     getActiveBoss,
-    getWaterfallFloorY,
+    getWaterfallFloorY = () => state.plateauY || 0,
     settings = null,
   } = cfg;
   const { projectilePool, enemyPoolList, ringPoolList } = arenas;
   const _fpScratch = { hx: 0.5, hz: 0.5 };
 
   const emitComms = (p, d, spk, txt, col) => outbox.emit(SIM_EVENT.COMMS_PUSH, p, d, 0, 0, spk, txt, col);
-  const vfx = createCombatVfx({ state, kin, arenas, outbox });
-  const debris = createCombatDebris({ state, kin, arenas, outbox, settings, vfx });
+  const vfx = createCombatVfx({ state, kin, arenas, outbox, getWaterfallFloorY });
+  const debris = createCombatDebris({ state, kin, arenas, outbox, settings, vfx, getWaterfallFloorY });
   const playerDmg = createCombatPlayerDamage({ state, kin, fsm, outbox, physicsEngine, vfx, debris });
   const proj = createCombatProjectiles({
     state,
@@ -188,7 +188,7 @@ export function createCombatSystem(cfg) {
 
   function emitEnemySplash(e, pos, isHeavy) {
     const surface = PAT.isSurfaceEnemy(e.kind);
-    const wy = e.floorY ?? (state.plateauY || 0);
+    const wy = getWaterfallFloorY(pos.z);
     if (!surface && pos.y > wy + 3.4) return;
     const vy = Math.abs(e.agonyVelY || 0) > 1 ? Math.abs(e.agonyVelY) : surface ? 14 : 18;
     const dens = e.kind === 'frigate' ? 1.12 : isHeavy ? 1.08 : surface ? 1.02 : 0.96;

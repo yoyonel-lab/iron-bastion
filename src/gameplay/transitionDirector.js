@@ -58,7 +58,14 @@ export const SEQ_DURATIONS = Object.freeze({
  * @returns {TransitionDirector}
  */
 export function createTransitionDirector(cfg) {
-  const { state, kin, fsm, outbox = null, hasNextStage = () => false } = cfg;
+  const {
+    state,
+    kin,
+    fsm,
+    outbox = null,
+    hasNextStage = () => false,
+    getWaterfallFloorY = () => state.plateauY || 0,
+  } = cfg;
   const { onBossApproachStart = noop, onBossSpawn = noop, onBossArm = noop } = cfg;
   const { onVictoryCue = noop, onVictorySwap = noop, onDeathDiveStart = noop, onDeathSpark = noop } = cfg;
   const {
@@ -94,7 +101,7 @@ export function createTransitionDirector(cfg) {
     kin.shipVel.x *= Math.exp(-0.9 * simDt);
     kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * simDt, -24, 24);
     kin.shipPos.z -= DEATH_DIVE_BACK_SPEED * simDt;
-    const floorY = (state.plateauY || 0) + DEATH_DIVE_FLOOR_OFFSET;
+    const floorY = getWaterfallFloorY(kin.shipPos.z) + DEATH_DIVE_FLOOR_OFFSET;
     kin.shipPos.y = Math.max(floorY, kin.shipPos.y + kin.shipVel.y * simDt);
     kin.pitch = clamp(kin.pitch + kin.deathPitchVel * simDt, -1.05, 0.35);
     kin.yaw = clamp(kin.yaw + kin.deathYawVel * simDt, -0.6, 0.6);
@@ -111,8 +118,8 @@ export function createTransitionDirector(cfg) {
     return kin.shipPos.y <= floorY + 0.05;
   }
   function emitDeathSplash() {
-    const wy = state.plateauY || 0;
     const p = kin.shipPos;
+    const wy = getWaterfallFloorY(p.z);
     if (
       !outbox ||
       p.y > wy + 2.5 ||

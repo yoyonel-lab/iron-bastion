@@ -55,6 +55,26 @@ const _yawQuat = /* @__PURE__ */ new THREE.Quaternion();
 const _upAxis = /* @__PURE__ */ new THREE.Vector3(0, 1, 0);
 
 /**
+ * Computes the world-space wingtip anchor of `arwing`, falling back to inner kink or core stub when sheared.
+ * @param {any} arwing - Arwing rig with `shipRoot`, `attitudePivot`, and `rollSpinPivot`.
+ * @param {Record<string, any> | null} parts - Ship damage parts map.
+ * @param {-1 | 1} side - Wing side (`-1` = left, `1` = right).
+ * @param {THREE.Vector3} out - Output vector mutated in place.
+ * @returns {THREE.Vector3} Mutated `out` vector.
+ */
+export function computeWingTipWorld(arwing, parts, side, out) {
+  const s = side < 0 ? 'l' : 'r';
+  const a = parts?.[`wing_inner_${s}`]?.detached
+    ? ARWING_ANCHORS.coreStub
+    : parts?.[`wing_tip_${s}`]?.detached
+      ? ARWING_ANCHORS.wingInnerKink
+      : ARWING_ANCHORS.wingTip;
+  out.set(side * a[0], a[1], a[2]);
+  _qShip.copy(arwing.attitudePivot.quaternion).multiply(arwing.rollSpinPivot.quaternion);
+  return out.multiplyScalar(ARWING_SCALE).applyQuaternion(_qShip).add(arwing.shipRoot.position);
+}
+
+/**
  * Creates the pooled water VFX system managing Arwing V-wakes, enemy wakes, mist puffs, and splash columns/rings.
  *
  * @param {THREE.Scene} scene - Target Three.js scene.
@@ -67,7 +87,7 @@ const _upAxis = /* @__PURE__ */ new THREE.Vector3(0, 1, 0);
  *   splashColInst: THREE.InstancedMesh,
  *   splashRingInst: THREE.InstancedMesh,
  *   compileTargets: THREE.Object3D[],
- *   update: (args: { dt?: number, state: any, arwing: any, arenas?: any, renderScrollZ?: number }) => void,
+ *   update: (args: { dt?: number, state: any, altitudeFrame?: import('../core/altitudeContract.js').AltitudeFrame | null, arwing: any, arenas?: any, renderScrollZ?: number }) => void,
  *   spawnMistPuff: (opts: { x: number, y: number, z: number, vx: number, vy: number, vz: number, scale0?: number, scale1?: number, life?: number, alphaMax?: number, gravity?: number, tint?: number }) => void,
  *   spawnSplash: (x: number, y: number, z: number, widthScale?: number, heightScale?: number, biomeMix?: number, scrollZ0?: number) => void,
  *   reset: () => void,
@@ -282,7 +302,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     return accum;
   }
 
-  function stepMistPool(dt, waterY) {
+  function stepMistPool(dt, frame) {
     let count = 0;
     for (let i = 0; i < MAX_MIST_SLOTS; i++) {
       const s = mistSlots[i];
@@ -293,9 +313,10 @@ export function createWaterVfx(scene, textures, settings = null) {
           s.active = false;
           continue;
         }
+        const mWy = evalWaterYAtZ(frame, s.z);
         s.vy -= s.gravity * dt;
         s.x += s.vx * dt;
-        s.y = Math.max(waterY + 0.12, s.y + s.vy * dt);
+        s.y = Math.max(mWy + 0.12, s.y + s.vy * dt);
         s.z += s.vz * dt;
         s.rot += s.rotVel * dt;
       }
@@ -335,18 +356,6 @@ export function createWaterVfx(scene, textures, settings = null) {
     stats.splashActive = activeTotal;
     uploadInstancedMeta(splashCol, colCount);
     uploadInstancedMeta(splashRing, ringCount);
-  }
-
-  function computeWingTipWorld(arwing, parts, side, out) {
-    const s = side < 0 ? 'l' : 'r';
-    const a = parts?.[`wing_inner_${s}`]?.detached
-      ? ARWING_ANCHORS.coreStub
-      : parts?.[`wing_tip_${s}`]?.detached
-        ? ARWING_ANCHORS.wingInnerKink
-        : ARWING_ANCHORS.wingTip;
-    out.set(side * a[0], a[1], a[2]);
-    _qShip.copy(arwing.attitudePivot.quaternion).multiply(arwing.rollSpinPivot.quaternion);
-    return out.multiplyScalar(ARWING_SCALE).applyQuaternion(_qShip).add(arwing.shipRoot.position);
   }
 
   function maybeEmitEnemySpray(p, halfSpan, intensity, spec, ctx, entityWaterY) {
@@ -450,14 +459,16 @@ export function createWaterVfx(scene, textures, settings = null) {
 
     computeWingTipWorld(arwing, parts, -1, _tipL);
     computeWingTipWorld(arwing, parts, 1, _tipR);
-    const altL = Math.max(0, _tipL.y - waterY);
-    const altR = Math.max(0, _tipR.y - waterY);
+    const wyL = evalWaterYAtZ(frame, _tipL.z);
+    const wyR = evalWaterYAtZ(frame, _tipR.z);
+    const altL = Math.max(0, _tipL.y - wyL);
+    const altR = Math.max(0, _tipR.y - wyR);
     const jMix = state.jungleMix || 0;
     const intL = evalTipInt(activeOk, _tipL, altL, renderScrollZ, level, jMix, speedProf.intensity);
     const intR = evalTipInt(activeOk, _tipR, altR, renderScrollZ, level, jMix, speedProf.intensity);
 
-    wakeUniforms.uOriginL.value.set(_tipL.x, waterY, _tipL.z);
-    wakeUniforms.uOriginR.value.set(_tipR.x, waterY, _tipR.z);
+    wakeUniforms.uOriginL.value.set(_tipL.x, wyL, _tipL.z);
+    wakeUniforms.uOriginR.value.set(_tipR.x, wyR, _tipR.z);
     wakeUniforms.uIntensityL.value = intL;
     wakeUniforms.uIntensityR.value = intR;
     wakeUniforms.uSpeedWidth.value = speedProf.widthMul;
@@ -466,12 +477,12 @@ export function createWaterVfx(scene, textures, settings = null) {
     wakeMesh.visible = intL > W[2] || intR > W[2];
     if (simDt > 0 && activeOk) {
       const bMix = state.biomeMix || 0;
-      emitAccumL = emitWingSpray(-1, _tipL, intL, waterY, forwardSpeed, speedProf, bMix, simDt);
-      emitAccumR = emitWingSpray(1, _tipR, intR, waterY, forwardSpeed, speedProf, bMix, simDt);
+      emitAccumL = emitWingSpray(-1, _tipL, intL, wyL, forwardSpeed, speedProf, bMix, simDt);
+      emitAccumR = emitWingSpray(1, _tipR, intR, wyR, forwardSpeed, speedProf, bMix, simDt);
     }
     stepEnemyWakes(arenas, state, frame, waterY, forwardSpeed, renderScrollZ, simDt);
     stepSplashPool(simDt, renderScrollZ);
-    stepMistPool(simDt, waterY);
+    stepMistPool(simDt, frame);
 
     stats.intensityL = r3(intL);
     stats.intensityR = r3(intR);

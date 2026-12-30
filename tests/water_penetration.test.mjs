@@ -207,3 +207,61 @@ test('waterPenetration: submerged debris overlays, boil puffs, splash ripples, M
   sys.dispose();
   assert.equal(oceanMat.stencilWrite, false);
 });
+
+test('waterPenetration: S3 dual-tier waterfall evaluates spatial uWaterAlt across upstream ship and downstream debris', async () => {
+  const { createAltitudeFrame, syncAltitudeFrame } = await import('../src/core/altitudeContract.js');
+  const scene = new THREE.Scene();
+  const oceanMat = new THREE.MeshStandardMaterial({ stencilWrite: false });
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const sys = createWaterPenetrationSystem(scene, textures, { preset: 'HIGH' }, oceanMat);
+
+  const frame = createAltitudeFrame();
+  syncAltitudeFrame(
+    frame,
+    { prevPlateauY: 14, plateauY: 14, fsm: { activePhase: 1 } },
+    { waterfallRig: { prevPos: { z: 10 }, currPos: { z: 10 }, mesh: { userData: { plateauHeight: 14 } } } },
+    1
+  );
+
+  // Arwing banked upstream of lip (z = +16 >= wfZ = +10 -> wy = 14m) while debris sinks downstream (z = -18 < +10 -> wy = 0m)
+  const arwing = makeMockArwing();
+  arwing.shipRoot.position.set(0, 15.6, 16);
+  arwing.rollSpinPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (82 * Math.PI) / 180);
+  const arenas = {
+    debrisPool: makeMockDebrisPool([
+      [0, -0.6, -18, true], // downstream lower basin (wy = 0) -> submerged!
+      [0, 12.5, -18, true], // downstream mid-air (y = 12.5 >> wy = 0) -> MUST NOT be treated as submerged under 14m!
+    ]),
+  };
+  const puffs = [];
+  const mockVfx = { spawnMistPuff: (p) => puffs.push(p) };
+  const state = { level: 3, plateauY: 14, biomeMix: 0.4, jungleMix: 1, worldSpeed: 72 };
+
+  for (let i = 0; i < 4; i++) {
+    sys.update({
+      dt: 0.03,
+      state,
+      altitudeFrame: frame,
+      arwing,
+      arenas,
+      renderScrollZ: 0,
+      waterVfx: mockVfx,
+    });
+  }
+
+  const st = sys.getStats();
+  assert.equal(st.arwingSubmergedVisible, true, 'Upstream banked Arwing at y=15.6 (wy=14) must clip wingtip');
+  assert.equal(st.debrisSubmergedActive, 1, 'Only true downstream submerged debris (y=-0.6, wy=0) must activate');
+  const uAlt = sys.arwingSubMesh.material.uniforms.uWaterAlt.value;
+  assert.deepEqual([uAlt.x, uAlt.y, uAlt.z], [14, 0, 10], 'Shader uWaterAlt must carry (upper, lower, wfZ)');
+  assert.ok(
+    puffs.some((p) => p.z < 0 && Math.abs(p.y - 0.12) < 1e-6),
+    'Downstream debris boil puff must spawn at lower basin y=0.12, not 14.12'
+  );
+  assert.ok(
+    puffs.some((p) => p.z > 10 && p.y > 14.2),
+    'Upstream wing-slice spray must spawn above upper plateau y=14'
+  );
+
+  sys.dispose();
+});
