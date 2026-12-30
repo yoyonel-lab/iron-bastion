@@ -1166,7 +1166,10 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
 
     // Migrate up cleanly to latest version without touching legacy session_replays rows
     const upOut = execSandboxDocker(containerName, ['php', '/var/www/html/api/migrate.php', 'up', '--no-backup']);
-    assert.match(upOut, /Applied 2 migration\(s\): 008_replays_soft_delete\.sql, 009_transition_audit\.sql/);
+    assert.match(
+      upOut,
+      /Applied 3 migration\(s\): 008_replays_soft_delete\.sql, 009_transition_audit\.sql, 010_ibr2_trust_seasons\.sql/
+    );
 
     const verifyPhp = `
       $p = new PDO('sqlite:/data/telemetry.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -1174,14 +1177,17 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
       $legacy = (int) $p->query('SELECT COUNT(*) FROM session_replays')->fetchColumn();
       $cols = array_column($p->query('PRAGMA table_info(replays)')->fetchAll(PDO::FETCH_ASSOC), 'name');
       $idxs = $p->query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='replays'")->fetchAll(PDO::FETCH_COLUMN);
-      echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'hasTransitionValid' => in_array('transition_valid', $cols, true), 'indexCount' => count($idxs)]);
+      echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'hasTransitionValid' => in_array('transition_valid', $cols, true), 'hasTrustLevel' => in_array('trust_level', $cols, true), 'hasRetryTicks' => in_array('retry_ticks', $cols, true), 'hasSeason' => in_array('season', $cols, true), 'indexCount' => count($idxs)]);
     `;
     const state = JSON.parse(execSandboxDocker(containerName, ['php', '-r', verifyPhp]));
-    assert.equal(state.ver, 9);
+    assert.equal(state.ver, 10);
     assert.equal(state.legacy, 3, 'Legacy session_replays rows must remain untouched');
     assert.equal(state.hasSoftDelete, true, 'replays.player_deleted_at column must exist');
     assert.equal(state.hasTransitionValid, true, 'replays.transition_valid column must exist');
-    assert.ok(state.indexCount >= 9, `Expected >= 9 indexes on replays, got ${state.indexCount}`);
+    assert.equal(state.hasTrustLevel, true, 'replays.trust_level column must exist');
+    assert.equal(state.hasRetryTicks, true, 'replays.retry_ticks column must exist');
+    assert.equal(state.hasSeason, true, 'replays.season column must exist');
+    assert.ok(state.indexCount >= 10, `Expected >= 10 indexes on replays, got ${state.indexCount}`);
 
     // Endpoints respond fail-closed (401) rather than 500 and accept live replay upload
     assert.equal((await fetch(`${baseUrl}/api/dashboard.php`)).status, 401);
@@ -1597,6 +1603,142 @@ if (!$d['runtimeGroupsTruncated'] || !$d['runtimeSessionsTruncated'] || !$d['fsm
 echo 'TRUNC_OK';`,
     ]);
     assert.equal(truncCheckOut.trim(), 'TRUNC_OK');
+  } finally {
+    sandbox.close();
+  }
+});
+
+test('A2: SQLite 010 trust_level, retry_ticks, season hashes, certification_badge & sector_id=4 upload (Docker PHP 8.3)', async () => {
+  const { IBR2_ACTIVE_SEASON, SCORING_TUNING_HASH, CANONICAL_SECTOR_LEVEL_HASHES } =
+    await import('../src/core/ibr2SeasonContract.js');
+  const sandbox = await startLocalApiSandbox({ label: 'replays-a2-trust' });
+  const { baseUrl } = sandbox;
+  const player = crypto.randomBytes(24).toString('hex');
+  try {
+    // 1. Canonical ranked_eligible campaign upload (S1)
+    const rankedRec = buildSyntheticRecording({
+      seed: 2026,
+      startLevel: 1,
+      totalTicks: 9600,
+      simVersion: SIM_COMPAT_VERSION,
+      finalScore: 88000,
+      endFsm: 'VICTORY',
+    });
+    rankedRec.meta.tuningHash = SCORING_TUNING_HASH;
+    rankedRec.meta.levelHash = CANONICAL_SECTOR_LEVEL_HASHES[1];
+    rankedRec.meta.season = IBR2_ACTIVE_SEASON;
+    rankedRec.meta.transitionAudit = {
+      schema: 1,
+      ok: true,
+      runMode: 'campaign',
+      startLevel: 1,
+      endLevel: 3,
+      endState: 'VICTORY',
+      masksHex: '1fd-1fe-2fe',
+      transitionCount: 25,
+      skippedCount: 0,
+      debugBypassed: false,
+      anomalyCount: 0,
+    };
+    const rRanked = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(rankedRec),
+      playerToken: player,
+      runId: 'a2_ranked_campaign_01',
+    });
+    assert.equal(rRanked.status, 201);
+    const rankedJson = (await rRanked.json()).replay;
+    assert.equal(rankedJson.trust_level, 'ranked_eligible');
+    assert.equal(rankedJson.certified, false);
+    assert.equal(rankedJson.certification_badge, 'provisoire / non certifié');
+    assert.equal(rankedJson.season, IBR2_ACTIVE_SEASON);
+    assert.equal(rankedJson.tuning_hash, SCORING_TUNING_HASH);
+    assert.equal(rankedJson.level_hash, CANONICAL_SECTOR_LEVEL_HASHES[1]);
+    assert.equal(rankedJson.retry_ticks, 0);
+
+    // 2. RETRY_SECTOR (0x02 high byte) drops trust_level to archive_ghost without rejecting storage
+    const retryRec = structuredClone(rankedRec);
+    retryRec.flags = rankedRec.flags.slice();
+    retryRec.flags[25] |= LIVE_FLAG.RETRY_SECTOR;
+    const rRetry = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(retryRec),
+      playerToken: player,
+      runId: 'a2_retry_archive_02',
+    });
+    assert.equal(rRetry.status, 201);
+    const retryJson = (await rRetry.json()).replay;
+    assert.equal(retryJson.retry_ticks, 1);
+    assert.equal(retryJson.trust_level, 'archive_ghost');
+    assert.equal(retryJson.certification_badge, 'provisoire / non certifié');
+
+    // 3. Sector 4 replay accepted for storage (sector_id = 4) and classified archive_ghost until S4 canonical registration
+    const s4Rec = buildSyntheticRecording({
+      seed: 4444,
+      startLevel: 4,
+      totalTicks: 3600,
+      simVersion: SIM_COMPAT_VERSION,
+      finalScore: 52000,
+      endFsm: 'VICTORY',
+    });
+    s4Rec.meta.tuningHash = SCORING_TUNING_HASH;
+    s4Rec.meta.levelHash = 'deadbeef';
+    s4Rec.meta.season = IBR2_ACTIVE_SEASON;
+    const rS4 = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(s4Rec),
+      playerToken: player,
+      runId: 'a2_sector4_valid_03',
+    });
+    assert.equal(rS4.status, 201);
+    const s4Json = (await rS4.json()).replay;
+    assert.equal(s4Json.sector_id, 4);
+    assert.equal(s4Json.trust_level, 'archive_ghost');
+    assert.equal(s4Json.level_hash, 'deadbeef');
+
+    // 3b. Interrupted S1 run cannot be upgraded by a cross-sector S4 replay on the same run_id
+    const interS1 = buildSyntheticRecording({
+      seed: 5555,
+      startLevel: 1,
+      totalTicks: 600,
+      simVersion: SIM_COMPAT_VERSION,
+      finalScore: 1500,
+      endFsm: 'INTERRUPTED',
+    });
+    const rInter = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(interS1),
+      playerToken: player,
+      runId: 'a2_upgrade_guard_04',
+    });
+    assert.equal(rInter.status, 201);
+    const rCross = await uploadReplay(baseUrl, {
+      bytes: await compressReplayBinary(s4Rec),
+      playerToken: player,
+      runId: 'a2_upgrade_guard_04',
+    });
+    assert.equal(rCross.status, 200);
+    const crossJson = (await rCross.json()).replay;
+    assert.equal(crossJson.sector_id, 1);
+    assert.equal(crossJson.outcome, 'INTERRUPTED');
+
+    // 4. Filter admin list by sector_id=4 returns the S4 replay
+    const listS4 = await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin&sector_id=4`, {
+      headers: { Cookie: sandbox.cookie },
+    });
+    assert.equal(listS4.status, 200);
+    const listJson = await listS4.json();
+    assert.equal(listJson.replays.length, 1);
+    assert.equal(listJson.replays[0].run_id, 'a2_sector4_valid_03');
+    assert.equal(listJson.replays[0].trust_level, 'archive_ghost');
+    assert.equal(listJson.replays[0].certification_badge, 'provisoire / non certifié');
+
+    // 5. Player-scoped list returns all 4 runs with persisted trust metadata
+    const listPlayer = await fetch(`${baseUrl}/api/replays.php?action=list`, {
+      headers: { 'X-IB-Player-Token': player },
+    });
+    assert.equal(listPlayer.status, 200);
+    const playerJson = await listPlayer.json();
+    assert.equal(playerJson.replays.length, 4);
+    assert.ok(
+      playerJson.replays.some((r) => r.run_id === 'a2_retry_archive_02' && r.trust_level === 'archive_ghost')
+    );
   } finally {
     sandbox.close();
   }

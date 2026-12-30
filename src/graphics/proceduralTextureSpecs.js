@@ -5,6 +5,7 @@
  * All packs are encoded 100% WebP `-lossless -exact -z 9` for bit-exact parity (including alpha-data ORMH/foam & GGX normals).
  */
 import { resolveProceduralTextureSize } from '../core/gpuBudgets.js';
+import { SETTINGS_STORAGE_KEY } from '../core/storageKeys.js';
 
 /** Base relative URL for pre-baked `.ibtx` procedural texture packs. */
 export const PROC_TEX_BASE_URL = 'assets/textures/proc/';
@@ -328,7 +329,7 @@ export function decodeIbtxPack(raw) {
  * @param {string} [storageKey='iron_bastion_v6_settings']
  * @returns {number} Target procedural texture resolution in px (`128 | 256`).
  */
-export function resolvePrefetchProcTexSize(win = globalThis.window, storageKey = 'iron_bastion_v6_settings') {
+export function resolvePrefetchProcTexSize(win = globalThis.window, storageKey = SETTINGS_STORAGE_KEY) {
   if (!win) return 256;
   const isCoarse = Boolean(win.matchMedia?.('(pointer: coarse)')?.matches);
   let preset = '';

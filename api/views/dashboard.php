@@ -262,7 +262,7 @@ foreach ($replayOptions['sim_versions'] as $sv) $rSimOpts[(string) (int) $sv] = 
             <div class="controls-row">
               <wa-input class="filter-search" name="r_q" size="s" value="<?= ib_h($rQuery) ?>" placeholder="Search replay ID, run_id, session, git SHA…" with-clear data-auto-clear-submit="1" aria-label="Search replays"></wa-input>
               <wa-input class="filter-player mono" name="r_player" size="s" value="<?= ib_h($rPlayer) ?>" placeholder="player_hash prefix…" with-clear data-auto-clear-submit="1" aria-label="Filter by player_hash prefix"></wa-input>
-              <?php $renderSelect('r_sector', (string) $rSector, ['0' => 'All sectors', '1' => 'S1 · Orbital', '2' => 'S2 · Canyon', '3' => 'S3 · Amazon'], 'Sector filter'); ?>
+              <?php $renderSelect('r_sector', (string) $rSector, ['0' => 'All sectors', '1' => 'S1 · Orbital', '2' => 'S2 · Canyon', '3' => 'S3 · Amazon', '4' => 'S4 · Réunion'], 'Sector filter'); ?>
               <wa-input class="filter-score mono" name="r_min_score" type="number" min="0" step="100" size="s" value="<?= $rMinScore > 0 ? (int) $rMinScore : '' ?>" placeholder="Min score" with-clear data-auto-clear-submit="1" aria-label="Minimum score filter"></wa-input>
               <?php
                 $renderSelect('r_outcome', $rOutcome, $mapOpts('All outcomes', $replayOutcomeChoices), 'Replay outcome filter');

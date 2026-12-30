@@ -74,7 +74,7 @@ Ancrage moteur (`Implémenté v0.54.0`) :
 | **Retry Secteur (continue)**     | Relance le secteur courant (`canRetrySector`).     | Entraînement & déblocage campagne ; **hors leaderboard campagne global**. |
 | **Run Campagne Complet (S1→S4)** | Chaînage intégral sans continue ni `RETRY_SECTOR`. | **Éligible leaderboard global** `.ibr2` & rang `S` campagne.              |
 
-> **Garde-fou `IBR2`** : le bit `LIVE_FLAG.RETRY_SECTOR` (`1 << 9`, octet haut `0x02` du flux par tick `flags`, [replayFormat.js](../../src/core/replayFormat.js)) est scanné **côté client** (`scanReplayLifecycleFlags`). Côté serveur, `api/src/replay_validator.php` scanne aujourd'hui uniquement `SKIP_TRANSITION` (`0x40`) et `BOSS_DEBUG_JUMP` (`0x04`) et sera étendu en **Lot A `#312`** (`0x02`) pour filtrer `RETRY_SECTOR` avant toute ouverture de leaderboard, sans modifier le format `8 B/tick`.
+> **Garde-fou `IBR2`** : le bit `LIVE_FLAG.RETRY_SECTOR` (`1 << 9`, octet haut `0x02` du flux par tick `flags`, [replayFormat.js](../../src/core/replayFormat.js)) est scanné **côté client** (`scanReplayLifecycleFlags`) **et côté serveur** (`api/src/replay_validator.php` : `IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02`, `SKIP_TRANSITION` (`0x40`), `BOSS_DEBUG_JUMP` (`0x04`)) — tout replay avec `retry_ticks > 0` reste archivé (`archive_ghost`) mais est exclu du classement (`ranked_eligible`), sans modifier le format `8 B/tick`.
 
 ---
 

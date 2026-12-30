@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/replay_validator.php';
 
 function ib_h($v): string {
     return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -42,7 +43,7 @@ function ib_replay_sector_label(int $sectorId): string {
 }
 
 /** Mirrors JS `checkSimVersionCompat()` (src/core/replayFormat.js) for Admin Dashboard badges. */
-function ib_replay_sim_compat(int $simVersion, int $currentSimVersion = 1): array {
+function ib_replay_sim_compat(int $simVersion, int $currentSimVersion = IB_REPLAY_CURRENT_SIM_VERSION): array {
     $cur = $currentSimVersion > 0 ? $currentSimVersion : 1;
     $ver = $simVersion > 0 ? $simVersion : 1;
     $ok = $ver === $cur;

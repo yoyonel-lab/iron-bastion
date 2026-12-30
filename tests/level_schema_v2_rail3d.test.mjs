@@ -959,7 +959,16 @@ test('5. IBR2 v2 record / encode (8 B/tick) / decode / rewind / replay achieves 
   h1.stepOne();
   const recV1AfterV2 = h1.rec.exportRecording();
   assert.equal(recV1AfterV2.meta.levelSchemaVersion, undefined, 'v1 recording after v2 must not leak v2 metadata');
-  assert.equal(recV1AfterV2.meta.levelHash, undefined);
+  assert.notEqual(
+    recV1AfterV2.meta.levelHash,
+    reg.level.levelHash,
+    'v1 recording after v2 must not leak v2 levelHash'
+  );
+  assert.match(
+    recV1AfterV2.meta.levelHash || '',
+    /^[a-f0-9]{8}$/,
+    'v1 recording stamps canonical builtin levelHash'
+  );
 
   h1.rec.startRecording({ driveFromReplayData: decoded, seed: decoded.seed });
   h1.stepOne();

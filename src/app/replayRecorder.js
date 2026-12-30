@@ -24,6 +24,7 @@ import {
 } from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker, createReplaySeekOps } from './replaySeek.js';
 import { createLiveEventTracker } from '../core/replayMarkers.js';
+import { stampReplaySeasonMeta } from '../core/ibr2SeasonContract.js';
 import { getLevel } from '../gameplay/levelLoader.js';
 import {
   INITIAL_CAPACITY,
@@ -131,6 +132,7 @@ export function createReplayRecorder(cfg) {
       m.levelId = lvlDef.id;
       if (lvlDef.levelHash) m.levelHash = lvlDef.levelHash;
     }
+    stampReplaySeasonMeta(m, lvlDef, r.startLevel);
     return Object.assign(m, { recordedAt: new Date().toISOString() }, extra);
   }
 

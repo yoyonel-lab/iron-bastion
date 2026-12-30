@@ -77,11 +77,11 @@ Source : [replayFormat.js](../../src/core/replayFormat.js), [replay_validator.ph
 | `IBR2_MAX_META_BYTES`         |         `16384`         | Plafond du bloc JSON de métadonnées UTF-8 (`16 KiB`).          |
 | `IBR2_MAX_CLOUD_UPLOAD_BYTES` |        `512 KiB`        | Plafond gzip autorisé pour l'upload cloud serveur.             |
 
-- **Séparation stricte en `3` niveaux de confiance (`Cible v1.0.0`, `#312`)** :
-  1. **Archivage / Ghost** : validation structurelle `replay_validator.php` (jamais bloquante sur anomalies de transition ; `sector_id` actuellement borné `1..3` dans `replay_validator.php` → à étendre à **`1..4`** pour S4).
-  2. **Éligibilité soumission classée** : exige `RETRY_SECTOR = 0` (`0x02` haut, à ajouter au scanner PHP), `SKIP_TRANSITION = 0` (`0x40` bas), `BOSS_DEBUG_JUMP = 0` (`0x04` haut), et paire **`(tuningHash, levelHash)`** présente dans la table canonique de la saison active.
-  3. **Certification compétitive** : `FNV-1a` (`tuningHash`/`levelHash`) est un **sceau de compatibilité** (pas une preuve cryptographique) ; les scores Top-N sont certifiés par **re-simulation headless déterministe**, et tout score non encore re-simulé est explicitement affiché comme **`provisoire / non certifié`**.
-- **Règle de saison** : tout incrément de `SIM_COMPAT_VERSION` ou changement de `tuningHash` ouvre automatiquement une **nouvelle saison Leaderboard** ; les anciens replays restent lisibles en archive sans polluer le classement actif.
+- **Séparation stricte en `3` niveaux de confiance (`A2` implémenté, `#312`)** :
+  1. **`archive_ghost` (Archivage / Ghost)** : validation structurelle `replay_validator.php` (jamais bloquante sur anomalies de transition ; `sector_id` étendu à **`1..4`** via `IB_REPLAY_MAX_SECTOR_ID = 4`).
+  2. **`ranked_eligible` (Éligibilité soumission classée)** : exige `RETRY_SECTOR = 0` (`IB_REPLAY_LIVE_RETRY_HIGH_BIT = 0x02` haut), `SKIP_TRANSITION = 0` (`0x40` bas), `BOSS_DEBUG_JUMP = 0` (`0x04` haut), `transition_valid = 1`, `run_mode` ∈ `{campaign, sector}`, `sim_version` actif et paire **`(tuningHash, levelHash)`** conforme à la table canonique de la saison active (`season`, `src/core/ibr2SeasonContract.js` ↔ `ib_replay_canonical_seasons()`).
+  3. **`certified_top_n` (Certification compétitive)** : `FNV-1a` (`tuningHash`/`levelHash`) est un **sceau de compatibilité** (pas une preuve cryptographique) ; les scores Top-N sont certifiés par **re-simulation headless déterministe**, et tout score non encore re-simulé est explicitement affiché comme **`provisoire / non certifié`** (vs **`certifié`**).
+- **Règle de saison** : tout incrément de `SIM_COMPAT_VERSION` ou changement de `tuningHash` ouvre automatiquement une **nouvelle saison Leaderboard** (`s<simVersion>-<tuningHash>`) ; les anciens replays restent lisibles en archive sans polluer le classement actif.
 
 |                HUD Live Combo + NO-HIT (`A1`)                 |             Décomposition Victoire Simulation (`A1`)             |                Modale Mes Replays (`v0.53.1`)                 |
 | :-----------------------------------------------------------: | :--------------------------------------------------------------: | :-----------------------------------------------------------: |

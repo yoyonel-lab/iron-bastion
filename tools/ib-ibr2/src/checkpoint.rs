@@ -21,8 +21,8 @@ pub const SECTOR_CHECKPOINT_B64_LEN: usize = 256;
 const MAX_CHECKPOINT_XFADE_MS: u32 = 60_000;
 /// Minimum valid sector level (`S1`).
 const MIN_SECTOR_LEVEL: u8 = 1;
-/// Maximum valid sector level (`S3`).
-const MAX_SECTOR_LEVEL: u8 = 3;
+/// Maximum valid sector level (`S4`).
+const MAX_SECTOR_LEVEL: u8 = 4;
 /// Minimum valid weapon upgrade tier (`1`).
 const MIN_WEAPON_TIER: u8 = 1;
 /// Maximum valid weapon upgrade tier (`3`).
@@ -135,7 +135,7 @@ pub struct CheckpointRunStats {
 pub struct CheckpointBgm {
     /// Active music track key (`None` when silent, or `"phase1"`..`"boss3"`).
     pub track_key: Option<&'static str>,
-    /// Sector level associated with the checkpoint (`1..=3`).
+    /// Sector level associated with the checkpoint (`1..=4`).
     pub level: u8,
     /// Whether the active track is a boss theme.
     pub is_boss: bool,
@@ -155,7 +155,7 @@ pub struct CheckpointBgm {
 pub struct SectorCheckpoint {
     /// Simulation tick index at checkpoint capture (`<= IBR2_MAX_TICKS`).
     pub tick: u32,
-    /// Active sector level (`1..=3`).
+    /// Active sector level (`1..=4`).
     pub level: u8,
     /// Active game FSM state (`"STAGE_INTRO"`, `"STAGE_WARP"`, `"CORRIDOR_PLAY"`, or `"BOSS_COMBAT"`).
     pub fsm_state: &'static str,
@@ -324,7 +324,7 @@ fn read_f32_checked(
 
 /// Decodes and validates a 192-byte sector-boundary mini-checkpoint (`0` NaN/Infinity/OOB).
 ///
-/// Validates header magic, level (`1..=3`), weapon tier (`1..=3`), FSM and BGM indices,
+/// Validates header magic, level (`1..=4`), weapon tier (`1..=3`), FSM and BGM indices,
 /// tick and crossfade ceilings, and all `f64`/`f32` kinematics & trauma ranges (`104..=156`
 /// are validated even though only `xfade_rem` is surfaced in [`SectorCheckpoint`]).
 ///

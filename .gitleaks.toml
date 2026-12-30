@@ -36,6 +36,13 @@ regexes = [
   '''^this\.lexed\.tokens,[A-Za-z_$][A-Za-z0-9_$.,()=+-]+(?:;| )$''',
 ]
 
+[[allowlists]]
+description = "Ignore public browser localStorage key identifiers (`iron_bastion_*`) flagged as generic-api-key"
+regexTarget = "secret"
+regexes = [
+  '''^iron_bastion_[a-z0-9_]+$''',
+]
+
 [[rules]]
 id = "private-ipv4"
 description = "Private LAN IPv4 address (RFC1918)"

@@ -102,11 +102,17 @@ fn unit_roundtrip_delta16_extremes_and_strict_encoder_guards() {
     assert_eq!(dec.flags, rec.flags);
 
     // Strict encoder rejects invalid header invariants (matches decoder policy)
+    let mut s4_rec = rec.clone();
+    s4_rec.start_level = 4;
+    let s4_raw = encode_replay_binary(&s4_rec).expect("start_level=4 must encode");
+    let s4_dec = decode_replay_binary(&s4_raw).expect("start_level=4 must decode");
+    assert_eq!(s4_dec.start_level, 4);
+
     let mut bad_level = rec.clone();
-    bad_level.start_level = 4;
+    bad_level.start_level = 5;
     assert!(matches!(
         encode_replay_binary(&bad_level),
-        Err(Ibr2Error::InvalidStartLevel { got: 4 })
+        Err(Ibr2Error::InvalidStartLevel { got: 5 })
     ));
     let mut bad_hz = rec.clone();
     bad_hz.tick_hz = 120;
@@ -410,10 +416,10 @@ fn corruption_truncation_bitflip_and_header_guards_never_panic() {
     ));
 
     let mut bad = raw.clone();
-    bad[6] = 4;
+    bad[6] = 5;
     assert!(matches!(
         decode_replay_binary(&bad),
-        Err(Ibr2Error::InvalidStartLevel { got: 4 })
+        Err(Ibr2Error::InvalidStartLevel { got: 5 })
     ));
 
     let mut bad = raw.clone();

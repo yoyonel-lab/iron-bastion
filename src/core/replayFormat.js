@@ -1,5 +1,10 @@
 // @ts-check
 /** Compact versioned binary replay format (`IBR2` — Iron Bastion Replay v2, see docs/specs/ibr2.ksy). */
+import { LAST_REPLAY_STORAGE_KEY } from './storageKeys.js';
+
+/** Re-exported `localStorage` key storing the most recent base64-gzipped `IBR2` run. */
+export { LAST_REPLAY_STORAGE_KEY };
+
 /** 32-bit little-endian `IBR2` file magic (`"IBR2"` = `0x32524249`). */
 export const IBR2_MAGIC = 0x32524249;
 
@@ -33,14 +38,14 @@ export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 /** Maximum gzipped payload size allowed for cloud replay uploads (`512 KiB`). */
 export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024;
 
+/** Maximum supported 1-based v1 sector ID in `IBR2` header byte `6` (`S1..S4`). */
+export const IBR2_MAX_SECTOR_ID = 4;
+
 /** Maximum allowed JSON nesting depth when sanitizing `IBR2` metadata. */
 export const IBR2_MAX_META_DEPTH = 6;
 
 /** Maximum keys per object or elements per array when sanitizing `IBR2` metadata. */
 export const IBR2_MAX_META_KEYS = 64;
-
-/** `localStorage` key storing the most recent base64-gzipped `IBR2` run. */
-export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
 
 /** Minimum recorded ticks (`300` = 5 s at 60 Hz) before an interrupted run qualifies for cloud upload. */
 export const MIN_INTERRUPTED_UPLOAD_TICKS = 300;
@@ -362,7 +367,12 @@ export function encodeReplayBinary(rec) {
   view.setUint32(0, IBR2_MAGIC, true);
   view.setUint8(4, IBR2_VERSION);
   view.setUint8(5, hf);
-  view.setUint8(6, rec.startLevel === 2 || rec.startLevel === 3 ? rec.startLevel : 1);
+  view.setUint8(
+    6,
+    Number.isInteger(rec.startLevel) && rec.startLevel >= 1 && rec.startLevel <= IBR2_MAX_SECTOR_ID
+      ? rec.startLevel
+      : 1
+  );
   view.setUint8(7, Number.isInteger(rec.tickHz) && rec.tickHz > 0 ? rec.tickHz & 0xff : 60);
   view.setUint32(8, (rec.seed ?? 1) >>> 0, true);
   view.setUint32(12, n, true);
@@ -404,7 +414,7 @@ function validateReplayHeader(bytes, view) {
   if ((headerFlags & ~IBR2_HEADER_FLAG_MASK) !== 0)
     throw new Error(`Invalid IBR2 headerFlags: 0x${headerFlags.toString(16)}`);
   if (reserved !== 0) throw new Error(`Invalid IBR2 reserved field: ${reserved}`);
-  if (startLevel < 1 || startLevel > 3) throw new Error(`Invalid IBR2 startLevel: ${startLevel}`);
+  if (startLevel < 1 || startLevel > IBR2_MAX_SECTOR_ID) throw new Error(`Invalid IBR2 startLevel: ${startLevel}`);
   if (tickHz !== IBR2_TICK_HZ) throw new Error(`Invalid IBR2 tickHz: ${tickHz}`);
   if (metaLen > IBR2_MAX_META_BYTES) throw new Error(`IBR2 metadata too large: ${metaLen}`);
   if (totalTicks > IBR2_MAX_TICKS) throw new Error(`IBR2 totalTicks out of bounds: ${totalTicks}`);
@@ -661,7 +671,8 @@ export function resolveReplayLevelId(d) {
 export function resolveReplayStartLevel(decoded, getLevelFn) {
   if (decoded?.meta?.levelSchemaVersion !== 2) {
     const lvl = decoded?.startLevel ?? 1;
-    if (!Number.isInteger(lvl) || lvl < 1 || lvl > 3) throw new Error(`Invalid replay startLevel: ${lvl}`);
+    if (!Number.isInteger(lvl) || lvl < 1 || lvl > IBR2_MAX_SECTOR_ID)
+      throw new Error(`Invalid replay startLevel: ${lvl}`);
     return lvl;
   }
   const metaLvl = resolveReplayLevelId(decoded);

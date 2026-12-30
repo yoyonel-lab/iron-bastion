@@ -14,12 +14,16 @@ import {
   randomHex,
 } from '../core/replayFormat.js';
 
+import { PLAYER_TOKEN_STORAGE_KEY, REPLAY_OUTBOX_STORAGE_KEY } from '../core/storageKeys.js';
+
 /** Re-exported cloud replay size/duration constants and unique run-ID generator. */
-export { KEEPALIVE_MAX_RAW_BYTES, MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
-/** `localStorage` key storing the persistent anonymous 64-hex-char player identity token. */
-export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
-/** `localStorage` key storing the write-ahead JSON queue of pending IBR2 uploads. */
-export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
+export {
+  KEEPALIVE_MAX_RAW_BYTES,
+  MIN_INTERRUPTED_UPLOAD_TICKS,
+  PLAYER_TOKEN_STORAGE_KEY,
+  REPLAY_OUTBOX_STORAGE_KEY,
+  generateRunId,
+};
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const [PLAYER_TOKEN_RE, REPLAY_ID_RE, RUN_ID_RE] = [
