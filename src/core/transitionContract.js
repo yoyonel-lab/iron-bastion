@@ -334,6 +334,7 @@ function checkTransitionInvariants(ledger, from, to, event, fromLevel, toLevel, 
  */
 export function recordLedgerTransition(ledger, { from, to, event, fromLevel, toLevel, simTime, dwellSec }) {
   if (!ledger) return;
+  if (event === 'PAUSE_PHOTO' || event === 'RESUME_PHOTO') return;
   const fLvl = clampLevel(fromLevel);
   const tLvl = clampLevel(toLevel);
   if (tLvl > ledger.maxLevel) ledger.maxLevel = tLvl;

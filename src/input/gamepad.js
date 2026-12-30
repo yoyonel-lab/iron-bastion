@@ -1,6 +1,7 @@
 // @ts-check
 import { computeStick } from './steer.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { REPLAY_SESSION_STATES } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { PAD, PAD_BUTTON_COUNT, detectGamepadFamily, isGenericGamepadAdapter } from '../core/gamepadProfile.js';
@@ -358,6 +359,26 @@ export function createGamepadController({
     photo.togglePhotoMode();
   }
 
+  function handlePhotoButtons(btns, trigDz) {
+    const isReplayPhoto = REPLAY_SESSION_STATES.has(state.session?.returnSession);
+    const lt = readTriggerValue(btns[PAD.LT], trigDz);
+    const rt = readTriggerValue(btns[PAD.RT], trigDz);
+    state.padOrbitZoom = isReplayPhoto ? lt - rt : Math.max(lt, cur[PAD.LB]) - Math.max(rt, cur[PAD.RB]);
+    if (isReplayPhoto) {
+      if (rising(PAD.LB)) dispatchOr(commandBus, CMD.PHOTO_STEP_FRAME, -1, () => {});
+      if (rising(PAD.RB)) dispatchOr(commandBus, CMD.PHOTO_STEP_FRAME, 1, () => {});
+    }
+    if (rising(PAD.A) && commandBus?.hasHandler?.(CMD.PHOTO_CAPTURE)) commandBus.dispatch(CMD.PHOTO_CAPTURE);
+    if (rising(PAD.Y))
+      dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
+    if (rising(PAD.X) || rising(PAD.R3))
+      dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound));
+    if (rising(PAD.SELECT) || rising(PAD.L3) || rising(PAD.TOUCHPAD))
+      dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo));
+    if (rising(PAD.B) || rising(PAD.START))
+      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+  }
+
   function handlePhotoGamepad(pad) {
     state.padX = state.padY = state.padBank = state.padBoost = state.padBrake = 0;
     const stickDz = getStickDz();
@@ -371,18 +392,7 @@ export function createGamepadController({
       oy = useR ? _stickR.y : _stickL.y;
     state.padOrbitX = ox === 0 && oy === 0 ? cur[PAD.RIGHT] - cur[PAD.LEFT] : ox;
     state.padOrbitY = ox === 0 && oy === 0 ? cur[PAD.UP] - cur[PAD.DOWN] : oy;
-    const btns = pad.buttons || [];
-    state.padOrbitZoom =
-      Math.max(readTriggerValue(btns[PAD.LT], trigDz), cur[PAD.LB]) -
-      Math.max(readTriggerValue(btns[PAD.RT], trigDz), cur[PAD.RB]);
-    if (rising(PAD.Y))
-      dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
-    if (rising(PAD.X) || rising(PAD.R3))
-      dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound));
-    if (rising(PAD.SELECT) || rising(PAD.L3) || rising(PAD.TOUCHPAD))
-      dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo));
-    if (rising(PAD.B) || rising(PAD.START))
-      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+    handlePhotoButtons(pad.buttons || [], trigDz);
   }
 
   function handleTitleGamepad(dx, dy) {
@@ -503,6 +513,8 @@ export function createGamepadController({
 
   function handleEndGamepad(dx, dy, curState) {
     if (state.endScreenGuardTimer > 0) return;
+    if ((rising(PAD.SELECT) || rising(PAD.TOUCHPAD)) && getStateCaps(curState).canPausePhoto)
+      return dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
     if (dx !== 0 || dy !== 0) ui?.cycleFocus?.('end', dx + dy >= 0 ? 1 : -1);
     if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end')) dispatchEndPrimary(curState);
   }
@@ -602,6 +614,8 @@ export function createGamepadController({
     }
     if (curState === GAME_STATE.DYING_DIVE || curState === GAME_STATE.DYING_DETONATE) {
       resetFlightOutputs();
+      if ((rising(PAD.SELECT) || rising(PAD.TOUCHPAD)) && getStateCaps(curState).canPausePhoto)
+        dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
       prev.set(cur);
       return true;
     }

@@ -219,6 +219,9 @@ async function runDs4PhotoAndPause(s) {
     bannerHint: document.getElementById('photo-keys-hint')?.textContent,
   })`);
   await padTap(call, evalJS, 10); // L3 -> Restore UI
+  const photoBarRestoredDisp = await evalJS(
+    `getComputedStyle(document.getElementById('touch-photo-bar')).display`
+  );
   await padTap(call, evalJS, 1); // Circle -> Exit Photo
   await waitUntil(evalJS, `window.__IRON_BASTION__.state.fsm.current === 'CORRIDOR_PLAY'`, {
     label: 'ds4 circle photo exit',
@@ -265,6 +268,7 @@ async function runDs4PhotoAndPause(s) {
   return {
     camDeltaX: Math.abs(camOrbited[0] - camBefore[0]),
     photoMid,
+    photoBarRestoredDisp,
     sliderBefore: Number(sliderBefore),
     sliderAfter: Number(sliderAfter),
     abortArmed,
@@ -297,6 +301,9 @@ async function runDesktopKbdMousePhase(s) {
     chromeHidden: document.getElementById('hud').classList.contains('chrome-hidden'),
     barDisp: getComputedStyle(document.getElementById('touch-photo-bar')).display,
   })`);
+  await cdpClickEl(call, evalJS, 'photo-restore-ui');
+  const barRestoredDisp = await evalJS(`getComputedStyle(document.getElementById('touch-photo-bar')).display`);
+  mousePhoto.barRestoredDisp = barRestoredDisp;
   await cdpClickEl(call, evalJS, 'touch-photo-resume');
   await waitUntil(evalJS, `window.__IRON_BASTION__.state.fsm.current === 'CORRIDOR_PLAY'`, {
     label: 'mouse photo resume',
@@ -389,7 +396,8 @@ function evaluate(ds4Flight, ds4PhotoPause, desktop, btCoexist, desktopErrors) {
       ds4PhotoPause.camDeltaX > 0.5 &&
       ds4PhotoPause.photoMid.targetIdx === 1 &&
       ds4PhotoPause.photoMid.chromeHidden === true &&
-      ds4PhotoPause.photoMid.photoBarDisp === 'flex' &&
+      ds4PhotoPause.photoMid.photoBarDisp === 'none' &&
+      ds4PhotoPause.photoBarRestoredDisp === 'flex' &&
       ds4PhotoPause.photoMid.bannerHint.includes('[SHARE]'),
     ds4PauseTabsSliderAndAbortCancel:
       ds4PhotoPause.sliderAfter > ds4PhotoPause.sliderBefore &&
@@ -401,7 +409,8 @@ function evaluate(ds4Flight, ds4PhotoPause, desktop, btCoexist, desktopErrors) {
     desktopMousePhotoBarWorks:
       desktop.mousePhoto.targetIdx === 1 &&
       desktop.mousePhoto.chromeHidden === true &&
-      desktop.mousePhoto.barDisp === 'flex',
+      desktop.mousePhoto.barDisp === 'none' &&
+      desktop.mousePhoto.barRestoredDisp === 'flex',
     androidTouchBtPadCoexistence:
       btCoexist.beforePad.touchMode === true &&
       btCoexist.beforePad.autoFire === true &&
@@ -417,8 +426,20 @@ async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
   const baseUrl = `http://127.0.0.1:${httpPort}/index.html`;
+  let activeSession = null;
+  const onSignal = (sig) => {
+    try {
+      activeSession?.close?.();
+    } catch {}
+    try {
+      srv.kill();
+    } catch {}
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   try {
-    const s = await openSession(`${baseUrl}?noattract=1`, 'CONTROLS_DESKTOP', DESKTOP);
+    const s = (activeSession = await openSession(`${baseUrl}?noattract=1`, 'CONTROLS_DESKTOP', DESKTOP));
     let ds4Flight;
     let ds4PhotoPause;
     let desktop;
@@ -431,6 +452,7 @@ async function main() {
       await captureScreenshot(s.call, outDir, 'controls_e2e_final.png');
       desktopErrors = s.errors;
     } finally {
+      activeSession = null;
       s.close();
     }
     const btCoexist = await runAndroidBtCoexistence(baseUrl);
@@ -438,6 +460,8 @@ async function main() {
     console.log(JSON.stringify({ ds4Flight, ds4PhotoPause, desktop, btCoexist, checks }, null, 2));
     if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
   } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
     srv.kill();
   }
 }

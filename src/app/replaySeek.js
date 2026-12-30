@@ -144,8 +144,8 @@ export function createChunkedSeeker(cfg) {
   /** @type {boolean | null} */
   let savedDebugPaused = null;
 
-  function beginSeekLock(keepPaused = false) {
-    onBeforeSeek?.();
+  function beginSeekLock(keepPaused = false, seekOpts = undefined) {
+    onBeforeSeek?.(seekOpts);
     if (!seeking) {
       savedUserPaused = keepPaused ? true : Boolean(state.userPaused);
       savedDebugPaused = Boolean(state.debugClockPaused);
@@ -153,7 +153,10 @@ export function createChunkedSeeker(cfg) {
       savedUserPaused = true;
     }
     seeking = true;
-    sessionFsm?.dispatch?.(SESSION_EVENT.BEGIN_SEEK, { keepPaused });
+    sessionFsm?.dispatch?.(SESSION_EVENT.BEGIN_SEEK, {
+      keepPaused,
+      preservePhotoCamera: Boolean(seekOpts?.preservePhotoCamera),
+    });
     state.debugClockPaused = true;
     setSilentSeek(true);
   }
@@ -201,7 +204,9 @@ export function createChunkedSeeker(cfg) {
       ticksSimulated,
     });
     const holdPaused = Boolean(keepPaused);
-    beginSeekLock(holdPaused || (!resumeIfEnded && Boolean(state.userPaused)));
+    beginSeekLock(holdPaused || (!resumeIfEnded && Boolean(state.userPaused)), {
+      preservePhotoCamera: Boolean(o.preservePhotoCamera),
+    });
     try {
       const usedCp = prepareStart?.()?.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
@@ -238,7 +243,10 @@ export function createChunkedSeeker(cfg) {
         elapsedMs: +(performance.now() - startMs).toFixed(2),
       };
     } catch (err) {
-      if (jobId === activeJobId) finishSeekLock(true, false, false);
+      if (jobId === activeJobId) {
+        finishSeekLock(true, false, false);
+        onAudioResync?.(state.simTime);
+      }
       throw err;
     }
   }
@@ -277,6 +285,7 @@ export function createReplaySeekOps(cfg) {
     maxTicksPerChunk: opts.maxTicksPerChunk,
     yieldFrame: opts.yieldFrame,
     keepPaused: Boolean(opts.keepPaused),
+    preservePhotoCamera: Boolean(opts.preservePhotoCamera),
     ...extra,
   });
 

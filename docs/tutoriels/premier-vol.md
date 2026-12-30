@@ -34,11 +34,13 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 4. En situation critique, déclenchez une **Nova Bomb** avec `B`, `L` ou un `Clic Droit` bref.
 5. Utilisez `Espace` (Turbo Boost `126 m/s`) et `C` (Aérofrein `34 m/s`) pour ajuster votre timing d'approche.
 
-## 5. Figer l'action en Mode Photo
+## 5. Figer l'action en Mode Photo Universel
 
-1. Appuyez sur `P` à tout moment pour figer la simulation `60Hz` tout en gardant les vagues, nuages et post-effets actifs.
-2. Orbitez librement avec `WASD` / souris et changez de sujet avec `Tab`.
-3. Appuyez sur `P` ou `Échap` pour reprendre le vol sans saut temporel.
+1. Appuyez sur `P` à tout moment (en couloir, en transition, sur `BOSS_REVEAL`, `BOSS_DEFEATED`, `DYING_DIVE`, `GAME_OVER`, `VICTORY` ou en fin de replay `REPLAY_ENDED`) pour figer la simulation `60 Hz` tout en gardant les vagues, nuages et post-effets actifs.
+2. Orbitez librement (`WASD`/`ZQSD`/souris/tactile), réglez la **Focale (`18–120 mm`, `[`/`]`)** et le **Roll (`-45°..+45°`, `U`/`O`)**, changez de sujet avec `Tab`, et en Replay avancez/reculez image par image (**`◀1f` `,` / `1f▶` `.`**) sans perdre votre cadrage.
+3. Cliquez **`PNG`** (ou appuyez sur `C`) pour enregistrer une capture WebGL2 propre sans HUD (`iron-bastion-photo-s<lvl>-<tick>.png`), masquez l'interface avec `H` (`SHOW UI [H]` pour la restaurer), ou appuyez sur `P` / `Échap` pour reprendre exactement où vous étiez (`0 ULP`).
+
+![Mode Photo Universel avec réglages optiques, step ±1f et barre unifiée](/images/ui/photo-lot2-corridor-bar.webp)
 
 ## 6. Revoir et partager votre première sortie (Replay `.ibr2`)
 

@@ -8,8 +8,17 @@ import { clamp } from '../core/math.js';
 import { GAME_STATE, GAME_EVENT, createGameFsm } from '../core/gameFsm.js';
 import { SESSION_EVENT } from '../core/sessionFsm.js';
 
-/** Photo mode focal length override in millimeters. */
-const PHOTO_FOCAL_MM = 40;
+/** Photo mode focal length defaults, limits, and step in millimeters. */
+export const PHOTO_FOCAL_DEFAULT_MM = 40;
+export const PHOTO_FOCAL_MIN_MM = 18;
+export const PHOTO_FOCAL_MAX_MM = 120;
+export const PHOTO_FOCAL_STEP_MM = 2;
+/** Photo mode camera roll defaults, limits, and step in degrees. */
+export const PHOTO_ROLL_DEFAULT_DEG = 0;
+export const PHOTO_ROLL_MIN_DEG = -45;
+export const PHOTO_ROLL_MAX_DEG = 45;
+export const PHOTO_ROLL_STEP_DEG = 5;
+const DEG_TO_RAD = Math.PI / 180;
 /** Maximum Z search radius in world units for nearest landmark targeting. */
 const LANDMARK_MAX_DIST_Z = 260;
 /** Keyboard/gamepad spherical orbit angular speeds (rad/s) and exponential zoom rate (1/s). */
@@ -23,6 +32,8 @@ const ORBIT_MAX_DIST_FALLBACK = 95;
 const _orbitOff = new THREE.Vector3();
 const _orbitSph = new THREE.Spherical();
 const _snapOff = new THREE.Vector3();
+const _rollAxis = new THREE.Vector3(0, 0, 1);
+const _rollQuat = new THREE.Quaternion();
 const LANDMARKS = new Set(['oilrig', 'bastion', 'bridge', 'butte', 'junglearch', 'islet', 'snag', 'waterfall']);
 /** @type {Record<number, string>} */
 const LM_LABELS = {
@@ -63,6 +74,14 @@ function resolvePhotoScenery(state, extra, jungle, canyon, ocean) {
  * @property {(keys: Set<string> | null | undefined, dt: number) => void} stepKeyboardOrbit
  * @property {() => boolean} isActive
  * @property {() => string} getCurrentSubjectLabel
+ * @property {(mm: number) => number} setFocalLength
+ * @property {(deltaMm: number) => number} adjustFocalLength
+ * @property {(deg: number) => number} setRoll
+ * @property {(deltaDeg: number) => number} adjustRoll
+ * @property {() => void} resetOptics
+ * @property {() => { focalMm: number, rollDeg: number }} getOptics
+ * @property {() => Record<string, any>} captureCameraRig
+ * @property {(rig: Record<string, any> | null | undefined) => boolean} restoreCameraRig
  */
 
 function findNearestEnemy(enemies, shipPos) {
@@ -105,9 +124,77 @@ export function createPhotoController(cfg) {
   } = cfg;
   const { onResumeFlush = null, onBeforePhotoEnter = null, onAfterPhotoExit = null } = cfg;
   const { onPhotoEnter = null, onPhotoExit = null, onSubjectChange = null, onChromeToggle = null } = cfg;
+  const { onOpticsChange = null } = cfg;
   const activeFsm = fsm || createGameFsm({ state });
   let currentLabel = '1. ARWING MK-IV';
   const _axes = { yaw: 0, pitch: 0, zoom: 0 };
+  const emitOptics = () =>
+    onOpticsChange?.({
+      focalMm: state.photoFocalMm ?? PHOTO_FOCAL_DEFAULT_MM,
+      rollDeg: state.photoRollDeg ?? PHOTO_ROLL_DEFAULT_DEG,
+    });
+  const applyFocal = (v) => {
+    state.photoFocalMm = v;
+    camera.setFocalLength?.(v);
+    if (camera.userData) camera.userData._appliedFocal = v;
+  };
+  const clampOptic = (val, def, lo, hi) =>
+    Math.round(clamp(Number.isFinite(Number(val)) ? Number(val) : def, lo, hi) * 10) / 10;
+  function applyCameraRoll() {
+    const roll = state.photoRollDeg || 0;
+    if (roll) camera.quaternion.multiply(_rollQuat.setFromAxisAngle(_rollAxis, roll * DEG_TO_RAD));
+  }
+  function setFocalLength(mm) {
+    const v = clampOptic(mm, PHOTO_FOCAL_DEFAULT_MM, PHOTO_FOCAL_MIN_MM, PHOTO_FOCAL_MAX_MM);
+    applyFocal(v);
+    emitOptics();
+    return v;
+  }
+  const adjustFocalLength = (d) =>
+    setFocalLength((state.photoFocalMm ?? PHOTO_FOCAL_DEFAULT_MM) + (Number(d) || 0));
+  function setRoll(deg) {
+    state.photoRollDeg = clampOptic(deg, PHOTO_ROLL_DEFAULT_DEG, PHOTO_ROLL_MIN_DEG, PHOTO_ROLL_MAX_DEG);
+    orbitControls.update?.();
+    applyCameraRoll();
+    emitOptics();
+    return state.photoRollDeg;
+  }
+  const adjustRoll = (d) => setRoll((state.photoRollDeg ?? PHOTO_ROLL_DEFAULT_DEG) + (Number(d) || 0));
+  function resetOptics() {
+    applyFocal(PHOTO_FOCAL_DEFAULT_MM);
+    state.photoRollDeg = PHOTO_ROLL_DEFAULT_DEG;
+    orbitControls.update?.();
+    emitOptics();
+  }
+  const getOptics = () => ({
+    focalMm: state.photoFocalMm ?? PHOTO_FOCAL_DEFAULT_MM,
+    rollDeg: state.photoRollDeg ?? PHOTO_ROLL_DEFAULT_DEG,
+  });
+  const captureCameraRig = () => ({
+    pos: camera.position.clone(),
+    target: orbitControls.target.clone(),
+    ...getOptics(),
+    targetIndex: state.photoTargetIndex || 0,
+    uiHidden: Boolean(state.photoUiHidden),
+    savedCamPos: state.savedCamPos.clone(),
+    savedCamQuat: state.savedCamQuat.clone(),
+    savedFocal: state.savedFocal,
+  });
+  function restoreCameraRig(rig) {
+    if (!rig) return false;
+    state.savedCamPos.copy(rig.savedCamPos);
+    state.savedCamQuat.copy(rig.savedCamQuat);
+    state.savedFocal = rig.savedFocal;
+    camera.position.copy(rig.pos);
+    orbitControls.target.copy(rig.target);
+    state.photoTargetIndex = rig.targetIndex || 0;
+    state.photoUiHidden = Boolean(rig.uiHidden);
+    orbitControls.enabled = true;
+    orbitControls.update?.();
+    setFocalLength(rig.focalMm ?? PHOTO_FOCAL_DEFAULT_MM);
+    setRoll(rig.rollDeg ?? PHOTO_ROLL_DEFAULT_DEG);
+    return true;
+  }
   const activeScenery = () =>
     resolvePhotoScenery(state, extraSceneryLists, jungleSceneryList, canyonSceneryList, sceneryList);
   const activeBoss = () => resolvePhotoBoss(state.level, boss, canyonBoss, boaBoss);
@@ -146,6 +233,7 @@ export function createPhotoController(cfg) {
       camera.lookAt(orbitControls.target);
     }
     orbitControls.update();
+    applyCameraRoll();
     return subj.label;
   }
   function exitPhotoMode({ restoreCamera = true, flushResume = true, syncSession = true } = {}) {
@@ -155,6 +243,8 @@ export function createPhotoController(cfg) {
       sessionFsm.dispatch(SESSION_EVENT.EXIT_PHOTO);
     orbitControls.enabled = state.photoUiHidden = false;
     state.padOrbitX = state.padOrbitY = state.padOrbitZoom = 0;
+    state.photoRollDeg = PHOTO_ROLL_DEFAULT_DEG;
+    state.photoFocalMm = PHOTO_FOCAL_DEFAULT_MM;
     if (!wasInPhoto) return false;
     if (restoreCamera) {
       camera.position.copy(state.savedCamPos);
@@ -181,11 +271,14 @@ export function createPhotoController(cfg) {
     state.savedCamPos.copy(camera.position);
     state.savedCamQuat.copy(camera.quaternion);
     state.savedFocal = kin.focal;
-    camera.setFocalLength(PHOTO_FOCAL_MM);
-    if (camera.userData) camera.userData._appliedFocal = PHOTO_FOCAL_MM;
+    state.photoFocalMm = PHOTO_FOCAL_DEFAULT_MM;
+    state.photoRollDeg = PHOTO_ROLL_DEFAULT_DEG;
+    camera.setFocalLength(PHOTO_FOCAL_DEFAULT_MM);
+    if (camera.userData) camera.userData._appliedFocal = PHOTO_FOCAL_DEFAULT_MM;
     camera.rotation.z = state.photoTargetIndex = 0;
     orbitControls.enabled = true;
     focusPhotoSubject(false);
+    emitOptics();
     onPhotoEnter?.(currentLabel);
     return true;
   }
@@ -223,6 +316,7 @@ export function createPhotoController(cfg) {
     );
     camera.position.copy(orbitControls.target).add(_orbitOff.setFromSpherical(_orbitSph));
     camera.lookAt(orbitControls.target);
+    applyCameraRoll();
   }
   return {
     togglePhotoMode,
@@ -236,5 +330,13 @@ export function createPhotoController(cfg) {
     stepKeyboardOrbit,
     isActive: () => state.fsm.current === GAME_STATE.PAUSED_PHOTO,
     getCurrentSubjectLabel: () => currentLabel,
+    setFocalLength,
+    adjustFocalLength,
+    setRoll,
+    adjustRoll,
+    resetOptics,
+    getOptics,
+    captureCameraRig,
+    restoreCameraRig,
   };
 }

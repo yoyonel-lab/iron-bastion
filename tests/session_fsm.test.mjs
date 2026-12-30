@@ -134,8 +134,8 @@ test('Exhaustive BFS Model-Checker: 100% reachability, safety invariants, livene
   const { visited, edges, keyOf } = exploreReachableGraph();
   const elapsedMs = performance.now() - t0;
 
-  // 1. Reachability: all 9 states and exact closed extended graph (12 configs) reachable from TITLE_IDLE
-  assert.equal(visited.size, 12, `Expected 12 reachable extended configs, got ${visited.size}`);
+  // 1. Reachability: all 9 states and exact closed extended graph (13 configs incl. PHOTO_INSPECT|REPLAY_ENDED|-) reachable from TITLE_IDLE
+  assert.equal(visited.size, 13, `Expected 13 reachable extended configs, got ${visited.size}`);
   const reachedStates = new Set([...visited.values()].map((n) => n.current));
   for (const s of Object.values(SESSION_STATE)) {
     assert.ok(reachedStates.has(s), `State ${s} is unreachable from TITLE_IDLE`);
@@ -224,6 +224,11 @@ test('Determinism, closure, context pointers, history ring buffer, and helper AP
   assert.equal(fsm.dispatch(SESSION_EVENT.BEGIN_SEEK, { keepPaused: true }), true);
   assert.equal(fsm.getPreSeekSession(), SESSION_STATE.REPLAY_PAUSED);
   assert.equal(fsm.dispatch(SESSION_EVENT.SEEK_DONE, { atEnd: true }), true);
+  assert.equal(fsm.getState(), SESSION_STATE.REPLAY_ENDED);
+  assert.equal(fsm.dispatch(SESSION_EVENT.ENTER_PHOTO), true);
+  assert.equal(fsm.getReturnSession(), SESSION_STATE.REPLAY_ENDED);
+  assert.equal(fsm.isReplaySession(), true);
+  assert.equal(fsm.dispatch(SESSION_EVENT.EXIT_PHOTO), true);
   assert.equal(fsm.getState(), SESSION_STATE.REPLAY_ENDED);
   assert.equal(fsm.dispatch(SESSION_EVENT.RESTART_REPLAY), true);
   assert.equal(fsm.getState(), SESSION_STATE.REPLAY_PLAY);

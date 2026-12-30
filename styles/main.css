@@ -242,6 +242,9 @@ canvas {
 }
 #hud.chrome-hidden {
   opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
 }
 .hud-top-left.vitals {
   position: absolute;
@@ -773,6 +776,8 @@ body.photo-mode #telemetry-badge,
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--amber);
+  background: rgba(6, 13, 22, 0.78);
+  border-color: rgba(87, 230, 255, 0.42);
   text-shadow: var(--hud-text-shadow);
 }
 #photo-subject,
@@ -1517,12 +1522,15 @@ body:not(.debug-unlocked) .debug-only {
   opacity: 1;
   pointer-events: auto;
 }
-:is(body.game-paused #replay-playback-bar, body.photo-mode #replay-playback-bar),
+:is(body.game-paused #replay-playback-bar, body.photo-mode #replay-playback-bar, body.photo-mode #end-screen),
 #pause-screen.pause-overlay:not(.active),
 #end-screen.rep-overlay:not(.active),
 #start-screen.bf-screen:not(.active) {
   visibility: hidden;
   pointer-events: none;
+}
+body.photo-mode #end-screen {
+  display: none !important;
 }
 #end-screen.rep-overlay {
   z-index: 28;
@@ -2510,7 +2518,18 @@ body.touch-mode .touch-only {
 :is(body.touch-mode .keyboard-only, body.touch-mode .hud-dev-bar, body.touch-mode .pause-esc-hint),
 body.touch-mode #hud-hints.hint-bar,
 body.touch-mode #hud-hints.hint-bar.is-crit,
-:is(body.photo-mode #hud-sector-chip, body.photo-mode #crit-banner, body.photo-mode #hud-hints),
+:is(
+  body.photo-mode #hud-sector-chip,
+  body.photo-mode #crit-banner,
+  body.photo-mode #hud-hints,
+  body.photo-mode #boss-bar
+),
+:is(
+  body.photo-mode #offscreen-layer,
+  body.photo-mode #score-pop-layer,
+  body.photo-mode #hud-reticle-layer,
+  body.photo-mode #lock-hud
+),
 :is(body.photo-mode #comms-box, body.touch-mode #input-mode-pill) {
   display: none;
 }
@@ -2530,6 +2549,7 @@ body.touch-mode #photo-banner {
   top: 8px;
   padding: 5px 12px;
   font-size: 10px;
+  background: rgba(6, 13, 22, 0.82);
 }
 #touch-controls {
   --touch-scale: 1;
@@ -2721,22 +2741,112 @@ body.photo-mode #touch-controls .flight-ui,
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  padding: 8px 10px;
+  max-width: min(820px, 96vw);
+  padding: 7px 10px;
   gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
   pointer-events: auto;
 }
 body.photo-mode #touch-photo-bar {
   display: flex;
 }
+body.photo-chrome-hidden #touch-photo-bar {
+  display: none !important;
+}
+#photo-restore-ui {
+  display: none;
+  position: fixed;
+  bottom: 12px;
+  right: 12px;
+  z-index: 35;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(6, 13, 22, 0.72);
+  color: var(--ink);
+  font: 700 10.5px/1 monospace;
+  letter-spacing: 0.06em;
+  opacity: 0.55;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#photo-restore-ui:hover,
+#photo-restore-ui:focus-visible {
+  opacity: 1;
+}
+body.photo-mode.photo-chrome-hidden #photo-restore-ui {
+  display: flex;
+  align-items: center;
+}
+.photo-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.photo-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--cyan2);
+}
+.photo-slider-wrap input[type='range'] {
+  width: 78px;
+  height: 16px;
+  accent-color: #57e6ff;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+.photo-slider-val {
+  min-width: 34px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.photo-tick-chip {
+  min-width: 48px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+}
 .touch-pill {
-  min-height: 44px;
-  padding: 0 14px;
+  min-height: 32px;
+  padding: 0 11px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.08);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
-  touch-action: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+.photo-mini-btn {
+  padding: 0 8px;
+  min-width: 38px;
+}
+body.touch-mode .touch-pill {
+  min-height: 36px;
+}
+@media (max-width: 860px), (max-height: 440px) {
+  #touch-photo-bar {
+    bottom: 8px;
+    padding: 5px 8px;
+    gap: 5px;
+  }
+  .photo-slider-wrap input[type='range'] {
+    width: 62px;
+  }
+  .touch-pill {
+    padding: 0 8px;
+    font-size: 10px;
+  }
 }
 .touch-pill.pressed {
   border-color: var(--cyan);

@@ -263,12 +263,12 @@ export function formatReplayPlayerBadge({
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const hints = touchMode
     ? ended
-      ? '▶ Replay · 👁 Clean · ⚙ Menu'
+      ? '▶ Replay · 📷 Photo · 👁 Clean · ⚙ Menu'
       : cleanHud
         ? 'CLEAN HUD · ⚙ Menu'
         : '📷 Photo · 👁 Clean · ⚙ Menu'
     : ended
-      ? '[Space] Replay · [H] Clean · [F3]'
+      ? '[Space] Replay · [P] Photo · [H] Clean · [F3]'
       : cleanHud
         ? '[H] HUD · [Space] · [F3]'
         : '[Space] · [P] Photo · [H] Clean · [F3]';

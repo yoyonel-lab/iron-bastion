@@ -28,7 +28,7 @@ const STAT_0 =
     ' '
   );
 const S_0 =
-  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY prevPlateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex'.split(
+  'runSeed endScreenGuardTimer biomeMix targetBiomeMix jungleMix targetJungleMix plateauY prevPlateauY phaseTimer simTime worldScrollZ prevWorldScrollZ score mouseX mouseY touchX touchY touchBank padX padY padBank padBoost padBrake padOrbitX padOrbitY padOrbitZoom fireHoldTime fireCooldown rmbHoldTime lockedTargetGen rollTimer rollCooldown rollBufferTimer bankTapDir bankTapTimer rollDeflectFlash damageFlashTimer reticleHitTimer trauma traumaTime invulnTimer phaseInvulnTimer terrainInvulnTimer waveCursor ringCursor bossApproachTargetScrollZ bossRevealStartScrollZ bossRevealScrollRem warpLinesBoost photoTargetIndex photoRollDeg'.split(
     ' '
   );
 const S_F =
@@ -111,6 +111,7 @@ export function createGameState() {
     savedCamPos: new THREE.Vector3(),
     savedCamQuat: new THREE.Quaternion(),
     savedFocal: DEFAULT_CAMERA_FOCAL_MM,
+    photoFocalMm: 40,
   };
   for (const k of S_0) state[k] = 0;
   for (const k of S_F) state[k] = false;

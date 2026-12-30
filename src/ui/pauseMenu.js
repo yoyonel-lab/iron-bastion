@@ -268,12 +268,15 @@ export function createPauseMenuController(
       : canPauseCurrentState()
         ? openModal('pause')
         : false;
-  const toggleSettings = (force) =>
-    !(typeof force === 'boolean' ? force : !open)
-      ? closeModal()
-      : openModal(canPauseCurrentState() ? 'pause' : 'settings');
+  const toggleSettings = (force) => {
+    const nextOpen = typeof force === 'boolean' ? force : !open;
+    if (!nextOpen) return closeModal();
+    if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return false;
+    return openModal(canPauseCurrentState() ? 'pause' : 'settings');
+  };
 
   function openSettingsTab(tabId = 'controls', focusId = null) {
+    if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return false;
     if (PAUSE_TABS.includes(tabId)) activeTab = tabId;
     if (!open) openModal(canPauseCurrentState() ? 'pause' : 'settings');
     else selectTab(activeTab);

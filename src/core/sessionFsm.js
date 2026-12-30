@@ -51,8 +51,14 @@ const E = SESSION_EVENT;
  * Frozen set of `SESSION_STATE` values permitted as `returnSession` targets after `EXIT_PHOTO`.
  * @type {Readonly<Set<string>>}
  */
-export const VALID_PHOTO_RETURNS = Object.freeze(new Set([S.LIVE_PLAY, S.REPLAY_PLAY, S.REPLAY_PAUSED]));
-const REPLAY_STATES = new Set([S.REPLAY_PLAY, S.REPLAY_PAUSED, S.REPLAY_ENDED, S.REPLAY_SEEKING]);
+export const VALID_PHOTO_RETURNS = Object.freeze(
+  new Set([S.LIVE_PLAY, S.REPLAY_PLAY, S.REPLAY_PAUSED, S.REPLAY_ENDED])
+);
+/** Frozen set of `SESSION_STATE` values representing an active replay session. */
+export const REPLAY_SESSION_STATES = Object.freeze(
+  new Set([S.REPLAY_PLAY, S.REPLAY_PAUSED, S.REPLAY_ENDED, S.REPLAY_SEEKING])
+);
+const REPLAY_STATES = REPLAY_SESSION_STATES;
 
 const BASE = {
   simClock: 'FROZEN',
@@ -89,7 +95,7 @@ export const SESSION_SPEC = Object.freeze({
   [S.LIVE_PAUSED]: sp({ inputOwner: 'PAUSE', userPaused: true, showPauseModal: true }),
   [S.REPLAY_PLAY]: sp(DECK, INTERACT, { simClock: 'RUN', allowTransitionVeil: true }),
   [S.REPLAY_PAUSED]: sp(DECK, INTERACT, { userPaused: true }),
-  [S.REPLAY_ENDED]: sp(DECK, { canOpenPause: true }),
+  [S.REPLAY_ENDED]: sp(DECK, INTERACT),
   [S.REPLAY_SEEKING]: sp({ isReplay: true, isSeeking: true, showReplayDeck: true }),
   [S.PHOTO_INSPECT]: sp({ inputOwner: 'PHOTO', isPhoto: true }),
 });
@@ -146,7 +152,7 @@ export const SESSION_TRANSITIONS = Object.freeze({
     [E.RESUME, S.REPLAY_PLAY],
     [E.ENTER_PHOTO, S.PHOTO_INSPECT],
   ]),
-  [S.REPLAY_ENDED]: tr([...REPLAY_COMMON, [E.PLAY, S.REPLAY_PLAY]]),
+  [S.REPLAY_ENDED]: tr([...REPLAY_COMMON, [E.PLAY, S.REPLAY_PLAY], [E.ENTER_PHOTO, S.PHOTO_INSPECT]]),
   [S.REPLAY_SEEKING]: tr([
     [E.SEEK_DONE, resolveSeekDone],
     [E.EXIT_REPLAY, S.TITLE_IDLE],

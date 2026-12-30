@@ -675,11 +675,56 @@
       <button id="touch-btn-photo" class="touch-btn flight-ui" tabindex="-1">PHOTO</button>
       <button id="touch-btn-pause" class="touch-btn flight-ui" aria-label="Pause" tabindex="-1">II</button>
       <div id="touch-photo-bar" class="glass-panel">
-        <button id="touch-photo-next" class="touch-pill" tabindex="-1">TARGET</button>
-        <button id="touch-photo-reset" class="touch-pill" tabindex="-1">RESET</button>
-        <button id="touch-photo-hide" class="touch-pill" tabindex="-1">HIDE UI</button>
-        <button id="touch-photo-resume" class="touch-pill primary-pill" tabindex="-1">RESUME</button>
+        <div id="photo-optics-group" class="photo-bar-group">
+          <label class="photo-slider-wrap" for="photo-focal-slider">
+            <span class="photo-slider-lbl">FOV</span>
+            <input
+              id="photo-focal-slider"
+              type="range"
+              min="18"
+              max="120"
+              step="1"
+              value="40"
+              aria-label="Photo focal length (mm)"
+            />
+            <span id="photo-focal-val" class="mono photo-slider-val">40mm</span>
+          </label>
+          <label class="photo-slider-wrap" for="photo-roll-slider">
+            <span class="photo-slider-lbl">ROLL</span>
+            <input
+              id="photo-roll-slider"
+              type="range"
+              min="-45"
+              max="45"
+              step="1"
+              value="0"
+              aria-label="Photo camera roll (degrees)"
+            />
+            <span id="photo-roll-val" class="mono photo-slider-val">0°</span>
+          </label>
+        </div>
+        <div id="photo-step-group" class="photo-bar-group is-hidden">
+          <button id="photo-step-prev" class="touch-pill photo-mini-btn" tabindex="-1" title="Previous frame (,)">
+            &#9664;1f
+          </button>
+          <span id="photo-tick-val" class="mono photo-tick-chip">T 0</span>
+          <button id="photo-step-next" class="touch-pill photo-mini-btn" tabindex="-1" title="Next frame (.)">
+            1f&#9654;
+          </button>
+        </div>
+        <div class="photo-bar-group photo-bar-actions">
+          <button id="touch-photo-next" class="touch-pill" tabindex="-1">TARGET</button>
+          <button id="touch-photo-reset" class="touch-pill" tabindex="-1">RESET</button>
+          <button id="photo-capture-btn" class="touch-pill" tabindex="-1" title="Capture clean PNG (C)">
+            PNG
+          </button>
+          <button id="touch-photo-hide" class="touch-pill" tabindex="-1">HIDE UI</button>
+          <button id="touch-photo-resume" class="touch-pill primary-pill" tabindex="-1">EXIT</button>
+        </div>
       </div>
+      <button id="photo-restore-ui" class="glass-panel" tabindex="-1" aria-label="Show Photo UI">
+        SHOW UI [H]
+      </button>
     </div>
 
     <div id="rotate-overlay">

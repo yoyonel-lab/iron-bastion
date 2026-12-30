@@ -11,7 +11,7 @@
     "cross-spawn": "7.1.2",
     "css-what": "8.1.0",
     "csstype": "3.1.3",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
     "vitepress-plugin-mermaid": {
       "mermaid": "$mermaid",
