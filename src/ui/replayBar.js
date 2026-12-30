@@ -123,9 +123,10 @@ export function createReplayBar({
   bar.setAttribute?.('role', 'region');
   bar.setAttribute?.('aria-label', 'Replay Media Player');
 
-  const showNotice = (msg, ms = DEFAULT_NOTICE_MS) => {
+  const showNotice = (msg, ms = DEFAULT_NOTICE_MS, opts = null) => {
     statusNotice = msg;
     statusNoticeUntil = performance.now() + ms;
+    if (opts?.wake) wakeDeck();
     syncControls();
   };
   const unlockAudio = () => {

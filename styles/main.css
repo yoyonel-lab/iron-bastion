@@ -4330,7 +4330,7 @@ body.gamepad-nav .my-rep-del-btn:focus {
     min-height: 32px;
   }
 }
-@media (max-height: 440px) {
+@media (pointer: coarse) and (max-height: 440px), (max-height: 400px) {
   #replay-playback-bar .replay-deck-btn {
     min-width: 34px !important;
     min-height: 30px !important;
@@ -4342,6 +4342,8 @@ body.gamepad-nav .my-rep-del-btn:focus {
   #replay-playback-bar #replay-audio-badge {
     font-size: 9.5px !important;
   }
+}
+@media (max-height: 440px) {
   .replay-settings-popover {
     bottom: calc(100% + 4px);
     width: min(336px, 92vw);

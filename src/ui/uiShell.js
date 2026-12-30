@@ -289,7 +289,7 @@ export function createUiShell({
     },
     showReplayNotice: (text) =>
       boundReplayBar && !boundReplayBar.isDisposed?.()
-        ? boundReplayBar.showNotice?.(text)
+        ? boundReplayBar.showNotice?.(text, undefined, { wake: true })
         : boundStartScreen?.showReplayNotice?.(text),
     openImportPicker: () => doc?.getElementById?.('input-import-replay')?.click?.(),
     downloadReplayFile: (bytes, filename) => triggerBinaryDownload(doc, bytes, filename),

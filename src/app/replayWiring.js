@@ -249,6 +249,7 @@ const resumeInlineReplay = (b) => {
  */
 export function buildReplaysModal(b, replayMenuActions, createModal = createLazyReplaysModal) {
   const { audio, replayCloud, commandBus, settings, refs } = b;
+  b._resumeInlineReplay = () => resumeInlineReplay(b);
   const modal = createModal({
     sound: audio,
     listReplays: (/** @type {any} */ o) => replayCloud.listMyReplays(o),
@@ -261,7 +262,7 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
         return (modal.close({ restoreFocus: false }), commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
       }
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
-      commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
+      return commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
     },
     onDownloadReplay: (/** @type {any} */ row) => {
       if (row.local) return commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
@@ -276,13 +277,16 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
       import('./replaySession.js').then((m) => m.deleteModalReplayRow(b, row)),
     onOpenImport: () => {
       b._inlineReplayResume = false;
+      audio?.setPauseDuck?.(false);
       modal.close({ restoreFocus: false });
       refs.uiShell.openImportPicker?.();
     },
     onCountChange: (/** @type {number} */ c) => refs.uiShell.syncCloudBadge?.(c),
     onClose: (/** @type {{ reason?: string }} */ { reason } = {}) => {
-      if (reason === 'cancel' && b._inlineReplayResume) resumeInlineReplay(b);
-      else b._inlineReplayResume = false;
+      if (reason === 'cancel') {
+        replayMenuActions?.cancelPendingCloudSwitch?.();
+        if (b._inlineReplayResume) resumeInlineReplay(b);
+      } else b._inlineReplayResume = false;
     },
   });
   return modal;
@@ -297,6 +301,7 @@ export function buildReplaysModal(b, replayMenuActions, createModal = createLazy
  * @returns {(onRestart: () => void, controller?: any) => Promise<any>} Async replay bar mounter.
  */
 export function createReplayBarMounter(b, loadBar = () => import('../ui/replayBar.js')) {
+  b._resumeInlineReplay ||= () => resumeInlineReplay(b);
   return async (onRestart, controller = null) => {
     const { mountReplayBarInstance } = await import('./replaySession.js');
     return mountReplayBarInstance(b, loadBar, onRestart, controller, CMD);

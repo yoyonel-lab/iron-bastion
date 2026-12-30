@@ -70,14 +70,15 @@ export function createEndScreenController({
   storage = globalThis.localStorage,
   hasSavedReplay = () => hasSavedLocalReplay(storage),
 } = {}) {
+  let inTakeoverReport = false;
+
   function syncReplayButtons(forceHasReplay) {
     if (!doc) return;
-    const hide = !(typeof forceHasReplay === 'boolean' ? forceHasReplay : Boolean(hasSavedReplay()));
+    const hide =
+      inTakeoverReport || !(typeof forceHasReplay === 'boolean' ? forceHasReplay : Boolean(hasSavedReplay()));
     doc.getElementById('btn-end-watch-replay')?.classList?.toggle?.('is-hidden', hide);
     doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', hide);
   }
-
-  let inTakeoverReport = false;
 
   function syncCloudStatus(syncState) {
     if (inTakeoverReport) return;

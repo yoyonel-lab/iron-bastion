@@ -662,6 +662,18 @@ async function testReplaysAndReplayBar(ctx) {
     mobilePopScroll && mobilePopScroll.sh <= mobilePopScroll.ch + 2 && mobilePopScroll.top >= 0,
     `Mobile 915x412 replay popover overflows: ${JSON.stringify(mobilePopScroll)}`
   );
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover');
+  await waitFrames(ctx.call, 1);
+  const mobileConfirmScroll = await ctx.evalJS(`(() => {
+    const el = document.getElementById('replay-settings-popover');
+    const r = el?.getBoundingClientRect();
+    return el && r ? { sh: el.scrollHeight, ch: el.clientHeight, top: Math.round(r.top) } : null;
+  })()`);
+  assert(
+    mobileConfirmScroll && mobileConfirmScroll.sh <= mobileConfirmScroll.ch + 2 && mobileConfirmScroll.top >= 0,
+    `Mobile 915x412 replay popover overflows in confirming state: ${JSON.stringify(mobileConfirmScroll)}`
+  );
+  await clickSelector(ctx.evalJS, '#replay-btn-takeover-cancel');
   await clickSelector(ctx.evalJS, '#replay-btn-settings');
   await ctx.call('Emulation.setDeviceMetricsOverride', {
     width: VIEWPORT.width,

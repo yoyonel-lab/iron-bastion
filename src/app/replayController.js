@@ -377,7 +377,7 @@ export function createReplayController(cfg) {
 
   /**
    * @param {string} cloudId
-   * @param {{ replayCloud?: any, replayRecorder?: any, scope?: string, fixedVisualStep?: boolean, bytesOverride?: any, headerSimVer?: number | null }} [opts]
+   * @param {{ replayCloud?: any, replayRecorder?: any, scope?: string, fixedVisualStep?: boolean, bytesOverride?: any, decodedOverride?: any, headerSimVer?: number | null }} [opts]
    */
   async function loadCloudReplay(
     cloudId,
@@ -387,20 +387,23 @@ export function createReplayController(cfg) {
       scope = 'player',
       fixedVisualStep = false,
       bytesOverride = null,
+      decodedOverride = null,
       headerSimVer: initSimVer = null,
     } = {}
   ) {
     if (!replayRecorder) return { ok: false, error: 'missing_recorder' };
     let bytes = bytesOverride;
     let headerSimVer = initSimVer;
-    if (!bytes) {
+    if (!bytes && !decodedOverride) {
       if (!replayCloud?.downloadReplay) return { ok: false, error: 'missing_cloud_client' };
       const dl = await replayCloud.downloadReplay(cloudId, { scope });
       if (!dl?.ok || !dl.bytes) return dl || { ok: false, error: 'download_failed' };
       bytes = dl.bytes;
       headerSimVer = dl.simVersion;
     }
-    const decoded = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
+    const decoded =
+      decodedOverride ??
+      (replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes);
     if (decoded?.meta && headerSimVer && !decoded.meta.simVersion) decoded.meta.simVersion = headerSimVer;
     const lvlId = resolveReplayLevelId(decoded);
     if (lvlId && ensureLevelRegistered) await ensureLevelRegistered(lvlId);

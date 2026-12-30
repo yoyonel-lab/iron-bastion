@@ -483,6 +483,9 @@ export function createReplaySessionActions(cfg) {
   const clearVeil = cfg.clearVeil || null;
   const ensureLevelRegistered = cfg.ensureLevelRegistered || null;
 
+  let cloudSwitchSeq = 0;
+  const cancelPendingCloudSwitch = () => ++cloudSwitchSeq;
+
   async function ensureV2LevelIfNeeded(levelId) {
     if (levelId === V2_RAIL_DEMO_LEVEL_ID && ensureLevelRegistered) await ensureLevelRegistered(levelId);
   }
@@ -527,6 +530,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   async function watchLastReplay() {
+    cancelPendingCloudSwitch();
     const rec = getReplayRecorder();
     if (!rec) return { ok: false };
     try {
@@ -555,6 +559,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   async function importReplayBytes(payload) {
+    cancelPendingCloudSwitch();
     const [bytes, rec] = [payload?.bytes || payload, getReplayRecorder()];
     if (!bytes || !rec) return { ok: false };
     try {
@@ -571,6 +576,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   function cleanupOnTitleReturn() {
+    cancelPendingCloudSwitch();
     const [replay, rec] = [getReplay(), getReplayRecorder()];
     if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
     if (rec?.isReplaying?.() || rec?.getStatus?.().mode === 'replay_done') rec.stop();
@@ -592,8 +598,8 @@ export function createReplaySessionActions(cfg) {
       bytes = dl.bytes;
       simVersion = dl.simVersion ?? null;
     }
-    if (bytes && rec.decodeReplayBytes) await rec.decodeReplayBytes(bytes);
-    return { ok: true, bytes, simVersion };
+    const decoded = bytes && rec.decodeReplayBytes ? await rec.decodeReplayBytes(bytes) : null;
+    return { ok: true, bytes, decoded, simVersion };
   }
 
   async function playCloudReplay(payload) {
@@ -602,26 +608,32 @@ export function createReplaySessionActions(cfg) {
     const bytesOverride = typeof payload === 'object' ? payload?.pendingBytes || null : null;
     const [replay, rec] = [getReplay(), getReplayRecorder()];
     if (!replay || !rec) return { ok: false, error: 'unavailable' };
+    const seq = ++cloudSwitchSeq;
     try {
       const cloud = getReplayCloud?.();
       const resolved = await resolveCloudPayload(id, scope, bytesOverride, rec, cloud);
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
       if (!resolved.ok) return failCloudSwitch('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED', resolved.res);
       await prepAudioAndUi(false);
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
       const opts = {
         replayCloud: cloud,
         replayRecorder: rec,
         scope,
         fixedVisualStep: false,
         bytesOverride: resolved.bytes,
+        decodedOverride: resolved.decoded,
         headerSimVer: resolved.simVersion,
       };
       const res = await replay.loadCloudReplay(id, opts);
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
       if (!res?.ok) return failCloudSwitch('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED', res || { ok: false });
       uiShell?.closeReplaysModal?.({ restoreFocus: false });
       uiShell?.endScreen?.hide?.();
       await startBarForKind('ibr2');
       return res;
     } catch {
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
       return failCloudSwitch('CLOUD REPLAY CORRUPTED OR UNREADABLE', { ok: false });
     }
   }
@@ -641,6 +653,7 @@ export function createReplaySessionActions(cfg) {
     saveReplayIbr2,
     importReplayBytes,
     playCloudReplay,
+    cancelPendingCloudSwitch,
     downloadCloudReplay,
     exitReplay: () => {
       photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
@@ -650,15 +663,6 @@ export function createReplaySessionActions(cfg) {
     },
     cleanupOnTitleReturn,
   };
-}
-
-/** @param {Record<string, any>} b */
-export function resumeInlineReplay(b) {
-  b._inlineReplayResume = false;
-  if (b.sessionFsm?.getState?.() === SESSION_STATE.REPLAY_PAUSED) b.sessionFsm.dispatch(SESSION_EVENT.PLAY);
-  b.audio?.setPauseDuck?.(false);
-  b.refs.loop?.flushResumeClock?.();
-  b.refs.replayBar?.wakeDeck?.();
 }
 
 /** @param {Record<string, any>} b @param {any} replayRecorder @param {'ibr2' | 'json'} initialKind @param {any} helpers */
@@ -784,7 +788,7 @@ export async function mountReplayBarInstance(b, loadBar, onRestart, controller, 
       } else b._inlineReplayResume = false;
       Promise.resolve(refs.uiShell?.openReplaysModal?.())
         .then((opened) => {
-          if (!opened && wasPlaying && b._inlineReplayResume) resumeInlineReplay(b);
+          if (!opened && wasPlaying && b._inlineReplayResume) b._resumeInlineReplay?.();
         })
         .catch(() => {});
     },

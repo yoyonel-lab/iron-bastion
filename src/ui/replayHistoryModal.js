@@ -100,8 +100,8 @@ function buildRowActions(doc, row, { onPlay, onDownload, onDelete }) {
     });
     actions.appendChild(b);
   };
-  addBtn('cy my-rep-play-btn', '▶ PLAY', `Play replay ${sec} score ${formatReplayScore(row.score)}`, '', () =>
-    onPlay(row)
+  addBtn('cy my-rep-play-btn', '▶ PLAY', `Play replay ${sec} score ${formatReplayScore(row.score)}`, '', (b) =>
+    onPlay(row, b)
   );
   addBtn('my-rep-dl-btn', '⬇', 'Save replay as .ibr2', 'Save .ibr2 file', () => onDownload(row));
   if (onDelete) {
@@ -159,7 +159,7 @@ function buildReplayRow(doc, row, handlers) {
  * @param {(() => Promise<any>)|null} [opts.getLocalReplay=null] Local saved replay metadata reader.
  * @param {((opts?: { force?: boolean }) => Promise<any>)|null} [opts.flushOutbox=null] Pending upload outbox flusher.
  * @param {(() => boolean)|null} [opts.isCloudEnabled=null] Predicate checking if cloud replay sync is enabled.
- * @param {((row: any) => void)|null} [opts.onPlayReplay=null] Play action callback.
+ * @param {((row: any) => any)|null} [opts.onPlayReplay=null] Play action callback (may return a Promise).
  * @param {((row: any) => void)|null} [opts.onDownloadReplay=null] Download `.ibr2` action callback.
  * @param {((row: any) => Promise<any>)|null} [opts.onAutoSyncLocal=null] Transparent upload hook for unsynced local runs.
  * @param {((row: any) => Promise<any>)|null} [opts.onDeleteReplay=null] Delete action callback.
@@ -185,6 +185,7 @@ export function createReplayHistoryModal({
 } = {}) {
   let open = false,
     loading = false,
+    playBusy = false,
     returnFocusEl = null;
   const $ = (id) => doc?.getElementById(id) || null;
   const [overlay, listEl, statusChip, emptyEl, refreshBtn, importBtn, closeBtn] = [
@@ -307,11 +308,26 @@ export function createReplayHistoryModal({
               nextBtn?.focus?.();
             }
           : null;
+        const handlePlay = (r, btn) => {
+          if (playBusy) return;
+          sound?.playUiClick(840);
+          const res = onPlayReplay?.(r);
+          if (res && typeof res.then === 'function') {
+            playBusy = true;
+            if (btn) btn.disabled = true;
+            res
+              .catch(() => {})
+              .finally(() => {
+                playBusy = false;
+                if (btn) btn.disabled = false;
+              });
+          }
+        };
         listEl.replaceChildren(
           ...snap.combined.map((row) =>
             buildReplayRow(doc, row, {
               onDelete: handleDelete,
-              onPlay: (r) => (sound?.playUiClick(840), onPlayReplay?.(r)),
+              onPlay: handlePlay,
               onDownload: (r) => (sound?.playUiClick(720), onDownloadReplay?.(r)),
             })
           )
@@ -338,6 +354,7 @@ export function createReplayHistoryModal({
   function closeModal({ restoreFocus = true, reason = 'programmatic' } = {}) {
     if (!open && !overlay?.classList.contains('active')) return false;
     open = false;
+    playBusy = false;
     overlay?.classList.remove('active');
     overlay?.setAttribute('aria-hidden', 'true');
     if (restoreFocus && returnFocusEl) /** @type {HTMLElement} */ (returnFocusEl).focus();

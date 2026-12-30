@@ -105,8 +105,17 @@ function makeDoc(ids = []) {
       querySelector() {
         return null;
       },
-      querySelectorAll() {
-        return [];
+      querySelectorAll(sel) {
+        if (sel !== 'button') return [];
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (c?.tagName === 'BUTTON') out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
       },
       scrollIntoView() {},
     };
@@ -985,4 +994,240 @@ test('Pass 1 hardening: inline cloud failure rollback, openReplaysModal false ro
   assert.equal(stopCount, 1);
   assert.equal(clearStoreCount, 1);
   assert.equal(s5.takeoverMode, true);
+});
+
+test('External review fixes (M1, M2, m1, m2, m4, N3): cancel-in-flight Cloud switch, play re-entrancy, single decode, endScreen Practice hide, REPLAY_PAUSED takeover & wake notice', async () => {
+  // M1: Cancel modal during in-flight cloud download aborts switch silently without touching prepAudioAndUi/loadCloudReplay
+  let resolveDl;
+  const dlPromise = new Promise((r) => (resolveDl = r));
+  let prepCalls = 0;
+  let loadCalls = 0;
+  const notices = [];
+  const state = {
+    session: { current: SESSION_STATE.REPLAY_PAUSED },
+    fsm: createFsmState(GAME_STATE.CORRIDOR_PLAY),
+    debugSpeedMul: 1.5,
+    takeoverMode: false,
+  };
+  const actions = createReplaySessionActions({
+    state,
+    audio: {
+      init: () => prepCalls++,
+      ensureAllScores: async () => {},
+      setSilentSeek: () => {},
+      setPauseDuck: () => {},
+      setSimSpeed: () => {},
+    },
+    uiShell: {
+      isReplaysModalOpen: () => true,
+      closeReplaysModal: () => {},
+      showReplayNotice: (m) => notices.push(m),
+      endScreen: { hide: () => {} },
+    },
+    getReplay: () => ({ loadCloudReplay: async () => ((loadCalls += 1), { ok: true }) }),
+    getReplayRecorder: () => ({ decodeReplayBytes: async (b) => ({ format: 'IBR2', raw: b }) }),
+    getReplayCloud: () => ({ downloadReplay: () => dlPromise }),
+    getAppController: () => null,
+    getLoopRef: () => null,
+    mountReplayBar: async () => {},
+    disposeReplayBar: () => {},
+  });
+  const pendingPlay = actions.playCloudReplay({ id: 'slow-cloud' });
+  actions.cancelPendingCloudSwitch();
+  resolveDl({ ok: true, bytes: new Uint8Array([1, 2, 3]), simVersion: 1 });
+  const canceledRes = await pendingPlay;
+  assert.deepEqual(canceledRes, { ok: false, canceled: true });
+  assert.equal(prepCalls, 0);
+  assert.equal(loadCalls, 0);
+  assert.equal(notices.length, 0);
+
+  // M1 (modal re-entrancy): rapid double-click on Play button only triggers once while in-flight
+  const mDoc = makeDoc([
+    'my-replays-modal',
+    'my-replays-list',
+    'my-replays-status-chip',
+    'my-replays-empty',
+    'btn-my-replays-refresh',
+    'btn-my-replays-import',
+    'btn-my-replays-close',
+  ]);
+  let resolveRowPlay;
+  let rowPlayCalls = 0;
+  const modal = createReplayHistoryModal({
+    doc: mDoc,
+    listReplays: async () => ({
+      ok: true,
+      replays: [
+        { id: 'c1', run_id: 'r1', sector_id: 1, score: 500, duration_ms: 10000, outcome: 'BOSS_DEFEATED' },
+      ],
+      pending: [],
+    }),
+    onPlayReplay: () => ((rowPlayCalls += 1), new Promise((r) => (resolveRowPlay = r))),
+  });
+  modal.open();
+  await flushMicrotasks();
+  await modal.refresh();
+  const playBtn = mDoc.getElementById('my-replays-list').querySelectorAll('button')[0];
+  playBtn.click();
+  playBtn.click();
+  assert.equal(rowPlayCalls, 1, 're-entrant Play clicks must be ignored while in-flight');
+  assert.equal(playBtn.disabled, true);
+  resolveRowPlay();
+  await flushMicrotasks();
+  assert.equal(playBtn.disabled, false);
+  modal.close();
+
+  // m2: Cloud switch decodes payload strictly ONCE via decodedOverride (no double-decode)
+  let decodeCalls = 0;
+  let receivedDecodedOverride = null;
+  let receivedHeaderSimVer = null;
+  const singleDecodeActions = createReplaySessionActions({
+    state,
+    audio: {
+      init: () => {},
+      ensureAllScores: async () => {},
+      setSilentSeek: () => {},
+      setPauseDuck: () => {},
+      setSimSpeed: () => {},
+    },
+    uiShell: {
+      isReplaysModalOpen: () => true,
+      closeReplaysModal: () => {},
+      showReplayNotice: () => {},
+      endScreen: { hide: () => {} },
+    },
+    getReplay: () => ({
+      loadCloudReplay: async (_id, o) => {
+        receivedDecodedOverride = o.decodedOverride;
+        receivedHeaderSimVer = o.headerSimVer;
+        return { ok: true };
+      },
+    }),
+    getReplayRecorder: () => ({
+      decodeReplayBytes: async (b) => ((decodeCalls += 1), { format: 'IBR2', len: b.byteLength }),
+    }),
+    getReplayCloud: () => ({
+      downloadReplay: async () => ({ ok: true, bytes: new Uint8Array([4, 5]), simVersion: 3 }),
+    }),
+    getAppController: () => null,
+    getLoopRef: () => null,
+    mountReplayBar: async () => {},
+    disposeReplayBar: () => {},
+  });
+  const okCloud = await singleDecodeActions.playCloudReplay({ id: 'single-dec' });
+  assert.equal(okCloud.ok, true);
+  assert.equal(decodeCalls, 1, 'decodeReplayBytes must run exactly once');
+  assert.deepEqual(receivedDecodedOverride, { format: 'IBR2', len: 2 });
+  assert.equal(receivedHeaderSimVer, 3);
+
+  // M2: End screen hides Watch Replay & Save .ibr2 during Practice Takeover even when a ranked local replay exists
+  const endDoc = makeDoc([
+    'end-screen',
+    'end-report-card',
+    'end-victory-body',
+    'end-defeat-body',
+    'end-replay-sync-status',
+    'end-eyebrow',
+    'end-title',
+    'end-summary',
+    'end-rank-badge',
+    'end-rank-title',
+    'end-rank-criteria',
+    'end-stat-time',
+    'end-stat-kills',
+    'end-stat-acc',
+    'end-stat-dmg',
+    'end-stat-bombs',
+    'end-stat-score',
+    'end-bd-base-lbl',
+    'end-bd-base-val',
+    'end-bd-combo-lbl',
+    'end-bd-combo-val',
+    'end-bd-nohit-val',
+    'end-bd-boss-val',
+    'end-bd-total-val',
+    'btn-retry-sector',
+    'btn-replay',
+    'btn-next-sector',
+    'btn-end-watch-replay',
+    'btn-end-save-ibr2',
+  ]);
+  const endCtrl = createEndScreenController({ doc: endDoc, hasSavedReplay: () => true });
+  const prRep = computeMissionReport({ victory: true, level: 1, score: 5000, takeoverMode: true });
+  endCtrl.show({ victory: true, showRetry: false, report: prRep });
+  assert.equal(endDoc.getElementById('btn-end-watch-replay').classList.contains('is-hidden'), true);
+  assert.equal(endDoc.getElementById('btn-end-save-ibr2').classList.contains('is-hidden'), true);
+  endCtrl.syncReplayButtons(true);
+  assert.equal(endDoc.getElementById('btn-end-watch-replay').classList.contains('is-hidden'), true);
+  endCtrl.hide();
+  endCtrl.syncReplayButtons(true);
+  assert.equal(endDoc.getElementById('btn-end-watch-replay').classList.contains('is-hidden'), false);
+
+  // m1: onOpenImport restores pause duck so canceling OS file picker never leaves BGM ducked at 30%
+  const duckLog = [];
+  let cancelCloudCalls = 0;
+  let capturedModalOpts = null;
+  const bImp = {
+    state: { session: { current: SESSION_STATE.REPLAY_PAUSED } },
+    audio: { setPauseDuck: (v) => duckLog.push(v) },
+    replayCloud: { listMyReplays: async () => ({ ok: true, replays: [], pending: [] }) },
+    commandBus: createCommandBus(),
+    settings: { replayCloud: true },
+    refs: { uiShell: { openImportPicker: () => {}, syncCloudBadge: () => {} } },
+  };
+  buildReplaysModal(
+    bImp,
+    { cancelPendingCloudSwitch: () => cancelCloudCalls++ },
+    (opts) => ((capturedModalOpts = opts), { close: () => {}, open: () => {} })
+  );
+  capturedModalOpts.onOpenImport();
+  assert.deepEqual(duckLog, [false]);
+  capturedModalOpts.onClose({ reason: 'cancel' });
+  assert.equal(cancelCloudCalls, 1);
+
+  // m4: takeover() from REPLAY_PAUSED clears userPaused and enters LIVE_PLAY cleanly
+  const sp = { fsm: createFsmState(GAME_STATE.CORRIDOR_PLAY), level: 2, simTime: 12, takeoverMode: false };
+  const sfp = createSessionFsm({ state: sp, initial: SESSION_STATE.REPLAY_PAUSED });
+  assert.equal(sp.userPaused, true);
+  const adp = createReplayBarAdapter({
+    initialKind: 'ibr2',
+    replay: { isActive: () => false, stopReplay: () => {}, getStatus: () => ({}) },
+    replayRecorder: {
+      isRecording: () => false,
+      isReplaying: () => true,
+      getStatus: () => ({ mode: 'replay', tick: 720, totalTicks: 1800, ended: false }),
+      stop: () => {},
+    },
+    state: sp,
+    sessionFsm: sfp,
+    audio: makeFakeAudio(),
+  });
+  const tkp = adp.takeover();
+  assert.equal(tkp.ok, true);
+  assert.equal(sfp.getState(), SESSION_STATE.LIVE_PLAY);
+  assert.equal(sp.userPaused, false);
+  assert.equal(sp.takeoverMode, true);
+
+  // N3: Error notice via uiShell.showReplayNotice wakes an auto-hidden / Pure Cinema deck
+  const wDoc = makeDoc();
+  const wState = {
+    session: { current: SESSION_STATE.REPLAY_PLAY },
+    fsm: createFsmState(GAME_STATE.CORRIDOR_PLAY),
+    userPaused: false,
+    debugClockPaused: false,
+    debugSpeedMul: 1,
+  };
+  const wBar = createReplayBar({
+    state: wState,
+    audio: makeFakeAudio(),
+    doc: wDoc,
+    controller: { getTimelineState: () => ({ tick: 10, totalTicks: 100, level: 1, startLevel: 1, maxLevel: 1 }) },
+  });
+  wBar.setCinemaMode(2);
+  assert.equal(wBar.isDeckHidden(), true);
+  const sh = createUiShell({ doc: wDoc });
+  sh.attachReplayBar(wBar);
+  sh.showReplayNotice('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED');
+  assert.equal(wBar.isDeckHidden(), false);
+  wBar.dispose();
 });
