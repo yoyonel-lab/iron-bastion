@@ -28,8 +28,10 @@ import {
   resolveUnusedIgnoreTargets,
   runEngineTarget,
   runUiDetect,
+  terminateChild,
   verifyBinarySha256,
 } from '../scripts/ui_detect.mjs';
+import { spawn } from 'node:child_process';
 
 function makeTempDir(prefix = 'ib-ui-detect-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -142,7 +144,7 @@ describe('engine spec & SHA-256 verification', () => {
     assert.throws(() => resolveEngineSpec('freebsd', 'riscv64'), /Unsupported platform\/arch/);
   });
 
-  it('verifies valid binary, caches stamp fast-path, rejects tampered binary and symlinks', () => {
+  it('verifies valid binary on every run (no stamp bypass), rejects tampered binary and symlinks', () => {
     const dir = makeTempDir();
     try {
       const payload = Buffer.from('fake-impeccable-binary');
@@ -154,23 +156,20 @@ describe('engine spec & SHA-256 verification', () => {
       assert.deepEqual(first, { verified: true, cached: false });
       assert.equal(fs.readFileSync(stampPath, 'utf8').trim(), `${expected} ${payload.byteLength}`);
 
-      const second = verifyBinarySha256(binPath, expected, stampPath, { platform: 'linux' });
-      assert.deepEqual(second, { verified: true, cached: true });
-
-      const forced = verifyBinarySha256(binPath, expected, stampPath, { forceHash: true, platform: 'linux' });
-      assert.deepEqual(forced, { verified: true, cached: false });
-
-      // Corrupt stamp falls back to full hash
-      fs.writeFileSync(stampPath, 'bad-stamp\n');
-      const rehashed = verifyBinarySha256(binPath, expected, stampPath, { platform: 'linux' });
-      assert.deepEqual(rehashed, { verified: true, cached: false });
-
-      // Tampered binary fails closed
-      fs.writeFileSync(binPath, 'tampered-bytes');
+      // Even with a valid matching stamp, tampering with same byte-length fails closed
+      const sameLenTampered = Buffer.from('FAKE-impeccable-binary');
+      assert.equal(sameLenTampered.byteLength, payload.byteLength);
+      fs.writeFileSync(binPath, sameLenTampered);
+      fs.writeFileSync(stampPath, `${expected} ${payload.byteLength}\n`);
       assert.throws(
         () => verifyBinarySha256(binPath, expected, stampPath, { platform: 'linux' }),
         /SHA-256 mismatch/
       );
+
+      // Restore valid payload -> succeeds
+      fs.writeFileSync(binPath, payload);
+      const rehashed = verifyBinarySha256(binPath, expected, stampPath, { platform: 'linux' });
+      assert.deepEqual(rehashed, { verified: true, cached: false });
 
       // Symlink rejected fail-closed
       const linkPath = path.join(dir, 'impeccable-link');
@@ -217,6 +216,38 @@ describe('engine spec & SHA-256 verification', () => {
             fetchImpl: async () => ({ ok: false, status: 503 }),
           }),
         /Failed to download/
+      );
+
+      // Oversized declared Content-Length fails fast before buffering
+      await assert.rejects(
+        () =>
+          ensureEngineBinary({
+            homeDir: home,
+            platform: 'linux',
+            arch: 'x64',
+            env: {},
+            maxBytes: 10,
+            fetchImpl: async () => ({
+              ok: true,
+              headers: new Headers({ 'content-length': '999999' }),
+              arrayBuffer: async () => fakeBytes,
+            }),
+          }),
+        /exceeds max size/
+      );
+
+      // Oversized actual body without Content-Length rejected
+      await assert.rejects(
+        () =>
+          ensureEngineBinary({
+            homeDir: home,
+            platform: 'linux',
+            arch: 'x64',
+            env: {},
+            maxBytes: 4,
+            fetchImpl: async () => ({ ok: true, arrayBuffer: async () => fakeBytes }),
+          }),
+        /exceeds max size/
       );
 
       // Missing fetchImpl
@@ -436,6 +467,11 @@ describe('URI normalization, classification, gate & formatters', () => {
         'presentation.html'
       );
       assert.equal(normalizeTargetUri('styles/main.css', { rootDir: root }), 'styles/main.css');
+      assert.equal(
+        normalizeTargetUri(pathToFileURL('/tmp/outside-fixture.html').href, { rootDir: root }),
+        'external/outside-fixture.html'
+      );
+      assert.equal(normalizeTargetUri('/tmp/other-dir/bad.html', { rootDir: root }), 'external/bad.html');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -487,13 +523,38 @@ describe('URI normalization, classification, gate & formatters', () => {
     assert.equal(emptySarif.version, '2.1.0');
     assert.deepEqual(emptySarif.runs[0].results, []);
 
-    const sarif = buildSarifReport([...findings, findings[0]], { engineVersion: ENGINE_VERSION });
-    assert.equal(sarif.runs[0].tool.driver.rules.length, 3);
-    assert.equal(sarif.runs[0].results.length, 4);
-    assert.equal(sarif.runs[0].results[0].level, 'error');
-    assert.equal(sarif.runs[0].results[1].level, 'warning');
-    assert.equal(sarif.runs[0].results[1].locations[0].physicalLocation.region.startLine, 1);
-    assert.equal(sarif.runs[0].results[2].level, 'note');
+    const sarif = buildSarifReport(
+      [
+        {
+          antipattern: 'custom-mixed',
+          name: 'Mixed',
+          severity: 'advisory',
+          advisory: true,
+          file: 'index.html',
+          line: 1,
+        },
+        {
+          antipattern: 'custom-mixed',
+          name: 'Mixed',
+          severity: 'error',
+          file: 'index.html',
+          line: 2,
+        },
+        ...findings,
+        findings[0],
+      ],
+      { engineVersion: ENGINE_VERSION }
+    );
+    assert.equal(sarif.runs[0].tool.driver.rules.length, 4);
+    assert.equal(
+      sarif.runs[0].tool.driver.rules.find((r) => r.id === 'custom-mixed').defaultConfiguration.level,
+      'error'
+    );
+    assert.equal(sarif.runs[0].results.length, 6);
+    assert.equal(sarif.runs[0].results[2].level, 'error');
+    assert.equal(sarif.runs[0].results[3].level, 'warning');
+    assert.equal(sarif.runs[0].results[3].locations[0].physicalLocation.region.startLine, 1);
+    assert.equal(sarif.runs[0].results[4].level, 'note');
 
     const ann = formatGithubAnnotations(findings);
     assert.match(ann, /^::error file=index\.html,line=12,title=low-contrast::2\.1:1 \(need 4\.5:1\)/);
@@ -814,6 +875,60 @@ describe('runEngineTarget & runUiDetect', () => {
 
       // Filenames starting with ".." inside repo stay repo-relative
       assert.equal(normalizeTargetUri(path.join(root, '..notes.html'), { rootDir: root }), '..notes.html');
+
+      // Missing local HTML target fails fast with explicit error (no silent 404 green)
+      await assert.rejects(
+        () =>
+          runUiDetect({
+            argv: ['does-not-exist.html'],
+            rootDir: root,
+            homeDir: home,
+            ensureBinaryImpl: async () => '/fake/impeccable',
+            runnerImpl: async () => ({ code: 0, stdout: '[]', stderr: '' }),
+          }),
+        /Target not found: does-not-exist\.html/
+      );
+
+      // Double SIGINT triggers onForceExit(130)
+      let forcedCode = null;
+      await assert.rejects(
+        () =>
+          runUiDetect({
+            argv: ['--no-unused-ignores', 'https://a.test'],
+            rootDir: root,
+            homeDir: home,
+            ensureBinaryImpl: async () => '/fake/impeccable',
+            onForceExit: (code) => {
+              forcedCode = code;
+            },
+            runnerImpl: async ({ abortState }) => {
+              process.emit('SIGINT');
+              process.emit('SIGINT');
+              if (abortState.aborted) {
+                const err = new Error('aborted');
+                err.exitCode = abortState.exitCode;
+                throw err;
+              }
+              return { code: 0, stdout: '[]', stderr: '' };
+            },
+          }),
+        (err) => err.exitCode === 130
+      );
+      assert.equal(forcedCode, 130);
+
+      // Real detached process ignoring SIGTERM is terminated via real POSIX SIGKILL escalation
+      if (process.platform !== 'win32') {
+        const realChild = spawn(
+          process.execPath,
+          ['-e', 'process.on("SIGTERM", () => {}); process.stdout.write("READY"); setInterval(() => {}, 1000);'],
+          { detached: true, stdio: ['ignore', 'pipe', 'ignore'] }
+        );
+        await new Promise((resolve) => realChild.stdout.once('data', resolve));
+        const closed = new Promise((resolve) => realChild.once('close', (code, sig) => resolve({ code, sig })));
+        terminateChild(realChild, 60);
+        const exitInfo = await closed;
+        assert.equal(exitInfo.sig, 'SIGKILL');
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
       fs.rmSync(home, { recursive: true, force: true });

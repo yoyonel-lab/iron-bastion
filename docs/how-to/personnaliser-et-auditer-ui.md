@@ -138,14 +138,15 @@ flowchart LR
 
 ### Codes de sortie & politique de waivers
 
-| Code | Signification                                                                                  |
-| :--: | :--------------------------------------------------------------------------------------------- |
-| `0`  | Aucun finding bloquant sous la politique `--fail-on` (`p0`, `all` ou `none`).                  |
-| `1`  | Erreur opérationnelle (checksum SHA-256 invalide, symlink refusé, crash/timeout, CLI bad).     |
-| `2`  | Au moins un finding bloquant détecté (ex. `low-contrast`, `skipped-heading`, `unused-ignore`). |
+|   Code    | Signification                                                                                  |
+| :-------: | :--------------------------------------------------------------------------------------------- |
+|    `0`    | Aucun finding bloquant sous la politique `--fail-on` (`p0`, `all` ou `none`).                  |
+|    `1`    | Erreur opérationnelle (checksum SHA-256 invalide, cible introuvable, symlink refusé, timeout). |
+|    `2`    | Au moins un finding bloquant détecté (ex. `low-contrast`, `skipped-heading`, `unused-ignore`). |
+| `130/143` | Interruption par signal POSIX (`SIGINT` `130` / `SIGTERM` `143`) avec arrêt des sous-process.  |
 
 - **Politique `.impeccable/config.json`** : chaque exception doit être motivée (`reason`) et ciblée (`files`). Le contrôle statique `--report-unused-ignores` impose **`0` waiver obsolète** (`unused-ignore` est classé `P0`).
-- **Confidentialité des rapports** : `normalizeTargetUri` convertit tous les chemins locaux en URI relatives au dépôt (mapping `iron-bastion/docs/<page>.html` → `docs/<page>.md` quand la source existe).
+- **Confidentialité des rapports** : `normalizeTargetUri` convertit les chemins internes en URI relatives au dépôt (mapping `iron-bastion/docs/<page>.html` → `docs/<page>.md` quand la source existe) et anonymise toute fixture hors dépôt en `external/<nom>` (`0` fuite de chemin machine).
 
 ### Tradeoffs assumés
 

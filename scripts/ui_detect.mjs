@@ -263,42 +263,28 @@ function writeFileAtomic(targetPath, content, mode = 0o644) {
   }
 }
 
-function isStampValid(stampPath, expectedSha256, binStat) {
-  if (!stampPath || !fs.existsSync(stampPath)) return false;
-  try {
-    const stampStat = fs.lstatSync(stampPath);
-    if (stampStat.isSymbolicLink() || !stampStat.isFile()) return false;
-    if (binStat.mtimeMs > stampStat.mtimeMs) return false;
-    const text = fs.readFileSync(stampPath, 'utf8').trim();
-    return text === `${expectedSha256} ${binStat.size}`;
-  } catch {
-    return false;
-  }
-}
+const MAX_ENGINE_BYTES = 128 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 30000;
+const MAX_STDOUT_BYTES = 32 * 1024 * 1024;
+const MAX_STDERR_BYTES = 256 * 1024;
+const SARIF_LEVEL_RANK = { note: 0, warning: 1, error: 2 };
 
 /**
- * Fail-closed SHA-256 verification of the engine binary.
- * Rejects symlinks, honors valid `.verified` stamp unless `forceHash` is true.
+ * Fail-closed SHA-256 verification of the engine binary before EVERY execution.
+ * Rejects symlinks and non-regular files, always hashes bytes on disk, and writes
+ * the `.verified` stamp purely as an audit trace (never trusted to bypass hashing).
  * @param {string} binPath
  * @param {string} expectedSha256
  * @param {string|null} stampPath
- * @param {{ forceHash?: boolean, platform?: string }} [options]
+ * @param {{ platform?: string }} [options]
  */
-export function verifyBinarySha256(
-  binPath,
-  expectedSha256,
-  stampPath,
-  { forceHash = false, platform = process.platform } = {}
-) {
+export function verifyBinarySha256(binPath, expectedSha256, stampPath, { platform = process.platform } = {}) {
   const linkStat = fs.lstatSync(binPath);
   if (linkStat.isSymbolicLink()) {
     throw new Error(`Refusing symlinked impeccable engine binary: ${binPath}`);
   }
   if (!linkStat.isFile()) {
     throw new Error(`Expected regular file for impeccable engine binary: ${binPath}`);
-  }
-  if (!forceHash && isStampValid(stampPath, expectedSha256, linkStat)) {
-    return { verified: true, cached: true };
   }
   const actual = computeSha256Hex(fs.readFileSync(binPath));
   if (actual !== expectedSha256) {
@@ -307,6 +293,23 @@ export function verifyBinarySha256(
   if (platform !== 'win32') fs.chmodSync(binPath, 0o755);
   if (stampPath) writeFileAtomic(stampPath, `${expectedSha256} ${linkStat.size}\n`, 0o644);
   return { verified: true, cached: false };
+}
+
+async function downloadEngineBuffer(fetchImpl, url, maxBytes = MAX_ENGINE_BYTES) {
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  if (!res.ok) {
+    throw new Error(`Failed to download impeccable engine v${ENGINE_VERSION} (${res.status}): ${url}`);
+  }
+  const rawLen = res.headers?.get?.('content-length');
+  const declared = rawLen ? Number.parseInt(rawLen, 10) : 0;
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`Downloaded binary exceeds max size (${declared} > ${maxBytes} bytes): ${url}`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.byteLength > maxBytes) {
+    throw new Error(`Downloaded binary exceeds max size (${buf.byteLength} > ${maxBytes} bytes): ${url}`);
+  }
+  return buf;
 }
 
 /**
@@ -320,8 +323,8 @@ export async function ensureEngineBinary({
   fetchImpl = globalThis.fetch,
   env = process.env,
   downloadBase = DEFAULT_DOWNLOAD_BASE,
-  forceHash = false,
   expectedSha256 = null,
+  maxBytes = MAX_ENGINE_BYTES,
 } = {}) {
   const spec = resolveEngineSpec(platform, arch);
   const digest = expectedSha256 || spec.sha256;
@@ -330,14 +333,14 @@ export async function ensureEngineBinary({
     if (!fs.existsSync(customPath)) {
       throw new Error(`IMPECCABLE_BIN does not exist: ${customPath}`);
     }
-    verifyBinarySha256(customPath, digest, null, { forceHash: true, platform });
+    verifyBinarySha256(customPath, digest, null, { platform });
     return customPath;
   }
 
   const binPath = path.join(homeDir, 'bin', ENGINE_VERSION, spec.exe);
   const stampPath = `${binPath}.verified`;
   if (fs.existsSync(binPath)) {
-    verifyBinarySha256(binPath, digest, stampPath, { forceHash, platform });
+    verifyBinarySha256(binPath, digest, stampPath, { platform });
     return binPath;
   }
 
@@ -345,11 +348,7 @@ export async function ensureEngineBinary({
     throw new Error('fetchImpl is required to download missing impeccable engine binary');
   }
   const url = `${downloadBase}/engine-v${ENGINE_VERSION}/${spec.asset}`;
-  const res = await fetchImpl(url);
-  if (!res.ok) {
-    throw new Error(`Failed to download impeccable engine v${ENGINE_VERSION} (${res.status}): ${url}`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
+  const buf = await downloadEngineBuffer(fetchImpl, url, maxBytes);
   const actual = computeSha256Hex(buf);
   if (actual !== digest) {
     throw new Error(`Downloaded binary SHA-256 mismatch for ${spec.asset}: expected ${digest}, got ${actual}`);
@@ -564,8 +563,14 @@ function mapDocsRouteToSource(relAfterDocs, rootDir) {
   return `docs/.vitepress/dist/${htmlRel}`;
 }
 
+function sanitizeExternalPath(localPath) {
+  const base = path.basename(localPath || 'unknown').replace(/[^A-Za-z0-9._-]/g, '_') || 'unknown';
+  return `external/${base}`;
+}
+
 /**
  * Normalize a finding URI to a repo-relative path without leaking machine-local paths.
+ * Paths outside `rootDir` are anonymized as `external/<basename>`.
  * @param {string} rawFile
  * @param {{ baseUrl?: string, rootDir?: string }} [ctx]
  */
@@ -582,14 +587,14 @@ export function normalizeTargetUri(rawFile, { baseUrl = '', rootDir = '' } = {})
     try {
       const localPath = fileURLToPath(input);
       const repoRel = rootDir ? toPosixRelative(localPath, rootDir) : null;
-      return repoRel || localPath;
+      return repoRel || sanitizeExternalPath(localPath);
     } catch {
-      return input;
+      return 'external/unknown';
     }
   }
-  if (rootDir && path.isAbsolute(input)) {
-    const repoRel = toPosixRelative(input, rootDir);
-    if (repoRel) return repoRel;
+  if (path.isAbsolute(input)) {
+    const repoRel = rootDir ? toPosixRelative(input, rootDir) : null;
+    return repoRel || sanitizeExternalPath(input);
   }
   return input.split(path.sep).join('/');
 }
@@ -642,13 +647,20 @@ export function buildSarifReport(findings, meta = {}) {
   const rulesMap = new Map();
   for (const f of findings) {
     const id = String(f.antipattern || 'unknown');
-    if (rulesMap.has(id)) continue;
+    const level = sarifLevel(f);
+    const existing = rulesMap.get(id);
+    if (existing) {
+      if (SARIF_LEVEL_RANK[level] > SARIF_LEVEL_RANK[existing.defaultConfiguration.level]) {
+        existing.defaultConfiguration.level = level;
+      }
+      continue;
+    }
     rulesMap.set(id, {
       id,
       name: String(f.name || id),
       shortDescription: { text: String(f.name || id) },
       fullDescription: { text: String(f.description || f.name || id) },
-      defaultConfiguration: { level: sarifLevel(f) },
+      defaultConfiguration: { level },
     });
   }
 
@@ -788,6 +800,16 @@ function parseDetectorJson(stdout, targetLabel) {
 }
 
 function sendChildSignal(child, signal) {
+  if (process.platform === 'win32' && signal === 'SIGKILL' && Number.isInteger(child?.pid) && child.pid > 0) {
+    try {
+      const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        shell: false,
+        stdio: 'ignore',
+      });
+      killer.unref?.();
+      return;
+    } catch {}
+  }
   if (process.platform !== 'win32' && Number.isInteger(child?.pid) && child.pid > 0) {
     try {
       process.kill(-child.pid, signal);
@@ -799,6 +821,13 @@ function sendChildSignal(child, signal) {
   try {
     child?.kill(signal);
   } catch {}
+}
+
+function appendCapped(current, chunk, maxBytes) {
+  if (current.length >= maxBytes) return { text: current, exceeded: true };
+  const next = current + String(chunk);
+  if (next.length > maxBytes) return { text: next.slice(0, maxBytes), exceeded: true };
+  return { text: next, exceeded: false };
 }
 
 const terminatingChildren = new WeakSet();
@@ -877,10 +906,15 @@ export function runEngineTarget({
     };
 
     child.stdout?.on('data', (chunk) => {
-      stdout += String(chunk);
+      const capped = appendCapped(stdout, chunk, MAX_STDOUT_BYTES);
+      stdout = capped.text;
+      if (capped.exceeded) {
+        terminateChild(child);
+        finish(reject, new Error(`impeccable stdout exceeded ${MAX_STDOUT_BYTES} bytes`));
+      }
     });
     child.stderr?.on('data', (chunk) => {
-      stderr += String(chunk);
+      stderr = appendCapped(stderr, chunk, MAX_STDERR_BYTES).text;
     });
     child.on('error', (err) => finish(reject, err));
     child.on('close', (code) => {
@@ -933,6 +967,9 @@ function classifyTargets(rawTargets, rootDir, mode) {
       continue;
     }
     const abs = path.resolve(rootDir, raw);
+    if (!fs.existsSync(abs)) {
+      throw new Error(`Target not found: ${raw}`);
+    }
     const repoRel = toPosixRelative(abs, rootDir);
     if (mode === 'static' || !raw.endsWith('.html')) {
       staticPaths.push(raw);
@@ -940,20 +977,26 @@ function classifyTargets(rawTargets, rootDir, mode) {
     }
     if (repoRel) {
       liveRoutes.push(repoRel);
-      if (fs.existsSync(abs)) staticPaths.push(repoRel);
+      staticPaths.push(repoRel);
     } else {
       externalUrls.push(pathToFileURL(abs).href);
-      if (fs.existsSync(abs)) staticPaths.push(abs);
+      staticPaths.push(abs);
     }
   }
   return { liveRoutes, externalUrls, staticPaths };
 }
 
-function registerSignalCleanup(activeChildren, abortState) {
+function registerSignalCleanup(activeChildren, abortState, onForceExit = null) {
   const onSignal = (signal) => {
+    const code = signal === 'SIGINT' ? 130 : 143;
+    if (abortState.aborted) {
+      for (const child of [...activeChildren]) sendChildSignal(child, 'SIGKILL');
+      onForceExit?.(code);
+      return;
+    }
     abortState.aborted = true;
     abortState.signal = signal;
-    abortState.exitCode = signal === 'SIGINT' ? 130 : 143;
+    abortState.exitCode = code;
     terminateAllChildren(activeChildren);
   };
   const onSigint = () => onSignal('SIGINT');
@@ -969,12 +1012,10 @@ function registerSignalCleanup(activeChildren, abortState) {
 function writeConfiguredOutputs(opts, report) {
   if (opts.sarifOut) {
     const sarif = buildSarifReport(report.findings, { engineVersion: report.engineVersion });
-    fs.mkdirSync(path.dirname(path.resolve(opts.sarifOut)), { recursive: true });
-    fs.writeFileSync(opts.sarifOut, `${JSON.stringify(sarif, null, 2)}\n`, 'utf8');
+    writeFileAtomic(path.resolve(opts.sarifOut), `${JSON.stringify(sarif, null, 2)}\n`, 0o644);
   }
   if (opts.jsonOut) {
-    fs.mkdirSync(path.dirname(path.resolve(opts.jsonOut)), { recursive: true });
-    fs.writeFileSync(opts.jsonOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    writeFileAtomic(path.resolve(opts.jsonOut), `${JSON.stringify(report, null, 2)}\n`, 0o644);
   }
   if (opts.summaryFile) {
     fs.mkdirSync(path.dirname(path.resolve(opts.summaryFile)), { recursive: true });
@@ -1029,6 +1070,7 @@ export async function runUiDetect({
   runnerImpl = runEngineTarget,
   ensureBinaryImpl = ensureEngineBinary,
   serverFactory = createStaticServer,
+  onForceExit = null,
 } = {}) {
   const opts = options || parseCliArgs(argv, env);
   const binPath = await ensureBinaryImpl({ homeDir, env, fetchImpl });
@@ -1037,7 +1079,7 @@ export async function runUiDetect({
   const plan = buildPlan(opts, rootDir);
   const activeChildren = new Set();
   const abortState = { aborted: false, signal: null, exitCode: null };
-  const detachSignals = registerSignalCleanup(activeChildren, abortState);
+  const detachSignals = registerSignalCleanup(activeChildren, abortState, onForceExit);
   let server = null;
 
   try {
@@ -1141,7 +1183,11 @@ async function main() {
     printHelp();
     return 0;
   }
-  const report = await runUiDetect({ options: opts, rootDir: process.cwd() });
+  const report = await runUiDetect({
+    options: opts,
+    rootDir: process.cwd(),
+    onForceExit: (code) => process.exit(code),
+  });
   const output = renderFormattedOutput(opts.format, report);
   if (output) console.log(output);
   return report.exitCode;
