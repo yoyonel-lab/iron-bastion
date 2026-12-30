@@ -218,7 +218,9 @@ describe('engine spec & SHA-256 verification', () => {
         /Failed to download/
       );
 
-      // Oversized declared Content-Length fails fast before buffering
+      // Oversized declared Content-Length fails fast and cancels stream before reading chunks
+      let declaredCancelled = false;
+      let declaredPulls = 0;
       await assert.rejects(
         () =>
           ensureEngineBinary({
@@ -230,13 +232,94 @@ describe('engine spec & SHA-256 verification', () => {
             fetchImpl: async () => ({
               ok: true,
               headers: new Headers({ 'content-length': '999999' }),
-              arrayBuffer: async () => fakeBytes,
+              body: new ReadableStream(
+                {
+                  pull(controller) {
+                    declaredPulls += 1;
+                    controller.enqueue(new Uint8Array(4));
+                  },
+                  cancel() {
+                    declaredCancelled = true;
+                  },
+                },
+                { highWaterMark: 0 }
+              ),
             }),
           }),
         /exceeds max size/
       );
+      assert.equal(declaredCancelled, true);
+      assert.equal(declaredPulls, 0);
 
-      // Oversized actual body without Content-Length rejected
+      // Missing Content-Length (chunked stream > maxBytes): cancels immediately without full buffering
+      let chunkedCancelled = false;
+      let chunkedPulls = 0;
+      await assert.rejects(
+        () =>
+          ensureEngineBinary({
+            homeDir: home,
+            platform: 'linux',
+            arch: 'x64',
+            env: {},
+            maxBytes: 10,
+            fetchImpl: async () => ({
+              ok: true,
+              headers: new Headers(),
+              body: new ReadableStream(
+                {
+                  pull(controller) {
+                    chunkedPulls += 1;
+                    if (chunkedPulls > 10) controller.close();
+                    else controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+                  },
+                  cancel() {
+                    chunkedCancelled = true;
+                  },
+                },
+                { highWaterMark: 0 }
+              ),
+            }),
+          }),
+        /exceeds max size/
+      );
+      assert.equal(chunkedCancelled, true);
+      assert.equal(chunkedPulls, 3);
+
+      // Dishonest Content-Length smaller than actual stream (> maxBytes): cancels immediately
+      let liedCancelled = false;
+      let liedPulls = 0;
+      await assert.rejects(
+        () =>
+          ensureEngineBinary({
+            homeDir: home,
+            platform: 'linux',
+            arch: 'x64',
+            env: {},
+            maxBytes: 10,
+            fetchImpl: async () => ({
+              ok: true,
+              headers: new Headers({ 'content-length': '4' }),
+              body: new ReadableStream(
+                {
+                  pull(controller) {
+                    liedPulls += 1;
+                    if (liedPulls > 10) controller.close();
+                    else controller.enqueue(new Uint8Array([9, 8, 7, 6]));
+                  },
+                  cancel() {
+                    liedCancelled = true;
+                  },
+                },
+                { highWaterMark: 0 }
+              ),
+            }),
+          }),
+        /exceeds max size/
+      );
+      assert.equal(liedCancelled, true);
+      assert.equal(liedPulls, 3);
+
+      // Oversized fallback arrayBuffer body (no ReadableStream body) rejected
       await assert.rejects(
         () =>
           ensureEngineBinary({
@@ -279,17 +362,28 @@ describe('engine spec & SHA-256 verification', () => {
         /SHA-256 mismatch/
       );
 
-      // Happy path with injected expectedSha256 (ENGINE_ASSETS stays frozen)
+      // Happy path with multi-chunk ReadableStream and injected expectedSha256 (ENGINE_ASSETS stays frozen)
       assert.equal(Object.isFrozen(ENGINE_ASSETS), true);
       assert.equal(Object.isFrozen(ENGINE_ASSETS['linux-x64']), true);
       const fakeSha = computeSha256Hex(fakeBytes);
+      const half = Math.floor(fakeBytes.byteLength / 2);
       const downloaded = await ensureEngineBinary({
         homeDir: home,
         platform: 'linux',
         arch: 'x64',
         env: {},
         expectedSha256: fakeSha,
-        fetchImpl: async () => ({ ok: true, arrayBuffer: async () => fakeBytes }),
+        fetchImpl: async () => ({
+          ok: true,
+          headers: new Headers({ 'content-length': String(fakeBytes.byteLength) }),
+          body: new ReadableStream({
+            start(controller) {
+              controller.enqueue(fakeBytes.subarray(0, half));
+              controller.enqueue(fakeBytes.subarray(half));
+              controller.close();
+            },
+          }),
+        }),
       });
       assert.equal(downloaded, binPath);
       assert.equal(fs.existsSync(binPath), true);

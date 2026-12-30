@@ -295,15 +295,42 @@ export function verifyBinarySha256(binPath, expectedSha256, stampPath, { platfor
   return { verified: true, cached: false };
 }
 
+async function readCappedStream(body, maxBytes, url) {
+  const reader = body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel(`exceeded ${maxBytes} bytes`).catch(() => {});
+        throw new Error(`Downloaded binary exceeds max size (${total} > ${maxBytes} bytes): ${url}`);
+      }
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    reader.releaseLock?.();
+  }
+}
+
 async function downloadEngineBuffer(fetchImpl, url, maxBytes = MAX_ENGINE_BYTES) {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
   if (!res.ok) {
+    await res.body?.cancel?.().catch(() => {});
     throw new Error(`Failed to download impeccable engine v${ENGINE_VERSION} (${res.status}): ${url}`);
   }
   const rawLen = res.headers?.get?.('content-length');
   const declared = rawLen ? Number.parseInt(rawLen, 10) : 0;
   if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel?.().catch(() => {});
     throw new Error(`Downloaded binary exceeds max size (${declared} > ${maxBytes} bytes): ${url}`);
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    return readCappedStream(res.body, maxBytes, url);
   }
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.byteLength > maxBytes) {
