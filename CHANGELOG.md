@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.55.0] - 2026-12-30
+
+### Features
+
+- **replay**: Lot 3 (#302) — Mode Cinéma [H], Auto-Hide 3s, Marqueurs Hybrides & Boucle A↔B, Outils F5/F2 (#319) (`7b43698`)
 ## [0.54.1] - 2026-12-30
 
 ### Bug Fixes
