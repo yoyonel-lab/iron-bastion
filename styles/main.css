@@ -1911,6 +1911,44 @@ body.touch-mode .replay-settings-popover {
   align-items: center;
   gap: 4px;
 }
+.replay-popover-row .replay-my-replays-btn {
+  flex: 1 1 auto;
+  width: auto;
+  text-align: center;
+}
+.replay-takeover-row {
+  flex-wrap: nowrap;
+}
+.replay-popover-row .replay-takeover-btn {
+  flex: 1 1 auto;
+  width: auto;
+  color: #ffe3a8;
+  border-color: rgba(255, 176, 32, 0.48);
+  text-align: center;
+}
+.replay-popover-row .replay-takeover-btn.is-confirming {
+  color: #fff6dc;
+  background: rgba(180, 95, 10, 0.56);
+  border-color: #ffb020;
+  box-shadow: 0 0 10px rgba(255, 176, 32, 0.32);
+}
+.replay-popover-row .replay-takeover-cancel {
+  flex: 0 0 auto;
+  width: auto;
+}
+.replay-takeover-hint {
+  font: 700 9px/1.2 var(--fm, monospace);
+  letter-spacing: 0.04em;
+  color: #ffc864;
+  text-align: center;
+}
+#takeover-hud-badge {
+  box-shadow: 0 0 10px rgba(255, 176, 32, 0.28);
+  letter-spacing: 0.05em;
+}
+#end-report-card.is-takeover {
+  border-color: rgba(255, 176, 32, 0.62);
+}
 .replay-quality-pills {
   display: flex;
   flex-wrap: wrap;
@@ -4292,41 +4330,52 @@ body.gamepad-nav .my-rep-del-btn:focus {
     min-height: 32px;
   }
 }
-@media (pointer: coarse) and (max-height: 420px) {
+@media (pointer: coarse) and (max-height: 440px), (max-height: 400px) {
   #replay-playback-bar .replay-deck-btn {
-    min-width: 36px !important;
-    min-height: 32px !important;
-    padding: 4px 6px !important;
+    min-width: 34px !important;
+    min-height: 30px !important;
+    padding: 3px 5px !important;
   }
   #replay-playback-bar #replay-scrubber {
-    min-height: 20px;
+    min-height: 18px;
   }
   #replay-playback-bar #replay-audio-badge {
     font-size: 9.5px !important;
   }
+}
+@media (max-height: 440px) {
   .replay-settings-popover {
-    bottom: calc(100% + 5px);
+    bottom: calc(100% + 4px);
     width: min(336px, 92vw);
-    max-height: calc(100vh - 104px);
-    padding: 5px 7px;
+    max-height: calc(100vh - 96px);
+    padding: 4px 6px;
+    background: rgba(6, 13, 24, 0.88);
   }
   .replay-settings-popover .replay-settings-pane {
-    gap: 4px;
+    gap: 2px;
   }
   .replay-settings-popover .replay-menu-row {
-    min-height: 27px;
-    padding: 3px 7px;
-    font-size: 10.5px;
+    min-height: 22px;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+  .replay-settings-popover .replay-section-hdr {
+    font-size: 9px;
   }
   .replay-settings-popover .replay-popover-section,
   .replay-settings-popover .replay-popover-actions {
-    gap: 3px;
-    padding-top: 4px;
+    gap: 2px;
+    margin-top: 0;
+    padding-top: 3px;
   }
   .replay-settings-popover .replay-pill {
-    min-height: 25px;
-    padding: 3px 5px;
-    font-size: 10px;
+    min-height: 21px;
+    padding: 2px 5px;
+    font-size: 9.5px;
+  }
+  .replay-settings-popover .replay-takeover-hint {
+    font-size: 8.5px;
+    line-height: 1.1;
   }
 }
 @media (orientation: portrait) {

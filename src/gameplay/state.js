@@ -32,7 +32,7 @@ const S_0 =
     ' '
   );
 const S_F =
-  'sessionFrozen fixedVisualStep attractMode started ended dying shipDestroyed canRetrySector simPaused userPaused debugClockPaused debugThirdCamActive debugBossIngressOff mouseAim autoFire fireHeld rmbHeld wasBoosting wasBraking weaponsHold bossApproachActive photoUiHidden'.split(
+  'sessionFrozen fixedVisualStep attractMode takeoverMode started ended dying shipDestroyed canRetrySector simPaused userPaused debugClockPaused debugThirdCamActive debugBossIngressOff mouseAim autoFire fireHeld rmbHeld wasBoosting wasBraking weaponsHold bossApproachActive photoUiHidden'.split(
     ' '
   );
 const S_N = 'session rng vfxRng debrisBudgetMode lockedTarget v2Rail'.split(' ');

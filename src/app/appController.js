@@ -60,6 +60,7 @@ export function createAppController(cfg) {
     sim?.outbox?.clear?.();
     if (sessionFsm) sessionFsm.dispatch(SESSION_EVENT.ABORT_TO_TITLE);
     else syncLegacySessionFlags(state, { userPaused: false, attractMode: false });
+    state.takeoverMode = false;
     state.debugClockPaused = false;
     state.debugSpeedMul = 1;
     clearTransientInputs(keys, state);

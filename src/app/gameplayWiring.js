@@ -150,6 +150,7 @@ export function wrapSimLifecycle(b) {
     if (lvl === 3) void gfx.preloadS3BiomeFeatures?.();
     gfx.syncBakedAoSector?.(resolveAoSector(lvl), false);
     resetLive();
+    state.takeoverMode = false;
     b.disposeReplayBar();
     if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
     const st = gfx.staticShadows?.getStats?.();
@@ -167,6 +168,7 @@ export function wrapSimLifecycle(b) {
   if (typeof rawRetry === 'function') {
     sim.retrySector = (opts = null) => {
       if (opts?.fromReplay) return rawRetry();
+      const isTakeover = Boolean(state.takeoverMode);
       const wasRep = Boolean(
         refs.replayBar ||
         refs.replay.isActive() ||
@@ -182,13 +184,15 @@ export function wrapSimLifecycle(b) {
       sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
       const isTouch = Boolean(refs.touch.isEnabled?.());
       refs.telemetry?.noteRunStart?.({ retry: !wasRep, isTouch });
-      if (wasRep)
+      if (isTakeover) state.takeoverMode = true;
+      else if (wasRep)
         refs.replayRecorder?.beginHumanRun?.(
           { startLevel: state.checkpoint?.level || state.level || 1 },
           { inputDevice: devOf(isTouch) }
         );
       const res = rawRetry();
-      if (!wasRep) {
+      if (isTakeover) state.takeoverMode = true;
+      else if (!wasRep) {
         refs.replayRecorder?.noteRetrySector?.();
         b.checkpointActiveRun?.(b, { keepalive: false });
       }
@@ -236,7 +240,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
       onRingCollect: (x, y, z, u, r) => gfx.triggerRingCollect?.(x, y, z, u, r),
       onScorePop: (d, x, y, z) => refs.hud?.enqueueScorePop?.(d, x, y, z),
       onMissionEnd: (info) => {
-        if (refs.replayRecorder?.isRecording?.()) {
+        if (!state.takeoverMode && refs.replayRecorder?.isRecording?.()) {
           refs.replayRecorder.pauseRecordingAtMissionEnd?.();
           const snap = refs.replayRecorder.snapshotRecordingCopy();
           refs.replayRecorder
@@ -245,7 +249,7 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
             .catch(() => {});
           replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
         }
-        if (!isReplaySessionActive()) uiShell.startScreen?.recordMissionEnd?.(info);
+        if (!state.takeoverMode && !isReplaySessionActive()) uiShell.startScreen?.recordMissionEnd?.(info);
         uiShell.syncReplayButtons?.();
       },
       onMissionStart: () => {
@@ -282,6 +286,8 @@ export function wireGameplayAndInputs(b, { uiShell, endScreen, sectorBanner, pho
     audio,
     uiShell,
     photo,
+    keys,
+    clearInputs,
     clearVeil: () => clearVeil(sectorBanner),
     mountReplayBar: b.mountReplayBar,
     disposeReplayBar: b.disposeReplayBar,

@@ -600,23 +600,66 @@ export function createRightUtilityGroup(
   return { group, speedPillBtn, photoBtn, cinemaBtn, audioBtn, settingsBtn };
 }
 
+function mkPopoverBtn(doc, id, classes, label, title, onClick) {
+  const btn = mk(doc, 'button', id, '', label);
+  btn.type = 'button';
+  btn.classList?.add?.(...classes);
+  if (title) {
+    btn.title = title;
+    btn.setAttribute?.('aria-label', title);
+  }
+  btn.addEventListener('click', () => {
+    btn.blur?.();
+    onClick();
+  });
+  return btn;
+}
+
 /**
- * Builds secondary `.ibr2` export/import controls mounted inside the settings popover.
+ * Builds secondary replay actions (`My Replays…`, `.ibr2` export/import, Practice takeover) inside the settings popover.
  * @param {Document} doc DOM document.
  * @param {object} opts Secondary control callbacks.
  * @param {any} opts.controller Replay playback controller.
  * @param {() => void} opts.unlockAudio Unlocks suspended WebAudio context.
  * @param {(msg: string, ms?: number) => void} opts.showNotice Status banner notifier.
  * @param {() => void} opts.onSync Deck sync callback.
- * @returns {{ container: HTMLDivElement|null, fileRow: HTMLDivElement|null, exportBtn: HTMLButtonElement|null, importBtn: HTMLButtonElement|null, getRows: () => HTMLElement[][] }}
+ * @param {(() => void)|null} [opts.onOpenMyReplays=null] Inline replay switch modal callback.
+ * @param {(() => any)|null} [opts.onTakeover=null] Practice takeover callback.
+ * @returns {object} Secondary popover controls handle.
  */
-export function createSecondaryControlsGroup(doc, { controller, unlockAudio, showNotice, onSync }) {
-  if (!controller) return { container: null, fileRow: null, exportBtn: null, importBtn: null, getRows: emptyRows };
+export function createSecondaryControlsGroup(
+  doc,
+  { controller, unlockAudio, showNotice, onSync, onOpenMyReplays = null, onTakeover = null }
+) {
+  if (!controller)
+    return {
+      container: null,
+      fileRow: null,
+      myReplaysBtn: null,
+      exportBtn: null,
+      importBtn: null,
+      takeoverBtn: null,
+      takeoverCancelBtn: null,
+      takeoverHintEl: null,
+      syncTakeover: noop,
+      resetTakeoverConfirm: noop,
+      getRows: emptyRows,
+    };
   const container = mk(doc, 'div', '', '');
   container.classList?.add?.('replay-popover-actions');
 
   const fileRow = mk(doc, 'div', '', '');
   fileRow.classList?.add?.('replay-popover-row');
+  const myReplaysBtn = onOpenMyReplays
+    ? mkPopoverBtn(
+        doc,
+        'replay-btn-my-replays',
+        ['replay-pill', 'replay-my-replays-btn'],
+        'My Replays…',
+        'Switch replay (My Replays)',
+        () => onOpenMyReplays()
+      )
+    : null;
   const exportBtn = makeDeckBtn(
     doc,
     { id: 'replay-btn-export', icon: 'save', title: 'Save replay (.ibr2)' },
@@ -646,11 +689,88 @@ export function createSecondaryControlsGroup(doc, { controller, unlockAudio, sho
   const importBtn = makeDeckBtn(doc, { id: 'replay-btn-import', icon: 'open', title: 'Open replay (.ibr2)' }, () =>
     /** @type {HTMLInputElement} */ (importInput).click?.()
   );
-  for (const c of [exportBtn, importBtn, importInput]) fileRow.appendChild(c);
+  for (const c of [myReplaysBtn, exportBtn, importBtn, importInput]) if (c) fileRow.appendChild(c);
   container.appendChild(fileRow);
 
-  const getRows = () => [[exportBtn, importBtn].filter(Boolean)];
-  return { container, fileRow, exportBtn, importBtn, getRows };
+  let takeoverConfirming = false;
+  /** @type {HTMLButtonElement|null} */
+  let takeoverBtn = null;
+  /** @type {HTMLButtonElement|null} */
+  let takeoverCancelBtn = null;
+  /** @type {HTMLDivElement|null} */
+  let takeoverHintEl = null;
+  const resetTakeoverConfirm = () => {
+    if (!takeoverBtn) return;
+    takeoverConfirming = false;
+    takeoverBtn.textContent = 'Play from here (Practice)';
+    takeoverBtn.classList?.remove?.('is-confirming');
+    takeoverCancelBtn?.classList?.add?.('is-hidden');
+    takeoverHintEl?.classList?.add?.('is-hidden');
+  };
+  const syncTakeover = (avail) => {
+    if (!takeoverBtn) return;
+    const on = Boolean(avail);
+    takeoverBtn.disabled = !on;
+    takeoverBtn.setAttribute?.('aria-disabled', String(!on));
+    if (!on && takeoverConfirming) resetTakeoverConfirm();
+  };
+  if (onTakeover) {
+    const takeoverRow = mk(doc, 'div', '', '');
+    takeoverRow.classList?.add?.('replay-popover-row', 'replay-takeover-row');
+    takeoverBtn = mkPopoverBtn(
+      doc,
+      'replay-btn-takeover',
+      ['replay-pill', 'replay-takeover-btn'],
+      'Play from here (Practice)',
+      'Take live control from this timestamp (Unranked Practice)',
+      () => {
+        if (takeoverBtn?.disabled) return;
+        if (!takeoverConfirming) {
+          takeoverConfirming = true;
+          takeoverBtn.textContent = 'CONFIRM PRACTICE?';
+          takeoverBtn.classList?.add?.('is-confirming');
+          takeoverCancelBtn?.classList?.remove?.('is-hidden');
+          takeoverHintEl?.classList?.remove?.('is-hidden');
+          return;
+        }
+        resetTakeoverConfirm();
+        onTakeover();
+      }
+    );
+    takeoverCancelBtn = mkPopoverBtn(
+      doc,
+      'replay-btn-takeover-cancel',
+      ['replay-pill', 'replay-takeover-cancel', 'is-hidden'],
+      'Cancel',
+      'Cancel Practice takeover',
+      resetTakeoverConfirm
+    );
+    takeoverHintEl = mk(doc, 'div', 'replay-takeover-hint', '', 'UNRANKED · NO CLOUD · NO PROGRESS');
+    takeoverHintEl.classList?.add?.('replay-takeover-hint', 'is-hidden');
+    takeoverBtn.setAttribute?.('aria-describedby', 'replay-takeover-hint');
+    for (const c of [takeoverBtn, takeoverCancelBtn]) takeoverRow.appendChild(c);
+    container.appendChild(takeoverRow);
+    container.appendChild(takeoverHintEl);
+  }
+
+  const getRows = () =>
+    [
+      [myReplaysBtn, exportBtn, importBtn].filter(Boolean),
+      [takeoverBtn, takeoverCancelBtn].filter(Boolean),
+    ].filter((r) => r.length > 0);
+  return {
+    container,
+    fileRow,
+    myReplaysBtn,
+    exportBtn,
+    importBtn,
+    takeoverBtn,
+    takeoverCancelBtn,
+    takeoverHintEl,
+    syncTakeover,
+    resetTakeoverConfirm,
+    getRows,
+  };
 }
 
 /**

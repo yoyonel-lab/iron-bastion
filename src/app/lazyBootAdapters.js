@@ -184,6 +184,7 @@ export function createLazyReplaySessionActions(
     saveReplayIbr2: fwd('saveReplayIbr2'),
     importReplayBytes: fwd('importReplayBytes'),
     playCloudReplay: fwd('playCloudReplay'),
+    cancelPendingCloudSwitch: () => get()?.cancelPendingCloudSwitch?.(),
     downloadCloudReplay: fwd('downloadCloudReplay'),
     downloadCloudRow: (row, pendingBytes) =>
       ensure().then((a) =>

@@ -287,7 +287,10 @@ export function createUiShell({
       boundStartScreen?.syncReplayButtons?.();
       endScreen?.syncReplayButtons?.(forceHasReplay);
     },
-    showReplayNotice: (text) => boundStartScreen?.showReplayNotice?.(text),
+    showReplayNotice: (text) =>
+      boundReplayBar && !boundReplayBar.isDisposed?.()
+        ? boundReplayBar.showNotice?.(text, undefined, { wake: true })
+        : boundStartScreen?.showReplayNotice?.(text),
     openImportPicker: () => doc?.getElementById?.('input-import-replay')?.click?.(),
     downloadReplayFile: (bytes, filename) => triggerBinaryDownload(doc, bytes, filename),
     setSt4dOpen: (on) => doc?.body?.classList?.toggle('st4d-open', Boolean(on)),

@@ -377,4 +377,6 @@ Pour inspecter un mini-checkpoint extrait de `meta.sectorCheckpoints["2"]` :
 printf '%s' "<BASE64_256_CHARS>" | base64 -d > checkpoint_s2.bin
 ```
 
+> **Contrat d'isolation Takeover Practice / Sandbox (Lot 4 `#303`)** : la reprise en vol live depuis un replay (`Play from here (Practice)`, `state.takeoverMode = true`) détache le pilote replay et le PRNG déterministe (`clearDeterministicRng`) sans jamais démarrer `replayRecorder.beginHumanRun()`, sans écrire dans `iron_bastion_last_replay_ibr2`, sans rien pousser vers Replay Cloud et sans muter `iron_bastion_progress_v1` (y compris en cas de `RETRY SECTOR`). `SIM_COMPAT_VERSION = 1` et la parité `0 ULP` des sorties classées restent strictement inchangés.
+>
 > **Couverture transversale Diátaxis** : pour l'architecture d'exécution, les personas et l'isolation multi-joueurs, voir [Replays 100 % Humains & Cloud](../explanation/replays-100-humains.md) et [ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md).

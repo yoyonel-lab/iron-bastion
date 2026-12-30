@@ -182,7 +182,8 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
     sessionFsm,
     sound: audio,
     onPauseEnter: () => {
-      if (refs.replayRecorder?.isRecording?.()) refs.replayRecorder.saveLastReplay().catch(() => {});
+      if (!state.takeoverMode && refs.replayRecorder?.isRecording?.())
+        refs.replayRecorder.saveLastReplay().catch(() => {});
       clearInputs(keys, state);
       refs.loop?.requestPausedRender?.();
     },
@@ -207,7 +208,7 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
       refs.loop.flushResumeClock();
     },
     onAbortMission: () => {
-      if (refs.replayRecorder?.isRecording?.()) {
+      if (!state.takeoverMode && refs.replayRecorder?.isRecording?.()) {
         const snap = refs.replayRecorder.snapshotRecordingCopy?.();
         refs.replayRecorder.saveLastReplay({ syncOnly: true });
         if (snap?.totalTicks > 0) {
@@ -232,7 +233,7 @@ export function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview, d
   });
   const persistOnBg = (keepalive = false) => {
     replayCloud.flushPendingSync({ keepalive });
-    if (!refs.replayRecorder?.isRecording?.()) return;
+    if (state.takeoverMode || !refs.replayRecorder?.isRecording?.()) return;
     refs.replayRecorder.saveLastReplay({ syncOnly: true });
     b.checkpointActiveRun?.(b, { keepalive });
   };

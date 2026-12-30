@@ -1,5 +1,6 @@
 // @ts-check
-import { GAME_EVENT, GAME_STATE } from '../core/gameFsm.js';
+import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { clearDeterministicRng } from '../core/rng.js';
 import { parseCloudReplayParam, resolveReplayLevelId } from '../core/replayFormat.js';
 import {
   MIN_LOOP_SPAN_TICKS,
@@ -64,6 +65,10 @@ export function createReplayBarAdapter({
   photo = null,
   sim = null,
   audio = null,
+  keys = null,
+  clearInputs = null,
+  disposeReplayBar = null,
+  uiShell = null,
   getLoopRef = () => null,
   clearVeil = null,
   onStepSync = null,
@@ -363,6 +368,59 @@ export function createReplayBarAdapter({
       }
     }
   }
+  const canTakeover = () => {
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    const sess = state.session?.current;
+    if (
+      tl.seeking ||
+      tl.ended ||
+      (sess && sess !== SESSION_STATE.REPLAY_PLAY && sess !== SESSION_STATE.REPLAY_PAUSED) ||
+      state.dying ||
+      state.shipDestroyed
+    )
+      return false;
+    if (!state.fsm?.current) return true;
+    const caps = getStateCaps(state.fsm.current);
+    return Boolean(caps.started && !caps.ended);
+  };
+  const resetTakeoverInputs = () => {
+    if (clearInputs) return void clearInputs(keys, state);
+    keys?.clear?.();
+    state.fireHeld = state.rmbHeld = false;
+    state.padX = state.padY = state.padBoost = state.padBrake = 0;
+    if (state.tickInput) state.tickInput.active = false;
+  };
+  const takeover = () => {
+    if (!canTakeover()) return { ok: false, reason: 'unavailable' };
+    const tl = readTimeline(kind, replay, replayRecorder, state);
+    const [tick, level] = [tl.tick || 0, state.level || 1];
+    if (photo?.isActive?.()) photo.exitPhotoMode({ restoreCamera: true, flushResume: false, syncSession: false });
+    if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
+    const recMode = replayRecorder?.getStatus?.()?.mode;
+    if (
+      replayRecorder?.isRecording?.() ||
+      replayRecorder?.isReplaying?.() ||
+      recMode === 'replay_done' ||
+      recMode === 'record_ended'
+    ) {
+      replayRecorder.stop();
+      replayRecorder.clearRecordedStore?.();
+    }
+    clearDeterministicRng(state);
+    resetTakeoverInputs();
+    state.debugClockPaused = false;
+    state.debugSpeedMul = 1;
+    audio?.setSilentSeek?.(false);
+    audio?.setPauseDuck?.(false);
+    audio?.setSimSpeed?.(1);
+    state.takeoverMode = true;
+    disposeReplayBar?.();
+    sessionFsm?.dispatch?.(SESSION_EVENT.LAUNCH_MISSION);
+    uiShell?.sectorBanner?.showMissionHud?.();
+    audio?.resyncBgm?.(state.simTime);
+    getLoopRef?.()?.flushResumeClock?.();
+    return { ok: true, tick, level, takeoverMode: true };
+  };
   return {
     getKind: () => kind,
     getTimelineState: getTimelineWithExtras,
@@ -375,6 +433,8 @@ export function createReplayBarAdapter({
       scrubbing = Boolean(v);
     },
     checkLoopPlayback,
+    canTakeover,
+    takeover,
     setPaused,
     restart,
     seekToTick,
@@ -418,9 +478,13 @@ export function createReplayBarAdapter({
  */
 export function createReplaySessionActions(cfg) {
   const { state, sessionFsm = null, sim = null, audio, uiShell, photo = null, getReplay, getReplayRecorder } = cfg;
+  const { keys = null, clearInputs = null } = cfg;
   const { getReplayCloud = () => null, getAppController, getLoopRef, mountReplayBar, disposeReplayBar } = cfg;
   const clearVeil = cfg.clearVeil || null;
   const ensureLevelRegistered = cfg.ensureLevelRegistered || null;
+
+  let cloudSwitchSeq = 0;
+  const cancelPendingCloudSwitch = () => ++cloudSwitchSeq;
 
   async function ensureV2LevelIfNeeded(levelId) {
     if (levelId === V2_RAIL_DEMO_LEVEL_ID && ensureLevelRegistered) await ensureLevelRegistered(levelId);
@@ -429,6 +493,7 @@ export function createReplaySessionActions(cfg) {
   async function prepAudioAndUi(stopOld = false) {
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
     uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
+    state.takeoverMode = false;
     state.debugClockPaused = false;
     state.debugSpeedMul = 1;
     audio?.setSilentSeek?.(false);
@@ -449,9 +514,14 @@ export function createReplaySessionActions(cfg) {
       photo,
       sim,
       audio,
+      keys,
+      clearInputs,
+      disposeReplayBar,
+      uiShell,
       getLoopRef,
       clearVeil,
       onStepSync: (st) => uiShell?.photoOverlay?.setReplayStepState?.(st),
+      onLoopSeekFailed: () => uiShell?.showReplayNotice?.('LOOP SEEK FAILED'),
       ensureLevelRegistered,
     });
     await mountReplayBar(() => ctrl.restart(), ctrl);
@@ -460,6 +530,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   async function watchLastReplay() {
+    cancelPendingCloudSwitch();
     const rec = getReplayRecorder();
     if (!rec) return { ok: false };
     try {
@@ -488,6 +559,7 @@ export function createReplaySessionActions(cfg) {
   }
 
   async function importReplayBytes(payload) {
+    cancelPendingCloudSwitch();
     const [bytes, rec] = [payload?.bytes || payload, getReplayRecorder()];
     if (!bytes || !rec) return { ok: false };
     try {
@@ -504,10 +576,30 @@ export function createReplaySessionActions(cfg) {
   }
 
   function cleanupOnTitleReturn() {
+    cancelPendingCloudSwitch();
     const [replay, rec] = [getReplay(), getReplayRecorder()];
     if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
     if (rec?.isReplaying?.() || rec?.getStatus?.().mode === 'replay_done') rec.stop();
     disposeReplayBar();
+  }
+
+  const failCloudSwitch = (msg, res = { ok: false }) => {
+    if (uiShell?.isReplaysModalOpen?.()) uiShell.closeReplaysModal?.({ restoreFocus: false, reason: 'cancel' });
+    uiShell?.showReplayNotice?.(msg);
+    return res;
+  };
+
+  async function resolveCloudPayload(id, scope, bytesOverride, rec, cloud) {
+    let bytes = bytesOverride;
+    let simVersion = null;
+    if (!bytes && cloud?.downloadReplay) {
+      const dl = await cloud.downloadReplay(id, { scope });
+      if (!dl?.ok || !dl.bytes) return { ok: false, res: dl || { ok: false } };
+      bytes = dl.bytes;
+      simVersion = dl.simVersion ?? null;
+    }
+    const decoded = bytes && rec.decodeReplayBytes ? await rec.decodeReplayBytes(bytes) : null;
+    return { ok: true, bytes, decoded, simVersion };
   }
 
   async function playCloudReplay(payload) {
@@ -516,24 +608,33 @@ export function createReplaySessionActions(cfg) {
     const bytesOverride = typeof payload === 'object' ? payload?.pendingBytes || null : null;
     const [replay, rec] = [getReplay(), getReplayRecorder()];
     if (!replay || !rec) return { ok: false, error: 'unavailable' };
+    const seq = ++cloudSwitchSeq;
     try {
+      const cloud = getReplayCloud?.();
+      const resolved = await resolveCloudPayload(id, scope, bytesOverride, rec, cloud);
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
+      if (!resolved.ok) return failCloudSwitch('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED', resolved.res);
       await prepAudioAndUi(false);
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
       const opts = {
-        replayCloud: getReplayCloud?.(),
+        replayCloud: cloud,
         replayRecorder: rec,
         scope,
         fixedVisualStep: false,
-        bytesOverride,
+        bytesOverride: resolved.bytes,
+        decodedOverride: resolved.decoded,
+        headerSimVer: resolved.simVersion,
       };
       const res = await replay.loadCloudReplay(id, opts);
-      if (!res?.ok)
-        return (uiShell?.showReplayNotice?.('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED'), res || { ok: false });
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
+      if (!res?.ok) return failCloudSwitch('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED', res || { ok: false });
       uiShell?.closeReplaysModal?.({ restoreFocus: false });
       uiShell?.endScreen?.hide?.();
       await startBarForKind('ibr2');
       return res;
     } catch {
-      return (uiShell?.showReplayNotice?.('CLOUD REPLAY CORRUPTED OR UNREADABLE'), { ok: false });
+      if (seq !== cloudSwitchSeq) return { ok: false, canceled: true };
+      return failCloudSwitch('CLOUD REPLAY CORRUPTED OR UNREADABLE', { ok: false });
     }
   }
 
@@ -552,6 +653,7 @@ export function createReplaySessionActions(cfg) {
     saveReplayIbr2,
     importReplayBytes,
     playCloudReplay,
+    cancelPendingCloudSwitch,
     downloadCloudReplay,
     exitReplay: () => {
       photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
@@ -575,6 +677,10 @@ export async function mountReplayBarAdapterImpl(b, replayRecorder, initialKind, 
     sim: b.sim,
     audio: b.audio,
     getLoopRef: () => b.refs.loop,
+    keys: b.keys,
+    clearInputs: b.clearInputs,
+    disposeReplayBar: b.disposeReplayBar,
+    uiShell: b.refs.uiShell,
     clearVeil: () => helpers.clearVeil(b.sectorBanner),
     onStepSync: (/** @type {any} */ st) => b.refs.uiShell?.photoOverlay?.setReplayStepState?.(st),
     onLoopSeekFailed: () => b.refs.replayBar?.showNotice?.('LOOP SEEK FAILED', 2200),
@@ -670,6 +776,23 @@ export async function mountReplayBarInstance(b, loadBar, onRestart, controller, 
       if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
       if (!commandBus.dispatch(cmd.PAUSE_TOGGLE, true)) commandBus.dispatch(cmd.SETTINGS_TOGGLE, true);
     },
+    onOpenMyReplays: () => {
+      if (state.session?.current === SESSION_STATE.REPLAY_SEEKING) return;
+      const wasPlaying =
+        state.session?.current === SESSION_STATE.REPLAY_PLAY && !state.userPaused && !state.debugClockPaused;
+      if (wasPlaying) {
+        b.sessionFsm?.dispatch?.(SESSION_EVENT.PAUSE);
+        audio?.silenceEngine?.();
+        audio?.setPauseDuck?.(true);
+        b._inlineReplayResume = true;
+      } else b._inlineReplayResume = false;
+      Promise.resolve(refs.uiShell?.openReplaysModal?.())
+        .then((opened) => {
+          if (!opened && wasPlaying && b._inlineReplayResume) b._resumeInlineReplay?.();
+        })
+        .catch(() => {});
+    },
+    onTakeover: () => controller?.takeover?.(),
     onToggleAnalysis: () => commandBus.dispatch(cmd.DEBUG_TOGGLE_ANALYSIS),
     isAnalysisOpen: () => Boolean(refs.uiShell?.isAnalysisOpen?.()),
     onToggleProfiler: () => commandBus.dispatch(cmd.DEBUG_TOGGLE_PROFILER),
