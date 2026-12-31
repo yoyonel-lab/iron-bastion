@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.58.1] - 2026-12-31
+
+### Bug Fixes
+
+- **ui,ghost**: gate cosmetic locks & ghost UI off by default (#333) and upgrade ghost to real Arwing Mk-IV Fresnel hologram (#334) (`8fa0322`)
 ## [0.58.0] - 2026-12-30
 
 ### Features
