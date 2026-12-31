@@ -1,0 +1,347 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { buildPalmGeometries } from '../src/graphics/s4FoliageAssets.js';
+import {
+  FOLIAGE_QT_CELLS,
+  FOLIAGE_QT_NODES,
+  buildFoliageSpatialLayer,
+  compactLayerToInstancedMesh,
+  createLayerBitmask,
+  selectFoliageCells,
+} from '../src/graphics/s4FoliageQuadtree.js';
+import {
+  S4_TERRAIN_HALF_X,
+  S4_TERRAIN_HALF_Z,
+  S4_TERRAIN_SIZE_X,
+  S4_TERRAIN_SIZE_Z,
+  CDLOD_MAX_DEPTH,
+  CDLOD_MAX_INSTANCES,
+  CDLOD_MORPH_START_RATIO,
+  CDLOD_LOD_RANGES,
+  CDLOD_PATCH_GRID,
+  CDLOD_PATCH_TRIS,
+  decodeS4HeightBytes,
+  createHeightSampler,
+  buildQuadtreeFromHeightGrid,
+  createQuadtreeStats,
+  selectQuadtreeNodes,
+} from '../src/graphics/s4TerrainQuadtree.js';
+
+function makeSyntheticGrid(size = 65) {
+  const grid = new Float32Array(size * size);
+  for (let iz = 0; iz < size; iz++) {
+    const z = -S4_TERRAIN_HALF_Z + (iz / (size - 1)) * S4_TERRAIN_SIZE_Z;
+    for (let ix = 0; ix < size; ix++) {
+      const x = -S4_TERRAIN_HALF_X + (ix / (size - 1)) * S4_TERRAIN_SIZE_X;
+      // Cone massif peaking near (0, -200) and gentle beach sloping near z = +650
+      const dPeak = Math.hypot(x, z + 200);
+      const peak = 580 * (1 - dPeak / 950);
+      const beach = z > 520 && Math.abs(x) < 420 ? Math.max(-2, (680 - z) * 0.05) : -8;
+      grid[iz * size + ix] = Math.max(peak, beach);
+    }
+  }
+  return { grid, size };
+}
+
+test('decodeS4HeightBytes matches exact [-32, +620] 16-bit lossless range', () => {
+  assert.equal(decodeS4HeightBytes(0, 0), -32);
+  assert.equal(decodeS4HeightBytes(255, 255), 620);
+  const mid = decodeS4HeightBytes(128, 0);
+  assert.ok(mid > 294 && mid < 296, `expected midpoint near 295.28 m, got ${mid}`);
+});
+
+test('createHeightSampler interpolates smoothly and rejects out-of-bounds', () => {
+  const { grid, size } = makeSyntheticGrid(65);
+  const sample = createHeightSampler(grid, size);
+  assert.equal(sample(-2000, 0), null);
+  assert.equal(sample(0, 2000), null);
+  const p = sample(0, -200);
+  assert.ok(p && p.y > 550 && p.y <= 581, `expected peak height near 580 m, got ${p?.y}`);
+  assert.ok(p.ny > 0 && p.ny <= 1);
+});
+
+test('buildQuadtreeFromHeightGrid produces exact bottom-up AABBs and full domain coverage', () => {
+  const { grid, size } = makeSyntheticGrid(65);
+  const tree = buildQuadtreeFromHeightGrid(grid, size, CDLOD_MAX_DEPTH);
+  assert.equal(tree.nodes.length, 1 + 4 + 16 + 64 + 256 + 1024);
+  const root = tree.nodes[0];
+  assert.equal(root.lod, CDLOD_MAX_DEPTH);
+  assert.ok(root.maxY > 560 && root.minY <= -6, `unexpected root Y bounds [${root.minY}, ${root.maxY}]`);
+  assert.equal(root.subtreeCount, tree.totalNodes);
+});
+
+test('selectQuadtreeNodes enforces continuous non-overlapping domain coverage without frustum', () => {
+  const { grid, size } = makeSyntheticGrid(65);
+  const tree = buildQuadtreeFromHeightGrid(grid, size, CDLOD_MAX_DEPTH);
+  const out = [];
+  const stats = createQuadtreeStats();
+  const count = selectQuadtreeNodes(tree, 0, 15, 650, null, out, stats);
+  assert.ok(count > 1 && count <= CDLOD_MAX_INSTANCES, `expected sensible node count, got ${count}`);
+  assert.equal(stats.tris, count * CDLOD_PATCH_TRIS);
+  assert.equal(stats.culledSubtrees, 0);
+
+  let coveredArea = 0;
+  const fullArea = S4_TERRAIN_SIZE_X * S4_TERRAIN_SIZE_Z;
+  for (let i = 0; i < count; i++) {
+    const n = out[i];
+    coveredArea += n.sizeX * n.sizeZ;
+    assert.ok(n.morphStart < n.morphEnd, `morphStart >= morphEnd for LOD ${n.lod}`);
+    assert.ok(n.morphEnd <= CDLOD_LOD_RANGES[n.lod], `morphEnd exceeds range for LOD ${n.lod}`);
+    for (let j = i + 1; j < count; j++) {
+      const m = out[j];
+      const ox = Math.min(n.minX + n.sizeX, m.minX + m.sizeX) - Math.max(n.minX, m.minX);
+      const oz = Math.min(n.minZ + n.sizeZ, m.minZ + m.sizeZ) - Math.max(n.minZ, m.minZ);
+      assert.ok(ox <= 1e-6 || oz <= 1e-6, `overlapping nodes ${i} and ${j}`);
+    }
+  }
+  assert.ok(Math.abs(coveredArea - fullArea) < 1e-3, `area mismatch: ${coveredArea} vs ${fullArea}`);
+});
+
+test('selectQuadtreeNodes progresses from coarse far LODs to close beach LOD 0/1 and culls behind-camera subtrees', () => {
+  const { grid, size } = makeSyntheticGrid(65);
+  const tree = buildQuadtreeFromHeightGrid(grid, size, CDLOD_MAX_DEPTH);
+  const out = [];
+  const stats = createQuadtreeStats();
+
+  // Far camera (z = 3500 looking north -Z)
+  const farCount = selectQuadtreeNodes(tree, 0, 80, 3500, null, out, stats);
+  assert.ok(farCount <= 16, `expected <= 16 far nodes, got ${farCount}`);
+  assert.equal(stats.byLod[0], 0);
+  assert.equal(stats.byLod[1], 0);
+
+  // Close beach camera looking north (-Z) -> splits into LOD 0/1 and culls behind camera (+Z)
+  const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.45, 6400);
+  cam.position.set(0, 15, 650);
+  cam.lookAt(0, 12, -200);
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+  const frustum = new THREE.Frustum();
+  const mvp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(mvp);
+
+  const closeCount = selectQuadtreeNodes(tree, 0, 15, 650, frustum, out, stats);
+  assert.ok(closeCount > 0 && closeCount <= 64, `expected <= 64 close beach nodes, got ${closeCount}`);
+  assert.ok(stats.byLod[0] + stats.byLod[1] > 0, `expected LOD 0/1 near beach, got ${Array.from(stats.byLod)}`);
+  assert.ok(stats.culledSubtrees > 0 && stats.culledNodes > 0, 'expected behind-camera subtrees culled');
+  assert.ok(closeCount < tree.totalNodes, 'expected active count far below total nodes');
+});
+
+test('Filip Strugar CDLOD non-overlap morph invariant holds across every LOD level', () => {
+  assert.equal(CDLOD_PATCH_TRIS, CDLOD_PATCH_GRID * CDLOD_PATCH_GRID * 2 + CDLOD_PATCH_GRID * 4 * 2);
+  for (let k = 0; k < CDLOD_MAX_DEPTH; k++) {
+    const childLod = k + 1;
+    const div = 2 ** (CDLOD_MAX_DEPTH - childLod);
+    const nodeDiag = Math.hypot(S4_TERRAIN_SIZE_X / div, S4_TERRAIN_SIZE_Z / div);
+    const maxSplitDist = CDLOD_LOD_RANGES[k] + nodeDiag;
+    const morphStart = CDLOD_LOD_RANGES[childLod] * CDLOD_MORPH_START_RATIO;
+    assert.ok(
+      morphStart > maxSplitDist,
+      `LOD ${k}->${childLod} overlaps: morphStart=${morphStart.toFixed(2)} <= range+diag=${maxSplitDist.toFixed(2)}`
+    );
+  }
+});
+
+test('S4 palm trunk LOD0 & LOD1 geometries have 100% outward-facing CCW triangle winding', () => {
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const faceN = new THREE.Vector3();
+  const vertN = new THREE.Vector3();
+  const na = new THREE.Vector3();
+  const nb = new THREE.Vector3();
+  const nc = new THREE.Vector3();
+  for (const highDetail of [true, false]) {
+    const { trunkGeo } = buildPalmGeometries(highDetail);
+    const pos = trunkGeo.attributes.position;
+    const nrm = trunkGeo.attributes.normal;
+    const idx = trunkGeo.index;
+    assert.ok(idx && idx.count > 0, 'trunkGeo must be indexed');
+    for (let i = 0; i < idx.count; i += 3) {
+      const ia = idx.getX(i);
+      const ib = idx.getX(i + 1);
+      const ic = idx.getX(i + 2);
+      a.fromBufferAttribute(pos, ia);
+      b.fromBufferAttribute(pos, ib);
+      c.fromBufferAttribute(pos, ic);
+      ab.subVectors(b, a);
+      ac.subVectors(c, a);
+      faceN.crossVectors(ab, ac);
+      na.fromBufferAttribute(nrm, ia);
+      nb.fromBufferAttribute(nrm, ib);
+      nc.fromBufferAttribute(nrm, ic);
+      vertN.copy(na).add(nb).add(nc);
+      assert.ok(
+        faceN.dot(vertN) > 0,
+        `Inverted face in palm trunk (highDetail=${highDetail}) at tri ${i / 3}: dot=${faceN.dot(vertN)}`
+      );
+    }
+    trunkGeo.dispose();
+  }
+});
+
+test('buildFoliageSpatialLayer packs all items across 256 cells and 341 hierarchy nodes', () => {
+  const items = [];
+  for (let cz = 0; cz < 16; cz++) {
+    for (let cx = 0; cx < 16; cx++) {
+      const x = -S4_TERRAIN_HALF_X + (cx + 0.5) * (S4_TERRAIN_SIZE_X / 16);
+      const z = -S4_TERRAIN_HALF_Z + (cz + 0.5) * (S4_TERRAIN_SIZE_Z / 16);
+      const count = (cx + cz) % 3;
+      for (let k = 0; k < count; k++) {
+        items.push({ x: x + k * 5, y: 10 + k * 2, z: z - k * 4, id: items.length });
+      }
+    }
+  }
+  const writeItem = (it, matOut, matOff, colOut, colOff) => {
+    matOut[matOff + 12] = it.x;
+    matOut[matOff + 13] = it.y;
+    matOut[matOff + 14] = it.z;
+    matOut[matOff + 15] = 1;
+    colOut[colOff] = it.id;
+    colOut[colOff + 1] = 0.5;
+    colOut[colOff + 2] = 0.25;
+  };
+  const layer = buildFoliageSpatialLayer(items, writeItem, 20, 10);
+  assert.equal(FOLIAGE_QT_CELLS, 256);
+  assert.equal(FOLIAGE_QT_NODES, 341);
+  assert.equal(layer.totalNodes, FOLIAGE_QT_NODES);
+  assert.equal(layer.cellCount.length, FOLIAGE_QT_CELLS);
+  assert.equal(layer.nonEmptyMask.length, 8);
+  let sum = 0;
+  for (let c = 0; c < FOLIAGE_QT_CELLS; c++) sum += layer.cellCount[c];
+  assert.equal(sum, items.length);
+  assert.equal(layer.nodeTotalCount[0], items.length);
+  assert.ok(layer.nonEmptyCells > 0 && layer.nonEmptyCells < FOLIAGE_QT_CELLS);
+  assert.ok(layer.nodeMaxY[0] >= 32, 'expected vertical crown pad in root AABB');
+});
+
+test('selectFoliageCells culls behind-camera cells and enforces strict LOD0/LOD1 + dirty-skip', () => {
+  const items = [
+    // Close near beach (+Z = 650)
+    { x: -20, y: 5, z: 650, v: 1 },
+    { x: 25, y: 6, z: 640, v: 2 },
+    // Mid-far slope (Z = 0, ~650 m away from beach cam)
+    { x: 0, y: 40, z: 0, v: 3 },
+    // Behind beach cam (Z = 1050)
+    { x: 0, y: 2, z: 1050, v: 4 },
+  ];
+  const writeItem = (it, matOut, matOff, colOut, colOff, colAltOut, colAltOff) => {
+    matOut[matOff] = 1;
+    matOut[matOff + 5] = 1;
+    matOut[matOff + 10] = 1;
+    matOut[matOff + 12] = it.x;
+    matOut[matOff + 13] = it.y;
+    matOut[matOff + 14] = it.z;
+    matOut[matOff + 15] = 1;
+    colOut[colOff] = it.v;
+    if (colAltOut) colAltOut[colAltOff] = it.v * 10;
+  };
+  const layer = buildFoliageSpatialLayer(items, writeItem, 10, 5, true);
+  const visIndices = new Int32Array(FOLIAGE_QT_CELLS);
+  const visDMin = new Float32Array(FOLIAGE_QT_CELLS);
+  const visDMax = new Float32Array(FOLIAGE_QT_CELLS);
+
+  const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.45, 6400);
+  cam.position.set(0, 15, 700);
+  cam.lookAt(0, 15, -200);
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+  const frustum = new THREE.Frustum();
+  frustum.setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+  );
+
+  const sel = selectFoliageCells(layer, 0, 15, 700, frustum, visIndices, visDMin, visDMax);
+  assert.equal(
+    sel.visibleCells,
+    3,
+    'expected 2 beach cells (straddling x=0) + 1 slope cell visible, behind-camera culled'
+  );
+  assert.ok(sel.culledCells >= 1 && sel.culledSubtrees >= 1);
+
+  const makeInst = () => {
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshBasicMaterial();
+    const inst = new THREE.InstancedMesh(geo, mat, items.length);
+    inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(items.length * 3), 3);
+    return inst;
+  };
+  const lod0A = makeInst();
+  const lod0B = makeInst();
+  const lod1A = makeInst();
+  const mask0 = createLayerBitmask();
+  const mask1 = createLayerBitmask();
+
+  const r0 = compactLayerToInstancedMesh(
+    layer,
+    visIndices,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    0,
+    495,
+    [lod0A, lod0B],
+    mask0
+  );
+  assert.equal(r0.uploaded, true);
+  assert.equal(r0.activeCount, 2);
+  assert.equal(lod0A.count, 2);
+  assert.equal(lod0B.count, 2);
+  assert.equal(lod0A.frustumCulled, false);
+  assert.ok(lod0A.instanceColor.array[0] === 1 || lod0A.instanceColor.array[0] === 2);
+  assert.ok(lod0B.instanceColor.array[0] === 10 || lod0B.instanceColor.array[0] === 20);
+
+  // Repeated identical frame must dirty-skip GPU upload completely
+  const r0Repeat = compactLayerToInstancedMesh(
+    layer,
+    visIndices,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    0,
+    495,
+    [lod0A, lod0B],
+    mask0
+  );
+  assert.equal(r0Repeat.uploaded, false);
+  assert.equal(r0Repeat.activeCount, 2);
+
+  // LOD1 strictly excludes beach-only close cell and includes Z=0 cell
+  const r1 = compactLayerToInstancedMesh(
+    layer,
+    visIndices,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    325,
+    1880,
+    [lod1A],
+    mask1
+  );
+  assert.equal(r1.activeCount, 1);
+  assert.equal(lod1A.instanceColor.array[0], 3);
+
+  // Far horizon camera (z = 2600): LOD0 & grass [0..460] must be strictly 0
+  const farSel = selectFoliageCells(layer, 0, 80, 2600, null, visIndices, visDMin, visDMax);
+  const farL0 = compactLayerToInstancedMesh(
+    layer,
+    visIndices,
+    visDMin,
+    visDMax,
+    farSel.visibleCells,
+    0,
+    495,
+    [lod0A, lod0B],
+    mask0
+  );
+  assert.equal(farL0.activeCount, 0);
+  assert.equal(lod0A.visible, false);
+  assert.equal(lod0B.visible, false);
+
+  for (const m of [lod0A, lod0B, lod1A]) {
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+});
