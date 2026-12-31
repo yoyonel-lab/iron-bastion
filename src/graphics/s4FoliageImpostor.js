@@ -1,0 +1,263 @@
+// @ts-check
+/**
+ * Scale-invariant multi-angle foliage impostor builder for Sector 04 (`8` azimuths × `2` elevations).
+ * Renders camera-facing, world-upright billboards with exact billboard-space normal rotation,
+ * dual-elevation blending, backlit SSS, S4 aerial haze, and complementary IGN LOD cross-fade.
+ * @module graphics/s4FoliageImpostor
+ */
+import * as THREE from 'three';
+
+/** Single source of truth for the baked `S4_Cirque_Canopy_Impostor_LOD1` atlas contract. */
+export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
+  cols: 8,
+  rows: 2,
+  centerY: 0.58,
+  orthoRadius: 1.38,
+  zBias: 0.22,
+  elMinRad: (15 * Math.PI) / 180,
+  elMaxRad: (45 * Math.PI) / 180,
+  uvPad: 0.004,
+  alphaCutoff: 0.46,
+  albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
+  sssStrength: 0.08,
+  fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 780])),
+  lod0MaxStreamDist: 800,
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([630, 3600])),
+});
+
+/**
+ * Builds an indexed 2-triangle quad (`[-1,+1] × [-1,+1]`) for multi-angle foliage impostors.
+ */
+export function buildFoliageImpostorGeo() {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
+  const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+  const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Creates a matte Lambert multi-angle impostor material matching Legacy 3D foliage lighting.
+ * Uses `vertexColors: false` so Three.js multiplies `diffuseColor` by `instanceColor` via `USE_INSTANCING_COLOR`.
+ *
+ * @param {{
+ *   albedoTex: THREE.Texture,
+ *   normalTex: THREE.Texture,
+ *   camLocalPosUniform: { value: THREE.Vector3 },
+ *   fogColorUniform: { value: THREE.Color },
+ *   sunDirUniform: { value: THREE.Vector3 },
+ *   fadeInRange: readonly [number, number],
+ *   fadeOutRange: readonly [number, number],
+ *   spec?: typeof S4_CANOPY_IMPOSTOR_SPEC,
+ *   cacheTag?: string,
+ * }} opts
+ */
+export function buildFoliageImpostorMaterial(opts) {
+  const {
+    albedoTex,
+    normalTex,
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
+    fadeInRange,
+    fadeOutRange,
+    spec = S4_CANOPY_IMPOSTOR_SPEC,
+    cacheTag = 'canopy-v1',
+  } = opts;
+
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0xffffff,
+    map: albedoTex,
+    side: THREE.FrontSide,
+    fog: false,
+  });
+
+  const fadeInUniform = { value: new THREE.Vector2(fadeInRange[0], fadeInRange[1]) };
+  const fadeOutUniform = { value: new THREE.Vector2(fadeOutRange[0], fadeOutRange[1]) };
+  const albedoTintUniform = {
+    value: new THREE.Vector3(spec.albedoTint[0], spec.albedoTint[1], spec.albedoTint[2]),
+  };
+  const sssStrengthUniform = { value: spec.sssStrength };
+  const geomParamsUniform = {
+    value: new THREE.Vector4(spec.centerY, spec.orthoRadius, spec.zBias, spec.alphaCutoff),
+  };
+  const atlasParamsUniform = {
+    value: new THREE.Vector4(spec.cols, spec.rows, spec.elMinRad, spec.elMaxRad),
+  };
+  const uvPadUniform = { value: spec.uvPad };
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uImpostorNormal = { value: normalTex };
+    shader.uniforms.uCamLocalPos = camLocalPosUniform;
+    shader.uniforms.uS4FogColor = fogColorUniform;
+    shader.uniforms.uSunDir = sunDirUniform;
+    shader.uniforms.uFadeInRange = fadeInUniform;
+    shader.uniforms.uFadeOutRange = fadeOutUniform;
+    shader.uniforms.uAlbedoTint = albedoTintUniform;
+    shader.uniforms.uSssStrength = sssStrengthUniform;
+    shader.uniforms.uImpGeom = geomParamsUniform;
+    shader.uniforms.uImpAtlas = atlasParamsUniform;
+    shader.uniforms.uImpUvPad = uvPadUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uCamLocalPos;
+        uniform vec4 uImpGeom;
+        uniform vec4 uImpAtlas;
+        uniform float uImpUvPad;
+        varying vec2 vImpUv0;
+        varying vec2 vImpUv1;
+        varying float vImpElBlend;
+        varying vec3 vBbRightView;
+        varying vec3 vBbUpView;
+        varying vec3 vBbFwdView;
+        varying vec3 vImpViewPos;
+        varying float vImpDist;
+        varying float vImpLocalY;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#ifdef USE_INSTANCING
+          vec3 _tPos = instanceMatrix[3].xyz;
+          float _sx = length(instanceMatrix[0].xyz);
+          float _sy = length(instanceMatrix[1].xyz);
+          float _sz = length(instanceMatrix[2].xyz);
+          float _c = instanceMatrix[0].x / max(_sx, 1e-4);
+          float _s = -instanceMatrix[0].z / max(_sx, 1e-4);
+        #else
+          vec3 _tPos = vec3(0.0);
+          float _sx = 1.0;
+          float _sy = 1.0;
+          float _sz = 1.0;
+          float _c = 1.0;
+          float _s = 0.0;
+        #endif
+        float _sxz = 0.5 * (_sx + _sz);
+        vec3 _centerLocal = vec3(_tPos.x, _tPos.y + uImpGeom.x * _sy, _tPos.z);
+        vec3 _toCam = uCamLocalPos - _centerLocal;
+        float _dist = max(length(_toCam), 0.001);
+        vec3 _fwd = _toCam / _dist;
+        vec3 _rightRaw = cross(vec3(0.0, 1.0, 0.0), _fwd);
+        float _rLen = length(_rightRaw);
+        vec3 _right = _rLen > 1e-4 ? (_rightRaw / _rLen) : vec3(1.0, 0.0, 0.0);
+        vec3 _up = cross(_fwd, _right);
+        float _sinEl = clamp(_fwd.y, 0.0, 0.999);
+        float _cosEl2 = max(1.0 - _sinEl * _sinEl, 0.0);
+        float _halfW = uImpGeom.y * _sxz;
+        float _halfH = uImpGeom.y * sqrt(_sy * _sy * _cosEl2 + _sxz * _sxz * _sinEl * _sinEl);
+        vec3 _impLocalPos = _centerLocal + _right * (position.x * _halfW) + _up * (position.y * _halfH) + _fwd * (uImpGeom.z * _sxz);
+        float _lx = _fwd.x * _c - _fwd.z * _s;
+        float _lz = _fwd.x * _s + _fwd.z * _c;
+        float _az = atan(_lz, _lx);
+        if (_az < 0.0) _az += 6.28318530718;
+        float _cols = uImpAtlas.x;
+        float _rows = uImpAtlas.y;
+        float _col = mod(floor(_az / (6.28318530718 / _cols) + 0.5), _cols);
+        float _el = asin(_sinEl);
+        vImpElBlend = clamp((_el - uImpAtlas.z) / max(uImpAtlas.w - uImpAtlas.z, 1e-4), 0.0, 1.0);
+        float _u = (_col + mix(uImpUvPad, 1.0 - uImpUvPad, uv.x)) / _cols;
+        float _v0 = (0.0 + mix(uImpUvPad, 1.0 - uImpUvPad, 1.0 - uv.y)) / _rows;
+        float _v1 = (1.0 + mix(uImpUvPad, 1.0 - uImpUvPad, 1.0 - uv.y)) / _rows;
+        vImpUv0 = vec2(_u, _v0);
+        vImpUv1 = vec2(_u, _v1);
+        mat3 _mv3 = mat3(modelViewMatrix);
+        vBbRightView = normalize(_mv3 * _right);
+        vBbUpView = normalize(_mv3 * _up);
+        vBbFwdView = normalize(_mv3 * _fwd);
+        vec4 mvPosition = modelViewMatrix * vec4(_impLocalPos, 1.0);
+        gl_Position = projectionMatrix * mvPosition;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `vec4 worldPosition = modelMatrix * vec4(_impLocalPos, 1.0);
+        vImpViewPos = -mvPosition.xyz;
+        vImpDist = length(cameraPosition - worldPosition.xyz);
+        vImpLocalY = _impLocalPos.y;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uImpostorNormal;
+        uniform vec3 uS4FogColor;
+        uniform vec3 uSunDir;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
+        uniform vec3 uAlbedoTint;
+        uniform float uSssStrength;
+        uniform vec4 uImpGeom;
+        varying vec2 vImpUv0;
+        varying vec2 vImpUv1;
+        varying float vImpElBlend;
+        varying vec3 vBbRightView;
+        varying vec3 vBbUpView;
+        varying vec3 vBbFwdView;
+        varying vec3 vImpViewPos;
+        varying float vImpDist;
+        varying float vImpLocalY;
+        float _s4SssMask;`
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        float _ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (uFadeInRange.y > uFadeInRange.x) {
+          float _fi = smoothstep(uFadeInRange.x, uFadeInRange.y, vImpDist);
+          if (_fi <= 0.001 || (_fi < 0.999 && _ign > _fi)) discard;
+        }
+        if (uFadeOutRange.y > uFadeOutRange.x) {
+          float _fo = smoothstep(uFadeOutRange.x, uFadeOutRange.y, vImpDist);
+          if (_fo >= 0.999 || (_fo > 0.001 && _ign <= _fo)) discard;
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `vec4 _t0 = texture2D(map, vImpUv0);
+        vec4 _t1 = texture2D(map, vImpUv1);
+        vec4 _imp = mix(_t0, _t1, vImpElBlend);
+        if (_imp.a < uImpGeom.w) discard;
+        diffuseColor.rgb *= _imp.rgb * uAlbedoTint;`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec4 _impN0 = texture2D(uImpostorNormal, vImpUv0);
+        vec4 _impN1 = texture2D(uImpostorNormal, vImpUv1);
+        vec4 _impN = mix(_impN0, _impN1, vImpElBlend);
+        _s4SssMask = _impN.a;
+        vec3 _nBb = normalize(_impN.rgb * 2.0 - 1.0);
+        normal = normalize(vBbRightView * _nBb.x + vBbUpView * _nBb.y + vBbFwdView * _nBb.z);`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          vec3 _fV = normalize(vImpViewPos);
+          vec3 _fL = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
+          float _backLit = pow(clamp(dot(_fV, -_fL), 0.0, 1.0), 4.5) * 0.42;
+          reflectedLight.directDiffuse += vec3(0.45, 0.42, 0.05) * _s4SssMask * _backLit * diffuseColor.rgb * uSssStrength;
+        }`
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#include <fog_fragment>
+        float _fhDist = smoothstep(1350.0, 5600.0, vImpDist);
+        float _fhAlt = exp(-max(vImpLocalY, 0.0) / 265.0);
+        vec3 _fhDir = -normalize(vImpViewPos);
+        vec3 _fhSunV = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
+        float _fhMie = pow(max(dot(_fhDir, _fhSunV), 0.0), 4.0) * 0.35;
+        vec3 _fhFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _fhMie);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, _fhFogCol, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.66));`
+      );
+  };
+  mat.customProgramCacheKey = () => `s4-foliage-impostor-${cacheTag}-${fadeInRange[0]}-${fadeOutRange[0]}`;
+  return mat;
+}

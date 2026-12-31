@@ -31,6 +31,8 @@ const NORMAL_URL = 'assets/studio/textures/s4_island_normal.webp';
 const MASK_URL = 'assets/studio/textures/s4_island_mask.webp';
 const FOLIAGE_ALBEDO_URL = 'assets/studio/textures/s4_foliage_albedo.webp';
 const FOLIAGE_NORMAL_URL = 'assets/studio/textures/s4_foliage_normal.webp';
+const CANOPY_IMPOSTOR_ALBEDO_URL = 'assets/studio/textures/s4_canopy_impostor_albedo.webp';
+const CANOPY_IMPOSTOR_NORMAL_URL = 'assets/studio/textures/s4_canopy_impostor_normal.webp';
 
 const S4_FOG_NEAR = 680;
 const S4_FOG_FAR = 5600;
@@ -862,6 +864,9 @@ function buildBeachCollarGeometry(sampleHeight) {
  * @param {{ value: THREE.Vector3 }} sunDirUniform
  * @param {THREE.Texture} foliageAlbedoTex
  * @param {THREE.Texture} foliageNormalTex
+ * @param {THREE.Texture} canopyImpostorAlbedoTex
+ * @param {THREE.Texture} canopyImpostorNormalTex
+ * @param {{ value: THREE.Vector3 }} camLocalPosUniform
  */
 function buildCoastalComposition(
   parent,
@@ -869,7 +874,10 @@ function buildCoastalComposition(
   fogColorUniform,
   sunDirUniform,
   foliageAlbedoTex,
-  foliageNormalTex
+  foliageNormalTex,
+  canopyImpostorAlbedoTex,
+  canopyImpostorNormalTex,
+  camLocalPosUniform
 ) {
   const rng = mulberry32(20260417);
   const beachDetails = buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform);
@@ -878,6 +886,9 @@ function buildCoastalComposition(
   const foliage = buildS4FoliageSystem(parent, sampleHeight, {
     albedoTex: foliageAlbedoTex,
     normalTex: foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex,
+    camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
     contactAoCollector,
@@ -922,18 +933,29 @@ function restoreObjectsVisibility(list, visList) {
   }
 }
 
-function configureS4Textures(normalTex, maskTex, foliageAlbedoTex, foliageNormalTex) {
+function configureS4Textures(
+  normalTex,
+  maskTex,
+  foliageAlbedoTex,
+  foliageNormalTex,
+  canopyImpostorAlbedoTex,
+  canopyImpostorNormalTex
+) {
   for (const tex of [normalTex, maskTex]) {
     tex.flipY = false;
     tex.colorSpace = THREE.NoColorSpace;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.anisotropy = 8;
   }
-  foliageAlbedoTex.flipY = false;
-  foliageAlbedoTex.colorSpace = THREE.SRGBColorSpace;
-  foliageNormalTex.flipY = false;
-  foliageNormalTex.colorSpace = THREE.NoColorSpace;
-  for (const tex of [foliageAlbedoTex, foliageNormalTex]) {
+  for (const tex of [foliageAlbedoTex, canopyImpostorAlbedoTex]) {
+    tex.flipY = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  for (const tex of [foliageNormalTex, canopyImpostorNormalTex]) {
+    tex.flipY = false;
+    tex.colorSpace = THREE.NoColorSpace;
+  }
+  for (const tex of [foliageAlbedoTex, foliageNormalTex, canopyImpostorAlbedoTex, canopyImpostorNormalTex]) {
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -1105,17 +1127,34 @@ export async function createS4IslandStage(ctx) {
   const sunDirRef =
     oceanUniforms?.uSunDir?.value || skyUniforms?.uSunDir?.value || new THREE.Vector3(0.64206, 0.5618, -0.52167);
 
-  // Lazy load lossless 1024² height + normal + mask + Lot 4 foliage atlas WebPs in parallel
+  // Lazy load lossless 1024² height + normal + mask + Lot 4 foliage atlas & canopy impostor WebPs in parallel
   const texLoader = new THREE.TextureLoader();
-  const [heightAsset, normalTex, maskTex, foliageAlbedoTex, foliageNormalTex] = await Promise.all([
+  const [
+    heightAsset,
+    normalTex,
+    maskTex,
+    foliageAlbedoTex,
+    foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex,
+  ] = await Promise.all([
     loadS4HeightAsset(HEIGHT_URL, 256),
     texLoader.loadAsync(NORMAL_URL),
     texLoader.loadAsync(MASK_URL),
     texLoader.loadAsync(FOLIAGE_ALBEDO_URL),
     texLoader.loadAsync(FOLIAGE_NORMAL_URL),
+    texLoader.loadAsync(CANOPY_IMPOSTOR_ALBEDO_URL),
+    texLoader.loadAsync(CANOPY_IMPOSTOR_NORMAL_URL),
   ]);
   const { heightTex, grid: heightGrid, size: heightGridSize } = heightAsset;
-  configureS4Textures(normalTex, maskTex, foliageAlbedoTex, foliageNormalTex);
+  configureS4Textures(
+    normalTex,
+    maskTex,
+    foliageAlbedoTex,
+    foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex
+  );
 
   // Build hierarchical CDLOD Quadtree & O(1) CPU height sampler from decoded 16-bit heightmap
   const quadtree = buildQuadtreeFromHeightGrid(heightGrid, heightGridSize, CDLOD_MAX_DEPTH);
@@ -1247,7 +1286,10 @@ export async function createS4IslandStage(ctx) {
     islandUniforms.uS4FogColor,
     islandUniforms.uSunDir,
     foliageAlbedoTex,
-    foliageNormalTex
+    foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex,
+    islandUniforms.uCamLocalPos
   );
   const foliageStats = comp.foliage.stats;
   islandGroup.userData.treeCount = foliageStats.palmCount + foliageStats.canopyCount;
@@ -1514,6 +1556,8 @@ export async function createS4IslandStage(ctx) {
       comp.foliage,
       foliageAlbedoTex,
       foliageNormalTex,
+      canopyImpostorAlbedoTex,
+      canopyImpostorNormalTex,
       comp.boulderGeo,
       comp.boulderMat,
       comp.aoGeo,

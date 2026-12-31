@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildPalmGeometries } from '../src/graphics/s4FoliageAssets.js';
+import { buildCirqueCanopyGeo, buildPalmGeometries } from '../src/graphics/s4FoliageAssets.js';
+import {
+  S4_CANOPY_IMPOSTOR_SPEC,
+  buildFoliageImpostorGeo,
+  buildFoliageImpostorMaterial,
+} from '../src/graphics/s4FoliageImpostor.js';
 import { S4_SILHOUETTE_LAYER, createS4SilhouetteOverlay } from '../src/graphics/s4SilhouetteDebug.js';
 import {
   FOLIAGE_QT_CELLS,
@@ -383,4 +388,48 @@ test('createS4SilhouetteOverlay stays zero-alloc when disabled, binds layer 11 c
     m.geometry.dispose();
     m.material.dispose();
   }
+});
+
+test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shader matching canopy spec', () => {
+  const geo = buildFoliageImpostorGeo();
+  assert.equal(geo.index.count, 6, 'impostor quad must be exactly 2 triangles');
+  assert.equal(geo.attributes.position.count, 4);
+  assert.equal(geo.attributes.uv.count, 4);
+
+  const canopyGeo = buildCirqueCanopyGeo();
+  assert.equal(canopyGeo.index.count / 3, 20, 'legacy canopy geo stays 20 tris');
+
+  const albedoTex = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1);
+  const normalTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 128]), 1, 1);
+  const mat = buildFoliageImpostorMaterial({
+    albedoTex,
+    normalTex,
+    camLocalPosUniform: { value: new THREE.Vector3(0, 50, 900) },
+    fogColorUniform: { value: new THREE.Color(0xbce9f2) },
+    sunDirUniform: { value: new THREE.Vector3(0.6, 0.6, -0.5) },
+    fadeInRange: S4_CANOPY_IMPOSTOR_SPEC.fadeRange,
+    fadeOutRange: [-1, -1],
+  });
+  assert.equal(mat.type, 'MeshLambertMaterial');
+  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-canopy-v1-650--1');
+
+  const mockShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <project_vertex>\n#include <worldpos_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>',
+  };
+  mat.onBeforeCompile(mockShader, /** @type {any} */ (null));
+  assert.ok(mockShader.uniforms.uImpostorNormal.value === normalTex);
+  assert.ok(mockShader.vertexShader.includes('uCamLocalPos'));
+  assert.ok(mockShader.fragmentShader.includes('uImpGeom.w'));
+  assert.ok(mockShader.fragmentShader.includes('vBbRightView'));
+  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.fadeRange[0], 650);
+  assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
+
+  geo.dispose();
+  canopyGeo.dispose();
+  mat.dispose();
+  albedoTex.dispose();
+  normalTex.dispose();
 });
