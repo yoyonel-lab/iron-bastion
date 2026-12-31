@@ -12,9 +12,12 @@ import {
   addPart,
   addGroup,
   disposeAll,
+  RENDER_ORDER,
   cyl,
   oct,
 } from './loft.js';
+
+export { RENDER_ORDER };
 
 /**
  * @typedef {import('./loft.js').StaticPartEntry} StaticPartEntry
@@ -24,7 +27,15 @@ import {
  * @property {number[]} uv
  */
 
-const DEFAULT_WORLD_SCALE = 0.68;
+/** Default world scale converting unscaled Arwing meters to corridor units. */
+export const DEFAULT_WORLD_SCALE = 0.68;
+
+/** @type {ReadonlyArray<[number, number, number, number, number]>} `[x, y, z, radius, length]` nozzle origins in unscaled Arwing space. */
+export const ARWING_CORE_NOZZLE_ORIGINS = Object.freeze([
+  [0, 0.03, 2.34, 0.28, 1.75],
+  [-0.88, -0.02, 2.3, 0.2, 1.25],
+  [0.88, -0.02, 2.3, 0.2, 1.25],
+]);
 
 /** Matches `SHIP_PART_SPECS[id].shaderIdx` for zero-draw-call GPU part masking & scorch shading. */
 export const ARWING_PART_INDEX = Object.freeze({
@@ -547,9 +558,20 @@ export function mergeConformalShellGeometries(geos) {
 }
 
 /**
- * Builds a single world-scaled indexed Arwing Mk-IV hull geometry (all 7 static buckets, canopy,
- * rudders, and ailerons) for single-draw holographic ghost rendering.
- * @param {number} [worldScale=0.68]
+ * Appends the center main engine nozzle lathe shell and its 12 exhaust petals into `buckets`.
+ * @param {StaticPartEntry[][]} buckets 7 material bucket arrays matching `[white, blue, slate, yellow, red, frame, cyan]`.
+ * @returns {void}
+ */
+export function appendCoreNozzleAndPetals(buckets) {
+  const nozzle = toLathe([0.24, 0, 0.41, 0.14, 0.43, 0.44, 0.34, 0.62, 0.28, 0.62, 0.26, 0.18], 18);
+  buckets[5].push([nozzle, [0, 0.03, 1.96], null, ARWING_PART_INDEX.core]);
+  appendThrusterPetals(buckets[5], buckets[2], 0, 0.03, 2.585, 0.31, 0.173, 12, ARWING_PART_INDEX.core, null);
+}
+
+/**
+ * Builds a lean, world-scaled outer-silhouette Arwing Mk-IV LOD geometry (`position` + `normal` only,
+ * non-indexed) for translucent Ghost Challenge hologram rendering without micro-trim or inner petals.
+ * @param {number} [worldScale=DEFAULT_WORLD_SCALE]
  * @returns {THREE.BufferGeometry}
  */
 export function createArwingGhostHullGeometry(worldScale = DEFAULT_WORLD_SCALE) {
@@ -560,27 +582,44 @@ export function createArwingGhostHullGeometry(worldScale = DEFAULT_WORLD_SCALE) 
   const { canopyMesh, pilotVisor } = buildFuselageAndCanopy(buckets, mats);
   const rudders = buildGDiffuserBlades(pivot, buckets, mats);
   const ailerons = buildCrankedMainWings(pivot, buckets, mats);
-  const nozzle = toLathe([0.24, 0, 0.41, 0.14, 0.43, 0.44, 0.34, 0.62, 0.28, 0.62, 0.26, 0.18], 18);
-  buckets[5].push([nozzle, [0, 0.03, 1.96], null, ARWING_PART_INDEX.core]);
-  appendThrusterPetals(buckets[5], buckets[2], 0, 0.03, 2.585, 0.31, 0.173, 12, ARWING_PART_INDEX.core, null);
+  const mainNozzle = toLathe([0.24, 0, 0.41, 0.14, 0.43, 0.44, 0.34, 0.62, 0.28, 0.62], 10);
+  const sideNozzle = toLathe([0.16, 0, 0.32, 0.22, 0.35, 0.72, 0.33, 1.32, 0.28, 1.62, 0.24, 1.72], 10);
 
   /** @type {StaticPartEntry[]} */
-  const parts = [...buckets.flat(), [canopyMesh.geometry]];
+  const parts = [
+    ...buckets[0],
+    ...buckets[1],
+    buckets[2][0],
+    buckets[2][2],
+    ...buckets[3],
+    [canopyMesh.geometry],
+    [pilotVisor.geometry],
+    [mainNozzle, [0, 0.03, 1.96]],
+    [sideNozzle, [-0.88, -0.02, 0.72]],
+    [sideNozzle, [0.88, -0.02, 0.72]],
+  ];
   pivot.updateMatrixWorld(true);
+  /** @type {THREE.BufferGeometry[]} */
+  const ctrlGeos = [];
   for (const grp of [...rudders, ...ailerons]) {
     for (const ch of grp.children) {
       const m = /** @type {THREE.Mesh} */ (ch);
-      if (m.geometry) parts.push([m.geometry, m.matrixWorld.clone()]);
+      if (m.geometry) {
+        parts.push([m.geometry, m.matrixWorld.clone()]);
+        ctrlGeos.push(m.geometry);
+      }
     }
   }
   const merged = mergeStaticParts(parts, dummy);
-  const hull = mergeConformalShellGeometries([merged.geometry]);
+  const hull = merged.geometry;
+  hull.deleteAttribute('uv');
+  hull.deleteAttribute('aPartId');
   hull.scale(worldScale, worldScale, worldScale);
   hull.computeBoundingSphere();
 
-  const tempGeos = new Set([merged.geometry, pilotVisor.geometry]);
-  for (const [g] of parts) tempGeos.add(g);
-  for (const g of tempGeos) g.dispose();
+  const tempGeos = new Set([canopyMesh.geometry, pilotVisor.geometry, mainNozzle, sideNozzle, ...ctrlGeos]);
+  for (const [g] of buckets.flat()) tempGeos.add(g);
+  for (const g of tempGeos) if (g !== hull) g.dispose();
   dummy.dispose();
   return hull;
 }

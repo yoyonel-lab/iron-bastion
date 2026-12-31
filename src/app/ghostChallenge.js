@@ -9,7 +9,12 @@
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { LIVE_FLAG, buildChallengeUrl, dequantizeAxis } from '../core/replayFormat.js';
-import { createArwingGhostHullGeometry } from '../entities/arwingGeometry.js';
+import {
+  ARWING_CORE_NOZZLE_ORIGINS,
+  DEFAULT_WORLD_SCALE,
+  RENDER_ORDER,
+  createArwingGhostHullGeometry,
+} from '../entities/arwingGeometry.js';
 
 const TICK_HZ = 60;
 const DT = 1 / TICK_HZ;
@@ -24,7 +29,6 @@ const BANK_ALPHA = 1 - Math.exp(-10.0 * DT);
 const ROLL_DURATION_SEC = 0.42;
 const GHOST_START_Y = 7.5;
 const GHOST_WORLD_Z = -3.5;
-const GHOST_WORLD_SCALE = 0.68;
 
 const GHOST_HULL_VERT = `
 varying vec3 vNormalView;
@@ -49,10 +53,12 @@ void main() {
   float scan = 0.84 + 0.16 * sin(vLocalPos.y * 38.0 - uTime * 7.5);
   float pulse = smoothstep(0.68, 1.0, sin(vLocalPos.z * 2.4 - uTime * 5.0) * 0.5 + 0.5);
   vec3 core = vec3(0.02, 0.28, 0.56);
-  vec3 rim = vec3(0.45, 0.98, 1.0) * 1.45;
+  vec3 rim = vec3(0.42, 0.96, 1.0) * 1.35;
   vec3 col = mix(core, rim, clamp(fresnel * 1.2 + pulse * 0.3, 0.0, 1.0)) * scan;
   float alpha = clamp((0.10 + fresnel * 0.78 + pulse * 0.14) * scan, 0.0, 0.92);
   gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 const GHOST_PLUME_VERT = `
@@ -70,14 +76,39 @@ void main() {
   float flicker = 0.88 + 0.12 * sin(uTime * 36.0 - vUv.y * 12.0);
   vec3 col = mix(vec3(0.08, 0.68, 1.0), vec3(0.65, 0.98, 1.0), fade);
   gl_FragColor = vec4(col * flicker, fade * 0.72);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
-/** @type {ReadonlyArray<[number, number, number, number, number]>} `[x, y, z, radius, length]` in unscaled Arwing space. */
-const GHOST_NOZZLES = Object.freeze([
-  [0, 0.03, 2.34, 0.28, 1.75],
-  [-0.88, -0.02, 2.3, 0.2, 1.25],
-  [0.88, -0.02, 2.3, 0.2, 1.25],
-]);
+function buildMergedPlumeGeometry(worldScale) {
+  const cones = ARWING_CORE_NOZZLE_ORIGINS.map(([x, y, z, r, len]) => {
+    const scaledLen = len * worldScale;
+    return new THREE.CylinderGeometry(0.02 * worldScale, r * worldScale, scaledLen, 10, 1, true)
+      .rotateX(Math.PI / 2)
+      .translate(x * worldScale, y * worldScale, z * worldScale + scaledLen * 0.5);
+  });
+  const tv = cones.reduce((s, g) => s + g.attributes.position.count, 0);
+  const ti = cones.reduce((s, g) => s + g.index.count, 0);
+  const pos = new Float32Array(tv * 3);
+  const uv = new Float32Array(tv * 2);
+  const idx = new Uint16Array(ti);
+  let [vOff, iOff] = [0, 0];
+  for (const g of cones) {
+    pos.set(g.attributes.position.array, vOff * 3);
+    uv.set(g.attributes.uv.array, vOff * 2);
+    const srcIdx = g.index.array;
+    for (let k = 0; k < srcIdx.length; k++) idx[iOff + k] = srcIdx[k] + vOff;
+    vOff += g.attributes.position.count;
+    iOff += srcIdx.length;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  merged.setIndex(new THREE.BufferAttribute(idx, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -190,7 +221,7 @@ export function extractGhostTrack(decodedReplay) {
 function buildGhostMesh(uTime) {
   const group = new THREE.Group();
   group.name = 'ghost-arwing';
-  const hullGeo = createArwingGhostHullGeometry(GHOST_WORLD_SCALE);
+  const hullGeo = createArwingGhostHullGeometry(DEFAULT_WORLD_SCALE);
   const depthPrePassMat = new THREE.MeshBasicMaterial({
     colorWrite: false,
     depthWrite: true,
@@ -198,7 +229,7 @@ function buildGhostMesh(uTime) {
   });
   const depthPrePass = new THREE.Mesh(hullGeo, depthPrePassMat);
   depthPrePass.name = 'ghost-arwing-depth';
-  depthPrePass.renderOrder = 19;
+  depthPrePass.renderOrder = RENDER_ORDER.GHOST_DEPTH;
   depthPrePass.castShadow = false;
   depthPrePass.receiveShadow = false;
   group.add(depthPrePass);
@@ -218,7 +249,7 @@ function buildGhostMesh(uTime) {
   });
   const hull = new THREE.Mesh(hullGeo, hullMat);
   hull.name = 'ghost-arwing-hull';
-  hull.renderOrder = 20;
+  hull.renderOrder = RENDER_ORDER.GHOST_HULL;
   hull.castShadow = false;
   hull.receiveShadow = false;
   group.add(hull);
@@ -232,25 +263,12 @@ function buildGhostMesh(uTime) {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
-  for (const [x, y, z, r, len] of GHOST_NOZZLES) {
-    const scaledLen = len * GHOST_WORLD_SCALE;
-    const coneGeo = new THREE.CylinderGeometry(
-      0.02 * GHOST_WORLD_SCALE,
-      r * GHOST_WORLD_SCALE,
-      scaledLen,
-      12,
-      1,
-      true
-    )
-      .rotateX(Math.PI / 2)
-      .translate(0, 0, scaledLen * 0.5);
-    const plume = new THREE.Mesh(coneGeo, plumeMat);
-    plume.position.set(x * GHOST_WORLD_SCALE, y * GHOST_WORLD_SCALE, z * GHOST_WORLD_SCALE);
-    plume.renderOrder = 21;
-    plume.castShadow = false;
-    plume.receiveShadow = false;
-    group.add(plume);
-  }
+  const plumes = new THREE.Mesh(buildMergedPlumeGeometry(DEFAULT_WORLD_SCALE), plumeMat);
+  plumes.name = 'ghost-arwing-plumes';
+  plumes.renderOrder = RENDER_ORDER.GHOST_PLUME;
+  plumes.castShadow = false;
+  plumes.receiveShadow = false;
+  group.add(plumes);
   return group;
 }
 
@@ -295,6 +313,9 @@ export function createGhostChallengeController({ scene = null, state = null, doc
   let active = false;
   let lastBadgeDelta = Number.NaN;
   let lastGhostScore = 0;
+  let lastSimTime = Number.NaN;
+  let lastPlayerScore = Number.NaN;
+  let lastFloorY = Number.NaN;
   const uTime = { value: 0 };
 
   const getBadge = () => doc?.getElementById?.('hud-ghost-badge') || null;
@@ -329,6 +350,9 @@ export function createGhostChallengeController({ scene = null, state = null, doc
     active = false;
     lastBadgeDelta = Number.NaN;
     lastGhostScore = 0;
+    lastSimTime = Number.NaN;
+    lastPlayerScore = Number.NaN;
+    lastFloorY = Number.NaN;
     uTime.value = 0;
   }
 
@@ -353,8 +377,15 @@ export function createGhostChallengeController({ scene = null, state = null, doc
 
   function update(simTime, playerScore = state?.score || 0, floorY = 0) {
     if (!active || !track || track.totalTicks === 0) return;
+    const tSec = Number(simTime) || 0;
+    const pScore = Number(playerScore) || 0;
+    const fY = Number(floorY) || 0;
+    if (tSec === lastSimTime && pScore === lastPlayerScore && fY === lastFloorY) return;
+    lastSimTime = tSec;
+    lastPlayerScore = pScore;
+    lastFloorY = fY;
     const n = track.totalTicks;
-    const fTick = clamp((Number(simTime) || 0) * TICK_HZ, 0, n - 1);
+    const fTick = clamp(tSec * TICK_HZ, 0, n - 1);
     const i0 = Math.floor(fTick);
     const i1 = i0 + 1 < n ? i0 + 1 : i0;
     const t = fTick - i0;
@@ -367,12 +398,12 @@ export function createGhostChallengeController({ scene = null, state = null, doc
     const gRoll = s[b0 + 3] + (s[b1 + 3] - s[b0 + 3]) * t;
     const gScore = track.scoreCurve[i0] + (track.scoreCurve[i1] - track.scoreCurve[i0]) * t;
     lastGhostScore = gScore;
-    uTime.value = Number(simTime) || 0;
+    uTime.value = tSec;
     if (mesh) {
-      mesh.position.set(gx, gy + (Number(floorY) || 0), GHOST_WORLD_Z);
+      mesh.position.set(gx, gy + fY, GHOST_WORLD_Z);
       mesh.rotation.set(0, 0, gBank + gRoll);
     }
-    syncBadge((Number(playerScore) || 0) - gScore);
+    syncBadge(pScore - gScore);
   }
 
   function getSummary(playerScore = state?.score || 0) {
@@ -397,6 +428,6 @@ export function createGhostChallengeController({ scene = null, state = null, doc
     isActive: () => active,
     getMesh: () => mesh,
     getTrack: () => track,
-    uTime,
+    getShaderTime: () => uTime.value,
   };
 }

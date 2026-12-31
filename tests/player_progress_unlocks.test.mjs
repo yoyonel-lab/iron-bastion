@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { COSMETIC_LOCKS_ENABLED, GHOST_CHALLENGE_ENABLED } from '../src/core/featureFlags.js';
 import { RECORDS_STORAGE_KEY, UNLOCKS_STORAGE_KEY, LEGACY_PROGRESS_STORAGE_KEY } from '../src/core/storageKeys.js';
 import {
-  COSMETIC_LOCKS_ENABLED,
-  GHOST_CHALLENGE_ENABLED,
   RANK_ORDER,
   LIVERY_UNLOCK_RULES,
   FINISH_UNLOCK_RULES,

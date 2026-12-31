@@ -2,8 +2,8 @@
 import { blurActiveControl } from '../core/keyBindings.js';
 import { deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settingsSpecs.js';
 import { CMD } from '../core/commandBus.js';
+import { COSMETIC_LOCKS_ENABLED } from '../core/featureFlags.js';
 import {
-  COSMETIC_LOCKS_ENABLED,
   getFinishUnlockHint,
   getLiveryUnlockHint,
   isFinishUnlocked,

@@ -492,12 +492,18 @@ export const freezeStaticMatrices = (root, animated = []) => {
   return root;
 };
 
-/** Canonical transparent render-order slots: distant backdrops (-3..-1) < entity/water VFX (0..10) < additive energy FX (11..13). */
+/**
+ * Canonical transparent render-order slots: distant backdrops (-3..-1) < entity/water VFX (0..10)
+ * < additive energy FX (11..13) < Ghost hologram overlay (19..21, non-interfering read-only).
+ */
 export const RENDER_ORDER = Object.freeze({
   GORGE_BACKDROP: -3,
   WATERFALL_CHUTES: -2,
   WATERFALL_MIST: -1,
   ADDITIVE_ENERGY_FX: 11,
+  GHOST_DEPTH: 19,
+  GHOST_HULL: 20,
+  GHOST_PLUME: 21,
 });
 
 /**

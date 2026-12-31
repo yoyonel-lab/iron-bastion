@@ -1,7 +1,8 @@
 // @ts-check
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
 import { ARWING_FINISHES, ARWING_LIVERIES } from '../core/arwingLiveries.js';
-import { COSMETIC_LOCKS_ENABLED, GHOST_CHALLENGE_ENABLED, MEDAL_CATALOG } from '../core/playerProgress.js';
+import { COSMETIC_LOCKS_ENABLED, GHOST_CHALLENGE_ENABLED } from '../core/featureFlags.js';
+import { MEDAL_CATALOG } from '../core/playerProgress.js';
 
 const MEDAL_LABELS = Object.freeze(Object.fromEntries(MEDAL_CATALOG.map((m) => [m.id, m.label])));
 

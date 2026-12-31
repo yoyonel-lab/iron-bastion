@@ -1,7 +1,7 @@
 // @ts-check
 import { checkSimVersionCompat } from '../core/replayFormat.js';
 import { blurActiveControl } from '../core/keyBindings.js';
-import { GHOST_CHALLENGE_ENABLED } from '../core/playerProgress.js';
+import { GHOST_CHALLENGE_ENABLED } from '../core/featureFlags.js';
 import { resolveSectorShortLabel } from './sectorCatalog.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');

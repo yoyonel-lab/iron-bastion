@@ -7,6 +7,7 @@ import {
   parseCloudReplayParam,
   quantizeAxis,
 } from '../src/core/replayFormat.js';
+import { RENDER_ORDER } from '../src/entities/arwingGeometry.js';
 import {
   buildChallengeUrl,
   createGhostChallengeController,
@@ -104,31 +105,36 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
   // Ahead state
   ctrl.update(2.5, 6500, 14);
   const ghostMesh = ctrl.getMesh();
+  assert.equal(ghostMesh.children.length, 3, 'expected exactly 3 draw calls (depth + hull + merged plumes)');
   const depthMesh = ghostMesh.children.find((c) => c.name === 'ghost-arwing-depth');
   assert.ok(depthMesh, 'expected depth pre-pass mesh to prevent internal hologram self-overdraw');
   assert.equal(depthMesh.material.colorWrite, false);
   assert.equal(depthMesh.material.depthWrite, true);
-  assert.equal(depthMesh.renderOrder, 19);
+  assert.equal(depthMesh.renderOrder, RENDER_ORDER.GHOST_DEPTH);
   const hullMesh = ghostMesh.children.find((c) => c.name === 'ghost-arwing-hull');
+  const hullVerts = hullMesh?.geometry?.attributes?.position?.count ?? 0;
+  const hullTris = hullVerts / 3;
   assert.ok(
-    hullMesh && hullMesh.geometry?.attributes?.position?.count >= 17000,
-    'expected real lofted Arwing hull mesh with >= 17000 vertices'
+    hullMesh && hullTris >= 1400 && hullTris <= 2400,
+    `expected lean outer-silhouette Arwing Mk-IV LOD in [1400, 2400] tris, got ${hullTris}`
   );
+  assert.equal(hullMesh.geometry.index, null, 'expected non-indexed ghost hull geometry');
+  assert.equal(hullMesh.geometry.attributes.uv, undefined, 'expected uv stripped on ghost hull');
+  assert.equal(hullMesh.geometry.attributes.aPartId, undefined, 'expected aPartId stripped on ghost hull');
   assert.ok(hullMesh.material instanceof THREE.ShaderMaterial, 'expected ShaderMaterial on ghost hull');
-  assert.equal(hullMesh.renderOrder, 20);
-  const plumes = ghostMesh.children.filter((c) => c !== depthMesh && c !== hullMesh);
-  assert.equal(plumes.length, 3, 'expected 3 additive cyan exhaust plumes');
-  for (const p of plumes) {
-    assert.equal(p.renderOrder, 21);
-    assert.equal(p.material.blending, THREE.AdditiveBlending);
-    assert.equal(p.material.depthWrite, false);
-  }
+  assert.equal(hullMesh.renderOrder, RENDER_ORDER.GHOST_HULL);
+  const plumeMesh = ghostMesh.children.find((c) => c.name === 'ghost-arwing-plumes');
+  assert.ok(plumeMesh, 'expected single merged ghost-arwing-plumes mesh');
+  assert.equal(plumeMesh.renderOrder, RENDER_ORDER.GHOST_PLUME);
+  assert.equal(plumeMesh.material.blending, THREE.AdditiveBlending);
+  assert.equal(plumeMesh.material.depthWrite, false);
   assert.equal(hullMesh.material.uniforms.uTime.value, 2.5);
-  assert.equal(ctrl.uTime.value, 2.5);
+  assert.equal(ctrl.getShaderTime(), 2.5);
   ghostMesh.traverse((o) => {
     if (o.geometry) {
       assert.notEqual(o.geometry.type, 'SphereGeometry');
       assert.notEqual(o.geometry.type, 'BoxGeometry');
+      assert.notEqual(o.geometry.type, 'ConeGeometry');
     }
   });
   assert.equal(badge.classList.contains('is-hidden'), false);
@@ -137,6 +143,17 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
   assert.ok(badge.textContent.startsWith('GHOST +'));
   assert.equal(ctrl.getMesh().position.z, -3.5);
   assert.ok(ctrl.getMesh().position.y >= 16.2);
+
+  // Paused / render-on-demand early-out skips redundant position/badge writes
+  const prevPosSet = ghostMesh.position.set.bind(ghostMesh.position);
+  let posWrites = 0;
+  ghostMesh.position.set = (...args) => {
+    posWrites++;
+    return prevPosSet(...args);
+  };
+  ctrl.update(2.5, 6500, 14);
+  assert.equal(posWrites, 0, 'expected paused update with identical args to early-out');
+  ghostMesh.position.set = prevPosSet;
 
   // Behind state
   ctrl.update(2.5, 1000, 0);
@@ -180,7 +197,7 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
   ctrl.stop();
   assert.equal(ctrl.isActive(), false);
   assert.equal(scene.children.length, 0);
-  assert.equal(disposedGeoCount, 4);
+  assert.equal(disposedGeoCount, 2);
   assert.equal(disposedMatCount, 3);
   assert.equal(badge.classList.contains('is-hidden'), true);
 });
@@ -324,12 +341,44 @@ test('corrupt ?replay=last base64 falls back to notice + start menu with 0 leake
       audio: { ensureAllScores: async () => {} },
       sim: { startMission: () => assert.fail('must not start mission on corrupt ghost payload') },
     };
-    await launchReplayModeImpl(b, 'last', false, {});
+    await launchReplayModeImpl(b, 'last', false, { ghostChallengeEnabled: true });
     assert.equal(scene.children.length, 0);
     assert.equal(notices.length, 1);
     assert.equal(startMenuRevealed, 1);
     assert.equal(loopStarted, 1);
   } finally {
     globalThis.localStorage = prevStorage;
+  }
+});
+
+test('launchReplayModeImpl gates Ghost URL entrypoints off when GHOST_CHALLENGE_ENABLED is false', async () => {
+  const { launchReplayModeImpl } = await import('../src/app/replaySession.js');
+  for (const [replayUrl, query] of [
+    ['last', 'replay=last&mode=ghost'],
+    ['0123456789abcdef', 'replay=0123456789abcdef'],
+  ]) {
+    const scene = new THREE.Scene();
+    const notices = [];
+    let startMenuRevealed = 0;
+    let loopStarted = 0;
+    const b = {
+      splash: { dismissImmediate: () => {}, revealStartMenu: () => startMenuRevealed++ },
+      refs: {
+        ghostChallenge: null,
+        uiShell: { showReplayNotice: (m) => notices.push(m) },
+        loop: { start: () => loopStarted++ },
+      },
+      gfx: { scene },
+      state: { score: 0 },
+      urlParams: new URLSearchParams(query),
+      exposeDebugApi: async () => {},
+      audio: { ensureAllScores: async () => {} },
+      sim: { startMission: () => assert.fail(`must not start mission for ${query}`) },
+    };
+    await launchReplayModeImpl(b, replayUrl, false, {});
+    assert.deepEqual(notices, ['GHOST CHALLENGE DISABLED']);
+    assert.equal(startMenuRevealed, 1);
+    assert.equal(loopStarted, 1);
+    assert.equal(scene.children.length, 0);
   }
 });

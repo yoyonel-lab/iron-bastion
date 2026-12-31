@@ -10,12 +10,6 @@ import { ARWING_FINISH_KEYS, ARWING_LIVERY_KEYS } from './arwingLiveries.js';
 /** Schema version for persisted player records (`iron_bastion_records_v1`). */
 export const RECORDS_SCHEMA_VERSION = 1;
 
-/** Feature flag gating Arwing livery & PBR finish locks in live UI (disabled for now; unlock engine preserved). */
-export const COSMETIC_LOCKS_ENABLED = false;
-
-/** Feature flag gating Ghost Challenge UI entrypoints (disabled pending #333 overhaul; engine & Fresnel mesh preserved). */
-export const GHOST_CHALLENGE_ENABLED = false;
-
 /** Ordered valid sector identifiers (`1..4`). */
 export const SECTOR_IDS = Object.freeze([1, 2, 3, 4]);
 
