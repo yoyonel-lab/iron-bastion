@@ -6,6 +6,7 @@ import { getSessionCaps } from '../core/sessionFsm.js';
 import { MS_PER_SEC } from '../core/time.js';
 import {
   applyInterpolatedTransforms,
+  applyPhotoRoll,
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 } from '../graphics/GraphicEngine.js';
@@ -26,7 +27,7 @@ const DEFAULT_SMOKE_BRIGHTNESS = 0.4;
 /** Tolerance for detecting photo-mode camera signature changes (world units / deg / quat). */
 const PHOTO_CAM_EPS = 1e-5;
 /** Maximum frame gap treated as a valid frame-history delta while in photo orbit (ms). */
-const PHOTO_DT_VALID_MAX_MS = 100;
+const PHOTO_DT_VALID_MAX_MS = 50;
 /** Minimum idle interval before flushing resolved async GPU timer results to the F2 HUD (ms). */
 const PHOTO_HUD_SYNC_INTERVAL_MS = 220;
 const noop = () => {};
@@ -581,7 +582,7 @@ export function createGameLoop(cfg) {
     return false;
   }
 
-  function pollPhotoIdleQueries(now) {
+  function pollIdleGpuQueries(now) {
     const gt = postfx.gpuTimesMs;
     const prevScene = gt?.scene;
     const prevGrade = gt?.grade;
@@ -594,7 +595,12 @@ export function createGameLoop(cfg) {
     }
   }
 
-  function stepPhotoOrbitSuspended(now) {
+  function isFpsCappedAt(now) {
+    const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
+    return fpsCap > 0 && now - lastRenderTimeMs < MS_PER_SEC / fpsCap - FPS_CAP_EPSILON_MS;
+  }
+
+  function stepPhotoOrbitSuspended(now, rafStart) {
     if (!wasPhotoOrbit) {
       wasPhotoOrbit = true;
       photoCamSigValid = false;
@@ -605,8 +611,13 @@ export function createGameLoop(cfg) {
     const activeCam = postfx.getCamera?.() || camera;
     const demand = pausedRenderRequested || photoOrbitDirty || hasPhotoCamChanged(activeCam);
     if (!demand) {
-      pollPhotoIdleQueries(now);
+      if (orbitUpdated) applyPhotoRoll(camera, state);
+      pollIdleGpuQueries(now);
       loopStats.skippedPausedFrames++;
+      return true;
+    }
+    if (!pausedRenderRequested && photoCamSigValid && isFpsCappedAt(now)) {
+      if (orbitUpdated) applyPhotoRoll(camera, state);
       return true;
     }
     const forceSync = Boolean(pausedRenderRequested || !photoCamSigValid);
@@ -625,6 +636,7 @@ export function createGameLoop(cfg) {
     } finally {
       interpArgs.skipOrbitUpdate = false;
     }
+    loopStats.lastWorkCpuMs = performance.now() - rafStart;
     readPhotoCamSig(postfx.getCamera?.() || camera, photoCamSig);
     photoCamSigValid = true;
     return true;
@@ -636,7 +648,7 @@ export function createGameLoop(cfg) {
     return !isAnimatedNonCombatState();
   }
 
-  function tryStepSuspendedTick(now) {
+  function tryStepSuspendedTick(now, rafStart) {
     const secondary = Boolean(isSecondaryActive());
     if (wasSecondaryActive && !secondary) pausedRenderRequested = true;
     wasSecondaryActive = secondary;
@@ -645,13 +657,13 @@ export function createGameLoop(cfg) {
       wasPhotoOrbit = false;
       photoCamSigValid = false;
       photoOrbitDirty = false;
-      photoHudNeedsRefresh = false;
     }
     const suspended = secondary || shouldSuspendRender();
     if (!suspended) {
       if (wasSuspended) {
         lastRenderTimeMs = -Infinity;
         pendingRenderDt = pendingRawDtMs = 0;
+        photoHudNeedsRefresh = false;
       }
       wasSuspended = false;
       pausedRenderRequested = false;
@@ -659,15 +671,22 @@ export function createGameLoop(cfg) {
     }
     wasSuspended = true;
     pendingRenderDt = pendingRawDtMs = 0;
-    if (!secondary && photoOrbit && !isModalSuspended()) return stepPhotoOrbitSuspended(now);
+    if (!secondary && photoOrbit && !isModalSuspended()) return stepPhotoOrbitSuspended(now, rafStart);
     if (secondary || !pausedRenderRequested) {
+      if (!secondary) pollIdleGpuQueries(now);
       loopStats.skippedPausedFrames++;
       return true;
     }
     pausedRenderRequested = false;
     lastRenderTimeMs = now;
+    lastPhotoHudSyncMs = now;
     liveShaderTime = state.simTime || liveShaderTime;
     renderFrame(frozenAlpha, liveShaderTime, now, 0, 0, true);
+    loopStats.lastWorkCpuMs = performance.now() - rafStart;
+    if (photoOrbit) {
+      readPhotoCamSig(postfx.getCamera?.() || camera, photoCamSig);
+      photoCamSigValid = true;
+    }
     return true;
   }
 
@@ -685,7 +704,7 @@ export function createGameLoop(cfg) {
     const realDt = Math.max(0.0001, (now - lastFrameTime) / MS_PER_SEC);
     lastFrameTime = now;
     stepSimulation(realDt);
-    if (tryStepSuspendedTick(now)) return;
+    if (tryStepSuspendedTick(now, rafStart)) return;
     const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, MAX_STEP_DT_SEC) * (state.fxTs ?? 1);
     liveShaderTime += stepDt;
     const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;

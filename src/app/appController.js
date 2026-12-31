@@ -110,7 +110,12 @@ export function createAppController(cfg) {
     const open = uiShell?.settingsPanel?.toggleProfiler?.(f);
     if (open) {
       onVisualChange();
-      vramReady?.then?.(() => onVisualChange());
+      vramReady?.then?.(
+        () => {
+          if (uiShell?.isProfilerOpen?.() !== false) onVisualChange();
+        },
+        () => {}
+      );
     }
     return open;
   };

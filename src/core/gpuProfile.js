@@ -118,7 +118,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     256,
     true,
     false,
-    125,
+    150,
     aa(4, false, true)
   ),
   [G.SOFTWARE]: mkPol(

@@ -388,9 +388,12 @@ test('Issue #126: main loop suspends renderFrame in pause/modal/secondary, coale
   }
 });
 
-test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener, pos/fov/quat dirties, and modal suspend', () => {
+test('PHOTO_ORBIT render-on-demand: rolled idle quaternion (M1), frozen shader time (M2), single damped update (m2), fpsCap (m3), and idle GPU timer flush (m6)', () => {
   const listeners = new Map();
   let modalSuspended = false;
+  let paused = false;
+  let dampingTicks = 0;
+  let updateCalls = 0;
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000);
   camera.position.set(0, 6, 12);
   const target = new THREE.Vector3(0, 5, 0);
@@ -405,18 +408,28 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     emit: (ev) => {
       for (const fn of listeners.get(ev) || []) fn();
     },
-    // Mimics Three.js OrbitControls.update() resetting quaternion via lookAt(target)
+    // Mimics Three.js OrbitControls.update(): resets quaternion via lookAt(target), returns true while damping
     update: () => {
+      updateCalls++;
       camera.lookAt(target);
+      if (dampingTicks > 0) {
+        dampingTicks--;
+        camera.position.x += 0.05;
+        return true;
+      }
       return false;
     },
   };
-  let renderHook = null;
+  const skyUniforms = { uTime: { value: 0 }, uScrollZ: { value: 0 } };
+  const settings = { ...PRESETS.HIGH, preset: 'HIGH', fpsCap: 0 };
   const gpuTimesMs = { offscreen: null, scene: null, bloom: null, grade: null };
   let resolveNextPollScene = null;
   const fixture = makeLoopFixture({
+    camera,
     orbitControls,
-    isPaused: () => false,
+    skyUniforms,
+    settings,
+    isPaused: () => paused,
     isModalSuspended: () => modalSuspended,
     postfx: {
       gpuTimesMs,
@@ -427,7 +440,6 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
       updateSunFlare() {},
       render: () => {
         fixture.log.renders++;
-        renderHook?.();
       },
       pollGpuQueries: () => {
         fixture.log.queries++;
@@ -439,11 +451,9 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     },
   });
   const { state, log, loop } = fixture;
+  state.simTime = 12.5;
   forceGameState(state, GAME_STATE.PAUSED_PHOTO);
   state.photoRollDeg = 25;
-  // Simulate applyInterpolatedTransforms applying roll after OrbitControls.update()
-  const rollQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.436);
-  renderHook = () => camera.quaternion.multiply(rollQ);
 
   let rafCb = null;
   const origRaf = globalThis.requestAnimationFrame;
@@ -456,9 +466,14 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     assert.equal(listeners.get('change')?.size, 1, 'start() must subscribe orbit change listener');
     let t = performance.now();
 
-    // Entry renders once; subsequent idle ticks must NOT loop even with non-zero roll
+    // Entry renders once (with single orbitControls.update() per tick via skipOrbitUpdate)
+    const callsBeforeEntry = updateCalls;
     rafCb((t += 16));
     assert.equal(log.renders, 1);
+    assert.equal(updateCalls - callsBeforeEntry, 1, 'skipOrbitUpdate must prevent double orbitControls.update()');
+    assert.equal(skyUniforms.uTime.value, 12.5, 'M2: shader time stays frozen at simTime in PAUSED_PHOTO');
+    const rolledQuatEntry = camera.quaternion.clone();
+    assert.ok(Math.abs(rolledQuatEntry.z) > 0.15, 'Rendered quaternion must carry photoRollDeg');
     const qAfterEntry = log.queries;
     const skippedBefore = loop.getStats().skippedPausedFrames;
     rafCb((t += 16));
@@ -467,34 +482,68 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     assert.equal(log.renders, 1, 'Non-zero photoRollDeg must not trigger infinite re-render loop');
     assert.equal(log.queries, qAfterEntry + 3, 'Idle PHOTO_ORBIT must keep polling GPU queries');
     assert.equal(loop.getStats().skippedPausedFrames, skippedBefore + 3);
+    assert.ok(
+      Math.abs(camera.quaternion.z - rolledQuatEntry.z) < 1e-4,
+      'M1: idle orbitControls.update() must preserve rolled camera.quaternion for Studio bridge'
+    );
+    assert.equal(skyUniforms.uTime.value, 12.5, 'M2: shader time must not advance while idle in PAUSED_PHOTO');
+
+    // Damping: update() returning true drives 1 render per tick (1 update() each) then settles to 0
+    dampingTicks = 2;
+    const callsBeforeDamp = updateCalls;
+    rafCb((t += 16));
+    assert.equal(log.renders, 2);
+    assert.equal(updateCalls - callsBeforeDamp, 1, 'Single orbitControls.update() on damped render tick');
+    rafCb((t += 16));
+    assert.equal(log.renders, 3);
+    assert.equal(updateCalls - callsBeforeDamp, 2);
+    rafCb((t += 16));
+    assert.equal(log.renders, 3, 'Settled damping returns to 0 renders');
+    assert.equal(skyUniforms.uTime.value, 12.5, 'M2: shader time stays frozen across drag frames');
+
+    // fpsCap=60 throttles continuous damped orbit renders at 120Hz rAF while requestPausedRender() bypasses cap
+    settings.fpsCap = 60;
+    dampingTicks = 3;
+    rafCb((t += 16)); // render #4 (24ms after #3)
+    assert.equal(log.renders, 4);
+    rafCb((t += 8)); // 8ms < 15.17ms -> throttled by fpsCap!
+    assert.equal(log.renders, 4, 'm3: fpsCap=60 must throttle sub-cap damped photo ticks');
+    rafCb((t += 9)); // 17ms >= 15.17ms -> renders #5
+    assert.equal(log.renders, 5);
+    assert.equal(loop.requestPausedRender(), true);
+    rafCb((t += 4)); // explicit invalidation bypasses fpsCap -> renders #6
+    assert.equal(log.renders, 6);
+    settings.fpsCap = 0;
+    rafCb((t += 16)); // settle
+    const rAfterDamp = log.renders;
 
     // OrbitControls 'change' event triggers exactly 1 render
     orbitControls.emit('change');
     rafCb((t += 16));
-    assert.equal(log.renders, 2);
+    assert.equal(log.renders, rAfterDamp + 1);
     rafCb((t += 16));
-    assert.equal(log.renders, 2);
+    assert.equal(log.renders, rAfterDamp + 1);
 
     // Camera position change triggers 1 render
     camera.position.x += 1.5;
     rafCb((t += 16));
-    assert.equal(log.renders, 3);
+    assert.equal(log.renders, rAfterDamp + 2);
     rafCb((t += 16));
-    assert.equal(log.renders, 3);
+    assert.equal(log.renders, rAfterDamp + 2);
 
     // Camera FOV change triggers 1 render
     camera.fov = 65;
     rafCb((t += 16));
-    assert.equal(log.renders, 4);
+    assert.equal(log.renders, rAfterDamp + 3);
     rafCb((t += 16));
-    assert.equal(log.renders, 4);
+    assert.equal(log.renders, rAfterDamp + 3);
 
     // Roll angle change triggers 1 render
     state.photoRollDeg = 10;
     rafCb((t += 16));
-    assert.equal(log.renders, 5);
+    assert.equal(log.renders, rAfterDamp + 4);
     rafCb((t += 16));
-    assert.equal(log.renders, 5);
+    assert.equal(log.renders, rAfterDamp + 4);
 
     // When orbitControls is disabled, quaternion change triggers 1 render
     orbitControls.enabled = false;
@@ -527,6 +576,24 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     assert.equal(log.hudCalls.length, hudBeforePoll + 1, 'Resolved async GPU timer must flush HUD once');
     rafCb((t += 300)); // stays quiet after flush
     assert.equal(log.hudCalls.length, hudBeforePoll + 1);
+
+    // m6: Generic normal PAUSED (non-photo) also polls async GPU timers and flushes HUD once
+    forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+    paused = true;
+    loop.requestPausedRender();
+    rafCb((t += 16));
+    const hudBeforeNormalPause = log.hudCalls.length;
+    const rendersBeforeNormalPause = log.renders;
+    resolveNextPollScene = 9.87;
+    rafCb((t += 16));
+    assert.equal(log.renders, rendersBeforeNormalPause);
+    rafCb((t += 230));
+    assert.equal(log.renders, rendersBeforeNormalPause);
+    assert.equal(
+      log.hudCalls.length,
+      hudBeforeNormalPause + 1,
+      'Normal PAUSED must also flush async GPU timer to HUD'
+    );
 
     loop.stop();
     assert.equal(listeners.get('change')?.size, 0, 'stop() must unsubscribe orbit change listener');
@@ -583,11 +650,25 @@ test('Fix 2 DRS: fast supersampling shed, severe drop step, and iGPU/dGPU resCei
   assert.equal(upScaler.step(120, true, 100), false, 'iGPU DRS must not upscale past 100%');
   assert.equal(sUp.get().resScale, 100);
 
-  // Switching to dGPU permits upscaling to 125%
+  // Switching to dGPU permits upscaling to 150% + onDynamicScale callback path
   activeGp = rtx;
   upScaler.reset();
   assert.equal(upScaler.step(120, true, 100), true);
   assert.equal(sUp.get().resScale, 105);
+
+  const dynCalls = [];
+  const sCb = createSettingsStore(
+    { ...PRESETS.ULTRA, resScale: 125, resCeiling: 125, fpsFloor: 60, fpsCap: 0 },
+    { persist: () => {} }
+  );
+  const cbScaler = createDynamicResScaler({
+    settingsStore: sCb,
+    gpuProfile: iris,
+    onDynamicScale: (next) => dynCalls.push(next),
+  });
+  assert.equal(cbScaler.step(40, true, 35), true);
+  assert.deepEqual(dynCalls, [115]);
+  assert.equal(sCb.get().resScale, 115);
 });
 
 test('createGameLoop invokes postfx.timeGpuPass(offscreen) when present, falls back cleanly when absent, and updates lastWorkCpuMs', () => {

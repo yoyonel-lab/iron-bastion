@@ -523,6 +523,19 @@ function syncWaterfallPlateauOcclusion(activeScenery, oceanMesh, waterFloorY, th
   if (oceanMesh) oceanMesh.visible = !plateauCovered;
 }
 
+/**
+ * Applies the active photo-mode Dutch-angle camera roll (`state.photoRollDeg`) onto `camera.quaternion`.
+ * Idempotent after `orbitControls.update()` (which resets orientation via `lookAt`).
+ * @param {THREE.Camera | null | undefined} camera - Active Three.js camera.
+ * @param {{ photoRollDeg?: number } | null | undefined} state - Simulation/photo state holding `photoRollDeg`.
+ */
+export function applyPhotoRoll(camera, state) {
+  if (state?.photoRollDeg && camera?.quaternion)
+    camera.quaternion.multiply(
+      _photoRollQuat.setFromAxisAngle(_photoRollAxis, state.photoRollDeg * PHOTO_DEG_TO_RAD)
+    );
+}
+
 function syncFrameCamera(a, alpha, frozen) {
   const { state, kin, camera, orbitControls } = a;
   const holdPhotoCam =
@@ -535,10 +548,7 @@ function syncFrameCamera(a, alpha, frozen) {
     return;
   }
   if (!a.skipOrbitUpdate) orbitControls?.update?.();
-  if (state.photoRollDeg)
-    camera.quaternion.multiply(
-      _photoRollQuat.setFromAxisAngle(_photoRollAxis, state.photoRollDeg * PHOTO_DEG_TO_RAD)
-    );
+  applyPhotoRoll(camera, state);
 }
 
 /**

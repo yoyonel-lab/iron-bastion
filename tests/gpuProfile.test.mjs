@@ -397,7 +397,7 @@ test('Lot P2 Render SSOT: R10a procedural texture tiers, R4b MSAA DRS buckets & 
 test('Fix 2 GPU supersampling guard: maxRecommendedResScale, resolveDrsResCeiling, and advice warning', () => {
   assert.equal(GPU_PROFILE_POLICIES.TBDR_MOBILE.maxRecommendedResScale, 100);
   assert.equal(GPU_PROFILE_POLICIES.IGPU_DESKTOP.maxRecommendedResScale, 100);
-  assert.equal(GPU_PROFILE_POLICIES.DGPU_DESKTOP.maxRecommendedResScale, 125);
+  assert.equal(GPU_PROFILE_POLICIES.DGPU_DESKTOP.maxRecommendedResScale, 150);
   assert.equal(GPU_PROFILE_POLICIES.SOFTWARE.maxRecommendedResScale, 100);
 
   const mali = detectGpuProfile({ renderer: 'Mali-G610 MC4' });
@@ -410,6 +410,7 @@ test('Fix 2 GPU supersampling guard: maxRecommendedResScale, resolveDrsResCeilin
   assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, mali), 100);
   assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, sw), 100);
   assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, rtx), 125);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 150, resScale: 100, fpsFloor: 60 }, rtx), 150);
   assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 0 }, iris), 125);
   assert.equal(resolveDrsResCeiling({ resScale: 120, fpsFloor: 60 }, iris), 100);
   assert.equal(resolveDrsResCeiling({ resCeiling: 85, fpsFloor: 60 }, iris), 85);
