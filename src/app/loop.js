@@ -27,6 +27,8 @@ const DEFAULT_SMOKE_BRIGHTNESS = 0.4;
 const PHOTO_CAM_EPS = 1e-5;
 /** Maximum frame gap treated as a valid frame-history delta while in photo orbit (ms). */
 const PHOTO_DT_VALID_MAX_MS = 100;
+/** Minimum idle interval before flushing resolved async GPU timer results to the F2 HUD (ms). */
+const PHOTO_HUD_SYNC_INTERVAL_MS = 220;
 const noop = () => {};
 
 /**
@@ -143,6 +145,8 @@ export function createGameLoop(cfg) {
   let photoCamSigValid = false;
   let wasPhotoOrbit = false;
   let photoOrbitDirty = false;
+  let photoHudNeedsRefresh = false;
+  let lastPhotoHudSyncMs = -Infinity;
   const onOrbitChange = () => {
     photoOrbitDirty = true;
   };
@@ -577,6 +581,19 @@ export function createGameLoop(cfg) {
     return false;
   }
 
+  function pollPhotoIdleQueries(now) {
+    const gt = postfx.gpuTimesMs;
+    const prevScene = gt?.scene;
+    const prevGrade = gt?.grade;
+    postfx.pollGpuQueries?.();
+    if (gt && (gt.scene !== prevScene || gt.grade !== prevGrade)) photoHudNeedsRefresh = true;
+    if (photoHudNeedsRefresh && now - lastPhotoHudSyncMs >= PHOTO_HUD_SYNC_INTERVAL_MS) {
+      photoHudNeedsRefresh = false;
+      lastPhotoHudSyncMs = now;
+      syncHud(now);
+    }
+  }
+
   function stepPhotoOrbitSuspended(now) {
     if (!wasPhotoOrbit) {
       wasPhotoOrbit = true;
@@ -588,7 +605,7 @@ export function createGameLoop(cfg) {
     const activeCam = postfx.getCamera?.() || camera;
     const demand = pausedRenderRequested || photoOrbitDirty || hasPhotoCamChanged(activeCam);
     if (!demand) {
-      postfx.pollGpuQueries?.();
+      pollPhotoIdleQueries(now);
       loopStats.skippedPausedFrames++;
       return true;
     }
@@ -600,6 +617,7 @@ export function createGameLoop(cfg) {
     const rawDtMs = hasPrev ? Math.max(0, now - lastRenderTimeMs) : FIXED_DT * MS_PER_SEC;
     if (hasPrev) pushFrameMs(rawDtMs);
     lastRenderTimeMs = now;
+    lastPhotoHudSyncMs = now;
     liveShaderTime = state.simTime || liveShaderTime;
     interpArgs.skipOrbitUpdate = orbitUpdated;
     try {
@@ -627,6 +645,7 @@ export function createGameLoop(cfg) {
       wasPhotoOrbit = false;
       photoCamSigValid = false;
       photoOrbitDirty = false;
+      photoHudNeedsRefresh = false;
     }
     const suspended = secondary || shouldSuspendRender();
     if (!suspended) {

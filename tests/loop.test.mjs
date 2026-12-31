@@ -412,11 +412,14 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     },
   };
   let renderHook = null;
+  const gpuTimesMs = { offscreen: null, scene: null, bloom: null, grade: null };
+  let resolveNextPollScene = null;
   const fixture = makeLoopFixture({
     orbitControls,
     isPaused: () => false,
     isModalSuspended: () => modalSuspended,
     postfx: {
+      gpuTimesMs,
       getCamera: () => camera,
       getCinematicPass: () => ({
         uniforms: { uTime: { value: 0 }, uRollRefract: { value: 0 }, uRollCenter: { value: new THREE.Vector2() } },
@@ -426,7 +429,13 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
         fixture.log.renders++;
         renderHook?.();
       },
-      pollGpuQueries: () => fixture.log.queries++,
+      pollGpuQueries: () => {
+        fixture.log.queries++;
+        if (resolveNextPollScene !== null) {
+          gpuTimesMs.scene = resolveNextPollScene;
+          resolveNextPollScene = null;
+        }
+      },
     },
   });
   const { state, log, loop } = fixture;
@@ -503,6 +512,21 @@ test('Fix 1 PHOTO_ORBIT render-on-demand: roll stability, orbit change listener,
     camera.position.z += 2;
     rafCb((t += 16));
     assert.equal(log.renders, rAfterDisable + 1);
+
+    // Async GPU timer resolving while idle refreshes HUD once after >= 220ms with 0 extra renders
+    modalSuspended = false;
+    rafCb((t += 16)); // settle camera move that occurred while modal was open
+    const hudBeforePoll = log.hudCalls.length;
+    const rendersBeforePoll = log.renders;
+    resolveNextPollScene = 12.34;
+    rafCb((t += 16)); // poll resolves gpuTimesMs.scene, waits for 220ms HUD interval
+    assert.equal(log.renders, rendersBeforePoll);
+    assert.equal(log.hudCalls.length, hudBeforePoll);
+    rafCb((t += 230)); // idle flush updates F2 HUD with resolved GPU pass timing
+    assert.equal(log.renders, rendersBeforePoll, 'Idle F2 GPU timer flush must execute 0 renders');
+    assert.equal(log.hudCalls.length, hudBeforePoll + 1, 'Resolved async GPU timer must flush HUD once');
+    rafCb((t += 300)); // stays quiet after flush
+    assert.equal(log.hudCalls.length, hudBeforePoll + 1);
 
     loop.stop();
     assert.equal(listeners.get('change')?.size, 0, 'stop() must unsubscribe orbit change listener');
