@@ -22,7 +22,8 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   sssStrength: 0.08,
   fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 780])),
   lod0MaxStreamDist: 800,
-  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([630, 3600])),
+  lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1750])),
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([630, 1780])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
     Object.freeze([
       Object.freeze([
@@ -34,6 +35,37 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
         [0.34, 0.82],
         [0.17, 0.68],
         [0.17, 0.34],
+      ]),
+    ])
+  ),
+});
+
+/** Single source of truth for the baked `S4_Cirque_Canopy_Cluster_LOD2` 7-tree HLOD atlas contract. */
+export const S4_CANOPY_CLUSTER_SPEC = Object.freeze({
+  cols: 8,
+  rows: 2,
+  centerY: 0.3,
+  orthoRadius: 1.28,
+  zBias: 0.24,
+  elMinRad: (15 * Math.PI) / 180,
+  elMaxRad: (45 * Math.PI) / 180,
+  uvPad: 0.004,
+  alphaCutoff: 0.45,
+  albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
+  sssStrength: 0.08,
+  fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1750])),
+  streamRange: /** @type {readonly [number, number]} */ (Object.freeze([1490, 5600])),
+  cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
+    Object.freeze([
+      Object.freeze([
+        [0.32, 0.19],
+        [0.71, 0.19],
+        [0.9, 0.38],
+        [0.9, 0.62],
+        [0.71, 0.81],
+        [0.3, 0.81],
+        [0.1, 0.61],
+        [0.1, 0.41],
       ]),
     ])
   ),

@@ -59,6 +59,20 @@ const TARGETS = {
     blurPasses: 3,
     isPalm: false,
   },
+  cluster: {
+    name: 'cluster',
+    albedoOut: path.join(TEX_DIR, 's4_canopy_cluster_albedo.webp'),
+    normalOut: path.join(TEX_DIR, 's4_canopy_cluster_normal.webp'),
+    centerY: 0.3,
+    orthoRadius: 1.28,
+    dilateRadius: 6,
+    erodeRadius: 5,
+    trunkDilateRadius: 0,
+    speckMinRatio: 0.015,
+    useTotalArea: false,
+    blurPasses: 3,
+    isPalm: false,
+  },
 };
 
 const AZ_COUNT = 8;
@@ -76,9 +90,9 @@ function parseTargets(argv) {
     if (a === '--target' && argv[i + 1]) targetArg = argv[++i];
     else if (a.startsWith('--target=')) targetArg = a.slice('--target='.length);
   }
-  if (targetArg === 'all') return ['canopy', 'palm', 'bush'];
+  if (targetArg === 'all') return ['canopy', 'palm', 'bush', 'cluster'];
   if (TARGETS[targetArg]) return [targetArg];
-  throw new Error(`Invalid --target "${targetArg}" (expected canopy|palm|bush|all)`);
+  throw new Error(`Invalid --target "${targetArg}" (expected canopy|palm|bush|cluster|all)`);
 }
 
 const CRC32_TABLE = new Uint32Array(256);
@@ -494,6 +508,7 @@ function buildInPageBakeScript() {
     const THREE = await import('three');
     const {
       buildCirqueCanopyGeo,
+      buildCanopyClusterGeo,
       buildCoastalBushGeo,
       buildPalmGeometries,
       buildCoconutBarkTextures,
@@ -711,7 +726,12 @@ function buildInPageBakeScript() {
             { mesh: frondMesh, passA: palmFrondPassAMat, passB: frondPassBMat }
           );
         } else {
-          const geo = name === 'bush' ? buildCoastalBushGeo() : buildCirqueCanopyGeo();
+          const geo =
+            name === 'bush'
+              ? buildCoastalBushGeo()
+              : name === 'cluster'
+                ? buildCanopyClusterGeo()
+                : buildCirqueCanopyGeo();
           geo.computeBoundingBox();
           bb.copy(geo.boundingBox);
           geos.push(geo);
@@ -802,6 +822,85 @@ async function openBakeSession(url) {
   throw lastErr;
 }
 
+function forEachOpaqueCellUv(atlasAlbedo, alphaThreshold, cb) {
+  for (let row = 0; row < ELEVATIONS_DEG.length; row++) {
+    for (let col = 0; col < AZ_COUNT; col++) {
+      for (let dy = 0; dy < CELL_LO; dy++) {
+        for (let dx = 0; dx < CELL_LO; dx++) {
+          const px = col * CELL_LO + dx;
+          const py = row * CELL_LO + dy;
+          if (atlasAlbedo[(py * ATLAS_W + px) * 4 + 3] < alphaThreshold) continue;
+          cb((dx + 0.5) / CELL_LO, 1 - (dy + 0.5) / CELL_LO);
+        }
+      }
+    }
+  }
+}
+
+function isInsideConvexPoly(poly, u, v) {
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if ((b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]) < -1e-6) return false;
+  }
+  return true;
+}
+
+function computeTightOctagonCutout(atlasAlbedo, alphaThreshold = 90) {
+  let uMin = 1;
+  let uMax = 0;
+  let vMin = 1;
+  let vMax = 0;
+  let sMin = 2;
+  let sMax = 0;
+  let dMin = 1;
+  let dMax = -1;
+  forEachOpaqueCellUv(atlasAlbedo, alphaThreshold, (u, v) => {
+    uMin = Math.min(uMin, u);
+    uMax = Math.max(uMax, u);
+    vMin = Math.min(vMin, v);
+    vMax = Math.max(vMax, v);
+    sMin = Math.min(sMin, u + v);
+    sMax = Math.max(sMax, u + v);
+    dMin = Math.min(dMin, u - v);
+    dMax = Math.max(dMax, u - v);
+  });
+  const pad = 0.015;
+  const f = (n) => Math.max(0, Math.min(1, Math.round(n * 100) / 100));
+  const loU = Math.max(0, Math.floor((uMin - pad) * 100) / 100);
+  const hiU = Math.min(1, Math.ceil((uMax + pad) * 100) / 100);
+  const loV = Math.max(0, Math.floor((vMin - pad) * 100) / 100);
+  const hiV = Math.min(1, Math.ceil((vMax + pad) * 100) / 100);
+  const loS = Math.floor((sMin - pad * 1.42) * 100) / 100;
+  const hiS = Math.ceil((sMax + pad * 1.42) * 100) / 100;
+  const loD = Math.floor((dMin - pad * 1.42) * 100) / 100;
+  const hiD = Math.ceil((dMax + pad * 1.42) * 100) / 100;
+  // Exact CCW 8-vertex octagon intersections (v=0 bottom, v=1 top in shader UV space).
+  const poly = [
+    [f(Math.max(loU, loS - loV)), loV],
+    [f(Math.min(hiU, hiD + loV)), loV],
+    [hiU, f(Math.max(loV, hiU - hiD))],
+    [hiU, f(Math.min(hiV, hiS - hiU))],
+    [f(Math.min(hiU, hiS - hiV)), hiV],
+    [f(Math.max(loU, loD + hiV)), hiV],
+    [loU, f(Math.min(hiV, loU - loD))],
+    [loU, f(Math.max(loV, loS - loU))],
+  ];
+  let clipped = 0;
+  forEachOpaqueCellUv(atlasAlbedo, alphaThreshold, (u, v) => {
+    if (!isInsideConvexPoly(poly, u, v)) clipped++;
+  });
+  const area =
+    0.5 *
+    Math.abs(
+      poly.reduce((acc, p, i) => {
+        const q = poly[(i + 1) % poly.length];
+        return acc + (p[0] * q[1] - q[0] * p[1]);
+      }, 0)
+    );
+  return { poly, clipped, areaPct: area * 100 };
+}
+
 async function bakeTargetAtlas(session, tmpDir, cfg) {
   const bbox = await session.evalJS(
     `window.__S4_BAKE__.setup(${JSON.stringify(cfg.name)}, ${cfg.centerY}, ${cfg.orthoRadius})`,
@@ -856,6 +955,10 @@ async function bakeTargetAtlas(session, tmpDir, cfg) {
 
   console.log(
     `[bake:${cfg.name}] atlas ${ATLAS_W}x${ATLAS_H} | cov=${minCov.toFixed(1)}%..${maxCov.toFixed(1)}% | specksRemoved=${totalRemoved} | maxEdgeClip=${maxClip}px`
+  );
+  const oct = computeTightOctagonCutout(atlasAlbedo, 90);
+  console.log(
+    `[bake:${cfg.name}] cutout=${JSON.stringify(oct.poly)} | area=${oct.areaPct.toFixed(1)}% | clippedAlpha90=${oct.clipped}px`
   );
   console.log(
     `[bake:${cfg.name}] albedo=${cfg.albedoOut} (${(albBytes / 1024).toFixed(1)} KB, q94/alpha100/exact)`

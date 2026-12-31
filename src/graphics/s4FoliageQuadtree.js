@@ -24,6 +24,12 @@ const _scratchBox = new THREE.Box3();
 const _dfsStack = new Int32Array(512);
 const _nextMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
 const _defaultSelectStats = { visibleCells: 0, culledSubtrees: 0, culledCells: 0 };
+const DEFAULT_FOLIAGE_BOUNDS = {
+  halfX: S4_TERRAIN_HALF_X,
+  halfZ: S4_TERRAIN_HALF_Z,
+  sizeX: S4_TERRAIN_SIZE_X,
+  sizeZ: S4_TERRAIN_SIZE_Z,
+};
 
 /**
  * Clamps an integer cell index into `[0, FOLIAGE_QT_GRID - 1]`.
@@ -245,13 +251,15 @@ function expandLeafBox(lb, c, x, y, z, padDown, padUp, padXZ) {
  * @param {number} [cellPadY=0] Vertical crown height padding added to each item's AABB maxY (meters).
  * @param {number} [cellPadXZ=0] Horizontal crown radius padding added to each item's AABB XZ (meters).
  * @param {boolean} [hasAltColors=false] Allocate a second parallel RGB source array (e.g. palm fronds vs trunk).
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds] Optional world XZ domain bounds for scale-invariant islands.
  */
 export function buildFoliageSpatialLayer(
   items,
   writeMatrixAndColor,
   cellPadY = 0,
   cellPadXZ = 0,
-  hasAltColors = false
+  hasAltColors = false,
+  bounds = DEFAULT_FOLIAGE_BOUNDS
 ) {
   const n = items.length;
   const cellCount = new Int32Array(FOLIAGE_QT_CELLS);
@@ -259,12 +267,14 @@ export function buildFoliageSpatialLayer(
   const cursor = new Int32Array(FOLIAGE_QT_CELLS);
   const itemCells = new Int32Array(n);
 
-  const invSizeX = FOLIAGE_QT_GRID / S4_TERRAIN_SIZE_X;
-  const invSizeZ = FOLIAGE_QT_GRID / S4_TERRAIN_SIZE_Z;
+  const halfX = bounds.halfX;
+  const halfZ = bounds.halfZ;
+  const invSizeX = FOLIAGE_QT_GRID / bounds.sizeX;
+  const invSizeZ = FOLIAGE_QT_GRID / bounds.sizeZ;
   for (let i = 0; i < n; i++) {
     const it = items[i];
-    const cx = clampCell(Math.floor((it.x + S4_TERRAIN_HALF_X) * invSizeX));
-    const cz = clampCell(Math.floor((it.z + S4_TERRAIN_HALF_Z) * invSizeZ));
+    const cx = clampCell(Math.floor((it.x + halfX) * invSizeX));
+    const cz = clampCell(Math.floor((it.z + halfZ) * invSizeZ));
     const c = cz * FOLIAGE_QT_GRID + cx;
     itemCells[i] = c;
     cellCount[c]++;

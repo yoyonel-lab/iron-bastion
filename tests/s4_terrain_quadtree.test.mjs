@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+  buildCanopyClusterGeo,
   buildCirqueCanopyGeo,
   buildCoastalBushGeo,
   buildPalmGeometries,
 } from '../src/graphics/s4FoliageAssets.js';
+import { S4_CANOPY_CLUSTER_CELL_M, buildCanopyClusters } from '../src/graphics/s4FoliageCluster.js';
 import {
   S4_BUSH_IMPOSTOR_SPEC,
+  S4_CANOPY_CLUSTER_SPEC,
   S4_CANOPY_IMPOSTOR_SPEC,
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
@@ -470,7 +473,29 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.ok(mockShader.fragmentShader.includes('uImpGeom.w'));
   assert.ok(mockShader.fragmentShader.includes('vBbRightView'));
   assert.equal(S4_CANOPY_IMPOSTOR_SPEC.fadeRange[0], 650);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [1520, 1750]);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [630, 1780]);
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
+  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut);
+  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [1490, 5600]);
+  assert.equal(S4_CANOPY_CLUSTER_SPEC.centerY, 0.3);
+  assert.equal(S4_CANOPY_CLUSTER_SPEC.orthoRadius, 1.28);
+  const clusterCut = buildFoliageImpostorGeo(S4_CANOPY_CLUSTER_SPEC.cutout);
+  assert.equal(clusterCut.index.count / 3, 6, 'cluster octagon cutout is 6 tris');
+  clusterCut.dispose();
+  const clusterMat = buildFoliageImpostorMaterial({
+    albedoTex,
+    normalTex,
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
+    fadeInRange: S4_CANOPY_CLUSTER_SPEC.fadeInRange,
+    fadeOutRange: [-1, -1],
+    spec: S4_CANOPY_CLUSTER_SPEC,
+    cacheTag: 'canopy-cluster-v1',
+  });
+  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v2-canopy-cluster-v1-1520--1');
+  clusterMat.dispose();
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.albedoTint, [1, 1, 1]);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.centerY, 0.61);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.orthoRadius, 0.78);
@@ -489,4 +514,103 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   bushMat.dispose();
   albedoTex.dispose();
   normalTex.dispose();
+});
+
+test('buildCanopyClusterGeo composes 7 canopy copies matching vertex attributes', () => {
+  const single = buildCirqueCanopyGeo();
+  const cluster = buildCanopyClusterGeo();
+  assert.equal(cluster.index.count, single.index.count * 7);
+  for (const attr of ['position', 'normal', 'aSoftNormal', 'uv', 'color', 'aWindWeight']) {
+    assert.ok(cluster.attributes[attr], `missing attribute ${attr}`);
+    assert.equal(cluster.attributes[attr].count, single.attributes[attr].count * 7);
+  }
+  const pos = cluster.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    assert.ok(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)));
+  }
+  assert.ok(cluster.boundingBox.min.x >= -1.2 && cluster.boundingBox.max.x <= 1.2);
+  assert.ok(cluster.boundingBox.min.z >= -1.2 && cluster.boundingBox.max.z <= 1.2);
+  assert.ok(cluster.boundingBox.min.y >= -0.1 && cluster.boundingBox.max.y <= 0.75);
+  single.dispose();
+  cluster.dispose();
+});
+
+test('buildCanopyClusters is deterministic and scale-invariant across 2800x2400 and 8400x7200 islands', () => {
+  assert.equal(S4_CANOPY_CLUSTER_CELL_M, 85);
+  const makeGridTrees = (halfX, halfZ, sp) => {
+    const trees = [];
+    let i = 0;
+    for (let z = -halfZ + sp * 0.5; z <= halfZ - sp * 0.5; z += sp) {
+      for (let x = -halfX + sp * 0.5; x <= halfX - sp * 0.5; x += sp) {
+        i++;
+        trees.push({
+          x,
+          y: 25 + ((i * 13) % 40),
+          z,
+          sx: 22,
+          sy: 18,
+          sz: 22,
+          ry: 0,
+          tint: (i % 10) / 10,
+        });
+      }
+    }
+    return trees;
+  };
+
+  // Single-tree bucket preserves footprint with exact scale factors
+  const solo = buildCanopyClusters([{ x: 10, y: 20, z: 30, sx: 20, sy: 15, sz: 18, ry: 0, tint: 0.4 }]);
+  assert.equal(solo.length, 1);
+  assert.equal(solo[0].count, 1);
+  assert.equal(solo[0].y, 20);
+  assert.ok(Math.abs(solo[0].sx - 23) < 1e-6);
+  assert.ok(Math.abs(solo[0].sy - 21.75) < 1e-6);
+  assert.ok(Math.abs(solo[0].sz - 20.7) < 1e-6);
+
+  // 2800x2400 vs 3x scaled 8400x7200 at identical physical spacing (cellSizeM = 85 m)
+  const smallTrees = makeGridTrees(1400, 1200, 26);
+  const largeTrees = makeGridTrees(4200, 3600, 26);
+  const cSmall = buildCanopyClusters(smallTrees, S4_CANOPY_CLUSTER_CELL_M);
+  const cSmallAgain = buildCanopyClusters(smallTrees, S4_CANOPY_CLUSTER_CELL_M);
+  const cLarge = buildCanopyClusters(largeTrees, S4_CANOPY_CLUSTER_CELL_M);
+  assert.deepEqual(cSmall, cSmallAgain, 'clusters must be strictly deterministic');
+  assert.ok(cSmall.length > 0 && cLarge.length > cSmall.length * 8);
+  const ratioSmall = smallTrees.length / cSmall.length;
+  const ratioLarge = largeTrees.length / cLarge.length;
+  assert.ok(
+    Math.abs(ratioSmall - ratioLarge) < 0.25,
+    `expected scale-invariant trees/cluster ratio (${ratioSmall.toFixed(2)} vs ${ratioLarge.toFixed(2)})`
+  );
+  // Every cluster has bounded physical scale
+  for (const cl of cLarge) {
+    assert.ok(cl.sx > 0 && cl.sx <= S4_CANOPY_CLUSTER_CELL_M * 0.68 + 1e-6);
+    assert.ok(cl.sz > 0 && cl.sz <= S4_CANOPY_CLUSTER_CELL_M * 0.68 + 1e-6);
+    assert.ok(cl.sy > 0 && cl.sy <= Math.max(cl.sx, cl.sz) * 1.15 + 1e-6);
+    assert.ok(cl.ry >= 0 && cl.ry < Math.PI * 2);
+  }
+  const sumCounts = cLarge.reduce((acc, cl) => acc + cl.count, 0);
+  assert.equal(sumCounts, largeTrees.length);
+});
+
+test('buildFoliageSpatialLayer supports custom scale-invariant island bounds (8400x7200)', () => {
+  const bigBounds = { halfX: 4200, halfZ: 3600, sizeX: 8400, sizeZ: 7200 };
+  const items = [
+    { x: -3900, y: 10, z: -3400 },
+    { x: -1800, y: 12, z: -1500 },
+    { x: 1800, y: 14, z: 1500 },
+    { x: 3900, y: 16, z: 3400 },
+  ];
+  const writeItem = (it, matOut, matOff, colOut, colOff) => {
+    matOut[matOff + 12] = it.x;
+    matOut[matOff + 13] = it.y;
+    matOut[matOff + 14] = it.z;
+    matOut[matOff + 15] = 1;
+    colOut[colOff] = 1;
+  };
+  const layer = buildFoliageSpatialLayer(items, writeItem, 20, 10, false, bigBounds);
+  assert.equal(layer.nonEmptyCells, 4, 'all 4 far-apart items must map to distinct cells under 3x bounds');
+  assert.equal(layer.nodeTotalCount[0], 4);
+  // Under default 2800x2400 bounds, (-3900,-3400) and (-1800,-1500) both clamp into corner cell (0,0)
+  const clamped = buildFoliageSpatialLayer(items, writeItem, 20, 10);
+  assert.equal(clamped.nonEmptyCells, 2, 'default bounds clamp out-of-range coordinates into 2 corners');
 });

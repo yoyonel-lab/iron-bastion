@@ -10,8 +10,10 @@
  * @module graphics/s4FoliageAssets
  */
 import * as THREE from 'three';
+import { S4_CANOPY_CLUSTER_CELL_M, buildCanopyClusters } from './s4FoliageCluster.js';
 import {
   S4_BUSH_IMPOSTOR_SPEC,
+  S4_CANOPY_CLUSTER_SPEC,
   S4_CANOPY_IMPOSTOR_SPEC,
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
@@ -26,6 +28,19 @@ import {
   createLayerBitmask,
   selectFoliageCells,
 } from './s4FoliageQuadtree.js';
+import {
+  S4_TERRAIN_HALF_X,
+  S4_TERRAIN_HALF_Z,
+  S4_TERRAIN_SIZE_X,
+  S4_TERRAIN_SIZE_Z,
+} from './s4TerrainQuadtree.js';
+
+const DEFAULT_FOLIAGE_BOUNDS = {
+  halfX: S4_TERRAIN_HALF_X,
+  halfZ: S4_TERRAIN_HALF_Z,
+  sizeX: S4_TERRAIN_SIZE_X,
+  sizeZ: S4_TERRAIN_SIZE_Z,
+};
 
 const UV_PAD = 0.012;
 const PALM_CURVE_X = 1.15; // Gentle graceful natural bow (90% upright Far Cry 6 silhouette)
@@ -586,6 +601,97 @@ export function buildCirqueCanopyGeo() {
       isHigh ? 0.28 : 0.24
     );
   }
+  return b.build();
+}
+
+/**
+ * Transforms and appends one copy of a source foliage geometry into a GeoBuilder.
+ * @param {ReturnType<typeof createGeoBuilder>} dst
+ * @param {THREE.BufferGeometry} src
+ * @param {{ px: number, py: number, pz: number, sx: number, sy: number, sz: number, ry: number, shade: number }} xform
+ * @param {number} baseVert
+ */
+function appendTransformedCanopy(dst, src, xform, baseVert) {
+  const pos = src.attributes.position;
+  const nrm = src.attributes.normal;
+  const softN = src.attributes.aSoftNormal;
+  const uv = src.attributes.uv;
+  const col = src.attributes.color;
+  const wind = src.attributes.aWindWeight;
+  const idx = src.index;
+  const cosY = Math.cos(xform.ry);
+  const sinY = Math.sin(xform.ry);
+  const { px, py, pz, sx, sy, sz, shade } = xform;
+
+  const rotNorm = (nx, ny, nz) => {
+    const lx = nx / sx;
+    const ly = ny / sy;
+    const lz = nz / sz;
+    const rx = lx * cosY + lz * sinY;
+    const rz = -lx * sinY + lz * cosY;
+    const inv = 1 / (Math.hypot(rx, ly, rz) || 1);
+    return [rx * inv, ly * inv, rz * inv];
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i) * sx;
+    const ly = pos.getY(i) * sy;
+    const lz = pos.getZ(i) * sz;
+    const [nx, ny, nz] = rotNorm(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    const [snx, sny, snz] = rotNorm(softN.getX(i), softN.getY(i), softN.getZ(i));
+    dst.pushVert(
+      px + lx * cosY + lz * sinY,
+      py + ly,
+      pz - lx * sinY + lz * cosY,
+      nx,
+      ny,
+      nz,
+      snx,
+      sny,
+      snz,
+      uv.getX(i),
+      uv.getY(i),
+      col.getX(i) * shade,
+      col.getY(i) * shade,
+      col.getZ(i) * shade,
+      wind.getX(i)
+    );
+  }
+  if (idx) {
+    for (let i = 0; i < idx.count; i += 3) {
+      dst.pushTri(baseVert + idx.getX(i), baseVert + idx.getX(i + 1), baseVert + idx.getX(i + 2));
+    }
+  }
+  return baseVert + pos.count;
+}
+
+/**
+ * Builds the canonical 7-tree rainforest canopy cluster geometry (1 center + 6 ring trees)
+ * composed from literal `buildCirqueCanopyGeo()` copies for HLOD impostor baking (`140` tris).
+ */
+export function buildCanopyClusterGeo() {
+  const src = buildCirqueCanopyGeo();
+  const b = createGeoBuilder();
+  const xforms = [{ px: 0, py: 0.04, pz: 0, sx: 0.48, sy: 0.52, sz: 0.48, ry: 0.2, shade: 1.04 }];
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3 + (i % 2 ? 0.14 : -0.1);
+    const r = 0.52 + (i % 2) * 0.08;
+    xforms.push({
+      px: Math.cos(a) * r,
+      py: i % 2 ? 0.0 : -0.04,
+      pz: Math.sin(a) * r,
+      sx: 0.44 + (i % 3) * 0.03,
+      sy: 0.42 + (i % 2) * 0.06,
+      sz: 0.44 + ((i + 1) % 3) * 0.03,
+      ry: a * 1.7,
+      shade: 0.86 + (i % 3) * 0.07,
+    });
+  }
+  let baseVert = 0;
+  for (let i = 0; i < xforms.length; i++) {
+    baseVert = appendTransformedCanopy(b, src, xforms[i], baseVert);
+  }
+  src.dispose();
   return b.build();
 }
 
@@ -1187,32 +1293,40 @@ function scatterDuneGrass(sampleHeight, rng, anchors) {
 }
 
 /**
- * Populates puffy 3D rainforest canopy trees (`~1650`) carpeting cirque slopes & foothill ridges.
+ * Populates puffy 3D rainforest canopy trees using a deterministic scale-invariant
+ * physical-meter jittered grid (`26 m` spacing) across full island `bounds`
+ * (covering cirque slopes AND lateral headlands `|x| > 780 m`).
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
  * @param {() => number} rng
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
  */
-function scatterCirqueCanopy(sampleHeight, rng) {
+function scatterCirqueCanopy(sampleHeight, rng, bounds = DEFAULT_FOLIAGE_BOUNDS) {
   /** @type {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} */
   const trees = [];
-  let attempts = 0;
-  while (trees.length < 1450 && attempts < 13000) {
-    attempts++;
-    const x = (rng() * 2 - 1) * 780;
-    const z = -260 + rng() * 860;
-    if (isInFlightCorridor(x, z, 24.0, 34.0)) continue;
-    const h = sampleHeight(x, z);
-    if (!h || h.y < 9.0 || h.y > 220.0 || h.ny < 0.56) continue;
-    const s = (11.5 + rng() * 12.5) * 1.38;
-    trees.push({
-      x,
-      y: h.y - s * 0.22,
-      z,
-      sx: s * (0.95 + rng() * 0.42),
-      sy: s * (0.68 + rng() * 0.34),
-      sz: s * (0.95 + rng() * 0.42),
-      ry: rng() * Math.PI * 2,
-      tint: rng(),
-    });
+  const SP = 26;
+  const xStart = -bounds.halfX + SP * 0.5;
+  const xEnd = bounds.halfX - SP * 0.5;
+  const zStart = -bounds.halfZ + SP * 0.5;
+  const zEnd = bounds.halfZ - SP * 0.5;
+  for (let z = zStart; z <= zEnd; z += SP) {
+    for (let x = xStart; x <= xEnd; x += SP) {
+      const jx = x + (rng() - 0.5) * SP * 0.72;
+      const jz = z + (rng() - 0.5) * SP * 0.72;
+      if (isInFlightCorridor(jx, jz, 24.0, 34.0)) continue;
+      const h = sampleHeight(jx, jz);
+      if (!h || h.y < 9.0 || h.y > 220.0 || h.ny < 0.56) continue;
+      const s = (11.5 + rng() * 12.5) * 1.38;
+      trees.push({
+        x: jx,
+        y: h.y - s * 0.22,
+        z: jz,
+        sx: s * (0.95 + rng() * 0.42),
+        sy: s * (0.68 + rng() * 0.34),
+        sz: s * (0.95 + rng() * 0.42),
+        ry: rng() * Math.PI * 2,
+        tint: rng(),
+      });
+    }
   }
   return trees;
 }
@@ -1300,10 +1414,10 @@ function makeFloraWriter(mode) {
 }
 
 /**
- * Counts visible active draw calls across the 10 streamed foliage InstancedMeshes.
- * @param {number} l0 @param {number} l1 @param {number} l2 @param {number} b @param {number} bi @param {number} g @param {number} c @param {number} ci
+ * Counts visible active draw calls across the 11 streamed foliage InstancedMeshes.
+ * @param {number} l0 @param {number} l1 @param {number} l2 @param {number} b @param {number} bi @param {number} g @param {number} c @param {number} ci @param {number} ccl
  */
-function countActiveFoliageDrawCalls(l0, l1, l2, b, bi, g, c, ci) {
+function countActiveFoliageDrawCalls(l0, l1, l2, b, bi, g, c, ci, ccl) {
   return (
     (l0 > 0 ? 2 : 0) +
     (l1 > 0 ? 2 : 0) +
@@ -1312,8 +1426,34 @@ function countActiveFoliageDrawCalls(l0, l1, l2, b, bi, g, c, ci) {
     (bi > 0 ? 1 : 0) +
     (g > 0 ? 1 : 0) +
     (c > 0 ? 1 : 0) +
-    (ci > 0 ? 1 : 0)
+    (ci > 0 ? 1 : 0) +
+    (ccl > 0 ? 1 : 0)
   );
+}
+
+/**
+ * Validates required texture & uniform references for `buildS4FoliageSystem` (fail-loud).
+ * @param {Record<string, any>} opts
+ */
+function assertFoliageSystemOpts(opts) {
+  const required = [
+    'canopyImpostorAlbedoTex',
+    'canopyImpostorNormalTex',
+    'canopyClusterAlbedoTex',
+    'canopyClusterNormalTex',
+    'palmImpostorAlbedoTex',
+    'palmImpostorNormalTex',
+    'bushImpostorAlbedoTex',
+    'bushImpostorNormalTex',
+    'camLocalPosUniform',
+  ];
+  for (const key of required) {
+    if (!opts[key]) {
+      throw new Error(
+        `buildS4FoliageSystem requires all impostor textures and camLocalPosUniform (missing ${key})`
+      );
+    }
+  }
 }
 
 /**
@@ -1326,6 +1466,8 @@ function countActiveFoliageDrawCalls(l0, l1, l2, b, bi, g, c, ci) {
  *   normalTex: THREE.Texture,
  *   canopyImpostorAlbedoTex: THREE.Texture,
  *   canopyImpostorNormalTex: THREE.Texture,
+ *   canopyClusterAlbedoTex: THREE.Texture,
+ *   canopyClusterNormalTex: THREE.Texture,
  *   palmImpostorAlbedoTex: THREE.Texture,
  *   palmImpostorNormalTex: THREE.Texture,
  *   bushImpostorAlbedoTex: THREE.Texture,
@@ -1335,15 +1477,19 @@ function countActiveFoliageDrawCalls(l0, l1, l2, b, bi, g, c, ci) {
  *   sunDirUniform: { value: THREE.Vector3 },
  *   contactAoCollector: Array<{x:number,y:number,z:number,r:number}>,
  *   rockAnchors?: Array<{x:number,y:number,z:number,sx:number}>,
+ *   bounds?: { halfX: number, halfZ: number, sizeX: number, sizeZ: number },
  *   rng: () => number,
  * }} opts
  */
 export function buildS4FoliageSystem(parent, sampleHeight, opts) {
+  assertFoliageSystemOpts(opts);
   const {
     albedoTex,
     normalTex,
     canopyImpostorAlbedoTex,
     canopyImpostorNormalTex,
+    canopyClusterAlbedoTex,
+    canopyClusterNormalTex,
     palmImpostorAlbedoTex,
     palmImpostorNormalTex,
     bushImpostorAlbedoTex,
@@ -1353,19 +1499,9 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     sunDirUniform,
     contactAoCollector,
     rockAnchors = [],
+    bounds = DEFAULT_FOLIAGE_BOUNDS,
     rng,
   } = opts;
-  if (
-    !canopyImpostorAlbedoTex ||
-    !canopyImpostorNormalTex ||
-    !palmImpostorAlbedoTex ||
-    !palmImpostorNormalTex ||
-    !bushImpostorAlbedoTex ||
-    !bushImpostorNormalTex ||
-    !camLocalPosUniform
-  ) {
-    throw new Error('buildS4FoliageSystem requires all impostor textures and camLocalPosUniform');
-  }
   const timeUniform = { value: 0 };
 
   const palms = scatterCoconutPalms(sampleHeight, rng, contactAoCollector);
@@ -1375,7 +1511,8 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   for (let i = 0; i < bushes.length; i += 2) grassAnchors.push(bushes[i]);
   for (let i = 0; i < rockAnchors.length; i++) grassAnchors.push(rockAnchors[i]);
   const grass = scatterDuneGrass(sampleHeight, rng, grassAnchors);
-  const canopy = scatterCirqueCanopy(sampleHeight, rng);
+  const canopy = scatterCirqueCanopy(sampleHeight, rng, bounds);
+  const canopyClusters = buildCanopyClusters(canopy, S4_CANOPY_CLUSTER_CELL_M);
 
   const lod0 = buildPalmGeometries(true);
   const lod1 = buildPalmGeometries(false);
@@ -1385,6 +1522,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const palmImpGeo = buildFoliageImpostorGeo(S4_PALM_IMPOSTOR_SPEC.cutout);
   const bushImpGeo = buildFoliageImpostorGeo(S4_BUSH_IMPOSTOR_SPEC.cutout);
   const canopyImpGeo = buildFoliageImpostorGeo(S4_CANOPY_IMPOSTOR_SPEC.cutout);
+  const canopyClusterGeo = buildFoliageImpostorGeo(S4_CANOPY_CLUSTER_SPEC.cutout);
   const { barkMap, barkNormalMap } = buildCoconutBarkTextures();
 
   // Complementary IGN dither cross-fade across all LOD swaps (zero vertex scale grow-pop!).
@@ -1496,15 +1634,27 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     fogColorUniform,
     sunDirUniform,
     fadeInRange: S4_CANOPY_IMPOSTOR_SPEC.fadeRange,
-    fadeOutRange: [-1, -1],
+    fadeOutRange: S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut,
     spec: S4_CANOPY_IMPOSTOR_SPEC,
     cacheTag: 'canopy-v1',
+  });
+  const canopyClusterMat = buildFoliageImpostorMaterial({
+    albedoTex: canopyClusterAlbedoTex,
+    normalTex: canopyClusterNormalTex,
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
+    fadeInRange: S4_CANOPY_CLUSTER_SPEC.fadeInRange,
+    fadeOutRange: [-1, -1],
+    spec: S4_CANOPY_CLUSTER_SPEC,
+    cacheTag: 'canopy-cluster-v1',
   });
 
   const palmCap = Math.max(1, palms.length);
   const bushCap = Math.max(1, bushes.length);
   const grassCap = Math.max(1, grass.length);
   const canopyCap = Math.max(1, canopy.length);
+  const canopyClusterCap = Math.max(1, canopyClusters.length);
   const trunkInst0 = new THREE.InstancedMesh(lod0.trunkGeo, trunkMat0, palmCap);
   const frondsInst0 = new THREE.InstancedMesh(lod0.frondsGeo, frondMat0, palmCap);
   const trunkInst1 = new THREE.InstancedMesh(lod1.trunkGeo, trunkMat1, palmCap);
@@ -1515,6 +1665,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCap);
   const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyCap);
   const canopyImpInst = new THREE.InstancedMesh(canopyImpGeo, canopyImpMat, canopyCap);
+  const canopyClusterInst = new THREE.InstancedMesh(canopyClusterGeo, canopyClusterMat, canopyClusterCap);
 
   trunkInst0.name = 'S4_Palms_Trunk_LOD0';
   frondsInst0.name = 'S4_Palms_Fronds_LOD0';
@@ -1526,6 +1677,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   grassInst.name = 'S4_Coastal_Grass_3D';
   canopyInst.name = 'S4_Cirque_Canopy_3D';
   canopyImpInst.name = 'S4_Cirque_Canopy_Impostor_LOD1';
+  canopyClusterInst.name = 'S4_Cirque_Canopy_Cluster_LOD2';
 
   const meshes = [
     trunkInst0,
@@ -1538,14 +1690,28 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     grassInst,
     canopyInst,
     canopyImpInst,
+    canopyClusterInst,
   ];
-  const caps = [palmCap, palmCap, palmCap, palmCap, palmCap, bushCap, bushCap, grassCap, canopyCap, canopyCap];
+  const caps = [
+    palmCap,
+    palmCap,
+    palmCap,
+    palmCap,
+    palmCap,
+    bushCap,
+    bushCap,
+    grassCap,
+    canopyCap,
+    canopyCap,
+    canopyClusterCap,
+  ];
   for (let i = 0; i < meshes.length; i++) initStreamedInstancedMesh(meshes[i], caps[i]);
 
-  const palmLayer = buildFoliageSpatialLayer(palms, writePalmInstance, 26, 12, true);
-  const bushLayer = buildFoliageSpatialLayer(bushes, makeFloraWriter(0), 8, 6);
-  const grassLayer = buildFoliageSpatialLayer(grass, makeFloraWriter(1), 4, 2.5);
-  const canopyLayer = buildFoliageSpatialLayer(canopy, makeFloraWriter(2), 24, 22);
+  const palmLayer = buildFoliageSpatialLayer(palms, writePalmInstance, 26, 12, true, bounds);
+  const bushLayer = buildFoliageSpatialLayer(bushes, makeFloraWriter(0), 8, 6, false, bounds);
+  const grassLayer = buildFoliageSpatialLayer(grass, makeFloraWriter(1), 4, 2.5, false, bounds);
+  const canopyLayer = buildFoliageSpatialLayer(canopy, makeFloraWriter(2), 24, 22, false, bounds);
+  const canopyClusterLayer = buildFoliageSpatialLayer(canopyClusters, makeFloraWriter(2), 48, 55, false, bounds);
   const totalNonEmptyMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
   const visMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
   for (let w = 0; w < FOLIAGE_QT_MASK_WORDS; w++) {
@@ -1553,7 +1719,8 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
       palmLayer.nonEmptyMask[w] |
       bushLayer.nonEmptyMask[w] |
       grassLayer.nonEmptyMask[w] |
-      canopyLayer.nonEmptyMask[w];
+      canopyLayer.nonEmptyMask[w] |
+      canopyClusterLayer.nonEmptyMask[w];
   }
   const totalNonEmptyCells = countMaskBits(totalNonEmptyMask);
 
@@ -1566,6 +1733,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const grassTargets = [grassInst];
   const canopyTargets = [canopyInst];
   const canopyImpTargets = [canopyImpInst];
+  const canopyClusterTargets = [canopyClusterInst];
   const palmMask0 = createLayerBitmask();
   const palmMask1 = createLayerBitmask();
   const palmImpMask = createLayerBitmask();
@@ -1574,6 +1742,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const grassMask = createLayerBitmask();
   const canopyMask = createLayerBitmask();
   const canopyImpMask = createLayerBitmask();
+  const canopyClusterMask = createLayerBitmask();
   const visIndices = new Int32Array(FOLIAGE_QT_CELLS);
   const visDMin = new Float32Array(FOLIAGE_QT_CELLS);
   const visDMax = new Float32Array(FOLIAGE_QT_CELLS);
@@ -1592,6 +1761,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   grassInst.renderOrder = 9;
   canopyInst.renderOrder = 9;
   canopyImpInst.renderOrder = 9;
+  canopyClusterInst.renderOrder = 9;
   for (const m of meshes) {
     group.add(m);
   }
@@ -1606,6 +1776,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const palmImpTris = Math.round(triOf(palmImpGeo));
   const bushImpTris = Math.round(triOf(bushImpGeo));
   const canopyImpTris = Math.round(triOf(canopyImpGeo));
+  const canopyClusterTris = Math.round(triOf(canopyClusterGeo));
   const totalFoliageTris =
     palms.length * palmLod0Tris + bushes.length * bushTris + grass.length * grassTris + canopy.length * canopyTris;
 
@@ -1614,6 +1785,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     bushCount: bushes.length,
     grassCount: grass.length,
     canopyCount: canopy.length,
+    canopyClusterCount: canopyClusters.length,
     drawCalls: meshes.length,
     palmLod0Tris,
     palmLod1Tris,
@@ -1634,7 +1806,11 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     activeGrass: 0,
     totalGrass: grass.length,
     activeCanopy: 0,
+    activeCanopyL0: 0,
+    activeCanopyL1: 0,
+    activeCanopyCluster: 0,
     totalCanopy: canopy.length,
+    totalCanopyClusters: canopyClusters.length,
     activeTris: 0,
     totalFoliageTris,
     savedPct: 100,
@@ -1662,6 +1838,9 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
       activeStats.activeBushesL1 = 0;
       activeStats.activeGrass = 0;
       activeStats.activeCanopy = 0;
+      activeStats.activeCanopyL0 = 0;
+      activeStats.activeCanopyL1 = 0;
+      activeStats.activeCanopyCluster = 0;
       activeStats.activeTris = 0;
       activeStats.savedPct = 100;
       activeStats.activeDrawCalls = 0;
@@ -1779,7 +1958,30 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
       canopyImpTargets,
       canopyImpMask
     );
-    uploaded = uploaded || rC.uploaded || rCI.uploaded;
+    const clSel = selectFoliageCells(
+      canopyClusterLayer,
+      cx,
+      cy,
+      cz,
+      localFrustum,
+      visIndices,
+      visDMin,
+      visDMax,
+      selStats
+    );
+    culledSubtrees += clSel.culledSubtrees;
+    const rCL = compactLayerToInstancedMesh(
+      canopyClusterLayer,
+      visIndices,
+      visDMin,
+      visDMax,
+      clSel.visibleCells,
+      S4_CANOPY_CLUSTER_SPEC.streamRange[0],
+      S4_CANOPY_CLUSTER_SPEC.streamRange[1],
+      canopyClusterTargets,
+      canopyClusterMask
+    );
+    uploaded = uploaded || rC.uploaded || rCI.uploaded || rCL.uploaded;
 
     for (let w = 0; w < FOLIAGE_QT_MASK_WORDS; w++) {
       visMask[w] =
@@ -1790,7 +1992,8 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
         rBI.words[w] |
         rG.words[w] |
         rC.words[w] |
-        rCI.words[w];
+        rCI.words[w] |
+        rCL.words[w];
     }
 
     const activeTris =
@@ -1801,7 +2004,8 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
       rBI.activeCount * bushImpTris +
       rG.activeCount * grassTris +
       rC.activeCount * canopyTris +
-      rCI.activeCount * canopyImpTris;
+      rCI.activeCount * canopyImpTris +
+      rCL.activeCount * canopyClusterTris;
     activeStats.visibleCells = countMaskBits(visMask);
     activeStats.culledSubtrees = culledSubtrees;
     activeStats.activePalmL0 = rP0.activeCount;
@@ -1810,7 +2014,10 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     activeStats.activeBushes = rB.activeCount + rBI.activeCount;
     activeStats.activeBushesL1 = rBI.activeCount;
     activeStats.activeGrass = rG.activeCount;
-    activeStats.activeCanopy = rC.activeCount + rCI.activeCount;
+    activeStats.activeCanopyL0 = rC.activeCount;
+    activeStats.activeCanopyL1 = rCI.activeCount;
+    activeStats.activeCanopyCluster = rCL.activeCount;
+    activeStats.activeCanopy = rC.activeCount + rCI.activeCount + rCL.activeCount;
     activeStats.activeTris = activeTris;
     activeStats.savedPct =
       totalFoliageTris > 0 ? Math.round(((totalFoliageTris - activeTris) / totalFoliageTris) * 100) : 0;
@@ -1822,7 +2029,8 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
       rBI.activeCount,
       rG.activeCount,
       rC.activeCount,
-      rCI.activeCount
+      rCI.activeCount,
+      rCL.activeCount
     );
     activeStats.uploadedThisFrame = uploaded;
   }
@@ -1843,6 +2051,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     palmImpGeo.dispose();
     bushImpGeo.dispose();
     canopyImpGeo.dispose();
+    canopyClusterGeo.dispose();
     trunkMat0.dispose();
     trunkMat1.dispose();
     barkMap.dispose();
@@ -1855,6 +2064,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     grassMat.dispose();
     canopyMat.dispose();
     canopyImpMat.dispose();
+    canopyClusterMat.dispose();
   }
 
   return { group, stats, update, getQuadtreeStats, dispose };

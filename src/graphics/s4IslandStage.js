@@ -15,6 +15,10 @@ import {
   CDLOD_MAX_INSTANCES,
   CDLOD_PATCH_GRID,
   CDLOD_PATCH_TRIS,
+  S4_TERRAIN_HALF_X,
+  S4_TERRAIN_HALF_Z,
+  S4_TERRAIN_SIZE_X,
+  S4_TERRAIN_SIZE_Z,
   buildQuadtreeFromHeightGrid,
   createHeightSampler,
   createQuadtreeStats,
@@ -33,6 +37,8 @@ const FOLIAGE_ALBEDO_URL = 'assets/studio/textures/s4_foliage_albedo.webp';
 const FOLIAGE_NORMAL_URL = 'assets/studio/textures/s4_foliage_normal.webp';
 const CANOPY_IMPOSTOR_ALBEDO_URL = 'assets/studio/textures/s4_canopy_impostor_albedo.webp';
 const CANOPY_IMPOSTOR_NORMAL_URL = 'assets/studio/textures/s4_canopy_impostor_normal.webp';
+const CANOPY_CLUSTER_ALBEDO_URL = 'assets/studio/textures/s4_canopy_cluster_albedo.webp';
+const CANOPY_CLUSTER_NORMAL_URL = 'assets/studio/textures/s4_canopy_cluster_normal.webp';
 const PALM_IMPOSTOR_ALBEDO_URL = 'assets/studio/textures/s4_palm_impostor_albedo.webp';
 const PALM_IMPOSTOR_NORMAL_URL = 'assets/studio/textures/s4_palm_impostor_normal.webp';
 const BUSH_IMPOSTOR_ALBEDO_URL = 'assets/studio/textures/s4_bush_impostor_albedo.webp';
@@ -871,12 +877,15 @@ function buildBeachCollarGeometry(sampleHeight) {
  *   normalTex: THREE.Texture,
  *   canopyImpostorAlbedoTex: THREE.Texture,
  *   canopyImpostorNormalTex: THREE.Texture,
+ *   canopyClusterAlbedoTex: THREE.Texture,
+ *   canopyClusterNormalTex: THREE.Texture,
  *   palmImpostorAlbedoTex: THREE.Texture,
  *   palmImpostorNormalTex: THREE.Texture,
  *   bushImpostorAlbedoTex: THREE.Texture,
  *   bushImpostorNormalTex: THREE.Texture,
  * }} foliageTexs
  * @param {{ value: THREE.Vector3 }} camLocalPosUniform
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} bounds
  */
 function buildCoastalComposition(
   parent,
@@ -884,7 +893,8 @@ function buildCoastalComposition(
   fogColorUniform,
   sunDirUniform,
   foliageTexs,
-  camLocalPosUniform
+  camLocalPosUniform,
+  bounds
 ) {
   const rng = mulberry32(20260417);
   const beachDetails = buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform);
@@ -897,6 +907,7 @@ function buildCoastalComposition(
     sunDirUniform,
     contactAoCollector,
     rockAnchors: beachDetails.rockAnchors,
+    bounds,
     rng,
   });
   beachDetails.finalizeContactAo(contactAoCollector);
@@ -1134,6 +1145,8 @@ export async function createS4IslandStage(ctx) {
     foliageNormalTex,
     canopyImpostorAlbedoTex,
     canopyImpostorNormalTex,
+    canopyClusterAlbedoTex,
+    canopyClusterNormalTex,
     palmImpostorAlbedoTex,
     palmImpostorNormalTex,
     bushImpostorAlbedoTex,
@@ -1146,6 +1159,8 @@ export async function createS4IslandStage(ctx) {
     texLoader.loadAsync(FOLIAGE_NORMAL_URL),
     texLoader.loadAsync(CANOPY_IMPOSTOR_ALBEDO_URL),
     texLoader.loadAsync(CANOPY_IMPOSTOR_NORMAL_URL),
+    texLoader.loadAsync(CANOPY_CLUSTER_ALBEDO_URL),
+    texLoader.loadAsync(CANOPY_CLUSTER_NORMAL_URL),
     texLoader.loadAsync(PALM_IMPOSTOR_ALBEDO_URL),
     texLoader.loadAsync(PALM_IMPOSTOR_NORMAL_URL),
     texLoader.loadAsync(BUSH_IMPOSTOR_ALBEDO_URL),
@@ -1157,6 +1172,8 @@ export async function createS4IslandStage(ctx) {
     normalTex: foliageNormalTex,
     canopyImpostorAlbedoTex,
     canopyImpostorNormalTex,
+    canopyClusterAlbedoTex,
+    canopyClusterNormalTex,
     palmImpostorAlbedoTex,
     palmImpostorNormalTex,
     bushImpostorAlbedoTex,
@@ -1165,8 +1182,20 @@ export async function createS4IslandStage(ctx) {
   configureS4Textures(
     normalTex,
     maskTex,
-    [foliageAlbedoTex, canopyImpostorAlbedoTex, palmImpostorAlbedoTex, bushImpostorAlbedoTex],
-    [foliageNormalTex, canopyImpostorNormalTex, palmImpostorNormalTex, bushImpostorNormalTex]
+    [
+      foliageAlbedoTex,
+      canopyImpostorAlbedoTex,
+      canopyClusterAlbedoTex,
+      palmImpostorAlbedoTex,
+      bushImpostorAlbedoTex,
+    ],
+    [
+      foliageNormalTex,
+      canopyImpostorNormalTex,
+      canopyClusterNormalTex,
+      palmImpostorNormalTex,
+      bushImpostorNormalTex,
+    ]
   );
 
   // Build hierarchical CDLOD Quadtree & O(1) CPU height sampler from decoded 16-bit heightmap
@@ -1293,13 +1322,20 @@ export async function createS4IslandStage(ctx) {
   aabbLines.visible = quadtreeDebug;
   islandGroup.add(aabbLines);
 
+  const terrainBounds = {
+    halfX: S4_TERRAIN_HALF_X,
+    halfZ: S4_TERRAIN_HALF_Z,
+    sizeX: S4_TERRAIN_SIZE_X,
+    sizeZ: S4_TERRAIN_SIZE_Z,
+  };
   const comp = buildCoastalComposition(
     islandGroup,
     sampleHeight,
     islandUniforms.uS4FogColor,
     islandUniforms.uSunDir,
     foliageTexs,
-    islandUniforms.uCamLocalPos
+    islandUniforms.uCamLocalPos,
+    terrainBounds
   );
   const foliageStats = comp.foliage.stats;
   islandGroup.userData.treeCount = foliageStats.palmCount + foliageStats.canopyCount;
@@ -1327,7 +1363,7 @@ export async function createS4IslandStage(ctx) {
       const triDelta = f.savedPct >= 0 ? `-${f.savedPct}%` : `+${-f.savedPct}%`;
       lines.push(
         `QUADTREE CDLOD [F8] · Active: ${qtStats.activeCount} nodes (1 DC, ${qtStats.tris} tris) · Culled: ${qtStats.culledSubtrees} subtrees · L0:${b[0]} L1:${b[1]} L2:${b[2]} L3:${b[3]} L4:${b[4]} L5:${b[5]}`,
-        `FLORA QT · Cells: ${f.visibleCells}/${f.totalNonEmptyCells} vis · Palms L0:${f.activePalmL0} L1:${f.activePalmL1} L2:${f.activePalmL2}/${f.totalPalms} · Bush:${f.activeBushes}/${f.totalBushes} · Grass:${f.activeGrass}/${f.totalGrass} · Canopy:${f.activeCanopy}/${f.totalCanopy} · Tris: ${(f.activeTris / 1000).toFixed(1)}k / ${(f.totalFoliageTris / 1000).toFixed(1)}k (${triDelta})`
+        `FLORA QT · Cells: ${f.visibleCells}/${f.totalNonEmptyCells} vis · Palms L0:${f.activePalmL0} L1:${f.activePalmL1} L2:${f.activePalmL2}/${f.totalPalms} · Bush:${f.activeBushes}/${f.totalBushes} · Grass:${f.activeGrass}/${f.totalGrass} · Canopy:${f.activeCanopyL0}+${f.activeCanopyL1}+${f.activeCanopyCluster}cl/${f.totalCanopy} · Tris: ${(f.activeTris / 1000).toFixed(1)}k / ${(f.totalFoliageTris / 1000).toFixed(1)}k (${triDelta})`
       );
     }
     if (silOn) lines.push('SILHOUETTE [F9] · ON (#ff9900 Blender contour: Terrain + Flora)');
@@ -1568,6 +1604,8 @@ export async function createS4IslandStage(ctx) {
       foliageNormalTex,
       canopyImpostorAlbedoTex,
       canopyImpostorNormalTex,
+      canopyClusterAlbedoTex,
+      canopyClusterNormalTex,
       palmImpostorAlbedoTex,
       palmImpostorNormalTex,
       bushImpostorAlbedoTex,
