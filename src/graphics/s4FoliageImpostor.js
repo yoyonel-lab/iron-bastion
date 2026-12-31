@@ -23,20 +23,138 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 780])),
   lod0MaxStreamDist: 800,
   lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([630, 3600])),
+  cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
+    Object.freeze([
+      Object.freeze([
+        [0.34, 0.2],
+        [0.66, 0.2],
+        [0.83, 0.34],
+        [0.83, 0.68],
+        [0.66, 0.82],
+        [0.34, 0.82],
+        [0.17, 0.68],
+        [0.17, 0.34],
+      ]),
+    ])
+  ),
+});
+
+/** Single source of truth for the baked `S4_Palms_Impostor_LOD2` atlas contract. */
+export const S4_PALM_IMPOSTOR_SPEC = Object.freeze({
+  cols: 8,
+  rows: 2,
+  centerY: 0.61,
+  orthoRadius: 0.78,
+  zBias: 0.16,
+  elMinRad: (15 * Math.PI) / 180,
+  elMaxRad: (45 * Math.PI) / 180,
+  uvPad: 0.004,
+  alphaCutoff: 0.44,
+  albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([1.0, 1.0, 1.0])),
+  sssStrength: 0.22,
+  lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([175, 225])),
+  lod0StreamMax: 235,
+  lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([175, 225])),
+  lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([360, 420])),
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([165, 430])),
+  lod2FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([360, 420])),
+  lod2StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([350, 3600])),
+  cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
+    Object.freeze([
+      Object.freeze([
+        [0.43, 0.05],
+        [0.57, 0.05],
+        [0.57, 0.42],
+        [0.43, 0.42],
+      ]),
+      Object.freeze([
+        [0.21, 0.36],
+        [0.79, 0.36],
+        [0.9, 0.52],
+        [0.87, 0.84],
+        [0.69, 0.95],
+        [0.28, 0.95],
+        [0.12, 0.84],
+        [0.1, 0.52],
+      ]),
+    ])
+  ),
+});
+
+/** Single source of truth for the baked `S4_Coastal_Bushes_Impostor_LOD1` atlas contract. */
+export const S4_BUSH_IMPOSTOR_SPEC = Object.freeze({
+  cols: 8,
+  rows: 2,
+  centerY: 0.54,
+  orthoRadius: 1.32,
+  zBias: 0.2,
+  elMinRad: (15 * Math.PI) / 180,
+  elMaxRad: (45 * Math.PI) / 180,
+  uvPad: 0.004,
+  alphaCutoff: 0.45,
+  albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.32, 0.48, 0.22])),
+  sssStrength: 0.18,
+  lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([200, 255])),
+  lod0StreamMax: 265,
+  lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([200, 255])),
+  lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1350, 1580])),
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([190, 1600])),
+  cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
+    Object.freeze([
+      Object.freeze([
+        [0.3, 0.17],
+        [0.7, 0.17],
+        [0.88, 0.34],
+        [0.88, 0.68],
+        [0.72, 0.83],
+        [0.28, 0.83],
+        [0.12, 0.68],
+        [0.12, 0.34],
+      ]),
+    ])
+  ),
 });
 
 /**
- * Builds an indexed 2-triangle quad (`[-1,+1] × [-1,+1]`) for multi-angle foliage impostors.
+ * Builds an indexed billboard mesh for multi-angle foliage impostors.
+ * When `cutoutPolys` (convex CCW polygons in `[0,1]²` cell UV space) is provided,
+ * trims empty transparent quad margin to cut fragment overdraw by ~55-64% with 0 clipped pixels.
+ * @param {readonly (readonly (readonly number[])[])[]} [cutoutPolys]
  */
-export function buildFoliageImpostorGeo() {
+export function buildFoliageImpostorGeo(cutoutPolys) {
   const geo = new THREE.BufferGeometry();
-  const pos = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
-  const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
-  const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  if (!cutoutPolys || cutoutPolys.length === 0) {
+    const pos = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]);
+    const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]);
+    const uv = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex([0, 1, 2, 0, 2, 3]);
+    geo.computeBoundingSphere();
+    return geo;
+  }
+  /** @type {number[]} */ const pos = [];
+  /** @type {number[]} */ const nrm = [];
+  /** @type {number[]} */ const uv = [];
+  /** @type {number[]} */ const idx = [];
+  for (const poly of cutoutPolys) {
+    const base = pos.length / 3;
+    for (let i = 0; i < poly.length; i++) {
+      const u = poly[i][0];
+      const v = poly[i][1];
+      pos.push(u * 2 - 1, v * 2 - 1, 0);
+      nrm.push(0, 0, 1);
+      uv.push(u, v);
+    }
+    for (let i = 1; i + 1 < poly.length; i++) {
+      idx.push(base, base + i, base + i + 1);
+    }
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -53,7 +171,19 @@ export function buildFoliageImpostorGeo() {
  *   sunDirUniform: { value: THREE.Vector3 },
  *   fadeInRange: readonly [number, number],
  *   fadeOutRange: readonly [number, number],
- *   spec?: typeof S4_CANOPY_IMPOSTOR_SPEC,
+ *   spec?: {
+ *     cols: number,
+ *     rows: number,
+ *     centerY: number,
+ *     orthoRadius: number,
+ *     zBias: number,
+ *     elMinRad: number,
+ *     elMaxRad: number,
+ *     uvPad: number,
+ *     alphaCutoff: number,
+ *     albedoTint: readonly [number, number, number],
+ *     sssStrength: number,
+ *   },
  *   cacheTag?: string,
  * }} opts
  */
@@ -109,6 +239,8 @@ export function buildFoliageImpostorMaterial(opts) {
         '#include <common>',
         `#include <common>
         uniform vec3 uCamLocalPos;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
         uniform vec4 uImpGeom;
         uniform vec4 uImpAtlas;
         uniform float uImpUvPad;
@@ -129,8 +261,9 @@ export function buildFoliageImpostorMaterial(opts) {
           float _sx = length(instanceMatrix[0].xyz);
           float _sy = length(instanceMatrix[1].xyz);
           float _sz = length(instanceMatrix[2].xyz);
-          float _c = instanceMatrix[0].x / max(_sx, 1e-4);
-          float _s = -instanceMatrix[0].z / max(_sx, 1e-4);
+          vec2 _cs = normalize(vec2(instanceMatrix[0].x, -instanceMatrix[0].z) + vec2(1e-6, 0.0));
+          float _c = _cs.x;
+          float _s = _cs.y;
         #else
           vec3 _tPos = vec3(0.0);
           float _sx = 1.0;
@@ -172,7 +305,11 @@ export function buildFoliageImpostorMaterial(opts) {
         vBbUpView = normalize(_mv3 * _up);
         vBbFwdView = normalize(_mv3 * _fwd);
         vec4 mvPosition = modelViewMatrix * vec4(_impLocalPos, 1.0);
-        gl_Position = projectionMatrix * mvPosition;`
+        float _cullPad = 1.6 * uImpGeom.y * max(_sxz, _sy);
+        bool _outRange =
+          (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
+          (uFadeInRange.y > uFadeInRange.x && _dist < uFadeInRange.x - _cullPad);
+        gl_Position = _outRange ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);`
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -220,18 +357,22 @@ export function buildFoliageImpostorMaterial(opts) {
       )
       .replace(
         '#include <map_fragment>',
-        `vec4 _t0 = texture2D(map, vImpUv0);
-        vec4 _t1 = texture2D(map, vImpUv1);
-        vec4 _imp = mix(_t0, _t1, vImpElBlend);
+        `vec4 _imp = vImpElBlend <= 0.01
+          ? texture2D(map, vImpUv0)
+          : (vImpElBlend >= 0.99
+            ? texture2D(map, vImpUv1)
+            : mix(texture2D(map, vImpUv0), texture2D(map, vImpUv1), vImpElBlend));
         if (_imp.a < uImpGeom.w) discard;
         diffuseColor.rgb *= _imp.rgb * uAlbedoTint;`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        vec4 _impN0 = texture2D(uImpostorNormal, vImpUv0);
-        vec4 _impN1 = texture2D(uImpostorNormal, vImpUv1);
-        vec4 _impN = mix(_impN0, _impN1, vImpElBlend);
+        vec4 _impN = vImpElBlend <= 0.01
+          ? texture2D(uImpostorNormal, vImpUv0)
+          : (vImpElBlend >= 0.99
+            ? texture2D(uImpostorNormal, vImpUv1)
+            : mix(texture2D(uImpostorNormal, vImpUv0), texture2D(uImpostorNormal, vImpUv1), vImpElBlend));
         _s4SssMask = _impN.a;
         vec3 _nBb = normalize(_impN.rgb * 2.0 - 1.0);
         normal = normalize(vBbRightView * _nBb.x + vBbUpView * _nBb.y + vBbFwdView * _nBb.z);`
@@ -258,6 +399,6 @@ export function buildFoliageImpostorMaterial(opts) {
         gl_FragColor.rgb = mix(gl_FragColor.rgb, _fhFogCol, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.66));`
       );
   };
-  mat.customProgramCacheKey = () => `s4-foliage-impostor-${cacheTag}-${fadeInRange[0]}-${fadeOutRange[0]}`;
+  mat.customProgramCacheKey = () => `s4-foliage-impostor-v2-${cacheTag}-${fadeInRange[0]}-${fadeOutRange[0]}`;
   return mat;
 }

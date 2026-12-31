@@ -14,8 +14,52 @@ import {
 } from './lib/cdp.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_ALBEDO_WEBP = path.join(REPO_ROOT, 'assets/studio/textures/s4_canopy_impostor_albedo.webp');
-const OUT_NORMAL_WEBP = path.join(REPO_ROOT, 'assets/studio/textures/s4_canopy_impostor_normal.webp');
+const TEX_DIR = path.join(REPO_ROOT, 'assets/studio/textures');
+
+const TARGETS = {
+  canopy: {
+    name: 'canopy',
+    albedoOut: path.join(TEX_DIR, 's4_canopy_impostor_albedo.webp'),
+    normalOut: path.join(TEX_DIR, 's4_canopy_impostor_normal.webp'),
+    centerY: 0.58,
+    orthoRadius: 1.38,
+    dilateRadius: 6,
+    erodeRadius: 5,
+    trunkDilateRadius: 0,
+    speckMinRatio: 0.015,
+    useTotalArea: false,
+    blurPasses: 3,
+    isPalm: false,
+  },
+  palm: {
+    name: 'palm',
+    albedoOut: path.join(TEX_DIR, 's4_palm_impostor_albedo.webp'),
+    normalOut: path.join(TEX_DIR, 's4_palm_impostor_normal.webp'),
+    centerY: 0.61,
+    orthoRadius: 0.78,
+    dilateRadius: 7,
+    erodeRadius: 5,
+    trunkDilateRadius: 1,
+    speckMinRatio: 0.005,
+    useTotalArea: true,
+    blurPasses: 2,
+    isPalm: true,
+  },
+  bush: {
+    name: 'bush',
+    albedoOut: path.join(TEX_DIR, 's4_bush_impostor_albedo.webp'),
+    normalOut: path.join(TEX_DIR, 's4_bush_impostor_normal.webp'),
+    centerY: 0.54,
+    orthoRadius: 1.32,
+    dilateRadius: 6,
+    erodeRadius: 5,
+    trunkDilateRadius: 0,
+    speckMinRatio: 0.015,
+    useTotalArea: false,
+    blurPasses: 3,
+    isPalm: false,
+  },
+};
 
 const AZ_COUNT = 8;
 const ELEVATIONS_DEG = [15, 45];
@@ -23,9 +67,19 @@ const CELL_HI = 512;
 const CELL_LO = 128;
 const ATLAS_W = CELL_LO * AZ_COUNT;
 const ATLAS_H = CELL_LO * ELEVATIONS_DEG.length;
-const ORTHO_R = 1.38;
-const CENTER_Y = 0.58;
 const CAM_DIST = 6.0;
+
+function parseTargets(argv) {
+  let targetArg = 'all';
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--target' && argv[i + 1]) targetArg = argv[++i];
+    else if (a.startsWith('--target=')) targetArg = a.slice('--target='.length);
+  }
+  if (targetArg === 'all') return ['canopy', 'palm', 'bush'];
+  if (TARGETS[targetArg]) return [targetArg];
+  throw new Error(`Invalid --target "${targetArg}" (expected canopy|palm|bush|all)`);
+}
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -84,8 +138,15 @@ function buildDiskOffsets(radius) {
   return offsets;
 }
 
-const DILATE_OFFSETS = buildDiskOffsets(6);
-const ERODE_OFFSETS = buildDiskOffsets(5);
+const DISK_CACHE = new Map();
+function getDiskOffsets(radius) {
+  let cached = DISK_CACHE.get(radius);
+  if (!cached) {
+    cached = buildDiskOffsets(radius);
+    DISK_CACHE.set(radius, cached);
+  }
+  return cached;
+}
 
 function isBoundaryPixel(mask, x, y, w, h, targetVal) {
   if (x === 0 || x === w - 1 || y === 0 || y === h - 1) return true;
@@ -148,18 +209,20 @@ function floodComponent(mask, visited, queue, start, w, h) {
   return queue.slice(0, tail);
 }
 
-function removeSmallComponents(mask, w, h, minRatio = 0.015) {
+function removeSmallComponents(mask, w, h, minRatio = 0.015, useTotalArea = false) {
   const visited = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
   const comps = [];
   let maxArea = 0;
+  let totalArea = 0;
   for (let i = 0; i < w * h; i++) {
     if (!mask[i] || visited[i]) continue;
     const pixels = floodComponent(mask, visited, queue, i, w, h);
     comps.push(pixels);
+    totalArea += pixels.length;
     if (pixels.length > maxArea) maxArea = pixels.length;
   }
-  const minArea = maxArea * minRatio;
+  const minArea = (useTotalArea ? totalArea : maxArea) * minRatio;
   const out = new Uint8Array(mask);
   let removed = 0;
   for (const pixels of comps) {
@@ -339,7 +402,28 @@ function downsampleBlock(albBled, nrmBled, smoothA, dx, dy, step) {
   return { alb, nrm };
 }
 
-function processAndDownsampleCell(albedoGl, normalGl) {
+function buildCleanMask(hiAlb, rawMask, cfg) {
+  if (!cfg.isPalm) {
+    const dilated = morphOp(rawMask, CELL_HI, CELL_HI, getDiskOffsets(cfg.dilateRadius), 1);
+    const closed = morphOp(dilated, CELL_HI, CELL_HI, getDiskOffsets(cfg.erodeRadius), 0);
+    return removeSmallComponents(closed, CELL_HI, CELL_HI, cfg.speckMinRatio, cfg.useTotalArea);
+  }
+  const trunkMask = new Uint8Array(CELL_HI * CELL_HI);
+  const frondMask = new Uint8Array(CELL_HI * CELL_HI);
+  for (let i = 0; i < rawMask.length; i++) {
+    const a = hiAlb[i * 4 + 3];
+    if (a >= 230) trunkMask[i] = 1;
+    else if (a > 127) frondMask[i] = 1;
+  }
+  const trunkDilated = morphOp(trunkMask, CELL_HI, CELL_HI, getDiskOffsets(cfg.trunkDilateRadius), 1);
+  const frondDilated = morphOp(frondMask, CELL_HI, CELL_HI, getDiskOffsets(cfg.dilateRadius), 1);
+  const frondClosed = morphOp(frondDilated, CELL_HI, CELL_HI, getDiskOffsets(cfg.erodeRadius), 0);
+  const unionMask = new Uint8Array(CELL_HI * CELL_HI);
+  for (let i = 0; i < unionMask.length; i++) unionMask[i] = trunkDilated[i] | frondClosed[i];
+  return removeSmallComponents(unionMask, CELL_HI, CELL_HI, cfg.speckMinRatio, cfg.useTotalArea);
+}
+
+function processAndDownsampleCell(albedoGl, normalGl, cfg) {
   const hiAlb = flipVerticalRgba(albedoGl, CELL_HI, CELL_HI);
   const hiNrm = flipVerticalRgba(normalGl, CELL_HI, CELL_HI);
   const rawMask = new Uint8Array(CELL_HI * CELL_HI);
@@ -349,10 +433,8 @@ function processAndDownsampleCell(albedoGl, normalGl) {
     rawMask[i] = v;
     rawCount += v;
   }
-  const dilated = morphOp(rawMask, CELL_HI, CELL_HI, DILATE_OFFSETS, 1);
-  const closed = morphOp(dilated, CELL_HI, CELL_HI, ERODE_OFFSETS, 0);
-  const { mask: cleaned, removed } = removeSmallComponents(closed, CELL_HI, CELL_HI, 0.015);
-  const smoothA = boxBlurAlpha(cleaned, CELL_HI, CELL_HI, 2, 3);
+  const { mask: cleaned, removed } = buildCleanMask(hiAlb, rawMask, cfg);
+  const smoothA = boxBlurAlpha(cleaned, CELL_HI, CELL_HI, 2, cfg.blurPasses);
   const albBled = dilateChannels(hiAlb, rawMask, CELL_HI, CELL_HI, 16, false);
   const nrmBled = dilateChannels(hiNrm, rawMask, CELL_HI, CELL_HI, 16, true);
 
@@ -410,11 +492,14 @@ function buildBakeHtml() {
 function buildInPageBakeScript() {
   return `(async () => {
     const THREE = await import('three');
-    const { buildCirqueCanopyGeo } = await import('/src/graphics/s4FoliageAssets.js');
+    const {
+      buildCirqueCanopyGeo,
+      buildCoastalBushGeo,
+      buildPalmGeometries,
+      buildCoconutBarkTextures,
+    } = await import('/src/graphics/s4FoliageAssets.js');
 
     const CELL_HI = ${CELL_HI};
-    const ORTHO_R = ${ORTHO_R};
-    const CENTER_Y = ${CENTER_Y};
     const CAM_DIST = ${CAM_DIST};
 
     const canvas = document.getElementById('bake');
@@ -429,27 +514,27 @@ function buildInPageBakeScript() {
       loader.loadAsync('/assets/studio/textures/s4_foliage_albedo.webp'),
       loader.loadAsync('/assets/studio/textures/s4_foliage_normal.webp'),
     ]);
-    albedoTex.flipY = false;
+    for (const tex of [albedoTex, normalTex]) {
+      tex.flipY = false;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+    }
     albedoTex.colorSpace = THREE.SRGBColorSpace;
-    albedoTex.wrapS = albedoTex.wrapT = THREE.ClampToEdgeWrapping;
-    albedoTex.minFilter = THREE.LinearFilter;
-    albedoTex.magFilter = THREE.LinearFilter;
-    normalTex.flipY = false;
     normalTex.colorSpace = THREE.NoColorSpace;
-    normalTex.wrapS = normalTex.wrapT = THREE.ClampToEdgeWrapping;
-    normalTex.minFilter = THREE.LinearFilter;
-    normalTex.magFilter = THREE.LinearFilter;
 
-    const geo = buildCirqueCanopyGeo();
-    geo.computeBoundingBox();
-    const bb = geo.boundingBox;
+    const { barkMap, barkNormalMap } = buildCoconutBarkTextures();
 
-    const passAMat = new THREE.ShaderMaterial({
+    const makeFoliagePassAMat = (tint, outAlpha) => new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       transparent: false,
       depthWrite: true,
       depthTest: true,
-      uniforms: { uFoliageAlbedo: { value: albedoTex } },
+      uniforms: {
+        uFoliageAlbedo: { value: albedoTex },
+        uTint: { value: new THREE.Vector3(tint[0], tint[1], tint[2]) },
+        uOutAlpha: { value: outAlpha },
+      },
       vertexShader: \`
         attribute vec3 color;
         varying vec2 vUv;
@@ -461,6 +546,8 @@ function buildInPageBakeScript() {
         }\`,
       fragmentShader: \`
         uniform sampler2D uFoliageAlbedo;
+        uniform vec3 uTint;
+        uniform float uOutAlpha;
         varying vec2 vUv;
         varying vec3 vVertColor;
         vec3 linearToSrgb(vec3 c) {
@@ -470,12 +557,12 @@ function buildInPageBakeScript() {
         void main() {
           vec4 texel = texture2D(uFoliageAlbedo, vUv);
           if (texel.a < 0.42) discard;
-          vec3 lin = texel.rgb * vVertColor;
-          gl_FragColor = vec4(linearToSrgb(lin), 1.0);
+          vec3 lin = texel.rgb * vVertColor * uTint;
+          gl_FragColor = vec4(linearToSrgb(lin), uOutAlpha);
         }\`,
     });
 
-    const passBMat = new THREE.ShaderMaterial({
+    const frondPassBMat = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
       transparent: false,
       depthWrite: true,
@@ -512,12 +599,72 @@ function buildInPageBakeScript() {
         }\`,
     });
 
-    const scene = new THREE.Scene();
-    const mesh = new THREE.Mesh(geo, passAMat);
-    scene.add(mesh);
+    const trunkPassAMat = new THREE.ShaderMaterial({
+      side: THREE.FrontSide,
+      transparent: false,
+      depthWrite: true,
+      depthTest: true,
+      uniforms: { uBarkMap: { value: barkMap } },
+      vertexShader: \`
+        attribute vec3 color;
+        varying vec2 vUv;
+        varying vec3 vVertColor;
+        void main() {
+          vUv = uv;
+          vVertColor = color;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }\`,
+      fragmentShader: \`
+        uniform sampler2D uBarkMap;
+        varying vec2 vUv;
+        varying vec3 vVertColor;
+        vec3 linearToSrgb(vec3 c) {
+          c = clamp(c, 0.0, 1.0);
+          return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+        }
+        void main() {
+          vec4 texel = texture2D(uBarkMap, vUv);
+          vec3 lin = texel.rgb * vVertColor;
+          gl_FragColor = vec4(linearToSrgb(lin), 1.0);
+        }\`,
+    });
 
-    const cam = new THREE.OrthographicCamera(-ORTHO_R, ORTHO_R, ORTHO_R, -ORTHO_R, 0.1, 20);
-    cam.up.set(0, 1, 0);
+    const trunkPassBMat = new THREE.ShaderMaterial({
+      side: THREE.FrontSide,
+      transparent: false,
+      depthWrite: true,
+      depthTest: true,
+      uniforms: { uBarkNormal: { value: barkNormalMap } },
+      vertexShader: \`
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewTangent;
+        void main() {
+          vUv = uv;
+          vViewNormal = normalize(normalMatrix * normal);
+          vec3 tRaw = vec3(-normal.z, 0.0, normal.x);
+          vec3 tObj = length(tRaw) > 1e-4 ? normalize(tRaw) : vec3(1.0, 0.0, 0.0);
+          vViewTangent = normalize(normalMatrix * tObj);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }\`,
+      fragmentShader: \`
+        uniform sampler2D uBarkNormal;
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewTangent;
+        void main() {
+          vec3 vN = normalize(vViewNormal);
+          vec3 vT = normalize(vViewTangent - vN * dot(vN, vViewTangent));
+          vec3 vB = normalize(cross(vT, vN));
+          vec3 bn = texture2D(uBarkNormal, vUv).rgb * 2.0 - 1.0;
+          vec3 perturbed = normalize(vN + (vT * bn.x + vB * bn.y) * 0.25);
+          gl_FragColor = vec4(perturbed * 0.5 + 0.5, 0.0);
+        }\`,
+    });
+
+    const foliagePassAMat = makeFoliagePassAMat([1, 1, 1], 1.0);
+    const palmFrondPassAMat = makeFoliagePassAMat([0.76, 0.78, 0.64], 0.75);
+
     const rt = new THREE.WebGLRenderTarget(CELL_HI, CELL_HI, {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
@@ -525,6 +672,8 @@ function buildInPageBakeScript() {
       stencilBuffer: false,
     });
     const px = new Uint8Array(CELL_HI * CELL_HI * 4);
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
+    cam.up.set(0, 1, 0);
 
     const u8ToB64 = (arr) => {
       const parts = [];
@@ -534,43 +683,91 @@ function buildInPageBakeScript() {
       return btoa(parts.join(''));
     };
 
+    let active = null;
+    const disposeActive = () => {
+      if (!active) return;
+      for (const g of active.geos) g.dispose();
+      active = null;
+    };
+
     window.__S4_BAKE__ = {
-      bbox: { min: bb.min.toArray(), max: bb.max.toArray() },
+      setup(name, centerY, orthoRadius) {
+        disposeActive();
+        const scene = new THREE.Scene();
+        const entries = [];
+        const geos = [];
+        const bb = new THREE.Box3();
+        if (name === 'palm') {
+          const { trunkGeo, frondsGeo } = buildPalmGeometries(true);
+          trunkGeo.computeBoundingBox();
+          frondsGeo.computeBoundingBox();
+          bb.union(trunkGeo.boundingBox).union(frondsGeo.boundingBox);
+          geos.push(trunkGeo, frondsGeo);
+          const trunkMesh = new THREE.Mesh(trunkGeo, trunkPassAMat);
+          const frondMesh = new THREE.Mesh(frondsGeo, palmFrondPassAMat);
+          scene.add(trunkMesh, frondMesh);
+          entries.push(
+            { mesh: trunkMesh, passA: trunkPassAMat, passB: trunkPassBMat },
+            { mesh: frondMesh, passA: palmFrondPassAMat, passB: frondPassBMat }
+          );
+        } else {
+          const geo = name === 'bush' ? buildCoastalBushGeo() : buildCirqueCanopyGeo();
+          geo.computeBoundingBox();
+          bb.copy(geo.boundingBox);
+          geos.push(geo);
+          const mesh = new THREE.Mesh(geo, foliagePassAMat);
+          scene.add(mesh);
+          entries.push({ mesh, passA: foliagePassAMat, passB: frondPassBMat });
+        }
+        cam.left = -orthoRadius;
+        cam.right = orthoRadius;
+        cam.top = orthoRadius;
+        cam.bottom = -orthoRadius;
+        cam.updateProjectionMatrix();
+        active = { scene, entries, geos, centerY };
+        return { min: bb.min.toArray(), max: bb.max.toArray() };
+      },
       renderCell(azDeg, elDeg) {
         const az = (azDeg * Math.PI) / 180;
         const el = (elDeg * Math.PI) / 180;
         const ce = Math.cos(el);
-        cam.position.set(Math.cos(az) * ce * CAM_DIST, CENTER_Y + Math.sin(el) * CAM_DIST, Math.sin(az) * ce * CAM_DIST);
-        cam.lookAt(0, CENTER_Y, 0);
+        const cy = active.centerY;
+        cam.position.set(Math.cos(az) * ce * CAM_DIST, cy + Math.sin(el) * CAM_DIST, Math.sin(az) * ce * CAM_DIST);
+        cam.lookAt(0, cy, 0);
         cam.updateMatrixWorld(true);
 
         renderer.setRenderTarget(rt);
-        mesh.material = passAMat;
+        for (const e of active.entries) e.mesh.material = e.passA;
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        renderer.render(scene, cam);
+        renderer.render(active.scene, cam);
         renderer.readRenderTargetPixels(rt, 0, 0, CELL_HI, CELL_HI, px);
         const albB64 = u8ToB64(px);
 
-        mesh.material = passBMat;
+        for (const e of active.entries) e.mesh.material = e.passB;
         gl.clearColor(0.5, 0.5, 1.0, 0.0);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        renderer.render(scene, cam);
+        renderer.render(active.scene, cam);
         renderer.readRenderTargetPixels(rt, 0, 0, CELL_HI, CELL_HI, px);
         const nrmB64 = u8ToB64(px);
         return { albB64, nrmB64 };
       },
       dispose() {
+        disposeActive();
         rt.dispose();
-        geo.dispose();
-        passAMat.dispose();
-        passBMat.dispose();
+        foliagePassAMat.dispose();
+        palmFrondPassAMat.dispose();
+        frondPassBMat.dispose();
+        trunkPassAMat.dispose();
+        trunkPassBMat.dispose();
         albedoTex.dispose();
         normalTex.dispose();
+        barkMap.dispose();
+        barkNormalMap.dispose();
         renderer.dispose();
       },
     };
-    return window.__S4_BAKE__.bbox;
+    return true;
   })()`;
 }
 
@@ -605,11 +802,73 @@ async function openBakeSession(url) {
   throw lastErr;
 }
 
+async function bakeTargetAtlas(session, tmpDir, cfg) {
+  const bbox = await session.evalJS(
+    `window.__S4_BAKE__.setup(${JSON.stringify(cfg.name)}, ${cfg.centerY}, ${cfg.orthoRadius})`,
+    { throwOnException: true }
+  );
+  console.log(
+    `[bake:${cfg.name}] bbox min=${JSON.stringify(bbox.min.map((v) => +v.toFixed(3)))} max=${JSON.stringify(bbox.max.map((v) => +v.toFixed(3)))}`
+  );
+
+  const atlasAlbedo = new Uint8Array(ATLAS_W * ATLAS_H * 4);
+  const atlasNormal = new Uint8Array(ATLAS_W * ATLAS_H * 4);
+  let maxClip = 0;
+  let totalRemoved = 0;
+  let minCov = 100;
+  let maxCov = 0;
+
+  for (let row = 0; row < ELEVATIONS_DEG.length; row++) {
+    const elDeg = ELEVATIONS_DEG[row];
+    for (let col = 0; col < AZ_COUNT; col++) {
+      const azDeg = (col * 360) / AZ_COUNT;
+      const { albB64, nrmB64 } = await session.evalJS(`window.__S4_BAKE__.renderCell(${azDeg}, ${elDeg})`, {
+        throwOnException: true,
+      });
+      const albBuf = new Uint8Array(Buffer.from(albB64, 'base64'));
+      const nrmBuf = new Uint8Array(Buffer.from(nrmB64, 'base64'));
+      const res = processAndDownsampleCell(albBuf, nrmBuf, cfg);
+      blitCell(atlasAlbedo, col, row, res.loAlb);
+      blitCell(atlasNormal, col, row, res.loNrm);
+      minCov = Math.min(minCov, res.coveragePct);
+      maxCov = Math.max(maxCov, res.coveragePct);
+      totalRemoved += res.removed;
+      maxClip = Math.max(maxClip, res.clippedEdge);
+    }
+  }
+
+  const albPng = path.join(tmpDir, `${cfg.name}_albedo.png`);
+  const nrmPng = path.join(tmpDir, `${cfg.name}_normal.png`);
+  fs.writeFileSync(albPng, encodeRgbaPng(ATLAS_W, ATLAS_H, atlasAlbedo));
+  fs.writeFileSync(nrmPng, encodeRgbaPng(ATLAS_W, ATLAS_H, atlasNormal));
+
+  const albBytes = encodeWebpWithFallback(albPng, cfg.albedoOut, ['-q', '94', '-alpha_q', '100', '-exact']);
+  let nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-lossless', '-exact']);
+  let nrmMode = 'lossless';
+  if (nrmBytes >= 80 * 1024) {
+    nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-q', '94', '-alpha_q', '100', '-exact']);
+    nrmMode = 'q94';
+  }
+  if (nrmBytes >= 80 * 1024) {
+    nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-q', '90', '-alpha_q', '100', '-exact']);
+    nrmMode = 'q90';
+  }
+
+  console.log(
+    `[bake:${cfg.name}] atlas ${ATLAS_W}x${ATLAS_H} | cov=${minCov.toFixed(1)}%..${maxCov.toFixed(1)}% | specksRemoved=${totalRemoved} | maxEdgeClip=${maxClip}px`
+  );
+  console.log(
+    `[bake:${cfg.name}] albedo=${cfg.albedoOut} (${(albBytes / 1024).toFixed(1)} KB, q94/alpha100/exact)`
+  );
+  console.log(`[bake:${cfg.name}] normal=${cfg.normalOut} (${(nrmBytes / 1024).toFixed(1)} KB, ${nrmMode})`);
+}
+
 async function main() {
+  const targetNames = parseTargets(process.argv.slice(2));
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}/`;
   const serverProc = await startStaticServerReady(port, REPO_ROOT);
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 's4-canopy-impostor-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 's4-foliage-impostor-'));
   let session = null;
 
   try {
@@ -646,60 +905,11 @@ async function main() {
     session.ws.removeEventListener('message', onFetch);
     await session.call('Fetch.disable');
 
-    const bbox = await session.evalJS(buildInPageBakeScript(), { awaitPromise: true, throwOnException: true });
-    console.log(
-      `[bake] buildCirqueCanopyGeo bbox min=${JSON.stringify(bbox.min.map((v) => +v.toFixed(3)))} max=${JSON.stringify(bbox.max.map((v) => +v.toFixed(3)))}`
-    );
-
-    const atlasAlbedo = new Uint8Array(ATLAS_W * ATLAS_H * 4);
-    const atlasNormal = new Uint8Array(ATLAS_W * ATLAS_H * 4);
-    let maxClip = 0;
-    let totalRemoved = 0;
-    let minCov = 100;
-    let maxCov = 0;
-
-    for (let row = 0; row < ELEVATIONS_DEG.length; row++) {
-      const elDeg = ELEVATIONS_DEG[row];
-      for (let col = 0; col < AZ_COUNT; col++) {
-        const azDeg = (col * 360) / AZ_COUNT;
-        const { albB64, nrmB64 } = await session.evalJS(`window.__S4_BAKE__.renderCell(${azDeg}, ${elDeg})`, {
-          throwOnException: true,
-        });
-        const albBuf = new Uint8Array(Buffer.from(albB64, 'base64'));
-        const nrmBuf = new Uint8Array(Buffer.from(nrmB64, 'base64'));
-        const res = processAndDownsampleCell(albBuf, nrmBuf);
-        blitCell(atlasAlbedo, col, row, res.loAlb);
-        blitCell(atlasNormal, col, row, res.loNrm);
-        minCov = Math.min(minCov, res.coveragePct);
-        maxCov = Math.max(maxCov, res.coveragePct);
-        totalRemoved += res.removed;
-        maxClip = Math.max(maxClip, res.clippedEdge);
-      }
+    await session.evalJS(buildInPageBakeScript(), { awaitPromise: true, throwOnException: true });
+    for (const name of targetNames) {
+      await bakeTargetAtlas(session, tmpDir, TARGETS[name]);
     }
     await session.evalJS('window.__S4_BAKE__.dispose()');
-
-    const albPng = path.join(tmpDir, 'albedo.png');
-    const nrmPng = path.join(tmpDir, 'normal.png');
-    fs.writeFileSync(albPng, encodeRgbaPng(ATLAS_W, ATLAS_H, atlasAlbedo));
-    fs.writeFileSync(nrmPng, encodeRgbaPng(ATLAS_W, ATLAS_H, atlasNormal));
-
-    const albBytes = encodeWebpWithFallback(albPng, OUT_ALBEDO_WEBP, ['-q', '94', '-alpha_q', '100', '-exact']);
-    let nrmBytes = encodeWebpWithFallback(nrmPng, OUT_NORMAL_WEBP, ['-lossless', '-exact']);
-    let nrmMode = 'lossless';
-    if (nrmBytes >= 80 * 1024) {
-      nrmBytes = encodeWebpWithFallback(nrmPng, OUT_NORMAL_WEBP, ['-q', '94', '-alpha_q', '100', '-exact']);
-      nrmMode = 'q94';
-    }
-    if (nrmBytes >= 80 * 1024) {
-      nrmBytes = encodeWebpWithFallback(nrmPng, OUT_NORMAL_WEBP, ['-q', '90', '-alpha_q', '100', '-exact']);
-      nrmMode = 'q90';
-    }
-
-    console.log(
-      `[bake] atlas ${ATLAS_W}x${ATLAS_H} | cov=${minCov.toFixed(1)}%..${maxCov.toFixed(1)}% | specksRemoved=${totalRemoved} | maxEdgeClip=${maxClip}px`
-    );
-    console.log(`[bake] albedo=${OUT_ALBEDO_WEBP} (${(albBytes / 1024).toFixed(1)} KB, q94/alpha100/exact)`);
-    console.log(`[bake] normal=${OUT_NORMAL_WEBP} (${(nrmBytes / 1024).toFixed(1)} KB, ${nrmMode})`);
   } finally {
     if (session) await session.close();
     serverProc.kill('SIGTERM');

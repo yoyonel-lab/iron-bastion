@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { buildCirqueCanopyGeo, buildPalmGeometries } from '../src/graphics/s4FoliageAssets.js';
 import {
+  buildCirqueCanopyGeo,
+  buildCoastalBushGeo,
+  buildPalmGeometries,
+} from '../src/graphics/s4FoliageAssets.js';
+import {
+  S4_BUSH_IMPOSTOR_SPEC,
   S4_CANOPY_IMPOSTOR_SPEC,
+  S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
 } from '../src/graphics/s4FoliageImpostor.js';
@@ -390,7 +396,7 @@ test('createS4SilhouetteOverlay stays zero-alloc when disabled, binds layer 11 c
   }
 });
 
-test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shader matching canopy spec', () => {
+test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders matching canopy, palm & bush specs', () => {
   const geo = buildFoliageImpostorGeo();
   assert.equal(geo.index.count, 6, 'impostor quad must be exactly 2 triangles');
   assert.equal(geo.attributes.position.count, 4);
@@ -398,20 +404,58 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shader mat
 
   const canopyGeo = buildCirqueCanopyGeo();
   assert.equal(canopyGeo.index.count / 3, 20, 'legacy canopy geo stays 20 tris');
+  const bushGeo = buildCoastalBushGeo();
+  assert.equal(bushGeo.index.count / 3, 16, 'legacy bush geo stays 16 tris');
 
   const albedoTex = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1);
   const normalTex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 128]), 1, 1);
+  const camLocalPosUniform = { value: new THREE.Vector3(0, 50, 900) };
+  const fogColorUniform = { value: new THREE.Color(0xbce9f2) };
+  const sunDirUniform = { value: new THREE.Vector3(0.6, 0.6, -0.5) };
   const mat = buildFoliageImpostorMaterial({
     albedoTex,
     normalTex,
-    camLocalPosUniform: { value: new THREE.Vector3(0, 50, 900) },
-    fogColorUniform: { value: new THREE.Color(0xbce9f2) },
-    sunDirUniform: { value: new THREE.Vector3(0.6, 0.6, -0.5) },
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
     fadeInRange: S4_CANOPY_IMPOSTOR_SPEC.fadeRange,
     fadeOutRange: [-1, -1],
   });
+  const palmMat = buildFoliageImpostorMaterial({
+    albedoTex,
+    normalTex,
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
+    fadeInRange: S4_PALM_IMPOSTOR_SPEC.lod2FadeIn,
+    fadeOutRange: [-1, -1],
+    spec: S4_PALM_IMPOSTOR_SPEC,
+    cacheTag: 'palm-v1',
+  });
+  const bushMat = buildFoliageImpostorMaterial({
+    albedoTex,
+    normalTex,
+    camLocalPosUniform,
+    fogColorUniform,
+    sunDirUniform,
+    fadeInRange: S4_BUSH_IMPOSTOR_SPEC.lod1FadeIn,
+    fadeOutRange: S4_BUSH_IMPOSTOR_SPEC.lod1FadeOut,
+    spec: S4_BUSH_IMPOSTOR_SPEC,
+    cacheTag: 'bush-v1',
+  });
   assert.equal(mat.type, 'MeshLambertMaterial');
-  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-canopy-v1-650--1');
+  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v2-canopy-v1-650--1');
+  const canopyCut = buildFoliageImpostorGeo(S4_CANOPY_IMPOSTOR_SPEC.cutout);
+  const palmCut = buildFoliageImpostorGeo(S4_PALM_IMPOSTOR_SPEC.cutout);
+  const bushCut = buildFoliageImpostorGeo(S4_BUSH_IMPOSTOR_SPEC.cutout);
+  assert.equal(canopyCut.index.count / 3, 6, 'canopy octagon cutout is 6 tris');
+  assert.equal(palmCut.index.count / 3, 8, 'palm T-cutout is 8 tris (2 trunk + 6 crown)');
+  assert.equal(bushCut.index.count / 3, 6, 'bush octagon cutout is 6 tris');
+  canopyCut.dispose();
+  palmCut.dispose();
+  bushCut.dispose();
+  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v2-palm-v1-360--1');
+  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v2-bush-v1-200-1350');
 
   const mockShader = {
     uniforms: {},
@@ -422,14 +466,27 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shader mat
   mat.onBeforeCompile(mockShader, /** @type {any} */ (null));
   assert.ok(mockShader.uniforms.uImpostorNormal.value === normalTex);
   assert.ok(mockShader.vertexShader.includes('uCamLocalPos'));
+  assert.ok(mockShader.vertexShader.includes('vec2 _cs = normalize('));
   assert.ok(mockShader.fragmentShader.includes('uImpGeom.w'));
   assert.ok(mockShader.fragmentShader.includes('vBbRightView'));
   assert.equal(S4_CANOPY_IMPOSTOR_SPEC.fadeRange[0], 650);
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
+  assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.albedoTint, [1, 1, 1]);
+  assert.equal(S4_PALM_IMPOSTOR_SPEC.centerY, 0.61);
+  assert.equal(S4_PALM_IMPOSTOR_SPEC.orthoRadius, 0.78);
+  assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.lod0FadeOut, S4_PALM_IMPOSTOR_SPEC.lod1FadeIn);
+  assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.lod1FadeOut, S4_PALM_IMPOSTOR_SPEC.lod2FadeIn);
+  assert.deepEqual(S4_BUSH_IMPOSTOR_SPEC.albedoTint, [0.32, 0.48, 0.22]);
+  assert.equal(S4_BUSH_IMPOSTOR_SPEC.centerY, 0.54);
+  assert.equal(S4_BUSH_IMPOSTOR_SPEC.orthoRadius, 1.32);
+  assert.deepEqual(S4_BUSH_IMPOSTOR_SPEC.lod0FadeOut, S4_BUSH_IMPOSTOR_SPEC.lod1FadeIn);
 
   geo.dispose();
   canopyGeo.dispose();
+  bushGeo.dispose();
   mat.dispose();
+  palmMat.dispose();
+  bushMat.dispose();
   albedoTex.dispose();
   normalTex.dispose();
 });
