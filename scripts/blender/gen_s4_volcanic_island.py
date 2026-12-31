@@ -1930,7 +1930,7 @@ def main() -> None:
         export_format="GLB",
         export_apply=True,
         export_normals=True,
-        export_materials="PLACEHOLDER",
+        export_materials="NONE",
         export_draco_mesh_compression_enable=False,
     )
     col_chunks.hide_viewport = True

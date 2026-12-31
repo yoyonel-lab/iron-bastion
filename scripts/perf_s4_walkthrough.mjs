@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openSession, waitFrames, waitProcessExit, waitUntil, sleep } from './lib/cdp.mjs';
+import { openSession, waitFrames, waitProcessExit, waitUntil } from './lib/cdp.mjs';
 import { startServeSh } from './lib/adb_cdp.mjs';
 
 const VIEWPORT = Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false });
@@ -731,7 +731,7 @@ async function runWalkthrough(opts) {
     })()`);
 
     // Warm up shaders, GPU timer queries, and CDLOD streaming before rewinding to s=0 for clean measurement
-    await sleep(1000);
+    await waitFrames(session.call, 60);
     await evalAsync(`(() => {
       const tl = window.__IRON_BASTION_S4_TIMELINE__;
       tl.setLoop(false);

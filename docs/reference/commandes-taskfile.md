@@ -63,6 +63,7 @@ flowchart TB
 | `task play:static`            | Phare        | Lancer le serveur HTTP statique léger sans Docker (sans API PHP/SQLite)                                                       |
 | `task play:debug`             | Phare        | Ouvrir une vue debug unifiée (`MODE=ao\|aa\|shadows\|water-reflections\|ship-reflections\|clouds\|gi\|reveal\|v2`, `VAL=...`) |
 | `task play:v2`                | Phare        | Piloter le secteur vitrine `schemaVersion: 2` (`?demo=v2-rail3d`, Rail 3D Bishop & fourche)                                   |
+| `task play:s4`                | Phare        | Lancer le démonstrateur Sector 04 Réunion (`?demo=s4-island`, terrain CDLOD, HLOD flore, `F8`/`F9`)                           |
 | `task qr`                     | Avancée / CI | Afficher les QR-Codes ASCII des endpoints LAN (`QR_ARGS="--ascii\|--invert\|--only touch\|--host <ip>"`)                      |
 | `task qr:prod`                | Avancée / CI | Afficher les QR-Codes ASCII des endpoints HTTPS de production (`O2SWITCH_URL`)                                                |
 | `task play:ao`                | Avancée / CI | Vue debug Ambient Occlusion en niveaux de gris (`?aoDebug=1`)                                                                 |
@@ -235,6 +236,7 @@ flowchart TB
 | `task perf:boot`              | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
 | `task perf:matrix`            | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
 | `task perf:matrix:desktop`    | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
+| `task perf:s4:walkthrough`    | Avancée / CI | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
 | `task perf:water-reflections` | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
 | `task perf:ship-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
 | `task perf:gi`                | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |
