@@ -12,6 +12,7 @@ import { syncWaterSwellSettings } from './waterUniforms.js';
 import { updateRollRefractionUniforms } from './arwingVisuals.js';
 import {
   applyInterpolatedTransforms,
+  applyPhotoRoll,
   freezeStaticSubtree,
   markStaticSubtreeDirty,
   restoreBossIngressVisuals,
@@ -23,6 +24,7 @@ import { disposeR8ExtractWorker } from './r8ExtractWorker.js';
 /** Re-exported runtime render-loop helpers, static subtree matrix helpers, and prebaked texture boot loader. */
 export {
   applyInterpolatedTransforms,
+  applyPhotoRoll,
   freezeStaticSubtree,
   loadBootPrebakedTextures,
   markStaticSubtreeDirty,

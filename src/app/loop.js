@@ -6,6 +6,7 @@ import { getSessionCaps } from '../core/sessionFsm.js';
 import { MS_PER_SEC } from '../core/time.js';
 import {
   applyInterpolatedTransforms,
+  applyPhotoRoll,
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 } from '../graphics/GraphicEngine.js';
@@ -23,6 +24,12 @@ const MAX_STEP_DT_SEC = 0.05;
 const MAX_ACCUMULATOR_DT_SEC = 0.1;
 /** Fallback smoke brightness factor when `settings.smokeBrightness` is unset. */
 const DEFAULT_SMOKE_BRIGHTNESS = 0.4;
+/** Tolerance for detecting photo-mode camera signature changes (world units / deg / quat). */
+const PHOTO_CAM_EPS = 1e-5;
+/** Maximum frame gap treated as a valid frame-history delta while in photo orbit (ms). */
+const PHOTO_DT_VALID_MAX_MS = 50;
+/** Minimum idle interval before flushing resolved async GPU timer results to the F2 HUD (ms). */
+const PHOTO_HUD_SYNC_INTERVAL_MS = 220;
 const noop = () => {};
 
 /**
@@ -134,6 +141,16 @@ export function createGameLoop(cfg) {
   let pausedRenderRequested = false;
   let wasSecondaryActive = false;
   let wasSuspended = false;
+  const photoCamSig = new Float64Array(12);
+  const photoCamTmp = new Float64Array(12);
+  let photoCamSigValid = false;
+  let wasPhotoOrbit = false;
+  let photoOrbitDirty = false;
+  let photoHudNeedsRefresh = false;
+  let lastPhotoHudSyncMs = -Infinity;
+  const onOrbitChange = () => {
+    photoOrbitDirty = true;
+  };
   let lastPrefetchedForLevel = 0;
   let s3WarmupScheduled = false;
 
@@ -182,6 +199,7 @@ export function createGameLoop(cfg) {
     camera,
     renderCamera: camera,
     orbitControls,
+    skipOrbitUpdate: false,
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
@@ -520,28 +538,132 @@ export function createGameLoop(cfg) {
     loopStats.lastWorkCpuMs = performance.now() - simStart;
   }
 
+  function isPhotoOrbitState() {
+    return getStateCaps(state.fsm?.current).cameraMode === 'PHOTO_ORBIT';
+  }
+
   function isAnimatedNonCombatState() {
     const cur = state.fsm?.current;
-    const caps = getStateCaps(cur);
-    if (caps.cameraMode === 'PHOTO_ORBIT' || caps.cameraMode === 'ENDED_AMBIENT') return true;
+    if (getStateCaps(cur).cameraMode === 'ENDED_AMBIENT') return true;
     return Boolean(state.attractMode && cur === GAME_STATE.TITLE);
   }
 
+  function readPhotoCamSig(cam, out) {
+    const pos = cam?.position;
+    const tgt = orbitControls?.target;
+    out[0] = pos?.x || 0;
+    out[1] = pos?.y || 0;
+    out[2] = pos?.z || 0;
+    out[3] = tgt?.x || 0;
+    out[4] = tgt?.y || 0;
+    out[5] = tgt?.z || 0;
+    out[6] = cam?.fov ?? 0;
+    out[7] = state.photoRollDeg || 0;
+    if (!orbitControls?.enabled) {
+      const q = cam?.quaternion;
+      out[8] = q?.x || 0;
+      out[9] = q?.y || 0;
+      out[10] = q?.z || 0;
+      out[11] = q?.w ?? 1;
+    } else {
+      out[8] = 0;
+      out[9] = 0;
+      out[10] = 0;
+      out[11] = 1;
+    }
+  }
+
+  function hasPhotoCamChanged(cam) {
+    if (!photoCamSigValid) return true;
+    readPhotoCamSig(cam, photoCamTmp);
+    for (let i = 0; i < 12; i++) {
+      if (Math.abs(photoCamTmp[i] - photoCamSig[i]) > PHOTO_CAM_EPS) return true;
+    }
+    return false;
+  }
+
+  function pollIdleGpuQueries(now) {
+    const gt = postfx.gpuTimesMs;
+    const prevScene = gt?.scene;
+    const prevGrade = gt?.grade;
+    postfx.pollGpuQueries?.();
+    if (gt && (gt.scene !== prevScene || gt.grade !== prevGrade)) photoHudNeedsRefresh = true;
+    if (photoHudNeedsRefresh && now - lastPhotoHudSyncMs >= PHOTO_HUD_SYNC_INTERVAL_MS) {
+      photoHudNeedsRefresh = false;
+      lastPhotoHudSyncMs = now;
+      syncHud(now);
+    }
+  }
+
+  function isFpsCappedAt(now) {
+    const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
+    return fpsCap > 0 && now - lastRenderTimeMs < MS_PER_SEC / fpsCap - FPS_CAP_EPSILON_MS;
+  }
+
+  function stepPhotoOrbitSuspended(now, rafStart) {
+    if (!wasPhotoOrbit) {
+      wasPhotoOrbit = true;
+      photoCamSigValid = false;
+      photoOrbitDirty = true;
+    }
+    const orbitUpdated = Boolean(orbitControls?.enabled);
+    if (orbitUpdated && orbitControls.update?.()) photoOrbitDirty = true;
+    const activeCam = postfx.getCamera?.() || camera;
+    const demand = pausedRenderRequested || photoOrbitDirty || hasPhotoCamChanged(activeCam);
+    if (!demand) {
+      if (orbitUpdated) applyPhotoRoll(camera, state);
+      pollIdleGpuQueries(now);
+      loopStats.skippedPausedFrames++;
+      return true;
+    }
+    if (!pausedRenderRequested && photoCamSigValid && isFpsCappedAt(now)) {
+      if (orbitUpdated) applyPhotoRoll(camera, state);
+      return true;
+    }
+    const forceSync = Boolean(pausedRenderRequested || !photoCamSigValid);
+    pausedRenderRequested = false;
+    photoOrbitDirty = false;
+    const hasPrev =
+      Number.isFinite(lastRenderTimeMs) && lastRenderTimeMs > 0 && now - lastRenderTimeMs <= PHOTO_DT_VALID_MAX_MS;
+    const rawDtMs = hasPrev ? Math.max(0, now - lastRenderTimeMs) : FIXED_DT * MS_PER_SEC;
+    if (hasPrev) pushFrameMs(rawDtMs);
+    lastRenderTimeMs = now;
+    lastPhotoHudSyncMs = now;
+    liveShaderTime = state.simTime || liveShaderTime;
+    interpArgs.skipOrbitUpdate = orbitUpdated;
+    try {
+      renderFrame(frozenAlpha, liveShaderTime, now, 0, rawDtMs, forceSync);
+    } finally {
+      interpArgs.skipOrbitUpdate = false;
+    }
+    loopStats.lastWorkCpuMs = performance.now() - rafStart;
+    readPhotoCamSig(postfx.getCamera?.() || camera, photoCamSig);
+    photoCamSigValid = true;
+    return true;
+  }
+
   function shouldSuspendRender() {
-    if (isModalSuspended()) return true;
+    if (isModalSuspended() || isPhotoOrbitState()) return true;
     if (!isPaused() && !state.userPaused) return false;
     return !isAnimatedNonCombatState();
   }
 
-  function tryStepSuspendedTick(now) {
+  function tryStepSuspendedTick(now, rafStart) {
     const secondary = Boolean(isSecondaryActive());
     if (wasSecondaryActive && !secondary) pausedRenderRequested = true;
     wasSecondaryActive = secondary;
+    const photoOrbit = isPhotoOrbitState();
+    if (!photoOrbit) {
+      wasPhotoOrbit = false;
+      photoCamSigValid = false;
+      photoOrbitDirty = false;
+    }
     const suspended = secondary || shouldSuspendRender();
     if (!suspended) {
       if (wasSuspended) {
         lastRenderTimeMs = -Infinity;
         pendingRenderDt = pendingRawDtMs = 0;
+        photoHudNeedsRefresh = false;
       }
       wasSuspended = false;
       pausedRenderRequested = false;
@@ -549,14 +671,22 @@ export function createGameLoop(cfg) {
     }
     wasSuspended = true;
     pendingRenderDt = pendingRawDtMs = 0;
+    if (!secondary && photoOrbit && !isModalSuspended()) return stepPhotoOrbitSuspended(now, rafStart);
     if (secondary || !pausedRenderRequested) {
+      if (!secondary) pollIdleGpuQueries(now);
       loopStats.skippedPausedFrames++;
       return true;
     }
     pausedRenderRequested = false;
     lastRenderTimeMs = now;
+    lastPhotoHudSyncMs = now;
     liveShaderTime = state.simTime || liveShaderTime;
     renderFrame(frozenAlpha, liveShaderTime, now, 0, 0, true);
+    loopStats.lastWorkCpuMs = performance.now() - rafStart;
+    if (photoOrbit) {
+      readPhotoCamSig(postfx.getCamera?.() || camera, photoCamSig);
+      photoCamSigValid = true;
+    }
     return true;
   }
 
@@ -574,7 +704,7 @@ export function createGameLoop(cfg) {
     const realDt = Math.max(0.0001, (now - lastFrameTime) / MS_PER_SEC);
     lastFrameTime = now;
     stepSimulation(realDt);
-    if (tryStepSuspendedTick(now)) return;
+    if (tryStepSuspendedTick(now, rafStart)) return;
     const stepDt = state.userPaused || isPaused() ? 0 : Math.min(realDt, MAX_STEP_DT_SEC) * (state.fxTs ?? 1);
     liveShaderTime += stepDt;
     const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
@@ -600,12 +730,14 @@ export function createGameLoop(cfg) {
       running = true;
       flushResumeClock();
       toggleVis(true);
+      orbitControls?.addEventListener?.('change', onOrbitChange);
       rafId = requestAnimationFrame(animate);
     },
     stop: () => {
       running = false;
       if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
       rafId = null;
+      orbitControls?.removeEventListener?.('change', onOrbitChange);
       toggleVis(false);
     },
     flushResumeClock,

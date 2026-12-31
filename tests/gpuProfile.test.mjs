@@ -8,6 +8,7 @@ import {
   resolveSupportedMsaaSamples,
   resolveEffectiveMsaaSamples,
   shouldFallbackFxaaForMsaa,
+  resolveDrsResCeiling,
   resolveAnisotropyForProfile,
   parseAaUrlOverride,
   probeWebGLGpuProfile,
@@ -391,4 +392,57 @@ test('Lot P2 Render SSOT: R10a procedural texture tiers, R4b MSAA DRS buckets & 
   assert.equal(sanitizeFpsCap(120), 120);
   assert.equal(sanitizeFpsCap(75), 0);
   assert.equal(sanitizeFpsCap('bogus'), 0);
+});
+
+test('Fix 2 GPU supersampling guard: maxRecommendedResScale, resolveDrsResCeiling, and advice warning', () => {
+  assert.equal(GPU_PROFILE_POLICIES.TBDR_MOBILE.maxRecommendedResScale, 100);
+  assert.equal(GPU_PROFILE_POLICIES.IGPU_DESKTOP.maxRecommendedResScale, 100);
+  assert.equal(GPU_PROFILE_POLICIES.DGPU_DESKTOP.maxRecommendedResScale, 150);
+  assert.equal(GPU_PROFILE_POLICIES.SOFTWARE.maxRecommendedResScale, 100);
+
+  const mali = detectGpuProfile({ renderer: 'Mali-G610 MC4' });
+  const iris = detectGpuProfile({ renderer: 'Intel Iris Xe' });
+  const rtx = detectGpuProfile({ renderer: 'NVIDIA GeForce RTX 4070' });
+  const sw = detectGpuProfile({ renderer: 'SwiftShader' });
+
+  // Caps to maxRecommendedResScale only when fpsFloor > 0
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, iris), 100);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, mali), 100);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, sw), 100);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 60 }, rtx), 125);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 150, resScale: 100, fpsFloor: 60 }, rtx), 150);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, resScale: 100, fpsFloor: 0 }, iris), 125);
+  assert.equal(resolveDrsResCeiling({ resScale: 120, fpsFloor: 60 }, iris), 100);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 85, fpsFloor: 60 }, iris), 85);
+  assert.equal(resolveDrsResCeiling({ resCeiling: 125, fpsFloor: 60 }, null), 125);
+
+  // Supersampling warning fires before AA-off check on capped profiles, not on dGPU at 125%
+  const irisSs = evaluateGpuSettingsAdvice(
+    { ...PRESETS.HIGH, msaa: 0, fxaa: false, specularAA: false, resScale: 125 },
+    iris,
+    { effectiveMsaa: 0, bloomMode: 'kawase' }
+  );
+  assert.equal(irisSs.level, 'warn');
+  assert.equal(irisSs.message, 'Supersampling 125% coûteux sur Desktop iGPU (+56% pixels) — 100% recommandé');
+
+  const irisSs110 = evaluateGpuSettingsAdvice({ ...PRESETS.HIGH, msaa: 0, resScale: 110 }, iris, {
+    effectiveMsaa: 0,
+    bloomMode: 'kawase',
+  });
+  assert.equal(irisSs110.level, 'warn');
+  assert.equal(irisSs110.message, 'Supersampling 110% coûteux sur Desktop iGPU (+21% pixels) — 100% recommandé');
+
+  const rtxSs = evaluateGpuSettingsAdvice({ ...PRESETS.ULTRA, resScale: 125 }, rtx, {
+    effectiveMsaa: 4,
+    bloomMode: 'unreal',
+  });
+  assert.equal(rtxSs.level, 'ok');
+
+  const irisAaOff = evaluateGpuSettingsAdvice(
+    { ...PRESETS.HIGH, msaa: 0, fxaa: false, specularAA: false, resScale: 100 },
+    iris,
+    { effectiveMsaa: 0, bloomMode: 'kawase' }
+  );
+  assert.equal(irisAaOff.level, 'warn');
+  assert.match(irisAaOff.message, /Anti-aliasing/);
 });
