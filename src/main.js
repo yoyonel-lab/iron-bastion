@@ -95,7 +95,12 @@ async function boot() {
   const settingsStore = createSettingsStore(settings);
   const commandBus = createCommandBus();
   let dynScale = null;
-  const dynamicResScaler = createDynamicResScaler({ settingsStore, onDynamicScale: (s) => dynScale?.(s) });
+  let gfxRef = null;
+  const dynamicResScaler = createDynamicResScaler({
+    settingsStore,
+    onDynamicScale: (s) => dynScale?.(s),
+    getGpuProfile: () => gfxRef?.gpuProfile ?? null,
+  });
   const audio = createAudioEngine(settings);
   const comms = createComms(audio);
   const haptics = createHaptics(settings);
@@ -128,10 +133,14 @@ async function boot() {
     updateGRingAnimations,
     prebakedTextures,
   });
+  gfxRef = gfx;
   if (initialSector === 3) void gfx.preloadS3BiomeFeatures?.();
   splash.mark('gfxEndMs');
   dynScale = gfx.applyDynamicResScale;
-  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
+  settingsStore.subscribe('graphics', (cfg, meta) => {
+    gfx.applySettings(cfg, meta);
+    refs.loop?.requestPausedRender?.();
+  });
   settingsStore.subscribe('audio', () => audio.applySettings());
   settingsStore.subscribe('controls', (cfg) => {
     if (refs.state) refs.state.keyBindings = cfg.keyBindings;

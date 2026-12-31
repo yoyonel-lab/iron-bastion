@@ -23,6 +23,7 @@ import { isCoarsePointer, isGeckoEngine } from './device.js';
  * @property {number} pmremSize Environment PMREM cubemap resolution in pixels.
  * @property {boolean} allowHdrMsaaWithoutRTT Whether HDR MSAA is permitted without `WEBGL_multisampled_render_to_texture`.
  * @property {boolean} waterReflectionHalfRateNonUltra Whether planar water reflections run half-rate on non-ULTRA presets.
+ * @property {number} maxRecommendedResScale Maximum recommended resolution scale percentage (%) for DRS and advice.
  * @property {AaPreset} preferredHighAa Recommended anti-aliasing tuple for high-quality / software overrides.
  */
 
@@ -69,7 +70,7 @@ const OVERRIDE_ALIASES = Object.freeze(
 );
 const aa = (msaa, fxaa, specularAA) => Object.freeze({ msaa, fxaa, specularAA });
 const POL_KEYS =
-  'id,architecture,label,defaultPreset,bloomPolicy,maxAnisotropy,pmremSize,allowHdrMsaaWithoutRTT,waterReflectionHalfRateNonUltra,preferredHighAa'.split(
+  'id,architecture,label,defaultPreset,bloomPolicy,maxAnisotropy,pmremSize,allowHdrMsaaWithoutRTT,waterReflectionHalfRateNonUltra,maxRecommendedResScale,preferredHighAa'.split(
     ','
   );
 /** @type {(...vals: any[]) => GpuProfilePolicy} */
@@ -91,6 +92,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     64,
     false,
     true,
+    100,
     aa(0, true, true)
   ),
   [G.IGPU_DESKTOP]: mkPol(
@@ -103,6 +105,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     64,
     true,
     true,
+    100,
     aa(0, true, true)
   ),
   [G.DGPU_DESKTOP]: mkPol(
@@ -115,6 +118,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     256,
     true,
     false,
+    125,
     aa(4, false, true)
   ),
   [G.SOFTWARE]: mkPol(
@@ -127,6 +131,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     64,
     false,
     false,
+    100,
     aa(0, false, true)
   ),
 });
@@ -267,6 +272,18 @@ export function resolveEffectiveMsaaSamples(settings, gpuProfile = null) {
 export const shouldFallbackFxaaForMsaa = (s, gp = null) =>
   posInt(s?.msaa) > 0 && resolveEffectiveMsaaSamples(s, gp) === 0;
 /**
+ * Resolves the effective DRS upscale ceiling, capping supersampling to the GPU profile's
+ * recommended maximum when dynamic resolution (`fpsFloor > 0`) is enabled.
+ * @param {(Partial<import('./types.js').Settings> & { resCeiling?: number, resScale?: number, fpsFloor?: number }) | null | undefined} settings Active settings.
+ * @param {DetectedGpuProfile | null} [gpuProfile=null] Detected hardware GPU profile.
+ * @returns {number} Effective resolution scale ceiling percentage.
+ */
+export function resolveDrsResCeiling(settings, gpuProfile = null) {
+  const raw = Number(settings?.resCeiling ?? settings?.resScale) || 100;
+  const cap = gpuProfile?.policy?.maxRecommendedResScale;
+  return (Number(settings?.fpsFloor) || 0) > 0 && Number.isFinite(cap) ? Math.min(raw, cap) : raw;
+}
+/**
  * Resolves effective texture anisotropy for a GPU profile and optional quality preset.
  * On TBDR_MOBILE, caps to 1x by default (`MOBILE`/`PERFORMANCE`/`BALANCED`) and allows up to 4x on `HIGH`/`ULTRA`.
  * @param {any} gp Detected GPU profile or policy wrapper.
@@ -330,6 +347,9 @@ export function formatGpuRendererShort(gpuProfile) {
 
 function pickGpuWarning(settings, gp, effMsaa, bloomMode) {
   const req = posInt(settings?.msaa);
+  const resPct = Math.round(Number(settings?.resScale) || 100);
+  const maxRes = gp.policy?.maxRecommendedResScale ?? 125;
+  const pxDelta = Math.round(((resPct / 100) ** 2 - 1) * 100);
   /** @type {readonly [boolean, string][]} */
   const checks = [
     [
@@ -345,6 +365,10 @@ function pickGpuWarning(settings, gp, effMsaa, bloomMode) {
       'Rasterizer logiciel — preset PERFORMANCE + Bloom Fast 0-RT recommandé',
     ],
     [req > 0 && effMsaa > 0 && effMsaa !== req, `MSAA ${req}× non natif sur ce GPU → résolu en ${effMsaa}×`],
+    [
+      resPct > maxRes,
+      `Supersampling ${resPct}% coûteux sur ${gp.policy.label} (+${pxDelta}% pixels) — ${maxRes}% recommandé`,
+    ],
     [
       req === 0 && !settings?.fxaa && settings?.specularAA === false,
       'Anti-aliasing désactivé — active FXAA ou Specular AA contre le shimmer',

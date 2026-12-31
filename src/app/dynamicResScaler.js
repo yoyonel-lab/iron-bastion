@@ -1,5 +1,6 @@
 // @ts-check
 import { PRESETS } from '../core/settingsSpecs.js';
+import { resolveDrsResCeiling } from '../core/gpuProfile.js';
 
 /** Fixed HUD sampling interval subtracted from cooldown each step (s). */
 const STEP_COOLDOWN_DEC_SEC = 0.2;
@@ -11,8 +12,14 @@ const UPSCALE_COOLDOWN_SEC = 4.0;
 const RES_SCALE_MIN_PCT = 65;
 /** Resolution scale adjustment step size (%). */
 const RES_SCALE_STEP_PCT = 5;
+/** Accelerated resolution scale downscale step size (%). */
+const FAST_STEP_PCT = 10;
+/** Native viewport resolution scale percentage (%). */
+const NATIVE_RES_SCALE_PCT = 100;
 /** FPS margin below effective floor before triggering downscale (FPS). */
 const DOWNSCALE_HYSTERESIS_FPS = 4;
+/** Severe FPS deficit below effective floor triggering accelerated downscale (FPS). */
+const SEVERE_DROP_FPS = 12;
 /** FPS margin below effective floor tolerated before upscaling (FPS). */
 const UPSCALE_HYSTERESIS_FPS = 1;
 /** Maximum 1% low deficit below effective floor allowed for upscaling (FPS). */
@@ -22,6 +29,8 @@ const LOW1_HEADROOM_FPS = 12;
  * @typedef {Object} DynamicResScalerConfig
  * @property {{ get: () => any, patch?: (patch: Record<string, any>, opts?: { preserveCeiling?: boolean }) => void } | null} settingsStore
  * @property {((nextScale: number) => void) | null} [onDynamicScale] Optional direct callback invoked when scale changes instead of patching the store.
+ * @property {import('../core/gpuProfile.js').DetectedGpuProfile | null} [gpuProfile] Optional static GPU profile for ceiling capping.
+ * @property {(() => import('../core/gpuProfile.js').DetectedGpuProfile | null) | null} [getGpuProfile] Optional lazy getter returning the active GPU profile.
  */
 
 /**
@@ -30,15 +39,31 @@ const LOW1_HEADROOM_FPS = 12;
  * @property {() => number} reset Resets the adjustment cooldown timer to zero.
  */
 
+function computeDownscaleTarget(resScale, fps, effFloor) {
+  const severe = fps < effFloor - SEVERE_DROP_FPS;
+  if (resScale > NATIVE_RES_SCALE_PCT) {
+    const floorPct = severe ? RES_SCALE_MIN_PCT : NATIVE_RES_SCALE_PCT;
+    return Math.max(floorPct, resScale - FAST_STEP_PCT);
+  }
+  const stepPct = severe ? FAST_STEP_PCT : RES_SCALE_STEP_PCT;
+  return Math.max(RES_SCALE_MIN_PCT, resScale - stepPct);
+}
+
 /**
  * Creates a hysteresis-based dynamic resolution scaler driven by HUD FPS samples.
- * Downscales by 5% down to 65% when FPS drops below `fpsFloor - 4`, and upscales back
- * toward the user ceiling when both average FPS and 1% low FPS have sufficient headroom.
+ * Downscales by 5% (or 10% when supersampling or severely below floor) down to 65% when FPS
+ * drops below `fpsFloor - 4`, and upscales back toward the GPU-capped ceiling when both average
+ * FPS and 1% low FPS have sufficient headroom.
  *
  * @param {DynamicResScalerConfig} cfg Scaler dependencies.
  * @returns {DynamicResScaler} Dynamic resolution scaler controller.
  */
-export function createDynamicResScaler({ settingsStore, onDynamicScale = null }) {
+export function createDynamicResScaler({
+  settingsStore,
+  onDynamicScale = null,
+  gpuProfile = null,
+  getGpuProfile = null,
+}) {
   let cooldown = 0;
 
   /**
@@ -56,10 +81,15 @@ export function createDynamicResScaler({ settingsStore, onDynamicScale = null })
     if (s.fpsFloor <= 0 || cooldown > 0) return false;
     const cap = Number.parseInt(s.fpsCap, 10) || 0;
     const effFloor = cap > 0 ? Math.min(s.fpsFloor, cap) : s.fpsFloor;
-    const ceiling = s.resCeiling ?? PRESETS[s.preset]?.resScale ?? s.resScale;
+    const gp = typeof getGpuProfile === 'function' ? getGpuProfile() : gpuProfile;
+    const rawCeiling = s.resCeiling ?? PRESETS[s.preset]?.resScale ?? s.resScale;
+    const ceiling = resolveDrsResCeiling(
+      { resCeiling: rawCeiling, resScale: s.resScale, fpsFloor: s.fpsFloor },
+      gp
+    );
     let next = s.resScale;
     if (fps < effFloor - DOWNSCALE_HYSTERESIS_FPS && s.resScale > RES_SCALE_MIN_PCT) {
-      next = Math.max(RES_SCALE_MIN_PCT, s.resScale - RES_SCALE_STEP_PCT);
+      next = computeDownscaleTarget(s.resScale, fps, effFloor);
       cooldown = DOWNSCALE_COOLDOWN_SEC;
     } else if (
       fps >= effFloor - UPSCALE_HYSTERESIS_FPS &&

@@ -523,6 +523,24 @@ function syncWaterfallPlateauOcclusion(activeScenery, oceanMesh, waterFloorY, th
   if (oceanMesh) oceanMesh.visible = !plateauCovered;
 }
 
+function syncFrameCamera(a, alpha, frozen) {
+  const { state, kin, camera, orbitControls } = a;
+  const holdPhotoCam =
+    frozen || Boolean(state.session?.current === SESSION_STATE.REPLAY_SEEKING && orbitControls?.enabled);
+  if (!holdPhotoCam) {
+    camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
+    addLerpOff(camera.position, kin.camPrevShake, kin.camShake, alpha);
+    camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
+    syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
+    return;
+  }
+  if (!a.skipOrbitUpdate) orbitControls?.update?.();
+  if (state.photoRollDeg)
+    camera.quaternion.multiply(
+      _photoRollQuat.setFromAxisAngle(_photoRollAxis, state.photoRollDeg * PHOTO_DEG_TO_RAD)
+    );
+}
+
 /**
  * Applies interpolated render poses (`alpha` in `[0, 1]`) across Arwing, camera, speed lines, active sector
  * scenery, bosses, continuous pyro, projectiles, enemies, G-Rings, and debris (0-GC hot frame path).
@@ -537,20 +555,7 @@ export function applyInterpolatedTransforms(a) {
     applyRingInfusionToShip(arwing, a.ringCollectVfx.update(dt, arwing.shipRoot.position), state, liveTime);
   else if (arwing?.energyShell?.mesh) arwing.energyShell.mesh.visible = false;
   const frozen = getStateCaps(state.fsm.current).simFrozen;
-  const holdPhotoCam =
-    frozen || Boolean(state.session?.current === SESSION_STATE.REPLAY_SEEKING && orbitControls?.enabled);
-  if (!holdPhotoCam) {
-    camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
-    addLerpOff(camera.position, kin.camPrevShake, kin.camShake, alpha);
-    camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
-    syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
-  } else {
-    orbitControls?.update?.();
-    if (state.photoRollDeg)
-      camera.quaternion.multiply(
-        _photoRollQuat.setFromAxisAngle(_photoRollAxis, state.photoRollDeg * PHOTO_DEG_TO_RAD)
-      );
-  }
+  syncFrameCamera(a, alpha, frozen);
   updateSpeedLines(speedLines, state, liveTime, alpha, Boolean(orbitControls?.enabled));
   const activeScenery = a.extraSceneryLists?.[state.level]?.length
     ? a.extraSceneryLists[state.level]
