@@ -536,6 +536,8 @@ test('buildCanopyClusterGeo composes 7 canopy copies matching vertex attributes'
 });
 
 test('buildCanopyClusters is deterministic and scale-invariant across 2800x2400 and 8400x7200 islands', () => {
+  assert.throws(() => buildCanopyClusters([], 0), RangeError);
+  assert.throws(() => buildCanopyClusters([], Number.NaN), RangeError);
   assert.equal(S4_CANOPY_CLUSTER_CELL_M, 85);
   const makeGridTrees = (halfX, halfZ, sp) => {
     const trees = [];

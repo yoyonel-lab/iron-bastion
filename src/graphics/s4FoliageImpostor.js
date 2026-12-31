@@ -320,7 +320,7 @@ export function buildFoliageImpostorMaterial(opts) {
         vec3 _impLocalPos = _centerLocal + _right * (position.x * _halfW) + _up * (position.y * _halfH) + _fwd * (uImpGeom.z * _sxz);
         float _lx = _fwd.x * _c - _fwd.z * _s;
         float _lz = _fwd.x * _s + _fwd.z * _c;
-        float _az = atan(_lz, _lx);
+        float _az = _rLen > 1e-4 ? atan(_lz, _lx) : 0.0;
         if (_az < 0.0) _az += 6.28318530718;
         float _cols = uImpAtlas.x;
         float _rows = uImpAtlas.y;
@@ -406,7 +406,9 @@ export function buildFoliageImpostorMaterial(opts) {
             ? texture2D(uImpostorNormal, vImpUv1)
             : mix(texture2D(uImpostorNormal, vImpUv0), texture2D(uImpostorNormal, vImpUv1), vImpElBlend));
         _s4SssMask = _impN.a;
-        vec3 _nBb = normalize(_impN.rgb * 2.0 - 1.0);
+        vec3 _nRaw = _impN.rgb * 2.0 - 1.0;
+        float _nLen = length(_nRaw);
+        vec3 _nBb = _nLen > 1e-4 ? (_nRaw / _nLen) : vec3(0.0, 0.0, 1.0);
         normal = normalize(vBbRightView * _nBb.x + vBbUpView * _nBb.y + vBbFwdView * _nBb.z);`
       )
       .replace(

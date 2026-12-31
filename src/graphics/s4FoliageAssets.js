@@ -830,13 +830,18 @@ function buildBarkMaterial(fogColorUniform, timeUniform, barkMap, barkNormalMap,
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vec3 _instPos = vec3(0.0);
+        float _cullPad = 32.0;
         #ifdef USE_INSTANCING
           _instPos = instanceMatrix[3].xyz;
+          _cullPad = 1.6 * max(
+            length(instanceMatrix[0].xyz),
+            max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz))
+          );
         #endif
         float _instDist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
         bool _instCulled =
-          (uFadeOutRange.y > uFadeOutRange.x && _instDist > uFadeOutRange.y + 32.0) ||
-          (uFadeInRange.y > uFadeInRange.x && _instDist < uFadeInRange.x - 32.0);
+          (uFadeOutRange.y > uFadeOutRange.x && _instDist > uFadeOutRange.y + _cullPad) ||
+          (uFadeInRange.y > uFadeInRange.x && _instDist < uFadeInRange.x - _cullPad);
         float _sway = sin(uTime * 1.15 + _instPos.x * 0.09 + _instPos.z * 0.07) * 0.022 * aWindWeight;
         transformed.x += _sway;
         transformed.z += cos(uTime * 0.92 + _instPos.z * 0.08) * 0.014 * aWindWeight;`
@@ -969,13 +974,18 @@ function buildFoliageMaterial(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vec3 _instPos = vec3(0.0);
+        float _cullPad = 32.0;
         #ifdef USE_INSTANCING
           _instPos = instanceMatrix[3].xyz;
+          _cullPad = 1.6 * max(
+            length(instanceMatrix[0].xyz),
+            max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz))
+          );
         #endif
         float _instDist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
         bool _instCulled =
-          (uFadeOutRange.y > uFadeOutRange.x && _instDist > uFadeOutRange.y + 32.0) ||
-          (uFadeInRange.y > uFadeInRange.x && _instDist < uFadeInRange.x - 32.0);
+          (uFadeOutRange.y > uFadeOutRange.x && _instDist > uFadeOutRange.y + _cullPad) ||
+          (uFadeInRange.y > uFadeInRange.x && _instDist < uFadeInRange.x - _cullPad);
         float _wPh = _instPos.x * 0.08 + _instPos.z * 0.06;
         float _gust = sin(uTime * 1.15 + _wPh) + 0.42 * sin(uTime * 2.65 + _wPh * 1.7 + position.x * 3.2);
         transformed.x += _gust * uWindAmp * aWindWeight;
@@ -1344,7 +1354,7 @@ function initStreamedInstancedMesh(inst, capacity) {
   const colAttr = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
   colAttr.setUsage(THREE.DynamicDrawUsage);
   inst.instanceColor = colAttr;
-  // Leave visible with count >= 1 on init so renderer.compile() precompiles all 7 foliage programs.
+  // Leave visible with count >= 1 on init so renderer.compile() precompiles all 11 foliage programs.
   inst.count = Math.min(1, capacity);
   inst.visible = true;
   inst.frustumCulled = false;

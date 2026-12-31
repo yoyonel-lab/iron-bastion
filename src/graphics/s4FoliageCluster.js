@@ -100,6 +100,9 @@ function summarizeClusterBucket(list, gx, gz, cellSizeM) {
  * @returns {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number,count:number}>}
  */
 export function buildCanopyClusters(trees, cellSizeM = S4_CANOPY_CLUSTER_CELL_M) {
+  if (!Number.isFinite(cellSizeM) || cellSizeM <= 0) {
+    throw new RangeError(`buildCanopyClusters requires finite positive cellSizeM, got ${cellSizeM}`);
+  }
   /** @type {Map<string, { gx: number, gz: number, list: typeof trees }>} */
   const buckets = new Map();
   for (let i = 0; i < trees.length; i++) {

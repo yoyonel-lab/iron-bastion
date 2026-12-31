@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openSession, waitFrames, waitUntil, sleep } from './lib/cdp.mjs';
+import { openSession, waitFrames, waitProcessExit, waitUntil, sleep } from './lib/cdp.mjs';
 import { startServeSh } from './lib/adb_cdp.mjs';
 
 const VIEWPORT = Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false });
@@ -469,16 +469,15 @@ export function buildWalkthroughSvg(report, baselineReport = null) {
   ];
 
   const kpiW = (W - 64 - 7 * 10) / 8;
-  const kpiNodes = kpis
-    .map((item, i) => {
-      const kx = 32 + i * (kpiW + 10);
-      return [
-        `<rect x="${kx.toFixed(1)}" y="978" width="${kpiW.toFixed(1)}" height="92" rx="10" fill="#111a2c" stroke="#22314d" stroke-width="1"/>`,
-        `<text x="${(kx + 14).toFixed(1)}" y="1008" fill="#64748b" font-size="11" font-weight="600">${escXml(item.k)}</text>`,
-        `<text x="${(kx + 12).toFixed(1)}" y="1044" fill="${item.c}" font-size="15.5" font-weight="700">${escXml(item.v)}</text>`,
-      ].join('\n');
-    })
-    .join('\n');
+  let kpiNodes = '';
+  for (let i = 0; i < kpis.length; i++) {
+    const item = kpis[i];
+    const kx = 32 + i * (kpiW + 10);
+    kpiNodes +=
+      `<rect x="${kx.toFixed(1)}" y="978" width="${kpiW.toFixed(1)}" height="92" rx="10" fill="#111a2c" stroke="#22314d" stroke-width="1"/>\n` +
+      `<text x="${(kx + 14).toFixed(1)}" y="1008" fill="#64748b" font-size="11" font-weight="600">${escXml(item.k)}</text>\n` +
+      `<text x="${(kx + 12).toFixed(1)}" y="1044" fill="${escXml(item.c)}" font-size="15.5" font-weight="700">${escXml(item.v)}</text>\n`;
+  }
 
   const panels = [
     renderPanel({
@@ -660,6 +659,23 @@ async function runWalkthrough(opts) {
 
   const server = await startServeSh(port);
   let session = null;
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    try {
+      await session?.close?.();
+    } catch {}
+    try {
+      server?.kill?.('SIGTERM');
+      await waitProcessExit(server);
+    } catch {}
+  };
+  const onSignal = (sig) => {
+    cleanup().finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
   const evalAsync = async (expression) => {
     const res = await session.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (res?.exceptionDetails) {
@@ -941,12 +957,9 @@ async function runWalkthrough(opts) {
     );
     return report;
   } finally {
-    try {
-      await session?.close?.();
-    } catch {}
-    try {
-      server?.kill?.('SIGTERM');
-    } catch {}
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await cleanup();
   }
 }
 

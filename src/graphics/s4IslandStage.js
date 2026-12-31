@@ -1503,7 +1503,7 @@ export async function createS4IslandStage(ctx) {
     islandGroup,
   };
 
-  // Precompile ALL S4 shaders upfront (terrain, ocean, boulders, AO & all 10 foliage programs)
+  // Precompile ALL S4 shaders upfront (terrain, ocean, boulders, AO & all 11 foliage programs)
   // while every mesh is temporarily visible with count >= 1 to eliminate mid-flight compile stutters.
   precompileStageMeshes(renderer, stageRoot, camera, scene, aabbLines);
   runQuadtreeSelection();

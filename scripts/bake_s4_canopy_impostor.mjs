@@ -865,6 +865,9 @@ function computeTightOctagonCutout(atlasAlbedo, alphaThreshold = 90) {
     dMin = Math.min(dMin, u - v);
     dMax = Math.max(dMax, u - v);
   });
+  if (uMax < uMin || vMax < vMin) {
+    throw new Error('computeTightOctagonCutout: atlas has zero opaque pixels above threshold');
+  }
   const pad = 0.015;
   const f = (n) => Math.max(0, Math.min(1, Math.round(n * 100) / 100));
   const loU = Math.max(0, Math.floor((uMin - pad) * 100) / 100);
@@ -952,6 +955,11 @@ async function bakeTargetAtlas(session, tmpDir, cfg) {
     nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-q', '90', '-alpha_q', '100', '-exact']);
     nrmMode = 'q90';
   }
+  if (nrmBytes >= 80 * 1024) {
+    console.warn(
+      `[bake:${cfg.name}] normal exceeds 80 KB target (${(nrmBytes / 1024).toFixed(1)} KB, ${nrmMode})`
+    );
+  }
 
   console.log(
     `[bake:${cfg.name}] atlas ${ATLAS_W}x${ATLAS_H} | cov=${minCov.toFixed(1)}%..${maxCov.toFixed(1)}% | specksRemoved=${totalRemoved} | maxEdgeClip=${maxClip}px`
@@ -973,6 +981,26 @@ async function main() {
   const serverProc = await startStaticServerReady(port, REPO_ROOT);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 's4-foliage-impostor-'));
   let session = null;
+  let cleaned = false;
+  const cleanup = async () => {
+    if (cleaned) return;
+    cleaned = true;
+    try {
+      if (session) await session.close();
+    } catch {}
+    try {
+      serverProc.kill('SIGTERM');
+      await waitProcessExit(serverProc);
+    } catch {}
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
+  };
+  const onSignal = (sig) => {
+    cleanup().finally(() => process.exit(sig === 'SIGINT' ? 130 : 143));
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
 
   try {
     session = await openBakeSession(`${baseUrl}package.json`);
@@ -1014,10 +1042,9 @@ async function main() {
     }
     await session.evalJS('window.__S4_BAKE__.dispose()');
   } finally {
-    if (session) await session.close();
-    serverProc.kill('SIGTERM');
-    await waitProcessExit(serverProc);
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    await cleanup();
   }
 }
 
