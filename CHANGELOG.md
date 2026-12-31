@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.58.2] - 2026-12-31
+
+### Performance
+
+- **benchmarks**: archive a1f771f Redmi 120Hz & Desktop Vulkan baselines + iso-baseline rule (`63a24f5`)
+- **loop,drs,profiler**: PAUSED_PHOTO render-on-demand, iGPU supersampling guard & F2 idle refresh (#335) (`a1f771f`)
 ## [0.58.1] - 2026-12-31
 
 ### Bug Fixes
