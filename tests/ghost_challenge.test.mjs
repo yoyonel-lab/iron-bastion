@@ -103,6 +103,34 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
 
   // Ahead state
   ctrl.update(2.5, 6500, 14);
+  const ghostMesh = ctrl.getMesh();
+  const depthMesh = ghostMesh.children.find((c) => c.name === 'ghost-arwing-depth');
+  assert.ok(depthMesh, 'expected depth pre-pass mesh to prevent internal hologram self-overdraw');
+  assert.equal(depthMesh.material.colorWrite, false);
+  assert.equal(depthMesh.material.depthWrite, true);
+  assert.equal(depthMesh.renderOrder, 19);
+  const hullMesh = ghostMesh.children.find((c) => c.name === 'ghost-arwing-hull');
+  assert.ok(
+    hullMesh && hullMesh.geometry?.attributes?.position?.count >= 17000,
+    'expected real lofted Arwing hull mesh with >= 17000 vertices'
+  );
+  assert.ok(hullMesh.material instanceof THREE.ShaderMaterial, 'expected ShaderMaterial on ghost hull');
+  assert.equal(hullMesh.renderOrder, 20);
+  const plumes = ghostMesh.children.filter((c) => c !== depthMesh && c !== hullMesh);
+  assert.equal(plumes.length, 3, 'expected 3 additive cyan exhaust plumes');
+  for (const p of plumes) {
+    assert.equal(p.renderOrder, 21);
+    assert.equal(p.material.blending, THREE.AdditiveBlending);
+    assert.equal(p.material.depthWrite, false);
+  }
+  assert.equal(hullMesh.material.uniforms.uTime.value, 2.5);
+  assert.equal(ctrl.uTime.value, 2.5);
+  ghostMesh.traverse((o) => {
+    if (o.geometry) {
+      assert.notEqual(o.geometry.type, 'SphereGeometry');
+      assert.notEqual(o.geometry.type, 'BoxGeometry');
+    }
+  });
   assert.equal(badge.classList.contains('is-hidden'), false);
   assert.equal(badge.classList.contains('is-ahead'), true);
   assert.equal(badge.classList.contains('is-behind'), false);
@@ -125,14 +153,26 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
   assert.equal(summary.delta, 2500);
   assert.equal(summary.replayId, '0123456789abcdef');
 
-  // Dispose on stop
+  // Dispose on stop (both unique geometries and unique materials)
   const mesh = ctrl.getMesh();
-  let disposedCount = 0;
+  const seenGeos = new Set();
+  const seenMats = new Set();
+  let disposedGeoCount = 0;
+  let disposedMatCount = 0;
   mesh.traverse((o) => {
-    if (o.geometry) {
+    if (o.geometry && !seenGeos.has(o.geometry)) {
+      seenGeos.add(o.geometry);
       const orig = o.geometry.dispose.bind(o.geometry);
       o.geometry.dispose = () => {
-        disposedCount++;
+        disposedGeoCount++;
+        orig();
+      };
+    }
+    if (o.material && !seenMats.has(o.material)) {
+      seenMats.add(o.material);
+      const orig = o.material.dispose.bind(o.material);
+      o.material.dispose = () => {
+        disposedMatCount++;
         orig();
       };
     }
@@ -140,7 +180,8 @@ test('createGhostChallengeController manages 3D mesh lifecycle, HUD delta badge,
   ctrl.stop();
   assert.equal(ctrl.isActive(), false);
   assert.equal(scene.children.length, 0);
-  assert.ok(disposedCount > 0);
+  assert.equal(disposedGeoCount, 4);
+  assert.equal(disposedMatCount, 3);
   assert.equal(badge.classList.contains('is-hidden'), true);
 });
 

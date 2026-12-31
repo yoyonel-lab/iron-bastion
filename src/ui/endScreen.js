@@ -1,7 +1,7 @@
 // @ts-check
 import { hasSavedLocalReplay } from '../core/replayFormat.js';
 import { ARWING_FINISHES, ARWING_LIVERIES } from '../core/arwingLiveries.js';
-import { MEDAL_CATALOG } from '../core/playerProgress.js';
+import { COSMETIC_LOCKS_ENABLED, GHOST_CHALLENGE_ENABLED, MEDAL_CATALOG } from '../core/playerProgress.js';
 
 const MEDAL_LABELS = Object.freeze(Object.fromEntries(MEDAL_CATALOG.map((m) => [m.id, m.label])));
 
@@ -61,18 +61,38 @@ function updateEndScreenButtons(doc, showRetry, report) {
   }
 }
 
+function formatUnlockBannerItems(progressDelta, cosmeticLocksEnabled) {
+  const items = [];
+  if (cosmeticLocksEnabled) {
+    for (const k of progressDelta?.newlyUnlockedLiveries || []) {
+      items.push(`LIVERY: ${ARWING_LIVERIES[k]?.label || k}`);
+    }
+    for (const k of progressDelta?.newlyUnlockedFinishes || []) {
+      items.push(`FINISH: ${ARWING_FINISHES[k]?.label || k}`);
+    }
+  }
+  for (const k of progressDelta?.newlyUnlockedMedals || []) {
+    items.push(`MEDAL: ${MEDAL_LABELS[k] || k}`);
+  }
+  return items;
+}
+
 /**
  * Exclusive DOM owner for Screens 07 & 08 (Mission Victory / Defeat Reports).
  * @param {object} [opts] Controller dependencies.
  * @param {Document|null} [opts.doc] DOM document (defaults to global `document` when available).
  * @param {Storage} [opts.storage=globalThis.localStorage] Local storage for saved replay detection.
  * @param {() => boolean} [opts.hasSavedReplay] Predicate checking whether a local replay is available.
+ * @param {boolean} [opts.cosmeticLocksEnabled=COSMETIC_LOCKS_ENABLED] Include livery/finish unlock notifications in `#end-unlocks-banner`.
+ * @param {boolean} [opts.ghostChallengeEnabled=GHOST_CHALLENGE_ENABLED] Show Ghost Challenge buttons and result badge.
  * @returns {EndScreenController}
  */
 export function createEndScreenController({
   doc = typeof document !== 'undefined' ? document : null,
   storage = globalThis.localStorage,
   hasSavedReplay = () => hasSavedLocalReplay(storage),
+  cosmeticLocksEnabled = COSMETIC_LOCKS_ENABLED,
+  ghostChallengeEnabled = GHOST_CHALLENGE_ENABLED,
 } = {}) {
   let inTakeoverReport = false;
 
@@ -80,10 +100,11 @@ export function createEndScreenController({
     if (!doc) return;
     const hide =
       inTakeoverReport || !(typeof forceHasReplay === 'boolean' ? forceHasReplay : Boolean(hasSavedReplay()));
+    const hideGhost = !ghostChallengeEnabled || hide;
     doc.getElementById('btn-end-watch-replay')?.classList?.toggle?.('is-hidden', hide);
     doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', hide);
-    doc.getElementById('btn-end-challenge-ghost')?.classList?.toggle?.('is-hidden', hide);
-    doc.getElementById('btn-end-copy-challenge')?.classList?.toggle?.('is-hidden', hide);
+    doc.getElementById('btn-end-challenge-ghost')?.classList?.toggle?.('is-hidden', hideGhost);
+    doc.getElementById('btn-end-copy-challenge')?.classList?.toggle?.('is-hidden', hideGhost);
   }
 
   function syncProgressBadges(progressDelta, ghostResult) {
@@ -92,18 +113,14 @@ export function createEndScreenController({
 
     const banner = doc?.getElementById?.('end-unlocks-banner');
     if (banner) {
-      const items = [
-        ...(progressDelta?.newlyUnlockedLiveries || []).map((k) => `LIVERY: ${ARWING_LIVERIES[k]?.label || k}`),
-        ...(progressDelta?.newlyUnlockedFinishes || []).map((k) => `FINISH: ${ARWING_FINISHES[k]?.label || k}`),
-        ...(progressDelta?.newlyUnlockedMedals || []).map((k) => `MEDAL: ${MEDAL_LABELS[k] || k}`),
-      ];
+      const items = formatUnlockBannerItems(progressDelta, cosmeticLocksEnabled);
       banner.textContent = items.length > 0 ? `UNLOCKED — ${items.join(' · ')}` : '';
       banner.classList?.toggle?.('is-hidden', items.length === 0);
     }
 
     const ghostEl = doc?.getElementById?.('end-ghost-result');
     if (ghostEl) {
-      if (ghostResult?.active) {
+      if (ghostChallengeEnabled && ghostResult?.active) {
         const sign = ghostResult.delta >= 0 ? '+' : '-';
         const abs = String(Math.abs(Math.round(ghostResult.delta))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
         const label = ghostResult.beaten ? 'GHOST BEATEN' : 'GHOST AHEAD';
