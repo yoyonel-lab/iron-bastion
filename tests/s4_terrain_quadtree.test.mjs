@@ -6,6 +6,7 @@ import {
   buildCirqueCanopyGeo,
   buildCoastalBushGeo,
   buildPalmGeometries,
+  buildS4FoliageSystem,
 } from '../src/graphics/s4FoliageAssets.js';
 import { S4_CANOPY_CLUSTER_CELL_M, buildCanopyClusters } from '../src/graphics/s4FoliageCluster.js';
 import {
@@ -391,7 +392,88 @@ test('createS4SilhouetteOverlay stays zero-alloc when disabled, binds layer 11 c
 
   assert.equal(ov.toggle(), false);
   assert.equal(ov.isEnabled(), false);
+
+  // Live RT allocation, layer-11 mask render pass, resize clamping, and cleanup
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x112233);
+  scene.fog = new THREE.Fog(0x445566, 10, 500);
+  const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.5, 2000);
+  let rt = null;
+  let clearAlpha = 1;
+  const clearColor = new THREE.Color(0x223344);
+  let bufW = 1280;
+  let bufH = 720;
+  const seenMasks = [];
+  const calls = { setRT: 0, clear: 0, render: 0, setClearColor: 0 };
+  const mockRenderer = {
+    autoClear: true,
+    getDrawingBufferSize: (target) => target.set(bufW, bufH),
+    getRenderTarget: () => rt,
+    setRenderTarget: (next) => {
+      calls.setRT++;
+      rt = next;
+    },
+    getClearColor: (target) => target.copy(clearColor),
+    getClearAlpha: () => clearAlpha,
+    setClearColor: (c, a) => {
+      calls.setClearColor++;
+      clearColor.set(c);
+      clearAlpha = a;
+    },
+    setClearAlpha: (a) => {
+      clearAlpha = a;
+    },
+    clear: () => {
+      calls.clear++;
+    },
+    render: (s, c) => {
+      calls.render++;
+      seenMasks.push(c.layers.mask);
+      assert.equal(s.background, null);
+      assert.equal(s.fog, null);
+      assert.equal(mockRenderer.autoClear, false);
+    },
+  };
+
+  assert.equal(ov.toggle(), true);
+  const origCamMask = cam.layers.mask;
+  ov.update(mockRenderer, scene, cam);
+  assert.equal(stageRoot.children.length, 2, 'overlay mesh lazily attached on first enabled update');
+  const overlayMesh = stageRoot.getObjectByName('S4_Silhouette_Overlay_Debug');
+  assert.ok(overlayMesh && overlayMesh.visible === true);
+  assert.equal(calls.render, 1);
+  assert.equal(calls.clear, 1);
+  assert.equal(seenMasks[0], 1 << S4_SILHOUETTE_LAYER);
+  assert.equal(cam.layers.mask, origCamMask, 'camera layers restored');
+  assert.equal(mockRenderer.autoClear, true, 'autoClear restored');
+  assert.ok(scene.background && scene.fog, 'scene background & fog restored');
+  assert.equal(rt, null, 'render target restored');
+
+  // Resize above 1920x1080 triggers RT resize clamped to MAX_MASK_W/H
+  bufW = 2560;
+  bufH = 1440;
+  ov.update(mockRenderer, scene, cam);
+  assert.equal(calls.render, 2);
+  assert.equal(overlayMesh.material.uniforms.uMaskTex.value.image.width, 1920);
+  assert.equal(overlayMesh.material.uniforms.uMaskTex.value.image.height, 1080);
+
+  // Calling with initialEnabled=true exercises bind-on-ensureResources path
+  const ov2 = createS4SilhouetteOverlay(stageRoot, islandGroup, true);
+  bufW = 0;
+  bufH = 0;
+  ov2.update(mockRenderer, scene, cam);
+  ov2.dispose();
+  ov2.dispose();
+
+  // Toggling off hides overlay and skips render pass
+  const rendersBeforeDisable = calls.render;
+  assert.equal(ov.toggle(), false);
+  assert.equal(overlayMesh.visible, false);
+  ov.update(mockRenderer, scene, cam);
+  assert.equal(calls.render, rendersBeforeDisable, 'no render when disabled');
+
   ov.dispose();
+  assert.equal(stageRoot.children.length, 1, 'overlay mesh removed on dispose');
   assert.equal(ov.setEnabled(true), false, 'cannot re-enable after dispose');
   for (const m of [terrain, collar, ao, boulder]) {
     m.geometry.dispose();
@@ -615,4 +697,130 @@ test('buildFoliageSpatialLayer supports custom scale-invariant island bounds (84
   // Under default 2800x2400 bounds, (-3900,-3400) and (-1800,-1500) both clamp into corner cell (0,0)
   const clamped = buildFoliageSpatialLayer(items, writeItem, 20, 10);
   assert.equal(clamped.nonEmptyCells, 2, 'default bounds clamp out-of-range coordinates into 2 corners');
+});
+
+test('buildS4FoliageSystem populates all layers, wires shaders, streams LODs, and disposes cleanly', () => {
+  const makeTex = () => new THREE.DataTexture(new Uint8Array([120, 160, 100, 255]), 1, 1);
+  const textures = {
+    albedoTex: makeTex(),
+    normalTex: makeTex(),
+    canopyImpostorAlbedoTex: makeTex(),
+    canopyImpostorNormalTex: makeTex(),
+    canopyClusterAlbedoTex: makeTex(),
+    canopyClusterNormalTex: makeTex(),
+    palmImpostorAlbedoTex: makeTex(),
+    palmImpostorNormalTex: makeTex(),
+    bushImpostorAlbedoTex: makeTex(),
+    bushImpostorNormalTex: makeTex(),
+  };
+  const baseOpts = {
+    ...textures,
+    camLocalPosUniform: { value: new THREE.Vector3(0, 20, 580) },
+    fogColorUniform: { value: new THREE.Color(0xbce9f2) },
+    sunDirUniform: { value: new THREE.Vector3(0.5, 0.7, -0.5) },
+    contactAoCollector: [],
+    rockAnchors: [
+      { x: -65, y: 7.2, z: 545, sx: 4.0 },
+      { x: 72, y: 8.1, z: 530, sx: 5.2 },
+      { x: -110, y: 6.4, z: 555, sx: 3.5 },
+    ],
+    rng: (() => {
+      let s = 123456789;
+      return () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    })(),
+  };
+
+  const parent = new THREE.Group();
+  const sampleHeight = (x, z) => {
+    if (x < -500 || x > 500 || z < -200 || z > 650) return null;
+    const t = (650 - z) / 850;
+    return { y: 3.0 + Math.pow(t, 1.8) * 177, ny: 0.88 };
+  };
+
+  // Fail-loud validation on missing required texture or uniform
+  assert.throws(
+    () => buildS4FoliageSystem(parent, sampleHeight, { ...baseOpts, palmImpostorAlbedoTex: null }),
+    /palmImpostorAlbedoTex/
+  );
+  assert.throws(
+    () => buildS4FoliageSystem(parent, sampleHeight, { ...baseOpts, camLocalPosUniform: null }),
+    /camLocalPosUniform/
+  );
+
+  const sys = buildS4FoliageSystem(parent, sampleHeight, baseOpts);
+  assert.ok(sys.stats.palmCount > 0, 'palms populated');
+  assert.ok(sys.stats.bushCount > 0, 'bushes populated');
+  assert.ok(sys.stats.grassCount > 0, 'grass populated');
+  assert.ok(sys.stats.canopyCount > 0, 'canopy populated');
+  assert.ok(sys.stats.canopyClusterCount > 0, 'canopy clusters populated');
+  assert.ok(baseOpts.contactAoCollector.length > 0, 'contact AO entries collected');
+
+  // Exercise onBeforeCompile + customProgramCacheKey on bark & foliage materials
+  const mockShaderFor = () => ({
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>',
+  });
+  for (const name of ['S4_Palms_Trunk_LOD0', 'S4_Palms_Fronds_LOD0', 'S4_Coastal_Bushes_3D']) {
+    const mesh = sys.group.getObjectByName(name);
+    assert.ok(mesh && mesh.material, `missing mesh ${name}`);
+    const key = mesh.material.customProgramCacheKey();
+    assert.ok(typeof key === 'string' && key.length > 0);
+    const shader = mockShaderFor();
+    mesh.material.onBeforeCompile(shader, /** @type {any} */ (null));
+    assert.ok(shader.uniforms.uTime && shader.uniforms.uS4FogColor);
+    assert.ok(shader.vertexShader.includes('aWindWeight'));
+    assert.ok(shader.fragmentShader.includes('_ign'));
+  }
+
+  // Stream updates at near (z=580), mid (z=1200), far (z=2800), and hidden reset path
+  const makeFrustum = (z) => {
+    const cam = new THREE.PerspectiveCamera(58, 16 / 9, 0.45, 6400);
+    cam.position.set(0, 60, z);
+    cam.lookAt(0, 40, 100);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+    const f = new THREE.Frustum();
+    return f.setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+    );
+  };
+
+  sys.update(1.5, new THREE.Vector3(0, 20, 580), makeFrustum(580), false);
+  const near = sys.getQuadtreeStats();
+  assert.ok(near.activePalmL0 > 0, `expected near palms LOD0, got ${near.activePalmL0}`);
+  assert.ok(near.activeBushes > 0, `expected near bushes, got ${near.activeBushes}`);
+  assert.ok(near.activeTris > 0 && near.activeDrawCalls > 0);
+
+  sys.update(2.0, new THREE.Vector3(0, 80, 1200), makeFrustum(1200), false);
+  const mid = sys.getQuadtreeStats();
+  assert.ok(
+    mid.activePalmL1 + mid.activePalmL2 > 0,
+    `expected mid palms LOD1/L2, got L1=${mid.activePalmL1}, L2=${mid.activePalmL2}`
+  );
+  assert.ok(mid.activeCanopy > 0 && mid.activeTris > 0 && mid.activeDrawCalls > 0);
+
+  sys.update(3.0, new THREE.Vector3(0, 160, 2800), makeFrustum(2800), false);
+  const far = sys.getQuadtreeStats();
+  assert.equal(far.activePalmL0, 0, 'far view has zero LOD0 palms');
+  assert.ok(far.activeCanopyCluster > 0, `expected far canopy clusters, got ${far.activeCanopyCluster}`);
+  assert.ok(far.activeDrawCalls > 0);
+
+  // Hidden / null-camera reset path
+  sys.update(4.0, null, null, true);
+  const hidden = sys.getQuadtreeStats();
+  assert.equal(sys.group.visible, false);
+  assert.equal(hidden.activeTris, 0);
+  assert.equal(hidden.activeDrawCalls, 0);
+  assert.equal(hidden.activePalmL0, 0);
+  assert.equal(hidden.activeCanopyCluster, 0);
+
+  sys.dispose();
+  assert.equal(parent.children.length, 0, 'foliage group removed on dispose');
+  for (const t of Object.values(textures)) t.dispose();
 });
