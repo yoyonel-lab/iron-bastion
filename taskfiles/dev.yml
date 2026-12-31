@@ -173,6 +173,24 @@ tasks:
     cmds:
       - ./scripts/play_debug.sh "{{.HOST}}" "{{.PORT}}" v2
 
+  play:s4:
+    desc: Piloter l'île volcanique de La Réunion (S4) dans le moteur S1 WebGL2 temps réel
+    summary: |
+      Pilote en direct l'approche océanique de La Réunion (plage volcanique en croissant,
+      lagune, falaises basaltiques & cirque de Mafate) avec l'océan, le ciel, le soleil,
+      les nuages volumétriques et le post-FX AgX réels du Secteur 01.
+
+      Usage :
+        task play:s4
+
+      Variables / Défauts :
+        HOST=127.0.0.1 | PORT=8080
+
+      Exemples :
+        task play:s4
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=s4-island&noattract=1"
+
   bgm:
     aliases: [music, soundtrack]
     summary: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur

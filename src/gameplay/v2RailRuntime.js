@@ -72,6 +72,7 @@ export function createV2RailRuntime(lvlDef) {
     Number.isFinite(rawAnchor) && rawAnchor > 0 ? Math.min(rawAnchor, spline.totalLength) : spline.totalLength;
   return {
     levelId: lvlDef.id,
+    levelKey: lvlDef.key || '',
     levelHash: lvlDef.levelHash || '',
     spline,
     compiledBranches: lvlDef.compiledBranches,

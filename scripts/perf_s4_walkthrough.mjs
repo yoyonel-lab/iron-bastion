@@ -1,0 +1,958 @@
+#!/usr/bin/env node
+/**
+ * Programmatic Full Sector 04 (S4) Walkthrough Profiler & Telemetry Charting Pipeline.
+ *
+ * Runs a real continuous 1920x1080 Vulkan WebGL2 flight across S4 (s = 0 -> ~3579 m)
+ * with F2 Hardware Profiler and F8 Quadtree Debug enabled, samples GPU/CPU/CDLOD/flora
+ * telemetry every ~250 ms, captures 4 milestone PNGs + 2x2 JPEG contact sheet after the
+ * measured pass (zero capture stalls), and emits JSON + dark-slate 1600x1120 SVG/PNG charts.
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { openSession, waitFrames, waitUntil, sleep } from './lib/cdp.mjs';
+import { startServeSh } from './lib/adb_cdp.mjs';
+
+const VIEWPORT = Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false });
+const DEFAULT_OUT_DIR = '.cache/studio/s4_walkthrough';
+const DEFAULT_PORT = 18415;
+const DEFAULT_SPEED = 1;
+const LEGACY_FLORA_TRIS_K = 206.5;
+const TARGET_END_S = 3545;
+const SAMPLE_INTERVAL_MS = 250;
+const MILESTONE_STOPS = Object.freeze([
+  Object.freeze({ s: 400, file: 's4_kf1_horizon.png', label: '1 Horizon (s=400m)' }),
+  Object.freeze({ s: 1700, file: 's4_kf2_approach.png', label: '2 Approche (s=1700m)' }),
+  Object.freeze({ s: 2650, file: 's4_kf3_shore.png', label: '3 Rivage/Plage (s=2650m)' }),
+  Object.freeze({ s: 3300, file: 's4_kf4_cirque.png', label: '5 Cirque (s=3300m)' }),
+]);
+
+const CHAPTER_DEFS = Object.freeze([
+  Object.freeze({ id: 'Horizon', label: '1 Horizon', startS: 0, endS: 1000 }),
+  Object.freeze({ id: 'Approche', label: '2 Approche', startS: 1000, endS: 2300 }),
+  Object.freeze({ id: 'Rivage', label: '3 Rivage', startS: 2300, endS: 2760 }),
+  Object.freeze({ id: 'Plage', label: '4 Plage', startS: 2760, endS: 3050 }),
+  Object.freeze({ id: 'Cirque', label: '5 Cirque', startS: 3050, endS: 3580 }),
+]);
+
+export function parseArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const key = a.slice(2);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) opts[key] = true;
+    else {
+      opts[key] = next;
+      i++;
+    }
+  }
+  return opts;
+}
+
+export function classifyChapter(s) {
+  if (s < 1000) return 'Horizon';
+  if (s < 2300) return 'Approche';
+  if (s < 2760) return 'Rivage';
+  if (s < 3050) return 'Plage';
+  return 'Cirque';
+}
+
+function readGitMetadata() {
+  try {
+    const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+    const branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim() || null;
+    const dirtyFiles = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((l) => l.trim().length > 0).length;
+    return { commit, branch, dirtyFiles };
+  } catch {
+    return { commit: null, branch: null, dirtyFiles: null };
+  }
+}
+
+function statNum(values, mode = 'avg', digits = 2) {
+  const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  if (!nums.length) return null;
+  let val;
+  if (mode === 'avg') val = nums.reduce((a, b) => a + b, 0) / nums.length;
+  else if (mode === 'min') val = Math.min(...nums);
+  else if (mode === 'max') val = Math.max(...nums);
+  else {
+    const sorted = [...nums].sort((a, b) => a - b);
+    const q = mode === 'p50' ? 0.5 : mode === 'p95' ? 0.95 : mode === 'p99' ? 0.99 : 0.5;
+    val = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
+  }
+  return Number(val.toFixed(digits));
+}
+
+function summarizeGroup(rows) {
+  const pick = (k) => rows.map((r) => r[k]);
+  return {
+    count: rows.length,
+    sMin: statNum(pick('s'), 'min', 0),
+    sMax: statNum(pick('s'), 'max', 0),
+    fpsAvg: statNum(pick('fps'), 'avg', 1),
+    fpsP50: statNum(pick('fps'), 'p50', 1),
+    fpsP95: statNum(pick('fps'), 'p95', 1),
+    fps1LowAvg: statNum(pick('fps1Low'), 'avg', 1),
+    fps1LowMin: statNum(pick('fps1Low'), 'min', 1),
+    frameMsP50: statNum(pick('frameMs'), 'p50', 2),
+    frameMsP95: statNum(pick('frameMs'), 'p95', 2),
+    gpuOffscreenP50: statNum(pick('gpuOffscreenMs'), 'p50', 2),
+    gpuSceneP50: statNum(pick('gpuSceneMs'), 'p50', 2),
+    gpuSceneP95: statNum(pick('gpuSceneMs'), 'p95', 2),
+    gpuBloomP50: statNum(pick('gpuBloomMs'), 'p50', 2),
+    gpuGradeP50: statNum(pick('gpuGradeMs'), 'p50', 2),
+    gpuTotalP50: statNum(pick('gpuTotalMs'), 'p50', 2),
+    gpuTotalP95: statNum(pick('gpuTotalMs'), 'p95', 2),
+    gpuTotalMax: statNum(pick('gpuTotalMs'), 'max', 2),
+    cpuSimP50: statNum(pick('cpuSimMs'), 'p50', 2),
+    cpuPrepP50: statNum(pick('cpuPrepMs'), 'p50', 2),
+    cpuSubP50: statNum(pick('cpuSubMs'), 'p50', 2),
+    cpuWorkP50: statNum(pick('cpuWorkMs'), 'p50', 2),
+    cpuWorkP95: statNum(pick('cpuWorkMs'), 'p95', 2),
+    drawCallsAvg: statNum(pick('drawCalls'), 'avg', 1),
+    drawCallsMax: statNum(pick('drawCalls'), 'max', 0),
+    totalTrisAvg: statNum(pick('totalTris'), 'avg', 0),
+    totalTrisMax: statNum(pick('totalTris'), 'max', 0),
+    qtNodesAvg: statNum(pick('qtNodes'), 'avg', 1),
+    qtNodesMax: statNum(pick('qtNodes'), 'max', 0),
+    qtTrisAvg: statNum(pick('qtTris'), 'avg', 0),
+    floraActiveTrisAvg: statNum(pick('floraActiveTris'), 'avg', 0),
+    floraActiveTrisMax: statNum(pick('floraActiveTris'), 'max', 0),
+    floraDCAvg: statNum(pick('floraDC'), 'avg', 1),
+    vramMbAvg: statNum(pick('vramMb'), 'avg', 1),
+    vramMbMax: statNum(pick('vramMb'), 'max', 1),
+  };
+}
+
+function hotspotScore(row) {
+  if (!row) return -1;
+  if (Number.isFinite(row.gpuTotalMs)) return row.gpuTotalMs;
+  return Number.isFinite(row.frameMs) ? row.frameMs : -1;
+}
+
+export function findWorstHotspot(samples) {
+  let worst = null;
+  let bestScore = -1;
+  for (const row of samples) {
+    const score = hotspotScore(row);
+    if (score > bestScore) {
+      bestScore = score;
+      worst = row;
+    }
+  }
+  if (!worst) return null;
+  return {
+    tSec: worst.tSec,
+    s: worst.s,
+    chapter: worst.chapter,
+    fps: worst.fps,
+    frameMs: worst.frameMs,
+    gpuTotalMs: worst.gpuTotalMs,
+    gpuSceneMs: worst.gpuSceneMs,
+    cpuWorkMs: worst.cpuWorkMs,
+    totalTris: worst.totalTris,
+    floraActiveTris: worst.floraActiveTris,
+    drawCalls: worst.drawCalls,
+    qtNodes: worst.qtNodes,
+  };
+}
+
+export function computeBaselineComparison(currentSummary, baselineSummary) {
+  if (!baselineSummary) return null;
+  const specs = [
+    ['fpsAvg', 'FPS Avg', '↑', 1],
+    ['fps1LowMin', '1% Low Min FPS', '↑', 1],
+    ['gpuSceneP50', 'GPU Scene p50 (ms)', '↓', 2],
+    ['gpuSceneP95', 'GPU Scene p95 (ms)', '↓', 2],
+    ['gpuTotalP50', 'GPU Total p50 (ms)', '↓', 2],
+    ['gpuTotalP95', 'GPU Total p95 (ms)', '↓', 2],
+    ['cpuWorkP50', 'CPU Work p50 (ms)', '↓', 2],
+    ['drawCallsAvg', 'Draw Calls Avg', '↓', 1],
+    ['totalTrisAvg', 'Total Tris Avg', '↓', 0],
+    ['vramMbMax', 'VRAM Max (MB)', '↓', 1],
+  ];
+  return specs.map(([key, label, direction, digits]) => {
+    const before = baselineSummary[key];
+    const after = currentSummary[key];
+    if (!Number.isFinite(before) || !Number.isFinite(after)) {
+      return { key, label, direction, before, after, delta: null, deltaPct: null, verdict: 'Neutre (=)' };
+    }
+    const delta = Number((after - before).toFixed(digits));
+    const deltaPct = before !== 0 ? Number((((after - before) / Math.abs(before)) * 100).toFixed(1)) : null;
+    const rel = before !== 0 ? Math.abs(after - before) / Math.abs(before) : Math.abs(after - before);
+    let verdict = 'Neutre (=)';
+    if (rel >= 0.015) {
+      const better = direction === '↑' ? after > before : after < before;
+      verdict = better ? 'Progression (+)' : 'Régression (-)';
+    }
+    return { key, label, direction, before, after, delta, deltaPct, verdict };
+  });
+}
+
+function escXml(str) {
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function fmtNum(v, digits = 1, fallback = '—') {
+  return Number.isFinite(v) ? v.toFixed(digits) : fallback;
+}
+
+function niceCeil(val, stepHint = 10) {
+  if (!Number.isFinite(val) || val <= 0) return stepHint;
+  const exp = 10 ** Math.floor(Math.log10(val));
+  const f = val / exp;
+  let nice = 10;
+  if (f <= 1.2) nice = 1.2;
+  else if (f <= 1.5) nice = 1.5;
+  else if (f <= 2) nice = 2;
+  else if (f <= 2.5) nice = 2.5;
+  else if (f <= 3) nice = 3;
+  else if (f <= 4) nice = 4;
+  else if (f <= 5) nice = 5;
+  else if (f <= 6) nice = 6;
+  else if (f <= 8) nice = 8;
+  return nice * exp;
+}
+
+function buildPolyline(samples, xFn, yFn, valueFn) {
+  const segs = [];
+  let cur = [];
+  for (const s of samples) {
+    const v = valueFn(s);
+    if (!Number.isFinite(v) || !Number.isFinite(s.s)) {
+      if (cur.length) {
+        segs.push(cur.join(' '));
+        cur = [];
+      }
+      continue;
+    }
+    cur.push(`${xFn(s.s).toFixed(1)},${yFn(v).toFixed(1)}`);
+  }
+  if (cur.length) segs.push(cur.join(' '));
+  return segs;
+}
+
+function renderGridAndChapters(px, py, pw, ph, xMax, yMax, yTicks, xFn, yFn) {
+  const out = [`<rect x="${px}" y="${py}" width="${pw}" height="${ph}" fill="#0c1424" rx="4"/>`];
+  for (let i = 0; i <= yTicks; i++) {
+    const v = (yMax * i) / yTicks;
+    const gy = yFn(v);
+    out.push(
+      `<line x1="${px}" y1="${gy.toFixed(1)}" x2="${px + pw}" y2="${gy.toFixed(1)}" stroke="#1e2d48" stroke-width="1"/>`
+    );
+    const lbl = yMax >= 100 ? Math.round(v).toString() : v.toFixed(yMax >= 20 ? 0 : 1);
+    out.push(
+      `<text x="${px - 8}" y="${(gy + 4).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10.5">${lbl}</text>`
+    );
+  }
+  CHAPTER_DEFS.forEach((ch, idx) => {
+    const cx0 = xFn(ch.startS);
+    const cx1 = xFn(Math.min(ch.endS, xMax));
+    if (idx % 2 === 1) {
+      out.push(
+        `<rect x="${cx0.toFixed(1)}" y="${py}" width="${Math.max(0, cx1 - cx0).toFixed(1)}" height="${ph}" fill="#17243c" opacity="0.32"/>`
+      );
+    }
+    if (idx > 0) {
+      out.push(
+        `<line x1="${cx0.toFixed(1)}" y1="${py}" x2="${cx0.toFixed(1)}" y2="${py + ph}" stroke="#334a6e" stroke-width="1" stroke-dasharray="4 4"/>`
+      );
+    }
+    out.push(
+      `<text x="${((cx0 + cx1) * 0.5).toFixed(1)}" y="${py + ph + 16}" text-anchor="middle" fill="#64748b" font-size="9.5">${escXml(ch.label)}</text>`
+    );
+  });
+  return out;
+}
+
+function renderRefLines(px, pw, yMax, refs, yFn) {
+  const out = [];
+  for (const r of refs) {
+    if (!Number.isFinite(r.value) || r.value > yMax) continue;
+    const ry = yFn(r.value);
+    out.push(
+      `<line x1="${px}" y1="${ry.toFixed(1)}" x2="${px + pw}" y2="${ry.toFixed(1)}" stroke="${r.color}" stroke-width="1.4" stroke-dasharray="6 4"/>`
+    );
+    const ty = r.labelPos === 'below' ? ry + 13 : ry - 5;
+    const tx = r.align === 'left' ? px + 6 : px + pw - 6;
+    const anchor = r.align === 'left' ? 'start' : 'end';
+    out.push(
+      `<text x="${tx}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${r.color}" font-size="10" font-weight="600">${escXml(r.label)}</text>`
+    );
+  }
+  return out;
+}
+
+function renderBaselineLines(series, baselineSamples, xFn, yFn) {
+  if (!baselineSamples?.length) return [];
+  const out = [];
+  for (const sr of series.filter((s) => s.showBaseline)) {
+    for (const pts of buildPolyline(baselineSamples, xFn, yFn, sr.valueFn)) {
+      out.push(
+        `<polyline fill="none" stroke="#94a3b8" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="4 3" points="${pts}"/>`
+      );
+    }
+  }
+  return out;
+}
+
+function renderSeriesLines(series, samples, xFn, yFn) {
+  const out = [];
+  for (const sr of series) {
+    const dash = sr.dash ? ` stroke-dasharray="${sr.dash}"` : '';
+    for (const pts of buildPolyline(samples, xFn, yFn, sr.valueFn)) {
+      out.push(
+        `<polyline fill="none" stroke="${sr.color}" stroke-width="${sr.width ?? 2.2}" stroke-linejoin="round" stroke-linecap="round"${dash} points="${pts}"/>`
+      );
+    }
+  }
+  return out;
+}
+
+function renderPanelSeriesAndRefs(px, pw, yMax, refs, series, samples, baselineSamples, xFn, yFn) {
+  return [
+    ...renderRefLines(px, pw, yMax, refs, yFn),
+    ...renderBaselineLines(series, baselineSamples, xFn, yFn),
+    ...renderSeriesLines(series, samples, xFn, yFn),
+  ];
+}
+
+function renderPeakAnnotation(peakMarker, px, py, pw, ph, xFn, yFn) {
+  if (!peakMarker || !Number.isFinite(peakMarker.s) || !Number.isFinite(peakMarker.val)) return [];
+  const mx = xFn(peakMarker.s);
+  const my = yFn(peakMarker.val);
+  const anchorRight = mx > px + pw * 0.62;
+  const lxBox = anchorRight ? Math.max(px + 6, mx - 188) : Math.min(px + pw - 190, mx + 10);
+  const lyBox = Math.max(py + 6, Math.min(py + ph - 30, my - 18));
+  return [
+    `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4.5" fill="#fb7185" stroke="#0b1220" stroke-width="1.5"/>`,
+    `<rect x="${lxBox.toFixed(1)}" y="${lyBox.toFixed(1)}" width="182" height="22" rx="4" fill="#0b1220" fill-opacity="0.88" stroke="#fb7185" stroke-width="1"/>`,
+    `<text x="${(lxBox + 91).toFixed(1)}" y="${(lyBox + 14.5).toFixed(1)}" text-anchor="middle" fill="#fda4af" font-size="10" font-weight="600">${escXml(peakMarker.label)}</text>`,
+  ];
+}
+
+function renderPanel({
+  x,
+  y,
+  w,
+  h,
+  title,
+  unit,
+  xMax,
+  yMax,
+  yTicks = 4,
+  samples,
+  baselineSamples,
+  series,
+  refs = [],
+  peakMarker = null,
+}) {
+  const padL = 56;
+  const padR = 20;
+  const padT = 56;
+  const padB = 34;
+  const px = x + padL;
+  const py = y + padT;
+  const pw = w - padL - padR;
+  const ph = h - padT - padB;
+  const xFn = (s) => px + Math.max(0, Math.min(1, s / xMax)) * pw;
+  const yFn = (v) => py + ph - Math.max(0, Math.min(1, v / yMax)) * ph;
+
+  const out = [
+    `<g>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12" fill="#111a2c" stroke="#22314d" stroke-width="1"/>`,
+    `<text x="${x + 18}" y="${y + 24}" fill="#f1f5f9" font-size="14" font-weight="700">${escXml(title)}</text>`,
+    `<text x="${x + w - 18}" y="${y + 24}" text-anchor="end" fill="#64748b" font-size="11">${escXml(unit)}</text>`,
+  ];
+  let lx = x + 18;
+  for (const sr of series) {
+    const dash = sr.dash ? ` stroke-dasharray="${sr.dash}"` : '';
+    out.push(
+      `<line x1="${lx}" y1="${y + 41}" x2="${lx + 16}" y2="${y + 41}" stroke="${sr.color}" stroke-width="${sr.width ?? 2.2}"${dash}/>`
+    );
+    out.push(`<text x="${lx + 21}" y="${y + 45}" fill="#cbd5e1" font-size="11">${escXml(sr.label)}</text>`);
+    lx += Math.max(82, sr.label.length * 6.5 + 34);
+  }
+  out.push(...renderGridAndChapters(px, py, pw, ph, xMax, yMax, yTicks, xFn, yFn));
+  out.push(...renderPanelSeriesAndRefs(px, pw, yMax, refs, series, samples, baselineSamples, xFn, yFn));
+  out.push(...renderPeakAnnotation(peakMarker, px, py, pw, ph, xFn, yFn));
+  out.push(`<text x="${px}" y="${py + ph + 28}" fill="#475569" font-size="9">0m</text>`);
+  out.push(
+    `<text x="${px + pw}" y="${py + ph + 28}" text-anchor="end" fill="#475569" font-size="9">${Math.round(xMax)}m</text>`
+  );
+  out.push(`</g>`);
+  return out.join('\n');
+}
+
+export function buildWalkthroughSvg(report, baselineReport = null) {
+  const W = 1600;
+  const H = 1120;
+  const samples = report.samples || [];
+  const baseSamples = baselineReport?.samples || null;
+  const sum = report.summary || {};
+  const worst = report.worstHotspot;
+  const xMax = Math.max(3580, Math.ceil(report.config?.maxS || 3580));
+
+  const maxFpsSeen = Math.max(
+    65,
+    ...samples.map((s) => (Number.isFinite(s.fps) ? s.fps : 0)),
+    ...(baseSamples || []).map((s) => (Number.isFinite(s.fps) ? s.fps : 0))
+  );
+  const fpsYMax = niceCeil(Math.min(180, maxFpsSeen * 1.12), 20);
+
+  const maxMsSeen = Math.max(
+    18,
+    ...samples.map((s) => Math.max(s.gpuTotalMs || 0, s.gpuSceneMs || 0, s.cpuWorkMs || 0)),
+    ...(baseSamples || []).map((s) => Math.max(s.gpuTotalMs || 0, s.gpuSceneMs || 0, s.cpuWorkMs || 0))
+  );
+  const msYMax = niceCeil(maxMsSeen * 1.18, 4);
+
+  const maxTrisK = Math.max(LEGACY_FLORA_TRIS_K + 20, ...samples.map((s) => (s.totalTris || 0) / 1000));
+  const trisYMax = niceCeil(maxTrisK * 1.12, 50);
+
+  const maxDcNodes = Math.max(40, ...samples.map((s) => Math.max(s.drawCalls || 0, s.qtNodes || 0)));
+  const dcYMax = niceCeil(maxDcNodes * 1.18, 20);
+
+  const peakMs = worst && Number.isFinite(worst.gpuTotalMs) ? worst.gpuTotalMs : null;
+  const peakMarker =
+    peakMs !== null
+      ? {
+          s: worst.s,
+          val: peakMs,
+          label: `Peak ${peakMs.toFixed(1)}ms @ s=${Math.round(worst.s)}m`,
+        }
+      : null;
+
+  const pW = 758;
+  const pH = 420;
+  const leftX = 32;
+  const rightX = 810;
+  const topY = 92;
+  const botY = 532;
+
+  const modeBadge = report.config?.quadtree ? 'F2 Profiler + F8 Quadtree ON' : 'F2 Profiler ON (F8 OFF)';
+  const baseBadge = baselineReport ? ' · Baseline Overlay ON' : '';
+  const gpuShort = String(report.env?.gpuRenderer || 'Vulkan')
+    .replace(/^ANGLE\s*\([^,]+,\s*/i, '')
+    .replace(/,\s*Intel open-source.*$/i, '')
+    .replace(/\s*\(0x[0-9a-fA-F]+\)\s*$/i, '')
+    .replace(/\)\s*$/, '')
+    .trim()
+    .slice(0, 64);
+
+  const kpis = [
+    { k: 'FPS p50 / p95', v: `${fmtNum(sum.fpsP50, 1)} / ${fmtNum(sum.fpsP95, 1)}`, c: '#38bdf8' },
+    { k: '1% Low (avg/min)', v: `${fmtNum(sum.fps1LowAvg, 1)} / ${fmtNum(sum.fps1LowMin, 1)}`, c: '#f59e0b' },
+    {
+      k: 'GPU Scene p50/p95',
+      v: `${fmtNum(sum.gpuSceneP50, 2)} / ${fmtNum(sum.gpuSceneP95, 2)} ms`,
+      c: '#22d3ee',
+    },
+    {
+      k: 'GPU Total p50/p95',
+      v: `${fmtNum(sum.gpuTotalP50, 2)} / ${fmtNum(sum.gpuTotalP95, 2)} ms`,
+      c: '#fb7185',
+    },
+    { k: 'Peak Tris', v: `${sum.totalTrisMax ? (sum.totalTrisMax / 1000).toFixed(1) + 'k' : '—'}`, c: '#e2e8f0' },
+    { k: 'Peak Draw Calls', v: `${sum.drawCallsMax ?? '—'}`, c: '#38bdf8' },
+    { k: 'VRAM Max', v: `${fmtNum(sum.vramMbMax, 1)} MB`, c: '#a78bfa' },
+    {
+      k: 'glError',
+      v: `${report.env?.glError === 0 ? '0 (OK)' : (report.env?.glError ?? '—')}`,
+      c: report.env?.glError === 0 ? '#34d399' : '#fb7185',
+    },
+  ];
+
+  const kpiW = (W - 64 - 7 * 10) / 8;
+  const kpiNodes = kpis
+    .map((item, i) => {
+      const kx = 32 + i * (kpiW + 10);
+      return [
+        `<rect x="${kx.toFixed(1)}" y="978" width="${kpiW.toFixed(1)}" height="92" rx="10" fill="#111a2c" stroke="#22314d" stroke-width="1"/>`,
+        `<text x="${(kx + 14).toFixed(1)}" y="1008" fill="#64748b" font-size="11" font-weight="600">${escXml(item.k)}</text>`,
+        `<text x="${(kx + 12).toFixed(1)}" y="1044" fill="${item.c}" font-size="15.5" font-weight="700">${escXml(item.v)}</text>`,
+      ].join('\n');
+    })
+    .join('\n');
+
+  const panels = [
+    renderPanel({
+      x: leftX,
+      y: topY,
+      w: pW,
+      h: pH,
+      title: 'FPS & 1% Low Frame Pacing',
+      unit: 'FPS (↑)',
+      xMax,
+      yMax: fpsYMax,
+      samples,
+      baselineSamples: baseSamples,
+      series: [
+        { label: 'FPS', color: '#38bdf8', width: 2.4, valueFn: (s) => s.fps, showBaseline: true },
+        { label: '1% Low FPS', color: '#f59e0b', width: 2.0, valueFn: (s) => s.fps1Low, showBaseline: false },
+      ],
+      refs: [{ value: 60, color: '#22c55e', label: '60 FPS target', align: 'right', labelPos: 'above' }],
+    }),
+    renderPanel({
+      x: rightX,
+      y: topY,
+      w: pW,
+      h: pH,
+      title: 'GPU & CPU Pass Times',
+      unit: 'ms (↓)',
+      xMax,
+      yMax: msYMax,
+      samples,
+      baselineSamples: baseSamples,
+      series: [
+        { label: 'GPU Total', color: '#fb7185', width: 2.3, valueFn: (s) => s.gpuTotalMs, showBaseline: true },
+        { label: 'GPU Scene', color: '#22d3ee', width: 2.1, valueFn: (s) => s.gpuSceneMs, showBaseline: false },
+        { label: 'CPU Work', color: '#a78bfa', width: 1.9, valueFn: (s) => s.cpuWorkMs, showBaseline: false },
+      ],
+      refs: [
+        { value: 16.67, color: '#ef4444', label: '16.67 ms (60 Hz budget)', align: 'left', labelPos: 'above' },
+      ],
+      peakMarker,
+    }),
+    renderPanel({
+      x: leftX,
+      y: botY,
+      w: pW,
+      h: pH,
+      title: 'Primitives / Triangles',
+      unit: 'k tris (↓)',
+      xMax,
+      yMax: trisYMax,
+      samples,
+      baselineSamples: baseSamples,
+      series: [
+        {
+          label: 'Total WebGL',
+          color: '#e2e8f0',
+          width: 2.3,
+          valueFn: (s) => (Number.isFinite(s.totalTris) ? s.totalTris / 1000 : null),
+          showBaseline: true,
+        },
+        {
+          label: 'Flora QT Active',
+          color: '#34d399',
+          width: 2.1,
+          valueFn: (s) => (Number.isFinite(s.floraActiveTris) ? s.floraActiveTris / 1000 : null),
+          showBaseline: false,
+        },
+        {
+          label: 'Terrain CDLOD',
+          color: '#f59e0b',
+          width: 1.9,
+          valueFn: (s) => (Number.isFinite(s.qtTris) ? s.qtTris / 1000 : null),
+          showBaseline: false,
+        },
+      ],
+      refs: [
+        {
+          value: LEGACY_FLORA_TRIS_K,
+          color: '#94a3b8',
+          label: 'Legacy unculled flora (206.5k)',
+          align: 'left',
+          labelPos: 'above',
+        },
+      ],
+    }),
+    renderPanel({
+      x: rightX,
+      y: botY,
+      w: pW,
+      h: pH,
+      title: 'Draw Calls & CDLOD Active Nodes',
+      unit: 'count (↓)',
+      xMax,
+      yMax: dcYMax,
+      samples,
+      baselineSamples: baseSamples,
+      series: [
+        {
+          label: 'Total Draw Calls',
+          color: '#38bdf8',
+          width: 2.3,
+          valueFn: (s) => s.drawCalls,
+          showBaseline: true,
+        },
+        { label: 'Flora DC', color: '#34d399', width: 2.0, valueFn: (s) => s.floraDC, showBaseline: false },
+        { label: 'CDLOD Nodes', color: '#fb923c', width: 2.0, valueFn: (s) => s.qtNodes, showBaseline: false },
+      ],
+      refs: [],
+    }),
+  ].join('\n');
+
+  const subtitle = `${VIEWPORT.width}×${VIEWPORT.height} Vulkan · ${gpuShort} · ${samples.length} samples · ${fmtNum(report.env?.durationSec, 1)}s @ ${report.config?.speed ?? 1}× · ${modeBadge}${baseBadge}`;
+  const footer = `Iron Bastion S4 Walkthrough Profiler · commit ${report.env?.gitCommit || 'local'} · generated ${report.generatedAt} · dashed grey curves = baseline when provided`;
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="DejaVu Sans, Inter, Liberation Sans, Arial, sans-serif">
+  <rect width="${W}" height="${H}" fill="#0b1220"/>
+  <rect x="0" y="0" width="${W}" height="6" fill="#0ea5e9"/>
+  <text x="32" y="42" fill="#f8fafc" font-size="25" font-weight="800">Iron Bastion — Sector 04 Full Walkthrough Telemetry</text>
+  <text x="32" y="68" fill="#94a3b8" font-size="13">${escXml(subtitle)}</text>
+  <text x="${W - 32}" y="42" text-anchor="end" fill="#38bdf8" font-size="13" font-weight="700">s = 0 → ${Math.round(report.env?.endS || 3550)} m</text>
+  <text x="${W - 32}" y="66" text-anchor="end" fill="#64748b" font-size="11.5">Worst GPU: ${worst && Number.isFinite(worst.gpuTotalMs) ? `${worst.gpuTotalMs.toFixed(2)} ms (${worst.chapter} @ ${Math.round(worst.s)}m)` : '—'}</text>
+  ${panels}
+  ${kpiNodes}
+  <text x="32" y="1096" fill="#475569" font-size="11">${escXml(footer)}</text>
+</svg>
+`;
+}
+
+function buildContactSheet(pngPaths, outJpgPath) {
+  let lastSize = 0;
+  for (const q of [6, 8, 10, 13, 16]) {
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        pngPaths[0],
+        '-i',
+        pngPaths[1],
+        '-i',
+        pngPaths[2],
+        '-i',
+        pngPaths[3],
+        '-filter_complex',
+        '[0:v]scale=760:428[v0];[1:v]scale=760:428[v1];[2:v]scale=760:428[v2];[3:v]scale=760:428[v3];[v0][v1]hstack=inputs=2[top];[v2][v3]hstack=inputs=2[bot];[top][bot]vstack=inputs=2[out]',
+        '-map',
+        '[out]',
+        '-frames:v',
+        '1',
+        '-q:v',
+        String(q),
+        outJpgPath,
+      ],
+      { stdio: 'pipe' }
+    );
+    lastSize = fs.statSync(outJpgPath).size;
+    if (lastSize <= 280 * 1024) break;
+  }
+  return lastSize;
+}
+
+async function capturePng(call, outPath) {
+  const shot = await call('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
+}
+
+async function runWalkthrough(opts) {
+  const outDir = path.resolve(String(opts['out-dir'] || DEFAULT_OUT_DIR));
+  const port = Number(opts.port || DEFAULT_PORT);
+  const speed = Math.max(0.25, Number(opts.speed || DEFAULT_SPEED));
+  const quadtree = String(opts.quadtree ?? '1') !== '0';
+  const baselinePath = typeof opts.baseline === 'string' ? path.resolve(opts.baseline) : null;
+  const baselineReport =
+    baselinePath && fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : null;
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const server = await startServeSh(port);
+  let session = null;
+  const evalAsync = async (expression) => {
+    const res = await session.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (res?.exceptionDetails) {
+      throw new Error(`evalJS error: ${res.exceptionDetails.text || JSON.stringify(res.exceptionDetails)}`);
+    }
+    return res?.result?.value;
+  };
+
+  try {
+    const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
+    session = await openSession(url, 'S4_WALKTHROUGH', VIEWPORT, {
+      gpu: 'vulkan',
+      extraFlags: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    });
+    await waitUntil(
+      session.evalJS,
+      'Boolean(window.__IRON_BASTION__ && window.__IRON_BASTION_S4__ && window.__IRON_BASTION_S4_TIMELINE__)',
+      { label: 'S4 island & timeline ready', timeoutMs: 35000 }
+    );
+
+    const env = await evalAsync(`(async () => {
+      const g = window.__IRON_BASTION__;
+      const s4 = window.__IRON_BASTION_S4__;
+      const tl = window.__IRON_BASTION_S4_TIMELINE__;
+      const gl = g.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      try {
+        if (g.settings) {
+          g.settings.volMaster = 0;
+          g.settings.volBgm = 0;
+          g.settings.volSfx = 0;
+        }
+        if (g.sound) {
+          if (typeof g.sound.muted === 'boolean' && !g.sound.muted) g.sound.toggleMute?.();
+          g.sound.ctx?.suspend?.().catch?.(() => {});
+          if (g.sound.master?.gain) g.sound.master.gain.value = 0;
+        }
+      } catch {}
+      s4.setQuadtreeDebug(${quadtree ? 'true' : 'false'});
+      g.toggleProfiler(true);
+      try { await g.ensureVramAudit?.(); } catch {}
+      tl.setLoop(false);
+      tl.setSpeed(${speed});
+      tl.seekToS(0);
+      tl.setPaused(false);
+      const st = tl.getState();
+      return {
+        resolution: window.innerWidth + 'x' + window.innerHeight,
+        gpuRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        timerExt: Boolean(gl.getExtension('EXT_disjoint_timer_query_webgl2')),
+        maxS: st.maxS,
+      };
+    })()`);
+
+    // Warm up shaders, GPU timer queries, and CDLOD streaming before rewinding to s=0 for clean measurement
+    await sleep(1000);
+    await evalAsync(`(() => {
+      const tl = window.__IRON_BASTION_S4_TIMELINE__;
+      tl.setLoop(false);
+      tl.setSpeed(${speed});
+      tl.seekToS(0);
+      tl.setPaused(false);
+    })()`);
+    await waitFrames(session.call, 4);
+
+    const timeoutMs = Math.max(90000, Math.ceil(90000 / speed + 10000));
+    const collected = await evalAsync(`new Promise((resolve) => {
+      const g = window.__IRON_BASTION__;
+      const s4 = window.__IRON_BASTION_S4__;
+      const tl = window.__IRON_BASTION_S4_TIMELINE__;
+      const gl = g.renderer.getContext();
+      const samples = [];
+      window.__S4_WALKTHROUGH_SAMPLES__ = samples;
+      const frameTimes = [];
+      const startNow = performance.now();
+      let lastFrame = startNow;
+      let lastSample = startNow - ${SAMPLE_INTERVAL_MS};
+      let lastVramAt = -Infinity;
+      let cachedVramMb = null;
+      let firstNonZeroGlError = 0;
+      const targetS = Math.min(${TARGET_END_S}, Math.max(100, (tl.getState().maxS || 3570) - 8));
+
+      const chapterOf = (s) => {
+        if (s < 1000) return 'Horizon';
+        if (s < 2300) return 'Approche';
+        if (s < 2760) return 'Rivage';
+        if (s < 3050) return 'Plage';
+        return 'Cirque';
+      };
+
+      function readVram(now) {
+        if (now - lastVramAt < 1500 && cachedVramMb !== null) return cachedVramMb;
+        lastVramAt = now;
+        try {
+          const v = g.auditVram?.();
+          if (v && Number.isFinite(v.totalMB)) {
+            cachedVramMb = Number(v.totalMB.toFixed(1));
+            return cachedVramMb;
+          }
+        } catch {}
+        const el = document.getElementById('prof-vram');
+        const m = el?.textContent?.match(/([0-9.]+)\\s*MB/i);
+        if (m) cachedVramMb = Number(m[1]);
+        return cachedVramMb;
+      }
+
+      function r2(v) { return Number.isFinite(v) ? Number(v.toFixed(2)) : null; }
+
+      function record(now, dt, s) {
+        const ls = g.getLoopStats?.() || {};
+        const gpu = g.postfx?.gpuTimesMs || {};
+        const info = g.renderer?.info || { render: {}, memory: {} };
+        const qt = s4.getQuadtreeStats?.() || {};
+        const fl = s4.getFoliageQuadtreeStats?.() || {};
+        const err = gl.getError();
+        if (err !== 0 && firstNonZeroGlError === 0) firstNonZeroGlError = err;
+
+        const avgDt = frameTimes.length
+          ? frameTimes.reduce((acc, item) => acc + item.dt, 0) / frameTimes.length
+          : dt;
+        const sortedDts = frameTimes.map((item) => item.dt).sort((a, b) => a - b);
+        const p99Dt = sortedDts.length
+          ? sortedDts[Math.min(sortedDts.length - 1, Math.floor(sortedDts.length * 0.99))]
+          : dt;
+        const gpuTotal = Number.isFinite(gpu.scene)
+          ? (Number.isFinite(gpu.offscreen) ? gpu.offscreen : 0) +
+            gpu.scene +
+            (Number.isFinite(gpu.bloom) ? gpu.bloom : 0) +
+            (Number.isFinite(gpu.grade) ? gpu.grade : 0)
+          : null;
+
+        samples.push({
+          tSec: Number(((now - startNow) / 1000).toFixed(2)),
+          s: Number(s.toFixed(1)),
+          chapter: chapterOf(s),
+          fps: avgDt > 0 ? Number((1000 / avgDt).toFixed(1)) : null,
+          fps1Low: p99Dt > 0 ? Number((1000 / p99Dt).toFixed(1)) : null,
+          frameMs: r2(dt),
+          gpuOffscreenMs: r2(gpu.offscreen),
+          gpuSceneMs: r2(gpu.scene),
+          gpuBloomMs: r2(gpu.bloom),
+          gpuGradeMs: r2(gpu.grade),
+          gpuTotalMs: r2(gpuTotal),
+          cpuSimMs: r2(ls.lastSimCpuMs),
+          cpuPrepMs: r2(ls.lastPrepCpuMs),
+          cpuSubMs: r2(ls.lastSubCpuMs),
+          cpuWorkMs: r2(ls.lastWorkCpuMs),
+          drawCalls: info.render?.calls ?? null,
+          totalTris: info.render?.triangles ?? null,
+          vramMb: readVram(now),
+          geoCount: info.memory?.geometries ?? null,
+          texCount: info.memory?.textures ?? null,
+          programsCount: info.programs ? info.programs.length : null,
+          qtNodes: qt.activeCount ?? null,
+          qtTris: qt.tris ?? null,
+          qtCulledSubtrees: qt.culledSubtrees ?? null,
+          qtByLod: Array.isArray(qt.byLod) ? qt.byLod : null,
+          floraCellsVis: fl.visibleCells ?? null,
+          floraPalmL0: fl.activePalmL0 ?? null,
+          floraPalmL1: fl.activePalmL1 ?? null,
+          floraBushes: fl.activeBushes ?? null,
+          floraGrass: fl.activeGrass ?? null,
+          floraCanopy: fl.activeCanopy ?? null,
+          floraActiveTris: fl.activeTris ?? null,
+          floraTotalTris: fl.totalFoliageTris ?? null,
+          floraDC: fl.activeDrawCalls ?? null,
+          glError: err,
+        });
+      }
+
+      function tick(now) {
+        const dt = now - lastFrame;
+        lastFrame = now;
+        frameTimes.push({ t: now, dt });
+        while (frameTimes.length && now - frameTimes[0].t > 1000) frameTimes.shift();
+
+        const st = tl.getState();
+        const s = Number.isFinite(st?.s) ? st.s : 0;
+        const done = s >= targetS || (now - startNow) >= ${timeoutMs};
+        if (now - lastSample >= ${SAMPLE_INTERVAL_MS} || done) {
+          lastSample = now;
+          record(now, dt, s);
+        }
+        if (done) {
+          resolve({
+            samples,
+            durationSec: Number(((now - startNow) / 1000).toFixed(2)),
+            endS: Number(s.toFixed(1)),
+            glError: firstNonZeroGlError,
+            timedOut: s < targetS,
+          });
+          return;
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })`);
+
+    // Capture 4 milestone screenshots AFTER measurement finishes so telemetry stays stall-free
+    const kfPaths = [];
+    for (const stop of MILESTONE_STOPS) {
+      await evalAsync(`(() => {
+        const g = window.__IRON_BASTION__;
+        const s4 = window.__IRON_BASTION_S4__;
+        const tl = window.__IRON_BASTION_S4_TIMELINE__;
+        g.toggleProfiler(true);
+        s4.setQuadtreeDebug(${quadtree ? 'true' : 'false'});
+        tl.setPaused(true);
+        tl.seekToS(${stop.s});
+      })()`);
+      await waitFrames(session.call, 8);
+      const outPng = path.join(outDir, stop.file);
+      await capturePng(session.call, outPng);
+      kfPaths.push(outPng);
+    }
+    const contactSheetPath = path.join(outDir, 's4_walkthrough_keyframes.jpg');
+    const contactSheetBytes = buildContactSheet(kfPaths, contactSheetPath);
+
+    const samples = collected.samples || [];
+    const summary = summarizeGroup(samples);
+    const chapters = {};
+    for (const ch of CHAPTER_DEFS) {
+      chapters[ch.id] = summarizeGroup(samples.filter((r) => r.chapter === ch.id));
+    }
+    const worstHotspot = findWorstHotspot(samples);
+    const baselineComparison = computeBaselineComparison(summary, baselineReport?.summary || null);
+    const git = readGitMetadata();
+
+    const report = {
+      schemaVersion: '1.0.0',
+      generatedAt: new Date().toISOString(),
+      config: {
+        outDir,
+        port,
+        speed,
+        quadtree,
+        maxS: env.maxS,
+        baselinePath,
+      },
+      env: {
+        resolution: env.resolution,
+        gpuRenderer: env.gpuRenderer,
+        timerExt: env.timerExt,
+        durationSec: collected.durationSec,
+        endS: collected.endS,
+        timedOut: collected.timedOut,
+        glError: collected.glError,
+        gitCommit: git.commit,
+        gitBranch: git.branch,
+        dirtyFiles: git.dirtyFiles,
+        contactSheetBytes,
+      },
+      summary,
+      chapters,
+      worstHotspot,
+      baselineComparison,
+      artifacts: {
+        metricsJson: path.join(outDir, 's4_walkthrough_metrics.json'),
+        curvesSvg: path.join(outDir, 's4_walkthrough_curves.svg'),
+        curvesPng: path.join(outDir, 's4_walkthrough_curves.png'),
+        keyframesJpg: contactSheetPath,
+        keyframePngs: kfPaths,
+      },
+      samples,
+    };
+
+    const jsonPath = report.artifacts.metricsJson;
+    const svgPath = report.artifacts.curvesSvg;
+    const pngPath = report.artifacts.curvesPng;
+    fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
+    fs.writeFileSync(svgPath, buildWalkthroughSvg(report, baselineReport));
+    execFileSync('rsvg-convert', ['-o', pngPath, svgPath], { stdio: 'pipe' });
+
+    console.log(
+      `[S4_WALKTHROUGH] DONE samples=${samples.length} dur=${collected.durationSec}s endS=${collected.endS}m res=${env.resolution} glError=${collected.glError} contactSheet=${Math.round(contactSheetBytes / 1024)}KB`
+    );
+    console.log(
+      `[S4_WALKTHROUGH] KPI FPS=${summary.fpsAvg} (p50 ${summary.fpsP50}, 1%L min ${summary.fps1LowMin}) GPU=${summary.gpuSceneP50}/${summary.gpuTotalP50}ms (p95 ${summary.gpuTotalP95}ms) DC=${summary.drawCallsAvg}/${summary.drawCallsMax} Tris=${summary.totalTrisAvg}/${summary.totalTrisMax} VRAM=${summary.vramMbMax}MB`
+    );
+    return report;
+  } finally {
+    try {
+      await session?.close?.();
+    } catch {}
+    try {
+      server?.kill?.('SIGTERM');
+    } catch {}
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  runWalkthrough(parseArgs(process.argv.slice(2))).catch((err) => {
+    console.error(`[S4_WALKTHROUGH] FAIL: ${err?.stack || err}`);
+    process.exitCode = 1;
+  });
+}

@@ -158,9 +158,74 @@ async function launchV2RailDemoMode(b, captureMode) {
 }
 
 /**
- * Selects and launches the initial boot mode (`?demo=v2-rail3d`, `?reveal=`, `?replay=`, `?capture=1`,
- * or live title + attract-mode demo), staggers deferred shadow/reflection passes, reveals the start menu,
- * and kicks off wave-2 shader precompilation.
+ * Lazily registers and launches the playable Sector 04 Réunion Volcanic Island showcase
+ * (`?demo=s4-island`, `task play:s4`) inside REAL S1 Ocean/Sky/Sun/Clouds WebGL2.
+ * Zero bytes added to S1-S3 static boot.
+ *
+ * @param {Record<string, any>} b Shared boot context bundle.
+ * @param {boolean} captureMode Whether headless capture mode is active.
+ * @returns {Promise<void>}
+ */
+async function launchS4IslandDemoMode(b, captureMode) {
+  b.splash.dismissImmediate();
+  const [
+    { S4_ISLAND_DEMO_LEVEL_ID, buildS4IslandDemoLevel },
+    { validateLevelDefinition },
+    { ensureV2RuntimeLoaded, getLevel, registerLevel },
+    { createS4IslandStage },
+    { createS4TimelineDock },
+    { syncV2RailFrameForScroll },
+  ] = await Promise.all([
+    import('../core/s4IslandDemoLevel.js'),
+    import('../core/levelSchema.js'),
+    import('../gameplay/levelLoader.js'),
+    import('../graphics/s4IslandStage.js'),
+    import('../ui/s4TimelineDock.js'),
+    import('../gameplay/v2RailRuntime.js'),
+  ]);
+  await ensureV2RuntimeLoaded();
+  if (!getLevel(S4_ISLAND_DEMO_LEVEL_ID)) {
+    registerLevel(buildS4IslandDemoLevel(), validateLevelDefinition);
+  }
+  await b.refs.ensureReplayRecorder?.();
+  await b.exposeDebugApi();
+  if (!b.refs.s4IslandStage) {
+    b.refs.s4IslandStage = await createS4IslandStage({
+      renderer: b.gfx.renderer,
+      scene: b.gfx.scene,
+      camera: b.gfx.camera,
+      skyDome: b.gfx.skyDome,
+      vistaRings: b.gfx.vistaRings,
+      oceanMesh: b.gfx.oceanMesh,
+      oceanUniforms: b.gfx.oceanUniforms,
+      skyUniforms: b.gfx.skyUniforms,
+      textures: b.gfx.textures,
+      sceneryList: b.world?.sceneryList,
+      markStaticSubtreeDirty: b.gfx.markStaticSubtreeDirty,
+      refreshActiveBiome: b.gfx.refreshActiveBiome,
+    });
+  }
+  b.sim.startMission({ startLevel: S4_ISLAND_DEMO_LEVEL_ID, jumpToBoss: false });
+  b.refs.s4TimelineDock?.dispose?.();
+  b.refs.s4TimelineDock = createS4TimelineDock({
+    state: b.state,
+    kin: b.kin,
+    syncRailFrame: () => syncV2RailFrameForScroll(b.state, b.kin),
+    stage: b.refs.s4IslandStage,
+    getShaderTime: () => b.gfx.oceanUniforms?.uTime?.value ?? b.state.simTime ?? 0,
+  });
+  b.refs.s4IslandStage.update(b.state, b.gfx.oceanUniforms?.uTime?.value ?? 0, b.state.worldScrollZ ?? 0);
+  b.refs.s4TimelineDock.render();
+  if (!captureMode) {
+    b.refs.loop.start();
+    scheduleSecondaryPrecompile(b);
+  }
+}
+
+/**
+ * Selects and launches the initial boot mode (`?demo=v2-rail3d`, `?demo=s4-island`, `?reveal=`, `?replay=`,
+ * `?capture=1`, or live title + attract-mode demo), staggers deferred shadow/reflection passes, reveals the
+ * start menu, and kicks off wave-2 shader precompilation.
  *
  * @param {Record<string, any>} b Shared boot context bundle.
  * @returns {Promise<void>}
@@ -170,7 +235,9 @@ export async function launchInitialMode(b) {
   const captureMode = urlParams.get('capture') === '1';
   const replayUrl = urlParams.get('replay');
   const revealParam = urlParams.get('reveal');
-  if (urlParams.get('demo') === 'v2-rail3d') return launchV2RailDemoMode(b, captureMode);
+  const demoParam = urlParams.get('demo');
+  if (demoParam === 'v2-rail3d') return launchV2RailDemoMode(b, captureMode);
+  if (demoParam === 's4-island') return launchS4IslandDemoMode(b, captureMode);
   if (revealParam) {
     splash.dismissImmediate();
     await b.exposeDebugApi();
@@ -391,6 +458,8 @@ export function wireReplaysAndLoop(b, rawStartMission, deps = {}) {
     },
     onAfterInterpolate: (/** @type {number} */ z) => {
       const r = refs.dbg.refs;
+      refs.s4IslandStage?.update(state, gfx.oceanUniforms?.uTime?.value ?? state.simTime ?? 0, z);
+      refs.s4TimelineDock?.render?.();
       r.st4d?.update(z);
       r.shadowDebugger?.update();
       r.shadowInspector?.renderTelemetry();

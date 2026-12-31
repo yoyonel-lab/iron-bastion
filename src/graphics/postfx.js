@@ -154,13 +154,21 @@ function createSunOcclusionProbe(gl) {
       if (cinematicPass?.uniforms?.uSunFlare) cinematicPass.uniforms.uSunFlare.value.w = 0;
       return;
     }
-    sunWorldPos.copy(SUN_DIR).multiplyScalar(520);
-    sunRayDir.subVectors(sunWorldPos, camera.position);
-    const domeDist = Math.max(sunRayDir.length(), 1);
-    sunRayDir.multiplyScalar(1 / domeDist);
+    const farHorizon = (camera.far || 620) > 1000;
+    const activeSunDir = (farHorizon && camera.userData?.s4SunDir) || SUN_DIR;
+    if (farHorizon) {
+      state.sunDist = camera.far * 0.9;
+      sunRayDir.copy(activeSunDir).normalize();
+      sunWorldPos.copy(camera.position).addScaledVector(sunRayDir, state.sunDist);
+    } else {
+      sunWorldPos.copy(SUN_DIR).multiplyScalar(520);
+      sunRayDir.subVectors(sunWorldPos, camera.position);
+      const domeDist = Math.max(sunRayDir.length(), 1);
+      sunRayDir.multiplyScalar(1 / domeDist);
+      state.sunDist = Math.min(domeDist - 10, (camera.far || 620) * 0.88);
+    }
     camera.getWorldDirection(camFwd);
     const inFront = camFwd.dot(sunRayDir) > 0.08;
-    state.sunDist = Math.min(domeDist - 10, (camera.far || 620) * 0.88);
     sunProj.copy(sunWorldPos).project(camera);
 
     const uvX = sunProj.x * 0.5 + 0.5;
