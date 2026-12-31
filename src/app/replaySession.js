@@ -1,5 +1,6 @@
 // @ts-check
 import { GAME_EVENT, GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { GHOST_CHALLENGE_ENABLED } from '../core/featureFlags.js';
 import { clearDeterministicRng } from '../core/rng.js';
 import {
   LAST_REPLAY_STORAGE_KEY,
@@ -778,6 +779,13 @@ export async function launchReplayModeImpl(b, replayUrl, captureMode, helpers) {
   const cloudId = parseCloudReplayParam(replayUrl);
   const ghostMode = b.urlParams?.get?.('mode') === 'ghost';
   if (challengeId || ghostMode) {
+    const ghostEnabled = helpers?.ghostChallengeEnabled ?? GHOST_CHALLENGE_ENABLED;
+    if (!ghostEnabled) {
+      b.refs.uiShell?.showReplayNotice?.('GHOST CHALLENGE DISABLED');
+      b.splash.revealStartMenu();
+      if (!captureMode) b.refs.loop.start();
+      return;
+    }
     return launchGhostChallengeMode(b, rec, replayUrl, captureMode, challengeId || cloudId, helpers);
   }
   if (cloudId) {

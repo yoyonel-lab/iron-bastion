@@ -2,6 +2,7 @@
 import { blurActiveControl } from '../core/keyBindings.js';
 import { deriveReplaySurfaceAlphas, sanitizeUiScale } from '../core/settingsSpecs.js';
 import { CMD } from '../core/commandBus.js';
+import { COSMETIC_LOCKS_ENABLED } from '../core/featureFlags.js';
 import {
   getFinishUnlockHint,
   getLiveryUnlockHint,
@@ -205,7 +206,7 @@ function bindDeclarativeControls(settingsStore, announcer, unlockCtx) {
  * @param {() => string} [opts.getBloomMode] Active bloom resolution label getter.
  * @param {(() => void)|null} [opts.onSettingsOpen=null] Callback when settings drawer opens without PauseMenu.
  * @param {Storage|null|undefined} [opts.storage=globalThis.localStorage] Storage backend for unlock states.
- * @param {boolean} [opts.bypassUnlocks=false] Bypass cosmetic unlock locks (Studio/Workbench/tests).
+ * @param {boolean} [opts.bypassUnlocks=!COSMETIC_LOCKS_ENABLED] Bypass cosmetic unlock locks (defaults to `!COSMETIC_LOCKS_ENABLED`; pass `false` to enforce locks).
  * @returns {object} Settings and profiler UI controller API.
  */
 export function initSettingsAndProfiler({
@@ -228,7 +229,7 @@ export function initSettingsAndProfiler({
   getBloomMode = () => '',
   onSettingsOpen = null,
   storage = globalThis.localStorage,
-  bypassUnlocks = false,
+  bypassUnlocks = !COSMETIC_LOCKS_ENABLED,
 }) {
   mountSettingsDom(document);
   const unlockCtx = { unlocks: loadPlayerUnlocks(storage), bypassUnlocks: Boolean(bypassUnlocks) };

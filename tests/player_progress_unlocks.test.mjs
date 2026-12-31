@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { COSMETIC_LOCKS_ENABLED, GHOST_CHALLENGE_ENABLED } from '../src/core/featureFlags.js';
 import { RECORDS_STORAGE_KEY, UNLOCKS_STORAGE_KEY, LEGACY_PROGRESS_STORAGE_KEY } from '../src/core/storageKeys.js';
 import {
   RANK_ORDER,
@@ -41,6 +42,8 @@ function attachAttrs(el) {
 }
 
 test('playerProgress exports frozen catalogs, RANK_ORDER, and default unlocks', () => {
+  assert.equal(COSMETIC_LOCKS_ENABLED, false);
+  assert.equal(GHOST_CHALLENGE_ENABLED, false);
   assert.deepEqual(RANK_ORDER, { C: 1, B: 2, A: 3, S: 4 });
   assert.deepEqual(Object.keys(LIVERY_UNLOCK_RULES), [
     'STEALTH',
@@ -211,35 +214,57 @@ test('all 6 liveries, 3 finishes, and 6 medals unlock accurately and monotonical
   assert.equal(kept.medals.length, 6);
 });
 
-test('settingsPanel blocks clicking locked liveries and finishes without mutating settingsStore', () => {
-  const { makeEl, presetBtns } = createDomMock();
+test('settingsPanel unlocks cosmetics by default and enforces locks when bypassUnlocks is false', () => {
+  createDomMock();
   const prevQsa = document.querySelectorAll;
-  const corneriaBtn = attachAttrs(makeEl('button'));
-  corneriaBtn.dataset.livery = 'CORNERIA';
-  const stealthBtn = attachAttrs(makeEl('button'));
-  stealthBtn.dataset.livery = 'STEALTH';
+  const setupMockButtons = () => {
+    const { makeEl, presetBtns } = createDomMock();
+    const corneriaBtn = attachAttrs(makeEl('button'));
+    corneriaBtn.dataset.livery = 'CORNERIA';
+    const stealthBtn = attachAttrs(makeEl('button'));
+    stealthBtn.dataset.livery = 'STEALTH';
 
-  const finGrp = attachAttrs(makeEl('div'));
-  finGrp.dataset.setting = 'shipFinish';
-  finGrp.dataset.type = 'str';
-  const satinBtn = attachAttrs(makeEl('button'));
-  satinBtn.dataset.val = 'SATIN';
-  const metallicBtn = attachAttrs(makeEl('button'));
-  metallicBtn.dataset.val = 'METALLIC';
-  finGrp.querySelectorAll = (sel) => (sel === 'button[data-val]' ? [satinBtn, metallicBtn] : []);
+    const finGrp = attachAttrs(makeEl('div'));
+    finGrp.dataset.setting = 'shipFinish';
+    finGrp.dataset.type = 'str';
+    const satinBtn = attachAttrs(makeEl('button'));
+    satinBtn.dataset.val = 'SATIN';
+    const metallicBtn = attachAttrs(makeEl('button'));
+    metallicBtn.dataset.val = 'METALLIC';
+    finGrp.querySelectorAll = (sel) => (sel === 'button[data-val]' ? [satinBtn, metallicBtn] : []);
 
-  document.querySelectorAll = (sel) => {
-    if (sel === '.preset-btn') return presetBtns;
-    if (sel === '.livery-btn[data-livery]') return [corneriaBtn, stealthBtn];
-    if (sel === '[data-setting]') return [finGrp];
-    return [];
+    document.querySelectorAll = (sel) => {
+      if (sel === '.preset-btn') return presetBtns;
+      if (sel === '.livery-btn[data-livery]') return [corneriaBtn, stealthBtn];
+      if (sel === '[data-setting]') return [finGrp];
+      return [];
+    };
+    return { corneriaBtn, stealthBtn, metallicBtn };
   };
 
   try {
+    // (a) Default runtime: COSMETIC_LOCKS_ENABLED === false => all liveries & finishes unlocked
+    const defBtns = setupMockButtons();
+    const defStorage = makeMemoryStorage();
+    const defSettings = { ...defaultSettings, shipLivery: 'CORNERIA', shipFinish: 'SATIN' };
+    const defStore = createSettingsStore(defSettings, { persist: () => {} });
+    initSettingsAndProfiler({ settingsStore: defStore, storage: defStorage });
+
+    assert.equal(defBtns.corneriaBtn.classList.contains('is-locked'), false);
+    assert.equal(defBtns.stealthBtn.classList.contains('is-locked'), false);
+    assert.equal(defBtns.stealthBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(defBtns.metallicBtn.classList.contains('is-locked'), false);
+    defBtns.stealthBtn.click();
+    defBtns.metallicBtn.click();
+    assert.equal(defSettings.shipLivery, 'STEALTH');
+    assert.equal(defSettings.shipFinish, 'METALLIC');
+
+    // (b) Explicit lock enforcement: bypassUnlocks: false preserves lock guards & refreshUnlocks
+    const { corneriaBtn, stealthBtn, metallicBtn } = setupMockButtons();
     const storage = makeMemoryStorage();
     const settings = { ...defaultSettings, shipLivery: 'CORNERIA', shipFinish: 'SATIN' };
     const store = createSettingsStore(settings, { persist: () => {} });
-    const panel = initSettingsAndProfiler({ settingsStore: store, storage });
+    const panel = initSettingsAndProfiler({ settingsStore: store, storage, bypassUnlocks: false });
 
     assert.equal(corneriaBtn.classList.contains('is-locked'), false);
     assert.equal(stealthBtn.classList.contains('is-locked'), true);
@@ -319,18 +344,42 @@ import { computeMissionReport } from '../src/ui/statusStrings.js';
 
 test('endScreen syncProgressBadges renders new record, unlocks, ghost beaten/behind, and cloud status states', () => {
   createDomMock();
-  const endCtrl = createEndScreenController({ doc: document, hasSavedReplay: () => true });
   const winReport = computeMissionReport({ victory: true, level: 1, score: 61150, bestCombo: 4 });
+  const sampleDelta = {
+    newBestScore: true,
+    newlyUnlockedLiveries: ['STEALTH'],
+    newlyUnlockedFinishes: ['MATTE'],
+    newlyUnlockedMedals: ['FIRST_CLEAR'],
+  };
+
+  // (a) Default runtime: cosmeticLocksEnabled & ghostChallengeEnabled omitted -> false
+  const defaultEndCtrl = createEndScreenController({ doc: document, hasSavedReplay: () => true });
+  defaultEndCtrl.show({
+    victory: true,
+    showRetry: false,
+    report: winReport,
+    progressDelta: sampleDelta,
+    ghostResult: { active: true, beaten: true, delta: 1250 },
+  });
+  const defaultBannerTxt = document.getElementById('end-unlocks-banner').textContent;
+  assert.ok(defaultBannerTxt.includes('MEDAL:'));
+  assert.ok(!defaultBannerTxt.includes('LIVERY:') && !defaultBannerTxt.includes('FINISH:'));
+  assert.equal(document.getElementById('btn-end-challenge-ghost').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('btn-end-copy-challenge').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('end-ghost-result').classList.contains('is-hidden'), true);
+
+  // (b) Explicit cosmeticLocksEnabled & ghostChallengeEnabled: true render LIVERY + FINISH + MEDAL & Ghost UI
+  const endCtrl = createEndScreenController({
+    doc: document,
+    hasSavedReplay: () => true,
+    cosmeticLocksEnabled: true,
+    ghostChallengeEnabled: true,
+  });
   endCtrl.show({
     victory: true,
     showRetry: false,
     report: winReport,
-    progressDelta: {
-      newBestScore: true,
-      newlyUnlockedLiveries: ['STEALTH'],
-      newlyUnlockedFinishes: ['MATTE'],
-      newlyUnlockedMedals: ['FIRST_CLEAR'],
-    },
+    progressDelta: sampleDelta,
     ghostResult: { active: true, beaten: true, delta: 1250 },
   });
   assert.equal(document.getElementById('end-new-record').classList.contains('is-hidden'), false);
@@ -375,4 +424,78 @@ test('endScreen syncProgressBadges renders new record, unlocks, ghost beaten/beh
     endCtrl.syncCloudStatus(st);
   }
   endCtrl.hide();
+});
+
+import { createReplayHistoryModal } from '../src/ui/replayHistoryModal.js';
+
+test('replayHistoryModal omits Ghost row button by default and renders it when ghostChallengeEnabled is true', async () => {
+  const { makeEl } = createDomMock();
+  const sampleRow = {
+    id: 'abcdef0123456789',
+    sector_id: 1,
+    score: 24000,
+    outcome: 'VICTORY',
+    sim_version: 2,
+    duration_ms: 45000,
+    created_at: '2026-12-30T20:00:00Z',
+  };
+  const findButtons = (root, cls) => {
+    const out = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (
+        n.classList?.contains?.(cls) ||
+        String(n.className || '')
+          .split(/\s+/)
+          .includes(cls)
+      )
+        out.push(n);
+      for (const ch of n.children || []) walk(ch);
+    };
+    walk(root);
+    return out;
+  };
+  const mkNode = (tag) => {
+    const el = attachAttrs(makeEl(tag));
+    el.children = [];
+    el.appendChild = (ch) => (el.children.push(ch), ch);
+    el.replaceChildren = (...kids) => {
+      el.children = kids;
+    };
+    return el;
+  };
+  const prevCreate = document.createElement;
+  document.createElement = mkNode;
+  try {
+    let ghostClicks = 0;
+    const listEl = document.getElementById('my-replays-list');
+    listEl.children = [];
+    listEl.replaceChildren = (...kids) => {
+      listEl.children = kids;
+    };
+    // (a) Default (GHOST_CHALLENGE_ENABLED === false): 0 ghost buttons even with onGhostReplay handler
+    const defaultModal = createReplayHistoryModal({
+      doc: document,
+      listReplays: async () => ({ ok: true, replays: [sampleRow], total: 1 }),
+      onGhostReplay: () => ghostClicks++,
+    });
+    await defaultModal.refresh();
+    assert.equal(findButtons(listEl, 'my-rep-play-btn').length, 1);
+    assert.equal(findButtons(listEl, 'my-rep-ghost-btn').length, 0);
+
+    // (b) Opt-in ghostChallengeEnabled: true renders and wires Ghost button
+    const enabledModal = createReplayHistoryModal({
+      doc: document,
+      listReplays: async () => ({ ok: true, replays: [sampleRow], total: 1 }),
+      onGhostReplay: () => ghostClicks++,
+      ghostChallengeEnabled: true,
+    });
+    await enabledModal.refresh();
+    const ghostBtns = findButtons(listEl, 'my-rep-ghost-btn');
+    assert.equal(ghostBtns.length, 1);
+    ghostBtns[0].click();
+    assert.equal(ghostClicks, 1);
+  } finally {
+    document.createElement = prevCreate;
+  }
 });

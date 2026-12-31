@@ -1,6 +1,7 @@
 // @ts-check
 import { checkSimVersionCompat } from '../core/replayFormat.js';
 import { blurActiveControl } from '../core/keyBindings.js';
+import { GHOST_CHALLENGE_ENABLED } from '../core/featureFlags.js';
 import { resolveSectorShortLabel } from './sectorCatalog.js';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -170,6 +171,7 @@ function buildReplayRow(doc, row, handlers) {
  * @param {(() => boolean)|null} [opts.isCloudEnabled=null] Predicate checking if cloud replay sync is enabled.
  * @param {((row: any) => any)|null} [opts.onPlayReplay=null] Play action callback (may return a Promise).
  * @param {((row: any) => void)|null} [opts.onGhostReplay=null] Ghost challenge callback.
+ * @param {boolean} [opts.ghostChallengeEnabled=GHOST_CHALLENGE_ENABLED] Show Ghost Challenge row action button.
  * @param {((row: any) => void)|null} [opts.onDownloadReplay=null] Download `.ibr2` action callback.
  * @param {((row: any) => Promise<any>)|null} [opts.onAutoSyncLocal=null] Transparent upload hook for unsynced local runs.
  * @param {((row: any) => Promise<any>)|null} [opts.onDeleteReplay=null] Delete action callback.
@@ -187,6 +189,7 @@ export function createReplayHistoryModal({
   isCloudEnabled = null,
   onPlayReplay = null,
   onGhostReplay = null,
+  ghostChallengeEnabled = GHOST_CHALLENGE_ENABLED,
   onDownloadReplay = null,
   onAutoSyncLocal = null,
   onDeleteReplay = null,
@@ -339,7 +342,8 @@ export function createReplayHistoryModal({
             buildReplayRow(doc, row, {
               onDelete: handleDelete,
               onPlay: handlePlay,
-              onGhost: onGhostReplay ? (r) => (sound?.playUiClick(900), onGhostReplay(r)) : null,
+              onGhost:
+                ghostChallengeEnabled && onGhostReplay ? (r) => (sound?.playUiClick(900), onGhostReplay(r)) : null,
               onDownload: (r) => (sound?.playUiClick(720), onDownloadReplay?.(r)),
             })
           )
