@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildPalmGeometries } from '../src/graphics/s4FoliageAssets.js';
+import { S4_SILHOUETTE_LAYER, createS4SilhouetteOverlay } from '../src/graphics/s4SilhouetteDebug.js';
 import {
   FOLIAGE_QT_CELLS,
   FOLIAGE_QT_NODES,
@@ -341,6 +342,44 @@ test('selectFoliageCells culls behind-camera cells and enforces strict LOD0/LOD1
   assert.equal(lod0B.visible, false);
 
   for (const m of [lod0A, lod0B, lod1A]) {
+    m.geometry.dispose();
+    m.material.dispose();
+  }
+});
+
+test('createS4SilhouetteOverlay stays zero-alloc when disabled, binds layer 11 cleanly, and disposes', () => {
+  const stageRoot = new THREE.Group();
+  const islandGroup = new THREE.Group();
+  const terrain = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  terrain.name = 'S4_CDLOD_Terrain';
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  collar.name = 'S4_Shoreline_WaterCollar';
+  const ao = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  ao.name = 'S4_Contact_AO_Decals';
+  const boulder = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  boulder.name = 'S4_Coastal_Boulders';
+  islandGroup.add(terrain, collar, ao, boulder);
+  stageRoot.add(islandGroup);
+
+  const ov = createS4SilhouetteOverlay(stageRoot, islandGroup, false);
+  assert.equal(ov.isEnabled(), false);
+  assert.equal(stageRoot.children.length, 1, 'no overlay mesh added when OFF');
+  assert.equal(terrain.layers.isEnabled(S4_SILHOUETTE_LAYER), false, 'layer untouched when OFF');
+  ov.update(null, null, null);
+  assert.equal(stageRoot.children.length, 1, 'zero-alloc update when OFF');
+
+  assert.equal(ov.toggle(), true);
+  assert.equal(terrain.layers.isEnabled(S4_SILHOUETTE_LAYER), true);
+  assert.equal(boulder.layers.isEnabled(S4_SILHOUETTE_LAYER), true);
+  assert.equal(terrain.layers.isEnabled(0), true, 'layer 0 preserved');
+  assert.equal(collar.layers.isEnabled(S4_SILHOUETTE_LAYER), false, 'water collar excluded');
+  assert.equal(ao.layers.isEnabled(S4_SILHOUETTE_LAYER), false, 'contact AO excluded');
+
+  assert.equal(ov.toggle(), false);
+  assert.equal(ov.isEnabled(), false);
+  ov.dispose();
+  assert.equal(ov.setEnabled(true), false, 'cannot re-enable after dispose');
+  for (const m of [terrain, collar, ao, boulder]) {
     m.geometry.dispose();
     m.material.dispose();
   }

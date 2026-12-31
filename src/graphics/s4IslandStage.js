@@ -23,6 +23,7 @@ import {
 } from './s4TerrainQuadtree.js';
 import { buildBeachEdgeDetails, buildSandMicroDuneTex } from './s4BeachAssets.js';
 import { buildS4FoliageSystem } from './s4FoliageAssets.js';
+import { createS4SilhouetteOverlay } from './s4SilhouetteDebug.js';
 import { createWaterCollarMaterial } from './waterShaders.js';
 
 const HEIGHT_URL = 'assets/studio/textures/s4_island_height.webp';
@@ -1156,6 +1157,7 @@ export async function createS4IslandStage(ctx) {
   const sandDuneTex = buildSandMicroDuneTex();
   const urlParams = new URLSearchParams(window.location.search);
   let quadtreeDebug = urlParams.get('quadtreeDebug') === '1';
+  const silhouetteDebugInit = urlParams.get('silhouetteDebug') === '1';
 
   const islandUniforms = {
     uIslandHeight: { value: heightTex },
@@ -1256,20 +1258,28 @@ export async function createS4IslandStage(ctx) {
   islandGroup.userData.lodMode = 'CDLOD_QUADTREE';
   islandGroup.userData.totalChunks = quadtree.totalNodes;
 
-  // Compact live HUD pill + F8 hotkey toggle + dev/probe inspection hook
+  // Compact live HUD pill + F8/F9 hotkey toggles + dev/probe inspection hook
+  const silhouetteOverlay = createS4SilhouetteOverlay(stageRoot, islandGroup, silhouetteDebugInit);
   const qtHudEl = createQuadtreeHud();
   let lastHudText = '';
   let lastShaderTime = 0;
   let lastHideFarProps = true;
   const syncQuadtreeHud = () => {
-    qtHudEl.style.display = quadtreeDebug ? 'block' : 'none';
-    if (!quadtreeDebug) return;
-    const b = qtStats.byLod;
-    const f = comp.foliage.getQuadtreeStats();
-    const triDelta = f.savedPct >= 0 ? `-${f.savedPct}%` : `+${-f.savedPct}%`;
-    const text =
-      `QUADTREE CDLOD [F8] · Active: ${qtStats.activeCount} nodes (1 DC, ${qtStats.tris} tris) · Culled: ${qtStats.culledSubtrees} subtrees · L0:${b[0]} L1:${b[1]} L2:${b[2]} L3:${b[3]} L4:${b[4]} L5:${b[5]}\n` +
-      `FLORA QT · Cells: ${f.visibleCells}/${f.totalNonEmptyCells} vis · Palms L0:${f.activePalmL0} L1:${f.activePalmL1}/${f.totalPalms} · Bush:${f.activeBushes}/${f.totalBushes} · Grass:${f.activeGrass}/${f.totalGrass} · Canopy:${f.activeCanopy}/${f.totalCanopy} · Tris: ${(f.activeTris / 1000).toFixed(1)}k / ${(f.totalFoliageTris / 1000).toFixed(1)}k (${triDelta})`;
+    const silOn = silhouetteOverlay.isEnabled();
+    qtHudEl.style.display = quadtreeDebug || silOn ? 'block' : 'none';
+    if (!quadtreeDebug && !silOn) return;
+    const lines = [];
+    if (quadtreeDebug) {
+      const b = qtStats.byLod;
+      const f = comp.foliage.getQuadtreeStats();
+      const triDelta = f.savedPct >= 0 ? `-${f.savedPct}%` : `+${-f.savedPct}%`;
+      lines.push(
+        `QUADTREE CDLOD [F8] · Active: ${qtStats.activeCount} nodes (1 DC, ${qtStats.tris} tris) · Culled: ${qtStats.culledSubtrees} subtrees · L0:${b[0]} L1:${b[1]} L2:${b[2]} L3:${b[3]} L4:${b[4]} L5:${b[5]}`,
+        `FLORA QT · Cells: ${f.visibleCells}/${f.totalNonEmptyCells} vis · Palms L0:${f.activePalmL0} L1:${f.activePalmL1}/${f.totalPalms} · Bush:${f.activeBushes}/${f.totalBushes} · Grass:${f.activeGrass}/${f.totalGrass} · Canopy:${f.activeCanopy}/${f.totalCanopy} · Tris: ${(f.activeTris / 1000).toFixed(1)}k / ${(f.totalFoliageTris / 1000).toFixed(1)}k (${triDelta})`
+      );
+    }
+    if (silOn) lines.push('SILHOUETTE [F9] · ON (#ff9900 Blender contour: Terrain + Flora)');
+    const text = lines.join('\n');
     if (text !== lastHudText) {
       qtHudEl.textContent = text;
       lastHudText = text;
@@ -1340,9 +1350,24 @@ export async function createS4IslandStage(ctx) {
     setQuadtreeDebug(!quadtreeDebug);
     return quadtreeDebug;
   }
+  /** @param {boolean} enabled */
+  function setSilhouetteDebug(enabled) {
+    const next = silhouetteOverlay.setEnabled(enabled);
+    islandGroup.userData.silhouetteDebug = next;
+    syncQuadtreeHud();
+    if (next) silhouetteOverlay.update(renderer, scene, camera);
+    return next;
+  }
+  function toggleSilhouetteDebug() {
+    return setSilhouetteDebug(!silhouetteOverlay.isEnabled());
+  }
+  function getSilhouetteDebug() {
+    return silhouetteOverlay.isEnabled();
+  }
   function getQuadtreeStats() {
     return {
       quadtreeDebug,
+      silhouetteDebug: silhouetteOverlay.isEnabled(),
       activeCount: qtStats.activeCount,
       totalNodes: qtStats.totalNodes,
       culledSubtrees: qtStats.culledSubtrees,
@@ -1361,6 +1386,9 @@ export async function createS4IslandStage(ctx) {
     if (ev.code === 'F8' || ev.key === 'F8') {
       ev.preventDefault();
       toggleQuadtreeDebug();
+    } else if (ev.code === 'F9' || ev.key === 'F9') {
+      ev.preventDefault();
+      toggleSilhouetteDebug();
     }
   };
   window.addEventListener('keydown', onKeyDown);
@@ -1378,6 +1406,9 @@ export async function createS4IslandStage(ctx) {
     toggleQuadtreeDebug,
     setQuadtreeDebug,
     getQuadtreeStats,
+    setSilhouetteDebug,
+    toggleSilhouetteDebug,
+    getSilhouetteDebug,
     getFoliageQuadtreeStats: () => comp.foliage.getQuadtreeStats(),
     getBeachStats,
     getFoliageStats: () => foliageStats,
@@ -1437,12 +1468,14 @@ export async function createS4IslandStage(ctx) {
       shoreCollarMat.uniforms.uFoamTex.value = textures.oceanFoamMap;
     }
     shoreCollarMesh.visible = !hideFarProps;
+    silhouetteOverlay.update(renderer, scene, camera);
   }
 
   function dispose() {
     window.removeEventListener('keydown', onKeyDown);
     delete (/** @type {any} */ (window).__IRON_BASTION_S4__);
     qtHudEl.remove();
+    silhouetteOverlay.dispose();
     scene.remove(stageRoot);
     if (oceanMesh) {
       if (savedOceanGeo) /** @type {THREE.Mesh} */ (oceanMesh).geometry = savedOceanGeo;
@@ -1497,6 +1530,9 @@ export async function createS4IslandStage(ctx) {
     setQuadtreeDebug,
     toggleQuadtreeDebug,
     getQuadtreeStats,
+    setSilhouetteDebug,
+    toggleSilhouetteDebug,
+    getSilhouetteDebug,
     foliageStats,
     meta: S4_ISLAND_META,
   };

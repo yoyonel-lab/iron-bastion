@@ -85,7 +85,8 @@ export function createS4TimelineDock({
     lastSpeed = null,
     lastQt = null;
   let lastChapterId = '',
-    lastMeters = -1;
+    lastMeters = -1,
+    lastSil = null;
 
   const isHidden = () =>
     Boolean(
@@ -114,6 +115,14 @@ export function createS4TimelineDock({
     'Debug Quadtree CDLOD (F8)',
     'qt',
     () => (stage?.toggleQuadtreeDebug?.(), render()),
+    '2px 7px',
+    10
+  );
+  const silBtn = mkAct(
+    'F9 Sil',
+    'Debug Silhouette Blender #ff9900 (F9)',
+    'sil',
+    () => (stage?.toggleSilhouetteDebug?.(), render()),
     '2px 7px',
     10
   );
@@ -147,7 +156,14 @@ export function createS4TimelineDock({
     return ((b.title = `${ch.label} (${ch.s} m, touche ${ch.key})`), (b.dataset.s4Chapter = ch.id), b);
   });
   const row2 = el(doc, 'div', ROW_CSS);
-  row2.append(...speedBtns, el(doc, 'span', DIVIDER_CSS), ...chapterBtns, el(doc, 'span', DIVIDER_CSS), qtBtn);
+  row2.append(
+    ...speedBtns,
+    el(doc, 'span', DIVIDER_CSS),
+    ...chapterBtns,
+    el(doc, 'span', DIVIDER_CSS),
+    qtBtn,
+    silBtn
+  );
   dock.append(row1, row2);
   doc.body?.appendChild?.(dock);
 
@@ -169,7 +185,7 @@ export function createS4TimelineDock({
     return ((state.debugSpeedMul = Number.isFinite(n) && n > 0 ? n : 1), render(), state.debugSpeedMul);
   };
 
-  function syncButtons(curS, paused, speed, qtOn) {
+  function syncButtons(curS, paused, speed, qtOn, silOn) {
     if (lastPaused !== paused) ((lastPaused = paused), (playBtn.textContent = paused ? '▶' : '⏸'));
     if (lastLoop !== loopEnabled) ((lastLoop = loopEnabled), setBtnActive(loopBtn, loopEnabled));
     if (lastSpeed !== speed)
@@ -180,6 +196,7 @@ export function createS4TimelineDock({
       chapterBtns.forEach((b, i) => setBtnActive(b, S4_TIMELINE_CHAPTERS[i].id === ch.id));
     }
     if (lastQt !== qtOn) ((lastQt = qtOn), setBtnActive(qtBtn, qtOn, '#ffb84d'));
+    if (lastSil !== silOn) ((lastSil = silOn), setBtnActive(silBtn, silOn, '#ff9900'));
   }
 
   function render() {
@@ -203,7 +220,8 @@ export function createS4TimelineDock({
       curS,
       Boolean(state.debugClockPaused),
       state.debugSpeedMul ?? 1,
-      Boolean(stage?.getQuadtreeStats?.()?.quadtreeDebug)
+      Boolean(stage?.getQuadtreeStats?.()?.quadtreeDebug),
+      Boolean(stage?.getSilhouetteDebug?.())
     );
   }
 
