@@ -1257,9 +1257,12 @@ test('Q3/Q4 contracts: S4 ocean lock, S1 water parity, near plane, and shoreline
   assert.doesNotMatch(stageSrc, /waterReflections\?\.setSuspended/);
   assert.match(envWaterSrc, /float wA=uWaterNormalAmp;/);
   assert.doesNotMatch(levelSrc, /baseColor:\s*0x0c4a66/);
-  const { buildS4TropicalBiomeSpec } = await import('../src/core/s4IslandDemoLevel.js');
+  const { buildS4IslandDemoLevel, buildS4TropicalBiomeSpec } = await import('../src/core/s4IslandDemoLevel.js');
   const { BUILTIN_BIOMES } = await import('../src/core/biomesBuiltin.js');
   assert.deepEqual(buildS4TropicalBiomeSpec().water, BUILTIN_BIOMES[0].water);
+  const demoLevel = buildS4IslandDemoLevel();
+  assert.equal(demoLevel.schemaVersion, 2);
+  assert.ok(demoLevel.corridorSpline.points.length >= 4);
   assert.match(stageSrc, /_rockSurf/);
   assert.match(stageSrc, /_shoreAaBand/);
   assert.match(stageSrc, /_hAmtShore/);
