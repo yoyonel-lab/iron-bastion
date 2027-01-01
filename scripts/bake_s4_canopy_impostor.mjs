@@ -37,8 +37,8 @@ const TARGETS = {
     normalOut: path.join(TEX_DIR, 's4_palm_impostor_normal.webp'),
     centerY: 0.61,
     orthoRadius: 0.78,
-    dilateRadius: 7,
-    erodeRadius: 5,
+    dilateRadius: 3,
+    erodeRadius: 2,
     trunkDilateRadius: 1,
     speckMinRatio: 0.005,
     useTotalArea: true,
@@ -945,21 +945,8 @@ async function bakeTargetAtlas(session, tmpDir, cfg) {
   fs.writeFileSync(nrmPng, encodeRgbaPng(ATLAS_W, ATLAS_H, atlasNormal));
 
   const albBytes = encodeWebpWithFallback(albPng, cfg.albedoOut, ['-q', '94', '-alpha_q', '100', '-exact']);
-  let nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-lossless', '-exact']);
-  let nrmMode = 'lossless';
-  if (nrmBytes >= 80 * 1024) {
-    nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-q', '94', '-alpha_q', '100', '-exact']);
-    nrmMode = 'q94';
-  }
-  if (nrmBytes >= 80 * 1024) {
-    nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-q', '90', '-alpha_q', '100', '-exact']);
-    nrmMode = 'q90';
-  }
-  if (nrmBytes >= 80 * 1024) {
-    console.warn(
-      `[bake:${cfg.name}] normal exceeds 80 KB target (${(nrmBytes / 1024).toFixed(1)} KB, ${nrmMode})`
-    );
-  }
+  const nrmBytes = encodeWebpWithFallback(nrmPng, cfg.normalOut, ['-lossless', '-z', '6', '-exact']);
+  const nrmMode = 'lossless-vp8l';
 
   console.log(
     `[bake:${cfg.name}] atlas ${ATLAS_W}x${ATLAS_H} | cov=${minCov.toFixed(1)}%..${maxCov.toFixed(1)}% | specksRemoved=${totalRemoved} | maxEdgeClip=${maxClip}px`
