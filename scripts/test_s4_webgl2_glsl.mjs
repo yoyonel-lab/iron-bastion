@@ -153,16 +153,27 @@ export async function runS4GlslCheck() {
   const server = await startServeSh(port);
   const shaderConsoleErrors = [];
   let session = null;
+  let cleanupPromise = null;
 
-  const cleanup = async () => {
-    try {
-      await session?.close?.();
-    } catch {}
-    try {
-      server?.kill?.('SIGTERM');
-      await waitProcessExit(server);
-    } catch {}
+  const cleanup = () =>
+    (cleanupPromise ??= (async () => {
+      try {
+        await session?.close?.();
+      } catch {}
+      try {
+        server?.kill?.('SIGTERM');
+        await waitProcessExit(server);
+      } catch {}
+    })());
+
+  const onSigInt = () => {
+    void cleanup().finally(() => process.exit(130));
   };
+  const onSigTerm = () => {
+    void cleanup().finally(() => process.exit(143));
+  };
+  process.once('SIGINT', onSigInt);
+  process.once('SIGTERM', onSigTerm);
 
   try {
     const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1`;
@@ -200,6 +211,8 @@ export async function runS4GlslCheck() {
     );
     return { ok: true, audit, failures: [] };
   } finally {
+    process.off('SIGINT', onSigInt);
+    process.off('SIGTERM', onSigTerm);
     await cleanup();
   }
 }

@@ -34,6 +34,7 @@ import {
   buildS4FogFragmentGlsl,
 } from '../src/graphics/s4FoliageImpostor.js';
 import {
+  assertProtocolValidity,
   buildInterleavedSchedule,
   summarizeInterleavedAB,
   summarizeMultiRun,
@@ -1315,7 +1316,7 @@ test('Q3/Q4 contracts: S4 ocean lock, S1 water parity, near plane, and shoreline
     /const S4_OCEAN_OUTER_RINGS = \[620, 860, 1180, 1580, 2050, 2600, 3250, 4050, 5000, 6200\];/
   );
   assert.match(stageSrc, /extOceanGeo\.userData\.lockedByStage = 's4-island';/);
-  assert.doesNotMatch(stageSrc, /waterReflections\?\.setSuspended/);
+  assert.doesNotMatch(stageSrc, /\.setSuspended\s*\(/);
   assert.match(envWaterSrc, /float wA=uWaterNormalAmp;/);
   assert.doesNotMatch(levelSrc, /baseColor:\s*0x0c4a66/);
   const { buildS4IslandDemoLevel, buildS4TropicalBiomeSpec } = await import('../src/core/s4IslandDemoLevel.js');
@@ -1953,27 +1954,97 @@ test('perf_s4_walkthrough schedule and strict DVFS protocol drift gates behave d
   assert.equal(ab.deltaScenePct, -20.0);
   assert.equal(ab.gradeDriftPct, 1.0);
   assert.equal(ab.protocolValid, true);
+
+  // Unrounded drift 3.04% rounds to 3.0% for display but MUST fail the strict > 3.0% gate.
+  const borderline = summarizeMultiRun(
+    [
+      { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 },
+      { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 },
+      { gpuSceneP50: 10.1, gpuGradeP50: 2.0608, gpuTotalP50: 14.1 },
+    ],
+    3.0
+  );
+  assert.equal(borderline.gradeDriftPct, 3.0);
+  assert.equal(borderline.dvfsDriftWarning, true);
+  assert.equal(borderline.protocolValid, false);
+  assert.match(String(borderline.protocolReason), /3\.04%/);
+
+  // Missing grade samples keep protocolValid=false truthfully in JSON; allowDrift only skips throwing.
+  const missingMulti = summarizeMultiRun(
+    [
+      { gpuSceneP50: 10.0, gpuGradeP50: null, gpuTotalP50: 14.0 },
+      { gpuSceneP50: 10.1, gpuGradeP50: null, gpuTotalP50: 14.1 },
+    ],
+    3.0
+  );
+  assert.equal(missingMulti.protocolValid, false);
+  assert.match(String(missingMulti.protocolReason), /missing gpuGradeP50 samples \(0\/2 finite\)/);
+  assert.throws(
+    () => assertProtocolValidity({ runs: 2, maxGradeDriftPct: 3.0, allowDrift: false }, missingMulti, null),
+    /PROTOCOL INVALID.*missing gpuGradeP50/
+  );
+  assert.doesNotThrow(() =>
+    assertProtocolValidity({ runs: 2, maxGradeDriftPct: 3.0, allowDrift: true }, missingMulti, null)
+  );
+  assert.equal(missingMulti.protocolValid, false);
+
+  // Partial missing grade samples on N=3 must also invalidate multi-run protocols.
+  const partialMissing = summarizeMultiRun(
+    [
+      { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 },
+      { gpuSceneP50: 10.1, gpuGradeP50: 2.02, gpuTotalP50: 14.1 },
+      { gpuSceneP50: 10.2, gpuGradeP50: null, gpuTotalP50: 14.2 },
+    ],
+    3.0
+  );
+  assert.equal(partialMissing.protocolValid, false);
+  assert.match(String(partialMissing.protocolReason), /missing gpuGradeP50 samples \(2\/3 finite\)/);
+  assert.throws(
+    () => assertProtocolValidity({ runs: 3, maxGradeDriftPct: 3.0, allowDrift: false }, partialMissing, null),
+    /PROTOCOL INVALID.*missing gpuGradeP50/
+  );
+  assert.doesNotThrow(() =>
+    assertProtocolValidity({ runs: 3, maxGradeDriftPct: 3.0, allowDrift: true }, partialMissing, null)
+  );
+  assert.equal(partialMissing.protocolValid, false);
+
+  const missingSingle = summarizeMultiRun([{ gpuSceneP50: 10.0, gpuGradeP50: null, gpuTotalP50: 14.0 }], 3.0);
+  assert.equal(missingSingle.protocolValid, true);
 });
 
 test('CI Lock: S4 foliage shaders forbid binary vertex LOD popping and keep cluster swap >= 2500m', async () => {
   const { readFileSync } = await import('node:fs');
   const { fileURLToPath } = await import('node:url');
-  for (const rel of ['../src/graphics/s4FoliageImpostor.js', '../src/graphics/s4FoliageMaterials.js']) {
+  const bannedTokens = [
+    's4InstHash',
+    '_instHash',
+    '_fadeInCull',
+    '_fadeOutCull',
+    'mix(uFadeInRange',
+    'mix(uFadeOutRange',
+  ];
+  for (const rel of [
+    '../src/graphics/s4FoliageImpostor.js',
+    '../src/graphics/s4FoliageMaterials.js',
+    '../src/graphics/s4FoliageAssets.js',
+  ]) {
     const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-    for (const banned of [
-      's4InstHash',
-      '_instHash',
-      '_fadeInCull',
-      '_fadeOutCull',
-      'mix(uFadeInRange',
-      'mix(uFadeOutRange',
-    ]) {
+    for (const banned of bannedTokens) {
       assert.ok(!src.includes(banned), `${rel} MUST NOT re-introduce binary vertex popping token: ${banned}`);
     }
-    assert.ok(
-      src.includes('S4_SCREEN_IGN_GLSL') && src.includes('buildS4FadeFragmentGlsl'),
-      `${rel} must retain continuous S4_SCREEN_IGN_GLSL / buildS4FadeFragmentGlsl cross-fade`
-    );
+    if (!rel.endsWith('s4FoliageAssets.js')) {
+      assert.ok(
+        src.includes('S4_SCREEN_IGN_GLSL') && src.includes('buildS4FadeFragmentGlsl'),
+        `${rel} must retain continuous S4_SCREEN_IGN_GLSL / buildS4FadeFragmentGlsl cross-fade`
+      );
+    }
+    if (rel.endsWith('s4FoliageMaterials.js')) {
+      const fadeCalls = (src.match(/buildS4FadeFragmentGlsl\(/g) || []).length;
+      assert.ok(
+        fadeCalls >= 3,
+        `${rel} must invoke buildS4FadeFragmentGlsl in all 3 material builders (got ${fadeCalls})`
+      );
+    }
   }
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut[0] >= 2500, 'canopy cluster swap must stay >= 2500m');
   assert.ok(S4_CANOPY_CLUSTER_SPEC.fadeInRange[0] >= 2500, 'cluster fadeInRange must stay >= 2500m');

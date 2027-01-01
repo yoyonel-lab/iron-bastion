@@ -165,14 +165,25 @@ export function summarizeMultiRun(runSummaries, maxGradeDriftPct = 3.0) {
         : null
     )
     .filter((v) => Number.isFinite(v));
-  const gradeMin = stats.gpuGradeP50?.min;
-  const gradeMax = stats.gpuGradeP50?.max;
-  const gradeMed = stats.gpuGradeP50?.median;
-  const gradeDriftPct =
-    Number.isFinite(gradeMin) && Number.isFinite(gradeMax) && Number.isFinite(gradeMed) && gradeMed > 0
-      ? Number((((gradeMax - gradeMin) / gradeMed) * 100).toFixed(1))
-      : null;
-  const driftExceeded = Number.isFinite(gradeDriftPct) && gradeDriftPct > maxGradeDriftPct;
+  const gradeVals = runSummaries.map((s) => s.gpuGradeP50).filter((v) => Number.isFinite(v));
+  let rawGradeDriftPct = null;
+  if (gradeVals.length >= 2) {
+    const sortedGrade = [...gradeVals].sort((a, b) => a - b);
+    const rawMin = sortedGrade[0];
+    const rawMax = sortedGrade[sortedGrade.length - 1];
+    const rawMed = sortedGrade[Math.min(sortedGrade.length - 1, Math.floor(sortedGrade.length * 0.5))];
+    if (rawMed > 0) rawGradeDriftPct = ((rawMax - rawMin) / rawMed) * 100;
+  }
+  const gradeDriftPct = Number.isFinite(rawGradeDriftPct) ? Number(rawGradeDriftPct.toFixed(1)) : null;
+  const driftExceeded = Number.isFinite(rawGradeDriftPct) && rawGradeDriftPct > maxGradeDriftPct;
+  const missingGradeSamples =
+    runSummaries.length > 1 && (gradeVals.length < runSummaries.length || rawGradeDriftPct === null);
+  let protocolReason = null;
+  if (driftExceeded) {
+    protocolReason = `DVFS grade drift ${rawGradeDriftPct.toFixed(2)}% > ${maxGradeDriftPct}%`;
+  } else if (missingGradeSamples) {
+    protocolReason = `missing gpuGradeP50 samples (${gradeVals.length}/${runSummaries.length} finite) on multi-run protocol`;
+  }
   return {
     runs: runSummaries.length,
     metrics: stats,
@@ -184,7 +195,8 @@ export function summarizeMultiRun(runSummaries, maxGradeDriftPct = 3.0) {
     gradeDriftPct,
     maxGradeDriftPct,
     dvfsDriftWarning: driftExceeded,
-    protocolValid: !driftExceeded,
+    protocolValid: !driftExceeded && !missingGradeSamples,
+    protocolReason,
   };
 }
 
@@ -212,6 +224,7 @@ export function summarizeInterleavedAB(
     Number.isFinite(totalA) && Number.isFinite(totalB) ? Number((totalB - totalA).toFixed(2)) : null;
   const gradeDriftPct = combined?.gradeDriftPct ?? null;
   const protocolValid = combined ? combined.protocolValid : true;
+  const protocolReason = combined?.protocolReason ?? null;
   return {
     schedule,
     urlA: urls.urlA ?? null,
@@ -224,6 +237,7 @@ export function summarizeInterleavedAB(
     gradeDriftPct,
     maxGradeDriftPct,
     protocolValid,
+    protocolReason,
   };
 }
 
@@ -994,7 +1008,8 @@ async function prepareWalkthroughPage(session, evalAsync, { speed, quadtree, pre
           g.settings.fpsFloor = 0;
           g.settings.resScale = 100;
           g.settings.resCeiling = 100;
-          g.postfx?.setResScale?.(100);
+          if (typeof g.postfx?.resizeRenderer === 'function') g.postfx.resizeRenderer();
+          else g.postfx?.setDynamicScale?.(100);
         }
       }
       if (g.sound) {
@@ -1073,17 +1088,20 @@ async function executeStandardRuns(runPass, runs, warmupRuns = 0) {
   return { runResults, allResults: runResults, interleavedAB: null };
 }
 
-function assertProtocolValidity(cfg, multiRun, interleavedAB) {
+export function assertProtocolValidity(cfg, multiRun, interleavedAB) {
   if (cfg.allowDrift) return;
   if (interleavedAB && !interleavedAB.protocolValid) {
+    const reason =
+      interleavedAB.protocolReason ||
+      `DVFS grade drift ${interleavedAB.gradeDriftPct}% > ${cfg.maxGradeDriftPct}%`;
     throw new Error(
-      `[S4_WALKTHROUGH] PROTOCOL INVALID: ABBA DVFS grade drift ${interleavedAB.gradeDriftPct}% > ${cfg.maxGradeDriftPct}% (rerun or pass --allow-drift for diagnostics)`
+      `[S4_WALKTHROUGH] PROTOCOL INVALID: ABBA ${reason} (rerun or pass --allow-drift for diagnostics)`
     );
   }
   if (cfg.runs > 1 && multiRun && !multiRun.protocolValid) {
-    throw new Error(
-      `[S4_WALKTHROUGH] PROTOCOL INVALID: DVFS grade drift ${multiRun.gradeDriftPct}% > ${cfg.maxGradeDriftPct}% (rerun or pass --allow-drift for diagnostics)`
-    );
+    const reason =
+      multiRun.protocolReason || `DVFS grade drift ${multiRun.gradeDriftPct}% > ${cfg.maxGradeDriftPct}%`;
+    throw new Error(`[S4_WALKTHROUGH] PROTOCOL INVALID: ${reason} (rerun or pass --allow-drift for diagnostics)`);
   }
 }
 

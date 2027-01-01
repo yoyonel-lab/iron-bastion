@@ -1,9 +1,9 @@
 # Référence : Commandes `Taskfile.yml`
 
-Source unique des **261 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
+Source unique des **265 tâches** déclarées dans la façade [Taskfile.yml](../../Taskfile.yml) et ses **9 modules** `taskfiles/*.yml` (`includes:` avec `dir: .` et `flatten: true`).
 
-- `task` ou `task --list` : affiche uniquement la vitrine des **57 tâches phares** (`desc:` court ≤ 110 car.).
-- `task --list-all` : liste les **261 tâches appelables** (phares + avancées / CI).
+- `task` ou `task --list` : affiche uniquement la vitrine des **61 tâches phares** (`desc:` court ≤ 110 car.).
+- `task --list-all` : liste les **265 tâches appelables** (phares + avancées / CI).
 - `task --summary <nom>` : affiche l'aide détaillée (Usage, Variables/Défauts, Exemples).
 - `task audit:taskfile` : vérifie en CI la parité `Taskfile.yml` ↔ `taskfiles/*.yml` ↔ cette page (`0` manquante, `0` fantôme, `0` bloc shell multiligne, `0` appel shell récursif).
 
@@ -11,14 +11,14 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 
 ```mermaid
 flowchart TB
-  Root["Taskfile.yml (50 L)<br/>vars globaux + default + includes (flatten: true)"]
+  Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (261 tâches)"]
-    Dev["dev.yml<br/>28 tâches · 6 phares"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (265 tâches)"]
+    Dev["dev.yml<br/>29 tâches · 7 phares"]
     Qa["qa.yml<br/>60 tâches · 25 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
-    Perf["perf.yml<br/>25 tâches · 3 phares"]
+    Perf["perf.yml<br/>27 tâches · 5 phares"]
     Probes["probes.yml<br/>20 tâches · 0 phare"]
     Blender["blender.yml<br/>36 tâches · 4 phares"]
     Ops["ops.yml<br/>35 tâches · 10 phares"]
@@ -35,7 +35,7 @@ flowchart TB
 
 | Besoin quotidien     | Commande                  | Rôle rapide                                                     |
 | :------------------- | :------------------------ | :-------------------------------------------------------------- |
-| Lister les phares    | `task`                    | Affiche les `57` tâches phares (`task --list`)                  |
+| Lister les phares    | `task`                    | Affiche les `61` tâches phares (`task --list`)                  |
 | Jouer en local       | `task play`               | Jeu ISO prod (Docker PHP 8.3 + SQLite, fallback statique)       |
 | Ouvrir une vue debug | `task play:debug MODE=ao` | Façade unifiée des `13` vues debug WebGL2 (`shadows`, `gi`...)  |
 | Piloter le rail v2   | `task play:v2`            | Secteur vitrine `schemaVersion: 2` (Rail 3D Bishop & fourche)   |
@@ -52,7 +52,7 @@ flowchart TB
 
 ## 1. Exécution locale, Debug & Capture (`taskfiles/dev.yml`)
 
-`28` tâches (`6` phares, `22` avancées / CI) + `default` (`Taskfile.yml` racine).
+`29` tâches (`7` phares, `22` avancées / CI) + `default` (`Taskfile.yml` racine).
 
 | Commande                      | Visibilité   | Description                                                                                                                   |
 | :---------------------------- | :----------- | :---------------------------------------------------------------------------------------------------------------------------- |
@@ -230,15 +230,15 @@ flowchart TB
 
 ## 5. Benchmarks & Matrices GPU (`taskfiles/perf.yml`)
 
-`25` tâches (`3` phares, `22` avancées / CI).
+`27` tâches (`5` phares, `22` avancées / CI).
 
-| Commande                       | Visibilité   | Description                                                                                                          |
-| :----------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------- |
-| `task perf:boot`               | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
-| `task perf:matrix`             | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
-| `task perf:matrix:desktop`     | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
-| `task perf:s4:walkthrough`     | Avancée / CI | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
-| `task perf:s4:walkthrough:adb` | Avancée / CI | Profiler le survol complet Sector 04 sur Android ADB (`Brave 120 Hz`, Mali-G610, burst `gl.finish()` flore isolée)   |
+| Commande                       | Visibilité | Description                                                                                                          |
+| :----------------------------- | :--------- | :------------------------------------------------------------------------------------------------------------------- |
+| `task perf:boot`               | Phare      | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
+| `task perf:matrix`             | Phare      | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
+| `task perf:matrix:desktop`     | Phare      | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
+| `task perf:s4:walkthrough`     | Phare      | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
+| `task perf:s4:walkthrough:adb` | Phare      | Profiler le survol complet Sector 04 sur Android ADB (`Brave 120 Hz`, Mali-G610, burst `gl.finish()` flore isolée)   |
 | `task perf:water-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
 | `task perf:ship-reflections`   | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
 | `task perf:gi`                 | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |
