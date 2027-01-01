@@ -1074,17 +1074,34 @@ test('committed S4 impostor normal WebPs are lossless VP8L and albedo atlases ha
     return true;
   };
   const decodeWebpRgba = (filePath) => {
-    try {
-      return execFileSync('ffmpeg', ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], {
-        maxBuffer: 8 * 1024 * 1024,
-      });
-    } catch {
-      return null;
-    }
+    const errs = [];
+    const tryCmd = (cmd, args, parse) => {
+      try {
+        const out = execFileSync(cmd, args, { maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+        return parse ? parse(out) : out;
+      } catch (err) {
+        errs.push(`${cmd}: ${err.code || String(err.message || err).split('\n')[0]}`);
+        return null;
+      }
+    };
+    const buf =
+      tryCmd('dwebp', ['-quiet', '-pam', filePath, '-o', '-'], (out) => {
+        const idx = out.indexOf(Buffer.from('ENDHDR\n'));
+        return idx >= 0 ? out.subarray(idx + 7) : null;
+      }) ||
+      tryCmd('ffmpeg', ['-v', 'error', '-i', filePath, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-']) ||
+      tryCmd('magick', [filePath, 'rgba:-']) ||
+      tryCmd('convert', [filePath, 'rgba:-']) ||
+      tryCmd('python3', [
+        '-c',
+        'import sys; from PIL import Image; sys.stdout.buffer.write(Image.open(sys.argv[1]).convert("RGBA").tobytes())',
+        filePath,
+      ]);
+    assert.ok(buf, `${filePath} must decode to RGBA (tried: ${errs.join('; ')})`);
+    return buf;
   };
   for (const t of targets) {
     const rgba = decodeWebpRgba(path.join(texDir, t.alb));
-    assert.ok(rgba, `${t.alb} must decode via ffmpeg (never skip silently)`);
     const w = 1024;
     const h = 256;
     assert.equal(rgba.length, w * h * 4, `${t.alb} must decode to ${w}x${h} RGBA`);

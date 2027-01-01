@@ -95,6 +95,12 @@ jobs:
           gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
 
+      - name: Ensure WebP CLI decoder (dwebp) for asset pixel-clipping tests
+        run: |
+          if ! command -v dwebp >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends webp
+          fi
+
       - name: Run unit tests & enforce >= 80% per-file coverage
         run: task test:unit
 
