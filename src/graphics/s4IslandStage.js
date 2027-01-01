@@ -11,20 +11,18 @@ import { S4_ISLAND_META, S4_TROPICAL_BIOME_ID, buildS4TropicalBiomeSpec } from '
 import { getActiveBiomeOverride, registerBiomeSpec, setActiveBiomeOverride } from '../core/biomeRegistry.js';
 import {
   CDLOD_LOD_COLORS,
-  CDLOD_MAX_DEPTH,
   CDLOD_MAX_INSTANCES,
   CDLOD_PATCH_GRID,
   CDLOD_PATCH_TRIS,
-  S4_TERRAIN_HALF_X,
-  S4_TERRAIN_HALF_Z,
+  DEFAULT_S4_TERRAIN_BOUNDS,
   S4_TERRAIN_H_MIN,
   S4_TERRAIN_H_SPAN,
-  S4_TERRAIN_SIZE_X,
-  S4_TERRAIN_SIZE_Z,
   buildQuadtreeFromHeightGrid,
   createHeightSampler,
   createQuadtreeStats,
   decodeHeightGridFromRgba,
+  resolveCdlodMaxDepth,
+  resolveS4ViewRanges,
   selectQuadtreeNodes,
 } from './s4TerrainQuadtree.js';
 import { buildBeachEdgeDetails, buildSandMicroDuneTex } from './s4BeachAssets.js';
@@ -46,13 +44,9 @@ const PALM_IMPOSTOR_NORMAL_URL = 'assets/studio/textures/s4_palm_impostor_normal
 const BUSH_IMPOSTOR_ALBEDO_URL = 'assets/studio/textures/s4_bush_impostor_albedo.webp';
 const BUSH_IMPOSTOR_NORMAL_URL = 'assets/studio/textures/s4_bush_impostor_normal.webp';
 
-const S4_FOG_NEAR = 680;
-const S4_FOG_FAR = 5600;
-const S4_CAMERA_NEAR = 0.45;
-const S4_CAMERA_FAR = 6400;
-const S4_SKY_SCALE = 9.5; // 520 * 9.5 = 4,940 m (inside camera.far)
+const S4_CAMERA_NEAR = 1.8;
 const S4_OCEAN_INNER_SEGS = 104;
-const S4_OCEAN_OUTER_RINGS = [620, 860, 1220, 1750, 2500, 3550, 4800, 6200];
+const S4_OCEAN_OUTER_RINGS = [620, 860, 1180, 1580, 2050, 2600, 3250, 4050, 5000, 6200];
 const S4_FLORA_FADE_FAR = 3850;
 
 const ISLAND_VERT_COMMON = /* glsl */ `
@@ -132,6 +126,8 @@ uniform sampler2D uDetailNoise;
 uniform sampler2D uSandDuneTex;
 uniform float uTime;
 uniform float uQuadtreeDebug;
+uniform float uFogNear;
+uniform float uFogFar;
 uniform vec3 uS4FogColor;
 uniform vec3 uSunDir;
 varying vec2 vIslandUv;
@@ -263,6 +259,12 @@ vec3 beachCol = mix(drySand, wetSand, _s4WetZone * 0.92);
 float _mBeachBlend = clamp(mBeach * (1.0 - smoothstep(8.2, 11.2, elev + (_bermNoise - 0.5) * 3.8) * _s4ForestMask), 0.0, 1.0);
 surfCol = mix(surfCol, beachCol, _mBeachBlend);
 
+// Universal volcanic shoreline wet-surf luminance bridge (softens 15:1 basalt-to-ocean step outside sandy bay)
+float _shoreW = elev + (nMid - 0.5) * 1.15 + (nFine - 0.5) * 0.45;
+float _rockSurf = (1.0 - smoothstep(-0.2, 2.2, _shoreW)) * smoothstep(-1.4, 0.2, elev) * (1.0 - _mBeachBlend);
+vec3 _surfTint = mix(vec3(0.09, 0.14, 0.16), vec3(0.24, 0.30, 0.32), smoothstep(0.35, 0.80, nFine * 0.6 + nMid * 0.4));
+surfCol = mix(surfCol, _surfTint, clamp(_rockSurf * 0.72, 0.0, 0.72));
+
 diffuseColor.rgb = surfCol * mAo;`;
 
 const ISLAND_FRAG_NORM = /* glsl */ `
@@ -319,13 +321,16 @@ const ISLAND_FRAG_LIGHTS_END = /* glsl */ `
 const ISLAND_FRAG_FOG = /* glsl */ `
 #include <fog_fragment>
 // Far Cry 6 luminous height-stratified aerial perspective + subtle warm golden Mie forward-scattering wash
-float _hDist = smoothstep(1350.0, 5600.0, vIslandDist);
+float _hDist = smoothstep(uFogFar * 0.2410714, uFogFar, vIslandDist);
 float _hAlt = exp(-max(vIslandLocalPos.y, 0.0) / 265.0);
 float _hAmt = clamp(_hDist * (0.18 + 0.82 * _hAlt), 0.0, 0.66);
 vec3 _hDir = normalize(vIslandWorldPos - cameraPosition);
 float _hMie = pow(max(dot(_hDir, normalize(uSunDir)), 0.0), 4.0) * 0.35;
 vec3 _hFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _hMie);
-gl_FragColor.rgb = mix(gl_FragColor.rgb, _hFogCol, _hAmt);
+float _linOceanFog = clamp((vIslandDist - uFogNear) / max(uFogFar - uFogNear, 1.0), 0.0, 1.0);
+float _shoreAaBand = 1.0 - smoothstep(-0.5, mix(1.6, 5.2, smoothstep(500.0, 3200.0, vIslandDist)), vIslandLocalPos.y);
+float _hAmtShore = mix(_hAmt, max(_hAmt, mix(0.28, 0.96, _linOceanFog)), _shoreAaBand * smoothstep(320.0, 1100.0, vIslandDist));
+gl_FragColor.rgb = mix(gl_FragColor.rgb, _hFogCol, _hAmtShore);
 
 // Live CDLOD Quadtree Debug View (toggled via F8 or ?quadtreeDebug=1)
 if (uQuadtreeDebug > 0.5) {
@@ -890,6 +895,8 @@ function buildBeachCollarGeometry(sampleHeight) {
  * }} foliageTexs
  * @param {{ value: THREE.Vector3 }} camLocalPosUniform
  * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} bounds
+ * @param {{ value: number }} fogFarUniform
+ * @param {number} clusterStreamMax
  */
 function buildCoastalComposition(
   parent,
@@ -898,7 +905,9 @@ function buildCoastalComposition(
   sunDirUniform,
   foliageTexs,
   camLocalPosUniform,
-  bounds
+  bounds,
+  fogFarUniform,
+  clusterStreamMax
 ) {
   const rng = mulberry32(20260417);
   const beachDetails = buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform);
@@ -908,6 +917,8 @@ function buildCoastalComposition(
     ...foliageTexs,
     camLocalPosUniform,
     fogColorUniform,
+    fogFarUniform,
+    clusterStreamMax,
     sunDirUniform,
     contactAoCollector,
     rockAnchors: beachDetails.rockAnchors,
@@ -1054,6 +1065,7 @@ function disposeAll(items) {
  *   skyUniforms?: Record<string, { value: any }> | null,
  *   textures?: Record<string, any> | null,
  *   sceneryList?: Array<Record<string, any>> | null,
+ *   waterReflections?: { isSuspended?: () => boolean, setSuspended?: (next: boolean) => void } | null,
  *   markStaticSubtreeDirty?: (obj: THREE.Object3D) => void,
  *   refreshActiveBiome?: (opts?: { reBakePmrem?: boolean, spec?: any }) => any,
  * }} ctx
@@ -1070,6 +1082,7 @@ export async function createS4IslandStage(ctx) {
     skyUniforms,
     textures,
     sceneryList,
+    waterReflections,
     markStaticSubtreeDirty,
     refreshActiveBiome,
   } = ctx;
@@ -1094,15 +1107,23 @@ export async function createS4IslandStage(ctx) {
     biomeOverride: getActiveBiomeOverride(),
   };
 
-  // Extend literal S1 `oceanMesh` geometry smoothly from ±460 m to ±6200 m (restored on dispose!).
+  const terrainBounds = { ...DEFAULT_S4_TERRAIN_BOUNDS };
+  const cdlodMaxDepth = resolveCdlodMaxDepth(terrainBounds.sizeX, terrainBounds.sizeZ);
+  const viewRanges = resolveS4ViewRanges(terrainBounds);
+
+  // Extend literal S1 `oceanMesh` geometry smoothly from ±460 m to scale-invariant outer rings (restored on dispose!).
   const savedOceanGeo = /** @type {THREE.Mesh | null} */ (oceanMesh)?.geometry ?? null;
   let extOceanGeo = null;
   if (oceanMesh && savedOceanGeo) {
-    extOceanGeo = buildExtendedS1OceanGeometry();
+    extOceanGeo = buildExtendedS1OceanGeometry(S4_OCEAN_INNER_SEGS, viewRanges.oceanOuterRings);
     extOceanGeo.userData.swellTier = savedOceanGeo.userData?.swellTier;
+    extOceanGeo.userData.lockedByStage = 's4-island';
     /** @type {THREE.Mesh} */ (oceanMesh).geometry = extOceanGeo;
     oceanMesh.visible = true;
   }
+
+  const prevWaterReflSuspended = waterReflections?.isSuspended?.() ?? false;
+  waterReflections?.setSuspended?.(true);
 
   // Register & activate S4-only Far Cry 6 tropical daylight biome (0 impact on S1-S3!)
   // Pass registered spec explicitly so bakeAndActivatePmrem preserves custom sky/Mie/cloud uniforms!
@@ -1113,17 +1134,17 @@ export async function createS4IslandStage(ctx) {
   // Remove ghost S1 bastion rectangles on horizon cleanly (restored on dispose!)
   if (skyHorizUniform) skyHorizUniform.value = blankHorizonTex;
 
-  // Option C horizon extension (S4-only!)
+  // Option C horizon extension (S4-only, scale-invariant!)
   camera.near = S4_CAMERA_NEAR;
-  camera.far = S4_CAMERA_FAR;
+  camera.far = viewRanges.cameraFar;
   camera.updateProjectionMatrix();
   if (skyDome) {
-    skyDome.scale.setScalar(S4_SKY_SCALE);
+    skyDome.scale.setScalar(viewRanges.skyScale);
     skyDome.updateMatrix();
     markStaticSubtreeDirty?.(skyDome);
   }
   setObjectsVisibility(vistaRings, false);
-  setFogRange(scene, S4_FOG_NEAR, S4_FOG_FAR);
+  setFogRange(scene, viewRanges.fogNear, viewRanges.fogFar);
 
   const stageRoot = new THREE.Group();
   stageRoot.name = 'S4_Island_Stage_Root';
@@ -1156,7 +1177,7 @@ export async function createS4IslandStage(ctx) {
     bushImpostorAlbedoTex,
     bushImpostorNormalTex,
   ] = await Promise.all([
-    loadS4HeightAsset(HEIGHT_URL, 256),
+    loadS4HeightAsset(HEIGHT_URL, 1024),
     texLoader.loadAsync(NORMAL_URL),
     texLoader.loadAsync(MASK_URL),
     texLoader.loadAsync(FOLIAGE_ALBEDO_URL),
@@ -1202,10 +1223,10 @@ export async function createS4IslandStage(ctx) {
     ]
   );
 
-  // Build hierarchical CDLOD Quadtree & O(1) CPU height sampler from decoded 16-bit heightmap
-  const quadtree = buildQuadtreeFromHeightGrid(heightGrid, heightGridSize, CDLOD_MAX_DEPTH);
-  const sampleHeight = createHeightSampler(heightGrid, heightGridSize);
-  const qtStats = createQuadtreeStats();
+  // Build hierarchical CDLOD Quadtree & O(1) CPU height sampler from decoded 16-bit heightmap (1024² exact 1:1)
+  const quadtree = buildQuadtreeFromHeightGrid(heightGrid, heightGridSize, cdlodMaxDepth, terrainBounds);
+  const sampleHeight = createHeightSampler(heightGrid, heightGridSize, terrainBounds);
+  const qtStats = createQuadtreeStats(cdlodMaxDepth);
   /** @type {Array<{cx:number,cz:number,minX:number,minZ:number,sizeX:number,sizeZ:number,minY:number,maxY:number,lod:number,morphStart:number,morphEnd:number}>} */
   const qtActiveNodes = [];
   const invIslandMat = new THREE.Matrix4();
@@ -1254,9 +1275,11 @@ export async function createS4IslandStage(ctx) {
     uQuadtreeDebug: { value: quadtreeDebug ? 1.0 : 0.0 },
     uCamLocalPos: { value: new THREE.Vector3() },
     uIslandBounds: {
-      value: new THREE.Vector4(S4_TERRAIN_HALF_X, S4_TERRAIN_HALF_Z, S4_TERRAIN_SIZE_X, S4_TERRAIN_SIZE_Z),
+      value: new THREE.Vector4(terrainBounds.halfX, terrainBounds.halfZ, terrainBounds.sizeX, terrainBounds.sizeZ),
     },
     uHeightRange: { value: new THREE.Vector2(S4_TERRAIN_H_MIN, S4_TERRAIN_H_SPAN) },
+    uFogNear: { value: viewRanges.fogNear },
+    uFogFar: { value: viewRanges.fogFar },
     uS4FogColor: { value: fogColorVec.clone() },
     uSunDir: { value: sunDirRef.clone() },
   };
@@ -1330,12 +1353,6 @@ export async function createS4IslandStage(ctx) {
   aabbLines.visible = quadtreeDebug;
   islandGroup.add(aabbLines);
 
-  const terrainBounds = {
-    halfX: S4_TERRAIN_HALF_X,
-    halfZ: S4_TERRAIN_HALF_Z,
-    sizeX: S4_TERRAIN_SIZE_X,
-    sizeZ: S4_TERRAIN_SIZE_Z,
-  };
   const comp = buildCoastalComposition(
     islandGroup,
     sampleHeight,
@@ -1343,7 +1360,9 @@ export async function createS4IslandStage(ctx) {
     islandUniforms.uSunDir,
     foliageTexs,
     islandUniforms.uCamLocalPos,
-    terrainBounds
+    terrainBounds,
+    islandUniforms.uFogFar,
+    viewRanges.clusterStreamMax
   );
   const foliageStats = comp.foliage.stats;
   islandGroup.userData.treeCount = foliageStats.palmCount + foliageStats.canopyCount;
@@ -1533,17 +1552,17 @@ export async function createS4IslandStage(ctx) {
   /** Zero-GC per-frame rail projection matching `projectRailLocalToCameraFrame` exactly. */
   function update(state, shaderTime = 0, _scrollZ = 0) {
     hideS1Scenery();
-    setFogRange(scene, S4_FOG_NEAR, S4_FOG_FAR);
+    setFogRange(scene, viewRanges.fogNear, viewRanges.fogFar);
     if (scene.fog?.color) fogColorVec.copy(scene.fog.color);
-    if (camera.far !== S4_CAMERA_FAR) {
-      camera.far = S4_CAMERA_FAR;
+    if (camera.far !== viewRanges.cameraFar) {
+      camera.far = viewRanges.cameraFar;
       camera.updateProjectionMatrix();
     }
 
     projectIslandToRailFrame(islandGroup, state?.v2Rail?.frame, anchorX, anchorZ);
 
     const distToIsland = Math.hypot(islandGroup.position.x, islandGroup.position.z);
-    const hideFarProps = distToIsland > S4_FLORA_FADE_FAR;
+    const hideFarProps = distToIsland > S4_FLORA_FADE_FAR * viewRanges.scale;
     comp.boulderInst.visible = !hideFarProps;
     comp.aoInst.visible = !hideFarProps;
     lastShaderTime = shaderTime;
@@ -1593,6 +1612,7 @@ export async function createS4IslandStage(ctx) {
     setFogRange(scene, saved.fogNear, saved.fogFar);
     setActiveBiomeOverride(saved.biomeOverride);
     refreshActiveBiome?.({ reBakePmrem: false });
+    waterReflections?.setSuspended?.(prevWaterReflSuspended);
     disposeAll([
       extOceanGeo,
       blankHorizonTex,

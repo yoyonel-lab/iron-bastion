@@ -201,6 +201,7 @@ async function launchS4IslandDemoMode(b, captureMode) {
       skyUniforms: b.gfx.skyUniforms,
       textures: b.gfx.textures,
       sceneryList: b.world?.sceneryList,
+      waterReflections: b.gfx.waterReflections,
       markStaticSubtreeDirty: b.gfx.markStaticSubtreeDirty,
       refreshActiveBiome: b.gfx.refreshActiveBiome,
     });

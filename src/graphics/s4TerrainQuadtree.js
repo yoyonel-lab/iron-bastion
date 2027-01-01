@@ -3,6 +3,7 @@
  * Zero-GC hierarchical CDLOD Quadtree for Sector 04 Réunion volcanic terrain.
  * Implements Filip Strugar's CDLOD selection with exact bottom-up min/max AABBs,
  * hierarchical frustum culling, continuous 2:1 morph ranges, and O(1) height sampling.
+ * Fully scale-invariant across 1× (2800×2400 m) through 5×+ (14000×12000 m) worlds.
  * @module graphics/s4TerrainQuadtree
  */
 import * as THREE from 'three';
@@ -15,6 +16,13 @@ export const S4_TERRAIN_H_MIN = -32;
 export const S4_TERRAIN_H_MAX = 620;
 export const S4_TERRAIN_H_SPAN = S4_TERRAIN_H_MAX - S4_TERRAIN_H_MIN;
 
+export const DEFAULT_S4_TERRAIN_BOUNDS = Object.freeze({
+  halfX: S4_TERRAIN_HALF_X,
+  halfZ: S4_TERRAIN_HALF_Z,
+  sizeX: S4_TERRAIN_SIZE_X,
+  sizeZ: S4_TERRAIN_SIZE_Z,
+});
+
 /** Even patch grid resolution required for exact 2:1 CDLOD vertex geomorphing. */
 export const CDLOD_PATCH_GRID = 16;
 export const CDLOD_PATCH_TRIS = CDLOD_PATCH_GRID * CDLOD_PATCH_GRID * 2 + CDLOD_PATCH_GRID * 4 * 2;
@@ -25,6 +33,9 @@ export const CDLOD_MORPH_END_RATIO = 0.96;
 
 /** Strict Filip Strugar non-overlap LOD selection ranges for LOD 0..5 (meters, local terrain space). */
 export const CDLOD_LOD_RANGES = Object.freeze([240, 740, 1740, 3800, 8200, 18000]);
+const CDLOD_EXTENDED_RANGES = Object.freeze([38000, 80000, 165000]);
+const BASE_HALF_DIAG = Math.hypot(S4_TERRAIN_HALF_X, S4_TERRAIN_HALF_Z);
+const BASE_OCEAN_OUTER_RINGS = Object.freeze([620, 860, 1180, 1580, 2050, 2600, 3250, 4050, 5000, 6200]);
 
 /** Crisp debug palette matching shader tint & 3D AABB wireframe lines (LOD 0..5). */
 export const CDLOD_LOD_COLORS = Object.freeze([
@@ -37,7 +48,50 @@ export const CDLOD_LOD_COLORS = Object.freeze([
 ]);
 
 const _scratchBox = new THREE.Box3();
-const _stack = new Int32Array(256);
+const _stack = new Int32Array(512);
+
+/**
+ * Resolves CDLOD quadtree max depth keeping LOD0 leaf node size close to `targetLod0NodeM`.
+ * Returns `5` for 1× (`2800×2400 m`) and `7` for 5× (`14000×12000 m`), clamped to `[5, 8]`.
+ * @param {number} sizeX
+ * @param {number} sizeZ
+ * @param {number} [targetLod0NodeM=90]
+ */
+export function resolveCdlodMaxDepth(sizeX, sizeZ, targetLod0NodeM = 90) {
+  return Math.max(5, Math.min(8, Math.round(Math.log2(Math.max(sizeX, sizeZ) / targetLod0NodeM))));
+}
+
+/**
+ * Builds CDLOD selection ranges for levels `0..maxDepth`, matching `CDLOD_LOD_RANGES`
+ * exactly for `0..5` and expanding smoothly for `6..8` (`38000`, `80000`, `165000`).
+ * @param {number} [maxDepth=CDLOD_MAX_DEPTH]
+ */
+export function buildCdlodLodRanges(maxDepth = CDLOD_MAX_DEPTH) {
+  const depth = Math.max(0, maxDepth | 0);
+  const full = [...CDLOD_LOD_RANGES, ...CDLOD_EXTENDED_RANGES];
+  while (full.length <= depth) {
+    full.push(Math.round(full[full.length - 1] * 2.1));
+  }
+  return full.slice(0, depth + 1);
+}
+
+/**
+ * Computes scale-invariant camera, fog, sky, foliage streaming, and ocean ring distances
+ * from terrain `bounds` (exact 1× parity when `bounds === DEFAULT_S4_TERRAIN_BOUNDS`).
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
+ */
+export function resolveS4ViewRanges(bounds = DEFAULT_S4_TERRAIN_BOUNDS) {
+  const scale = Math.max(1, Math.hypot(bounds.halfX, bounds.halfZ) / BASE_HALF_DIAG);
+  return {
+    scale,
+    cameraFar: Math.round(6400 * scale),
+    fogNear: Math.round(680 * scale),
+    fogFar: Math.round(5600 * scale),
+    skyScale: Number((9.5 * scale).toFixed(2)),
+    clusterStreamMax: Math.round(5600 * scale),
+    oceanOuterRings: BASE_OCEAN_OUTER_RINGS.map((r) => Math.round(r * scale)),
+  };
+}
 
 /**
  * Decodes lossless RG8 16-bit height byte pair into meters.
@@ -53,7 +107,7 @@ export function decodeS4HeightBytes(rByte, gByte) {
 /**
  * Decodes a top-down RGBA pixel buffer (from `s4_island_height.webp`) into a compact
  * Float32Array elevation grid (`dstSize × dstSize`) for fast CPU sampling & Quadtree AABBs.
- * Row `0` maps to `z = -S4_TERRAIN_HALF_Z`, matching `flipY = false` GPU sampling identically.
+ * Row `0` maps to `z = -halfZ`, matching `flipY = false` GPU sampling identically.
  * @param {Uint8ClampedArray | Uint8Array} rgba
  * @param {number} srcWidth
  * @param {number} srcHeight
@@ -80,14 +134,14 @@ export function decodeHeightGridFromRgba(rgba, srcWidth, srcHeight, dstSize = 25
 
 /**
  * Fast O(1) bilinear height & upward normal sampler against the decoded Float32 elevation grid.
- * Replaces slow Three.js triangle Raycaster on 40k GLB faces.
  * @param {Float32Array} heightGrid
  * @param {number} gridSize
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
  */
-export function createHeightSampler(heightGrid, gridSize) {
+export function createHeightSampler(heightGrid, gridSize, bounds = DEFAULT_S4_TERRAIN_BOUNDS) {
   const maxIdx = gridSize - 1;
-  const dxM = S4_TERRAIN_SIZE_X / maxIdx;
-  const dzM = S4_TERRAIN_SIZE_Z / maxIdx;
+  const dxM = bounds.sizeX / maxIdx;
+  const dzM = bounds.sizeZ / maxIdx;
   const at = (ix, iz) => {
     const cx = ix < 0 ? 0 : ix > maxIdx ? maxIdx : ix;
     const cz = iz < 0 ? 0 : iz > maxIdx ? maxIdx : iz;
@@ -95,8 +149,8 @@ export function createHeightSampler(heightGrid, gridSize) {
   };
   /** @param {number} x @param {number} z */
   return (x, z) => {
-    const u = (x + S4_TERRAIN_HALF_X) / S4_TERRAIN_SIZE_X;
-    const v = (z + S4_TERRAIN_HALF_Z) / S4_TERRAIN_SIZE_Z;
+    const u = (x + bounds.halfX) / bounds.sizeX;
+    const v = (z + bounds.halfZ) / bounds.sizeZ;
     if (u < 0 || u > 1 || v < 0 || v > 1) return null;
     const fx = u * maxIdx;
     const fz = v * maxIdx;
@@ -124,13 +178,14 @@ export function createHeightSampler(heightGrid, gridSize) {
  * @param {number} minZ
  * @param {number} maxX
  * @param {number} maxZ
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} bounds
  */
-function sampleRectBounds(grid, size, minX, minZ, maxX, maxZ) {
+function sampleRectBounds(grid, size, minX, minZ, maxX, maxZ, bounds) {
   const maxIdx = size - 1;
-  const x0 = Math.max(0, Math.floor(((minX + S4_TERRAIN_HALF_X) / S4_TERRAIN_SIZE_X) * maxIdx));
-  const x1 = Math.min(maxIdx, Math.ceil(((maxX + S4_TERRAIN_HALF_X) / S4_TERRAIN_SIZE_X) * maxIdx));
-  const z0 = Math.max(0, Math.floor(((minZ + S4_TERRAIN_HALF_Z) / S4_TERRAIN_SIZE_Z) * maxIdx));
-  const z1 = Math.min(maxIdx, Math.ceil(((maxZ + S4_TERRAIN_HALF_Z) / S4_TERRAIN_SIZE_Z) * maxIdx));
+  const x0 = Math.max(0, Math.floor(((minX + bounds.halfX) / bounds.sizeX) * maxIdx));
+  const x1 = Math.min(maxIdx, Math.ceil(((maxX + bounds.halfX) / bounds.sizeX) * maxIdx));
+  const z0 = Math.max(0, Math.floor(((minZ + bounds.halfZ) / bounds.sizeZ) * maxIdx));
+  const z1 = Math.min(maxIdx, Math.ceil(((maxZ + bounds.halfZ) / bounds.sizeZ) * maxIdx));
   let minY = Infinity;
   let maxY = -Infinity;
   for (let iz = z0; iz <= z1; iz++) {
@@ -142,8 +197,31 @@ function sampleRectBounds(grid, size, minX, minZ, maxX, maxZ) {
     }
   }
   if (!Number.isFinite(minY)) return { minY: S4_TERRAIN_H_MIN, maxY: S4_TERRAIN_H_MAX };
-  // Small safety pad prevents borderline culling against bilinear/morph curvature
   return { minY: minY - 2, maxY: maxY + 2 };
+}
+
+/**
+ * Creates a blank quadtree node record for contiguous pre-reserved child slots.
+ * @param {number} minX @param {number} minZ @param {number} sizeX @param {number} sizeZ @param {number} lod
+ */
+function createEmptyNode(minX, minZ, sizeX, sizeZ, lod) {
+  const halfX = sizeX * 0.5;
+  const halfZ = sizeZ * 0.5;
+  return {
+    cx: minX + halfX,
+    cz: minZ + halfZ,
+    minX,
+    minZ,
+    sizeX,
+    sizeZ,
+    halfX,
+    halfZ,
+    minY: S4_TERRAIN_H_MIN,
+    maxY: S4_TERRAIN_H_MAX,
+    lod,
+    childIdx: -1,
+    subtreeCount: 1,
+  };
 }
 
 /**
@@ -151,192 +229,68 @@ function sampleRectBounds(grid, size, minX, minZ, maxX, maxZ) {
  * @param {Float32Array} heightFloat32
  * @param {number} gridSize
  * @param {number} [maxDepth=CDLOD_MAX_DEPTH]
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
  */
-export function buildQuadtreeFromHeightGrid(heightFloat32, gridSize, maxDepth = CDLOD_MAX_DEPTH) {
-  /**
-   * @type {Array<{
-   *   cx: number, cz: number, minX: number, minZ: number,
-   *   sizeX: number, sizeZ: number, halfX: number, halfZ: number,
-   *   minY: number, maxY: number, lod: number, childIdx: number, subtreeCount: number
-   * }>}
-   */
+export function buildQuadtreeFromHeightGrid(
+  heightFloat32,
+  gridSize,
+  maxDepth = CDLOD_MAX_DEPTH,
+  bounds = DEFAULT_S4_TERRAIN_BOUNDS
+) {
+  /** @type {Array<ReturnType<typeof createEmptyNode>>} */
   const nodes = [];
+  const lodRanges = buildCdlodLodRanges(maxDepth);
 
-  const allocNode = (minX, minZ, sizeX, sizeZ, lod) => {
+  const populate = (idx, minX, minZ, sizeX, sizeZ, lod) => {
+    const n = nodes[idx];
     const halfX = sizeX * 0.5;
     const halfZ = sizeZ * 0.5;
-    const idx = nodes.length;
-    nodes.push({
-      cx: minX + halfX,
-      cz: minZ + halfZ,
-      minX,
-      minZ,
-      sizeX,
-      sizeZ,
-      halfX,
-      halfZ,
-      minY: S4_TERRAIN_H_MIN,
-      maxY: S4_TERRAIN_H_MAX,
-      lod,
-      childIdx: -1,
-      subtreeCount: 1,
-    });
+    n.minX = minX;
+    n.minZ = minZ;
+    n.sizeX = sizeX;
+    n.sizeZ = sizeZ;
+    n.halfX = halfX;
+    n.halfZ = halfZ;
+    n.cx = minX + halfX;
+    n.cz = minZ + halfZ;
+    n.lod = lod;
     if (lod === 0) {
-      const b = sampleRectBounds(heightFloat32, gridSize, minX, minZ, minX + sizeX, minZ + sizeZ);
-      nodes[idx].minY = b.minY;
-      nodes[idx].maxY = b.maxY;
-      return idx;
+      const b = sampleRectBounds(heightFloat32, gridSize, minX, minZ, minX + sizeX, minZ + sizeZ, bounds);
+      n.minY = b.minY;
+      n.maxY = b.maxY;
+      return;
     }
-    const cLod = lod - 1;
     const firstChild = nodes.length;
-    nodes[idx].childIdx = firstChild;
-    // Pre-reserve 4 contiguous slots so child indices are always childIdx + 0..3
-    for (let k = 0; k < 4; k++) {
-      nodes.push({
-        cx: 0,
-        cz: 0,
-        minX: 0,
-        minZ: 0,
-        sizeX: 0,
-        sizeZ: 0,
-        halfX: 0,
-        halfZ: 0,
-        minY: 0,
-        maxY: 0,
-        lod: cLod,
-        childIdx: -1,
-        subtreeCount: 1,
-      });
-    }
-    const buildChild = (slotIdx, cMinX, cMinZ) => {
-      const cHalfX = halfX * 0.5;
-      const cHalfZ = halfZ * 0.5;
-      const c = nodes[slotIdx];
-      c.minX = cMinX;
-      c.minZ = cMinZ;
-      c.sizeX = halfX;
-      c.sizeZ = halfZ;
-      c.halfX = cHalfX;
-      c.halfZ = cHalfZ;
-      c.cx = cMinX + cHalfX;
-      c.cz = cMinZ + cHalfZ;
-      c.lod = cLod;
-      if (cLod === 0) {
-        const b = sampleRectBounds(heightFloat32, gridSize, cMinX, cMinZ, cMinX + halfX, cMinZ + halfZ);
-        c.minY = b.minY;
-        c.maxY = b.maxY;
-        c.childIdx = -1;
-        c.subtreeCount = 1;
-      } else {
-        const gcStart = nodes.length;
-        c.childIdx = gcStart;
-        for (let k = 0; k < 4; k++) {
-          nodes.push({
-            cx: 0,
-            cz: 0,
-            minX: 0,
-            minZ: 0,
-            sizeX: 0,
-            sizeZ: 0,
-            halfX: 0,
-            halfZ: 0,
-            minY: 0,
-            maxY: 0,
-            lod: cLod - 1,
-            childIdx: -1,
-            subtreeCount: 1,
-          });
-        }
-        buildSub(slotIdx, gcStart, cMinX, cMinZ, halfX, halfZ, cLod);
-      }
-    };
-    const buildSub = (pIdx, fcIdx, pMinX, pMinZ, pSizeX, pSizeZ, pLod) => {
-      const pHalfX = pSizeX * 0.5;
-      const pHalfZ = pSizeZ * 0.5;
-      const pChildLod = pLod - 1;
-      const coords = [
-        [pMinX, pMinZ],
-        [pMinX + pHalfX, pMinZ],
-        [pMinX, pMinZ + pHalfZ],
-        [pMinX + pHalfX, pMinZ + pHalfZ],
-      ];
-      let minY = Infinity;
-      let maxY = -Infinity;
-      let sub = 1;
-      for (let k = 0; k < 4; k++) {
-        const cIdx = fcIdx + k;
-        const c = nodes[cIdx];
-        const cx0 = coords[k][0];
-        const cz0 = coords[k][1];
-        c.minX = cx0;
-        c.minZ = cz0;
-        c.sizeX = pHalfX;
-        c.sizeZ = pHalfZ;
-        c.halfX = pHalfX * 0.5;
-        c.halfZ = pHalfZ * 0.5;
-        c.cx = cx0 + c.halfX;
-        c.cz = cz0 + c.halfZ;
-        c.lod = pChildLod;
-        if (pChildLod === 0) {
-          const b = sampleRectBounds(heightFloat32, gridSize, cx0, cz0, cx0 + pHalfX, cz0 + pHalfZ);
-          c.minY = b.minY;
-          c.maxY = b.maxY;
-          c.childIdx = -1;
-          c.subtreeCount = 1;
-        } else {
-          const gcStart = nodes.length;
-          c.childIdx = gcStart;
-          for (let g = 0; g < 4; g++) {
-            nodes.push({
-              cx: 0,
-              cz: 0,
-              minX: 0,
-              minZ: 0,
-              sizeX: 0,
-              sizeZ: 0,
-              halfX: 0,
-              halfZ: 0,
-              minY: 0,
-              maxY: 0,
-              lod: pChildLod - 1,
-              childIdx: -1,
-              subtreeCount: 1,
-            });
-          }
-          buildSub(cIdx, gcStart, cx0, cz0, pHalfX, pHalfZ, pChildLod);
-        }
-        if (c.minY < minY) minY = c.minY;
-        if (c.maxY > maxY) maxY = c.maxY;
-        sub += c.subtreeCount;
-      }
-      nodes[pIdx].minY = minY;
-      nodes[pIdx].maxY = maxY;
-      nodes[pIdx].subtreeCount = sub;
-    };
-    buildChild(firstChild + 0, minX, minZ);
-    buildChild(firstChild + 1, minX + halfX, minZ);
-    buildChild(firstChild + 2, minX, minZ + halfZ);
-    buildChild(firstChild + 3, minX + halfX, minZ + halfZ);
+    n.childIdx = firstChild;
+    const cLod = lod - 1;
+    for (let k = 0; k < 4; k++) nodes.push(createEmptyNode(0, 0, 0, 0, cLod));
+
     let minY = Infinity;
     let maxY = -Infinity;
     let sub = 1;
     for (let k = 0; k < 4; k++) {
+      const cx0 = minX + (k & 1 ? halfX : 0);
+      const cz0 = minZ + (k & 2 ? halfZ : 0);
+      populate(firstChild + k, cx0, cz0, halfX, halfZ, cLod);
       const c = nodes[firstChild + k];
       if (c.minY < minY) minY = c.minY;
       if (c.maxY > maxY) maxY = c.maxY;
       sub += c.subtreeCount;
     }
-    nodes[idx].minY = minY;
-    nodes[idx].maxY = maxY;
-    nodes[idx].subtreeCount = sub;
-    return idx;
+    n.minY = minY;
+    n.maxY = maxY;
+    n.subtreeCount = sub;
   };
 
-  allocNode(-S4_TERRAIN_HALF_X, -S4_TERRAIN_HALF_Z, S4_TERRAIN_SIZE_X, S4_TERRAIN_SIZE_Z, maxDepth);
+  nodes.push(createEmptyNode(-bounds.halfX, -bounds.halfZ, bounds.sizeX, bounds.sizeZ, maxDepth));
+  populate(0, -bounds.halfX, -bounds.halfZ, bounds.sizeX, bounds.sizeZ, maxDepth);
+
   return {
     nodes,
     totalNodes: nodes.length,
     maxDepth,
+    bounds,
+    lodRanges,
     heightGrid: heightFloat32,
     gridSize,
   };
@@ -344,15 +298,16 @@ export function buildQuadtreeFromHeightGrid(heightFloat32, gridSize, maxDepth = 
 
 /**
  * Allocates a reusable stats object for zero-GC per-frame CDLOD selection.
+ * @param {number} [maxDepth=CDLOD_MAX_DEPTH]
  */
-export function createQuadtreeStats() {
+export function createQuadtreeStats(maxDepth = CDLOD_MAX_DEPTH) {
   return {
     activeCount: 0,
     totalNodes: 0,
     culledSubtrees: 0,
     culledNodes: 0,
     tris: 0,
-    byLod: new Int32Array(CDLOD_MAX_DEPTH + 1),
+    byLod: new Int32Array(Math.max(0, maxDepth | 0) + 1),
   };
 }
 
@@ -371,9 +326,10 @@ function distToBox(px, py, pz, minX, minY, minZ, maxX, maxY, maxZ) {
  * @param {Array<{ cx: number, cz: number, minX: number, minZ: number, sizeX: number, sizeZ: number, minY: number, maxY: number, lod: number, morphStart: number, morphEnd: number }>} outList
  * @param {number} active
  * @param {{ cx: number, cz: number, minX: number, minZ: number, sizeX: number, sizeZ: number, minY: number, maxY: number, lod: number }} n
+ * @param {readonly number[]} lodRanges
  */
-function writeNodeSlot(outList, active, n) {
-  const range = CDLOD_LOD_RANGES[n.lod] ?? CDLOD_LOD_RANGES[CDLOD_LOD_RANGES.length - 1];
+function writeNodeSlot(outList, active, n, lodRanges) {
+  const range = lodRanges[n.lod] ?? lodRanges[lodRanges.length - 1];
   let slot = outList[active];
   if (!slot) {
     slot = {
@@ -427,6 +383,7 @@ export function selectQuadtreeNodes(
   maxInstances = CDLOD_MAX_INSTANCES
 ) {
   const nodes = tree.nodes;
+  const lodRanges = tree.lodRanges || CDLOD_LOD_RANGES;
   let active = 0;
   let culledSubtrees = 0;
   let culledNodes = 0;
@@ -453,22 +410,19 @@ export function selectQuadtreeNodes(
     }
 
     const canSplit = n.lod > 0 && n.childIdx >= 0 && sp + 4 <= _stack.length && active + sp + 4 <= maxInstances;
-
-    let shouldSplit = false;
-    if (canSplit) {
-      const d = distToBox(camLocalX, camLocalY, camLocalZ, n.minX, n.minY, n.minZ, maxX, n.maxY, maxZ);
-      shouldSplit = d < CDLOD_LOD_RANGES[n.lod - 1];
-    }
+    const shouldSplit =
+      canSplit &&
+      distToBox(camLocalX, camLocalY, camLocalZ, n.minX, n.minY, n.minZ, maxX, n.maxY, maxZ) <
+        lodRanges[n.lod - 1];
 
     if (shouldSplit) {
-      // Push children onto stack (iterative DFS, zero recursion/GC)
       _stack[sp++] = n.childIdx + 3;
       _stack[sp++] = n.childIdx + 2;
       _stack[sp++] = n.childIdx + 1;
       _stack[sp++] = n.childIdx + 0;
     } else if (active < maxInstances) {
-      writeNodeSlot(outList, active, n);
-      byLod[n.lod]++;
+      writeNodeSlot(outList, active, n, lodRanges);
+      if (n.lod < byLod.length) byLod[n.lod]++;
       active++;
     }
   }

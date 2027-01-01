@@ -19,30 +19,11 @@ function deterministicCellYaw(gx, gz) {
 }
 
 /**
- * Summarizes a non-empty bucket of canopy trees into one cluster HLOD placement.
+ * Computes axis-aligned bounds and averages for a multi-tree bucket.
  * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} list
- * @param {number} gx
- * @param {number} gz
- * @param {number} cellSizeM
  */
-function summarizeClusterBucket(list, gx, gz, cellSizeM) {
+function computeBucketBounds(list) {
   const count = list.length;
-  const ry = deterministicCellYaw(gx, gz);
-  if (count === 1) {
-    const t = list[0];
-    return {
-      x: t.x,
-      y: t.y,
-      z: t.z,
-      sx: t.sx * 1.15,
-      sy: t.sy * 1.45,
-      sz: t.sz * 1.15,
-      ry,
-      tint: t.tint,
-      count: 1,
-    };
-  }
-
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
@@ -57,49 +38,81 @@ function summarizeClusterBucket(list, gx, gz, cellSizeM) {
     const t = list[i];
     const rx = t.sx * 0.85;
     const rz = t.sz * 0.85;
-    if (t.x - rx < minX) minX = t.x - rx;
-    if (t.x + rx > maxX) maxX = t.x + rx;
-    if (t.z - rz < minZ) minZ = t.z - rz;
-    if (t.z + rz > maxZ) maxZ = t.z + rz;
-    if (t.y < minY) minY = t.y;
-    const top = t.y + t.sy * 1.05;
-    if (top > maxTop) maxTop = top;
+    minX = Math.min(minX, t.x - rx);
+    maxX = Math.max(maxX, t.x + rx);
+    minZ = Math.min(minZ, t.z - rz);
+    maxZ = Math.max(maxZ, t.z + rz);
+    minY = Math.min(minY, t.y);
+    maxTop = Math.max(maxTop, t.y + t.sy * 1.05);
     sumX += t.x;
     sumY += t.y;
     sumZ += t.z;
     sumTint += t.tint;
   }
-
   const inv = 1 / count;
-  const avgY = sumY * inv;
-  const spanX = maxX - minX;
-  const spanZ = maxZ - minZ;
-  const spanY = Math.max(maxTop - minY, 22);
-  const sx = Math.min(spanX * 0.48, cellSizeM * 0.68);
-  const sz = Math.min(spanZ * 0.48, cellSizeM * 0.68);
-  const sy = Math.min(spanY * 1.25, Math.max(sx, sz) * 1.15);
   return {
-    x: sumX * inv,
-    y: minY + (avgY - minY) * 0.35,
-    z: sumZ * inv,
-    sx,
-    sy,
-    sz,
-    ry,
+    minY,
+    avgY: sumY * inv,
+    spanX: maxX - minX,
+    spanZ: maxZ - minZ,
+    spanY: Math.max(maxTop - minY, 22),
+    cx: sumX * inv,
+    cz: sumZ * inv,
     tint: sumTint * inv,
-    count,
   };
 }
 
 /**
- * Groups canopy trees into deterministic physical-meter HLOD cluster placements.
- * Works identically for any island world extent (`2800×2400`, `8400×7200`, etc.).
- *
- * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} trees
- * @param {number} [cellSizeM=S4_CANOPY_CLUSTER_CELL_M]
- * @returns {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number,count:number}>}
+ * Summarizes a non-empty bucket of canopy trees into one cluster HLOD placement.
+ * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} list
+ * @param {number} gx
+ * @param {number} gz
+ * @param {number} cellSizeM
+ * @param {boolean} [applyDensity=false]
  */
-export function buildCanopyClusters(trees, cellSizeM = S4_CANOPY_CLUSTER_CELL_M) {
+function summarizeClusterBucket(list, gx, gz, cellSizeM, applyDensity = false) {
+  const count = list.length;
+  const ry = deterministicCellYaw(gx, gz);
+  if (count === 1) {
+    const t = list[0];
+    return {
+      x: t.x,
+      y: t.y,
+      z: t.z,
+      sx: t.sx * 1.15,
+      sy: t.sy * 1.45,
+      sz: t.sz * 1.15,
+      ry,
+      tint: t.tint,
+      count: 1,
+      ...(applyDensity ? { densityFactor: 0.65 } : {}),
+    };
+  }
+  const b = computeBucketBounds(list);
+  const baseSx = Math.min(b.spanX * 0.48, cellSizeM * 0.68);
+  const baseSz = Math.min(b.spanZ * 0.48, cellSizeM * 0.68);
+  const baseSy = Math.min(b.spanY * 1.25, Math.max(baseSx, baseSz) * 1.15);
+  const densityFactor = Math.max(0.65, Math.min(1.18, Math.sqrt(count / 7)));
+  return {
+    x: b.cx,
+    y: b.minY + (b.avgY - b.minY) * 0.35,
+    z: b.cz,
+    sx: applyDensity ? baseSx * densityFactor : baseSx,
+    sy: applyDensity ? baseSy * (0.82 + 0.18 * densityFactor) : baseSy,
+    sz: applyDensity ? baseSz * densityFactor : baseSz,
+    ry,
+    tint: b.tint,
+    count,
+    ...(applyDensity ? { densityFactor } : {}),
+  };
+}
+
+/**
+ * Buckets canopy trees by deterministic physical-meter cells.
+ * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} trees
+ * @param {number} cellSizeM
+ */
+function bucketCanopyTrees(trees, cellSizeM) {
   if (!Number.isFinite(cellSizeM) || cellSizeM <= 0) {
     throw new RangeError(`buildCanopyClusters requires finite positive cellSizeM, got ${cellSizeM}`);
   }
@@ -117,9 +130,44 @@ export function buildCanopyClusters(trees, cellSizeM = S4_CANOPY_CLUSTER_CELL_M)
     }
     bucket.list.push(t);
   }
+  return buckets;
+}
+
+/**
+ * Partitions canopy trees into density-scaled HLOD clusters (`count >= minClusterCount`)
+ * and isolated `soloTrees` (`count < minClusterCount`) so sparse ridges never render fake 7-tree blobs.
+ *
+ * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} trees
+ * @param {number} [cellSizeM=S4_CANOPY_CLUSTER_CELL_M]
+ * @param {number} [minClusterCount=3]
+ */
+export function partitionCanopyClusters(trees, cellSizeM = S4_CANOPY_CLUSTER_CELL_M, minClusterCount = 3) {
+  const buckets = bucketCanopyTrees(trees, cellSizeM);
+  const clusters = [];
+  const soloTrees = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.list.length < minClusterCount) {
+      for (let i = 0; i < bucket.list.length; i++) soloTrees.push(bucket.list[i]);
+    } else {
+      clusters.push(summarizeClusterBucket(bucket.list, bucket.gx, bucket.gz, cellSizeM, true));
+    }
+  }
+  return { clusters, soloTrees };
+}
+
+/**
+ * Groups canopy trees into deterministic physical-meter HLOD cluster placements.
+ * Works identically for any island world extent (`2800×2400`, `8400×7200`, etc.).
+ *
+ * @param {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} trees
+ * @param {number} [cellSizeM=S4_CANOPY_CLUSTER_CELL_M]
+ * @returns {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number,count:number}>}
+ */
+export function buildCanopyClusters(trees, cellSizeM = S4_CANOPY_CLUSTER_CELL_M) {
+  const buckets = bucketCanopyTrees(trees, cellSizeM);
   const clusters = [];
   for (const bucket of buckets.values()) {
-    clusters.push(summarizeClusterBucket(bucket.list, bucket.gx, bucket.gz, cellSizeM));
+    clusters.push(summarizeClusterBucket(bucket.list, bucket.gx, bucket.gz, cellSizeM, false));
   }
   return clusters;
 }
