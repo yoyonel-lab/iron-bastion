@@ -2525,8 +2525,14 @@ test('toroidal Convention (A) CPU placement matches GLSL bilinear half-texel loo
   );
   assert.ok(maxSubTexelErr < 0.75, `Toroidal sub-texel ridge maxErr=${maxSubTexelErr.toFixed(4)}m exceeded 0.75m`);
 
-  // M2: Verify silent fallback counter increments when renderer lacks __webglTexture on incremental update
-  const brokenRenderer = { getContext: () => ({}), properties: { get: () => ({}) } };
+  // M2: Verify eager initTexture runs once on first update with renderer, and silent fallback counter increments
+  // when renderer lacks __webglTexture on incremental updates.
+  const initTextures = [];
+  const brokenRenderer = {
+    initTexture: (tex) => initTextures.push(tex),
+    getContext: () => ({}),
+    properties: { get: () => ({}) },
+  };
   const origWarn = console.warn;
   let warnCount = 0;
   console.warn = () => {
@@ -2538,6 +2544,7 @@ test('toroidal Convention (A) CPU placement matches GLSL bilinear half-texel loo
   } finally {
     console.warn = origWarn;
   }
+  assert.equal(initTextures.length, 3, 'must eagerly initTexture all 3 DataArrayTextures once');
   assert.ok(cm.getStats().needsUpdateFullUploads >= 2, 'must count fallback full uploads');
   assert.equal(warnCount, 1, 'must warn once on texSubImage3D handle fallback');
   cm.dispose();

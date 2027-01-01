@@ -487,6 +487,7 @@ export function createS4TerrainClipmap(opts) {
     ring1OriginZ: 0,
   };
   let warnedSubImageFallback = false;
+  let gpuTexturesInitialized = false;
 
   if (!spec.enabled) {
     return {
@@ -828,6 +829,14 @@ export function createS4TerrainClipmap(opts) {
       const centerIx = Math.round((camLocalX + dirX * bias) / st.stepM);
       const centerIz = Math.round((camLocalZ + dirZ * bias) / st.stepM);
       frameBytes += updateRing(k, centerIx - halfN, centerIz - halfN, renderer);
+    }
+    // Eagerly allocate GPU DataArrayTextures right after initial refill so slow first frames
+    // (e.g. CI SwiftShader or throttled mobile boot) never hit incremental updates before first draw.
+    if (!gpuTexturesInitialized && typeof renderer?.initTexture === 'function') {
+      renderer.initTexture(heightTex);
+      renderer.initTexture(normalTex);
+      renderer.initTexture(aoTex);
+      gpuTexturesInitialized = true;
     }
     const r0x = ringState[0].originIx * ringState[0].stepM;
     const r0z = ringState[0].originIz * ringState[0].stepM;
