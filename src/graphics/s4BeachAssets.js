@@ -395,6 +395,39 @@ export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform
     polygonOffsetUnits: -2,
     fog: false,
   });
+  aoMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vAoDist;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        #ifdef USE_INSTANCING
+          vec3 _instPos = instanceMatrix[3].xyz;
+        #else
+          vec3 _instPos = vec3(0.0);
+        #endif
+        vAoDist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
+        if (vAoDist > 420.0) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        }`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vAoDist;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        diffuseColor.a *= 1.0 - smoothstep(240.0, 400.0, vAoDist);`
+      );
+  };
+  aoMat.customProgramCacheKey = () => 's4-contact-ao-v2-cull';
 
   /** @type {THREE.InstancedMesh | null} */
   let aoInst = null;

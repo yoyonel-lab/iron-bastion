@@ -390,6 +390,32 @@ function pushNonEmptyChildren(nodeTotalCount, fc, sp) {
 }
 
 /**
+ * Zero-GC in-place insertion sort ordering visible foliage cells front-to-back by `dMin`
+ * for hardware Early-Z / Hi-Z occlusion across dense forest rows.
+ * @param {Int32Array} indices
+ * @param {Float32Array} dMin
+ * @param {Float32Array} dMax
+ * @param {number} count
+ */
+function sortCellsByDMin(indices, dMin, dMax, count) {
+  for (let i = 1; i < count; i++) {
+    const keyIdx = indices[i];
+    const keyMin = dMin[i];
+    const keyMax = dMax[i];
+    let j = i - 1;
+    while (j >= 0 && dMin[j] > keyMin) {
+      indices[j + 1] = indices[j];
+      dMin[j + 1] = dMin[j];
+      dMax[j + 1] = dMax[j];
+      j--;
+    }
+    indices[j + 1] = keyIdx;
+    dMin[j + 1] = keyMin;
+    dMax[j + 1] = keyMax;
+  }
+}
+
+/**
  * Performs zero-GC iterative DFS frustum culling across the 341-node foliage quadtree.
  * Outputs visible non-empty leaf cell indices and exact `[dMin, dMax]` AABB distances.
  *
@@ -449,6 +475,8 @@ export function selectFoliageCells(
     outCellDMax[visibleCells] = distToBoxFarthest(camLocalX, camLocalY, camLocalZ, x0, y0, z0, x1, y1, z1);
     visibleCells++;
   }
+
+  sortCellsByDMin(outCellIndices, outCellDMin, outCellDMax, visibleCells);
 
   outStats.visibleCells = visibleCells;
   outStats.culledSubtrees = culledSubtrees;

@@ -361,6 +361,22 @@ function writeNodeSlot(outList, active, n, lodRanges) {
 }
 
 /**
+ * Checks whether a quadtree node is culled by elevation floor or local view frustum.
+ * @param {{ minX: number, minY: number, minZ: number, maxY: number }} n
+ * @param {number} maxX
+ * @param {number} maxZ
+ * @param {{ intersectsBox: (box: THREE.Box3) => boolean } | null} frustumLocal
+ * @param {number} minMaxY
+ */
+function isNodeCulled(n, maxX, maxZ, frustumLocal, minMaxY) {
+  if (n.maxY < minMaxY) return true;
+  if (!frustumLocal) return false;
+  _scratchBox.min.set(n.minX, n.minY, n.minZ);
+  _scratchBox.max.set(maxX, n.maxY, maxZ);
+  return !frustumLocal.intersectsBox(_scratchBox);
+}
+
+/**
  * Selects visible CDLOD nodes for the current camera position & local frustum (zero allocations).
  * @param {ReturnType<typeof buildQuadtreeFromHeightGrid>} tree
  * @param {number} camLocalX
@@ -370,6 +386,7 @@ function writeNodeSlot(outList, active, n, lodRanges) {
  * @param {Array<{ cx: number, cz: number, minX: number, minZ: number, sizeX: number, sizeZ: number, minY: number, maxY: number, lod: number, morphStart: number, morphEnd: number }>} outList
  * @param {ReturnType<typeof createQuadtreeStats>} stats
  * @param {number} [maxInstances=CDLOD_MAX_INSTANCES]
+ * @param {number} [minMaxY=-Infinity] Optional elevation floor; subtrees with `maxY < minMaxY` are culled.
  * @returns {number} active node count written into `outList[0..count-1]`
  */
 export function selectQuadtreeNodes(
@@ -380,7 +397,8 @@ export function selectQuadtreeNodes(
   frustumLocal,
   outList,
   stats,
-  maxInstances = CDLOD_MAX_INSTANCES
+  maxInstances = CDLOD_MAX_INSTANCES,
+  minMaxY = -Infinity
 ) {
   const nodes = tree.nodes;
   const lodRanges = tree.lodRanges || CDLOD_LOD_RANGES;
@@ -399,14 +417,10 @@ export function selectQuadtreeNodes(
     const maxX = n.minX + n.sizeX;
     const maxZ = n.minZ + n.sizeZ;
 
-    if (frustumLocal) {
-      _scratchBox.min.set(n.minX, n.minY, n.minZ);
-      _scratchBox.max.set(maxX, n.maxY, maxZ);
-      if (!frustumLocal.intersectsBox(_scratchBox)) {
-        culledSubtrees++;
-        culledNodes += n.subtreeCount;
-        continue;
-      }
+    if (isNodeCulled(n, maxX, maxZ, frustumLocal, minMaxY)) {
+      culledSubtrees++;
+      culledNodes += n.subtreeCount;
+      continue;
     }
 
     const canSplit = n.lod > 0 && n.childIdx >= 0 && sp + 4 <= _stack.length && active + sp + 4 <= maxInstances;

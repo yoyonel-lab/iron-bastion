@@ -81,7 +81,6 @@ export function buildS4TropicalBiomeSpec() {
     },
     water: {
       ...base.water,
-      baseColor: 0x0c4a66,
     },
     backdrop: {
       ...base.backdrop,

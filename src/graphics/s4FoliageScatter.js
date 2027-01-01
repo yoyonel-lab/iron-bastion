@@ -140,7 +140,7 @@ export function scatterCoconutPalms(sampleHeight, rng, contactAoCollector, bound
     return true;
   };
 
-  const SP = 31;
+  const SP = 54;
   const xStart = -bounds.halfX + SP * 0.5;
   const xEnd = bounds.halfX - SP * 0.5;
   const zStart = -bounds.halfZ + SP * 0.5;
@@ -150,7 +150,7 @@ export function scatterCoconutPalms(sampleHeight, rng, contactAoCollector, bound
     for (let x = xStart; x <= xEnd; x += SP) {
       const jx = x + (rng() - 0.5) * SP * 0.78;
       const jz = z + (rng() - 0.5) * SP * 0.78;
-      const isHeroEdge = Math.abs(jx) < 65 && jz > heroEdgeZ;
+      const isHeroEdge = Math.abs(jx) < 75 && jz > heroEdgeZ;
       if (!tryPlace(jx, jz, isHeroEdge, false)) continue;
       placePalmGrove(jx, jz, isHeroEdge, rng, tryPlace);
     }
@@ -217,7 +217,7 @@ export function scatterCoastalBushes(
     tryPlace(r.x + Math.cos(ang) * dist, r.z + Math.sin(ang) * dist, 1.5, 3.0, i % 3 === 0, true);
   }
 
-  const SP = 25;
+  const SP = 38;
   const xStart = -bounds.halfX + SP * 0.5;
   const xEnd = bounds.halfX - SP * 0.5;
   const zStart = -bounds.halfZ + SP * 0.5;

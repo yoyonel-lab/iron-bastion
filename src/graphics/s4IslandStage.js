@@ -69,24 +69,8 @@ varying vec2 vGridCoord;
 varying float vNodeLod;
 varying float vMorphK;
 
-float decodeS4HeightTexel(vec2 texel) {
-  vec2 tc = (clamp(texel, 0.0, 1023.0) + 0.5) / 1024.0;
-  vec4 s = texture2D(uIslandHeight, tc);
-  float hi = floor(s.r * 255.0 + 0.5);
-  float lo = floor(s.g * 255.0 + 0.5);
-  float hNorm = (hi * 256.0 + lo) / 65535.0;
-  return uHeightRange.x + hNorm * uHeightRange.y;
-}
-
 float sampleS4HeightBilinear(vec2 uv) {
-  vec2 f = clamp(uv, 0.0, 1.0) * 1023.0;
-  vec2 i0 = floor(f);
-  vec2 t = f - i0;
-  float h00 = decodeS4HeightTexel(i0);
-  float h10 = decodeS4HeightTexel(i0 + vec2(1.0, 0.0));
-  float h01 = decodeS4HeightTexel(i0 + vec2(0.0, 1.0));
-  float h11 = decodeS4HeightTexel(i0 + vec2(1.0, 1.0));
-  return mix(mix(h00, h10, t.x), mix(h01, h11, t.x), t.y);
+  return texture2D(uIslandHeight, clamp(uv, 0.0, 1.0)).r;
 }`;
 
 const ISLAND_VERT_BEGIN = /* glsl */ `
@@ -101,7 +85,7 @@ vec2 _fracPart = mod(_g, 2.0);
 vec2 _morphedG = _g - _fracPart * _morphK;
 vec2 _worldXZ = aNodeRect.xy + (_morphedG / 16.0) * aNodeRect.zw;
 vec2 _uv = clamp((_worldXZ + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
-float _y = sampleS4HeightBilinear(_uv);
+float _y = (_morphK > 0.001 && (_fracPart.x + _fracPart.y) > 0.5) ? sampleS4HeightBilinear(_uv) : _rawY;
 float _skirtDrop = aSkirt * clamp(max(aNodeRect.z, aNodeRect.w) * 0.025, 2.0, 18.0);
 vec3 transformed = vec3(_worldXZ.x, _y - _skirtDrop, _worldXZ.y);
 vIslandLocalPos = vec3(_worldXZ.x, _y, _worldXZ.y);
@@ -170,7 +154,11 @@ float mAo = mix(0.48, 1.0, _s4Mask.a);
 vec2 _cliffUv = vec2(vIslandLocalPos.x * 0.72 + vIslandLocalPos.z * 0.69, vIslandLocalPos.y * 0.92 + vIslandLocalPos.x * 0.35);
 vec2 _uvBase = mix(_cliffUv, vIslandLocalPos.xz, _steepMask);
 _s4DetA = texture2D(uDetailNoise, _uvBase * 0.0022);
-_s4DetB = texture2D(uDetailNoise, _uvBase * 0.0175 + vec2(_s4DetA.r * 0.14, -_s4DetA.g * 0.14));
+if (vIslandDist < 1650.0) {
+  _s4DetB = texture2D(uDetailNoise, _uvBase * 0.0175 + vec2(_s4DetA.r * 0.14, -_s4DetA.g * 0.14));
+} else {
+  _s4DetB = vec4(0.5, 0.5, 0.5, 0.5);
+}
 
 float nMacro = _s4DetA.r;
 float nMid = _s4DetA.g * 0.55 + _s4DetB.r * 0.45;
@@ -214,12 +202,16 @@ _s4SandA = vec4(0.5, 0.5, 0.5, 0.0);
 _s4SandB = vec4(0.5, 0.5, 0.5, 0.0);
 float _sandHeight = 0.5;
 float _sandSparkle = 0.0;
-if (mBeach > 0.005) {
+if (mBeach > 0.005 && vIslandDist < 960.0) {
   // 2 rotated world scales (~15 m broad dunes + ~3.0 m fine wind ripples/tracks, zero stripes/tiling!)
   vec2 _sUvA = mat2(0.9135, -0.4067, 0.4067, 0.9135) * (vIslandLocalPos.xz * 0.0667) + _s4DetA.rg * 0.09;
-  vec2 _sUvB = mat2(0.5898, 0.8076, -0.8076, 0.5898) * (vIslandLocalPos.xz * 0.3333);
   _s4SandA = texture2D(uSandDuneTex, _sUvA);
-  _s4SandB = texture2D(uSandDuneTex, _sUvB);
+  if (vIslandDist < 360.0) {
+    vec2 _sUvB = mat2(0.5898, 0.8076, -0.8076, 0.5898) * (vIslandLocalPos.xz * 0.3333);
+    _s4SandB = texture2D(uSandDuneTex, _sUvB);
+  } else {
+    _s4SandB = vec4(0.5, 0.5, 0.5, 0.0);
+  }
   float _duneDistFade = 1.0 - smoothstep(130.0, 340.0, vIslandDist);
   _sandHeight = mix(0.5, _s4SandA.r * 0.62 + _s4SandB.r * 0.38, _duneDistFade);
   _sandSparkle = _s4SandB.a;
@@ -443,12 +435,14 @@ async function loadS4HeightAsset(url, dstSize = 256) {
   ctx2d.drawImage(img, 0, 0);
   const rgba = ctx2d.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
   const { grid, size } = decodeHeightGridFromRgba(rgba, img.naturalWidth, img.naturalHeight, dstSize);
-  const heightTex = new THREE.Texture(img);
+  const halfData = new Uint16Array(size * size);
+  for (let i = 0; i < halfData.length; i++) halfData[i] = THREE.DataUtils.toHalfFloat(grid[i]);
+  const heightTex = new THREE.DataTexture(halfData, size, size, THREE.RedFormat, THREE.HalfFloatType);
   heightTex.flipY = false;
   heightTex.colorSpace = THREE.NoColorSpace;
   heightTex.wrapS = heightTex.wrapT = THREE.ClampToEdgeWrapping;
-  heightTex.minFilter = THREE.NearestFilter;
-  heightTex.magFilter = THREE.NearestFilter;
+  heightTex.minFilter = THREE.LinearFilter;
+  heightTex.magFilter = THREE.LinearFilter;
   heightTex.generateMipmaps = false;
   heightTex.needsUpdate = true;
   return { heightTex, grid, size };
@@ -968,8 +962,9 @@ function configureS4Textures(normalTex, maskTex, srgbTexs, linearTexs) {
     tex.flipY = false;
     tex.colorSpace = THREE.NoColorSpace;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.anisotropy = 8;
   }
+  normalTex.anisotropy = 4;
+  maskTex.anisotropy = 1;
   for (const tex of srgbTexs) {
     tex.flipY = false;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -978,11 +973,20 @@ function configureS4Textures(normalTex, maskTex, srgbTexs, linearTexs) {
     tex.flipY = false;
     tex.colorSpace = THREE.NoColorSpace;
   }
-  for (const tex of [...srgbTexs, ...linearTexs]) {
+  for (let i = 0; i < srgbTexs.length; i++) {
+    const tex = srgbTexs[i];
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = 4;
+    // Index 0 is oblique 3D foliage atlas; indices >= 1 are camera-facing billboards (aniso=1).
+    tex.anisotropy = i === 0 ? 2 : 1;
+  }
+  for (let i = 0; i < linearTexs.length; i++) {
+    const tex = linearTexs[i];
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = i === 0 ? 2 : 1;
   }
 }
 
@@ -1082,7 +1086,6 @@ export async function createS4IslandStage(ctx) {
     skyUniforms,
     textures,
     sceneryList,
-    waterReflections,
     markStaticSubtreeDirty,
     refreshActiveBiome,
   } = ctx;
@@ -1121,9 +1124,6 @@ export async function createS4IslandStage(ctx) {
     /** @type {THREE.Mesh} */ (oceanMesh).geometry = extOceanGeo;
     oceanMesh.visible = true;
   }
-
-  const prevWaterReflSuspended = waterReflections?.isSuspended?.() ?? false;
-  waterReflections?.setSuspended?.(true);
 
   // Register & activate S4-only Far Cry 6 tropical daylight biome (0 impact on S1-S3!)
   // Pass registered spec explicitly so bakeAndActivatePmrem preserves custom sky/Mie/cloud uniforms!
@@ -1401,6 +1401,12 @@ export async function createS4IslandStage(ctx) {
     }
   };
 
+  let prevQtActive = -1;
+  let prevCamX = Infinity;
+  let prevCamY = Infinity;
+  let prevCamZ = Infinity;
+  let prevQtDebug = !quadtreeDebug;
+
   function runQuadtreeSelection() {
     islandGroup.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
@@ -1421,29 +1427,43 @@ export async function createS4IslandStage(ctx) {
       localFrustum,
       qtActiveNodes,
       qtStats,
-      CDLOD_MAX_INSTANCES
+      CDLOD_MAX_INSTANCES,
+      -2.5
     );
-    for (let i = 0; i < active; i++) {
-      const n = qtActiveNodes[i];
-      const o = i * 4;
-      nodeRectArr[o] = n.minX;
-      nodeRectArr[o + 1] = n.minZ;
-      nodeRectArr[o + 2] = n.sizeX;
-      nodeRectArr[o + 3] = n.sizeZ;
-      nodeMorphArr[o] = n.morphStart;
-      nodeMorphArr[o + 1] = n.morphEnd;
-      nodeMorphArr[o + 2] = n.lod;
-      nodeMorphArr[o + 3] = 0;
-    }
-    terrainMesh.count = active;
-    nodeRectAttr.needsUpdate = true;
-    nodeMorphAttr.needsUpdate = true;
+    const qtUnchanged =
+      active === prevQtActive &&
+      Math.abs(camLocalPos.x - prevCamX) < 0.01 &&
+      Math.abs(camLocalPos.y - prevCamY) < 0.01 &&
+      Math.abs(camLocalPos.z - prevCamZ) < 0.01 &&
+      quadtreeDebug === prevQtDebug;
+    if (!qtUnchanged) {
+      for (let i = 0; i < active; i++) {
+        const n = qtActiveNodes[i];
+        const o = i * 4;
+        nodeRectArr[o] = n.minX;
+        nodeRectArr[o + 1] = n.minZ;
+        nodeRectArr[o + 2] = n.sizeX;
+        nodeRectArr[o + 3] = n.sizeZ;
+        nodeMorphArr[o] = n.morphStart;
+        nodeMorphArr[o + 1] = n.morphEnd;
+        nodeMorphArr[o + 2] = n.lod;
+        nodeMorphArr[o + 3] = 0;
+      }
+      terrainMesh.count = active;
+      nodeRectAttr.needsUpdate = true;
+      nodeMorphAttr.needsUpdate = true;
 
-    if (quadtreeDebug) {
-      writeQuadtreeAabbLines(qtActiveNodes, active, aabbPosArr, aabbColArr);
-      aabbGeo.setDrawRange(0, active * 24);
-      aabbPosAttr.needsUpdate = true;
-      aabbColAttr.needsUpdate = true;
+      if (quadtreeDebug) {
+        writeQuadtreeAabbLines(qtActiveNodes, active, aabbPosArr, aabbColArr);
+        aabbGeo.setDrawRange(0, active * 24);
+        aabbPosAttr.needsUpdate = true;
+        aabbColAttr.needsUpdate = true;
+      }
+      prevQtActive = active;
+      prevCamX = camLocalPos.x;
+      prevCamY = camLocalPos.y;
+      prevCamZ = camLocalPos.z;
+      prevQtDebug = quadtreeDebug;
     }
     islandGroup.userData.activeNodes = active;
     islandGroup.userData.culledSubtrees = qtStats.culledSubtrees;
@@ -1612,7 +1632,6 @@ export async function createS4IslandStage(ctx) {
     setFogRange(scene, saved.fogNear, saved.fogFar);
     setActiveBiomeOverride(saved.biomeOverride);
     refreshActiveBiome?.({ reBakePmrem: false });
-    waterReflections?.setSuspended?.(prevWaterReflSuspended);
     disposeAll([
       extOceanGeo,
       blankHorizonTex,
