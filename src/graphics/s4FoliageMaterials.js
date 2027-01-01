@@ -6,7 +6,7 @@
  * @module graphics/s4FoliageMaterials
  */
 import * as THREE from 'three';
-import { S4_BAYER_4X4_GLSL, buildS4BayerFadeFragmentGlsl, buildS4FogFragmentGlsl } from './s4FoliageImpostor.js';
+import { S4_SCREEN_IGN_GLSL, buildS4FadeFragmentGlsl, buildS4FogFragmentGlsl } from './s4FoliageImpostor.js';
 
 const INST_CULL_GLSL = `vec3 _instPos = vec3(0.0);
         float _cullPad = 32.0;
@@ -66,8 +66,7 @@ export function buildBarkMaterial(
         uniform vec2 uFadeInRange;
         uniform vec2 uFadeOutRange;
         varying float vFolDist;
-        varying float vFolLocalY;
-        varying vec2 vFolFadeCoord;`
+        varying float vFolLocalY;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -91,7 +90,6 @@ export function buildBarkMaterial(
           vec4 _fwL = vec4(transformed, 1.0);
         #endif
         vFolLocalY = _fwL.y;
-        vFolFadeCoord = _fwL.xz * 2.2 + vec2(_fwL.y * 1.4, -_fwL.y * 1.1);
         vFolDist = length(cameraPosition - (modelMatrix * _fwL).xyz);`
       );
     shader.fragmentShader = shader.fragmentShader
@@ -104,10 +102,9 @@ export function buildBarkMaterial(
         uniform vec2 uFadeOutRange;
         varying float vFolDist;
         varying float vFolLocalY;
-        varying vec2 vFolFadeCoord;
-        ${S4_BAYER_4X4_GLSL}`
+        ${S4_SCREEN_IGN_GLSL}`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4BayerFadeFragmentGlsl('vFolDist', 'vFolFadeCoord'))
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <fog_fragment>',
         `#include <fog_fragment>
@@ -194,8 +191,7 @@ export function buildFoliageMaterial(
         varying vec3 vFolViewPos;
         varying vec2 vFolUv;
         varying float vFolDist;
-        varying float vFolLocalY;
-        varying vec2 vFolFadeCoord;`
+        varying float vFolLocalY;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -232,7 +228,6 @@ export function buildFoliageMaterial(
         vFolViewPos = vViewPosition;
         vFolUv = uv;
         vFolLocalY = _fwL.y;
-        vFolFadeCoord = _fwL.xz * 2.2 + vec2(_fwL.y * 1.4, -_fwL.y * 1.1);
         vFolDist = length(cameraPosition - (modelMatrix * _fwL).xyz);`
       );
 
@@ -255,11 +250,10 @@ export function buildFoliageMaterial(
         varying vec2 vFolUv;
         varying float vFolDist;
         varying float vFolLocalY;
-        varying vec2 vFolFadeCoord;
         float _s4SssMask;
-        ${S4_BAYER_4X4_GLSL}`
+        ${S4_SCREEN_IGN_GLSL}`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4BayerFadeFragmentGlsl('vFolDist', 'vFolFadeCoord'))
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>

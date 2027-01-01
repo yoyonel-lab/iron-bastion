@@ -1,32 +1,26 @@
 // @ts-check
 /**
- * Branchless 4×4 ordered Bayer threshold helper (`[0.5/16 .. 15.5/16]`) placed in `#include <common>`.
- * Anchored in object/world space so transitions stay locked to foliage with zero screen-space crawl.
+ * 1×1 physical-pixel screen-space Interleaved Gradient Noise (Jimenez 2014) helper in `[0, 1)`.
+ * Eliminates magnified object-space checkerboard blocks while keeping complementary cross-fades fine-grained.
  */
-export const S4_BAYER_4X4_GLSL = `float s4Bayer4x4(vec2 p) {
-  vec2 c = mod(floor(p), 4.0);
-  vec2 q0 = mod(c, 2.0);
-  vec2 q1 = floor(c * 0.5);
-  float b0 = mod(q0.x * 2.0 + q0.y * 3.0, 4.0);
-  float b1 = mod(q1.x * 2.0 + q1.y * 3.0, 4.0);
-  return (b0 * 4.0 + b1 + 0.5) / 16.0;
+export const S4_SCREEN_IGN_GLSL = `float s4ScreenIgn(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }`;
 
 /**
- * Shared complementary `uFadeInRange`/`uFadeOutRange` 4×4 ordered Bayer cross-fade snippet
- * injected at `#include <clipping_planes_fragment>` (pair with `S4_BAYER_4X4_GLSL` in `<common>`).
+ * Shared complementary `uFadeInRange`/`uFadeOutRange` 1-pixel screen-space IGN cross-fade snippet
+ * injected at `#include <clipping_planes_fragment>` (pair with `S4_SCREEN_IGN_GLSL` in `<common>`).
  * @param {string} distVar Varying holding distance to camera.
- * @param {string} coordVar Varying holding object/world-locked Bayer pattern coordinates.
  */
-export function buildS4BayerFadeFragmentGlsl(distVar, coordVar) {
+export function buildS4FadeFragmentGlsl(distVar) {
   return `#include <clipping_planes_fragment>
         if (uFadeInRange.y > uFadeInRange.x) {
           float _fi = smoothstep(uFadeInRange.x, uFadeInRange.y, ${distVar});
-          if (_fi <= 0.001 || (_fi < 0.999 && s4Bayer4x4(${coordVar}) > _fi)) discard;
+          if (_fi <= 0.001 || (_fi < 0.999 && s4ScreenIgn(gl_FragCoord.xy) > _fi)) discard;
         }
         if (uFadeOutRange.y > uFadeOutRange.x) {
           float _fo = smoothstep(uFadeOutRange.x, uFadeOutRange.y, ${distVar});
-          if (_fo >= 0.999 || (_fo > 0.001 && s4Bayer4x4(${coordVar}) <= _fo)) discard;
+          if (_fo >= 0.999 || (_fo > 0.001 && s4ScreenIgn(gl_FragCoord.xy) <= _fo)) discard;
         }`;
 }
 
@@ -73,7 +67,7 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   crownTintStart: 0.0,
   sssStrength: 0.08,
-  windAmp: 0.032,
+  windAmp: 0,
   fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 790])),
   lod0MaxStreamDist: 810,
   lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
@@ -108,7 +102,7 @@ export const S4_CANOPY_CLUSTER_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   crownTintStart: 0.0,
   sssStrength: 0.08,
-  windAmp: 0.024,
+  windAmp: 0,
   fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
   streamRange: /** @type {readonly [number, number]} */ (Object.freeze([1490, 5600])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
@@ -141,7 +135,7 @@ export const S4_PALM_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([1.0, 1.0, 1.0])),
   crownTintStart: 0.38,
   sssStrength: 0.22,
-  windAmp: 0.02,
+  windAmp: 0,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([185, 245])),
   lod0StreamMax: 260,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([185, 245])),
@@ -186,7 +180,7 @@ export const S4_BUSH_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.32, 0.48, 0.22])),
   crownTintStart: 0.0,
   sssStrength: 0.18,
-  windAmp: 0.05,
+  windAmp: 0,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([205, 265])),
   lod0StreamMax: 280,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([205, 265])),
@@ -329,7 +323,7 @@ export function buildFoliageImpostorMaterial(opts) {
   };
   const crownTintStartUniform = { value: spec.crownTintStart ?? 0.0 };
   const sssStrengthUniform = { value: spec.sssStrength };
-  const windAmpUniform = { value: spec.windAmp ?? 0.028 };
+  const windAmpUniform = { value: spec.windAmp ?? 0.0 };
   const geomParamsUniform = {
     value: new THREE.Vector4(spec.centerY, spec.orthoRadius, spec.zBias, spec.alphaCutoff),
   };
@@ -377,8 +371,7 @@ export function buildFoliageImpostorMaterial(opts) {
         varying vec3 vBbFwdView;
         varying vec3 vImpViewPos;
         varying float vImpDist;
-        varying float vImpLocalY;
-        varying vec2 vImpFadeCoord;`
+        varying float vImpLocalY;`
       )
       .replace(
         '#include <project_vertex>',
@@ -438,7 +431,6 @@ export function buildFoliageImpostorMaterial(opts) {
         vBbUpView = normalize(_mv3 * _up);
         vBbFwdView = normalize(_mv3 * _fwd);
         vec4 mvPosition = modelViewMatrix * vec4(_impLocalPos, 1.0);
-        vImpFadeCoord = uv * 32.0 + _tPos.xz * 0.25;
         float _cullPad = 1.6 * uImpGeom.y * max(_sxz, _sy);
         bool _outRange =
           (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
@@ -478,9 +470,8 @@ export function buildFoliageImpostorMaterial(opts) {
         varying vec3 vImpViewPos;
         varying float vImpDist;
         varying float vImpLocalY;
-        varying vec2 vImpFadeCoord;
         float _s4SssMask;
-        ${S4_BAYER_4X4_GLSL}
+        ${S4_SCREEN_IGN_GLSL}
         vec4 sampleImpRow(sampler2D tex, float vCoord) {
           if (vImpAzBlend <= 0.02) return texture2D(tex, vec2(vImpU01.x, vCoord));
           if (vImpAzBlend >= 0.98) return texture2D(tex, vec2(vImpU01.y, vCoord));
@@ -492,7 +483,7 @@ export function buildFoliageImpostorMaterial(opts) {
           return mix(sampleImpRow(tex, vImpV01.x), sampleImpRow(tex, vImpV01.y), vImpElBlend);
         }`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4BayerFadeFragmentGlsl('vImpDist', 'vImpFadeCoord'))
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vImpDist'))
       .replace(
         '#include <map_fragment>',
         `vec4 _imp = sampleImp2x2(map);
