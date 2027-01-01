@@ -7,7 +7,12 @@
  * @module graphics/s4IslandStage
  */
 import * as THREE from 'three';
-import { S4_ISLAND_META, S4_TROPICAL_BIOME_ID, buildS4TropicalBiomeSpec } from '../core/s4IslandDemoLevel.js';
+import {
+  S4_TROPICAL_BIOME_ID,
+  buildS4IslandMeta,
+  buildS4TropicalBiomeSpec,
+  resolveS4IslandScale,
+} from '../core/s4IslandDemoLevel.js';
 import { getActiveBiomeOverride, registerBiomeSpec, setActiveBiomeOverride } from '../core/biomeRegistry.js';
 import {
   CDLOD_LOD_COLORS,
@@ -19,6 +24,7 @@ import {
   S4_TERRAIN_H_SPAN,
   bakeS4MacroAlbedoPixels,
   buildQuadtreeFromHeightGrid,
+  computeS4HeightTexelSpacingM,
   createHeightSampler,
   createQuadtreeStats,
   decodeHeightGridFromRgba,
@@ -27,6 +33,7 @@ import {
   selectQuadtreeNodes,
   stampContactAoIntoMask,
 } from './s4TerrainQuadtree.js';
+import { createS4ClipmapHeightSampler, createS4TerrainClipmap, resolveS4ClipmapSpec } from './s4TerrainClipmap.js';
 import { buildBeachEdgeDetails, buildSandMicroDuneTex } from './s4BeachAssets.js';
 import { buildS4FoliageSystem } from './s4FoliageAssets.js';
 import { S4_FAST_IBL_FRAG_GLSL } from './s4FoliageImpostor.js';
@@ -51,12 +58,35 @@ const S4_CAMERA_NEAR = 1.8;
 const S4_OCEAN_INNER_SEGS = 104;
 const S4_OCEAN_OUTER_RINGS = [620, 860, 1180, 1580, 2050, 2600, 3250, 4050, 5000, 6200];
 const S4_FLORA_FADE_FAR = 3850;
+const _camFwdWorld = new THREE.Vector3();
+const _camFwdLocal = new THREE.Vector3();
+
+const S4_CLIPMAP_COMMON_GLSL = /* glsl */ `
+vec2 s4ClipUv(vec2 xz, vec4 ring) {
+  return xz * ring.w + vec2(0.5 / uClipRingSize);
+}
+float s4ClipCheb(vec2 xz, vec4 ring) {
+  vec2 rel = (xz - (ring.xy + ring.z * 0.5)) * (2.0 * ring.w);
+  return max(abs(rel.x), abs(rel.y));
+}
+vec2 s4MacroSliceUv(vec2 xz) {
+  float pad = 0.5 / uClipRingSize;
+  return clamp((xz + uIslandBounds.xy) / uIslandBounds.zw, vec2(pad), vec2(1.0 - pad));
+}`;
 
 const ISLAND_VERT_COMMON = /* glsl */ `
 #include <common>
+#ifdef S4_USE_CLIPMAP
+uniform highp sampler2DArray uClipHeight;
+uniform highp vec4 uClipRing0;
+uniform highp vec4 uClipRing1;
+uniform highp float uClipRingSize;
+uniform float uClipEnabled;
+#else
 uniform sampler2D uIslandHeight;
+#endif
 uniform vec3 uCamLocalPos;
-uniform vec4 uIslandBounds;
+uniform highp vec4 uIslandBounds;
 uniform vec2 uHeightRange;
 attribute vec2 aGridCoord;
 attribute float aSkirt;
@@ -72,15 +102,40 @@ varying vec2 vGridCoord;
 varying float vNodeLod;
 varying float vMorphK;
 
+#ifdef S4_USE_CLIPMAP
+${S4_CLIPMAP_COMMON_GLSL}
+float sampleS4ClipHeight(vec2 xz) {
+  float d0 = s4ClipCheb(xz, uClipRing0);
+  if (d0 <= 0.85) return texture(uClipHeight, vec3(s4ClipUv(xz, uClipRing0), 0.0)).r;
+  if (d0 < 0.98) {
+    float h0 = texture(uClipHeight, vec3(s4ClipUv(xz, uClipRing0), 0.0)).r;
+    float h1 = texture(uClipHeight, vec3(s4ClipUv(xz, uClipRing1), 1.0)).r;
+    return mix(h0, h1, smoothstep(0.85, 0.98, d0));
+  }
+  float d1 = s4ClipCheb(xz, uClipRing1);
+  if (d1 <= 0.85) return texture(uClipHeight, vec3(s4ClipUv(xz, uClipRing1), 1.0)).r;
+  if (d1 < 0.98) {
+    float h1 = texture(uClipHeight, vec3(s4ClipUv(xz, uClipRing1), 1.0)).r;
+    float h2 = texture(uClipHeight, vec3(s4MacroSliceUv(xz), 2.0)).r;
+    return mix(h1, h2, smoothstep(0.85, 0.98, d1));
+  }
+  return texture(uClipHeight, vec3(s4MacroSliceUv(xz), 2.0)).r;
+}
+#else
 float sampleS4HeightBilinear(vec2 uv) {
   return texture2D(uIslandHeight, clamp(uv, 0.0, 1.0)).r;
-}`;
+}
+#endif`;
 
 const ISLAND_VERT_BEGIN = /* glsl */ `
 vec2 _g = aGridCoord;
 vec2 _rawXZ = aNodeRect.xy + (_g / 16.0) * aNodeRect.zw;
 vec2 _rawUv = clamp((_rawXZ + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
+#ifdef S4_USE_CLIPMAP
+float _rawY = sampleS4ClipHeight(_rawXZ);
+#else
 float _rawY = sampleS4HeightBilinear(_rawUv);
+#endif
 float _dCam = length(vec3(_rawXZ.x, _rawY, _rawXZ.y) - uCamLocalPos);
 float _morphK = clamp((_dCam - aNodeMorph.x) / max(aNodeMorph.y - aNodeMorph.x, 1.0), 0.0, 1.0);
 // Exact CDLOD 2:1 vertex morphing: odd grid vertices slide smoothly onto coarse even neighbors!
@@ -88,7 +143,11 @@ vec2 _fracPart = mod(_g, 2.0);
 vec2 _morphedG = _g - _fracPart * _morphK;
 vec2 _worldXZ = aNodeRect.xy + (_morphedG / 16.0) * aNodeRect.zw;
 vec2 _uv = clamp((_worldXZ + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
+#ifdef S4_USE_CLIPMAP
+float _y = (_morphK > 0.001 && (_fracPart.x + _fracPart.y) > 0.5) ? sampleS4ClipHeight(_worldXZ) : _rawY;
+#else
 float _y = (_morphK > 0.001 && (_fracPart.x + _fracPart.y) > 0.5) ? sampleS4HeightBilinear(_uv) : _rawY;
+#endif
 float _skirtDrop = aSkirt * clamp(max(aNodeRect.z, aNodeRect.w) * 0.025, 2.0, 18.0);
 vec3 transformed = vec3(_worldXZ.x, _y - _skirtDrop, _worldXZ.y);
 vIslandLocalPos = vec3(_worldXZ.x, _y, _worldXZ.y);
@@ -107,7 +166,17 @@ vIslandDist = length(cameraPosition - _iwP.xyz);`;
 
 const ISLAND_FRAG_COMMON = /* glsl */ `
 #include <common>
+#ifdef S4_USE_CLIPMAP
+uniform highp sampler2DArray uClipNormal;
+uniform highp sampler2DArray uClipAo;
+uniform highp vec4 uClipRing0;
+uniform highp vec4 uClipRing1;
+uniform highp float uClipRingSize;
+uniform highp vec4 uIslandBounds;
+uniform float uClipEnabled;
+#else
 uniform sampler2D uIslandNormal;
+#endif
 uniform sampler2D uIslandMacroAlbedo;
 uniform sampler2D uIslandMask;
 uniform sampler2D uDetailNoise;
@@ -138,11 +207,40 @@ vec4 _s4SandB;
 float _s4ForestMask;
 float _s4BermTurf;
 float _s4WetZone;
-float _s4DrySandMask;`;
+float _s4DrySandMask;
+
+#ifdef S4_USE_CLIPMAP
+${S4_CLIPMAP_COMMON_GLSL}
+vec3 unpackClipNorm(vec2 rg) {
+  vec2 xz = rg * 2.0 - 1.0;
+  return vec3(xz.x, sqrt(max(1e-4, 1.0 - dot(xz, xz))), xz.y);
+}
+vec3 sampleS4ClipNormal(vec2 xz) {
+  float d0 = s4ClipCheb(xz, uClipRing0);
+  if (d0 <= 0.85) return normalize(unpackClipNorm(texture(uClipNormal, vec3(s4ClipUv(xz, uClipRing0), 0.0)).rg));
+  if (d0 < 0.98) {
+    vec3 n0 = unpackClipNorm(texture(uClipNormal, vec3(s4ClipUv(xz, uClipRing0), 0.0)).rg);
+    vec3 n1 = unpackClipNorm(texture(uClipNormal, vec3(s4ClipUv(xz, uClipRing1), 1.0)).rg);
+    return normalize(mix(n0, n1, smoothstep(0.85, 0.98, d0)));
+  }
+  float d1 = s4ClipCheb(xz, uClipRing1);
+  if (d1 <= 0.85) return normalize(unpackClipNorm(texture(uClipNormal, vec3(s4ClipUv(xz, uClipRing1), 1.0)).rg));
+  if (d1 < 0.98) {
+    vec3 n1 = unpackClipNorm(texture(uClipNormal, vec3(s4ClipUv(xz, uClipRing1), 1.0)).rg);
+    vec3 n2 = unpackClipNorm(texture(uClipNormal, vec3(s4MacroSliceUv(xz), 2.0)).rg);
+    return normalize(mix(n1, n2, smoothstep(0.85, 0.98, d1)));
+  }
+  return normalize(unpackClipNorm(texture(uClipNormal, vec3(s4MacroSliceUv(xz), 2.0)).rg));
+}
+#endif`;
 
 const ISLAND_FRAG_MAP = /* glsl */ `
 // Distant fast path (>= 1050 m): 2 texture taps total (baked 512² macro albedo + normal), 0 mask/noise/sand/ALU!
+#ifdef S4_USE_CLIPMAP
+vec3 _nMap = sampleS4ClipNormal(vIslandLocalPos.xz);
+#else
 vec3 _nMap = normalize(texture2D(uIslandNormal, vIslandUv).xyz * 2.0 - 1.0);
+#endif
 // Uniform CDLOD grid + lossless 1024² heightfield normal: zero decimated vertex sawtooth!
 _s4NLocal = _nMap;
 _s4SandA = vec4(0.5, 0.5, 0.5, 0.0);
@@ -158,6 +256,13 @@ if (vIslandDist >= 1050.0) {
   diffuseColor.rgb = texture2D(uIslandMacroAlbedo, vIslandUv).rgb;
 } else {
   _s4Mask = texture2D(uIslandMask, vIslandUv);
+#ifdef S4_USE_CLIPMAP
+  float _aoD0 = s4ClipCheb(vIslandLocalPos.xz, uClipRing0);
+  if (_aoD0 < 0.98) {
+    float _clipAo = texture(uClipAo, vec3(s4ClipUv(vIslandLocalPos.xz, uClipRing0), 0.0)).r;
+    _s4Mask.a = mix(_clipAo, _s4Mask.a, smoothstep(0.85, 0.98, _aoD0));
+  }
+#endif
   float _trueSlopeUp = clamp(_nMap.y, 0.0, 1.0);
   float _steepMask = smoothstep(0.42, 0.78, _trueSlopeUp);
 
@@ -453,8 +558,9 @@ function mulberry32(seed) {
  * Float32 elevation grid for O(1) CPU height sampling & exact Quadtree AABBs.
  * @param {string} url
  * @param {number} [dstSize=256]
+ * @param {boolean} [createGpuTex=true]
  */
-async function loadS4HeightAsset(url, dstSize = 256) {
+async function loadS4HeightAsset(url, dstSize = 256, createGpuTex = true) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   await new Promise((resolve, reject) => {
@@ -470,6 +576,7 @@ async function loadS4HeightAsset(url, dstSize = 256) {
   ctx2d.drawImage(img, 0, 0);
   const rgba = ctx2d.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
   const { grid, size } = decodeHeightGridFromRgba(rgba, img.naturalWidth, img.naturalHeight, dstSize);
+  if (!createGpuTex) return { heightTex: null, grid, size };
   const halfData = new Uint16Array(size * size);
   for (let i = 0; i < halfData.length; i++) halfData[i] = THREE.DataUtils.toHalfFloat(grid[i]);
   const heightTex = new THREE.DataTexture(halfData, size, size, THREE.RedFormat, THREE.HalfFloatType);
@@ -487,8 +594,9 @@ async function loadS4HeightAsset(url, dstSize = 256) {
  * Loads `s4_island_mask.webp` into a mutable RGBA `Uint8Array` DataTexture so contact AO
  * can be stamped directly into `uIslandMask.a` (zero decals, zero transparent overdraw).
  * @param {string} url
+ * @param {number} [targetSize=0] Optional downsampled power-of-two dimension (disables mipmaps for VRAM headroom).
  */
-async function loadS4MaskAsset(url) {
+async function loadS4MaskAsset(url, targetSize = 0) {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   await new Promise((resolve, reject) => {
@@ -496,22 +604,23 @@ async function loadS4MaskAsset(url) {
     img.onerror = () => reject(new Error(`Failed to load S4 mask: ${url}`));
     img.src = url;
   });
-  const width = img.naturalWidth;
-  const height = img.naturalHeight;
+  const compact = targetSize > 0 && targetSize < Math.max(img.naturalWidth, img.naturalHeight);
+  const width = compact ? targetSize : img.naturalWidth;
+  const height = compact ? targetSize : img.naturalHeight;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx2d) throw new Error('2D canvas unavailable for S4 mask decode');
-  ctx2d.drawImage(img, 0, 0);
+  ctx2d.drawImage(img, 0, 0, width, height);
   const data = new Uint8Array(ctx2d.getImageData(0, 0, width, height).data);
   const maskTex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
   maskTex.flipY = false;
   maskTex.colorSpace = THREE.NoColorSpace;
   maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
-  maskTex.minFilter = THREE.LinearMipmapLinearFilter;
+  maskTex.minFilter = compact ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
   maskTex.magFilter = THREE.LinearFilter;
-  maskTex.generateMipmaps = true;
+  maskTex.generateMipmaps = !compact;
   maskTex.anisotropy = 1;
   maskTex.needsUpdate = true;
   return { maskTex, data, width, height };
@@ -798,15 +907,15 @@ function buildExtendedS1OceanGeometry(innerSeg = S4_OCEAN_INNER_SEGS, outerRings
  * @param {number} x
  * @param {number} fallbackZ
  */
-function findShorelineZ(sampleHeight, x, fallbackZ) {
-  let zLo = 460;
-  let zHi = 920;
+function findShorelineZ(sampleHeight, x, fallbackZ, zLoInit = 460, zHiInit = 920, step = 4) {
+  let zLo = zLoInit;
+  let zHi = zHiInit;
   let found = false;
   let prevY = sampleHeight(x, zLo)?.y ?? 1;
-  for (let z = zLo + 4; z <= zHi; z += 4) {
+  for (let z = zLo + step; z <= zHi; z += step) {
     const y = sampleHeight(x, z)?.y ?? -5;
     if (prevY > 0 && y <= 0) {
-      zLo = z - 4;
+      zLo = z - step;
       zHi = z;
       found = true;
       break;
@@ -878,18 +987,23 @@ function buildCollarIndices(segs, rings, stride) {
  * Extracts the exact `h = 0` beach bay shoreline contour from `sampleHeight` and builds a lean
  * 2-strip S1 `waterCollar` ribbon (`384` tris, `1 DC`, rides `evalWaterSwellHeight + 0.11`).
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
+ * @param {{ sizeX: number }} [bounds]
  * @returns {THREE.BufferGeometry}
  */
-function buildBeachCollarGeometry(sampleHeight) {
+function buildBeachCollarGeometry(sampleHeight, bounds = DEFAULT_S4_TERRAIN_BOUNDS) {
+  const s = bounds.sizeX / DEFAULT_S4_TERRAIN_BOUNDS.sizeX;
   const segs = 96;
-  const xMin = -620;
-  const xMax = 620;
+  const xMin = -620 * s;
+  const xMax = 620 * s;
+  const zLo = 460 * s;
+  const zHi = 920 * s;
+  const zStep = 4 * s;
   const xs = new Float32Array(segs + 1);
   const zs = new Float32Array(segs + 1);
   for (let i = 0; i <= segs; i++) {
     const x = xMin + (xMax - xMin) * (i / segs);
     xs[i] = x;
-    zs[i] = findShorelineZ(sampleHeight, x, i > 0 ? zs[i - 1] : 695);
+    zs[i] = findShorelineZ(sampleHeight, x, i > 0 ? zs[i - 1] : 695 * s, zLo, zHi, zStep);
   }
   smoothShorelineZ(zs, 2);
 
@@ -973,7 +1087,7 @@ function buildCoastalComposition(
   clusterStreamMax
 ) {
   const rng = mulberry32(20260417);
-  const beachDetails = buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform);
+  const beachDetails = buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform, bounds);
   /** @type {Array<{x:number,y:number,z:number,r:number}>} */
   const contactAoCollector = [];
   const foliage = buildS4FoliageSystem(parent, sampleHeight, {
@@ -1028,11 +1142,12 @@ function restoreObjectsVisibility(list, visList) {
 
 function configureS4Textures(normalTex, maskTex, srgbTexs, linearTexs) {
   for (const tex of [normalTex, maskTex]) {
+    if (!tex) continue;
     tex.flipY = false;
     tex.colorSpace = THREE.NoColorSpace;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   }
-  normalTex.anisotropy = 4;
+  if (normalTex) normalTex.anisotropy = 4;
   maskTex.anisotropy = 1;
   for (const tex of srgbTexs) {
     tex.flipY = false;
@@ -1145,6 +1260,173 @@ function attachExtendedS4Ocean(oceanMesh, outerRings) {
  * Loads the Réunion island height/normal/mask WebPs and mounts them inside `scene`
  * while keeping the literal unmodified S1 `oceanMesh` / `oceanMat` active (extended to `±6200 m`).
  *
+/**
+ * Loads all Sector 04 texture & heightmap assets in parallel.
+ * Skips legacy `NORMAL_URL` & GPU `heightTex` allocation when `useClipmap` is enabled (-7.33 MB VRAM).
+ * @param {boolean} useClipmap
+ */
+async function loadS4StageAssets(useClipmap, maskTargetSize = 0) {
+  const texLoader = new THREE.TextureLoader();
+  const [
+    heightAsset,
+    normalTex,
+    maskAsset,
+    foliageAlbedoTex,
+    foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex,
+    canopyClusterAlbedoTex,
+    canopyClusterNormalTex,
+    palmImpostorAlbedoTex,
+    palmImpostorNormalTex,
+    bushImpostorAlbedoTex,
+    bushImpostorNormalTex,
+  ] = await Promise.all([
+    loadS4HeightAsset(HEIGHT_URL, 1024, !useClipmap),
+    useClipmap ? Promise.resolve(null) : texLoader.loadAsync(NORMAL_URL),
+    loadS4MaskAsset(MASK_URL, maskTargetSize),
+    texLoader.loadAsync(FOLIAGE_ALBEDO_URL),
+    texLoader.loadAsync(FOLIAGE_NORMAL_URL),
+    texLoader.loadAsync(CANOPY_IMPOSTOR_ALBEDO_URL),
+    texLoader.loadAsync(CANOPY_IMPOSTOR_NORMAL_URL),
+    texLoader.loadAsync(CANOPY_CLUSTER_ALBEDO_URL),
+    texLoader.loadAsync(CANOPY_CLUSTER_NORMAL_URL),
+    texLoader.loadAsync(PALM_IMPOSTOR_ALBEDO_URL),
+    texLoader.loadAsync(PALM_IMPOSTOR_NORMAL_URL),
+    texLoader.loadAsync(BUSH_IMPOSTOR_ALBEDO_URL),
+    texLoader.loadAsync(BUSH_IMPOSTOR_NORMAL_URL),
+  ]);
+  const foliageTexs = {
+    albedoTex: foliageAlbedoTex,
+    normalTex: foliageNormalTex,
+    canopyImpostorAlbedoTex,
+    canopyImpostorNormalTex,
+    canopyClusterAlbedoTex,
+    canopyClusterNormalTex,
+    palmImpostorAlbedoTex,
+    palmImpostorNormalTex,
+    bushImpostorAlbedoTex,
+    bushImpostorNormalTex,
+  };
+  configureS4Textures(
+    normalTex,
+    maskAsset.maskTex,
+    [
+      foliageAlbedoTex,
+      canopyImpostorAlbedoTex,
+      canopyClusterAlbedoTex,
+      palmImpostorAlbedoTex,
+      bushImpostorAlbedoTex,
+    ],
+    [
+      foliageNormalTex,
+      canopyImpostorNormalTex,
+      canopyClusterNormalTex,
+      palmImpostorNormalTex,
+      bushImpostorNormalTex,
+    ]
+  );
+  return { heightAsset, normalTex, maskAsset, foliageTexs };
+}
+
+/**
+ * Builds the `MeshLambertMaterial` for the Sector 04 CDLOD terrain.
+ * Uses the exact untouched `s4-reunion-island-v12-lambert` program at 1x scale,
+ * and enables `#define S4_USE_CLIPMAP 1` (`v13-clipmap`) only when `useClipmap` is true.
+ * @param {Record<string, { value: any }>} islandUniforms
+ * @param {boolean} useClipmap
+ */
+function createS4IslandMaterial(islandUniforms, useClipmap) {
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0xffffff,
+    fog: false,
+    side: THREE.FrontSide,
+  });
+  mat.userData.auditUniforms = islandUniforms;
+  const prefix = useClipmap ? '#define S4_USE_CLIPMAP 1\n' : '';
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, islandUniforms);
+    shader.vertexShader =
+      prefix +
+      shader.vertexShader
+        .replace('#include <common>', ISLAND_VERT_COMMON)
+        .replace('#include <begin_vertex>', ISLAND_VERT_BEGIN)
+        .replace('#include <worldpos_vertex>', ISLAND_VERT_WORLD);
+    shader.fragmentShader =
+      prefix +
+      shader.fragmentShader
+        .replace('#include <common>', ISLAND_FRAG_COMMON)
+        .replace('#include <map_fragment>', ISLAND_FRAG_MAP)
+        .replace('#include <normal_fragment_maps>', ISLAND_FRAG_NORM)
+        .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
+        .replace('#include <envmap_fragment>', '')
+        .replace('#include <lights_fragment_end>', ISLAND_FRAG_LIGHTS_END)
+        .replace('#include <fog_fragment>', ISLAND_FRAG_FOG);
+  };
+  mat.customProgramCacheKey = () =>
+    useClipmap ? 's4-reunion-island-v13-clipmap' : 's4-reunion-island-v12-lambert';
+  return mat;
+}
+
+function resolveClipmapTextureSizing(useClipmap, clipSpec) {
+  const isCompact = useClipmap && clipSpec.ringSize <= 512;
+  return {
+    maskTargetSize: !useClipmap ? 0 : isCompact ? 256 : 512,
+    macroAlbedoSize: isCompact ? 256 : 512,
+  };
+}
+
+function attachStageClipmap(opts) {
+  if (!opts.useClipmap) return null;
+  const clipmap = createS4TerrainClipmap({
+    heightGrid: opts.heightGrid,
+    gridSize: opts.heightGridSize,
+    maskData: new Uint8Array(opts.maskData),
+    maskWidth: opts.maskWidth,
+    maskHeight: opts.maskHeight,
+    aoEntries: opts.aoEntries,
+    bounds: opts.terrainBounds,
+    preset: opts.preset,
+    gpuProfile: opts.gpuProfile,
+  });
+  Object.assign(opts.islandUniforms, clipmap.uniforms, {
+    uClipHeight: { value: clipmap.heightTex },
+    uClipNormal: { value: clipmap.normalTex },
+    uClipAo: { value: clipmap.aoTex },
+  });
+  return clipmap;
+}
+
+function createStageIslandUniforms(opts) {
+  const base = opts.useClipmap
+    ? {}
+    : { uIslandHeight: { value: opts.heightTex }, uIslandNormal: { value: opts.normalTex } };
+  return {
+    ...base,
+    uIslandMacroAlbedo: { value: /** @type {THREE.DataTexture | null} */ (null) },
+    uIslandMask: { value: opts.maskTex },
+    uDetailNoise: { value: opts.detailNoiseTex },
+    uSandDuneTex: { value: opts.sandDuneTex },
+    uTime: { value: 0 },
+    uQuadtreeDebug: { value: opts.quadtreeDebug ? 1.0 : 0.0 },
+    uCamLocalPos: { value: new THREE.Vector3() },
+    uIslandBounds: {
+      value: new THREE.Vector4(
+        opts.terrainBounds.halfX,
+        opts.terrainBounds.halfZ,
+        opts.terrainBounds.sizeX,
+        opts.terrainBounds.sizeZ
+      ),
+    },
+    uHeightRange: { value: new THREE.Vector2(S4_TERRAIN_H_MIN, S4_TERRAIN_H_SPAN) },
+    uFogNear: { value: opts.viewRanges.fogNear },
+    uFogFar: { value: opts.viewRanges.fogFar },
+    uS4FogColor: { value: opts.fogColorVec.clone() },
+    uSunDir: { value: opts.sunDirRef.clone() },
+  };
+}
+
+/**
  * @param {{
  *   renderer?: THREE.WebGLRenderer | null,
  *   scene: THREE.Scene,
@@ -1159,6 +1441,9 @@ function attachExtendedS4Ocean(oceanMesh, outerRings) {
  *   waterReflections?: { isSuspended?: () => boolean, setSuspended?: (next: boolean) => void } | null,
  *   markStaticSubtreeDirty?: (obj: THREE.Object3D) => void,
  *   refreshActiveBiome?: (opts?: { reBakePmrem?: boolean, spec?: any }) => any,
+ *   terrainScale?: number,
+ *   preset?: string,
+ *   gpuProfile?: { id?: string } | null,
  * }} ctx
  */
 export async function createS4IslandStage(ctx) {
@@ -1175,8 +1460,13 @@ export async function createS4IslandStage(ctx) {
     sceneryList,
     markStaticSubtreeDirty,
     refreshActiveBiome,
+    terrainScale = 1,
+    preset = 'HIGH',
+    gpuProfile = null,
   } = ctx;
-  const anchor = S4_ISLAND_META.anchorWorld;
+  const scale = resolveS4IslandScale(terrainScale);
+  const meta = buildS4IslandMeta(scale);
+  const anchor = meta.anchorWorld;
   const anchorX = anchor[0];
   const anchorZ = anchor[2];
 
@@ -1197,7 +1487,14 @@ export async function createS4IslandStage(ctx) {
     biomeOverride: getActiveBiomeOverride(),
   };
 
-  const terrainBounds = { ...DEFAULT_S4_TERRAIN_BOUNDS };
+  const terrainBounds = {
+    halfX: Math.round(DEFAULT_S4_TERRAIN_BOUNDS.halfX * scale),
+    halfZ: Math.round(DEFAULT_S4_TERRAIN_BOUNDS.halfZ * scale),
+    sizeX: Math.round(DEFAULT_S4_TERRAIN_BOUNDS.sizeX * scale),
+    sizeZ: Math.round(DEFAULT_S4_TERRAIN_BOUNDS.sizeZ * scale),
+  };
+  const clipSpec = resolveS4ClipmapSpec(terrainBounds, preset, gpuProfile);
+  const useClipmap = Boolean(clipSpec.enabled);
   const cdlodMaxDepth = resolveCdlodMaxDepth(terrainBounds.sizeX, terrainBounds.sizeZ);
   const viewRanges = resolveS4ViewRanges(terrainBounds);
 
@@ -1239,73 +1536,17 @@ export async function createS4IslandStage(ctx) {
   const sunDirRef =
     oceanUniforms?.uSunDir?.value || skyUniforms?.uSunDir?.value || new THREE.Vector3(0.64206, 0.5618, -0.52167);
 
-  // Lazy load lossless 1024² height + normal + mask + Lot 4 foliage atlas & impostor WebPs in parallel
-  const texLoader = new THREE.TextureLoader();
-  const [
-    heightAsset,
-    normalTex,
-    maskAsset,
-    foliageAlbedoTex,
-    foliageNormalTex,
-    canopyImpostorAlbedoTex,
-    canopyImpostorNormalTex,
-    canopyClusterAlbedoTex,
-    canopyClusterNormalTex,
-    palmImpostorAlbedoTex,
-    palmImpostorNormalTex,
-    bushImpostorAlbedoTex,
-    bushImpostorNormalTex,
-  ] = await Promise.all([
-    loadS4HeightAsset(HEIGHT_URL, 1024),
-    texLoader.loadAsync(NORMAL_URL),
-    loadS4MaskAsset(MASK_URL),
-    texLoader.loadAsync(FOLIAGE_ALBEDO_URL),
-    texLoader.loadAsync(FOLIAGE_NORMAL_URL),
-    texLoader.loadAsync(CANOPY_IMPOSTOR_ALBEDO_URL),
-    texLoader.loadAsync(CANOPY_IMPOSTOR_NORMAL_URL),
-    texLoader.loadAsync(CANOPY_CLUSTER_ALBEDO_URL),
-    texLoader.loadAsync(CANOPY_CLUSTER_NORMAL_URL),
-    texLoader.loadAsync(PALM_IMPOSTOR_ALBEDO_URL),
-    texLoader.loadAsync(PALM_IMPOSTOR_NORMAL_URL),
-    texLoader.loadAsync(BUSH_IMPOSTOR_ALBEDO_URL),
-    texLoader.loadAsync(BUSH_IMPOSTOR_NORMAL_URL),
-  ]);
+  // Lazy load lossless 1024² height + mask (+ normal only at 1x) + Lot 4 foliage atlas & impostor WebPs
+  const { maskTargetSize, macroAlbedoSize } = resolveClipmapTextureSizing(useClipmap, clipSpec);
+  const { heightAsset, normalTex, maskAsset, foliageTexs } = await loadS4StageAssets(useClipmap, maskTargetSize);
   const { heightTex, grid: heightGrid, size: heightGridSize } = heightAsset;
   const { maskTex, data: maskData, width: maskWidth, height: maskHeight } = maskAsset;
-  const foliageTexs = {
-    albedoTex: foliageAlbedoTex,
-    normalTex: foliageNormalTex,
-    canopyImpostorAlbedoTex,
-    canopyImpostorNormalTex,
-    canopyClusterAlbedoTex,
-    canopyClusterNormalTex,
-    palmImpostorAlbedoTex,
-    palmImpostorNormalTex,
-    bushImpostorAlbedoTex,
-    bushImpostorNormalTex,
-  };
-  configureS4Textures(
-    normalTex,
-    maskTex,
-    [
-      foliageAlbedoTex,
-      canopyImpostorAlbedoTex,
-      canopyClusterAlbedoTex,
-      palmImpostorAlbedoTex,
-      bushImpostorAlbedoTex,
-    ],
-    [
-      foliageNormalTex,
-      canopyImpostorNormalTex,
-      canopyClusterNormalTex,
-      palmImpostorNormalTex,
-      bushImpostorNormalTex,
-    ]
-  );
 
   // Build hierarchical CDLOD Quadtree & O(1) CPU height sampler from decoded 16-bit heightmap (1024² exact 1:1)
   const quadtree = buildQuadtreeFromHeightGrid(heightGrid, heightGridSize, cdlodMaxDepth, terrainBounds);
-  const sampleHeight = createHeightSampler(heightGrid, heightGridSize, terrainBounds);
+  const sampleHeight = useClipmap
+    ? createS4ClipmapHeightSampler(heightGrid, heightGridSize, terrainBounds).sampleHeight
+    : createHeightSampler(heightGrid, heightGridSize, terrainBounds);
   const qtStats = createQuadtreeStats(cdlodMaxDepth);
   /** @type {Array<{cx:number,cz:number,minX:number,minZ:number,sizeX:number,sizeZ:number,minY:number,maxY:number,lod:number,morphStart:number,morphEnd:number}>} */
   const qtActiveNodes = [];
@@ -1315,7 +1556,7 @@ export async function createS4IslandStage(ctx) {
   const camLocalPos = new THREE.Vector3();
 
   const initFoamTex = textures?.oceanFoamMap || textures?.oceanNormalMap || null;
-  const shoreCollarGeo = buildBeachCollarGeometry(sampleHeight);
+  const shoreCollarGeo = buildBeachCollarGeometry(sampleHeight, terrainBounds);
   const shoreCollarMat = createWaterCollarMaterial({
     foamTex: initFoamTex,
     surgeSpeed: 1.9,
@@ -1346,47 +1587,21 @@ export async function createS4IslandStage(ctx) {
   let quadtreeDebug = urlParams.get('quadtreeDebug') === '1';
   const silhouetteDebugInit = urlParams.get('silhouetteDebug') === '1';
 
-  const islandUniforms = {
-    uIslandHeight: { value: heightTex },
-    uIslandNormal: { value: normalTex },
-    uIslandMacroAlbedo: { value: /** @type {THREE.DataTexture | null} */ (null) },
-    uIslandMask: { value: maskTex },
-    uDetailNoise: { value: detailNoiseTex },
-    uSandDuneTex: { value: sandDuneTex },
-    uTime: { value: 0 },
-    uQuadtreeDebug: { value: quadtreeDebug ? 1.0 : 0.0 },
-    uCamLocalPos: { value: new THREE.Vector3() },
-    uIslandBounds: {
-      value: new THREE.Vector4(terrainBounds.halfX, terrainBounds.halfZ, terrainBounds.sizeX, terrainBounds.sizeZ),
-    },
-    uHeightRange: { value: new THREE.Vector2(S4_TERRAIN_H_MIN, S4_TERRAIN_H_SPAN) },
-    uFogNear: { value: viewRanges.fogNear },
-    uFogFar: { value: viewRanges.fogFar },
-    uS4FogColor: { value: fogColorVec.clone() },
-    uSunDir: { value: sunDirRef.clone() },
-  };
-
-  const islandMat = new THREE.MeshLambertMaterial({
-    color: 0xffffff,
-    fog: false,
-    side: THREE.FrontSide,
+  const islandUniforms = createStageIslandUniforms({
+    useClipmap,
+    heightTex,
+    normalTex,
+    maskTex,
+    detailNoiseTex,
+    sandDuneTex,
+    quadtreeDebug,
+    terrainBounds,
+    viewRanges,
+    fogColorVec,
+    sunDirRef,
   });
-  islandMat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, islandUniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', ISLAND_VERT_COMMON)
-      .replace('#include <begin_vertex>', ISLAND_VERT_BEGIN)
-      .replace('#include <worldpos_vertex>', ISLAND_VERT_WORLD);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', ISLAND_FRAG_COMMON)
-      .replace('#include <map_fragment>', ISLAND_FRAG_MAP)
-      .replace('#include <normal_fragment_maps>', ISLAND_FRAG_NORM)
-      .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
-      .replace('#include <envmap_fragment>', '')
-      .replace('#include <lights_fragment_end>', ISLAND_FRAG_LIGHTS_END)
-      .replace('#include <fog_fragment>', ISLAND_FRAG_FOG);
-  };
-  islandMat.customProgramCacheKey = () => 's4-reunion-island-v12-lambert';
+
+  const islandMat = createS4IslandMaterial(islandUniforms, useClipmap);
 
   // Single InstancedMesh CDLOD Terrain (1 Draw Call for the entire island!)
   const patchGeo = buildCdlodPatchGeometry(CDLOD_PATCH_GRID);
@@ -1448,9 +1663,21 @@ export async function createS4IslandStage(ctx) {
     islandUniforms.uFogFar,
     viewRanges.clusterStreamMax
   );
+  const clipmap = attachStageClipmap({
+    useClipmap,
+    heightGrid,
+    heightGridSize,
+    maskData,
+    maskWidth,
+    maskHeight,
+    aoEntries: comp.aoEntries,
+    terrainBounds,
+    preset,
+    gpuProfile,
+    islandUniforms,
+  });
   stampContactAoIntoMask(maskData, maskWidth, maskHeight, comp.aoEntries, terrainBounds);
   maskTex.needsUpdate = true;
-  const macroAlbedoSize = 512;
   const macroAlbedoData = bakeS4MacroAlbedoPixels(
     heightGrid,
     heightGridSize,
@@ -1526,6 +1753,11 @@ export async function createS4IslandStage(ctx) {
     invIslandMat.copy(islandGroup.matrixWorld).invert();
     camLocalPos.copy(camera.position).applyMatrix4(invIslandMat);
     islandUniforms.uCamLocalPos.value.copy(camLocalPos);
+    if (clipmap?.spec.enabled) {
+      camera.getWorldDirection(_camFwdWorld);
+      _camFwdLocal.copy(_camFwdWorld).transformDirection(invIslandMat);
+      clipmap.update(camLocalPos.x, camLocalPos.z, renderer, _camFwdLocal.x, _camFwdLocal.z);
+    }
 
     localMvp
       .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -1660,6 +1892,9 @@ export async function createS4IslandStage(ctx) {
     getFoliageQuadtreeStats: () => comp.foliage.getQuadtreeStats(),
     getBeachStats,
     getFoliageStats: () => foliageStats,
+    getClipmapStats: () => (clipmap ? clipmap.getStats() : null),
+    getClipmapSpec: () => clipSpec,
+    getTerrainSpacing: () => computeS4HeightTexelSpacingM(terrainBounds, heightGridSize, cdlodMaxDepth, clipSpec),
     islandGroup,
   };
 
@@ -1753,6 +1988,7 @@ export async function createS4IslandStage(ctx) {
       shoreCollarGeo,
       shoreCollarMat,
       islandMat,
+      clipmap,
       heightTex,
       normalTex,
       macroAlbedoTex,
@@ -1762,16 +1998,16 @@ export async function createS4IslandStage(ctx) {
       aabbGeo,
       aabbMat,
       comp.foliage,
-      foliageAlbedoTex,
-      foliageNormalTex,
-      canopyImpostorAlbedoTex,
-      canopyImpostorNormalTex,
-      canopyClusterAlbedoTex,
-      canopyClusterNormalTex,
-      palmImpostorAlbedoTex,
-      palmImpostorNormalTex,
-      bushImpostorAlbedoTex,
-      bushImpostorNormalTex,
+      foliageTexs.albedoTex,
+      foliageTexs.normalTex,
+      foliageTexs.canopyImpostorAlbedoTex,
+      foliageTexs.canopyImpostorNormalTex,
+      foliageTexs.canopyClusterAlbedoTex,
+      foliageTexs.canopyClusterNormalTex,
+      foliageTexs.palmImpostorAlbedoTex,
+      foliageTexs.palmImpostorNormalTex,
+      foliageTexs.bushImpostorAlbedoTex,
+      foliageTexs.bushImpostorNormalTex,
       comp.boulderInst,
       comp.boulderGeo,
       comp.boulderMat,
@@ -1790,6 +2026,6 @@ export async function createS4IslandStage(ctx) {
     toggleSilhouetteDebug,
     getSilhouetteDebug,
     foliageStats,
-    meta: S4_ISLAND_META,
+    meta,
   };
 }

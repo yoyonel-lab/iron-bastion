@@ -18,7 +18,7 @@ const MIN_S4_PROGRAMS = 5;
 const SHADER_CONSOLE_RE = /webgl|shader|glsl|program|link|compile|three\.webglprogram/i;
 
 function buildCompileAndAuditScript() {
-  return `(() => {
+  return `(async () => {
     const g = window.__IRON_BASTION__;
     const s4 = window.__IRON_BASTION_S4__;
     const gl = g.renderer.getContext();
@@ -112,6 +112,15 @@ function buildCompileAndAuditScript() {
       }
     }
 
+    const clipmapSpec = s4.getClipmapSpec?.() ?? null;
+    const clipmapStats = s4.getClipmapStats?.() ?? null;
+    const spacing = s4.getTerrainSpacing?.() ?? null;
+    try {
+      await g.ensureVramAudit?.();
+    } catch {}
+    const vramSnap = g.auditVram?.() ?? null;
+    const vramTotalMB = typeof vramSnap?.totalMB === 'number' ? Number(vramSnap.totalMB.toFixed(2)) : null;
+
     return {
       ok: !compileError && programFailures.length === 0 && glError === 0,
       compileError,
@@ -123,11 +132,15 @@ function buildCompileAndAuditScript() {
       meshCount: meshNames.length,
       meshNames,
       programFailures,
+      clipmapSpec,
+      clipmapStats,
+      spacing,
+      vramTotalMB,
     };
   })()`;
 }
 
-function collectFailures(audit, shaderConsoleErrors) {
+function collectFailures(audit, shaderConsoleErrors, expectClipmap = false) {
   const failures = [];
   if (audit.compileError) failures.push(`compile/render threw: ${audit.compileError}`);
   if (audit.glError !== 0) failures.push(`gl.getError()=${audit.glError}`);
@@ -140,6 +153,17 @@ function collectFailures(audit, shaderConsoleErrors) {
       `s4 programs/materials ${audit.s4ProgramCount}/${audit.s4MaterialCount} < required ${MIN_S4_PROGRAMS}`
     );
   }
+  if (expectClipmap) {
+    if (!audit.clipmapSpec?.enabled) failures.push('5x expected clipmapSpec.enabled === true');
+    if (!(audit.spacing?.effectiveTexelX <= 3.0)) {
+      failures.push(`5x spacing.effectiveTexelX=${audit.spacing?.effectiveTexelX} > 3.0`);
+    }
+    if (typeof audit.vramTotalMB !== 'number' || audit.vramTotalMB > 130) {
+      failures.push(`5x vramTotalMB=${audit.vramTotalMB} (expected number <= 130)`);
+    }
+  } else if (audit.clipmapSpec?.enabled) {
+    failures.push('1x expected clipmapSpec.enabled === false');
+  }
   for (const pf of audit.programFailures || []) {
     const detail = pf.fragLog || pf.vertLog || pf.progLog || 'unknown link error';
     failures.push(`program ${pf.name} [${pf.cacheKey}] linked=${pf.linked} runnable=${pf.runnable} :: ${detail}`);
@@ -148,18 +172,53 @@ function collectFailures(audit, shaderConsoleErrors) {
   return failures;
 }
 
+async function runSingleS4GlslPass(port, label, query, expectClipmap) {
+  const shaderConsoleErrors = [];
+  let session = null;
+  try {
+    const url = `http://127.0.0.1:${port}/index.html${query}`;
+    session = await openSession(url, label, VIEWPORT, {
+      extraFlags: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+      onConsole: (level, text) => {
+        if (level === 'error' && SHADER_CONSOLE_RE.test(String(text || ''))) {
+          shaderConsoleErrors.push(String(text));
+        }
+      },
+    });
+    await waitUntil(
+      session.evalJS,
+      'Boolean(window.__IRON_BASTION__ && window.__IRON_BASTION_S4__ && window.__IRON_BASTION__.postfx)',
+      { label: `${label} ready`, timeoutMs: 45000 }
+    );
+    await waitFrames(session.call, 4);
+    const evalRes = await session.call('Runtime.evaluate', {
+      expression: buildCompileAndAuditScript(),
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (evalRes?.exceptionDetails) {
+      throw new Error(evalRes.exceptionDetails.text || JSON.stringify(evalRes.exceptionDetails));
+    }
+    const audit = evalRes?.result?.value;
+    if (!audit) throw new Error(`${label} audit returned empty result`);
+    const consoleErrors = (session.errors || []).filter((e) => SHADER_CONSOLE_RE.test(String(e || '')));
+    const allShaderErrors = [...new Set([...shaderConsoleErrors, ...consoleErrors])];
+    const failures = collectFailures(audit, allShaderErrors, expectClipmap);
+    return { ok: failures.length === 0, label, audit, failures };
+  } finally {
+    try {
+      await session?.close?.();
+    } catch {}
+  }
+}
+
 export async function runS4GlslCheck() {
   const port = await getFreePort();
   const server = await startServeSh(port);
-  const shaderConsoleErrors = [];
-  let session = null;
   let cleanupPromise = null;
 
   const cleanup = () =>
     (cleanupPromise ??= (async () => {
-      try {
-        await session?.close?.();
-      } catch {}
       try {
         server?.kill?.('SIGTERM');
         await waitProcessExit(server);
@@ -176,40 +235,30 @@ export async function runS4GlslCheck() {
   process.once('SIGTERM', onSigTerm);
 
   try {
-    const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1`;
-    session = await openSession(url, 'S4_GLSL_CI', VIEWPORT, {
-      extraFlags: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
-      onConsole: (level, text) => {
-        if ((level === 'error' || level === 'warning') && SHADER_CONSOLE_RE.test(String(text || ''))) {
-          if (level === 'error') shaderConsoleErrors.push(String(text));
+    const passes = [
+      await runSingleS4GlslPass(port, 'S4_GLSL_CI_1X', '?demo=s4-island&noattract=1', false),
+      await runSingleS4GlslPass(port, 'S4_GLSL_CI_5X', '?demo=s4-island&noattract=1&s4Scale=5', true),
+    ];
+    const failures = [];
+    for (const p of passes) {
+      const a = p.audit;
+      if (!p.ok) {
+        console.error(`[${p.label}] FAIL (${p.failures.length} issue(s)):`);
+        for (const f of p.failures) {
+          console.error(`  - ${f}`);
+          failures.push(`${p.label}: ${f}`);
         }
-      },
-    });
-
-    await waitUntil(
-      session.evalJS,
-      'Boolean(window.__IRON_BASTION__ && window.__IRON_BASTION_S4__ && window.__IRON_BASTION__.postfx)',
-      { label: 'S4 island ready', timeoutMs: 45000 }
-    );
-    await waitFrames(session.call, 4);
-
-    const audit = await session.evalJS(buildCompileAndAuditScript());
-    if (!audit) throw new Error('S4 GLSL audit returned empty result');
-
-    const consoleErrors = (session.errors || []).filter((e) => SHADER_CONSOLE_RE.test(String(e || '')));
-    const allShaderErrors = [...new Set([...shaderConsoleErrors, ...consoleErrors])];
-    const failures = collectFailures(audit, allShaderErrors);
-
-    if (failures.length > 0) {
-      console.error(`[S4_GLSL_CI] FAIL (${failures.length} issue(s)):`);
-      for (const f of failures) console.error(`  - ${f}`);
-      return { ok: false, audit, failures };
+      } else {
+        const cm = a.clipmapSpec?.enabled
+          ? ` clipmap=on texel=${a.spacing?.effectiveTexelX?.toFixed(2)}m`
+          : ' clipmap=off';
+        const vram = typeof a.vramTotalMB === 'number' ? ` vram=${a.vramTotalMB.toFixed(1)}MB` : '';
+        console.log(
+          `[${p.label}] PASS programs=${a.linkedCount} s4Materials=${a.s4MaterialCount} s4Programs=${a.s4ProgramCount} meshes=${a.meshCount} glError=${a.glError}${cm}${vram}`
+        );
+      }
     }
-
-    console.log(
-      `[S4_GLSL_CI] PASS programs=${audit.linkedCount} s4Materials=${audit.s4MaterialCount} s4Programs=${audit.s4ProgramCount} meshes=${audit.meshCount} glError=${audit.glError}`
-    );
-    return { ok: true, audit, failures: [] };
+    return { ok: failures.length === 0, passes, audit: passes[0].audit, failures };
   } finally {
     process.off('SIGINT', onSigInt);
     process.off('SIGTERM', onSigTerm);

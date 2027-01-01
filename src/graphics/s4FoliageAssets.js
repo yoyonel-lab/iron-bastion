@@ -290,6 +290,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const canopyClusterGeo = buildFoliageImpostorGeo(CL_SPEC.cutout);
   const mats = createFoliageMaterials(opts, timeUniform, fogFarUniform);
 
+  const isScaled = bounds.sizeX > DEFAULT_S4_TERRAIN_BOUNDS.sizeX * 1.1;
   const [pCap, bCap, gCap, cCap, cdCap, csCap, clCap] = [
     palms,
     bushes,
@@ -299,17 +300,23 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     canopySolo,
     canopyClusters,
   ].map((a) => Math.max(1, a.length));
+  const pCap0 = isScaled ? Math.min(pCap, 2048) : pCap;
+  const pCap1 = isScaled ? Math.min(pCap, 4096) : pCap;
+  const bCap0 = isScaled ? Math.min(bCap, 4096) : bCap;
+  const gCap0 = isScaled ? Math.min(gCap, 4096) : gCap;
+  const cCap0 = isScaled ? Math.min(cCap, 4096) : cCap;
+  const cdCap1 = isScaled ? Math.min(cdCap, 16384) : cdCap;
   const meshes = [
-    initStreamedMesh(lod0.trunkGeo, mats.trunkMat0, pCap, 'S4_Palms_Trunk_LOD0', 6),
-    initStreamedMesh(lod0.frondsGeo, mats.frondMat0, pCap, 'S4_Palms_Fronds_LOD0', 9),
-    initStreamedMesh(lod1.trunkGeo, mats.trunkMat1, pCap, 'S4_Palms_Trunk_LOD1', 6),
-    initStreamedMesh(lod1.frondsGeo, mats.frondMat1, pCap, 'S4_Palms_Fronds_LOD1', 9),
+    initStreamedMesh(lod0.trunkGeo, mats.trunkMat0, pCap0, 'S4_Palms_Trunk_LOD0', 6),
+    initStreamedMesh(lod0.frondsGeo, mats.frondMat0, pCap0, 'S4_Palms_Fronds_LOD0', 9),
+    initStreamedMesh(lod1.trunkGeo, mats.trunkMat1, pCap1, 'S4_Palms_Trunk_LOD1', 6),
+    initStreamedMesh(lod1.frondsGeo, mats.frondMat1, pCap1, 'S4_Palms_Fronds_LOD1', 9),
     initStreamedMesh(palmImpGeo, mats.palmImpMat, pCap, 'S4_Palms_Impostor_LOD2', 9),
-    initStreamedMesh(bushGeo, mats.bushMat, bCap, 'S4_Coastal_Bushes_3D', 9),
+    initStreamedMesh(bushGeo, mats.bushMat, bCap0, 'S4_Coastal_Bushes_3D', 9),
     initStreamedMesh(bushImpGeo, mats.bushImpMat, bCap, 'S4_Coastal_Bushes_Impostor_LOD1', 9),
-    initStreamedMesh(grassGeo, mats.grassMat, gCap, 'S4_Coastal_Grass_3D', 9),
-    initStreamedMesh(canopyGeo, mats.canopyMat, cCap, 'S4_Cirque_Canopy_3D', 9),
-    initStreamedMesh(canopyImpGeo, mats.canopyImpMat, cdCap, 'S4_Cirque_Canopy_Impostor_LOD1', 9),
+    initStreamedMesh(grassGeo, mats.grassMat, gCap0, 'S4_Coastal_Grass_3D', 9),
+    initStreamedMesh(canopyGeo, mats.canopyMat, cCap0, 'S4_Cirque_Canopy_3D', 9),
+    initStreamedMesh(canopyImpGeo, mats.canopyImpMat, cdCap1, 'S4_Cirque_Canopy_Impostor_LOD1', 9),
     initStreamedMesh(canopyImpGeo, mats.canopySoloImpMat, csCap, 'S4_Cirque_Canopy_Solo_Impostor_LOD1', 9),
     initStreamedMesh(canopyClusterGeo, mats.canopyClusterMat, clCap, 'S4_Cirque_Canopy_Cluster_LOD2', 9),
   ];

@@ -179,17 +179,21 @@ tasks:
       Pilote en direct l'approche océanique de La Réunion (plage volcanique en croissant,
       lagune, falaises basaltiques & cirque de Mafate) avec l'océan, le ciel, le soleil,
       les nuages volumétriques et le post-FX AgX réels du Secteur 01.
+      Supporte le Clipmap GPU Toroïdal (`SCALE=1..5`, `14x12 km` à `2.93 m/texel` en `5x`).
 
       Usage :
-        task play:s4
+        task play:s4 [SCALE=1..5]
 
       Variables / Défauts :
-        HOST=127.0.0.1 | PORT=8080
+        HOST=127.0.0.1 | PORT=8080 | SCALE=1
 
       Exemples :
         task play:s4
+        task play:s4 SCALE=5
+    vars:
+      SCALE: '{{.SCALE | default "1"}}'
     cmds:
-      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=s4-island&noattract=1"
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?demo=s4-island&noattract=1{{if ne .SCALE "1"}}&s4Scale={{.SCALE}}{{end}}"
 
   bgm:
     aliases: [music, soundtrack]

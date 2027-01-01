@@ -495,20 +495,29 @@ export function stampContactAoIntoMask(maskData, width, height, aoEntries, bound
  * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
  * @param {number} [heightGridSize=1024]
  * @param {number} [maxDepth]
+ * @param {{ enabled?: boolean, l0TexelM?: number } | null} [clipmapSpec=null]
  */
 export function computeS4HeightTexelSpacingM(
   bounds = DEFAULT_S4_TERRAIN_BOUNDS,
   heightGridSize = 1024,
-  maxDepth = resolveCdlodMaxDepth(bounds.sizeX, bounds.sizeZ)
+  maxDepth = resolveCdlodMaxDepth(bounds.sizeX, bounds.sizeZ),
+  clipmapSpec = null
 ) {
   const denom = Math.max(1, heightGridSize - 1);
   const leavesPerAxis = 2 ** maxDepth;
+  const heightTexelX = bounds.sizeX / denom;
+  const heightTexelZ = bounds.sizeZ / denom;
+  const clipmapEnabled = Boolean(clipmapSpec?.enabled);
+  const effectiveTexel = clipmapEnabled && Number.isFinite(clipmapSpec?.l0TexelM) ? clipmapSpec.l0TexelM : null;
   return {
-    heightTexelX: bounds.sizeX / denom,
-    heightTexelZ: bounds.sizeZ / denom,
+    heightTexelX,
+    heightTexelZ,
     leafVertexX: bounds.sizeX / (leavesPerAxis * CDLOD_PATCH_GRID),
     leafVertexZ: bounds.sizeZ / (leavesPerAxis * CDLOD_PATCH_GRID),
     maxDepth,
+    clipmapEnabled,
+    effectiveTexelX: effectiveTexel ?? heightTexelX,
+    effectiveTexelZ: effectiveTexel ?? heightTexelZ,
   };
 }
 
