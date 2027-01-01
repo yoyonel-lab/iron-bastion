@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR, lerp } from '../core/math.js';
 import { resolveSunMode, resolveBloomMode } from '../core/settingsSpecs.js';
 import { resolveEffectiveMsaaSamples, shouldFallbackFxaaForMsaa } from '../core/gpuProfile.js';
-import { quantizeMsaaDrsScale } from '../core/gpuBudgets.js';
+import { quantizeMsaaDrsScale, resolveCappedMaxDims, resolveEffectivePostFxCosts } from '../core/gpuBudgets.js';
 import { ACTIVE_VFX } from '../core/vfxBuiltin.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
@@ -371,13 +371,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   const p = ACTIVE_VFX.p;
+  const initFx = resolveEffectivePostFxCosts(settings, gpuProfile);
   const CinematicLensShader = {
     uniforms: {
       tDiffuse: uVal(null),
       uTime: uVal(0),
       uExposure: uVal(settings.exposure),
-      uGrainIntensity: uVal(settings.grain),
-      uChromaticAberration: uVal(settings.ca),
+      uGrainIntensity: uVal(initFx.grain),
+      uChromaticAberration: uVal(initFx.ca),
       uVignette: uVal(p[15]),
       uDesaturate: uVal(p[14]),
       uGrLo: uVec4(p[7], p[8], p[9], p[13]),
@@ -417,6 +418,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   let activeMaxH = window.innerHeight;
   let activeInternalW = window.innerWidth;
   let activeInternalH = window.innerHeight;
+  let lastCanvasW = 0;
+  let lastCanvasH = 0;
   let activeMsaaScaleBucket = null;
   let aaDebugMode = 0;
 
@@ -514,6 +517,19 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       hdrRenderTarget.scissor.set(0, 0, activeMaxW, activeMaxH);
       hdrRenderTarget.scissorTest = false;
     }
+    if (activeInternalW !== lastCanvasW || activeInternalH !== lastCanvasH) {
+      lastCanvasW = activeInternalW;
+      lastCanvasH = activeInternalH;
+      renderer.setSize(activeInternalW, activeInternalH, false);
+      const bDiv = parseInt(String(settings.bloomDiv), 10) || 2;
+      if (bloomPass && bloomOrigSetSize) {
+        bloomOrigSetSize(
+          Math.max(2, Math.floor(activeInternalW / bDiv)),
+          Math.max(2, Math.floor(activeInternalH / bDiv))
+        );
+      }
+      kawaseBloom?.setSize(activeInternalW, activeInternalH);
+    }
     bloomPass?.materialHighPassFilter?.uniforms?.uViewportUvScale?.value?.set(uvX, uvY);
     kawaseBloom?.setViewportUvScale(uvX, uvY, activeMaxW, activeMaxH);
     const u = cinematicPass?.uniforms;
@@ -539,8 +555,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   const syncMaxDims = () => {
     const d = getCeilingDpr();
-    activeMaxW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * d));
-    activeMaxH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * d));
+    const rawW = Math.max(MIN_VIEWPORT_W_PX, Math.round(window.innerWidth * d));
+    const rawH = Math.max(MIN_VIEWPORT_H_PX, Math.round(window.innerHeight * d));
+    const capped = resolveCappedMaxDims(rawW, rawH, settings, gpuProfile, MIN_VIEWPORT_W_PX, MIN_VIEWPORT_H_PX);
+    activeMaxW = capped.width;
+    activeMaxH = capped.height;
   };
 
   function resizeRenderer() {
@@ -553,6 +572,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     } else camera.updateProjectionMatrix();
     renderer.setPixelRatio(1);
     renderer.setSize(activeMaxW, activeMaxH, false);
+    lastCanvasW = activeMaxW;
+    lastCanvasH = activeMaxH;
     composer.setSize(activeMaxW, activeMaxH);
     const bDiv = parseInt(String(settings.bloomDiv), 10) || 2;
     if (bloomPass && bloomOrigSetSize)
@@ -607,9 +628,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     cinematicPass = wrapTimedPass(new ShaderPass(CinematicLensShader), 'grade');
     cinematicPass.needsSwap = false;
     const u = cinematicPass.uniforms;
+    const effFx = resolveEffectivePostFxCosts(settings, gpuProfile);
     u.uExposure.value = settings.exposure;
-    u.uGrainIntensity.value = settings.grain;
-    u.uChromaticAberration.value = settings.ca;
+    u.uGrainIntensity.value = effFx.grain;
+    u.uChromaticAberration.value = effFx.ca;
     u.uFxaaMode.value = resolveFxaaModeValue();
     syncBloomMode(settings);
     resizeRenderer();

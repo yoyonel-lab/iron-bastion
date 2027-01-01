@@ -18,6 +18,7 @@ import {
 } from './sceneVisualSystems.js';
 import { createEngineSubsystems, isStaticShadowDebugActive, resolveAoUploadBudget } from './engineSubsystems.js';
 import { createGlAuditController } from './glAudit.js';
+import { resolveEffectivePostFxCosts } from '../core/gpuBudgets.js';
 import { disposeR8ExtractWorker } from './r8ExtractWorker.js';
 
 /** Re-exported runtime render-loop helpers, static subtree matrix helpers, and prebaked texture boot loader. */
@@ -85,10 +86,11 @@ function syncPostfxUniforms(postfx, cfg) {
   if (typeof postfx?.syncBloomMode === 'function') postfx.syncBloomMode(cfg);
   else syncFallbackBloom(postfx, cfg, u);
   if (!u) return;
+  const effFx = resolveEffectivePostFxCosts(cfg, postfx?.getGpuProfile?.());
   for (const [k, v] of [
     ['uExposure', cfg.exposure],
-    ['uGrainIntensity', cfg.grain],
-    ['uChromaticAberration', cfg.ca],
+    ['uGrainIntensity', effFx.grain],
+    ['uChromaticAberration', effFx.ca],
   ])
     if (u[k]) u[k].value = v;
   if (u.uFxaaMode)
