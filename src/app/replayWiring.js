@@ -167,7 +167,7 @@ async function launchV2RailDemoMode(b, captureMode) {
  * @returns {Promise<void>}
  */
 async function launchS4IslandDemoMode(b, captureMode) {
-  b.splash.dismissImmediate();
+  b.splash.setStage?.(86, 'Loading Sector 04 Réunion…');
   const [
     { S4_ISLAND_DEMO_LEVEL_ID, buildS4IslandDemoLevel },
     { validateLevelDefinition },
@@ -219,7 +219,13 @@ async function launchS4IslandDemoMode(b, captureMode) {
   b.refs.s4TimelineDock.render();
   if (!captureMode) {
     b.refs.loop.start();
+    await b.splash.yieldToPaint?.();
+    await b.splash.yieldToPaint?.();
+    b.splash.setStage?.(LAUNCH_READY_STAGE_PCT, 'Ready for launch', 'firstFrameReadyMs');
+    b.splash.dismissImmediate();
     scheduleSecondaryPrecompile(b);
+  } else {
+    b.splash.dismissImmediate();
   }
 }
 
