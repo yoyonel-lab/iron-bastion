@@ -22,6 +22,7 @@ import {
   partitionCanopyClusters,
 } from '../src/graphics/s4FoliageCluster.js';
 import {
+  S4_FAST_IBL_FRAG_GLSL,
   S4_SCREEN_IGN_GLSL,
   S4_BUSH_IMPOSTOR_SPEC,
   S4_CANOPY_CLUSTER_SPEC,
@@ -32,6 +33,8 @@ import {
   buildS4FadeFragmentGlsl,
   buildS4FogFragmentGlsl,
 } from '../src/graphics/s4FoliageImpostor.js';
+import { resolveCappedMaxDims, resolveEffectivePostFxCosts } from '../src/core/gpuBudgets.js';
+import { syncOceanMeshDetail } from '../src/graphics/environmentWater.js';
 import { S4_SILHOUETTE_LAYER, createS4SilhouetteOverlay } from '../src/graphics/s4SilhouetteDebug.js';
 import {
   FOLIAGE_QT_CELLS,
@@ -64,6 +67,7 @@ import {
   resolveCdlodMaxDepth,
   resolveS4ViewRanges,
   selectQuadtreeNodes,
+  stampContactAoIntoMask,
 } from '../src/graphics/s4TerrainQuadtree.js';
 
 function makeSyntheticGrid(size = 65) {
@@ -568,7 +572,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     uniforms: {},
     vertexShader: '#include <common>\n#include <project_vertex>\n#include <worldpos_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_maps>\n#include <envmap_fragment>\n#include <lights_fragment_end>\n#include <fog_fragment>',
   };
   mat.onBeforeCompile(mockShader, /** @type {any} */ (null));
   assert.ok(mockShader.uniforms.uImpostorNormal.value === normalTex);
@@ -601,19 +605,22 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.equal(S4_BUSH_IMPOSTOR_SPEC.crownTintStart, 0.0);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.crownTintStart, 0.38);
   assert.ok(buildS4FogFragmentGlsl('vX', 'vY', 'vP').includes('smoothstep(1350.0, 5600.0, vX)'));
-  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.fadeRange, [650, 790]);
-  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist, 810);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.fadeRange, [460, 560]);
+  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist, 580);
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [1520, 1760]);
-  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [630, 1790]);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [440, 1790]);
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
   assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut);
   assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [1490, 5600]);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.centerY, 0.3);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.orthoRadius, 1.28);
-  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.windAmp, 0);
-  assert.equal(S4_CANOPY_CLUSTER_SPEC.windAmp, 0);
-  assert.equal(S4_PALM_IMPOSTOR_SPEC.windAmp, 0);
-  assert.equal(S4_BUSH_IMPOSTOR_SPEC.windAmp, 0);
+  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.windAmp, 0.26);
+  assert.equal(S4_CANOPY_CLUSTER_SPEC.windAmp, 0.22);
+  assert.equal(S4_PALM_IMPOSTOR_SPEC.windAmp, 0.28);
+  assert.equal(S4_BUSH_IMPOSTOR_SPEC.windAmp, 0.18);
+  assert.ok(mockShader.fragmentShader.includes('_s4IblWn'), 'impostor uses fast hemisphere IBL');
+  assert.ok(!mockShader.fragmentShader.includes('#include <lights_fragment_maps>'));
+  assert.ok(!mockShader.fragmentShader.includes('#include <envmap_fragment>'));
   const clusterCut = buildFoliageImpostorGeo(S4_CANOPY_CLUSTER_SPEC.cutout);
   assert.equal(clusterCut.index.count / 3, 6, 'cluster octagon cutout is 6 tris');
   clusterCut.dispose();
@@ -803,9 +810,12 @@ function assertFoliageMaterialShader(group, name) {
     vertexShader:
       '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_maps>\n#include <envmap_fragment>\n#include <lights_fragment_end>\n#include <fog_fragment>',
   };
   mesh.material.onBeforeCompile(shader, /** @type {any} */ (null));
+  assert.ok(shader.fragmentShader.includes('_s4IblWn'), `${name} uses fast hemisphere IBL`);
+  assert.ok(!shader.fragmentShader.includes('#include <lights_fragment_maps>'), `${name} strips PMREM IBL`);
+  assert.ok(!shader.fragmentShader.includes('#include <envmap_fragment>'), `${name} strips envmap fetch`);
   assert.ok(shader.uniforms.uTime && shader.uniforms.uS4FogColor);
   assert.ok(shader.vertexShader.includes('aWindWeight'));
   assert.ok(!shader.vertexShader.includes('vFolFadeCoord'), `${name} has no blocky world-space fade varying`);
@@ -814,16 +824,19 @@ function assertFoliageMaterialShader(group, name) {
   assert.ok(!shader.vertexShader.includes('_fadeOutCull'), `${name} zero vertex _fadeOutCull popping`);
   assert.ok(shader.fragmentShader.includes('float s4ScreenIgn(vec2 p)'), `${name} defines s4ScreenIgn`);
   assert.ok(shader.fragmentShader.includes('s4ScreenIgn(gl_FragCoord.xy)'), `${name} uses 1px screen IGN fade`);
-  if (name === 'S4_Palms_Fronds_LOD0' || name === 'S4_Palms_Fronds_LOD1') {
+  if (name === 'S4_Palms_Fronds_LOD0') {
     assert.ok(shader.vertexShader.includes('vFolTanView') && shader.vertexShader.includes('vFolBitanView'));
     assert.ok(shader.fragmentShader.includes('vFolTanView') && shader.fragmentShader.includes('uFoliageNormal'));
     assert.equal(progId, 's4-foliage-v5-lambert');
   }
   if (name === 'S4_Palms_Fronds_LOD1') {
-    assert.equal(mesh.material.alphaTest, 0.42);
-    assert.ok(mesh.material.map !== null, 'LOD1 palm fronds use pinnate atlas map');
+    assert.equal(progId, 's4-foliage-opaque-v1');
+    assert.equal(mesh.material.alphaTest, 0);
+    assert.equal(mesh.material.map, null);
+    assert.ok(!shader.fragmentShader.includes('uFoliageNormal'), 'opaque LOD1 skips normal map fetch');
+    assert.ok(!shader.vertexShader.includes('vFolTanView'), 'opaque LOD1 skips tangent varying');
     assert.equal(mesh.renderOrder, 9);
-    assert.equal(mesh.geometry.index.count / 3, 56, '7 pinnate palm fronds x 2 segs');
+    assert.equal(mesh.geometry.index.count / 3, 54, '9 tapered-ribbon palm fronds x 3 segs x 2 tris');
   }
 }
 
@@ -991,7 +1004,12 @@ test('buildS4FoliageSystem.dispose calls dispose() on all 12 InstancedMeshes', (
     };
   }
   const cacheKeys = new Set(meshes.map((m) => m.material.customProgramCacheKey()));
-  assert.deepEqual([...cacheKeys].sort(), ['s4-bark-v5-cull', 's4-foliage-impostor-v3', 's4-foliage-v5-lambert']);
+  assert.deepEqual([...cacheKeys].sort(), [
+    's4-bark-v5-cull',
+    's4-foliage-impostor-v3',
+    's4-foliage-opaque-v1',
+    's4-foliage-v5-lambert',
+  ]);
   sys.dispose();
   assert.equal(disposed.length, 12, 'every InstancedMesh must be disposed');
   assert.ok(disposed.includes('S4_Cirque_Canopy_Solo_Impostor_LOD1'));
@@ -1066,7 +1084,7 @@ test('committed S4 impostor normal WebPs are lossless VP8L and albedo atlases ha
   };
   for (const t of targets) {
     const rgba = decodeWebpRgba(path.join(texDir, t.alb));
-    if (!rgba) continue;
+    assert.ok(rgba, `${t.alb} must decode via ffmpeg (never skip silently)`);
     const w = 1024;
     const h = 256;
     assert.equal(rgba.length, w * h * 4, `${t.alb} must decode to ${w}x${h} RGBA`);
@@ -1421,10 +1439,13 @@ test('all 4 S4 foliage scatterers are deterministic, finite, and scale past lega
   assertFiniteAll(s5.bushes, 'bushes');
   assertFiniteAll(s5.grass, 'grass');
   assertFiniteAll(s5.canopy, 'canopy');
-  assert.ok(s5.palms.length > 284, `expected > 284 palms at 5x, got ${s5.palms.length}`);
-  assert.ok(s5.bushes.length > 820, `expected > 820 bushes at 5x, got ${s5.bushes.length}`);
+  const canopyRatio = s5.canopy.length / s1a.canopy.length;
+  const palmRatio = s5.palms.length / s1a.palms.length;
+  const bushRatio = s5.bushes.length / s1a.bushes.length;
+  assert.ok(canopyRatio >= 18 && canopyRatio <= 30, `canopy 5x ratio ${canopyRatio.toFixed(2)} not in [18, 30]`);
+  assert.ok(palmRatio >= 12 && palmRatio <= 32, `palm 5x ratio ${palmRatio.toFixed(2)} not in [12, 32]`);
+  assert.ok(bushRatio >= 12 && bushRatio <= 32, `bush 5x ratio ${bushRatio.toFixed(2)} not in [12, 32]`);
   assert.ok(s5.grass.length > 540, `expected > 540 grass at 5x, got ${s5.grass.length}`);
-  assert.ok(s5.canopy.length > s1a.canopy.length * 10, `expected canopy scaling at 5x`);
 });
 
 test('selectQuadtreeNodes culls submerged seafloor subtrees when minMaxY=-2.5', () => {
@@ -1451,33 +1472,80 @@ test('selectQuadtreeNodes culls submerged seafloor subtrees when minMaxY=-2.5', 
   }
 });
 
-test('selectFoliageCells returns visible cells sorted ascending front-to-back by dMin', () => {
-  const items = [
-    { x: -1200, y: 10, z: -900 },
-    { x: 10, y: 10, z: 20 },
-    { x: 600, y: 10, z: 400 },
-    { x: -400, y: 10, z: -100 },
-    { x: 1100, y: 10, z: -800 },
-  ];
+test('compactLayerToInstancedMesh sorts matched cells front-to-back only when dirty (insertion + heapsort)', () => {
+  const items = [];
+  for (let i = 0; i < 40; i++) {
+    const dist = (i + 1) * 30;
+    const ang = i * 0.7;
+    items.push({ x: Math.cos(ang) * dist, y: 10, z: Math.sin(ang) * dist, id: i });
+  }
   const writeItem = (it, matOut, matOff, colOut, colOff) => {
+    matOut[matOff] = 1;
+    matOut[matOff + 5] = 1;
+    matOut[matOff + 10] = 1;
     matOut[matOff + 12] = it.x;
     matOut[matOff + 13] = it.y;
     matOut[matOff + 14] = it.z;
     matOut[matOff + 15] = 1;
-    colOut[colOff] = 1;
+    colOut[colOff] = it.id;
   };
   const layer = buildFoliageSpatialLayer(items, writeItem, 10, 5, false);
   const visIdx = new Int32Array(layer.cellTotal);
   const visDMin = new Float32Array(layer.cellTotal);
   const visDMax = new Float32Array(layer.cellTotal);
   const sel = selectFoliageCells(layer, 0, 15, 0, null, visIdx, visDMin, visDMax);
-  assert.equal(sel.visibleCells, items.length);
-  for (let i = 1; i < sel.visibleCells; i++) {
-    assert.ok(visDMin[i] >= visDMin[i - 1], `dMin[${i}]=${visDMin[i]} < dMin[${i - 1}]=${visDMin[i - 1]}`);
+  assert.ok(sel.visibleCells > 32, `expected >32 cells to exercise heapsort, got ${sel.visibleCells}`);
+
+  const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 40);
+  inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(40 * 3), 3);
+  const mask = createLayerBitmask(layer.maskWords);
+
+  // Heapsort path (> 32 matched cells)
+  const r1 = compactLayerToInstancedMesh(layer, visIdx, visDMin, visDMax, sel.visibleCells, 0, 5000, [inst], mask);
+  assert.equal(r1.uploaded, true);
+  assert.equal(r1.activeCount, 40);
+  const distOfInst = (k) =>
+    Math.hypot(inst.instanceMatrix.array[k * 16 + 12], inst.instanceMatrix.array[k * 16 + 14]);
+  for (let i = 1; i < r1.activeCount; i++) {
+    assert.ok(distOfInst(i) + 180 >= distOfInst(i - 1), `out-of-order heap instance ${i}`);
   }
+
+  // Clean frame skips work completely
+  const rClean = compactLayerToInstancedMesh(
+    layer,
+    visIdx,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    0,
+    5000,
+    [inst],
+    mask
+  );
+  assert.equal(rClean.uploaded, false);
+
+  // Insertion sort path (<= 32 matched cells)
+  const rNear = compactLayerToInstancedMesh(
+    layer,
+    visIdx,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    0,
+    320,
+    [inst],
+    mask
+  );
+  assert.equal(rNear.uploaded, true);
+  assert.ok(rNear.activeCount > 1 && rNear.activeCount <= 32);
+  for (let i = 1; i < rNear.activeCount; i++) {
+    assert.ok(distOfInst(i) + 180 >= distOfInst(i - 1), `out-of-order insertion instance ${i}`);
+  }
+  inst.geometry.dispose();
+  inst.material.dispose();
 });
 
-test('s4FoliageImpostor shader uses smooth 2x2 blended normal fetch and zero default wind wobble', () => {
+test('s4FoliageImpostor shader uses smooth 2x2 blended normal fetch, fast IBL, and world-space wind sway', () => {
   const tex = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   const mat = buildFoliageImpostorMaterial({
     albedoTex: tex,
@@ -1492,10 +1560,24 @@ test('s4FoliageImpostor shader uses smooth 2x2 blended normal fetch and zero def
     uniforms: {},
     vertexShader: '#include <common>\n#include <project_vertex>\n#include <worldpos_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_maps>\n#include <envmap_fragment>\n#include <lights_fragment_end>\n#include <fog_fragment>',
   };
   mat.onBeforeCompile(shader, /** @type {any} */ (null));
-  assert.equal(shader.uniforms.uWindAmp.value, 0);
+  assert.ok(shader.uniforms.uWindAmp.value >= 0.15 && shader.uniforms.uWindAmp.value <= 0.35);
+  assert.ok(shader.vertexShader.includes('uWindAmp * (_wMask * _wMask);'));
+  assert.ok(!shader.vertexShader.includes('uWindAmp * (_wMask * _wMask) * _sxz'));
+  for (const spec of [
+    S4_CANOPY_IMPOSTOR_SPEC,
+    S4_CANOPY_CLUSTER_SPEC,
+    S4_PALM_IMPOSTOR_SPEC,
+    S4_BUSH_IMPOSTOR_SPEC,
+  ]) {
+    assert.ok(spec.windAmp >= 0.15 && spec.windAmp <= 0.35, `windAmp=${spec.windAmp} out of [0.15, 0.35]`);
+  }
+  assert.ok(S4_FAST_IBL_FRAG_GLSL.includes('transformNormalByInverseViewMatrix'));
+  assert.ok(shader.fragmentShader.includes('_s4IblWn'));
+  assert.ok(!shader.fragmentShader.includes('#include <lights_fragment_maps>'));
+  assert.ok(!shader.fragmentShader.includes('#include <envmap_fragment>'));
   assert.ok(shader.fragmentShader.includes('sampleImp2x2(uImpostorNormal)'));
   assert.ok(!shader.fragmentShader.includes('texture2D(uImpostorNormal, _nUv)'));
   assert.ok(shader.vertexShader.includes('smoothstep(0.18, 0.82, fract(_colF))'));
@@ -1503,4 +1585,94 @@ test('s4FoliageImpostor shader uses smooth 2x2 blended normal fetch and zero def
   assert.ok(shader.fragmentShader.includes('vImpElBlend >= 0.99'));
   mat.dispose();
   tex.dispose();
+});
+
+test('syncOceanMeshDetail honors lockedByStage=s4-island behaviorally', () => {
+  const extGeo = new THREE.BufferGeometry();
+  extGeo.userData.lockedByStage = 's4-island';
+  extGeo.userData.swellTier = 'MOBILE';
+  const oceanMesh = new THREE.Mesh(extGeo, new THREE.MeshBasicMaterial());
+  assert.equal(syncOceanMeshDetail(oceanMesh, 'HIGH'), false);
+  assert.equal(oceanMesh.geometry, extGeo);
+  extGeo.dispose();
+  oceanMesh.material.dispose();
+});
+
+test('stampContactAoIntoMask darkens alpha in-place without mutating RGB or distant texels', () => {
+  const w = 64;
+  const h = 64;
+  const data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    data[i * 4] = 10;
+    data[i * 4 + 1] = 200;
+    data[i * 4 + 2] = 50;
+    data[i * 4 + 3] = 255;
+  }
+  const bounds = { halfX: 100, halfZ: 100, sizeX: 200, sizeZ: 200 };
+  assert.equal(stampContactAoIntoMask(data, w, h, [], bounds), 0);
+  assert.equal(stampContactAoIntoMask(data, w, h, [{ x: 0, z: 0, r: 0 }], bounds), 1);
+  assert.equal(data[(32 * w + 32) * 4 + 3], 255);
+  assert.equal(stampContactAoIntoMask(data, w, h, [{ x: 0, z: 0, r: 30 }], bounds), 1);
+  const centerIdx = (32 * w + 32) * 4;
+  assert.ok(data[centerIdx + 3] < 150, `expected darkened center alpha, got ${data[centerIdx + 3]}`);
+  assert.equal(data[centerIdx], 10);
+  assert.equal(data[centerIdx + 1], 200);
+  assert.equal(data[centerIdx + 2], 50);
+  // Distant corner remains untouched
+  assert.equal(data[3], 255);
+  assert.equal(data[((h - 1) * w + (w - 1)) * 4 + 3], 255);
+});
+
+test('resolveEffectivePostFxCosts and resolveCappedMaxDims tune iGPU/mobile non-ULTRA cleanly', () => {
+  assert.deepEqual(
+    resolveEffectivePostFxCosts({ preset: 'HIGH', grain: 0.04, ca: 0.002 }, { id: 'IGPU_DESKTOP' }),
+    {
+      grain: 0,
+      ca: 0,
+    }
+  );
+  assert.deepEqual(
+    resolveEffectivePostFxCosts({ preset: 'BALANCED', grain: 0.04, ca: 0.002 }, { id: 'TBDR_MOBILE' }),
+    {
+      grain: 0,
+      ca: 0,
+    }
+  );
+  assert.deepEqual(
+    resolveEffectivePostFxCosts({ preset: 'ULTRA', grain: 0.04, ca: 0.002 }, { id: 'IGPU_DESKTOP' }),
+    {
+      grain: 0.04,
+      ca: 0.002,
+    }
+  );
+  assert.deepEqual(
+    resolveEffectivePostFxCosts({ preset: 'HIGH', grain: 0.04, ca: 0.002 }, { id: 'DGPU_DESKTOP' }),
+    {
+      grain: 0.04,
+      ca: 0.002,
+    }
+  );
+  assert.deepEqual(resolveEffectivePostFxCosts({ preset: 'HIGH', grain: 0.04, ca: 0.002 }, null), {
+    grain: 0.04,
+    ca: 0.002,
+  });
+
+  const capped = resolveCappedMaxDims(2347, 1488, { preset: 'HIGH' }, { id: 'IGPU_DESKTOP' });
+  assert.ok(
+    capped.width * capped.height <= 1920 * 1080 + 2000,
+    `expected ~2.07MP, got ${capped.width}x${capped.height}`
+  );
+  assert.ok(capped.width < 2347 && capped.height < 1488);
+  assert.deepEqual(resolveCappedMaxDims(1920, 1080, { preset: 'HIGH' }, { id: 'IGPU_DESKTOP' }), {
+    width: 1920,
+    height: 1080,
+  });
+  assert.deepEqual(resolveCappedMaxDims(2347, 1488, { preset: 'ULTRA' }, { id: 'IGPU_DESKTOP' }), {
+    width: 2347,
+    height: 1488,
+  });
+  assert.deepEqual(resolveCappedMaxDims(2347, 1488, { preset: 'HIGH' }, { id: 'DGPU_DESKTOP' }), {
+    width: 2347,
+    height: 1488,
+  });
 });

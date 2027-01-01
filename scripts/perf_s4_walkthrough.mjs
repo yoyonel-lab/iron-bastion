@@ -755,12 +755,15 @@ async function captureMilestoneKeyframes(session, evalAsync, outDir, quadtree, p
         const s4 = window.__IRON_BASTION_S4__;
         const gl = g.renderer.getContext();
         const flora = s4?.islandGroup?.getObjectByName?.('S4_FarCry6_Foliage_Group') || null;
+        const syncPx = new Uint8Array(4);
         const measure = (iters) => {
           for (let i = 0; i < 3; i++) g.postfx.render();
           gl.finish();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPx);
           const t0 = performance.now();
           for (let i = 0; i < iters; i++) g.postfx.render();
           gl.finish();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPx);
           return Number(((performance.now() - t0) / iters).toFixed(3));
         };
         g.stopLoop();
