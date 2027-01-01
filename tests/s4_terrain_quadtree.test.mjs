@@ -1954,3 +1954,27 @@ test('perf_s4_walkthrough schedule and strict DVFS protocol drift gates behave d
   assert.equal(ab.gradeDriftPct, 1.0);
   assert.equal(ab.protocolValid, true);
 });
+
+test('CI Lock: S4 foliage shaders forbid binary vertex LOD popping and keep cluster swap >= 2500m', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  for (const rel of ['../src/graphics/s4FoliageImpostor.js', '../src/graphics/s4FoliageMaterials.js']) {
+    const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
+    for (const banned of [
+      's4InstHash',
+      '_instHash',
+      '_fadeInCull',
+      '_fadeOutCull',
+      'mix(uFadeInRange',
+      'mix(uFadeOutRange',
+    ]) {
+      assert.ok(!src.includes(banned), `${rel} MUST NOT re-introduce binary vertex popping token: ${banned}`);
+    }
+    assert.ok(
+      src.includes('S4_SCREEN_IGN_GLSL') && src.includes('buildS4FadeFragmentGlsl'),
+      `${rel} must retain continuous S4_SCREEN_IGN_GLSL / buildS4FadeFragmentGlsl cross-fade`
+    );
+  }
+  assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut[0] >= 2500, 'canopy cluster swap must stay >= 2500m');
+  assert.ok(S4_CANOPY_CLUSTER_SPEC.fadeInRange[0] >= 2500, 'cluster fadeInRange must stay >= 2500m');
+});

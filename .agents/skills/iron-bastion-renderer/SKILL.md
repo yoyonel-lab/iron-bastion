@@ -47,6 +47,10 @@ Lire les fichiers par tranches ciblées (`rg -n` + lecture partielle) plutôt qu
    - Ne jamais empiler ou fusionner des primitives qui s'interpénètrent à l'intérieur d'un volume opaque (triangles invisibles gaspillés). Sculpter **une seule enveloppe manifold** par déplacement directionnel/lobes et **toujours vérifier en mode Wireframe** dans l'inspecteur.
 7. **Parité Océan S4 = S1 (non négociable)** :
    - L'océan de Sector 04 (`s4IslandStage.js`, `s4IslandDemoLevel.js`) DOIT reprendre **littéralement** le rendu océan de S1 comme plancher minimal non négociable : `waterReflections` actif (jamais `setSuspended(true)`), shader `environmentWater.js` intouché (`wA = uWaterNormalAmp`), `water: { ...base.water }` sans override `baseColor`, `S4_OCEAN_INNER_SEGS = 104` (Nyquist S1) et `lockedByStage = 's4-island'` — verrouillé en CI par `tests/s4_terrain_quadtree.test.mjs`.
+8. **Zéro Popping Binaire LOD & Vérification Motion Vectors (S4 Flore/Imposteurs — non négociable)** :
+   - **STRICTEMENT INTERDIT** d'utiliser un cull vertex binaire 1-frame dans une bande de transition LOD (`_instHash`, `s4InstHash`, `_fadeInCull`, `_fadeOutCull`, `mix(uFadeInRange...)` / `mix(uFadeOutRange...)` → `gl_Position = vec4(2.0)`). Toute transition (`LOD0 ↔ LOD1 ↔ LOD2`) DOIT utiliser un **cross-fade continu par pixel** (`s4ScreenIgn(gl_FragCoord.xy)`), le cull vertex restant strictement hors bande (`[fadeIn.x - pad, fadeOut.y + pad]`).
+   - Maintenir la bascule des grappes 7 arbres **`>= 2500 m`** (`[2500, 2750]` m) et les frondes palmiers `LOD0` proches (`< 245 m`) en `THREE.DoubleSide` (`THREE.FrontSide` réservé aux rubans `LOD1` opaques et à l'herbe radiale `360°` CCW).
+   - Avant tout commit touchant les shaders LOD/flore S4 : capturer `1080p60` OBS VA-API avec **vecteurs de mouvement `15 fps` (`codecview=mv=pf`) + heatmap pop `|Δt| × 6`** et vérifier les métriques **ROI île uniquement** (hors vagues océan) — verrouillé en CI par `tests/s4_terrain_quadtree.test.mjs`.
 
 ## 3. Protocole d'amorçage (limiter le scope, itérer vite)
 
