@@ -99,6 +99,11 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}/controls" node ./scripts/e2e_controls.mjs
 
+  test:e2e:s4-glsl:
+    desc: Compiler et linker tous les shaders WebGL2 S4 en headless Chromium
+    cmds:
+      - node ./scripts/test_s4_webgl2_glsl.mjs
+
   test:e2e:ui:
     desc: Exécuter le test E2E UI/UX complet (Start, F3, Replays, Pause)
     summary: Exécute le test E2E UI/UX complet (Start, F3 5 onglets, Controls Showcase, My Replays, Replay Bar, Pause, invariants CSS/a11y).

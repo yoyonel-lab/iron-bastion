@@ -11,11 +11,11 @@ Variables globales surchargeables : `PORT=8080`, `HOST=127.0.0.1`, `OUT_DIR=/tmp
 
 ```mermaid
 flowchart TB
-  Root["Taskfile.yml (55 L)<br/>vars globaux + default + includes (flatten: true)"]
+  Root["Taskfile.yml (50 L)<br/>vars globaux + default + includes (flatten: true)"]
 
-  subgraph Modules["9 modules métier taskfiles/*.yml (260 tâches)"]
+  subgraph Modules["9 modules métier taskfiles/*.yml (261 tâches)"]
     Dev["dev.yml<br/>28 tâches · 6 phares"]
-    Qa["qa.yml<br/>59 tâches · 24 phares"]
+    Qa["qa.yml<br/>60 tâches · 25 phares"]
     Graphics["graphics.yml<br/>26 tâches · 1 phare"]
     Replays["replays.yml<br/>26 tâches · 5 phares"]
     Perf["perf.yml<br/>25 tâches · 3 phares"]
@@ -91,7 +91,7 @@ flowchart TB
 
 ## 2. Qualité, Sécurité, Cohérence & E2E (`taskfiles/qa.yml`)
 
-`59` tâches (`24` phares, `35` avancées / CI).
+`60` tâches (`25` phares, `35` avancées / CI).
 
 | Commande                         | Visibilité   | Description                                                                                                       |
 | :------------------------------- | :----------- | :---------------------------------------------------------------------------------------------------------------- |
@@ -104,6 +104,7 @@ flowchart TB
 | `task test:e2e`                  | Phare        | Exécuter le test E2E WebGL headless (Phase 1 & Boss) avec captures PNG                                            |
 | `task test:e2e:touch`            | Phare        | Exécuter le test E2E tactile multi-touch (paysage / portrait / photo)                                             |
 | `task test:e2e:controls`         | Phare        | Exécuter le test E2E parité ISO contrôles (DualShock 4, Xbox, AZERTY, Souris, BT)                                 |
+| `task test:e2e:s4-glsl`          | Phare        | Compiler et linker tous les shaders WebGL2 S4 en headless Chromium                                                |
 | `task test:e2e:ui`               | Phare        | Exécuter le test E2E UI/UX complet (Start, F3, Replays, Pause, invariants CSS/a11y)                               |
 | `task test:e2e:docs`             | Phare        | Exécuter le test E2E VitePress (`dev` + `preview` : Mermaid, labos 3D, `0` erreur)                                |
 | `task audit:taskfile`            | Phare        | Verrou CI anti-dérive `Taskfile.yml` (`scripts/audit_taskfile.mjs --check`, doc 100 %, 0 inline)                  |
@@ -231,35 +232,35 @@ flowchart TB
 
 `25` tâches (`3` phares, `22` avancées / CI).
 
-| Commande                      | Visibilité   | Description                                                                                                          |
-| :---------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------- |
-| `task perf:boot`              | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
-| `task perf:matrix`            | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
-| `task perf:matrix:desktop`    | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
+| Commande                       | Visibilité   | Description                                                                                                          |
+| :----------------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------- |
+| `task perf:boot`               | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
+| `task perf:matrix`             | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
+| `task perf:matrix:desktop`     | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
 | `task perf:s4:walkthrough`     | Avancée / CI | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
 | `task perf:s4:walkthrough:adb` | Avancée / CI | Profiler le survol complet Sector 04 sur Android ADB (`Brave 120 Hz`, Mali-G610, burst `gl.finish()` flore isolée)   |
-| `task perf:water-reflections` | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
-| `task perf:ship-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
-| `task perf:gi`                | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |
-| `task perf:gi:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B GI curviligne `uGiSliceLut`                                                      |
-| `task perf:sun`               | Avancée / CI | Benchmark Vulkan Desktop A/B optique solaire HDR (`OFF` / `DISC` / `FLARE`)                                          |
-| `task perf:sun:adb`           | Avancée / CI | Benchmark Mali-G610 Android ADB A/B optique solaire HDR                                                              |
-| `task perf:aa`                | Avancée / CI | Benchmark Vulkan Desktop A/B Fused FXAA 3.11 + Specular AA                                                           |
-| `task perf:aa:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B Fused FXAA 3.11 + Specular AA                                                    |
-| `task perf:pyro`              | Avancée / CI | Benchmark Vulkan Desktop 6 niveaux pyrotechnie volumétrique                                                          |
-| `task perf:pyro:adb`          | Avancée / CI | Benchmark Mali-G610 Android ADB 6 niveaux pyrotechnie volumétrique                                                   |
-| `task perf:shadow-cache`      | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU (Poisson, IGN, `DEPTH16` vs `DEPTH24`) Desktop Vulkan                 |
-| `task perf:shadow-cache:adb`  | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU sur Android ADB                                                       |
-| `task perf:mobile`            | Avancée / CI | Simuler la cible mobile (CPU `4×`, DPR `3×`, Vulkan GPU + CDP Trace)                                                 |
-| `task perf:boot:dist`         | Avancée / CI | Profiler le boot complet sur le bundle production `dist/` (Rolldown)                                                 |
-| `task perf:boot:adb`          | Avancée / CI | Profiler le boot complet sur Desktop Vulkan et Android ADB                                                           |
-| `task perf:boot:prod:adb`     | Avancée / CI | Profiler le boot sur la production o2switch via Android ADB Brave `120 Hz`                                           |
-| `task perf:warmup`            | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) Desktop `1920×1080` Vulkan (`TTVC`, `TTSS`, Top-5)             |
-| `task perf:warmup:adb`        | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) sur Android ADB Brave `120 Hz` (idempotent)                    |
-| `task perf:adb`               | Avancée / CI | Profiler en direct sur smartphone Android connecté via ADB (Trace GPU/CPU/Audio)                                     |
-| `task perf:archive`           | Avancée / CI | Archiver un dossier `RUN_DIR` dans `benchmarks/` (SQLite + export docs anonymisé)                                    |
-| `task perf:db:rebuild`        | Avancée / CI | Reconstruire `benchmarks/benchmarks.sqlite` et `docs/public/data/benchmarks-history.bin`                             |
-| `task perf:db:status`         | Avancée / CI | Afficher le résumé SQLite des campagnes archivées                                                                    |
+| `task perf:water-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
+| `task perf:ship-reflections`   | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
+| `task perf:gi`                 | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |
+| `task perf:gi:adb`             | Avancée / CI | Benchmark Mali-G610 Android ADB A/B GI curviligne `uGiSliceLut`                                                      |
+| `task perf:sun`                | Avancée / CI | Benchmark Vulkan Desktop A/B optique solaire HDR (`OFF` / `DISC` / `FLARE`)                                          |
+| `task perf:sun:adb`            | Avancée / CI | Benchmark Mali-G610 Android ADB A/B optique solaire HDR                                                              |
+| `task perf:aa`                 | Avancée / CI | Benchmark Vulkan Desktop A/B Fused FXAA 3.11 + Specular AA                                                           |
+| `task perf:aa:adb`             | Avancée / CI | Benchmark Mali-G610 Android ADB A/B Fused FXAA 3.11 + Specular AA                                                    |
+| `task perf:pyro`               | Avancée / CI | Benchmark Vulkan Desktop 6 niveaux pyrotechnie volumétrique                                                          |
+| `task perf:pyro:adb`           | Avancée / CI | Benchmark Mali-G610 Android ADB 6 niveaux pyrotechnie volumétrique                                                   |
+| `task perf:shadow-cache`       | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU (Poisson, IGN, `DEPTH16` vs `DEPTH24`) Desktop Vulkan                 |
+| `task perf:shadow-cache:adb`   | Avancée / CI | Mesurer la localité du cache texture L1/L2 GPU sur Android ADB                                                       |
+| `task perf:mobile`             | Avancée / CI | Simuler la cible mobile (CPU `4×`, DPR `3×`, Vulkan GPU + CDP Trace)                                                 |
+| `task perf:boot:dist`          | Avancée / CI | Profiler le boot complet sur le bundle production `dist/` (Rolldown)                                                 |
+| `task perf:boot:adb`           | Avancée / CI | Profiler le boot complet sur Desktop Vulkan et Android ADB                                                           |
+| `task perf:boot:prod:adb`      | Avancée / CI | Profiler le boot sur la production o2switch via Android ADB Brave `120 Hz`                                           |
+| `task perf:warmup`             | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) Desktop `1920×1080` Vulkan (`TTVC`, `TTSS`, Top-5)             |
+| `task perf:warmup:adb`         | Avancée / CI | Profiler la mise en régime par stage (`S1`/`S2`/`S3`) sur Android ADB Brave `120 Hz` (idempotent)                    |
+| `task perf:adb`                | Avancée / CI | Profiler en direct sur smartphone Android connecté via ADB (Trace GPU/CPU/Audio)                                     |
+| `task perf:archive`            | Avancée / CI | Archiver un dossier `RUN_DIR` dans `benchmarks/` (SQLite + export docs anonymisé)                                    |
+| `task perf:db:rebuild`         | Avancée / CI | Reconstruire `benchmarks/benchmarks.sqlite` et `docs/public/data/benchmarks-history.bin`                             |
+| `task perf:db:status`          | Avancée / CI | Afficher le résumé SQLite des campagnes archivées                                                                    |
 
 ---
 

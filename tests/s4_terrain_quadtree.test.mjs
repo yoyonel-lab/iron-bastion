@@ -23,16 +23,21 @@ import {
 } from '../src/graphics/s4FoliageCluster.js';
 import {
   S4_FAST_IBL_FRAG_GLSL,
-  S4_SCREEN_IGN_GLSL,
+  S4_INST_HASH_GLSL,
   S4_BUSH_IMPOSTOR_SPEC,
   S4_CANOPY_CLUSTER_SPEC,
   S4_CANOPY_IMPOSTOR_SPEC,
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
-  buildS4FadeFragmentGlsl,
   buildS4FogFragmentGlsl,
+  buildS4InstCullGlsl,
 } from '../src/graphics/s4FoliageImpostor.js';
+import {
+  buildInterleavedSchedule,
+  summarizeInterleavedAB,
+  summarizeMultiRun,
+} from '../scripts/perf_s4_walkthrough.mjs';
 import { resolveCappedMaxDims, resolveEffectivePostFxCosts } from '../src/core/gpuBudgets.js';
 import { syncOceanMeshDetail } from '../src/graphics/environmentWater.js';
 import { S4_SILHOUETTE_LAYER, createS4SilhouetteOverlay } from '../src/graphics/s4SilhouetteDebug.js';
@@ -58,7 +63,9 @@ import {
   CDLOD_LOD_RANGES,
   CDLOD_PATCH_GRID,
   CDLOD_PATCH_TRIS,
+  bakeS4MacroAlbedoPixels,
   buildCdlodLodRanges,
+  computeS4HeightTexelSpacingM,
   decodeHeightGridFromRgba,
   decodeS4HeightBytes,
   createHeightSampler,
@@ -555,7 +562,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     cacheTag: 'bush-v1',
   });
   assert.equal(mat.type, 'MeshLambertMaterial');
-  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v3');
+  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
   const canopyCut = buildFoliageImpostorGeo(S4_CANOPY_IMPOSTOR_SPEC.cutout);
   const palmCut = buildFoliageImpostorGeo(S4_PALM_IMPOSTOR_SPEC.cutout);
   const bushCut = buildFoliageImpostorGeo(S4_BUSH_IMPOSTOR_SPEC.cutout);
@@ -565,8 +572,8 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   canopyCut.dispose();
   palmCut.dispose();
   bushCut.dispose();
-  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
-  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
+  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
+  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
 
   const mockShader = {
     uniforms: {},
@@ -585,15 +592,14 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.ok(mockShader.vertexShader.includes('vImpAzBlend'));
   assert.ok(mockShader.vertexShader.includes('vImpLocalUvY'));
   assert.ok(!mockShader.vertexShader.includes('vImpFadeCoord'), 'no blocky UV/world fade varying');
-  assert.ok(!mockShader.vertexShader.includes('_instHash'), 'zero binary _instHash popping');
-  assert.ok(!mockShader.vertexShader.includes('_fadeInCull'), 'zero vertex _fadeInCull popping');
-  assert.ok(!mockShader.vertexShader.includes('_fadeOutCull'), 'zero vertex _fadeOutCull popping');
+  assert.ok(mockShader.vertexShader.includes('s4InstHash'), 'vertex shader uses s4InstHash');
+  assert.ok(mockShader.vertexShader.includes('_instCulled'), 'vertex shader uses _instCulled');
+  assert.ok(S4_INST_HASH_GLSL.includes('float s4InstHash(vec2 xz)'));
+  assert.ok(buildS4InstCullGlsl('_tPos', '_instDist').includes('bool _instCulled'));
   assert.ok(mockShader.vertexShader.includes('uWindAmp'));
   assert.ok(mockShader.vertexShader.includes('min(_dist * _dist * 2.2e-7, 14.0)'));
-  assert.ok(mockShader.fragmentShader.includes('float s4ScreenIgn(vec2 p)'), '1px screen-space IGN helper');
-  assert.ok(mockShader.fragmentShader.includes('s4ScreenIgn(gl_FragCoord.xy)'), '1px screen-space IGN fade');
-  assert.ok(S4_SCREEN_IGN_GLSL.includes('52.9829189'));
-  assert.ok(buildS4FadeFragmentGlsl('vImpDist').includes('smoothstep(uFadeInRange.x, uFadeInRange.y, vImpDist)'));
+  assert.ok(!mockShader.fragmentShader.includes('s4ScreenIgn'), 'no s4ScreenIgn in fragment shader');
+  assert.ok(!mockShader.fragmentShader.includes('gl_FragCoord'), 'no gl_FragCoord in fragment shader');
   assert.ok(mockShader.fragmentShader.includes('uCrownTintStart'));
   assert.ok(mockShader.fragmentShader.includes('vImpLocalUvY'));
   assert.ok(mockShader.fragmentShader.includes('_tintMask'));
@@ -610,7 +616,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [1520, 1760]);
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [440, 1790]);
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
-  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut);
+  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, [1520, 1760]);
   assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [1490, 5600]);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.centerY, 0.3);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.orthoRadius, 1.28);
@@ -619,6 +625,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.equal(S4_PALM_IMPOSTOR_SPEC.windAmp, 0.28);
   assert.equal(S4_BUSH_IMPOSTOR_SPEC.windAmp, 0.18);
   assert.ok(mockShader.fragmentShader.includes('_s4IblWn'), 'impostor uses fast hemisphere IBL');
+  assert.ok(S4_FAST_IBL_FRAG_GLSL.includes('#ifdef USE_ENVMAP'), 'fast IBL guards envMapIntensity');
   assert.ok(!mockShader.fragmentShader.includes('#include <lights_fragment_maps>'));
   assert.ok(!mockShader.fragmentShader.includes('#include <envmap_fragment>'));
   const clusterCut = buildFoliageImpostorGeo(S4_CANOPY_CLUSTER_SPEC.cutout);
@@ -634,7 +641,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     fadeOutRange: [-1, -1],
     spec: S4_CANOPY_CLUSTER_SPEC,
   });
-  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
+  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
   clusterMat.dispose();
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.albedoTint, [1, 1, 1]);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.centerY, 0.61);
@@ -819,24 +826,35 @@ function assertFoliageMaterialShader(group, name) {
   assert.ok(shader.uniforms.uTime && shader.uniforms.uS4FogColor);
   assert.ok(shader.vertexShader.includes('aWindWeight'));
   assert.ok(!shader.vertexShader.includes('vFolFadeCoord'), `${name} has no blocky world-space fade varying`);
-  assert.ok(!shader.vertexShader.includes('_instHash'), `${name} zero binary _instHash popping`);
-  assert.ok(!shader.vertexShader.includes('_fadeInCull'), `${name} zero vertex _fadeInCull popping`);
-  assert.ok(!shader.vertexShader.includes('_fadeOutCull'), `${name} zero vertex _fadeOutCull popping`);
-  assert.ok(shader.fragmentShader.includes('float s4ScreenIgn(vec2 p)'), `${name} defines s4ScreenIgn`);
-  assert.ok(shader.fragmentShader.includes('s4ScreenIgn(gl_FragCoord.xy)'), `${name} uses 1px screen IGN fade`);
+  assert.ok(shader.vertexShader.includes('s4InstHash'), `${name} uses vertex s4InstHash`);
+  assert.ok(shader.vertexShader.includes('_instCulled'), `${name} uses vertex _instCulled`);
+  assert.ok(!shader.fragmentShader.includes('s4ScreenIgn'), `${name} has no s4ScreenIgn in fragment shader`);
+  assert.ok(!shader.fragmentShader.includes('gl_FragCoord'), `${name} has no gl_FragCoord in fragment shader`);
+  if (name === 'S4_Palms_Trunk_LOD0' || name === 'S4_Palms_Trunk_LOD1') {
+    assert.equal(progId, 's4-bark-v6-instlod');
+    assert.ok(!shader.fragmentShader.includes('discard'), `${name} has zero discard for Early-Z`);
+  }
   if (name === 'S4_Palms_Fronds_LOD0') {
     assert.ok(shader.vertexShader.includes('vFolTanView') && shader.vertexShader.includes('vFolBitanView'));
     assert.ok(shader.fragmentShader.includes('vFolTanView') && shader.fragmentShader.includes('uFoliageNormal'));
-    assert.equal(progId, 's4-foliage-v5-lambert');
+    assert.equal(mesh.material.side, THREE.FrontSide);
+    assert.equal(progId, 's4-foliage-v6-front');
   }
   if (name === 'S4_Palms_Fronds_LOD1') {
-    assert.equal(progId, 's4-foliage-opaque-v1');
+    assert.equal(mesh.material.side, THREE.FrontSide);
+    assert.equal(progId, 's4-foliage-opaque-v2-front');
     assert.equal(mesh.material.alphaTest, 0);
     assert.equal(mesh.material.map, null);
+    assert.ok(!shader.fragmentShader.includes('discard'), 'opaque LOD1 has zero discard for Early-Z');
     assert.ok(!shader.fragmentShader.includes('uFoliageNormal'), 'opaque LOD1 skips normal map fetch');
     assert.ok(!shader.vertexShader.includes('vFolTanView'), 'opaque LOD1 skips tangent varying');
     assert.equal(mesh.renderOrder, 9);
     assert.equal(mesh.geometry.index.count / 3, 54, '9 tapered-ribbon palm fronds x 3 segs x 2 tris');
+  }
+  if (name === 'S4_Coastal_Grass_3D') {
+    assert.equal(mesh.material.side, THREE.FrontSide);
+    assert.equal(progId, 's4-foliage-v6-front');
+    assert.equal(mesh.geometry.index.count / 3, 20, 'dune grass must be 5 radial outward cards x 4 tris');
   }
 }
 
@@ -903,9 +921,11 @@ test('buildS4FoliageSystem populates all layers, wires shaders, streams LODs, an
   // Exercise onBeforeCompile + customProgramCacheKey on bark, alpha-tested & opaque foliage materials
   for (const name of [
     'S4_Palms_Trunk_LOD0',
+    'S4_Palms_Trunk_LOD1',
     'S4_Palms_Fronds_LOD0',
     'S4_Palms_Fronds_LOD1',
     'S4_Coastal_Bushes_3D',
+    'S4_Coastal_Grass_3D',
   ]) {
     assertFoliageMaterialShader(sys.group, name);
   }
@@ -1005,10 +1025,11 @@ test('buildS4FoliageSystem.dispose calls dispose() on all 12 InstancedMeshes', (
   }
   const cacheKeys = new Set(meshes.map((m) => m.material.customProgramCacheKey()));
   assert.deepEqual([...cacheKeys].sort(), [
-    's4-bark-v5-cull',
-    's4-foliage-impostor-v3',
-    's4-foliage-opaque-v1',
-    's4-foliage-v5-lambert',
+    's4-bark-v6-instlod',
+    's4-foliage-impostor-v4-instlod',
+    's4-foliage-opaque-v2-front',
+    's4-foliage-v6-double',
+    's4-foliage-v6-front',
   ]);
   sys.dispose();
   assert.equal(disposed.length, 12, 'every InstancedMesh must be disposed');
@@ -1308,7 +1329,7 @@ test('Q3/Q4 contracts: S4 ocean lock, S1 water parity, near plane, and shoreline
 
 test('s4FoliageGeometries exports dune grass and seamless bark textures', () => {
   const grassGeo = buildDuneGrassGeo();
-  assert.equal(grassGeo.index.count / 3, 12, 'dune grass must be 3 curved fan cards (12 tris)');
+  assert.equal(grassGeo.index.count / 3, 20, 'dune grass must be 5 radial outward cards x 4 tris');
   grassGeo.dispose();
 
   const { barkMap, barkNormalMap } = buildCoconutBarkTextures();
@@ -1692,4 +1713,239 @@ test('resolveEffectivePostFxCosts and resolveCappedMaxDims tune iGPU/mobile non-
     width: 2347,
     height: 1488,
   });
+});
+
+test('S4 scatterer physical density per km2 is scale-invariant (1x vs 5x) and cell size <= 250 m', () => {
+  const makeRng = (seed = 2026) => {
+    let s = seed >>> 0;
+    return () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  };
+  const makeSampler = (bounds, scale) => {
+    const rMax = 780 * scale;
+    return (x, z) => {
+      if (Math.abs(x) > bounds.halfX || Math.abs(z) > bounds.halfZ) return null;
+      const d = Math.hypot(x, z);
+      if (d > rMax + 80 * scale) return { y: -4, ny: 1 };
+      return { y: 3.0 + Math.pow(Math.max(0, 1 - d / rMax), 1.8) * 180, ny: 0.85 };
+    };
+  };
+  const measure = (bounds, scale) => {
+    const sample = makeSampler(bounds, scale);
+    const rng = makeRng(2026);
+    const ao = [];
+    const rocks = [{ x: -60 * scale, y: 7.5, z: 520 * scale, sx: 4.5 }];
+    const palms = scatterCoconutPalms(sample, rng, ao, bounds);
+    const bushes = scatterCoastalBushes(sample, rng, palms, rocks, ao, bounds);
+    const grass = scatterDuneGrass(sample, rng, [...palms, ...bushes, ...rocks]);
+    const canopy = scatterCirqueCanopy(sample, rng, bounds);
+    const areaKm2 = (bounds.sizeX * bounds.sizeZ) / 1e6;
+    return {
+      canopy: canopy.length / areaKm2,
+      palms: palms.length / areaKm2,
+      bushes: bushes.length / areaKm2,
+      grass: grass.length / areaKm2,
+    };
+  };
+
+  const b1 = DEFAULT_S4_TERRAIN_BOUNDS;
+  const b3 = { halfX: 4200, halfZ: 3600, sizeX: 8400, sizeZ: 7200 };
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const d1 = measure(b1, 1);
+  const d5 = measure(b5, 5);
+  for (const key of ['canopy', 'palms', 'bushes', 'grass']) {
+    const ratio = d5[key] / d1[key];
+    assert.ok(
+      ratio >= 0.65 && ratio <= 1.35,
+      `${key} density5x/density1x=${ratio.toFixed(3)} (${d5[key].toFixed(1)} vs ${d1[key].toFixed(1)} /km²)`
+    );
+  }
+  for (const [label, b] of [
+    ['1x', b1],
+    ['3x', b3],
+    ['5x', b5],
+  ]) {
+    const grid = resolveFoliageGridSize(b.sizeX, b.sizeZ);
+    const cellWidthM = b.sizeX / grid;
+    const cellDepthM = b.sizeZ / grid;
+    assert.ok(cellWidthM <= 250, `${label} cellWidthM=${cellWidthM.toFixed(1)} > 250`);
+    assert.ok(cellDepthM <= 250, `${label} cellDepthM=${cellDepthM.toFixed(1)} > 250`);
+  }
+});
+
+test('computeS4HeightTexelSpacingM enforces 1x resolution and 5x single-texture clipmap guardrail', () => {
+  const s1 = computeS4HeightTexelSpacingM(DEFAULT_S4_TERRAIN_BOUNDS, 1024);
+  assert.ok(s1.heightTexelX < 3.0, `1x heightTexelX=${s1.heightTexelX}`);
+  assert.ok(s1.leafVertexX < 6.0, `1x leafVertexX=${s1.leafVertexX}`);
+  assert.equal(s1.maxDepth, 5);
+
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const s5 = computeS4HeightTexelSpacingM(b5, 1024);
+  assert.ok(s5.heightTexelX > 10.0, `5x heightTexelX=${s5.heightTexelX}`);
+  assert.ok(s5.leafVertexX <= 7.0, `5x leafVertexX=${s5.leafVertexX}`);
+  assert.equal(s5.maxDepth, 7);
+});
+
+function sampleMacroCell(x, v, s) {
+  // North steep volcanic cliff (elev 300..520 m, slopeUp < 0.64), mid rainforest (elev 60..220 m), south beach/swash
+  if (v < 0.34) return { h: 300 + ((x % 2) * 140 + (0.34 - v) * 650), mg: 0, mb: 0, ma: x >= s / 2 ? 72 : 255 };
+  if (v < 0.72) return { h: 60 + (0.72 - v) * 420, mg: 0, mb: 0, ma: x >= s / 2 ? 72 : 255 };
+  return { h: 0.5 + ((1 - v) / 0.28) * 4.5, mg: 255, mb: v > 0.92 ? 255 : 0, ma: x >= s / 2 ? 72 : 255 };
+}
+
+function buildSyntheticMacroInputs(s = 32) {
+  const grid = new Float32Array(s * s);
+  const mask = new Uint8Array(s * s * 4);
+  const det = new Uint8Array(16 * 16 * 4);
+  for (let z = 0; z < s; z++) {
+    const v = z / (s - 1);
+    for (let x = 0; x < s; x++) {
+      const i = z * s + x;
+      const cell = sampleMacroCell(x, v, s);
+      grid[i] = cell.h;
+      mask[i * 4 + 1] = cell.mg;
+      mask[i * 4 + 2] = cell.mb;
+      mask[i * 4 + 3] = cell.ma;
+    }
+  }
+  for (let i = 0; i < 16 * 16; i++) {
+    det[i * 4] = (i * 37) % 256;
+    det[i * 4 + 1] = (i * 73) % 256;
+    det[i * 4 + 2] = (i * 113) % 256;
+    det[i * 4 + 3] = 255;
+  }
+  return { grid, mask, det, s };
+}
+
+test('bakeS4MacroAlbedoPixels produces deterministic cliff/forest/beach/swash tint and contact AO', () => {
+  const { grid, mask, det, s } = buildSyntheticMacroInputs(32);
+  const outSize = 32;
+  const pxA = bakeS4MacroAlbedoPixels(grid, s, mask, s, s, det, 16, DEFAULT_S4_TERRAIN_BOUNDS, outSize);
+  const pxB = bakeS4MacroAlbedoPixels(grid, s, mask, s, s, det, 16, DEFAULT_S4_TERRAIN_BOUNDS, outSize);
+  assert.ok(pxA instanceof Uint8Array);
+  assert.equal(pxA.length, outSize * outSize * 4);
+  assert.deepEqual(pxA, pxB, 'macro albedo bake must be deterministic');
+  for (let i = 3; i < pxA.length; i += 4) assert.equal(pxA[i], 255);
+
+  const lum = (x, y) => {
+    const p = (y * outSize + x) * 4;
+    return 0.2126 * pxA[p] + 0.7152 * pxA[p + 1] + 0.0722 * pxA[p + 2];
+  };
+  const greenRatio = (x, y) => {
+    const p = (y * outSize + x) * 4;
+    return pxA[p + 1] / Math.max(1, pxA[p] + pxA[p + 1] + pxA[p + 2]);
+  };
+
+  // Non-zero variance across steep volcanic cliff band (y in [2..8], x in [2..12])
+  const cliffLums = [];
+  for (let y = 2; y <= 8; y++) {
+    for (let x = 2; x <= 12; x++) cliffLums.push(lum(x, y));
+  }
+  const meanCliff = cliffLums.reduce((a, b) => a + b, 0) / cliffLums.length;
+  const varCliff = cliffLums.reduce((a, b) => a + (b - meanCliff) ** 2, 0) / cliffLums.length;
+  assert.ok(Math.sqrt(varCliff) > 0, 'cliff pixels must have non-zero variance');
+
+  assert.ok(
+    greenRatio(6, 16) > greenRatio(6, 4),
+    `rainforest green ratio (${greenRatio(6, 16).toFixed(3)}) must exceed volcanic cliff (${greenRatio(6, 4).toFixed(3)})`
+  );
+  const pBeach = (26 * outSize + 6) * 4;
+  const pCliff = (4 * outSize + 6) * 4;
+  assert.ok(pxA[pBeach] > pxA[pCliff], 'beach sand must be warmer/brighter in red than dark basalt cliff');
+  assert.ok(lum(6, 26) > lum(6, 4), 'beach must be brighter than dark volcanic cliff');
+  assert.ok(lum(24, 16) < lum(6, 16), 'stamped mask.a contact AO half must darken luminance');
+  // Wet swash row differs from dry beach row
+  assert.ok(lum(6, 30) <= lum(6, 26), 'wet swash must not brighten dry beach');
+});
+
+test('buildDuneGrassGeo and buildPalmGeometries(false) have outward/upward FrontSide CCW winding', () => {
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const faceN = new THREE.Vector3();
+  const cent = new THREE.Vector3();
+  const rad = new THREE.Vector3();
+
+  const grass = buildDuneGrassGeo();
+  const gPos = grass.attributes.position;
+  const gIdx = grass.index;
+  assert.equal(gIdx.count / 3, 20);
+  for (let i = 0; i < gIdx.count; i += 3) {
+    a.fromBufferAttribute(gPos, gIdx.getX(i));
+    b.fromBufferAttribute(gPos, gIdx.getX(i + 1));
+    c.fromBufferAttribute(gPos, gIdx.getX(i + 2));
+    faceN.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+    cent
+      .copy(a)
+      .add(b)
+      .add(c)
+      .multiplyScalar(1 / 3);
+    rad.set(cent.x, 0, cent.z);
+    assert.ok(faceN.dot(rad) > 0, `grass tri ${i / 3} faces inward (dot=${faceN.dot(rad)})`);
+  }
+  grass.dispose();
+
+  const { trunkGeo, frondsGeo } = buildPalmGeometries(false);
+  const fPos = frondsGeo.attributes.position;
+  const fIdx = frondsGeo.index;
+  assert.equal(fIdx.count / 3, 54);
+  let upward = 0;
+  for (let i = 0; i < fIdx.count; i += 3) {
+    a.fromBufferAttribute(fPos, fIdx.getX(i));
+    b.fromBufferAttribute(fPos, fIdx.getX(i + 1));
+    c.fromBufferAttribute(fPos, fIdx.getX(i + 2));
+    faceN.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
+    if (faceN.length() < 1e-8) continue; // Degenerate tapered tip/base triangles where ribbon width == 0
+    assert.ok(faceN.y > 0, `palm LOD1 frond tri ${i / 3} faces downward (ny=${faceN.y})`);
+    upward++;
+  }
+  assert.equal(upward, 36, 'all 36 non-degenerate palm LOD1 frond tris must face upward');
+  trunkGeo.dispose();
+  frondsGeo.dispose();
+});
+
+test('perf_s4_walkthrough schedule and strict DVFS protocol drift gates behave deterministically', () => {
+  assert.deepEqual(buildInterleavedSchedule(1), ['A', 'B', 'B', 'A']);
+  assert.deepEqual(buildInterleavedSchedule(2), ['A', 'B', 'B', 'A', 'A', 'B', 'B', 'A']);
+  assert.deepEqual(buildInterleavedSchedule(0), []);
+
+  const okRuns = [
+    { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 },
+    { gpuSceneP50: 10.2, gpuGradeP50: 2.04, gpuTotalP50: 14.2 },
+  ];
+  const ok = summarizeMultiRun(okRuns, 3.0);
+  assert.equal(ok.protocolValid, true);
+  assert.equal(ok.dvfsDriftWarning, false);
+  assert.ok(ok.gradeDriftPct <= 3.0);
+
+  const driftedRuns = [
+    { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 },
+    { gpuSceneP50: 10.8, gpuGradeP50: 2.2, gpuTotalP50: 15.0 },
+  ];
+  const bad = summarizeMultiRun(driftedRuns, 3.0);
+  assert.equal(bad.protocolValid, false);
+  assert.equal(bad.dvfsDriftWarning, true);
+  assert.ok(bad.gradeDriftPct > 3.0);
+
+  const ab = summarizeInterleavedAB(
+    [
+      { summary: { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 } },
+      { summary: { gpuSceneP50: 10.0, gpuGradeP50: 2.0, gpuTotalP50: 14.0 } },
+    ],
+    [
+      { summary: { gpuSceneP50: 8.0, gpuGradeP50: 2.02, gpuTotalP50: 12.0 } },
+      { summary: { gpuSceneP50: 8.0, gpuGradeP50: 2.02, gpuTotalP50: 12.0 } },
+    ],
+    buildInterleavedSchedule(1),
+    { urlA: 'http://a', urlB: 'http://b' },
+    3.0
+  );
+  assert.equal(ab.deltaSceneMs, -2.0);
+  assert.equal(ab.deltaScenePct, -20.0);
+  assert.equal(ab.gradeDriftPct, 1.0);
+  assert.equal(ab.protocolValid, true);
 });
