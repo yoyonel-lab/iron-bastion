@@ -45,6 +45,8 @@ Lire les fichiers par tranches ciblées (`rg -n` + lecture partielle) plutôt qu
    - En vue joueur / debug / PiP, masquer tous proxies caméra, frustums et sightlines via un garde partagé.
 6. **Zéro géométrie enfouie / faces internes (topologie propre)** :
    - Ne jamais empiler ou fusionner des primitives qui s'interpénètrent à l'intérieur d'un volume opaque (triangles invisibles gaspillés). Sculpter **une seule enveloppe manifold** par déplacement directionnel/lobes et **toujours vérifier en mode Wireframe** dans l'inspecteur.
+7. **Parité Océan S4 = S1 (non négociable)** :
+   - L'océan de Sector 04 (`s4IslandStage.js`, `s4IslandDemoLevel.js`) DOIT reprendre **littéralement** le rendu océan de S1 comme plancher minimal non négociable : `waterReflections` actif (jamais `setSuspended(true)`), shader `environmentWater.js` intouché (`wA = uWaterNormalAmp`), `water: { ...base.water }` sans override `baseColor`, `S4_OCEAN_INNER_SEGS = 104` (Nyquist S1) et `lockedByStage = 's4-island'` — verrouillé en CI par `tests/s4_terrain_quadtree.test.mjs`.
 
 ## 3. Protocole d'amorçage (limiter le scope, itérer vite)
 
