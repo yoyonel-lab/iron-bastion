@@ -236,7 +236,8 @@ flowchart TB
 | `task perf:boot`              | Phare        | Profiler le démarrage, premières frames (~75) et RAM/VRAM (`CLI_ARGS="--adb --warm --dist"`)                         |
 | `task perf:matrix`            | Phare        | Lancer la matrice GPU Android ADB Brave `120 Hz` (éphémère `/tmp` ; `ARCHIVE=1` pour archiver SQLite/docs)           |
 | `task perf:matrix:desktop`    | Phare        | Lancer la matrice GPU Vulkan Desktop `1920×1080` (`5` presets × `6` stages ; `UNCAPPED=1`, `--compare`, `ARCHIVE=1`) |
-| `task perf:s4:walkthrough`    | Avancée / CI | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
+| `task perf:s4:walkthrough`     | Avancée / CI | Profiler le survol complet Sector 04 (`1920×1080` Vulkan, courbes GPU/CDLOD/flore SVG+PNG & contact sheet)           |
+| `task perf:s4:walkthrough:adb` | Avancée / CI | Profiler le survol complet Sector 04 sur Android ADB (`Brave 120 Hz`, Mali-G610, burst `gl.finish()` flore isolée)   |
 | `task perf:water-reflections` | Avancée / CI | Benchmark Vulkan Desktop A/B des réflexions eau (`MOBILE`..`ULTRA`)                                                  |
 | `task perf:ship-reflections`  | Avancée / CI | Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau                                                    |
 | `task perf:gi`                | Avancée / CI | Benchmark Vulkan Desktop A/B GI curviligne `uGiSliceLut` (`Off` / `1B` / `2B`)                                       |

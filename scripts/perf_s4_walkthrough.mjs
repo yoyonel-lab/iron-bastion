@@ -7,12 +7,18 @@
  * telemetry every ~250 ms, captures 4 milestone PNGs + 2x2 JPEG contact sheet after the
  * measured pass (zero capture stalls), and emits JSON + dark-slate 1600x1120 SVG/PNG charts.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openSession, waitFrames, waitProcessExit, waitUntil } from './lib/cdp.mjs';
-import { startServeSh } from './lib/adb_cdp.mjs';
+import {
+  adbCmd,
+  detectAdbSerial,
+  openAndroidSession,
+  readAndroidTelemetry,
+  startServeSh,
+} from './lib/adb_cdp.mjs';
 
 const VIEWPORT = Object.freeze({ width: 1920, height: 1080, mobile: false, touch: false });
 const DEFAULT_OUT_DIR = '.cache/studio/s4_walkthrough';
@@ -73,6 +79,8 @@ function readGitMetadata() {
   }
 }
 
+const QUANTILE_MAP = Object.freeze({ p25: 0.25, p50: 0.5, p75: 0.75, p95: 0.95, p99: 0.99 });
+
 function statNum(values, mode = 'avg', digits = 2) {
   const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
   if (!nums.length) return null;
@@ -82,10 +90,90 @@ function statNum(values, mode = 'avg', digits = 2) {
   else if (mode === 'max') val = Math.max(...nums);
   else {
     const sorted = [...nums].sort((a, b) => a - b);
-    const q = mode === 'p50' ? 0.5 : mode === 'p95' ? 0.95 : mode === 'p99' ? 0.99 : 0.5;
+    const q = QUANTILE_MAP[mode] ?? 0.5;
     val = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
   }
   return Number(val.toFixed(digits));
+}
+
+function summarizeChaptersMultiRun(runResults) {
+  const out = {};
+  for (const c of CHAPTER_DEFS) {
+    const sceneVals = runResults.map((r) => r.chapters[c.id]?.gpuSceneP50);
+    const p25 = statNum(sceneVals, 'p25', 2);
+    const p75 = statNum(sceneVals, 'p75', 2);
+    out[c.id] = {
+      gpuSceneP50Med: statNum(sceneVals, 'p50', 2),
+      gpuSceneP50Iqr: Number.isFinite(p25) && Number.isFinite(p75) ? Number((p75 - p25).toFixed(2)) : null,
+      gpuTotalP50Med: statNum(
+        runResults.map((r) => r.chapters[c.id]?.gpuTotalP50),
+        'p50',
+        2
+      ),
+      floraActiveTrisSubmittedAvg: statNum(
+        runResults.map((r) => r.chapters[c.id]?.floraActiveTrisAvg),
+        'p50',
+        0
+      ),
+    };
+  }
+  return out;
+}
+
+export function summarizeMultiRun(runSummaries) {
+  if (!Array.isArray(runSummaries) || runSummaries.length === 0) return null;
+  const keys = [
+    ['fpsAvg', 1],
+    ['fps1LowMin', 1],
+    ['gpuSceneP50', 2],
+    ['gpuSceneP95', 2],
+    ['gpuGradeP50', 2],
+    ['gpuTotalP50', 2],
+    ['gpuTotalP95', 2],
+    ['gpuTotalMax', 2],
+    ['cpuWorkP50', 2],
+    ['drawCallsAvg', 1],
+    ['floraActiveTrisAvg', 0],
+    ['vramMbMax', 1],
+  ];
+  const stats = {};
+  for (const [k, d] of keys) {
+    const vals = runSummaries.map((s) => s[k]).filter((v) => Number.isFinite(v));
+    const med = statNum(vals, 'p50', d);
+    const p25 = statNum(vals, 'p25', d);
+    const p75 = statNum(vals, 'p75', d);
+    stats[k] = {
+      median: med,
+      iqr: Number.isFinite(p25) && Number.isFinite(p75) ? Number((p75 - p25).toFixed(d)) : null,
+      min: statNum(vals, 'min', d),
+      max: statNum(vals, 'max', d),
+    };
+  }
+  const ratios = runSummaries
+    .map((s) =>
+      Number.isFinite(s.gpuSceneP50) && Number.isFinite(s.gpuGradeP50) && s.gpuGradeP50 > 0
+        ? s.gpuSceneP50 / s.gpuGradeP50
+        : null
+    )
+    .filter((v) => Number.isFinite(v));
+  const gradeMin = stats.gpuGradeP50?.min;
+  const gradeMax = stats.gpuGradeP50?.max;
+  const gradeMed = stats.gpuGradeP50?.median;
+  const gradeDriftPct =
+    Number.isFinite(gradeMin) && Number.isFinite(gradeMax) && Number.isFinite(gradeMed) && gradeMed > 0
+      ? Number((((gradeMax - gradeMin) / gradeMed) * 100).toFixed(1))
+      : null;
+  return {
+    runs: runSummaries.length,
+    metrics: stats,
+    gpuSceneOverGrade: {
+      median: statNum(ratios, 'p50', 3),
+      min: statNum(ratios, 'min', 3),
+      max: statNum(ratios, 'max', 3),
+    },
+    gradeDriftPct,
+    dvfsDriftWarning: Number.isFinite(gradeDriftPct) && gradeDriftPct > 3.0,
+  };
 }
 
 function summarizeGroup(rows) {
@@ -647,22 +735,171 @@ async function capturePng(call, outPath) {
   fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
 }
 
-async function runWalkthrough(opts) {
+async function captureMilestoneKeyframes(session, evalAsync, outDir, quadtree, probeGpuBurst = false) {
+  const kfPaths = [];
+  const gpuBurstByChapter = {};
+  for (const stop of MILESTONE_STOPS) {
+    await evalAsync(`(() => {
+      const g = window.__IRON_BASTION__;
+      const s4 = window.__IRON_BASTION_S4__;
+      const tl = window.__IRON_BASTION_S4_TIMELINE__;
+      g.toggleProfiler(true);
+      s4.setQuadtreeDebug(${quadtree ? 'true' : 'false'});
+      tl.setPaused(true);
+      tl.seekToS(${stop.s});
+    })()`);
+    await waitFrames(session.call, 8);
+    if (probeGpuBurst) {
+      gpuBurstByChapter[stop.label] = await evalAsync(`(() => {
+        const g = window.__IRON_BASTION__;
+        const s4 = window.__IRON_BASTION_S4__;
+        const gl = g.renderer.getContext();
+        const flora = s4?.islandGroup?.getObjectByName?.('S4_FarCry6_Foliage_Group') || null;
+        const measure = (iters) => {
+          for (let i = 0; i < 3; i++) g.postfx.render();
+          gl.finish();
+          const t0 = performance.now();
+          for (let i = 0; i < iters; i++) g.postfx.render();
+          gl.finish();
+          return Number(((performance.now() - t0) / iters).toFixed(3));
+        };
+        g.stopLoop();
+        const fullMs = measure(12);
+        let noFloraMs = null;
+        if (flora) {
+          const prevVis = flora.visible;
+          flora.visible = false;
+          noFloraMs = measure(12);
+          flora.visible = prevVis;
+        }
+        g.startLoop();
+        return {
+          fullMs,
+          noFloraMs,
+          floraDeltaMs: noFloraMs !== null ? Number((fullMs - noFloraMs).toFixed(3)) : null,
+          floraSharePct:
+            noFloraMs !== null && fullMs > 0 ? Number((((fullMs - noFloraMs) / fullMs) * 100).toFixed(1)) : null,
+        };
+      })()`);
+    }
+    const outPng = path.join(outDir, stop.file);
+    await capturePng(session.call, outPng);
+    kfPaths.push(outPng);
+  }
+  const contactSheetPath = path.join(outDir, 's4_walkthrough_keyframes.jpg');
+  const contactSheetBytes = buildContactSheet(kfPaths, contactSheetPath);
+  return { kfPaths, contactSheetPath, contactSheetBytes, gpuBurstByChapter };
+}
+
+function startAndroidScreenrecord(serial, outLocalMp4, maxSec = 70) {
+  const remotePath = `/sdcard/Download/ib_s4_adb_${Date.now()}.mp4`;
+  const proc = spawn(
+    'adb',
+    ['-s', serial, 'shell', 'screenrecord', '--bit-rate', '10000000', '--time-limit', String(maxSec), remotePath],
+    { stdio: 'ignore' }
+  );
+  return {
+    stopAndPull: async () => {
+      try {
+        proc.kill('SIGINT');
+      } catch {}
+      await waitProcessExit(proc, 4000);
+      try {
+        adbCmd(serial, ['shell', 'pkill -INT screenrecord'], { allowFail: true, timeout: 4000 });
+      } catch {}
+      // sleep-allow: allow Android screenrecord to flush MP4 moov atom before adb pull
+      await new Promise((r) => setTimeout(r, 800));
+      let saved = null;
+      try {
+        adbCmd(serial, ['pull', remotePath, outLocalMp4], { timeout: 30000 });
+        if (fs.existsSync(outLocalMp4) && fs.statSync(outLocalMp4).size > 1024) saved = outLocalMp4;
+      } catch {}
+      adbCmd(serial, ['shell', 'rm', '-f', remotePath], { allowFail: true, timeout: 5000 });
+      return saved;
+    },
+  };
+}
+
+async function openWalkthroughSession(opts, port, quadtree) {
+  if (opts.adb) {
+    const serial = detectAdbSerial(typeof opts.serial === 'string' ? opts.serial : null);
+    const browser =
+      typeof opts.browser === 'string' ? opts.browser : process.env.ANDROID_BROWSER || 'com.brave.browser';
+    const androidBefore = readAndroidTelemetry(serial);
+    const query = `demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
+    const session = await openAndroidSession({ serial, browser, httpPort: port, query, wakeDisplay: true });
+    return { session, serial, browser, androidBefore };
+  }
+  const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
+  const session = await openSession(url, 'S4_WALKTHROUGH', VIEWPORT, {
+    gpu: 'vulkan',
+    extraFlags: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+  });
+  return { session, serial: null, browser: 'desktop-chromium', androidBefore: null };
+}
+
+function parseWalkthroughConfig(opts) {
   const outDir = path.resolve(String(opts['out-dir'] || DEFAULT_OUT_DIR));
   const port = Number(opts.port || DEFAULT_PORT);
   const speed = Math.max(0.25, Number(opts.speed || DEFAULT_SPEED));
+  const runs = Math.max(1, Math.min(15, Number.parseInt(String(opts.runs || '1'), 10) || 1));
   const quadtree = String(opts.quadtree ?? '1') !== '0';
+  const isAdb = Boolean(opts.adb);
+  const preset = typeof opts.preset === 'string' ? opts.preset.toUpperCase() : null;
+  const recordVideo = Boolean(opts['record-video']) && isAdb;
   const baselinePath = typeof opts.baseline === 'string' ? path.resolve(opts.baseline) : null;
   const baselineReport =
     baselinePath && fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : null;
+  return { outDir, port, speed, runs, quadtree, isAdb, preset, recordVideo, baselinePath, baselineReport };
+}
+
+function pickMedianRun(runResults) {
+  const ordered = runResults
+    .map((r, i) => ({ i, val: Number.isFinite(r.summary.gpuSceneP50) ? r.summary.gpuSceneP50 : 0 }))
+    .sort((a, b) => a.val - b.val);
+  return runResults[ordered[Math.floor(ordered.length / 2)].i];
+}
+
+async function applyWalkthroughPreset(session, evalAsync, preset) {
+  if (!preset) return;
+  await evalAsync(`(() => {
+    const btn = document.querySelector('.preset-btn[data-preset=' + JSON.stringify(${JSON.stringify(preset)}) + ']');
+    if (btn) btn.click();
+  })()`);
+  await waitFrames(session.call, 15);
+}
+
+function logWalkthroughSummary(collected, env, summary, runs, multiRun, disjointEventsTotal, contactSheetBytes) {
+  const samples = collected.samples || [];
+  console.log(
+    `[S4_WALKTHROUGH] DONE samples=${samples.length} dur=${collected.durationSec}s endS=${collected.endS}m res=${env.resolution} glError=${collected.glError} contactSheet=${Math.round(contactSheetBytes / 1024)}KB`
+  );
+  console.log(
+    `[S4_WALKTHROUGH] KPI FPS=${summary.fpsAvg} (p50 ${summary.fpsP50}, 1%L min ${summary.fps1LowMin}) GPU=${summary.gpuSceneP50}/${summary.gpuTotalP50}ms (p95 ${summary.gpuTotalP95}ms, grade=${summary.gpuGradeP50}ms, disjoint=${disjointEventsTotal}) DC=${summary.drawCallsAvg}/${summary.drawCallsMax} TrisSubmitted=${summary.totalTrisAvg}/${summary.totalTrisMax} VRAM=${summary.vramMbMax}MB`
+  );
+  if (runs > 1 && multiRun) {
+    console.log(
+      `[S4_WALKTHROUGH] MULTI-RUN (N=${runs}) sceneMed=${multiRun.metrics.gpuSceneP50.median}ms (IQR ${multiRun.metrics.gpuSceneP50.iqr}ms) gradeMed=${multiRun.metrics.gpuGradeP50.median}ms (drift ${multiRun.gradeDriftPct}%${multiRun.dvfsDriftWarning ? ' WARNING' : ''}) scene/grade=${multiRun.gpuSceneOverGrade.median}x`
+    );
+  }
+}
+
+async function runWalkthrough(opts) {
+  const { outDir, port, speed, runs, quadtree, isAdb, preset, recordVideo, baselinePath, baselineReport } =
+    parseWalkthroughConfig(opts);
   fs.mkdirSync(outDir, { recursive: true });
 
   const server = await startServeSh(port);
   let session = null;
+  let androidRecorder = null;
   let cleaned = false;
   const cleanup = async () => {
     if (cleaned) return;
     cleaned = true;
+    try {
+      await androidRecorder?.stopAndPull?.();
+      androidRecorder = null;
+    } catch {}
     try {
       await session?.close?.();
     } catch {}
@@ -685,16 +922,18 @@ async function runWalkthrough(opts) {
   };
 
   try {
-    const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
-    session = await openSession(url, 'S4_WALKTHROUGH', VIEWPORT, {
-      gpu: 'vulkan',
-      extraFlags: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
-    });
+    const opened = await openWalkthroughSession(opts, port, quadtree);
+    session = opened.session;
+    const { serial, browser, androidBefore } = opened;
     await waitUntil(
       session.evalJS,
       'Boolean(window.__IRON_BASTION__ && window.__IRON_BASTION_S4__ && window.__IRON_BASTION_S4_TIMELINE__)',
-      { label: 'S4 island & timeline ready', timeoutMs: 35000 }
+      { label: 'S4 island & timeline ready', timeoutMs: isAdb ? 60000 : 35000 }
     );
+    await applyWalkthroughPreset(session, evalAsync, preset);
+    const videoPath = path.join(outDir, 's4_walkthrough_adb.mp4');
+    if (recordVideo && serial)
+      androidRecorder = startAndroidScreenrecord(serial, videoPath, Math.ceil(65 / speed + 15));
 
     const env = await evalAsync(`(async () => {
       const g = window.__IRON_BASTION__;
@@ -722,8 +961,11 @@ async function runWalkthrough(opts) {
       tl.seekToS(0);
       tl.setPaused(false);
       const st = tl.getState();
+      const sz = g.postfx?.getInternalSize?.() || null;
       return {
         resolution: window.innerWidth + 'x' + window.innerHeight,
+        internalResolution: sz ? sz.width + 'x' + sz.height : null,
+        activePreset: g.settings?.qualityPreset || null,
         gpuRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
         timerExt: Boolean(gl.getExtension('EXT_disjoint_timer_query_webgl2')),
         maxS: st.maxS,
@@ -742,7 +984,16 @@ async function runWalkthrough(opts) {
     await waitFrames(session.call, 4);
 
     const timeoutMs = Math.max(90000, Math.ceil(90000 / speed + 10000));
-    const collected = await evalAsync(`new Promise((resolve) => {
+    const runPass = async () => {
+      await evalAsync(`(() => {
+        const tl = window.__IRON_BASTION_S4_TIMELINE__;
+        tl.setLoop(false);
+        tl.setSpeed(${speed});
+        tl.seekToS(0);
+        tl.setPaused(false);
+      })()`);
+      await waitFrames(session.call, 4);
+      return evalAsync(`new Promise((resolve) => {
       const g = window.__IRON_BASTION__;
       const s4 = window.__IRON_BASTION_S4__;
       const tl = window.__IRON_BASTION_S4_TIMELINE__;
@@ -751,6 +1002,7 @@ async function runWalkthrough(opts) {
       window.__S4_WALKTHROUGH_SAMPLES__ = samples;
       const frameTimes = [];
       const startNow = performance.now();
+      const disjointStart = Number(g.postfx?.getGpuDisjointCount?.() || 0);
       let lastFrame = startNow;
       let lastSample = startNow - ${SAMPLE_INTERVAL_MS};
       let lastVramAt = -Infinity;
@@ -860,11 +1112,13 @@ async function runWalkthrough(opts) {
           record(now, dt, s);
         }
         if (done) {
+          const disjointEnd = Number(g.postfx?.getGpuDisjointCount?.() || 0);
           resolve({
             samples,
             durationSec: Number(((now - startNow) / 1000).toFixed(2)),
             endS: Number(s.toFixed(1)),
             glError: firstNonZeroGlError,
+            disjointEvents: Math.max(0, disjointEnd - disjointStart),
             timedOut: s < targetS,
           });
           return;
@@ -873,26 +1127,43 @@ async function runWalkthrough(opts) {
       }
       requestAnimationFrame(tick);
     })`);
+    };
+
+    const runResults = [];
+    for (let r = 0; r < runs; r++) {
+      const res = await runPass();
+      const s = summarizeGroup(res.samples || []);
+      const ch = {};
+      for (const c of CHAPTER_DEFS)
+        ch[c.id] = summarizeGroup((res.samples || []).filter((row) => row.chapter === c.id));
+      runResults.push({ ...res, summary: s, chapters: ch });
+      if (runs > 1) {
+        console.log(
+          `[S4_WALKTHROUGH] RUN ${r + 1}/${runs} gpuScene=${s.gpuSceneP50}ms gpuGrade=${s.gpuGradeP50}ms gpuTotal=${s.gpuTotalP50}ms fps=${s.fpsAvg} disjoint=${res.disjointEvents}`
+        );
+      }
+    }
+    const collected = pickMedianRun(runResults);
+    const multiRun = summarizeMultiRun(runResults.map((r) => r.summary));
+    const disjointEventsTotal = runResults.reduce((acc, r) => acc + (r.disjointEvents || 0), 0);
+    const chaptersMultiRun = summarizeChaptersMultiRun(runResults);
+
+    // Stop Android screenrecord right after measured pass (before keyframe pauses)
+    let savedVideoPath = null;
+    if (androidRecorder) {
+      savedVideoPath = await androidRecorder.stopAndPull();
+      androidRecorder = null;
+    }
 
     // Capture 4 milestone screenshots AFTER measurement finishes so telemetry stays stall-free
-    const kfPaths = [];
-    for (const stop of MILESTONE_STOPS) {
-      await evalAsync(`(() => {
-        const g = window.__IRON_BASTION__;
-        const s4 = window.__IRON_BASTION_S4__;
-        const tl = window.__IRON_BASTION_S4_TIMELINE__;
-        g.toggleProfiler(true);
-        s4.setQuadtreeDebug(${quadtree ? 'true' : 'false'});
-        tl.setPaused(true);
-        tl.seekToS(${stop.s});
-      })()`);
-      await waitFrames(session.call, 8);
-      const outPng = path.join(outDir, stop.file);
-      await capturePng(session.call, outPng);
-      kfPaths.push(outPng);
-    }
-    const contactSheetPath = path.join(outDir, 's4_walkthrough_keyframes.jpg');
-    const contactSheetBytes = buildContactSheet(kfPaths, contactSheetPath);
+    const { kfPaths, contactSheetPath, contactSheetBytes, gpuBurstByChapter } = await captureMilestoneKeyframes(
+      session,
+      evalAsync,
+      outDir,
+      quadtree,
+      isAdb || Boolean(opts['gpu-burst'])
+    );
+    const androidAfter = serial ? readAndroidTelemetry(serial) : null;
 
     const samples = collected.samples || [];
     const summary = summarizeGroup(samples);
@@ -911,24 +1182,36 @@ async function runWalkthrough(opts) {
         outDir,
         port,
         speed,
+        runs,
         quadtree,
+        adb: isAdb,
+        browser,
+        preset,
         maxS: env.maxS,
         baselinePath,
       },
       env: {
         resolution: env.resolution,
+        internalResolution: env.internalResolution,
+        activePreset: env.activePreset,
         gpuRenderer: env.gpuRenderer,
         timerExt: env.timerExt,
         durationSec: collected.durationSec,
         endS: collected.endS,
         timedOut: collected.timedOut,
         glError: collected.glError,
+        disjointEventsTotal,
         gitCommit: git.commit,
         gitBranch: git.branch,
         dirtyFiles: git.dirtyFiles,
         contactSheetBytes,
+        androidBefore,
+        androidAfter,
       },
       summary,
+      multiRun,
+      chaptersMultiRun,
+      gpuBurstByChapter,
       chapters,
       worstHotspot,
       baselineComparison,
@@ -938,6 +1221,7 @@ async function runWalkthrough(opts) {
         curvesPng: path.join(outDir, 's4_walkthrough_curves.png'),
         keyframesJpg: contactSheetPath,
         keyframePngs: kfPaths,
+        videoMp4: savedVideoPath,
       },
       samples,
     };
@@ -949,12 +1233,7 @@ async function runWalkthrough(opts) {
     fs.writeFileSync(svgPath, buildWalkthroughSvg(report, baselineReport));
     execFileSync('rsvg-convert', ['-o', pngPath, svgPath], { stdio: 'pipe' });
 
-    console.log(
-      `[S4_WALKTHROUGH] DONE samples=${samples.length} dur=${collected.durationSec}s endS=${collected.endS}m res=${env.resolution} glError=${collected.glError} contactSheet=${Math.round(contactSheetBytes / 1024)}KB`
-    );
-    console.log(
-      `[S4_WALKTHROUGH] KPI FPS=${summary.fpsAvg} (p50 ${summary.fpsP50}, 1%L min ${summary.fps1LowMin}) GPU=${summary.gpuSceneP50}/${summary.gpuTotalP50}ms (p95 ${summary.gpuTotalP95}ms) DC=${summary.drawCallsAvg}/${summary.drawCallsMax} Tris=${summary.totalTrisAvg}/${summary.totalTrisMax} VRAM=${summary.vramMbMax}MB`
-    );
+    logWalkthroughSummary(collected, env, summary, runs, multiRun, disjointEventsTotal, contactSheetBytes);
     return report;
   } finally {
     process.off('SIGINT', onSignal);

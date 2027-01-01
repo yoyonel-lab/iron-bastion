@@ -968,6 +968,9 @@ async function bakeTargetAtlas(session, tmpDir, cfg) {
   console.log(
     `[bake:${cfg.name}] cutout=${JSON.stringify(oct.poly)} | area=${oct.areaPct.toFixed(1)}% | clippedAlpha90=${oct.clipped}px`
   );
+  if (oct.clipped > 0) {
+    throw new Error(`[bake:${cfg.name}] cutout clipped ${oct.clipped} opaque pixel(s) (threshold 90)`);
+  }
   console.log(
     `[bake:${cfg.name}] albedo=${cfg.albedoOut} (${(albBytes / 1024).toFixed(1)} KB, q94/alpha100/exact)`
   );

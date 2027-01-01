@@ -169,6 +169,12 @@ tasks:
     cmds:
       - node ./scripts/perf_s4_walkthrough.mjs {{.CLI_ARGS}}
 
+  perf:s4:walkthrough:adb:
+    desc: Profiler le vol complet Sector 04 sur Android ADB (Brave 120 Hz, Mali-G610)
+    summary: Profiler S4 sur smartphone Android ADB (Brave 120 Hz, haptique off, idempotence exacte), avec burst GPU VSync-free gl.finish() (flore isolée), keyframes, courbes et screenrecord MP4 optionnel.
+    cmds:
+      - node ./scripts/perf_s4_walkthrough.mjs --adb {{.CLI_ARGS}}
+
   perf:archive:
     summary: Archiver un dossier de run existant (RUN_DIR=...) dans benchmarks/ (SQLite + traces .gz + sync VitePress)
     vars:

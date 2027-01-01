@@ -260,6 +260,7 @@ const makeHdrRt = (w, h, depth, samples) =>
  *   pollGpuQueries: () => void,
  *   timeGpuPass: <T>(key: 'offscreen' | 'scene' | 'bloom' | 'grade', fn: () => T) => T,
  *   gpuTimesMs: { offscreen: number | null, scene: number | null, bloom: number | null, grade: number | null },
+ *   getGpuDisjointCount: () => number,
  *   setDynamicScale: (resScale: number) => void,
  *   updateSunFlare: (opts?: Record<string, any>) => void,
  *   getSunFlareState: () => Record<string, any>,
@@ -284,6 +285,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   const gpuTimesMs = { offscreen: null, scene: null, bloom: null, grade: null };
   const pendingGpuQueries = [];
   let activeTimerQ = null;
+  let gpuDisjointCount = 0;
   let contextLost = false;
   const isContextLost = () => contextLost || Boolean(gl?.isContextLost?.());
 
@@ -320,7 +322,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
     while (pendingGpuQueries.length && gl.getQueryParameter(pendingGpuQueries[0].q, gl.QUERY_RESULT_AVAILABLE)) {
       const item = pendingGpuQueries.shift();
-      if (!disjoint) gpuTimesMs[item.passName] = gl.getQueryParameter(item.q, gl.QUERY_RESULT) / 1e6;
+      if (disjoint) gpuDisjointCount += 1;
+      else gpuTimesMs[item.passName] = gl.getQueryParameter(item.q, gl.QUERY_RESULT) / 1e6;
       gl.deleteQuery(item.q);
     }
   }
@@ -634,6 +637,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     pollGpuQueries,
     timeGpuPass,
     gpuTimesMs,
+    getGpuDisjointCount: () => gpuDisjointCount,
     setDynamicScale: (resScale) => {
       if (isMsaaActive()) {
         if (quantizeMsaaDrsScale(resScale) !== activeMsaaScaleBucket) resizeRenderer();

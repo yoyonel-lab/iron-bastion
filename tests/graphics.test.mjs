@@ -542,11 +542,13 @@ test('createPostFX timeGpuPass records offscreen pass, skips when profiler close
   assert.equal(deletedQ, 1);
 
   // GPU_DISJOINT_EXT === true must discard query result without overwriting offscreen
+  assert.equal(postfx.getGpuDisjointCount(), 0);
   const prevGetParam = gl.getParameter;
   gl.getParameter = (p) => (p === timerExt.GPU_DISJOINT_EXT ? true : prevGetParam(p));
   postfx.timeGpuPass('offscreen', () => null);
   postfx.pollGpuQueries();
   assert.equal(postfx.gpuTimesMs.offscreen, 1.75);
+  assert.equal(postfx.getGpuDisjointCount(), 1);
   gl.getParameter = prevGetParam;
   const createdBeforeThrow = createdQ;
   const deletedBeforeThrow = deletedQ;
