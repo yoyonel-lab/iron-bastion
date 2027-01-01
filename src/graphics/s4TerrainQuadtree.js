@@ -488,3 +488,338 @@ export function stampContactAoIntoMask(maskData, width, height, aoEntries, bound
   }
   return aoEntries.length;
 }
+
+/**
+ * Computes physical heightfield texel spacing and LOD0 leaf vertex spacing in meters.
+ * Used as a scale-invariant guardrail across 1× through 5×+ terrain configurations.
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
+ * @param {number} [heightGridSize=1024]
+ * @param {number} [maxDepth]
+ */
+export function computeS4HeightTexelSpacingM(
+  bounds = DEFAULT_S4_TERRAIN_BOUNDS,
+  heightGridSize = 1024,
+  maxDepth = resolveCdlodMaxDepth(bounds.sizeX, bounds.sizeZ)
+) {
+  const denom = Math.max(1, heightGridSize - 1);
+  const leavesPerAxis = 2 ** maxDepth;
+  return {
+    heightTexelX: bounds.sizeX / denom,
+    heightTexelZ: bounds.sizeZ / denom,
+    leafVertexX: bounds.sizeX / (leavesPerAxis * CDLOD_PATCH_GRID),
+    leafVertexZ: bounds.sizeZ / (leavesPerAxis * CDLOD_PATCH_GRID),
+    maxDepth,
+  };
+}
+
+/** @param {number} v */
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** @param {number} a @param {number} b @param {number} t */
+function mixNum(a, b, t) {
+  return a + (b - a) * t;
+}
+
+/** @param {number} e0 @param {number} e1 @param {number} x */
+function smoothstep(e0, e1, x) {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+}
+
+/** @param {number} c */
+function linearToSrgbByte(c) {
+  const x = clamp01(c);
+  const s = x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+  return Math.round(clamp01(s) * 255);
+}
+
+/**
+ * @param {Float32Array} grid
+ * @param {number} gridSize
+ * @param {number} maxIdx
+ * @param {number} ix
+ * @param {number} iz
+ */
+function heightAtClamped(grid, gridSize, maxIdx, ix, iz) {
+  const cx = ix < 0 ? 0 : ix > maxIdx ? maxIdx : ix;
+  const cz = iz < 0 ? 0 : iz > maxIdx ? maxIdx : iz;
+  return grid[cz * gridSize + cx];
+}
+
+/**
+ * @param {Uint8Array | Uint8ClampedArray} data
+ * @param {number} width
+ * @param {number} height
+ * @param {number} u
+ * @param {number} v
+ * @param {Float32Array} out
+ */
+function sampleMaskBilinear(data, width, height, u, v, out) {
+  const fx = clamp01(u) * (width - 1);
+  const fy = clamp01(v) * (height - 1);
+  const x0 = Math.min(width - 1, Math.floor(fx));
+  const y0 = Math.min(height - 1, Math.floor(fy));
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const p00 = (y0 * width + x0) * 4;
+  const p10 = (y0 * width + x1) * 4;
+  const p01 = (y1 * width + x0) * 4;
+  const p11 = (y1 * width + x1) * 4;
+  const inv = 1 / 255;
+  for (let c = 0; c < 4; c++) {
+    const top = data[p00 + c] + (data[p10 + c] - data[p00 + c]) * tx;
+    const bot = data[p01 + c] + (data[p11 + c] - data[p01 + c]) * tx;
+    out[c] = (top + (bot - top) * ty) * inv;
+  }
+}
+
+/**
+ * @param {Uint8Array | Uint8ClampedArray} data
+ * @param {number} size
+ * @param {number} u
+ * @param {number} v
+ * @param {Float32Array} out
+ */
+function sampleTileableRgba(data, size, u, v, out) {
+  const fu = (u - Math.floor(u)) * size - 0.5;
+  const fv = (v - Math.floor(v)) * size - 0.5;
+  const x0 = Math.floor(fu);
+  const y0 = Math.floor(fv);
+  const tx = fu - x0;
+  const ty = fv - y0;
+  const ix0 = ((x0 % size) + size) % size;
+  const ix1 = (ix0 + 1) % size;
+  const iy0 = ((y0 % size) + size) % size;
+  const iy1 = (iy0 + 1) % size;
+  const p00 = (iy0 * size + ix0) * 4;
+  const p10 = (iy0 * size + ix1) * 4;
+  const p01 = (iy1 * size + ix0) * 4;
+  const p11 = (iy1 * size + ix1) * 4;
+  const inv = 1 / 255;
+  for (let c = 0; c < 3; c++) {
+    const top = data[p00 + c] + (data[p10 + c] - data[p00 + c]) * tx;
+    const bot = data[p01 + c] + (data[p11 + c] - data[p01 + c]) * tx;
+    out[c] = (top + (bot - top) * ty) * inv;
+  }
+}
+
+/**
+ * @param {Float32Array} outRgb
+ * @param {number} r
+ * @param {number} g
+ * @param {number} b
+ * @param {number} t
+ */
+function mixRgbInto(outRgb, r, g, b, t) {
+  outRgb[0] = outRgb[0] + (r - outRgb[0]) * t;
+  outRgb[1] = outRgb[1] + (g - outRgb[1]) * t;
+  outRgb[2] = outRgb[2] + (b - outRgb[2]) * t;
+}
+
+/**
+ * Evaluates linear basalt cliff & tropical rainforest blend matching `ISLAND_FRAG_MAP`.
+ * @param {Float32Array} outRgb
+ * @param {number} elev
+ * @param {number} slopeUp
+ * @param {number} nMacro
+ * @param {number} nMid
+ * @param {number} nFine
+ * @param {number} detABlue
+ * @param {number} maskA
+ * @param {number} forestMask
+ */
+function evalMacroCliffForest(outRgb, elev, slopeUp, nMacro, nMid, nFine, detABlue, maskA, forestMask) {
+  const cMidT = smoothstep(0.18, 0.8, nMacro * 0.55 + nMid * 0.45);
+  let cr = mixNum(0.022, 0.056, cMidT);
+  let cg = mixNum(0.023, 0.052, cMidT);
+  let cb = mixNum(0.026, 0.048, cMidT);
+  const cWarmT = smoothstep(0.55, 0.9, detABlue * 0.6 + nFine * 0.4) * 0.52;
+  const cScale = mixNum(0.74, 1.18, nFine);
+  cr = mixNum(cr, 0.095, cWarmT) * cScale;
+  cg = mixNum(cg, 0.076, cWarmT) * cScale;
+  cb = mixNum(cb, 0.06, cWarmT) * cScale;
+
+  const mossT =
+    smoothstep(0.45, 0.7, slopeUp) * (1 - smoothstep(260.0, 410.0, elev)) * smoothstep(0.52, 0.82, nMid) * 0.42;
+  cr = mixNum(cr, 0.026, mossT);
+  cg = mixNum(cg, 0.064, mossT);
+  cb = mixNum(cb, 0.018, mossT);
+
+  const ashT = smoothstep(385.0, 525.0, elev + (nMacro - 0.5) * 70.0) * 0.6;
+  const ashScale = 0.82 + 0.34 * nFine;
+  cr = mixNum(cr, 0.052 * ashScale, ashT);
+  cg = mixNum(cg, 0.047 * ashScale, ashT);
+  cb = mixNum(cb, 0.044 * ashScale, ashT);
+
+  const fPatch = clamp01(nMid * 0.55 + nFine * 0.45);
+  const fMidT = smoothstep(0.2, 0.72, fPatch);
+  const fSunT = smoothstep(0.55, 0.88, nMacro * 0.5 + nFine * 0.5) * 0.58;
+  const fShade = mixNum(0.84, 1.2, smoothstep(0.3, 0.85, maskA));
+  const fr = mixNum(mixNum(0.014, 0.036, fMidT), 0.084, fSunT) * fShade;
+  const fg = mixNum(mixNum(0.04, 0.098, fMidT), 0.148, fSunT) * fShade;
+  const fb = mixNum(mixNum(0.012, 0.024, fMidT), 0.034, fSunT) * fShade;
+
+  outRgb[0] = mixNum(cr, fr, forestMask);
+  outRgb[1] = mixNum(cg, fg, forestMask);
+  outRgb[2] = mixNum(cb, fb, forestMask);
+}
+
+/**
+ * Evaluates linear beach sand, berm turf & volcanic shoreline wet-surf tint matching `ISLAND_FRAG_MAP`.
+ * @param {Float32Array} outRgb
+ * @param {number} wx
+ * @param {number} elev
+ * @param {number} nMacro
+ * @param {number} nMid
+ * @param {number} nFine
+ * @param {number} nGrain
+ * @param {number} mBeach
+ * @param {number} mWetShelf
+ * @param {number} forestMask
+ */
+function evalMacroBeachAndSurf(outRgb, wx, elev, nMacro, nMid, nFine, nGrain, mBeach, mWetShelf, forestMask) {
+  const duneShade = smoothstep(0.18, 0.8, 0.5);
+  const warmT = smoothstep(0.08, 0.6, duneShade * 0.82 + nMacro * 0.18);
+  const crestT = smoothstep(0.48, 0.9, duneShade * 0.84 + nFine * 0.16) * 0.92;
+  let sr = mixNum(mixNum(0.19, 0.39, warmT), 0.49, crestT);
+  let sg = mixNum(mixNum(0.14, 0.3, warmT), 0.39, crestT);
+  let sb = mixNum(mixNum(0.085, 0.185, warmT), 0.245, crestT);
+
+  const gritT = Math.min(0.52, smoothstep(265.0, 420.0, Math.abs(wx)) * (0.45 + 0.55 * nFine) * 0.52);
+  sr = mixNum(sr, 0.085, gritT);
+  sg = mixNum(sg, 0.072, gritT);
+  sb = mixNum(sb, 0.06, gritT);
+
+  const bermNoise = nMacro * 0.42 + nMid * 0.36 + 0.11;
+  const bermBand =
+    smoothstep(3.2, 6.2, elev + (bermNoise - 0.5) * 3.8) *
+    (1 - smoothstep(9.8, 12.2, elev + (nMacro - 0.5) * 2.0));
+  const bermTurf = clamp01(bermBand * smoothstep(0.3, 0.68, bermNoise) * mBeach) * 0.9;
+  const turfT = smoothstep(0.26, 0.74, nMid * 0.58 + nFine * 0.42);
+  sr = mixNum(sr, mixNum(0.11, 0.16, turfT), bermTurf);
+  sg = mixNum(sg, mixNum(0.17, 0.115, turfT), bermTurf);
+  sb = mixNum(sb, mixNum(0.045, 0.068, turfT), bermTurf);
+
+  const wetElev = elev + ((nMacro - 0.5) * 0.95 + (nMid - 0.5) * 0.4) * 0.42;
+  const wetRaw = (1 - smoothstep(0.55, 1.25, wetElev)) * smoothstep(-0.6, 0.04, elev);
+  const wetZone = clamp01(Math.max(mWetShelf * (1 - smoothstep(0.75, 1.35, wetElev)), wetRaw) * mBeach) * 0.92;
+  const puddleT = smoothstep(0.26, 0.78, 0.275 + nFine * 0.45) * 0.55 + nGrain * 0.45;
+  sr = mixNum(sr, mixNum(0.068, 0.092, puddleT), wetZone);
+  sg = mixNum(sg, mixNum(0.052, 0.072, puddleT), wetZone);
+  sb = mixNum(sb, mixNum(0.038, 0.052, puddleT), wetZone);
+
+  const mBeachBlend = clamp01(mBeach * (1 - smoothstep(8.2, 11.2, elev + (bermNoise - 0.5) * 3.8) * forestMask));
+  mixRgbInto(outRgb, sr, sg, sb, mBeachBlend);
+
+  const shoreW = elev + (nMid - 0.5) * 1.15 + (nFine - 0.5) * 0.45;
+  const rockSurf = (1 - smoothstep(-0.2, 2.2, shoreW)) * smoothstep(-1.4, 0.2, elev) * (1 - mBeachBlend);
+  const surfT = smoothstep(0.35, 0.8, nFine * 0.6 + nMid * 0.4);
+  const surfMix = Math.min(0.72, Math.max(0, rockSurf * 0.72));
+  mixRgbInto(outRgb, mixNum(0.09, 0.24, surfT), mixNum(0.14, 0.3, surfT), mixNum(0.16, 0.32, surfT), surfMix);
+}
+
+/**
+ * Bakes a 1-tap sRGB RGBA8 macro albedo texture (`outSize × outSize`, `flipY = false`) matching
+ * `ISLAND_FRAG_MAP` (including stamped contact AO in `maskData.a`) for fast distant terrain rendering.
+ * @param {Float32Array} heightGrid
+ * @param {number} gridSize
+ * @param {Uint8Array | Uint8ClampedArray} maskData
+ * @param {number} maskW
+ * @param {number} maskH
+ * @param {Uint8Array | Uint8ClampedArray} detailData
+ * @param {number} detailSize
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
+ * @param {number} [outSize=512]
+ * @returns {Uint8Array}
+ */
+export function bakeS4MacroAlbedoPixels(
+  heightGrid,
+  gridSize,
+  maskData,
+  maskW,
+  maskH,
+  detailData,
+  detailSize,
+  bounds = DEFAULT_S4_TERRAIN_BOUNDS,
+  outSize = 512
+) {
+  const out = new Uint8Array(outSize * outSize * 4);
+  const maxIdx = gridSize - 1;
+  const dxM = bounds.sizeX / maxIdx;
+  const dzM = bounds.sizeZ / maxIdx;
+  const mask = new Float32Array(4);
+  const detA = new Float32Array(3);
+  const detB = new Float32Array(3);
+  const rgb = new Float32Array(3);
+
+  for (let py = 0; py < outSize; py++) {
+    const v = (py + 0.5) / outSize;
+    const wz = -bounds.halfZ + v * bounds.sizeZ;
+    const fz = v * maxIdx;
+    const j0 = Math.min(maxIdx - 1, Math.max(0, Math.floor(fz)));
+    const tz = fz - j0;
+    const rowOff = py * outSize;
+
+    for (let px = 0; px < outSize; px++) {
+      const u = (px + 0.5) / outSize;
+      const wx = -bounds.halfX + u * bounds.sizeX;
+      const fx = u * maxIdx;
+      const i0 = Math.min(maxIdx - 1, Math.max(0, Math.floor(fx)));
+      const tx = fx - i0;
+
+      const h00 = heightAtClamped(heightGrid, gridSize, maxIdx, i0, j0);
+      const h10 = heightAtClamped(heightGrid, gridSize, maxIdx, i0 + 1, j0);
+      const h01 = heightAtClamped(heightGrid, gridSize, maxIdx, i0, j0 + 1);
+      const h11 = heightAtClamped(heightGrid, gridSize, maxIdx, i0 + 1, j0 + 1);
+      const elev = mixNum(mixNum(h00, h10, tx), mixNum(h01, h11, tx), tz);
+      const dhdx =
+        (heightAtClamped(heightGrid, gridSize, maxIdx, i0 + 1, j0) -
+          heightAtClamped(heightGrid, gridSize, maxIdx, i0 - 1, j0)) /
+        (2 * dxM);
+      const dhdz =
+        (heightAtClamped(heightGrid, gridSize, maxIdx, i0, j0 + 1) -
+          heightAtClamped(heightGrid, gridSize, maxIdx, i0, j0 - 1)) /
+        (2 * dzM);
+      const slopeUp = 1 / Math.hypot(dhdx, 1, dhdz);
+
+      sampleMaskBilinear(maskData, maskW, maskH, u, v, mask);
+      const steepMask = smoothstep(0.42, 0.78, slopeUp);
+      const uvBaseX = mixNum(wx * 0.72 + wz * 0.69, wx, steepMask);
+      const uvBaseY = mixNum(elev * 0.92 + wx * 0.35, wz, steepMask);
+      sampleTileableRgba(detailData, detailSize, uvBaseX * 0.0022, uvBaseY * 0.0022, detA);
+      sampleTileableRgba(
+        detailData,
+        detailSize,
+        uvBaseX * 0.0175 + detA[0] * 0.14,
+        uvBaseY * 0.0175 - detA[1] * 0.14,
+        detB
+      );
+
+      const nMacro = detA[0];
+      const nMid = detA[1] * 0.55 + detB[0] * 0.45;
+      const nFine = detB[1];
+      const nGrain = detB[2];
+      const mBeach = mask[1] * smoothstep(0.72, 0.88, slopeUp);
+      const elevVeg =
+        smoothstep(7.5, 15.0, elev + (nMid - 0.5) * 4.5) *
+        (1 - smoothstep(375.0, 505.0, elev + (nMacro - 0.5) * 85.0));
+      const slopeVeg = smoothstep(0.64, 0.84, slopeUp + (nMid - 0.5) * 0.12);
+      const forestMask = clamp01(elevVeg * slopeVeg * (1 - mBeach));
+
+      evalMacroCliffForest(rgb, elev, slopeUp, nMacro, nMid, nFine, detA[2], mask[3], forestMask);
+      evalMacroBeachAndSurf(rgb, wx, elev, nMacro, nMid, nFine, nGrain, mBeach, mask[2], forestMask);
+
+      const mAo = mixNum(0.48, 1.0, mask[3]);
+      const p = (rowOff + px) * 4;
+      out[p] = linearToSrgbByte(rgb[0] * mAo);
+      out[p + 1] = linearToSrgbByte(rgb[1] * mAo);
+      out[p + 2] = linearToSrgbByte(rgb[2] * mAo);
+      out[p + 3] = 255;
+    }
+  }
+  return out;
+}

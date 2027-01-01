@@ -2,33 +2,26 @@
 /**
  * Custom Lambert bark & alpha-cutout botanical foliage materials for Sector 04.
  * Supports tropical wind sway, world-tangent normal perturbation, backlit golden SSS,
- * scale-invariant aerial fog (`uS4FogFar`), and 4×4 ordered Bayer LOD cross-fading.
+ * scale-invariant aerial fog (`uS4FogFar`), and deterministic per-instance vertex LOD transitions.
  * @module graphics/s4FoliageMaterials
  */
 import * as THREE from 'three';
 import {
   S4_FAST_IBL_FRAG_GLSL,
-  S4_SCREEN_IGN_GLSL,
-  buildS4FadeFragmentGlsl,
+  S4_INST_HASH_GLSL,
   buildS4FogFragmentGlsl,
+  buildS4InstCullGlsl,
 } from './s4FoliageImpostor.js';
 
 const INST_CULL_GLSL = `vec3 _instPos = vec3(0.0);
-        float _cullPad = 32.0;
         #ifdef USE_INSTANCING
           _instPos = instanceMatrix[3].xyz;
-          _cullPad = 1.6 * max(
-            length(instanceMatrix[0].xyz),
-            max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz))
-          );
         #endif
         float _dist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
-        bool _instCulled =
-          (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
-          (uFadeInRange.y > uFadeInRange.x && _dist < uFadeInRange.x - _cullPad);`;
+        ${buildS4InstCullGlsl('_instPos', '_dist')}`;
 
 /**
- * Creates a Far Cry 6 bark material for curved coconut palm trunks with 1px screen-space IGN LOD cross-fade.
+ * Creates a Far Cry 6 bark material for curved coconut palm trunks with deterministic vertex LOD swap (Early-Z safe).
  * @param {{ value: THREE.Color }} fogColorUniform
  * @param {{ value: number }} timeUniform
  * @param {THREE.DataTexture} barkMap
@@ -71,7 +64,8 @@ export function buildBarkMaterial(
         uniform vec2 uFadeInRange;
         uniform vec2 uFadeOutRange;
         varying float vFolDist;
-        varying float vFolLocalY;`
+        varying float vFolLocalY;
+        ${S4_INST_HASH_GLSL}`
       )
       .replace(
         '#include <begin_vertex>',
@@ -103,13 +97,9 @@ export function buildBarkMaterial(
         `#include <common>
         uniform vec3 uS4FogColor;
         uniform float uS4FogFar;
-        uniform vec2 uFadeInRange;
-        uniform vec2 uFadeOutRange;
         varying float vFolDist;
-        varying float vFolLocalY;
-        ${S4_SCREEN_IGN_GLSL}`
+        varying float vFolLocalY;`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
       .replace('#include <envmap_fragment>', '')
       .replace(
@@ -120,17 +110,17 @@ export function buildBarkMaterial(
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uS4FogColor, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.68));`
       );
   };
-  mat.customProgramCacheKey = () => 's4-bark-v5-cull';
+  mat.customProgramCacheKey = () => 's4-bark-v6-instlod';
   return mat;
 }
 
 /**
  * Creates the Far Cry 6 botanical foliage material:
- * - Double-sided alpha cutout (`alphaTest: 0.42`)
+ * - Configurable face culling (`THREE.FrontSide` for outward palm fronds/grass, `THREE.DoubleSide` for bush/canopy)
  * - World-space tropical breeze wind sway
  * - Spherical/hemispherical normal blending + world-tangent `normalTex.rg` perturbation
  * - Backlit golden-chartreuse SSS from `normalTex.b`
- * - Exact S4 height-stratified aerial haze + 4×4 ordered Bayer LOD cross-fading
+ * - Exact S4 height-stratified aerial haze + deterministic per-instance vertex LOD transitions
  * @param {THREE.Texture} albedoTex
  * @param {THREE.Texture} normalTex
  * @param {{ value: THREE.Color }} fogColorUniform
@@ -142,6 +132,7 @@ export function buildBarkMaterial(
  * @param {number} sssStrength
  * @param {THREE.Vector3} albedoTint
  * @param {{ value: number }} [fogFarUniform]
+ * @param {THREE.Side} [side=THREE.DoubleSide]
  */
 export function buildFoliageMaterial(
   albedoTex,
@@ -154,13 +145,14 @@ export function buildFoliageMaterial(
   windAmp,
   sssStrength,
   albedoTint,
-  fogFarUniform = { value: 5600 }
+  fogFarUniform = { value: 5600 },
+  side = THREE.DoubleSide
 ) {
   const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
     map: albedoTex,
     vertexColors: true,
-    side: THREE.DoubleSide,
+    side,
     alphaTest: 0.42,
     fog: false,
   });
@@ -198,7 +190,8 @@ export function buildFoliageMaterial(
         varying vec3 vFolViewPos;
         varying vec2 vFolUv;
         varying float vFolDist;
-        varying float vFolLocalY;`
+        varying float vFolLocalY;
+        ${S4_INST_HASH_GLSL}`
       )
       .replace(
         '#include <begin_vertex>',
@@ -248,8 +241,6 @@ export function buildFoliageMaterial(
         uniform vec3 uSunDir;
         uniform float uSssStrength;
         uniform vec3 uAlbedoTint;
-        uniform vec2 uFadeInRange;
-        uniform vec2 uFadeOutRange;
         varying vec3 vSoftViewNormal;
         varying vec3 vFolTanView;
         varying vec3 vFolBitanView;
@@ -257,10 +248,8 @@ export function buildFoliageMaterial(
         varying vec2 vFolUv;
         varying float vFolDist;
         varying float vFolLocalY;
-        float _s4SssMask;
-        ${S4_SCREEN_IGN_GLSL}`
+        float _s4SssMask;`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -292,13 +281,13 @@ export function buildFoliageMaterial(
         buildS4FogFragmentGlsl('vFolDist', 'vFolLocalY', 'vFolViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => 's4-foliage-v5-lambert';
+  mat.customProgramCacheKey = () => (side === THREE.FrontSide ? 's4-foliage-v6-front' : 's4-foliage-v6-double');
   return mat;
 }
 
 /**
  * Creates an opaque zero-texture-fetch botanical foliage material for distant tapered-ribbon
- * `LOD1` palm fronds (`side: THREE.DoubleSide`, `vertexColors: true`, zero `map`/`alphaTest`).
+ * `LOD1` palm fronds (`side: THREE.FrontSide`, `vertexColors: true`, zero `map`/`alphaTest`/`discard`).
  * @param {{ value: THREE.Color }} fogColorUniform
  * @param {{ value: THREE.Vector3 }} sunDirUniform
  * @param {{ value: number }} timeUniform
@@ -323,7 +312,7 @@ export function buildOpaqueFoliageMaterial(
   const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
     vertexColors: true,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     fog: false,
   });
   const fadeInUniform = { value: new THREE.Vector2(fadeInRange[0], fadeInRange[1]) };
@@ -356,7 +345,8 @@ export function buildOpaqueFoliageMaterial(
         varying vec3 vSoftViewNormal;
         varying vec3 vFolViewPos;
         varying float vFolDist;
-        varying float vFolLocalY;`
+        varying float vFolLocalY;
+        ${S4_INST_HASH_GLSL}`
       )
       .replace(
         '#include <begin_vertex>',
@@ -398,15 +388,11 @@ export function buildOpaqueFoliageMaterial(
         uniform vec3 uSunDir;
         uniform float uSssStrength;
         uniform vec3 uAlbedoTint;
-        uniform vec2 uFadeInRange;
-        uniform vec2 uFadeOutRange;
         varying vec3 vSoftViewNormal;
         varying vec3 vFolViewPos;
         varying float vFolDist;
-        varying float vFolLocalY;
-        ${S4_SCREEN_IGN_GLSL}`
+        varying float vFolLocalY;`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -434,6 +420,6 @@ export function buildOpaqueFoliageMaterial(
         buildS4FogFragmentGlsl('vFolDist', 'vFolLocalY', 'vFolViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => 's4-foliage-opaque-v1';
+  mat.customProgramCacheKey = () => 's4-foliage-opaque-v2-front';
   return mat;
 }

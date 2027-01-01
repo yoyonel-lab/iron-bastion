@@ -454,10 +454,10 @@ function appendCurvedCard(
       b.push([cx + rx * halfW, cy, cz + rz * halfW], fn, sn, tileUv(tx, ty, 1, t), col, w),
     ]);
   }
-  b.pushTri(rows[0][0], rows[0][1], rows[1][1]);
-  b.pushTri(rows[0][0], rows[1][1], rows[1][0]);
-  b.pushTri(rows[1][0], rows[1][1], rows[2][1]);
-  b.pushTri(rows[1][0], rows[2][1], rows[2][0]);
+  b.pushTri(rows[0][0], rows[1][1], rows[0][1]);
+  b.pushTri(rows[0][0], rows[1][0], rows[1][1]);
+  b.pushTri(rows[1][0], rows[2][1], rows[1][1]);
+  b.pushTri(rows[1][0], rows[2][0], rows[2][1]);
 }
 
 const COASTAL_BUSH_CARD_SPECS = [
@@ -479,13 +479,13 @@ export function buildCoastalBushGeo() {
 }
 
 /**
- * Builds 3 intersecting curved feathery dune grass fan cards (12 tris, Quad (1,1)).
+ * Builds 5 outward-facing radial curved feathery dune grass fan cards (20 tris, Quad (1,1)).
  */
 export function buildDuneGrassGeo() {
   const b = createGeoBuilder();
-  for (let i = 0; i < 3; i++) {
-    const yaw = (i / 3) * Math.PI + (i === 1 ? 0.18 : 0);
-    appendCurvedCard(b, 1, 1, 0, -0.03, 0, yaw, 0.06, 1.32, 1.08, 0.1, 0.48, 0.94, 0.62);
+  for (let i = 0; i < 5; i++) {
+    const yaw = (i / 5) * Math.PI * 2 + 0.14;
+    appendCurvedCard(b, 1, 1, 0, -0.03, 0, yaw, 0.22, 1.32, 1.08, 0.1, 0.48, 0.94, 0.62);
   }
   return b.build();
 }

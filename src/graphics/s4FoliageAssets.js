@@ -129,8 +129,8 @@ function createFoliageMaterials(opts, timeU, fogFarU) {
   const bF0 = /** @type {[number, number]} */ ([B_SPEC.lod0FadeOut[0], B_SPEC.lod0FadeOut[1]]);
   const cF0 = /** @type {[number, number]} */ ([C_SPEC.fadeRange[0], C_SPEC.fadeRange[1]]);
   const mkB = (fIn, fOut) => buildBarkMaterial(fogU, timeU, barkMap, barkNormalMap, fIn, fOut, fogFarU);
-  const mkF = (fIn, fOut, w, s, rgb) =>
-    buildFoliageMaterial(albedoTex, normalTex, fogU, sunU, timeU, fIn, fOut, w, s, rgb, fogFarU);
+  const mkF = (fIn, fOut, w, s, rgb, /** @type {THREE.Side} */ side = THREE.DoubleSide) =>
+    buildFoliageMaterial(albedoTex, normalTex, fogU, sunU, timeU, fIn, fOut, w, s, rgb, fogFarU, side);
   const mkI = (aKey, nKey, fIn, fOut, spec) =>
     buildFoliageImpostorMaterial({
       albedoTex: opts[aKey],
@@ -149,7 +149,7 @@ function createFoliageMaterials(opts, timeU, fogFarU) {
     barkNormalMap,
     trunkMat0: mkB([-1, -1], pF0),
     trunkMat1: mkB(pF0, pF1),
-    frondMat0: mkF([-1, -1], pF0, 0.028, 0.28, new THREE.Vector3(0.76, 0.78, 0.64)),
+    frondMat0: mkF([-1, -1], pF0, 0.028, 0.28, new THREE.Vector3(0.76, 0.78, 0.64), THREE.FrontSide),
     frondMat1: buildOpaqueFoliageMaterial(
       fogU,
       sunU,
@@ -176,7 +176,7 @@ function createFoliageMaterials(opts, timeU, fogFarU) {
       B_SPEC.lod1FadeOut,
       B_SPEC
     ),
-    grassMat: mkF([-1, -1], [190, 280], 0.125, 0.18, new THREE.Vector3(0.42, 0.5, 0.24)),
+    grassMat: mkF([-1, -1], [190, 280], 0.125, 0.18, new THREE.Vector3(0.42, 0.5, 0.24), THREE.FrontSide),
     canopyMat: mkF([-1, -1], cF0, 0.032, 0.08, new THREE.Vector3(0.2, 0.34, 0.14)),
     canopyImpMat: mkI(
       'canopyImpostorAlbedoTex',

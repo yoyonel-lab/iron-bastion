@@ -1,33 +1,31 @@
 // @ts-check
 /**
- * 1×1 physical-pixel screen-space Interleaved Gradient Noise (Jimenez 2014) helper in `[0, 1)`.
- * Eliminates magnified object-space checkerboard blocks while keeping complementary cross-fades fine-grained.
+ * Vertex-shader deterministic per-instance hash in `[0, 1)` from quantized XZ coordinates.
+ * Ensures paired LOD0/LOD1/impostor meshes for the exact same instance compute the identical swap threshold.
  */
-export const S4_SCREEN_IGN_GLSL = `float s4ScreenIgn(vec2 p) {
-  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+export const S4_INST_HASH_GLSL = `float s4InstHash(vec2 xz) {
+  vec2 q = floor(xz * 2.0 + 0.5);
+  return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453123);
 }`;
 
 /**
- * Shared complementary `uFadeInRange`/`uFadeOutRange` 1-pixel screen-space IGN cross-fade snippet
- * injected at `#include <clipping_planes_fragment>` (pair with `S4_SCREEN_IGN_GLSL` in `<common>`).
- * @param {string} distVar Varying holding distance to camera.
+ * Shared vertex-shader per-instance LOD fade/cull snippet replacing fragment screen-space dither discards.
+ * @param {string} posExpr GLSL expression for instance position.
+ * @param {string} distExpr GLSL expression for distance to camera.
  */
-export function buildS4FadeFragmentGlsl(distVar) {
-  return `#include <clipping_planes_fragment>
-        if (uFadeInRange.y > uFadeInRange.x) {
-          float _fi = smoothstep(uFadeInRange.x, uFadeInRange.y, ${distVar});
-          if (_fi <= 0.001 || (_fi < 0.999 && s4ScreenIgn(gl_FragCoord.xy) > _fi)) discard;
-        }
-        if (uFadeOutRange.y > uFadeOutRange.x) {
-          float _fo = smoothstep(uFadeOutRange.x, uFadeOutRange.y, ${distVar});
-          if (_fo >= 0.999 || (_fo > 0.001 && s4ScreenIgn(gl_FragCoord.xy) <= _fo)) discard;
-        }`;
+export function buildS4InstCullGlsl(posExpr, distExpr) {
+  return `float _instRnd = s4InstHash((${posExpr}).xz);
+        float _fadeInThr = mix(uFadeInRange.x, uFadeInRange.y, _instRnd);
+        float _fadeOutThr = mix(uFadeOutRange.x, uFadeOutRange.y, _instRnd);
+        bool _instCulled =
+          (uFadeOutRange.y > uFadeOutRange.x && (${distExpr}) >= _fadeOutThr) ||
+          (uFadeInRange.y > uFadeInRange.x && (${distExpr}) < _fadeInThr);`;
 }
 
 /**
  * Scale-invariant multi-angle foliage impostor builder for Sector 04 (`8` azimuths × `2` elevations).
  * Renders camera-facing, world-upright billboards with exact billboard-space normal rotation,
- * dual-elevation blending, backlit SSS, S4 aerial haze, and 1×1 screen-space IGN LOD cross-fading.
+ * dual-elevation blending, backlit SSS, S4 aerial haze, and deterministic per-instance vertex LOD transitions.
  * @module graphics/s4FoliageImpostor
  */
 import * as THREE from 'three';
@@ -39,7 +37,12 @@ import { upgradeTextureWithCoverageMipmaps } from './coverageMipmaps.js';
  */
 export const S4_FAST_IBL_FRAG_GLSL = `#if defined( RE_IndirectDiffuse )
   vec3 _s4IblWn = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
-  iblIrradiance += mix( vec3( 0.09, 0.21, 0.26 ), vec3( 0.44, 0.74, 0.86 ), clamp( _s4IblWn.y * 0.5 + 0.5, 0.0, 1.0 ) ) * envMapIntensity;
+  #ifdef USE_ENVMAP
+    float _s4EnvInt = envMapIntensity;
+  #else
+    float _s4EnvInt = 1.0;
+  #endif
+  iblIrradiance += mix( vec3( 0.09, 0.21, 0.26 ), vec3( 0.44, 0.74, 0.86 ), clamp( _s4IblWn.y * 0.5 + 0.5, 0.0, 1.0 ) ) * _s4EnvInt;
 #endif`;
 
 /**
@@ -380,7 +383,8 @@ export function buildFoliageImpostorMaterial(opts) {
         varying vec3 vBbFwdView;
         varying vec3 vImpViewPos;
         varying float vImpDist;
-        varying float vImpLocalY;`
+        varying float vImpLocalY;
+        ${S4_INST_HASH_GLSL}`
       )
       .replace(
         '#include <project_vertex>',
@@ -440,11 +444,9 @@ export function buildFoliageImpostorMaterial(opts) {
         vBbUpView = normalize(_mv3 * _up);
         vBbFwdView = normalize(_mv3 * _fwd);
         vec4 mvPosition = modelViewMatrix * vec4(_impLocalPos, 1.0);
-        float _cullPad = 1.6 * uImpGeom.y * max(_sxz, _sy);
-        bool _outRange =
-          (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
-          (uFadeInRange.y > uFadeInRange.x && _dist < uFadeInRange.x - _cullPad);
-        gl_Position = _outRange ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);`
+        float _instDist = length(cameraPosition - (modelMatrix * vec4(_tPos, 1.0)).xyz);
+        ${buildS4InstCullGlsl('_tPos', '_instDist')}
+        gl_Position = _instCulled ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);`
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -466,8 +468,6 @@ export function buildFoliageImpostorMaterial(opts) {
         uniform float uCrownTintStart;
         uniform float uSssStrength;
         uniform vec4 uImpGeom;
-        uniform vec2 uFadeInRange;
-        uniform vec2 uFadeOutRange;
         varying vec2 vImpU01;
         varying vec2 vImpV01;
         varying float vImpAzBlend;
@@ -480,7 +480,6 @@ export function buildFoliageImpostorMaterial(opts) {
         varying float vImpDist;
         varying float vImpLocalY;
         float _s4SssMask;
-        ${S4_SCREEN_IGN_GLSL}
         vec4 sampleImpRow(sampler2D tex, float vCoord) {
           if (vImpAzBlend <= 0.02) return texture2D(tex, vec2(vImpU01.x, vCoord));
           if (vImpAzBlend >= 0.98) return texture2D(tex, vec2(vImpU01.y, vCoord));
@@ -492,7 +491,6 @@ export function buildFoliageImpostorMaterial(opts) {
           return mix(sampleImpRow(tex, vImpV01.x), sampleImpRow(tex, vImpV01.y), vImpElBlend);
         }`
       )
-      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vImpDist'))
       .replace(
         '#include <map_fragment>',
         `vec4 _imp = sampleImp2x2(map);
@@ -527,6 +525,6 @@ export function buildFoliageImpostorMaterial(opts) {
         buildS4FogFragmentGlsl('vImpDist', 'vImpLocalY', 'vImpViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => 's4-foliage-impostor-v3';
+  mat.customProgramCacheKey = () => 's4-foliage-impostor-v4-instlod';
   return mat;
 }

@@ -17,6 +17,7 @@ import {
   DEFAULT_S4_TERRAIN_BOUNDS,
   S4_TERRAIN_H_MIN,
   S4_TERRAIN_H_SPAN,
+  bakeS4MacroAlbedoPixels,
   buildQuadtreeFromHeightGrid,
   createHeightSampler,
   createQuadtreeStats,
@@ -107,6 +108,7 @@ vIslandDist = length(cameraPosition - _iwP.xyz);`;
 const ISLAND_FRAG_COMMON = /* glsl */ `
 #include <common>
 uniform sampler2D uIslandNormal;
+uniform sampler2D uIslandMacroAlbedo;
 uniform sampler2D uIslandMask;
 uniform sampler2D uDetailNoise;
 uniform sampler2D uSandDuneTex;
@@ -139,23 +141,34 @@ float _s4WetZone;
 float _s4DrySandMask;`;
 
 const ISLAND_FRAG_MAP = /* glsl */ `
-// Ultra-lean real-time terrain shader: 5 texture taps total, 0 noise loops, 0 horizontal/vertical stripes!
-_s4Mask = texture2D(uIslandMask, vIslandUv);
+// Distant fast path (>= 1050 m): 2 texture taps total (baked 512² macro albedo + normal), 0 mask/noise/sand/ALU!
 vec3 _nMap = normalize(texture2D(uIslandNormal, vIslandUv).xyz * 2.0 - 1.0);
 // Uniform CDLOD grid + lossless 1024² heightfield normal: zero decimated vertex sawtooth!
 _s4NLocal = _nMap;
-float _trueSlopeUp = clamp(_nMap.y, 0.0, 1.0);
-float _steepMask = smoothstep(0.42, 0.78, _trueSlopeUp);
+_s4SandA = vec4(0.5, 0.5, 0.5, 0.0);
+_s4SandB = vec4(0.5, 0.5, 0.5, 0.0);
+_s4DetA = vec4(0.5);
+_s4DetB = vec4(0.5);
+_s4WetZone = 0.0;
+_s4DrySandMask = 0.0;
+_s4BermTurf = 0.0;
+_s4ForestMask = 0.0;
+if (vIslandDist >= 1050.0) {
+  _s4Mask = vec4(0.0);
+  diffuseColor.rgb = texture2D(uIslandMacroAlbedo, vIslandUv).rgb;
+} else {
+  _s4Mask = texture2D(uIslandMask, vIslandUv);
+  float _trueSlopeUp = clamp(_nMap.y, 0.0, 1.0);
+  float _steepMask = smoothstep(0.42, 0.78, _trueSlopeUp);
 
-float elev = vIslandLocalPos.y;
-float slopeUp = _trueSlopeUp;
-float mAo = mix(0.48, 1.0, _s4Mask.a);
+  float elev = vIslandLocalPos.y;
+  float slopeUp = _trueSlopeUp;
+  float mAo = mix(0.48, 1.0, _s4Mask.a);
 
-// Two rotated isotropic hardware-filtered noise taps (0 ALU loops, 0 periodic stripes!)
-// Uses oblique 3D projection on cliffs so vertical rock faces NEVER stretch!
-vec2 _cliffUv = vec2(vIslandLocalPos.x * 0.72 + vIslandLocalPos.z * 0.69, vIslandLocalPos.y * 0.92 + vIslandLocalPos.x * 0.35);
-vec2 _uvBase = mix(_cliffUv, vIslandLocalPos.xz, _steepMask);
-if (vIslandDist < 1050.0) {
+  // Two rotated isotropic hardware-filtered noise taps (0 ALU loops, 0 periodic stripes!)
+  // Uses oblique 3D projection on cliffs so vertical rock faces NEVER stretch!
+  vec2 _cliffUv = vec2(vIslandLocalPos.x * 0.72 + vIslandLocalPos.z * 0.69, vIslandLocalPos.y * 0.92 + vIslandLocalPos.x * 0.35);
+  vec2 _uvBase = mix(_cliffUv, vIslandLocalPos.xz, _steepMask);
   vec4 _detARaw = texture2D(uDetailNoise, _uvBase * 0.0022);
   float _detAFade = 1.0 - smoothstep(700.0, 1020.0, vIslandDist);
   _s4DetA = mix(vec4(0.5), _detARaw, _detAFade);
@@ -163,112 +176,109 @@ if (vIslandDist < 1050.0) {
     vec4 _detBRaw = texture2D(uDetailNoise, _uvBase * 0.0175 + vec2(_detARaw.r * 0.14, -_detARaw.g * 0.14));
     float _detBFade = 1.0 - smoothstep(520.0, 750.0, vIslandDist);
     _s4DetB = mix(vec4(0.5), _detBRaw, _detBFade);
-  } else {
-    _s4DetB = vec4(0.5);
   }
-} else {
-  _s4DetA = vec4(0.5);
-  _s4DetB = vec4(0.5);
-}
 
-float nMacro = _s4DetA.r;
-float nMid = _s4DetA.g * 0.55 + _s4DetB.r * 0.45;
-float nFine = _s4DetB.g;
-float nGrain = _s4DetB.b;
+  float nMacro = _s4DetA.r;
+  float nMid = _s4DetA.g * 0.55 + _s4DetB.r * 0.45;
+  float nFine = _s4DetB.g;
+  float nGrain = _s4DetB.b;
 
-// Pure 3D slope-driven rainforest mask (ZERO green sawtooth teeth dripping down vertical cliffs!)
-float mBeach = _s4Mask.g * smoothstep(0.72, 0.88, slopeUp);
-float mWetShelf = _s4Mask.b;
-float elevVeg = smoothstep(7.5, 15.0, elev + (nMid - 0.5) * 4.5) * (1.0 - smoothstep(375.0, 505.0, elev + (nMacro - 0.5) * 85.0));
-float slopeVeg = smoothstep(0.64, 0.84, slopeUp + (nMid - 0.5) * 0.12);
-_s4ForestMask = clamp(elevVeg * slopeVeg * (1.0 - mBeach), 0.0, 1.0);
+  // Pure 3D slope-driven rainforest mask (ZERO green sawtooth teeth dripping down vertical cliffs!)
+  float mBeach = _s4Mask.g * smoothstep(0.72, 0.88, slopeUp);
+  float mWetShelf = _s4Mask.b;
+  float elevVeg = smoothstep(7.5, 15.0, elev + (nMid - 0.5) * 4.5) * (1.0 - smoothstep(375.0, 505.0, elev + (nMacro - 0.5) * 85.0));
+  float slopeVeg = smoothstep(0.64, 0.84, slopeUp + (nMid - 0.5) * 0.12);
+  _s4ForestMask = clamp(elevVeg * slopeVeg * (1.0 - mBeach), 0.0, 1.0);
 
-// 1. Fractured Réunion volcanic basalt cliffs (pure isotropic 3D breakup — ZERO canyon horizontal stripes!)
-vec3 basaltDark = vec3(0.022, 0.023, 0.026);
-vec3 basaltMid = vec3(0.056, 0.052, 0.048);
-vec3 basaltWarm = vec3(0.095, 0.076, 0.060);
-vec3 cliffCol = mix(basaltDark, basaltMid, smoothstep(0.18, 0.80, nMacro * 0.55 + nMid * 0.45));
-cliffCol = mix(cliffCol, basaltWarm, smoothstep(0.55, 0.90, _s4DetA.b * 0.6 + nFine * 0.4) * 0.52);
-cliffCol *= mix(0.74, 1.18, nFine);
-// Subtle moss clinging to damp ledges
-float cliffMoss = smoothstep(0.45, 0.70, slopeUp) * (1.0 - smoothstep(260.0, 410.0, elev)) * smoothstep(0.52, 0.82, nMid);
-cliffCol = mix(cliffCol, vec3(0.026, 0.064, 0.018), cliffMoss * 0.42);
-// High volcanic scoria/ash peaks above ~400 m
-float peakAsh = smoothstep(385.0, 525.0, elev + (nMacro - 0.5) * 70.0);
-cliffCol = mix(cliffCol, vec3(0.052, 0.047, 0.044) * (0.82 + 0.34 * nFine), peakAsh * 0.60);
+  // 1. Fractured Réunion volcanic basalt cliffs (pure isotropic 3D breakup — ZERO canyon horizontal stripes!)
+  vec3 basaltDark = vec3(0.022, 0.023, 0.026);
+  vec3 basaltMid = vec3(0.056, 0.052, 0.048);
+  vec3 basaltWarm = vec3(0.095, 0.076, 0.060);
+  vec3 cliffCol = mix(basaltDark, basaltMid, smoothstep(0.18, 0.80, nMacro * 0.55 + nMid * 0.45));
+  cliffCol = mix(cliffCol, basaltWarm, smoothstep(0.55, 0.90, _s4DetA.b * 0.6 + nFine * 0.4) * 0.52);
+  cliffCol *= mix(0.74, 1.18, nFine);
+  // Subtle moss clinging to damp ledges
+  float cliffMoss = smoothstep(0.45, 0.70, slopeUp) * (1.0 - smoothstep(260.0, 410.0, elev)) * smoothstep(0.52, 0.82, nMid);
+  cliffCol = mix(cliffCol, vec3(0.026, 0.064, 0.018), cliffMoss * 0.42);
+  // High volcanic scoria/ash peaks above ~400 m
+  float peakAsh = smoothstep(385.0, 525.0, elev + (nMacro - 0.5) * 70.0);
+  cliffCol = mix(cliffCol, vec3(0.052, 0.047, 0.044) * (0.82 + 0.34 * nFine), peakAsh * 0.60);
 
-// 2. Lush Réunion tropical rainforest canopy (deep natural emerald/olive — zero flat cartoon green)
-vec3 canopyDark = vec3(0.014, 0.040, 0.012);
-vec3 canopyMid = vec3(0.036, 0.098, 0.024);
-vec3 canopySun = vec3(0.084, 0.148, 0.034);
-float fPatch = clamp(nMid * 0.55 + nFine * 0.45, 0.0, 1.0);
-vec3 forestCol = mix(canopyDark, canopyMid, smoothstep(0.20, 0.72, fPatch));
-forestCol = mix(forestCol, canopySun, smoothstep(0.55, 0.88, nMacro * 0.5 + nFine * 0.5) * 0.58);
-forestCol *= mix(0.84, 1.20, smoothstep(0.30, 0.85, _s4Mask.a));
+  // 2. Lush Réunion tropical rainforest canopy (deep natural emerald/olive — zero flat cartoon green)
+  vec3 canopyDark = vec3(0.014, 0.040, 0.012);
+  vec3 canopyMid = vec3(0.036, 0.098, 0.024);
+  vec3 canopySun = vec3(0.084, 0.148, 0.034);
+  float fPatch = clamp(nMid * 0.55 + nFine * 0.45, 0.0, 1.0);
+  vec3 forestCol = mix(canopyDark, canopyMid, smoothstep(0.20, 0.72, fPatch));
+  forestCol = mix(forestCol, canopySun, smoothstep(0.55, 0.88, nMacro * 0.5 + nFine * 0.5) * 0.58);
+  forestCol *= mix(0.84, 1.20, smoothstep(0.30, 0.85, _s4Mask.a));
 
-vec3 surfCol = mix(cliffCol, forestCol, _s4ForestMask);
+  vec3 surfCol = mix(cliffCol, forestCol, _s4ForestMask);
 
-// 3. Far Cry 6 sunlit tropical beach, domain-warped sand micro-dunes & mirror-wet swash
-_s4SandA = vec4(0.5, 0.5, 0.5, 0.0);
-_s4SandB = vec4(0.5, 0.5, 0.5, 0.0);
-float _sandHeight = 0.5;
-float _sandSparkle = 0.0;
-if (mBeach > 0.005 && vIslandDist < 960.0) {
-  // 2 rotated world scales (~15 m broad dunes + ~3.0 m fine wind ripples/tracks, zero stripes/tiling!)
-  vec2 _sUvA = mat2(0.9135, -0.4067, 0.4067, 0.9135) * (vIslandLocalPos.xz * 0.0667) + _s4DetA.rg * 0.09;
-  _s4SandA = texture2D(uSandDuneTex, _sUvA);
-  if (vIslandDist < 360.0) {
-    vec2 _sUvB = mat2(0.5898, 0.8076, -0.8076, 0.5898) * (vIslandLocalPos.xz * 0.3333);
-    _s4SandB = texture2D(uSandDuneTex, _sUvB);
-  } else {
-    _s4SandB = vec4(0.5, 0.5, 0.5, 0.0);
+  // 3. Far Cry 6 sunlit tropical beach, domain-warped sand micro-dunes & mirror-wet swash (skipped on non-beach cliffs/forest!)
+  float _mBeachBlend = 0.0;
+  if (mBeach > 0.005) {
+    float _sandHeight = 0.5;
+    if (vIslandDist < 960.0) {
+      vec2 _sUvA = mat2(0.9135, -0.4067, 0.4067, 0.9135) * (vIslandLocalPos.xz * 0.0667) + _s4DetA.rg * 0.09;
+      _s4SandA = texture2D(uSandDuneTex, _sUvA);
+      if (vIslandDist < 360.0) {
+        vec2 _sUvB = mat2(0.5898, 0.8076, -0.8076, 0.5898) * (vIslandLocalPos.xz * 0.3333);
+        _s4SandB = texture2D(uSandDuneTex, _sUvB);
+      }
+      float _duneDistFade = 1.0 - smoothstep(130.0, 340.0, vIslandDist);
+      _sandHeight = mix(0.5, _s4SandA.r * 0.62 + _s4SandB.r * 0.38, _duneDistFade);
+    }
+
+    vec3 sandTrough = vec3(0.19, 0.14, 0.085);
+    vec3 sandWarm = vec3(0.39, 0.30, 0.185);
+    vec3 sandCrest = vec3(0.49, 0.39, 0.245);
+    float _duneShade = smoothstep(0.18, 0.80, _sandHeight);
+    vec3 drySand = mix(sandTrough, sandWarm, smoothstep(0.08, 0.60, _duneShade * 0.82 + nMacro * 0.18));
+    drySand = mix(drySand, sandCrest, smoothstep(0.48, 0.90, _duneShade * 0.84 + nFine * 0.16) * 0.92);
+    float grainFade = 1.0 - smoothstep(260.0, 960.0, vIslandDist);
+    drySand *= 1.0 + (nGrain - 0.5) * 0.20 * grainFade;
+    float headlandGrit = smoothstep(265.0, 420.0, abs(vIslandLocalPos.x)) * (0.45 + 0.55 * nFine);
+    drySand = mix(drySand, vec3(0.085, 0.072, 0.060), clamp(headlandGrit * 0.52, 0.0, 0.52));
+
+    float _bermNoise = nMacro * 0.42 + nMid * 0.36 + _s4SandA.r * 0.22;
+    float _bermBand = smoothstep(3.2, 6.2, elev + (_bermNoise - 0.5) * 3.8) * (1.0 - smoothstep(9.8, 12.2, elev + (nMacro - 0.5) * 2.0));
+    _s4BermTurf = clamp(_bermBand * smoothstep(0.30, 0.68, _bermNoise) * mBeach, 0.0, 1.0);
+    vec3 _turfCol = mix(vec3(0.11, 0.17, 0.045), vec3(0.16, 0.115, 0.068), smoothstep(0.26, 0.74, nMid * 0.58 + nFine * 0.42));
+    drySand = mix(drySand, _turfCol, _s4BermTurf * 0.90);
+
+    float tideWarp = (nMacro - 0.5) * 0.95 + (nMid - 0.5) * 0.40 + (_s4SandA.r - 0.5) * 0.28;
+    float swashRunup = sin(uTime * 0.72 + vIslandLocalPos.x * 0.011 + tideWarp * 1.6) * 0.20;
+    float wetElev = elev + tideWarp * 0.42;
+    float wetMaskRaw = (1.0 - smoothstep(0.55 + swashRunup * 0.35, 1.25, wetElev)) * smoothstep(-0.6, 0.04, elev);
+    _s4WetZone = clamp(max(mWetShelf * (1.0 - smoothstep(0.75, 1.35, wetElev)), wetMaskRaw) * mBeach, 0.0, 1.0);
+    _s4DrySandMask = clamp(mBeach * (1.0 - _s4WetZone), 0.0, 1.0);
+
+    float _puddle = smoothstep(0.26, 0.78, _s4SandA.r * 0.55 + nFine * 0.45);
+    vec3 wetSand = mix(vec3(0.068, 0.052, 0.038), vec3(0.092, 0.072, 0.052), _puddle * 0.55 + nGrain * 0.45);
+    vec3 beachCol = mix(drySand, wetSand, _s4WetZone * 0.92);
+
+    _mBeachBlend = clamp(mBeach * (1.0 - smoothstep(8.2, 11.2, elev + (_bermNoise - 0.5) * 3.8) * _s4ForestMask), 0.0, 1.0);
+    surfCol = mix(surfCol, beachCol, _mBeachBlend);
   }
-  float _duneDistFade = 1.0 - smoothstep(130.0, 340.0, vIslandDist);
-  _sandHeight = mix(0.5, _s4SandA.r * 0.62 + _s4SandB.r * 0.38, _duneDistFade);
-  _sandSparkle = _s4SandB.a;
-}
 
-vec3 sandTrough = vec3(0.19, 0.14, 0.085);
-vec3 sandWarm = vec3(0.39, 0.30, 0.185);
-vec3 sandCrest = vec3(0.49, 0.39, 0.245);
-float _duneShade = smoothstep(0.18, 0.80, _sandHeight);
-vec3 drySand = mix(sandTrough, sandWarm, smoothstep(0.08, 0.60, _duneShade * 0.82 + nMacro * 0.18));
-drySand = mix(drySand, sandCrest, smoothstep(0.48, 0.90, _duneShade * 0.84 + nFine * 0.16) * 0.92);
-float grainFade = 1.0 - smoothstep(260.0, 960.0, vIslandDist);
-drySand *= 1.0 + (nGrain - 0.5) * 0.20 * grainFade;
-// Subtle darker mineral grit ONLY near outer rocky headlands (|x| > 265 m)
-float headlandGrit = smoothstep(265.0, 420.0, abs(vIslandLocalPos.x)) * (0.45 + 0.55 * nFine);
-drySand = mix(drySand, vec3(0.085, 0.072, 0.060), clamp(headlandGrit * 0.52, 0.0, 0.52));
+  // Universal volcanic shoreline wet-surf luminance bridge
+  if (elev < 3.5) {
+    float _shoreW = elev + (nMid - 0.5) * 1.15 + (nFine - 0.5) * 0.45;
+    float _rockSurf = (1.0 - smoothstep(-0.2, 2.2, _shoreW)) * smoothstep(-1.4, 0.2, elev) * (1.0 - _mBeachBlend);
+    vec3 _surfTint = mix(vec3(0.09, 0.14, 0.16), vec3(0.24, 0.30, 0.32), smoothstep(0.35, 0.80, nFine * 0.6 + nMid * 0.4));
+    surfCol = mix(surfCol, _surfTint, clamp(_rockSurf * 0.72, 0.0, 0.72));
+  }
 
-// Upper-berm coastal turf/litter transition (y in [3.4, 10.5] m) breaking up sand-to-forest edge
-float _bermNoise = nMacro * 0.42 + nMid * 0.36 + _s4SandA.r * 0.22;
-float _bermBand = smoothstep(3.2, 6.2, elev + (_bermNoise - 0.5) * 3.8) * (1.0 - smoothstep(9.8, 12.2, elev + (nMacro - 0.5) * 2.0));
-_s4BermTurf = clamp(_bermBand * smoothstep(0.30, 0.68, _bermNoise) * mBeach, 0.0, 1.0);
-vec3 _turfCol = mix(vec3(0.11, 0.17, 0.045), vec3(0.16, 0.115, 0.068), smoothstep(0.26, 0.74, nMid * 0.58 + nFine * 0.42));
-drySand = mix(drySand, _turfCol, _s4BermTurf * 0.90);
-
-float tideWarp = (nMacro - 0.5) * 0.95 + (nMid - 0.5) * 0.40 + (_s4SandA.r - 0.5) * 0.28;
-float swashRunup = sin(uTime * 0.72 + vIslandLocalPos.x * 0.011 + tideWarp * 1.6) * 0.20;
-float wetElev = elev + tideWarp * 0.42;
-float wetMaskRaw = (1.0 - smoothstep(0.55 + swashRunup * 0.35, 1.25, wetElev)) * smoothstep(-0.6, 0.04, elev);
-_s4WetZone = clamp(max(mWetShelf * (1.0 - smoothstep(0.75, 1.35, wetElev)), wetMaskRaw) * mBeach, 0.0, 1.0);
-_s4DrySandMask = clamp(mBeach * (1.0 - _s4WetZone), 0.0, 1.0);
-
-float _puddle = smoothstep(0.26, 0.78, _s4SandA.r * 0.55 + nFine * 0.45);
-vec3 wetSand = mix(vec3(0.068, 0.052, 0.038), vec3(0.092, 0.072, 0.052), _puddle * 0.55 + nGrain * 0.45);
-vec3 beachCol = mix(drySand, wetSand, _s4WetZone * 0.92);
-
-// Organic sand-to-forest edge breakup using berm noise so no straight line appears
-float _mBeachBlend = clamp(mBeach * (1.0 - smoothstep(8.2, 11.2, elev + (_bermNoise - 0.5) * 3.8) * _s4ForestMask), 0.0, 1.0);
-surfCol = mix(surfCol, beachCol, _mBeachBlend);
-
-// Universal volcanic shoreline wet-surf luminance bridge (softens 15:1 basalt-to-ocean step outside sandy bay)
-float _shoreW = elev + (nMid - 0.5) * 1.15 + (nFine - 0.5) * 0.45;
-float _rockSurf = (1.0 - smoothstep(-0.2, 2.2, _shoreW)) * smoothstep(-1.4, 0.2, elev) * (1.0 - _mBeachBlend);
-vec3 _surfTint = mix(vec3(0.09, 0.14, 0.16), vec3(0.24, 0.30, 0.32), smoothstep(0.35, 0.80, nFine * 0.6 + nMid * 0.4));
-surfCol = mix(surfCol, _surfTint, clamp(_rockSurf * 0.72, 0.0, 0.72));
-
-diffuseColor.rgb = surfCol * mAo;`;
+  vec3 _closeAlb = surfCol * mAo;
+  if (vIslandDist >= 760.0) {
+    vec3 _macroAlb = texture2D(uIslandMacroAlbedo, vIslandUv).rgb;
+    float _macroMix = smoothstep(760.0, 1050.0, vIslandDist);
+    diffuseColor.rgb = mix(_closeAlb, _macroAlb, _macroMix);
+  } else {
+    diffuseColor.rgb = _closeAlb;
+  }
+}`;
 
 const ISLAND_FRAG_NORM = /* glsl */ `
 // Rock/forest micro-normal breakup + strong rotated domain-warped sand micro-dune relief
@@ -410,7 +420,7 @@ function buildIsotropicNoiseTex() {
   tex.generateMipmaps = true;
   tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
-  return tex;
+  return { tex, data, size: N };
 }
 
 /**
@@ -1319,7 +1329,8 @@ export async function createS4IslandStage(ctx) {
   shoreCollarMesh.frustumCulled = true;
   islandGroup.add(shoreCollarMesh);
 
-  const detailNoiseTex = buildIsotropicNoiseTex();
+  const detailNoiseAsset = buildIsotropicNoiseTex();
+  const detailNoiseTex = detailNoiseAsset.tex;
   const sandDuneTex = buildSandMicroDuneTex();
   const urlParams = new URLSearchParams(window.location.search);
   let quadtreeDebug = urlParams.get('quadtreeDebug') === '1';
@@ -1328,6 +1339,7 @@ export async function createS4IslandStage(ctx) {
   const islandUniforms = {
     uIslandHeight: { value: heightTex },
     uIslandNormal: { value: normalTex },
+    uIslandMacroAlbedo: { value: /** @type {THREE.DataTexture | null} */ (null) },
     uIslandMask: { value: maskTex },
     uDetailNoise: { value: detailNoiseTex },
     uSandDuneTex: { value: sandDuneTex },
@@ -1364,7 +1376,7 @@ export async function createS4IslandStage(ctx) {
       .replace('#include <lights_fragment_end>', ISLAND_FRAG_LIGHTS_END)
       .replace('#include <fog_fragment>', ISLAND_FRAG_FOG);
   };
-  islandMat.customProgramCacheKey = () => 's4-reunion-island-v11-lambert';
+  islandMat.customProgramCacheKey = () => 's4-reunion-island-v12-lambert';
 
   // Single InstancedMesh CDLOD Terrain (1 Draw Call for the entire island!)
   const patchGeo = buildCdlodPatchGeometry(CDLOD_PATCH_GRID);
@@ -1428,6 +1440,33 @@ export async function createS4IslandStage(ctx) {
   );
   stampContactAoIntoMask(maskData, maskWidth, maskHeight, comp.aoEntries, terrainBounds);
   maskTex.needsUpdate = true;
+  const macroAlbedoSize = 512;
+  const macroAlbedoData = bakeS4MacroAlbedoPixels(
+    heightGrid,
+    heightGridSize,
+    maskData,
+    maskWidth,
+    maskHeight,
+    detailNoiseAsset.data,
+    detailNoiseAsset.size,
+    terrainBounds,
+    macroAlbedoSize
+  );
+  const macroAlbedoTex = new THREE.DataTexture(
+    macroAlbedoData,
+    macroAlbedoSize,
+    macroAlbedoSize,
+    THREE.RGBAFormat
+  );
+  macroAlbedoTex.colorSpace = THREE.SRGBColorSpace;
+  macroAlbedoTex.flipY = false;
+  macroAlbedoTex.wrapS = macroAlbedoTex.wrapT = THREE.ClampToEdgeWrapping;
+  macroAlbedoTex.minFilter = THREE.LinearMipmapLinearFilter;
+  macroAlbedoTex.magFilter = THREE.LinearFilter;
+  macroAlbedoTex.generateMipmaps = true;
+  macroAlbedoTex.anisotropy = 2;
+  macroAlbedoTex.needsUpdate = true;
+  islandUniforms.uIslandMacroAlbedo.value = macroAlbedoTex;
   const foliageStats = comp.foliage.stats;
   islandGroup.userData.treeCount = foliageStats.palmCount + foliageStats.canopyCount;
   islandGroup.userData.boulderCount = comp.boulderCount;
@@ -1706,6 +1745,7 @@ export async function createS4IslandStage(ctx) {
       islandMat,
       heightTex,
       normalTex,
+      macroAlbedoTex,
       maskTex,
       patchGeo,
       terrainMesh,
