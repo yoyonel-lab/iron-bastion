@@ -470,6 +470,168 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   assert.ok(postfx.getCinematicPass().uniforms.uFastBloom.value > 0);
 });
 
+test('createPostFX Phase 2b: RGBA16F HDR RT, _fsQuad variant swap, FXAA 3.11 Console, sun flare in cruise, and single resizeRenderer pass', () => {
+  createDomMock();
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 720;
+  globalThis.window.devicePixelRatio = 1;
+
+  const sizeCalls = [];
+  const renderer = {
+    ...makeMockRenderer(),
+    getSize: (v) => v.set(1280, 720),
+    setSize(w, h, updateStyle) {
+      sizeCalls.push({ w, h, updateStyle });
+    },
+  };
+  const settings = {
+    preset: 'MOBILE',
+    dprCap: '1.0',
+    resCeiling: 100,
+    resScale: 75,
+    msaa: 0,
+    fxaa: false,
+    bloomMode: 'kawase',
+    bloomDiv: 4,
+    bloomStr: 0.25,
+    exposure: 1,
+    grain: 0,
+    ca: 0,
+  };
+  const postfx = createPostFX({
+    renderer,
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    settings,
+    isProfilerOpen: () => false,
+  });
+
+  // 1. HalfFloat RGBA HDR RTs (R11F reverted due to Iris Xe CCS_E regression)
+  const hdrRt = postfx.getHdrRenderTarget();
+  assert.equal(hdrRt.texture.format, THREE.RGBAFormat);
+  assert.equal(hdrRt.texture.type, THREE.HalfFloatType);
+  assert.equal(postfx.getRenderTargets()[1].rt.texture.format, THREE.RGBAFormat);
+  assert.equal(postfx.getRenderTargets()[1].rt.texture.type, THREE.HalfFloatType);
+
+  // 2. Zero Kawase RT thrash on unchanged resScale = 75, and strictly 1 resize when resScale changes (75 -> 60)
+  const kawaseRts = postfx.getRenderTargets().filter((t) => t.name.startsWith('kawase_'));
+  let kawaseSetSizeCount = 0;
+  const origMip1SetSize = kawaseRts[0].rt.setSize.bind(kawaseRts[0].rt);
+  kawaseRts[0].rt.setSize = (...args) => {
+    kawaseSetSizeCount += 1;
+    return origMip1SetSize(...args);
+  };
+  sizeCalls.length = 0;
+  postfx.resizeRenderer();
+  assert.equal(sizeCalls.length, 1);
+  assert.deepEqual(sizeCalls[0], { w: 960, h: 540, updateStyle: false });
+  assert.equal(kawaseSetSizeCount, 0);
+  assert.equal(kawaseRts[0].rt.width, 240);
+  assert.equal(kawaseRts[0].rt.height, 135);
+  settings.resScale = 60;
+  sizeCalls.length = 0;
+  postfx.resizeRenderer();
+  assert.equal(sizeCalls.length, 1);
+  assert.deepEqual(sizeCalls[0], { w: 768, h: 432, updateStyle: false });
+  assert.equal(kawaseSetSizeCount, 1);
+  assert.equal(kawaseRts[0].rt.width, 192);
+  assert.equal(kawaseRts[0].rt.height, 108);
+  settings.resScale = 75;
+  postfx.resizeRenderer();
+
+  // 3. Specialized cinematic variants share uniforms, keep _fsQuad.material synced, and retain evalSunLensFlare
+  const pass = postfx.getCinematicPass();
+  const sharedUniforms = pass.uniforms;
+  assert.equal(postfx.getActiveCinematicVariant(), 'cruise-nofxaa');
+  assert.equal(pass.material.customProgramCacheKey(), 'cinematic-cruise-nofxaa-v2');
+  assert.equal(pass._fsQuad.material, pass.material);
+  assert.equal(pass.material.uniforms, sharedUniforms);
+  assert.equal(pass.material.fragmentShader.includes('evalFxaaConsole'), false);
+  assert.equal(pass.material.fragmentShader.includes('evalSunLensFlare'), true);
+
+  sharedUniforms.uFxaaMode.value = 1.0;
+  postfx.render();
+  assert.equal(postfx.getActiveCinematicVariant(), 'cruise-fxaa');
+  assert.equal(pass.material.customProgramCacheKey(), 'cinematic-cruise-fxaa-v2');
+  assert.equal(pass._fsQuad.material, pass.material);
+  assert.equal(pass.material.uniforms, sharedUniforms);
+  assert.equal(pass.material.fragmentShader.includes('evalFxaaConsole'), true);
+  assert.equal(pass.material.fragmentShader.includes('evalSunLensFlare'), true);
+  assert.equal(pass.material.fragmentShader.includes('for('), false);
+  assert.equal(pass.material.fragmentShader.includes('sqrt(l/'), false);
+
+  // Sun flare stays on cruise-fxaa (does not fall back to full)
+  sharedUniforms.uSunFlare.value.w = 0.8;
+  postfx.render();
+  assert.equal(postfx.getActiveCinematicVariant(), 'cruise-fxaa');
+  assert.equal(pass._fsQuad.material, pass.material);
+  sharedUniforms.uSunFlare.value.w = 0;
+
+  // Each active heavy FX trigger switches to fullMat sharing exact same uniforms & _fsQuad.material
+  const triggers = [
+    () => (sharedUniforms.uRollWarp.value.w = 0.5),
+    () => (sharedUniforms.uRcsJet0.value.w = 0.5),
+    () => (sharedUniforms.uRcsJet1.value.w = 0.5),
+    () => (sharedUniforms.uBlastWave.value.w = 0.5),
+    () => (sharedUniforms.uChromaticAberration.value = 0.001),
+    () => (sharedUniforms.uGrainIntensity.value = 0.02),
+    () => (sharedUniforms.uDesaturate.value = 0.5),
+    () => (sharedUniforms.uFastBloom.value = 0.3),
+    () => (sharedUniforms.uFxaaMode.value = 2.0),
+    () => (sharedUniforms.uFxaaMode.value = 3.0),
+  ];
+  const resets = [
+    () => (sharedUniforms.uRollWarp.value.w = 0),
+    () => (sharedUniforms.uRcsJet0.value.w = 0),
+    () => (sharedUniforms.uRcsJet1.value.w = 0),
+    () => (sharedUniforms.uBlastWave.value.w = 0),
+    () => (sharedUniforms.uChromaticAberration.value = 0),
+    () => (sharedUniforms.uGrainIntensity.value = 0),
+    () => (sharedUniforms.uDesaturate.value = 0),
+    () => (sharedUniforms.uFastBloom.value = 0),
+    () => (sharedUniforms.uFxaaMode.value = 1.0),
+    () => (sharedUniforms.uFxaaMode.value = 1.0),
+  ];
+  for (let i = 0; i < triggers.length; i++) {
+    triggers[i]();
+    postfx.render();
+    assert.equal(postfx.getActiveCinematicVariant(), 'full');
+    assert.equal(pass.material.customProgramCacheKey(), 'cinematic-full-v2');
+    assert.equal(pass._fsQuad.material, pass.material);
+    assert.equal(pass.material.uniforms, sharedUniforms);
+    assert.ok(pass.material.fragmentShader.includes('s2rIns'));
+    resets[i]();
+  }
+  postfx.render();
+  assert.equal(postfx.getActiveCinematicVariant(), 'cruise-fxaa');
+  assert.equal(pass._fsQuad.material, pass.material);
+
+  // setAaDebugMode(1) switches immediately to full and keeps _fsQuad.material synced; dispose() disposes each of the 3 variants exactly once
+  const variantMats = new Set();
+  sharedUniforms.uFxaaMode.value = 0;
+  postfx.render();
+  variantMats.add(pass.material);
+  sharedUniforms.uFxaaMode.value = 1;
+  postfx.render();
+  variantMats.add(pass.material);
+  postfx.setAaDebugMode(1);
+  assert.equal(postfx.getActiveCinematicVariant(), 'full');
+  assert.equal(pass._fsQuad.material, pass.material);
+  variantMats.add(pass.material);
+  assert.equal(variantMats.size, 3);
+  const disposedCounts = new Map();
+  for (const m of variantMats) {
+    disposedCounts.set(m, 0);
+    const origDispose = m.dispose.bind(m);
+    m.dispose = () => {
+      disposedCounts.set(m, disposedCounts.get(m) + 1);
+      return origDispose();
+    };
+  }
+  postfx.dispose();
+  for (const [, count] of disposedCounts) assert.equal(count, 1);
+});
+
 test('createPostFX timeGpuPass records offscreen pass, skips when profiler closed, resets on context loss, and never leaks on throw', () => {
   createDomMock();
   globalThis.window.innerWidth = 1280;

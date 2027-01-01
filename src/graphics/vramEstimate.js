@@ -10,6 +10,7 @@ import * as THREE from 'three';
 function textureBpp(tex) {
   if (tex.format === THREE.DepthFormat) return tex.type === THREE.UnsignedShortType ? 2 : 4;
   if (tex.format === THREE.DepthStencilFormat) return tex.type === THREE.FloatType ? 8 : 4;
+  if (tex.type === THREE.UnsignedInt101111Type || tex.internalFormat === 'R11F_G11F_B10F') return 4;
   return channelCount(tex.format) * bytesPerChannel(tex.type);
 }
 

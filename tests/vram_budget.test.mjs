@@ -498,9 +498,29 @@ test('vramEstimate independent numeric reference matrix (DepthStencil, MRT, MSAA
   imgTex.generateMipmaps = false;
   assert.equal(estimateTextureBytes(imgTex), 2097152); // 1024 * 512 * 4
 
+  // 6. Packed 32-bit R11F_G11F_B10F render target uses 4 B/px color (half of RGBA16F 8 B/px)
+  const rtR11f = new THREE.WebGLRenderTarget(64, 32, {
+    format: THREE.RGBFormat,
+    type: THREE.UnsignedInt101111Type,
+    depthBuffer: false,
+  });
+  const rtHalf = new THREE.WebGLRenderTarget(64, 32, {
+    format: THREE.RGBAFormat,
+    type: THREE.HalfFloatType,
+    depthBuffer: false,
+  });
+  assert.equal(estimateRenderTargetBytes(rtR11f).color, 64 * 32 * 4);
+  assert.equal(estimateRenderTargetBytes(rtHalf).color, 64 * 32 * 8);
+  const rtR11fInternal = new THREE.WebGLRenderTarget(64, 32, { depthBuffer: false });
+  rtR11fInternal.texture.internalFormat = 'R11F_G11F_B10F';
+  assert.equal(estimateRenderTargetBytes(rtR11fInternal).color, 64 * 32 * 4);
+
   dt.dispose();
   rt2.dispose();
   rt3.depthTexture.dispose();
   rt3.dispose();
   dtMips.dispose();
+  rtR11f.dispose();
+  rtHalf.dispose();
+  rtR11fInternal.dispose();
 });
