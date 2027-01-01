@@ -509,7 +509,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   function allocateUnrealBloomPass(cfg) {
     const bDiv = parseInt(cfg.bloomDiv, 10) || 2;
     const rawBloom = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(2, Math.floor(activeMaxW / bDiv)), Math.max(2, Math.floor(activeMaxH / bDiv))),
+      new THREE.Vector2(
+        Math.max(2, Math.floor(activeInternalW / bDiv)),
+        Math.max(2, Math.floor(activeInternalH / bDiv))
+      ),
       cfg.bloomStr,
       p[5],
       p[6]
@@ -544,7 +547,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
     if (mode === 'unreal' && !bloomPass) allocateUnrealBloomPass(cfg);
     if (mode === 'kawase' && !kawaseBloom) {
-      const rawKawase = new KawaseBloomPass(activeMaxW, activeMaxH, cfg.bloomStr, p[2]);
+      const rawKawase = new KawaseBloomPass(activeInternalW, activeInternalH, cfg.bloomStr, p[2]);
       kawaseOrigSetSize = rawKawase.setSize.bind(rawKawase);
       rawKawase.setSize = () => {};
       kawaseBloom = wrapTimedPass(rawKawase, 'bloom');
@@ -561,11 +564,19 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     u.uKawaseBloomStr.value = isKawase ? cfg.bloomStr * p[1] : 0;
   }
 
-  function applyDynamicViewport(resScale = settings.resScale) {
+  function computeInternalDims(resScale = settings.resScale) {
     const ceilingPct = getCeilingScalePct();
     const ratio = Math.max(25, Math.min(ceilingPct, Number(resScale) || ceilingPct)) / ceilingPct;
-    activeInternalW = Math.min(activeMaxW, Math.max(MIN_VIEWPORT_W_PX, Math.round(activeMaxW * ratio)));
-    activeInternalH = Math.min(activeMaxH, Math.max(MIN_VIEWPORT_H_PX, Math.round(activeMaxH * ratio)));
+    return {
+      w: Math.min(activeMaxW, Math.max(MIN_VIEWPORT_W_PX, Math.round(activeMaxW * ratio))),
+      h: Math.min(activeMaxH, Math.max(MIN_VIEWPORT_H_PX, Math.round(activeMaxH * ratio))),
+    };
+  }
+
+  function applyDynamicViewport(resScale = settings.resScale) {
+    const dims = computeInternalDims(resScale);
+    activeInternalW = dims.w;
+    activeInternalH = dims.h;
     const uvX = activeInternalW / Math.max(1, activeMaxW);
     const uvY = activeInternalH / Math.max(1, activeMaxH);
 
@@ -594,7 +605,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     u?.uTexelSize?.value?.set(1 / Math.max(1, activeMaxW), 1 / Math.max(1, activeMaxH));
   }
 
-  function syncBloomMode(cfg = settings) {
+  function syncBloomMode(cfg = settings, syncViewport = true) {
     const mode = resolveBloomMode(cfg, window, gpuProfile);
     activeBloomMode = mode;
     ensureBloomPass(mode, cfg);
@@ -607,7 +618,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       composer.passes = midPass ? [renderPass, midPass, cinematicPass] : [renderPass, cinematicPass];
     }
     applyBloomUniforms(mode, cfg);
-    applyDynamicViewport(cfg.resScale);
+    if (syncViewport) applyDynamicViewport(cfg.resScale);
   }
 
   const syncMaxDims = () => {
@@ -638,6 +649,26 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     applyDynamicViewport(settings.resScale);
   }
 
+  const prewarmQuadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  function prewarmCinematicVariants() {
+    if (!cinematicPass || !cinematicVariants || typeof renderer.compile !== 'function') return;
+    const quad = cinematicPass._fsQuad || cinematicPass.fsQuad;
+    if (!quad?._mesh) return;
+    const prevMat = quad.material;
+    const prevRt = renderer.getRenderTarget?.() ?? null;
+    try {
+      renderer.setRenderTarget?.(null);
+      for (const mat of Object.values(cinematicVariants)) {
+        quad.material = mat;
+        renderer.compile(quad._mesh, prewarmQuadCamera);
+      }
+    } finally {
+      quad.material = prevMat;
+      renderer.setRenderTarget?.(prevRt);
+    }
+  }
+
   function syncCinematicVariant() {
     if (!cinematicPass || !cinematicVariants) return;
     const next = resolveCinematicVariant(cinematicPass.uniforms);
@@ -647,6 +678,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     cinematicPass.material = mat;
     const quad = cinematicPass._fsQuad || cinematicPass.fsQuad;
     if (quad) quad.material = mat;
+    else console.warn('[postfx] ShaderPass quad property not found — variant swap degraded');
   }
 
   function disposeComposerPasses() {
@@ -673,8 +705,9 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   function buildComposer() {
     syncMaxDims();
-    activeInternalW = activeMaxW;
-    activeInternalH = activeMaxH;
+    const initDims = computeInternalDims(settings.resScale);
+    activeInternalW = initDims.w;
+    activeInternalH = initDims.h;
     disposeComposerPasses();
 
     hdrRenderTarget = makeHdrRt(activeMaxW, activeMaxH, true, resolveEffectiveMsaaSamples(settings, gpuProfile));
@@ -718,9 +751,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     u.uGrainIntensity.value = effFx.grain;
     u.uChromaticAberration.value = effFx.ca;
     u.uFxaaMode.value = resolveFxaaModeValue();
-    syncBloomMode(settings);
+    syncBloomMode(settings, false);
     resizeRenderer();
     syncCinematicVariant();
+    prewarmCinematicVariants();
   }
 
   buildComposer();

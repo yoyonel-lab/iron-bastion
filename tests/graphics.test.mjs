@@ -477,11 +477,15 @@ test('createPostFX Phase 2b: RGBA16F HDR RT, _fsQuad variant swap, FXAA 3.11 Con
   globalThis.window.devicePixelRatio = 1;
 
   const sizeCalls = [];
+  const compiledVariantKeys = [];
   const renderer = {
     ...makeMockRenderer(),
     getSize: (v) => v.set(1280, 720),
     setSize(w, h, updateStyle) {
       sizeCalls.push({ w, h, updateStyle });
+    },
+    compile(mesh) {
+      compiledVariantKeys.push(mesh?.material?.customProgramCacheKey?.());
     },
   };
   const settings = {
@@ -505,6 +509,14 @@ test('createPostFX Phase 2b: RGBA16F HDR RT, _fsQuad variant swap, FXAA 3.11 Con
     settings,
     isProfilerOpen: () => false,
   });
+
+  // 0. Boot prewarm compiles all 3 cinematic variants (0 stutter on first combat swap) & single initial resize
+  assert.deepEqual(compiledVariantKeys.slice().sort(), [
+    'cinematic-cruise-fxaa-v2',
+    'cinematic-cruise-nofxaa-v2',
+    'cinematic-full-v2',
+  ]);
+  assert.equal(sizeCalls.length, 1);
 
   // 1. HalfFloat RGBA HDR RTs (R11F reverted due to Iris Xe CCS_E regression)
   const hdrRt = postfx.getHdrRenderTarget();
@@ -536,6 +548,17 @@ test('createPostFX Phase 2b: RGBA16F HDR RT, _fsQuad variant swap, FXAA 3.11 Con
   assert.equal(kawaseSetSizeCount, 1);
   assert.equal(kawaseRts[0].rt.width, 192);
   assert.equal(kawaseRts[0].rt.height, 108);
+
+  // 2b. Toggling off -> kawase at resScale = 60 allocates Kawase directly at scaled dims (zero permanent overshoot)
+  settings.bloomMode = 'off';
+  postfx.syncBloomMode(settings);
+  assert.equal(postfx.getRenderTargets().filter((t) => t.name.startsWith('kawase_')).length, 0);
+  settings.bloomMode = 'kawase';
+  postfx.syncBloomMode(settings);
+  const toggledKawase = postfx.getRenderTargets().filter((t) => t.name.startsWith('kawase_'));
+  assert.equal(toggledKawase[0].rt.width, 192);
+  assert.equal(toggledKawase[0].rt.height, 108);
+
   settings.resScale = 75;
   postfx.resizeRenderer();
 
@@ -628,6 +651,20 @@ test('createPostFX Phase 2b: RGBA16F HDR RT, _fsQuad variant swap, FXAA 3.11 Con
       return origDispose();
     };
   }
+  // Canary: missing _fsQuad / fsQuad logs a warning instead of silent no-op degradation
+  const savedQuad = pass._fsQuad;
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    pass._fsQuad = undefined;
+    postfx.setAaDebugMode(0);
+    assert.ok(warns.some((w) => w.includes('quad property not found')));
+  } finally {
+    pass._fsQuad = savedQuad;
+    console.warn = origWarn;
+  }
+
   postfx.dispose();
   for (const [, count] of disposedCounts) assert.equal(count, 1);
 });
