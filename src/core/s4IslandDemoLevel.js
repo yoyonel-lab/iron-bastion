@@ -252,7 +252,7 @@ export function buildS4IslandDemoLevel(scale = 1) {
     return {
       schemaVersion: 2,
       id: S4_ISLAND_DEMO_LEVEL_ID,
-      key: 's4_reunion_island',
+      key: `s4_reunion_island_${s}x`,
       name: `SECTOR 04 // RÉUNION VOLCANIC ISLAND (${s}x)`,
       biome: 'ocean',
       bossArchetype: 'iron_bastion',

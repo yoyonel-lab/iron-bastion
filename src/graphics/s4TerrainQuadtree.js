@@ -197,7 +197,8 @@ function sampleRectBounds(grid, size, minX, minZ, maxX, maxZ, bounds) {
     }
   }
   if (!Number.isFinite(minY)) return { minY: S4_TERRAIN_H_MIN, maxY: S4_TERRAIN_H_MAX };
-  return { minY: minY - 2, maxY: maxY + 2 };
+  const padY = bounds.sizeX > DEFAULT_S4_TERRAIN_BOUNDS.sizeX * 1.1 ? 11 : 2;
+  return { minY: minY - padY, maxY: maxY + padY };
 }
 
 /**

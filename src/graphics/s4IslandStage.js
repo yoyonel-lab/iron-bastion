@@ -61,6 +61,10 @@ const S4_FLORA_FADE_FAR = 3850;
 const _camFwdWorld = new THREE.Vector3();
 const _camFwdLocal = new THREE.Vector3();
 
+// World-anchored Toroidal Convention (A) paired with `s4TerrainClipmap.js`:
+// CPU stores `(wxIdx, wzIdx)` at `(posMod(wxIdx, N), posMod(wzIdx, N))`, so GLSL uses
+// absolute UV `xz * ring.w + 0.5/N` under RepeatWrapping (NO origin subtraction) while
+// `s4ClipCheb` checks window bounds with `BLEND_END=0.98 < 1 - 2/N` (`N >= 512`).
 const S4_CLIPMAP_COMMON_GLSL = /* glsl */ `
 vec2 s4ClipUv(vec2 xz, vec4 ring) {
   return xz * ring.w + vec2(0.5 / uClipRingSize);
@@ -70,8 +74,8 @@ float s4ClipCheb(vec2 xz, vec4 ring) {
   return max(abs(rel.x), abs(rel.y));
 }
 vec2 s4MacroSliceUv(vec2 xz) {
-  float pad = 0.5 / uClipRingSize;
-  return clamp((xz + uIslandBounds.xy) / uIslandBounds.zw, vec2(pad), vec2(1.0 - pad));
+  vec2 normUv = clamp((xz + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
+  return (normUv * (uClipRingSize - 1.0) + 0.5) / uClipRingSize;
 }`;
 
 const ISLAND_VERT_COMMON = /* glsl */ `
@@ -81,7 +85,6 @@ uniform highp sampler2DArray uClipHeight;
 uniform highp vec4 uClipRing0;
 uniform highp vec4 uClipRing1;
 uniform highp float uClipRingSize;
-uniform float uClipEnabled;
 #else
 uniform sampler2D uIslandHeight;
 #endif
@@ -173,7 +176,6 @@ uniform highp vec4 uClipRing0;
 uniform highp vec4 uClipRing1;
 uniform highp float uClipRingSize;
 uniform highp vec4 uIslandBounds;
-uniform float uClipEnabled;
 #else
 uniform sampler2D uIslandNormal;
 #endif

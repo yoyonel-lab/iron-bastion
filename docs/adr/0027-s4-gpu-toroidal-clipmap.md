@@ -16,7 +16,7 @@ Les mesures empiriques Phase 0 à **`1920×1080` Vulkan** (Desktop) fixent l'env
 | :-------------------------------------- | -----------------: | :--------------------------------------- |
 | `gpu.scene` (canonique)                 |          `6.20 ms` | Frame scène complète `1920×1080` Vulkan  |
 | `gpu.grade` (canonique)                 |          `1.51 ms` | Post-FX / color grading                  |
-| `VRAM` totale scène                     |        `114.52 MB` | Baseline avant clipmap (`1×`)            |
+| `VRAM` totale scène                     | `114.52 MB` _(audit legacy)_ / **`127.61 MB`** _(audit complet `auditUniforms`)_ | Baseline avant clipmap (`1×`) ; recalibrage `+13.09 MB` dû à l'inclusion des textures `onBeforeCompile` |
 | Terrain `Plage` / `Cirque` (sub-stage)  | `2.592 / 2.149 ms` | Coût terrain seul selon point de vue     |
 | Végétation `Plage` (sub-stage)          |          `3.421 ms` | Palmiers + broussailles + herbe côtière  |
 | Océan `Horizon` (sub-stage)             |          `3.460 ms` | Océan S1-ISO + réflexions planaires      |
@@ -67,8 +67,10 @@ flowchart LR
 - `evalS4MicroDetailHeight` utilise exclusivement un hachage entier `Math.imul` et un bruit de valeur quintique `C²` (`t³(t(6t−15)+10)`), **zéro trigonométrie** (`sin`/`cos`/`pow`).
 - **Rivage exact** : rampe `smoothstep(1.2, 12.0, baseElev)` garantissant `0.0 m` de déplacement sous `1.2 m` d'altitude (aucune dérive de trait de côte ni de réflexion océan S1-ISO).
 - **Atténuation Nyquist** : `3` octaves (`56 m`, `26 m`, `12 m`), chacune atténuée par `smoothstep(2.5 × nyquistTexelM, 4.0 × nyquistTexelM, wavelength)` afin d'éviter tout aliasing et de garantir l'accord Ring 0 / Ring 1 dans `[0.85, 0.98]`.
-- À `detailAmp === 0` (`1×`), `createS4ClipmapHeightSampler().sampleHeight(x, z)` reproduit `createHeightSampler` à l'identique.
-- `evalHeightAndNormal(x, z, nyquistTexelM, out)` évalue la hauteur et la normale par différences finies `Float32` centrées (`step = max(1.2, nyquistTexelM * 0.5)`) sans allocation.
+- **Parité CPU SSOT ↔ GPU rendu (`5×`)** : à `1×`, CPU et GPU échantillonnent la même grille `1024²` (accord exact `0.00 m`). À `5×`, l'adressage toroïdal Convention (A) a `0.000 m` d'erreur aux centres de texels ; l'écart face au Float32 CPU est strictement borné par la troncature `R16F` de `THREE.DataUtils.toHalfFloat` (`1 ULP` : `≤ 0.008 m` sur plage `[0, 16 m)`, `≤ 0.125 m` sous `256 m`, `≤ 0.50 m` sur crêtes `512–620 m`). En sous-texel sur les micro-crêtes `12 m` à cuspide `1 - |n|`, l'écart combiné (courbure bilinéaire + `R16F`) atteint au pire cas **`≤ 0.70 m`** (`≤ 0.05 m` en plage/rivage). Verrouillé par test unitaire de parité toroïdale Convention (A) (`tests/s4_terrain_quadtree.test.mjs`).
+- **Compromis assumés (`5×`)** :
+  - **Mobile `frustumBiasRatio = 0.35`** : privilégie le champ avant (`~1.0 km` à `2.93 m/texel`), au prix d'une bascule vers Ring 1 (`5.86 m/texel`) plus précoce dans l'hémisphère arrière (ex. en Mode Photo `P`).
+  - **Masque biomes `uIslandMask` compacté (`512²` Desktop / `256²` Mobile sans mipmaps)** : économise `4.33–5.08 MB` VRAM pour tenir `≤ 130 / 64 / 42 MB` ; le Contact AO reste haute résolution via Ring 0 `R8` (`2.93 m/tx`), tandis que les transitions macro sable/forêt restent à `~27–54 m/px`.
 
 ---
 
@@ -87,9 +89,9 @@ Pour un corridor aérien rapide (Arwing) à l'échelle `1× → 5×` (`14×12 km
 ## 4. Garde-Fous & Validation Empirique (Phases 3–4)
 
 - `computeS4HeightTexelSpacingM(bounds, heightGridSize, maxDepth, clipmapSpec)` expose `clipmapEnabled`, `effectiveTexelX` et `effectiveTexelZ` (rétrocompatible).
-- Vérifications unitaires (`tests/s4_terrain_quadtree.test.mjs`, `43/43` verts) : parité bit-à-bit des bandes en L toroïdales (shift `+3, -2`, wrap `+N+7`, téléport `+5000`), sauvegarde/restauration GL (`TEXTURE_BINDING_2D_ARRAY`, `UNPACK_ALIGNMENT=1`, `UNPACK_FLIP_Y_WEBGL=false`), Contact AO `32 m`, parité `estimateTextureBytes`, garde de capacité `copyCellsToMesh` et invariants GLSL 300 es (`highp sampler2DArray`, blend `[0.85, 0.98]`, préservation exacte `s4-reunion-island-v12-lambert` à `1×`).
-- **Preuve visuelle tri-part `1×` (`16` frames `1920×1080` Vulkan, `uTime=0`)** : `MAE = 0.0000`, `PSNR = 114.06 dB`, `% Δ > 0 = 0.0000%`, `maxChannelDiff = 1`, `L2 = 0.0000` (`glError = 0`).
-- **Benchmarks A/B & `5×` (`14×12 km`, `texel = 2.93 m`, `glError = 0`)** :
+- Vérifications unitaires (`tests/s4_terrain_quadtree.test.mjs`, `44/44` verts) : parité bit-à-bit des bandes en L toroïdales (shift `+3, -2`, wrap `+N+7`, téléport `+5000`), parité Convention (A) (`< 1e-4 m` quantifié + garde `BLEND_END < 1 - 2/N` + détection fallback `needsUpdate`), sauvegarde/restauration GL (`TEXTURE_BINDING_2D_ARRAY`, `UNPACK_ALIGNMENT=1`, `UNPACK_FLIP_Y_WEBGL=false`), Contact AO `32 m`, parité `estimateTextureBytes`, garde de capacité `copyCellsToMesh` et invariants GLSL 300 es (`highp sampler2DArray`, blend `[0.85, 0.98]`, préservation exacte `s4-reunion-island-v12-lambert` à `1×`).
+- **Preuve visuelle tri-part `1×` (`16` frames `1920×1080` Vulkan, `uTime=0`)** : `MAE = 0.0000`, `PSNR = 114.06 dB`, `% Δ > 0 = 0.0000%`, `maxChannelDiff = 1 LSB` (`1` pixel sur `33.18 M`), `L2 = 0.0000` (`glError = 0`).
+- **Benchmarks A/B & `5×` (`14×12 km`, `texel = 2.93 m`, `glError = 0`)** _(note : les sub-stages `1×` vs `5×` sont des tendances sur cadrages différents ; sur Redmi `5× HIGH`, `106.7 avg / 59.6 p50` reflète la bimodalité VSync adaptatif `60/120 Hz`)_ :
 
 | Plateforme / Scénario | FPS moy / p50 (`↑`) | `gpu.scene` / `grade` (`↓`) | VRAM auditée complète (`↓`) | Verdict |
 | :--- | ---: | ---: | ---: | :--- |

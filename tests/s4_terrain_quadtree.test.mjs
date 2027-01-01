@@ -2431,4 +2431,114 @@ test('s4IslandStage GLSL enforces GLSL 300 es clipmap safety and preserves 1x v1
   assert.match(src, /'s4-reunion-island-v13-clipmap'/);
   assert.match(src, /#define S4_USE_CLIPMAP 1\\n/);
   assert.doesNotMatch(src, /texture2D\(\s*uClip/);
+  assert.doesNotMatch(src, /uniform float uClipEnabled;/);
+});
+
+function sampleClipmapGlslBilinear(heightData, N, invSpan, wx, wz) {
+  const halfToFloat = THREE.DataUtils.fromHalfFloat;
+  const u = wx * invSpan + 0.5 / N;
+  const v = wz * invSpan + 0.5 / N;
+  const fu = (u - Math.floor(u)) * N - 0.5;
+  const fv = (v - Math.floor(v)) * N - 0.5;
+  const i0 = ((Math.floor(fu) % N) + N) % N;
+  const j0 = ((Math.floor(fv) % N) + N) % N;
+  const i1 = (i0 + 1) % N;
+  const j1 = (j0 + 1) % N;
+  const tx = fu - Math.floor(fu);
+  const tz = fv - Math.floor(fv);
+  const h00 = halfToFloat(heightData[j0 * N + i0]);
+  const h10 = halfToFloat(heightData[j0 * N + i1]);
+  const h01 = halfToFloat(heightData[j1 * N + i0]);
+  const h11 = halfToFloat(heightData[j1 * N + i1]);
+  return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
+}
+
+function measureToroidalErrorsAtCamera(cm, cx, cz) {
+  cm.update(cx, cz);
+  const N = cm.spec.ringSize;
+  const invSpan = 1 / cm.spec.l0SpanM;
+  const texel = cm.spec.l0TexelM;
+  const h = cm._debugCpuBuffers.heightData;
+  const r0 = cm.uniforms.uClipRing0.value;
+  const half = r0.z * 0.5;
+  const midX = r0.x + half;
+  const midZ = r0.y + half;
+  const scratch = { y: 0, nx: 0, ny: 1, nz: 0 };
+  let maxQuantCenterErr = 0;
+  let maxRawCenterErr = 0;
+  let maxSubTexelErr = 0;
+  for (let kz = -6; kz <= 6; kz++) {
+    for (let kx = -6; kx <= 6; kx++) {
+      const wx = midX + (kx / 6) * half * 0.94;
+      const wz = midZ + (kz / 6) * half * 0.94;
+      cm.sampler.evalHeightAndNormal(wx, wz, texel, scratch);
+      const err = Math.abs(sampleClipmapGlslBilinear(h, N, invSpan, wx, wz) - scratch.y);
+      maxSubTexelErr = Math.max(maxSubTexelErr, err);
+      const snapX = Math.round(wx / texel) * texel;
+      const snapZ = Math.round(wz / texel) * texel;
+      cm.sampler.evalHeightAndNormal(snapX, snapZ, texel, scratch);
+      const gpuCenter = sampleClipmapGlslBilinear(h, N, invSpan, snapX, snapZ);
+      const quantY = THREE.DataUtils.fromHalfFloat(THREE.DataUtils.toHalfFloat(scratch.y));
+      maxQuantCenterErr = Math.max(maxQuantCenterErr, Math.abs(gpuCenter - quantY));
+      maxRawCenterErr = Math.max(maxRawCenterErr, Math.abs(gpuCenter - scratch.y));
+    }
+  }
+  return { maxQuantCenterErr, maxRawCenterErr, maxSubTexelErr };
+}
+
+test('toroidal Convention (A) CPU placement matches GLSL bilinear half-texel lookup & flags silent fallback', () => {
+  // M3: Safety bound BLEND_END < 1 - 2/N for both Mobile (512) and Desktop (1024)
+  for (const ringSize of [512, 1024]) {
+    assert.ok(S4_CLIPMAP_BLEND_END < 1 - 2 / ringSize, `BLEND_END unsafe for ringSize=${ringSize}`);
+  }
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const size = 64;
+  const grid = new Float32Array(size * size);
+  for (let iz = 0; iz < size; iz++) {
+    for (let ix = 0; ix < size; ix++) {
+      const fx = (ix / (size - 1)) * 2 - 1;
+      const fz = (iz / (size - 1)) * 2 - 1;
+      grid[iz * size + ix] = Math.max(-10, 140 * Math.exp(-(fx * fx + fz * fz) * 2.5));
+    }
+  }
+  const cm = createS4TerrainClipmap({ heightGrid: grid, gridSize: size, bounds: b5, preset: 'MOBILE' });
+  let maxQuantCenterErr = 0;
+  let maxRawCenterErr = 0;
+  let maxSubTexelErr = 0;
+  for (const [cx, cz] of [
+    [0, 0],
+    [1340, -890],
+    [-2120, 1750],
+  ]) {
+    const res = measureToroidalErrorsAtCamera(cm, cx, cz);
+    maxQuantCenterErr = Math.max(maxQuantCenterErr, res.maxQuantCenterErr);
+    maxRawCenterErr = Math.max(maxRawCenterErr, res.maxRawCenterErr);
+    maxSubTexelErr = Math.max(maxSubTexelErr, res.maxSubTexelErr);
+  }
+  assert.ok(
+    maxQuantCenterErr < 1e-4,
+    `Toroidal Convention (A) quantized texel-center maxErr=${maxQuantCenterErr.toFixed(6)}m exceeded 1e-4`
+  );
+  assert.ok(
+    maxRawCenterErr <= 0.125,
+    `Toroidal R16F truncation texel-center maxErr=${maxRawCenterErr.toFixed(4)}m exceeded 1 ULP (0.125m)`
+  );
+  assert.ok(maxSubTexelErr < 0.75, `Toroidal sub-texel ridge maxErr=${maxSubTexelErr.toFixed(4)}m exceeded 0.75m`);
+
+  // M2: Verify silent fallback counter increments when renderer lacks __webglTexture on incremental update
+  const brokenRenderer = { getContext: () => ({}), properties: { get: () => ({}) } };
+  const origWarn = console.warn;
+  let warnCount = 0;
+  console.warn = () => {
+    warnCount++;
+  };
+  try {
+    cm.update(-2120 + cm.spec.l0TexelM * 2, 1750, brokenRenderer);
+    cm.update(-2120 + cm.spec.l0TexelM * 4, 1750, brokenRenderer);
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.ok(cm.getStats().needsUpdateFullUploads >= 2, 'must count fallback full uploads');
+  assert.equal(warnCount, 1, 'must warn once on texSubImage3D handle fallback');
+  cm.dispose();
 });

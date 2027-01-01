@@ -322,7 +322,9 @@ function evalRing0AoByte(wx, wz, maskData, maskWidth, maskHeight, bounds, aoEntr
   for (let i = 0; i < bucket.length; i++) {
     const ao = aoEntries[bucket[i]];
     const rr = ao.r * 0.92;
-    const d = Math.hypot((wx - ao.x) / rr, (wz - ao.z) / rr);
+    const dx = (wx - ao.x) / rr;
+    const dz = (wz - ao.z) / rr;
+    const d = Math.sqrt(dx * dx + dz * dz);
     if (d < 1) {
       const falloff = (1 - d) * (1 - d);
       aoByte = Math.min(aoByte, Math.round(aoByte * (1 - 0.58 * falloff)));
@@ -475,6 +477,7 @@ export function createS4TerrainClipmap(opts) {
   const stats = {
     fullRefills: 0,
     partialUpdates: 0,
+    needsUpdateFullUploads: 0,
     lastUploadBytes: 0,
     totalUploadBytes: 0,
     updates: 0,
@@ -483,6 +486,7 @@ export function createS4TerrainClipmap(opts) {
     ring1OriginX: 0,
     ring1OriginZ: 0,
   };
+  let warnedSubImageFallback = false;
 
   if (!spec.enabled) {
     return {
@@ -576,6 +580,17 @@ export function createS4TerrainClipmap(opts) {
     if (withAo) aoTex.needsUpdate = true;
   }
 
+  /** @param {boolean} withAo @param {any} renderer */
+  function recordNeedsUpdateFallback(withAo, renderer) {
+    markNeedsUpdate(withAo);
+    if (!renderer) return;
+    stats.needsUpdateFullUploads++;
+    if (!warnedSubImageFallback) {
+      warnedSubImageFallback = true;
+      console.warn('[s4TerrainClipmap] texSubImage3D handle unavailable; falling back to full needsUpdate upload');
+    }
+  }
+
   /** @param {any} tgts @param {number} tx0 @param {number} tz0 @param {number} ringIdx @param {number} w @param {number} h @param {Uint16Array} hBuf @param {Uint8Array} nBuf @param {Uint8Array | null} aBuf */
   function uploadSliceRect(tgts, tx0, tz0, ringIdx, w, h, hBuf, nBuf, aBuf) {
     uploadSubRect3D(tgts.hTgt, tx0, tz0, ringIdx, w, h, tgts.hTgt.gl.RED, tgts.hTgt.gl.HALF_FLOAT, hBuf);
@@ -585,7 +600,15 @@ export function createS4TerrainClipmap(opts) {
     }
   }
 
-  /** @param {number} ringIdx @param {number} originIx @param {number} originIz @param {any} renderer */
+  /**
+   * World-anchored Toroidal Convention (A):
+   * Texel for integer world sample `(wxIdx, wzIdx)` is ALWAYS stored at
+   * `(posMod(wxIdx, N), posMod(wzIdx, N))`, independent of the current ring origin.
+   * Paired GLSL lookup in `S4_CLIPMAP_COMMON_GLSL` (`s4IslandStage.js`) uses absolute UV
+   * `fract(xz * invSpan + 0.5 / N)` with `RepeatWrapping` (NO origin subtraction!).
+   * Validity requires `S4_CLIPMAP_BLEND_END < 1 - 2 / N` (enforced in unit tests for N=512, 1024).
+   * @param {number} ringIdx @param {number} originIx @param {number} originIz @param {any} renderer
+   */
   function refillFullSlice(ringIdx, originIx, originIz, renderer) {
     const stepM = ringState[ringIdx].stepM;
     const hBase = ringIdx * slicePx;
@@ -721,7 +744,7 @@ export function createS4TerrainClipmap(opts) {
       }
       zCursor += subH;
     }
-    if (!tgts.useSubImage) markNeedsUpdate(withAo);
+    if (!tgts.useSubImage) recordNeedsUpdateFallback(withAo, renderer);
     return uploadedBytes;
   }
 
@@ -792,7 +815,7 @@ export function createS4TerrainClipmap(opts) {
     let dirX = 0;
     let dirZ = 0;
     if (spec.frustumBiasRatio > 0) {
-      const fLen = Math.hypot(forwardX, forwardZ);
+      const fLen = Math.sqrt(forwardX * forwardX + forwardZ * forwardZ);
       if (fLen > 1e-5) {
         dirX = forwardX / fLen;
         dirZ = forwardZ / fLen;
