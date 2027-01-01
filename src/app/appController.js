@@ -105,7 +105,20 @@ export function createAppController(cfg) {
     };
   }
 
-  const toggleProfiler = (f) => (dbg?.ensureVramAudit?.(), uiShell?.settingsPanel?.toggleProfiler?.(f));
+  const toggleProfiler = (f) => {
+    const vramReady = dbg?.ensureVramAudit?.();
+    const open = uiShell?.settingsPanel?.toggleProfiler?.(f);
+    if (open) {
+      onVisualChange();
+      vramReady?.then?.(
+        () => {
+          if (uiShell?.isProfilerOpen?.() !== false) onVisualChange();
+        },
+        () => {}
+      );
+    }
+    return open;
+  };
   const toggleSettings = (f) => uiShell?.settingsPanel?.toggleSettings?.(f);
   const togglePause = (f) => uiShell?.pauseMenu?.togglePause?.(f);
   const toggleSt4dDebug = makeLazyToggle('st4d', 'ensureSt4dDebug', 'setEnabled', (on) => {

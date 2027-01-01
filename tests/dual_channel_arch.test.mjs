@@ -760,3 +760,67 @@ test('createDebugApi delegates cleanly to appController, settingsStore, and opti
   assert.equal(api.shatterEnemy(), true);
   assert.ok(calls.some(([k]) => k === 'commit'));
 });
+
+test('createAppController.toggleProfiler invalidates paused render on open, after VRAM audit, and swallows audit rejection', async () => {
+  const bus = createCommandBus();
+  const { state, keys } = createGameState();
+  let profOpen = false;
+  let visualInvalidations = 0;
+  let resolveAudit = null;
+  let rejectAudit = null;
+  const dbg = {
+    refs: {},
+    ensureVramAudit: () =>
+      new Promise((res, rej) => {
+        resolveAudit = res;
+        rejectAudit = rej;
+      }),
+  };
+  const uiShell = {
+    isProfilerOpen: () => profOpen,
+    settingsPanel: {
+      toggleProfiler: (f) => {
+        profOpen = typeof f === 'boolean' ? f : !profOpen;
+        return profOpen;
+      },
+    },
+  };
+  const app = createAppController({
+    commandBus: bus,
+    state,
+    keys,
+    sim: {},
+    world: {},
+    audio: {},
+    photo: {},
+    uiShell,
+    dbg,
+    onVisualChange: () => visualInvalidations++,
+  });
+
+  // Opening triggers 1 sync invalidation + 1 after VRAM audit resolves while open
+  assert.equal(app.toggleProfiler(true), true);
+  assert.equal(visualInvalidations, 1);
+  resolveAudit({ ok: true });
+  await Promise.resolve();
+  assert.equal(visualInvalidations, 2);
+
+  // Closing does NOT trigger invalidation
+  assert.equal(app.toggleProfiler(false), false);
+  assert.equal(visualInvalidations, 2);
+
+  // Closing before audit resolves suppresses post-resolve invalidation
+  assert.equal(app.toggleProfiler(true), true);
+  assert.equal(visualInvalidations, 3);
+  assert.equal(app.toggleProfiler(false), false);
+  resolveAudit({ ok: true });
+  await Promise.resolve();
+  assert.equal(visualInvalidations, 3);
+
+  // Rejected ensureVramAudit must NOT cause unhandled rejection
+  assert.equal(app.toggleProfiler(true), true);
+  assert.equal(visualInvalidations, 4);
+  rejectAudit(new Error('vram_load_failed'));
+  await Promise.resolve();
+  assert.equal(visualInvalidations, 4);
+});
