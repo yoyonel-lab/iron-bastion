@@ -21,8 +21,8 @@ export const FOLIAGE_QT_NODES = 1 + 4 + 16 + 64 + FOLIAGE_QT_CELLS; // 341
 export const FOLIAGE_QT_MASK_WORDS = 8; // 8 × 32 = 256 leaf cells
 
 const _scratchBox = new THREE.Box3();
-const _dfsStack = new Int32Array(512);
-const _nextMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
+const _dfsStack = new Int32Array(2048);
+const _nextMask = new Uint32Array(128);
 const _defaultSelectStats = { visibleCells: 0, culledSubtrees: 0, culledCells: 0 };
 const DEFAULT_FOLIAGE_BOUNDS = {
   halfX: S4_TERRAIN_HALF_X,
@@ -32,11 +32,27 @@ const DEFAULT_FOLIAGE_BOUNDS = {
 };
 
 /**
- * Clamps an integer cell index into `[0, FOLIAGE_QT_GRID - 1]`.
- * @param {number} v
+ * Selects a power-of-2 foliage grid resolution keeping physical cell sizes bounded
+ * as islands scale (`16` for ≤2800 m, `32` for ≤5600 m, `64` for >5600 m at `targetCellM=175`).
+ * @param {number} sizeX
+ * @param {number} sizeZ
+ * @param {number} [targetCellM=175]
+ * @returns {16 | 32 | 64}
  */
-function clampCell(v) {
-  return v < 0 ? 0 : v >= FOLIAGE_QT_GRID ? FOLIAGE_QT_GRID - 1 : v;
+export function resolveFoliageGridSize(sizeX, sizeZ, targetCellM = 175) {
+  const maxSpan = Math.max(sizeX, sizeZ);
+  if (maxSpan <= targetCellM * 16) return 16;
+  if (maxSpan <= targetCellM * 32) return 32;
+  return 64;
+}
+
+/**
+ * Clamps an integer cell index into `[0, grid - 1]`.
+ * @param {number} v
+ * @param {number} grid
+ */
+function clampCell(v, grid) {
+  return v < 0 ? 0 : v >= grid ? grid - 1 : v;
 }
 
 /**
@@ -92,27 +108,31 @@ function expandBoundsFromNode(h, dst, src) {
   if (h.nodeMaxZ[src] > h.nodeMaxZ[dst]) h.nodeMaxZ[dst] = h.nodeMaxZ[src];
 }
 
-function allocHierarchyArrays() {
-  const nodeFirstChild = new Int32Array(FOLIAGE_QT_NODES);
-  const nodeLeafCell = new Int32Array(FOLIAGE_QT_NODES);
+/**
+ * Allocates flat typed arrays for a `totalNodes`-node quadtree hierarchy.
+ * @param {number} totalNodes
+ */
+function allocHierarchyArrays(totalNodes) {
+  const nodeFirstChild = new Int32Array(totalNodes);
+  const nodeLeafCell = new Int32Array(totalNodes);
   nodeFirstChild.fill(-1);
   nodeLeafCell.fill(-1);
   return {
-    nodeMinX: new Float32Array(FOLIAGE_QT_NODES),
-    nodeMinY: new Float32Array(FOLIAGE_QT_NODES),
-    nodeMinZ: new Float32Array(FOLIAGE_QT_NODES),
-    nodeMaxX: new Float32Array(FOLIAGE_QT_NODES),
-    nodeMaxY: new Float32Array(FOLIAGE_QT_NODES),
-    nodeMaxZ: new Float32Array(FOLIAGE_QT_NODES),
-    nodeTotalCount: new Int32Array(FOLIAGE_QT_NODES),
-    nodeNonEmptyLeaves: new Int32Array(FOLIAGE_QT_NODES),
+    nodeMinX: new Float32Array(totalNodes),
+    nodeMinY: new Float32Array(totalNodes),
+    nodeMinZ: new Float32Array(totalNodes),
+    nodeMaxX: new Float32Array(totalNodes),
+    nodeMaxY: new Float32Array(totalNodes),
+    nodeMaxZ: new Float32Array(totalNodes),
+    nodeTotalCount: new Int32Array(totalNodes),
+    nodeNonEmptyLeaves: new Int32Array(totalNodes),
     nodeFirstChild,
     nodeLeafCell,
   };
 }
 
 /**
- * Propagates tightened leaf cell bounds bottom-up into the flat 341-node hierarchy.
+ * Propagates tightened leaf cell bounds bottom-up into the flat quadtree hierarchy.
  * @param {Float32Array} leafMinX
  * @param {Float32Array} leafMinY
  * @param {Float32Array} leafMinZ
@@ -120,9 +140,21 @@ function allocHierarchyArrays() {
  * @param {Float32Array} leafMaxY
  * @param {Float32Array} leafMaxZ
  * @param {Int32Array} cellCount
+ * @param {number} grid
+ * @param {number} totalNodes
  */
-function buildFlatHierarchy(leafMinX, leafMinY, leafMinZ, leafMaxX, leafMaxY, leafMaxZ, cellCount) {
-  const h = allocHierarchyArrays();
+function buildFlatHierarchy(
+  leafMinX,
+  leafMinY,
+  leafMinZ,
+  leafMaxX,
+  leafMaxY,
+  leafMaxZ,
+  cellCount,
+  grid,
+  totalNodes
+) {
+  const h = allocHierarchyArrays(totalNodes);
   let nextFree = 1;
 
   const mergeChildren = (nIdx, fc) => {
@@ -147,7 +179,7 @@ function buildFlatHierarchy(leafMinX, leafMinY, leafMinZ, leafMaxX, leafMaxY, le
 
   const fillNode = (nIdx, gx0, gz0, span) => {
     if (span === 1) {
-      const c = gz0 * FOLIAGE_QT_GRID + gx0;
+      const c = gz0 * grid + gx0;
       const cnt = cellCount[c];
       h.nodeLeafCell[nIdx] = c;
       h.nodeTotalCount[nIdx] = cnt;
@@ -173,7 +205,7 @@ function buildFlatHierarchy(leafMinX, leafMinY, leafMinZ, leafMaxX, leafMaxY, le
     mergeChildren(nIdx, fc);
   };
 
-  fillNode(0, 0, 0, FOLIAGE_QT_GRID);
+  fillNode(0, 0, 0, grid);
   return h;
 }
 
@@ -189,11 +221,12 @@ function popcount32(word) {
 }
 
 /**
- * Creates a reusable 256-bit dirty-check bitmask state object for `compactLayerToInstancedMesh`.
+ * Creates a reusable dirty-check bitmask state object for `compactLayerToInstancedMesh`.
+ * @param {number} [maskWords=FOLIAGE_QT_MASK_WORDS] Number of 32-bit words (`(grid * grid) >>> 5`).
  */
-export function createLayerBitmask() {
+export function createLayerBitmask(maskWords = FOLIAGE_QT_MASK_WORDS) {
   return {
-    words: new Uint32Array(FOLIAGE_QT_MASK_WORDS),
+    words: new Uint32Array(maskWords),
     initialized: false,
     activeCount: 0,
     uploaded: false,
@@ -201,7 +234,7 @@ export function createLayerBitmask() {
 }
 
 /**
- * Counts total populated cell bits inside a 256-bit layer mask (`Uint32Array(8)`).
+ * Counts total populated cell bits inside a layer bitmask.
  * @param {Uint32Array} words
  */
 export function countMaskBits(words) {
@@ -211,12 +244,13 @@ export function countMaskBits(words) {
 }
 
 /**
- * Checks whether two 256-bit masks are identical.
+ * Checks whether the first `wordCount` words of two bitmasks are identical.
  * @param {Uint32Array} a
  * @param {Uint32Array} b
+ * @param {number} wordCount
  */
-function masksEqual(a, b) {
-  for (let i = 0; i < FOLIAGE_QT_MASK_WORDS; i++) {
+function masksEqual(a, b, wordCount) {
+  for (let i = 0; i < wordCount; i++) {
     if (a[i] !== b[i]) return false;
   }
   return true;
@@ -261,28 +295,32 @@ export function buildFoliageSpatialLayer(
   hasAltColors = false,
   bounds = DEFAULT_FOLIAGE_BOUNDS
 ) {
+  const grid = resolveFoliageGridSize(bounds.sizeX, bounds.sizeZ);
+  const cellTotal = grid * grid;
+  const maskWords = cellTotal >>> 5;
+  const totalNodes = (4 * cellTotal - 1) / 3;
   const n = items.length;
-  const cellCount = new Int32Array(FOLIAGE_QT_CELLS);
-  const cellOffset = new Int32Array(FOLIAGE_QT_CELLS);
-  const cursor = new Int32Array(FOLIAGE_QT_CELLS);
+  const cellCount = new Int32Array(cellTotal);
+  const cellOffset = new Int32Array(cellTotal);
+  const cursor = new Int32Array(cellTotal);
   const itemCells = new Int32Array(n);
 
   const halfX = bounds.halfX;
   const halfZ = bounds.halfZ;
-  const invSizeX = FOLIAGE_QT_GRID / bounds.sizeX;
-  const invSizeZ = FOLIAGE_QT_GRID / bounds.sizeZ;
+  const invSizeX = grid / bounds.sizeX;
+  const invSizeZ = grid / bounds.sizeZ;
   for (let i = 0; i < n; i++) {
     const it = items[i];
-    const cx = clampCell(Math.floor((it.x + halfX) * invSizeX));
-    const cz = clampCell(Math.floor((it.z + halfZ) * invSizeZ));
-    const c = cz * FOLIAGE_QT_GRID + cx;
+    const cx = clampCell(Math.floor((it.x + halfX) * invSizeX), grid);
+    const cz = clampCell(Math.floor((it.z + halfZ) * invSizeZ), grid);
+    const c = cz * grid + cx;
     itemCells[i] = c;
     cellCount[c]++;
   }
 
   let running = 0;
-  const nonEmptyMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
-  for (let c = 0; c < FOLIAGE_QT_CELLS; c++) {
+  const nonEmptyMask = new Uint32Array(maskWords);
+  for (let c = 0; c < cellTotal; c++) {
     cellOffset[c] = running;
     cursor[c] = running;
     running += cellCount[c];
@@ -293,12 +331,12 @@ export function buildFoliageSpatialLayer(
   const srcColors = new Float32Array(n * 3);
   const srcColorsAlt = hasAltColors ? new Float32Array(n * 3) : null;
   const lb = {
-    minX: new Float32Array(FOLIAGE_QT_CELLS).fill(Infinity),
-    minY: new Float32Array(FOLIAGE_QT_CELLS).fill(Infinity),
-    minZ: new Float32Array(FOLIAGE_QT_CELLS).fill(Infinity),
-    maxX: new Float32Array(FOLIAGE_QT_CELLS).fill(-Infinity),
-    maxY: new Float32Array(FOLIAGE_QT_CELLS).fill(-Infinity),
-    maxZ: new Float32Array(FOLIAGE_QT_CELLS).fill(-Infinity),
+    minX: new Float32Array(cellTotal).fill(Infinity),
+    minY: new Float32Array(cellTotal).fill(Infinity),
+    minZ: new Float32Array(cellTotal).fill(Infinity),
+    maxX: new Float32Array(cellTotal).fill(-Infinity),
+    maxY: new Float32Array(cellTotal).fill(-Infinity),
+    maxZ: new Float32Array(cellTotal).fill(-Infinity),
   };
   const padDown = cellPadY > 0 ? 1 : 0;
 
@@ -310,10 +348,23 @@ export function buildFoliageSpatialLayer(
     expandLeafBox(lb, c, it.x, it.y, it.z, padDown, cellPadY, cellPadXZ);
   }
 
-  const hierarchy = buildFlatHierarchy(lb.minX, lb.minY, lb.minZ, lb.maxX, lb.maxY, lb.maxZ, cellCount);
+  const hierarchy = buildFlatHierarchy(
+    lb.minX,
+    lb.minY,
+    lb.minZ,
+    lb.maxX,
+    lb.maxY,
+    lb.maxZ,
+    cellCount,
+    grid,
+    totalNodes
+  );
   return {
+    gridSize: grid,
+    cellTotal,
+    maskWords,
     totalItems: n,
-    totalNodes: FOLIAGE_QT_NODES,
+    totalNodes,
     nonEmptyCells: hierarchy.nodeNonEmptyLeaves[0],
     nonEmptyMask,
     cellOffset,
@@ -480,13 +531,14 @@ export function compactLayerToInstancedMesh(
   prevMask,
   colorSources
 ) {
-  _nextMask.fill(0);
+  const wordCount = layer.maskWords ?? prevMask.words.length;
+  for (let i = 0; i < wordCount; i++) _nextMask[i] = 0;
   for (let k = 0; k < visCount; k++) {
     if (visDMax[k] < minRange || visDMin[k] > maxRange) continue;
     const c = visIndices[k];
     _nextMask[c >>> 5] |= 1 << (c & 31);
   }
-  if (prevMask.initialized && masksEqual(_nextMask, prevMask.words)) {
+  if (prevMask.initialized && masksEqual(_nextMask, prevMask.words, wordCount)) {
     prevMask.uploaded = false;
     return prevMask;
   }
@@ -505,7 +557,7 @@ export function compactLayerToInstancedMesh(
       maxRange
     );
   }
-  prevMask.words.set(_nextMask);
+  for (let i = 0; i < wordCount; i++) prevMask.words[i] = _nextMask[i];
   prevMask.initialized = true;
   prevMask.activeCount = activeCount;
   prevMask.uploaded = true;

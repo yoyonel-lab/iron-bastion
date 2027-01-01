@@ -18,10 +18,9 @@ import {
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
+  buildS4FogFragmentGlsl,
 } from './s4FoliageImpostor.js';
 import {
-  FOLIAGE_QT_CELLS,
-  FOLIAGE_QT_MASK_WORDS,
   buildFoliageSpatialLayer,
   compactLayerToInstancedMesh,
   countMaskBits,
@@ -893,7 +892,7 @@ function buildBarkMaterial(fogColorUniform, timeUniform, barkMap, barkNormalMap,
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uS4FogColor, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.68));`
       );
   };
-  mat.customProgramCacheKey = () => `s4-bark-v5-cull-${fadeInRange[0]}-${fadeOutRange[0]}`;
+  mat.customProgramCacheKey = () => 's4-bark-v5-cull';
   return mat;
 }
 
@@ -914,7 +913,6 @@ function buildBarkMaterial(fogColorUniform, timeUniform, barkMap, barkNormalMap,
  * @param {number} windAmp
  * @param {number} sssStrength
  * @param {THREE.Vector3} albedoTint
- * @param {string} cacheTag
  */
 function buildFoliageMaterial(
   albedoTex,
@@ -926,8 +924,7 @@ function buildFoliageMaterial(
   fadeOutRange,
   windAmp,
   sssStrength,
-  albedoTint,
-  cacheTag
+  albedoTint
 ) {
   const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
@@ -1070,19 +1067,9 @@ function buildFoliageMaterial(
           reflectedLight.directDiffuse += vec3(0.45, 0.42, 0.05) * _s4SssMask * _backLit * diffuseColor.rgb * uSssStrength;
         }`
       )
-      .replace(
-        '#include <fog_fragment>',
-        `#include <fog_fragment>
-        float _fhDist = smoothstep(1350.0, 5600.0, vFolDist);
-        float _fhAlt = exp(-max(vFolLocalY, 0.0) / 265.0);
-        vec3 _fhDir = -normalize(vFolViewPos);
-        vec3 _fhSunV = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
-        float _fhMie = pow(max(dot(_fhDir, _fhSunV), 0.0), 4.0) * 0.35;
-        vec3 _fhFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _fhMie);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, _fhFogCol, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.66));`
-      );
+      .replace('#include <fog_fragment>', buildS4FogFragmentGlsl('vFolDist', 'vFolLocalY', 'vFolViewPos'));
   };
-  mat.customProgramCacheKey = () => `s4-foliage-v4-lambert-${cacheTag}`;
+  mat.customProgramCacheKey = () => 's4-foliage-v5-lambert';
   return mat;
 }
 
@@ -1560,8 +1547,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     palmFade0,
     0.028,
     0.28,
-    new THREE.Vector3(0.76, 0.78, 0.64),
-    'palm0'
+    new THREE.Vector3(0.76, 0.78, 0.64)
   );
   const frondMat1 = buildFoliageMaterial(
     albedoTex,
@@ -1573,8 +1559,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     palmFade1,
     0.02,
     0.22,
-    new THREE.Vector3(0.76, 0.78, 0.64),
-    'palm1'
+    new THREE.Vector3(0.76, 0.78, 0.64)
   );
   const palmImpMat = buildFoliageImpostorMaterial({
     albedoTex: palmImpostorAlbedoTex,
@@ -1582,10 +1567,10 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
+    timeUniform,
     fadeInRange: S4_PALM_IMPOSTOR_SPEC.lod2FadeIn,
-    fadeOutRange: [-1, -1],
+    fadeOutRange: S4_PALM_IMPOSTOR_SPEC.lod2FadeOut,
     spec: S4_PALM_IMPOSTOR_SPEC,
-    cacheTag: 'palm-v1',
   });
   const bushMat = buildFoliageMaterial(
     albedoTex,
@@ -1597,8 +1582,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     bushFade0,
     0.065,
     0.18,
-    new THREE.Vector3(0.32, 0.48, 0.22),
-    'bush'
+    new THREE.Vector3(0.32, 0.48, 0.22)
   );
   const bushImpMat = buildFoliageImpostorMaterial({
     albedoTex: bushImpostorAlbedoTex,
@@ -1606,10 +1590,10 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
+    timeUniform,
     fadeInRange: S4_BUSH_IMPOSTOR_SPEC.lod1FadeIn,
     fadeOutRange: S4_BUSH_IMPOSTOR_SPEC.lod1FadeOut,
     spec: S4_BUSH_IMPOSTOR_SPEC,
-    cacheTag: 'bush-v1',
   });
   const grassMat = buildFoliageMaterial(
     albedoTex,
@@ -1621,8 +1605,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     [190, 280],
     0.125,
     0.18,
-    new THREE.Vector3(0.42, 0.5, 0.24),
-    'grass'
+    new THREE.Vector3(0.42, 0.5, 0.24)
   );
   const canopyMat = buildFoliageMaterial(
     albedoTex,
@@ -1634,8 +1617,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     [S4_CANOPY_IMPOSTOR_SPEC.fadeRange[0], S4_CANOPY_IMPOSTOR_SPEC.fadeRange[1]],
     0.032,
     0.08,
-    new THREE.Vector3(0.2, 0.34, 0.14),
-    'canopy'
+    new THREE.Vector3(0.2, 0.34, 0.14)
   );
   const canopyImpMat = buildFoliageImpostorMaterial({
     albedoTex: canopyImpostorAlbedoTex,
@@ -1643,10 +1625,10 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
+    timeUniform,
     fadeInRange: S4_CANOPY_IMPOSTOR_SPEC.fadeRange,
     fadeOutRange: S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut,
     spec: S4_CANOPY_IMPOSTOR_SPEC,
-    cacheTag: 'canopy-v1',
   });
   const canopyClusterMat = buildFoliageImpostorMaterial({
     albedoTex: canopyClusterAlbedoTex,
@@ -1654,10 +1636,10 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
+    timeUniform,
     fadeInRange: S4_CANOPY_CLUSTER_SPEC.fadeInRange,
     fadeOutRange: [-1, -1],
     spec: S4_CANOPY_CLUSTER_SPEC,
-    cacheTag: 'canopy-cluster-v1',
   });
 
   const palmCap = Math.max(1, palms.length);
@@ -1722,9 +1704,11 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const grassLayer = buildFoliageSpatialLayer(grass, makeFloraWriter(1), 4, 2.5, false, bounds);
   const canopyLayer = buildFoliageSpatialLayer(canopy, makeFloraWriter(2), 24, 22, false, bounds);
   const canopyClusterLayer = buildFoliageSpatialLayer(canopyClusters, makeFloraWriter(2), 48, 55, false, bounds);
-  const totalNonEmptyMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
-  const visMask = new Uint32Array(FOLIAGE_QT_MASK_WORDS);
-  for (let w = 0; w < FOLIAGE_QT_MASK_WORDS; w++) {
+  const maskWords = palmLayer.maskWords;
+  const cellTotal = palmLayer.cellTotal;
+  const totalNonEmptyMask = new Uint32Array(maskWords);
+  const visMask = new Uint32Array(maskWords);
+  for (let w = 0; w < maskWords; w++) {
     totalNonEmptyMask[w] =
       palmLayer.nonEmptyMask[w] |
       bushLayer.nonEmptyMask[w] |
@@ -1744,18 +1728,18 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
   const canopyTargets = [canopyInst];
   const canopyImpTargets = [canopyImpInst];
   const canopyClusterTargets = [canopyClusterInst];
-  const palmMask0 = createLayerBitmask();
-  const palmMask1 = createLayerBitmask();
-  const palmImpMask = createLayerBitmask();
-  const bushMask = createLayerBitmask();
-  const bushImpMask = createLayerBitmask();
-  const grassMask = createLayerBitmask();
-  const canopyMask = createLayerBitmask();
-  const canopyImpMask = createLayerBitmask();
-  const canopyClusterMask = createLayerBitmask();
-  const visIndices = new Int32Array(FOLIAGE_QT_CELLS);
-  const visDMin = new Float32Array(FOLIAGE_QT_CELLS);
-  const visDMax = new Float32Array(FOLIAGE_QT_CELLS);
+  const palmMask0 = createLayerBitmask(maskWords);
+  const palmMask1 = createLayerBitmask(maskWords);
+  const palmImpMask = createLayerBitmask(maskWords);
+  const bushMask = createLayerBitmask(maskWords);
+  const bushImpMask = createLayerBitmask(maskWords);
+  const grassMask = createLayerBitmask(maskWords);
+  const canopyMask = createLayerBitmask(maskWords);
+  const canopyImpMask = createLayerBitmask(maskWords);
+  const canopyClusterMask = createLayerBitmask(maskWords);
+  const visIndices = new Int32Array(cellTotal);
+  const visDMin = new Float32Array(cellTotal);
+  const visDMax = new Float32Array(cellTotal);
   const selStats = { visibleCells: 0, culledSubtrees: 0, culledCells: 0 };
 
   const group = new THREE.Group();
@@ -1993,7 +1977,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
     );
     uploaded = uploaded || rC.uploaded || rCI.uploaded || rCL.uploaded;
 
-    for (let w = 0; w < FOLIAGE_QT_MASK_WORDS; w++) {
+    for (let w = 0; w < maskWords; w++) {
       visMask[w] =
         rP0.words[w] |
         rP1.words[w] |
@@ -2051,6 +2035,7 @@ export function buildS4FoliageSystem(parent, sampleHeight, opts) {
 
   function dispose() {
     parent.remove(group);
+    for (const m of meshes) m.dispose();
     lod0.trunkGeo.dispose();
     lod0.frondsGeo.dispose();
     lod1.trunkGeo.dispose();

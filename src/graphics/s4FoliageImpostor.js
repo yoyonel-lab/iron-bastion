@@ -6,6 +6,25 @@
  * @module graphics/s4FoliageImpostor
  */
 import * as THREE from 'three';
+import { upgradeTextureWithCoverageMipmaps } from './coverageMipmaps.js';
+
+/**
+ * Shared S4 height-stratified aerial perspective + golden Mie fog GLSL block.
+ * Reused identically by real 3D foliage and multi-angle impostors (single SSOT).
+ * @param {string} distVar Varying holding distance to camera.
+ * @param {string} localYVar Varying holding local terrain Y height.
+ * @param {string} viewPosVar Varying holding view-space vector to camera.
+ */
+export function buildS4FogFragmentGlsl(distVar, localYVar, viewPosVar) {
+  return `#include <fog_fragment>
+        float _fhDist = smoothstep(1350.0, 5600.0, ${distVar});
+        float _fhAlt = exp(-max(${localYVar}, 0.0) / 265.0);
+        vec3 _fhDir = -normalize(${viewPosVar});
+        vec3 _fhSunV = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
+        float _fhMie = pow(max(dot(_fhDir, _fhSunV), 0.0), 4.0) * 0.35;
+        vec3 _fhFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _fhMie);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, _fhFogCol, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.66));`;
+}
 
 /** Single source of truth for the baked `S4_Cirque_Canopy_Impostor_LOD1` atlas contract. */
 export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
@@ -20,6 +39,7 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   alphaCutoff: 0.46,
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   sssStrength: 0.08,
+  windAmp: 0.032,
   fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 780])),
   lod0MaxStreamDist: 800,
   lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1750])),
@@ -53,6 +73,7 @@ export const S4_CANOPY_CLUSTER_SPEC = Object.freeze({
   alphaCutoff: 0.45,
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   sssStrength: 0.08,
+  windAmp: 0.024,
   fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1750])),
   streamRange: /** @type {readonly [number, number]} */ (Object.freeze([1490, 5600])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
@@ -84,12 +105,14 @@ export const S4_PALM_IMPOSTOR_SPEC = Object.freeze({
   alphaCutoff: 0.44,
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([1.0, 1.0, 1.0])),
   sssStrength: 0.22,
+  windAmp: 0.02,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([175, 225])),
   lod0StreamMax: 235,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([175, 225])),
   lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([360, 420])),
   lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([165, 430])),
   lod2FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([360, 420])),
+  lod2FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([3200, 3600])),
   lod2StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([350, 3600])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
     Object.freeze([
@@ -126,6 +149,7 @@ export const S4_BUSH_IMPOSTOR_SPEC = Object.freeze({
   alphaCutoff: 0.45,
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.32, 0.48, 0.22])),
   sssStrength: 0.18,
+  windAmp: 0.05,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([200, 255])),
   lod0StreamMax: 265,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([200, 255])),
@@ -201,6 +225,7 @@ export function buildFoliageImpostorGeo(cutoutPolys) {
  *   camLocalPosUniform: { value: THREE.Vector3 },
  *   fogColorUniform: { value: THREE.Color },
  *   sunDirUniform: { value: THREE.Vector3 },
+ *   timeUniform?: { value: number },
  *   fadeInRange: readonly [number, number],
  *   fadeOutRange: readonly [number, number],
  *   spec?: {
@@ -215,6 +240,7 @@ export function buildFoliageImpostorGeo(cutoutPolys) {
  *     alphaCutoff: number,
  *     albedoTint: readonly [number, number, number],
  *     sssStrength: number,
+ *     windAmp?: number,
  *   },
  *   cacheTag?: string,
  * }} opts
@@ -226,18 +252,35 @@ export function buildFoliageImpostorMaterial(opts) {
     camLocalPosUniform,
     fogColorUniform,
     sunDirUniform,
+    timeUniform = { value: 0 },
     fadeInRange,
     fadeOutRange,
     spec = S4_CANOPY_IMPOSTOR_SPEC,
-    cacheTag = 'canopy-v1',
   } = opts;
+
+  const covTex = upgradeTextureWithCoverageMipmaps(albedoTex, {
+    alphaCutoff: spec.alphaCutoff,
+    cols: spec.cols,
+    rows: spec.rows,
+  });
 
   const mat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
-    map: albedoTex,
+    map: covTex || albedoTex,
     side: THREE.FrontSide,
     fog: false,
   });
+  if (covTex) {
+    const origDispose = mat.dispose.bind(mat);
+    let covDisposed = false;
+    mat.dispose = () => {
+      if (!covDisposed) {
+        covDisposed = true;
+        covTex.dispose();
+      }
+      origDispose();
+    };
+  }
 
   const fadeInUniform = { value: new THREE.Vector2(fadeInRange[0], fadeInRange[1]) };
   const fadeOutUniform = { value: new THREE.Vector2(fadeOutRange[0], fadeOutRange[1]) };
@@ -245,6 +288,7 @@ export function buildFoliageImpostorMaterial(opts) {
     value: new THREE.Vector3(spec.albedoTint[0], spec.albedoTint[1], spec.albedoTint[2]),
   };
   const sssStrengthUniform = { value: spec.sssStrength };
+  const windAmpUniform = { value: spec.windAmp ?? 0.028 };
   const geomParamsUniform = {
     value: new THREE.Vector4(spec.centerY, spec.orthoRadius, spec.zBias, spec.alphaCutoff),
   };
@@ -258,6 +302,8 @@ export function buildFoliageImpostorMaterial(opts) {
     shader.uniforms.uCamLocalPos = camLocalPosUniform;
     shader.uniforms.uS4FogColor = fogColorUniform;
     shader.uniforms.uSunDir = sunDirUniform;
+    shader.uniforms.uTime = timeUniform;
+    shader.uniforms.uWindAmp = windAmpUniform;
     shader.uniforms.uFadeInRange = fadeInUniform;
     shader.uniforms.uFadeOutRange = fadeOutUniform;
     shader.uniforms.uAlbedoTint = albedoTintUniform;
@@ -271,13 +317,16 @@ export function buildFoliageImpostorMaterial(opts) {
         '#include <common>',
         `#include <common>
         uniform vec3 uCamLocalPos;
+        uniform float uTime;
+        uniform float uWindAmp;
         uniform vec2 uFadeInRange;
         uniform vec2 uFadeOutRange;
         uniform vec4 uImpGeom;
         uniform vec4 uImpAtlas;
         uniform float uImpUvPad;
-        varying vec2 vImpUv0;
-        varying vec2 vImpUv1;
+        varying vec2 vImpU01;
+        varying vec2 vImpV01;
+        varying float vImpAzBlend;
         varying float vImpElBlend;
         varying vec3 vBbRightView;
         varying vec3 vBbUpView;
@@ -317,21 +366,27 @@ export function buildFoliageImpostorMaterial(opts) {
         float _cosEl2 = max(1.0 - _sinEl * _sinEl, 0.0);
         float _halfW = uImpGeom.y * _sxz;
         float _halfH = uImpGeom.y * sqrt(_sy * _sy * _cosEl2 + _sxz * _sxz * _sinEl * _sinEl);
-        vec3 _impLocalPos = _centerLocal + _right * (position.x * _halfW) + _up * (position.y * _halfH) + _fwd * (uImpGeom.z * _sxz);
+        float _zBias = uImpGeom.z * _sxz + min(_dist * _dist * 2.2e-7, 14.0);
+        float _wMask = clamp(uv.y, 0.0, 1.0);
+        float _wPh = _tPos.x * 0.08 + _tPos.z * 0.06;
+        float _wSway = (sin(uTime * 1.15 + _wPh) + 0.42 * sin(uTime * 2.65 + _wPh * 1.7)) * uWindAmp * (_wMask * _wMask) * _sxz;
+        vec3 _impLocalPos = _centerLocal + _right * (position.x * _halfW + _wSway) + _up * (position.y * _halfH) + _fwd * _zBias;
         float _lx = _fwd.x * _c - _fwd.z * _s;
         float _lz = _fwd.x * _s + _fwd.z * _c;
         float _az = _rLen > 1e-4 ? atan(_lz, _lx) : 0.0;
         if (_az < 0.0) _az += 6.28318530718;
         float _cols = uImpAtlas.x;
         float _rows = uImpAtlas.y;
-        float _col = mod(floor(_az / (6.28318530718 / _cols) + 0.5), _cols);
+        float _colF = _az * (_cols / 6.28318530718);
+        float _col0 = mod(floor(_colF), _cols);
+        float _col1 = mod(_col0 + 1.0, _cols);
+        vImpAzBlend = smoothstep(0.18, 0.82, fract(_colF));
         float _el = asin(_sinEl);
         vImpElBlend = clamp((_el - uImpAtlas.z) / max(uImpAtlas.w - uImpAtlas.z, 1e-4), 0.0, 1.0);
-        float _u = (_col + mix(uImpUvPad, 1.0 - uImpUvPad, uv.x)) / _cols;
-        float _v0 = (0.0 + mix(uImpUvPad, 1.0 - uImpUvPad, 1.0 - uv.y)) / _rows;
-        float _v1 = (1.0 + mix(uImpUvPad, 1.0 - uImpUvPad, 1.0 - uv.y)) / _rows;
-        vImpUv0 = vec2(_u, _v0);
-        vImpUv1 = vec2(_u, _v1);
+        float _uLoc = mix(uImpUvPad, 1.0 - uImpUvPad, uv.x);
+        float _vLoc = mix(uImpUvPad, 1.0 - uImpUvPad, 1.0 - uv.y);
+        vImpU01 = vec2((_col0 + _uLoc) / _cols, (_col1 + _uLoc) / _cols);
+        vImpV01 = vec2((0.0 + _vLoc) / _rows, (1.0 + _vLoc) / _rows);
         mat3 _mv3 = mat3(modelViewMatrix);
         vBbRightView = normalize(_mv3 * _right);
         vBbUpView = normalize(_mv3 * _up);
@@ -363,8 +418,9 @@ export function buildFoliageImpostorMaterial(opts) {
         uniform vec3 uAlbedoTint;
         uniform float uSssStrength;
         uniform vec4 uImpGeom;
-        varying vec2 vImpUv0;
-        varying vec2 vImpUv1;
+        varying vec2 vImpU01;
+        varying vec2 vImpV01;
+        varying float vImpAzBlend;
         varying float vImpElBlend;
         varying vec3 vBbRightView;
         varying vec3 vBbUpView;
@@ -372,7 +428,17 @@ export function buildFoliageImpostorMaterial(opts) {
         varying vec3 vImpViewPos;
         varying float vImpDist;
         varying float vImpLocalY;
-        float _s4SssMask;`
+        float _s4SssMask;
+        vec4 sampleImpRow(sampler2D tex, float vCoord) {
+          if (vImpAzBlend <= 0.02) return texture2D(tex, vec2(vImpU01.x, vCoord));
+          if (vImpAzBlend >= 0.98) return texture2D(tex, vec2(vImpU01.y, vCoord));
+          return mix(texture2D(tex, vec2(vImpU01.x, vCoord)), texture2D(tex, vec2(vImpU01.y, vCoord)), vImpAzBlend);
+        }
+        vec4 sampleImp2x2(sampler2D tex) {
+          if (vImpElBlend <= 0.01) return sampleImpRow(tex, vImpV01.x);
+          if (vImpElBlend >= 0.99) return sampleImpRow(tex, vImpV01.y);
+          return mix(sampleImpRow(tex, vImpV01.x), sampleImpRow(tex, vImpV01.y), vImpElBlend);
+        }`
       )
       .replace(
         '#include <clipping_planes_fragment>',
@@ -389,22 +455,14 @@ export function buildFoliageImpostorMaterial(opts) {
       )
       .replace(
         '#include <map_fragment>',
-        `vec4 _imp = vImpElBlend <= 0.01
-          ? texture2D(map, vImpUv0)
-          : (vImpElBlend >= 0.99
-            ? texture2D(map, vImpUv1)
-            : mix(texture2D(map, vImpUv0), texture2D(map, vImpUv1), vImpElBlend));
+        `vec4 _imp = sampleImp2x2(map);
         if (_imp.a < uImpGeom.w) discard;
         diffuseColor.rgb *= _imp.rgb * uAlbedoTint;`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        vec4 _impN = vImpElBlend <= 0.01
-          ? texture2D(uImpostorNormal, vImpUv0)
-          : (vImpElBlend >= 0.99
-            ? texture2D(uImpostorNormal, vImpUv1)
-            : mix(texture2D(uImpostorNormal, vImpUv0), texture2D(uImpostorNormal, vImpUv1), vImpElBlend));
+        vec4 _impN = sampleImp2x2(uImpostorNormal);
         _s4SssMask = _impN.a;
         vec3 _nRaw = _impN.rgb * 2.0 - 1.0;
         float _nLen = length(_nRaw);
@@ -421,18 +479,8 @@ export function buildFoliageImpostorMaterial(opts) {
           reflectedLight.directDiffuse += vec3(0.45, 0.42, 0.05) * _s4SssMask * _backLit * diffuseColor.rgb * uSssStrength;
         }`
       )
-      .replace(
-        '#include <fog_fragment>',
-        `#include <fog_fragment>
-        float _fhDist = smoothstep(1350.0, 5600.0, vImpDist);
-        float _fhAlt = exp(-max(vImpLocalY, 0.0) / 265.0);
-        vec3 _fhDir = -normalize(vImpViewPos);
-        vec3 _fhSunV = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
-        float _fhMie = pow(max(dot(_fhDir, _fhSunV), 0.0), 4.0) * 0.35;
-        vec3 _fhFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _fhMie);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, _fhFogCol, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.66));`
-      );
+      .replace('#include <fog_fragment>', buildS4FogFragmentGlsl('vImpDist', 'vImpLocalY', 'vImpViewPos'));
   };
-  mat.customProgramCacheKey = () => `s4-foliage-impostor-v2-${cacheTag}-${fadeInRange[0]}-${fadeOutRange[0]}`;
+  mat.customProgramCacheKey = () => 's4-foliage-impostor-v3';
   return mat;
 }

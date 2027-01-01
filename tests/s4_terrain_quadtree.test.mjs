@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { buildCoverageMipmapChain, upgradeTextureWithCoverageMipmaps } from '../src/graphics/coverageMipmaps.js';
 import {
   buildCanopyClusterGeo,
   buildCirqueCanopyGeo,
@@ -16,6 +17,7 @@ import {
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
+  buildS4FogFragmentGlsl,
 } from '../src/graphics/s4FoliageImpostor.js';
 import { S4_SILHOUETTE_LAYER, createS4SilhouetteOverlay } from '../src/graphics/s4SilhouetteDebug.js';
 import {
@@ -24,8 +26,10 @@ import {
   buildFoliageSpatialLayer,
   compactLayerToInstancedMesh,
   createLayerBitmask,
+  resolveFoliageGridSize,
   selectFoliageCells,
 } from '../src/graphics/s4FoliageQuadtree.js';
+import { computeOscFlipFromFrames } from '../scripts/measure_video_shimmer.mjs';
 import {
   S4_TERRAIN_HALF_X,
   S4_TERRAIN_HALF_Z,
@@ -529,7 +533,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     cacheTag: 'bush-v1',
   });
   assert.equal(mat.type, 'MeshLambertMaterial');
-  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v2-canopy-v1-650--1');
+  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v3');
   const canopyCut = buildFoliageImpostorGeo(S4_CANOPY_IMPOSTOR_SPEC.cutout);
   const palmCut = buildFoliageImpostorGeo(S4_PALM_IMPOSTOR_SPEC.cutout);
   const bushCut = buildFoliageImpostorGeo(S4_BUSH_IMPOSTOR_SPEC.cutout);
@@ -539,8 +543,8 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   canopyCut.dispose();
   palmCut.dispose();
   bushCut.dispose();
-  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v2-palm-v1-360--1');
-  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v2-bush-v1-200-1350');
+  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
+  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
 
   const mockShader = {
     uniforms: {},
@@ -550,10 +554,18 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   };
   mat.onBeforeCompile(mockShader, /** @type {any} */ (null));
   assert.ok(mockShader.uniforms.uImpostorNormal.value === normalTex);
+  assert.ok(mockShader.uniforms.uTime && mockShader.uniforms.uWindAmp);
+  assert.equal(mockShader.uniforms.uWindAmp.value, S4_CANOPY_IMPOSTOR_SPEC.windAmp);
   assert.ok(mockShader.vertexShader.includes('uCamLocalPos'));
   assert.ok(mockShader.vertexShader.includes('vec2 _cs = normalize('));
+  assert.ok(mockShader.vertexShader.includes('vImpU01'));
+  assert.ok(mockShader.vertexShader.includes('vImpAzBlend'));
+  assert.ok(mockShader.vertexShader.includes('uWindAmp'));
+  assert.ok(mockShader.vertexShader.includes('min(_dist * _dist * 2.2e-7, 14.0)'));
+  assert.ok(mockShader.fragmentShader.includes('sampleImp2x2'));
   assert.ok(mockShader.fragmentShader.includes('uImpGeom.w'));
   assert.ok(mockShader.fragmentShader.includes('vBbRightView'));
+  assert.ok(buildS4FogFragmentGlsl('vX', 'vY', 'vP').includes('smoothstep(1350.0, 5600.0, vX)'));
   assert.equal(S4_CANOPY_IMPOSTOR_SPEC.fadeRange[0], 650);
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [1520, 1750]);
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [630, 1780]);
@@ -562,6 +574,10 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [1490, 5600]);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.centerY, 0.3);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.orthoRadius, 1.28);
+  assert.equal(S4_CANOPY_IMPOSTOR_SPEC.windAmp, 0.032);
+  assert.equal(S4_CANOPY_CLUSTER_SPEC.windAmp, 0.024);
+  assert.equal(S4_PALM_IMPOSTOR_SPEC.windAmp, 0.02);
+  assert.equal(S4_BUSH_IMPOSTOR_SPEC.windAmp, 0.05);
   const clusterCut = buildFoliageImpostorGeo(S4_CANOPY_CLUSTER_SPEC.cutout);
   assert.equal(clusterCut.index.count / 3, 6, 'cluster octagon cutout is 6 tris');
   clusterCut.dispose();
@@ -574,15 +590,15 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     fadeInRange: S4_CANOPY_CLUSTER_SPEC.fadeInRange,
     fadeOutRange: [-1, -1],
     spec: S4_CANOPY_CLUSTER_SPEC,
-    cacheTag: 'canopy-cluster-v1',
   });
-  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v2-canopy-cluster-v1-1520--1');
+  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v3');
   clusterMat.dispose();
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.albedoTint, [1, 1, 1]);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.centerY, 0.61);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.orthoRadius, 0.78);
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.lod0FadeOut, S4_PALM_IMPOSTOR_SPEC.lod1FadeIn);
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.lod1FadeOut, S4_PALM_IMPOSTOR_SPEC.lod2FadeIn);
+  assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.lod2FadeOut, [3200, 3600]);
   assert.deepEqual(S4_BUSH_IMPOSTOR_SPEC.albedoTint, [0.32, 0.48, 0.22]);
   assert.equal(S4_BUSH_IMPOSTOR_SPEC.centerY, 0.54);
   assert.equal(S4_BUSH_IMPOSTOR_SPEC.orthoRadius, 1.32);
@@ -823,4 +839,216 @@ test('buildS4FoliageSystem populates all layers, wires shaders, streams LODs, an
   sys.dispose();
   assert.equal(parent.children.length, 0, 'foliage group removed on dispose');
   for (const t of Object.values(textures)) t.dispose();
+});
+
+test('buildS4FoliageSystem.dispose calls dispose() on all 11 InstancedMeshes', () => {
+  const makeTex = () => new THREE.DataTexture(new Uint8Array([120, 160, 100, 255]), 1, 1);
+  const textures = {
+    albedoTex: makeTex(),
+    normalTex: makeTex(),
+    canopyImpostorAlbedoTex: makeTex(),
+    canopyImpostorNormalTex: makeTex(),
+    canopyClusterAlbedoTex: makeTex(),
+    canopyClusterNormalTex: makeTex(),
+    palmImpostorAlbedoTex: makeTex(),
+    palmImpostorNormalTex: makeTex(),
+    bushImpostorAlbedoTex: makeTex(),
+    bushImpostorNormalTex: makeTex(),
+  };
+  const parent = new THREE.Group();
+  const sys = buildS4FoliageSystem(parent, () => ({ y: 12, ny: 0.9 }), {
+    ...textures,
+    camLocalPosUniform: { value: new THREE.Vector3(0, 20, 580) },
+    fogColorUniform: { value: new THREE.Color(0xbce9f2) },
+    sunDirUniform: { value: new THREE.Vector3(0.5, 0.7, -0.5) },
+    contactAoCollector: [],
+    rng: (() => {
+      let s = 42;
+      return () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+    })(),
+  });
+  const disposed = [];
+  const meshes = sys.group.children.filter((c) => c instanceof THREE.InstancedMesh);
+  assert.equal(meshes.length, 11);
+  for (const m of meshes) {
+    const orig = m.dispose.bind(m);
+    m.dispose = () => {
+      disposed.push(m.name);
+      orig();
+    };
+  }
+  const cacheKeys = new Set(meshes.map((m) => m.material.customProgramCacheKey()));
+  assert.deepEqual([...cacheKeys].sort(), ['s4-bark-v5-cull', 's4-foliage-impostor-v3', 's4-foliage-v5-lambert']);
+  sys.dispose();
+  assert.equal(disposed.length, 11, 'every InstancedMesh must be disposed');
+  for (const t of Object.values(textures)) t.dispose();
+});
+
+function countPassingAlphaInRect(data, stride, x0, y0, size, cutoffByte) {
+  let pass = 0;
+  for (let y = y0; y < y0 + size; y++) {
+    for (let x = x0; x < x0 + size; x++) {
+      if (data[(y * stride + x) * 4 + 3] >= cutoffByte) pass++;
+    }
+  }
+  return pass;
+}
+
+function makeSparseTwoCellAtlas(w, h) {
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < 4; x++) {
+      if ((x + y) % 2 !== 0) continue;
+      const i = (y * w + x) * 4;
+      rgba[i] = 40;
+      rgba[i + 1] = 180;
+      rgba[i + 2] = 60;
+      rgba[i + 3] = 220;
+    }
+  }
+  return rgba;
+}
+
+test('coverageMipmaps preserves per-cell alpha coverage and upgrades textures cleanly', () => {
+  assert.throws(() => buildCoverageMipmapChain(new Uint8Array(16), 0, 4), RangeError);
+  assert.throws(() => buildCoverageMipmapChain(new Uint8Array(4), 4, 4), RangeError);
+
+  const w = 8;
+  const h = 4;
+  const rgba = makeSparseTwoCellAtlas(w, h);
+  const cutoff = 0.45;
+  const cutoffByte = Math.round(cutoff * 255);
+  const mips = buildCoverageMipmapChain(rgba, w, h, { alphaCutoff: cutoff, cols: 2, rows: 1 });
+  assert.equal(mips.length, 4); // 8×4 -> 4×2 -> 2×1 -> 1×1
+  // Level 1 (4×2): left cell (2×2) keeps coverage while right cell stays strictly 0
+  assert.equal(countPassingAlphaInRect(mips[1].data, 4, 0, 0, 2, cutoffByte), 4);
+  assert.equal(countPassingAlphaInRect(mips[1].data, 4, 2, 0, 2, cutoffByte), 0);
+  // Level 0 copy does not alias caller input
+  rgba[3] = 9;
+  assert.equal(mips[0].data[3], 220);
+
+  // upgradeTextureWithCoverageMipmaps null fallbacks + mock extractRgba + dispose
+  assert.equal(upgradeTextureWithCoverageMipmaps(null), null);
+  const noImgTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  noImgTex.image = null;
+  assert.equal(upgradeTextureWithCoverageMipmaps(noImgTex), null);
+  const badDimTex = new THREE.Texture({ width: 0, height: 0 });
+  assert.equal(upgradeTextureWithCoverageMipmaps(badDimTex), null);
+
+  const srcTex = new THREE.Texture({ width: w, height: h });
+  srcTex.colorSpace = THREE.SRGBColorSpace;
+  srcTex.minFilter = THREE.LinearMipmapLinearFilter;
+  assert.equal(upgradeTextureWithCoverageMipmaps(srcTex, { extractRgba: () => null }), null);
+  const upgraded = upgradeTextureWithCoverageMipmaps(srcTex, {
+    alphaCutoff: cutoff,
+    cols: 2,
+    rows: 1,
+    extractRgba: () => mips[0].data,
+  });
+  assert.ok(upgraded instanceof THREE.DataTexture);
+  assert.equal(upgraded.generateMipmaps, false);
+  assert.equal(upgraded.flipY, false);
+  assert.equal(upgraded.colorSpace, THREE.SRGBColorSpace);
+  assert.equal(upgraded.mipmaps.length, mips.length);
+
+  // Impostor material upgrades via OffscreenCanvas and disposes covTex without disposing caller srcTex
+  const prevOffscreen = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    getContext() {
+      return { drawImage() {}, getImageData: () => ({ data: mips[0].data }) };
+    }
+  };
+  let srcDisposed = false;
+  srcTex.dispose = () => {
+    srcDisposed = true;
+  };
+  const norm = new THREE.DataTexture(new Uint8Array([128, 128, 255, 128]), 1, 1);
+  try {
+    const impMat = buildFoliageImpostorMaterial({
+      albedoTex: srcTex,
+      normalTex: norm,
+      camLocalPosUniform: { value: new THREE.Vector3() },
+      fogColorUniform: { value: new THREE.Color() },
+      sunDirUniform: { value: new THREE.Vector3(0, 1, 0) },
+      fadeInRange: [-1, -1],
+      fadeOutRange: [-1, -1],
+    });
+    assert.ok(impMat.map instanceof THREE.DataTexture && impMat.map !== srcTex);
+    let covDisposed = false;
+    const origCovDispose = impMat.map.dispose.bind(impMat.map);
+    impMat.map.dispose = () => {
+      covDisposed = true;
+      origCovDispose();
+    };
+    impMat.dispose();
+    impMat.dispose();
+    assert.equal(covDisposed, true);
+    assert.equal(srcDisposed, false);
+  } finally {
+    globalThis.OffscreenCanvas = prevOffscreen;
+  }
+  upgraded.dispose();
+  norm.dispose();
+});
+
+test('resolveFoliageGridSize and 5x (14000x12000) dynamic foliage quadtree stream cleanly', () => {
+  assert.equal(resolveFoliageGridSize(2800, 2400), 16);
+  assert.equal(resolveFoliageGridSize(5600, 4800), 32);
+  assert.equal(resolveFoliageGridSize(8400, 7200), 64);
+  assert.equal(resolveFoliageGridSize(14000, 12000), 64);
+
+  const bounds5x = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const items = [
+    { x: -6500, y: 10, z: -5500 },
+    { x: 0, y: 20, z: 0 },
+    { x: 6500, y: 15, z: 5500 },
+  ];
+  const writeItem = (it, matOut, matOff, colOut, colOff) => {
+    matOut[matOff] = 1;
+    matOut[matOff + 5] = 1;
+    matOut[matOff + 10] = 1;
+    matOut[matOff + 12] = it.x;
+    matOut[matOff + 13] = it.y;
+    matOut[matOff + 14] = it.z;
+    matOut[matOff + 15] = 1;
+    colOut[colOff] = 1;
+  };
+  const layer = buildFoliageSpatialLayer(items, writeItem, 10, 5, false, bounds5x);
+  assert.equal(layer.gridSize, 64);
+  assert.equal(layer.cellTotal, 4096);
+  assert.equal(layer.maskWords, 128);
+  assert.equal(layer.totalNodes, 5461);
+  assert.equal(layer.nonEmptyCells, 3);
+
+  const visIdx = new Int32Array(layer.cellTotal);
+  const visDMin = new Float32Array(layer.cellTotal);
+  const visDMax = new Float32Array(layer.cellTotal);
+  const sel = selectFoliageCells(layer, 0, 20, 0, null, visIdx, visDMin, visDMax);
+  assert.equal(sel.visibleCells, 3);
+
+  const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 3);
+  inst.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(9), 3);
+  const mask = createLayerBitmask(layer.maskWords);
+  const r1 = compactLayerToInstancedMesh(layer, visIdx, visDMin, visDMax, sel.visibleCells, 0, 500, [inst], mask);
+  assert.equal(r1.uploaded, true);
+  assert.equal(r1.activeCount, 1);
+  const r2 = compactLayerToInstancedMesh(layer, visIdx, visDMin, visDMax, sel.visibleCells, 0, 500, [inst], mask);
+  assert.equal(r2.uploaded, false);
+  inst.geometry.dispose();
+  inst.material.dispose();
+});
+
+test('computeOscFlipFromFrames detects temporal oscillation deterministically', () => {
+  const mk = (v) => new Uint8Array([v, v, v, v]);
+  const osc = computeOscFlipFromFrames([mk(10), mk(50), mk(10), mk(50)], 2, 2, [
+    { name: 'patch', x: 0, y: 0, w: 2, h: 2 },
+  ]);
+  assert.equal(osc.oscFlipPct, 100);
+  assert.equal(osc.temporalMad, 40);
+  const mono = computeOscFlipFromFrames([mk(10), mk(20), mk(30), mk(40)], 2, 2);
+  assert.equal(mono.oscFlipPct, 0);
+  assert.equal(mono.temporalMad, 10);
 });

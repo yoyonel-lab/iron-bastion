@@ -17,6 +17,8 @@ import {
   CDLOD_PATCH_TRIS,
   S4_TERRAIN_HALF_X,
   S4_TERRAIN_HALF_Z,
+  S4_TERRAIN_H_MIN,
+  S4_TERRAIN_H_SPAN,
   S4_TERRAIN_SIZE_X,
   S4_TERRAIN_SIZE_Z,
   buildQuadtreeFromHeightGrid,
@@ -57,6 +59,8 @@ const ISLAND_VERT_COMMON = /* glsl */ `
 #include <common>
 uniform sampler2D uIslandHeight;
 uniform vec3 uCamLocalPos;
+uniform vec4 uIslandBounds;
+uniform vec2 uHeightRange;
 attribute vec2 aGridCoord;
 attribute float aSkirt;
 attribute vec4 aNodeRect;
@@ -77,7 +81,7 @@ float decodeS4HeightTexel(vec2 texel) {
   float hi = floor(s.r * 255.0 + 0.5);
   float lo = floor(s.g * 255.0 + 0.5);
   float hNorm = (hi * 256.0 + lo) / 65535.0;
-  return -32.0 + hNorm * 652.0;
+  return uHeightRange.x + hNorm * uHeightRange.y;
 }
 
 float sampleS4HeightBilinear(vec2 uv) {
@@ -94,7 +98,7 @@ float sampleS4HeightBilinear(vec2 uv) {
 const ISLAND_VERT_BEGIN = /* glsl */ `
 vec2 _g = aGridCoord;
 vec2 _rawXZ = aNodeRect.xy + (_g / 16.0) * aNodeRect.zw;
-vec2 _rawUv = clamp(vec2((_rawXZ.x + 1400.0) / 2800.0, (_rawXZ.y + 1200.0) / 2400.0), 0.0, 1.0);
+vec2 _rawUv = clamp((_rawXZ + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
 float _rawY = sampleS4HeightBilinear(_rawUv);
 float _dCam = length(vec3(_rawXZ.x, _rawY, _rawXZ.y) - uCamLocalPos);
 float _morphK = clamp((_dCam - aNodeMorph.x) / max(aNodeMorph.y - aNodeMorph.x, 1.0), 0.0, 1.0);
@@ -102,7 +106,7 @@ float _morphK = clamp((_dCam - aNodeMorph.x) / max(aNodeMorph.y - aNodeMorph.x, 
 vec2 _fracPart = mod(_g, 2.0);
 vec2 _morphedG = _g - _fracPart * _morphK;
 vec2 _worldXZ = aNodeRect.xy + (_morphedG / 16.0) * aNodeRect.zw;
-vec2 _uv = clamp(vec2((_worldXZ.x + 1400.0) / 2800.0, (_worldXZ.y + 1200.0) / 2400.0), 0.0, 1.0);
+vec2 _uv = clamp((_worldXZ + uIslandBounds.xy) / uIslandBounds.zw, 0.0, 1.0);
 float _y = sampleS4HeightBilinear(_uv);
 float _skirtDrop = aSkirt * clamp(max(aNodeRect.z, aNodeRect.w) * 0.025, 2.0, 18.0);
 vec3 transformed = vec3(_worldXZ.x, _y - _skirtDrop, _worldXZ.y);
@@ -1249,6 +1253,10 @@ export async function createS4IslandStage(ctx) {
     uTime: { value: 0 },
     uQuadtreeDebug: { value: quadtreeDebug ? 1.0 : 0.0 },
     uCamLocalPos: { value: new THREE.Vector3() },
+    uIslandBounds: {
+      value: new THREE.Vector4(S4_TERRAIN_HALF_X, S4_TERRAIN_HALF_Z, S4_TERRAIN_SIZE_X, S4_TERRAIN_SIZE_Z),
+    },
+    uHeightRange: { value: new THREE.Vector2(S4_TERRAIN_H_MIN, S4_TERRAIN_H_SPAN) },
     uS4FogColor: { value: fogColorVec.clone() },
     uSunDir: { value: sunDirRef.clone() },
   };
@@ -1597,6 +1605,7 @@ export async function createS4IslandStage(ctx) {
       normalTex,
       maskTex,
       patchGeo,
+      terrainMesh,
       aabbGeo,
       aabbMat,
       comp.foliage,
@@ -1610,8 +1619,10 @@ export async function createS4IslandStage(ctx) {
       palmImpostorNormalTex,
       bushImpostorAlbedoTex,
       bushImpostorNormalTex,
+      comp.boulderInst,
       comp.boulderGeo,
       comp.boulderMat,
+      comp.aoInst,
       comp.aoGeo,
       comp.aoMat,
       comp.contactAoTex,
