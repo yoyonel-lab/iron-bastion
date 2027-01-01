@@ -191,27 +191,33 @@ if (vIslandDist >= 1050.0) {
   _s4ForestMask = clamp(elevVeg * slopeVeg * (1.0 - mBeach), 0.0, 1.0);
 
   // 1. Fractured Réunion volcanic basalt cliffs (pure isotropic 3D breakup — ZERO canyon horizontal stripes!)
-  vec3 basaltDark = vec3(0.022, 0.023, 0.026);
-  vec3 basaltMid = vec3(0.056, 0.052, 0.048);
-  vec3 basaltWarm = vec3(0.095, 0.076, 0.060);
-  vec3 cliffCol = mix(basaltDark, basaltMid, smoothstep(0.18, 0.80, nMacro * 0.55 + nMid * 0.45));
-  cliffCol = mix(cliffCol, basaltWarm, smoothstep(0.55, 0.90, _s4DetA.b * 0.6 + nFine * 0.4) * 0.52);
-  cliffCol *= mix(0.74, 1.18, nFine);
-  // Subtle moss clinging to damp ledges
-  float cliffMoss = smoothstep(0.45, 0.70, slopeUp) * (1.0 - smoothstep(260.0, 410.0, elev)) * smoothstep(0.52, 0.82, nMid);
-  cliffCol = mix(cliffCol, vec3(0.026, 0.064, 0.018), cliffMoss * 0.42);
-  // High volcanic scoria/ash peaks above ~400 m
-  float peakAsh = smoothstep(385.0, 525.0, elev + (nMacro - 0.5) * 70.0);
-  cliffCol = mix(cliffCol, vec3(0.052, 0.047, 0.044) * (0.82 + 0.34 * nFine), peakAsh * 0.60);
+  vec3 cliffCol = vec3(0.0);
+  if (_s4ForestMask < 0.995 && mBeach < 0.995) {
+    vec3 basaltDark = vec3(0.022, 0.023, 0.026);
+    vec3 basaltMid = vec3(0.056, 0.052, 0.048);
+    vec3 basaltWarm = vec3(0.095, 0.076, 0.060);
+    cliffCol = mix(basaltDark, basaltMid, smoothstep(0.18, 0.80, nMacro * 0.55 + nMid * 0.45));
+    cliffCol = mix(cliffCol, basaltWarm, smoothstep(0.55, 0.90, _s4DetA.b * 0.6 + nFine * 0.4) * 0.52);
+    cliffCol *= mix(0.74, 1.18, nFine);
+    // Subtle moss clinging to damp ledges
+    float cliffMoss = smoothstep(0.45, 0.70, slopeUp) * (1.0 - smoothstep(260.0, 410.0, elev)) * smoothstep(0.52, 0.82, nMid);
+    cliffCol = mix(cliffCol, vec3(0.026, 0.064, 0.018), cliffMoss * 0.42);
+    // High volcanic scoria/ash peaks above ~400 m
+    float peakAsh = smoothstep(385.0, 525.0, elev + (nMacro - 0.5) * 70.0);
+    cliffCol = mix(cliffCol, vec3(0.052, 0.047, 0.044) * (0.82 + 0.34 * nFine), peakAsh * 0.60);
+  }
 
   // 2. Lush Réunion tropical rainforest canopy (deep natural emerald/olive — zero flat cartoon green)
-  vec3 canopyDark = vec3(0.014, 0.040, 0.012);
-  vec3 canopyMid = vec3(0.036, 0.098, 0.024);
-  vec3 canopySun = vec3(0.084, 0.148, 0.034);
-  float fPatch = clamp(nMid * 0.55 + nFine * 0.45, 0.0, 1.0);
-  vec3 forestCol = mix(canopyDark, canopyMid, smoothstep(0.20, 0.72, fPatch));
-  forestCol = mix(forestCol, canopySun, smoothstep(0.55, 0.88, nMacro * 0.5 + nFine * 0.5) * 0.58);
-  forestCol *= mix(0.84, 1.20, smoothstep(0.30, 0.85, _s4Mask.a));
+  vec3 forestCol = vec3(0.0);
+  if (_s4ForestMask > 0.005 && mBeach < 0.995) {
+    vec3 canopyDark = vec3(0.014, 0.040, 0.012);
+    vec3 canopyMid = vec3(0.036, 0.098, 0.024);
+    vec3 canopySun = vec3(0.084, 0.148, 0.034);
+    float fPatch = clamp(nMid * 0.55 + nFine * 0.45, 0.0, 1.0);
+    forestCol = mix(canopyDark, canopyMid, smoothstep(0.20, 0.72, fPatch));
+    forestCol = mix(forestCol, canopySun, smoothstep(0.55, 0.88, nMacro * 0.5 + nFine * 0.5) * 0.58);
+    forestCol *= mix(0.84, 1.20, smoothstep(0.30, 0.85, _s4Mask.a));
+  }
 
   vec3 surfCol = mix(cliffCol, forestCol, _s4ForestMask);
 
@@ -310,28 +316,30 @@ normal = normalize((viewMatrix * vec4(_nW, 0.0)).xyz);`;
 const ISLAND_FRAG_LIGHTS_END = /* glsl */ `
 #include <lights_fragment_end>
 {
-  vec3 _s4V = normalize(cameraPosition - vIslandWorldPos);
-  vec3 _s4L = normalize(uSunDir);
-  vec3 _s4H = normalize(_s4L + _s4V);
-  float _s4NdotV = max(dot(_s4NWorld, _s4V), 0.0);
-  float _s4NdotL = max(dot(_s4NWorld, _s4L), 0.0);
-
-  // Subtle natural damp swash sand sheen strictly inside wet zone (Lambert: zero GGX/PMREM!)
   float _wetRefl = _s4WetZone;
-  if (_wetRefl > 0.005) {
-    float _fres = 0.02 + 0.98 * pow(1.0 - _s4NdotV, 4.5);
-    vec3 _R = reflect(-_s4V, _s4NWorld);
-    vec3 _skyR = mix(vec3(0.14, 0.20, 0.26), vec3(0.05, 0.12, 0.24), smoothstep(0.0, 0.55, max(_R.y, 0.0)));
-    float _nh = max(dot(_s4NWorld, _s4H), 0.0);
-    float _sunGlint = pow(_nh, 120.0) * 0.25 + pow(_nh, 22.0) * 0.04;
-    reflectedLight.directDiffuse += (_skyR * _fres * 0.06 + vec3(1.0, 0.90, 0.72) * _sunGlint * _s4NdotL) * _wetRefl;
-  }
-
-  // Raking-sun warm sand ridge sculpting (counteracts cool blue sky fill on backlit beach slopes)
   float _dryWarm = _s4DrySandMask * (1.0 - _s4BermTurf * 0.85) * (1.0 - smoothstep(220.0, 950.0, vIslandDist));
-  if (_dryWarm > 0.01) {
-    float _ridgeDot = clamp(dot(_s4NWorld, _s4L) * 0.65 + 0.35, 0.0, 1.0);
-    reflectedLight.indirectDiffuse *= mix(1.0, 0.72 + 0.58 * _ridgeDot, _dryWarm * 0.80);
+  if (_wetRefl > 0.005 || _dryWarm > 0.01) {
+    vec3 _s4V = normalize(cameraPosition - vIslandWorldPos);
+    vec3 _s4L = normalize(uSunDir);
+    vec3 _s4H = normalize(_s4L + _s4V);
+    float _s4NdotV = max(dot(_s4NWorld, _s4V), 0.0);
+    float _s4NdotL = max(dot(_s4NWorld, _s4L), 0.0);
+
+    // Subtle natural damp swash sand sheen strictly inside wet zone (Lambert: zero GGX/PMREM!)
+    if (_wetRefl > 0.005) {
+      float _fres = 0.02 + 0.98 * pow(1.0 - _s4NdotV, 4.5);
+      vec3 _R = reflect(-_s4V, _s4NWorld);
+      vec3 _skyR = mix(vec3(0.14, 0.20, 0.26), vec3(0.05, 0.12, 0.24), smoothstep(0.0, 0.55, max(_R.y, 0.0)));
+      float _nh = max(dot(_s4NWorld, _s4H), 0.0);
+      float _sunGlint = pow(_nh, 120.0) * 0.25 + pow(_nh, 22.0) * 0.04;
+      reflectedLight.directDiffuse += (_skyR * _fres * 0.06 + vec3(1.0, 0.90, 0.72) * _sunGlint * _s4NdotL) * _wetRefl;
+    }
+
+    // Raking-sun warm sand ridge sculpting (counteracts cool blue sky fill on backlit beach slopes)
+    if (_dryWarm > 0.01) {
+      float _ridgeDot = clamp(dot(_s4NWorld, _s4L) * 0.65 + 0.35, 0.0, 1.0);
+      reflectedLight.indirectDiffuse *= mix(1.0, 0.72 + 0.58 * _ridgeDot, _dryWarm * 0.80);
+    }
   }
 }`;
 
@@ -342,7 +350,9 @@ float _hDist = smoothstep(uFogFar * 0.2410714, uFogFar, vIslandDist);
 float _hAlt = exp(-max(vIslandLocalPos.y, 0.0) / 265.0);
 float _hAmt = clamp(_hDist * (0.18 + 0.82 * _hAlt), 0.0, 0.66);
 vec3 _hDir = normalize(vIslandWorldPos - cameraPosition);
-float _hMie = pow(max(dot(_hDir, normalize(uSunDir)), 0.0), 4.0) * 0.35;
+float _hm = max(dot(_hDir, normalize(uSunDir)), 0.0);
+float _hm2 = _hm * _hm;
+float _hMie = _hm2 * _hm2 * 0.35;
 vec3 _hFogCol = mix(uS4FogColor, vec3(1.0, 0.799, 0.462), _hMie);
 float _linOceanFog = clamp((vIslandDist - uFogNear) / max(uFogFar - uFogNear, 1.0), 0.0, 1.0);
 float _shoreAaBand = 1.0 - smoothstep(-0.5, mix(1.6, 5.2, smoothstep(500.0, 3200.0, vIslandDist)), vIslandLocalPos.y);
