@@ -169,7 +169,7 @@ async function launchV2RailDemoMode(b, captureMode) {
 async function launchS4IslandDemoMode(b, captureMode) {
   b.splash.setStage?.(86, 'Loading Sector 04 Réunion…');
   const [
-    { S4_ISLAND_DEMO_LEVEL_ID, buildS4IslandDemoLevel },
+    { S4_ISLAND_DEMO_LEVEL_ID, buildS4IslandDemoLevel, resolveS4IslandScale },
     { validateLevelDefinition },
     { ensureV2RuntimeLoaded, getLevel, registerLevel },
     { createS4IslandStage },
@@ -183,9 +183,10 @@ async function launchS4IslandDemoMode(b, captureMode) {
     import('../ui/s4TimelineDock.js'),
     import('../gameplay/v2RailRuntime.js'),
   ]);
+  const s4Scale = resolveS4IslandScale(new URLSearchParams(window.location.search).get('s4Scale'));
   await ensureV2RuntimeLoaded();
   if (!getLevel(S4_ISLAND_DEMO_LEVEL_ID)) {
-    registerLevel(buildS4IslandDemoLevel(), validateLevelDefinition);
+    registerLevel(buildS4IslandDemoLevel(s4Scale), validateLevelDefinition);
   }
   await b.refs.ensureReplayRecorder?.();
   await b.exposeDebugApi();
@@ -204,6 +205,9 @@ async function launchS4IslandDemoMode(b, captureMode) {
       waterReflections: b.gfx.waterReflections,
       markStaticSubtreeDirty: b.gfx.markStaticSubtreeDirty,
       refreshActiveBiome: b.gfx.refreshActiveBiome,
+      terrainScale: s4Scale,
+      preset: b.settings?.preset,
+      gpuProfile: b.gfx.postfx?.getGpuProfile?.(),
     });
   }
   b.sim.startMission({ startLevel: S4_ISLAND_DEMO_LEVEL_ID, jumpToBoss: false });

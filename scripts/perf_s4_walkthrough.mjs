@@ -803,10 +803,19 @@ async function capturePng(call, outPath) {
   fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'));
 }
 
-async function captureMilestoneKeyframes(session, evalAsync, outDir, quadtree, probeGpuBurst = false) {
+async function captureMilestoneKeyframes(
+  session,
+  evalAsync,
+  outDir,
+  quadtree,
+  probeGpuBurst = false,
+  maxS = 3570
+) {
   const kfPaths = [];
   const gpuBurstByChapter = {};
+  const scaleRatio = maxS > 3800 ? maxS / 3570 : 1;
   for (const stop of MILESTONE_STOPS) {
+    const targetStopS = Math.round(stop.s * scaleRatio);
     await evalAsync(`(() => {
       const g = window.__IRON_BASTION__;
       const s4 = window.__IRON_BASTION_S4__;
@@ -814,7 +823,7 @@ async function captureMilestoneKeyframes(session, evalAsync, outDir, quadtree, p
       g.toggleProfiler(true);
       s4.setQuadtreeDebug(${quadtree ? 'true' : 'false'});
       tl.setPaused(true);
-      tl.seekToS(${stop.s});
+      tl.seekToS(${targetStopS});
     })()`);
     await waitFrames(session.call, 8);
     if (probeGpuBurst) {
@@ -891,17 +900,18 @@ function startAndroidScreenrecord(serial, outLocalMp4, maxSec = 70) {
   };
 }
 
-async function openWalkthroughSession(opts, port, quadtree) {
+async function openWalkthroughSession(opts, port, quadtree, s4Scale = 1) {
+  const scaleQ = s4Scale > 1 ? `&s4Scale=${s4Scale}` : '';
   if (opts.adb) {
     const serial = detectAdbSerial(typeof opts.serial === 'string' ? opts.serial : null);
     const browser =
       typeof opts.browser === 'string' ? opts.browser : process.env.ANDROID_BROWSER || 'com.brave.browser';
     const androidBefore = readAndroidTelemetry(serial);
-    const query = `demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
+    const query = `demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}${scaleQ}`;
     const session = await openAndroidSession({ serial, browser, httpPort: port, query, wakeDisplay: true });
     return { session, serial, browser, androidBefore };
   }
-  const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}`;
+  const url = `http://127.0.0.1:${port}/index.html?demo=s4-island&noattract=1${quadtree ? '&quadtreeDebug=1' : ''}${scaleQ}`;
   const extraFlags = ['--autoplay-policy=no-user-gesture-required', '--mute-audio'];
   if (opts['no-vsync']) extraFlags.push('--disable-frame-rate-limit', '--disable-gpu-vsync');
   const session = await openSession(url, 'S4_WALKTHROUGH', VIEWPORT, {
@@ -936,6 +946,8 @@ function parseWalkthroughConfig(opts) {
   );
   const interleaveQuery = typeof opts['interleave-query'] === 'string' ? opts['interleave-query'] : null;
   const interleaveUrlB = typeof opts['interleave-url-b'] === 'string' ? opts['interleave-url-b'] : null;
+  const substageGpu = Boolean(opts['substage-gpu']);
+  const s4Scale = Math.max(1, Math.min(5, parseOptionalNumber(opts['s4-scale'], 1)));
   const baselinePath = typeof opts.baseline === 'string' ? path.resolve(opts.baseline) : null;
   const baselineReport =
     baselinePath && fs.existsSync(baselinePath) ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')) : null;
@@ -955,6 +967,8 @@ function parseWalkthroughConfig(opts) {
     warmupRuns,
     interleaveQuery,
     interleaveUrlB,
+    substageGpu,
+    s4Scale,
     baselinePath,
     baselineReport,
   };
@@ -1105,6 +1119,250 @@ export function assertProtocolValidity(cfg, multiRun, interleavedAB) {
   }
 }
 
+async function runSubstageGpuBreakdown(evalAsync, speed, passes = 1, maxS = 3570) {
+  const keys = ['terrain', 'vegetation', 'ocean', 'shoreCollar', 'boulders', 'skyOther', 'sumAll'];
+  const scaleRatio = maxS > 3800 ? maxS / 3570 : 1;
+  const summarizeSub = (rows) => {
+    const out = { frames: rows.length };
+    for (const k of keys) {
+      const vals = rows.map((r) => r[k]).filter((v) => typeof v === 'number' && Number.isFinite(v));
+      out[k] = { p50: statNum(vals, 'p50', 3), p95: statNum(vals, 'p95', 3), avg: statNum(vals, 'avg', 3) };
+    }
+    return out;
+  };
+  const caps = await evalAsync(`(() => {
+    const g = window.__IRON_BASTION__;
+    const gl = g.renderer.getContext();
+    const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    const vram = g.auditVram?.() || null;
+    return {
+      timeElapsedBits: timerExt ? gl.getQuery(timerExt.TIME_ELAPSED_EXT, timerExt.QUERY_COUNTER_BITS_EXT) : 0,
+      timestampBits: timerExt ? gl.getQuery(timerExt.TIMESTAMP_EXT, timerExt.QUERY_COUNTER_BITS_EXT) : 0,
+      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      maxVertexTexUnits: gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS),
+      maxFragTexUnits: gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS),
+      maxArrayTexLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
+      extFloatLinear: Boolean(gl.getExtension('OES_texture_float_linear')),
+      extHalfFloatLinear: Boolean(gl.getExtension('OES_texture_half_float_linear')),
+      extColorBufFloat: Boolean(gl.getExtension('EXT_color_buffer_float')),
+      extColorBufHalfFloat: Boolean(gl.getExtension('EXT_color_buffer_half_float')),
+      extFloatBlend: Boolean(gl.getExtension('EXT_float_blend')),
+      msaa: g.postfx?.getEffectiveMsaa?.() ?? null,
+      bloomMode: g.postfx?.getBloomMode?.() ?? null,
+      vramAudit: vram ? {
+        totalMB: Number(vram.totalMB.toFixed(2)),
+        texturesMB: Number(((vram.texturesBytes || 0) / 1048576).toFixed(2)),
+        renderTargetsMB: Number(((vram.renderTargetsBytes || 0) / 1048576).toFixed(2)),
+        geometriesMB: Number(((vram.geometriesBytes || 0) / 1048576).toFixed(2)),
+        warnings: (vram.warnings || []).length,
+      } : null,
+    };
+  })()`);
+  const allRows = [];
+  let bucketMeshNames = null;
+  let glError = 0;
+  let disjoint = 0;
+  const passTimeoutMs = Math.max(45000, Math.ceil((65000 * scaleRatio) / speed + 15000));
+  for (let p = 0; p < passes; p++) {
+    const res = await evalAsync(`new Promise((resolve) => {
+      const g = window.__IRON_BASTION__;
+      const s4 = window.__IRON_BASTION_S4__;
+      const tl = window.__IRON_BASTION_S4_TIMELINE__;
+      const gl = g.renderer.getContext();
+      const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      let rootScene = g.scene || null;
+      if (!rootScene && s4?.islandGroup) {
+        let p = s4.islandGroup;
+        while (p?.parent) p = p.parent;
+        rootScene = p;
+      }
+      if (!timerExt || !rootScene) return resolve({ rows: [], glError: 0, disjoint: 0, bucketMeshNames: {}, error: !timerExt ? 'no_timerExt' : 'no_scene' });
+      g.toggleProfiler(false);
+      const classify = (obj) => {
+        const n = obj.name || '';
+        if (n === 'S4_CDLOD_Terrain') return 'terrain';
+        if (n === 'S4_Shoreline_WaterCollar') return 'shoreCollar';
+        if (n.startsWith('S4_Palms') || n.startsWith('S4_Coastal') || n.startsWith('S4_Cirque')) return 'vegetation';
+        for (let cur = obj.parent; cur; cur = cur.parent) {
+          if (cur.name === 'S4_FarCry6_Foliage_Group') return 'vegetation';
+        }
+        if (obj.geometry?.userData?.lockedByStage === 's4-island' || obj.renderOrder === 10 || /ocean|water/i.test(n)) {
+          return 'ocean';
+        }
+        if (/boulder|rock/i.test(n) || obj.renderOrder === 6) return 'boulders';
+        return 'skyOther';
+      };
+      const maxSVal = Number(tl.getState().maxS || 3570);
+      const chScale = maxSVal > 3800 ? maxSVal / 3570 : 1;
+      const chapterOf = (s) => {
+        const sn = s / chScale;
+        return sn < 1000 ? 'Horizon' : sn < 2300 ? 'Approche' : sn < 2760 ? 'Rivage' : sn < 3050 ? 'Plage' : 'Cirque';
+      };
+      const savedHooks = [];
+      const frameMap = new Map();
+      const pendingQ = [];
+      const completed = [];
+      const names = { terrain: new Set(), vegetation: new Set(), ocean: new Set(), shoreCollar: new Set(), boulders: new Set(), skyOther: new Set() };
+      let activeQ = null;
+      let frameId = 0;
+      let prevId = 0;
+      let measureThisFrame = false;
+      let warm = 8;
+      let started = false;
+      let draining = false;
+      let drainTicks = 0;
+      let firstErr = 0;
+      let disjCount = 0;
+      const startNow = performance.now();
+      const targetS = maxSVal > 3800 ? Math.max(100, maxSVal - 25) : Math.min(${TARGET_END_S}, Math.max(100, maxSVal - 8));
+      const finalizeFrame = (rec) => {
+        rec.sumAll = rec.terrain + rec.vegetation + rec.ocean + rec.shoreCollar + rec.boulders + rec.skyOther;
+        completed.push(rec);
+        frameMap.delete(rec.id);
+      };
+      const pollQ = () => {
+        const d = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+        while (pendingQ.length && gl.getQueryParameter(pendingQ[0].q, gl.QUERY_RESULT_AVAILABLE)) {
+          const item = pendingQ.shift();
+          if (d) disjCount++;
+          else {
+            const ms = gl.getQueryParameter(item.q, gl.QUERY_RESULT) / 1e6;
+            const rec = frameMap.get(item.id);
+            if (rec) {
+              rec[item.bucket] += ms;
+              rec.pending--;
+              if (rec.closed && rec.pending === 0) finalizeFrame(rec);
+            }
+          }
+          gl.deleteQuery(item.q);
+        }
+      };
+      const attach = () => {
+        rootScene.traverse((obj) => {
+          if (!(obj.isMesh || obj.isLineSegments || obj.isPoints)) return;
+          const bucket = classify(obj);
+          const ob = obj.onBeforeRender;
+          const oa = obj.onAfterRender;
+          savedHooks.push({ obj, ob, oa });
+          obj.onBeforeRender = function (r, sc, ca, ge, ma, gr) {
+            if (ob) ob.call(this, r, sc, ca, ge, ma, gr);
+            if (!measureThisFrame || activeQ || pendingQ.length >= 48) return;
+            const hdr = g.postfx?.getHdrRenderTarget?.();
+            if (hdr && r.getRenderTarget?.() !== hdr) return;
+            const q = gl.createQuery();
+            if (!q) return;
+            gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+            activeQ = { q, bucket, id: frameId };
+            const rec = frameMap.get(frameId);
+            if (rec) rec.pending++;
+            names[bucket].add(obj.name || ('unnamed:ro=' + obj.renderOrder));
+          };
+          obj.onAfterRender = function (r, sc, ca, ge, ma, gr) {
+            if (activeQ) {
+              gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+              pendingQ.push(activeQ);
+              activeQ = null;
+            }
+            if (oa) oa.call(this, r, sc, ca, ge, ma, gr);
+          };
+        });
+      };
+      const restore = () => {
+        measureThisFrame = false;
+        if (activeQ) {
+          try { gl.endQuery(timerExt.TIME_ELAPSED_EXT); } catch {}
+          gl.deleteQuery(activeQ.q);
+          activeQ = null;
+        }
+        for (const h of savedHooks) { h.obj.onBeforeRender = h.ob; h.obj.onAfterRender = h.oa; }
+        for (const it of pendingQ) gl.deleteQuery(it.q);
+        pendingQ.length = 0;
+        g.toggleProfiler(true);
+      };
+      function tick() {
+        try {
+          if (warm > 0) { warm--; return void requestAnimationFrame(tick); }
+          if (!started) {
+            started = true;
+            attach();
+            tl.setLoop(false);
+            tl.setSpeed(${speed});
+            tl.seekToS(0);
+            tl.setPaused(false);
+          }
+          if (prevId > 0) {
+            const prev = frameMap.get(prevId);
+            if (prev) {
+              prev.closed = true;
+              if (prev.pending === 0) finalizeFrame(prev);
+            }
+          }
+          pollQ();
+          const st = tl.getState();
+          const s = Number.isFinite(st?.s) ? st.s : 0;
+          const err = gl.getError();
+          if (err !== 0 && firstErr === 0) firstErr = err;
+          const timedOut = performance.now() - startNow >= ${passTimeoutMs};
+          if (!draining && (s >= targetS || timedOut)) { draining = true; measureThisFrame = false; tl.setPaused(true); }
+          if (draining) {
+            drainTicks++;
+            if (pendingQ.length === 0 || drainTicks > 24) {
+              restore();
+              resolve({
+                rows: completed.filter((r) => r.sumAll > 0),
+                glError: firstErr,
+                disjoint: disjCount,
+                timedOut,
+                endS: Number(s.toFixed(1)),
+                bucketMeshNames: Object.fromEntries(Object.entries(names).map(([k, v]) => [k, Array.from(v)])),
+              });
+              return;
+            }
+            return void requestAnimationFrame(tick);
+          }
+          frameId++;
+          measureThisFrame = (frameId % 4 === 0) && pendingQ.length < 24;
+          if (measureThisFrame) {
+            prevId = frameId;
+            frameMap.set(frameId, {
+              id: frameId, s: Number(s.toFixed(1)), chapter: chapterOf(s),
+              terrain: 0, vegetation: 0, ocean: 0, shoreCollar: 0, boulders: 0, skyOther: 0, sumAll: 0,
+              pending: 0, closed: false,
+            });
+          } else {
+            prevId = 0;
+          }
+          requestAnimationFrame(tick);
+        } catch (err) {
+          restore();
+          resolve({ rows: [], glError: firstErr, disjoint: disjCount, error: String(err?.stack || err), bucketMeshNames: {} });
+        }
+      }
+      requestAnimationFrame(tick);
+    })`);
+    allRows.push(...(res.rows || []));
+    bucketMeshNames = res.bucketMeshNames;
+    if (res.glError && !glError) glError = res.glError;
+    disjoint += res.disjoint || 0;
+    console.log(
+      `[S4_SUBSTAGE_GPU] pass ${p + 1}/${passes} rows=${res.rows?.length || 0} endS=${res.endS} timedOut=${res.timedOut}`
+    );
+  }
+  const chapters = {};
+  for (const c of CHAPTER_DEFS) chapters[c.id] = summarizeSub(allRows.filter((r) => r.chapter === c.id));
+  const overall = summarizeSub(allRows);
+  console.log(
+    `[S4_SUBSTAGE_GPU] frames=${overall.frames} glError=${glError} disjoint=${disjoint} sum=${overall.sumAll.p50}ms | terrain=${overall.terrain.p50}ms veg=${overall.vegetation.p50}ms ocean=${overall.ocean.p50}ms collar=${overall.shoreCollar.p50}ms rocks=${overall.boulders.p50}ms skyOther=${overall.skyOther.p50}ms`
+  );
+  for (const c of CHAPTER_DEFS) {
+    const ch = chapters[c.id];
+    console.log(
+      `[S4_SUBSTAGE_GPU] ${c.id.padEnd(8)} (n=${ch.frames}) sum=${ch.sumAll.p50}ms | terrain=${ch.terrain.p50}ms veg=${ch.vegetation.p50}ms ocean=${ch.ocean.p50}ms collar=${ch.shoreCollar.p50}ms rocks=${ch.boulders.p50}ms skyOther=${ch.skyOther.p50}ms`
+    );
+  }
+  return { passes, glError, disjoint, caps, bucketMeshNames, overall, chapters };
+}
+
 function pickMedianRun(runResults) {
   const ordered = runResults
     .map((r, i) => ({ i, val: Number.isFinite(r.summary.gpuSceneP50) ? r.summary.gpuSceneP50 : 0 }))
@@ -1189,7 +1447,7 @@ async function runWalkthrough(opts) {
   };
 
   try {
-    const opened = await openWalkthroughSession(opts, port, quadtree);
+    const opened = await openWalkthroughSession(opts, port, quadtree, cfg.s4Scale);
     session = opened.session;
     const { serial, browser, androidBefore } = opened;
     const videoPath = path.join(outDir, 's4_walkthrough_adb.mp4');
@@ -1236,13 +1494,16 @@ async function runWalkthrough(opts) {
       let cachedVramMb = null;
       let firstNonZeroGlError = 0;
       let lastGpuSig = '';
-      const targetS = Math.min(${TARGET_END_S}, Math.max(100, (tl.getState().maxS || 3570) - 8));
+      const maxSVal = Number(tl.getState().maxS || 3570);
+      const targetS = maxSVal > 3800 ? Math.max(100, maxSVal - 25) : Math.min(${TARGET_END_S}, Math.max(100, maxSVal - 8));
 
+      const chScale = maxSVal > 3800 ? maxSVal / 3570 : 1;
       const chapterOf = (s) => {
-        if (s < 1000) return 'Horizon';
-        if (s < 2300) return 'Approche';
-        if (s < 2760) return 'Rivage';
-        if (s < 3050) return 'Plage';
+        const sn = s / chScale;
+        if (sn < 1000) return 'Horizon';
+        if (sn < 2300) return 'Approche';
+        if (sn < 2760) return 'Rivage';
+        if (sn < 3050) return 'Plage';
         return 'Cirque';
       };
 
@@ -1412,13 +1673,26 @@ async function runWalkthrough(opts) {
       androidRecorder = null;
     }
 
+    const substageGpu = cfg.substageGpu
+      ? await runSubstageGpuBreakdown(evalAsync, speed, 2, env.maxS || 3570)
+      : null;
+
     // Capture 4 milestone screenshots AFTER measurement finishes so telemetry stays stall-free
+    const clipmapInfo = await evalAsync(`(() => {
+      const s4 = window.__IRON_BASTION_S4__;
+      return {
+        spec: s4?.getClipmapSpec?.() || null,
+        stats: s4?.getClipmapStats?.() || null,
+        spacing: s4?.getTerrainSpacing?.() || null,
+      };
+    })()`);
     const { kfPaths, contactSheetPath, contactSheetBytes, gpuBurstByChapter } = await captureMilestoneKeyframes(
       session,
       evalAsync,
       outDir,
       quadtree,
-      isAdb || Boolean(opts['gpu-burst'])
+      isAdb || Boolean(opts['gpu-burst']),
+      env.maxS || 3570
     );
     const androidAfter = serial ? readAndroidTelemetry(serial) : null;
 
@@ -1453,6 +1727,8 @@ async function runWalkthrough(opts) {
         allowDrift: cfg.allowDrift,
         interleaveQuery: cfg.interleaveQuery,
         interleaveUrlB: cfg.interleaveUrlB,
+        s4Scale: cfg.s4Scale,
+        substageGpu: cfg.substageGpu,
         baselinePath,
       },
       env: {
@@ -1477,6 +1753,8 @@ async function runWalkthrough(opts) {
       multiRun,
       interleavedAB,
       chaptersMultiRun,
+      substageGpu,
+      clipmapInfo,
       gpuBurstByChapter,
       chapters,
       worstHotspot,

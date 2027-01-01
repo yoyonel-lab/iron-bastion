@@ -246,8 +246,10 @@ export function setInstancedBounds(inst, items, padY = 0) {
  * Populates coastal headland boulder samples and corresponding contact AO targets.
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
  * @param {() => number} rng
+ * @param {{ sizeX: number }} [bounds]
  */
-function sampleCoastalBoulders(sampleHeight, rng) {
+function sampleCoastalBoulders(sampleHeight, rng, bounds = { sizeX: 2800 }) {
+  const s = bounds.sizeX / 2800;
   /** @type {Array<{x:number,y:number,z:number,sx:number,sy:number,sz:number,ry:number,tint:number}>} */
   const boulders = [];
   /** @type {Array<{x:number,y:number,z:number,r:number}>} */
@@ -269,19 +271,19 @@ function sampleCoastalBoulders(sampleHeight, rng) {
   // 1a. Outer headland coastal rock outcrops ONLY (|x| > 205 m — keeps entire crescent sand beach 100% clean!)
   for (let i = 0; i < 46; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const x = side * (206 + rng() * 240);
-    const bayDx = x / 480;
-    const zShore = 685 - 0.34 * bayDx * bayDx * 340;
-    const z = zShore + (rng() - 0.52) * 145;
+    const x = side * (206 + rng() * 240) * s;
+    const bayDx = x / (480 * s);
+    const zShore = (685 - 0.34 * bayDx * bayDx * 340) * s;
+    const z = zShore + (rng() - 0.52) * 145 * s;
     pushBoulder(x, z, 3.2 + rng() * 8.6, 0.44, 0.66, true);
   }
 
   // 1b. Outer headland foot rock clusters (strictly |x| >= 185 m, zero scattered pebbles on open beach)
   const clusterSeeds = [
-    [-192, 598, 2.8],
-    [190, 596, 2.6],
-    [-215, 632, 3.1],
-    [212, 634, 3.0],
+    [-192 * s, 598 * s, 2.8],
+    [190 * s, 596 * s, 2.6],
+    [-215 * s, 632 * s, 3.1],
+    [212 * s, 634 * s, 3.0],
   ];
   for (const [cx, cz, cr] of clusterSeeds) {
     pushBoulder(cx, cz, cr * (0.85 + rng() * 0.35), 0.48, 0.56, true);
@@ -301,11 +303,12 @@ function sampleCoastalBoulders(sampleHeight, rng) {
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
  * @param {() => number} rng
  * @param {{ value: THREE.Color }} fogColorUniform
+ * @param {{ sizeX: number }} [bounds]
  */
-export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform) {
+export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform, bounds = { sizeX: 2800 }) {
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
-  const { boulders, aoTargets } = sampleCoastalBoulders(sampleHeight, rng);
+  const { boulders, aoTargets } = sampleCoastalBoulders(sampleHeight, rng, bounds);
 
   const boulderGeo = buildBasaltBoulderGeo();
   const boulderMat = buildCoastalRockMaterial(fogColorUniform);

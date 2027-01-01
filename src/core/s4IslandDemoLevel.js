@@ -101,6 +101,139 @@ export const S4_ISLAND_META = Object.freeze({
 });
 
 /**
+ * Parses an S4 terrain scale factor clamped to `[1, 5]` (default `1`).
+ * @param {unknown} raw
+ * @returns {number}
+ */
+export function resolveS4IslandScale(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(5, Math.max(1, n));
+}
+
+/**
+ * Builds world-space island anchor & UV bounds for the requested terrain scale.
+ * Returns the exact canonical `S4_ISLAND_META` reference when `scale <= 1.001`.
+ * @param {number} [scale=1]
+ */
+export function buildS4IslandMeta(scale = 1) {
+  const s = resolveS4IslandScale(scale);
+  if (s <= 1.001) return S4_ISLAND_META;
+  const shorelineLocalZ = Math.round(698 * s);
+  const beachBackLocalZ = Math.round(525 * s);
+  return Object.freeze({
+    anchorWorld: Object.freeze([0, 0, -(1900 + shorelineLocalZ)]),
+    uvBounds: Object.freeze({
+      minX: -1400 * s,
+      maxX: 1400 * s,
+      minZ: -1200 * s,
+      maxZ: 1200 * s,
+    }),
+    shorelineLocalZ,
+    beachBackLocalZ,
+    scale: s,
+  });
+}
+
+/**
+ * Builds scaled corridor spline points & segment boundaries for `scale > 1.001`.
+ * @param {number} s
+ */
+function buildScaledS4Corridor(s) {
+  const zBay = -(1900 + Math.round(200 * s));
+  const zMouth = -(1900 + Math.round(350 * s));
+  const zMid = -(1900 + Math.round(580 * s));
+  const zInner = -(1900 + Math.round(760 * s));
+  const hBay = Math.round(67 * s);
+  const hMouth = Math.round(50 * s);
+  const hMid = Math.round(77 * s);
+  const hInner = Math.round(60 * s);
+  const sShore = 1900;
+  const sMouth = Math.abs(zMouth);
+  const sEnd = Math.abs(zInner);
+  return {
+    points: [
+      {
+        co: [0, 0, 0],
+        handleLeft: [0, 0, 220],
+        handleRight: [0, 0, -280],
+        rollDeg: 0,
+        halfWidth: 42,
+        minY: 2.2,
+        maxY: 28,
+        speedMul: 1.0,
+      },
+      {
+        co: [42, 0, -950],
+        handleLeft: [42, 0, -640],
+        handleRight: [42, 0, -1260],
+        rollDeg: -4,
+        halfWidth: 42,
+        minY: 2.2,
+        maxY: 28,
+        speedMul: 1.05,
+      },
+      {
+        co: [-18, 0, -1900],
+        handleLeft: [-8, 0, -1580],
+        handleRight: [-12, 0, -1900 - hBay],
+        rollDeg: 2,
+        halfWidth: 40,
+        minY: 2.2,
+        maxY: 30,
+        speedMul: 1.02,
+      },
+      {
+        co: [0, 6, zBay],
+        handleLeft: [0, 3, zBay + hBay],
+        handleRight: [0, 14, zBay - hMouth],
+        rollDeg: 0,
+        halfWidth: 38,
+        minY: 4.0,
+        maxY: 36,
+        speedMul: 0.96,
+      },
+      {
+        co: [0, 36, zMouth],
+        handleLeft: [0, 22, zMouth + hMouth],
+        handleRight: [0, 64, zMouth - hMid],
+        rollDeg: 0,
+        halfWidth: 34,
+        minY: 4.0,
+        maxY: 42,
+        speedMul: 0.92,
+      },
+      {
+        co: [0, 158, zMid],
+        handleLeft: [0, 118, zMid + hMid],
+        handleRight: [0, 188, zMid - hInner],
+        rollDeg: -3,
+        halfWidth: 32,
+        minY: 4.0,
+        maxY: 46,
+        speedMul: 0.9,
+      },
+      {
+        co: [18, 238, zInner],
+        handleLeft: [8, 212, zInner + hInner],
+        handleRight: [30, 260, zInner - hInner],
+        rollDeg: -6,
+        halfWidth: 30,
+        minY: 4.0,
+        maxY: 48,
+        speedMul: 0.9,
+      },
+    ],
+    segments: [
+      { id: 's4_ocean_horizon_approach', kind: 'corridor', startS: 0, endS: sShore, waves: [], rings: [] },
+      { id: 's4_beach_bay_crossing', kind: 'corridor', startS: sShore, endS: sMouth, waves: [], rings: [] },
+      { id: 's4_cirque_ascent', kind: 'corridor', startS: sMouth, endS: sEnd, waves: [], rings: [] },
+    ],
+    bossAnchorS: sEnd,
+  };
+}
+
+/**
  * Builds the playable `schemaVersion: 2` Sector 04 Réunion Island scenic approach & cirque flight.
  * Terrain centerline heights (from V3 bake at `anchorWorld = [0, 0, -3450]`):
  * - `z <= -2752` (`localZ >= 698`): open Indian Ocean (`h <= 0 m`)
@@ -108,9 +241,44 @@ export const S4_ISLAND_META = Object.freeze({
  * - `z = -3050` (`localZ = 400`): cirque mouth (`h = 18.9 m`, spline `py = 56 m`)
  * - `z = -3350` (`localZ = 100`): mid cirque (`h = 69.2 m`, spline `py = 148 m`)
  * - `z = -3450` (`localZ = 0`): inner amphitheater (`h = 89.6 m`, spline `py = 190 m`)
+ * @param {number} [scale=1]
  * @returns {Record<string, any>}
  */
-export function buildS4IslandDemoLevel() {
+export function buildS4IslandDemoLevel(scale = 1) {
+  const s = resolveS4IslandScale(scale);
+  if (s > 1.001) {
+    const meta = buildS4IslandMeta(s);
+    const scaled = buildScaledS4Corridor(s);
+    return {
+      schemaVersion: 2,
+      id: S4_ISLAND_DEMO_LEVEL_ID,
+      key: `s4_reunion_island_${s}x`,
+      name: `SECTOR 04 // RÉUNION VOLCANIC ISLAND (${s}x)`,
+      biome: 'ocean',
+      bossArchetype: 'iron_bastion',
+      s4IslandMeta: meta,
+      initialEncounter: {
+        startComms: {
+          speaker: 'FOX // LEADER',
+          msg: 'Réunion volcanic island ahead on the horizon — sweeping bay & cirque entry dead ahead!',
+          color: '#57e6ff',
+          freq: 380,
+          duration: 4.5,
+        },
+      },
+      corridorSpline: {
+        lutStepsPerSeg: 64,
+        frameMode: BISHOP_FRAME_MODE,
+        points: scaled.points,
+      },
+      segments: scaled.segments,
+      scenery: { props: [] },
+      bossArena: {
+        anchorS: scaled.bossAnchorS,
+        backdropCullS: Math.round(220 * s),
+      },
+    };
+  }
   return {
     schemaVersion: 2,
     id: S4_ISLAND_DEMO_LEVEL_ID,

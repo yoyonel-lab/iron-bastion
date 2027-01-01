@@ -544,15 +544,18 @@ function copyCellsToMesh(layer, inst, colSrc, visIndices, visDMin, visDMax, visC
     _sortOrder[matchCount++] = k;
   }
   sortMatchedOrderByDMin(_sortOrder, visDMin, matchCount);
+  const maxCap = inst.instanceMatrix.count;
   let writeCount = 0;
   for (let m = 0; m < matchCount; m++) {
+    if (writeCount >= maxCap) break;
     const c = visIndices[_sortOrder[m]];
     const off = layer.cellOffset[c];
     const cnt = layer.cellCount[c];
     if (cnt <= 0) continue;
-    matDst.set(layer.srcMatrices.subarray(off * 16, (off + cnt) * 16), writeCount * 16);
-    if (colDst) colDst.set(colSrc.subarray(off * 3, (off + cnt) * 3), writeCount * 3);
-    writeCount += cnt;
+    const take = Math.min(cnt, maxCap - writeCount);
+    matDst.set(layer.srcMatrices.subarray(off * 16, (off + take) * 16), writeCount * 16);
+    if (colDst) colDst.set(colSrc.subarray(off * 3, (off + take) * 3), writeCount * 3);
+    writeCount += take;
   }
   inst.count = writeCount;
   inst.visible = writeCount > 0;

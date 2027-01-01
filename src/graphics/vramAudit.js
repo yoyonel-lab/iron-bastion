@@ -78,6 +78,11 @@ function collectMatTex(mat, owner, seen, out, byOwner) {
     out,
     byOwner
   );
+  if (mat.userData?.auditUniforms) {
+    for (const k in mat.userData.auditUniforms) {
+      trackTex(mat.userData.auditUniforms[k]?.value, `uniform.${k}`, owner, seen, out, byOwner);
+    }
+  }
 }
 
 function auditBasicAttrWaste(scene, ws) {

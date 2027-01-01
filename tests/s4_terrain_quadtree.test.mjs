@@ -1,6 +1,14 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import {
+  S4_ISLAND_META,
+  buildS4IslandDemoLevel,
+  buildS4IslandMeta,
+  resolveS4IslandScale,
+} from '../src/core/s4IslandDemoLevel.js';
+import { validateLevelDefinition } from '../src/core/levelSchema.js';
 import { buildCoverageMipmapChain, upgradeTextureWithCoverageMipmaps } from '../src/graphics/coverageMipmaps.js';
 import {
   buildCanopyClusterGeo,
@@ -52,6 +60,16 @@ import {
   selectFoliageCells,
 } from '../src/graphics/s4FoliageQuadtree.js';
 import { computeOscFlipFromFrames } from '../scripts/measure_video_shimmer.mjs';
+import {
+  S4_CLIPMAP_BASE_TEXEL_M,
+  S4_CLIPMAP_BLEND_START,
+  S4_CLIPMAP_BLEND_END,
+  resolveS4ClipmapSpec,
+  evalS4MicroDetailHeight,
+  createS4ClipmapHeightSampler,
+  createS4TerrainClipmap,
+} from '../src/graphics/s4TerrainClipmap.js';
+import { estimateTextureBytes } from '../src/graphics/vramEstimate.js';
 import {
   S4_TERRAIN_HALF_X,
   S4_TERRAIN_HALF_Z,
@@ -1328,7 +1346,7 @@ test('Q3/Q4 contracts: S4 ocean lock, S1 water parity, near plane, and shoreline
   assert.match(stageSrc, /_rockSurf/);
   assert.match(stageSrc, /_shoreAaBand/);
   assert.match(stageSrc, /_hAmtShore/);
-  assert.match(stageSrc, /loadS4HeightAsset\(HEIGHT_URL, 1024\)/);
+  assert.match(stageSrc, /loadS4HeightAsset\(HEIGHT_URL, 1024, !useClipmap\)/);
   assert.match(stageSrc, /resolveCdlodMaxDepth/);
   assert.match(stageSrc, /resolveS4ViewRanges/);
 });
@@ -2048,4 +2066,486 @@ test('CI Lock: S4 foliage shaders forbid binary vertex LOD popping and keep clus
   }
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut[0] >= 2500, 'canopy cluster swap must stay >= 2500m');
   assert.ok(S4_CANOPY_CLUSTER_SPEC.fadeInRange[0] >= 2500, 'cluster fadeInRange must stay >= 2500m');
+});
+
+function createMockWebGl2Renderer(clipmap) {
+  const calls = [];
+  let align = 4;
+  let boundArr = { id: 'prev-bound-array' };
+  let flipY = true;
+  let premult = true;
+  let csConv = 0x9244;
+  const gl = {
+    TEXTURE_2D_ARRAY: 0x8c1a,
+    TEXTURE_BINDING_2D_ARRAY: 0x8c1d,
+    UNPACK_ALIGNMENT: 0x0cf5,
+    UNPACK_FLIP_Y_WEBGL: 0x9240,
+    UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+    UNPACK_COLORSPACE_CONVERSION_WEBGL: 0x9243,
+    NONE: 0,
+    RED: 0x1903,
+    RG: 0x8227,
+    HALF_FLOAT: 0x140b,
+    UNSIGNED_BYTE: 0x1401,
+    getParameter(p) {
+      if (p === gl.UNPACK_ALIGNMENT) return align;
+      if (p === gl.TEXTURE_BINDING_2D_ARRAY) return boundArr;
+      if (p === gl.UNPACK_FLIP_Y_WEBGL) return flipY;
+      if (p === gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) return premult;
+      if (p === gl.UNPACK_COLORSPACE_CONVERSION_WEBGL) return csConv;
+      return 0;
+    },
+    bindTexture(t, h) {
+      if (t === gl.TEXTURE_2D_ARRAY) boundArr = h;
+    },
+    pixelStorei(p, v) {
+      if (p === gl.UNPACK_ALIGNMENT) align = v;
+      else if (p === gl.UNPACK_FLIP_Y_WEBGL) flipY = v;
+      else if (p === gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) premult = v;
+      else if (p === gl.UNPACK_COLORSPACE_CONVERSION_WEBGL) csConv = v;
+    },
+    texSubImage3D(target, level, xOff, yOff, zOff, w, h, d, fmt, type, data) {
+      const ch = fmt === gl.RG ? 2 : 1;
+      const bpc = type === gl.HALF_FLOAT ? 2 : 1;
+      assert.equal(align, 1, 'UNPACK_ALIGNMENT must be 1 before texSubImage3D');
+      assert.equal(flipY, false, 'UNPACK_FLIP_Y_WEBGL must be false before texSubImage3D');
+      assert.equal(premult, false, 'UNPACK_PREMULTIPLY_ALPHA_WEBGL must be false before texSubImage3D');
+      assert.equal(csConv, 0, 'UNPACK_COLORSPACE_CONVERSION_WEBGL must be NONE before texSubImage3D');
+      assert.ok(w > 0 && h > 0 && d === 1, `invalid dims ${w}x${h}x${d}`);
+      assert.ok(xOff >= 0 && yOff >= 0 && xOff + w <= clipmap.spec.ringSize && yOff + h <= clipmap.spec.ringSize);
+      assert.equal(data.byteLength, w * h * ch * bpc, 'subImage payload byteLength mismatch');
+      calls.push({ xOff, yOff, zOff, w, h, fmt, type, align, byteLength: data.byteLength });
+    },
+  };
+  const props = new Map();
+  props.set(clipmap.heightTex, { __webglTexture: { id: 'h' } });
+  props.set(clipmap.normalTex, { __webglTexture: { id: 'n' } });
+  props.set(clipmap.aoTex, { __webglTexture: { id: 'a' } });
+  return {
+    calls,
+    getAlign: () => align,
+    getState: () => ({ align, boundId: boundArr?.id ?? null, flipY, premult, csConv }),
+    renderer: {
+      getContext: () => gl,
+      properties: { get: (t) => props.get(t) },
+    },
+  };
+}
+
+test('resolveS4ClipmapSpec and computeS4HeightTexelSpacingM enforce 1x-5x texel and VRAM budgets', () => {
+  assert.ok(S4_CLIPMAP_BASE_TEXEL_M <= 3.0);
+  assert.ok(
+    S4_CLIPMAP_BLEND_START > 0.7 && S4_CLIPMAP_BLEND_START < S4_CLIPMAP_BLEND_END && S4_CLIPMAP_BLEND_END < 1.0
+  );
+
+  const s1 = resolveS4ClipmapSpec(DEFAULT_S4_TERRAIN_BOUNDS, 'HIGH');
+  assert.equal(s1.enabled, false);
+  assert.equal(s1.scale, 1);
+  assert.equal(s1.ringCount, 1);
+  assert.equal(s1.estimatedVramBytes, 0);
+
+  const sp1 = computeS4HeightTexelSpacingM(DEFAULT_S4_TERRAIN_BOUNDS, 1024, undefined, s1);
+  assert.equal(sp1.clipmapEnabled, false);
+  assert.equal(sp1.effectiveTexelX, sp1.heightTexelX);
+  assert.equal(sp1.effectiveTexelZ, sp1.heightTexelZ);
+
+  const b3 = { halfX: 4200, halfZ: 3600, sizeX: 8400, sizeZ: 7200 };
+  const s3d = resolveS4ClipmapSpec(b3, 'HIGH');
+  assert.equal(s3d.enabled, true);
+  assert.equal(s3d.ringSize, 1024);
+  assert.ok(s3d.l0TexelM <= 3.0);
+
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const s5d = resolveS4ClipmapSpec(b5, 'ULTRA');
+  assert.equal(s5d.enabled, true);
+  assert.equal(s5d.ringSize, 1024);
+  assert.equal(s5d.ringCount, 3);
+  assert.equal(s5d.frustumBiasRatio, 0);
+  assert.equal(s5d.estimatedVramBytes, 13 * 1024 * 1024);
+  assert.ok(s5d.l0TexelM <= 3.0);
+  assert.equal(s5d.l1TexelM, s5d.l0TexelM * 2);
+
+  const s5mPreset = resolveS4ClipmapSpec(b5, 'MOBILE');
+  const s5mProfile = resolveS4ClipmapSpec(b5, 'HIGH', { id: 'TBDR_MOBILE' });
+  for (const sm of [s5mPreset, s5mProfile]) {
+    assert.equal(sm.enabled, true);
+    assert.equal(sm.ringSize, 512);
+    assert.equal(sm.frustumBiasRatio, 0.35);
+    assert.equal(sm.estimatedVramBytes, 3.25 * 1024 * 1024);
+    assert.ok(sm.l0TexelM <= 3.0);
+  }
+
+  const sp5 = computeS4HeightTexelSpacingM(b5, 1024, undefined, s5d);
+  assert.equal(sp5.clipmapEnabled, true);
+  assert.equal(sp5.effectiveTexelX, s5d.l0TexelM);
+  assert.equal(sp5.effectiveTexelZ, s5d.l0TexelM);
+  assert.ok(sp5.heightTexelX > 10.0);
+});
+
+test('evalS4MicroDetailHeight and createS4ClipmapHeightSampler guarantee 0 ULP determinism and 1x parity', () => {
+  const { grid, size } = makeSyntheticGrid(33);
+  const baseSampler = createHeightSampler(grid, size, DEFAULT_S4_TERRAIN_BOUNDS);
+  const c1Sampler = createS4ClipmapHeightSampler(grid, size, DEFAULT_S4_TERRAIN_BOUNDS);
+
+  for (const [x, z] of [
+    [0, 0],
+    [-420, 310],
+    [777, -612],
+    [1390, 1190],
+    [2000, 0],
+  ]) {
+    assert.deepEqual(c1Sampler.sampleHeight(x, z), baseSampler(x, z));
+  }
+
+  // Shoreline stays exact (0.0 m <= 1.2 m)
+  assert.equal(evalS4MicroDetailHeight(123.4, -567.8, -5.0, 8.5, S4_CLIPMAP_BASE_TEXEL_M), 0);
+  assert.equal(evalS4MicroDetailHeight(123.4, -567.8, 1.2, 8.5, S4_CLIPMAP_BASE_TEXEL_M), 0);
+  assert.equal(evalS4MicroDetailHeight(123.4, -567.8, 150.0, 0, S4_CLIPMAP_BASE_TEXEL_M), 0);
+
+  // Determinism + Nyquist attenuation (coarse nyquist removes high-frequency octaves cleanly)
+  const dA = evalS4MicroDetailHeight(512.25, -248.75, 180.0, 8.5, S4_CLIPMAP_BASE_TEXEL_M);
+  const dB = evalS4MicroDetailHeight(512.25, -248.75, 180.0, 8.5, S4_CLIPMAP_BASE_TEXEL_M);
+  assert.equal(Object.is(dA, dB), true);
+  assert.equal(evalS4MicroDetailHeight(512.25, -248.75, 180.0, 8.5, 40.0), 0);
+
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const c5Sampler = createS4ClipmapHeightSampler(grid, 33, b5);
+  const out = { y: 0, nx: 0, ny: 0, nz: 0 };
+  const res = c5Sampler.evalHeightAndNormal(800, -400, S4_CLIPMAP_BASE_TEXEL_M, out);
+  assert.equal(res, out);
+  const nLen = Math.hypot(out.nx, out.ny, out.nz);
+  assert.ok(Math.abs(nLen - 1) < 1e-4, `unit normal expected, got ${nLen}`);
+  assert.ok(out.ny > 0);
+  const s = c5Sampler.sampleHeight(800, -400);
+  assert.ok(s !== null && Object.is(s.y, out.y) && Object.is(s.ny, out.ny));
+
+  // Disabled 1x clipmap allocates zero textures
+  const cm1 = createS4TerrainClipmap({ heightGrid: grid, gridSize: 33, bounds: DEFAULT_S4_TERRAIN_BOUNDS });
+  assert.equal(cm1.heightTex, null);
+  assert.equal(cm1.normalTex, null);
+  assert.equal(cm1.aoTex, null);
+  cm1.update(10, 20);
+  assert.equal(cm1.uniforms.uClipEnabled.value, 0);
+  cm1.dispose();
+});
+
+test('createS4TerrainClipmap toroidal L-strips match fresh refill bit-for-bit and respect upload budgets', () => {
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const { grid, size } = makeSyntheticGrid(33);
+  const maskSize = 32;
+  const mask = new Uint8Array(maskSize * maskSize * 4);
+  for (let i = 0; i < maskSize * maskSize; i++) mask[i * 4 + 3] = 220;
+  const aoEntries = [
+    { x: 0, z: 0, r: 18 },
+    { x: 64, z: -48, r: 24 },
+  ];
+
+  // Mobile 512 keeps Node parity test fast while validating real production ring sizes & AO
+  const cm = createS4TerrainClipmap({
+    heightGrid: grid,
+    gridSize: size,
+    maskData: mask,
+    maskWidth: maskSize,
+    maskHeight: maskSize,
+    aoEntries,
+    bounds: b5,
+    preset: 'MOBILE',
+  });
+  const step = cm.spec.l0TexelM;
+  const N = cm.spec.ringSize;
+  const mock = createMockWebGl2Renderer(cm);
+
+  // Initial fill at (0, 0)
+  cm.update(0, 0, mock.renderer);
+  assert.equal(cm.getStats().fullRefills, 2);
+  assert.equal(mock.getAlign(), 4, 'UNPACK_ALIGNMENT must be restored');
+
+  // Verify Contact AO stamped darker bytes near (0, 0) in Ring 0
+  const aoBuf = cm._debugCpuBuffers.aoData;
+  assert.ok(aoBuf[0] < 220, `expected Contact AO darkening at (0,0), got ${aoBuf[0]}`);
+
+  // 1-texel diagonal shift (-1,-1): Ring 0 shifts (-1,-1), Ring 1 stays snapped at (0,0) (Math.round(-0.5) === 0)
+  mock.calls.length = 0;
+  cm.update(-step, -step, mock.renderer);
+  const dStats = cm.getStats();
+  assert.equal(dStats.partialUpdates, 1);
+  assert.ok(
+    dStats.lastUploadBytes > 0 && dStats.lastUploadBytes <= 16384,
+    `lastUploadBytes=${dStats.lastUploadBytes}`
+  );
+  assert.ok(mock.calls.length >= 4);
+  assert.deepEqual(mock.getState(), {
+    align: 4,
+    boundId: 'prev-bound-array',
+    flipY: true,
+    premult: true,
+    csConv: 0x9244,
+  });
+
+  // Small signed shift (+3, -2)
+  cm.update(3 * step, -2 * step, mock.renderer);
+  // Wrap cleanly past +N+7 using incremental steps (< stripCap = 64)
+  for (let tx = 60; tx <= N + 7; tx += 60) {
+    cm.update(tx * step, -2 * step, mock.renderer);
+  }
+  const finalX = (N + 7) * step;
+  const finalZ = -2 * step;
+  cm.update(finalX, finalZ, mock.renderer);
+  assert.equal(cm.getStats().fullRefills, 2, 'wrap past +N+7 must stay incremental');
+
+  const refWrap = createS4TerrainClipmap({
+    heightGrid: grid,
+    gridSize: size,
+    maskData: mask,
+    maskWidth: maskSize,
+    maskHeight: maskSize,
+    aoEntries,
+    bounds: b5,
+    preset: 'MOBILE',
+  });
+  refWrap.update(finalX, finalZ);
+  assert.deepEqual(cm._debugCpuBuffers.heightData, refWrap._debugCpuBuffers.heightData);
+  assert.deepEqual(cm._debugCpuBuffers.normalData, refWrap._debugCpuBuffers.normalData);
+  assert.deepEqual(cm._debugCpuBuffers.aoData, refWrap._debugCpuBuffers.aoData);
+  refWrap.dispose();
+
+  // Teleport +5000 triggers full refill and matches fresh instance bit-for-bit
+  cm.update(finalX + 5000, finalZ, mock.renderer);
+  assert.ok(cm.getStats().fullRefills > 2, 'teleport +5000 must trigger full refill');
+  const refTp = createS4TerrainClipmap({
+    heightGrid: grid,
+    gridSize: size,
+    maskData: mask,
+    maskWidth: maskSize,
+    maskHeight: maskSize,
+    aoEntries,
+    bounds: b5,
+    preset: 'MOBILE',
+  });
+  refTp.update(finalX + 5000, finalZ);
+  assert.deepEqual(cm._debugCpuBuffers.heightData, refTp._debugCpuBuffers.heightData);
+  assert.deepEqual(cm._debugCpuBuffers.normalData, refTp._debugCpuBuffers.normalData);
+  assert.deepEqual(cm._debugCpuBuffers.aoData, refTp._debugCpuBuffers.aoData);
+  refTp.dispose();
+
+  // VRAM parity via estimateTextureBytes
+  const estBytes =
+    estimateTextureBytes(cm.heightTex) + estimateTextureBytes(cm.normalTex) + estimateTextureBytes(cm.aoTex);
+  assert.equal(estBytes, cm.spec.estimatedVramBytes);
+  assert.equal(estBytes, 3.25 * 1024 * 1024);
+
+  // Desktop 1024x1024 spec & VRAM parity check without slow full wrap loop
+  const cmD = createS4TerrainClipmap({ heightGrid: grid, gridSize: size, bounds: b5, preset: 'HIGH' });
+  const estDesktop =
+    estimateTextureBytes(cmD.heightTex) + estimateTextureBytes(cmD.normalTex) + estimateTextureBytes(cmD.aoTex);
+  assert.equal(estDesktop, 13 * 1024 * 1024);
+  assert.equal(estDesktop, cmD.spec.estimatedVramBytes);
+  cmD.dispose();
+
+  cm.dispose();
+});
+
+test('resolveS4IslandScale, buildS4IslandMeta, and buildS4IslandDemoLevel handle 1x and 5x validly', () => {
+  assert.equal(resolveS4IslandScale(undefined), 1);
+  assert.equal(resolveS4IslandScale('bad'), 1);
+  assert.equal(resolveS4IslandScale('0.2'), 1);
+  assert.equal(resolveS4IslandScale('3.5'), 3.5);
+  assert.equal(resolveS4IslandScale('99'), 5);
+
+  assert.equal(buildS4IslandMeta(1), S4_ISLAND_META);
+  const m5 = buildS4IslandMeta(5);
+  assert.equal(m5.scale, 5);
+  assert.equal(m5.shorelineLocalZ, Math.round(698 * 5));
+  assert.equal(m5.beachBackLocalZ, Math.round(525 * 5));
+  assert.deepEqual(m5.anchorWorld, [0, 0, -(1900 + m5.shorelineLocalZ)]);
+  assert.deepEqual(m5.uvBounds, { minX: -7000, maxX: 7000, minZ: -6000, maxZ: 6000 });
+
+  const lvl1 = buildS4IslandDemoLevel(1);
+  assert.equal(lvl1.s4IslandMeta, S4_ISLAND_META);
+  assert.equal(validateLevelDefinition(lvl1).ok, true);
+
+  const lvl5 = buildS4IslandDemoLevel(5);
+  assert.equal(validateLevelDefinition(lvl5).ok, true);
+  assert.deepEqual(lvl5.s4IslandMeta, m5);
+  assert.equal(lvl5.corridorSpline.points.length, 7);
+  assert.deepEqual(
+    lvl5.corridorSpline.points.map((p) => p.co[1]),
+    [0, 0, 0, 6, 36, 158, 238]
+  );
+  assert.ok(lvl5.bossArena.anchorS > lvl1.bossArena.anchorS);
+});
+
+test('compactLayerToInstancedMesh stops cleanly at InstancedMesh capacity', () => {
+  const items = [];
+  for (let i = 0; i < 40; i++) {
+    items.push({ x: i * 10 - 200, y: 2, z: 0, sx: 1, sy: 1, sz: 1, ry: 0, col: [1, 1, 1] });
+  }
+  const writer = (it, matDst, mOff, colDst, cOff) => {
+    matDst[mOff] = 1;
+    matDst[mOff + 5] = 1;
+    matDst[mOff + 10] = 1;
+    matDst[mOff + 12] = it.x;
+    matDst[mOff + 13] = it.y;
+    matDst[mOff + 14] = it.z;
+    matDst[mOff + 15] = 1;
+    colDst[cOff] = 1;
+    colDst[cOff + 1] = 1;
+    colDst[cOff + 2] = 1;
+  };
+  const layer = buildFoliageSpatialLayer(items, writer, 4, 2, false, DEFAULT_S4_TERRAIN_BOUNDS);
+  const visIdx = new Int32Array(layer.cellTotal);
+  const visDMin = new Float32Array(layer.cellTotal);
+  const visDMax = new Float32Array(layer.cellTotal);
+  const allVisible = { intersectsBox: () => true };
+  const sel = selectFoliageCells(layer, 0, 2, 0, allVisible, visIdx, visDMin, visDMax);
+  const smallGeo = new THREE.BoxGeometry(1, 1, 1);
+  const smallMat = new THREE.MeshBasicMaterial();
+  const smallInst = new THREE.InstancedMesh(smallGeo, smallMat, 7);
+  const state = createLayerBitmask(layer.maskWords);
+  const res = compactLayerToInstancedMesh(
+    layer,
+    visIdx,
+    visDMin,
+    visDMax,
+    sel.visibleCells,
+    0,
+    10000,
+    [smallInst],
+    state
+  );
+  assert.equal(res.activeCount, 7);
+  assert.equal(smallInst.count, 7);
+  assert.equal(res.uploaded, true);
+  smallGeo.dispose();
+  smallMat.dispose();
+});
+
+test('s4IslandStage GLSL enforces GLSL 300 es clipmap safety and preserves 1x v12 program key', () => {
+  const src = fs.readFileSync(new URL('../src/graphics/s4IslandStage.js', import.meta.url), 'utf8');
+  assert.match(src, /uniform highp sampler2DArray uClipHeight;/);
+  assert.match(src, /uniform highp sampler2DArray uClipNormal;/);
+  assert.match(src, /uniform highp sampler2DArray uClipAo;/);
+  assert.match(src, /smoothstep\(0\.85, 0\.98, d0\)/);
+  assert.match(src, /smoothstep\(0\.85, 0\.98, d1\)/);
+  assert.match(src, /'s4-reunion-island-v12-lambert'/);
+  assert.match(src, /'s4-reunion-island-v13-clipmap'/);
+  assert.match(src, /#define S4_USE_CLIPMAP 1\\n/);
+  assert.doesNotMatch(src, /texture2D\(\s*uClip/);
+  assert.doesNotMatch(src, /uniform float uClipEnabled;/);
+});
+
+function sampleClipmapGlslBilinear(heightData, N, invSpan, wx, wz) {
+  const halfToFloat = THREE.DataUtils.fromHalfFloat;
+  const u = wx * invSpan + 0.5 / N;
+  const v = wz * invSpan + 0.5 / N;
+  const fu = (u - Math.floor(u)) * N - 0.5;
+  const fv = (v - Math.floor(v)) * N - 0.5;
+  const i0 = ((Math.floor(fu) % N) + N) % N;
+  const j0 = ((Math.floor(fv) % N) + N) % N;
+  const i1 = (i0 + 1) % N;
+  const j1 = (j0 + 1) % N;
+  const tx = fu - Math.floor(fu);
+  const tz = fv - Math.floor(fv);
+  const h00 = halfToFloat(heightData[j0 * N + i0]);
+  const h10 = halfToFloat(heightData[j0 * N + i1]);
+  const h01 = halfToFloat(heightData[j1 * N + i0]);
+  const h11 = halfToFloat(heightData[j1 * N + i1]);
+  return (h00 * (1 - tx) + h10 * tx) * (1 - tz) + (h01 * (1 - tx) + h11 * tx) * tz;
+}
+
+function measureToroidalErrorsAtCamera(cm, cx, cz) {
+  cm.update(cx, cz);
+  const N = cm.spec.ringSize;
+  const invSpan = 1 / cm.spec.l0SpanM;
+  const texel = cm.spec.l0TexelM;
+  const h = cm._debugCpuBuffers.heightData;
+  const r0 = cm.uniforms.uClipRing0.value;
+  const half = r0.z * 0.5;
+  const midX = r0.x + half;
+  const midZ = r0.y + half;
+  const scratch = { y: 0, nx: 0, ny: 1, nz: 0 };
+  let maxQuantCenterErr = 0;
+  let maxRawCenterErr = 0;
+  let maxSubTexelErr = 0;
+  for (let kz = -6; kz <= 6; kz++) {
+    for (let kx = -6; kx <= 6; kx++) {
+      const wx = midX + (kx / 6) * half * 0.94;
+      const wz = midZ + (kz / 6) * half * 0.94;
+      cm.sampler.evalHeightAndNormal(wx, wz, texel, scratch);
+      const err = Math.abs(sampleClipmapGlslBilinear(h, N, invSpan, wx, wz) - scratch.y);
+      maxSubTexelErr = Math.max(maxSubTexelErr, err);
+      const snapX = Math.round(wx / texel) * texel;
+      const snapZ = Math.round(wz / texel) * texel;
+      cm.sampler.evalHeightAndNormal(snapX, snapZ, texel, scratch);
+      const gpuCenter = sampleClipmapGlslBilinear(h, N, invSpan, snapX, snapZ);
+      const quantY = THREE.DataUtils.fromHalfFloat(THREE.DataUtils.toHalfFloat(scratch.y));
+      maxQuantCenterErr = Math.max(maxQuantCenterErr, Math.abs(gpuCenter - quantY));
+      maxRawCenterErr = Math.max(maxRawCenterErr, Math.abs(gpuCenter - scratch.y));
+    }
+  }
+  return { maxQuantCenterErr, maxRawCenterErr, maxSubTexelErr };
+}
+
+test('toroidal Convention (A) CPU placement matches GLSL bilinear half-texel lookup & flags silent fallback', () => {
+  // M3: Safety bound BLEND_END < 1 - 2/N for both Mobile (512) and Desktop (1024)
+  for (const ringSize of [512, 1024]) {
+    assert.ok(S4_CLIPMAP_BLEND_END < 1 - 2 / ringSize, `BLEND_END unsafe for ringSize=${ringSize}`);
+  }
+  const b5 = { halfX: 7000, halfZ: 6000, sizeX: 14000, sizeZ: 12000 };
+  const size = 64;
+  const grid = new Float32Array(size * size);
+  for (let iz = 0; iz < size; iz++) {
+    for (let ix = 0; ix < size; ix++) {
+      const fx = (ix / (size - 1)) * 2 - 1;
+      const fz = (iz / (size - 1)) * 2 - 1;
+      grid[iz * size + ix] = Math.max(-10, 140 * Math.exp(-(fx * fx + fz * fz) * 2.5));
+    }
+  }
+  const cm = createS4TerrainClipmap({ heightGrid: grid, gridSize: size, bounds: b5, preset: 'MOBILE' });
+  let maxQuantCenterErr = 0;
+  let maxRawCenterErr = 0;
+  let maxSubTexelErr = 0;
+  for (const [cx, cz] of [
+    [0, 0],
+    [1340, -890],
+    [-2120, 1750],
+  ]) {
+    const res = measureToroidalErrorsAtCamera(cm, cx, cz);
+    maxQuantCenterErr = Math.max(maxQuantCenterErr, res.maxQuantCenterErr);
+    maxRawCenterErr = Math.max(maxRawCenterErr, res.maxRawCenterErr);
+    maxSubTexelErr = Math.max(maxSubTexelErr, res.maxSubTexelErr);
+  }
+  assert.ok(
+    maxQuantCenterErr < 1e-4,
+    `Toroidal Convention (A) quantized texel-center maxErr=${maxQuantCenterErr.toFixed(6)}m exceeded 1e-4`
+  );
+  assert.ok(
+    maxRawCenterErr <= 0.125,
+    `Toroidal R16F truncation texel-center maxErr=${maxRawCenterErr.toFixed(4)}m exceeded 1 ULP (0.125m)`
+  );
+  assert.ok(maxSubTexelErr < 0.75, `Toroidal sub-texel ridge maxErr=${maxSubTexelErr.toFixed(4)}m exceeded 0.75m`);
+
+  // M2: Verify eager initTexture runs once on first update with renderer, and silent fallback counter increments
+  // when renderer lacks __webglTexture on incremental updates.
+  const initTextures = [];
+  const brokenRenderer = {
+    initTexture: (tex) => initTextures.push(tex),
+    getContext: () => ({}),
+    properties: { get: () => ({}) },
+  };
+  const origWarn = console.warn;
+  let warnCount = 0;
+  console.warn = () => {
+    warnCount++;
+  };
+  try {
+    cm.update(-2120 + cm.spec.l0TexelM * 2, 1750, brokenRenderer);
+    cm.update(-2120 + cm.spec.l0TexelM * 4, 1750, brokenRenderer);
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(initTextures.length, 3, 'must eagerly initTexture all 3 DataArrayTextures once');
+  assert.ok(cm.getStats().needsUpdateFullUploads >= 2, 'must count fallback full uploads');
+  assert.equal(warnCount, 1, 'must warn once on texSubImage3D handle fallback');
+  cm.dispose();
 });

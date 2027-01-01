@@ -83,6 +83,10 @@ task perf:warmup:adb -- --e2e-demo
 
 # Inventaire SSOT disque/VRAM uniquement (sans navigateur)
 task perf:warmup -- --inventory-only --out-dir /tmp/iron-bastion-warmup-inv
+
+# Sector 04 (1× ou 5× Clipmap GPU ADR-0027) avec découpe gpu.scene par sous-étage
+task perf:s4:walkthrough -- --no-vsync --lock-res --quadtree 0 --s4-scale 5 --substage-gpu
+task perf:s4:walkthrough:adb -- --quadtree 0 --s4-scale 5 --preset HIGH
 ```
 
 ## 3. Replays 100 % humains, validation mobile & capture vidéo

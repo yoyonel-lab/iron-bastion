@@ -63,7 +63,7 @@ flowchart TB
 | `task play:static`            | Phare        | Lancer le serveur HTTP statique léger sans Docker (sans API PHP/SQLite)                                                       |
 | `task play:debug`             | Phare        | Ouvrir une vue debug unifiée (`MODE=ao\|aa\|shadows\|water-reflections\|ship-reflections\|clouds\|gi\|reveal\|v2`, `VAL=...`) |
 | `task play:v2`                | Phare        | Piloter le secteur vitrine `schemaVersion: 2` (`?demo=v2-rail3d`, Rail 3D Bishop & fourche)                                   |
-| `task play:s4`                | Phare        | Lancer le démonstrateur Sector 04 Réunion (`?demo=s4-island`, terrain CDLOD, HLOD flore, `F8`/`F9`)                           |
+| `task play:s4`                | Phare        | Lancer le démonstrateur Sector 04 Réunion (`?demo=s4-island`, échelle `1×` ou `&s4Scale=5` clipmap GPU `2.93 m/texel`, CDLOD, HLOD flore, `F8`/`F9`) |
 | `task qr`                     | Avancée / CI | Afficher les QR-Codes ASCII des endpoints LAN (`QR_ARGS="--ascii\|--invert\|--only touch\|--host <ip>"`)                      |
 | `task qr:prod`                | Avancée / CI | Afficher les QR-Codes ASCII des endpoints HTTPS de production (`O2SWITCH_URL`)                                                |
 | `task play:ao`                | Avancée / CI | Vue debug Ambient Occlusion en niveaux de gris (`?aoDebug=1`)                                                                 |
