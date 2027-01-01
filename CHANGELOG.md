@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.59.0] - 2027-01-01
+
+### Features
+
+- **s4**: Sector 04 Réunion Island & scale-invariant HLOD impostor/cluster vegetation (#338) (#339) (`74e49ba`)
+
+### Performance
+
+- **postfx,s4**: specialize grade shader variants, FXAA 3.11 Console, single resize & Plage coastal gating (#340) (#343) (`f31e05a`)
 ## [0.58.2] - 2026-12-31
 
 ### Performance
