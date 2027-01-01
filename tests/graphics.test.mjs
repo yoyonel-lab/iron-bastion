@@ -425,11 +425,13 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   const alloc = postfx.getAllocatedSize();
   const sizeAfterCeil = sizeCalls.length;
   postfx.setDynamicScale(75);
-  assert.equal(sizeCalls.length, sizeAfterCeil);
   assert.equal(postfx.getHdrRenderTarget(), rtBefore);
   assert.equal(rtBefore.scissorTest, false);
   const drsSize = postfx.getInternalSize();
   assert.ok(drsSize.width < alloc.width);
+  // A3: DRS scales the WebGL output canvas drawing buffer for grade/postfx while keeping HDR RT zero-realloc
+  assert.equal(sizeCalls.length, sizeAfterCeil + 1);
+  assert.deepEqual(sizeCalls[sizeCalls.length - 1], { w: drsSize.width, h: drsSize.height, updateStyle: false });
   assert.ok(postfx.getCinematicPass().uniforms.uViewportUvScale.value.x < 1.0);
   assert.ok(postfx.getBloomPass().materialHighPassFilter.uniforms.uViewportUvScale.value.x < 1.0);
 
@@ -542,11 +544,13 @@ test('createPostFX timeGpuPass records offscreen pass, skips when profiler close
   assert.equal(deletedQ, 1);
 
   // GPU_DISJOINT_EXT === true must discard query result without overwriting offscreen
+  assert.equal(postfx.getGpuDisjointCount(), 0);
   const prevGetParam = gl.getParameter;
   gl.getParameter = (p) => (p === timerExt.GPU_DISJOINT_EXT ? true : prevGetParam(p));
   postfx.timeGpuPass('offscreen', () => null);
   postfx.pollGpuQueries();
   assert.equal(postfx.gpuTimesMs.offscreen, 1.75);
+  assert.equal(postfx.getGpuDisjointCount(), 1);
   gl.getParameter = prevGetParam;
   const createdBeforeThrow = createdQ;
   const deletedBeforeThrow = deletedQ;

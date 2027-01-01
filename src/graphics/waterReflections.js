@@ -80,6 +80,8 @@ export {
  *   compileTargets: THREE.Object3D[],
  *   setDebug: (en: boolean) => void,
  *   setDeferredRender: (f?: number) => void,
+ *   setSuspended: (next: boolean) => void,
+ *   isSuspended: () => boolean,
  *   dispose: () => void,
  *   getInterval: () => number,
  *   getStats: () => Record<string, any>,
@@ -121,7 +123,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   let [arwingMesh, arwingTris, pendingArwing, activeLevelAttached] = [null, 0, null, 0];
   let activeSpec = resolveWaterReflectionSpec(settings, gpuProfile);
   let [renderTarget, blurMidRT, blurFarTmpRT, blurFarRT] = [null, null, null, null];
-  let [framesSinceRender, needsInitialRender, deferredRenderFrames] = [0, true, 0];
+  let [framesSinceRender, needsInitialRender, deferredRenderFrames, suspended] = [0, true, 0, false];
   let [lastWaterY, lastSyncedSimTime, lastSyncedLevel, lastSyncedWaterY] = [0, -1, 0, -999];
   let [lastSyncedSecCounts, lastSyncedDynCounts] = [
     { drawCalls: 0, triangles: 0 },
@@ -326,6 +328,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   }
 
   function update(args) {
+    if (suspended) return clearPlanarInactive();
     const { camera, state, altitudeFrame = null, forceRender = false } = args;
     const frame = resolveAltitudeFrame(altitudeFrame || state);
     const { planeY: waterY, fadeWeight } = computePlanarReflectionTransition(frame, _reflTransition);
@@ -423,6 +426,12 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     setDeferredRender: (f = 0) => {
       deferredRenderFrames = Math.max(0, Number.parseInt(/** @type {any} */ (f), 10) || 0);
     },
+    setSuspended: (next) => {
+      suspended = Boolean(next);
+      if (suspended) clearPlanarInactive();
+      else needsInitialRender = true;
+    },
+    isSuspended: () => suspended,
     dispose: () => {
       disposeRenderTargets();
       bindRTUniforms();

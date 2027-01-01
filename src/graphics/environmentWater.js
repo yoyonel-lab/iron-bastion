@@ -93,6 +93,7 @@ export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
  */
 export function syncOceanMeshDetail(oceanMesh, preset = 'HIGH', gpuProfile = null) {
   if (!oceanMesh?.geometry) return false;
+  if (oceanMesh.geometry.userData?.lockedByStage) return false;
   if (oceanMesh.geometry.userData?.swellTier === resolveOceanGridTier(preset, gpuProfile).key) return false;
   const prevGeo = oceanMesh.geometry;
   oceanMesh.geometry = buildOceanSurfaceGeometry(preset, gpuProfile);

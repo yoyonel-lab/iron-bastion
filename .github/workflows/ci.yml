@@ -95,6 +95,12 @@ jobs:
           gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
 
+      - name: Ensure WebP CLI decoder (dwebp) for asset pixel-clipping tests
+        run: |
+          if ! command -v dwebp >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends webp
+          fi
+
       - name: Run unit tests & enforce >= 80% per-file coverage
         run: task test:unit
 
@@ -262,6 +268,30 @@ jobs:
           name: e2e-controls-screenshots
           path: /tmp/iron-bastion-e2e
           if-no-files-found: ignore
+
+  e2e-s4-glsl:
+    name: E2E WebGL2 S4 GLSL Compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup cached toolchain (runtime only, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run WebGL2 S4 GLSL compile & link check
+        run: task test:e2e:s4-glsl
 
   e2e-ui:
     name: E2E UI/UX & Modals (Settings / Showcase / Replays / Pause)

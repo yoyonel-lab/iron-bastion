@@ -463,6 +463,20 @@ test('waterReflections.update returns boolean reflecting actual planar pass exec
   assert.equal(sys.update({ camera: cam, state, forceRender: true }), true);
   assert.equal(sys.update({ camera: null, state }), false);
 
+  assert.equal(sys.isSuspended(), false);
+  const rendersBeforeSuspend = renderer.getRenderCount();
+  sys.setSuspended(true);
+  assert.equal(sys.isSuspended(), true);
+  assert.equal(sys.getStats().planarActive, false);
+  assert.equal(sys.getStats().lastDrawCalls, 0);
+  assert.equal(sys.update({ camera: cam, state, forceRender: true }), false);
+  assert.equal(renderer.getRenderCount(), rendersBeforeSuspend);
+  assert.equal(sys.getStats().planarActive, false);
+  assert.equal(sys.getStats().lastDrawCalls, 0);
+  sys.setSuspended(false);
+  assert.equal(sys.isSuspended(), false);
+  assert.equal(sys.update({ camera: cam, state }), true);
+
   sys.syncSettings({ waterReflectionMode: 0 });
   assert.equal(sys.update({ camera: cam, state }), false);
   sys.dispose();

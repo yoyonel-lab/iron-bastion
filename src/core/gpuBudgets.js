@@ -227,3 +227,43 @@ export function resolveShipReflectionBudget(s) {
     GPU_SHIP_REFL_BUDGETS[Number.isFinite(raw) ? Math.max(0, Math.min(4, raw)) : 3] || GPU_SHIP_REFL_BUDGETS[3]
   );
 }
+
+const IGPU_MAX_PIXELS = 1920 * 1080;
+
+/**
+ * Resolves effective film grain & chromatic aberration intensities.
+ * Zeroes both on low-bandwidth `IGPU_DESKTOP` / `TBDR_MOBILE` profiles outside `ULTRA`.
+ * @param {{ preset?: string, grain?: number, ca?: number } | null | undefined} cfg
+ * @param {{ id?: string } | null} [gpuProfile=null]
+ * @returns {{ grain: number, ca: number }}
+ */
+export function resolveEffectivePostFxCosts(cfg, gpuProfile = null) {
+  const isLowBw = gpuProfile?.id === 'IGPU_DESKTOP' || gpuProfile?.id === 'TBDR_MOBILE';
+  const isUltra = String(cfg?.preset || '').toUpperCase() === 'ULTRA';
+  if (isLowBw && !isUltra) return { grain: 0, ca: 0 };
+  return { grain: Number(cfg?.grain) || 0, ca: Number(cfg?.ca) || 0 };
+}
+
+/**
+ * Caps maximum render dimensions on `IGPU_DESKTOP` non-`ULTRA` to `<= 2,073,600` pixels (1080p ceiling).
+ * @param {number} rawW
+ * @param {number} rawH
+ * @param {{ preset?: string } | null | undefined} cfg
+ * @param {{ id?: string } | null} [gpuProfile=null]
+ * @param {number} [minW=320]
+ * @param {number} [minH=180]
+ * @returns {{ width: number, height: number }}
+ */
+export function resolveCappedMaxDims(rawW, rawH, cfg, gpuProfile = null, minW = 320, minH = 180) {
+  const isIgpu = gpuProfile?.id === 'IGPU_DESKTOP';
+  const isUltra = String(cfg?.preset || '').toUpperCase() === 'ULTRA';
+  const pixels = rawW * rawH;
+  if (isIgpu && !isUltra && pixels > IGPU_MAX_PIXELS) {
+    const s = Math.sqrt(IGPU_MAX_PIXELS / pixels);
+    return {
+      width: Math.max(minW, Math.round(rawW * s)),
+      height: Math.max(minH, Math.round(rawH * s)),
+    };
+  }
+  return { width: rawW, height: rawH };
+}

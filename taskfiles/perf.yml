@@ -163,6 +163,18 @@ tasks:
     cmds:
       - ./scripts/perf_run_matrix.sh desktop {{.CLI_ARGS}}
 
+  perf:s4:walkthrough:
+    desc: Profiler le vol complet Sector 04 (1920x1080 Vulkan, F2+F8, courbes SVG/PNG)
+    summary: Profiler la traversée continue S4 (s=0..3579m), échantillonner GPU/CPU/CDLOD/flore toutes les ~250ms, générer les 4 keyframes + planche contact + courbes SVG/PNG.
+    cmds:
+      - node ./scripts/perf_s4_walkthrough.mjs {{.CLI_ARGS}}
+
+  perf:s4:walkthrough:adb:
+    desc: Profiler le vol complet Sector 04 sur Android ADB (Brave 120 Hz, Mali-G610)
+    summary: Profiler S4 sur smartphone Android ADB (Brave 120 Hz, haptique off, idempotence exacte), avec burst GPU VSync-free gl.finish() (flore isolée), keyframes, courbes et screenrecord MP4 optionnel.
+    cmds:
+      - node ./scripts/perf_s4_walkthrough.mjs --adb {{.CLI_ARGS}}
+
   perf:archive:
     summary: Archiver un dossier de run existant (RUN_DIR=...) dans benchmarks/ (SQLite + traces .gz + sync VitePress)
     vars:

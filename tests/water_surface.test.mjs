@@ -1052,7 +1052,7 @@ test('buildOceanSurfaceGeometry creates corridor-dense graded grids across prese
   assert.ok(centerStepX < 2.2, `Expected dense corridor cell < 2.2m, got ${centerStepX}`);
   assert.ok(outerStepX > 15, `Expected stretched horizon cell > 15m, got ${outerStepX}`);
 
-  // syncOceanMeshDetail no-ops on same tier, swaps & disposes on tier change, and guards null
+  // syncOceanMeshDetail no-ops on same tier, swaps & disposes on tier change, respects lockedByStage, and guards null
   assert.equal(syncOceanMeshDetail(null, 'MOBILE'), false);
   const mesh = new THREE.Mesh(geoHigh, new THREE.MeshBasicMaterial());
   let disposed = false;
@@ -1061,6 +1061,11 @@ test('buildOceanSurfaceGeometry creates corridor-dense graded grids across prese
   };
   assert.equal(syncOceanMeshDetail(mesh, 'ULTRA'), false);
   assert.equal(disposed, false);
+  geoHigh.userData.lockedByStage = 's4-island';
+  assert.equal(syncOceanMeshDetail(mesh, 'MOBILE'), false);
+  assert.equal(disposed, false);
+  assert.equal(mesh.geometry, geoHigh);
+  delete geoHigh.userData.lockedByStage;
   assert.equal(syncOceanMeshDetail(mesh, 'MOBILE'), true);
   assert.equal(disposed, true);
   assert.equal(mesh.geometry.userData.swellTier, 'MOBILE');

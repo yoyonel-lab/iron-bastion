@@ -388,14 +388,27 @@ export function createHudController({
 
   function updateBossHud(clockStr, shieldPulsing, isCritical) {
     const fallbackIdx = boaBoss?.root?.visible ? 3 : canyonBoss?.root?.visible ? 2 : 1;
+    const isS4Reunion = state.v2Rail?.levelKey === 's4_reunion_island';
     const meta =
       LEVEL_HUD_META[state.level] ||
-      Object.assign({}, LEVEL_HUD_META[fallbackIdx], {
-        sectorCode: `SECTOR ${String(state.level).padStart(2, '0')}`,
-        sectorName: 'CUSTOM SECTOR',
-        p1Tag: `S${state.level} // CORRIDOR`,
-        p2Tag: `S${state.level} // BOSS`,
-      });
+      Object.assign(
+        {},
+        LEVEL_HUD_META[fallbackIdx],
+        isS4Reunion
+          ? {
+              sectorCode: 'SECTOR 04',
+              sectorName: 'REUNION APPROACH',
+              p1Tag: 'S4 // REUNION APPROACH',
+              p2Tag: 'S4 // CIRQUE',
+              objectiveP1: 'APPROACH THE VOLCANIC BAY & CIRQUE',
+            }
+          : {
+              sectorCode: `SECTOR ${String(state.level).padStart(2, '0')}`,
+              sectorName: 'CUSTOM SECTOR',
+              p1Tag: `S${state.level} // CORRIDOR`,
+              p2Tag: `S${state.level} // BOSS`,
+            }
+      );
     if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical, clockStr);
     setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
     setText(elBossClock, 'bossClk', clockStr);
