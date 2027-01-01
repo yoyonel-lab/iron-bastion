@@ -1,31 +1,32 @@
 // @ts-check
 /**
- * Vertex-shader deterministic per-instance hash in `[0, 1)` from quantized XZ coordinates.
- * Ensures paired LOD0/LOD1/impostor meshes for the exact same instance compute the identical swap threshold.
+ * Shared screen-space Interleaved Gradient Noise (IGN) hash in `[0, 1)`.
+ * Eliminates blocky UV/world-space stippling and binary vertex popping during LOD crossfades.
  */
-export const S4_INST_HASH_GLSL = `float s4InstHash(vec2 xz) {
-  vec2 q = floor(xz * 2.0 + 0.5);
-  return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453123);
+export const S4_SCREEN_IGN_GLSL = `float s4ScreenIgn(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }`;
 
 /**
- * Shared vertex-shader per-instance LOD fade/cull snippet replacing fragment screen-space dither discards.
- * @param {string} posExpr GLSL expression for instance position.
- * @param {string} distExpr GLSL expression for distance to camera.
+ * Shared fragment-shader screen-space IGN fade-in / fade-out snippet.
+ * @param {string} distVar GLSL varying holding distance to camera.
  */
-export function buildS4InstCullGlsl(posExpr, distExpr) {
-  return `float _instRnd = s4InstHash((${posExpr}).xz);
-        float _fadeInThr = mix(uFadeInRange.x, uFadeInRange.y, _instRnd);
-        float _fadeOutThr = mix(uFadeOutRange.x, uFadeOutRange.y, _instRnd);
-        bool _instCulled =
-          (uFadeOutRange.y > uFadeOutRange.x && (${distExpr}) >= _fadeOutThr) ||
-          (uFadeInRange.y > uFadeInRange.x && (${distExpr}) < _fadeInThr);`;
+export function buildS4FadeFragmentGlsl(distVar) {
+  return `#include <clipping_planes_fragment>
+        if (uFadeInRange.y > uFadeInRange.x) {
+          float _fi = smoothstep(uFadeInRange.x, uFadeInRange.y, ${distVar});
+          if (_fi <= 0.001 || (_fi < 0.999 && s4ScreenIgn(gl_FragCoord.xy) > _fi)) discard;
+        }
+        if (uFadeOutRange.y > uFadeOutRange.x) {
+          float _fo = smoothstep(uFadeOutRange.x, uFadeOutRange.y, ${distVar});
+          if (_fo >= 0.999 || (_fo > 0.001 && s4ScreenIgn(gl_FragCoord.xy) <= _fo)) discard;
+        }`;
 }
 
 /**
  * Scale-invariant multi-angle foliage impostor builder for Sector 04 (`8` azimuths × `2` elevations).
  * Renders camera-facing, world-upright billboards with exact billboard-space normal rotation,
- * dual-elevation blending, backlit SSS, S4 aerial haze, and deterministic per-instance vertex LOD transitions.
+ * dual-elevation blending, backlit SSS, S4 aerial haze, and smooth screen-space IGN LOD crossfades.
  * @module graphics/s4FoliageImpostor
  */
 import * as THREE from 'three';
@@ -82,8 +83,8 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   windAmp: 0.26,
   fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([460, 560])),
   lod0MaxStreamDist: 580,
-  lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
-  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([440, 1790])),
+  lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([2500, 2750])),
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([440, 2790])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
     Object.freeze([
       Object.freeze([
@@ -115,8 +116,8 @@ export const S4_CANOPY_CLUSTER_SPEC = Object.freeze({
   crownTintStart: 0.0,
   sssStrength: 0.08,
   windAmp: 0.22,
-  fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
-  streamRange: /** @type {readonly [number, number]} */ (Object.freeze([1490, 5600])),
+  fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([2500, 2750])),
+  streamRange: /** @type {readonly [number, number]} */ (Object.freeze([2460, 5600])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
     Object.freeze([
       Object.freeze([
@@ -383,8 +384,7 @@ export function buildFoliageImpostorMaterial(opts) {
         varying vec3 vBbFwdView;
         varying vec3 vImpViewPos;
         varying float vImpDist;
-        varying float vImpLocalY;
-        ${S4_INST_HASH_GLSL}`
+        varying float vImpLocalY;`
       )
       .replace(
         '#include <project_vertex>',
@@ -444,9 +444,11 @@ export function buildFoliageImpostorMaterial(opts) {
         vBbUpView = normalize(_mv3 * _up);
         vBbFwdView = normalize(_mv3 * _fwd);
         vec4 mvPosition = modelViewMatrix * vec4(_impLocalPos, 1.0);
-        float _instDist = length(cameraPosition - (modelMatrix * vec4(_tPos, 1.0)).xyz);
-        ${buildS4InstCullGlsl('_tPos', '_instDist')}
-        gl_Position = _instCulled ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);`
+        float _cullPad = 1.6 * uImpGeom.y * max(_sxz, _sy);
+        bool _outRange =
+          (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
+          (uFadeInRange.y > uFadeInRange.x && _dist < uFadeInRange.x - _cullPad);
+        gl_Position = _outRange ? vec4(2.0, 2.0, 2.0, 1.0) : (projectionMatrix * mvPosition);`
       )
       .replace(
         '#include <worldpos_vertex>',
@@ -467,6 +469,8 @@ export function buildFoliageImpostorMaterial(opts) {
         uniform vec3 uAlbedoTint;
         uniform float uCrownTintStart;
         uniform float uSssStrength;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
         uniform vec4 uImpGeom;
         varying vec2 vImpU01;
         varying vec2 vImpV01;
@@ -480,6 +484,7 @@ export function buildFoliageImpostorMaterial(opts) {
         varying float vImpDist;
         varying float vImpLocalY;
         float _s4SssMask;
+        ${S4_SCREEN_IGN_GLSL}
         vec4 sampleImpRow(sampler2D tex, float vCoord) {
           if (vImpAzBlend <= 0.02) return texture2D(tex, vec2(vImpU01.x, vCoord));
           if (vImpAzBlend >= 0.98) return texture2D(tex, vec2(vImpU01.y, vCoord));
@@ -491,6 +496,7 @@ export function buildFoliageImpostorMaterial(opts) {
           return mix(sampleImpRow(tex, vImpV01.x), sampleImpRow(tex, vImpV01.y), vImpElBlend);
         }`
       )
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vImpDist'))
       .replace(
         '#include <map_fragment>',
         `vec4 _imp = sampleImp2x2(map);
@@ -525,6 +531,6 @@ export function buildFoliageImpostorMaterial(opts) {
         buildS4FogFragmentGlsl('vImpDist', 'vImpLocalY', 'vImpViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => 's4-foliage-impostor-v4-instlod';
+  mat.customProgramCacheKey = () => 's4-foliage-impostor-v5-smooth';
   return mat;
 }

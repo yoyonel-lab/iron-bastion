@@ -2,26 +2,33 @@
 /**
  * Custom Lambert bark & alpha-cutout botanical foliage materials for Sector 04.
  * Supports tropical wind sway, world-tangent normal perturbation, backlit golden SSS,
- * scale-invariant aerial fog (`uS4FogFar`), and deterministic per-instance vertex LOD transitions.
+ * scale-invariant aerial fog (`uS4FogFar`), and smooth screen-space IGN LOD crossfades.
  * @module graphics/s4FoliageMaterials
  */
 import * as THREE from 'three';
 import {
   S4_FAST_IBL_FRAG_GLSL,
-  S4_INST_HASH_GLSL,
+  S4_SCREEN_IGN_GLSL,
+  buildS4FadeFragmentGlsl,
   buildS4FogFragmentGlsl,
-  buildS4InstCullGlsl,
 } from './s4FoliageImpostor.js';
 
 const INST_CULL_GLSL = `vec3 _instPos = vec3(0.0);
+        float _cullPad = 32.0;
         #ifdef USE_INSTANCING
           _instPos = instanceMatrix[3].xyz;
+          _cullPad = 1.6 * max(
+            length(instanceMatrix[0].xyz),
+            max(length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz))
+          );
         #endif
         float _dist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
-        ${buildS4InstCullGlsl('_instPos', '_dist')}`;
+        bool _instCulled =
+          (uFadeOutRange.y > uFadeOutRange.x && _dist > uFadeOutRange.y + _cullPad) ||
+          (uFadeInRange.y > uFadeInRange.x && _dist < uFadeInRange.x - _cullPad);`;
 
 /**
- * Creates a Far Cry 6 bark material for curved coconut palm trunks with deterministic vertex LOD swap (Early-Z safe).
+ * Creates a Far Cry 6 bark material for curved coconut palm trunks with smooth screen-space IGN fade.
  * @param {{ value: THREE.Color }} fogColorUniform
  * @param {{ value: number }} timeUniform
  * @param {THREE.DataTexture} barkMap
@@ -64,8 +71,7 @@ export function buildBarkMaterial(
         uniform vec2 uFadeInRange;
         uniform vec2 uFadeOutRange;
         varying float vFolDist;
-        varying float vFolLocalY;
-        ${S4_INST_HASH_GLSL}`
+        varying float vFolLocalY;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -97,9 +103,13 @@ export function buildBarkMaterial(
         `#include <common>
         uniform vec3 uS4FogColor;
         uniform float uS4FogFar;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
         varying float vFolDist;
-        varying float vFolLocalY;`
+        varying float vFolLocalY;
+        ${S4_SCREEN_IGN_GLSL}`
       )
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
       .replace('#include <envmap_fragment>', '')
       .replace(
@@ -110,7 +120,7 @@ export function buildBarkMaterial(
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uS4FogColor, clamp(_fhDist * (0.18 + 0.82 * _fhAlt), 0.0, 0.68));`
       );
   };
-  mat.customProgramCacheKey = () => 's4-bark-v6-instlod';
+  mat.customProgramCacheKey = () => 's4-bark-v7-smooth';
   return mat;
 }
 
@@ -120,7 +130,7 @@ export function buildBarkMaterial(
  * - World-space tropical breeze wind sway
  * - Spherical/hemispherical normal blending + world-tangent `normalTex.rg` perturbation
  * - Backlit golden-chartreuse SSS from `normalTex.b`
- * - Exact S4 height-stratified aerial haze + deterministic per-instance vertex LOD transitions
+ * - Exact S4 height-stratified aerial haze + smooth screen-space IGN LOD crossfades
  * @param {THREE.Texture} albedoTex
  * @param {THREE.Texture} normalTex
  * @param {{ value: THREE.Color }} fogColorUniform
@@ -190,8 +200,7 @@ export function buildFoliageMaterial(
         varying vec3 vFolViewPos;
         varying vec2 vFolUv;
         varying float vFolDist;
-        varying float vFolLocalY;
-        ${S4_INST_HASH_GLSL}`
+        varying float vFolLocalY;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -241,6 +250,8 @@ export function buildFoliageMaterial(
         uniform vec3 uSunDir;
         uniform float uSssStrength;
         uniform vec3 uAlbedoTint;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
         varying vec3 vSoftViewNormal;
         varying vec3 vFolTanView;
         varying vec3 vFolBitanView;
@@ -248,8 +259,10 @@ export function buildFoliageMaterial(
         varying vec2 vFolUv;
         varying float vFolDist;
         varying float vFolLocalY;
-        float _s4SssMask;`
+        float _s4SssMask;
+        ${S4_SCREEN_IGN_GLSL}`
       )
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -281,7 +294,7 @@ export function buildFoliageMaterial(
         buildS4FogFragmentGlsl('vFolDist', 'vFolLocalY', 'vFolViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => (side === THREE.FrontSide ? 's4-foliage-v6-front' : 's4-foliage-v6-double');
+  mat.customProgramCacheKey = () => (side === THREE.FrontSide ? 's4-foliage-v7-front' : 's4-foliage-v7-double');
   return mat;
 }
 
@@ -345,8 +358,7 @@ export function buildOpaqueFoliageMaterial(
         varying vec3 vSoftViewNormal;
         varying vec3 vFolViewPos;
         varying float vFolDist;
-        varying float vFolLocalY;
-        ${S4_INST_HASH_GLSL}`
+        varying float vFolLocalY;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -388,11 +400,15 @@ export function buildOpaqueFoliageMaterial(
         uniform vec3 uSunDir;
         uniform float uSssStrength;
         uniform vec3 uAlbedoTint;
+        uniform vec2 uFadeInRange;
+        uniform vec2 uFadeOutRange;
         varying vec3 vSoftViewNormal;
         varying vec3 vFolViewPos;
         varying float vFolDist;
-        varying float vFolLocalY;`
+        varying float vFolLocalY;
+        ${S4_SCREEN_IGN_GLSL}`
       )
+      .replace('#include <clipping_planes_fragment>', buildS4FadeFragmentGlsl('vFolDist'))
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -420,6 +436,6 @@ export function buildOpaqueFoliageMaterial(
         buildS4FogFragmentGlsl('vFolDist', 'vFolLocalY', 'vFolViewPos', 'uS4FogFar')
       );
   };
-  mat.customProgramCacheKey = () => 's4-foliage-opaque-v2-front';
+  mat.customProgramCacheKey = () => 's4-foliage-opaque-v3-front';
   return mat;
 }

@@ -23,15 +23,15 @@ import {
 } from '../src/graphics/s4FoliageCluster.js';
 import {
   S4_FAST_IBL_FRAG_GLSL,
-  S4_INST_HASH_GLSL,
+  S4_SCREEN_IGN_GLSL,
   S4_BUSH_IMPOSTOR_SPEC,
   S4_CANOPY_CLUSTER_SPEC,
   S4_CANOPY_IMPOSTOR_SPEC,
   S4_PALM_IMPOSTOR_SPEC,
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
+  buildS4FadeFragmentGlsl,
   buildS4FogFragmentGlsl,
-  buildS4InstCullGlsl,
 } from '../src/graphics/s4FoliageImpostor.js';
 import {
   buildInterleavedSchedule,
@@ -562,7 +562,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     cacheTag: 'bush-v1',
   });
   assert.equal(mat.type, 'MeshLambertMaterial');
-  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
+  assert.equal(mat.customProgramCacheKey(), 's4-foliage-impostor-v5-smooth');
   const canopyCut = buildFoliageImpostorGeo(S4_CANOPY_IMPOSTOR_SPEC.cutout);
   const palmCut = buildFoliageImpostorGeo(S4_PALM_IMPOSTOR_SPEC.cutout);
   const bushCut = buildFoliageImpostorGeo(S4_BUSH_IMPOSTOR_SPEC.cutout);
@@ -572,8 +572,8 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   canopyCut.dispose();
   palmCut.dispose();
   bushCut.dispose();
-  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
-  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
+  assert.equal(palmMat.customProgramCacheKey(), 's4-foliage-impostor-v5-smooth');
+  assert.equal(bushMat.customProgramCacheKey(), 's4-foliage-impostor-v5-smooth');
 
   const mockShader = {
     uniforms: {},
@@ -592,14 +592,18 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.ok(mockShader.vertexShader.includes('vImpAzBlend'));
   assert.ok(mockShader.vertexShader.includes('vImpLocalUvY'));
   assert.ok(!mockShader.vertexShader.includes('vImpFadeCoord'), 'no blocky UV/world fade varying');
-  assert.ok(mockShader.vertexShader.includes('s4InstHash'), 'vertex shader uses s4InstHash');
-  assert.ok(mockShader.vertexShader.includes('_instCulled'), 'vertex shader uses _instCulled');
-  assert.ok(S4_INST_HASH_GLSL.includes('float s4InstHash(vec2 xz)'));
-  assert.ok(buildS4InstCullGlsl('_tPos', '_instDist').includes('bool _instCulled'));
+  assert.ok(!mockShader.vertexShader.includes('_instHash'), 'no binary vertex _instHash popping');
+  assert.ok(!mockShader.vertexShader.includes('s4InstHash'), 'no binary vertex s4InstHash popping');
+  assert.ok(mockShader.vertexShader.includes('_outRange'), 'conservative vertex range cull kept');
+  assert.ok(mockShader.vertexShader.includes('_cullPad'), 'conservative vertex cull pad kept');
+  assert.ok(S4_SCREEN_IGN_GLSL.includes('float s4ScreenIgn(vec2 p)'));
+  assert.ok(buildS4FadeFragmentGlsl('vImpDist').includes('s4ScreenIgn(gl_FragCoord.xy)'));
   assert.ok(mockShader.vertexShader.includes('uWindAmp'));
   assert.ok(mockShader.vertexShader.includes('min(_dist * _dist * 2.2e-7, 14.0)'));
-  assert.ok(!mockShader.fragmentShader.includes('s4ScreenIgn'), 'no s4ScreenIgn in fragment shader');
-  assert.ok(!mockShader.fragmentShader.includes('gl_FragCoord'), 'no gl_FragCoord in fragment shader');
+  assert.ok(
+    mockShader.fragmentShader.includes('s4ScreenIgn(gl_FragCoord.xy)'),
+    'fragment shader uses smooth s4ScreenIgn(gl_FragCoord.xy)'
+  );
   assert.ok(mockShader.fragmentShader.includes('uCrownTintStart'));
   assert.ok(mockShader.fragmentShader.includes('vImpLocalUvY'));
   assert.ok(mockShader.fragmentShader.includes('_tintMask'));
@@ -613,11 +617,11 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
   assert.ok(buildS4FogFragmentGlsl('vX', 'vY', 'vP').includes('smoothstep(1350.0, 5600.0, vX)'));
   assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.fadeRange, [460, 560]);
   assert.equal(S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist, 580);
-  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [1520, 1760]);
-  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [440, 1790]);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1FadeOut, [2500, 2750]);
+  assert.deepEqual(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange, [440, 2790]);
   assert.ok(S4_CANOPY_IMPOSTOR_SPEC.lod1StreamRange[1] > S4_CANOPY_IMPOSTOR_SPEC.lod0MaxStreamDist);
-  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, [1520, 1760]);
-  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [1490, 5600]);
+  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.fadeInRange, [2500, 2750]);
+  assert.deepEqual(S4_CANOPY_CLUSTER_SPEC.streamRange, [2460, 5600]);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.centerY, 0.3);
   assert.equal(S4_CANOPY_CLUSTER_SPEC.orthoRadius, 1.28);
   assert.equal(S4_CANOPY_IMPOSTOR_SPEC.windAmp, 0.26);
@@ -641,7 +645,7 @@ test('s4FoliageImpostor builds 2-tri quad and scale-invariant Lambert shaders ma
     fadeOutRange: [-1, -1],
     spec: S4_CANOPY_CLUSTER_SPEC,
   });
-  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v4-instlod');
+  assert.equal(clusterMat.customProgramCacheKey(), 's4-foliage-impostor-v5-smooth');
   clusterMat.dispose();
   assert.deepEqual(S4_PALM_IMPOSTOR_SPEC.albedoTint, [1, 1, 1]);
   assert.equal(S4_PALM_IMPOSTOR_SPEC.centerY, 0.61);
@@ -826,26 +830,27 @@ function assertFoliageMaterialShader(group, name) {
   assert.ok(shader.uniforms.uTime && shader.uniforms.uS4FogColor);
   assert.ok(shader.vertexShader.includes('aWindWeight'));
   assert.ok(!shader.vertexShader.includes('vFolFadeCoord'), `${name} has no blocky world-space fade varying`);
-  assert.ok(shader.vertexShader.includes('s4InstHash'), `${name} uses vertex s4InstHash`);
-  assert.ok(shader.vertexShader.includes('_instCulled'), `${name} uses vertex _instCulled`);
-  assert.ok(!shader.fragmentShader.includes('s4ScreenIgn'), `${name} has no s4ScreenIgn in fragment shader`);
-  assert.ok(!shader.fragmentShader.includes('gl_FragCoord'), `${name} has no gl_FragCoord in fragment shader`);
+  assert.ok(!shader.vertexShader.includes('_instHash'), `${name} has no binary vertex _instHash popping`);
+  assert.ok(!shader.vertexShader.includes('s4InstHash'), `${name} has no binary vertex s4InstHash popping`);
+  assert.ok(shader.vertexShader.includes('_cullPad'), `${name} keeps conservative vertex cull pad`);
+  assert.ok(
+    shader.fragmentShader.includes('s4ScreenIgn(gl_FragCoord.xy)'),
+    `${name} uses smooth s4ScreenIgn(gl_FragCoord.xy)`
+  );
   if (name === 'S4_Palms_Trunk_LOD0' || name === 'S4_Palms_Trunk_LOD1') {
-    assert.equal(progId, 's4-bark-v6-instlod');
-    assert.ok(!shader.fragmentShader.includes('discard'), `${name} has zero discard for Early-Z`);
+    assert.equal(progId, 's4-bark-v7-smooth');
   }
   if (name === 'S4_Palms_Fronds_LOD0') {
     assert.ok(shader.vertexShader.includes('vFolTanView') && shader.vertexShader.includes('vFolBitanView'));
     assert.ok(shader.fragmentShader.includes('vFolTanView') && shader.fragmentShader.includes('uFoliageNormal'));
-    assert.equal(mesh.material.side, THREE.FrontSide);
-    assert.equal(progId, 's4-foliage-v6-front');
+    assert.equal(mesh.material.side, THREE.DoubleSide);
+    assert.equal(progId, 's4-foliage-v7-double');
   }
   if (name === 'S4_Palms_Fronds_LOD1') {
     assert.equal(mesh.material.side, THREE.FrontSide);
-    assert.equal(progId, 's4-foliage-opaque-v2-front');
+    assert.equal(progId, 's4-foliage-opaque-v3-front');
     assert.equal(mesh.material.alphaTest, 0);
     assert.equal(mesh.material.map, null);
-    assert.ok(!shader.fragmentShader.includes('discard'), 'opaque LOD1 has zero discard for Early-Z');
     assert.ok(!shader.fragmentShader.includes('uFoliageNormal'), 'opaque LOD1 skips normal map fetch');
     assert.ok(!shader.vertexShader.includes('vFolTanView'), 'opaque LOD1 skips tangent varying');
     assert.equal(mesh.renderOrder, 9);
@@ -853,7 +858,7 @@ function assertFoliageMaterialShader(group, name) {
   }
   if (name === 'S4_Coastal_Grass_3D') {
     assert.equal(mesh.material.side, THREE.FrontSide);
-    assert.equal(progId, 's4-foliage-v6-front');
+    assert.equal(progId, 's4-foliage-v7-front');
     assert.equal(mesh.geometry.index.count / 3, 20, 'dune grass must be 5 radial outward cards x 4 tris');
   }
 }
@@ -1025,11 +1030,11 @@ test('buildS4FoliageSystem.dispose calls dispose() on all 12 InstancedMeshes', (
   }
   const cacheKeys = new Set(meshes.map((m) => m.material.customProgramCacheKey()));
   assert.deepEqual([...cacheKeys].sort(), [
-    's4-bark-v6-instlod',
-    's4-foliage-impostor-v4-instlod',
-    's4-foliage-opaque-v2-front',
-    's4-foliage-v6-double',
-    's4-foliage-v6-front',
+    's4-bark-v7-smooth',
+    's4-foliage-impostor-v5-smooth',
+    's4-foliage-opaque-v3-front',
+    's4-foliage-v7-double',
+    's4-foliage-v7-front',
   ]);
   sys.dispose();
   assert.equal(disposed.length, 12, 'every InstancedMesh must be disposed');

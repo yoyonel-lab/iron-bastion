@@ -149,7 +149,7 @@ function createFoliageMaterials(opts, timeU, fogFarU) {
     barkNormalMap,
     trunkMat0: mkB([-1, -1], pF0),
     trunkMat1: mkB(pF0, pF1),
-    frondMat0: mkF([-1, -1], pF0, 0.028, 0.28, new THREE.Vector3(0.76, 0.78, 0.64), THREE.FrontSide),
+    frondMat0: mkF([-1, -1], pF0, 0.028, 0.28, new THREE.Vector3(0.76, 0.78, 0.64)),
     frondMat1: buildOpaqueFoliageMaterial(
       fogU,
       sunU,
