@@ -2,15 +2,13 @@
 /**
  * Sector 04 Far Cry 6 sunlit tropical beach assets (Lot 3):
  * - 256×256 domain-warped sand micro-dune Height+Normal+Sparkle DataTexture (256 KB VRAM)
- * - 64×64 radial Gaussian warm-sepia contact AO decal DataTexture (4 KB VRAM)
  * - Natural volcanic-coastal rock outcrops & beach cobbles (1 DC InstancedMesh, 0 canyon rock maps)
- * - Normal-aligned soft contact AO decals under boulders (1 DC InstancedMesh)
+ * - Contact AO target collector baked directly into `uIslandMask.a` (0 draw calls, 0 overdraw)
  * (Sparse spiky grass tufts removed cleanly for Lot 4 real 3D vegetation pass.)
  * @module graphics/s4BeachAssets
  */
 import * as THREE from 'three';
-
-const UP = new THREE.Vector3(0, 1, 0);
+import { S4_FAST_IBL_FRAG_GLSL } from './s4FoliageImpostor.js';
 
 /**
  * Tileable 32-bit integer hash returning [0, 1).
@@ -128,36 +126,6 @@ export function buildSandMicroDuneTex() {
 }
 
 /**
- * Builds a 64×64 radial Gaussian warm-sepia contact AO decal DataTexture (4 KB VRAM).
- * RGB = warm dark sepia (24, 17, 10), Alpha = Gaussian falloff peaking at 0.50 (128).
- */
-export function buildContactAoTex() {
-  const N = 64;
-  const data = new Uint8Array(N * N * 4);
-  for (let y = 0; y < N; y++) {
-    const dy = ((y + 0.5) / N) * 2 - 1;
-    for (let x = 0; x < N; x++) {
-      const dx = ((x + 0.5) / N) * 2 - 1;
-      const r2 = dx * dx + dy * dy;
-      const falloff = r2 >= 1 ? 0 : Math.exp(-r2 * 3.8) * (1 - r2);
-      const o = (y * N + x) * 4;
-      data[o] = 20;
-      data[o + 1] = 14;
-      data[o + 2] = 8;
-      data[o + 3] = Math.round(falloff * 168);
-    }
-  }
-  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
-  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
  * Builds an irregular faceted volcanic-coastal boulder geometry (`IcosahedronGeometry(1, 1)` = 80 tris).
  */
 function buildBasaltBoulderGeo() {
@@ -231,6 +199,8 @@ function buildCoastalRockMaterial(fogColorUniform) {
         vec3 _rWetCol = vec3(0.14, 0.13, 0.12) * (0.85 + _rG * 0.30);
         diffuseColor.rgb *= mix(_rDry, _rWetCol, _rWet);`
       )
+      .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
+      .replace('#include <envmap_fragment>', '')
       .replace(
         '#include <fog_fragment>',
         `#include <fog_fragment>
@@ -241,27 +211,6 @@ function buildCoastalRockMaterial(fogColorUniform) {
   };
   mat.customProgramCacheKey = () => 's4-coastal-rock-v3-lambert';
   return mat;
-}
-
-/**
- * Estimates local upward terrain normal via 4 finite-difference height samples.
- * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
- * @param {number} x
- * @param {number} z
- * @param {THREE.Vector3} out
- */
-function sampleTerrainNormal(sampleHeight, x, z, out) {
-  const eps = 1.25;
-  const hL = sampleHeight(x - eps, z);
-  const hR = sampleHeight(x + eps, z);
-  const hD = sampleHeight(x, z - eps);
-  const hU = sampleHeight(x, z + eps);
-  if (!hL || !hR || !hD || !hU) {
-    out.set(0, 1, 0);
-    return out;
-  }
-  out.set(hL.y - hR.y, 2 * eps, hD.y - hU.y).normalize();
-  return out;
 }
 
 /**
@@ -347,7 +296,7 @@ function sampleCoastalBoulders(sampleHeight, rng) {
 }
 
 /**
- * Builds Lot 3 beach coastal rock outcrops, cobble pockets, and soft contact AO decals.
+ * Builds Lot 3 beach coastal rock outcrops and collects contact AO targets for `uIslandMask.a` baking.
  * @param {THREE.Group} parent
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
  * @param {() => number} rng
@@ -356,9 +305,6 @@ function sampleCoastalBoulders(sampleHeight, rng) {
 export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform) {
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
-  const nTmp = new THREE.Vector3();
-  const qTilt = new THREE.Quaternion();
-  const qYaw = new THREE.Quaternion();
   const { boulders, aoTargets } = sampleCoastalBoulders(sampleHeight, rng);
 
   const boulderGeo = buildBasaltBoulderGeo();
@@ -382,91 +328,16 @@ export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform
   boulderInst.renderOrder = 6;
   parent.add(boulderInst);
 
-  // 2. Soft Ground Contact Shadows (AO Decals, 1 DC InstancedMesh) under rocks + foliage
-  const contactAoTex = buildContactAoTex();
-  const aoGeo = new THREE.PlaneGeometry(1, 1);
-  aoGeo.rotateX(-Math.PI / 2);
-  const aoMat = new THREE.MeshBasicMaterial({
-    map: contactAoTex,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-    fog: false,
-  });
-  aoMat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        varying float vAoDist;`
-      )
-      .replace(
-        '#include <project_vertex>',
-        `#include <project_vertex>
-        #ifdef USE_INSTANCING
-          vec3 _instPos = instanceMatrix[3].xyz;
-        #else
-          vec3 _instPos = vec3(0.0);
-        #endif
-        vAoDist = length(cameraPosition - (modelMatrix * vec4(_instPos, 1.0)).xyz);
-        if (vAoDist > 420.0) {
-          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-        }`
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        varying float vAoDist;`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        diffuseColor.a *= 1.0 - smoothstep(240.0, 400.0, vAoDist);`
-      );
-  };
-  aoMat.customProgramCacheKey = () => 's4-contact-ao-v2-cull';
-
-  /** @type {THREE.InstancedMesh | null} */
-  let aoInst = null;
-  let totalAoCount = aoTargets.length;
-
+  /** @type {Array<{x:number,y:number,z:number,r:number}>} */
+  let mergedAos = aoTargets;
   /**
-   * Builds or rebuilds the single merged `S4_Contact_AO_Decals` (`1 DC`) with optional extra
-   * palm/bush ground contact AO entries from Lot 4 foliage.
+   * Merges boulder and foliage contact AO entries for baking into `uIslandMask.a`.
    * @param {Array<{x:number,y:number,z:number,r:number}>} [extraAos]
    */
-  const buildMergedAoMesh = (extraAos = []) => {
-    if (aoInst) {
-      parent.remove(aoInst);
-      aoInst.dispose();
-    }
-    const merged = extraAos.length ? aoTargets.concat(extraAos) : aoTargets;
-    totalAoCount = merged.length;
-    const aoItems = merged.map((t) => ({ x: t.x, y: t.y + 0.09, z: t.z, sx: t.r, sy: 0.2, sz: t.r }));
-    const mesh = new THREE.InstancedMesh(aoGeo, aoMat, Math.max(1, aoItems.length));
-    mesh.name = 'S4_Contact_AO_Decals';
-    for (let i = 0; i < merged.length; i++) {
-      const t = merged[i];
-      sampleTerrainNormal(sampleHeight, t.x, t.z, nTmp);
-      qTilt.setFromUnitVectors(UP, nTmp);
-      qYaw.setFromAxisAngle(UP, rng() * Math.PI * 2);
-      dummy.position.set(t.x, t.y + 0.09, t.z);
-      dummy.quaternion.copy(qTilt).multiply(qYaw);
-      dummy.scale.set(t.r, 1, t.r);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    setInstancedBounds(mesh, aoItems, 0);
-    mesh.renderOrder = 7;
-    parent.add(mesh);
-    aoInst = mesh;
-    return mesh;
+  const finalizeContactAo = (extraAos = []) => {
+    mergedAos = extraAos.length ? aoTargets.concat(extraAos) : aoTargets;
+    return mergedAos;
   };
-  buildMergedAoMesh();
 
   const rockAnchors = boulders
     .filter((b) => b.y >= 1.8 && b.y <= 14.0)
@@ -483,15 +354,17 @@ export function buildBeachEdgeDetails(parent, sampleHeight, rng, fogColorUniform
     boulderMat,
     boulderCount: boulders.length,
     rockAnchors,
-    get aoInst() {
-      return /** @type {THREE.InstancedMesh} */ (aoInst);
+    aoTargets,
+    get aoEntries() {
+      return mergedAos;
     },
-    aoGeo,
-    aoMat,
-    contactAoTex,
+    aoInst: null,
+    aoGeo: null,
+    aoMat: null,
+    contactAoTex: null,
     get aoCount() {
-      return totalAoCount;
+      return mergedAos.length;
     },
-    finalizeContactAo: buildMergedAoMesh,
+    finalizeContactAo,
   };
 }

@@ -448,3 +448,43 @@ export function selectQuadtreeNodes(
   stats.tris = active * CDLOD_PATCH_TRIS;
   return active;
 }
+
+function stampSingleAoTarget(maskData, width, height, cx, cz, rx, rz) {
+  if (rx <= 0 || rz <= 0) return;
+  const x0 = Math.max(0, Math.floor(cx - rx));
+  const x1 = Math.min(width - 1, Math.ceil(cx + rx));
+  const z0 = Math.max(0, Math.floor(cz - rz));
+  const z1 = Math.min(height - 1, Math.ceil(cz + rz));
+  for (let pz = z0; pz <= z1; pz++) {
+    const dz = (pz - cz) / rz;
+    for (let px = x0; px <= x1; px++) {
+      const d = Math.hypot((px - cx) / rx, dz);
+      if (d >= 1) continue;
+      const falloff = (1 - d) * (1 - d);
+      const aoMul = 1 - 0.58 * falloff;
+      const idx = (pz * width + px) * 4 + 3;
+      maskData[idx] = Math.min(maskData[idx], Math.round(maskData[idx] * aoMul));
+    }
+  }
+}
+
+/**
+ * Stamps radial ground contact AO directly into `uIslandMask.a` (in-place, zero draw calls).
+ * @param {Uint8Array | Uint8ClampedArray} maskData
+ * @param {number} width
+ * @param {number} height
+ * @param {Array<{ x: number, y?: number, z: number, r: number }>} aoEntries
+ * @param {{ halfX: number, halfZ: number, sizeX: number, sizeZ: number }} [bounds]
+ */
+export function stampContactAoIntoMask(maskData, width, height, aoEntries, bounds = DEFAULT_S4_TERRAIN_BOUNDS) {
+  if (!maskData || width <= 0 || height <= 0 || !aoEntries?.length) return 0;
+  const scaleX = width / bounds.sizeX;
+  const scaleZ = height / bounds.sizeZ;
+  for (let i = 0; i < aoEntries.length; i++) {
+    const ao = aoEntries[i];
+    const cx = ((ao.x + bounds.halfX) / bounds.sizeX) * (width - 1);
+    const cz = ((ao.z + bounds.halfZ) / bounds.sizeZ) * (height - 1);
+    stampSingleAoTarget(maskData, width, height, cx, cz, ao.r * 0.92 * scaleX, ao.r * 0.92 * scaleZ);
+  }
+  return aoEntries.length;
+}

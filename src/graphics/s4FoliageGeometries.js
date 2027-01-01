@@ -288,20 +288,97 @@ function appendHighDetailPalmFronds(fronds, crown) {
 }
 
 /**
- * Appends the 7-frond pinnate crown for `LOD1` palms (56 tris/palm, mapped to atlas Quad `(0,0)`).
+ * Appends a single opaque slender arching tapered-ribbon palm frond (zero alpha-test).
+ * @param {ReturnType<typeof createGeoBuilder>} b
+ * @param {{ x: number, y: number, z: number }} origin
+ * @param {number} yaw
+ * @param {number} pitchUp
+ * @param {number} droop
+ * @param {number} len
+ * @param {number} halfW
+ * @param {number} segs
+ * @param {number} shade
+ * @param {[number, number, number]} baseRgb
+ * @param {[number, number, number]} tipRgb
+ */
+function appendTaperedRibbonFrond(b, origin, yaw, pitchUp, droop, len, halfW, segs, shade, baseRgb, tipRgb) {
+  const dx = Math.cos(yaw);
+  const dz = Math.sin(yaw);
+  const rx = -dz;
+  const rz = dx;
+  const rows = [];
+  for (let s = 0; s <= segs; s++) {
+    const t = s / segs;
+    const horiz = len * t;
+    const elev = Math.sin(t * Math.PI * 0.72) * len * pitchUp - droop * t * t * len;
+    const cx = origin.x + dx * horiz;
+    const cy = origin.y + elev;
+    const cz = origin.z + dz * horiz;
+    const w = halfW * Math.sin(Math.pow(t, 0.85) * Math.PI);
+    const ao = (0.72 + 0.28 * t) * shade;
+    const vr = ao * (baseRgb[0] + (tipRgb[0] - baseRgb[0]) * t);
+    const vg = ao * (baseRgb[1] + (tipRgb[1] - baseRgb[1]) * t);
+    const vb = ao * (baseRgb[2] + (tipRgb[2] - baseRgb[2]) * t);
+    const windW = 0.32 + 0.68 * t;
+    const snx = dx * 0.55;
+    const sny = 0.78 - 0.35 * t;
+    const snz = dz * 0.55;
+    const snLen = Math.hypot(snx, sny, snz) || 1;
+    const sn = [snx / snLen, sny / snLen, snz / snLen];
+    const left = b.push(
+      [cx - rx * w, cy, cz - rz * w],
+      [-rx * 0.22, 0.97, -rz * 0.22],
+      sn,
+      [0, t],
+      [vr * 0.95, vg * 0.98, vb * 0.94],
+      windW
+    );
+    const right = b.push(
+      [cx + rx * w, cy, cz + rz * w],
+      [rx * 0.22, 0.97, rz * 0.22],
+      sn,
+      [1, t],
+      [vr * 1.04, vg * 1.03, vb * 0.96],
+      windW
+    );
+    rows.push([left, right]);
+  }
+  for (let s = 0; s < segs; s++) {
+    const a = rows[s];
+    const c = rows[s + 1];
+    b.pushTri(a[0], a[1], c[1]);
+    b.pushTri(a[0], c[1], c[0]);
+  }
+}
+
+/**
+ * Appends 9 slender arching tapered-ribbon palm fronds for opaque `LOD1` palms (54 tris/palm, zero alpha-test).
  * @param {ReturnType<typeof createGeoBuilder>} fronds
  * @param {{ x: number, y: number, z: number }} crown
  */
 function appendLowDetailPalmFronds(fronds, crown) {
-  for (let i = 0; i < 7; i++) {
-    const yaw = (i / 7) * Math.PI * 2 + 0.25;
-    const isLower = i < 3;
-    const pitch = isLower ? 0.16 : 0.44;
-    const droop = isLower ? 0.54 : 0.36;
-    const len = isLower ? 0.43 : 0.41;
-    const halfW = isLower ? 0.168 : 0.162;
-    const rgb = /** @type {[number, number, number]} */ (isLower ? [0.64, 0.54, 0.2] : [0.46, 0.66, 0.3]);
-    appendVFrond(fronds, crown, yaw, pitch, droop, len, halfW, 2, isLower ? 0.94 : 1.0, rgb);
+  for (let i = 0; i < 9; i++) {
+    const yaw = (i / 9) * Math.PI * 2 + 0.25;
+    const isLower = i < 4;
+    const pitch = isLower ? 0.14 : 0.46;
+    const droop = isLower ? 0.56 : 0.35;
+    const len = isLower ? 0.44 : 0.4;
+    const halfW = isLower ? 0.068 : 0.062;
+    const baseRgb = /** @type {[number, number, number]} */ (isLower ? [0.24, 0.44, 0.14] : [0.2, 0.48, 0.16]);
+    const tipRgb = /** @type {[number, number, number]} */ (isLower ? [0.68, 0.62, 0.22] : [0.54, 0.72, 0.28]);
+    appendTaperedRibbonFrond(
+      fronds,
+      crown,
+      yaw,
+      pitch,
+      droop,
+      len,
+      halfW,
+      3,
+      isLower ? 0.92 : 1.02,
+      baseRgb,
+      tipRgb
+    );
   }
 }
 

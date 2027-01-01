@@ -23,6 +23,7 @@ export const FOLIAGE_QT_MASK_WORDS = 8; // 8 × 32 = 256 leaf cells
 const _scratchBox = new THREE.Box3();
 const _dfsStack = new Int32Array(2048);
 const _nextMask = new Uint32Array(128);
+const _sortOrder = new Int32Array(4096);
 const _defaultSelectStats = { visibleCells: 0, culledSubtrees: 0, culledCells: 0 };
 const DEFAULT_FOLIAGE_BOUNDS = {
   halfX: S4_TERRAIN_HALF_X,
@@ -390,28 +391,55 @@ function pushNonEmptyChildren(nodeTotalCount, fc, sp) {
 }
 
 /**
- * Zero-GC in-place insertion sort ordering visible foliage cells front-to-back by `dMin`
- * for hardware Early-Z / Hi-Z occlusion across dense forest rows.
- * @param {Int32Array} indices
+ * Sifts element `root` down in a max-heap over `order[0..heapSize)` keyed by `dMin[order[i]]`.
+ * @param {Int32Array} order
  * @param {Float32Array} dMin
- * @param {Float32Array} dMax
+ * @param {number} root
+ * @param {number} heapSize
+ */
+function siftDownDMin(order, dMin, root, heapSize) {
+  let i = root;
+  const key = order[i];
+  const keyDist = dMin[key];
+  while (true) {
+    let child = (i << 1) + 1;
+    if (child >= heapSize) break;
+    if (child + 1 < heapSize && dMin[order[child + 1]] > dMin[order[child]]) child++;
+    if (dMin[order[child]] <= keyDist) break;
+    order[i] = order[child];
+    i = child;
+  }
+  order[i] = key;
+}
+
+/**
+ * Zero-GC ascending front-to-back sort of matched visible cell slots by `dMin`.
+ * Uses insertion sort for `count <= 32` and iterative heapsort for `count > 32`.
+ * @param {Int32Array} order
+ * @param {Float32Array} dMin
  * @param {number} count
  */
-function sortCellsByDMin(indices, dMin, dMax, count) {
-  for (let i = 1; i < count; i++) {
-    const keyIdx = indices[i];
-    const keyMin = dMin[i];
-    const keyMax = dMax[i];
-    let j = i - 1;
-    while (j >= 0 && dMin[j] > keyMin) {
-      indices[j + 1] = indices[j];
-      dMin[j + 1] = dMin[j];
-      dMax[j + 1] = dMax[j];
-      j--;
+function sortMatchedOrderByDMin(order, dMin, count) {
+  if (count <= 1) return;
+  if (count <= 32) {
+    for (let i = 1; i < count; i++) {
+      const key = order[i];
+      const keyDist = dMin[key];
+      let j = i - 1;
+      while (j >= 0 && dMin[order[j]] > keyDist) {
+        order[j + 1] = order[j];
+        j--;
+      }
+      order[j + 1] = key;
     }
-    indices[j + 1] = keyIdx;
-    dMin[j + 1] = keyMin;
-    dMax[j + 1] = keyMax;
+    return;
+  }
+  for (let i = (count >> 1) - 1; i >= 0; i--) siftDownDMin(order, dMin, i, count);
+  for (let end = count - 1; end > 0; end--) {
+    const maxSlot = order[0];
+    order[0] = order[end];
+    order[end] = maxSlot;
+    siftDownDMin(order, dMin, 0, end);
   }
 }
 
@@ -476,8 +504,6 @@ export function selectFoliageCells(
     visibleCells++;
   }
 
-  sortCellsByDMin(outCellIndices, outCellDMin, outCellDMax, visibleCells);
-
   outStats.visibleCells = visibleCells;
   outStats.culledSubtrees = culledSubtrees;
   outStats.culledCells = culledCells;
@@ -512,10 +538,15 @@ function copyCellsToMesh(layer, inst, colSrc, visIndices, visDMin, visDMax, visC
   const matDst = /** @type {Float32Array} */ (inst.instanceMatrix.array);
   const colAttr = inst.instanceColor;
   const colDst = colAttr ? /** @type {Float32Array} */ (colAttr.array) : null;
-  let writeCount = 0;
+  let matchCount = 0;
   for (let k = 0; k < visCount; k++) {
     if (visDMax[k] < minRange || visDMin[k] > maxRange) continue;
-    const c = visIndices[k];
+    _sortOrder[matchCount++] = k;
+  }
+  sortMatchedOrderByDMin(_sortOrder, visDMin, matchCount);
+  let writeCount = 0;
+  for (let m = 0; m < matchCount; m++) {
+    const c = visIndices[_sortOrder[m]];
     const off = layer.cellOffset[c];
     const cnt = layer.cellCount[c];
     if (cnt <= 0) continue;

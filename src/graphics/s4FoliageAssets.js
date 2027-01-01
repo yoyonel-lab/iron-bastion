@@ -23,7 +23,7 @@ import {
   buildFoliageImpostorGeo,
   buildFoliageImpostorMaterial,
 } from './s4FoliageImpostor.js';
-import { buildBarkMaterial, buildFoliageMaterial } from './s4FoliageMaterials.js';
+import { buildBarkMaterial, buildFoliageMaterial, buildOpaqueFoliageMaterial } from './s4FoliageMaterials.js';
 import {
   buildFoliageSpatialLayer,
   compactLayerToInstancedMesh,
@@ -150,7 +150,17 @@ function createFoliageMaterials(opts, timeU, fogFarU) {
     trunkMat0: mkB([-1, -1], pF0),
     trunkMat1: mkB(pF0, pF1),
     frondMat0: mkF([-1, -1], pF0, 0.028, 0.28, new THREE.Vector3(0.76, 0.78, 0.64)),
-    frondMat1: mkF(pF0, pF1, 0.02, 0.22, new THREE.Vector3(0.76, 0.78, 0.64)),
+    frondMat1: buildOpaqueFoliageMaterial(
+      fogU,
+      sunU,
+      timeU,
+      pF0,
+      pF1,
+      0.02,
+      0.22,
+      new THREE.Vector3(0.76, 0.78, 0.64),
+      fogFarU
+    ),
     palmImpMat: mkI(
       'palmImpostorAlbedoTex',
       'palmImpostorNormalTex',

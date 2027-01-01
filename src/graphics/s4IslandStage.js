@@ -24,9 +24,11 @@ import {
   resolveCdlodMaxDepth,
   resolveS4ViewRanges,
   selectQuadtreeNodes,
+  stampContactAoIntoMask,
 } from './s4TerrainQuadtree.js';
 import { buildBeachEdgeDetails, buildSandMicroDuneTex } from './s4BeachAssets.js';
 import { buildS4FoliageSystem } from './s4FoliageAssets.js';
+import { S4_FAST_IBL_FRAG_GLSL } from './s4FoliageImpostor.js';
 import { createS4SilhouetteOverlay } from './s4SilhouetteDebug.js';
 import { createWaterCollarMaterial } from './waterShaders.js';
 
@@ -153,11 +155,20 @@ float mAo = mix(0.48, 1.0, _s4Mask.a);
 // Uses oblique 3D projection on cliffs so vertical rock faces NEVER stretch!
 vec2 _cliffUv = vec2(vIslandLocalPos.x * 0.72 + vIslandLocalPos.z * 0.69, vIslandLocalPos.y * 0.92 + vIslandLocalPos.x * 0.35);
 vec2 _uvBase = mix(_cliffUv, vIslandLocalPos.xz, _steepMask);
-_s4DetA = texture2D(uDetailNoise, _uvBase * 0.0022);
-if (vIslandDist < 1650.0) {
-  _s4DetB = texture2D(uDetailNoise, _uvBase * 0.0175 + vec2(_s4DetA.r * 0.14, -_s4DetA.g * 0.14));
+if (vIslandDist < 1050.0) {
+  vec4 _detARaw = texture2D(uDetailNoise, _uvBase * 0.0022);
+  float _detAFade = 1.0 - smoothstep(700.0, 1020.0, vIslandDist);
+  _s4DetA = mix(vec4(0.5), _detARaw, _detAFade);
+  if (vIslandDist < 750.0) {
+    vec4 _detBRaw = texture2D(uDetailNoise, _uvBase * 0.0175 + vec2(_detARaw.r * 0.14, -_detARaw.g * 0.14));
+    float _detBFade = 1.0 - smoothstep(520.0, 750.0, vIslandDist);
+    _s4DetB = mix(vec4(0.5), _detBRaw, _detBFade);
+  } else {
+    _s4DetB = vec4(0.5);
+  }
 } else {
-  _s4DetB = vec4(0.5, 0.5, 0.5, 0.5);
+  _s4DetA = vec4(0.5);
+  _s4DetB = vec4(0.5);
 }
 
 float nMacro = _s4DetA.r;
@@ -261,10 +272,14 @@ diffuseColor.rgb = surfCol * mAo;`;
 
 const ISLAND_FRAG_NORM = /* glsl */ `
 // Rock/forest micro-normal breakup + strong rotated domain-warped sand micro-dune relief
-float _b1 = (_s4DetB.g - 0.5);
-float _b2 = (_s4DetB.b - 0.5);
-float _landAmp = mix(0.30, 0.18, _s4ForestMask);
-vec3 _nLocalDet = _s4NLocal + vec3(_b1, _b2 * 0.25, -_b2) * _landAmp;
+vec3 _nLocalDet = _s4NLocal;
+if (vIslandDist < 750.0) {
+  float _b1 = (_s4DetB.g - 0.5);
+  float _b2 = (_s4DetB.b - 0.5);
+  float _normDetFade = 1.0 - smoothstep(520.0, 750.0, vIslandDist);
+  float _landAmp = mix(0.30, 0.18, _s4ForestMask) * _normDetFade;
+  _nLocalDet += vec3(_b1, _b2 * 0.25, -_b2) * _landAmp;
+}
 if (_s4Mask.g > 0.005) {
   vec2 _gA = _s4SandA.gb - 0.5;
   vec2 _gB = _s4SandB.gb - 0.5;
@@ -446,6 +461,40 @@ async function loadS4HeightAsset(url, dstSize = 256) {
   heightTex.generateMipmaps = false;
   heightTex.needsUpdate = true;
   return { heightTex, grid, size };
+}
+
+/**
+ * Loads `s4_island_mask.webp` into a mutable RGBA `Uint8Array` DataTexture so contact AO
+ * can be stamped directly into `uIslandMask.a` (zero decals, zero transparent overdraw).
+ * @param {string} url
+ */
+async function loadS4MaskAsset(url) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error(`Failed to load S4 mask: ${url}`));
+    img.src = url;
+  });
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx2d) throw new Error('2D canvas unavailable for S4 mask decode');
+  ctx2d.drawImage(img, 0, 0);
+  const data = new Uint8Array(ctx2d.getImageData(0, 0, width, height).data);
+  const maskTex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  maskTex.flipY = false;
+  maskTex.colorSpace = THREE.NoColorSpace;
+  maskTex.wrapS = maskTex.wrapT = THREE.ClampToEdgeWrapping;
+  maskTex.minFilter = THREE.LinearMipmapLinearFilter;
+  maskTex.magFilter = THREE.LinearFilter;
+  maskTex.generateMipmaps = true;
+  maskTex.anisotropy = 1;
+  maskTex.needsUpdate = true;
+  return { maskTex, data, width, height };
 }
 
 /**
@@ -870,7 +919,7 @@ function buildBeachCollarGeometry(sampleHeight) {
 
 /**
  * Populates Lot 3 beach coastal rock outcrops + Lot 4 real 3D Far Cry 6 foliage
- * and merges all ground contact AO decals into a single `S4_Contact_AO_Decals` (`1 DC`).
+ * and merges all ground contact AO targets for baking directly into `uIslandMask.a`.
  * @param {THREE.Group} parent
  * @param {(x: number, z: number) => ({ y: number, ny: number } | null)} sampleHeight
  * @param {{ value: THREE.Color }} fogColorUniform
@@ -1055,6 +1104,24 @@ function disposeAll(items) {
 }
 
 /**
+ * Extends literal S1 `oceanMesh` geometry smoothly from ±460 m to scale-invariant outer rings.
+ * Keeps Desktop/HIGH locked at `S4_OCEAN_INNER_SEGS = 104` while honoring `MOBILE` tier (`56`).
+ * @param {THREE.Object3D | null | undefined} oceanMesh
+ * @param {readonly number[]} outerRings
+ */
+function attachExtendedS4Ocean(oceanMesh, outerRings) {
+  const savedOceanGeo = /** @type {THREE.Mesh | null} */ (oceanMesh)?.geometry ?? null;
+  if (!oceanMesh || !savedOceanGeo) return { savedOceanGeo, extOceanGeo: null };
+  const innerSegs = savedOceanGeo.userData?.swellTier === 'MOBILE' ? 56 : S4_OCEAN_INNER_SEGS;
+  const extOceanGeo = buildExtendedS1OceanGeometry(innerSegs, outerRings);
+  extOceanGeo.userData.swellTier = savedOceanGeo.userData?.swellTier;
+  extOceanGeo.userData.lockedByStage = 's4-island';
+  /** @type {THREE.Mesh} */ (oceanMesh).geometry = extOceanGeo;
+  oceanMesh.visible = true;
+  return { savedOceanGeo, extOceanGeo };
+}
+
+/**
  * Loads the Réunion island height/normal/mask WebPs and mounts them inside `scene`
  * while keeping the literal unmodified S1 `oceanMesh` / `oceanMat` active (extended to `±6200 m`).
  *
@@ -1115,15 +1182,7 @@ export async function createS4IslandStage(ctx) {
   const viewRanges = resolveS4ViewRanges(terrainBounds);
 
   // Extend literal S1 `oceanMesh` geometry smoothly from ±460 m to scale-invariant outer rings (restored on dispose!).
-  const savedOceanGeo = /** @type {THREE.Mesh | null} */ (oceanMesh)?.geometry ?? null;
-  let extOceanGeo = null;
-  if (oceanMesh && savedOceanGeo) {
-    extOceanGeo = buildExtendedS1OceanGeometry(S4_OCEAN_INNER_SEGS, viewRanges.oceanOuterRings);
-    extOceanGeo.userData.swellTier = savedOceanGeo.userData?.swellTier;
-    extOceanGeo.userData.lockedByStage = 's4-island';
-    /** @type {THREE.Mesh} */ (oceanMesh).geometry = extOceanGeo;
-    oceanMesh.visible = true;
-  }
+  const { savedOceanGeo, extOceanGeo } = attachExtendedS4Ocean(oceanMesh, viewRanges.oceanOuterRings);
 
   // Register & activate S4-only Far Cry 6 tropical daylight biome (0 impact on S1-S3!)
   // Pass registered spec explicitly so bakeAndActivatePmrem preserves custom sky/Mie/cloud uniforms!
@@ -1165,7 +1224,7 @@ export async function createS4IslandStage(ctx) {
   const [
     heightAsset,
     normalTex,
-    maskTex,
+    maskAsset,
     foliageAlbedoTex,
     foliageNormalTex,
     canopyImpostorAlbedoTex,
@@ -1179,7 +1238,7 @@ export async function createS4IslandStage(ctx) {
   ] = await Promise.all([
     loadS4HeightAsset(HEIGHT_URL, 1024),
     texLoader.loadAsync(NORMAL_URL),
-    texLoader.loadAsync(MASK_URL),
+    loadS4MaskAsset(MASK_URL),
     texLoader.loadAsync(FOLIAGE_ALBEDO_URL),
     texLoader.loadAsync(FOLIAGE_NORMAL_URL),
     texLoader.loadAsync(CANOPY_IMPOSTOR_ALBEDO_URL),
@@ -1192,6 +1251,7 @@ export async function createS4IslandStage(ctx) {
     texLoader.loadAsync(BUSH_IMPOSTOR_NORMAL_URL),
   ]);
   const { heightTex, grid: heightGrid, size: heightGridSize } = heightAsset;
+  const { maskTex, data: maskData, width: maskWidth, height: maskHeight } = maskAsset;
   const foliageTexs = {
     albedoTex: foliageAlbedoTex,
     normalTex: foliageNormalTex,
@@ -1299,6 +1359,8 @@ export async function createS4IslandStage(ctx) {
       .replace('#include <common>', ISLAND_FRAG_COMMON)
       .replace('#include <map_fragment>', ISLAND_FRAG_MAP)
       .replace('#include <normal_fragment_maps>', ISLAND_FRAG_NORM)
+      .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
+      .replace('#include <envmap_fragment>', '')
       .replace('#include <lights_fragment_end>', ISLAND_FRAG_LIGHTS_END)
       .replace('#include <fog_fragment>', ISLAND_FRAG_FOG);
   };
@@ -1364,6 +1426,8 @@ export async function createS4IslandStage(ctx) {
     islandUniforms.uFogFar,
     viewRanges.clusterStreamMax
   );
+  stampContactAoIntoMask(maskData, maskWidth, maskHeight, comp.aoEntries, terrainBounds);
+  maskTex.needsUpdate = true;
   const foliageStats = comp.foliage.stats;
   islandGroup.userData.treeCount = foliageStats.palmCount + foliageStats.canopyCount;
   islandGroup.userData.boulderCount = comp.boulderCount;
@@ -1584,7 +1648,7 @@ export async function createS4IslandStage(ctx) {
     const distToIsland = Math.hypot(islandGroup.position.x, islandGroup.position.z);
     const hideFarProps = distToIsland > S4_FLORA_FADE_FAR * viewRanges.scale;
     comp.boulderInst.visible = !hideFarProps;
-    comp.aoInst.visible = !hideFarProps;
+    if (comp.aoInst) comp.aoInst.visible = !hideFarProps;
     lastShaderTime = shaderTime;
     lastHideFarProps = hideFarProps;
     islandGroup.userData.distToIsland = distToIsland;
@@ -1661,10 +1725,6 @@ export async function createS4IslandStage(ctx) {
       comp.boulderInst,
       comp.boulderGeo,
       comp.boulderMat,
-      comp.aoInst,
-      comp.aoGeo,
-      comp.aoMat,
-      comp.contactAoTex,
     ]);
   }
 

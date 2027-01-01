@@ -27,11 +27,20 @@ export function buildS4FadeFragmentGlsl(distVar) {
 /**
  * Scale-invariant multi-angle foliage impostor builder for Sector 04 (`8` azimuths × `2` elevations).
  * Renders camera-facing, world-upright billboards with exact billboard-space normal rotation,
- * dual-elevation blending, backlit SSS, S4 aerial haze, and 4×4 ordered Bayer LOD cross-fading.
+ * dual-elevation blending, backlit SSS, S4 aerial haze, and 1×1 screen-space IGN LOD cross-fading.
  * @module graphics/s4FoliageImpostor
  */
 import * as THREE from 'three';
 import { upgradeTextureWithCoverageMipmaps } from './coverageMipmaps.js';
+
+/**
+ * Shared fast sky/ground hemisphere irradiance replacement for S4 Lambert materials.
+ * Replaces PMREM `getIBLIrradiance()` cubemap fetch with a 2-op vertical hemisphere gradient.
+ */
+export const S4_FAST_IBL_FRAG_GLSL = `#if defined( RE_IndirectDiffuse )
+  vec3 _s4IblWn = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+  iblIrradiance += mix( vec3( 0.09, 0.21, 0.26 ), vec3( 0.44, 0.74, 0.86 ), clamp( _s4IblWn.y * 0.5 + 0.5, 0.0, 1.0 ) ) * envMapIntensity;
+#endif`;
 
 /**
  * Shared S4 height-stratified aerial perspective + golden Mie fog GLSL block.
@@ -67,11 +76,11 @@ export const S4_CANOPY_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   crownTintStart: 0.0,
   sssStrength: 0.08,
-  windAmp: 0,
-  fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([650, 790])),
-  lod0MaxStreamDist: 810,
+  windAmp: 0.26,
+  fadeRange: /** @type {readonly [number, number]} */ (Object.freeze([460, 560])),
+  lod0MaxStreamDist: 580,
   lod1FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
-  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([630, 1790])),
+  lod1StreamRange: /** @type {readonly [number, number]} */ (Object.freeze([440, 1790])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
     Object.freeze([
       Object.freeze([
@@ -102,7 +111,7 @@ export const S4_CANOPY_CLUSTER_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.2, 0.34, 0.14])),
   crownTintStart: 0.0,
   sssStrength: 0.08,
-  windAmp: 0,
+  windAmp: 0.22,
   fadeInRange: /** @type {readonly [number, number]} */ (Object.freeze([1520, 1760])),
   streamRange: /** @type {readonly [number, number]} */ (Object.freeze([1490, 5600])),
   cutout: /** @type {readonly (readonly (readonly number[])[])[]} */ (
@@ -135,7 +144,7 @@ export const S4_PALM_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([1.0, 1.0, 1.0])),
   crownTintStart: 0.38,
   sssStrength: 0.22,
-  windAmp: 0,
+  windAmp: 0.28,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([185, 245])),
   lod0StreamMax: 260,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([185, 245])),
@@ -180,7 +189,7 @@ export const S4_BUSH_IMPOSTOR_SPEC = Object.freeze({
   albedoTint: /** @type {readonly [number, number, number]} */ (Object.freeze([0.32, 0.48, 0.22])),
   crownTintStart: 0.0,
   sssStrength: 0.18,
-  windAmp: 0,
+  windAmp: 0.18,
   lod0FadeOut: /** @type {readonly [number, number]} */ (Object.freeze([205, 265])),
   lod0StreamMax: 280,
   lod1FadeIn: /** @type {readonly [number, number]} */ (Object.freeze([205, 265])),
@@ -323,7 +332,7 @@ export function buildFoliageImpostorMaterial(opts) {
   };
   const crownTintStartUniform = { value: spec.crownTintStart ?? 0.0 };
   const sssStrengthUniform = { value: spec.sssStrength };
-  const windAmpUniform = { value: spec.windAmp ?? 0.0 };
+  const windAmpUniform = { value: spec.windAmp ?? 0.24 };
   const geomParamsUniform = {
     value: new THREE.Vector4(spec.centerY, spec.orthoRadius, spec.zBias, spec.alphaCutoff),
   };
@@ -407,7 +416,7 @@ export function buildFoliageImpostorMaterial(opts) {
         float _zBias = uImpGeom.z * _sxz + min(_dist * _dist * 2.2e-7, 14.0);
         float _wMask = clamp(uv.y, 0.0, 1.0);
         float _wPh = _tPos.x * 0.08 + _tPos.z * 0.06;
-        float _wSway = (sin(uTime * 1.15 + _wPh) + 0.42 * sin(uTime * 2.65 + _wPh * 1.7)) * uWindAmp * (_wMask * _wMask) * _sxz;
+        float _wSway = (sin(uTime * 1.15 + _wPh) + 0.42 * sin(uTime * 2.65 + _wPh * 1.7)) * uWindAmp * (_wMask * _wMask);
         vec3 _impLocalPos = _centerLocal + _right * (position.x * _halfW + _wSway) + _up * (position.y * _halfH) + _fwd * _zBias;
         float _lx = _fwd.x * _c - _fwd.z * _s;
         float _lz = _fwd.x * _s + _fwd.z * _c;
@@ -501,6 +510,8 @@ export function buildFoliageImpostorMaterial(opts) {
         vec3 _nBb = _nLen > 1e-4 ? (_nRaw / _nLen) : vec3(0.0, 0.0, 1.0);
         normal = normalize(vBbRightView * _nBb.x + vBbUpView * _nBb.y + vBbFwdView * _nBb.z);`
       )
+      .replace('#include <lights_fragment_maps>', S4_FAST_IBL_FRAG_GLSL)
+      .replace('#include <envmap_fragment>', '')
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
