@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.60.0] - 2027-01-01
+
+### Features
+
+- **s4**: GPU toroidal terrain clipmap (1x->5x, <=2.93m/tx, 0 ULP) & ADR-0027 (#341) (#345) (`29eaa75`)
 ## [0.59.0] - 2027-01-01
 
 ### Features
