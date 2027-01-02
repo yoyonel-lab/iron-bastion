@@ -15,13 +15,13 @@ flowchart LR
   END -.->|"Differe"| S5["S5+ / Endless / Boss Rush (Post-1.0)"]
 ```
 
-| Secteur | Identifiant / Biome                           |     Moteur rail      |     Couloir     | Vagues / Ennemis        |     Anneaux (Up.)     |     Props     | Boss & spécificité majeure                                  | Statut                 |
-| :-----: | :-------------------------------------------- | :------------------: | :-------------: | :---------------------- | :-------------------: | :-----------: | :---------------------------------------------------------- | :--------------------- |
-| **S1**  | `SECTOR 01 // IRON BASTION` (`ocean`)         |       `v1` (Z)       |     `50 s`      | `11` vagues (`33` enn.) |       `5` (`3`)       |     `22`      | `iron_bastion` (pas de rayon central ; apprentissage doux). | `Implémenté (v0.53.1)` |
-| **S2**  | `SECTOR 02 // RED CANYON` (`canyon`)          |       `v1` (Z)       |     `50 s`      | `11` vagues (`47` enn.) |       `5` (`3`)       |     `36`      | `canyon_goliath` (`1` rayon central télégraphié).           | `Implémenté (v0.53.1)` |
-| **S3**  | `SECTOR 03 // GUIANA AMAZON` (`jungle`)       |       `v1` (Z)       |     `50 s`      | `11` vagues (`49` enn.) |       `5` (`3`)       |     `168`     | `mecha_boa` + cascade `dropHeight 14 m` à `startZ -1480`.   | `Implémenté (v0.53.1)` |
-| **S4**  | **Île de la Réunion · Piton de la Fournaise** | **`v2` (Bishop 3D)** | **`240–300 s`** | **`5` Actes chaînés**   | **Calibrés par acte** | **Biomes ×5** | **Climax volcanique `90–120 s` (`Pyro-Phénix`)**.           | **`Cible v1.0.0`**     |
-| **S5+** | Secteurs additionnels / routes secrètes       |   `v2` (Bishop 3D)   |        —        | —                       |           —           |       —       | Extension post-release.                                     | `Post-1.0`             |
+| Secteur | Identifiant / Biome                                         |     Moteur rail      |     Couloir     | Vagues / Ennemis        |     Anneaux (Up.)     |     Props     | Boss & spécificité majeure                                  | Statut                 |
+| :-----: | :---------------------------------------------------------- | :------------------: | :-------------: | :---------------------- | :-------------------: | :-----------: | :---------------------------------------------------------- | :--------------------- |
+| **S1**  | `SECTOR 01 // IRON BASTION` (`ocean`)                       |       `v1` (Z)       |     `50 s`      | `11` vagues (`33` enn.) |       `5` (`3`)       |     `22`      | `iron_bastion` (pas de rayon central ; apprentissage doux). | `Implémenté (v0.53.1)` |
+| **S2**  | `SECTOR 02 // RED CANYON` (`canyon`)                        |       `v1` (Z)       |     `50 s`      | `11` vagues (`47` enn.) |       `5` (`3`)       |     `36`      | `canyon_goliath` (`1` rayon central télégraphié).           | `Implémenté (v0.53.1)` |
+| **S3**  | `SECTOR 03 // GUIANA AMAZON` (`jungle`)                     |       `v1` (Z)       |     `50 s`      | `11` vagues (`49` enn.) |       `5` (`3`)       |     `168`     | `mecha_boa` + cascade `dropHeight 14 m` à `startZ -1480`.   | `Implémenté (v0.53.1)` |
+| **S4**  | **Archipels Océan Indien (Réunion · Maurice · Madagascar)** | **`v2` (Bishop 3D)** | **`240–300 s`** | **`5` Actes chaînés**   | **Calibrés par acte** | **Biomes ×5** | **Climax Caldeira `90–120 s` (`Pyro-Phénix` prov.)**.       | **`Cible v1.0.0`**     |
+| **S5+** | Secteurs additionnels / routes secrètes                     |   `v2` (Bishop 3D)   |        —        | —                       |           —           |       —       | Extension post-release.                                     | `Post-1.0`             |
 
 > **Composition exacte des vagues S1–S3 (`Implémenté v0.53.1`, [levelsBuiltin.js](../../src/core/levelsBuiltin.js))** :
 >
@@ -37,46 +37,46 @@ flowchart LR
 
 ---
 
-## 2. Secteur 04 — Île de la Réunion · Piton de la Fournaise (`Cible v1.0.0`)
+## 2. Secteur 04 — Archipels de l'Océan Indien : Réunion · Maurice · Madagascar (`Cible v1.0.0`)
 
-**Intention produit** : offrir un climax inoubliable qui **change de rythme, de lumière et de géométrie** à chaque minute, tout en validant en production réelle les capacités de **`schemaVersion: 2`** (rail 3D Bishop, dénivelés, roulis contrôlé, embranchement réconvergent `C¹`).
+**Intention produit & DA** : offrir une traversée lumineuse et réaliste inspirée de **La Réunion, l'Île Maurice, Madagascar et l'Océan Indien** (rendu PBR tropical réaliste inspiré **Far Cry 6 / GTA 6** : lagon turquoise bathymétrique, plages de sable blanc-doré chaud, reliefs vert émeraude & cascades, flamboyants rouge-orangé, ciel azur lumineux), tout en exploitant **`schemaVersion: 2`** (rail 3D Bishop, clipmap GPU `1×→5×` `v0.60.0`, dénivelés, bifurcation `C¹`).
 
 **Budget temps cible** : `~240–300 s` de couloir (Actes I–IV) + `~90–120 s` de combat final (Acte V) = **`~5.5–7 min`** pour S4 seul.
 
 ```mermaid
 flowchart TD
-  A1["Acte I : Approche Ocean Indien (45-60 s · Tension 3/10)"] --> A2["Acte II : Littoral & Plage Basalte (45-60 s · Tension 5/10)"]
+  A1["Acte I : Approche Ocean Indien (45-60 s · Tension 3/10)"] --> A2["Acte II : Lagon Turquoise & Plage Sable Clair (45-60 s · Tension 5/10)"]
   A2 --> Fork{"Bifurcation v2 C1 (Acte III)"}
   Fork -->|"Route Haute : Crete"| A3H["Canopee ouverte / Bonus G-Rings"]
-  Fork -->|"Route Basse : Ravine"| A3B["Passage serre / Score & Risk"]
+  Fork -->|"Route Basse : Ravine"| A3B["Passage serre / Cascades & Score"]
   A3H --> A3M["Reconvergence C1 (Fin Acte III · Tension 7/10)"]
   A3B --> A3M
   A3M --> A4["Acte IV : Tunnel & Veine de Lave (60-75 s · Tension 9/10)"]
-  A4 --> A5["Acte V : Coeur du Volcan / Caldeira (90-120 s · Boss Final 10/10)"]
+  A4 --> A5["Acte V : Caldeira (90-120 s · Boss Final 10/10)"]
 ```
 
-|  Acte   | Environnement Réunion                        | Durée cible | Rail 3D `v2` & Cinématique                                  | Rythme / Menaces clés                                                                                                         | Éléments visuels / Shaders réutilisés                        |
-| :-----: | :------------------------------------------- | :---------: | :---------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
-|  **I**  | **Approche Océan Indien**                    |  `45–60 s`  | Survol maritime dégagé face au cône volcanique.             | Patrouilles aériennes, montée progressive, premier lock-on longue portée.                                                     | Houle **Gerstner 4 ondes**, récifs coralliens, ciel 2.5D.    |
-| **II**  | **Littoral & Plage (sable noir basaltique)** |  `45–60 s`  | Trajectoire rasante proche du rivage et des rouleaux.       | Batteries côtières rasantes, esquives latérales, anneaux bas sur l'écume.                                                     | Stencil eau + _Rooster-Tail_, sable noir humide, lagon.      |
-| **III** | **Forêt Tropicale des Hauts**                |  `60–75 s`  | Montée d'altitude + courbes Bishop serrées + **fork `v2`**. | **Route haute crête** (G-Rings, lisibilité) vs **route basse ravine** (risque/score).                                         | Impostors 2.5D + feuillage cutout + brume humide.            |
-| **IV**  | **Cavité & Veine de Lave (Piton)**           |  `60–75 s`  | Plongée souterraine, dénivelé & **roulis contrôlé**.        | Chutes de basalte, colonnes magmatiques, virages aveugles télégraphiés.                                                       | Émissif magma corps noir (`pyro-unified-v1`), **GI chaude**. |
-|  **V**  | **Cœur du Volcan (Chambre / Caldeira)**      | `90–120 s`  | Transition d'arène circulaire + caméra `C²` boss.           | Affrontement `3` phases contre **`Pyro-Phénix`** (`Ignis-Salamander` → `Post-1.0`, voir [Bestiaire](./bestiaire-et-boss.md)). | Arène caldeira, éclairs de lave, fumées curl-noise.          |
+|  Acte   | Environnement Océan Indien              | Durée cible | Rail 3D `v2` & Cinématique                                    | Rythme / Menaces clés                                                                                                         | Éléments visuels / Shaders (insp. Far Cry 6 / GTA 6)                |
+| :-----: | :-------------------------------------- | :---------: | :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+|  **I**  | **Approche Océan Indien**               |  `45–60 s`  | Survol maritime dégagé face aux massifs vert émeraude.        | Patrouilles aériennes, montée progressive, premier lock-on longue portée.                                                     | Houle **Gerstner 4 ondes**, barrière corail, ciel azur 2.5D.        |
+| **II**  | **Lagon Turquoise & Plage Sable Clair** |  `45–60 s`  | Trajectoire rasante sur lagon translucide et bancs de sable.  | Batteries côtières rasantes, esquives latérales, anneaux bas sur l'écume.                                                     | Bathymétrie lagon, sable blanc-doré mouillé, cocotiers/flamboyants. |
+| **III** | **Cirques & Forêt Tropicale des Hauts** |  `60–75 s`  | Montée rase-canopée + courbes Bishop serrées + **fork `v2`**. | **Route haute crête** (G-Rings, lisibilité) vs **route basse ravine** (cascades, risque/score).                               | Clipmap `≤ 2.93 m/tx`, HLOD flore SSS, cascades, pistes ocre.       |
+| **IV**  | **Cavité & Veine de Lave (Piton)**      |  `60–75 s`  | Plongée souterraine, dénivelé & **roulis contrôlé**.          | Chutes de roche, colonnes magmatiques, virages aveugles télégraphiés _(conditionnel GO `#337`)_.                              | Émissif magma corps noir (`pyro-unified-v1`), **GI chaude**.        |
+|  **V**  | **Caldeira (Arène Boss)**               | `90–120 s`  | Transition d'arène circulaire + caméra `C²` boss.             | Affrontement `3` phases contre **`Pyro-Phénix`** (`Ignis-Salamander` → `Post-1.0`, voir [Bestiaire](./bestiaire-et-boss.md)). | Arène caldeira, éclairs thermiques, fumées curl-noise.              |
 
 ### Table des Densités, Couloirs & Courbes de Vitesse S4 (`Cible v1.0.0`, [Epic `#311`](https://github.com/yoyonel-lab/iron-bastion/issues/311))
 
 |  Acte   |  Ennemis / min  |  Props / min   |          Enveloppe couloir (`±X` · `Y`)          | Vitesse nominale / boost | Note de rythme / repère                                     |
 | :-----: | :-------------: | :------------: | :----------------------------------------------: | :----------------------: | :---------------------------------------------------------- |
 |  **I**  |     `28–36`     |    `18–26`     |              `±34 u` · `[3, 28] u`               |   `72 u/s` / `126 u/s`   | Approche océan dégagée, lecture longue portée.              |
-| **II**  |     `38–48`     |    `32–44`     |             `±28 u` · `[2.5, 22] u`              |   `72 u/s` / `126 u/s`   | Ras-de-flots basaltique, esquives latérales nerveuses.      |
+| **II**  |     `38–48`     |    `32–44`     |             `±28 u` · `[2.5, 22] u`              |   `72 u/s` / `126 u/s`   | Ras-de-lagon & plage sable clair, esquives nerveuses.       |
 | **III** |     `42–54`     |    `70–95`     | `±26 u` (crête) / `±18 u` (ravine) · `[4, 34] u` |   `72 u/s` / `126 u/s`   | Montée Bishop + **fork `v2`** (`telegraphLeadS ≥ 315 m`).   |
 | **IV**  |     `46–58`     |    `40–55`     |              `±18 u` · `[3, 18] u`               |   `72 u/s` / `126 u/s`   | Tube de lave, roulis contrôlé, **zéro obstacle `< 2.0 s`**. |
 |  **V**  | Boss `3` phases | Arène caldeira |              `±40 u` · `[4, 32] u`               |    Vitesse arène boss    | Sas de respiration **`2–3 s`** + puits central caldeira.    |
 
 ### Courbe de Tension Émotionnelle S4
 
-- **Acte I (3/10)** : respiration épique après S3 ; l'île grandit à l'horizon.
-- **Acte II (5/10)** : vitesse ressentie amplifiée par la proximité de l'écume et du sable noir.
+- **Acte I (3/10)** : respiration lumineuse après S3 ; l'archipel vert émeraude et son lagon turquoise grandissent à l'horizon.
+- **Acte II (5/10)** : vitesse ressentie amplifiée par le rase-mottes sur le lagon clair, l'écume et le sable blanc-doré mouillé.
 - **Acte III (7/10)** : montée vertigineuse et choix tactique lisible (**fork `v2`** annoncé `telegraphLeadS ≥ 315 m`, `~4.4 s` à `72 u/s`, `~2.5 s` en boost `126 u/s`, avant la fourche).
 - **Acte IV (9/10)** : claustrophobie maîtrisée, contraste thermique fort, dénivelés 3D intenses.
 - **Acte V (10/10)** : ouverture brutale sur la caldeira, musique de climax et combat final `3` phases.

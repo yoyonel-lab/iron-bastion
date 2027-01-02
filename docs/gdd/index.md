@@ -16,7 +16,7 @@
 
 ## 1. Vision & Piliers de Conception
 
-**Pitch** : Rail-shooter 3D nerveux haute fréquence (`60 Hz` déterministe, rendu débloqué jusqu'à `120 Hz+` mobile/desktop) combinant **lisibilité arcade immédiate**, **dégradation physique réelle de la cellule** (7 pièces détachables), **replays binaires vérifiables** (`IBR2`, `0 ULP`) et **climax volcanique scénarisé** sur l'Île de la Réunion.
+**Pitch** : Rail-shooter 3D nerveux haute fréquence (`60 Hz` déterministe, rendu débloqué jusqu'à `120 Hz+` mobile/desktop) combinant **lisibilité arcade immédiate**, **dégradation physique réelle de la cellule** (7 pièces détachables), **replays binaires vérifiables** (`IBR2`, `0 ULP`) et **traversée tropicale grand spectacle** dans l'Océan Indien (**La Réunion · Île Maurice · Madagascar**, rendu réaliste inspiré **Far Cry 6 / GTA 6**).
 
 ```mermaid
 flowchart LR
@@ -103,13 +103,17 @@ En `v0.53.1`, plusieurs identifiants techniques ou de livrées portent encore de
 
 Parent : **[Epic `#311` — Road to v1.0.0](https://github.com/yoyonel-lab/iron-bastion/issues/311)**.
 
-| Lot / Issue                                                                | Périmètre synthétique                                                                | Dépendance clé  |
-| :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- | :-------------- |
-| **[Lot A `#312`](https://github.com/yoyonel-lab/iron-bastion/issues/312)** | Scoring déterministe (Combo / Deflect / No-Hit), Unlocks & versioning `IBR2`         | Pré-prod GDD    |
-| **[Lot B `#313`](https://github.com/yoyonel-lab/iron-bastion/issues/313)** | Migration IP 100 % originale (`Pétrel-7`, `Escadrille Alizé`, `Fédération Australe`) | Trademark check |
-| **[Lot C `#314`](https://github.com/yoyonel-lab/iron-bastion/issues/314)** | FTUE one-shot S1, flux écrans UX (`PAUSED_MENU`) & accessibilité / mobile `120 Hz`   | Lot A (`score`) |
-| **[Lot D `#315`](https://github.com/yoyonel-lab/iron-bastion/issues/315)** | Vertical Slice Sector 04 (Acte IV tube de lave) — Gate Go/No-Go perf & confort       | `Mali-G610`     |
-| **[Lot E `#316`](https://github.com/yoyonel-lab/iron-bastion/issues/316)** | Sector 04 complet (`5` actes ou repli `3` actes) & Boss Final `Pyro-Phénix`          | Verdict Lot D   |
+| Lot / Issue                                                                     | Périmètre synthétique                                                                                                | Dépendance clé |
+| :------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------- | :------------- |
+| **[Lot A `#312`](https://github.com/yoyonel-lab/iron-bastion/issues/312)**      | Scoring déterministe (Combo / Deflect / No-Hit), Unlocks & versioning `IBR2` _(Done `v0.58.1`)_                      | Pré-prod GDD   |
+| **[Socle S4 `#341`](https://github.com/yoyonel-lab/iron-bastion/issues/341)**   | Clipmap GPU toroïdal `1×→5×` (`≤ 2.93 m/tx`, `0 ULP`) & HLOD flore (`#338`, `#340`) _(Done `v0.60.0`)_               | —              |
+| **[Lot D1 `#315`](https://github.com/yoyonel-lab/iron-bastion/issues/315)**     | **DA Océan Indien** (Réunion · Maurice · Madagascar · tech Far Cry 6 / GTA 6), Île 3D & Vol `Océan → Lagon → Relief` | Validation DA  |
+| **[Vol Cirque `#344`](https://github.com/yoyonel-lab/iron-bastion/issues/344)** | Sensation de vitesse, vol rase-canopée & pitch caméra 3D dans les Cirques S4                                         | Socle `#341`   |
+| **[Lot C1 `#314`](https://github.com/yoyonel-lab/iron-bastion/issues/314)**     | Menu Pause dédié (`PAUSED_MENU`) & confort vestibulaire (`shake` / `roll v2`)                                        | —              |
+| **[Lot D2 `#337`](https://github.com/yoyonel-lab/iron-bastion/issues/337)**     | Ascension Cirques/Forêt + Crash-Test Tube de Lave (`Mali-G610` GO `5` actes vs `3`)                                  | `#315`, `#314` |
+| **[Lot E `#316`](https://github.com/yoyonel-lab/iron-bastion/issues/316)**      | Sector 04 complet (`5` actes ou repli `3` actes), 2 MIDI & Boss Final (`Pyro-Phénix` prov.)                          | Verdict `#337` |
+| **[Lot B `#313`](https://github.com/yoyonel-lab/iron-bastion/issues/313)**      | Migration IP 100 % originale (`Pétrel-7`, `Escadrille Alizé`, `Fédération Australe`)                                 | Arbitrage noms |
+| **[Lot C2 `#336`](https://github.com/yoyonel-lab/iron-bastion/issues/336)**     | FTUE one-shot S1, FR/EN, daltonisme & HUD `85–125 %`                                                                 | `#314`         |
 
 ---
 

@@ -18,17 +18,27 @@
 
 ---
 
-## 2. Direction Artistique S4 — Île de la Réunion (`Cible v1.0.0`)
+## 2. Direction Artistique S4 — Archipels de l'Océan Indien (`Cible v1.0.0`)
 
-**Principe d'efficacité** : construire une **progression chromatique spectaculaire en 5 palettes** tout en réutilisant le pipeline shader existant (eau Gerstner, ciel 2.5D, nuages/brume, pyrotechnie corps noir, GI pré-bakée chaude).
+**Références artistiques (lieux réels)** : **Île de la Réunion** (cirques vert émeraude, remparts végétalisés, cascades blanches, lagons ouest, flamboyants) · **Île Maurice** (Le Morne Brabant, lagons turquoise/aigue-marine translucides à hauts-fonds visibles, plages de sable blanc-crème et cocotiers) · **Madagascar** (langues de sable blanc immaculé, criques émeraude, terres ocre/latérite chaude à l'heure dorée) · **Océan Indien** (dégradé bathymétrique bleu saphir → turquoise → vert-menthe cristallin, ciel bleu azur franc à cumulus blancs cotonneux).
 
-|           Acte            | Palette dominante (Sol / Air / Accent)                        | Éclairage / GI                                    | Briques moteur réutilisées (`v0.53.1`)                    |
-| :-----------------------: | :------------------------------------------------------------ | :------------------------------------------------ | :-------------------------------------------------------- |
-|   **I — Océan Indien**    | Bleu indigo profond / horizon turquoise / écume blanche       | Soleil rasant chaud, reflets GGX francs.          | Eau Gerstner 4 ondes + `sky-dome-360-v3`.                 |
-|  **II — Plage Basalte**   | Sable noir humide / lagon émeraude / corail & rouleaux        | Soleil zénithal franc, spéculaire sable mouillé.  | Stencil eau + bande mouillée + `Rooster-Tail`.            |
-| **III — Forêt des Hauts** | Vert émeraude profond / brume bleutée / basalte humide        | Rayons filtrés canopée, GI fraîche ombragée.      | Impostors 2.5D `parallaxCurtains.js` + feuillage S3.      |
-|   **IV — Tube de Lave**   | Basalte charbon / magma orange-or / incandescence blanche     | **GI chaude pré-bakée**, zéro horde `PointLight`. | Émissif corps noir `pyro-unified-v1` + fumées curl-noise. |
-|  **V — Caldeira (Boss)**  | Anthracite volcanique / lave cramoisie / arcs thermiques cyan | Contraste extrême boss découpé sur cœur ardent.   | Arène circulaire + `uBlastWave` + reflets coque pyro.     |
+**Références techniques (rendu PBR / matériaux / éclairage, dans la limite WebGL2 & budgets Mobile/Desktop)** :
+
+- **Far Cry 6** : eau littorale à **absorption et réfraction bathymétrique** (sable clair lisible sous les faibles fonds), **bande de sable mouillé spéculaire** au ressac (`wetness`), feuillage tropical découpé à **translucidité solaire (SSS)**, micro-relief organique du sable et perspective aérienne chaude sur les reliefs lointains.
+- **GTA 6** : **réalisme PBR côtier lumineux et chaud** (zéro rendu cartoon/stylisé, zéro littoral cendré), sable blanc-ivoire / beige-doré granulaire à micro-spéculaire, transition douce `sable sec → sable mouillé → écume fine → lagon turquoise`, grande portée atmosphérique propre à haute vitesse.
+
+**Arbitrage technique (Tradeoffs WebGL2 Mobile Mali-G610 vs Desktop Vulkan)** :
+
+- **Ce qu'on achète** : absorption bathymétrique analytique (profondeur heightmap/clipmap), bande mouillée spéculaire en 1 passe, translucidité foliaire wrap/SSS analytique, brume aérienne bleu-cyan stratifiée et clipmap `≤ 2.93 m/texel` (`ADR-0027`, `v0.60.0`) à `>= 60 FPS` Mobile / `100+ FPS` Desktop.
+- **Prix / Ce qu'on cède** : pas de ray-tracing eau/GI ni de simulation fluide 3D temps réel sur WebGL2 Mobile ; l'océan S4 conserve le socle S1-ISO (`environmentWater.js` intact) enrichi sur la frange côtière/lagon et le terrain/plage sans surcoût `PointLight`.
+
+|                Acte                | Palette dominante (Sol / Eau / Accent)                                                                      | Lumière, Chaleur & Atmosphère                                                           | Briques moteur (`v0.60.0` + cibles `#315/#337`)                               |
+| :--------------------------------: | :---------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+|        **I — Océan Indien**        | Bleu saphir/cobalt profond `#0B4F8A` → barrière corail turquoise `#14B8C4` / écume blanche                  | Soleil tropical chaud `#FFF1D4`, ciel azur `#1D78D8`, cumulus blancs, brume douce.      | Eau Gerstner 4 ondes S1-ISO + `sky-dome-360-v3` + clipmap lointain.           |
+| **II — Lagon & Plage Sable Clair** | Sable blanc-crème/doré `#EDE2C8` → mouillé `#A88F6A` / lagon aigue-marine `#4FE3DC` / flamboyants `#E83E26` | Soleil tropical franc, spéculaire sable mouillé, ombres bleutées fraîches `#6BB3E0`.    | Absorption bathymétrique lagon + bande mouillée + `Rooster-Tail` + cocotiers. |
+|  **III — Cirques & Forêt Hauts**   | Vert émeraude/olive velouté `#2D6B30–#78A842` / cascades blanches / pistes ocre-latérite `#B8643A`          | Rayons chauds sur crêtes, ombres fraîches bleu-vert `#1A3E36`, brume d'altitude claire. | Clipmap `≤ 2.93 m/tx` (`ADR-0027`) + HLOD flore smooth-LOD + cascades/brume.  |
+|       **IV — Tube de Lave**        | Roche volcanique sombre / magma orange-or / incandescence blanche _(contraste souterrain)_                  | **GI chaude pré-bakée**, zéro horde `PointLight` _(conditionnel GO `#337`)_.            | Émissif corps noir `pyro-unified-v1` + fumées curl-noise.                     |
+|      **V — Caldeira (Boss)**       | Parois minérales & végétation d'altitude / cœur thermique orange-or / arcs cyan                             | Contraste lisible boss découpé sur ciel lumineux ou cœur ardent.                        | Arène circulaire + `uBlastWave` + reflets coque pyro.                         |
 
 ---
 
